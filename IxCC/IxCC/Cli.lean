@@ -2105,10 +2105,12 @@ def verifyCellsExeCore (cfg : Config) (inp : Input) (layout : X86.Exe.Layout)
     | some .cells =>
       let v ← Exe.Cert.verifyCellsExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout certBytes exeBytes
+      Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells", v.input, v.art, exeBytes.size, certBytes.size)
     | some .cellsOpt =>
       let v ← Exe.Cert.verifyCellsOptExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout certBytes exeBytes
+      Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells-opt", v.input, v.art, exeBytes.size, certBytes.size)
     | none =>
       throw { stage := .cert, code := "cert.parse",
@@ -2120,10 +2122,12 @@ def verifyCellsExeCore (cfg : Config) (inp : Input) (layout : X86.Exe.Layout)
     | some .cells =>
       let v ← Exe.Cert.verifyCellsTrailedExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout exeBytes
+      Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells", v.input, v.art, coreSz, certBytes.size)
     | some .cellsOpt =>
       let v ← Exe.Cert.verifyCellsOptTrailedExeBytes cfg' lib.input.program lib.entries lib.nUser
         lib.diags layout exeBytes
+      Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd v.art v.cert
       pure ("cells-opt", v.input, v.art, coreSz, certBytes.size)
     | none =>
       throw { stage := .cert, code := "cert.parse",
@@ -2189,9 +2193,10 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
           bytes, unauthenticated root names {repr vg.rootNames}"
         out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
       return { stdout := out }
-    if o.certLevelExplicit && o.effectiveCertLevel == .grounded then
+    if o.effectiveCertLevel == .grounded then
       failure .rejected (Exe.err "exe.cert.level"
-        "verify-exe --nat-cells --grounded requires a Mode 0x03 grounded .ix.cert executable")
+        "verify-exe --nat-cells requires a Mode 0x03 grounded .ix.cert executable \
+          (pass --replay-only to verify a replay-only counted-cells executable)")
     if o.closure.isNone then
       failure .usage (cliErr "cli.args"
         "verify-exe --nat-cells requires --closure FILE for non-Mode-0x03 executables")
