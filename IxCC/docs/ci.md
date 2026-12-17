@@ -453,7 +453,7 @@ replaces.
 
 - **One gate per named check**: a Nix check in `nix/checks.nix` or a step of
   `.github/workflows/ixcc.yml`, both pinned by the trust ledger. Build shared artifacts once
-  and reuse them across checks (AGENTS.md).
+  and reuse them across checks (`AGENTS.md` at the repository root).
 - **Budget:** required checks stay within 30 minutes cold on the configured
   machine. Record elapsed time and peak memory when a gate returns.
 - **Exact axiom fences:** a gate that covers a public theorem also restores
