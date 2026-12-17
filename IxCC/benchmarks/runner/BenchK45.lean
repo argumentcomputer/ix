@@ -457,21 +457,14 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
   let some dir := o.closures | return none
   unlinkRowArtifacts out spec.rowName f
   let closure := dir / s!"{f.name}.ixe"
-  let equations := dir / s!"{f.name}.equations.json"
   let closSha ← sha256File? closure
-  let eqSha ← sha256File? equations
   unless ← closure.pathExists do
     return some {
       fixture := f.name, rung := f.rung, row := spec.rowName,
       status := s!"unavailable: no closure {closure}",
-      closureSha256 := closSha, equationsSha256 := eqSha
+      closureSha256 := closSha
     }
-  unless ← equations.pathExists do
-    return some {
-      fixture := f.name, rung := f.rung, row := spec.rowName,
-      status := s!"unavailable: no equations {equations}",
-      closureSha256 := closSha, equationsSha256 := eqSha
-    }
+  let rootSpec ← resolveClosureRoot dir f
   let target := binPath out spec.rowName f
   IO.FS.createDirAll (target.parent.getD out)
   let objDir := out / "ixcc" / spec.rowName
@@ -482,7 +475,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
   let modeArgs := ixccModeArgs spec
   let layoutArgs := ixccLayoutArgs o
   let usedArgs : List String :=
-    lead ++ ["compile", closure.toString, "--equations", equations.toString] ++
+    lead ++ ["compile", closure.toString, "--root", rootSpec] ++
     modeArgs ++ ["-o", obj.toString, "--exe", target.toString] ++
     (if o.embedCert then ["--embed-cert"] else []) ++ layoutArgs ++ ["--stats"]
   let start ← IO.monoNanosNow
@@ -498,7 +491,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
       fixture := f.name, rung := f.rung, row := spec.rowName, status := "built",
       binaryPath := some target.toString, binarySha256 := some binSha,
       objectPath := objSha.map fun _ => obj.toString, objectSha256 := objSha,
-      closureSha256 := closSha, equationsSha256 := eqSha,
+      closureSha256 := closSha,
       compileArgs := cmd :: usedArgs, embedCert := o.embedCert,
       compileMs := some wallMs, textBytes := sz
     }
@@ -506,7 +499,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
     -- Ensure no partial/stale executable remains before falling back to object-only.
     unlinkIfExists target
     unlinkIfExists obj
-    let objArgs := lead ++ ["compile", closure.toString, "--equations", equations.toString] ++
+    let objArgs := lead ++ ["compile", closure.toString, "--root", rootSpec] ++
       modeArgs ++ ["-o", obj.toString, "--stats"]
     let objRes ← IO.Process.output { cmd, args := objArgs.toArray }
     if objRes.exitCode == 0 then
@@ -518,7 +511,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
         status := s!"object-only ({res.stderr.trimAscii.toString})",
         binaryPath := none, binarySha256 := none,
         objectPath := objSha.map fun _ => obj.toString, objectSha256 := objSha,
-        closureSha256 := closSha, equationsSha256 := eqSha,
+        closureSha256 := closSha,
         compileArgs := cmd :: objArgs, embedCert := false,
         compileMs := some wallMs, textBytes := sz
       }
@@ -528,7 +521,7 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
       status := s!"declined: {res.stderr.trimAscii.toString}",
       binaryPath := none, binarySha256 := none,
       objectPath := none, objectSha256 := none,
-      closureSha256 := closSha, equationsSha256 := eqSha,
+      closureSha256 := closSha,
       compileArgs := cmd :: usedArgs, embedCert := false,
       compileMs := some wallMs, textBytes := none
     }
@@ -1100,7 +1093,6 @@ def cmdSelfTest (manifest : Manifest) (root : FilePath) (outOpt : Option FilePat
       let fakeClos := dirA / "fake-closures"
       IO.FS.createDirAll fakeClos
       IO.FS.writeFile (fakeClos / s!"{targetFxA.name}.ixe") "not-a-valid-ixe"
-      IO.FS.writeFile (fakeClos / s!"{targetFxA.name}.equations.json") "{}"
       let oFail : Options := { o with closures := some fakeClos, ixcc := ["false"] }
       let some r ← buildIxccRow oFail dirA specA targetFxA
         | throw (IO.userError "self-test Test A: buildIxccRow returned none")

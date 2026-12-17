@@ -13,8 +13,8 @@ row's code; one process initialises the row once and times repetitions of
 the fixture's `entry` (see `Runner.Measure`).
 
 The `ixcc` row compiles the fixture's frozen closure
-(`<closures>/<fixture>.ixe` with its `.equations.json`) with the
-`ixcc` executable (`compile …`). A decline or
+(`<closures>/<fixture>.ixe`, with `--root` resolved from `corpus.json` or named `.ixe`
+metadata and auto-discovered hints) with the `ixcc` executable (`compile …`). A decline or
 rejection is recorded as the row's status, with the compiler's
 `stage: code: message`, and the row is left out. All C of both profiles
 (driver, adapters, twins, and `leanc`'s C compilation) is compiled with the
@@ -48,7 +48,7 @@ structure Options where
   /-- The compiler command: an executable and any leading arguments, for
   example `nix run ../..#ixcc --`. -/
   ixcc : List String := ["../../.lake/build/bin/ixcc"]
-  /-- The frozen closures (`<fixture>.ixe`, `<fixture>.equations.json`). -/
+  /-- The frozen closures (`<fixture>.ixe`). -/
   closures : FilePath := "../../fixtures/ixon-v4/bench-k1"
   /-- `backend-probe`, for the diagnostic `lir-kernel` row (left out when absent). -/
   probe : Option FilePath := none
@@ -143,13 +143,13 @@ def Status.json (s : Status) : Json :=
 def compileClosure (o : Options) (out : FilePath) (fixture : Fixture) (arity : Nat) :
     IO (Except String (Float × String)) := do
   let closure := o.closures / s!"{fixture.name}.ixe"
-  let equations := o.closures / s!"{fixture.name}.equations.json"
   unless ← closure.pathExists do return .error s!"no frozen closure {closure}"
+  let rootSpec ← resolveClosureRoot o.closures fixture
   let dir := out / "ixcc"
   IO.FS.createDirAll dir
   let obj := dir / s!"{fixture.name}.o"
   let sig := dir / s!"{fixture.name}.sig.json"
-  let common := ["compile", closure.toString, "--equations", equations.toString,
+  let common := ["compile", closure.toString, "--root", rootSpec,
     "-o", obj.toString]
   let cmd := o.ixcc.headD "ixcc"
   let lead := o.ixcc.drop 1

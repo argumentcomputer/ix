@@ -9,9 +9,8 @@ Run from the repository root after building `ixcc-aiur`:
   `lake -d IxCCAiur env lean --run IxCCAiur/tests/GeneralCertifiedGate.lean`
 
 Pure Lean 4 replacement for `IxCCAiur/tests/general-certified-gate.sh`
-(eliminating inline Python and temporary `CheckDigest.lean` generation).
-Automatically omits `--equations` when the `.equations.json` sidecar is absent
-so both explicit-equations and auto-ingress closures work seamlessly.
+(eliminating inline Python, temporary `CheckDigest.lean` generation, and
+`.equations.json` sidecars via `AutoHints` auto-ingress).
 -/
 
 namespace GeneralCertifiedGate
@@ -21,13 +20,6 @@ open IxCC.AiurBackend
 
 private def hasSubstr (text needle : String) : Bool :=
   (text.splitOn needle).length > 1
-
-private def eqArgsFor (fixtures : FilePath) (root : String) : IO (Array String) := do
-  let eqPath := fixtures / s!"{root}.equations.json"
-  if ← eqPath.pathExists then
-    return #["--equations", eqPath.toString]
-  else
-    return #[]
 
 private def fileNonEmpty (p : FilePath) : IO Bool := do
   if !(← p.pathExists) then return false
@@ -93,20 +85,18 @@ def run : IO UInt32 := do
     -- 1. Unit check GeneralCertifiedReport fail-closed refusal guards.
     runChecked "lake" #["-d", "IxCCAiur", "env", "lean", (rootDir / fixtures / "Report.lean").toString]
 
-    let compileDefault (rootName : String) (outPath : FilePath) : IO (UInt32 × String) := do
-      let eqArgs ← eqArgsFor fixtures rootName
-      runDriver driver (
-        #[(fixtures / s!"{rootName}.ixe").toString] ++ eqArgs ++ #[
-          "--root", rootName, "--args", "5", "-o", outPath.toString
-        ])
+    let compileDefault (rootName : String) (outPath : FilePath) : IO (UInt32 × String) :=
+      runDriver driver #[
+        (fixtures / s!"{rootName}.ixe").toString,
+        "--root", rootName, "--args", "5", "-o", outPath.toString
+      ]
 
-    let compileExplicitCertified (rootName : String) (outPath : FilePath) : IO (UInt32 × String) := do
-      let eqArgs ← eqArgsFor fixtures rootName
-      runDriver driver (
-        #[(fixtures / s!"{rootName}.ixe").toString] ++ eqArgs ++ #[
-          "--root", rootName, "--args", "5", "--certified-build",
-          "--no-params-entry", "-o", outPath.toString
-        ])
+    let compileExplicitCertified (rootName : String) (outPath : FilePath) : IO (UInt32 × String) :=
+      runDriver driver #[
+        (fixtures / s!"{rootName}.ixe").toString,
+        "--root", rootName, "--args", "5", "--certified-build",
+        "--no-params-entry", "-o", outPath.toString
+      ]
 
     -- 2. Certified-by-default test (B-3 + B-5): bare flags must produce a certified package with groundCheck ok.
     let defPkg := output / "natCase.default.ixa"
@@ -151,14 +141,13 @@ def run : IO UInt32 := do
       IO.eprintln "Expected bit-for-bit identical package between default and explicit certified flags"
       return 1
 
-    let natEq ← eqArgsFor fixtures "natCase"
     let natIxe := (fixtures / "natCase.ixe").toString
     let gndPkg := output / "natCase.grounded.ixa"
     let gndPin := FilePath.mk s!"{gndPkg}.pin.json"
-    let (gndRc, gndLog) ← runDriver driver (
-      #[natIxe] ++ natEq ++ #[
+    let (gndRc, gndLog) ← runDriver driver #[
+        natIxe,
         "--root", "natCase", "--args", "5", "--grounded-front", "-o", gndPkg.toString
-      ])
+      ]
     let gndJson? ← parsePinJson? gndPin
     let gndOk :=
       gndRc == 0 &&
@@ -199,8 +188,8 @@ def run : IO UInt32 := do
     -- 4. Fail-closed refusal of uncertified passes without --uncertified.
     for badFlag in ["--inline-fuse", "--const-fold", "--skip-shape-check"] do
       let badPkg := output / s!"natCase.bad.{badFlag}.ixa"
-      let (rc, log) ← runDriver driver (
-        #[natIxe] ++ natEq ++ #["--root", "natCase", "--args", "5", badFlag, "-o", badPkg.toString])
+      let (rc, log) ← runDriver driver
+        #[natIxe, "--root", "natCase", "--args", "5", badFlag, "-o", badPkg.toString]
       if rc != 1 || (← badPkg.pathExists) then
         IO.eprint log
         IO.eprintln s!"Expected certified refusal for natCase with {badFlag} (exit {rc})"
@@ -218,14 +207,13 @@ def run : IO UInt32 := do
       IO.println s!"{rootName} refused under default certified mode"
 
     -- 6. Explicit `--typed --uncertified` opt-out succeeds and stamps `certified_build=false` (B-3).
-    let w64Eq ← eqArgsFor fixtures "wordCase64"
     let uncertPkg := output / "wordCase64.uncert.ixa"
     let uncertPin := FilePath.mk s!"{uncertPkg}.pin.json"
-    let (uncertRc, uncertLog) ← runDriver driver (
-      #[(fixtures / "wordCase64.ixe").toString] ++ w64Eq ++ #[
+    let (uncertRc, uncertLog) ← runDriver driver #[
+        (fixtures / "wordCase64.ixe").toString,
         "--root", "wordCase64", "--args", "5", "--typed", "--uncertified",
         "-o", uncertPkg.toString
-      ])
+      ]
     let uncertJson? ← parsePinJson? uncertPin
     let uncertOk :=
       uncertRc == 0 &&
@@ -273,11 +261,11 @@ def run : IO UInt32 := do
 
     for (tag, schedFile) in [("evil-sched-addr", evilSchedAddr), ("evil-sched-cfg", evilSchedCfg)] do
       let pkg := output / s!"{tag}.ixa"
-      let (rc, log) ← runDriver driver (
-        #[natIxe] ++ natEq ++ #[
+      let (rc, log) ← runDriver driver #[
+          natIxe,
           "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
           "--schedule", schedFile.toString, "-o", pkg.toString
-        ])
+        ]
       if rc != 1 || (← pkg.pathExists) || !hasSubstr log "rejects arbitrary --schedule" then
         IO.eprint log
         IO.eprintln s!"Expected --certified-build refusal for arbitrary --schedule ({tag}, exit {rc})"
@@ -285,11 +273,11 @@ def run : IO UInt32 := do
       IO.println s!"S8-02 arbitrary --schedule refused ({tag})"
 
     let goodPkg := output / "good-sched-group.ixa"
-    let (goodRc, goodLog) ← runDriver driver (
-      #[natIxe] ++ natEq ++ #[
+    let (goodRc, goodLog) ← runDriver driver #[
+        natIxe,
         "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
         "--schedule", goodSchedGroup.toString, "-o", goodPkg.toString
-      ])
+      ]
     if goodRc != 0 || !(← fileNonEmpty goodPkg) || !hasSubstr goodLog "[CERTIFIED]" then
       IO.eprint goodLog
       IO.eprintln "Expected certified grouping/budget --schedule to pass"
@@ -302,11 +290,11 @@ def run : IO UInt32 := do
     writeSec7Fixtures (fixtures / "natCase.ixe") sec7Ixe wrongAl non23Al
 
     let sec7UnauthPkg := output / "sec7-unauth.ixa"
-    let (uRc, uLog) ← runDriver driver (
-      #[sec7Ixe.toString] ++ natEq ++ #[
+    let (uRc, uLog) ← runDriver driver #[
+        sec7Ixe.toString,
         "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
         "-o", sec7UnauthPkg.toString
-      ])
+      ]
     if uRc != 1 || (← sec7UnauthPkg.pathExists) ||
        !hasSubstr uLog "rejected unauthenticated §7/schedule intrinsic binding" then
       IO.eprint uLog
@@ -315,12 +303,12 @@ def run : IO UInt32 := do
     IO.println "S8-02 unauthenticated §7 CircuitMeta binding refused (empty allowlist)"
 
     let wrongAlPkg := output / "sec7-wrong-al.ixa"
-    let (wRc, wLog) ← runDriver driver (
-      #[sec7Ixe.toString] ++ natEq ++ #[
+    let (wRc, wLog) ← runDriver driver #[
+        sec7Ixe.toString,
         "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
         "--certified-bindings-allowlist", wrongAl.toString,
         "-o", wrongAlPkg.toString
-      ])
+      ]
     if wRc != 1 || (← wrongAlPkg.pathExists) ||
        !hasSubstr wLog "rejected unauthenticated §7/schedule intrinsic binding" then
       IO.eprint wLog
@@ -329,12 +317,12 @@ def run : IO UInt32 := do
     IO.println "S8-02 mismatched-address allowlist refused"
 
     let non23AlPkg := output / "sec7-non23-al.ixa"
-    let (nRc, nLog) ← runDriver driver (
-      #[sec7Ixe.toString] ++ natEq ++ #[
+    let (nRc, nLog) ← runDriver driver #[
+        sec7Ixe.toString,
         "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
         "--certified-bindings-allowlist", non23Al.toString,
         "-o", non23AlPkg.toString
-      ])
+      ]
     if nRc != 1 || (← non23AlPkg.pathExists) ||
        !hasSubstr nLog "not one of the 23 certified bindings" then
       IO.eprint nLog
@@ -345,11 +333,11 @@ def run : IO UInt32 := do
     -- 8. S8-04 negative/positive controls: --row-cap range & staticHfuelParametric pinning.
     for badCap in ["0", "549755813889"] do
       let capPkg := output / s!"bad-rowcap-{badCap}.ixa"
-      let (rc, log) ← runDriver driver (
-        #[natIxe] ++ natEq ++ #[
+      let (rc, log) ← runDriver driver #[
+          natIxe,
           "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
           "--row-cap", badCap, "-o", capPkg.toString
-        ])
+        ]
       if rc != 1 || (← capPkg.pathExists) || !hasSubstr log "requires 1 <= --row-cap <=" then
         IO.eprint log
         IO.eprintln s!"Expected --certified-build refusal for --row-cap {badCap} (exit {rc})"
@@ -358,11 +346,11 @@ def run : IO UInt32 := do
 
     let cap20Pkg := output / "natCase-cap20.ixa"
     let cap20Pin := FilePath.mk s!"{cap20Pkg}.pin.json"
-    let (cap20Rc, cap20Log) ← runDriver driver (
-      #[natIxe] ++ natEq ++ #[
+    let (cap20Rc, cap20Log) ← runDriver driver #[
+        natIxe,
         "--root", "natCase", "--args", "5", "--certified-build", "--no-params-entry",
         "--row-cap", "1048576", "-o", cap20Pkg.toString
-      ])
+      ]
     let cap20Json? ← parsePinJson? cap20Pin
     let cap20Ok :=
       cap20Rc == 0 &&

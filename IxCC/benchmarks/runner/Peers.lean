@@ -29,8 +29,8 @@ Subcommands, run from `IxCC/benchmarks/runner` inside the root development
 shell and `comparisons/shell.nix` (which export the `BENCH_*` compilers):
 
 - `freeze OUT [--ix PATH] [--suite core|extended|all|annotated]`: freezes each fixture's
-  anonymous closure of `entry` with `--equations --word-equations`
-  (`ix/compile-equations/2`, normalized natively by `ixcc`). `--suite annotated` selects the
+  named closure of `entry` with `--equations --word-equations` (embedded in the `.ixe` and
+  auto-discovered by `ixcc` via `AutoHints`). `--suite annotated` selects the
   annotated variants of `comparisons/annotated-fixtures.json`, each beside its plain fixture;
   their sources import ix's mode syntax, so only `ixcc` rows build them (`--rows`).
 - `build OUT`: builds every selected row's process-profile program, and for K1
@@ -368,18 +368,14 @@ def arrField (j : Json) (k : String) : IO (Array Json) :=
   | .error _ => pure #[]
 def readJson (p : FilePath) : IO Json := do IO.ofExcept (Json.parse (← IO.FS.readFile p))
 
-/-- Freeze one fixture's named closure of `entry` together with its
-`ix/compile-equations/2` sidecar (including `--equations --word-equations` so
-`UInt32`/`UInt64` ops in `binarytrees`, `blake3`, `array-qsort`, `fannkuch`,
-and `nsieve` do not fall back to reference bodies). Note that `--equations-out`
-requires the named `.ixe` metadata table (cannot be combined with `--anon`).
-`ixcc compile` (`Cli.lean:1090`) natively normalizes `ix/compile-equations/2`
-without a per-name `ix addr-of` loop. -/
+/-- Freeze one fixture's named closure of `entry` with `--equations --word-equations`
+embedded directly in the `.ixe` (so `UInt32`/`UInt64` ops in `binarytrees`, `blake3`,
+`array-qsort`, `fannkuch`, and `nsieve` do not fall back to reference bodies, and `ixcc`
+auto-discovers every unfolding/word/array proposal with no JSON sidecar). -/
 def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
   let work := dir / "work" / f.name
   IO.FS.createDirAll work
   let anonIxe := dir / s!"{f.name}.ixe"
-  let eqsPath := dir / s!"{f.name}.equations.json"
   let cwd ← IO.FS.realPath fixturesRoot
   -- ix elaborates a source against the Lake workspace it runs in; an annotated source imports
   -- ix's own mode syntax, so it is copied out and compiled from the repository root.
@@ -390,33 +386,20 @@ def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
     else pure (cwd, f.lean)
   let anonIxe ← if anonIxe.isAbsolute then pure anonIxe
     else pure ((← IO.FS.realPath dir) / s!"{f.name}.ixe")
-  let eqsPath ← if eqsPath.isAbsolute then pure eqsPath
-    else pure ((← IO.FS.realPath dir) / s!"{f.name}.equations.json")
   let args := ["compile", "--no-build", "--consts", f.entryName,
     "--equations", "--word-equations",
-    "--out", anonIxe.toString, "--equations-out", eqsPath.toString, srcArg]
+    "--out", anonIxe.toString, srcArg]
   -- `LEAN_PATH` (set by `lake exe`) would override the search path of the workspace ix runs in.
   let env := if f.variant == "annotated" then #[("LEAN_PATH", none)] else #[]
   let (o, anonMs) ← timed (exec ix args (cwd := some runDir) (env := env))
   IO.FS.writeFile (work / "anon.log") (o.stdout ++ o.stderr)
   if o.exitCode != 0 then
     throw (IO.userError s!"{f.name}: ix compile exited {o.exitCode}:\n{firstLines o.stderr 30}")
-  let eqJson ← readJson eqsPath
-  let fmt ← strField eqJson "format"
-  unless fmt == "ix/compile-equations/2" do
-    throw (IO.userError s!"{f.name}: unexpected ix equations format '{fmt}' (expected ix/compile-equations/2)")
-  let pairs ← arrField eqJson "equations"
-  let theorems ← arrField eqJson "theorems"
-  let failures := (eqJson.getObjVal? "failures").toOption.getD (.arr #[])
   let ixeBytes ← IO.FS.readBinFile anonIxe
-  IO.println s!"froze {f.name}: {ixeBytes.size} B, {pairs.size} equations, {theorems.size} word theorems"
+  IO.println s!"froze {f.name}: {ixeBytes.size} B"
   return Json.mkObj [("fixture", .str f.name), ("source", .str f.lean),
     ("source_sha256", .str (← sha256File (cwd / f.lean))),
     ("closure_sha256", .str (← sha256File anonIxe)), ("closure_bytes", toJson ixeBytes.size),
-    ("equations_sha256", .str (← sha256File eqsPath)),
-    ("equations_format", .str fmt),
-    ("equations", toJson pairs.size), ("word_theorems", toJson theorems.size),
-    ("failures", toJson ((failures.getArr?.toOption.getD #[]).size)),
     ("anon_ms", toJson anonMs)]
 
 def cmdFreeze (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
@@ -436,7 +419,7 @@ def cmdFreeze (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
     ("ix", .str ix.toString), ("ix_sha256", .str (← sha256File ix)),
     ("ix_version", .str (← versionLine ix.toString ["--version"])),
     ("repository", .str commit), ("dirty", toJson dirty),
-    ("producer", .str "ix compile --no-build --consts entry --equations --word-equations --out X.ixe --equations-out X.equations.json SRC"),
+    ("producer", .str "ix compile --no-build --consts entry --equations --word-equations --out X.ixe SRC"),
     ("closures", .arr recs), ("failed", toJson failed)]).pretty ++ "\n")
   unless failed.isEmpty do throw (IO.userError s!"could not freeze {failed.toList}")
 
@@ -595,16 +578,15 @@ def objDir (c : Ctx) (row : String) (f : Fixture) : FilePath := c.out / "obj" / 
 /-- `ixcc compile` of the fixture's frozen closure: the object, and the
 standalone executable (with `--embed-cert` on certified non-diagnostic rows) for
 a `Nat` result or the C harness (`comparisons/ixcc_harness.c`) otherwise.
-When `<name>.equations.json` is absent, omits `--equations` so `ixcc` runs
-sidecar-free `ingressAuto`. -/
+Always runs sidecar-free `ingressAuto`. -/
 def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
     IO (List Rec) := do
   let base : Rec := { fixture := f.name, rung := f.rung, row := rd.name, profile := "process", status := "" }
   let dir := closuresDir c.o c.out
   let closure := dir / s!"{f.name}.ixe"
-  let eqs := dir / s!"{f.name}.equations.json"
   unless ← closure.pathExists do
     return [{ base with status := "failed", detail := s!"no frozen closure {closure} (run freeze)" }]
+  let rootSpec ← resolveClosureRoot dir f
   let od := objDir c rd.name f
   IO.FS.createDirAll od
   let obj := od / s!"{f.name}.o"
@@ -613,8 +595,6 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
   IO.FS.createDirAll (bin.parent.getD c.out)
   for p in [obj, certFile, bin] do unlinkIfExists p
   let macro? := harnessMacro? f
-  let eqExists ← eqs.pathExists
-  let eqFlags := if eqExists then ["--equations", eqs.toString] else []
   let extraFlags := if rd.flagless then [] else c.o.ixccFlags
   let level? := if rd.flagless || (flags ++ extraFlags).any levelFlagNames.contains then none
     else fixtureLevel? f flags
@@ -631,7 +611,7 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
       else if emitCert then
         ["--emit-cert", certFile.toString]
       else []
-    ["compile", closure.toString] ++ eqFlags ++ ["--root", f.entryName, "-o", obj.toString] ++
+    ["compile", closure.toString, "--root", rootSpec, "-o", obj.toString] ++
       exeFlags ++ flags ++ extraFlags ++ levelFlags
   let runCompile (embed emitCert : Bool) := do
     let args := mkArgs embed emitCert
@@ -650,7 +630,6 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
   IO.FS.writeFile (od / "compile.stdout") o.stdout
   IO.FS.writeFile (od / "compile.stderr") o.stderr
   let closureReal ← try pure (some (← IO.FS.realPath closure).toString) catch _ => pure none
-  let eqsReal ← if eqExists then (try pure (some (← IO.FS.realPath eqs).toString) catch _ => pure none) else pure none
   let certReal ← if didEmitCert && (← certFile.pathExists) then
       try pure (some (← IO.FS.realPath certFile).toString) catch _ => pure none
     else pure none
@@ -660,7 +639,7 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
   let rec0 : Rec := { base with
     commands := #[c.o.ixcc :: args], compileMs := some ms,
     textBytes := ← textBytes obj, embedCert := didEmbed,
-    certPath := certReal, closurePath := closureReal, equationsPath := eqsReal, objSha256 := objSha,
+    certPath := certReal, closurePath := closureReal, equationsPath := none, objSha256 := objSha,
     certLevel := if o.exitCode == 0 then certLevelOf o.stdout else none,
     levelFlag := level?.map (·.1), levelReason := level?.map (·.2) }
   let status := match o.exitCode with
@@ -1202,16 +1181,14 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
       certKind := some "check-cert"
       let some certPath := r.certPath | pure ()
       let closurePath := r.closurePath.getD ((closuresDir o out) / s!"{r.fixture}.ixe").toString
-      let eqFlags := match r.equationsPath with
-        | some ep => ["--equations", ep]
-        | none => []
+      let rootSpec ← resolveClosureRoot (closuresDir o out) f
       let tmpDir := out / "tmp"
       IO.FS.createDirAll tmpDir
       let checkObj := tmpDir / s!"check-cert.{r.row}.{r.fixture}.o"
       unlinkIfExists checkObj
       let isaFlags := checkIsaFlags r o.ixccFlags
-      let vargs := ["check-cert", closurePath] ++ eqFlags ++ isaFlags ++
-        ["--root", f.entryName, "--cert", certPath, "-o", checkObj.toString]
+      let vargs := ["check-cert", closurePath] ++ isaFlags ++
+        ["--root", rootSpec, "--cert", certPath, "-o", checkObj.toString]
       let vout ← exec o.ixcc vargs
       if vout.exitCode != 0 then
         unlinkIfExists checkObj

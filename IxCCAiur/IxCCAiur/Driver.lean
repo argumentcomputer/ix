@@ -1851,8 +1851,6 @@ def frontAuto (bytes : ByteArray) (roots : List String := [])
   let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     s!"ingress: kernel: {r.report}"
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    s!"ingress: mode-check: {r.report}"
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
@@ -1863,6 +1861,8 @@ def frontAuto (bytes : ByteArray) (roots : List String := [])
   let hints : Src.Hints := { roots := namedRoots, proposals }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
     s!"ingress: decode: {m}"
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := Recheck.modeCheckEqns hints }).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
   let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
     s!"ingress: ingress: {m}"
   let p := { p with known := { pins } }
@@ -7778,8 +7778,6 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
     (opts : FrontOptions) : Except String Front := do
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     s!"ingress: kernel: {r.report}"
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    s!"ingress: mode-check: {r.report}"
   let pins := Src.KernelFront.pinsOfTable acc.table
   let chosen ← frontWithHintsSelectRoots env sidecar roots
   let sidecarGuessSubjects : Array Ixon.Address :=
@@ -7830,6 +7828,8 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
         sKeys ++ cKeys
       else []
   let input := withFragmentHints opts input
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := Recheck.modeCheckEqns input.hints }).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
   let baseCfg0 := applyFrontOptions (Recheck.Config.forInput {} input) p noInlineAddrs opts
   let baseCfg : Recheck.Config := {
     baseCfg0 with
@@ -8455,8 +8455,6 @@ def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
   let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     s!"ingress: kernel: {r.report}"
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    s!"ingress: mode-check: {r.report}"
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
@@ -8465,16 +8463,18 @@ def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
     if opts.inlineAddrs.isEmpty then baseProposals
     else appendInlineProposals baseProposals opts.inlineAddrs
   let seedHints : Src.Hints := { roots := namedRoots, proposals }
+  let certHints : Src.Hints :=
+    { roots := namedRoots, proposals := filterCertifiedProposals pins proposals }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
     s!"ingress: decode: {m}"
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := Recheck.modeCheckEqns certHints }).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
   let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
     s!"ingress: ingress: {m}"
   let p := { p with known := { pins } }
   let p := { p with known := Src.Pinned.known p }
   let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
     s!"ingress: faithful: {m}"
-  let certHints : Src.Hints :=
-    { roots := namedRoots, proposals := filterCertifiedProposals pins proposals }
   let input : Recheck.Input :=
     { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
   frontOfInput input noInlineAddrs opts
@@ -9027,7 +9027,7 @@ theorem frontCertified_spec {bytes : ByteArray} {equations : Lean.Json} {roots :
     refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
     · rw [hinp]; exact except_mapError_eq_ok hdec
     · rw [hinp]; exact except_mapError_eq_ok hacc
-    · rw [hinp]; exact except_mapError_eq_ok hmode
+    · rw [hinp]; dsimp only; exact except_mapError_eq_ok hmode
     · rw [hinp]; exact except_mapError_eq_ok hrd
     · rw [hinp]
 
@@ -9049,7 +9049,7 @@ theorem frontAutoCertified_spec {bytes : ByteArray} {roots : List String}
     (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
     Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
     Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
     fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
@@ -9058,16 +9058,16 @@ theorem frontAutoCertified_spec {bytes : ByteArray} {roots : List String}
   obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
   cases u
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
   obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec h
   refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
   · rw [hinp]; exact except_mapError_eq_ok hdec
   · rw [hinp]; exact except_mapError_eq_ok hacc
-  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; dsimp only; exact except_mapError_eq_ok hmode
   · rw [hinp]; exact except_mapError_eq_ok hrd
   · rw [hinp]
 
@@ -9277,19 +9277,19 @@ private theorem frontWithHints_spec {env : Ixon.V3.Env} {sidecar : Src.Hints}
     (h : frontWithHints env sidecar extraProposals roots limits noInlineAddrs opts = .ok fr) :
     fr.input.env = env ∧
     Src.KernelFront.accept env limits = .ok fr.input.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
     Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
     fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
   unfold frontWithHints at h
   obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
-  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
-  cases u
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
   obtain ⟨hinp, hrel, hrun⟩ := frontOfCfg_spec h
   refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
   · rw [hinp]; rfl
@@ -9306,7 +9306,7 @@ theorem frontWithGuesses_spec {bytes : ByteArray} {equations : Lean.Json} {roots
     (h : frontWithGuesses bytes equations roots limits noInlineAddrs opts extraProposals = .ok fr) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
     Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
     Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
     fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
@@ -9334,7 +9334,7 @@ theorem frontAutoWithGuesses_spec {bytes : ByteArray} {embeddedGuesses : Array S
     (h : frontAutoWithGuesses bytes embeddedGuesses roots limits noInlineAddrs opts = .ok fr) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
     Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
     Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
     fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
@@ -10347,8 +10347,6 @@ def frontAutoGrounded (bytes : ByteArray) (roots : List String := [])
   let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     s!"ingress: kernel: {r.report}"
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    s!"ingress: mode-check: {r.report}"
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
@@ -10357,16 +10355,18 @@ def frontAutoGrounded (bytes : ByteArray) (roots : List String := [])
     if opts.inlineAddrs.isEmpty then baseProposals
     else appendInlineProposals baseProposals opts.inlineAddrs
   let seedHints : Src.Hints := { roots := namedRoots, proposals }
+  let groundedHints : Src.Hints :=
+    { roots := namedRoots, proposals := filterGroundedProposals pins proposals }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
     s!"ingress: decode: {m}"
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := Recheck.modeCheckEqns groundedHints }).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
   let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
     s!"ingress: ingress: {m}"
   let p := { p with known := { pins } }
   let p := { p with known := Src.Pinned.known p }
   let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
     s!"ingress: faithful: {m}"
-  let groundedHints : Src.Hints :=
-    { roots := namedRoots, proposals := filterGroundedProposals pins proposals }
   let input : Recheck.Input :=
     { env, hints := groundedHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
   let fr ← frontOfInput input noInlineAddrs opts
@@ -10462,7 +10462,7 @@ theorem frontGrounded_spec {bytes : ByteArray} {equations : Lean.Json} {roots : 
     refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
     · rw [hinp]; exact except_mapError_eq_ok hdec
     · rw [hinp]; exact except_mapError_eq_ok hacc
-    · rw [hinp]; exact except_mapError_eq_ok hmode
+    · rw [hinp]; dsimp only; exact except_mapError_eq_ok hmode
     · rw [hinp]; exact except_mapError_eq_ok hrd
     · rw [hinp]
 
@@ -10486,7 +10486,7 @@ theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
     (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
     Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
     Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
     fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
@@ -10502,9 +10502,9 @@ theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
   obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
   cases u
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
   obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
@@ -10513,7 +10513,7 @@ theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
   refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
   · rw [hinp]; exact except_mapError_eq_ok hdec
   · rw [hinp]; exact except_mapError_eq_ok hacc
-  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; dsimp only; exact except_mapError_eq_ok hmode
   · rw [hinp]; exact except_mapError_eq_ok hrd
   · rw [hinp]
 

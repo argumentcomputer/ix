@@ -299,7 +299,7 @@ private def isOfNatVar (resolve : UInt64 → Option _root_.Ixon.Expr)
   match spineUnshared resolve 64 e [] with
   | (.ref rIdx us, args) =>
     us.isEmpty && args.size == 1 &&
-      refAt rIdx == ofNatAddr? &&
+      ofNatAddr?.isSome && refAt rIdx == ofNatAddr? &&
       isVar resolve (args[0]!) idx
   | _ => false
 
@@ -326,25 +326,31 @@ private def quickRejectStandaloneTyp (typ : _root_.Ixon.Expr) : Bool :=
         | _ => true
     | _ => true
 
-/-- Whether `rhs` is a trivial self-call `f v₀ … vₖ₋₁` where every argument is a bare
-LHS bound variable `< k` (filters out reflexivity `f x = f x` and commutativity lemmas
-like `Nat.add x y = Nat.add y x` which `checkEqn` unconditionally rejects under `FE-3`). -/
-private def isTrivialSelfRhs (resolve : UInt64 → Option _root_.Ixon.Expr)
+/-- Peel `.share` and `let` wrappers to reach the head expression of an equation RHS. -/
+private def stripLetBody (resolve : UInt64 → Option _root_.Ixon.Expr) :
+    Nat → _root_.Ixon.Expr → _root_.Ixon.Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    match unshare resolve 64 e with
+    | .letE _ _ _ _ b => stripLetBody resolve fuel b
+    | e' => e'
+
+/-- Whether `rhs` is an unguarded self-call `f e₀ … eₘ` at its root (after peeling `.share` and
+`let` wrappers). Filters out reflexivity `f x = f x`, commutativity lemmas like
+`Nat.add x y = Nat.add y x`, and unconditionally divergent self-rewrites such as
+`ByteArray.utf8DecodeChar? b i = ByteArray.utf8DecodeChar? (b.extract i (i + 4)) 0`, which
+would loop infinitely under unfolding. -/
+private def isUnguardedSelfRhs (resolve : UInt64 → Option _root_.Ixon.Expr)
     (refAt : UInt64 → Option Ixon.Address) (blockAddr? : Option Ixon.Address)
-    (fAddr : Ixon.Address) (k : Nat) (rhs : _root_.Ixon.Expr) : Bool :=
-  let (head, args) := spineUnshared resolve 2048 rhs []
-  let headIsF := match head with
-    | .ref idx _ => refAt idx == some fAddr
-    | .recur idx _ =>
-      match blockAddr? with
-      | some ba => V3.defnProjAddr ba idx == fAddr
-      | none => false
-    | _ => false
-  if !headIsF || args.size != k then false
-  else args.all fun a =>
-    match unshare resolve 64 a with
-    | .var j => j.toNat < k
-    | _ => false
+    (fAddr : Ixon.Address) (rhs : _root_.Ixon.Expr) : Bool :=
+  let (head, _) := spineUnshared resolve 2048 (stripLetBody resolve 2048 rhs) []
+  match head with
+  | .ref idx _ => refAt idx == some fAddr
+  | .recur idx _ =>
+    match blockAddr? with
+    | some ba => V3.defnProjAddr ba idx == fAddr
+    | none => false
+  | _ => false
 
 /-! ## Candidate theorem classification -/
 
@@ -354,6 +360,13 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
+  /-- Pinned `UInt64`, `Nat.div`, `Nat.mod`, and `Nat.sub` addresses for `Table.statementWordOps`. -/
+  u64Type? : Option Ixon.Address
+  natDiv? : Option Ixon.Address
+  natMod? : Option Ixon.Address
+  natSub? : Option Ixon.Address
+  /-- Optional project-local `IxCC.BigNat.LimbOps` pins (`discoverWithLimbs`). -/
+  limbOps : AddrMap LimbOp
   /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
   the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
   arrayOps : List Ixon.Address
@@ -362,18 +375,25 @@ private structure PinIndex where
   natRepTo? : Option Ixon.Address
   natRepOf? : Option Ixon.Address
 
-private def PinIndex.of (pins : Pins) : PinIndex :=
+private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
   let wordOps := pins.wordOps.foldl (init := (AddrMap.empty : AddrMap (Width × WordOp)))
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
+  let u64Type? := (pins.wordTypes.lookup .w64).map Pinned.addrOfNat
+  let natDiv? := (pins.prims.lookup .div).map Pinned.addrOfNat
+  let natMod? := (pins.prims.lookup .mod).map Pinned.addrOfNat
+  let natSub? := (pins.prims.lookup .sub).map Pinned.addrOfNat
+  let limbOps := limbPins.ops.foldl (init := (AddrMap.empty : AddrMap LimbOp))
+    fun m (op, n) => m.insert (Pinned.addrOfNat n) op
   let arrayOps := Table.ArrayPins.fixed.arrayOps.filterMap fun (op, n) =>
     if op == .mk then none else some (Pinned.addrOfNat n)
   let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
   let natRepTo? := (Table.ArrayPins.fixed.arrayOp? .toLimbs).map Pinned.addrOfNat
   let natRepOf? := (Table.ArrayPins.fixed.arrayOp? .ofLimbs).map Pinned.addrOfNat
-  { eqAddr?, wordOps, wordOfNat, arrayOps, arrayToList?, natRepTo?, natRepOf? }
+  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, limbOps,
+    arrayOps, arrayToList?, natRepTo?, natRepOf? }
 
 /-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
 left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
@@ -445,13 +465,135 @@ private def classifyNatRepTheorem (pidx : PinIndex)
     | _, _ => none
   return { kind := .array, subject, theorem? := some thmAddr }
 
-/-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word` or `.eqn`
-`Proposal` without touching its proof term. -/
+/-- Check whether `(k, eqTy, lhsArgs, rhs)` matches the coarse syntactic shape of one of
+`Table.statementWordOps` at width 64 (`mulWideHi` at arity 2; `addCarryLo`, `addCarryOut`,
+`subBorrowLo`, `subBorrowOut` at arity 3). Untrusted pre-filter: every emitted `.word` proposal
+is still checked term-for-term by `Table.checkWord` / `Table.checkStatementWord`. -/
+private def isStatementWordShape (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address)
+    (k : Nat) (eqTy : _root_.Ixon.Expr) (lhsArgs : Array _root_.Ixon.Expr)
+    (rhs : _root_.Ixon.Expr) : Bool :=
+  match pidx.u64Type?, pidx.wordOfNat.lookup .w64 with
+  | some u64Type, some u64OfNat =>
+    let eqTyOk := match spineUnshared resolve 64 eqTy [] with
+      | (.ref tyIdx tyUs, tyArgs) => tyUs.isEmpty && tyArgs.isEmpty && refAt tyIdx == some u64Type
+      | _ => false
+    if !eqTyOk then false
+    else
+      let lhsOk :=
+        if k == 2 && lhsArgs.size == 2 then
+          isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 1 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 0
+        else if k == 3 && lhsArgs.size == 3 then
+          isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[0]!) 2 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[1]!) 1 &&
+            isOfNatVar resolve refAt (some u64OfNat) (lhsArgs[2]!) 0
+        else false
+      if !lhsOk then false
+      else
+        match spineUnshared resolve 64 rhs [] with
+        | (.ref ofIdx ofUs, ofArgs) =>
+          if ofUs.isEmpty && ofArgs.size == 1 && refAt ofIdx == some u64OfNat then
+            match spineUnshared resolve 64 (ofArgs[0]!) [] with
+            | (.ref inIdx inUs, inArgs) =>
+              if !inUs.isEmpty || inArgs.size != 2 then false
+              else match refAt inIdx with
+                | none => false
+                | some inAddr =>
+                  if k == 2 then pidx.natDiv? == some inAddr
+                  else pidx.natMod? == some inAddr || pidx.natDiv? == some inAddr ||
+                    pidx.natSub? == some inAddr
+            | _ => false
+          else false
+        | _ => false
+  | _, _ => false
+
+/-- Pinned `(subject, theorem)` pairs for the three non-recursive `Ix.Compile.StringEquations`
+replacements (`String.length`, `String.decEq`, `ByteArray.validateUTF8`) under Lean 4.34.1.
+Untrusted pre-filter only: `Table.checkEqn` still validates every emitted proposal term-for-term. -/
+private def pinnedStringEqns : List (Ixon.Address × Ixon.Address) :=
+  [ (Pinned.addrOfNat 0xee0f8d432fa54dbd4717136a7c0b45421fa4ee8629426e704f983082572204e6,
+     Pinned.addrOfNat 0xcba8d19f0dc55f79bf2480abf67e2b7eda5ac6a7a17d9c023488f90323348dc6),
+    (Pinned.addrOfNat 0xf799ab07a9dc29e3c2d7492e21262e4f38752fd6b00c6813fb14039748e6185e,
+     Pinned.addrOfNat 0x214f8804892b1842280bed545ac968e743fa662e3120a9d7b45e96734032ad08),
+    (Pinned.addrOfNat 0x524e32bb31c0c6eff9e3bc2a96a6b5574573e1d62e691fa6d7d6a611ae48e0cc,
+     Pinned.addrOfNat 0x8b6fbccd4b7739ad6d710a5fe4ad151ec01b590a4c1bab827a826b0a216e73b2) ]
+
+private def isPinnedStringEqn (subject thm : Ixon.Address) : Bool :=
+  pinnedStringEqns.any fun (s, t) => s == subject && t == thm
+
+/-- One classified theorem record: either a direct proposal (`.word`, `.limb`, `.array`) or a
+candidate `.eqn` unfolding proposal paired with the constant addresses referenced in its RHS. -/
+private inductive Discovered where
+  | direct (prop : Proposal)
+  | eqn (prop : Proposal) (selfRef : Bool) (rhsRefs : Array Ixon.Address)
+
+/-- Structurally recursive, share-memoized linear scan collecting all `.ref` indices and `.recur`
+member addresses reachable from `rhs`. Every `.share` slot is expanded at most once. -/
+private def collectRhsRefsAux (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (blockAddr? : Option Ixon.Address) :
+    Nat → List _root_.Ixon.Expr → Array Bool → Array Bool → List Ixon.Address →
+    Array Bool × List Ixon.Address
+  | 0, _, _, seenRef, mutRefs => (seenRef, mutRefs)
+  | _ + 1, [], _, seenRef, mutRefs => (seenRef, mutRefs)
+  | fuel + 1, e :: rest, seenShare, seenRef, mutRefs =>
+    match e with
+    | .ref idx _ =>
+      let i := idx.toNat
+      let seenRef' := if i < seenRef.size then seenRef.set! i true else seenRef
+      collectRhsRefsAux resolve blockAddr? fuel rest seenShare seenRef' mutRefs
+    | .recur mIdx _ =>
+      let mutRefs' := match blockAddr? with
+        | some ba => V3.defnProjAddr ba mIdx :: mutRefs
+        | none => mutRefs
+      collectRhsRefsAux resolve blockAddr? fuel rest seenShare seenRef mutRefs'
+    | .share idx =>
+      let i := idx.toNat
+      if seenShare.getD i true then
+        collectRhsRefsAux resolve blockAddr? fuel rest seenShare seenRef mutRefs
+      else
+        let seenShare' := seenShare.set! i true
+        match resolve idx with
+        | some e' =>
+          collectRhsRefsAux resolve blockAddr? fuel (e' :: rest) seenShare' seenRef mutRefs
+        | none =>
+          collectRhsRefsAux resolve blockAddr? fuel rest seenShare' seenRef mutRefs
+    | .app f a =>
+      collectRhsRefsAux resolve blockAddr? fuel (f :: a :: rest) seenShare seenRef mutRefs
+    | .lam t b | .all t b =>
+      collectRhsRefsAux resolve blockAddr? fuel (t :: b :: rest) seenShare seenRef mutRefs
+    | .letE _ _ t v b =>
+      collectRhsRefsAux resolve blockAddr? fuel (t :: v :: b :: rest) seenShare seenRef mutRefs
+    | .prj _ _ x =>
+      collectRhsRefsAux resolve blockAddr? fuel (x :: rest) seenShare seenRef mutRefs
+    | _ =>
+      collectRhsRefsAux resolve blockAddr? fuel rest seenShare seenRef mutRefs
+
+private def collectRhsRefs (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address) (blockAddr? : Option Ixon.Address)
+    (numSharing numRefs fuel : Nat) (rhs : _root_.Ixon.Expr) : Array Ixon.Address :=
+  let (seenRef, mutRefs) :=
+    collectRhsRefsAux resolve blockAddr? fuel [rhs]
+      (Array.replicate numSharing false) (Array.replicate numRefs false) []
+  Id.run do
+    let mut out : Array Ixon.Address := #[]
+    for i in [0:numRefs] do
+      if seenRef.getD i false then
+        if let some a := refAt i.toUInt64 then
+          out := out.push a
+    for a in mutRefs do
+      if !out.contains a then
+        out := out.push a
+    return out
+
+/-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word`, `.limb`, or `.eqn`
+candidate without touching its proof term. -/
 private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
     (resolve : UInt64 → Option _root_.Ixon.Expr)
     (refAt : UInt64 → Option Ixon.Address)
-    (blockAddr? : Option Ixon.Address)
-    (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
+    (blockAddr? : Option Ixon.Address) (numSharing numRefs fuel : Nat)
+    (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Discovered := do
   let eqAddr ← pidx.eqAddr?
   let (k, body) := stripAlls resolve 2048 0 typ
   let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
@@ -464,7 +606,8 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
     | .ref fIdx us => (refAt fIdx).map (·, us)
     | .recur mIdx us => blockAddr?.map fun ba => (V3.defnProjAddr ba mIdx, us)
     | _ => none
-  -- 1. Check fixed-width word equations (`ProposalKind.word`) first.
+  -- 1. Check fixed-width word equations (`ProposalKind.word`), project-local hardware limb
+  -- equations (`ProposalKind.limb`), and statement-named 64-bit word ops (`Table.statementWordOps`).
   if lvls == 0 && fus.isEmpty then
     if let some (w, op) := pidx.wordOps[fAddr]? then
       if op.isPrimitive then
@@ -481,7 +624,32 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
                 isOfNatVar resolve refAt ofNatAddr? (lhsArgs[1]!) 0
             else false
         if wordMatch then
-          return { kind := .word, subject := fAddr, theorem? := some thmAddr }
+          return .direct { kind := .word, subject := fAddr, theorem? := some thmAddr }
+    else if let some op := pidx.limbOps[fAddr]? then
+      let u64OfNat? := pidx.wordOfNat.lookup .w64
+      let limbMatch := match op with
+        | .clz64 =>
+          k == 1 && lhsArgs.size == 1 && isOfNatVar resolve refAt u64OfNat? (lhsArgs[0]!) 0
+        | .mulWide64 =>
+          k == 2 && lhsArgs.size == 2 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[0]!) 1 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[1]!) 0
+        | .divWide64 =>
+          k == 4 && lhsArgs.size == 4 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[0]!) 3 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[1]!) 2 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[2]!) 1 &&
+            isVar resolve (lhsArgs[3]!) 0
+        | .addCarry64 | .subBorrow64 =>
+          k == 3 && lhsArgs.size == 3 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[0]!) 2 &&
+            isOfNatVar resolve refAt u64OfNat? (lhsArgs[1]!) 1 &&
+            isVar resolve (lhsArgs[2]!) 0
+      if limbMatch then
+        return .direct { kind := .limb, subject := fAddr, theorem? := some thmAddr }
+    else if isStatementWordShape pidx resolve refAt k (eqArgs[0]!) lhsArgs rhs &&
+        isSafeDefnWithLvls env fAddr 0 then
+      return .direct { kind := .word, subject := fAddr, theorem? := some thmAddr }
   -- 2. Check unfolding equations (`ProposalKind.eqn`): LHS must be `f #k-1 … #0`.
   guard (fus.size == lvls.toNat && lhsArgs.size == k)
   let varsOk := Id.run do
@@ -491,8 +659,10 @@ private def classifyTheorem (env : V3.Env) (pidx : PinIndex)
     return true
   guard varsOk
   guard (isSafeDefnWithLvls env fAddr lvls)
-  guard (!isTrivialSelfRhs resolve refAt blockAddr? fAddr k rhs)
-  return { kind := .eqn, subject := fAddr, theorem? := some thmAddr }
+  guard (!isUnguardedSelfRhs resolve refAt blockAddr? fAddr rhs)
+  let rhsRefs := collectRhsRefs resolve refAt blockAddr? numSharing numRefs fuel rhs
+  let selfRef := rhsRefs.contains fAddr
+  return .eqn { kind := .eqn, subject := fAddr, theorem? := some thmAddr } selfRef rhsRefs
 
 /-- Scan the `sharing` and `refs` tables starting at the current cursor, returning
 `(sharingOffsets, refsOffset, numRefs)`. When `recordSharing = false`, sharing entries
@@ -530,10 +700,11 @@ private def refSliceAt (bytes : ByteArray) (refsOffset numRefs : Nat) (i : UInt6
   else none
 
 /-- Inspect one standalone safe theorem record (`bytes[0] == 0xD0`, low nibble of
-`bytes[1]` == `0x09`), without decoding its proof term. -/
+`bytes[1]` == `0x09`), without decoding its proof term. Array and nat-rep equations are
+classified disjointly from `.eqn` proposals so a pinned array theorem is never emitted twice. -/
 private def inspectStandaloneThm (env : V3.Env) (pidx : PinIndex)
-    (thmAddr : Ixon.Address) (bytes : ByteArray) : Array Proposal :=
-  let m : _root_.Ixon.GetM (Array Proposal) := do
+    (thmAddr : Ixon.Address) (bytes : ByteArray) : Array Discovered :=
+  let m : _root_.Ixon.GetM (Array Discovered) := do
     -- Byte 0 is 0xD0, byte 1 is flags; start at byte 2 (`lvls`).
     let lvls := (← _root_.Ixon.getTagN 0).value
     let typ ← _root_.Ixon.getExpr
@@ -545,9 +716,12 @@ private def inspectStandaloneThm (env : V3.Env) (pidx : PinIndex)
     let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
     let resolve := if needShare then shareAt bytes offsets else fun _ => none
     let refAt := refSliceAt bytes refsOffset numRefs
-    return (classifyArrayTheorem pidx resolve refAt thmAddr lvls typ).toArray ++
-      (classifyNatRepTheorem pidx resolve refAt thmAddr lvls typ).toArray ++
-      (classifyTheorem env pidx resolve refAt none thmAddr lvls typ).toArray
+    if let some ap := classifyArrayTheorem pidx resolve refAt thmAddr lvls typ then
+      return #[.direct ap]
+    if let some np := classifyNatRepTheorem pidx resolve refAt thmAddr lvls typ then
+      return #[.direct np]
+    let fuel := bytes.size * 2 + 1024
+    return (classifyTheorem env pidx resolve refAt none offsets.size numRefs fuel thmAddr lvls typ).toArray
   match m.run { bytes, idx := 2 } with
   | .ok p _ => p
   | .error _ _ => #[]
@@ -555,8 +729,8 @@ private def inspectStandaloneThm (env : V3.Env) (pidx : PinIndex)
 /-- Inspect a `.muts` block for any safe theorem members, skipping all non-theorem
 expressions and all proof terms. -/
 private def inspectMutsBlock (env : V3.Env) (pidx : PinIndex)
-    (blockAddr : Ixon.Address) (bytes : ByteArray) : Array Proposal :=
-  let m : _root_.Ixon.GetM (Array Proposal) := do
+    (blockAddr : Ixon.Address) (bytes : ByteArray) : Array Discovered :=
+  let m : _root_.Ixon.GetM (Array Discovered) := do
     let tag ← _root_.Ixon.getTagN 4
     unless tag.flag == V3.Constant.FLAG_MUTS do return #[]
     let count := tag.value.toNat
@@ -582,13 +756,17 @@ private def inspectMutsBlock (env : V3.Env) (pidx : PinIndex)
     let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
     let resolve := if needShare then shareAt bytes offsets else fun _ => none
     let refAt := refSliceAt bytes refsOffset numRefs
-    let mut out : Array Proposal := #[]
+    let fuel := bytes.size * 2 + 1024
+    let mut out : Array Discovered := #[]
     for (mIdx, lvls, typ) in thms do
       let thmAddr := V3.defnProjAddr blockAddr mIdx
-      out := out ++ (classifyArrayTheorem pidx resolve refAt thmAddr lvls typ).toArray
-      out := out ++ (classifyNatRepTheorem pidx resolve refAt thmAddr lvls typ).toArray
-      if let some prop := classifyTheorem env pidx resolve refAt (some blockAddr) thmAddr lvls typ then
-        out := out.push prop
+      if let some ap := classifyArrayTheorem pidx resolve refAt thmAddr lvls typ then
+        out := out.push (.direct ap)
+      else if let some np := classifyNatRepTheorem pidx resolve refAt thmAddr lvls typ then
+        out := out.push (.direct np)
+      else if let some item :=
+          classifyTheorem env pidx resolve refAt (some blockAddr) offsets.size numRefs fuel thmAddr lvls typ then
+        out := out.push item
     return out
   match m.run { bytes, idx := 0 } with
   | .ok ps _ => ps
@@ -618,27 +796,124 @@ private def cmpProposal (a b : Proposal) : Ordering :=
     | o => o
   | o => o
 
-/-- **Fast `O(#theorems)` auto-discovery** over a decoded `Ixon.V3.Env`: scans theorem
+/-- Structurally recursive frontier BFS checking whether `target` is reachable in `adj` starting
+from `frontier`. Terminates in at most `fuel` BFS levels and visits every vertex at most once. -/
+private def bfsReaches (adj : Array (Array Nat)) (target : Nat) :
+    Nat → Array Bool → List Nat → Bool
+  | 0, _, _ => false
+  | _ + 1, _, [] => false
+  | fuel + 1, vis, frontier =>
+    let (hit, vis', next) := frontier.foldl (init := (false, vis, ([] : List Nat)))
+      fun (hit, vis, next) u =>
+        if hit then (true, vis, next)
+        else
+          (adj.getD u #[]).foldl (init := (false, vis, next)) fun (h, v, nx) w =>
+            if h || w == target then (true, v, nx)
+            else if v.getD w true then (false, v, nx)
+            else (false, v.set! w true, w :: nx)
+    if hit then true
+    else bfsReaches adj target fuel vis' next
+
+/-- Filter `.eqn` candidates to genuine recursive unfolding equations (plus pinned
+`IxStringEquations` pairs):
+1. Self-reference dominance: whenever a subject has at least one direct self-recursive candidate
+   (`f` appears in its RHS), non-self-recursive competing rewrite lemmas for `f` (such as
+   `List.concat_eq_append`, `List.foldl_eq_foldlM`, `List.reverseAux_eq_append`) are dropped.
+2. Cycle characterization (Lean 4's `PreDefinition` elaborator partitions definitions into
+   strongly-connected cliques before compiling recursion): a non-self-recursive `.eqn` candidate
+   for `f` is kept iff its RHS can reach `f` through the surviving `.eqn` reference graph (capturing
+   all mutually recursive definitions while rejecting non-recursive `.eq_1` and rewrite lemmas such
+   as `Bool.cond_eq_ite`, `Int.negOfNat_eq`, or zeta-reduced `let`-duplicating `.eq_1` lemmas). -/
+private def filterEqnCandidates (cands : Array (Proposal × Bool × Array Ixon.Address)) :
+    Array Proposal := Id.run do
+  let mut hasSelfRef : AddrMap Bool := {}
+  for (prop, selfRef, _) in cands do
+    if selfRef then
+      hasSelfRef := hasSelfRef.insert prop.subject true
+  let mut surviving : Array (Proposal × Bool × Array Ixon.Address) := Array.mkEmpty cands.size
+  let mut hasMutual : Bool := false
+  for item@(prop, selfRef, _) in cands do
+    let isPinnedStr := match prop.theorem? with
+      | some thm => isPinnedStringEqn prop.subject thm
+      | none => false
+    if selfRef || isPinnedStr then
+      surviving := surviving.push item
+    else if hasSelfRef[prop.subject]? != some true then
+      surviving := surviving.push item
+      hasMutual := true
+  if !hasMutual then
+    return surviving.map (·.1)
+  -- Assign dense vertex ids to all surviving `.eqn` subjects and build directed RHS adjacency.
+  let mut subjId : AddrMap Nat := {}
+  let mut nextId : Nat := 0
+  for (prop, _, _) in surviving do
+    if (subjId[prop.subject]?).isNone then
+      subjId := subjId.insert prop.subject nextId
+      nextId := nextId + 1
+  let mut adj : Array (Array Nat) := Array.replicate nextId #[]
+  for (prop, _, rhsRefs) in surviving do
+    if let some u := subjId[prop.subject]? then
+      let mut row := adj.getD u #[]
+      for r in rhsRefs do
+        if let some v := subjId[r]? then
+          if !row.contains v then
+            row := row.push v
+      adj := adj.set! u row
+  let mut out : Array Proposal := Array.mkEmpty surviving.size
+  for (prop, selfRef, rhsRefs) in surviving do
+    let isPinnedStr := match prop.theorem? with
+      | some thm => isPinnedStringEqn prop.subject thm
+      | none => false
+    if selfRef || isPinnedStr then
+      out := out.push prop
+    else if let some src := subjId[prop.subject]? then
+      let mut vis := Array.replicate nextId false
+      let mut starts : List Nat := []
+      let mut directHit := false
+      for r in rhsRefs do
+        if let some v := subjId[r]? then
+          if v == src then
+            directHit := true
+          else if !vis.getD v true then
+            vis := vis.set! v true
+            starts := v :: starts
+      if directHit || bfsReaches adj src nextId vis starts then
+        out := out.push prop
+  return out
+
+/-- **Fast `O(#theorems)` auto-discovery with optional project-local `LimbPins`**: scans theorem
 records inspecting ONLY their statement types (`d.typ`, never loading proof terms),
-emitting `.array`, `.word` and `.eqn` proposals in canonical deterministic order. The records are
-scanned in address order (`env.consts` lists them so: `Src.AddrMap`, "Order"), and the
-proposals are then sorted by kind, subject and theorem (`Src.msort`, structural: `Array.qsort`
-recursed well-foundedly, which no kernel evaluates; on proposals no two of which tie, the
-same order). -/
-def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
-  let pidx := PinIndex.of pins
+emitting `.array`, `.word`, `.limb`, and `.eqn` proposals in canonical deterministic order. The
+records are scanned in address order (`env.consts` lists them so: `Src.AddrMap`, "Order"), and
+the proposals are then sorted by kind, subject and theorem (`Src.msort`, structural: `Array.qsort`
+recursed well-foundedly, which no kernel evaluates; on proposals no two of which tie, the same
+order). -/
+def discoverWithLimbs (env : V3.Env) (pins : Pins) (limbPins : Pinned.LimbPins) :
+    Array Proposal := Id.run do
+  let pidx := PinIndex.of pins limbPins
   if pidx.eqAddr?.isNone then return #[]
-  let mut found : Array Proposal := #[]
+  let mut direct : Array Proposal := #[]
+  let mut eqnCands : Array (Proposal × Bool × Array Ixon.Address) := #[]
   for (addr, bytes) in env.consts do
     if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 then
       -- Standalone definition: only inspect safe theorems (`low nibble == 0x09`).
       if (bytes.get! 1 &&& 0x0F) == 0x09 then
-        found := found ++ inspectStandaloneThm env pidx addr bytes
+        for item in inspectStandaloneThm env pidx addr bytes do
+          match item with
+          | .direct p => direct := direct.push p
+          | .eqn p selfRef rhsRefs => eqnCands := eqnCands.push (p, selfRef, rhsRefs)
     else if bytes.size ≥ 1 && (bytes.get! 0 >>> 4) == V3.Constant.FLAG_MUTS then
-      let ps := inspectMutsBlock env pidx addr bytes
-      if !ps.isEmpty then
-        found := found ++ ps
+      for item in inspectMutsBlock env pidx addr bytes do
+        match item with
+        | .direct p => direct := direct.push p
+        | .eqn p selfRef rhsRefs => eqnCands := eqnCands.push (p, selfRef, rhsRefs)
+  let found := direct ++ filterEqnCandidates eqnCands
   return (msort (fun a b => cmpProposal a b == .lt) found.toList).toArray
+
+/-- **Fast `O(#theorems)` auto-discovery** over a decoded `Ixon.V3.Env` (`discoverWithLimbs` with
+no project-local `LimbPins`). -/
+def discover (env : V3.Env) (pins : Pins) : Array Proposal :=
+  discoverWithLimbs env pins {}
 
 /-! ## The `Nat` library's candidate entries -/
 

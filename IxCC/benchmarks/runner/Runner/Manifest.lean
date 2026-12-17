@@ -140,4 +140,26 @@ def lirKernels : List (String × String) := [("fib", "fib"), ("sum-loop", "sumLo
 def expand (template : List String) (subst : List (String × String)) : List String :=
   template.map fun word => subst.foldl (fun w (k, v) => w.replace ("{" ++ k ++ "}") v) word
 
+/-- Resolve the `--root` argument for `fixture` in closure directory `dir`: when
+`dir/corpus.json` lists an address for `fixture`'s root, return `NAME=<64-hex>` so
+anonymous `.ixe` closures resolve without any `.equations.json` sidecar; otherwise
+return `fixture.entryName` (resolved from named `.ixe` §4/§5 metadata). -/
+def resolveClosureRoot (dir : System.FilePath) (fixture : Fixture) : IO String := do
+  let corpus := dir / "corpus.json"
+  if ← corpus.pathExists then
+    try
+      let j ← IO.ofExcept (Json.parse (← IO.FS.readFile corpus))
+      let fixtures ← IO.ofExcept ((j.getObjVal? "fixtures").bind (·.getArr?))
+      for fx in fixtures do
+        if (fx.getObjValAs? String "name").toOption == some fixture.name then
+          let roots ← IO.ofExcept ((fx.getObjVal? "roots").bind (·.getArr?))
+          let chosen? :=
+            roots.find? (fun r => (r.getObjValAs? String "name").toOption == some fixture.entryName)
+            |>.orElse fun _ => roots[0]?
+          if let some r := chosen? then
+            if let (.ok nm, .ok addr) := (r.getObjValAs? String "name", r.getObjValAs? String "address") then
+              return s!"{nm}={addr}"
+    catch _ => pure ()
+  return fixture.entryName
+
 end Runner

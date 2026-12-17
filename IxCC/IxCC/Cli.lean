@@ -1110,9 +1110,6 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
   let acc ← lift fun _ =>
     (Src.KernelFront.accept env limits).mapError fun r =>
       { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
-  lift fun _ =>
-    (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-      { stage := .ingress, code := "mode-check", message := r.report }
   let pins := Src.KernelFront.pinsOfTable acc.table
   let (proposals, tAutoMs) ← timed (lift fun _ => .ok (Src.AutoHints.discover env pins))
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
@@ -1121,6 +1118,9 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
   let records ← lift fun _ =>
     (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
+  lift fun _ =>
+    (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+      { stage := .ingress, code := "mode-check", message := r.report }
   let p ← lift fun _ =>
     (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
       { stage := .ingress, code := "ingress", message := m }

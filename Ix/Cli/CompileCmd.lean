@@ -227,6 +227,9 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- (`--consts`, `--consts-file`, `--local`, `--module`); a whole environment
   -- gets them only with `--equations` (the cost there is not measured).
   -- `--no-equations` and `--no-word-equations` turn them off.
+  -- Realized theorems are embedded directly in the `.ixe` artifact (and
+  -- auto-discovered by `IxCC.Src.AutoHints`); `--equations-out` writes an
+  -- optional legacy JSON sidecar only when explicitly requested.
   for (on, off) in [("equations", "no-equations"), ("word-equations", "no-word-equations")] do
     if p.hasFlag on && p.hasFlag off then
       p.printError s!"error: --{on} and --{off} contradict each other"
@@ -263,11 +266,11 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       if postAdded > 0 then
         IO.println s!"[compile] circuit-guesses (post-equations): added {postAdded} companion declaration(s); {closed.length} constants"
       IO.println s!"[compile] equations: {found.size} unfolding theorem(s), {failed.size} failure(s); {closed.length} constants"
-      let sidecar := (p.flag? "equations-out").map (·.as! String)
-        |>.getD (outPath ++ ".equations.json")
-      let theorems := Ix.Compile.Equations.theorems (closed.map (·.1))
-      let payload := (Ix.Compile.Equations.toJson found theorems failed).pretty ++ "\n"
-      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)), some (sidecar, payload))
+      let sidecar? := (p.flag? "equations-out").map fun f =>
+        let theorems := Ix.Compile.Equations.theorems (closed.map (·.1))
+        let payload := (Ix.Compile.Equations.toJson found theorems failed).pretty ++ "\n"
+        (f.as! String, payload)
+      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)), sidecar?)
     else pure (leanEnv, constList, [], none)
 
   let totalConsts := constList.length
@@ -489,11 +492,11 @@ def compileCmd : Cli.Cmd :=
       "allow-partial" ;        "Allow writing the grounded subset despite requested compilation failures."
       anon           ;         "Strict-anonymous output: clear §4 names, §5 metadata, and §6 commitments after hint finalization."
       report         : String; "Write a machine-readable JSON compile report (`schemaVersion: 2`) to this path."
-      equations      ;         "Realize `f.eq_def` unfolding theorems to fixpoint and write `--equations-out` (default ON for selected closures)."
+      equations      ;         "Realize `f.eq_def` unfolding theorems to fixpoint into the `.ixe` (default ON for selected closures)."
       "no-equations" ;         "Realize no unfolding theorem and add no word equation."
       "word-equations" ;       "Include stored fixed-width word operation equations (default ON whenever equations are enabled)."
       "no-word-equations" ;    "Keep unfolding theorems but add no word equation."
-      "equations-out" : String; "Path for the equations sidecar JSON (`ix/compile-equations/2`; default `<out>.equations.json`)."
+      "equations-out" : String; "Optional legacy path to also write the equations sidecar JSON (`ix/compile-equations/2`)."
       "circuit-schedule-out" : String; "Path for the address-keyed CircuitSchedule sidecar JSON (`ixcc/circuit-schedule/1`)."
       "circuit-guesses-out"  : String; "Path for the address-keyed Tier-2 guess hints sidecar JSON (`ixcc/k1-equations/1`)."
 

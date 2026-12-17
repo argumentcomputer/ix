@@ -58,15 +58,15 @@ theorem ingressRoots_parts {env : Ixon.V3.Env} {chosen : Array (Ixon.Address × 
     (h : ingressRoots env chosen limits = .ok inp) :
     inp.env = env ∧
     Src.KernelFront.accept env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck inp.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
     inp.hints.proposals =
       Src.AutoHints.discover env (Src.KernelFront.pinsOfTable inp.kernel.acc.table) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
     inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env := by
   unfold ingressRoots at h
   obtain ⟨acc, hacc, h⟩ := bind_ok h
-  obtain ⟨_, hmode, h⟩ := bind_ok h
   obtain ⟨records, -, h⟩ := bind_ok h
+  obtain ⟨_, hmode, h⟩ := bind_ok h
   obtain ⟨p, -, h⟩ := bind_ok h
   obtain ⟨rd, hrd, h⟩ := bind_ok h
   cases h
@@ -80,7 +80,7 @@ theorem ingressAs_parts {envBytes : ByteArray} {target : Ixon.Address} {name : O
     Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
     inp.env.consts.contains target = true ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck inp.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
     inp.hints.proposals =
       Src.AutoHints.discover inp.env (Src.KernelFront.pinsOfTable inp.kernel.acc.table) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd := by
@@ -98,7 +98,7 @@ theorem ingress_parts {envBytes : ByteArray} {target : Ixon.Address}
     Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
     inp.env.consts.contains target = true ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck inp.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
     inp.hints.proposals =
       Src.AutoHints.discover inp.env (Src.KernelFront.pinsOfTable inp.kernel.acc.table) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd :=

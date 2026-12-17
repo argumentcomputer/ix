@@ -3593,7 +3593,7 @@ theorem grounded_driver_frontAutoCertified_nat {bytes : ByteArray} {roots : List
     {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
         .ok fr.input.env ∧
-      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
       GroundedFrontWitness.{w} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
       Correct.keyOf fr.input.kernel.acc target = some (Correct.keyMap fr.input.kernel.rd root) ∧
       Correct.SameDenotation.{w} fr.input.kernel.acc.env
@@ -3628,7 +3628,7 @@ theorem grounded_driver_frontAutoCertified_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaU
     {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
         .ok fr.input.env ∧
-      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
       GroundedFrontWitness.{u + 1} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
       StrongModelDenotesEqVSet hΩ fr.input.kernel.acc.env
         (Ix.Kernel.Expr.mkAppN (.const (Correct.keyMap fr.input.kernel.rd root) [])
@@ -3747,7 +3747,7 @@ theorem grounded_driver_frontAutoGrounded_nat {bytes : ByteArray} {roots : List 
     {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
         .ok fr.input.env ∧
-      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
       (∃ table,
         Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
         Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
@@ -3789,7 +3789,7 @@ theorem grounded_driver_frontAutoGrounded_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaUn
     {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
         .ok fr.input.env ∧
-      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
       (∃ table,
         Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
         Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧

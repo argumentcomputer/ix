@@ -1053,7 +1053,7 @@ theorem generalCertified_frontAutoGrounded_big_accepted_nat_firChain_VSet
     (hrom : r.RepresentsRom (decodedTraceROM compiled rom) result) :
     Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
         .ok fr.input.env ∧
-      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      Src.KernelFront.defaultModeCheck { fr.input.kernel.acc with eqns := Recheck.modeCheckEqns fr.input.hints } = .ok () ∧
       ∃ rootC : Src.CId,
         fr.levels.src.roots.head? = some (target, rootC) ∧
         GroundedFrontWitness.{u + 1} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧

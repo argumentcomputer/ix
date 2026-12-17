@@ -31,8 +31,8 @@ for b in "${BENCHES[@]}"; do
   fi
   if [ -x "$IX" ] && [ -x "$IXCC" ]; then
     (cd "$SCRIPT_DIR/src/lean" && "$IX" compile --no-build --consts worker --equations --word-equations \
-      --out "$OUT_DIR/ixcc/${b}.ixe" --equations-out "$OUT_DIR/ixcc/${b}.equations.json" "${b}.lean" >/dev/null)
-    "$IXCC" compile "$OUT_DIR/ixcc/${b}.ixe" --equations "$OUT_DIR/ixcc/${b}.equations.json" \
+      --out "$OUT_DIR/ixcc/${b}.ixe" "${b}.lean" >/dev/null)
+    "$IXCC" compile "$OUT_DIR/ixcc/${b}.ixe" \
       --root worker -o "$OUT_DIR/ixcc/${b}.o" --rc on --opt
     (cd "$REPO_ROOT/IxCC" && lake env lean --run IxCCTests/Sys/ThreadWrap.lean \
       --obj "$OUT_DIR/ixcc/${b}.o" -o "$OUT_DIR/bin/ixcc-mt/${b}")

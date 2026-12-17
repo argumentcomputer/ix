@@ -581,9 +581,16 @@ private def Tests.Cli.testCompileEquations : IO Unit := do
     let anon ← IO.ofExcept (Ixon.deEnv anonBytes)
     unless anon.named.isEmpty do
       throw <| IO.userError "compile --equations --anon: names in the anonymous artifact"
+    -- Default compile embeds equations into `.ixe` without writing a `<out>.equations.json` sidecar.
+    let noSidecar ← run "no-sidecar" #[]
+    if noSidecar.exitCode != 0 || (← (dir / "no-sidecar.ixe.equations.json").pathExists) then
+      throw <| IO.userError s!"compile without --equations-out: exit {noSidecar.exitCode} or unexpected .equations.json written"
     -- The default for a selected closure: the same associations, no word equation (the omega
     -- proof that reaches word operations is a theorem).
     let (defaultJson, defaultBytes) ← compile "default" #[]
+    let noSidecarBytes ← IO.FS.readBinFile (dir / "no-sidecar.ixe")
+    unless noSidecarBytes == defaultBytes do
+      throw <| IO.userError "compile without --equations-out produced different .ixe bytes"
     let (explicitJson, explicitBytes) ← compile "explicit" #["--equations", "--word-equations"]
     unless defaultJson == namedJson && explicitJson == namedJson && defaultBytes == explicitBytes do
       throw <| IO.userError s!"compile without flags differs from --equations: {defaultJson.compress}"

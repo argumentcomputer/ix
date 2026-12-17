@@ -198,14 +198,14 @@ def ingressRoots (env : Ixon.V3.Env) (chosen : Array (Ixon.Address × Option Str
     (limits : Ix.Kernel.Admission.Limits) : Except Err Input := do
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    { stage := .ingress, code := "mode-check", message := r.report }
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
     ingressErr "decode" m
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
   let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
     ingressErr "ingress" m
   let p := { p with known := { pins } }
