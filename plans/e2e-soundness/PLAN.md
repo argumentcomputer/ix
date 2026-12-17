@@ -133,7 +133,8 @@ changed, still in force:
    step counters. Several need a cold build of IxCK and IxCCAiur.
 3. K1: the host projection port with R29's fixes, and the x86 removal.
 4. K2 and K3 in parallel; then the K4 decision from the counters.
-5. Owner decisions in section 8 that are still open.
+5. Owner decisions in section 8 that are still open. Of revision 4's four, only decision 23
+   (annotation removal) is open, and it waits for the counters.
 
 **Reference material outside the tree.** Lean v4.34.1 kernel sources are read from the
 `v4.34.1` tag of a lean4 clone (`git show v4.34.1:src/kernel/<file>`: `inductive.cpp`,
@@ -205,6 +206,9 @@ The ten rules in `AGENTS.md` section 2 on the branch. The ones that shape this p
 | IxVM-A stays, as a fully proved alternate route and a possible bootstrap for IxCC | owner, 2026-12-17 |
 | Binder annotations are removed only on a measured win for both soundness and performance | owner, 2026-12-17 |
 | The x86 checker of `a89e4e41` is removed if unused; it is unused | owner, 2026-12-17 |
+| One inductive route for every block, unless a big performance overhead is measured (decision 20) | owner, 2026-12-17 |
+| Old Rust-compiler `.ixe` files are not supported; the Ix frontend's blocks are (decision 21) | owner, 2026-12-17 |
+| Breaking changes to constant addresses are acceptable if annotation removal goes ahead (decision 22) | owner, 2026-12-17 |
 
 ## 4. Done so far
 
@@ -797,7 +801,7 @@ items 1 or 3 (R31 §2).
 | Today | 0.5 | Notes |
 |---|---|---|
 | Modeled route: prover-supplied models on channel 7, model generator, universe remap, auxiliary keys, projection rewrite | One checked inductive route, with gate G | D13, R30 |
-| Native route for single blocks, a second positivity implementation | The same one route, subject to a circuit measurement at one block | D13 §6 |
+| Native route for single blocks, a second positivity implementation | The same one route, unless a circuit measurement at one block shows a big overhead (decision 20) | D13 §6 |
 | Full normalisation under projections in every core | One cheap flag in host, `Silent`, `CoreFast`, `CoreFinal` | D15; host port reviewed in R29 |
 | Host budgets 100,000, circuit budgets 2^62 − 1 | Loop budgets aligned; overall `checkFuel` kept separate | D15 §4 |
 | Binder annotations and certificates | Removed only on a measured win (K4) | D14 |
@@ -908,11 +912,16 @@ Items 2, 4, 5, 6 and 8 need a cold build of IxCK and IxCCAiur.
      syntactically (R31 items 1 to 3);
    - the executed member-freeness scan (D13 §1.3).
 4. The first-order twin of the installer, its equality proof and the rules-tier inversion.
-5. Measure one single block in the circuit. If not slower, route single blocks through the
-   same installer and delete the native pair (about 45k lines).
+5. Measure one single block in the circuit. Unless that shows a big performance overhead,
+   route single blocks through the same installer and delete the native pair (about 45k
+   lines; decision 20).
 6. Delete the modeled route, channel 7, the model generator, the universe remap, the
    auxiliary keys and the projection rewrite.
-7. Outside the kernel, first: the Ix frontend's K-flag rule (R30 G1).
+7. Outside the kernel, first: the Ix frontend's K-flag rule (R30 G1). The frontend's blocks
+   are supported and checked in their stored order (decision 21).
+8. Records carrying `Named.original`, written only by the retired Rust compiler, are refused,
+   and the tolerance classes kept for them (`Ix/KernelFidelity/Reader.lean:793-826`) are
+   deleted (decision 21).
 
 Size: about 101k lines imported; 26k to 48k authored or changed (D13 §7.1).
 
@@ -941,9 +950,9 @@ enforcing; non-vacuity over the decoded input and a byte-level "a stream proving
 rejected" corollary (R31 item 9).
 
 **K6. One rotation.** `ixvm-c`, `aggregation-c`, `ixvm-a`, `aggregation-a`, the closure and
-refinement manifests, the IxCC ledger. If K4 changes compiled binder data, every constant
-with a binder gets a new content address, so existing `.ixe` files, claims and proofs are
-regenerated once.
+refinement manifests, the IxCC ledger. If K4 goes ahead, compiled binder data changes, every
+constant with a binder gets a new content address, and existing `.ixe` files, claims and
+proofs are regenerated once (decision 22: accepted).
 
 #### IxVM-A (owner: stays, fully proved; scoped in D16)
 
@@ -1101,21 +1110,20 @@ differ from, or add to, this session's.
   performance (W9 K4).
 - The kernel is fixed once for 0.5; the x86 checker is removed.
 
-**New open decisions from revision 4.**
+**Decisions 20 to 23, raised by revision 4; the owner's answers (2026-12-17).**
 
-- 20. **One inductive route.** Send single blocks through the new installer too and delete
-  the native route (about 45k lines), if the single-block circuit measurement holds.
-  Recommended: yes; otherwise positivity is implemented twice.
-- 21. **Other producers.** Whether the 0.5 verifiers must accept inductive blocks not
-  produced by the Lean-to-Ixon compiler: old `.ixe` files from the retired Rust compiler
-  (records carrying `Named.original`), and blocks from the Ix language frontend, which orders
-  members canonically and has its own K-flag rule. Recommended: refuse the legacy records;
-  fix the frontend's K rule and check its blocks in their stored order.
-- 22. **Compiled binder data, only if K4 goes ahead.** Keep the bytes (a new compile-side
-  annotator, since the kernel's annotation pass is deleted) or let them change, which changes
-  the content address of every constant with a binder and so invalidates existing `.ixe`
-  files, claims and proofs once. Recommended: decide with K4.
-- 23. **K4 itself**, from K0's counters. It must be decided before IxVM-A's part of K3
+- 20. **One inductive route. Decided: yes.** Single blocks go through the new installer and
+  the native route is deleted (about 45k lines), unless the single-block circuit measurement
+  shows a big performance overhead. Otherwise positivity is implemented twice.
+- 21. **Other producers. Decided.** Old `.ixe` files from the retired Rust compiler (records
+  carrying `Named.original`) are not supported: the 0.5 verifiers refuse them, and the
+  tolerance classes kept for them go. Blocks from the Ix language frontend are supported:
+  its K-flag rule is fixed, and its blocks are checked in their stored order.
+- 22. **Compiled binder data, only if K4 goes ahead. Decided:** the bytes may change.
+  Breaking changes are acceptable where needed, so the content address of every constant
+  with a binder changes once, and existing `.ixe` files, claims and proofs are regenerated.
+  No compile-side annotator is written to keep the old bytes.
+- 23. **K4 itself. Waits for K0's counters.** It must be decided before IxVM-A's part of K3
   starts.
 
 Decisions 1 to 3, 5 to 8, 11 to 13, 18 and 19 are still open as written below.
