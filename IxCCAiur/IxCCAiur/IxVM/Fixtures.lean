@@ -1752,6 +1752,10 @@ private def wF52EvilAddr : DigestWords := mkTestAddr 562
 private def wF52HelperAddr : DigestWords := mkTestAddr 563
 private def wF52AdvTrampAddr : DigestWords := mkTestAddr 564
 private def wF52AdvGoodAddr : DigestWords := mkTestAddr 565
+private def wF52T0Addr : DigestWords := mkTestAddr 566
+private def wF52T1Addr : DigestWords := mkTestAddr 567
+private def wF52R0Addr : DigestWords := mkTestAddr 568
+private def wF52R1Addr : DigestWords := mkTestAddr 569
 
 private def wF52BlkConst : WConstant :=
   let ind0 : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
@@ -1794,6 +1798,14 @@ private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
 
 #guard
   let stF52 : LoadedEnv :=
+    recordLoadedConst { addr := wF52R1Addr, c := wF52AdvGoodConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52R0Addr, c := wF52AdvGoodConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52T1Addr, c := wF52AdvGoodConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
+    recordLoadedConst { addr := wF52T0Addr, c := wF52AdvGoodConst, hintTag := 0,
+                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
     recordLoadedConst { addr := wF52AdvGoodAddr, c := wF52AdvGoodConst, hintTag := 0,
                         usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
     recordLoadedConst { addr := wF52AdvTrampAddr, c := wF52AdvTrampConst, hintTag := 0,
@@ -1812,29 +1824,40 @@ private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
     { models := [(digestWordsToByteList wF52BlkAddr, payload)] }
   let mkStore (payload : ByteList) : IxCCAiur.IxVM.Store :=
     { emptyStoreForCtrl with advice := blobTrieInsert .empty wF52BlkAddr payload }
-  -- Positive baseline: honest advice `[advGood]` with `asmSet = {evil}`
-  let payGood := mkF52Payload wF52RecAddr [wF52AdvGoodAddr]
-    wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr
+  let goodAdvList := [wF52AdvGoodAddr, wF52T0Addr, wF52T1Addr, wF52R0Addr, wF52R1Addr]
+  -- Positive baseline: honest advice with distinct model slots and `asmSet = {evil}`
+  let payGood := mkF52Payload wF52RecAddr goodAdvList
+    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
   let okGoodPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let okGoodStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmEvil).ok
   -- Exploit 1: 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`)
-  let payTramp := mkF52Payload wF52RecAddr [wF52AdvTrampAddr]
-    wF52AdvTrampAddr wF52AdvTrampAddr wF52AdvTrampAddr wF52AdvTrampAddr
+  let payTramp := mkF52Payload wF52RecAddr [wF52AdvTrampAddr, wF52T0Addr, wF52T1Addr, wF52R0Addr, wF52R1Addr]
+    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
   let rejTrampPure := !(loadModelAdvicePure (mkPureStore payTramp) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let rejTrampStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payTramp) default wF52BlkAddr stF52 asmEvil).ok
   -- Exploit 2a: direct `asmSet` smuggling via `pHead.advice` (`evil ∈ asmSet` in `advice`)
-  let paySmugAdv := mkF52Payload wF52RecAddr [wF52AdvGoodAddr, wF52EvilAddr]
-    wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr wF52AdvGoodAddr
+  let paySmugAdv := mkF52Payload wF52RecAddr (wF52EvilAddr :: goodAdvList)
+    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
   let rejSmugAdvPure := !(loadModelAdvicePure (mkPureStore paySmugAdv) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let rejSmugAdvStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore paySmugAdv) default wF52BlkAddr stF52 asmEvil).ok
   -- Exploit 2b: direct `asmSet` smuggling via `recBlock ∈ asmSet`
   let rejSmugRecPure := !(loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmRec).ok
   let rejSmugRecStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmRec).ok
-  -- Positive control 4: pure closed advice record colliding by content hash with `asmSet`
+  -- Positive control 4: pure closed auxiliary advice record colliding by content hash with `asmSet`
   -- (e.g. a modeled inductive's 2-ctor tag enum hashing identically to `Bool ∈ asmSet`) is ACCEPTED
   let asmGood : AddrNatTrie := addrSetInsert .empty wF52AdvGoodAddr
   let okPureCollisionPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmGood).ok
   let okPureCollisionStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmGood).ok
+  -- Negative control 5: duplicate model slot address is REJECTED
+  let payDupSlot := mkF52Payload wF52RecAddr goodAdvList
+    wF52T0Addr wF52T0Addr wF52R0Addr wF52R1Addr
+  let rejDupPure := !(loadModelAdvicePure (mkPureStore payDupSlot) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
+  let rejDupStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payDupSlot) default wF52BlkAddr stF52 asmEvil).ok
+  -- Negative control 6: model slot outside `pHead.advice` is REJECTED
+  let payMissingSlot := mkF52Payload wF52RecAddr [wF52T0Addr, wF52T1Addr, wF52R0Addr]
+    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
+  let rejMissingPure := !(loadModelAdvicePure (mkPureStore payMissingSlot) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
+  let rejMissingStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payMissingSlot) default wF52BlkAddr stF52 asmEvil).ok
   -- Direct disjointness helper check
   let okDisj := addrListDisjointFrom asmEvil [wF52RecAddr, wF52AdvGoodAddr] &&
     !addrListDisjointFrom asmEvil [wF52RecAddr, wF52EvilAddr] &&
@@ -1844,6 +1867,8 @@ private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
   rejSmugAdvPure && rejSmugAdvStore &&
   rejSmugRecPure && rejSmugRecStore &&
   okPureCollisionPure && okPureCollisionStore &&
+  rejDupPure && rejDupStore &&
+  rejMissingPure && rejMissingStore &&
   okDisj
 
 -- 34h (P1-1 & P1-2 / F44 Gap 4 — Negative & positive controls):
@@ -2163,5 +2188,130 @@ private def wModProjRecConst : WConstant :=
   let okRecNotPromoStore := checkNoPromo (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjRecAddr] .empty [] false)
   okDefPure && okDefStore && okDPrjPure && okDPrjStore && okMutsPure && okMutsStore &&
   okRecNotPromoPure && okRecNotPromoStore
+
+-- Negative control: channel-7 `modelKeys` universe-parameter collapse & native-route bypass
+-- 1) `wSingletonToDeclPreWith` rejects `remapLarge = true` when `d.lvls ≠ indLvls + 1`,
+--    and rejects `.axio` / `.opaq` entries in `modelKeys`.
+#guard
+  let a2 := mkTestAddr 701
+  let c2 : WConstant :=
+    { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 2,
+                      typ := .sort 0, value := .sort 0 },
+      sharing := [], refs := [], univs := [.zero, .var 0, .var 1], binders := [] }
+  let mkBadLarge := addrModelInsert .empty a2
+    { key := Ix.Kernel.auxKey (keyOfAddr default (mkTestAddr 702)) .model, remapLarge := true, indLvls := 0 }
+  let mkGoodLarge := addrModelInsert .empty a2
+    { key := Ix.Kernel.auxKey (keyOfAddr default (mkTestAddr 702)) .model, remapLarge := true, indLvls := 1 }
+  let cAx : WConstant :=
+    { info := .axio { isUnsafe := false, lvls := 0, typ := .sort 0 },
+      sharing := [], refs := [], univs := [.zero], binders := [] }
+  let mkPlain := addrModelInsert .empty a2
+    { key := Ix.Kernel.auxKey (keyOfAddr default (mkTestAddr 702)) .model, remapLarge := false, indLvls := 0 }
+  (wSingletonToDeclPreWith default mkBadLarge a2 c2 .opaque .empty).isNone &&
+  (wSingletonToDeclPreWith default mkGoodLarge a2 c2 .opaque .empty).isSome &&
+  (wSingletonToDeclPreWith default mkPlain a2 cAx .opaque .empty).isNone
+
+-- 2) End-to-end `IxCCAiur.IxVM.verify` rejects a false theorem `S : D.{0,1}` even when supplied
+--    channel-7 advice targeting a beta-redex nested inductive `B` (`((fun _ => T) (Box T)) → T`)
+--    with `recModels = [D]` (both with unloaded dummy slots and with `D` in `pHead.advice`).
+private def c1EqBlk : Ixon.Constant :=
+  let eqTyp : Ixon.Expr :=
+    .leanAll (.sort 1) (.leanAll (.var 0) (.leanAll (.var 1) (.sort 0)))
+  let reflTyp : Ixon.Expr :=
+    .leanAll (.sort 1) (.leanAll (.var 0)
+      (.app (.app (.app (.recur 0 #[1]) (.var 1)) (.var 0)) (.var 0)))
+  ⟨.muts #[.indc ⟨false, 1, 2, 1, eqTyp, #[⟨false, 1, 0, 2, 0, .inherited, reflTyp⟩]⟩],
+    #[], #[], #[.zero, .var 0], #[]⟩
+private def c1EqIPrj : Ixon.Constant := ⟨.iPrj ⟨0, realConstAddr c1EqBlk⟩, #[], #[], #[], #[]⟩
+private def c1DefD : Ixon.Constant :=
+  let eqU : Ixon.Expr := .ref 0 #[1]
+  let eqV : Ixon.Expr := .ref 0 #[2]
+  let piU : Ixon.Expr :=
+    .leanAll (.sort 1) (.leanAll (.var 0) (.leanAll (.var 1)
+      (.app (.app (.app eqU (.var 2)) (.var 1)) (.var 0))))
+  let piV : Ixon.Expr :=
+    .leanAll (.sort 2) (.leanAll (.var 0) (.leanAll (.var 1)
+      (.app (.app (.app eqV (.var 2)) (.var 1)) (.var 0))))
+  ⟨.defn ⟨.defn, .safe, {}, 2, .sort 0, .leanAll piU piV⟩,
+    #[], #[realConstAddr c1EqIPrj], #[.zero, .var 0, .var 1], #[]⟩
+private def c1BetaBlk : Ixon.Constant :=
+  let betaArg : Ixon.Expr :=
+    .app (.leanLam (.sort 1) (.recur 0 #[])) (.app (.ref 0 #[0]) (.recur 0 #[]))
+  let mkTyp : Ixon.Expr := .leanAll betaArg (.recur 0 #[])
+  ⟨.muts #[.indc ⟨false, 0, 0, 0, .sort 1, #[⟨false, 0, 0, 0, 1, .inherited, mkTyp⟩]⟩],
+    #[], #[realConstAddr boxIPrj], #[.zero, .succ .zero], #[]⟩
+private def c1BetaIPrj : Ixon.Constant := ⟨.iPrj ⟨0, realConstAddr c1BetaBlk⟩, #[], #[], #[], #[]⟩
+private def c1BetaCPrj : Ixon.Constant := ⟨.cPrj ⟨0, 0, realConstAddr c1BetaBlk⟩, #[], #[], #[], #[]⟩
+private def c1BetaRec : Ixon.Constant :=
+  let tRef : Ixon.Expr := .ref 0 #[]
+  let mkRef : Ixon.Expr := .ref 1 #[]
+  let motTy : Ixon.Expr := .leanAll tRef (.sort 0)
+  let minTy : Ixon.Expr :=
+    .leanAll tRef (.leanAll (.app (.var 1) (.var 0)) (.app (.var 2) (.app mkRef (.var 1))))
+  let recTyp : Ixon.Expr :=
+    .leanAll motTy (.leanAll minTy (.leanAll tRef (.app (.var 2) (.var 0))))
+  let rhs : Ixon.Expr :=
+    .leanLam motTy (.leanLam minTy (.leanLam tRef
+      (.app (.app (.var 1) (.var 0))
+        (.app (.app (.app (.recur 0 #[0]) (.var 2)) (.var 1)) (.var 0)))))
+  ⟨.recr ⟨false, false, 1, 0, 0, 1, 1, recTyp, #[⟨1, rhs⟩]⟩,
+    #[], #[realConstAddr c1BetaIPrj, realConstAddr c1BetaCPrj], #[.var 0], #[]⟩
+private def c1FalseS : Ixon.Constant :=
+  let pi0 : Ixon.Expr :=
+    .leanAll (.sort 0) (.leanAll (.var 0) (.leanAll (.var 1)
+      (.app (.app (.app (.ref 2 #[0]) (.var 2)) (.var 1)) (.var 0))))
+  let d01 : Ixon.Expr := .ref 1 #[0, 1]
+  let val : Ixon.Expr := .app (.leanLam (.sort 1) (.leanLam pi0 (.var 0))) (.ref 0 #[])
+  ⟨.defn ⟨.thm, .safe, {}, 0, d01, val⟩,
+    #[], #[realConstAddr c1BetaIPrj, realConstAddr c1DefD, realConstAddr c1EqIPrj],
+    #[.zero, .succ .zero], #[]⟩
+
+#guard
+  let sEqBlk := sealConst c1EqBlk
+  let sEqIPrj := sealConst c1EqIPrj
+  let sD := sealConst c1DefD
+  let sBBlk := sealConst c1BetaBlk
+  let sBIPrj := sealConst c1BetaIPrj
+  let sBCPrj := sealConst c1BetaCPrj
+  let sR := sealConst c1BetaRec
+  let sS := sealConst c1FalseS
+  let mkWord (kv : ByteList × ByteList) := (digestWordsOfByteList kv.1, kv.2)
+  let mkChk (target : ByteList) : ByteList :=
+    byteListAppend (byteListOfNatList [228, 4, 4])
+      (byteListAppend (prependDigestWords specDigestWords (byteListAppend emptyRoleAddr (.cons 0 .nil)))
+        (byteListAppend target (.cons 0 .nil)))
+  let consts := [mkWord sealedBoxBlk, mkWord sealedBoxProj, mkWord sEqBlk, mkWord sEqIPrj,
+    mkWord sD, mkWord sBBlk, mkWord sBIPrj, mkWord sBCPrj, mkWord sR, mkWord sS]
+  let roles := [mkWord (emptyRoleAddr, emptyRoleBytes)]
+  let runV (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
+    let d := IxCCAiur.IxVM.blake3PureWords p.claim
+    IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+  -- Attack A: unloaded dummy type/ctor/iota slots + `recModels = [D]`
+  let payA :=
+    prependDigestWords (digestWordsOfByteList sR.1) <|
+    ByteList.cons 0 <| ByteList.cons 0 <|
+    prependDigestWords (mkTestAddr 711) <|
+    prependDigestWords (mkTestAddr 712) <|
+    prependDigestWords (digestWordsOfByteList sD.1) <|
+    prependDigestWords (mkTestAddr 713) .nil
+  -- Attack B: smuggle `D` and non-defn `sEqIPrj`/`sBIPrj`/`sBCPrj` into `pHead.advice`
+  let payB :=
+    prependDigestWords (digestWordsOfByteList sR.1) <|
+    ByteList.cons 4 <|
+    prependDigestWords (digestWordsOfByteList sEqIPrj.1) <|
+    prependDigestWords (digestWordsOfByteList sBIPrj.1) <|
+    prependDigestWords (digestWordsOfByteList sD.1) <|
+    prependDigestWords (digestWordsOfByteList sBCPrj.1) <|
+    ByteList.cons 0 <|
+    prependDigestWords (digestWordsOfByteList sEqIPrj.1) <|
+    prependDigestWords (digestWordsOfByteList sBIPrj.1) <|
+    prependDigestWords (digestWordsOfByteList sD.1) <|
+    prependDigestWords (digestWordsOfByteList sBCPrj.1) .nil
+  let blkW := digestWordsOfByteList sBBlk.1
+  let claimS := mkChk sS.1
+  runV { claim := claimS, roles, consts } == 0 &&
+  runV { claim := claimS, roles, consts, advice := [(blkW, payA)] } == 0 &&
+  runV { claim := claimS, roles, consts, advice := [(blkW, payB)] } == 0 &&
+  runV { claim := mkChk sD.1, roles, consts } == 1
 
 end IxCCAiur.IxVM.Fixtures

@@ -527,6 +527,7 @@ theorem buildDeclsFromLoaded_decl_typed {rt : WRoleTable} {st : LoadedEnv}
   dsimp only at h
   split at h; · exact nomatch h
   rename_i ds' pre1 hbl
+  split at h; · exact nomatch h
   have hdsEq : ds = ds' := by
     split at h
     · cases h; rfl
