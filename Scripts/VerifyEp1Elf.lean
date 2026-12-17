@@ -46,7 +46,9 @@ private structure ProfileSpec where
 -- Both profiles pin, inside the compiled binary, BLAKE3 of the 1-hop `compiled-trace-v1` outer
 -- key bytes whose `shrinker_vk_digest` `tools/formal-aiur.keys` pins (`OuterCompiledPinned`);
 -- `lake exe ep1-pinned-keys` ties the two and evaluates the theorem's `outerKeyCheck` hypothesis
--- on those keys. Only the public claim commitment requires independent validation.
+-- on those keys. The ELF does NOT bind the inner aggregation verifying key, the Ix statement
+-- digest, or `ClaimPolicy` — use `Scripts/Ep1/MakeEp1Frame.lean` (or `MakeEp1Tiling2Frame.lean`
+-- for 4-hop) to enforce the pinned inner key and `--expected-claim-digest`, or run `ix verify`.
 -- The four Route D pins of each profile are the output of `--derive-pins` for these Lean pins.
 private def lookupProfile? : String → Option ProfileSpec
   | "compact" => some {
@@ -410,10 +412,10 @@ def run (args : List String) : IO UInt32 := do
     IO.println s!"A modeled exit 0 printing #1 implies strict {shortProfile} acceptance under the pinned outer key."
     if prof.isTiling2 then
       IO.println "The 124-bit ROM conclusion is about the terminal outer circuit only, and also needs the key checks:"
-      IO.println "lake exe ep1-tiling2-pinned-keys evaluates outerKeyCheckPinnedVk; the fixed-root hypothesis is evaluated by no run."
+      IO.println "OuterCompact.outerKeyChecksPinnedVk runs in ix verify; the fixed-root hypothesis is evaluated by no run."
     else
       IO.println "The 124-bit ROM conclusion also needs outerKeyCheck of that key, which lake exe ep1-pinned-keys evaluates."
-    IO.println "Bind the intended public claims independently."
+    IO.println "The ELF binds only the outer verifying key; bind the inner aggregation key digest, expected claim digest, and ClaimPolicy independently (e.g. via Scripts/Ep1/MakeEp1Frame.lean / MakeEp1Tiling2Frame.lean or ix verify)."
     if opts.checkDigest then
       let digestsText ← IO.FS.readFile (root / "Scripts/Ep1/elf-digests.txt")
       let want? := lookupExpectedDigest digestsText digestKey
