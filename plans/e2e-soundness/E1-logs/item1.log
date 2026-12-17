@@ -1,0 +1,82 @@
+producer: loadSharedIxonEnv 130158 ms, consts=4381, model payloads=123, model records=141, assumed binding=false
+| claim | verdict | verify ms | sizes |
+| --- | --- | --- | --- |
+    (running Check PTree: consts=4302)
+| Check PTree | accept | 374 | consts=4302 advice=119 digestOk=true |
+    drivers: trie true (273 ms), interleaved true (289 ms); keys 46/46, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check PTree.root: consts=4305)
+| Check PTree.root | accept | 389 | consts=4305 advice=119 digestOk=true |
+    drivers: trie true (289 ms), interleaved true (302 ms); keys 49/49, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check ATree: consts=4309)
+| Check ATree | accept | 704 | consts=4309 advice=119 digestOk=true |
+    drivers: trie true (605 ms), interleaved true (613 ms); keys 58/58, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check ATree.root: consts=4312)
+| Check ATree.root | accept | 774 | consts=4312 advice=119 digestOk=true |
+    drivers: trie true (595 ms), interleaved true (615 ms); keys 61/61, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check PEv: consts=4298)
+| Check PEv | accept | 160 | consts=4298 advice=119 digestOk=true |
+    drivers: trie true (94 ms), interleaved true (92 ms); keys 34/34, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat false/false
+    (running Check POd: consts=4298)
+| Check POd | accept | 156 | consts=4298 advice=119 digestOk=true |
+    drivers: trie true (84 ms), interleaved true (90 ms); keys 34/34, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat false/false
+    (running Check PEv.toNat: consts=4309)
+| Check PEv.toNat | accept | 269 | consts=4309 advice=119 digestOk=true |
+    drivers: trie true (168 ms), interleaved true (193 ms); keys 81/81, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check POd.toNat: consts=4309)
+| Check POd.toNat | accept | 274 | consts=4309 advice=119 digestOk=true |
+    drivers: trie true (176 ms), interleaved true (190 ms); keys 81/81, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check S: consts=4302)
+| Check S | accept | 386 | consts=4302 advice=119 digestOk=true |
+    drivers: trie true (274 ms), interleaved true (287 ms); keys 46/46, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check S.n: consts=4303)
+| Check S.n | accept | 942 | consts=4303 advice=119 digestOk=true |
+    drivers: trie true (509 ms), interleaved true (310 ms); keys 47/47, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check S.xs: consts=4303)
+| Check S.xs | accept | 874 | consts=4303 advice=119 digestOk=true |
+    drivers: trie true (478 ms), interleaved true (315 ms); keys 47/47, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check S.getN: consts=4304)
+| Check S.getN | accept | 865 | consts=4304 advice=119 digestOk=true |
+    drivers: trie true (478 ms), interleaved true (293 ms); keys 48/48, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check S.n_mk: consts=4304)
+| Check S.n_mk | accept | 867 | consts=4304 advice=119 digestOk=true |
+    drivers: trie true (482 ms), interleaved true (293 ms); keys 49/49, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check MA: consts=4300)
+| Check MA | accept | 157 | consts=4300 advice=119 digestOk=true |
+    drivers: trie true (82 ms), interleaved true (90 ms); keys 40/40, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check MA.a: consts=4301)
+| Check MA.a | accept | 283 | consts=4301 advice=119 digestOk=true |
+    drivers: trie true (119 ms), interleaved true (95 ms); keys 41/41, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check MB: consts=4300)
+| Check MB | accept | 163 | consts=4300 advice=119 digestOk=true |
+    drivers: trie true (83 ms), interleaved true (93 ms); keys 40/40, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check MB.val: consts=4304)
+| Check MB.val | accept | 299 | consts=4304 advice=119 digestOk=true |
+    drivers: trie true (129 ms), interleaved true (103 ms); keys 44/44, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check MA.getA: consts=4302)
+| Check MA.getA | accept | 286 | consts=4302 advice=119 digestOk=true |
+    drivers: trie true (119 ms), interleaved true (96 ms); keys 42/42, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check MA.a_mk: consts=4302)
+| Check MA.a_mk | accept | 284 | consts=4302 advice=119 digestOk=true |
+    drivers: trie true (122 ms), interleaved true (95 ms); keys 43/43, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check boolUser: consts=4272)
+| Check boolUser | accept | 94 | consts=4272 advice=118 digestOk=true |
+    drivers: trie true (26 ms), interleaved true (31 ms); keys 41/41, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check ordUser: consts=4273)
+| Check ordUser | accept | 75 | consts=4273 advice=118 digestOk=true |
+    drivers: trie true (13 ms), interleaved true (17 ms); keys 23/23, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check ordCmp: consts=4274)
+| Check ordCmp | accept | 717 | consts=4274 advice=118 digestOk=true |
+    drivers: trie true (560 ms), interleaved true (610 ms); keys 148/148, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check Pt: consts=4274)
+| Check Pt | accept | 58 | consts=4274 advice=119 digestOk=true |
+    drivers: trie true (4 ms), interleaved true (4 ms); keys 8/8, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running Check Pt.sum: consts=4277)
+| Check Pt.sum | accept | 109 | consts=4277 advice=119 digestOk=true |
+    drivers: trie true (41 ms), interleaved true (46 ms); keys 38/38, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running CheckEnv all subjects, no assumptions: consts=4438)
+| CheckEnv all subjects, no assumptions | accept | 8451 | consts=4438 advice=123 digestOk=true |
+    drivers: trie true (3797 ms), interleaved true (2086 ms); keys 310/310, onlyTrie 0 [], onlyInterleaved 0 [], differ 0 [], hasNat true/true
+    (running CheckEnv shard (frontier assumed): consts=4438)
+| CheckEnv shard (frontier assumed) | REJECT | 324 | consts=4438 advice=123 digestOk=true |
+    stage: compositional: runInterleavedWith none (order 221)
+    drivers: compositional (not compared)

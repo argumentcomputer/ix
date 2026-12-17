@@ -1,0 +1,17 @@
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    corner_rule_selfref.ndjson: Ix.LeanExport refuses it: /home/sam/repos/clones/lean/con-leche/tests/e2e/corner_rule_selfref.ndjson:35: expression: index 100 out of sequence, expected 22
+    forged Color.rec rule E1CL.Color.r: fun (motive : E1CL.Color -> Sort.{u}) (r : motive E1CL.Color.r) (b : motive E1CL.Color.b) => E1CL.Color.rec.{u} motive r b E1CL.Color.r
+    forged Color.rec rule E1CL.Color.b: fun (motive : E1CL.Color -> Sort.{u}) (r : motive E1CL.Color.r) (b : motive E1CL.Color.b) => E1CL.Color.rec.{u} motive r b E1CL.Color.b
+    Color (native, Lean's rules: control): producer 129227 ms, consts 4306, payloads 118
+| Color (native, Lean's rules: control) | Check E1CL.Color | ACCEPT (58 ms) | 1 decls, preOk true; trie kernel ok; reference fold ok |
+| Color (native, self-referential rules) | producer error: the certified Lean compile of shared closure failed: compileReport: recursor check failed: the recursor at member 0 of the record 69e3084139f9f3fa019cb32c188ada04d35197925ddc756960d205d50c542ae8, indexed under the inductive block at fcec4bdd1b328d5887b4b81a16fe1f889e7397a9a435d22ce08ae2896117913c, is not a published recursor of the family of E1CL.Color, published in that block | | |
+    forged MColor.rec rule E1CL.MColor.r: fun (motive_1 : E1CL.MColor -> Sort.{u}) (motive_2 : E1CL.MOther -> Sort.{u}) (r : motive_1 E1CL.MColor.r) (b : motive_1 E1CL.MColor.b) (o : forall (a._@._internal._hyg.0 : E1CL.MColor), (motive_1 a._@._internal._hyg.0) -> (motive_2 (E1CL.MOther.o a._@._internal._hyg.0))) => E1CL.MColor.rec.{u} motive_1 motive_2 r b o E1CL.MColor.r
+    forged MColor.rec rule E1CL.MColor.b: fun (motive_1 : E1CL.MColor -> Sort.{u}) (motive_2 : E1CL.MOther -> Sort.{u}) (r : motive_1 E1CL.MColor.r) (b : motive_1 E1CL.MColor.b) (o : forall (a._@._internal._hyg.0 : E1CL.MColor), (motive_1 a._@._internal._hyg.0) -> (motive_2 (E1CL.MOther.o a._@._internal._hyg.0))) => E1CL.MColor.rec.{u} motive_1 motive_2 r b o E1CL.MColor.b
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    MColor (modeled, Lean's rules: control): producer 135330 ms, consts 4315, payloads 119
+| MColor (modeled, Lean's rules: control) | Check E1CL.MColor | ACCEPT (139 ms) | 17 decls, preOk true; trie kernel ok; reference fold rejects decl 2/17: not implemented yet: units: a generated record of the unit at position 2 declares #e1a6d658192a, which the unit's closing declaration does not |
+    MColor (modeled, self-referential rules): producer 118472 ms, consts 4316, payloads 119
+| MColor (modeled, self-referential rules) | Check E1CL.MColor | ACCEPT (158 ms) | 17 decls, preOk true; trie kernel ok; reference fold rejects decl 2/17: not implemented yet: units: a generated record of the unit at position 2 declares #e1a6d658192a, which the unit's closing declaration does not |
+| MColor (modeled, self-referential rules) | Check E1CL.MColor.rec | ACCEPT (157 ms) | 17 decls, preOk true; trie kernel ok; reference fold rejects decl 2/17: not implemented yet: units: a generated record of the unit at position 2 declares #e1a6d658192a, which the unit's closing declaration does not |

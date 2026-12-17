@@ -1,0 +1,10 @@
+producer: loadSharedIxonEnv 129651 ms, consts=4381, model payloads=123, model records=141, assumed binding=false
+| claim | verdict | verify ms | sizes |
+| --- | --- | --- | --- |
+    (running CheckEnv all subjects, no assumptions: consts=4438)
+| CheckEnv all subjects, no assumptions | accept | 8389 | consts=4438 advice=123 digestOk=true |
+    (running CheckEnv shard (frontier assumed): consts=4438)
+| CheckEnv shard (frontier assumed) | REJECT | 330 | consts=4438 advice=123 digestOk=true |
+    stage: compositional: runInterleavedWith none (order 221)
+    diag: assumed 141 of order 221
+    diag: plan: buildOwnedDeclsAt none at owned order[22] E1Subjects.POd (iPrj 1)

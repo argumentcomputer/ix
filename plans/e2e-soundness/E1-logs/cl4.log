@@ -1,0 +1,23 @@
+    forged MutB.rec type: forall {motive_1 : E1CL.MutA -> Sort.{u}} {motive_2 : E1CL.MutB -> ((fun (x : Type.{u}) => x) Sort.{u})}, (motive_1 E1CL.MutA.a) -> (forall (a._@._internal._hyg.0 : E1CL.MutB), (motive_2 a._@._internal._hyg.0) -> (motive_1 (E1CL.MutA.mk a._@._internal._hyg.0))) -> (motive_2 E1CL.MutB.b) -> (forall (a._@._internal._hyg.0 : E1CL.MutA), (motive_1 a._@._internal._hyg.0) -> (motive_2 (E1CL.MutB.mk a._@._internal._hyg.0))) -> (forall (t : E1CL.MutB), motive_2 t)
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    MutA/MutB (modeled, Lean's recursors: control): producer 127102 ms, consts 4316, payloads 119
+    (building the witness for E1CL.MutA)
+    (witness built; running verify on E1CL.MutA)
+| MutA/MutB (modeled, Lean's recursors: control) | Check E1CL.MutA | ACCEPT (187 ms) | 16 decls, preOk true; trie kernel ok; reference fold rejects decl 2/16: not implemented yet: units: a generated record of the unit at position 2 declares #6934afd603e2, which the unit's closing declaration does not |
+    MutA/MutB (modeled, MutB.rec motive a beta-redex): producer 121205 ms, consts 4316, payloads 119
+    (building the witness for E1CL.MutA)
+    (witness built; running verify on E1CL.MutA)
+| MutA/MutB (modeled, MutB.rec motive a beta-redex) | Check E1CL.MutA | ACCEPT (193 ms) | 16 decls, preOk true; trie kernel ok; reference fold rejects decl 2/16: not implemented yet: units: a generated record of the unit at position 2 declares #6934afd603e2, which the unit's closing declaration does not |
+    (building the witness for E1CL.MutB.rec)
+    (witness built; running verify on E1CL.MutB.rec)
+| MutA/MutB (modeled, MutB.rec motive a beta-redex) | Check E1CL.MutB.rec | ACCEPT (191 ms) | 16 decls, preOk true; trie kernel ok; reference fold rejects decl 2/16: not implemented yet: units: a generated record of the unit at position 2 declares #6934afd603e2, which the unit's closing declaration does not |
+    TL recursors: rec motives 3, rec_1 major List, rec_2 major List
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    TL (nested, Lean's recursors: control): producer 119884 ms, consts 4314, payloads 119
+    (building the witness for E1CL.TL)
+    (witness built; running verify on E1CL.TL)
+| TL (nested, Lean's recursors: control) | Check E1CL.TL | ACCEPT (1219 ms) | 30 decls, preOk true; trie kernel ok; reference fold rejects decl 3/30: not implemented yet: units: a generated record of the unit at position 3 declares #0c1d8ae48d33, which the unit's closing declaration does not |
+| TL (rec_1/rec_2 renamed into each other) | producer error: the certified Lean compile of shared closure failed: compileReport: inductive input check failed: the input recursor E1CL.TL.rec_1 is not filed at its family's block and the motive its name gives it, with the block's members as its first carriers | | |
+| TL (extra rec_3 copy of rec_1) | producer error: the certified Lean compile of shared closure failed: compileReport: inductive input check failed: the compile block of E1CL.TL.rec_2 is not exactly its family's types and constructors, or its family's recursors, or the family has 2^63 members and auxiliary motives or more | | |

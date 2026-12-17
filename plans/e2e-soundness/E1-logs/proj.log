@@ -1,0 +1,10 @@
+producer: loadSharedIxonEnv 130233 ms, consts=4381, model payloads=123, model records=141, assumed binding=false
+S.n honest: [thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1, thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0]
+S.n swapped: [thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0, thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1]
+S.n diff: keys 47/47, only honest 0 [], only mutated 0 [], differ 4 [thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1, thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0]
+S.getN honest: [thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1, thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0]
+S.getN swapped: [thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0, thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1]
+S.getN diff: keys 48/48, only honest 0 [], only mutated 0 [], differ 4 [thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1, thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0]
+PTree.root honest: [thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1, thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0]
+PTree.root swapped: [thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0, thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1]
+PTree.root diff: keys 49/49, only honest 0 [], only mutated 0 [], differ 4 [thm #ab50df3020f7._model.proj_1.iota, defn #ab50df3020f7._model.proj_1, thm #ab50df3020f7._model.proj_0.iota, defn #ab50df3020f7._model.proj_0]

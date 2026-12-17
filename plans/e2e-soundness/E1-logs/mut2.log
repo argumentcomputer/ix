@@ -1,0 +1,191 @@
+producer: loadSharedIxonEnv 132141 ms, consts=4381, model payloads=123, model records=141, assumed binding=false
+modeled blocks with advice: [(PTree, true), (ATree, true), (PEv, true), (S, true), (MA, true)]
+| block | claim | mutation | verdict |
+| --- | --- | --- | --- |
+| PTree | PTree.root | honest | ACCEPT (374 ms) [final env vs honest: keys 49/49, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 1 ctors 1 recs 2 iotas 3 projModels 2 advice 25 witnesses 10
+| PTree | PTree.root | drop the payload | reject (59 ms) [prepare: none (validator 3)] |
+| PTree | PTree.root | empty payload | reject (53 ms) [prepare: none (validator 3)] |
+| PTree | PTree.root | typeModels[0] := Nat's record | reject (63 ms) [prepare: none (validator 3)] |
+| PTree | PTree.root | typeModels[0] := the block's own iPrj | reject (59 ms) [prepare: none (validator 3)] |
+| PTree | PTree.root | ctorModels[0] := the claim target | reject (60 ms) [prepare: none (validator 3)] |
+| PTree | PTree.root | swap iotas[0],[1] | reject (115 ms) [selfContained: planDeclsFinalFrom none (29 decls, preOk true)] |
+| PTree | PTree.root | swap typeModels[0] with ctorModels[0] | reject (109 ms) [selfContained: planDeclsFinalFrom none (29 decls, preOk true)] |
+| PTree | PTree.root | swap projModels[0],[1] | ACCEPT (381 ms) [final env vs honest: keys 49/49, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| PTree | PTree.root | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (338 ms) [selfContained: kernel rejects at decl 25/31 (defn), preOk true] |
+| PTree | PTree.root | recBlock := ATree's recBlock | reject (53 ms) [prepare: none (validator 3)] |
+| PTree | PTree.root | payload truncated to recBlock only | reject (53 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | honest | ACCEPT (708 ms) [final env vs honest: keys 61/61, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 1 ctors 1 recs 3 iotas 4 projModels 2 advice 30 witnesses 13
+| ATree | ATree.root | drop the payload | reject (54 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | empty payload | reject (54 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | typeModels[0] := Nat's record | reject (59 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | typeModels[0] := the block's own iPrj | reject (59 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | ctorModels[0] := the claim target | reject (64 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | swap iotas[0],[1] | reject (148 ms) [selfContained: planDeclsFinalFrom none (35 decls, preOk true)] |
+| ATree | ATree.root | swap typeModels[0] with ctorModels[0] | reject (127 ms) [selfContained: planDeclsFinalFrom none (35 decls, preOk true)] |
+| ATree | ATree.root | swap projModels[0],[1] | ACCEPT (698 ms) [final env vs honest: keys 61/61, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| ATree | ATree.root | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (654 ms) [selfContained: kernel rejects at decl 31/37 (defn), preOk true] |
+| ATree | ATree.root | recBlock := PTree's recBlock | reject (54 ms) [prepare: none (validator 3)] |
+| ATree | ATree.root | payload truncated to recBlock only | reject (54 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | honest | ACCEPT (270 ms) [final env vs honest: keys 81/81, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 2 ctors 3 recs 2 iotas 3 projModels 1 advice 18 witnesses 4
+| PEv | PEv.toNat | drop the payload | reject (52 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | empty payload | reject (53 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | typeModels[0] := Nat's record | reject (57 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | typeModels[0] := the block's own iPrj | reject (55 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | ctorModels[0] := the claim target | reject (56 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | swap ctorModels[0],[1] | reject (108 ms) [selfContained: planDeclsFinalFrom none (49 decls, preOk true)] |
+| PEv | PEv.toNat | swap iotas[0],[1] | reject (109 ms) [selfContained: planDeclsFinalFrom none (49 decls, preOk true)] |
+| PEv | PEv.toNat | swap typeModels[0],[1] | reject (107 ms) [selfContained: planDeclsFinalFrom none (49 decls, preOk true)] |
+| PEv | PEv.toNat | swap typeModels[0] with ctorModels[0] | reject (107 ms) [selfContained: planDeclsFinalFrom none (49 decls, preOk true)] |
+| PEv | PEv.toNat | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (205 ms) [selfContained: kernel rejects at decl 17/51 (defn), preOk true] |
+| PEv | PEv.toNat | recBlock := PTree's recBlock | reject (52 ms) [prepare: none (validator 3)] |
+| PEv | PEv.toNat | payload truncated to recBlock only | reject (54 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | honest | ACCEPT (857 ms) [final env vs honest: keys 49/49, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 1 ctors 1 recs 2 iotas 3 projModels 2 advice 25 witnesses 10
+| S | S.n_mk | drop the payload | reject (53 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | empty payload | reject (54 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | typeModels[0] := Nat's record | reject (57 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | typeModels[0] := the block's own iPrj | reject (56 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | ctorModels[0] := the claim target | reject (57 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | swap iotas[0],[1] | reject (210 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | swap typeModels[0] with ctorModels[0] | reject (247 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | swap projModels[0],[1] | ACCEPT (841 ms) [final env vs honest: keys 49/49, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| S | S.n_mk | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (807 ms) [selfContained: kernel rejects at decl 25/31 (defn), preOk false] |
+| S | S.n_mk | recBlock := ATree's recBlock | reject (53 ms) [prepare: none (validator 3)] |
+| S | S.n_mk | payload truncated to recBlock only | reject (54 ms) [prepare: none (validator 3)] |
+| S | S.n | honest | ACCEPT (874 ms) [final env vs honest: keys 47/47, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 1 ctors 1 recs 2 iotas 3 projModels 2 advice 25 witnesses 10
+| S | S.n | drop the payload | reject (52 ms) [prepare: none (validator 3)] |
+| S | S.n | empty payload | reject (53 ms) [prepare: none (validator 3)] |
+| S | S.n | typeModels[0] := Nat's record | reject (59 ms) [prepare: none (validator 3)] |
+| S | S.n | typeModels[0] := the block's own iPrj | reject (58 ms) [prepare: none (validator 3)] |
+| S | S.n | ctorModels[0] := the claim target | reject (56 ms) [prepare: none (validator 3)] |
+| S | S.n | swap iotas[0],[1] | reject (207 ms) [prepare: none (validator 3)] |
+| S | S.n | swap typeModels[0] with ctorModels[0] | reject (195 ms) [prepare: none (validator 3)] |
+| S | S.n | swap projModels[0],[1] | ACCEPT (850 ms) [final env vs honest: keys 47/47, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| S | S.n | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (815 ms) [selfContained: kernel rejects at decl 25/29 (defn), preOk false] |
+| S | S.n | recBlock := ATree's recBlock | reject (52 ms) [prepare: none (validator 3)] |
+| S | S.n | payload truncated to recBlock only | reject (52 ms) [prepare: none (validator 3)] |
+| S | S.getN | honest | ACCEPT (834 ms) [final env vs honest: keys 48/48, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 1 ctors 1 recs 2 iotas 3 projModels 2 advice 25 witnesses 10
+| S | S.getN | drop the payload | reject (53 ms) [prepare: none (validator 3)] |
+| S | S.getN | empty payload | reject (52 ms) [prepare: none (validator 3)] |
+| S | S.getN | typeModels[0] := Nat's record | reject (58 ms) [prepare: none (validator 3)] |
+| S | S.getN | typeModels[0] := the block's own iPrj | reject (56 ms) [prepare: none (validator 3)] |
+| S | S.getN | ctorModels[0] := the claim target | reject (58 ms) [prepare: none (validator 3)] |
+| S | S.getN | swap iotas[0],[1] | reject (206 ms) [prepare: none (validator 3)] |
+| S | S.getN | swap typeModels[0] with ctorModels[0] | reject (218 ms) [prepare: none (validator 3)] |
+| S | S.getN | swap projModels[0],[1] | ACCEPT (880 ms) [final env vs honest: keys 48/48, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| S | S.getN | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (821 ms) [selfContained: kernel rejects at decl 25/30 (defn), preOk false] |
+| S | S.getN | recBlock := ATree's recBlock | reject (55 ms) [prepare: none (validator 3)] |
+| S | S.getN | payload truncated to recBlock only | reject (53 ms) [prepare: none (validator 3)] |
+| MA | MB.val | honest | ACCEPT (291 ms) [final env vs honest: keys 44/44, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 2 ctors 3 recs 2 iotas 3 projModels 2 advice 20 witnesses 5
+| MA | MB.val | drop the payload | reject (54 ms) [prepare: none (validator 3)] |
+| MA | MB.val | empty payload | reject (53 ms) [prepare: none (validator 3)] |
+| MA | MB.val | typeModels[0] := Nat's record | reject (56 ms) [prepare: none (validator 3)] |
+| MA | MB.val | typeModels[0] := the block's own iPrj | reject (56 ms) [prepare: none (validator 3)] |
+| MA | MB.val | ctorModels[0] := the claim target | reject (57 ms) [prepare: none (validator 3)] |
+| MA | MB.val | swap ctorModels[0],[1] | reject (102 ms) [prepare: none (validator 3)] |
+| MA | MB.val | swap iotas[0],[1] | reject (109 ms) [prepare: none (validator 3)] |
+| MA | MB.val | swap typeModels[0],[1] | reject (105 ms) [prepare: none (validator 3)] |
+| MA | MB.val | swap typeModels[0] with ctorModels[0] | reject (102 ms) [prepare: none (validator 3)] |
+| MA | MB.val | swap projModels[0],[1] | ACCEPT (295 ms) [final env vs honest: keys 44/44, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| MA | MB.val | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (272 ms) [selfContained: kernel rejects at decl 19/26 (defn), preOk false] |
+| MA | MB.val | recBlock := PTree's recBlock | reject (52 ms) [prepare: none (validator 3)] |
+| MA | MB.val | payload truncated to recBlock only | reject (53 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | honest | ACCEPT (300 ms) [final env vs honest: keys 43/43, only honest 0 [], only mutated 0 [], differ 0 []] |
+    layout: types 2 ctors 3 recs 2 iotas 3 projModels 2 advice 20 witnesses 5
+| MA | MA.a_mk | drop the payload | reject (52 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | empty payload | reject (53 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | typeModels[0] := Nat's record | reject (56 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | typeModels[0] := the block's own iPrj | reject (58 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | ctorModels[0] := the claim target | reject (56 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | swap ctorModels[0],[1] | reject (102 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | swap iotas[0],[1] | reject (108 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | swap typeModels[0],[1] | reject (100 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | swap typeModels[0] with ctorModels[0] | reject (100 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | swap projModels[0],[1] | ACCEPT (289 ms) [final env vs honest: keys 43/43, only honest 0 [], only mutated 0 [], differ 4 [Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str
+    (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.K, Ix.Kernel.Name.str
+  (Ix.Kernel.Name.str (Ix.Kernel.Name.str (Ix.Kernel.Name.anonymous) "#]] |
+| MA | MA.a_mk | projModels[0] retyped to D → D (value unchanged, iota renamed) | reject (266 ms) [selfContained: kernel rejects at decl 19/25 (defn), preOk false] |
+| MA | MA.a_mk | recBlock := PTree's recBlock | reject (53 ms) [prepare: none (validator 3)] |
+| MA | MA.a_mk | payload truncated to recBlock only | reject (55 ms) [prepare: none (validator 3)] |
+| Pt | Pt.sum | honest (Pt has payload: true) | ACCEPT (106 ms) [final env vs honest: keys 38/38, only honest 0 [], only mutated 0 [], differ 0 []] |
+| Pt | Pt.sum | drop Pt's payload | ACCEPT (106 ms) [final env vs honest: keys 38/38, only honest 0 [], only mutated 0 [], differ 0 []] |
+| Pt | Pt.sum | S's payload under Pt's block | ACCEPT (106 ms) [final env vs honest: keys 38/38, only honest 0 [], only mutated 0 [], differ 0 []] |
+| Pt | Pt.sum | S's layout with typeModels := [Pt block] under Pt | ACCEPT (106 ms) [final env vs honest: keys 38/38, only honest 0 [], only mutated 0 [], differ 0 []] |
+| shard | CheckEnv | honest | ACCEPT (1727 ms) [final env vs honest: keys 260/260, only honest 0 [], only mutated 0 [], differ 0 []] |
+    assumption leaves: 30
+| shard | CheckEnv | omit assumed record rfl (defn, in order true, referenced by 2 owned) | reject (1109 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record Array (iPrj, in order true, referenced by 2 owned) | reject (167 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record ite (defn, in order true, referenced by 1 owned) | reject (1058 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record instOrdNat (defn, in order true, referenced by 1 owned) | reject (678 ms) [compositional: runInterleavedWith none (order 243)] |
+| shard | CheckEnv | omit assumed record E1Subjects.Pt.y (defn, in order true, referenced by 1 owned) | reject (1629 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record E1Subjects.S.mk (cPrj, in order true, referenced by 1 owned) | ACCEPT (1632 ms) [final env vs honest: keys 260/260, only honest 0 [], only mutated 0 [], differ 0 []] |
+| shard | CheckEnv | omit assumed record E1Subjects.MB.val.match_1 (defn, in order true, referenced by 1 owned) | reject (803 ms) [compositional: runInterleavedWith none (order 267)] |
+| shard | CheckEnv | omit assumed record instAddNat (defn, in order true, referenced by 1 owned) | reject (1662 ms) [compositional: runInterleavedWith none (order 266)] |
+| shard | CheckEnv | omit assumed record List (iPrj, in order true, referenced by 4 owned) | reject (121 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record Unit (defn, in order true, referenced by 1 owned) | reject (647 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record E1Subjects.Pt.x (defn, in order true, referenced by 1 owned) | reject (1656 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record E1Subjects.PEv.brecOn (defn, in order true, referenced by 1 owned) | reject (1666 ms) [compositional: runInterleavedWith none (order 269)] |
+| shard | CheckEnv | omit assumed record instDecidableEqBool (defn, in order true, referenced by 1 owned) | reject (1049 ms) [compositional: runInterleavedWith none (order 265)] |
+| shard | CheckEnv | omit assumed record E1Subjects.PEv.toNat._f (defn, in order true, referenced by 2 owned) | reject (706 ms) [compositional: runInterleavedWith none (order 268)] |
+| shard | CheckEnv | omit assumed record E1Subjects.POd.brecOn (defn, in order true, referenced by 1 owned) | reject (710 ms) [compositional: runInterleavedWith none (order 269)] |
+| shard | CheckEnv | omit assumed record Bool (iPrj, in order true, referenced by 3 owned) | reject (77 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record instHMul (defn, in order true, referenced by 1 owned) | reject (1698 ms) [compositional: runInterleavedWith none (order 268)] |
+| shard | CheckEnv | omit assumed record OfNat.ofNat (defn, in order true, referenced by 2 owned) | reject (662 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record Eq (iPrj, in order true, referenced by 3 owned) | reject (75 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record Ordering (iPrj, in order true, referenced by 2 owned) | reject (170 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record Ord.compare (defn, in order true, referenced by 1 owned) | reject (726 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record E1Subjects.ATree.root.match_1 (defn, in order true, referenced by 1 owned) | reject (1626 ms) [compositional: runInterleavedWith none (order 267)] |
+| shard | CheckEnv | omit assumed record E1Subjects.ordUser.match_1 (defn, in order true, referenced by 1 owned) | reject (645 ms) [compositional: runInterleavedWith none (order 269)] |
+| shard | CheckEnv | omit assumed record HSub.hSub (defn, in order true, referenced by 1 owned) | reject (1657 ms) [compositional: runInterleavedWith none (order 270)] |
+| shard | CheckEnv | omit assumed record E1Subjects.PTree.root.match_1 (defn, in order true, referenced by 1 owned) | reject (1071 ms) [compositional: runInterleavedWith none (order 267)] |
+| shard | CheckEnv | omit assumed record E1Subjects.POd.toNat._f (defn, in order true, referenced by 2 owned) | reject (737 ms) [compositional: runInterleavedWith none (order 268)] |
+| shard | CheckEnv | omit assumed record E1Subjects.MA.mk (cPrj, in order true, referenced by 1 owned) | ACCEPT (1648 ms) [final env vs honest: keys 260/260, only honest 0 [], only mutated 0 [], differ 0 []] |
+| shard | CheckEnv | omit assumed record Nat (iPrj, in order true, referenced by 19 owned) | reject (97 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record Bool.true (cPrj, in order true, referenced by 1 owned) | reject (73 ms) [prepare: none (validator 3)] |
+| shard | CheckEnv | omit assumed record instOfNatNat (defn, in order true, referenced by 2 owned) | reject (710 ms) [compositional: runInterleavedWith none (order 269)] |

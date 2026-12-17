@@ -1,0 +1,12 @@
+start boolUser
+done boolUser 127126 ms consts=4307 models=118
+start PTree
+done PTree 118642 ms consts=4312 models=119
+start ATree
+done ATree 118641 ms consts=4313 models=119
+start PEv
+done PEv 119219 ms consts=4315 models=119
+start S
+done S 121173 ms consts=4312 models=119
+start MA
+done MA 125982 ms consts=4315 models=119

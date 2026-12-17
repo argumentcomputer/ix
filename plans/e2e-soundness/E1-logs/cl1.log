@@ -1,0 +1,18 @@
+Foo: Lean's kernel on the inductive declaration:
+    accepted
+Foo.rec as Lean generates it: levels [u], type forall {α : Sort.{u}} {motive : (E1CL.Foo.{u} α) -> Prop}, (forall (a : α), motive (E1CL.Foo.mk.{u} α a)) -> (forall (t : E1CL.Foo.{u} α), motive t)
+Foo: Lean's kernel on the uses, over the forged environment (it trusts the stored recursor):
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    Foo, Lean's recursor (control): producer 130511 ms, consts 4310, payloads 119
+| Foo, Lean's recursor (control) | Check E1CL.Foo | ACCEPT (61 ms) | 1 decls, preOk true; trie kernel ok; reference fold ok |
+    Foo, large recursor: producer 119580 ms, consts 4312, payloads 119
+| Foo, large recursor | Check E1CL.Foo | ACCEPT (61 ms) | 1 decls, preOk true; trie kernel ok; reference fold ok |
+| Foo, large recursor | Check E1CL.Foo.big | ACCEPT (61 ms) | 3 decls, preOk true; trie kernel ok; reference fold ok |
+| Foo, large recursor | Check E1CL.Foo.atProp | ACCEPT (62 ms) | 3 decls, preOk true; trie kernel ok; reference fold ok |
+    forged N.rec type: forall {motive : E1CL.N -> ((fun (x : Type.{u}) => x) Sort.{u})}, (motive E1CL.N.z) -> (forall (a._@._internal._hyg.0 : E1CL.N), (motive a._@._internal._hyg.0) -> (motive (E1CL.N.s a._@._internal._hyg.0))) -> (forall (t : E1CL.N), motive t)
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    N (native, Lean's recursor: control): producer 119404 ms, consts 4306, payloads 118
+| N (native, Lean's recursor: control) | Check E1CL.N | ACCEPT (53 ms) | 1 decls, preOk true; trie kernel ok; reference fold ok |
+| N (native, motive codomain a beta-redex) | producer error: the certified Lean compile of shared closure failed: compileReport: recursor check failed: the recursor at member 0 of the record aa3a7cf374ec7a499e093924d793a240f6a849686c214c481645cb9fde45be52, indexed under the inductive block at 4ffa8dee674f53306322ed0f113bad2d27fd299e3d67d421c68245885e1a6d16, i | | |

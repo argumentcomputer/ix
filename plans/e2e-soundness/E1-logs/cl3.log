@@ -1,0 +1,7 @@
+    forged MColor.rec rule E1CL.MColor.r: fun (motive_1 : E1CL.MColor -> Sort.{u}) (motive_2 : E1CL.MOther -> Sort.{u}) (r : motive_1 E1CL.MColor.r) (b : motive_1 E1CL.MColor.b) (o : forall (a._@._internal._hyg.0 : E1CL.MColor), (motive_1 a._@._internal._hyg.0) -> (motive_2 (E1CL.MOther.o a._@._internal._hyg.0))) => E1CL.MColor.rec.{u} motive_1 motive_2 r b o E1CL.MColor.r
+    forged MColor.rec rule E1CL.MColor.b: fun (motive_1 : E1CL.MColor -> Sort.{u}) (motive_2 : E1CL.MOther -> Sort.{u}) (r : motive_1 E1CL.MColor.r) (b : motive_1 E1CL.MColor.b) (o : forall (a._@._internal._hyg.0 : E1CL.MColor), (motive_1 a._@._internal._hyg.0) -> (motive_2 (E1CL.MOther.o a._@._internal._hyg.0))) => E1CL.MColor.rec.{u} motive_1 motive_2 r b o E1CL.MColor.b
+| case | claim | IxVM-C verify | kernel |
+| --- | --- | --- | --- |
+    MColor (modeled, self-referential rules): producer 127186 ms, consts 4316, payloads 119
+    (building the witness for E1CL.MColor.loop)
+    (witness built; running verify on E1CL.MColor.loop)
