@@ -378,6 +378,7 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
     (onRead := fun a reading micros => do
       if let .error e := reading then readErrors.modify (·.insert a e)
       onRead a reading micros)
+    (spell := spell)
     (tier := tierHookA)
     (onView := fun a v => do
       for r in v.recs do recOwner.modify (·.insert r a))
