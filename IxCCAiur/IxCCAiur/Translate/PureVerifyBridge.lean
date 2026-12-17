@@ -822,7 +822,7 @@ theorem checkFrontPureVerifyP4_eq (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir
 Discharges `IxVMCertChain.CD3RootAgreement` directly from the `--certified-build` boolean gate's
 `CertifiedCutoverHyps` (`FirChain` + `rootArity9` + `frontCtorsOk` + `frontDescOk`) together with
 the translator execution hypothesis `hRun` (supplied by the CD3 translator generated via
-`ixvm-translate` / `Tools/box/mkall.sh`). -/
+`ixvm-translate` / `Scripts/VerifyIxvmTranslateClosure.sh`). -/
 theorem cd3RootAgreement_of_certifiedCutoverHyps
     {l : Driver.TypedLinked} {fr : Driver.Front}
     {fuelEraseMin : Nat} {inlineFuseEnabled : Bool} {rootIdx : Nat}

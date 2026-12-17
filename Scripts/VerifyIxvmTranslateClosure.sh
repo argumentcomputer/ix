@@ -417,7 +417,7 @@ RC_ALL=$?
 set -e
 T5="$(date +%s)"
 echo "      All.lean rc=${RC_ALL} in $((T5 - T4))s"
-python3 "${BOX_DIR}/classify.py" "${WORKDIR}/logs/all.out" 90 4 \
+"${LEAN_BIN}" --run "${REPO_ROOT}/Scripts/ClassifyTranslateLog.lean" "${WORKDIR}/logs/all.out" 90 4 \
   > "${WORKDIR}/logs/all.classes" 2>&1 || true
 cat "${WORKDIR}/logs/all.classes"
 
@@ -572,7 +572,7 @@ fi
 T7="$(date +%s)"
 
 # ---------------------------------------------------------------------------
-# Gate assertions (matching IxCC/IxCCTranslate/Tools/box/runall.sh)
+# Gate assertions for the whole-closure translation check
 # ---------------------------------------------------------------------------
 KERN_REJ="$(cat "${WORKDIR}/logs/all.out" "${WORKDIR}/logs/rootuse.out" "${WORKDIR}/logs/checkall.out" 2>/dev/null | grep -a -c "error: (kernel)" || true)"
 GUARD_MISM="$(cat "${WORKDIR}/logs/all.out" "${WORKDIR}/logs/rootuse.out" 2>/dev/null | grep -a -c "Docstring on" || true)"

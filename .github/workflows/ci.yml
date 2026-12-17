@@ -371,6 +371,7 @@ jobs:
               - 'Scripts/CheckFrontendFir.lean'
               - 'Scripts/FrontendTranslate/**'
               - 'Scripts/VerifyIxvmTranslateClosure.sh'
+              - 'Scripts/ClassifyTranslateLog.lean'
               - 'IxCCAiur/**'
               - 'IxCC/IxCC/**'
               - 'IxCC/IxCC.lean'

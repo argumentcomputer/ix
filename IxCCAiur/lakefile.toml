@@ -100,7 +100,7 @@ leanOptions = { warningAsError = true }
 
 # The same check for the whole-closure manifest (plus root arity 9 and VerifyParams
 # structured-constructor checks). Its root and `IxCCTranslate.Closure.Data*` are generated
-# on the box by `Tools/box/mkall.sh` and are not committed; only this target needs them.
+# by `Scripts/VerifyIxvmTranslateClosure.sh` and are not committed; only this target needs them.
 [[lean_exe]]
 name = "ixvm-translate-check-all"
 root = "IxCCAiur.Translate.CheckAll"
