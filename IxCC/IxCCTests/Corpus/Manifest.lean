@@ -128,31 +128,6 @@ structure Source where
   origins : OJson := .arr #[]
   deriving Inhabited, BEq
 
-/-- One unfolding equation ix's resource admission checked a definition
-through (an entry of the sidecar's `resourceChecked`, re-verified by
-`ix check-equations`). -/
-structure CheckedPair where
-  definition : String
-  definitionAddress : String
-  equation : String
-  equationAddress : String
-  deriving Inhabited, BEq
-
-/-- What ix's resource admission reported for a closure compiled under the
-family's profile (derived; absent when no admission ran: a closure without
-written contracts). -/
-structure Resource where
-  /-- The effective profile address `ix compile` printed: the written
-  profile restricted to the closure, with its generated `case` and
-  `equation` lines (it depends on the closure). -/
-  profile : String
-  /-- `ix check-equations SIDECAR CLOSURE` on the anonymous closure:
-  `pass` (exit 0) or `fail`. -/
-  checkEquations : String
-  /-- The checked pairs it verified (the sidecar's `resourceChecked`). -/
-  pairs : List CheckedPair := []
-  deriving Inhabited, BEq
-
 structure Fixture where
   name : String
   source : Source
@@ -166,14 +141,20 @@ structure Fixture where
   that this source uses on purpose (reviewed; decline fixtures only). -/
   allowConstructs : List String := []
   closure : FileRec
-  equations : FileRec
-  equationCount : Nat := 0
-  failureCount : Nat := 0
   namedEnvSha256 : String := ""
   census : FileRec
-  resource : Option Resource := none
   roots : List Root
   deriving Inhabited, BEq
+
+/-- Resolve root names of `f` into `NAME=<64-hex>` specs for `AutoHints.resolveRoots` / `--root`. -/
+def Fixture.rootSpecs (f : Fixture) (names : List String := []) : List String :=
+  if names.isEmpty then
+    f.roots.map fun r => s!"{r.name}={r.address}"
+  else
+    names.map fun n =>
+      match f.roots.find? (·.name == n) with
+      | some r => s!"{r.name}={r.address}"
+      | none => n
 
 /-- The producer every family names: this repository's `ix`. -/
 def producerIx : String :=
@@ -212,12 +193,12 @@ structure Family where
 /-- The anonymous closure's command (`{…}` are placeholders). -/
 def anonCommand : List String :=
   ["ix", "compile", "--no-build", "--consts", "{consts}", "--equations", "--anon", "--out", "{ixe}",
-   "--equations-out", "{equations}", "{src}"]
+   "{src}"]
 
 /-- The named twin's command (for addresses; not retained). -/
 def namedCommand : List String :=
   ["ix", "compile", "--no-build", "--consts", "{consts}", "--equations", "--out", "{named}",
-   "--equations-out", "{named-equations}", "{src}"]
+   "{src}"]
 
 def addrCommand : List String := ["ix", "addr-of", "--ixe", "{named}", "{name}"]
 
@@ -225,9 +206,6 @@ def addrCommand : List String := ["ix", "addr-of", "--ixe", "{named}", "{name}"]
 {profile}` after `--equations`. -/
 def withProfile (command : List String) : List String :=
   command.flatMap fun a => if a == "--equations" then [a, "--profile", "{profile}"] else [a]
-
-/-- The re-verification of an annotated closure's checked pairs. -/
-def checkEquationsCommand : List String := ["ix", "check-equations", "{equations}", "{ixe}"]
 
 /-- A family's commands (with `--profile` when it pins a profile). They write
 the role-bound envelope, `ix compile`'s only output: the selected closure, the
@@ -297,29 +275,14 @@ def Source.ofJson (j : Json) : IO Source := do
            license := ← strField j "license", variant := ← strField j "variant"
            origins := ← checked (OJson.ofJson ((j.getObjVal? "origins").toOption.getD (.arr #[]))) }
 
-def CheckedPair.ofJson (j : Json) : IO CheckedPair := do
-  return { definition := ← strField j "definition", definitionAddress := ← strField j "definition_address"
-           equation := ← strField j "equation", equationAddress := ← strField j "equation_address" }
-
-def Resource.ofJson (j : Json) : IO Resource := do
-  return { profile := ← strField j "profile", checkEquations := ← strField j "check_equations"
-           pairs := ← (← arrField j "pairs").toList.mapM CheckedPair.ofJson }
-
 def Fixture.ofJson (j : Json) : IO Fixture := do
-  let eqs ← field j "equations"
-  let resource ← match j.getObjVal? "resource" with
-    | .ok r => some <$> Resource.ofJson r
-    | .error _ => pure none
   return { name := ← strField j "name", source := ← Source.ofJson (← field j "source")
            consts := ← (← arrField j "consts").toList.mapM string
            protocol := (optStr j "protocol").getD "stdin"
            allowConstructs := ((j.getObjValAs? (Array String) "allow_constructs").toOption.getD #[]).toList
            closure := ← FileRec.ofJson (← field j "closure")
-           equations := ← FileRec.ofJson eqs
-           equationCount := (optNat eqs "equations").getD 0, failureCount := (optNat eqs "failures").getD 0
            namedEnvSha256 := (optStr j "named_env_sha256").getD ""
            census := ← FileRec.ofJson (← field j "census")
-           resource
            roots := ← (← arrField j "roots").toList.mapM Root.ofJson }
 
 def Family.ofJson (j : Json) : IO Family := do
@@ -376,15 +339,8 @@ def Fixture.toOJson (f : Fixture) : OJson :=
     ("consts", some (.strs f.consts)), ("protocol", some (.str f.protocol)),
     ("allow_constructs", if f.allowConstructs.isEmpty then none else some (.strs f.allowConstructs)),
     ("closure", some f.closure.toOJson),
-    ("equations", some (f.equations.toOJson [("equations", some (.nat f.equationCount)),
-      ("failures", some (.nat f.failureCount))])),
     ("named_env_sha256", some (.str f.namedEnvSha256)),
     ("census", some f.census.toOJson),
-    ("resource", f.resource.map fun r => .obj #[("profile", .str r.profile),
-      ("check_equations", .str r.checkEquations),
-      ("pairs", .arr (r.pairs.map fun q => OJson.obj #[("definition", .str q.definition),
-        ("definition_address", .str q.definitionAddress), ("equation", .str q.equation),
-        ("equation_address", .str q.equationAddress)]).toArray)]),
     ("roots", some (.arr (f.roots.map Root.toOJson).toArray))]
 
 def Family.toOJson (m : Family) : OJson :=
@@ -398,8 +354,7 @@ def Family.toOJson (m : Family) : OJson :=
       ("ix_version", some (.str m.producer.ixVersion)),
       ("profile", m.producer.profile.map (·.toOJson)),
       ("anonymous", some (.strs m.producer.anonymous)), ("named", some (.strs m.producer.named)),
-      ("address", some (.strs addrCommand)),
-      ("check_equations", if m.producer.profile.isSome then some (.strs checkEquationsCommand) else none)])),
+      ("address", some (.strs addrCommand))])),
     ("fixtures", some (.arr (m.fixtures.map Fixture.toOJson).toArray))]
 
 def Family.write (m : Family) (path : System.FilePath) : IO Unit :=

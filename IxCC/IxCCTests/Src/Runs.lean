@@ -111,11 +111,11 @@ def clockRatios : IO (Array String) := do
 /-- The fallback row: no `eqn` entries, so `fib` runs through `brecOn` and
 `ack` through `WellFounded.fix` and `Acc.rec` (F3). -/
 def fallback (a : Assert) : IO (Array String) := do
-  let bytes ← IO.FS.readBinFile (fixtures / "k1/k1.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (fixtures / "k1/equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "k1/k1.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-  let l ← match loadEnv {} env { hints with proposals := #[] } with
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let l ← match loadEnv {} env { roots, proposals := #[] } with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"fallback load: {d}")
   let mut out := #[]

@@ -28,9 +28,6 @@ and that it is the compiler the command line already runs:
   projection (`Claim.legacy`). So the developer path loses nothing. `compile` runs the
   verifier's seed-closure check itself, so the verifier accepts every packaged file; were it
   to refuse one, `--embed-cert` (which runs it before writing) would exit 3 and write nothing.
-* **Not like for like, reported and not required equal**: the command line with the
-  fixture's `--equations` sidecar and its root's name. The hints then come from the
-  sidecar instead of the environment, and the root has another name.
 * **Options.** `workers` changes nothing but the claim's record of it; a layout
   changes the executable as the command line's `--stack` and `--region` do; a
   target that is no constant of the environment is refused the same way twice.
@@ -97,9 +94,6 @@ structure Case where
   closure : FilePath
   target : Ixon.Address
   kind : X86.Exe.Cert.ExeKind := .plain
-  /-- The fixture's sidecar and the root's name there (for the comparison that is
-  not like for like). -/
-  equations : Option FilePath := none
   root : String := ""
 
 /-- The roots of a manifest, every `step`-th from `start`. -/
@@ -115,7 +109,7 @@ def familyCases (path : FilePath) (start step : Nat) (kind : X86.Exe.Cert.ExeKin
         match Ixon.Address.fromString r.address with
         | some target =>
           out := out.push { label := s!"{m.family}/{f.name}/{r.name}", closure := dir / f.closure.path
-                            target, kind, equations := some (dir / f.equations.path), root := r.name }
+                            target, kind, root := r.name }
         | none => throw (IO.userError s!"{path}: root {r.name} has no address")
       i := i + 1
   return out
@@ -243,14 +237,11 @@ structure Counts where
   seedClosureRefused : Nat := 0
   /-- Of those, the command line (which runs that check only under `--embed-cert`) compiled. -/
   cliWithoutSeedClosure : Nat := 0
-  sidecarSame : Nat := 0
-  sidecarDiffers : Nat := 0
-  sidecarOnlyOne : Nat := 0
 
 /-- One case under one option set: twice here, once in the other process, and
 against the command line. -/
 def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (opts : Compile.Options)
-    (withChild withEmbed withSidecar : Bool) : IO Result := do
+    (withChild withEmbed : Bool) : IO Result := do
   let tag := s!"{c.label} [{kindName opts.kind}, rc {modeName opts.rc}]"
   let bytes ← IO.FS.readBinFile c.closure
   n.modify fun k => { k with cases := k.cases + 1 }
@@ -351,30 +342,6 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
           n.modify fun k => { k with verified := k.verified + 1 }
         | .error e => fail r s!"{tag}: verify-exe refuses the packaged output: {e.render}"
         n.modify fun k => { k with embedded := k.embedded + 1 }
-  -- not like for like: the sidecar's hints and the root's name
-  if withSidecar then
-    if let some eqs := c.equations then
-      let side := work / "cli.sidecar"
-      if ← side.pathExists then IO.FS.removeFile side
-      let code ← ixcc (["compile", c.closure.toString, "--equations", eqs.toString, "--root", c.root,
-        "--no-opt", "--rc", modeName opts.rc, "--uncertified", "--exe", side.toString, "--no-embed-cert"] ++ kindArgs opts ++ layoutArgs opts)
-      match first, code == 0 with
-      | .ok out, true =>
-        let sideExe ← IO.FS.readBinFile side
-        if sideExe == out.exe then n.modify fun k => { k with sidecarSame := k.sidecarSame + 1 }
-        else
-          n.modify fun k => { k with sidecarDiffers := k.sidecarDiffers + 1 }
-          let same := sideExe.size == out.exe.size
-          IO.println s!"    with the sidecar: another executable ({sideExe.size} bytes against {out.exe.size}\
-            {if same then s!", {diffCount sideExe out.exe} bytes differ" else ""}, first difference at \
-            {firstDiff sideExe out.exe})"
-      | .error _, false => pure ()
-      | .ok _, false =>
-        n.modify fun k => { k with sidecarOnlyOne := k.sidecarOnlyOne + 1 }
-        IO.println s!"    with the sidecar: the command line declines (exit {code}); compile succeeds"
-      | .error e, true =>
-        n.modify fun k => { k with sidecarOnlyOne := k.sidecarOnlyOne + 1 }
-        IO.println s!"    with the sidecar: the command line compiles; compile refuses ({e.render})"
   return a
 
 /-- **Options**: `workers`, a layout, and a target outside the environment. -/
@@ -394,7 +361,7 @@ def optionControls (r : IO.Ref Nat) (work : FilePath) (c : Case) : IO Unit := do
   -- a layout: another file, the command line's --stack and --region
   let small : Compile.Options := { opts with layout := { stack := 1 <<< 20, region := 4 <<< 20 } }
   let n ← IO.mkRef ({} : Counts)
-  let x ← runCase r n work c small true true false
+  let x ← runCase r n work c small true true
   expect r (x.exe != base.exe && x.cert == base.cert)
     s!"{c.label}: a smaller layout does not change the executable, or changes the certificate"
   -- a kernel limit below the environment: declined, the same way twice
@@ -425,10 +392,10 @@ def vs0 (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) : IO Unit := do
     let some target := Ixon.Address.fromString root.address
       | fail r s!"vs0: root {root.name} has no address"
     let c : Case := { label := s!"{m.family}/{f.name}/{root.name}", closure := dir / f.closure.path
-                      target, equations := some (dir / f.equations.path), root := root.name }
+                      target, root := root.name }
     for rc in [Compile.Rc.on, .auto] do
       let tag := s!"{c.label} [plain, rc {modeName rc}]"
-      let _ ← runCase r n work c { rc } true true true
+      let _ ← runCase r n work c { rc } true true
       match (compileRun 7 bytes target { rc }).2 with
       | .error e => fail r s!"{tag}: refused: {e.render}"
       | .ok out =>
@@ -475,7 +442,7 @@ def run (args : List String) : IO UInt32 := do
     let k1All := (← familyCases k1Manifest 0 1).filter keep
     for c in inShard k1All do
       for rc in [Compile.Rc.off, .on, .auto] do
-        let _ ← runCase r n work c { rc } true true true
+        let _ ← runCase r n work c { rc } true true
     -- options, on the first K1 root
     if only.isNone && shardIdx == 0 then
       if let some c := k1All[0]? then
@@ -488,7 +455,7 @@ def run (args : List String) : IO UInt32 := do
       let kind : X86.Exe.Cert.ExeKind := if path == machinesManifest then .machine else .plain
       for c in inShard ((← familyCases path 0 step kind).filter keep) do
         for rc in [Compile.Rc.off, .auto] do
-          let _ ← runCase r n work c { rc, kind } (rc == .off) (rc == .auto) true
+          let _ ← runCase r n work c { rc, kind } (rc == .off) (rc == .auto)
     -- VS0 under on and auto, and its executable on the fixture's cases
     if shardIdx == 0 && (only.all ("phase1-boundary/vs0/".startsWith ·) || only.any (·.startsWith "phase1-boundary/vs0/")) then
       IO.println "VS0 (phase1-boundary/vs0): rc on and auto, and the executable on the fixture's cases"
@@ -500,8 +467,6 @@ def run (args : List String) : IO UInt32 := do
   IO.println s!"  verify-exe on the {k.embedded} packaged files: {k.verified} accepted with the claim's projection"
   IO.println s!"  the seed-closure check: {k.seedClosureRefused} compiles refused there \
     ({k.cliWithoutSeedClosure} of which the command line compiles without --embed-cert)"
-  IO.println s!"  not like for like (sidecar hints, the root's name): {k.sidecarSame} executables equal, \
-    {k.sidecarDiffers} differ, {k.sidecarOnlyOne} compile on one side only"
   let failures ← r.get
   if failures == 0 then
     IO.println "tests-pure-compile: ok"

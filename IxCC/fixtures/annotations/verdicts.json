@@ -1,13 +1,13 @@
 {
   "format": "ixcc/annot-verdicts/1",
-  "description": "Lean-source annotation suite: each source is compiled by ix (the producer command below) into a frozen named closure and equations sidecar, then by `ixcc compile CLOSURE --equations SIDECAR --rc on --exe OUT` at the default certification level. `expect` is the behaviour that should hold; `known_failure` records an entry whose current behaviour differs, with the reason. `tests-annot` fails on an unexpected result and on a known failure that now passes.",
+  "description": "Lean-source annotation suite: each source is compiled by ix (the producer command below) into a frozen named closure, then by `ixcc compile CLOSURE --rc on --exe OUT` at the default certification level. `expect` is the behaviour that should hold; `known_failure` records an entry whose current behaviour differs, with the reason. `tests-annot` fails on an unexpected result and on a known failure that now passes.",
   "source_root": "fixtures/annotations/src",
   "producer": {
     "command": ["ix", "compile", "--no-build", "--consts", "{consts}", "--equations", "--word-equations",
-      "--out", "{ixe}", "--equations-out", "{equations}", "{src}"]
+      "--out", "{ixe}", "{src}"]
   },
   "ixcc": {
-    "command": ["ixcc", "compile", "{ixe}", "--equations", "{equations}", "--rc", "on", "--exe", "{out}"]
+    "command": ["ixcc", "compile", "{ixe}", "--rc", "on", "--exe", "{out}"]
   },
   "verdicts": [
     {

@@ -18,9 +18,9 @@ open IxCCTests.Lam.Differential (loadWithFirstOrder)
 abbrev Stages := LProgram → Except String (List (String × AProgram))
 
 /-- Roots and first-order constants of one pack, after every stage. -/
-def pack (a : Assert) (stages : Stages) (label : String) (ixe eqs : System.FilePath)
+def pack (a : Assert) (stages : Stages) (label : String) (ixe : System.FilePath)
     (args : String → List (List Nat)) (rootClock : Nat) : IO (Array String) := do
-  let (l, fo) ← loadWithFirstOrder ixe eqs
+  let (l, fo) ← loadWithFirstOrder ixe
   let e ← eraseLoaded l
   let ss ← IO.ofExcept (stages e.lam)
   let mut out := #[]
@@ -47,11 +47,11 @@ def pack (a : Assert) (stages : Stages) (label : String) (ixe eqs : System.FileP
 `r⋆` globals with by-name minors and IHs (P1's thunks and dispatch), `brecOn`
 projections, `WellFounded.fix` through `Acc.rec`. -/
 def fallback (a : Assert) (stages : Stages) : IO (Array String) := do
-  let bytes ← IO.FS.readBinFile (fixtures / "k1/k1.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (fixtures / "k1/equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "k1/k1.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-  let l ← match loadEnv {} env { hints with proposals := #[] } with
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let l ← match loadEnv {} env { roots, proposals := #[] } with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"fallback load: {d}")
   let e ← eraseLoaded l
@@ -73,11 +73,11 @@ def fallback (a : Assert) (stages : Stages) : IO (Array String) := do
 
 /-- src-sortpoly, one root at a time (sort-polymorphic code at `Sort 0`). -/
 def sortpoly (a : Assert) (stages : Stages) : IO (Array String) := do
-  let dir := fixtures / "src-sortpoly"
-  let bytes ← IO.FS.readBinFile (dir / "sortpoly.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "sortpoly.equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "src-sortpoly/sortpoly.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let mut t : Tally := {}
   let mut n := 0
   for root in hints.roots do
@@ -97,11 +97,10 @@ def sortpoly (a : Assert) (stages : Stages) : IO (Array String) := do
   return #[s!"src-sortpoly: {n} (root, stage) pairs: {t.render}"]
 
 def packs (a : Assert) (stages : Stages) : IO (Array String) := do
-  let mut out ← pack a stages "k1.ixe" (fixtures / "k1/k1.ixe") (fixtures / "k1/equations.json")
-    rootArgs 1000000
+  let mut out ← pack a stages "k1.ixe" (fixtures / "k1/k1.ixe") rootArgs 1000000
   for name in benchNames do
     out := out ++ (← pack a stages name (fixtures / "bench-k1" / s!"{name}.ixe")
-      (fixtures / "bench-k1" / s!"{name}.equations.json") (fun _ => benchArgs name) 1000000)
+      (fun _ => benchArgs name) 1000000)
   return out
 
 end IxCCTests.Anf.Differential

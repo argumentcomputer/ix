@@ -233,10 +233,10 @@ structure Fixture where
   art : Recheck.Artifact
   main : Src.CId
 
-def fixture (label : String) (clo eqs : System.FilePath) (chosen : List String) : IO Fixture := do
+def fixture (label : String) (clo : System.FilePath) (chosen : List String) : IO Fixture := do
   let raw ← IO.FS.readBinFile clo
-  let sc ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let inp ← ofErr s!"{label}: ingress" (Recheck.ingress raw sc chosen)
+  let specs ← IxCCTests.Src.rootSpecsFor clo chosen
+  let inp ← ofErr s!"{label}: ingress" (Recheck.ingressAuto raw specs)
   let cfg := Recheck.Config.forInput {} inp
   let P := inp.program
   let some (_, main) := P.roots.head? | throw (IO.userError s!"{label}: no root")
@@ -532,7 +532,7 @@ def caseCsimp (a : Assert) (hk : IxCCTests.Recheck.Erased.Hooks) : IO (Array Str
   return #[first, s!"appliedAt, r₁ ↦ E.casesOn.\{0} and E.rec ↦ r₀: {shown}"]
 
 def run (a : Assert) (hk : IxCCTests.Recheck.Erased.Hooks := {}) : IO (Array String) := do
-  let words ← fixture "Words.u8" (wordsDir / "words.ixe") (wordsDir / "words.equations.json") ["Words.u8"]
+  let words ← fixture "Words.u8" (wordsDir / "words.ixe") ["Words.u8"]
   return (← sorts a hk) ++ (← rules a hk) ++ (← univsDenseRecords a hk) ++
     (← subsingleton a hk "subsingletonFields, Words.u8" words [0, 3, 4]) ++ (← finProof a hk words) ++
     (← caseRoot a hk) ++ (← caseCsimp a hk) ++ (← subRecord a hk)

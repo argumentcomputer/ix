@@ -403,17 +403,18 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   -- allocating list program (`Resource.heapList`, plain-RC under --rc auto), by default and
   -- with an explicit --grounded
   let resDir0 := "fixtures/corpus/phase1-resource"
-  for (name, ixe, eqs, extra, run?) in [
-      ("fib", s!"{fx}/fib.ixe", s!"{fx}/fib.equations.json", ["--opt", "--grounded"], (none : Option (String × String))),
-      ("gcd", s!"{fx}/gcd.ixe", s!"{fx}/gcd.equations.json", ["--opt", "--grounded"], none),
-      ("fib_rc", s!"{fx}/fib.ixe", s!"{fx}/fib.equations.json", ["--opt", "--grounded", "--rc", "on"], none),
-      ("heaplist", s!"{resDir0}/resource.ixe", s!"{resDir0}/resource.equations.json",
-        ["--root", "Resource.heapList", "--opt", "--grounded"], some ("1000", "1000\n")),
-      ("heaplist_default", s!"{resDir0}/resource.ixe", s!"{resDir0}/resource.equations.json",
-        ["--root", "Resource.heapList"], some ("37", "37\n"))] do
+  for (name, ixe, roots, extra, run?) in [
+      ("fib", s!"{fx}/fib.ixe", ([] : List String), ["--opt", "--grounded"], (none : Option (String × String))),
+      ("gcd", s!"{fx}/gcd.ixe", [], ["--opt", "--grounded"], none),
+      ("fib_rc", s!"{fx}/fib.ixe", [], ["--opt", "--grounded", "--rc", "on"], none),
+      ("heaplist", s!"{resDir0}/resource.ixe", ["Resource.heapList"],
+        ["--opt", "--grounded"], some ("1000", "1000\n")),
+      ("heaplist_default", s!"{resDir0}/resource.ixe", ["Resource.heapList"],
+        [], some ("37", "37\n"))] do
     let gExe := work / s!"{name}_opt_grounded"
+    let rArgs ← rootArgsFor ixe roots
     let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      (["compile", ixe, "--equations", eqs] ++ extra ++ ["--exe", gExe.toString, "--embed-cert"]))
+      (["compile", ixe] ++ rArgs ++ extra ++ ["--exe", gExe.toString, "--embed-cert"]))
     expectEq a gCode 0 s!"S7-5: ixcc compile {extra} ({name}): {gOut}"
     expect a ((gOut.splitOn "certification: grounded").length > 1)
       s!"S7-5: compile --opt --grounded ({name}) must report grounded certification: {gOut}"
@@ -434,7 +435,7 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     if o.run then
       if let some (arg, expected) := run? then
         runChecked a s!"{name} {arg}" gExe [arg] 0 expected ""
-  let fibRef := [s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json"]
+  let fibRef := s!"{fx}/fib.ixe" :: (← rootArgsFor s!"{fx}/fib.ixe" [])
   for (label, flags, code) in [
       ("--bignat (unknown option)", ["--bignat"], (2 : UInt32)),
       ("--opt --grounded --machine", ["--opt", "--grounded", "--machine"], 2)] do
@@ -443,41 +444,39 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
       (["compile"] ++ fibRef ++ flags ++ ["--exe", rExe.toString, "--embed-cert"]))
     expectEq a rCode code s!"S7-5: compile {label} refused: {rOut}"
     expect a (!(← rExe.pathExists)) s!"S7-5: compile {label} left an executable behind"
+  let k1Ixe := "fixtures/ixon-v4/k1/k1.ixe"
+  let k1Roots ← rootArgsFor k1Ixe ["K1.fib", "K1.gcd"]
   let (mrOut, mrCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
-     "--root", "K1.fib", "--root", "K1.gcd", "--opt", "--grounded",
-     "-o", (work / "k1_multiroot_grounded.o").toString])
+    (["compile", k1Ixe] ++ k1Roots ++ ["--opt", "--grounded",
+     "-o", (work / "k1_multiroot_grounded.o").toString]))
   expect a (mrCode != 0 && (mrOut.splitOn "ground.multiroot").length > 1)
     s!"S7-5: compile --opt --grounded with several roots refused with ground.multiroot (exit {mrCode}): {mrOut}"
   -- Routes grounding does not cover are refused at the default level, naming --shape-only, and
   -- accepted at --shape-only
   let mdObj := work / "k1_multiroot_default.o"
   let (mdOut, mdCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
-     "--root", "K1.fib", "--root", "K1.gcd", "-o", mdObj.toString])
+    (["compile", k1Ixe] ++ k1Roots ++ ["-o", mdObj.toString]))
   expect a (mdCode == 1 && (mdOut.splitOn "ground.multiroot").length > 1 &&
       (mdOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 &&
       (mdOut.splitOn "certification:").length == 1 && !(← mdObj.pathExists))
     s!"S7-5: default compile with several roots refused naming --shape-only, nothing written (exit {mdCode}): {mdOut}"
   let (msOut, msCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
-     "--root", "K1.fib", "--root", "K1.gcd", "--shape-only", "-o", (work / "k1_multiroot_shaped.o").toString])
+    (["compile", k1Ixe] ++ k1Roots ++ ["--shape-only", "-o", (work / "k1_multiroot_shaped.o").toString]))
   expect a (msCode == 0 && (msOut.splitOn "certification: shaped").length > 1 &&
       (msOut.splitOn "ixcc: note").length == 1)
     s!"S7-5: compile --shape-only with several roots accepted at shaped (exit {msCode}): {msOut}"
   let mchExe := work / "mach_default_refused"
+  let machIxe := "fixtures/corpus/phase1-machines/machines.ixe"
+  let machRoot ← rootArgsFor machIxe ["Machines.fibMain"]
   let (mcOut, mcCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", "fixtures/corpus/phase1-machines/machines.ixe", "--equations",
-     "fixtures/corpus/phase1-machines/machines.equations.json", "--root", "Machines.fibMain",
-     "--exe", mchExe.toString, "--machine"])
+    (["compile", machIxe] ++ machRoot ++ ["--exe", mchExe.toString, "--machine"]))
   expect a (mcCode == 2 && (mcOut.splitOn "refuses --machine").length > 1 &&
       (mcOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 && !(← mchExe.pathExists))
     s!"S7-5: default compile --machine refused naming --shape-only, nothing written (exit {mcCode}): {mcOut}"
   -- A pair root: HOOK (a) types it (a first-order data root of `Nat`s on plain RC); the scalar
   -- grounding refuses its result type and the data-result gate grounds it, so the default and
   -- --grounded levels are both grounded, without a note
-  let pairRef := ["fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--equations",
-    "fixtures/ixon-v4/bench-pairs/const_fold.equations.json", "--root", "entry", "--rc", "on", "--opt"]
+  let pairRef := ["fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--rc", "on", "--opt"]
   let (prOut, prCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (["compile"] ++ pairRef ++ ["-o", (work / "const_fold_default.o").toString]))
   expect a (prCode == 0 && (prOut.splitOn "certification: grounded, data result (").length > 1 &&
@@ -523,8 +522,8 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   -- enumeration root, which HOOK (a) types and Tier1 grounds, so the default level records
   -- grounded in the trailer, without a fallback note, and every verify-exe level accepts it
   let bdir := "fixtures/corpus/phase1-boundary"
-  let beqArgs := ["compile", s!"{bdir}/boundary.ixe", "--equations", s!"{bdir}/boundary.equations.json",
-    "--root", "Boundary.beq", "--rc", "on", "--opt"]
+  let bndIxe := s!"{bdir}/boundary.ixe"
+  let beqArgs := ["compile", bndIxe] ++ (← rootArgsFor bndIxe ["Boundary.beq"]) ++ ["--rc", "on", "--opt"]
   let beqExe := work / "beq_rc_default"
   let (beOut, beCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     (beqArgs ++ ["--exe", beqExe.toString, "--embed-cert"]))
@@ -577,25 +576,23 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   expectEq a vcForgedDown 3 "S7-5 anti-downgrade: forged Mode 0x01 certLevel byte downgrade refused by verify-exe --grounded (exit 3)"
   -- R4H1-8 Shape-refusal negative control (`Resource.trapEmpty`: parameter is `Empty`, not `Nat`)
   let resDir := "fixtures/corpus/phase1-resource"
+  let resIxe := s!"{resDir}/resource.ixe"
+  let trapArgs := ["compile", resIxe] ++ (← rootArgsFor resIxe ["Resource.trapEmpty"])
   let trapDefaultObj := work / "trap_default.o"
-  let cTrapDef ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "-o", trapDefaultObj.toString]
+  let cTrapDef ← IxCC.Cli.main (trapArgs ++ ["-o", trapDefaultObj.toString])
   expectEq a cTrapDef 1 "S7-5 shape refusal: default compile declines Resource.trapEmpty (exit 1)"
   expect a (!(← trapDefaultObj.pathExists)) "S7-5 shape refusal: default compile wrote nothing on Resource.trapEmpty"
   let trapShapeObj := work / "trap_shape.o"
-  let cTrapShape ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--shape-only", "-o", trapShapeObj.toString]
+  let cTrapShape ← IxCC.Cli.main (trapArgs ++ ["--shape-only", "-o", trapShapeObj.toString])
   expectEq a cTrapShape 1 "S7-5 shape refusal: --shape-only declines Resource.trapEmpty (exit 1)"
   expect a (!(← trapShapeObj.pathExists)) "S7-5 shape refusal: --shape-only wrote nothing on Resource.trapEmpty"
   let trapUncertObj := work / "trap_uncert.o"
-  let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
+  let cTrapUncert ← IxCC.Cli.main (trapArgs ++ ["--uncertified", "-o", trapUncertObj.toString])
   expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
   -- the word-parameter route never weakens a verdict: a parameter that is neither `Nat` nor a
   -- word (`Empty`) is declined at the default level on the replay route too, as before the route
   let trapNoOptObj := work / "trap_noopt.o"
-  let cTrapNoOpt ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--rc", "on", "--no-opt", "-o", trapNoOptObj.toString]
+  let cTrapNoOpt ← IxCC.Cli.main (trapArgs ++ ["--rc", "on", "--no-opt", "-o", trapNoOptObj.toString])
   expectEq a cTrapNoOpt 1 "word route: default --no-opt compile declines Resource.trapEmpty (exit 1)"
   expect a (!(← trapNoOptObj.pathExists)) "word route: default --no-opt compile wrote nothing on Resource.trapEmpty"
   -- `wordRouteDecision`: a word-route refusal leaves the `Nat` routes' refusal as it is; only a
@@ -618,14 +615,14 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     "word route: an accepted result stands"
   -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
   let diagDir := "fixtures/ixon-v4/src-diag"
+  let diagIxe := s!"{diagDir}/diag.ixe"
+  let opqArgs := ["compile", diagIxe] ++ (← rootArgsFor diagIxe ["SrcDiag.rootOpaqueId"])
   let opqDefExe := work / "opaque_id_default"
-  let cOpqDef ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--no-opt", "--exe", opqDefExe.toString, "--embed-cert"]
+  let cOpqDef ← IxCC.Cli.main (opqArgs ++ ["--no-opt", "--exe", opqDefExe.toString, "--embed-cert"])
   expectEq a cOpqDef 1 "S7-5 grounding refusal: default-level --no-opt compile declines SrcDiag.rootOpaqueId (exit 1)"
   expect a (!(← opqDefExe.pathExists)) "S7-5 grounding refusal: default-level --no-opt compile wrote nothing on SrcDiag.rootOpaqueId"
   let opqShapeExe := work / "opaque_id_shaped"
-  let cOpqShape ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"]
+  let cOpqShape ← IxCC.Cli.main (opqArgs ++ ["--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"])
   expectEq a cOpqShape 0 "S7-5 grounding refusal control: --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
   let vcOpqDef ← IxCC.Cli.main ["verify-exe", opqShapeExe.toString, "--grounded"]
   expectEq a vcOpqDef 3 "S7-5 grounding refusal: verify-exe --grounded refuses .shaped SrcDiag.rootOpaqueId exe (exit 3)"
@@ -639,11 +636,9 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   -- Re-stamp controls: `--opt` executables (zero-RC and plain-RC) whose grounding refuses
   -- (`notOpaque`), re-stamped `.grounded`, are refused by every `.grounded` verifier
   let opqRcExe := work / "opaque_id_rc_shaped"
-  let cOpqRc ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--rc", "on", "--shape-only", "--exe", opqRcExe.toString, "--embed-cert"]
+  let cOpqRc ← IxCC.Cli.main (opqArgs ++ ["--rc", "on", "--shape-only", "--exe", opqRcExe.toString, "--embed-cert"])
   expectEq a cOpqRc 0 "S7-5 grounding refusal control: --rc on --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
-  let cOpqRcG ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--rc", "on", "--exe", (work / "opaque_id_rc_default").toString, "--embed-cert"]
+  let cOpqRcG ← IxCC.Cli.main (opqArgs ++ ["--rc", "on", "--exe", (work / "opaque_id_rc_default").toString, "--embed-cert"])
   expectEq a cOpqRcG 1 "S7-5 grounding refusal: default (grounded) --rc on compile declines SrcDiag.rootOpaqueId (exit 1)"
   for (label, exe) in [("zero-RC --opt", opqShapeExe), ("plain-RC --opt", opqRcExe)] do
     let bytes ← IO.FS.readBinFile exe
@@ -680,11 +675,12 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let fx := "fixtures/ixon-v4/bench-k1"
   let abiDir := "fixtures/corpus/phase1-abi"
   let machDir := "fixtures/corpus/phase1-machines"
+  let fibArgs := ["compile", s!"{fx}/fib.ixe"] ++ (← rootArgsFor s!"{fx}/fib.ixe" [])
+  let gcdArgs := ["compile", s!"{fx}/gcd.ixe"] ++ (← rootArgsFor s!"{fx}/gcd.ixe" [])
 
   -- 1. Plain `--exe --embed-cert` (fib, immortal/zeroRc) + `ixcc verify-exe` + tamper suite
   let fibExe := work / "fib_cert"
-  let c1 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--exe", fibExe.toString, "--embed-cert"]
+  let c1 ← IxCC.Cli.main (fibArgs ++ ["--exe", fibExe.toString, "--embed-cert"])
   expectEq a c1 0 "ixcc compile --exe --embed-cert (fib)"
   let fibBytes ← IO.FS.readBinFile fibExe
   let vFib ← match verifyExeBytes fibBytes with
@@ -706,8 +702,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   --     trap-allowing.
   let arrFx := "fixtures/ixon-v4/bench-arrays"
   let aqExe := work / "array_qsort_shaped"
-  let cAq ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
-    s!"{arrFx}/array-qsort.equations.json", "--shape-only", "--exe", aqExe.toString, "--embed-cert"]
+  let cAq ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe",
+    "--shape-only", "--exe", aqExe.toString, "--embed-cert"]
   expectEq a cAq 0 "ixcc compile --shape-only --exe --embed-cert (array-qsort)"
   if cAq == 0 then
     let aqBytes ← IO.FS.readBinFile aqExe
@@ -741,8 +737,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   -- 1c. The same program at the default level: grounded on the array route
   --     with the trap-free decisions (`trapFreeRcF` / `trapFreeZ`, `verifyExeBytesGroundedAT`).
   let aqgExe := work / "array_qsort_grounded"
-  let cAqg ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
-    s!"{arrFx}/array-qsort.equations.json", "--exe", aqgExe.toString, "--embed-cert"]
+  let cAqg ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe",
+    "--exe", aqgExe.toString, "--embed-cert"]
   expectEq a cAqg 0 "ixcc compile --exe --embed-cert (array-qsort, default grounded)"
   if cAqg == 0 then
     let aqgBytes ← IO.FS.readBinFile aqgExe
@@ -781,8 +777,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
      ("blake3", "Blake3Bench.mkInput", "blake3_mk_input_shaped"),
      ("blake3", "Blake3Bench.sched0", "blake3_sched0_shaped")]
   for (closure, root, name) in arrRoots do
-    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations", s!"{arrFx}/{closure}.equations.json",
-      "--root", root]
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--root", root]
     let certFile := work / s!"{name}.cert"
     let (cOut, cCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
       (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "-o", (work / s!"{name}.o").toString,
@@ -811,8 +806,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
      ("array-qsort", "ArrayQsortBench.mkArray", "mk_array_grounded"),
      ("blake3", "Blake3Bench.sched0", "blake3_sched0_grounded")]
   for (closure, root, name) in baRoots do
-    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations",
-      s!"{arrFx}/{closure}.equations.json", "--root", root]
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--root", root]
     let certFile := work / s!"{name}.cert"
     let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
       (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
@@ -847,22 +841,20 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   -- 1d'''-rc. The array and pair data roots at the default `--rc` (`auto`) and the default level:
   --        auto selects plain RC and finishes it from `RcReplay.plainFront`, the front `--rc on`
   --        builds, so the verdict is the `--rc on` one, grounded with a data result.
-  let autoRoots : List (String × String × String × List String) :=
-    [(s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.mkInput", []),
-     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "entry", []),
-     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.sched0", []),
-     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.iv", []),
-     (s!"{arrFx}/array-qsort.ixe", s!"{arrFx}/array-qsort.equations.json", "ArrayQsortBench.mkArray", []),
-     ("fixtures/ixon-v4/bench-pairs/const_fold.ixe", "fixtures/ixon-v4/bench-pairs/const_fold.equations.json",
-       "entry", ["--opt"])]
-  for (closure, eqs, root, extra) in autoRoots do
-    for sidecar in [true, false] do
-      let args := [closure] ++ (if sidecar then ["--equations", eqs] else []) ++ ["--root", root] ++ extra
-      let (dOut, dCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-        (["compile"] ++ args ++ ["-o", (work / "auto_data_root.o").toString]))
-      expect a (dCode == 0 && (dOut.splitOn "certification: grounded, ").length > 1 &&
-          (dOut.splitOn "data result (").length > 1 && (dOut.splitOn "rc policy: plain-rc").length > 1)
-        s!"{root} (sidecar {sidecar}) at the default --rc: grounded, data result, plain-rc (exit {dCode}): {dOut}"
+  let autoRoots : List (String × String × List String) :=
+    [(s!"{arrFx}/blake3.ixe", "Blake3Bench.mkInput", []),
+     (s!"{arrFx}/blake3.ixe", "entry", []),
+     (s!"{arrFx}/blake3.ixe", "Blake3Bench.sched0", []),
+     (s!"{arrFx}/blake3.ixe", "Blake3Bench.iv", []),
+     (s!"{arrFx}/array-qsort.ixe", "ArrayQsortBench.mkArray", []),
+     ("fixtures/ixon-v4/bench-pairs/const_fold.ixe", "entry", ["--opt"])]
+  for (closure, root, extra) in autoRoots do
+    let args := [closure, "--root", root] ++ extra
+    let (dOut, dCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ args ++ ["-o", (work / "auto_data_root.o").toString]))
+    expect a (dCode == 0 && (dOut.splitOn "certification: grounded, ").length > 1 &&
+        (dOut.splitOn "data result (").length > 1 && (dOut.splitOn "rc policy: plain-rc").length > 1)
+      s!"{root} at the default --rc: grounded, data result, plain-rc (exit {dCode}): {dOut}"
   out := out.push "array and pair data roots at the default --rc: grounded, data result, plain-rc"
 
   -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
@@ -917,7 +909,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
      ("wrapped", false), ("arrBytes", false), ("pairs", false)]
   for (r, accepted) in nestRoots do
     let (nOut, nCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      ["compile", s!"{nestFx}/nested-roots.ixe", "--equations", s!"{nestFx}/nested-roots.equations.json",
+      ["compile", s!"{nestFx}/nested-roots.ixe",
        "--root", s!"NestedRoots.{r}", "--rc", "on", "--shape-only",
        "-o", (work / s!"nested_{r}.o").toString])
     if accepted then
@@ -933,10 +925,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   --     theorem does not cover (the record of another statement in its place) is refused by name
   --     (`trapFree.arrayLt`), at the default grounding and with the hint of the shaped level.
   let aqBytes ← IO.FS.readBinFile s!"{arrFx}/array-qsort.ixe"
-  let aqJs0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/array-qsort.equations.json"))
-  let aqEnv ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv aqBytes)
-  let (aqJs, _) ← IO.ofExcept (IxCC.Src.AutoHints.normalizeEquationsJson aqEnv aqJs0 [])
-  match Recheck.ingress aqBytes aqJs with
+  match Recheck.ingressAuto aqBytes [] with
   | .error e => expect a false s!"array-qsort ingress: {e.message}"
   | .ok inp =>
     let cfg := Recheck.Config.forInput ({} : Recheck.Config) inp
@@ -986,10 +975,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   for (fx, root) in [("blake3", "Blake3Bench.sched0"), ("blake3", "Blake3Bench.iv"),
       ("blake3", "Blake3Bench.mkInput"), ("array-qsort", "ArrayQsortBench.mkArray")] do
     let bytes ← IO.FS.readBinFile s!"{arrFx}/{fx}.ixe"
-    let js0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/{fx}.equations.json"))
-    let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-    let (js, _) ← IO.ofExcept (IxCC.Src.AutoHints.normalizeEquationsJson env js0 [root])
-    match Recheck.ingress bytes js [root] with
+    match Recheck.ingressAuto bytes [root] with
     | .error e => expect a false s!"trap-free AExt {root}: ingress: {e.message}"
     | .ok inp =>
       let cfg := Recheck.Config.forInput ({} : Recheck.Config) inp
@@ -1066,8 +1052,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
 
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"
-  let c2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--rc", "on", "--exe", fibRcExe.toString, "--embed-cert"]
+  let c2 ← IxCC.Cli.main (fibArgs ++ ["--rc", "on", "--exe", fibRcExe.toString, "--embed-cert"])
   expectEq a c2 0 "ixcc compile --rc on --exe --embed-cert (fib)"
   let fibRcBytes ← IO.FS.readBinFile fibRcExe
   let vFibRc ← match verifyExeBytes fibRcBytes with
@@ -1084,8 +1069,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
 
   -- 3. Multi-arg `gcd` + enum `Abi.bool1` (optimized and grounded by default)
   let gcdExe := work / "gcd_cert"
-  let c3 ← IxCC.Cli.main ["compile", s!"{fx}/gcd.ixe", "--equations", s!"{fx}/gcd.equations.json",
-    "--exe", gcdExe.toString, "--embed-cert"]
+  let c3 ← IxCC.Cli.main (gcdArgs ++ ["--exe", gcdExe.toString, "--embed-cert"])
   expectEq a c3 0 "ixcc compile --exe --embed-cert (gcd)"
   let gcdBytes ← IO.FS.readBinFile gcdExe
   let vGcd ← match verifyExeBytes gcdBytes with
@@ -1098,8 +1082,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "gcd_cert 48 18" gcdExe ["48", "18"] 0 "6\n" ""
 
   let abiExe := work / "abi_bool1_cert"
-  let c4 ← IxCC.Cli.main ["compile", s!"{abiDir}/abi.ixe", "--equations", s!"{abiDir}/abi.equations.json",
-    "--root", "Abi.bool1", "--exe", abiExe.toString, "--embed-cert"]
+  let abiIxe := s!"{abiDir}/abi.ixe"
+  let c4 ← IxCC.Cli.main (["compile", abiIxe] ++ (← rootArgsFor abiIxe ["Abi.bool1"]) ++
+    ["--exe", abiExe.toString, "--embed-cert"])
   expectEq a c4 0 "ixcc compile --exe --embed-cert (Abi.bool1)"
   let abiBytes ← IO.FS.readBinFile abiExe
   let vAbi ← match verifyExeBytes abiBytes with
@@ -1111,9 +1096,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
 
   -- 4. `--exe --machine --shape-only --embed-cert` (`Machines.fibMain`)
   let machExe := work / "mach_fib_cert"
-  let c5 ← IxCC.Cli.main ["compile", s!"{machDir}/machines.ixe",
-    "--equations", s!"{machDir}/machines.equations.json",
-    "--root", "Machines.fibMain", "--shape-only", "--exe", machExe.toString, "--machine", "--embed-cert"]
+  let machIxe4 := s!"{machDir}/machines.ixe"
+  let c5 ← IxCC.Cli.main (["compile", machIxe4] ++ (← rootArgsFor machIxe4 ["Machines.fibMain"]) ++
+    ["--shape-only", "--exe", machExe.toString, "--machine", "--embed-cert"])
   expectEq a c5 0 "ixcc compile --shape-only --exe --machine --embed-cert (Machines.fibMain)"
   let machBytes ← IO.FS.readBinFile machExe
   let vMach ← match verifyExeBytes machBytes with
@@ -1129,13 +1114,14 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "mach_fib_cert 10" machExe ["10"] 0 "55\n" ""
   out := out.push s!"mach_fib_cert (machine): core {vMach.coreSize} B, {nMachTamper} tamper/smuggling controls refused"
 
-  -- 5. Detached `.ix.cert` mode (omitted closure/equations, supplied externally) + mismatch refusal
+  -- 5. Detached `.ix.cert` mode (omitted closure/hints, supplied externally) + mismatch refusal
   let envBytes ← IO.FS.readBinFile s!"{fx}/fib.ixe"
-  let eqText ← IO.FS.readFile s!"{fx}/fib.equations.json"
-  let eqJson ← IO.ofExcept (Lean.Json.parse eqText)
-  let eqBytes := (← IO.ofExcept ((Recheck.hintsOfJson eqJson).mapError (·.render))).encode
+  let inp ← IO.ofExcept ((Recheck.ingressAuto envBytes (← rootSpecsFor s!"{fx}/fib.ixe" [])).mapError (·.render))
+  let eqJson := Src.Hints.toK1Json inp.hints
+  let eqText := eqJson.compress
   let (_, payloadBytes) ← IO.ofExcept ((extractTrailer fibBytes).mapError (·.render))
   let payload ← IO.ofExcept ((Payload.decode payloadBytes).mapError (·.render))
+  let eqBytes := payload.eqBytes
   let coreBytes := zeroShdr (fibBytes.extract 0 vFib.coreSize)
   let detachedPayload := { payload with envBytes := ByteArray.empty, eqBytes := ByteArray.empty }
   let detachedImg ← IO.ofExcept ((attachTrailer coreBytes detachedPayload.encode).mapError (·.render))
@@ -1157,12 +1143,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   out := out.push "detached .ix.cert mode + external mismatch refusal passed"
 
   -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls (default `--opt` + `--rc on` + `--no-opt`)
-  let inp ← IO.ofExcept ((Recheck.ingress envBytes eqJson []).mapError (·.render))
   let kernelAcceptedFile := fun (cfg : Recheck.Config) (claim : CompileClaim) (route : Route)
       (certBytes : ByteArray) =>
-    match Recheck.hintsOfJson eqJson, Recheck.RouteCert.ofBytesAt route certBytes with
-    | .ok hints, .ok rc => (CompileClaim.kernelAcceptedOfBytes cfg envBytes hints claim rc).isOk
-    | _, _ => false
+    match Recheck.RouteCert.ofBytesAt route certBytes with
+    | .ok rc => (CompileClaim.kernelAcceptedOfBytes cfg envBytes inp.hints claim rc).isOk
+    | _ => false
   -- 6a. Default `--opt` executable (`fibBytes`, the opt route)
   let optCertBytes := payload.certBytes
   expect a (Recheck.Codec.routeOf? optCertBytes == some .opt)
@@ -1195,8 +1180,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     "FE-4: --rc on --opt certificate file with a trailing byte yields no KernelAccepted witness"
   -- 6c. Unoptimized `--no-opt` executable (`fibNoOptBytes`, the plain route)
   let fibNoOptExe := work / "fib_noopt_cert"
-  let cNoOpt ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--no-opt", "--exe", fibNoOptExe.toString, "--embed-cert"]
+  let cNoOpt ← IxCC.Cli.main (fibArgs ++ ["--no-opt", "--exe", fibNoOptExe.toString, "--embed-cert"])
   expectEq a cNoOpt 0 "ixcc compile --no-opt --exe --embed-cert (fib)"
   let fibNoOptBytes ← IO.FS.readBinFile fibNoOptExe
   let vFibNoOpt ← match verifyExeBytes fibNoOptBytes with
@@ -1233,8 +1217,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
 
   -- 7. Hardened `.ix.cert` Mode `0x02` (`--embed-cert --cert-mode 02`, `--opt --shape-only`)
   let fibM2Exe := work / "fib_opt_m02_cert"
-  let cm2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--opt", "--shape-only", "--exe", fibM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  let cm2 ← IxCC.Cli.main (fibArgs ++
+    ["--opt", "--shape-only", "--exe", fibM2Exe.toString, "--embed-cert", "--cert-mode", "02"])
   expectEq a cm2 0 "ixcc compile --opt --shape-only --exe --embed-cert --cert-mode 02 (fib)"
   let fibM2Bytes ← IO.FS.readBinFile fibM2Exe
   let vFibM2 ← match verifyExeBytes fibM2Bytes with
@@ -1286,8 +1270,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expectRefused a "M-6: mode 0x02 non-empty proofBytes refused fail-closed" m2NonEmptyProofImg
   -- Plain-RC + --opt + --shape-only + Mode 0x02
   let fibRcM2Exe := work / "fib_rc_opt_m02_cert"
-  let cm2Rc ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--rc", "on", "--opt", "--shape-only", "--exe", fibRcM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  let cm2Rc ← IxCC.Cli.main (fibArgs ++
+    ["--rc", "on", "--opt", "--shape-only", "--exe", fibRcM2Exe.toString, "--embed-cert", "--cert-mode", "02"])
   expectEq a cm2Rc 0 "ixcc compile --rc on --opt --shape-only --exe --embed-cert --cert-mode 02 (fib)"
   let fibRcM2Bytes ← IO.FS.readBinFile fibRcM2Exe
   let vFibRcM2 ← match verifyExeBytes fibRcM2Bytes with

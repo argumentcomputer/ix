@@ -40,8 +40,6 @@ open Ix.Kernel (ConstantInfo)
 open IxCCTests.Src (Assert expect)
 
 def ixePath : String := "fixtures/bignat/bignat-ground.ixe"
-def rawEqPath : String := "fixtures/bignat/bignat-ground.raw.equations.json"
-def eqPath : String := "fixtures/bignat/bignat-ground.equations.json"
 
 def bigNatRoots : List String :=
   [ "IxCC.BigNat.add"
@@ -123,16 +121,6 @@ def auxSeeds : List String :=
 
 def allRootNames : List String := bigNatRoots ++ opSeeds ++ auxSeeds
 
-/-- One-shot generator for `fixtures/bignat/bignat-ground.equations.json` from the frozen
-`.ixe` and raw `ix/compile-equations/2` sidecar. -/
-def generateEquationsJson : IO Unit := do
-  let bytes ← IO.FS.readBinFile ixePath
-  let rawJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile rawEqPath))
-  let namedMap ← IO.ofExcept (extractNamedMap bytes)
-  let eqJson ← IO.ofExcept (convertIxEquations "IxCC/BigNat/Bootstrap.lean" allRootNames namedMap rawJson)
-  IO.FS.writeFile eqPath (eqJson.pretty ++ "\n")
-  IO.println s!"bignat-ground: wrote {eqPath} ({namedMap.size} named constants, {allRootNames.length} roots)"
-
 private def addrNatOf (namedMap : Std.HashMap String String) (nm : String) : IO Nat := do
   let some hex := namedMap[nm]? | throw (IO.userError s!"bignat: missing name {nm} in .ixe")
   let some a := hexToAddr? hex | throw (IO.userError s!"bignat: bad hex for {nm}: {hex}")
@@ -169,12 +157,17 @@ def run : IO Bool := do
   try
     let bytes ← IO.FS.readBinFile ixePath
     let namedMap ← IO.ofExcept (extractNamedMap bytes)
-    let eqText ← IO.FS.readFile eqPath
-    let eqJson ← IO.ofExcept (Lean.Json.parse eqText)
-    let k ← match Recheck.ingress bytes eqJson bigNatRoots with
+    let limbPins ← buildLimbPins namedMap
+    let env0 ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+    let allRoots ← allRootNames.toArray.mapM fun nm => do
+      let some hex := namedMap[nm]? | throw (IO.userError s!"bignat: missing name {nm} in .ixe")
+      let some a := hexToAddr? hex | throw (IO.userError s!"bignat: bad hex for {nm}: {hex}")
+      pure (a, some nm)
+    let sidecar : Src.Hints :=
+      { roots := allRoots, proposals := Src.AutoHints.discoverWithLimbs env0 Src.Pins.fixed limbPins }
+    let k ← match Recheck.ingressHints bytes sidecar bigNatRoots with
       | .ok k => pure k
       | .error e => throw (IO.userError s!"bignat: ingress: {e.render}")
-    let limbPins ← buildLimbPins namedMap
     let P := k.program
     let idx := Src.Table.addrIndex P
     let findC (nm : String) : IO CId := do

@@ -15,21 +15,21 @@ behind its committed prelude. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => return if ← IxCCTests.KernelFront.run then 0 else 1
-  | ["report", name, ixe, sidecar] =>
+  | "report" :: name :: ixe :: roots =>
     let bytes ← IO.FS.readBinFile ixe
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
-    let rep ← IxCCTests.KernelFront.report name bytes json
+    let specs ← IxCCTests.Src.rootSpecsFor ixe roots
+    let rep ← IxCCTests.KernelFront.reportAuto name bytes specs
     IO.println rep.toJson.compress
     return 0
-  | ["single", ixe, sidecar] =>
+  | "single" :: ixe :: roots =>
     let bytes ← IO.FS.readBinFile ixe
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
-    IO.println (← IxCCTests.KernelFront.single bytes json).compress
+    let specs ← IxCCTests.Src.rootSpecsFor ixe roots
+    IO.println (← IxCCTests.KernelFront.singleAuto bytes specs).compress
     return 0
   | ["hint-case", stem, root, mutation] => IxCCTests.KernelFront.Hints.caseMain stem root mutation
   | ["accept", front, ixe] =>
     IO.println (← IxCCTests.KernelFront.acceptOnly front (← IO.FS.readBinFile ixe)).compress
     return 0
   | _ =>
-    IO.eprintln "usage: tests-kernel-front [report NAME CLOSURE.ixe SIDECAR.json | single CLOSURE.ixe SIDECAR.json | hint-case STEM ROOT MUTATION | accept new|logical|committed CLOSURE.ixe]"
+    IO.eprintln "usage: tests-kernel-front [report NAME CLOSURE.ixe [ROOT...] | single CLOSURE.ixe [ROOT...] | hint-case STEM ROOT MUTATION | accept new|logical|committed CLOSURE.ixe]"
     return 2

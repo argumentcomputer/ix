@@ -719,12 +719,11 @@ def paths (o : Opts) (f : FixtureSpec) : IO Paths := do
 
 /-! ## Build (I5 (b)) -/
 
-/-- `ix compile` of `entry`'s closure with its equations sidecar. -/
+/-- `ix compile` of `entry`'s closure. -/
 def freeze (o : Opts) (p : Paths) (m : String) (pkg : Bool := false) : IO Unit := do
   let ix ← toolPath o.ix
   let args := ["compile", "--no-build", "--consts", "entry", "--equations", "--word-equations",
-    "--out", (p.out / s!"{m}.ixe").toString,
-    "--equations-out", (p.out / s!"{m}.equations.json").toString, s!"{m}.lean"]
+    "--out", (p.out / s!"{m}.ixe").toString, s!"{m}.lean"]
   let lakeDir := match o.lakeDir with
     | some d => some d
     | none => if pkg then some p.root.toString else none
@@ -740,8 +739,7 @@ def freeze (o : Opts) (p : Paths) (m : String) (pkg : Bool := false) : IO Unit :
 def ixccCompile (o : Opts) (p : Paths) (m : String) (exe : FilePath) (mode : List String)
     (extra : List String := []) : IO IO.Process.Output := do
   let ixcc ← toolPath o.ixcc
-  exec ixcc (["compile", (p.out / s!"{m}.ixe").toString,
-    "--equations", (p.out / s!"{m}.equations.json").toString, "--root", "entry",
+  exec ixcc (["compile", (p.out / s!"{m}.ixe").toString, "--root", "entry",
     "-o", exe.toString ++ ".o", "--exe", exe.toString,
     "--stack", toString o.stack, "--region", toString o.region] ++ mode ++ ["--stats"] ++ extra)
 
@@ -835,8 +833,7 @@ structure FirClosures where
 its closures counted. -/
 def firClosures (o : Opts) (p : Paths) (m : String) : IO FirClosures := do
   let ixcc ← toolPath o.ixcc
-  let r ← exec ixcc ["compile", (p.out / s!"{m}.ixe").toString,
-    "--equations", (p.out / s!"{m}.equations.json").toString, "--root", "entry",
+  let r ← exec ixcc ["compile", (p.out / s!"{m}.ixe").toString, "--root", "entry",
     "-o", (p.out / "subject-fir.o").toString, "--uncertified", "--rc", "on", "--opt", "--dump-ir", "fir"]
   IO.FS.writeFile (p.out / "subject.fir.txt") r.stdout
   let lines := r.stdout.splitOn "\n"
@@ -1311,8 +1308,7 @@ def dump (o : Opts) (f : FixtureSpec) : IO Unit := do
   IO.FS.createDirAll (d / "fir")
   unless ← (p.out / s!"{f.subject}.ixe").pathExists do freeze o p f.subject f.importsPackage
   let ixcc ← toolPath o.ixcc
-  let r ← exec ixcc ["compile", (p.out / s!"{f.subject}.ixe").toString,
-    "--equations", (p.out / s!"{f.subject}.equations.json").toString, "--root", "entry",
+  let r ← exec ixcc ["compile", (p.out / s!"{f.subject}.ixe").toString, "--root", "entry",
     "-o", (d / "subject.o").toString, "--uncertified", "--rc", "on", "--opt",
     "--dump-ir", "fir", "--dump-ir", "lir", "--dump-ir", "xl"]
   unless r.exitCode == 0 do

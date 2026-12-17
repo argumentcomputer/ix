@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.Produce
+import IxCCTests.Src.Support
 
 /-! # Memory-policy census of the in-tree closures
 
@@ -28,22 +29,18 @@ def Policy.render : Policy → String
 structure Row where
   name : String
   closure : String
-  equations : String
   root : String
   /-- Run `produceAuto` rather than the selection alone. -/
   full : Bool := false
 
 def k1 (name : String) : Row :=
-  { name, closure := s!"fixtures/ixon-v4/bench-k1/{name}.ixe",
-    equations := s!"fixtures/ixon-v4/bench-k1/{name}.equations.json", root := "entry" }
+  { name, closure := s!"fixtures/ixon-v4/bench-k1/{name}.ixe", root := "entry" }
 
 def ownership (name : String) : Row :=
-  { name, closure := s!"fixtures/ownership/{name}.ixe",
-    equations := s!"fixtures/ownership/{name}.equations.json", root := "entry" }
+  { name, closure := s!"fixtures/ownership/{name}.ixe", root := "entry" }
 
 def rcFixture (dir root : String) (full : Bool) : Row :=
-  { name := s!"rc/{dir} {root}", closure := s!"fixtures/rc/{dir}/anonymous.ixe",
-    equations := s!"fixtures/rc/{dir}/consumer.equations.json", root, full }
+  { name := s!"rc/{dir} {root}", closure := s!"fixtures/rc/{dir}/anonymous.ixe", root, full }
 
 def rows : List Row :=
   ["fib", "sum-loop", "ackermann", "tak", "gcd", "collatz", "prime-count", "even-odd", "sfib"].map k1 ++
@@ -66,8 +63,8 @@ def expectedNonRc : List (String × Policy) :=
 
 def observe (row : Row) : IO Policy := do
   let bytes ← IO.FS.readBinFile row.closure
-  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile row.equations))
-  let inp ← IO.ofExcept ((Recheck.ingress bytes eqs [row.root]).mapError (·.message))
+  let specs ← IxCCTests.Src.rootSpecsFor row.closure [row.root]
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
   let cfg : Recheck.Config := { names := [row.root] }
   if row.full then
     match Recheck.RcReplay.produceAuto cfg inp with

@@ -127,11 +127,11 @@ jobs:
           tmpdir=$(mktemp -d)
           trap 'rm -rf "$tmpdir"' EXIT
           ./.lake/build/bin/census fixtures/ixon-v4/k1/k1.ixe \
-            --names fixtures/ixon-v4/k1/equations.json --out "$tmpdir/census.json"
+            --names fixtures/ixon-v4/k1/corpus.json --fixture k1 --out "$tmpdir/census.json"
           diff -u fixtures/ixon-v4/k1/census.json "$tmpdir/census.json"
           for name in fib sum-loop ackermann tak gcd; do
             ./.lake/build/bin/census "fixtures/ixon-v4/bench-k1/$name.ixe" \
-              --names "fixtures/ixon-v4/bench-k1/$name.equations.json" \
+              --names fixtures/ixon-v4/bench-k1/corpus.json --fixture "$name" \
               --out "$tmpdir/$name.census.json"
             diff -u "fixtures/ixon-v4/bench-k1/$name.census.json" "$tmpdir/$name.census.json"
           done

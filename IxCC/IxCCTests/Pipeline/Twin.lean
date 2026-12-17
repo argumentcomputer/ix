@@ -97,7 +97,7 @@ def judge (a : Assert) (label : String) (xs : List Nat) (must : Bool) (value sta
     expect a (status == 0 && got == value) s!"{label} {xs}: status {status} value {got}, twin {value}"
 
 def run (a : Assert) (native : Option Rt.Native.Tools) (count seed : Nat) : IO (Array String) := do
-  let inp ← ingressFile k1Ixe k1Eqs (k1Roots.map (·.1))
+  let inp ← ingressFile k1Ixe (k1Roots.map (·.1))
   let (_, art) ← compileIn "k1" inp
   let mem ← IO.ofExcept (IxCCTests.Rt.initRegion art.lowered)
   let mut out := #[]

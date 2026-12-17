@@ -265,8 +265,8 @@ def allocStats (cfg : Config) (P : Src.Program) (cert : Recheck.Cert) : Stats :=
 
 /-- One program: its honest certificate's middle end, measured (none if the
 compiler declines it before the middle end, as the corpus expects of some). -/
-def program (bytes : ByteArray) (json : Lean.Json) (roots : List String) : IO (Option Stats) := do
-  match ingress bytes json roots with
+def program (bytes : ByteArray) (roots : List String) : IO (Option Stats) := do
+  match ingressAuto bytes roots with
   | .error _ => return none
   | .ok inp =>
     let P := inp.program
@@ -291,24 +291,23 @@ def program (bytes : ByteArray) (json : Lean.Json) (roots : List String) : IO (O
           let s ← IO.ofExcept (measure lam cert.mid)
           return some ({ s with maxSrcDepth := depth, maxSrcVisits := visits }.merge (allocStats cfg inp.program cert))
 
-def file (path : FilePath) (equations : FilePath) (roots : List String := []) : IO (Option Stats) := do
-  program (← IO.FS.readBinFile path) (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile equations))) roots
+def file (path : FilePath) (roots : List String := []) : IO (Option Stats) := do
+  program (← IO.FS.readBinFile path) (← IxCCTests.Src.rootSpecsFor path roots)
 
 /-- The committed closures outside the corpus families, with all their roots:
 the role-bound ones ingress accepts (not `src-diag`'s `sorry.ixe`, which the
 kernel declines whole). -/
-def extraFixtures : IO (List (FilePath × FilePath)) := do
-  let mut out : List (FilePath × FilePath) := [
-    ("fixtures/ixon-v4/k1/k1.ixe", "fixtures/ixon-v4/k1/equations.json"),
-    ("fixtures/ixon-v4/src-sortpoly/sortpoly.ixe", "fixtures/ixon-v4/src-sortpoly/sortpoly.equations.json"),
-    ("fixtures/ixon-v4/src-diag/diag.ixe", "fixtures/ixon-v4/src-diag/diag.equations.json"),
-    ("fixtures/rc/real-source/anonymous.ixe", "fixtures/rc/real-source/consumer.equations.json")]
+def extraFixtures : IO (List FilePath) := do
+  let mut out : List FilePath := [
+    "fixtures/ixon-v4/k1/k1.ixe",
+    "fixtures/ixon-v4/src-sortpoly/sortpoly.ixe",
+    "fixtures/ixon-v4/src-diag/diag.ixe",
+    "fixtures/rc/real-source/anonymous.ixe"]
   for dir in ["fixtures/ownership"] do
     let entries ← (dir : FilePath).readDir
     for e in entries.qsort (fun a b => a.fileName < b.fileName) do
       if e.fileName.endsWith ".ixe" then
-        let eqs := e.path.withExtension "equations.json"
-        if ← eqs.pathExists then out := out ++ [(e.path, eqs)]
+        out := out ++ [e.path]
   return out
 
 /-- `budget / got` to one decimal, rounded down (`7.3×`). -/
@@ -325,13 +324,13 @@ def survey (a : Assert) : IO (Array String) := do
     let dir : FilePath := m.directory
     for f in m.fixtures do
       for r in f.roots do
-        match ← file (dir / f.closure.path) (dir / f.equations.path) (r.name :: r.together) with
+        match ← file (dir / f.closure.path) (r.name :: r.together) with
         | some t =>
           s := s.merge t
           each := each.push (s!"{m.family}/{r.name}", t)
         | none => s := { s with declined := s.declined + 1 }
-  for (ixe, eqs) in ← extraFixtures do
-    match ← file ixe eqs with
+  for ixe in ← extraFixtures do
+    match ← file ixe with
     | some t =>
       s := s.merge t
       each := each.push (ixe.toString, t)

@@ -34,7 +34,6 @@ open IxCC.Sem (Obs)
 open System
 
 def ixe : FilePath := fixtures / "src-words" / "words.ixe"
-def eqs : FilePath := fixtures / "src-words" / "words.equations.json"
 
 /-- Lean's own operations (the fixture's source, compiled to Lean's C implementations). -/
 def oracle : Width → Nat → Nat → Nat → Nat
@@ -87,7 +86,7 @@ def owed (w : Width) (level : String) (op x y : Nat) : Option Nat :=
   else some r
 
 /-- The root's program alone, as `ixcc compile --root` makes it. -/
-def input (w : Width) : IO Input := ingressFile ixe eqs [rootName w]
+def input (w : Width) : IO Input := ingressFile ixe [rootName w]
 
 /-- **The unboxing facts** in each root's program (see the module note). -/
 def facts (a : Assert) : IO (Array String) := do
@@ -175,10 +174,11 @@ def routes (a : Assert) (tools : Rt.Native.Tools) (work : FilePath) : IO (Array 
   let some root := c.art.roots.head? | throw (IO.userError "Words.u64: no root")
   let cases := [13, 14].flatMap fun op => boundary.flatMap fun x => boundary.map fun y => [op, x, y]
   let mut out := #[]
+  let u64Roots ← rootArgsFor ixe ["Words.u64"]
   for rc in ["off", "on", "auto"] do
     let obj := work / s!"words-u64-rc-{rc}.o"
     let (_, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      ["compile", ixe.toString, "--equations", eqs.toString, "--root", "Words.u64", "--rc", rc, "--uncertified", "-o", obj.toString])
+      (["compile", ixe.toString] ++ u64Roots ++ ["--rc", rc, "--uncertified", "-o", obj.toString]))
     expect a (code == 0) s!"Words.u64 --rc {rc}: exit {code}"
     let exe ← link tools s!"words_u64_rc_{rc}" (← IO.FS.readBinFile obj) root.symbol
     let lines ← Rt.Native.run exe { ty := root.ty } cases
@@ -202,9 +202,11 @@ word operations at run time without word entries (the words fixture with its sid
 emptied: `Words.u8` reaches 20), none when every one is an entry (the fixture as it is) or none is
 reached (bench-k1's `fib`, a registered root); the exit code is 0 each time. -/
 def cliHints (a : Assert) (work : FilePath) : IO (Array String) := do
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
+  let u8Inp ← input .w8
+  let bareHints : Src.Hints :=
+    { roots := u8Inp.hints.roots, proposals := u8Inp.hints.proposals.filter (·.kind != .word) }
   let bare := work / "words-no-theorems.equations.json"
-  IO.FS.writeFile bare (json.setObjVal! "theorems" (Lean.Json.arr #[])).compress
+  IO.FS.writeFile bare (Src.Hints.toK1Json bareHints).compress
   let obj := (work / "words-hint.o").toString
   let (rc, lines) ← hintLines ["compile", ixe.toString, "--equations", bare.toString, "--root", "Words.u8", "--uncertified", "-o", obj]
   expect a (rc == 0) s!"Words.u8 without word equations: exit {rc}"
@@ -212,9 +214,11 @@ def cliHints (a : Assert) (work : FilePath) : IO (Array String) := do
     equation and run their reference bodies (UInt8.toNat, UInt16.toNat, UInt8.toUInt16 and 17 more): \
     {Src.Table.wordEquationsAdvice}"]
     s!"Words.u8 without word equations: one hint line"
-  let (rc, full) ← hintLines ["compile", ixe.toString, "--equations", eqs.toString, "--root", "Words.u8", "--uncertified", "-o", obj]
+  let u8Roots ← rootArgsFor ixe ["Words.u8"]
+  let (rc, full) ← hintLines (["compile", ixe.toString] ++ u8Roots ++ ["--uncertified", "-o", obj])
   expect a (rc == 0 && full.isEmpty) s!"Words.u8 with its word equations: exit {rc}, no hint line ({full})"
-  let (rc, fib) ← hintLines ["compile", (benchIxe "fib").toString, "--equations", (benchEqs "fib").toString, "-o", obj]
+  let fibRoots ← rootArgsFor (benchIxe "fib") []
+  let (rc, fib) ← hintLines (["compile", (benchIxe "fib").toString] ++ fibRoots ++ ["-o", obj])
   expect a (rc == 0 && fib.isEmpty) s!"bench-k1 fib: exit {rc}, no hint line ({fib})"
   return #[s!"Words.u8 without word equations: {lines.headD ""}",
     "Words.u8 with them, and bench-k1 fib: no hint line"]

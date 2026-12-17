@@ -32,9 +32,10 @@ def check (label : String) (ok : Bool) : IO Unit :=
 /-- VS0 compiles to plain RC with raw registers; with `work`, each case also runs natively as the
 standalone executable IxCC writes. -/
 def run (work : Option System.FilePath) : IO Unit := do
-  let bytes ← IO.FS.readBinFile s!"{dir}/vs0.ixe"
-  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{dir}/vs0.equations.json"))
-  let inp ← IO.ofExcept ((Recheck.ingress bytes eqs [root]).mapError (·.message))
+  let ixe : System.FilePath := s!"{dir}/vs0.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe [root]
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
   let cfg : Recheck.Config := { names := [root] }
   match Recheck.RcReplay.produce cfg inp with
   | .error e => throw (IO.userError s!"FAIL: vs0: {e.render}")

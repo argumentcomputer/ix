@@ -45,9 +45,6 @@ def main (args : List String) : IO UInt32 := do
   if args == ["pipeline"] then
     let _ ← IxCCTests.Grounding.Pipeline.run
     return 0
-  if args == ["gen-bignat"] then
-    IxCCTests.Grounding.BigNat.generateEquationsJson
-    return 0
   if args == ["bignat"] then
     let ok ← IxCCTests.Grounding.BigNat.run
     return if ok then 0 else 1

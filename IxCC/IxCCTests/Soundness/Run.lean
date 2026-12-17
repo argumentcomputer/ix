@@ -57,8 +57,7 @@ private def loadFixtureInput (manifest : FilePath) (fixture root : String) :
   let some r := f.roots.find? (·.name == root) | throw (IO.userError s!"no root {root}")
   let dir : FilePath := m.directory
   let bytes ← IO.FS.readBinFile (dir / f.closure.path)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / f.equations.path)))
-  let inp ← IO.ofExcept ((Recheck.ingress bytes json (r.name :: r.together)).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes (f.rootSpecs (r.name :: r.together))).mapError (·.render))
   return (r, {}, inp)
 
 /-! ## 1. FE-5: Exact `FrameLayout.check` -/

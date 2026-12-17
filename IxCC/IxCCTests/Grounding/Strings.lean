@@ -92,13 +92,12 @@ def expected : List (String × Verdict) :=
    ("Strings.eq", .grounded)]
 
 /-- **The default level**, through the command line (in process): each root of `strings05`
-compiled alone, as `ixcc compile <closure> --equations <sidecar> --root <root>` runs it. -/
+compiled alone, as `ixcc compile <closure> --root <root>` runs it. -/
 def defaultVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work => do
   for (root, v) in expected do
     let obj := work / s!"{root}.o"
     let (out, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile",
-      s!"{dir}/strings05.ixe", "--equations", s!"{dir}/strings05.equations.json", "--root", root,
-      "-o", obj.toString])
+      s!"{dir}/strings05.ixe", "--root", root, "-o", obj.toString])
     let line := ((out.splitOn "\n").find? fun l => (l.splitOn "certification:").length > 1).getD ""
     IO.println s!"  {root} (default level): exit {code}; {if line.isEmpty then out.take 300 else line}"
     match v with
@@ -124,21 +123,19 @@ def shapedVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work 
   for root in strResultRoots do
     let obj := work / s!"{root}.o"
     let (out, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile",
-      s!"{dir}/strings05.ixe", "--equations", s!"{dir}/strings05.equations.json", "--root", root,
-      "--shape-only", "-o", obj.toString])
+      s!"{dir}/strings05.ixe", "--root", root, "--shape-only", "-o", obj.toString])
     let line := ((out.splitOn "\n").find? fun l => (l.splitOn "certification:").length > 1).getD ""
     IO.println s!"  {root} (--shape-only): exit {code}; {if line.isEmpty then out.take 300 else line}"
     check fails (code == 0 && (out.splitOn "certification: shaped").length > 1)
       s!"{root}: expected shaped with --shape-only, got exit {code}: {out.take 400}"
 
-/-- `root` of `strings05` as `ixcc compile <closure> --equations <sidecar> --root <root>` compiles
-it at the default options (`Cli.compileCore`'s producer and verifier): the sidecar converted for
-this root alone, ingress, `Cli.produceCertWith` under `--rc auto` with the optimizer, and
-`Cli.checkCert`. Returns the verified certificate, the replayed artifact and the input. -/
+/-- `root` of `strings05` as `ixcc compile <closure> --root <root>` compiles it at the default
+options (`Cli.compileCore`'s producer and verifier): auto-discovered ingress, `Cli.produceCertWith`
+under `--rc auto` with the optimizer, and `Cli.checkCert`. Returns the verified certificate, the
+replayed artifact and the input. -/
 def cliArtifact (root : String) : IO (Cli.CliCert × Recheck.Artifact × Recheck.Input) := do
   let bytes ← IO.FS.readBinFile s!"{dir}/strings05.ixe"
-  let json ← readEquations bytes s!"{dir}/strings05.equations.json" [root]
-  let inp ← IO.ofExcept ((Recheck.ingress bytes json []).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes [root]).mapError (·.render))
   let cfg := { Recheck.Config.forInput {} inp with isa := some .base, requireIsa := none }
   let (certBytes, _, _, _) ← IO.ofExcept ((Cli.produceCertWith true .auto cfg inp).mapError (·.render))
   let (cc, a) ← IO.ofExcept ((Cli.checkCert cfg inp certBytes).mapError (·.render))
@@ -297,17 +294,6 @@ def scalarRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun wor
       | _ => check fails false s!"{root} {args}: SrcEval does not return a value"
     check fails (lines.length == cases.length) s!"{root}: {lines.length} native lines run"
 
-/-- The sidecar of `strings05` with the equation row naming `equation` dropped (`subject = none`)
-or rebound to the definition `subject`. -/
-def tamperedSidecar (equation : String) (subject : Option String) : IO Lean.Json := do
-  let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{dir}/strings05.equations.json"))
-  let rows ← IO.ofExcept (j.getObjValAs? (Array Lean.Json) "equations")
-  let hit := fun (e : Lean.Json) => (e.getObjValAs? String "equation").toOption == some equation
-  let rows' := match subject with
-    | none => rows.filter (!hit ·)
-    | some s => rows.map fun e => if hit e then e.setObjVal! "definition" (.str s) else e
-  return j.setObjVal! "equations" (.arr rows')
-
 /-- The equation rows the grounded roots rely on, each tampered two ways, with a root that reads
 it and the codes its refusal may name. -/
 def equationTampers : List (String × String × List String) :=
@@ -315,27 +301,41 @@ def equationTampers : List (String × String × List String) :=
    ("IxStringEquations.String_length", "Strings.stringLength", ["recShape", "caseRecP"]),
    ("IxStringEquations.String_decEq", "Strings.eq", ["shape.root"])]
 
-/-- **The string equations carry the verdicts**: for each row of `equationTampers`, the sidecar
-holds it, and with the row dropped, or naming `String.utf8EncodeChar` as its definition, the root
-compiled at the default level is refused under one of its codes. -/
-def equationTamperControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work => do
+/-- **The string equations carry the verdicts**: for each row of `equationTampers`,
+`AutoHints.discover` finds it, and with the proposal dropped, or rebound to
+`String.utf8EncodeChar` as its subject, `Cli.compileCore` at the default level refuses the root
+under one of its codes. -/
+def equationTamperControl (fails : IO.Ref Nat) : IO Unit := do
+  let bytes ← IO.FS.readBinFile s!"{dir}/strings05.ixe"
+  let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
+  let names ← IO.ofExcept (Src.AutoHints.extractNamedMap env)
+  let baseProps := Src.AutoHints.discover env Src.Pins.fixed
+  let some utf8Addr := names["String.utf8EncodeChar"]?
+    | throw (IO.userError "strings05.ixe: missing String.utf8EncodeChar")
   for (equation, root, codes) in equationTampers do
-    let rows ← IO.ofExcept (((← IO.ofExcept (Lean.Json.parse
-      (← IO.FS.readFile s!"{dir}/strings05.equations.json"))).getObjValAs? (Array Lean.Json)
-      "equations"))
-    check fails (rows.any fun e => (e.getObjValAs? String "equation").toOption == some equation)
-      s!"{root}: the sidecar should hold the row {equation}"
-    for (tag, subject) in [("dropped", none), ("rebound", some "String.utf8EncodeChar")] do
-      let side := work / s!"{root}.{tag}.json"
-      IO.FS.writeFile side (← tamperedSidecar equation subject).compress
-      let (out, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile",
-        s!"{dir}/strings05.ixe", "--equations", side.toString, "--root", root,
-        "-o", (work / s!"{root}.{tag}.o").toString])
-      IO.println s!"  {root}, {equation} {tag}: exit {code}; {out.take 160}"
-      check fails (code != 0 && (out.splitOn "certification:").length == 1 &&
-          codes.any fun c => (out.splitOn c).length > 1)
-        s!"{root}: with {equation} {tag}, expected a refusal naming one of {codes}, got exit \
-          {code}: {out.take 400}"
+    let some eqAddr := names[equation]?
+      | throw (IO.userError s!"strings05.ixe: missing {equation}")
+    let some rootAddr := names[root]?
+      | throw (IO.userError s!"strings05.ixe: missing {root}")
+    check fails (baseProps.any fun p => p.kind == .eqn && p.theorem? == some eqAddr)
+      s!"{root}: AutoHints.discover should find {equation}"
+    let opts ← IO.ofExcept (Cli.parse ["compile", s!"{dir}/strings05.ixe", "--root", root, "-o", "tamper.o"])
+    for (tag, subject?) in [("dropped", (none : Option Ixon.Address)), ("rebound", some utf8Addr)] do
+      let props' := match subject? with
+        | none => baseProps.filter fun p => p.theorem? != some eqAddr
+        | some subj => baseProps.map fun p => if p.theorem? == some eqAddr then { p with subject := subj } else p
+      let hints : Src.Hints := { roots := #[(rootAddr, some root)], proposals := props' }
+      let inp ← IO.ofExcept ((Recheck.ingressHints bytes hints [root]).mapError (·.render))
+      let cfg := Recheck.Config.forInput {} inp
+      let eqBytes := (Src.Hints.toK1Json hints).compress.toUTF8
+      match Cli.compileCore opts Src.KernelFront.defaultLimits {} cfg inp bytes eqBytes [root] none with
+      | .ok _ =>
+        check fails false s!"{root}: with {equation} {tag}, expected refusal naming one of {codes}, got ok"
+      | .error f =>
+        let msg := f.err.render
+        IO.println s!"  {root}, {equation} {tag}: refused; {msg.take 160}"
+        check fails (codes.any fun c => (msg.splitOn c).length > 1)
+          s!"{root}: with {equation} {tag}, expected a refusal naming one of {codes}, got: {msg.take 400}"
 
 /-- `env` with the second binder of the constructor stored at `key` rebound from
 `kv (bvar 0)` to `kv (bvar 1)`: a proof field that no longer speaks of the byte field. -/
@@ -454,8 +454,8 @@ def strBytesControl (fails : IO.Ref Nat) : IO Unit := do
 def run : IO Bool := do
   let a ← IO.mkRef 0
   try
-    let some (_, ixe, eqs) := (← closuresOf dir).head? | throw (IO.userError "strings05: no closure")
-    let ld ← load ixe eqs (sidecarRoots "strings05")
+    let some (_, ixe) := (← closuresOf dir).head? | throw (IO.userError "strings05: no closure")
+    let ld ← load ixe (sidecarRoots "strings05")
     IO.println s!"strings05: {ld.mode}"
     for (name, i) in ld.names.zipIdx do
       let some r := ld.src.roots[i]? | continue
@@ -509,12 +509,12 @@ def canonProbe : IO Unit := do
   let mut other := 0
   for (family, dir) in families do
     if only.isSome && only != some family then continue
-    for (stem, ixe, eqs) in ← closuresOf dir do
+    for (stem, ixe) in ← closuresOf dir do
       let label := s!"{family} {stem}"
       let k? ← try
           let bytes ← IO.FS.readBinFile ixe
-          let json ← readEquations bytes eqs (sidecarRoots family)
-          pure (Recheck.ingress bytes json []).toOption
+          let specs ← IxCCTests.Src.rootSpecsFor ixe (sidecarRoots family)
+          pure (Recheck.ingressAuto bytes specs).toOption
         catch _ => pure none
       let some k := k? | IO.println s!"{label}: not loaded"; continue
       let cfg : Recheck.Config := ({} : Recheck.Config).forInput k
@@ -552,8 +552,8 @@ def cost : IO Unit := do
   let only ← IO.getEnv "GROUND_ONLY"
   for (family, dir) in families do
     if only.isSome && only != some family then continue
-    for (stem, ixe, eqs) in ← closuresOf dir do
-      let ld ← try pure (some (← load ixe eqs (sidecarRoots family)))
+    for (stem, ixe) in ← closuresOf dir do
+      let ld ← try pure (some (← load ixe (sidecarRoots family)))
         catch e => do
           IO.println s!"{family} {stem}: not loaded: {(toString e).take 200}"
           pure none

@@ -72,9 +72,10 @@ def verifyContractsAndPolicy : IO Unit := do
     throw (IO.userError "reverseList produceAuto unexpectedly selected .zeroRc")
   | .immortal _ _ _ reason =>
     throw (IO.userError s!"reverseList produceAuto fell back to .immortal: {reason.render}")
-  let gcdBytes ← IO.FS.readBinFile "fixtures/ixon-v4/bench-k1/gcd.ixe"
-  let gcdEqs ← IO.ofExcept (Json.parse (← IO.FS.readFile "fixtures/ixon-v4/bench-k1/gcd.equations.json"))
-  let gcdInput ← IO.ofExcept ((Recheck.ingress gcdBytes gcdEqs ["entry"]).mapError (·.message))
+  let gcdIxe : FilePath := "fixtures/ixon-v4/bench-k1/gcd.ixe"
+  let gcdBytes ← IO.FS.readBinFile gcdIxe
+  let gcdSpecs ← IxCCTests.Src.rootSpecsFor gcdIxe ["entry"]
+  let gcdInput ← IO.ofExcept ((Recheck.ingressAuto gcdBytes gcdSpecs).mapError (·.message))
   let gcdCfg : Recheck.Config := { names := ["gcd"] }
   let gcdPol ← IO.ofExcept ((Recheck.RcReplay.selectPolicy gcdCfg gcdInput).mapError (·.message))
   unless gcdPol == .zeroRc do

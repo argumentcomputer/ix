@@ -2,6 +2,7 @@ import IxCC.Recheck.Run
 import IxCC.Recheck.DefAsserts
 import IxCC.Recheck.Codec.CertFile
 import IxCC.Src.Hints
+import IxCC.Src.AutoHints
 import IxCC.Ixon.V3.Env
 import IxCC.Src.Ingress
 import IxCC.Src.Pinned
@@ -142,6 +143,35 @@ def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := 
     (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
     Except Err Input := do
   ingressHints bytes (← hintsOfJson equations) roots limits modeCheck
+
+/-- Auto-discovered ingress without an equations sidecar: decodes `bytes`, resolves `roots`
+(`NAME`, `<64-hex>`, `NAME=<64-hex>`, or default `entry`/`main`), runs kernel acceptance,
+discovers `.eqn`/`.word`/`.array` proposals via `Src.AutoHints.discover`, reaches seeds, runs
+`modeCheck` with discovered equations, reads the `Src.Program`, and builds the faithful reading. -/
+def ingressAuto (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck)
+    (extraProposals : Array Src.Proposal := #[]) :
+    Except Err Input := do
+  let env ← (V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m }
+  let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => { stage := .cli, code := "cli.root", message := m }
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins ++ extraProposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
+    { stage := .ingress, code := "decode", message := m }
+  (modeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
+  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+    { stage := .ingress, code := "ingress", message := m }
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    { stage := .ingress, code := "faithful", message := m }
+  pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
 
 /-- What `produce` found beside the certificate, for reports. -/
 structure Produced where

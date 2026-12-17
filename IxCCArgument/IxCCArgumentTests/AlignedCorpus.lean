@@ -348,15 +348,120 @@ def declOkDiagOn (env : KEnv) (rd : Src.KernelFront.Reading) (src : Program) (ro
     s!"{c} np={np} class={cls} rules={rules}"
   ", ".intercalate (bad.map show1)
 
-/-- Find the `.equations.json` sidecar accompanying a `.ixe` file, if any. -/
-def findSidecar (ixe : System.FilePath) : IO (Option System.FilePath) := do
-  let some dir := ixe.parent | return none
-  let some fname := ixe.fileName | return none
-  let stem := fname.replace ".ixe" ""
-  for cand in [dir / s!"{stem}.equations.json", dir / "consumer.equations.json",
-      dir / "equations.json"] do
-    if ← cand.pathExists then return some cand
-  return none
+/-- Root `(name, address)` tables for anonymous non-corpus fixtures without `corpus.json`. -/
+private def anonFixtureRootsAligned : List (String × List (String × String)) := [
+  ("fixtures/fold/anonymous.ixe", [
+    ("IxCCTests.Fold.powIn", "09578c1a07b82ae15f4da5b93fd9b2c5988ffcd32146ff0649de9bdf9e705762"),
+    ("IxCCTests.Fold.powOut", "a229c9e469bfc12941d0a56a081b67aa956e92f0710acce7fd8f5fbca07e3f19"),
+    ("IxCCTests.Fold.powOneIn", "48288baae0625af5bdb0eb44d7cddf61e2c70f6a98212cb0c7fb5f0a53fa2792"),
+    ("IxCCTests.Fold.powOneOut", "c77742b300076a56b14e3ef152a76600a26ad2b3ba2c31e2e692265d7fc578a"),
+    ("IxCCTests.Fold.shlIn", "a305d7670668dd514d38d94275de655b944bf60c1c284410f5f14a1d6b128c51"),
+    ("IxCCTests.Fold.shlOut", "f7d99c5f045406b7397427e5998a99eeed977c991ac483c20f16caa3e6c8624f"),
+    ("IxCCTests.Fold.powMod100", "ac79a377ad6221a0debeda2403ee424bb28836da9539f9273c74eebef85c55a4"),
+    ("IxCCTests.Fold.pow0At", "8b78bb18135432f7379b866cf17afeaea17bd0c7b6148ff0542358afa8c671e2"),
+    ("IxCCTests.Fold.pow0Past", "01cf4b5b9bebf74a621237e90c616a4cb694054a675d30d4b405ce845fcb05fd"),
+    ("IxCCTests.Fold.pow1At", "5bb8e73b94369304010d0c5529042c99300d17e07d593022bcb41e8d07edd667"),
+    ("IxCCTests.Fold.pow1Past", "f0562fc6ebba8aef78138bb73417dca2fdb92b4dc3acf369a8fe4fdb0517cb4b"),
+    ("IxCCTests.Fold.pow2At", "631fdb26d08382122510ef9a39e6127c9e6712defce712df52889ee392201c46"),
+    ("IxCCTests.Fold.pow2Past", "a677cc81899ec75646681754dab8473d68eea6db000f78d91a284ed31bcd8641"),
+    ("IxCCTests.Fold.pow1Far", "50c86f48626c16c703d5b7bce86af280ca1f9b5daf70fa512805a9021a7a1ef6"),
+    ("IxCCTests.Fold.shl0Past", "5353ff00bdb32204ef699c8c3c2d42632598b72a17e6b4a2457428e7a351a532"),
+    ("IxCCTests.Fold.shl1At", "f61f111868434d23cbf96bedd72ed416d18aa6d218fca0952db2f79964bf0519"),
+    ("IxCCTests.Fold.shl1Past", "effde6a4eab14dd882d04711036d8d1a91bc5531309e663a08f980a6d5c32b29"),
+    ("IxCCTests.Fold.shl2Past", "0d791aca498db21195c0ff02cc8318eb736b7c3bed581e3100860d57c94599a6"),
+    ("IxCCTests.Fold.mulChain32", "c9a16d1a646cbb5cfacd9a41bd280a5e5e1fa5071a91906cc11db72fc1f613b5"),
+    ("IxCCTests.Fold.litIn", "972ad9c060ed5838ac85e2a7de2453ee2bded7fe0438f15465d55280743acbbd"),
+    ("IxCCTests.Fold.litOut", "cd8903bbe74d22ea0b776200f606b70b190f6c4e24a5499b8ff664947b83bbdd")
+  ]),
+  ("fixtures/rc/budget/anonymous.ixe", [
+    ("IxCCTests.Own.Budget.fanUnder", "f6f068c62cdff1e37ae8506967e7f71bbb054023e12f96e73491e202e041c1e6"),
+    ("IxCCTests.Own.Budget.fanOver", "69bcd985df27740bdad20166314eccee6a3cd756aa9e86b100d7136ecba54847")
+  ]),
+  ("fixtures/rc/deep/anonymous.ixe", [
+    ("IxCCTests.Cert.Deep.deep240", "1e817bbfb365d30e4eab90795eef212e478b0b388efb4cfa561f1d2c346980d5"),
+    ("IxCCTests.Cert.Deep.deep168", "6e46bf0287e6a1bf7798eec688fcc95c74820cd472c619a7705757c7904ea1e5")
+  ]),
+  ("fixtures/rc/real-source/anonymous.ixe", [
+    ("IxCCTests.Own.H0.reverseList", "ba0e816640e6083b898e0e39921ea49b2bda50562a4d2a19eb17d4f791cab63e"),
+    ("IxCCTests.Own.H0.reverseRepeated", "672cd89e5834270d3adc46cddc6e937448effe9e904365d2712955a9c5936398"),
+    ("IxCCTests.Own.H0.sharedReverse", "19b74c7aa16752c98af0f3881f4e3ee5e794787a95a1e93777e793cec2e8d267")
+  ]),
+  ("fixtures/ixon-v4/erased-blocks/blocks.ixe", [
+    ("ErasedBlocks.mainB", "e8df4a5c960447da164eb0886ca091b5abcb9b3f8e9c4c736a1eec87e2ac94f7"),
+    ("ErasedBlocks.mainM2", "66ad2cb5f550760f9f840fbac47d129b5a9e7786d58aaa4331f9588a80d7a0c6"),
+    ("ErasedBlocks.mainN", "83eb4a59337964f1a72ba14ecc2790bac033c58882c65668e1f572a547deb1b4"),
+    ("ErasedBlocks.mainN1", "61f114618c1429de287e42b001881099bb498bd92d0a1669e59f525a49d1edf1"),
+    ("ErasedBlocks.mainR", "f7ef91e3654b387d71e962e7bd7227d507f1bd06b7045d71661fceb91aef2cd0"),
+    ("ErasedBlocks.r0", "63af8f0da3438e0537321150a9792287d4a4d20b38bdc9a2be385b86ad473563"),
+    ("ErasedBlocks.r1", "d3f43b95252d4efbb1c27fe061371bd8d0c06980cd459e0620e5f1140ad28f76"),
+    ("ErasedBlocks.r2", "c3631f29dc211bb6cd3732b83609a83d96bc5b79a319ffa7e91e50887a0dae52")
+  ]),
+  ("fixtures/ixon-v4/kernel-hints/hints.ixe", [
+    ("KernelHints.root", "251333c60749b371b46139f7a4f71f937e773a56d254c9102947774a45291866")
+  ]),
+  ("fixtures/ixon-v4/src-diag/diag.ixe", [
+    ("SrcDiag.rootPartial", "f7afdee8179936ccda7ec1019454c3c91df1845e97bae0736aecf82fadf6a3b6"),
+    ("SrcDiag.rootMixHash", "1ea58484aeba18c007db676b67f166c71fad44ec4c22c278d101a433a884ea3d"),
+    ("SrcDiag.rootFloat", "b93839998e01ceb38dcd4142c863fad552b3197f135e86f4ed2626416342e7b5"),
+    ("SrcDiag.rootClassical", "f07f99ac21f24c1d8d78dfae26bbae0ca4a1222e8b97042bd4db674fa343ac89"),
+    ("SrcDiag.rootOpaqueId", "64c1548f5a6c1356b93367698cceedccc2383579804f48e7fedcfd713ef9f5fa")
+  ]),
+  ("fixtures/ixon-v4/src-diag/sorry.ixe", [
+    ("SrcDiag.rootSorry", "d896c4a432972c1e373d1581a5f63026fe8134d4ccf9c3e04f4e90284b46fc5d")
+  ]),
+  ("fixtures/ixon-v4/src-sortpoly/sortpoly.ixe", [
+    ("SortPoly.comp", "a4b4b6bfd9c7a5dd561150f480349edcc824e4ad457f52a7c6d5afacca6146f2"),
+    ("SortPoly.throughRoot", "09191977dcf019491e0075a12127b799f15a8fafae2c957289416cc3720403a5"),
+    ("SortPoly.punitCases", "503907e1ef6c6b863d3ecf4d25b62d57e4fd4b817e01502223ed292bde371b78"),
+    ("SortPoly.punitCasesType", "c59c2c9335fb70aa66f32c70c83ccea00ffe945eb230769417143fc92df210f5"),
+    ("SortPoly.punitRec", "ad6c3ef97d5b665bc7e32fefa2f10db293e88bf10b0435f3b087a00f1e1c205d"),
+    ("SortPoly.unitBoth", "22831298425c763a6ec513180fc6586803dde741326e65d4e300fe529c29fcf1"),
+    ("SortPoly.sigmaRoot", "7663db98af6e0c23082dcd9888c7fb75aff02d7b3891b40f719db981ebda81d2"),
+    ("SortPoly.typeArg", "07e07e7d38b1bebdcd5c151aaf5631dea3d25f1098aec0bf8d08c12a7dd7a8c1")
+  ]),
+  ("fixtures/ixon-v4/src-words/words.ixe", [
+    ("Words.u8", "0afbfa0e6d6697be03c6a49b9fc63c7b5a1daf949def2808811c44e938dafb9f"),
+    ("Words.u16", "d37b928517aaad2a769a39a1fb4373ddb033ad733ebd322ee2b52a55c6104d69"),
+    ("Words.u32", "7d1ec62ed221b07d5b4a634a47f642e9bfb4b7646436e53f7de6767fd29c7359"),
+    ("Words.u64", "e04a214c8a4b800a31efd3223afbec2c9ea506191e36edc19b7498c08e6b7205")
+  ]),
+  ("fixtures/stdin/xor.ixe", [
+    ("entry", "40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f")
+  ])
+]
+
+/-- Resolve the root specifications for a committed `.ixe` fixture from `corpus.json` or
+`anonFixtureRootsAligned`, or `[]` for a named `.ixe` closure. -/
+def rootSpecsForAligned (ixe : System.FilePath) : IO (List String) := do
+  let dir := ixe.parent.getD "."
+  let corpus := dir / "corpus.json"
+  if let some fname := ixe.fileName then
+    if ← corpus.pathExists then
+      let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile corpus))
+      if let .ok fxs := (j.getObjVal? "fixtures") >>= (·.getArr?) then
+        for fx in fxs do
+          let closPath := ((fx.getObjVal? "closure") >>= (·.getObjValAs? String "path")).toOption
+          if closPath == some fname then
+            if let .ok rs := (fx.getObjVal? "roots") >>= (·.getArr?) then
+              let specs := rs.toList.filterMap fun r =>
+                match r.getObjValAs? String "name", r.getObjValAs? String "address" with
+                | .ok nm, .ok addr => if addr.isEmpty then none else some s!"{nm}={addr}"
+                | _, _ => none
+              if !specs.isEmpty then return specs
+  let norm := ixe.toString
+  if let some (_, pairs) := anonFixtureRootsAligned.find? fun (sfx, _) => norm.endsWith sfx then
+    return pairs.map fun (n, h) => s!"{n}={h}"
+  if norm.endsWith "strings05/strings05.ixe" then
+    return ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq",
+      "Strings.push", "Strings.repr", "Strings.stringLength"]
+  if norm.endsWith "src-statement-words/statement-words.ixe" then
+    return ["StatementWords.entry"]
+  if norm.endsWith "bignat/bignat-ground.ixe" then
+    return ["IxCC.BigNat.Entry.add", "IxCC.BigNat.Entry.sub", "IxCC.BigNat.Entry.pred",
+      "IxCC.BigNat.Entry.mul", "IxCC.BigNat.Entry.div", "IxCC.BigNat.Entry.mod",
+      "IxCC.BigNat.Entry.beq", "IxCC.BigNat.Entry.ble", "IxCC.BigNat.Entry.blt",
+      "IxCC.BigNat.Entry.land", "IxCC.BigNat.Entry.lor", "IxCC.BigNat.Entry.xor"]
+  return []
 
 /-- Stand-in view for closures where the compiler declines a root (matches `Grounding.Pipeline`). -/
 def standInViewAligned (p : Program) : IxCC.Correct.View := fun o =>
@@ -374,9 +479,8 @@ structure LoadedClosure where
   view : Nat → IxCC.Correct.View
   mode : String
 
-def loadClosureForGround (bytes : ByteArray) (eqs : System.FilePath) : IO LoadedClosure := do
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let k ← match Recheck.ingress bytes json [] with
+def loadClosureForGround (bytes : ByteArray) (specs : List String) : IO LoadedClosure := do
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"ingress: {e.render}")
   match Recheck.compileInputRetry {} k with
@@ -558,11 +662,10 @@ def alignedCorpusRun : IO UInt32 := do
 
   for p in files do
     let rel := p.toString
-    let some eqs ← findSidecar p
-      | closuresSkipped := closuresSkipped + 1; continue
+    let specs ← rootSpecsForAligned p
     let bytes ← IO.FS.readBinFile p
     let loaded ← try
-      let ld ← loadClosureForGround bytes eqs
+      let ld ← loadClosureForGround bytes specs
       pure (some ld)
     catch e =>
       IO.println s!"  [SKIP load] {rel}: {(toString e).take 160}"

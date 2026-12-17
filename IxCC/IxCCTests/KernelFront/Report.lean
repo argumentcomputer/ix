@@ -124,6 +124,52 @@ def single (bytes : ByteArray) (sidecar : Json) : IO Json := do
         ("produce_ms", Lean.toJson (n.produceMs)), ("run_ms", Lean.toJson (n.runMs)), ("stage_a", Lean.toJson n.stageA)])
     return Json.mkObj [("ingress_ms", Lean.toJson (ingressMs)), ("roots", Json.arr out)]
 
+/-- The front end on one closure, with auto-discovered hints and root specs `roots`:
+a finding for an ingress refusal and for each root whose certificate Stage A refuses. -/
+def reportAuto (name : String) (bytes : ByteArray) (roots : List String := []) : IO Report := do
+  let env? := Ixon.V3.decodeAnonymousEnv bytes
+  let bound := match env? with | .ok e => e.isBound | .error _ => false
+  let records := match env? with | .ok e => e.consts.size | .error _ => 0
+  let mut r : Report := { name, bytes := bytes.size, bound, records }
+  let t0 ← IO.monoMsNow
+  let accept ← IO.lazyPure fun _ => match env? with
+    | .ok e => match KernelFront.accept e with
+      | .ok a => s!"accepted ({a.decls.size} declarations, {a.env.consts.length} constants)"
+      | .error m => s!"refused: {m.render}"
+    | .error m => s!"undecodable: {m}"
+  r := { r with accept, acceptMs := ← ms t0 }
+  let t0 ← IO.monoMsNow
+  let inp? ← IO.lazyPure fun _ => Recheck.ingressAuto bytes roots
+  r := { r with ingressMs := ← ms t0 }
+  match inp? with
+  | .error e => return { r with findings := r.findings.push s!"ingress: {e.render}" }
+  | .ok inp =>
+    for i in [0:inp.names.length] do
+      let name := inp.names[i]!
+      let n ← runRoot { names := [name] } (restrict inp i)
+      unless n.object.isNone || n.stageA == some true do
+        r := { r with findings := r.findings.push s!"root {name}: stage A {n.stageA}; error {n.error}" }
+      r := { r with roots := r.roots.push (Json.mkObj [
+        ("root", Lean.toJson (name)),
+        ("object_bytes", Lean.toJson ((n.object.map (·.size)).getD 0)),
+        ("stage_a", Lean.toJson n.stageA), ("error", Lean.toJson n.error),
+        ("produce_ms", Lean.toJson (n.produceMs)), ("run_ms", Lean.toJson (n.runMs))]) }
+    return r
+
+/-- The front end alone on one closure with auto-discovered hints. -/
+def singleAuto (bytes : ByteArray) (roots : List String := []) : IO Json := do
+  let t0 ← IO.monoMsNow
+  match ← IO.lazyPure fun _ => Recheck.ingressAuto bytes roots with
+  | .error e => return Json.mkObj [("error", Lean.toJson (e.render)), ("ingress_ms", Lean.toJson (← ms t0))]
+  | .ok inp =>
+    let ingressMs ← ms t0
+    let mut out := #[]
+    for i in [0:inp.names.length] do
+      let n ← runRoot { names := (inp.names[i]?).toList } (restrict inp i)
+      out := out.push (Json.mkObj [("root", Lean.toJson ((inp.names[i]?).getD "")), ("error", Lean.toJson n.error),
+        ("produce_ms", Lean.toJson (n.produceMs)), ("run_ms", Lean.toJson (n.runMs)), ("stage_a", Lean.toJson n.stageA)])
+    return Json.mkObj [("ingress_ms", Lean.toJson (ingressMs)), ("roots", Json.arr out)]
+
 end IxCCTests.KernelFront
 
 namespace IxCCTests.KernelFront

@@ -1430,9 +1430,10 @@ added for an ordinary definition (the root, of two λs), or its sparse casesOn's
 row at another arity, it is refused at the table (`table: table.entry`). -/
 def sparseLazy (a : Assert) : IO String := do
   let dir : System.FilePath := "fixtures/corpus/phase2-closures"
-  let bs ← IO.FS.readBinFile (dir / "sparse.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "sparse.equations.json")))
-  let inp ← ofErr "sparse: ingress" (Recheck.ingress bs json ["Sparse.minS"])
+  let ixe := dir / "sparse.ixe"
+  let bs ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe ["Sparse.minS"]
+  let inp ← ofErr "sparse: ingress" (Recheck.ingressAuto bs specs)
   let P := inp.program
   let cfg := Recheck.Config.forInput {} inp
   let cert ← ofErr "sparse: produce" (Recheck.produce cfg inp)

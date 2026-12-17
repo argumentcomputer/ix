@@ -396,6 +396,12 @@ def front (bytes : ByteArray) (equations : Lean.Json) (roots : List String) :
   let inp ← Recheck.ingress bytes equations roots
   return (inp, ← Recheck.produceSource (Recheck.Config.forInput {} inp) inp)
 
+/-- `ixcc`'s auto-discovered front end up to the source SrcEval runs (no sidecar). -/
+def frontAuto (bytes : ByteArray) (roots : List String) :
+    Except Recheck.Err (Recheck.Input × Recheck.ProducedSource) := do
+  let inp ← Recheck.ingressAuto bytes roots
+  return (inp, ← Recheck.produceSource (Recheck.Config.forInput {} inp) inp)
+
 /-- The source constant of the root named `name` (the sidecar's name). -/
 def rootOf (inp : Recheck.Input) (src : Program) (name : String) : Except String CId := do
   match (inp.names.zip src.roots).find? (·.1 == name) with

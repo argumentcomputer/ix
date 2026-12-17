@@ -295,9 +295,12 @@ def cachedModeCheck (bytes : ByteArray) (nRoots : Nat) : IxCC.Src.KernelFront.Mo
   if nRoots ≤ 1 then IxCC.Src.KernelFront.defaultModeCheck
   else
     match (IxCC.Ixon.V3.decodeAnonymousEnv bytes).bind fun env =>
-        (IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "" with
-    | .ok acc =>
-      let res := IxCC.Src.KernelFront.defaultModeCheck acc
+        ((IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "").map
+          (env, ·) with
+    | .ok (env, acc) =>
+      let pins := IxCC.Src.KernelFront.pinsOfTable acc.table
+      let eqns := IxCC.Recheck.modeCheckEqns { roots := #[], proposals := IxCC.Src.AutoHints.discover env pins }
+      let res := IxCC.Src.KernelFront.defaultModeCheck { acc with eqns }
       fun _ => res
     | .error _ => IxCC.Src.KernelFront.defaultModeCheck
 
@@ -309,9 +312,9 @@ def compileRoot (m : Family) (f : Fixture) (r : Root)
     IO (Except Err (Cert × Artifact)) := do
   let dir : FilePath := m.directory
   let bytes ← IO.FS.readBinFile (dir / f.closure.path)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / f.equations.path)))
+  let specs := f.rootSpecs (r.name :: r.together)
   IO.lazyPure fun _ => do
-    let inp ← ingress bytes json (r.name :: r.together) (modeCheck := modeCheck)
+    let inp ← ingressAuto bytes specs (modeCheck := modeCheck)
     compileInputRetry {} inp
 
 /-- One root: declined as the manifest expects, or compiled and run. -/
@@ -471,12 +474,11 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
     | do expect a false "phase1-machines: no fixture natural"; return #[]
   let dir : FilePath := m.directory
   let bytes ← IO.FS.readBinFile (dir / f.closure.path)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / f.equations.path)))
   let off : Config := { budgets := { shrink := { pendForce := some false } } }
   let mut out := #[]
   for r in f.roots do
     let label := s!"natural/{r.name}"
-    let inp ← IO.ofExcept ((ingress bytes json [r.name]).mapError (·.render))
+    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
     match CompileClaim.produce cfg inp with
     | .error e => expect a false s!"{label}: no claim under --rc auto: {e.render}"
@@ -554,7 +556,7 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
   let dev (n : String) : Config := { names := [n], budgets := { shrink := { pendForce := some false } } }
   if let some r := f.roots.find? (·.name == "Natural.fibMain") then
     let label := s!"natural/{r.name}, a producer with the pending choice forced off"
-    let inp ← IO.ofExcept ((ingress bytes json [r.name]).mapError (·.render))
+    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
     -- the checker derives another program: from its middle end, or (since the closure
     -- round makes the two middle ends agree) from its closures step's post-P8 shrink steps
@@ -576,7 +578,7 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
     | .error e, _ | _, .error e => expect a false s!"{label}: {e.render}"
   if let some r := f.roots.find? (·.name == "Natural.onMessage") then
     let label := s!"natural/{r.name}, a producer with the pending choice forced off"
-    let inp ← IO.ofExcept ((ingress bytes json [r.name]).mapError (·.render))
+    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
     expect a (replaysAlike (dev r.name) inp matches .ok true)
       s!"{label}: the checker's replay of its middle end is not its program"
@@ -703,7 +705,7 @@ def survey (o : Options) : IO Unit := do
         if let .error e := result then
           IO.println s!"  {(e.render.take 300).toString}"
           if o.dump && [Stage.alloc, .stacking, .layout, .x86, .elf].contains e.stage then
-            let inp ← ingressFile (dir / f.closure.path) (dir / f.equations.path) (r.name :: r.together)
+            let inp ← ingressFile (dir / f.closure.path) (r.name :: r.together)
             match dumpIR inp with
             | .ok text => IO.println text
             | .error m => IO.println s!"  (no dump: {m})"

@@ -15,8 +15,6 @@
       "--anon",
       "--out",
       "{ixe}",
-      "--equations-out",
-      "{equations}",
       "{src}"
     ]
   },

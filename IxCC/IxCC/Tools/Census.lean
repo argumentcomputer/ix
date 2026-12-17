@@ -1,4 +1,5 @@
 import IxCC.Ixon.V3.Env
+import IxCC.Src.AutoHints
 import IxCC.Src.KernelFront.Accept
 import IxCC.Ixon.V3.Support
 import IxCC.Tools.Check
@@ -171,15 +172,31 @@ def verdictJson : Except Src.KernelFront.Refusal Src.KernelFront.Accepted → Js
        ("message", Json.str r.render)] ++
       (r.record.map fun a => [("record", Json.str (toString a))]).getD []
 
+/-- Diagnostic `Address → Name` map extracted from a named `.ixe` closure's §4/§5 metadata
+(lexicographically smallest name wins if multiple names alias one address). Empty on anonymous
+`.ixe` closures. -/
+def namesOfEnv (env : V3.Env) : Std.HashMap Ixon.Address String :=
+  match Src.AutoHints.extractNamedMap env with
+  | .error _ => {}
+  | .ok named =>
+    named.fold (init := Std.HashMap.emptyWithCapacity named.size) fun m nm addr =>
+      match m[addr]? with
+      | some prev => if nm < prev then m.insert addr nm else m
+      | none => m.insert addr nm
+
 /-- The complete census report for one environment. -/
-def report (raw : ByteArray) (names : Std.HashMap Ixon.Address String) : Json :=
+def report (raw : ByteArray) (names : Std.HashMap Ixon.Address String := {}) : Json :=
   match decodeAnonymousEnv raw with
   | .error error =>
       Json.mkObj [("format", Json.str "ixcc/census/2"),
         ("ingress", Json.str "rejected"), ("message", Json.str error)]
   | .ok env =>
+    let mergedNames :=
+      let fromEnv := namesOfEnv env
+      if fromEnv.isEmpty then names
+      else names.fold (init := fromEnv) fun m a n => m.insert a n
     let verdict := kernelVerdict env
-    let all := entries env names verdict
+    let all := entries env mergedNames verdict
     let maxBytes := all.foldl (fun m e => max m e.bytes) 0
     let maxDepth := all.foldl (fun m e => max m e.depth) 0
     Json.mkObj [
@@ -199,9 +216,29 @@ def report (raw : ByteArray) (names : Std.HashMap Ixon.Address String) : Json :=
       ("rejected_at", counts (all.filterMap (·.rejected.map (·.1)))),
       ("entries", Json.arr (all.map Entry.json))]
 
-/-- Addresses named by a K1-style `equations.json` (roots, definitions and
-their unfolding equations), for readable reports. Names are diagnostic only. -/
-def names (pack : Json) : IO (Std.HashMap Ixon.Address String) := do
+/-- Addresses named by a `corpus.json` manifest's `fixtures[*].roots` (optionally filtered to one
+fixture name). Diagnostic only. -/
+def namesOfCorpus (manifest : Json) (fixtureName? : Option String := none) :
+    IO (Std.HashMap Ixon.Address String) := do
+  let mut map : Std.HashMap Ixon.Address String := {}
+  let decode (hex : String) : IO Ixon.Address := do
+    IxCC.Tools.Check.present (Address.ofBytes? (← IxCC.Tools.Check.checked
+      (IxCC.Tools.Check.unhex hex))) s!"invalid address {hex}"
+  for fx in ← IxCC.Tools.Check.arrField manifest "fixtures" do
+    let name ← IxCC.Tools.Check.strField fx "name"
+    if fixtureName?.all (· == name) then
+      for root in ← IxCC.Tools.Check.arrField fx "roots" do
+        let hex ← IxCC.Tools.Check.strField root "address"
+        if !hex.isEmpty then
+          map := map.insert (← decode hex) (← IxCC.Tools.Check.strField root "name")
+  return map
+
+/-- Addresses named by a `corpus.json` manifest (or a legacy K1-style `equations.json`), for
+readable reports. Names are diagnostic only. -/
+def names (pack : Json) (fixtureName? : Option String := none) :
+    IO (Std.HashMap Ixon.Address String) := do
+  if (pack.getObjValAs? String "format").toOption == some "ixcc/corpus/1" then
+    return ← namesOfCorpus pack fixtureName?
   let mut map : Std.HashMap Ixon.Address String := {}
   let decode (hex : String) : IO Ixon.Address := do
     IxCC.Tools.Check.present (Address.ofBytes? (← IxCC.Tools.Check.checked

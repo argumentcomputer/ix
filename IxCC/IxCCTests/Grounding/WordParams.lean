@@ -45,11 +45,7 @@ def setDom : Nat → Term → Term → Term
 def loadQsort : IO Src.Loaded := do
   let dir := IxCCTests.Src.fixtures / "bench-arrays"
   let bytes ← IO.FS.readBinFile (dir / "array-qsort.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "array-qsort.equations.json")))
-  let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
-  let hints ← IO.ofExcept
-    (Src.AutoHints.ofCompileEquationsJson env json ["UInt32.toNat", "entry"])
-  match Src.loadEnv {} env hints with
+  match Src.loadAuto bytes ["UInt32.toNat", "entry"] with
   | .ok l => pure l
   | .error d => throw (IO.userError s!"array-qsort: refused ({d.code}: {d.message})")
 

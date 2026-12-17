@@ -205,25 +205,25 @@ def run : IO Bool := do
       expect a (constClass ic.ann unitC == some (.proof (.allZero [0])))
         s!"pc: c{unitC}'s class {repr (constClass ic.ann unitC)}, expected proof (allZero [0])"
     | _, _ => throw (IO.userError s!"pc: c{r} is not a subsingleton-kind recursor")
-    -- strings c1900
+    -- strings c1902
     let some is := strings? | throw (IO.userError "pc: no strings closure")
     let js := famOn is
     let esS := subEntries js
-    expect a (esS == [(1900, 145)] && clausesFalse js 1900 145 == ["np", "ni", "class"] &&
+    expect a (esS == [(1902, 145)] && clausesFalse js 1902 145 == ["np", "ni", "class"] &&
         js.src.table.recKindOf 145 == some (.subsingleton (.allZero []) []) &&
         -- `recShape` holds: the `ByteArray.utf8Decode?.go` eqn entries are in the table, so
         -- `Nat.rec` is not reached; `strs`: its string literals (E9), which both families refuse
         failWP js == ["caseRecP", "valueCorr", "caseShapeP", "caseProg", "strs"] &&
         failW js == ["caseRec", "valueCorr", "caseShape", "caseProg", "strs"])
-      s!"pc: strings: subsingleton-kind entries {esS}, c1900's PUnit clauses false \
-        {clausesFalse js 1900 145}; false {failWP js} under the Pc family, {failW js} under the \
+      s!"pc: strings: subsingleton-kind entries {esS}, c1902's PUnit clauses false \
+        {clausesFalse js 1902 145}; false {failWP js} under the Pc family, {failW js} under the \
         word family"
     IO.println s!"pc: the word family holds on {famW.length} of {jobs.length} closures, the Pc family \
       on {famWP.length} (with {closuresLabel}); closures' c{c} admitted by caseRecP and caseShapeP, \
       the Pc family at its six roots (c262 and c260 now in); six controls on closures (the level-0 \
       instance refused by pcInstB alone at c276; a field, w made allZero [0], the class made rel by \
       caseRecP alone; an index by caseRecP and caseProg; w made always by caseRecP and pcInstB); \
-      strings c1900 (Eq-like) refused at np, ni, class"
+      strings c1902 (Eq-like) refused at np, ni, class"
     IO.println s!"tests-grounding (pc): {← a.get} assertions passed"
     return true
   catch error =>

@@ -12,7 +12,7 @@ open IxCCTests.Recheck.Rc.Fixtures
 def config (root : String) : Recheck.Config := { names := [root] }
 
 def files (bundle : FilePath) : Array String :=
-  #[(fixtureRoot / "anonymous.ixe").toString, (fixtureRoot / "consumer.equations.json").toString] ++
+  #[(fixtureRoot / "anonymous.ixe").toString] ++
     (roots.flatMap fun root => [(bundle / s!"{root}.rc").toString,
       (bundle / s!"{root}.producer.o").toString]).toArray
 

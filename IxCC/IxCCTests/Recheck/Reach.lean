@@ -238,8 +238,9 @@ moves). -/
 def verifierSidecar (a : Assert) : IO (Array String) := do
   let stem := "fixtures/ixon-v4/bench-k1/fib"
   let bs ← IO.FS.readBinFile s!"{stem}.ixe"
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
-  let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
+  let specs ← IxCCTests.Src.rootSpecsFor s!"{stem}.ixe" []
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bs specs).mapError (·.render))
+  let json := Src.Hints.toK1Json inp.hints
   let (claim, cert, _) ← IO.ofExcept ((CompileClaim.produce {} inp).mapError (·.render))
   let rc ← IO.ofExcept ((Recheck.RouteCert.ofBytesAt claim.policy.stdRoute cert).mapError (·.render))
   expect a (rc.table.resolve.any fun | (_, .eqn _) => true | _ => false)
@@ -284,8 +285,8 @@ def fullAgainstReached (a : Assert) : IO (Array String) := do
   for stem in ["fixtures/ixon-v4/bench-k1/fib", "fixtures/ixon-v4/bench-k1/gcd",
       "fixtures/corpus/phase1-scalar/tuple", "fixtures/corpus/phase1-boundary/tags16"] do
     let bytes ← IO.FS.readBinFile s!"{stem}.ixe"
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
-    let inp ← match Recheck.ingress bytes json [] with
+    let specs ← IxCCTests.Src.rootSpecsFor s!"{stem}.ixe" []
+    let inp ← match Recheck.ingressAuto bytes specs with
       | .ok i => pure i
       | .error err => throw (IO.userError s!"{stem}: ingress refused: {err.render}")
     let full ← IO.ofExcept (Src.Ingress.readAll inp.env (inp.program.roots.map (·.1)).toArray)

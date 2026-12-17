@@ -284,24 +284,27 @@ parameters (`n : Nat` on `build`, `acc : Nat` on `sumL`) unannotated selects
 base program's annotation); `selectPolicy` and `produceAuto` refuse the
 in-memory program, whose contracts are not its bytes' reading. -/
 def verifyMixedScalarRealSource : IO Unit := do
-  let bytes ← IO.FS.readBinFile "fixtures/ownership/OS16-plain.ixe"
-  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "fixtures/ownership/OS16-plain.equations.json"))
-  let baseInp ← IO.ofExcept ((Recheck.ingress bytes eqs ["entry"]).mapError (·.message))
+  let ixe : System.FilePath := "fixtures/ownership/OS16-plain.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe ["entry"]
+  let baseInp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
   let p0 := baseInp.program
   let cOnce : Ixon.V3.AllMode := .once
   let cUnique : Ixon.V3.AllMode := .unique
   let cBorrow : Ixon.V3.AllMode := .borrowed
-  let lookupDef (name : String) : IO (Src.CId × Src.CId) := do
-    let some prop := baseInp.hints.proposals.find? (·.name? == some name)
+  let lookupDef (name hex : String) : IO (Src.CId × Src.CId) := do
+    let some subj := Ixon.Address.fromString hex
+      | throw (IO.userError s!"OS16: bad address {hex} for {name}")
+    let some prop := baseInp.hints.proposals.find? fun p => p.kind == .eqn && p.subject == subj
       | throw (IO.userError s!"OS16: missing equation proposal for {name}")
     let some f := p0.lookup prop.subject
       | throw (IO.userError s!"OS16: missing definition {name}")
     let some thm := prop.theorem?.bind p0.lookup
       | throw (IO.userError s!"OS16: missing equation theorem for {name}")
     pure (f, thm)
-  let (buildId, buildEqId) ← lookupDef "build"
-  let (revId, revEqId) ← lookupDef "revAcc"
-  let (sumId, sumEqId) ← lookupDef "sumL"
+  let (buildId, buildEqId) ← lookupDef "build" "ce37ca43161f13aa77baa811ea70654837065a21f7f1eb12a12b0c957f94f9c5"
+  let (revId, revEqId) ← lookupDef "revAcc" "446a935c8ad5ac67569c8608556d75a12bfce0aafd570891f78e7c61f1074571"
+  let (sumId, sumEqId) ← lookupDef "sumL" "b5b74be0f85c54551ca7dbcdc7dc100d697086f6071f7297f782d4b3f6cfa007"
   let specs : List (Src.CId × Src.CId × List Ixon.V3.AllMode) :=
     [(buildId, buildEqId, [{}, cOnce]),
      (revId, revEqId, [cUnique, cUnique]),

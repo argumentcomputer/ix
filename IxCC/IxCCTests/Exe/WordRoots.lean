@@ -48,41 +48,35 @@ def driver : X86.Driver where
   flags  := {}
   other  := fun _ => 0
 
-/-- The address of `root` in a closure, read through its equations sidecar. -/
-def rootAddr (ixe eqs : FilePath) (root : String) : IO Ixon.Address := do
+/-- The address of `root` in a named closure. -/
+def rootAddr (ixe : FilePath) (root : String) : IO Ixon.Address := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
   let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
-  let hints ← IO.ofExcept (Src.AutoHints.ofCompileEquationsJson env json [root])
-  match Src.loadEnv {} env hints with
-  | .ok l =>
-    match l.program.roots.head? with
-    | some (addr, _) => pure addr
-    | none => throw (IO.userError s!"{root}: no root")
-  | .error d => throw (IO.userError s!"{root}: refused ({d.code}: {d.message})")
+  let roots ← IO.ofExcept (Src.AutoHints.resolveRoots env [root])
+  match roots[0]? with
+  | some (addr, _) => pure addr
+  | none => throw (IO.userError s!"{root}: no root")
 
 def part (a : Assert) (_ : Options) (work : FilePath) : IO (Array String) := do
   let mut out : Array String := #[]
   let qIxe := s!"{qsortDir}/array-qsort.ixe"
-  let qEqs := s!"{qsortDir}/array-qsort.equations.json"
   let wIxe := s!"{wordsDir}/statement-words.ixe"
-  let wEqs := s!"{wordsDir}/statement-words.equations.json"
   -- grounded: `UInt32.toNat`, at the default level and under `--grounded`, with and without `--opt`
   for (label, flags) in [("default", ([] : List String)), ("--grounded", ["--grounded"]),
       ("--no-opt", ["--no-opt"]), ("--no-opt --grounded", ["--no-opt", "--grounded"])] do
     let obj := work / s!"u32tonat{flags.length}.o"
     let cert := work / s!"u32tonat{flags.length}.cert"
-    let (code, text) ← compileOut ([qIxe, "--equations", qEqs, "--root", "UInt32.toNat",
+    let (code, text) ← compileOut ([qIxe, "--root", "UInt32.toNat",
       "--rc", "on", "-o", obj.toString, "--emit-cert", cert.toString] ++ flags)
     expectEq a code 0 s!"word root UInt32.toNat ({label}) compiles: {text}"
     expect a (text.contains "word arguments zero-extended to 64 bits")
       s!"word root UInt32.toNat ({label}) is grounded by the word route: {text}"
     if code == 0 then
       let (rText, rCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["check-cert", qIxe,
-        "--equations", qEqs, "--root", "UInt32.toNat", "--cert", cert.toString])
+        "--root", "UInt32.toNat", "--cert", cert.toString])
       expectEq a rCode 0 s!"check-cert replays UInt32.toNat's certificate ({label}): {rText}"
   -- the object, in the x86 model: `UInt32.toNat n = n` on the 32-bit boundary values
-  let target ← rootAddr qIxe qEqs "UInt32.toNat"
+  let target ← rootAddr qIxe "UInt32.toNat"
   let bytes ← IO.FS.readBinFile qIxe
   match Compile.check bytes target { rc := .on, name := some "UInt32.toNat" } with
   | .error e => expect a false s!"Compile.check refused UInt32.toNat: {e.render}"
@@ -98,9 +92,9 @@ def part (a : Assert) (_ : Options) (work : FilePath) : IO (Array String) := do
   out := out.push "UInt32.toNat: grounded at --rc on, object returns n on 0, 1, 2^31, 2^32-1"
   -- refused by name: 64-bit word parameters or results, at the default level and `--grounded`
   let hostile : List (String × List String) :=
-    [("StatementWords.mulLo", [wIxe, "--equations", wEqs, "--root", "StatementWords.mulLo"]),
-     ("StatementWords.mulHi", [wIxe, "--equations", wEqs, "--root", "StatementWords.mulHi"]),
-     ("StatementWords.addLo", [wIxe, "--equations", wEqs, "--root", "StatementWords.addLo"]),
+    [("StatementWords.mulLo", [wIxe, "--root", "StatementWords.mulLo"]),
+     ("StatementWords.mulHi", [wIxe, "--root", "StatementWords.mulHi"]),
+     ("StatementWords.addLo", [wIxe, "--root", "StatementWords.addLo"]),
      ("UInt64.toNat", [s!"{srcWordsDir}/words.ixe", "--root", s!"UInt64.toNat={u64ToNatAddr}",
        "--no-opt"])]
   for (root, args) in hostile do
@@ -115,20 +109,20 @@ def part (a : Assert) (_ : Options) (work : FilePath) : IO (Array String) := do
       expect a (!wrote) s!"{root} ({label}): the refusal wrote nothing"
   out := out.push "mulLo, mulHi, addLo, UInt64.toNat: refused by name (word.w64-root)"
   -- a word result: grounded by the word route, and the object returns the word
-  let wordResults : List (String × String × String × List (List Nat × Nat)) :=
-    [("StatementWords.mulHi32", wIxe, wEqs,
+  let wordResults : List (String × String × List (List Nat × Nat)) :=
+    [("StatementWords.mulHi32", wIxe,
         [([0, 0], 0), ([2 ^ 16, 2 ^ 16], 1), ([2 ^ 32 - 1, 2], 1),
          ([2 ^ 32 - 1, 2 ^ 32 - 1], 2 ^ 32 - 2)]),
-     ("Blake3Bench.rotr32", s!"{qsortDir}/blake3.ixe", s!"{qsortDir}/blake3.equations.json",
+     ("Blake3Bench.rotr32", s!"{qsortDir}/blake3.ixe",
         [([1, 1], 2 ^ 31), ([0x80000001, 4], 0x18000000), ([0xdeadbeef, 16], 0xbeefdead),
          ([5, 0], 5)])]
-  for (root, ixe, eqs, cases) in wordResults do
-    let (code, text) ← compileOut [ixe, "--equations", eqs, "--root", root, "--rc", "on",
+  for (root, ixe, cases) in wordResults do
+    let (code, text) ← compileOut [ixe, "--root", root, "--rc", "on",
       "--grounded", "-o", (work / "wres.o").toString]
     expectEq a code 0 s!"{root} (word result) compiles under --grounded: {text}"
     expect a (text.contains "word arguments zero-extended to 64 bits")
       s!"{root} (word result) is grounded by the word route: {text}"
-    let target ← rootAddr ixe eqs root
+    let target ← rootAddr ixe root
     match Compile.check (← IO.FS.readBinFile ixe) target { rc := .on, name := some root } with
     | .error e => expect a false s!"Compile.check refused {root}: {e.render}"
     | .ok c =>

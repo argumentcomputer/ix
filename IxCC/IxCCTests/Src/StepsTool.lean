@@ -5,7 +5,7 @@ import IxCCTests.Src.Bench
 /-! # `src-steps`: SrcEval step counts
 
 ```text
-src-steps CLOSURE.ixe --equations EQ.json --root NAME [--clock K] ARG...
+src-steps CLOSURE.ixe --root NAME[=HEX] [--clock K] ARG...
 src-steps --manifest CORPUS.json [--clock K]
 src-steps --manifests [--clock K]
 ```
@@ -42,7 +42,6 @@ open System (FilePath)
 
 structure Options where
   closure : Option String := none
-  equations : Option String := none
   roots : List String := []
   manifests : List String := []
   allManifests : Bool := false
@@ -54,13 +53,12 @@ run goes (the default clock bounds that depth). -/
 def stackKb : Nat := 16 * 1024 * 1024
 
 def usage : String :=
-  "usage: src-steps CLOSURE.ixe --equations EQ.json --root NAME [--clock K] ARG...\n" ++
+  "usage: src-steps CLOSURE.ixe --root NAME[=HEX] [--clock K] ARG...\n" ++
   "       src-steps --manifest CORPUS.json [--clock K]\n" ++
   "       src-steps --manifests [--clock K]"
 
 def parse : Options → List String → Except String Options
   | o, [] => .ok o
-  | o, "--equations" :: f :: rest => parse { o with equations := some f } rest
   | o, "--root" :: n :: rest => parse { o with roots := o.roots ++ [n] } rest
   | o, "--manifest" :: f :: rest => parse { o with manifests := o.manifests ++ [f] } rest
   | o, "--manifests" :: rest => parse { o with allManifests := true } rest
@@ -94,13 +92,12 @@ def skippedJson (closure root : String) (args : List Nat) (why : String) : Lean.
     ("root", (root : Lean.Json)), ("args", Lean.Json.arr (args.map fun (n : Nat) => (n : Lean.Json)).toArray),
     ("skipped", (why : Lean.Json))]
 
-/-- One line per case of root `name` (ingested with `together`): a measured
+/-- One line per case of root `name` (ingested with `specs`): a measured
 run, or the decline. Returns whether every counted run agreed with `Src.run`. -/
-def runRoot (closure : FilePath) (equations : FilePath) (label name : String) (together : List String)
+def runRoot (closure : FilePath) (label name : String) (specs : List String)
     (cases : List (List Nat)) (clock : Nat) : IO (Bool × Bool) := do
   let bytes ← IO.FS.readBinFile closure
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile equations))
-  match ← IO.lazyPure fun _ => front bytes json (name :: together) with
+  match ← IO.lazyPure fun _ => frontAuto bytes specs with
   | .error e =>
     emit (declinedJson label name e)
     return (true, false)
@@ -125,8 +122,8 @@ def runManifest (path : String) (clock : Nat) : IO Bool := do
       for c in r.cases do
         if let some why := skipReason r c then emit (skippedJson label r.name c.args why)
       let run := r.cases.filter fun c => (skipReason r c).isNone
-      let (agreed, _) ← runRoot (dir / f.closure.path) (dir / f.equations.path)
-        label r.name r.together (run.map (·.args)) clock
+      let (agreed, _) ← runRoot (dir / f.closure.path)
+        label r.name (f.rootSpecs (r.name :: r.together)) (run.map (·.args)) clock
       ok := ok && agreed
   return ok
 
@@ -148,12 +145,14 @@ def main (args : List String) : IO UInt32 := do
       let mut ok := true
       for p in paths do ok := ok && (← runManifest p o.clock)
       return if ok then 0 else 1
-    match o.closure, o.equations, o.roots with
-    | some c, some e, [r] =>
-      let (agreed, ran) ← runRoot c e c r [] [o.args] o.clock
+    match o.closure, o.roots with
+    | some c, [r] =>
+      let specs ← IxCCTests.Src.rootSpecsFor c [r]
+      let name := (r.splitOn "=").headD r
+      let (agreed, ran) ← runRoot c c name specs [o.args] o.clock
       return if !ran then 1 else if agreed then 0 else 1
-    | _, _, _ =>
-      IO.eprintln s!"src-steps: a closure, --equations and exactly one --root are required\n{usage}"
+    | _, _ =>
+      IO.eprintln s!"src-steps: a closure and exactly one --root are required\n{usage}"
       return 2
 
 end IxCCTests.Src.StepsTool

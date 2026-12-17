@@ -7,6 +7,7 @@ import IxCCCorrect.Unique
 import IxCCCorrect.UniqueIota
 import IxCCCorrect.UniqueNat
 import IxCCCorrect.UniqueEnum
+import IxCCTests.Src.Support
 
 /-! # `tests-grounding pipeline`: the pipeline's grounding check on every committed root
 
@@ -59,24 +60,12 @@ def families : List (String × String) :=
    ("src-diag", "fixtures/ixon-v4/src-diag"),
    ("strings05", "fixtures/corpus/strings05")]
 
-/-- The closures of a directory: each `.ixe` with its sidecar (`<stem>.equations.json`, else
-`consumer.equations.json`, else `equations.json`). -/
-def closuresOf (dir : String) : IO (List (String × String × String)) := do
+/-- The closures of a directory: each `.ixe` file, sorted. -/
+def closuresOf (dir : String) : IO (List (String × String)) := do
   let entries ← System.FilePath.readDir dir
   let names := (entries.toList.map fun e => e.fileName).filter fun n => n.endsWith ".ixe"
   let names := names.mergeSort fun a b => a ≤ b
-  let mut out := []
-  for n in names do
-    let stem := n.replace ".ixe" ""
-    let cands := [s!"{dir}/{stem}.equations.json", s!"{dir}/consumer.equations.json",
-      s!"{dir}/equations.json"]
-    let mut eqs := none
-    for c in cands do
-      if eqs.isNone && (← System.FilePath.pathExists c) then eqs := some c
-    match eqs with
-    | some e => out := out ++ [(stem, s!"{dir}/{n}", e)]
-    | none => IO.println s!"{dir}/{n}: no sidecar found, skipped"
-  return out
+  return names.map fun n => (n.replace ".ixe" "", s!"{dir}/{n}")
 
 /-- A stand-in for a root's view where the compiler declines the closure: a number as itself, a
 field-less constructor at its declared index. -/
@@ -86,18 +75,12 @@ def standInView (p : Program) : View := fun o =>
   | some (.ctor cid []) => some (some (.ctor (IxCC.Grounding.readTag p cid) []))
   | _ => none
 
-/-- The roots of a family whose sidecar is an `ix/compile-equations/2` one (it names none). -/
+/-- The roots of a named family whose `.ixe` has no `entry` constant. -/
 def sidecarRoots (family : String) : List String :=
   if family == "strings05" then
     ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq", "Strings.push",
       "Strings.repr", "Strings.stringLength"]
   else []
-
-/-- A closure's sidecar, an `ix/compile-equations/2` one converted against the closure's names. -/
-def readEquations (bytes : ByteArray) (eqs : String) (roots : List String := []) : IO Lean.Json := do
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let env ← IO.ofExcept ((Ixon.V3.decodeAnonymousEnv bytes).mapError fun m => s!"decode: {m}")
-  return (← IO.ofExcept (Src.AutoHints.normalizeEquationsJson env json roots)).1
 
 /-- What the check reads of a closure. -/
 structure Loaded where
@@ -109,10 +92,10 @@ structure Loaded where
   view : Nat → View
   mode : String
 
-def load (ixe eqs : String) (roots : List String := []) : IO Loaded := do
+def load (ixe : String) (roots : List String := []) : IO Loaded := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← readEquations bytes eqs roots
-  let k ← match Recheck.ingress bytes json [] with
+  let specs ← IxCCTests.Src.rootSpecsFor ixe roots
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"ingress: {e.render}")
   match Recheck.compileInputRetry {} k with
@@ -148,9 +131,9 @@ def bump (key : String) : List (String × Nat) → List (String × Nat)
 compiles), the compiler, and `groundShapeCheckP` on what it produced, at root 0's address: the
 function `recheck_agrees_shaped`, `plain_exe_tier1Stdout_shaped` and `tier1Check_sound` are about
 (with the producer's certificate). -/
-def exactOf (bytes : ByteArray) (json : Lean.Json) (name : String) : Except String Abi :=
-  -- `load` already ran `Recheck.ingress bytes json []` (including `defaultModeCheck`) on these exact bytes.
-  match Recheck.ingress bytes json [name] (modeCheck := fun _ => pure ()) with
+def exactOf (bytes : ByteArray) (spec : String) : Except String Abi :=
+  -- `load` already ran `Recheck.ingressAuto` (including `defaultModeCheck`) on these exact bytes.
+  match Recheck.ingressAuto bytes [spec] (modeCheck := fun _ => pure ()) with
   | .error e => .error s!"ingress: {e.render}"
   | .ok k =>
     match Recheck.compileInputRetry {} k with
@@ -307,10 +290,10 @@ def run : IO Bool := do
     let mut accepted := 0
     let mut escapeFree := 0
     let mut separated := 0
-    for (stem, ixe, eqs) in ← closuresOf dir do
+    for (stem, ixe) in ← closuresOf dir do
       let label := s!"{family} {stem}"
       let loaded ← try
-        let ld ← load ixe eqs (sidecarRoots family)
+        let ld ← load ixe (sidecarRoots family)
         pure (some ld)
       catch e =>
         IO.println s!"{label}: not loaded: {(toString e).take 300}"
@@ -319,7 +302,6 @@ def run : IO Bool := do
       | none => unloadable := unloadable ++ [label]
       | some ld =>
         let bytes ← IO.FS.readBinFile ixe
-        let json ← readEquations bytes eqs (sidecarRoots family)
         let env := ld.kernel.acc.env
         let ne := neKey? env
         let sepW := match ne with
@@ -358,7 +340,7 @@ def run : IO Bool := do
             else match abi.result with
               | .enum cs => if enumUnique? ld.kernel.acc cs then separated := separated + 1
               | _ => pure ()
-            let efS ← match (if fast then .error "skipped (GROUND_FAST)" else exactOf bytes json name) with
+            let efS ← match (if fast then .error "skipped (GROUND_FAST)" else exactOf bytes s!"{name}={r.1}") with
               | .ok _ =>
                 escapeFree := escapeFree + 1
                 pure "escape-free"

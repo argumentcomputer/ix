@@ -1,6 +1,7 @@
 import IxCC.Recheck
 import IxCC.Recheck.Rc.Produce
 import IxCC.Recheck.Codec.Own
+import IxCCTests.Src.Support
 
 /-! # The parameter total (`Anf.maxParamTotal`) through the verifier
 
@@ -125,9 +126,10 @@ post-P5 single-use inline rounds (`Anf.Pipeline.produce`). -/
 def rootTotal : Nat := 129
 
 def registered : IO Unit := do
-  let bytes ← IO.FS.readBinFile (closuresDir / "closures.ixe")
-  let equations ← IO.ofExcept (Json.parse (← IO.FS.readFile (closuresDir / "closures.equations.json")))
-  let input ← IO.ofExcept ((Recheck.ingress bytes equations [rootName]).mapError (·.render))
+  let ixe := closuresDir / "closures.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe [rootName]
+  let input ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.render))
   let cfg0 : Recheck.Config := { names := ["stateLoop"] }
   let cfg := cfg0.forInput input
   -- plain RC: `admit`

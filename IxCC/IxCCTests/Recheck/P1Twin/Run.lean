@@ -78,16 +78,23 @@ def corpus (ms : List String) : IO CorpusTotals := do
     for f in (j.getObjValAs? (Array Json) "fixtures").toOption.getD #[] do
       let fx := (f.getObjValAs? String "name").toOption.getD "?"
       let clo := ((f.getObjVal? "closure").bind (·.getObjValAs? String "path")).toOption.getD ""
-      let eqs := ((f.getObjVal? "equations").bind (·.getObjValAs? String "path")).toOption.getD ""
       let raw ← IO.FS.readBinFile (System.FilePath.mk dir / clo)
-      let sc ← IO.ofExcept (Json.parse (← IO.FS.readFile (System.FilePath.mk dir / eqs)))
-      for rt in (f.getObjValAs? (Array Json) "roots").toOption.getD #[] do
+      let allRoots := (f.getObjValAs? (Array Json) "roots").toOption.getD #[]
+      let specOf (nm : String) : String :=
+        match allRoots.find? (fun r => (r.getObjValAs? String "name").toOption == some nm) with
+        | some r =>
+          match r.getObjValAs? String "address" with
+          | .ok a => if a.isEmpty then nm else s!"{nm}={a}"
+          | .error _ => nm
+        | none => nm
+      for rt in allRoots do
         let name := (rt.getObjValAs? String "name").toOption.getD "?"
         let addr := (rt.getObjValAs? String "address").toOption.getD "?"
         let tog := ((rt.getObjValAs? (Array String) "together").toOption.getD #[]).toList
         let cases := (rt.getObjValAs? (Array Json) "cases").toOption.getD #[]
+        let specs := (name :: tog).map specOf
         let res : Except String (Recheck.Artifact × Relevance.Ann) := do
-          let inp ← (Recheck.ingress raw sc (name :: tog)).mapError (·.render)
+          let inp ← (Recheck.ingressAuto raw specs).mapError (·.render)
           let cfg := Recheck.Config.forInput {} inp
           let cert ← (Recheck.produce cfg inp).mapError (·.render)
           let art ← (Recheck.run cfg inp.program cert).mapError (·.render)

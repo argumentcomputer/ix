@@ -2,6 +2,7 @@ import IxCC.Recheck.Produce
 import IxCC.Recheck.Rc.Produce
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.Tree
+import IxCCTests.Src.Support
 
 /-! # `tests-shape`: the shape producer and the shape check on committed closures
 
@@ -20,12 +21,12 @@ open IxCC.Shape (Shape arrows)
 
 namespace IxCCTests.Shape
 
-/-- The checked source of a closure, with every sidecar root. -/
-def loadSrc (ixe eqs : String) : IO Src.Program := do
+/-- The checked source of a closure and its root names, with every recorded root. -/
+def loadSrc (ixe : String) : IO (Src.Program × List String) := do
   let stem := ixe
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let k ← match Recheck.ingress bytes json [] with
+  let specs ← IxCCTests.Src.rootSpecsFor ixe []
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"{stem}: ingress: {e.render}")
   let cfg : Recheck.Config := {}
@@ -35,7 +36,7 @@ def loadSrc (ixe eqs : String) : IO Src.Program := do
   let p0 := { P with table }
   let ann ← IO.ofExcept (k.kernel.annotateChecked p0)
   match Src.Recheck.annotation p0 ann with
-  | .ok r => pure r.1
+  | .ok r => pure (r.1, k.names)
   | .error _ => throw (IO.userError s!"{stem}: the annotation was refused")
 
 /-- What kind of constant `c` is, as SrcEval resolves it. -/
@@ -342,24 +343,12 @@ def families : List (String × String) :=
  somewhere, and this says whether the shape check is where (or would be). -/
 def declineFamily : String × String := ("phase1-decline", "fixtures/corpus/phase1-decline")
 
-/-- The closures of a directory: each `.ixe` with its sidecar (`<stem>.equations.json`,
-else `consumer.equations.json`, else `equations.json`). -/
-def closuresOf (dir : String) : IO (List (String × String × String)) := do
+/-- The closures of a directory: each `.ixe` file, sorted. -/
+def closuresOf (dir : String) : IO (List (String × String)) := do
   let entries ← System.FilePath.readDir dir
   let names := (entries.toList.map fun e => e.fileName).filter fun n => n.endsWith ".ixe"
   let names := names.mergeSort fun a b => a ≤ b
-  let mut out := []
-  for n in names do
-    let stem := String.ofList (n.toList.take (n.length - 4))
-    let cands := [s!"{dir}/{stem}.equations.json", s!"{dir}/consumer.equations.json",
-      s!"{dir}/equations.json"]
-    let mut eqs := none
-    for c in cands do
-      if eqs.isNone && (← System.FilePath.pathExists c) then eqs := some c
-    match eqs with
-    | some e => out := out ++ [(stem, s!"{dir}/{n}", e)]
-    | none => IO.println s!"{dir}/{n}: no sidecar found, skipped"
-  return out
+  return names.map fun n => (String.ofList (n.toList.take (n.length - 4)), s!"{dir}/{n}")
 
 /-- How many `Nat` parameters a root shape starts with. -/
 def natParams : Shape → Nat
@@ -370,10 +359,10 @@ def natParams : Shape → Nat
 the shape producer on the checked source the run made (one certificate for all roots),
 and `runShaped` (`IxCCCorrect.ShapeHook`), whose acceptance is the hypothesis of
 `runShaped_sound`. -/
-def endToEnd (label ixe eqs : String) : IO Bool := do
+def endToEnd (label ixe : String) : IO Bool := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let k ← match Recheck.ingress bytes json [] with
+  let specs ← IxCCTests.Src.rootSpecsFor ixe []
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"{label}: ingress: {e.render}")
   let cfg : Recheck.Config := {}
@@ -423,10 +412,10 @@ replay (`Recheck.RcReplay.produce`), the shape producer on the checked source th
 made, a proposed entry map for the roots whose result is a data entry (`treeMap`), and
 `rcRunShaped` (`IxCCCorrect.ShapeTree`), whose acceptance is the hypothesis of
 `rcRunShaped_sound`. Returns (accepted, tree roots among them). -/
-def rcEndToEnd (label ixe eqs : String) : IO (Bool × Nat) := do
+def rcEndToEnd (label ixe : String) : IO (Bool × Nat) := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let k ← match Recheck.ingress bytes json [] with
+  let specs ← IxCCTests.Src.rootSpecsFor ixe []
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"{label}: ingress: {e.render}")
   let cfg : Recheck.Config := {}
@@ -524,15 +513,10 @@ def run : IO UInt32 := do
     let mut viewed := 0
     let mut unviewed := 0
     let mut refused := 0
-    for (stem, ixe, eqs) in ← closuresOf dir do
+    for (stem, ixe) in ← closuresOf dir do
       let label := s!"{family} {stem}"
       let loaded ← try
-        let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-        let names := match Src.Hints.ofK1Json json with
-          | .ok h => h.roots.toList.map fun (r : Ixon.Address × Option String) => r.2.getD "?"
-          | .error _ => []
-        let p ← loadSrc ixe eqs
-        pure (some (p, names))
+        pure (some (← loadSrc ixe))
       catch e =>
         IO.println s!"{label}: not loaded: {(toString e).take 300}"
         pure none
@@ -571,9 +555,9 @@ def run : IO UInt32 := do
     let mut n := 0
     for (family, dir) in fams do
       if only.isSome && only != some family then continue
-      for (stem, ixe, eqs) in ← closuresOf dir do
+      for (stem, ixe) in ← closuresOf dir do
         n := n + 1
-        let r ← try endToEnd s!"  {family} {stem}" ixe eqs catch e => do
+        let r ← try endToEnd s!"  {family} {stem}" ixe catch e => do
           IO.println s!"  {family} {stem}: {(toString e).take 200}"
           pure false
         if r then ok := ok + 1
@@ -584,9 +568,9 @@ def run : IO UInt32 := do
     let mut rtrees := 0
     for (family, dir) in fams do
       if only.isSome && only != some family then continue
-      for (stem, ixe, eqs) in ← closuresOf dir do
+      for (stem, ixe) in ← closuresOf dir do
         rn := rn + 1
-        let (r, t) ← try rcEndToEnd s!"  {family} {stem}" ixe eqs catch e => do
+        let (r, t) ← try rcEndToEnd s!"  {family} {stem}" ixe catch e => do
           IO.println s!"  {family} {stem}: {(toString e).take 200}"
           pure (false, 0)
         if r then

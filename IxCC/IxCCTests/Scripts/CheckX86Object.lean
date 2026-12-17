@@ -100,15 +100,42 @@ private structure Compiled where
   /-- A line `ixcc compile` must print (the policy `--rc auto` chose). -/
   prints : Option String := none
 
-private def benchK1 (name : String) : Compiled :=
-  { name, args := [s!"fixtures/ixon-v4/bench-k1/{name}.ixe", "--equations",
-      s!"fixtures/ixon-v4/bench-k1/{name}.equations.json"], exports := ["cx_init", "cx_entry"] }
+private def rcRealSourceRoots : List (String × String) := [
+  ("IxCCTests.Own.H0.reverseList", "ba0e816640e6083b898e0e39921ea49b2bda50562a4d2a19eb17d4f791cab63e"),
+  ("IxCCTests.Own.H0.reverseRepeated", "672cd89e5834270d3adc46cddc6e937448effe9e904365d2712955a9c5936398"),
+  ("IxCCTests.Own.H0.sharedReverse", "19b74c7aa16752c98af0f3881f4e3ee5e794787a95a1e93777e793cec2e8d267")
+]
+
+private def corpusRootMap (dir : FilePath) (fname : String) : IO (List (String × String)) := do
+  let j ← readJson (dir / "corpus.json")
+  for fx in ← arrField j "fixtures" do
+    if (← strField (← field fx "closure") "path") == fname then
+      let mut out : List (String × String) := []
+      for r in ← arrField fx "roots" do
+        out := out ++ [(← strField r "name", ← strField r "address")]
+      return out
+  throw (IO.userError s!"{dir}/corpus.json: no fixture {fname}")
+
+private def rootArgsFor (ixe : FilePath) (roots : List String := []) : IO (List String) := do
+  let pairs ← if ixe.toString.endsWith "fixtures/rc/real-source/anonymous.ixe" then
+      pure rcRealSourceRoots
+    else
+      corpusRootMap (ixe.parent.getD ".") (ixe.fileName.getD "")
+  let chosen ← if roots.isEmpty then pure pairs else roots.mapM fun r => do
+    match pairs.find? (·.1 == r) with
+    | some p => pure p
+    | none => throw (IO.userError s!"{ixe}: unknown root {r}")
+  return chosen.flatMap fun (n, a) => ["--root", s!"{n}={a}"]
+
+private def benchK1 (name : String) : IO Compiled := do
+  let ixe : FilePath := s!"fixtures/ixon-v4/bench-k1/{name}.ixe"
+  return { name, args := ixe.toString :: (← rootArgsFor ixe), exports := ["cx_init", "cx_entry"] }
 
 /-- Roots compiled into one object from a corpus closure, and their exports. -/
-private def corpusRoots (name family closure : String) (roots : List String) : Compiled :=
-  { name, args := [s!"fixtures/corpus/{family}/{closure}.ixe", "--equations",
-      s!"fixtures/corpus/{family}/{closure}.equations.json"] ++ roots.flatMap (["--root", ·]),
-    exports := "cx_init" :: roots.map fun r => "cx_" ++ r.replace "." "_" }
+private def corpusRoots (name family closure : String) (roots : List String) : IO Compiled := do
+  let ixe : FilePath := s!"fixtures/corpus/{family}/{closure}.ixe"
+  return { name, args := ixe.toString :: (← rootArgsFor ixe roots),
+           exports := "cx_init" :: roots.map fun r => "cx_" ++ r.replace "." "_" }
 
 /-- The ABI family's roots of arity 0 to 5 (those of arity 6 are declined). -/
 private def abiRoots : List String :=
@@ -126,26 +153,30 @@ family's eighteen roots (arities 0 to 5, `Nat`, `Bool` and enumeration
 results), the scalar family's twenty-three and the boundary family's, each
 family in one object. Every closure here is under 2.7 MB (role-bound), and each
 compile runs the certified kernel's acceptance at ingress. -/
-private def compiledSet : List Compiled :=
-  ["fib", "ackermann", "tak", "gcd"].map benchK1 ++
-  [{ name := "sum-loop", args := (benchK1 "sum-loop").args ++ ["--shape-only"],
-     exports := ["cx_init", "cx_entry"] },
-   { name := "k1", args := ["fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
-        "--shape-only",
-        "--root", "K1.fib", "--root", "K1.sumLoop", "--root", "K1.ack", "--root", "K1.tak", "--root", "K1.gcd"],
-      exports := ["cx_init", "cx_K1_fib", "cx_K1_sumLoop", "cx_K1_ack", "cx_K1_tak", "cx_K1_gcd"] },
-   { name := "rc-real-source", args := ["fixtures/rc/real-source/anonymous.ixe", "--equations",
-        "fixtures/rc/real-source/consumer.equations.json", "--rc", "on", "--uncertified"],
-      exports := ["cx_init", "cx_drop"] },
-   { name := "gcd-zero-rc", args := (benchK1 "gcd").args ++ ["--rc", "auto"],
-     exports := ["cx_init", "cx_entry"], prints := some "rc policy: zero-rc" },
-   { (corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots) with
-      args := (corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots).args ++ ["--shape-only"] },
-   { (corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots) with
-      args := (corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots).args ++ ["--uncertified"] },
-   { name := "phase1-boundary", args := ["fixtures/corpus/phase1-boundary/boundary.ixe", "--equations",
-        "fixtures/corpus/phase1-boundary/boundary.equations.json", "--uncertified"],
-      exports := ["cx_init", "cx_Boundary_add", "cx_Boundary_shl"] }]
+private def compiledSet : IO (List Compiled) := do
+  let benches ← ["fib", "ackermann", "tak", "gcd"].mapM benchK1
+  let sumLoop ← benchK1 "sum-loop"
+  let gcd ← benchK1 "gcd"
+  let abi ← corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots
+  let scalar ← corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots
+  let k1Ixe : FilePath := "fixtures/ixon-v4/k1/k1.ixe"
+  let rcIxe : FilePath := "fixtures/rc/real-source/anonymous.ixe"
+  let bndIxe : FilePath := "fixtures/corpus/phase1-boundary/boundary.ixe"
+  return benches ++
+    [{ sumLoop with args := sumLoop.args ++ ["--shape-only"] },
+     { name := "k1", args := k1Ixe.toString :: (← rootArgsFor k1Ixe
+          ["K1.fib", "K1.sumLoop", "K1.ack", "K1.tak", "K1.gcd"]) ++ ["--shape-only"],
+       exports := ["cx_init", "cx_K1_fib", "cx_K1_sumLoop", "cx_K1_ack", "cx_K1_tak", "cx_K1_gcd"] },
+     { name := "rc-real-source", args := rcIxe.toString :: (← rootArgsFor rcIxe) ++
+          ["--rc", "on", "--uncertified"],
+       exports := ["cx_init", "cx_drop"] },
+     { gcd with
+       name := "gcd-zero-rc", args := gcd.args ++ ["--rc", "auto"],
+       prints := some "rc policy: zero-rc" },
+     { abi with args := abi.args ++ ["--shape-only"] },
+     { scalar with args := scalar.args ++ ["--uncertified"] },
+     { name := "phase1-boundary", args := bndIxe.toString :: (← rootArgsFor bndIxe) ++ ["--uncertified"],
+       exports := ["cx_init", "cx_Boundary_add", "cx_Boundary_shl"] }]
 
 private def hexValue (text : String) : Option Nat :=
   text.foldl (fun acc c => do pure (16 * (← acc) + (← hexDigit c))) (some 0)
@@ -171,7 +202,8 @@ private def textAddress (readelf : String) (path : FilePath) : IO Nat := do
 private def linkCompiled (cc readelf ixcc : String) (directory : FilePath) : IO String := do
   let start ← IO.monoMsNow
   let mut exports := 0
-  for c in compiledSet do
+  let set ← compiledSet
+  for c in set do
     let object := directory / s!"compiled-{c.name}.o"
     let executable := directory / s!"compiled-{c.name}"
     let printed ← run ixcc (#["compile"] ++ c.args.toArray ++ #["-o", object.toString])
@@ -195,7 +227,7 @@ private def linkCompiled (cc readelf ixcc : String) (directory : FilePath) : IO 
     need (stacks.length == 1 && !stacks.any (·.contains "RWE"))
       s!"{executable}: expected one non-executable GNU_STACK\n{segments}"
     exports := exports + symbols.length
-  return s!"{compiledSet.length} objects ixcc compiled in this run linked by the system linker \
+  return s!"{set.length} objects ixcc compiled in this run linked by the system linker \
     ({exports} exports, each where the object puts it; {(← IO.monoMsNow) - start} ms)"
 
 def main (args : List String) : IO UInt32 := cli "x86 ELF object check failed" do

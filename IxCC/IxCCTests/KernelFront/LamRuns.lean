@@ -137,25 +137,35 @@ def compareBytes (label : String) (bytes : ByteArray) (json : Lean.Json) (t : Ta
       t := { t with ingressRefused := t.ingressRefused + 1 }
     return t
 
-/-- A sidecar as ingress reads it: an `ix/compile-equations/2` sidecar resolved against the
-closure's name table into `ixcc/k1-equations/1` with its default root, as `ixcc compile
---equations` does (`Src.AutoHints.normalizeEquationsJson`), at `roots` (none: the closure's
-`entry`); any other format unchanged. -/
-def ingressSidecar (bytes : ByteArray) (json : Lean.Json) (roots : List String := []) :
-    IO Lean.Json := do
-  if ((json.getObjVal? "format") >>= (·.getStr?)).toOption == some "ix/compile-equations/2" then
-    let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-    let (k1, _) ← IO.ofExcept (Src.AutoHints.normalizeEquationsJson env json roots)
-    return k1
-  return json
+/-- Auto-hint ingress with `roots` (or default `entry`); where that is refused, each root alone. -/
+def compareBytesAuto (label : String) (bytes : ByteArray) (t : Tally)
+    (roots : List String := []) : IO Tally := do
+  match Recheck.ingressAuto bytes roots with
+  | .ok inp => compareInput label inp t
+  | .error e =>
+    let mut t := t
+    for n in roots do
+      match Recheck.ingressAuto bytes [n] with
+      | .ok inp => t ← compareInput s!"{label} ({n})" inp t
+      | .error e' =>
+        IO.eprintln s!"  ingress refused {label} ({n}): {e'.render.take 200}"
+        t := { t with ingressRefused := t.ingressRefused + 1 }
+    if roots.isEmpty then
+      IO.eprintln s!"  ingress refused {label}: {e.render.take 200}"
+      t := { t with ingressRefused := t.ingressRefused + 1 }
+    return t
 
-/-- The roots of the `ix/compile-equations/2` closures that have no constant named `entry`
-(`strings05`: the `--consts` its README's `ix compile` names). -/
-def compileEquationsRoots : List (String × List String) :=
+/-- The roots of named closures that have no constant named `entry`. -/
+def namedFixtureRoots : List (String × List String) :=
   [("src-statement-words/statement-words.ixe", ["StatementWords.entry"]),
    ("corpus/strings05/strings05.ixe",
     ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq", "Strings.push",
-     "Strings.repr", "Strings.stringLength"])]
+     "Strings.repr", "Strings.stringLength"]),
+   ("bignat/bignat-ground.ixe",
+    ["IxCC.BigNat.Entry.add", "IxCC.BigNat.Entry.sub", "IxCC.BigNat.Entry.pred",
+     "IxCC.BigNat.Entry.mul", "IxCC.BigNat.Entry.div", "IxCC.BigNat.Entry.mod",
+     "IxCC.BigNat.Entry.beq", "IxCC.BigNat.Entry.ble", "IxCC.BigNat.Entry.blt",
+     "IxCC.BigNat.Entry.land", "IxCC.BigNat.Entry.lor", "IxCC.BigNat.Entry.xor"])]
 
 /-- The roots `tests-annot` compiles an annotation fixture at (`fixtures/annotations/verdicts.json`:
 the `consts` of the verdict whose `fixture` is the closure's stem; none when they are the default
@@ -171,21 +181,23 @@ def annotationRoots (path : System.FilePath) : IO (List String) := do
     let consts ← IO.ofExcept (v.getObjValAs? (List String) "consts")
     return if consts == ["entry"] then [] else consts
 
-/-- The roots a committed closure's `ix/compile-equations/2` sidecar is resolved at
-(`compileEquationsRoots`, else `annotationRoots`). -/
+/-- The explicit root names for a committed named closure (`namedFixtureRoots`, else `annotationRoots`). -/
 def sidecarRoots (path : System.FilePath) : IO (List String) := do
-  match compileEquationsRoots.find? (path.toString.endsWith ·.1) with
+  match namedFixtureRoots.find? (path.toString.endsWith ·.1) with
   | some (_, roots) => return roots
   | none => annotationRoots path
 
-/-- Every committed closure the caller gives (with its sidecar and optional explicit roots). -/
-def onClosures (closures : Array (System.FilePath × System.FilePath × List String)) : IO Tally := do
+/-- Root specifications (`NAME=HEX` for anonymous closures, `NAME` or `[]` for named closures)
+for a committed fixture closure. -/
+def fixtureSpecs (path : System.FilePath) : IO (List String) := do
+  IxCCTests.Src.rootSpecsFor path (← sidecarRoots path)
+
+/-- Every committed closure the caller gives (with its root specs). -/
+def onClosures (closures : Array (System.FilePath × List String)) : IO Tally := do
   let mut t : Tally := {}
-  for (path, sidecar, explicitRoots) in closures do
+  for (path, specs) in closures do
     let bytes ← IO.FS.readBinFile path
-    let roots ← if !explicitRoots.isEmpty then pure explicitRoots else sidecarRoots path
-    let json ← ingressSidecar bytes (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))) roots
-    t ← compareBytes path.toString bytes json t roots
+    t ← compareBytesAuto path.toString bytes t specs
   return t
 
 /-! ## Adversarial programs -/
@@ -310,7 +322,7 @@ def Tally.render (t : Tally) : String :=
     {t.newMs} ms (per λ-run) against {t.oldMs} ms (per λ)"
 
 /-- The suite part: the committed closures, then the adversarial programs. -/
-def run (a : Assert) (closures : Array (System.FilePath × System.FilePath × List String)) : IO (Array String) := do
+def run (a : Assert) (closures : Array (System.FilePath × List String)) : IO (Array String) := do
   let c ← onClosures closures
   for d in c.differences do IO.eprintln s!"  {d}"
   expect a (c.differences.isEmpty && c.ingressRefused == 0 && c.programs ≥ closures.size)

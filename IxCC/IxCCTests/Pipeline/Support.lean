@@ -15,62 +15,34 @@ open IxCC IxCC.Recheck IxCCTests.Src
 open System
 
 def benchIxe (name : String) : FilePath := fixtures / "bench-k1" / s!"{name}.ixe"
-def benchEqs (name : String) : FilePath := fixtures / "bench-k1" / s!"{name}.equations.json"
 def k1Ixe : FilePath := fixtures / "k1/k1.ixe"
-def k1Eqs : FilePath := fixtures / "k1/equations.json"
 
 /-- The `k1.ixe` roots and the benchmark each one is. -/
 def k1Roots : List (String × String) :=
   [("K1.fib", "fib"), ("K1.sumLoop", "sum-loop"), ("K1.ack", "ackermann"), ("K1.tak", "tak"),
    ("K1.gcd", "gcd")]
 
-/-- Ingress on fixture files (the kernel's acceptance included). -/
-def ingressFile (ixe eqs : FilePath) (roots : List String := []) :
+/-- Auto-discovered ingress on a fixture `.ixe` (the kernel's acceptance included, no sidecar). -/
+def ingressFile (ixe : FilePath) (roots : List String := [])
+    (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
     IO Input := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  match ingress bytes json roots with
+  let specs ← rootSpecsFor ixe roots
+  match ingressAuto bytes specs (modeCheck := modeCheck) with
   | .ok i => pure i
   | .error e => throw (IO.userError s!"{ixe}: {e.render}")
 
 def benchInput (name : String) : IO Input :=
-  ingressFile (benchIxe name) (benchEqs name) []
+  ingressFile (benchIxe name) []
 
-/-- `Recheck.ingress`'s steps with `extra` proposals beside the sidecar's, there
-before the walk (`Src.Ingress.reach`), so that their theorems are proof seeds
-as a sidecar's proposals' are: a table entry may name only a theorem read with
-its proof. (A proposal added to an `Input` after ingress names a theorem read
-by its statement, or not read, and its entry is refused.) Used for proposals the
-`ixcc/k1-equations/1` sidecar cannot carry (`csimp`) or that a test adds. -/
-def ingressWith (bytes : ByteArray) (equations : Lean.Json) (extra : Array Src.Proposal)
-    (roots : List String := []) : Except Err Input := do
-  let env ← (IxCC.Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
-    { stage := .ingress, code := "decode", message := m }
-  let sidecar ← (Src.Hints.ofK1Json equations).mapError fun m =>
-    { stage := .ingress, code := "hints", message := m }
-  let sidecar := { sidecar with proposals := sidecar.proposals ++ extra }
-  let chosen ← selectRoots sidecar.roots roots
-  let hints := { sidecar with roots := chosen }
-  let acc ← (Src.KernelFront.accept env).mapError fun r =>
-    { stage := .ingress, code := "kernel", message := r.report }
-  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of sidecar
-      (Src.KernelFront.pinsOfTable acc.table))).mapError fun m =>
-    { stage := .ingress, code := "decode", message := m }
-  let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
-    { stage := .ingress, code := "ingress", message := m }
-  let p := { p with known := { pins := Src.KernelFront.pinsOfTable acc.table } }
-  let p := { p with known := Src.Pinned.known p }
-  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
-    { stage := .ingress, code := "faithful", message := m }
-  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
-  pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-
-/-- `ingressWith` on fixture files. -/
-def ingressFileWith (ixe eqs : FilePath) (extra : Array Src.Proposal) (roots : List String := []) :
+/-- `Recheck.ingressAuto` on a fixture `.ixe` with `extra` proposals appended before
+`Src.Ingress.reach`, so their theorems are proof seeds (for proposals auto-discovery does not emit,
+such as `csimp`, or synthetic proposals added by tests). -/
+def ingressFileWith (ixe : FilePath) (extra : Array Src.Proposal) (roots : List String := []) :
     IO Input := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  match ingressWith bytes json extra roots with
+  let specs ← rootSpecsFor ixe roots
+  match ingressAuto bytes specs (extraProposals := extra) with
   | .ok i => pure i
   | .error e => throw (IO.userError s!"{ixe}: {e.render}")
 

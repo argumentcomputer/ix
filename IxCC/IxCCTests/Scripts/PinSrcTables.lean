@@ -149,36 +149,8 @@ def addrOf (ix : String) (named : System.FilePath) (name : String) : IO String :
   need (isHex 64 address) s!"{name}: ix addr-of gave {repr output}"
   return address
 
-/-- The sidecar's `equations`, `theorems` and `failures` from `ix compile --equations`'s output
-(`ix/compile-equations/2`), every name resolved against the named twin, as the corpus tool writes
-them (`IxCCTests.Corpus.Build`): `theorems` only when there is one. -/
-def sidecarEquations (ix : String) (named out : System.FilePath) : IO (List (String × Json)) := do
-  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile out))
-  let format ← IO.ofExcept (j.getObjValAs? String "format")
-  need (format == "ix/compile-equations/2") s!"{out}: format {format}"
-  let str := fun (o : Json) (k : String) => IO.ofExcept (o.getObjValAs? String k)
-  let mut eqs : Array Json := #[]
-  for e in ← IO.ofExcept ((← IO.ofExcept (j.getObjVal? "equations")).getArr?) do
-    let d ← str e "definition"
-    let t ← str e "equation"
-    eqs := eqs.push (Json.mkObj [("definition", d), ("definition_address", ← addrOf ix named d),
-      ("equation", t), ("equation_address", ← addrOf ix named t)])
-  let mut thms : Array Json := #[]
-  for e in ← IO.ofExcept ((← IO.ofExcept (j.getObjVal? "theorems")).getArr?) do
-    let s ← str e "subject"
-    let t ← str e "theorem"
-    thms := thms.push (Json.mkObj [("kind", ← str e "kind"), ("subject", s),
-      ("subject_address", ← addrOf ix named s), ("theorem", t),
-      ("theorem_address", ← addrOf ix named t)])
-  let failures ← IO.ofExcept (j.getObjVal? "failures")
-  return [("equations", Json.arr eqs)] ++
-    (if thms.isEmpty then [] else [("theorems", Json.arr thms)]) ++ [("failures", failures)]
-
-/-- Compile a roots-only fixture (anonymous and named), resolve its roots and
-write the closure, its `ixcc/k1-equations/1` sidecar and a provenance record
-(`STEM.provenance.json`). The sidecar names the roots; compiled with
-`--equations`, it also carries `ix`'s equation associations and theorem
-proposals with their addresses (`sidecarEquations`), otherwise (`--no-equations`) none. -/
+/-- Compile a roots-only fixture (anonymous and named), write the closure, and print its resolved
+root addresses (`NAME=HEX` for `IxCCTests.Src.anonFixtureRoots`). -/
 def rootsFixture (fx : RootsFixture) (ix : String) (work dir : System.FilePath)
     : IO Unit := do
   IO.FS.createDirAll work
@@ -186,35 +158,14 @@ def rootsFixture (fx : RootsFixture) (ix : String) (work dir : System.FilePath)
   let closure := dir / s!"{fx.stem}.ixe"
   let named := work / s!"{fx.stem}.named.ixe"
   let consts := String.intercalate "," ((fx.roots ++ fx.seeds).map toString)
-  let eqns := fun (out : String) =>
-    if fx.equations then #["--equations", "--word-equations", "--equations-out", out]
-    else #["--no-equations"]
+  let eqns := if fx.equations then #["--equations", "--word-equations"] else #["--no-equations"]
   let _ ← run ix (#["compile", "--no-build", "--consts", consts, "--anon", "--out", closure.toString]
-    ++ eqns (work / s!"{fx.stem}.ix-equations.json").toString ++ #[source.toString])
+    ++ eqns ++ #[source.toString])
   let _ ← run ix (#["compile", "--no-build", "--consts", consts, "--out", named.toString]
-    ++ eqns (work / s!"{fx.stem}.named.ix-equations.json").toString ++ #[source.toString])
-  let mut roots : Array Json := #[]
+    ++ eqns ++ #[source.toString])
+  IO.println s!"wrote {closure} with {fx.roots.length} roots:"
   for name in fx.roots do
-    roots := roots.push (Json.mkObj [("name", name.toString),
-      ("address", ← addrOf ix named name.toString)])
-  let rest ← if fx.equations then sidecarEquations ix named (work / s!"{fx.stem}.named.ix-equations.json")
-    else pure [("equations", Json.arr #[]), ("failures", Json.arr #[])]
-  let sidecar := dir / s!"{fx.stem}.equations.json"
-  let head : List (String × Json) :=
-    [("format", "ixcc/k1-equations/1"), ("source", fx.source), ("roots", Json.arr roots)]
-  IO.FS.writeFile sidecar ((Json.mkObj (head ++ rest)).pretty ++ "\n")
-  IO.FS.writeFile (dir / s!"{fx.stem}.provenance.json") ((Json.mkObj [
-    ("producer_version", String.intercalate " " (words (← run ix #["--version"]))),
-    ("producer", IxCCTests.Corpus.producerIx),
-    ("commands", toJson [
-      s!"ix compile --no-build --consts <roots{if fx.seeds.isEmpty then "" else " and seeds"}>{if fx.equations then " --equations --word-equations" else " --no-equations"} --anon --out {fx.stem}.ixe {fx.source}",
-      s!"ix compile --no-build --consts <roots{if fx.seeds.isEmpty then "" else " and seeds"}>{if fx.equations then " --equations --word-equations" else " --no-equations"} --out {fx.stem}.named.ixe {fx.source}",
-      s!"ix addr-of --ixe {fx.stem}.named.ixe NAME, for every root{if fx.equations then " and every name of the equations output" else ""}"]),
-    ("source_sha256", ← sha256 source),
-    ("named_env_sha256", ← sha256 named),
-    ("files", Json.mkObj [(s!"{fx.stem}.ixe", toJson (← sha256 closure)),
-      (s!"{fx.stem}.equations.json", toJson (← sha256 sidecar))])]).pretty ++ "\n")
-  IO.println s!"wrote {closure} with {fx.roots.length} roots"
+    IO.println s!"  ({repr name.toString}, {repr (← addrOf ix named name.toString)})"
 
 
 /-! ## Repinning `IxCC.Src.Pinned`

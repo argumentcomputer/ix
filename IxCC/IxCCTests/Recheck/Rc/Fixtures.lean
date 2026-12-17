@@ -1,4 +1,5 @@
 import IxCC.Recheck.Produce
+import IxCCTests.Src.Support
 import Lean.Data.Json.Parser
 import Lean.Data.Json.FromToJson
 
@@ -15,8 +16,9 @@ def verify : IO Unit := do
   unless result.exitCode == 0 do throw (IO.userError "RC input/oracle fixture identity changed")
 
 def source (root : String) : IO Recheck.Input := do
-  let bytes ← IO.FS.readBinFile (fixtureRoot / "anonymous.ixe")
-  let equations ← IO.ofExcept (Json.parse (← IO.FS.readFile (fixtureRoot / "consumer.equations.json")))
-  IO.ofExcept ((Recheck.ingress bytes equations ["IxCCTests.Own.H0." ++ root]).mapError (·.message))
+  let ixe := fixtureRoot / "anonymous.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe ["IxCCTests.Own.H0." ++ root]
+  IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
 
 end IxCCTests.Recheck.Rc.Fixtures

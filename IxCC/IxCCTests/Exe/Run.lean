@@ -140,16 +140,18 @@ def writerPart (a : Assert) (work : FilePath) : IO (Array String) := do
   -- ixcc compile --exe's refusals
   let fx := "fixtures/ixon-v4/bench-k1"
   let rs := "fixtures/rc/real-source"
+  let rsRoots ← rootArgsFor s!"{rs}/anonymous.ixe" []
+  let fibRoots ← rootArgsFor s!"{fx}/fib.ixe" []
   let treeExe := work / "cli_tree"
-  let code ← IxCC.Cli.main ["compile", s!"{rs}/anonymous.ixe", "--equations", s!"{rs}/consumer.equations.json",
-    "--rc", "on", "--uncertified", "--exe", treeExe.toString]
+  let code ← IxCC.Cli.main (["compile", s!"{rs}/anonymous.ixe"] ++ rsRoots ++
+    ["--rc", "on", "--uncertified", "--exe", treeExe.toString])
   expectEq a code 1 "ixcc compile --exe of a constructor-tree root"
   expect a (!(← treeExe.pathExists)) "the refused executable was written"
-  let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--exe", (work / "cli_small").toString, "--stack", "4096"]
+  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
+    ["--exe", (work / "cli_small").toString, "--stack", "4096"])
   expectEq a code 1 "ixcc compile --exe --stack 4096"
-  let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "-o", (work / "fib.o").toString, "--stack", "65536"]
+  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
+    ["-o", (work / "fib.o").toString, "--stack", "65536"])
   expectEq a code 2 "--stack without --exe"
   out := out.push "refusals: a missing export, six parameters, an empty enumeration, two layouts, \
     not an object; Resource.trapEmpty (exe.params); ixcc compile --exe of the RC fixture's \
@@ -271,14 +273,15 @@ def nativePart (a : Assert) (o : Options) (work : FilePath) : IO (Array String) 
     out := out.push s!"system calls under strace: {", ".intercalate calls}, on success and on two failures"
   -- ixcc compile --exe, in-process
   let fx := "fixtures/ixon-v4/bench-k1"
+  let fibRoots ← rootArgsFor s!"{fx}/fib.ixe" []
   let cliExe := work / "cli_fib"
-  let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--exe", cliExe.toString, "--stack", "65536", "--region", "4096"]
+  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
+    ["--exe", cliExe.toString, "--stack", "65536", "--region", "4096"])
   expectEq a code 0 "ixcc compile --exe"
   runChecked a "ixcc compile --exe" cliExe ["10"] 0 "55\n" ""
   let rcExe := work / "cli_fib_rc"
-  let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--rc", "on", "--exe", rcExe.toString]
+  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoots ++
+    ["--rc", "on", "--exe", rcExe.toString])
   expectEq a code 0 "ixcc compile --rc on --exe"
   runChecked a "ixcc compile --rc on --exe" rcExe ["10"] 0 "55\n" ""
   out := out.push "ixcc compile --exe: fib, immortal and plain RC, runs"

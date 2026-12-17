@@ -192,26 +192,31 @@ def hints (a : Assert) (off on : Loaded) : IO Unit := do
     "the hint line for one operation"
   expectEq a (Table.wordHintLine on.wordHints) none "no hint line without a hint"
 
-/-- **Where a word entry comes from: the sidecar's `theorems` list** (kind `word`), never a search
-of the closure. The fixture's sidecar names every primitive operation of every width with its
-theorem (68); with them the table has 68 word entries, without them none (and no table
-diagnostic: the hint is admission's, `hints`); a proposal whose theorem is another operation's,
-or whose subject is not a pinned word operation, is refused with a diagnostic; the reader refuses
-an unknown kind. -/
+private def pinnedWordAddr (w : Width) (op : WordOp) : Option Ixon.Address :=
+  (Pins.fixed.wordOps.lookup (w, op)).map Pinned.addrOfNat
+
+private def findWordProp (props : Array Proposal) (w : Width) (op : WordOp) : Option Proposal :=
+  (pinnedWordAddr w op).bind fun addr => props.find? fun q => q.kind == .word && q.subject == addr
+
+/-- **Where a word entry comes from: auto-discovered `word` proposals** (`AutoHints.discover`),
+checked term-for-term by `Table.checkWord`. The fixture carries every primitive operation of every
+width with its theorem (68); with them the table has 68 word entries, without them none (and no
+table diagnostic: the hint is admission's, `hints`); a proposal whose theorem is another
+operation's, or whose subject is not a pinned word operation, is refused with a diagnostic; the
+JSON reader refuses an unknown kind. -/
 def proposals (a : Assert) (p : Program) (props : Array Proposal) : IO Unit := do
   let words := props.filter (·.kind == .word)
-  expectEq a words.size 68 "the sidecar names 68 word theorems"
+  expectEq a words.size 68 "AutoHints.discover finds 68 word theorems"
   let cfg : Table.Config := { words := true }
   let (t, _, _) := Table.build cfg p props
-  expectEq a (wordEntries p t).length 68 "with the sidecar's proposals, 68 word entries"
+  expectEq a (wordEntries p t).length 68 "with the discovered proposals, 68 word entries"
   let others := props.filter (·.kind != .word)
   let (t0, d0, _) := Table.build cfg p others
   expectEq a (wordEntries p t0).length 0 "without word proposals, no word entry"
   expect a (d0.all fun d => !d.message.startsWith "word:")
     s!"without word proposals, no table diagnostic about words: {d0.map (·.message)}"
   -- the theorem of UInt64.add proposed for UInt64.sub, and the root proposed as a word operation
-  let byName := fun (n : String) => words.find? (·.name? == some n)
-  match byName "UInt64.add", byName "UInt64.sub" with
+  match findWordProp words .w64 .add, findWordProp words .w64 .sub with
   | some add, some sub =>
     let swapped := others.push { sub with theorem? := add.theorem? } |>.push add
     let (t1, d1, _) := Table.build cfg p swapped
@@ -224,7 +229,7 @@ def proposals (a : Assert) (p : Program) (props : Array Proposal) : IO Unit := d
     expectEq a (wordEntries p t2).length 0 "a subject that is not a pinned word operation is refused"
     expect a (d2.any (·.message == "word: the subject is not a pinned word operation"))
       "with a diagnostic"
-  | _, _ => expect a false "the sidecar names UInt64.add and UInt64.sub"
+  | _, _ => expect a false "discovered proposals name UInt64.add and UInt64.sub"
   let entry := fun (k : String) => Lean.Json.mkObj [("kind", k), ("subject", "x"),
     ("subject_address", toString add0), ("theorem", "y"), ("theorem_address", toString add0)]
   let sidecar := fun (k : String) => Lean.Json.mkObj [("format", "ixcc/k1-equations/1"),
@@ -286,9 +291,12 @@ def swappedStatement : Tamper := fun c env =>
 /-- The words closure with `subject`'s word theorem replaced by `t`'s record (stored under its
 own address, the original kept), re-encoded by the suites' envelope writer and decoded again, and
 the hints with `subject`'s word proposal naming the new record. -/
-def tamper (env : Ixon.V3.Env) (hints : Hints) (subject : String) (t : Tamper) :
+def tamper (env : Ixon.V3.Env) (hints : Hints) (w : Width) (op : WordOp) (t : Tamper) :
     IO (Ixon.V3.Env × Hints × Bool) := do
-  let some i := hints.proposals.findIdx? (fun p => p.kind == .word && p.name? == some subject)
+  let subject := op.leanName w
+  let some subjAddr := pinnedWordAddr w op
+    | throw (IO.userError s!"no pinned word address for {subject}")
+  let some i := hints.proposals.findIdx? (fun p => p.kind == .word && p.subject == subjAddr)
     | throw (IO.userError s!"no word proposal for {subject}")
   let prop := hints.proposals[i]!
   let some ta := prop.theorem? | throw (IO.userError s!"{subject}: no theorem")
@@ -311,14 +319,15 @@ refused by the kernel's acceptance at ingress; at the Src level, past the kernel
 `UInt64.add`'s statement whose proof is a non-standard axiom gets no word entry, `checkWord`'s
 `checkAxiomClosure` naming the axiom. -/
 def tampered (a : Assert) : IO Unit := do
-  let bytes ← IO.FS.readBinFile (dir / "words.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "words.equations.json")))
+  let ixe := dir / "words.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let cfg : LoadConfig := { table := { words := true } }
   let load := fun (env : Ixon.V3.Env) (hints : Hints) => loadEnv cfg env hints
   -- the control: the same record, the same address, 68 word entries
-  let (env0, hints0, sameAddr) ← tamper env hints "UInt64.add" same
+  let (env0, hints0, sameAddr) ← tamper env hints .w64 .add same
   expect a sameAddr "tamper control: the re-stored record keeps its address"
   let control := load env0 hints0
   match control with
@@ -335,8 +344,7 @@ def tampered (a : Assert) : IO Unit := do
         | _ => false)
       "every word entry's theorem is read with its proof"
     -- the unread marker, were a word theorem read by statement, is refused by `checkWord`
-    match entries.find? fun (f, _, _, _) => some (p.addr f) == ((hints.proposals.find? fun q =>
-        q.kind == .word && q.name? == some "UInt64.add").map (·.subject)) with
+    match entries.find? fun (f, _, _, _) => some (p.addr f) == ((findWordProp hints.proposals .w64 .add).map (·.subject)) with
     | some (f, _, _, thm) =>
       let pb := { p with byStatement := p.byStatement.insert thm }
       let (t, d, _) := Table.build cfg.table pb hints.proposals
@@ -354,19 +362,17 @@ def tampered (a : Assert) : IO Unit := do
   -- a word proposal whose subject is not reached is not read: with `Words.u8` the only root,
   -- `UInt64.add`'s theorem is not in the program, `UInt8.add`'s is, read with its proof
   let u8 := { hints with roots := hints.roots.filter (·.2 == some "Words.u8") }
-  expectEq a u8.roots.size 1 "the sidecar names the root Words.u8"
+  expectEq a u8.roots.size 1 "roots table names Words.u8"
   match load env u8 with
   | .ok l =>
     let p := l.program
     let index := Table.addrIndex p
-    let thmOf := fun (n : String) => (hints.proposals.find? fun q =>
-      q.kind == .word && q.name? == some n).bind (·.theorem?)
-    let subjOf := fun (n : String) => (hints.proposals.find? fun q =>
-      q.kind == .word && q.name? == some n).map (·.subject)
-    expect a ((subjOf "UInt64.add").all (fun x => (index.get? x).isNone) &&
-        (thmOf "UInt64.add").all (fun x => (index.get? x).isNone))
+    let thmOf := fun (w : Width) (op : WordOp) => (findWordProp hints.proposals w op).bind (·.theorem?)
+    let subjOf := fun (w : Width) (op : WordOp) => (findWordProp hints.proposals w op).map (·.subject)
+    expect a ((subjOf .w64 .add).all (fun x => (index.get? x).isNone) &&
+        (thmOf .w64 .add).all (fun x => (index.get? x).isNone))
       "Words.u8 alone: UInt64.add and its theorem are not read"
-    expect a ((thmOf "UInt8.add").any fun x => match index.get? x with
+    expect a ((thmOf .w8 .add).any fun x => match index.get? x with
         | some c => !p.byStatement.contains c
         | none => false)
       "Words.u8 alone: UInt8.add's theorem is read with its proof"
@@ -379,7 +385,7 @@ def tampered (a : Assert) : IO Unit := do
   let cases : List (String × Tamper) := [("an ill-typed proof", illTypedProof),
     ("a non-standard axiom as proof", axiomProof), ("the statement's sides swapped", swappedStatement)]
   for (label, t) in cases do
-    let (env', hints', _) ← tamper env hints "UInt64.add" t
+    let (env', hints', _) ← tamper env hints .w64 .add t
     match load env' hints' with
     | .ok _ => expect a false s!"tamper ({label}): accepted"
     | .error d =>
@@ -390,8 +396,8 @@ def tampered (a : Assert) : IO Unit := do
   | .error _ => pure ()
   | .ok l =>
     let p := l.program
-    let some add := hints.proposals.find? (fun q => q.kind == .word && q.name? == some "UInt64.add")
-      | expect a false "the sidecar names UInt64.add"
+    let some add := findWordProp hints.proposals .w64 .add
+      | expect a false "discovered proposals name UInt64.add"
     let index := Table.addrIndex p
     let some thm := add.theorem?.bind fun x => index.get? x
       | expect a false "UInt64.add's theorem read"
@@ -404,7 +410,7 @@ def tampered (a : Assert) : IO Unit := do
       let (p1, ax) := push p (.axio false 0 ty)
       let (p2, bad) := push p1 (Decl.thmOfTerm .safe 0 ty (.const ax []))
       let props := hints.proposals.map fun q =>
-        if q.kind == .word && q.name? == some "UInt64.add" then { q with theorem? := some (p2.addr bad) }
+        if q.kind == .word && q.subject == add.subject then { q with theorem? := some (p2.addr bad) }
         else q
       let (t, d, _) := Table.build cfg.table p2 props
       let addId := (Table.addrIndex p2).get? add.subject
@@ -496,12 +502,13 @@ def unboxCheck (p : Program) (ch : Relevance.Checked) : List String × Bool :=
 /-- Each root compiled alone: its program's unboxing check, and erasure's word case on every case
 of the harness at its width. -/
 def alone (a : Assert) : IO (List String) := do
-  let bytes ← IO.FS.readBinFile (dir / "words.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "words.equations.json")))
+  let ixe := dir / "words.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let mut lines := []
   let mut total := 0
   for (root, w) in roots do
-    let (_, s) ← IO.ofExcept ((Steps.front bytes json [root]).mapError (·.render))
+    let specs ← rootSpecsFor ixe [root]
+    let (_, s) ← IO.ofExcept ((Steps.frontAuto bytes specs).mapError (·.render))
     let (bad, ctl) := unboxCheck s.src s.checked
     let entries := (List.range s.src.size).filter fun c => s.src.table.resolveOf c matches some (.word ..)
     expect a (!entries.isEmpty && bad.isEmpty) s!"{root} alone: the unboxing check fails at {bad}"
@@ -525,10 +532,10 @@ def run (a : Assert) (verbose : Bool := false) : IO (List String) := do
       (← IO.getStdout).flush
   let mut total := 0
   let mut totalOut := 0
-  -- one load each way: the sidecar names the four roots, so the annotation covers every width
-  let off ← loadPack (dir / "words.ixe") (dir / "words.equations.json") { table := { words := false } }
+  -- one load each way: all four roots, so the annotation covers every width
+  let off ← loadFixture (dir / "words.ixe") [] { table := { words := false } }
   note "loaded, words off"
-  let on ← loadPack (dir / "words.ixe") (dir / "words.equations.json") { table := { words := true } }
+  let on ← loadFixture (dir / "words.ixe") [] { table := { words := true } }
   note "loaded, words on"
   -- erasure emits a word entry as the Lam word primitive (and accepts the program without)
   match IxCC.Lam.erase on.program on.checked with

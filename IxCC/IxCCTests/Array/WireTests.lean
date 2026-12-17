@@ -11,6 +11,7 @@ import IxCC.BigNat.Linear
 import IxCC.BigNat.Mul
 import IxCC.BigNat.Div
 import IxCCTests.Exe.Session
+import IxCCTests.Src.Support
 
 /-! # DR1 + DR3 + DR4 End-to-End Native Xeon Wiring Verification (`WireTests`)
 
@@ -458,9 +459,10 @@ private def callRoot (s : Session.Session) (mem : TestShell.Mem) (args : List Na
 private def testCommittedDeclines (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit := do
   let declineDir : FilePath := "fixtures" / "corpus" / "phase1-decline"
   -- 4a. `Decline.withPanic` via standard `Recheck.compileInput` (`Rt.lower` + string hoisting!)
-  let panicBytes ← IO.FS.readBinFile (declineDir / "panic.ixe")
-  let panicJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (declineDir / "panic.equations.json")))
-  let panicInp ← IO.ofExcept ((Recheck.ingress panicBytes panicJson).mapError (·.render))
+  let panicIxe := declineDir / "panic.ixe"
+  let panicBytes ← IO.FS.readBinFile panicIxe
+  let panicSpecs ← IxCCTests.Src.rootSpecsFor panicIxe []
+  let panicInp ← IO.ofExcept ((Recheck.ingressAuto panicBytes panicSpecs).mapError (·.render))
   let panicCw ← IO.ofExcept (compileWireFromInput panicInp (useRep := false))
   -- Note: `panic` ignores its string message after ANF inlining/DCE, so `rodata` may be `none`!
   let mem : TestShell.Mem := { stack := 131072, region := 8 * 1024 * 1024 }
@@ -472,9 +474,10 @@ private def testCommittedDeclines (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit
       require cnt (w.toNat % 2 == 1 && w.toNat / 2 == expected)
         s!"Decline.withPanic({x}) == {expected} (got {w.toNat / 2})"
   -- 4b. `Decline.stringLength` via DR3+DR4 `arrays-wire` (`Rt.lowerRep`)
-  let strBytes ← IO.FS.readBinFile (declineDir / "strings.ixe")
-  let strJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (declineDir / "strings.equations.json")))
-  let strInp ← IO.ofExcept ((Recheck.ingress strBytes strJson).mapError (·.render))
+  let strIxe := declineDir / "strings.ixe"
+  let strBytes ← IO.FS.readBinFile strIxe
+  let strSpecs ← IxCCTests.Src.rootSpecsFor strIxe []
+  let strInp ← IO.ofExcept ((Recheck.ingressAuto strBytes strSpecs).mapError (·.render))
   let strCw ← IO.ofExcept (compileWireFromInput strInp (useRep := true))
   -- The program pins `String.ofByteArray`, so the literal erases as its constructor form (E9):
   -- its bytes are built by constructors and no string literal is left to hoist into `.rodata`.
@@ -503,14 +506,13 @@ private def findIx (cliIx : Option String) : IO (Option String) := do
     if !p.isEmpty then return some p
   return none
 
-private def runIxCompile (ixBin : String) (leanFile ixeOut eqOut : FilePath)
+private def runIxCompile (ixBin : String) (leanFile ixeOut : FilePath)
     (rootConst : String) (extraEnv : Array (String × Option String) := #[]) : IO Unit := do
   let args := #[
     "compile",
     "--no-build",
     "--consts", rootConst,
     "--out", ixeOut.toString,
-    "--equations-out", eqOut.toString,
     "--word-equations",
     leanFile.toString
   ]
@@ -583,64 +585,22 @@ private def extractNamedMap (bytes : ByteArray) : Except String (Std.HashMap Str
   | .ok m _ => .ok m
   | .error e _ => .error s!"extractNamedMap: {e}"
 
-/-- Freeze a Lean file with `ix compile`, resolve `ix/compile-equations/2` names directly
-from the `.ixe` §4/§5 tables, emit an `ixcc/k1-equations/1` sidecar, and run `Recheck.ingress`. -/
+/-- Freeze a Lean file with `ix compile`, discover hints via `Src.AutoHints.discover` (skipping
+`.array` proposals so DR3 `Rt.lowerRep` resolves `Array.*` by address via `ArrayEraseInfo`), and
+run `Recheck.ingressHints`. -/
 private def freezeToRecheckInput (ixBin : String) (leanFile : FilePath) (logs : FilePath)
     (stem rootConst : String) (extraEnv : Array (String × Option String) := #[]) :
     IO (Std.HashMap String String × Recheck.Input) := do
   let ixe := logs / s!"{stem}.ixe"
-  let eqs := logs / s!"{stem}.eq.json"
-  runIxCompile ixBin leanFile ixe eqs rootConst extraEnv
+  runIxCompile ixBin leanFile ixe rootConst extraEnv
   let bytes ← IO.FS.readBinFile ixe
   let namedMap ← IO.ofExcept (extractNamedMap bytes)
-  let rawJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let getStr (j : Lean.Json) (k : String) : IO String :=
-    IO.ofExcept ((j.getObjValAs? String k).mapError fun e => s!"{stem}.eq.json missing {k}: {e}")
-  let getArr (j : Lean.Json) (k : String) : IO (Array Lean.Json) :=
-    IO.ofExcept ((j.getObjValAs? (Array Lean.Json) k).mapError fun e => s!"{stem}.eq.json missing {k}: {e}")
-  let fmt ← getStr rawJson "format"
-  if fmt != "ix/compile-equations/2" then
-    throw (IO.userError s!"FAIL WireTests: {stem}: unexpected ix equations format {fmt}")
-  let eqArr ← getArr rawJson "equations"
-  let thmArr ← getArr rawJson "theorems"
-  let resolve (nm : String) : IO String := do
-    match namedMap[nm]? with
-    | some a => pure a
-    | none => throw (IO.userError s!"FAIL WireTests: {stem}: name `{nm}` absent from .ixe §5 table")
-  let rootAddr ← resolve rootConst
-  let mut eqRows : Array Lean.Json := #[]
-  for p in eqArr do
-    let d ← getStr p "definition"
-    let e ← getStr p "equation"
-    let da ← resolve d
-    let ea ← resolve e
-    eqRows := eqRows.push (Lean.Json.mkObj [
-      ("definition", .str d), ("definition_address", .str da),
-      ("equation", .str e), ("equation_address", .str ea)
-    ])
-  let mut thmRows : Array Lean.Json := #[]
-  for t in thmArr do
-    let k ← getStr t "kind"
-    -- DR3 `Rt.lowerRep` resolves `Array.*` by address via `ArrayEraseInfo` rather than
-    -- `.prim (.arr op)`; skip `kind: "array"` proposals emitted by `ix compile --word-equations`.
-    if k == "array" then continue
-    let s ← getStr t "subject"
-    let n ← getStr t "theorem"
-    let sa ← resolve s
-    let na ← resolve n
-    thmRows := thmRows.push (Lean.Json.mkObj [
-      ("kind", .str k), ("subject", .str s), ("subject_address", .str sa),
-      ("theorem", .str n), ("theorem_address", .str na)
-    ])
-  let fields : List (String × Lean.Json) :=
-    [ ("format", .str "ixcc/k1-equations/1"),
-      ("source", .str leanFile.toString),
-      ("roots", .arr #[Lean.Json.mkObj [("name", .str rootConst), ("address", .str rootAddr)]]),
-      ("equations", .arr eqRows) ] ++
-    (if thmRows.isEmpty then [] else [("theorems", .arr thmRows)]) ++
-    [ ("failures", .arr #[]) ]
-  let sidecar := Lean.Json.mkObj fields
-  let inp ← IO.ofExcept ((Recheck.ingress bytes sidecar [rootConst]).mapError (·.render))
+  let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (Src.AutoHints.resolveRoots env [rootConst])
+  -- DR3 `Rt.lowerRep` resolves `Array.*` by address via `ArrayEraseInfo` rather than
+  -- `.prim (.arr op)`; skip `.array` proposals discovered from the closure.
+  let proposals := (Src.AutoHints.discover env Src.Pins.fixed).filter (·.kind != .array)
+  let inp ← IO.ofExcept ((Recheck.ingressHints bytes { roots, proposals } [rootConst]).mapError (·.render))
   return (namedMap, inp)
 
 /-! ## 6. K3 `rbmap_checkpoint`, K4 `array-qsort`, K4 `blake3` (vector `8193`), `BigNat`, Aliasing/COW -/

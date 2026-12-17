@@ -11,7 +11,7 @@ open IxCC Lean System
 open IxCCTests.Recheck.Rc.Fixtures IxCCTests.Recheck.Rc.CodecControls
 
 def manifestFiles (bundle : FilePath) : Array String :=
-  (#[(fixtureRoot / "anonymous.ixe").toString, (fixtureRoot / "consumer.equations.json").toString] ++
+  (#[(fixtureRoot / "anonymous.ixe").toString] ++
     (roots.flatMap fun root => [(bundle / s!"{root}.cert").toString,
       (bundle / s!"{root}.own").toString]).toArray)
 

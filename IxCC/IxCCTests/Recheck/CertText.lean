@@ -1,5 +1,6 @@
 import IxCC.Cli
 import IxCCTests.Corpus.Manifest
+import IxCCTests.Src.Support
 
 /-! # `tests-cert-text`: a certificate `compile` writes is one `check-cert` accepts
 
@@ -52,11 +53,10 @@ def rcInputs : List (FilePath × List String) :=
   [("fixtures/rc/budget", ["IxCCTests.Own.Budget.fanUnder", "IxCCTests.Own.Budget.fanOver"]),
    ("fixtures/rc/deep", ["IxCCTests.Cert.Deep.deep240", "IxCCTests.Cert.Deep.deep168"])]
 
-/-- One compile's input: a closure, its sidecar and the roots, as `ixcc compile` takes them. -/
+/-- One compile's input: a closure and its roots, as `ixcc compile` takes them. -/
 structure Case where
   label : String
   closure : FilePath
-  equations : FilePath
   roots : List String
 
 def cases : IO (Array Case) := do
@@ -67,35 +67,35 @@ def cases : IO (Array Case) := do
     for f in m.fixtures do
       for r in f.roots do
         out := out.push { label := s!"{m.family}/{f.name}/{r.name}", closure := dir / f.closure.path
-                          equations := dir / f.equations.path, roots := r.name :: r.together }
+                          roots := r.name :: r.together }
   for (dir, roots) in rcInputs do
     for root in roots do
       out := out.push { label := s!"{dir}/{root}", closure := dir / "anonymous.ixe"
-                        equations := dir / "consumer.equations.json", roots := [root] }
+                        roots := [root] }
   return out
 
-/-- Ingress as `ixcc compile` runs it (`Cli.readInputs`, then `Recheck.ingress`), memoizing
+/-- Ingress as `ixcc compile` runs it (`Recheck.ingressAuto`), memoizing
 `defaultModeCheck` per closure path so multi-root `.ixe` files check modes once. -/
 def ingressOf (c : Case)
     (mcCache : IO.Ref (Std.HashMap FilePath IxCC.Src.KernelFront.ModeCheckHook)) :
     IO (Except Err Input) := do
   let bytes ← IO.FS.readBinFile c.closure
-  let text ← IO.FS.readFile c.equations
+  let specs ← IxCCTests.Src.rootSpecsFor c.closure c.roots
   let mcHook ← match (← mcCache.get)[c.closure]? with
     | some h => pure h
     | none =>
       let h : IxCC.Src.KernelFront.ModeCheckHook :=
         match (IxCC.Ixon.V3.decodeAnonymousEnv bytes).bind fun env =>
-            (IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "" with
-        | .ok acc =>
-          let res := IxCC.Src.KernelFront.defaultModeCheck acc
+            ((IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "").map
+              fun acc => (env, acc) with
+        | .ok (env, acc) =>
+          let hints : Src.Hints := { proposals := Src.AutoHints.discover env (Src.KernelFront.pinsOfTable acc.table) }
+          let res := IxCC.Src.KernelFront.defaultModeCheck { acc with eqns := Recheck.modeCheckEqns hints }
           fun _ => res
         | .error _ => IxCC.Src.KernelFront.defaultModeCheck
       mcCache.modify (·.insert c.closure h)
       pure h
-  match Src.Hints.checkJsonText text >>= fun () => Json.parse text with
-  | .error e => return .error { stage := .ingress, code := "hints", message := s!"{c.equations}: {e}" }
-  | .ok json => return ingress bytes json c.roots (modeCheck := mcHook)
+  return Recheck.ingressAuto bytes specs (modeCheck := mcHook)
 
 def modes : List (String × Cli.RcMode) := [("off", .off), ("on", .on), ("auto", .auto)]
 
@@ -148,7 +148,8 @@ compiles under every mode, plain RC under `on` and `auto`, and each certificate 
 back and re-encodes to the same bytes. -/
 def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   let dir : FilePath := "fixtures/rc/deep"
-  let base := [(dir / "anonymous.ixe").toString, "--equations", (dir / "consumer.equations.json").toString]
+  let ixe := dir / "anonymous.ixe"
+  let base := [ixe.toString]
   let mut out := #[]
   let rows : List (String × String × String) :=
     [("deep240", "on", "plain RC"), ("deep240", "auto", "plain RC"), ("deep240", "off", "zero RC"),
@@ -156,7 +157,7 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   for (root, mode, what) in rows do
     let obj := work / s!"{root}.{mode}.o"
     let cert := work / s!"{root}.{mode}.cert"
-    let rootArgs := ["--root", s!"IxCCTests.Cert.Deep.{root}"]
+    let rootArgs ← IxCCTests.Src.rootArgsFor ixe [s!"IxCCTests.Cert.Deep.{root}"]
     let (text, code) ← IO.FS.withIsolatedStreams (ixcc (["compile"] ++ base ++ rootArgs ++
       ["--no-opt", "--rc", mode, "--uncertified", "--stats", "-o", obj.toString, "--emit-cert", cert.toString]))
     expect r (code == 0) s!"{root} --rc {mode}: compile exit {code}"
@@ -193,28 +194,28 @@ def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
      ("sharedReverse --opt", real, "IxCCTests.Own.H0.sharedReverse", [])]
   for (label, dir, root, extra) in accepted do
     let obj := work / s!"{label.replace " " "_"}.o"
-    let (code, msg) ← ixccOut (["compile", (dir / "anonymous.ixe").toString, "--equations",
-      (dir / "consumer.equations.json").toString, "--root", root, "--rc", "on", "--shape-only",
-      "-o", obj.toString] ++ extra)
+    let ixe := dir / "anonymous.ixe"
+    let rootArgs ← IxCCTests.Src.rootArgsFor ixe [root]
+    let (code, msg) ← ixccOut (["compile", ixe.toString] ++ rootArgs ++
+      ["--rc", "on", "--shape-only", "-o", obj.toString] ++ extra)
     expect r (code == 0 && (msg.splitOn shapedLine).length > 1)
       s!"{label} --rc on --shape-only: exit {code}, expected 0 and the shaped status line: {msg}"
     expect r (← obj.pathExists) s!"{label} --rc on --shape-only: no object written"
     out := out.push s!"{label} --rc on --shape-only: accepted, certification: shaped"
   let groundedLine := "certification: grounded, data result ("
+  let deep168RootArgs ← IxCCTests.Src.rootArgsFor (deep / "anonymous.ixe") ["IxCCTests.Cert.Deep.deep168"]
   for (label, extra) in [("--grounded", ["--grounded"]), ("default level", [])] do
     let obj := work / s!"deep168.{label.replace " " "_"}.o"
-    let (code, msg) ← ixccOut (["compile", (deep / "anonymous.ixe").toString, "--equations",
-      (deep / "consumer.equations.json").toString, "--root", "IxCCTests.Cert.Deep.deep168",
-      "--rc", "on", "-o", obj.toString] ++ extra)
+    let (code, msg) ← ixccOut (["compile", (deep / "anonymous.ixe").toString] ++ deep168RootArgs ++
+      ["--rc", "on", "-o", obj.toString] ++ extra)
     expect r (code == 0 && (msg.splitOn groundedLine).length > 1 && (← obj.pathExists))
       s!"deep168 --rc on ({label}): exit {code}, expected 0 and the grounded status line: {msg}"
     out := out.push s!"deep168 --rc on ({label}): grounded by the data-result gate"
   -- a `List Nat` result whose canonical list facts the environment does not store: grounding
   -- refuses, so the default level and --grounded both refuse it, naming --shape-only, which
   -- accepts it above
-  let srArgs := ["compile", (real / "anonymous.ixe").toString, "--equations",
-    (real / "consumer.equations.json").toString, "--root", "IxCCTests.Own.H0.sharedReverse",
-    "--rc", "on"]
+  let srRootArgs ← IxCCTests.Src.rootArgsFor (real / "anonymous.ixe") ["IxCCTests.Own.H0.sharedReverse"]
+  let srArgs := ["compile", (real / "anonymous.ixe").toString] ++ srRootArgs ++ ["--rc", "on"]
   for (label, extra) in [("--grounded", ["--grounded"]), ("default level", [])] do
     let obj := work / s!"sharedReverse.{label.replace " " "_"}.o"
     let (code, msg) ← ixccOut (srArgs ++ extra ++ ["-o", obj.toString])
@@ -226,7 +227,6 @@ def dataRoots (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
     out := out.push s!"sharedReverse --rc on ({label}): refused by the grounding checks naming \
       --shape-only, no object"
   let case168 : Case := { label := "deep168", closure := deep / "anonymous.ixe"
-                          equations := deep / "consumer.equations.json"
                           roots := ["IxCCTests.Cert.Deep.deep168"] }
   let mcCache ← IO.mkRef ({} : Std.HashMap FilePath IxCC.Src.KernelFront.ModeCheckHook)
   let .ok inp ← ingressOf case168 mcCache | do fail r "deep168: ingress refused"; return out
@@ -287,16 +287,16 @@ def defaultRoots : IO (Array Case) := do
   let arrays : FilePath := "fixtures/ixon-v4/bench-arrays"
   let pairs : FilePath := "fixtures/ixon-v4/bench-pairs"
   let words : FilePath := "fixtures/ixon-v4/src-words"
-  let extra : List (FilePath × FilePath × String) :=
+  let extra : List (FilePath × String) :=
     (["Blake3Bench.mkInput", "entry", "Blake3Bench.sched0", "Blake3Bench.iv"].map fun r =>
-      (arrays / "blake3.ixe", arrays / "blake3.equations.json", r)) ++
+      (arrays / "blake3.ixe", r)) ++
     (["ArrayQsortBench.mkArray", "entry"].map fun r =>
-      (arrays / "array-qsort.ixe", arrays / "array-qsort.equations.json", r)) ++
-    [(pairs / "const_fold.ixe", pairs / "const_fold.equations.json", "entry")] ++
+      (arrays / "array-qsort.ixe", r)) ++
+    [(pairs / "const_fold.ixe", "entry")] ++
     (["Words.u8", "Words.u16", "Words.u32", "Words.u64"].map fun r =>
-      (words / "words.ixe", words / "words.equations.json", r))
-  return (← cases) ++ extra.toArray.map fun (c, e, r) =>
-    { label := s!"{c}/{r}", closure := c, equations := e, roots := [r] }
+      (words / "words.ixe", r))
+  return (← cases) ++ extra.toArray.map fun (c, r) =>
+    { label := s!"{c}/{r}", closure := c, roots := [r] }
 
 /-- A representative sample of `defaultRoots`: the first corpus root, the last (plain-RC) input
 root, the pair data root, an array root and the narrowest and widest word roots. -/
@@ -325,10 +325,9 @@ def defaultLevel (roots : Array Case) (r : IO.Ref Nat) (work : FilePath) : IO (A
   let mut accepted := 0
   let mut refused := 0
   for c in roots do
-    let rootArgs := c.roots.flatMap fun x => ["--root", x]
+    let rootArgs ← IxCCTests.Src.rootArgsFor c.closure c.roots
     for (name, args) in defaultVariants work do
-      let (code, out) ← ixccOut (["compile", c.closure.toString, "--equations", c.equations.toString]
-        ++ rootArgs ++ args)
+      let (code, out) ← ixccOut (["compile", c.closure.toString] ++ rootArgs ++ args)
       expect r (defaultVerdictOk false code out)
         s!"{c.label} {name}: exit 0 at the default level without a grounded first certification \
           line: {firstCertLine out}"
@@ -341,15 +340,14 @@ def defaultLevel (roots : Array Case) (r : IO.Ref Nat) (work : FilePath) : IO (A
   expect r (sCode == 2 && (firstCertLine sOut).isNone)
     s!"--stdin -o: exit {sCode}, expected the usage refusal (2) and no certification line: {sOut}"
   let words : FilePath := "fixtures/ixon-v4/src-words"
-  let (nCode, nOut) ← ixccOut ["compile", (words / "words.ixe").toString, "--equations",
-    (words / "words.equations.json").toString, "--root", "Words.u8", "--exe",
-    (work / "n.exe").toString, "--no-embed-cert"]
+  let wordsU8RootArgs ← IxCCTests.Src.rootArgsFor (words / "words.ixe") ["Words.u8"]
+  let (nCode, nOut) ← ixccOut (["compile", (words / "words.ixe").toString] ++ wordsU8RootArgs ++
+    ["--exe", (work / "n.exe").toString, "--no-embed-cert"])
   expect r (nCode == 0 && defaultVerdictOk true nCode nOut &&
       ((firstCertLine nOut).getD "").startsWith
         "certification: none carried (--no-embed-cert): the executable carries no certificate")
     s!"Words.u8 --exe --no-embed-cert: exit {nCode}, first certification line {firstCertLine nOut}"
-  let wArgs := [(words / "words.ixe").toString, "--equations", (words / "words.equations.json").toString,
-    "--root", "Words.u8"]
+  let wArgs := [(words / "words.ixe").toString] ++ wordsU8RootArgs
   let cert := work / "w.cert"
   let (wCode, _) ← ixccOut (["compile"] ++ wArgs ++ ["-o", (work / "w.o").toString, "--emit-cert", cert.toString])
   let (cCode, cOut) ← ixccOut (["check-cert"] ++ wArgs ++ ["--cert", cert.toString])

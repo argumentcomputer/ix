@@ -39,8 +39,6 @@
       "--anon",
       "--out",
       "{ixe}",
-      "--equations-out",
-      "{equations}",
       "{src}"
     ],
     "named": [
@@ -52,8 +50,6 @@
       "--equations",
       "--out",
       "{named}",
-      "--equations-out",
-      "{named-equations}",
       "{src}"
     ],
     "address": [
@@ -84,16 +80,10 @@
         "sha256": "9d1cc107f111053426d98261882a64255a628e7e7fdd4d27ba1338fe500190ed",
         "bytes": 71241
       },
-      "equations": {
-        "path": "closures.equations.json",
-        "sha256": "a21d465e660a835a2a58f79cefa9e67198cc02dd4dfada8869cbcad6b7fd912b",
-        "equations": 3,
-        "failures": 0
-      },
       "named_env_sha256": "ec570281616e82a814ed2c7cf2b31fee6d4bcd04665908ccc19b1a4495f0823e",
       "census": {
         "path": "closures.census.json",
-        "sha256": "e594e2862deb7830cb20c983533d1261d3ecc4fd56374c70e4f2b09ce133ffc8"
+        "sha256": "27e21131bf1518ffc3cd39758a6bd31ff799a7bc6aa095b9b465805d9a47010a"
       },
       "roots": [
         {
@@ -132,16 +122,10 @@
         "sha256": "4ac7f0cd59ae47a1d862025d9c67b3dcc900759b45fb3e457fa1a74ccf3d577f",
         "bytes": 2609885
       },
-      "equations": {
-        "path": "loops.equations.json",
-        "sha256": "4dd09e57c6890f7939964dee5026f270dac1cf37de5500cd614466671955c77b",
-        "equations": 40,
-        "failures": 0
-      },
       "named_env_sha256": "21b096b62a144ab98ecdfd7191a5f7c9782fa200ec268531a81aa1ae71558400",
       "census": {
         "path": "loops.census.json",
-        "sha256": "f0de6430b0a6a1facee72e2e69e5542f207e35053e117084f0154a36b80678e9"
+        "sha256": "d55bb6b779dff5d465f2fe5a3fa3ec997fe0294d9e6b7bf9f77405b48361fa48"
       },
       "roots": [
         {
@@ -218,16 +202,10 @@
         "sha256": "b34305b7705a4ed6802316f3c11a49c789af1db9692f89348f9ce5b8463fb882",
         "bytes": 4651558
       },
-      "equations": {
-        "path": "strings.equations.json",
-        "sha256": "8af3528035379cc1e7a61a0bac81a3e5a401261a0af571f064283e64b44ee750",
-        "equations": 62,
-        "failures": 0
-      },
       "named_env_sha256": "5095e34724f1b2215831b4cb17a1640d60e41d24e9bdb7c880d645877226f6c5",
       "census": {
         "path": "strings.census.json",
-        "sha256": "9302899a35f3684090e75c33b867eb459a84850940f3f05acb678eabeaa1a193"
+        "sha256": "56a7fbff8f57e5815a013e70876d935e8d0b2fddfad4c79f71804df5ed5a3616"
       },
       "roots": [
         {
@@ -282,16 +260,10 @@
         "sha256": "0ce3b4ec6c70dc6d10d308097e68b5e549e8512286b8d8f4c5a996e3a843db06",
         "bytes": 401350
       },
-      "equations": {
-        "path": "panic.equations.json",
-        "sha256": "68aa69db2c03c8735fdb85d9ff74efb2ab530f9747532cb01f508d623f58d4ca",
-        "equations": 16,
-        "failures": 0
-      },
       "named_env_sha256": "7c0f74c70cca5d114058dedb431e4c5a9fcd68464f6f6419d43cdd7e90615d57",
       "census": {
         "path": "panic.census.json",
-        "sha256": "b74679b52b6fdddffb2e2c9688b7b6860b327453046710baf1a8c6d5dd7ac699"
+        "sha256": "27b8a63f73490c2111db97b834f9535bf9bd99d1a93f877520a001c3362637ad"
       },
       "roots": [
         {
@@ -348,16 +320,10 @@
         "sha256": "219e98d1fe2ff7de73ccb7f584e47926ba5ce8d736c2f9ed5ae5db61f64562cf",
         "bytes": 73771
       },
-      "equations": {
-        "path": "params.equations.json",
-        "sha256": "707ba372ca883dfc56b3db4bb1221cdffe0a0ddaec2add23a10f0a2fbd5151ec",
-        "equations": 2,
-        "failures": 0
-      },
       "named_env_sha256": "45c1936a7af344a93799efccc8f72b94087942c9e9b16437853c6791ef1a5f42",
       "census": {
         "path": "params.census.json",
-        "sha256": "5b631924643f26c3d2097630878cd9b664ada1d0b1578b52e4c76ddb879bc1ea"
+        "sha256": "1056d4c3a6561dc5c14e715b8ec259d87c0472cf99fe37fbd7d72ba8418f1f13"
       },
       "roots": [
         {
@@ -427,16 +393,10 @@
         "sha256": "1066e08297f4902b05d478d7975cc258b09b0ee3f55d8663a35eefea9fb2a09f",
         "bytes": 85062
       },
-      "equations": {
-        "path": "erase.equations.json",
-        "sha256": "e75900b6aadc5bffeb752004db8be808ca53b557180d472d8fe810a302d280ca",
-        "equations": 2,
-        "failures": 0
-      },
       "named_env_sha256": "d919efbcee681e3c0d11dbf880a2aa8a6a9589eed5fa07cccdb684826784d8b8",
       "census": {
         "path": "erase.census.json",
-        "sha256": "a120e6b3b5b3f51c6753ec38d2c00140335648fd9c812aa0c9da256eee135a7f"
+        "sha256": "45ef3940b2f6dc8bd80893b8e9e76b5040541b17d2c67adb596ef11da7ee8982"
       },
       "roots": [
         {
@@ -533,16 +493,10 @@
         "sha256": "1a05af0909a599942032086df77d06429ff4cb6ff5eaa98bf565f48cc501fe86",
         "bytes": 117286
       },
-      "equations": {
-        "path": "admit.equations.json",
-        "sha256": "ccdf92981a4cb6e9d6e750c2ee4658907cea9d3f9c6b19d6b9e90eeaaa07bb3d",
-        "equations": 6,
-        "failures": 0
-      },
       "named_env_sha256": "29c7e66bebff938b43c7b08b1e00566b27c66dc4070468e88bc0f1a77286e0b4",
       "census": {
         "path": "admit.census.json",
-        "sha256": "b1dbe4970bcbb08e0fc941a6b4793c0822f2d5c863aaffa06565971e376b5586"
+        "sha256": "03f933049ccf1559595961e0e065955c6d1f59a3b5d8f100e34fc9de39ef0f94"
       },
       "roots": [
         {
@@ -634,16 +588,10 @@
         "sha256": "acc9e6455079080b41576b73647270bfc4d9c1718484a18e9fe65010f51b118a",
         "bytes": 74432
       },
-      "equations": {
-        "path": "symbols.equations.json",
-        "sha256": "a11aa572d9a8dd892a4549d34f490a088fd847108f0cbdb182540358fb11b065",
-        "equations": 3,
-        "failures": 0
-      },
       "named_env_sha256": "7bfa3fab172371965a7ac7b145beecfd06df42f759383ec6cd0ea789e180082c",
       "census": {
         "path": "symbols.census.json",
-        "sha256": "53c00950750a653ede09193792db6b0269d0e49210ec05eca9ddbdb57319215f"
+        "sha256": "c21366fea5c4e61a7c59eabcac425e4b27d5825e7a2f493037dd0c7510032cd5"
       },
       "roots": [
         {

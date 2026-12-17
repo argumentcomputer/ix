@@ -30,7 +30,9 @@ def run (a : Assert) : IO (Array String) := do
   for (label, stem, root) in closures do
     let cfg : Recheck.Config := { names := [root] }
     let bb ← IO.FS.readBinFile s!"{stem}.ixe"
-    let bj ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
+    let specs ← IxCCTests.Src.rootSpecsFor s!"{stem}.ixe" [root]
+    let binp ← IO.ofExcept ((Recheck.ingressAuto bb specs).mapError (·.render))
+    let bj := Src.Hints.toK1Json binp.hints
     let ub ← IxCCTests.Support.Envelope.unboundTwin s!"{stem}.ixe"
     let benv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bb)
     let uenv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv ub)

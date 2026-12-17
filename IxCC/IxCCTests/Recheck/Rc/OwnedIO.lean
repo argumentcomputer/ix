@@ -292,9 +292,10 @@ def fanWant (root : String) : List Nat → Sem.Obs
 def fanCases : List (List Nat) := [[0, 0], [1, 5], [7, 100], [100, 126], [3, 5000]]
 
 def budgetSource (root : String) : IO Recheck.Input := do
-  let bytes ← IO.FS.readBinFile (budgetDir / "anonymous.ixe")
-  let equations ← IO.ofExcept (Json.parse (← IO.FS.readFile (budgetDir / "consumer.equations.json")))
-  IO.ofExcept ((Recheck.ingress bytes equations ["IxCCTests.Own.Budget." ++ root]).mapError (·.message))
+  let ixe := budgetDir / "anonymous.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe ["IxCCTests.Own.Budget." ++ root]
+  IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
 
 def budget (logs : FilePath) : IO Unit := do
   let guard ← IO.Process.output {

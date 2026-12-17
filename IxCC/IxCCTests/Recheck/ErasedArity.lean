@@ -226,7 +226,7 @@ def primitive (a : Assert) (hk : IxCCTests.Recheck.Erased.Hooks) : IO String := 
 
 /-- A reached word entry of `Words.u8` with a Π written erased past its operation's arity. -/
 def word (a : Assert) (hk : IxCCTests.Recheck.Erased.Hooks) : IO String := do
-  let fx ← fixture "Words.u8" (wordsDir / "words.ixe") (wordsDir / "words.equations.json") ["Words.u8"]
+  let fx ← fixture "Words.u8" (wordsDir / "words.ixe") ["Words.u8"]
   let table ← match Src.Table.ofCert fx.cfg.table fx.P fx.tc with
     | .ok t => pure t
     | .error m => throw (IO.userError s!"arity, word: the table: {m}")

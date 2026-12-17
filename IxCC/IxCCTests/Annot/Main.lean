@@ -84,7 +84,6 @@ def readEntries : IO (Array Entry) := do
   vs.mapM fun v => IO.ofExcept (Entry.ofJson v)
 
 def ixePath (e : Entry) : FilePath := fixtureDir / s!"{e.fixture}.ixe"
-def eqPath (e : Entry) : FilePath := fixtureDir / s!"{e.fixture}.equations.json"
 
 /-- The refusal `ixcc` printed: the first standard-error line `ixcc: <stage>: <code>: <message>`
 as `(code, message)`. -/
@@ -137,7 +136,7 @@ def bareExe (ixcc : String) (tmp : FilePath) (e : Entry) (flags : List String) :
   let out := tmp / s!"{e.fixture}.bare{"".intercalate flags}"
   let r ← IO.Process.output
     { cmd := ixcc
-      args := #["compile", (ixePath e).toString, "--equations", (eqPath e).toString,
+      args := #["compile", (ixePath e).toString,
                 "--rc", "on", "--exe", out.toString, "--no-embed-cert"] ++ flags.toArray ++
               (if e.consts == ["entry"] then #[] else (e.consts.flatMap (["--root", ·])).toArray) }
   if r.exitCode != 0 then
@@ -149,7 +148,7 @@ def runCheck (ixcc : String) (allowUnfrozen : Bool) : IO UInt32 := do
   let tmp ← IO.FS.createTempDir
   let mut bad := 0
   for e in entries do
-    unless (← (ixePath e).pathExists) && (← (eqPath e).pathExists) do
+    unless ← (ixePath e).pathExists do
       match e.knownFailure with
       | some why => IO.println s!"xfail {e.id}: not frozen (known: {why})"
       | none =>
@@ -158,7 +157,7 @@ def runCheck (ixcc : String) (allowUnfrozen : Bool) : IO UInt32 := do
       continue
     let out ← IO.Process.output
       { cmd := ixcc
-        args := #["compile", (ixePath e).toString, "--equations", (eqPath e).toString,
+        args := #["compile", (ixePath e).toString,
                   "--rc", "on", "--exe", (tmp / e.fixture).toString] ++
                 (if e.consts == ["entry"] then #[] else (e.consts.flatMap (["--root", ·])).toArray) }
     let (ok, what) := judge e.expect out.exitCode out.stdout out.stderr
@@ -214,7 +213,6 @@ def runFreeze (ix : String) (only : List String := []) : IO UInt32 := do
       { cmd := ix.toString, cwd := some repoRoot, env := leanPathUnset
         args := #["compile", "--no-build", "--consts", ",".intercalate e.consts, "--equations",
                   "--word-equations", "--out", (fixtures / s!"{e.fixture}.ixe").toString,
-                  "--equations-out", (fixtures / s!"{e.fixture}.equations.json").toString,
                   src.toString] }
     if out.exitCode == 0 then IO.println s!"froze {e.id}"
     else

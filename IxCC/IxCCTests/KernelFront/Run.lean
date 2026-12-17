@@ -89,19 +89,6 @@ producer and Stage A (`report`); the larger ones have many roots, which the
 corpus checks compile. -/
 def reportBytes : Nat := 512 * 1024
 
-/-- A closure's sidecar: `NAME.equations.json` beside it, or the RC input's. -/
-def sidecarOf (path : System.FilePath) : IO (Option System.FilePath) := do
-  let stem := path.withExtension "equations.json"
-  if ← stem.pathExists then return some stem
-  let rc := path.withFileName "consumer.equations.json"
-  if ← rc.pathExists then return some rc
-  return none
-
-def read (stem : String) : IO (ByteArray × Lean.Json) := do
-  let bytes ← IO.FS.readBinFile s!"{stem}.ixe"
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
-  return (bytes, json)
-
 def isRefusal (r : Except KernelFront.Refusal α) (stage : KernelFront.Stage) : Bool :=
   match r with
   | .error e => e.stage == stage
@@ -398,7 +385,9 @@ def run : IO Bool := do
   let a : Assert ← IO.mkRef 0
   try
     for (label, bound, root) in fixtures do
-      let (bb, bj) ← read bound
+      let ixe : System.FilePath := s!"{bound}.ixe"
+      let bb ← IO.FS.readBinFile ixe
+      let specs ← IxCCTests.Src.rootSpecsFor ixe [root]
       let ub ← IxCCTests.Support.Envelope.unboundTwin s!"{bound}.ixe"
       let benv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bb)
       let uenv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv ub)
@@ -411,7 +400,7 @@ def run : IO Bool := do
       expect a (isRefusal (KernelFront.accept uenv) .envelope)
         s!"{label}: the unbound twin was not refused as unbound"
       -- ingress, every root produced, Stage A on each certificate
-      let rep ← report label bb bj
+      let rep ← reportAuto label bb specs
       expect a (rep.findings.isEmpty && rep.roots.size ≥ 1)
         s!"{label}: ingress refused it or Stage A refused a certificate: {rep.findings}"
       -- refusals of the bytes
@@ -419,8 +408,8 @@ def run : IO Bool := do
       let tampered := { benv with binding := some { b with bytes := b.bytes.push 0 } }
       expect a (isRefusal (KernelFront.accept tampered) .binding)
         s!"{label}: a binding section that does not hash to its address was accepted"
-      let some (rootAddr, _) := (← IO.ofExcept (Src.Hints.ofK1Json bj)).roots[0]?
-        | throw (IO.userError s!"{label}: the sidecar names no root")
+      let some (rootAddr, _) := (← IO.ofExcept (Src.AutoHints.resolveRoots benv specs))[0]?
+        | throw (IO.userError s!"{label}: no root resolved")
       let some rootBytes := benv.consts[rootAddr]? | throw (IO.userError s!"{label}: no root record")
       let rootConst ← IO.ofExcept (Ixon.V3.decodeConstant rootBytes)
       let some dep := rootConst.value.refs.find? (benv.consts.contains ·)
@@ -438,7 +427,7 @@ def run : IO Bool := do
         s!"{label}: a role table naming a record the closure lacks was accepted"
       -- Stage A
       let cfg : Recheck.Config := { names := [root] }
-      let k ← match Recheck.ingress bb bj [root] with
+      let k ← match Recheck.ingressAuto bb specs with
         | .ok k => pure k
         | .error e => throw (IO.userError s!"{label}: kernel ingress: {e.render}")
       let cert ← match Recheck.produce cfg k with
@@ -472,7 +461,7 @@ def run : IO Bool := do
         ingress {rep.ingressMs} ms (kernel {rep.acceptMs} ms); Stage A accepts every certificate"
     -- a role-bound closure carrying a constant whose ∀ chain shares one type: the
     -- kernel's entry checks every record, and the chain's levels stay small
-    let (tb, _) ← read "fixtures/corpus/phase1-scalar/tuple"
+    let tb ← IO.FS.readBinFile "fixtures/corpus/phase1-scalar/tuple.ixe"
     let tenv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv tb)
     for (name, c) in sharedLevelConstants 200 do
       let bytes := _root_.Ixon.serConstant c
@@ -512,38 +501,33 @@ def run : IO Bool := do
           -- what `ixcc` prints: the kernel's line verbatim, then the plain-words line
           if kernelDeclined.any (label.endsWith ·) then
             expect a (r.policy == some .sorryAx) s!"{label}: not classified as the sorryAx policy decline"
-            if let some sidecar ← sidecarOf path then
-              let bj ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
-              let expected := r.render ++ "\n" ++ KernelFront.PolicyDecline.sorryAx.explain
-              expect a (match Recheck.ingress bytes bj [] with
-                  | .error e => e.stage == .ingress && e.code == "kernel" && e.message == expected
-                  | .ok _ => false)
-                s!"{label}: ingress did not report the kernel's line and the explanation"
+            let specs ← LamRuns.fixtureSpecs path
+            let expected := r.render ++ "\n" ++ KernelFront.PolicyDecline.sorryAx.explain
+            expect a (match Recheck.ingressAuto bytes specs with
+                | .error e => e.stage == .ingress && e.code == "kernel" && e.message == expected
+                | .ok _ => false)
+              s!"{label}: ingress did not report the kernel's line and the explanation"
         if reachRefused.any (label.endsWith ·) then
           -- every root reaches a record over IxCC's budget: refused at decode, the record named
-          if let some sidecar ← sidecarOf path then
-            let bj ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
-            expect a (match Recheck.ingress bytes bj [] with
-                | .error e => e.stage == .ingress && e.code == "decode" &&
-                    (e.message.splitOn "constant exceeds the consumer budget (record").length > 1
-                | .ok _ => false)
-              s!"{label}: ingress did not refuse the reached over-budget record at decode"
+          let specs ← LamRuns.fixtureSpecs path
+          expect a (match Recheck.ingressAuto bytes specs with
+              | .error e => e.stage == .ingress && e.code == "decode" &&
+                  (e.message.splitOn "constant exceeds the consumer budget (record").length > 1
+              | .ok _ => false)
+            s!"{label}: ingress did not refuse the reached over-budget record at decode"
         else if bytes.size < reportBytes then
-          if let some sidecar ← sidecarOf path then
-            -- the sidecar as `ixcc compile --equations` reads it, by its format
-            let bj ← LamRuns.ingressSidecar bytes
-              (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))) (← LamRuns.sidecarRoots path)
-            let rep ← report label bytes bj
-            if kernelDeclined.any (label.endsWith ·) then
-              -- the diagnostics fixture: ingress declines it (the kernel, `sorry`)
-              expect a (rep.bound && rep.findings.size == 1 &&
-                  rep.findings.all fun f => f.startsWith "ingress: " &&
-                    (f.splitOn "declined").length > 1 && (f.splitOn "sorryAx").length > 1)
-                s!"{label}: expected only ingress to decline (sorryAx): {rep.findings}"
-            else
-              expect a (rep.bound && rep.findings.isEmpty)
-                s!"{label}: ingress refused it or Stage A refused a certificate: {rep.findings}"
-            compared := compared + 1
+          let specs ← LamRuns.fixtureSpecs path
+          let rep ← reportAuto label bytes specs
+          if kernelDeclined.any (label.endsWith ·) then
+            -- the diagnostics fixture: ingress declines it (the kernel, `sorry`)
+            expect a (rep.bound && rep.findings.size == 1 &&
+                rep.findings.all fun f => f.startsWith "ingress: " &&
+                  (f.splitOn "declined").length > 1 && (f.splitOn "sorryAx").length > 1)
+              s!"{label}: expected only ingress to decline (sorryAx): {rep.findings}"
+          else
+            expect a (rep.bound && rep.findings.isEmpty)
+              s!"{label}: ingress refused it or Stage A refused a certificate: {rep.findings}"
+          compared := compared + 1
     IO.println s!"every committed closure: {accepted} accepted by the kernel, the reached-budget and the \
       kernel's refusals as expected; {compared} under {reportBytes} bytes run through ingress, \
       the producer and Stage A, root by root"
@@ -552,19 +536,11 @@ def run : IO Bool := do
     IxCCTests.KernelFront.Hints.run a
     -- the annotator's λ-runs against the per-λ reference, on every committed closure the
     -- kernel accepts and ingress reads, and on the adversarial programs (`LamRuns`)
-    let mut pairs : Array (System.FilePath × System.FilePath × List String) := #[]
+    let mut pairs : Array (System.FilePath × List String) := #[]
     for path in ← committedClosures do
       let label := path.toString
       unless kernelDeclined.any (label.endsWith ·) || reachRefused.any (label.endsWith ·) do
-        -- closures whose sidecar is `ix/compile-equations/2` (no `roots` list) name their root
-        let roots : List String :=
-          if label.endsWith "src-statement-words/statement-words.ixe" then ["StatementWords.entry"]
-          else []
-        -- the k1 family's sidecar is `equations.json` beside its closure
-        let plain := path.withFileName "equations.json"
-        match ← sidecarOf path with
-        | some sidecar => pairs := pairs.push (path, sidecar, roots)
-        | none => if ← plain.pathExists then pairs := pairs.push (path, plain, roots)
+        pairs := pairs.push (path, ← LamRuns.fixtureSpecs path)
     for line in ← LamRuns.run a pairs do IO.println line
     -- Ixon v5 & specVersion = 4 checks (R7, R8, N2, N4, N5) on IxCK's committed v5 prelude
     v5Suite a

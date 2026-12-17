@@ -2,6 +2,7 @@ import IxCC.Recheck.Produce
 import IxCC.Fir.ShapeInfer
 import IxCC.Fir.Rep
 import IxCCTests.Recheck.Audit
+import IxCCTests.Src.Support
 
 /-! # `tests-fir-shape`: the shape producer and the shape checker at `Fir`
 
@@ -54,37 +55,24 @@ def families : List (String × String) :=
   [("bench-k1", "fixtures/ixon-v4/bench-k1"),
    ("phase1-scalar", "fixtures/corpus/phase1-scalar")]
 
-/-- The closures of a directory: each `.ixe` with its sidecar (`<stem>.equations.json`, else
-`equations.json`), as `tests-shape` finds them. -/
-def closuresOf (dir : String) : IO (List (String × String × String)) := do
+/-- The closures of a directory: each `.ixe` file, sorted. -/
+def closuresOf (dir : String) : IO (List (String × String)) := do
   let entries ← System.FilePath.readDir dir
   let names := (entries.toList.map fun e => e.fileName).filter fun n => n.endsWith ".ixe"
   let names := names.mergeSort fun a b => a ≤ b
-  let mut out := []
-  for n in names do
-    let stem := (System.FilePath.mk n).fileStem.getD n
-    let cands := [s!"{dir}/{stem}.equations.json", s!"{dir}/equations.json"]
-    let mut eqs := none
-    for c in cands do
-      if eqs.isNone && (← System.FilePath.pathExists c) then eqs := some c
-    match eqs with
-    | some e => out := out ++ [(stem, s!"{dir}/{n}", e)]
-    | none => IO.println s!"{dir}/{n}: no sidecar found, skipped"
-  return out
+  return names.map fun n => ((System.FilePath.mk n).fileStem.getD n, s!"{dir}/{n}")
 
 /-- A closure through the certified front half: the checked source, the `Fir` program, and the
 names of the roots in order; or why the front half declines it (`.inr`). An ingress failure
 throws. -/
-def loadFir (ixe eqs : String) :
+def loadFir (ixe : String) :
     IO ((Src.Program × Fir.Program × List String) ⊕ String) := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let names := match Src.Hints.ofK1Json json with
-    | .ok h => h.roots.toList.map fun (r : Ixon.Address × Option String) => r.2.getD "?"
-    | .error _ => []
-  let k ← match Recheck.ingress bytes json [] with
+  let specs ← IxCCTests.Src.rootSpecsFor ixe []
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"ingress: {e.render}")
+  let names := k.names
   let cfg : Recheck.Config := {}
   let cfg := cfg.forInput k
   let c ← match Recheck.produce cfg k with
@@ -227,10 +215,10 @@ def run : IO UInt32 := do
   for (family, dir) in families do
     if only.isSome && only != some family then continue
     let mut row : Row := { family }
-    for (stem, ixe, eqs) in ← closuresOf dir do
+    for (stem, ixe) in ← closuresOf dir do
       let label := s!"{family} {stem}"
       let loaded ← try
-          pure (some (← loadFir ixe eqs))
+          pure (some (← loadFir ixe))
         catch e =>
           IO.println s!"{label}: not loaded: {(toString e).take 300}"
           pure none

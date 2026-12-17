@@ -77,12 +77,11 @@ def json (t : Tally) : Json :=
 
 end Tally
 
-/-- One census pack: a closure, its sidecar and the arguments of its roots
+/-- One census pack: a closure and the arguments of its roots
 (`none`: the root is not a first-order function; it is skipped). -/
 structure Pack where
   name : String
   ixe : System.FilePath
-  equations : System.FilePath
   args : String → List (List Nat)
 
 /-- Small arguments by root sidecar name. -/
@@ -104,15 +103,12 @@ def benchArgs : String → List (List Nat)
   | _ => []
 
 def benchPack (n : String) : Pack :=
-  { name := n, ixe := fixtures / "bench-k1" / s!"{n}.ixe",
-    equations := fixtures / "bench-k1" / s!"{n}.equations.json", args := fun _ => benchArgs n }
+  { name := n, ixe := fixtures / "bench-k1" / s!"{n}.ixe", args := fun _ => benchArgs n }
 
 def packs : List Pack :=
-  [{ name := "k1", ixe := fixtures / "k1/k1.ixe", equations := fixtures / "k1/equations.json",
-     args := rootArgs }] ++
+  [{ name := "k1", ixe := fixtures / "k1/k1.ixe", args := rootArgs }] ++
   benchNames.map benchPack ++
-  [{ name := "sortpoly", ixe := fixtures / "src-sortpoly/sortpoly.ixe",
-     equations := fixtures / "src-sortpoly/sortpoly.equations.json", args := rootArgs }]
+  [{ name := "sortpoly", ixe := fixtures / "src-sortpoly/sortpoly.ixe", args := rootArgs }]
 
 /-- `Nat → … → Nat` or `… → Bool` over the pinned types: the arity. -/
 def firstOrderArity (p : Program) (t : Term) : Option Nat := do
@@ -221,9 +217,9 @@ def names (h : Hints) (p : Program) (c : CId) : String :=
 
 def censusPack (a : Assert) (pack : Pack) : IO Verdict := do
   let bytes ← IO.FS.readBinFile pack.ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile pack.equations))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor pack.ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let (p0, k0, _, _) ← IO.ofExcept ((prepare {} env hints).mapError toString)
   -- The pack's own roots, each prepared alone, so that one rejected root does
   -- not hide the others.

@@ -41,10 +41,11 @@ def kbBound : Nat := 1048576
 /-- The child: compile `root` and recheck its certificate file; with `exe`, also write its
 executable. Prints one line of `key=value` fields. -/
 def child (root : String) (exe : Option FilePath) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile (dir / "anonymous.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "consumer.equations.json")))
+  let ixe := dir / "anonymous.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← rootSpecsFor ixe ["IxCCTests.Fold." ++ root]
   let t0 ← IO.monoMsNow
-  let inp ← IO.ofExcept ((Recheck.ingress bytes json ["IxCCTests.Fold." ++ root]).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.render))
   let cfg := Recheck.Config.forInput {} inp
   let compiled ← IO.lazyPure fun _ => Cli.compileCert .off cfg inp
   let t1 ← IO.monoMsNow

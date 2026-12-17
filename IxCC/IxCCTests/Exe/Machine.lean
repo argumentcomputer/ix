@@ -405,12 +405,14 @@ def part (a : Assert) (o : IxCCTests.Exe.Suite.Options) (work : FilePath) : IO (
     | .error e => expectEq a e.code "exe.machine" s!"{root}: refusal"
     | .ok _ => expect a false s!"{root} accepted as a machine"
   let mx := "fixtures/corpus/phase1-machines"
-  let code ← IxCC.Cli.main ["compile", s!"{mx}/machines.ixe", "--equations", s!"{mx}/machines.equations.json",
-    "--root", "Machines.fibMain", "-o", (work / "m.o").toString, "--machine"]
+  let machRoot ← rootArgsFor s!"{mx}/machines.ixe" ["Machines.fibMain"]
+  let code ← IxCC.Cli.main (["compile", s!"{mx}/machines.ixe"] ++ machRoot ++
+    ["-o", (work / "m.o").toString, "--machine"])
   expectEq a code 2 "--machine without --exe"
   let fx := "fixtures/ixon-v4/bench-k1"
-  let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--shape-only", "--exe", (work / "not-a-machine").toString, "--machine"]
+  let fibRoot ← rootArgsFor s!"{fx}/fib.ixe" []
+  let code ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe"] ++ fibRoot ++
+    ["--shape-only", "--exe", (work / "not-a-machine").toString, "--machine"])
   expectEq a code 1 "ixcc compile --exe --machine of a root of one parameter"
   out := out.push "refusals: a missing export, two layouts; fib's entry, Abi.bool2 and Abi.nat3 (exe.machine); \
     --machine without --exe, and --machine on fib's entry"
@@ -535,8 +537,8 @@ def part (a : Assert) (o : IxCCTests.Exe.Suite.Options) (work : FilePath) : IO (
     out := out.push "system calls under strace: execve, prctl, seccomp, then writes to 1 or 2, then exit"
   -- ixcc compile --exe --machine, in-process
   let cliExe := work / "cli_machine"
-  let code ← IxCC.Cli.main ["compile", s!"{mx}/machines.ixe", "--equations", s!"{mx}/machines.equations.json",
-    "--root", "Machines.fibMain", "--shape-only", "--exe", cliExe.toString, "--machine", "--stack", "65536", "--region", "8192"]
+  let code ← IxCC.Cli.main (["compile", s!"{mx}/machines.ixe"] ++ machRoot ++
+    ["--shape-only", "--exe", cliExe.toString, "--machine", "--stack", "65536", "--region", "8192"])
   expectEq a code 0 "ixcc compile --exe --machine"
   runChecked a "ixcc compile --exe --machine" cliExe ["10"] 0 "55\n" ""
   out := out.push "ixcc compile --exe --machine: fib runs"

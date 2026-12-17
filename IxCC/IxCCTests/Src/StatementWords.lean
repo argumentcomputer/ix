@@ -95,22 +95,25 @@ def expected (op x y c : Nat) : Nat :=
   else 0
 
 /-- The fixture loaded twice: with every proposal of `accepted` and `refused` added by name, and
-with `ix compile`'s proposals only (no entry for the subjects, whose bodies are then annotated and
-admitted, so that SrcEval runs them); the name map; `ix compile`'s proposals. -/
+with non-statement-word auto-discovered proposals only (no entry for the subjects, whose bodies
+are then annotated and admitted, so that SrcEval runs them); the name map; the base proposals. -/
 def loadAll : IO (Loaded × Loaded × Std.HashMap String Ixon.Address × Array Proposal) := do
   let bytes ← IO.FS.readBinFile (dir / "statement-words.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "statement-words.equations.json")))
   let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
   let names ← IO.ofExcept (AutoHints.extractNamedMap env)
-  let hints ← IO.ofExcept (AutoHints.ofCompileEquationsJson env json [root])
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env [root])
   let addr : String → IO Ixon.Address := fun n => match names[n]? with
     | some a => pure a
     | none => throw (IO.userError s!"{n} is not in the fixture")
   let mut extra : Array Proposal := #[]
+  let mut subjectAddrs : Array Ixon.Address := #[]
   for (s, t) in accepted.map (fun (s, t, _) => (s, t)) ++ refused.map (fun (s, t, _) => (s, t)) do
-    extra := extra.push { kind := .word, subject := ← addr s, theorem? := some (← addr t), name? := some s }
-  let base := hints.proposals
-  let loadWith := fun (props : Array Proposal) => match loadEnv {} env { hints with proposals := props } with
+    let sa ← addr s
+    subjectAddrs := subjectAddrs.push sa
+    extra := extra.push { kind := .word, subject := sa, theorem? := some (← addr t), name? := some s }
+  let discovered := AutoHints.discover env Pins.fixed
+  let base := discovered.filter fun p => !(p.kind == .word && subjectAddrs.contains p.subject)
+  let loadWith := fun (props : Array Proposal) => match loadEnv {} env { roots, proposals := props } with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"statement-words: refused ({d.code}: {d.message})")
   return (← loadWith (base ++ extra), ← loadWith base, names, base)

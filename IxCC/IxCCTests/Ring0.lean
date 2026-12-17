@@ -267,11 +267,9 @@ def runRing0Tests : IO Unit := do
 
   -- 1. Compile SIP 1 (`gcd`) and verify its Ring-0 PCC claims (`.zeroRc` and `.plainRc`)
   let gcdIxe := benchIxe "gcd"
-  let gcdEqs := benchEqs "gcd"
   let gcdBytes ← IO.FS.readBinFile gcdIxe
-  let gcdJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile gcdEqs))
   let gcdInp ← benchInput "gcd"
-  let gcdHints ← IO.ofExcept ((hintsOfJson gcdJson).mapError (·.render))
+  let gcdHints := gcdInp.hints
   let gcdCfg : Config := { names := ["entry"], provenance := some IxCCTests.Rt.Machine.testProvenance }
 
   let (gcdZeroClaim, gcdZeroCert, _gcdZeroElf) ← ofErr "Ring0 gcd zeroRc CompileClaim.produce" fun _ =>
@@ -315,11 +313,9 @@ def runRing0Tests : IO Unit := do
 
   -- 2. Compile SIP 2 (`OS16-plain` heap list build + reverse + sum) and verify its Ring-0 PCC claim
   let osIxe : FilePath := "fixtures/ownership/OS16-plain.ixe"
-  let osEqs : FilePath := "fixtures/ownership/OS16-plain.equations.json"
   let osBytes ← IO.FS.readBinFile osIxe
-  let osJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile osEqs))
-  let osInp ← ingressFile osIxe osEqs ["entry"]
-  let osHints ← IO.ofExcept ((hintsOfJson osJson).mapError (·.render))
+  let osInp ← ingressFile osIxe ["entry"]
+  let osHints := osInp.hints
   let osCfg : Config := { names := ["entry"], provenance := some IxCCTests.Rt.Machine.testProvenance }
 
   let (osClaim, osCert, _osElf) ← ofErr "Ring0 OS16-plain CompileClaim.produce" fun _ =>

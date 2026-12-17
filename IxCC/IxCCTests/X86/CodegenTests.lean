@@ -2,6 +2,7 @@ import IxCC.X86.CompactProof
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.X86.EvalExamples
 import IxCC.Recheck
+import IxCCTests.Src.Support
 
 /-!
 # Tests for linearized `Stream.checkK`, short `rel8` jumps/branches, and aligned multi-byte NOPs
@@ -428,14 +429,15 @@ def runTests : IO Unit := do
 
   -- 6. K1 benchmark fixtures (fib, ackermann, tak): rel8 savings, 16B alignment & certification
   for name in ["fib", "ackermann", "tak"] do
-    let ixe ← IO.FS.readBinFile s!"fixtures/ixon-v4/bench-k1/{name}.ixe"
-    let eqStr ← IO.FS.readFile s!"fixtures/ixon-v4/bench-k1/{name}.equations.json"
-    let eqJson ← match Lean.Json.parse eqStr with
-      | .ok j => pure j
-      | .error e => throw (IO.userError s!"CodegenTests: {name} json parse: {repr e}")
-    let (_, art) ← match Recheck.compile {} ixe eqJson with
+    let ixePath : System.FilePath := s!"fixtures/ixon-v4/bench-k1/{name}.ixe"
+    let ixe ← IO.FS.readBinFile ixePath
+    let specs ← IxCCTests.Src.rootSpecsFor ixePath []
+    let inp ← match Recheck.ingressAuto ixe specs with
+      | .ok i => pure i
+      | .error e => throw (IO.userError s!"CodegenTests: {name} ingress: {e.render}")
+    let (_, art) ← match Recheck.compileInput {} inp with
       | .ok r => pure r
-      | .error e => throw (IO.userError s!"CodegenTests: {name} compile: {e}")
+      | .error e => throw (IO.userError s!"CodegenTests: {name} compile: {e.render}")
     let prog := art.backend.program
     let checked := art.backend.checked
     let expName := art.backend.exportName

@@ -63,13 +63,11 @@ def ixFixture (a : Assert) : IO (Array String) := do
       ("diag", "SrcDiag.rootMixHash", ""), ("diag", "SrcDiag.rootFloat", ""),
       ("diag", "SrcDiag.rootClassical", "relevant-axiom"), ("sorry", "SrcDiag.rootSorry", "kernel"),
       ("diag", "SrcDiag.rootOpaqueId", "")] do
-    let bytes ← IO.FS.readBinFile (dir / s!"{stem}.ixe")
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / s!"{stem}.equations.json")))
-    let hints ← IO.ofExcept (Hints.ofK1Json json)
-    let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-    let roots := hints.roots.filter (·.2 == some name)
-    expect a (roots.size == 1) s!"diag: root {name} recorded"
-    match loadEnv {} env { hints with roots } with
+    let ixe := dir / s!"{stem}.ixe"
+    let bytes ← IO.FS.readBinFile ixe
+    let specs ← rootSpecsFor ixe [name]
+    expect a (specs.length == 1) s!"diag: root {name} recorded"
+    match loadAuto bytes specs {} with
     | .error d =>
       expect a (d.code == expected) s!"diag: {name} gave {d.code}, expected {expected}: {d.message}"
       -- the kernel declines the whole artifact holding `sorryAx`, reached or not

@@ -1,5 +1,7 @@
 import IxCC.Ixon.V3.Env
+import IxCC.Src.AutoHints
 import IxCC.Src.KernelFront.Accept
+import IxCC.Src.KernelFront.Reading
 import IxCC.Tools.Check
 
 /-! The K1 fixture packs: ordinary Lean scalar programs and the unfolding
@@ -20,39 +22,44 @@ private def address (text : String) : IO IxCC.Ixon.Address := do
   | some address => return address
   | none => throw (IO.userError s!"v3 K1: invalid address {text}")
 
-/-- Strict ingress, every recorded root/definition/equation address present,
-the expected equation count, no realization failures, and the certified
-kernel's acceptance of the complete closure (`Src.KernelFront.accept`). -/
-def checkPack (closure equations : System.FilePath) (expectedEquations : Nat) : IO Nat := do
+/-- Strict ingress, every manifest root present, auto-discovered unfolding equations at least
+`expectedEquations` with every subject and theorem present, and the certified kernel's acceptance
+of the complete closure (`Src.KernelFront.accept`). -/
+def checkPack (closure corpus : System.FilePath) (fixtureName : String) (expectedEquations : Nat) :
+    IO Nat := do
   let env ← IO.ofExcept (decodeAnonymousEnv (← IO.FS.readBinFile closure))
-  let pack ← readJson equations
+  let manifest ← readJson corpus
+  let fixtures ← arrField manifest "fixtures"
+  let some fx := fixtures.find? (fun f => (f.getObjValAs? String "name").toOption == some fixtureName)
+    | throw (IO.userError s!"v3 K1: {corpus}: missing fixture {fixtureName}")
   let mut assertions := 0
-  for entry in ← arrField pack "roots" do
+  for entry in ← arrField fx "roots" do
     require (env.consts.contains (← address (← strField entry "address")))
       s!"{closure}: missing root {← strField entry "name"}"
     assertions := assertions + 1
-  let recorded ← arrField pack "equations"
-  require (recorded.size == expectedEquations) s!"{closure}: equation count changed"
-  for entry in recorded do
-    for key in ["definition_address", "equation_address"] do
-      require (env.consts.contains (← address (← strField entry key)))
-        s!"{closure}: missing {key} of {← strField entry "definition"}"
-      assertions := assertions + 1
-  require (← arrField pack "failures").isEmpty s!"{closure}: equation realization failures recorded"
-  match IxCC.Src.KernelFront.accept env with
-  | .ok _ => pure ()
-  | .error refusal => throw (IO.userError s!"v3 K1: the kernel refused {closure}: {refusal.render}")
-  return assertions + 3
+  let acc ← match IxCC.Src.KernelFront.accept env with
+    | .ok a => pure a
+    | .error refusal => throw (IO.userError s!"v3 K1: the kernel refused {closure}: {refusal.render}")
+  let pins := IxCC.Src.KernelFront.pinsOfTable acc.table
+  let eqns := (IxCC.Src.AutoHints.discover env pins).filter (·.kind == .eqn)
+  require (eqns.size ≥ expectedEquations)
+    s!"{closure}: expected at least {expectedEquations} auto-discovered equations, got {eqns.size}"
+  for prop in eqns do
+    require (env.consts.contains prop.subject) s!"{closure}: missing subject {prop.subject}"
+    let some thm := prop.theorem? | throw (IO.userError s!"{closure}: equation missing theorem")
+    require (env.consts.contains thm) s!"{closure}: missing theorem {thm}"
+    assertions := assertions + 2
+  return assertions + 2
 
-/-- The benchmark closures and their equation counts. -/
+/-- The benchmark closures and their minimum auto-discovered equation counts. -/
 def benchFixtures : List (String × Nat) :=
   [("fib", 3), ("sum-loop", 40), ("ackermann", 40), ("tak", 7), ("gcd", 10)]
 
 def run (root : System.FilePath) : IO Nat := do
-  let mut assertions ← checkPack (root / "k1/k1.ixe") (root / "k1/equations.json") 46
+  let mut assertions ← checkPack (root / "k1/k1.ixe") (root / "k1/corpus.json") "k1" 46
   for (name, count) in benchFixtures do
     assertions := assertions +
-      (← checkPack (root / "bench-k1" / s!"{name}.ixe") (root / "bench-k1" / s!"{name}.equations.json") count)
+      (← checkPack (root / "bench-k1" / s!"{name}.ixe") (root / "bench-k1/corpus.json") name count)
   return assertions
 
 end IxCCTests.IxonV3.K1
