@@ -136,8 +136,8 @@ so nothing is added at runtime. -/
 Both moved to `IxCK/Kernel/Expr.lean`, with the type
 itself: `BEq Expr` must be **one** instance tree-wide (the pure tier
 compares `Expr`s too, and two defeq-but-distinct instances make `rw`
-and `simp` fail across the seam — measured, on `DiscC5`'s `defeqStep`
-simulation).  `Expr.beq` is `Expr.beq`, verified there (`Expr.beqMemo_eq`); the
+and `simp` fail across the seam, as in `DiscC5`'s simulation of the
+definitional-equality pieces).  `Expr.beq` is `Expr.beq`, verified there (`Expr.beqMemo_eq`); the
 trust census is this module's header. -/
 
 /-! ## The former `Expr` boundary, and the former field invariant
