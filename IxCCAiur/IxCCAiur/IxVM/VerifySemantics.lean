@@ -1183,35 +1183,42 @@ private theorem insertProjModelsLoop_aux {advSet asmSet : AddrNatTrie}
       ModelKeysOnlyAux acc →
       insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys ms tail = some acc' →
       ModelKeysOnlyAux acc'
-  | _, _, _, _, .nil, hacc, h => by unfold insertProjModelsLoop at h; cases h; exact hacc
-  | _, _, _, [], .cons _ _, hacc, h => by unfold insertProjModelsLoop at h; cases h; exact hacc
-  | acc, acc', typeKeys, m :: restMs, .cons _ _, hacc, h => by
+  | _, _, _, [], .nil, hacc, h => by unfold insertProjModelsLoop at h; cases h; exact hacc
+  | _, _, _, [], .cons _ _, _, h => by unfold insertProjModelsLoop at h; exact nomatch h
+  | acc, acc', typeKeys, m :: restMs, tail, hacc, h => by
     unfold insertProjModelsLoop at h
     cases m with
     | defn _ => exact insertProjModelsLoop_aux hacc h
     | recr _ => exact insertProjModelsLoop_aux hacc h
     | indc _ =>
       cases typeKeys with
-      | nil => cases h; exact hacc
+      | nil => exact nomatch h
       | cons tKey restKeys =>
         dsimp only at h
         split at h
         · exact insertProjModelsLoop_aux hacc h
-        · split at h
-          · cases h; exact hacc
-          · cases hp : insertProjModelPairsAux advSet asmSet blockAddr recBlock acc tKey 0 _ with
-            | none => rw [hp] at h; exact nomatch h
-            | some acc1 =>
-              rw [hp] at h; dsimp only at h
-              exact insertProjModelsLoop_aux (insertProjModelPairsAux_aux hacc hp) h
+        · cases tail with
+          | nil => exact nomatch h
+          | cons _ _ =>
+            dsimp only at h
+            split at h
+            · exact nomatch h
+            · cases hp : insertProjModelPairsAux advSet asmSet blockAddr recBlock acc tKey 0 _ with
+              | none => rw [hp] at h; exact nomatch h
+              | some acc1 =>
+                rw [hp] at h; dsimp only at h
+                exact insertProjModelsLoop_aux (insertProjModelPairsAux_aux hacc hp) h
 
 private theorem insertProjModelsIfPresent_aux {advSet asmSet : AddrNatTrie}
     {blockAddr recBlock : DigestWords} {c : WConstant} {acc acc' : AddrModelTrie}
     {typeKeys : List (Key .anon)} {ms : List WMutConst} {tail : ByteList}
     (hacc : ModelKeysOnlyAux acc)
     (h : insertProjModelsIfPresent advSet asmSet blockAddr recBlock c acc typeKeys ms tail = some acc') :
-    ModelKeysOnlyAux acc' :=
-  insertProjModelsLoop_aux hacc h
+    ModelKeysOnlyAux acc' := by
+  unfold insertProjModelsIfPresent at h
+  cases tail with
+  | nil => cases h; exact hacc
+  | cons _ _ => exact insertProjModelsLoop_aux hacc h
 
 /-- Count `(numTypes, numCtors)` of `.indc` members in a `.muts` block (matches
 `collectBlockTypeAndCtorKeysAux` lengths, independent of the role table). -/
@@ -1510,8 +1517,21 @@ private theorem insertProjModelsLoop_preserves_pred {P : DigestWords → Prop}
       (∀ a ∈ projModelAddrs c ms tail, P a) →
       insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys ms tail = some acc' →
       ∀ x e, addrModelLookup acc' x = some e → P x
-  | _, _, _, _, .nil, hacc, _, h => by unfold insertProjModelsLoop at h; cases h; exact hacc
-  | _, _, _, [], .cons _ _, hacc, _, h => by unfold insertProjModelsLoop at h; cases h; exact hacc
+  | _, _, _, [], .nil, hacc, _, h => by unfold insertProjModelsLoop at h; cases h; exact hacc
+  | _, _, _, [], .cons _ _, _, _, h => by unfold insertProjModelsLoop at h; exact nomatch h
+  | acc, acc', typeKeys, m :: restMs, .nil, hacc, _, h => by
+    unfold insertProjModelsLoop at h
+    cases m with
+    | defn _ => exact insertProjModelsLoop_preserves_pred hacc (fun _ hm => by unfold projModelAddrs at hm; exact nomatch hm) h
+    | recr _ => exact insertProjModelsLoop_preserves_pred hacc (fun _ hm => by unfold projModelAddrs at hm; exact nomatch hm) h
+    | indc ind =>
+      cases typeKeys with
+      | nil => exact nomatch h
+      | cons tKey restKeys =>
+        dsimp only at h
+        split at h
+        · exact insertProjModelsLoop_preserves_pred hacc (fun _ hm => by unfold projModelAddrs at hm; exact nomatch hm) h
+        · exact nomatch h
   | acc, acc', typeKeys, m :: restMs, .cons b rest, hacc, haddrs, h => by
     unfold insertProjModelsLoop at h
     unfold projModelAddrs at haddrs
@@ -1520,7 +1540,7 @@ private theorem insertProjModelsLoop_preserves_pred {P : DigestWords → Prop}
     | recr _ => exact insertProjModelsLoop_preserves_pred hacc haddrs h
     | indc ind =>
       cases typeKeys with
-      | nil => cases h; exact hacc
+      | nil => exact nomatch h
       | cons tKey restKeys =>
         dsimp only at h haddrs
         cases h1 : Nat.beq ind.indices 0 && wIndTypeSortNever c ind.params ind.typ with
@@ -1548,7 +1568,7 @@ private theorem insertProjModelsLoop_preserves_pred {P : DigestWords → Prop}
               | true =>
                 rw [h2] at h haddrs; dsimp only at h haddrs
                 cases hok : (parseAddrWordsList (Nat.add ct.fields ct.fields) (.cons b rest)).ok with
-                | false => rw [hok] at h; cases h; exact hacc
+                | false => rw [hok] at h; exact nomatch h
                 | true =>
                   rw [hok] at h haddrs; dsimp only at h haddrs
                   cases hp : insertProjModelPairsAux advSet asmSet blockAddr recBlock acc tKey 0 _ with
@@ -1561,6 +1581,18 @@ private theorem insertProjModelsLoop_preserves_pred {P : DigestWords → Prop}
                       fun a ha => haddrs a (List.mem_append_right _ ha)
                     exact insertProjModelsLoop_preserves_pred
                       (insertProjModelPairsAux_preserves_pred hacc hvals hp) hrest h
+
+private theorem insertProjModelsIfPresent_preserves_pred {P : DigestWords → Prop}
+    {advSet asmSet : AddrNatTrie} {blockAddr recBlock : DigestWords} {c : WConstant}
+    {acc acc' : AddrModelTrie} {typeKeys : List (Key .anon)} {ms : List WMutConst} {tail : ByteList}
+    (hacc : ∀ x e, addrModelLookup acc x = some e → P x)
+    (haddrs : ∀ a ∈ projModelAddrs c ms tail, P a)
+    (h : insertProjModelsIfPresent advSet asmSet blockAddr recBlock c acc typeKeys ms tail = some acc') :
+    ∀ x e, addrModelLookup acc' x = some e → P x := by
+  unfold insertProjModelsIfPresent at h
+  cases tail with
+  | nil => cases h; exact hacc
+  | cons _ _ => exact insertProjModelsLoop_preserves_pred hacc haddrs h
 
 theorem keyOfAddr_isAux_false (rt : WRoleTable) (a : DigestWords) :
     (keyOfAddr rt a).isAux = false := by
@@ -2559,7 +2591,7 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
                               have hAdv3 := insertRecAndIotaModels_preserves_pred hAdv2
                                 (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inl ha))))
                                 (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inr (Or.inl ha))))) hmk3
-                              have hAdv4 := insertProjModelsLoop_preserves_pred hAdv3
+                              have hAdv4 := insertProjModelsIfPresent_preserves_pred hAdv3
                                 (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inr (Or.inr ha))))) hmk4
                               exact ⟨⟨hinv1.consts, hinv1.blobs, hinv1.recs, hAux4,
                                        fun hemp => absurd hemp hNoAdv, hAdv4, hinv1.assumedEmpty⟩,
@@ -3899,52 +3931,61 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       rw [hinfo] at h; dsimp only at h
       split at h; · exact nomatch h
       split at h; · exact nomatch h
+      split at h; · exact nomatch h
       rename_i _ hrInfo
-      cases h
-      intro c₀ hm
-      cases hm with
-      | head =>
-        exact Or.inr (Or.inr (Or.inr (Or.inl ⟨recBlock, recLC, r, hlk, hinfo, convertWRec_name hrInfo⟩)))
-      | tail _ htl => exact nomatch htl
+      split at h
+      · rename_i hCanon; clear hCanon; cases h
+        intro c₀ hm
+        cases hm with
+        | head =>
+          exact Or.inr (Or.inr (Or.inr (Or.inl ⟨recBlock, recLC, r, hlk, hinfo, convertWRec_name hrInfo⟩)))
+        | tail _ htl => exact nomatch htl
+      · exact nomatch h
     | muts rms =>
       rw [hinfo] at h; dsimp only at h
+      split at h; · exact nomatch h
       set rRefsTree := buildIdxDigestTree recLC.c.refs
       set rRefKeysTree := buildRefKeysTreeWith rt st.modelKeys recLC.c.refs
       set rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords recBlock 0 rms)
-      generalize hrms : rms = rms' at h
-      have hShift0 : ∀ k x, rms'[k]? = some x → rms[0 + k]? = some x :=
-        fun k x hx => by rw [← hrms] at hx; simpa using hx
-      clear hrms
-      generalize (0 : Nat) = j at h hShift0
-      revert h; revert hShift0; revert out; revert j
-      induction rms' with
-      | nil =>
-        intro _ _ _ h
-        unfold convertModelRecBlock.go at h
-        cases h; intro _ hm; exact nomatch hm
-      | cons m rest ih =>
-        intro j _ hShift h
-        have hShiftNext : ∀ k x, rest[k]? = some x → rms[Nat.succ j + k]? = some x := fun k x hx => by
-          have := hShift (k + 1) x hx
-          rwa [show j + (k + 1) = Nat.succ j + k by omega] at this
-        unfold convertModelRecBlock.go at h
-        cases m with
-        | recr r =>
-          dsimp only at h
-          split at h; · exact nomatch h
-          split at h
-          · rename_i _ _ hrInfo hrest
-            cases h
-            have hAt : rms[j]? = some (.recr r) := hShift 0 (.recr r) rfl
-            intro c₀ hm
-            cases hm with
-            | head =>
-              exact Or.inr (Or.inr (Or.inl ⟨5, j, none, recBlock, Or.inr (Or.inl rfl),
-                ⟨recLC, rms, Or.inl hlk, hinfo, Or.inr (Or.inl ⟨rfl, ⟨r, hAt⟩, rfl⟩)⟩,
-                Or.inr (convertWRec_name hrInfo)⟩))
-            | tail _ htl => exact ih (Nat.succ j) hShiftNext hrest c₀ htl
-          · exact nomatch h
-        | indc _ | defn _ => exact nomatch h
+      split at h; · exact nomatch h
+      rename_i recs hgo
+      split at h
+      · rename_i hCanon; clear hCanon; cases h
+        generalize hrms : rms = rms' at hgo
+        have hShift0 : ∀ k x, rms'[k]? = some x → rms[0 + k]? = some x :=
+          fun k x hx => by rw [← hrms] at hx; simpa using hx
+        clear hrms
+        generalize (0 : Nat) = j at hgo hShift0
+        revert hgo; revert hShift0; revert out; revert j
+        induction rms' with
+        | nil =>
+          intro _ _ _ hgo
+          unfold convertModelRecBlock.go at hgo
+          cases hgo; intro _ hm; exact nomatch hm
+        | cons m rest ih =>
+          intro j _ hShift hgo
+          have hShiftNext : ∀ k x, rest[k]? = some x → rms[Nat.succ j + k]? = some x := fun k x hx => by
+            have := hShift (k + 1) x hx
+            rwa [show j + (k + 1) = Nat.succ j + k by omega] at this
+          unfold convertModelRecBlock.go at hgo
+          cases m with
+          | recr r =>
+            dsimp only at hgo
+            split at hgo; · exact nomatch hgo
+            split at hgo
+            · rename_i _ _ hrInfo hrest
+              cases hgo
+              have hAt : rms[j]? = some (.recr r) := hShift 0 (.recr r) rfl
+              intro c₀ hm
+              cases hm with
+              | head =>
+                exact Or.inr (Or.inr (Or.inl ⟨5, j, none, recBlock, Or.inr (Or.inl rfl),
+                  ⟨recLC, rms, Or.inl hlk, hinfo, Or.inr (Or.inl ⟨rfl, ⟨r, hAt⟩, rfl⟩)⟩,
+                  Or.inr (convertWRec_name hrInfo)⟩))
+              | tail _ htl => exact ih (Nat.succ j) hShiftNext hrest c₀ htl
+            · exact nomatch hgo
+          | indc _ | defn _ => exact nomatch hgo
+      · exact nomatch h
     | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfo] at h; exact nomatch h
 

@@ -445,7 +445,36 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.isModeledProjDefn
   IxCCAiur.IxVM.ClaimVerify.mutsHasModeledProjDefn
   IxCCAiur.IxVM.ClaimVerify.ctorKeysOfRecMajor
+  IxCCAiur.IxVM.ClaimVerify.exprMentionsAnyKey
+  IxCCAiur.IxVM.ClaimVerify.bindersMentionAnyKey
+  IxCCAiur.IxVM.ClaimVerify.exprListMentionsAnyKey
+  IxCCAiur.IxVM.ClaimVerify.stripAllLamsCount
+  IxCCAiur.IxVM.ClaimVerify.isBvarRangeRev
+  IxCCAiur.IxVM.ClaimVerify.splitTakeExpr
+  IxCCAiur.IxVM.ClaimVerify.splitInitLastExpr
+  IxCCAiur.IxVM.ClaimVerify.checkOneCanonicalIH
+  IxCCAiur.IxVM.ClaimVerify.checkCanonicalIHList
+  IxCCAiur.IxVM.ClaimVerify.modeledRuleCanonicalSlot?
+  IxCCAiur.IxVM.ClaimVerify.modeledRulesCanonicalLoop
+  IxCCAiur.IxVM.ClaimVerify.collectRecKeys
+  IxCCAiur.IxVM.ClaimVerify.modeledRecInfosCanonicalLoop
+  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyShapeLoop
+  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyMinors?
   IxCCAiur.IxVM.ClaimVerify.convertModelRecBlock
+  IxCCAiur.IxVM.ClaimVerify.mkBvarRangeRev
+  IxCCAiur.IxVM.ClaimVerify.binderDomsEqNoMeta
+  IxCCAiur.IxVM.ClaimVerify.checkOneProjModelPair
+  IxCCAiur.IxVM.ClaimVerify.checkMemberProjModelsLoop
+  IxCCAiur.IxVM.ClaimVerify.ctorsTargetingInd
+  IxCCAiur.IxVM.ClaimVerify.modeledBlockProjModelsLoop
+  IxCCAiur.IxVM.ClaimVerify.modeledBlockGuardsOk
+  IxCCAiur.IxVM.ClaimVerify.peelToSortSyntactic
+  IxCCAiur.IxVM.ClaimVerify.peelToSortFuel
+  IxCCAiur.IxVM.ClaimVerify.indResultSort?
+  IxCCAiur.IxVM.ClaimVerify.splitIndBlockCis
+  IxCCAiur.IxVM.ClaimVerify.anyRecLarge
+  IxCCAiur.IxVM.ClaimVerify.checkIndLargeElimAll
+  IxCCAiur.IxVM.ClaimVerify.indBlockLargeElimOk
   IxCCAiur.IxVM.ClaimVerify.collectBlockTypeAndCtorKeysAux
   IxCCAiur.IxVM.ClaimVerify.collectRecBlockMeta
   IxCCAiur.IxVM.ClaimVerify.insertSimpleModels
@@ -1332,7 +1361,36 @@ attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.isModeledProjDefn
   IxCCAiur.IxVM.ClaimVerify.mutsHasModeledProjDefn
   IxCCAiur.IxVM.ClaimVerify.ctorKeysOfRecMajor
+  IxCCAiur.IxVM.ClaimVerify.exprMentionsAnyKey
+  IxCCAiur.IxVM.ClaimVerify.bindersMentionAnyKey
+  IxCCAiur.IxVM.ClaimVerify.exprListMentionsAnyKey
+  IxCCAiur.IxVM.ClaimVerify.stripAllLamsCount
+  IxCCAiur.IxVM.ClaimVerify.isBvarRangeRev
+  IxCCAiur.IxVM.ClaimVerify.splitTakeExpr
+  IxCCAiur.IxVM.ClaimVerify.splitInitLastExpr
+  IxCCAiur.IxVM.ClaimVerify.checkOneCanonicalIH
+  IxCCAiur.IxVM.ClaimVerify.checkCanonicalIHList
+  IxCCAiur.IxVM.ClaimVerify.modeledRuleCanonicalSlot?
+  IxCCAiur.IxVM.ClaimVerify.modeledRulesCanonicalLoop
+  IxCCAiur.IxVM.ClaimVerify.collectRecKeys
+  IxCCAiur.IxVM.ClaimVerify.modeledRecInfosCanonicalLoop
+  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyShapeLoop
+  IxCCAiur.IxVM.ClaimVerify.wRecsFamilyMinors?
   IxCCAiur.IxVM.ClaimVerify.convertModelRecBlock
+  IxCCAiur.IxVM.ClaimVerify.mkBvarRangeRev
+  IxCCAiur.IxVM.ClaimVerify.binderDomsEqNoMeta
+  IxCCAiur.IxVM.ClaimVerify.checkOneProjModelPair
+  IxCCAiur.IxVM.ClaimVerify.checkMemberProjModelsLoop
+  IxCCAiur.IxVM.ClaimVerify.ctorsTargetingInd
+  IxCCAiur.IxVM.ClaimVerify.modeledBlockProjModelsLoop
+  IxCCAiur.IxVM.ClaimVerify.modeledBlockGuardsOk
+  IxCCAiur.IxVM.ClaimVerify.peelToSortSyntactic
+  IxCCAiur.IxVM.ClaimVerify.peelToSortFuel
+  IxCCAiur.IxVM.ClaimVerify.indResultSort?
+  IxCCAiur.IxVM.ClaimVerify.splitIndBlockCis
+  IxCCAiur.IxVM.ClaimVerify.anyRecLarge
+  IxCCAiur.IxVM.ClaimVerify.checkIndLargeElimAll
+  IxCCAiur.IxVM.ClaimVerify.indBlockLargeElimOk
   IxCCAiur.IxVM.ClaimVerify.collectBlockTypeAndCtorKeysAux
   IxCCAiur.IxVM.ClaimVerify.collectRecBlockMeta
   IxCCAiur.IxVM.ClaimVerify.insertSimpleModels

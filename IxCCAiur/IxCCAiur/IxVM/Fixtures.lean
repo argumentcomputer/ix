@@ -622,7 +622,7 @@ private def sampleModelPayloadBytes : ByteList :=
          cv.type == .forallE (.sort (.param 1)) (.sort (.param 0)) { pw := Ix.Kernel.PropWhen.ifAllZero [1] }
        | _ => false
 
--- Suite 28: Compositional `asmSet` frontier (`IxCCAiur.IxVM.verify` + `runCertifiedKernelTrieFrom`),
+-- Suite 28: Compositional `asmSet` frontier (`IxCCAiur.IxVM.verify` + `runInterleavedWith`),
 -- assumed `.thm` proof-body skipping (`usedRefIdxsOfAssumedWConst`), and syntactic zeta-elimination!
 private def mkSingleLeafTree (leaf : ByteList) : ByteList × ByteList :=
   let bytes : ByteList := .cons 226 (.cons 0 leaf)
@@ -2040,8 +2040,8 @@ private def wAliasedMutsRecConst : WConstant :=
 
 -- 34i (Positive & negative controls — separate pure-recursor `.rPrj` on modeled `iblock`):
 -- 1) Modeled 2-inductive `iblock` with `hasRecr = false` paired with a separate pure-recursor
---    `.muts [.recr r]` block (`rBlk != iblock`) is ACCEPTED by
---    `verifyOneModelWitnessStore` (both `includeContainerRec = false` and `true`).
+--    `.muts [.recr r]` block (`rBlk != iblock`) is ACCEPTED by `verifyOneModelWitnessStore`
+--    (both `includeContainerRec = false` and `true`).
 -- 2) A separate pure-recursor `.rPrj` targeting `wF51BlkAddr` (`hasRecr = true`) is still REJECTED,
 --    preserving F51 alongside `34e`'s inline `.rPrj` rejection.
 private def wModSepIBlkAddr : DigestWords := mkTestAddr 580
@@ -2363,5 +2363,323 @@ private def c1FalseS : Ixon.Constant :=
   collectNestedContainerRefs realBlake3Words bFakeAddr bFakeC bFakeMs == some [listAddr] &&
   (IxCCAiur.IxVM.preloadBlockRefsStore default stMissing [listAddr]).isNone &&
   (IxCCAiur.IxVM.blockIsModeledWithPreloadStore default stMissing bFakeAddr).isNone
+
+/-! ## Suite 35: Modeled-Route Soundness Controls (Self-Ref Rules, Large `Sort u` 1-Ctor, Swapped `projModels`) -/
+
+-- 35a: Canonical modeled recursor-rule grammar (`modeledRuleCanonicalSlot?`,
+-- `modeledRulesCanonicalLoop`, `modeledRecInfosCanonicalLoop`, `convertModelRecBlock`):
+-- accepts canonical mutual + reflexive-indexed rules; rejects self-referential rules (`MColor`),
+-- beta-redex wrappers, non-subterm closed-major IHs, motive heads, and duplicate minor slots.
+#guard
+  let wrapLams : Nat → Ix.Kernel.Expr .anon → Ix.Kernel.Expr .anon :=
+    let rec go : Nat → Ix.Kernel.Expr .anon → Ix.Kernel.Expr .anon
+      | 0, b => b
+      | n + 1, b => .lam (.sort .zero) (go n b) .leanNever
+    go
+  let rKey1 := keyOfAddr default (mkTestAddr 800)
+  let rKey2 := keyOfAddr default (mkTestAddr 801)
+  let cKeyR := keyOfAddr default (mkTestAddr 802)
+  let cKeyB := keyOfAddr default (mkTestAddr 803)
+  let cKeyO := keyOfAddr default (mkTestAddr 804)
+  let recKeys := [rKey1, rKey2]
+  let rlvls : List Ix.Kernel.Level := [.param 0]
+  let goodR : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyR, nfields := 0, ctorParams := 0, fire := .inert, rhs := wrapLams 5 (.bvar 2) }
+  let goodB : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyB, nfields := 0, ctorParams := 0, fire := .inert, rhs := wrapLams 5 (.bvar 1) }
+  let goodO : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyO, nfields := 1, ctorParams := 0, fire := .inert,
+      rhs := wrapLams 6 (Ix.Kernel.Expr.mkAppN (.bvar 1)
+        [.bvar 0, Ix.Kernel.Expr.mkAppN (.const rKey1 rlvls)
+          [.bvar 5, .bvar 4, .bvar 3, .bvar 2, .bvar 1, .bvar 0]]) }
+  let selfRefR : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyR, nfields := 0, ctorParams := 0, fire := .inert,
+      rhs := wrapLams 5 (Ix.Kernel.Expr.mkAppN (.const rKey1 rlvls)
+        [.bvar 4, .bvar 3, .bvar 2, .bvar 1, .bvar 0, .const cKeyR []]) }
+  let redexR : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyR, nfields := 0, ctorParams := 0, fire := .inert,
+      rhs := wrapLams 5 (.app (.lam (.sort .zero) (.bvar 0) .leanNever)
+        (Ix.Kernel.Expr.mkAppN (.const rKey1 rlvls)
+          [.bvar 4, .bvar 3, .bvar 2, .bvar 1, .bvar 0, .const cKeyR []])) }
+  let badIhO : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyO, nfields := 1, ctorParams := 0, fire := .inert,
+      rhs := wrapLams 6 (Ix.Kernel.Expr.mkAppN (.bvar 1)
+        [.bvar 0, Ix.Kernel.Expr.mkAppN (.const rKey1 rlvls)
+          [.bvar 5, .bvar 4, .bvar 3, .bvar 2, .bvar 1, .const cKeyR []]]) }
+  let badMotiveHead : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyR, nfields := 0, ctorParams := 0, fire := .inert, rhs := wrapLams 5 (.bvar 3) }
+  -- Reflexive indexed IH (`Acc`-shaped: `λ α r m h x f, h x f (λ y hlt, R α r m h y (f y hlt))`)
+  let rlvls2 : List Ix.Kernel.Level := [.param 1, .param 0]
+  let accIh : Ix.Kernel.Expr .anon :=
+    .lam (.sort .zero) (.lam (.sort .zero)
+      (Ix.Kernel.Expr.mkAppN (.const rKey1 rlvls2)
+        [.bvar 7, .bvar 6, .bvar 5, .bvar 4, .bvar 1,
+         Ix.Kernel.Expr.mkAppN (.bvar 2) [.bvar 1, .bvar 0]]) .leanNever) .leanNever
+  let accRule : Ix.Kernel.RecRule .anon :=
+    { ctor := cKeyO, nfields := 2, ctorParams := 2, fire := .inert,
+      rhs := wrapLams 6 (Ix.Kernel.Expr.mkAppN (.bvar 2) [.bvar 1, .bvar 0, accIh]) }
+  let ciRec1Good : Ix.Kernel.ConstantInfo .anon :=
+    .recInfo ⟨rKey1, [0], .sort .zero⟩ 5 5 [goodR, goodB]
+  let ciRec2Good : Ix.Kernel.ConstantInfo .anon :=
+    .recInfo ⟨rKey2, [0], .sort .zero⟩ 5 5 [goodO]
+  let ciRec1SelfRef : Ix.Kernel.ConstantInfo .anon :=
+    .recInfo ⟨rKey1, [0], .sort .zero⟩ 5 5 [selfRefR, goodB]
+  -- Wire-level `convertModelRecBlock` check on forged self-ref vs canonical mutual `WRec`
+  let recBlkAddr := mkTestAddr 810
+  let ctorRAddr := mkTestAddr 811
+  let wrapWLams : Nat → WExpr → WExpr :=
+    let rec goW : Nat → WExpr → WExpr
+      | 0, b => b
+      | n + 1, b => .lam (.sort 0) (goW n b)
+    goW
+  let mkAppW : WExpr → List WExpr → WExpr :=
+    let rec goA : WExpr → List WExpr → WExpr
+      | f, [] => f
+      | f, a :: rest => goA (.app f a) rest
+    goA
+  let wRecSelfRef : WRec :=
+    { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0, motives := 2, minors := 4,
+      typ := .sort 0,
+      rules := [
+        { fields := 0,
+          rhs := wrapWLams 6 (mkAppW (.recur 0 (.cons 0 .nil))
+            [.var 5, .var 4, .var 3, .var 2, .var 1, .var 0, .ref 0 .nil]) },
+        { fields := 0, rhs := wrapWLams 6 (.var 2) } ] }
+  let wRecGood1 : WRec :=
+    { wRecSelfRef with
+      rules := [{ fields := 0, rhs := wrapWLams 6 (.var 3) },
+                { fields := 0, rhs := wrapWLams 6 (.var 2) }] }
+  let wRecGood2 : WRec :=
+    { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0, motives := 2, minors := 4,
+      typ := .sort 0,
+      rules := [
+        { fields := 1,
+          rhs := wrapWLams 7 (mkAppW (.var 2)
+            [.var 0, mkAppW (.recur 0 (.cons 0 .nil))
+              [.var 6, .var 5, .var 4, .var 3, .var 2, .var 1, .var 0]]) },
+        { fields := 0, rhs := wrapWLams 6 (.var 0) } ] }
+  let mkRecConst (r1 r2 : WRec) : WConstant :=
+    { info := .muts [.recr r1, .recr r2], sharing := [], refs := [ctorRAddr], univs := [.var 0], binders := [] }
+  let stSelfRef : LoadedEnv :=
+    recordLoadedConst { addr := recBlkAddr, c := mkRecConst wRecSelfRef wRecGood2, hintTag := 0 } default
+  let stGood : LoadedEnv :=
+    recordLoadedConst { addr := recBlkAddr, c := mkRecConst wRecGood1 wRecGood2, hintTag := 0 } default
+  modeledRuleCanonicalSlot? recKeys rlvls 5 3 goodR == some 0 &&
+  modeledRuleCanonicalSlot? recKeys rlvls 5 3 goodB == some 1 &&
+  modeledRuleCanonicalSlot? recKeys rlvls 5 3 goodO == some 2 &&
+  modeledRuleCanonicalSlot? [rKey1] rlvls2 4 1 accRule == some 0 &&
+  (modeledRuleCanonicalSlot? recKeys rlvls 5 3 selfRefR).isNone &&
+  (modeledRuleCanonicalSlot? recKeys rlvls 5 3 redexR).isNone &&
+  (modeledRuleCanonicalSlot? recKeys rlvls 5 3 badIhO).isNone &&
+  (modeledRuleCanonicalSlot? recKeys rlvls 5 3 badMotiveHead).isNone &&
+  (modeledRulesCanonicalLoop recKeys rlvls 5 3 [] [goodR, goodR]).isNone &&
+  modeledRecInfosCanonicalLoop recKeys 0 2 none [] [ciRec1Good, ciRec2Good] &&
+  !modeledRecInfosCanonicalLoop recKeys 0 2 none [] [ciRec1SelfRef, ciRec2Good] &&
+  (convertModelRecBlock default realBlake3Words stSelfRef recBlkAddr 0 [cKeyR, cKeyB]).isNone &&
+  (convertModelRecBlock default realBlake3Words stGood recBlkAddr 0 [cKeyR, cKeyB]).isSome
+
+-- 35b: Large elimination on polymorphic possibly-`Prop` sorts (`indBlockLargeElimOk` +
+-- `runCertifiedKernelTrie`):
+-- 1) `Foo (α : Sort u) : Sort u | mk : α → Foo α` with forged large `Foo.rec.{v,u}` is REJECTED
+--    by `runCertifiedKernelTrie` (even though `checkNativeFast` alone accepted it);
+-- 2) `Foo` with Lean's valid small `Foo.rec.{u}` is ACCEPTED;
+-- 3) 0-field `Sort u` (`MyUnit`), 0-ctor `Sort u` (`MyEmpty`), 1-ctor `Sort u` with `Prop` field
+--    (`Bar`), and 1-ctor `Sort u` with indexed field (`Baz`) all ACCEPT large `rec.{v,u}`;
+-- 4) Mutual 2-type `Sort u` block with large recursor is REJECTED by `indBlockLargeElimOk`.
+#guard
+  let u : Ix.Kernel.Level := .param 0
+  let v : Ix.Kernel.Level := .param 1
+  -- (1) & (2): `Foo (α : Sort u) : Sort u | mk : α → Foo α`
+  let fooK := keyOfAddr default (mkTestAddr 820)
+  let fooMkK := keyOfAddr default (mkTestAddr 821)
+  let fooRecK := keyOfAddr default (mkTestAddr 822)
+  let fooTy : Ix.Kernel.Expr .anon := .forallE (.sort u) (.sort u) .leanNever
+  let fooMkTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort u) (.forallE (.bvar 0) (.app (.const fooK [u]) (.bvar 1)) .leanNever) .leanNever
+  let mkFooRec (isLarge : Bool) : Ix.Kernel.ConstantInfo .anon :=
+    let rlps := if isLarge then [1, 0] else [0]
+    let elimS : Ix.Kernel.Level := if isLarge then v else .zero
+    let motTy : Ix.Kernel.Expr .anon := .forallE (.app (.const fooK [u]) (.bvar 0)) (.sort elimS) .leanNever
+    let minTy : Ix.Kernel.Expr .anon :=
+      .forallE (.bvar 1) (.app (.bvar 1) (.app (.app (.const fooMkK [u]) (.bvar 2)) (.bvar 0))) .leanNever
+    let recTy : Ix.Kernel.Expr .anon :=
+      .forallE (.sort u) (.forallE motTy (.forallE minTy
+        (.forallE (.app (.const fooK [u]) (.bvar 2)) (.app (.bvar 2) (.bvar 0)) .leanNever) .leanNever) .leanNever) .leanNever
+    let rhs : Ix.Kernel.Expr .anon :=
+      .lam (.sort u) (.lam motTy (.lam minTy (.lam (.bvar 2) (.app (.bvar 1) (.bvar 0)) .leanNever) .leanNever) .leanNever) .leanNever
+    .recInfo ⟨fooRecK, rlps, recTy⟩ 3 3
+      [{ ctor := fooMkK, nfields := 1, ctorParams := 1, fire := .inert, rhs := rhs }]
+  let fooLargeDecl : Ix.Kernel.Declaration .anon :=
+    .indDecl [.indInfo ⟨fooK, [0], fooTy⟩ {}, .ctorInfo ⟨fooMkK, [0], fooMkTy⟩ 1 1, mkFooRec true] 1
+  let fooSmallDecl : Ix.Kernel.Declaration .anon :=
+    .indDecl [.indInfo ⟨fooK, [0], fooTy⟩ {}, .ctorInfo ⟨fooMkK, [0], fooMkTy⟩ 1 1, mkFooRec false] 1
+  -- (3a): `MyUnit.{u} : Sort u | mk : MyUnit` (0 fields, large `MyUnit.rec.{v,u}`)
+  let uK := keyOfAddr default (mkTestAddr 823)
+  let uMkK := keyOfAddr default (mkTestAddr 824)
+  let uRecK := keyOfAddr default (mkTestAddr 825)
+  let uMotTy : Ix.Kernel.Expr .anon := .forallE (.const uK [u]) (.sort v) .leanNever
+  let uMinTy : Ix.Kernel.Expr .anon := .app (.bvar 0) (.const uMkK [u])
+  let uRecTy : Ix.Kernel.Expr .anon :=
+    .forallE uMotTy (.forallE uMinTy (.forallE (.const uK [u]) (.app (.bvar 2) (.bvar 0)) .leanNever) .leanNever) .leanNever
+  let uRhs : Ix.Kernel.Expr .anon := .lam uMotTy (.lam uMinTy (.bvar 0) .leanNever) .leanNever
+  let unitLargeDecl : Ix.Kernel.Declaration .anon :=
+    .indDecl [.indInfo ⟨uK, [0], .sort u⟩ {}, .ctorInfo ⟨uMkK, [0], .const uK [u]⟩ 0 0,
+              .recInfo ⟨uRecK, [1, 0], uRecTy⟩ 2 2
+                [{ ctor := uMkK, nfields := 0, ctorParams := 0, fire := .inert, rhs := uRhs }]] 0
+  -- (3b): `MyEmpty.{u} : Sort u` (0 ctors, large `MyEmpty.rec.{v,u}`)
+  let eK := keyOfAddr default (mkTestAddr 826)
+  let eRecK := keyOfAddr default (mkTestAddr 827)
+  let eMotTy : Ix.Kernel.Expr .anon := .forallE (.const eK [u]) (.sort v) .leanNever
+  let eRecTy : Ix.Kernel.Expr .anon :=
+    .forallE eMotTy (.forallE (.const eK [u]) (.app (.bvar 1) (.bvar 0)) .leanNever) .leanNever
+  let emptyLargeDecl : Ix.Kernel.Declaration .anon :=
+    .indDecl [.indInfo ⟨eK, [0], .sort u⟩ {}, .recInfo ⟨eRecK, [1, 0], eRecTy⟩ 1 1 []] 0
+  -- (3c): `Bar.{u} (α : Sort u) : Sort u | mk : (∀ p : Prop, p → p) → Bar α` (Prop field, large)
+  let bK := keyOfAddr default (mkTestAddr 828)
+  let bMkK := keyOfAddr default (mkTestAddr 829)
+  let bRecK := keyOfAddr default (mkTestAddr 830)
+  let propTaut : Ix.Kernel.Expr .anon :=
+    .forallE (.sort .zero) (.forallE (.bvar 0) (.bvar 1) .leanNever) .leanNever
+  let bMkTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort u) (.forallE propTaut (.app (.const bK [u]) (.bvar 1)) .leanNever) .leanNever
+  let bMotTy : Ix.Kernel.Expr .anon := .forallE (.app (.const bK [u]) (.bvar 0)) (.sort v) .leanNever
+  let bMinTy : Ix.Kernel.Expr .anon :=
+    .forallE propTaut (.app (.bvar 1) (.app (.app (.const bMkK [u]) (.bvar 2)) (.bvar 0))) .leanNever
+  let bRecTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort u) (.forallE bMotTy (.forallE bMinTy
+      (.forallE (.app (.const bK [u]) (.bvar 2)) (.app (.bvar 2) (.bvar 0)) .leanNever) .leanNever) .leanNever) .leanNever
+  let bRhs : Ix.Kernel.Expr .anon :=
+    .lam (.sort u) (.lam bMotTy (.lam bMinTy (.lam propTaut (.app (.bvar 1) (.bvar 0)) .leanNever) .leanNever) .leanNever) .leanNever
+  let barLargeDecl : Ix.Kernel.Declaration .anon :=
+    .indDecl [.indInfo ⟨bK, [0], fooTy⟩ {}, .ctorInfo ⟨bMkK, [0], bMkTy⟩ 1 1,
+              .recInfo ⟨bRecK, [1, 0], bRecTy⟩ 3 3
+                [{ ctor := bMkK, nfields := 1, ctorParams := 1, fire := .inert, rhs := bRhs }]] 1
+  -- (3d): `Baz.{u} (α : Sort u) : α → Sort u | mk (a : α) : Baz α a` (indexed field, large)
+  let zK := keyOfAddr default (mkTestAddr 831)
+  let zMkK := keyOfAddr default (mkTestAddr 832)
+  let zRecK := keyOfAddr default (mkTestAddr 833)
+  let zTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort u) (.forallE (.bvar 0) (.sort u) .leanNever) .leanNever
+  let zMkTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort u) (.forallE (.bvar 0)
+      (.app (.app (.const zK [u]) (.bvar 1)) (.bvar 0)) .leanNever) .leanNever
+  let zMotTy : Ix.Kernel.Expr .anon :=
+    .forallE (.bvar 0) (.forallE (.app (.app (.const zK [u]) (.bvar 1)) (.bvar 0)) (.sort v) .leanNever) .leanNever
+  let zMinTy : Ix.Kernel.Expr .anon :=
+    .forallE (.bvar 1) (.app (.app (.bvar 1) (.bvar 0))
+      (.app (.app (.const zMkK [u]) (.bvar 2)) (.bvar 0))) .leanNever
+  let zRecTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort u) (.forallE zMotTy (.forallE zMinTy
+      (.forallE (.bvar 2) (.forallE (.app (.app (.const zK [u]) (.bvar 3)) (.bvar 0))
+        (.app (.app (.bvar 3) (.bvar 1)) (.bvar 0)) .leanNever) .leanNever) .leanNever) .leanNever) .leanNever
+  let zRhs : Ix.Kernel.Expr .anon :=
+    .lam (.sort u) (.lam zMotTy (.lam zMinTy (.lam (.bvar 2) (.app (.bvar 1) (.bvar 0)) .leanNever) .leanNever) .leanNever) .leanNever
+  let bazLargeDecl : Ix.Kernel.Declaration .anon :=
+    .indDecl [.indInfo ⟨zK, [0], zTy⟩ {}, .ctorInfo ⟨zMkK, [0], zMkTy⟩ 1 1,
+              .recInfo ⟨zRecK, [1, 0], zRecTy⟩ 4 3
+                [{ ctor := zMkK, nfields := 1, ctorParams := 1, fire := .inert, rhs := zRhs }]] 1
+  -- (4): Mutual 2-type `Sort u` block with large recursor rejected by `indBlockLargeElimOk`
+  let m1K := keyOfAddr default (mkTestAddr 834)
+  let m2K := keyOfAddr default (mkTestAddr 835)
+  let mRec1K := keyOfAddr default (mkTestAddr 836)
+  let mRec2K := keyOfAddr default (mkTestAddr 837)
+  let mutLargeCis : List (Ix.Kernel.ConstantInfo .anon) :=
+    [.indInfo ⟨m1K, [0], .sort u⟩ {}, .indInfo ⟨m2K, [0], .sort u⟩ {},
+     .recInfo ⟨mRec1K, [1, 0], .sort .zero⟩ 2 2 [], .recInfo ⟨mRec2K, [1, 0], .sort .zero⟩ 2 2 []]
+  (runCertifiedKernelTrie false [] [fooLargeDecl]).isNone &&
+  (runCertifiedKernelTrie false [] [fooSmallDecl]).isSome &&
+  (runCertifiedKernelTrie false [] [unitLargeDecl]).isSome &&
+  (runCertifiedKernelTrie false [] [emptyLargeDecl]).isSome &&
+  (runCertifiedKernelTrie false [] [barLargeDecl]).isSome &&
+  (runCertifiedKernelTrie false [] [bazLargeDecl]).isSome &&
+  !indBlockLargeElimOk Ix.Kernel.KeyTrie.empty true mutLargeCis
+
+-- 35c: `projModels` channel-7 tail fail-closed (`insertProjModelsIfPresent`) AND syntactic
+-- field-`i` binding (`modeledBlockProjModelsLoop`):
+-- 1) `insertProjModelsIfPresent` rejects truncated tails (1 of 2 pairs; 1 of 2 eligible members),
+--    extra trailing bytes after valid pairs, and non-empty tails when 0 members are eligible;
+-- 2) `modeledBlockProjModelsLoop` accepts canonical `(proj_0, proj_0.iota)` + `(proj_1, proj_1.iota)`
+--    and rejects swapped `projModels[0]`/`[1]`, missing half-pairs, wrong constructor heads, and
+--    mismatched binder domains.
+#guard
+  let mkInd (sortIdx nFields : Nat) : WMutConst :=
+    .indc { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort sortIdx,
+            ctors := [{ isUnsafe := false, lvls := 0, cidx := 0, params := 0,
+                        fields := nFields, listedModes := false, fieldModes := .nil,
+                        typ := .recur 0 .nil }] }
+  let dummyC : WConstant :=
+    { info := .muts [], sharing := [], refs := [], univs := [.zero, .succ .zero], binders := [] }
+  let tKey1 := keyOfAddr default (mkTestAddr 840)
+  let tKey2 := keyOfAddr default (mkTestAddr 841)
+  let p0 := mkTestAddr 842; let i0 := mkTestAddr 843
+  let p1 := mkTestAddr 844; let i1 := mkTestAddr 845
+  let advSet := addrSetInsertList .empty [p0, i0, p1, i1]
+  let blkA := mkTestAddr 840; let recA := mkTestAddr 841
+  let twoAddrs := prependDigestWords p0 (digestWordsToByteList i0)
+  let fourAddrs := prependDigestWords p0 (prependDigestWords i0 (prependDigestWords p1 (digestWordsToByteList i1)))
+  let extraByte := prependDigestWords p0 (prependDigestWords i0 (prependDigestWords p1 (prependDigestWords i1 (.cons 7 .nil))))
+  let okEmpty := (insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1] [mkInd 1 2] .nil).isSome
+  let rejTruncOne := (insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1] [mkInd 1 2] twoAddrs).isNone
+  let rejTruncTwoMems := (insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1, tKey2] [mkInd 1 1, mkInd 1 1] twoAddrs).isNone
+  let rejExtraTrailing := (insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1] [mkInd 1 2] extraByte).isNone
+  let rejNoEligNonEmpty := (insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1] [mkInd 0 2] twoAddrs).isNone
+  let okExact := (insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1] [mkInd 1 2] fourAddrs).isSome
+  -- Syntactic field-`i` binding on 2-field structure `S`
+  let sK := keyOfAddr default (mkTestAddr 850)
+  let sMkK := keyOfAddr default (mkTestAddr 851)
+  let otherMkK := keyOfAddr default (mkTestAddr 852)
+  let sMkTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort .zero) (.forallE (.sort .zero) (.const sK []) .leanNever) .leanNever
+  let sMkModTy : Ix.Kernel.Expr .anon :=
+    .forallE (.sort .zero) (.forallE (.sort .zero) (.const (Ix.Kernel.auxKey sK .model) []) .leanNever) .leanNever
+  let sBlock : List (Ix.Kernel.ConstantInfo .anon) :=
+    [.indInfo ⟨sK, [], .sort (.succ .zero)⟩ {}, .ctorInfo ⟨sMkK, [], sMkTy⟩ 0 2]
+  let mkProjIo (pKey cModKey : Ix.Kernel.Key .anon) (dom0 : Ix.Kernel.Expr .anon) (rhsIdx : Nat) :
+      Ix.Kernel.ConstantInfo .anon :=
+    let spine := Ix.Kernel.Expr.mkAppN (.const cModKey []) [.bvar 1, .bvar 0]
+    let lhs := .app (.const pKey []) spine
+    let eqBody := Ix.Kernel.Expr.mkAppN (.const Ix.Kernel.eqName [.succ .zero])
+      [.sort .zero, lhs, .bvar rhsIdx]
+    .thmInfo ⟨Ix.Kernel.auxKey pKey .projIota, [],
+      .forallE dom0 (.forallE (.sort .zero) eqBody .leanNever) .leanNever⟩ (.sort .zero)
+  let p0K := Ix.Kernel.projModelName sK 0
+  let p1K := Ix.Kernel.projModelName sK 1
+  let cModCi : Ix.Kernel.ConstantInfo .anon :=
+    .defnInfo ⟨Ix.Kernel.auxKey sMkK .model, [], sMkModTy⟩ (.sort .zero) .abbrev
+  let p0Def : Ix.Kernel.ConstantInfo .anon := .defnInfo ⟨p0K, [], .sort .zero⟩ (.sort .zero) .abbrev
+  let p1Def : Ix.Kernel.ConstantInfo .anon := .defnInfo ⟨p1K, [], .sort .zero⟩ (.sort .zero) .abbrev
+  let tBase := Ix.Kernel.FinalTrie.overlay Ix.Kernel.KeyTrie.empty cModCi
+  let tGood :=
+    Ix.Kernel.FinalTrie.overlay
+      (Ix.Kernel.FinalTrie.overlay
+        (Ix.Kernel.FinalTrie.overlay
+          (Ix.Kernel.FinalTrie.overlay tBase p0Def)
+          (mkProjIo p0K (Ix.Kernel.auxKey sMkK .model) (.sort .zero) 1))
+        p1Def)
+      (mkProjIo p1K (Ix.Kernel.auxKey sMkK .model) (.sort .zero) 0)
+  let tSwapped :=
+    Ix.Kernel.FinalTrie.overlay
+      (Ix.Kernel.FinalTrie.overlay
+        (Ix.Kernel.FinalTrie.overlay
+          (Ix.Kernel.FinalTrie.overlay tBase p0Def)
+          (mkProjIo p0K (Ix.Kernel.auxKey sMkK .model) (.sort .zero) 0))
+        p1Def)
+      (mkProjIo p1K (Ix.Kernel.auxKey sMkK .model) (.sort .zero) 1)
+  let tHalfPair := Ix.Kernel.FinalTrie.overlay tBase p0Def
+  let tWrongCtor :=
+    Ix.Kernel.FinalTrie.overlay
+      (Ix.Kernel.FinalTrie.overlay tBase p0Def)
+      (mkProjIo p0K (Ix.Kernel.auxKey otherMkK .model) (.sort .zero) 1)
+  let tWrongDom :=
+    Ix.Kernel.FinalTrie.overlay
+      (Ix.Kernel.FinalTrie.overlay tBase p0Def)
+      (mkProjIo p0K (Ix.Kernel.auxKey sMkK .model) (.sort (.succ .zero)) 1)
+  okEmpty && rejTruncOne && rejTruncTwoMems && rejExtraTrailing && rejNoEligNonEmpty && okExact &&
+  modeledBlockProjModelsLoop tBase 0 sBlock sBlock &&
+  modeledBlockProjModelsLoop tGood 0 sBlock sBlock &&
+  !modeledBlockProjModelsLoop tSwapped 0 sBlock sBlock &&
+  !modeledBlockProjModelsLoop tHalfPair 0 sBlock sBlock &&
+  !modeledBlockProjModelsLoop tWrongCtor 0 sBlock sBlock &&
+  !modeledBlockProjModelsLoop tWrongDom 0 sBlock sBlock
 
 end IxCCAiur.IxVM.Fixtures
