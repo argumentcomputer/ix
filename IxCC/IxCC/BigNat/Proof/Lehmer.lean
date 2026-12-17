@@ -103,9 +103,42 @@ private theorem wf_linCombSubLoop (x y : Array UInt64) (u v : UInt64)
     dsimp only at hr
     exact ih _ _ _ _ hr
 
+private theorem linCombSubLoopFast_eq (x y : Array UInt64) (u v : UInt64) (m n : Nat)
+    (hx : m ≤ x.size) (hy : m ≤ y.size) (hmn : m ≤ n) (i : Nat)
+    (mc sc : UInt64) (acc : Array UInt64) :
+    linCombSubLoopFast x y u v m n hx hy i mc sc acc =
+      linCombSubLoop x y u v i mc sc acc (n - i) := by
+  unfold linCombSubLoopFast
+  split
+  · rename_i hi
+    have hsub : n - i = (n - (i + 1)) + 1 := by omega
+    rw [hsub]
+    unfold linCombSubLoop
+    have hgx : getLimb x i = x[i]'(by omega) := by unfold getLimb; simp [show i < x.size by omega]
+    have hgy : getLimb y i = y[i]'(by omega) := by unfold getLimb; simp [show i < y.size by omega]
+    rw [hgx, hgy]
+    exact linCombSubLoopFast_eq x y u v m n hx hy hmn (i + 1) _ _ _
+  · rfl
+termination_by m - i
+
+private theorem linCombSub_eq_loop (u : UInt64) (x : Array UInt64) (v : UInt64) (y : Array UInt64) :
+    linCombSub u x v y =
+      let n := if x.size ≤ y.size then y.size else x.size
+      linCombSubLoop x y u v 0 0 0 (Array.mkEmpty (n + 1)) n := by
+  unfold linCombSub
+  split
+  · rename_i h
+    rw [linCombSubLoopFast_eq x y u v x.size y.size (Nat.le_refl _) h h]
+    simp
+  · rename_i h
+    rw [linCombSubLoopFast_eq x y u v y.size x.size (Nat.le_of_not_ge h) (Nat.le_refl _)
+      (Nat.le_of_not_ge h)]
+    simp
+
 theorem wf_linCombSub {u : UInt64} {x : Array UInt64} {v : UInt64} {y r : Array UInt64}
-    (hr : linCombSub u x v y = some r) : WF r :=
-  wf_linCombSubLoop x y u v 0 0 0 _ _ hr
+    (hr : linCombSub u x v y = some r) : WF r := by
+  rw [linCombSub_eq_loop] at hr
+  exact wf_linCombSubLoop x y u v 0 0 0 _ _ hr
 
 private theorem linCombSubLoop_spec (x y : Array UInt64) (u v : UInt64) (i rem : Nat)
     (mc sc : UInt64) (acc : Array UInt64) (hsz : acc.size = i)
@@ -225,7 +258,7 @@ theorem linCombSub_spec {u : UInt64} {x : Array UInt64} {v : UInt64} {y r : Arra
     (hr : linCombSub u x v y = some r) :
     WF r ∧ toNat r + v.toNat * toNat y = u.toNat * toNat x := by
   refine ⟨wf_linCombSub hr, ?_⟩
-  unfold linCombSub at hr
+  rw [linCombSub_eq_loop] at hr
   dsimp only at hr
   let n := if x.size ≤ y.size then y.size else x.size
   have hxle : x.size ≤ n := by dsimp [n]; split <;> omega
@@ -244,6 +277,77 @@ def LehmerMat.Unimod (m : LehmerMat) : Prop :=
   if m.even then m.u00.toNat * m.u11.toNat = m.u01.toNat * m.u10.toNat + 1
   else m.u01.toNat * m.u10.toNat = m.u00.toNat * m.u11.toNat + 1
 
+private theorem unimod_step {u00 u01 u10 u11 new10 new11 : UInt64} {even : Bool} {q : Nat}
+    (huni : LehmerMat.Unimod { u00, u01, u10, u11, even })
+    (h10 : new10.toNat = q * u10.toNat + u00.toNat)
+    (h11 : new11.toNat = q * u11.toNat + u01.toNat) :
+    LehmerMat.Unimod { u00 := u10, u01 := u11, u10 := new10, u11 := new11, even := !even } := by
+  unfold LehmerMat.Unimod at huni ⊢
+  have hprod1 : u11.toNat * new10.toNat =
+      q * (u10.toNat * u11.toNat) + u00.toNat * u11.toNat := by
+    rw [h10, Nat.mul_add]
+    have ha : u11.toNat * (q * u10.toNat) = q * (u10.toNat * u11.toNat) := by ac_rfl
+    have hb : u11.toNat * u00.toNat = u00.toNat * u11.toNat := Nat.mul_comm _ _
+    rw [ha, hb]
+  have hprod2 : u10.toNat * new11.toNat =
+      q * (u10.toNat * u11.toNat) + u01.toNat * u10.toNat := by
+    rw [h11, Nat.mul_add]
+    have ha : u10.toNat * (q * u11.toNat) = q * (u10.toNat * u11.toNat) := by ac_rfl
+    have hb : u10.toNat * u01.toNat = u01.toNat * u10.toNat := Nat.mul_comm _ _
+    rw [ha, hb]
+  cases even
+  · simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false] at huni ⊢
+    rw [hprod2, hprod1]; omega
+  · simp only [↓reduceIte, Bool.not_true, Bool.false_eq_true] at huni ⊢
+    rw [hprod1, hprod2]; omega
+
+private theorem addCarryOut_toNat_zero {a b c : UInt64} (h : IxMP.Word.addCarryOut a b c = 0) :
+    (IxMP.Word.addCarryOut a b c).toNat = 0 := by
+  rw [h]; rfl
+
+private theorem lehmer_q1_eq {a b : UInt64} (hc : IxMP.Word.addCarryOut a b 0 = 0) :
+    (IxMP.Word.addCarryLo a b 0).toNat = 1 * a.toNat + b.toNat := by
+  have hs := IxMP.Word.addCarry_spec a b 0
+  have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
+  rw [hz, addCarryOut_toNat_zero hc] at hs
+  omega
+
+private theorem lehmer_q2_eq {a b : UInt64}
+    (hc : IxMP.Word.addCarryOut a a 0 + IxMP.Word.addCarryOut (IxMP.Word.addCarryLo a a 0) b 0 = 0) :
+    (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo a a 0) b 0).toNat = 2 * a.toNat + b.toNat := by
+  have h1 := IxMP.Word.addCarry_spec a a 0
+  have h2 := IxMP.Word.addCarry_spec (IxMP.Word.addCarryLo a a 0) b 0
+  have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
+  rw [hz, Nat.add_zero] at h1 h2
+  have ha : a.toNat < 2 ^ 64 := uint64_toNat_lt a
+  have hb : b.toNat < 2 ^ 64 := uint64_toNat_lt b
+  have hlo : (IxMP.Word.addCarryLo a a 0).toNat < 2 ^ 64 := uint64_toNat_lt _
+  have hc1_le : (IxMP.Word.addCarryOut a a 0).toNat ≤ 1 := by omega
+  have hc2_le : (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo a a 0) b 0).toNat ≤ 1 := by omega
+  have hsum := congrArg UInt64.toNat hc
+  rw [UInt64.toNat_add, UInt64.toNat_zero] at hsum
+  have hmod : ((IxMP.Word.addCarryOut a a 0).toNat +
+      (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo a a 0) b 0).toNat) % 2 ^ 64 =
+      (IxMP.Word.addCarryOut a a 0).toNat +
+      (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo a a 0) b 0).toNat :=
+    Nat.mod_eq_of_lt (by omega)
+  rw [hmod] at hsum
+  have hc1 : (IxMP.Word.addCarryOut a a 0).toNat = 0 := by omega
+  have hc2 : (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo a a 0) b 0).toNat = 0 := by omega
+  rw [hc1, Nat.zero_mul, Nat.add_zero] at h1
+  rw [hc2, Nat.zero_mul, Nat.add_zero] at h2
+  omega
+
+private theorem eq_zero_of_not_or3_bne {a b : UInt64} {c : Bool}
+    (h : ¬((a != 0 || b != 0 || c) = true)) : a = 0 ∧ b = 0 := by
+  constructor
+  · by_cases h0 : a == 0
+    · exact eq_of_beq h0
+    · exfalso; apply h; simp [bne, h0]
+  · by_cases h0 : b == 0
+    · exact eq_of_beq h0
+    · exfalso; apply h; simp [bne, h0]
+
 private theorem lehmer128Loop_unimod (ah al bh bl u00 u01 u10 u11 : UInt64)
     (even : Bool) (fuel : Nat)
     (huni : LehmerMat.Unimod { u00, u01, u10, u11, even }) :
@@ -254,60 +358,52 @@ private theorem lehmer128Loop_unimod (ah al bh bl u00 u01 u10 u11 : UInt64)
     unfold lehmer128Loop
     split
     · exact huni
-    · cases lehmerQuotRem128 ah al bh bl with
-      | none => exact huni
-      | some qrr =>
-        rcases qrr with ⟨q, rh, rl⟩
-        dsimp only
-        split
-        · exact huni
-        · have hm10 := mulAddCarry64_spec q u10 u00 0
-          rcases h10 : mulAddCarry64 q u10 u00 0 with ⟨new10, hi10⟩
-          rw [h10] at hm10
-          have hm11 := mulAddCarry64_spec q u11 u01 0
-          rcases h11 : mulAddCarry64 q u11 u01 0 with ⟨new11, hi11⟩
-          rw [h11] at hm11
-          dsimp only at hm10 hm11 ⊢
-          split
+    · dsimp only
+      split
+      · exact huni
+      · split
+        · split
           · exact huni
           · rename_i hnoovf
-            have hhi10 : hi10 = 0 := by
-              by_cases h0 : hi10 == 0
-              · exact eq_of_beq h0
-              · exfalso; apply hnoovf; simp [bne, h0]
-            have hhi11 : hi11 = 0 := by
-              by_cases h0 : hi11 == 0
-              · exact eq_of_beq h0
-              · exfalso; apply hnoovf; simp [bne, h0]
-            subst hhi10; subst hhi11
-            have h0 : (0 : UInt64).toNat = 0 := rfl
-            rw [h0, Nat.zero_mul, Nat.add_zero, Nat.add_zero] at hm10 hm11
+            obtain ⟨h10, h11⟩ := eq_zero_of_not_or3_bne hnoovf
             split
+            · exact ih _ _ _ _ _ _ _ _ _ (unimod_step huni (lehmer_q1_eq h10) (lehmer_q1_eq h11))
             · exact huni
-            · have hstep : LehmerMat.Unimod { u00 := u10, u01 := u11, u10 := new10, u11 := new11, even := !even } := by
-                unfold LehmerMat.Unimod at huni ⊢
-                have hprod1 : u11.toNat * new10.toNat =
-                    q.toNat * (u10.toNat * u11.toNat) + u00.toNat * u11.toNat := by
-                  rw [hm10, Nat.mul_add]
-                  have ha : u11.toNat * (q.toNat * u10.toNat) = q.toNat * (u10.toNat * u11.toNat) := by ac_rfl
-                  have hb : u11.toNat * u00.toNat = u00.toNat * u11.toNat := Nat.mul_comm _ _
-                  rw [ha, hb]
-                have hprod2 : u10.toNat * new11.toNat =
-                    q.toNat * (u10.toNat * u11.toNat) + u01.toNat * u10.toNat := by
-                  rw [hm11, Nat.mul_add]
-                  have ha : u10.toNat * (q.toNat * u11.toNat) = q.toNat * (u10.toNat * u11.toNat) := by ac_rfl
-                  have hb : u10.toNat * u01.toNat = u01.toNat * u10.toNat := Nat.mul_comm _ _
-                  rw [ha, hb]
-                cases even
-                · simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false] at huni ⊢
-                  rw [hprod2, hprod1]; omega
-                · simp only [↓reduceIte, Bool.not_true, Bool.false_eq_true] at huni ⊢
-                  rw [hprod1, hprod2]; omega
-              split <;> split
-              · exact ih _ _ _ _ _ _ _ _ _ hstep
+        · split
+          · split
+            · exact huni
+            · rename_i hnoovf
+              obtain ⟨h10, h11⟩ := eq_zero_of_not_or3_bne hnoovf
+              split
+              · exact ih _ _ _ _ _ _ _ _ _ (unimod_step huni (lehmer_q2_eq h10) (lehmer_q2_eq h11))
               · exact huni
-              · exact ih _ _ _ _ _ _ _ _ _ hstep
+          · cases lehmerSmallQuotLoop ah al bh bl
+                (IxMP.Word.subBorrowLo (IxMP.Word.subBorrowLo ah bh (IxMP.Word.subBorrowOut al bl 0))
+                  bh (IxMP.Word.subBorrowOut (IxMP.Word.subBorrowLo al bl 0) bl 0))
+                (IxMP.Word.subBorrowLo (IxMP.Word.subBorrowLo al bl 0) bl 0) 3 1 with
+            | none => exact huni
+            | some qrr =>
+              rcases qrr with ⟨q, rh, rl⟩
+              dsimp only
+              split
               · exact huni
+              · have hm10 := mulAddCarry64_spec q u10 u00 0
+                rcases h10 : mulAddCarry64 q u10 u00 0 with ⟨new10, hi10⟩
+                rw [h10] at hm10
+                have hm11 := mulAddCarry64_spec q u11 u01 0
+                rcases h11 : mulAddCarry64 q u11 u01 0 with ⟨new11, hi11⟩
+                rw [h11] at hm11
+                dsimp only at hm10 hm11 ⊢
+                split
+                · exact huni
+                · rename_i hnoovf
+                  obtain ⟨hhi10, hhi11⟩ := eq_zero_of_not_or3_bne hnoovf
+                  subst hhi10; subst hhi11
+                  have h0 : (0 : UInt64).toNat = 0 := rfl
+                  rw [h0, Nat.zero_mul, Nat.add_zero, Nat.add_zero] at hm10 hm11
+                  split
+                  · exact ih _ _ _ _ _ _ _ _ _ (unimod_step huni hm10 hm11)
+                  · exact huni
 
 /-! ### Unimodular GCD Preservation (`Nat.gcd`) -/
 

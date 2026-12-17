@@ -1344,10 +1344,11 @@ constructors, and the recursors of `Nat` and `Bool`, which separate numerals and
 `Bool` constructors in a model. -/
 
 /-- **The closure the entries' grounding runs on**: what the entries and the enumeration pins of
-the first entry's result reach (untrusted: the checks verify what it returns). -/
+the first entry's result reach, extended by F6a's materialized array/list constructors
+(`slWithArraysP`) (untrusted: the checks verify what it returns). -/
 def natEntryClosure (src : Program) : List (Lam.Prim × CId × CId) → List CId
   | [] => []
-  | (_, e, _) :: rest => closureOfExt src e (rest.map (·.2.1))
+  | (_, e, _) :: rest => slWithArraysP src (closureOfExt src e (rest.map (·.2.1)))
 
 /-- The first-order result type of an entry of `op`: the pinned `Bool` at a comparison, `Nat`
 otherwise. -/
@@ -1385,7 +1386,7 @@ def groundNatEntriesParts (src : Program) (ann : Src.Relevance.Ann)
    ("litDefs", fun _ => litDefsB env),
    ("instCheck", fun _ => instCheckB src env κ lpsOf (E.map (·.2.1)) Inst),
    ("headRegime", fun _ => headRegimeSBL src env κ lpsOf ann Sl),
-   ("bigNatOk", fun _ => bigNatOkPB src ann Inst),
+   ("arrOk", fun _ => arrOkCtorPB src ann Inst),
    ("eqBasis", fun _ => eqBasisB env),
    ("boolBasis", fun _ => boolBasisPB env),
    ("natRec", fun _ => natRecPB env),
@@ -1401,7 +1402,7 @@ def groundOkNatEntriesB (src : Program) (ann : Src.Relevance.Ann)
   litDefsB env &&
   instCheckB src env κ lpsOf (E.map (·.2.1)) Inst &&
   headRegimeSBL src env κ lpsOf ann Sl &&
-  bigNatOkPB src ann Inst &&
+  arrOkCtorPB src ann Inst &&
   eqBasisB env &&
   boolBasisPB env &&
   natRecPB env &&
@@ -1415,7 +1416,7 @@ theorem groundOkNatEntriesB_sound {src : Program} {ann : Src.Relevance.Ann}
     groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) = true ∧
     noCanonAB src env κ Sl = true ∧ litDefsB env = true ∧
     instCheckB src env κ lpsOf (E.map (·.2.1)) Inst = true ∧
-    headRegimeSBL src env κ lpsOf ann Sl = true ∧ bigNatOkPB src ann Inst = true ∧
+    headRegimeSBL src env κ lpsOf ann Sl = true ∧ arrOkCtorPB src ann Inst = true ∧
     eqBasisB env = true ∧ boolBasisPB env = true ∧ natRecPB env = true ∧
     boolRecPB env = true ∧ ∀ x ∈ E, natEntryOkB src ann κ Sl env x = true := by
   simp only [groundOkNatEntriesB, Bool.and_eq_true, List.all_eq_true] at h
@@ -1616,7 +1617,7 @@ def groundNatEntriesRefusal (src : Program) (ann : Src.Relevance.Ann)
     | "check" =>
       let whole := natEntryCoreMisses src env κ lpsOf ann Sl aux
       let per := E.filterMap fun (op, e, _) =>
-        match natEntryCoreMisses src env κ lpsOf ann (closureOfExt src e) aux with
+        match natEntryCoreMisses src env κ lpsOf ann (slWithArraysP src (closureOfExt src e)) aux with
         | [] => none
         | ms => some s!"{repr op} (c{e}): {", ".intercalate ms}"
       let keys := if auxFound then "" else " (no array keys found: `arrayAuxOfEnv?` failed)"
@@ -1641,7 +1642,7 @@ def groundNatEntries (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Rel
     if budgetB src k.acc.env κ Sl then
       let lpsOf := lpsMap k.acc.env κ
       let walk := instWalk src (E.map (·.2.1)) instFuel
-      let Inst := walk.getD []
+      let Inst := instWithArraysP src (walk.getD [])
       let key : Ixon.Address → Option KKey :=
         fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
       let auxP := arrayAuxOfEnv? k.acc.env key

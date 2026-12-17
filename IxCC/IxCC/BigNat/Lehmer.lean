@@ -100,13 +100,41 @@ def linCombSubLoop (x y : Array UInt64) (u v : UInt64) (i : Nat)
     let subCarry' := qHi + c2 + b2
     linCombSubLoop x y u v (i + 1) mulCarry' subCarry' (acc.push diff) rem
 
+/-- Proof-indexed fast path for `linCombSubLoop` over the shared prefix `0 ≤ i < m`,
+handing any remaining `n - i` limbs to `linCombSubLoop`. -/
+def linCombSubLoopFast (x y : Array UInt64) (u v : UInt64) (m n : Nat)
+    (hx : m ≤ x.size) (hy : m ≤ y.size) (i : Nat)
+    (mulCarry subCarry : UInt64) (acc : Array UInt64) : Option (Array UInt64) :=
+  if hi : i < m then
+    let xLimb := x[i]'(by omega)
+    let yLimb := y[i]'(by omega)
+    let pLo := IxMP.Word.mulWideLo u xLimb
+    let pHi := IxMP.Word.mulWideHi u xLimb
+    let sLo := IxMP.Word.addCarryLo pLo mulCarry 0
+    let c1 := IxMP.Word.addCarryOut pLo mulCarry 0
+    let mulCarry' := pHi + c1
+    let qLo := IxMP.Word.mulWideLo v yLimb
+    let qHi := IxMP.Word.mulWideHi v yLimb
+    let r1 := IxMP.Word.addCarryLo qLo subCarry 0
+    let c2 := IxMP.Word.addCarryOut qLo subCarry 0
+    let diff := IxMP.Word.subBorrowLo sLo r1 0
+    let b2 := IxMP.Word.subBorrowOut sLo r1 0
+    let subCarry' := qHi + c2 + b2
+    linCombSubLoopFast x y u v m n hx hy (i + 1) mulCarry' subCarry' (acc.push diff)
+  else
+    linCombSubLoop x y u v i mulCarry subCarry acc (n - i)
+termination_by m - i
+
 /-- Single-pass linear combination `u * x - v * y` (`@[borrowed] x`, `@[borrowed] y`).
 Returns `some res` with `WF res` and `toNat res + v.toNat * toNat y = u.toNat * toNat x`
 when nonnegative, or `none` when `u * x < v * y`. -/
 def linCombSub (u : UInt64) (x : Array UInt64) (v : UInt64) (y : Array UInt64) :
     Option (Array UInt64) :=
-  let n := if x.size ≤ y.size then y.size else x.size
-  linCombSubLoop x y u v 0 0 0 (Array.mkEmpty (n + 1)) n
+  if h : x.size ≤ y.size then
+    linCombSubLoopFast x y u v x.size y.size (Nat.le_refl _) h 0 0 0 (Array.mkEmpty (y.size + 1))
+  else
+    linCombSubLoopFast x y u v y.size x.size (Nat.le_of_not_ge h) (Nat.le_refl _) 0 0 0
+      (Array.mkEmpty (x.size + 1))
 
 /-! ### 128-Bit Double-Word Arithmetic & Lehmer Matrix Extraction -/
 
@@ -211,32 +239,72 @@ a fast subtraction path for small quotients `q ∈ {1, 2, 3}` (~68% of Euclidean
 def lehmerQuotRem128 (ah al bh bl : UInt64) : Option (UInt64 × UInt64 × UInt64) :=
   lehmerSmallQuotLoop ah al bh bl ah al 1 3
 
+/-- Jebelean exact double-word stopping criterion for a candidate Lehmer step. -/
+@[inline] def lehmerCheckOk (bh bl rh rl u10 u11 new10 new11 : UInt64) (even : Bool) : Bool :=
+  let dl := IxMP.Word.subBorrowLo bl rl 0
+  let ba := IxMP.Word.subBorrowOut bl rl 0
+  let dh := IxMP.Word.subBorrowLo bh rh ba
+  let bDiff := IxMP.Word.subBorrowOut bh rh ba
+  if bDiff != 0 then false
+  else if even then
+    (rh != 0 || rl >= new11) && (dh != 0 || dl > new10 + u10)
+  else
+    (rh != 0 || rl >= new10) && (dh != 0 || dl > new11 + u11)
+
 /-- 128-bit Lehmer-Jebelean inner cofactor loop (structural recursion on `fuel`;
-`fuel = 100` exceeds the Fibonacci maximum of 92 steps before cofactors hit `2^63`). -/
+`fuel = 100` exceeds the Fibonacci maximum of 92 steps before cofactors hit `2^63`).
+Handles `q ∈ {1, 2}` inline without allocating `Option`/tuple wrappers. -/
 def lehmer128Loop (ah al bh bl u00 u01 u10 u11 : UInt64) (even : Bool) : Nat → LehmerMat
   | 0 => { u00, u01, u10, u11, even }
   | fuel + 1 =>
     if bh == 0 then { u00, u01, u10, u11, even }
     else
-      match lehmerQuotRem128 ah al bh bl with
-      | none => { u00, u01, u10, u11, even }
-      | some (q, rh, rl) =>
-        if q == 0 then { u00, u01, u10, u11, even }
+      let t1l := IxMP.Word.subBorrowLo al bl 0
+      let b1a := IxMP.Word.subBorrowOut al bl 0
+      let t1h := IxMP.Word.subBorrowLo ah bh b1a
+      let b1 := IxMP.Word.subBorrowOut ah bh b1a
+      if b1 != 0 then { u00, u01, u10, u11, even }
+      else if t1h < bh || (t1h == bh && t1l < bl) then
+        let new10 := IxMP.Word.addCarryLo u10 u00 0
+        let hi10 := IxMP.Word.addCarryOut u10 u00 0
+        let new11 := IxMP.Word.addCarryLo u11 u01 0
+        let hi11 := IxMP.Word.addCarryOut u11 u01 0
+        if hi10 != 0 || hi11 != 0 || ((new10 ||| new11) >>> (63 : UInt64)) != 0 then
+          { u00, u01, u10, u11, even }
+        else if lehmerCheckOk bh bl t1h t1l u10 u11 new10 new11 even then
+          lehmer128Loop bh bl t1h t1l u10 u11 new10 new11 (!even) fuel
         else
-          let (new10, hi10) := mulAddCarry64 q u10 u00 0
-          let (new11, hi11) := mulAddCarry64 q u11 u01 0
+          { u00, u01, u10, u11, even }
+      else
+        let t2l := IxMP.Word.subBorrowLo t1l bl 0
+        let b2a := IxMP.Word.subBorrowOut t1l bl 0
+        let t2h := IxMP.Word.subBorrowLo t1h bh b2a
+        if t2h < bh || (t2h == bh && t2l < bl) then
+          let d10 := IxMP.Word.addCarryLo u10 u10 0
+          let c10 := IxMP.Word.addCarryOut u10 u10 0
+          let new10 := IxMP.Word.addCarryLo d10 u00 0
+          let hi10 := c10 + IxMP.Word.addCarryOut d10 u00 0
+          let d11 := IxMP.Word.addCarryLo u11 u11 0
+          let c11 := IxMP.Word.addCarryOut u11 u11 0
+          let new11 := IxMP.Word.addCarryLo d11 u01 0
+          let hi11 := c11 + IxMP.Word.addCarryOut d11 u01 0
           if hi10 != 0 || hi11 != 0 || ((new10 ||| new11) >>> (63 : UInt64)) != 0 then
             { u00, u01, u10, u11, even }
+          else if lehmerCheckOk bh bl t2h t2l u10 u11 new10 new11 even then
+            lehmer128Loop bh bl t2h t2l u10 u11 new10 new11 (!even) fuel
           else
-            let (dh, dl, bDiff) := sub128 bh bl rh rl
-            if bDiff then { u00, u01, u10, u11, even }
+            { u00, u01, u10, u11, even }
+        else
+          match lehmerSmallQuotLoop ah al bh bl t2h t2l 3 1 with
+          | none => { u00, u01, u10, u11, even }
+          | some (q, rh, rl) =>
+            if q == 0 then { u00, u01, u10, u11, even }
             else
-              let ok :=
-                if even then
-                  (rh != 0 || rl >= new11) && (dh != 0 || dl > new10 + u10)
-                else
-                  (rh != 0 || rl >= new10) && (dh != 0 || dl > new11 + u11)
-              if ok then
+              let (new10, hi10) := mulAddCarry64 q u10 u00 0
+              let (new11, hi11) := mulAddCarry64 q u11 u01 0
+              if hi10 != 0 || hi11 != 0 || ((new10 ||| new11) >>> (63 : UInt64)) != 0 then
+                { u00, u01, u10, u11, even }
+              else if lehmerCheckOk bh bl rh rl u10 u11 new10 new11 even then
                 lehmer128Loop bh bl rh rl u10 u11 new10 new11 (!even) fuel
               else
                 { u00, u01, u10, u11, even }
