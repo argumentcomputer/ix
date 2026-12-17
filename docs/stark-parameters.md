@@ -527,10 +527,10 @@ every layer of the Protocol `v6` pipeline as pinned when the tables were taken u
 
 **Shapes measured on earlier artifacts.** None of the artifact or key digests in this
 section is a current pin in `tools/formal-aiur.keys` (`ixvm-a` `cb9e77c9…`, `ixvm-c`
-`26fee749…`, `verifier` `311d7b0e…`, `aggregation` `7fc6c71d…`, `aggregation-c`
-`8ed917bb…`), the Endpoint 1 rows describe the retired Plonkish `IXSTARK6` v2 route, and
+`c9185831…`, `verifier` `311d7b0e…`, `aggregation` `7fc6c71d…`, `aggregation-c`
+`46e00ff5…`), the Endpoint 1 rows describe the retired Plonkish `IXSTARK6` v2 route, and
 `crates/proof-compression/` no longer exists. The tables below have not been re-measured
-on the 0.5 pins; in particular the default IxVM-C artifact (317 circuits) has no row.
+on the 0.5 pins; in particular the default IxVM-C artifact (310 circuits) has no row.
 Regenerate a statistics fixture with
 `cargo run --release -p aiur --features stark --example artifact_statistics -- <artifact>.ixa 23`
 (`Scripts/CheckFormal.lean` compares the fixture's `artifact_blake3` with the key file).

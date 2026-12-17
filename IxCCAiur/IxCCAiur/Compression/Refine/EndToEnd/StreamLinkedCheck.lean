@@ -17,8 +17,8 @@ open StructuredEntry (functionsOnly)
 open StreamElimStageB (computeStageABWitnesses)
 
 def pinnedIds : List IxCC.Fir.FunId :=
-  [12, 13, 17, 50, 115, 128, 131, 132, 217, 280, 283, 284, 485, 486, 775, 776,
-   850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 911, 913]
+  [12, 13, 17, 50, 115, 128, 131, 132, 217, 280, 283, 284, 489, 490, 776, 777,
+   852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 913, 915]
 
 def checkLinked (l : Driver.TypedLinked) : Bool :=
   let P := functionsOnly l.firWork
@@ -27,7 +27,7 @@ def checkLinked (l : Driver.TypedLinked) : Bool :=
   l.boundFunIds == pinnedIds &&
   ScalarEncoder.checkPins P CodecCheck.cf CodecCheck.ct &&
   BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions &&
-  ScalarGuard.checkProgram P 911 CodecCheck.ct.key &&
+  ScalarGuard.checkProgram P 913 CodecCheck.ct.key &&
   match l.loweredRaw?, l.loweredPreFuse?, l.paramsDesc? with
   | some lp, some run, some desc =>
     let fns := run.program.functions

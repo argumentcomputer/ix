@@ -25,7 +25,7 @@ variable {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 variable {skip : List String} {base : World F} {fns : List Fn}
 
 theorem core774 (hash : StreamHashCalls.Hash P) (h : check774 P cert plan fns = true) :
-    Core P cert plan hash (unfusedWorldExcept skip base fns) 775 := by
+    Core P cert plan hash (unfusedWorldExcept skip base fns) 776 := by
   unfold check774 at h
   split at h
   · contradiction
@@ -33,7 +33,7 @@ theorem core774 (hash : StreamHashCalls.Hash P) (h : check774 P cert plan fns = 
     simp only [Bool.and_eq_true, beq_iff_eq, and_assoc] at h
     obtain ⟨ps, body, rp, rr, hw⟩ := h
     obtain ⟨r0, r1, hr⟩ := paramsTwo ps
-    refine Core.bitVecToNat (wNm := "l93813") (nNm := "l93814") hf hr
+    refine Core.bitVecToNat (wNm := "l96355") (nNm := "l96356") hf hr
       (Driver.firCodeEq_eq body) LimbsBigInAdapter.ofBigNat LimbsBigInAdapter.ofBigNat
       LimbsBigOutAdapter.ofBigNat (by decide) ?_ ?_ rr
     · have wf := fn_of_check (skip := skip) (base := base) hw
@@ -45,7 +45,7 @@ theorem core774 (hash : StreamHashCalls.Hash P) (h : check774 P cert plan fns = 
       exact rp
 
 theorem core775 (hash : StreamHashCalls.Hash P) (h : check775 P cert plan fns = true) :
-    Core P cert plan hash (unfusedWorldExcept skip base fns) 776 := by
+    Core P cert plan hash (unfusedWorldExcept skip base fns) 777 := by
   unfold check775 at h
   split at h
   · contradiction
@@ -58,9 +58,9 @@ theorem core775 (hash : StreamHashCalls.Hash P) (h : check775 P cert plan fns = 
     obtain ⟨r1, _, h1, ps⟩ := paramsCons ps
     obtain ⟨r2, _, h2, ps⟩ := paramsCons ps
     rw [h1, h2, List.map_eq_nil_iff.mp ps] at h0
-    let L : BoolOutLayout P cert (.enum 9353) :=
+    let L : BoolOutLayout P cert (.enum 9369) :=
       .ofEnum cf ct (index P cf) (index P ct) ef et hem (by simp) (by simp) hef het hkf hkt haf hat
-    refine Core.bitVecUlt (wNm := "l93817") (lNm := "l93818") (rNm := "l93819")
+    refine Core.bitVecUlt (wNm := "l96359") (lNm := "l96360") (rNm := "l96361")
       (asFieldNat := false) (pins_of_check pins) hf h0 (Driver.firCodeEq_eq body)
       LimbsBigInAdapter.ofBigNat LimbsBigInAdapter.ofBigNat LimbsBigInAdapter.ofBigNat
       (BoolBigOutAdapter.ofBoolOutLayout L) ?_ (by decide) (by decide) (by decide) ?_ ?_ rr

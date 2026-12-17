@@ -88,7 +88,7 @@ theorem of_check [DecidableEq F] {d : WitnessIO.DataByteListDesc}
   obtain ⟨rp0, rp1, ap⟩ := pairParams (fd := fp) mp
   obtain ⟨rs0, as⟩ := oneParam (fd := fs) ms
   have prep : StreamWriterCalls.PrependBody P cd cc fp.body :=
-    ⟨486, fw, rw0, rw1, bp, ew, aw, bw⟩
+    ⟨490, fw, rw0, rw1, bp, ew, aw, bw⟩
   have stream : StreamWriterCalls.StreamBody P cd cn cc fs.body :=
     ⟨284, fp, rp0, rp1, bs, ep, ap, prep⟩
   rcases cases with ⟨rfl, hcall, hf⟩ | ⟨rfl, hcall, hlr, fresh, hf⟩

@@ -161,12 +161,12 @@ theorem hyps_of_ok
       fixedTraceOk sys
         (FixedTables.fixedTrace sys
           (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true ∧
-      pc.cert.compiled.inlined.program.functions.length = 2436 ∧
+      pc.cert.compiled.inlined.program.functions.length = 2519 ∧
       pc.cert.compiled.inlined.maxExpandDepth = 5 ∧
       activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
       activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
       effectiveRomDepthBound pc.cert.compiled.system
-        pc.cert.specialized.program.enums 1 (2 ^ 39) = 47119570808340480 ∧
+        pc.cert.specialized.program.enums 1 (2 ^ 39) = 47520892552478720 ∧
       key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
       key.params.queryPowBits = 20 := by
   obtain ⟨_hNoTmp, _hAlDigest, _hAlSched, _hAlFront, _hFuelErase, hStrict, _hStrictDrv, hLinked,

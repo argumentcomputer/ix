@@ -23,13 +23,13 @@ variable {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 def ctor (id tag fields : Nat) : CtorInfo :=
   ⟨.src id, tag, fields, 0, List.replicate fields .shared⟩
 
-def cn := ctor 2684 0 0
-def cc := ctor 2685 1 2
-def cf := ctor 9354 0 0
-def ct := ctor 9355 1 0
-def cw := ctor 5091 0 3
-def cd := ctor 5116 0 8
-def co := ctor 7032 0 3
+def cn := ctor 2686 0 0
+def cc := ctor 2687 1 2
+def cf := ctor 9370 0 0
+def ct := ctor 9371 1 0
+def cw := ctor 5101 0 3
+def cd := ctor 5125 0 8
+def co := ctor 7047 0 3
 
 def ctorName (P : Program) (c : CtorInfo) := ctorNameOf (index P c) c.key
 
@@ -99,18 +99,18 @@ theorem digest_of_check (h : checkDigest P cert = true) :
     exact h.2
 
 def boolKind (P : Program) : CodecPrimLink.BoolRepKind :=
-  .boolEnum ⟨enumName 9353, ctorName P cf, ctorName P ct⟩
+  .boolEnum ⟨enumName 9369, ctorName P cf, ctorName P ct⟩
 
 def checkBool (P : Program) (cert : ShapeCert) : Bool :=
   checkPins P cf ct && checkCtor P cf && checkCtor P ct &&
-  cert.enum? 9353 == some [cf.key, ct.key]
+  cert.enum? 9369 == some [cf.key, ct.key]
 
 variable {F : Type} [Field F] [DecidableEq F]
 
 omit [DecidableEq F] in
 theorem bool_of_check (h : checkBool P cert = true) :
     CertifiedBindings23Concrete.FirBoolPins P cf ct ∧
-    ∃ L : BoolOutLayout P cert (.enum 9353),
+    ∃ L : BoolOutLayout P cert (.enum 9369),
       stageBWrapBoolF (F := F) (boolKind P) (.var "_c_ok") = L.wrapExpr (.var "_c_ok") ∧
       CertifiedBindingsCodecBytes.FirBoolLayoutMatches L cf ct false := by
   simp only [checkBool, Bool.and_eq_true, beq_iff_eq, and_assoc] at h
@@ -127,17 +127,17 @@ def checkAddrOut (P : Program) (cert : ShapeCert) : Bool :=
   match cert.data? 16 with
   | none => false
   | some D =>
-    D.ctors == [(co.key, [.enum 9353, .data 0, .data 4])] &&
+    D.ctors == [(co.key, [.enum 9369, .data 0, .data 4])] &&
     !dataIsPtr P cert feat 16 && !dataIsPtr P cert feat 0 &&
     !dataFieldNeedsPtr P cert feat 16 (.data 0) && !dataFieldNeedsPtr P cert feat 16 (.data 4) &&
     checkCtor P co &&
-    repOf P cert feat (.enum 9353) == .enum 9353 &&
+    repOf P cert feat (.enum 9369) == .enum 9369 &&
     repOf P cert feat (.data 0) == .data 0 && repOf P cert feat (.data 4) == .data 4
 
 theorem addrOut_of_check (h : checkAddrOut P cert = true)
     {ew : IxCC.Lam.CtorInfo} (digest : DigestWordsLayout P cert 0 cd (index P cd) ew natLimit)
-    (ok : BoolOutLayout P cert (.enum 9353)) :
-    ∃ e, ∃ L : ParseAddrWordsLayout P cert 16 co (index P co) e (.enum 9353) 0 cd
+    (ok : BoolOutLayout P cert (.enum 9369)) :
+    ∃ e, ∃ L : ParseAddrWordsLayout P cert 16 co (index P co) e (.enum 9369) 0 cd
         (index P cd) ew natLimit (.data 4), L.okL = ok := by
   unfold checkAddrOut at h
   dsimp only at h
@@ -147,7 +147,7 @@ theorem addrOut_of_check (h : checkAddrOut P cert = true)
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨ctors, np, dp, wp, rp, hc, re, rw, rr⟩ := h
     obtain ⟨e, he, hk, ha⟩ := ctor_of_check hc
-    exact ⟨e, ⟨D, .enum 9353, .data 0, .data 4, ok, digest, hd, np, dp, wp, rp,
+    exact ⟨e, ⟨D, .enum 9369, .data 0, .data 4, ok, digest, hd, np, dp, wp, rp,
       by simp [ctors], he, hk, ha, re, rw, rr⟩, rfl⟩
 
 def addrSpec (P : Program) (sNm : String) : StageBSpec :=

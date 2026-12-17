@@ -19,8 +19,8 @@ open ScalarEncoder (index)
 variable {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 variable {F : Type} [Field F] [DecidableEq F]
 
-def tagOut := ctor 7784 0 5
-def tagPair := ctor 2929 0 2
+def tagOut := ctor 7799 0 5
+def tagPair := ctor 2934 0 2
 def tagLayout : StreamTagCalls.Layout := ⟨cn, cc, cf, ct, tagOut⟩
 
 def tagDesc (P : Program) : StageBTagDesc :=
@@ -31,9 +31,9 @@ def checkTagOut (P : Program) (cert : ShapeCert) : Bool :=
   repOf P cert (scanFeatures P) .nat == .nat natLimit
 
 theorem tagOut_of_check (h : checkTagOut P cert = true)
-    (ok : BoolOutLayout P cert (.enum 9353)) :
+    (ok : BoolOutLayout P cert (.enum 9369)) :
     ∃ e, ∃ L : ParseTagNLayout P cert 32 tagOut (index P tagOut) e
-      true true (.enum 9353) natLimit (.data 4), L.okL = ok := by
+      true true (.enum 9369) natLimit (.data 4), L.okL = ok := by
   simp only [checkTagOut, checkSliceResult, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨h, rn⟩ := h
   split at h
@@ -42,9 +42,9 @@ theorem tagOut_of_check (h : checkTagOut P cert = true)
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨cs, np, rp, hc, re, rr⟩ := h
     obtain ⟨e, he, hk, ha⟩ := ctor_of_check hc
-    refine ⟨e, ⟨D, [.enum 9353, .nat, .nat, .nat, .data 4], ok, hd, np,
+    refine ⟨e, ⟨D, [.enum 9369, .nat, .nat, .nat, .data 4], ok, hd, np,
       by simp [cs], he, hk, ha, rp, by decide, ?_⟩, rfl⟩
-    exact ⟨.enum 9353, .nat, .nat, .nat, .data 4, rfl, re, rn, rn, rn, rr⟩
+    exact ⟨.enum 9369, .nat, .nat, .nat, .data 4, rfl, re, rn, rn, rn, rr⟩
 
 def checkWide (P : Program) : Bool :=
   checkHelper P 121 [0,1,2,3,4,5,6] (StreamTagCalls.wideCode tagLayout cw 277) &&
@@ -82,7 +82,7 @@ inductive TagKind where
 
 def TagKind.id : TagKind → FunId
   | .tag0 => 115
-  | .tag2 => 485
+  | .tag2 => 489
   | .tag4 => 50
 
 def TagKind.body : TagKind → Code
@@ -153,7 +153,7 @@ def tag2Spec := TagKind.tag2.spec
 def checkTag2 := TagKind.tag2.check
 
 theorem tag2_of_check (sNm : String) (h : checkTag2 P cert plan = true) :
-    Codec P cert plan F (bytes P) 485 (tag2Spec P sNm) :=
+    Codec P cert plan F (bytes P) 489 (tag2Spec P sNm) :=
   TagKind.of_check (k := .tag2) sNm h
 
 def tag4Spec := TagKind.tag4.spec

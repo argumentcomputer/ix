@@ -90,7 +90,7 @@ pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
 /// Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 /// (Wave 18 Finding 47).
 pub const CANONICAL_IXVM_ROOT_ADDRESS: &str =
-  "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c";
+  "6a4903f3f81ff5a629f181d3b686712270c75b51778d6b760564073b5f8ca25a";
 
 /// Committed `tools/ixvm-c.pin.json` embedded at compile time so Stage 2 key
 /// rotation updates `tools/ixvm-c.pin.json` and auto-syncs `pin.rs`.
