@@ -2212,6 +2212,7 @@ theorem wSingletonToDeclPreWith_ref_nil_type {rt : WRoleTable} {mk : AddrModelTr
   dsimp only at hsing
   rcases hTyp with ⟨wd, hinfo, hty⟩ | ⟨a, hinfo, hty⟩
   · rw [hinfo] at hsing; dsimp only at hsing
+    split at hsing; · exact nomatch hsing
     rw [hty] at hsing
     cases hk : wd.kind with
     | defn =>
@@ -2234,6 +2235,7 @@ theorem wSingletonToDeclPreWith_ref_nil_type {rt : WRoleTable} {mk : AddrModelTr
       · exact hLookup
     | opaq =>
       rw [hk] at hsing; dsimp only at hsing
+      split at hsing; · exact nomatch hsing
       cases hs : wd.safety with
       | unsaf => rw [hs] at hsing; exact nomatch hsing
       | safe | part =>
@@ -2244,6 +2246,7 @@ theorem wSingletonToDeclPreWith_ref_nil_type {rt : WRoleTable} {mk : AddrModelTr
           cases hsing; rfl
         · exact hLookup
   · rw [hinfo] at hsing; dsimp only at hsing
+    split at hsing; · exact nomatch hsing
     rw [hty] at hsing
     cases hu : a.isUnsafe with
     | true => rw [hu] at hsing; exact nomatch hsing
