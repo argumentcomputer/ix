@@ -323,8 +323,11 @@ def ConstantMeta.exprMetaByType (cm : ConstantMeta) : Nat × Nat × Nat × Nat �
   cm.info.exprMetaByType
 
 /-- A named constant with metadata.
-    For aux_gen-rewritten constants, `original` stores the pre-rewrite
-    (address, metadata) pair for decompile roundtrip fidelity. -/
+    `original` is the format's optional pre-rewrite (address, metadata)
+    form of an auxiliary-regenerated constant. No current producer sets
+    it, and every reader refuses an entry that carries one
+    (`getNamedOriginalTag`), so a read environment always has `none`; the
+    writers still encode the field, which keeps the §5 byte layout. -/
 structure Named where
   addr : Address
   constMeta : ConstantMeta := .empty
@@ -1334,6 +1337,22 @@ def getConstantMetaIndexed (rev : NameReverseIndex) : GetM ConstantMeta := do
     univPatches := univPatches.push { arenaIdx, univIdxs }
   pure { info, metaSharing, metaRefs, metaUnivs, univPatches }
 
+/-- The message every reader gives for a §5 entry that carries `Named.original`. -/
+def namedOriginalRefused : String :=
+  "§5 named entry carries Named.original (a pre-rewrite form of an \
+   auxiliary-regenerated constant): only the retired Rust compiler wrote it, \
+   and such .ixe files are not supported; recompile the source with the current compiler"
+
+/-- Read the tag after a §5 entry's metadata. `0` is the only accepted value:
+    `1` introduces a `Named.original` form, which every reader refuses
+    (`namedOriginalRefused`), and any other value is malformed. Mirrors Rust
+    `serialize::check_window_orig_tag`. -/
+def getNamedOriginalTag : GetM Unit := do
+  match ← getU8 with
+  | 0 => pure ()
+  | 1 => throw namedOriginalRefused
+  | x => throw s!"§5 named entry: invalid Named.original tag {x}"
+
 /-- Serialize Comm (simple - just two addresses). -/
 def putComm (c : Comm) : PutM Unit := do
   Serialize.put c.secret
@@ -1679,9 +1698,8 @@ structure RawNamed where
   name : Ix.Name
   addr : Address
   constMeta : ConstantMeta
-  /-- Pre-aux_gen (address, metadata) for rewritten constants (mirrors
-      `Named.original`) — without it, the FFI env value path would drop
-      the §5 original edges that the pure parser preserves. -/
+  /-- Mirrors `Named.original`; the Rust readers refuse an entry that
+      carries one, as the Lean readers do. -/
   original : Option (Address × ConstantMeta) := none
   /-- Per-name reducibility hints (mirrors `Named.hints`). -/
   hints : Option Lean.ReducibilityHints := none
@@ -2370,8 +2388,8 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
 
   -- Section 5: Named (name §4-index -> Named with metadata; the
   -- entry's constant is a §2 rank; the per-name hint sits in the
-  -- header before the length-prefixed metadata blob; `original` stays
-  -- a raw address)
+  -- header before the length-prefixed metadata blob, which ends with
+  -- the `Named.original` tag, refused unless `0`)
   let numNamed := (← getTagN 0).value
   let mut prevName : Option Ix.Name := none
   for _ in [:numNamed.toNat] do
@@ -2397,15 +2415,7 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
                {stBefore.bytes.size - stBefore.idx} — possibly a \
                pre-compact-keys .ixe; recompile it"
     let constMeta ← getConstantMetaIndexed nameRev
-    -- Deserialize original as Option: 0 = None, 1 = Some(addr, meta)
-    let origTag ← getU8
-    let original ← match origTag with
-    | 0 => pure none
-    | 1 => do
-      let origAddr ← Serialize.get (α := Address)
-      let origMeta ← getConstantMetaIndexed nameRev
-      pure (some (origAddr, origMeta))
-    | x => throw s!"getEnv: Named.original: invalid tag {x}"
+    getNamedOriginalTag
     -- The header's length must frame exactly the parsed bytes.
     let stAfter ← get
     if stAfter.idx - stBefore.idx != metaLen then
@@ -2418,7 +2428,7 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
         if !(compare prev name).isLT then
           throw "Env.get: §5 names must be strictly ascending by hash"
       prevName := some name
-      let namedEntry : Named := { addr := constAddr, constMeta, original, hints }
+      let namedEntry : Named := { addr := constAddr, constMeta, hints }
       env := { env with
         named := env.named.insert name namedEntry
         addrToName := env.addrToName.insert constAddr name }
@@ -2487,7 +2497,7 @@ structure NamedRow where
   constRank : UInt64
   addr : Address
   hints : Option Lean.ReducibilityHints := none
-  /-- Offset/length of the metadata blob (ConstantMeta + original). -/
+  /-- Offset/length of the metadata blob (ConstantMeta + `Named.original` tag). -/
   metaOff : Nat
   metaLen : Nat
   deriving Inhabited
@@ -2515,15 +2525,8 @@ def NamedRow.materialize (row : NamedRow) (backing : ByteArray)
   let slice := backing.extract row.metaOff (row.metaOff + row.metaLen)
   let getm : GetM Named := do
     let constMeta ← getConstantMetaIndexed rev
-    let origTag ← getU8
-    let original ← match origTag with
-      | 0 => pure none
-      | 1 => do
-        let origAddr : Address ← Serialize.get
-        let origMeta ← getConstantMetaIndexed rev
-        pure (some (origAddr, origMeta))
-      | x => throw s!"NamedRow.materialize: invalid original tag {x}"
-    pure { addr := row.addr, constMeta, original, hints := row.hints }
+    getNamedOriginalTag
+    pure { addr := row.addr, constMeta, hints := row.hints }
   match getm.run { idx := 0, bytes := slice } with
   | .ok n _ => .ok n
   | .error e _ => .error e
@@ -2883,33 +2886,21 @@ private def verifyNamedRangeWith (backing : ByteArray) (namedSpans : Array Named
   for i in [lo:hi] do
     let s := namedSpans[i]!
     let metaSlice := backing.extract s.metaOff s.eEnd
-    let parseOne : GetM (ConstantMeta × Option (Address × ConstantMeta)) := do
+    let parseOne : GetM ConstantMeta := do
       let constMeta ← getConstantMetaIndexed nameRev
-      let origTag ← getU8
-      let original ← match origTag with
-        | 0 => pure none
-        | 1 => do
-          let origAddr : Address ← Serialize.get
-          let origMeta ← getConstantMetaIndexed nameRev
-          pure (some (origAddr, origMeta))
-        | x => throw s!"getEnv: Named.original: invalid tag {x}"
-      pure (constMeta, original)
-    let (constMeta, original) ← match parseOne.run { idx := 0, bytes := metaSlice } with
-      | .ok pair stAfter =>
+      getNamedOriginalTag
+      pure constMeta
+    let constMeta ← match parseOne.run { idx := 0, bytes := metaSlice } with
+      | .ok constMeta stAfter =>
         if stAfter.idx != s.metaLen then
           throw s!"Env.get: §5 metadata blob length mismatch (header says \
                    {s.metaLen}, parsed {stAfter.idx}) — possibly a \
                    pre-normal-levels .ixe; recompile it"
-        pure pair
+        pure constMeta
       | .error err _ => throw err
     let blob := runPut do
       putConstantMetaIndexed constMeta fileNameIdx
-      match original with
-      | none => putU8 0
-      | some (origAddr, origMeta) =>
-        putU8 1
-        Serialize.put origAddr
-        putConstantMetaIndexed origMeta fileNameIdx
+      putU8 0
     let hdrFrag := runPut do
       putTagN 0 0 s.nameIdx
       putTagN 0 0 s.constRank
@@ -3445,7 +3436,7 @@ def rsDeEnvAnon (bytes : ByteArray) : Except String Env :=
 /-! ### Env diff (`rs_diff_envs`)
 
 The diff is computed in Rust (`ixon::diff::diff_envs`): both inputs are
-parsed with the full reader (so `Named.original` participates), the
+parsed with the full reader (which refuses a `Named.original`), the
 report below is marshaled back with names pre-rendered (`Name::pretty`)
 and pre-sorted, addresses raw. Field order in these structures matters:
 the Rust builders address constructor slots positionally (see

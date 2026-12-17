@@ -17,9 +17,7 @@ use super::lazy::LazyConstant;
 use super::map::IxonMap;
 use super::metadata::{ConstantMeta, ConstantMetaInfo, NameReverseIndex};
 use super::model_advice::ModelAdvice;
-use super::serialize::{
-  decode_window_meta, decode_window_orig_header, decode_window_orig_meta,
-};
+use super::serialize::decode_window_meta;
 
 /// Metadata representation inside [`Named`]: structured, or demoted to
 /// its self-contained serialized form ([`ConstantMeta::put_raw`]),
@@ -30,9 +28,9 @@ use super::serialize::{
 enum MetaRepr {
   Structured(Arc<ConstantMeta>),
   Bytes(Arc<[u8]>),
-  /// Lazily-decoded §5 window (see [`LazyMetaWindow`]). Covers BOTH
-  /// metadata slots: a `Window` entry keeps `Named::original == None`
-  /// and routes original reads through the window too.
+  /// Lazily-decoded §5 window (see [`LazyMetaWindow`]). A `Window` entry
+  /// never carries an original form: validating the window refuses one,
+  /// so `Named::original` stays `None`.
   Window(Arc<LazyMetaWindow>),
 }
 
@@ -73,8 +71,8 @@ impl MetaRepr {
 }
 
 /// One §5 named-entry window kept verbatim from the file: the
-/// `meta_len`-framed bytes holding the entry's metadata plus optional
-/// original form, in the *indexed* name encoding, together with the
+/// `meta_len`-framed bytes holding the entry's metadata plus the
+/// `Named.original` tag, in the *indexed* name encoding, together with the
 /// file's §4 reverse index to resolve name references. Built by
 /// [`Env::get_demoted_named`]'s lazy load path; decoded on demand
 /// through the grammar helpers in `serialize` (the same ones
@@ -89,11 +87,9 @@ pub(crate) struct LazyMetaWindow {
   off: usize,
   len: usize,
   rev: Arc<NameReverseIndex>,
-  /// Validated split of the window: the meta part's encoded length
-  /// and the original's address if the entry carries one. Populated at
-  /// load time by [`Env::get_demoted_named`] (or on first checked access)
-  /// so `has_original`/`original` skip re-parsing the meta part.
-  split: OnceLock<(usize, Option<Address>)>,
+  /// The validated meta part's encoded length. Populated at load time by
+  /// [`Env::get_demoted_named`] (or on first checked access).
+  split: OnceLock<usize>,
 }
 
 impl std::fmt::Debug for LazyMetaWindow {
@@ -121,7 +117,7 @@ impl LazyMetaWindow {
     off: usize,
     len: usize,
     rev: Arc<NameReverseIndex>,
-    split_val: (usize, Option<Address>),
+    split_val: usize,
   ) -> Self {
     let split = OnceLock::new();
     let _ = split.set(split_val);
@@ -132,17 +128,17 @@ impl LazyMetaWindow {
     &self.arena[self.off..self.off + self.len]
   }
 
-  fn split_checked(&self) -> Result<&(usize, Option<Address>), String> {
+  fn split_checked(&self) -> Result<usize, String> {
     if let Some(s) = self.split.get() {
-      return Ok(s);
+      return Ok(*s);
     }
     let validated =
       crate::serialize::validate_window(self.window(), &self.rev)?;
-    Ok(self.split.get_or_init(|| validated))
+    Ok(*self.split.get_or_init(|| validated))
   }
 
   fn decode_meta_checked(&self) -> Result<ConstantMeta, String> {
-    let &(expected_len, _) = self.split_checked()?;
+    let expected_len = self.split_checked()?;
     let (meta, meta_len) = decode_window_meta(self.window(), &self.rev)?;
     if meta_len != expected_len {
       return Err("Named.meta: metadata window length mismatch".into());
@@ -150,39 +146,8 @@ impl LazyMetaWindow {
     Ok(meta)
   }
 
-  fn decode_original_checked(
-    &self,
-  ) -> Result<Option<(Address, ConstantMeta)>, String> {
-    let &(meta_len, ref orig_addr) = self.split_checked()?;
-    let Some(addr) = orig_addr.clone() else {
-      return Ok(None);
-    };
-    let window = self.window();
-    // Re-derive the original's offset from its header (one tag byte +
-    // address — cheap) rather than caching a second offset.
-    let Some((header_addr, orig_off)) =
-      decode_window_orig_header(window, meta_len)?
-    else {
-      return Ok(None);
-    };
-    debug_assert_eq!(header_addr, addr);
-    let (meta, end) = decode_window_orig_meta(window, orig_off, &self.rev)?;
-    if end != window.len() {
-      return Err("original: trailing bytes in metadata window".into());
-    }
-    Ok(Some((addr, meta)))
-  }
-
   fn decode_meta(&self) -> ConstantMeta {
     self.decode_meta_checked().unwrap_or_default()
-  }
-
-  fn has_original(&self) -> bool {
-    self.split_checked().is_ok_and(|s| s.1.is_some())
-  }
-
-  fn decode_original(&self) -> Option<(Address, ConstantMeta)> {
-    self.decode_original_checked().ok().flatten()
   }
 }
 
@@ -204,9 +169,11 @@ pub struct Named {
   /// read through [`Self::meta`].
   meta: MetaRepr,
   /// An optional original form of the constant: a second compiled form
-  /// (address + metadata) recorded beside `addr`/`meta`, which ingress
-  /// uses. Serialization, pruning and diffing carry it as provenance; the
-  /// compiler does not record one.
+  /// (address + metadata) recorded beside `addr`/`meta`. No current
+  /// producer records one, and every reader refuses an entry that carries
+  /// one ([`crate::serialize::check_window_orig_tag`]), so an env read
+  /// from bytes never has one. Serialization, pruning and diffing of an
+  /// in-memory env carry it as provenance.
   original: Option<(Address, MetaRepr)>,
 }
 
@@ -252,9 +219,9 @@ impl Named {
 
   /// The original form, if recorded (see field docs).
   pub fn original(&self) -> Option<(Address, Arc<ConstantMeta>)> {
-    if let MetaRepr::Window(w) = &self.meta {
+    if let MetaRepr::Window(_) = &self.meta {
       debug_assert!(self.original.is_none());
-      return w.decode_original().map(|(a, m)| (a, Arc::new(m)));
+      return None;
     }
     self.original.as_ref().map(|(a, m)| (a.clone(), m.decode()))
   }
@@ -265,9 +232,7 @@ impl Named {
     &self,
   ) -> Result<Option<(Address, Arc<ConstantMeta>)>, String> {
     if let MetaRepr::Window(w) = &self.meta {
-      return w
-        .decode_original_checked()
-        .map(|opt| opt.map(|(a, m)| (a, Arc::new(m))));
+      return w.split_checked().map(|_| None);
     }
     match &self.original {
       None => Ok(None),
@@ -277,7 +242,7 @@ impl Named {
 
   pub fn has_original(&self) -> bool {
     match &self.meta {
-      MetaRepr::Window(w) => w.has_original(),
+      MetaRepr::Window(_) => false,
       _ => self.original.is_some(),
     }
   }
@@ -304,9 +269,8 @@ impl Named {
   fn materialize_window(&mut self) {
     if let MetaRepr::Window(w) = &self.meta {
       let meta = w.decode_meta();
-      let orig = w.decode_original();
       self.meta = MetaRepr::demoted(&meta);
-      self.original = orig.map(|(a, m)| (a, MetaRepr::demoted(&m)));
+      self.original = None;
     }
   }
 
@@ -1970,9 +1934,9 @@ mod tests {
   /// Fixture for the streaming/anon prune tests: `a` (the main) named
   /// "Foo" with Def metadata carrying (i) a §4-resolved non-ancestor
   /// name component (`u`, in `lvls`), (ii) a `meta_refs` blob, and
-  /// (iii) an original whose metadata names `b` — a constant NOT reachable from
-  /// `a`'s value, so carrying it requires a second fixpoint round; `b`
-  /// is named "Bar". Returns (serialized env, a, b, "Bar").
+  /// (iii) an `all` naming "Bar", whose constant `b` is NOT reachable from
+  /// `a`'s value, so carrying it requires a second fixpoint round.
+  /// Returns (serialized env, a, b, "Bar").
   fn streaming_prune_fixture() -> (Vec<u8>, Address, Address, Name) {
     use crate::metadata::{ConstantMetaInfo, ExprMeta};
     let env = Env::new();
@@ -1989,20 +1953,14 @@ mod tests {
     let mut meta = ConstantMeta::new(ConstantMetaInfo::Def {
       name: foo_addr,
       lvls: vec![u_addr],
-      all: vec![],
+      all: vec![Address::from_blake3_hash(*n("Bar").get_hash())],
       ctx: vec![],
       arena: ExprMeta::default(),
       type_root: 0,
       value_root: 0,
     });
     meta.meta_refs.push(meta_blob);
-    let mut original_meta = meta.clone();
-    if let ConstantMetaInfo::Def { all, .. } = &mut original_meta.info {
-      all.push(Address::from_blake3_hash(*n("Bar").get_hash()));
-    }
-    let mut foo_named = Named::new(a.clone(), meta);
-    foo_named.set_original(b.clone(), original_meta);
-    env.register_name(foo, foo_named);
+    env.register_name(foo, Named::new(a.clone(), meta));
     env.register_hint(a.clone(), ReducibilityHints::Regular(2));
     let bar = n("Bar");
     let bar_addr = Address::from_blake3_hash(*bar.get_hash());
@@ -2042,7 +2000,7 @@ mod tests {
         &FxHashSet::default(),
       )
       .unwrap();
-    // Round-2 evidence: Bar rides in through the original metadata's `all`.
+    // Round-2 evidence: Bar rides in through Foo's metadata `all`.
     assert!(via_stream.named.get(&bar).is_some(), "round-2 named carried");
     assert!(via_stream.consts.contains_key(&b));
     via_stream.validate_closed().unwrap();
@@ -2052,7 +2010,7 @@ mod tests {
       "streaming bundle must be byte-identical to the full-reader bundle"
     );
 
-    // With `b` assumed: the original edge lands in assumptions, Bar is
+    // With `b` assumed: the `all` edge lands in assumptions, Bar is
     // not carried — parity still holds.
     let assumed: FxHashSet<Address> = [b.clone()].into_iter().collect();
     let via_full_cut = full.prune_to_closure(&a, &assumed).unwrap();
@@ -2125,116 +2083,6 @@ mod tests {
     assert!(!anon.consts.contains_key(&even_c), "anon: value closure only");
   }
 
-  /// A `Named.original` may record the address of a form the environment
-  /// does not store. `Foo.rec` here is such an
-  /// entry, and `Bar.rec` shares its canonical constant (as `Nat.rec`
-  /// does with an alpha-collapsed user recursor) with an original equal
-  /// to its address. Packing either must succeed on both prune paths,
-  /// byte-identically: the original is kept as provenance (address and
-  /// metadata, names carried), not followed. Assumed, it is still
-  /// recorded as a cut-point, as before.
-  #[test]
-  fn prune_to_closure_keeps_unstored_aux_original_as_provenance() {
-    use crate::metadata::{ConstantMetaInfo, ExprMeta};
-    let env = Env::new();
-    let rec_c = store_canonical(&env, const_with_refs(vec![]));
-    // Lean-source form's address: computed, never stored.
-    let ghost = Address::hash(b"ephemeral source-form recursor");
-    let (foo, bar, src) = (n("Foo.rec"), n("Bar.rec"), n("srcBinder"));
-    let foo_a = Address::from_blake3_hash(*foo.get_hash());
-    let bar_a = Address::from_blake3_hash(*bar.get_hash());
-    let src_a = Address::from_blake3_hash(*src.get_hash());
-    for (a, nm) in [(&foo_a, &foo), (&bar_a, &bar), (&src_a, &src)] {
-      env.store_name(a.clone(), nm.clone());
-    }
-    let def_meta = |name: &Address, lvls: Vec<Address>| {
-      ConstantMeta::new(ConstantMetaInfo::Def {
-        name: name.clone(),
-        lvls,
-        all: vec![],
-        ctx: vec![],
-        arena: ExprMeta::default(),
-        type_root: 0,
-        value_root: 0,
-      })
-    };
-    let mut foo_named = Named::new(rec_c.clone(), def_meta(&foo_a, vec![]));
-    foo_named
-      .set_original(ghost.clone(), def_meta(&foo_a, vec![src_a.clone()]));
-    env.register_name(foo.clone(), foo_named);
-    let mut bar_named = Named::new(rec_c.clone(), def_meta(&bar_a, vec![]));
-    bar_named.set_original(rec_c.clone(), def_meta(&bar_a, vec![]));
-    env.register_name(bar.clone(), bar_named);
-    assert!(env.consts.get(&ghost).is_none() && env.get_blob(&ghost).is_none());
-
-    let mut bytes = Vec::new();
-    env.put(&mut bytes).unwrap();
-    let ser = |e: &Env| {
-      let mut v = Vec::new();
-      e.put(&mut v).unwrap();
-      v
-    };
-    let (index, names) = Env::parse_lazy_index_with_names(&bytes).unwrap();
-    let lazy = Env::from_lazy_index(&index, &bytes).unwrap();
-
-    let none = FxHashSet::default();
-    let bundle = env.prune_to_closure(&rec_c, &none).unwrap();
-    bundle.validate_closed().unwrap();
-    assert!(bundle.consts.get(&ghost).is_none(), "original not stored");
-    assert!(!bundle.assumptions.contains(&ghost), "nor assumed");
-    let foo_b = bundle.named.get(&foo).expect("Foo.rec carried").clone();
-    assert_eq!(foo_b.original().expect("original kept").0, ghost);
-    assert!(bundle.named.get(&bar).is_some(), "alias carried");
-    assert!(bundle.names.get(&src_a).is_some(), "original's names carried");
-    let streamed = lazy
-      .prune_to_closure_streaming(&index, &bytes, &names, &rec_c, &none)
-      .unwrap();
-    assert_eq!(ser(&bundle), ser(&streamed), "streaming parity");
-    let back = {
-      let buf = ser(&bundle);
-      let mut cur = buf.as_slice();
-      Env::get(&mut cur).unwrap()
-    };
-    assert_eq!(back.named.get(&foo).unwrap().original().unwrap().0, ghost);
-
-    // Declared as a cut-point: recorded, as before.
-    let cut: FxHashSet<Address> = [ghost.clone()].into_iter().collect();
-    let thin = env.prune_to_closure(&rec_c, &cut).unwrap();
-    assert!(thin.assumptions.contains(&ghost));
-    let thin_s = lazy
-      .prune_to_closure_streaming(&index, &bytes, &names, &rec_c, &cut)
-      .unwrap();
-    assert_eq!(ser(&thin), ser(&thin_s), "streaming parity (cut)");
-  }
-
-  /// A cut bundle serializes a `Named.original` whose address is
-  /// assumed — NOT stored in §2 — which is exactly why the §5
-  /// `original` address stays raw on the wire (a §2 index cannot
-  /// represent it). Lock the roundtrip in.
-  #[test]
-  fn original_referencing_assumed_const_roundtrips() {
-    let (bytes, a, b, _) = streaming_prune_fixture();
-    let full = {
-      let mut cur = bytes.as_slice();
-      Env::get(&mut cur).unwrap()
-    };
-    let assumed: FxHashSet<Address> = [b.clone()].into_iter().collect();
-    let cut = full.prune_to_closure(&a, &assumed).unwrap();
-    assert!(cut.consts.get(&b).is_none(), "assumed const must not ride");
-
-    let mut buf = Vec::new();
-    cut.put(&mut buf).unwrap();
-    let back = {
-      let mut cur = buf.as_slice();
-      Env::get(&mut cur).unwrap()
-    };
-    assert!(back.consts.get(&b).is_none());
-    assert!(back.assumptions.contains(&b));
-    let foo_named = back.named.get(&n("Foo")).expect("Foo carried").clone();
-    let (orig_addr, _) = foo_named.original().expect("original carried");
-    assert_eq!(orig_addr, b, "original still points at the assumed const");
-  }
-
   /// `prune_to_closure_anon` carries the value closure only: no names,
   /// no named entries, no metadata-edge constants or blobs — the
   /// minimal typecheck/eval artifact. Hints (§3) still ride; the
@@ -2293,7 +2141,7 @@ mod tests {
     let rev = Arc::new(index.name_reverse_index);
 
     // Corrupting any byte in §5 (entry headers, metadata tags, name reference
-    // indices, original presence byte, or original metadata) must be handled
+    // indices, or the `Named.original` tag) must be handled
     // identically by `Env::get` and `Env::get_demoted_named`, and must never
     // panic if accessed via `LazyMetaWindow` / `Named`.
     for pos in index.named_section_offset..bytes.len() {
