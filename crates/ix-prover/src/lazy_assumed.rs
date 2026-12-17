@@ -3301,7 +3301,7 @@ fn unwrap_share<'a>(
 }
 
 /// True iff an assumed 1-ctor inductive requires `FinalTrie` lookups during
-/// `ClaimVerify.buildAssumedMutsIndCisCircuit` (`piResultSortAssumed` on a
+/// `ClaimVerify.buildAssumedMutsIndCis` (`piResultSortAssumed` on a
 /// `def`-hidden Pi/Sort return type, or `inferStructFieldSortsAssumed` on a
 /// zero-index `Prop`-sorted structure).
 fn indc_needs_env_lookup(constant: &Constant, ind: &Inductive) -> bool {
@@ -3439,7 +3439,7 @@ fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
 /// If `d` is a safe projection definition `fun p⃗ self => .proj T i self`
 /// targeting a modeled 1-ctor zero-index structure block, return
 /// `(iprj_addr, target_blk)` (mirroring `ClaimVerify.wProjDefnTarget?` and
-/// `checkProjTargetAssumedModeledCircuit`).
+/// `checkProjTargetAssumedModeledStore`).
 fn proj_defn_target_of_def(
   env: &ixon::Env,
   constant: &Constant,
@@ -3495,7 +3495,7 @@ fn proj_defn_target_of_def(
 /// Return all `(iprj_addr, blk)` pairs for assumed/modeled structure blocks
 /// targeted by projection definitions in `addr` (singleton `Defn`, `DPrj`, or
 /// `Muts` definition block), mirroring
-/// `ClaimVerify.findAssumedModeledMajorsCircuit`.
+/// `findAssumedModeledMajorsStore`.
 fn proj_defn_target_blocks(
   env: &ixon::Env,
   addr: &Address,
@@ -4029,7 +4029,7 @@ fn close_compiled_demanded_with_overlay(
           );
         } else if !meta.is_dprj {
           // Assumed `.dPrj` loads its parent block lazily via
-          // `loadBlockCachedCircuit` without emitting sibling members.
+          // `loadBlockCachedStore` without emitting sibling members.
           push_needed(block_raw, &mut needed, &mut queue);
         }
       }

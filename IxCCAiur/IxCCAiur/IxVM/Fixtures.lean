@@ -58,9 +58,88 @@ def sealConst (c : Ixon.Constant) : ByteList × ByteList :=
 def emptyRoleBytes : ByteList := byteListOfNatList [0xE8, 0x03, 4, 0, 0]
 def emptyRoleAddr : ByteList := realBlake3 emptyRoleBytes
 
-/-- Build a `PureStore` containing the empty v4 `RoleTable` and the given sealed constants. -/
-def mkStore (consts : List (ByteList × ByteList)) : PureStore :=
+/-- Prover frames keyed by raw 32-byte BLAKE3 addresses: assumption trees, constants, blobs,
+role tables, definition-hint tags, and channel-7 model advice. -/
+structure Frames where
+  trees : List (ByteList × ByteList) := []
+  consts : List (ByteList × ByteList) := []
+  blobs : List (ByteList × ByteList) := []
+  roles : List (ByteList × ByteList) := []
+  tags : List (ByteList × Nat) := []
+  models : List (ByteList × ByteList) := []
+
+def wordEntry (kv : ByteList × ByteList) : DigestWords × ByteList :=
+  (digestWordsOfByteList kv.1, kv.2)
+
+/-- The `VerifyParams` carrying `claim` together with the frames of `f`. -/
+def Frames.params (f : Frames) (claim : ByteList) : IxCCAiur.IxVM.VerifyParams :=
+  { claim
+    consts := f.consts.map wordEntry
+    blobs := f.blobs.map wordEntry
+    roles := f.roles.map wordEntry
+    trees := f.trees.map wordEntry
+    hints := f.tags.map (fun kv => (digestWordsOfByteList kv.1, kv.2))
+    advice := f.models.map wordEntry }
+
+/-- The indexed `Store` of `f` with an empty claim, for the loader-level `*Store` functions. -/
+def Frames.store (f : Frames) : IxCCAiur.IxVM.Store :=
+  (f.params .nil).index
+
+/-- Build `Frames` containing the empty v4 `RoleTable` and the given sealed constants. -/
+def mkStore (consts : List (ByteList × ByteList)) : Frames :=
   { roles := [(emptyRoleAddr, emptyRoleBytes)], consts := consts }
+
+/-- Run the shipped verifier `IxCCAiur.IxVM.verify` on `p` against the BLAKE3 digest of `p.claim`. -/
+def runVerifyOn (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
+  let d := IxCCAiur.IxVM.blake3PureWords p.claim
+  IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
+
+/-- Claim context: the specification digest, the binding `RoleTable` address, and no axioms tree. -/
+def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
+  prependDigestWords specDigestWords (byteListAppend bindingAddr (.cons 0 .nil))
+
+/-- Variant 4 (`Check`) claim bytes for `target` with no assumption tree. -/
+def checkClaim (validator : Nat) (bindingAddr target : ByteList) : ByteList :=
+  byteListAppend (byteListOfNatList [228, 4, validator])
+    (byteListAppend (mkClaimCtxBytes bindingAddr) (byteListAppend target (.cons 0 .nil)))
+
+/-- Variant 5 (`CheckEnv`) claim bytes for owned tree `ownedR` and optional assumption tree. -/
+def checkEnvClaim (validator : Nat) (bindingAddr ownedR : ByteList) (asmR? : Option ByteList) :
+    ByteList :=
+  let asmTail : ByteList := match asmR? with
+    | none => .cons 0 .nil
+    | some a => .cons 1 a
+  byteListAppend (byteListOfNatList [229, 4, validator])
+    (byteListAppend (mkClaimCtxBytes bindingAddr) (byteListAppend ownedR asmTail))
+
+/-- Variant 3 (`Eval`) claim bytes `inA ↦ outA` with no assumption tree. -/
+def evalClaim (validator : Nat) (bindingAddr inA outA : ByteList) : ByteList :=
+  byteListAppend (byteListOfNatList [227, 4, validator])
+    (byteListAppend (mkClaimCtxBytes bindingAddr)
+      (byteListAppend inA (byteListAppend outA (.cons 0 .nil))))
+
+/-- Variant 10 (`Binding`) claim bytes for the `RoleTable` at `bindingAddr`. -/
+def bindingClaim (bindingAddr : ByteList) : ByteList :=
+  byteListAppend (byteListOfNatList [232, 2, 4, 3])
+    (prependDigestWords specDigestWords bindingAddr)
+
+/-- `IxCCAiur.IxVM.verify` accepts the validated (`validator = 3`) `Check` claim for `target`. -/
+def acceptsCheck (f : Frames) (bindingAddr target : ByteList) : Bool :=
+  runVerifyOn (f.params (checkClaim 3 bindingAddr target)) == 1
+
+/-- `IxCCAiur.IxVM.verify` accepts the validated (`validator = 3`) `CheckEnv` claim for owned
+tree `ownedR` over the optional assumption tree `asmR?`. -/
+def acceptsCheckEnv (f : Frames) (bindingAddr ownedR : ByteList) (asmR? : Option ByteList := none) :
+    Bool :=
+  runVerifyOn (f.params (checkEnvClaim 3 bindingAddr ownedR asmR?)) == 1
+
+/-- `IxCCAiur.IxVM.verify` accepts the `Eval` claim `inA ↦ outA`. -/
+def acceptsEval (f : Frames) (bindingAddr inA outA : ByteList) : Bool :=
+  runVerifyOn (f.params (evalClaim 3 bindingAddr inA outA)) == 1
+
+/-- `IxCCAiur.IxVM.verify` accepts the `Binding` claim for the `RoleTable` at `bindingAddr`. -/
+def acceptsBinding (f : Frames) (bindingAddr : ByteList) : Bool :=
+  runVerifyOn (f.params (bindingClaim bindingAddr)) == 1
 
 /-! ## 1. Real `IxCK.Fixtures.IxonFixtures` Sealed Under Real BLAKE3 -/
 
@@ -107,30 +186,26 @@ private def tamperedIdEntry : ByteList × ByteList :=
 /-! ## 2. `#guard` Equivalence & Negative-Control Assertions -/
 
 -- 1. `IxonFixtures.identity` accepted by unmodified `Ix.Kernel.checkDeclsPure`
-#guard (verifyCheckPure (mkStore [sealedId]) realBlake3 emptyRoleAddr sealedId.1).isSome
+#guard acceptsCheck (mkStore [sealedId]) emptyRoleAddr sealedId.1
 
 -- 2. `IxonFixtures.sharedIdentity` accepted
-#guard (verifyCheckPure (mkStore [sealedSharedId]) realBlake3 emptyRoleAddr sealedSharedId.1).isSome
+#guard acceptsCheck (mkStore [sealedSharedId]) emptyRoleAddr sealedSharedId.1
 
 -- 3. `IxonFixtures.aliasIdentity` (transitively referencing `identity`) accepted
-#guard (verifyCheckPure (mkStore [sealedId, sealedAliasId]) realBlake3 emptyRoleAddr sealedAliasId.1).isSome
+#guard acceptsCheck (mkStore [sealedId, sealedAliasId]) emptyRoleAddr sealedAliasId.1
 
 -- 4. `IxonFixtures.falseBlock` + `iPrj` + `rPrj` accepted
-#guard (verifyCheckPure (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj])
-  realBlake3 emptyRoleAddr sealedFalseProj.1).isSome
-#guard (verifyCheckPure (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj])
-  realBlake3 emptyRoleAddr sealedRecProj.1).isSome
+#guard acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedFalseProj.1
+#guard acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedRecProj.1
 
 -- 5. `IxonFixtures.separatedFalse` (separate `muts` + standalone `recr`) accepted
-#guard (verifyCheckPure (mkStore [sealedFalseFam, sealedSepProj, sealedSepRec])
-  realBlake3 emptyRoleAddr sealedSepRec.1).isSome
+#guard acceptsCheck (mkStore [sealedFalseFam, sealedSepProj, sealedSepRec]) emptyRoleAddr sealedSepRec.1
 
 -- 6. Negative control: forged proof of `False` MUST be rejected
-#guard (verifyCheckPure (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj, sealedForgedFalse])
-  realBlake3 emptyRoleAddr sealedForgedFalse.1).isNone
+#guard !acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj, sealedForgedFalse]) emptyRoleAddr sealedForgedFalse.1
 
 -- 7. Negative control: tampered constant bytes (BLAKE3 mismatch) MUST be rejected
-#guard (verifyCheckPure (mkStore [tamperedIdEntry]) realBlake3 emptyRoleAddr sealedId.1).isNone
+#guard !acceptsCheck (mkStore [tamperedIdEntry]) emptyRoleAddr sealedId.1
 
 -- 8. Real BLAKE3 `AssumptionTree` / `Contains` positive & negative controls
 private def leaf1 : ByteList := sealedId.1
@@ -172,39 +247,44 @@ private def treeRoot : ByteList :=
 -- 10. Negative control: Variant 9 (retired resource-v1) MUST be rejected
 #guard (parseClaimHeader (byteListOfNatList [0xE8, 0x01, 4, 2])).ok == false
 
--- 11. `CheckEnv` (`verifyCheckEnvPure`) positive & negative controls
-private def checkEnvStore : PureStore :=
+-- 11. `CheckEnv` (`IxCCAiur.IxVM.verify`) positive & negative controls
+private def checkEnvStore : Frames :=
   { roles := [(emptyRoleAddr, emptyRoleBytes)]
     trees := [(treeRoot, treeBytes)]
     consts := [sealedId, sealedSharedId, sealedAliasId] }
 
-#guard (verifyCheckEnvPure checkEnvStore realBlake3 emptyRoleAddr treeRoot).isSome
+#guard acceptsCheckEnv checkEnvStore emptyRoleAddr treeRoot
 
--- Negative control: owned tree contains `aliasIdentity` without its dependency `identity`
+-- Owned tree containing `aliasIdentity` without its dependency `identity`, with no assumption
+-- tree. The dependency need not be owned: it is loaded from the store and kernel-checked, so the
+-- claim is accepted when the dependency's record is supplied and rejected when it is not.
 private def badEnvTreeBody : ByteList := .cons 0 sealedAliasId.1
 private def badEnvTreeBytes : ByteList := .cons 226 badEnvTreeBody
 private def badEnvTreeRoot : ByteList := realBlake3 (.cons 0 sealedAliasId.1)
-private def badEnvStore : PureStore :=
+private def unownedDepStore : Frames :=
   { roles := [(emptyRoleAddr, emptyRoleBytes)]
     trees := [(badEnvTreeRoot, badEnvTreeBytes)]
     consts := [sealedId, sealedAliasId] }
+private def missingDepStore : Frames :=
+  { roles := [(emptyRoleAddr, emptyRoleBytes)]
+    trees := [(badEnvTreeRoot, badEnvTreeBytes)]
+    consts := [sealedAliasId] }
 
-#guard (verifyCheckEnvPure badEnvStore realBlake3 emptyRoleAddr badEnvTreeRoot).isNone
+#guard acceptsCheckEnv unownedDepStore emptyRoleAddr badEnvTreeRoot
+#guard !acceptsCheckEnv missingDepStore emptyRoleAddr badEnvTreeRoot
 
--- 12. `Eval` (`verifyEvalPure`) positive (δ/β normal-form reduction `aliasIdentity ↦ identity`)
+-- 12. `Eval` (`IxCCAiur.IxVM.verify`) positive (δ/β normal-form reduction `aliasIdentity ↦ identity`)
 --     and negative control (non-normal output `identity ↦ aliasIdentity` rejected)
-#guard (verifyEvalPure (mkStore [sealedId, sealedAliasId]) realBlake3 emptyRoleAddr
-  sealedAliasId.1 sealedId.1).isSome
-#guard (verifyEvalPure (mkStore [sealedId, sealedAliasId]) realBlake3 emptyRoleAddr
-  sealedId.1 sealedAliasId.1).isNone
+#guard acceptsEval (mkStore [sealedId, sealedAliasId]) emptyRoleAddr sealedAliasId.1 sealedId.1
+#guard !acceptsEval (mkStore [sealedId, sealedAliasId]) emptyRoleAddr sealedId.1 sealedAliasId.1
 
--- 13. `Binding` (`verifyBindingPure`) negative controls: D5 rejects empty (0-role) table,
+-- 13. `Binding` (`IxCCAiur.IxVM.verify`) negative controls: D5 rejects empty (0-role) table,
 --     partial (< 108 roles) table, and bad role-table version
-#guard (verifyBindingPure (mkStore []) realBlake3 emptyRoleAddr).isNone
+#guard !acceptsBinding (mkStore []) emptyRoleAddr
 
 private def badRoleBytes : ByteList := byteListOfNatList [0xE8, 0x03, 99, 0, 0]
 private def badRoleAddr : ByteList := realBlake3 badRoleBytes
-#guard (verifyBindingPure { roles := [(badRoleAddr, badRoleBytes)] } realBlake3 badRoleAddr).isNone
+#guard !acceptsBinding { roles := [(badRoleAddr, badRoleBytes)] } badRoleAddr
 
 -- 14. Channel-3 `hintOfTag` matches `IxVM` encoding (`0 = opaque`, `0xFFFFFFFF = abbrev`, `n+1 = regular n`)
 #guard hintOfTag 0 == .opaque
@@ -228,8 +308,7 @@ private def sealedBoxBlk := sealConst boxBlock
 private def sealedBoxProj := sealConst boxIPrj
 private def sealedUnbox := sealConst unboxDef
 
-#guard (verifyCheckPure (mkStore [sealedBoxBlk, sealedBoxProj, sealedUnbox])
-  realBlake3 emptyRoleAddr sealedUnbox.1).isSome
+#guard acceptsCheck (mkStore [sealedBoxBlk, sealedBoxProj, sealedUnbox]) emptyRoleAddr sealedUnbox.1
 
 -- 16. Recursor-less `PUnit` basis block (roles 11/12/13 bound, `PUnit.rec` absent from store)
 private def punitBlock : Ixon.Constant :=
@@ -249,38 +328,35 @@ private def punitRoleBytes : ByteList :=
   .cons 13 <|
   byteListAppend sealedId.1 (.cons 0 .nil)
 private def punitRoleAddr : ByteList := realBlake3 punitRoleBytes
-private def punitStore : PureStore :=
+private def punitStore : Frames :=
   { roles := [(punitRoleAddr, punitRoleBytes)]
     consts := [sealedPUnitBlk, sealedPUnitIPrj, sealedPUnitCPrj] }
 
-#guard (verifyCheckPure punitStore realBlake3 punitRoleAddr sealedPUnitCPrj.1).isSome
+#guard acceptsCheck punitStore punitRoleAddr sealedPUnitCPrj.1
 
 -- 17. `CheckEnv` rejects an owned leaf that is also in its assumption tree (Case 4 parity)
 private def idLeafTreeBytes : ByteList := .cons 226 (.cons 0 sealedId.1)
 private def idLeafTreeRoot : ByteList := realBlake3 (.cons 0 sealedId.1)
-private def overlapEnvStore : PureStore :=
+private def overlapEnvStore : Frames :=
   { roles := [(emptyRoleAddr, emptyRoleBytes)]
     trees := [(idLeafTreeRoot, idLeafTreeBytes)]
     consts := [sealedId] }
 
-#guard (verifyCheckEnvWithAsmPure overlapEnvStore realBlake3 emptyRoleAddr
-  idLeafTreeRoot (some idLeafTreeRoot)).isNone
+#guard !acceptsCheckEnv overlapEnvStore emptyRoleAddr idLeafTreeRoot (some idLeafTreeRoot)
 
 -- 18. `CheckEnv` frontier-asm accepts when direct deps are in `asm` and still loads &
 --     checks them with `Ix.Kernel.checkDeclsPure .verified`, and rejects missing frontier deps (Case 15 parity)
 private def sharedLeafTreeBytes : ByteList := .cons 226 (.cons 0 sealedSharedId.1)
 private def sharedLeafTreeRoot : ByteList := realBlake3 (.cons 0 sealedSharedId.1)
-private def frontierEnvStore : PureStore :=
+private def frontierEnvStore : Frames :=
   { roles := [(emptyRoleAddr, emptyRoleBytes)]
     trees := [(badEnvTreeRoot, badEnvTreeBytes),
               (idLeafTreeRoot, idLeafTreeBytes),
               (sharedLeafTreeRoot, sharedLeafTreeBytes)]
     consts := [sealedId, sealedSharedId, sealedAliasId] }
 
-#guard (verifyCheckEnvWithAsmPure frontierEnvStore realBlake3 emptyRoleAddr
-  badEnvTreeRoot (some idLeafTreeRoot)).isSome
-#guard (verifyCheckEnvWithAsmPure frontierEnvStore realBlake3 emptyRoleAddr
-  badEnvTreeRoot (some sharedLeafTreeRoot)).isNone
+#guard acceptsCheckEnv frontierEnvStore emptyRoleAddr badEnvTreeRoot (some idLeafTreeRoot)
+#guard !acceptsCheckEnv frontierEnvStore emptyRoleAddr badEnvTreeRoot (some sharedLeafTreeRoot)
 
 -- 19. `Eval` beta normal form (exact mirror of `Tests/FormalAiur.lean:evalCases` Cases 0 & 1)
 private def evalTy0 : Ixon.Expr := .leanAll (.sort 0) (.leanAll (.var 0) (.var 1))
@@ -293,10 +369,8 @@ private def evalOutConst : Ixon.Constant :=
 private def sealedEvalIn := sealConst evalInConst
 private def sealedEvalOut := sealConst evalOutConst
 
-#guard (verifyEvalPure (mkStore [sealedEvalIn, sealedEvalOut]) realBlake3 emptyRoleAddr
-  sealedEvalIn.1 sealedEvalOut.1).isSome
-#guard (verifyEvalPure (mkStore [sealedEvalIn, sealedEvalOut]) realBlake3 emptyRoleAddr
-  sealedEvalIn.1 sealedEvalIn.1).isNone
+#guard acceptsEval (mkStore [sealedEvalIn, sealedEvalOut]) emptyRoleAddr sealedEvalIn.1 sealedEvalOut.1
+#guard !acceptsEval (mkStore [sealedEvalIn, sealedEvalOut]) emptyRoleAddr sealedEvalIn.1 sealedEvalIn.1
 
 -- 20. `Reveal` bit 8 (`unpackBits9` & `natBit m 8`) for recursor `rules` mask = 256
 #guard natBit 256 8 == 1
@@ -548,7 +622,7 @@ private def sampleModelPayloadBytes : ByteList :=
          cv.type == .forallE (.sort (.param 1)) (.sort (.param 0)) { pw := Ix.Kernel.PropWhen.ifAllZero [1] }
        | _ => false
 
--- Suite 28: Compositional `asmSet` frontier (`verifyCheckEnvWithAsmPure` + `runCertifiedKernelTrieFrom`),
+-- Suite 28: Compositional `asmSet` frontier (`IxCCAiur.IxVM.verify` + `runCertifiedKernelTrieFrom`),
 -- assumed `.thm` proof-body skipping (`usedRefIdxsOfAssumedWConst`), and syntactic zeta-elimination!
 private def mkSingleLeafTree (leaf : ByteList) : ByteList × ByteList :=
   let bytes : ByteList := .cons 226 (.cons 0 leaf)
@@ -558,20 +632,20 @@ private def mkSingleLeafTree (leaf : ByteList) : ByteList × ByteList :=
 -- 28a. Owned `aliasIdentity` checked compositionally on top of assumed `identity` (`env₀`):
 #guard let ownedT := mkSingleLeafTree sealedAliasId.1
        let asmT := mkSingleLeafTree sealedId.1
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, asmT]
            consts := [sealedId, sealedAliasId] }
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isSome
+       acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 28b. Negative control: forged proof of `False` STILL rejected even when `False` is assumed in `env₀`!
 #guard let ownedT := mkSingleLeafTree sealedForgedFalse.1
        let asmT := mkSingleLeafTree sealedFalseProj.1
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, asmT]
            consts := [sealedFalseBlk, sealedFalseProj, sealedRecProj, sealedForgedFalse] }
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isNone
+       !acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 28c. Assumed `.thm` inspects ONLY `d.typ` + reachable sharing, skipping `d.value` proof refs!
 private def dummyMissingAddr : Address :=
@@ -604,12 +678,12 @@ private def sealedOwnedUsesAssumed := sealConst ownedUsesAssumedThm
        let hL := realBlake3 (.cons 0 sealedFalseProj.1)
        let hR := realBlake3 (.cons 0 sealedAssumedThm.1)
        let asmRoot : ByteList := realBlake3 (.cons 1 (byteListAppend hL hR))
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, (asmRoot, asmBytes)]
            consts := [sealedFalseBlk, sealedFalseProj, sealedRecProj,
                       sealedAssumedThm, sealedOwnedUsesAssumed] }
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmRoot)).isSome
+       acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmRoot)
 
 -- 28d. Syntactic zeta-elimination removes `.letE` while preserving `BinderMeta.pw`:
 #guard zetaElimAssumedFuel 16
@@ -637,11 +711,11 @@ private def sealedAliasOfAlias := sealConst aliasOfAliasRekeyed
 -- 29a. Non-convex shard `{C, A}` owned (with `C` visited FIRST!), `{B}` assumed: ACCEPTED!
 #guard let ownedT := mkTwoLeafTree sealedAliasOfAlias.1 sealedId.1
        let asmT := mkSingleLeafTree sealedAliasId.1
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, asmT]
            consts := [sealedId, sealedAliasId, sealedAliasOfAlias] }
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isSome
+       acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 29b. Exact interleaved topological post-order `[A (owned), B (asm), C (owned)]`:
 #guard let aW := digestWordsOfByteList sealedId.1
@@ -649,10 +723,10 @@ private def sealedAliasOfAlias := sealConst aliasOfAliasRekeyed
        let cW := digestWordsOfByteList sealedAliasOfAlias.1
        let ownedSet := addrSetOfDigestList .empty [cW, aW]
        let asmSet := addrSetOfDigestList .empty [bW]
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            consts := [sealedId, sealedAliasId, sealedAliasOfAlias] }
-       match collectPureFuel store (hashWordsOfFn realBlake3) default true true asmSet ownedSet
+       match IxCCAiur.IxVM.collectStoreFuel store.store default true true asmSet ownedSet
                claimWalkFuel (mkWorkItems true [cW, aW]) .empty default with
        | some st =>
          addrSetContains st.assumedSet bW &&
@@ -674,18 +748,18 @@ private def sealedOwnedUsesAsmForged := sealConst ownedUsesAsmForged
 
 #guard let ownedT := mkTwoLeafTree sealedOwnedUsesAsmForged.1 sealedForgedFalse.1
        let asmT := mkTwoLeafTree sealedFalseProj.1 sealedAsmUsesForged.1
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, asmT]
            consts := [sealedFalseBlk, sealedFalseProj, sealedRecProj,
                       sealedForgedFalse, sealedAsmUsesForged, sealedOwnedUsesAsmForged] }
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isNone
+       !acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 29d. Blocker 2B: `resolveEvItems` preserves Ixon v5 `BinderBlock`s on `.proof` evidence (`evPreOk = true`)!
 #guard let evAddr := mkTestAddr 77
        let st : LoadedEnv :=
          recordLoadedConst { addr := evAddr, c := preIdSortUWConst, hintTag := 0 } default
-       match resolveEvItems default (hashWordsOfFn realBlake3) st [.proof evAddr] with
+       match resolveEvItems default realBlake3Words st [.proof evAddr] with
        | ([.proof (_, .lam (.sort (.param 0)) (.lam (.bvar 0) (.bvar 0) m2) m1)], true) =>
          m1.pw == Ix.Kernel.PropWhen.ifAllZero [0] && m2.pw == Ix.Kernel.PropWhen.ifAllZero [0]
        | _ => false
@@ -770,16 +844,16 @@ private def sealedForgedSepRec := sealConst forgedSepFalseRec
 #guard let ownedOkT := mkSingleLeafTree sealedSepRec.1
        let ownedBadT := mkSingleLeafTree sealedForgedSepRec.1
        let asmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
-       let storeOk : PureStore :=
+       let storeOk : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedOkT, asmT]
            consts := [sealedFalseFam, sealedSepProj, sealedSepRec] }
-       let storeBad : PureStore :=
+       let storeBad : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedBadT, asmT]
            consts := [sealedFalseFam, sealedSepProj, sealedForgedSepRec] }
-       (verifyCheckEnvWithAsmPure storeOk realBlake3 emptyRoleAddr ownedOkT.1 (some asmT.1)).isSome &&
-       (verifyCheckEnvWithAsmPure storeBad realBlake3 emptyRoleAddr ownedBadT.1 (some asmT.1)).isNone
+       acceptsCheckEnv storeOk emptyRoleAddr ownedOkT.1 (some asmT.1) &&
+       !acceptsCheckEnv storeBad emptyRoleAddr ownedBadT.1 (some asmT.1)
 
 -- 30b (`D2`): unattached standalone `.recr` (no inductive block picks it up) as `Check` seed
 -- MUST be rejected, while non-empty `.muts` blocks (`falseBlock`, `boxBlock`) as seeds are accepted!
@@ -789,12 +863,9 @@ private def unattachedRec : Ixon.Constant :=
   ⟨.recr r, #[], #[realConstAddr identity], #[.zero, .var 0], #[]⟩
 private def sealedUnattachedRec := sealConst unattachedRec
 
-#guard (verifyCheckPure (mkStore [sealedId, sealedUnattachedRec])
-  realBlake3 emptyRoleAddr sealedUnattachedRec.1).isNone
-#guard (verifyCheckPure (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj])
-  realBlake3 emptyRoleAddr sealedFalseBlk.1).isSome
-#guard (verifyCheckPure (mkStore [sealedBoxBlk, sealedBoxProj])
-  realBlake3 emptyRoleAddr sealedBoxBlk.1).isSome
+#guard !acceptsCheck (mkStore [sealedId, sealedUnattachedRec]) emptyRoleAddr sealedUnattachedRec.1
+#guard acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedFalseBlk.1
+#guard acceptsCheck (mkStore [sealedBoxBlk, sealedBoxProj]) emptyRoleAddr sealedBoxBlk.1
 
 -- 30c (`V1` & `V2–V4`): Property-P `fromAssumed` enforcement — an owned-class edge (`fromAssumed = false`)
 -- targeting a constant outside `ownedSet ∪ adviceSet ∪ asmSet` is NEVER classified assumed!
@@ -830,29 +901,29 @@ private def sealedUsesNatLit := sealConst usesNatLitConst
 -- owned-class `.enter forgedAx0 false false` (V1/V2/V3/V4 edge) classifies `forgedAx0` as OWNED (not assumed)!
 #guard let ownedT := mkSingleLeafTree sealedUsesNatLit.1
        let asmT := mkSingleLeafTree sealedId.1
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(forgedNatRoleAddr, forgedNatRoleBytes)]
            trees := [ownedT, asmT]
            blobs := [(natOneBlobAddr, natOneBlobBytes)]
            consts := [sealedId, sealedForgedAx0, sealedForgedAx1, sealedForgedAx2,
                       sealedForgedAx3, sealedUsesNatLit] }
-       (verifyCheckEnvWithAsmPure store realBlake3 forgedNatRoleAddr ownedT.1 (some asmT.1)).isNone
+       !acceptsCheckEnv store forgedNatRoleAddr ownedT.1 (some asmT.1)
 
 #guard let axW := digestWordsOfByteList sealedForgedAx0.1
        let idW := digestWordsOfByteList sealedId.1
        let aliasW := digestWordsOfByteList sealedAliasId.1
        let ownedSet := addrSetOfDigestList .empty [aliasW]
        let asmSet := addrSetOfDigestList .empty [idW]
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            consts := [sealedId, sealedAliasId, sealedForgedAx0] }
-       match collectPureFuel store (hashWordsOfFn realBlake3) default true true asmSet ownedSet
+       match IxCCAiur.IxVM.collectStoreFuel store.store default true true asmSet ownedSet
                claimWalkFuel [.enter axW false false, .enter idW false false] .empty default with
        | some st => !addrSetContains st.assumedSet axW && addrSetContains st.assumedSet idW
        | none => false
 
--- 30d (`D5`): partial role table (`punitRoleAddr`, 3 roles < 108) rejected by `verifyBindingPure` & `allRolesBoundB`
-#guard (verifyBindingPure punitStore realBlake3 punitRoleAddr).isNone
+-- 30d (`D5`): partial role table (`punitRoleAddr`, 3 roles < 108) rejected by `IxCCAiur.IxVM.verify` & `allRolesBoundB`
+#guard !acceptsBinding punitStore punitRoleAddr
 #guard match parseWRoleTableExact emptyRoleBytes, parseWRoleTableExact punitRoleBytes with
        | some t0, some t3 => !allRolesBoundB t0 && !allRolesBoundB t3
        | _, _ => false
@@ -884,7 +955,7 @@ private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
          | .muts ms =>
            let blkW := digestWordsOfByteList sealedEmptyTypeBlk.1
            let st : LoadedEnv := recordLoadedConst { addr := blkW, c := wc, hintTag := 0 } default
-           match buildAssumedMutsIndCis default (hashWordsOfFn realBlake3) st blkW wc ms .empty with
+           match buildAssumedMutsIndCis default realBlake3Words st blkW wc ms .empty with
            | some (.indInfo _ caps :: _) => Ix.Kernel.indCapsEqFO caps {}
            | _ => false
          | _ => false
@@ -893,7 +964,7 @@ private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
 -- 30g: Order-independent `collectOwnedSetEnv*Fuel` for `CheckEnv` (`V1–V4` + lazy-assumed):
 -- even when an earlier owned constant reaches `subX` (`∉ origOwned ∪ asm`) behind an assumed
 -- frontier node `asmNode ∈ asm` (`fromAssumed = true`), if another owned constant reaches `subX`
--- via `V1` (`implDeps`), `collectOwnedSetEnvPureFuel` pre-classifies `subX` as OWNED in BOTH
+-- via `V1` (`implDeps`), `collectOwnedSetEnvStoreFuel` pre-classifies `subX` as OWNED in BOTH
 -- visitation orders (`[asmUser, litUser]` and `[litUser, asmUser]`), so `subX` can never flip
 -- between assumed (Pass 1) and owned (Pass 2) when Channel 8 skips `asmNode`.
 private def natLitRoleIdBytes : ByteList :=
@@ -913,10 +984,10 @@ private def sealedLitOnly := sealConst litOnlyConst
          let litW := digestWordsOfByteList sealedLitOnly.1
          let origOwned := addrSetOfDigestList .empty [litW]
          let asmSet := addrSetOfDigestList .empty [asmW]
-         let store : PureStore :=
+         let store : Frames :=
            { blobs := [(natOneBlobAddr, natOneBlobBytes)]
              consts := [sealedId, sealedAliasId, sealedLitOnly] }
-         match collectOwnedSetEnvPureFuel store (hashWordsOfFn realBlake3) rt true asmSet origOwned
+         match IxCCAiur.IxVM.collectOwnedSetEnvStoreFuel store.store rt true asmSet origOwned
                  claimWalkFuel [.enter litW true] .empty default with
          | none => false
          | some (ownedSet, stPre) =>
@@ -924,7 +995,7 @@ private def sealedLitOnly := sealConst litOnlyConst
              { (default : LoadedEnv) with
                consts := stPre.consts, blobs := stPre.blobs, recsByMajor := stPre.recsByMajor }
            let checkOrder (ws : List WorkItem) : Bool :=
-             match collectPureFuel store (hashWordsOfFn realBlake3) rt true true asmSet ownedSet
+             match IxCCAiur.IxVM.collectStoreFuel store.store rt true true asmSet ownedSet
                      claimWalkFuel ws .empty stInit with
              | some st => !addrSetContains st.assumedSet idW && addrSetContains st.assumedSet asmW
              | none => false
@@ -935,16 +1006,6 @@ private def sealedLitOnly := sealConst litOnlyConst
 -- Suite 31: Pure `VerifyParams` unified verifier (`IxCCAiur.IxVM.verify`) across ALL 6 claim variants
 -- (`Contains`, `Reveal`, `Check`, `CheckEnv` self-contained & compositional with `Store.absent`,
 -- `Eval`, `Binding` D5 reject), retired Variant 9 reject, tampered digest reject, and `D2′`/`D2`/`V1`!
-private def runVerifyOn (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-  let d := IxCCAiur.IxVM.blake3PureWords p.claim
-  IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
-
-private def wordEntry (kv : ByteList × ByteList) : DigestWords × ByteList :=
-  (digestWordsOfByteList kv.1, kv.2)
-
-private def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
-  prependDigestWords specDigestWords (byteListAppend bindingAddr (.cons 0 .nil))
-
 -- 31a. `Contains` (Variant 7, validator 0): positive & negative
 #guard let claimOk := byteListAppend (byteListOfNatList [231, 4, 0])
          (byteListAppend treeRoot leaf1)
@@ -1084,7 +1145,7 @@ private def strictMapBadBlk : Ixon.Constant :=
    #[], #[realConstAddr objPropDef], #[.zero, .succ .zero], #[]⟩
 private def sealedStrictMapBadBlk := sealConst strictMapBadBlk
 
-#guard let storeSelf : PureStore :=
+#guard let storeSelf : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            tags := [(sealedObjProp.1, 2)]
            consts := [sealedObjProp, sealedStrictMapBlk, sealedStrictMapIPrj,
@@ -1092,7 +1153,7 @@ private def sealedStrictMapBadBlk := sealConst strictMapBadBlk
        let ownedOkT := mkTwoLeafTree sealedStrictMapBlk.1 sealedStrictMapIPrj.1
        let ownedBadT := mkSingleLeafTree sealedStrictMapBadBlk.1
        let asmT := mkSingleLeafTree sealedObjProp.1
-       let storeComp : PureStore :=
+       let storeComp : Frames :=
          { storeSelf with trees := [ownedOkT, ownedBadT, asmT] }
        let mkCheckEnvClaim (ownedR asmR : ByteList) : ByteList :=
          byteListAppend (byteListOfNatList [229, 4, 4])
@@ -1110,10 +1171,10 @@ private def sealedStrictMapBadBlk := sealConst strictMapBadBlk
            claim := mkCheckEnvClaim ownedBadT.1 asmT.1
            trees := [wordEntry ownedBadT, wordEntry asmT]
            consts := [wordEntry sealedObjProp, wordEntry sealedStrictMapBadBlk] }
-       (verifyCheckPure storeSelf realBlake3 emptyRoleAddr sealedStrictMapBlk.1).isSome &&
-       (verifyCheckPure storeSelf realBlake3 emptyRoleAddr sealedStrictMapBadBlk.1).isNone &&
-       (verifyCheckEnvWithAsmPure storeComp realBlake3 emptyRoleAddr ownedOkT.1 (some asmT.1)).isSome &&
-       (verifyCheckEnvWithAsmPure storeComp realBlake3 emptyRoleAddr ownedBadT.1 (some asmT.1)).isNone &&
+       acceptsCheck storeSelf emptyRoleAddr sealedStrictMapBlk.1 &&
+       !acceptsCheck storeSelf emptyRoleAddr sealedStrictMapBadBlk.1 &&
+       acceptsCheckEnv storeComp emptyRoleAddr ownedOkT.1 (some asmT.1) &&
+       !acceptsCheckEnv storeComp emptyRoleAddr ownedBadT.1 (some asmT.1) &&
        runVerifyOn pOk == 1 &&
        runVerifyOn pBad == 0
 
@@ -1137,13 +1198,13 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
 
 #guard let ownedT := mkSingleLeafTree sealedWrapTreeBlk.1
        let asmT := mkSingleLeafTree sealedWrapFn.1
-       let store : PureStore :=
+       let store : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, asmT]
            tags := [(sealedWrapFn.1, 2)]
            consts := [sealedWrapFn, sealedWrapTreeBlk] }
-       (verifyCheckPure store realBlake3 emptyRoleAddr sealedWrapTreeBlk.1).isSome &&
-       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isSome
+       acceptsCheck store emptyRoleAddr sealedWrapTreeBlk.1 &&
+       acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 32c: `selectStandaloneRecsForInd` ignores assumed mismatched multi-motive auxiliary recursors
 -- targeting `T`, while always retaining owned standalone recursors (`D2′`).
@@ -1302,7 +1363,7 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let wObj := digestWordsOfByteList sealedObjProp.1
        let wIPrj := digestWordsOfByteList sealedStrictMapIPrj.1
        let wFake := mkTestAddr 450
-       let storeW : PureStore :=
+       let storeW : Frames :=
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            consts := [sealedObjProp, sealedStrictMapBlk, sealedStrictMapIPrj, sealedStrictMapCPrj] }
        let rtW : WRoleTable :=
@@ -1323,31 +1384,31 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let pH := parseModelPayloadWitnessHead payloadHeadBytes
        let okParse := pH.ok && pH.witnesses.length == 3
        let okDepPos :=
-         match verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+         match IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
                  (.depPath wObj [1]) with
          | some (asm', _) => addrSetContains asm' wObj
          | none => false
        let okDepNegTarget :=
-         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
            (.depPath wFake [1])).isNone
        let okDepNegEmpty :=
-         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
            (.depPath wObj [])).isNone
        let okBasisPos :=
-         match verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+         match IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
                  (.basisRole wObj) with
          | some (asm', _) => addrSetContains asm' wObj
          | none => false
        let okBasisNegNonBasis :=
-         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
            (.basisRole wFake)).isNone
        let okMemPos :=
-         match verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wIPrj .empty .empty
+         match IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wIPrj .empty .empty
                  (.memberProj wIPrj [0] 0 0) with
          | some (asm', _) => addrSetContains asm' wIPrj && addrSetContains asm' wBlk
          | none => false
        let okMemNegForged :=
-         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wIPrj .empty .empty
+         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wIPrj .empty .empty
            (.memberProj wFake [0] 0 0)).isNone
        okParse && okDepPos && okDepNegTarget && okDepNegEmpty &&
        okBasisPos && okBasisNegNonBasis && okMemPos && okMemNegForged
@@ -1635,9 +1696,9 @@ private def mkF42Const (b1 : WBinderNode) : WConstant :=
   rejRoleSorry && rejRoleCT && rejRoleTrue && rejRolePropext && rejRoleNatRec
 
 -- 34e (F51 — Negative controls): Modeled 2-inductive `.muts` block carrying an inline `.recr` is
--- rejected by `convertMutsIndBlock`, `loadModelAdvicePure`, `loadModelAdviceStore`,
--- `buildAssumedInlineRecCis`, `collectAssumedNodePure`, `collectAssumedNodeStore`, AND
--- `verifyOneModelWitnessPure`/`verifyOneModelWitnessStore` (`.containerRec` smuggling).
+-- rejected by `convertMutsIndBlock`, `loadModelAdviceStore`,
+-- `buildAssumedInlineRecCis`, `collectAssumedNodeStore`, AND
+-- `verifyOneModelWitnessStore` (`.containerRec` smuggling).
 private def emptyStoreForCtrl : IxCCAiur.IxVM.Store :=
   { claim := .nil, consts := .empty, blobs := .empty, roles := .empty,
     trees := .empty, advice := .empty, hints := .empty }
@@ -1665,21 +1726,14 @@ private def wF51ParentConst : WConstant :=
   let stF51WithModel : LoadedEnv :=
     { stF51Base with modelRecBlocks := addrDigestInsert .empty wF51BlkAddr wF51RecPrjAddr }
   let rejConv := (convertMutsIndBlock default realBlake3Words stF51WithModel none wF51BlkAddr wF51BlkConst f51Ms).isNone
-  let dummyStorePure : PureStore := {}
-  let rejAdvPure := !(loadModelAdvicePure dummyStorePure realBlake3Words default wF51BlkAddr stF51Base).ok
   let rejAdvStore := !(IxCCAiur.IxVM.loadModelAdviceStore emptyStoreForCtrl default wF51BlkAddr stF51Base).ok
   let rejInlineRec := (buildAssumedInlineRecCis default realBlake3Words stF51Base wF51RecPrjAddr 2 wF51BlkAddr Ix.Kernel.KeyTrie.empty).isNone
   let rPrjPC : ParsedWConst := { c := wF51RPrjConst, usedRefs := emptyWConstRefs, refsExact := true }
-  let rejCollPure := !(collectAssumedNodePure dummyStorePure realBlake3Words default .empty wF51RecPrjAddr wF51RPrjConst true stF51Base []).ok
   let rejCollStore := !(IxCCAiur.IxVM.collectAssumedNodeStore emptyStoreForCtrl default .empty wF51RecPrjAddr rPrjPC true stF51Base []).ok
-  let rejWitPure :=
-    (verifyOneModelWitnessPure dummyStorePure realBlake3Words default wF51ParentAddr .empty stF51Base.consts
-      (.containerRec wF51RecPrjAddr [1])).isNone
   let rejWitStore :=
     (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wF51ParentAddr .empty stF51Base.consts
       (.containerRec wF51RecPrjAddr [1])).isNone
-  rejConv && rejAdvPure && rejAdvStore && rejInlineRec &&
-  rejCollPure && rejCollStore && rejWitPure && rejWitStore
+  rejConv && rejAdvStore && rejInlineRec && rejCollStore && rejWitStore
 
 -- 34f (F57 — Negative controls): Non-canonical assumed basis `.muts` (`FakeEq` bound to `Role.eq`),
 -- forged `.quot`, forged `Quot.sound`, and forged standalone basis `.recr` (`Nat.rec`) are ALL
@@ -1723,7 +1777,6 @@ private def wFakeNatRecConst : WConstant :=
   let rejPinEq := !isCanonicalBasisMutsBlock rtF57 realBlake3Words .eqK wFakeEqAddr wFakeEqConst fakeEqMs
   let rejBuildEq := (buildAssumedMutsIndCis rtF57 realBlake3Words stF57 wFakeEqAddr wFakeEqConst fakeEqMs Ix.Kernel.KeyTrie.empty).isNone
   let fakeEqPC : ParsedWConst := { c := wFakeEqConst, usedRefs := emptyWConstRefs, refsExact := true }
-  let rejCollEqPure := !(collectAssumedNodePure {} realBlake3Words rtF57 .empty wFakeEqAddr wFakeEqConst true stF57 []).ok
   let rejCollEqStore := !(IxCCAiur.IxVM.collectAssumedNodeStore emptyStoreForCtrl rtF57 .empty wFakeEqAddr fakeEqPC true stF57 []).ok
   let q := match wFakeQuotConst.info with | .quot q => q | _ => { kind := .type, lvls := 0, typ := .sort 0 }
   let rejPinQuot := !verifyAssumedQuotPin rtF57 wFakeQuotAddr wFakeQuotConst q
@@ -1737,17 +1790,16 @@ private def wFakeNatRecConst : WConstant :=
   let rejPinNatRec := !verifyBasisStandaloneRecPin rtF57 .natK wFakeNatRecAddr wFakeNatRecConst nr
   let rejBuildNatRec := (buildAssumedStandaloneRecCis rtF57 realBlake3Words stF57 wFakeNatRecAddr
     wFakeNatRecConst nr trieEqNat).isNone
-  rejPinEq && rejBuildEq && rejCollEqPure && rejCollEqStore &&
+  rejPinEq && rejBuildEq && rejCollEqStore &&
   rejPinQuot && rejBuildQuot && rejPinQS && rejBuildQS &&
   rejPinNatRec && rejBuildNatRec
 
 -- 34g (P0-1 / F52-Ch7 — Negative & positive controls):
 -- 1) 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`) is REJECTED by
---    `loadModelAdvicePure`, `loadModelAdviceStore`, `checkAdviceAddrsClosurePure`, and
---    `checkAdviceAddrsClosureStore`.
+--    `loadModelAdviceStore` and `checkAdviceAddrsClosureStore`.
 -- 2) Direct `asmSet` smuggling (`evil ∈ asmSet` placed into `pHead.advice`, OR `recBlock ∈ asmSet`)
---    is REJECTED by `loadModelAdvicePure`, `loadModelAdviceStore`, and `addrListDisjointFrom`.
--- 3) Honest advice (`advGood` with no external deps) is ACCEPTED by both `Pure` and `Store`.
+--    is REJECTED by `loadModelAdviceStore` and `addrListDisjointFrom`.
+-- 3) Honest advice (`advGood` with no external deps) is ACCEPTED by `loadModelAdviceStore`.
 private def wF52BlkAddr : DigestWords := mkTestAddr 560
 private def wF52RecAddr : DigestWords := mkTestAddr 561
 private def wF52EvilAddr : DigestWords := mkTestAddr 562
@@ -1822,55 +1874,41 @@ private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
                         usedRefs := usedRefIdxsOfWConst wF52BlkConst, refsExact := true } default
   let asmEvil : AddrNatTrie := addrSetInsert .empty wF52EvilAddr
   let asmRec : AddrNatTrie := addrSetInsert .empty wF52RecAddr
-  let mkPureStore (payload : ByteList) : PureStore :=
-    { models := [(digestWordsToByteList wF52BlkAddr, payload)] }
   let mkStore (payload : ByteList) : IxCCAiur.IxVM.Store :=
     { emptyStoreForCtrl with advice := blobTrieInsert .empty wF52BlkAddr payload }
   let goodAdvList := [wF52AdvGoodAddr, wF52T0Addr, wF52T1Addr, wF52R0Addr, wF52R1Addr]
   -- Positive baseline: honest advice with distinct model slots and `asmSet = {evil}`
   let payGood := mkF52Payload wF52RecAddr goodAdvList
     wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let okGoodPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let okGoodStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmEvil).ok
   -- Exploit 1: 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`)
   let payTramp := mkF52Payload wF52RecAddr [wF52AdvTrampAddr, wF52T0Addr, wF52T1Addr, wF52R0Addr, wF52R1Addr]
     wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let rejTrampPure := !(loadModelAdvicePure (mkPureStore payTramp) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let rejTrampStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payTramp) default wF52BlkAddr stF52 asmEvil).ok
   -- Exploit 2a: direct `asmSet` smuggling via `pHead.advice` (`evil ∈ asmSet` in `advice`)
   let paySmugAdv := mkF52Payload wF52RecAddr (wF52EvilAddr :: goodAdvList)
     wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let rejSmugAdvPure := !(loadModelAdvicePure (mkPureStore paySmugAdv) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let rejSmugAdvStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore paySmugAdv) default wF52BlkAddr stF52 asmEvil).ok
   -- Exploit 2b: direct `asmSet` smuggling via `recBlock ∈ asmSet`
-  let rejSmugRecPure := !(loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmRec).ok
   let rejSmugRecStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmRec).ok
   -- Positive control 4: pure closed auxiliary advice record colliding by content hash with `asmSet`
   -- (e.g. a modeled inductive's 2-ctor tag enum hashing identically to `Bool ∈ asmSet`) is ACCEPTED
   let asmGood : AddrNatTrie := addrSetInsert .empty wF52AdvGoodAddr
-  let okPureCollisionPure := (loadModelAdvicePure (mkPureStore payGood) realBlake3Words default wF52BlkAddr stF52 asmGood).ok
   let okPureCollisionStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmGood).ok
   -- Negative control 5: duplicate model slot address is REJECTED
   let payDupSlot := mkF52Payload wF52RecAddr goodAdvList
     wF52T0Addr wF52T0Addr wF52R0Addr wF52R1Addr
-  let rejDupPure := !(loadModelAdvicePure (mkPureStore payDupSlot) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let rejDupStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payDupSlot) default wF52BlkAddr stF52 asmEvil).ok
   -- Negative control 6: model slot outside `pHead.advice` is REJECTED
   let payMissingSlot := mkF52Payload wF52RecAddr [wF52T0Addr, wF52T1Addr, wF52R0Addr]
     wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let rejMissingPure := !(loadModelAdvicePure (mkPureStore payMissingSlot) realBlake3Words default wF52BlkAddr stF52 asmEvil).ok
   let rejMissingStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payMissingSlot) default wF52BlkAddr stF52 asmEvil).ok
   -- Direct disjointness helper check
   let okDisj := addrListDisjointFrom asmEvil [wF52RecAddr, wF52AdvGoodAddr] &&
     !addrListDisjointFrom asmEvil [wF52RecAddr, wF52EvilAddr] &&
     !addrListDisjointFrom asmRec [wF52RecAddr, wF52AdvGoodAddr]
-  okGoodPure && okGoodStore &&
-  rejTrampPure && rejTrampStore &&
-  rejSmugAdvPure && rejSmugAdvStore &&
-  rejSmugRecPure && rejSmugRecStore &&
-  okPureCollisionPure && okPureCollisionStore &&
-  rejDupPure && rejDupStore &&
-  rejMissingPure && rejMissingStore &&
+  okGoodStore && rejTrampStore && rejSmugAdvStore && rejSmugRecStore &&
+  okPureCollisionStore && rejDupStore && rejMissingStore &&
   okDisj
 
 -- 34h (P1-1 & P1-2 / F44 Gap 4 — Negative & positive controls):
@@ -2002,7 +2040,7 @@ private def wAliasedMutsRecConst : WConstant :=
 
 -- 34i (Positive & negative controls — separate pure-recursor `.rPrj` on modeled `iblock`):
 -- 1) Modeled 2-inductive `iblock` with `hasRecr = false` paired with a separate pure-recursor
---    `.muts [.recr r]` block (`rBlk != iblock`) is ACCEPTED by `verifyOneModelWitnessPure` and
+--    `.muts [.recr r]` block (`rBlk != iblock`) is ACCEPTED by
 --    `verifyOneModelWitnessStore` (both `includeContainerRec = false` and `true`).
 -- 2) A separate pure-recursor `.rPrj` targeting `wF51BlkAddr` (`hasRecr = true`) is still REJECTED,
 --    preserving F51 alongside `34e`'s inline `.rPrj` rejection.
@@ -2050,7 +2088,6 @@ private def wModSepBadRPrjConst : WConstant :=
   { info := .rPrj 0 wModSepBadRBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
 
 #guard
-  let dummyStorePure : PureStore := {}
   let stSep : LoadedEnv :=
     recordLoadedConst { addr := wModSepBadRPrjAddr, c := wModSepBadRPrjConst, hintTag := 0,
                         usedRefs := usedRefIdxsOfWConst wModSepBadRPrjConst, refsExact := true } <|
@@ -2072,25 +2109,11 @@ private def wModSepBadRPrjConst : WConstant :=
                         usedRefs := usedRefIdxsOfWConst wModSepIPrjConst, refsExact := true } <|
     recordLoadedConst { addr := wModSepIBlkAddr, c := wModSepIBlkConst, hintTag := 0,
                         usedRefs := usedRefIdxsOfWConst wModSepIBlkConst, refsExact := true } default
-  let okPureNoInc :=
-    match verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepParentAddr .empty stSep.consts
-            (.containerRec wModSepRPrjAddr [1]) false with
-    | some (asmOut, _) =>
-      addrSetContains asmOut wModSepIBlkAddr && !addrSetContains asmOut wModSepRPrjAddr
-    | none => false
   let okStoreNoInc :=
     match IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepParentAddr .empty stSep.consts
             (.containerRec wModSepRPrjAddr [1]) false with
     | some (asmOut, _) =>
       addrSetContains asmOut wModSepIBlkAddr && !addrSetContains asmOut wModSepRPrjAddr
-    | none => false
-  let okPureInc :=
-    match verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepParentAddr .empty stSep.consts
-            (.containerRec wModSepRPrjAddr [1]) true with
-    | some (asmOut, _) =>
-      addrSetContains asmOut wModSepIBlkAddr &&
-      addrSetContains asmOut wModSepRPrjAddr &&
-      addrSetContains asmOut wModSepRBlkAddr
     | none => false
   let okStoreInc :=
     match IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepParentAddr .empty stSep.consts
@@ -2100,29 +2123,20 @@ private def wModSepBadRPrjConst : WConstant :=
       addrSetContains asmOut wModSepRPrjAddr &&
       addrSetContains asmOut wModSepRBlkAddr
     | none => false
-  let rejHasRecrPure :=
-    (verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepBadParentAddr .empty stSep.consts
-      (.containerRec wModSepBadRPrjAddr [1]) true).isNone
   let rejHasRecrStore :=
     (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepBadParentAddr .empty stSep.consts
       (.containerRec wModSepBadRPrjAddr [1]) true).isNone
-  let rejInlineF51Pure :=
-    (verifyOneModelWitnessPure dummyStorePure realBlake3Words default wModSepBadParentAddr .empty
-      (recordLoadedConst { addr := wF51RecPrjAddr, c := wF51RPrjConst, hintTag := 0,
-                           usedRefs := usedRefIdxsOfWConst wF51RPrjConst, refsExact := true } stSep).consts
-      (.containerRec wF51RecPrjAddr [1]) true).isNone
   let rejInlineF51Store :=
     (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepBadParentAddr .empty
       (recordLoadedConst { addr := wF51RecPrjAddr, c := wF51RPrjConst, hintTag := 0,
                            usedRefs := usedRefIdxsOfWConst wF51RPrjConst, refsExact := true } stSep).consts
       (.containerRec wF51RecPrjAddr [1]) true).isNone
-  okPureNoInc && okStoreNoInc && okPureInc && okStoreInc &&
-  rejHasRecrPure && rejHasRecrStore && rejInlineF51Pure && rejInlineF51Store
+  okStoreNoInc && okStoreInc && rejHasRecrStore && rejInlineF51Store
 
 -- 34j (Positive & negative controls — assumed projection defn promotes assumed modeled structure):
 -- 1) Assumed `.defn`, assumed `.dPrj`, and assumed non-inductive `.muts` projection definitions
 --    targeting an assumed modeled 1-ctor zero-index structure block promote that block in both
---    `findAssumedModeledMajorsPure` and `findAssumedModeledMajorsStore`.
+--    `findAssumedModeledMajorsStore`.
 -- 2) An assumed standalone `.recr` targeting the same assumed modeled block is NOT promoted.
 private def wModProjBlkAddr : DigestWords := mkTestAddr 590
 private def wModProjIPrjAddr : DigestWords := mkTestAddr 591
@@ -2160,7 +2174,6 @@ private def wModProjRecConst : WConstant :=
     univs := [.zero], binders := [] }
 
 #guard
-  let dummyStorePure : PureStore := {}
   let stProj0 : LoadedEnv :=
     recordLoadedConst { addr := wModProjRecAddr, c := wModProjRecConst, hintTag := 0 } <|
     recordLoadedConst { addr := wModProjDPrjAddr, c := wModProjDPrjConst, hintTag := 0 } <|
@@ -2180,16 +2193,11 @@ private def wModProjRecConst : WConstant :=
     match res with
     | some (_, [], false) => true
     | _ => false
-  let okDefPure := checkPromoted (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjDefAddr] .empty [] false)
   let okDefStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjDefAddr] .empty [] false)
-  let okDPrjPure := checkPromoted (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjDPrjAddr] .empty [] false)
   let okDPrjStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjDPrjAddr] .empty [] false)
-  let okMutsPure := checkPromoted (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjMutsAddr] .empty [] false)
   let okMutsStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjMutsAddr] .empty [] false)
-  let okRecNotPromoPure := checkNoPromo (findAssumedModeledMajorsPure dummyStorePure realBlake3Words default stProj [wModProjRecAddr] .empty [] false)
   let okRecNotPromoStore := checkNoPromo (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjRecAddr] .empty [] false)
-  okDefPure && okDefStore && okDPrjPure && okDPrjStore && okMutsPure && okMutsStore &&
-  okRecNotPromoPure && okRecNotPromoStore
+  okDefStore && okDPrjStore && okMutsStore && okRecNotPromoStore
 
 -- Negative control: channel-7 `modelKeys` universe-parameter collapse & native-route bypass
 -- 1) `wSingletonToDeclPreWith` rejects `remapLarge = true` when `d.lvls ≠ indLvls + 1`,
@@ -2324,5 +2332,36 @@ private def c1FalseS : Ixon.Constant :=
   runV { claim := claimS, roles, consts, advice := [(blkW, payA)] } == 0 &&
   runV { claim := claimS, roles, consts, advice := [(blkW, payB)] } == 0 &&
   runV { claim := mkChk sD.1, roles, consts } == 1
+
+-- Finding 39 store-loader controls: a nested 1-inductive block `B_FAKE` whose constructor mentions
+-- `listAddr` MUST fail closed in `preloadBlockRefsStore` and `blockIsModeledWithPreloadStore`
+-- when `listAddr` is absent from both `st.consts` and the store.
+#guard
+  let listAddr : DigestWords := { w0 := 302, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let bFakeAddr : DigestWords := { w0 := 303, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let boolAddr : DigestWords := { w0 := 304, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let fakeCtorTyp : WExpr :=
+    .letE 0 (.letTail (.sort 1) (.letTail (.app (.ref 0 (.cons 0 .nil)) (.recur 0 .nil)) (.recur 0 .nil)))
+  let fakeCtor : WCtor :=
+    { isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 0,
+      listedModes := false, fieldModes := .nil, typ := fakeCtorTyp }
+  let fakeInd : WInd :=
+    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 1, ctors := [fakeCtor] }
+  let fakeRec : WRec :=
+    { k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0, motives := 0, minors := 0,
+      typ := .all (.recur 0 .nil) (.ref 1 .nil), rules := [{ fields := 0, rhs := .ref 1 .nil }] }
+  let bFakeMs : List WMutConst := [.indc fakeInd, .recr fakeRec]
+  let bFakeC : WConstant :=
+    { info := .muts bFakeMs, sharing := [], refs := [listAddr, boolAddr], univs := [.zero, .succ .zero], binders := [] }
+  let fakeIPrjAddr := mutMemberProjAddr realBlake3Words bFakeAddr 0 (.indc fakeInd)
+  let mkProjWC (info : WConstInfo) : WConstant :=
+    { info, sharing := [], refs := [], univs := [], binders := [] }
+  let stMissing : LoadedEnv :=
+    recordLoadedConst { addr := bFakeAddr, c := bFakeC, hintTag := 0 }
+      (recordLoadedConst { addr := fakeIPrjAddr, c := mkProjWC (.iPrj 0 bFakeAddr), hintTag := 0 }
+        default)
+  collectNestedContainerRefs realBlake3Words bFakeAddr bFakeC bFakeMs == some [listAddr] &&
+  (IxCCAiur.IxVM.preloadBlockRefsStore default stMissing [listAddr]).isNone &&
+  (IxCCAiur.IxVM.blockIsModeledWithPreloadStore default stMissing bFakeAddr).isNone
 
 end IxCCAiur.IxVM.Fixtures

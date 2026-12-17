@@ -106,24 +106,6 @@ def entryCheckCoreSlice (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
             | .ok true => 1
             | _ => 0
 
-/-- **Full `IxVM::verify_claim` entrypoint (8-field public ABI)**:
-reads channel-0 claim bytes against `[d0..d7]`, dispatches all 6 valid
-variants (`Eval`, `Check`, `CheckEnv`, `Reveal`, `Contains`, `Binding`) via
-`ClaimVerify.verifyClaimCircuit` (certified `Ix.Kernel` fast-checker), and
-rejects variant `9` and malformed claims with `0`. -/
-def verifyClaim (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  ClaimVerify.verifyClaimCircuit d0 d1 d2 d3 d4 d5 d6 d7
-
-/-- **`Contains`-only `IxVM::verify_claim` ABI entrypoint** (first-order,
-zero `Ix.Kernel` monad closures). -/
-def verifyContains (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  ClaimVerify.verifyContainsEntry d0 d1 d2 d3 d4 d5 d6 d7
-
-/-- **`Reveal`-only `IxVM::verify_claim` ABI entrypoint** (first-order,
-zero `Ix.Kernel` monad closures). -/
-def verifyReveal (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  ClaimVerify.verifyRevealEntry d0 d1 d2 d3 d4 d5 d6 d7
-
 /-- **Unified pure `VerifyParams` entrypoint (`IxCCAiur.IxVM.verify`)**:
 re-exports the IO-placeholder-free, pure-BLAKE3 verifier over explicit `VerifyParams`
 paired with `ParamsEntrySound.paramsEntryFn` for `IxVM::verify_claim` compilation. -/
