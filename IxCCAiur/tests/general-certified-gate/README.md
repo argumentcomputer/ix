@@ -1,6 +1,6 @@
 # General certified-build gate test
 
-`general-certified-gate.sh` runs `ixcc-aiur --certified-build --no-params-entry` on the closures
+`GeneralCertifiedGate.lean` runs `ixcc-aiur --certified-build --no-params-entry` on the closures
 here: `natCase` must be accepted (`mandatoryOk=true`, `[CERTIFIED]` pin), and `wordCase64`,
 `wordCase32`, `wordId64`, `wordCase64b` must be refused with no package written (see
 `Programs.lean`). The `.ixe` closures and `.equations.json` sidecars are generated; regenerate

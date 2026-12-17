@@ -105,7 +105,7 @@ The following are verifier bounds. On the default compiled `IxVM-C` path, all 31
 hand-bound chips are covered by the executable linked-program check
 `StreamBindings.checkLinked` (`Refine.EndToEnd.StreamDriverFixedE2E`, zero open
 `hBound` / `CertifiedBindings23Cert` premises) and evaluated in CI via
-`CheckIxvmFir.sh` alongside `VerifyIxvmTranslateClosure.sh` and `verify-ixvm-pin`.
+`CheckIxvmFirDriver.lean` alongside `VerifyIxvmTranslateClosure.sh` and `verify-ixvm-pin`.
 Standalone `ix verify` checks the pinned verifying key and relies on those CI pin
 checks rather than re-running compilation and translation at verify time, so a
 successful `ix verify` alone does not itself replay the end-to-end typing theorem.

@@ -156,3 +156,14 @@ srcDir = ".."
 root = "Scripts.CheckFrontendFir"
 moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
+
+# `Scripts/CheckIxvmFir.lean` compiled: the shipped-link gate evaluating every
+# run-evaluable hypothesis of the pinned IxVM-C theorem on the PGO link and
+# emitting the linked binding bodies for kernel reduction against
+# `Scripts/CheckIxvmFir.lean.in`.
+[[lean_exe]]
+name = "check-ixvm-fir"
+srcDir = ".."
+root = "Scripts.CheckIxvmFir"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }

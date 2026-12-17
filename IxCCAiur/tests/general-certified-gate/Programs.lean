@@ -1,4 +1,4 @@
-/-! # Inputs of the general certified-build gate test (`IxCCAiur/tests/general-certified-gate.sh`)
+/-! # Inputs of the general certified-build gate test (`IxCCAiur/tests/GeneralCertifiedGate.lean`)
 
 Not a module of any library: `ix compile` reads this file and writes the `.ixe` closures and
 equation sidecars next to it (commands in `README.md`).

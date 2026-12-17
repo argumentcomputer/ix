@@ -91,7 +91,7 @@ Inspect how `IxCC` separates certificate generation from verified checking:
   - [`IxCC/Cli.lean`](../IxCC/Cli.lean) and [`IxCC/Cli/Main.lean`](../IxCC/Cli/Main.lean) (`compile` with `--rc auto|on|off`, `--opt`, `--exe [--machine|--stdin] [--embed-cert]`, `verify-exe`, and `check-cert [--stdin]`, which takes the policy from the certificate and refuses `--rc`). `check-cert`'s verifier is `Cli.checkText` (or `Cli.checkTextBytes` under `--stdin`, replaying object certificates across all four replay paths); `compile` runs it on the certificate text it writes.
 - **Additional Release 0.5.0 Certified Components**:
   - **Phase B `IxMP`** ([`IxMP.lean`](../IxMP.lean), `IxMP/{Spec,Word,Mpn,Nat,Algs,Int,Bridge}/`): certified arbitrary-precision numeric library with `IxMP.Natural.mul` dispatched to Karatsuba/Toom-3 `mulFast` (`IxMP/Nat/MulFast.lean`), fenced in `IxCCTests.Fences.IxMP*`.
-  - [Route D](ep1-bridge.md) applies a pinned theorem to the stdin trace of a grounded executable via [`verify_sound`](../IxCCCorrect/Ep1Bridge/Shipped.lean). The [EP1 recipe](../../Scripts/VerifyEp1Elf.sh) reproduces the balanced instance.
+  - [Route D](ep1-bridge.md) applies a pinned theorem to the stdin trace of a grounded executable via [`verify_sound`](../IxCCCorrect/Ep1Bridge/Shipped.lean). The [EP1 recipe](../../Scripts/VerifyEp1Elf.lean) reproduces the balanced instance.
 
 ---
 

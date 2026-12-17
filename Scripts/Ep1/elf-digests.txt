@@ -1,11 +1,11 @@
-# BLAKE3 and size of the Route D-checked key-pinning EP1 verifier ELFs that Scripts/VerifyEp1Elf.sh
+# BLAKE3 and size of the Route D-checked key-pinning EP1 verifier ELFs that Scripts/VerifyEp1Elf.lean
 # builds from this tree (checked by its --check-digest). Line format: <key> <blake3> <bytes>, the key
 # being the profile, followed by `:region=BYTES` (and `:stack=BYTES`) when the ELF was built with a
 # layout other than ixcc's default (64 MiB region). The 1-hop profiles default to
 # `:region=1073741824`; the 1-hop lines without a layout are 64 MiB builds, which refuse a real 1-hop
 # frame (over 2 MiB of input).
 # Re-derive together with the Route D pins after a key rotation (lake exe ep1-pinned-keys,
-# Scripts/VerifyEp1Elf.sh --derive-pins), then rebuild both ELFs and record their digests here.
+# Scripts/VerifyEp1Elf.lean --derive-pins), then rebuild both ELFs and record their digests here.
 compact 205b40ea76347853077f8a8c192b1dac30b549f09c7214eba149e495f10cc68e 32293408
 balanced 1bae6a8fe6d848e7b08ea60e534df7d5ed6645e7769d1c97c9d24eb7deae1e89 32289880
 tiling2-compact 6ce3abd93ddb455e1fec84ca5c8fb68d9a00ee5674da28f75a3ef068ab0c7456 32290152

@@ -464,7 +464,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     else if bindingDischarged then
       s!"theorem: none; standalone ix verify does not replay the offline linked program and \
         translation checks (checked in CI on the pinned artifact via verify-ixvm-pin, \
-        CheckIxvmFir.sh, and VerifyIxvmTranslateClosure.sh). Related results: \
+        CheckIxvmFirDriver.lean, and VerifyIxvmTranslateClosure.sh). Related results: \
         IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_checkLinked \
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + ModulesArtifact + \
@@ -476,7 +476,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     else
       s!"theorem: none; standalone ix verify does not replay the offline linked program and \
         translation checks (checked in CI on the pinned artifact via verify-ixvm-pin, \
-        CheckIxvmFir.sh, and VerifyIxvmTranslateClosure.sh). Related results: \
+        CheckIxvmFirDriver.lean, and VerifyIxvmTranslateClosure.sh). Related results: \
         IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked \
         and Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked \
         (zero-hBound checkLinked + CompiledVerifyBridge + CompiledChain + CertiFRI ~124b \

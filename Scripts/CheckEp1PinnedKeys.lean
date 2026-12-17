@@ -27,7 +27,7 @@ requires:
    `verifyEp1{Balanced,Compact}Pinned_sound_bits_124_ep1`, evaluated on the pinned key.
 
 A rotation of the 1-hop keys therefore fails here until the Lean pins (and with them the Route D
-pins of `Scripts/VerifyEp1Elf.sh`, `--derive-pins`) are re-derived. On a mismatch the derived
+pins of `Scripts/VerifyEp1Elf.lean`, `--derive-pins`) are re-derived. On a mismatch the derived
 digest is printed together with its `Digest` literal.
 
 ```
@@ -223,7 +223,7 @@ def run (args : List String) : IO UInt32 := do
       and outerKeyCheck holds on them."
     return 0
   IO.println "ep1-pinned-keys: FAILED. Re-pin Ix/Cert/MultiStark/OuterCompiledPinned.lean, then \
-    re-derive the Route D pins and ELF digests (Scripts/VerifyEp1Elf.sh)."
+    re-derive the Route D pins and ELF digests (Scripts/VerifyEp1Elf.lean)."
   return 1
 
 end Scripts.CheckEp1PinnedKeys

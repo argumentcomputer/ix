@@ -79,7 +79,7 @@ standard input (`X86.Exe.Bytes.shell`), covered across all four certified replay
 paths (zero-RC/immortal, plain-RC, and `--opt` twins). Use `ixcc verify-exe`
 to check an executable with an embedded certificate. The
 [Route D checker](docs/ep1-bridge.md) connects the grounded stdin verifier to an
-IxCK-accepted theorem in a pinned environment. [VerifyEp1Elf.sh](../Scripts/VerifyEp1Elf.sh)
+IxCK-accepted theorem in a pinned environment. [VerifyEp1Elf.lean](../Scripts/VerifyEp1Elf.lean)
 builds and checks the balanced EP1 verifier ELF against the pinned 124-bit
 theorem. Consumers must independently check the key and claims in the frame.
 The plain and stdin shell theorems (`plain_shell_sound` and `byte_shell_sound`)

@@ -1938,9 +1938,9 @@ jobs:
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
           lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckIxvmChildKeys.lean
       - name: Exercise the general certified-build gate
-        run: bash IxCCAiur/tests/general-certified-gate.sh
+        run: lake -d IxCCAiur env lean --run IxCCAiur/tests/GeneralCertifiedGate.lean
       - name: Exercise the certified compiled-IxVM gate
-        run: bash IxCCAiur/tests/certified-ixvm-gate.sh
+        run: lean --run IxCCAiur/tests/CertifiedIxvmGate.lean
       - name: Ensure certified IxVM-C artifact
         uses: $/.github/actions/ensure-ixvm-c
         with:
@@ -2025,7 +2025,7 @@ jobs:
           grep -Fx 'pkg_blake3_matches_pin: false' "$tmp/negative.log"
           grep -Fx 'verify_ixvm_pin_all_ok: false' "$tmp/negative.log"
           # The shipped-link gate: every Boolean hypothesis of the pinned theorem on the PGO link.
-          bash Scripts/CheckIxvmFir.sh --package "$IX_IXVM_COMPILED_ARTIFACT" \
+          lean --run Scripts/CheckIxvmFirDriver.lean --package "$IX_IXVM_COMPILED_ARTIFACT" \
             "$tmp/pureVerify.ixe" "$tmp/pureVerify.eq.json"
           bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule \
             --workdir "$tmp/translate"
