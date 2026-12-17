@@ -413,17 +413,17 @@ theorem groundNatEntries_src_sound_bool_con {V : Type u} [Ix.Kernel.SetTheory V]
     some cc = (if b then src.known.boolTrue else src.known.boolFalse) := by
   rcases groundNatEntries_ok h with hE | ⟨lpsOf, Sl, Inst, aux, hok⟩
   · subst hE; cases he
-  obtain ⟨hchk, hnc, hld, hinst, hhr, hbok, hEq, hBB, hNR, hBR, hent⟩ :=
+  obtain ⟨hchk, hnc, hld, hinst, hhr, harr, hEq, hBB, hNR, hBR, hent⟩ :=
     groundOkNatEntriesB_sound hok
   have hchk' := groundCheckBigNatL_of_natEntry noLimbKeys hchk
-  have hbok' : bigNatOkB src ann Inst = true := by rw [← bigNatOkPB_eq]; exact hbok
+  have hchkA := groundCheckArrL_of_natEntry hchk
   obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
   have hmem : e ∈ E.map (·.2.1) := List.mem_map.mpr ⟨_, he, rfl⟩
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   obtain ⟨hfaith, hN, -, -⟩ :=
     coreFacts_of_sansKS (sansKS_of_checkBigNatL hchk')
       (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk')) (caseRecK_of_checkBigNatL hchk')
-  have hAll := allPK_of_checkBigNatL (M := M) hchk' hnc hld hinst hhr hbok'
+  have hAll := allPK_of_groundCheckArrL_ctor (M := M) hchkA hnc hld hinst hhr harr
   have hEB := eqBasis_of_check hEq
   have hB : BoolBasis k.acc.env := boolBasis_of_check (by rw [← boolBasisPB_eq]; exact hBB)
   have hBRS := boolRecStored_of_check (by rw [← boolRecPB_eq]; exact hBR)
@@ -459,7 +459,7 @@ theorem groundNatEntries_src_sound_bool_con {V : Type u} [Ix.Kernel.SetTheory V]
       · simp only [↓reduceIte] at hpin ⊢; rw [← hpin]; exact hpt
     obtain ⟨hk, s, lv, i, ty, hdc⟩ := boolPinOk_some hpin'
     have hcan : CanonAt src (.enum D) (.con cc ls [] []) := ⟨cc, ls, [], s, lv, i, ty, rfl, hdc⟩
-    have hd := rootCanon_faithWK hLN.core hfaith hN hR hAll ⟨hR.ok, hseeds e hmem⟩ hA
+    have hd := rootCanon_faithWK hLN.core hfaith hN hR hAll ⟨hR.ok.1, .inl hR.ok, hseeds e hmem⟩ hA
       hrun hcan oneLv ρ0 _ hXof
     simp only [canonTerm, hk] at hd
     have hXb : (ns.map (litSet M oneLv)).foldl app (M.cval (keyMap k.rd e) oneLv) =

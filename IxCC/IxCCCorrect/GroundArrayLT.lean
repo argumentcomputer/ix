@@ -443,37 +443,6 @@ theorem groundShapeCheckStdinAT_noTrap {k : Src.KernelFront.Kernel} {src : Progr
 
 /-! ### `Nat` library entries -/
 
-private theorem groundCheckArrL_of_natEntry {p : Program} {env : KEnv} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : Src.Relevance.Ann} {Sl : List CId} {aux : ArrayAuxKeys}
-    (h : groundCheckBigNatCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
-    groundCheckArrL p env κ lpsOf ann Sl aux = true := by
-  unfold groundCheckBigNatCoreL natEntryArrLimbB at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hparts, hlt⟩, ⟨harr, hnl⟩⟩, hpu⟩ := h
-  unfold groundCheckArrL checkPartsArrL
-  simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_eq_true, Bool.and_true]
-  exact ⟨⟨hparts, harr, hnl, hlt⟩, hpu⟩
-
-private theorem optOkInCtorPB_of_optOkInPB {p : Program} {ann : Src.Relevance.Ann}
-    {Inst : List (CId × Levels)} {oc : Option CId} {ls : Levels}
-    (h : optOkInPB p ann Inst oc ls = true) :
-    optOkInCtorPB p ann Inst oc ls = true := by
-  cases oc with
-  | none => rfl
-  | some c =>
-    simp only [optOkInPB] at h
-    simp [optOkInCtorPB, okInCtorPB, h]
-
-private theorem arrOkCtorPB_of_bigNatOkPB {p : Program} {ann : Src.Relevance.Ann}
-    {Inst : List (CId × Levels)} (h : bigNatOkPB p ann Inst = true) :
-    arrOkCtorPB p ann Inst = true := by
-  unfold bigNatOkPB at h
-  simp only [Bool.and_eq_true] at h
-  unfold arrOkCtorPB
-  simp only [Bool.and_eq_true]
-  exact ⟨⟨optOkInCtorPB_of_optOkInPB h.1.1.1, optOkInCtorPB_of_optOkInPB h.1.1.2⟩,
-    optOkInCtorPB_of_optOkInPB h.1.2⟩
-
 /-- **Every accepted `Nat` library entry never traps**: when `groundNatEntriesT` accepts, each
 entry `(op, e, thm) ∈ E` evaluated on `op.arity` `Nat` literals never traps at any clock, in every
 set theory. -/
@@ -497,7 +466,7 @@ theorem groundNatEntriesT_noTrap {k : Src.KernelFront.Kernel} {src : Program}
       obtain ⟨hl, hlt, hrec, hcase⟩ := trapFreeGate_ok h
       have hok : groundOkNatEntriesB src ann (x :: xs) (keyMap k.rd)
           (lpsMap k.acc.env (keyMap k.rd)) (natEntryClosure src (x :: xs)) k.acc.env
-          ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
+          (instWithArraysP src ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD []))
           ((arrayAuxOfEnv? k.acc.env
             (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD
             arrayAuxDummy) = true := by
@@ -506,7 +475,7 @@ theorem groundNatEntriesT_noTrap {k : Src.KernelFront.Kernel} {src : Program}
         · simp only [hb, ↓reduceIte] at hg
           by_cases hok' : groundOkNatEntriesB src ann (x :: xs) (keyMap k.rd)
               (lpsMap k.acc.env (keyMap k.rd)) (natEntryClosure src (x :: xs)) k.acc.env
-              ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
+              (instWithArraysP src ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD []))
               ((arrayAuxOfEnv? k.acc.env
                 (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD
                 arrayAuxDummy) = true
@@ -518,14 +487,13 @@ theorem groundNatEntriesT_noTrap {k : Src.KernelFront.Kernel} {src : Program}
       let κ := keyMap k.rd
       let Sl := natEntryClosure src (x :: xs)
       let lpsOf := lpsMap k.acc.env κ
-      let Inst := (instWalk src ((x :: xs).map (·.2.1)) instFuel).getD []
+      let Inst := instWithArraysP src ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
       let key : Ixon.Address → Option KKey :=
         fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
       let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
-      obtain ⟨hchk, hnc, hld, hinst, hhr, hbok, -, -, -, -, hent⟩ :=
+      obtain ⟨hchk, hnc, hld, hinst, hhr, hArrOk, -, -, -, -, hent⟩ :=
         groundOkNatEntriesB_sound hok
       have hArrL := groundCheckArrL_of_natEntry hchk
-      have hArrOk := arrOkCtorPB_of_bigNatOkPB hbok
       obtain ⟨M⟩ := acceptedEnv_model V k.acc
       obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
       have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)

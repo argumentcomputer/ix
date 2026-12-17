@@ -89,6 +89,24 @@ theorem groundCheckBigNatL_of_natEntry {p : Program} {env : KEnv} {κ : CId → 
   · exact limbB_of_noLimbPB limbAux hnl
   · exact hlt
 
+/-- The entry core check implies the array-only production check `groundCheckArrL`. -/
+theorem groundCheckArrL_of_natEntry {p : Program} {env : KEnv} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {ann : Src.Relevance.Ann} {Sl : List CId} {aux : ArrayAuxKeys}
+    (h : groundCheckBigNatCoreL p env κ lpsOf ann Sl (natEntryArrLimbB aux) = true) :
+    groundCheckArrL p env κ lpsOf ann Sl aux = true := by
+  unfold groundCheckBigNatCoreL at h
+  simp only [natEntryArrLimbB, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨hparts, hlt⟩, harr, hnl⟩, hpu⟩ := h
+  unfold groundCheckArrL checkPartsArrL
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_append, List.mem_cons,
+    List.not_mem_nil, or_false]
+  refine ⟨?_, hpu⟩
+  rintro x (hx | rfl | rfl | rfl)
+  · exact hparts x hx
+  · exact harr
+  · exact hnl
+  · exact hlt
+
 /-- An accepting `groundNatEntries` has no entry, or passed `groundOkNatEntriesB`. -/
 theorem groundNatEntries_ok {k : Src.KernelFront.Kernel} {src : Program}
     {ann : Src.Relevance.Ann} {E : List (Lam.Prim × CId × CId)}
@@ -105,7 +123,7 @@ theorem groundNatEntries_ok {k : Src.KernelFront.Kernel} {src : Program}
     · simp only [hb, ↓reduceIte] at h
       by_cases hg : groundOkNatEntriesB src ann (x :: xs) (keyMap k.rd)
           (lpsMap k.acc.env (keyMap k.rd)) (natEntryClosure src (x :: xs)) k.acc.env
-          ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
+          (instWithArraysP src ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD []))
           ((arrayAuxOfEnv? k.acc.env
             (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD
             arrayAuxDummy) = true
@@ -230,17 +248,17 @@ theorem groundNatEntries_src_sound {k : Src.KernelFront.Kernel} {src : Program}
     (∀ c b, r = .bool c → src.asBool? v = some b → b = c) := by
   rcases groundNatEntries_ok h with hE | ⟨lpsOf, Sl, Inst, aux, hok⟩
   · subst hE; cases he
-  obtain ⟨hchk, hnc, hld, hinst, hhr, hbok, hEq, hBB, hNR, hBR, hent⟩ :=
+  obtain ⟨hchk, hnc, hld, hinst, hhr, harr, hEq, hBB, hNR, hBR, hent⟩ :=
     groundOkNatEntriesB_sound hok
   have hchk' := groundCheckBigNatL_of_natEntry noLimbKeys hchk
-  have hbok' : bigNatOkB src ann Inst = true := by rw [← bigNatOkPB_eq]; exact hbok
+  have hchkA := groundCheckArrL_of_natEntry hchk
   obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
   have hmem : e ∈ E.map (·.2.1) := List.mem_map.mpr ⟨_, he, rfl⟩
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   obtain ⟨hfaith, hN, -, -⟩ :=
     coreFacts_of_sansKS (sansKS_of_checkBigNatL hchk')
       (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk')) (caseRecK_of_checkBigNatL hchk')
-  have hAll := allPK_of_checkBigNatL (M := M) hchk' hnc hld hinst hhr hbok'
+  have hAll := allPK_of_groundCheckArrL_ctor (M := M) hchkA hnc hld hinst hhr harr
   have hEB := eqBasis_of_check hEq
   have hB : BoolBasis k.acc.env := boolBasis_of_check (by rw [← boolBasisPB_eq]; exact hBB)
   have hNRS := natRecStored_of_check (by rw [← natRecPB_eq]; exact hNR)
@@ -266,7 +284,7 @@ theorem groundNatEntries_src_sound {k : Src.KernelFront.Kernel} {src : Program}
   rcases hkind with ⟨hb, hrc⟩ | ⟨D, hb, hrc, hpt, hpf⟩
   · have hR := rootFacts_of_check hrc
     refine ⟨fun n w hr hrb => ?_, fun c b hr _ => ?_⟩
-    · have hd := rootSound_faithWK hLN.core hfaith hN hR hAll ⟨hR.ok, hseeds e hmem⟩ hA
+    · have hd := rootSound_faithWK hLN.core hfaith hN hR hAll ⟨hR.ok.1, .inl hR.ok, hseeds e hmem⟩ hA
         hrun hrb trivial (FoObs.nat w) oneLv ρ0 _ (hXof _ hR)
       have h1 := (lit_den M hF ρ0 w _).mp hd
       rw [hmodel, hr] at h1
@@ -287,7 +305,7 @@ theorem groundNatEntries_src_sound {k : Src.KernelFront.Kernel} {src : Program}
         · simp only [↓reduceIte] at hpin ⊢; rw [← hpin]; exact hpt
       obtain ⟨hk, s, lv, i, ty, hdc⟩ := boolPinOk_some hpin'
       have hcan : CanonAt src (.enum D) (.con cc [] [] []) := ⟨cc, [], [], s, lv, i, ty, rfl, hdc⟩
-      have hd := rootCanon_faithWK hLN.core hfaith hN hR hAll ⟨hR.ok, hseeds e hmem⟩ hA
+      have hd := rootCanon_faithWK hLN.core hfaith hN hR hAll ⟨hR.ok.1, .inl hR.ok, hseeds e hmem⟩ hA
         hrun hcan oneLv ρ0 _ (hXof _ hR)
       simp only [canonTerm, hk] at hd
       have hXb : (ns.map (litSet M oneLv)).foldl app (M.cval (keyMap k.rd e) oneLv) =
