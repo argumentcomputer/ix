@@ -737,7 +737,7 @@ a constant holding no theorem, the whole constant (`V3.Constant.withinBudget`);
 otherwise its payload's counts and every expression read, with the sharing
 entries they use (a theorem's unread proof may be of any size). -/
 def withinReadBudget (proofs : Bool) (c : V3.Constant)
-    (maxSharing : Nat := V3.countLimit) : Bool :=
+    (maxSharing : Nat := V3.sharingLimit) : Bool :=
   if proofs || !hasTheorem c then c.withinBudget maxSharing
   else
     let es := readExprs false c
@@ -749,7 +749,7 @@ binder-data section and canonical mode checks (`bindersComplete`,
 (`withinReadBudget`), and, when the whole constant is read, the canonicity of
 the converted value (`V3.constantBytes c = bytes`). -/
 def decodeRead (bytes : ByteArray) (proofs : Bool)
-    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
     Except String V3.Constant := do
   let decoded ← _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes
   unless decoded.bindersComplete do
@@ -826,7 +826,7 @@ structure ReachState where
 /-- One step of the walk: the queue's next entry (the caller checks there is one). -/
 def reachStep (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address))
     (st : ReachState)
-    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
     Except String ReachState := do
   let some (a, proofs, from_) := st.queue[st.qi]? | return st
   let st := { st with qi := st.qi + 1 }
@@ -847,7 +847,7 @@ def reachStep (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array 
 
 /-- The walk's steps until the queue is exhausted (or the unreached bound). -/
 def reachLoop (env : V3.Env) (eqnIndex : AddrMap Nat) (eqnGroups : Array (Array Ixon.Address))
-    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
     Nat → ReachState → Except String ReachState
   | 0, st =>
     if st.qi < st.queue.size then .error "src ingress: the walk exceeded its bound" else .ok st
@@ -873,7 +873,7 @@ read of it.
 The worklist runs by structural recursion on an unreached bound (`walkFuel`,
 `reachLoop`), its maps are `AddrMap`s: both kernels evaluate it. -/
 def reach (env : V3.Env) (s : Seeds)
-    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.countLimit) :
+    (maxObjectBytes : Nat := 1024 * 1024) (maxSharing : Nat := V3.sharingLimit) :
     Except String (Array Read) := do
   let (eqnIndex, eqnGroups) := eqnsBySubject s.eqns
   let st ← reachLoop env eqnIndex eqnGroups maxObjectBytes maxSharing walkFuel

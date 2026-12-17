@@ -17,6 +17,7 @@ def maxSmallSize : Nat := 80
 def maxSingleUseSize : Nat := 200
 def maxSelfRecSize : Nat := 140
 def maxCallerSize : Nat := 1200
+def maxTinySize : Nat := 6
 def minProgGrowth : Nat := 4096
 
 def allDistinct : List Var → Bool
@@ -374,15 +375,26 @@ structure ExpSt where
   callerSz : Nat
   progRem : Nat
 
+/-- Whether a straight-line body contains only primitive, projection, copy, or nullary-constructor
+bindings (no calls or allocating constructors), so inlining it replaces a call frame with a few
+straight-line ops and never expands call trees. -/
+def isTinyLeaf : Code → Bool
+  | .bind _ (.call ..) _ => false
+  | .bind _ (.ctor ci _) k => ci.arity == 0 && isTinyLeaf k
+  | .bind _ _ k => isTinyLeaf k
+  | .ret _ => true
+  | _ => false
+
 def pickCallee (fenv : InlineEnv) (self : FunId) (st : ExpSt) (g : FunId)
     (nArgs extra : Nat) (allowSelfRec : Bool := true) : Option (InlineCallee × Nat) :=
   match fenv.get? g with
   | none => none
   | some ic =>
-    let cost := ic.cost + ic.fd.params.length + extra
+    let tiny := ic.straight && !ic.selfRec && ic.cost ≤ maxTinySize && isTinyLeaf ic.fd.body
+    let cost := cond tiny 0 (ic.cost + ic.fd.params.length + extra)
     if g != self && !ic.deny.contains self && nArgs == ic.fd.params.length &&
         (allowSelfRec || !ic.selfRec) &&
-        st.callerSz + cost ≤ maxCallerSize && cost ≤ st.progRem then
+        (tiny || st.callerSz + cost ≤ maxCallerSize) && cost ≤ st.progRem then
       some (ic, cost)
     else none
 
