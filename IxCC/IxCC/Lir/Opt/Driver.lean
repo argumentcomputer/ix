@@ -509,8 +509,21 @@ def slowExitAt (p : Program) (fi : FunId) : Option Program :=
               if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) then some cand
               else none
 
+/-- Hot-path cost of function `fi`: each non-cold block contributes its statement count plus 2 for
+a conditional branch or overflow check (1 for other terminators), so folding a hot branch into an
+unconditional jump strictly lowers the cost even when the block itself cannot be merged away. -/
+def hotCostAt (p : Program) (fi : FunId) : Nat :=
+  match p.funcs[fi]? with
+  | none => 0
+  | some F =>
+      F.blocks.toList.foldl (init := 0) fun n b =>
+        if b.cold then n
+        else
+          let termCost := match b.term with | .br .. | .brOvf .. => 2 | _ => 1
+          n + b.body.size + termCost
+
 /-- `slowExitAt` followed by `runLocalAt` and `mergeJumpAt`, kept only when `runLocalAt` changes
-`fi` and the result leaves less hot code in `fi` than before. -/
+`fi` and the result strictly lowers `hotCostAt` of `fi`. -/
 def slowExitStep (p : Program) (fi : FunId) : Program :=
   match slowExitAt p fi with
   | none => p
@@ -519,7 +532,7 @@ def slowExitStep (p : Program) (fi : FunId) : Program :=
       if q1 == q then p
       else
         let r := mergeJumpAt q1 fi
-        if hotSizeAt r fi < hotSizeAt p fi then r else p
+        if hotCostAt r fi < hotCostAt p fi then r else p
 
 /-- `slowExitStep` on each function of `fis` in turn. -/
 def slowExitPass (fis : List FunId) (p : Program) : Program :=
@@ -579,19 +592,6 @@ def sinkLoadPassLoop : Nat → Src.NatSet → Program → Program
       match findNextSinkLoadFunc doneFns p with
       | none => p
       | some fi => sinkLoadPassLoop fuel (doneFns.insert fi) (sinkLoadAt p fi)
-
-/-- Hot-path cost of function `fi`: each non-cold block contributes its statement count plus 2 for
-a conditional branch or overflow check (1 for other terminators), so folding a hot branch into an
-unconditional jump strictly lowers the cost even when the block itself cannot be merged away. -/
-def hotCostAt (p : Program) (fi : FunId) : Nat :=
-  match p.funcs[fi]? with
-  | none => 0
-  | some F =>
-      F.blocks.toList.foldl (init := 0) fun n b =>
-        if b.cold then n
-        else
-          let termCost := match b.term with | .br .. | .brOvf .. => 2 | _ => 1
-          n + b.body.size + termCost
 
 /-- Whether versioning `fi` on `oddParams` removes anything from its fast copy: after the cleanup
 `versionOddFuncLoop` applies (`runLocalAt`, `mergeJumpAt`), the hot cost of the versioned function
@@ -708,7 +708,8 @@ def ifConvLoop : Nat → Src.NatSet → Program → Program
           if ch then ifConvLoop fuel skipFns p1 else ifConvLoop fuel (skipFns.insert fi) p
 
 /-- Iterated bounded self-recursive inlining/peeling with per-function peel budgets and balanced
-arm peeling, cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
+arm peeling, cleaning up with `runLocalAt` + `mergeJumpAt` + `slowExitStep` after each step so
+cold slow returns from inlined versioned copies split out of the caller's hot continuation. -/
 def inlineSelfLoop : Nat → Src.NatMap Nat → Program → Program
   | 0, _, p => p
   | fuel + 1, counts, p =>
@@ -718,7 +719,7 @@ def inlineSelfLoop : Nat → Src.NatMap Nat → Program → Program
           let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
           if ch then
             let counts' := counts.insert fi (counts.getD fi 0 + 1)
-            inlineSelfLoop fuel counts' (mergeJumpAt (runLocalAt p1 fi) fi)
+            inlineSelfLoop fuel counts' (slowExitStep (mergeJumpAt (runLocalAt p1 fi) fi) fi)
           else p
 
 /-- Iterated bounded hot-loop unrolling (`1 ≤ U ≤ 4`, at most one loop per function),

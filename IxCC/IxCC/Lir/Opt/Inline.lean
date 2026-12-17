@@ -484,7 +484,9 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
   | none => none
   | some F =>
       let nCalls := countHotSelfCalls F fi
-      let hotBlks := funcHotBlockCount F
+      let activeHotBlks := F.blocks.foldl (init := 0) fun acc blk =>
+        if blk.cold || (blk.body.isEmpty && (match blk.term with | .jump _ => true | _ => false)) then acc
+        else acc + 1
       let hotStmts := funcHotStmtCount F
       let hasHeapStore := funcHasHotNonRcStore F
       let maxPeels :=
@@ -498,16 +500,13 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
           if nCalls ≤ 1 then maxBlocks else min maxBlocks 56
         else if nCalls ≤ 1 then 96
         else 64
-      let totalCap := if hasHeapStore then 320 else 280
-      let size := weightedBlockCount F.blocks.size hotBlks
       if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
-         hotBlks > 48 || hotStmts > 140 || size > totalCap || !funcHasRet F then
+         2 * F.blocks.size + 1 > 2400 ||
+         activeHotBlks > 48 || hotStmts > 140 || !funcHasRet F then
         none
       else if nCalls > 4 then
         none
-      else if hotBlks + hotBlks + 1 > cap then
-        none
-      else if size + size + 1 > totalCap + 120 then
+      else if activeHotBlks + activeHotBlks + 1 > cap then
         none
       else
         let pickLast := peelCount % 2 == 1
