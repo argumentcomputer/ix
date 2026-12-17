@@ -48,6 +48,10 @@ import IxCCCorrect.CellsNatLibEqns
 import IxCCCorrect.CellsEndToEnd
 import IxCCCorrect.CellsShipped
 import IxCCCorrect.CellsGroundedSound
+import IxCCCorrect.CellsBytesSound
+import IxCCCorrect.Ep1Bridge.CellsShipped
+import IxCCCorrect.CellsExtDirect
+import IxCCCorrect.CellsExtDirectW
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1534,3 +1538,36 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.groundNatEntriesT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundNatEntriesT_noTrap
+
+/-- info: 'IxCC.Correct.cellsBytesGrounded_shipped_sound_reading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsBytesGrounded_shipped_sound_reading
+
+/-- info: 'IxCC.Correct.cellsBytesGrounded_shipped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsBytesGrounded_shipped_sound
+
+/-- info: 'IxCC.Correct.Ep1Bridge.Cells.verify_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.Cells.verify_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsExt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsExt_opt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsExt_opt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsAExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsAExt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsAExt_opt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsAExt_opt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsAStr_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsAStr_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsAStr_opt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsAStr_opt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsExtW_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsExtW_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayCellsExtW_opt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayCellsExtW_opt_direct

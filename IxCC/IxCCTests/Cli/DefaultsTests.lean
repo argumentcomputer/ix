@@ -42,31 +42,32 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
   o.opt && o.optExplicit && o.rc == .auto && !o.defaultPath
 
 #guard expectOk (base ++ ["--no-opt"]) fun o =>
-  !o.opt && o.optExplicit && o.rc == .auto && o.defaultPath
+  !o.opt && o.optExplicit && o.rc == .auto && o.natCells && !o.defaultPath
 
 #guard expectOk (base ++ ["--no-opt", "--opt"]) fun o =>
   o.opt && o.optExplicit && !o.defaultPath
 
 #guard expectOk (base ++ ["--opt", "--no-opt"]) fun o =>
-  !o.opt && o.optExplicit && o.defaultPath
+  !o.opt && o.optExplicit && !o.defaultPath
 
 #guard expectOk (base ++ ["--rc", "auto"]) fun o => o.rc == .auto && o.rcExplicit
 #guard expectOk (base ++ ["--rc", "on"]) fun o => o.rc == .on && o.rcExplicit
-#guard expectOk (base ++ ["--rc", "off"]) fun o => o.rc == .off && o.rcExplicit
-#guard expectOk (base ++ ["--rc", "off", "--no-opt"]) fun o =>
-  o.rc == .off && o.rcExplicit && !o.opt && o.defaultPath
+#guard expectErr (base ++ ["--rc", "off"])
+#guard expectErr (base ++ ["--rc", "off", "--no-opt"])
 
 /-! ## `--exe` embeds the certificate by default -/
 
 #guard expectOk (base ++ ["--exe", "a.out"]) fun o => o.embedCert && !o.noEmbedCert
 #guard expectOk (base ++ ["--exe", "a.out", "--embed-cert"]) fun o => o.embedCert
-#guard expectOk (base ++ ["--exe", "a.out", "--no-embed-cert"]) fun o => !o.embedCert && o.noEmbedCert
+#guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert"])
+#guard expectOk (base ++ ["--replay-only", "--exe", "a.out", "--no-embed-cert"]) fun o => !o.embedCert && o.noEmbedCert
 #guard expectOk base fun o => !o.embedCert
 #guard expectErr (base ++ ["--exe", "a.out", "--embed-cert", "--no-embed-cert"])
 #guard expectErr (base ++ ["--no-embed-cert"])
 #guard expectErr (base ++ ["--embed-cert"])
 #guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert", "--cert-mode", "02"])
-#guard expectOk (base ++ ["--exe", "a.out", "--cert-mode", "02"]) fun o => o.embedCert
+#guard expectErr (base ++ ["--exe", "a.out", "--cert-mode", "02"])
+#guard expectErr (base ++ ["--exe", "a.out", "--cert-mode", "01"])
 
 -- Both `--exe` routes (`defaultPlan?` and `compilePlan`) print the certification line through
 -- `qualifyNoEmbed`: under `--no-embed-cert` the line leads with the certificate the executable does
@@ -109,7 +110,7 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 -- Certification level flags, and a removed flag rejected as an unknown option
 #guard expectOk (base ++ ["--uncertified"]) fun o => o.effectiveCertLevel == .replayOnly
-#guard expectOk ["verify-exe", "a.out", "--strict-shape"] fun o => o.effectiveCertLevel == .shaped
+#guard expectErr ["verify-exe", "a.out", "--strict-shape"]
 #guard expectErr (base ++ ["--grounded", "--uncertified"])
 #guard expectErr (base ++ ["--no-typecheck"])
 
@@ -117,16 +118,13 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 #guard expectOk base fun o => o.effectiveCertLevel == .grounded && !o.certLevelExplicit
 #guard expectOk (base ++ ["--exe", "a.out", "--stdin"]) fun o => o.effectiveCertLevel == .grounded
+#guard expectErr (base ++ ["--exe", "a.out", "--no-embed-cert"])
 
--- `--machine` is outside grounding: refused at the default level, naming `--shape-only`, which
--- accepts it; `--replay-only` too
+-- `--machine` is retired on the unified counted-cells backend
 private def machineArgs : List String := base ++ ["--exe", "a.out", "--machine"]
 #guard expectErr machineArgs
-#guard (match Cli.parse machineArgs with
-  | .error e => (e.splitOn shapeOnlyHint).length > 1 && (e.splitOn "refuses --machine").length > 1
-  | .ok _ => false)
-#guard expectOk (machineArgs ++ ["--shape-only"]) fun o => o.effectiveCertLevel == .shaped
-#guard expectOk (machineArgs ++ ["--replay-only"]) fun o => o.effectiveCertLevel == .replayOnly
+#guard expectErr (machineArgs ++ ["--shape-only"])
+#guard expectErr (machineArgs ++ ["--replay-only"])
 
 -- the refusal names the flag of the weaker level that would accept it
 private def errOf (code : String) : IxCC.Recheck.Err := { stage := .cert, code, message := "m" }

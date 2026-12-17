@@ -1,7 +1,8 @@
-import IxCCCorrect.Ep1Bridge.Shipped
+import IxCCCorrect.Ep1Bridge.CellsShipped
 
-/-! Independent consumer of the grounded stdin verifier. Run with `lake env lean --run`
-in IxCC. Keep the proof library outside the production compiler's import closure. -/
+/-! Independent consumer of the grounded counted-cells stdin verifier (Mode `0x03`). Run with
+`lake env lean --run` in IxCC. Keep the proof library outside the production compiler's import
+closure. -/
 
 open IxCC IxCC.Correct.Ep1Bridge
 
@@ -29,7 +30,7 @@ def main (args : List String) : IO UInt32 := do
     IO.println "No executable or ABI was checked."
   else
     let exeBytes ← IO.FS.readBinFile elf
-    let some _ := verify pins exeBytes binBytes thmBytes none Src.KernelFront.defaultLimits theoremLimits
+    let some _ := Cells.verify pins exeBytes binBytes thmBytes none Src.KernelFront.defaultLimits theoremLimits
       | IO.eprintln "Route D rejected the artifact, pins or theorem closure"
         return 3
     IO.println s!"ELF BLAKE3 {Ixon.Address.blake3Pure exeBytes}"

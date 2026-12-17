@@ -367,8 +367,8 @@ def run (args : List String) : IO UInt32 := do
       return 0
 
     let ixccDir := root / "IxCC"
-    let modName := "IxCCCorrect.Ep1Bridge.Shipped"
-    let irBase := ".lake/build/ir/IxCCCorrect/Ep1Bridge/Shipped"
+    let modName := "IxCCCorrect.Ep1Bridge.CellsShipped"
+    let irBase := ".lake/build/ir/IxCCCorrect/Ep1Bridge/CellsShipped"
     runChecked "lake" #["build", "ixcc", "IxCCCorrect"] (cwd := some ixccDir)
     let (mods, objs) ← parseSetupJson (ixccDir / s!"{irBase}.setup.json")
     runChecked "lake" (#["build", s!"+{modName}:o.export"] ++ mods) (cwd := some ixccDir)

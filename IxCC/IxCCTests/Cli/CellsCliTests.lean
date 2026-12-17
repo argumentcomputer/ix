@@ -107,8 +107,18 @@ private def zeroAddr64 : String :=
   fun o => o.natCells && o.cert == some "foo.cert" && o.roots == ["main"] &&
     o.layout.stack == 65536 && o.layout.region == 1048576 && o.isa == some .avx512
 
+-- Grounded `-o` direct-object and `--stdin` executables are accepted on the unified backend.
+#guard parseCheck
+  ["compile", "foo.ixe", "-o", "foo.o"]
+  fun o => o.natCells && o.effectiveCertLevel == .grounded && !o.embedCert && !o.defaultPath
+#guard parseCheck
+  ["compile", "foo.ixe", "--stdin", "--exe", "foo"]
+  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .grounded && o.embedCert
+#guard parseCheck
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--exe", "foo"]
+  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .replayOnly
+
 -- Fail-closed refusals.
-#guard isErr (Cli.parse ["compile", "foo.ixe", "--nat-cells", "-o", "foo.o"])
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--grounded", "--exe", "foo", "--no-embed-cert"])
 #guard isErr (Cli.parse ["compile", "foo.ixe", "--nat-cells", "--shape-only", "-o", "foo.o"])
@@ -116,11 +126,11 @@ private def zeroAddr64 : String :=
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--machine", "--exe", "foo"])
 #guard isErr (Cli.parse
-  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--exe", "foo"])
-#guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--rc", "off", "-o", "foo.o"])
 #guard isErr (Cli.parse
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--cert-mode", "02", "--exe", "foo"])
+#guard isErr (Cli.parse ["compile", "foo.ixe", "--cert-mode", "01", "--exe", "foo"])
+#guard isErr (Cli.parse ["compile", "foo.ixe", "--isa", "avx512", "--exe", "foo"])
 #guard isErr (Cli.parse ["check-cert", "foo.ixe", "--nat-cells"])
 #guard isErr (Cli.parse ["verify-exe", "foo", "--nat-cells", "--cert", "foo.cert"])
 #guard isErr (Cli.parse
