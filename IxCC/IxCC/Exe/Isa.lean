@@ -1,31 +1,44 @@
-import IxCC.Exe.Cert
+import IxCC.Xv.Select.IsaTarget
 
 /-! # The x86-64 tier an executable requires (`Exe.Cert.requiredIsaOf`)
 
-The tier (`VerifiedExe.requiredIsa`, defined with `VerifiedExe` in `Exe/Cert.lean`) is read
-off the program the verifier's own replay produced, not off the trailer, and a replayed
-program is the shipped one byte for byte. This module proves what an accepted tier means
-(`requiredIsaOf_within`). Every route
-replays to a `Recheck.Artifact` whose `backend.program` is the typed x86 program the object
-encodes, so the check covers the routes that never select for a target (plain RC and the
-standard-input routes) as well as those that do.
+The tier is read off the program the verifier's own replay produced, not off the trailer, and a
+replayed program is the shipped one byte for byte. This module defines `RequiredIsa` /
+`requiredIsaOf` and proves what an accepted tier means (`requiredIsaOf_within`).
 
 No callee escapes the check: `IsaTarget.instrAllows` passes `call`, `callRuntime` and
 `unwind` without a row check because a `call` targets a block of the same checked program,
 an `unwind` executes `X86.unwindRow` (a base `mov`), and a `callRuntime` is an external
 relocation, which the executable writer refuses (`X86.Exe.objectPartsFor`, `.relocations`),
-so no executable links code from outside the program.
-
-The executable's shell (startup, the standard-input reader, the machine driver) is emitted
-outside the backend program and rebuilt byte for byte by `verify-exe`; that each shell uses
-only base-tier rows, whatever it is built for, is proved: `X86.Exe.shell_allows_base`,
-`X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. -/
+so no executable links code from outside the program. -/
 
 namespace IxCC.Exe.Cert
 
-open IxCC.Recheck
-open IxCC.X86.Exe.Cert
 open IxCC.Xv.Select (IsaTarget)
+
+/-- The weakest published x86-64 profile a typed program runs on (`x86_64-base`, `x86_64-modern`,
+or `x86_64-avx512`). -/
+inductive RequiredIsa where
+  | base
+  | modern
+  | avx512
+  deriving DecidableEq, Repr, Inhabited
+
+def requiredIsaOf (p : X86.Program) : RequiredIsa :=
+  if IsaTarget.base.programAllows p then .base
+  else if IsaTarget.modern.programAllows p then .modern
+  else .avx512
+
+def RequiredIsa.render : RequiredIsa → String
+  | .base => "x86_64-base"
+  | .modern => "x86_64-modern"
+  | .avx512 => "x86_64-avx512"
+
+/-- Whether a processor matching profile `t` runs a program requiring `r`. -/
+def RequiredIsa.within : RequiredIsa → IsaTarget → Bool
+  | .base, _ => true
+  | .modern, t => t == .modern || t == .avx512
+  | .avx512, t => t == .avx512
 
 private theorem allowsOp_of_base {t : IsaTarget} {o : X86.Op}
     (h : IsaTarget.base.allowsOp o = true) : t.allowsOp o = true := by

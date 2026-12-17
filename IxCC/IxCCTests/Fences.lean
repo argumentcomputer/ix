@@ -22,8 +22,6 @@ import IxCCTests.Fences.RcPromotion
 import IxCCTests.Fences.RtRcGen
 import IxCCTests.Fences.RecheckReadback
 import IxCCTests.Fences.Compile
-import IxCCTests.Fences.PureCompile
-import IxCCTests.Fences.CompileAdmitted
 import IxCCTests.Fences.AddrMap
 import IxCCTests.Fences.Erase
 import IxCCTests.Fences.Anf
@@ -62,11 +60,9 @@ import IxCCTests.Fences.OwnBorrow
 import IxCCTests.Fences.OwnReuse
 import IxCCTests.Fences.LirOpt
 import IxCCTests.Fences.ArrayPrims
-import IxCCTests.Fences.VerifySound
 import IxCCTests.Fences.X86Codegen
 import IxCCTests.Fences.Trailer
 import IxCCTests.Fences.ArrayRcM3
-import IxCCTests.Fences.VerifySoundShipped
 import IxCCTests.Fences.X86PerfW3
 import IxCCTests.Fences.PolyShapeAbi
 import IxCCTests.Fences.ArrayRc12

@@ -36,19 +36,19 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 
 #guard expectOk base fun o =>
   o.command == "compile" && o.rc == .auto && !o.rcExplicit &&
-  o.opt && !o.optExplicit && !o.defaultPath
+  o.opt && !o.optExplicit
 
 #guard expectOk (base ++ ["--opt"]) fun o =>
-  o.opt && o.optExplicit && o.rc == .auto && !o.defaultPath
+  o.opt && o.optExplicit && o.rc == .auto
 
 #guard expectOk (base ++ ["--no-opt"]) fun o =>
-  !o.opt && o.optExplicit && o.rc == .auto && o.natCells && !o.defaultPath
+  !o.opt && o.optExplicit && o.rc == .auto
 
 #guard expectOk (base ++ ["--no-opt", "--opt"]) fun o =>
-  o.opt && o.optExplicit && !o.defaultPath
+  o.opt && o.optExplicit
 
 #guard expectOk (base ++ ["--opt", "--no-opt"]) fun o =>
-  !o.opt && o.optExplicit && !o.defaultPath
+  !o.opt && o.optExplicit
 
 #guard expectOk (base ++ ["--rc", "auto"]) fun o => o.rc == .auto && o.rcExplicit
 #guard expectOk (base ++ ["--rc", "on"]) fun o => o.rc == .on && o.rcExplicit
@@ -69,15 +69,6 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
 #guard expectErr (base ++ ["--exe", "a.out", "--cert-mode", "02"])
 #guard expectErr (base ++ ["--exe", "a.out", "--cert-mode", "01"])
 
--- Both `--exe` routes (`defaultPlan?` and `compilePlan`) print the certification line through
--- `qualifyNoEmbed`: under `--no-embed-cert` the line leads with the certificate the executable does
--- not carry and never begins with a level; unchanged otherwise.
-#guard (qualifyNoEmbed true "certification: grounded (x)") ==
-  "certification: none carried (--no-embed-cert): the executable carries no certificate and no \
-    end-to-end claim; checked at compile time on the compiled artifact only: grounded (x)"
-#guard !(qualifyNoEmbed true "certification: grounded").startsWith "certification: grounded"
-#guard qualifyNoEmbed false "certification: grounded" == "certification: grounded"
-
 /-! ## `--bignat` is not an option -/
 
 #guard expectErr (base ++ ["--bignat"])
@@ -89,7 +80,7 @@ private def sampleAddr : String := toString (Ixon.Address.replicate 7)
   o.command == "check-cert" && !o.optExplicit && !o.rcExplicit
 
 #guard expectOk ["compile", "c.ixe", "--cert", "c.json", "-o", "out.o"] fun o =>
-  o.cert == some "c.json" && !o.optExplicit && !o.defaultPath
+  o.cert == some "c.json" && !o.optExplicit
 
 #guard expectOk ["verify-exe", "a.out"] fun o =>
   o.command == "verify-exe" && !o.optExplicit && o.effectiveCertLevel == .grounded
@@ -126,28 +117,6 @@ private def machineArgs : List String := base ++ ["--exe", "a.out", "--machine"]
 #guard expectErr (machineArgs ++ ["--shape-only"])
 #guard expectErr (machineArgs ++ ["--replay-only"])
 
--- the refusal names the flag of the weaker level that would accept it
-private def errOf (code : String) : IxCC.Recheck.Err := { stage := .cert, code, message := "m" }
-#guard levelHint .grounded (errOf "ground.tier1") == some shapeOnlyHint
-#guard levelHint .grounded (errOf "ground.multiroot") == some shapeOnlyHint
-#guard levelHint .grounded (errOf "shape.root") == some replayOnlyHint
-#guard levelHint .shaped (errOf "shape.root") == some replayOnlyHint
-#guard levelHint .shaped (errOf "ground.tier1") == none
-#guard levelHint .replayOnly (errOf "shape.root") == none
-#guard levelHint .grounded (errOf "exe.result") == none
-#guard (withLevelHint .grounded (errOf "shape.root")).message == s!"m; {replayOnlyHint}"
-#guard (withLevelHint .grounded (errOf "shape.root")).code == "shape.root"
-private def emptyCert : IxCC.SrcShape.Cert := { insts := [], enums := [], datas := [] }
-#guard (checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, emptyCert))
-  |>.toOption).isNone
-#guard (match checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, emptyCert)) with
-  | .error e => e.code == "ground.tier1" && e.message == s!"m; {shapeOnlyHint}"
-  | .ok _ => false)
-#guard (checkAtLevel .shaped (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (true, emptyCert))
-  |>.toOption).map (fun (t, d, _) => (t, d)) == some (true, false)
-#guard (checkAtLevel .replayOnly (fun _ => .error (errOf "ground.tier1"))
-  (fun _ => .error (errOf "shape.root")) |>.toOption).map (fun (t, d, _) => (t, d)) == some (false, false)
-
 -- Output / input clash controls intact
 #guard expectErr (base ++ ["--emit-cert", "out.o"])
 #guard expectErr (base ++ ["--signatures", "./out.o"])
@@ -167,47 +136,13 @@ private def emptyCert : IxCC.SrcShape.Cert := { insts := [], enums := [], datas 
 #guard (dispatchExternalSubcommand? "threads" ["--help"]).isSome
 #guard (dispatchExternalSubcommand? "--threads" ["--help"]).isSome
 
-/-! ## `--split-recheck` & `--check-ct` parsing, path routing, and CT policy -/
-
--- both are experimental: refused without `--experimental`, which refuses to stand alone
+-- Retired experimental flags are refused
 #guard expectErr (base ++ ["--split-recheck"])
 #guard expectErr (base ++ ["--check-ct"])
 #guard expectErr (base ++ ["--experimental"])
-
-#guard expectOk (base ++ ["--experimental", "--split-recheck"]) fun o =>
-  o.splitRecheck && !o.checkCt && !o.defaultPath
-
-#guard expectOk (base ++ ["--no-opt", "--experimental", "--split-recheck"]) fun o =>
-  !o.opt && o.splitRecheck && !o.defaultPath
-
-#guard expectOk (base ++ ["--experimental", "--check-ct"]) fun o =>
-  o.checkCt && !o.splitRecheck && !o.defaultPath
-
-#guard expectOk (base ++ ["--no-opt", "--experimental", "--check-ct"]) fun o =>
-  !o.opt && o.checkCt && !o.defaultPath
-
-#guard expectOk (base ++ ["--experimental", "--split-recheck", "--check-ct"]) fun o =>
-  o.splitRecheck && o.checkCt && !o.defaultPath
-
-#guard expectOk ["check-cert", "c.ixe", "--cert", "c.json", "--experimental", "--split-recheck",
-    "--check-ct"] fun o =>
-  o.command == "check-cert" && o.splitRecheck && o.checkCt
-
+#guard expectErr (base ++ ["--experimental", "--split-recheck"])
+#guard expectErr (base ++ ["--experimental", "--check-ct"])
 #guard expectErr ["verify-exe", "a.out", "--split-recheck"]
 #guard expectErr ["verify-exe", "a.out", "--check-ct"]
-
--- `ctPolicyForRoot`: `rdi` (ctx) & `rsp` public; value parameter registers secret up to arity
-#guard (ctPolicyForRoot 0).gpr .rdi == .pub && (ctPolicyForRoot 0).gpr .rsi == .pub
-#guard (ctPolicyForRoot 1).gpr .rdi == .pub && (ctPolicyForRoot 1).gpr .rsi == .secret &&
-  (ctPolicyForRoot 1).gpr .rdx == .pub
-#guard (ctPolicyForRoot 2).gpr .rdi == .pub && (ctPolicyForRoot 2).gpr .rsi == .secret &&
-  (ctPolicyForRoot 2).gpr .rdx == .secret && (ctPolicyForRoot 2).gpr .rcx == .pub
-#guard (ctPolicyForRoot 5).gpr .rsp == .pub && (ctPolicyForRoot 5).gpr .r9 == .secret &&
-  (ctPolicyForRoot 5).memDefault == .secret && (ctPolicyForRoot 5).roMem == .pub
-
--- `usage` documents wired Wave-2 commands & flags
-#guard (usage.splitOn "thread-exe").length > 1
-#guard (usage.splitOn "--split-recheck").length > 1
-#guard (usage.splitOn "--check-ct").length > 1
 
 end IxCCTests.Cli.DefaultsTests

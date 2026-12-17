@@ -16,8 +16,8 @@ Pure, total, D17-compliant (zero `Lean.Json`, zero proof/grounding-model imports
 and standalone verifier for self-contained grounded counted-cells (`natCells := true`) ELF64
 executables carrying a hardened `.ix.cert` Mode `0x03` trailer:
 
-* `modeCellsGrounded` (`0x03`): disjoint from `X86.Exe.Cert.modeRecheck` (`0x01`),
-  `X86.Exe.Cert.modeSuccinct` (`0x02`), and bare `CellsCertFile` route tags (`4` / `5`).
+* `modeCellsGrounded` (`0x03`): disjoint from retired version tags `0x01` and `0x02`,
+  and from bare `CellsCertFile` route tags (`4` / `5`).
 * `CellsGroundedPayload`: canonical binary framing carrying `isOpt`, `isaV3`, layout (`stack`,
   `region`), `rootNames`, `CompileClaim` wire bytes, `CellsCert` / `CellsOptCert` bytes,
   embedded closure (`envBytes`), `Src.Hints` sidecar (`eqBytes`), and `SrcShape.Cert`
@@ -46,8 +46,8 @@ open IxCC.Rt.Rc.Array (ListLayout)
 
 /-! ## Section 1: Mode `0x03` Self-Contained Grounded Cells Payload Codec -/
 
-/-- Packaging mode byte `0x03`: self-contained grounded counted-cells `.ix.cert` payload,
-disjoint from `X86.Exe.Cert.modeRecheck` (`0x01`) and `X86.Exe.Cert.modeSuccinct` (`0x02`). -/
+/-- Format version tag `0x03`: self-contained grounded counted-cells `.ix.cert` payload,
+following `X86.Exe.Cert.certMagic` so stale `0x01`/`0x02` trailers fail on the first tag byte. -/
 def modeCellsGrounded : UInt8 := 0x03
 
 /-- Structured contents of a self-contained `.ix.cert` Mode `0x03` counted-cells trailer. -/
@@ -155,16 +155,16 @@ def decode (bs : ByteArray) : Except Err CellsGroundedPayload :=
   match stripHeader? bs with
   | none =>
     .error { stage := .exe, code := "exe.cert.payload",
-             message := "not a Mode 0x03 grounded counted-cells .ix.cert payload" }
+             message := "not a grounded counted-cells .ix.cert payload" }
   | some body =>
     match getBody body with
     | some (p, []) =>
       if p.encode.data = bs.data then .ok p
       else .error { stage := .exe, code := "exe.cert.payload",
-                    message := "non-canonical Mode 0x03 grounded counted-cells payload" }
+                    message := "non-canonical grounded counted-cells .ix.cert payload" }
     | _ =>
       .error { stage := .exe, code := "exe.cert.payload",
-               message := "malformed Mode 0x03 grounded counted-cells payload body" }
+               message := "malformed grounded counted-cells .ix.cert payload body" }
 
 theorem getBody_putBody (p : CellsGroundedPayload) (hwf : p.WellFormed) (r : List UInt8) :
     getBody (putBody p ++ r) = some (p, r) := by
@@ -444,10 +444,10 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
   let payload ← CellsGroundedPayload.decode payloadBytes
   let () ← requireB (!payload.isStdin)
     { stage := .exe, code := "exe.cert.kind",
-      message := "Mode 0x03 payload is a --stdin executable; use verifyCellsExeBytesGroundedBytes" }
+      message := ".ix.cert payload is a --stdin executable; use verifyCellsExeBytesGroundedBytes" }
   let claim ← requireSome
     { stage := .exe, code := "exe.cert.claim",
-      message := "malformed CompileClaim bytes in Mode 0x03 .ix.cert" }
+      message := "malformed CompileClaim bytes in .ix.cert payload" }
     (CompileClaim.ofClaimBytes payload.claimBytes)
   let () ← requireB (claim.checkWellFormed && decide (claim.policy = .plainRc))
     { stage := .exe, code := "exe.cert.claim",
@@ -957,10 +957,10 @@ def verifyCellsExeBytesGroundedBytes (exeBytes : ByteArray)
   let payload ← CellsGroundedPayload.decode payloadBytes
   let () ← requireB payload.isStdin
     { stage := .exe, code := "exe.cert.kind",
-      message := "Mode 0x03 payload is not a --stdin executable; use verifyCellsExeBytesGrounded" }
+      message := ".ix.cert payload is not a --stdin executable; use verifyCellsExeBytesGrounded" }
   let claim ← requireSome
     { stage := .exe, code := "exe.cert.claim",
-      message := "malformed CompileClaim bytes in Mode 0x03 .ix.cert" }
+      message := "malformed CompileClaim bytes in .ix.cert payload" }
     (CompileClaim.ofClaimBytes payload.claimBytes)
   let () ← requireB (claim.checkWellFormed && decide (claim.policy = .plainRc))
     { stage := .exe, code := "exe.cert.claim",
@@ -1279,8 +1279,8 @@ def verifyCellsExeBytesGroundedAny (exeBytes : ByteArray)
 
 /-! ## Section 6: Mode-Byte Disjointness & Codec Smoke Guards -/
 
-#guard modeCellsGrounded != X86.Exe.Cert.modeRecheck
-#guard modeCellsGrounded != X86.Exe.Cert.modeSuccinct
+#guard modeCellsGrounded != 0x01
+#guard modeCellsGrounded != 0x02
 #guard
   let sample : CellsGroundedPayload := {
     isOpt := true

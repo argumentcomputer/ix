@@ -15,7 +15,7 @@ import Ix.Cert.Security.GuardedCounts
 import Ix.Cert.Security.GuardedArity
 import Ix.Cert.Security.GuardedPerChannel
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
-import IxCCCorrect.Ep1Bridge.Shipped
+import IxCCCorrect.Ep1Bridge.CellsShipped
 
 /-! Check the CLI's theorem references against the built declarations.
 This complements CheckDocs, which also accepts module names and source files.

@@ -209,9 +209,6 @@ jobs:
             ) &
           }
           launch tests-pipeline $bin/tests-pipeline --native
-          for shard in 0 1 2 3 4 5 6 7; do
-            launch "tests-pure-compile-$shard" $bin/tests-pure-compile --shard "$shard/8"
-          done
           launch corpus-check $bin/corpus check
           launch certified-census-protocol $bin/certified-census --self-test
           launch tests-corpus $bin/tests-corpus --native --exe
@@ -235,7 +232,6 @@ jobs:
           launch tests-relevance $bin/tests-relevance
           launch tests-recheck $bin/tests-recheck
           launch tests-recheck-readback $bin/tests-recheck-readback
-          launch tests-cert-text $bin/tests-cert-text
           launch tests-kernel-front $bin/tests-kernel-front
           launch tests-soundness $bin/tests-soundness
           launch tests-bignat $bin/tests-bignat
@@ -283,9 +279,6 @@ jobs:
           }
           launch tests-grounding $bin/tests-grounding
           launch tests-grounding-pipeline $bin/tests-grounding pipeline
-          for shard in 0 1 2 3 4 5 6 7; do
-            launch "tests-compile-certified-$shard" $bin/tests-compile-certified --shard "$shard/8"
-          done
           wait
           failed=()
           for name in "${names[@]}"; do

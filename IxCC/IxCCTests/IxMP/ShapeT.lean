@@ -1,5 +1,4 @@
 import IxCCCorrect.GroundShapeT
-import IxCCCorrect.CompileCertified
 import IxCC.Shape.Src.ProduceT
 import IxCC.Compile
 import IxCC.Src.AutoHints
@@ -239,7 +238,7 @@ def run (ixe eqs rootName label : String) (input : Option (List Nat)) (clock : N
   let res? := resTy src root
   let mut notes : List String := []
   -- the old decision, for reference
-  let sc := shapeCertOf src
+  let sc := SrcShape.Produce.produceAll src (src.roots.map (·.2))
   let oldCert := SrcShape.certOk src sc
   let oldRoot := match res? with
     | some res => shapeRootB src sc root n res

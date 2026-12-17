@@ -5,7 +5,7 @@ frame and turn its verdict into an exit status: `0` when it accepts, `1` when
 it rejects, `2` on a usage error.
 
 The ELF itself exits `0` and prints `#0` when it rejects a frame. The theorem
-Route D applies, `IxCC.Correct.Ep1Bridge.verify_sound` with
+Route D applies, `IxCC.Correct.Ep1Bridge.Cells.verify_sound` with
 `verifyEp1*Pinned_sound_bits_124_ep1`, concerns the runs that exit `0` with
 standard output exactly `#1` and a newline (`0x23 0x31 0x0a`), and nothing
 else; this wrapper accepts exactly those runs. It passes no arguments to the

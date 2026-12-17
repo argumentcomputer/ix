@@ -1,7 +1,9 @@
 import IxCC.Exe.Cert.CellsGrounded
 import IxCC.Exe.Bytes.CellsKept
 import IxCCCorrect.CellsGroundedSound
-import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.VerifySoundStdinA
+import IxCCCorrect.GroundArrayL
+import IxCCCorrect.GroundExt
 
 /-!
 # End-to-End Soundness of `--stdin` Counted-Cells Mode `0x03` (`IxCCCorrect.CellsBytesSound`)

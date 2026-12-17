@@ -3,8 +3,7 @@ import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
 import IxCC.CompileClaim
-import IxCC.Exe.Cert
-import IxCC.Exe.CertShaped
+import IxCC.Exe.Cert.CellsGrounded
 import IxCC.Compile
 import IxCC.Cli
 import IxCC.Anf.Semantics
@@ -576,14 +575,15 @@ zero `Blake3` `extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`/`Blake3.C
 equations JSON. -/
 run_cmd do
   checkRuntimeWith
-    #[``IxCC.Cli.main, ``IxCC.Cli.checkCert, ``IxCC.Cli.checkCertBytes,
+    #[``IxCC.Cli.main,
       ``IxCC.CompileClaim.verifyBytesRc, ``IxCC.CompileClaim.verifyBytesFile,
-      ``IxCC.Exe.Cert.verifyExeBytes,
-      ``IxCC.Exe.Cert.verifyExeBytesShaped,
-      ``IxCC.Exe.Cert.verifyExeBytesGrounded,
-      ``IxCC.Exe.Cert.verifyExeBytesShapedBytes,
-      ``IxCC.Exe.Cert.verifyExeBytesGroundedBytes,
-      ``IxCC.Exe.Cert.verifyExeBytesCertified,
+      ``IxCC.Exe.Cert.verifyCellsExeBytes,
+      ``IxCC.Exe.Cert.verifyCellsOptExeBytes,
+      ``IxCC.Exe.Cert.verifyCellsTrailedExeBytes,
+      ``IxCC.Exe.Cert.verifyCellsOptTrailedExeBytes,
+      ``IxCC.Exe.Cert.verifyCellsExeBytesGrounded,
+      ``IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes,
+      ``IxCC.Exe.Cert.verifyCellsExeBytesGroundedAny,
       ``IxCC.Compile.check,
       ``IxCC.Compile.build,
       ``IxCC.Compile.compile,

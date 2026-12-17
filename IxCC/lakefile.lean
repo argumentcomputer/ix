@@ -282,29 +282,6 @@ programs and planted ones. Its own target, not a required check (about 10 minute
 lean_exe «tests-p1-twin» where
   root := `IxCCTests.Recheck.P1TwinMain
 
-/- Every certificate `ixcc compile` writes is one `check-cert` accepts: every committed root under
-`--rc off`, `on` and `auto`, and the certificate-depth input `fixtures/rc/deep` through the command
-line. -/
-lean_exe «tests-cert-text» where
-  root := `IxCCTests.Recheck.CertTextMain
-
-/- The pure compiler (`IxCC.Compile.compile`: environment bytes, target address and options to an
-executable and its claim) is a function of its three arguments and is the compiler the command
-line runs: every K1 root and a sample of the corpus compiled twice in one process, again in
-another process under another environment, and compared byte for byte with `ixcc compile`
-(`--exe`, `-o`, `--emit-cert`, `--embed-cert`) and through `verify-exe`. -/
-lean_exe «tests-pure-compile» where
-  root := `IxCCTests.Compile.Main
-
-/- The certified route's compiler (`IxCC.Correct.compileCertified`: `compile`, the untrusted shape
-producer and the shape decision) on every root of the corpus families: twice in one process,
-again in another process under another environment, against `compile`, with accept and decline
-counts per family. It imports the target statements (`IxCCCorrect`), so it is built with them by
-the grounding build (`groundingTargets`), not by the shared program build, and run by its own
-required check, `ixcc-compile-certified` (it alone takes about half an hour). -/
-lean_exe «tests-compile-certified» where
-  root := `IxCCTests.Compile.CertifiedMain
-
 /- Manual generator for the evaluation-certificate measurements: `compile` run natively on the fib
 closure, and its input and executable written as Lean terms (`IxCCTests/EvalCert/FibCompile.lean`)
 for Lean's kernel and for an IxVM `Eval` claim (`IxCCTests.EvalCert.Gen`). -/
@@ -335,11 +312,6 @@ lean_exe «tests-bignat» where
 `Nat` and GMP twins, timing against GMP, and IR dumps, for `benchmarks/fixtures/ixmp-*`. -/
 lean_exe «tests-ixmp» where
   root := `IxCCTests.IxMP.Main
-
-/- The grounded verifier's verdict (`verifySound`/`verifySoundShipped`, Tier1 ∧ Tier2) on one
-compiled closure, for the IxMP harness's coverage table (lane R; `IxCCTests.IxMP.Ground`). -/
-lean_exe «ixmp-ground» where
-  root := `IxCCTests.IxMP.GroundMain
 
 /- The Tier2 shape decision with arrays (`SrcShape.certOkT`, never stuck) on one compiled closure, with
 negative controls (lane S2, E4; `IxCCTests.IxMP.ShapeT`). -/

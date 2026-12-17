@@ -42,81 +42,81 @@ private def zeroAddr64 : String :=
 -- Benchmark-compatible bare `--nat-cells --replay-only` (object & `--no-embed-cert` exe).
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "-o", "foo.o"]
-  fun o => o.natCells && o.opt && !o.embedCert && !o.defaultPath
+  fun o => o.opt && !o.embedCert
 
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--exe", "foo", "--no-embed-cert"]
-  fun o => o.natCells && o.opt && !o.embedCert && o.noEmbedCert && !o.defaultPath
+  fun o => o.opt && !o.embedCert && o.noEmbedCert
 
 -- Certified `--nat-cells` replay-only: `--no-opt`, `--emit-cert`, `--embed-cert`, `--cert`.
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--no-opt", "-o", "foo.o"]
-  fun o => o.natCells && !o.opt && !o.defaultPath
+  fun o => !o.opt
 
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--emit-cert", "foo.cert", "--exe", "foo"]
-  fun o => o.natCells && o.embedCert && o.emitCert == some "foo.cert" && o.exe == some "foo"
+  fun o => o.embedCert && o.emitCert == some "foo.cert" && o.exe == some "foo"
 
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--cert", "foo.cert", "--exe", "foo"]
-  fun o => o.natCells && o.embedCert && o.cert == some "foo.cert"
+  fun o => o.embedCert && o.cert == some "foo.cert"
 
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--isa", "modern", "--exe", "foo"]
-  fun o => o.natCells && o.embedCert && o.isa == some .modern
+  fun o => o.embedCert && o.isa == some .modern
 
--- Grounded Mode `0x03` `--nat-cells` (`--exe` with `--embed-cert`, default or `--grounded`).
+-- Grounded `.ix.cert` (`--exe` with `--embed-cert`, default or `--grounded`).
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--exe", "foo"]
-  fun o => o.natCells && o.effectiveCertLevel == .grounded && o.embedCert && !o.defaultPath
+  fun o => o.effectiveCertLevel == .grounded && o.embedCert
 
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--grounded", "--exe", "foo"]
-  fun o => o.natCells && o.effectiveCertLevel == .grounded && o.embedCert
+  fun o => o.effectiveCertLevel == .grounded && o.embedCert
 
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--certified", "--no-opt", "--isa", "modern", "--exe", "foo"]
-  fun o => o.natCells && o.effectiveCertLevel == .grounded && !o.opt &&
+  fun o => o.effectiveCertLevel == .grounded && !o.opt &&
     o.isa == some .modern && o.embedCert
 
 -- `check-cert --nat-cells --cert`.
 #guard parseCheck
   ["check-cert", "foo.ixe", "--nat-cells", "--cert", "foo.cert"]
-  fun o => o.natCells && o.command == "check-cert" && o.cert == some "foo.cert"
+  fun o => o.command == "check-cert" && o.cert == some "foo.cert"
 
--- `verify-exe --nat-cells` (Mode `0x03` self-contained without `--closure`, and legacy).
+-- `verify-exe --nat-cells` (self-contained without `--closure`, or with `--closure`).
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells"]
-  fun o => o.natCells && o.command == "verify-exe" && o.verifyExe == some "foo" &&
+  fun o => o.command == "verify-exe" && o.verifyExe == some "foo" &&
     o.closure.isNone && o.cert.isNone
 
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells", "--grounded", "--expect-target", zeroAddr64,
     "--expect-env", zeroAddr64, "--isa", "modern", "--stats"]
-  fun o => o.natCells && o.closure.isNone && o.effectiveCertLevel == .grounded &&
+  fun o => o.closure.isNone && o.effectiveCertLevel == .grounded &&
     o.expectTarget.isSome && o.expectEnv.isSome && o.isa == some .modern && o.stats
 
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe"]
-  fun o => o.natCells && o.command == "verify-exe" && o.verifyExe == some "foo" &&
+  fun o => o.command == "verify-exe" && o.verifyExe == some "foo" &&
     o.closure == some "foo.ixe" && o.cert.isNone
 
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe", "--cert", "foo.cert",
     "--root", "main", "--stack", "65536", "--region", "1048576", "--isa", "avx512"]
-  fun o => o.natCells && o.cert == some "foo.cert" && o.roots == ["main"] &&
+  fun o => o.cert == some "foo.cert" && o.roots == ["main"] &&
     o.layout.stack == 65536 && o.layout.region == 1048576 && o.isa == some .avx512
 
 -- Grounded `-o` direct-object and `--stdin` executables are accepted on the unified backend.
 #guard parseCheck
   ["compile", "foo.ixe", "-o", "foo.o"]
-  fun o => o.natCells && o.effectiveCertLevel == .grounded && !o.embedCert && !o.defaultPath
+  fun o => o.effectiveCertLevel == .grounded && !o.embedCert
 #guard parseCheck
   ["compile", "foo.ixe", "--stdin", "--exe", "foo"]
-  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .grounded && o.embedCert
+  fun o => o.stdin && o.effectiveCertLevel == .grounded && o.embedCert
 #guard parseCheck
   ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--stdin", "--exe", "foo"]
-  fun o => o.natCells && o.stdin && o.effectiveCertLevel == .replayOnly
+  fun o => o.stdin && o.effectiveCertLevel == .replayOnly
 
 -- Fail-closed refusals.
 #guard isErr (Cli.parse

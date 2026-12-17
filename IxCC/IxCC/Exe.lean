@@ -1,5 +1,4 @@
 import IxCC.X86.Exe.ValidateK
-import IxCC.X86.Exe.Machine
 import IxCC.X86.Exe.Bytes
 import IxCC.CompileClaim
 
@@ -88,38 +87,6 @@ def buildRc (c : RcReplay.Cert) (a : RcReplay.Artifact) (layout : X86.Exe.Layout
     Except Err ((i : X86.Exe.Input) × X86.Exe.Certified i) := do
   build (← a.toRecheckArtifact c) layout
 
-
-/-! ## Numeric state machines (`--machine`) -/
-
-/-- The first source root's declared parameter count is two: every call of a
-machine's step is then one the per-call theorems cover (`Front.Covered`). -/
-def declaredTwo (src : Src.Program) : Bool :=
-  match src.roots[0]? with
-  | some (_, c) => Recheck.declaredParams src c == some 2
-  | none => false
-
-/-- The root a machine executable runs: the first, of exactly two `Nat`
-parameters (a state and an event; declared and at Cfg) and a `Nat` result
-(the next state and a request, `IxCC/Exe/Machine.lean`); else
-`exe.machine`. -/
-def machine (a : Artifact) : Except Err Root := do
-  let some root := a.roots.head? | throw (err "exe.root" "the program has no root")
-  unless root.params == 2 && CompileClaim.rootParamsAllNat a.src root && declaredTwo a.src do
-    throw (err "exe.machine" s!"root {root.name} is not a numeric state machine: its step takes two Nat \
-      parameters, a state and an event")
-  match root.ty with
-  | some (_, .nat) => pure root
-  | _ => throw (err "exe.machine" s!"root {root.name} is not a numeric state machine: its step returns a Nat, \
-      the next state and a request")
-
-/-- Build and check the machine executable of `a`'s first root with layout `L`. -/
-def buildMachine (a : Artifact) (L : X86.Exe.Machine.Layout := {}) :
-    Except Err ((root : Root) × X86.Exe.Machine.Certified L root.symbol a.object) := do
-  let root ← machine a
-  unless L.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
-  match X86.Exe.Machine.writeChecked L root.symbol a.object with
-  | .ok c => pure ⟨root, c⟩
-  | .error e => throw (err "exe.write" e.render)
 
 /-! ## Standard-input roots (`--stdin`)
 

@@ -949,31 +949,6 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--exe", fibExe.toString, "--embed-cert"])
   expectEq a code 0 s!"fib --exe --embed-cert: exit code ({msg})"
   expect a (has msg "executable certificate verified: target ") s!"fib --embed-cert: no claim line: {msg}"
-  let gcdInp ← benchInput "gcd"
-  let takInp ← benchInput "tak"
-  let (gcdC, gcdArt) ← compileIn "gcd" gcdInp
-  match Exe.Cert.policyOfArtifact (Config.forInput {} gcdInp) gcdInp gcdArt (.plain gcdC) with
-  | .ok p => expect a (p == .zeroRc) s!"gcd: the claim's policy is {repr p}"
-  | .error e => expect a false s!"gcd: the claim's policy refused: {e.render}"
-  match Exe.Cert.policyOfArtifact (Config.forInput {} takInp) takInp gcdArt (.plain gcdC) with
-  | .ok p => expect a false s!"a refused contract recheck labelled the claim {repr p}"
-  | .error e => expect a (e.code == "exe.cert.policy") s!"a refused contract recheck: {e.render}"
-  let fibInp ← benchInput "fib"
-  let fibCfg := Config.forInput {} fibInp
-  match Cli.compileCert .off fibCfg fibInp with
-  | .ok (certBytes, cc, art) =>
-    let r := Cli.embedCertifiedWith (fun _ => .error (Exe.err "exe.cert.trailer" "refused"))
-      fibCfg fibInp [] cc certBytes art .plain {} ByteArray.empty ByteArray.empty
-      X86.Exe.Cert.modeRecheck .replayOnly false ByteArray.empty
-    match r with
-    | .error f =>
-      expect a (f.outcome == .rejected && f.err.code == "exe.cert.trailer")
-        s!"--embed-cert with a refusing verifier: {repr f.outcome} {f.err.render}"
-    | .ok _ => expect a false "--embed-cert wrote what its verifier refused"
-  | .error e => expect a false s!"fib: compileCert: {e.render}"
-  out := out.push "--embed-cert: Scalar.factorial (once refused by KF-4) and fib verified, their claims \
-    printed and their outputs written; a refused policy recheck an error, not immortal; a refusing \
-    verifier a rejection with nothing written"
   -- D. verify-exe states what it verified, and checks what it is told to expect
   let fibRoots ← fixtureRootAddrs (benchIxe "fib")
   let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: no recorded root")
@@ -1006,29 +981,20 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
 (the parts `compile` prints). -/
 def reports (a : Assert) : IO (Array String) := do
   let base := ["compile", "c.ixe", "-o", "o.o"]
-  match IxCC.Cli.parse (base ++ ["--root", "A", "--root", "B", "--dump-ir", "all", "--stats"]) with
-  | .ok o => expect a (o.roots == ["A", "B"] && o.dumps == IxCC.Cli.dumpLevels && o.stats &&
+  match IxCC.Cli.parse (base ++ ["--root", "A", "--root", "B", "--stats"]) with
+  | .ok o => expect a (o.roots == ["A", "B"] && o.stats &&
       o.rc == .auto && !o.rcExplicit && o.opt && !o.optExplicit &&
-      !o.splitRecheck && !o.checkCt && o.effectiveCertLevel == .grounded && !o.certLevelExplicit) "parse"
+      o.effectiveCertLevel == .grounded && !o.certLevelExplicit) "parse"
   | .error e => expect a false s!"parse: {e}"
   match IxCC.Cli.parse (base ++ ["--no-opt"]) with
   | .ok o => expect a (!o.opt && o.optExplicit && o.effectiveCertLevel == .grounded) "parse --no-opt"
   | .error e => expect a false s!"parse --no-opt: {e}"
-  match IxCC.Cli.parse (base ++ ["--experimental", "--split-recheck", "--check-ct"]) with
-  | .ok o => expect a (o.splitRecheck && o.checkCt && o.experimental) "parse --experimental --split-recheck --check-ct"
-  | .error e => expect a false s!"parse --experimental --split-recheck --check-ct: {e}"
   match IxCC.Cli.parse (base ++ ["--opt"]) with
   | .ok o => expect a (o.opt && o.effectiveCertLevel == .grounded) "parse --opt"
   | .error e => expect a false s!"parse --opt: {e}"
-  match IxCC.Cli.parse (base ++ ["--opt", "--shape-only"]) with
-  | .ok o => expect a (o.opt && o.effectiveCertLevel == .shaped) "parse --opt --shape-only"
-  | .error e => expect a false s!"parse --opt --shape-only: {e}"
-  match IxCC.Cli.parse (base ++ ["--opt", "--strict-shape", "--emit-cert", "c.cert"]) with
-  | .ok o => expect a (o.opt && o.effectiveCertLevel == .shaped && o.emitCert == some "c.cert") "parse --opt --strict-shape --emit-cert"
-  | .error e => expect a false s!"parse --opt --strict-shape --emit-cert: {e}"
-  match IxCC.Cli.parse (base ++ ["--exe", "a.out", "--opt", "--shape-only", "--embed-cert"]) with
-  | .ok o => expect a (o.opt && o.embedCert && o.effectiveCertLevel == .shaped) "parse --exe --opt --shape-only --embed-cert"
-  | .error e => expect a false s!"parse --exe --opt --shape-only --embed-cert: {e}"
+  match IxCC.Cli.parse (base ++ ["--opt", "--replay-only"]) with
+  | .ok o => expect a (o.opt && o.effectiveCertLevel == .replayOnly) "parse --opt --replay-only"
+  | .error e => expect a false s!"parse --opt --replay-only: {e}"
   let addr := toString (IxCC.Ixon.Address.replicate 9)
   match IxCC.Cli.parse ["verify-exe", "a.out", "--expect-target", addr, "--expect-env", addr] with
   | .ok o => expect a (o.expectTarget == some (IxCC.Ixon.Address.replicate 9) &&
@@ -1045,7 +1011,7 @@ def reports (a : Assert) : IO (Array String) := do
   match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.cert"] with
   | .ok o => expect a (o.cert == some "c.cert" && !o.rcExplicit) "parse check-cert"
   | .error e => expect a false s!"parse check-cert: {e}"
-  for (flag, mode) in [("off", IxCC.Cli.RcMode.off), ("on", .on), ("auto", .auto)] do
+  for (flag, mode) in [("on", IxCC.Cli.RcMode.on), ("auto", .auto)] do
     match IxCC.Cli.parse (base ++ ["--rc", flag]) with
     | .ok o => expect a (o.rc == mode) s!"parse --rc {flag}"
     | .error e => expect a false s!"parse --rc {flag}: {e}"
@@ -1100,18 +1066,6 @@ def reports (a : Assert) : IO (Array String) := do
   for code in eraseCodes do
     let e := Err.ofErase { code, const := some 7, message := "why" }
     expect a (e.render == s!"erase: {code}: at constant 7: why") s!"erasure's {code} renders as {e.render}"
-  let (_, art) ← compileIn "gcd" (← benchInput "gcd")
-  let mut sizes := #[]
-  for l in IxCC.Cli.dumpLevels do
-    let text := IxCC.Cli.dump art l
-    expect a (text.length > 20 && !text.startsWith "(no level") s!"--dump-ir {l}: {text.take 80}"
-    sizes := sizes.push s!"{l} {text.length}"
-  let stats := IxCC.Cli.statsLines art none
-  expect a (stats.any (·.startsWith "root entry: cx_entry, parameters 2, driver --type n --sig ''"))
-    s!"--stats: {stats}"
-  let sig := IxCC.Cli.signaturesJson art
-  expect a (sig.compress == "{\"roots\":[{\"name\":\"entry\",\"params\":2,\"sig\":\"\",\"symbol\":\"cx_entry\",\"type\":\"n\"}]}")
-    s!"--signatures: {sig.compress}"
-  return #[s!"gcd: --dump-ir text sizes {sizes.toList}; {stats.length} --stats lines; signatures {sig.compress}"]
+  return #["CLI option parsing and erasure decline rendering ok"]
 
 end IxCCTests.Pipeline.Compiler

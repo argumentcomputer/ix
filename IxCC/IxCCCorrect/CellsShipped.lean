@@ -1,6 +1,5 @@
 import IxCCCorrect.CellsEndToEnd
 import IxCCCorrect.Trailer
-import IxCCCorrect.VerifySoundShipped
 import IxCC.Exe.Cert.Proof.CellsCheck
 import IxCC.Exe.Cells.Kept
 
@@ -68,6 +67,20 @@ open IxCC.X86.Exe.Cert
 universe u
 
 /-! ## Section 1: Structural ELF, `LayoutIs`, `SysAllowed`, and `¬ Unspecified` -/
+
+/-- Any checked standalone executable core satisfies `CoreElfHeaderOk`, enabling
+`X86.Exe.Cert.extractTrailer_of_coreElfHeaderOk` and `coreHashOf_of_checkTrailer`. -/
+theorem coreElfHeaderOk_of_checked {f : Frame} {object : ByteArray} (c : Checked f object) :
+    CoreElfHeaderOk c.bytes := by
+  obtain ⟨parts, -, -, hf⟩ := c.valid
+  obtain ⟨view, hp, hhdr, hprogs⟩ := hf.header
+  have hpo : 64 ≤ view.header.programOffset := by
+    rw [congrArg X86.ELFRead.Header.programOffset hhdr]; exact Nat.le_refl 64
+  refine ⟨view, hp, hpo, ⟨1, 5, 0, fileBase, fileBase, c.bytes.size, c.bytes.size, 0x1000⟩,
+    ?_, rfl, rfl, rfl, rfl⟩
+  rw [hprogs, hf.size]
+  unfold expectedProgramsFor programHeadersFor
+  rfl
 
 private theorem cellsChecked_fileSize_pos {f : Frame} {object : ByteArray} (c : Checked f object) :
     0 < c.plan.placement.fileSize := by

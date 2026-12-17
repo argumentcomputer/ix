@@ -1,9 +1,7 @@
 import IxCC.Exe
-import IxCC.Exe.Machine.Sound
 import IxCC.X86.Exe.Process
 import IxCC.X86.Exe.Machine.Proof.Call
 import IxCCTests.Fences.CompileClaimKf4
-import IxCCTests.Fences.ExeCert
 
 /-! Standalone executables: the layout's driver contract and the written
 file's structural check (for the production frame and for any frame) use only
@@ -59,30 +57,6 @@ and the request interface. -/
 /-- info: 'IxCC.Exe.Machine.runFor_performs' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Exe.Machine.runFor_performs
 
-/-- info: 'IxCC.Exe.Machine.MachineRoot.exact' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.MachineRoot.exact
-
-/-- info: 'IxCC.Exe.Machine.srcCallOf_functional' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.srcCallOf_functional
-
-/-- info: 'IxCC.Exe.Machine.callRefines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.callRefines
-
-/-- info: 'IxCC.Exe.Machine.session_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.session_sound
-
-/-- info: 'IxCC.Exe.Machine.machine_root' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.machine_root
-
-/-- info: 'IxCC.Exe.Machine.machine_session_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.machine_session_sound
-
-/-- info: 'IxCC.Exe.Machine.Rc.callRefines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.Rc.callRefines
-
-/-- info: 'IxCC.Exe.Machine.Rc.session_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.Rc.session_sound
-
 /-! X0-P, first part: a call site per call, and the session theorem from two sites. -/
 
 /-- info: 'IxCC.X86.Driver.Ok.withSite' does not depend on any axioms -/
@@ -108,27 +82,6 @@ and the request interface. -/
 
 /-- info: 'IxCC.Exe.Machine.Performs.mono' does not depend on any axioms -/
 #guard_msgs in #print axioms IxCC.Exe.Machine.Performs.mono
-
-/-- info: 'IxCC.Exe.Machine.objCall_le' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.objCall_le
-
-/-- info: 'IxCC.Exe.Machine.callRefines_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.callRefines_at
-
-/-- info: 'IxCC.Exe.Machine.session_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.session_sound_at
-
-/-- info: 'IxCC.Exe.Machine.machine_session_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.machine_session_sound_at
-
-/-- info: 'IxCC.Exe.Machine.Rc.objCall_le' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.Rc.objCall_le
-
-/-- info: 'IxCC.Exe.Machine.Rc.callRefines_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.Rc.callRefines_at
-
-/-- info: 'IxCC.Exe.Machine.Rc.session_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Machine.Rc.session_sound_at
 
 /-! The shell proof's second part (X0-P): the shell's text check that
 `Machine.writeChecked` runs, and the process's runs and what its traces denote. -/

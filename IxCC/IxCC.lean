@@ -532,8 +532,6 @@ import IxCC.Recheck.Proof.Object
 import IxCC.Recheck.Proof.Soundness
 import IxCC.Cli
 import IxCC.Compile
-import IxCC.Compile.Proof
-import IxCC.Compile.Admitted
 import IxCC.CompileClaim
 import IxCC.Ring0
 import IxCC.Exe
@@ -606,8 +604,7 @@ import IxCC.Rt.Proof.StrHoist
 import IxCC.Rt.Proof.ArrayWire
 import IxCC.CompileClaim.Closure
 import IxCC.X86.Exe.Cert
-import IxCC.Exe.Cert
-import IxCC.Exe.Cert.Proof
+import IxCC.Exe.Isa
 import IxCC.Ground.Syntax
 import IxCC.Ground.Ok
 import IxCC.Ground.CaseCheck
@@ -627,9 +624,6 @@ import IxCC.Ground.TrapFreeCheck
 import IxCC.Ground.PipelineT
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
-import IxCC.Exe.CertShaped
-import IxCC.Check
-import IxCC.Exe.Cert.NatCells
 import IxCC.X86.Exe.Plain.Proof.Spec
 import IxCC.X86.Exe.Plain.Proof.Blocks
 import IxCC.X86.Exe.Plain.Proof.Report
@@ -668,14 +662,12 @@ import IxCC.Lir.Proof.Opt.Sim
 import IxCC.Lir.Proof.Opt.Backend
 import IxCC.Cfg.Rc.Raw
 import IxCC.Recheck.Rc.RawReplay
-import IxCC.VerifySound
 import IxCC.X86.Compact
 import IxCC.X86.CompactProof
 import IxCC.X86.Layout.RelaxShort
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
 import IxCC.Exe.Plain.Trap
-import IxCC.Exe.Plain.OptTrap
 import IxCC.Recheck.Rc.RawOptReplay
 import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Array.Sound

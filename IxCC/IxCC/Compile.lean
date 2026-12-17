@@ -456,9 +456,7 @@ def executable (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout) (a : Rech
     | .ok b => .ok { bytes := b.2.bytes, arity := b.1.arity, result := b.1.result }
     | .error e => .error e
   | .machine =>
-    match Exe.buildMachine a { stack := layout.stack, region := layout.region } with
-    | .ok b => .ok { bytes := b.2.checked.bytes, arity := b.1.params, result := .nat }
-    | .error e => .error e
+    .error (Exe.err "exe.kind" "numeric state machine executables have been removed")
   | .bytes =>
     .error (Exe.err "exe.kind" "a standard-input executable is built through Exe.buildBytes")
 
