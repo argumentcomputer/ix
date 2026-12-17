@@ -18,6 +18,16 @@ pub use formal_generated_aggregation::AggregationCompiled;
 pub use formal_generated_base::{Aggregation, AggregationFixed, Ixvm, Verifier};
 #[cfg(all(feature = "executors", feature = "fixed-hop2"))]
 pub use formal_generated_hops::FixedHop2;
+#[cfg(all(feature = "executors", feature = "fixed-hop3"))]
+pub use formal_generated_hops::FixedHop3;
+#[cfg(all(feature = "executors", feature = "fixed-hop4"))]
+pub use formal_generated_hops::FixedHop4;
+#[cfg(all(feature = "executors", feature = "fixed-hop5"))]
+pub use formal_generated_hops::FixedHop5;
+#[cfg(all(feature = "executors", feature = "fixed-hop6"))]
+pub use formal_generated_hops::FixedHop6;
+#[cfg(all(feature = "executors", feature = "fixed-hop7"))]
+pub use formal_generated_hops::FixedHop7;
 #[cfg(all(feature = "executors", feature = "fixed-hop-final"))]
 pub use formal_generated_hops::FixedHopFinal;
 #[cfg(all(feature = "executors", feature = "hop1"))]
@@ -254,6 +264,16 @@ mod registry {
     NativeKernel::of::<Hop1>("native-hop1"),
     #[cfg(feature = "fixed-hop2")]
     NativeKernel::of::<FixedHop2>("native-fixed-hop2"),
+    #[cfg(feature = "fixed-hop3")]
+    NativeKernel::of::<FixedHop3>("native-fixed-hop3"),
+    #[cfg(feature = "fixed-hop4")]
+    NativeKernel::of::<FixedHop4>("native-fixed-hop4"),
+    #[cfg(feature = "fixed-hop5")]
+    NativeKernel::of::<FixedHop5>("native-fixed-hop5"),
+    #[cfg(feature = "fixed-hop6")]
+    NativeKernel::of::<FixedHop6>("native-fixed-hop6"),
+    #[cfg(feature = "fixed-hop7")]
+    NativeKernel::of::<FixedHop7>("native-fixed-hop7"),
     #[cfg(feature = "fixed-hop-final")]
     NativeKernel::of::<FixedHopFinal>("native-fixed-hop-final"),
   ];

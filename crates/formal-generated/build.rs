@@ -22,6 +22,11 @@ fn main() {
     "IX_AGGR_COMPILED_ARTIFACT",
     "IX_HOP1_ARTIFACT",
     "IX_FIXED_HOP2_ARTIFACT",
+    "IX_FIXED_HOP3_ARTIFACT",
+    "IX_FIXED_HOP4_ARTIFACT",
+    "IX_FIXED_HOP5_ARTIFACT",
+    "IX_FIXED_HOP6_ARTIFACT",
+    "IX_FIXED_HOP7_ARTIFACT",
     "IX_FIXED_HOP_FINAL_ARTIFACT",
     "IX_CODEGEN_IXVM_A",
   ] {
@@ -37,6 +42,11 @@ fn main() {
     (with_aggregation_compiled, "aggregation_compiled"),
     (feature("HOP1"), "hop1"),
     (feature("FIXED_HOP2"), "fixed_hop2"),
+    (feature("FIXED_HOP3"), "fixed_hop3"),
+    (feature("FIXED_HOP4"), "fixed_hop4"),
+    (feature("FIXED_HOP5"), "fixed_hop5"),
+    (feature("FIXED_HOP6"), "fixed_hop6"),
+    (feature("FIXED_HOP7"), "fixed_hop7"),
     (feature("FIXED_HOP_FINAL"), "fixed_hop_final"),
   ] {
     if enabled {

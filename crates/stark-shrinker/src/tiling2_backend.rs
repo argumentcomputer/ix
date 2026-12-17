@@ -2814,6 +2814,8 @@ struct WideUnitLookupInfo {
   chunked_sends: Vec<(usize, usize, usize, Vec<usize>)>,
   /// All map/ROM lookups emitted by this wide unit: `(is_rom, code, is_lane, mult_node, arg_nodes)`.
   emits: Vec<(bool, u64, bool, usize, Vec<usize>)>,
+  /// True iff any emit multiplicity or argument transitively reads a chunked-send key column.
+  emits_use_key_cols: bool,
 }
 
 fn trim_chunked_payload_nodes(
@@ -2966,7 +2968,28 @@ fn analyze_wide_unit_lookups(
   }
   chunked_sends.sort_by_key(|x| x.0);
 
-  Ok(WideUnitLookupInfo { callable_id, chunked_recv, chunked_sends, emits })
+  let mut uses_key = vec![false; g.nodes.len()];
+  for (idx, &node) in g.nodes.iter().enumerate() {
+    uses_key[idx] = match node {
+      V2WideNode::Const(_) => false,
+      V2WideNode::Var(c) => c >= base_wide_width && c < g.width,
+      V2WideNode::Neg(a) => uses_key[a],
+      V2WideNode::Add(a, b) | V2WideNode::Sub(a, b) | V2WideNode::Mul(a, b) => {
+        uses_key[a] || uses_key[b]
+      }
+    };
+  }
+  let emits_use_key_cols = emits.iter().any(|(_, _, _, mult, args)| {
+    uses_key[*mult] || args.iter().any(|&a| uses_key[a])
+  });
+
+  Ok(WideUnitLookupInfo {
+    callable_id,
+    chunked_recv,
+    chunked_sends,
+    emits,
+    emits_use_key_cols,
+  })
 }
 
 /// For each function callable `0..artifact.functions.len()`, report whether
@@ -3531,161 +3554,173 @@ pub fn pack_tiling2_witness_parallel(
       let mut total_demand = DemandMaps::default();
 
       // 1. Narrow shards (`0..shards`)
-      for (shard_index, &target_h) in
-        target_heights.iter().enumerate().take(layout.shards)
-      {
-        let w = layout.shard_width;
-        let mut buf = Val::zero_vec(
-          target_h.checked_mul(w).ok_or("shard main matrix overflow")?,
-        );
-        for k in 0..num_circuits {
-          let d = pack_shard_circuit_parallel(
-            layout,
-            k,
-            shard_index,
-            n_funcs,
-            &wide_rows_by_circuit[k],
-            &instances[k],
-            &infos[k],
-            copy_padding[k],
-            row_bases[k],
-            &call_keys_by_callable,
-            &chunked_map_keys,
-            &mut buf,
-            w,
-            0,
-          )?;
-          total_demand = total_demand.merge(d);
-        }
-        traces.push(RowMajorMatrix::new(buf, w));
+      let shard_results: Vec<(RowMajorMatrix<Val>, DemandMaps)> =
+        (0..layout.shards)
+          .into_par_iter()
+          .map(|shard_index| {
+            let target_h = target_heights[shard_index];
+            let w = layout.shard_width;
+            let mut buf = Val::zero_vec(
+              target_h.checked_mul(w).ok_or("shard main matrix overflow")?,
+            );
+            let mut shard_demand = DemandMaps::default();
+            for k in 0..num_circuits {
+              let d = pack_shard_circuit_parallel(
+                layout,
+                k,
+                shard_index,
+                n_funcs,
+                &wide_rows_by_circuit[k],
+                &instances[k],
+                &infos[k],
+                copy_padding[k],
+                row_bases[k],
+                &call_keys_by_callable,
+                &chunked_map_keys,
+                &mut buf,
+                w,
+                0,
+              )?;
+              shard_demand = shard_demand.merge(d);
+            }
+            Ok::<_, String>((RowMajorMatrix::new(buf, w), shard_demand))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+      for (mat, d) in shard_results {
+        traces.push(mat);
+        total_demand = total_demand.merge(d);
       }
 
       // 2. Wide units (`shards .. shards + wide_units.len()`)
-      for (wi, (wu, (wu_rows, wu_info))) in mc
+      let wide_results: Vec<(RowMajorMatrix<Val>, DemandMaps)> = mc
         .wide_units
-        .iter()
-        .zip(wide_unit_rows.iter().zip(&wide_unit_infos))
+        .par_iter()
+        .zip(wide_unit_rows.par_iter().zip(wide_unit_infos.par_iter()))
         .enumerate()
-      {
-        let target_h = target_heights[layout.shards + wi];
-        let mw = wu.circuit.main_width;
-        let g = &wu.eval_graph;
-        let full_len = g.width + g.fixed_width;
-        let has_chunked_sends = !wu_info.chunked_sends.is_empty();
-        let has_emits = !wu_info.emits.is_empty();
-        let need_eval = has_chunked_sends || has_emits;
-        let mut buf = Val::zero_vec(
-          target_h.checked_mul(mw).ok_or("wide unit main matrix overflow")?,
-        );
-        let d = buf[..wu_rows.len() * mw]
-          .par_chunks_exact_mut(mw)
-          .enumerate()
-          .try_fold(
-            || WideUnitPackState {
-              demand: DemandMaps::default(),
-              full: if need_eval {
-                vec![Val::ZERO; full_len]
-              } else {
-                Vec::new()
+        .map(|(wi, (wu, (wu_rows, wu_info)))| {
+          let target_h = target_heights[layout.shards + wi];
+          let mw = wu.circuit.main_width;
+          let g = &wu.eval_graph;
+          let full_len = g.width + g.fixed_width;
+          let has_chunked_sends = !wu_info.chunked_sends.is_empty();
+          let has_emits = !wu_info.emits.is_empty();
+          let need_eval = has_chunked_sends || has_emits;
+          let mut buf = Val::zero_vec(
+            target_h.checked_mul(mw).ok_or("wide unit main matrix overflow")?,
+          );
+          let d = buf[..wu_rows.len() * mw]
+            .par_chunks_exact_mut(mw)
+            .enumerate()
+            .try_fold(
+              || WideUnitPackState {
+                demand: DemandMaps::default(),
+                full: if need_eval {
+                  vec![Val::ZERO; full_len]
+                } else {
+                  Vec::new()
+                },
+                vals: if need_eval {
+                  Vec::with_capacity(g.nodes.len())
+                } else {
+                  Vec::new()
+                },
+                payload: Vec::new(),
+                tuple: Vec::new(),
               },
-              vals: if need_eval {
-                Vec::with_capacity(g.nodes.len())
-              } else {
-                Vec::new()
-              },
-              payload: Vec::new(),
-              tuple: Vec::new(),
-            },
-            |mut state, (r, row_out)| {
-              wu_rows.copy_row_into(r, row_out);
-              if !need_eval {
-                return Ok::<WideUnitPackState, String>(state);
-              }
-              state.full[..mw].copy_from_slice(row_out);
-              state.full[g.width] = Val::from_u64(wu.key_base + r as u64);
-              eval_v2_wide_into(g, &state.full, &mut state.vals);
+              |mut state, (r, row_out)| {
+                wu_rows.copy_row_into(r, row_out);
+                if !need_eval {
+                  return Ok::<WideUnitPackState, String>(state);
+                }
+                state.full[..mw].copy_from_slice(row_out);
+                state.full[g.width] = Val::from_u64(wu.key_base + r as u64);
+                eval_v2_wide_into(g, &state.full, &mut state.vals);
 
-              if has_chunked_sends {
-                for &(key_col, base_sub, mult_node, ref payload_nodes) in
-                  &wu_info.chunked_sends
+                if has_chunked_sends {
+                  for &(key_col, base_sub, mult_node, ref payload_nodes) in
+                    &wu_info.chunked_sends
+                  {
+                    if state.vals[mult_node] == Val::ZERO {
+                      row_out[key_col] = Val::ZERO;
+                      continue;
+                    }
+                    state.payload.clear();
+                    state
+                      .payload
+                      .extend(payload_nodes.iter().map(|&idx| state.vals[idx]));
+                    row_out[key_col] = if base_sub < n_funcs {
+                      *call_keys_by_callable
+                        .get(&base_sub)
+                        .and_then(|m| m.get(state.payload.as_slice()))
+                        .ok_or_else(|| {
+                          format!(
+                            "wide unit {}: chunked call to callable {base_sub} missing callee",
+                            wu.chip
+                          )
+                        })?
+                    } else {
+                      *chunked_map_keys
+                        .get(&base_sub)
+                        .and_then(|m| m.get(state.payload.as_slice()))
+                        .ok_or_else(|| {
+                          format!(
+                            "wide unit {}: chunked map call to {base_sub} missing",
+                            wu.chip
+                          )
+                        })?
+                    };
+                  }
+
+                  // Re-evaluate only when an emitted lookup reads a chunked-send key column.
+                  if has_emits && wu_info.emits_use_key_cols {
+                    state.full[..mw].copy_from_slice(row_out);
+                    eval_v2_wide_into(g, &state.full, &mut state.vals);
+                  }
+                }
+
+                for &(is_rom, code, _is_lane, mult_node, ref arg_nodes) in
+                  &wu_info.emits
                 {
-                  if state.vals[mult_node] == Val::ZERO {
-                    row_out[key_col] = Val::ZERO;
+                  let mult = state.vals[mult_node];
+                  if mult == Val::ZERO {
                     continue;
                   }
-                  state.payload.clear();
-                  state
-                    .payload
-                    .extend(payload_nodes.iter().map(|&idx| state.vals[idx]));
-                  row_out[key_col] = if base_sub < n_funcs {
-                    *call_keys_by_callable
-                      .get(&base_sub)
-                      .and_then(|m| m.get(state.payload.as_slice()))
-                      .ok_or_else(|| {
-                        format!(
-                          "wide unit {}: chunked call to callable {base_sub} missing callee",
-                          wu.chip
-                        )
-                      })?
+                  if is_rom {
+                    let addr = arg_nodes
+                      .get(1)
+                      .map_or(Val::ZERO, |&idx| state.vals[idx])
+                      .as_canonical_u64();
+                    *state.demand.roms.entry((code, addr)).or_insert(Val::ZERO) +=
+                      mult;
                   } else {
-                    *chunked_map_keys
-                      .get(&base_sub)
-                      .and_then(|m| m.get(state.payload.as_slice()))
-                      .ok_or_else(|| {
-                        format!(
-                          "wide unit {}: chunked map call to {base_sub} missing",
-                          wu.chip
-                        )
-                      })?
-                  };
-                }
-
-                // Re-evaluate with key columns populated for emit tallying.
-                if has_emits {
-                  state.full[..mw].copy_from_slice(row_out);
-                  eval_v2_wide_into(g, &state.full, &mut state.vals);
-                }
-              }
-
-              for &(is_rom, code, _is_lane, mult_node, ref arg_nodes) in
-                &wu_info.emits
-              {
-                let mult = state.vals[mult_node];
-                if mult == Val::ZERO {
-                  continue;
-                }
-                if is_rom {
-                  let addr = arg_nodes
-                    .get(1)
-                    .map_or(Val::ZERO, |&idx| state.vals[idx])
-                    .as_canonical_u64();
-                  *state.demand.roms.entry((code, addr)).or_insert(Val::ZERO) +=
-                    mult;
-                } else {
-                  state.tuple.clear();
-                  state
-                    .tuple
-                    .extend(arg_nodes.iter().map(|&idx| state.vals[idx]));
-                  trim_trailing_zeros(&mut state.tuple);
-                  if let Some(entry) =
-                    state.demand.maps.get_mut(state.tuple.as_slice())
-                  {
-                    *entry += mult;
-                  } else {
+                    state.tuple.clear();
                     state
-                      .demand
-                      .maps
-                      .insert(InlineVals::<8>::from_slice(&state.tuple), mult);
+                      .tuple
+                      .extend(arg_nodes.iter().map(|&idx| state.vals[idx]));
+                    trim_trailing_zeros(&mut state.tuple);
+                    if let Some(entry) =
+                      state.demand.maps.get_mut(state.tuple.as_slice())
+                    {
+                      *entry += mult;
+                    } else {
+                      state
+                        .demand
+                        .maps
+                        .insert(InlineVals::<8>::from_slice(&state.tuple), mult);
+                    }
                   }
                 }
-              }
-              Ok::<WideUnitPackState, String>(state)
-            },
-          )
-          .map(|res| res.map(|state| state.demand))
-          .try_reduce(DemandMaps::default, |a, b| Ok(a.merge(b)))?;
+                Ok::<WideUnitPackState, String>(state)
+              },
+            )
+            .map(|res| res.map(|state| state.demand))
+            .try_reduce(DemandMaps::default, |a, b| Ok(a.merge(b)))?;
+          Ok::<_, String>((RowMajorMatrix::new(buf, mw), d))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+      for (mat, d) in wide_results {
+        traces.push(mat);
         total_demand = total_demand.merge(d);
-        traces.push(RowMajorMatrix::new(buf, mw));
       }
 
       // 3. Compact tables (`shards + wide_units.len() .. total_circuits`)
@@ -5913,6 +5948,10 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
 
   fn width(&self) -> usize {
     self.0.width()
+  }
+
+  fn shared_host_matrix(&self) -> Option<Arc<RowMajorMatrix<Val>>> {
+    Some(Arc::clone(&self.0))
   }
 
   fn write_rows(&self, first: usize, output: &mut [Val]) {

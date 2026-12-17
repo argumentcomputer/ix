@@ -894,7 +894,15 @@ private def paramsBoundedDataIds (P : Program) (cert : ShapeCert) (env : FastRep
       if let .data d := env.repOf (fs.var p) then
         if isDigestData d then digs := d :: digs
         else if isByteListData d then bytes := d :: bytes
-    if digs.length == 2 && !bytes.isEmpty && digs.length + bytes.length == fd.params.length then
+    let hasLeadingData : Bool := match fd.params with
+      | (p0, _) :: _ =>
+        match env.repOf (fs.var p0) with
+        | .data d0 => !isDigestData d0 && !isByteListData d0
+        | _ => false
+      | [] => false
+    if digs.length == 2 && !bytes.isEmpty &&
+        (digs.length + bytes.length == fd.params.length ||
+         (hasLeadingData && digs.length + bytes.length + 1 == fd.params.length)) then
       for d in digs do out := out.insert d
       for d in bytes do out := out.insert d
   return out
@@ -4151,6 +4159,57 @@ private def testParamsByteProtectedOk : Bool :=
   bytesClean && otherPromoted && lowerOk
 
 #guard testParamsByteProtectedOk == true
+
+private def testFixedAggrParamsProtectedOk : Bool :=
+  let fd : Fun := {
+    key := .const 9 []
+    params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj)]
+    body :=
+      .bind 4 (.prim .natShl [.lit (.nat 1), .lit (.nat 4)]) <|
+      .bind 5 (.ctor { key := .src 10, tag := 0, nobj := 0, fieldKinds := [] } []) <|
+      .bind 6 (.ctor { key := .src 11, tag := 1, nobj := 2, fieldKinds := [.shared, .shared] } [.var 4, .var 5]) <|
+      .bind 7 (.ctor { key := .src 12, tag := 0, nobj := 8, fieldKinds := List.replicate 8 .shared }
+        (List.replicate 8 (.var 4))) <|
+      .bind 8 (.ctor { key := .src 20, tag := 0, nobj := 0, fieldKinds := [] } []) <|
+      .bind 9 (.ctor { key := .src 21, tag := 1, nobj := 2, fieldKinds := [.shared, .shared] } [.var 4, .var 8]) <|
+      .ret (.lit (.nat 1))
+    vars := 10
+  }
+  let prog : Program := {
+    funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors ++
+      [ { key := .src 10, tag := 0, arity := 0 }
+      , { key := .src 11, tag := 1, arity := 2 }
+      , { key := .src 12, tag := 0, arity := 8 }
+      , { key := .src 14, tag := 0, arity := 0 }
+      , { key := .src 15, tag := 1, arity := 2 }
+      , { key := .src 20, tag := 0, arity := 0 }
+      , { key := .src 21, tag := 1, arity := 2 } ]
+    known := testKnownNat
+  }
+  let cert : ShapeCert := {
+    funs := IxCC.Src.NatMap.leaf.insert 0 {
+      params := [.data 2, .data 1, .data 1, .data 0]
+      ret := .nat
+      vars := mkTestVars
+        [(0, .data 2), (1, .data 1), (2, .data 1), (3, .data 0),
+         (4, .nat), (5, .data 0), (6, .data 0), (7, .data 1), (8, .data 3), (9, .data 3)]
+    }
+    datas :=
+      [ { ind := 100, params := [], struct := false, ctors := [(.src 10, []), (.src 11, [.nat, .data 0])] }
+      , { ind := 101, params := [], struct := true,  ctors := [(.src 12, List.replicate 8 .nat)] }
+      , { ind := 102, params := [], struct := false, ctors := [(.src 14, []), (.src 15, [.data 1, .data 2])] }
+      , { ind := 103, params := [], struct := false, ctors := [(.src 20, []), (.src 21, [.nat, .data 3])] } ]
+  }
+  let plan := inferBigNatPlan prog cert (scanFeatures prog)
+  let bytesClean := !plan.isBigDataField 0 1 0
+  let digestClean := (List.range 8).all fun i => !plan.isBigDataField 1 0 i
+  let otherPromoted := plan.isBigDataField 3 1 0
+  bytesClean && digestClean && otherPromoted
+
+#guard testFixedAggrParamsProtectedOk == true
 
 end SemanticFixTests
 

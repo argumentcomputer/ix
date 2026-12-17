@@ -309,11 +309,10 @@ fn prove(
   backend.set_host_ram_limit_bytes(options.max_ram_bytes);
   let mut invocation =
     stark_verifier::Invocation::load(std::path::Path::new(input))?;
-  let is_split = program
-    .program()
-    .functions
-    .iter()
-    .any(|f| f.name.ends_with("_aggregation_envelope_split_input"));
+  let is_split = program.program().functions.iter().any(|f| {
+    f.name.ends_with("_aggregation_envelope_split_input")
+      || f.name.ends_with("_aggregation_envelope_split_fixed_input")
+  });
   let is_env = program
     .program()
     .functions
@@ -337,10 +336,17 @@ fn prove(
       .iter()
       .map(|(ch, k, b)| (*ch, k.as_slice(), b.as_slice()));
     if is_split {
-      let slots = stark_verifier::aggregation::envelope::project_split_bytes(
-        &invocation.args,
-        entries,
-      )?;
+      let is_fixed_ixvm = program
+        .program()
+        .maps
+        .iter()
+        .any(|m| m.name.starts_with("FixedIxvmKey::"));
+      let slots =
+        stark_verifier::aggregation::envelope::project_split_bytes_with_mode(
+          &invocation.args,
+          entries,
+          is_fixed_ixvm,
+        )?;
       invocation.streams = aiur::library::io::Streams(
         slots
           .into_iter()

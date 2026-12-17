@@ -895,6 +895,13 @@ int aiur_gpu_download(int device, void* destination, const void* source, size_t 
     return cudaStreamSynchronize(cudaStreamPerThread);
 }
 
+int aiur_gpu_download_async(int device, void* destination, const void* source, size_t bytes) {
+    cudaError_t status = cudaSetDevice(device);
+    if (status != cudaSuccess || bytes == 0) return status;
+    return cudaMemcpyAsync(destination, source, bytes, cudaMemcpyDeviceToHost,
+                           cudaStreamPerThread);
+}
+
 // Enqueues in-place Goldilocks canonicalization on the calling thread's
 // per-thread stream; callers synchronize with `aiur_gpu_stream_synchronize`.
 int aiur_gpu_canonicalize(int device, uint64_t* words, uint64_t count) {

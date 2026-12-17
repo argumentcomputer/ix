@@ -19689,13 +19689,16 @@ def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     ∃ k v, RelClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
       BTVR P cert plan fast h' retR v r
 
-/-- A local invariant for FIR calls in backward simulation. Obligations at calls
-are checked on the actual evaluated arguments. Join entries must be safe for
-arbitrary arguments, and a call must preserve safety for arbitrary returns. -/
+/-- An invariant for FIR calls in backward simulation. Function entries receive the
+entry call's `allowed` hypothesis; obligations at calls are checked on the actual
+evaluated arguments. Join entries must be safe for arbitrary arguments, and a call
+must preserve safety for arbitrary returns. -/
 structure CallGuard (P : Program) where
   allowed : FunId → List Fir.Val → Prop
   safe : Env → Code → Prop
-  start : ∀ {f fd}, P.fun? f = some fd → f < P.size → ∀ ρ, safe ρ fd.body
+  start : ∀ {f fd vs}, P.fun? f = some fd → f < P.size →
+    vs.length = fd.params.length → allowed f vs →
+    safe (Fir.bindAll .leaf (fd.params.map Prod.fst) vs) fd.body
   call : ∀ {ρ x g as k vs}, safe ρ (.bind x (.call g as) k) →
     evalArgs ρ as = some vs → allowed g vs
   afterCall : ∀ {ρ x g as k}, safe ρ (.bind x (.call g as) k) → ∀ v, safe (ρ.insert x v) k
@@ -20381,7 +20384,7 @@ theorem bFunSoundN_of_bCodeSound_guarded {P : Program} {cert : ShapeCert} {sched
       intro dBody hdBody evBody hBelowBody
       obtain ⟨k, v, hk, heval, hbtvr⟩ := hCode dBody hdBody f (retBigRep cert plan fast f)
         (bBindVmPub [] psNames (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
-        (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h' (guard.start hfun hsz _)
+        (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h' (guard.start hfun hsz hvslen hAllow)
         rfl hrepRet hretCore hbodyOk hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
         hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody hBelowBody
       refine ⟨k + 1, v, hk.succ, ?_, hbtvr⟩

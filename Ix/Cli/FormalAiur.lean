@@ -1575,11 +1575,13 @@ def checkExecutorByName (name : String) (s : Selected) : IO Unit := do
     return
   let (executor, fingerprint, _) ← s.program.executor
   IO.eprintln s!"[aiur] {name} executor {executor}"
+  if executor == s!"native-{name}" ||
+      ((name == "aggregation" || name == "aggregation-fixed") &&
+        executor == "native-aggregation-compiled") then return
   unless (← FormalProver.executors).contains s!"native-{name}" do
     if (← IO.getEnv "IX_FORMAL_NATIVE") == some "1" then
       throw (IO.userError s!"IX_FORMAL_NATIVE=1: this build does not link native-{name}; rebuild `ix` with the matching artifact")
     return
-  if executor == s!"native-{name}" then return
   let message := s!"WARNING: the linked native {name} executor was generated from a different \
     program than {s.path} (native fingerprint {fingerprint}), so it is falling back to the \
     bytecode interpreter. Rebuild `ix` (`lake build ix`) with the matching artifact to use \
@@ -1749,6 +1751,11 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
   for (name, var) in #[
       ("hop1", "IX_HOP1_ARTIFACT"),
       ("fixed_hop2", "IX_FIXED_HOP2_ARTIFACT"),
+      ("fixed_hop3", "IX_FIXED_HOP3_ARTIFACT"),
+      ("fixed_hop4", "IX_FIXED_HOP4_ARTIFACT"),
+      ("fixed_hop5", "IX_FIXED_HOP5_ARTIFACT"),
+      ("fixed_hop6", "IX_FIXED_HOP6_ARTIFACT"),
+      ("fixed_hop7", "IX_FIXED_HOP7_ARTIFACT"),
       ("fixed_hop_final", "IX_FIXED_HOP_FINAL_ARTIFACT")] do
     if let some hopPath := (← IO.getEnv var).filter (!·.isEmpty) then
       items := items.push (name, hopPath, none, false)

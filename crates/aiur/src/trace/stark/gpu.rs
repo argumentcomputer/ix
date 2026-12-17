@@ -230,6 +230,12 @@ unsafe extern "C" {
     source: *const c_void,
     bytes: usize,
   ) -> i32;
+  fn aiur_gpu_download_async(
+    device: i32,
+    destination: *mut c_void,
+    source: *const c_void,
+    bytes: usize,
+  ) -> i32;
   fn aiur_gpu_canonicalize(device: i32, words: *mut u64, count: u64) -> i32;
   fn aiur_gpu_build_index(
     device: i32,
@@ -5640,6 +5646,151 @@ impl DeviceTrace {
     }
     let tile_ptr: *mut u64 =
       cached.as_ref().expect("cached download tile").buffer.as_ptr();
+    struct StagingPair {
+      device: i32,
+      slots: [Option<Staging>; 2],
+      in_flight: bool,
+    }
+    impl Drop for StagingPair {
+      fn drop(&mut self) {
+        if self.in_flight {
+          // SAFETY: ensure no in-flight async D2H DMA writes to a returned
+          // staging buffer even on error or unwind.
+          let _ = unsafe { aiur_gpu_stream_synchronize(self.device) };
+        }
+        for slot in &mut self.slots {
+          if let Some(staging) = slot.take() {
+            return_staging(staging);
+          }
+        }
+      }
+    }
+    let total_bytes = output.len().saturating_mul(8);
+    #[cfg(target_os = "linux")]
+    if total_bytes >= (4usize << 20) {
+      let start = output.as_mut_ptr() as usize;
+      let aligned = (start + 4095) & !4095;
+      let end = start.saturating_add(total_bytes);
+      if end > aligned + (2usize << 20) {
+        let len = (end - aligned) & !4095;
+        // SAFETY: `aligned..aligned + len` lies inside `output` and `MADV_HUGEPAGE`
+        // is an advisory hint that does not alter memory contents or lifetimes.
+        unsafe {
+          let _ = libc::madvise(aligned as *mut c_void, len, libc::MADV_HUGEPAGE);
+        }
+      }
+    }
+    let mut staging = if total_bytes >= (4usize << 20)
+      && needed_bytes <= STAGING_WORDS * 8
+    {
+      let s0 = take_staging().ok();
+      let s1 = if s0.is_some() && rows > tile_rows {
+        take_staging().ok()
+      } else {
+        None
+      };
+      StagingPair {
+        device: self.record.device,
+        slots: [s0, s1],
+        in_flight: false,
+      }
+    } else {
+      StagingPair {
+        device: self.record.device,
+        slots: [None, None],
+        in_flight: false,
+      }
+    };
+    let copy_from_pinned = |staging_ptr: *const u64, dst: &mut [MaybeUninit<Val>]| {
+      // SAFETY: the preceding stream synchronize completed the D2H DMA of
+      // `dst.len()` canonical `Val` words into `staging_ptr`; `MaybeUninit<Val>`
+      // has identical layout to `Val`.
+      let src: &[MaybeUninit<Val>] = unsafe {
+        std::slice::from_raw_parts(
+          staging_ptr.cast::<MaybeUninit<Val>>(),
+          dst.len(),
+        )
+      };
+      #[cfg(feature = "parallel")]
+      {
+        use rayon::prelude::*;
+        const COPY_CHUNK_WORDS: usize = 1 << 17;
+        dst
+          .par_chunks_mut(COPY_CHUNK_WORDS)
+          .zip(src.par_chunks(COPY_CHUNK_WORDS))
+          .for_each(|(dst_chunk, src_chunk)| {
+            dst_chunk.copy_from_slice(src_chunk);
+          });
+      }
+      #[cfg(not(feature = "parallel"))]
+      dst.copy_from_slice(src);
+    };
+    if let (Some(s0), Some(s1)) = (&staging.slots[0], &staging.slots[1]) {
+      let ptrs = [s0.0.as_ptr(), s1.0.as_ptr()];
+      let enqueue_tile = |slot: usize, start_row: usize, take: usize| -> Result<(), String> {
+        self.record.populate(
+          self.circuit,
+          self.rows.as_ref(),
+          tile_ptr,
+          self.base,
+          (first + start_row) % self.height,
+          take,
+          self.height,
+          self.real_rows,
+        )?;
+        let chunk_bytes = take * width * 8;
+        // SAFETY: `ptrs[slot]` is a live `STAGING_WORDS * 8`-byte page-locked
+        // host buffer unused by the CPU while this D2H DMA is in flight.
+        check(
+          unsafe {
+            aiur_gpu_download_async(
+              self.record.device,
+              ptrs[slot].cast(),
+              tile_ptr.cast(),
+              chunk_bytes,
+            )
+          },
+          "GPU population async staged download",
+        )
+      };
+      let first_take = tile_rows.min(rows);
+      if let Err(err) = enqueue_tile(0, 0, first_take) {
+        *cached = None;
+        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+        return Err(err);
+      }
+      staging.in_flight = true;
+      let mut pending = Some((0usize, 0usize, first_take));
+      let mut next_row = first_take;
+      while let Some((slot, p_start, p_take)) = pending.take() {
+        // SAFETY: synchronizes the calling thread's per-thread stream so
+        // `ptrs[slot]` holds completed data and `tile_ptr` is free to reuse.
+        if let Err(err) = check(
+          unsafe { aiur_gpu_stream_synchronize(self.record.device) },
+          "GPU population staged download sync",
+        ) {
+          staging.in_flight = false;
+          *cached = None;
+          return Err(err);
+        }
+        staging.in_flight = false;
+        if next_row < rows {
+          let next_slot = 1 - slot;
+          let next_take = tile_rows.min(rows - next_row);
+          if let Err(err) = enqueue_tile(next_slot, next_row, next_take) {
+            *cached = None;
+            let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+            return Err(err);
+          }
+          staging.in_flight = true;
+          pending = Some((next_slot, next_row, next_take));
+          next_row += next_take;
+        }
+        let out_slice = &mut output[p_start * width..(p_start + p_take) * width];
+        copy_from_pinned(ptrs[slot], out_slice);
+      }
+      return Ok(());
+    }
     let mut done = 0usize;
     while done < rows {
       let take = tile_rows.min(rows - done);
@@ -5661,47 +5812,52 @@ impl DeviceTrace {
         return Err(err);
       }
       let out_slice = &mut output[done * width..(done + take) * width];
-      // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`, and
-      // `MaybeUninit<Val>` has identical layout; `aiur_gpu_download` writes
-      // `out_slice.len() * 8` bytes of canonical field words.
-      if let Err(err) = check(
-        unsafe {
-          aiur_gpu_download(
-            self.record.device,
-            out_slice.as_mut_ptr().cast(),
-            tile_ptr.cast(),
-            out_slice.len() * 8,
-          )
-        },
-        "GPU population download",
-      ) {
-        *cached = None;
-        // SAFETY: synchronizes the calling thread's per-thread stream.
-        let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
-        return Err(err);
+      let chunk_words = out_slice.len();
+      let chunk_bytes = chunk_words * 8;
+      if let Some(ref pinned) = staging.slots[0]
+        && chunk_bytes <= STAGING_WORDS * 8
+      {
+        // SAFETY: `pinned` is a live `STAGING_WORDS * 8`-byte page-locked host buffer.
+        if let Err(err) = check(
+          unsafe {
+            aiur_gpu_download(
+              self.record.device,
+              pinned.0.as_ptr().cast(),
+              tile_ptr.cast(),
+              chunk_bytes,
+            )
+          },
+          "GPU population staged download",
+        ) {
+          *cached = None;
+          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+          return Err(err);
+        }
+        copy_from_pinned(pinned.0.as_ptr(), out_slice);
+      } else {
+        // SAFETY: `Goldilocks` is `#[repr(transparent)]` over `u64`, and
+        // `MaybeUninit<Val>` has identical layout; `aiur_gpu_download` writes
+        // `out_slice.len() * 8` bytes of canonical field words.
+        if let Err(err) = check(
+          unsafe {
+            aiur_gpu_download(
+              self.record.device,
+              out_slice.as_mut_ptr().cast(),
+              tile_ptr.cast(),
+              chunk_bytes,
+            )
+          },
+          "GPU population download",
+        ) {
+          *cached = None;
+          // SAFETY: synchronizes the calling thread's per-thread stream.
+          let _ = unsafe { aiur_gpu_stream_synchronize(self.record.device) };
+          return Err(err);
+        }
       }
       done += take;
     }
     Ok(())
-  }
-
-  fn download_range_locked(
-    &self,
-    cached: &mut Option<DownloadTile>,
-    first: usize,
-    width: usize,
-    row_bytes: usize,
-    output: &mut [Val],
-  ) -> Result<(), String> {
-    // SAFETY: `MaybeUninit<Val>` has identical layout to `Val`, and
-    // `download_range_uninit_locked` only writes valid initialized `Val` words.
-    let uninit = unsafe {
-      std::slice::from_raw_parts_mut(
-        output.as_mut_ptr().cast::<MaybeUninit<Val>>(),
-        output.len(),
-      )
-    };
-    self.download_range_uninit_locked(cached, first, width, row_bytes, uninit)
   }
 
   fn get_or_populate_chunk(
@@ -5769,6 +5925,17 @@ impl TraceGenerator<Val> for DeviceTrace {
     self.record.width(self.circuit)
   }
   fn write_rows(&self, first: usize, output: &mut [Val]) {
+    // SAFETY: `MaybeUninit<Val>` has identical layout to `Val`, and
+    // `write_rows_uninit` only writes valid initialized `Val` words.
+    let uninit = unsafe {
+      std::slice::from_raw_parts_mut(
+        output.as_mut_ptr().cast::<MaybeUninit<Val>>(),
+        output.len(),
+      )
+    };
+    self.write_rows_uninit(first, uninit);
+  }
+  fn write_rows_uninit(&self, first: usize, output: &mut [MaybeUninit<Val>]) {
     let width = self.width();
     assert_eq!(output.len() % width, 0, "partial generated row");
     let rows = output.len() / width;
@@ -5784,7 +5951,7 @@ impl TraceGenerator<Val> for DeviceTrace {
       if rows >= chunk_rows {
         let mut cached =
           self.record.write_rows_tile.lock().map_err(poisoned)?;
-        return self.download_range_locked(
+        return self.download_range_uninit_locked(
           &mut cached,
           first,
           width,
@@ -5815,8 +5982,16 @@ impl TraceGenerator<Val> for DeviceTrace {
         )?;
         let src_start = offset_in_chunk * width;
         let dst_start = done * width;
-        output[dst_start..dst_start + take * width]
-          .copy_from_slice(&chunk[src_start..src_start + take * width]);
+        // SAFETY: `MaybeUninit<Val>` has identical layout to `Val`.
+        let src: &[MaybeUninit<Val>] = unsafe {
+          std::slice::from_raw_parts(
+            chunk[src_start..src_start + take * width]
+              .as_ptr()
+              .cast::<MaybeUninit<Val>>(),
+            take * width,
+          )
+        };
+        output[dst_start..dst_start + take * width].copy_from_slice(src);
         done += take;
       }
       Ok(())

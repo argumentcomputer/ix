@@ -16,6 +16,7 @@ import IxCCAiur.RecursiveFirFront
 import IxCCAiur.AggrEnvelopeFirInput
 import IxCCAiur.AggrEnvelopeFirPublic
 import IxCCAiur.AggrEnvelopeOrd
+import IxCCAiur.DirectEntryOrd
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.DeadJpEraseProof
 import IxCCAiur.BigNatGlAddProof
@@ -549,6 +550,39 @@ private theorem big_bound_run_one {P : Program} {cert : ShapeCert} {sched : Circ
     bFunSoundN_of_bCodeSound fieldCompatible64_goldilocks lw ps hbc hbudOn hHook
       (fun d' _ => eval_tCodeBigE_sound_N fieldCompatible64_goldilocks lw ps hbc hbudOn hHook d')
       d (Nat.lt_succ_self d) f fd hfun hsz vs ws h (.field 1) h' reps valid evN (HeapBelow.none h')
+  cases hret : retBigRep cert plan (bigFast P cert) f with
+  | bigNat => simp [hret, BigNatLower.BigRep.isFieldNat] at retOk
+  | base r =>
+    rw [hret] at hbtvr retOk
+    exact ⟨k, by rw [IxCC.Fir.run_eq]; exact btvr_fieldNat_eq_one fieldCompatible64_goldilocks retOk hbtvr ▸ hcall⟩
+
+/-- Guarded single-call backward simulation from `EvalFn` in `world` to `Fir.run P` returning `1`,
+supporting bound precompiles whose soundness relies on a whole-program `CallGuard P`. -/
+theorem big_bound_run_one_guarded {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId} {world : World F}
+    (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (hne : plan.isEmpty = false) (hbc : bigCoreProgram P cert plan = true)
+    (guard : BigNatWholeProof.CallGuard P)
+    (hHook : ∀ maxDepth,
+      BigNatWholeProof.GuardedBoundHookCap P cert plan world boundFids none maxDepth guard)
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    (retOk : (retBigRep cert plan (bigFast P cert) f).isFieldNat = true)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F}
+    (reps : BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws)
+    (valid : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (hAllow : guard.allowed f vs)
+    (ev : EvalFn world (qualified (funName f)) ws h (.field 1) h') :
+    ∃ k, Fir.run P k f vs = .ok (.lit (.nat 1)) := by
+  obtain ⟨ps⟩ := bigProgramState_of_lowered lw.lowered hne
+  obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
+  have hbudOn := bigPtrEqClockBudgetOn_none P cert sched plan (none : Option (Heap F))
+  obtain ⟨k, v, _, hcall, hbtvr⟩ :=
+    bFunSoundN_of_bCodeSound_guarded fieldCompatible64_goldilocks lw ps hbc hbudOn guard
+      (hHook (d + 1)) (Nat.le_refl (d + 1))
+      (fun d' hd' => eval_tCodeBigE_sound_N_guarded fieldCompatible64_goldilocks lw ps hbc hbudOn
+        guard (hHook (d + 1)) d' (Nat.le_of_lt hd'))
+      d (Nat.lt_succ_self d) f fd hfun hsz vs ws h (.field 1) h' reps valid evN
+      (HeapBelow.none h') hAllow
   cases hret : retBigRep cert plan (bigFast P cert) f with
   | bigNat => simp [hret, BigNatLower.BigRep.isFieldNat] at retOk
   | base r =>
@@ -1220,23 +1254,38 @@ def recursiveSrcCheck (front : Recheck.FrontFir) (P : Program) (cert : ShapeCert
     | none => false
     | some (slot, b) => sourceLayoutOk front P slot b ctors
 
-/-- The recursive-verifier ABI (`RecursiveFirInput.publicEntryOk`) with public alias `entry`
-(`MultiStark::verify_multi_stark_proof`, `CompressWrap::verify_root`,
-`FixedHop::verify_root`, ...). -/
+/-- Direct-slot descriptor matching `RecursiveEntry.attachDirect` (`key`, `claims`, `proof`). -/
+def recursiveDirectEntry : DirectEntryOrd.DirectEntry :=
+  ⟨"_recursive_inputs", "witness wrapper assertion failed", RecursiveEntry.directSlots⟩
+
+/-- The recursive-verifier ABI (`RecursiveFirInput.publicEntryOk` or direct `DirectEntryOrd`
+byte-list readers) with public alias `entry` (`MultiStark::verify_multi_stark_proof`,
+`CompressWrap::verify_root`, `FixedHop::verify_root`, ...). -/
 def recursiveAbi (entry : String) : EntryAbi where
   entry := entry
   arity := 5
   check P cert plan i program s spec :=
-    RecursiveFirInput.publicEntryOk P cert plan i program s spec entry
+    RecursiveFirInput.publicEntryOk P cert plan i program s spec entry ||
+    DirectEntryOrd.directEntryOk P cert plan i program s spec recursiveDirectEntry entry
   Obs := recursiveObs
   sound := by
     intro P cert plan i program s spec a b h h' checked kernel blake io ev
-    obtain ⟨root, fd, d, slot, bl, ns, nc, k, cl, p, args, mid, hexp, hfun, hsize, hret, hlay, hres,
-      ext, hk, hc, hp, pubS, pubC, reps, vals, call, rok⟩ :=
-      RecursiveFirInput.publicEntryOk_goldilocks_ord checked kernel blake io ev
-    exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
-      ⟨d, slot, bl, ns, nc, k, cl, p, hlay, hres, ext, hk, hc, hp, pubS, pubC, rfl⟩, reps, vals, call,
-      rok⟩
+    obtain hstd | hdir := Bool.or_eq_true_iff.mp checked
+    · obtain ⟨root, fd, d, slot, bl, ns, nc, k, cl, p, args, mid, hexp, hfun, hsize, hret, hlay, hres,
+        ext, hk, hc, hp, pubS, pubC, reps, vals, call, rok⟩ :=
+        RecursiveFirInput.publicEntryOk_goldilocks_ord hstd kernel blake io ev
+      exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
+        ⟨d, slot, bl, ns, nc, k, cl, p, hlay, hres, ext, hk, hc, hp, pubS, pubC, rfl⟩, reps, vals, call,
+        rok⟩
+    · obtain ⟨root, fd, d, slot, bl, ns, nc, bss, args, mid, hexp, hfun, hsize, hret, hlay, hres,
+        ext, hlen, hbounds, pubS, pubC, reps, vals, call, rok⟩ :=
+        DirectEntryOrd.directEntryOk_goldilocks hdir kernel blake io ev
+      rcases bss with _ | ⟨k, _ | ⟨cl, _ | ⟨p, _ | _⟩⟩⟩ <;>
+        simp [recursiveDirectEntry, RecursiveEntry.directSlots] at hlen
+      exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
+        ⟨d, slot, bl, ns, nc, k, cl, p, hlay, hres, ext,
+          hbounds k (by simp), hbounds cl (by simp), hbounds p (by simp), pubS, pubC, rfl⟩,
+        reps, vals, call, rok⟩
   obsLength := by
     rintro world P cert program root a b h mid vals ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
     rfl
@@ -1252,9 +1301,8 @@ def recursiveAbi (entry : String) : EntryAbi where
 /-! ### The aggregation envelope ABI -/
 
 /-- What an accepted aggregation-envelope call determines: the selected layouts, the decoded
-public digests `ns` (allowed identity) and `nc` (output claim), the private witness stream
-`bs` decoded from the value `raw` that `readSlot (0, 0)` returns in `world` into `readHeap`,
-and `vals` their FIR encoding. -/
+public digests `ns` (allowed identity) and `nc` (output claim), an existentially quantified
+private witness stream `bs`, and `vals` their FIR encoding. -/
 def aggrEnvelopeObs (_world : World F) (P : Program) (cert : ShapeCert)
     (program : Generic.Program Nat) (root : FunId)
     (allowed claim : SourceValue F) (h mid : Heap F) (vals : List Fir.Val) : Prop :=
@@ -1307,8 +1355,130 @@ def aggrEnvelopeAbi : EntryAbi where
     exact ⟨_, aggrStructuredArgs_of_sourceLayoutOk ok
       (publicWords_length pubA) (publicWords_length pubC) bs⟩
 
+/-- **Certified whole-entry bundle with a `CallGuard`** (used for fixed-key static-table entries
+such as `AggrSplitFixed`, where bound `fixed_ixvm.*` functions rely on an interprocedural
+`FixedKeyBox` argument invariant and opaque-pointer heap relocation on `wBig`). -/
+structure CertifiedGuardedEntryLinked (front : Driver.Front) (i : Nat) where
+  entry : String
+  arity : Nat
+  Obs : World F → Program → ShapeCert → Generic.Program Nat → FunId → SourceValue F →
+    SourceValue F → Heap F → Heap F → List Fir.Val → Prop
+  obsLength : ∀ {world : World F} {P : Program} {cert : ShapeCert} {program : Generic.Program Nat}
+    {root : FunId} {a b : SourceValue F} {h mid : Heap F} {vals : List Fir.Val},
+    Obs world P cert program root a b h mid vals → vals.length = arity
+  levels : Recheck.FrontFir
+  rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok levels
+  address : Ixon.Address
+  sourceId : Src.CId
+  sourceRoot : levels.src.roots[i]? = some (address, sourceId)
+  root : FunId
+  exported : levels.fir.exports[i]? = some root
+  P1 : Program
+  P2 : Program
+  P3 : Program
+  PBase : Program
+  PDeadJp : Program
+  P4 : Program
+  fplan : FuelErase.FuelPlan
+  minFuel : Nat
+  firMinFuel : Nat
+  isDead : Key.CtorKey → Nat → Bool
+  origOf : Array FunId
+  firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
+  deadJpStep : DeadJpStep PBase PDeadJp
+  retained : fplan.get? root = none
+  exportedP4 : P4.exports[i]? = some root
+  shape : ShapeCert
+  sched : CircuitSchedule
+  lpBig : LoweredProgram
+  linked : Driver.TypedLinked
+  firWorkEq : linked.firWork = P4
+  opts : CertifiedBuildOptions
+  constFoldStep : ConstFoldProof.ConstFoldStep PDeadJp P4 shape opts.constFold
+  hFuelSlack : minFuel + ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
+  gate : checkCertifiedLinked linked opts (StructuredEntry.functionsOnly P4) shape = true
+  wBig : World F
+  boundFids : List FunId
+  bigWorld : BigLoweredWorld (StructuredEntry.functionsOnly P4) shape sched lpBig linked.bigNatPlan
+    wBig boundFids
+  guard : BigNatWholeProof.CallGuard (StructuredEntry.functionsOnly P4)
+  guardedHook : ∀ maxDepth,
+    BigNatWholeProof.GuardedBoundHookCap (StructuredEntry.functionsOnly P4) shape
+      linked.bigNatPlan wBig boundFids none maxDepth guard
+  entryToBig : ∀ {a b : SourceValue F} {h h' : Heap F},
+    EvalFn linked.prepared.environment.source.world entry [a, b] h (.tuple []) h' →
+    ∃ (fd : Fun) (vals : List Fir.Val) (argsBig : List (SourceValue F)) (mid midBig hBig' : Heap F),
+      (StructuredEntry.functionsOnly P4).fun? root = some fd ∧
+      root < (StructuredEntry.functionsOnly P4).size ∧
+      (retBigRep shape linked.bigNatPlan
+        (bigFast (StructuredEntry.functionsOnly P4) shape) root).isFieldNat = true ∧
+      Obs linked.prepared.environment.source.world (StructuredEntry.functionsOnly P4)
+        shape linked.lowered.program root a b h mid vals ∧
+      BTVRs (StructuredEntry.functionsOnly P4) shape linked.bigNatPlan
+        (bigFast (StructuredEntry.functionsOnly P4) shape)
+        midBig (paramBigReps shape linked.bigNatPlan
+          (bigFast (StructuredEntry.functionsOnly P4) shape) root fd) vals argsBig ∧
+      ValsOk shape dummyEnc (shape.fn root).params vals ∧
+      guard.allowed root vals ∧
+      EvalFn wBig (qualified (funName root)) argsBig midBig (.field 1) hBig'
+  srcAligned : ∀ {a b : SourceValue F} {h mid : Heap F} {vals : List Fir.Val},
+    Obs linked.prepared.environment.source.world (StructuredEntry.functionsOnly P4)
+      shape linked.lowered.program root a b h mid vals →
+    ∃ srcArgs, Recheck.StructuredArgs levels srcArgs vals
+
+/-- **Whole-entry FIR soundness for a guarded certified entry**. -/
+theorem CertifiedGuardedEntryLinked.fir_sound {front : Driver.Front} {i : Nat}
+    (c : CertifiedGuardedEntryLinked front i)
+    {a b : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn c.linked.prepared.environment.source.world c.entry [a, b] h (.tuple []) h') :
+    ∃ (vals : List Fir.Val) (mid : Heap F) (steps : Nat),
+      c.Obs c.linked.prepared.environment.source.world (StructuredEntry.functionsOnly c.P4)
+        c.shape c.linked.lowered.program c.root a b h mid vals ∧
+      ValsOk c.shape dummyEnc (c.shape.fn c.root).params vals ∧
+      Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root vals = .ok (.lit (.nat 1)) := by
+  obtain ⟨_, _, hne, hcore, _, _, _, _⟩ := checkCertifiedLinked_spec c.gate
+  obtain ⟨fd, vals, argsBig, mid, midBig, hBig', hfun, hsize, hret, obs, reps, valsOk, hAllow, callBig⟩ :=
+    c.entryToBig ev
+  obtain ⟨steps, hrun⟩ := big_bound_run_one_guarded c.bigWorld hne hcore c.guard c.guardedHook
+    hfun hsize hret reps valsOk hAllow callBig
+  exact ⟨vals, mid, steps, obs, valsOk, hrun⟩
+
+/-- **Whole-entry Source soundness (zero-fuel-erase path) for a guarded certified entry**. -/
+theorem CertifiedGuardedEntryLinked.source_sound_of_noFuelErase {front : Driver.Front} {i : Nat}
+    (c : CertifiedGuardedEntryLinked front i)
+    (hNoFuel : c.P1 = c.levels.fir)
+    (covered : c.levels.CoveredFO front.cfg front.cert i c.arity)
+    {a b : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn c.linked.prepared.environment.source.world c.entry [a, b] h (.tuple []) h') :
+    ∃ (vals : List Fir.Val) (mid : Heap F) (srcArgs : List Src.Value),
+      c.Obs c.linked.prepared.environment.source.world (StructuredEntry.functionsOnly c.P4)
+        c.shape c.linked.lowered.program c.root a b h mid vals ∧
+      Recheck.StructuredArgs c.levels srcArgs vals ∧
+      ((∃ k' v, Src.run c.levels.src k' c.sourceId srcArgs = .ok v ∧
+          c.levels.srcObs v = some (.nat 1)) ∨
+        ∃ k', Src.run c.levels.src k' c.sourceId srcArgs = .stuck) := by
+  obtain ⟨vals, mid, steps, obs, valsOk, hrun⟩ := c.fir_sound ev
+  obtain ⟨srcArgs, aligned⟩ := c.srcAligned obs
+  refine ⟨vals, mid, srcArgs, obs, aligned, ?_⟩
+  have hrunJp := c.constFoldStep.run_backward valsOk hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
+  have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase
+      c.fplan (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
+    ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
+  have r0 := FirPassCompose.evalCall_firChain_lit hchainAny (Nat.le_refl _) c.retained
+    (List.mem_of_getElem? c.exported) hrunBase
+  have hcov : c.levels.CoveredFO front.cfg front.cert i vals.length := by
+    rw [c.obsLength obs]; exact covered
+  exact Recheck.front_fir_structured_backward c.rechecked c.sourceRoot c.exported
+    aligned hcov r0
+
 /-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedEntryLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedEntryLinked.source_sound_of_noFuelErase
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedGuardedEntryLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedGuardedEntryLinked.source_sound_of_noFuelErase
 
 end IxCC.AiurBackend.CertifiedPassChain

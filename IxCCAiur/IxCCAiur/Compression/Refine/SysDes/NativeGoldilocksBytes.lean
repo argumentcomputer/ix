@@ -133,14 +133,110 @@ theorem tables_of_check {a b : Aiur.Program GLF} (h : sameStaticTables a b = tru
   cases b
   simp_all
 
+private theorem tableData_injective {t₁ t₂ : Aiur.Table GLF} (h : tableData t₁ = tableData t₂) :
+    t₁ = t₂ := by
+  cases t₁
+  cases t₂
+  simp only [tableData, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  rfl
+
+private theorem optTableData_eq {ot₁ ot₂ : Option (Aiur.Table GLF)}
+    (h : ot₁.map tableData = ot₂.map tableData) : ot₁ = ot₂ := by
+  cases ot₁ <;> cases ot₂ <;> simp only [Option.map_none, Option.map_some, Option.some.injEq,
+    reduceCtorEq] at h
+  · rfl
+  · exact congrArg some (tableData_injective h)
+
+/-- Compare only the enums, maps, and referenced input/output tables named in `names`, allowing
+additional static tables (such as `FixedIxvmKey::*`) in `a` or `b`. -/
+def tablesAgreeOn (a b : Aiur.Program GLF) (names : List String) : Bool :=
+  decide (a.enums = b.enums) &&
+  names.all fun name =>
+    match a.findMap? name, b.findMap? name with
+    | none, none => true
+    | some m1, some m2 =>
+      decide (m1 = m2) &&
+      decide ((a.findTable? m1.input).map tableData = (b.findTable? m2.input).map tableData) &&
+      decide ((a.findTable? m1.output).map tableData = (b.findTable? m2.output).map tableData)
+    | _, _ => false
+
+theorem lookupMap_eq_of_tablesAgreeOn {a b : Aiur.Program GLF} {names : List String}
+    (h : tablesAgreeOn a b names = true) {name : String} (hn : name ∈ names)
+    (args : List (SourceValue GLF)) :
+    Aiur.lookupMap a name args = Aiur.lookupMap b name args := by
+  simp only [tablesAgreeOn, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨henums, hall⟩ := h
+  have hnm := hall name hn
+  unfold Aiur.lookupMap Aiur.Program.mapRows
+  cases hm1 : a.findMap? name with
+  | none =>
+    cases hm2 : b.findMap? name with
+    | none => rfl
+    | some m2 => simp [hm1, hm2] at hnm
+  | some m1 =>
+    cases hm2 : b.findMap? name with
+    | none => simp [hm1, hm2] at hnm
+    | some m2 =>
+      simp only [hm1, hm2, Bool.and_eq_true, decide_eq_true_eq] at hnm
+      obtain ⟨⟨rfl, hin⟩, hout⟩ := hnm
+      have hin' : a.findTable? m1.input = b.findTable? m1.input := optTableData_eq hin
+      have hout' : a.findTable? m1.output = b.findTable? m1.output := optTableData_eq hout
+      simp only [henums, hin', hout']
+
+theorem agree_of_sourceAgree_tables {s₁ s₂ : Source GLF} {S : List String} {fuel : Nat}
+    (hc : sourceAgree s₁ s₂ S fuel = true)
+    (ht : tablesAgreeOn s₁.tables s₂.tables S = true) :
+    Agree s₁.world s₂.world (· ∈ S) where
+  prepare name hn args := by
+    have h := List.all_eq_true.mp hc name hn
+    simp only [Source.world, sourceWorld]
+    cases h₁ : s₁.program.sourceFunction? name with
+    | none =>
+      cases h₂ : s₂.program.sourceFunction? name with
+      | none => rw [lookupMap_eq_of_tablesAgreeOn ht hn args]
+      | some g => simp [h₁, h₂] at h
+    | some f =>
+      cases h₂ : s₂.program.sourceFunction? name with
+      | none => simp [h₁, h₂] at h
+      | some g =>
+        simp only [h₁, h₂, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+        obtain ⟨⟨⟨⟨htypes, hparams⟩, hbody⟩, hfree⟩, -⟩ := h
+        have hfg : f = g := by
+          cases f; cases g
+          simp only at htypes hparams hbody
+          subst htypes hparams hbody
+          rfl
+        subst hfg
+        exact prepare_enums _ _ f hfree args
+  closed name hn args types locals expr hprep := by
+    have h := List.all_eq_true.mp hc name hn
+    cases h₁ : s₁.program.sourceFunction? name with
+    | some f =>
+      obtain ⟨rfl, -, rfl⟩ := Source.world_prepare_of_sourceFunction h₁ hprep
+      cases h₂ : s₂.program.sourceFunction? name with
+      | none => simp [h₁, h₂] at h
+      | some g =>
+        simp only [h₁, h₂, Bool.and_eq_true] at h
+        exact chk_sound (fun T hT c => typed_agree T hT c) (source_constDepth s₁)
+          (source_constDepth s₂) fuel _ _ h.2
+    | none =>
+      simp only [Source.world, sourceWorld, h₁] at hprep
+      cases hl : Aiur.lookupMap s₁.tables name args with
+      | error e => simp [hl, bind, Except.bind] at hprep
+      | ok row =>
+        simp [hl, bind, Except.bind, pure, Except.pure] at hprep
+        obtain ⟨rfl, rfl, rfl⟩ := hprep
+        exact closed_constantExpr row
+
 def checkAgreement (s : Source GLF) (fuel : Nat := 2) : Bool :=
   sourceAgree s MultiStarkSource.Aggregate.source byteNames fuel &&
-    sameStaticTables s.tables MultiStarkSource.Aggregate.source.tables
+    tablesAgreeOn s.tables MultiStarkSource.Aggregate.source.tables byteNames
 
 theorem agreement_of_check {s : Source GLF} {fuel : Nat} (h : checkAgreement s fuel = true) :
     Agree s.world W (· ∈ byteNames) := by
   simp only [checkAgreement, Bool.and_eq_true] at h
-  exact agreement_of_checks h.1 (tables_of_check h.2)
+  exact agree_of_sourceAgree_tables h.1 h.2
 
 theorem wordFromBytes {world : World GLF} (agree : Agree world W (· ∈ byteNames))
     {bs out : SourceValue GLF} {h h' : Heap GLF}

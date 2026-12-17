@@ -14,6 +14,7 @@ import IxCCAiur.CertifiedBlake3FieldBinding
 import IxCCAiur.CertifiedBlake3MmcsBinding
 import IxCCAiur.CertifiedGuardedBlake3
 import IxCCAiur.AggrEnvelopePlain
+import IxCCAiur.FixedIxvmLinkProof
 import Aiur.Tiling.EnablesFast
 
 /-! # `ixcc-aiur`
@@ -69,6 +70,7 @@ structure Options where
   bigNatProofFragment : Bool := false
   recursiveEntry : Bool := false
   aggrEntry? : Option AggrStreamABI.Entry := none
+  ixvmTables? : Option String := none
   /-- Fail when shape inference widens a field the structured entry seed bounds. -/
   requireEntryBounds : Bool := false
   /-- Retired `--params-stream-entry` ABI (replaced by certified `--params-entry`).
@@ -192,7 +194,7 @@ def usage : String :=
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
 [--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-bindings-allowlist-digest 64-HEX] [--expected-root-address 64-HEX] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
-[--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...] \
+[--recursive-entry | --aggr-envelope-entry | --aggr-split-entry | --aggr-split-fixed-entry --ixvm-tables TABLES.json | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...] \
 [--uncertified-allow-library-mismatch] [--check-enables] [--require-entry-bounds] \
 [--check-tiling2 INPUT.json VK.bin FIXED.bin (Scripts/CheckCompiledHop.lean)]"
 
@@ -386,6 +388,11 @@ def parse : List String → Options → Except String Options
   | "--aggr-split-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
     parse rest { o with aggrEntry? := some .envelopeSplit, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--aggr-split-fixed-entry" :: rest, o => do
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some .envelopeSplitFixed, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--ixvm-tables" :: path :: rest, o =>
+    parse rest { o with ixvmTables? := some path }
   | "--aggr-pair-entry" :: kind :: rest, o => do
     let entry ← match parsePairEntry? kind with
       | some e => pure e
@@ -645,7 +652,7 @@ def withBlake3Narrow (l : Driver.TypedLinked) : Except String Driver.TypedLinked
   unless l.program.modules.any (·.name == "Blake3") do return l
   let program := { l.program with
     modules := l.program.modules.map fun x => if x.name == "Blake3" then m else x }
-  let prepared ← Aiur.Modules.prepare program [l.entry]
+  let prepared ← Aiur.Modules.prepareWithKey ZMod.val program [l.entry]
   return { l with program, prepared }
 
 /-- `l` with `Blake3::g_function` of its linked `Blake3` library module compiled as a called
@@ -664,11 +671,12 @@ def withBlake3GCall (l : Driver.TypedLinked) : Except String Driver.TypedLinked 
     | .alias _ => m
   let program := { l.program with
     modules := l.program.modules.map fun x => if x.name == "Blake3" then flip x else x }
-  let prepared ← Aiur.Modules.prepare program [l.entry]
+  let prepared ← Aiur.Modules.prepareWithKey ZMod.val program [l.entry]
   return { l with program, prepared }
 
 def Options.isCertifiedAggr (o : Options) : Bool :=
-  o.aggrEntry? == some .envelope || o.aggrEntry? == some .envelopeSplit
+  o.aggrEntry? == some .envelope || o.aggrEntry? == some .envelopeSplit ||
+    o.aggrEntry? == some .envelopeSplitFixed
 
 def Options.certifiedGuardedLimbs (o : Options) : Bool :=
   o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) &&
@@ -684,7 +692,7 @@ def certifiedPolicyError? (o : Options) : Option String :=
   else if o.blake3Narrow then
     some "ixcc-aiur: certified build forbids --blake3-narrow (no Blake3Spec world check for the narrow library; pass --uncertified to opt out); no package written"
   else if o.aggrEntry?.isSome && !o.isCertifiedAggr then
-    some "ixcc-aiur: certified build does not cover the --aggr-*-entry ABIs other than --aggr-envelope-entry / --aggr-split-entry (pass --uncertified to opt out); no package written"
+    some "ixcc-aiur: certified build does not cover the --aggr-*-entry ABIs other than --aggr-envelope-entry / --aggr-split-entry / --aggr-split-fixed-entry (pass --uncertified to opt out); no package written"
   else if o.recursiveEntry && o.entryName.isNone then
     some "ixcc-aiur: certified --recursive-entry requires --entry-name (the public alias the entry ABI checks); no package written"
   else if o.recursiveEntry &&
@@ -873,6 +881,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pin := match aggrEntry? with
     | some .envelope => pin.setObjVal! "aggregation_envelope_version" 1
     | some .envelopeSplit => pin.setObjVal! "aggregation_split_envelope_version" 1
+    | some .envelopeSplitFixed =>
+      (pin.setObjVal! "aggregation_split_envelope_version" 1).setObjVal! "fixed_ixvm_key" true
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
     | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
     | some .wrapAggregate => pin.setObjVal! "aggregation_wrap_shape" 1
@@ -1318,7 +1328,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
     isZk := false
   }
   let source := linked.prepared.environment.source
-  let specialized ← IO.ofExcept (Aiur.Generic.specialize source [entry])
+  let specialized ← IO.ofExcept (Aiur.Generic.specializeWithKey ZMod.val source [entry])
   let inlined ← IO.ofExcept
     (Aiur.Inlining.prepareChecked specialized.program specialized.valid.1
       specialized.inlineNames [entry])
@@ -1485,11 +1495,15 @@ def certifiedFieldKeepPrefixes : List String :=
   , "goldilocks.ro_fold3pt" ]
 
 def certifiedFieldKeepForOptions (o : Options) : List String :=
-  if o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) &&
-      (o.fieldLower || o.certifiedGuardedLimbs) then
-    if o.fastGoldilocksLimbs then certifiedFieldKeepPrefixes
-    else ["field.", "blake3.compress", "blake3.mmcs_compress"]
-  else []
+  let base :=
+    if o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) &&
+        (o.fieldLower || o.certifiedGuardedLimbs) then
+      if o.fastGoldilocksLimbs then certifiedFieldKeepPrefixes
+      else ["field.", "blake3.compress", "blake3.mmcs_compress"]
+    else []
+  if o.certifiedBuild && o.aggrEntry? == some .envelopeSplitFixed then
+    base ++ ["fixed_ixvm."]
+  else base
 
 /-- Every kept binding must be applied. A scheduled address that a function of the closure
 carries but no bound function does, or a `blake3.` intrinsic that the schedule names but no
@@ -1505,9 +1519,10 @@ def keptBindingCheck (linked : Driver.TypedLinked) (front : Driver.Front)
   let fieldFids := fieldFns.filterMap fun b => (b.fnName.drop 1).toNat?
   let boundAddrs := (linked.boundFunIds ++ fieldFids ++ guarded).filterMap addrOf
   let closureAddrs := linked.firWork.funList.filterMap fun (fid, _) => addrOf fid
+  let keptPrefixes := certifiedFieldKeepPrefixes ++ ["fixed_ixvm."]
   let kept := baseSched.byAddress.filterMap fun (a, fs) =>
     match fs.intrinsic with
-    | some nm => if certifiedFieldKeepPrefixes.any (nm.startsWith ·) then some (a, nm) else none
+    | some nm => if keptPrefixes.any (nm.startsWith ·) then some (a, nm) else none
     | none => none
   let unbound := kept.filterMap fun (a, nm) =>
     if closureAddrs.contains a && !boundAddrs.contains a then some nm else none
@@ -1545,8 +1560,14 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     return 2
   let aggregation := o.aggrEntry?.isSome
   let structured := o.recursiveEntry || aggregation
+  if o.aggrEntry? == some .envelopeSplitFixed && o.ixvmTables?.isNone then
+    IO.eprintln "ixcc-aiur: --aggr-split-fixed-entry requires --ixvm-tables FILE.json"
+    return 2
   if let some code ← checkCertifiedPolicy o then
     return code
+  let fixedTables? ← match o.ixvmTables? with
+    | none => pure none
+    | some path => some <$> FixedIxvmLink.FlatFixedTables.loadJsonFile path
   if structured && (o.field.isWide || o.enableGuesses) then
     IO.eprintln "ixcc-aiur: structured entries require the regular Goldilocks typed path"
     return 2
@@ -1596,6 +1617,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
             (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
             profileRows
             (o.recursiveEntry && o.streamElim)
+            fixedTables?
         else
           Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
             o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim profileRows
@@ -1786,14 +1808,17 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           (expected {expAddr.toHex}, got {actualHex}, inConsts={front.input.env.consts.contains expAddr}); no package written"
         return 1
   if o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) then
-    -- Both entry ABIs produce a `CertifiedEntryLinked` witness over their public call.
+    -- Both entry ABIs produce a `CertifiedEntryLinked` / `CertifiedGuardedEntryLinked` witness over their public call.
     let envelope := o.aggrEntry? == some .envelope
     let split := o.aggrEntry? == some .envelopeSplit
-    let aggrCert := envelope || split
+    let splitFixed := o.aggrEntry? == some .envelopeSplitFixed
+    let aggrCert := envelope || split || splitFixed
     let entry := if aggrCert then AggrStreamABI.Entry.envelope.publicName else o.entryName.getD ""
-    let label := if split then "aggregation split envelope"
+    let label := if splitFixed then "aggregation split fixed envelope"
+      else if split then "aggregation split envelope"
       else if envelope then "aggregation envelope" else s!"recursive entry {entry}"
-    let arity := if split then AggrStreamABI.envelopeSplitAbi.arity
+    let arity := if splitFixed then 10
+      else if split then AggrStreamABI.envelopeSplitAbi.arity
       else if envelope then AggrStreamABI.envelopeAbi.arity
       else (CertifiedPassChain.recursiveAbi entry).arity
     unless Driver.firProgramEq front.levels.fir linked.fuelErase.program do
@@ -1808,7 +1833,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let opts : CertifiedPassChain.CertifiedBuildOptions :=
       { CertifiedPassChain.CertifiedBuildOptions.productionCertified (some entry) with
         constFold := o.constFold, constFoldChecked := o.constFold }
-    let gateFor (abi : CertifiedPassChain.EntryAbi) (ctors : abi.SrcWit) :
+    let gateFor (abi : CertifiedPassChain.EntryAbi) (ctors : abi.SrcWit)
+        (fixedTbl? : Option FixedIxvmLink.FlatFixedTables := none) :
         Except String (Option String) :=
       if o.certifiedGuardedLimbs && !o.fieldLower then do
         let rep ← keptBindingCheck linked front baseSched [] (guardedBindings.map Prod.fst)
@@ -1819,8 +1845,14 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
             fastGoldilocksAdd := o.fastGoldilocksAdd }
           guardedGlMulChecked := o.fastGoldilocksLimbs
           guardedGlAddChecked := o.fastGoldilocksAdd }
-        CertifiedGuardedBlake3.evaluate abi linked front 0 guardedOpts ctors o.fuelEraseMin guardedBindings wits
-        return some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
+        match fixedTbl? with
+        | some tbl =>
+          let msg ← FixedIxvmLinkProof.checkFixedSplitCertified linked front guardedOpts
+            o.fuelEraseMin tbl none none guardedBindings wits
+          return some (certifiedBindingsLine rep wits ++ s!", {msg}")
+        | none =>
+          CertifiedGuardedBlake3.evaluate abi linked front 0 guardedOpts ctors o.fuelEraseMin guardedBindings wits
+          return some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
       else if o.fieldLower && o.inlineFuse then
         -- `applyPostPrimOpts` field-lowers the pre-fusion functions unpruned, fuses and prunes
         -- to the root, and field-lowers again pruned to the root; the entry's attach step then
@@ -1923,20 +1955,29 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
               | .error e => .error e
               | .ok rep =>
               let wits := CertifiedBlake3MmcsBinding.findB3MAllWits linked c.fnsRun 64 1000000
-              if o.certifiedGuardedLimbs then
-                let gateOpts := { opts with
+              let gateOpts := if o.certifiedGuardedLimbs then
+                { opts with
                   compression := { opts.compression with
                     fastGoldilocksLimbs := o.fastGoldilocksLimbs
                     fastGoldilocksAdd := o.fastGoldilocksAdd }
                   guardedGlMulChecked := o.fastGoldilocksLimbs
                   guardedGlAddChecked := o.fastGoldilocksAdd }
-                (CertifiedGuardedBlake3.evaluateFused abi linked front 0 gateOpts ctors
-                  o.fuelEraseMin c guardedBindings wits).map fun _ =>
-                  some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
-              else
-                (CertifiedBlake3MmcsBinding.evaluateEntryFusedB3MAllChecks abi linked front 0 opts ctors
-                  o.fuelEraseMin c wits).map fun _ =>
-                  some (certifiedBindingsLine rep wits)
+                else opts
+              match fixedTbl? with
+              | some tbl =>
+                (FixedIxvmLinkProof.checkFixedSplitCertified linked front gateOpts
+                  o.fuelEraseMin tbl (some c) none
+                  (if o.certifiedGuardedLimbs then guardedBindings else []) wits).map fun msg =>
+                  some (certifiedBindingsLine rep wits ++ s!", {msg}")
+              | none =>
+                if o.certifiedGuardedLimbs then
+                  (CertifiedGuardedBlake3.evaluateFused abi linked front 0 gateOpts ctors
+                    o.fuelEraseMin c guardedBindings wits).map fun _ =>
+                    some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
+                else
+                  (CertifiedBlake3MmcsBinding.evaluateEntryFusedB3MAllChecks abi linked front 0 opts ctors
+                    o.fuelEraseMin c wits).map fun _ =>
+                    some (certifiedBindingsLine rep wits)
       else if o.fieldLower then
         -- The chain witness is searched among the configurations `applyPostPrimOpts` can
         -- have used; whichever is chosen, `checkFieldLowerChain` checks it against the source.
@@ -1991,28 +2032,47 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           | .error e => .error e
           | .ok rep =>
           let wits := CertifiedBlake3MmcsBinding.findB3MAllWits linked c.fnsRun 64 1000000
-          if o.certifiedGuardedLimbs then
-            let gateOpts := { opts with
+          let gateOpts := if o.certifiedGuardedLimbs then
+            { opts with
               compression := { opts.compression with
                 fastGoldilocksLimbs := o.fastGoldilocksLimbs
                 fastGoldilocksAdd := o.fastGoldilocksAdd }
               guardedGlMulChecked := o.fastGoldilocksLimbs
               guardedGlAddChecked := o.fastGoldilocksAdd }
-            (CertifiedGuardedBlake3.evaluateFieldLower abi linked front 0 gateOpts ctors
-              o.fuelEraseMin c guardedBindings wits).map fun _ =>
-              some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
-          else
-            (CertifiedBlake3MmcsBinding.evaluateEntryFieldLowerB3MAllChecks abi
-              linked front 0 opts ctors o.fuelEraseMin c wits).map fun _ =>
-              some (certifiedBindingsLine rep wits)
+            else opts
+          match fixedTbl? with
+          | some tbl =>
+            (FixedIxvmLinkProof.checkFixedSplitCertified linked front gateOpts
+              o.fuelEraseMin tbl none (some c)
+              (if o.certifiedGuardedLimbs then guardedBindings else []) wits).map fun msg =>
+              some (certifiedBindingsLine rep wits ++ s!", {msg}")
+          | none =>
+            if o.certifiedGuardedLimbs then
+              (CertifiedGuardedBlake3.evaluateFieldLower abi linked front 0 gateOpts ctors
+                o.fuelEraseMin c guardedBindings wits).map fun _ =>
+                some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
+            else
+              (CertifiedBlake3MmcsBinding.evaluateEntryFieldLowerB3MAllChecks abi
+                linked front 0 opts ctors o.fuelEraseMin c wits).map fun _ =>
+                some (certifiedBindingsLine rep wits)
       else
-        (CertifiedEntryGate.evaluateEntryCertifiedChecks abi
-          linked front 0 opts ctors o.fuelEraseMin linked.prepared.environment.source []).map
-          fun _ => none
+        match fixedTbl? with
+        | some tbl =>
+          let wits := CertifiedBlake3MmcsBinding.findB3MAllWits linked linked.lowered.program.functions 64 1000000
+          (FixedIxvmLinkProof.checkFixedSplitCertified linked front opts
+            o.fuelEraseMin tbl none none [] wits).map some
+        | none =>
+          (CertifiedEntryGate.evaluateEntryCertifiedChecks abi
+            linked front 0 opts ctors o.fuelEraseMin linked.prepared.environment.source []).map
+            fun _ => none
     let gate : Except String (Option String) := match ctors? with
       | none => .error "the source constructors Digest32Words.mk / ByteList.nil / ByteList.cons are missing"
       | some ctors =>
-        if split then gateFor AggrStreamABI.envelopeSplitAbi ctors
+        if splitFixed then
+          match fixedTables? with
+          | some tbl => gateFor AggrStreamABI.envelopeSplitAbi ctors (some tbl)
+          | none => .error "--aggr-split-fixed-entry requires --ixvm-tables"
+        else if split then gateFor AggrStreamABI.envelopeSplitAbi ctors
         else if envelope then gateFor AggrStreamABI.envelopeAbi ctors
         else gateFor (CertifiedPassChain.recursiveAbi entry) ctors
     match gate with

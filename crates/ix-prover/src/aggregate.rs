@@ -63,6 +63,18 @@ use crate::{
   system::{ProtocolParameters, Prover, System},
 };
 
+fn recompute_lde_storage_active() -> bool {
+  #[cfg(feature = "cuda")]
+  {
+    multi_stark::cuda::effective_lde_storage()
+      == multi_stark::cuda::LdeStorage::Recompute
+  }
+  #[cfg(not(feature = "cuda"))]
+  {
+    false
+  }
+}
+
 pub const AGGR_ENTRY: &str = "MultiStark::ix_aggr";
 /// The call namespace of formal entry claims.
 const FORMAL_CALL_CHANNEL: u64 = 1;
@@ -1306,8 +1318,15 @@ impl Formal {
         let cells =
           usize::try_from(planning::configured_cells_for_device(device)?)
             .map_err(|e| e.to_string())?;
-        let mut ws =
-          cell_workspace(cells).ok_or("prover workspace budget overflow")?;
+        let mut ws = if recompute_lde_storage_active() {
+          // Recompute keeps only 1x host traces rather than full blowup LDEs.
+          let recompute_ws =
+            cells.saturating_mul(10).saturating_add(4usize << 30);
+          cell_workspace(cells)
+            .map_or(recompute_ws, |full| recompute_ws.min(full))
+        } else {
+          cell_workspace(cells).ok_or("prover workspace budget overflow")?
+        };
         if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
           && let Some(budget) = record_pool::host::default_budget()
         {
@@ -1650,6 +1669,9 @@ impl Formal {
     let budget = workspace as u64;
     options.max_ram_bytes =
       Some(options.max_ram_bytes.unwrap_or(budget).min(budget));
+    if lane.device.is_some() && recompute_lde_storage_active() {
+      options.max_device_bytes = Some(u64::MAX);
+    }
     options
   }
 
@@ -1801,6 +1823,51 @@ impl Formal {
       .execute_streams(&streams, &args, reservation)
       .map_err(String::from)?;
     drop(streams);
+    #[cfg(feature = "cuda")]
+    let proof = if matches!(*node, ExtraNode::Discharge { .. })
+      && lane.device.is_some()
+      && let Some(discharge_max_cells) = std::env::var("IX_DISCHARGE_MAX_CELLS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&v| v > 0)
+    {
+      let discharge_workspace = if self.workspace >= (20 << 30) {
+        self.workspace.max(96 << 30)
+      } else {
+        self.workspace
+      };
+      let mut options = self.lane_options(lane, false, discharge_workspace);
+      options.max_cells = Some(discharge_max_cells);
+      options.max_device_bytes = Some(u64::MAX);
+      multi_stark::cuda::with_lde_storage_override(
+        multi_stark::cuda::LdeStorage::Recompute,
+        || {
+          self.prove_record_with_options(
+            lane,
+            ChildKind::Aggr,
+            record,
+            AGGR_ENTRY,
+            &args,
+            options,
+            false,
+            discharge_workspace,
+            verify,
+          )
+        },
+      )?
+    } else {
+      self.prove_record_mode(
+        lane,
+        ChildKind::Aggr,
+        record,
+        AGGR_ENTRY,
+        &args,
+        false,
+        self.workspace,
+        verify,
+      )?
+    };
+    #[cfg(not(feature = "cuda"))]
     let proof = self.prove_record_mode(
       lane,
       ChildKind::Aggr,
@@ -1933,16 +2000,14 @@ pub fn is_compiled_aggregation(aggr: &System) -> bool {
     .any(|f| f.name.ends_with("_aggregation_envelope_input"))
 }
 
-/// Whether `aggr` is a compiled aggregation with the split entry (`--aggr-split-entry`),
-/// reading the emptied envelope on `(0, 0)` and the six child sections on `(0, 1..=6)`.
+/// Whether `aggr` is a compiled aggregation with the split entry (`--aggr-split-entry`
+/// or `--aggr-split-fixed-entry`), reading the emptied envelope on `(0, 0)` and the six
+/// child sections on `(0, 1..=6)`.
 pub fn is_split_aggregation(aggr: &System) -> bool {
-  aggr
-    .program()
-    .checked()
-    .program()
-    .functions
-    .iter()
-    .any(|f| f.name.ends_with("_aggregation_envelope_split_input"))
+  aggr.program().checked().program().functions.iter().any(|f| {
+    f.name.ends_with("_aggregation_envelope_split_input")
+      || f.name.ends_with("_aggregation_envelope_split_fixed_input")
+  })
 }
 
 /// The keyed-stream invocation of `ix_aggr` over `streams`.
@@ -1995,7 +2060,11 @@ fn execute_aggr_streams(
       (*channel, key.as_slice(), payload.as_ref())
     });
     let slots =
-      stark_verifier::aggregation::envelope::project_split_bytes(args, entries)?;
+      stark_verifier::aggregation::envelope::project_split_bytes_with_mode(
+        args,
+        entries,
+        aggr.fixed_ixvm_key().is_some(),
+      )?;
     let mut builder = AdviceBuilder::new(program.field())?;
     for (key, bytes) in slots.iter().enumerate() {
       builder.push_bytes(0, &[key as u64], bytes)?;

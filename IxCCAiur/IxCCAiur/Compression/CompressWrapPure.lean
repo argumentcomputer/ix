@@ -3925,10 +3925,10 @@ def nodeIsNegMainCur (nodes : SysNodeList) (id : Nat) : Nat :=
   | _ => 0
 
 /-- Logical row weight from `CALL`/`ROM`/dynamic receive pulls + overflow
-(`0 => 1`, `1..=16 => w`, `>16 => 0`, `StarkVerifier::call_pull_weight`). -/
+(`0 => 1`, `1..=32 => w`, `>32 => 0`). -/
 @[circuit_inline]
 def callPullWeight (pulls : Nat) : Nat :=
-  if pulls == 0 then 1 else if pulls ≤ 16 then pulls else 0
+  if pulls == 0 then 1 else if pulls ≤ 32 then pulls else 0
 
 @[circuit_noinline]
 def circuitLanePullsLoop (nodes : SysNodeList) (nc : Nat) (zeros : NatList) (affsRev : OptAffList)
@@ -4035,8 +4035,8 @@ def circuitRowWeights (circuits : SysCircuitList) : NatList :=
     .cons wt (circuitRowWeights rest)
 termination_by structural circuits
 
-/-- Fail-closed lane-count cap (`pulls + overflowWeightOf sendSum ≤ 16`) mirroring
-`StarkVerifier::circuit_row_weights`'s `assert_eq!(Fields::is_zero(w_fn), 0)` (no `ph ≠ 0` bypass). -/
+/-- Fail-closed lane-count cap (`pulls + overflowWeightOf sendSum ≤ 32`)
+(no `ph ≠ 0` bypass). -/
 @[circuit_noinline]
 def circuitCallPullsOk (circuits : SysCircuitList) : Nat :=
   match circuits with

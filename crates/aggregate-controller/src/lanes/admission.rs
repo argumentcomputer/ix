@@ -268,9 +268,17 @@ fn quantile(sorted: &[f64], q: f64) -> f64 {
   sorted[((sorted.len() - 1) as f64 * q).round() as usize]
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(clippy::cast_precision_loss)]
+fn quantile_floor(sorted: &[f64], q: f64) -> f64 {
+  sorted[((sorted.len() - 1) as f64 * q).floor() as usize]
+}
+
 fn live_calibration_factor(
   samples: &[(usize, usize)],
   min_samples: usize,
+  q: f64,
+  floor_index: bool,
   min_factor: f64,
   max_factor: f64,
 ) -> Option<f64> {
@@ -286,15 +294,25 @@ fn live_calibration_factor(
     return None;
   }
   ratios.sort_by(f64::total_cmp);
-  let p90 = quantile(&ratios, 0.9);
-  Some((p90 * CALIBRATION_SAFETY_MARGIN).clamp(min_factor, max_factor))
+  let target =
+    if floor_index { quantile_floor(&ratios, q) } else { quantile(&ratios, q) };
+  Some((target * CALIBRATION_SAFETY_MARGIN).clamp(min_factor, max_factor))
 }
 
 impl AdmissionStats {
   /// Live multiplier for remaining `Basis::Model` claim charges once enough
-  /// claims have completed, with a +10% safety margin above observed p90.
+  /// claims have completed, using the floored upper quartile (`p75`) plus a
+  /// +10% safety margin so a single heavy outlier claim does not inflate every
+  /// remaining claim's charge while systematic under-prediction still scales up.
   pub(crate) fn model_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.model, CALIBRATION_MIN_SAMPLES, 0.25, 4.0)
+    live_calibration_factor(
+      &self.model,
+      CALIBRATION_MIN_SAMPLES,
+      0.75,
+      true,
+      0.25,
+      4.0,
+    )
   }
 
   /// Live multiplier for remaining `Basis::Inputs` internal aggregation
@@ -303,6 +321,8 @@ impl AdmissionStats {
     live_calibration_factor(
       &self.aggr_inputs,
       CALIBRATION_MIN_SAMPLES,
+      0.9,
+      false,
       0.45,
       1.25,
     )
@@ -311,7 +331,7 @@ impl AdmissionStats {
   /// Live multiplier for remaining `Basis::Inputs` leaf-bearing aggregation
   /// charges once a leaf-join has completed.
   pub(crate) fn leaf_aggr_input_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.leaf_aggr_inputs, 1, 0.30, 10.0)
+    live_calibration_factor(&self.leaf_aggr_inputs, 1, 0.9, false, 0.30, 10.0)
   }
 
   pub(crate) fn merge(&mut self, other: Self) {
@@ -437,6 +457,22 @@ mod tests {
       vec![(40 * GIB, 14 * GIB), (40 * GIB, 14 * GIB), (40 * GIB, 15 * GIB)];
     let leaf_factor = stats.leaf_aggr_input_calibration_factor().unwrap();
     assert!((leaf_factor - (0.375 * 1.10)).abs() < 1e-6, "got {leaf_factor}");
+
+    // A single heavy outlier claim does not inflate remaining claim charges,
+    // while systematic under-prediction still scales up to the 4.0 ceiling.
+    stats.model = vec![
+      (50 * GIB, 32 * GIB),
+      (65 * GIB, 53 * GIB),
+      (70 * GIB, 45 * GIB),
+      (69 * GIB, 49 * GIB),
+      (60 * GIB, 87 * GIB),
+    ];
+    let outlier_resistant = stats.model_calibration_factor().unwrap();
+    let expected = (53.0 / 65.0) * CALIBRATION_SAFETY_MARGIN;
+    assert!(
+      (outlier_resistant - expected).abs() < 1e-6,
+      "got {outlier_resistant}, expected {expected}"
+    );
 
     // Model calibration widens to [0.25, 4.0] for low/high-ratio workloads.
     stats.model = vec![(20 * GIB, GIB), (20 * GIB, GIB), (20 * GIB, GIB)];

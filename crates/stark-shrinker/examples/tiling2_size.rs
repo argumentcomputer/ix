@@ -32,7 +32,9 @@ use multi_stark::types::Val;
 use serde_json::{Value, json};
 use stark_key::security::ShapeLimits;
 use stark_shrinker::{
-  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurEntrypoint,
+  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS,
+  AIUR_LB5_COMPACT_PARAMS, AIUR_LB5_DEFAULT_PARAMS, AIUR_LB5_FAST_PARAMS,
+  AiurEntrypoint,
   COMPRESS_WRAP_ENTRYPOINT, DEFAULT_TILING2_LOOKUP_GROUP_SIZE,
   FIXED_HOP_ROOT_ENTRYPOINT, OuterFriParams, Tiling2FixedMatrices,
   Tiling2Layout, Tiling2OuterBackend, Tiling2OuterConfig, envelope::ShrinkMode,
@@ -63,6 +65,7 @@ usage: tiling2_size [options]
   --width <W>                   Narrow tile width W (default: 16)
   --shards <S>                  Outer shard count (default: 1)
   --headroom <PCT>              Capacity headroom percent (default: 25 => ceil(rows * 1.25))
+  --include-inactive-cap <N>    Include 0-row chips in output layouts with capacity N (default: 0, omit)
   --wide-chip <NAME[,NAME...]>  Option B wide chip name(s) (default: Blake3::g_function);
                                 names that match no active chip are reported loudly
   --compact-carries             Write `compact_carries: true` into the input JSONs
@@ -108,6 +111,7 @@ struct Cli {
   width: usize,
   shards: usize,
   headroom_pct: usize,
+  include_inactive_cap: usize,
   wide_chip: String,
   compact_carries: bool,
   template_rows: Option<PathBuf>,
@@ -126,8 +130,11 @@ fn parse_fri_preset(name: &str) -> Result<Option<OuterFriParams>, String> {
     "balanced" | "balanced-mla3" | "lb4-mla3" => Ok(Some(AIUR_DEFAULT_PARAMS)),
     "compact" => Ok(Some(AIUR_COMPACT_PARAMS)),
     "fast" => Ok(Some(AIUR_FAST_PARAMS)),
+    "balanced-lb5" => Ok(Some(AIUR_LB5_DEFAULT_PARAMS)),
+    "compact-lb5" => Ok(Some(AIUR_LB5_COMPACT_PARAMS)),
+    "fast-lb5" => Ok(Some(AIUR_LB5_FAST_PARAMS)),
     other => Err(format!(
-      "unknown FRI preset `{other}` (expected binary, balanced, balanced-mla3, lb4-mla3, compact, or fast)"
+      "unknown FRI preset `{other}` (expected binary, balanced, balanced-mla3, lb4-mla3, compact, fast, balanced-lb5, compact-lb5, or fast-lb5)"
     )),
   }
 }
@@ -196,6 +203,7 @@ fn parse_args() -> Result<Cli, String> {
   let mut width = 16usize;
   let mut shards = 1usize;
   let mut headroom_pct = 25usize;
+  let mut include_inactive_cap = 0usize;
   let mut wide_chip = "Blake3::g_function".to_owned();
   let mut compact_carries = false;
   let mut template_rows: Option<PathBuf> = None;
@@ -335,6 +343,12 @@ fn parse_args() -> Result<Cli, String> {
       "--allow-interpreter" => {
         allow_interpreter = true;
       },
+      "--include-inactive-cap" => {
+        let v = next_val(&args, &mut i, "--include-inactive-cap")?;
+        include_inactive_cap = v
+          .parse()
+          .map_err(|e| format!("invalid --include-inactive-cap `{v}`: {e}"))?;
+      },
       other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
     }
     i += 1;
@@ -399,6 +413,7 @@ fn parse_args() -> Result<Cli, String> {
     width,
     shards,
     headroom_pct,
+    include_inactive_cap,
     wide_chip,
     compact_carries,
     template_rows,
@@ -744,13 +759,16 @@ fn run(
     trace.matrices.len(),
   );
 
-  // Collect active chip counts (always keeping `entry`) and ROM widths.
+  // Collect active chip counts (always keeping `entry`, plus inactive chips
+  // when `--include-inactive-cap > 0`) and ROM widths.
   let chips_meta = &plan.artifact().chips;
   let mut chip_stats: Vec<(String, usize, usize)> = Vec::new();
   let mut active_indices: Vec<usize> = Vec::new();
   for (i, m) in trace.matrices.iter().enumerate() {
     let is_entry = m.chip == entry_name;
-    if m.unpadded_height > 0 || is_entry {
+    let include_inactive =
+      cli.include_inactive_cap > 0 && plan.callable_id(&m.chip).is_some();
+    if m.unpadded_height > 0 || is_entry || include_inactive {
       let width = chips_meta.get(i).map_or(m.width, |c| c.width);
       chip_stats.push((m.chip.clone(), m.unpadded_height, width));
       active_indices.push(i);
@@ -781,17 +799,25 @@ fn run(
     .iter()
     .map(|&w| {
       let rows = mem_counts.get(&w).copied().unwrap_or(0);
-      (w, apply_headroom(rows, cli.headroom_pct))
+      let cap = if rows == 0 && cli.include_inactive_cap > 0 {
+        cli.include_inactive_cap
+      } else {
+        apply_headroom(rows, cli.headroom_pct)
+      };
+      (w, cap)
     })
     .collect();
 
-  // Option C: all active chips in `circuits`, no `wide`.
-  let optc_circuits: Vec<(String, usize)> = chip_stats
-    .iter()
-    .map(|(name, rows, _)| {
-      (name.clone(), apply_headroom(*rows, cli.headroom_pct))
-    })
-    .collect();
+  // Option C: all selected chips in `circuits`, no `wide`.
+  let cap_for = |rows: usize| -> usize {
+    if rows == 0 && cli.include_inactive_cap > 0 {
+      cli.include_inactive_cap
+    } else {
+      apply_headroom(rows, cli.headroom_pct)
+    }
+  };
+  let optc_circuits: Vec<(String, usize)> =
+    chip_stats.iter().map(|(name, rows, _)| (name.clone(), cap_for(*rows))).collect();
 
   // Option B: move configured `wide_chip` name(s) out of `circuits` into `wide`.
   let wide_set: BTreeSet<&str> =
@@ -799,7 +825,7 @@ fn run(
   let mut optb_circuits: Vec<(String, usize)> = Vec::new();
   let mut optb_wide: Vec<(String, usize)> = Vec::new();
   for (name, rows, _) in &chip_stats {
-    let cap = apply_headroom(*rows, cli.headroom_pct);
+    let cap = cap_for(*rows);
     if wide_set.contains(name.as_str()) {
       optb_wide.push((name.clone(), cap));
     } else {

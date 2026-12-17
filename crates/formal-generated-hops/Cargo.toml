@@ -9,6 +9,11 @@ description = "Generated Rust kernels for pinned compression hops"
 [features]
 hop1 = []
 fixed-hop2 = []
+fixed-hop3 = []
+fixed-hop4 = []
+fixed-hop5 = []
+fixed-hop6 = []
+fixed-hop7 = []
 fixed-hop-final = []
 isolated-kernels = []
 

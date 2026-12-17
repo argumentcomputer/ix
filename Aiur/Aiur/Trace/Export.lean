@@ -1298,6 +1298,35 @@ def compileAndReplayPar [Field F] [DecidableEq F]
   compileAndReplayParProgram inlined.program inlined.valid.1 entries config
     perChipDegreeBudget logBlowup extDegree isZk
 
+/-- `compileAndReplayPar` using an `O(N)` keyed table-row uniqueness check
+(`Generic.specializeWithKey key`). -/
+def compileAndReplayParWithKey [Field F] [DecidableEq F]
+    (key : F → Nat) (source : Generic.Source F) (entries : List String)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := false)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    Except String (CompiledPar F) := do
+  let specialized ← Generic.specializeWithKey key source entries
+  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1 specialized.inlineNames entries
+  compileAndReplayParProgram inlined.program inlined.valid.1 entries config
+    perChipDegreeBudget logBlowup extDegree isZk
+
+theorem compileAndReplayParWithKey_eq [Field F] [DecidableEq F]
+    (key : F → Nat) (source : Generic.Source F) (entries : List String)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := false)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    compileAndReplayParWithKey key source entries config perChipDegreeBudget
+      logBlowup extDegree isZk =
+      compileAndReplayPar source entries config perChipDegreeBudget
+        logBlowup extDegree isZk := by
+  unfold compileAndReplayParWithKey compileAndReplayPar
+  rw [Generic.specializeWithKey_eq]
+
 /-- **Certified per-chip degree-budget compilation**: whenever `compileAndReplayPar`
 succeeds (with either uniform `config` or per-chip quotient-aware budgets), it
 produces a certified `GenericArtifact` whose inlined program and artifact match
@@ -1344,6 +1373,42 @@ def compileAndReplayParCertified [Field F] [DecidableEq F]
         ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
       return (⟨specialized, ga⟩, cp.replays, cp.maxChosenDegree)
 
+/-- `compileAndReplayParCertified` using an `O(N)` keyed table-row uniqueness check
+(`Generic.specializeWithKey key`). -/
+def compileAndReplayParCertifiedWithKey [Field F] [DecidableEq F]
+    (key : F → Nat) {prog : Modules.Program F} (prepared : Modules.Prepared prog)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := true)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    Except String (ModulesArtifact prepared × List (Except String (Replay F)) × Nat) := do
+  let specialized ← Generic.specializeWithKey key prepared.environment.source prepared.entries
+  let inlined ← Inlining.prepareChecked specialized.program specialized.valid.1
+    specialized.inlineNames prepared.entries
+  match hcp : compileAndReplayParProgram inlined.program inlined.valid.1 prepared.entries
+      config perChipDegreeBudget logBlowup extDegree isZk with
+  | .error err => throw err
+  | .ok cp =>
+      let hvalid := (compileAndReplayParProgram_valid hcp).2
+      let ga : GenericArtifact specialized :=
+        ⟨inlined, cp.artifact, cp.artifact.config, hvalid⟩
+      return (⟨specialized, ga⟩, cp.replays, cp.maxChosenDegree)
+
+theorem compileAndReplayParCertifiedWithKey_eq [Field F] [DecidableEq F]
+    (key : F → Nat) {prog : Modules.Program F} (prepared : Modules.Prepared prog)
+    (config : Config := {})
+    (perChipDegreeBudget : Bool := true)
+    (logBlowup : Nat := 2)
+    (extDegree : Nat := DegreeBudget.v6ExtDegree)
+    (isZk : Bool := false) :
+    compileAndReplayParCertifiedWithKey key prepared config perChipDegreeBudget
+      logBlowup extDegree isZk =
+      compileAndReplayParCertified prepared config perChipDegreeBudget
+        logBlowup extDegree isZk := by
+  unfold compileAndReplayParCertifiedWithKey compileAndReplayParCertified
+  rw [Generic.specializeWithKey_eq]
+
 /-- Timed IO wrapper around `compileAndReplayPar` reporting exact per-stage
 milliseconds (`specialize`, `inline`, `parLayoutReplay` + slowest chip, `dedup`,
 `checkChips`). -/
@@ -1353,10 +1418,13 @@ def compileAndReplayParTimedIO [Field F] [DecidableEq F]
     (perChipDegreeBudget : Bool := false)
     (logBlowup : Nat := 2)
     (extDegree : Nat := DegreeBudget.v6ExtDegree)
-    (isZk : Bool := false) :
+    (isZk : Bool := false)
+    (key? : Option (F → Nat) := none) :
     IO (CompiledPar F) := do
   let t0 ← IO.monoMsNow
-  let specialized ← IO.ofExcept (Generic.specialize source entries)
+  let specialized ← IO.ofExcept <| match key? with
+    | some key => Generic.specializeWithKey key source entries
+    | none => Generic.specialize source entries
   let t1 ← IO.monoMsNow
   let inlined ← IO.ofExcept (Inlining.prepareChecked specialized.program specialized.valid.1
     specialized.inlineNames entries)

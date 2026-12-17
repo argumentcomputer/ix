@@ -674,7 +674,8 @@ def b3IntrinsicNames : List String :=
   , "goldilocks.ro_fold2pt"
   , "goldilocks.ro_fold3pt" ]
 
-/-- Check whether `f` carries the guarded body emitted by `lowerProgram` for the given B3 intrinsic. -/
+/-- Check whether `f` carries the guarded body emitted by `lowerProgram` for the given in-place
+Goldilocks limb intrinsic. -/
 def matchesGuardedB3Body (enums : List Aiur.Generic.EnumDecl) (op : String) (f : Fn) : Bool :=
   if !f.typeParams.isEmpty then false
   else match op with

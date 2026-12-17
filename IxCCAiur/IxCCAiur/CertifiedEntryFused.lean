@@ -776,7 +776,7 @@ theorem bigLoweredWorld_of_checkFieldLowerBig {l : Driver.TypedLinked} {lp : Low
   simp only [checkFieldLowerBigWorld, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨htier, hKp⟩, hlib⟩, hnd⟩, hsub⟩ := h
   refine BigNatChainBridge.bigLoweredWorld_unfusedWorldExcept
-    TypedGadgets.fieldCompatible64_goldilocks ⟨_, hlow⟩ htier ?_ hlib hnd ?_
+    TypedGadgets.fieldCompatible64_goldilocks hlow htier ?_ hlib hnd ?_
   · intro hne
     rw [hne] at hKp
     simpa using hKp

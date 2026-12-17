@@ -45,6 +45,11 @@ aggregation-compiled = ["native", "formal-generated/aggregation-compiled"]
 # Optional native executors for the recursion hops.
 hop1 = ["native", "formal-generated/hop1"]
 fixed-hop2 = ["native", "formal-generated/fixed-hop2"]
+fixed-hop3 = ["native", "formal-generated/fixed-hop3"]
+fixed-hop4 = ["native", "formal-generated/fixed-hop4"]
+fixed-hop5 = ["native", "formal-generated/fixed-hop5"]
+fixed-hop6 = ["native", "formal-generated/fixed-hop6"]
+fixed-hop7 = ["native", "formal-generated/fixed-hop7"]
 fixed-hop-final = ["native", "formal-generated/fixed-hop-final"]
 hops = ["hop1", "fixed-hop2", "fixed-hop-final"]
 

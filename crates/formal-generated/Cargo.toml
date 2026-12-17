@@ -15,11 +15,16 @@ executors = ["dep:record-pool", "dep:formal-generated-base", "formal-generated-b
 # Optional slots generated from further programs into `native/<slot>.rs`:
 # the IxCC-compiled aggregation program (`aggregation_compiled`, with
 # `cuda` also its trace writers) and the recursion hops (`hop1`,
-# `fixed_hop2`, `fixed_hop_final`, native executors only). A slot's feature
+# `fixed_hop2`, `fixed_hop3`, `fixed_hop4`, `fixed_hop5`, `fixed_hop6`, `fixed_hop7`, `fixed_hop_final`, native executors only). A slot's feature
 # requires its generated source.
 aggregation-compiled = ["executors", "dep:formal-generated-aggregation", "formal-generated-aggregation/generated"]
 hop1 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/hop1"]
 fixed-hop2 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop2"]
+fixed-hop3 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop3"]
+fixed-hop4 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop4"]
+fixed-hop5 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop5"]
+fixed-hop6 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop6"]
+fixed-hop7 = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop7"]
 fixed-hop-final = ["executors", "dep:formal-generated-hops", "formal-generated-hops/fixed-hop-final"]
 hops = ["hop1", "fixed-hop2", "fixed-hop-final"]
 # Also the compiled CUDA trace writers, from

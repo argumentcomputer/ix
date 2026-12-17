@@ -4186,6 +4186,12 @@ fn configured_multi_stark_stage1_tree_cap_bytes() -> Result<usize, String> {
       )
     }),
     Err(std::env::VarError::NotPresent) => {
+      #[cfg(feature = "cuda")]
+      if multi_stark::cuda::effective_lde_storage()
+        == multi_stark::cuda::LdeStorage::Recompute
+      {
+        return Ok(2usize << 30);
+      }
       Ok(DEFAULT_MULTI_STARK_STAGE1_TREE_CAP_BYTES)
     },
     Err(e) => Err(format!("MULTI_STARK_STAGE1_TREE_CAP_BYTES: {e}")),
@@ -6018,6 +6024,10 @@ impl TraceGenerator<Val> for ArcMatrixGenerator {
 
   fn width(&self) -> usize {
     self.0.width()
+  }
+
+  fn shared_host_matrix(&self) -> Option<Arc<RowMajorMatrix<Val>>> {
+    Some(Arc::clone(&self.0))
   }
 
   fn write_rows(&self, first: usize, output: &mut [Val]) {

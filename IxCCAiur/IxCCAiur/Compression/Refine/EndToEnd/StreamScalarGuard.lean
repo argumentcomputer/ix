@@ -162,7 +162,7 @@ def guard {encoder : FunId} (hp : FirBoolPins P cFalse cTrue)
   allowed := Allowed encoder
   safe := Safe P encoder cTrue.key
   start := by
-    intro f fd hf hsz ρ
+    intro f fd vs hf hsz _ _
     have hmem : (f,fd) ∈ P.funList :=
       List.mem_filterMap.mpr ⟨f, List.mem_range.mpr hsz, by simp [hf]⟩
     exact ⟨.clear, fd.body.size, trivial, List.all_eq_true.mp ok _ hmem⟩

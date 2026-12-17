@@ -56,6 +56,11 @@ formal-aggregation-compiled = ["native-executors", "ix-prover/aggregation-compil
 # Optional native executors for the recursion hops (`hops` enables all three).
 formal-hop1 = ["native-executors", "ix-prover/hop1"]
 formal-fixed-hop2 = ["native-executors", "ix-prover/fixed-hop2"]
+formal-fixed-hop3 = ["native-executors", "ix-prover/fixed-hop3"]
+formal-fixed-hop4 = ["native-executors", "ix-prover/fixed-hop4"]
+formal-fixed-hop5 = ["native-executors", "ix-prover/fixed-hop5"]
+formal-fixed-hop6 = ["native-executors", "ix-prover/fixed-hop6"]
+formal-fixed-hop7 = ["native-executors", "ix-prover/fixed-hop7"]
 formal-fixed-hop-final = ["native-executors", "ix-prover/fixed-hop-final"]
 formal-hops = ["native-executors", "ix-prover/hops"]
 cuda-trace-codegen = ["cuda"]

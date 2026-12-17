@@ -125,6 +125,11 @@ def extraSlotFeatures : Array (String × String) := #[
   ("IX_AGGR_COMPILED_ARTIFACT", "formal-aggregation-compiled"),
   ("IX_HOP1_ARTIFACT", "formal-hop1"),
   ("IX_FIXED_HOP2_ARTIFACT", "formal-fixed-hop2"),
+  ("IX_FIXED_HOP3_ARTIFACT", "formal-fixed-hop3"),
+  ("IX_FIXED_HOP4_ARTIFACT", "formal-fixed-hop4"),
+  ("IX_FIXED_HOP5_ARTIFACT", "formal-fixed-hop5"),
+  ("IX_FIXED_HOP6_ARTIFACT", "formal-fixed-hop6"),
+  ("IX_FIXED_HOP7_ARTIFACT", "formal-fixed-hop7"),
   ("IX_FIXED_HOP_FINAL_ARTIFACT", "formal-fixed-hop-final")]
 
 /-- Rust feature selection shared by compilation and native runtime linkage.
@@ -245,7 +250,8 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
     "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK",
     "IX_AGGR_COMPILED_ARTIFACT", "IX_HOP1_ARTIFACT", "IX_FIXED_HOP2_ARTIFACT",
-    "IX_FIXED_HOP_FINAL_ARTIFACT"]
+    "IX_FIXED_HOP3_ARTIFACT", "IX_FIXED_HOP4_ARTIFACT", "IX_FIXED_HOP5_ARTIFACT",
+    "IX_FIXED_HOP6_ARTIFACT", "IX_FIXED_HOP7_ARTIFACT", "IX_FIXED_HOP_FINAL_ARTIFACT"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList

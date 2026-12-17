@@ -16,7 +16,9 @@
 //! - `aggr-compare ...` benchmarks and cross-checks fixed-`IxVM`-VK vs
 //!   dynamic-VK `MultiStark::ix_aggr` artifacts (including negative controls).
 use ix_prover::{
-  aggr_compare, codegen, fft_compare, protocol::atomic_json, system::Program,
+  aggr_compare, codegen, fft_compare,
+  protocol::atomic_json,
+  system::{Program, ProtocolParameters, System},
   tools,
 };
 use serde_json::json;
@@ -210,6 +212,28 @@ fn parse_wrap_check_row_cap(arg: Option<&str>) -> Result<Option<u64>, String> {
   }
 }
 
+fn dump_vk_cmd(artifact: &Path, out: &Path) -> Result<(), String> {
+  let (package, digest) = aiur::artifact::Package::load(artifact)?;
+  let (program, trace) = package.traced()?;
+  let loaded = Program::new(program, trace, digest)?;
+  let system =
+    System::prepare(&loaded, ProtocolParameters::default())?;
+  let key = system.key();
+  if let Some(parent) = out.parent() {
+    if !parent.as_os_str().is_empty() {
+      std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+  }
+  std::fs::write(out, key).map_err(|e| e.to_string())?;
+  println!(
+    "Wrote {} ({} bytes, blake3 {})",
+    out.display(),
+    key.len(),
+    blake3::hash(key).to_hex()
+  );
+  Ok(())
+}
+
 fn main() {
   let args: Vec<String> = std::env::args().collect();
   let result = match args.get(1).map(String::as_str) {
@@ -243,6 +267,9 @@ fn main() {
         Path::new(&args[5]),
         args.len() == 7,
       )
+    },
+    Some("dump-vk") if args.len() == 4 => {
+      dump_vk_cmd(Path::new(&args[2]), Path::new(&args[3]))
     },
     Some("fft-compare") => fft_compare::run(args.into_iter().skip(2)),
     Some("aggr-compare") => aggr_compare::run(args.into_iter().skip(2)),

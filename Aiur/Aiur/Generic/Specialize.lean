@@ -605,6 +605,21 @@ def specializeWithKey [DecidableEq F] (key : F → Nat) (s : Source F) (entries 
     (limits : Limits := {}) : Except String (Specialized s entries) :=
   specializeWithTypecheck (typecheckWithKey key) (typecheckWithKey_eq key) s entries limits
 
+private theorem specializeWithTypecheck_eq [DecidableEq F]
+    (check : Aiur.Program F → Except CheckError Unit)
+    (hcheck : ∀ p, check p = typecheck p)
+    (s : Source F) (entries : List String) (limits : Limits) :
+    specializeWithTypecheck check hcheck s entries limits =
+      specializeWithTypecheck typecheck (fun _ => rfl) s entries limits := by
+  have hfun : check = typecheck := funext hcheck
+  subst hfun
+  rfl
+
+theorem specializeWithKey_eq [DecidableEq F] (key : F → Nat) (s : Source F)
+    (entries : List String) (limits : Limits := {}) :
+    specializeWithKey key s entries limits = specialize s entries limits :=
+  specializeWithTypecheck_eq (typecheckWithKey key) (typecheckWithKey_eq key) s entries limits
+
 def Specialized.checkEntry [DecidableEq F] {s : Source F} {entries : List String}
     (q : Specialized s entries) (name : String) : Except String Unit :=
   if name ∈ entries then (Aiur.checkEntry q.program name).mapError reprStr

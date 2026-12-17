@@ -339,7 +339,20 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         return { aggr, allowed, aggrSystem? := some aggrSystem,
                  compiledIxvm := true, uncertified := !certified || aggrUncertified,
                  fixedIxvmVk := true }
-      let (_, aggrSystem, aggr) ← aggrIdentity p registry
+      let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+      if let some baked ← aggrSelected.program.fixedIxvmKey then
+        if p.hasFlag "dynamic-aggr" then
+          throw (IO.userError s!"--dynamic-aggr cannot be used with FixedIxvmKey aggregation artifact {aggrSelected.path}")
+        let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr ixvmKey ixvmIndex
+          aggr.key aggr.index (some baked) (artifactDigest? := none)
+          (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
+          (pinVkDigest? := (pin?.bind (·.vkBlake3?)).map toString)
+          (allowDevKeys := allowDevKeys) (allowUnpinnedEntry := allowUncertified)
+          (pinEntry? := pin?.bind (·.entryIndex?))
+          (pinPackageDigest? := pin?.map (fun pin => toString pin.packageBlake3))
+        return { aggr, allowed, aggrSystem? := some aggrSystem,
+                 compiledIxvm := true, uncertified := !certified || aggrUncertified,
+                 fixedIxvmVk := true }
       let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggr.key aggr.index
         (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
         (pinVkDigest? := (pin?.bind (·.vkBlake3?)).map toString)
@@ -368,13 +381,21 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
               let aggr ← identity aggrSystem true
               let baked ← aggrSelected.program.fixedIxvmKey
               let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggr
-                aggr.key aggr.index baked
+                aggr.key aggr.index baked (allowDevKeys := allowDevKeys)
               return { aggr, allowed, aggrSystem? := some aggrSystem,
                        compiledIxvm := true, uncertified, fixedIxvmVk := true }
           else
             let registry ← FormalProver.Registry.new
-            let (_, aggrSystem, aggr) ← aggrIdentity p registry
+            let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+            if let some baked ← aggrSelected.program.fixedIxvmKey then
+              if p.hasFlag "dynamic-aggr" then
+                throw (IO.userError s!"--dynamic-aggr cannot be used with FixedIxvmKey aggregation artifact {aggrSelected.path}")
+              let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledFixedIxvmAggr
+                aggr.key aggr.index (some baked) (allowDevKeys := allowDevKeys)
+              return { aggr, allowed, aggrSystem? := some aggrSystem,
+                       compiledIxvm := true, uncertified, fixedIxvmVk := true }
             let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledIxvmAggr aggr.key aggr.index
+              (allowDevKeys := allowDevKeys)
             return { aggr, allowed, aggrSystem? := some aggrSystem,
                      compiledIxvm := true, uncertified }
     let (registry, c) ← admitCompiledIxvmSystem p
@@ -397,7 +418,17 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true }
-    let (_, aggrSystem, aggr) ← aggrIdentity p registry
+    let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+    if let some baked ← aggrSelected.program.fixedIxvmKey then
+      if p.hasFlag "dynamic-aggr" then
+        throw (IO.userError s!"--dynamic-aggr cannot be used with FixedIxvmKey aggregation artifact {aggrSelected.path}")
+      let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr c.identity.key c.identity.index
+        aggr.key aggr.index (some baked) (artifactDigest? := some c.pin.packageBlake3)
+        (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
+        (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
+        (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
+      return { aggr, allowed, aggrSystem? := some aggrSystem,
+               compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true }
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
       c.identity.key c.identity.index aggr.key aggr.index
       (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
@@ -473,6 +504,18 @@ def context (p : Cli.Parsed) : IO Context := do
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true,
                rowCap? := c.pin.rowCap? }
     let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+    if let some baked ← aggrSelected.program.fixedIxvmKey then
+      if p.hasFlag "dynamic-aggr" then
+        throw (IO.userError s!"--dynamic-aggr cannot be used with FixedIxvmKey aggregation artifact {aggrSelected.path}")
+      let allowed ← FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr c.identity.key c.identity.index
+        aggr.key aggr.index (some baked) (artifactDigest? := some c.pin.packageBlake3)
+        (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
+        (explicitPkgDigest? := c.explicitPkg?) (pinVkDigest? := c.pin.vkBlake3?.map toString)
+        (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
+      return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
+               ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
+               compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true,
+               rowCap? := c.pin.rowCap? }
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
       c.identity.key c.identity.index aggr.key aggr.index
       (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)

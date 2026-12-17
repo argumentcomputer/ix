@@ -85,18 +85,27 @@ backwards compatibility:
 
 With `tables.bin`, the tables are the compact tables of
 `narrow_heap_sound_compact` instead of the stacked ones: one map table
-(`Compact.ofMaps`, keys `shards · Σ caps + row`) and one ROM table for every
-word count (`Compact.ofRoms`), accepted by `checkTables`. Their fixed matrices
-(`Compact.fixedRows`, equal to `Compact.fixedAt` by `fixedAt_offset`) are
-written to `tables.bin`, map table first, each as an `IXTLFX01` block; the
-layout lists them under `"compact"`.
+(`Compact.ofMaps`, keys `shards · Σ caps + row`) and one ROM table holding the
+addresses of every word count (`Compact.ofRoms`), accepted by `checkTables`.
+Their fixed matrices (`Compact.fixedRows`, equal to `Compact.fixedAt` by
+`fixedAt_offset`) are written to `tables.bin`, map table first, each as an
+`IXTLFX01` block; the layout lists them under `"compact"`.
+
+Input 1 or 2 may add `"rom_groups": [[{"width", "lo", "n"}…]…]` (compact mode
+only): the ROM rows are then split into one table per group (`ofRomSlices`),
+after the map table, a slice being addresses `lo … lo + n − 1` of the ROM of
+word count `width`. The groups must cover every address of every `"rom"` entry
+exactly once (`checkRomGroups`), else the export fails. `checkTables` accepts
+the split as it does one table: every table is checked, and ROM addresses are
+distinct per word count across all tables. Without `"rom_groups"` the tables
+are the ones above.
 
 Input 2 may add `"wide": [{"chip" | "chip_index", "cap"}…]`: chips laid out
 as wide units beside the shards (`Periodic.mixed_heap_sound`, compact mode
 only). Unit `t` is `IWideUnit ⟨chip, keyBase, cap⟩` with `keyBase` = the
 narrow instance count plus the caps of units `< t`. A chip may not be both a
-narrow circuit and a wide unit (a capacity-0 carrier included), nor two wide
-units. A channel of a unit that
+laid-out narrow circuit and a wide unit, nor two wide units; a wide unit's
+chip may still be a capacity-0 carrier. A channel of a unit that
 no laid-out template carries gets a carrier (`chooseCarriers`): a chip lowered
 with capacity 0 and appended to `circuits`. The map claims, ROM widths and
 `checkEnables` then cover the carriers and the units, `checkMixedI` must
@@ -106,6 +115,16 @@ layout gains `wide_units` (per unit: `chip`, `chip_index`, `key_base`, `cap`,
 `key_base + r`) and `mixed` (`rows`, `lookups`, `parts`, and `carriers`: the
 carriers' positions in `circuits`). Without wide units neither field is
 written.
+
+Either input may set `"compact_carries": true`: every template, carriers
+included, is lowered with `lower2`'s `compactCarries`, so the chained pieces
+of a long relation span as many lanes as their cells need instead of a full
+row. The layout then records `"compact_carries": true`, which a consumer that
+re-lowers the graphs must follow. The templates are checked as always.
+
+`tiling_export2 [field flag] --check-enables PACKAGE.ixa` decodes a package
+alone and runs `IChip.checkEnables` on every chip (`checkPackageEnables`), so a
+chip the export would reject is found without an input or a layout.
 -/
 
 namespace Aiur.Tiling.TilingExport2
@@ -203,7 +222,7 @@ def parseArgs (args : List String) :
   match pos.toList with
   | [a, b, c] => pure (opts, a, b, c, none)
   | [a, b, c, d] => pure (opts, a, b, c, some d)
-  | _ => throw "usage: tiling_export2 [--goldilocks | --bls12-381 | --bn254 | --field <name>] [--single-circuit [--pow2-rows] [--min-rows N] [--packed-rows N]] input.json output.json (fixed.bin | -) [tables.bin]"
+  | _ => throw "usage: tiling_export2 [--goldilocks | --bls12-381 | --bn254 | --field <name>] [--single-circuit [--pow2-rows] [--min-rows N] [--packed-rows N]] input.json output.json (fixed.bin | -) [tables.bin]\n       tiling_export2 [--goldilocks | --bls12-381 | --bn254] --check-enables package.ixa"
 
 /-- Row indices checked directly against `SingleCircuit.packFixed`: row 0,
 each constituent's last active row and first inactive row, and the final packed row. -/
@@ -281,6 +300,52 @@ def slicesOf (W n : Nat) (col : Nat → Nat) (head : List Nat) : List (List Nat)
 
 def natField (j : Json) (k : String) : Except String Nat := do (← j.getObjVal? k).getNat?
 
+/-- Addresses `lo … lo + n − 1` of the ROM of word count `width`. -/
+structure RomSlice where
+  width : Nat
+  lo : Nat
+  n : Nat
+  deriving BEq, Repr
+
+/-- The optional `"rom_groups"`: a list of groups, each a list of slices
+`{"width", "lo", "n"}`. -/
+def parseRomGroups (j : Json) : Except String (Option (List (List RomSlice))) :=
+  match j.getObjVal? "rom_groups" with
+  | .error _ => pure none
+  | .ok gj => do
+    let gs ← gj.getArr?
+    some <$> gs.toList.mapM fun g => do
+      (← g.getArr?).toList.mapM fun s => do
+        return ⟨← natField s "width", ← natField s "lo", ← natField s "n"⟩
+
+/-- The groups cover every address `0 … cap − 1` of every `(width, cap)` of
+`roms` exactly once, with no slice of another width, no empty slice and no
+empty group. `checkTables` rejects an address in two tables but not a missing
+one, so this is what makes a split table set complete. -/
+def checkRomGroups (roms : List (Nat × Nat)) (groups : List (List RomSlice)) : Except String Unit := do
+  let widths := roms.map (·.1)
+  unless widths.Nodup do throw "the ROM widths are not distinct"
+  for (g, i) in groups.zipIdx do
+    if g.isEmpty then throw s!"group {i} is empty"
+    for s in g do
+      if s.n == 0 then throw s!"group {i} has an empty slice of width {s.width} at {s.lo}"
+      unless widths.contains s.width do throw s!"group {i} has a slice of width {s.width}, which has no ROM"
+  let slices := groups.flatten
+  for (w, cap) in roms do
+    let sorted := (slices.filter (·.width == w)).mergeSort fun a b => a.lo ≤ b.lo
+    let mut upto := 0
+    for s in sorted do
+      if s.lo < upto then throw s!"width {w} addresses [{s.lo}, {min upto (s.lo + s.n)}) are covered twice"
+      if upto < s.lo then throw s!"width {w} addresses [{upto}, {s.lo}) are not covered"
+      upto := s.lo + s.n
+    if upto < cap then throw s!"width {w} addresses [{upto}, {cap}) are not covered"
+    if cap < upto then throw s!"width {w} addresses [{cap}, {upto}) are beyond its capacity {cap}"
+
+/-- One ROM table of the given slices, in order: `Compact.ofRoms` restricted to
+their addresses. -/
+def ofRomSlices {F : Type} [Field F] [DecidableEq F] (W : Nat) (slices : List RomSlice) : Compact F :=
+  ⟨1, slices.flatMap fun s => (List.range' s.lo s.n).map (CPart.ofRom W s.width)⟩
+
 /-- The per-row segments of one template row in the fixed file: the static
 columns, the row-message columns, the key flag, the cells' slots and the
 multiplicities. -/
@@ -296,6 +361,8 @@ structure Source (F : Type) where
   caps : Array Nat
   tuples : Array (List F)
   roms : Array (Nat × Nat)
+  /-- `"rom_groups"`, if given: the ROM rows split into one compact table per group. -/
+  romGroups : Option (List (List RomSlice)) := none
   request : List F
   /-- For an artifact input: the laid-out chips and the callable names. -/
   chips : Array (Ixa.IChip F) := #[]
@@ -423,6 +490,7 @@ def readInput1 (j : Json) : IO (Source Fp) := do
   let roms ← IO.ofExcept do (← (← j.getObjVal? "rom").getArr?).mapM fun e => do
     let a ← e.getArr?
     return (← a[0]!.getNat?, ← a[1]!.getNat?)
+  let romGroups ← IO.ofExcept (parseRomGroups j)
   let request ← IO.ofExcept (parseTuple p (← IO.ofExcept (j.getObjVal? "request")))
   if caps.size != graphsJ.size then throw (IO.userError "one capacity per graph")
   let units ← graphsJ.mapM fun gj => do
@@ -434,7 +502,7 @@ def readInput1 (j : Json) : IO (Source Fp) := do
         pure (some (← IO.ofExcept (compressUnroll C (← IO.ofExcept fj.getNat?) stages)))
       | .error _ => pure none
     return (C, U, g, none)
-  return { W, shards, units, caps, tuples, roms, request }
+  return { W, shards, units, caps, tuples, roms, romGroups, request }
 
 private def blake3Hex (bytes : ByteArray) : String :=
   String.join ((Blake3.Rust.hash bytes).val.toList.map fun b =>
@@ -496,6 +564,7 @@ def readInput2 (j : Json) (base : System.FilePath) : IO (Source Fp) := do
   let roms ← IO.ofExcept do (← (← j.getObjVal? "rom").getArr?).mapM fun e => do
     let a ← e.getArr?
     return (← a[0]!.getNat?, ← a[1]!.getNat?)
+  let romGroups ← IO.ofExcept (parseRomGroups j)
   let widths : List Nat := (laid.toList.flatMap fun (_, i) => pkg.chips[i]!.memory.map (·.values.length)).dedup
   for w in widths do
     unless roms.any (·.1 == w) do throw (IO.userError s!"no ROM capacity for width {w}")
@@ -515,7 +584,7 @@ def readInput2 (j : Json) (base : System.FilePath) : IO (Source Fp) := do
     | .error _ => pure #[]
   let wide ← wideJ.mapM fun wj => do return (← resolve wj, ← IO.ofExcept (natField wj "cap"))
   let artifactBlake3 := some expected
-  return { W, shards, units, caps, tuples, roms, request, chips, callables, pkg := some pkg, wide, entry, artifactBlake3 }
+  return { W, shards, units, caps, tuples, roms, romGroups, request, chips, callables, pkg := some pkg, wide, entry, artifactBlake3 }
 
 /-- The channels of the units' lookups with a row key outside `present`. -/
 def missingChannels (idOf : String → Nat) (W : Nat) (present : Std.HashSet (Fp × Fp))
@@ -528,23 +597,23 @@ carries. `WLook.check` needs every row key of a wide lookup to have the
 system's arity (and chunk role), which only a template's messages give, and
 `mixed_heap_sound` needs every template to be `unitCircuit` of a chip of the
 plan. So a carrier is a chip of the artifact, lowered like the laid-out ones
-with capacity 0, that has a lookup on the channel. A chip laid out wide is
-never a carrier, so every chip has one layout; its receive (lookup 0) must not
-be a chunked receive of a wide unit, which would then have an in-system
-receiver. Returns per carrier its chip index, wide circuit, lowered template
-and merged circuit. -/
+with capacity 0, that has a lookup on the channel. Chips that are neither laid
+out nor wide are tried first. When none carries the channel, a wide unit's own
+chip is the carrier (a "self-carrier"): at capacity 0 its template adds no
+instance and no ledger entry, only the arities and roles of its messages,
+which `Layout.arities` reads from templates; `mixed_heap_sound` asks only that
+the template be `unitCircuit` of a chip of the plan, which the wide chip is.
+This holds for wide units with a chunked receive too: `System.receivers` lists
+only templates of positive capacity, so a capacity-0 carrier's receive does
+not count as an in-system receiver of the unit's channel. Returns per carrier
+its chip index, wide circuit, lowered template and merged circuit. -/
 def chooseCarriers (W : Nat) (pkg : Ixa.Package Fp) (wideUnits : List (IWideUnit Fp))
-    (wideIdx laidIdx : Std.HashSet Nat) (templates : List (Template2 Fp)) :
+    (wideIdx laidIdx : Std.HashSet Nat) (templates : List (Template2 Fp)) (compactCarries : Bool := false) :
     Except String (Array (Nat × Circuit Fp × Template2 Fp × Circuit Fp)) := do
   let idOf := pkg.idOf
   let mut present : Std.HashSet (Fp × Fp) := templates.foldl (fun s T => (messageKeys T).foldl (·.insert ·) s) {}
-  let chunkedRecv : Std.HashSet Nat := wideUnits.zip (List.range wideUnits.length) |>.foldl (init := {})
-    fun s (u, _) => if ((u.receive idOf).chunkExprs W).isEmpty then s
-      else match pkg.chips.findIdx? (·.name == u.chip.name) with
-        | some i => s.insert i
-        | none => s
   let n := pkg.chips.size
-  let order := (List.range n).filter (!wideIdx.contains ·)
+  let order := (List.range n).filter (!wideIdx.contains ·) ++ (List.range n).filter (wideIdx.contains ·)
   let mut out := #[]
   for _ in [0:n + 1] do
     match missingChannels p idOf W present wideUnits with
@@ -552,11 +621,11 @@ def chooseCarriers (W : Nat) (pkg : Ixa.Package Fp) (wideUnits : List (IWideUnit
     | ch :: _ =>
       let mut found := none
       for i in order do
-        if laidIdx.contains i || chunkedRecv.contains i || out.any (·.1 == i) then continue
+        if laidIdx.contains i || out.any (·.1 == i) then continue
         let C := pkg.chips[i]!.lower idOf
         let chs := lookupChannels C
         unless chs.contains ch do continue
-        if let .ok (T, C', _) := lowerCircuit W C none then
+        if let .ok (T, C', _) := lowerCircuit W C none (compactCarries := compactCarries) then
           found := some (i, C, T, C')
           break
       let some (i, C, T, C') := found
@@ -661,13 +730,20 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
     | "ix-tiling-v2-input-1" => readInput1 p j
     | "ix-tiling-v2-input-2" => readInput2 p j base
     | _ => do IO.eprintln s!"unexpected input format {fmt}"; return 1
-  let { W, shards, units, caps, tuples, roms, request, chips, callables, pkg, wide, entry, artifactBlake3 } := src
+  let { W, shards, units, caps, tuples, roms, romGroups, request, chips, callables, pkg, wide, entry, artifactBlake3 } :=
+    src
+  if let some groups := romGroups then
+    if tablesPath.isNone then
+      IO.eprintln "\"rom_groups\" needs the compact tables (tables.bin)"; return 1
+    if let .error e := checkRomGroups roms.toList groups then
+      IO.eprintln s!"rom_groups refused: {e}"; return 1
   if opts.singleCircuit && !wide.isEmpty then
     IO.eprintln "--single-circuit does not support mixed \"wide\" units"; return 1
   if let some maxBits := field.maxDepthBits then
     if let some pkg := pkg then
       unless pkg.limbs.sum ≤ maxBits do
         IO.eprintln s!"depth limbs sum to {pkg.limbs.sum} bits, exceeding {field.name} limit {maxBits}"; return 1
+  let compactCarries := (j.getObjValAs? Bool "compact_carries").toOption.getD false
   let mut units := units
   let mut caps := caps
   let mut tuples := tuples
@@ -677,7 +753,7 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
   let mut circuits : Array (Circuit Fp) := #[]
   let mut templates : Array (Template2 Fp) := #[]
   for ((C, U, g, _), k) in units.toList.zipIdx do
-    match lowerCircuit W C U g with
+    match lowerCircuit W C U g compactCarries with
     | .ok (T, C', _) =>
         templates := templates.push T
         circuits := circuits.push C'
@@ -702,7 +778,7 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
     if let some (i, _) := wide.find? (laidIdx.contains ·.1) then
       IO.eprintln s!"chip {pkg.chips[i]!.name} is laid out both narrow and wide"; return 1
     unless wideIdx.size == wide.size do IO.eprintln "a chip is laid out twice as a wide unit"; return 1
-    match chooseCarriers p W pkg wideUnits wideIdx laidIdx templates.toList with
+    match chooseCarriers p W pkg wideUnits wideIdx laidIdx templates.toList compactCarries with
     | .error e => IO.eprintln e; return 1
     | .ok cs =>
       for (i, C, T, C') in cs do
@@ -753,7 +829,9 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
   -- The compact tables and their check exist only in compact mode: a spawned
   -- task keeps the process alive until it finishes, even if nothing reads it.
   let compact : List (Compact Fp) := if tablesPath.isNone then [] else
-    [Compact.ofMaps W tuples.toList (shards * caps.toList.sum), Compact.ofRoms W roms.toList]
+    match romGroups with
+    | none => [Compact.ofMaps W tuples.toList (shards * caps.toList.sum), Compact.ofRoms W roms.toList]
+    | some groups => Compact.ofMaps W tuples.toList (shards * caps.toList.sum) :: groups.map (ofRomSlices W)
   let compactChecked : Task Bool := if tablesPath.isNone then .pure true else
     Task.spawn (prio := .dedicated) fun _ => Periodic.checkTables S (toNat p) compact
   if tablesPath.isSome then tables := #[]
@@ -1162,7 +1240,8 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
   let out := Json.mkObj ([
     ("format", Json.str "ix-tiling-v2-layout-1"),
     ("field", Json.str field.name), ("modulus", Json.str (toString p)),
-    ("width", Json.num W), ("shards", Json.num shards), ("caps", Lean.toJson caps),
+    ("width", Json.num W), ("shards", Json.num shards), ("caps", Lean.toJson caps)] ++
+    (if compactCarries then [("compact_carries", Json.bool true)] else []) ++ [
     ("fixed_width", Json.num fw), ("places", Json.num places),
     ("labels_per_shard", Json.num (keysPer + 1 : Nat)), ("ids_per_shard", Json.num idsPer),
     ("templates", Json.arr (templates.map (templateJson p))),
@@ -1209,9 +1288,53 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
   progress s!"total {t7 - t0} ms"
   return 0
 
+/-- `IChip.checkEnables` (with `checkIChipFast` fallback) on every chip of a
+package, without a layout. The exporter's `bound` depends on the layout, but
+`checkEnables` is monotone in it (it is only compared as `n < bound`), and every
+accepted layout has `callables ≤ bound ≤ field.maxBound` (`checkIds`, the field
+limit). A reject at `field.maxBound` is a reject for every layout; a chip
+accepted there but rejected at `max 4 callables` depends on the layout's bound.
+Returns 0 when every chip is accepted at the lower bound. -/
+def checkPackageEnables (field : FieldChoice) (path : String) : IO UInt32 := do
+  let pkg ← IO.ofExcept (Ixa.decodeChecked (F := Fp) p ZMod.val (← IO.FS.readBinFile path))
+  let hi := field.maxBound
+  let lo := max 4 pkg.callables.size
+  let verdicts := (pkg.chips.map fun x => Task.spawn (prio := .dedicated) fun _ =>
+    let fast := checkIChipFast x
+    let atHi := fast || x.checkEnables hi
+    (x, atHi, atHi && !(fast || x.checkEnables lo))).map Task.get
+  let definite := verdicts.filterMap fun (x, atHi, _) => if atHi then none else some x
+  let layoutDependent := verdicts.filterMap fun (x, _, dep) => if dep then some x else none
+  for x in definite do IO.eprintln s!"checkEnables rejects {x.name}"
+  for x in layoutDependent do
+    IO.eprintln s!"checkEnables rejects {x.name} at bound {lo}, accepts at {hi}: depends on the layout's bound"
+  IO.eprintln s!"tiling_export2: checkEnables on {pkg.chips.size} chips of {path}: {definite.size} rejected, {layoutDependent.size} layout-dependent"
+  return if definite.isEmpty && layoutDependent.isEmpty then 0 else 1
+
 end
 
+/-- `--check-enables PACKAGE.ixa` with an optional field flag (default bn254). -/
+def checkEnablesArgs : List String → Option (FieldChoice × String)
+  | args =>
+    let field := if args.contains "--goldilocks" then FieldChoice.goldilocks
+      else if args.contains "--bls12-381" || args.contains "--bls12381" then .bls12381 else .bn254
+    match args.dropWhile (· != "--check-enables") with
+    | _ :: path :: _ => some (field, path)
+    | _ => none
+
 def main (args : List String) : IO UInt32 := do
+  if let some (field, path) := checkEnablesArgs args then
+    match field with
+    | .bn254 =>
+        have : Fact (Nat.Prime Aiur.Library.Field.BN254.modulus) :=
+          ⟨Aiur.Library.Field.BN254.modulus_prime⟩
+        return ← checkPackageEnables Aiur.Library.Field.BN254.modulus .bn254 path
+    | .goldilocks =>
+        have : Fact (Nat.Prime Aiur.Library.U32.Goldilocks.modulus) :=
+          ⟨Aiur.Library.U32.Goldilocks.modulus_prime⟩
+        return ← checkPackageEnables Aiur.Library.U32.Goldilocks.modulus .goldilocks path
+    | .bls12381 =>
+        return ← checkPackageEnables Aiur.Library.Field.BLS12381.modulus .bls12381 path
   let (opts, input, output, fixedPath, tablesPath) ← match parseArgs args with
     | .ok parsed => pure parsed
     | .error e => do IO.eprintln e; return 2

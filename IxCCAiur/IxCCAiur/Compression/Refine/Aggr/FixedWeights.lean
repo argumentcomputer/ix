@@ -183,12 +183,15 @@ private def extra (tbl : FlatIxvmTables) (row : Array Nat) (base : Nat) : Nat :=
 
 private theorem unsegmented {i : Nat} {row : Array Nat}
     (atRow : tbl.circuits[i]? = some row) (miss : memWidth tbl row = none)
-    (live : 1 ≤ callPullWeight (pullsOf tbl row)) :
+    (live : 1 ≤ callPullWeight (pullsOf tbl row)) (le : callPullWeight (pullsOf tbl row) ≤ 16) :
     fixedRowWeightWithRom tbl i = some (extra tbl row (callPullWeight (pullsOf tbl row))) := by
   unfold memWidth at miss
   have ne : callPullWeight (pullsOf tbl row) ≠ 0 := by omega
+  have hmodel : Ix.Cert.Aggr.callPullWeightModel (pullsOf tbl row) = callPullWeight (pullsOf tbl row) := by
+    unfold Ix.Cert.Aggr.callPullWeightModel callPullWeight at live le ⊢
+    split_ifs at live le ⊢ <;> omega
   simp only [fixedRowWeightWithRom, circuitRowWeightFixedModel, fixedRomCharge, atRow, miss,
-    Option.isSome_none, Bool.or_false]
+    Option.isSome_none, Bool.or_false, hmodel]
   change (if callPullWeight (pullsOf tbl row) == 0 then none
       else some (callPullWeight (pullsOf tbl row))).map
     (fun x => max (if row.getD 10 0 != 0 then 0 else
@@ -261,7 +264,7 @@ private theorem charge (ok : check s = true) (bounded : bounds tbl = true)
     have miss := noWidth hm (by rw [none]; exact Ne.symm different)
     obtain ⟨rfl, live, le⟩ := baseWeight ok rows atRow size pa pb pc pulls wt zero nz
       (fun x hx => sub (by rw [trace]; simp [hx]))
-    rw [unsegmented atRow miss live]
+    rw [unsegmented atRow miss live le]
     have seen := getRom rows atRow size q0 q5 q6 find
       (fun x hx => sub (by rw [trace]; simp [hx]))
     have hp := (seesZero ph).mp empty
@@ -274,7 +277,7 @@ private theorem charge (ok : check s = true) (bounded : bounds tbl = true)
     have miss := noWidth hm (by rw [none]; exact Ne.symm different)
     obtain ⟨rfl, live, le⟩ := baseWeight ok rows atRow size pa pb pc pulls wt zero nz
       (fun x hx => sub (by rw [trace]; simp [hx]))
-    rw [unsegmented atRow miss live]
+    rw [unsegmented atRow miss live le]
     have seen := getRom rows atRow size q0 q5 q6 find
       (fun x hx => sub (by rw [trace]; simp [hx]))
     have hp := (seesZero ph).mp empty
@@ -288,7 +291,7 @@ private theorem charge (ok : check s = true) (bounded : bounds tbl = true)
     have miss := noWidth hm (by rw [none]; exact Ne.symm different)
     obtain ⟨rfl, live, le⟩ := baseWeight ok rows atRow size pa pb pc pulls wt zero nz
       (fun x hx => sub (by rw [trace]; simp [hx]))
-    rw [unsegmented atRow miss live]
+    rw [unsegmented atRow miss live le]
     have seen := getRom rows atRow size q0 q5 q6 find
       (fun x hx => sub (by rw [trace]; simp [hx]))
     have hp := (seesZero ph).mp empty
@@ -299,7 +302,7 @@ private theorem charge (ok : check s = true) (bounded : bounds tbl = true)
     have miss := noWidth hm (by rw [none]; exact Ne.symm different)
     obtain ⟨rfl, live, le⟩ := baseWeight ok rows atRow size pa pb pc pulls wt zero nz
       (fun x hx => sub (by rw [trace]; simp [hx]))
-    rw [unsegmented atRow miss live]
+    rw [unsegmented atRow miss live le]
     have ne := mt (seesZero ph).mpr nonempty
     simp only [extra, ne, ↓reduceIte]
     exact ⟨_, rfl, eq, canon16 le⟩

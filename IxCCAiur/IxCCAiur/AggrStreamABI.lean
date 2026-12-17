@@ -16,12 +16,18 @@ private def publicParams : List (String × Lower.Ty) :=
 inductive Entry where
   | envelope
   | envelopeSplit
+  | envelopeSplitFixed
   | rangeLeaf
   | wrapIxvm
   | wrapAggregate
   | pairFlat (leftAggr rightAggr : Bool)
   | pairTree (leftAggr rightAggr : Bool)
   deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- True iff the entry takes a leading `FixedKeyBox` parameter before the two public digests. -/
+def Entry.hasFixedKeyBox : Entry → Bool
+  | .envelopeSplitFixed => true
+  | _ => false
 
 /-- Child kind as used by the key channel: `0` for IxVM, `1` for aggregation. -/
 def kindOf (aggr : Bool) : Nat := if aggr then 1 else 0
@@ -35,6 +41,7 @@ for pair merges); the envelope dispatches on the shape it reads. -/
 def Entry.shape? : Entry → Option Nat
   | .envelope => none
   | .envelopeSplit => none
+  | .envelopeSplitFixed => none
   | .rangeLeaf => some 10
   | .wrapIxvm => some 0
   | .wrapAggregate => some 1
@@ -43,13 +50,14 @@ def Entry.shape? : Entry → Option Nat
 
 /-- Every entry; the eight pair merges cover shapes `2..9`. -/
 def Entry.all : List Entry :=
-  [.envelope, .envelopeSplit, .rangeLeaf, .wrapIxvm, .wrapAggregate] ++
+  [.envelope, .envelopeSplit, .envelopeSplitFixed, .rangeLeaf, .wrapIxvm, .wrapAggregate] ++
     ([false, true].flatMap fun l => [false, true].map fun r => Entry.pairFlat l r) ++
     ([false, true].flatMap fun l => [false, true].map fun r => Entry.pairTree l r)
 
 def Entry.publicName : Entry → String
   | .envelope => "MultiStark::ix_aggr"
   | .envelopeSplit => "MultiStark::ix_aggr"
+  | .envelopeSplitFixed => "MultiStark::ix_aggr"
   | .rangeLeaf => "MultiStark::ix_aggr_range_leaf"
   | .wrapIxvm => "MultiStark::ix_aggr_wrap_ixvm"
   | .wrapAggregate => "MultiStark::ix_aggr_wrap_aggregate"
@@ -65,10 +73,11 @@ def Entry.aliasAllowed (entry : Entry) (name : String) : Bool :=
 #guard !Entry.rangeLeaf.aliasAllowed Entry.envelope.publicName
 #guard Entry.envelope.aliasAllowed "MultiStark::ix_aggr"
 #guard Entry.envelopeSplit.aliasAllowed "MultiStark::ix_aggr"
+#guard Entry.envelopeSplitFixed.aliasAllowed "MultiStark::ix_aggr"
 #guard !(Entry.pairFlat false true).aliasAllowed (Entry.pairFlat true false).publicName
 #guard !(Entry.pairTree true true).aliasAllowed (Entry.pairFlat true true).publicName
 #guard (Entry.pairTree false true).aliasAllowed "MultiStark::ix_aggr_pair_tree_ixvm_aggr"
-#guard Entry.all.length == 13
+#guard Entry.all.length == 14
 #guard (Entry.all.map Entry.publicName).eraseDups.length == 12
 #guard (Entry.all.filterMap fun e => match e with
     | .pairFlat .. | .pairTree .. => e.shape? | _ => none) == [2, 3, 4, 5, 6, 7, 8, 9]
@@ -76,6 +85,7 @@ def Entry.aliasAllowed (entry : Entry) (name : String) : Bool :=
 private def Entry.rootName : Entry → String
   | .envelope => "AggrEnvelope.verify"
   | .envelopeSplit => "AggrSplit.verify"
+  | .envelopeSplitFixed => "AggrSplitFixed.verify"
   | .rangeLeaf => "AggrStreamEntry.verifyRangeLeaf"
   | .wrapIxvm => "AggrWrapEntry.verifyWrapIxvm"
   | .wrapAggregate => "AggrWrapEntry.verifyWrapAggregate"
@@ -88,6 +98,7 @@ private def Entry.rootName : Entry → String
 def Entry.bridgeName : Entry → String
   | .envelope => "_aggregation_envelope_input"
   | .envelopeSplit => "_aggregation_envelope_split_input"
+  | .envelopeSplitFixed => "_aggregation_envelope_split_fixed_input"
   | .rangeLeaf => "_aggregation_range_inputs"
   | .wrapIxvm => "_aggregation_wrap_ixvm_inputs"
   | .wrapAggregate => "_aggregation_wrap_aggregate_inputs"
@@ -118,6 +129,8 @@ def Entry.slots : Entry → List (String × Nat × Nat)
   | .envelope => [("envelope", 0, 0)]
   | .envelopeSplit => [("envelope", 0, 0), ("vk0", 0, 1), ("claims0", 0, 2), ("proof0", 0, 3),
       ("vk1", 0, 4), ("claims1", 0, 5), ("proof1", 0, 6)]
+  | .envelopeSplitFixed => [("envelope", 0, 0), ("vk0", 0, 1), ("claims0", 0, 2), ("proof0", 0, 3),
+      ("vk1", 0, 4), ("claims1", 0, 5), ("proof1", 0, 6)]
   | .rangeLeaf => [("allowed", 3, 0), ("shape", 6, 0), ("key", 1, 0), ("output", 2, 2),
       ("preamble", 0, 0), ("shards", 0, 1)]
   | .wrapIxvm => childSlots 0
@@ -138,6 +151,7 @@ def Entry.slots : Entry → List (String × Nat × Nat)
 def Entry.rejected : Entry → String
   | .envelope => "aggregation step rejected"
   | .envelopeSplit => "aggregation split step rejected"
+  | .envelopeSplitFixed => "aggregation split fixed step rejected"
   | .rangeLeaf => "aggregation range leaf rejected"
   | .wrapIxvm => "aggregation IxVM child wrap rejected"
   | .wrapAggregate => "aggregation child wrap rejected"
@@ -260,6 +274,192 @@ def attachDirect (entry : Entry) (p : Generic.Program Nat) (source : Fir.Program
   let d ← layoutFor p root entry.slots.length
   (functionsDirect entry d root i).foldlM RecursiveEntry.install p
 
+/-! ### Fixed-`IxVM`-VK split envelope entry (`FixedKeyBox` leading argument) -/
+
+/-- Lowered `FixedKeyBox` enum layout inspected on a fixed-key aggregation root. -/
+structure FixedKeyBoxDesc where
+  enumName : String
+  nilCtor : String
+  isPtr : Bool
+  deriving Repr, BEq, DecidableEq
+
+/-- Construct the empty `FixedKeyBox.nil` (pointer-boxed when `isPtr = true`) once at entry. -/
+def fixedNilExpr (fk : FixedKeyBoxDesc) : Lower.Expr :=
+  let e := Aiur.Generic.Expr.construct fk.enumName (some []) fk.nilCtor []
+  if fk.isPtr then .store e else e
+
+/-- Inspect a fixed-key aggregation root `(fk : FixedKeyBox, a c : Digest32Words, s0..s{count-1} : ByteList) -> Field`. -/
+def layoutForFixed (program : Generic.Program Nat) (root : Fir.FunId) (count : Nat) :
+    Except String (FixedKeyBoxDesc × Layout) := do
+  let some target := program.functions.find? (·.name == funName root)
+    | throw "fixed aggregation entry function missing"
+  let (_, fkTy) :: (_, sys) :: (_, claims) :: (_, keyBytes) :: rest := target.params
+    | throw "fixed aggregation entry requires FixedKeyBox, two digests, and its byte streams"
+  unless rest.length + 1 == count && sys == claims &&
+      rest.all (fun param => param.2 == keyBytes) &&
+      target.result == .field && target.typeParams.isEmpty do
+    throw s!"incompatible fixed aggregation entry signature: {repr target.params} -> {repr target.result}"
+  let (fkEnum, fkIsPtr) ← match fkTy with
+    | .ptr (.named nm []) => pure (nm, true)
+    | .named nm [] => pure (nm, false)
+    | _ => throw s!"expected a FixedKeyBox enum or pointer; received {repr fkTy}"
+  let some fkDecl := program.enums.find? (·.name == fkEnum)
+    | throw s!"FixedKeyBox enum {fkEnum} missing"
+  let some fkNil := fkDecl.constructors.find? (·.fields.isEmpty)
+    | throw s!"FixedKeyBox enum {fkEnum} missing nullary nil constructor"
+  unless fkDecl.typeParams.isEmpty do
+    throw s!"FixedKeyBox enum {fkEnum} must be monomorphic"
+  let .named digestName [] := sys | throw s!"expected a digest record; received {repr sys}"
+  let some ed := program.enums.find? (·.name == digestName) | throw "digest enum missing"
+  let [ctor] := ed.constructors | throw "digest record must have a single constructor"
+  unless ed.typeParams.isEmpty && ctor.fields.length == 8 &&
+      ctor.fields.all (fun ty => ty == .field || ty == BigNatLower.limbsTy || ty == Lower.objTy) do
+    throw s!"expected eight field, boxed-natural or limb words for digest; received {repr sys}"
+  let .named listName [] := keyBytes | throw s!"expected a byte list; received {repr keyBytes}"
+  let some listDecl := program.enums.find? (·.name == listName) | throw "byte list enum missing"
+  let some nil := listDecl.constructors.find? (·.fields.isEmpty) | throw "missing empty byte list"
+  let some cons := listDecl.constructors.find? (!·.fields.isEmpty) | throw "missing byte cons"
+  let [head, tail] := cons.fields | throw "byte cons must have a head and a tail"
+  unless listDecl.typeParams.isEmpty && listDecl.constructors.length == 2 do
+    throw s!"expected a monomorphic two-constructor byte list; received {repr keyBytes}"
+  let core : RecursiveEntry.Layout :=
+    ⟨⟨digestName, ctor.name⟩, ctor.fields, ⟨listName, nil.name, cons.name⟩,
+      head == BigNatLower.limbsTy⟩
+  let boxedHead := head == Lower.objTy
+  let boxedTail := tail == Lower.objTy
+  unless tail == .ptr (.named core.bytes.enumName []) || boxedTail do
+    throw s!"unsupported aggregation byte-list tail {repr tail}"
+  unless boxedHead || head == .field || (head == BigNatLower.limbsTy && !boxedTail) do
+    throw s!"unsupported aggregation byte-list head {repr head}"
+  if boxedHead || boxedTail || core.wordTypes.contains Lower.objTy then
+    let some obj := program.enums.find? (·.name == Lower.objName) | throw "missing Obj for boxed input"
+    let hasCtor (name : String) (fields : List Lower.Ty) :=
+      obj.constructors.any (fun c => c.name == name && c.fields == fields)
+    unless obj.typeParams.isEmpty && hasCtor "N" [.field] do
+      throw "boxed aggregation values require Obj.N(Field)"
+    if boxedTail then
+      unless hasCtor core.bytes.nilCtor [] && hasCtor core.bytes.consCtor [Lower.ptrObjTy, Lower.ptrObjTy] do
+        throw s!"boxed list tail requires Obj.{core.bytes.nilCtor}() and Obj.{core.bytes.consCtor}(&Obj, &Obj)"
+  pure (⟨fkEnum, fkNil.name, fkIsPtr⟩, ⟨core, boxedHead, boxedTail⟩)
+
+def bridgeFixed (entry : Entry) (fk : FixedKeyBoxDesc) (d : Layout) (root : Fir.FunId) : Fn :=
+  let convert (slot : String × Nat × Nat) :=
+    callE (byteConverter d).name [vE slot.1]
+  { name := entry.bridgeName
+    params := publicParams ++ entry.slots.map (fun s => (s.1, WitnessIO.byteStreamTy))
+    result := .field
+    body := callE (funName root)
+      ([fixedNilExpr fk,
+        RecursiveEntry.checkedDigest d.core "allowed_digest",
+        RecursiveEntry.checkedDigest d.core "out_claim_digest"]
+        ++ entry.slots.map convert) }
+
+def functionsFixed (entry : Entry) (fk : FixedKeyBoxDesc) (d : Layout) (root : Fir.FunId)
+    (i : Nat) : List Fn :=
+  let spine := if d.boxedTail then [WitnessIO.streamToObjSpineFn d.core.bytes] else []
+  spine ++ [ParamsEntry.checkU32Fn, byteConverter d, readSlot, bridgeFixed entry fk d root, wrapper entry i]
+
+def bridgeDirectFixed (entry : Entry) (fk : FixedKeyBoxDesc) (d : Layout) (root : Fir.FunId) : Fn :=
+  { name := entry.bridgeName
+    params := publicParams ++ entry.slots.map (fun s => (s.1, .named d.core.bytes.enumName []))
+    result := .field
+    body := callE (funName root)
+      ([fixedNilExpr fk,
+        RecursiveEntry.checkedDigest d.core "allowed_digest",
+        RecursiveEntry.checkedDigest d.core "out_claim_digest"]
+        ++ entry.slots.map (fun s => vE s.1)) }
+
+def functionsDirectFixed (entry : Entry) (fk : FixedKeyBoxDesc) (d : Layout) (root : Fir.FunId)
+    (i : Nat) : List Fn :=
+  if d.boxedBytes || d.boxedTail || d.core.byteIsLimbs then functionsFixed entry fk d root i
+  else
+    [ParamsEntry.checkU32Fn, readBytesFn d.core.bytes, readBlocksFn d.core.bytes,
+      readSlotBytes d.core.bytes, bridgeDirectFixed entry fk d root, wrapperDirect entry i]
+
+def attachDirectFixed (entry : Entry) (p : Generic.Program Nat) (source : Fir.Program) (i : Nat) :
+    Except String (Generic.Program Nat) := do
+  let some root := source.exports[i]? | throw "fixed aggregation step export missing"
+  let (fk, d) ← layoutForFixed p root entry.slots.length
+  (functionsDirectFixed entry fk d root i).foldlM RecursiveEntry.install p
+
+/-- Dispatch `attachDirect` vs `attachDirectFixed` based on `entry.hasFixedKeyBox`. -/
+def attachDirectEntry (entry : Entry) (p : Generic.Program Nat) (source : Fir.Program) (i : Nat) :
+    Except String (Generic.Program Nat) :=
+  if entry.hasFixedKeyBox then attachDirectFixed entry p source i
+  else attachDirect entry p source i
+
+/-- Resolve the expected direct entry adapter functions for `entry` against `program`. -/
+def directEntryFunctionsFor (entry : Entry) (program : Generic.Program Nat)
+    (root : Fir.FunId) (i : Nat) : Except String (List Fn) := do
+  if entry.hasFixedKeyBox then
+    let (fk, d) ← layoutForFixed program root entry.slots.length
+    pure (functionsDirectFixed entry fk d root i)
+  else
+    let d ← layoutFor program root entry.slots.length
+    pure (functionsDirect entry d root i)
+
+/-- Synthetic shape-inference seed for fixed-key aggregation entries: constructs both
+`FixedKeyBox.nil` and `FixedKeyBox.box (FixedKeyData.mk ...) nil` so `FixedKeyBox` is
+pointer-boxed (`dataIsPtr = true`) and all `FixedKeyData` constructors appear in `cert.datas`. -/
+def seedForFixedNames (names : Std.HashMap String Ixon.Address) (src : Src.Program)
+    (p : Fir.Program) (root : Fir.FunId) (streamCount : Nat) : Option Fir.Fun := do
+  let lookupCtor (name : String) (arity : Nat) : Option Fir.CtorInfo := do
+    let address ← names[name]?
+    let cid ← src.lookup address
+    let ci ← Fir.CtorInfo.ofKey p.ctors (.src cid)
+    if ci.arity == arity then some ci else none
+  let ctorType (ci : Fir.CtorInfo) : Option Src.CId := do
+    let .src cid := ci.key | none
+    let some (.ctor _ _ ind ..) := src.decl? cid | none
+    pure ind
+  let fkNil ← lookupCtor "FixedIxvmPure.FixedKeyBox.nil" 0
+  let fkBox ← lookupCtor "FixedIxvmPure.FixedKeyBox.box" 2
+  let fkData ← lookupCtor "FixedIxvmPure.FixedKeyData.mk" 9
+  let lkRow ← lookupCtor "FixedIxvmPure.FixedLookupRow.mk" 3
+  let lkNil ← lookupCtor "FixedIxvmPure.FixedLookupList.nil" 0
+  let lkCons ← lookupCtor "FixedIxvmPure.FixedLookupList.cons" 2
+  let circRow ← lookupCtor "FixedIxvmPure.FixedCircuitRow.mk" 13
+  let circNil ← lookupCtor "FixedIxvmPure.FixedCircuitList.nil" 0
+  let circCons ← lookupCtor "FixedIxvmPure.FixedCircuitList.cons" 2
+  let natNil ← lookupCtor "StarkWire.NatList.nil" 0
+  let nodeNil ← lookupCtor "StarkWire.SysNodeList.nil" 0
+  let u64Nil ← lookupCtor "StarkWire.U64List.nil" 0
+  let digest ← lookupCtor "StarkWire.Digest32Words.mk" 8
+  let nil ← lookupCtor "StarkWire.ByteList.nil" 0
+  let cons ← lookupCtor "StarkWire.ByteList.cons" 2
+  let target ← p.fun? root
+  guard (streamCount > 0 && target.params.length == 3 + streamCount)
+  let .const rootCid _ := target.key | none
+  let fkBoxType ← ctorType fkNil
+  let fkBoxType2 ← ctorType fkBox
+  let digestType ← ctorType digest
+  let listType ← ctorType nil
+  let tailType ← ctorType cons
+  guard (fkBoxType == fkBoxType2 && listType == tailType)
+  let natType ← src.known.nat
+  let decl ← src.decl? rootCid
+  guard (StructuredEntry.matchesSignature natType
+    (fkBoxType :: digestType :: digestType :: List.replicate streamCount listType) decl.type)
+  let u32 := StructuredEntry.u32FieldSeed
+  let body : Fir.Code :=
+    .bind 1 (.ctor nil []) <|
+    .bind 2 (.ctor cons [.lit (.nat 255), .var 1]) <|
+    .bind 3 (.ctor digest (List.replicate 8 u32)) <|
+    .bind 4 (.ctor natNil []) <|
+    .bind 5 (.ctor nodeNil []) <|
+    .bind 6 (.ctor u64Nil []) <|
+    .bind 7 (.ctor lkRow [u32, u32, u32]) <|
+    .bind 8 (.ctor lkNil []) <|
+    .bind 9 (.ctor lkCons [.var 7, .var 8]) <|
+    .bind 10 (.ctor circRow (List.replicate 13 u32)) <|
+    .bind 11 (.ctor circNil []) <|
+    .bind 12 (.ctor circCons [.var 10, .var 11]) <|
+    .bind 13 (.ctor fkData [.var 4, .var 5, .var 4, .var 9, .var 12, .var 6, .var 6, .var 4, .var 4]) <|
+    .bind 14 (.ctor fkNil []) <|
+    .bind 15 (.ctor fkBox [.var 13, .var 14]) <|
+    .tcall root (.var 15 :: .var 3 :: .var 3 :: List.replicate streamCount (.var 2))
+  pure { key := .const 0 [], params := [(0, .tobj)], vars := 16, body }
+
 /-- Widening round for aggregation shape inference (see `inferWithNames`). -/
 def aggregationWidenAfter : Nat := 64
 
@@ -272,8 +472,17 @@ def inferWithNames (entry : Entry) (names : Std.HashMap String Ixon.Address) (sr
     pure cid
   unless expected?.isSome && actual? == expected? do
     throw s!"aggregation entry {entry.publicName} requires the source root {entry.rootName}"
-  let some seed := RecursiveEntry.seedForNames names src p root entry.slots.length
-    | throw s!"aggregation step requires two digests followed by {entry.slots.length} byte streams"
+  let seed ←
+    if entry.hasFixedKeyBox then
+      match seedForFixedNames names src p root entry.slots.length with
+      | some s => pure s
+      | none =>
+        throw s!"fixed aggregation step requires FixedKeyBox, two digests, and {entry.slots.length} byte streams"
+    else
+      match RecursiveEntry.seedForNames names src p root entry.slots.length with
+      | some s => pure s
+      | none =>
+        throw s!"aggregation step requires two digests followed by {entry.slots.length} byte streams"
   -- The aggregation closures are deep enough that Goldilocks bounds are still settling after the
   -- default widening round; widened to `2^64` they turn the extension arithmetic into BigNat.
   let (cert, diag) ← StructuredEntry.inferWithSeed src p seed (widenAfter := aggregationWidenAfter)

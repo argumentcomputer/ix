@@ -2959,51 +2959,60 @@ def verifyPairStructuralBody (outClaimDigest cLDigest cRDigest : Digest32Words)
   if tLA.ok * tRA.ok * tOA.ok == 0 then 0 else
   aggrAssertStructuralDifference tLA.val tRA.val pL.root pR.root tOA.val w.structuralPaths
 
+/-- Shared-VK body for `verifyShapePairStructuralSharedVk` and `verifySameVkFast`: hashes,
+deserializes, and runs VK circuit admission once on `w.child0.vkBytes` and verifies both
+children against it. -/
+@[circuit_noinline]
+def verifyShapePairStructuralSameVkBody (enforceFloor leftKind rightKind : Nat) (ap : AllowedParams)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  let vkDig := packDigest (blake3HashBytes w.child0.vkBytes)
+  let expectedVk := if leftKind == 0 then ap.ixvmVkDigest else ap.selfVkDigest
+  if digest32WordsEq vkDig expectedVk == 0 then 0
+  else
+    let pSys := readSystem w.child0.vkBytes
+    if pSys.ok == 0 then 0
+    else
+      let pClaimsL := readClaims w.child0.claimsBytes
+      if pClaimsL.ok == 0 then 0
+      else
+        let pBatchL := readBatchProof pSys.val.params.pinning w.child0.proofBytes
+        if pBatchL.ok == 0 then 0
+        else
+          let numShardsL := shardHeaderListLen pBatchL.val.headers
+          if numShardsL == 0 || numShardsL > 65536 then 0
+          else if shardProofListLen pBatchL.val.proofs != numShardsL then 0
+          else
+            let admL := analyzeVkCircuitsV2 pSys.val.circuits (numShardsL != 1)
+            let cL := verifyChildWithAdm enforceFloor leftKind ap allowedDigest
+              pSys.val admL pClaimsL pBatchL.val numShardsL
+            if cL.ok == 0 then 0
+            else
+              let pClaimsR := readClaims w.child1.claimsBytes
+              if pClaimsR.ok == 0 then 0
+              else
+                let pBatchR := readBatchProof pSys.val.params.pinning w.child1.proofBytes
+                if pBatchR.ok == 0 then 0
+                else
+                  let numShardsR := shardHeaderListLen pBatchR.val.headers
+                  if numShardsR == 0 || numShardsR > 65536 then 0
+                  else if shardProofListLen pBatchR.val.proofs != numShardsR then 0
+                  else
+                    let admR :=
+                      if (numShardsR != 1) == (numShardsL != 1) then admL
+                      else analyzeVkCircuitsV2 pSys.val.circuits (numShardsR != 1)
+                    let cR := verifyChildWithAdm enforceFloor rightKind ap allowedDigest
+                      pSys.val admR pClaimsR pBatchR.val numShardsR
+                    if cR.ok == 0 then 0
+                    else verifyPairStructuralBody outClaimDigest cL.digest cR.digest w
+
 /-- Shared-VK fast path for `AggregatePure.verifyShapePairStructural`: when both children have
 the same kind and identical `vkBytes`, hashes, deserializes, and runs VK circuit admission once. -/
 @[circuit_noinline]
 def verifyShapePairStructuralSharedVk (enforceFloor leftKind rightKind : Nat) (ap : AllowedParams)
     (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
   if leftKind == rightKind && byteListEq8 w.child0.vkBytes w.child1.vkBytes then
-    let vkDig := packDigest (blake3HashBytes w.child0.vkBytes)
-    let expectedVk := if leftKind == 0 then ap.ixvmVkDigest else ap.selfVkDigest
-    if digest32WordsEq vkDig expectedVk == 0 then 0
-    else
-      let pSys := readSystem w.child0.vkBytes
-      if pSys.ok == 0 then 0
-      else
-        let pClaimsL := readClaims w.child0.claimsBytes
-        if pClaimsL.ok == 0 then 0
-        else
-          let pBatchL := readBatchProof pSys.val.params.pinning w.child0.proofBytes
-          if pBatchL.ok == 0 then 0
-          else
-            let numShardsL := shardHeaderListLen pBatchL.val.headers
-            if numShardsL == 0 || numShardsL > 65536 then 0
-            else if shardProofListLen pBatchL.val.proofs != numShardsL then 0
-            else
-              let admL := analyzeVkCircuitsV2 pSys.val.circuits (numShardsL != 1)
-              let cL := verifyChildWithAdm enforceFloor leftKind ap allowedDigest
-                pSys.val admL pClaimsL pBatchL.val numShardsL
-              if cL.ok == 0 then 0
-              else
-                let pClaimsR := readClaims w.child1.claimsBytes
-                if pClaimsR.ok == 0 then 0
-                else
-                  let pBatchR := readBatchProof pSys.val.params.pinning w.child1.proofBytes
-                  if pBatchR.ok == 0 then 0
-                  else
-                    let numShardsR := shardHeaderListLen pBatchR.val.headers
-                    if numShardsR == 0 || numShardsR > 65536 then 0
-                    else if shardProofListLen pBatchR.val.proofs != numShardsR then 0
-                    else
-                      let admR :=
-                        if (numShardsR != 1) == (numShardsL != 1) then admL
-                        else analyzeVkCircuitsV2 pSys.val.circuits (numShardsR != 1)
-                      let cR := verifyChildWithAdm enforceFloor rightKind ap allowedDigest
-                        pSys.val admR pClaimsR pBatchR.val numShardsR
-                      if cR.ok == 0 then 0
-                      else verifyPairStructuralBody outClaimDigest cL.digest cR.digest w
+    verifyShapePairStructuralSameVkBody enforceFloor leftKind rightKind ap allowedDigest
+      outClaimDigest w
   else
     let cL := verifyChildDigestFast enforceFloor leftKind ap allowedDigest w.child0
     if cL.ok == 0 then 0
@@ -3080,7 +3089,7 @@ theorem verifyShapePairStructural_eq_shared_vk (enforceFloor leftKind rightKind 
     unfold AggregatePure.verifyShapePairStructural verifyPairStructuralBody
     rw [verifyChildDigestFast_eq, verifyChildDigestFast_eq]
   rw [hbase]
-  unfold verifyShapePairStructuralSharedVk
+  unfold verifyShapePairStructuralSharedVk verifyShapePairStructuralSameVkBody
   dsimp only
   by_cases hcond : (leftKind == rightKind && byteListEq8 w.child0.vkBytes w.child1.vkBytes) = true
   · simp only [hcond, ↓reduceIte]
@@ -3224,6 +3233,59 @@ theorem verifyShapePairStructural_eq_shared_vk (enforceFloor leftKind rightKind 
                           rw [hadmEq, ← hvkEq]
   · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
 
+private theorem byteListEq8_self : ∀ a : ByteList, byteListEq8 a a = true
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ ra))))))) => by
+    simp only [byteListEq8, beq_self_eq_true, Bool.and_self, ↓reduceIte]
+    exact byteListEq8_self ra
+  | .nil => rfl
+  | .cons _ .nil => by simp [byteListEq8, byteListEq1]
+  | .cons _ (.cons _ .nil) => by simp [byteListEq8, byteListEq1]
+  | .cons _ (.cons _ (.cons _ .nil)) => by simp [byteListEq8, byteListEq1]
+  | .cons _ (.cons _ (.cons _ (.cons _ .nil))) => by simp [byteListEq8, byteListEq1]
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))) => by simp [byteListEq8, byteListEq1]
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil))))) => by simp [byteListEq8, byteListEq1]
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ .nil)))))) => by simp [byteListEq8, byteListEq1]
+
+/-- O(1) shared-VK dispatch for `AggregatePure.verifyAggregateStep`: when both children share
+the same `vkBytes`, structural same-kind pair joins (shapes 6 and 9) invoke
+`verifyShapePairStructuralSameVkBody` directly without scanning `byteListEq8`. -/
+@[circuit_noinline]
+def verifyAggregateStepSameVk (a c : Digest32Words) (w : AggrStepWitness) : Nat :=
+  if w.shape == 6 || w.shape == 9 then
+    let pa := parseAllowedBlob a w.allowedBytes
+    if pa.ok == 0 then 0
+    else if w.shape == 6 then verifyShapePairStructuralSameVkBody 1 0 0 pa.val a c w
+    else verifyShapePairStructuralSameVkBody 1 1 1 pa.val a c w
+  else verifyAggregateStepWithFloor 1 a c w
+
+theorem verifyAggregateStepSameVk_eq (a c : Digest32Words) (w : AggrStepWitness)
+    (hvk : w.child0.vkBytes = w.child1.vkBytes) :
+    verifyAggregateStep a c w = verifyAggregateStepSameVk a c w := by
+  unfold verifyAggregateStep verifyAggregateStepSameVk
+  by_cases h6 : w.shape = 6
+  · unfold verifyAggregateStepWithFloor
+    simp only [h6, beq_self_eq_true, Bool.true_or, ↓reduceIte,
+      Nat.reduceBEq, Bool.false_eq_true]
+    by_cases hpa : ((parseAllowedBlob a w.allowedBytes).ok == 0) = true
+    · simp only [hpa, ↓reduceIte]
+    · simp only [hpa, Bool.false_eq_true, ↓reduceIte]
+      rw [verifyShapePairStructural_eq_shared_vk]
+      simp only [verifyShapePairStructuralSharedVk, hvk, beq_self_eq_true, byteListEq8_self,
+        Bool.and_self, ↓reduceIte]
+  · by_cases h9 : w.shape = 9
+    · unfold verifyAggregateStepWithFloor
+      simp only [h9, beq_self_eq_true, Bool.or_true, ↓reduceIte,
+        Nat.reduceBEq, Bool.false_eq_true]
+      by_cases hpa : ((parseAllowedBlob a w.allowedBytes).ok == 0) = true
+      · simp only [hpa, ↓reduceIte]
+      · simp only [hpa, Bool.false_eq_true, ↓reduceIte]
+        rw [verifyShapePairStructural_eq_shared_vk]
+        simp only [verifyShapePairStructuralSharedVk, hvk, beq_self_eq_true, byteListEq8_self,
+          Bool.and_self, ↓reduceIte]
+    · have hb6 : (w.shape == 6) = false := beq_false_of_ne h6
+      have hb9 : (w.shape == 9) = false := beq_false_of_ne h9
+      simp only [hb6, hb9, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+
 /-! ### Equation override table and axiom locks -/
 
 /-- `(definition, equation theorem)` pairs for an `ix-compile --equations-out` sidecar. -/
@@ -3278,5 +3340,9 @@ def equationOverrides : List (String × String) :=
 /-- info: 'FastBoolFacts.verifyShapePairStructural_eq_shared_vk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyShapePairStructural_eq_shared_vk
+
+/-- info: 'FastBoolFacts.verifyAggregateStepSameVk_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyAggregateStepSameVk_eq
 
 end FastBoolFacts

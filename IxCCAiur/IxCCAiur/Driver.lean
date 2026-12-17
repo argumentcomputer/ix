@@ -14,6 +14,7 @@ import IxCCAiur.KernelPrimLink
 import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimLink
 import IxCCAiur.ContainerPrimLink
+import IxCCAiur.FixedIxvmLink
 import IxCCAiur.LinkPasses
 import IxCCAiur.BigNatLower
 import IxCCAiur.ParamsEntrySound
@@ -2141,7 +2142,7 @@ def compilePackage (l : Linked)
     (degreeBudget : Bool := false)
     (logBlowup : Nat := 2) : Except String Compiled := do
   let cp ←
-    Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
+    Aiur.Trace.compileAndReplayParWithKey ZMod.val l.prepared.environment.source l.prepared.entries
       config degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let execution ← l.prepared.exportExecutionFromInlined cp.program cp.typechecked
@@ -5084,6 +5085,47 @@ private def runDeadFieldEraseWithPred (P : Fir.Program)
       | some P' => (P', dead.size, isDead)
       | none => (P, 0, fun _ _ => false)
 
+private def fixedProtectedCtors (names : Std.HashMap String Ixon.Address)
+    (src : Src.Program) : Std.HashSet Src.CId :=
+  let ctorNames : List String := [
+    "FixedIxvmPure.FixedKeyBox.box",
+    "FixedIxvmPure.FixedKeyData.mk",
+    "FixedIxvmPure.FixedLookupRow.mk",
+    "FixedIxvmPure.FixedCircuitRow.mk",
+    "StarkWire.U64Bytes.mk",
+    "StarkWire.SysNode.const",
+    "StarkWire.SysNode.var",
+    "StarkWire.SysNode.pub",
+    "StarkWire.SysNode.add",
+    "StarkWire.SysNode.sub",
+    "StarkWire.SysNode.mul",
+    "StarkWire.SysNode.neg"
+  ]
+  ctorNames.foldl (init := {}) fun s nm =>
+    match names[nm]?.bind src.lookup with
+    | some cid => s.insert cid
+    | none => s
+
+private def runDeadFieldEraseExcludingCtors (P : Fir.Program)
+    (protectedFuns : Std.HashSet Fir.FunId)
+    (protectedCtors : Std.HashSet Src.CId) :
+    Fir.Program × Nat × (IxCC.Key.CtorKey → Nat → Bool) :=
+  if !DeadFieldErase.exportsAreFlat P then
+    (P, 0, fun _ _ => false)
+  else
+    let dead := (DeadFieldErase.planDeadFields P protectedFuns).filter fun (cid, _) =>
+      !protectedCtors.contains cid
+    if dead.isEmpty then
+      (P, 0, fun _ _ => false)
+    else
+      let isDead : IxCC.Key.CtorKey → Nat → Bool := fun k idx =>
+        match k with
+        | .src cid => dead.contains (cid, idx)
+        | _ => false
+      match DeadFieldErase.eraseProgram? P isDead with
+      | some P' => (P', dead.size, isDead)
+      | none => (P, 0, fun _ _ => false)
+
 /-- Effective fuel-erasure threshold (`S3-8`): enforces at least `FuelErase.minFuel55Bound`
 (`2^55`) whenever `certifiedLink = true`. -/
 def effectiveFuelEraseMin (certifiedLink : Bool) (fuelEraseMin : Nat) : Nat :=
@@ -5360,7 +5402,8 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none)
     (entryRoot? : Option String := none)
     (streamElim : Bool := false)
-    (profileRows : Std.HashMap String Nat := {}) :
+    (profileRows : Std.HashMap String Nat := {})
+    (fixedTables? : Option FixedIxvmLink.FlatFixedTables := none) :
     Except String TypedOptsTrace := do
   let (lpC, byteListElimFired, opaqueContainerElimFired,
        nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds) ←
@@ -5570,12 +5613,24 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
         lpC.program.enums.length != lpCod.program.enums.length
       pure (lpC, byteListElimFired, opaqueContainerElimFired,
         nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
+  let (lpC, fixedBinds) ← match fixedTables? with
+    | none => pure (lpC, [])
+    | some tbl => do
+      (FixedIxvmLink.validateFixedIxvmBindings src P resolvedSched
+        lpC.program.functions lpC.program.enums tbl).mapError (· ++ diagTail)
+      let fb := FixedIxvmLink.resolveFixedIxvmBindings src P resolvedSched
+        lpC.program.functions lpC.program.enums
+      let fnsF := FixedIxvmLink.lowerFixedIxvmFns fb lpC.program.functions
+      pure ({ lpC with program := { lpC.program with functions := fnsF } }, fb)
   let linkedBindings : List (String × String × Bool) :=
-    (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-    (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-    (bpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-    (codBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
-    (cpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline))
+    let base :=
+      (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+      (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+      (bpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+      (codBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+      (cpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline))
+    if fixedBinds.isEmpty then base
+    else base ++ (fixedBinds.map fun b => (b.fnName, b.op.intrinsicName, false))
   let boundNameSet : Std.HashSet String :=
     linkedBindings.foldl (init := {}) fun s (nm, _, _) => s.insert nm
   let boundFunIds : List Fir.FunId :=
@@ -5738,7 +5793,8 @@ verified primitive modules (`U8Byte`, `UInt8`, `UInt32`, `UInt64`, `Options`, `L
 `BytesPrim`, `IxCodec`, `ContainerPrim`) in topological dependency order, followed by
 `Prog` and any custom `aliasSpec?.extraModule?`. -/
 def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
-    (lp : TypedLower.LoweredProgram) : Aiur.Modules.Program Nat :=
+    (lp : TypedLower.LoweredProgram)
+    (fixedTables? : Option FixedIxvmLink.FlatFixedTables := none) : Aiur.Modules.Program Nat :=
   let prog := match cfg.aliasSpec? with
     | some spec => spec.prog
     | none => lp.program
@@ -5799,6 +5855,9 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let acc := if needBytesPrim then acc.append BytesPrimSpec.bytesPrimModule else acc
   let acc := if needCodecPrim then acc.append CodecPrimSpec.codecPrimModule else acc
   let acc := if needContainerPrim then acc.append ContainerPrimSpec.containerPrimModule else acc
+  let acc := match fixedTables? with
+    | some tbl => acc.append (FixedIxvmLink.fixedIxvmModule tbl)
+    | none => acc
   let progMod : Aiur.Modules.Program Nat :=
     { modules := [{ name := moduleName, body := .definitions { program := prog } }] }
   let acc := acc.append progMod
@@ -5808,8 +5867,9 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
 
 /-- Specialize `linkedProgramWithAllPrimsNat` over any prime field `F`. -/
 def linkedProgramWithAllPrims (F : Type) [NatCast F] (cfg : CompressionIntrinsics.LinkConfig)
-    (lp : TypedLower.LoweredProgram) : Aiur.Modules.Program F :=
-  (linkedProgramWithAllPrimsNat cfg lp).toField F
+    (lp : TypedLower.LoweredProgram)
+    (fixedTables? : Option FixedIxvmLink.FlatFixedTables := none) : Aiur.Modules.Program F :=
+  (linkedProgramWithAllPrimsNat cfg lp fixedTables?).toField F
 
 /-- Computable world check composing `KernelPrimLink.checkKernelPrimLinkedWorld` with
 demand-gated `BytesPrimSpec.checkBytesPrimWorld`, `CodecPrimSpec.checkCodecPrimWorld`, and
@@ -6287,7 +6347,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (rangeNames? : Option (Std.HashMap String Ixon.Address) := none)
     (aggrEntry : AggrStreamABI.Entry := .rangeLeaf)
     (profileRows : Std.HashMap String Nat := {})
-    (recursiveStreamElim : Bool := false) : Except String TypedLoweredResult := do
+    (recursiveStreamElim : Bool := false)
+    (fixedTables? : Option FixedIxvmLink.FlatFixedTables := none) : Except String TypedLoweredResult := do
   let structured := paramsNames?.isSome || recursiveNames?.isSome || rangeNames?.isSome
   if paramsEntry && structured then
     throw "params-entry: the VerifyParams entry (paramsEntry) and a structured entry ABI are exclusive"
@@ -6296,9 +6357,18 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched effFuelEraseMin false
     else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
-  let (PDead, deadFieldsErased, deadIsDead) :=
+  let (PDead, deadFieldsErased, deadIsDead) :
+      Fir.Program × Nat × (IxCC.Key.CtorKey → Nat → Bool) :=
     if deadFieldErase then
-      runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
+      match rangeNames? with
+      | some names =>
+        if aggrEntry.hasFixedKeyBox then
+          runDeadFieldEraseExcludingCtors feRes.program
+            (protectedIntrinsicFuns resolvedSched) (fixedProtectedCtors names src)
+        else
+          runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
+      | none =>
+        runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
     else (feRes.program, 0, fun _ _ => false)
   let (PPoly, origOf, polyClones) :=
     FirPassCompose.runPolyFunSpecializeChecked PDead (TypedRep.shapeInferConfig src)
@@ -6382,15 +6452,15 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
     certifiedLink paramsAppend? (if structured then PWork.exports[i]?.map funName else none)
-    false profileRows
+    false profileRows fixedTables?
   let optimized := optsTrace.lowered
   let lowered ← match paramsEntry? with
     | none =>
       if recursiveNames?.isSome then do
-        let program ← RecursiveEntry.attach optimized.program PWork i
+        let program ← RecursiveEntry.attachDirect optimized.program PWork i
         pure { optimized with program }
       else if rangeNames?.isSome then do
-        let program ← AggrStreamABI.attachDirect aggrEntry optimized.program PWork i
+        let program ← AggrStreamABI.attachDirectEntry aggrEntry optimized.program PWork i
         pure { optimized with program }
       else pure optimized
     | some (desc, root) => ParamsEntryShape.install PWorkLower cert resolvedSched optimized desc i root
@@ -6477,6 +6547,7 @@ structure TypedLinked where
   paramsEntryName? : Option String := none
   ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
   profileRows : Std.HashMap String Nat := {}
+  fixedTables? : Option FixedIxvmLink.FlatFixedTables := none
 
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
 certified `FuelErase` and `DeadFieldErase`, lower with `TypedLower`, optionally run
@@ -6498,7 +6569,8 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (paramsEnv? : Option Ixon.V3.Env := none) (recursiveEnv? : Option Ixon.V3.Env := none)
     (rangeEnv? : Option Ixon.V3.Env := none) (aggrEntry : AggrStreamABI.Entry := .rangeLeaf)
     (profileRows : Std.HashMap String Nat := {})
-    (recursiveStreamElim : Bool := false) : Except String TypedLinked := do
+    (recursiveStreamElim : Bool := false)
+    (fixedTables? : Option FixedIxvmLink.FlatFixedTables := none) : Except String TypedLinked := do
   let (paramsNames?, recursiveNames?, rangeNames?) ← match paramsEnv?, recursiveEnv?, rangeEnv? with
     | none, none, none => pure (none, none, none)
     | some env, none, none =>
@@ -6511,10 +6583,13 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     | _, _, _ => throw "choose one structured entry ABI"
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
-    paramsNames? recursiveNames? rangeNames? aggrEntry profileRows recursiveStreamElim
+    paramsNames? recursiveNames? rangeNames? aggrEntry profileRows recursiveStreamElim fixedTables?
   let program := linkedProgramWithAllPrims F
-    (compression.toLinkConfig res.aliasSpec?) res.lowered
-  let prepared ← Aiur.Modules.prepare program [res.entry]
+    (compression.toLinkConfig res.aliasSpec?) res.lowered fixedTables?
+  let prepared ← Aiur.Modules.prepareWithKey ZMod.val program [res.entry]
+  if let some tbl := fixedTables? then
+    unless FixedIxvmLink.checkFixedIxvmWorld prepared.environment.source tbl do
+      throw "fixed-ixvm tables: prepared FixedIxvmKey tables, maps, or getters failed world check"
   if let some (desc, root) := res.paramsEntry? then
     unless ParamsEntry.checkParamsReadersWorld prepared.environment.source desc &&
         World.checkFunction prepared.environment.source
@@ -6525,9 +6600,9 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
         throw "params-entry: prepared public alias failed the body check"
   if rangeEnv?.isSome then
     let some root := res.firWork.exports[i]? | throw "aggregation step export missing"
-    let d ← AggrStreamABI.layoutFor res.lowered.program root aggrEntry.slots.length
+    let entryFns ← AggrStreamABI.directEntryFunctionsFor aggrEntry res.lowered.program root i
     let source := prepared.environment.source
-    unless (AggrStreamABI.functionsDirect aggrEntry d root i).all (World.checkFunction source) &&
+    unless entryFns.all (World.checkFunction source) &&
         WitnessIO.checkStarkIOFunctions source do
       throw "aggregation step entry: prepared argument or byte reader body differs"
     if let some aliasSpec := res.aliasSpec? then
@@ -6537,8 +6612,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     let some root := res.firWork.exports[i]? | throw "recursive entry export missing"
     let d ← RecursiveEntry.layout res.lowered.program root
     let source := prepared.environment.source
-    unless [ParamsEntry.checkU32Fn, RecursiveEntry.byteConverter d,
-        RecursiveEntry.bridge d root, RecursiveEntry.wrapper i].all (World.checkFunction source) do
+    unless (RecursiveEntry.functionsDirect d root i).all (World.checkFunction source) do
       throw "recursive entry: prepared argument conversion or acceptance assertion differs"
     if let some aliasSpec := res.aliasSpec? then
       unless CompressionIntrinsics.checkAliasEntry source aliasSpec do
@@ -6579,6 +6653,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     paramsEntryName? := res.paramsEntryName?
     ptrEqWrapFns := res.ptrEqWrapFns
     profileRows := res.profileRows
+    fixedTables?
   }
 
 /-- Evaluate the tier-aware world check (including `Fields::is_zero`, custom
@@ -6858,7 +6933,7 @@ def compileTypedPackage (l : TypedLinked)
     (autoGroupPolicy : AutoGroupPolicy := .conservative)
     (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled := do
   let cp ←
-    Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
+    Aiur.Trace.compileAndReplayParWithKey ZMod.val l.prepared.environment.source l.prepared.entries
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let execution ← l.prepared.exportExecutionFromInlined cp.program cp.typechecked
@@ -6982,6 +7057,7 @@ def compileTypedPackageIO (l : TypedLinked)
   let cp ←
     Aiur.Trace.compileAndReplayParTimedIO l.prepared.environment.source l.prepared.entries
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+      (some ZMod.val)
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let t2 ← IO.monoMsNow
   IO.println s!"budget (per-chip degrees): {budgetLine artifact.system chosenMaxDegree logBlowup}"
@@ -7190,7 +7266,7 @@ def compileAndExportCertifiedTracePlan (l : TypedLinked)
     (vectorize : VectorizeOptions := {}) :
     Except String (Aiur.Optimized.ModulesArtifact l.prepared × Aiur.Execution.Export F × ByteArray × Nat) := do
   let (modArt, replays, chosenMaxDegree) ←
-    Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+    Aiur.Trace.compileAndReplayParCertifiedWithKey ZMod.val l.prepared sched.aiurConfig
       true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
   let (execution, trace) ← exportCertifiedTracePlan l modArt finalGroups (some replays) vectorize logBlowup
   return (modArt, execution, trace, chosenMaxDegree)
@@ -7397,7 +7473,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     IO.println s!"certified: per-chip quotient-aware budgets \
       (Aiur.Trace.compileAndReplayParCertified, ArtifactValid, logBlowup={logBlowup})"
     let (modArt, replays, chosenMaxDegree) ← IO.ofExcept <|
-      Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+      Aiur.Trace.compileAndReplayParCertifiedWithKey ZMod.val l.prepared sched.aiurConfig
         true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
     let artifact := modArt.circuit.artifact
     let inlinedProg := modArt.circuit.inlined.program
@@ -7485,9 +7561,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let t0 ← IO.monoMsNow
     let source := l.prepared.environment.source
     let entries := l.prepared.entries
-    let specialized ← IO.ofExcept (Aiur.Generic.specialize source entries)
+    let specialized ← IO.ofExcept (Aiur.Generic.specializeWithKey ZMod.val source entries)
     let inlined ← IO.ofExcept
-      (Aiur.Inlining.prepare specialized.program specialized.inlineNames entries)
+      (Aiur.Inlining.prepareChecked specialized.program specialized.valid.1 specialized.inlineNames entries)
     let program := inlined.program
     let inlinedFnCount := program.functions.length
     let maxExpandDepth := inlined.maxExpandDepth
@@ -7495,7 +7571,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     IO.println s!"certified: specialize+inline {t1 - t0}ms (functions {inlinedFnCount}, maxExpandDepth {maxExpandDepth})"
     let config : Aiur.Optimized.Config := { sched.aiurConfig with maxDegree := d }
     let s0 ← IO.monoMsNow
-    let artifact ← match Aiur.Trace.compileParallel program entries config with
+    let artifact ← match Aiur.Trace.compileParallelChecked program inlined.valid.1 entries config with
       | .error e =>
         throw (IO.userError s!"certified: maxDegree {d}: compile failed: {e} ({(← IO.monoMsNow) - s0}ms)")
       | .ok artifact =>
@@ -7677,7 +7753,7 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
   let isWide := p ≥ 2 ^ 64
   let extDeg := if isWide then 1 else Aiur.Optimized.DegreeBudget.v6ExtDegree
   let cp ←
-    Aiur.Trace.compileAndReplayPar prepared.environment.source prepared.entries
+    Aiur.Trace.compileAndReplayParWithKey ZMod.val prepared.environment.source prepared.entries
       sched.aiurConfig degreeBudget logBlowup extDeg false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let execution ← prepared.exportExecutionFromInlined cp.program cp.typechecked
@@ -7785,7 +7861,7 @@ def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
     (degreeBudget : Bool := false) (logBlowup : Nat := 2) :
     Except String (List (String × Nat × Nat × Nat)) := do
   let cp ←
-    Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
+    Aiur.Trace.compileAndReplayParWithKey ZMod.val l.prepared.environment.source l.prepared.entries
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
   return cp.artifact.system.chips.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)
@@ -7807,7 +7883,7 @@ def typedChipStatsForPrime (p : Nat) [Fact (Nat.Prime p)]
   let isWide := p ≥ 2 ^ 64
   let extDeg := if isWide then 1 else Aiur.Optimized.DegreeBudget.v6ExtDegree
   let cp ←
-    Aiur.Trace.compileAndReplayPar prepared.environment.source prepared.entries
+    Aiur.Trace.compileAndReplayParWithKey ZMod.val prepared.environment.source prepared.entries
       sched.aiurConfig degreeBudget logBlowup extDeg false
   let chips := cp.artifact.system.chips.map fun c =>
     (c.name, c.numVars, c.sends.length, c.memory.length)

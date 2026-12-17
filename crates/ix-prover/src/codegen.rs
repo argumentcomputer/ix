@@ -18,7 +18,7 @@ use crate::system::Program;
 /// type name of their native executor. The `aggregation_compiled` and hop
 /// slots are optional and each is compiled only under its `formal-generated`
 /// feature.
-pub const PROGRAMS: [(&str, &str); 8] = [
+pub const PROGRAMS: [(&str, &str); 13] = [
   ("ixvm", "Ixvm"),
   ("verifier", "Verifier"),
   ("aggregation", "Aggregation"),
@@ -26,6 +26,11 @@ pub const PROGRAMS: [(&str, &str); 8] = [
   ("aggregation_compiled", "AggregationCompiled"),
   ("hop1", "Hop1"),
   ("fixed_hop2", "FixedHop2"),
+  ("fixed_hop3", "FixedHop3"),
+  ("fixed_hop4", "FixedHop4"),
+  ("fixed_hop5", "FixedHop5"),
+  ("fixed_hop6", "FixedHop6"),
+  ("fixed_hop7", "FixedHop7"),
   ("fixed_hop_final", "FixedHopFinal"),
 ];
 

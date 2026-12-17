@@ -1207,6 +1207,14 @@ pub fn resolve_effective_spill_dir(
   auto_default: bool,
 ) -> Result<Option<PathBuf>, String> {
   if let Some(dir) = explicit {
+    if let Some(s) = dir.to_str() {
+      if matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "0" | "off" | "none" | "false"
+      ) {
+        return Ok(None);
+      }
+    }
     std::fs::create_dir_all(dir).map_err(|err| {
       format!("create spill directory {}: {err}", dir.display())
     })?;
@@ -4928,17 +4936,8 @@ pub fn shrink_aiur_nhop_tiling2_lazy(
     std::thread::JoinHandle<Result<PreparedTiling2Hop, String>>,
   > = None;
 
-  // If Hop 1 is wide and Hop 2 is tiling2/outer, begin decoding Hop 2 in the
-  // background immediately so it finishes while Hop 1 executes and proves.
-  if intermediate_hops
-    .first()
-    .is_some_and(|h| matches!(h, LazyIntermediateHopSpec::Wide { .. }))
-    && let Some(h) = spawn_tiling2_prefetch(1)
-  {
-    prefetched_idx = Some(1);
-    prefetched_handle = Some(h);
-  }
-
+  // Defer Hop 2 decoding until after a wide Hop 1 releases its wrapper and
+  // execution trace, avoiding simultaneous peak RAM residency across both hops.
   let mut hop_pins = Vec::with_capacity(intermediate_hops.len());
   let mut prev_hops_ms = 0.0f64;
   let mut cur_key = root.key.to_vec();
@@ -5135,12 +5134,6 @@ pub fn shrink_aiur_nhop_tiling2_lazy(
         let t_setup = Instant::now();
         let setup_span =
           tracing::info_span!("shrink/setup", hop = hop_num).entered();
-        if prefetched_handle.is_none()
-          && let Some(h) = spawn_tiling2_prefetch(hop_idx + 1)
-        {
-          prefetched_idx = Some(hop_idx + 1);
-          prefetched_handle = Some(h);
-        }
         let pkg_bytes =
           read_package(package_path, expected_package_blake3.as_ref())
             .map_err(|e| format!("hop {hop_num}: {e}"))?;

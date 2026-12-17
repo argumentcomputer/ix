@@ -356,7 +356,8 @@ private theorem cpw_arm {pulls k : Nat} (hc : Canon pulls) {c d : F} (hck : c = 
   have : pulls = k := natCast_inj hc (canon_of_lt (by omega)) (Value.field.inj hx)
   subst this hr
   refine ⟨hh, hk, ?_⟩
-  unfold callPullWeight; simp [hk, natV]
+  have hk32 : k ≤ 32 := by omega
+  unfold callPullWeight; simp [hk32, natV]
 
 /-- **`StarkVerifier::call_pull_weight(pulls)`** when its result is nonzero forces `pulls ≤ 16`
 and equals `callPullWeight pulls`. -/
@@ -392,7 +393,8 @@ theorem call_pull_weight_nonzero_refines {pulls : Nat} (hc : Canon pulls)
 
 theorem callPullWeight_pos_le {pulls : Nat} (h : pulls ≤ 16) :
     1 ≤ callPullWeight pulls ∧ callPullWeight pulls ≤ 16 := by
-  unfold callPullWeight; by_cases h0 : pulls = 0 <;> simp [h0, h]; omega
+  have h32 : pulls ≤ 32 := by omega
+  unfold callPullWeight; by_cases h0 : pulls = 0 <;> simp [h0, h32]; omega
 
 theorem call_pull_weight_nonzero_of_iz {pulls : Nat} (hc : Canon pulls)
     {v r : SourceValue F} {h h1 h2 : Heap F} {cs1 cs2 : List (Call F)}

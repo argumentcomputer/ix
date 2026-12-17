@@ -172,7 +172,10 @@ fn leaf_addresses(bytes: &[u8]) -> Result<Vec<[u8; 32]>, String> {
   Ok(leaves)
 }
 
-struct Ordinary<'a>(BTreeMap<(u64, &'a [u64]), Payload<'a>>);
+struct Ordinary<'a> {
+  slots: BTreeMap<(u64, &'a [u64]), Payload<'a>>,
+  fixed_ixvm: bool,
+}
 
 impl<'a> Ordinary<'a> {
   fn new(streams: &'a Streams) -> Result<Self, String> {
@@ -203,16 +206,28 @@ impl<'a> Ordinary<'a> {
         return Err("duplicate ordinary aggregation stream key".into());
       }
     }
-    Ok(Self(slots))
+    Ok(Self { slots, fixed_ixvm: false })
+  }
+
+  fn with_fixed_ixvm(mut self, fixed_ixvm: bool) -> Self {
+    self.fixed_ixvm = fixed_ixvm;
+    self
   }
 
   fn bytes(&self, channel: u64, key: u64) -> Result<Vec<u8>, String> {
     self.keyed(channel, &[key])
   }
 
+  fn vk_bytes(&self, kind: u64) -> Result<Vec<u8>, String> {
+    if self.fixed_ixvm && kind == 0 {
+      return Ok(Vec::new());
+    }
+    self.bytes(1, kind)
+  }
+
   fn child(&self, slot: u64, kind: u64) -> Result<Child, String> {
     Ok(Child {
-      vk: self.bytes(1, kind)?,
+      vk: self.vk_bytes(kind)?,
       claims: self.bytes(2, slot)?,
       proof: self.bytes(0, slot)?,
     })
@@ -272,7 +287,7 @@ impl<'a> Ordinary<'a> {
   }
 
   fn keyed(&self, channel: u64, key: &[u64]) -> Result<Vec<u8>, String> {
-    let values = self.0.get(&(channel, key)).copied().ok_or_else(|| {
+    let values = self.slots.get(&(channel, key)).copied().ok_or_else(|| {
       format!("missing ordinary aggregation stream ({channel}, {key:?})")
     })?;
     match values {
@@ -324,9 +339,14 @@ pub fn project_bytes<'a>(
 /// Encode the split private witness directly from the controller's byte streams:
 /// slot 0 is the envelope with both children's sections empty, and slots 1..=6 are
 /// `[child0.vk, child0.claims, child0.proof, child1.vk, child1.claims, child1.proof]`.
-pub fn project_split_bytes<'a>(
+/// When `fixed_ixvm` is true, `kind = 0` verifying-key reads omit channel `(1, 0)`
+/// and produce empty `vk` bytes (leaving `kind = 1` verifying-key reads unchanged).
+/// When child 1 carries the exact same nonempty verifying key as child 0, slot 4 is
+/// left empty and `AggrSplit.verify` aliases child 1's verifying key to slot 1.
+pub fn project_split_bytes_with_mode<'a>(
   args: &[u64],
   streams: impl IntoIterator<Item = (u64, &'a [u64], &'a [u8])>,
+  fixed_ixvm: bool,
 ) -> Result<[Vec<u8>; 7], String> {
   check_public_words(args)?;
   let entries = streams.into_iter().map(|(channel, key, bytes)| Entry {
@@ -334,10 +354,22 @@ pub fn project_split_bytes<'a>(
     key,
     payload: Payload::Bytes(bytes),
   });
-  let mut witness = build_witness(ENTRY, Ordinary::from_entries(entries)?)?;
-  let [c0, c1] = std::mem::take(&mut witness.children);
+  let slots = Ordinary::from_entries(entries)?.with_fixed_ixvm(fixed_ixvm);
+  let mut witness = build_witness(ENTRY, slots)?;
+  let [c0, mut c1] = std::mem::take(&mut witness.children);
+  if !c0.vk.is_empty() && c1.vk == c0.vk {
+    c1.vk.clear();
+  }
   let emptied = witness.encode()?;
   Ok([emptied, c0.vk, c0.claims, c0.proof, c1.vk, c1.claims, c1.proof])
+}
+
+/// Encode the split private witness in dynamic-VK mode (`fixed_ixvm = false`).
+pub fn project_split_bytes<'a>(
+  args: &[u64],
+  streams: impl IntoIterator<Item = (u64, &'a [u64], &'a [u8])>,
+) -> Result<[Vec<u8>; 7], String> {
+  project_split_bytes_with_mode(args, streams, false)
 }
 
 fn check_public_words(args: &[u64]) -> Result<(), String> {
@@ -378,7 +410,7 @@ fn build_witness(entry: &str, slots: Ordinary<'_>) -> Result<Witness, String> {
     10 => {
       witness.output = slots.bytes(2, 2)?;
       witness.range = Range {
-        vk: slots.bytes(1, 0)?,
+        vk: slots.vk_bytes(0)?,
         preamble: slots.bytes(0, 0)?,
         proofs: slots.bytes(0, 1)?,
       };
@@ -389,7 +421,7 @@ fn build_witness(entry: &str, slots: Ordinary<'_>) -> Result<Witness, String> {
     },
     12 => {
       slots.attach_proved_children(&mut witness, &[1])?;
-      witness.range.vk = slots.bytes(1, 0)?;
+      witness.range.vk = slots.vk_bytes(0)?;
       witness.range.preamble = slots.bytes(0, 1)?;
     },
     13 | 14 => {
@@ -595,5 +627,161 @@ mod tests {
     let mut x = input;
     x.entry = WRAP_IXVM_ENTRY.into();
     assert!(project(&x).is_err());
+  }
+
+  #[test]
+  fn split_projection_omits_duplicate_child1_vk_only_when_equal() {
+    let encode_single_claim = |words: &[u64]| -> Vec<u8> {
+      let mut out = Vec::with_capacity((2 + words.len()) * 8);
+      out.extend_from_slice(&1u64.to_le_bytes());
+      out.extend_from_slice(&(words.len() as u64).to_le_bytes());
+      for &w in words {
+        out.extend_from_slice(&w.to_le_bytes());
+      }
+      out
+    };
+    let args = [0u64; 16];
+    let allowed = vec![11u8, 12];
+    let vk0 = vec![0xAAu8, 0xBB, 0xCC];
+    let vk1 = vec![0xDDu8, 0xEE];
+    let dig0 = [1u64, 2, 3, 4, 5, 6, 7, 8];
+    let dig1 = [9u64, 10, 11, 12, 13, 14, 15, 16];
+    let mut k0_claim_words = vec![1u64, 0];
+    k0_claim_words.extend_from_slice(&dig0);
+    let mut k1_claim_words = vec![1u64, 0];
+    k1_claim_words.extend_from_slice(&[0u64; 8]);
+    k1_claim_words.extend_from_slice(&dig1);
+    let c0_k0 = encode_single_claim(&k0_claim_words);
+    let c0_k1 = encode_single_claim(&k1_claim_words);
+    let p0 = vec![0x10u8, 0x11];
+    let p1 = vec![0x20u8, 0x21];
+    let pre0 = vec![0x30u8];
+    let pre1 = vec![0x31u8];
+    let out_claim = vec![0x40u8];
+
+    // Shape 13 (`kinds = [0, 0]`): child 0 and child 1 share `vk0` -> slot 4 omitted.
+    let same_slots = project_split_bytes(
+      &args,
+      [
+        (6u64, &[0u64][..], &[13u8][..]),
+        (3, &[0], allowed.as_slice()),
+        (1, &[0], vk0.as_slice()),
+        (2, &[0], c0_k0.as_slice()),
+        (0, &[0], p0.as_slice()),
+        (2, &[1], c0_k0.as_slice()),
+        (0, &[1], p1.as_slice()),
+        (4, &dig0, pre0.as_slice()),
+        (2, &[2], out_claim.as_slice()),
+      ],
+    )
+    .unwrap();
+    assert_eq!(same_slots[1], vk0);
+    assert!(same_slots[4].is_empty());
+    assert_eq!(same_slots[2], c0_k0);
+    assert_eq!(same_slots[3], p0);
+    assert_eq!(same_slots[5], c0_k0);
+    assert_eq!(same_slots[6], p1);
+
+    // Shape 14 (`kinds = [1, 0]`): child 0 uses `vk1` and child 1 uses `vk0` -> both preserved.
+    let diff_slots = project_split_bytes(
+      &args,
+      [
+        (6u64, &[0u64][..], &[14u8][..]),
+        (3, &[0], allowed.as_slice()),
+        (1, &[0], vk0.as_slice()),
+        (1, &[1], vk1.as_slice()),
+        (2, &[0], c0_k1.as_slice()),
+        (0, &[0], p0.as_slice()),
+        (2, &[1], c0_k0.as_slice()),
+        (0, &[1], p1.as_slice()),
+        (4, &dig1, pre0.as_slice()),
+        (4, &dig0, pre1.as_slice()),
+        (2, &[2], out_claim.as_slice()),
+      ],
+    )
+    .unwrap();
+    assert_eq!(diff_slots[1], vk1);
+    assert_eq!(diff_slots[4], vk0);
+  }
+
+  #[test]
+  fn split_projection_with_fixed_ixvm_omits_kind0_vk_channel() {
+    let encode_single_claim = |words: &[u64]| -> Vec<u8> {
+      let mut out = Vec::with_capacity((2 + words.len()) * 8);
+      out.extend_from_slice(&1u64.to_le_bytes());
+      out.extend_from_slice(&(words.len() as u64).to_le_bytes());
+      for &w in words {
+        out.extend_from_slice(&w.to_le_bytes());
+      }
+      out
+    };
+    let args = [0u64; 16];
+    let allowed = vec![11u8, 12];
+    let vk1 = vec![0xDDu8, 0xEE];
+    let dig0 = [1u64, 2, 3, 4, 5, 6, 7, 8];
+    let dig1 = [9u64, 10, 11, 12, 13, 14, 15, 16];
+    let mut k0_claim_words = vec![1u64, 0];
+    k0_claim_words.extend_from_slice(&dig0);
+    let mut k1_claim_words = vec![1u64, 0];
+    k1_claim_words.extend_from_slice(&[0u64; 8]);
+    k1_claim_words.extend_from_slice(&dig1);
+    let c0_k0 = encode_single_claim(&k0_claim_words);
+    let c0_k1 = encode_single_claim(&k1_claim_words);
+    let p0 = vec![0x10u8, 0x11];
+    let p1 = vec![0x20u8, 0x21];
+    let pre0 = vec![0x30u8];
+    let pre1 = vec![0x31u8];
+    let out_claim = vec![0x40u8];
+
+    // Shape 13 (`kinds = [0, 0]`) without channel `(1, 0)`:
+    let shape13 = [
+      (6u64, &[0u64][..], &[13u8][..]),
+      (3, &[0], allowed.as_slice()),
+      (2, &[0], c0_k0.as_slice()),
+      (0, &[0], p0.as_slice()),
+      (2, &[1], c0_k0.as_slice()),
+      (0, &[1], p1.as_slice()),
+      (4, &dig0, pre0.as_slice()),
+      (2, &[2], out_claim.as_slice()),
+    ];
+    assert!(project_split_bytes_with_mode(&args, shape13, false).is_err());
+    let fixed13 = project_split_bytes_with_mode(&args, shape13, true).unwrap();
+    assert!(fixed13[1].is_empty());
+    assert!(fixed13[4].is_empty());
+    assert_eq!(fixed13[2], c0_k0);
+    assert_eq!(fixed13[3], p0);
+    assert_eq!(fixed13[5], c0_k0);
+    assert_eq!(fixed13[6], p1);
+
+    // Shape 14 (`kinds = [1, 0]`) with only `(1, 1)` present:
+    let shape14 = [
+      (6u64, &[0u64][..], &[14u8][..]),
+      (3, &[0], allowed.as_slice()),
+      (1, &[1], vk1.as_slice()),
+      (2, &[0], c0_k1.as_slice()),
+      (0, &[0], p0.as_slice()),
+      (2, &[1], c0_k0.as_slice()),
+      (0, &[1], p1.as_slice()),
+      (4, &dig1, pre0.as_slice()),
+      (4, &dig0, pre1.as_slice()),
+      (2, &[2], out_claim.as_slice()),
+    ];
+    assert!(project_split_bytes_with_mode(&args, shape14, false).is_err());
+    let fixed14 = project_split_bytes_with_mode(&args, shape14, true).unwrap();
+    assert_eq!(fixed14[1], vk1);
+    assert!(fixed14[4].is_empty());
+
+    // Shape 10 (range leaf) without channel `(1, 0)`:
+    let shape10 = [
+      (6u64, &[0u64][..], &[10u8][..]),
+      (3, &[0], allowed.as_slice()),
+      (0, &[0], p0.as_slice()),
+      (0, &[1], p1.as_slice()),
+      (2, &[2], out_claim.as_slice()),
+    ];
+    assert!(project_split_bytes_with_mode(&args, shape10, false).is_err());
+    let fixed10 = project_split_bytes_with_mode(&args, shape10, true).unwrap();
+    assert!(fixed10[1].is_empty());
+    assert!(fixed10[4].is_empty());
   }
 }

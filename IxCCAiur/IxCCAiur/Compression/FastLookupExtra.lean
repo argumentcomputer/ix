@@ -2007,7 +2007,7 @@ private theorem circuitUnsegRomLksLoopCached_spec
             · simp only [hcond, h01, Bool.false_eq_true, ↓reduceIte]
               exact finishFull fc hfc
 
-private theorem analyzeVkCircuits_spec (circuits : SysCircuitList) (checkUnseg : Bool) :
+theorem analyzeVkCircuits_spec (circuits : SysCircuitList) (checkUnseg : Bool) :
     let adm := analyzeVkCircuits circuits checkUnseg
     lookupsCountOk circuits = (if adm.lookupsOk then 1 else 0) ∧
     circuitCallPullsOk circuits = (if adm.callPullsOk then 1 else 0) ∧

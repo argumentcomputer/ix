@@ -3,6 +3,7 @@ import IxCCAiur.BigNatLower
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.StructuredEntry
 import IxCCAiur.EntryBounds
+import IxCCAiur.DirectByteRead
 import IxCC.Src.AutoHints
 
 namespace IxCC.AiurBackend.RecursiveEntry
@@ -188,6 +189,63 @@ def attach (p : Generic.Program Nat) (source : Fir.Program) (exportIndex : Nat) 
     Except String (Generic.Program Nat) := do
   let some id := source.exports[exportIndex]? | throw "recursive verifier export missing"
   (← adapters p id exportIndex).foldlM install p
+
+/-- Witness slots of the recursive-verifier entry in root parameter order:
+key `(1, 0)`, claims `(2, 0)`, proof `(0, 0)`. -/
+def directSlots : List (String × Nat × Nat) :=
+  [("key", 1, 0), ("claims", 2, 0), ("proof", 0, 0)]
+
+private def directDigestParams : List (String × Lower.Ty) :=
+  ["allowed_digest", "out_claim_digest"].map (·, .array .field 8)
+
+private def directBridge (d : Layout) (id : Fir.FunId) : Fn :=
+  { name := "_recursive_inputs"
+    params := directDigestParams ++ directSlots.map (fun s => (s.1, .named d.bytes.enumName []))
+    result := .field
+    body := callE (funName id)
+      ([checkedDigest d "allowed_digest", checkedDigest d "out_claim_digest"] ++
+        directSlots.map (fun s => vE s.1)) }
+
+private def directWrapper (i : Nat) : Fn :=
+  let call := Lower.callE (qualified "_recursive_inputs")
+    ((["allowed_digest", "out_claim_digest"] ++ directSlots.map Prod.fst).map Lower.vE)
+  let done := Lower.letE "accepted" call
+    (Lower.seqE
+      (.builtin (.assertEq (Lower.assertion "witness wrapper assertion failed"))
+        [Lower.vE "accepted", Lower.litE 1])
+      (.tuple []))
+  { name := Lower.entryName i
+    params := directDigestParams
+    result := .tuple []
+    body := directSlots.foldr (fun (name, ch, key) body =>
+      Lower.letE name
+        (Lower.callE (qualified DirectByteRead.readSlotBytesName) [Lower.litE ch, Lower.litE key])
+        body) done }
+
+/-- Adapter functions installed by `attachDirect` for `d`, `id`, and `exportIndex`. -/
+def functionsDirect (d : Layout) (id : Fir.FunId) (exportIndex : Nat) : List Fn :=
+  if d.byteIsLimbs then
+    [ParamsEntry.checkU32Fn, byteConverter d, bridge d id, wrapper exportIndex]
+  else
+    [ParamsEntry.checkU32Fn, DirectByteRead.readBytesFn d.bytes,
+      DirectByteRead.readBlocksFn d.bytes, DirectByteRead.readSlotBytes d.bytes,
+      directBridge d id, directWrapper exportIndex]
+
+/-- Attach adapters for export `exportIndex`, reading each witness slot straight into the
+program's unboxed byte list via `DirectByteRead` when the root takes field-headed byte lists.
+Preserves the `Bytes::Stream` path when `streamDigestLayout` matches and falls back to `attach`
+when byte heads are limbs. -/
+def attachDirect (p : Generic.Program Nat) (source : Fir.Program) (exportIndex : Nat) :
+    Except String (Generic.Program Nat) := do
+  let some id := source.exports[exportIndex]? | throw "recursive verifier export missing"
+  match streamDigestLayout p id with
+  | .ok _ => attach p source exportIndex
+  | .error _ =>
+    let d ← layout p id
+    if d.byteIsLimbs then
+      attach p source exportIndex
+    else
+      (functionsDirect d id exportIndex).foldlM install p
 
 /-- The synthetic caller constrains inference to the Lean constructors used for this ABI.
 It only supplies shape information and never appears in the compiled program. -/
