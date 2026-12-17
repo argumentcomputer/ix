@@ -40,7 +40,7 @@ def checkFir (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
   checkEntry P cert plan 853 [stream] (.base (.nat 68174848))
     (.tcall 912 [.lit (.nat 65), .var 0]) &&
   checkHelper P 912 (StreamStrings.lastCode 912 pinned.cn pinned.cc pinned.cf pinned.ct) &&
-  checkEntry P cert plan 862 [stream, stream] (.base (.enum 9350))
+  checkEntry P cert plan 862 [stream, stream] (.base (.enum 9353))
     (.tcall 418 [.var 0, .var 1]) &&
   checkHelper P 418 (StreamStrings.eqCode 418 pinned.cn pinned.cc pinned.cf pinned.ct) &&
   checkEntry P cert plan 913 [stream, stream] stream
@@ -52,12 +52,12 @@ def unwrap (d : DataByteListDesc) (nm : String) : Expr :=
 def eqExpr (P : Program) (d : DataByteListDesc) : Expr :=
   .matchValue (.call "KernelPrim::bytestream_eq" (some [])
     [unwrap d "l100534", unwrap d "l100535"])
-    [(.literal 0, .construct (TypedRep.enumName 9350) (some []) (ctorName P pinned.cf) []),
-     (.wildcard, .construct (TypedRep.enumName 9350) (some []) (ctorName P pinned.ct) [])]
+    [(.literal 0, .construct (TypedRep.enumName 9353) (some []) (ctorName P pinned.cf) []),
+     (.wildcard, .construct (TypedRep.enumName 9353) (some []) (ctorName P pinned.ct) [])]
 
 def checkWrappers (P : Program) (fns : List Fn) : Bool :=
   let d := pinned.desc P
-  !Lower.hasDoubleColon (TypedRep.enumName 9350).toList &&
+  !Lower.hasDoubleColon (TypedRep.enumName 9353).toList &&
   checkFn fns (funName 852) ["l100162"]
     (.call "KernelPrim::bytestream_len" (some []) [unwrap d "l100162"]) &&
   checkFn fns (funName 853) ["l100168"]

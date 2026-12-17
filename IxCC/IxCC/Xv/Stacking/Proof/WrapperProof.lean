@@ -247,7 +247,7 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
   refine ⟨rfl, rfl, rfl, rfl, ⟨mf', ml, mpl, ?_⟩, ?_, hglob⟩
   · -- `main`'s running activation
     refine ⟨hfm, ⟨b0, codes0, post0, t0, hpos, rfl⟩, ⟨entryRegs_size args, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp,
-      ?_, ?_, ?_, hroom, ?_⟩
+      ?_, ?_, ?_, hroom, ?_, X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩
     · intro r hr v hv
       obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
       have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri

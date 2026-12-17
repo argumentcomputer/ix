@@ -55,10 +55,16 @@ import IxCCGrounding.LimbWord
 import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
 import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatRepModel
+import IxCCGrounding.NatRepStmt
 import IxCCGrounding.Guess
 import IxCCGrounding.Fence
 import IxCCGrounding.RootCheckExt
+import IxCCGrounding.StrRoot
+import IxCCGrounding.StrUtf8
 import IxCCGrounding.Forward
 import IxCCGrounding.CsimpQuot
 import IxCCGrounding.ByteRoot
 import IxCCGrounding.LetTyped
+import IxCCGrounding.BigNatL
+import IxCCGrounding.NatEntryRoot

@@ -5,9 +5,11 @@ import IxCC.X86.Exe.Layout
 # The shell of a standalone executable
 
 The code that runs a compiled root as a Linux process, written as a
-`Shell.Program` and encoded by the compiler's own encoder. It is trusted
-code: nothing here proves that it does what this note says
-(`docs/trusted-extern-ledger.md`).
+`Shell.Program` and encoded by the compiler's own encoder. What this note says
+it does is proved under the platform specifications (`Process.Loaded`,
+`Process.Syscall`, `Process.Step`; the same assumption as the machine shell's):
+`X86.Exe.Plain.plain_shell_sound` (`X86/Exe/Plain/Proof/Shell.lean`). That every
+row is a portable x86-64 row is `shell_allows_base` (below).
 
 **What it does, in order.**
 1. It confines the process before reading anything: `prctl(PR_SET_NO_NEW_PRIVS,
@@ -344,5 +346,17 @@ def shell (s : Spec) : Shell.Program :=
     -- writeStep (block 47)
     blk #[addR .rsi .rax, subR .rdx .rax] (jump B.write)]
   { blocks := body }
+
+/-- Every row of the plain (`--exe`) shell, its branches' flag producers included, is a portable
+x86-64 (base tier) row, whatever the layout and data it is built for. -/
+theorem shell_allows_base (s : Spec) : (shell s).allows .base = true := by
+  simp only [shell, Shell.Program.allows, List.all_cons, List.all_nil, Bool.and_eq_true, and_true,
+    ins, movI, movR, ld, ld8, st, st8, addI, subI, addR, subR, call, cmpI, cmpR, ifNonzero, jump,
+    messageBlock, Shell.allows_mov_base, Shell.allows_alu_base, Shell.termAllows_compare_base]
+  repeat' apply And.intro
+  all_goals first
+    | exact True.intro
+    | rfl
+    | (split <;> first | rfl | simp only [Shell.termAllows_compare_base])
 
 end IxCC.X86.Exe

@@ -1,0 +1,15 @@
+{
+  "format": "ixcc-aiur-certified-bindings/1",
+  "bindings": [
+    {
+      "address": "b4b52dbaac350b19bde96f063e5db693c454fc177aa0c121d1c4cfc9c817df9e",
+      "intrinsic": "blake3.hash_words",
+      "lean_name": "IxCCAiur.IxVM.blake3PureWords"
+    },
+    {
+      "address": "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f",
+      "intrinsic": "ixvm.bytes.digest_words_eq",
+      "lean_name": "IxCCAiur.IxVM.Wire.digestWordsEq"
+    }
+  ]
+}

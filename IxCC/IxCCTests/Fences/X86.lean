@@ -4,6 +4,7 @@ import IxCC.X86.Table.Safe
 import IxCC.X86.Constructors
 import IxCC.X86.StreamEffects
 import IxCC.X86.ByteAgree
+import IxCC.X86.ByteMask
 import IxCC.X86.ByteBranch
 import IxCC.X86.ByteCall
 import IxCC.X86.ByteControl
@@ -322,3 +323,12 @@ object's text inside a file. -/
 
 /-- info: 'IxCC.X86.Decode.decodeAt_window' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Decode.decodeAt_window
+
+/-- info: 'IxCC.X86.ByteMask.call_congr_mapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.ByteMask.call_congr_mapped
+
+/-- info: 'IxCC.X86.ByteMask.call_ok_perms' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.ByteMask.call_ok_perms
+
+/-- info: 'IxCC.X86.ByteMask.bytes_of_mask_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.X86.ByteMask.bytes_of_mask_eq

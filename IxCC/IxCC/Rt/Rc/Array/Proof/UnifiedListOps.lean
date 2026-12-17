@@ -527,6 +527,7 @@ theorem wrapOfList_boxed_unified
           (placeAddr addresses H.size b) mem'
           (fun k => external k + refsIn k [.loc H.size])
           context base bump' limit slots' lists' ∧
+          ReservedKept slots slots' ∧
         ArrKindsPreserved H (H₁.alloc .rc (Own.Plain.arrBody vs)).2 addresses
           (placeAddr addresses H.size b) mem mem' ∧
         LiveArrKind (placeAddr addresses H.size b) mem' H.size k ∧
@@ -742,7 +743,7 @@ theorem wrapOfList_boxed_unified
           · subst hk'; rw [Own.Rc.dynCount_fresh H] at hb0; simp [Own.Plain.arrBody, hru]; omega
           · have hne' : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk' rfl
             simp [hk', hne', Own.Plain.arrBody, hru]; omega
-        obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial (show 0 < (hd0 :: vs').length by simp)
+        obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_kept hHok trivial (show 0 < (hd0 :: vs').length by simp)
           hstep halloc' hac hrelP hbnd hpost (fun ch hm => absurd rfl (hnlP _ hm ch)) hbal2
         have hakAll : ArrKindsPreserved H (H.alloc .rc (Own.Plain.arrBody (hd0 :: vs'))).2 addresses
             (placeAddr addresses H.size b) mem mem' :=
@@ -755,7 +756,7 @@ theorem wrapOfList_boxed_unified
             by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity],
             fun ch hm => absurd rfl (hnlP _ hm ch)⟩
         refine Or.inl ⟨H, b, mem', bump', slots', lists', 2 * rawXs.length + 3 + 1,
-          hinc0, rfl, ?_, hready', hakAll, hnewKind, placeAddr_new addresses H.size b, hHok2,
+          hinc0, rfl, ?_, hready', hkept', hakAll, hnewKind, placeAddr_new addresses H.size b, hHok2,
           fun l hl => by simp [placeAddr, Nat.ne_of_lt hl], hpost.readable, hpost.writable⟩
         refine returns1_of_star (lbl := 2) (env' := (env1 wL).insert 1 b) hfn rfl rfl (by arg_eval)
           (fun rest => ?_)
@@ -814,7 +815,7 @@ theorem wrapOfList_boxed_unified
               simp [Own.Plain.arrBody, hru]; omega
             · have hne' : ¬ RVal.loc H₁.size = RVal.loc k := fun e => by cases e; exact hk rfl
               simp only [hk, ↓reduceIte, hne', Own.Plain.arrBody, refsIn] at hb1 ⊢; omega
-          obtain ⟨slots', hready'⟩ := h1.install_fresh_arr hHok1 trivial
+          obtain ⟨slots', hkept', hready'⟩ := h1.install_fresh_arr_kept hHok1 trivial
             (show 0 < (hd0 :: vs').length by simp) hstep halloc' hac hrel hvb1 hpost hfl1 hbal2
           have htagI := h.incAll_liveTagPreserved hrel hdup hall hHok hinc
           have hak1 : ArrKindsPreserved H₁ (H₁.alloc .rc (Own.Plain.arrBody (hd0 :: vs'))).2 addresses
@@ -840,7 +841,7 @@ theorem wrapOfList_boxed_unified
               by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity],
               fun k hk => hvb1 (.loc k) hk⟩
           refine Or.inl ⟨H₁, b, mem', bump', slots', lists', 3 * xs.length + 4, hinc, hsz1, ?_,
-            hready', hakAll, hnewKind, placeAddr_new addresses H.size b, hHok2,
+            hready', hkept', hakAll, hnewKind, placeAddr_new addresses H.size b, hHok2,
             fun l hl => by simp [placeAddr, Nat.ne_of_lt hl],
             hpost.readable.trans hprotI.readable, hpost.writable.trans hprotI.writable⟩
           refine returns1_of_star (lbl := 2) (env' := (env1 wL).insert 1 b) hfn rfl rfl
@@ -1039,6 +1040,7 @@ private theorem toList_loop_unified
         ListInHeap H' nilCtor consCtor resVal bodyA.fields locs' ∧
         UnifiedAllocatorReady H' addresses' mem' (fun k => external k + refsIn k [resVal])
           context base bump' limit slots' lists' ∧
+          ReservedKept slots slots' ∧
         (∀ l r m b, l < H.size → H'.cell? l = some (.live r m b) →
           ∃ r0, H.cell? l = some (.live r0 m b)) ∧
         ArrKindsPreserved H H' addresses addresses' mem mem' ∧
@@ -1062,7 +1064,7 @@ private theorem toList_loop_unified
   | zero =>
     intro _ H addresses mem bump slots lists accVal accW locs e h hHok _ _ _ hlist haccW _ _ _ h2 h3
     refine Or.inl ⟨accVal, H, locs, accW, mem, bump, addresses, slots, lists, e,
-      rfl, by simpa using hlist, h, fun _ r _ _ _ hc => ⟨r, hc⟩, ArrKindsPreserved.refl H addresses mem,
+      rfl, by simpa using hlist, h, ReservedKept.refl slots, fun _ r _ _ _ hc => ⟨r, hc⟩, ArrKindsPreserved.refl H addresses mem,
       haccW, hHok, by omega, fun _ _ => rfl, rfl, rfl, h3, fun rest => ?_⟩
     exact star_br_true_fwd hok.toList rfl rfl rfl rfl (by arg_eval) (by arg_eval) (by decide)
       (evalArgs_nil _) rfl rfl (.refl _)
@@ -1071,7 +1073,7 @@ private theorem toList_loop_unified
       h hHok ⟨refsA, hcA⟩ haA haTag hlist haccW haccBnd haccLive h0 h2 h3
     have hjx : j < bodyA.fields.length := by omega
     obtain ⟨_, slotA, hsmA, hskA, haA', _, _, k0, capA, xs, hk0, hacA, hrelA⟩ :=
-      h.idle.live_arr hcA (by rw [hctorA]; rfl)
+      h.idle.live_arr hcA hctorA
     have haEq : a = slotA.address := Option.some.inj (haA.symm.trans haA')
     subst haEq
     have hkBox : k0 = .boxed := LiveArrKind.eq_of_arrCell haA' hacA ⟨slotA.address, haA', haTag⟩
@@ -1209,10 +1211,10 @@ private theorem toList_loop_unified
               simp [consBody, refsIn]
             simp only [hk, ↓reduceIte, hne', hrC, refsIn, Nat.add_zero] at hb1 ⊢; omega
         have hclsEq := (ListLayout.cons_layout_ok hll ⟨hcons.2.1, hcons.2.2.1, hcons.2.2.2.1⟩).2.1
-        have hucell : UnifiedLiveCell addrs₂ ((mA.write .w64 (c + 8) xs[j]).write .w64 (c + 16) accW)
+        have hucell : UnifiedLiveCell (nc := nc) addrs₂ ((mA.write .w64 (c + 8) xs[j]).write .w64 (c + 16) accW)
             c 1 ListLayout.consCls consBody :=
           .ctor hcons.1 hclsEq.symm hliveCons
-        obtain ⟨slots2, hready2⟩ := h1.install_fresh_cell hHok1 hD.step
+        obtain ⟨slots2, hkept2, hready2⟩ := h1.install_fresh_cell_kept hHok1 hD.step
           (by decide) (by decide) hal3 hucell hfrCell hflCons hbal₂
         have hHok2 : HeapOk H₂ :=
           Own.Rc.heapOk_alloc hHok1 ⟨by simp [consBody, Fir.CtorInfo.arity, hcons.2.1, hcons.2.2.1],
@@ -1353,9 +1355,9 @@ private theorem toList_loop_unified
               exact ⟨1, consBody, by simpa [H₂, Own.AllocPol.mode] using Own.Proof.alloc_cell .rc H₁ consBody⟩)
             (by env_lookup) (by env_lookup) (by env_lookup) with
           ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists', e',
-            hstepTail, hlist', hready', hliveTail, hakTail, hresW, hHok', hszTail, holdAddr', hrd', hwr', he3', hrunTail⟩ | hfailTail
+            hstepTail, hlist', hready', hkept', hliveTail, hakTail, hresW, hHok', hszTail, holdAddr', hrd', hwr', he3', hrunTail⟩ | hfailTail
         · refine Or.inl ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists', e',
-            ?_, hlist', hready', ?_, ?_, hresW, hHok', by omega, ?_,
+            ?_, hlist', hready', hkept2.trans hkept', ?_, ?_, hresW, hHok', by omega, ?_,
             hrd'.trans (hfrCell.readable.trans hprot1.readable),
             hwr'.trans (hfrCell.writable.trans hprot1.writable),
             he3', fun rest => star_cast ((hstepOne rest).trans (hrunTail rest)) (by omega)⟩
@@ -1441,6 +1443,7 @@ private theorem toList_packed_loop_unified
         ListInHeap H' nilCtor consCtor resVal bodyA.fields locs' ∧
         UnifiedAllocatorReady H' addresses' mem' (fun k => external k + refsIn k [resVal])
           context base bump' limit slots' lists' ∧
+          ReservedKept slots slots' ∧
         (∀ l r m b, l < H.size → H'.cell? l = some (.live r m b) →
           ∃ r0, H.cell? l = some (.live r0 m b)) ∧
         ArrKindsPreserved H H' addresses addresses' mem mem' ∧
@@ -1455,16 +1458,18 @@ private theorem toList_packed_loop_unified
           (State.mk mem context ({ fn := toListFn, label := 1, pos := 0, env := e } :: rest))
           (2 * j)
           (State.mk mem' context ({ fn := toListFn, label := 3, pos := 0, env := e' } :: rest))) ∨
-      (∃ r : Sem.Resource, ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
-        Sem.Reaches (semStep P)
-          (State.mk mem context ({ fn := toListFn, label := 1, pos := 0, env := e } :: rest))
-          (clock + c) (.resource r)) := by
+      (∃ r : Sem.Resource, (r = .heap ∨ (r = .natOverflow ∧ pw = .w64 ∧
+          ∃ n, RVal.lit (.nat n) ∈ bodyA.fields ∧ 2 ^ 63 ≤ n)) ∧
+        ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+          Sem.Reaches (semStep P)
+            (State.mk mem context ({ fn := toListFn, label := 1, pos := 0, env := e } :: rest))
+            (clock + c) (.resource r)) := by
   intro j
   induction j with
   | zero =>
     intro _ H addresses mem bump slots lists accVal accW locs e h hHok _ _ _ hlist haccW _ _ _ h2 h3
     refine Or.inl ⟨accVal, H, locs, accW, mem, bump, addresses, slots, lists, e,
-      rfl, by simpa using hlist, h, fun _ r _ _ _ hc => ⟨r, hc⟩, ArrKindsPreserved.refl H addresses mem,
+      rfl, by simpa using hlist, h, ReservedKept.refl slots, fun _ r _ _ _ hc => ⟨r, hc⟩, ArrKindsPreserved.refl H addresses mem,
       haccW, hHok, by omega, fun _ _ => rfl, rfl, rfl, h3, fun rest => ?_⟩
     exact star_br_true_fwd htoList rfl (by simp [Ops.toList, ElemKind.isBoxed]) rfl rfl
       (by arg_eval) (by arg_eval) (by decide) (evalArgs_nil _) rfl rfl (.refl _)
@@ -1473,7 +1478,7 @@ private theorem toList_packed_loop_unified
       h hHok ⟨refsA, hcA⟩ haA haTag hlist haccW haccBnd haccLive h0 h2 h3
     have hjx : j < bodyA.fields.length := by omega
     obtain ⟨_, slotA, hsmA, hskA, haA', _, _, k0, capA, xs, _, hacA, hrelA⟩ :=
-      h.idle.live_arr hcA (by rw [hctorA]; rfl)
+      h.idle.live_arr hcA hctorA
     have haEq : a = slotA.address := Option.some.inj (haA.symm.trans haA')
     subst haEq
     have hkEq : k0 = .packed pw := LiveArrKind.eq_of_arrCell haA' hacA ⟨slotA.address, haA', haTag⟩
@@ -1594,10 +1599,10 @@ private theorem toList_packed_loop_unified
               simp only [consBody, refsIn] at hrJ ⊢; omega
             simp only [hk, ↓reduceIte, hne', hrC, refsIn, Nat.add_zero] at hb0 ⊢; omega
         have hclsEq := (ListLayout.cons_layout_ok hll ⟨hcons.2.1, hcons.2.2.1, hcons.2.2.2.1⟩).2.1
-        have hucell : UnifiedLiveCell addrs₂ ((mA.write .w64 (c + 8) wTag).write .w64 (c + 16) accW)
+        have hucell : UnifiedLiveCell (nc := nc) addrs₂ ((mA.write .w64 (c + 8) wTag).write .w64 (c + 16) accW)
             c 1 ListLayout.consCls consBody :=
           .ctor hcons.1 hclsEq.symm hliveCons
-        obtain ⟨slots2, hready2⟩ := h.install_fresh_cell hHok hD.step
+        obtain ⟨slots2, hkept2, hready2⟩ := h.install_fresh_cell_kept hHok hD.step
           (by decide) (by decide) hal3 hucell hfrCell hflCons hbal₂
         have hHok2 : HeapOk H₂ :=
           Own.Rc.heapOk_alloc hHok ⟨by simp [consBody, Fir.CtorInfo.arity, hcons.2.1, hcons.2.2.1],
@@ -1661,10 +1666,10 @@ private theorem toList_packed_loop_unified
               exact ⟨1, consBody, by simpa [H₂, Own.AllocPol.mode] using Own.Proof.alloc_cell .rc H consBody⟩)
             (by env_lookup) (by env_lookup) (by env_lookup) with
           ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists', e',
-            hstepTail, hlist', hready', hliveTail, hakTail, hresW, hHok', hszTail, holdAddr', hrd', hwr', he3', hrunTail⟩ |
-          ⟨r, hfailTail⟩
+            hstepTail, hlist', hready', hkept', hliveTail, hakTail, hresW, hHok', hszTail, holdAddr', hrd', hwr', he3', hrunTail⟩ |
+          ⟨r, hrTail, hfailTail⟩
         · refine Or.inl ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists', e',
-            ?_, hlist', hready', ?_, ?_, hresW, hHok', by omega, ?_,
+            ?_, hlist', hready', hkept2.trans hkept', ?_, ?_, hresW, hHok', by omega, ?_,
             hrd'.trans hfrCell.readable, hwr'.trans hfrCell.writable,
             he3', fun rest => star_cast ((hstepOne rest).trans (hrunTail rest)) (by omega)⟩
           · rw [hrevStep]
@@ -1680,13 +1685,13 @@ private theorem toList_packed_loop_unified
           · intro l hl
             rw [holdAddr' l (by omega)]
             simp [addrs₂, placeAddr, show l ≠ H.size by omega]
-        · refine Or.inr ⟨r, fun rest => ?_⟩
+        · refine Or.inr ⟨r, hrTail, fun rest => ?_⟩
           obtain ⟨cTail, hTail⟩ := hfailTail rest
           refine ⟨2 + cTail, fun clock => ?_⟩
           have hcomb := Sem.Reaches.star (hstepOne rest) (hTail clock)
           simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hcomb
       · have hav0 : cellAvail lists bump limit ListLayout.consCls = 0 := by omega
-        refine Or.inr ⟨.heap, fun rest => ⟨1, fun clock => ?_⟩⟩
+        refine Or.inr ⟨.heap, .inl rfl, fun rest => ⟨1, fun clock => ?_⟩⟩
         have hcall := reaches_call (lbl := 4) (pos := 2)
           (env := (((e.insert 4 (UInt64.ofNat j)).insert 5 xs[j]).insert 6 (xs[j] <<< 1)).insert 7 wTag) (rest := rest)
           (k := clock) htoList rfl (by simp [Ops.toList, ElemKind.isBoxed]) rfl (evalArgs_nil _) hok.consCell rfl
@@ -1699,7 +1704,16 @@ private theorem toList_packed_loop_unified
         have hgt : Ops.maxImm.toNat < xs[j].toNat := by rw [maxImm_toNat]; omega
         simp only [Cond.holds, X86.Width.truncate, X86.Width.mask, hu64Mask]
         exact decide_eq_true (UInt64.lt_iff_toNat_lt.mpr hgt)
-      refine Or.inr ⟨.natOverflow, fun rest => ⟨0, fun clock => ?_⟩⟩
+      have hbig : pw = .w64 ∧ ∃ n, RVal.lit (.nat n) ∈ bodyA.fields ∧ 2 ^ 63 ≤ n := by
+        obtain ⟨n, hv, hlt, hw⟩ := hrelJ
+        have hbits : 2 ^ pw.bits ≤ 2 ^ 64 :=
+          Nat.pow_le_pow_right (by decide) (by cases pw <;> decide)
+        have hn : xs[j].toNat = n := by rw [hw]; exact u64_toNat_ofNat_lt (by omega)
+        refine ⟨?_, n, by rw [← hv]; exact List.getElem_mem hjx, by omega⟩
+        cases pw with
+        | w64 => rfl
+        | w8 | w16 | w32 => simp only [X86.Width.bits] at hlt; omega
+      refine Or.inr ⟨.natOverflow, .inr ⟨rfl, hbig⟩, fun rest => ⟨0, fun clock => ?_⟩⟩
       have hto5 : Sem.Star (semStep P)
           (State.mk mem context ({ fn := toListFn, label := 1, pos := 0, env := e } :: rest)) 0
           (State.mk mem context (Frame.mk toListFn 5 0
@@ -1716,7 +1730,8 @@ any array `a.asArr H = some vs` of static kind `k` in `UnifiedAllocatorReady`:
   unchanged.
 * Non-empty array (`0 < vs.length`): calls `Ops.toList` at static kind `k` (ZERO tag load, ZERO
   3-way dispatch) and either returns a fresh boxed linked list matching `allocList` + `ListInHeap`
-  with `ArrKindsPreserved`, OR halts with `.resource r` (`.heap` or `.natOverflow`). -/
+  with `ArrKindsPreserved`, OR halts with `.resource .heap`, or with `.resource .natOverflow` only
+  at `.packed .w64` with an element from `2^63` on. -/
 theorem wrapToList_boxed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true)
@@ -1743,6 +1758,7 @@ theorem wrapToList_boxed_unified
       UnifiedAllocatorReady H' addresses' mem'
         (fun k => external k + refsIn k [resVal])
         context base bump' limit slots' lists' ∧
+        ReservedKept slots slots' ∧
       ArrKindsPreserved H H' addresses addresses' mem mem' ∧
       valueWord addresses' resVal = some resW ∧
       HeapOk H' ∧
@@ -1750,16 +1766,18 @@ theorem wrapToList_boxed_unified
       (∀ l, l < H.size → addresses' l = addresses l) ∧
       mem'.readable = mem.readable ∧
       mem'.writable = mem.writable) ∨
-    (∃ r : Sem.Resource, ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
-      Sem.Reaches (semStep P)
-        (State.mk mem context ({ fn, label := 0, pos := 0, env := env1 wA } :: rest))
-        (clock + c) (.resource r)) := by
+    (∃ r : Sem.Resource, (r = .heap ∨ (r = .natOverflow ∧ k = .packed .w64 ∧
+        ∃ n, RVal.lit (.nat n) ∈ vs ∧ 2 ^ 63 ≤ n)) ∧
+      ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+        Sem.Reaches (semStep P)
+          (State.mk mem context ({ fn, label := 0, pos := 0, env := env1 wA } :: rest))
+          (clock + c) (.resource r)) := by
   rcases arrCell_of_asArr h hHok hc0 hwA has with
     ⟨rfl, rfl, rfl, hodd⟩ |
     ⟨l, refs, cap, k0, bodyA, slotA, xs, _, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl, heven, hacA, hrelA⟩
   · have hnilW := valueWord_nilCtor addresses hll hnil
     refine Or.inl ⟨.ctor0 nilCtor, H, [], ll.nilWord, mem, bump, addresses, slots, lists, 0,
-      rfl, .nil, ?_, h.congr_external (by funext k; simp [refsIn]),
+      rfl, .nil, ?_, h.congr_external (by funext k; simp [refsIn]), ReservedKept.refl slots,
       ArrKindsPreserved.refl H addresses mem, hnilW, hHok, by simp,
       fun _ _ => rfl, rfl, rfl⟩
     refine returns1_of_star (lbl := 1) (env' := env1 1) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -1802,21 +1820,21 @@ theorem wrapToList_boxed_unified
           (by rw [hlenEq]; unfold eInit toListEnv; env_lookup)
           (by unfold eInit toListEnv; env_lookup) with
         ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists', e',
-          hallocL, hlist', hready', _, hak', hresW, hHok', hsz', holdAddr', hrd', hwr', he3', hrunLoop⟩ | hfailLoop
+          hallocL, hlist', hready', hkept', _, hak', hresW, hHok', hsz', holdAddr', hrd', hwr', he3', hrunLoop⟩ | hfailLoop
       · rw [List.take_length] at hallocL
         have htoListRet : Returns1 P t.boxed.toList (toListEnv slotA.address) mem context
             (3 * bodyA.fields.length) resW mem' :=
           returns1_of_star (lbl := 3) (env' := e') hok.toList rfl rfl (by arg_eval)
             (fun rest => star_cast ((htoListEntry rest).trans (hrunLoop rest)) (by omega))
         refine Or.inl ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists',
-          3 * bodyA.fields.length + 1, hallocL, hlist', ?_, hready', hak', hresW, hHok', hsz',
+          3 * bodyA.fields.length + 1, hallocL, hlist', ?_, hready', hkept', hak', hresW, hHok', hsz',
           holdAddr', hrd', hwr'⟩
         refine returns1_of_star (lbl := 2) (env' := (env1 slotA.address).insert 1 resW)
           hfn rfl rfl (by arg_eval) (fun rest => ?_)
         refine star_cast ((htoBlk2 rest).trans (c' := 3 * bodyA.fields.length + 1) ?_) (by omega)
         exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl
           (evalArgs1 (by unfold env1; arg_eval)) hok.toList rfl htoListRet (.refl _) (by omega)
-      · refine Or.inr ⟨.heap, fun rest => ?_⟩
+      · refine Or.inr ⟨.heap, .inl rfl, fun rest => ?_⟩
         obtain ⟨cLoop, hLoop⟩ := hfailLoop
           ({ fn, label := 2, pos := 1, env := env1 slotA.address, dsts := [1] } :: rest)
         refine ⟨cLoop + 1, fun clock => ?_⟩
@@ -1854,22 +1872,23 @@ theorem wrapToList_boxed_unified
           (by rw [hlenEq]; unfold eInit toListEnv; env_lookup)
           (by unfold eInit toListEnv; env_lookup) with
         ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists', e',
-          hallocL, hlist', hready', _, hak', hresW, hHok', hsz', holdAddr', hrd', hwr', he3', hrunLoop⟩ |
-        ⟨r, hfailLoop⟩
+          hallocL, hlist', hready', hkept', _, hak', hresW, hHok', hsz', holdAddr', hrd', hwr', he3', hrunLoop⟩ |
+        ⟨r, hrLoop, hfailLoop⟩
       · rw [List.take_length] at hallocL
         have htoListRet : Returns1 P (t.forKind (.packed pw)).toList (toListEnv slotA.address) mem context
             (2 * bodyA.fields.length) resW mem' :=
           returns1_of_star (lbl := 3) (env' := e') htoListFn rfl rfl (by arg_eval)
             (fun rest => star_cast ((htoListEntry rest).trans (hrunLoop rest)) (by omega))
         refine Or.inl ⟨resVal, H', locs', resW, mem', bump', addrs', slots', lists',
-          2 * bodyA.fields.length + 1, hallocL, hlist', ?_, hready', hak', hresW, hHok', hsz',
+          2 * bodyA.fields.length + 1, hallocL, hlist', ?_, hready', hkept', hak', hresW, hHok', hsz',
           holdAddr', hrd', hwr'⟩
         refine returns1_of_star (lbl := 2) (env' := (env1 slotA.address).insert 1 resW)
           hfn rfl rfl (by arg_eval) (fun rest => ?_)
         refine star_cast ((htoBlk2 rest).trans (c' := 2 * bodyA.fields.length + 1) ?_) (by omega)
         exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl
           (evalArgs1 (by unfold env1; arg_eval)) htoListFn rfl htoListRet (.refl _) (by omega)
-      · refine Or.inr ⟨r, fun rest => ?_⟩
+      · refine Or.inr ⟨r, hrLoop.imp_right fun ⟨h1, h2, h3⟩ => ⟨h1, h2 ▸ rfl, h3⟩,
+          fun rest => ?_⟩
         obtain ⟨cLoop, hLoop⟩ := hfailLoop
           ({ fn, label := 2, pos := 1, env := env1 slotA.address, dsts := [1] } :: rest)
         refine ⟨cLoop + 1, fun clock => ?_⟩
@@ -1906,7 +1925,7 @@ theorem wrapOfList_spec
       ∀ v ∈ fs, ∃ n, v = .lit (.nat n) ∧ n < 2 ^ pw.bits) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) k .ofList H H' res addresses mem
-        (arrNextExternal external .ofList vs res) context base bump limit := by
+        (arrNextExternal external .ofList vs res) context base bump limit slots vs := by
   cases hlcEq : lc with
   | none =>
     subst hlcEq; rw [wrapOfList_spec_stuck] at heval; cases heval
@@ -1934,7 +1953,7 @@ theorem wrapOfList_spec
               (fun pw hkEq => hkElems pw hkEq vL rfl fs hasP) with
             ⟨rfl, hret0, hvw0⟩ |
             ⟨hpos, ⟨H₁, b, mem', bump', slots', lists', charges, hinc, hsz1, hret1,
-              hready', hak', hnewKind, hvw', _, holdAddr, hrd', hwr'⟩ | hfail⟩
+              hready', hkept', hak', hnewKind, hvw', _, holdAddr, hrd', hwr'⟩ | hfail⟩
           · simp only [Own.Plain.placeArr, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll,
               Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
             obtain ⟨rfl, rfl⟩ := heval
@@ -1942,7 +1961,7 @@ theorem wrapOfList_spec
               funext k'; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig,
                 arrResTokens, refsIn]
             exact ⟨w0, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, hret0,
-              h.congr_external hext.symm, by simpa [ArrResRel, arrOpRetWidth] using hvw0,
+              h.congr_external hext.symm, ReservedKept.refl slots, by simpa [ArrResRel, arrOpRetWidth] using hvw0,
               fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
           · obtain ⟨u0, us', husEq⟩ := List.exists_cons_of_ne_nil (l := fs)
               (by intro e; rw [e] at hpos; simp at hpos)
@@ -1962,9 +1981,9 @@ theorem wrapOfList_spec
               funext k'; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig,
                 arrResTokens, refsIn]
             exact ⟨w0, rfl, Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists',
-              charges, hret1, hready'.congr_external hext,
+              charges, hret1, hready'.congr_external hext, hkept',
               by simpa [ArrResRel, arrOpRetWidth] using hvw', holdAddr, hak', hnewKind, hrd', hwr'⟩⟩
-          · exact ⟨w0, rfl, Or.inr ⟨.heap, hfail⟩⟩
+          · exact ⟨w0, rfl, Or.inr ⟨.heap, .inl rfl, hfail⟩⟩
     | [], heval | _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
 /-- Unified `ArrCallOutcomeK` bridge for static-kind `wrapToList (t.forKind k) ll` against
@@ -1984,7 +2003,7 @@ theorem wrapToList_spec
     (hkCell : ∀ a, vs = [a] → ∀ l, a = .loc l → LiveArrKind addresses mem l k) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) k .toList H H' res addresses mem
-        (arrNextExternal external .toList vs res) context base bump limit := by
+        (arrNextExternal external .toList vs res) context base bump limit slots vs := by
   obtain ⟨hn1, hn2, hn3, hc1, hc2, hc3, hc4, hc5⟩ := hlc nilC consC rfl
   match vs, heval with
   | [a], heval =>
@@ -2008,7 +2027,8 @@ theorem wrapToList_spec
           rcases wrapToList_boxed_unified hok hll hfn h hHok ⟨hn1, hn2, hn3⟩
               ⟨hc1, hc2, hc3, hc4, hc5⟩ (hc0 a List.mem_cons_self) hw0 has (hkCell a rfl) with
             ⟨resVal, H₁, _, resW, mem', bump', addrs', slots', lists', charges,
-              hal', _, hret1, hready', hak', hresW, _, _, holdAddr, hrd', hwr'⟩ | hfail
+              hal', _, hret1, hready', hkept', hak', hresW, _, _, holdAddr, hrd', hwr'⟩ |
+              ⟨r, hrOk, hfail⟩
           · have hpr : (resVal, H₁) = pr := Option.some.inj (hal'.symm.trans hal)
             cases hpr
             have hext : (fun k' => external k' + refsIn k' [resVal]) =
@@ -2016,10 +2036,14 @@ theorem wrapToList_spec
               funext k'; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig,
                 arrResTokens, refsIn]
             exact ⟨w0, rfl, Or.inl ⟨resW, mem', bump', addrs', slots', lists', charges,
-              hret1, hready'.congr_external hext,
+              hret1, hready'.congr_external hext, hkept',
               by simpa [ArrResRel, arrOpRetWidth] using hresW, holdAddr, hak',
               by unfold ArrResKindOk; trivial, hrd', hwr'⟩⟩
-          · exact ⟨w0, rfl, Or.inr hfail⟩
+          · refine ⟨w0, rfl, Or.inr ⟨r, ?_, hfail⟩⟩
+            unfold ArrStopOk
+            rcases hrOk with hr | ⟨hr, hk, n, hmem, hn⟩
+            · exact .inl hr
+            · exact .inr ⟨hr, rfl, hk, a, fs, n, rfl, has, hmem, hn⟩
   | [], heval | _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
 end IxCC.Rt.Rc.Array

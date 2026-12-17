@@ -39,8 +39,6 @@
       "--anon",
       "--out",
       "{ixe}",
-      "--equations-out",
-      "{equations}",
       "{src}"
     ],
     "named": [
@@ -52,8 +50,6 @@
       "--equations",
       "--out",
       "{named}",
-      "--equations-out",
-      "{named-equations}",
       "{src}"
     ],
     "address": [
@@ -87,16 +83,10 @@
         "sha256": "50c87850347a5a5a26c6de11b3461a324a928ea156e01cc379651684edc95e42",
         "bytes": 2664649
       },
-      "equations": {
-        "path": "equations.json",
-        "sha256": "8b6816f1c03b4f2aac0434ea3ac37bae731786e766c1716eb02bfc72b2d598a1",
-        "equations": 46,
-        "failures": 0
-      },
       "named_env_sha256": "ffd08f1bce41897975ab991d2896102a05e713d4fb9eea32293c33b1f76313f2",
       "census": {
         "path": "census.json",
-        "sha256": "07072f6ea6a017c0c6f53dff30b7e91e6448a4c8b28ffecd849356cd851e7513"
+        "sha256": "4b3655c6dc6f46e94fe218722c5f80b577a45c84bfa4db638edb2987da297d84"
       },
       "roots": [
         {

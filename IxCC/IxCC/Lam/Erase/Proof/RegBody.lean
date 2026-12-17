@@ -125,6 +125,7 @@ theorem reg_wrapperBody (h : Head) (q : Profile) :
         have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
         have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
         subst hbfEq; subst hbtEq
+        refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
         refine CSound.bind (csound_registerArrayPins I wf hp) fun _ => ?_
         split
         · next body hbody =>
@@ -331,7 +332,7 @@ theorem erase_reg {p : Src.Program} {ch : Src.Relevance.Checked} {L : Program}
         · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
           exact (((CSound.decline_bind (I := Input.ofProgram p ch) (R := fun _ _ => False)) {} _ _
             e).2 (fun _ _ => True) fun _ _ _ => trivial).elim
-      · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+      · simp only [hha, Bool.false_eq_true, ↓reduceIte] at e
         exact afterPins {} e (CtorInv.empty _) (fun g hg => by cases hg) rfl
     split at hrun
     · next s₁ hs =>

@@ -58,7 +58,7 @@ private def recordedProgram? (target digest : String) : Option String :=
   let programs := match target with
     | "ixvm" => ["ixvm", "ixvm-a"]
     | "stark-export" => ["verifier", "aggregation"]
-    | "stark-export-fixed-ixvm" => ["aggregation-c"]
+    | "stark-export-fixed-ixvm" => ["aggregation-c", "aggregation-a"]
     | _ => []
   (Ix.FormalAiurKeys.text.splitOn "\n").findSome? fun line =>
     match line.splitOn " " with

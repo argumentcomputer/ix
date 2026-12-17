@@ -27,7 +27,7 @@ Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and 
 
 - **Standard axioms only:** Every certified theorem must depend exclusively on `[propext, Classical.choice, Quot.sound]`. Never introduce `sorry`, custom `axiom`, `native_decide`, or `bv_decide` into production or proof modules.
 - **Zero warnings:** Check changed Lean files with `-DwarningAsError=true` and replay new/modified theorem modules with `lake env lean --run Scripts/KernelReplay.lean --worker <Module>`.
-- **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `python3 Scripts/CheckSharedLakePins.py`).
+- **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `lean --run Scripts/CheckSharedLakePins.lean`).
 - **Source hygiene:** `Scripts/SourceHygiene.lean` bans retired compiler identifiers and private queue/handoff labels across the tree. Keep comments, docstrings, and docs factual and free of scratch-iteration notes.
 - **Never commit scratch artifacts:** Keep temporary files in `/tmp` or gitignored `plans/` directories; never stage multi-GB `fixed.bin` bundles or `.lane/` directories.
 
@@ -52,7 +52,7 @@ lake env lean --run Scripts/CheckNonVacuityWitnesses.lean --check
 lake env lean --run Scripts/CheckFormal.lean --self-test
 lake env lean --run Scripts/CheckFormalKeys.lean --self-test
 lake env lean --run Scripts/SourceHygiene.lean
-python3 Scripts/CheckSharedLakePins.py
+lean --run Scripts/CheckSharedLakePins.lean
 
 # Compiled theorem & binder inventory check (after theorem signature edits)
 lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckClaimTheorems.lean
@@ -80,10 +80,10 @@ lake env lean --run IxCC/tools/RecordLedgerPins.lean /tmp/ixcc-pins.json IxCC/do
 
 - `tools/formal-aiur.keys` pins `ixvm-a`, `ixvm-c`, `ixvm-c-pin`, `verifier`, `aggregation`, `aggregation-c`, six 1-hop `compiled-trace-v1` shrinker keys, and six 4-hop `lean-tiling2-v1` shrinker keys (their outer verifying keys and metadata are in `tools/ep1-tiling2/`, whose `manifest.json` says `"hops": 4`).
 - `Scripts/BuildEp1Tiling2Bundle.sh` builds the 4-hop `lean-tiling2-v1` bundle on CPU from an exported `aggregation-c` root (hop 1 is the wide `CompressWrap`; hops 2 and 3 are `FixedHop` circuits at `W=12`, within the `≤ 16` pull-lane limit; outer hop 4 is `W=20`, one narrow shard of at most `2^24` rows and one wide unit; the script passes `--lookup-group-size 4`, while the code default `DEFAULT_TILING2_LOOKUP_GROUP_SIZE` is 3). The bundle itself (`bundle.json`, hop packages, `fixed.bin`) is not committed.
-- `Scripts/VerifyEp1Elf.sh [--profile compact|balanced]` builds and Route-D verifies the standalone key-pinning EP1 verifier ELFs (`Ix/Cert/MultiStark/OuterCompiledPinned.lean`).
+- `lean --run Scripts/VerifyEp1Elf.lean [--profile compact|balanced]` builds and Route-D verifies the standalone key-pinning EP1 verifier ELFs (`Ix/Cert/MultiStark/OuterCompiledPinned.lean`).
 
 ## 5. Operational Notes (CPU / High-RAM Hosts)
 
-- **`mimalloc` arena retention in `ix`:** Because `.lake/build/bin/ix` links Lean's `mimalloc` as the global allocator (shared with Rust FFI), multi-hop CPU proving (`ix compress --stark --multihop`) should set `MIMALLOC_PURGE_DELAY=0 MIMALLOC_PURGE_DECOMMITS=1` so freed hop LDEs are returned to the OS immediately between hops.
-- **LDE spilling (`IX_SHRINK_SPILL_DIR`):** Production `lb=4` proving auto-spills LDEs to `~/.ix/cache/stark-spill`. On high-RAM CPU hosts (e.g. 512 GiB RAM with smaller root disk), pass `IX_SHRINK_SPILL_DIR=none` for `CheckFormalKeys.lean --update-tiling2` and 4-hop `ix compress --stark --multihop` (note that `v6-zk` preprocessed LDEs use `log_blowup + 1 = 5`, doubling preprocessed memory relative to non-ZK).
-- **Never bypass verification pins in production:** `--dev-keys` and `--allow-legacy` exist strictly for development / legacy demonstrations and print a warning that the proof is not a production one. Do not read `theorem: none` as that marker: in 0.5 the default production routes print it too ([claims.md](docs/claims.md)).
+- **`mimalloc` arena retention in `ix`:** Because `.lake/build/bin/ix` links Lean's `mimalloc` as the global allocator (shared with Rust FFI), multi-hop CPU proving (`ix compress --hops 4`) should set `MIMALLOC_PURGE_DELAY=0 MIMALLOC_PURGE_DECOMMITS=1` so freed hop LDEs are returned to the OS immediately between hops.
+- **LDE spilling (`IX_SHRINK_SPILL_DIR`):** Production `lb=4`/`lb=5` proving auto-spills LDEs to `~/.ix/cache/stark-spill`. On high-RAM CPU hosts (e.g. 512 GiB RAM with smaller root disk), pass `IX_SHRINK_SPILL_DIR=none` for `CheckFormalKeys.lean --update-tiling2` and 4-hop `ix compress --hops 4` (note that `v6-zk` preprocessed LDEs use `log_blowup + 1`, doubling preprocessed memory relative to non-ZK).
+- **Never bypass verification pins in production:** `--dev-keys` and `ix legacy` exist strictly for development / legacy demonstrations and print a warning that the proof is not a production one. Do not read `theorem: none` as that marker: in 0.5 the default production routes print it too ([claims.md](docs/claims.md)).

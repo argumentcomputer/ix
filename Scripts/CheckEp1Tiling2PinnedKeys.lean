@@ -45,7 +45,7 @@ A rotation of the tiling2 keys therefore fails here until the Lean pins are re-d
 `--print-pins` prints the four definitions to paste into
 `Ix/Cert/MultiStark/OuterTiling2CompiledPinned.lean`, computed from the key bytes; on a mismatch
 the literal of the failing pin is printed as well. The Route D pins of the ELFs
-(`Scripts/VerifyEp1Elf.sh --derive-pins`) follow from the Lean pins.
+(`Scripts/VerifyEp1Elf.lean --derive-pins`) follow from the Lean pins.
 
 ```
 lake build ep1-tiling2-pinned-keys
@@ -409,7 +409,7 @@ def run (args : List String) : IO UInt32 := do
     return 0
   IO.println "ep1-tiling2-pinned-keys: FAILED. After a key rotation re-pin \
     Ix/Cert/MultiStark/OuterTiling2CompiledPinned.lean (--print-pins), then re-derive the Route D \
-    pins and ELF digests (Scripts/VerifyEp1Elf.sh)."
+    pins and ELF digests (Scripts/VerifyEp1Elf.lean)."
   return 1
 
 end Scripts.CheckEp1Tiling2PinnedKeys

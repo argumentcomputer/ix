@@ -7,7 +7,7 @@ import IxCCCorrect.AdmitsKernel
 # The compiled object computes the kernel meaning (`IxCCCorrect.Compose`)
 
 The compiler's chain ends in "a value the object returns is the view of a value SrcEval returns"
-(`Recheck.sound`, `RcReplay.sound`); the grounding library's ends in "a value SrcEval returns
+(`Recheck.sound`, `RcReplay.soundUnified`); the grounding library's ends in "a value SrcEval returns
 denotes what the root applied to its arguments denotes". This module joins them, for a program the
 certificate checker accepted and `groundCheck` accepted:
 
@@ -31,7 +31,7 @@ and `rc_agrees` on the plain-RC path. Both go through one statement about the so
 | G2, G3, the target's key is root 0's | decided by `groundCheck` (`GroundOk`'s second and third conjuncts) |
 | G4, the application denotes | `Grounded.app_denotes` (`IxCCCorrect.GroundRoot`) |
 | G5, enumeration answers by address | decided by `groundCheck` (`ResultOk`) |
-| G6, `Admits` | `admits_of_ingress` |
+| G6, `Admits` | `admits_of_ingressHints` |
 
 ## G1 is false under `NeverWrong` alone
 
@@ -67,17 +67,17 @@ universe u
 /-! ## G6: `Admits`, from ingress -/
 
 /-- **`Admits` from ingress at the claim's limits**: ingress decodes the bytes and runs the
-kernel's tiered entry over the whole environment (`Recheck.ingress_parts`); the root and the role
+kernel's tiered entry over the whole environment (`Recheck.ingressHints_parts`); the root and the role
 table are compared by the checker. Since the owner-approved restatement, through IxCK's acceptance
 (`admits_of_accept`: the reading of the accepted environment, and its model). -/
-theorem admits_of_ingress {claim : Claim} {envBytes : ByteArray} {equations : Lean.Json}
+theorem admits_of_ingressHints {claim : Claim} {envBytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {inp : Recheck.Input}
-    (h : Recheck.ingress envBytes equations roots claim.kernelLimits = .ok inp)
+    (h : Recheck.ingressHints envBytes hints roots claim.kernelLimits = .ok inp)
     (henv : inp.env.root = claim.env)
     (hrole : inp.env.bindingAddress = some claim.roleTable)
     (hkey : keyOf inp.kernel.acc claim.target ≠ none) :
     Admits.{u} claim envBytes inp.kernel.acc := by
-  obtain ⟨hdec, hacc, -⟩ := Recheck.ingress_parts h
+  obtain ⟨hdec, hacc, -⟩ := Recheck.ingressHints_parts h
   exact admits_of_accept ⟨inp.env, hdec, henv, hrole, hacc, hkey⟩
 
 /-! ## G1: the observation bridge, at canonical forms -/
@@ -85,7 +85,7 @@ theorem admits_of_ingress {claim : Claim} {envBytes : ByteArray} {equations : Le
 /-- The compiler observes a literal as its number. -/
 theorem obsOf_lit (I : Lam.Erase.Input) (n : Nat) : obsOf I (Value.lit n) = some (.nat n) := by
   show (IxCC.Lam.Erase.eraseVal I (Value.lit n)).bind IxCC.Lam.Erase.Proof.obsV = some (.nat n)
-  simp [IxCC.Lam.Erase.eraseVal, IxCC.Lam.Erase.Proof.obsV]
+  simp [IxCC.Lam.Erase.eraseVal_eq_lit, IxCC.Lam.Erase.Proof.obsV]
 
 /-- The compiler's observation of a field-less value of a level-monomorphic constructor depends
 neither on the levels nor on the parameters the value carries. -/
@@ -94,7 +94,7 @@ theorem obsOf_con {I : Lam.Erase.Input} {c : CId} (h : I.lvls c = 0) (ls : Level
   show (IxCC.Lam.Erase.eraseVal I (Value.con c ls ps [])).bind IxCC.Lam.Erase.Proof.obsV =
     (IxCC.Lam.Erase.eraseVal I (Value.con c [] [] [])).bind IxCC.Lam.Erase.Proof.obsV
   have hq : ∀ prof : IxCC.Src.Profile, IxCC.Src.Profile.normalize prof 0 = [] := fun _ => rfl
-  simp only [IxCC.Lam.Erase.eraseVal, h, hq]
+  simp only [IxCC.Lam.Erase.eraseVal_eq_con, h, hq]
 
 /-- **A view reports a number only as itself.** -/
 def ViewNat (view : View) : Prop :=
@@ -114,7 +114,7 @@ theorem viewNat_viewOf (T : List Lam.CtorInfo) (tys : Nat → Option (Rt.Sig × 
     | nat =>
       simp only [Option.bind_some, Rt.tagify, Option.map_some, Option.some.injEq] at h
       exact h.symm
-    | ind i => simp [Rt.tagify] at h
+    | ind _ | arr _ => simp [Rt.tagify] at h
 
 /-- The plain-RC path's view (`RcReplay.treeViewOf`). -/
 theorem viewNat_treeViewOf (T : List Lam.CtorInfo) (tys : Nat → Option (Rt.Sig × Rt.FoTy))
@@ -131,7 +131,7 @@ theorem viewNat_treeViewOf (T : List Lam.CtorInfo) (tys : Nat → Option (Rt.Sig
       simp only [Option.bind_some, IxCC.Rt.Rc.Procs.Readback.treeView, Option.map_some,
         Option.some.injEq] at h
       exact h.symm
-    | ind i => simp [IxCC.Rt.Rc.Procs.Readback.treeView] at h
+    | ind _ | arr _ => simp [IxCC.Rt.Rc.Procs.Readback.treeView] at h
 
 /-! ## The source run, read off the checked program -/
 

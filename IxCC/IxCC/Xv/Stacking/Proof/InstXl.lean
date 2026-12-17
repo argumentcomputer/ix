@@ -84,7 +84,7 @@ theorem slotReads_congr {c c' : Core} (h : ∀ r, c.readReg r = c'.readReg r) :
   | _ :: _, [] => rfl
   | s :: ss, a :: as => by
       simp only [slotReads, slotReads_congr h ss as]
-      cases a <;> simp [Arg.access, eval_congr h]
+      cases a <;> simp [Arg.accessBytes, eval_congr h]
 
 theorem slotWrites_congr {c c' : Core} (h : ∀ r, c.readReg r = c'.readReg r) :
     ∀ (ss : List Slot) (as : List Arg), slotWrites c ss as = slotWrites c' ss as
@@ -92,7 +92,7 @@ theorem slotWrites_congr {c c' : Core} (h : ∀ r, c.readReg r = c'.readReg r) :
   | _ :: _, [] => rfl
   | s :: ss, a :: as => by
       simp only [slotWrites, slotWrites_congr h ss as]
-      cases a <;> simp [Arg.access, eval_congr h]
+      cases a <;> simp [Arg.accessBytes, eval_congr h]
 
 /-- A row's footprint is read off the registers. -/
 theorem Foot.congr {c : FnCtx} {o : Op} {xs : List Arg} {mem : Memory} {core core' : Core} {U D : List Loc}
@@ -218,14 +218,14 @@ theorem fused_sim {c : FnCtx} {p q : Op} {pargs cargs : List (XArg Loc)} {defs :
         Bool.not_eq_true', List.any_eq_false] at hps'
       -- The row core Xl builds, against the machine's after the zeroing
       have hagree₀ : ∀ u ∈ (pb ++ qb).flatMap Bound.uses,
-          LocAgree c (pb ++ qb) ⟨Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, mem⟩ core_z u := by
+          LocAgree c (pb ++ qb) { registers := Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, memory := mem } core_z u := by
         intro u hu
         obtain ⟨v, hv⟩ := readAll_some hread u hu
         have hzu' : ∀ r, u = .reg r → r ∉ zs := fun r e hr => hzu r hr (e ▸ hu)
         refine (uses_agree hcells ha hzNamed hnamed (hlocU u hu) hzu' hv).keep
           (fun r e => ⟨rfl, hz₂ r (hzu' r e)⟩) (fun _ => rfl) (hz₂ _ hzsp) rfl rfl (by rw [hz₃]) (by rw [hz₃])
           (fun m _ i _ => by rw [hz₃])
-      have h15₀ : (⟨Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, mem⟩ : Core).readReg .r15 =
+      have h15₀ : ({ registers := Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, memory := mem } : Core).readReg .r15 =
           core_z.readReg .r15 := by
         rw [hz₂ _ hz15, ha.ctxReg]; exact Xl.rowRegisters_r15 regs fr ctx (xlTable (pb ++ qb)) zs
       obtain ⟨core₁, hp₂, outP, hWP, hW₁P, hCWP, -, hCAP, -, hstackP⟩ :=
@@ -445,24 +445,24 @@ theorem movRR_foot (d s : GPR) (core : Core) :
     Op.reads { mn := .mov, w := .w64, form := .MR } [.reg d, .reg s] core = [] ∧
       Op.writes { mn := .mov, w := .w64, form := .MR } [.reg d, .reg s] core = [] := by
   simp [Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.movDesc, Table.rmSlot, Table.regSlot, slotReads,
-    slotWrites, Arg.access]
+    slotWrites, Arg.accessBytes]
 
 theorem load64_foot (d : GPR) (m : MemAddr) (core : Core) :
     Op.reads { mn := .mov, w := .w64, form := .RM } [.reg d, .mem m.normalize] core = [⟨m.eval core, 8⟩] ∧
       Op.writes { mn := .mov, w := .w64, form := .RM } [.reg d, .mem m.normalize] core = [] := by
   simp [Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.movDesc, Table.rmSlot, Table.regSlot, slotReads,
-    slotWrites, Arg.access, MemAddr.normalize_eval, Width.bytes]
+    slotWrites, Arg.accessBytes, Slot.bytes, MemAddr.normalize_eval, Width.bytes]
 
 theorem store64_foot (m : MemAddr) (s : GPR) (core : Core) :
     Op.reads { mn := .mov, w := .w64, form := .MR } [.mem m.normalize, .reg s] core = [] ∧
       Op.writes { mn := .mov, w := .w64, form := .MR } [.mem m.normalize, .reg s] core = [⟨m.eval core, 8⟩] := by
   simp [Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.movDesc, Table.rmSlot, Table.regSlot, slotReads,
-    slotWrites, Arg.access, MemAddr.normalize_eval, Width.bytes]
+    slotWrites, Arg.accessBytes, Slot.bytes, MemAddr.normalize_eval, Width.bytes]
 
 theorem zero_foot (r : GPR) (core : Core) :
     Op.reads zeroRow [.reg r, .reg r] core = [] ∧ Op.writes zeroRow [.reg r, .reg r] core = [] := by
   simp [zeroRow, Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.arithDesc, Table.xorArith, Table.Arith.role,
-    Table.rmSlot, Table.regSlot, slotReads, slotWrites, Arg.access]
+    Table.rmSlot, Table.regSlot, slotReads, slotWrites, Arg.accessBytes]
 
 theorem gpr_ok {r : GPR} {r' : GPR} (h : gpr (.reg r) = .ok r') : Xl.reserved r = false ∧ r' = r := by
   simp only [gpr] at h
@@ -574,16 +574,96 @@ theorem move_sim {c : FnCtx} {dst src : Loc} {ins : List Instr} (hm : c.move dst
       subst hacc
       exact .inr ⟨rfl, dst, hdc, m, hcm, rfl⟩
 
+private theorem writeReg_xmms (core : Core) (w : Width) (r : GPR) (v : Word) :
+    (core.writeReg w r v).xmms = core.xmms := by
+  cases w <;> rfl
+
+/-- Scalar `writeSlots` never modifies `core.xmms`. -/
+theorem writeSlots_xmms (before : Core) :
+    ∀ (core : Core) (slots : List Slot) (args : List Arg) (res : List Word) {core' : Core},
+      writeSlots before core slots args res = .ok core' → core'.xmms = core.xmms
+  | core, [], _, _, core', h => by simp [writeSlots, pure, Except.pure] at h; rw [← h]
+  | core, _ :: _, [], _, core', h => by simp [writeSlots, pure, Except.pure] at h; rw [← h]
+  | core, slot :: slots, arg :: args, res, core', h => by
+      simp only [writeSlots] at h
+      cases hrole : slot.role with
+      | read | address =>
+        simp only [hrole] at h
+        exact writeSlots_xmms before core slots args res h
+      | write | readWrite =>
+        simp only [hrole, bind, Except.bind] at h
+        cases hs : arg.store before slot.width (res.headD 0) core with
+        | error e => rw [hs] at h; cases h
+        | ok core₁ =>
+          rw [hs] at h
+          have h1 : core₁.xmms = core.xmms := by
+            cases arg with
+            | reg r => simp [Arg.store, pure, Except.pure] at hs; subst hs; exact writeReg_xmms ..
+            | mem m =>
+              simp only [Arg.store, bind, Except.bind, pure, Except.pure] at hs
+              split at hs
+              · cases hs
+              · simp only [Except.ok.injEq] at hs; subst hs; rfl
+            | imm _ | xmm _ => simp [Arg.store] at hs; subst hs; rfl
+          exact (writeSlots_xmms before core₁ slots args res.tail h).trans h1
+
+/-- Scalar `writeImplicits` never modifies `core.xmms`. -/
+theorem writeImplicits_xmms :
+    ∀ (core : Core) (imps : List Implicit) (res : List Word),
+      (writeImplicits core imps res).xmms = core.xmms
+  | _, [], _ => rfl
+  | core, imp :: imps, res => by
+      simp only [writeImplicits]
+      split
+      · exact (writeImplicits_xmms _ imps res.tail).trans (writeReg_xmms ..)
+      · exact writeImplicits_xmms core imps res
+
+/-- Any scalar row (`vecSem = none`) leaves `core.xmms` unchanged. -/
+theorem Op.exec_xmms_of_vecSem_none {o : Op} (hv : (desc o).vecSem = none)
+    {args : List Arg} {core core' : Core} {fl fl' : ByteEval.Flags}
+    (hex : o.exec args core fl = .ok (core', fl')) :
+    core'.xmms = core.xmms := by
+  simp only [Op.exec, Op.run, hv, bind, Except.bind, pure, Except.pure] at hex
+  cases hi : o.inputs args core with
+  | error e => simp [hi, Except.mapError] at hex
+  | ok inputs =>
+    simp only [hi, Except.mapError] at hex
+    cases hs : (desc o).sem ⟨inputs, ByteEval.Flags.restrict (desc o).flagsIn fl⟩ with
+    | error e => simp [hs] at hex
+    | ok out =>
+      simp only [hs] at hex
+      cases hst : o.stage core out with
+      | error e => simp [hst] at hex
+      | ok staged =>
+        simp only [hst] at hex
+        have hstX : staged.xmms = core.xmms := by
+          unfold Op.stage at hst
+          cases hsk : (desc o).stack with
+          | none => simp [hsk, pure, Except.pure] at hst; subst hst; rfl
+          | pop => simp [hsk, pure, Except.pure] at hst; subst hst; rfl
+          | push =>
+            simp only [hsk, bind, Except.bind, pure, Except.pure] at hst
+            split at hst
+            · cases hst
+            · simp only [Except.ok.injEq] at hst; subst hst; rfl
+        cases hw : writeSlots core staged (desc o).slots args out.results with
+        | error e => simp [hw] at hex
+        | ok final =>
+          simp only [hw, Except.ok.injEq, Prod.mk.injEq] at hex
+          obtain ⟨rfl, -⟩ := hex
+          exact (writeImplicits_xmms final (desc o).implicit out.implicit).trans
+            ((writeSlots_xmms core staged (desc o).slots args out.results hw).trans hstX)
+
 /-- A zeroing: Xl and the stacked `xor r32, r32` both set the register to 0. -/
-theorem zero_sim {regs : Xl.Regs} {fr : Xl.Frame} {mem : Memory} {ctx : Word} {r : GPR}
-    {regs' : Xl.Regs} {fr' : Xl.Frame} {mem' : Memory}
-    (h : Xl.execInst regs fr mem ctx (.zero (.reg r)) = some (regs', fr', mem')) :
-    Xl.reserved r = false ∧ regs' = regs.set r (some 0) ∧ fr' = fr ∧ mem' = mem := by
-  obtain ⟨fl, hex⟩ := zero_exec r ⟨fun q => (regs.get q).getD 0, mem⟩ {}
+theorem zero_sim {regs : Xl.Regs} {fr : Xl.Frame} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {r : GPR}
+    {regs' : Xl.Regs} {fr' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (h : Xl.execInst regs fr xmms mem ctx (.zero (.reg r)) = some (regs', fr', xmms', mem')) :
+    Xl.reserved r = false ∧ regs' = regs.set r (some 0) ∧ fr' = fr ∧ xmms' = xmms ∧ mem' = mem := by
+  obtain ⟨fl, hex⟩ := zero_exec r { registers := fun q => (regs.get q).getD 0, memory := mem } {}
   cases hr : Xl.reserved r
   · simp [Xl.execInst, hr, execRows, execRow, hex, guard] at h
-    obtain ⟨rfl, rfl, rfl⟩ := h
-    exact ⟨rfl, by simp [Validate.readReg_setReg], rfl, rfl⟩
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, by simp [Validate.readReg_setReg], rfl, rfl, rfl⟩
   · simp [Xl.execInst, hr, guard, failure] at h
 
 end IxCC.Xv.Stacking.Proof

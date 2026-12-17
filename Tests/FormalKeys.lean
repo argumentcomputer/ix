@@ -37,6 +37,8 @@ private structure KeysArgs where
   withIxvmC : Bool := false
   aggrCPath? : Option String := none
   withAggrC : Bool := false
+  aggrAPath? : Option String := none
+  withAggrA : Bool := false
 
 private def parseKeysArgs : List String → Except String KeysArgs := go {}
 where
@@ -47,7 +49,9 @@ where
     | "--with-ixvm-c" :: rest => go { acc with withIxvmC := true } rest
     | "--aggr-c" :: path :: rest => go { acc with aggrCPath? := some path } rest
     | "--with-aggr-c" :: rest => go { acc with withAggrC := true } rest
-    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] (unexpected: {" ".intercalate other})"
+    | "--aggr-a" :: path :: rest => go { acc with aggrAPath? := some path } rest
+    | "--with-aggr-a" :: rest => go { acc with withAggrA := true } rest
+    | other => .error s!"usage: formal-keys [--export <dir>] [--ixvm-c <artifact.ixa> | --with-ixvm-c] [--aggr-c <artifact.ixa> | --with-aggr-c] [--aggr-a <artifact.ixa> | --with-aggr-a] (unexpected: {" ".intercalate other})"
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
@@ -141,6 +145,17 @@ def main (args : List String) : IO UInt32 := do
       let s ← fixedIxvmAggregationArtifact default registry cKey
       pure (some s)
     | none, false => pure none
+  let aggrASelected? : Option Selected ← match opts.aggrAPath?, opts.withAggrA with
+    | some path, _ => do
+      let s ← Selected.load registry path
+      pure (some s)
+    | none, true => do
+      let some (_, ixvmASel) := (targets.zip selected).find? (·.1 == .ixvm)
+        | throw (IO.userError "missing ixvm-a program for --with-aggr-a")
+      let aKey ← (← ixvmASel.system).key
+      let s ← fixedIxvmAggregationArtifact default registry aKey
+      pure (some s)
+    | none, false => pure none
   if let some dir := opts.exportDir? then
     IO.FS.createDirAll dir
     for (target, s) in targets.zip selected do
@@ -153,6 +168,13 @@ def main (args : List String) : IO UInt32 := do
     if let some s := ixvmCSelected? then
       let system ← s.system
       let name := FormalKeys.compiledIxvmProgram
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
+        (← system.fixedSource)
+      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+    if let some s := aggrASelected? then
+      let system ← s.system
+      let name := FormalKeys.ixvmAFixedAggrProgram
       IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
       IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
         (← system.fixedSource)
@@ -190,6 +212,16 @@ def main (args : List String) : IO UInt32 := do
           entry := cEntry
         }
     if target == .aggregation then
+      if let some ags := aggrASelected? then
+        let aSystem ← ags.system
+        let aEntry ← entryIndex .aggregation aSystem
+        let rawBytes ← IO.FS.readBinFile ags.path
+        pins := pins.push {
+          program := FormalKeys.ixvmAFixedAggrProgram
+          identity := toString (Address.blake3 rawBytes)
+          key := FormalKeys.keyDigest (← aSystem.key)
+          entry := aEntry
+        }
       if let some ags := aggrCSelected? then
         let aSystem ← ags.system
         let aEntry ← entryIndex .aggregation aSystem

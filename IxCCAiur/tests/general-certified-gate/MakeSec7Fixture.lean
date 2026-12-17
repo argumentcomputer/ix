@@ -1,7 +1,7 @@
 import IxCCAiur.IxonSchedule
 import IxCCAiur.CertifiedBindings23
 
-/-! Helper script for `general-certified-gate.sh` (`S8-02` negative controls):
+/-! Helper script for `GeneralCertifiedGate.lean` (`S8-02` negative controls):
 appends an unauthenticated §7 `CircuitMeta` trailer attaching `intrinsic := some "blake3.hash"`
 to a fresh 32-byte address onto `natCase.ixe`, and writes a mismatched allowlist JSON and a
 non-23 allowlist JSON into the test output directory. -/

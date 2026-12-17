@@ -14,7 +14,7 @@ object `ix compress` writes and names by its address (`Ixon.Proof.ser`, at
 `KEY` the outer key bytes of its profile
 (`lake exe ep1-pinned-keys --out DIR` writes `DIR/stark-<profile>.key.bin`). Writes
 `FRAME = encodeEp1Frame KEY claims payload`, the standard input of the pinned verifier ELF
-(`Scripts/VerifyEp1Elf.sh`; run it with `Scripts/Ep1/accept.sh`):
+(`Scripts/VerifyEp1Elf.lean`; run it with `Scripts/Ep1/Accept.lean`):
 - `payload` is the envelope's proof bytes after the 143-byte header, whose length field it must
   match (the check of `Ix.Cli.StarkShrinker.checkPayload`);
 - `claims` is the one 18-word claim of the recursive verifier's entry `0` over the header's inner

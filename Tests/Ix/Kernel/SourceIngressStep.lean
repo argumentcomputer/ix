@@ -128,7 +128,8 @@ def run (pre : Prelude .source) (env : Ix.Environment)
     (blocks : Ix.CondensedBlocks) (workers : Nat := 1) (progress : Bool := false)
     (evidence : Option (Ix.Kernel.Evidences .source) := none)
     (hints : Option (Std.HashMap (CName .source) Ix.Kernel.ReducibilityHint) := none)
-    (collapse : Option FiberMap := none) (lowerOnly : Bool := false) : IO Run := do
+    (collapse : Option FiberMap := none) (lowerOnly : Bool := false)
+    (persist : Bool := false) : IO Run := do
   let t0 ← IO.monoMsNow
   let groups ← IO.lazyPure fun _ => groupsOf env blocks
   let t1 ← IO.monoMsNow
@@ -272,11 +273,11 @@ def run (pre : Prelude .source) (env : Ix.Environment)
   let mut micros : Array Nat := Array.replicate groups.size 0
   let mut usedParallel := false
   if workers > 1 then
-    let mut feP : Ix.Kernel.FEnv .source := Ix.Kernel.mkFEnv Ix.Kernel.Env.empty
-    let mut csP : Ix.Kernel.Cached.CState .source := {}
+    let feRef ← IO.mkRef (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty : Ix.Kernel.FEnv .source)
+    let csRef ← IO.mkRef ({} : Ix.Kernel.Cached.CState .source)
     let mut posP : Nat := 0
-    let mut pendP : Array (Ix.Kernel.Cached.PendingCheck .source) := #[]
-    let mut pendOwners : Array (Option Nat) := #[]
+    let mut pendP : Array (Ix.Kernel.Cached.PendingCheck .source) := Array.mkEmpty prepared.size
+    let mut pendOwners : Array (Option Nat) := Array.mkEmpty prepared.size
     let mut failedP := failed
     let mut startedP := started
     let mut rowsP := rows
@@ -305,24 +306,30 @@ def run (pre : Prelude .source) (env : Ix.Environment)
               s!"fence: references the tier group {(names[t]!)[0]?.getD (.id .anonymous)}", 0⟩)
             continue
       let s0 ← IO.monoNanosNow
-      let before := feP.env
-      let oldPend := pendP.size
-      let stepRes ← IO.lazyPure fun _ =>
-        Ix.Kernel.Cached.annotDeclStep .verified ev (posP, feP, pendP) d csP
+      -- Move `fe` and `cs` out of their refs and invoke `annotDeclStep` directly
+      -- (without `IO.lazyPure`, whose closure holds `fe0` at RC >= 2) so
+      -- `FEnv.push` updates `fe.idx` in place at RC=1, and pass an empty
+      -- per-decl `pend` accumulator so `pendP` is never cloned per decl.
+      let fe0 ← feRef.modifyGet fun x => (x, Ix.Kernel.mkFEnv Ix.Kernel.Env.empty)
+      let cs0 ← csRef.modifyGet fun x => (x, {})
+      let before := fe0.env
+      let stepRes :=
+        Ix.Kernel.Cached.annotDeclStep .verified (md := .source) ev (posP, fe0, #[]) d cs0
       let us := ((← IO.monoNanosNow) - s0) / 1000
       match stepRes with
-      | .ok ((pos', fe', pend'), cs') =>
+      | .ok ((pos', fe', recPend), cs') =>
         posP := pos'
-        feP := fe'
-        pendP := pend'
-        csP := cs'
-        pendOwners := pendOwners ++ Array.replicate (pend'.size - oldPend) gi?
+        feRef.set fe'
+        csRef.set cs'
+        for pc in recPend do
+          pendP := pendP.push pc
+          pendOwners := pendOwners.push gi?
         if let some gi := gi? then
           microsP := microsP.set! gi (microsP[gi]! + us)
       | .error (e, _) =>
         posP := posP + 1
-        feP := Ix.Kernel.mkFEnv before
-        csP := {}
+        feRef.set (Ix.Kernel.mkFEnv before)
+        csRef.set {}
         match gi? with
         | some gi =>
           microsP := microsP.set! gi (microsP[gi]! + us)
@@ -331,23 +338,34 @@ def run (pre : Prelude .source) (env : Ix.Environment)
           rowsP := rowsP.set! gi (some ⟨gi, names[gi]!, kindOf groups[gi]!, o, why, microsP[gi]!⟩)
         | none =>
           IO.eprintln s!"source-ingress: prelude declaration {d.names.head?.getD (.id .anonymous)} failed: {e}"
+    let t4b ← IO.monoMsNow
+    let mut feP ← feRef.modifyGet fun x => (x, Ix.Kernel.mkFEnv Ix.Kernel.Env.empty)
+    csRef.set {}
+    if persist then
+      feP ← unsafe Runtime.markPersistent feP
+      pendP ← unsafe Runtime.markPersistent pendP
     let nextRef ← IO.mkRef 0
     let pendSize := pendP.size
+    let batchSize := 16
     let rec workerLoop (fuel : Nat) (acc : Array (Nat × Option (Ix.Kernel.CheckError .source) × Nat)) :
         IO (Array (Nat × Option (Ix.Kernel.CheckError .source) × Nat)) := do
       match fuel with
       | 0 => pure acc
       | fuel + 1 =>
-        let k ← nextRef.modifyGet fun a => (a, a + 1)
-        if k < pendSize then
-          let t0 ← IO.monoNanosNow
-          let r ← IO.lazyPure fun _ => match pendP[k]? with
-            | some pc => match Ix.Kernel.Cached.checkPending .verified feP pc {} with
-              | .ok _ => none
-              | .error e => some e
-            | none => some (.internal s!"check phase: no recorded check {k}")
-          let us := ((← IO.monoNanosNow) - t0) / 1000
-          workerLoop fuel (acc.push (k, r, us))
+        let lo ← nextRef.modifyGet fun a => (a, a + batchSize)
+        if lo < pendSize then
+          let hi := Nat.min pendSize (lo + batchSize)
+          let mut acc := acc
+          for k in [lo:hi] do
+            let t0 ← IO.monoNanosNow
+            let r ← IO.lazyPure fun _ => match pendP[k]? with
+              | some pc => match Ix.Kernel.Cached.checkPending .verified (md := .source) feP pc {} with
+                | .ok _ => none
+                | .error e => some e
+              | none => some (.internal s!"check phase: no recorded check {k}")
+            let us := ((← IO.monoNanosNow) - t0) / 1000
+            acc := acc.push (k, r, us)
+          workerLoop fuel acc
         else pure acc
     let mut tasks := #[]
     for _ in [0:workers] do
@@ -358,6 +376,8 @@ def run (pre : Prelude .source) (env : Ix.Environment)
         if r.isSome then phaseBFail := true
         if let some (some gi) := pendOwners[k]? then
           microsP := microsP.set! gi (microsP[gi]! + us)
+    if progress then
+      IO.eprintln s!"source-ingress: phaseA {t4b - t4e} ms, phaseB {(← IO.monoMsNow) - t4b} ms ({pendSize} pending)"
     unless phaseBFail do
       usedParallel := true
       checker := { fe := feP, cs := {}, pos := posP }

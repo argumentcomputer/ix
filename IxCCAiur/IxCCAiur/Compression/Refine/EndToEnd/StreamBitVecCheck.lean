@@ -19,8 +19,8 @@ def expr774 : Expr :=
 
 def expr775 (P : Program) : Expr :=
   .matchValue (.call "KernelPrim::bitvec_ult" (some []) [.var "l93817", .var "l93818", .var "l93819"])
-    [(.literal 0, .construct (TypedRep.enumName 9350) (some []) (ctorName P cf) []),
-     (.wildcard, .construct (TypedRep.enumName 9350) (some []) (ctorName P ct) [])]
+    [(.literal 0, .construct (TypedRep.enumName 9353) (some []) (ctorName P cf) []),
+     (.wildcard, .construct (TypedRep.enumName 9353) (some []) (ctorName P ct) [])]
 
 def check774 (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
   match P.fun? 775 with
@@ -39,7 +39,7 @@ def check775 (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn
     checkBool P cert && fd.params.map Prod.fst == [0,1,2] &&
     Driver.firCodeEq fd.body (firCodeBitVecUlt cf ct false) &&
     paramBigReps cert plan (bigFast P cert) 776 fd == [.bigNat, .bigNat, .bigNat] &&
-    retBigRep cert plan (bigFast P cert) 776 == .base (.enum 9350) &&
+    retBigRep cert plan (bigFast P cert) 776 == .base (.enum 9353) &&
     ScalarEncoder.checkFn fns (funName 776) ["l93817", "l93818", "l93819"] (expr775 P)
 
 end IxCC.AiurBackend.StreamBindings.BitVecCheck

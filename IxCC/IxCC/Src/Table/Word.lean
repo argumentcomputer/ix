@@ -182,7 +182,7 @@ def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := 
 /-- The operation of `statementWordOps` whose statement, for constant `f`, theorem `thm` states:
 how the table builder reads a `word` proposal whose subject has no pinned address. -/
 def statementWordOp? (p : Program) (f thm : CId) : Option WordOp := do
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm | none
+  let some (.thm .safe 0 ty _) := p.decl? thm | none
   unless ty.nodesLe maxTermNodes do none
   statementWordOps.find? fun op => (statementWordEqnType p op f).any (ty.eqv ·)
 
@@ -197,7 +197,7 @@ def checkStatementWord (p : Program) (f : CId) (op : WordOp) (thm : CId) : Excep
     | throw s!"word: the subject of {op.leanName .w64} is not a safe level-monomorphic definition"
   let some expected := statementWordEqnType p op f
     | throw s!"word: a constant the statement of {op.leanName .w64} names is absent"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw "word: the equation is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw "word: the equation was read by its statement; its proof is not in the program"
@@ -217,7 +217,7 @@ def checkWord (cfg : Config) (p : Program) (f : CId) (w : Width) (op : WordOp) (
     throw "word: the address is not the pinned one"
   let some expected := wordEqnType p w op
     | throw s!"word: a constant the statement of {op.leanName w} names is absent"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw "word: the equation is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw "word: the equation was read by its statement; its proof is not in the program"
@@ -330,7 +330,7 @@ def checkLimb (cfg : Config) (p : Program) (pins : Pinned.LimbPins) (f : CId) (o
     throw s!"limb: {op.leanName} address is not the pinned one"
   let some expected := limbEqnType p pins op
     | throw s!"limb: a constant the statement of {op.leanName} names is absent"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw "limb: the equation is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw "limb: the equation was read by its statement; its proof is not in the program"

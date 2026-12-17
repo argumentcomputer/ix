@@ -1067,6 +1067,7 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     home: Address,
     targets: Vec<Address>,
   }
+  let lit_index = crate::shard_claim::LitRoleIndex::of_env(env);
   let rows: Vec<ConstRow> = addrs
     .par_iter()
     .filter_map(|addr| {
@@ -1079,7 +1080,12 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
         _ => addr.clone(),
       };
       let mut targets = Vec::new();
-      crate::shard_claim::walk_edges(&c, &mut targets);
+      crate::shard_claim::walk_edges_with_lits(
+        addr,
+        &c,
+        &lit_index,
+        &mut targets,
+      );
       Some(ConstRow { addr: addr.clone(), home, targets })
     })
     .collect();
@@ -3963,27 +3969,50 @@ pub fn rebalance_static(
       best
     };
 
-    // First try direct `(hot, cold)`; if DAG dependencies block a long jump
-    // between non-adjacent shards, allow an adjacent step away from `hot` or
-    // toward `cold` that strictly lowers the hotter endpoint without raising
-    // `costs[hot]`.
+    // First try direct `(hot, cold)`. If F52 DAG dependencies block moving from
+    // `hot` straight to `cold`, scan all other shards `dst != hot` in ascending
+    // cost order (`costs[hot] - costs[dst] > 1% mean`) so `hot` can shed load
+    // to any legal cool target (including `hot - 1` or intermediate shards, not
+    // just the single neighbor toward `cold`). Every such move strictly lowers
+    // `costs[hot]`. Only if `hot` has no legal load-shedding move at all, try
+    // pulling load into `cold` from its warmer adjacent neighbor(s) without
+    // raising `costs[hot]`.
     let mut chosen: Option<(usize, usize, u32)> =
       best_legal_move(hot, cold).map(|(b, _, _)| (hot, cold, b));
+    if chosen.is_none() {
+      let mut targets: Vec<usize> = (0..num_shards)
+        .filter(|&dst| {
+          dst != hot && dst != cold && costs[hot] - costs[dst] > 0.01 * mean
+        })
+        .collect();
+      targets.sort_by(|&a, &b| costs[a].total_cmp(&costs[b]).then(a.cmp(&b)));
+      for dst in targets {
+        if let Some((b, _, _)) = best_legal_move(hot, dst) {
+          chosen = Some((hot, dst, b));
+          break;
+        }
+      }
+    }
     if chosen.is_none() && hot.abs_diff(cold) > 1 {
-      let mut adj_candidates: Vec<(usize, usize)> = Vec::with_capacity(2);
-      let hot_step = if hot > cold { hot - 1 } else { hot + 1 };
-      let cold_step = if cold < hot { cold + 1 } else { cold - 1 };
-      if costs[hot] - costs[hot_step] > 0.01 * mean {
-        adj_candidates.push((hot, hot_step));
+      let mut cold_srcs: Vec<usize> = Vec::with_capacity(2);
+      if cold > 0
+        && cold - 1 != hot
+        && costs[cold - 1] - costs[cold] > 0.01 * mean
+      {
+        cold_srcs.push(cold - 1);
       }
-      if cold_step != hot && costs[cold_step] - costs[cold] > 0.01 * mean {
-        adj_candidates.push((cold_step, cold));
+      if cold + 1 < num_shards
+        && cold + 1 != hot
+        && costs[cold + 1] - costs[cold] > 0.01 * mean
+      {
+        cold_srcs.push(cold + 1);
       }
-      for (src, dst) in adj_candidates {
-        if let Some((b, new_max, _)) = best_legal_move(src, dst)
+      cold_srcs.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]).then(a.cmp(&b)));
+      for src in cold_srcs {
+        if let Some((b, new_max, _)) = best_legal_move(src, cold)
           && new_max <= costs[hot]
         {
-          chosen = Some((src, dst, b));
+          chosen = Some((src, cold, b));
           break;
         }
       }
@@ -5261,6 +5290,57 @@ mod tests {
       again, 0,
       "second pass moved {again} blocks — bookkeeping drift"
     );
+  }
+
+  #[test]
+  fn rebalance_static_sheds_hot_load_to_other_direction_and_stays_dag_legal() {
+    // 4 shards where shard 1 is hot, shard 3 is cold, shard 2 is pinned by a
+    // chain into shard 3 and warmer than shard 0, while shard 0 is cool and
+    // legally reachable from shard 1 (opposite direction from cold!).
+    let mut b = ProfileBuilder::new();
+    // Block 0 (shard 0): small anchor
+    b.block(addr(1), 0, 1000, 1, OpCounts::default());
+    // Blocks 1..=5 (shard 1): movable backward to shard 0 (depend only on
+    // block 0; consumed by block 6 in shard 2, so blocked from cold shard 3).
+    for i in 2..=6u8 {
+      b.block(addr(i), 0, 8000, 1, OpCounts::default());
+      b.delta_edge(addr(i), addr(1));
+    }
+    // Block 6 (shard 2): anchor warmer than shard 0 but cooler than shard 1
+    b.block(addr(7), 0, 10000, 1, OpCounts::default());
+    for i in 2..=6u8 {
+      b.delta_edge(addr(7), addr(i));
+    }
+    // Block 7 (shard 3): tiny cold anchor
+    b.block(addr(8), 0, 500, 1, OpCounts::default());
+    b.delta_edge(addr(8), addr(7));
+    let p = b.finish();
+    let mut shard_of = vec![0, 1, 1, 1, 1, 1, 2, 3];
+    let before = static_predicted_costs(&p, &shard_of, 4);
+    let max_before = before.iter().copied().fold(0.0f64, f64::max);
+    let moves = rebalance_static(&p, &mut shard_of, 4);
+    assert!(moves > 0, "expected hot shard 1 to shed blocks to shard 0");
+    assert!(
+      shard_of[1..=5].contains(&0),
+      "expected at least one block from hot shard 1 to move to cool shard 0: {shard_of:?}"
+    );
+    let after = static_predicted_costs(&p, &shard_of, 4);
+    let max_after = after.iter().copied().fold(0.0f64, f64::max);
+    assert!(
+      max_after < max_before,
+      "max cost should decrease: {max_before} -> {max_after}"
+    );
+    // Strict F52 DAG order preserved on every edge.
+    for c in 0..p.num_blocks() as u32 {
+      for &prod in p.producers(c) {
+        assert!(
+          shard_of[prod as usize] <= shard_of[c as usize],
+          "DAG edge {prod} -> {c} violated"
+        );
+      }
+    }
+    // Idempotent fixed point.
+    assert_eq!(rebalance_static(&p, &mut shard_of, 4), 0);
   }
 
   #[test]
@@ -6834,5 +6914,70 @@ mod tests {
       ShardPlanConfig::with_max_record_bytes(share as u64).with_ixvm_a(true);
     assert_eq!(cfg_c.resolve_num_shards(&profile), c_shards);
     assert_eq!(cfg_a.resolve_num_shards(&profile), a_shards);
+  }
+
+  #[test]
+  fn static_block_profile_includes_lit_implicit_role_edges() {
+    use crate::constant::{Axiom, Constant};
+    use crate::env::RoleBinding;
+    use crate::expr::Expr;
+    use crate::role_table::{Role, RoleTable};
+    use std::sync::Arc;
+
+    let mut env = IxonEnv::new();
+    let string_mk = Address::hash(b"shard-lit-string-mk");
+    let str_user = Address::hash(b"shard-lit-str-user");
+    let str_blob = Address::hash(b"shard-lit-str-blob");
+
+    env.store_const(
+      string_mk.clone(),
+      Constant::with_tables(
+        IxonCI::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      str_user.clone(),
+      Constant::with_tables(
+        IxonCI::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Str(0)),
+        }),
+        vec![],
+        vec![str_blob],
+        vec![],
+      ),
+    );
+    let table_bytes = RoleTable {
+      version: 0,
+      bound: vec![(Role::StringOfList, string_mk.clone())],
+      evidence: vec![],
+    }
+    .to_bytes()
+    .expect("encode role table");
+    env.role_binding = Some(RoleBinding {
+      address: Address::hash(&table_bytes),
+      bytes: table_bytes.into(),
+    });
+
+    let profile = static_block_profile(&env);
+    let idx_of = |a: &Address| -> u32 {
+      (0..profile.num_blocks() as u32)
+        .find(|&i| profile.block(i).addr == *a)
+        .expect("block present")
+    };
+    let u_id = idx_of(&str_user);
+    let smk_id = idx_of(&string_mk);
+    assert!(
+      profile.producers(u_id).contains(&smk_id),
+      "Expr::Str block must depend on String.mk block in static_block_profile"
+    );
   }
 }

@@ -716,7 +716,7 @@ private def allocAssertOfCode : Nat → Ixon.AllocAssert
   | _ => .noAlloc
 
 private def defAssertsOfCode (c : Nat) : Ixon.DefAsserts :=
-  ⟨allocAssertOfCode (c % 4), decide (c / 4 = 1)⟩
+  { alloc := allocAssertOfCode (c % 4), boundedStack := decide (c / 4 = 1) }
 
 private theorem highNibble_eq_nat : ∀ n, n < 256 → (UInt8.ofNat n >>> 4) = (n / 16).toUInt8 := by
   decide +kernel
@@ -1028,7 +1028,8 @@ theorem get_definition_spec {bytes : List UInt8} {i : Nat}
       by simp only [Nat.add_assoc] at hrep3 ⊢; exact hrep3⟩
     unfold Ixon.getDefinition
     simp only [bind, EStateM.bind, hu8, hvalid, Bool.false_eq_true, ↓reduceIte,
-      hof, hunpack, hok1, hok2, hok3, pure, EStateM.pure]
+      Ixon.getDefAssertsExt, Ixon.DefAsserts.ofCode?_bit3 hof,
+      Ixon.DefAsserts.ofCodes?_of_ofCode? hof, hunpack, hok1, hok2, hok3, pure, EStateM.pure]
     simp only [Nat.add_assoc]
 
 /-- `IxonDeserialize::get_recursor_rule` at offset `i` refines `Ixon.getRecursorRule` and consumes

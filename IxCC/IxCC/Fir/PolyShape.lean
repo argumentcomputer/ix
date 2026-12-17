@@ -2438,31 +2438,6 @@ groups directly from `P` via `inferIndOf P` and runs `inferPolyPlanWith`. -/
 def inferPolyPlan (P : Program) : PolyPlan :=
   inferPolyPlanWith P (inferIndOf P)
 
-/-- Convenience entry point: infer a polyvariant plan and specialize `P`, together with
-the extended `indOf` classifier for `Fir.ShapeInfer`. -/
-def specializeWithInfer (P : Program) (baseIndOf : Src.CId → Option Src.CId) :
-    Except PolyError (Program × PolyPlan × (Src.CId → Option Src.CId)) := do
-  let plan := inferPolyPlanWith P baseIndOf
-  let P' ← specializeFir P plan
-  return (P', plan, plan.instMap.indOf baseIndOf)
-
 end Producer
-
-/-! ## Section 7: `ShapeCert` Unboxed-Container Diagnostics -/
-
-/-- Count the total number of `.any` field slots across all `DataDecl`s in a `ShapeCert`. -/
-def countAnyDataFields (cert : Fir.Shape.ShapeCert) : Nat :=
-  cert.datas.foldl (init := 0) fun acc D =>
-    D.ctors.foldl (init := acc) fun acc2 (_, fl) =>
-      acc2 + (fl.filter fun s => s == .any).length
-
-/-- Count the total number of listed `.any` variables across all functions in `cert`. -/
-def countAnyVars (P : Program) (cert : Fir.Shape.ShapeCert) : Nat :=
-  P.funList.foldl (init := 0) fun acc (f, fd) =>
-    let fsh := cert.fn f
-    let paramAnys := (fd.params.map (·.1)).foldl (init := 0) fun n v =>
-      if fsh.var v == .any then n + 1 else n
-    let retAny := if fsh.ret == .any then 1 else 0
-    acc + paramAnys + retAny
 
 end IxCC.Fir.PolyShape

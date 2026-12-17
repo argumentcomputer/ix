@@ -58,7 +58,8 @@ assuming export parameters are `< natLimit` (enforced by `main<i>`). -/
 def polyShapeInferConfig (baseIndOf : Src.CId → Option Src.CId) (plan : PolyPlan) :
     Fir.ShapeInfer.Config :=
   { indOf := plan.instMap.indOf baseIndOf
-    rootParam := .natLt natLimit }
+    rootParam := .natLt natLimit
+    narrow := false }
 
 /-- Untrusted producer pipeline: infer a `PolyPlan` for `P` using `baseIndOf`, validate and
 specialize via `specializeFir`, and run `Fir.ShapeInfer.run` with the specialized `indOf` map.

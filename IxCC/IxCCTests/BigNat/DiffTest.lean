@@ -617,11 +617,10 @@ def testStage2 (st : Stats) (r : Rng) : IO (Stats × Rng) := do
     let qDiv := IxCC.BigNat.div u v
     st ← check st (isWF qDiv && toNat qDiv == nu / nv)
       (fun _ => s!"BigNat.div small-q i={i}")
-    match divQuick1 u v with
-    | some qq =>
+    let qq := divQuick1 u v
+    if qq.size != 0 then
       st ← check st (isWF qq && toNat qq == nu / nv)
         (fun _ => s!"divQuick1 mismatch i={i}")
-    | none => pure ()
     -- Exercise in-place COW ops on freshly copied accumulators
     let (off, r5) := r.nextRange 5
     let (mWord, r6) := r5.next

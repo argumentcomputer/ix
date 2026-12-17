@@ -17,4 +17,7 @@ def text : String := include_str "tools/formal-aiur.keys"
 /-- The text of `tools/ixvm-c.pin.json`. -/
 def ixvmCPinText : String := include_str "tools/ixvm-c.pin.json"
 
+/-- The text of `tools/frontend.certified-bindings.json`. -/
+def frontendAllowlistText : String := include_str "tools/frontend.certified-bindings.json"
+
 end Ix.FormalAiurKeys

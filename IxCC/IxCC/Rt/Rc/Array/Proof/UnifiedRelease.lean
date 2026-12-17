@@ -1,3 +1,4 @@
+import IxCC.Rt.Rc.Array.Proof.UnifiedReleaseFrame
 import IxCC.Rt.Rc.Array.Proof.UnifiedHeap
 import IxCC.Rt.Rc.Array.Proof.DecArr
 import IxCC.Own.Rc.Reuse
@@ -318,7 +319,7 @@ private theorem dropAll_sameRefs_aux : ∀ (m n : Nat) (H : Heap nc) (ext : Nat 
                                     exact ihm _ (Nat.lt_of_lt_of_le (Nat.lt_trans (mass_dec_lt hc₁_in_H₂) hlt₂) hm)
                                       _ _ ext _ _ (Nat.le_refl _) (Nat.le_refl _)
                                       (hcomm ▸ balance_shared hc₂_in_H₁ hbm₁)
-                                      (fun k => by simp [mid₁, mid₂, refsIn_append, hr12 k])
+                                      (fun k => by simp [mid₁, mid₂, hr12 k])
             · have hwn : ∀ l, w ≠ RVal.loc l := fun l he => hwloc ⟨l, he⟩
               have hstep2 : dropAll H (w :: r₂) = dropAll H r₂ := by
                 rw [dropAll, releaseOne_nonloc hwn]
@@ -347,6 +348,11 @@ theorem dropAll_sameRefs {H : Heap nc} {ext : Nat → Nat} {ps₁ ps₂ : List R
 
 private def setSlotKind (slots : List Slot) (idx : Nat) (s : Slot) (k : SlotKind) : List Slot :=
   slots.set idx { s with kind := k }
+
+private theorem setSlotKind_kept {slots : List Slot} {idx : Nat} {s : Slot} {k : SlotKind}
+    (hidx : slots[idx]? = some s) (hs : s.kind = .reserved → False) :
+    ReservedKept slots (setSlotKind slots idx s k) :=
+  ReservedKept.set hidx hs _
 
 private theorem setSlotKind_valid {slots : List Slot} {idx : Nat} {s : Slot} {k : SlotKind}
     {P : Slot → Prop}
@@ -468,7 +474,7 @@ private theorem fields_live_of_free {heap : Heap nc} {external : Nat → Nat} {p
   rw [setCell_cell heap l .dead hl loc] at hloc
   by_cases hll : l = loc
   · subst hll; simp at hloc
-  · rw [if_neg hll] at hloc
+  · rw [ite_eq_right hll] at hloc
     obtain ⟨cr, cb, hch⟩ := hfl loc r b ch hloc hmem
     have hchne : l ≠ ch := by
       intro heq; subst heq
@@ -477,10 +483,10 @@ private theorem fields_live_of_free {heap : Heap nc} {external : Nat → Nat} {p
         simp [dynCount, setCell_cell heap l .dead hl l]
       rw [hdz] at hbf
       have hge := Own.Rc.refsIn_fields_le (H := setCell heap l .dead)
-        (by rw [setCell_cell heap l .dead hl loc, if_neg hll]; exact hloc) l
+        (by rw [setCell_cell heap l .dead hl loc, ite_eq_right hll]; exact hloc) l
       have hpos : 0 < refsIn l b.fields := Own.Rc.refsIn_pos hmem
       omega
-    exact ⟨cr, cb, by rw [setCell_cell heap l .dead hl ch, if_neg hchne]; exact hch⟩
+    exact ⟨cr, cb, by rw [setCell_cell heap l .dead hl ch, ite_eq_right hchne]; exact hch⟩
 
 private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap nc} {mem : Memory}
     {l : Nat} {body : Body} (hc : heap.cell? l = some (.live 1 .dyn body))
@@ -492,7 +498,7 @@ private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap nc}
   | cons f tail ih =>
     obtain ⟨hd, hcur, htl⟩ := hch
     have hne : l ≠ f.location := fun e => by subst e; rw [hc] at hd; cases hd
-    exact ⟨by rw [setCell_cell heap l .dead hl f.location, if_neg hne]; exact hd, hcur, ih htl⟩
+    exact ⟨by rw [setCell_cell heap l .dead hl f.location, ite_eq_right hne]; exact hd, hcur, ih htl⟩
 
 private theorem slot_write_protected
     {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -731,6 +737,7 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
         external none frames context base bump limit slots lists ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved (setCell heap l (.live (rc + 1) .dyn body)) addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       ∀ (rest : List Frame) (e : Env),
         e[1]? = some w → e[2]? = some (unifiedCursorHead frames) →
         ∃ e', e'[8]? = some (unifiedCursorHead frames) ∧
@@ -782,7 +789,8 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
         · unfold Span at hsp; rw [hse] at hx2; omega
         · have h8 := h.slot_bytes_pos hs
           exact hdisj_other s hs hse x (by omega) (by omega) hsp)
-  refine ⟨mem', ?_, hprot, htagP, fun rest e he1 he2 =>
+  refine ⟨mem', ?_, hprot, htagP,
+    h.reservedFrame_span hsm (by rw [hsk]; intro h'; cases h') hmf (by omega), fun rest e he1 he2 =>
     decArr_step_shared hfn he1 he2 hcell.pointer_branch hcell.count_load
       hcell.rc_not_slt_zero hne hsub hwr rest⟩
   refine {
@@ -795,13 +803,13 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
         rcases hcl with ⟨_, _, rfl⟩
         obtain ⟨cr, cb, hch⟩ := h.fields_live l (rc + 2) body child hc hmem
         by_cases hcl' : l = child
-        · subst hcl'; exact ⟨rc + 1, body, by simp [heap', setCell_cell heap l _ hl l]⟩
-        · exact ⟨cr, cb, by simp [heap', setCell_cell heap l _ hl child, hcl', hch]⟩
+        · subst hcl'; exact ⟨rc + 1, body, by simp [setCell_cell heap l _ hl l]⟩
+        · exact ⟨cr, cb, by simp [setCell_cell heap l _ hl child, hcl', hch]⟩
       · simp only [hloc, ↓reduceIte] at hcl
         obtain ⟨cr, cb, hch⟩ := h.fields_live loc r b child hcl hmem
         by_cases hcl' : l = child
-        · subst hcl'; exact ⟨rc + 1, body, by simp [heap', setCell_cell heap l _ hl l]⟩
-        · exact ⟨cr, cb, by simp [heap', setCell_cell heap l _ hl child, hcl', hch]⟩
+        · subst hcl'; exact ⟨rc + 1, body, by simp [setCell_cell heap l _ hl l]⟩
+        · exact ⟨cr, cb, by simp [setCell_cell heap l _ hl child, hcl', hch]⟩
     bounds := h.bounds
     slot_valid := h.slot_valid
     slot_disjoint := h.slot_disjoint
@@ -812,23 +820,23 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
       · subst hloc
         have hsEq : s = slot := h.slot_unique_by_address hs hsm (Option.some.inj (hal.symm.trans ha))
         subst hsEq; rw [hc] at hcl; cases hcl
-        exact ⟨rc + 1, body, by simp [heap', setCell_cell heap l _ hl l], ha,
+        exact ⟨rc + 1, body, by simp [setCell_cell heap l _ hl l], ha,
           by simpa [mem'] using hlc.withCount (refs' := rc + 1) (by omega) (by omega)⟩
       · have hne' : s.address ≠ slot.address := fun heq => by
           have hsEq := h.slot_unique_by_address hs hsm heq
           subst hsEq; rw [hlk] at hsk; cases hsk; exact hloc rfl
-        exact ⟨r, b, by rw [setCell_cell heap l _ hl loc, if_neg hloc]; exact hcl, hal,
+        exact ⟨r, b, by rw [setCell_cell heap l _ hl loc, ite_eq_right hloc]; exact hcl, hal,
           hlc.frame hmf (hdisj_other s hs hne')⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l _ hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp only [↓reduceIte, Option.some.injEq, Cell.live.injEq] at hcl
         exact ⟨hcl.2.1.symm, slot, hsm, hsk⟩
-      · rw [if_neg hloc] at hcl; exact h.placed loc r m b hcl
+      · rw [ite_eq_right hloc] at hcl; exact h.placed loc r m b hcl
     slot_pending := fun s hs loc suf pred hpk => by
       have hd := h.slot_pending s hs loc suf pred hpk
       have hne' : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-      rw [setCell_cell heap l _ hl loc, if_neg hne']; exact hd
+      rw [setCell_cell heap l _ hl loc, ite_eq_right hne']; exact hd
     cursors := by
       have hch : UnifiedCursorChain addresses heap' mem frames := by
         have : ∀ fs, UnifiedCursorChain addresses heap mem fs →
@@ -885,11 +893,12 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
     (hgc : Gen.LiveCell addresses mem slot.address 1 body)
     (hcls : slot.cls = Gen.classOf body.ctor)
     (hnobj : body.ctor.nobj = 0) :
-    ∃ mem' slots' lists',
+    ∃ mem' slots' lists', ReservedKept slots slots' ∧
       UnifiedReleaseInvariant (setCell heap l .dead) addresses mem' external none frames
         context base bump limit slots' lists' ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved (setCell heap l .dead) addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       (∀ k, refsIn k body.fields = 0) ∧
       ∀ (rest : List Frame) (e : Env),
         e[1]? = some slot.address → e[2]? = some (unifiedCursorHead frames) →
@@ -951,7 +960,8 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
       have h8 := h.slot_bytes_pos hs
       exact hdisj_other s hs hneA x (by omega) (by omega))
   refine ⟨_, setSlotKind slots idx slot .free, pushFree lists slot.cls slot.address,
-    ?_, hprot, htagP, hsc, fun rest e he1 he2 =>
+    setSlotKind_kept hidx (fun hk => by rw [hsk] at hk; cases hk), ?_, hprot, htagP,
+    h.reservedFrame_push hsm (by rw [hsk]; intro h'; cases h') hfr, hsc, fun rest e he1 he2 =>
       decArr_step_leaf hfn he1 he2 hptr hgc.count_load
         (by decide) (by decide) hscan (by decide) hclsLoad hhead hw1 hw2 rest⟩
   refine {
@@ -972,13 +982,13 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
           subst e
           have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
           exact hne this
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hfr (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
@@ -987,7 +997,7 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
       · simp at hpk
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
       obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
       obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
@@ -1030,12 +1040,13 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
     {slot : Slot} {idx : Nat} (hidx : slots[idx]? = some slot) (hsk : slot.kind = .live l)
     (ha : addresses l = some slot.address)
     (hac : ArrCell mem slot.address 1 slot.cls cap (.packed w) xs)
-    (hwords : ListRel (arrElemRel addresses (.packed w)) body.fields xs) :
-    ∃ mem' slots' lists',
+    (hsc : ∀ k, refsIn k body.fields = 0) :
+    ∃ mem' slots' lists', ReservedKept slots slots' ∧
       UnifiedReleaseInvariant (setCell heap l .dead) addresses mem' external none frames
         context base bump limit slots' lists' ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved (setCell heap l .dead) addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       (∀ k, refsIn k body.fields = 0) ∧
       ∀ (rest : List Frame) (e : Env),
         e[1]? = some slot.address → e[2]? = some (unifiedCursorHead frames) →
@@ -1061,7 +1072,6 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
       have := hac.shell.aligned; omega
     have hbit0 : (slot.address &&& 1) = 0 := UInt64.toNat_inj.mp (by simpa using hbit)
     simp [Cond.holds, Width.truncate, Width.mask, hbit0]
-  have hsc : ∀ k, refsIn k body.fields = 0 := arrElemRel_packed_refsIn hwords
   have hl : l < heap.size := (Array.getElem?_eq_some_iff.mp hc).1
   have hcb := h.context_before
   have hcf := h.context_fit
@@ -1085,7 +1095,8 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
       have h8 := h.slot_bytes_pos hs
       exact hdisj_other s hs hneA x (by omega) (by omega))
   refine ⟨_, setSlotKind slots idx slot .free, pushFree lists slot.cls slot.address,
-    ?_, hprot, htagP, hsc, fun rest e he1 he2 =>
+    setSlotKind_kept hidx (fun hk => by rw [hsk] at hk; cases hk), ?_, hprot, htagP,
+    h.reservedFrame_push hsm (by rw [hsk]; intro h'; cases h') hfr, hsc, fun rest e he1 he2 =>
       decArr_step_leaf hfn he1 he2 hptr hac.shell.count_load
         (by decide) (by decide) hscan (by decide) hclsLoad hhead hw1 hw2 rest⟩
   refine {
@@ -1106,13 +1117,13 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
           subst e
           have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
           exact hne this
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hfr (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
@@ -1121,7 +1132,134 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
       · simp at hpk
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
+    cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
+      obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
+      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
+      have hne : sf.address ≠ slot.address := fun e => by
+        have := h.slot_unique_by_address hsf hsm e; subst this; rw [hpk] at hsk; cases hsk
+      rw [← ha', ← hc']; exact hdisj_other sf hsf hne)
+    cursor_distinct := h.cursor_distinct
+    cursors_placed := fun earlier f tail heq => by
+      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
+      have hne : sf ≠ slot := fun e => by subst e; rw [hpk] at hsk; cases hsk
+      exact ⟨sf, setSlotKind_mem_other hidx hsf hne, ha', hc', hpk⟩
+    pending_exact := fun s hs loc suf pred => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
+      · constructor
+        · intro hk; cases hk
+        · rintro ⟨earlier, f, tail, heq, _, ha', _, _, _⟩
+          obtain ⟨sf, hsf, ha'', _, hpk⟩ := h.cursors_placed earlier f tail heq
+          have := h.slot_unique_by_address hsf hsm (ha''.trans ha')
+          subst this; rw [hpk] at hsk; cases hsk
+      · exact h.pending_exact s hso loc suf pred
+    free_exact := hfex
+    free_distinct := hfdis
+    free_placed := hfpl
+    free_chains := hfch
+    free_heads := hfhd
+    head_writable := hfwr
+    context_lower := h.context_lower
+    context_fit := h.context_fit
+    context_before := h.context_before
+  }
+
+/-- **One free-list push releases a unique leaf** (lane D, the static drop `Gen.freeLeaf`): the
+release of the only reference to a live cell whose fields hold no reference, of any layout, leaves
+the invariant with the cell dead and its slot on its class's free list, in the memory of exactly two
+writes: the old head into the cell's first word, the cell into the head. The same reconstruction as
+`unified_step_packed_leaf`, with the memory stated and no step of `decArr`. Every reserved slot
+is kept. -/
+theorem recycle_unique_leaf_kept
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
+      context base bump limit slots lists)
+    (hc : heap.cell? l = some (.live 1 .dyn body))
+    {slot : Slot} {idx : Nat} (hidx : slots[idx]? = some slot) (hsk : slot.kind = .live l)
+    (ha : addresses l = some slot.address)
+    (hacc : ∀ j < 8, mem.readable (slot.address + UInt64.ofNat j) = true ∧
+      mem.writable (slot.address + UInt64.ofNat j) = true)
+    (hsc : ∀ k, refsIn k body.fields = 0) :
+    ∃ slots' lists', ReservedKept slots slots' ∧
+      UnifiedReleaseInvariant (setCell heap l .dead) addresses
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0))
+        external none frames context base bump limit slots' lists' ∧
+      ProtectedFrame mem
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0))
+        context base bump ∧
+      LiveTagPreserved (setCell heap l .dead) addresses mem
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0)) ∧
+      loadWord mem .w64 .zero (freeHeadAddress context (UInt64.ofNat slot.cls)) =
+        some ((lists slot.cls).headD 0) ∧
+      mem.write? .w64 slot.address ((lists slot.cls).headD 0) =
+        .ok (mem.write .w64 slot.address ((lists slot.cls).headD 0)) ∧
+      (mem.write .w64 slot.address ((lists slot.cls).headD 0)).write? .w64
+        (freeHeadAddress context (UInt64.ofNat slot.cls)) slot.address =
+        .ok (recycleParent mem context (UInt64.ofNat slot.cls) slot.address
+          ((lists slot.cls).headD 0)) := by
+  have hsm : slot ∈ slots := List.mem_of_getElem? hidx
+  obtain ⟨hhead, hw1, hw2, hprot, hfr, hfex, hfdis, hfpl, hfch, hfhd, hfwr⟩ :=
+    recycle_slot_frame h hidx (by rw [hsk]; intro h'; cases h') hacc
+  have hl : l < heap.size := (Array.getElem?_eq_some_iff.mp hc).1
+  have hcb := h.context_before
+  have hcf := h.context_fit
+  have hv := h.slot_valid slot hsm
+  have hhn := Gen.freeHead_toNat hcf hv.2.1
+  have hdisj_other : ∀ s ∈ slots, s.address ≠ slot.address →
+      ∀ k, s.address.toNat ≤ k → k < s.address.toNat + classBytes s.cls →
+        ¬ ((slot.address.toNat ≤ k ∧ k < slot.address.toNat + 8) ∨
+           ((freeHeadAddress context (UInt64.ofNat slot.cls)).toNat ≤ k ∧
+            k < (freeHeadAddress context (UInt64.ofNat slot.cls)).toNat + 8)) := by
+    intro s hs hne' k hk1 hk2 hsp
+    have hvs := h.slot_valid s hs
+    have h8 := h.slot_bytes_pos hsm
+    rcases hsp with hsp | hsp
+    · rcases h.slot_disjoint_of_ne hs hsm hne' with hd | hd <;> omega
+    · omega
+  have htagP : LiveTagPreserved (setCell heap l .dead) addresses mem _ :=
+    LiveTagPreserved.of_setCell_dead h hl hfr (fun s hs loc hsk' hne x hx1 hx2 => by
+      have hneA : s.address ≠ slot.address := fun e => by
+        have := h.slot_unique_by_address hs hsm e; subst this; rw [hsk'] at hsk; cases hsk; exact hne rfl
+      have h8 := h.slot_bytes_pos hs
+      exact hdisj_other s hs hneA x (by omega) (by omega))
+  refine ⟨setSlotKind slots idx slot .free, pushFree lists slot.cls slot.address,
+    setSlotKind_kept hidx (fun hk => by rw [hsk] at hk; cases hk), ?_, hprot, htagP, hhead, hw1, hw2⟩
+  exact {
+    balance := fun k => by
+      have hb' := balance_free hc h.balance k
+      simp only [refsIn_append, hsc k, Nat.zero_add, Option.toList_none, List.nil_append] at hb' ⊢
+      exact hb'
+    fields_live := fields_live_of_free hc h.balance h.fields_live
+    bounds := h.bounds
+    slot_valid := setSlotKind_valid hidx h.slot_valid (h.slot_valid slot hsm)
+    slot_disjoint := setSlotKind_disjoint hidx h.slot_disjoint
+    slot_accounted := setSlotKind_accounted hidx h.slot_accounted
+    slot_live := fun s hs loc hlk => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
+      · simp at hlk
+      · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
+        have hlocne : l ≠ loc := fun e => by
+          subst e
+          have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
+          exact hne this
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
+          hal, hlc.frame hfr (hdisj_other s hso hne)⟩
+    placed := fun loc r m b hcl => by
+      rw [setCell_cell heap l .dead hl loc] at hcl
+      by_cases hloc : l = loc
+      · subst hloc; simp at hcl
+      · rw [ite_eq_right hloc] at hcl
+        obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
+        have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
+        exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
+    slot_pending := fun s hs loc suf pred hpk => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
+      · simp at hpk
+      · have hd := h.slot_pending s hso loc suf pred hpk
+        have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
       obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
       obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
@@ -1187,97 +1325,8 @@ theorem recycle_unique_leaf
         (freeHeadAddress context (UInt64.ofNat slot.cls)) slot.address =
         .ok (recycleParent mem context (UInt64.ofNat slot.cls) slot.address
           ((lists slot.cls).headD 0)) := by
-  have hsm : slot ∈ slots := List.mem_of_getElem? hidx
-  obtain ⟨hhead, hw1, hw2, hprot, hfr, hfex, hfdis, hfpl, hfch, hfhd, hfwr⟩ :=
-    recycle_slot_frame h hidx (by rw [hsk]; intro h'; cases h') hacc
-  have hl : l < heap.size := (Array.getElem?_eq_some_iff.mp hc).1
-  have hcb := h.context_before
-  have hcf := h.context_fit
-  have hv := h.slot_valid slot hsm
-  have hhn := Gen.freeHead_toNat hcf hv.2.1
-  have hdisj_other : ∀ s ∈ slots, s.address ≠ slot.address →
-      ∀ k, s.address.toNat ≤ k → k < s.address.toNat + classBytes s.cls →
-        ¬ ((slot.address.toNat ≤ k ∧ k < slot.address.toNat + 8) ∨
-           ((freeHeadAddress context (UInt64.ofNat slot.cls)).toNat ≤ k ∧
-            k < (freeHeadAddress context (UInt64.ofNat slot.cls)).toNat + 8)) := by
-    intro s hs hne' k hk1 hk2 hsp
-    have hvs := h.slot_valid s hs
-    have h8 := h.slot_bytes_pos hsm
-    rcases hsp with hsp | hsp
-    · rcases h.slot_disjoint_of_ne hs hsm hne' with hd | hd <;> omega
-    · omega
-  have htagP : LiveTagPreserved (setCell heap l .dead) addresses mem _ :=
-    LiveTagPreserved.of_setCell_dead h hl hfr (fun s hs loc hsk' hne x hx1 hx2 => by
-      have hneA : s.address ≠ slot.address := fun e => by
-        have := h.slot_unique_by_address hs hsm e; subst this; rw [hsk'] at hsk; cases hsk; exact hne rfl
-      have h8 := h.slot_bytes_pos hs
-      exact hdisj_other s hs hneA x (by omega) (by omega))
-  refine ⟨setSlotKind slots idx slot .free, pushFree lists slot.cls slot.address,
-    ?_, hprot, htagP, hhead, hw1, hw2⟩
-  exact {
-    balance := fun k => by
-      have hb' := balance_free hc h.balance k
-      simp only [refsIn_append, hsc k, Nat.zero_add, Option.toList_none, List.nil_append] at hb' ⊢
-      exact hb'
-    fields_live := fields_live_of_free hc h.balance h.fields_live
-    bounds := h.bounds
-    slot_valid := setSlotKind_valid hidx h.slot_valid (h.slot_valid slot hsm)
-    slot_disjoint := setSlotKind_disjoint hidx h.slot_disjoint
-    slot_accounted := setSlotKind_accounted hidx h.slot_accounted
-    slot_live := fun s hs loc hlk => by
-      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
-      · simp at hlk
-      · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
-        have hlocne : l ≠ loc := fun e => by
-          subst e
-          have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
-          exact hne this
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
-          hal, hlc.frame hfr (hdisj_other s hso hne)⟩
-    placed := fun loc r m b hcl => by
-      rw [setCell_cell heap l .dead hl loc] at hcl
-      by_cases hloc : l = loc
-      · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
-        obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
-        have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
-        exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
-    slot_pending := fun s hs loc suf pred hpk => by
-      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
-      · simp at hpk
-      · have hd := h.slot_pending s hso loc suf pred hpk
-        have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
-    cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
-      obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
-      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
-      have hne : sf.address ≠ slot.address := fun e => by
-        have := h.slot_unique_by_address hsf hsm e; subst this; rw [hpk] at hsk; cases hsk
-      rw [← ha', ← hc']; exact hdisj_other sf hsf hne)
-    cursor_distinct := h.cursor_distinct
-    cursors_placed := fun earlier f tail heq => by
-      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
-      have hne : sf ≠ slot := fun e => by subst e; rw [hpk] at hsk; cases hsk
-      exact ⟨sf, setSlotKind_mem_other hidx hsf hne, ha', hc', hpk⟩
-    pending_exact := fun s hs loc suf pred => by
-      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
-      · constructor
-        · intro hk; cases hk
-        · rintro ⟨earlier, f, tail, heq, _, ha', _, _, _⟩
-          obtain ⟨sf, hsf, ha'', _, hpk⟩ := h.cursors_placed earlier f tail heq
-          have := h.slot_unique_by_address hsf hsm (ha''.trans ha')
-          subst this; rw [hpk] at hsk; cases hsk
-      · exact h.pending_exact s hso loc suf pred
-    free_exact := hfex
-    free_distinct := hfdis
-    free_placed := hfpl
-    free_chains := hfch
-    free_heads := hfhd
-    head_writable := hfwr
-    context_lower := h.context_lower
-    context_fit := h.context_fit
-    context_before := h.context_before
-  }
+  obtain ⟨slots', lists', -, hrest⟩ := recycle_unique_leaf_kept h hc hidx hsk ha hacc hsc
+  exact ⟨slots', lists', hrest⟩
 
 /-- Helper: build the invariant after detaching a unique cell `l` at slot `idx` into
 a new pending cursor frame `newFrame` with dispatched child `child` and two writes
@@ -1365,28 +1414,28 @@ private theorem detach_invariant
     slot_accounted := setSlotKind_accounted hidx h.slot_accounted
     slot_live := fun s hs loc hlk => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
-      · simp [newKindSlot] at hlk
+      · simp at hlk
       · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
         have hlocne : l ≠ loc := fun e => by
           subst e; exact hne (Option.some.inj (hal.symm.trans ha))
-        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, ite_eq_right hlocne]; exact hcl,
           hal, hlc.frame hmf (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
       rw [setCell_cell heap l .dead hl loc] at hcl
       by_cases hloc : l = loc
       · subst hloc; simp at hcl
-      · rw [if_neg hloc] at hcl
+      · rw [ite_eq_right hloc] at hcl
         obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
         have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
         exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
     slot_pending := fun s hs loc suf pred hpk => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
-      · simp only [newKindSlot, SlotKind.pending.injEq] at hpk
+      · simp only [SlotKind.pending.injEq] at hpk
         obtain ⟨rfl, _, _⟩ := hpk
         simp [setCell_cell heap l .dead hl l]
       · have hd := h.slot_pending s hso loc suf pred hpk
         have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
-        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+        rw [setCell_cell heap l .dead hl loc, ite_eq_right hne]; exact hd
     cursors := by
       refine ⟨by simp [nf, setCell_cell heap l .dead hl l], hnewCur, ?_⟩
       exact (cursorChain_free_other hc h.cursors).frame hmf (fun f hf => by
@@ -1412,7 +1461,7 @@ private theorem detach_invariant
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
       · constructor
         · intro hk
-          simp only [newKindSlot, SlotKind.pending.injEq] at hk
+          simp only [SlotKind.pending.injEq] at hk
           obtain ⟨rfl, rfl, rfl⟩ := hk
           exact ⟨[], nf, frames, rfl, rfl, rfl, rfl, rfl, rfl⟩
         · rintro ⟨earlier, f, tail, heq, rfl, ha', hc', rfl, rfl⟩
@@ -1443,7 +1492,7 @@ private theorem detach_invariant
     free_exact := fun s hs => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
       · constructor
-        · intro hk; simp [newKindSlot] at hk
+        · intro hk; simp at hk
         · intro hm
           have hfk := (h.free_exact slot hsm).mpr hm
           rw [hsk] at hfk; cases hfk
@@ -1485,13 +1534,14 @@ private theorem unified_step_ctor_detach {P : Program} {fn : FunId} (hfn : P.fun
     (hgc : Gen.LiveCell addresses mem slot.address 1 body)
     (hcls : slot.cls = Gen.classOf body.ctor)
     (hnobj : 0 < body.ctor.nobj) :
-    ∃ first firstW mem' slots',
+    ∃ first firstW mem' slots', ReservedKept slots slots' ∧
       body.fields[0]? = some first ∧ valueWord addresses first = some firstW ∧
       UnifiedReleaseInvariant (setCell heap l .dead) addresses mem' external (some first)
         (⟨l, slot.address, slot.cls, body, .ctor 1⟩ :: frames)
         context base bump limit slots' lists ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved (setCell heap l .dead) addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       ∀ (rest : List Frame) (e : Env),
         e[1]? = some slot.address → e[2]? = some (unifiedCursorHead frames) →
         ∃ e', e'[1]? = some firstW ∧ e'[2]? = some slot.address ∧
@@ -1614,7 +1664,10 @@ private theorem unified_step_ctor_detach {P : Program} {fn : FunId} (hfn : P.fun
       rw [hfs] at hfirst; simp at hfirst; subst hfirst; simp
   obtain ⟨hinv', hprot, htagP⟩ := detach_invariant h hc hidx hsk ha (newKind := .ctor 1) (child := first)
     rfl rfl h16 hrefs hnewCur
-  exact ⟨first, firstW, m2, _, hfirst, hfw, hinv', hprot, htagP, fun rest e he1 he2 =>
+  exact ⟨first, firstW, m2, _, setSlotKind_kept hidx (fun hk => by rw [hsk] at hk; cases hk),
+    hfirst, hfw, hinv', hprot, htagP,
+    h.reservedFrame_span (List.mem_of_getElem? hidx) (by rw [hsk]; intro h'; cases h') hmf (by omega),
+    fun rest e he1 he2 =>
     decArr_step_ctor_detach hfn he1 he2 hptr hgc.count_load
       (by decide) (by decide) hgc.scan_load hnz hctor hfirstLoad hsub hw1 hw2 rest⟩
 
@@ -1634,7 +1687,7 @@ private theorem unified_step_array_detach {P : Program} {fn : FunId} (hfn : P.fu
     {cap : Nat} {xs : List Word}
     (hac : ArrCell mem slot.address 1 slot.cls cap .boxed xs)
     (hwords : ListRel (fun v w => valueWord addresses v = some w) body.fields xs) :
-    ∃ last lastW mem' slots',
+    ∃ last lastW mem' slots', ReservedKept slots slots' ∧
       let n := body.fields.length - 1
       body.fields[n]? = some last ∧ valueWord addresses last = some lastW ∧
       UnifiedReleaseInvariant (setCell heap l .dead) addresses mem' external (some last)
@@ -1642,6 +1695,7 @@ private theorem unified_step_array_detach {P : Program} {fn : FunId} (hfn : P.fu
         context base bump limit slots' lists ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved (setCell heap l .dead) addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       ∀ (rest : List Frame) (e : Env),
         e[1]? = some slot.address → e[2]? = some (unifiedCursorHead frames) →
         ∃ e', e'[1]? = some lastW ∧ e'[2]? = some slot.address ∧
@@ -1779,7 +1833,10 @@ private theorem unified_step_array_detach {P : Program} {fn : FunId} (hfn : P.fu
     simp only [refsIn_append, refsIn] at hs' ⊢; omega
   obtain ⟨hinv', hprot, htagP⟩ := detach_invariant h hc hidx hsk ha (newKind := .arr n) (child := last)
     rfl rfl (by omega) hrefs hnewCur
-  exact ⟨last, lastW, m2, _, hlast, hlw, hinv', hprot, htagP, fun rest e he1 he2 =>
+  exact ⟨last, lastW, m2, _, setSlotKind_kept hidx (fun hk => by rw [hsk] at hk; cases hk),
+    hlast, hlw, hinv', hprot, htagP,
+    h.reservedFrame_span (List.mem_of_getElem? hidx) (by rw [hsk]; intro h'; cases h') hmf (by omega),
+    fun rest e he1 he2 =>
     decArr_step_array_detach hfn he1 he2 hs.pointer_branch hs.count_load hs.rc_not_slt_zero
       (by decide) hs.scan_load (by decide) (by decide) hszLoad hn60 helem hw1 hw2 rest⟩
 
@@ -1847,7 +1904,7 @@ private theorem advance_frame_invariant
     slot_accounted := setSlotKind_accounted hidx h.slot_accounted
     slot_live := fun s hs loc hlk => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
-      · simp [newKindSlot] at hlk
+      · simp at hlk
       · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
         exact ⟨r, b, hcl, hal, hlc.frame hmf (hdisj_other s hso hne)⟩
     placed := fun loc r m b hcl => by
@@ -1856,7 +1913,7 @@ private theorem advance_frame_invariant
       exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
     slot_pending := fun s hs loc suf pred hpk' => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
-      · simp only [newKindSlot, SlotKind.pending.injEq] at hpk'
+      · simp only [SlotKind.pending.injEq] at hpk'
         obtain ⟨rfl, _, _⟩ := hpk'
         exact h.cursors.1
       · exact h.slot_pending s hso loc suf pred hpk'
@@ -1895,7 +1952,7 @@ private theorem advance_frame_invariant
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
       · constructor
         · intro hk
-          simp only [newKindSlot, SlotKind.pending.injEq] at hk
+          simp only [SlotKind.pending.injEq] at hk
           obtain ⟨rfl, rfl, rfl⟩ := hk
           exact ⟨[], nf, tail, rfl, rfl, ha.symm, hcls, rfl, rfl⟩
         · rintro ⟨earlier, g, tl, heq, rfl, ha', _, rfl, rfl⟩
@@ -1936,7 +1993,7 @@ private theorem advance_frame_invariant
     free_exact := fun s hs => by
       rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
       · constructor
-        · intro hk; simp [newKindSlot] at hk
+        · intro hk; simp at hk
         · intro hm
           have hfk := (h.free_exact slot hsm).mpr hm
           rw [hpk] at hfk; cases hfk
@@ -1973,13 +2030,14 @@ private theorem unified_step_ctor_next {P : Program} {fn : FunId} (hfn : P.funcs
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
       context base bump limit slots lists)
     (hkind : f.kind = .ctor visited) (hlt : visited < f.original.ctor.nobj) :
-    ∃ child childW mem' slots',
+    ∃ child childW mem' slots', ReservedKept slots slots' ∧
       f.original.fields[visited]? = some child ∧ valueWord addresses child = some childW ∧
       UnifiedReleaseInvariant heap addresses mem' external (some child)
         ({ f with kind := .ctor (visited + 1) } :: tail)
         context base bump limit slots' lists ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved heap addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       ∀ (rest : List Frame) (e : Env), e[8]? = some f.address →
         ∃ e', e'[1]? = some childW ∧ e'[2]? = some f.address ∧
           Sem.Star (semStep P)
@@ -2103,10 +2161,18 @@ private theorem unified_step_ctor_next {P : Program} {fn : FunId} (hfn : P.funcs
           have : f.original.fields[visited]'hfl = child := Option.some.inj ((List.getElem?_eq_getElem hfl).symm.trans hchild)
           rw [this])
       rw [hdrop]
+    have hres : ReservedFrame slots mem m1 := h.reservedFrame_of hmf (fun k hk => by
+      have hA := congrArg UInt64.toNat ha'
+      have hC := congrArg classBytes hc'
+      unfold Span at hk; rw [h4a] at hk; simp only [X86.Width.bytes] at hk
+      exact .inl ⟨slots[idx], List.getElem_mem hidxLt, (fun h' => by rw [hpk'] at h'; cases h'),
+        (by omega), (by omega)⟩)
     obtain ⟨hinv', hprot, htagP⟩ := advance_frame_invariant h (List.getElem?_eq_getElem hidxLt)
       ha' hc' hpk' (newKind := .ctor (visited + 1)) (child := child) (newRem := newRem)
       rfl h16 hrefs hnewCur
-    exact ⟨child, childW, m1, _, hchild, hcw, hinv', hprot, htagP, fun rest e he8 =>
+    exact ⟨child, childW, m1, _,
+      setSlotKind_kept (List.getElem?_eq_getElem hidxLt) (fun hk => by rw [hpk'] at hk; cases hk), hchild, hcw, hinv', hprot, htagP, hres,
+      fun rest e he8 =>
       decArr_step_ctor_next hfn he8 hnz hrem hscan hmore hctor hidx hfieldLoad hsub hw rest⟩
 
 /-- Continue at block 6 on a suspended boxed array with `rem = r + 1`:
@@ -2118,13 +2184,14 @@ private theorem unified_step_array_next {P : Program} {fn : FunId} (hfn : P.func
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
       context base bump limit slots lists)
     (hkind : f.kind = .arr (r + 1)) :
-    ∃ child childW mem' slots',
+    ∃ child childW mem' slots', ReservedKept slots slots' ∧
       f.original.fields[r]? = some child ∧ valueWord addresses child = some childW ∧
       UnifiedReleaseInvariant heap addresses mem' external (some child)
         ({ f with kind := .arr r } :: tail)
         context base bump limit slots' lists ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved heap addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       ∀ (rest : List Frame) (e : Env), e[8]? = some f.address →
         ∃ e', e'[1]? = some childW ∧ e'[2]? = some f.address ∧
           Sem.Star (semStep P)
@@ -2208,10 +2275,18 @@ private theorem unified_step_array_next {P : Program} {fn : FunId} (hfn : P.func
     have hrefs : ∀ k, refsIn k (child :: ({ f with kind := .arr r } : UnifiedCursorFrame).suffix) =
         refsIn k f.suffix := fun k => by
       simp only [UnifiedCursorFrame.suffix, hkind, htake, refsIn_append, refsIn]; omega
+    have hres : ReservedFrame slots mem m1 := h.reservedFrame_of hmf (fun k hk => by
+      have hA := congrArg UInt64.toNat ha'
+      have hC := congrArg classBytes hc'
+      unfold Span at hk; rw [h4a] at hk; simp only [X86.Width.bytes] at hk
+      exact .inl ⟨slots[idx], List.getElem_mem hidxLt, (fun h' => by rw [hpk'] at h'; cases h'),
+        (by omega), (by omega)⟩)
     obtain ⟨hinv', hprot, htagP⟩ := advance_frame_invariant h (List.getElem?_eq_getElem hidxLt)
       ha' hc' hpk' (newKind := .arr r) (child := child) (newRem := r)
       rfl (by omega) hrefs hnewCur
-    exact ⟨child, childW, m1, _, hchild, hcw, hinv', hprot, htagP, fun rest e he8 =>
+    exact ⟨child, childW, m1, _,
+      setSlotKind_kept (List.getElem?_eq_getElem hidxLt) (fun hk => by rw [hpk'] at hk; cases hk), hchild, hcw, hinv', hprot, htagP, hres,
+      fun rest e he8 =>
       decArr_step_array_next hfn he8 hnz hrem (by omega) hscan (wordAt_load64 hat) hw rest⟩
 
 /-- Continue at block 6 on a finished parent (`.ctor nobj` or `.arr 0`):
@@ -2223,11 +2298,12 @@ private theorem unified_step_recycle {P : Program} {fn : FunId} (hfn : P.funcs[f
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
       context base bump limit slots lists)
     (hdone : f.kind = .ctor f.original.ctor.nobj ∨ f.kind = .arr 0) :
-    ∃ mem' slots' lists',
+    ∃ mem' slots' lists', ReservedKept slots slots' ∧
       UnifiedReleaseInvariant heap addresses mem' external none tail
         context base bump limit slots' lists' ∧
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved heap addresses mem mem' ∧
+      ReservedFrame slots mem mem' ∧
       (∀ k, refsIn k f.suffix = 0) ∧
       ∀ (rest : List Frame) (e : Env), e[8]? = some f.address →
         ∃ e', e'[8]? = some (unifiedCursorHead tail) ∧
@@ -2304,7 +2380,9 @@ private theorem unified_step_recycle {P : Program} {fn : FunId} (hfn : P.funcs[f
         have h8 := h.slot_bytes_pos hs
         exact hdisj_other s hs hneA x (by omega) (by omega))
   refine ⟨_, setSlotKind slots idx slots[idx] .free,
-    pushFree lists slots[idx].cls slots[idx].address, ?_, hprot, htagP, hsufZero,
+    pushFree lists slots[idx].cls slots[idx].address,
+    setSlotKind_kept hidx (fun hk => by rw [hpk'] at hk; cases hk), ?_, hprot, htagP,
+    h.reservedFrame_push (List.getElem_mem hidxLt) (by rw [hpk']; intro h'; cases h') hfr, hsufZero,
     fun rest e he8 => by
       have hhead' := hhead; have hw1' := hw1; have hw2' := hw2
       rw [hc'] at hhead'
@@ -2402,12 +2480,13 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
       UnifiedReleaseInvariant heap addresses mem external current frames
         context base bump limit slots lists →
       (∀ v, current = some v → ∃ w, valueWord addresses v = some w) →
-      ∃ heap' mem' slots' lists' charges,
+      ∃ heap' mem' slots' lists' charges, ReservedKept slots slots' ∧
         dropAll heap (current.toList ++ unifiedCursorTokens frames) = some heap' ∧
         UnifiedReleaseInvariant heap' addresses mem' external none []
           context base bump limit slots' lists' ∧
         ProtectedFrame mem mem' context base bump ∧
         LiveTagPreserved heap' addresses mem mem' ∧
+        ReservedFrame slots mem mem' ∧
         ∀ (rest : List Frame) (e : Env),
           (∀ v w, current = some v → valueWord addresses v = some w →
             e[1]? = some w ∧ e[2]? = some (unifiedCursorHead frames)) →
@@ -2427,8 +2506,9 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
       | none =>
         cases frames with
         | nil =>
-          exact ⟨heap, mem, slots, lists, 0, by simp [unifiedCursorTokens, dropAll], hinv,
+          exact ⟨heap, mem, slots, lists, 0, ReservedKept.refl slots, by simp [unifiedCursorTokens, dropAll], hinv,
             ProtectedFrame.refl mem context base bump, LiveTagPreserved.refl heap addresses mem,
+            ReservedFrame.refl slots mem,
             fun rest e _ h6 => ⟨e, decArr_step_finish hfn (mem := mem) (context := context) (h6 rfl) rest⟩⟩
         | cons f tail =>
           cases hkind : f.kind with
@@ -2437,14 +2517,14 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
             have hle : visited ≤ f.original.ctor.nobj := by cases hcur; assumption
             by_cases hdone : visited = f.original.ctor.nobj
             · subst hdone
-              obtain ⟨mem', slots', lists', hinv', hprot, htag1, hsc, hstep⟩ :=
+              obtain ⟨mem', slots', lists', hk1, hinv', hprot, htag1, hres1, hsc, hstep⟩ :=
                 unified_step_recycle hfn hinv (Or.inl hkind)
               have hn' : 2 * ((unifiedCursorTokens tail).length + tail.length) + 1 < n := by
                 simp only [Option.toList_none, List.nil_append, Option.isSome_none, Bool.false_eq_true,
                   ↓reduceIte, unifiedCursorTokens, List.map_cons, List.flatten_cons, List.length_append,
                   List.length_cons] at hn ⊢
                 omega
-              obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+              obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                 ihn _ hn' heap mem' none tail slots' lists' hm (Nat.le_refl _) hinv'
                   (fun _ hc => by cases hc)
               have hdropEq : dropAll heap (unifiedCursorTokens (f :: tail)) =
@@ -2453,16 +2533,17 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                 intro k
                 simp only [unifiedCursorTokens, List.map_cons, List.flatten_cons, refsIn_append,
                   hsc k, Nat.zero_add]
-              refine ⟨heap'', mem'', slots'', lists'', 1 + ch,
+              refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2,
                 by simpa only [Option.toList_none, List.nil_append, hdropEq] using hdrop,
                 hinv'', hprot.trans hprot',
                 htag1.trans_drop (fun _ _ _ _ hc => dropAll_live_of_live hdrop hc) htag2,
+                hres1.trans hk1 hres2,
                 fun rest e _ h6 => ?_⟩
               obtain ⟨e', he8', hs1⟩ := hstep rest e (h6 rfl)
               obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc => by cases hc) (fun _ => he8')
               exact ⟨e'', hs1.trans hs2⟩
             · have hlt : visited < f.original.ctor.nobj := by omega
-              obtain ⟨child, childW, mem', slots', hchild, hcw, hinv', hprot, htag1, hstep⟩ :=
+              obtain ⟨child, childW, mem', slots', hk1, hchild, hcw, hinv', hprot, htag1, hres1, hstep⟩ :=
                 unified_step_ctor_next hfn hinv hkind hlt
               have hlenDrop : (f.original.fields.drop visited).length =
                   (f.original.fields.drop (visited + 1)).length + 1 := by
@@ -2475,7 +2556,7 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                   List.map_cons, List.flatten_cons, List.length_cons, List.length_append,
                   UnifiedCursorFrame.suffix, hkind] at hn ⊢
                 omega
-              obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+              obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                 ihn _ hn' heap mem' (some child) ({ f with kind := .ctor (visited + 1) } :: tail)
                   slots' lists hm (Nat.le_refl _) hinv'
                   (fun v hv => by cases hv; exact ⟨childW, hcw⟩)
@@ -2490,11 +2571,12 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                       Option.some.inj ((List.getElem?_eq_getElem hfl).symm.trans hchild)
                     rw [this])
                 simp [unifiedCursorTokens, UnifiedCursorFrame.suffix, hkind, hdrop']
-              refine ⟨heap'', mem'', slots'', lists'', 1 + ch,
+              refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2,
                 by simpa only [Option.toList_none, List.nil_append, Option.toList_some,
                   List.cons_append, hdropEq] using hdrop,
                 hinv'', hprot.trans hprot',
                 htag1.trans_drop (fun _ _ _ _ hc => dropAll_live_of_live hdrop hc) htag2,
+                hres1.trans hk1 hres2,
                 fun rest e _ h6 => ?_⟩
               obtain ⟨e', he1', he2', hs1⟩ := hstep rest e (h6 rfl)
               obtain ⟨e'', hs2⟩ := hrest rest e' (fun v w hv hw' => by
@@ -2505,14 +2587,14 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
           | arr rem =>
             cases rem with
             | zero =>
-              obtain ⟨mem', slots', lists', hinv', hprot, htag1, hsc, hstep⟩ :=
+              obtain ⟨mem', slots', lists', hk1, hinv', hprot, htag1, hres1, hsc, hstep⟩ :=
                 unified_step_recycle hfn hinv (Or.inr hkind)
               have hn' : 2 * ((unifiedCursorTokens tail).length + tail.length) + 1 < n := by
                 simp only [Option.toList_none, List.nil_append, Option.isSome_none, Bool.false_eq_true,
                   ↓reduceIte, unifiedCursorTokens, List.map_cons, List.flatten_cons, List.length_append,
                   List.length_cons] at hn ⊢
                 omega
-              obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+              obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                 ihn _ hn' heap mem' none tail slots' lists' hm (Nat.le_refl _) hinv'
                   (fun _ hc => by cases hc)
               have hdropEq : dropAll heap (unifiedCursorTokens (f :: tail)) =
@@ -2521,16 +2603,17 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                 intro k
                 simp only [unifiedCursorTokens, List.map_cons, List.flatten_cons, refsIn_append,
                   hsc k, Nat.zero_add]
-              refine ⟨heap'', mem'', slots'', lists'', 1 + ch,
+              refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2,
                 by simpa only [Option.toList_none, List.nil_append, hdropEq] using hdrop,
                 hinv'', hprot.trans hprot',
                 htag1.trans_drop (fun _ _ _ _ hc => dropAll_live_of_live hdrop hc) htag2,
+                hres1.trans hk1 hres2,
                 fun rest e _ h6 => ?_⟩
               obtain ⟨e', he8', hs1⟩ := hstep rest e (h6 rfl)
               obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc => by cases hc) (fun _ => he8')
               exact ⟨e'', hs1.trans hs2⟩
             | succ r =>
-              obtain ⟨child, childW, mem', slots', hchild, hcw, hinv', hprot, htag1, hstep⟩ :=
+              obtain ⟨child, childW, mem', slots', hk1, hchild, hcw, hinv', hprot, htag1, hres1, hstep⟩ :=
                 unified_step_array_next hfn hinv hkind
               have hfl : r < f.original.fields.length := (List.getElem?_eq_some_iff.mp hchild).1
               have htake : f.original.fields.take (r + 1) = f.original.fields.take r ++ [child] := by
@@ -2542,7 +2625,7 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                   List.map_cons, List.flatten_cons, List.length_cons, List.length_append,
                   UnifiedCursorFrame.suffix, hkind, htake] at hn ⊢
                 omega
-              obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+              obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                 ihn _ hn' heap mem' (some child) ({ f with kind := .arr r } :: tail)
                   slots' lists hm (Nat.le_refl _) hinv'
                   (fun v hv => by cases hv; exact ⟨childW, hcw⟩)
@@ -2553,11 +2636,12 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                 simp only [unifiedCursorTokens, List.map_cons, List.flatten_cons,
                   UnifiedCursorFrame.suffix, hkind, htake, refsIn_append, refsIn]
                 omega
-              refine ⟨heap'', mem'', slots'', lists'', 1 + ch,
+              refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2,
                 by simpa only [Option.toList_none, List.nil_append, Option.toList_some,
                   List.cons_append, hdropEq] using hdrop,
                 hinv'', hprot.trans hprot',
                 htag1.trans_drop (fun _ _ _ _ hc => dropAll_live_of_live hdrop hc) htag2,
+                hres1.trans hk1 hres2,
                 fun rest e _ h6 => ?_⟩
               obtain ⟨e', he1', he2', hs1⟩ := hstep rest e (h6 rfl)
               obtain ⟨e'', hs2⟩ := hrest rest e' (fun v w hv hw' => by
@@ -2585,15 +2669,16 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                 | succ rc =>
                   cases rc with
                   | succ rc =>
-                    obtain ⟨mem', hinv', hprot, htag1, hstep⟩ := unified_step_shared hfn hinv hc hw
+                    obtain ⟨mem', hinv', hprot, htag1, hres1, hstep⟩ := unified_step_shared hfn hinv hc hw
                     have hmlt : mass (setCell heap l (.live (rc + 1) .dyn body)) < m :=
                       Nat.lt_of_lt_of_le (mass_dec_lt hc) hm
-                    obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+                    obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                       ihm _ hmlt _ _ mem' none frames slots lists (Nat.le_refl _) (Nat.le_refl _)
                         hinv' (fun _ hc' => by cases hc')
-                    refine ⟨heap'', mem'', slots'', lists'', 0 + ch, ?_, hinv'',
+                    refine ⟨heap'', mem'', slots'', lists'', 0 + ch, hk2, ?_, hinv'',
                       hprot.trans hprot',
                       htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                      hres1.trans_same hres2,
                       fun rest e h1 _ => ?_⟩
                     · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
                           some (setCell heap l (.live (rc + 1) .dyn body), unifiedCursorTokens frames) := by
@@ -2614,20 +2699,21 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                     | ctor hkey hcls hgc =>
                       cases hnobj : body.ctor.nobj with
                       | zero =>
-                        obtain ⟨mem', slots', lists', hinv', hprot, htag1, hsc, hstep⟩ :=
+                        obtain ⟨mem', slots', lists', hk1, hinv', hprot, htag1, hres1, hsc, hstep⟩ :=
                           unified_step_leaf hfn hinv hc hidx hsk ha hgc hcls hnobj
                         have hmlt : mass (setCell heap l .dead) < m :=
                           Nat.lt_of_lt_of_le (mass_free_lt hc) hm
-                        obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+                        obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                           ihm _ hmlt _ _ mem' none frames slots' lists' (Nat.le_refl _)
                             (Nat.le_refl _) hinv' (fun _ hc' => by cases hc')
                         have hdropEq : dropAll (setCell heap l .dead) (body.fields ++ unifiedCursorTokens frames) =
                             dropAll (setCell heap l .dead) (unifiedCursorTokens frames) := by
                           apply dropAll_sameRefs (balance_free hc hinv.balance)
                           intro k; simp [refsIn_append, hsc k]
-                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, ?_, hinv'',
+                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2, ?_, hinv'',
                           hprot.trans hprot',
                           htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                          hres1.trans hk1 hres2,
                           fun rest e h1 _ => ?_⟩
                         · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
                               some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
@@ -2639,11 +2725,11 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                           obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc' => by cases hc') (fun _ => he8')
                           exact ⟨e'', hs1.trans hs2⟩
                       | succ nobj' =>
-                        obtain ⟨first, firstW, mem', slots', hfirst, hfw, hinv', hprot, htag1, hstep⟩ :=
+                        obtain ⟨first, firstW, mem', slots', hk1, hfirst, hfw, hinv', hprot, htag1, hres1, hstep⟩ :=
                           unified_step_ctor_detach hfn hinv hc hidx hsk ha hkey hgc hcls (by omega)
                         have hmlt : mass (setCell heap l .dead) < m :=
                           Nat.lt_of_lt_of_le (mass_free_lt hc) hm
-                        obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+                        obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                           ihm _ hmlt _ _ mem' (some first)
                             (⟨l, slots[idx].address, slots[idx].cls, body, .ctor 1⟩ :: frames)
                             slots' lists (Nat.le_refl _) (Nat.le_refl _) hinv'
@@ -2658,9 +2744,10 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                           | cons x xs' =>
                             rw [hfs] at hfirst; simp at hfirst; subst hfirst
                             simp [hfs, unifiedCursorTokens, UnifiedCursorFrame.suffix]
-                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, ?_, hinv'',
+                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2, ?_, hinv'',
                           hprot.trans hprot',
                           htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                          hres1.trans hk1 hres2,
                           fun rest e h1 _ => ?_⟩
                         · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
                               some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
@@ -2674,23 +2761,51 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                             have : w' = firstW := Option.some.inj (hw'.symm.trans hfw)
                             subst this; exact ⟨he1', he2'⟩) (fun hc' => by cases hc')
                           exact ⟨e'', hs1.trans hs2⟩
+                    | nat n hbody cap limbs hlc _ =>
+                      obtain ⟨mem', slots', lists', hk1, hinv', hprot, htag1, hres1, hsc, hstep⟩ :=
+                        unified_step_packed_leaf hfn hinv hc hidx hsk ha hlc.cell
+                          (fun k => by simp [hbody, Own.natBody, refsIn])
+                      have hmlt : mass (setCell heap l .dead) < m :=
+                        Nat.lt_of_lt_of_le (mass_free_lt hc) hm
+                      obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
+                        ihm _ hmlt _ _ mem' none frames slots' lists' (Nat.le_refl _)
+                          (Nat.le_refl _) hinv' (fun _ hc' => by cases hc')
+                      have hdropEq : dropAll (setCell heap l .dead) (body.fields ++ unifiedCursorTokens frames) =
+                          dropAll (setCell heap l .dead) (unifiedCursorTokens frames) := by
+                        apply dropAll_sameRefs (balance_free hc hinv.balance)
+                        intro k; simp [refsIn_append, hsc k]
+                      refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2, ?_, hinv'',
+                        hprot.trans hprot',
+                        htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                        hres1.trans hk1 hres2,
+                        fun rest e h1 _ => ?_⟩
+                      · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
+                            some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
+                          simp [releaseOne, hc]
+                        rw [Option.toList_some, List.cons_append, List.nil_append, dropAll, hrel]
+                        dsimp only; rw [hdropEq]; simpa using hdrop
+                      · obtain ⟨he1, he2⟩ := h1 _ slots[idx].address rfl ha
+                        obtain ⟨e', he8', hs1⟩ := hstep rest e he1 he2
+                        obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc' => by cases hc') (fun _ => he8')
+                        exact ⟨e'', hs1.trans hs2⟩
                     | arr hctor hne k _ cap xs hac hwords =>
                       cases k with
                       | packed pw =>
-                        obtain ⟨mem', slots', lists', hinv', hprot, htag1, hsc, hstep⟩ :=
-                          unified_step_packed_leaf hfn hinv hc hidx hsk ha hac hwords
+                        obtain ⟨mem', slots', lists', hk1, hinv', hprot, htag1, hres1, hsc, hstep⟩ :=
+                          unified_step_packed_leaf hfn hinv hc hidx hsk ha hac (arrElemRel_packed_refsIn hwords)
                         have hmlt : mass (setCell heap l .dead) < m :=
                           Nat.lt_of_lt_of_le (mass_free_lt hc) hm
-                        obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+                        obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                           ihm _ hmlt _ _ mem' none frames slots' lists' (Nat.le_refl _)
                             (Nat.le_refl _) hinv' (fun _ hc' => by cases hc')
                         have hdropEq : dropAll (setCell heap l .dead) (body.fields ++ unifiedCursorTokens frames) =
                             dropAll (setCell heap l .dead) (unifiedCursorTokens frames) := by
                           apply dropAll_sameRefs (balance_free hc hinv.balance)
                           intro k; simp [refsIn_append, hsc k]
-                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, ?_, hinv'',
+                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2, ?_, hinv'',
                           hprot.trans hprot',
                           htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                          hres1.trans hk1 hres2,
                           fun rest e h1 _ => ?_⟩
                         · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
                               some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
@@ -2702,11 +2817,11 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                           obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc' => by cases hc') (fun _ => he8')
                           exact ⟨e'', hs1.trans hs2⟩
                       | boxed =>
-                        obtain ⟨last, lastW, mem', slots', hlast, hlw, hinv', hprot, htag1, hstep⟩ :=
+                        obtain ⟨last, lastW, mem', slots', hk1, hlast, hlw, hinv', hprot, htag1, hres1, hstep⟩ :=
                           unified_step_array_detach hfn hinv hc hidx hsk ha hctor hne hac hwords
                         have hmlt : mass (setCell heap l .dead) < m :=
                           Nat.lt_of_lt_of_le (mass_free_lt hc) hm
-                        obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+                        obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
                           ihm _ hmlt _ _ mem' (some last)
                             (⟨l, slots[idx].address, slots[idx].cls, body, .arr (body.fields.length - 1)⟩ :: frames)
                             slots' lists (Nat.le_refl _) (Nat.le_refl _) hinv'
@@ -2734,9 +2849,10 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
                           simp only [unifiedCursorTokens, List.map_cons, List.flatten_cons,
                             UnifiedCursorFrame.suffix, refsIn_append, refsIn, List.append] at hsp ⊢
                           omega
-                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, ?_, hinv'',
+                        refine ⟨heap'', mem'', slots'', lists'', 1 + ch, hk1.trans hk2, ?_, hinv'',
                           hprot.trans hprot',
                           htag1.trans_drop (fun _ _ _ _ hc' => dropAll_live_of_live hdrop hc') htag2,
+                          hres1.trans hk1 hres2,
                           fun rest e h1 _ => ?_⟩
                         · have hrel : releaseOne heap (.loc l) (unifiedCursorTokens frames) =
                               some (setCell heap l .dead, body.fields ++ unifiedCursorTokens frames) := by
@@ -2756,10 +2872,10 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
             simp only [Option.toList_some, List.cons_append, List.nil_append, List.length_cons,
               Option.isSome_some, ↓reduceIte] at hn
             omega
-          obtain ⟨heap'', mem'', slots'', lists'', ch, hdrop, hinv'', hprot', htag2, hrest⟩ :=
+          obtain ⟨heap'', mem'', slots'', lists'', ch, hk2, hdrop, hinv'', hprot', htag2, hres2, hrest⟩ :=
             ihn _ hn' heap mem none frames slots lists hm (Nat.le_refl _) hinv'
               (fun _ hc => by cases hc)
-          refine ⟨heap'', mem'', slots'', lists'', 0 + ch, ?_, hinv'', hprot', htag2,
+          refine ⟨heap'', mem'', slots'', lists'', 0 + ch, hk2, ?_, hinv'', hprot', htag2, hres2,
             fun rest e h1 _ => ?_⟩
           · rw [Option.toList_some, List.cons_append, List.nil_append, dropAll, releaseOne_nonloc hnonloc]
             simpa using hdrop
@@ -2767,6 +2883,70 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
             obtain ⟨e', he8', hs1⟩ := hstep rest e he1 he2
             obtain ⟨e'', hs2⟩ := hrest rest e' (fun _ _ hc => by cases hc) (fun _ => he8')
             exact ⟨e'', hs1.trans hs2⟩
+
+/-- **Complete release over `UnifiedReleaseInvariant` with tag preservation**, keeping every
+reserved slot and every byte inside one (`ReservedFrame`). -/
+theorem decArr_release_invariant_reserved {P : Program} {fn : FunId}
+    (hfn : P.funcs[fn]? = some decArr)
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {value : RVal} {word context base bump limit : Word}
+    {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant heap addresses mem
+      (fun location => external location + refsIn location [value]) none []
+      context base bump limit slots lists)
+    (hw : valueWord addresses value = some word) :
+    ∃ heap' mem' slots' lists' charges, ReservedKept slots slots' ∧
+      ReservedFrame slots mem mem' ∧
+      dropAll heap [value] = some heap' ∧
+      UnifiedReleaseInvariant heap' addresses mem' external none []
+        context base bump limit slots' lists' ∧
+      ProtectedFrame mem mem' context base bump ∧
+      LiveTagPreserved heap' addresses mem mem' ∧
+      Returns0 P fn (decArrEnv word) mem context charges mem' := by
+  have hbal : Balance heap external ((some value).toList ++ unifiedCursorTokens []) := fun k => by
+    have := h.balance k
+    simp only [Option.toList_none, Option.toList_some, unifiedCursorTokens, List.map_nil,
+      List.flatten_nil, List.append_nil, refsIn] at this ⊢
+    omega
+  have hstart : UnifiedReleaseInvariant heap addresses mem external (some value) []
+      context base bump limit slots lists := { h with balance := hbal }
+  obtain ⟨heap', mem', slots', lists', charges, hkept, hdrop, hinv', hprot, htag, hres, hloop⟩ :=
+    decArr_loop_aux hfn (mass heap) _ heap mem (some value) [] slots lists
+      (Nat.le_refl _) (Nat.le_refl _) hstart (fun v hv => by cases hv; exact ⟨word, hw⟩)
+  refine ⟨heap', mem', slots', lists', charges, hkept, hres,
+    by simpa [unifiedCursorTokens] using hdrop, hinv', hprot, htag, ?_⟩
+  intro caller callers hd
+  obtain ⟨e0, he1, he2, hentry⟩ := decArr_entry hfn mem context word (caller :: callers)
+  obtain ⟨e', hrun⟩ := hloop (caller :: callers) e0
+    (fun v w' hv hw' => by
+      cases hv
+      have : w' = word := Option.some.inj (hw'.symm.trans hw)
+      subst this; exact ⟨he1, he2⟩)
+    (fun hc => by cases hc)
+  have hret := decArr_ret hfn mem' context e' callers hd
+  simpa only [Nat.zero_add, Nat.add_zero] using hentry.trans (hrun.trans hret)
+
+/-- **Complete release over `UnifiedReleaseInvariant` with tag preservation**, keeping every
+reserved slot. -/
+theorem decArr_release_invariant_tags_kept {P : Program} {fn : FunId}
+    (hfn : P.funcs[fn]? = some decArr)
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {value : RVal} {word context base bump limit : Word}
+    {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant heap addresses mem
+      (fun location => external location + refsIn location [value]) none []
+      context base bump limit slots lists)
+    (hw : valueWord addresses value = some word) :
+    ∃ heap' mem' slots' lists' charges, ReservedKept slots slots' ∧
+      dropAll heap [value] = some heap' ∧
+      UnifiedReleaseInvariant heap' addresses mem' external none []
+        context base bump limit slots' lists' ∧
+      ProtectedFrame mem mem' context base bump ∧
+      LiveTagPreserved heap' addresses mem mem' ∧
+      Returns0 P fn (decArrEnv word) mem context charges mem' := by
+  obtain ⟨heap', mem', slots', lists', charges, hkept, -, hrest⟩ :=
+    decArr_release_invariant_reserved hfn h hw
+  exact ⟨heap', mem', slots', lists', charges, hkept, hrest⟩
 
 /-- **Complete release over `UnifiedReleaseInvariant` with tag preservation.** -/
 theorem decArr_release_invariant_tags {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
@@ -2784,28 +2964,8 @@ theorem decArr_release_invariant_tags {P : Program} {fn : FunId} (hfn : P.funcs[
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved heap' addresses mem mem' ∧
       Returns0 P fn (decArrEnv word) mem context charges mem' := by
-  have hbal : Balance heap external ((some value).toList ++ unifiedCursorTokens []) := fun k => by
-    have := h.balance k
-    simp only [Option.toList_none, Option.toList_some, unifiedCursorTokens, List.map_nil,
-      List.flatten_nil, List.append_nil, refsIn] at this ⊢
-    omega
-  have hstart : UnifiedReleaseInvariant heap addresses mem external (some value) []
-      context base bump limit slots lists := { h with balance := hbal }
-  obtain ⟨heap', mem', slots', lists', charges, hdrop, hinv', hprot, htag, hloop⟩ :=
-    decArr_loop_aux hfn (mass heap) _ heap mem (some value) [] slots lists
-      (Nat.le_refl _) (Nat.le_refl _) hstart (fun v hv => by cases hv; exact ⟨word, hw⟩)
-  refine ⟨heap', mem', slots', lists', charges, by simpa [unifiedCursorTokens] using hdrop,
-    hinv', hprot, htag, ?_⟩
-  intro caller callers hd
-  obtain ⟨e0, he1, he2, hentry⟩ := decArr_entry hfn mem context word (caller :: callers)
-  obtain ⟨e', hrun⟩ := hloop (caller :: callers) e0
-    (fun v w' hv hw' => by
-      cases hv
-      have : w' = word := Option.some.inj (hw'.symm.trans hw)
-      subst this; exact ⟨he1, he2⟩)
-    (fun hc => by cases hc)
-  have hret := decArr_ret hfn mem' context e' callers hd
-  simpa only [Nat.zero_add, Nat.add_zero] using hentry.trans (hrun.trans hret)
+  obtain ⟨heap', mem', slots', lists', charges, -, hrest⟩ := decArr_release_invariant_tags_kept hfn h hw
+  exact ⟨heap', mem', slots', lists', charges, hrest⟩
 
 /-- **Complete release over `UnifiedReleaseInvariant`**: calling `Gen.decArr` on any
 value `v` (`valueWord addresses v = some w`) executes `Own.Rc.dropAll H [v] = some H'`
@@ -2828,6 +2988,54 @@ theorem decArr_release_invariant {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
     decArr_release_invariant_tags hfn h hw
   exact ⟨heap', mem', slots', lists', charges, hdrop, hinv', hprot, hret⟩
 
+/-- **Complete release over `UnifiedAllocatorReady`**, keeping every reserved slot and every
+byte inside one (`ReservedFrame`): the release writes only bytes of live, pending and free slots
+and the class-head table. -/
+theorem decArr_release_unified_reserved {P : Program} {fn : FunId}
+    (hfn : P.funcs[fn]? = some decArr)
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {value : RVal} {word context base bump limit : Word}
+    {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem
+      (fun location => external location + refsIn location [value])
+      context base bump limit slots lists)
+    (hw : valueWord addresses value = some word) :
+    ∃ heap' mem' slots' lists' charges, ReservedKept slots slots' ∧
+      ReservedFrame slots mem mem' ∧
+      dropAll heap [value] = some heap' ∧
+      UnifiedAllocatorReady heap' addresses mem' external
+        context base bump limit slots' lists' ∧
+      ProtectedFrame mem mem' context base bump ∧
+      LiveTagPreserved heap' addresses mem mem' ∧
+      Returns0 P fn (decArrEnv word) mem context charges mem' := by
+  obtain ⟨heap', mem', slots', lists', charges, hkept, hres, hdrop, hinv', hprot, htag, hret⟩ :=
+    decArr_release_invariant_reserved hfn h.idle hw
+  exact ⟨heap', mem', slots', lists', charges, hkept, hres, hdrop, h.after_protected hprot hinv',
+    hprot, htag, hret⟩
+
+/-- **Complete release over `UnifiedAllocatorReady` with tag preservation**, keeping every
+reserved slot. -/
+theorem decArr_release_unified_tags_kept {P : Program} {fn : FunId}
+    (hfn : P.funcs[fn]? = some decArr)
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {value : RVal} {word context base bump limit : Word}
+    {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem
+      (fun location => external location + refsIn location [value])
+      context base bump limit slots lists)
+    (hw : valueWord addresses value = some word) :
+    ∃ heap' mem' slots' lists' charges, ReservedKept slots slots' ∧
+      dropAll heap [value] = some heap' ∧
+      UnifiedAllocatorReady heap' addresses mem' external
+        context base bump limit slots' lists' ∧
+      ProtectedFrame mem mem' context base bump ∧
+      LiveTagPreserved heap' addresses mem mem' ∧
+      Returns0 P fn (decArrEnv word) mem context charges mem' := by
+  obtain ⟨heap', mem', slots', lists', charges, hkept, hdrop, hinv', hprot, htag, hret⟩ :=
+    decArr_release_invariant_tags_kept hfn h.idle hw
+  exact ⟨heap', mem', slots', lists', charges, hkept, hdrop, h.after_protected hprot hinv', hprot,
+    htag, hret⟩
+
 /-- **Complete release over `UnifiedAllocatorReady` with tag preservation.** -/
 theorem decArr_release_unified_tags {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
     {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -2844,9 +3052,8 @@ theorem decArr_release_unified_tags {P : Program} {fn : FunId} (hfn : P.funcs[fn
       ProtectedFrame mem mem' context base bump ∧
       LiveTagPreserved heap' addresses mem mem' ∧
       Returns0 P fn (decArrEnv word) mem context charges mem' := by
-  obtain ⟨heap', mem', slots', lists', charges, hdrop, hinv', hprot, htag, hret⟩ :=
-    decArr_release_invariant_tags hfn h.idle hw
-  exact ⟨heap', mem', slots', lists', charges, hdrop, h.after_protected hprot hinv', hprot, htag, hret⟩
+  obtain ⟨heap', mem', slots', lists', charges, -, hrest⟩ := decArr_release_unified_tags_kept hfn h hw
+  exact ⟨heap', mem', slots', lists', charges, hrest⟩
 
 /-- **Complete release over `UnifiedAllocatorReady`**: calling `Gen.decArr` on any
 owned value `v` executes `Own.Rc.dropAll H [v] = some H'`, preserving

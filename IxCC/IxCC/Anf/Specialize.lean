@@ -22,7 +22,10 @@ mask. At each such call site the pass
    which determines its body and free variables), and `hole k` for an
    unmasked parameter or an abstracted value. A specialisation this run
    made with an equal key is shared when it is exactly the one this site
-   would build (same arity, same body calling itself);
+   would build (same arity, same body calling itself); any other global
+   holding the key (an input global, from an earlier invocation, or one
+   of this run's that differs) leaves the site alone, so no two globals
+   share a key;
 3. otherwise creates the specialisation: parameters are the holes;
    a prologue rebuilds the known definitions (a copy of each needed
    binding, in their original order), then `g`'s body follows with each
@@ -437,9 +440,9 @@ def buildSpec (src : Program) (defs : Src.NatMap Def) (t : Trees) (roots : List 
     | _ => .many
   return { key, ps, result := gd.result, body := binds pro body }
 
-/-- The specialisation for a site, shared with an equal-keyed global that is
-exactly what this site builds, created otherwise; `none` when no masked
-argument is known. -/
+/-- The specialisation for a site, shared with an equal-keyed global of this run
+that is exactly what this site builds, created when no global holds its key;
+`none` when no masked argument is known or another global holds the key. -/
 def specialize (src : Program) (inv : Nat) (fkey : Key.GKey) (defs : Src.NatMap Def) (d : Nat)
     (g : GlobalId) (gd : GDef) (mask : List Bool) (as : List Atom) :
     M (Option (GlobalId × List Atom)) := do
@@ -462,13 +465,17 @@ def specialize (src : Program) (inv : Nat) (fkey : Key.GKey) (defs : Src.NatMap 
                   specs := st.specs + 1 }
     return some (s, args)
   -- a specialisation this run made with this key is shared when it is exactly
-  -- the one this site would build (same arity and body, calling itself); the
-  -- input's globals never are (a later caller's rewrite may change them)
-  match st.prog.globalList.find? (fun (s', gd') => decide (src.size ≤ s') && decide (gd'.key = key)) with
+  -- the one this site would build (same arity and body, calling itself); if any
+  -- existing global already carries `key` (either from the input program or from
+  -- this run with a different body), decline to specialise rather than minting a
+  -- duplicate `GKey` (violating `WellScoped.keys`)
+  match st.prog.globalList.find? (fun (_, gd') => decide (gd'.key = key)) with
   | some (s, gd') =>
-    let spec ← liftM (buildSpec src defs t roots g gd key s)
-    if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then return some (s, args)
-    else create
+    if src.size ≤ s then
+      let spec ← liftM (buildSpec src defs t roots g gd key s)
+      if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then return some (s, args)
+      else return none
+    else return none
   | none => create
 where
   liftM {α : Type} (x : Except String α) : M α := StateT.lift x
@@ -577,6 +584,17 @@ def fixedMask (g : GlobalId) (gd : GDef) : List Bool :=
 structure Budgets where
   /-- Specialisations per invocation (Lean's `maxRecSpecialize` is 64). -/
   maxSpecs : Nat := 64
+  /-- Whether to propose non-recursive `closureDecisions`. -/
+  allowNonRecClosure : Bool := true
+  /-- Minimum non-recursive callee node count for `closureDecisions` (0 keeps all). -/
+  minNonRecClosureNodes : Nat := 0
+  /-- Maximum non-recursive callee node count for `closureDecisions` (0 = uncapped). -/
+  maxNonRecClosureNodes : Nat := 0
+  /-- Maximum masked closure parameters per `closureDecisions` candidate (0 = uncapped). -/
+  maxNonRecClosureArgs : Nat := 0
+  /-- Maximum closure-passing call sites per `(caller, callee)` pair in `closureDecisions`
+  (0 = uncapped). -/
+  maxNonRecClosureSites : Nat := 0
   deriving Repr, Inhabited
 
 /-- The most decisions a certificate's specialisation step may hold (the cap
@@ -671,29 +689,94 @@ private def orMask : List Bool → List Bool → List Bool
   | m, [] => m
   | a :: as, b :: bs => (a || b) :: orMask as bs
 
-/-- The closure decisions: in every caller, each non-recursive callee (`nonRec`)
-it passes a known closure to, first call first, masked on the arguments that
-are known closures at any of its call sites. -/
-private def closureDecisions (P : Program) (nonRec : Src.NatSet) : List Decision :=
+/-- Whether a global key originates from an erased inductive recursor (`recStar`). -/
+private def isRecStarKey : Key.GKey → Bool
+  | .recStar _ _ => true
+  | .spec k _ | .worker k _ | .lam k _ | .entry k _ => isRecStarKey k
+  | _ => false
+
+/-- Push unseen global IDs onto the reachability worklist. -/
+private def pushUnseen (seen : Src.NatSet) (acc : List GlobalId) :
+    List GlobalId → Src.NatSet × List GlobalId
+  | [] => (seen, acc)
+  | x :: xs =>
+    if seen.contains x then pushUnseen seen acc xs
+    else pushUnseen (seen.insert x) (x :: acc) xs
+
+/-- Bounded call-graph reachability: whether `target` is reachable from `work` in `P`. -/
+private def reachesAux (P : Program) (target : GlobalId) :
+    Nat → Src.NatSet → List GlobalId → Bool
+  | 0, _, _ => false
+  | _, _, [] => false
+  | fuel + 1, seen, g :: rest =>
+    if g == target then true
+    else
+      let sites := match P.global? g with | some gd => gd.body.sites | none => []
+      let (seen', work') := pushUnseen seen rest sites
+      reachesAux P target fuel seen' work'
+
+/-- Whether `g` reaches itself in ≥ 1 call steps in `P` (direct or mutual recursion). -/
+private def reachesSelf (P : Program) (g : GlobalId) : Bool :=
+  match P.global? g with
+  | some gd =>
+    let (seen0, work0) := pushUnseen .leaf [] gd.body.sites
+    reachesAux P g P.size seen0 work0
+  | none => false
+
+/-- The closure decisions: in every caller, each acyclic non-recursive callee (`nonRec`)
+it passes a known closure to (at most `maxSites` closure-passing sites when `maxSites > 0`),
+first call first, masked on the arguments that are known closures at any of its call sites. -/
+private def closureDecisions (P : Program) (nonRec : Src.NatSet) (maxSites : Nat) : List Decision :=
   P.globalList.flatMap fun (f, gd) =>
     let sites := (fnArgSites P nonRec (List.replicate gd.ps.length false) gd.body).filter (·.1 != f)
     let callees := (sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
       fun (seen, acc) (g, _) => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
-    callees.map fun g =>
-      { caller := f, callee := g
-        mask := sites.foldl (init := []) fun acc (g', m) => if g' == g then orMask acc m else acc }
+    callees.filterMap fun g =>
+      let gSites := sites.filter (·.1 == g)
+      if maxSites != 0 && gSites.length > maxSites then none
+      else
+        some { caller := f, callee := g
+               mask := gSites.foldl (init := []) fun acc (_, m) => orMask acc m }
+
+mutual
+
+/-- Whether `e` directly applies (`.app`) one of the callee parameters marked `true` in `mask`
+(parameter `p` sits at level `p`, i.e., de Bruijn index `d - 1 - p` at depth `d`). -/
+private def expAppsMasked (mask : List Bool) (d : Nat) : Exp → Bool
+  | .bind _ b e => bindAppsMasked mask d b || expAppsMasked mask (d + 1) e
+  | .join n _ b e => expAppsMasked mask (d + n) b || expAppsMasked mask d e
+  | .case _ alts dflt => altsAppsMasked mask d alts || optAppsMasked mask d dflt
+  | .tick e => expAppsMasked mask d e
+  | .jump .. | .ret _ | .trap => false
+
+private def bindAppsMasked (mask : List Bool) (d : Nat) : Bind → Bool
+  | .app (.var i) _ => i < d && mask.getD (d - 1 - i) false
+  | .fn ps b => expAppsMasked mask (d + ps.length) b
+  | _ => false
+
+private def altsAppsMasked (mask : List Bool) (d : Nat) : List Alt → Bool
+  | [] => false
+  | .mk _ n b :: rest => expAppsMasked mask (d + n) b || altsAppsMasked mask d rest
+
+private def optAppsMasked (mask : List Bool) (d : Nat) : Option Exp → Bool
+  | none => false
+  | some e => expAppsMasked mask d e
+
+end
 
 /-- Lean's `@[specialize]` default for fixed instance and higher-order
 arguments: in every caller, specialise each self-recursive callee on the
 parameters it passes unchanged to itself (sites whose masked arguments are
 all unknown are left alone by the pass), and each non-recursive callee on the
-arguments that are known closures (`closureDecisions`: otherwise a callee too
-large to inline keeps them as closure cells after P8). Each caller's callees are taken
-once each, in first-call order, and their masks looked up in a map. Higher-order
-callees (whose bodies contain an unknown `.app`, such as `forIn'.loop` or
-`List.map`) and the closure decisions are ordered ahead of first-order callees so
-budget capping never starves closure-eliminating specializations. The first `maxSpecs` decisions are
-kept (at most `maxCertDecisions`), of callees of at most `maxCertMask` parameters. -/
+arguments that are known closures it directly applies (`closureDecisions`:
+otherwise a callee too large to inline keeps them as closure cells after P8).
+Each caller's callees are taken once each, in first-call order, and their masks
+looked up in a map. Decisions are prioritized in 3 tiers so budget capping never
+starves recursive loop specializations: (1) recursive higher-order callees
+(whose bodies contain an unknown `.app`), (2) non-recursive `closureDecisions`
+whose callee applies a masked parameter, and (3) first-order recursive callees.
+The first `maxSpecs` decisions are kept (at most `maxCertDecisions`), of
+callees of at most `maxCertMask` parameters. -/
 def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
   let masks : Src.NatMap (List Bool) := Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, fixedMask g gd))
   let hoCallees : Src.NatSet :=
@@ -707,11 +790,25 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
       | some mask => if g != f && mask.any id then some { caller := f, callee := g, mask } else none
       | none => none
   let nonRec : Src.NatSet :=
-    P.globalList.foldl (init := .leaf) fun s (g, gd) =>
-      if !gd.ps.isEmpty && !gd.body.sites.contains g then s.insert g else s
-  let eligible0 := (ds ++ closureDecisions P nonRec).filter (·.mask.length ≤ maxCertMask)
-  let (hoDs, foDs) := eligible0.partition fun d => hoCallees.contains d.callee || nonRec.contains d.callee
-  let eligible := hoDs ++ foDs
+    if !B.allowNonRecClosure then .leaf
+    else
+      P.globalList.foldl (init := .leaf) fun s (g, gd) =>
+        if !gd.ps.isEmpty && !isRecStarKey gd.key && !reachesSelf P g &&
+            (B.minNonRecClosureNodes == 0 ||
+              gd.body.nodesUpTo (B.minNonRecClosureNodes + 1) > B.minNonRecClosureNodes) &&
+            (B.maxNonRecClosureNodes == 0 ||
+              gd.body.nodesUpTo (B.maxNonRecClosureNodes + 1) ≤ B.maxNonRecClosureNodes) then
+          s.insert g
+        else s
+  let recDs := ds.filter (·.mask.length ≤ maxCertMask)
+  let (recHoDs, recFoDs) := recDs.partition fun d => hoCallees.contains d.callee
+  let cloDs := (closureDecisions P nonRec B.maxNonRecClosureSites).filter fun d =>
+    d.mask.length ≤ maxCertMask &&
+    (B.maxNonRecClosureArgs == 0 || (d.mask.filter id).length ≤ B.maxNonRecClosureArgs) &&
+    match P.global? d.callee with
+    | some gd => expAppsMasked d.mask gd.ps.length gd.body
+    | none => false
+  let eligible := recHoDs ++ cloDs ++ recFoDs
   let cap := min B.maxSpecs maxCertDecisions
   let chosen :=
     if eligible.length ≤ cap then eligible

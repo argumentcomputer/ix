@@ -19,8 +19,8 @@ open ScalarEncoder (index)
 variable {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 variable {F : Type} [Field F] [DecidableEq F]
 
-def skipOut := ctor 3966 0 2
-def sliceOut := ctor 2413 0 3
+def skipOut := ctor 3967 0 2
+def sliceOut := ctor 2414 0 3
 
 def checkHelper (P : Program) (g : FunId) (ps : List Nat) (body : Code) : Bool :=
   match P.fun? g with
@@ -51,9 +51,9 @@ theorem paramsTwo {ps : List (Nat × IxCC.Fir.Rep)} (h : ps.map Prod.fst = [0,1]
   exact ⟨r, s, by rw [h0, h2, List.map_eq_nil_iff.mp h3]⟩
 
 def checkSkipBody (P : Program) (body : Code) : Bool :=
-  P.known.natZero == some (.src 3055) && P.known.natSucc == some (.src 3056) &&
+  P.known.natZero == some (.src 3056) && P.known.natSucc == some (.src 3057) &&
   Driver.firCodeEq body (StreamSliceCalls.skipCode 484 cf ct skipOut) &&
-  checkHelper P 484 [0,1] (StreamSliceCalls.skipAuxCode 484 (.src 3055) (.src 3056) cn cc cf ct skipOut)
+  checkHelper P 484 [0,1] (StreamSliceCalls.skipAuxCode 484 (.src 3056) (.src 3057) cn cc cf ct skipOut)
 
 theorem skipBody_of_check {body : Code} (h : checkSkipBody P body = true) :
     StreamSliceCalls.SkipBody P cn cc cf ct skipOut body := by
@@ -64,9 +64,9 @@ theorem skipBody_of_check {body : Code} (h : checkSkipBody P body = true) :
   exact ⟨rfl, 484, fd, r, s, _, _, Driver.firCodeEq_eq hb, hz, hs, by decide, hf, hr, he⟩
 
 def checkSliceBody (P : Program) (body : Code) : Bool :=
-  P.known.natZero == some (.src 3055) && P.known.natSucc == some (.src 3056) &&
+  P.known.natZero == some (.src 3056) && P.known.natSucc == some (.src 3057) &&
   Driver.firCodeEq body (StreamSliceCalls.sliceCode 279 cn cf ct sliceOut) &&
-  checkHelper P 279 [0,1,2] (StreamSliceCalls.takeAuxCode 279 685 (.src 3055) (.src 3056)
+  checkHelper P 279 [0,1,2] (StreamSliceCalls.takeAuxCode 279 685 (.src 3056) (.src 3057)
     cn cc cf ct sliceOut) &&
   checkHelper P 685 [0,1] (StreamSliceCalls.reverseCode 685 cn cc)
 
@@ -89,14 +89,14 @@ def checkSliceResult (P : Program) (cert : ShapeCert) (d : Nat)
   match cert.data? d with
   | none => false
   | some D =>
-    D.ctors == [(c.key, .enum 9350 :: tail)] &&
+    D.ctors == [(c.key, .enum 9353 :: tail)] &&
     !dataIsPtr P cert feat d && !dataFieldNeedsPtr P cert feat d (.data 4) &&
     checkCtor P c &&
-    repOf P cert feat (.enum 9350) == .enum 9350 && repOf P cert feat (.data 4) == .data 4
+    repOf P cert feat (.enum 9353) == .enum 9353 && repOf P cert feat (.data 4) == .data 4
 
 theorem skipOut_of_check (h : checkSliceResult P cert 20 skipOut [.data 4] = true)
-    (ok : BoolOutLayout P cert (.enum 9350)) :
-    ∃ e, ∃ L : SkipResLayout P cert 20 skipOut (index P skipOut) e (.enum 9350) (.data 4),
+    (ok : BoolOutLayout P cert (.enum 9353)) :
+    ∃ e, ∃ L : SkipResLayout P cert 20 skipOut (index P skipOut) e (.enum 9353) (.data 4),
       L.okL = ok := by
   simp only [checkSliceResult] at h
   split at h
@@ -105,12 +105,12 @@ theorem skipOut_of_check (h : checkSliceResult P cert 20 skipOut [.data 4] = tru
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨cs, np, rp, hc, re, rr⟩ := h
     obtain ⟨e, he, hk, ha⟩ := ctor_of_check hc
-    exact ⟨e, ⟨D, .enum 9350, .data 4, ok, hd, np, rp, by simp [cs], he, hk, ha, re, rr⟩, rfl⟩
+    exact ⟨e, ⟨D, .enum 9353, .data 4, ok, hd, np, rp, by simp [cs], he, hk, ha, re, rr⟩, rfl⟩
 
 theorem sliceOut_of_check (h : checkSliceResult P cert 73 sliceOut [.data 4, .data 4] = true)
-    (ok : BoolOutLayout P cert (.enum 9350)) :
+    (ok : BoolOutLayout P cert (.enum 9353)) :
     ∃ e, ∃ L : ParseBytesLayout P cert 73 sliceOut (index P sliceOut) e
-      (.enum 9350) (.data 4) (.data 4), L.okL = ok := by
+      (.enum 9353) (.data 4) (.data 4), L.okL = ok := by
   simp only [checkSliceResult] at h
   split at h
   · contradiction
@@ -118,7 +118,7 @@ theorem sliceOut_of_check (h : checkSliceResult P cert 73 sliceOut [.data 4, .da
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨cs, np, rp, hc, re, rr⟩ := h
     obtain ⟨e, he, hk, ha⟩ := ctor_of_check hc
-    exact ⟨e, ⟨D, .enum 9350, .data 4, .data 4, ok, hd, np, rp, rp, by simp [cs], he, hk, ha,
+    exact ⟨e, ⟨D, .enum 9353, .data 4, .data 4, ok, hd, np, rp, rp, by simp [cs], he, hk, ha,
       re, rr, rr⟩, rfl⟩
 
 def skipSpec (P : Program) (nNm sNm : String) : StageBSpec :=

@@ -47,9 +47,10 @@ constructors, or zero RC when `FirOpt` eliminates the dead allocation, in which 
 IxCC writes. -/
 def run (work : Option System.FilePath) : IO Unit := do
   for f in fixtures do
-    let bytes ← IO.FS.readBinFile s!"{f.dir}/{f.name}.ixe"
-    let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{f.dir}/{f.name}.equations.json"))
-    let inp ← IO.ofExcept ((Recheck.ingress bytes eqs [f.root]).mapError (·.message))
+    let ixe : System.FilePath := s!"{f.dir}/{f.name}.ixe"
+    let bytes ← IO.FS.readBinFile ixe
+    let specs ← IxCCTests.Src.rootSpecsFor ixe [f.root]
+    let inp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
     let cfg : Recheck.Config := { names := [f.root] }
     let art ← match Recheck.RcReplay.produceAuto cfg inp with
       | .error e => throw (IO.userError s!"FAIL: {f.name}: {e.render}")

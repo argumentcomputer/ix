@@ -1173,24 +1173,203 @@ theorem rhsOk_call_inv (enc : ArrEnc) {P : Program} {cert : ShapeCert} {fs : Fun
     exact ⟨ha, fun v hv => leSound enc cert _ _ _ hle (hf v hv)⟩
   | _ => cases hr
 
-/-! ## Code -/
+/-! ## Branch narrowing (`caseNatBound`) and Code -/
+
+theorem refineVar_ret (fs : FunShapes) (x : Var) (bound : Nat) :
+    (fs.refineVar x bound).ret = fs.ret := by
+  unfold FunShapes.refineVar
+  dsimp only
+  split <;> rfl
+
+theorem refineVar_joins (fs : FunShapes) (x : Var) (bound : Nat) :
+    (fs.refineVar x bound).joins = fs.joins := by
+  unfold FunShapes.refineVar
+  dsimp only
+  split <;> rfl
+
+theorem refineVar_join (fs : FunShapes) (x : Var) (bound : Nat) (j : JoinId) :
+    (fs.refineVar x bound).join j = fs.join j := by
+  simp only [FunShapes.join, refineVar_joins]
+
+theorem refineVar_var_ne (fs : FunShapes) {x z : Var} (bound : Nat) (hne : z ≠ x) :
+    (fs.refineVar x bound).var z = fs.var z := by
+  unfold FunShapes.refineVar
+  dsimp only
+  split
+  · simp only [FunShapes.var, Src.NatMap.getD, Src.NatMap.get?_insert, hne, ↓reduceIte]
+  · rfl
+
+theorem refineVar_le (fs : FunShapes) (x : Var) (bound : Nat) (z : Var) :
+    ((fs.refineVar x bound).var z).le (fs.var z) = true := by
+  unfold FunShapes.refineVar
+  dsimp only
+  split
+  · rename_i hcond
+    rw [Bool.and_eq_true] at hcond
+    by_cases hz : z = x
+    · subst hz
+      simpa only [FunShapes.var, Src.NatMap.getD, Src.NatMap.get?_insert, ↓reduceIte,
+        Option.getD_some] using hcond.1
+    · simp only [FunShapes.var, Src.NatMap.getD, Src.NatMap.get?_insert, hz, ↓reduceIte]
+      exact Shape.le_refl _
+  · exact Shape.le_refl _
+
+theorem refineVar_valOk {cert : ShapeCert} {enc : ArrEnc} {fs : FunShapes} {x : Var}
+    {bound n : Nat} (hv : ValOk cert enc (fs.var x) (.lit (.nat n))) (hlt : n < bound) :
+    ValOk cert enc ((fs.refineVar x bound).var x) (.lit (.nat n)) := by
+  unfold FunShapes.refineVar
+  dsimp only
+  split
+  · simp only [FunShapes.var, Src.NatMap.getD, Src.NatMap.get?_insert, ↓reduceIte, Option.getD_some]
+    exact .natLt hlt
+  · exact hv
+
+theorem envOk_refineVar {cert : ShapeCert} {enc : ArrEnc} {fs : FunShapes} {ρ : Env} {x : Var}
+    {bound n : Nat} (hρ : EnvOk cert enc fs ρ) (hx : ρ.get? x = some (.lit (.nat n)))
+    (hlt : n < bound) : EnvOk cert enc (fs.refineVar x bound) ρ := by
+  intro y v hy
+  by_cases hyx : y = x
+  · subst hyx
+    rw [hx] at hy
+    cases hy
+    exact refineVar_valOk (hρ y (.lit (.nat n)) hx) hlt
+  · rw [refineVar_var_ne fs bound hyx]
+    exact hρ y v hy
+
+theorem jStackOk_of_ret_joins {P : Program} {cert : ShapeCert} {enc : ArrEnc}
+    {fs fs' : FunShapes} {J : List JEntry}
+    (hret : fs.ret = fs'.ret) (hjoins : fs.joins = fs'.joins)
+    (hJ : JStackOk P cert enc fs J) : JStackOk P cert enc fs' J := by
+  induction hJ with
+  | nil => exact .nil
+  | cons hr hj henv hparams hbody _ ih =>
+    exact .cons (hr.trans hret) (hj.trans hjoins) henv hparams hbody ih
+
+private theorem primResult_bool_inv {P : Program} {op : Lam.Prim} {n1 n2 : Nat} {b : Bool}
+    {rv : Val} (hsem : op.sem [n1, n2] = some (.bool b))
+    (hp : op.isArr = false)
+    (hres : primResult P op [.lit (.nat n1), .lit (.nat n2)] = .ok rv) :
+    boolVal P b = some rv := by
+  simp only [primResult] at hres
+  rw [arrResult_of_not_arr hp] at hres
+  simp only [natArgs, Option.map_some, hsem] at hres
+  exact ofOption_ok hres
+
+theorem natBound_sound {P : Program} {ρ : Env} {op : Lam.Prim} {args : List Arg}
+    {fact : NatBoundFact} {rv : Val} {key : Key.CtorKey} {flds : List Val}
+    (hfact : natBoundOfPrim op args = some fact)
+    (hboolNe : P.known.boolTrue ≠ P.known.boolFalse)
+    (hrhs : evalRhs P ρ (.prim op args) = .ok rv)
+    (hasc : rv.asCtor P.known = some (key, flds))
+    (hmatch : fact.matchesKey P.known key = true) :
+    ∃ n, ρ.get? fact.var = some (.lit (.nat n)) ∧ n < fact.bound := by
+  obtain ⟨vs, hvs, hres⟩ := evalRhs_prim_ok hrhs
+  have hdecide : ∀ (b : Bool), boolVal P b = some rv → b = fact.onTrue := by
+    intro b hbv
+    obtain ⟨ci, rfl, hbi⟩ := boolVal_ok_inv hbv
+    simp only [Val.asCtor, Option.some.injEq, Prod.mk.injEq] at hasc
+    obtain ⟨rfl, _⟩ := hasc
+    unfold NatBoundFact.matchesKey at hmatch
+    cases hon : fact.onTrue <;> simp only [hon, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hmatch
+    · rcases hbi with ⟨rfl, hkt⟩ | ⟨rfl, _⟩
+      · exact absurd (hkt.trans hmatch.symm) hboolNe
+      · rfl
+    · rcases hbi with ⟨rfl, _⟩ | ⟨rfl, hkf⟩
+      · rfl
+      · exact absurd (hmatch.trans hkf.symm) hboolNe
+  unfold natBoundOfPrim at hfact
+  split at hfact <;> cases hfact
+  · rename_i x k
+    simp only [evalArgs_cons, evalArgs_nil, Arg.eval, Option.bind_some, Option.map_some] at hvs
+    cases hx : ρ.get? x with
+    | none => simp [hx] at hvs
+    | some vx =>
+      simp only [hx, Option.bind_some, Option.some.injEq] at hvs
+      subst hvs
+      obtain ⟨ns, hns, _⟩ := primResult_ok_inv rfl hres
+      cases vx with
+      | lit l =>
+        cases l with
+        | nat n =>
+          have hbv := primResult_bool_inv (b := decide (n < k))
+            (by simp [Lam.Prim.sem]) rfl hres
+          have hdec := hdecide _ hbv
+          exact ⟨n, rfl, by simpa using hdec⟩
+        | str _ => simp [natArgs] at hns
+      | _ => simp [natArgs] at hns
+  · rename_i x k
+    simp only [evalArgs_cons, evalArgs_nil, Arg.eval, Option.bind_some, Option.map_some] at hvs
+    cases hx : ρ.get? x with
+    | none => simp [hx] at hvs
+    | some vx =>
+      simp only [hx, Option.bind_some, Option.some.injEq] at hvs
+      subst hvs
+      obtain ⟨ns, hns, _⟩ := primResult_ok_inv rfl hres
+      cases vx with
+      | lit l =>
+        cases l with
+        | nat n =>
+          have hbv := primResult_bool_inv (b := decide (n ≤ k)) rfl rfl hres
+          have hdec := hdecide _ hbv
+          have hle : n ≤ k := by simpa using hdec
+          exact ⟨n, rfl, by dsimp only; omega⟩
+        | str _ => simp [natArgs] at hns
+      | _ => simp [natArgs] at hns
+  · rename_i k x
+    simp only [evalArgs_cons, evalArgs_nil, Arg.eval, Option.bind_some, Option.map_some] at hvs
+    cases hx : ρ.get? x with
+    | none => simp [hx] at hvs
+    | some vx =>
+      simp only [hx, Option.bind_some, Option.map_some, Option.some.injEq] at hvs
+      subst hvs
+      obtain ⟨ns, hns, _⟩ := primResult_ok_inv rfl hres
+      cases vx with
+      | lit l =>
+        cases l with
+        | nat n =>
+          have hbv := primResult_bool_inv (b := decide (k < n))
+            (by simp [Lam.Prim.sem]) rfl hres
+          have hdec := hdecide _ hbv
+          have hnot : ¬ (k < n) := by simpa using hdec
+          exact ⟨n, rfl, by dsimp only; omega⟩
+        | str _ => simp [natArgs] at hns
+      | _ => simp [natArgs] at hns
+  · rename_i k x
+    simp only [evalArgs_cons, evalArgs_nil, Arg.eval, Option.bind_some, Option.map_some] at hvs
+    cases hx : ρ.get? x with
+    | none => simp [hx] at hvs
+    | some vx =>
+      simp only [hx, Option.bind_some, Option.map_some, Option.some.injEq] at hvs
+      subst hvs
+      obtain ⟨ns, hns, _⟩ := primResult_ok_inv rfl hres
+      cases vx with
+      | lit l =>
+        cases l with
+        | nat n =>
+          have hbv := primResult_bool_inv (b := decide (k ≤ n)) rfl rfl hres
+          have hdec := hdecide _ hbv
+          have hnot : ¬ (k ≤ n) := by simpa using hdec
+          exact ⟨n, rfl, by dsimp only; omega⟩
+        | str _ => simp [natArgs] at hns
+      | _ => simp [natArgs] at hns
 
 theorem lookupJ_ok {P : Program} {cert : ShapeCert} {enc : ArrEnc} {fs : FunShapes} :
     ∀ {j : JoinId} {J : List JEntry} {e : JEntry} {rest : List JEntry},
       JStackOk P cert enc fs J → lookupJ j J = some (e, rest) →
-      e.id = j ∧ EnvOk cert enc fs e.env ∧ ParamsOk fs e.params (fs.join j) ∧
-        CodeOk P cert fs e.body ∧ JStackOk P cert enc fs rest
+      ∃ fs_e, fs_e.ret = fs.ret ∧ fs_e.joins = fs.joins ∧
+        e.id = j ∧ EnvOk cert enc fs_e e.env ∧ ParamsOk fs_e e.params (fs_e.join j) ∧
+        CodeOk P cert fs_e e.body ∧ JStackOk P cert enc fs rest
   | _, [], _, _, _, h => by cases h
   | j, e' :: J', e, rest, hJ, h => by
     cases hJ with
-    | cons henv hparams hbody hrest =>
+    | cons hret hjoins henv hparams hbody hrest =>
       simp only [lookupJ] at h
       split at h
       · rename_i heq
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         rw [heq] at hparams
-        exact ⟨heq, henv, hparams, hbody, hrest⟩
+        exact ⟨_, hret, hjoins, heq, henv, hparams, hbody, hrest⟩
       · exact lookupJ_ok hrest h
 
 /-- Entering a checked function on arguments of its parameter shapes, given soundness of
@@ -1266,6 +1445,74 @@ private theorem evalSound_aux (P : Program) (cert : ShapeCert)
             obtain ⟨rv, hr, heval⟩ := bind_ok heval
             exact ihw _ hlt fs (ρ.insert x rv) J k' v (Nat.le_refl _)
               (envOk_insert hρ (rhsSound hchk.wf hρ hrhs hr)) hJ hk' heval
+        | caseNatBound hfact hne hboolNe hrhs haltsB hd =>
+          rename_i op args fact alts d
+          rw [eval_bindRhs P k ρ J x (.prim op args) (.case x alts d) (fun _ _ h => by cases h)] at heval
+          obtain ⟨rv, hr, heval⟩ := bind_ok heval
+          have hρ' : EnvOk cert arrEnc fs (ρ.insert x rv) :=
+            envOk_insert hρ (rhsSound hchk.wf hρ hrhs hr)
+          rw [eval_case] at heval
+          obtain ⟨vx, hvx, heval⟩ := bind_ok heval
+          have hvx := ofOption_ok hvx
+          simp only [Src.NatMap.get?_insert, ↓reduceIte, Option.some.injEq] at hvx
+          subst hvx
+          cases hasc : rv.asCtor P.known with
+          | none => simp [hasc] at heval
+          | some pair =>
+            obtain ⟨key, flds⟩ := pair
+            simp only [hasc] at heval
+            have hwalk : ∀ (as' : List Alt), AltsOkBound P cert fs fact as' →
+                Code.altsSize as' + Code.optSize d + 3 + jweight J ≤ w →
+                evalAlts P k (ρ.insert x rv) J key as' d = .ok v → ValOk cert arrEnc fs.ret v := by
+              intro as'
+              induction as' with
+              | nil =>
+                intro _ hsz he
+                rw [evalAlts_nil] at he
+                cases d with
+                | none => cases he
+                | some dc =>
+                  cases hd with
+                  | present hdc =>
+                    have hlt : dc.size + jweight J < w := by
+                      simp only [Code.altsSize, Code.optSize] at hsz
+                      omega
+                    exact ihw _ hlt fs (ρ.insert x rv) J dc v (Nat.le_refl _) hρ' hJ hdc he
+              | cons a rest ihA =>
+                intro hca hsz he
+                cases a with
+                | mk akey abody =>
+                  cases hca with
+                  | cons hb hr_alts =>
+                    rw [evalAlts_cons] at he
+                    by_cases hkey : akey = key
+                    · rw [ite_eq_left hkey] at he
+                      have hlt : abody.size + jweight J < w := by
+                        simp only [Code.altsSize] at hsz
+                        omega
+                      subst hkey
+                      cases hmatch : fact.matchesKey P.known akey with
+                      | false =>
+                        simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hb
+                        exact ihw _ hlt fs (ρ.insert x rv) J abody v (Nat.le_refl _) hρ' hJ hb he
+                      | true =>
+                        simp only [hmatch, ↓reduceIte] at hb
+                        obtain ⟨n, hget, hltN⟩ := natBound_sound hfact hboolNe hr hasc hmatch
+                        have hget' : (ρ.insert x rv).get? fact.var = some (.lit (.nat n)) := by
+                          rw [Src.NatMap.get?_insert, ite_eq_right hne]
+                          exact hget
+                        have hρRef := envOk_refineVar hρ' hget' hltN
+                        have hJRef := jStackOk_of_ret_joins
+                          (refineVar_ret fs fact.var fact.bound).symm
+                          (refineVar_joins fs fact.var fact.bound).symm hJ
+                        have hres := ihw _ hlt (fs.refineVar fact.var fact.bound)
+                          (ρ.insert x rv) J abody v (Nat.le_refl _) hρRef hJRef hb he
+                        rwa [refineVar_ret] at hres
+                    · rw [ite_eq_right hkey] at he
+                      refine ihA hr_alts ?_ he
+                      simp only [Code.altsSize] at hsz ⊢
+                      omega
+            exact hwalk alts haltsB (by simpa only [Code.size] using hle) heval
       | jp j ps isRec body k' =>
         rw [eval_jp] at heval
         cases hc with
@@ -1276,7 +1523,7 @@ private theorem evalSound_aux (P : Program) (cert : ShapeCert)
             simp only [Code.size] at hle
             simp only [jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]
             omega
-          exact ihw _ hlt fs ρ _ k' v (Nat.le_refl _) hρ (.cons hρ hps hbody hJ) hk' heval
+          exact ihw _ hlt fs ρ _ k' v (Nat.le_refl _) hρ (.cons rfl rfl hρ hps hbody hJ) hk' heval
       | jmp j as =>
         rw [eval_jmp] at heval
         cases hc with
@@ -1286,13 +1533,18 @@ private theorem evalSound_aux (P : Program) (cert : ShapeCert)
           obtain ⟨e, rest⟩ := p
           obtain ⟨vs, hvs, heval⟩ := bind_ok heval
           have hvs := ofOption_ok hvs
-          obtain ⟨hid, henv, hparams, hbody, hrest⟩ := lookupJ_ok hJ hlu
-          have hρ' := envOk_bindAll _ _ _ e.env henv hparams (argsSound hρ _ _ _ hargs hvs)
-          have hJ' : JStackOk P cert arrEnc fs (e.after rest) := by
+          obtain ⟨fs_e, hret_e, hjoins_e, hid, henv, hparams, hbody, hrest⟩ := lookupJ_ok hJ hlu
+          have hρ' := envOk_bindAll _ _ _ e.env henv hparams
+            (by
+              have hvsOk := argsSound hρ _ _ _ hargs hvs
+              simpa only [FunShapes.join, hjoins_e] using hvsOk)
+          have hrest_e : JStackOk P cert arrEnc fs_e rest :=
+            jStackOk_of_ret_joins hret_e.symm hjoins_e.symm hrest
+          have hJ' : JStackOk P cert arrEnc fs_e (e.after rest) := by
             unfold JEntry.after
             split
-            · exact .cons henv (by rw [hid]; exact hparams) hbody hrest
-            · exact hrest
+            · exact .cons rfl rfl henv (by rw [hid]; exact hparams) hbody hrest_e
+            · exact hrest_e
           simp only [jumpTo] at heval
           by_cases hlen : vs.length = e.params.length
           · rw [ite_eq_left hlen] at heval
@@ -1302,8 +1554,9 @@ private theorem evalSound_aux (P : Program) (cert : ShapeCert)
               | zero => simp [later] at heval
               | succ k0 =>
                 simp only [later] at heval
-                exact ihk k0 (Nat.lt_succ_self k0) (e.body.size + jweight (e.after rest))
-                  fs _ (e.after rest) e.body v (Nat.le_refl _) hρ' hJ' hbody heval
+                have hres := ihk k0 (Nat.lt_succ_self k0) (e.body.size + jweight (e.after rest))
+                  fs_e _ (e.after rest) e.body v (Nat.le_refl _) hρ' hJ' hbody heval
+                rwa [hret_e] at hres
             · rw [ite_eq_right hch] at heval
               have hchf : e.charged = false := Bool.eq_false_iff.2 hch
               have hw := lookupJ_weight j hlu
@@ -1312,7 +1565,8 @@ private theorem evalSound_aux (P : Program) (cert : ShapeCert)
                 simp only [Code.size] at hle
                 simp only [JEntry.weight, hchf, Bool.false_eq_true, ↓reduceIte] at hw
                 omega
-              exact ihw _ hlt fs _ (e.after rest) e.body v (Nat.le_refl _) hρ' hJ' hbody heval
+              have hres := ihw _ hlt fs_e _ (e.after rest) e.body v (Nat.le_refl _) hρ' hJ' hbody heval
+              rwa [hret_e] at hres
           · rw [ite_eq_right hlen] at heval
             cases heval
       | case x alts d =>
@@ -1718,8 +1972,6 @@ theorem arrOk_rhsOk {P : Program} {cert : ShapeCert} {fs : FunShapes} {op : Src.
   have hw : ∀ e : Shape, (Shape.arr e (some 0)).le (.arr e none) = true := fun e => by
     simp [Shape.le, Shape.le_refl]
   unfold arrOk at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨-, h⟩ := h
   simp only [Bool.or_eq_true] at h
   rcases h with h | h
   · exact .weaken (.arr hargs (arrShape_ok op σs)) h
@@ -1860,8 +2112,70 @@ mutual
 /-- `codeOk` decides `CodeOk`. -/
 theorem codeOk_sound (P : Program) (cert : ShapeCert) (fs : FunShapes) :
     ∀ (c : Code), codeOk P cert fs c = true → CodeOk P cert fs c
-  | .bind x r k, h => by
-    simp only [codeOk, Bool.and_eq_true] at h
+  | .bind x (.prim op args) (.case b alts d), h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    obtain ⟨hr, hk⟩ := h
+    by_cases hbx : (b == x && P.known.boolTrue != P.known.boolFalse) = true
+    · rw [ite_eq_left hbx] at hk
+      rw [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hbx
+      obtain ⟨rfl, hboolNe⟩ := hbx
+      cases hfact : natBoundOfPrim op args with
+      | none =>
+        simp only [hfact, Bool.and_eq_true] at hk
+        exact .bind (rhsOk_sound hr)
+          (.case (altsOk_sound P cert fs alts hk.1) (optOk_sound P cert fs d hk.2))
+      | some fact =>
+        simp only [hfact] at hk
+        by_cases hne : (fact.var != b) = true
+        · rw [ite_eq_left hne, Bool.and_eq_true] at hk
+          exact .caseNatBound hfact (bne_iff_ne.1 hne) hboolNe (rhsOk_sound hr)
+            (altsOkBound_sound P cert fs fact alts hk.1) (optOk_sound P cert fs d hk.2)
+        · rw [ite_eq_right hne, Bool.and_eq_true] at hk
+          exact .bind (rhsOk_sound hr)
+            (.case (altsOk_sound P cert fs alts hk.1) (optOk_sound P cert fs d hk.2))
+    · rw [ite_eq_right hbx, Bool.and_eq_true] at hk
+      exact .bind (rhsOk_sound hr)
+        (.case (altsOk_sound P cert fs alts hk.1) (optOk_sound P cert fs d hk.2))
+  | .bind x (.prim op args) (.bind x' r' k'), h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs _ h.2)
+  | .bind x (.prim op args) (.jp j ps isRec body k'), h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs _ h.2)
+  | .bind x (.prim op args) (.jmp j as), h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs _ h.2)
+  | .bind x (.prim op args) (.ret a), h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs _ h.2)
+  | .bind x (.prim op args) (.tcall g as), h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs _ h.2)
+  | .bind x (.prim op args) .trap, h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) .trap
+  | .bind x (.arg a) k, h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs k h.2)
+  | .bind x (.ctor c args) k, h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs k h.2)
+  | .bind x (.proj y c i) k, h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
+    exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs k h.2)
+  | .bind x (.call g args) k, h => by
+    unfold codeOk at h
+    rw [Bool.and_eq_true] at h
     exact .bind (rhsOk_sound h.1) (codeOk_sound P cert fs k h.2)
   | .jp j ps isRec body k, h => by
     simp only [codeOk, Bool.and_eq_true] at h
@@ -1887,6 +2201,16 @@ theorem altsOk_sound (P : Program) (cert : ShapeCert) (fs : FunShapes) :
   | .mk key body :: rest, h => by
     simp only [altsOk, Bool.and_eq_true] at h
     exact .cons (codeOk_sound P cert fs body h.1) (altsOk_sound P cert fs rest h.2)
+
+theorem altsOkBound_sound (P : Program) (cert : ShapeCert) (fs : FunShapes) (fact : NatBoundFact) :
+    ∀ (alts : List Alt), altsOkBound P cert fs fact alts = true → AltsOkBound P cert fs fact alts
+  | [], _ => .nil
+  | .mk key body :: rest, h => by
+    simp only [altsOkBound, Bool.and_eq_true] at h
+    exact .cons
+      (codeOk_sound P cert (if fact.matchesKey P.known key then fs.refineVar fact.var fact.bound else fs)
+        body h.1)
+      (altsOkBound_sound P cert fs fact rest h.2)
 
 theorem optOk_sound (P : Program) (cert : ShapeCert) (fs : FunShapes) :
     ∀ (d : Option Code), optOk P cert fs d = true → OptOk P cert fs d

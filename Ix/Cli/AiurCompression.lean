@@ -1,6 +1,7 @@
 module
 public import Cli
 public import Ix.Cli.Compression
+public import Ix.Cli.Options
 
 /-! # Legacy Pairing Aiur Compression Bridge (`Ix.Cli.AiurCompression`)
 
@@ -38,10 +39,10 @@ pairing endpoint (BN254 or BLS12-381 KZG/PLONK: `--aiur-stages`, `--aiur-gl`, `-
 `--l3-verifier`). -/
 def legacyPairingNotice : String :=
   "  note: the pairing endpoints (BN254, BLS12-381) are legacy demonstrations, not supported in \
-  production; the supported compressed proof is the transparent STARK of `ix compress --stark`"
+  production; the supported compressed proof is the Endpoint 1 STARK of `ix compress`"
 
 private def glFlags : Array String :=
-  #["aiur-gl", "aiur-gl-blake3", "aiur-kzg-key", "aiur-kzg-key-blake3",
+  #["aiur-gl", "aiur-gl-digest", "aiur-kzg-key", "aiur-kzg-key-digest",
     "aiur-max-log-height", "aiur-quotient-degree"]
 
 private def required (p : Cli.Parsed) (name : String) : IO String := do
@@ -49,22 +50,22 @@ private def required (p : Cli.Parsed) (name : String) : IO String := do
   return flag.as! String
 
 def selected (p : Cli.Parsed) : Bool :=
-  p.hasFlag "aiur-chain" || p.hasFlag "aiur-chain-blake3" || glFlags.any p.hasFlag
+  p.hasFlag "aiur-chain" || p.hasFlag "aiur-chain-digest" || glFlags.any p.hasFlag
 
 def options (p : Cli.Parsed) : IO Options := do
-  if p.hasFlag "aiur-chain" || p.hasFlag "aiur-chain-blake3" then
+  if p.hasFlag "aiur-chain" || p.hasFlag "aiur-chain-digest" then
     if glFlags.any p.hasFlag then
       throw (IO.userError "--aiur-chain cannot be combined with individual Aiur GL flags")
-    return .chain (← required p "aiur-chain") (← required p "aiur-chain-blake3")
+    return .chain (← required p "aiur-chain") (← required p "aiur-chain-digest")
   let height := ((p.flag? "aiur-max-log-height").map (·.as! Nat)).getD 24
   let quotient := ((p.flag? "aiur-quotient-degree").map (·.as! Nat)).getD 2
   unless height > 0 && height ≤ 28 && quotient > 0 && quotient ≤ 2^28 do
     throw (IO.userError "invalid Aiur trace/quotient capacity")
   return .gl {
     artifact := ← required p "aiur-gl"
-    artifactPin := ← required p "aiur-gl-blake3"
+    artifactPin := ← required p "aiur-gl-digest"
     key := ← required p "aiur-kzg-key"
-    keyPin := ← required p "aiur-kzg-key-blake3"
+    keyPin := ← required p "aiur-kzg-key-digest"
     maxLogHeight := height.toUInt8
     quotientDegree := quotient.toUInt32 }
 
@@ -141,25 +142,25 @@ def runPrepareKey (p : Cli.Parsed) : IO UInt32 := do
     unless height > 0 && height ≤ 28 && quotient > 0 && quotient ≤ 2^28 do
       throw (IO.userError "invalid Aiur trace/quotient capacity")
     let digest ← prepareKey (p.positionalArg! "artifact" |>.as! String)
-      (← required p "artifact-blake3") (← required p "out") height.toUInt8 quotient.toUInt32 (p.hasFlag "dev-srs")
+      (← required p "artifact-digest") (← required p "out") height.toUInt8 quotient.toUInt32 (p.hasFlag "dev-srs")
     IO.println digest
     return 0
   catch error =>
-    IO.eprintln s!"compress aiur-key: {error}"
+    IO.eprintln s!"legacy aiur-key: {error}"
     return 1
 
-def keyCmd : Cli.Cmd := `[Cli|
-  "aiur-key" VIA runPrepareKey;
-  "Derive an Aiur CompressGL verifier from an independently trusted compiler artifact and setup; print its BLAKE3 pin. Pairing endpoint (BN254 KZG): a legacy demonstration, not supported in production."
-  FLAGS:
-    "artifact-blake3" : String; "Independent BLAKE3 pin for the compiler artifact."
-    "out" : String; "New output file for the verifying key; existing files are refused."
-    "max-log-height" : Nat; "Fixed public trace-height bound (default 24); independent of each execution."
-    "quotient-degree" : Nat; "Fixed public quotient-degree budget (default 2)."
-    "dev-srs"; "Explicitly select known-trapdoor development parameters."
-  ARGS:
-    artifact : String; "Trusted wide CompressGL compiler artifact."
-]
+def keyCmd : Cli.Cmd :=
+  Ix.Cli.Options.withFlags `[Cli|
+    "aiur-key" VIA runPrepareKey;
+    "Derive an Aiur CompressGL verifier from an independently trusted compiler artifact and setup; print its BLAKE3 digest. Legacy pairing demonstration, not supported in production."
+    FLAGS:
+      "artifact-digest" : String; "Independent BLAKE3 digest pin for the compiler artifact."
+      "max-log-height" : Nat; "Fixed public trace-height bound (default 24)."
+      "quotient-degree" : Nat; "Fixed public quotient-degree budget (default 2)."
+      "dev-srs"; "Explicitly select known-trapdoor development parameters."
+    ARGS:
+      artifact : String; "Trusted wide CompressGL compiler artifact."
+  ] #[Ix.Cli.Options.outFlag "New output file for the verifying key; existing files are refused."]
 
 def runCheck (p : Cli.Parsed) : IO UInt32 := do
   try
@@ -167,19 +168,19 @@ def runCheck (p : Cli.Parsed) : IO UInt32 := do
     IO.println (← preflightOptions opts (p.hasFlag "dev-srs"))
     return 0
   catch error =>
-    IO.eprintln s!"compress aiur-check: {error}"
+    IO.eprintln s!"legacy aiur-check: {error}"
     return 1
 
 def checkCmd : Cli.Cmd := `[Cli|
   "aiur-check" VIA runCheck;
-  "Check that a pinned Aiur compiler artifact, verifier key, setup and public capacity agree. Pairing endpoint (BN254 KZG): a legacy demonstration, not supported in production."
+  "Check that a pinned Aiur compiler artifact, verifier key, setup and public capacity agree. Legacy pairing demonstration, not supported in production."
   FLAGS:
     "aiur-chain" : String; "Trusted GL-to-BN chain manifest with artifact/key pins, capacities and resource limits."
-    "aiur-chain-blake3" : String; "Independent BLAKE3 pin for the exact --aiur-chain manifest bytes."
+    "aiur-chain-digest" : String; "Independent BLAKE3 digest pin for the exact --aiur-chain manifest bytes."
     "aiur-gl" : String; "Trusted CompressGL compiler artifact."
-    "aiur-gl-blake3" : String; "Independent BLAKE3 pin for --aiur-gl."
+    "aiur-gl-digest" : String; "Independent BLAKE3 digest pin for --aiur-gl."
     "aiur-kzg-key" : String; "Independently trusted CompressGL KZG verifier key."
-    "aiur-kzg-key-blake3" : String; "Independent BLAKE3 pin for --aiur-kzg-key."
+    "aiur-kzg-key-digest" : String; "Independent BLAKE3 digest pin for --aiur-kzg-key."
     "aiur-max-log-height" : Nat; "Fixed public Aiur trace-height bound (default 24)."
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "dev-srs"; "Explicitly select known-trapdoor development parameters."
@@ -192,18 +193,18 @@ def runPrepareChain (p : Cli.Parsed) : IO UInt32 := do
     IO.println digest
     return 0
   catch error =>
-    IO.eprintln s!"compress aiur-chain-key: {error}"
+    IO.eprintln s!"legacy aiur-chain-key: {error}"
     return 1
 
-def chainKeyCmd : Cli.Cmd := `[Cli|
-  "aiur-chain-key" VIA runPrepareChain;
-  "Derive both Aiur chain keys from pinned compiler artifacts and emit a candidate trusted manifest; print its BLAKE3 digest. Pairing endpoint (BN254 KZG): a legacy demonstration, not supported in production."
-  FLAGS:
-    "out" : String; "New directory for GL/BN keys and manifest.json; existing directories are refused."
-    "dev-srs"; "Explicitly select known-trapdoor development parameters."
-  ARGS:
-    template : String; "Chain JSON template with artifact pins, capacities, stage count and resource limits; omit key paths and pins."
-]
+def chainKeyCmd : Cli.Cmd :=
+  Ix.Cli.Options.withFlags `[Cli|
+    "aiur-chain-key" VIA runPrepareChain;
+    "Derive both Aiur chain keys from pinned compiler artifacts and emit a candidate trusted manifest; print its BLAKE3 digest. Legacy pairing demonstration, not supported in production."
+    FLAGS:
+      "dev-srs"; "Explicitly select known-trapdoor development parameters."
+    ARGS:
+      template : String; "Chain JSON template with artifact pins, capacities, stage count and resource limits."
+  ] #[Ix.Cli.Options.outFlag "New directory for GL/BN keys and manifest.json; existing directories are refused."]
 
 end Ix.Cli.AiurCompression
 end

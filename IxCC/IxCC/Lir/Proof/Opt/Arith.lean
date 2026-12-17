@@ -1158,6 +1158,98 @@ theorem stripLowMask_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {k : Word}
       intro v hv
       exact ⟨v, hv, rfl⟩
 
+private theorem isNarrowMaskedBy_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {a : SymExpr} {k va : Word}
+    (hnar : isNarrowMaskedBy a k = true) (ha : a.eval ρ ctx snaps = some va) :
+    va &&& k = va := by
+  have fromTrunc : ∀ (bw : Width), bw.truncate va = va → (bw.mask &&& k) = bw.mask → va &&& k = va := by
+    intro bw htr hmk
+    have hva : va &&& bw.mask = va := by simpa [X86.Width.truncate] using htr
+    rw [← hva, UInt64.and_assoc, hmk, hva]
+  have truncOfLe : ∀ (bw : Width) (z : Word), z.toNat < 2 ^ bw.bits → bw.truncate z = z := by
+    intro bw z hlt
+    apply UInt64.toNat_inj.mp
+    rw [X86.Encode.truncate_nat, Nat.mod_eq_of_lt hlt]
+  have truncLt : ∀ (bw : Width) (z : Word), (bw.truncate z).toNat < 2 ^ bw.bits := by
+    intro bw z
+    rw [X86.Encode.truncate_nat]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  unfold isNarrowMaskedBy at hnar
+  cases a with
+  | load s bw ext addr =>
+      cases ext with
+      | zero =>
+          simp only [Bool.and_eq_true, beq_iff_eq] at hnar
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at ha
+          obtain ⟨vaddr, _, hld⟩ := ha
+          unfold loadWord at hld
+          cases hr : (snaps s).read? bw vaddr with
+          | error _ => rw [hr] at hld; cases hld
+          | ok val =>
+              rw [hr] at hld; cases hld
+              unfold X86.Memory.read? at hr
+              split at hr
+              · cases hr
+                apply fromTrunc bw _ hnar.2
+                apply UInt64.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi
+                have hle : bw.bytes ≤ 8 := by cases bw <;> decide
+                rw [X86.Memory.read, X86.Encode.truncate_bits, BitVec.getLsbD_setWidth,
+                  Xv.Select.Proof.width_bytes_bits]
+                have hrb := Xv.Select.Proof.readLittle_bit (snaps s) vaddr bw.bytes i hle
+                by_cases hlt : i < 8 * bw.bytes
+                · simp [hi, hlt]
+                · simp [hrb, hlt]
+              · cases hr
+      | sign => cases hnar
+  | bin o2 bw a1 a2 =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at hnar
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at ha
+      obtain ⟨v1, _, v2, _, hev⟩ := ha
+      apply fromTrunc bw _ hnar.2
+      have hid : ∀ z : Word, bw.truncate (bw.truncate z) = bw.truncate z := by
+        intro z; simp only [X86.Width.truncate, UInt64.and_assoc, UInt64.and_self]
+      cases o2 <;> simp only [BinOp.eval, Option.some.injEq] at hev <;>
+        try (subst hev; exact hid _)
+      · subst hev; unfold rolWord; dsimp only; split <;> exact hid _
+      · subst hev; unfold rorWord; dsimp only; split <;> exact hid _
+      · split at hev
+        · cases hev
+        · simp only [Option.some.injEq] at hev; subst hev
+          apply truncOfLe
+          rw [UInt64.toNat_div]
+          exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (truncLt bw v1)
+      · split at hev
+        · cases hev
+        · simp only [Option.some.injEq] at hev; subst hev
+          apply truncOfLe
+          rw [UInt64.toNat_mod]
+          exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (truncLt bw v1)
+  | _ => cases hnar
+
+private theorem or_and_cover (x m k : UInt64) (h : m &&& k = k) : (x ||| m) &&& k = k := by
+  apply UInt64.toBitVec_inj.mp
+  have h' := congrArg UInt64.toBitVec h
+  simp only [UInt64.toBitVec_and, UInt64.toBitVec_or] at h' ⊢
+  apply BitVec.eq_of_getLsbD_eq; intro i _
+  have hb := congrArg (fun v => v.getLsbD i) h'
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or] at hb ⊢
+  revert hb
+  cases x.toBitVec.getLsbD i <;> cases m.toBitVec.getLsbD i <;> cases k.toBitVec.getLsbD i <;> decide
+
+theorem foldOrCover_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {e : SymExpr} {v : Word}
+    (he : e.eval ρ ctx snaps = some v) : (foldOrCover e).eval ρ ctx snaps = some v := by
+  unfold foldOrCover
+  split
+  · split
+    · rename_i x m k hmk
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
+        BinOp.eval, X86.Encode.truncate64] at he
+      obtain ⟨vo, ⟨vx, _, _, rfl, rfl⟩, _, rfl, rfl⟩ := he
+      simp only [beq_iff_eq] at hmk
+      rw [or_and_cover vx m k hmk]; rfl
+    · exact he
+  · exact he
+
 theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp} {w : Width}
     {a b : SymExpr} {va vb v : Word}
     (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb)
@@ -1239,14 +1331,17 @@ theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp
           simp only [BinOp.eval, UInt64.and_zero, Xv.Select.Proof.truncate_zero, Option.some.injEq] at he
           exact congrArg some he
         · simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+          refine foldOrCover_sound ?_
           split
           · rename_i hcond
-            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-            obtain ⟨rfl, rfl⟩ := hcond
+            simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcond
+            obtain ⟨rfl, hk⟩ := hcond
             rw [ha]
             simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he
-            have : va &&& X86.Width.w64.mask = va := X86.Encode.truncate64 va
-            rw [this] at he; exact congrArg some he
+            rcases hk with rfl | hnar
+            · have : va &&& X86.Width.w64.mask = va := X86.Encode.truncate64 va
+              rw [this] at he; exact congrArg some he
+            · rw [isNarrowMaskedBy_sound hnar ha] at he; exact congrArg some he
           · split
             · rename_i hcond
               simp only [Bool.and_eq_true, beq_iff_eq] at hcond
@@ -1395,7 +1490,8 @@ theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp
         · simp only [SymExpr.eval, Option.some.injEq] at ha; subst ha
           simp only [BinOp.eval, UInt64.zero_shiftLeft, Xv.Select.Proof.truncate_zero, Option.some.injEq] at he
           exact congrArg some he
-        · simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+        · rename_i _ _ k _ _
+          simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
           split
           · rename_i hcond
             simp only [Bool.and_eq_true, beq_iff_eq] at hcond
@@ -1403,8 +1499,30 @@ theorem mkBinOrdered_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {o : BinOp
             rw [ha]
             simp only [BinOp.eval, X86.Encode.truncate64, hk0, UInt64.shiftLeft_zero, Option.some.injEq] at he
             exact congrArg some he
-          · rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha, SymExpr.eval, Option.bind_some, BinOp.eval, shiftMask_idem]
-            exact he
+          · split
+            · rename_i _ _ x c _ _ _
+              split
+              · rename_i hs3
+                simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                  Option.some.injEq, BinOp.eval, X86.Encode.truncate64] at ha he
+                obtain ⟨vx, hvx, _, rfl, rfl⟩ := ha
+                have hsh : (SymExpr.bin .shl .w64 x (.imm (k &&& shiftMask .w64))).eval ρ ctx snaps =
+                    some (vx <<< (k &&& shiftMask .w64)) := by
+                  simp only [SymExpr.eval, Option.bind_eq_bind, hvx, Option.bind_some, BinOp.eval,
+                    X86.Encode.truncate64, shiftMask_idem]
+                have hsum := mkAdd64_sound hsh (b := .imm (c <<< (k &&& shiftMask .w64))) rfl
+                have hdist : (vx + c) <<< (k &&& shiftMask .w64) =
+                    (vx <<< (k &&& shiftMask .w64)) + (c <<< (k &&& shiftMask .w64)) := by
+                  have hlt : (k &&& shiftMask .w64).toNat < 64 := Xv.Select.Proof.masked_lt .w64 k
+                  apply UInt64.toNat_inj.mp
+                  rw [toNat_shl_word hlt, UInt64.toNat_add, UInt64.toNat_add,
+                    toNat_shl_word hlt, toNat_shl_word hlt]
+                  rw [Nat.mod_mul_mod, Nat.add_mul, Nat.add_mod_mod, Nat.mod_add_mod]
+                rw [hdist] at he; rw [← he]; exact hsum
+              · rw [SymExpr.eval, Option.bind_eq_bind, ha]
+                simpa only [SymExpr.eval, Option.bind_some, BinOp.eval, shiftMask_idem] using he
+            · rw [SymExpr.eval]; simp only [Option.bind_eq_bind, ha, SymExpr.eval, Option.bind_some, BinOp.eval, shiftMask_idem]
+              exact he
         · rw [SymExpr.eval, Option.bind_eq_bind, ha, hb]; exact he
     | shr =>
         dsimp only; split
@@ -2668,113 +2786,118 @@ theorem parityFromFact_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
   obtain ⟨v1, v2, h1, h2, hcond⟩ := hf
   have hside : ∀ (side : SymExpr) (c : Cond) (k vs : Word),
       side.eval ρ ctx snaps = some vs → c.holds f.width vs k = f.result →
-      (if side == e0 then parityFromCondImm f.width c k f.result
+      (let pDirect := parityFromCondImm f.width c k f.result
+       if pDirect != .unknown && side == e0 then pDirect
        else match side with
        | .bin .and .w64 x (.imm m) =>
-           if x == e0 && f.width == .w64 && (m &&& 1 == 1) then
-             let c' := if f.result then c else condNegate c
-             if c' == .eq then (if k &&& 1 == 0 then .even else .odd) else .unknown
+           if f.width == .w64 && (m &&& 1 == 1) && (if f.result then c else condNegate c) == .eq && x == e0 then
+             if k &&& 1 == 0 then .even else .odd
            else .unknown
        | .bin .and .w64 x y =>
-           if andContains e0 (.bin .and .w64 x y) && f.width == .w64 && k == 1 then
-             let c' := if f.result then c else condNegate c
-             if c' == .tnz then .odd else .unknown
+           if f.width == .w64 && k == 1 && (if f.result then c else condNegate c) == .tnz && andContains e0 (.bin .and .w64 x y) then
+             .odd
            else .unknown
        | _ => .unknown).Holds v := by
     intro side c k vs hvs hcs
-    by_cases hse : (side == e0) = true
-    · have hse' : side = e0 := by simpa using hse
+    dsimp only
+    by_cases hdir : (parityFromCondImm f.width c k f.result != .unknown && side == e0) = true
+    · simp only [hdir, ↓reduceIte]
+      have hse' : side = e0 := by
+        simp only [Bool.and_eq_true, beq_iff_eq] at hdir; exact hdir.2
       subst hse'; rw [he0] at hvs; cases hvs
-      simp only [beq_self_eq_true, ↓reduceIte]
       exact parityFromCondImm_sound hcs
-    · simp only [hse, Bool.false_eq_true, ↓reduceIte]
+    · simp only [hdir, Bool.false_eq_true, ↓reduceIte]
       cases side with
       | bin o w x y =>
           cases o <;> cases w <;> try exact trivial
           cases y with
           | imm m =>
               dsimp only
-              split
-              · rename_i hg
+              by_cases hg : (f.width == .w64 && (m &&& 1 == 1) && (if f.result then c else condNegate c) == .eq && x == e0) = true
+              · simp only [hg, ↓reduceIte]
                 simp only [Bool.and_eq_true, beq_iff_eq] at hg
-                obtain ⟨⟨rfl, hw⟩, hm1⟩ := hg
+                obtain ⟨⟨⟨hw, hm1⟩, hceq⟩, rfl⟩ := hg
                 have hc' : (if f.result then c else condNegate c).holds .w64 vs k = true := by
                   rw [hw] at hcs
                   cases hres : f.result <;> rw [hres] at hcs <;> simp [condNegate_holds, hcs]
-                generalize (if f.result then c else condNegate c) = c' at hc' ⊢
+                rw [hceq] at hc'
+                simp only [Cond.holds, X86.Encode.truncate64, beq_iff_eq] at hc'
+                rw [SymExpr.eval] at hvs
+                simp only [Option.bind_eq_bind, Option.bind_eq_some_iff,
+                  Option.some.injEq, BinOp.eval, X86.Encode.truncate64] at hvs
+                obtain ⟨vx, hvx, _, hm_eq, rfl⟩ := hvs
+                simp only [SymExpr.eval, Option.some.injEq] at hm_eq; subst hm_eq
+                rw [he0] at hvx; cases hvx
+                have hb := congrArg (fun z : Word => z &&& 1) hc'
+                rw [UInt64.and_assoc, hm1] at hb
                 split
-                · rename_i hceq
-                  have hceq' : c' = .eq := by simpa using hceq
-                  rw [hceq'] at hc'
-                  simp only [Cond.holds, X86.Encode.truncate64, beq_iff_eq] at hc'
-                  rw [SymExpr.eval] at hvs
-                  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff,
-                    Option.some.injEq, BinOp.eval, X86.Encode.truncate64] at hvs
-                  obtain ⟨vx, hvx, _, hm_eq, rfl⟩ := hvs
-                  simp only [SymExpr.eval, Option.some.injEq] at hm_eq; subst hm_eq
-                  rw [he0] at hvx; cases hvx
-                  have hb := congrArg (fun z : Word => z &&& 1) hc'
-                  rw [UInt64.and_assoc, hm1] at hb
-                  split
-                  · rename_i hk0; have hk0' : k &&& 1 = 0 := by simpa using hk0
-                    rw [hk0'] at hb; exact hb
-                  · rename_i hkne0; have hkne0' : k &&& 1 ≠ 0 := by simpa using hkne0
-                    rcases word_and_one_cases k with hk0 | hk1
-                    · exact absurd hk0 hkne0'
-                    · rw [hk1] at hb; exact hb
-                · trivial
-              · trivial
+                · rename_i hk0; have hk0' : k &&& 1 = 0 := by simpa using hk0
+                  rw [hk0'] at hb; exact hb
+                · rename_i hkne0; have hkne0' : k &&& 1 ≠ 0 := by simpa using hkne0
+                  rcases word_and_one_cases k with hk0 | hk1
+                  · exact absurd hk0 hkne0'
+                  · rw [hk1] at hb; exact hb
+              · simp only [hg, Bool.false_eq_true, ↓reduceIte]; trivial
           | _ =>
               dsimp only
+              generalize hc_eq : (if f.result then c else condNegate c) = c'
               split
               · rename_i hg
                 simp only [Bool.and_eq_true, beq_iff_eq] at hg
-                obtain ⟨⟨hand, hw⟩, rfl⟩ := hg
-                have hc' : (if f.result then c else condNegate c).holds .w64 vs 1 = true := by
+                obtain ⟨⟨⟨hw, rfl⟩, rfl⟩, hand⟩ := hg
+                have hc' : Cond.tnz.holds .w64 vs 1 = true := by
                   rw [hw] at hcs
-                  cases hres : f.result <;> rw [hres] at hcs <;> simp [condNegate_holds, hcs]
-                generalize (if f.result then c else condNegate c) = c' at hc' ⊢
-                split
-                · rename_i hctnz
-                  have hctnz' : c' = .tnz := by simpa using hctnz
-                  rw [hctnz'] at hc'
-                  simp only [Cond.holds, X86.Encode.truncate64, bne_iff_ne] at hc'
-                  exact andContains_odd he0 hand hvs hc'
-                · trivial
+                  cases hres : f.result <;> rw [hres] at hcs hc_eq
+                  · simp only [Bool.false_eq_true, ↓reduceIte] at hc_eq
+                    rw [← hc_eq, condNegate_holds, hcs]; rfl
+                  · simp only [↓reduceIte] at hc_eq
+                    rw [← hc_eq, hcs]
+                simp only [Cond.holds, X86.Encode.truncate64, bne_iff_ne] at hc'
+                exact andContains_odd he0 hand hvs hc'
               · trivial
       | _ => trivial
   unfold parityFromFact
-  cases hr : f.rhs with
-  | imm k =>
-      rw [hr] at h2; simp only [SymExpr.eval, Option.some.injEq] at h2; subst h2
-      exact hside f.lhs f.cond k v1 h1 hcond
-  | _ =>
-      cases hl : f.lhs with
-      | imm k =>
-          rw [hl] at h1; simp only [SymExpr.eval, Option.some.injEq] at h1; subst h1
-          rw [← condSwap_holds] at hcond
-          exact hside _ (condSwap f.cond) k v2 (by rw [← hr]; exact h2) hcond
-      | _ => trivial
+  cases (if f.result then f.cond else condNegate f.cond) <;> try exact trivial
+  all_goals
+    cases hr : f.rhs with
+    | imm k =>
+        rw [hr] at h2; simp only [SymExpr.eval, Option.some.injEq] at h2; subst h2
+        exact hside f.lhs f.cond k v1 h1 hcond
+    | _ =>
+        cases hl : f.lhs with
+        | imm k =>
+            rw [hl] at h1; simp only [SymExpr.eval, Option.some.injEq] at h1; subst h1
+            rw [← condSwap_holds] at hcond
+            exact hside _ (condSwap f.cond) k v2 (by rw [← hr]; exact h2) hcond
+        | _ => trivial
 
-private theorem parityFold_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+private theorem parityFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (e0 : SymExpr) (v : Word) (he0 : e0.eval ρ ctx snaps = some v) :
-    ∀ (fs : List PFact) (acc : Parity),
-      FactsHold ρ ctx snaps fs → acc.Holds v →
-      (fs.foldl (init := acc) fun a f => a.meet (parityFromFact e0 f)).Holds v
-  | [], _, _, hacc => hacc
-  | f :: rest, acc, hfs, hacc =>
-      parityFold_sound e0 v he0 rest _ (fun f' hf' => hfs f' (by simp [hf']))
-        (Parity.meet_holds hacc (parityFromFact_sound (hfs f (by simp)) he0))
+    ∀ (fs : List PFact),
+      FactsHold ρ ctx snaps fs →
+      (parityFromFacts e0 fs).Holds v
+  | [], _ => trivial
+  | f :: rest, hfs => by
+      unfold parityFromFacts
+      dsimp only
+      split
+      · exact parityFromFact_sound (hfs f (by simp)) he0
+      · exact parityFromFacts_sound e0 v he0 rest (fun f' hf' => hfs f' (by simp [hf']))
+
+private theorem parityFallback_sound {v : Word} {base alt : Parity}
+    (hb : base.Holds v) (ha : alt.Holds v) :
+    (if base != .unknown then base else alt).Holds v := by
+  cases base <;> simp [hb, ha]
 
 theorem parityOfFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     (hfacts : FactsHold ρ ctx snaps facts) :
     ∀ (fuel : Nat) {e : SymExpr} {v : Word}, e.eval ρ ctx snaps = some v → (parityOfFuel fuel facts e).Holds v
   | 0, e, v, hv => by
       unfold parityOfFuel
-      exact parityFold_sound e v hv facts .unknown hfacts trivial
+      exact parityFromFacts_sound e v hv facts hfacts
   | fuel + 1, e, v, hv => by
       unfold parityOfFuel
-      apply parityFold_sound e v hv facts _ hfacts
+      apply parityFallback_sound _ (parityFromFacts_sound e v hv facts hfacts)
       cases e with
       | imm w =>
           simp only [SymExpr.eval, Option.some.injEq] at hv; subst hv
@@ -2791,17 +2914,86 @@ theorem parityOfFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : L
           have hpb := parityOfFuel_sound hfacts fuel hb
           cases o <;> cases w <;> try exact trivial
           · simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he; subst he
-            exact Parity.xor_add hpa hpb
+            dsimp only; split
+            · trivial
+            · exact Parity.xor_add hpa hpb
           · simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he; subst he
-            exact Parity.xor_sub hpa hpb
+            dsimp only; split
+            · trivial
+            · exact Parity.xor_sub hpa hpb
           · simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he; subst he
-            exact Parity.and_holds hpa hpb
+            cases b with
+            | imm kw =>
+                simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+                dsimp only; split
+                · rename_i h0
+                  have hkw0 : kw &&& 1 = 0 := beq_iff_eq.mp h0
+                  exact Parity.and_holds (p1 := .unknown) (p2 := .even) trivial hkw0
+                · rename_i hne0
+                  have hkw1 : kw &&& 1 = 1 := by
+                    rcases word_and_one_cases kw with h0 | h1
+                    · exact absurd (beq_iff_eq.mpr h0) hne0
+                    · exact h1
+                  have h := Parity.and_holds (p2 := .odd) hpa hkw1
+                  generalize parityOfFuel fuel facts a = pa at h ⊢
+                  cases pa <;> exact h
+            | _ =>
+                dsimp only; split
+                · rename_i h0
+                  have hp0 : parityOfFuel fuel facts a = .even := beq_iff_eq.mp h0
+                  rw [hp0] at hpa
+                  exact Parity.and_holds (p1 := .even) (p2 := .unknown) hpa trivial
+                · exact Parity.and_holds hpa hpb
           · simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he; subst he
-            exact Parity.or_holds hpa hpb
+            cases b with
+            | imm kw =>
+                simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+                dsimp only; split
+                · rename_i h1
+                  have hkw1 : kw &&& 1 = 1 := beq_iff_eq.mp h1
+                  exact Parity.or_holds (p1 := .unknown) (p2 := .odd) trivial hkw1
+                · rename_i hne1
+                  have hkw0 : kw &&& 1 = 0 := by
+                    rcases word_and_one_cases kw with h0 | h1
+                    · exact h0
+                    · exact absurd (beq_iff_eq.mpr h1) hne1
+                  have h := Parity.or_holds (p2 := .even) hpa hkw0
+                  generalize parityOfFuel fuel facts a = pa at h ⊢
+                  cases pa <;> exact h
+            | _ =>
+                dsimp only; split
+                · rename_i h1
+                  have hp1 : parityOfFuel fuel facts a = .odd := beq_iff_eq.mp h1
+                  rw [hp1] at hpa
+                  exact Parity.or_holds (p1 := .odd) (p2 := .unknown) hpa trivial
+                · exact Parity.or_holds hpa hpb
           · simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he; subst he
-            exact Parity.xor_bit hpa hpb
+            dsimp only; split
+            · trivial
+            · exact Parity.xor_bit hpa hpb
           · simp only [BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at he; subst he
-            exact Parity.mul_holds hpa hpb
+            cases b with
+            | imm kw =>
+                simp only [SymExpr.eval, Option.some.injEq] at hb; subst hb
+                dsimp only; split
+                · rename_i h0
+                  have hkw0 : kw &&& 1 = 0 := beq_iff_eq.mp h0
+                  exact Parity.mul_holds (p1 := .unknown) (p2 := .even) trivial hkw0
+                · rename_i hne0
+                  have hkw1 : kw &&& 1 = 1 := by
+                    rcases word_and_one_cases kw with h0 | h1
+                    · exact absurd (beq_iff_eq.mpr h0) hne0
+                    · exact h1
+                  have h := Parity.mul_holds (p2 := .odd) hpa hkw1
+                  generalize parityOfFuel fuel facts a = pa at h ⊢
+                  cases pa <;> exact h
+            | _ =>
+                dsimp only; split
+                · rename_i h0
+                  have hp0 : parityOfFuel fuel facts a = .even := beq_iff_eq.mp h0
+                  rw [hp0] at hpa
+                  exact Parity.mul_holds (p1 := .even) (p2 := .unknown) hpa trivial
+                · exact Parity.mul_holds hpa hpb
           · simp only [BinOp.eval, X86.Encode.truncate64, shiftMask, Option.some.injEq] at he; subst he
             cases b with
             | imm k =>
@@ -2817,9 +3009,11 @@ theorem parityOfFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : L
       | select c w a b t f =>
           simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hv
           obtain ⟨va, _, vb, _, vt, ht, vf, hf, rfl⟩ := hv
-          by_cases hc : c.holds w va vb = true
-          · simp only [hc, ↓reduceIte]; exact Parity.join_holds_left (parityOfFuel_sound hfacts fuel ht)
-          · simp only [hc]; exact Parity.join_holds_right (parityOfFuel_sound hfacts fuel hf)
+          dsimp only; split
+          · trivial
+          · by_cases hc : c.holds w va vb = true
+            · simp only [hc, ↓reduceIte]; exact Parity.join_holds_left (parityOfFuel_sound hfacts fuel ht)
+            · simp only [hc]; exact Parity.join_holds_right (parityOfFuel_sound hfacts fuel hf)
       | _ => trivial
 
 theorem parityOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
@@ -3283,7 +3477,7 @@ private theorem refineRangeFact_contains {ρ : Env} {ctx : Word} {snaps : MemSna
       (if l == e0 then acc.refineRight c' k fres
        else match l with
        | .bin .add .w64 l0 (.imm c) =>
-           if l0 == e0 && (c' == .eq || c' == .ne) then acc.refineRight c' (k - c) fres
+           if (c' == .eq || c' == .ne) && l0 == e0 then acc.refineRight c' (k - c) fres
            else acc
        | _ => acc).Contains v := by
     intro l vl k c' hl' hcond'
@@ -3298,10 +3492,10 @@ private theorem refineRangeFact_contains {ρ : Env} {ctx : Word} {snaps : MemSna
           cases o <;> cases w <;> cases r0 <;> try exact hacc
           rename_i c
           dsimp only
-          by_cases hok : (l0 == e0 && (c' == .eq || c' == .ne)) = true
+          by_cases hok : ((c' == .eq || c' == .ne) && l0 == e0) = true
           · simp only [hok, ↓reduceIte]
             simp only [Bool.and_eq_true, beq_iff_eq] at hok
-            obtain ⟨rfl, hc⟩ := hok
+            obtain ⟨hc, rfl⟩ := hok
             simp only [SymExpr.eval, Option.bind_eq_bind, he0, Option.bind_some,
               BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at hl'
             subst hl'
@@ -3310,24 +3504,45 @@ private theorem refineRangeFact_contains {ρ : Env} {ctx : Word} {snaps : MemSna
           · simp [hok, hacc]
       | _ => exact hacc
   unfold refineRangeFact
-  cases fr with
-  | imm k =>
-      simp only [SymExpr.eval, Option.some.injEq] at h2; subst h2
-      exact hrightImm fl v1 k fc h1 hcond
-  | _ =>
-      cases fl with
-      | imm k =>
-          simp only [SymExpr.eval, Option.some.injEq] at h1; subst h1
-          have hcond' : (condSwap fc).holds .w64 v2 k = fres := by
-            rw [condSwap_holds]; exact hcond
-          have hsw : (fc == .eq || fc == .ne) = (condSwap fc == .eq || condSwap fc == .ne) := by
-            cases fc <;> rfl
-          have h := hrightImm _ v2 k (condSwap fc) h2 hcond'
-          dsimp only at h ⊢
-          try rw [← hsw] at h
-          exact h
-      | _ =>
-          exact hnonImm _ _ h1 h2
+  by_cases hcu : (!condUsesRanges fc) = true
+  · simp only [hcu, ↓reduceIte]; exact hacc
+  · simp only [hcu, Bool.false_eq_true, ↓reduceIte]
+    cases fr with
+    | imm k =>
+        simp only [SymExpr.eval, Option.some.injEq] at h2; subst h2
+        exact hrightImm fl v1 k fc h1 hcond
+    | _ =>
+        cases fl with
+        | imm k =>
+            simp only [SymExpr.eval, Option.some.injEq] at h1; subst h1
+            have hcond' : (condSwap fc).holds .w64 v2 k = fres := by
+              rw [condSwap_holds]; exact hcond
+            have hsw : (fc == .eq || fc == .ne) = (condSwap fc == .eq || condSwap fc == .ne) := by
+              cases fc <;> rfl
+            have h := hrightImm _ v2 k (condSwap fc) h2 hcond'
+            dsimp only at h ⊢
+            try rw [← hsw] at h
+            exact h
+        | _ =>
+            by_cases hord : (fc == .ult || fc == .ule || fc == .ugt || fc == .uge) = true
+            · simp only [hord, ↓reduceIte]; exact hnonImm _ _ h1 h2
+            · simp only [hord, Bool.false_eq_true, ↓reduceIte]; exact hacc
+
+private theorem refineRangeFoldNoPar_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    (e0 : SymExpr) (v : Word) (he0 : e0.eval ρ ctx snaps = some v) :
+    ∀ (fs : List PFact) (acc : URange),
+      FactsHold ρ ctx snaps fs → acc.Contains v →
+      (fs.foldl (init := acc) fun acc f =>
+        if f.width == .w64 then refineRangeFact e0 acc f else acc).Contains v
+  | [], acc, _, hacc => hacc
+  | f :: rest, acc, hfs, hacc => by
+      simp only [List.foldl_cons]
+      apply refineRangeFoldNoPar_contains e0 v he0 rest _ (fun f' hf' => hfs f' (by simp [hf']))
+      by_cases hw : (f.width == .w64) = true
+      · have hw' : f.width = .w64 := by simpa using hw
+        simp only [hw, ↓reduceIte]
+        exact refineRangeFact_contains he0 hacc (hfs f (by simp)) hw'
+      · simp [hw, hacc]
 
 private theorem refineRangeFold_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (e0 : SymExpr) (p : Parity) (v : Word) (he0 : e0.eval ρ ctx snaps = some v) (hp : p.Holds v) :
@@ -3335,7 +3550,8 @@ private theorem refineRangeFold_contains {ρ : Env} {ctx : Word} {snaps : MemSna
       FactsHold ρ ctx snaps fs → acc.Contains v →
       (fs.foldl (init := acc) fun acc f =>
         if f.width == .w64 then
-          (refineRangeFact e0 acc f).refineParity p
+          let acc' := refineRangeFact e0 acc f
+          if acc' == acc then acc else acc'.refineParity p
         else acc).Contains v
   | [], acc, _, hacc => hacc
   | f :: rest, acc, hfs, hacc => by
@@ -3344,16 +3560,22 @@ private theorem refineRangeFold_contains {ρ : Env} {ctx : Word} {snaps : MemSna
       by_cases hw : (f.width == .w64) = true
       · have hw' : f.width = .w64 := by simpa using hw
         simp only [hw, ↓reduceIte]
-        exact URange.refineParity_contains (refineRangeFact_contains he0 hacc (hfs f (by simp)) hw') hp
+        have hstep := refineRangeFact_contains he0 hacc (hfs f (by simp)) hw'
+        split
+        · exact hacc
+        · exact URange.refineParity_contains hstep hp
       · simp [hw, hacc]
 
 theorem refineRangeOnce_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     {facts : List PFact} {e : SymExpr} {p : Parity} {r0 : URange} {v : Word}
     (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v)
     (hp : p.Holds v) (hr0 : r0.Contains v) :
-    (refineRangeOnce facts e p r0).Contains v :=
-  refineRangeFold_contains e p v he hp facts (r0.refineParity p) hfacts
-    (URange.refineParity_contains hr0 hp)
+    (refineRangeOnce facts e p r0).Contains v := by
+  unfold refineRangeOnce
+  split
+  · exact refineRangeFoldNoPar_contains e v he facts r0 hfacts hr0
+  · exact refineRangeFold_contains e p v he hp facts (r0.refineParity p) hfacts
+      (URange.refineParity_contains hr0 hp)
 
 theorem refineRangeN_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     {facts : List PFact} {e : SymExpr} {p : Parity} {v : Word}
@@ -3361,21 +3583,51 @@ theorem refineRangeN_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (hp : p.Holds v) :
     ∀ (n : Nat) (r0 : URange), r0.Contains v → (refineRangeN n facts e p r0).Contains v
   | 0, _, hr0 => hr0
-  | n + 1, _, hr0 =>
-      refineRangeN_contains hfacts he hp n _ (refineRangeOnce_contains hfacts he hp hr0)
+  | n + 1, r0, hr0 => by
+      unfold refineRangeN
+      dsimp only
+      split
+      · exact hr0
+      · exact refineRangeN_contains hfacts he hp n _ (refineRangeOnce_contains hfacts he hp hr0)
+
+/-- `n` unconditional passes of `refineRangeOnce`. -/
+def refineRangeIter (facts : List PFact) (e : SymExpr) (p : Parity) : Nat → URange → URange
+  | 0, r => r
+  | n + 1, r => refineRangeIter facts e p n (refineRangeOnce facts e p r)
+
+private theorem refineRangeIter_fixed (facts : List PFact) (e : SymExpr) (p : Parity) (r : URange)
+    (h : refineRangeOnce facts e p r = r) : ∀ n, refineRangeIter facts e p n r = r
+  | 0 => rfl
+  | n + 1 => by
+      show refineRangeIter facts e p n (refineRangeOnce facts e p r) = r
+      rw [h]; exact refineRangeIter_fixed facts e p r h n
+
+/-- `refineRangeN n` returns what `n` unconditional passes of `refineRangeOnce` return. -/
+theorem refineRangeN_eq_iter (facts : List PFact) (e : SymExpr) (p : Parity) :
+    ∀ (n : Nat) (r : URange), refineRangeN n facts e p r = refineRangeIter facts e p n r
+  | 0, _ => rfl
+  | n + 1, r => by
+      unfold refineRangeN
+      dsimp only
+      show _ = refineRangeIter facts e p n (refineRangeOnce facts e p r)
+      split
+      · rename_i h
+        rw [h]
+        exact (refineRangeIter_fixed facts e p r h n).symm
+      · exact refineRangeN_eq_iter facts e p n _
 
 theorem directRangeOf_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     {facts : List PFact} {e : SymExpr} {v : Word}
     (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v) :
     (directRangeOf facts e).Contains v := by
-  unfold directRangeOf
-  have hp := parityOf_sound hfacts he
-  apply refineRangeN_contains hfacts he hp 4
   cases e with
   | imm w =>
       simp only [SymExpr.eval, Option.some.injEq] at he; subst he
       exact ⟨Nat.le_refl _, Nat.le_refl _⟩
   | _ =>
+      unfold directRangeOf
+      have hp := parityOf_sound hfacts he
+      apply refineRangeN_contains hfacts he hp 4
       simp only [URange.Contains]
       have := v.toNat_lt_size; simp [UInt64.size] at this; omega
 
@@ -3482,25 +3734,45 @@ private theorem refineSumFact_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps
             exact htry _ v2 k h2 hcond.symm
         | _ => exact hacc
 
+private theorem refineSumFoldNoPar_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    (facts : List PFact) (e : SymExpr) (v : Word)
+    (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v) :
+    ∀ (fs : List PFact) (acc : URange),
+      FactsHold ρ ctx snaps fs → acc.Contains v →
+      (fs.foldl (init := acc) fun acc f => refineSumFact facts e acc f).Contains v
+  | [], acc, _, hacc => hacc
+  | f :: rest, acc, hfs, hacc => by
+      simp only [List.foldl_cons]
+      apply refineSumFoldNoPar_contains facts e v hfacts he rest _ (fun f' hf' => hfs f' (by simp [hf']))
+      exact refineSumFact_contains hfacts he hacc (hfs f (by simp))
+
 private theorem refineSumFold_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (facts : List PFact) (e : SymExpr) (p : Parity) (v : Word)
     (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v) (hp : p.Holds v) :
     ∀ (fs : List PFact) (acc : URange),
       FactsHold ρ ctx snaps fs → acc.Contains v →
-      (fs.foldl (init := acc) fun acc f => (refineSumFact facts e acc f).refineParity p).Contains v
+      (fs.foldl (init := acc) fun acc f =>
+        let acc' := refineSumFact facts e acc f
+        if acc' == acc then acc else acc'.refineParity p).Contains v
   | [], acc, _, hacc => hacc
   | f :: rest, acc, hfs, hacc => by
       simp only [List.foldl_cons]
       apply refineSumFold_contains facts e p v hfacts he hp rest _ (fun f' hf' => hfs f' (by simp [hf']))
-      exact URange.refineParity_contains (refineSumFact_contains hfacts he hacc (hfs f (by simp))) hp
+      have hstep := refineSumFact_contains hfacts he hacc (hfs f (by simp))
+      split
+      · exact hacc
+      · exact URange.refineParity_contains hstep hp
 
 theorem refineSumFacts_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     {facts : List PFact} {e : SymExpr} {p : Parity} {r0 : URange} {v : Word}
     (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v)
     (hp : p.Holds v) (hr0 : r0.Contains v) :
-    (refineSumFacts facts e p r0).Contains v :=
-  URange.refineParity_contains
-    (refineSumFold_contains facts e p v hfacts he hp facts r0 hfacts hr0) hp
+    (refineSumFacts facts e p r0).Contains v := by
+  unfold refineSumFacts
+  split
+  · exact refineSumFoldNoPar_contains facts e v hfacts he facts r0 hfacts hr0
+  · exact URange.refineParity_contains
+      (refineSumFold_contains facts e p v hfacts he hp facts r0 hfacts hr0) hp
 
 theorem hiBitsMask_and_self {v : Word} {hi : Nat} (hv : v.toNat ≤ hi) :
     v &&& hiBitsMask hi = v := by
@@ -3724,10 +3996,15 @@ theorem rangeOfCore_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : Li
 theorem rangeOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     (hfacts : FactsHold ρ ctx snaps facts) {e : SymExpr} {v : Word}
     (hv : e.eval ρ ctx snaps = some v) : (rangeOf facts e).Contains v := by
-  unfold rangeOf
-  have hp := parityOf_sound hfacts hv
-  exact refineSumFacts_contains hfacts hv hp
-    (refineRangeN_contains hfacts hv hp 6 _ (rangeOfCore_sound hfacts 4 hv))
+  cases e with
+  | imm w =>
+      simp only [SymExpr.eval, Option.some.injEq] at hv; subst hv
+      exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  | _ =>
+      unfold rangeOf
+      have hp := parityOf_sound hfacts hv
+      exact refineSumFacts_contains hfacts hv hp
+        (refineRangeN_contains hfacts hv hp 6 _ (rangeOfCore_sound hfacts 4 hv))
 
 private theorem even_add_one_shr {v s : Word} (hev : v &&& 1 = 0)
     (hs_pos : 0 < s.toNat) (hs_lt : s.toNat < 64) :
@@ -3747,6 +4024,255 @@ private theorem even_add_one_shr {v s : Word} (hev : v &&& 1 = 0)
     ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul]
   congr 1; omega
 
+theorem factMatches_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {f : PFact}
+    {c : Cond} {w : Width} {a b : SymExpr} {va vb : Word} {res : Bool}
+    (hf : f.Holds ρ ctx snaps) (hm : factMatches f c w a b = some res)
+    (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb) :
+    c.holds w va vb = res := by
+  obtain ⟨v1, v2, h1, h2, hcond⟩ := hf
+  have hsw : f.width = w →
+      (match (if f.cond == condSwap c then some f.result
+              else if f.cond == condNegate (condSwap c) then some (!f.result)
+              else none) with
+       | some rs => if f.lhs == b && f.rhs == a then some rs else none
+       | none => none) = some res → c.holds w va vb = res := by
+    intro hw hms
+    rw [hw] at hcond
+    by_cases hc1 : (f.cond == condSwap c) = true
+    · have hc' : f.cond = condSwap c := beq_iff_eq.mp hc1
+      simp only [hc1, ↓reduceIte] at hms
+      split at hms
+      · rename_i hrl
+        simp only [Bool.and_eq_true, beq_iff_eq] at hrl
+        obtain ⟨hl, hr⟩ := hrl
+        rw [hl, hb] at h1; cases h1
+        rw [hr, ha] at h2; cases h2
+        cases hms; rw [hc', condSwap_holds] at hcond; exact hcond
+      · cases hms
+    · simp only [hc1, Bool.false_eq_true, ↓reduceIte] at hms
+      by_cases hc2 : (f.cond == condNegate (condSwap c)) = true
+      · have hc' : f.cond = condNegate (condSwap c) := beq_iff_eq.mp hc2
+        simp only [hc2, ↓reduceIte] at hms
+        split at hms
+        · rename_i hrl
+          simp only [Bool.and_eq_true, beq_iff_eq] at hrl
+          obtain ⟨hl, hr⟩ := hrl
+          rw [hl, hb] at h1; cases h1
+          rw [hr, ha] at h2; cases h2
+          cases hms; rw [hc', condNegate_holds, condSwap_holds] at hcond
+          cases hcv : c.holds w va vb <;> cases hr1 : f.result <;> simp_all
+        · cases hms
+      · simp only [hc2, Bool.false_eq_true, ↓reduceIte] at hms; cases hms
+  unfold factMatches at hm
+  split at hm
+  · cases hm
+  · rename_i hwn
+    have hw : f.width = w := by simpa using hwn
+    dsimp only at hm
+    by_cases hc1 : (f.cond == c) = true
+    · have hc' : f.cond = c := beq_iff_eq.mp hc1
+      simp only [hc1, ↓reduceIte] at hm
+      split at hm
+      · rename_i hlr
+        simp only [Bool.and_eq_true, beq_iff_eq] at hlr
+        obtain ⟨hl, hr⟩ := hlr
+        rw [hl, ha] at h1; cases h1
+        rw [hr, hb] at h2; cases h2
+        cases hm; rw [hw, hc'] at hcond; exact hcond
+      · exact hsw hw hm
+    · simp only [hc1, Bool.false_eq_true, ↓reduceIte] at hm
+      by_cases hc2 : (f.cond == condNegate c) = true
+      · have hc' : f.cond = condNegate c := beq_iff_eq.mp hc2
+        simp only [hc2, ↓reduceIte] at hm
+        split at hm
+        · rename_i hlr
+          simp only [Bool.and_eq_true, beq_iff_eq] at hlr
+          obtain ⟨hl, hr⟩ := hlr
+          rw [hl, ha] at h1; cases h1
+          rw [hr, hb] at h2; cases h2
+          cases hm; rw [hw, hc', condNegate_holds] at hcond
+          cases hcv : c.holds w va vb <;> cases hr1 : f.result <;> simp_all
+        · exact hsw hw hm
+      · simp only [hc2, Bool.false_eq_true, ↓reduceIte] at hm
+        exact hsw hw hm
+
+theorem condFromRanges_sound {c : Cond} {ra rb : URange} {va vb : Word} {res : Bool}
+    (h : condFromRanges c ra rb = some res) (ha : ra.Contains va) (hb : rb.Contains vb) :
+    c.holds .w64 va vb = res := by
+  unfold condFromRanges at h
+  simp only [URange.Contains] at ha hb
+  have hok : (decide (ra.hi < ra.lo) || decide (rb.hi < rb.lo)) = false := by simp; omega
+  rw [hok] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
+  cases c with
+  | eq =>
+      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64]
+      split at h
+      · rename_i h1; cases h; simp only [Bool.and_eq_true, beq_iff_eq] at h1 ⊢
+        apply UInt64.toNat_inj.mp; omega
+      · split at h
+        · rename_i h2; cases h; simp only [Bool.or_eq_true, decide_eq_true_eq] at h2
+          rw [beq_eq_false_iff_ne]; intro heq; have := congrArg UInt64.toNat heq; omega
+        · cases h
+  | ne =>
+      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64]
+      split at h
+      · rename_i h1; cases h; simp only [Bool.or_eq_true, decide_eq_true_eq] at h1
+        simp only [bne, Bool.not_eq_true', beq_eq_false_iff_ne]
+        intro heq; have := congrArg UInt64.toNat heq; omega
+      · split at h
+        · rename_i h2; cases h; simp only [Bool.and_eq_true, beq_iff_eq] at h2
+          simp only [bne, Bool.not_eq_false', beq_iff_eq]
+          apply UInt64.toNat_inj.mp; omega
+        · cases h
+  | ult =>
+      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt]
+      split at h
+      · cases h; simp; omega
+      · split at h
+        · cases h; simp; omega
+        · cases h
+  | ule =>
+      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.le_iff_toNat_le]
+      split at h
+      · cases h; simp; omega
+      · split at h
+        · cases h; simp; omega
+        · cases h
+  | ugt =>
+      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt]
+      split at h
+      · cases h; simp; omega
+      · split at h
+        · cases h; simp; omega
+        · cases h
+  | uge =>
+      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.le_iff_toNat_le]
+      split at h
+      · cases h; simp; omega
+      · split at h
+        · cases h; simp; omega
+        · cases h
+  | slt | sle | sgt | sge | tz | tnz => cases h
+
+theorem transHiOfCore_le {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {e : SymExpr} {v : Word} {hi0 : Nat}
+    (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v)
+    (h0 : v.toNat ≤ hi0) :
+    v.toNat ≤ transHiOfCore facts e hi0 := by
+  unfold transHiOfCore
+  have hstep : ∀ (fs : List PFact) (acc : Nat),
+      (∀ f ∈ fs, f.Holds ρ ctx snaps) → v.toNat ≤ acc →
+      v.toNat ≤ fs.foldl (init := acc) (fun acc f =>
+        if f.width != .w64 then acc
+        else
+          let chk (strict : Bool) (m : SymExpr) : Nat :=
+            let rm := directRangeOf facts m
+            if rm.lo ≤ rm.hi then
+              if strict then
+                if rm.hi > 0 then min acc (rm.hi - 1) else acc
+              else min acc rm.hi
+            else acc
+          match f.cond, f.result with
+          | .ult, true => if f.lhs == e then chk true f.rhs else acc
+          | .ule, true => if f.lhs == e then chk false f.rhs else acc
+          | .ugt, true => if f.rhs == e then chk true f.lhs else acc
+          | .uge, true => if f.rhs == e then chk false f.lhs else acc
+          | .uge, false => if f.lhs == e then chk true f.rhs else acc
+          | .ugt, false => if f.lhs == e then chk false f.rhs else acc
+          | .ule, false => if f.rhs == e then chk true f.lhs else acc
+          | .ult, false => if f.rhs == e then chk false f.lhs else acc
+          | _, _ => acc) := by
+    intro fs
+    induction fs with
+    | nil => intro acc _ hacc; exact hacc
+    | cons f rest ih =>
+        intro acc hfs hacc
+        simp only [List.foldl_cons]
+        apply ih
+        · intro g hg; exact hfs g (List.mem_cons_of_mem f hg)
+        · have hf := hfs f List.mem_cons_self
+          have hchk : ∀ (strict : Bool) (m : SymExpr) (vm : Word),
+              m.eval ρ ctx snaps = some vm →
+              (if strict then v.toNat < vm.toNat else v.toNat ≤ vm.toNat) →
+              v.toNat ≤ (let rm := directRangeOf facts m
+                if rm.lo ≤ rm.hi then
+                  if strict then
+                    if rm.hi > 0 then min acc (rm.hi - 1) else acc
+                  else min acc rm.hi
+                else acc) := by
+            intro strict m vm hvm hrel
+            have hrm := directRangeOf_contains hfacts hvm
+            simp only [URange.Contains] at hrm
+            dsimp only
+            split
+            · cases strict <;> simp only [Bool.false_eq_true, ↓reduceIte] at hrel ⊢
+              · omega
+              · split <;> omega
+            · exact hacc
+          rcases hf with ⟨vl, vr, hvl, hvr, hcond⟩
+          cases hw : f.width with
+          | w64 =>
+              simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
+              rw [hw] at hcond
+              cases hc : f.cond <;> cases hr : f.result <;> dsimp only <;>
+                rw [hc, hr] at hcond <;>
+                simp only [Cond.holds, X86.Encode.truncate64,
+                  UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le,
+                  decide_eq_true_eq, decide_eq_false_iff_not, Nat.not_lt, Nat.not_le] at hcond <;>
+                try exact hacc
+              -- (ult, false)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvr; cases hvr
+                  exact hchk false f.lhs vl hvl (by simpa using hcond)
+                · exact hacc
+              -- (ult, true)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvl; cases hvl
+                  exact hchk true f.rhs vr hvr (by simpa using hcond)
+                · exact hacc
+              -- (ule, false)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvr; cases hvr
+                  exact hchk true f.lhs vl hvl (by simpa using hcond)
+                · exact hacc
+              -- (ule, true)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvl; cases hvl
+                  exact hchk false f.rhs vr hvr (by simpa using hcond)
+                · exact hacc
+              -- (ugt, false)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvl; cases hvl
+                  exact hchk false f.rhs vr hvr (by simpa using hcond)
+                · exact hacc
+              -- (ugt, true)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvr; cases hvr
+                  exact hchk true f.lhs vl hvl (by simpa using hcond)
+                · exact hacc
+              -- (uge, false)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvl; cases hvl
+                  exact hchk true f.rhs vr hvr (by simpa using hcond)
+                · exact hacc
+              -- (uge, true)
+              · split
+                · rename_i heq; have := beq_iff_eq.mp heq; subst this
+                  rw [he] at hvr; cases hvr
+                  exact hchk false f.lhs vl hvl (by simpa using hcond)
+                · exact hacc
+          | w8 | w16 | w32 =>
+              simp only [bne_iff_ne, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
+              exact hacc
+  exact hstep facts hi0 hfacts h0
+
 theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     (hfacts : FactsHold ρ ctx snaps facts) :
     ∀ (fuel : Nat) {e : SymExpr} {v : Word}, e.eval ρ ctx snaps = some v →
@@ -3764,6 +4290,56 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
       dsimp only
       generalize hmk : mkBin o w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) = res at hres ⊢
       split
+      · rename_i x
+        split
+        · rename_i hodd_b
+          have hodd_p : parityOf facts x = .odd := by simpa using hodd_b
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+            Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hres
+          obtain ⟨_, ⟨_, ⟨vx, hvx, _, rfl, rfl⟩, _, rfl, rfl⟩, _, rfl, rfl⟩ := hres
+          have hodd : vx &&& 1 = 1 := by
+            have hp := parityOf_sound hfacts hvx; rw [hodd_p] at hp; exact hp
+          have hmod2 : vx.toNat % 2 = 1 := by
+            have h1 := congrArg UInt64.toNat hodd
+            rw [UInt64.toNat_and] at h1
+            simp only [UInt64.toNat_one, Nat.and_one_is_mod] at h1
+            exact h1
+          have hlt : vx.toNat < 2 ^ 64 := vx.toNat_lt_size
+          have heq : ((vx >>> (1 &&& 63)) <<< (1 &&& 63)) + 1 = vx := by
+            apply UInt64.toNat_inj.mp
+            rw [show ((1 : Word) &&& 63) = 1 by decide, UInt64.toNat_add,
+              toNat_shl_word (by decide : (1 : Word).toNat < 64),
+              toNat_shr_word (by decide : (1 : Word).toNat < 64)]
+            simp only [UInt64.toNat_one, Nat.pow_one]
+            rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+            omega
+          rw [heq]; exact hvx
+        · exact hres
+      · rename_i x
+        split
+        · rename_i hev_b
+          have hev_p : parityOf facts x = .even := by simpa using hev_b
+          simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+            Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hres
+          obtain ⟨_, ⟨vx, hvx, _, rfl, rfl⟩, _, rfl, rfl⟩ := hres
+          have hev : vx &&& 1 = 0 := by
+            have hp := parityOf_sound hfacts hvx; rw [hev_p] at hp; exact hp
+          have hmod2 : vx.toNat % 2 = 0 := by
+            have h1 := congrArg UInt64.toNat hev
+            rw [UInt64.toNat_and] at h1
+            simp only [UInt64.toNat_one, UInt64.toNat_zero, Nat.and_one_is_mod] at h1
+            exact h1
+          have hlt : vx.toNat < 2 ^ 64 := vx.toNat_lt_size
+          have heq : (vx >>> (1 &&& 63)) <<< (1 &&& 63) = vx := by
+            apply UInt64.toNat_inj.mp
+            rw [show ((1 : Word) &&& 63) = 1 by decide,
+              toNat_shl_word (by decide : (1 : Word).toNat < 64),
+              toNat_shr_word (by decide : (1 : Word).toNat < 64)]
+            simp only [UInt64.toNat_one, Nat.pow_one]
+            rw [Nat.mod_eq_of_lt (by omega)]
+            omega
+          rw [heq]; exact hvx
+        · exact hres
       · rename_i x
         split
         · rename_i hev_b
@@ -3794,7 +4370,7 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
         · have hrx := rangeOfCore_sound hfacts 3 hvx
           have hrx_le : (rangeOfCore 3 facts x).lo ≤ (rangeOfCore 3 facts x).hi := Nat.le_trans hrx.1 hrx.2
           have hk'_eq : vx &&& (if (rangeOfCore 3 facts x).lo ≤ (rangeOfCore 3 facts x).hi then k &&& hiBitsMask (rangeOfCore 3 facts x).hi else k) = vx &&& k := by
-            rw [if_pos hrx_le, UInt64.and_comm k, ← UInt64.and_assoc, hiBitsMask_and_self hrx.2]
+            rw [ite_eq_left_iff.mpr (fun h => absurd hrx_le h), UInt64.and_comm k, ← UInt64.and_assoc, hiBitsMask_and_self hrx.2]
           generalize hk'def : (if (rangeOfCore 3 facts x).lo ≤ (rangeOfCore 3 facts x).hi then k &&& hiBitsMask (rangeOfCore 3 facts x).hi else k) = k' at hk'_eq ⊢
           split
           · rename_i h0
@@ -3861,10 +4437,11 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
               have hev : (vu <<< (1 &&& 63)) &&& 1 = 0 := shl_nonzero_even vu 1 (by decide)
               rw [even_add_one_shr hev hs_pos hs_lt]
               exact mkBin_sound hvsh rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask])
-          · rename_i y _
+          · rename_i y k _
             split
-            · rename_i hev_b
-              have hev_p : parityOf facts y = .even := by simpa using hev_b
+            · rename_i hc1
+              simp only [Bool.and_eq_true, beq_iff_eq] at hc1
+              obtain ⟨rfl, hev_p⟩ := hc1
               simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
                 Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hres
               obtain ⟨_, ⟨vy, hvy, _, rfl, rfl⟩, _, rfl, rfl⟩ := hres
@@ -3872,69 +4449,137 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
                 have hp := parityOf_sound hfacts hvy; rw [hev_p] at hp; exact hp
               rw [even_add_one_shr hev hs_pos hs_lt]
               exact mkBin_sound hvy rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask])
-            · exact hres
+            · split
+              · rename_i hce
+                simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hce
+                obtain ⟨⟨hs1, hkle⟩, hkev⟩ := hce
+                split
+                · rename_i hlt64
+                  simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                    Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hres
+                  obtain ⟨_, ⟨vy, hvy, _, rfl, rfl⟩, _, rfl, rfl⟩ := hres
+                  have hry := rangeOfCore_sound hfacts 3 hvy
+                  have hhy := transHiOfCore_le hfacts hvy hry.2
+                  have hshr : (mkBin .shr .w64 y (.imm 1)).eval ρ ctx snaps = some (vy >>> (1 : Word)) :=
+                    mkBin_sound hvy (o := .shr) (w := .w64) (b := .imm 1) (vb := 1) rfl
+                      (by simp only [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+                  have heq : (vy + k) >>> (c &&& 63) = (vy >>> (1 : Word)) + (k >>> (1 : Word)) := by
+                    have hc1 : (c &&& 63) = (1 : Word) := UInt64.toNat_inj.mp (by simpa using hs1)
+                    rw [hc1]
+                    apply UInt64.toNat_inj.mp
+                    rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), UInt64.toNat_add,
+                      UInt64.toNat_add, toNat_shr_word (by decide : (1 : Word).toNat < 64),
+                      toNat_shr_word (by decide : (1 : Word).toNat < 64)]
+                    simp only [UInt64.toNat_one, Nat.pow_one]
+                    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+                    omega
+                  rw [heq]; exact mkAdd64_sound hshr rfl
+                · exact hres
+              · split
+                · rename_i hcm2
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hcm2
+                  obtain ⟨hs1, rfl⟩ := hcm2
+                  split
+                  · rename_i hrylo
+                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hrylo
+                    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                      Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hres
+                    obtain ⟨_, ⟨vy, hvy, _, rfl, rfl⟩, _, rfl, rfl⟩ := hres
+                    obtain ⟨hry1, _⟩ := rangeOfCore_sound hfacts 3 hvy
+                    have hshr : (mkBin .shr .w64 y (.imm 1)).eval ρ ctx snaps = some (vy >>> (1 : Word)) :=
+                      mkBin_sound hvy (o := .shr) (w := .w64) (b := .imm 1) (vb := 1) rfl
+                        (by simp only [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+                    have heq : (vy + UInt64.ofNat (2 ^ 64 - 2)) >>> (c &&& 63) =
+                        (vy >>> (1 : Word)) + UInt64.ofNat (2 ^ 64 - 1) := by
+                      have hc1 : (c &&& 63) = (1 : Word) := UInt64.toNat_inj.mp (by simpa using hs1)
+                      rw [hc1]
+                      apply UInt64.toNat_inj.mp
+                      rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), UInt64.toNat_add,
+                        UInt64.toNat_add, toNat_shr_word (by decide : (1 : Word).toNat < 64)]
+                      simp only [UInt64.toNat_one, Nat.pow_one]
+                      have h2 : (UInt64.ofNat (2 ^ 64 - 2)).toNat = 2 ^ 64 - 2 := by decide
+                      have h1 : (UInt64.ofNat (2 ^ 64 - 1)).toNat = 2 ^ 64 - 1 := by decide
+                      have hvylt := vy.toNat_lt
+                      rw [h2, h1]; omega
+                    rw [heq]; exact mkAdd64_sound hshr rfl
+                  · exact hres
+                · exact hres
           · exact hres
       · exact hres
   | fuel + 1, .select c w a b t f, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨va, ha, vb, hb, vt, ht, vf, hf, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, normFactsFuel_sound hfacts fuel ht, normFactsFuel_sound hfacts fuel hf,
-        Option.bind_some]
+      have ha' := normFactsFuel_sound hfacts fuel ha
+      have hb' := normFactsFuel_sound hfacts fuel hb
+      have ht' := normFactsFuel_sound hfacts fuel ht
+      have hf' := normFactsFuel_sound hfacts fuel hf
+      unfold SymExpr.normFactsFuel
+      dsimp only
+      cases hfm : facts.findSome? (fun pf => factMatches pf c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts)) with
+      | some bres =>
+          obtain ⟨pf, hpf, hmatch⟩ := List.exists_of_findSome?_eq_some hfm
+          have hc := factMatches_sound (hfacts pf hpf) hmatch ha' hb'
+          cases bres <;> simp [hc, ht', hf']
+      | none =>
+          dsimp only
+          by_cases hwc : (w == .w64 && condUsesRanges c) = true
+          · simp only [hwc, ↓reduceIte]
+            have hw : w = .w64 := by
+              simp only [Bool.and_eq_true, beq_iff_eq] at hwc; exact hwc.1
+            subst hw
+            cases hcr : condFromRanges c (rangeOfCore 2 facts (a.normFactsFuel fuel facts))
+                (rangeOfCore 2 facts (b.normFactsFuel fuel facts)) with
+            | some bres =>
+                have hc := condFromRanges_sound hcr (rangeOfCore_sound hfacts 2 ha') (rangeOfCore_sound hfacts 2 hb')
+                cases bres <;> simp [hc, ht', hf']
+            | none =>
+                apply SymExpr.norm_sound
+                simp only [SymExpr.eval, Option.bind_eq_bind, ha', hb', ht', hf', Option.bind_some]
+          · simp only [hwc, Bool.false_eq_true, ↓reduceIte]
+            apply SymExpr.norm_sound
+            simp only [SymExpr.eval, Option.bind_eq_bind, ha', hb', ht', hf', Option.bind_some]
   | fuel + 1, .test c w a b, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨va, ha, vb, hb, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, Option.bind_some]
+      have ha' := normFactsFuel_sound hfacts fuel ha
+      have hb' := normFactsFuel_sound hfacts fuel hb
+      unfold SymExpr.normFactsFuel
+      dsimp only
+      cases hfm : facts.findSome? (fun pf => factMatches pf c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts)) with
+      | some bres =>
+          obtain ⟨pf, hpf, hmatch⟩ := List.exists_of_findSome?_eq_some hfm
+          have hc := factMatches_sound (hfacts pf hpf) hmatch ha' hb'
+          cases bres <;> simp [SymExpr.eval, hc]
+      | none =>
+          dsimp only
+          by_cases hwc : (w == .w64 && condUsesRanges c) = true
+          · simp only [hwc, ↓reduceIte]
+            have hw : w = .w64 := by
+              simp only [Bool.and_eq_true, beq_iff_eq] at hwc; exact hwc.1
+            subst hw
+            cases hcr : condFromRanges c (rangeOfCore 2 facts (a.normFactsFuel fuel facts))
+                (rangeOfCore 2 facts (b.normFactsFuel fuel facts)) with
+            | some bres =>
+                have hc := condFromRanges_sound hcr (rangeOfCore_sound hfacts 2 ha') (rangeOfCore_sound hfacts 2 hb')
+                cases bres <;> simp [SymExpr.eval, hc]
+            | none =>
+                apply SymExpr.norm_sound
+                simp only [SymExpr.eval, Option.bind_eq_bind, ha', hb', Option.bind_some]
+          · simp only [hwc, Bool.false_eq_true, ↓reduceIte]
+            apply SymExpr.norm_sound
+            simp only [SymExpr.eval, Option.bind_eq_bind, ha', hb', Option.bind_some]
   | fuel + 1, .bsr64 a, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨va, ha, hres⟩ := h
       apply SymExpr.norm_sound
       simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha, Option.bind_some, hres]
-  | fuel + 1, .mulHi a b, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨va, ha, vb, hb, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, Option.bind_some]
-  | fuel + 1, .divQ hi lo d, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨vhi, hhi, vlo, hlo, vd, hd, hres⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel hhi,
-        normFactsFuel_sound hfacts fuel hlo, normFactsFuel_sound hfacts fuel hd, Option.bind_some, hres]
-  | fuel + 1, .divR hi lo d, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨vhi, hhi, vlo, hlo, vd, hd, hres⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel hhi,
-        normFactsFuel_sound hfacts fuel hlo, normFactsFuel_sound hfacts fuel hd, Option.bind_some, hres]
-  | fuel + 1, .addCLo a b c, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨va, ha, vb, hb, vc, hc, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, normFactsFuel_sound hfacts fuel hc, Option.bind_some]
-  | fuel + 1, .addCHi a b c, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨va, ha, vb, hb, vc, hc, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, normFactsFuel_sound hfacts fuel hc, Option.bind_some]
-  | fuel + 1, .subBLo a b c, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨va, ha, vb, hb, vc, hc, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, normFactsFuel_sound hfacts fuel hc, Option.bind_some]
-  | fuel + 1, .subBHi a b c, v, h => by
-      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨va, ha, vb, hb, vc, hc, rfl⟩ := h
-      apply SymExpr.norm_sound
-      simp only [SymExpr.eval, Option.bind_eq_bind, normFactsFuel_sound hfacts fuel ha,
-        normFactsFuel_sound hfacts fuel hb, normFactsFuel_sound hfacts fuel hc, Option.bind_some]
+  | fuel + 1, .mulHi a b, v, h => h
+  | fuel + 1, .divQ hi lo d, v, h => h
+  | fuel + 1, .divR hi lo d, v, h => h
+  | fuel + 1, .addCLo a b c, v, h => h
+  | fuel + 1, .addCHi a b c, v, h => h
+  | fuel + 1, .subBLo a b c, v, h => h
+  | fuel + 1, .subBHi a b c, v, h => h
   | fuel + 1, .load s w e a, v, h => by
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨va, ha, hld⟩ := h
@@ -3944,8 +4589,79 @@ theorem SymExpr.normFactsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {
 theorem SymExpr.normFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     (hfacts : FactsHold ρ ctx snaps facts) {e : SymExpr} {v : Word}
     (h : e.eval ρ ctx snaps = some v) :
-    (e.normFacts facts).eval ρ ctx snaps = some v :=
-  SymExpr.normFactsFuel_sound hfacts 3 h
+    (e.normFacts facts).eval ρ ctx snaps = some v := by
+  unfold SymExpr.normFacts
+  split
+  · exact h
+  · exact SymExpr.normFactsFuel_sound hfacts 6 h
+
+/-- A register-definition fact `x = d` that holds gives `d` the value of `x`. -/
+theorem PFact.defOf?_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {f : PFact} {x : VReg}
+    {d : SymExpr} {v : Word} (hf : f.Holds ρ ctx snaps) (hd : f.defOf? x = some d)
+    (hx : ρ[x]? = some v) : d.eval ρ ctx snaps = some v := by
+  rcases f with ⟨cond, width, lhs, rhs, result⟩
+  unfold PFact.defOf? at hd
+  simp only [Bool.and_eq_true, beq_iff_eq] at hd
+  split at hd
+  · rename_i hc
+    obtain ⟨⟨⟨hcond, hwidth⟩, hres⟩, hlhs⟩ := hc
+    subst hcond hwidth hres hlhs
+    obtain ⟨v1, v2, h1, h2, hc⟩ := hf
+    simp only [SymExpr.eval] at h1
+    have hv1 : v1 = v := by rw [hx] at h1; exact (Option.some.inj h1).symm
+    have hv : v1 = v2 := by
+      simpa [Cond.holds, X86.Encode.truncate64] using hc
+    split at hd
+    · cases hd
+    · cases hd
+    · cases hd
+    · cases hd; rw [← hv1, hv]; exact h2
+  · cases hd
+
+theorem SymExpr.expandDefsFuel_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    (hfacts : FactsHold ρ ctx snaps facts) :
+    ∀ (fuel : Nat) {e : SymExpr} {v : Word}, e.eval ρ ctx snaps = some v →
+      (e.expandDefsFuel fuel facts).eval ρ ctx snaps = some v
+  | 0, _, _, h => h
+  | fuel + 1, .reg x, v, h => by
+      unfold SymExpr.expandDefsFuel
+      dsimp only
+      cases hfs : facts.findSome? (PFact.defOf? x) with
+      | some d =>
+          obtain ⟨f, hmem, hd⟩ := List.exists_of_findSome?_eq_some hfs
+          exact expandDefsFuel_sound hfacts fuel (PFact.defOf?_sound (hfacts f hmem) hd h)
+      | none => exact h
+  | fuel + 1, .imm _, _, h => h
+  | fuel + 1, .ctx, _, h => h
+  | fuel + 1, .bin o w a b, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, ho⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, expandDefsFuel_sound hfacts fuel hb, Option.bind_some, ho]
+  | fuel + 1, .select c w a b t f, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, vt, ht, vf, hf, hres⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, expandDefsFuel_sound hfacts fuel hb,
+        expandDefsFuel_sound hfacts fuel ht, expandDefsFuel_sound hfacts fuel hf, Option.bind_some, hres]
+  | fuel + 1, .test c w a b, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, vb, hb, hres⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, expandDefsFuel_sound hfacts fuel hb, Option.bind_some, hres]
+  | fuel + 1, .bsr64 _, _, h => h
+  | fuel + 1, .mulHi _ _, _, h => h
+  | fuel + 1, .divQ _ _ _, _, h => h
+  | fuel + 1, .divR _ _ _, _, h => h
+  | fuel + 1, .addCLo _ _ _, _, h => h
+  | fuel + 1, .addCHi _ _ _, _, h => h
+  | fuel + 1, .subBLo _ _ _, _, h => h
+  | fuel + 1, .subBHi _ _ _, _, h => h
+  | fuel + 1, .load s w x a, v, h => by
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨va, ha, hld⟩ := h
+      simp only [SymExpr.expandDefsFuel, SymExpr.eval, Option.bind_eq_bind,
+        expandDefsFuel_sound hfacts fuel ha, Option.bind_some, hld]
 
 theorem exprEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {e1 e2 : SymExpr} {v1 v2 : Word}
@@ -3956,107 +4672,14 @@ theorem exprEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts :
   unfold exprEquivFacts at heq
   split at heq
   · rename_i h; exact exprEquiv_sound h h1 h2
-  · exact exprEquiv_sound heq (SymExpr.normFacts_sound hfacts h1) (SymExpr.normFacts_sound hfacts h2)
-
-theorem factMatches_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {f : PFact}
-    {c : Cond} {w : Width} {a b : SymExpr} {va vb : Word} {res : Bool}
-    (hf : f.Holds ρ ctx snaps) (hm : factMatches f c w a b = some res)
-    (ha : a.eval ρ ctx snaps = some va) (hb : b.eval ρ ctx snaps = some vb) :
-    c.holds w va vb = res := by
-  obtain ⟨v1, v2, h1, h2, hcond⟩ := hf
-  unfold factMatches at hm
-  split at hm
-  · cases hm
-  · rename_i hwn
-    have hw : f.width = w := by simpa using hwn
-    rw [hw] at hcond
-    split at hm
-    · rename_i hlr
-      simp only [Bool.and_eq_true, beq_iff_eq] at hlr
-      obtain ⟨hl, hr⟩ := hlr
-      rw [hl, ha] at h1; cases h1
-      rw [hr, hb] at h2; cases h2
-      split at hm
-      · rename_i hc; have hc' : f.cond = c := by simpa using hc
-        cases hm; rw [← hc']; exact hcond
-      · split at hm
-        · rename_i hc; have hc' : f.cond = condNegate c := by simpa using hc
-          cases hm; rw [hc', condNegate_holds] at hcond
-          cases hc1 : c.holds w va vb <;> cases hr1 : f.result <;> simp_all
-        · cases hm
-    · split at hm
-      · rename_i hrl
-        simp only [Bool.and_eq_true, beq_iff_eq] at hrl
-        obtain ⟨hl, hr⟩ := hrl
-        rw [hl, hb] at h1; cases h1
-        rw [hr, ha] at h2; cases h2
-        split at hm
-        · rename_i hc; have hc' : f.cond = condSwap c := by simpa using hc
-          cases hm; rw [hc', condSwap_holds] at hcond; exact hcond
-        · split at hm
-          · rename_i hc; have hc' : f.cond = condNegate (condSwap c) := by simpa using hc
-            cases hm; rw [hc', condNegate_holds, condSwap_holds] at hcond
-            cases hc1 : c.holds w va vb <;> cases hr1 : f.result <;> simp_all
-          · cases hm
-      · cases hm
-
-theorem condFromRanges_sound {c : Cond} {ra rb : URange} {va vb : Word} {res : Bool}
-    (h : condFromRanges c ra rb = some res) (ha : ra.Contains va) (hb : rb.Contains vb) :
-    c.holds .w64 va vb = res := by
-  unfold condFromRanges at h
-  simp only [URange.Contains] at ha hb
-  have hok : (decide (ra.hi < ra.lo) || decide (rb.hi < rb.lo)) = false := by simp; omega
-  rw [hok] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
-  cases c with
-  | eq =>
-      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64]
-      split at h
-      · rename_i h1; cases h; simp only [Bool.and_eq_true, beq_iff_eq] at h1 ⊢
-        apply UInt64.toNat_inj.mp; omega
-      · split at h
-        · rename_i h2; cases h; simp only [Bool.or_eq_true, decide_eq_true_eq] at h2
-          rw [beq_eq_false_iff_ne]; intro heq; have := congrArg UInt64.toNat heq; omega
-        · cases h
-  | ne =>
-      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64]
-      split at h
-      · rename_i h1; cases h; simp only [Bool.or_eq_true, decide_eq_true_eq] at h1
-        simp only [bne, Bool.not_eq_true', beq_eq_false_iff_ne]
-        intro heq; have := congrArg UInt64.toNat heq; omega
-      · split at h
-        · rename_i h2; cases h; simp only [Bool.and_eq_true, beq_iff_eq] at h2
-          simp only [bne, Bool.not_eq_false', beq_iff_eq]
-          apply UInt64.toNat_inj.mp; omega
-        · cases h
-  | ult =>
-      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt]
-      split at h
-      · cases h; simp; omega
-      · split at h
-        · cases h; simp; omega
-        · cases h
-  | ule =>
-      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.le_iff_toNat_le]
-      split at h
-      · cases h; simp; omega
-      · split at h
-        · cases h; simp; omega
-        · cases h
-  | ugt =>
-      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt]
-      split at h
-      · cases h; simp; omega
-      · split at h
-        · cases h; simp; omega
-        · cases h
-  | uge =>
-      dsimp only at h; simp only [Cond.holds, X86.Encode.truncate64, UInt64.le_iff_toNat_le]
-      split at h
-      · cases h; simp; omega
-      · split at h
-        · cases h; simp; omega
-        · cases h
-  | slt | sle | sgt | sge | tz | tnz => cases h
+  · split at heq
+    · cases heq
+    · simp only [Bool.or_eq_true, Bool.and_eq_true] at heq
+      rcases heq with heq | ⟨_, heq⟩
+      · exact exprEquiv_sound heq (SymExpr.normFacts_sound hfacts h1) (SymExpr.normFacts_sound hfacts h2)
+      · exact exprEquiv_sound heq
+          (SymExpr.normFacts_sound hfacts (SymExpr.expandDefsFuel_sound hfacts 8 h1))
+          (SymExpr.normFacts_sound hfacts (SymExpr.expandDefsFuel_sound hfacts 8 h2))
 
 private theorem odd_ult_tagged_imp_shr_ult {x n : Word}
     (hodd : x &&& 1 = 1) (hult : Cond.ult.holds .w64 x ((n <<< 1) + 1) = true) :
@@ -4079,6 +4702,32 @@ private theorem odd_ult_tagged_imp_shr_ult {x n : Word}
     omega
   · omega
 
+private theorem ult_untagTag_imp_ult {a n : Word}
+    (hult : Cond.ult.holds .w64 a (((n <<< 1) + 1) >>> 1) = true) :
+    a.toNat < n.toNat := by
+  simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at hult
+  have hn_lt : n.toNat < 2 ^ 64 := n.toNat_lt_size
+  rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), UInt64.toNat_add,
+    toNat_shl_word (by decide : (1 : Word).toNat < 64)] at hult
+  simp only [UInt64.toNat_one, Nat.pow_one] at hult
+  by_cases hn63 : n.toNat < 2 ^ 63
+  · rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at hult; omega
+  · have hmod : (n.toNat * 2 % 2 ^ 64 + 1) % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+    omega
+
+private theorem ult_untagShl_imp_ult {a n : Word}
+    (hult : Cond.ult.holds .w64 a ((n <<< 1) >>> 1) = true) :
+    a.toNat < n.toNat := by
+  simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at hult
+  have hn_lt : n.toNat < 2 ^ 64 := n.toNat_lt_size
+  rw [toNat_shr_word (by decide : (1 : Word).toNat < 64),
+    toNat_shl_word (by decide : (1 : Word).toNat < 64)] at hult
+  simp only [UInt64.toNat_one, Nat.pow_one] at hult
+  by_cases hn63 : n.toNat < 2 ^ 63
+  · rw [Nat.mod_eq_of_lt (by omega)] at hult; omega
+  · have hmod : n.toNat * 2 % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+    omega
+
 theorem taggedUltFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {lo hi : SymExpr} {vlo vhi : Word}
     (hfacts : FactsHold ρ ctx snaps facts)
@@ -4086,42 +4735,74 @@ theorem taggedUltFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fac
     (hlo : lo.eval ρ ctx snaps = some vlo) (hhi : hi.eval ρ ctx snaps = some vhi) :
     vlo.toNat < vhi.toNat := by
   unfold taggedUltFromFacts at ht
+  split at ht
+  · cases ht
   dsimp only at ht
+  have hshlHi : (mkBin .shl .w64 hi (.imm 1)).eval ρ ctx snaps = some (vhi <<< 1) :=
+    mkBin_sound hhi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
   have htagHi : (mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval ρ ctx snaps =
       some ((vhi <<< 1) + 1) :=
-    mkAdd64_sound
-      (mkBin_sound hhi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl))
-      rfl
-  split at ht
-  · rename_i x
-    simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at ht
-    obtain ⟨hpar, f, hfmem, hfm⟩ := ht
-    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hlo
-    obtain ⟨vx, hvx, _, rfl, rfl⟩ := hlo
-    have hodd : vx &&& 1 = 1 := by
-      have hp := parityOf_sound hfacts hvx; rw [hpar] at hp; exact hp
-    have hult := factMatches_sound (hfacts f hfmem) hfm hvx htagHi
-    exact odd_ult_tagged_imp_shr_ult hodd hult
-  · rename_i k
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at ht
-    obtain ⟨hk63, f, hfmem, hfm⟩ := ht
-    simp only [SymExpr.eval, Option.some.injEq] at hlo; subst hlo
-    let tagK : Word := UInt64.ofNat (2 * k.toNat + 1)
-    have htagK_nat : tagK.toNat = 2 * k.toNat + 1 := by
-      simp only [tagK, UInt64.toNat_ofNat']
-      exact Nat.mod_eq_of_lt (by simp [UInt64.size]; omega)
-    have hodd : tagK &&& 1 = 1 := by
-      apply UInt64.toNat_inj.mp
-      rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
-        Nat.and_two_pow_sub_one_eq_mod, htagK_nat]
+    mkAdd64_sound hshlHi rfl
+  rcases Bool.or_eq_true_iff.mp ht with huntag | ht
+  · simp only [List.any_eq_true, Bool.or_eq_true, beq_iff_eq] at huntag
+    obtain ⟨f, hfmem, hfm | hfm⟩ := huntag
+    · have huntagEval : (mkBin .shr .w64 (mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)) (.imm 1)).eval
+          ρ ctx snaps = some (((vhi <<< 1) + 1) >>> 1) :=
+        mkBin_sound htagHi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+      exact ult_untagTag_imp_ult (factMatches_sound (hfacts f hfmem) hfm hlo huntagEval)
+    · have huntagEval : (mkBin .shr .w64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval
+          ρ ctx snaps = some ((vhi <<< 1) >>> 1) :=
+        mkBin_sound hshlHi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+      exact ult_untagShl_imp_ult (factMatches_sound (hfacts f hfmem) hfm hlo huntagEval)
+  · split at ht
+    · rename_i x
+      simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at ht
+      obtain ⟨hpar, f, hfmem, hfm⟩ := ht
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hlo
+      obtain ⟨vx, hvx, _, rfl, rfl⟩ := hlo
+      have hodd : vx &&& 1 = 1 := by
+        have hp := parityOf_sound hfacts hvx; rw [hpar] at hp; exact hp
+      have hult := factMatches_sound (hfacts f hfmem) hfm hvx htagHi
+      exact odd_ult_tagged_imp_shr_ult hodd hult
+    · rename_i k _
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at ht
+      obtain ⟨hk63, hlt⟩ := ht
+      simp only [SymExpr.eval, Option.some.injEq] at hlo; subst hlo
+      let tagK : Word := UInt64.ofNat (2 * k.toNat + 1)
+      have htagK_nat : tagK.toNat = 2 * k.toNat + 1 := by
+        simp only [tagK, UInt64.toNat_ofNat']
+        exact Nat.mod_eq_of_lt (by omega)
+      have hodd : tagK &&& 1 = 1 := by
+        apply UInt64.toNat_inj.mp
+        rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
+          Nat.and_two_pow_sub_one_eq_mod, htagK_nat]
+        omega
+      have hult : Cond.holds .ult .w64 tagK ((vhi <<< 1) + 1) = true := by
+        rcases hlt with (hr1 | hr2) | ⟨f, hfmem, hfm⟩
+        · have ⟨hrb_lo, _⟩ := rangeOf_sound hfacts htagHi
+          simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt, decide_eq_true_eq]
+          omega
+        · have htagHiOr : (mkBin .or .w64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval ρ ctx snaps =
+              some ((vhi <<< 1) ||| 1) :=
+            mkBin_sound hshlHi rfl (by simp [BinOp.eval, X86.Encode.truncate64])
+          have hshlEven : (vhi <<< 1) &&& 1 = 0 := by
+            apply UInt64.toNat_inj.mp
+            rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
+              Nat.and_two_pow_sub_one_eq_mod, UInt64.toNat_zero,
+              toNat_shl_word (by decide : (1 : Word).toNat < 64)]
+            simp only [UInt64.toNat_one, Nat.pow_one]
+            omega
+          have ⟨hrb_lo, _⟩ := rangeOf_sound hfacts htagHiOr
+          rw [even_or_one_eq_add_one hshlEven] at hrb_lo
+          simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt, decide_eq_true_eq]
+          omega
+        · exact factMatches_sound (hfacts f hfmem) hfm (rfl : (SymExpr.imm tagK).eval ρ ctx snaps = some tagK) htagHi
+      have hshr := odd_ult_tagged_imp_shr_ult hodd hult
+      rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), htagK_nat] at hshr
+      simp only [UInt64.toNat_one, Nat.pow_one] at hshr
       omega
-    have hult := factMatches_sound (hfacts f hfmem) hfm (rfl : (SymExpr.imm tagK).eval ρ ctx snaps = some tagK) htagHi
-    have hshr := odd_ult_tagged_imp_shr_ult hodd hult
-    rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), htagK_nat] at hshr
-    simp only [UInt64.toNat_one, Nat.pow_one] at hshr
-    omega
-  · cases ht
+    · cases ht
 
 theorem condFromFactsCore_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {c : Cond} {w : Width} {a' b' : SymExpr} {va vb : Word} {res : Bool}
@@ -4207,9 +4888,11 @@ theorem condFromFactsCore_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fact
                   · simp [ha1] at hx_eq
               · cases hfp
             · cases hfp
-          · by_cases hw : w = .w64
-            · subst hw
-              simp only [beq_self_eq_true, ↓reduceIte] at h
+          · split at h
+            · rename_i hwc
+              have hw : w = .w64 := by
+                simp only [Bool.and_eq_true, beq_iff_eq] at hwc; exact hwc.1
+              subst hw
               cases hcr : condFromRanges c (rangeOf facts a') (rangeOf facts b') with
               | some r =>
                   rw [hcr] at h; cases h
@@ -4248,8 +4931,7 @@ theorem condFromFactsCore_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fact
                           UInt64.le_iff_toNat_le]; omega
                       · cases h
                   | _ => dsimp only at h; cases h
-            · have hwf : (w == .w64) = false := beq_false_of_ne hw
-              simp [hwf] at h
+            · cases h
 
 theorem condFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {c : Cond} {w : Width} {a b : SymExpr} {va vb : Word} {res : Bool}
@@ -4267,12 +4949,22 @@ theorem condFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : 
       exact condFromFactsCore_sound hfacts hc1 ha' hb'
   | none =>
       rw [hc1] at h
-      cases hc2 : condFromFactsCore facts c w (a.normFacts facts) (b.normFacts facts) with
+      cases hres2 :
+        (if facts.isEmpty then none
+         else
+           let af := a.norm.normFacts facts; let bf := b.norm.normFacts facts
+           if af == a.norm && bf == b.norm then none else condFromFactsCore facts c w af bf) with
       | some r =>
-          rw [hc2] at h; cases h
-          exact condFromFactsCore_sound hfacts hc2 (SymExpr.normFacts_sound hfacts ha) (SymExpr.normFacts_sound hfacts hb)
+          rw [hres2] at h; cases h
+          split at hres2
+          · cases hres2
+          · dsimp only at hres2
+            split at hres2
+            · cases hres2
+            · exact condFromFactsCore_sound hfacts hres2
+                (SymExpr.normFacts_sound hfacts ha') (SymExpr.normFacts_sound hfacts hb')
       | none =>
-          rw [hc2] at h
+          rw [hres2] at h
           cases hu : unwrapSelectCond c w a.norm b.norm with
           | none => rw [hu] at h; cases h
           | some resU =>
@@ -4281,6 +4973,57 @@ theorem condFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : 
               obtain ⟨va1, vb1, ha1, hb1, heq⟩ := unwrapSelectCond_sound hu ha' hb'
               rw [← heq]
               exact condFromFactsCore_sound hfacts h (SymExpr.norm_sound ha1) (SymExpr.norm_sound hb1)
+
+theorem transHiOf_le {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {e : SymExpr} {v : Word} {hi0 : Nat}
+    (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v)
+    (h0 : v.toNat ≤ hi0) :
+    v.toNat ≤ transHiOf facts e hi0 := by
+  unfold transHiOf
+  apply transHiOfCore_le hfacts he
+  cases e with
+  | bin o w x k =>
+      cases o <;> cases w <;> try exact h0
+      cases k with
+      | imm kw =>
+          dsimp only
+          split
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            obtain ⟨rfl, hodd⟩ := hc
+            simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at he
+            obtain ⟨vx, hvx, _, rfl, rfl⟩ := he
+            have hp := parityOf_sound hfacts hvx
+            rw [hodd] at hp
+            simp only [Parity.Holds] at hp
+            have hoddN : vx.toNat % 2 = 1 := by
+              have := congrArg UInt64.toNat hp
+              simpa [UInt64.toNat_and] using this
+            have hrx := rangeOf_sound hfacts hvx
+            have hhx := transHiOfCore_le hfacts hvx hrx.2
+            have hv_nat : (vx + UInt64.ofNat (2 ^ 64 - 1)).toNat = vx.toNat - 1 := by
+              rw [UInt64.toNat_add, UInt64.toNat_ofNat']
+              have hlt := vx.toNat_lt
+              have hk : (2 ^ 64 - 1) % 2 ^ 64 = 2 ^ 64 - 1 := by decide
+              rw [hk]
+              omega
+            rw [hv_nat] at h0 ⊢
+            omega
+          · split
+            · rename_i hlt
+              simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at he
+              obtain ⟨vx, hvx, _, rfl, rfl⟩ := he
+              have hrx := rangeOf_sound hfacts hvx
+              have hhx := transHiOfCore_le hfacts hvx hrx.2
+              have hv_nat : (vx + kw).toNat = vx.toNat + kw.toNat := by
+                rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
+              rw [hv_nat] at h0 ⊢
+              omega
+            · exact h0
+      | _ => exact h0
+  | _ => exact h0
 
 theorem ovfFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {o : Ovf} {a b : SymExpr} {va vb : Word} {res : Bool}
@@ -4306,6 +5049,8 @@ theorem ovfFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : L
     cases o with
     | addC =>
         dsimp only at h
+        have hha := transHiOf_le hfacts ha' hra.2
+        have hhb := transHiOf_le hfacts hb' hrb.2
         split at h
         · cases h
           simp only [Ovf.eval, decide_eq_false_iff_not, UInt64.lt_iff_toNat_lt, UInt64.toNat_add]
@@ -4319,12 +5064,83 @@ theorem ovfFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : L
         · cases h
     | mulOvf =>
         dsimp only at h
+        have hha := transHiOf_le hfacts ha' hra.2
+        have hhb := transHiOf_le hfacts hb' hrb.2
         split at h
         · cases h
           simp only [Ovf.eval, decide_eq_false_iff_not]
-          have : va.toNat * vb.toNat ≤ (rangeOf facts a.norm).hi * (rangeOf facts b.norm).hi :=
-            Nat.mul_le_mul hra.2 hrb.2
+          have : va.toNat * vb.toNat ≤
+              transHiOf facts a.norm (rangeOf facts a.norm).hi *
+              transHiOf facts b.norm (rangeOf facts b.norm).hi :=
+            Nat.mul_le_mul hha hhb
           omega
         · cases h
+
+/-! ## Bitwise-mask and addition/subtraction unsigned bounds (`and_ult_trans`, `ultAddBound`, `ultSubBound`) -/
+
+theorem and_toNat_le_left (a b : Word) : (a &&& b).toNat ≤ a.toNat := by
+  rw [UInt64.toNat_and]
+  exact Nat.and_le_left
+
+theorem and_toNat_le_right (a b : Word) : (a &&& b).toNat ≤ b.toNat := by
+  rw [UInt64.toNat_and]
+  exact Nat.and_le_right
+
+theorem and_ult_trans_right {a m hi : Word} (h : m.toNat < hi.toNat) :
+    (a &&& m).toNat < hi.toNat :=
+  Nat.lt_of_le_of_lt (and_toNat_le_right a m) h
+
+theorem and_ult_trans_left {m b hi : Word} (h : m.toNat < hi.toNat) :
+    (m &&& b).toNat < hi.toNat :=
+  Nat.lt_of_le_of_lt (and_toNat_le_left m b) h
+
+theorem and_shr1_ult_trans_right {a m hi : Word} (h : (m >>> (1 : Word)).toNat < hi.toNat) :
+    ((a &&& m) >>> (1 : Word)).toNat < hi.toNat := by
+  rw [toNat_shr_word (by decide), show (1 : Word).toNat = 1 from rfl] at h ⊢
+  exact Nat.lt_of_le_of_lt (Nat.div_le_div_right (and_toNat_le_right a m)) h
+
+theorem and_shr1_ult_trans_left {m b hi : Word} (h : (m >>> (1 : Word)).toNat < hi.toNat) :
+    ((m &&& b) >>> (1 : Word)).toNat < hi.toNat := by
+  rw [toNat_shr_word (by decide), show (1 : Word).toNat = 1 from rfl] at h ⊢
+  exact Nat.lt_of_le_of_lt (Nat.div_le_div_right (and_toNat_le_left m b)) h
+
+/-- `ultAddBound`: `a + b ≤ hi ∧ b > 0 ∧ noWrap (a ≤ a + b)` implies `a < hi`. -/
+theorem ultAddBound_word {a b hi : Word}
+    (hpos : 0 < b.toNat) (hnowrap : a.toNat ≤ (a + b).toNat) (hle : (a + b).toNat ≤ hi.toNat) :
+    a.toNat < hi.toNat := by
+  have ha : a.toNat < 2 ^ 64 := a.toNat_lt_size
+  have hb : b.toNat < 2 ^ 64 := b.toNat_lt_size
+  rw [UInt64.toNat_add] at hnowrap hle
+  by_cases hlt : a.toNat + b.toNat < 2 ^ 64
+  · rw [Nat.mod_eq_of_lt hlt] at hle
+    omega
+  · have hmod : (a.toNat + b.toNat) % 2 ^ 64 = a.toNat + b.toNat - 2 ^ 64 := by
+      have : a.toNat + b.toNat < 2 ^ 64 + 2 ^ 64 := by omega
+      rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+    rw [hmod] at hnowrap
+    omega
+
+/-- `ultAddBound` with small operands (`< 2^58`, automatically no-wrap). -/
+theorem ultAddBound_small {a b hi : Word}
+    (hpos : 0 < b.toNat) (ha : a.toNat < 2 ^ 58) (hb : b.toNat < 2 ^ 58)
+    (hle : (a + b).toNat ≤ hi.toNat) :
+    a.toNat < hi.toNat := by
+  have hlt : a.toNat + b.toNat < 2 ^ 64 := by omega
+  rw [UInt64.toNat_add, Nat.mod_eq_of_lt hlt] at hle
+  omega
+
+/-- `ultSubBound`: `b ≤ a ∧ 0 < b ∧ a ≤ hi` implies `(a - b) < hi` (for decrementing / fuel loops). -/
+theorem ultSubBound_word {a b hi : Word}
+    (hpos : 0 < b.toNat) (hleba : b.toNat ≤ a.toNat) (hle : a.toNat ≤ hi.toNat) :
+    (a - b).toNat < hi.toNat := by
+  rw [UInt64.toNat_sub_of_le a b (UInt64.le_iff_toNat_le.mpr hleba)]
+  omega
+
+/-- `ultSubBound` with strict upper bound: `b ≤ a ∧ a < hi` implies `(a - b) < hi`. -/
+theorem ultSubBound_lt_word {a b hi : Word}
+    (hleba : b.toNat ≤ a.toNat) (hlt : a.toNat < hi.toNat) :
+    (a - b).toNat < hi.toNat := by
+  rw [UInt64.toNat_sub_of_le a b (UInt64.le_iff_toNat_le.mpr hleba)]
+  omega
 
 end IxCC.Lir.Opt

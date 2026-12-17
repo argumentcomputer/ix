@@ -694,13 +694,14 @@ theorem case_join_weaken {P : Prog} {ext : ExternOracle} {B : Nat} {st : St}
     (hvalRj : Runs (valid r_j "a case alternative's result") post_j () post_j)
     (huniqRj : Runs (isUniq r_j) post_j uniq_j post_j)
     (hsj : StateJoinGe pre post_j σ_join)
-    (hvj : ValJoinGe pre.st.size
+    (hvj : ValJoinGe σ_join pre.st.size
       { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared } r_join)
     (hrjSrc : r_join.src = none)
     (hrjOO : r_join.onceOnly = false)
     (hrjDeps : ∀ d ∈ r_join.deps, d < pre.st.size)
     (hrjRegs : ∀ rg ∈ r_join.regs, rg < σ_join.nextRegion)
-    (hBadDepJoin : ∀ d, BadDep d → σ_join.st[d]? = some .live) :
+    (hBadDepJoin : ∀ d, BadDep d → σ_join.st[d]? = some .live)
+    (hnkJoin : NoKillOk NoKill σ_join) :
     let r_join_v : AVal := { r_join with cls := r_j.cls }
     AStateOk σ_join ∧ AStateLe pre σ_join ∧
     Sim P ext B st Frame NoKill NoSpend Scope env aenv σ_join I envFoot ∧
@@ -881,7 +882,9 @@ theorem case_join_weaken {P : Prog} {ext : ExternOracle} {B : Nat} {st : St}
       | shared => rw [ho] at hownB; cases hownB
       | uniq => rfl
     refine ⟨hcvRj, hownEq, hooRj, hnotOnceRj, fun d hd => ⟨hlvRj d hd, fun ⟨hlt, hnk⟩ => ?_⟩⟩
-    exact (htrJ.2.2.2.2 d (hvj.2.2.1 d hd hlt)).2 hnk
+    rcases hvj.2.2.1 d hd hlt with hm | hdead
+    · exact (htrJ.2.2.2.2 d hm).2 hnk
+    · exact hnkJoin d hnk hdead
   have hdouJoin : DeepOpenUnder st.heap st.regions (I.regsOf r_join_v.regs) rv :=
     hvAct.2.1.mono fun c hc => by
       obtain ⟨rg, hrgM, hcRg⟩ := Interp.mem_regsOf.mp hc
@@ -908,10 +911,14 @@ theorem case_join_weaken {P : Prog} {ext : ExternOracle} {B : Nat} {st : St}
       (fun _ hs => by simp only [r_join_v, hrjSrc] at hs; cases hs)⟩
     · intro _ htrJ haB hdd
       refine c1 haRj (hrjTrBack htrJ) (hactBack hdepsLt hsrcLt haB) fun d hdR hdB => ?_
-      exact hdd d (hvj.2.2.1 d hdR (hdepsLt d hdB)) hdB
+      rcases hvj.2.2.1 d hdR (hdepsLt d hdB) with hm | hdead
+      · exact hdd d hm hdB
+      · exact (haB.1 d hdB).2 hdead
     · intro haB htrB _ hdd
       refine c2 (hactBack hdepsLt hsrcLt haB) (htrBack hdepsLt hsrcLt htrB) haRj fun d hdB hdR => ?_
-      exact hdd d hdB (hvj.2.2.1 d hdR (hdepsLt d hdB))
+      rcases hvj.2.2.1 d hdR (hdepsLt d hdB) with hm | hdead
+      · exact hdd d hdB hm
+      · exact (haB.1 d hdB).2 hdead
     · intro haB hftB _ _
       refine c4 (hactBack hdepsLt hsrcLt haB) (hftBack hdepsLt hsrcLt hftB) haRj fun hs => ?_
       rcases hftB with hoo | ⟨⟨id, hsrc, ho⟩, _⟩
@@ -923,7 +930,9 @@ theorem case_join_weaken {P : Prog} {ext : ExternOracle} {B : Nat} {st : St}
     refine hnrfPost haRj (fun r hr => hregs r (hvj.2.2.2.1 r hr)) fun d hd hbd => ?_
     have hlt : d < pre.st.size := by
       have h1 := (Array.getElem?_eq_some_iff.mp (hBadDepJoin d hbd)).1; omega
-    exact hdeps d (hvj.2.2.1 d hd hlt) hbd
+    rcases hvj.2.2.1 d hd hlt with hm | hdead
+    · exact hdeps d hm hbd
+    · rw [hBadDepJoin d hbd] at hdead; cases hdead
   exact ⟨hokJoin, hlePreJoin, hsimJoin, henvNRFJoin, hVSimJoin, hDisjJoin, hNrfJoin,
     fun _ hne => ⟨hvAct.1, hvAct.2.2.2.1 hnotOnceRj hne⟩,
     hvAct.1, fun c hc => hvAct.1.2.2.2 rv (HeldBy.refl _ _) c hc, hdouJoin rv (HeldBy.refl _ _)⟩
@@ -1868,7 +1877,7 @@ def AAltsProp (P : Prog) (ext : ExternOracle) (B : Nat)
       Runs (valid r_j "a case alternative's result") σ_chk_j () σ_val_j ∧
       Runs (isUniq r_j) σ_val_j uniq_j σ_u_j ∧
       StateJoinGe pre σ_u_j σ_join ∧
-      ValJoinGe pre.st.size { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared } r_join
+      ValJoinGe σ_join pre.st.size { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared } r_join
 
 /-! ### Companion `select` Bridge for Dead Major Deps (`¬ ValidDeps σ av_mv.deps`) -/
 
@@ -6362,7 +6371,7 @@ theorem evalS_caseTerm_case {P : Prog} {ext : ExternOracle} {B : Nat}
                 obtain ⟨_, _, hsimJ0, henvNRFJ0, hvJ0, hdisjJ, hnrfJ0, hnvJ, _, _, _⟩ :=
                   case_join_weaken hokPre hlePrePost hIZeroPre hregPrePost hsim₃ henvNRF₃
                     hdepsEnvPre hidsPre hvAlt hdisjAlt hnrfAlt hnoOnceJ hooRj hvalRj huniqRj
-                    hsj hvj hrjSrc hrjOO hrjDeps hrjRegs hBadDepJoin
+                    hsj hvj hrjSrc hrjOO hrjDeps hrjRegs hBadDepJoin hnkJoin
                 have haRj : ActiveVal post_j r_j :=
                   ⟨(Runs_valid hvalRj).1, fun his => absurd his (Runs_notOnceSrc hnoOnceJ).1⟩
                 have hliveAlt : ValBaseOk st₃ rv_alt ∧ CtorFieldsOk P ext B₃ st₃ rv_alt :=
@@ -8679,7 +8688,7 @@ theorem evalS_alts_cons_case {P : Prog} {ext : ExternOracle} {B : Nat}
     (hval : Runs (valid r_j "a case alternative's result") σ_chk_j () σ_val_j)
     (huniq : Runs (isUniq r_j) σ_val_j uniq_j σ_u_j)
     (hsj : StateJoinGe pre σ_u_j σ_join)
-    (hvj : ValJoinGe pre.st.size { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared } r_join)
+    (hvj : ValJoinGe σ_join pre.st.size { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared } r_join)
     (hrestIH : AAltsProp P ext B aenv k mv consuming pre (j + 1) cas altTs r_join σ_join) :
     AAltsProp P ext B aenv k mv consuming pre j (ca :: cas) (altT :: altTs) r_join σ_join := by
   intro offset ca' altT' hca' halt'

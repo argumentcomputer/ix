@@ -3,6 +3,7 @@ import IxCC.Src.Ingress
 import IxCC.Src.Hints
 import IxCC.Src.Table.Check
 import IxCC.Recheck.Produce
+import IxCC.Tools.Check
 import IxCCTests.Support.Envelope
 
 /-! # Role-bound environments
@@ -262,8 +263,14 @@ def boundFixtures (root : System.FilePath) : IO Nat := do
       require (r == f || (r.isNone && !present f))
         s!"{name}: the role table pins {label} differently from the fixed table"
       count := count + 1
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (stem.toString ++ ".equations.json")))
-    let inp ← match IxCC.Recheck.ingress raw json [] with
+    let corpusPath := (stem.parent.getD ".") / "corpus.json"
+    let manifest ← IxCC.Tools.Check.readJson corpusPath
+    let fxs ← IxCC.Tools.Check.arrField manifest "fixtures"
+    let some fx := fxs.find? (fun f => (f.getObjValAs? String "name").toOption == some name)
+      | throw (IO.userError s!"role binding: {name}: missing fixture in {corpusPath}")
+    let rootSpecs ← (← IxCC.Tools.Check.arrField fx "roots").toList.mapM fun r => do
+      pure s!"{← IxCC.Tools.Check.strField r "name"}={← IxCC.Tools.Check.strField r "address"}"
+    let inp ← match IxCC.Recheck.ingressAuto raw rootSpecs with
       | .ok inp => pure inp
       | .error e => throw (IO.userError s!"role binding: {name}: ingress refused it: {e.render}")
     let p := inp.program

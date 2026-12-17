@@ -1069,6 +1069,30 @@ def validateProjectImplementedBys (root : FilePath)
   need unexpected.isEmpty
     s!"project sources declare unexpected implemented_by substitutions: {repr unexpected}"
 
+/-- The exact proved `@[csimp]` theorems allowed in IxCC's own sources (each
+verified by `IxCCTests/Recheck/Audit.lean` and the axiom fences to depend ONLY
+on `[propext, Classical.choice, Quot.sound]`). Any other `@[csimp]` theorem or
+unparsed `csimp` attribute fails `auditHygiene`. -/
+def allowedProjectCSimps : List (String × String × String × String) :=
+  [("IxCC/X86/EncodeK.lean", "encodeK_csimp", "encodeK", "encode"),
+   ("IxCC/Anf/Shrink.lean", "runGlobals_eq_fast", "runGlobals", "runGlobalsFast"),
+   ("IxCC/Xv/Alloc/Apply.lean", "takeAt_eq_takeAtTR", "takeAt", "takeAtTR"),
+   ("IxCC/Xv/Validate/State.lean", "insert_eq_insertTR", "insert", "insertTR"),
+   ("IxCC/Xv/Validate/State.lean", "ofList_eq_ofListTR", "ofList", "ofListTR"),
+   ("IxCC/Xv/Validate/State.lean", "subset_eq_subsetTR", "subset", "subsetTR")]
+
+/-- Verify that every `@[csimp]` theorem across the project's audited sources
+matches `allowedProjectCSimps` (and no unparsed `csimp` attribute appears). -/
+def validateAllowedProjectCSimps (root : FilePath)
+    (sources : List (FilePath × Array Token)) : IO Unit := do
+  let mut actual : List (String × String × String × String) := []
+  for (path, tokens) in sources do
+    let relative := (path.toString.dropPrefix (root.toString ++ "/")).toString
+      |>.dropPrefix "./" |>.toString
+    for c in ← checked ((csimps tokens).mapError (fun error => s!"{path}: {error}")) do
+      actual := (relative, c.name, c.replaces, c.replacement) :: actual
+  sameSet actual allowedProjectCSimps "project csimp inventory"
+
 /-- The exact negative-control `unsafe` fixture inside
 `IxCCTests/Recheck/Audit.lean` that verifies `checkRuntimeWith` catches unruled
 `unsafe` implementations. Every other file in the project (production,
@@ -1104,11 +1128,11 @@ def validateProjectUnsafePartial (root : FilePath)
       checked ((noUnsafePartial tokens).mapError (fun error => s!"{path}: {error}"))
 
 /-- Direct source hygiene audit (no JSON manifest required): scans every Lean
-source in `root` for forbidden trust-breaking constructs (`sorry`, `axiom`,
+source in `root` for forbidden trust-breaking constructs (`sorry`, `admit`, `axiom`,
 `native_decide`, `bv_decide`, `decide +native`, `ofReduceBool`, `unsafe`, and
 `partial` in production/proof sources), unexpected `@[implemented_by]`
-substitutions, any `@[extern]` declarations, and any import of Blake3's native
-Rust/C backends (only `Blake3.Pure` is allowed). -/
+substitutions, unexpected `@[csimp]` theorems, any `@[extern]` declarations, and
+any import of Blake3's native Rust/C backends (only `Blake3.Pure` is allowed). -/
 def auditHygiene (root : FilePath) : IO Unit := do
   let root ← IO.FS.realPath root
   let lake ← scanFile (root / "lakefile.lean")
@@ -1124,7 +1148,8 @@ def auditHygiene (root : FilePath) : IO Unit := do
         throw (IO.userError s!"{path}: forbidden native Blake3 import {imp} (only Blake3.Pure allowed)")
   validateProjectUnsafePartial root sources
   validateProjectImplementedBys root sources
-  IO.println s!"source hygiene ok: {sources.length} Lean files, 0 externs, 0 unexpected unsafe/partial, 0 unexpected implemented_by, 0 native Blake3 imports"
+  validateAllowedProjectCSimps root sources
+  IO.println s!"source hygiene ok: {sources.length} Lean files, 0 externs, 0 unexpected unsafe/partial, 0 unexpected implemented_by, {allowedProjectCSimps.length} proved csimps, 0 native Blake3 imports"
 
 /-- The complete audit. `repositoryRoot` and `flakeLock` override the ledger's
 repository root and the `flake.lock` in it (for a copy of the project taken

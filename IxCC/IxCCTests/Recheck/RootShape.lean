@@ -136,23 +136,35 @@ def compileAll (bytes : ByteArray) (json : Lean.Json) (roots : List String) :
 def compile (bytes : ByteArray) (json : Lean.Json) (roots : List String) : IO Recheck.Artifact :=
   return (← compileAll bytes json roots).2.2.2
 
+/-- Auto-hint ingress, produce and run on the roots `specs`. -/
+def compileAllAuto (bytes : ByteArray) (specs : List String) :
+    IO (Recheck.Input × Recheck.Config × Recheck.Cert × Recheck.Artifact) := do
+  let inp ← Hostile.ofErr s!"{specs}: ingress" (Recheck.ingressAuto bytes specs)
+  let cfg := Recheck.Config.forInput {} inp
+  let cert ← Hostile.ofErr s!"{specs}: produce" (Recheck.produce cfg inp)
+  let art ← Hostile.ofErr s!"{specs}: Recheck.run" (Recheck.run cfg inp.program cert)
+  return (inp, cfg, cert, art)
+
+def compileAuto (bytes : ByteArray) (specs : List String) : IO Recheck.Artifact :=
+  return (← compileAllAuto bytes specs).2.2.2
+
 /-- Every root of the ABI fixture, compiled together (each is accepted); and
 two roots compiled alone, which never build some constructors of their result
 type: `Abi.bool0 := true` (both pinned `Bool` constructors have a row) and
 `Abi.tri0 := .hi` (discovery finds every constructor in the table, so the root
 has a readback type). -/
 def abi (a : Assert) : IO (Array String) := do
-  let bytes ← IO.FS.readBinFile "fixtures/corpus/phase1-abi/abi.ixe"
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "fixtures/corpus/phase1-abi/abi.equations.json"))
-  let art ← compile bytes json abiRoots
+  let ixe : System.FilePath := "fixtures/corpus/phase1-abi/abi.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let art ← compileAuto bytes (← IxCCTests.Src.rootSpecsFor ixe abiRoots)
   let mut lines := #[]
   for (root, i) in art.roots.zipIdx do
     let inputs := [0, 1, 2, 5, 1000].map fun x => List.replicate root.params x
     lines := lines.push (← checkRoot a root.name art i inputs)
-  let bool0 ← compile bytes json ["Abi.bool0"]
+  let bool0 ← compileAuto bytes (← IxCCTests.Src.rootSpecsFor ixe ["Abi.bool0"])
   expect a (boolRows? bool0.src bool0.cfg) "Abi.bool0 alone: a pinned Bool constructor has no row"
   lines := lines.push (← checkRoot a "Abi.bool0 alone" bool0 0 [[]])
-  let tri0 ← compile bytes json ["Abi.tri0"]
+  let tri0 ← compileAuto bytes (← IxCCTests.Src.rootSpecsFor ixe ["Abi.tri0"])
   expect a (tri0.roots.head?.bind (·.ty) == some ({ inds := [[[], [], []]] }, .ind 0))
     "Abi.tri0 alone: not the readback type of three field-less constructors"
   lines := lines.push (← checkRoot a "Abi.tri0 alone" tri0 0 [[]])
@@ -195,7 +207,7 @@ def aloneCases (a : Assert) : IO (Array String) := do
         { env := inp.env.root, roleTable := inp.env.bindingAddress, target, policy := .immortal
           abiArity := 0
           elfHash := Ixon.Address.blake3Pure art.object }
-      expect a (CompileClaim.verifyBytes cfg bs json claim cert.toText)
+      expect a (CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute cert.toBytes)
         s!"{label}: verifyBytes refused the claim"
   return lines
 
@@ -252,7 +264,7 @@ def illTyped (a : Assert) : IO String := do
   let claim : CompileClaim :=
     { env := decoded.root, roleTable := decoded.bindingAddress, target := main
       policy := .immortal, abiArity := 0, elfHash := Ixon.Address.blake3Pure (ByteArray.mk #[0]) }
-  expect a (!CompileClaim.verifyBytes {} bs json claim "") "ill-typed: verifyBytes accepted a claim"
+  expect a (!CompileClaim.verifyBytesFile {} bs json claim claim.policy.stdRoute ByteArray.empty) "ill-typed: verifyBytes accepted a claim"
   return "ill-typed main : E := F.c₁: the kernel declines the closure at ingress, and verifyBytes \
     refuses a claim naming it"
 
@@ -263,7 +275,12 @@ def illTyped (a : Assert) : IO String := do
 def treeShape? (p : Src.Program) : Nat → Readback.Shape → Obs → Bool
   | 0, _, _ => false
   | _ + 1, .nat, .nat _ => true
+  | fuel + 1, s, .arr os =>
+    match Readback.arrElem? p s with
+    | some e => os.all fun o => treeShape? p fuel e o
+    | none => false
   | fuel + 1, s@(.ind ind _ _), .ctor k fs =>
+    (Readback.arrElem? p s).isNone &&
     match p.decl? ind with
     | some (.induct true _ _ 0 _ keys) =>
       match Readback.fieldShapes p s k with

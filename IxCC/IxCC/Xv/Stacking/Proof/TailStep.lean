@@ -1,4 +1,5 @@
 import IxCC.Xv.Stacking.Proof.TailMatch
+import IxCC.Xv.Stacking.Proof.Unframed
 
 /-!
 # A tail call, step by step
@@ -125,7 +126,7 @@ theorem tail_prologue {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes :
     (hroom : gf.facts.calls = true → W.limit.toNat + slack ≤ (ret.returnSlot - UInt64.ofNat gl.size).toNat) :
     ∃ holes' m', SafeSteps Runtime.rejecting S.cs (prologue gl).length holes
         (inFrame core' (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0)) 0 m.returns) holes' m' ∧
-      Match S W { s with regs := regs', stack := callee :: below.map (·.1) } m' holes' callee
+      Match S W { s with regs := regs', xmms := X86.Xmms.empty, stack := callee :: below.map (·.1) } m' holes' callee
         (tailAct a ret.returnSlot gl) ret below := by
   have hg := hm.global
   have hf := htop.fn
@@ -205,13 +206,13 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
       Exit W.core₀ W.retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
     (∃ n holes' m' a', 1 ≤ n ∧ SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      Match S W { s with regs := regs', stack := callee :: below.map (·.1) } m' holes' callee a' ret below) := by
+      SimMatch S W { s with regs := regs', xmms := X86.Xmms.empty, stack := callee :: below.map (·.1) } m' holes' callee a' ret below) := by
   -- The callee
   have henter' := henter
   simp only [Xl.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at henter'
   obtain ⟨gf, hgf, u, -, he⟩ := henter'
   simp only [Option.some.injEq, Prod.mk.injEq] at he
-  obtain ⟨hcallee, -⟩ := he
+  obtain ⟨hcallee, hregsC⟩ := he
   obtain ⟨gl, gpl, hfg⟩ := fnAt_of S hgf
   have hfn : callee.fn = g := by rw [← hcallee]
   have hcl : callee.label = 0 := by rw [← hcallee]
@@ -257,25 +258,91 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
   obtain ⟨hcode, -⟩ := hpos.blockCode
   have hfound0 := hpos0.found
   rw [hcl] at hfound0
-  have hvalid : S.cs.program.hasBlock (UInt32.ofNat gpl.start) = true := by
-    by_cases hc : FrameLayout.checked gf.facts gl = true
-    · obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfg.func hfg.layout hc
-      have e : pl' = gpl := Option.some.inj (hpl'.symm.trans hfg.placed)
-      subst e
-      exact hasBlock_of hblk
-    · have hsh : (ctxOf S.placed gpl).labelBase + 0 = gpl.start := by
-        simp [ctxOf, shiftOf, hfg.play, hfg.pfacts, hc]
-      rw [hsh] at hfound0
-      exact hasBlock_of hfound0
+  have hvalid : S.cs.program.hasBlock (UInt32.ofNat gpl.start) = true := entry_hasBlock hfg
   have hjmp := tailCall_safe hcode hvalid Runtime.rejecting core₁ m.returns holes
   have h15 : core₁.readReg .r15 = W.ctx := by
     rw [hk₁ _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
     exact htop.agree.ctxReg
   have hr11 : GPR.r11 ∈ allowedChanges S.env g gf → GPR.r11 ∈ a.allow := fun h =>
     hact.allowed _ (tail_allowed hf hbmem hterm hfg.func h)
+  cases hsw : shrinkWrap? gf gl gf.facts with
+  | some sw =>
+    -- Tail callee is shrink-wrapped: jump directly to unframed `b0` at `gpl.start`.
+    right
+    have hswf := shrinkWrap_facts hsw
+    have hpos_callee : callee.pos = 0 := by rw [← hcallee]
+    obtain ⟨b0', codes0', post0', t0', hupos⟩ := unframedPos_entry hfg' hsw hcl hpos_callee
+    obtain ⟨hlenA, hgetA⟩ := readAll_get hread
+    have hdrop0 : vals.drop Xl.nArgRegs = [] := List.drop_eq_nil_of_le (by omega)
+    have hnoCells : ∀ x, x.isCell = true → Xl.read regs' callee x = none := fun x hx => by
+      rw [← hcallee]
+      exact read_cell_none rfl rfl (by simp [hdrop0]) hx
+    have hagree : Agree (swCtxOf S.placed gpl) regs' callee s.mem W.ctx core₁ := by
+      refine ⟨(by rw [← hregsC]; exact entryRegs_size vals), ?_, h15, (by rw [hm₁]; exact htop.agree.inside),
+        (fun x hx v hv => by rw [hnoCells x hx] at hv; cases hv), swCtx_frameCells _ _ _ _⟩
+      intro r hr v hv
+      rw [← hregsC] at hv
+      obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
+      have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri
+      have hi : i < args.length := by rw [← hlenA]; exact (List.getElem?_eq_some_iff.1 hvi).1
+      have hargi := conventionArgs_get hconvA hi
+      rw [argLoc_reg hri] at hargi
+      obtain ⟨v', hv', hrd⟩ := hgetA i _ hargi
+      have e : v' = v := Option.some.inj (hv'.symm.trans hvi)
+      subst e
+      rw [Xl.read_reg hr] at hrd
+      have hne1 : r ≠ .rsp := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
+      have hnsv : r ∉ l.saved := fun hs' => by
+        rcases saved_mem hs hs' with rfl | rfl | rfl | rfl | rfl <;> simp [Lir.Conv.argRegs] at hrmem
+      rw [hk₁ r hne1 hnsv]
+      exact htop.agree.regsRel r hr v' hrd
+    have hG₁ : Global W s.mem (inFrame core₁ (UInt32.ofNat gpl.start) 0 m.returns) holes :=
+      Global.mono hg (by show core₁.memory.readable = _; rw [hm₁])
+        (by show core₁.memory.writable = _; rw [hm₁])
+        (fun x _ => by show core₁.memory.bytes x = _; rw [hm₁])
+        (fun x hx => .inl hx) h15 hg.entry.outer
+    have hchain₁ : Chain S W core₁.memory holes callee (tailAct a ret.returnSlot gl) ret below := by
+      rw [hm₁]
+      cases below with
+      | nil =>
+        intro f₀ l₀ pl₀ hf₀
+        obtain ⟨e₁, e₂, e₃⟩ := hfg'.unique hf₀
+        subst e₁ e₂ e₃
+        obtain ⟨hframe, hsp, hentry, hallow, -, hres⟩ := hm.chain f l pl hf
+        have hres' : f₀.results = f.results := by
+          have := (hf.arities hbmem).2.2 g args hterm
+          rw [resultsOf_eq hfg.func] at this
+          exact Option.some.inj this
+        exact ⟨hframe, by simp only [tailAct, hRc]; omega, hentry, hallow, hswf.inArgs_zero, by omega⟩
+      | cons x rest =>
+        obtain ⟨fr₁, a₁, ret₁⟩ := x
+        obtain ⟨⟨f₁, l₁, pl₁, hf₁⟩, hlink, hrest⟩ := hm.chain
+        refine ⟨⟨f₁, l₁, pl₁, hf₁⟩, fun f₀ l₀ pl₀ hf₀ f₁' l₁' pl₁' hf₁' => ?_, hrest⟩
+        obtain ⟨e₁, e₂, e₃⟩ := hfg'.unique hf₀
+        obtain ⟨e₄, e₅, e₆⟩ := hf₁.unique hf₁'
+        subst e₁ e₂ e₃ e₄ e₅ e₆
+        obtain ⟨⟨hcont, hsp, hentry, hallow, hrm⟩, hact₁, hsusp₁⟩ := hlink f l pl hf f₁' l₁' pl₁' hf₁'
+        refine ⟨⟨hcont, by simp only [tailAct, hRc]; omega, hentry, hallow,
+          by simp only [tailAct, hRc, hswf.inArgs_zero]; omega⟩, hact₁, hsusp₁⟩
+    have hal := hact.align
+    refine ⟨(epilogue l).length + 1, holes, _, tailAct a ret.returnSlot gl, by omega,
+      hepi.append hjmp, .unframed ⟨rfl, rfl, hm.returns, hm.ctx,
+        ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
+          show (inFrame core₁ (UInt32.ofNat gpl.start) 0 m.returns).pc = _
+          simp [inFrame, hpos_callee]⟩, hagree, rfl, hr₁, hkeep, hnoCells,
+          by rw [← hcallee]; simp [hdrop0],
+          fun r hr => by rw [hfn] at hr; exact hact.allowed r (tail_allowed hf hbmem hterm hfg.func hr),
+          by simp only [tailAct]; exact (UInt64.sub_add_cancel _ _).symm,
+          rfl, hgle, by show core₁.memory.read64 ret.returnSlot = _; rw [hm₁]; exact hact.retAddr,
+          hact.snapshot,
+          by simp only [tailAct, hRc]; omega,
+          by simp only [tailAct, hRc]; omega,
+          by omega,
+          fun _ _ => by show regs'.get .r11 = none; rw [← hregsC]; exact entryRegs_r11_none vals⟩, hchain₁, hG₁⟩⟩
+  | none =>
   by_cases hc : FrameLayout.checked gf.facts gl = true
   · -- The stack check
-    obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfg.func hfg.layout hc
+    obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfg.func hfg.layout hc hsw
     have e : pl' = gpl := Option.some.inj (hpl'.symm.trans hfg.placed)
     subst e
     obtain ⟨hk, -⟩ := block_fits (cs := S.cs) hblk
@@ -285,7 +352,7 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     have hexit : ExitGroupAt S.cs := fun j hj => exit_at S.ok hj
     have h2 : S.cs.program.hasBlock 1 = true := (hexit.fail (k := 2) (by decide) (by decide)).hasBlock
     have hsh : (ctxOf S.placed pl').labelBase + 0 = pl'.start + 1 := by
-      simp [ctxOf, shiftOf, hfg.play, hfg.pfacts, hc]
+      simp [ctxOf, shiftOf, headerBlocks, hfg.pfunc, hfg.play, hfg.pfacts, hc, hsw]
     have hn : S.cs.program.hasBlock (UInt32.ofNat (pl'.start + 1)) = true := by
       have := hfound0; rw [hsh] at this; exact hasBlock_of this
     have hlimOk : core₁.memory.read64? (core₁.readReg .r15 - 56) = .ok W.limit := by
@@ -336,11 +403,11 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
         (by show core₁.memory = _; exact hm₁) (by rw [hRc]; omega) (fun _ => by rw [hRc]; omega)
       rw [hsh] at hpro
       exact ⟨(epilogue l).length + 1 + 2 + (prologue gl).length, holes', m', _, by omega,
-        ((hepi.append hjmp).append hchk).append hpro, hmatch⟩
+        ((hepi.append hjmp).append hchk).append hpro, .framed hmatch⟩
   · -- No stack check: the prologue
     right
     have hsh : (ctxOf S.placed gpl).labelBase + 0 = gpl.start := by
-      simp [ctxOf, shiftOf, hfg.play, hfg.pfacts, hc]
+      simp [ctxOf, shiftOf, headerBlocks, hfg.pfunc, hfg.play, hfg.pfacts, hc, hsw]
     obtain ⟨hsl, hnc⟩ := unchecked_slack gs hc
     obtain ⟨holes', m', hpro, hmatch⟩ := tail_prologue hm htop hpos hterm hnA hconvA hread henter hfg hpos0 hcl
       (core' := core₁) hr₁ (fun r h1 _ h3 => hk₁ r h1 h3) hkeep hm₁
@@ -348,6 +415,6 @@ theorem step_tail {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       (fun h => by rw [hnc] at h; cases h)
     rw [hsh] at hpro
     exact ⟨(epilogue l).length + 1 + (prologue gl).length, holes', m', _, by omega, (hepi.append hjmp).append hpro,
-      hmatch⟩
+      .framed hmatch⟩
 
 end IxCC.Xv.Stacking.Proof

@@ -28,6 +28,26 @@ def AssignOk (c : Ctx) (st st' : St) (x : VReg) (r : Lir.Rhs) (is : List (Inst V
     r.eval ρ mem ctx = some v → Pend c st st' ρ mem ctx → Agree N (readsOf is) ρ σ →
     Computes is σ mem ctx st.next x v
 
+/-- At the site, each assignment of the block before it whose window up to the
+site is stable (and, for a load, free of stores and calls) holds its value: the
+pending-value invariant at the site (`PendInv c c.pos`), from which `argFits`
+reads that a register's upper bits are zero. -/
+def Known (c : Ctx) (ρ : Env) (mem : X86.Memory) (ctx : Word) : Prop :=
+  ∀ (y : VReg) (j : Nat) (r : Lir.Rhs), c.defs[y]? = some (j, r) → j < c.pos →
+    stableFrom y r ((c.body.drop j).take (c.pos - j)) = true →
+    (∀ w e m, r = .load w e m → (c.effects.all fun p => p ≤ j || c.pos ≤ p) = true) →
+    ∃ v, ρ[y]? = some v ∧ r.eval ρ mem ctx = some v
+
+/-- `AssignOk` for a rule that may also rely on the site's stable values (`Known`). -/
+def AssignOkK (c : Ctx) (st st' : St) (x : VReg) (r : Lir.Rhs) (is : List (Inst VReg)) : Prop :=
+  Ext c st st' ∧ ∀ N (ρ σ : Env) mem ctx v, CtxLow c N → N ≤ st.next → x < N → (∀ u ∈ r.uses, u < N) →
+    r.eval ρ mem ctx = some v → Pend c st st' ρ mem ctx → Known c ρ mem ctx → Agree N (readsOf is) ρ σ →
+    Computes is σ mem ctx st.next x v
+
+theorem AssignOk.known {c : Ctx} {st st' : St} {x : VReg} {r : Lir.Rhs} {is : List (Inst VReg)}
+    (h : AssignOk c st st' x r is) : AssignOkK c st st' x r is :=
+  ⟨h.1, fun N ρ σ mem ctx v hcl hN hx hu hev hp _ hag => h.2 N ρ σ mem ctx v hcl hN hx hu hev hp hag⟩
+
 /-- A producer's decision survives writes to registers above its operands. -/
 theorem Decides.above {op : X86.Op} {args : List (XArg VReg)} {cond : X86.Condition} {σ σ' : Env}
     {mem : X86.Memory} {ctx : Word} {b : Bool} {n : Nat} (h : Decides op args cond σ mem ctx b)
@@ -41,7 +61,7 @@ theorem uses_v (y : VReg) : (Lir.Arg.v y).uses = [y] := rfl
 
 theorem Rhs.uses_select {c : Lir.Cond} {w : Width} {a b t f : Lir.Arg} {u : VReg} :
     u ∈ (Lir.Rhs.select c w a b t f).uses ↔ u ∈ a.uses ∨ u ∈ b.uses ∨ u ∈ t.uses ∨ u ∈ f.uses := by
-  simp [Lir.Rhs.uses, or_assoc]
+  simp [Lir.Rhs.uses]
 
 /-! ## Copies and immediates -/
 
@@ -120,7 +140,7 @@ theorem xor_signBit {w : Width} (hw : w ≠ .w64) {z : Word} (hz : z.toNat < 2 ^
 `xor t', t, 2^(w−1); add x, t', −2^(w−1)`. -/
 theorem sext_tail {w : Width} (hw : w ≠ .w64) {x t t' : VReg} {c : Ctx} {st₃ st' : St}
     {add : List (Inst VReg)} (h₃ : aluImm .add .w64 x t' (0 - signBit w) c st₃ = .ok (add, st'))
-    (ht' : t' < st₃.next) (htt : t ≠ t') :
+    (ht' : t' < st₃.next) (_htt : t ≠ t') :
     st₃.next ≤ st'.next ∧ st'.consumed = st₃.consumed ∧
       t ∈ readsOf (.op (row .xor .w32 .MI) [t'] [.r t, .i (X86.ImmKind.imm32.norm (signBit w))] :: add) ∧
       ∀ σ mem ctx z, σ[t]? = some z → z.toNat < 2 ^ w.bits → ∀ n, n ≤ t' → n ≤ st₃.next →

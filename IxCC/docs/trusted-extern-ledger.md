@@ -237,9 +237,8 @@ git diff docs/trusted-externs.json   # review every changed pin against the diff
 ```
 
 Then edit by hand what the audit still names (a seed version, a new action
-repository, a closure hash of a pure dependency, a csimp theorem) and
-commit the ledger with the change. The recorded hashes show which bytes
-changed. Human review of those changes is a separate step. `--record` leaves the pure dependencies'
+repository, a closure hash of a pure dependency, a csimp theorem), set `last_reviewed`, and
+commit the ledger with the change. `--record` leaves the pure dependencies'
 closure hashes (`lean_dependencies[].closure`: the 100 files of the kernel's
 closure and the two of Blake3's) alone: a change to them is a dependency
 review, edited by hand, not a routine update.
@@ -588,9 +587,9 @@ and `Resolve.limb` (5 pinned `IxCC.BigNat.LimbOps` 64-bit hardware primitives:
 `clz64`, `mulWide64`, `divWide64`, `addCarry64`, `subBorrow64`) end-to-end
 through `IxCC/Src` (`Hints`, `Table.{Array,Word,Build,Cert,Validate}`,
 `Semantics`) and `IxCCGrounding` (`Hyps`, `Fundamental`, `PcProp`, `ArrayFire`,
-`LimbFire`, `BigNatRoot`). `BigNatRoot.{allPK_of_checkBigNat,
-rootSound_678AGpBigNat_of_check, bigNat_binop_src_sound, bigNat_cmp_src_sound}`
-connect `IxCC.Src.run` directly to `BigNatBridge` (`array_canon`,
+`LimbFire`, `BigNatRoot`, `BigNatL`). `IxCC.Grounding.bigNat_binop_src_sound` and
+`IxCC.Grounding.bigNat_cmp_src_sound` (`IxCCGrounding/BigNatL.lean`) connect
+`IxCC.Src.run` directly to `BigNatBridge` (`array_canon`,
 `listOpsModel_of_stored`, `bigNat_binop_layer3_sound`,
 `bigNat_cmp_layer3_sound`) and `LimbWord` over `Ix.Kernel.Model` strictly
 within `[propext, Classical.choice, Quot.sound]` (fenced in
@@ -601,13 +600,9 @@ closure (`fixtures/bignat/bignat-ground.{ixe,equations.json}`), checking all
 multi-limb `Src.run` executions, and 7 planted negative controls.
 
 Note that retiring `bignat-layer3-src-array-fire` discharges **Layer-3 `SrcEval`
-grounding** (`IxCC.Src.run` to `Ix.Kernel.Model`) only; it does **not** certify
-end-to-end `--bignat` native x86-64 compilation (`BigNatReplay`,
-`"ixcc/bignat-cert/1"`). Until `Fir/Cfg → Lir` semantic refinement through
-`Rt.BigNat.lowerRepBig` is proved, `--bignat` remains a lib-pinned partial
-replay whose provenance sets `uncertifiedPolicyBit` (`provenanceCovered = false`)
-and which `check-cert` / `verify-exe` refuse by default unless the verifier
-explicitly requests replay only and pins `--bignat-lib` or `--expect-bignat-digest`.
+grounding** (`IxCC.Src.run` to `Ix.Kernel.Model`) only; it does **not** certify native
+x86-64 compilation of arbitrary-precision `Nat` (the retired `--bignat` route never did; the one
+default pipeline's limb cells are design note `plans/onerc/design.md` section 10.2.5).
 
 This covers array entries that carry their stored equation theorem (now eight
 operations, adding `Array.getInternal` via E1, plus `Array.mk` admitted in
@@ -620,8 +615,8 @@ only at the uncertified level (`--uncertified`, `--replay-only`, `check-cert`)
 and refused by every grounding check (`wordB` refuses every `.array` entry,
 `arrayB` refuses every theorem-free entry other than `Array.mk`, proved in
 `IxCCGrounding.ArrayTheoremFree`). The standard shape check (`certOk`) has no
-rule for `.array` entries; the array route (`verifySoundShippedA`: `certOkT` +
-`groundPredA`, E1/E4/E7) requires stored equation theorems for every array
+rule for `.array` entries; the array route (`verifyExeBytesGroundedAT`: `certOkT` +
+`groundCheckA`) requires stored equation theorems for every array
 operation other than `Array.mk`.
 
 ## Target specification boundaries: x86-64 v0
@@ -852,18 +847,36 @@ executable with no C compiler, C library, linker or assembler
 ([`IxCC/Exe.lean`](../IxCC/Exe.lean), [`X86/Exe/`](../IxCC/X86/Exe)): the
 object's text byte for byte, read-only data (a seccomp filter and the
 messages), and a *shell* that sets up the calls the model `X86.Driver` describes.
-The [plain shell theorem](../IxCC/X86/Exe/Plain/Proof/Shell.lean)
-(`plain_shell_sound`) proves `PlainShows` for decimal arguments. The
-[stdin theorem](../IxCC/X86/Exe/Bytes/Proof/Main.lean) (`byte_shell_sound`)
-proves `ByteShows` over `callBytes` for finite traces, subject to the checked
-root and ABI conditions. Both use the platform specifications in
-[`Process`](../IxCC/X86/Exe/Process). `Loaded` models ELF loading and the
-initial System V stack. `Step` models byte execution and faults. `Syscall`
-models `prctl`, `seccomp`, `write`, `exit` and, for stdin, `read`. A successful
-read delivers exactly the reported number of bytes up to the requested
-count. A read error delivers no bytes. The input is what the platform
-delivers. The environment must ensure an untampered single-threaded process,
-an unmodified file and the assumed fault signal behavior.
+The shell is about 950 bytes of platform code written as typed
+x86 and encoded by the compiler's own encoder, with the system call (`0F 05`)
+as a constructor of its own instruction type (`X86/Exe/Shell.lean`), never a
+row of the program instruction table, so compiled program text still cannot
+contain it. [`X86/Exe/Code.lean`](../IxCC/X86/Exe/Code.lean)
+says what the shell does: confine the process (no new privileges, then a seccomp
+filter allowing only `write` to file descriptors 1 and 2 and `exit`), parse
+exactly the root's parameter count of decimal numerals from the initial stack,
+store the stack budget at `region + 16`, call `cx_init` and the root on the
+static stack by direct calls, and print the value (`n` for a `Nat`, `#k` for a
+constructor without fields) or a message and a fixed status per failure. The
+entry assumes the kernel loads the file as its program headers say (the file
+read and execute at `0x400000`, a zero-filled read-write segment at
+`0x10000000` holding the stack and then the region) and enters it with the
+System V initial stack. What is proved: `Layout.driver_canonicalOk`, every
+clause of `Driver.CanonicalOk` for each accepted layout and each of the
+shell's return addresses, which `X86.Exe.writeChecked` carries for both calls;
+and `X86.Exe.check_sound`, the written file's structure read back by an
+independent reader, including each call's target decoded from the file. Each
+call is meant to see the driver `Layout.driver` builds, `cx_init` from its call
+site and the root from its own (`X86.LinkedAt`; `Recheck.sound_at` holds for
+it). That a run the model shows non-faulting touches only modelled memory is
+`X86.ByteAgree`'s theorem. The driver model's entry
+(`x86-phase1-runtime-driver-model`) covers the native gates' test executables,
+which replaced the C driver in X1. The shell's behaviour is now proved under the
+platform specifications the machine shell's entry below states
+(`X86.Exe.Plain.plain_shell_sound`; `X86.Exe.Bytes.byte_shell_sound` for the
+standard-input shell), and its rows are base-tier x86-64
+(`X86.Exe.shell_allows_base`); what this entry still assumes is those
+specifications and the kernel's loading of the file.
 
 **The numeric state machines' generic shell (specification assumption
 `x86-linux-machine-shell`).** `ixcc compile --exe FILE --machine` writes the
@@ -948,7 +961,7 @@ Four additional public fences retain the ordinary logical axiom basis.
 | Local ISA semantics | Agreement of the local byte machine with actual x86-64, including canonical addresses, unified code fetch, memory permissions, flags, faults, and the caller ABI. Compiler-contract traps must be proved unreachable; they are not hardware exceptions. | E1 and E2 prove local-to-local agreement. The [S0 readiness decision](x86-reference-model.md) pins the Sail snapshot; reference execution comparison, the Lean adapter, and S2 agreement remain pending. |
 | Encoder stream/layout | Discharged for successful certified production emission. Raw `Encode.encode`/`Program.encode` clients must validate their output or prove the same facts. | `Stream.check_sound` checks every boundary, canonical position, target and relocation. Complete-stream proofs cover call-free execution and internal calls under concrete `SafeTrace` conditions, including residual return-slot bytes. `ELFLink` proves checked PC32 application and runtime CALL transfer. External procedure bodies still require their semantic/ABI contracts. |
 | Runtime driver model | `X86.Driver`/`X86.Linked` model initialization and the root call for accepted scalar and bounded RC objects. The same entry describes `DriverSession`'s separate owned raw-word drop protocol; it does not upgrade the one-call theorem to arbitrary-session adequacy. | Existing pipeline gates plus `tests-rt-rc`, `tests-rc-certificate` and `tests-driver-session` check complete values, ABI, reclamation and same-region reuse. The callers are executables IxCC writes (the production and the test shell); the loader's mapping, the shells' code, source adequacy and general whole-call session framing remain explicit. |
-| Standalone executable shell | `x86-linux-exe-shell` covers the loader, system calls (including stdin reads), processor and process environment assumed by `plain_shell_sound` and `byte_shell_sound`. |
+| Standalone executable shell | `x86-linux-exe-shell`: the shell of `ixcc compile --exe` and the kernel's loading of the static executable, as `X86/Exe/Code.lean` describes them | `Layout.driver_canonicalOk` (the layout keeps the driver contract), `X86.Exe.check_sound` (the file's structure); `tests-corpus --exe` and `tests-exe`. The shell's behaviour from the loader's post-state is proved under the same platform specifications as `x86-linux-machine-shell` (`Process.Loaded`, `Process.Syscall`, `Process.Step`): `X86.Exe.Plain.plain_shell_sound`, and for the standard-input shell `X86.Exe.Bytes.byte_shell_sound`. Every row of each shell (plain, standard-input, machine) is a base-tier x86-64 row: `X86.Exe.shell_allows_base`, `X86.Exe.Bytes.shell_allows_base`, `X86.Exe.Machine.shell_allows_base`. What stays ledgered is those platform specifications |
 | Numeric state machines' shell | `x86-linux-machine-shell`: the platform under the generic request shell of `ixcc compile --exe --machine`, exactly `Process.Loaded` (the loader's post-state), `Process.Syscall` (the four system calls) and `Process.Step` (the processor, fetching from the file, promising nothing where the byte machine does not say what the processor does), a memory fault or divide error ending the process, and the environment (no tracer, no inherited seccomp filter or supervisor changing the four calls, no outside writer, one thread); the shell's code is proved | `X86.Exe.Machine.Layout.driver_canonicalOk` (the contract at every call, from any bytes), `X86.Exe.checkFor_sound`, the session theorem over the linked-object model (`Exe.Machine.session_sound`) and over the shell's two call sites (`machine_session_sound_at`), `X86.ByteAgree` (a non-faulting model run is the process's and writes only the model's mapping), `X86.Exe.Shell.check_sound` (the shell's text in the written file, checked by the writer), `X86.Exe.Process.call_lifts` and `two_calls` (each call on the process); **`X86.Exe.Process.shell_sound`** (the shell realises the session model) and **`machine_exe_sound`**, **`Rc.machine_exe_sound`** (the executable theorems), with their corollaries `shell_unspecified` and `machine_exe_unspecified` (a state where `Process.Step` promises nothing is reached only past the point where the source goes wrong); `tests-exe` (the `phase1-machines` roots, `fib` against `--exe`, `echo` against Lean's interpreter and the model on the byte evaluator, the process simulated as the specifications allow against the session model) and `tests-corpus` |
 | ELF serialization and system loading | Independent interpretation is discharged for successful `ELF.writeChecked` output. Raw `ELF.write` clients lack that certificate. Actual system linker/loader behavior remains assumed. | `ELFRead` independently parses actual fields; `ELF.check_sound` certifies text, bounded/aligned/nonoverlapping sections, export placement, symbols, relocations, non-executable stack and exact provenance. `ObjectEval` begins from the parsed export and text. A real loader must implement the proved PC32 rule, map immutable executable text, resolve named procedures and enter with the stated ABI. |
 

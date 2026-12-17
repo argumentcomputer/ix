@@ -5,7 +5,7 @@
 #
 # Runs the entire pipeline in an isolated workdir (never mutating repo
 # `.lake/build/` or tracked Lean sources):
-#   1. Export `pureVerify.ixe` + `pureVerify.eq.json` via `.lake/build/bin/ix compile --no-build`.
+#   1. Export `pureVerify.ixe` via `.lake/build/bin/ix compile --no-build`.
 #   2. Dump `IxCCTranslate.Closure.Data{,1..N}.lean`, `order.tsv`, `strs.tsv`, and `census/`
 #      using `driver-certified` `ixvm-translate` (built into `$WORKDIR/bin/` from prebuilt
 #      `.c.o.export` objects when `IxCCAiur/.lake/build/bin/ixvm-translate` is absent).
@@ -33,7 +33,10 @@
 #   --workdir DIR            Use DIR instead of a fresh mktemp directory (implies --keep-workdir)
 #   --keep-workdir           Do not delete the temporary workdir on exit
 #   --root CONST             Root Lean constant (default: IxCCAiur.IxVM.verify)
-#   --root-mod MODULE        Root Lean module to import (default: IxCCAiur.IxVM.PureVerify)
+#   --root-mod MODULE        Root Lean module to import (default: IxCCAiur.IxVM.PureVerify;
+#                            auto-defaults to IxCCAiur.Frontend.Schedule in frontend mode)
+#   --mode ixvm|frontend     Gate mode (default: auto-detected from --root)
+#   --ixe PATH               Reuse an existing exported .ixe closure instead of running ix compile
 #   --hb HEARTBEATS          Per-command maxHeartbeats in All.lean (default: 1000000)
 #   --parts N                Number of Data parts (default: 12)
 #   --jobs N                 Parallel jobs for Data*.lean / C compilation (default: 12)
@@ -51,7 +54,9 @@ BOX_DIR="${REPO_ROOT}/IxCC/IxCCTranslate/Tools/box"
 WORKDIR=""
 KEEP_WORKDIR=0
 ROOT="IxCCAiur.IxVM.verify"
-ROOT_MOD="IxCCAiur.IxVM.PureVerify"
+ROOT_MOD=""
+MODE=""
+PRE_IXE=""
 HB=1000000
 PARTS=12
 JOBS=12
@@ -72,6 +77,10 @@ while [ $# -gt 0 ]; do
       ROOT="$2"; shift 2 ;;
     --root-mod)
       ROOT_MOD="$2"; shift 2 ;;
+    --mode)
+      MODE="$2"; shift 2 ;;
+    --ixe)
+      PRE_IXE="$2"; shift 2 ;;
     --hb)
       HB="$2"; shift 2 ;;
     --parts)
@@ -91,21 +100,48 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ -z "${MODE}" ]; then
+  case "${ROOT}" in
+    IxCCAiur.Frontend.*) MODE="frontend" ;;
+    *) MODE="ixvm" ;;
+  esac
+fi
+
+if [ -z "${ROOT_MOD}" ]; then
+  if [ "${MODE}" = "frontend" ]; then
+    ROOT_MOD="IxCCAiur.Frontend.Schedule"
+  else
+    ROOT_MOD="IxCCAiur.IxVM.PureVerify"
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 # Preflight checks (strictly read-only on repo and .lake/build/)
 # ---------------------------------------------------------------------------
 IX_BIN="${REPO_ROOT}/.lake/build/bin/ix"
-for req in \
-  "${IX_BIN}" \
-  "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Core.olean" \
-  "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Gen.olean" \
-  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxVM/PureVerify.olean" \
-  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean" \
-  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.olean" \
-  "${BOX_DIR}/Root.lean.in" \
-  "${BOX_DIR}/RootUse.lean.in" \
+REQ_LIST=(
+  "${IX_BIN}"
+  "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Core.olean"
+  "${REPO_ROOT}/IxCC/.lake/build/lib/lean/IxCCTranslate/Gen.olean"
+  "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate/PureVerifyBridge.olean"
+  "${BOX_DIR}/Root.lean.in"
   "${BOX_DIR}/CheckAll.lean.in"
-do
+)
+if [ "${MODE}" = "frontend" ]; then
+  REQ_LIST+=(
+    "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Frontend/Schedule.olean"
+    "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/FrontendDriverBridge.olean"
+    "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/FrontendLinkGateSound.olean"
+    "${REPO_ROOT}/Scripts/FrontendTranslate/RootUseFrontend.lean.in"
+  )
+else
+  REQ_LIST+=(
+    "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/IxVM/PureVerify.olean"
+    "${REPO_ROOT}/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.olean"
+    "${BOX_DIR}/RootUse.lean.in"
+  )
+fi
+for req in "${REQ_LIST[@]}"; do
   if [ ! -e "$req" ]; then
     echo "error: missing required prebuilt artifact or template: $req" >&2
     exit 1
@@ -175,7 +211,6 @@ done
 
 OVERLAY_LEAN_PATH="${WORKDIR}/lib/lean:${BASE_LEAN_PATH}"
 IXE="${WORKDIR}/pureVerify.ixe"
-EQ="${WORKDIR}/pureVerify.eq.json"
 STUB="${WORKDIR}/ExportRoot.lean"
 
 clang_compile() {
@@ -197,19 +232,23 @@ echo "workdir: ${WORKDIR}"
 echo "root:    ${ROOT} (module ${ROOT_MOD})"
 
 # ---------------------------------------------------------------------------
-# Stage 1: Export pureVerify.ixe + pureVerify.eq.json (read-only LEAN_PATH)
+# Stage 1: Export pureVerify.ixe (read-only LEAN_PATH)
 # ---------------------------------------------------------------------------
 T0="$(date +%s)"
-printf 'import %s\n' "${ROOT_MOD}" > "${STUB}"
-echo "[1/6] Exporting ${ROOT} closure via ix compile --no-build..."
-LEAN_PATH="${BASE_LEAN_PATH}" "${IX_BIN}" compile --no-build "${STUB}" \
-  --consts "${ROOT}" \
-  --equations --word-equations \
-  --out "${IXE}" \
-  --equations-out "${EQ}" \
-  > "${WORKDIR}/logs/export.out" 2>&1
+if [ -n "${PRE_IXE}" ]; then
+  echo "[1/6] Reusing pre-exported closure ${PRE_IXE}..."
+  cp "${PRE_IXE}" "${IXE}"
+else
+  printf 'import %s\n' "${ROOT_MOD}" > "${STUB}"
+  echo "[1/6] Exporting ${ROOT} closure via ix compile --no-build..."
+  LEAN_PATH="${BASE_LEAN_PATH}" "${IX_BIN}" compile --no-build "${STUB}" \
+    --consts "${ROOT}" \
+    --equations --word-equations \
+    --out "${IXE}" \
+    > "${WORKDIR}/logs/export.out" 2>&1
+fi
 T1="$(date +%s)"
-echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe, $(du -sh "${EQ}" | cut -f1) .eq.json)"
+echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe)"
 
 # ---------------------------------------------------------------------------
 # Stage 2: Build/locate ixvm-translate (in $WORKDIR/bin) and dump closure data
@@ -233,7 +272,7 @@ LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
 
 IXCC_AIUR_RSP="${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixcc-aiur.rsp"
 DUMP_ARGS=(
-  --ixe "${IXE}" --equations "${EQ}" --root "${ROOT}"
+  --ixe "${IXE}" --root "${ROOT}"
   --all --out "${WORKDIR}/src/IxCCTranslate/Closure/Data.lean"
   --parts "${PARTS}" --module IxCCTranslate.Closure.Data --ns IxccAll
   --order "${WORKDIR}/data/order.tsv"
@@ -291,7 +330,13 @@ sed -e 's/IxccSlice/IxccAll/g' \
     -e 's/import IxCCTranslate\.Slice\.Data/import IxCCTranslate.Closure.Data/' \
   "${HAND_SRC}" > "${WORKDIR}/src/IxCCTranslate/Closure/Hand.lean"
 
-cp "${BOX_DIR}/RootUse.lean.in"  "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
+if [ "${MODE}" = "frontend" ]; then
+  sed -e "s/@ROOT@/${ROOT}/g" \
+    "${REPO_ROOT}/Scripts/FrontendTranslate/RootUseFrontend.lean.in" \
+    > "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
+else
+  cp "${BOX_DIR}/RootUse.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
+fi
 cp "${BOX_DIR}/CheckAll.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lean"
 
 {
@@ -303,10 +348,16 @@ cp "${BOX_DIR}/CheckAll.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lea
   echo "set_option maxHeartbeats ${HB}"
   echo "set_option maxRecDepth 100000"
   echo ""
+  if [ "${MODE}" = "frontend" ]; then
+    echo "-- Ix.Syntax is a nested inductive unreachable at runtime (Wire/IxonLite reject .ofSyntax);"
+    echo "-- pre-declaring its relation triggers Gen.ensureIndRel's existing-decl bypass."
+    echo "def IxccAll.rel.Ix.Syntax (_P : IxCC.Src.Program) (_x : Ix.Syntax) (_v : IxCC.Src.Value) : Prop := True"
+    echo ""
+  fi
   awk -F'\t' '{ printf "ixcc_one IxccAll \"%s\" %s\n", $1, $2 }' "${WORKDIR}/data/order.tsv"
   echo ""
   echo "ixcc_axioms IxccAll"
-  cat "${BOX_DIR}/Root.lean.in"
+  sed -e "s/IxCCAiur\.IxVM\.verify/${ROOT}/g" "${BOX_DIR}/Root.lean.in"
 } > "${WORKDIR}/src/IxCCAiur/Translate/All.lean"
 
 # ---------------------------------------------------------------------------
@@ -359,7 +410,7 @@ RC_ALL=$?
 set -e
 T5="$(date +%s)"
 echo "      All.lean rc=${RC_ALL} in $((T5 - T4))s"
-python3 "${BOX_DIR}/classify.py" "${WORKDIR}/logs/all.out" 90 4 \
+"${LEAN_BIN}" --run "${REPO_ROOT}/Scripts/ClassifyTranslateLog.lean" "${WORKDIR}/logs/all.out" 90 4 \
   > "${WORKDIR}/logs/all.classes" 2>&1 || true
 cat "${WORKDIR}/logs/all.classes"
 
@@ -493,7 +544,7 @@ PY
       BUILD_CHECK_RC=$?
     fi
     if [ "${BUILD_CHECK_RC}" = 0 ]; then
-      "${WORKDIR}/bin/ixvm-translate-check-all" "${IXE}" "${EQ}" "${ROOT}" \
+      "${WORKDIR}/bin/ixvm-translate-check-all" "${IXE}" "${ROOT}" \
         >> "${WORKDIR}/logs/checkall.out" 2>&1
       RC_CHECK=$?
     else
@@ -502,7 +553,7 @@ PY
   else
     LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" --run \
       "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lean" \
-      "${IXE}" "${EQ}" "${ROOT}" \
+      "${IXE}" "${ROOT}" \
       > "${WORKDIR}/logs/checkall.out" 2>&1
     RC_CHECK=$?
   fi
@@ -514,17 +565,11 @@ fi
 T7="$(date +%s)"
 
 # ---------------------------------------------------------------------------
-# Gate assertions (matching IxCC/IxCCTranslate/Tools/box/runall.sh)
+# Gate assertions for the whole-closure translation check
 # ---------------------------------------------------------------------------
 KERN_REJ="$(cat "${WORKDIR}/logs/all.out" "${WORKDIR}/logs/rootuse.out" "${WORKDIR}/logs/checkall.out" 2>/dev/null | grep -a -c "error: (kernel)" || true)"
 GUARD_MISM="$(cat "${WORKDIR}/logs/all.out" "${WORKDIR}/logs/rootuse.out" 2>/dev/null | grep -a -c "Docstring on" || true)"
 ROOT_GUARD="$(grep -c "#print axioms IxccAll.verify_eq_one" "${WORKDIR}/src/IxCCAiur/Translate/All.lean" || true)"
-CD3_GUARD="$(grep -c "#print axioms IxccAll.cd3RootAgreement" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
-H10_GUARD="$(grep -c "#print axioms IxccAll.h10_ixvmC_sound_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
-H10_VSET_GUARD="$(grep -c "#print axioms IxccAll.h10_ixvmC_no_False_VSet_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
-E2E_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_soundness_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
-BITS123_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_bits_123_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
-BITS124_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
 
 if [ "${SKIP_CHECK_ALL}" = 0 ]; then
   AGREES_OK="$(grep -c "^agrees: true$" "${WORKDIR}/logs/checkall.out" || true)"
@@ -536,17 +581,36 @@ else
 fi
 
 PASS=0
-if [ "${RC_ALL}" = 0 ] && [ "${RC_USE}" = 0 ] && [ "${RC_CHECK}" = 0 ] \
-   && [ "${KERN_REJ}" = 0 ] && [ "${GUARD_MISM}" = 0 ] \
-   && [ "${ROOT_GUARD}" -ge 1 ] && [ "${CD3_GUARD}" -ge 1 ] \
-   && [ "${H10_GUARD}" -ge 1 ] && [ "${H10_VSET_GUARD}" -ge 1 ] \
-   && [ "${E2E_GUARD}" -ge 1 ] && [ "${BITS123_GUARD}" -ge 1 ] && [ "${BITS124_GUARD}" -ge 1 ] \
-   && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
-   && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
-  PASS=1
+if [ "${MODE}" = "frontend" ]; then
+  RUNTRANS_GUARD="$(grep -c "#print axioms IxccAll.frontend_root_runTrans_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  AGREE_GUARD="$(grep -c "#print axioms IxccAll.frontFrontendAgreement_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  GATE_GUARD="$(grep -c "#print axioms IxccAll.frontend_link_gate_single_run_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  if [ "${RC_ALL}" = 0 ] && [ "${RC_USE}" = 0 ] && [ "${RC_CHECK}" = 0 ] \
+     && [ "${KERN_REJ}" = 0 ] && [ "${GUARD_MISM}" = 0 ] \
+     && [ "${ROOT_GUARD}" -ge 1 ] && [ "${RUNTRANS_GUARD}" -ge 1 ] && [ "${AGREE_GUARD}" -ge 1 ] && [ "${GATE_GUARD}" -ge 1 ] \
+     && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
+     && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
+    PASS=1
+  fi
+  SUMMARY="mode=frontend root=${ROOT} rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} runtrans_guard=${RUNTRANS_GUARD} agree_guard=${AGREE_GUARD} gate_guard=${GATE_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+else
+  CD3_GUARD="$(grep -c "#print axioms IxccAll.cd3RootAgreement" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  H10_GUARD="$(grep -c "#print axioms IxccAll.h10_ixvmC_sound_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  H10_VSET_GUARD="$(grep -c "#print axioms IxccAll.h10_ixvmC_no_False_VSet_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  E2E_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_soundness_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  BITS123_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_bits_123_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  BITS124_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  if [ "${RC_ALL}" = 0 ] && [ "${RC_USE}" = 0 ] && [ "${RC_CHECK}" = 0 ] \
+     && [ "${KERN_REJ}" = 0 ] && [ "${GUARD_MISM}" = 0 ] \
+     && [ "${ROOT_GUARD}" -ge 1 ] && [ "${CD3_GUARD}" -ge 1 ] \
+     && [ "${H10_GUARD}" -ge 1 ] && [ "${H10_VSET_GUARD}" -ge 1 ] \
+     && [ "${E2E_GUARD}" -ge 1 ] && [ "${BITS123_GUARD}" -ge 1 ] && [ "${BITS124_GUARD}" -ge 1 ] \
+     && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
+     && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
+    PASS=1
+  fi
+  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 fi
-
-SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 echo "${SUMMARY}" | tee "${WORKDIR}/logs/summary.env"
 
 test "${PASS}" = 1

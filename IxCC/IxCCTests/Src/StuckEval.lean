@@ -166,7 +166,7 @@ partial def evalConst (p : Program) (k : Nat) (ls : Levels) (c : CId) : Out Valu
         | 0 => .error .timeout
         | k + 1 => eval p k ls [] v
       else stuck .opaqueDelta
-    | some (.defn .thm ..) => stuck .proofDelta
+    | some (.thm ..) | some (.defn .thm ..) => stuck .proofDelta
     | some (.defn _ _ ..) => stuck .unsafeDelta
     | some (.axio true ..) => stuck .axiomDelta
     | some (.axio false ..) => stuck .unsafeDelta

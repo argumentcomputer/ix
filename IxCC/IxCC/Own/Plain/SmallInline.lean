@@ -1,4 +1,4 @@
-import IxCC.Fir.Syntax
+import IxCC.Own.Plain.CopyGate
 
 /-! # Certified FIR Small-Helper & Single-Use Inliner (`IxCC.Own.Plain.SmallInline`)
 
@@ -15,6 +15,7 @@ open IxCC.Fir
 
 def maxSmallSize : Nat := 80
 def maxSingleUseSize : Nat := 200
+def maxSelfRecSize : Nat := 140
 def maxCallerSize : Nat := 1200
 def minProgGrowth : Nat := 4096
 
@@ -99,25 +100,29 @@ def optCost : Option Code → Nat | none => 0 | some c => codeCost c
 end
 
 mutual
-def collectCallsCode (es : List FunId) (cnt : Src.NatMap Nat) : Code → List FunId × Src.NatMap Nat
-  | .bind _ (.call g _) k => collectCallsCode (g :: es) (cnt.insert g (cnt.getD g 0 + 1)) k
-  | .bind _ _ k => collectCallsCode es cnt k
-  | .jp _ _ _ b k => let (es1, cnt1) := collectCallsCode es cnt b; collectCallsCode es1 cnt1 k
-  | .case _ alts d => let (es1, cnt1) := collectCallsAlts es cnt alts; collectCallsOpt es1 cnt1 d
-  | .tcall g _ => (g :: es, cnt.insert g (cnt.getD g 0 + 1))
+def collectCallsCode (self : FunId) (es : List FunId) (cnt : Src.NatMap Nat) : Code → List FunId × Src.NatMap Nat
+  | .bind _ (.call g _) k =>
+    let cnt' := if g == self then cnt else cnt.insert g (cnt.getD g 0 + 1)
+    collectCallsCode self (g :: es) cnt' k
+  | .bind _ _ k => collectCallsCode self es cnt k
+  | .jp _ _ _ b k => let (es1, cnt1) := collectCallsCode self es cnt b; collectCallsCode self es1 cnt1 k
+  | .case _ alts d => let (es1, cnt1) := collectCallsAlts self es cnt alts; collectCallsOpt self es1 cnt1 d
+  | .tcall g _ =>
+    let cnt' := if g == self then cnt else cnt.insert g (cnt.getD g 0 + 1)
+    (g :: es, cnt')
   | .jmp .. | .ret _ | .trap => (es, cnt)
-def collectCallsAlts (es : List FunId) (cnt : Src.NatMap Nat) : List Alt → List FunId × Src.NatMap Nat
+def collectCallsAlts (self : FunId) (es : List FunId) (cnt : Src.NatMap Nat) : List Alt → List FunId × Src.NatMap Nat
   | [] => (es, cnt)
-  | .mk _ b :: r => let (es1, cnt1) := collectCallsCode es cnt b; collectCallsAlts es1 cnt1 r
-def collectCallsOpt (es : List FunId) (cnt : Src.NatMap Nat) : Option Code → List FunId × Src.NatMap Nat
+  | .mk _ b :: r => let (es1, cnt1) := collectCallsCode self es cnt b; collectCallsAlts self es1 cnt1 r
+def collectCallsOpt (self : FunId) (es : List FunId) (cnt : Src.NatMap Nat) : Option Code → List FunId × Src.NatMap Nat
   | none => (es, cnt)
-  | some c => collectCallsCode es cnt c
+  | some c => collectCallsCode self es cnt c
 end
 
 def buildCallGraph (P : Program) :
     Src.NatMap (List FunId) × Src.NatMap (List FunId) × Src.NatMap Nat × Nat :=
   P.funList.foldl (fun (edges, rev, cnt, total) (f, fd) =>
-    let (es, cnt') := collectCallsCode [] cnt fd.body
+    let (es, cnt') := collectCallsCode f [] cnt fd.body
     let (uniqEs, _) := es.foldl (fun (acc, (seen : Src.NatSet)) g =>
       if seen.contains g then (acc, seen) else (g :: acc, seen.insert g)) ([], (.leaf : Src.NatSet))
     let rev' := uniqEs.foldl (fun (m : Src.NatMap (List FunId)) g => m.insert g (f :: m.getD g [])) rev
@@ -147,21 +152,97 @@ def collectComp (revEdges : Src.NatMap (List FunId)) :
       let next := (revEdges.getD u []).foldl (fun acc v => v :: acc) rest
       collectComp revEdges fuel (vis.insert u) next (u :: comp)
 
-/-- Single linear-time SCC pass identifying all self- or mutually-recursive functions. -/
-def cyclicFuns (funIds : List FunId) (edges revEdges : Src.NatMap (List FunId))
-    (totalEdges : Nat) : Src.NatSet :=
+mutual
+/-- Whether every call to `g` inside `c` is a tail call `.tcall g bs` of arity `nParams`
+(no non-tail self `.call g`). -/
+def isSelfTailOnly (g : FunId) (nParams : Nat) : Code → Bool
+  | .bind _ (.call h _) k => (h != g) && isSelfTailOnly g nParams k
+  | .bind _ _ k => isSelfTailOnly g nParams k
+  | .jp _ _ _ b k => isSelfTailOnly g nParams b && isSelfTailOnly g nParams k
+  | .case _ alts d => isSelfTailOnlyAlts g nParams alts && isSelfTailOnlyOpt g nParams d
+  | .tcall h as => (h != g) || as.length == nParams
+  | .jmp .. | .ret _ | .trap => true
+def isSelfTailOnlyAlts (g : FunId) (nParams : Nat) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: r => isSelfTailOnly g nParams b && isSelfTailOnlyAlts g nParams r
+def isSelfTailOnlyOpt (g : FunId) (nParams : Nat) : Option Code → Bool
+  | none => true
+  | some c => isSelfTailOnly g nParams c
+end
+
+mutual
+def hasSelfTcall (g : FunId) : Code → Bool
+  | .bind _ _ k => hasSelfTcall g k
+  | .jp _ _ _ b k => hasSelfTcall g b || hasSelfTcall g k
+  | .case _ alts d => hasSelfTcallAlts g alts || hasSelfTcallOpt g d
+  | .tcall h _ => h == g
+  | .jmp .. | .ret _ | .trap => false
+def hasSelfTcallAlts (g : FunId) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: r => hasSelfTcall g b || hasSelfTcallAlts g r
+def hasSelfTcallOpt (g : FunId) : Option Code → Bool
+  | none => false
+  | some c => hasSelfTcall g c
+end
+
+mutual
+def hasRet : Code → Bool
+  | .bind _ _ k => hasRet k
+  | .jp _ _ _ b k => hasRet b || hasRet k
+  | .case _ alts d => hasRetAlts alts || hasRetOpt d
+  | .ret _ => true
+  | .tcall .. | .jmp .. | .trap => false
+def hasRetAlts : List Alt → Bool
+  | [] => false
+  | .mk _ b :: r => hasRet b || hasRetAlts r
+def hasRetOpt : Option Code → Bool
+  | none => false
+  | some c => hasRet c
+end
+
+def eraseAllSet (s : Src.NatSet) : List Var → Src.NatSet
+  | [] => s
+  | x :: xs => eraseAllSet (s.erase x) xs
+
+mutual
+/-- Untrusted heuristic: whether every `.ret` in `c` returns a locally constructed
+small non-`Nat`, non-array constructor (`1 ≤ arity ≤ 4`). -/
+def returnsLocalCtor (known : Lam.Known) (cenv : Src.NatSet) : Code → Bool
+  | .bind x (.ctor ci _) k =>
+    let ok := ci.arity ≥ 1 && ci.arity ≤ 4 && ci.key != .arr &&
+      known.natZero != some ci.key && known.natSucc != some ci.key
+    returnsLocalCtor known (if ok then cenv.insert x else cenv.erase x) k
+  | .bind x _ k => returnsLocalCtor known (cenv.erase x) k
+  | .jp _ ps _ b k =>
+    returnsLocalCtor known (eraseAllSet cenv ps) b && returnsLocalCtor known cenv k
+  | .case _ alts d => returnsLocalCtorAlts known cenv alts && returnsLocalCtorOpt known cenv d
+  | .ret (.var x) => cenv.contains x
+  | .ret _ => false
+  | .tcall .. | .jmp .. | .trap => true
+def returnsLocalCtorAlts (known : Lam.Known) (cenv : Src.NatSet) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: r => returnsLocalCtor known cenv b && returnsLocalCtorAlts known cenv r
+def returnsLocalCtorOpt (known : Lam.Known) (cenv : Src.NatSet) : Option Code → Bool
+  | none => true
+  | some c => returnsLocalCtor known cenv c
+end
+
+/-- Single linear-time SCC pass identifying all cyclic functions and singleton self-recursive functions. -/
+def cyclicAndSelfFuns (funIds : List FunId) (edges revEdges : Src.NatMap (List FunId))
+    (totalEdges : Nat) : Src.NatSet × Src.NatSet :=
   let fuel1 := 2 * (funIds.length + totalEdges) + 1
   let (_, ord) := dfsOrder edges fuel1 .leaf (funIds.map (false, ·)) []
   let fuel2 := funIds.length + totalEdges + 1
-  (ord.foldl (fun ((vis : Src.NatSet), (cyc : Src.NatSet)) u =>
-    if vis.contains u then (vis, cyc)
+  let res := ord.foldl (fun ((vis : Src.NatSet), (cyc : Src.NatSet), (selfOnly : Src.NatSet)) u =>
+    if vis.contains u then (vis, cyc, selfOnly)
     else
       let (vis', comp) := collectComp revEdges fuel2 vis [u] []
-      let cyc' := match comp with
-        | [] => cyc
-        | [x] => if (edges.getD x []).contains x then cyc.insert x else cyc
-        | _ => comp.foldl (fun (s : Src.NatSet) x => s.insert x) cyc
-      (vis', cyc')) ((.leaf : Src.NatSet), (.leaf : Src.NatSet))).2
+      let (cyc', selfOnly') := match comp with
+        | [] => (cyc, selfOnly)
+        | [x] => if (edges.getD x []).contains x then (cyc.insert x, selfOnly.insert x) else (cyc, selfOnly)
+        | _ => (comp.foldl (fun (s : Src.NatSet) x => s.insert x) cyc, selfOnly)
+      (vis', cyc', selfOnly')) ((.leaf : Src.NatSet), (.leaf : Src.NatSet), (.leaf : Src.NatSet))
+  (res.2.1, res.2.2)
 
 structure InlineCallee where
   fd : Fun
@@ -169,26 +250,44 @@ structure InlineCallee where
   joins : Nat
   straight : Bool
   cost : Nat
+  selfRec : Bool := false
+  /-- Callers this callee may not be inlined into (`CopyGate.denied`). -/
+  deny : Src.NatSet := .leaf
 
 abbrev InlineEnv := Src.NatMap InlineCallee
 
-def buildInlineEnvWith (P : Program) (cyclic : Src.NatSet) (counts : Src.NatMap Nat) : InlineEnv :=
+/-- Whether `fd` carries a written `@borrowed` or `@unique` parameter/result contract;
+such helpers are kept out of FIR small-inlining so their contracts remain intact for
+verifier enforcement (`Own.Plain.writtenHonouredE` and `DefAsserts.checkPreAnfAsserts`). -/
+def hasWrittenContract (fd : Fun) : Bool :=
+  fd.result.isUnique || fd.contracts.any (fun c => c.isBorrowed || c.isUnique)
+
+def buildInlineEnvWith (A : CopyGate.Gate) (P : Program) (cyclic selfOnly : Src.NatSet)
+    (counts : Src.NatMap Nat) : InlineEnv :=
   let exportsSet := Src.NatSet.ofList P.exports
   P.funList.foldl (fun env (g, fd) =>
-    if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body && !cyclic.contains g then
+    if allDistinct (fd.params.map (·.1)) && !hasRecJp fd.body && !hasWrittenContract fd then
       let c := codeCost fd.body
-      let straight := isStraightLine fd.body
-      let smallOk := c ≤ maxSmallSize
-      let singleOk := counts.getD g 0 == 1 && !exportsSet.contains g && c ≤ maxSingleUseSize
-      if (smallOk || singleOk) && (straight || !hasCloCtor fd.body) then
-        env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c⟩
+      if !cyclic.contains g then
+        let straight := isStraightLine fd.body
+        let smallOk := c ≤ maxSmallSize
+        let singleOk := counts.getD g 0 == 1 && !exportsSet.contains g && c ≤ maxSingleUseSize
+        if (smallOk || singleOk) && (straight || !hasCloCtor fd.body) then
+          env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false,
+            CopyGate.denied A P fd.key⟩
+        else env
+      else if selfOnly.contains g && !exportsSet.contains g && !hasCloCtor fd.body &&
+          isSelfTailOnly g fd.params.length fd.body && hasSelfTcall g fd.body && hasRet fd.body &&
+          returnsLocalCtor P.known .leaf fd.body && c ≤ maxSelfRecSize && counts.getD g 0 ≤ 2 then
+        env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, false, c, true,
+          CopyGate.denied A P fd.key⟩
       else env
     else env) .leaf
 
-def buildInlineEnv (P : Program) : InlineEnv :=
+def buildInlineEnv (A : CopyGate.Gate) (P : Program) : InlineEnv :=
   let (edges, revEdges, counts, totalEdges) := buildCallGraph P
-  let cyclic := cyclicFuns (P.funList.map (·.1)) edges revEdges totalEdges
-  buildInlineEnvWith P cyclic counts
+  let (cyclic, selfOnly) := cyclicAndSelfFuns (P.funList.map (·.1)) edges revEdges totalEdges
+  buildInlineEnvWith A P cyclic selfOnly counts
 
 /-! ## Shift-offset renaming and continuation splicing -/
 
@@ -235,6 +334,38 @@ def spliceCalleeOpt (vOff jOff : Nat) (retJoin : Option (JoinId × Var)) : Optio
   | some c => some (spliceCallee vOff jOff retJoin c)
 end
 
+mutual
+/-- Splice a self-tail-recursive callee `g` into a recursive join `jLoop`, rewriting
+`.tcall g bs` into `.jmp jLoop (shiftArgs vOff bs)` and `.ret a` into `.jmp jRet [a]`. -/
+def spliceSelfRec (g : FunId) (vOff jOff jLoop : Nat) (retJoin : Option (JoinId × Var)) : Code → Code
+  | .bind y r c => .bind (vOff + y) (shiftRhs vOff r) (spliceSelfRec g vOff jOff jLoop retJoin c)
+  | .jp j ps rec b c =>
+    .jp (jOff + j) (ps.map (vOff + ·)) rec
+      (spliceSelfRec g vOff jOff jLoop retJoin b) (spliceSelfRec g vOff jOff jLoop retJoin c)
+  | .jmp j as => .jmp (jOff + j) (shiftArgs vOff as)
+  | .case y alts d =>
+    .case (vOff + y) (spliceSelfRecAlts g vOff jOff jLoop retJoin alts)
+      (spliceSelfRecOpt g vOff jOff jLoop retJoin d)
+  | .ret a =>
+    match retJoin with | none => .ret (shiftArg vOff a) | some (jRet, _) => .jmp jRet [shiftArg vOff a]
+  | .tcall h bs =>
+    if h == g then .jmp jLoop (shiftArgs vOff bs)
+    else
+      match retJoin with
+      | none => .tcall h (shiftArgs vOff bs)
+      | some (jRet, vTmp) => .bind vTmp (.call h (shiftArgs vOff bs)) (.jmp jRet [.var vTmp])
+  | .trap => .trap
+def spliceSelfRecAlts (g : FunId) (vOff jOff jLoop : Nat) (retJoin : Option (JoinId × Var)) :
+    List Alt → List Alt
+  | [] => []
+  | .mk ck b :: r =>
+    .mk ck (spliceSelfRec g vOff jOff jLoop retJoin b) :: spliceSelfRecAlts g vOff jOff jLoop retJoin r
+def spliceSelfRecOpt (g : FunId) (vOff jOff jLoop : Nat) (retJoin : Option (JoinId × Var)) :
+    Option Code → Option Code
+  | none => none
+  | some c => some (spliceSelfRec g vOff jOff jLoop retJoin c)
+end
+
 /-! ## Parametric one-round expansion -/
 
 structure ExpSt where
@@ -244,12 +375,13 @@ structure ExpSt where
   progRem : Nat
 
 def pickCallee (fenv : InlineEnv) (self : FunId) (st : ExpSt) (g : FunId)
-    (nArgs extra : Nat) : Option (InlineCallee × Nat) :=
+    (nArgs extra : Nat) (allowSelfRec : Bool := true) : Option (InlineCallee × Nat) :=
   match fenv.get? g with
   | none => none
   | some ic =>
     let cost := ic.cost + ic.fd.params.length + extra
-    if g != self && nArgs == ic.fd.params.length &&
+    if g != self && !ic.deny.contains self && nArgs == ic.fd.params.length &&
+        (allowSelfRec || !ic.selfRec) &&
         st.callerSz + cost ≤ maxCallerSize && cost ≤ st.progRem then
       some (ic, cost)
     else none
@@ -257,9 +389,18 @@ def pickCallee (fenv : InlineEnv) (self : FunId) (st : ExpSt) (g : FunId)
 mutual
 def expandCode (fenv : InlineEnv) (self : FunId) (st : ExpSt) : Code → Code × ExpSt
   | .bind x (.call g as) k =>
-    match pickCallee fenv self st g as.length (match fenv.get? g with | some ic => if ic.straight then 0 else 2 | none => 0) with
+    let extra := match fenv.get? g with
+      | some ic => if ic.straight then 0 else if ic.selfRec then 4 else 2
+      | none => 0
+    match pickCallee fenv self st g as.length extra true with
     | some (ic, cost) =>
-      if ic.straight then
+      if ic.selfRec then
+        let st1 : ExpSt := ⟨st.vOff + ic.vars + 1, st.jOff + 2 + ic.joins, st.callerSz + cost, st.progRem - cost⟩
+        let (k', st2) := expandCode fenv self st1 k
+        let body' := spliceSelfRec g st.vOff (st.jOff + 2) (st.jOff + 1) (some (st.jOff, st.vOff + ic.vars)) ic.fd.body
+        let ps' := (ic.fd.params.map (·.1)).map (st.vOff + ·)
+        (.jp st.jOff [x] false k' (.jp (st.jOff + 1) ps' true body' (.jmp (st.jOff + 1) as)), st2)
+      else if ic.straight then
         let st1 : ExpSt := ⟨st.vOff + ic.vars, st.jOff, st.callerSz + cost, st.progRem - cost⟩
         let (k', st2) := expandCode fenv self st1 k
         (bindParams st.vOff (ic.fd.params.map (·.1)) as (spliceStraight st.vOff x k' ic.fd.body), st2)
@@ -285,7 +426,7 @@ def expandCode (fenv : InlineEnv) (self : FunId) (st : ExpSt) : Code → Code ×
     (.case x alts' d', st2)
   | .ret a => (.ret a, st)
   | .tcall g as =>
-    match pickCallee fenv self st g as.length 0 with
+    match pickCallee fenv self st g as.length 0 false with
     | some (ic, cost) =>
       let body' := spliceCallee st.vOff st.jOff none ic.fd.body
       (bindParams st.vOff (ic.fd.params.map (·.1)) as body',
@@ -332,13 +473,13 @@ def inlineRoundWith (hot : Src.NatSet) (fenv : InlineEnv) (P : Program) : Progra
   let (funs2, _) := mapFunsWhere (fun k => !hot.contains k) (inlineFun fenv) 0 1 bud1 funs1
   { P with funs := funs2 }
 
-def inlineRound (P : Program) : Program :=
+def inlineRound (A : CopyGate.Gate) (P : Program) : Program :=
   let funs := P.funList
   let (edges, revEdges, counts, totalEdges) := buildCallGraph P
-  let cyclic := cyclicFuns (funs.map (·.1)) edges revEdges totalEdges
+  let (cyclic, selfOnly) := cyclicAndSelfFuns (funs.map (·.1)) edges revEdges totalEdges
   let hot := funs.foldl (fun s (f, fd) =>
     if cyclic.contains f || hasRecJp fd.body then s.insert f else s) .leaf
-  inlineRoundWith hot (buildInlineEnvWith P cyclic counts) P
+  inlineRoundWith hot (buildInlineEnvWith A P cyclic selfOnly counts) P
 
 /-! ## Dead unreachable-callee stubbing (preserves dense `P.size` & `programDomain`) -/
 
@@ -394,7 +535,15 @@ def pruneUnreachable (P : Program) : Program :=
   let fuel := P.funList.length + totalEdges + P.exports.length + 1
   pruneWith (reachDfs edges fuel .leaf P.exports) P
 
-def run (P : Program) : Program :=
-  pruneUnreachable (inlineRound (pruneUnreachable (inlineRound (pruneUnreachable P))))
+/-- The functions reachable from `P`'s exports through direct calls: the ones `pruneUnreachable`
+keeps. -/
+def reachable (P : Program) : Src.NatSet :=
+  let (edges, _, _, totalEdges) := buildCallGraph P
+  reachDfs edges (P.funList.length + totalEdges + P.exports.length + 1) .leaf P.exports
+
+/-- Two inlining rounds under copy gate `A`: no callee is inlined into a caller whose
+assertions do not subsume its own. -/
+def run (A : CopyGate.Gate) (P : Program) : Program :=
+  pruneUnreachable (inlineRound A (pruneUnreachable (inlineRound A (pruneUnreachable P))))
 
 end IxCC.Own.Plain.SmallInline

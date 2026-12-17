@@ -1,7 +1,6 @@
 import IxCC.Exe
 import IxCC.Exe.Machine
 import IxCC.Recheck.Proof.Soundness
-import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.OptReplay
 
@@ -10,7 +9,7 @@ import IxCC.Recheck.OptReplay
 
 Over the linked-object model, by induction over the session
 (`Performs.refines`, `IxCC/Exe/Machine.lean`) from the per-call theorems:
-`Recheck.sound` for immortal and zero-RC objects, `RcReplay.sound` for plain RC.
+`Recheck.sound` for immortal and zero-RC objects, `RcReplay.soundUnified` for plain RC.
 
 **The calls.** The object's (`objCallOf`): the linked object run on its first
 root and `[s, e]` under *any* driver that keeps the contract (`Driver.Ok`; so

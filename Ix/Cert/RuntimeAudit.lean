@@ -45,7 +45,8 @@ symbol that no library defines, so a binary that links them fails. -/
 -- Binder-data annotation runs inside compilation through `IxCK.Kernel` expressions,
 -- keys, levels, and names, adding their computed-field constructors/overrides
 -- (including `Level.hasParamData`) and `Ix.Kernel.{levelHasParam,Expr.instantiate1Lift,
--- Expr.liftLooseBVars}` csimp replacements to the unruled list (all admitted by
+-- Expr.liftLooseBVars,Name.beq,instDecidableEqKey.decEq}` plus `instBEqAddress.beq`
+-- proved `@[csimp]` replacements to the unruled list (all admitted by
 -- `Ix.Kernel.Audit.runtimeRulings` in the checks below).
 /-- error: project-level execution replacements reached from [Ix.Cert.compile]:
 [Address.admissionHash,
@@ -54,6 +55,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ixon.getTagN,
  Ixon.getTagN0Values,
  Ixon.putTagN,
+ instBEqAddress.beq,
  Blake3.Rust.hasherFinalize,
  Blake3.Rust.hasherInit,
  Blake3.Rust.hasherInitDeriveKey,
@@ -104,10 +106,12 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Level.succ,
  Ix.Kernel.Level.zero,
  Ix.Kernel.Name.anonymous,
+ Ix.Kernel.Name.beq,
  Ix.Kernel.Name.casesOn,
  Ix.Kernel.Name.hashData,
  Ix.Kernel.Name.num,
  Ix.Kernel.Name.str,
+ Ix.Kernel.instDecidableEqKey.decEq,
  Ix.Kernel.Expr.app._override,
  Ix.Kernel.Expr.bvar._override,
  Ix.Kernel.Expr.casesOn._override,
@@ -151,6 +155,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ixon.getTagN,
  Ixon.getTagN0Values,
  Ixon.putTagN,
+ instBEqAddress.beq,
  Blake3.Rust.hasherFinalize,
  Blake3.Rust.hasherInit,
  Blake3.Rust.hasherInitDeriveKey,
@@ -201,10 +206,12 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Level.succ,
  Ix.Kernel.Level.zero,
  Ix.Kernel.Name.anonymous,
+ Ix.Kernel.Name.beq,
  Ix.Kernel.Name.casesOn,
  Ix.Kernel.Name.hashData,
  Ix.Kernel.Name.num,
  Ix.Kernel.Name.str,
+ Ix.Kernel.instDecidableEqKey.decEq,
  Ix.Kernel.Expr.app._override,
  Ix.Kernel.Expr.bvar._override,
  Ix.Kernel.Expr.casesOn._override,

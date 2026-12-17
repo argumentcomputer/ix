@@ -3574,31 +3574,31 @@ theorem shipped_ixvm_driver_rowCap_2p39_hfuel_2p61_ok :
 
 /-- Live rotated Stage 2 shipped `ixvm-c` driver parameter witness (`tools/ixvm-c.pin.json`):
 verifies with `by decide` at the exact rotated live constants (`inlineFuse = true`, `u32D = 16`,
-`constFold = true`, `inlinedFnCount = 2438`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47127817145548800`,
-`romDepthPerRow = 85725`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
+`constFold = true`, `inlinedFnCount = 2436`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47119570808340480`,
+`romDepthPerRow = 85710`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
 theorem shipped_ixvm_c_driver_opt_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-    groupedCallDepth (2 ^ 39) 2438 5 ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2438 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47127817145548800 (some 85725) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2438 5 63 256 1 54 47127817145548800 16 true = true := by
+    groupedCallDepth (2 ^ 39) 2436 5 ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2436 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47119570808340480 (some 85710) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 16 true = true := by
   decide
 
 /-- Live rotated Stage 2 shipped fused `ixvm-c` driver parameter witness (`tools/ixvm-c.pin.json`):
 explicitly verifies the live fused `inlineFuse = true, u32D = 16, fuelEraseMin = 2^62 - 1,
-inlinedFnCount = 2438, maxExpandDepth = 5, romDepth = 47127817145548800, romDepthPerRow = 85725`
+inlinedFnCount = 2436, maxExpandDepth = 5, romDepth = 47119570808340480, romDepthPerRow = 85710`
 `8×` depth bound (`inlineFuseDepthBound 16 (groupedCallDepth ...) ≤ 2^56`), fused and unfused
 `checkStaticHfuelParametric`, and `checkRomDepthPerRow` by kernel `decide`. -/
 theorem shipped_ixvm_c_driver_fused_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
     IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
-      (groupedCallDepth (2 ^ 39) 2438 5) ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2438 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47127817145548800 (some 85725) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2438 5 63 256 1 54 47127817145548800 16 true = true ∧
-    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2438 5 63 256 1 54 47127817145548800 0 true = true := by
+      (groupedCallDepth (2 ^ 39) 2436 5) ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2436 5 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47119570808340480 (some 85710) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 16 true = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2436 5 63 256 1 54 47119570808340480 0 true = true := by
   decide
 
 /-! ## Section 3b: Certified Fused (`InlineFuse` + `DeadJpErase` + `--const-fold`) Driver Headlines -/
@@ -4921,15 +4921,11 @@ def certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream
     hCut hRaw hPre hlow hFront hBind hRunTrans
     (fun hne => IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow.of_unrestricted (hBound hne))
 
-/-- **Stage-A Driver-to-`CertifiedIxVMLinkedBelowStream` Constructor:**
-Builds `CertifiedIxVMLinkedBelowStream fr rootIdx _ 8 (15 * u32SpecDepth + 22)` directly from
-`Driver.frontCertified`, `Driver.linkTypedWithEnv` (`inlineFuse := true`, `streamElim := true`),
-and `(evaluateCertifiedCutoverChecks ... constFold true true true).mandatoryOk = true`. -/
-def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
-    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
-    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
-    {frontOpts : FrontOptions} {fr : Front}
-    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+/-- **Stage-A `Recheck.runFir`-to-`CertifiedIxVMLinkedBelowStream` Constructor:**
+Front-agnostic core shared by both `Driver.frontCertified` and `Driver.frontAutoCertified`. -/
+def certifiedIxVMLinkedBelowStream_of_runFirFusedStream_guarded
+    {fr : Front}
+    (hFront : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
@@ -4977,8 +4973,51 @@ def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
     subst hRaw'
     exact hlow'
   certifiedIxVMLinkedBelowStream_of_certifiedCutoverFusedStream_guarded l fr fuelEraseMin rootIdx constFold
-    hCut hRaw hPre hlow (frontCertified_runFir hFrontDrv) hBind hRunTrans
+    hCut hRaw hPre hlow hFront hBind hRunTrans
     (hBound _ _ _ hRaw hPre hDesc)
+
+/-- **Stage-A Driver-to-`CertifiedIxVMLinkedBelowStream` Constructor:**
+Builds `CertifiedIxVMLinkedBelowStream fr rootIdx _ 8 (15 * u32SpecDepth + 22)` directly from
+`Driver.frontCertified`, `Driver.linkTypedWithEnv` (`inlineFuse := true`, `streamElim := true`),
+and `(evaluateCertifiedCutoverChecks ... constFold true true true).mandatoryOk = true`. -/
+def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream_guarded
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true profileRows = .ok l)
+    (hGate : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).mandatoryOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : ∀ lpOrig lpRun desc,
+      l.loweredRaw? = some lpOrig → l.loweredPreFuse? = some lpRun →
+      l.paramsDesc? = some desc → l.bigNatPlan.isEmpty = false →
+      let w := IxCC.AiurBackend.StreamElimStageB.computeStageABWitnesses
+        l.prepared.environment.source lpOrig lpRun.program.functions
+        desc.byteListDesc (l.boundFunIds.map funName)
+      IxCC.AiurBackend.BigNatWholeProof.GuardedHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan
+        (IxCC.AiurBackend.StreamElimStageB.virtualOrigWorldAB
+          (IxCC.AiurBackend.InlineFuseDriverBridge.unfusedWorldExcept [l.entry]
+            l.prepared.environment.source.world lpRun.program.functions)
+          lpOrig desc.byteListDesc (l.boundFunIds.map funName) w.2.2.2.2.1 w.2.2.2.2.2)
+        l.boundFunIds (some (bindSlope, bindSlack)) maxDepth) :
+    CertifiedIxVMLinkedBelowStream fr rootIdx (fun d => (List.ofFn d).map .field)
+      8 (15 * IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth + 22) :=
+  certifiedIxVMLinkedBelowStream_of_runFirFusedStream_guarded
+    (frontCertified_runFir hFrontDrv) hLinkDrv hGate hBind hRunTrans hBound
 
 /-- Driver constructor for bindings covering all inputs. -/
 def certifiedIxVMLinkedBelowStream_of_driverCertifiedFusedStream

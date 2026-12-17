@@ -48,7 +48,7 @@ theorem inc_dyn {H : Heap nc} {l rc : Nat} {b : Body}
     inc H (.loc l) n = some (setCell H l (.live (rc + n) .dyn b)) := by
   have hrc : rc ≠ 0 := by omega
   have hn : rc + n ≠ 0 := by omega
-  simp [inc, changeCount, hc, hrc, hn]
+  simp [inc, changeCount, hc, hrc]
 
 theorem decShared_dyn {H : Heap nc} {l rc : Nat} {b : Body}
     (hc : H.cell? l = some (.live rc .dyn b)) (hp : 1 < rc) :
@@ -68,7 +68,7 @@ theorem setCell_cell (H : Heap nc) (l : Nat) (c : Cell) (hl : l < H.size) (k : N
   simp only [setCell, Heap.cell?, Array.set!_eq_setIfInBounds,
     Array.getElem?_setIfInBounds]
   have hl' : l < H.cells.size := hl
-  simp only [hl', if_true]
+  simp only [hl', ite_true]
 
 theorem sameBodies_set {H : Heap nc} {l rc rc' : Nat} {m m' : OMode} {b : Body}
     (h : H.cell? l = some (.live rc m b)) :
@@ -102,7 +102,7 @@ theorem counts_set {H : Heap nc} {refs : Nat → Nat} (h : Counts H refs)
   intro k
   by_cases he : l = k
   · subst k
-    simp only [dynCount, setCell_cell H l _ hl l, if_pos rfl, replaceCount]
+    simp only [dynCount, setCell_cell H l _ hl l, replaceCount]
     simp
   · simpa [dynCount, setCell_cell H l _ hl k, replaceCount, he] using h k
 

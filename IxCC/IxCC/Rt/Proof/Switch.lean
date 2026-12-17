@@ -63,7 +63,7 @@ theorem switchAlt_run {f : Fir.FunId} {T : Tables} {src : Nat} {ke : Key.CtorKey
   unfold switchAlt at h
   cases hk : keyKind T ke.1 with
   | none =>
-    simp [hk, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run] at h
+    simp [hk, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run] at h
   | some kind =>
     simp only [hk, StateT.run, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
     cases he : edge f T src ke.2 st with
@@ -108,8 +108,8 @@ theorem dflt_run {f : Fir.FunId} {T : Tables} {src : Nat} {d : Option Cfg.Edge} 
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨Grows.refl _, hl, rfl, rfl, rfl, rfl, id, fun _ _ => .inl ⟨rfl, rfl⟩⟩
   | some e =>
-    simp only [Option.mapM_some, StateT.run, Functor.map, StateT.map, bind, StateT.bind, Except.bind, pure,
-      StateT.pure, Except.pure] at h
+    simp only [Option.mapM_some, StateT.run, Functor.map, StateT.map, bind, Except.bind, pure,
+      Except.pure] at h
     cases he : edge f T src e st with
     | error err => simp [he] at h
     | ok p =>

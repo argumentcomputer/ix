@@ -11,7 +11,7 @@ and that it is the compiler the command line already runs:
 
 * **Twice in one process.** Every case is compiled twice (two separate
   evaluations, `compileRun 0` and `compileRun 1`) and the two outputs compared:
-  the executable's bytes, the certificate's text, every field of the claim; or the
+  the executable's bytes, the certificate's file, every field of the claim; or the
   refusal.
 * **Again in another process, in another environment.** The executable runs itself
   (`--child`) with a different working directory, with `IX_KERNEL_*`, `IX_BIGNAT_LIB`,
@@ -19,18 +19,15 @@ and that it is the compiler the command line already runs:
   change or break a compile that read them, and at other addresses (the loader's
   randomization), and what it writes is compared with the output of this process.
 * **Against the command line**, where the comparison is like for like:
-  `ixcc compile CLOSURE --root <address> --rc MODE --exe F -o O --emit-cert C`
+  `ixcc compile CLOSURE --root <address> --no-opt --rc MODE --exe F -o O --emit-cert C`
   (in process, `IxCC.Cli.main`) writes the same executable, an object with the
-  claim's digest, and the same certificate text; and
-  `ixcc compile … --exe F --embed-cert` writes exactly the returned executable
+  claim's digest, and the same certificate file; and
+  `ixcc compile … --no-opt --exe F --embed-cert` writes exactly the returned executable
   with the `.ix.cert` v1 trailer made from what `compile` and `check` return
   (`package`), which `Exe.Cert.verifyExeBytes` accepts for the claim's six-field
   projection (`Claim.legacy`). So the developer path loses nothing. `compile` runs the
   verifier's seed-closure check itself, so the verifier accepts every packaged file; were it
   to refuse one, `--embed-cert` (which runs it before writing) would exit 3 and write nothing.
-* **Not like for like, reported and not required equal**: the command line with the
-  fixture's `--equations` sidecar and its root's name. The hints then come from the
-  sidecar instead of the environment, and the root has another name.
 * **Options.** `workers` changes nothing but the claim's record of it; a layout
   changes the executable as the command line's `--stack` and `--region` do; a
   target that is no constant of the environment is refused the same way twice.
@@ -65,7 +62,7 @@ applications the compiler cannot share. -/
 /-- An output or a refusal, as what is compared. -/
 structure Result where
   exe : ByteArray := .empty
-  cert : String := ""
+  cert : ByteArray := .empty
   claim : String := ""
   error : String := ""
   deriving BEq
@@ -76,7 +73,7 @@ def Result.of : Except Err Compile.Output → Result
 
 def Result.describe (x : Result) : String :=
   if x.error.isEmpty then
-    s!"executable {x.exe.size} bytes (blake3 {Ixon.Address.blake3Pure x.exe}), certificate {x.cert.utf8ByteSize} bytes"
+    s!"executable {x.exe.size} bytes (blake3 {Ixon.Address.blake3Pure x.exe}), certificate {x.cert.size} bytes"
   else s!"refused: {x.error}"
 
 def modeName : Compile.Rc → String
@@ -97,9 +94,6 @@ structure Case where
   closure : FilePath
   target : Ixon.Address
   kind : X86.Exe.Cert.ExeKind := .plain
-  /-- The fixture's sidecar and the root's name there (for the comparison that is
-  not like for like). -/
-  equations : Option FilePath := none
   root : String := ""
 
 /-- The roots of a manifest, every `step`-th from `start`. -/
@@ -115,7 +109,7 @@ def familyCases (path : FilePath) (start step : Nat) (kind : X86.Exe.Cert.ExeKin
         match Ixon.Address.fromString r.address with
         | some target =>
           out := out.push { label := s!"{m.family}/{f.name}/{r.name}", closure := dir / f.closure.path
-                            target, kind, equations := some (dir / f.equations.path), root := r.name }
+                            target, kind, root := r.name }
         | none => throw (IO.userError s!"{path}: root {r.name} has no address")
       i := i + 1
   return out
@@ -152,7 +146,7 @@ def child (closure target mode kind stack region dir : String) : IO UInt32 := do
   match Compile.compile bytes target { rc, kind, layout := { stack, region } } with
   | .ok out =>
     IO.FS.writeBinFile (dir / "exe") out.exe
-    IO.FS.writeFile (dir / "cert") out.cert
+    IO.FS.writeBinFile (dir / "cert") out.cert
     IO.FS.writeFile (dir / "claim") (reprStr out.claim)
   | .error e => IO.FS.writeFile (dir / "error") e.render
   return 0
@@ -172,7 +166,7 @@ def inChild (work : FilePath) (c : Case) (opts : Compile.Options) : IO Result :=
     return { error := s!"the other process exited {out.exitCode}: {out.stderr}" }
   if ← (dir / "error").pathExists then
     return { error := ← IO.FS.readFile (dir / "error") }
-  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readFile (dir / "cert")
+  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readBinFile (dir / "cert")
            claim := ← IO.FS.readFile (dir / "claim") }
 
 /-! ## The command line -/
@@ -193,7 +187,7 @@ def kindArgs (opts : Compile.Options) : List String :=
 
 /-- **The developer path's file from what `compile` returns**: the returned
 executable with the `.ix.cert` v1 trailer whose payload is the claim's six-field
-projection, the returned certificate text, the environment's bytes and the derived
+projection, the returned certificate file, the environment's bytes and the derived
 hints as a sidecar (`Exe.Cert.buildCertifiedExe`'s payload, without rebuilding the
 executable). -/
 def package (envBytes : ByteArray) (target : Ixon.Address) (opts : Compile.Options) :
@@ -206,9 +200,12 @@ def package (envBytes : ByteArray) (target : Ixon.Address) (opts : Compile.Optio
     region := opts.layout.region
     rootNames := c.inp.names
     claimBytes := out.claim.legacy.toClaimBytes
-    certBytes := out.cert.toUTF8
+    certBytes := out.cert
     envBytes
-    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8 }
+    eqBytes := c.inp.hints.encode
+    route := match c.replay with
+      | .zero .. => .plain
+      | .plain .. => .rc }
   let file ← (X86.Exe.Cert.attachTrailer out.exe payload.encode).mapError fun e =>
     Exe.err "exe.cert.attach" e.render
   pure (out, payload.encode, file)
@@ -240,14 +237,11 @@ structure Counts where
   seedClosureRefused : Nat := 0
   /-- Of those, the command line (which runs that check only under `--embed-cert`) compiled. -/
   cliWithoutSeedClosure : Nat := 0
-  sidecarSame : Nat := 0
-  sidecarDiffers : Nat := 0
-  sidecarOnlyOne : Nat := 0
 
 /-- One case under one option set: twice here, once in the other process, and
 against the command line. -/
 def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (opts : Compile.Options)
-    (withChild withEmbed withSidecar : Bool) : IO Result := do
+    (withChild withEmbed : Bool) : IO Result := do
   let tag := s!"{c.label} [{kindName opts.kind}, rc {modeName opts.rc}]"
   let bytes ← IO.FS.readBinFile c.closure
   n.modify fun k => { k with cases := k.cases + 1 }
@@ -279,8 +273,9 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
   let cert := work / "cli.cert"
   for f in [exe, obj, cert] do
     if ← f.pathExists then IO.FS.removeFile f
-  let base := ["compile", c.closure.toString, "--root", toString c.target, "--rc", modeName opts.rc, "--uncertified"]
-  let code ← ixcc (base ++ ["--exe", exe.toString, "-o", obj.toString, "--emit-cert", cert.toString] ++
+  let base := ["compile", c.closure.toString, "--root", toString c.target, "--no-opt", "--rc", modeName opts.rc,
+    "--uncertified"]
+  let code ← ixcc (base ++ ["--exe", exe.toString, "--no-embed-cert", "-o", obj.toString, "--emit-cert", cert.toString] ++
     kindArgs opts ++ layoutArgs opts)
   n.modify fun k => { k with cli := k.cli + 1 }
   match first with
@@ -302,7 +297,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
           {firstDiff cliExe out.exe})"
       expect r (Ixon.Address.blake3Pure (← IO.FS.readBinFile obj) == out.claim.object)
         s!"{tag}: the command line's object does not have the claim's object digest"
-      expect r ((← IO.FS.readFile cert) == out.cert) s!"{tag}: the command line's certificate text differs"
+      expect r ((← IO.FS.readBinFile cert) == out.cert) s!"{tag}: the command line's certificate file differs"
   -- the developer path: the trailer made from what compile returns
   if withEmbed then
     if let .ok out := first then
@@ -347,30 +342,6 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
           n.modify fun k => { k with verified := k.verified + 1 }
         | .error e => fail r s!"{tag}: verify-exe refuses the packaged output: {e.render}"
         n.modify fun k => { k with embedded := k.embedded + 1 }
-  -- not like for like: the sidecar's hints and the root's name
-  if withSidecar then
-    if let some eqs := c.equations then
-      let side := work / "cli.sidecar"
-      if ← side.pathExists then IO.FS.removeFile side
-      let code ← ixcc (["compile", c.closure.toString, "--equations", eqs.toString, "--root", c.root,
-        "--rc", modeName opts.rc, "--uncertified", "--exe", side.toString] ++ kindArgs opts ++ layoutArgs opts)
-      match first, code == 0 with
-      | .ok out, true =>
-        let sideExe ← IO.FS.readBinFile side
-        if sideExe == out.exe then n.modify fun k => { k with sidecarSame := k.sidecarSame + 1 }
-        else
-          n.modify fun k => { k with sidecarDiffers := k.sidecarDiffers + 1 }
-          let same := sideExe.size == out.exe.size
-          IO.println s!"    with the sidecar: another executable ({sideExe.size} bytes against {out.exe.size}\
-            {if same then s!", {diffCount sideExe out.exe} bytes differ" else ""}, first difference at \
-            {firstDiff sideExe out.exe})"
-      | .error _, false => pure ()
-      | .ok _, false =>
-        n.modify fun k => { k with sidecarOnlyOne := k.sidecarOnlyOne + 1 }
-        IO.println s!"    with the sidecar: the command line declines (exit {code}); compile succeeds"
-      | .error e, true =>
-        n.modify fun k => { k with sidecarOnlyOne := k.sidecarOnlyOne + 1 }
-        IO.println s!"    with the sidecar: the command line compiles; compile refuses ({e.render})"
   return a
 
 /-- **Options**: `workers`, a layout, and a target outside the environment. -/
@@ -390,7 +361,7 @@ def optionControls (r : IO.Ref Nat) (work : FilePath) (c : Case) : IO Unit := do
   -- a layout: another file, the command line's --stack and --region
   let small : Compile.Options := { opts with layout := { stack := 1 <<< 20, region := 4 <<< 20 } }
   let n ← IO.mkRef ({} : Counts)
-  let x ← runCase r n work c small true true false
+  let x ← runCase r n work c small true true
   expect r (x.exe != base.exe && x.cert == base.cert)
     s!"{c.label}: a smaller layout does not change the executable, or changes the certificate"
   -- a kernel limit below the environment: declined, the same way twice
@@ -421,10 +392,10 @@ def vs0 (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) : IO Unit := do
     let some target := Ixon.Address.fromString root.address
       | fail r s!"vs0: root {root.name} has no address"
     let c : Case := { label := s!"{m.family}/{f.name}/{root.name}", closure := dir / f.closure.path
-                      target, equations := some (dir / f.equations.path), root := root.name }
+                      target, root := root.name }
     for rc in [Compile.Rc.on, .auto] do
       let tag := s!"{c.label} [plain, rc {modeName rc}]"
-      let _ ← runCase r n work c { rc } true true true
+      let _ ← runCase r n work c { rc } true true
       match (compileRun 7 bytes target { rc }).2 with
       | .error e => fail r s!"{tag}: refused: {e.render}"
       | .ok out =>
@@ -439,29 +410,42 @@ def vs0 (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) : IO Unit := do
             s!"{tag}: {cs.args}: exit {ran.exitCode}, printed {printed}, expected {cs.value}"
         IO.println s!"    the executable gives the manifest's value on its {root.cases.length} cases"
 
+private def parseShard? (s : String) : Option (Nat × Nat) :=
+  match s.splitOn "/" with
+  | [a, b] => do
+    let k ← a.toNat?
+    let n ← b.toNat?
+    if n > 0 && k < n then some (k, n) else none
+  | _ => none
+
 def run (args : List String) : IO UInt32 := do
-  let (step, only) ← match args with
-    | [] => pure (4, none)
-    | ["--step", n] => pure (n.toNat?.getD 4, none)
-    | ["--only", p] => pure (1, some p)
-    | ["--step", n, "--only", p] => pure (n.toNat?.getD 4, some p)
-    | _ => throw (IO.userError "usage: tests-pure-compile [--step N] [--only LABEL-PREFIX]")
+  let rec parse : List String → Nat × Option String × Nat × Nat → Option (Nat × Option String × Nat × Nat)
+    | [], acc => some acc
+    | "--step" :: n :: rest, (_, o, sk, sn) => n.toNat?.bind fun k => parse rest (k, o, sk, sn)
+    | "--only" :: p :: rest, (s, _, sk, sn) => parse rest (s, some p, sk, sn)
+    | "--shard" :: sh :: rest, (s, o, _, _) => (parseShard? sh).bind fun (sk, sn) => parse rest (s, o, sk, sn)
+    | _, _ => none
+  let some (step, only, shardIdx, shardCount) := parse args (if args.contains "--only" then 1 else 4, none, 0, 1)
+    | throw (IO.userError "usage: tests-pure-compile [--step N] [--only LABEL-PREFIX] [--shard K/N]")
   let r ← IO.mkRef 0
   let n ← IO.mkRef ({} : Counts)
   let keep := fun (c : Case) => match only with
     | some p => c.label.startsWith p
     | none => true
-  IO.println "tests-pure-compile"
+  let inShard {α : Type} (xs : Array α) : Array α :=
+    if shardCount ≤ 1 then xs
+    else xs.zipIdx.filterMap fun (x, i) => if i % shardCount == shardIdx then some x else none
+  IO.println s!"tests-pure-compile{if shardCount > 1 then s!" (shard {shardIdx}/{shardCount})" else ""}"
   IO.FS.withTempDir fun work => do
     -- every K1 root, under every mode: twice, the other process, the command line, the trailer
     IO.println "K1 (fixtures/ixon-v4/bench-k1): every root, rc off, on and auto"
-    let k1 := (← familyCases k1Manifest 0 1).filter keep
-    for c in k1 do
+    let k1All := (← familyCases k1Manifest 0 1).filter keep
+    for c in inShard k1All do
       for rc in [Compile.Rc.off, .on, .auto] do
-        let _ ← runCase r n work c { rc } true true true
+        let _ ← runCase r n work c { rc } true true
     -- options, on the first K1 root
-    if only.isNone then
-      if let some c := k1[0]? then
+    if only.isNone && shardIdx == 0 then
+      if let some c := k1All[0]? then
         IO.println "options"
         optionControls r work c
     -- a sample of the corpus
@@ -469,22 +453,20 @@ def run (args : List String) : IO UInt32 := do
     for path in IxCCTests.Corpus.families do
       if path == k1Manifest then continue
       let kind : X86.Exe.Cert.ExeKind := if path == machinesManifest then .machine else .plain
-      for c in (← familyCases path 0 step kind).filter keep do
+      for c in inShard ((← familyCases path 0 step kind).filter keep) do
         for rc in [Compile.Rc.off, .auto] do
-          let _ ← runCase r n work c { rc, kind } (rc == .off) (rc == .auto) true
+          let _ ← runCase r n work c { rc, kind } (rc == .off) (rc == .auto)
     -- VS0 under on and auto, and its executable on the fixture's cases
-    if only.all ("phase1-boundary/vs0/".startsWith ·) || only.any (·.startsWith "phase1-boundary/vs0/") then
+    if shardIdx == 0 && (only.all ("phase1-boundary/vs0/".startsWith ·) || only.any (·.startsWith "phase1-boundary/vs0/")) then
       IO.println "VS0 (phase1-boundary/vs0): rc on and auto, and the executable on the fixture's cases"
       vs0 r n work
   let k ← n.get
   IO.println s!"  {k.cases} compiles ({k.compiled} compiled, {k.refused} refused): {k.twice} evaluated twice, \
     {k.children} repeated in another process and environment, {k.cli} compared with the command line \
-    (executable, object digest, certificate text), {k.embedded} packaged and compared with --embed-cert"
+    (executable, object digest, certificate file), {k.embedded} packaged and compared with --embed-cert"
   IO.println s!"  verify-exe on the {k.embedded} packaged files: {k.verified} accepted with the claim's projection"
   IO.println s!"  the seed-closure check: {k.seedClosureRefused} compiles refused there \
     ({k.cliWithoutSeedClosure} of which the command line compiles without --embed-cert)"
-  IO.println s!"  not like for like (sidecar hints, the root's name): {k.sidecarSame} executables equal, \
-    {k.sidecarDiffers} differ, {k.sidecarOnlyOne} compile on one side only"
   let failures ← r.get
   if failures == 0 then
     IO.println "tests-pure-compile: ok"

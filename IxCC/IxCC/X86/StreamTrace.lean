@@ -60,7 +60,7 @@ theorem safe_progress {checked : Checked} {output : Encode.Output} {externals : 
     (base : Word) (holes : Holes) (state : ByteEval.State) (related : Related checked.program base holes machine state)
     (safe : SafeAt checked.program holes machine)
     (nextRunning : (step runtime checked machine).status = .running) :
-    ∃ count after, 0 < count ∧ count ≤ 3 ∧ ByteEval.run output.text base count state = .ok after ∧
+    ∃ count after, 0 < count ∧ count ≤ maxChain ∧ ByteEval.run output.text base count state = .ok after ∧
       Related checked.program base (holeStep checked.program machine holes) (step runtime checked machine) after := by
   obtain ⟨offset, mapped, _⟩ := related.pc
   obtain ⟨block, found, bound, _⟩ := pcOffset_info mapped
@@ -95,7 +95,7 @@ theorem safe_progress {checked : Checked} {output : Encode.Output} {externals : 
           obtain ⟨_, short, _, _⟩ := Encode.wellFormed_chain wf
           obtain ⟨after, executed, next⟩ := chain_progress valid runtime machine base holes state related
             found foundInstruction nextRunning
-          refine ⟨(first :: rest).length, after, by simp, by simpa [maxChain] using short, executed, ?_⟩
+          refine ⟨(first :: rest).length, after, by simp, short, executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case unwind source =>
           simp only [SafeAt, found, foundInstruction] at safe
@@ -127,7 +127,7 @@ theorem safe_progress {checked : Checked} {output : Encode.Output} {externals : 
           cases hterm : block.terminator <;> simp_all [TerminatorSafe]
         obtain ⟨count, after, positive, countBound, executed, next⟩ :=
           paired_control_progress valid runtime machine base holes state related found safe.1 term access nextRunning
-        refine ⟨count, after, positive, countBound, executed, ?_⟩
+        refine ⟨count, after, positive, Nat.le_trans countBound (by decide), executed, ?_⟩
         simpa only [holeStep, found, foundInstruction] using next
 
 theorem instruction_not_halted (runtime : Runtime) (checked : Checked) (machine : Machine)
@@ -219,7 +219,7 @@ theorem run_with_calls {checked : Checked} {output : Encode.Output} {externals :
     {after : Machine} {result returnAddress : Word}
     (execution : run runtime checked fuel machine = after) (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ count finalHoles finalState, 0 < count ∧ count ≤ 3 * fuel ∧
+    ∃ count finalHoles finalState, 0 < count ∧ count ≤ maxChain * fuel ∧
       ByteEval.run output.text base count state = .ok finalState ∧ finalState.rip = returnAddress ∧
       CoreRelated checked.program base finalHoles [] (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by
   induction fuel generalizing holes machine state with
@@ -237,7 +237,7 @@ theorem run_with_calls {checked : Checked} {output : Encode.Output} {externals :
           simp only [nextStatus] at restSafe
           obtain ⟨rest, finalHoles, finalState, restPositive, restBound, remaining, returned, core⟩ :=
             ih _ _ _ next restSafe execution
-          refine ⟨first + rest, finalHoles, finalState, by omega, by omega, ?_, returned, core⟩
+          refine ⟨first + rest, finalHoles, finalState, by omega, by rw [Nat.mul_succ]; omega, ?_, returned, core⟩
           rw [byte_run_add, one]
           exact remaining
       | trapped fault =>
@@ -248,6 +248,6 @@ theorem run_with_calls {checked : Checked} {output : Encode.Output} {externals :
           rw [run_of_not_running _ _ _ _ (by simp [nextStatus])] at execution
           obtain ⟨finalState, last, returned, core⟩ := final_ret valid runtime machine base holes state related safeAt
             nextStatus (execution ▸ slot)
-          exact ⟨1, holes, finalState, by decide, by omega, by simp [ByteEval.run, last], returned, execution ▸ core⟩
+          exact ⟨1, holes, finalState, by decide, by simp only [maxChain]; omega, by simp [ByteEval.run, last], returned, execution ▸ core⟩
 
 end IxCC.X86.Stream

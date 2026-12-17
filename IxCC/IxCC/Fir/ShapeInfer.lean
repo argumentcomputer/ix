@@ -18,7 +18,8 @@ value seen" for every variable, parameter, result and constructor field:
   word of its width);
 * a constructor application is `enum I`, `data d` or a closure (`fn any any`), by the table
   below, and joins its arguments' shapes into the fields of its entry; a projection out of a
-  `data d` reads the field's shape; the predecessor a `Nat` peels to is `nat`;
+  `data d` reads the field's shape (none yet out of a single-payload sum of which only the
+  payload-less constructor has been seen); the predecessor a `Nat` peels to is `nat`;
 * a call joins its arguments into the callee's parameters and reads the callee's result; a jump
   joins its arguments into the join point's parameters; `ret` and a tail call join into the
   function's result.
@@ -70,6 +71,8 @@ structure Config where
   rounds : Nat := 96
   /-- From this round on, a bound that changes is widened to `nat`. -/
   widenAfter : Nat := 6
+  /-- Narrow a variable's shape in the arm of a `Nat` comparison against a literal. -/
+  narrow : Bool := true
 
 /-! ## Shapes: join and rendering -/
 
@@ -77,21 +80,13 @@ structure Config where
 (materialized to `.any` if unresolved at `certOf`). -/
 def emptyElem : Shape := .inter .any .any
 
-/-- Fixed word-width upper bounds that widening preserves rather than promoting to unbounded `nat`. -/
-def isWordBound (b : Nat) : Bool :=
-  b == 2 ^ 8 || b == 2 ^ 16 || b == 2 ^ 32 || b == 2 ^ 64
-
-/-- The Goldilocks prime `2^64 - 2^32 + 1`. -/
-def goldilocksPrime : Nat := 2 ^ 64 - 2 ^ 32 + 1
-
-/-- Least widening step at or above `n`, if `n ≤ 2^64`: a fixed word width, or the Goldilocks
-prime, so that a field element whose bound is still settling when widening starts stays below
-the field modulus instead of being widened to `2^64`. -/
+/-- Least widening bound at or above `n`, if `n ≤ 2^64`: a word width, or `2^63`, the bound below
+which a natural is an immediate in the big-`Nat` mode (from `2^63` on it is a cell there). -/
 def wordCap? (n : Nat) : Option Nat :=
   if n ≤ 2 ^ 8 then some (2 ^ 8)
   else if n ≤ 2 ^ 16 then some (2 ^ 16)
   else if n ≤ 2 ^ 32 then some (2 ^ 32)
-  else if n ≤ goldilocksPrime then some goldilocksPrime
+  else if n ≤ 2 ^ 63 then some (2 ^ 63)
   else if n ≤ 2 ^ 64 then some (2 ^ 64)
   else none
 
@@ -177,6 +172,7 @@ structure Tables where
   (e.g., `Option`, single-payload sum types), dynamically specialized by payload `FieldTag`
   with a polymorphic bottom/fallback entry at `optBase + gi` for the nullary constructors. -/
   autoOptions : List (List Key.CtorKey × Key.CtorKey × Nat) := []
+  narrow : Bool := true
   deriving Inhabited
 
 def listKindIdx : ElemKind → Nat
@@ -294,7 +290,8 @@ def tables (P : Program) (cfg : Config) : Tables :=
     listNil := listNilK
     listCons := listConsK
     autoStructs
-    autoOptions }
+    autoOptions
+    narrow := cfg.narrow }
 
 def keyIndex (k : Key.CtorKey) : List (Key.CtorKey × Nat) → Nat → Option Nat
   | [], _ => none
@@ -358,6 +355,7 @@ that array boxed, and with it every array it flows to (rule R2, lane W's B3). -/
 inductive FieldTag where
   | other
   | arr (k : ElemKind)
+  | arrNested (k : ElemKind)
   | data (d : Nat)
   | enum
   deriving BEq, Inhabited
@@ -413,6 +411,12 @@ def optGroupOf (t : Tables) (dynDatas : List DynData) (d : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d then (dynDatas[d - db]?).bind (·.optGroup?) else none
 
+/-- Whether the first field tag list is subsumed by the second, position by position: equal tags;
+an `optBot` entry under a concrete `autoOptions` entry of its group; or an array packed in a width
+at most the other's. Two entries of one constructor that meet at a binder hold values of one source type, so
+arrays whose packed widths differ there differ only in the element range seen so far (an array
+filled with `0` is bytes, the limb array it meets is words); taking the wider entry keeps the
+struct instead of losing it to `any`, which no later round recovers. -/
 private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData) :
     List FieldTag → List FieldTag → Bool
   | [], [] => true
@@ -424,12 +428,14 @@ private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData) :
           match isOptBot t b, optGroupOf t dynDatas d with
           | some gi1, some gi2 => gi1 == gi2
           | _, _ => false
+        | .arr (.packed w1), .arr (.packed w2) => decide (w1.size ≤ w2.size)
+        | .arrNested (.packed w1), .arrNested (.packed w2) => decide (w1.size ≤ w2.size)
         | _, _ => false
     ok && fieldTagsMoreSpecific t dynDatas r1 r2
   | _, _ => false
 
-/-- If `d1` and `d2` are `DynData` entries of the same constructor where one strictly specializes
-`optBot` fields of the other into concrete `autoOptions` entries, return the more specific index. -/
+/-- If `d1` and `d2` are `DynData` entries of the same constructor where one subsumes the other
+(`fieldTagsMoreSpecific`), return the subsuming index. -/
 def dynMoreSpecific (t : Tables) (dynDatas : List DynData) (d1 d2 : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d1 && db ≤ d2 then
@@ -486,10 +492,6 @@ def setVarT (t : Tables) (dynDatas : List DynData) (widen : Bool) (vm : Src.NatM
       let new := joinT t dynDatas widen old σ
       if new == old then (vm, false) else (vm.insert x new, true)
 
-def setVar (widen : Bool) (vm : Src.NatMap Shape) (x : Var) (r : Option Shape) :
-    Src.NatMap Shape × Bool :=
-  setVarT {} [] widen vm x r
-
 def argShape? (vm : Src.NatMap Shape) : Arg → Option Shape
   | .var x => vm.get? x
   | .lit (.nat n) => some (.natLt (n + 1))
@@ -528,6 +530,7 @@ def joinFields (cx : Cx) (w : W) (d ci : Nat) (as : List Arg) : W :=
 
 def fieldSigOf (s : Option Shape) : FieldTag :=
   match s with
+  | some (.arr (.arr e' _) _) => if e' == emptyElem then .other else .arrNested e'.elemKind
   | some (.arr e _) => if e == emptyElem then .other else .arr e.elemKind
   | some (.data d) => .data d
   | some (.enum _) => .enum
@@ -536,6 +539,7 @@ def fieldSigOf (s : Option Shape) : FieldTag :=
 private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
   | [] => false
   | none :: _ => true
+  | some (.arr (.arr e' _) _) :: rest => e' == emptyElem || hasUnresolvedDynArg t rest
   | some (.arr e _) :: rest => e == emptyElem || hasUnresolvedDynArg t rest
   | some (.data d) :: rest => isListData t d == some 5 || hasUnresolvedDynArg t rest
   | _ :: rest => hasUnresolvedDynArg t rest
@@ -665,7 +669,10 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
         else (some .any, w)
       | none =>
         match isOptBot cx.t d with
-        | some _ => (some .any, w)
+        -- So far only the payload-less constructor reaches `y`: the payload is unseen, not
+        -- `any`. An `any` here would be final (`any` absorbs every join) and would spread from
+        -- the arm into every loop and structure its value reaches.
+        | some _ => (none, w)
         | none =>
           let db := dynBase cx.t
           if db ≤ d then
@@ -720,10 +727,22 @@ def jmpArgs (t : Tables) (widen : Bool) : List Var → List Arg → W → W
 mutual
 
 def goCode (cx : Cx) : Code → W → W
+  | .bind x (.prim op as) (.case b alts d), w =>
+    let (s, w1) := rhsShape cx w (.prim op as)
+    let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
+    let w2 : W := { vm, st := w1.st.touch ch }
+    if cx.t.narrow && b == x && cx.P.known.boolTrue != cx.P.known.boolFalse then
+      match natBoundOfPrim op as with
+      | some fact =>
+        if fact.var != x then goOpt cx d (goAltsBound cx fact alts w2)
+        else goOpt cx d (goAlts cx alts w2)
+      | none => goOpt cx d (goAlts cx alts w2)
+    else goOpt cx d (goAlts cx alts w2)
   | .bind x r k, w =>
     let (s, w1) := rhsShape cx w r
     let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
-    goCode cx k { vm, st := w1.st.touch ch }
+    let w2 : W := { vm, st := w1.st.touch ch }
+    goCode cx k w2
   | .jp _ _ _ body k, w => goCode cx k (goCode cx body w)
   | .jmp j as, w => jmpArgs cx.t cx.widen (cx.jps.getD j []) as w
   | .case _ alts d, w => goOpt cx d (goAlts cx alts w)
@@ -736,6 +755,28 @@ def goCode (cx : Cx) : Code → W → W
 def goAlts (cx : Cx) : List Alt → W → W
   | [], w => w
   | .mk _ b :: rest, w => goAlts cx rest (goCode cx b w)
+
+def goAltsBound (cx : Cx) (fact : NatBoundFact) : List Alt → W → W
+  | [], w => w
+  | .mk key b :: rest, w =>
+    if fact.matchesKey cx.P.known key then
+      let saved := w.vm.get? fact.var
+      let refined : Shape :=
+        match saved with
+        | some σ =>
+          if (Shape.natLt fact.bound).le σ && !σ.le (.natLt fact.bound) then .natLt fact.bound
+          else σ
+        | none => .natLt fact.bound
+      let wAfter := goCode cx b { w with vm := w.vm.insert fact.var refined }
+      -- An unseen variable stays unseen after the arm: `any` here would be final (`any` absorbs
+      -- every join), as for a join point's parameter whose body comes before its jumps.
+      let vmRestored :=
+        match saved with
+        | some σ => wAfter.vm.insert fact.var σ
+        | none => wAfter.vm.erase fact.var
+      goAltsBound cx fact rest { wAfter with vm := vmRestored }
+    else
+      goAltsBound cx fact rest (goCode cx b w)
 
 def goOpt (cx : Cx) : Option Code → W → W
   | none, w => w
@@ -1025,8 +1066,11 @@ array that never receives an element (an empty subtrahend, an empty result), and
 packed, every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
 fit); a class of arrays that never receive an element (an empty subtrahend passed to a kernel, and
 the kernel's parameter) is given 64-bit words, the widest packed kind, since any kind fits no
-element and a value read from it then has a word's shape instead of none. The forward rounds then
-run again from there. Raising a shape only weakens it, so the
+element and a value read from it then has a word's shape instead of none. A class holding the
+result of a `toLimbs` or the argument of an `ofLimbs` is raised to 64-bit words whatever its other
+packed kinds: the representation of a `Nat` is an array of limbs, which the array layout requires
+to be packed in words (a `#[1]` limb literal would otherwise be bytes, a `#[]` one boxed). The
+forward rounds then run again from there. Raising a shape only weakens it, so the
 certificate stays a forward fixed point; the checker decides it as before. A class whose join is
 not packed is left to the demotion. -/
 
@@ -1090,6 +1134,25 @@ private def arrEdgesOpt (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
   | some c, acc => arrEdgesCode fiMap fi c acc
 end
 
+mutual
+/-- The limb arrays of a body: each `toLimbs` result and each `ofLimbs` argument. -/
+private def limbPosCode (f : FunId) : Code → List APos → List APos
+  | .bind x (.prim (.arr .toLimbs) _) k, acc => limbPosCode f k (.var f x :: acc)
+  | .bind _ (.prim (.arr .ofLimbs) [.var y]) k, acc => limbPosCode f k (.var f y :: acc)
+  | .bind _ _ k, acc => limbPosCode f k acc
+  | .jp _ _ _ b k, acc => limbPosCode f k (limbPosCode f b acc)
+  | .case _ alts d, acc => limbPosOpt f d (limbPosAlts f alts acc)
+  | .jmp .., acc | .ret _, acc | .tcall .., acc | .trap, acc => acc
+
+private def limbPosAlts (f : FunId) : List Alt → List APos → List APos
+  | [], acc => acc
+  | .mk _ b :: rest, acc => limbPosAlts f rest (limbPosCode f b acc)
+
+private def limbPosOpt (f : FunId) : Option Code → List APos → List APos
+  | none, acc => acc
+  | some c, acc => limbPosCode f c acc
+end
+
 private def posShape (st : St) : APos → Option Shape
   | .var f x => (st.vars.getD f .leaf).get? x
   | .ret f => st.rets.get? f
@@ -1127,9 +1190,12 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
   let edges := edges.filter fun (a, b) => isArr a && isArr b
   let adj : Std.HashMap APos (List APos) := edges.foldl (init := {}) fun m (a, b) =>
     (m.insert a (b :: m.getD a [])).insert b (a :: m.getD b [])
+  let limbs := (funs.foldl (init := []) fun acc fi => limbPosCode fi.f fi.fd.body acc).filter isArr
+  let limbSet : Std.HashSet APos := limbs.foldl (fun s p => s.insert p) ∅
   let bound := edges.length * 2 + 1
-  let (_, out) := adj.toList.foldl (init := ((∅ : Std.HashSet APos), ([] : List (APos × Shape))))
-    fun (done, out) (p, _) =>
+  let (_, out) := (adj.toList.map (·.1) ++ limbs).foldl
+    (init := ((∅ : Std.HashSet APos), ([] : List (APos × Shape))))
+    fun (done, out) p =>
       if done.contains p then (done, out)
       else
         let (members, seen) := classOf adj p bound
@@ -1138,10 +1204,13 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
         let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
           if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
         let hasEmpty := members.any fun q => elemAt q == some none
-        -- the element to raise the class to: the join of its packed kinds; for a class of arrays
-        -- that never receive an element, the widest packed kind (any is sound: there is no element)
+        -- the element to raise the class to: 64-bit words for a class of limb arrays; else the
+        -- join of its packed kinds; for a class of arrays that never receive an element, the
+        -- widest packed kind (any is sound: there is no element)
         let j? : Option Shape :=
           if kinds.contains .boxed then none
+          else if members.any limbSet.contains then
+            if kinds == [.packed .w64] && !hasEmpty then none else some (.natLt (2 ^ 64))
           else if kinds.isEmpty then (if hasEmpty then some (.natLt (2 ^ 64)) else none)
           else if kinds.length < 2 && !hasEmpty then none
           else some (elems.foldl (join true) emptyElem)
@@ -1729,6 +1798,11 @@ def rhsFlowsData (P : Program) (cert : ShapeCert) (tbl : Array Bool) (fs : FunSh
         | none => shapeAllBoxed tbl e && tbl.getD d false
       | .arr e _, _ => shapeAllBoxed tbl e && shapeAllBoxed tbl dst
       | σ, _ => shapeAllBoxed tbl σ && shapeAllBoxed tbl dst
+    | .toLimbs, [_] =>
+      match dst with
+      | .arr e _ => flowOkRep tbl (.natLt (2 ^ 64)) e
+      | _ => shapeAllBoxed tbl dst
+    | .ofLimbs, [_] => flowOkRep tbl .nat dst
     | _, _ => false
   | .prim _ _ => true
   | .call g as =>
@@ -2212,6 +2286,57 @@ def run (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
   else
     let cert2 := settleFlows P (funInfos P) 32 (demoteAllPacked P cert)
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
+
+/-! ## Arrays that may hold naturals' cells
+
+Under the big-`Nat` cells layout a natural from `2^63` on is a cell. A list whose certified
+element shape is not below `2^63` may hold cells, which a packed array cannot store; and the packed
+`toList` tags each element as the immediate `2w + 1`, which a `.packed .w64` element from `2^63` on
+does not fit. Both arrays are made boxed, where each element is the natural itself. -/
+
+mutual
+/-- The array variables of `f` that must be boxed under cells: one bound by `ofList` of a list
+whose certified element shape is unknown or not below `2^63`, and the operand of a `toList` whose
+certified elements are packed 64-bit words not below `2^63`. -/
+private def cellArraysCode (P : Program) (cert : ShapeCert) (f : FunId) : Code → List (FunId × Var)
+  | .bind x (.prim (.arr .ofList) [xs]) k =>
+    let small := match argShape (cert.fn f) xs with
+      | .data d => match listDataElem? P cert d with
+        | some e => e.le (.natLt (2 ^ 63))
+        | none => false
+      | _ => false
+    (if small then [] else [(f, x)]) ++ cellArraysCode P cert f k
+  | .bind _ (.prim (.arr .toList) (.var y :: _)) k =>
+    let big : Bool := match (cert.fn f).var y with
+      | .arr e _ => e.elemKind == .packed .w64 && !e.le (.natLt (2 ^ 63))
+      | _ => false
+    (if big then [(f, y)] else []) ++ cellArraysCode P cert f k
+  | .bind _ _ k => cellArraysCode P cert f k
+  | .jp _ _ _ b k => cellArraysCode P cert f b ++ cellArraysCode P cert f k
+  | .case _ alts d => cellArraysAlts P cert f alts ++ cellArraysOpt P cert f d
+  | .jmp .. | .ret _ | .tcall .. | .trap => []
+private def cellArraysAlts (P : Program) (cert : ShapeCert) (f : FunId) :
+    List Alt → List (FunId × Var)
+  | [] => []
+  | .mk _ b :: rest => cellArraysCode P cert f b ++ cellArraysAlts P cert f rest
+private def cellArraysOpt (P : Program) (cert : ShapeCert) (f : FunId) :
+    Option Code → List (FunId × Var)
+  | none => []
+  | some c => cellArraysCode P cert f c
+end
+
+/-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
+array they flow into or from (`settleFlows`), when the certificate passes `check` and
+`flowsOkArr` afterwards; otherwise `run`'s certificate. -/
+def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
+  let (cert, ok) := run P cfg
+  let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
+    acc ++ cellArraysCode P cert f fd.body
+  if !ok || xs.isEmpty then (cert, ok)
+  else
+    let funs := funInfos P
+    let cert2 := settleFlows P funs 32 (applyFlowDemote P funs cert { vars := xs })
+    if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (cert, ok)
 
 /-! ## Reading a refusal -/
 

@@ -43,14 +43,14 @@ kernel's acceptance has returned `acc` (the mode check, the pins, the discovered
 proposals, reach, reading, and the program read against the kernel's reading). -/
 def ingressRootsAdmitted (env : Ixon.V3.Env) (chosen : Array (Ixon.Address × Option String))
     (acc : Src.KernelFront.Accepted) : Except Err Input := do
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    { stage := .ingress, code := "mode-check", message := r.report }
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
     ingressErr "decode" m
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
   let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
     ingressErr "ingress" m
   let p := { p with known := { pins } }

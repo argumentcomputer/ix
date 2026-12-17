@@ -140,9 +140,10 @@ structure Input where
 /-- The kernel's acceptance, the program SrcEval runs, its annotation, the key map, the level
 parameters and the root's closure; and the kernel's typing core over the closure (the oracle's). -/
 def load (s : Subject) : IO (Input × Oracle.Core) := do
-  let bytes ← IO.FS.readBinFile s!"{s.stem}.ixe"
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{s.stem}.equations.json"))
-  let k ← match Recheck.ingress bytes json [s.root] with
+  let ixe : System.FilePath := s!"{s.stem}.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe [s.root]
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"{s.label}: ingress: {e.render}")
   let cfg : Recheck.Config := { names := [s.root] }
@@ -373,9 +374,10 @@ def mutateHeadDatum (i : Input) : Option (Input × KKey) := do
 /-- A closure of the corpus with all its roots (`Sl` the roots' closure), as the corpus
 measurement loads it; the kernel's typing core over it. -/
 def loadClosure (label stem : String) (roots : List String) : IO (Input × Oracle.Core) := do
-  let bytes ← IO.FS.readBinFile s!"{stem}.ixe"
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
-  let k ← match Recheck.ingress bytes json roots with
+  let ixe : System.FilePath := s!"{stem}.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe roots
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"{label}: ingress: {e.render}")
   let cfg : Recheck.Config := { names := k.names }
@@ -915,14 +917,14 @@ def run : IO Bool := do
     expectL a (typeAt pa.env sk != typeAt pm.env sk && paR.length == 405 && paR.all pmR.contains &&
         pmR.length == 405 + 25 && pnew.length == 25 &&
         pnew.all (fun (_, _, f, x) => hasStrLitK f || hasStrLitK x) &&
-        (pnew.map (·.1)).eraseDups == [257, 181]) fun _ =>
+        (pnew.map (·.1)).eraseDups == [257, 180]) fun _ =>
       s!"panic: String.ofList's codomain made Nat: type changed {typeAt pa.env sk != typeAt pm.env sk}; \
         {paR.length} sites refused unplanted (expected 405), {pmR.length} planted (expected 430), \
         {pnew.length} new (expected 25), {(pnew.filter fun (_, _, f, x) => hasStrLitK f || hasStrLitK x).length} \
-        of them holding a string literal, in {(pnew.map (·.1)).eraseDups} (expected [257, 181])"
+        of them holding a string literal, in {(pnew.map (·.1)).eraseDups} (expected [257, 180])"
     IO.println s!"panic: {pt.accepted} of {pt.sites} sites accepted, the kernel agrees at all \
       {pt.acceptedInstances} accepted instances; String.ofList's codomain made Nat: \
-      {pmR.length} refused, {pnew.length} more, each holding a string literal, in c257 and c181"
+      {pmR.length} refused, {pnew.length} more, each holding a string literal, in c257 and c180"
     -- the renaming-tolerant `case` shape, on `OS16-plain`: `List.casesOn`'s recursor names its
     -- level parameters apart; the landed check refused the closure at `caseShape` alone
     let (oi, _) ← loadClosure "OS16-plain" "fixtures/ownership/OS16-plain" []

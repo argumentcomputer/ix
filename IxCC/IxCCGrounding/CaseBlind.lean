@@ -603,7 +603,7 @@ theorem caseIotaG (M : Model V env) (hδ : DefnValue M) (hι : IotaLaw M.cval en
 
 /-! ## The SrcEval side -/
 
-variable {M : Model V env} {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop}
+variable {strict : Bool} {M : Model V env} {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop}
   {Ok : CId → Levels → Prop}
 
 /-- **The generic `case` lemma, SrcEval side, without canonicity**: `CaseFires` at every `case`
@@ -617,7 +617,7 @@ theorem caseFires_of_blind (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv :
     (hF : Faith p env κ lpsOf S) (hN : NatBasis env) (_hSc : S c)
     (hres : p.table.resolveOf c = some (.case r)) (hst : CaseStored env (κ c) (κ r) sh)
     (hpr : CaseProg p κ S r sh) (hB : CaseRulesBlind env (κ r)) (hlv : sh.indLevels = []) :
-    CaseFires M p κ lpsOf S Ok c := by
+    CaseFiresS strict M p κ lpsOf S Ok c := by
   intro r' sf kk lvls np nmot nmin ni ind rules ty hres' hd ls φ T ρ σ R As hh hfit hAsl hlast
     Tm mv j fields hTm hrelM hsel
   have hrr : r' = r := by rw [hres] at hres'; cases hres'; rfl
@@ -636,6 +636,9 @@ theorem caseFires_of_blind (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv :
   have hTm' : As[sh.nP + 1]? = some Tm := by simpa using hTm
   have hidx : ∀ j', sh.nP + 1 + 0 + 1 + j' = sh.nP + 2 + j' := fun j' => by omega
   simp only [hidx]
+  rw [← Program.selectRule_ctorForm] at hsel
+  replace hrelM := relV_ctorForm hrelM
+  generalize hw : p.ctorForm mv = mv at hsel hrelM
   unfold Program.selectRule at hsel
   cases mv with
   | lit n =>
@@ -748,6 +751,7 @@ theorem caseFires_of_blind (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv :
           exact ⟨Mn, Fs, hMn, relSlots_of_relVs hfs', heq, hch⟩
         · simp at hsel
       | _ => simp [hd'] at hsel
+  | str t => simp [Program.ctorForm_str hw] at hsel
   | _ => simp at hsel
 
 /-! ## The decided fact of the canonicity-free family -/
@@ -822,7 +826,7 @@ theorem caseFires_of_noCanon (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv
     {p : Program} (hF : Faith p env κ lpsOf S) (hN : NatBasis env) (hC : CaseFacts p env κ S)
     (hNC : NoCanon p env κ S) :
     ∀ c r, S c → p.table.resolveOf c = some (.case r) → p.table.recKindOf r = some .ordinary →
-      CaseFires M p κ lpsOf S Ok c := by
+      CaseFiresS strict M p κ lpsOf S Ok c := by
   intro c r hc hr hk
   obtain ⟨sh, hst, hpr⟩ := hC c r hc hr hk
   obtain ⟨hB, hlv⟩ := caseBlind_of_noCanon (hNC.cases c r hc hr) hst

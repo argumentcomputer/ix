@@ -90,7 +90,7 @@ theorem selectEdge_mem {key : Key.CtorKey} : ∀ {alts : List (Key.CtorKey × Cf
 /-- **A terminator simulates Cfg's step**, given `Dispatches` at a switch
 Cfg steps on: a scrutinee related to a word under the heap invariant, whose
 key selects an edge. -/
-theorem step_term_sel {P : Cfg.Program} {lp : Lir.Program} {ctx : Word} (ht : Target P lp) {fr : Cfg.Frame}
+theorem step_term_sel {P : Cfg.Program} {lp : Lir.Program} {ctx : Word} (_ : Target P lp) {fr : Cfg.Frame}
     {stk : List (Cfg.Frame × Nat)} {H : Own.Heap} {s₂ : Lir.State} (hrel : Rel P lp ctx (.run fr stk H) s₂)
     (hfr : fr.rest = [])
     (hdisp : ∀ fd b x alts d v key fs e Pw w ctx' m, P.fun? fr.fn = some fd → fd.blocks[fr.blk]? = some b →

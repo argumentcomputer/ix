@@ -12,7 +12,8 @@ It is `Produce.produceAllWith` unchanged, without its pruning, followed by three
 * `arrayifyCert`: the producer reads `Array α` as a data entry (`Array.mk` with a `List α` field).
   Every entry whose one constructor is the pinned `Array.mk` with one field of a `List` entry (the
   pinned `List.nil`, then `List.cons` with fields `e` and the entry itself) is renamed to the array
-  shape `.arr e none`, in every instance, field and `let` shape;
+  shape `.arr e none`, in every instance, field and `let` shape, and its `List` entry is recorded as
+  the array's list (`Cert.arrLists`: field 0 of `Array` read from such an array);
 * `mergeEntries`: data entries with the same content are merged. The producer keys an entry by
   its parameters' type-level values, and a closure argument (`GetElem`'s `valid` predicate) has a
   different environment at each use, so `a[i]` would otherwise read the class's projection at one
@@ -71,7 +72,14 @@ def arrayifyCert (p : Program) (c : Cert) : Cert :=
     insts := (c.insts.map fun e => (e.1, e.2.1, renameArr m e.2.2)).eraseDups
     datas := c.datas.map fun D =>
       { D with ctors := D.ctors.map fun k => (k.1, k.2.map (renameArr m)) }
-    lets := c.lets.map (renameArr m) }
+    lets := c.lets.map (renameArr m)
+    arrLists := c.arrLists ++ m0.filterMap fun x =>
+      match c.datas[x.1]? with
+      | some D =>
+        match D.ctors with
+        | [(_, [.data dl])] => some (D.ind, renameArr m x.2, dl)
+        | _ => none
+      | none => none }
 
 /-- A shape with data entries renamed by `m` (an entry not in `m` is kept). -/
 def renameData (m : List (Nat × Nat)) : Shape → Shape
@@ -105,7 +113,10 @@ def mergeRound (c : Cert) : Option Cert :=
       lets := c.lets.map (renameData m)
       words := c.words.map fun e =>
         (e.1, (m.lookup e.2.1).getD e.2.1, (m.lookup e.2.2.1).getD e.2.2.1,
-          (m.lookup e.2.2.2).getD e.2.2.2) }
+          (m.lookup e.2.2.2).getD e.2.2.2)
+      str := c.str.map fun d => (m.lookup d).getD d
+      arrLists := (c.arrLists.map fun a =>
+        (a.1, renameData m a.2.1, (m.lookup a.2.2).getD a.2.2)).eraseDups }
 
 /-- **Entries with the same content merged**, round by round (an entry that mentions itself merges
 once its duplicates' fields agree). The producer makes one entry per use of a class at a closure
@@ -118,11 +129,14 @@ def mergeEntries : Nat → Cert → Cert
     | some c' => mergeEntries n c'
     | none => c
 
-/-- Keep the instances `entryOkT` accepts, until none is dropped (at most `n` rounds). -/
+/-- Keep the instances `entryOkT` accepts (read through the index, `entryOkTIdx_eq`), until none
+is dropped (at most `n` rounds). -/
 def pruneT (p : Program) : Nat → Cert → Cert
   | 0, c => c
   | n + 1, c =>
-    let keep := c.insts.filter fun e => entryOkT p c e.1 e.2.1 e.2.2
+    let idx := instIndex c.insts
+    let keep := c.insts.filter fun e =>
+      entryOkL (instsAt idx) p c e.1 e.2.1 e.2.2 || entryExtOk p c e.1 e.2.1 e.2.2
     if keep.length == c.insts.length then c else pruneT p n { c with insts := keep }
 
 /-- **The proposed certificate for `certOkT`** for the root constants `roots` of `p`. -/

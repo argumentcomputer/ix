@@ -92,6 +92,27 @@ theorem subMulRowLoop_post (a : Array UInt64) (j : Nat) (m : UInt64) :
       rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h2
       omega
 
+theorem subMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : j + a.size < dst.size) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      subMulRowFast dst j a a.size m hd ha i c = subMulRowLoop dst j a m i c
+  | 0, dst, i, c, hd, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [subMulRowFast, dite_eq_right hni, subMulRowLoop, dite_eq_right hni, dite_eq_left hd]
+  | k + 1, dst, i, c, hd, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    have hdi : j + i < dst.size := by omega
+    rw [subMulRowFast, dite_eq_left hin, subMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    exact subMulRowFast_eq_loop a j m k _ (i + 1) _ (by rw [Array.size_set]; exact hd) ha
+      (by omega) hin
+
+theorem subMulRow_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
+    (h : j + a.size < dst.size) :
+    subMulRow dst j a m = subMulRowLoop dst j a m 0 0 := by
+  rw [subMulRow, dite_eq_left h]
+  exact subMulRowFast_eq_loop a j m a.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`subMulRow` is a multiply-subtract.** The result has the size of `dst`; outside
 `dst[j, j + a.size + 1)` it agrees with `dst`; and with the borrow limb `β = dst'[j + a.size]`,
 `dst'[j, j + a.size) + a * m = dst[j, j + a.size) + β · (2^64)^a.size`. -/
@@ -102,6 +123,7 @@ theorem subMulRow_spec (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UI
     natOfWindow (subMulRow dst j a m) j a.size + natOfWindow a 0 a.size * m.toNat =
       natOfWindow dst j a.size +
         (limbAt (subMulRow dst j a m) (j + a.size)).toNat * (2 ^ 64) ^ a.size := by
+  rw [subMulRow_eq_loop dst j a m h]
   have hp := subMulRowLoop_post a j m a.size dst 0 0 h (Nat.sub_zero _) (Nat.zero_le _)
   unfold SubMulRowPost at hp
   rw [Nat.add_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.add_zero] at hp
@@ -183,6 +205,27 @@ theorem addRowLoop_post (b : Array UInt64) (j : Nat) :
       have h3 := hstep.1
       omega
 
+theorem addRowFast_eq_loop (b : Array UInt64) (j : Nat) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (hd : j + b.size < dst.size) (hb : b.size ≤ b.size),
+      b.size - i = k → i ≤ b.size →
+      addRowFast dst j b b.size hd hb i c = addRowLoop dst j b i c
+  | 0, dst, i, c, hd, hb, hk, hi => by
+    have hni : ¬ i < b.size := by omega
+    rw [addRowFast, dite_eq_right hni, addRowLoop, dite_eq_right hni, dite_eq_left hd]
+  | k + 1, dst, i, c, hd, hb, hk, hi => by
+    have hin : i < b.size := by omega
+    have hdi : j + i < dst.size := by omega
+    rw [addRowFast, dite_eq_left hin, addRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    exact addRowFast_eq_loop b j k _ (i + 1) _ (by rw [Array.size_set]; exact hd) hb
+      (by omega) hin
+
+theorem addRow_eq_loop (dst : Array UInt64) (j : Nat) (b : Array UInt64)
+    (h : j + b.size < dst.size) :
+    addRow dst j b = addRowLoop dst j b 0 0 := by
+  rw [addRow, dite_eq_left h]
+  exact addRowFast_eq_loop b j b.size dst 0 0 h (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`addRow` is an addition in place.** The result has the size of `dst`; outside
 `dst[j, j + b.size + 1)` it agrees with `dst`; the carry `κ = dst'[j + b.size]` is at most `1`; and
 `dst'[j, j + b.size) + κ · (2^64)^b.size = dst[j, j + b.size) + b`. -/
@@ -194,6 +237,7 @@ theorem addRow_spec (dst : Array UInt64) (j : Nat) (b : Array UInt64)
     natOfWindow (addRow dst j b) j b.size +
         (limbAt (addRow dst j b) (j + b.size)).toNat * (2 ^ 64) ^ b.size =
       natOfWindow dst j b.size + natOfWindow b 0 b.size := by
+  rw [addRow_eq_loop dst j b h]
   have hp := addRowLoop_post b j b.size dst 0 0 h (Nat.sub_zero _) (Nat.zero_le _)
     (by rw [UInt64.toNat_zero]; omega)
   unfold AddRowPost at hp

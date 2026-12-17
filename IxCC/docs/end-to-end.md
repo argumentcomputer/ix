@@ -5,7 +5,7 @@ update (Lean `4.34.1`, `0` native externs):** below the source evaluator, the
 x86 route (including `--rc on`, `--opt`, `--exe --stdin`, `ixcc verify-exe`,
 and Phase B `IxMP` with Karatsuba/Toom-3 `mulFast`) is implemented and proved;
 `IxCC.Correct.Ep1Bridge.verify_sound` connects grounded stdin traces to an
-IxCK-accepted theorem. The [EP1 recipe](../../Scripts/VerifyEp1Elf.sh) checks the balanced verifier instance. The per-program `Fir → Formal Aiur` compiler (Form (ii) below) is
+IxCK-accepted theorem. The [EP1 recipe](../../Scripts/VerifyEp1Elf.lean) checks the balanced verifier instance. The per-program `Fir → Formal Aiur` compiler (Form (ii) below) is
 now implemented and certified in the separate [`IxCCAiur`](../../IxCCAiur/README.md)
 package (`160`-root `CompiledIxVMClosureManifest`, `94/94` `RootUse` capstones in
 `IxCCTranslate/Tools/box/RootUse.lean.in`). The historical design rationale below

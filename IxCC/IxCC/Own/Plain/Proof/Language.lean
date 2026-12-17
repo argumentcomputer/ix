@@ -84,9 +84,9 @@ theorem balance_selectOwnedVals_lits_empty (bs : List Bool) (ns : List Nat) :
 theorem reachable_selectBorrowedVals_lits (H : Heap) (external : Nat → Nat) :
     ∀ (bs : List Bool) (ns : List Nat) (v : RVal),
     v ∈ selectBorrowedVals bs (litArgs ns) → ReachableFrom H external v
-  | [], [], _, hv => by simp [selectBorrowedVals, litArgs] at hv
-  | [], _ :: _, _, hv => by simp [selectBorrowedVals, litArgs] at hv
-  | _ :: _, [], _, hv => by simp [selectBorrowedVals, litArgs] at hv
+  | [], [], _, hv => by simp [litArgs] at hv
+  | [], _ :: _, _, hv => by simp [litArgs] at hv
+  | _ :: _, [], _, hv => by simp [litArgs] at hv
   | false :: bs, _ :: ns, v, hv =>
     reachable_selectBorrowedVals_lits H external bs ns v (by simpa [selectBorrowedVals, litArgs] using hv)
   | true :: bs, n :: ns, v, hv => by
@@ -100,8 +100,8 @@ theorem uniqVal_selectUniqueVals_lits {ctors : List Lam.CtorInfo} {H : Heap}
     ∀ (bs us : List Bool) (ns : List Nat) (v : RVal),
     v ∈ selectUniqueVals bs us (litArgs ns) → UniqVal ctors H external owned v
   | [], [], _, _, hv => by rw [selectUniqueVals_all_false _ [] _ rfl] at hv; cases hv
-  | _ :: _, _, [], _, hv => by simp [selectUniqueVals, litArgs] at hv
-  | [], _ :: _, [], _, hv => by simp [selectUniqueVals, litArgs] at hv
+  | _ :: _, _, [], _, hv => by simp [litArgs] at hv
+  | [], _ :: _, [], _, hv => by simp [litArgs] at hv
   | true :: bs, _ :: us, _ :: ns, v, hv =>
     uniqVal_selectUniqueVals_lits bs us ns v (by simpa [selectUniqueVals, litArgs] using hv)
   | true :: bs, [], _ :: ns, v, hv =>
@@ -418,6 +418,98 @@ theorem owned_lower_refines {A : Anf.Program} {F : Fir.Program}
   (Fir.Proof.lower_refines lowered).trans
     (owned_refines_lang checked (exports_of_lower lowered))
 
+/-- An exported entry whose calls on natural-number arguments are related to the source by
+`ResultRel` simulates it. -/
+theorem export_call_sim {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {f : Fir.FunId} {ns : List Nat}
+    (rel : ∀ k, ResultRel ({} : Heap) (fun _ => 0) (Fir.evalCall F k f (Fir.litArgs ns))
+      (evalCall { source := F, bodies := candidate, borrows, uniqs } k f (litArgs ns) {})) :
+    Sim (fun w p => Proof.Den p.2 p.1 w) id
+      (fun k => Fir.run F k f (Fir.litArgs ns))
+      (fun k => run { source := F, bodies := candidate } k f (litArgs ns) {}) where
+  forward k _ := ⟨k, by
+    have h := (rel k).refines
+    rw [evalCall_sigs_irrel (b₂ := .leaf) (u₂ := .leaf)] at h
+    exact h⟩
+  timeout k h := by
+    have related := (rel k).refines
+    rw [evalCall_sigs_irrel (b₂ := .leaf) (u₂ := .leaf)] at related
+    change Fir.evalCall F k f (Fir.litArgs ns) = .timeout at h
+    rw [h] at related
+    exact Result.Refines.timeout_iff.mp related
+
+/-- Retained observations from `ResultRel` at every exported entry. -/
+theorem export_retained {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (rel : ∀ k {f : Fir.FunId}, f < F.size → f ∈ F.exports → ∀ ns : List Nat,
+      ResultRel ({} : Heap) (fun _ => 0) (Fir.evalCall F k f (Fir.litArgs ns))
+        (evalCall { source := F, bodies := candidate, borrows, uniqs } k f (litArgs ns) {}))
+    (exports : ∀ f, f ∈ F.exports → f < F.size) :
+    ∀ i, Sim (fun w p => Proof.Den p.2 p.1 w) id
+      (Fir.firRun F i) (plainRun { source := F, bodies := candidate } i) := by
+  intro i
+  obtain ⟨r, ns⟩ := i
+  show Sim _ _ (Fir.firRun F (r, ns)) (plainRun { source := F, bodies := candidate } (r, ns))
+  unfold Fir.firRun plainRun
+  simp only
+  cases hr : F.exports[r]? with
+  | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+  | some f =>
+    simp only
+    have hexp : f ∈ F.exports := List.mem_of_getElem? hr
+    have hf := exports f hexp
+    cases hfd : F.fun? f with
+    | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+    | some fd =>
+      simp only
+      by_cases he : ns.length = fd.params.length
+      · simp only [Sem.entryRun, he, ↓reduceIte]
+        exact export_call_sim (rel · hf hexp ns)
+      · by_cases hlt : ns.length < fd.params.length
+        · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
+          by_cases hn : ns = []
+          · simp only [hn, ↓reduceIte]
+            exact Sim.okConst (R := fun w (p : Own.RVal × Own.Heap) => Proof.Den p.2 p.1 w)
+              (Proof.den_erased {})
+          · simp only [hn, ↓reduceIte]
+            exact Sim.laterConst (R := fun w (p : Own.RVal × Own.Heap) => Proof.Den p.2 p.1 w)
+              (Proof.den_erased {}) (fun k h => h)
+        · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
+          exact Sim.bindStuck (export_call_sim (rel · hf hexp (ns.take fd.params.length)))
+            fun _ _ _ => rfl
+
+/-- Language refinement from `ResultRel` at every exported entry. -/
+theorem export_refines_lang {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs}
+    (rel : ∀ k {f : Fir.FunId}, f < F.size → f ∈ F.exports → ∀ ns : List Nat,
+      ResultRel ({} : Heap) (fun _ => 0) (Fir.evalCall F k f (Fir.litArgs ns))
+        (evalCall { source := F, bodies := candidate, borrows, uniqs } k f (litArgs ns) {}))
+    (exports : ∀ f, f ∈ F.exports → f < F.size) :
+    Sem.Refines F ({ source := F, bodies := candidate } : Program) :=
+  Sem.Refines.of_sim (R := fun w p => Proof.Den p.2 p.1 w)
+    (fun _ _ h => (obsV_den h).symm)
+    fun i => ⟨id, export_retained rel exports i⟩
+
+/-- Language refinement for any map the ownership checker accepts at a signature triple. -/
+theorem ownedJ_refines_lang {F : Fir.Program} {candidate : Src.NatMap Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (checked : checkOwnedJ F candidate borrows uniqs false sigs = true)
+    (exports : ∀ f, f ∈ F.exports → f < F.size) :
+    Sem.Refines F ({ source := F, bodies := candidate } : Program) :=
+  export_refines_lang (fun k _ hf hexp ns =>
+    checkOwnedJ_export_refines checked k hf hexp (dens_lits {} ns) (balance_lits_empty ns))
+    exports
+
+/-- The first composed heap stage for any map the ownership checker accepts at a signature
+triple. -/
+theorem ownedJ_lower_refines {A : Anf.Program} {F : Fir.Program}
+    {candidate : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs} {sigs : OwnSigs}
+    (lowered : Fir.lower A = .ok F)
+    (checked : checkOwnedJ F candidate borrows uniqs false sigs = true) :
+    Sem.Refines A ({ source := F, bodies := candidate } : Program) :=
+  (Fir.Proof.lower_refines lowered).trans
+    (ownedJ_refines_lang checked (exports_of_lower lowered))
+
 /-- Executable certificate-taking stage. Unsupported or malformed ownership
 proposals are rejected; its certificate is the actual map evaluated by run. -/
 def checkedPass : Sem.Transform Fir.Program Program where
@@ -497,11 +589,11 @@ theorem runFront_spec {cfg : Config} {P : Src.Program} {c : Cert}
       cases hanf : Recheck.anfOf c src lam with
       | error e => rw [hanf] at accepted; cases accepted
       | ok anf =>
-        simp only [hanf, bind, Except.bind] at accepted
+        simp only [hanf] at accepted
         cases hfir : Fir.lower anf with
         | error e => rw [hfir] at accepted; cases accepted
         | ok fir =>
-          simp only [hfir, Except.mapError, bind, Except.bind] at accepted
+          simp only [hfir] at accepted
           split at accepted
           · next hcheck =>
             simp only [pure, Except.pure, Except.ok.injEq] at accepted

@@ -34,7 +34,7 @@ theorem get?_ofList_globalList (P : Program) (F : GlobalId → GDef → GDef) (g
     rw [List.map_map]; exact Program.globalList_keys_nodup P
   by_cases hmem : ∃ gd, g < P.size ∧ P.global? g = some gd
   · obtain ⟨gd, hlt, hgd⟩ := hmem
-    rw [if_pos hlt, hgd, Option.map_some]
+    rw [ite_eq_left hlt, hgd, Option.map_some]
     exact Src.NatMap.get?_ofList hn (List.mem_map.2 ⟨(g, gd), Program.mem_globalList.2 ⟨hlt, hgd⟩, rfl⟩)
   · cases hx : (Src.NatMap.ofList (P.globalList.map fun p => (p.1, F p.1 p.2))).get? g with
     | some x =>
@@ -79,6 +79,6 @@ theorem wf_of_mapped {P Q : Program} {F : GlobalId → GDef → GDef} (hsize : Q
     · cases hg
   · rw [hsize] at hg
     obtain ⟨gd, hgd⟩ := h.2 g hg
-    exact ⟨F g gd, by rw [hQ, if_pos hg, hgd]; rfl⟩
+    exact ⟨F g gd, by rw [hQ, ite_eq_left hg, hgd]; rfl⟩
 
 end IxCC.Anf.PassProof

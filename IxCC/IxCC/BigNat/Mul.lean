@@ -99,16 +99,18 @@ def sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64
     acc
 termination_by a.size - i
 
-/-- Double a limb array in place using `addCarry64 v v carry` (`@[unique] acc`). -/
-def doubleInPlaceLoop (acc : Array UInt64) (i : Nat) (carry : Bool) : Array UInt64 :=
-  if h : i < acc.size then
-    let v := acc[i]
-    let (lo, c') := addCarry64 v v carry
-    have : (acc.set i lo).size - (i + 1) < acc.size - i := by simp; omega
-    doubleInPlaceLoop (acc.set i lo) (i + 1) c'
-  else
-    acc
-termination_by acc.size - i
+/-- Double limbs `i ..` of `acc` in place using `addCarry64 v v carry`, for at most `rem` limbs
+(`@[unique] acc`). Structural on `rem`; callers pass `rem = acc.size - i`. -/
+def doubleInPlaceLoop (acc : Array UInt64) (i rem : Nat) (carry : Bool) : Array UInt64 :=
+  match rem with
+  | 0 => acc
+  | k + 1 =>
+    if h : i < acc.size then
+      let v := acc[i]
+      let (lo, c') := addCarry64 v v carry
+      doubleInPlaceLoop (acc.set i lo) (i + 1) k c'
+    else
+      acc
 
 /-- Add diagonal squares `∑_{i < a.size} a[i]^2 * B^(2*i)` into `acc` in place
 (`@[borrowed] a`, `@[unique] acc`). -/
@@ -132,7 +134,7 @@ def sqrSchoolbook (a : Array UInt64) : Array UInt64 :=
   else
     let acc0 := mkZeros (2 * a.size)
     let acc1 := sqrOffOuter a 0 acc0
-    let acc2 := doubleInPlaceLoop acc1 0 false
+    let acc2 := doubleInPlaceLoop acc1 0 acc1.size false
     let acc3 := sqrAddDiagLoop a 0 false acc2
     normalize acc3
 
@@ -254,19 +256,17 @@ def mul (a b : Array UInt64) : Array UInt64 :=
 
 /-! ### Left-to-Right Binary Exponentiation (`pow`) -/
 
-/-- Tail-recursive bit-length helper for small `Nat` exponents (`n < 2^63` ⇒ `≤ 63`). -/
-def natBitLenLoop (n acc : Nat) : Nat :=
-  if h : n = 0 then acc
-  else
-    have : n >>> 1 < n := by
-      rw [Nat.shiftRight_eq_div_pow]
-      exact Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)
-    natBitLenLoop (n >>> 1) (acc + 1)
-termination_by n
+/-- Tail-recursive bit-length helper for small `Nat` exponents (`n < 2^63` ⇒ `≤ 63`), halving
+`n` at most `fuel` times. Structural on `fuel`; any `fuel ≥ n` suffices, since the bit length of
+`n` is at most `n` and the `n = 0` exit ends the walk first. -/
+def natBitLenLoop (n acc fuel : Nat) : Nat :=
+  match fuel with
+  | 0 => acc
+  | k + 1 => if n = 0 then acc else natBitLenLoop (n >>> 1) (acc + 1) k
 
 /-- Bit length of `n`: `0` if `n = 0`, else the unique `k` with `2^(k-1) ≤ n < 2^k`. -/
 def natBitLen (n : Nat) : Nat :=
-  natBitLenLoop n 0
+  natBitLenLoop n 0 n
 
 /-- Left-to-right binary squaring loop processing bits `i - 1` down to `0` (`@[borrowed] base`). -/
 def powLoop (base : Array UInt64) (exp : Nat) : Nat → Array UInt64 → Array UInt64

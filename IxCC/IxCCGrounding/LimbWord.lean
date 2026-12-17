@@ -933,7 +933,7 @@ theorem addCarry64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : NatB
         (boolSet M φ (IxCC.BigNat.addCarry64 a b c).2) := by
   rw [addCarry64_accel M hacc hN hB hE hBr hBN hfP hlP hst φ
     (IxCC.BigNat.uint64_toNat_lt a) (IxCC.BigNat.uint64_toNat_lt b) c]
-  simp only [IxCC.BigNat.addCarry64, size64, Width.size, Width.bits, UInt64.toNat_ofNat']
+  simp only [IxCC.BigNat.addCarry64_eq_nat, size64, Width.size, Width.bits, UInt64.toNat_ofNat']
   rfl
 
 /-- **5. `subBorrow64` adequacy over `Ix.Kernel.Model`**: for all `x y < 2 ^ 64` and `b : Bool`,
@@ -1103,7 +1103,7 @@ theorem subBorrow64_accel_bignat (M : Model V env) (hacc : NatAccel M) (hN : Nat
   have hb := IxCC.BigNat.uint64_toNat_lt b
   have hbi : bIn.toNat ≤ 1 := by cases bIn <;> decide
   rw [subBorrow64_accel M hacc hN hB hE hBr hBN hC hfP hlP hst φ ha hb bIn]
-  simp only [IxCC.BigNat.subBorrow64, UInt64.toNat_ofNat', size64, Width.size, Width.bits]
+  simp only [IxCC.BigNat.subBorrow64_eq_nat, UInt64.toNat_ofNat', size64, Width.size, Width.bits]
   split <;> ·
     congr 2
     exact (Nat.mod_eq_of_lt (by omega)).symm

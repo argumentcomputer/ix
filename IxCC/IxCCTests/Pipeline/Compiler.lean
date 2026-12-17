@@ -23,15 +23,15 @@ certificate's serialisation, and the declines.
   the stage suites' pipeline makes today (`Src.load`, `Lam.erase`,
   `Anf.Pipeline.produce`, `Cfg.ofAnf`, `Rt.lower`, `Select.run`,
   `Alloc.run`, `Backend.emit`; `IxCCTests.Rt.Machine.compile`).
-* **Round trips**: the certificate's JSON parses back to a certificate with
-  the same JSON, and `run` on it makes the same object.
+* **Round trips**: the certificate file reads back to a certificate whose
+  file is the same bytes, and `run` on it makes the same object.
 * **Failing closed** (`failClosed`): the uncertified modes, outputs all or nothing, the exit
   statuses, `--embed-cert`'s executable verifier and `verify-exe`'s `--expect-*`.
 * **Declines**: the fallback route (a sidecar without equations), declined
   at `fir` with `fir.closures` before the closures step, compiles; a root
   with six parameters with
   `rt.params` (without the check, stacking would reject its wrapper); an
-  unknown root name (`cli.root`), a malformed certificate (`cert.parse`) and
+  unknown root name (`cli.root`), malformed certificate files (`cert.parse`) and
   another program's certificate (rejected by the table check). -/
 
 namespace IxCCTests.Pipeline.Compiler
@@ -90,13 +90,13 @@ def runSizes (a : Assert) (nt : Rt.Native.Tools) (label bench : String) (object 
 
 /-- The command line on one closure: compile, check the certificate,
 recompile from it, and (natively) run each root. -/
-def closure (a : Assert) (t : Tools) (label : String) (ixe eqs : FilePath)
+def closure (a : Assert) (t : Tools) (label : String) (ixe : FilePath)
     (roots : List (String × String)) (extraFlags : List String := []) : IO (Array String) := do
   let obj := t.work / s!"{label}.o"
-  let cert := t.work / s!"{label}.cert.json"
+  let cert := t.work / s!"{label}.cert"
   let sigs := t.work / s!"{label}.sig.json"
-  let rootArgs := roots.flatMap fun (r, _) => ["--root", r]
-  let common := [ixe.toString, "--equations", eqs.toString] ++ rootArgs
+  let rootArgs ← rootArgsFor ixe (roots.map (·.1))
+  let common := [ixe.toString] ++ rootArgs
   let first := common ++ extraFlags
   let (code, ms) ← timed (cli t (["compile"] ++ first ++ ["-o", obj.toString, "--emit-cert", cert.toString,
     "--signatures", sigs.toString]))
@@ -112,7 +112,7 @@ def closure (a : Assert) (t : Tools) (label : String) (ixe eqs : FilePath)
   let signatures ← readSignatures sigs
   expectEq a signatures.length roots.length s!"{label}: signatures"
   let mut out := #[s!"{label}: compiled in {ms} ms, \
-    object {object.size} bytes, certificate {(← IO.FS.readFile cert).utf8ByteSize} bytes; \
+    object {object.size} bytes, certificate {(← IO.FS.readBinFile cert).size} bytes; \
     check-cert and compile --cert agree"]
   for ((name, bench), (name', symbol, params, ty, sig)) in roots.zip signatures do
     expectEq a name' name s!"{label}: root order"
@@ -123,70 +123,68 @@ def closure (a : Assert) (t : Tools) (label : String) (ixe eqs : FilePath)
   return out
 
 /-- Exercise `--rc off`, `--rc auto`, and `--rc on` (including `check-cert` and
-`compile --cert` on `ixcc/rc-cert/2` certificates) on both a scalar K1 closure
+`compile --cert` on rc-opt route certificates) on both a scalar K1 closure
 (`gcd` -> `.zeroRc`) and a heap RC closure (`reverseList` -> `.plainRc`). -/
 def rcCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
   let gcdIxe := (benchIxe "gcd").toString
-  let gcdEqs := (benchEqs "gcd").toString
+  let gcdRoots ← rootArgsFor (benchIxe "gcd") ["entry"]
   let gcdOffObj := t.work / "gcd.o"
   let gcdAutoObj := t.work / "gcd.rc-auto.o"
-  let gcdAutoCert := t.work / "gcd.rc-auto.cert.json"
-  let code ← cli t ["compile", gcdIxe, "--equations", gcdEqs, "--root", "entry",
-    "--rc", "auto", "-o", gcdAutoObj.toString, "--emit-cert", gcdAutoCert.toString]
+  let gcdAutoCert := t.work / "gcd.rc-auto.cert"
+  let code ← cli t (["compile", gcdIxe] ++ gcdRoots ++
+    ["--rc", "auto", "-o", gcdAutoObj.toString, "--emit-cert", gcdAutoCert.toString])
   expectEq a code 0 "gcd --rc auto: compile exit code"
   expect a ((← IO.FS.readBinFile gcdAutoObj) == (← IO.FS.readBinFile gcdOffObj))
-    "gcd --rc auto: object differs from --rc off"
-  let gcdAutoCertText := (← IO.FS.readFile gcdAutoCert).trimAscii.toString
-  expect a (!gcdAutoCertText.startsWith "[\"ixcc/rc-cert/2\"")
-    "gcd --rc auto: scalar closure should emit ixcc/cert/1"
+    "gcd --rc auto: object differs from default compile"
+  let gcdAutoCertBytes ← IO.FS.readBinFile gcdAutoCert
+  expect a (Recheck.Codec.routeOf? gcdAutoCertBytes == some .opt)
+    "gcd --rc auto: scalar closure should emit an opt route certificate"
   let gcdOnObj := t.work / "gcd.rc-on.o"
-  let gcdOnCert := t.work / "gcd.rc-on.cert.json"
-  let code ← cli t ["compile", gcdIxe, "--equations", gcdEqs, "--root", "entry",
-    "--rc", "on", "-o", gcdOnObj.toString, "--emit-cert", gcdOnCert.toString]
+  let gcdOnCert := t.work / "gcd.rc-on.cert"
+  let code ← cli t (["compile", gcdIxe] ++ gcdRoots ++
+    ["--rc", "on", "-o", gcdOnObj.toString, "--emit-cert", gcdOnCert.toString])
   expectEq a code 0 "gcd --rc on: compile exit code"
-  let gcdOnCertText := (← IO.FS.readFile gcdOnCert).trimAscii.toString
-  expect a (gcdOnCertText.startsWith "[\"ixcc/rc-cert/2\"")
-    "gcd --rc on: should emit ixcc/rc-cert/2"
-  let code ← cli t ["check-cert", gcdIxe, "--equations", gcdEqs, "--root", "entry",
-    "--cert", gcdOnCert.toString]
+  let gcdOnCertBytes ← IO.FS.readBinFile gcdOnCert
+  expect a (Recheck.Codec.routeOf? gcdOnCertBytes == some .rcOpt)
+    "gcd --rc on: should emit an rc-opt route certificate"
+  let code ← cli t (["check-cert", gcdIxe] ++ gcdRoots ++ ["--cert", gcdOnCert.toString])
   expectEq a code 0 "gcd --rc on: check-cert exit code"
   let gcdFromRcCertObj := t.work / "gcd.from-rc-cert.o"
-  let code ← cli t ["compile", gcdIxe, "--equations", gcdEqs, "--root", "entry",
-    "--cert", gcdOnCert.toString, "-o", gcdFromRcCertObj.toString]
+  let code ← cli t (["compile", gcdIxe] ++ gcdRoots ++
+    ["--cert", gcdOnCert.toString, "-o", gcdFromRcCertObj.toString])
   expectEq a code 0 "gcd --rc on: compile --cert exit code"
   expect a ((← IO.FS.readBinFile gcdFromRcCertObj) == (← IO.FS.readBinFile gcdOnObj))
     "gcd --rc on: compile --cert wrote a different object"
   -- Heap RC closure (`reverseList`): `--rc auto` selects `.plainRc` and matches `--rc on`
   let rcIxe := "fixtures/rc/real-source/anonymous.ixe"
-  let rcEqs := "fixtures/rc/real-source/consumer.equations.json"
   let rcRoot := "IxCCTests.Own.H0.reverseList"
+  let rcRoots ← rootArgsFor rcIxe [rcRoot]
   let revAutoObj := t.work / "reverseList.rc-auto.o"
-  let revAutoCert := t.work / "reverseList.rc-auto.cert.json"
-  let code ← cli t ["compile", rcIxe, "--equations", rcEqs, "--root", rcRoot,
-    "--rc", "auto", "--uncertified", "-o", revAutoObj.toString, "--emit-cert", revAutoCert.toString]
+  let revAutoCert := t.work / "reverseList.rc-auto.cert"
+  let code ← cli t (["compile", rcIxe] ++ rcRoots ++
+    ["--rc", "auto", "--uncertified", "-o", revAutoObj.toString, "--emit-cert", revAutoCert.toString])
   expectEq a code 0 "reverseList --rc auto: compile exit code"
-  let revAutoCertText := (← IO.FS.readFile revAutoCert).trimAscii.toString
-  expect a (revAutoCertText.startsWith "[\"ixcc/rc-cert/2\"")
-    "reverseList --rc auto: heap closure should emit ixcc/rc-cert/2"
+  let revAutoCertBytes ← IO.FS.readBinFile revAutoCert
+  expect a (Recheck.Codec.routeOf? revAutoCertBytes == some .rcOpt)
+    "reverseList --rc auto: heap closure should emit an rc-opt route certificate"
   let revOnObj := t.work / "reverseList.rc-on.o"
-  let revOnCert := t.work / "reverseList.rc-on.cert.json"
-  let code ← cli t ["compile", rcIxe, "--equations", rcEqs, "--root", rcRoot,
-    "--rc", "on", "--uncertified", "-o", revOnObj.toString, "--emit-cert", revOnCert.toString]
+  let revOnCert := t.work / "reverseList.rc-on.cert"
+  let code ← cli t (["compile", rcIxe] ++ rcRoots ++
+    ["--rc", "on", "--uncertified", "-o", revOnObj.toString, "--emit-cert", revOnCert.toString])
   expectEq a code 0 "reverseList --rc on: compile exit code"
   expect a ((← IO.FS.readBinFile revAutoObj) == (← IO.FS.readBinFile revOnObj))
     "reverseList: --rc auto and --rc on objects differ"
-  expectEq a revAutoCertText ((← IO.FS.readFile revOnCert).trimAscii.toString)
+  expect a (revAutoCertBytes == (← IO.FS.readBinFile revOnCert))
     "reverseList: --rc auto and --rc on certificates differ"
-  let code ← cli t ["check-cert", rcIxe, "--equations", rcEqs, "--root", rcRoot,
-    "--cert", revAutoCert.toString]
+  let code ← cli t (["check-cert", rcIxe] ++ rcRoots ++ ["--cert", revAutoCert.toString])
   expectEq a code 0 "reverseList --rc auto: check-cert exit code"
   let revFromCertObj := t.work / "reverseList.from-rc-cert.o"
-  let code ← cli t ["compile", rcIxe, "--equations", rcEqs, "--root", rcRoot,
-    "--uncertified", "--cert", revAutoCert.toString, "-o", revFromCertObj.toString]
+  let code ← cli t (["compile", rcIxe] ++ rcRoots ++
+    ["--uncertified", "--cert", revAutoCert.toString, "-o", revFromCertObj.toString])
   expectEq a code 0 "reverseList --rc auto: compile --cert exit code"
   expect a ((← IO.FS.readBinFile revFromCertObj) == (← IO.FS.readBinFile revAutoObj))
     "reverseList --rc auto: compile --cert wrote a different object"
-  return #["--rc auto/on: gcd selects zeroRc (ixcc/cert/1), reverseList selects plainRc (ixcc/rc-cert/2); check-cert and compile --cert agree"]
+  return #["--rc auto/on: gcd selects zeroRc (opt route), reverseList selects plainRc (rc-opt route); check-cert and compile --cert agree"]
 
 /-- Run the CLI capturing stdout/stderr and exit code (in process or via binary). -/
 private def cliCapture (t : Tools) (args : List String) : IO (UInt32 × String) := do
@@ -198,12 +196,14 @@ private def cliCapture (t : Tools) (args : List String) : IO (UInt32 × String) 
     let r ← IO.Process.output { cmd := b.toString, args := args.toArray }
     pure (r.exitCode, r.stdout ++ r.stderr)
 
-/-- Read the `(name?, address)` root pairs from a sidecar JSON file (for constructing
-`--root NAME=ADDR` specs in equivalence tests). -/
-private def sidecarRootsOf (eqs : FilePath) : IO (Array (IxCC.Ixon.Address × Option String)) := do
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let h ← IO.ofExcept (IxCC.Src.Hints.ofK1Json json)
-  pure h.roots
+/-- Read the `(address, name?)` root pairs recorded for a fixture `.ixe` (from `corpus.json`
+or `anonFixtureRoots`). -/
+private def fixtureRootAddrs (ixe : FilePath) : IO (Array (IxCC.Ixon.Address × Option String)) := do
+  let specs ← rootSpecsFor ixe []
+  specs.toArray.mapM fun s => do
+    match Src.AutoHints.parseRootSpec s with
+    | .ok (.byAddr a n?) => pure (a, n?)
+    | _ => throw (IO.userError s!"{ixe}: expected NAME=HEX root spec, got {s}")
 
 /-- End-to-end auto-hints CLI parity & edge-case tests (no `--equations` sidecar):
 byte-identical `.o` across all `bench-k1` closures, `k1.ixe`, `--rc on/auto`, `--opt`,
@@ -211,12 +211,12 @@ named `.ixe` (`--root entry` and default root), bare `<64-hex>` (`cx_root0`), `c
 `--exe --embed-cert` + `verify-exe`, `--stats`, and negative error cases. -/
 def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
   let mut out := #[]
-  -- 1. All bench-k1 closures: compile WITHOUT --equations vs WITH --equations
+  -- 1. All bench-k1 closures: auto-hints compile + --stats + check-cert
   for name in benchNames do
-    let rs ← sidecarRootsOf (benchEqs name)
-    let some (entryAddr, _) := rs[0]? | throw (IO.userError s!"{name}: missing sidecar root")
+    let rs ← fixtureRootAddrs (benchIxe name)
+    let some (entryAddr, _) := rs[0]? | throw (IO.userError s!"{name}: missing recorded root")
     let autoObj := t.work / s!"{name}.auto.o"
-    let autoCert := t.work / s!"{name}.auto.cert.json"
+    let autoCert := t.work / s!"{name}.auto.cert"
     let lvlFlags := if name == "sum-loop" then ["--shape-only"] else []
     let (code, statsOut) ← cliCapture t (["compile", (benchIxe name).toString,
       "--root", s!"entry={entryAddr}", "-o", autoObj.toString,
@@ -225,13 +225,13 @@ def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
     expect a ((statsOut.splitOn "auto-hints:").length > 1)
       s!"{name} auto-hints: --stats missing 'auto-hints:' line"
     expect a ((← IO.FS.readBinFile autoObj) == (← IO.FS.readBinFile (t.work / s!"{name}.o")))
-      s!"{name} auto-hints: object differs from --equations object"
+      s!"{name} auto-hints: object differs from primary object"
     -- check-cert without --equations
     let (cc, ccOut) ← cliCapture t ["check-cert", (benchIxe name).toString,
       "--root", s!"entry={entryAddr}", "--cert", autoCert.toString]
     expectEq a cc 0 s!"{name} auto-hints: check-cert exit code ({ccOut})"
   -- 2. Multi-root k1.ixe without --equations -> byte-identical to k1.o
-  let k1SideRoots ← sidecarRootsOf k1Eqs
+  let k1SideRoots ← fixtureRootAddrs k1Ixe
   let mut k1AutoRootArgs : List String := []
   for (rName, _) in k1Roots do
     let some (addr, _) := k1SideRoots.find? (·.2 == some rName)
@@ -241,9 +241,9 @@ def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, k1Out) ← cliCapture t (["compile", k1Ixe.toString, "--shape-only"] ++ k1AutoRootArgs ++ ["-o", k1AutoObj.toString])
   expectEq a code 0 s!"k1 auto-hints: compile exit code ({k1Out})"
   expect a ((← IO.FS.readBinFile k1AutoObj) == (← IO.FS.readBinFile (t.work / "k1.o")))
-    "k1 auto-hints: multi-root object differs from --equations object"
+    "k1 auto-hints: multi-root object differs from primary object"
   -- 3. Bare 64-hex address exports cx_root0
-  let fibRoots ← sidecarRootsOf (benchEqs "fib")
+  let fibRoots ← fixtureRootAddrs (benchIxe "fib")
   let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: missing root")
   let bareObj := t.work / "fib.bare.o"
   let bareSig := t.work / "fib.bare.sig.json"
@@ -263,41 +263,38 @@ def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
   let (c1, o1) ← cliCapture t ["compile", namedIxe.toString, "--root", "entry", "-o", namedObj1.toString]
   expectEq a c1 0 s!"named fib --root entry: exit code ({o1})"
   expect a ((← IO.FS.readBinFile namedObj1) == (← IO.FS.readBinFile (t.work / "fib.o")))
-    "named fib --root entry: object differs from --equations"
+    "named fib --root entry: object differs from primary fib.o"
   let (c2, o2) ← cliCapture t ["compile", namedIxe.toString, "-o", namedObj2.toString]
   expectEq a c2 0 s!"named fib default root: exit code ({o2})"
   expect a ((← IO.FS.readBinFile namedObj2) == (← IO.FS.readBinFile (t.work / "fib.o")))
-    "named fib default root: object differs from --equations"
-  -- 5. certified --opt --shape-only without --equations -> byte-identical to --equations --opt --shape-only
-  let fibOptEq := t.work / "fib.opt.eq.o"
+    "named fib default root: object differs from primary fib.o"
+  -- 5. certified --opt --shape-only via auto-hints -> matches OptReplay.compileOpt
+  let fibInp ← benchInput "fib"
+  let (_, fibOptExpected) ← IO.ofExcept ((OptReplay.compileOpt (Config.forInput {} fibInp) fibInp).mapError (·.render))
   let fibOptAuto := t.work / "fib.opt.auto.o"
-  let (cOptEq, _) ← cliCapture t ["compile", (benchIxe "fib").toString, "--equations", (benchEqs "fib").toString,
-    "--root", "entry", "--opt", "--shape-only", "-o", fibOptEq.toString]
-  expectEq a cOptEq 0 "fib --opt --shape-only with --equations"
   let (cOptAuto, _) ← cliCapture t ["compile", (benchIxe "fib").toString,
     "--root", s!"entry={fibAddr}", "--opt", "--shape-only", "-o", fibOptAuto.toString]
   expectEq a cOptAuto 0 "fib --opt --shape-only auto-hints"
-  expect a ((← IO.FS.readBinFile fibOptAuto) == (← IO.FS.readBinFile fibOptEq))
-    "fib --opt auto-hints: object differs from --equations --opt"
-  -- 6. --rc on and --rc auto without --equations on reverseList -> byte-identical to --equations
+  expect a ((← IO.FS.readBinFile fibOptAuto) == fibOptExpected.object)
+    "fib --opt auto-hints: object differs from OptReplay.compileOpt"
+  -- 6. --rc on and --rc auto without --equations on reverseList
   let rcIxe := "fixtures/rc/real-source/anonymous.ixe"
-  let rcEqs := "fixtures/rc/real-source/consumer.equations.json"
   let rcRoot := "IxCCTests.Own.H0.reverseList"
-  let rcSideRoots ← sidecarRootsOf rcEqs
-  let some (rcAddr, _) := rcSideRoots.find? (·.2 == some rcRoot)
-    | throw (IO.userError "reverseList: missing sidecar root")
+  let rcSideRoots ← fixtureRootAddrs ⟨rcIxe⟩
+  let some (rcAddr, _) := rcSideRoots.find? (fun p => p.2 == some rcRoot)
+    | throw (IO.userError "reverseList: missing recorded root")
   let revAutoOn := t.work / "reverseList.auto.rc-on.o"
   let revAutoAuto := t.work / "reverseList.auto.rc-auto.o"
   let (cRcOn, oRcOn) ← cliCapture t ["compile", rcIxe, "--root", s!"{rcRoot}={rcAddr}",
     "--rc", "on", "--uncertified", "-o", revAutoOn.toString]
   expectEq a cRcOn 0 s!"reverseList auto-hints --rc on: exit code ({oRcOn})"
   expect a ((← IO.FS.readBinFile revAutoOn) == (← IO.FS.readBinFile (t.work / "reverseList.rc-on.o")))
-    "reverseList auto-hints --rc on: object differs from --equations"
+    "reverseList auto-hints --rc on: object differs"
   let (cRcAuto, oRcAuto) ← cliCapture t ["compile", rcIxe, "--root", s!"{rcRoot}={rcAddr}",
     "--rc", "auto", "--uncertified", "-o", revAutoAuto.toString]
   expectEq a cRcAuto 0 s!"reverseList auto-hints --rc auto: exit code ({oRcAuto})"
   expect a ((← IO.FS.readBinFile revAutoAuto) == (← IO.FS.readBinFile (t.work / "reverseList.rc-auto.o")))
-    "reverseList auto-hints --rc auto: object differs from --equations"
+    "reverseList auto-hints --rc auto: object differs"
   -- 7. --exe --embed-cert + verify-exe WITHOUT --equations
   let fibExe := t.work / "fib.auto.exe"
   let (cExe, oExe) ← cliCapture t ["compile", (benchIxe "fib").toString,
@@ -327,8 +324,8 @@ def commandLine (a : Assert) (t : Tools) : IO (Array String) := do
   let mut out := #[]
   for name in benchNames do
     let lvlFlags := if name == "sum-loop" then ["--shape-only"] else []
-    out := out ++ (← closure a t name (benchIxe name) (benchEqs name) [("entry", name)] lvlFlags)
-  out := out ++ (← closure a t "k1" k1Ixe k1Eqs k1Roots ["--shape-only"])
+    out := out ++ (← closure a t name (benchIxe name) [("entry", name)] lvlFlags)
+  out := out ++ (← closure a t "k1" k1Ixe k1Roots ["--shape-only"])
   out := out ++ (← rcCommandLine a t)
   out := out ++ (← autoHintsCommandLine a t)
   return out
@@ -348,27 +345,28 @@ private def setLamContracts : List Ixon.V3.AllMode → Src.Term → Src.Term
 heap closure (`build` + `revAcc` + `sumL`) in memory: every producer entry point
 refuses it (the kernel annotator's correspondence: its modes are not the
 bytes'); with the certificate of the base program's annotation, `Recheck.run`,
-`Recheck.runWithContracts` and `CompileClaim.verifyProgram` accept it on the
+`Recheck.runWithContracts` and `CompileClaim.verifyProgramRc` accept it on the
 `.zeroRc` path. -/
 def contractZeroRc (a : Assert) : IO String := do
   let ixe : FilePath := "fixtures/ownership/OS16-plain.ixe"
-  let eqs : FilePath := "fixtures/ownership/OS16-plain.equations.json"
-  let baseInp ← ingressFile ixe eqs ["entry"]
+  let baseInp ← ingressFile ixe ["entry"]
   let p0 := baseInp.program
   let cOnce : Ixon.V3.AllMode := .once
   let cUnique : Ixon.V3.AllMode := .unique
   let cBorrow : Ixon.V3.AllMode := .borrowed
-  let lookupEqPair (name : String) : IO (Src.CId × Src.CId) := do
-    let some prop := baseInp.hints.proposals.find? (·.name? == some name)
+  let lookupEqPair (name hex : String) : IO (Src.CId × Src.CId) := do
+    let some subj := Ixon.Address.fromString hex
+      | throw (IO.userError s!"OS16: bad address {hex} for {name}")
+    let some prop := baseInp.hints.proposals.find? fun p => p.kind == .eqn && p.subject == subj
       | throw (IO.userError s!"OS16: missing equation proposal for {name}")
     let some f := p0.lookup prop.subject
       | throw (IO.userError s!"OS16: missing definition {name}")
     let some thm := prop.theorem?.bind p0.lookup
       | throw (IO.userError s!"OS16: missing equation theorem for {name}")
     pure (f, thm)
-  let (buildId, buildEqId) ← lookupEqPair "build"
-  let (revId, revEqId) ← lookupEqPair "revAcc"
-  let (sumId, sumEqId) ← lookupEqPair "sumL"
+  let (buildId, buildEqId) ← lookupEqPair "build" "ce37ca43161f13aa77baa811ea70654837065a21f7f1eb12a12b0c957f94f9c5"
+  let (revId, revEqId) ← lookupEqPair "revAcc" "446a935c8ad5ac67569c8608556d75a12bfce0aafd570891f78e7c61f1074571"
+  let (sumId, sumEqId) ← lookupEqPair "sumL" "b5b74be0f85c54551ca7dbcdc7dc100d697086f6071f7297f782d4b3f6cfa007"
   let specs : List (Src.CId × Src.CId × List Ixon.V3.AllMode) :=
     [(buildId, buildEqId, [cOnce, cOnce]),
      (revId, revEqId, [cUnique, cUnique]),
@@ -381,10 +379,10 @@ def contractZeroRc (a : Assert) : IO String := do
       | throw (IO.userError s!"OS16: unexpected decl for {f}")
     let some thmEntry := consts.get? thm
       | throw (IO.userError s!"OS16: missing eq const entry for {thm}")
-    let Src.Decl.defn .thm .safe n' tθ vθ := thmEntry.decl
+    let Src.Decl.thm .safe n' tθ vθ := thmEntry.decl
       | throw (IO.userError s!"OS16: unexpected eq decl for {thm}")
     consts := consts.insert f { fEntry with decl := .defn .defn .safe n (setPiContracts cs tf) (setLamContracts cs vf) }
-    consts := consts.insert thm { thmEntry with decl := .defn .thm .safe n' (setPiContracts cs tθ) vθ }
+    consts := consts.insert thm { thmEntry with decl := .thm .safe n' (setPiContracts cs tθ) vθ }
   let annotatedProg : Src.Program := { p0 with consts }
   let annotatedInp : Input := { baseInp with program := annotatedProg }
   let cfg := Config.forInput { names := ["entry"], provenance := some Rt.Machine.testProvenance } annotatedInp
@@ -429,21 +427,21 @@ def contractZeroRc (a : Assert) : IO String := do
   let osClaim : CompileClaim :=
     { env := baseInp.env.root, roleTable := baseInp.env.bindingAddress, target := rootAddr
       policy := .zeroRc, abiArity := 1, elfHash := Ixon.Address.blake3Pure art.object }
-  let osCertText := cert.toText
-  expect a (CompileClaim.verifyProgram cfg annotatedProg osClaim osCertText)
+  let osCertBytes := cert.toBytes
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg annotatedProg osClaim osClaim.policy.stdRoute osCertBytes)
     "OS16-contract: CompileClaim.verifyProgram must accept valid zeroRc claim"
   let badAddr := Ixon.Address.blake3Pure (ByteArray.mk #[0xde, 0xad, 0xbe, 0xef])
-  expect a (!CompileClaim.verifyProgram cfg annotatedProg { osClaim with elfHash := badAddr } osCertText)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg annotatedProg { osClaim with elfHash := badAddr } osClaim.policy.stdRoute osCertBytes)
     "OS16-contract: CompileClaim.verifyProgram must reject tampered elfHash"
-  expect a (!CompileClaim.verifyProgram cfg annotatedProg { osClaim with target := badAddr } osCertText)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg annotatedProg { osClaim with target := badAddr } osClaim.policy.stdRoute osCertBytes)
     "OS16-contract: CompileClaim.verifyProgram must reject tampered target"
-  expect a (!CompileClaim.verifyProgram cfg annotatedProg { osClaim with abiArity := osClaim.abiArity + 1 } osCertText)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg annotatedProg { osClaim with abiArity := osClaim.abiArity + 1 } osClaim.policy.stdRoute osCertBytes)
     "OS16-contract: CompileClaim.verifyProgram must reject tampered abiArity"
   pure s!"OS16-contract: the producer refuses the heap closure with 1/!/~ contracts set in memory \
     (relevance-oracle: not the bytes' reading); with the base annotation's certificate, run, \
     runWithContracts and CompileClaim.verifyProgram accept it on zeroRc ({art.object.size} bytes)"
 
-/-- Exercise `CompileClaim.produce`, `CompileClaim.verifyProgram`, and
+/-- Exercise `CompileClaim.produce`, `CompileClaim.verifyProgramRc`, and
 `CompileClaim.verifyBytes` on both `.zeroRc` (`gcd`) and `.plainRc`
 (`reverseList`), including negative checks for tampered `elfHash`, `target`,
 and `abiArity`. -/
@@ -451,64 +449,63 @@ def compileClaims (a : Assert) : IO String := do
   let badAddr := Ixon.Address.blake3Pure (ByteArray.mk #[0xde, 0xad, 0xbe, 0xef])
   -- Scalar K1 fixture (`gcd` -> `.zeroRc` and `.immortal`)
   let gcdBytes ← IO.FS.readBinFile (benchIxe "gcd")
-  let gcdJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (benchEqs "gcd")))
   let gcdInp ← benchInput "gcd"
+  let gcdJson := Src.Hints.toK1Json gcdInp.hints
   let gcdCfg : Config := { names := ["entry"], provenance := some Rt.Machine.testProvenance }
   let (gcdClaim, gcdCert, gcdElf) ← ofErr "gcd CompileClaim.produce" fun _ =>
     CompileClaim.produce gcdCfg gcdInp
   expect a (gcdClaim.policy == .zeroRc && gcdClaim.abiArity == 2 &&
       gcdClaim.elfHash == Ixon.Address.blake3Pure gcdElf)
     "gcd CompileClaim: expected zeroRc policy, abiArity 2, and matching PureHash"
-  expect a (CompileClaim.verifyProgram gcdCfg gcdInp.program gcdClaim gcdCert)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramFile gcdCfg gcdInp.program gcdClaim gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must accept valid zeroRc claim"
-  expect a (CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson gcdClaim gcdCert)
+  expect a (CompileClaim.verifyBytesFile gcdCfg gcdBytes gcdJson gcdClaim gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must accept valid zeroRc claim"
-  expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with elfHash := badAddr } gcdCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile gcdCfg gcdInp.program { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered elfHash"
-  expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with target := badAddr } gcdCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile gcdCfg gcdInp.program { gcdClaim with target := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered target"
-  expect a (!CompileClaim.verifyProgram gcdCfg gcdInp.program { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile gcdCfg gcdInp.program { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyProgram must reject tampered abiArity"
-  expect a (!CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson { gcdClaim with elfHash := badAddr } gcdCert)
+  expect a (!CompileClaim.verifyBytesFile gcdCfg gcdBytes gcdJson { gcdClaim with elfHash := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered elfHash"
-  expect a (!CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson { gcdClaim with target := badAddr } gcdCert)
+  expect a (!CompileClaim.verifyBytesFile gcdCfg gcdBytes gcdJson { gcdClaim with target := badAddr } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered target"
-  expect a (!CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdCert)
+  expect a (!CompileClaim.verifyBytesFile gcdCfg gcdBytes gcdJson { gcdClaim with abiArity := gcdClaim.abiArity + 1 } gcdClaim.policy.stdRoute gcdCert)
     "gcd CompileClaim: verifyBytes must reject tampered abiArity"
   let (immClaim, immCert, immElf) ← ofErr "gcd CompileClaim.produce immortal" fun _ =>
     CompileClaim.produce gcdCfg gcdInp .immortal
   expect a (immClaim.policy == .immortal && immElf == gcdElf &&
-      CompileClaim.verifyProgram gcdCfg gcdInp.program immClaim immCert &&
-      CompileClaim.verifyBytes gcdCfg gcdBytes gcdJson immClaim immCert)
+      IxCCTests.Recheck.Hostile.verifyProgramFile gcdCfg gcdInp.program immClaim immClaim.policy.stdRoute immCert &&
+      CompileClaim.verifyBytesFile gcdCfg gcdBytes gcdJson immClaim immClaim.policy.stdRoute immCert)
     "gcd CompileClaim: immortal policy produce + verifyProgram + verifyBytes"
   -- Heap RC fixture (`reverseList` -> `.plainRc`)
   let rcIxe : FilePath := "fixtures/rc/real-source/anonymous.ixe"
-  let rcEqs : FilePath := "fixtures/rc/real-source/consumer.equations.json"
   let rcRoot := "IxCCTests.Own.H0.reverseList"
   let rcBytes ← IO.FS.readBinFile rcIxe
-  let rcJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile rcEqs))
-  let rcInp ← ingressFile rcIxe rcEqs [rcRoot]
+  let rcInp ← ingressFile rcIxe [rcRoot]
+  let rcJson := Src.Hints.toK1Json rcInp.hints
   let rcCfg : Config := { names := [rcRoot], provenance := some Rt.Machine.testProvenance }
   let (rcClaim, rcCert, rcElf) ← ofErr "reverseList CompileClaim.produce" fun _ =>
     CompileClaim.produce rcCfg rcInp
   expect a (rcClaim.policy == .plainRc && rcClaim.abiArity == 2 &&
       rcClaim.elfHash == Ixon.Address.blake3Pure rcElf)
     "reverseList CompileClaim: expected plainRc policy, abiArity 2, and matching PureHash"
-  expect a (CompileClaim.verifyProgram rcCfg rcInp.program rcClaim rcCert)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramFile rcCfg rcInp.program rcClaim rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must accept valid plainRc claim"
-  expect a (CompileClaim.verifyBytes rcCfg rcBytes rcJson rcClaim rcCert)
+  expect a (CompileClaim.verifyBytesFile rcCfg rcBytes rcJson rcClaim rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must accept valid plainRc claim"
-  expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with elfHash := badAddr } rcCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile rcCfg rcInp.program { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered elfHash"
-  expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with target := badAddr } rcCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile rcCfg rcInp.program { rcClaim with target := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered target"
-  expect a (!CompileClaim.verifyProgram rcCfg rcInp.program { rcClaim with abiArity := rcClaim.abiArity + 1 } rcCert)
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile rcCfg rcInp.program { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyProgram must reject tampered abiArity"
-  expect a (!CompileClaim.verifyBytes rcCfg rcBytes rcJson { rcClaim with elfHash := badAddr } rcCert)
+  expect a (!CompileClaim.verifyBytesFile rcCfg rcBytes rcJson { rcClaim with elfHash := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered elfHash"
-  expect a (!CompileClaim.verifyBytes rcCfg rcBytes rcJson { rcClaim with target := badAddr } rcCert)
+  expect a (!CompileClaim.verifyBytesFile rcCfg rcBytes rcJson { rcClaim with target := badAddr } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered target"
-  expect a (!CompileClaim.verifyBytes rcCfg rcBytes rcJson { rcClaim with abiArity := rcClaim.abiArity + 1 } rcCert)
+  expect a (!CompileClaim.verifyBytesFile rcCfg rcBytes rcJson { rcClaim with abiArity := rcClaim.abiArity + 1 } rcClaim.policy.stdRoute rcCert)
     "reverseList CompileClaim: verifyBytes must reject tampered abiArity"
   -- Wire serialization (`toPayloadBytes`, `toClaimBytes`), roundtrip (`ofPayloadBytes`, `ofClaimBytes`),
   -- commitment (`commit`), deterministic byte vector, and `makeClaim`/`checkClaim`
@@ -608,13 +605,13 @@ def compileClaims (a : Assert) : IO String := do
     "reverseList CompileClaim: wire envelope layout (#[0xE8, 0x05, 0x04, 0x07, ...], the role table), roundtrip, and deterministic BLAKE3 commit"
   let (madeGcdClaim, madeGcdCert, madeGcdElf) ← IO.ofExcept (CompileClaim.makeClaim gcdCfg gcdBytes gcdJson)
   expect a (madeGcdClaim == gcdClaim && madeGcdCert == gcdCert && madeGcdElf == gcdElf &&
-      (CompileClaim.checkClaim gcdCfg gcdBytes gcdJson madeGcdClaim madeGcdCert).isOk &&
-      !(CompileClaim.checkClaim gcdCfg gcdBytes gcdJson { madeGcdClaim with elfHash := badAddr } madeGcdCert).isOk)
+      (IxCCTests.Recheck.Hostile.checkClaimFile gcdCfg gcdBytes gcdJson madeGcdClaim madeGcdClaim.policy.stdRoute madeGcdCert).isOk &&
+      !(IxCCTests.Recheck.Hostile.checkClaimFile gcdCfg gcdBytes gcdJson { madeGcdClaim with elfHash := badAddr } madeGcdClaim.policy.stdRoute madeGcdCert).isOk)
     "gcd CompileClaim: makeClaim and checkClaim agree with produce/verifyBytes"
   let (madeRcClaim, madeRcCert, madeRcElf) ← IO.ofExcept (CompileClaim.makeClaim rcCfg rcBytes rcJson)
   expect a (madeRcClaim == rcClaim && madeRcCert == rcCert && madeRcElf == rcElf &&
-      (CompileClaim.checkClaim rcCfg rcBytes rcJson madeRcClaim madeRcCert).isOk &&
-      !(CompileClaim.checkClaim rcCfg rcBytes rcJson { madeRcClaim with elfHash := badAddr } madeRcCert).isOk)
+      (IxCCTests.Recheck.Hostile.checkClaimFile rcCfg rcBytes rcJson madeRcClaim madeRcClaim.policy.stdRoute madeRcCert).isOk &&
+      !(IxCCTests.Recheck.Hostile.checkClaimFile rcCfg rcBytes rcJson { madeRcClaim with elfHash := badAddr } madeRcClaim.policy.stdRoute madeRcCert).isOk)
     "reverseList CompileClaim: makeClaim and checkClaim agree with produce/verifyBytes"
   pure s!"CompileClaim: zeroRc (gcd {gcdElf.size}B) and plainRc (reverseList {rcElf.size}B) verified end-to-end with wire commit and makeClaim/checkClaim; tampered claims rejected"
 
@@ -637,18 +634,18 @@ def sameObject (a : Assert) : IO (Array String) := do
 
 def roundTrip (a : Assert) (label : String) (inp : Input) : IO String := do
   let (c, art) ← compileIn label inp
-  let text := c.toText
-  let c' ← ofErr label fun _ => Cert.ofText text
-  expectEq a c'.toText text s!"{label}: the certificate's JSON does not round-trip"
+  let bytes := c.toBytes
+  let c' ← ofErr label fun _ => Cert.ofBytes bytes
+  expect a (c'.toBytes == bytes) s!"{label}: the certificate file does not round-trip"
   let art' ← ofErr label fun _ => run (Config.forInput {} inp) inp.program c'
   expect a (art'.object == art.object) s!"{label}: the parsed certificate makes a different object"
-  pure s!"{label}: {text.utf8ByteSize} bytes of JSON round-trip; the same object"
+  pure s!"{label}: a {bytes.size}-byte certificate file round-trips; the same object"
 
 def roundTrips (a : Assert) : IO (Array String) := do
   let mut out := #[]
   for name in benchNames do
     out := out.push (← roundTrip a name (← benchInput name))
-  out := out.push (← roundTrip a "k1" (← ingressFile k1Ixe k1Eqs (k1Roots.map (·.1))))
+  out := out.push (← roundTrip a "k1" (← ingressFile k1Ixe (k1Roots.map (·.1))))
   return out
 
 /-! ## Declines and rejections -/
@@ -669,10 +666,8 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
   let mut out := #[]
   -- the fallback route: no equations, so the middle end keeps closures, which the
   -- closures step removes (the defun part runs these objects natively)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile k1Eqs))
-  let noEqs := json.setObjVal! "equations" (Lean.Json.arr #[])
-  let noEqsFile := t.work / "k1-no-equations.json"
-  IO.FS.writeFile noEqsFile noEqs.pretty
+  let k1Addrs ← fixtureRootAddrs k1Ixe
+  let noEqs := Src.Hints.toK1Json { roots := k1Addrs, proposals := #[] }
   let bytes ← IO.FS.readBinFile k1Ixe
   for (root, _) in k1Roots do
     match compile {} bytes noEqs [root] with
@@ -681,9 +676,9 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
       expect a (Anf.Pipeline.residual art.anf).fns.isEmpty s!"fallback route {root}: a local function is left"
       out := out.push s!"fallback route {root}: compiled through the closures step ({art.object.size} bytes)"
     | .error e => expect a false s!"fallback route {root}: {e.render}, expected it to compile"
-  let code ← cli t ["compile", k1Ixe.toString, "--equations", noEqsFile.toString, "--root", "K1.fib",
-    "--uncertified", "-o", (t.work / "fallback.o").toString]
-  expectEq a code 0 "fallback route: the command line's exit code"
+  let code ← cli t ["compile", k1Ixe.toString, "--equations", (t.work / "unused.json").toString,
+    "--root", "K1.fib", "--uncertified", "-o", (t.work / "fallback.o").toString]
+  expectEq a code 2 "retired --equations flag: exit code"
   -- six parameters: declined before lowering; five are fine
   out := out.push (← expectErr a "six parameters" (checkParams { names := ["wide"] } (wide 6) [(0, 0)])
     .rt "rt.params")
@@ -698,12 +693,12 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
   | .ok _ => expect a false "six parameters without the check: the backend accepted it"
   out := out.push "  (without the check, stacking rejects the six-parameter wrapper: stacking.export)"
   -- names, certificates
-  out := out.push (← expectErr a "unknown root" (ingress bytes json ["K1.nope"]) .cli "cli.root")
-  out := out.push (← expectErr a "malformed certificate" (Cert.ofText "{\"format\": \"ixcc/cert/1\"}")
-    .cert "cert.parse")
-  out := out.push (← expectErr a "a certificate of another format" (Cert.ofText "{\"format\": \"x\"}")
+  out := out.push (← expectErr a "unknown root" (ingressAuto bytes ["K1.nope"]) .cli "cli.root")
+  out := out.push (← expectErr a "an empty certificate file" (Cert.ofBytes ByteArray.empty)
     .cert "cert.parse")
   let (gcdCert, _) ← compileIn "gcd" (← benchInput "gcd")
+  out := out.push (← expectErr a "a plain certificate file relabelled as the opt route"
+    (Cert.ofBytes (gcdCert.toBytes.set! 5 X86.Exe.Cert.Route.opt.toUInt8)) .cert "cert.parse")
   let tak ← benchInput "tak"
   out := out.push (← expectErr a "gcd's certificate on tak" (run (Config.forInput {} tak) tak.program gcdCert)
     .table "table.entry")
@@ -729,48 +724,26 @@ private def notePolicy (object : ByteArray) : Option (ByteArray × Nat × Nat) :
   | .ixir2 _ => none
 
 /-- The two-constructor enumeration program of `Hostile.enumEnv` (`main : Bool := idc true`), its
-`main` asserting `@[no_alloc]`: the closure's bytes and sidecar. -/
-def assertsCase : IO (ByteArray × Lean.Json) := do
+`main` asserting `@[no_alloc]`: the closure's bytes and root spec. -/
+def assertsCase : IO (ByteArray × String) := do
   let b := IxCCTests.Recheck.Hostile.base (← IxCCTests.Support.Bound.loadBase) 2
   let asserted : IxCC.Ixon.V3.ConstantInfo :=
     .defn { kind := .defn, safety := .safe, asserts := { alloc := .noAlloc }, lvls := 0
             typ := IxCCTests.Recheck.Hostile.enumC, value := .app (.ref 1 #[]) (.ref 2 #[]) }
   let (e, main) := IxCCTests.IxonV3.Builder.store b.env
     ⟨asserted, #[], #[b.enumI, b.idc, b.ctors[1]!], #[], #[]⟩
-  pure (IxCCTests.Recheck.Hostile.bytes e, IxCCTests.Recheck.Hostile.sidecar [("main", main)])
-
-/-- Build a self-contained test `CompiledBigNatLib` (`ixcc/bignat-compiled/1` JSON)
-for offline certified `--bignat` CLI & `verify-exe` tests (zero external `ix` required). -/
-private def mkTestCompiledBigNatLib (smallTag : Nat := 0) : IxCC.Rt.BigNat.CompiledBigNatLib :=
-  let coreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
-    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
-    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
-    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
-  let funcs : List IxCC.Lir.Func := coreOps.map fun (op, arity) =>
-    { name := s!"cli_test_bn_{op.key}"
-      params := List.range arity
-      results := 1
-      blocks := #[{ term := .ret [.imm 1] }]
-      conv := .internal }
-  let entries : List (IxCC.BigNat.Bootstrap.SlowPathOp × IxCC.Lir.FunId) :=
-    coreOps.zipIdx.map fun ((op, _), i) => (op, i)
-  { funcs, entries, smallTag, bigTag := 1, smallFieldRep := .obj,
-    optNoneTag := 0, optSomeTag := 1, boolFalseTag := 0, boolTrueTag := 1,
-    rawNatOverflowCount := 0 }
+  pure (IxCCTests.Recheck.Hostile.bytes e, s!"main={main}")
 
 /-- `ixcc` failing closed, in process (or the binary with `--bin`):
-* **retired `--uncertified` & certified `--opt` / `--bignat` modes**: `--uncertified` (alone,
-  with `--opt`, or with `--bignat`) is refused (exit 2, naming retirement); certified `--opt`
-  (`(1, 2)` note) and certified `--bignat` / `--bignat --opt` (`(4, 1)` / `(4, 2)` notes, ZERO
-  `uncertifiedPolicyBit`) compile cleanly with `--emit-cert`, `check-cert` (offline & with
-  `--bignat-lib`, rejecting mismatched libraries with exit 3), `--exe --embed-cert` (Mode `0x01`
-  and `0x02`), and `verify-exe`; `@[no_alloc]` assertions are checked on all modes including
-  certified `--bignat` and `--bignat --opt`;
+* **certification levels**: certified `--opt` (`(1, 2)` note) compiles cleanly with
+  `--emit-cert`, `check-cert`, `--exe --embed-cert` (Mode `0x01` and `0x02`), and `verify-exe`;
+  `--bignat` is an unknown option (exit 2); `@[no_alloc]` assertions are checked with and
+  without `--opt`, and refused on `--nat-cells`, which checks none (`assert.route`);
 * **all or nothing, exit statuses**: a run declined after the object was computed (`--machine`
   on a one-parameter root), a usage error (a missing closure, `--root` naming nothing) and a
-  rejection (another program's certificate, `check-cert` and `compile --cert`) each write nothing
-  and remove the stale outputs they would have replaced; two outputs naming one file, or an output
-  naming an input, are usage errors that leave the input intact; the outcome of each code
+  rejection (another program's certificate, `check-cert` and `compile --cert`) each write nothing,
+  leave the pre-existing files at their output paths unchanged and create no new output (the
+  `m-fresh` outputs); two outputs naming one file, or an output naming an input, are usage errors that leave the input intact; the outcome of each code
   (`Cli.classify`) and the exit statuses the usage text lists;
 * **`--embed-cert`**: `Scalar.factorial`'s executable (refused by `verify-exe`'s KF-4 until the
   seed-closure check submitted its closure in check order) and `fib`'s are verified, print their
@@ -784,8 +757,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   IO.FS.createDirAll w
   let has := fun (s needle : String) => (s.splitOn needle).length > 1
   let fibIxe := (benchIxe "fib").toString
-  let fibEqs := (benchEqs "fib").toString
-  let fib := [fibIxe, "--equations", fibEqs, "--root", "entry"]
+  let fibRoots ← rootArgsFor (benchIxe "fib") ["entry"]
+  let fib := [fibIxe] ++ fibRoots
   let stale := fun (fs : List FilePath) => fs.forM fun f => IO.FS.writeFile f "stale"
   let noneLeft := fun (label : String) (fs : List FilePath) => fs.forM fun f => do
     expect a (!(← f.pathExists)) s!"{label}: {f} is left behind"
@@ -793,124 +766,112 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     let ok ← if ← f.pathExists then pure ((← IO.FS.readBinFile f) == "stale".toUTF8) else pure false
     expect a ok s!"{label}: pre-existing {f} was deleted or modified on failure"
   let mut out := #[]
-  -- A. S7-5 default grounded `--certified`, `--shape-only` (`--opt`), and `--uncertified` (`--bignat`) modes
+  -- A. certification levels: `--grounded` by default with and without `--opt`; `--grounded`
+  -- fails closed on `--machine`; `--bignat` is an unknown option
   for (flags, needle) in [
-      (["--opt"], "refuses --opt"),
-      (["--bignat"], "refuses --bignat"),
-      (["--shape-only", "--bignat"], "refuses --bignat"),
+      (["--opt", "--grounded", "--machine", "--exe", (w / "refused.exe").toString], "refuses --machine"),
+      (["--bignat"], "unknown option --bignat"),
       (["--certified", "--uncertified"], "conflicting")] do
     let obj := w / "refused.o"
     let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["-o", obj.toString])
     expectEq a code 2 s!"{flags}: exit code"
     expect a (has msg needle) s!"{flags}: the refusal does not say {needle}: {msg}"
     noneLeft s!"{flags}" [obj]
-  let certObj := w / "fib.o"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", certObj.toString])
-  expectEq a code 0 s!"fib (default grounded): exit code ({msg})"
-  expect a (has msg "certification: grounded") s!"fib: default compile missing grounded status: {msg}"
+  -- `thread-exe` is refused; `--check-ct` / `--split-recheck` need `--experimental`
+  for args in [["thread-exe", "--obj", (w / "worker.o").toString, "-o", (w / "t.elf").toString],
+      ["thread-exe", "verify", (w / "t.elf").toString], ["threads", "--help"]] do
+    let (code, msg) ← cliCapture t args
+    expectEq a code 2 s!"{args}: exit code ({msg})"
+    expect a (has msg "thread-exe is not available") s!"{args}: the refusal does not say why: {msg}"
+    expect a (!(← (w / "t.elf").pathExists)) s!"{args}: wrote an executable"
+  for flag in ["--check-ct", "--split-recheck"] do
+    let obj := w / "experimental.o"
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ [flag, "-o", obj.toString])
+    expectEq a code 2 s!"{flag} without --experimental: exit code"
+    expect a (has msg "pass --experimental") s!"{flag} without --experimental: {msg}"
+    noneLeft s!"{flag}" [obj]
+    -- fib branches on its argument, so `--check-ct` rejects it (exit 3); either way the run says
+    -- the result is advisory
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--experimental", flag, "-o", obj.toString])
+    expectEq a code (if flag == "--check-ct" then 3 else 0) s!"{flag} --experimental: exit code ({msg})"
+    expect a (has msg "advisory and not covered") s!"{flag} --experimental must say it is advisory: {msg}"
+  for (label, flags) in [("zero-RC", ["--opt", "--grounded"]), ("plain-RC", ["--opt", "--grounded", "--rc", "on"])] do
+    let gOptExe := w / "fib.opt.grounded.exe"
+    let (code, msg) ← cliCapture t (["compile"] ++ fib ++ flags ++ ["--exe", gOptExe.toString, "--embed-cert"])
+    expectEq a code 0 s!"fib {flags} ({label}): exit code ({msg})"
+    expect a (has msg "certification: grounded") s!"fib {flags}: status line must state grounded: {msg}"
+    let (code, msg) ← cliCapture t ["verify-exe", gOptExe.toString, "--grounded"]
+    expectEq a code 0 s!"fib {flags} verify-exe --grounded: exit code ({msg})"
+  let certObj := w / "fib.noopt.o"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--no-opt", "-o", certObj.toString])
+  expectEq a code 0 s!"fib --no-opt (default grounded): exit code ({msg})"
+  expect a (has msg "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level")
+    s!"fib --no-opt: a scalar object states its object-level grounding: {msg}"
+  expect a (!has msg "uncertified") s!"fib --no-opt: a certified compile printed an uncertified line: {msg}"
   let optObj := w / "fib.opt.o"
   let optExe := w / "fib.opt.exe"
-  let optCert := w / "fib.opt.cert.json"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--opt", "--shape-only", "-o", optObj.toString,
+  let optCert := w / "fib.opt.cert"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", optObj.toString,
     "--exe", optExe.toString, "--embed-cert", "--emit-cert", optCert.toString])
-  expectEq a code 0 s!"fib --opt --shape-only --embed-cert: exit code ({msg})"
-  expect a (has msg "grounding not run") s!"fib --opt --shape-only: status line must state grounding not run: {msg}"
+  expectEq a code 0 s!"fib (default opt, default grounded) --embed-cert: exit code ({msg})"
+  expect a (!has msg "uncertified") s!"fib (default opt): certified compile printed uncertified line: {msg}"
+  expect a (has msg "certification: grounded" && !has msg "grounding not run")
+    s!"fib (default opt): status line must state grounded: {msg}"
   let (chkCode, chkMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", optCert.toString])
-  expectEq a chkCode 0 s!"fib --opt check-cert: exit code ({chkMsg})"
-  let (verDownCode, _) ← cliCapture t ["verify-exe", optExe.toString]
-  expectEq a verDownCode 3 "fib --opt verify-exe without --shape-only rejects .shaped exe (anti-downgrade, exit 3)"
-  let (verCode, verMsg) ← cliCapture t ["verify-exe", optExe.toString, "--shape-only"]
-  expectEq a verCode 0 s!"fib --opt verify-exe --shape-only: exit code ({verMsg})"
-  expect a (has verMsg "grounding not run") s!"fib --opt verify-exe --shape-only status: {verMsg}"
+  expectEq a chkCode 0 s!"fib (default opt) check-cert: exit code ({chkMsg})"
+  let (verCode, verMsg) ← cliCapture t ["verify-exe", optExe.toString]
+  expectEq a verCode 0 s!"fib (default opt) verify-exe: exit code ({verMsg})"
+  expect a (has verMsg "certification: grounded") s!"fib (default opt) verify-exe status: {verMsg}"
+  let (verGCode, verGMsg) ← cliCapture t ["verify-exe", optExe.toString, "--grounded"]
+  expectEq a verGCode 0 s!"fib (default opt) verify-exe --grounded: exit code ({verGMsg})"
+  let (verShCode, verShMsg) ← cliCapture t ["verify-exe", optExe.toString, "--shape-only"]
+  expectEq a verShCode 0 s!"fib --opt verify-exe --shape-only: exit code ({verShMsg})"
+  expect a (has verShMsg "certification: grounded")
+    s!"fib --opt verify-exe --shape-only enforces the recorded grounded level: {verShMsg}"
+  let shOptExe := w / "fib.opt.shaped.exe"
+  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--shape-only", "--exe", shOptExe.toString, "--embed-cert"])
+  expectEq a code 0 s!"fib --shape-only --embed-cert: exit code ({msg})"
+  let (verDownCode, _) ← cliCapture t ["verify-exe", shOptExe.toString, "--grounded"]
+  expectEq a verDownCode 3 "fib --shape-only verify-exe --grounded rejects .shaped exe (anti-downgrade, exit 3)"
+  let (verShDefCode, verShDefMsg) ← cliCapture t ["verify-exe", shOptExe.toString]
+  expect a (verShDefCode == 3 && has verShDefMsg "carries certification level shaped")
+    s!"fib --shape-only: default verify-exe (grounded) refuses the shaped exe: {verShDefMsg}"
+  let (verShOnlyCode, verShOnlyMsg) ← cliCapture t ["verify-exe", shOptExe.toString, "--shape-only"]
+  expect a (verShOnlyCode == 0 && has verShOnlyMsg "certification: shaped" &&
+      has verShOnlyMsg "grounding not run")
+    s!"fib --shape-only verify-exe --shape-only reports shaped: {verShOnlyMsg}"
   let certNote := notePolicy (← IO.FS.readBinFile certObj)
   let optNote := notePolicy (← IO.FS.readBinFile optObj)
-  expect a (certNote.map (·.2) == some (1, 1)) s!"fib: the certified note's words are {certNote.map (·.2)}"
+  expect a (certNote.map (·.2) == some (1, 1)) s!"fib --no-opt: the certified note's words are {certNote.map (·.2)}"
   expect a (optNote.map (·.2) == some (1, 2))
-    s!"fib --opt: the note's words are {optNote.map (·.2)}, not (1, 2)"
+    s!"fib (default opt): the note's words are {optNote.map (·.2)}, not (1, 2)"
   let exeBytes ← IO.FS.readBinFile optExe
   match certNote, optNote with
   | some (certDesc, _), some (optDesc, _) =>
     expect a (hasBytes exeBytes optDesc && !hasBytes exeBytes certDesc)
-      "fib --opt: the executable does not carry the certified opt note alone"
+      "fib (default opt): the executable does not carry the certified opt note alone"
     expectEq a (certDesc.size, (certDesc.extract 0 (certDesc.size - 8)) == optDesc.extract 0 (optDesc.size - 8))
       (optDesc.size, true) "fib: the notes differ outside their policy words"
   | _, _ => expect a false "fib: a note could not be read"
-  -- `--bignat` and `--bignat --opt` under explicit `--uncertified` with `--emit-cert`, `check-cert`, `--embed-cert`, `verify-exe`
-  let bnLibPath := w / "test-bignat-lib.json"
-  let bnLibAltPath := w / "test-bignat-lib-alt.json"
-  IO.FS.writeFile bnLibPath
-    (IxCC.Recheck.BigNatReplay.Codec.compiledLibFileJson (mkTestCompiledBigNatLib 0)).compress
-  IO.FS.writeFile bnLibAltPath
-    (IxCC.Recheck.BigNatReplay.Codec.compiledLibFileJson (mkTestCompiledBigNatLib 2)).compress
-  let bnObj := w / "fib.bn.o"
-  let bnExe := w / "fib.bn.exe"
-  let bnCert := w / "fib.bn.cert.json"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString,
-    "-o", bnObj.toString, "--exe", bnExe.toString, "--embed-cert", "--emit-cert", bnCert.toString])
-  expectEq a code 0 s!"fib --bignat --uncertified --embed-cert: exit code ({msg})"
-  expect a (has msg "replay-only") s!"fib --bignat --uncertified: status line must state replay-only: {msg}"
-  let bnNote := notePolicy (← IO.FS.readBinFile bnObj)
-  let bnPol : Nat := ((1 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
-  expect a (bnNote.map (·.2) == some (4, bnPol))
-    s!"fib --bignat: certified note words are {bnNote.map (·.2)}, expected (4, {bnPol})"
-  let (chkBn, chkBnMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", bnCert.toString])
-  expectEq a chkBn 3 s!"fib --bignat check-cert (without --bignat-lib fails closed): exit code ({chkBnMsg})"
-  expect a (has chkBnMsg "exe.cert.bignat") s!"fib --bignat check-cert unpinned code: {chkBnMsg}"
-  let (chkBnNoUncert, chkBnNoUncertMsg) ← cliCapture t (["check-cert"] ++ fib ++
-    ["--cert", bnCert.toString, "--bignat-lib", bnLibPath.toString])
-  expectEq a chkBnNoUncert 2 s!"fib --bignat check-cert --bignat-lib without --uncertified refused: exit code ({chkBnNoUncertMsg})"
-  let (chkBnMatch, chkBnMatchMsg) ← cliCapture t (["check-cert"] ++ fib ++
-    ["--cert", bnCert.toString, "--uncertified", "--bignat-lib", bnLibPath.toString])
-  expectEq a chkBnMatch 0 s!"fib --bignat check-cert --uncertified (matching --bignat-lib): exit code ({chkBnMatchMsg})"
-  let (chkBnBad, chkBnBadMsg) ← cliCapture t (["check-cert"] ++ fib ++
-    ["--cert", bnCert.toString, "--uncertified", "--bignat-lib", bnLibAltPath.toString])
-  expectEq a chkBnBad 3 s!"fib --bignat check-cert --uncertified (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
-  expect a (has chkBnBadMsg "exe.cert.bignat" && has chkBnBadMsg "does not match trusted library digest")
-    s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
-  let (verBnUnpin, verBnUnpinMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--uncertified"]
-  expectEq a verBnUnpin 3 s!"fib --bignat verify-exe --uncertified (without --bignat-lib fails closed): exit code ({verBnUnpinMsg})"
-  let (verBn, verBnMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a verBn 0 s!"fib --bignat verify-exe --uncertified: exit code ({verBnMsg})"
-  expect a (has verBnMsg "bignat: lib-pinned partial replay (ixcc/bignat-cert/1" && has verBnMsg "replay-only")
-    s!"fib --bignat verify-exe line: {verBnMsg}"
-  let bnOptObj := w / "fib.bnopt.o"
-  let bnOptExe := w / "fib.bnopt.exe"
-  let bnOptCert := w / "fib.bnopt.cert.json"
-  let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--opt", "--uncertified",
-    "--bignat-lib", bnLibPath.toString, "-o", bnOptObj.toString,
-    "--exe", bnOptExe.toString, "--embed-cert", "--cert-mode", "02", "--emit-cert", bnOptCert.toString])
-  expectEq a code 0 s!"fib --bignat --opt --uncertified --embed-cert --cert-mode 02: exit code ({msg})"
-  let bnOptNote := notePolicy (← IO.FS.readBinFile bnOptObj)
-  let bnOptPol : Nat := ((2 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
-  expect a (bnOptNote.map (·.2) == some (4, bnOptPol))
-    s!"fib --bignat --opt: certified note words are {bnOptNote.map (·.2)}, expected (4, {bnOptPol})"
-  let (chkBnOpt, chkBnOptMsg) ← cliCapture t (["check-cert"] ++ fib ++
-    ["--cert", bnOptCert.toString, "--uncertified", "--bignat-lib", bnLibPath.toString])
-  expectEq a chkBnOpt 0 s!"fib --bignat --opt check-cert --uncertified: exit code ({chkBnOptMsg})"
-  let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a verBnOpt 0 s!"fib --bignat --opt verify-exe --uncertified (mode 0x02): exit code ({verBnOptMsg})"
-  out := out.push "S7-5 certification levels: default grounded refuses --opt/--bignat; --shape-only --opt (1,2), \
-    --uncertified --bignat (4,1) & --bignat --opt (4,2) pass --emit-cert/check-cert/verify-exe with honest level reporting"
-  -- a definition assertion: checked across all modes (--shape-only, --opt --shape-only, --bignat --uncertified, --bignat --opt --uncertified)
-  let (asBytes, asJson) ← assertsCase
+  out := out.push "certification levels: grounded by default (zero-RC and plain-RC --opt), --grounded \
+    refuses --machine, --bignat is an unknown option; \
+    --no-opt grounded (1,1), default opt shaped (1,2)"
+  -- a definition assertion: checked across all modes (--no-opt --shape-only, --shape-only (opt))
+  let (asBytes, asRoot) ← assertsCase
   let asIxe := w / "asserts.ixe"
-  let asEqs := w / "asserts.equations.json"
   IO.FS.writeBinFile asIxe asBytes
-  IO.FS.writeFile asEqs asJson.pretty
-  let asserted := [asIxe.toString, "--equations", asEqs.toString]
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--shape-only", "-o", (w / "asserts.o").toString])
-  expectEq a code 0 s!"@[no_alloc] main --shape-only: compile ({msg})"
+  let asserted := [asIxe.toString, "--root", asRoot]
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--no-opt", "--shape-only", "-o", (w / "asserts.o").toString])
+  expectEq a code 0 s!"@[no_alloc] main --no-opt --shape-only: compile ({msg})"
   let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--opt", "--shape-only", "-o", (w / "asserts.opt.o").toString])
   expectEq a code 0 s!"@[no_alloc] main --opt --shape-only: compile ({msg})"
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString,
-    "-o", (w / "asserts.bn.o").toString])
-  expectEq a code 0 s!"@[no_alloc] main --bignat --uncertified: compile ({msg})"
-  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--bignat", "--opt", "--uncertified",
-    "--bignat-lib", bnLibPath.toString, "-o", (w / "asserts.bnopt.o").toString])
-  expectEq a code 0 s!"@[no_alloc] main --bignat --opt --uncertified: compile ({msg})"
-  out := out.push "definition assertions: @[no_alloc] main checked and accepted on --shape-only, --opt, \
-    --bignat, and --bignat --opt"
-  -- B. all or nothing (preserving pre-existing files on failure), and the exit statuses
+  let ncOut := w / "asserts.nc.o"
+  let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--nat-cells", "--replay-only", "-o", ncOut.toString])
+  expect a (code == 1 && has msg "assert.route" && !(← ncOut.pathExists))
+    s!"@[no_alloc] main --nat-cells --replay-only: refused, the route checks no assertions ({code}: {msg})"
+  out := out.push "definition assertions: @[no_alloc] main checked and accepted on --shape-only and --opt; \
+    refused on --nat-cells (assert.route)"
+  -- B. all or nothing (pre-existing files untouched on failure), and the exit statuses
   let mOuts := [w / "m.o", w / "m.exe", w / "m.cert", w / "m.sig"]
   stale mOuts
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["-o", (w / "m.o").toString, "--exe", (w / "m.exe").toString,
@@ -924,19 +885,19 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   noneLeft "declined with fresh outputs" mFresh
   let uOuts := [w / "u.o", w / "u.cert"]
   stale uOuts
-  let (code, _) ← cliCapture t ["compile", (w / "missing.ixe").toString, "--equations", fibEqs,
-    "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString]
+  let (code, _) ← cliCapture t (["compile", (w / "missing.ixe").toString] ++ fibRoots ++
+    ["-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString])
   expectEq a code 2 "a missing closure: exit code"
   preserved "a missing closure" uOuts
-  let (code, _) ← cliCapture t (["compile", fibIxe, "--equations", fibEqs, "--root", "nosuch",
+  let (code, _) ← cliCapture t (["compile", fibIxe, "--root", "nosuch",
     "-o", (w / "u.o").toString, "--emit-cert", (w / "u.cert").toString])
   expectEq a code 2 "--root naming no root: exit code"
   preserved "--root naming no root" uOuts
   let gcdCert := w / "gcd.cert"
-  let (code, _) ← cliCapture t ["compile", (benchIxe "gcd").toString, "--equations", (benchEqs "gcd").toString,
-    "-o", (w / "gcd.o").toString, "--emit-cert", gcdCert.toString]
+  let (code, _) ← cliCapture t (["compile", (benchIxe "gcd").toString] ++ (← rootArgsFor (benchIxe "gcd") []) ++
+    ["-o", (w / "gcd.o").toString, "--emit-cert", gcdCert.toString])
   expectEq a code 0 "gcd: exit code"
-  let tak := [(benchIxe "tak").toString, "--equations", (benchEqs "tak").toString]
+  let tak := [(benchIxe "tak").toString] ++ (← rootArgsFor (benchIxe "tak") [])
   let (code, msg) ← cliCapture t (["check-cert"] ++ tak ++ ["--cert", gcdCert.toString])
   expectEq a code 3 s!"check-cert of gcd's certificate on tak: exit code ({msg})"
   let rOuts := [w / "r.o", w / "r.sig"]
@@ -947,8 +908,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   preserved "a rejected certificate" rOuts
   let copy := w / "in.ixe"
   IO.FS.writeBinFile copy (← IO.FS.readBinFile (benchIxe "fib"))
-  for args in [["compile", copy.toString, "--equations", fibEqs, "-o", copy.toString],
-      ["compile", fibIxe, "--equations", fibEqs, "-o", (w / "c.o").toString, "--emit-cert", (w / "./c.o").toString]] do
+  for args in [["compile", copy.toString] ++ fibRoots ++ ["-o", copy.toString],
+      ["compile"] ++ fib ++ ["-o", (w / "c.o").toString, "--emit-cert", (w / "./c.o").toString]] do
     let (code, msg) ← cliCapture t args
     expectEq a code 2 s!"{args}: exit code ({msg})"
   expect a ((← IO.FS.readBinFile copy) == (← IO.FS.readBinFile (benchIxe "fib")))
@@ -956,7 +917,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let err := fun (code : String) => ({ stage := .cli, code, message := "" } : Err)
   let cases : List (Cli.Outcome × String × Cli.Outcome) := [(.declined, "rt.internal", .internal),
     (.rejected, "cli.read", .usage), (.rejected, "assert.no_alloc", .declined),
-    (.rejected, "table.entry", .rejected), (.declined, "erase-string", .declined)]
+    (.rejected, "table.entry", .rejected), (.declined, "erase-const-kind", .declined)]
   for (k, code, want) in cases do
     expect a (Cli.classify k (err code) == want) s!"classify {repr k} {code}"
   let outcomes : List Cli.Outcome := [.declined, .usage, .rejected, .internal]
@@ -967,16 +928,17 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     "the usage text does not list the exit statuses"
   out := out.push "all or nothing: declined (exit 1), usage (exit 2: missing closure, --root naming nothing, \
     clashing outputs, an output naming the input) and rejected (exit 3: check-cert, compile --cert) runs \
-    leave no output, stale ones removed; classify and the exit-status table"
+    write nothing and leave pre-existing outputs untouched; classify and the exit-status table"
   -- C. --embed-cert runs the executable verifier on its bytes. `Scalar.factorial`'s executable,
   -- which the seed-closure check (KF-4) refused until that check submitted its closure in check
   -- order (`CompileClaim/Closure.lean`), is verified, and every output is written over the stale one
   let scalar : FilePath := "fixtures/corpus/phase1-scalar"
+  let scalarIxe := scalar / "scalar.ixe"
   let fOuts := [w / "fact.exe", w / "fact.o", w / "fact.cert"]
   stale fOuts
-  let (code, msg) ← cliCapture t ["compile", (scalar / "scalar.ixe").toString, "--equations",
-    (scalar / "scalar.equations.json").toString, "--root", "Scalar.factorial", "--exe", (w / "fact.exe").toString,
-    "--embed-cert", "-o", (w / "fact.o").toString, "--emit-cert", (w / "fact.cert").toString]
+  let (code, msg) ← cliCapture t (["compile", scalarIxe.toString] ++
+    (← rootArgsFor scalarIxe ["Scalar.factorial"]) ++ ["--exe", (w / "fact.exe").toString,
+    "--embed-cert", "-o", (w / "fact.o").toString, "--emit-cert", (w / "fact.cert").toString])
   expectEq a code 0 s!"Scalar.factorial --exe --embed-cert: exit code ({msg})"
   expect a (has msg "executable certificate verified: target ")
     s!"Scalar.factorial --embed-cert: no claim line: {msg}"
@@ -990,30 +952,31 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let gcdInp ← benchInput "gcd"
   let takInp ← benchInput "tak"
   let (gcdC, gcdArt) ← compileIn "gcd" gcdInp
-  match Exe.Cert.policyOfArtifact (Config.forInput {} gcdInp) gcdInp gcdArt false gcdC.toText with
+  match Exe.Cert.policyOfArtifact (Config.forInput {} gcdInp) gcdInp gcdArt (.plain gcdC) with
   | .ok p => expect a (p == .zeroRc) s!"gcd: the claim's policy is {repr p}"
   | .error e => expect a false s!"gcd: the claim's policy refused: {e.render}"
-  match Exe.Cert.policyOfArtifact (Config.forInput {} takInp) takInp gcdArt false gcdC.toText with
+  match Exe.Cert.policyOfArtifact (Config.forInput {} takInp) takInp gcdArt (.plain gcdC) with
   | .ok p => expect a false s!"a refused contract recheck labelled the claim {repr p}"
   | .error e => expect a (e.code == "exe.cert.policy") s!"a refused contract recheck: {e.render}"
   let fibInp ← benchInput "fib"
   let fibCfg := Config.forInput {} fibInp
-  match Cli.compileText .off fibCfg fibInp with
-  | .ok (text, cc, art) =>
-    let r ← (Cli.embedCertified fibCfg fibInp [] cc text art .plain {} ByteArray.empty ByteArray.empty
-      Src.KernelFront.defaultLimits (verify := fun _ => .error (Exe.err "exe.cert.trailer" "refused"))).run
+  match Cli.compileCert .off fibCfg fibInp with
+  | .ok (certBytes, cc, art) =>
+    let r := Cli.embedCertifiedWith (fun _ => .error (Exe.err "exe.cert.trailer" "refused"))
+      fibCfg fibInp [] cc certBytes art .plain {} ByteArray.empty ByteArray.empty
+      X86.Exe.Cert.modeRecheck .replayOnly false ByteArray.empty
     match r with
     | .error f =>
       expect a (f.outcome == .rejected && f.err.code == "exe.cert.trailer")
         s!"--embed-cert with a refusing verifier: {repr f.outcome} {f.err.render}"
     | .ok _ => expect a false "--embed-cert wrote what its verifier refused"
-  | .error e => expect a false s!"fib: compileText: {e.render}"
+  | .error e => expect a false s!"fib: compileCert: {e.render}"
   out := out.push "--embed-cert: Scalar.factorial (once refused by KF-4) and fib verified, their claims \
     printed and their outputs written; a refused policy recheck an error, not immortal; a refusing \
     verifier a rejection with nothing written"
   -- D. verify-exe states what it verified, and checks what it is told to expect
-  let fibRoots ← sidecarRootsOf (benchEqs "fib")
-  let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: no sidecar root")
+  let fibRoots ← fixtureRootAddrs (benchIxe "fib")
+  let some (fibAddr, _) := fibRoots[0]? | throw (IO.userError "fib: no recorded root")
   let envRoot := (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv (← IO.FS.readBinFile (benchIxe "fib")))).root
   let other := toString (IxCC.Ixon.Address.replicate 7)
   let (code, msg) ← cliCapture t ["verify-exe", fibExe.toString]
@@ -1042,80 +1005,81 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
 /-- The command line's parser, its IR dumps, statistics and signatures
 (the parts `compile` prints). -/
 def reports (a : Assert) : IO (Array String) := do
-  let base := ["compile", "c.ixe", "--equations", "e.json", "-o", "o.o"]
+  let base := ["compile", "c.ixe", "-o", "o.o"]
   match IxCC.Cli.parse (base ++ ["--root", "A", "--root", "B", "--dump-ir", "all", "--stats"]) with
-  | .ok o => expect a (o.roots == ["A", "B"] && o.dumps == IxCC.Cli.dumpLevels && o.stats && o.rc == .off && !o.opt && !o.bignat && o.certLevel == .grounded) "parse"
+  | .ok o => expect a (o.roots == ["A", "B"] && o.dumps == IxCC.Cli.dumpLevels && o.stats &&
+      o.rc == .auto && !o.rcExplicit && o.opt && !o.optExplicit &&
+      !o.splitRecheck && !o.checkCt && o.effectiveCertLevel == .grounded && !o.certLevelExplicit) "parse"
   | .error e => expect a false s!"parse: {e}"
+  match IxCC.Cli.parse (base ++ ["--no-opt"]) with
+  | .ok o => expect a (!o.opt && o.optExplicit && o.effectiveCertLevel == .grounded) "parse --no-opt"
+  | .error e => expect a false s!"parse --no-opt: {e}"
+  match IxCC.Cli.parse (base ++ ["--experimental", "--split-recheck", "--check-ct"]) with
+  | .ok o => expect a (o.splitRecheck && o.checkCt && o.experimental) "parse --experimental --split-recheck --check-ct"
+  | .error e => expect a false s!"parse --experimental --split-recheck --check-ct: {e}"
+  match IxCC.Cli.parse (base ++ ["--opt"]) with
+  | .ok o => expect a (o.opt && o.effectiveCertLevel == .grounded) "parse --opt"
+  | .error e => expect a false s!"parse --opt: {e}"
   match IxCC.Cli.parse (base ++ ["--opt", "--shape-only"]) with
-  | .ok o => expect a (o.opt && o.certLevel == .shaped) "parse --opt --shape-only"
+  | .ok o => expect a (o.opt && o.effectiveCertLevel == .shaped) "parse --opt --shape-only"
   | .error e => expect a false s!"parse --opt --shape-only: {e}"
-  match IxCC.Cli.parse (base ++ ["--opt", "--strict-shape", "--emit-cert", "c.json"]) with
-  | .ok o => expect a (o.opt && o.certLevel == .shaped && o.emitCert == some "c.json") "parse --opt --strict-shape --emit-cert"
+  match IxCC.Cli.parse (base ++ ["--opt", "--strict-shape", "--emit-cert", "c.cert"]) with
+  | .ok o => expect a (o.opt && o.effectiveCertLevel == .shaped && o.emitCert == some "c.cert") "parse --opt --strict-shape --emit-cert"
   | .error e => expect a false s!"parse --opt --strict-shape --emit-cert: {e}"
   match IxCC.Cli.parse (base ++ ["--exe", "a.out", "--opt", "--shape-only", "--embed-cert"]) with
-  | .ok o => expect a (o.opt && o.embedCert && o.certLevel == .shaped) "parse --exe --opt --shape-only --embed-cert"
+  | .ok o => expect a (o.opt && o.embedCert && o.effectiveCertLevel == .shaped) "parse --exe --opt --shape-only --embed-cert"
   | .error e => expect a false s!"parse --exe --opt --shape-only --embed-cert: {e}"
-  match IxCC.Cli.parse (base ++ ["--bignat", "--opt", "--uncertified", "--bignat-lib", "b.json", "--emit-cert", "c.json"]) with
-  | .ok o => expect a (o.bignat && o.opt && o.certLevel == .replayOnly && o.bignatLib == some "b.json" && o.emitCert == some "c.json") "parse --bignat --uncertified"
-  | .error e => expect a false s!"parse --bignat --uncertified: {e}"
-  match IxCC.Cli.parse (base ++ ["--exe", "a.out", "--bignat", "--replay-only", "--embed-cert", "--cert-mode", "02"]) with
-  | .ok o => expect a (o.bignat && o.embedCert && o.certLevel == .replayOnly && o.certMode == IxCC.X86.Exe.Cert.modeSuccinct) "parse --bignat --replay-only --embed-cert"
-  | .error e => expect a false s!"parse --bignat --replay-only --embed-cert: {e}"
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--uncertified", "--bignat-lib", "b.json"] with
-  | .ok o => expect a (o.cert == some "c.json" && o.certLevel == .replayOnly && o.bignatLib == some "b.json") "parse check-cert --uncertified --bignat-lib"
-  | .error e => expect a false s!"parse check-cert --uncertified --bignat-lib: {e}"
   let addr := toString (IxCC.Ixon.Address.replicate 9)
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--replay-only", "--expect-bignat-digest", addr] with
-  | .ok o => expect a (o.cert == some "c.json" && o.certLevel == .replayOnly && o.expectBigNatDigest == some (IxCC.Ixon.Address.replicate 9)) "parse check-cert --replay-only --expect-bignat-digest"
-  | .error e => expect a false s!"parse check-cert --replay-only --expect-bignat-digest: {e}"
   match IxCC.Cli.parse ["verify-exe", "a.out", "--expect-target", addr, "--expect-env", addr] with
   | .ok o => expect a (o.expectTarget == some (IxCC.Ixon.Address.replicate 9) &&
       o.expectEnv == some (IxCC.Ixon.Address.replicate 9)) "parse verify-exe --expect-target --expect-env"
   | .error e => expect a false s!"parse verify-exe --expect-target --expect-env: {e}"
-  -- optional `--equations`: `compile` and `check-cert` parse cleanly without `--equations`
+  -- `compile` and `check-cert` parse cleanly with auto-hints (no `--equations`)
   match IxCC.Cli.parse ["compile", "c.ixe", "-o", "o.o"] with
-  | .ok o => expect a (o.equations.isNone && o.out == some "o.o") "parse compile without --equations"
-  | .error e => expect a false s!"parse compile without --equations: {e}"
+  | .ok o => expect a (o.out == some "o.o") "parse compile"
+  | .error e => expect a false s!"parse compile: {e}"
   match IxCC.Cli.parse ["compile", "c.ixe", "--root", "entry", "-o", "o.o"] with
-  | .ok o => expect a (o.equations.isNone && o.roots == ["entry"]) "parse compile --root without --equations"
-  | .error e => expect a false s!"parse compile --root without --equations: {e}"
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.json"] with
-  | .ok o => expect a (o.equations.isNone && o.cert == some "c.json") "parse check-cert without --equations"
-  | .error e => expect a false s!"parse check-cert without --equations: {e}"
+  | .ok o => expect a (o.roots == ["entry"]) "parse compile --root"
+  | .error e => expect a false s!"parse compile --root: {e}"
   -- a certificate fixes the RC policy: `check-cert` parses without `--rc`, and refuses it (below)
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json"] with
-  | .ok o => expect a (o.cert.isSome && !o.rcExplicit) "parse check-cert"
+  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.cert"] with
+  | .ok o => expect a (o.cert == some "c.cert" && !o.rcExplicit) "parse check-cert"
   | .error e => expect a false s!"parse check-cert: {e}"
   for (flag, mode) in [("off", IxCC.Cli.RcMode.off), ("on", .on), ("auto", .auto)] do
     match IxCC.Cli.parse (base ++ ["--rc", flag]) with
     | .ok o => expect a (o.rc == mode) s!"parse --rc {flag}"
     | .error e => expect a false s!"parse --rc {flag}: {e}"
-  for bad in [["compile", "c.ixe"], ["compile", "c.ixe", "--equations", "e.json"], ["check-cert", "c.ixe",
-      "--equations", "e.json"], base ++ ["--dump-ir", "asm"], base ++ ["--rc", "bogus"], ["frobnicate"],
-      base ++ ["extra"], base ++ ["--cert", "c.json", "--rc", "auto"],
-      base ++ ["--opt", "--cert", "c.json"],
-      base ++ ["--bignat", "--cert", "c.json"],
+  for bad in [["compile", "c.ixe"], ["check-cert", "c.ixe"],
+      base ++ ["--equations", "e.json"],
+      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert"],
+      ["verify-exe", "a.out", "--equations", "e.json"],
+      base ++ ["--dump-ir", "asm"], base ++ ["--rc", "bogus"], ["frobnicate"],
+      base ++ ["extra"], base ++ ["--cert", "c.cert", "--rc", "auto"],
+      base ++ ["--opt", "--cert", "c.cert"],
+      base ++ ["--no-opt", "--cert", "c.cert"],
+      base ++ ["--bignat", "--cert", "c.cert"],
       base ++ ["--exe", "a.out", "--bignat", "--machine"],
       base ++ ["--bignat", "--rc", "on"], base ++ ["--bignat", "--rc", "auto"],
       base ++ ["--bignat-lib", "b.json"],
-      -- S7-5 fail-closed certification-level combinations
-      base ++ ["--opt"],
+      -- fail-closed certification-level combinations
+      base ++ ["--grounded", "--exe", "a.out", "--machine"],
       base ++ ["--bignat"],
+      -- experimental flags need --experimental
+      base ++ ["--split-recheck"], base ++ ["--check-ct"], base ++ ["--experimental"],
       base ++ ["--shape-only", "--bignat"],
-      base ++ ["--exe", "a.out", "--machine"],
       base ++ ["--certified", "--uncertified"],
       base ++ ["--shape-only", "--uncertified"],
-      base ++ ["--uncertified", "--opt", "--cert", "c.json"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--opt"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--bignat"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--certified"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--shape-only"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--bignat-lib", "b.json"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--expect-bignat-digest", addr],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--certified", "--uncertified"],
-      base ++ ["--cert", "c.json", "--bignat-lib", "b.json"],
-      base ++ ["--cert", "c.json", "--expect-bignat-digest", addr],
+      base ++ ["--uncertified", "--opt", "--cert", "c.cert"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--opt"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--no-opt"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--bignat"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--certified"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--shape-only"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--uncertified"],
       ["verify-exe", "a.out", "--opt"],
+      ["verify-exe", "a.out", "--no-opt"],
+      ["verify-exe", "a.out", "--split-recheck"],
+      ["verify-exe", "a.out", "--check-ct"],
       ["verify-exe", "a.out", "--bignat"],
       ["verify-exe", "a.out", "--bignat-lib", "b.json"],
       ["verify-exe", "a.out", "--shape-only", "--bignat-lib", "b.json"],
@@ -1126,11 +1090,10 @@ def reports (a : Assert) : IO (Array String) := do
       base ++ ["--expect-target", addr], base ++ ["--expect-env", addr],
       -- no two outputs on one file, no output on an input
       base ++ ["--emit-cert", "o.o"], base ++ ["--signatures", "./o.o"], base ++ ["--exe", "c.ixe"],
-      ["compile", "c.ixe", "--equations", "e.json", "-o", "e.json"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.json", "--rc", "auto"]] do
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--rc", "auto"]] do
     expect a (!(IxCC.Cli.parse bad).toBool) s!"parse accepted {bad}"
   -- every erasure decline renders with its own code
-  let eraseCodes := ["erase-const-kind", "erase-string", "erase-mode", "erase-minor", "erase-lazy",
+  let eraseCodes := ["erase-const-kind", "erase-mode", "erase-minor", "erase-lazy",
     "erase-proj", "erase-ctor-layout", "erase-C2", "erase-C4", "erase-S2", "erase-scope", "erase-recursor",
     "erase-root", "erase-record", "erase-fuel", "erase-budget", "erase-univs", "erase-unbox-elim",
     "erase-pin", "erase-key", "erase-progwf", "erase-modes"]

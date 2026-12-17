@@ -370,30 +370,78 @@ impl AllocAssert {
   }
 }
 
-/// A definition's assertions: its allocation, and whether its call graph has
-/// bounded stack depth. Six values; the default asserts nothing. Code (four
-/// bits): the allocation's code, plus 4 for a bounded stack; a code of 8 or
-/// more, or an allocation code of 3, is no `DefAsserts`. A theorem asserts
-/// nothing.
+/// A definition's assertions: its allocation, whether its call graph has
+/// bounded stack depth, whether its heap updates are all performed in place
+/// (`in_place`), and whether it computes on unboxed values only (`unboxed`).
+/// The default asserts nothing; a theorem asserts nothing.
+///
+/// Wire form (`Ixon.DefAsserts`): a four-bit code (`to_code`) holds the
+/// allocation's code (code 3 is no `DefAsserts`), plus 4 for a bounded stack,
+/// plus 8 when an extension byte follows. The extension byte (`ext_code`)
+/// holds 1 for `in_place` and 2 for `unboxed`; it is present exactly when it
+/// is nonzero, and a byte with any other bit set is no `DefAsserts`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DefAsserts {
   pub alloc: AllocAssert,
   pub bounded_stack: bool,
+  pub in_place: bool,
+  pub unboxed: bool,
 }
 
 impl DefAsserts {
-  pub const fn to_code(self) -> u8 {
-    let stack = if self.bounded_stack { 4 } else { 0 };
-    self.alloc.to_code() | stack
+  /// The extension byte: 1 for `in_place`, 2 for `unboxed`; 0 when neither.
+  pub const fn ext_code(self) -> u8 {
+    let in_place = if self.in_place { 1 } else { 0 };
+    let unboxed = if self.unboxed { 2 } else { 0 };
+    in_place | unboxed
   }
 
+  pub const fn to_code(self) -> u8 {
+    let stack = if self.bounded_stack { 4 } else { 0 };
+    let ext = if self.ext_code() != 0 { 8 } else { 0 };
+    self.alloc.to_code() | stack | ext
+  }
+
+  /// The single-byte form: a code below 8, with no extension byte.
   pub const fn of_code(code: u8) -> Option<Self> {
     if code >= 8 {
       return None;
     }
     match AllocAssert::of_code(code & 3) {
-      Some(alloc) => Some(Self { alloc, bounded_stack: code & 4 == 4 }),
+      Some(alloc) => Some(Self {
+        alloc,
+        bounded_stack: code & 4 == 4,
+        in_place: false,
+        unboxed: false,
+      }),
       None => None,
+    }
+  }
+
+  /// A code with its extension byte `ext` (read only when the code has bit 3
+  /// set), accepted only in its canonical form: the decoded assertions
+  /// re-encode to `code`, and to `ext` when bit 3 is set
+  /// (`Ixon.DefAsserts.ofCodes?`).
+  pub const fn of_codes(code: u8, ext: u8) -> Option<Self> {
+    let raw = if code & 8 == 0 {
+      Self::of_code(code)
+    } else if ext == 0 || ext >= 4 {
+      None
+    } else {
+      match Self::of_code(code & 7) {
+        Some(a) => {
+          Some(Self { in_place: ext & 1 == 1, unboxed: ext & 2 == 2, ..a })
+        },
+        None => None,
+      }
+    };
+    match raw {
+      Some(a)
+        if a.to_code() == code && (code & 8 != 8 || a.ext_code() == ext) =>
+      {
+        Some(a)
+      },
+      _ => None,
     }
   }
 
@@ -452,6 +500,8 @@ pub mod tests {
       Self {
         alloc: *g.choose(&AllocAssert::ALL).unwrap(),
         bounded_stack: bool::arbitrary(g),
+        in_place: bool::arbitrary(g),
+        unboxed: bool::arbitrary(g),
       }
     }
   }
@@ -520,6 +570,42 @@ pub mod tests {
     assert_eq!((0..=u8::MAX).filter_map(AllMode::of_code).count(), 28);
     assert_eq!((0..=u8::MAX).filter_map(LetMode::of_code).count(), 8);
     assert_eq!((0..=u8::MAX).filter_map(DefAsserts::of_code).count(), 6);
+  }
+
+  #[test]
+  fn def_asserts_extension_byte() {
+    let mut seen = 0;
+    for code in 0..=u8::MAX {
+      for ext in 0..=u8::MAX {
+        let Some(a) = DefAsserts::of_codes(code, ext) else { continue };
+        assert_eq!(a.to_code(), code, "code {code} ext {ext}");
+        if code & 8 == 8 {
+          assert_eq!(a.ext_code(), ext, "code {code} ext {ext}");
+          seen += 1;
+        }
+      }
+    }
+    // 6 single-byte values, each with one of 3 extension bytes
+    assert_eq!(seen, 18);
+    for alloc in AllocAssert::ALL {
+      for bounded_stack in [false, true] {
+        for in_place in [false, true] {
+          for unboxed in [false, true] {
+            let a = DefAsserts { alloc, bounded_stack, in_place, unboxed };
+            assert_eq!(
+              DefAsserts::of_codes(a.to_code(), a.ext_code()),
+              Some(a)
+            );
+            assert_eq!(a.to_code() & 8 == 8, a.ext_code() != 0);
+          }
+        }
+      }
+    }
+    assert_eq!(DefAsserts::of_codes(8, 0), None);
+    assert_eq!(DefAsserts::of_codes(8, 4), None);
+    assert_eq!(DefAsserts::of_codes(11, 1), None);
+    assert_eq!(DefAsserts::of_codes(16, 1), None);
+    assert_eq!(DefAsserts::of_codes(24, 1), None);
   }
 
   #[test]

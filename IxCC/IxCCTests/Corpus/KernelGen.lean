@@ -30,7 +30,7 @@ def load (manifest : FilePath) (fixture root modName : String) : IO Artifact.Inp
   let m ← Family.read manifest
   let some f := m.fixtures.find? (·.name == fixture) | throw (IO.userError s!"{manifest}: no fixture {fixture}")
   let dir : FilePath := m.directory
-  let inp ← IxCCTests.Pipeline.ingressFile (dir / f.closure.path) (dir / f.equations.path) [root]
+  let inp ← IxCCTests.Pipeline.ingressFile (dir / f.closure.path) [root]
   Artifact.loadFrom s!"{fixture}/{root}" modName inp
     (some s!"The root `{root}` of the `{m.family}/{fixture}` corpus closure (`{m.directory}/{f.closure.path}`)")
 

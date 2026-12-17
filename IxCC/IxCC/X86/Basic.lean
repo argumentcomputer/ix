@@ -221,19 +221,19 @@ def Form.InV0 : Form → Prop
   | .move | .load | .store | .address | .arithmetic | .multiply
   | .shift | .conditionSet | .conditionalMove | .scalarDivision
   | .stack | .spill | .reload | .directCall | .runtimeCall
-  | .jump | .compareBranch | .tailCall | .ret => True
-  | .float | .simd | .atomic | .indirectCall | .syscall | .tls => False
+  | .jump | .compareBranch | .tailCall | .ret | .simd => True
+  | .float | .atomic | .indirectCall | .syscall | .tls => False
 
 /-- The fragment vocabulary of a table mnemonic. The table has no
-floating-point, vector, atomic, indirect-call, system-call or TLS rows. -/
+floating-point, atomic, indirect-call, system-call or TLS rows. -/
 def Mnemonic.form : Mnemonic → Form
-  | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr => .arithmetic
-  | .shl | .shr | .sar | .rol | .ror => .shift
+  | .add | .adc | .adcx | .adox | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .dec | .bswap | .bsr | .lzcnt | .tzcnt | .popcnt => .arithmetic
+  | .shl | .shr | .sar | .rol | .ror | .rorx | .shlx | .shrx | .sarx => .shift
   | .mov => .move
-  | .movzx | .movsx | .movsxd => .load
+  | .movzx | .movsx | .movsxd | .cdq | .cqo => .load
   | .lea => .address
-  | .imul | .mul => .multiply
-  | .div => .scalarDivision
+  | .imul | .mul | .mulx => .multiply
+  | .div | .idiv => .scalarDivision
   | .setcc _ => .conditionSet
   | .cmovcc _ => .conditionalMove
   | .push | .pop => .stack
@@ -241,6 +241,10 @@ def Mnemonic.form : Mnemonic → Form
   | .jmp => .jump
   | .jcc _ => .compareBranch
   | .ret => .ret
+  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
+  | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
+  | .movd | .movq | .pshufb
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist | .pclmulqdq => .simd
 
 def Instr.form : Instr → Form
   | .op o _ => o.mn.form

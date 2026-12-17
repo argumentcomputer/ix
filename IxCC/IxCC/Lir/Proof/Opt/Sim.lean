@@ -1,7 +1,8 @@
 import IxCC.Lir.Opt.Driver
-import IxCC.Lir.Proof.Opt.Seg
+import IxCC.Lir.Proof.Opt.Summary
 import IxCC.Lir.Proof.Opt.Inline
 import IxCC.Lir.Proof.Opt.Unroll
+import IxCC.Lir.Opt.Proof.Unroll
 import IxCC.Lir.Proof.Opt.VersionFunc
 import IxCC.Lir.Proof.Opt.MergeJump
 import IxCC.Lir.Proof.Opt.IfConv
@@ -40,100 +41,66 @@ open IxCC.Lir (VReg Label FunId Width Ext Base Addr Arg Cond BinOp Ovf LimbOp
   step_ret_caller step_tail step_fail step_trap star_stmts fails_of_star star_of_step
   eval eval_mono runs_eval atState)
 
-/-! ## Reconstructing block bodies from `splitByCalls` -/
+/-! ## `self` only adds accepted pairs -/
 
-/-- Reconstruct a block body from its leading segment and trailing call splits. -/
-def reconBody (seg0 : List Stmt) : List CallSplit → List Stmt
-  | [] => seg0
-  | c :: cs => seg0 ++ (.call c.rs c.fn c.args :: reconBody c.after cs)
+private theorem checkTerm_self_mono {F G : Func} {plan : FuncPlan} {L L' : Label} {st : SegState}
+    {self : Option FunId} {t1 t2 : Term} (h : checkTerm F G plan L L' st t1 t2 = true) :
+    checkTerm F G plan L L' st t1 t2 self = true := by
+  cases t1 <;> cases t2 <;> first | exact h | simp [checkTerm] at h
 
-/-- Trailing suffix of a block starting at the next call (empty when `calls = []`). -/
-def callsTail : List CallSplit → List Stmt
-  | [] => []
-  | c :: cs => .call c.rs c.fn c.args :: reconBody c.after cs
+private theorem checkCallsAndTerm_self_mono {F G : Func} {plan : FuncPlan}
+    {sums : Array (Option CallSummary)} {self : Option FunId} {L L' : Label} {t1 t2 : Term} :
+    ∀ (c1 c2 : List CallSplit) (invs : List BlockInv) (st : SegState),
+      checkCallsAndTerm F G plan sums none L L' t1 t2 st c1 c2 invs = true →
+      checkCallsAndTerm F G plan sums self L L' t1 t2 st c1 c2 invs = true
+  | [], [], [], _, h => checkTerm_self_mono h
+  | c1 :: r1, c2 :: r2, inv :: invs, st, h => by
+      simp only [checkCallsAndTerm] at h ⊢
+      cases hs : checkSeg (funcRegBound F) inv c1.after c2.after with
+      | none => simp [hs] at h
+      | some st' =>
+          simp only [hs, Bool.and_eq_true] at h ⊢
+          exact ⟨h.1, checkCallsAndTerm_self_mono r1 r2 invs st' h.2⟩
+  | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h => by
+      simp [checkCallsAndTerm] at h
 
-theorem reconBody_eq_append (seg0 : List Stmt) (calls : List CallSplit) :
-    reconBody seg0 calls = seg0 ++ callsTail calls := by
-  cases calls <;> simp [reconBody, callsTail]
+private theorem checkBlock_self_mono {F G : Func} {plan : FuncPlan} {L : Label} {bp : BlockPlan}
+    {sums : Array (Option CallSummary)} {self : Option FunId}
+    (h : checkBlock F G plan L bp sums = true) : checkBlock F G plan L bp sums self = true := by
+  unfold checkBlock at h ⊢
+  cases hb1 : F.blocks[L]? with
+  | none => rw [hb1] at h; cases h
+  | some b1 =>
+      cases hb2 : G.blocks[bp.target]? with
+      | none => rw [hb1, hb2] at h; cases h
+      | some b2 =>
+          rw [hb1, hb2] at h
+          simp only [Bool.and_eq_true] at h ⊢
+          refine ⟨h.1, ?_⟩
+          have h2 := h.2
+          revert h2
+          rcases splitByCalls b1.body.toList with ⟨seg1, calls1⟩
+          rcases splitByCalls b2.body.toList with ⟨seg2, calls2⟩
+          dsimp only
+          cases checkSeg (funcRegBound F) bp.entryInv seg1 seg2 with
+          | none => exact id
+          | some st => exact checkCallsAndTerm_self_mono _ _ _ _
 
-theorem splitByCallsAux_eq :
-    ∀ (acc stmts : List Stmt),
-      (∀ s ∈ acc, s.isCall = false) →
-      let (seg0, calls) := splitByCallsAux acc stmts
-      acc.reverse ++ stmts = reconBody seg0 calls ∧
-      (∀ s ∈ seg0, s.isCall = false) ∧
-      (∀ c ∈ calls, ∀ s ∈ c.after, s.isCall = false)
-  | acc, [], hacc => by
-      simp only [splitByCallsAux, reconBody, List.append_nil]
-      exact ⟨trivial, fun s hs => hacc s (by simpa using hs), fun _ h => by cases h⟩
-  | acc, .call rs f as :: rest, hacc => by
-      have ih := splitByCallsAux_eq [] rest (fun _ h => by cases h)
-      simp only [splitByCallsAux]
-      generalize hsp : splitByCallsAux [] rest = pair at ih ⊢
-      obtain ⟨seg1, more⟩ := pair
-      obtain ⟨heq, hnc1, hncm⟩ := ih
-      simp only [List.reverse_nil, List.nil_append] at heq
-      refine ⟨by simp [reconBody, heq], fun s hs => hacc s (by simpa using hs), ?_⟩
-      intro c hc
-      simp only [List.mem_cons] at hc
-      rcases hc with rfl | hc
-      · exact hnc1
-      · exact hncm c hc
-  | acc, .assign x r :: rest, hacc => by
-      have hacc' : ∀ s ∈ (Stmt.assign x r :: acc), s.isCall = false := fun s hs => by
-        simp only [List.mem_cons] at hs
-        rcases hs with rfl | hs
-        · rfl
-        · exact hacc s hs
-      have ih := splitByCallsAux_eq (.assign x r :: acc) rest hacc'
-      simpa [splitByCallsAux, List.reverse_cons, List.append_assoc] using ih
-  | acc, .limb r1 r2 op :: rest, hacc => by
-      have hacc' : ∀ s ∈ (Stmt.limb r1 r2 op :: acc), s.isCall = false := fun s hs => by
-        simp only [List.mem_cons] at hs
-        rcases hs with rfl | hs
-        · rfl
-        · exact hacc s hs
-      have ih := splitByCallsAux_eq (.limb r1 r2 op :: acc) rest hacc'
-      simpa [splitByCallsAux, List.reverse_cons, List.append_assoc] using ih
-  | acc, .store w m a :: rest, hacc => by
-      have hacc' : ∀ s ∈ (Stmt.store w m a :: acc), s.isCall = false := fun s hs => by
-        simp only [List.mem_cons] at hs
-        rcases hs with rfl | hs
-        · rfl
-        · exact hacc s hs
-      have ih := splitByCallsAux_eq (.store w m a :: acc) rest hacc'
-      simpa [splitByCallsAux, List.reverse_cons, List.append_assoc] using ih
-
-theorem splitByCalls_eq (stmts : List Stmt) :
-    let (seg0, calls) := splitByCalls stmts
-    stmts = reconBody seg0 calls ∧
-    (∀ s ∈ seg0, s.isCall = false) ∧
-    (∀ c ∈ calls, ∀ s ∈ c.after, s.isCall = false) := by
-  have h := splitByCallsAux_eq [] stmts (fun _ h => by cases h)
-  simpa [splitByCalls] using h
-
-theorem execList_append {ρ ρ₁ ρ₂ : Env} {mem mem₁ mem₂ : X86.Memory} {ctx : Word} :
-    ∀ {xs ys : List Stmt},
-      execList ρ mem ctx xs = some (ρ₁, mem₁) →
-      execList ρ₁ mem₁ ctx ys = some (ρ₂, mem₂) →
-      execList ρ mem ctx (xs ++ ys) = some (ρ₂, mem₂)
-  | [], _, h1, h2 => by
-      simp only [execList, Option.some.injEq, Prod.mk.injEq] at h1
-      obtain ⟨rfl, rfl⟩ := h1; exact h2
-  | s :: xs, ys, h1, h2 => by
-      simp only [execList] at h1
-      split at h1
-      · rename_i ρ' mem' hs
-        simp only [List.cons_append, execList, hs]
-        exact execList_append h1 h2
-      · cases h1
-
-theorem execList_snoc {ρ ρ₁ ρ₂ : Env} {mem mem₁ mem₂ : X86.Memory} {ctx : Word}
-    {xs : List Stmt} {s : Stmt}
-    (h1 : execList ρ mem ctx xs = some (ρ₁, mem₁))
-    (h2 : s.exec ρ₁ mem₁ ctx = some (ρ₂, mem₂)) :
-    execList ρ mem ctx (xs ++ [s]) = some (ρ₂, mem₂) :=
-  execList_append h1 (by simp [execList, h2])
+private theorem checkFuncWithPlan_self_mono {F G : Func} {fplan : FuncPlan}
+    {sums : Array (Option CallSummary)} {self : Option FunId}
+    (h : checkFuncWithPlan F G fplan sums = true) : checkFuncWithPlan F G fplan sums self = true := by
+  unfold checkFuncWithPlan at h ⊢
+  simp only [Bool.and_eq_true, List.all_eq_true, checkBlockAt_eq] at h ⊢
+  obtain ⟨⟨hhead, hall⟩, hextra⟩ := h
+  refine ⟨⟨hhead, fun L hL => ?_⟩, fun ⟨L, bp⟩ hx => checkBlock_self_mono (hextra (L, bp) hx)⟩
+  have hL' := hall L hL
+  revert hL'
+  cases fplan.blocks[L]? with
+  | none => exact id
+  | some o =>
+      cases o with
+      | none => exact id
+      | some bp => exact checkBlock_self_mono
 
 /-! ## Extracting validated facts from `checkProgramWithPlan` -/
 
@@ -142,10 +109,10 @@ private theorem checkProgramWithPlan_func {p q : Program} {plan : ProgPlan}
     (hF : p.funcs[fi]? = some F) :
     (q.funcs[fi]? = some F ∧ plan.funcs[fi]? = some none) ∨
     (∃ G fplan, q.funcs[fi]? = some G ∧ plan.funcs[fi]? = some (some fplan) ∧
-      checkFuncWithPlan F G fplan = true) := by
+      checkFuncWithPlan F G fplan plan.sums (some fi) = true) := by
   unfold checkProgramWithPlan at hp
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hp
-  obtain ⟨⟨⟨_, hszq⟩, hszp⟩, hall⟩ := hp
+  obtain ⟨⟨⟨⟨_, hszq⟩, hszp⟩, _⟩, hall⟩ := hp
   have hlt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   have hmem : fi ∈ List.range p.funcs.size := List.mem_range.2 hlt
   have hfi := hall fi hmem
@@ -200,12 +167,13 @@ private theorem FuncPlan.findPlan_spec {fplan : FuncPlan} {L tgt : Label} {bp : 
             obtain ⟨hmem, ht'⟩ := hExtra (o := some bp0) h
             exact ⟨.inr hmem, ht'⟩
 
-private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan}
-    (hfp : checkFuncWithPlan F G fplan = true) {L : Label} {bp : BlockPlan}
+private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan} {sums : Array (Option CallSummary)}
+    {self : Option FunId}
+    (hfp : checkFuncWithPlan F G fplan sums self = true) {L : Label} {bp : BlockPlan}
     (hbp : fplan.HasPlan L bp) :
-    checkBlock F G fplan L bp = true := by
+    checkBlock F G fplan L bp sums self = true := by
   unfold checkFuncWithPlan at hfp
-  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hfp
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, checkBlockAt_eq] at hfp
   obtain ⟨⟨⟨⟨⟨_, _⟩, hsz⟩, _⟩, hall⟩, hextra⟩ := hfp
   rcases hbp with hprim | hmem
   · have hlt : L < fplan.blocks.size := (Array.getElem?_eq_some_iff.1 hprim).1
@@ -215,8 +183,8 @@ private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan}
     exact hL
   · exact hextra (L, bp) hmem
 
-private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan}
-    (hfp : checkFuncWithPlan F G fplan = true) :
+private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan} {sums : Array (Option CallSummary)}
+    {self : Option FunId} (hfp : checkFuncWithPlan F G fplan sums self = true) :
     G.params = F.params ∧ G.results = F.results ∧
     ∃ fb0 gb0 bp0,
       F.blocks[0]? = some fb0 ∧ G.blocks[0]? = some gb0 ∧
@@ -247,150 +215,6 @@ private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan}
 /-- Witness data for the active (top) execution frame: `fr₁` is mid-segment inside
 `done₁ ++ rem₁`, while `fr₂` is parked at the start of `seg₂` with memory `mem₂`
 (= segment-entry memory `mem₀`). -/
-private theorem maxRegList_ge (acc : VReg) (xs : List VReg) : acc ≤ maxRegList acc xs := by
-  induction xs generalizing acc with
-  | nil => exact Nat.le_refl _
-  | cons x rest ih => exact Nat.le_trans (Nat.le_max_left acc (x + 1)) (ih _)
-
-private theorem maxRegList_mem {acc : VReg} {xs : List VReg} {x : VReg} (hx : x ∈ xs) :
-    x < maxRegList acc xs := by
-  induction xs generalizing acc with
-  | nil => cases hx
-  | cons y rest ih =>
-      simp only [List.mem_cons] at hx
-      rcases hx with rfl | hx
-      · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self x) (Nat.le_max_right acc (x + 1)))
-          (maxRegList_ge _ rest)
-      · exact ih hx
-
-private theorem funcRegBound_fold_ge (m0 : VReg) (bs : List Block) :
-    m0 ≤ bs.foldl (fun acc blk =>
-      let acc1 := maxRegList acc blk.params
-      let acc2 := blk.body.foldl (init := acc1) fun a s => maxRegList a s.defs
-      maxRegList acc2 blk.term.defs) m0 := by
-  induction bs generalizing m0 with
-  | nil => exact Nat.le_refl _
-  | cons blk rest ih =>
-      have h1 : m0 ≤ maxRegList m0 blk.params := maxRegList_ge _ _
-      have h2 : maxRegList m0 blk.params ≤ blk.body.foldl (init := maxRegList m0 blk.params) fun a s => maxRegList a s.defs := by
-        rw [← Array.foldl_toList]
-        generalize maxRegList m0 blk.params = a0
-        induction blk.body.toList generalizing a0 with
-        | nil => exact Nat.le_refl _
-        | cons s ss ihs => exact Nat.le_trans (maxRegList_ge _ _) (ihs _)
-      have h3 := maxRegList_ge (blk.body.foldl (init := maxRegList m0 blk.params) fun a s => maxRegList a s.defs) blk.term.defs
-      exact Nat.le_trans (Nat.le_trans h1 (Nat.le_trans h2 h3)) (ih _)
-
-private theorem funcRegBound_param {F : Func} {x : VReg} (hx : x ∈ F.params) :
-    x < funcRegBound F := by
-  unfold funcRegBound
-  rw [← Array.foldl_toList]
-  exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (funcRegBound_fold_ge _ _)
-
-private theorem funcRegBound_block_ge {F : Func} {L : Label} {B : Block} (hB : F.blocks[L]? = some B) :
-    (∀ x ∈ B.params, x < funcRegBound F) ∧
-    (∀ s ∈ B.body.toList, ∀ x ∈ s.defs, x < funcRegBound F) ∧
-    (∀ x ∈ B.term.defs, x < funcRegBound F) := by
-  have hmem : B ∈ F.blocks.toList := by
-    have ⟨hLt, hEq⟩ := Array.getElem?_eq_some_iff.mp hB
-    rw [← hEq]; exact Array.getElem_mem_toList hLt
-  unfold funcRegBound
-  rw [← Array.foldl_toList]
-  generalize maxRegList 1 F.params = m0
-  generalize F.blocks.toList = blks at hmem ⊢
-  induction blks generalizing m0 with
-  | nil => cases hmem
-  | cons blk rest ih =>
-      simp only [List.mem_cons] at hmem
-      rcases hmem with rfl | hmem
-      · have hfold := funcRegBound_fold_ge (maxRegList (B.body.foldl (init := maxRegList m0 B.params) fun a s => maxRegList a s.defs) B.term.defs) rest
-        have hbody_ge : ∀ (ss : List Stmt) (a0 : VReg), a0 ≤ ss.foldl (fun a s => maxRegList a s.defs) a0 := by
-          intro ss; induction ss with
-          | nil => intro a0; exact Nat.le_refl _
-          | cons s rs ihr => intro a0; exact Nat.le_trans (maxRegList_ge _ _) (ihr _)
-        have hbody_mem : ∀ (ss : List Stmt) (a0 : VReg) (s : Stmt), s ∈ ss →
-            ∀ x ∈ s.defs, x < ss.foldl (fun a s => maxRegList a s.defs) a0 := by
-          intro ss; induction ss with
-          | nil => intro _ _ hs; cases hs
-          | cons s0 rs ihr =>
-              intro a0 s hs x hx
-              simp only [List.mem_cons] at hs
-              rcases hs with rfl | hs
-              · exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (hbody_ge rs _)
-              · exact ihr _ s hs x hx
-        have hstep2 := hbody_ge B.body.toList (maxRegList m0 B.params)
-        have hstep3 := maxRegList_ge (B.body.foldl (init := maxRegList m0 B.params) fun a s => maxRegList a s.defs) B.term.defs
-        refine ⟨fun x hx => ?_, fun s hs x hx => ?_, fun x hx => ?_⟩
-        · simp only [List.foldl_cons]
-          rw [← Array.foldl_toList] at hstep3 hfold ⊢
-          exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (Nat.le_trans hstep2 (Nat.le_trans hstep3 hfold))
-        · simp only [List.foldl_cons]
-          rw [← Array.foldl_toList] at hstep3 hfold ⊢
-          exact Nat.lt_of_lt_of_le (hbody_mem B.body.toList (maxRegList m0 B.params) s hs x hx)
-            (Nat.le_trans hstep3 hfold)
-        · exact Nat.lt_of_lt_of_le (maxRegList_mem hx) hfold
-      · exact ih _ hmem
-
-private theorem bindParams_keys_lt {B : VReg} :
-    ∀ {ρ ρ' : Env} {ps : List VReg} {vs : List Word},
-      (∀ u, B ≤ u → ρ[u]? = none) →
-      (∀ p ∈ ps, p < B) →
-      bindParams ρ ps vs = some ρ' →
-      ∀ u, B ≤ u → ρ'[u]? = none
-  | ρ, ρ', [], [], hρ, _, hbp => by
-      simp only [bindParams, Option.some.injEq] at hbp; subst hbp; exact hρ
-  | ρ, ρ', p :: ps, v :: vs, hρ, hps, hbp => by
-      simp only [bindParams] at hbp
-      have hp : p < B := hps p (by simp)
-      refine bindParams_keys_lt (fun u hu => ?_) (fun q hq => hps q (by simp [hq])) hbp
-      rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hp hu))]; exact hρ u hu
-  | _, _, [], _ :: _, _, _, hbp | _, _, _ :: _, [], _, _, hbp => by cases hbp
-
-private theorem stmt_exec_keys_lt {B : VReg} {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word} {s : Stmt}
-    (hρ : ∀ u, B ≤ u → ρ[u]? = none)
-    (hdefs : ∀ d ∈ s.defs, d < B)
-    (hx : s.exec ρ mem ctx = some (ρ', mem')) :
-    ∀ u, B ≤ u → ρ'[u]? = none := by
-  cases s with
-  | assign x r =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
-      obtain ⟨v, _, rfl, _⟩ := hx
-      have hxlt : x < B := hdefs x (by simp [Stmt.defs])
-      intro u hu; rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hxlt hu))]; exact hρ u hu
-  | limb r1 r2 op =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
-      obtain ⟨⟨v1, v2⟩, _, rfl, _⟩ := hx
-      have h1 : r1 < B := hdefs r1 (by simp [Stmt.defs])
-      have h2 : r2 < B := hdefs r2 (by simp [Stmt.defs])
-      intro u hu
-      rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le h2 hu)),
-          env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le h1 hu))]
-      exact hρ u hu
-  | store w m a =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
-      obtain ⟨va, _, vv, _, hwr⟩ := hx
-      cases hw : mem.write? w va vv with
-      | error _ => rw [hw] at hwr; cases hwr
-      | ok m2 => rw [hw] at hwr; simp only [Option.some.injEq, Prod.mk.injEq] at hwr; obtain ⟨rfl, _⟩ := hwr; exact hρ
-  | call _ _ _ => simp [Stmt.exec] at hx
-
-private theorem execList_keys_lt {B : VReg} {ctx : Word} :
-    ∀ {ss : List Stmt} {ρ ρ' : Env} {mem mem' : X86.Memory},
-      (∀ u, B ≤ u → ρ[u]? = none) →
-      (∀ s ∈ ss, ∀ d ∈ s.defs, d < B) →
-      execList ρ mem ctx ss = some (ρ', mem') →
-      ∀ u, B ≤ u → ρ'[u]? = none
-  | [], ρ, ρ', mem, mem', hρ, _, hx => by
-      simp only [execList, Option.some.injEq, Prod.mk.injEq] at hx; obtain ⟨rfl, _⟩ := hx; exact hρ
-  | s :: rest, ρ, ρ', mem, mem', hρ, hdefs, hx => by
-      simp only [execList] at hx
-      cases hs : s.exec ρ mem ctx with
-      | none => rw [hs] at hx; cases hx
-      | some p =>
-          rw [hs] at hx
-          have h1 := stmt_exec_keys_lt hρ (hdefs s (by simp)) hs
-          exact execList_keys_lt h1 (fun s' hs' => hdefs s' (by simp [hs'])) hx
-
 structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
     (mem₁ : X86.Memory) (fr₁ : Frame) (mem₂ : X86.Memory) (fr₂ : Frame) : Type where
   fnEq : fr₂.fn = fr₁.fn
@@ -432,7 +256,7 @@ structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hDone₁ : execList ρ₁₀ mem₂ ctx done₁ = some (fr₁.env, mem₁)
   st : SegState
   hCheckSeg : checkSeg (funcRegBound F) inv (done₁ ++ rem₁) seg₂ = some st
-  hCheckRest : checkCallsAndTerm F G fplan fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
+  hCheckRest : checkCallsAndTerm F G fplan plan.sums (some fr₁.fn) fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
 
 /-- Prop-level active frame relation (`Nonempty TopFrameData` or identical unchanged function). -/
 def TopFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
@@ -444,7 +268,7 @@ def TopFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
 structure CallerFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
     (fr₁ fr₂ : Frame) : Type where
   fnEq : fr₂.fn = fr₁.fn
-  dstsEq : fr₂.dsts = fr₁.dsts
+  dstsLenEq : fr₂.dsts.length = fr₁.dsts.length
   F : Func
   G : Func
   fplan : FuncPlan
@@ -477,12 +301,13 @@ structure CallerFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hFresh₁ : ∀ u, funcRegBound F ≤ u → fr₁.env[u]? = none
   hDstsLt : ∀ x ∈ fr₁.dsts, x < funcRegBound F
   hResume : ∀ (mem' : X86.Memory) vals ρ₁' ρ₂',
+    ResultOk p plan.sums fr₁ vals →
     bindParams fr₁.env fr₁.dsts vals = some ρ₁' →
     bindParams fr₂.env fr₂.dsts vals = some ρ₂' →
     postInv.Holds ρ₁' ρ₂' mem' ctx
   st : SegState
   hCheckSeg : checkSeg (funcRegBound F) postInv seg₁ seg₂ = some st
-  hCheckRest : checkCallsAndTerm F G fplan fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
+  hCheckRest : checkCallsAndTerm F G fplan plan.sums (some fr₁.fn) fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
 
 /-- Prop-level caller frame relation (`Nonempty CallerFrameData` or identical unchanged function). -/
 def CallerFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
@@ -490,14 +315,19 @@ def CallerFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
   Nonempty (CallerFrameData p q plan ctx fr₁ fr₂) ∨
   (fr₁ = fr₂ ∧ p.funcs[fr₁.fn]? = q.funcs[fr₁.fn]?)
 
-/-- Whole-state simulation relation between `s₁` (in `p`) and `s₂` (in `q`). -/
-def StateRel (p q : Program) (plan : ProgPlan) (s₁ s₂ : State) : Prop :=
+/-- Stack simulation relation between `s₁` (in `p`) and `s₂` (in `q`). -/
+def StackRel (p q : Program) (plan : ProgPlan) (s₁ s₂ : State) : Prop :=
   s₂.ctx = s₁.ctx ∧
   match s₁.stack, s₂.stack with
   | fr₁ :: rest₁, fr₂ :: rest₂ =>
       TopFrameRel p q plan s₁.ctx s₁.mem fr₁ s₂.mem fr₂ ∧
       ListRel (CallerFrameRel p q plan s₁.ctx) rest₁ rest₂
   | _, _ => False
+
+/-- Whole-state simulation relation: the stacks are related and the source state follows the call
+summaries of `plan`. -/
+def StateRel (p q : Program) (plan : ProgPlan) (s₁ s₂ : State) : Prop :=
+  StackRel p q plan s₁ s₂ ∧ SummaryInv p plan.sums s₁
 
 /-! ## Constructing `TopFrameRel` at block entry -/
 
@@ -1047,7 +877,7 @@ private theorem takeEdge_not_nonstuck {F : Func} {s : State} {fr : Frame} {rest 
 
 private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
     {mem : X86.Memory} {ctx : Word} {caller₁ caller₂ : Frame} {vals : List Word} {ρc₁ : Env}
-    (hcal : CallerFrameRel p q plan ctx caller₁ caller₂)
+    (hcal : CallerFrameRel p q plan ctx caller₁ caller₂) (hres : ResultOk p plan.sums caller₁ vals)
     (hbp1 : bindParams caller₁.env caller₁.dsts vals = some ρc₁) :
     ∃ ρc₂, bindParams caller₂.env caller₂.dsts vals = some ρc₂ ∧
       TopFrameRel p q plan ctx mem
@@ -1057,8 +887,8 @@ private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
   rcases hcal with ⟨⟨hcal⟩⟩ | ⟨rfl, hfnSame⟩
   · have hlen_v := bindParams_length_eq hbp1
     obtain ⟨ρc₂, hbp2⟩ := bindParams_exists (ρ := caller₂.env) (ps := caller₂.dsts) (vs := vals)
-      (by rw [hcal.dstsEq]; exact hlen_v)
-    have hinv_res := hcal.hResume mem vals ρc₁ ρc₂ hbp1 hbp2
+      (by rw [hcal.dstsLenEq]; exact hlen_v)
+    have hinv_res := hcal.hResume mem vals ρc₁ ρc₂ hres hbp1 hbp2
     have hFresh_res := bindParams_keys_lt hcal.hFresh₁ hcal.hDstsLt hbp1
     exact ⟨ρc₂, hbp2, .inl
       ⟨{ fnEq := hcal.fnEq, dsts1 := rfl, dsts2 := rfl
@@ -1156,13 +986,14 @@ private theorem step_at_term' {p : Program} {F : Func} {B : Block} {mem : X86.Me
   | tail g tas =>
       cases evalArgs fr.env tas >>= enter p g <;> rfl
 
-/-- **Forward diagram for `checkProgramWithPlan`**: every `next` step and non-stuck
-`final` step of `p` is matched by `q` (or `q` fails with a resource error). -/
-theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
-    (hp : checkProgramWithPlan p q plan = true) :
-    Sem.Forward (semStep p) (semStep q) Eq (StateRel p q plan) where
-  next := by
-    intro s₁ s₁' s₂ b hrel hstep
+private theorem stackRel_next {p q : Program} {plan : ProgPlan}
+    (hp : checkProgramWithPlan p q plan = true) {s₁ s₁' s₂ : State} {b : Bool}
+    (hrel : StackRel p q plan s₁ s₂)
+    (hret : ∀ fr c rest vals, s₁.stack = fr :: c :: rest → Returns p fr vals →
+      ResultOk p plan.sums c vals)
+    (hstep : semStep p s₁ = .next s₁' b) :
+    (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StackRel p q plan s₁' s₂') ∨
+      Sem.Fails (semStep q) s₂ := by
     obtain ⟨hctx, hstack⟩ := hrel
     cases hs1 : s₁.stack with
     | nil => rw [hs1] at hstack; cases hstack
@@ -1275,7 +1106,8 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                         | some ρc₁ =>
                                             rw [hbp1] at hstep1; simp only [Step.next.injEq] at hstep1
                                             obtain ⟨rfl, rfl⟩ := hstep1
-                                            obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal hbp1
+                                            obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal
+                                              (hret fr₁ c₁ r₁ vs hs1 ⟨F, B, args, hF, hB, hlt, ht, hev⟩) hbp1
                                             rw [hbp2] at hstep2_term
                                             exact .inl ⟨0, _, star_of_step hstep2_term, Nat.le_refl _, rfl, htop_res, hcallers'⟩
                         | tail g args =>
@@ -1417,7 +1249,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                             { fn := fr₁.fn, label := htop.bp.target,
                                               pos := htop.pre₂.length + htop.seg₂.length + 1,
                                               env := ρ₂', dsts := c₂.rs } := .inl
-                                          ⟨{ fnEq := rfl, dstsEq := hrs_eq.symm
+                                          ⟨{ fnEq := rfl, dstsLenEq := hrs_eq.symm
                                              F := htop.F, G := htop.G, fplan := htop.fplan, bp := htop.bp
                                              B₁ := htop.B₁, B₂ := htop.B₂
                                              hF := htop.hF, hG := htop.hG, hFP := htop.hFP, hBP := htop.hBP
@@ -1445,8 +1277,9 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                              hDstsLt := fun x hx =>
                                                (funcRegBound_block_ge htop.hB₁).2.1 (.call c₁.rs c₁.fn c₁.args)
                                                  (by rw [htop.hBody₁, hcalls1, callsTail]; simp) x (by simpa [Stmt.defs] using hx)
-                                             hResume := fun mem' vals' ρa ρb hba hbb =>
-                                               checkAfterCall_sound (mem' := mem') hseg hafter_chk hba (by rw [hrs_eq]; exact hbb)
+                                             hResume := fun mem' vals' ρa ρb hres hba hbb =>
+                                               checkAfterCall_sound (mem' := mem') hseg hafter_chk hev1
+                                                 (ResultOk.oddOfCall hres htop.hF htop.hB₁ hpos1_lt hget1 hev1) hba hbb
                                              st := stNext, hCheckSeg := hcs_next, hCheckRest := hnext_chk }⟩
                                         exact .inl ⟨0 + 1, _, hstar_all, Nat.le_refl _, rfl,
                                           htop_callee, .cons hcaller_new hcallers⟩
@@ -1502,7 +1335,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                 checkEdge htop.F htop.G htop.fplan srcEnv1 srcDef1 tgtEnv1 fs1
                                   htop.st.smem1 htop.st.memEq0 htop.bp.target
                                   (decide (e1.target ≤ fr₁.label)) e1 e2 maxEdgeHops = true →
-                                (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StateRel p q plan s₁' s₂') ∨
+                                (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StackRel p q plan s₁' s₂') ∨
                                   Sem.Fails (semStep q) s₂ := by
                               intro e1 ρ1Next srcEnv1 srcDef1 tgtEnv1 fs1 e2 ρ2Next hFreshNext hsrc1 hdef1 htgt1 hfs1 hte1 hst2 hce
                               unfold takeEdge at hte1
@@ -1674,9 +1507,198 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                       checkBrSplitArm htop.F htop.G htop.fplan fr₁.label htop.bp.target htop.st fsArm
                                                         c1 w1 (argToSym (srcLookup htop.st.srcEnv) a1).norm
                                                         (argToSym (srcLookup htop.st.srcEnv) b1).norm t1 f1 e2 = true →
-                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
+                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StackRel p q plan s₁' s₂') ∨
                                                       Sem.Fails (semStep q) s₂ := by
                                                     intro fsArm e2 hfsArm hstArm hchkArm
+                                                    have finishRelay :
+                                                        checkBrSplitRelay htop.F htop.G htop.fplan fr₁.label htop.bp.target htop.st fsArm
+                                                          c1 w1 (argToSym (srcLookup htop.st.srcEnv) a1).norm
+                                                          (argToSym (srcLookup htop.st.srcEnv) b1).norm t1 f1 e2 = true →
+                                                        (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StackRel p q plan s₁' s₂') ∨
+                                                        Sem.Fails (semStep q) s₂ := by
+                                                      intro hchkArm
+                                                      unfold checkBrSplitRelay at hchkArm
+                                                      have hstepOne : ∀ {curL curPos : Label} {ch0 : Bool}
+                                                          {env0 : Src.NatMap SymExpr} {ρCur : Env} {eCur : Edge}
+                                                          {l1 : Label} {ch1 : Bool} {env1 : Src.NatMap SymExpr} {t1' : Term},
+                                                          (∀ y ey, env0.get? y = some ey → ∃ v, ρCur[y]? = some v ∧ ey.eval ρ_sym s₁.ctx snaps = some v) →
+                                                          step q (atState s₁.mem s₁.ctx fr₁.fn curL curPos ρCur rest₂) =
+                                                            takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn curL curPos ρCur rest₂)
+                                                              { fn := fr₁.fn, label := curL, pos := curPos, env := ρCur, dsts := [] } rest₂ ρCur eCur →
+                                                          stepBrSplitTarget htop.G curL ch0 env0 eCur = some (l1, ch1, env1, t1') →
+                                                          ∃ (gBlk : Block) (ρ1 : Env),
+                                                            htop.G.blocks[l1]? = some gBlk ∧ gBlk.term = t1' ∧
+                                                            Sem.Star (semStep q)
+                                                              (atState s₁.mem s₁.ctx fr₁.fn curL curPos ρCur rest₂)
+                                                              (decide (eCur.target ≤ curL)).toNat
+                                                              (atState s₁.mem s₁.ctx fr₁.fn l1 gBlk.body.size ρ1 rest₂) ∧
+                                                            (∀ y ey, env1.get? y = some ey → ∃ v, ρ1[y]? = some v ∧ ey.eval ρ_sym s₁.ctx snaps = some v) ∧
+                                                            ch1 = (ch0 || decide (eCur.target ≤ curL)) := by
+                                                        intro curL curPos ch0 env0 ρCur eCur l1 ch1 env1 t1' hEnvCur hStCur hStep
+                                                        unfold stepBrSplitTarget at hStep
+                                                        cases hgB : htop.G.blocks[eCur.target]? with
+                                                        | none => rw [hgB] at hStep; cases hStep
+                                                        | some gB =>
+                                                            cases htA : evalTgtArgs env0 eCur.args with
+                                                            | none => rw [hgB, htA] at hStep; cases hStep
+                                                            | some tA =>
+                                                                rw [hgB, htA] at hStep
+                                                                by_cases hlen : (eCur.args.length != gB.params.length) = true
+                                                                · simp [hlen] at hStep
+                                                                · have hlen_eq : eCur.args.length = gB.params.length := by simpa [bne] using hlen
+                                                                  simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hStep
+                                                                  cases htot : stepTotalTgtList (bindNatMap env0 gB.params tA) gB.body.toList with
+                                                                  | none => rw [htot] at hStep; cases hStep
+                                                                  | some envA =>
+                                                                      rw [htot] at hStep
+                                                                      simp only [Option.some.injEq, Prod.mk.injEq] at hStep
+                                                                      obtain ⟨rfl, rfl, rfl, rfl⟩ := hStep
+                                                                      obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound hEnvCur htA
+                                                                      have hlen_t : eCur.args.length = vals₂.length :=
+                                                                        (evalTgtArgs_length htA).trans hfa₂.length_eq
+                                                                      obtain ⟨ρA0, hbpA⟩ := bindParams_exists (ρ := ρCur) (ps := gB.params) (vs := vals₂)
+                                                                        (by rw [← hlen_eq, hlen_t])
+                                                                      have htgtA0 := bindParams_tgt_inv hbpA hfa₂ hEnvCur
+                                                                      have htake : takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn curL curPos ρCur rest₂)
+                                                                          { fn := fr₁.fn, label := curL, pos := curPos, env := ρCur, dsts := [] } rest₂ ρCur eCur =
+                                                                          .next (atState s₁.mem s₁.ctx fr₁.fn eCur.target 0 ρA0 rest₂) (decide (eCur.target ≤ curL)) := by
+                                                                        unfold takeEdge; rw [hevals₂, hgB]; dsimp only; rw [hbpA]
+                                                                      rw [htake] at hStCur
+                                                                      have hstE := star_of_step hStCur
+                                                                      obtain ⟨hncA, ρA, hxA, htgtA⟩ := stepTotalTgtList_sound (mem := s₁.mem) htgtA0 htot
+                                                                      have hstBody : Sem.Star (semStep q)
+                                                                          (atState s₁.mem s₁.ctx fr₁.fn eCur.target 0 ρA0 rest₂) 0
+                                                                          (atState s₁.mem s₁.ctx fr₁.fn eCur.target gB.body.size ρA rest₂) := by
+                                                                        have := star_stmts (p := q) (F := htop.G) (B := gB) (fn := fr₁.fn) (L := eCur.target)
+                                                                          (dsts := []) (rest := rest₂) (pre := []) (ss := gB.body.toList) (post := [])
+                                                                          htop.hG hgB (by simp) hncA hxA
+                                                                        simpa using this
+                                                                      have hstAll := hstE.trans hstBody
+                                                                      rw [Nat.add_zero] at hstAll
+                                                                      exact ⟨gB, ρA, hgB, rfl, hstAll, htgtA, rfl⟩
+                                                      have hresolve : ∀ {lArm : Label} {edgeCharged : Bool}
+                                                          {tgtEnvArm : Src.NatMap SymExpr} {c3 : Cond} {w3 : Width}
+                                                          {a3 b3 : Arg} {t3 f3 : Edge},
+                                                          (match stepBrSplitTarget htop.G htop.bp.target false htop.st.tgtEnv e2 with
+                                                           | some (l1, ch1, env1, .jump e3) => stepBrSplitTarget htop.G l1 ch1 env1 e3
+                                                           | other => other) =
+                                                          some (lArm, edgeCharged, tgtEnvArm, .br c3 w3 a3 b3 t3 f3) →
+                                                          ∃ (gArm : Block) (ρ₂Arm : Env) (cArm : Nat),
+                                                            htop.G.blocks[lArm]? = some gArm ∧
+                                                            gArm.term = .br c3 w3 a3 b3 t3 f3 ∧
+                                                            Sem.Star (semStep q) s₂ cArm
+                                                              (atState s₁.mem s₁.ctx fr₁.fn lArm gArm.body.size ρ₂Arm rest₂) ∧
+                                                            edgeCharged.toNat ≤ cArm ∧
+                                                            (∀ y ey, tgtEnvArm.get? y = some ey → ∃ v, ρ₂Arm[y]? = some v ∧ ey.eval ρ_sym s₁.ctx snaps = some v) := by
+                                                        intro lArm edgeCharged tgtEnvArm c3 w3 a3 b3 t3 f3 hres
+                                                        cases h1 : stepBrSplitTarget htop.G htop.bp.target false htop.st.tgtEnv e2 with
+                                                        | none => rw [h1] at hres; cases hres
+                                                        | some r1 =>
+                                                            obtain ⟨l1, ch1, env1, t1'⟩ := r1
+                                                            rw [h1] at hres
+                                                            obtain ⟨g1, ρ1, hg1, hgt1, hst1, henv1, hch1⟩ := hstepOne hseg.tgtEnvEval hstArm h1
+                                                            cases t1' with
+                                                            | jump e3 =>
+                                                                have hstJ : step q (atState s₁.mem s₁.ctx fr₁.fn l1 g1.body.size ρ1 rest₂) =
+                                                                    takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn l1 g1.body.size ρ1 rest₂)
+                                                                      { fn := fr₁.fn, label := l1, pos := g1.body.size, env := ρ1, dsts := [] } rest₂ ρ1 e3 := by
+                                                                  simp [step, atState, htop.hG, hg1, hgt1]
+                                                                obtain ⟨g2, ρ2, hg2, hgt2, hst2, henv2, hch2⟩ := hstepOne henv1 hstJ hres
+                                                                have hstAll := hstar_seg'.trans (hst1.trans hst2)
+                                                                refine ⟨g2, ρ2, _, hg2, hgt2, hstAll, ?_, henv2⟩
+                                                                subst hch1; subst hch2
+                                                                cases decide (e2.target ≤ htop.bp.target) <;> cases decide (e3.target ≤ l1) <;> simp <;> omega
+                                                            | br c3' w3' a3' b3' t3' f3' =>
+                                                                simp only [Option.some.injEq, Prod.mk.injEq, Term.br.injEq] at hres
+                                                                obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hres
+                                                                refine ⟨g1, ρ1, _, hg1, hgt1, hstar_seg'.trans hst1, ?_, henv1⟩
+                                                                subst hch1
+                                                                cases decide (e2.target ≤ htop.bp.target) <;> simp
+                                                            | ret _ => cases hres
+                                                            | tail _ _ => cases hres
+                                                            | brOvf _ _ _ _ _ _ => cases hres
+                                                            | fail _ => cases hres
+                                                            | trap => cases hres
+                                                      dsimp only at hchkArm
+                                                      split at hchkArm
+                                                      · rename_i lArm edgeCharged tgtEnvArm c3 w3 a3 b3 t3 f3 hres
+                                                        obtain ⟨gArm, ρ₂Arm, cArm, hgArm, hgt3, hst12, hcArm, htgtArm⟩ := hresolve hres
+                                                        cases hea3 : evalTgtArg tgtEnvArm a3 with
+                                                        | none => rw [hea3] at hchkArm; cases hchkArm
+                                                        | some ea3 =>
+                                                            cases heb3 : evalTgtArg tgtEnvArm b3 with
+                                                            | none => rw [hea3, heb3] at hchkArm; cases hchkArm
+                                                            | some eb3 =>
+                                                                rw [hea3, heb3] at hchkArm; dsimp only at hchkArm
+                                                                obtain ⟨va3, hva3, heva3⟩ := evalTgtArg_sound htgtArm hea3
+                                                                obtain ⟨vb3, hvb3, hevb3⟩ := evalTgtArg_sound htgtArm heb3
+                                                                have hstBr3 := step_br (p := q) (F := htop.G) (B := gArm)
+                                                                  (fr := { fn := fr₁.fn, label := lArm, pos := gArm.body.size, env := ρ₂Arm, dsts := [] })
+                                                                  (rest := rest₂) (mem := s₁.mem) (ctx := s₁.ctx) htop.hG hgArm rfl hgt3 hva3 hvb3
+                                                                have finishArmEdge : ∀ (eSrc eTgt : Edge) (fsFinal : List PFact),
+                                                                    FactsHold ρ_sym s₁.ctx snaps fsFinal →
+                                                                    takeEdge htop.F { mem := s₁.mem, ctx := s₁.ctx, stack := fr₁ :: rest₁ } fr₁ rest₁ fr₁.env eSrc = .next s₁' b →
+                                                                    step q (atState s₁.mem s₁.ctx fr₁.fn lArm gArm.body.size ρ₂Arm rest₂) =
+                                                                      takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn lArm gArm.body.size ρ₂Arm rest₂)
+                                                                        { fn := fr₁.fn, label := lArm, pos := gArm.body.size, env := ρ₂Arm, dsts := [] } rest₂ ρ₂Arm eTgt →
+                                                                    checkEdge htop.F htop.G htop.fplan htop.st.srcEnv htop.st.srcDef tgtEnvArm fsFinal
+                                                                      htop.st.smem1 htop.st.memEq0 lArm
+                                                                      (decide (eSrc.target ≤ fr₁.label) && !edgeCharged)
+                                                                      eSrc eTgt maxEdgeHops = true →
+                                                                    (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StackRel p q plan s₁' s₂') ∨
+                                                                    Sem.Fails (semStep q) s₂ := by
+                                                                  intro eSrc eTgt fsFinal hfsFinal hs1e hst3 hck3
+                                                                  unfold takeEdge at hs1e
+                                                                  cases hev1 : evalArgs fr₁.env eSrc.args with
+                                                                  | none => rw [hev1] at hs1e; cases hs1e
+                                                                  | some vals1 =>
+                                                                      cases hftgt : htop.F.blocks[eSrc.target]? with
+                                                                      | none => rw [hev1, hftgt] at hs1e; cases hs1e
+                                                                      | some fTgt =>
+                                                                          cases hbp1 : bindParams fr₁.env fTgt.params vals1 with
+                                                                          | none => rw [hev1, hftgt] at hs1e; dsimp only at hs1e; rw [hbp1] at hs1e; cases hs1e
+                                                                          | some ρ1' =>
+                                                                              rw [hev1, hftgt] at hs1e; dsimp only at hs1e; rw [hbp1] at hs1e; simp only [Step.next.injEq] at hs1e
+                                                                              obtain ⟨rfl, rfl⟩ := hs1e
+                                                                              rcases checkEdge_sound hp htop.hF htop.hG htop.hFP hseg.srcEnvEval hseg.srcDefOk
+                                                                                  hsmem_seg hmemEq0_seg hftgt hev1 hbp1 hFreshFr1
+                                                                                  maxEdgeHops tgtEnvArm fsFinal lArm gArm.body.size
+                                                                                  (decide (eSrc.target ≤ fr₁.label) && !edgeCharged)
+                                                                                  eTgt ρ₂Arm ρ₂Arm htgtArm hfsFinal hck3 hst3 with
+                                                                                ⟨c3, ρ₂'', bp'', _, hst_edge, hc3, htop'⟩ | hfail
+                                                                              · have hfr1' : { fr₁ with label := eSrc.target, pos := 0, env := ρ1' } =
+                                                                                    { fn := fr₁.fn, label := eSrc.target, pos := 0, env := ρ1', dsts := [] } := by
+                                                                                  cases fr₁; simp only [Frame.mk.injEq]; exact ⟨trivial, trivial, trivial, trivial, htop.dsts1⟩
+                                                                                rw [hfr1']
+                                                                                have hchg : (decide (eSrc.target ≤ fr₁.label)).toNat ≤ cArm + c3 := by
+                                                                                  cases hce : edgeCharged <;> cases hcb : decide (eSrc.target ≤ fr₁.label) <;>
+                                                                                    simp [hce, hcb] at hcArm hc3 ⊢ <;> omega
+                                                                                exact .inl ⟨_, _, hst12.trans hst_edge, hchg, rfl, htop', hcallers⟩
+                                                                              · right; exact fails_of_star_fails hst12 hfail
+                                                                cases hrel3 : checkCondRelation fsArm c1 w1
+                                                                    (argToSym (srcLookup htop.st.srcEnv) a1).norm
+                                                                    (argToSym (srcLookup htop.st.srcEnv) b1).norm
+                                                                    c3 w3 ea3 eb3 with
+                                                                | none => rw [hrel3] at hchkArm; cases hchkArm
+                                                                | some neg3 =>
+                                                                    rw [hrel3] at hchkArm
+                                                                    have hc3_eq := checkCondRelation_sound hfsArm hrel3 hea1 heb1 heva3 hevb3
+                                                                    cases neg3 <;> simp only [Bool.and_eq_true] at hchkArm
+                                                                    · cases hcond1 : c1.holds w1 va1 vb1 with
+                                                                      | true =>
+                                                                          rw [hcond1] at hstep1 hc3_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                          exact finishArmEdge t1 t3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.1
+                                                                      | false =>
+                                                                          rw [hcond1] at hstep1 hc3_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                          exact finishArmEdge f1 f3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.2
+                                                                    · cases hcond1 : c1.holds w1 va1 vb1 with
+                                                                      | true =>
+                                                                          rw [hcond1] at hstep1 hc3_eq; simp only [↓reduceIte, Bool.not_true] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                          exact finishArmEdge t1 f3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.1
+                                                                      | false =>
+                                                                          rw [hcond1] at hstep1 hc3_eq; simp only [↓reduceIte, Bool.not_false] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                          exact finishArmEdge f1 t3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.2
+                                                      · cases hchkArm
                                                     unfold checkBrSplitArm at hchkArm
                                                     cases hcf : condFromFactsEx fsArm c1 w1
                                                         (argToSym (srcLookup htop.st.srcEnv) a1).norm
@@ -1684,128 +1706,20 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                     | some r =>
                                                         rw [hcf] at hchkArm
                                                         have hr := condFromFactsEx_sound hfsArm hcf hea1 heb1
-                                                        rw [hr] at hstep1
                                                         cases r
-                                                        · exact finishEdge f1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv fsArm
-                                                            e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hfsArm hstep1 hstArm hchkArm
-                                                        · exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv fsArm
-                                                            e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hfsArm hstep1 hstArm hchkArm
+                                                        · rcases Bool.or_eq_true_iff.mp hchkArm with hdir | hrel
+                                                          · rw [hr] at hstep1
+                                                            exact finishEdge f1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv fsArm
+                                                              e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hfsArm hstep1 hstArm hdir
+                                                          · exact finishRelay hrel
+                                                        · rcases Bool.or_eq_true_iff.mp hchkArm with hdir | hrel
+                                                          · rw [hr] at hstep1
+                                                            exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv fsArm
+                                                              e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hfsArm hstep1 hstArm hdir
+                                                          · exact finishRelay hrel
                                                     | none =>
                                                         rw [hcf] at hchkArm
-                                                        cases hgArm : htop.G.blocks[e2.target]? with
-                                                        | none => rw [hgArm] at hchkArm; cases hchkArm
-                                                        | some gArm =>
-                                                            cases htargs : evalTgtArgs htop.st.tgtEnv e2.args with
-                                                            | none => rw [hgArm, htargs] at hchkArm; cases hchkArm
-                                                            | some tArgs =>
-                                                                rw [hgArm, htargs] at hchkArm
-                                                                by_cases hlen : (e2.args.length != gArm.params.length) = true
-                                                                · simp [hlen] at hchkArm
-                                                                · have hlen_eq : e2.args.length = gArm.params.length := by simpa [bne] using hlen
-                                                                  simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hchkArm
-                                                                  obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound hseg.tgtEnvEval htargs
-                                                                  have hlen_t : e2.args.length = vals₂.length := (evalTgtArgs_length htargs).trans hfa₂.length_eq
-                                                                  obtain ⟨ρ₂Arm0, hbpArm⟩ := bindParams_exists (ρ := ρ₂') (ps := gArm.params) (vs := vals₂)
-                                                                    (by rw [← hlen_eq, hlen_t])
-                                                                  have htgtArm0 := bindParams_tgt_inv hbpArm hfa₂ hseg.tgtEnvEval
-                                                                  have htake : takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂)
-                                                                      { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] } rest₂ ρ₂' e2 =
-                                                                      .next (atState s₁.mem s₁.ctx fr₁.fn e2.target 0 ρ₂Arm0 rest₂) (decide (e2.target ≤ htop.bp.target)) := by
-                                                                    unfold takeEdge; rw [hevals₂, hgArm]; dsimp only; rw [hbpArm]
-                                                                  rw [htake] at hstArm
-                                                                  have hstE := star_of_step hstArm
-                                                                  cases htot : stepTotalTgtList (bindNatMap htop.st.tgtEnv gArm.params tArgs) gArm.body.toList with
-                                                                  | none => rw [htot] at hchkArm; cases hchkArm
-                                                                  | some tgtEnvArm =>
-                                                                      rw [htot] at hchkArm; dsimp only at hchkArm
-                                                                      obtain ⟨hncArm, ρ₂Arm, hxArm, htgtArm⟩ := stepTotalTgtList_sound (mem := s₁.mem) htgtArm0 htot
-                                                                      have hstBody : Sem.Star (semStep q) (atState s₁.mem s₁.ctx fr₁.fn e2.target 0 ρ₂Arm0 rest₂) 0
-                                                                          (atState s₁.mem s₁.ctx fr₁.fn e2.target gArm.body.size ρ₂Arm rest₂) := by
-                                                                        have := star_stmts (p := q) (F := htop.G) (B := gArm) (fn := fr₁.fn) (L := e2.target)
-                                                                          (dsts := []) (rest := rest₂) (pre := []) (ss := gArm.body.toList) (post := [])
-                                                                          htop.hG hgArm (by simp) hncArm hxArm
-                                                                        simpa using this
-                                                                      have hst12 := hstar_seg'.trans (hstE.trans hstBody)
-                                                                      cases hgt3 : gArm.term with
-                                                                      | br c3 w3 a3 b3 t3 f3 =>
-                                                                          rw [hgt3] at hchkArm; dsimp only at hchkArm
-                                                                          cases hea3 : evalTgtArg tgtEnvArm a3 with
-                                                                          | none => rw [hea3] at hchkArm; cases hchkArm
-                                                                          | some ea3 =>
-                                                                              cases heb3 : evalTgtArg tgtEnvArm b3 with
-                                                                              | none => rw [hea3, heb3] at hchkArm; cases hchkArm
-                                                                              | some eb3 =>
-                                                                                  rw [hea3, heb3] at hchkArm; dsimp only at hchkArm
-                                                                                  obtain ⟨va3, hva3, heva3⟩ := evalTgtArg_sound htgtArm hea3
-                                                                                  obtain ⟨vb3, hvb3, hevb3⟩ := evalTgtArg_sound htgtArm heb3
-                                                                                  have hstBr3 := step_br (p := q) (F := htop.G) (B := gArm)
-                                                                                    (fr := { fn := fr₁.fn, label := e2.target, pos := gArm.body.size, env := ρ₂Arm, dsts := [] })
-                                                                                    (rest := rest₂) (mem := s₁.mem) (ctx := s₁.ctx) htop.hG hgArm rfl hgt3 hva3 hvb3
-                                                                                  have finishArmEdge : ∀ (eSrc eTgt : Edge) (fsFinal : List PFact),
-                                                                                      FactsHold ρ_sym s₁.ctx snaps fsFinal →
-                                                                                      takeEdge htop.F { mem := s₁.mem, ctx := s₁.ctx, stack := fr₁ :: rest₁ } fr₁ rest₁ fr₁.env eSrc = .next s₁' b →
-                                                                                      step q (atState s₁.mem s₁.ctx fr₁.fn e2.target gArm.body.size ρ₂Arm rest₂) =
-                                                                                        takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn e2.target gArm.body.size ρ₂Arm rest₂)
-                                                                                          { fn := fr₁.fn, label := e2.target, pos := gArm.body.size, env := ρ₂Arm, dsts := [] } rest₂ ρ₂Arm eTgt →
-                                                                                      checkEdge htop.F htop.G htop.fplan htop.st.srcEnv htop.st.srcDef tgtEnvArm fsFinal
-                                                                                        htop.st.smem1 htop.st.memEq0 e2.target
-                                                                                        (decide (eSrc.target ≤ fr₁.label) && !decide (e2.target ≤ htop.bp.target))
-                                                                                        eSrc eTgt maxEdgeHops = true →
-                                                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
-                                                                                      Sem.Fails (semStep q) s₂ := by
-                                                                                    intro eSrc eTgt fsFinal hfsFinal hs1e hst3 hck3
-                                                                                    unfold takeEdge at hs1e
-                                                                                    cases hev1 : evalArgs fr₁.env eSrc.args with
-                                                                                    | none => rw [hev1] at hs1e; cases hs1e
-                                                                                    | some vals1 =>
-                                                                                        cases hftgt : htop.F.blocks[eSrc.target]? with
-                                                                                        | none => rw [hev1, hftgt] at hs1e; cases hs1e
-                                                                                        | some fTgt =>
-                                                                                            cases hbp1 : bindParams fr₁.env fTgt.params vals1 with
-                                                                                            | none => rw [hev1, hftgt] at hs1e; dsimp only at hs1e; rw [hbp1] at hs1e; cases hs1e
-                                                                                            | some ρ1' =>
-                                                                                                rw [hev1, hftgt] at hs1e; dsimp only at hs1e; rw [hbp1] at hs1e; simp only [Step.next.injEq] at hs1e
-                                                                                                obtain ⟨rfl, rfl⟩ := hs1e
-                                                                                                rcases checkEdge_sound hp htop.hF htop.hG htop.hFP hseg.srcEnvEval hseg.srcDefOk
-                                                                                                    hsmem_seg hmemEq0_seg hftgt hev1 hbp1 hFreshFr1
-                                                                                                    maxEdgeHops tgtEnvArm fsFinal e2.target gArm.body.size
-                                                                                                    (decide (eSrc.target ≤ fr₁.label) && !decide (e2.target ≤ htop.bp.target))
-                                                                                                    eTgt ρ₂Arm ρ₂Arm htgtArm hfsFinal hck3 hst3 with
-                                                                                                  ⟨c3, ρ₂'', bp'', _, hst_edge, hc3, htop'⟩ | hfail
-                                                                                                · have hfr1' : { fr₁ with label := eSrc.target, pos := 0, env := ρ1' } =
-                                                                                                      { fn := fr₁.fn, label := eSrc.target, pos := 0, env := ρ1', dsts := [] } := by
-                                                                                                    cases fr₁; simp only [Frame.mk.injEq]; exact ⟨trivial, trivial, trivial, trivial, htop.dsts1⟩
-                                                                                                  rw [hfr1']
-                                                                                                  have hchg : (decide (eSrc.target ≤ fr₁.label)).toNat ≤
-                                                                                                      0 + ((decide (e2.target ≤ htop.bp.target)).toNat + 0) + c3 := by
-                                                                                                    cases hd1 : decide (eSrc.target ≤ fr₁.label) <;>
-                                                                                                      cases hd2 : decide (e2.target ≤ htop.bp.target) <;>
-                                                                                                      simp [hd1, hd2] at hc3 ⊢ <;> omega
-                                                                                                  exact .inl ⟨_, _, hst12.trans hst_edge, hchg, rfl, htop', hcallers⟩
-                                                                                                · exact .inr (fails_of_star_fails hst12 hfail)
-                                                                                  cases hcrel3 : checkCondRelation fsArm c1 w1
-                                                                                      (argToSym (srcLookup htop.st.srcEnv) a1).norm
-                                                                                      (argToSym (srcLookup htop.st.srcEnv) b1).norm c3 w3 ea3 eb3 with
-                                                                                  | none => rw [hcrel3] at hchkArm; cases hchkArm
-                                                                                  | some neg3 =>
-                                                                                      rw [hcrel3] at hchkArm
-                                                                                      have hc3_eq := checkCondRelation_sound hfsArm hcrel3 hea1 heb1 heva3 hevb3
-                                                                                      cases neg3 <;> simp only [Bool.and_eq_true] at hchkArm
-                                                                                      · cases hcond1 : c1.holds w1 va1 vb1 with
-                                                                                        | true =>
-                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc3_eq; rw [hc3_eq] at hstBr3
-                                                                                            exact finishArmEdge t1 t3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.1
-                                                                                        | false =>
-                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc3_eq; rw [hc3_eq] at hstBr3
-                                                                                            exact finishArmEdge f1 f3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.2
-                                                                                      · cases hcond1 : c1.holds w1 va1 vb1 with
-                                                                                        | true =>
-                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [↓reduceIte, Bool.not_true] at hc3_eq; rw [hc3_eq] at hstBr3
-                                                                                            exact finishArmEdge t1 f3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.1
-                                                                                        | false =>
-                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [↓reduceIte, Bool.not_false] at hc3_eq; rw [hc3_eq] at hstBr3
-                                                                                            exact finishArmEdge f1 t3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.2
-                                                                      | _ => rw [hgt3] at hchkArm; cases hchkArm
+                                                        exact finishRelay hchkArm
                                                   cases hcond2 : c2.holds w2 va2 vb2 with
                                                   | true =>
                                                       rw [hcond2] at hst2
@@ -2014,13 +1928,79 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                               simp only [Step.next.injEq] at hstep1
                                               obtain ⟨rfl, rfl⟩ := hstep1
                                               have hev2 := checkArgsEquiv_sound hseg hrest_chk hev1
-                                              obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal hbp1
+                                              obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal
+                                                (hret fr₁ caller₁ rest₁' vals hs1
+                                                  ⟨htop.F, htop.B₁, as1, htop.hF, htop.hB₁, by omega, ht1, hev1⟩) hbp1
                                               have hst_ret := step_ret_caller (p := q) (F := htop.G) (B := htop.B₂)
                                                 (fr := { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] })
                                                 (caller := caller₂) (rest' := rest₂') (mem := s₁.mem) (ctx := s₁.ctx)
                                                 htop.hG htop.hB₂ rfl ht2 hev2 hbp2
                                               have hstar_all := hstar_seg'.trans (star_of_step hst_ret)
                                               exact .inl ⟨0 + 0, _, hstar_all, Nat.le_refl _, rfl, htop_res, hcallers'⟩
+                            · -- self tail vs jump into an image of the entry block
+                              rename_i g1 as1 e2
+                              simp only [ht1] at hstep1
+                              simp only [checkTerm, Bool.and_eq_true, beq_iff_eq, Option.some.injEq] at hrest_chk
+                              obtain ⟨hg_eq, hchk⟩ := hrest_chk
+                              subst hg_eq
+                              unfold checkTailSelf at hchk
+                              cases hev1 : evalArgs fr₁.env as1 with
+                              | none => rw [hev1] at hstep1; cases hstep1
+                              | some vals =>
+                                  rw [hev1] at hstep1
+                                  simp only [Option.bind_eq_bind, Option.bind_some] at hstep1
+                                  cases hent1 : enter p fr₁.fn vals with
+                                  | none => rw [hent1] at hstep1; cases hstep1
+                                  | some callee₁ =>
+                                      rw [hent1] at hstep1
+                                      simp only [Step.next.injEq] at hstep1
+                                      obtain ⟨rfl, rfl⟩ := hstep1
+                                      simp only [enter, htop.hF, Option.bind_eq_bind, Option.bind_some,
+                                        Option.bind_eq_some_iff, Option.some.injEq] at hent1
+                                      obtain ⟨ρ₁', hbp₁, rfl⟩ := hent1
+                                      cases hfp_eq : htop.fplan.findPlan 0 e2.target with
+                                      | none => rw [hfp_eq] at hchk; cases hchk
+                                      | some bp =>
+                                          rw [hfp_eq] at hchk
+                                          dsimp only at hchk
+                                          obtain ⟨hbp_has, hsame'⟩ := FuncPlan.findPlan_spec hfp_eq
+                                          cases hgTgt : htop.G.blocks[bp.target]? with
+                                          | none => rw [hgTgt] at hchk; cases hchk
+                                          | some gTgt =>
+                                              cases htargs : evalTgtArgs htop.st.tgtEnv e2.args with
+                                              | none => rw [hgTgt, htargs] at hchk; cases hchk
+                                              | some tArgs =>
+                                                  rw [hgTgt, htargs] at hchk
+                                                  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hchk
+                                                  obtain ⟨⟨hchg, hlenG⟩, hent⟩ := hchk
+                                                  obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound hseg.tgtEnvEval htargs
+                                                  have hlen_e : e2.args.length = vals₂.length :=
+                                                    (evalTgtArgs_length htargs).trans hfa₂.length_eq
+                                                  obtain ⟨ρ₂'', hbp₂⟩ := bindParams_exists (ρ := ρ₂') (ps := gTgt.params)
+                                                    (vs := vals₂) (by rw [← hlenG, hlen_e])
+                                                  have hst2 := step_jump (p := q) (F := htop.G) (B := htop.B₂)
+                                                    (fr := { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] })
+                                                    (rest := rest₂) (mem := s₁.mem) (ctx := s₁.ctx) htop.hG htop.hB₂ rfl ht2
+                                                  have hstep2 : step q (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂) =
+                                                      .next (atState s₁.mem s₁.ctx fr₁.fn bp.target 0 ρ₂'' rest₂) true := by
+                                                    refine hst2.trans ?_
+                                                    rw [← hsame'] at hchg
+                                                    unfold takeEdge
+                                                    dsimp only
+                                                    rw [hevals₂, ← hsame', hgTgt]; dsimp only; rw [hbp₂, decide_eq_true hchg]
+                                                  have hfa₁ := evalArgs_argToSym hseg.srcEnvEval hev1
+                                                  obtain ⟨hsrc1, hdef1⟩ := bindParams_src_inv (m := .leaf) (s := .leaf) hbp₁ hfa₁
+                                                    (fun _ _ hx => by rw [env_empty] at hx; cases hx)
+                                                    (fun _ hx => by cases hx)
+                                                  have htgt1 := bindParams_tgt_inv hbp₂ hfa₂ hseg.tgtEnvEval
+                                                  have hinv := checkEntails_sound hsrc1 hdef1 htgt1 hseg.factsHold
+                                                    hsmem_seg hmemEq0_seg hent
+                                                  have hFresh0 : ∀ u, funcRegBound htop.F ≤ u → ρ₁'[u]? = none :=
+                                                    bindParams_keys_lt (fun _ _ => env_empty _) (fun _ hp => funcRegBound_param hp) hbp₁
+                                                  have htop' := topFrameRel_atBlock (mem := s₁.mem) hp htop.hF htop.hG htop.hFP
+                                                    hbp_has hFresh0 hinv
+                                                  exact .inl ⟨0 + 1, _, hstar_seg'.trans (star_of_step hstep2), Nat.le_refl _,
+                                                    rfl, htop', hcallers⟩
                             · -- tail vs tail
                               rename_i g1 as1 g2 as2
                               simp only [ht1] at hstep1
@@ -2049,8 +2029,13 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                               simp [ht1] at hstep1
                             · -- trap vs trap (not a `.next` step!)
                               simp [ht1] at hstep1
-  final := by
-    intro s₁ s₂ r hrel hfin hne_stuck
+
+private theorem stackRel_final {p q : Program} {plan : ProgPlan}
+    {s₁ s₂ : State}
+    {r : Sem.Result (List Word × X86.Memory)} (hrel : StackRel p q plan s₁ s₂)
+    (hfin : Sem.Final (semStep p s₁) r) (hne_stuck : r ≠ .stuck) :
+    (∃ c s₂' r₂, Sem.Star (semStep q) s₂ c s₂' ∧ Sem.Final (semStep q s₂') r₂ ∧
+      Sem.Result.Refines Eq r r₂) ∨ Sem.Fails (semStep q) s₂ := by
     obtain ⟨hctx, hstack⟩ := hrel
     cases hs1 : s₁.stack with
     | nil => rw [hs1] at hstack; cases hstack
@@ -2300,6 +2285,24 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                         | some _ => rw [hbind] at hst1_sem; rw [hst1_sem] at hfin; cases hfin
                         | none => rw [hbind] at hst1_sem; rw [hst1_sem] at hfin; cases hfin; exact absurd rfl hne_stuck
 
+/-- **Forward diagram for `checkProgramWithPlan`**: every `next` step and non-stuck
+`final` step of `p` is matched by `q` (or `q` fails with a resource error). -/
+theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
+    (hp : checkProgramWithPlan p q plan = true) :
+    Sem.Forward (semStep p) (semStep q) Eq (StateRel p q plan) where
+  next := by
+    intro s₁ s₁' s₂ b hrel hstep
+    obtain ⟨hstk, hsum⟩ := hrel
+    have hsum' := SummaryInv.preserved (checkProgramWithPlan_sums hp) hsum (semStep_next.1 hstep)
+    rcases stackRel_next hp hstk (fun _ _ _ _ hs hr => hsum.retOk hs hr) hstep with
+      ⟨c, s₂', hst, hc, hr⟩ | hf
+    · exact .inl ⟨c, s₂', hst, hc, hr, hsum'⟩
+    · exact .inr hf
+  final := by
+    intro s₁ s₂ r hrel hfin hne_stuck
+    obtain ⟨hstk, _⟩ := hrel
+    exact stackRel_final hstk hfin hne_stuck
+
 /-! ## Public simulation & refinement theorems -/
 
 /-- **Trusted validator clocked simulation (`Sem.Sim Eq id`)** for any accepted `plan`. -/
@@ -2315,14 +2318,14 @@ theorem checkProgramWithPlan_sim {p q : Program} {plan : ProgPlan}
       have hmain : q.main = p.main := by
         unfold checkProgramWithPlan at hp
         simp only [Bool.and_eq_true, beq_iff_eq] at hp
-        exact hp.1.1.1
+        exact hp.1.1.1.1
       simp only [State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hinit1
       obtain ⟨fr₁, hent₁, rfl⟩ := hinit1
       obtain ⟨fr₂, hent₂, htop⟩ := enter_rel hp (mem := mem) (ctx := ctx) hent₁
       have hinit2 : State.initial q args mem ctx = some { mem, ctx, stack := [fr₂] } := by
         simp [State.initial, hmain, hent₂]
       have hrel : StateRel p q plan { mem, ctx, stack := [fr₁] } { mem, ctx, stack := [fr₂] } :=
-        ⟨rfl, htop, .nil⟩
+        ⟨⟨rfl, htop, .nil⟩, SummaryInv.single⟩
       exact (checkProgramWithPlan_forward hp).sim hrel
         (runs_eval (by simp [State.initial, hent₁]))
         (runs_eval hinit2)
@@ -2377,7 +2380,7 @@ theorem SameIfaceAt.trans {p q r : Program} {fi : FunId}
     (h1 : SameIfaceAt p q fi) (h2 : SameIfaceAt q r fi) : SameIfaceAt p r fi :=
   ⟨h1.1.trans h2.1, fun fj hne => (h2.2 fj hne).trans (h1.2 fj hne)⟩
 
-private theorem sameIface_of_set {p : Program} {fi : FunId} {F F' : Func}
+theorem sameIface_of_set {p : Program} {fi : FunId} {F F' : Func}
     (hF : p.funcs[fi]? = some F)
     (hc : F'.conv = F.conv) (hp : F'.params = F.params) (hr : F'.results = F.results) :
     SameIface p { p with funcs := p.funcs.set! fi F' } := by
@@ -2402,7 +2405,7 @@ private theorem sameIface_of_checkProgramWithPlan {p q : Program} {plan : ProgPl
     (h : checkProgramWithPlan p q plan = true) : SameIface p q := by
   unfold checkProgramWithPlan at h
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨hmain, hszq⟩, hszp⟩, hall⟩ := h
+  obtain ⟨⟨⟨⟨hmain, hszq⟩, hszp⟩, _⟩, hall⟩ := h
   refine ⟨hmain, hszq, fun g F hF => ?_⟩
   have hlt : g < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   have hltq : g < q.funcs.size := by rw [hszq]; exact hlt
@@ -2690,85 +2693,120 @@ private theorem wellFormed_of_sameIfaceAt {p q : Program} {fi : FunId}
   wellFormed_of_sameIface_allFuncWf hwf h.1 fun fj _ =>
     if hne : fj = fi then .inr (hne ▸ hfi) else .inl (h.2 fj hne)
 
+theorem pruneFuncWithPlan_checked {F G : Func} {pl : FuncPlan} {sums : Array (Option CallSummary)}
+    (h : pruneFuncWithPlan F sums = (G, some pl)) : checkFuncWithPlan F G pl sums = true := by
+  unfold pruneFuncWithPlan at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · cases h; assumption
+    · cases h
+
+/-- Every candidate `repairFullWithPlan` returns was accepted by `checkFuncWithPlan`. -/
+theorem repairFullWithPlan_checked {F G' : Func} {pl' : FuncPlan} {sums : Array (Option CallSummary)} :
+    ∀ {n : Nat} {keep : List Lir.Term} {G : Func} {pl : FuncPlan},
+      repairFullWithPlan F sums n keep G pl = some (G', pl') → checkFuncWithPlan F G' pl' sums = true
+  | 0, _, _, _, h => by simp [repairFullWithPlan] at h
+  | n + 1, keep, G, pl, h => by
+    unfold repairFullWithPlan at h
+    dsimp only at h
+    repeat' split at h
+    all_goals first
+      | (cases h; done)
+      | (cases h; assumption)
+      | exact repairFullWithPlan_checked h
+
+/-- Every tier `optimizeFuncWithPlan` returns with a plan was accepted by `checkFuncWithPlan`. -/
+theorem optimizeFuncWithPlan_checked {F G : Func} {pl : FuncPlan} {sums : Array (Option CallSummary)}
+    (h : optimizeFuncWithPlan F sums = (G, some pl)) : checkFuncWithPlan F G pl sums = true := by
+  unfold optimizeFuncWithPlan at h
+  dsimp only at h
+  repeat' split at h
+  all_goals first
+    | exact pruneFuncWithPlan_checked h
+    | (cases h; exact repairFullWithPlan_checked (by assumption))
+    | (cases h; done)
+    | (cases h; simp_all; done)
+
+private theorem localOptPair_cases (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
+    ((localOptPair p i).1 = p.funcs[i] ∧ (localOptPair p i).2 = none) ∨
+      (∃ pl, (localOptPair p i).2 = some pl ∧
+        checkFuncWithPlan p.funcs[i] (localOptPair p i).1 pl = true ∧
+        (((localOptPair p i).1.checkShape p i).toBool &&
+          ((localOptPair p i).1.checkSsa i).toBool) = true) := by
+  have hpf : p.funcs[i]? = some p.funcs[i] := Array.getElem?_eq_getElem hlt
+  unfold localOptPair
+  rw [hpf]
+  dsimp only
+  split
+  · exact .inl ⟨rfl, rfl⟩
+  · cases hopt : optimizeFuncWithPlan p.funcs[i] with
+    | mk G opl =>
+        cases opl with
+        | none => exact .inl ⟨rfl, rfl⟩
+        | some pl =>
+            dsimp only
+            split
+            · rename_i hacc
+              exact .inr ⟨pl, rfl, optimizeFuncWithPlan_checked hopt, hacc⟩
+            · exact .inl ⟨rfl, rfl⟩
+
+private theorem localOptPair_fst (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
+    (localOptPair p i).1 = p.funcs[i] ∨
+      (((localOptPair p i).1.checkShape p i).toBool &&
+        ((localOptPair p i).1.checkSsa i).toBool) = true := by
+  rcases localOptPair_cases p i hlt with h | ⟨_, _, _, h⟩
+  · exact .inl h.1
+  · exact .inr h
+
+private theorem getElem?_map_range {α : Type} (n : Nat) (f : Nat → α) {i : Nat} (h : i < n) :
+    ((List.range n).toArray.map f)[i]? = some (f i) := by
+  rw [Array.getElem?_map, List.getElem?_toArray, List.getElem?_range h]; rfl
+
+/-- `runLocal p` passes the trusted validator under `localPlan p`. -/
+theorem runLocal_check (p : Program) :
+    checkProgramWithPlan p (Lir.Opt.runLocal p) (Lir.Opt.localPlan p) = true := by
+  unfold checkProgramWithPlan Lir.Opt.runLocal Lir.Opt.localPlan
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.size_map, List.size_toArray,
+    List.length_range, and_self, true_and]
+  refine ⟨checkSummaries_empty p, fun fi hfi => ?_⟩
+  have hlt := List.mem_range.1 hfi
+  have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hlt
+  have hq : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).1)[fi]? =
+      some (localOptPair p fi).1 := getElem?_map_range _ _ hlt
+  have hpl : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2)[fi]? =
+      some (localOptPair p fi).2 := getElem?_map_range _ _ hlt
+  rw [hpf, hq, hpl]
+  rcases localOptPair_cases p fi hlt with ⟨h1, h2⟩ | ⟨pl, h2, hc, _⟩
+  · rw [h2, h1]; exact beq_self_eq_true _
+  · rw [h2]; exact checkFuncWithPlan_self_mono hc
+
 /-- `Lir.Opt.runLocal` preserves `Lir.Program.wellFormed`. -/
 theorem runLocal_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.runLocal p).wellFormed = true := by
-  unfold Lir.Opt.runLocal
-  dsimp only
-  split
-  · rename_i hck
-    have hsi := sameIface_of_checkProgramWithPlan hck
-    apply wellFormed_of_sameIface_allFuncWf hwf hsi
-    intro fi hlt
-    have hltp : fi < p.funcs.size := by rw [← hsi.2.1]; exact hlt
-    let pairFn : Nat → Func × Option FuncPlan := fun i =>
-      match p.funcs[i]? with
-      | none => (default, none)
-      | some F =>
-          if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
-          else
-            let G := optimizeFunc F
-            if G == F then (F, none)
-            else
-              let pl := inferFuncPlan F G
-              if checkFuncWithPlan F G pl &&
-                 (G.checkShape p i).toBool && (G.checkSsa i).toBool then (G, some pl)
-              else (F, none)
-    have hget : ((((List.range p.funcs.size).toArray.map pairFn).map Prod.fst))[fi]? =
-        some (pairFn fi).1 := by
-      have hsz : (((List.range p.funcs.size).toArray.map pairFn).map Prod.fst).size = p.funcs.size := by
-        simp
-      rw [Array.getElem?_eq_getElem (by omega)]
-      simp [Array.getElem_map]
-    have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
-    change ((((List.range p.funcs.size).toArray.map pairFn).map Prod.fst))[fi]? = p.funcs[fi]? ∨
-      checkFuncWf { funcs := (((List.range p.funcs.size).toArray.map pairFn).map Prod.fst), main := p.main } fi = true
-    by_cases hskip : (isTrivialStub p.funcs[fi] || p.funcs[fi].blocks.size > maxLocalOptBlocks) = true
-    · left
-      rw [hget, hpf]
-      dsimp only [pairFn]
-      rw [hpf]
-      simp [hskip]
-    · by_cases heqG : (optimizeFunc p.funcs[fi] == p.funcs[fi]) = true
-      · left
-        rw [hget, hpf]
-        dsimp only [pairFn]
-        rw [hpf]
-        simp [hskip, heqG]
-      · by_cases hacc : (checkFuncWithPlan p.funcs[fi] (optimizeFunc p.funcs[fi])
-            (inferFuncPlan p.funcs[fi] (optimizeFunc p.funcs[fi])) &&
-            ((optimizeFunc p.funcs[fi]).checkShape p fi).toBool &&
-            ((optimizeFunc p.funcs[fi]).checkSsa fi).toBool) = true
-        · right
-          unfold checkFuncWf
-          rw [hget]
-          have hsi' : SameIface p
-              { funcs := ((List.range p.funcs.size).toArray.map pairFn).map Prod.fst, main := p.main } := hsi
-          have hcs := func_checkShape_sameIface hsi' fi (optimizeFunc p.funcs[fi])
-          have hpf1 : (pairFn fi).1 = optimizeFunc p.funcs[fi] := by
-            dsimp only [pairFn]; rw [hpf]
-            simp only [hskip, heqG, hacc, Bool.false_eq_true, ↓reduceIte]
-          rw [hpf1]
-          dsimp only
-          rw [hcs]
-          simp only [Bool.and_eq_true] at hacc ⊢
-          exact ⟨hacc.1.2, hacc.2⟩
-        · left
-          rw [hget, hpf]
-          dsimp only [pairFn]
-          rw [hpf]
-          simp [hskip, heqG, hacc]
-  · exact hwf
+  have hsi := sameIface_of_checkProgramWithPlan (runLocal_check p)
+  apply wellFormed_of_sameIface_allFuncWf hwf hsi
+  intro fi hlt
+  have hltp : fi < p.funcs.size := by rw [← hsi.2.1]; exact hlt
+  have hget : (Lir.Opt.runLocal p).funcs[fi]? = some (localOptPair p fi).1 := by
+    simp [Lir.Opt.runLocal, hltp]
+  have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+  rcases localOptPair_fst p fi hltp with h | h
+  · left
+    rw [hget, hpf, h]
+  · right
+    unfold checkFuncWf
+    rw [hget]
+    have hcs := func_checkShape_sameIface hsi fi (localOptPair p fi).1
+    dsimp only
+    rw [hcs]
+    exact h
 
 /-- **Clocked simulation for `Lir.Opt.runLocal`** (`Sem.Sim Eq id`). -/
 theorem runLocal_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.runLocal p) k args mem ctx) := by
-  unfold Lir.Opt.runLocal
-  dsimp only
-  split
-  · rename_i hck
-    exact checkProgramWithPlan_sim hck args mem ctx
-  · exact ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => .inl hk⟩
+    Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.runLocal p) k args mem ctx) :=
+  checkProgramWithPlan_sim (runLocal_check p) args mem ctx
 
 /-- `runLoopVersion`'s candidate for a function of `p` is that function, or passes `checkFuncWf`'s
 two checks (in `p`). -/
@@ -2837,10 +2875,162 @@ theorem runLoopVersion_sim (p : Program) (args : List Word) (mem : X86.Memory) (
     exact checkProgramWithPlan_sim hck args mem ctx
   · exact ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => .inl hk⟩
 
+/-- `runStripMine`'s candidate for a function of `p` is that function, or passes `checkFuncWf`'s
+two checks (in `p`). -/
+private theorem stripMinePair_fst (p : Program) (i : Nat) (hlt : i < p.funcs.size) :
+    (stripMinePair p i).1 = p.funcs[i] ∨
+      (((stripMinePair p i).1.checkShape p i).toBool &&
+        ((stripMinePair p i).1.checkSsa i).toBool) = true := by
+  have hpf : p.funcs[i]? = some p.funcs[i] := Array.getElem?_eq_getElem hlt
+  unfold stripMinePair
+  rw [hpf]
+  dsimp only
+  split
+  · exact .inl rfl
+  · split
+    · rename_i hacc
+      right
+      simp only [Bool.and_eq_true] at hacc ⊢
+      exact ⟨hacc.1.2, hacc.2⟩
+    · exact .inl rfl
+
+/-- `Lir.Opt.runStripMine` preserves `Lir.Program.wellFormed`. -/
+theorem runStripMine_wellFormed {p : Program} (hwf : p.wellFormed = true) :
+    (Lir.Opt.runStripMine p).wellFormed = true := by
+  unfold Lir.Opt.runStripMine
+  dsimp only
+  split
+  · rename_i hck
+    have hsi := sameIface_of_checkProgramWithPlan hck
+    apply wellFormed_of_sameIface_allFuncWf hwf hsi
+    intro fi hlt
+    have hltp : fi < p.funcs.size := by rw [← hsi.2.1]; exact hlt
+    have hget : ((((List.range p.funcs.size).toArray.map (stripMinePair p)).map Prod.fst))[fi]? =
+        some (stripMinePair p fi).1 := by
+      have hsz : (((List.range p.funcs.size).toArray.map (stripMinePair p)).map Prod.fst).size =
+          p.funcs.size := by
+        simp
+      rw [Array.getElem?_eq_getElem (by omega)]
+      simp [Array.getElem_map]
+    have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+    change ((((List.range p.funcs.size).toArray.map (stripMinePair p)).map Prod.fst))[fi]? = p.funcs[fi]? ∨
+      checkFuncWf { funcs := (((List.range p.funcs.size).toArray.map (stripMinePair p)).map Prod.fst), main := p.main } fi = true
+    rcases stripMinePair_fst p fi hltp with h | h
+    · left
+      rw [hget, hpf, h]
+    · right
+      unfold checkFuncWf
+      rw [hget]
+      have hsi' : SameIface p
+          { funcs := ((List.range p.funcs.size).toArray.map (stripMinePair p)).map Prod.fst,
+            main := p.main } := hsi
+      have hcs := func_checkShape_sameIface hsi' fi (stripMinePair p fi).1
+      dsimp only
+      rw [hcs]
+      exact h
+  · exact hwf
+
+/-- **Clocked simulation for `Lir.Opt.runStripMine`** (`Sem.Sim Eq id`). -/
+theorem runStripMine_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (Lir.Opt.runStripMine p) k args mem ctx) := by
+  unfold Lir.Opt.runStripMine
+  dsimp only
+  split
+  · rename_i hck
+    exact checkProgramWithPlan_sim hck args mem ctx
+  · exact ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => .inl hk⟩
+
+
+/-- Replacing function `fi` by a `G` that `checkFuncWithPlan` accepts as function `fi` passes the
+trusted validator under the singleton plan. -/
+theorem checkProgramWithPlan_setFuncSelf {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
+    {sums : Array (Option CallSummary)} (hF : p.funcs[fi]? = some F)
+    (hs : checkSummaries p sums = true) (hc : checkFuncWithPlan F G pl sums (some fi) = true) :
+    checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl), sums } = true := by
+  have hlt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
+  unfold checkProgramWithPlan
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.set!_eq_setIfInBounds,
+    Array.size_setIfInBounds, Array.size_replicate, and_self, true_and]
+  refine ⟨hs, fun j hj => ?_⟩
+  have hjlt := List.mem_range.1 hj
+  by_cases hji : j = fi
+  · subst hji
+    rw [hF]
+    simp [hlt, hc]
+  · have hpj : p.funcs[j]? = some p.funcs[j] := Array.getElem?_eq_getElem hjlt
+    rw [hpj]
+    simp [Ne.symm hji, hjlt]
+
+/-- Replacing function `fi` by a `G` that `checkFuncWithPlan` accepts passes the trusted validator
+under the singleton plan. -/
+theorem checkProgramWithPlan_setFuncSums {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
+    {sums : Array (Option CallSummary)} (hF : p.funcs[fi]? = some F)
+    (hs : checkSummaries p sums = true) (hc : checkFuncWithPlan F G pl sums = true) :
+    checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl), sums } = true :=
+  checkProgramWithPlan_setFuncSelf hF hs (checkFuncWithPlan_self_mono hc)
+
+theorem checkProgramWithPlan_setFunc {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
+    (hF : p.funcs[fi]? = some F) (hc : checkFuncWithPlan F G pl = true) :
+    checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) } = true :=
+  checkProgramWithPlan_setFuncSums hF (checkSummaries_empty p) hc
+
+private theorem runLocalAt_cases (p : Program) (fi : FunId) :
+    runLocalAt p fi = p ∨
+      ∃ F G pl, p.funcs[fi]? = some F ∧ checkFuncWithPlan F G pl (progSums p) = true ∧
+        runLocalAt p fi = { p with funcs := p.funcs.set! fi G } ∧
+        checkFuncWf { p with funcs := p.funcs.set! fi G } fi = true := by
+  unfold runLocalAt
+  cases hpfi : p.funcs[fi]? with
+  | none => exact .inl rfl
+  | some F =>
+      dsimp only
+      split
+      · exact .inl rfl
+      · cases hopt : optimizeFuncWithPlan F (progSums p) with
+        | mk G opl =>
+            cases opl with
+            | none => exact .inl rfl
+            | some pl =>
+                dsimp only
+                split
+                · rename_i hwf
+                  exact .inr ⟨F, G, pl, rfl, optimizeFuncWithPlan_checked hopt, rfl, hwf⟩
+                · exact .inl rfl
 
 private theorem runLocalAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (runLocalAt p fi) fi := by
-  unfold runLocalAt
+  rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, _⟩
+  · rw [h]; exact SameIfaceAt.refl p fi
+  · rw [h]
+    exact ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFuncSums hF (checkSummaries_progSums p) hc), fun fj hne => by
+      simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
+
+/-- `Lir.Opt.runLocalAt` preserves `Lir.Program.wellFormed`. -/
+theorem runLocalAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
+    (Lir.Opt.runLocalAt p fi).wellFormed = true := by
+  rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, hfw⟩
+  · rw [h]; exact hwf
+  · rw [h]
+    exact wellFormed_of_sameIfaceAt hwf
+      ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFuncSums hF (checkSummaries_progSums p) hc), fun fj hne => by
+        simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hfw
+
+/-- **Clocked simulation for `Lir.Opt.runLocalAt`** (`Sem.Sim Eq id`). -/
+theorem runLocalAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (Lir.Opt.runLocalAt p fi) k args mem ctx) := by
+  rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, _⟩
+  · rw [h]; exact Sem.Sim.refl (fun _ => rfl) _
+  · rw [h]; exact checkProgramWithPlan_sim (checkProgramWithPlan_setFuncSums hF (checkSummaries_progSums p) hc) args mem ctx
+
+private theorem runPruneAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (runPruneAt p fi) fi := by
+  unfold runPruneAt
   cases hpfi : p.funcs[fi]? with
   | none => exact SameIfaceAt.refl p fi
   | some F =>
@@ -2856,32 +3046,11 @@ private theorem runLocalAt_sameIfaceAt (p : Program) (fi : FunId) :
               simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
           · exact SameIfaceAt.refl p fi
 
-/-- `Lir.Opt.runLocalAt` preserves `Lir.Program.wellFormed`. -/
-theorem runLocalAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
-    (Lir.Opt.runLocalAt p fi).wellFormed = true := by
-  unfold Lir.Opt.runLocalAt
-  cases hpfi : p.funcs[fi]? with
-  | none => exact hwf
-  | some F =>
-      dsimp only
-      split
-      · exact hwf
-      · split
-        · exact hwf
-        · split
-          · rename_i hcond
-            rw [Bool.and_eq_true] at hcond
-            exact wellFormed_of_sameIfaceAt hwf
-              ⟨sameIface_of_checkProgramWithPlan hcond.1, fun fj hne => by
-                simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hcond.2
-          · exact hwf
-
-/-- **Clocked simulation for `Lir.Opt.runLocalAt`** (`Sem.Sim Eq id`). -/
-theorem runLocalAt_sim (p : Program) (fi : FunId)
+theorem runPruneAt_sim (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => eval p k args mem ctx)
-      (fun k => eval (Lir.Opt.runLocalAt p fi) k args mem ctx) := by
-  unfold Lir.Opt.runLocalAt
+      (fun k => eval (Lir.Opt.runPruneAt p fi) k args mem ctx) := by
+  unfold Lir.Opt.runPruneAt
   cases p.funcs[fi]? with
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some F =>
@@ -2964,7 +3133,7 @@ private theorem unrollClock_ge : ∀ n k, k ≤ unrollClock n k
 
 /-! ## Single-function `SameIfaceAt` helpers for all structural sites -/
 
-private theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : Label}
+theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : Label}
     (h : inlineTailSite p fi blk = some q) : SameIfaceAt p q fi := by
   unfold inlineTailSite at h
   cases hpfi : p.funcs[fi]? with
@@ -2987,7 +3156,7 @@ private theorem inlineTailSite_sameIfaceAt {p q : Program} {fi : FunId} {blk : L
                   · cases h
           | _ => simp [ht] at h
 
-private theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos : Nat}
+theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos : Nat}
     (h : inlineCallSite p fi blk pos = some q) : SameIfaceAt p q fi := by
   unfold inlineCallSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3013,7 +3182,7 @@ private theorem inlineCallSite_sameIfaceAt {p q : Program} {fi : FunId} {blk pos
               | _ => cases h
           | none => simp [hpos] at h
 
-private theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
+theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
     {oddParams : List VReg} (h : versionOddFuncSite p fi oddParams = some q) : SameIfaceAt p q fi := by
   unfold versionOddFuncSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3024,7 +3193,7 @@ private theorem versionOddFuncSite_sameIfaceAt {p q : Program} {fi : FunId}
       · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
       · cases h
 
-private theorem versionOddLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
+theorem versionOddLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
     {idxs : List Nat} {outers : List VReg}
     (h : versionOddLoopSite p fi hLbl idxs outers = some q) : SameIfaceAt p q fi := by
   unfold versionOddLoopSite at h
@@ -3052,9 +3221,10 @@ private theorem buildIfConvFunc_iface (F : Func) (b : Label) (armT armF : Diamon
       cases (armT.failRes?.orElse fun _ => armF.failRes?) <;> exact ⟨rfl, rfl, rfl⟩
   | _ => exact ⟨rfl, rfl, rfl⟩
 
-private theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
-    (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi := by
-  unfold ifConvDiamondSite at h
+theorem ifConvDiamondSiteWith_sameIfaceAt {avail : Func → Array (List VReg)} {p q : Program}
+    {fi : FunId} {b : Label}
+    (h : ifConvDiamondSiteWith avail p fi b = some q) : SameIfaceAt p q fi := by
+  unfold ifConvDiamondSiteWith at h
   cases hpfi : p.funcs[fi]? with
   | none => simp [hpfi] at h
   | some F =>
@@ -3080,7 +3250,11 @@ private theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : 
                       · cases h
           | _ => simp [ht] at h
 
-private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
+theorem ifConvDiamondSite_sameIfaceAt {p q : Program} {fi : FunId} {b : Label}
+    (h : ifConvDiamondSite p fi b = some q) : SameIfaceAt p q fi :=
+  ifConvDiamondSiteWith_sameIfaceAt (avail := computeAvail) h
+
+theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label} {U : Nat}
     (h : unrollLoopSite p fi hLbl U = some q) : SameIfaceAt p q fi := by
   unfold unrollLoopSite at h
   split at h
@@ -3097,7 +3271,7 @@ private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : 
             · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
             · cases h
 
-private theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
+theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
     (h : mergeJumpSite p fi a b = some q) : SameIfaceAt p q fi := by
   unfold mergeJumpSite at h
   cases hpfi : p.funcs[fi]? with
@@ -3192,7 +3366,7 @@ theorem mergeJumpFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
                 (mergeJumpSite_sim hm args mem ctx)
                 (mergeJumpFuncLoop_sim fuel p1 fi args mem ctx)
 
-private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
+theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (splitCriticalEdgesAt p fi) fi := by
   unfold splitCriticalEdgesAt
   cases hF : p.funcs[fi]? with
@@ -3207,7 +3381,7 @@ private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
         unfold Func.splitCriticalEdges; dsimp only; split <;> rfl
       exact sameIfaceAt_of_set hF hconv hparams hres
 
-private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
+theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id
       (fun k => eval p k args mem ctx)
@@ -3232,7 +3406,7 @@ private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
             · simpa only [L, ↓reduceIte] using Lir.split_sim F
           · refine ⟨Fg, ?_, ?_⟩
             · simp only [q, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm hgf), hFg]
-            · simpa only [L, if_neg hgf] using Lir.funcSim_refl Fg
+            · simp only [L, hgf, ↓reduceIte]; exact Lir.funcSim_refl Fg
       }
       have hlock := hps.lockStep
       cases hen : Lir.State.initial p args mem ctx with
@@ -3273,10 +3447,46 @@ private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
               hruns₂.eq (hlock.reaches (hruns₁ k) hst hrel0)
             exact Or.inl (heq.trans hk)
 
-private theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
+theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
     splitCriticalEdgesAt { p with main := g } fi = { splitCriticalEdgesAt p fi with main := g } := by
   unfold splitCriticalEdgesAt
   cases p.funcs[fi]? <;> rfl
+
+private theorem mergeJumpOnlyAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (mergeJumpOnlyAt p fi) fi := by
+  unfold mergeJumpOnlyAt; dsimp only
+  have h0 := mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at h0 ⊢
+  split
+  · exact SameIfaceAt.refl p fi
+  · have h1 : SameIfaceAt p (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) fi := by
+      split
+      · exact h0
+      · exact h0.trans (splitCriticalEdgesAt_sameIfaceAt q0 fi)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
+    split
+    · exact h1.trans (runPruneAt_sameIfaceAt q1 fi)
+    · exact SameIfaceAt.refl p fi
+
+theorem mergeJumpOnlyAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (mergeJumpOnlyAt p fi) k args mem ctx) := by
+  unfold mergeJumpOnlyAt; dsimp only
+  have hs0 := mergeJumpFuncLoop_sim mergeJumpFuel p fi args mem ctx
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at hs0 ⊢
+  split
+  · exact Sem.Sim.refl (fun _ => rfl) _
+  · have hs1 : Sem.Sim Eq id (fun k => eval p k args mem ctx)
+        (fun k => eval (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) k args mem ctx) := by
+      split
+      · exact hs0
+      · exact sim_eq_comp (eval_mono _ args mem ctx) hs0 (splitCriticalEdgesAt_sim q0 fi args mem ctx)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at hs1 ⊢
+    split
+    · exact sim_eq_comp (eval_mono _ args mem ctx) hs1 (runPruneAt_sim q1 fi args mem ctx)
+    · exact Sem.Sim.refl (fun _ => rfl) _
 
 private theorem mergeJumpAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (mergeJumpAt p fi) fi := by
@@ -3291,7 +3501,7 @@ private theorem mergeJumpAt_sameIfaceAt (p : Program) (fi : FunId) :
       · exact h0.trans (splitCriticalEdgesAt_sameIfaceAt q0 fi)
     generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
     split
-    · exact h1.trans (runLocalAt_sameIfaceAt q1 fi)
+    · exact (h1.trans (runLocalAt_sameIfaceAt q1 fi)).trans (mergeJumpOnlyAt_sameIfaceAt _ fi)
     · exact SameIfaceAt.refl p fi
 
 theorem mergeJumpAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
@@ -3308,7 +3518,8 @@ theorem mergeJumpAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = 
     generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
     split
     · rename_i hchk
-      exact wellFormed_of_sameIfaceAt hwf (h1.trans (runLocalAt_sameIfaceAt q1 fi)) hchk
+      exact wellFormed_of_sameIfaceAt hwf
+        ((h1.trans (runLocalAt_sameIfaceAt q1 fi)).trans (mergeJumpOnlyAt_sameIfaceAt _ fi)) hchk
     · exact hwf
 
 theorem mergeJumpAt_sim (p : Program) (fi : FunId)
@@ -3328,7 +3539,9 @@ theorem mergeJumpAt_sim (p : Program) (fi : FunId)
       · exact sim_eq_comp (eval_mono _ args mem ctx) hs0 (splitCriticalEdgesAt_sim q0 fi args mem ctx)
     generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at hs1 ⊢
     split
-    · exact sim_eq_comp (eval_mono _ args mem ctx) hs1 (runLocalAt_sim q1 fi args mem ctx)
+    · exact sim_eq_comp (eval_mono _ args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx) hs1 (runLocalAt_sim q1 fi args mem ctx))
+        (mergeJumpOnlyAt_sim _ fi args mem ctx)
     · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem mergeJumpPassLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -3355,8 +3568,137 @@ theorem mergeJumpPassLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Pro
         exact sim_eq_comp (eval_mono _ args mem ctx)
           (mergeJumpAt_sim p fi args mem ctx)
           (mergeJumpPassLoop_sim fuel (doneFns.insert fi) (mergeJumpAt p fi) args mem ctx)
+private theorem slowExitAt_cases {p q : Program} {fi : FunId} (h : slowExitAt p fi = some q) :
+    (∃ plan, checkProgramWithPlan p q plan = true) ∧ checkFuncWf q fi = true ∧
+      ∀ fj, fj ≠ fi → q.funcs[fj]? = p.funcs[fj]? := by
+  unfold slowExitAt at h
+  split at h
+  · cases h
+  · rename_i F hF
+    dsimp only at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i G _
+        split at h
+        · cases h
+        · split at h
+          · rename_i hcond
+            cases h
+            rw [Bool.and_eq_true] at hcond
+            exact ⟨⟨_, checkProgramWithPlan_setFunc hF hcond.2⟩, hcond.1, fun fj hne => by
+              simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
+          · cases h
 
-private theorem sinkLoadSite_sameIfaceAt {p q : Program} {fi : FunId} {b pos : Nat}
+theorem slowExitStep_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
+    (slowExitStep p fi).wellFormed = true := by
+  unfold slowExitStep
+  cases h : slowExitAt p fi with
+  | none => exact hwf
+  | some q =>
+      dsimp only
+      split
+      · exact hwf
+      · obtain ⟨⟨_, hc⟩, hfw, hoth⟩ := slowExitAt_cases h
+        split
+        · exact mergeJumpAt_wellFormed (runLocalAt_wellFormed
+            (wellFormed_of_sameIfaceAt hwf ⟨sameIface_of_checkProgramWithPlan hc, hoth⟩ hfw))
+        · exact hwf
+
+theorem slowExitStep_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (slowExitStep p fi) k args mem ctx) := by
+  unfold slowExitStep
+  cases h : slowExitAt p fi with
+  | none => exact Sem.Sim.refl (fun _ => rfl) _
+  | some q =>
+      dsimp only
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · obtain ⟨⟨_, hc⟩, _, _⟩ := slowExitAt_cases h
+        split
+        · exact sim_eq_comp (eval_mono _ args mem ctx) (checkProgramWithPlan_sim hc args mem ctx)
+            (sim_eq_comp (eval_mono _ args mem ctx) (runLocalAt_sim q fi args mem ctx)
+              (mergeJumpAt_sim (runLocalAt q fi) fi args mem ctx))
+        · exact Sem.Sim.refl (fun _ => rfl) _
+
+theorem slowExitPass_wellFormed : ∀ (fis : List FunId) {p : Program},
+    p.wellFormed = true → (slowExitPass fis p).wellFormed = true
+  | [], _, hwf => hwf
+  | _ :: fis, _, hwf => slowExitPass_wellFormed fis (slowExitStep_wellFormed hwf)
+
+theorem slowExitPass_sim : ∀ (fis : List FunId) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word),
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (slowExitPass fis p) k args mem ctx)
+  | [], _, _, _, _ => Sem.Sim.refl (fun _ => rfl) _
+  | fi :: fis, p, args, mem, ctx =>
+      sim_eq_comp (eval_mono _ args mem ctx) (slowExitStep_sim p fi args mem ctx)
+        (slowExitPass_sim fis (slowExitStep p fi) args mem ctx)
+theorem tailLoopAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
+    (tailLoopAt p fi).wellFormed = true := by
+  unfold tailLoopAt
+  split
+  · exact hwf
+  · rename_i F hF
+    split
+    · exact hwf
+    · split
+      · exact hwf
+      · rename_i G _
+        dsimp only
+        split
+        · rename_i hcond
+          rw [Bool.and_eq_true] at hcond
+          have hcp := checkProgramWithPlan_setFuncSelf hF (checkSummaries_empty p) hcond.2
+          exact mergeJumpAt_wellFormed (runLocalAt_wellFormed
+            (wellFormed_of_sameIfaceAt hwf
+              ⟨sameIface_of_checkProgramWithPlan hcp, fun fj hne => by
+                simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hcond.1))
+        · exact hwf
+
+theorem tailLoopAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (tailLoopAt p fi) k args mem ctx) := by
+  unfold tailLoopAt
+  split
+  · exact Sem.Sim.refl (fun _ => rfl) _
+  · rename_i F hF
+    split
+    · exact Sem.Sim.refl (fun _ => rfl) _
+    · split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · rename_i G _
+        dsimp only
+        split
+        · rename_i hcond
+          rw [Bool.and_eq_true] at hcond
+          have hcp := checkProgramWithPlan_setFuncSelf hF (checkSummaries_empty p) hcond.2
+          exact sim_eq_comp (eval_mono _ args mem ctx) (checkProgramWithPlan_sim hcp args mem ctx)
+            (sim_eq_comp (eval_mono _ args mem ctx) (runLocalAt_sim _ fi args mem ctx)
+              (mergeJumpAt_sim _ fi args mem ctx))
+        · exact Sem.Sim.refl (fun _ => rfl) _
+
+theorem tailLoopPass_wellFormed : ∀ (fis : List FunId) {p : Program},
+    p.wellFormed = true → (tailLoopPass fis p).wellFormed = true
+  | [], _, hwf => hwf
+  | _ :: fis, _, hwf => tailLoopPass_wellFormed fis (tailLoopAt_wellFormed hwf)
+
+theorem tailLoopPass_sim : ∀ (fis : List FunId) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word),
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (tailLoopPass fis p) k args mem ctx)
+  | [], _, _, _, _ => Sem.Sim.refl (fun _ => rfl) _
+  | fi :: fis, p, args, mem, ctx =>
+      sim_eq_comp (eval_mono _ args mem ctx) (tailLoopAt_sim p fi args mem ctx)
+        (tailLoopPass_sim fis (tailLoopAt p fi) args mem ctx)
+
+theorem sinkLoadSite_sameIfaceAt {p q : Program} {fi : FunId} {b pos : Nat}
     {x : VReg} {w : Width} {ext : Ext} {addr : Addr} {t1 : Label} {inSub1 : Array Bool}
     {t2? : Option (Label × VReg)} {inSub2 : Array Bool}
     (h : sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2 = some q) :
@@ -3411,7 +3753,8 @@ private theorem sinkLoadAt_sameIfaceAt (p : Program) (fi : FunId) :
   split
   · exact SameIfaceAt.refl p fi
   · split
-    · exact (sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)
+    · exact ((sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)).trans
+        (mergeJumpOnlyAt_sameIfaceAt _ fi)
     · exact SameIfaceAt.refl p fi
 
 theorem sinkLoadAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
@@ -3422,7 +3765,8 @@ theorem sinkLoadAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = t
   · split
     · rename_i hchk
       exact wellFormed_of_sameIfaceAt hwf
-        ((sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)) hchk
+        (((sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)).trans
+          (mergeJumpOnlyAt_sameIfaceAt _ fi)) hchk
     · exact hwf
 
 theorem sinkLoadAt_sim (p : Program) (fi : FunId)
@@ -3435,8 +3779,10 @@ theorem sinkLoadAt_sim (p : Program) (fi : FunId)
   · exact Sem.Sim.refl (fun _ => rfl) _
   · split
     · exact sim_eq_comp (eval_mono _ args mem ctx)
-        (sinkLoadFuncLoop_sim sinkLoadFuel p fi args mem ctx)
-        (runLocalAt_sim _ fi args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx)
+          (sinkLoadFuncLoop_sim sinkLoadFuel p fi args mem ctx)
+          (runLocalAt_sim _ fi args mem ctx))
+        (mergeJumpOnlyAt_sim _ fi args mem ctx)
     · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem sinkLoadPassLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -3464,8 +3810,8 @@ theorem sinkLoadPassLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Prog
           (sinkLoadAt_sim p fi args mem ctx)
           (sinkLoadPassLoop_sim fuel (doneFns.insert fi) (sinkLoadAt p fi) args mem ctx)
 
-theorem inlineTailLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (inlineTailLoop fuel p).wellFormed = true
+theorem inlineTailLoop_wellFormed (deny : CopyDeny) : ∀ (fuel : Nat) {p : Program},
+    p.wellFormed = true → (inlineTailLoop deny fuel p).wellFormed = true
   | 0, _, hwf => hwf
   | fuel + 1, p, hwf => by
       unfold inlineTailLoop
@@ -3474,16 +3820,16 @@ theorem inlineTailLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
       · rename_i fi blk _
         dsimp only
         split
-        · exact inlineTailLoop_wellFormed fuel
+        · exact inlineTailLoop_wellFormed deny fuel
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineTailSite_sameIfaceAt h)))
         · exact hwf
 
-theorem inlineTailLoop_sim : ∀ (fuel : Nat) (p : Program)
+theorem inlineTailLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineTailLoop fuel p) k args mem ctx)
+      (fun k => eval (inlineTailLoop deny fuel p) k args mem ctx)
   | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
   | fuel + 1, p, args, mem, ctx => by
       unfold inlineTailLoop
@@ -3497,7 +3843,7 @@ theorem inlineTailLoop_sim : ∀ (fuel : Nat) (p : Program)
             fun _ h => inlineTailSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi) fi args mem ctx
-          have h3 := inlineTailLoop_sim fuel
+          have h3 := inlineTailLoop_sim deny fuel
             (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
@@ -3505,8 +3851,8 @@ theorem inlineTailLoop_sim : ∀ (fuel : Nat) (p : Program)
                 (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
         · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
 
-theorem inlineHelpersLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (inlineHelpersLoop fuel p).wellFormed = true
+theorem inlineHelpersLoop_wellFormed (deny : CopyDeny) : ∀ (fuel : Nat) {p : Program},
+    p.wellFormed = true → (inlineHelpersLoop deny fuel p).wellFormed = true
   | 0, _, hwf => hwf
   | fuel + 1, p, hwf => by
       unfold inlineHelpersLoop
@@ -3515,16 +3861,16 @@ theorem inlineHelpersLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact inlineHelpersLoop_wellFormed fuel
+        · exact inlineHelpersLoop_wellFormed deny fuel
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineCallSite_sameIfaceAt h)))
         · exact hwf
 
-theorem inlineHelpersLoop_sim : ∀ (fuel : Nat) (p : Program)
+theorem inlineHelpersLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineHelpersLoop fuel p) k args mem ctx)
+      (fun k => eval (inlineHelpersLoop deny fuel p) k args mem ctx)
   | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
   | fuel + 1, p, args, mem, ctx => by
       unfold inlineHelpersLoop
@@ -3538,7 +3884,7 @@ theorem inlineHelpersLoop_sim : ∀ (fuel : Nat) (p : Program)
             fun _ h => inlineCallSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi args mem ctx
-          have h3 := inlineHelpersLoop_sim fuel
+          have h3 := inlineHelpersLoop_sim deny fuel
             (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
@@ -3626,6 +3972,41 @@ theorem versionOddLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Progra
               (sim_eq_comp (eval_mono _ args mem ctx) h2m h3))
         · exact Sem.Sim.refl (fun _ => rfl) _
 
+private theorem ifConvFuncLoop_sameIfaceAt : ∀ (fuel : Nat) (p : Program) (fi : FunId),
+    SameIfaceAt p (ifConvFuncLoop fuel p fi) fi
+  | 0, p, fi => SameIfaceAt.refl p fi
+  | fuel + 1, p, fi => by
+      unfold ifConvFuncLoop
+      split
+      · exact SameIfaceAt.refl p fi
+      · split
+        · exact SameIfaceAt.refl p fi
+        · rename_i b _
+          cases h : ifConvDiamondSite p fi b with
+          | none => exact SameIfaceAt.refl p fi
+          | some p1 =>
+              exact (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt fuel p1 fi)
+
+private theorem ifConvFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word),
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (ifConvFuncLoop fuel p fi) k args mem ctx)
+  | 0, p, _, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, p, fi, args, mem, ctx => by
+      unfold ifConvFuncLoop
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · split
+        · exact Sem.Sim.refl (fun _ => rfl) _
+        · rename_i b _
+          cases h : ifConvDiamondSite p fi b with
+          | none => exact Sem.Sim.refl (fun _ => rfl) _
+          | some p1 =>
+              exact sim_eq_comp (eval_mono _ args mem ctx)
+                (ifConvDiamondSite_sim h args mem ctx)
+                (ifConvFuncLoop_sim fuel p1 fi args mem ctx)
+
 private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : Label) :
     SameIfaceAt p (ifConvDiamondStep p fi b).1 fi := by
   unfold ifConvDiamondStep
@@ -3633,9 +4014,18 @@ private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : La
   | none => exact SameIfaceAt.refl p fi
   | some q0 =>
       dsimp only
+      have hloop := (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt ifConvFuel q0 fi)
+      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hloop ⊢
+      have hpr := hloop.trans (runPruneAt_sameIfaceAt q1 fi)
+      generalize runPruneAt q1 fi = q1p at hpr ⊢
+      have hm1 := hpr.trans (mergeJumpOnlyAt_sameIfaceAt q1p fi)
+      generalize mergeJumpOnlyAt q1p fi = q1m at hm1 ⊢
+      have hloc := hm1.trans (runLocalAt_sameIfaceAt q1m fi)
+      generalize runLocalAt q1m fi = q1l at hloc ⊢
+      have hm2 := hloc.trans (mergeJumpOnlyAt_sameIfaceAt q1l fi)
+      generalize mergeJumpOnlyAt q1l fi = q1m2 at hm2 ⊢
       split
-      · exact (((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
-          (mergeJumpAt_sameIfaceAt _ fi)).trans (runCompactAt_sameIfaceAt _ fi)
+      · exact hm2.trans (runCompactAt_sameIfaceAt q1m2 fi)
       · exact SameIfaceAt.refl p fi
 
 theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
@@ -3645,11 +4035,19 @@ theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
   | none => exact hwf
   | some q0 =>
       dsimp only
+      have hloop := (ifConvDiamondSite_sameIfaceAt h).trans (ifConvFuncLoop_sameIfaceAt ifConvFuel q0 fi)
+      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hloop ⊢
+      have hpr := hloop.trans (runPruneAt_sameIfaceAt q1 fi)
+      generalize runPruneAt q1 fi = q1p at hpr ⊢
+      have hm1 := hpr.trans (mergeJumpOnlyAt_sameIfaceAt q1p fi)
+      generalize mergeJumpOnlyAt q1p fi = q1m at hm1 ⊢
+      have hloc := hm1.trans (runLocalAt_sameIfaceAt q1m fi)
+      generalize runLocalAt q1m fi = q1l at hloc ⊢
+      have hm2 := hloc.trans (mergeJumpOnlyAt_sameIfaceAt q1l fi)
+      generalize mergeJumpOnlyAt q1l fi = q1m2 at hm2 ⊢
       split
       · rename_i hchk
-        exact wellFormed_of_sameIfaceAt hwf
-          ((((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
-            (mergeJumpAt_sameIfaceAt _ fi)).trans (runCompactAt_sameIfaceAt _ fi)) hchk
+        exact wellFormed_of_sameIfaceAt hwf (hm2.trans (runCompactAt_sameIfaceAt q1m2 fi)) hchk
       · exact hwf
 
 theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
@@ -3662,14 +4060,19 @@ theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some q0 =>
       dsimp only
+      have hs1 := sim_eq_comp (eval_mono _ args mem ctx) (ifConvDiamondSite_sim h args mem ctx)
+        (ifConvFuncLoop_sim ifConvFuel q0 fi args mem ctx)
+      generalize ifConvFuncLoop ifConvFuel q0 fi = q1 at hs1 ⊢
+      have hs2 := sim_eq_comp (eval_mono _ args mem ctx) hs1 (runPruneAt_sim q1 fi args mem ctx)
+      generalize runPruneAt q1 fi = q1p at hs2 ⊢
+      have hs3 := sim_eq_comp (eval_mono _ args mem ctx) hs2 (mergeJumpOnlyAt_sim q1p fi args mem ctx)
+      generalize mergeJumpOnlyAt q1p fi = q1m at hs3 ⊢
+      have hs4 := sim_eq_comp (eval_mono _ args mem ctx) hs3 (runLocalAt_sim q1m fi args mem ctx)
+      generalize runLocalAt q1m fi = q1l at hs4 ⊢
+      have hs5 := sim_eq_comp (eval_mono _ args mem ctx) hs4 (mergeJumpOnlyAt_sim q1l fi args mem ctx)
+      generalize mergeJumpOnlyAt q1l fi = q1m2 at hs5 ⊢
       split
-      · exact sim_eq_comp (eval_mono _ args mem ctx)
-          (ifConvDiamondSite_sim h args mem ctx)
-          (sim_eq_comp (eval_mono _ args mem ctx)
-            (runLocalAt_sim q0 fi args mem ctx)
-            (sim_eq_comp (eval_mono _ args mem ctx)
-              (mergeJumpAt_sim (runLocalAt q0 fi) fi args mem ctx)
-              (runCompactAt_sim (mergeJumpAt (runLocalAt q0 fi) fi) fi args mem ctx)))
+      · exact sim_eq_comp (eval_mono _ args mem ctx) hs5 (runCompactAt_sim q1m2 fi args mem ctx)
       · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem ifConvLoop_wellFormed : ∀ (fuel : Nat) (skipFns : Src.NatSet) {p : Program},
@@ -3808,62 +4211,96 @@ theorem loopStages_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx 
   exact sim_eq_comp (eval_mono _ args mem ctx) (runLoopVersion_sim p args mem ctx)
     (mergeJumpPassLoop_sim _ _ _ args mem ctx)
 
+/-- `Lir.Opt.postLoopStages` preserves `wellFormed`. -/
+theorem postLoopStages_wellFormed (unchanged : Src.NatSet) {p : Program} (hwf : p.wellFormed = true) :
+    (Lir.Opt.postLoopStages unchanged p).wellFormed = true := by
+  unfold Lir.Opt.postLoopStages
+  exact mergeJumpPassLoop_wellFormed _ _
+    (runStripMine_wellFormed (unrollLoop_wellFormed _ _ (stripMine4Program_wellFormed hwf)))
+
+/-- **Clocked simulation for `Lir.Opt.postLoopStages`** (`stripMine4Clock stripMine4Fuel ∘ unrollClock postUnrollFuel`). -/
+theorem postLoopStages_sim (unchanged : Src.NatSet) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (fun k => stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k))
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (Lir.Opt.postLoopStages unchanged p) k args mem ctx) := by
+  unfold Lir.Opt.postLoopStages
+  exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [id]; exact Nat.le_refl _)
+    (sim_eq_comp (eval_mono _ args mem ctx)
+      (stripMine4Program_sim p args mem ctx)
+      (sim_eq_comp (eval_mono _ args mem ctx)
+        (unrollLoop_sim postUnrollFuel _ _ args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx)
+          (runStripMine_sim _ args mem ctx)
+          (mergeJumpPassLoop_sim _ _ _ args mem ctx))))
+
 /-- `Lir.Opt.run` preserves `Lir.Program.wellFormed`. -/
-theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
-    (Lir.Opt.run p).wellFormed = true := by
+theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) (deny : CopyDeny := .leaf) :
+    (Lir.Opt.run p deny).wellFormed = true := by
   unfold Lir.Opt.run
-  exact loopStages_wellFormed
+  exact postLoopStages_wellFormed _ (loopStages_wellFormed
     (sinkLoadPassLoop_wellFormed _ _ (unrollLoop_wellFormed _ _ (inlineSelfLoop_wellFormed _ _
-    (ifConvLoop_wellFormed _ _ (versionOddLoop_wellFormed _ _
-      (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _
-        (versionOddFuncLoop_wellFormed _ _ (mergeJumpPassLoop_wellFormed _ _ (runLocal_wellFormed hwf))))))))))
+    (ifConvLoop_wellFormed _ _ (versionOddLoop_wellFormed _ _ (tailLoopPass_wellFormed _
+      (inlineHelpersLoop_wellFormed _ _ (inlineTailLoop_wellFormed _ _
+        (versionOddFuncLoop_wellFormed _ _ (mergeJumpPassLoop_wellFormed _ _ (slowExitPass_wellFormed _ (runLocal_wellFormed hwf)))))))))))))
 
 /-- **End-to-end clocked simulation for `Lir.Opt.run`** (with composed clock map `runClock`). -/
-theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq runClock (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.run p) k args mem ctx) := by
+theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
+    (deny : CopyDeny := .leaf) :
+    Sem.Sim Eq runClock (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.run p deny) k args mem ctx) := by
   unfold Lir.Opt.run
   dsimp only
   let p1 := runLocal p
-  let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
+  let p1s := slowExitPass (List.range p.funcs.size) p1
+  let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1s
   let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
-  let p2 := inlineTailLoop tailInlineFuel p1v
-  let p3 := inlineHelpersLoop helperInlineFuel p2
-  let p4 := versionOddLoop versionOddFuel .leaf p3
+  let p2 := inlineTailLoop deny tailInlineFuel p1v
+  let p3 := inlineHelpersLoop deny helperInlineFuel p2
+  let p3t := tailLoopPass (List.range p.funcs.size) p3
+  let p4 := versionOddLoop versionOddFuel .leaf p3t
   let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
   let p8 := sinkLoadPassLoop sinkLoadPassFuel .leaf p7
+  let p9 := loopStages p8
 
   have h1 := runLocal_sim p args mem ctx
-  have h1m := mergeJumpPassLoop_sim mergeJumpPassFuel .leaf p1 args mem ctx
+  have h1s := slowExitPass_sim (List.range p.funcs.size) p1 args mem ctx
+  have h1m := mergeJumpPassLoop_sim mergeJumpPassFuel .leaf p1s args mem ctx
   have h1v := versionOddFuncLoop_sim versionOddFuncFuel .leaf p1m args mem ctx
-  have h2 := inlineTailLoop_sim tailInlineFuel p1v args mem ctx
-  have h3 := inlineHelpersLoop_sim helperInlineFuel p2 args mem ctx
-  have h4 := versionOddLoop_sim versionOddFuel .leaf p3 args mem ctx
+  have h2 := inlineTailLoop_sim deny tailInlineFuel p1v args mem ctx
+  have h3 := inlineHelpersLoop_sim deny helperInlineFuel p2 args mem ctx
+  have h3t := tailLoopPass_sim (List.range p.funcs.size) p3 args mem ctx
+  have h4 := versionOddLoop_sim versionOddFuel .leaf p3t args mem ctx
   have h5 := ifConvLoop_sim ifConvFuel .leaf p4 args mem ctx
   have h6 := inlineSelfLoop_sim selfInlineFuel .leaf p5 args mem ctx
   have h7 := unrollLoop_sim unrollFuel .leaf p6 args mem ctx
   have h8 := sinkLoadPassLoop_sim sinkLoadPassFuel .leaf p7 args mem ctx
   have h9 := loopStages_sim p8 args mem ctx
+  have h10 := postLoopStages_sim (sameFuncs p8 p9) p9 args mem ctx
   exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [runClock, id]; exact Nat.le_refl _)
     (sim_eq_comp (eval_mono _ args mem ctx) h1
+      (sim_eq_comp (eval_mono _ args mem ctx) h1s
       (sim_eq_comp (eval_mono _ args mem ctx) h1m
         (sim_eq_comp (eval_mono _ args mem ctx) h1v
           (sim_eq_comp (eval_mono _ args mem ctx) h2
             (sim_eq_comp (eval_mono _ args mem ctx) h3
+            (sim_eq_comp (eval_mono _ args mem ctx) h3t
               (sim_eq_comp (eval_mono _ args mem ctx) h4
                 (sim_eq_comp (eval_mono _ args mem ctx) h5
                   (sim_eq_comp (eval_mono _ args mem ctx) h6
                     (sim_eq_comp (eval_mono _ args mem ctx) h7
                       (sim_eq_comp (eval_mono _ args mem ctx) h8
-                        h9))))))))))
+                        (sim_eq_comp (eval_mono _ args mem ctx) h9
+                          h10)))))))))))))
 
 /-- **End-to-end behaviour refinement for `Lir.Opt.run`.** -/
-theorem run_refines (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+theorem run_refines (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
+    (deny : CopyDeny := .leaf) :
     Sem.Behaviour.Refines Eq
       (Sem.behaviour fun k => eval p k args mem ctx)
-      (Sem.behaviour fun k => eval (Lir.Opt.run p) k args mem ctx) :=
-  (run_sim p args mem ctx).refines (eval_mono p args mem ctx) (eval_mono (Lir.Opt.run p) args mem ctx)
+      (Sem.behaviour fun k => eval (Lir.Opt.run p deny) k args mem ctx) :=
+  (run_sim p args mem ctx deny).refines (eval_mono p args mem ctx) (eval_mono (Lir.Opt.run p deny) args mem ctx)
 
 /-- External certificate replay preserves `wellFormed` and refines `Lir.eval`. -/
 theorem validateCert_wellFormed {p cert q : Program} (h : validateCert p cert = .ok q) :
@@ -3893,26 +4330,40 @@ theorem validateCert_refines {p cert q : Program} (h : validateCert p cert = .ok
 
 /-! ## Multi-entry (`withMain`) and interface preservation for `Lir.Opt.run` -/
 
+private theorem stripMine4Clock_ge : ∀ n k, k ≤ stripMine4Clock n k
+  | 0, _ => Nat.le_refl _
+  | n + 1, k => by simp only [stripMine4Clock]; have := stripMine4Clock_ge n k; omega
+
 /-- `Lir.Opt.runClock` is everywhere at least the identity clock. -/
 theorem runClock_ge (k : Nat) : k ≤ runClock k := by
   unfold runClock
-  have h1 := unrollClock_ge unrollFuel k
-  have h2 := inlineClock_ge selfInlineFuel (unrollClock unrollFuel k)
-  have h3 := inlineClock_ge helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k))
+  have h0 := unrollClock_ge postUnrollFuel k
+  have h0s := stripMine4Clock_ge stripMine4Fuel (unrollClock postUnrollFuel k)
+  have h1 := unrollClock_ge unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k))
+  have h2 := inlineClock_ge selfInlineFuel
+    (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k)))
+  have h3 := inlineClock_ge helperInlineFuel
+    (inlineClock selfInlineFuel
+      (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k))))
   have h4 := inlineClock_ge tailInlineFuel
-    (inlineClock helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k)))
+    (inlineClock helperInlineFuel
+      (inlineClock selfInlineFuel
+        (unrollClock unrollFuel (stripMine4Clock stripMine4Fuel (unrollClock postUnrollFuel k)))))
   omega
 
-private theorem runLocal_sameIface (p : Program) : SameIface p (runLocal p) := by
-  unfold runLocal
+private theorem runLocal_sameIface (p : Program) : SameIface p (runLocal p) :=
+  sameIface_of_checkProgramWithPlan (runLocal_check p)
+
+private theorem runLoopVersion_sameIface (p : Program) : SameIface p (runLoopVersion p) := by
+  unfold runLoopVersion
   dsimp only
   split
   · rename_i hck
     exact sameIface_of_checkProgramWithPlan hck
   · exact SameIface.refl p
 
-private theorem runLoopVersion_sameIface (p : Program) : SameIface p (runLoopVersion p) := by
-  unfold runLoopVersion
+private theorem runStripMine_sameIface (p : Program) : SameIface p (runStripMine p) := by
+  unfold runStripMine
   dsimp only
   split
   · rename_i hck
@@ -3934,6 +4385,50 @@ private theorem mergeJumpPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.Na
       · exact SameIface.refl p
       · rename_i fi _
         exact (mergeJumpAt_sameIface p fi).trans (mergeJumpPassLoop_sameIface fuel (doneFns.insert fi) _)
+private theorem slowExitStep_sameIface (p : Program) (fi : FunId) :
+    SameIface p (slowExitStep p fi) := by
+  unfold slowExitStep
+  cases h : slowExitAt p fi with
+  | none => exact SameIface.refl p
+  | some q =>
+      dsimp only
+      split
+      · exact SameIface.refl p
+      · split
+        · obtain ⟨⟨_, hc⟩, _, _⟩ := slowExitAt_cases h
+          exact ((sameIface_of_checkProgramWithPlan hc).trans (runLocalAt_sameIface q fi)).trans
+            (mergeJumpAt_sameIface _ fi)
+        · exact SameIface.refl p
+
+private theorem slowExitPass_sameIface : ∀ (fis : List FunId) (p : Program),
+    SameIface p (slowExitPass fis p)
+  | [], p => SameIface.refl p
+  | fi :: fis, p =>
+      (slowExitStep_sameIface p fi).trans (slowExitPass_sameIface fis (slowExitStep p fi))
+private theorem tailLoopAt_sameIface (p : Program) (fi : FunId) : SameIface p (tailLoopAt p fi) := by
+  unfold tailLoopAt
+  split
+  · exact SameIface.refl p
+  · rename_i F hF
+    split
+    · exact SameIface.refl p
+    · split
+      · exact SameIface.refl p
+      · rename_i G _
+        dsimp only
+        split
+        · rename_i hcond
+          rw [Bool.and_eq_true] at hcond
+          have hcp := checkProgramWithPlan_setFuncSelf hF (checkSummaries_empty p) hcond.2
+          exact ((sameIface_of_checkProgramWithPlan hcp).trans (runLocalAt_sameIface _ fi)).trans
+            (mergeJumpAt_sameIface _ fi)
+        · exact SameIface.refl p
+
+private theorem tailLoopPass_sameIface : ∀ (fis : List FunId) (p : Program),
+    SameIface p (tailLoopPass fis p)
+  | [], p => SameIface.refl p
+  | fi :: fis, p =>
+      (tailLoopAt_sameIface p fi).trans (tailLoopPass_sameIface fis (tailLoopAt p fi))
 
 private theorem sinkLoadAt_sameIface (p : Program) (fi : FunId) : SameIface p (sinkLoadAt p fi) :=
   (sinkLoadAt_sameIfaceAt p fi).1
@@ -3941,6 +4436,7 @@ private theorem sinkLoadAt_sameIface (p : Program) (fi : FunId) : SameIface p (s
 private theorem loopStages_sameIface (p : Program) : SameIface p (loopStages p) := by
   unfold loopStages
   exact (runLoopVersion_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)
+
 
 private theorem sinkLoadPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (sinkLoadPassLoop fuel doneFns p)
@@ -3952,8 +4448,8 @@ private theorem sinkLoadPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.Nat
       · rename_i fi _
         exact (sinkLoadAt_sameIface p fi).trans (sinkLoadPassLoop_sameIface fuel (doneFns.insert fi) _)
 
-private theorem inlineTailLoop_sameIface : ∀ (fuel : Nat) (p : Program),
-    SameIface p (inlineTailLoop fuel p)
+private theorem inlineTailLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program),
+    SameIface p (inlineTailLoop deny fuel p)
   | 0, p => SameIface.refl p
   | fuel + 1, p => by
       unfold inlineTailLoop
@@ -3964,11 +4460,11 @@ private theorem inlineTailLoop_sameIface : ∀ (fuel : Nat) (p : Program),
         split
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineTailSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (inlineTailLoop_sameIface fuel _)
+            (inlineTailLoop_sameIface deny fuel _)
         · exact SameIface.refl p
 
-private theorem inlineHelpersLoop_sameIface : ∀ (fuel : Nat) (p : Program),
-    SameIface p (inlineHelpersLoop fuel p)
+private theorem inlineHelpersLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program),
+    SameIface p (inlineHelpersLoop deny fuel p)
   | 0, p => SameIface.refl p
   | fuel + 1, p => by
       unfold inlineHelpersLoop
@@ -3979,7 +4475,7 @@ private theorem inlineHelpersLoop_sameIface : ∀ (fuel : Nat) (p : Program),
         split
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineCallSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (inlineHelpersLoop_sameIface fuel _)
+            (inlineHelpersLoop_sameIface deny fuel _)
         · exact SameIface.refl p
 
 private theorem versionOddFuncLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
@@ -4057,25 +4553,83 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
           · exact SameIface.refl p
         · exact SameIface.refl p
 
+theorem stripMine4LoopSite_sameIface {p q : Program} {fi ph h b ivIdx step : Nat}
+    (hsm : stripMine4LoopSite p fi ph h b ivIdx step = some q) : SameIface p q := by
+  unfold stripMine4LoopSite at hsm
+  cases hpfi : p.funcs[fi]? with
+  | none => rw [hpfi] at hsm; cases hsm
+  | some F =>
+      rw [hpfi] at hsm; dsimp only at hsm
+      cases hchk : checkStripMine4Site F ph h b ivIdx step with
+      | none => rw [hchk] at hsm; cases hsm
+      | some site =>
+          rw [hchk] at hsm; simp only [Option.some.injEq] at hsm; subst hsm
+          refine ⟨rfl, by simp [Array.set!_eq_setIfInBounds], fun g G hg => ?_⟩
+          have hfi : fi < p.funcs.size := (Array.getElem?_eq_some_iff.mp hpfi).1
+          by_cases hgf : fi = g
+          · subst hgf
+            rw [hpfi] at hg; cases hg
+            refine ⟨buildStripMine4Func F site, ?_, rfl, rfl, rfl⟩
+            simp [Array.set!_eq_setIfInBounds, hfi]
+          · refine ⟨G, ?_, rfl, rfl, rfl⟩
+            simp [Array.set!_eq_setIfInBounds, hgf, hg]
+
+private theorem stripMine4LoopSiteChecked_sameIface (p : Program) (fi ph h b ivIdx step : Nat) :
+    SameIface p (stripMine4LoopSiteChecked p fi ph h b ivIdx step).1 := by
+  unfold stripMine4LoopSiteChecked
+  cases hsm : stripMine4LoopSite p fi ph h b ivIdx step with
+  | none => exact SameIface.refl p
+  | some q =>
+      dsimp only
+      split
+      · exact stripMine4LoopSite_sameIface hsm
+      · exact SameIface.refl p
+
+private theorem stripMine4ProgramFuel_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
+    SameIface p (stripMine4ProgramFuel fuel doneFns p)
+  | 0, _, p => SameIface.refl p
+  | fuel + 1, doneFns, p => by
+      unfold stripMine4ProgramFuel
+      dsimp only
+      split
+      · exact SameIface.refl p
+      · rename_i fi ph h b ivIdx step _
+        split
+        · exact (stripMine4LoopSiteChecked_sameIface p fi ph h b ivIdx step).trans
+            (stripMine4ProgramFuel_sameIface fuel (doneFns.insert fi) _)
+        · exact SameIface.refl p
+
+private theorem stripMine4Program_sameIface (p : Program) :
+    SameIface p (stripMine4Program p) :=
+  stripMine4ProgramFuel_sameIface stripMine4Fuel .leaf p
+
+private theorem postLoopStages_sameIface (unchanged : Src.NatSet) (p : Program) :
+    SameIface p (postLoopStages unchanged p) := by
+  unfold postLoopStages
+  exact (((stripMine4Program_sameIface p).trans (unrollLoop_sameIface _ _ _)).trans
+    (runStripMine_sameIface _)).trans (mergeJumpPassLoop_sameIface _ _ _)
+
 /-- `Lir.Opt.run` preserves `main`, `funcs.size`, and every function's calling
 convention, parameter list, and result count. -/
-theorem run_sameIface (p : Program) : SameIface p (Lir.Opt.run p) := by
+theorem run_sameIface (p : Program) (deny : CopyDeny := .leaf) : SameIface p (Lir.Opt.run p deny) := by
   unfold Lir.Opt.run
   dsimp only
   exact
-    ((((((((((runLocal_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
+    ((((((((((((runLocal_sameIface p).trans (slowExitPass_sameIface _ _)).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
       (versionOddFuncLoop_sameIface _ _ _)).trans
-      (inlineTailLoop_sameIface _ _)).trans
-      (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
+      (inlineTailLoop_sameIface _ _ _)).trans
+      ((inlineHelpersLoop_sameIface _ _ _).trans (tailLoopPass_sameIface _ _))).trans (versionOddLoop_sameIface _ _ _)).trans
       (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
       (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)).trans
-      (loopStages_sameIface _)
+      (loopStages_sameIface _)).trans
+      (postLoopStages_sameIface _ _)
 
 /-- `Lir.Opt.run` preserves every function's calling convention, parameters, and result count. -/
-theorem run_func_iface (p : Program) {g : FunId} {F : Func} (hF : p.funcs[g]? = some F) :
-    ∃ G, (Lir.Opt.run p).funcs[g]? = some G ∧
+theorem run_func_iface (p : Program) {g : FunId} {F : Func} (hF : p.funcs[g]? = some F)
+    (deny : CopyDeny := .leaf) :
+    ∃ G, (Lir.Opt.run p deny).funcs[g]? = some G ∧
       G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results :=
-  (run_sameIface p).2.2 g F hF
+  (run_sameIface p deny).2.2 g F hF
 
 private theorem func_checkShape_withMain (main₁ main₂ : FunId) (funcs : Array Func)
     (fi : FunId) (f : Func) :
@@ -4116,7 +4670,7 @@ private theorem checkProgramWithPlan_withMain_eq {p q : Program} (hmain : q.main
     checkProgramWithPlan { p with main := g } { q with main := g } plan =
       checkProgramWithPlan p q plan := by
   unfold checkProgramWithPlan
-  simp only [beq_self_eq_true, hmain]
+  simp only [beq_self_eq_true, hmain, checkSummaries_withMain]
 
 private theorem acceptFuncStep_withMain {p : Program} {g fi : FunId} {q? : Option Program} :
     acceptFuncStep { p with main := g } fi (q?.map fun q => { q with main := g }) =
@@ -4128,41 +4682,19 @@ private theorem acceptFuncStep_withMain {p : Program} {g fi : FunId} {q? : Optio
       simp only [Option.map_some, checkFuncWf_withMain]
       split <;> rfl
 
+private theorem localOptPair_withMain (funcs : Array Func) (main g : FunId) (i : Nat) :
+    localOptPair { funcs, main := g } i = localOptPair { funcs, main } i := by
+  unfold localOptPair
+  simp only [func_checkShape_withMain g main funcs]
+
 private theorem runLocal_withMain {p : Program} {g : FunId} :
     runLocal { p with main := g } = { runLocal p with main := g } := by
   cases p with
   | mk funcs main =>
+      have hpair : localOptPair { funcs, main := g } = localOptPair { funcs, main } :=
+        funext (localOptPair_withMain funcs main g)
       unfold runLocal
-      dsimp only
-      simp only [func_checkShape_withMain g main funcs]
-      let pairs : Array (Func × Option FuncPlan) := (List.range funcs.size).toArray.map fun fi =>
-        match funcs[fi]? with
-        | none => (default, none)
-        | some F =>
-            if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
-            else
-              let G := optimizeFunc F
-              if G == F then (F, none)
-              else
-                let pl := inferFuncPlan F G
-                if checkFuncWithPlan F G pl &&
-                   (G.checkShape { main := main, funcs } fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
-                else (F, none)
-      have hck := checkProgramWithPlan_withMain_eq
-        (p := { main := main, funcs })
-        (q := { main := main, funcs := pairs.map Prod.fst })
-        rfl { funcs := pairs.map Prod.snd } g
-      dsimp only at hck
-      change (if checkProgramWithPlan ({ funcs := funcs, main := g } : Program)
-                  ({ funcs := pairs.map Prod.fst, main := g } : Program) { funcs := pairs.map Prod.snd }
-              then ({ funcs := pairs.map Prod.fst, main := g } : Program)
-              else ({ funcs := funcs, main := g } : Program)) =
-             { (if checkProgramWithPlan ({ funcs := funcs, main := main } : Program)
-                    ({ funcs := pairs.map Prod.fst, main := main } : Program) { funcs := pairs.map Prod.snd }
-                then ({ funcs := pairs.map Prod.fst, main := main } : Program)
-                else ({ funcs := funcs, main := main } : Program)) with main := g }
-      rw [hck]
-      split <;> rfl
+      all_goals simp only [hpair]
 
 private theorem loopVersionPair_withMain (funcs : Array Func) (main g : FunId) (i : Nat) :
     loopVersionPair { funcs, main := g } i = loopVersionPair { funcs, main } i := by
@@ -4196,11 +4728,64 @@ private theorem runLoopVersion_withMain {p : Program} {g : FunId} :
       rw [hck]
       split <;> rfl
 
-private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
-    runLocalAt { p with main := g } fi = { runLocalAt p fi with main := g } := by
+private theorem stripMinePair_withMain (funcs : Array Func) (main g : FunId) (i : Nat) :
+    stripMinePair { funcs, main := g } i = stripMinePair { funcs, main } i := by
+  unfold stripMinePair
+  simp only [func_checkShape_withMain g main funcs]
+
+private theorem runStripMine_withMain {p : Program} {g : FunId} :
+    runStripMine { p with main := g } = { runStripMine p with main := g } := by
   cases p with
   | mk funcs main =>
-      unfold runLocalAt
+      have hpair : stripMinePair { funcs, main := g } = stripMinePair { funcs, main } :=
+        funext (stripMinePair_withMain funcs main g)
+      unfold runStripMine
+      dsimp only
+      simp only [hpair]
+      let pairs : Array (Func × Option FuncPlan) :=
+        (List.range funcs.size).toArray.map (stripMinePair { funcs, main })
+      have hck := checkProgramWithPlan_withMain_eq
+        (p := { main := main, funcs })
+        (q := { main := main, funcs := pairs.map Prod.fst })
+        rfl { funcs := pairs.map Prod.snd } g
+      dsimp only at hck
+      change (if checkProgramWithPlan ({ funcs := funcs, main := g } : Program)
+                  ({ funcs := pairs.map Prod.fst, main := g } : Program) { funcs := pairs.map Prod.snd }
+              then ({ funcs := pairs.map Prod.fst, main := g } : Program)
+              else ({ funcs := funcs, main := g } : Program)) =
+             { (if checkProgramWithPlan ({ funcs := funcs, main := main } : Program)
+                    ({ funcs := pairs.map Prod.fst, main := main } : Program) { funcs := pairs.map Prod.snd }
+                then ({ funcs := pairs.map Prod.fst, main := main } : Program)
+                else ({ funcs := funcs, main := main } : Program)) with main := g }
+      rw [hck]
+      split <;> rfl
+
+private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
+    runLocalAt { p with main := g } fi = { runLocalAt p fi with main := g } := by
+  unfold runLocalAt
+  rw [progSums_withMain]
+  cases p with
+  | mk funcs main =>
+      dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split
+          · rfl
+          · split
+            · rfl
+            · rename_i G _ _
+              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
+              dsimp only at hwf
+              rw [hwf]
+              split <;> rfl
+
+private theorem runPruneAt_withMain (p : Program) (g fi : FunId) :
+    runPruneAt { p with main := g } fi = { runPruneAt p fi with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold runPruneAt
       dsimp only
       cases funcs[fi]? with
       | none => rfl
@@ -4212,11 +4797,11 @@ private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
             · rfl
             · have hck := checkProgramWithPlan_withMain_eq
                 (p := { main := main, funcs })
-                (q := { main := main, funcs := funcs.set! fi (optimizeFunc F) })
+                (q := { main := main, funcs := funcs.set! fi (pruneUnreachable F) })
                 rfl
-                { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (optimizeFunc F))) }
+                { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (pruneUnreachable F))) }
                 g
-              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (optimizeFunc F) } g fi
+              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (pruneUnreachable F) } g fi
               dsimp only at hck hwf
               rw [hck, hwf]
               split <;> rfl
@@ -4246,7 +4831,7 @@ private theorem runCompactAt_withMain (p : Program) (g fi : FunId) :
               rw [hck, hwf]
               split <;> rfl
 
-private theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Label) :
+theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Label) :
     inlineTailSite { p with main := g } fi blk =
       (inlineTailSite p fi blk).map fun q => { q with main := g } := by
   cases p with
@@ -4271,7 +4856,7 @@ private theorem inlineTailSite_withMain (p : Program) (g fi : FunId) (blk : Labe
                       split <;> rfl
               | _ => rfl
 
-private theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : Nat) :
+theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : Nat) :
     inlineCallSite { p with main := g } fi blk pos =
       (inlineCallSite p fi blk pos).map fun q => { q with main := g } := by
   cases p with
@@ -4299,7 +4884,7 @@ private theorem inlineCallSite_withMain (p : Program) (g fi : FunId) (blk pos : 
                   | _ => rfl
               | none => rfl
 
-private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
+theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
     (oddParams : List VReg) :
     versionOddFuncSite { p with main := g } fi oddParams =
       (versionOddFuncSite p fi oddParams).map fun q => { q with main := g } := by
@@ -4313,7 +4898,7 @@ private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
           dsimp only
           split <;> rfl
 
-private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
+theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
     (idxs : List Nat) (outers : List VReg) :
     versionOddLoopSite { p with main := g } fi hLbl idxs outers =
       (versionOddLoopSite p fi hLbl idxs outers).map fun q => { q with main := g } := by
@@ -4331,12 +4916,13 @@ private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl :
               dsimp only
               split <;> rfl
 
-private theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
-    ifConvDiamondSite { p with main := g } fi b =
-      (ifConvDiamondSite p fi b).map fun q => { q with main := g } := by
+theorem ifConvDiamondSiteWith_withMain (avail : Func → Array (List VReg)) (p : Program) (g fi : FunId)
+    (b : Label) :
+    ifConvDiamondSiteWith avail { p with main := g } fi b =
+      (ifConvDiamondSiteWith avail p fi b).map fun q => { q with main := g } := by
   cases p with
   | mk funcs main =>
-      unfold ifConvDiamondSite
+      unfold ifConvDiamondSiteWith
       dsimp only
       cases funcs[fi]? with
       | none => rfl
@@ -4359,7 +4945,12 @@ private theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Lab
                           split <;> rfl
               | _ => rfl
 
-private theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
+theorem ifConvDiamondSite_withMain (p : Program) (g fi : FunId) (b : Label) :
+    ifConvDiamondSite { p with main := g } fi b =
+      (ifConvDiamondSite p fi b).map fun q => { q with main := g } :=
+  ifConvDiamondSiteWith_withMain computeAvail p g fi b
+
+theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label) (U : Nat) :
     unrollLoopSite { p with main := g } fi hLbl U =
       (unrollLoopSite p fi hLbl U).map fun q => { q with main := g } := by
   cases p with
@@ -4390,12 +4981,12 @@ private theorem findNextSinkLoadFunc_withMain (doneFns : Src.NatSet) (p : Progra
     findNextSinkLoadFunc doneFns { p with main := g } = findNextSinkLoadFunc doneFns p := by
   cases p; unfold findNextSinkLoadFunc; rfl
 
-private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) :
-    findNextTailHelperSite { p with main := g } = findNextTailHelperSite p := by
+private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny) :
+    findNextTailHelperSite { p with main := g } deny = findNextTailHelperSite p deny := by
   cases p; unfold findNextTailHelperSite findTailHelperSite; rfl
 
-private theorem findNextHelperSite_withMain (p : Program) (g : FunId) :
-    findNextHelperSite { p with main := g } = findNextHelperSite p := by
+private theorem findNextHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny) :
+    findNextHelperSite { p with main := g } deny = findNextHelperSite p deny := by
   cases p; unfold findNextHelperSite findHelperCallSite; rfl
 
 private theorem findNextSelfSite_withMain (counts : Src.NatMap Nat) (p : Program) (g : FunId) :
@@ -4414,7 +5005,7 @@ private theorem findNextUnrollSite_withMain (doneFns : Src.NatSet) (p : Program)
     findNextUnrollSite doneFns { p with main := g } = findNextUnrollSite doneFns p := by
   cases p; unfold findNextUnrollSite; rfl
 
-private theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
+theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
     mergeJumpSite { p with main := g } fi a b =
       (mergeJumpSite p fi a b).map fun q => { q with main := g } := by
   cases p with
@@ -4435,7 +5026,7 @@ private theorem mergeJumpFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g f
       | none => simp
       | some F =>
           simp only
-          cases findMergeJumpSite F with
+          cases findMergeJumpSiteDriver F with
           | none => rfl
           | some ab =>
               dsimp only
@@ -4443,6 +5034,34 @@ private theorem mergeJumpFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g f
               cases mergeJumpSite p fi ab.1 ab.2 with
               | none => rfl
               | some p1 => exact mergeJumpFuncLoop_withMain fuel p1 g fi
+
+private theorem mergeJumpOnlyAt_withMain (p : Program) (g fi : FunId) :
+    mergeJumpOnlyAt { p with main := g } fi = { mergeJumpOnlyAt p fi with main := g } := by
+  unfold mergeJumpOnlyAt; dsimp only
+  rw [mergeJumpFuncLoop_withMain mergeJumpFuel p g fi]
+  have hsi0 := (mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi).1
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at hsi0 ⊢
+  have heq : (({ q0 with main := g } : Program) == { p with main := g }) = (q0 == p) := by
+    cases q0 with
+    | mk qf qm =>
+        cases p with
+        | mk pf pm =>
+            have hmain : qm = pm := hsi0.1
+            subst hmain
+            simp [BEq.beq]
+  rw [heq]
+  split
+  · rfl
+  · dsimp only
+    have hq1 : (if checkFuncWf { q0 with main := g } fi = true then { q0 with main := g }
+        else splitCriticalEdgesAt { q0 with main := g } fi)
+        = { (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) with main := g } := by
+      rw [checkFuncWf_withMain]
+      cases checkFuncWf q0 fi
+      · exact splitCriticalEdgesAt_withMain q0 g fi
+      · rfl
+    rw [hq1, runPruneAt_withMain, checkFuncWf_withMain]
+    split <;> split <;> rfl
 
 private theorem mergeJumpAt_withMain (p : Program) (g fi : FunId) :
     mergeJumpAt { p with main := g } fi = { mergeJumpAt p fi with main := g } := by
@@ -4469,7 +5088,7 @@ private theorem mergeJumpAt_withMain (p : Program) (g fi : FunId) :
       cases checkFuncWf q0 fi
       · exact splitCriticalEdgesAt_withMain q0 g fi
       · rfl
-    rw [hq1, runLocalAt_withMain, checkFuncWf_withMain]
+    rw [hq1, runLocalAt_withMain, mergeJumpOnlyAt_withMain, checkFuncWf_withMain]
     split <;> split <;> rfl
 
 private theorem mergeJumpPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -4484,6 +5103,98 @@ private theorem mergeJumpPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.Nat
           dsimp only
           rw [mergeJumpAt_withMain]
           exact mergeJumpPassLoop_withMain fuel (doneFns.insert fi) (mergeJumpAt p fi) g
+private theorem slowExitAt_withMain (p : Program) (g fi : FunId) :
+    slowExitAt { p with main := g } fi = (slowExitAt p fi).map fun q => { q with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold slowExitAt
+      dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split
+          · rfl
+          · cases slowExitFunc F with
+            | none => rfl
+            | some G =>
+                dsimp only
+                split
+                · rfl
+                · have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
+                  dsimp only at hwf
+                  rw [hwf]
+                  split <;> rfl
+
+private theorem slowExitStep_withMain (p : Program) (g fi : FunId) :
+    slowExitStep { p with main := g } fi = { slowExitStep p fi with main := g } := by
+  unfold slowExitStep
+  rw [slowExitAt_withMain]
+  cases slowExitAt p fi with
+  | none => rfl
+  | some q =>
+      dsimp only [Option.map]
+      rw [runLocalAt_withMain]
+      have hsi := runLocalAt_sameIface q fi
+      generalize hq1 : runLocalAt q fi = q1 at hsi ⊢
+      have heq : (({ q1 with main := g } : Program) == { q with main := g }) = (q1 == q) := by
+        cases q1 with
+        | mk qf qm =>
+            cases q with
+            | mk pf pm =>
+                have hmain : qm = pm := hsi.1
+                subst hmain
+                simp [BEq.beq]
+      rw [heq]
+      split
+      · rfl
+      · rw [mergeJumpAt_withMain]
+        have e : ∀ r : Program, hotSizeAt { r with main := g } fi = hotSizeAt r fi := fun _ => rfl
+        rw [e, e]
+        by_cases hc : hotSizeAt (mergeJumpAt q1 fi) fi < hotSizeAt p fi <;>
+          simp only [hc, ↓reduceIte]
+
+private theorem slowExitPass_withMain : ∀ (fis : List FunId) (p : Program) (g : FunId),
+    slowExitPass fis { p with main := g } = { slowExitPass fis p with main := g }
+  | [], _, _ => rfl
+  | fi :: fis, p, g => by
+      show slowExitPass fis (slowExitStep { p with main := g } fi) = _
+      rw [slowExitStep_withMain]
+      exact slowExitPass_withMain fis (slowExitStep p fi) g
+private theorem tailLoopAt_withMain (p : Program) (g fi : FunId) :
+    tailLoopAt { p with main := g } fi = { tailLoopAt p fi with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold tailLoopAt
+      dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split
+          · rfl
+          · cases tailLoopFunc F fi with
+            | none => rfl
+            | some G =>
+                dsimp only
+                have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
+                dsimp only at hwf
+                rw [hwf]
+                split
+                · have h1 := runLocalAt_withMain { main := main, funcs := funcs.set! fi G } g fi
+                  have h2 := mergeJumpAt_withMain
+                    (runLocalAt { main := main, funcs := funcs.set! fi G } fi) g fi
+                  dsimp only at h1 h2
+                  rw [h1, h2]
+                · rfl
+
+private theorem tailLoopPass_withMain : ∀ (fis : List FunId) (p : Program) (g : FunId),
+    tailLoopPass fis { p with main := g } = { tailLoopPass fis p with main := g }
+  | [], _, _ => rfl
+  | fi :: fis, p, g => by
+      show tailLoopPass fis (tailLoopAt { p with main := g } fi) = _
+      rw [tailLoopAt_withMain]
+      exact tailLoopPass_withMain fis (tailLoopAt p fi) g
 
 private theorem sinkLoadFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g fi : FunId),
     sinkLoadFuncLoop fuel { p with main := g } fi = { sinkLoadFuncLoop fuel p fi with main := g }
@@ -4522,7 +5233,7 @@ private theorem sinkLoadAt_withMain (p : Program) (g fi : FunId) :
   rw [heq]
   split
   · rfl
-  · rw [runLocalAt_withMain, checkFuncWf_withMain]
+  · rw [runLocalAt_withMain, mergeJumpOnlyAt_withMain, checkFuncWf_withMain]
     split <;> rfl
 
 private theorem sinkLoadPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -4538,6 +5249,25 @@ private theorem sinkLoadPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatS
           rw [sinkLoadAt_withMain]
           exact sinkLoadPassLoop_withMain fuel (doneFns.insert fi) (sinkLoadAt p fi) g
 
+private theorem ifConvFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g fi : FunId),
+    ifConvFuncLoop fuel { p with main := g } fi = { ifConvFuncLoop fuel p fi with main := g }
+  | 0, _, _, _ => rfl
+  | fuel + 1, p, g, fi => by
+      unfold ifConvFuncLoop
+      dsimp only
+      cases p.funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          cases hsite : findIfConvDiamondSite F with
+          | none => rfl
+          | some b =>
+              dsimp only
+              rw [ifConvDiamondSite_withMain]
+              cases ifConvDiamondSite p fi b with
+              | none => rfl
+              | some p1 => exact ifConvFuncLoop_withMain fuel p1 g fi
+
 private theorem ifConvDiamondStep_withMain (p : Program) (g fi : FunId) (b : Label) :
     ifConvDiamondStep { p with main := g } fi b =
       ({ (ifConvDiamondStep p fi b).1 with main := g }, (ifConvDiamondStep p fi b).2) := by
@@ -4546,7 +5276,7 @@ private theorem ifConvDiamondStep_withMain (p : Program) (g fi : FunId) (b : Lab
   cases ifConvDiamondSite p fi b with
   | none => rfl
   | some q0 =>
-      simp only [Option.map_some, runLocalAt_withMain, mergeJumpAt_withMain, runCompactAt_withMain, checkFuncWf_withMain]
+      simp only [Option.map_some, ifConvFuncLoop_withMain, runPruneAt_withMain, mergeJumpOnlyAt_withMain, runLocalAt_withMain, runCompactAt_withMain, checkFuncWf_withMain]
       split <;> rfl
 
 private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -4567,13 +5297,13 @@ private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.Na
             exact versionOddFuncLoop_withMain fuel (doneFns.insert fi) _ g
           · rfl
 
-private theorem inlineTailLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    inlineTailLoop fuel { p with main := g } = { inlineTailLoop fuel p with main := g }
+private theorem inlineTailLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program) (g : FunId),
+    inlineTailLoop deny fuel { p with main := g } = { inlineTailLoop deny fuel p with main := g }
   | 0, _, _ => rfl
   | fuel + 1, p, g => by
       unfold inlineTailLoop
       rw [findNextTailHelperSite_withMain]
-      cases findNextTailHelperSite p with
+      cases findNextTailHelperSite p deny with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk⟩ := site
@@ -4582,16 +5312,16 @@ private theorem inlineTailLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : Fu
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact inlineTailLoop_withMain fuel _ g
+            exact inlineTailLoop_withMain deny fuel _ g
           · rfl
 
-private theorem inlineHelpersLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    inlineHelpersLoop fuel { p with main := g } = { inlineHelpersLoop fuel p with main := g }
+private theorem inlineHelpersLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program) (g : FunId),
+    inlineHelpersLoop deny fuel { p with main := g } = { inlineHelpersLoop deny fuel p with main := g }
   | 0, _, _ => rfl
   | fuel + 1, p, g => by
       unfold inlineHelpersLoop
       rw [findNextHelperSite_withMain]
-      cases findNextHelperSite p with
+      cases findNextHelperSite p deny with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk, pos⟩ := site
@@ -4600,7 +5330,7 @@ private theorem inlineHelpersLoop_withMain : ∀ (fuel : Nat) (p : Program) (g :
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact inlineHelpersLoop_withMain fuel _ g
+            exact inlineHelpersLoop_withMain deny fuel _ g
           · rfl
 
 private theorem versionOddLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -4689,26 +5419,109 @@ private theorem loopStages_withMain (q : Program) (g : FunId) :
   rw [hs]
   exact mergeJumpPassLoop_withMain _ _ _ _
 
+private theorem sameFuncs_withMain (p q : Program) (g : FunId) :
+    sameFuncs { p with main := g } { q with main := g } = sameFuncs p q := rfl
+
+private theorem diffFuncs_withMain (p q : Program) (g : FunId) :
+    diffFuncs { p with main := g } { q with main := g } = diffFuncs p q := rfl
+
+theorem stripMine4LoopSite_withMain (p : Program) (g fi ph h b ivIdx step : Nat) :
+    stripMine4LoopSite { p with main := g } fi ph h b ivIdx step =
+      (stripMine4LoopSite p fi ph h b ivIdx step).map fun q => { q with main := g } := by
+  unfold stripMine4LoopSite
+  dsimp only
+  cases p.funcs[fi]? with
+  | none => rfl
+  | some F =>
+      dsimp only
+      cases checkStripMine4Site F ph h b ivIdx step <;> rfl
+
+private theorem stripMine4LoopSiteChecked_withMain {p : Program} {g : FunId}
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size)
+    (fi ph h b ivIdx step : Nat) :
+    stripMine4LoopSiteChecked { p with main := g } fi ph h b ivIdx step =
+      ({ (stripMine4LoopSiteChecked p fi ph h b ivIdx step).1 with main := g },
+       (stripMine4LoopSiteChecked p fi ph h b ivIdx step).2) := by
+  unfold stripMine4LoopSiteChecked
+  rw [stripMine4LoopSite_withMain]
+  cases hsm : stripMine4LoopSite p fi ph h b ivIdx step with
+  | none => rfl
+  | some q =>
+      have hsi := stripMine4LoopSite_sameIface hsm
+      have hmq : q.main < q.funcs.size := by rw [hsi.1, hsi.2.1]; exact hm
+      have hgq : g < q.funcs.size := by rw [hsi.2.1]; exact hg
+      simp only [Option.map_some, program_wellFormed_withMain hm hg, program_wellFormed_withMain hmq hgq]
+      split <;> rfl
+
+private theorem stripMine4ProgramFuel_withMain :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program} {g : FunId},
+      p.main < p.funcs.size → g < p.funcs.size →
+      stripMine4ProgramFuel fuel doneFns { p with main := g } =
+        { stripMine4ProgramFuel fuel doneFns p with main := g }
+  | 0, _, _, _, _, _ => rfl
+  | fuel + 1, doneFns, p, g, hm, hg => by
+      unfold stripMine4ProgramFuel
+      dsimp only
+      split
+      · rfl
+      · rename_i fi ph h b ivIdx step _
+        rw [stripMine4LoopSiteChecked_withMain hm hg]
+        dsimp only
+        have hsi := stripMine4LoopSiteChecked_sameIface p fi ph h b ivIdx step
+        split
+        · exact stripMine4ProgramFuel_withMain fuel (doneFns.insert fi)
+            (by rw [hsi.1, hsi.2.1]; exact hm) (by rw [hsi.2.1]; exact hg)
+        · rfl
+
+private theorem stripMine4Program_withMain {p : Program} {g : FunId}
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) :
+    stripMine4Program { p with main := g } = { stripMine4Program p with main := g } :=
+  stripMine4ProgramFuel_withMain stripMine4Fuel .leaf hm hg
+
+private theorem postLoopStages_withMain (unchanged : Src.NatSet) {q : Program} {g : FunId}
+    (hm : q.main < q.funcs.size) (hg : g < q.funcs.size) :
+    postLoopStages unchanged { q with main := g } = { postLoopStages unchanged q with main := g } := by
+  unfold postLoopStages
+  dsimp only
+  rw [stripMine4Program_withMain hm hg, diffFuncs_withMain, unrollLoop_withMain, runStripMine_withMain,
+      sameFuncs_withMain]
+  exact mergeJumpPassLoop_withMain _ _ _ _
+
 /-- `Lir.Opt.run` commutes with retargeting `main` to any valid function index `g`. -/
 theorem run_withMain {p : Program} {g : FunId}
-    (_hm : p.main < p.funcs.size) (_hg : g < p.funcs.size) :
-    Lir.Opt.run { p with main := g } = { Lir.Opt.run p with main := g } := by
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) (deny : CopyDeny := .leaf) :
+    Lir.Opt.run { p with main := g } deny = { Lir.Opt.run p deny with main := g } := by
   unfold Lir.Opt.run
   dsimp only
-  rw [runLocal_withMain, mergeJumpPassLoop_withMain, versionOddFuncLoop_withMain,
-      inlineTailLoop_withMain, inlineHelpersLoop_withMain, versionOddLoop_withMain,
+  let p9 := loopStages (sinkLoadPassLoop sinkLoadPassFuel .leaf (unrollLoop unrollFuel .leaf
+    (inlineSelfLoop selfInlineFuel .leaf (ifConvLoop ifConvFuel .leaf
+      (versionOddLoop versionOddFuel .leaf (tailLoopPass (List.range p.funcs.size) (inlineHelpersLoop deny helperInlineFuel
+        (inlineTailLoop deny tailInlineFuel (versionOddFuncLoop versionOddFuncFuel .leaf
+          (mergeJumpPassLoop mergeJumpPassFuel .leaf (slowExitPass (List.range p.funcs.size) (runLocal p))))))))))))
+  have hsi9 : SameIface p p9 :=
+    (((((((((((runLocal_sameIface p).trans (slowExitPass_sameIface _ _)).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
+      (versionOddFuncLoop_sameIface _ _ _)).trans
+      (inlineTailLoop_sameIface _ _ _)).trans
+      ((inlineHelpersLoop_sameIface _ _ _).trans (tailLoopPass_sameIface _ _))).trans (versionOddLoop_sameIface _ _ _)).trans
+      (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
+      (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)).trans
+      (loopStages_sameIface _)
+  have hm9 : p9.main < p9.funcs.size := by rw [hsi9.1, hsi9.2.1]; exact hm
+  have hg9 : g < p9.funcs.size := by rw [hsi9.2.1]; exact hg
+  rw [runLocal_withMain, slowExitPass_withMain, mergeJumpPassLoop_withMain, versionOddFuncLoop_withMain,
+      inlineTailLoop_withMain, inlineHelpersLoop_withMain, tailLoopPass_withMain, versionOddLoop_withMain,
       ifConvLoop_withMain, inlineSelfLoop_withMain, unrollLoop_withMain, sinkLoadPassLoop_withMain,
-      loopStages_withMain]
+      loopStages_withMain, sameFuncs_withMain, postLoopStages_withMain _ hm9 hg9]
 
 /-- **Multi-entry clocked simulation for `Lir.Opt.run`**: holds at any valid entry
 function `g` (`cx_init` or any exported root) with clock map `Lir.Opt.runClock`. -/
 theorem run_sim_at {p : Program} {g : FunId}
     (hm : p.main < p.funcs.size) (hg : g < p.funcs.size)
-    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    (args : List Word) (mem : X86.Memory) (ctx : Word) (deny : CopyDeny := .leaf) :
     Sem.Sim Eq runClock
       (fun k => eval { p with main := g } k args mem ctx)
-      (fun k => eval { Lir.Opt.run p with main := g } k args mem ctx) := by
-  rw [← run_withMain hm hg]
-  exact run_sim { p with main := g } args mem ctx
+      (fun k => eval { Lir.Opt.run p deny with main := g } k args mem ctx) := by
+  rw [← run_withMain hm hg deny]
+  exact run_sim { p with main := g } args mem ctx deny
 
 end IxCC.Lir.Opt

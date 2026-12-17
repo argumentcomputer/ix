@@ -9,7 +9,7 @@ root of every corpus family (`IxCCTests.Corpus.families` and `phase2-arity`; the
 machines family as machines, the others as plain executables), under `rc off`:
 
 * **Twice in one process** (two separate evaluations), compared: the executable, the
-  certificate text and the claim, or the typed decline.
+  certificate file and the claim, or the typed decline.
 * **Again in another process, in another environment** (`--child`, the environment of
   `tests-pure-compile`'s other process), compared.
 * **Against `Compile.compile`**: where the certified route accepts, the same output;
@@ -39,7 +39,7 @@ open IxCCTests.Compile (fail expect modeOf kindName kindOf Case familyCases chil
 /-- An output or a decline, as what is compared. -/
 structure Res where
   exe : ByteArray := .empty
-  cert : String := ""
+  cert : ByteArray := .empty
   claim : String := ""
   error : String := ""
   deriving BEq
@@ -75,7 +75,7 @@ def child (closure target mode kind dir : String) : IO UInt32 := do
   match Correct.compileCertified bytes target { rc, kind } with
   | .ok out =>
     IO.FS.writeBinFile (dir / "exe") out.exe
-    IO.FS.writeFile (dir / "cert") out.cert
+    IO.FS.writeBinFile (dir / "cert") out.cert
     IO.FS.writeFile (dir / "claim") (reprStr out.claim)
   | .error e => IO.FS.writeFile (dir / "error") e.render
   return 0
@@ -95,7 +95,7 @@ def inChild (work : FilePath) (c : Case) (opts : Compile.Options) : IO Res := do
     return { error := s!"the other process exited {out.exitCode}: {out.stderr}" }
   if ← (dir / "error").pathExists then
     return { error := ← IO.FS.readFile (dir / "error") }
-  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readFile (dir / "cert")
+  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readBinFile (dir / "cert")
            claim := ← IO.FS.readFile (dir / "claim") }
 
 /-- What one family counted. -/
@@ -113,32 +113,44 @@ def Tally.decline (t : Tally) (reason : String) : Tally :=
 
 def phase2Arity : FilePath := "fixtures/corpus/phase2-arity/corpus.json"
 
+private def parseShard? (s : String) : Option (Nat × Nat) :=
+  match s.splitOn "/" with
+  | [a, b] => do
+    let k ← a.toNat?
+    let n ← b.toNat?
+    if n > 0 && k < n then some (k, n) else none
+  | _ => none
+
 def run (args : List String) : IO UInt32 := do
-  let rec parse : List String → Nat × Option String × Bool → Option (Nat × Option String × Bool)
+  let rec parse : List String → Nat × Option String × Bool × Nat × Nat → Option (Nat × Option String × Bool × Nat × Nat)
     | [], acc => some acc
-    | "--step" :: n :: rest, (_, o, ch) => n.toNat?.bind fun k => parse rest (k, o, ch)
-    | "--only" :: p :: rest, (s, _, ch) => parse rest (s, some p, ch)
-    | "--no-child" :: rest, (s, o, _) => parse rest (s, o, false)
+    | "--step" :: n :: rest, (_, o, ch, sk, sn) => n.toNat?.bind fun k => parse rest (k, o, ch, sk, sn)
+    | "--only" :: p :: rest, (s, _, ch, sk, sn) => parse rest (s, some p, ch, sk, sn)
+    | "--no-child" :: rest, (s, o, _, sk, sn) => parse rest (s, o, false, sk, sn)
+    | "--shard" :: sh :: rest, (s, o, ch, _, _) => (parseShard? sh).bind fun (sk, sn) => parse rest (s, o, ch, sk, sn)
     | _, _ => none
-  let some (step, only, withChild) := parse args (1, none, true)
-    | throw (IO.userError "usage: tests-compile-certified [--step N] [--only LABEL-PREFIX] [--no-child]")
+  let some (step, only, withChild, shardIdx, shardCount) := parse args (1, none, true, 0, 1)
+    | throw (IO.userError "usage: tests-compile-certified [--step N] [--only LABEL-PREFIX] [--no-child] [--shard K/N]")
   let r ← IO.mkRef 0
-  IO.println "tests-compile-certified"
+  IO.println s!"tests-compile-certified{if shardCount > 1 then s!" (shard {shardIdx}/{shardCount})" else ""}"
   IO.FS.withTempDir fun work => do
     let mut table : Array (String × Tally) := #[]
     for path in IxCCTests.Corpus.families ++ [phase2Arity] do
       let kind : X86.Exe.Cert.ExeKind :=
         if path == IxCCTests.Compile.machinesManifest then .machine else .plain
-      let cases := (← familyCases path 0 step kind).filter fun c =>
+      let filtered := (← familyCases path 0 step kind).filter fun c =>
         match only with
         | some p => c.label.startsWith p
         | none => true
+      let cases :=
+        if shardCount ≤ 1 then filtered
+        else filtered.zipIdx.filterMap fun (c, i) => if i % shardCount == shardIdx then some c else none
       let some c0 := cases[0]? | continue
       let family := (c0.label.splitOn "/").headD c0.label
       IO.println s!"{family} ({path}): {cases.size} roots, {kindName kind}, rc off"
       let mut t : Tally := {}
       for c in cases do
-        let opts : Compile.Options := { kind }
+        let opts : Compile.Options := { kind, rc := .off }
         let bytes ← IO.FS.readBinFile c.closure
         let t0 ← IO.monoMsNow
         let (_, first) ← IO.lazyPure fun _ => certifiedRun 0 bytes c.target opts
@@ -201,7 +213,7 @@ def run (args : List String) : IO UInt32 := do
       all := { all with roots := all.roots + t.roots, compiled := all.compiled + t.compiled
                         certified := all.certified + t.certified, grounded := all.grounded + t.grounded }
     IO.println s!"  all: {all.roots} roots, compile accepts {all.compiled}, the certified route accepts {all.certified}, grounded spot-checks {all.grounded}"
-    if only.isNone then
+    if only.isNone && shardCount == 1 then
       expect r (all.certified > 0) "tests-compile-certified: expected at least one shape-certified root"
       expect r (all.grounded > 0) "tests-compile-certified: expected at least one Tier1/Tier2 grounded root"
   let failures ← r.get

@@ -3,8 +3,8 @@ import IxCCTests.Anf.FoldGuard
 
 /-! The fold guard's front-door reproducers (`tests-exe`'s fold-guard part): the closure `ix
 compile` wrote of `fixtures/fold/Fold.lean`, every root through what `ixcc compile` runs
-(`Recheck.ingress`, `Cli.compileText`) and what `ixcc check-cert` runs on its certificate's text
-(`Cli.checkText`), each root in its own process (`tests-exe --fold-root ROOT [EXE]`), so that an
+(`Recheck.ingress`, `Cli.compileCert`) and what `ixcc check-cert` runs on its certificate file
+(`Cli.checkCert`), each root in its own process (`tests-exe --fold-root ROOT [EXE]`), so that an
 abort fails one assertion instead of the suite, and its time and peak memory are its own.
 
 Before the shrink walk bounded its folds (`Anf.Walk.foldable`), the exponents past `2 ^ 32 − 1`
@@ -38,20 +38,21 @@ def msBound : Nat := 10000
 /-- Peak resident memory (kB) one root's process may reach. -/
 def kbBound : Nat := 1048576
 
-/-- The child: compile `root` and recheck its certificate's text; with `exe`, also write its
+/-- The child: compile `root` and recheck its certificate file; with `exe`, also write its
 executable. Prints one line of `key=value` fields. -/
 def child (root : String) (exe : Option FilePath) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile (dir / "anonymous.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "consumer.equations.json")))
+  let ixe := dir / "anonymous.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← rootSpecsFor ixe ["IxCCTests.Fold." ++ root]
   let t0 ← IO.monoMsNow
-  let inp ← IO.ofExcept ((Recheck.ingress bytes json ["IxCCTests.Fold." ++ root]).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.render))
   let cfg := Recheck.Config.forInput {} inp
-  let compiled ← IO.lazyPure fun _ => Cli.compileText .off cfg inp
+  let compiled ← IO.lazyPure fun _ => Cli.compileCert .off cfg inp
   let t1 ← IO.monoMsNow
   match compiled with
   | .error e => IO.println s!"compile=refused message={e.render}"; return 0
-  | .ok (text, _, art) =>
-    let checked ← IO.lazyPure fun _ => Cli.checkText cfg inp text
+  | .ok (certBytes, _, art) =>
+    let checked ← IO.lazyPure fun _ => Cli.checkCert cfg inp certBytes
     let t2 ← IO.monoMsNow
     match checked with
     | .error e => IO.println s!"compile=ok check=refused message={e.render}"; return 0

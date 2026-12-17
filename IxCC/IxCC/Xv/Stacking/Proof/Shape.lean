@@ -253,16 +253,76 @@ theorem foldl_insert_get {β γ : Type} (key : β → Nat) (val : β → γ) :
 
 /-! ## Emitted lengths -/
 
+theorem emitSlowTrampoline_length (l : FrameLayout) (chk : Bool) (fail₂ : X86.BlockId)
+    (slowStart target : Nat) :
+    (emitSlowTrampoline l chk fail₂ slowStart target).length = if chk then 2 else 1 := by
+  unfold emitSlowTrampoline; cases chk <;> rfl
+
+theorem flatten_const_length {α : Type} {c : Nat} :
+    ∀ (xs : List (List α)), (∀ ys ∈ xs, ys.length = c) → xs.flatten.length = xs.length * c
+  | [], _ => by simp
+  | x :: xs, h => by
+      simp only [List.flatten_cons, List.length_append, List.length_cons, Nat.succ_mul]
+      rw [h x (.head _), flatten_const_length xs (fun ys hy => h ys (.tail _ hy)), Nat.add_comm]
+
+theorem flatten_const_get {α : Type} {c : Nat} :
+    ∀ (xs : List (List α)) (k off : Nat) (ys : List α),
+      (∀ z ∈ xs, z.length = c) → xs[k]? = some ys → off < c →
+      xs.flatten[k * c + off]? = ys[off]?
+  | [], _, _, _, _, hk, _ => by simp at hk
+  | x :: xs, 0, off, ys, hall, hk, hoff => by
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hk; subst hk
+      have hlen : x.length = c := hall x (.head _)
+      simp only [Nat.zero_mul, Nat.zero_add, List.flatten_cons]
+      rw [List.getElem?_append_left (by omega)]
+  | x :: xs, k + 1, off, ys, hall, hk, hoff => by
+      simp only [List.getElem?_cons_succ] at hk
+      have hxlen : x.length = c := hall x (.head _)
+      simp only [List.flatten_cons]
+      rw [List.getElem?_append_right (by rw [hxlen, Nat.succ_mul]; omega)]
+      have heq : (k + 1) * c + off - x.length = k * c + off := by rw [hxlen, Nat.succ_mul]; omega
+      rw [heq]
+      exact flatten_const_get xs k off ys (fun z hz => hall z (.tail _ hz)) hk hoff
+
+theorem emitHeader_length {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
+    {start : Nat} {header : List X86.Block} (h : emitHeader funcs exit f l a start = .ok header) :
+    header.length = headerBlocks f l a := by
+  unfold emitHeader at h
+  unfold headerBlocks
+  cases hsw : shrinkWrap? f l a with
+  | none =>
+      simp only [hsw, pure, Except.pure, Except.ok.injEq] at h ⊢
+      subst h
+      by_cases hc : FrameLayout.checked a l = true <;> simp [hc]
+  | some sw =>
+      simp only [hsw, bind, Except.bind, pure, Except.pure] at h ⊢
+      obtain ⟨pfxBlks, hpfx, h1⟩ := bind_ok.1 h
+      obtain ⟨fastBlks, hfast, h2⟩ := bind_ok.1 h1
+      cases h2
+      have hlp := (mapM_ok hpfx).1
+      have hlf := (mapM_ok hfast).1
+      have hls :
+          ((sw.slows.zipIdx.map fun x =>
+            emitSlowTrampoline l sw.checked (UInt32.ofNat (exit + 2 - 1))
+              (start + sw.pfx.length + sw.fastRets.length + x.2 * sw.slowStride)
+              (start + headerBlocks f l a + x.1)).flatten).length =
+          sw.slows.length * sw.slowStride := by
+        rw [flatten_const_length _ (fun ys hy => by
+          obtain ⟨⟨lbl, k⟩, _, rfl⟩ := List.mem_map.1 hy
+          exact emitSlowTrampoline_length l sw.checked _ _ _)]
+        simp [ShrinkWrap.slowStride]
+      rw [List.length_append, List.length_append, hlp, hlf, hls]
+      rfl
+
 /-- What `emitFunc` checked and emitted. -/
 theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
     {start : Nat} {blks : List X86.Block} (h : emitFunc funcs exit f l a start = .ok blks) :
     f.blocks.size ≠ 0 ∧ a.inArgsUsed ≤ a.inArgs ∧ (∀ b ∈ f.blocks.toList, 0 ∉ b.term.succs) ∧
-      ∃ body, f.blocks.toList.zipIdx.mapM (fun (b, lbl) =>
-          ((FnCtx.mk l a.inArgs (start + if FrameLayout.checked a l then 1 else 0) f.blocks.size funcs exit).block
+      ∃ header body, emitHeader funcs exit f l a start = .ok header ∧
+        f.blocks.toList.zipIdx.mapM (fun (b, lbl) =>
+          ((FnCtx.mk l a.inArgs (start + headerBlocks f l a) f.blocks.size funcs exit).block
             (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)) = .ok body ∧
-        blks = (if FrameLayout.checked a l then
-          [stackCheck l (FnCtx.failBlock (FnCtx.mk l a.inArgs (start + 1) f.blocks.size funcs exit) 2)
-            (UInt32.ofNat (start + 1))] else []) ++ body := by
+        blks = header ++ body := by
   unfold emitFunc at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   split at h
@@ -273,18 +333,18 @@ theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l
       · rename_i hsucc
         split at h
         · cases h
-        · rename_i body hbody
-          simp only [Except.ok.injEq] at h
-          refine ⟨by simpa using hne, by simpa using hin, ?_, body, ?_, ?_⟩
-          · intro b hb hm
+        · rename_i header hhead
+          split at h
+          · cases h
+          · rename_i body hbody
+            simp only [Except.ok.injEq] at h
+            refine ⟨by simpa using hne, by simpa using hin, ?_, header, body, hhead, by simpa using hbody, h.symm⟩
+            intro b hb hm
             simp at hsucc
             obtain ⟨i, hi, hb'⟩ := List.getElem_of_mem hb
             rw [Array.getElem_toList] at hb'
             subst hb'
             exact hsucc i (by simpa using hi) hm
-          · simpa using hbody
-          · rw [← h]
-            by_cases hc : FrameLayout.checked a l = true <;> simp [hc, FnCtx.failBlock]
       · cases h
     · cases h
   · cases h
@@ -292,10 +352,11 @@ theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l
 theorem emitFunc_length {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
     {start : Nat} {blks : List X86.Block} (h : emitFunc funcs exit f l a start = .ok blks) :
     blks.length = funcBlocks f l a := by
-  obtain ⟨-, -, -, body, hbody, rfl⟩ := emitFunc_ok h
-  have := (mapM_ok hbody).1
-  simp only [List.length_zipIdx, Array.length_toList] at this
-  by_cases hc : FrameLayout.checked a l = true <;> simp [hc, funcBlocks, this] <;> omega
+  obtain ⟨-, -, -, header, body, hhead, hbody, rfl⟩ := emitFunc_ok h
+  have h1 := emitHeader_length hhead
+  have h2 := (mapM_ok hbody).1
+  simp only [List.length_zipIdx, Array.length_toList] at h2
+  simp [funcBlocks, h1, h2]
 
 theorem wrapper_length {entry fail₃ : X86.BlockId} {reps : List ArgRep} {start : Nat} {blks : List X86.Block}
     (h : wrapper entry fail₃ reps start = .ok blks) : blks.length = wrapperBlocks reps := by

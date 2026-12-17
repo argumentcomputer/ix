@@ -36,7 +36,7 @@ use ix_common::{address::Address, env::DefinitionSafety};
 use ixon::{
   constant::{
     BinderNode, Constant, ConstantInfo, DefKind, Definition, Inductive,
-    MutConst, Recursor,
+    MutConst, Recursor, defn_proj_address,
   },
   expr::Expr,
   lazy::LazyConstant,
@@ -290,6 +290,22 @@ pub struct DemandExtract {
   pub final_lookups: u64,
   /// Additional constants surfaced from checker overlay tries (owned inductives).
   pub overlay_hits: usize,
+}
+
+/// Result of checking a completed 1-pass sound eager execution for Channel-8
+/// pruning eligibility (`closed_count < max_closed_pct% * installed_count`).
+#[derive(Clone, Debug)]
+pub enum EagerExtractOutcome {
+  /// A provable lower bound on closed constants (`(demanded_raw ∪ owned).len()`)
+  /// already meets or exceeds `max_closed_pct%` of `installed_count`, so
+  /// discarding the completed sound eager record is impossible.
+  KeepEager {
+    demanded_raw: usize,
+    installed_count: usize,
+    lower_bound_closed: usize,
+  },
+  /// Prunable candidate: full closed allowlist was computed.
+  Prunable(DemandExtract),
 }
 
 /// One matched `(KeyTrie.find?, RoleTrie.findGo)` specialization handle.
@@ -2354,70 +2370,82 @@ impl FinalTrieLocator {
     let mut verify_witnesses_calls = 0usize;
     let mut preload_block_refs_calls = 0usize;
 
+    let mut in_buf: Vec<B::Element> = Vec::new();
+    let mut out_buf: Vec<B::Element> = Vec::new();
     if let Some((fn_idx, result_ty)) = &pv.collect_owned_fn {
-      for (_, rec) in queries.callable_iter(*fn_idx) {
-        collect_owned_calls += 1;
-        let Some(((t0, w0), (t1, w1))) =
-          self.decode_option_some_pair(field, memory, result_ty, &rec.output)
-        else {
-          continue;
-        };
-        let env_pair = if strip_ptr(t0) == &loaded_env_core {
-          Some((t0, w0))
-        } else if strip_ptr(t1) == &loaded_env_core {
-          Some((t1, w1))
-        } else {
-          None
-        };
-        let Some((env_ty, env_words)) = env_pair else {
-          continue;
-        };
-        if let Some((ct_ty, ct_words)) = self.extract_struct_field_by_core(
-          field,
-          memory,
-          env_ty,
-          env_words,
-          &const_trie_core,
-        ) {
-          self.collect_radix_trie_keys(
+      queries.for_each_row_in(
+        *fn_idx,
+        &mut in_buf,
+        &mut out_buf,
+        |_, out_words, _| {
+          collect_owned_calls += 1;
+          let Some(((t0, w0), (t1, w1))) =
+            self.decode_option_some_pair(field, memory, result_ty, out_words)
+          else {
+            return;
+          };
+          let env_pair = if strip_ptr(t0) == &loaded_env_core {
+            Some((t0, w0))
+          } else if strip_ptr(t1) == &loaded_env_core {
+            Some((t1, w1))
+          } else {
+            None
+          };
+          let Some((env_ty, env_words)) = env_pair else {
+            return;
+          };
+          if let Some((ct_ty, ct_words)) = self.extract_struct_field_by_core(
             field,
             memory,
-            ct_ty,
-            ct_words,
-            &mut visited_ptrs,
-            &mut out,
-          );
-        }
-      }
+            env_ty,
+            env_words,
+            &const_trie_core,
+          ) {
+            self.collect_radix_trie_keys(
+              field,
+              memory,
+              ct_ty,
+              ct_words,
+              &mut visited_ptrs,
+              &mut out,
+            );
+          }
+        },
+      );
     }
     let after_collect_owned = out.len();
 
     if let Some((fn_idx, result_ty)) = &pv.verify_witnesses_fn {
-      for (_, rec) in queries.callable_iter(*fn_idx) {
-        verify_witnesses_calls += 1;
-        let Some(((t0, w0), (t1, w1))) =
-          self.decode_option_some_pair(field, memory, result_ty, &rec.output)
-        else {
-          continue;
-        };
-        let ct_pair = if strip_ptr(t0) == &const_trie_core {
-          Some((t0, w0))
-        } else if strip_ptr(t1) == &const_trie_core {
-          Some((t1, w1))
-        } else {
-          None
-        };
-        if let Some((ct_ty, ct_words)) = ct_pair {
-          self.collect_radix_trie_keys(
-            field,
-            memory,
-            ct_ty,
-            ct_words,
-            &mut visited_ptrs,
-            &mut out,
-          );
-        }
-      }
+      queries.for_each_row_in(
+        *fn_idx,
+        &mut in_buf,
+        &mut out_buf,
+        |_, out_words, _| {
+          verify_witnesses_calls += 1;
+          let Some(((t0, w0), (t1, w1))) =
+            self.decode_option_some_pair(field, memory, result_ty, out_words)
+          else {
+            return;
+          };
+          let ct_pair = if strip_ptr(t0) == &const_trie_core {
+            Some((t0, w0))
+          } else if strip_ptr(t1) == &const_trie_core {
+            Some((t1, w1))
+          } else {
+            None
+          };
+          if let Some((ct_ty, ct_words)) = ct_pair {
+            self.collect_radix_trie_keys(
+              field,
+              memory,
+              ct_ty,
+              ct_words,
+              &mut visited_ptrs,
+              &mut out,
+            );
+          }
+        },
+      );
     }
     let after_verify_witnesses = out.len();
 
@@ -2426,59 +2454,65 @@ impl FinalTrieLocator {
     {
       let list_w = self.type_width(list_ty);
       let list_core = strip_ptr(list_ty).clone();
-      for (args, _) in queries.callable_iter(*fn_idx) {
-        preload_block_refs_calls += 1;
-        if args.len() != *total_args_w {
-          continue;
-        }
-        let Some((ty_now, words_now)) = self.deref_and_unwrap(
-          field,
-          memory,
-          list_ty,
-          &args[*list_off..*list_off + list_w],
-        ) else {
-          continue;
-        };
-        let Type::Enum { name } = ty_now else {
-          continue;
-        };
-        let Some(def) = self.enum_def(name) else {
-          continue;
-        };
-        let Some(&tag_word) = words_now.first() else {
-          continue;
-        };
-        let Ok(tag_u64) = field.try_to_u64(tag_word) else {
-          continue;
-        };
-        let Ok(tag) = usize::try_from(tag_u64) else {
-          continue;
-        };
-        let Some(ctor) = def.constructors.get(tag) else {
-          continue;
-        };
-        let Some(payload) = words_now.get(1..) else {
-          continue;
-        };
-        let live: Vec<&Type> =
-          ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
-        if live.len() != 2 {
-          continue;
-        }
-        let w0 = self.type_width(live[0]);
-        let w1 = self.type_width(live[1]);
-        if payload.len() < w0 + w1 {
-          continue;
-        }
-        let head = if strip_ptr(live[0]) == &list_core {
-          (live[1], &payload[w0..w0 + w1])
-        } else {
-          (live[0], &payload[..w0])
-        };
-        if let Some(addr) = self.decode_address(field, memory, head.0, head.1) {
-          out.insert(addr);
-        }
-      }
+      queries.for_each_row_in(
+        *fn_idx,
+        &mut in_buf,
+        &mut out_buf,
+        |args, _, _| {
+          preload_block_refs_calls += 1;
+          if args.len() != *total_args_w {
+            return;
+          }
+          let Some((ty_now, words_now)) = self.deref_and_unwrap(
+            field,
+            memory,
+            list_ty,
+            &args[*list_off..*list_off + list_w],
+          ) else {
+            return;
+          };
+          let Type::Enum { name } = ty_now else {
+            return;
+          };
+          let Some(def) = self.enum_def(name) else {
+            return;
+          };
+          let Some(&tag_word) = words_now.first() else {
+            return;
+          };
+          let Ok(tag_u64) = field.try_to_u64(tag_word) else {
+            return;
+          };
+          let Ok(tag) = usize::try_from(tag_u64) else {
+            return;
+          };
+          let Some(ctor) = def.constructors.get(tag) else {
+            return;
+          };
+          let Some(payload) = words_now.get(1..) else {
+            return;
+          };
+          let live: Vec<&Type> =
+            ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
+          if live.len() != 2 {
+            return;
+          }
+          let w0 = self.type_width(live[0]);
+          let w1 = self.type_width(live[1]);
+          if payload.len() < w0 + w1 {
+            return;
+          }
+          let head = if strip_ptr(live[0]) == &list_core {
+            (live[1], &payload[w0..w0 + w1])
+          } else {
+            (live[0], &payload[..w0])
+          };
+          if let Some(addr) = self.decode_address(field, memory, head.0, head.1)
+          {
+            out.insert(addr);
+          }
+        },
+      );
     }
     if demand_stats_enabled() {
       eprintln!(
@@ -2506,6 +2540,33 @@ impl FinalTrieLocator {
     owned: &[Address],
     record: &Execution<B>,
   ) -> DemandExtract {
+    match self.extract_needed_assumed_from_tables(
+      field,
+      env,
+      roles,
+      owned,
+      &record.queries,
+      &record.memory,
+      None,
+    ) {
+      EagerExtractOutcome::Prunable(extract) => extract,
+      EagerExtractOutcome::KeepEager { .. } => unreachable!(),
+    }
+  }
+
+  /// Like [`Self::extract_needed_assumed`], but short-circuits before the
+  /// collector-trie walk and structural closure fixpoint whenever a provable
+  /// lower bound on closed constants already reaches `max_closed_pct`% of
+  /// `installed_count` (making re-execution impossible).
+  pub fn extract_needed_assumed_if_prunable<B: FieldBackend<Word = u64>>(
+    &self,
+    field: B,
+    env: &ixon::Env,
+    roles: &RoleMaps,
+    owned: &[Address],
+    record: &Execution<B>,
+    max_closed_pct: usize,
+  ) -> EagerExtractOutcome {
     self.extract_needed_assumed_from_tables(
       field,
       env,
@@ -2513,6 +2574,7 @@ impl FinalTrieLocator {
       owned,
       &record.queries,
       &record.memory,
+      Some(max_closed_pct),
     )
   }
 
@@ -2526,16 +2588,21 @@ impl FinalTrieLocator {
     owned: &[Address],
     record: &DemandExecution<B>,
   ) -> DemandExtract {
-    self.extract_needed_assumed_from_tables(
+    match self.extract_needed_assumed_from_tables(
       field,
       env,
       roles,
       owned,
       &record.queries,
       &record.memory,
-    )
+      None,
+    ) {
+      EagerExtractOutcome::Prunable(extract) => extract,
+      EagerExtractOutcome::KeepEager { .. } => unreachable!(),
+    }
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn extract_needed_assumed_from_tables<B: FieldBackend<Word = u64>>(
     &self,
     field: B,
@@ -2544,9 +2611,12 @@ impl FinalTrieLocator {
     owned: &[Address],
     queries: &QueryMap<B>,
     memory: &Memory<B::Element>,
-  ) -> DemandExtract {
+    eager_keep_pct: Option<usize>,
+  ) -> EagerExtractOutcome {
     // Pass 1: for each active `KeyTrie.find?` handle, find its shard-wide
     // immutable `FinalTrie` pointer (highest total `KeyTrie.find?` multiplicity).
+    let mut in_buf: Vec<B::Element> = Vec::new();
+    let mut out_buf: Vec<B::Element> = Vec::new();
     let mut active_handles: Vec<(usize, Vec<B::Element>, u64)> = Vec::new();
     for (h_idx, handle) in self.handles.iter().enumerate() {
       let prefix_w = handle.key_find_prefix_width;
@@ -2555,32 +2625,40 @@ impl FinalTrieLocator {
       let total_key_args = prefix_w + trie_w + key_w;
       let mut trie_totals: FxHashMap<Vec<B::Element>, u64> =
         FxHashMap::default();
-      for (args, out) in queries.callable_iter(handle.key_find_fn) {
-        if args.len() != total_key_args {
-          continue;
-        }
-        *trie_totals
-          .entry(args[prefix_w..prefix_w + trie_w].to_vec())
-          .or_default() += out.multiplicity;
-      }
+      queries.for_each_row_in(
+        handle.key_find_fn,
+        &mut in_buf,
+        &mut out_buf,
+        |args, _, mult| {
+          if args.len() != total_key_args {
+            return;
+          }
+          let trie_slice = &args[prefix_w..prefix_w + trie_w];
+          if let Some(total) = trie_totals.get_mut(trie_slice) {
+            *total += mult;
+          } else {
+            trie_totals.insert(trie_slice.to_vec(), mult);
+          }
+        },
+      );
       if let Some((final_trie_words, handle_lookups)) =
         trie_totals.into_iter().max_by_key(|(_, total)| *total)
       {
         active_handles.push((h_idx, final_trie_words, handle_lookups));
       }
     }
-    let collector_consts =
-      self.extract_pure_verify_collector_consts(field, queries, memory);
     if active_handles.is_empty() {
+      let collector_consts =
+        self.extract_pure_verify_collector_consts(field, queries, memory);
       let needed =
         close_compiled_demanded(env, roles, owned, &collector_consts);
-      return DemandExtract {
+      return EagerExtractOutcome::Prunable(DemandExtract {
         needed,
         demanded_raw: 0,
         installed_count: 0,
         final_lookups: 0,
         overlay_hits: 0,
-      };
+      });
     }
     let final_lookups: u64 =
       active_handles.iter().map(|(_, _, n)| *n).fold(0u64, u64::saturating_add);
@@ -2598,12 +2676,22 @@ impl FinalTrieLocator {
           let mut totals: FxHashMap<Vec<B::Element>, u64> =
             FxHashMap::default();
           let off = handle.role_find_idx_width + handle.role_find_role_width;
-          for (args, out) in queries.callable_iter(handle.role_find_fn) {
-            if args.len() == off + handle.role_find_trie_width {
-              *totals.entry(args[off..].to_vec()).or_default() +=
-                out.multiplicity;
-            }
-          }
+          let expected = off + handle.role_find_trie_width;
+          queries.for_each_row_in(
+            handle.role_find_fn,
+            &mut in_buf,
+            &mut out_buf,
+            |args, _, mult| {
+              if args.len() == expected {
+                let slice = &args[off..];
+                if let Some(total) = totals.get_mut(slice) {
+                  *total += mult;
+                } else {
+                  totals.insert(slice.to_vec(), mult);
+                }
+              }
+            },
+          );
           totals.into_iter().max_by_key(|(_, total)| *total).map(|(k, _)| k)
         });
 
@@ -2612,29 +2700,33 @@ impl FinalTrieLocator {
         let idx_w = handle.role_find_idx_width;
         let role_w = handle.role_find_role_width;
         let off = idx_w + role_w;
-        for (args, _) in queries.callable_iter(handle.role_find_fn) {
-          if args.len() != off + handle.role_find_trie_width
-            || args[off..] != final_roles[..]
-          {
-            continue;
-          }
-          if let Some(idx_u64) = self.decode_scalar_u64(
-            field,
-            memory,
-            &handle.role_find_idx_ty,
-            &args[..idx_w],
-          ) && let Ok(idx_u8) = u8::try_from(idx_u64)
-            && idx_u8 < 108
-            && let Some(role_word) = self.decode_scalar_u64(
+        let expected = off + handle.role_find_trie_width;
+        queries.for_each_row_in(
+          handle.role_find_fn,
+          &mut in_buf,
+          &mut out_buf,
+          |args, _, _| {
+            if args.len() != expected || args[off..] != final_roles[..] {
+              return;
+            }
+            if let Some(idx_u64) = self.decode_scalar_u64(
               field,
               memory,
-              &handle.role_find_role_ty,
-              &args[idx_w..off],
-            )
-          {
-            role_map.insert(role_word, idx_u8);
-          }
-        }
+              &handle.role_find_idx_ty,
+              &args[..idx_w],
+            ) && let Ok(idx_u8) = u8::try_from(idx_u64)
+              && idx_u8 < 108
+              && let Some(role_word) = self.decode_scalar_u64(
+                field,
+                memory,
+                &handle.role_find_role_ty,
+                &args[idx_w..off],
+              )
+            {
+              role_map.insert(role_word, idx_u8);
+            }
+          },
+        );
       }
       handle_role_maps.push(role_map);
     }
@@ -2705,86 +2797,89 @@ impl FinalTrieLocator {
       let total_key_args = prefix_w + trie_w + key_w;
       let mut handle_direct_aux: FxHashMap<RootKey, u64> = FxHashMap::default();
 
-      for (args, out) in queries.callable_iter(handle.key_find_fn) {
-        if args.len() != total_key_args {
-          continue;
-        }
-        if self.option_is_some(
-          field,
-          memory,
-          &handle.key_find_result_ty,
-          &out.output,
-        ) != Some(true)
-        {
-          continue;
-        }
-        let on_final =
-          args[prefix_w..prefix_w + trie_w] == final_trie_words[..];
-        let Some(key) = self.decode_key(
-          field,
-          memory,
-          &handle.key_find_key_ty,
-          &args[prefix_w + trie_w..],
-          role_map,
-          0,
-        ) else {
-          continue;
-        };
-        if on_final {
-          match &key {
-            DecodedKey::Id(raw) => {
-              *base_counts.entry(RootKey::Id(*raw)).or_default() +=
-                out.multiplicity;
-            },
-            DecodedKey::Role(r) => {
-              *base_counts.entry(RootKey::Role(*r)).or_default() +=
-                out.multiplicity;
-            },
-            DecodedKey::Aux { base, derived } => {
-              let root = base.root();
-              if derived.is_some() {
-                *aux_counts.entry(key.clone()).or_default() += out.multiplicity;
-              } else if out.multiplicity >= 3 {
-                aux_demanded.insert(root.clone());
-              }
-              if matches!(
-                base.as_ref(),
-                DecodedKey::Id(_) | DecodedKey::Role(_)
-              ) {
-                *handle_direct_aux.entry(root).or_default() += 1;
-              }
-            },
+      queries.for_each_row_in(
+        handle.key_find_fn,
+        &mut in_buf,
+        &mut out_buf,
+        |args, out_words, mult| {
+          if args.len() != total_key_args {
+            return;
           }
-        } else {
-          // Non-final trie hit: either a Phase-1 planning lookup on `acc.trie`
-          // (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
-          // `finalizeAssumedExpr`, `tryProjRewriteDefn`, `buildAssumedRecRules`)
-          // or a Phase-2 temporary overlay trie (`checkNativeFast` /
-          // `checkModeledFO`). Always record in `overlay_queried` so Phase-1
-          // closure can follow arbitrary-depth chains strictly within keys
-          // actually queried during Pass 1.
-          let root = key.root();
-          let resolved = root_to_addr(&root, roles);
-          if let Some(raw) = resolved {
-            overlay_queried.insert(raw);
+          if self.option_is_some(
+            field,
+            memory,
+            &handle.key_find_result_ty,
+            out_words,
+          ) != Some(true)
+          {
+            return;
           }
-          // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
-          // `acc.trie` during planning.
-          let is_planning_ctor_probe = out.multiplicity == 1
-            && resolved.is_some_and(|raw| {
-              Address::from_slice(&raw).ok().is_some_and(|a| {
-                env
-                  .consts
-                  .get(&a)
-                  .and_then(|l| l.value().get().ok())
-                  .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
-              })
-            });
-          if !is_planning_ctor_probe {
-            overlay_demanded.insert(root);
+          let on_final =
+            args[prefix_w..prefix_w + trie_w] == final_trie_words[..];
+          let Some(key) = self.decode_key(
+            field,
+            memory,
+            &handle.key_find_key_ty,
+            &args[prefix_w + trie_w..],
+            role_map,
+            0,
+          ) else {
+            return;
+          };
+          if on_final {
+            match &key {
+              DecodedKey::Id(raw) => {
+                *base_counts.entry(RootKey::Id(*raw)).or_default() += mult;
+              },
+              DecodedKey::Role(r) => {
+                *base_counts.entry(RootKey::Role(*r)).or_default() += mult;
+              },
+              DecodedKey::Aux { base, derived } => {
+                let root = base.root();
+                if derived.is_some() {
+                  *aux_counts.entry(key.clone()).or_default() += mult;
+                } else if mult >= 3 {
+                  aux_demanded.insert(root.clone());
+                }
+                if matches!(
+                  base.as_ref(),
+                  DecodedKey::Id(_) | DecodedKey::Role(_)
+                ) {
+                  *handle_direct_aux.entry(root).or_default() += 1;
+                }
+              },
+            }
+          } else {
+            // Non-final trie hit: either a Phase-1 planning lookup on `acc.trie`
+            // (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+            // `finalizeAssumedExpr`, `tryProjRewriteDefn`, `buildAssumedRecRules`)
+            // or a Phase-2 temporary overlay trie (`checkNativeFast` /
+            // `checkModeledFO`). Always record in `overlay_queried` so Phase-1
+            // closure can follow arbitrary-depth chains strictly within keys
+            // actually queried during Pass 1.
+            let root = key.root();
+            let resolved = root_to_addr(&root, roles);
+            if let Some(raw) = resolved {
+              overlay_queried.insert(raw);
+            }
+            // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
+            // `acc.trie` during planning.
+            let is_planning_ctor_probe = mult == 1
+              && resolved.is_some_and(|raw| {
+                Address::from_slice(&raw).ok().is_some_and(|a| {
+                  env
+                    .consts
+                    .get(&a)
+                    .and_then(|l| l.value().get().ok())
+                    .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
+                })
+              });
+            if !is_planning_ctor_probe {
+              overlay_demanded.insert(root);
+            }
           }
-        }
-      }
+        },
+      );
 
       for (root, count) in handle_direct_aux {
         let slot = direct_aux_installed.entry(root).or_default();
@@ -2813,7 +2908,7 @@ impl FinalTrieLocator {
     // triggering `checkModeledFO` overlay tries even when `owned` itself has
     // no inductives, recursors, or projection definitions.
     let has_owned_indc = has_owned_indc
-      || installed_addrs.keys().chain(collector_consts.iter()).any(|raw| {
+      || installed_addrs.keys().any(|raw| {
         Address::from_slice(raw)
           .ok()
           .is_some_and(|a| !proj_defn_target_blocks(env, &a).is_empty())
@@ -2826,41 +2921,48 @@ impl FinalTrieLocator {
     let mut demanded: HashSet<[u8; 32]> = HashSet::new();
     let mut overlay_hits = 0usize;
     for (&raw, (root, mult)) in &installed_addrs {
-      let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
-        let addr_modeled = |a: &Address| {
-          env.models.records.contains_key(a)
-            || env.models.payloads.get(a).is_some_and(|v| !v.is_empty())
-            || env.models.deps.get(a).is_some_and(|v| !v.is_empty())
-        };
-        if addr_modeled(&addr) {
-          return true;
-        }
-        env.consts.get(&addr).and_then(|l| l.value().get().ok()).is_some_and(
-          |c| match &c.info {
-            ConstantInfo::IPrj(ip) => addr_modeled(&ip.block),
-            _ => false,
-          },
-        )
-      });
-      // For a non-modeled assumed 1-ctor structure (`IPrj`), `.projTable` is
-      // the only direct `.aux` key `ClaimVerify` installs, contributing +1
-      // lookup via `addedNoBackAuxOneIdx`. Suppress `aux_bump` for non-`IPrj`
-      // constants present in `env` while preserving it for synthetic/empty envs.
-      let may_have_proj_table =
-        Address::from_slice(&raw).ok().is_none_or(|addr| {
-          env
-            .consts
-            .get(&addr)
-            .and_then(|l| l.value().get().ok())
-            .is_none_or(|c| matches!(c.info, ConstantInfo::IPrj(_)))
-        });
-      let aux_bump = u64::from(
-        !is_modeled
-          && may_have_proj_table
-          && direct_aux_installed.get(root).copied() == Some(1),
-      );
       let rec_bump = rec_ctor_bumps.get(&raw).copied().unwrap_or(0);
-      let baseline = 2u64 + aux_bump + rec_bump;
+      let base_no_aux = 2u64 + rec_bump;
+      // Only consult `env.consts` / `env.models` for `aux_bump` when the
+      // multiplicity sits right on the `base_no_aux + 1` boundary and the key
+      // has a single direct `.aux` entry; otherwise `aux_bump ∈ {0, 1}` cannot
+      // change `*mult > baseline`.
+      let aux_bump = if *mult == base_no_aux + 1
+        && direct_aux_installed.get(root).copied() == Some(1)
+      {
+        let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
+          let addr_modeled = |a: &Address| {
+            env.models.records.contains_key(a)
+              || env.models.payloads.get(a).is_some_and(|v| !v.is_empty())
+              || env.models.deps.get(a).is_some_and(|v| !v.is_empty())
+          };
+          if addr_modeled(&addr) {
+            return true;
+          }
+          env.consts.get(&addr).and_then(|l| l.value().get().ok()).is_some_and(
+            |c| match &c.info {
+              ConstantInfo::IPrj(ip) => addr_modeled(&ip.block),
+              _ => false,
+            },
+          )
+        });
+        // For a non-modeled assumed 1-ctor structure (`IPrj`), `.projTable` is
+        // the only direct `.aux` key `ClaimVerify` installs, contributing +1
+        // lookup via `addedNoBackAuxOneIdx`. Suppress `aux_bump` for non-`IPrj`
+        // constants present in `env` while preserving it for synthetic/empty envs.
+        let may_have_proj_table = !is_modeled
+          && Address::from_slice(&raw).ok().is_none_or(|addr| {
+            env
+              .consts
+              .get(&addr)
+              .and_then(|l| l.value().get().ok())
+              .is_none_or(|c| matches!(c.info, ConstantInfo::IPrj(_)))
+          });
+        u64::from(may_have_proj_table)
+      } else {
+        0
+      };
+      let baseline = base_no_aux + aux_bump;
 
       if *mult > baseline || aux_demanded.contains(root) {
         demanded.insert(raw);
@@ -2871,7 +2973,67 @@ impl FinalTrieLocator {
     }
 
     let demanded_raw = demanded.len();
+    if let Some(max_pct) = eager_keep_pct
+      && installed_count > 0
+    {
+      let mut extra_owned: FxHashSet<&[u8; 32]> = FxHashSet::default();
+      for addr in owned {
+        let raw = addr.as_bytes();
+        if !demanded.contains(raw) {
+          extra_owned.insert(raw);
+        }
+      }
+      let lower_bound_closed = demanded_raw + extra_owned.len();
+      if lower_bound_closed.saturating_mul(100)
+        >= installed_count.saturating_mul(max_pct)
+      {
+        return EagerExtractOutcome::KeepEager {
+          demanded_raw,
+          installed_count,
+          lower_bound_closed,
+        };
+      }
+    }
+
+    let collector_consts =
+      self.extract_pure_verify_collector_consts(field, queries, memory);
+    if !has_owned_indc
+      && collector_consts.iter().any(|raw| {
+        Address::from_slice(raw)
+          .ok()
+          .is_some_and(|a| !proj_defn_target_blocks(env, &a).is_empty())
+      })
+    {
+      for (&raw, (root, _)) in &installed_addrs {
+        if !demanded.contains(&raw) && overlay_demanded.contains(root) {
+          demanded.insert(raw);
+          overlay_hits += 1;
+        }
+      }
+    }
+    let demanded_raw = demanded.len();
     demanded.extend(collector_consts);
+    if let Some(max_pct) = eager_keep_pct
+      && installed_count > 0
+    {
+      let mut extra_owned: FxHashSet<&[u8; 32]> = FxHashSet::default();
+      for addr in owned {
+        let raw = addr.as_bytes();
+        if !demanded.contains(raw) {
+          extra_owned.insert(raw);
+        }
+      }
+      let lower_bound_closed = demanded.len() + extra_owned.len();
+      if lower_bound_closed.saturating_mul(100)
+        >= installed_count.saturating_mul(max_pct)
+      {
+        return EagerExtractOutcome::KeepEager {
+          demanded_raw,
+          installed_count,
+          lower_bound_closed,
+        };
+      }
+    }
     let needed = close_compiled_demanded_for_params(
       env,
       roles,
@@ -2880,13 +3042,13 @@ impl FinalTrieLocator {
       |raw| installed_addrs.contains_key(raw),
       &overlay_queried,
     );
-    DemandExtract {
+    EagerExtractOutcome::Prunable(DemandExtract {
       needed,
       demanded_raw,
       installed_count,
       final_lookups,
       overlay_hits,
-    }
+    })
   }
 }
 
@@ -4551,7 +4713,7 @@ pub fn expand_params_filter(
   expand_params_filter_with_roles(env, &roles, needed)
 }
 
-fn expand_params_filter_with_roles(
+pub fn expand_params_filter_with_roles(
   env: &ixon::Env,
   roles: &RoleMaps,
   mut needed: HashSet<[u8; 32]>,
@@ -4796,6 +4958,506 @@ pub fn pure_verify_static_scope(
       if consts.insert(*e.as_bytes()) {
         queue.push(e);
       }
+    }
+  }
+  (consts, blobs)
+}
+
+/// Walk `roots` inside a constant (following `Expr::Share` DAG nodes once)
+/// collecting every `refs` index used by `Ref`, `Prj`, `Nat`, or `Str`, every
+/// `Rec(idx, _)` sibling index, and whether any `Nat`/`Str` literals appear.
+fn collect_expr_used_refs_and_lits(
+  sharing: &[std::sync::Arc<Expr>],
+  roots: &[&Expr],
+  ref_idxs: &mut Vec<usize>,
+  rec_idxs: &mut Vec<u64>,
+) -> (bool, bool) {
+  let mut visited = vec![false; sharing.len()];
+  let mut stack: Vec<&Expr> = roots.to_vec();
+  let mut has_nat = false;
+  let mut has_str = false;
+  while let Some(e) = stack.pop() {
+    match e {
+      Expr::Ref(idx, _) => {
+        if let Ok(i) = usize::try_from(*idx) {
+          ref_idxs.push(i);
+        }
+      },
+      Expr::Prj(idx, _, x) => {
+        if let Ok(i) = usize::try_from(*idx) {
+          ref_idxs.push(i);
+        }
+        stack.push(x.as_ref());
+      },
+      Expr::Nat(idx) => {
+        has_nat = true;
+        if let Ok(i) = usize::try_from(*idx) {
+          ref_idxs.push(i);
+        }
+      },
+      Expr::Str(idx) => {
+        has_str = true;
+        if let Ok(i) = usize::try_from(*idx) {
+          ref_idxs.push(i);
+        }
+      },
+      Expr::Rec(idx, _) => {
+        rec_idxs.push(*idx);
+      },
+      Expr::Share(idx) => {
+        if let Ok(i) = usize::try_from(*idx)
+          && let Some(slot) = visited.get_mut(i)
+          && !*slot
+        {
+          *slot = true;
+          stack.push(sharing[i].as_ref());
+        }
+      },
+      Expr::App(a, b) | Expr::Lam(a, b) | Expr::All(a, b) => {
+        stack.push(a.as_ref());
+        stack.push(b.as_ref());
+      },
+      Expr::Let(_, _, t, v, b) => {
+        stack.push(t.as_ref());
+        stack.push(v.as_ref());
+        stack.push(b.as_ref());
+      },
+      Expr::Sort(_) | Expr::Var(_) => {},
+    }
+  }
+  (has_nat, has_str)
+}
+
+/// Like [`pure_verify_static_scope`], specialized for sharded `CheckEnv` claims
+/// (`useAssumed = true`) where `PureVerify.collectAssumedNodeStore` only parses
+/// types (`d.typ`) — never proof terms (`d.value`) — for assumed `Theorem` and
+/// `Opaque` constants, and only the projected member of an assumed `DPrj` block.
+///
+/// Owned constants, `Nat` div/mod evidence proofs, modeled blocks, and all
+/// `env.models` advice/witness targets are still walked in full (`closure_edges`),
+/// giving a sound upper bound on every constant/blob `PureVerify` can read while
+/// preventing assumed theorem proof-term cones from bloating `VerifyParams`,
+/// `p.index`, and `effective_scope` on deep shards.
+pub fn pure_verify_shard_static_scope(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  owned: &[Address],
+) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
+  let mut ev_proofs: FxHashSet<[u8; 32]> = FxHashSet::default();
+  for proofs in roles.ev_proofs_by_role.values() {
+    for &p in proofs {
+      ev_proofs.insert(p);
+    }
+  }
+  let mut consts: HashSet<[u8; 32]> = HashSet::with_capacity(owned.len() * 4);
+  let mut visited_assumed: FxHashSet<[u8; 32]> =
+    FxHashSet::with_capacity_and_hasher(owned.len() * 4, Default::default());
+  let mut full_walk: FxHashSet<[u8; 32]> =
+    FxHashSet::with_capacity_and_hasher(owned.len() * 2, Default::default());
+  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
+  let mut queue: Vec<(Address, bool)> = Vec::with_capacity(owned.len() * 4);
+
+  let enqueue = |addr: Address,
+                 want_full: bool,
+                 consts: &mut HashSet<[u8; 32]>,
+                 visited_assumed: &mut FxHashSet<[u8; 32]>,
+                 full_walk: &mut FxHashSet<[u8; 32]>,
+                 queue: &mut Vec<(Address, bool)>| {
+    let raw = *addr.as_bytes();
+    consts.insert(raw);
+    let need_visit = if want_full {
+      full_walk.insert(raw)
+    } else {
+      !full_walk.contains(&raw) && visited_assumed.insert(raw)
+    };
+    if need_visit {
+      queue.push((addr, want_full));
+    }
+  };
+
+  for r in owned {
+    enqueue(
+      r.clone(),
+      true,
+      &mut consts,
+      &mut visited_assumed,
+      &mut full_walk,
+      &mut queue,
+    );
+  }
+
+  let mut edges: Vec<Address> = Vec::new();
+  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
+  let mut ref_idxs: Vec<usize> = Vec::new();
+  let mut rec_idxs: Vec<u64> = Vec::new();
+  while let Some((addr, mut is_full)) = queue.pop() {
+    let raw = *addr.as_bytes();
+    if !is_full
+      && (ev_proofs.contains(&raw) || env.models.records.contains_key(&addr))
+    {
+      full_walk.insert(raw);
+      is_full = true;
+    }
+    if let Some(deps) = env.models.deps.get(&addr) {
+      if !deps.is_empty() && !is_full {
+        full_walk.insert(raw);
+        is_full = true;
+      }
+      for dep in deps {
+        enqueue(
+          dep.clone(),
+          true,
+          &mut consts,
+          &mut visited_assumed,
+          &mut full_walk,
+          &mut queue,
+        );
+      }
+    }
+    if let Some(payload) = env.models.payloads.get(&addr)
+      && !payload.is_empty()
+    {
+      if !is_full {
+        full_walk.insert(raw);
+        is_full = true;
+      }
+      wit_buf.clear();
+      collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
+      for w_raw in wit_buf.drain(..) {
+        if let Ok(w_addr) = Address::from_slice(&w_raw) {
+          enqueue(
+            w_addr,
+            true,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+        } else {
+          consts.insert(w_raw);
+        }
+      }
+    }
+    if let Some(&role) = roles.role_by_addr.get(&raw) {
+      for &imp in
+        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+          && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+        {
+          enqueue(
+            imp_addr,
+            false,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+        }
+      }
+      if (48..=55).contains(&role.index())
+        && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
+      {
+        for &p_raw in proofs {
+          if let Ok(p_addr) = Address::from_slice(&p_raw) {
+            enqueue(
+              p_addr,
+              true,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          } else {
+            consts.insert(p_raw);
+          }
+        }
+      }
+    }
+    let constant = env
+      .consts
+      .get(&addr)
+      .and_then(|l| l.value().get().ok())
+      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+    let Some(c) = constant else {
+      continue;
+    };
+
+    if is_full {
+      for r in &c.refs {
+        if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+          blobs.insert(*r.as_bytes());
+        }
+      }
+      let (has_nat, has_str) = const_has_lits(&c);
+      for &imp in lit_implicit_roles(has_nat, has_str) {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+          && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+        {
+          enqueue(
+            imp_addr,
+            false,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+        }
+      }
+      edges.clear();
+      ixon::Env::closure_edges(&addr, &c, &mut edges);
+      for e in edges.drain(..) {
+        let child_full = env.models.records.contains_key(&e);
+        enqueue(
+          e,
+          child_full,
+          &mut consts,
+          &mut visited_assumed,
+          &mut full_walk,
+          &mut queue,
+        );
+      }
+      continue;
+    }
+
+    // Assumed constant: mirror `PureVerify.collectAssumedNodeStore` so assumed
+    // theorem/opaque proof terms (`d.value`) and unprojected sibling `DPrj`s
+    // are not pulled into `VerifyParams`.
+    match &c.info {
+      ConstantInfo::Defn(d) if d.kind != DefKind::Definition => {
+        ref_idxs.clear();
+        rec_idxs.clear();
+        let (has_nat, has_str) = collect_expr_used_refs_and_lits(
+          &c.sharing,
+          &[d.typ.as_ref()],
+          &mut ref_idxs,
+          &mut rec_idxs,
+        );
+        for &imp in lit_implicit_roles(has_nat, has_str) {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+            && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+          {
+            enqueue(
+              imp_addr,
+              false,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        }
+        for idx in ref_idxs.drain(..) {
+          if let Some(r) = c.refs.get(idx) {
+            if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+              blobs.insert(*r.as_bytes());
+            } else {
+              let child_full = env.models.records.contains_key(r);
+              enqueue(
+                r.clone(),
+                child_full,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          }
+        }
+      },
+      ConstantInfo::DPrj(dp) => {
+        let block_raw = *dp.block.as_bytes();
+        consts.insert(block_raw);
+        let block_modeled =
+          env.models.payloads.get(&dp.block).is_some_and(|p| !p.is_empty())
+            || env.models.deps.get(&dp.block).is_some_and(|d| !d.is_empty());
+        if block_modeled {
+          enqueue(
+            dp.block.clone(),
+            true,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+          continue;
+        }
+        let blk_const =
+          env.consts.get(&dp.block).and_then(|l| l.value().get().ok()).or_else(
+            || env.models.records.get(&dp.block).and_then(|l| l.get().ok()),
+          );
+        if let Some(blk) = blk_const
+          && let ConstantInfo::Muts(ms) = &blk.info
+          && let Ok(member_idx) = usize::try_from(dp.idx)
+          && let Some(MutConst::Defn(d)) = ms.get(member_idx)
+        {
+          ref_idxs.clear();
+          rec_idxs.clear();
+          let mut roots: Vec<&Expr> = Vec::with_capacity(2);
+          roots.push(d.typ.as_ref());
+          if d.kind == DefKind::Definition {
+            roots.push(d.value.as_ref());
+          }
+          let (has_nat, has_str) = collect_expr_used_refs_and_lits(
+            &blk.sharing,
+            &roots,
+            &mut ref_idxs,
+            &mut rec_idxs,
+          );
+          for &imp in lit_implicit_roles(has_nat, has_str) {
+            if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+              && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+            {
+              enqueue(
+                imp_addr,
+                false,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          }
+          for idx in ref_idxs.drain(..) {
+            if let Some(r) = blk.refs.get(idx) {
+              if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+                blobs.insert(*r.as_bytes());
+              } else {
+                let child_full = env.models.records.contains_key(r);
+                enqueue(
+                  r.clone(),
+                  child_full,
+                  &mut consts,
+                  &mut visited_assumed,
+                  &mut full_walk,
+                  &mut queue,
+                );
+              }
+            }
+          }
+          for rec_idx in rec_idxs.drain(..) {
+            let sib = defn_proj_address(rec_idx, &dp.block);
+            enqueue(
+              sib,
+              false,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        } else {
+          enqueue(
+            dp.block.clone(),
+            false,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+        }
+      },
+      ConstantInfo::Muts(ms)
+        if ms.iter().all(|m| matches!(m, MutConst::Defn(_)))
+          && ms.iter().any(
+            |m| matches!(m, MutConst::Defn(d) if d.kind != DefKind::Definition),
+          ) =>
+      {
+        ref_idxs.clear();
+        rec_idxs.clear();
+        let mut roots: Vec<&Expr> = Vec::with_capacity(ms.len() * 2);
+        for m in ms {
+          if let MutConst::Defn(d) = m {
+            roots.push(d.typ.as_ref());
+            if d.kind == DefKind::Definition {
+              roots.push(d.value.as_ref());
+            }
+          }
+        }
+        let (has_nat, has_str) = collect_expr_used_refs_and_lits(
+          &c.sharing,
+          &roots,
+          &mut ref_idxs,
+          &mut rec_idxs,
+        );
+        for &imp in lit_implicit_roles(has_nat, has_str) {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+            && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+          {
+            enqueue(
+              imp_addr,
+              false,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        }
+        for idx in ref_idxs.drain(..) {
+          if let Some(r) = c.refs.get(idx) {
+            if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+              blobs.insert(*r.as_bytes());
+            } else {
+              let child_full = env.models.records.contains_key(r);
+              enqueue(
+                r.clone(),
+                child_full,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          }
+        }
+        for rec_idx in rec_idxs.drain(..) {
+          let sib = defn_proj_address(rec_idx, &addr);
+          enqueue(
+            sib,
+            false,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+        }
+      },
+      _ => {
+        for r in &c.refs {
+          if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+            blobs.insert(*r.as_bytes());
+          }
+        }
+        let (has_nat, has_str) = const_has_lits(&c);
+        for &imp in lit_implicit_roles(has_nat, has_str) {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+            && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+          {
+            enqueue(
+              imp_addr,
+              false,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        }
+        edges.clear();
+        ixon::Env::closure_edges(&addr, &c, &mut edges);
+        for e in edges.drain(..) {
+          let child_full = env.models.records.contains_key(&e);
+          enqueue(
+            e,
+            child_full,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+        }
+      },
     }
   }
   (consts, blobs)
@@ -7096,6 +7758,199 @@ mod tests {
       needed_dprj.contains(dep_addr.as_bytes()),
       "assumed modeled structure block and its deps must be promoted when an assumed DPrj projection targets it"
     );
+  }
+
+  #[test]
+  fn pure_verify_shard_static_scope_skips_assumed_theorem_proof_terms() {
+    use ixon::{
+      constant::{Axiom, DefinitionProj},
+      modes::DefAsserts,
+    };
+    use std::sync::Arc;
+    let env = ixon::Env::new();
+    let owned_thm = Address::hash(b"pv-shard-owned-thm");
+    let owned_proof_dep = Address::hash(b"pv-shard-owned-proof-dep");
+    let assumed_thm = Address::hash(b"pv-shard-assumed-thm");
+    let assumed_thm_ty_dep = Address::hash(b"pv-shard-assumed-thm-ty-dep");
+    let assumed_thm_proof_dep =
+      Address::hash(b"pv-shard-assumed-thm-proof-dep");
+    let assumed_defn = Address::hash(b"pv-shard-assumed-defn");
+    let assumed_defn_val_dep = Address::hash(b"pv-shard-assumed-defn-val-dep");
+    let dprj_blk = Address::hash(b"pv-shard-dprj-blk");
+    let dprj_0 = Address::hash(b"pv-shard-dprj-0");
+    let dprj_0_ty_dep = Address::hash(b"pv-shard-dprj-0-ty-dep");
+    let dprj_0_proof_dep = Address::hash(b"pv-shard-dprj-0-proof-dep");
+    let dprj_1_sibling_dep = Address::hash(b"pv-shard-dprj-1-sibling-dep");
+    let ty_blob = Address::hash(b"pv-shard-ty-blob");
+    let proof_blob = Address::hash(b"pv-shard-proof-blob");
+
+    env.blobs.insert(ty_blob.clone(), vec![1, 2]);
+    env.blobs.insert(proof_blob.clone(), vec![3, 4]);
+    for a in [
+      &owned_proof_dep,
+      &assumed_thm_ty_dep,
+      &assumed_thm_proof_dep,
+      &assumed_defn_val_dep,
+      &dprj_0_ty_dep,
+      &dprj_0_proof_dep,
+      &dprj_1_sibling_dep,
+    ] {
+      env.store_const(
+        a.clone(),
+        Constant::with_tables(
+          ConstantInfo::Axio(Axiom {
+            is_unsafe: false,
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+          }),
+          vec![],
+          vec![],
+          vec![],
+        ),
+      );
+    }
+    // Assumed theorem: type uses `assumed_thm_ty_dep` + `ty_blob`; proof term
+    // uses `assumed_thm_proof_dep` + `proof_blob`.
+    env.store_const(
+      assumed_thm.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Theorem,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::App(
+            Arc::new(Expr::Ref(0, vec![])),
+            Arc::new(Expr::Nat(2)),
+          )),
+          value: Arc::new(Expr::App(
+            Arc::new(Expr::Ref(1, vec![])),
+            Arc::new(Expr::Nat(3)),
+          )),
+        }),
+        vec![],
+        vec![
+          assumed_thm_ty_dep.clone(),
+          assumed_thm_proof_dep.clone(),
+          ty_blob.clone(),
+          proof_blob.clone(),
+        ],
+        vec![],
+      ),
+    );
+    // Assumed unfoldable definition: both type and value must stay in scope.
+    env.store_const(
+      assumed_defn.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![assumed_defn_val_dep.clone()],
+        vec![],
+      ),
+    );
+    // Mutual theorem block projected via `dprj_0`: only member 0's type dep
+    // is needed, not member 0's proof dep or sibling member 1's dep.
+    env.store_const(
+      dprj_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![
+          MutConst::Defn(Definition {
+            kind: DefKind::Theorem,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Ref(0, vec![])),
+            value: Arc::new(Expr::Ref(1, vec![])),
+          }),
+          MutConst::Defn(Definition {
+            kind: DefKind::Theorem,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Ref(2, vec![])),
+            value: Arc::new(Expr::Sort(0)),
+          }),
+        ]),
+        vec![],
+        vec![
+          dprj_0_ty_dep.clone(),
+          dprj_0_proof_dep.clone(),
+          dprj_1_sibling_dep.clone(),
+        ],
+        vec![],
+      ),
+    );
+    env.store_const(
+      dprj_0.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 0, block: dprj_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    // Owned theorem references `owned_proof_dep`, `assumed_thm`, `assumed_defn`,
+    // and `dprj_0` in its value (which IS walked because it is owned).
+    env.store_const(
+      owned_thm.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Theorem,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Ref(0, vec![])),
+          value: Arc::new(Expr::App(
+            Arc::new(Expr::App(
+              Arc::new(Expr::Ref(1, vec![])),
+              Arc::new(Expr::Ref(2, vec![])),
+            )),
+            Arc::new(Expr::Ref(3, vec![])),
+          )),
+        }),
+        vec![],
+        vec![
+          owned_proof_dep.clone(),
+          assumed_thm.clone(),
+          assumed_defn.clone(),
+          dprj_0.clone(),
+        ],
+        vec![],
+      ),
+    );
+
+    let (consts, blobs) = pure_verify_shard_static_scope(
+      &env,
+      &RoleMaps::default(),
+      std::slice::from_ref(&owned_thm),
+    );
+    assert!(consts.contains(owned_thm.as_bytes()));
+    assert!(consts.contains(owned_proof_dep.as_bytes()));
+    assert!(consts.contains(assumed_thm.as_bytes()));
+    assert!(consts.contains(assumed_thm_ty_dep.as_bytes()));
+    assert!(
+      !consts.contains(assumed_thm_proof_dep.as_bytes()),
+      "assumed theorem proof-term dep must be pruned from shard static scope"
+    );
+    assert!(blobs.contains(ty_blob.as_bytes()));
+    assert!(
+      !blobs.contains(proof_blob.as_bytes()),
+      "assumed theorem proof-term blob must be pruned from shard static scope"
+    );
+    assert!(consts.contains(assumed_defn.as_bytes()));
+    assert!(consts.contains(assumed_defn_val_dep.as_bytes()));
+    assert!(consts.contains(dprj_0.as_bytes()));
+    assert!(consts.contains(dprj_blk.as_bytes()));
+    assert!(consts.contains(dprj_0_ty_dep.as_bytes()));
+    assert!(!consts.contains(dprj_0_proof_dep.as_bytes()));
+    assert!(!consts.contains(dprj_1_sibling_dep.as_bytes()));
   }
 
   #[test]

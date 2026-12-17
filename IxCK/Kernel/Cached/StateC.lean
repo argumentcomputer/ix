@@ -48,7 +48,7 @@ open Ix.Kernel
 /-! ## The environment-index guards -/
 
 /-- `isUnitLikeTy` through the index, on a (whnf'd) `Expr`. -/
-def isUnitLikeTyC (fe : FEnv md) (e : Expr md) : Bool :=
+@[specialize md] def isUnitLikeTyC (fe : FEnv md) (e : Expr md) : Bool :=
   match e with
   | .const cn _ .. =>
     -- the pinned-name test (see `isUnitLikeTy`)
@@ -62,7 +62,7 @@ def isUnitLikeTyC (fe : FEnv md) (e : Expr md) : Bool :=
   | _ => false
 
 /-- `isCtorApp` through the index. -/
-def isCtorAppC (fe : FEnv md) (e : Expr md) : Bool :=
+@[specialize md] def isCtorAppC (fe : FEnv md) (e : Expr md) : Bool :=
   match Expr.getAppFn e with
   | .const cn _ .. =>
     match fe.find? cn with
@@ -71,7 +71,7 @@ def isCtorAppC (fe : FEnv md) (e : Expr md) : Bool :=
   | _ => false
 
 /-- `headHint` through the index. -/
-def headHintC (fe : FEnv md) (e : Expr md) : ReducibilityHint :=
+@[specialize md] def headHintC (fe : FEnv md) (e : Expr md) : ReducibilityHint :=
   match Expr.getAppFn e with
   | .const nm _ .. =>
     match fe.find? nm with
@@ -80,7 +80,7 @@ def headHintC (fe : FEnv md) (e : Expr md) : ReducibilityHint :=
   | _ => .opaque
 
 /-- `unfoldableHead` through the index (the lazy-delta decision). -/
-def unfoldableHeadC (fe : FEnv md) (e : Expr md) : Bool :=
+@[specialize md] def unfoldableHeadC (fe : FEnv md) (e : Expr md) : Bool :=
   match Expr.getAppFn e with
   | .const nm us .. =>
     match fe.find? nm with
@@ -89,7 +89,7 @@ def unfoldableHeadC (fe : FEnv md) (e : Expr md) : Bool :=
   | _ => false
 
 /-- The cached `sameConstHeads`. -/
-def sameConstHeadsC (a b : Expr md) : Bool :=
+@[specialize md] def sameConstHeadsC (a b : Expr md) : Bool :=
   match a, b with
   | .app f₁ _ .., .app f₂ _ .. =>
     match Expr.getAppFn f₁, Expr.getAppFn f₂ with
@@ -98,14 +98,14 @@ def sameConstHeadsC (a b : Expr md) : Bool :=
   | _, _ => false
 
 /-- `rawNatLit?` on an `Expr`. -/
-def rawNatLitC? (e : Expr md) : Option Nat :=
+@[specialize md] def rawNatLitC? (e : Expr md) : Option Nat :=
   match e with
   | .lit (.natVal n) .. => some n
   | .const c [] .. => if c == natZeroName then some 0 else none
   | _ => none
 
 /-- Twin of `etaCtorShape` (constructor-shape pre-check; `Expr = Expr`). -/
-def etaCtorShapeC (fe : FEnv md) (e : Expr md) : Bool :=
+@[specialize md] def etaCtorShapeC (fe : FEnv md) (e : Expr md) : Bool :=
   match Expr.getAppFn e with
   | .const c _ =>
     match fe.find? c with
@@ -217,7 +217,7 @@ def peelFuel : Nat := 16777216
 (`∀` binders when `pi`, else `λ` binders) before the first residual that
 is closed (`bvarB = 0`: it mentions no binder peeled so far) and is a key
 of `memo`, at most `n`. -/
-def peelFuelTo (pi : Bool) (memo : Std.HashMap (Expr md) (Expr md)) :
+@[specialize md] def peelFuelTo (pi : Bool) (memo : Std.HashMap (Expr md) (Expr md)) :
     Nat → Expr md → Nat → Nat
   | 0, _, acc => acc
   | n + 1, t, acc =>
@@ -247,7 +247,7 @@ when the target has no loose bvar at or above the cursor. -/
 
 /-- Bulk instantiation with the persistent result memo,
 keyed by the whole argument tuple. -/
-def instListM (e : Expr md) (vs : List (Expr md)) (d : Nat := 0) : (CheckCM md) (Expr md) :=
+@[specialize md] def instListM (e : Expr md) (vs : List (Expr md)) (d : Nat := 0) : (CheckCM md) (Expr md) :=
   modifyGet fun s =>
     if e.bvarB ≤ d then (e, s)
     else
@@ -330,7 +330,7 @@ The `l == r` head test is official's `is_equivalent` disjunct
 `isEquivLM` deliberately stays faithful to `Level.isEquiv` on every `.ok`
 return (no `.zero` short-circuit via `isZero` here, so `isEquivLM_eff`
 and all `DiscC` proofs remain verbatim). -/
-def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
+@[specialize md] def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
   if l == r then pure (some true) else
   let s ← get
   match s.eqvC[(l, r)]? with
@@ -368,7 +368,7 @@ def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
 field-universe checks outside `isEquivLM` (`SumInstallF`, `Tier/Ind`).
 Throws `.internal (levelBudgetMsg b)` on budget exhaustion and
 `.internal "fuel exhausted: level comparison"` on `defaultFuel` exhaustion. -/
-def isLeqLM (l r : Level) : (CheckCM md) Bool := do
+@[specialize md] def isLeqLM (l r : Level) : (CheckCM md) Bool := do
   let s ← get
   let mp := s.lsimpC
   let budget := s.core.levelBudget
@@ -385,7 +385,7 @@ def isLeqLM (l r : Level) : (CheckCM md) Bool := do
     pure b
 
 /-- Pointwise `isEquivLM`. -/
-def isEquivListLM : List Level → List Level → (CheckCM md) (Option Bool)
+@[specialize md] def isEquivListLM : List Level → List Level → (CheckCM md) (Option Bool)
   | [], [] => pure (some true)
   | l :: ls, r :: rs => do
     match ← isEquivLM l r with
@@ -407,7 +407,7 @@ confirmed it), so no statement sees it (`internLM_eff`). -/
 /-! ## Lazy stored-constant instantiations -/
 
 /-- The level-instantiated *type* of the stored constant `n`. -/
-def constTyAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
+@[specialize md] def constTyAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
     (CheckCM md) (Expr md) := do
   let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
   match hit? with
@@ -425,7 +425,7 @@ def constTyAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
     | none => throw (.internal "constTyAtM: unknown constant")
 
 /-- The level-instantiated *value* of the stored definition `n`. -/
-def constValAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
+@[specialize md] def constValAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
     (CheckCM md) (Expr md) := do
   let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
   match hit? with
@@ -443,7 +443,7 @@ def constValAtM (fe : FEnv md) (_nI : Key md) (n : Key md) (us : List Level) :
 
 /-- The level-instantiated right-hand side of the rule for constructor
 `j` of the stored recursor `c`. -/
-def ruleRhsAtM (fe : FEnv md) (_cI _jI : Key md) (c j : Key md) (us : List Level) :
+@[specialize md] def ruleRhsAtM (fe : FEnv md) (_cI _jI : Key md) (c j : Key md) (us : List Level) :
     (CheckCM md) (Expr md) := do
   let hit? ← modifyGet fun s => (s.ruleRhsAt[(c, j, us)]?, s)
   match hit? with
@@ -465,23 +465,23 @@ def ruleRhsAtM (fe : FEnv md) (_cI _jI : Key md) (c j : Key md) (us : List Level
 /-- Drop the environment-dependent caches (an environment transition
 inside a declaration).  The environment-independent components — the
 level-operation memos, whose entries are exact — survive. -/
-def CState.flushed (s : CState md) : CState md :=
+@[inline] def CState.flushed (s : CState md) : CState md :=
   { s with
       constTyAt := {}, constValAt := {}, ruleRhsAt := {},
       whnfCoreC := {}, whnfC := {}, inferC := {}, inferIOC := {},
       defeqC := {}, annotC := {}, instC := {} }
 
-def flushC : (CheckCM md) Unit := modify (·.flushed)
+@[inline] def flushC : (CheckCM md) Unit := modify (·.flushed)
 
 /-- Drop every memo cache while keeping `core`. -/
-def CState.reset (s : CState md) : CState md := { core := s.core }
+@[inline] def CState.reset (s : CState md) : CState md := { core := s.core }
 
 /-- Start a declaration from a fresh memo state (preserving `core`): the step
 of the declaration fold then reads no memo from the state it is given
 (`annotDeclStep_state_irrel`), and phase A's results depend only on the
 declaration, the index, and `core`.  The flushes inside a block (an environment
 transition) keep the level memos. -/
-def resetC : (CheckCM md) Unit := modify (·.reset)
+@[inline] def resetC : (CheckCM md) Unit := modify (·.reset)
 
 
 /-! ## The parsed-index driver's syntactic guards
@@ -540,7 +540,7 @@ exclusivity read (there is no cutoff). -/
     if excl then rec () else memo.shared e fun _ => rec ()
 
 /-- The walk of `constsResolveFC`. -/
-def constsResolveFXP (fe : @& (FEnv md)) (memo : Expr.MemoB0 (constsResolveFP fe))
+@[specialize md] def constsResolveFXP (fe : @& (FEnv md)) (memo : Expr.MemoB0 (constsResolveFP fe))
     (e : @& (Expr md)) : Squash (Expr.ResB0 (constsResolveFP fe) e) :=
   match e with
   | .bvar .. | .sort .. => Squash.mk (⟨true, by rw [constsResolveFP]⟩, memo)
@@ -599,7 +599,7 @@ def constsResolveFXP (fe : @& (FEnv md)) (memo : Expr.MemoB0 (constsResolveFP fe
       Squash.mk (⟨false, by rw [constsResolveFP]; simp [hfind]⟩, memo)
 
 /-- The cached `Expr.constsResolveF fe` (one memoized DAG walk). -/
-def constsResolveFC (fe : FEnv md) (e : Expr md) : Bool :=
+@[specialize md] def constsResolveFC (fe : FEnv md) (e : Expr md) : Bool :=
   Expr.resBool (constsResolveFXP fe none e)
 
 end Ix.Kernel.Cached

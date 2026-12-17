@@ -140,8 +140,8 @@ before for those programs ([closures design](closures-design.md#proof-obligation
 
 | Component | Scope |
 | --- | --- |
-| Scalar & top-level compiler | Src-to-ELF recheck path (`Recheck.sound`, `sound_live_closed`), top-level `Compiler.compile` (`--rc auto\|on\|off`, `Compiler.compile_sound`), `CompileClaim` (`verifyProgram_*_sound`, `verifyBytes_*_sound`, `*_rootShape`), `Ring0` (`verifyRing0Sip_sound`), P8 defunctionalisation, certificate/artifact checks and native pipeline suites |
-| General plain RC | `Recheck.RcReplay` API (`RcReplay.run`, `RcReplay.sound`, `recycled_session`); general cell layouts (`Rt.Rc.Gen`, up to 254 scanned fields), ownership certificates admitted by the proved checker (`checkOwned` / `checkContractOwned`, within `Anf.maxCapturedWork`) and replayed exactly, SrcEval-relative object theorem, complete per-stage/native values, executed RC event counts and heap-failure/corruption controls |
+| Scalar & top-level compiler | Src-to-ELF recheck path (`Recheck.sound`, `sound_live_closed`), top-level `Compiler.compile` (`--rc auto\|on\|off`, `Compiler.compileHints_sound`), `CompileClaim` (`verifyProgram_*_sound`, `verifyBytes_*_sound`, `*_rootShape`), `Ring0` (`verifyRing0Sip_sound`), P8 defunctionalisation, certificate/artifact checks and native pipeline suites |
+| General plain RC | `Recheck.RcReplay` API (`RcReplay.run`, `RcReplay.sound`, `arr_recycled_session`); general cell layouts (`Rt.Rc.Gen`, up to 254 scanned fields), ownership certificates admitted by the proved checker (`checkOwned` / `checkContractOwned`, within `Anf.maxCapturedWork`) and replayed exactly, SrcEval-relative object theorem, complete per-stage/native values, executed RC event counts and heap-failure/corruption controls |
 | [Ixon v5 ingress](ixon-v4.md) | ix's v5 codec with canonicity evidence, pure-BLAKE3 authentication, binder-data section reader (R5/N2), unified mode accessors, role-bound ingress (`0xE5`, `specVersion = 4`) with certified-kernel acceptance (`Src.KernelFront`, [byte contract](byte-contract.md)) and N5 `IxCK.Resource.check` mode gate; private v4 resource port retired (R9-ixcc) |
 | Grounding library (`IxCCGrounding`) | SP-1 in progress: `rootSound_678AGpWP_of_check` directly over `IxCK.Kernel.Model`, 447 fences, 45 of 50 committed corpus closures through step Pc (`ixcc-grounding`) |
 | [x86 target model](x86-encoded-instructions.md) | Typed x86 AST and machine, E1 per-form encoder/decoder and execution laws, E2 [streams and ELF objects](x86-stream-objects.md), [stream checking](stream-checking.md), the [reference-model record](x86-reference-model.md) |
@@ -174,7 +174,7 @@ of kernel reduction.
 
 The actual scalar compiler entry point now has a composition theorem:
 `compile_parts` exposes successful ingress, production and certificate replay;
-`compiled_sound` derives the same SrcEval-relative object guarantees from
+`compileHints_sound` derives the same SrcEval-relative object guarantees from
 successful `compile`. Its seven separate fences retain the existing native
 BLAKE3 dependency. This closes the entry-point composition gap, while source
 adequacy, source safety and the Phase 1.5 acceptance gates remain open.
@@ -1084,10 +1084,10 @@ ownership checker's own, which the captured-work budget bounds
   the id limit (1,000,000: ids are dense, so it takes more than a million
   reached constants or Anf globals; 1,540 on the corpus). If one is reached,
   the compile declines (or falls back) with its reason, as for the others.
-- `RcReplay.runFront` runs the ownership check three times on the same map:
+- `RcReplay.runFrontUnified` runs the ownership check three times on the same map:
   at admission (`Own.Plain.Certificate.admit`), in the program gate
-  (`checkScopedProgram`'s `checkProgram`) and in the lowering
-  (`Native.lower`'s `checkProgram`); the budget bounds each run, and the
+  (`checkScopedProgramAuto`) and in the lowering
+  (`ArrayPublic.lower`'s gate); the budget bounds each run, and the
   proofs use each, but two of the runs could be read from the first.
 
 ### Resource soundness

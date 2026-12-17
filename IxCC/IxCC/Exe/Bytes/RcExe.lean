@@ -55,6 +55,7 @@ theorem fragmentBytesArr_spec {a : Recheck.Artifact} {r : Recheck.Root} {result 
         | some st =>
           rcases st with ⟨sig, ty⟩
           cases ty with
+          | arr _ => simp [hty] at hf
           | nat =>
             simp only [hty, Except.ok.injEq, Prod.mk.injEq] at hf
             rcases hf with ⟨rfl, rfl⟩
@@ -653,7 +654,7 @@ private theorem toRecheckArtifactBytes_fields {c : Recheck.RcReplay.Cert}
   | none => simp [hw] at h
   | some p =>
     simp only [hw, bind, Except.bind, Except.mapError] at h
-    cases hs : Xv.Select.select p.1 with
+    cases hs : Xv.Select.selectFor rcArt.isa p.1 with
     | error _ => simp [hs] at h
     | ok xv =>
       simp only [hs] at h
@@ -680,13 +681,15 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytesStdin exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
     ∃ (payloadBytes : ByteArray) (payload : X86.Exe.Cert.Payload) (inp : Recheck.Input)
-      (certText : String) (a : Recheck.Artifact) (r : Recheck.Root) (ids : Exe.ByteArrayIds)
+      (rc : Recheck.RouteCert) (a : Recheck.Artifact) (r : Recheck.Root) (ids : Exe.ByteArrayIds)
       (inpExe : X86.Exe.Input) (ce : X86.Exe.Bytes.Certified inpExe)
       (view : Nat → Option Obs → Option (Option Obs)),
-      let selCfg : Recheck.Config := { names := payload.rootNames }
+      let selCfg : Recheck.Config :=
+        { names := payload.rootNames, isa := some (if payload.isaV3 then .modern else .base) }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       v.exeKind = .bytes ∧
-      Exe.Cert.StdinReplayAccepted cfg inp v.claim certText a Src.KernelFront.defaultLimits ∧
+      Recheck.RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+      Exe.Cert.StdinReplayAccepted cfg inp v.claim rc a Src.KernelFront.defaultLimits ∧
       Exe.buildBytesFor a v.layout (allowArr := v.claim.policy == .plainRc) = .ok ⟨inpExe, ce⟩ ∧
       a.roots.head? = some r ∧
       Exe.rootByteArrayIds? a.src r = some ids ∧
@@ -702,8 +705,8 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
             (ByteSourceStuck a.src a.checked view ids pArr pList)
             inpExe.result (fileBase + ce.checked.plan.placement.dataOffset)
             (inputCap inpExe.layout) args σ) := by
-  obtain ⟨payloadBytes, payload, _, _, certText, inp, a, inpExe, ce,
-    hkind, -, -, -, -, -, hrep, hbuild, hchk, hcore, hsled, -, -⟩ :=
+  obtain ⟨payloadBytes, payload, _, _, rc, inp, a, inpExe, ce,
+    hkind, -, -, -, ⟨hdec, -⟩, -, -, hrep, hbuild, hchk, hcore, hsled, -, -⟩ :=
     Exe.Cert.verifyExeBytesStdin_sound h
   have hbuild' := hbuild
   unfold Exe.buildBytesFor at hbuild'
@@ -726,8 +729,8 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
       rcases hpol with hp | hp <;> rw [hp] <;> rfl
     have hbuild0 : Exe.buildBytes a v.layout = .ok ⟨inpExe, ce⟩ := by
       simpa [hnotPlain] using hbuild'
-    exact ⟨payloadBytes, payload, inp, certText, a, r, ids, inpExe, ce, a.front.view,
-      hkind, .immortalZero cert cl hpol hcert hacc hrest hmod hrel hrun hfld,
+    exact ⟨payloadBytes, payload, inp, rc, a, r, ids, inpExe, ce, a.front.view,
+      hkind, hdec, .immortalZero cert cl hpol hcert hacc hrest hmod hrel hrun hfld,
       hbuild, hhead, hids, hcore, hsled, hchk,
       fun pArr pList {_} {_} hload {_} hσ =>
         byte_exe_soundT hrun hbuild0 hhead hids pArr pList hload hσ⟩
@@ -737,8 +740,8 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
     have hbuildRc : (if rcArt.front.fir.hasArrPrim then Exe.buildBytesArr a v.layout
         else Exe.buildBytes a v.layout) = .ok ⟨inpExe, ce⟩ := by
       simpa [hPlain, hfir] using hbuild'
-    refine ⟨payloadBytes, payload, inp, certText, a, r, ids, inpExe, ce, rcArt.front.view,
-      hkind, .plainRc cert cl rcArt hpol hcert hacc hrest hmod hrel hrun hto hfld,
+    refine ⟨payloadBytes, payload, inp, rc, a, r, ids, inpExe, ce, rcArt.front.view,
+      hkind, hdec, .plainRc cert cl rcArt hpol hcert hacc hrest hmod hrel hrun hto hfld,
       hbuild, hhead, hids, hcore, hsled, hchk, fun pArr pList {_} {_} hload {_} hσ => ?_⟩
     rw [hsrc, hch]
     exact Rc.byte_exe_soundT hrun hsrc hch hcfg hroots hobj hbuildRc
@@ -749,8 +752,9 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
       rcases hpol with hp | hp <;> rw [hp] <;> rfl
     have hbuild0 : Exe.buildBytes optArt.toRecheckArtifact v.layout = .ok ⟨inpExe, ce⟩ := by
       simpa [hnotPlain] using hbuild'
-    exact ⟨payloadBytes, payload, inp, certText, optArt.toRecheckArtifact, r, ids, inpExe, ce,
-      optArt.front.view, hkind, .zeroOpt cert cl optArt hpol hcert hacc hrest hmod hrel hrun rfl hfld,
+    exact ⟨payloadBytes, payload, inp, rc, optArt.toRecheckArtifact, r, ids, inpExe, ce,
+      optArt.front.view, hkind, hdec,
+      .zeroOpt cert cl optArt hpol hcert hacc hrest hmod hrel hrun rfl hfld,
       hbuild, hhead, hids, hcore, hsled, hchk,
       fun pArr pList {_} {_} hload {_} hσ =>
         Opt.byte_exe_soundT hrun hbuild0 hhead hids pArr pList hload hσ⟩
@@ -761,8 +765,9 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
     have hbuildRc : (if rcOptArt.front.fir.hasArrPrim then Exe.buildBytesArr rcOptArt.toRecheckArtifact v.layout
         else Exe.buildBytes rcOptArt.toRecheckArtifact v.layout) = .ok ⟨inpExe, ce⟩ := by
       simpa [hPlain, hfirOpt] using hbuild'
-    exact ⟨payloadBytes, payload, inp, certText, rcOptArt.toRecheckArtifact, r, ids, inpExe, ce,
-      rcOptArt.front.view, hkind, .plainRcOpt cert cl rcOptArt hpol hcert hacc hrest hmod hrel hrun rfl hfld,
+    exact ⟨payloadBytes, payload, inp, rc, rcOptArt.toRecheckArtifact, r, ids, inpExe, ce,
+      rcOptArt.front.view, hkind, hdec,
+      .plainRcOpt cert cl rcOptArt hpol hcert hacc hrest hmod hrel hrun rfl hfld,
       hbuild, hhead, hids, hcore, hsled, hchk,
       fun pArr pList {_} {_} hload {_} hσ =>
         RcOpt.byte_exe_soundT hrun hbuildRc hhead hids pArr pList hload hσ⟩

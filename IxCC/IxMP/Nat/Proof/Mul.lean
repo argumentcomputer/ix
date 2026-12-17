@@ -7,8 +7,8 @@ import IxMP.Mpn.Proof.Row
 
 `natOfLimbs_mulLimbs` (any arrays; `Natural.toNat_mul` is in `IxMP.Nat.Proof.MulFast`). The row invariant
 (`mulRows_spec`): after rows `0 ..< j`, the low `a.size + j` limbs of the accumulator hold
-`a * b[0, j)`; a row adds `a * b[j]` at offset `j` and writes its carry limb above (whatever the
-accumulator held there).
+`a * b[0, j)`; each step adds two rows `a * (b[j] + 2^64 * b[j + 1])` via `addMul2Row` (or one tail
+row via `addMulRow`) and writes the carry limbs above.
 -/
 
 set_option autoImplicit false
@@ -31,6 +31,67 @@ theorem size_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64) 
     rw [appendFrom, dite_eq_left hi, ih _ (i + 1) (by omega), Array.size_push]
     omega
 
+private theorem mulRows_post (a b : Array UInt64) :
+    ∀ (K k : Nat) (acc : Array UInt64) (j : Nat), k < K → b.size - j = k → j ≤ b.size →
+      acc.size = a.size + b.size →
+      natOfWindow acc 0 (a.size + j) = natOfWindow a 0 a.size * natOfWindow b 0 j →
+      (mulRows a b acc j).size = a.size + b.size ∧
+      natOfWindow (mulRows a b acc j) 0 (a.size + b.size) =
+        natOfWindow a 0 a.size * natOfWindow b 0 b.size := by
+  intro K
+  induction K with
+  | zero => intro k _ _ hK; exact absurd hK (Nat.not_lt_zero _)
+  | succ K ih =>
+    intro k acc j hK hk hj hs hv
+    by_cases hj1 : j + 1 < b.size
+    · have hj0 : j < b.size := by omega
+      have h : j + a.size + 1 < acc.size := by omega
+      rw [mulRows, dite_eq_left hj1]
+      dsimp only
+      obtain ⟨hsize, hframe, hval⟩ := Mpn.addMul2Row_spec acc j a (b[j]'hj0) (b[j + 1]'hj1) h
+      apply ih (b.size - (j + 2)) (Mpn.addMul2Row acc j a (b[j]'hj0) (b[j + 1]'hj1)) (j + 2)
+        (by omega) rfl (by omega) (by rw [hsize]; exact hs)
+      generalize Mpn.addMul2Row acc j a (b[j]'hj0) (b[j + 1]'hj1) = acc' at hsize hframe hval ⊢
+      have hlow : natOfWindow acc' 0 j = natOfWindow acc 0 j :=
+        natOfWindow_congr (fun i hi => hframe (0 + i) (Or.inl (by omega)))
+      have hacc := natOfWindow_add acc 0 j a.size
+      rw [Nat.zero_add, Nat.add_comm j a.size] at hacc
+      rw [hacc] at hv
+      have hb1 : natOfWindow b 0 (j + 1) = natOfWindow b 0 j + (2 ^ 64) ^ j * (b[j]'hj0).toNat := by
+        rw [natOfWindow_succ_high, Nat.zero_add, limbAt_of_lt hj0]
+      have hb2 : natOfWindow b 0 (j + 2) =
+          natOfWindow b 0 j + (2 ^ 64) ^ j * ((b[j]'hj0).toNat + 2 ^ 64 * (b[j + 1]'hj1).toNat) := by
+        rw [show j + 2 = (j + 1) + 1 by omega, natOfWindow_succ_high, Nat.zero_add,
+          limbAt_of_lt hj1, hb1, Nat.pow_succ (2 ^ 64) j, Nat.mul_add ((2 ^ 64) ^ j), Nat.mul_assoc ((2 ^ 64) ^ j) (2 ^ 64),
+          ]
+        omega
+      have e1 : a.size + (j + 2) = j + (a.size + 2) := by omega
+      rw [e1, natOfWindow_add acc' 0 j (a.size + 2), Nat.zero_add, hval, hlow, hb2, Nat.mul_add ((2 ^ 64) ^ j),
+        Nat.mul_left_comm ((2 ^ 64) ^ j) (natOfWindow a 0 a.size), Nat.mul_add (natOfWindow a 0 a.size) (natOfWindow b 0 j)]
+      omega
+    · by_cases hjb : j < b.size
+      · have h : j + a.size < acc.size := by omega
+        have heq : j + 1 = b.size := by omega
+        rw [mulRows, dite_eq_right hj1, dite_eq_left hjb]
+        obtain ⟨hsize, hframe, hval⟩ := Mpn.addMulRow_spec acc j a (b[j]'hjb) h
+        generalize Mpn.addMulRow acc j a (b[j]'hjb) = acc' at hsize hframe hval ⊢
+        refine ⟨by rw [hsize]; exact hs, ?_⟩
+        have hlow : natOfWindow acc' 0 j = natOfWindow acc 0 j :=
+          natOfWindow_congr (fun i hi => hframe (0 + i) (Or.inl (by omega)))
+        have hacc := natOfWindow_add acc 0 j a.size
+        rw [Nat.zero_add, Nat.add_comm j a.size] at hacc
+        rw [hacc] at hv
+        have hb : natOfWindow b 0 b.size = natOfWindow b 0 j + (2 ^ 64) ^ j * (b[j]'hjb).toNat := by
+          rw [← heq, natOfWindow_succ_high, Nat.zero_add, limbAt_of_lt hjb]
+        have e1 : a.size + b.size = j + (a.size + 1) := by omega
+        rw [e1, natOfWindow_add acc' 0 j (a.size + 1), Nat.zero_add, hval, hlow, hb, Nat.mul_add,
+          Nat.mul_left_comm ((2 ^ 64) ^ j) (natOfWindow a 0 a.size), Nat.mul_add (natOfWindow a 0 a.size) (natOfWindow b 0 j)]
+        omega
+      · have hjn : j = b.size := by omega
+        rw [mulRows, dite_eq_right hj1, dite_eq_right hjb]
+        rw [hjn] at hv
+        exact ⟨hs, hv⟩
+
 /-- **The row invariant of the schoolbook product.** -/
 theorem mulRows_spec (a b : Array UInt64) :
     ∀ (k : Nat) (acc : Array UInt64) (j : Nat), b.size - j = k → j ≤ b.size →
@@ -38,34 +99,8 @@ theorem mulRows_spec (a b : Array UInt64) :
       natOfWindow acc 0 (a.size + j) = natOfWindow a 0 a.size * natOfWindow b 0 j →
       (mulRows a b acc j).size = a.size + b.size ∧
       natOfWindow (mulRows a b acc j) 0 (a.size + b.size) =
-        natOfWindow a 0 a.size * natOfWindow b 0 b.size := by
-  intro k
-  induction k with
-  | zero =>
-    intro acc j hk hj hs hv
-    have hjn : j = b.size := by omega
-    rw [mulRows, dite_eq_right (show ¬ j < b.size by omega)]
-    rw [hjn] at hv
-    exact ⟨hs, hv⟩
-  | succ k ih =>
-    intro acc j hk hj hs hv
-    have hjb : j < b.size := by omega
-    have h : j + a.size < acc.size := by omega
-    rw [mulRows, dite_eq_left hjb]
-    obtain ⟨hsize, hframe, hval⟩ := Mpn.addMulRow_spec acc j a (b[j]'hjb) h
-    apply ih (Mpn.addMulRow acc j a (b[j]'hjb)) (j + 1) (by omega) hjb (by rw [hsize]; exact hs)
-    generalize Mpn.addMulRow acc j a (b[j]'hjb) = acc' at hsize hframe hval ⊢
-    have hlow : natOfWindow acc' 0 j = natOfWindow acc 0 j :=
-      natOfWindow_congr (fun i hi => hframe (0 + i) (Or.inl (by omega)))
-    have hacc := natOfWindow_add acc 0 j a.size
-    rw [Nat.zero_add, Nat.add_comm j a.size] at hacc
-    rw [hacc] at hv
-    have hb : natOfWindow b 0 (j + 1) = natOfWindow b 0 j + (2 ^ 64) ^ j * (b[j]'hjb).toNat := by
-      rw [natOfWindow_succ_high, Nat.zero_add, limbAt_of_lt hjb]
-    have e1 : a.size + (j + 1) = j + (a.size + 1) := by omega
-    rw [e1, natOfWindow_add acc' 0 j (a.size + 1), Nat.zero_add, hval, hlow, hb, Nat.mul_add,
-      Nat.mul_add, Nat.mul_left_comm ((2 ^ 64) ^ j) (natOfWindow a 0 a.size)]
-    omega
+        natOfWindow a 0 a.size * natOfWindow b 0 b.size :=
+  fun k acc j hk hj hs hv => mulRows_post a b (k + 1) k acc j (Nat.lt_succ_self _) hk hj hs hv
 
 theorem natOfLimbs_of_size_zero (b : Array UInt64) (h : b.size = 0) : natOfLimbs b.toList = 0 := by
   rw [natOfLimbs_toList, h, natOfWindow_zero]

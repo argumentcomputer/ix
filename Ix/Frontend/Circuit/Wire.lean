@@ -59,9 +59,13 @@ structure DigestWords where
 def zeroDigestWords : DigestWords :=
   { w0 := 0, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
 
+/-- Structural equality on frontend `DigestWords`. Compares words `w7..w0` so its Ixon content
+    address stays distinct from `IxCCAiur.IxVM.Wire.digestWordsEq` (`w0..w7`), preventing
+    alpha-dedup from merging `IxonLite` list/table lookups into the `ixvm.bytes.digest_words_eq`
+    intrinsic binding. -/
 def digestWordsEq (a b : DigestWords) : Bool :=
-  Nat.beq a.w0 b.w0 && Nat.beq a.w1 b.w1 && Nat.beq a.w2 b.w2 && Nat.beq a.w3 b.w3 &&
-  Nat.beq a.w4 b.w4 && Nat.beq a.w5 b.w5 && Nat.beq a.w6 b.w6 && Nat.beq a.w7 b.w7
+  Nat.beq a.w7 b.w7 && Nat.beq a.w6 b.w6 && Nat.beq a.w5 b.w5 && Nat.beq a.w4 b.w4 &&
+  Nat.beq a.w3 b.w3 && Nat.beq a.w2 b.w2 && Nat.beq a.w1 b.w1 && Nat.beq a.w0 b.w0
 
 structure ParseU8 where
   ok   : Bool

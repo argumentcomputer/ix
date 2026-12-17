@@ -38,13 +38,15 @@ open IxCC.Sem (Obs)
 mutual
 
 /-- A program-independent observation of a Fir value, as Anf's `obsV`:
-literals, and constructor trees tagged by the source constructor. -/
+literals, constructor trees tagged by the source constructor, and arrays as
+their element lists. -/
 def obsV : Val → Option Obs
   | .lit (.nat n) => some (.nat n)
   | .lit (.str s) => some (.bytes s.toUTF8.toList)
   | .ctor c fs =>
     match c.key with
     | .src cid => (obsList fs).map (.ctor cid)
+    | .arr => (obsList fs).map .arr
     | _ => none
   | .erased => none
 
@@ -80,7 +82,7 @@ theorem vr_obs : ∀ {v : Anf.Val} {w : Val}, VR A v w → Anf.obsV v = obsV w
       simp only [Anf.obsV, obsV, hk, vrs_obs hvs]
     | clo f n =>
       simp only [Anf.obsV, obsV, hk]
-    | arr => simp only [Anf.obsV, obsV, hk]
+    | arr => simp only [Anf.obsV, obsV, hk, vrs_obs hvs]
 
 theorem vrs_obs : ∀ {vs : List Anf.Val} {ws : List Val}, VRs A vs ws → Anf.obsList vs = obsList ws
   | _, _, .nil => rfl
@@ -170,7 +172,7 @@ theorem vr_obsV_injective : ∀ {v₁ v₂ : Anf.Val} {w₁ w₂ : Val} {o : Sem
   | _, _, _, _, _, .con (c := c₁) hi₁ hvs₁ _, h₂, ho₁, ho₂ => by
     have hk₁ := ofKey_key hi₁
     cases c₁ with
-    | clo _ _ | arr => simp [obsV, hk₁] at ho₁
+    | clo _ _ => simp [obsV, hk₁] at ho₁
     | src cid₁ =>
       simp only [obsV, hk₁, Option.map_eq_some_iff] at ho₁
       obtain ⟨os₁, hos₁, rfl⟩ := ho₁
@@ -186,6 +188,25 @@ theorem vr_obsV_injective : ∀ {v₁ v₂ : Anf.Val} {w₁ w₂ : Val} {o : Sem
           obtain ⟨os₂, hos₂, hEq⟩ := ho₂
           injection hEq with hcid hos
           subst hcid hos
+          rw [hi₁] at hi₂
+          injection hi₂ with hinfo
+          subst hinfo
+          rw [vrs_obsList_injective hvs₁ hvs₂ hos₁ hos₂]
+    | arr =>
+      simp only [obsV, hk₁, Option.map_eq_some_iff] at ho₁
+      obtain ⟨os₁, hos₁, rfl⟩ := ho₁
+      cases h₂ with
+      | lit l₂ => cases l₂ <;> simp [obsV] at ho₂
+      | box => simp [obsV] at ho₂
+      | @con c₂ _ _ ws₂ hi₂ hvs₂ _ =>
+        have hk₂ := ofKey_key hi₂
+        cases c₂ with
+        | clo _ _ | src _ => simp [obsV, hk₂] at ho₂
+        | arr =>
+          simp only [obsV, hk₂, Option.map_eq_some_iff] at ho₂
+          obtain ⟨os₂, hos₂, hEq⟩ := ho₂
+          injection hEq with hos
+          subst hos
           rw [hi₁] at hi₂
           injection hi₂ with hinfo
           subst hinfo

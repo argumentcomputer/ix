@@ -1,6 +1,6 @@
 # Installing and Building Ix 0.5.0
 
-Ix 0.5.0 (Lean `4.34.1`, CertiFRI `8a3e63d9`) ships three primary executables:
+Ix 0.5.0 (Lean `4.34.1`, CertiFRI `784c2b89`) ships three primary executables:
 
 | Binary | Role | Typical size | CUDA / Prover linked |
 |---|---|---:|---|

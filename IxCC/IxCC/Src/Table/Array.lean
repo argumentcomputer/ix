@@ -97,7 +97,9 @@ def ArrayPins.fixed : ArrayPins where
       (.push,              0xb5dab32a8c14b54dab8d779860c45f90f4a7198980d5e1dbdd53ba8174641fe1),
       (.pop,               0xd0a0c0846201ca3b44f228dc60964fdaecfde5553149dd72f15330779e6cddbe),
       (.extract,           0xcae6f7dd5032e386f05d11a61292de91835e0eb7d357e66b5b29aba9eeed537a),
-      (.swap,              0x814193a95739618f8281423f7870fae2837893bbb653c4ad1aa171db68513220) ]
+      (.swap,              0x814193a95739618f8281423f7870fae2837893bbb653c4ad1aa171db68513220),
+      (.toLimbs,           0xe17b98a9f929049e7ac89bf145df322046ae638a3379128e4f2cfa78399122d5),
+      (.ofLimbs,           0x1ccd6c726e75dcc90d6a7f57c6aa5cb17b5108f9f8e5736e7dfaa077de19387f) ]
   byteArrayOps :=
     [ (.emptyWithCapacity, 0x15d22788c97d2dba8589b1b22152c5bbdd4b6e9571d684677f65e851be0a16c6),
       (.size,              0xbbae44fa0a44e824e6dc66bb671a62d8b9f893471978e831f7a0bfe3a6c3c1bb),
@@ -229,7 +231,56 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
           pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.pi {} (.var 3)
             (eqTerm eqC u (.var 4) lhs rhs))))))
       | _ => none
-  | .mk | .extract | .copySlice | .swap => none
+  | .mk | .extract | .copySlice | .swap | .toLimbs | .ofLimbs => none
+
+/-- **The statement a representation primitive's entry theorem must have** (level-monomorphic,
+over the program's pinned constants; `M` is `2^64` as a raw literal):
+
+* `toLimbs`: `∀ n : Nat, @Array.toList.{0} UInt64 (toLimbs (Nat.succ n)) =
+  @List.cons.{0} UInt64 (UInt64.ofNat (Nat.mod (Nat.succ n) M))
+    (@Array.toList.{0} UInt64 (toLimbs (Nat.div (Nat.succ n) M)))` (`NatRep.toLimbs_succ_eqn`);
+* `ofLimbs`: `∀ (x : Nat) (ls : List.{0} UInt64),
+  ofLimbs (@Array.mk.{0} UInt64 (@List.cons.{0} UInt64 (UInt64.ofNat x) ls)) =
+    Nat.add (Nat.mod x M) (Nat.mul M (ofLimbs (@Array.mk.{0} UInt64 ls)))`
+  (`NatRep.ofLimbs_cons_eqn`).
+
+The table reads one theorem per entry; the grounding reads the remaining two canonical equations
+(`toLimbs_zero_eqn`, `ofLimbs_nil_eqn`) from the kernel's environment
+(`IxCC.Grounding.natRepStoredB`). -/
+def natRepEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term := do
+  let natC ← p.known.nat
+  let eqC ← p.known.eq
+  let succC ← p.known.natSucc
+  let toListC ← resolvePin p pins.arrayToList
+  let mkC ← resolvePin p pins.arrayMk
+  let listC ← resolvePin p pins.listType
+  let consC ← resolvePin p pins.listCons
+  let u64C ← resolvePin p pins.uint64Type
+  let ofNatC ← resolvePin p (p.known.pins.wordOp? .w64 .ofNat)
+  let opC ← resolvePin p (pins.arrayOp? op)
+  let nop := fun (o : PrimOp) (a b : Term) => do
+    let c ← resolvePin p (p.known.pins.prim? o)
+    pure (app2S (.const c []) a b)
+  let natT : Term := .const natC []
+  let u64T : Term := .const u64C []
+  let listU64 : Term := appS (.const listC [.zero]) u64T
+  let radix : Term := .natLit 18446744073709551616
+  let ofNat (x : Term) : Term := appS (.const ofNatC []) x
+  let cons (h t : Term) : Term := app3S (.const consC [.zero]) u64T h t
+  let toList (a : Term) : Term := app2S (.const toListC [.zero]) u64T a
+  let mkArr (l : Term) : Term := app2S (.const mkC [.zero]) u64T l
+  let prim (a : Term) : Term := appS (.const opC []) a
+  match op with
+  | .toLimbs =>
+      let sn := appS (.const succC []) (.var 0)
+      let lhs := toList (prim sn)
+      let rhs := cons (ofNat (← nop .mod sn radix)) (toList (prim (← nop .div sn radix)))
+      pure (.pi {} natT (eqTerm eqC .zero listU64 lhs rhs))
+  | .ofLimbs =>
+      let lhs := prim (mkArr (cons (ofNat (.var 1)) (.var 0)))
+      let rhs ← nop .add (← nop .mod (.var 1) radix) (← nop .mul radix (prim (mkArr (.var 0))))
+      pure (.pi {} natT (.pi {} listU64 (eqTerm eqC .zero natT lhs rhs)))
+  | _ => none
 
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do
@@ -325,6 +376,12 @@ def arrayPrimType (p : Program) (pins : ArrayPins) (f : CId) (op : ArrayOp) : Op
       pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.var 3)))))
     | _ => none
   | .extract | .copySlice | .swap => none
+  | .toLimbs =>
+    let u64T : Term := .const (← resolvePin p pins.uint64Type) []
+    pure (.pi {} natT (appS (.const arrC [.zero]) u64T))
+  | .ofLimbs =>
+    let u64T : Term := .const (← resolvePin p pins.uint64Type) []
+    pure (.pi {} (appS (.const arrC [.zero]) u64T) natT)
 
 /-- Check a theorem-free pinned `Array` primitive entry `op`: exact 256-bit Ixon v5 address, safe
 1-level-polymorphic declaration, exact Lean 4.34.1 type, and presence of pinned
@@ -336,7 +393,7 @@ grounding check (`wordB` refuses every `.array` entry, and `arrayB` refuses ever
 entry other than `Array.mk`, `IxCCGrounding.ArrayTheoremFree`; `Array.mk` is admitted in `arrayB`
 only as the `Array` structure's constructor key via `ArrayMkOk`). The standard shape check
 (`certOk`) has no rule for `.array` entries; the array-aware shape check (`certOkT`, E4) and
-array grounding (`groundPredA`, E1) cover certified runs whose other array operations carry their
+array grounding (`groundCheckA`) cover certified runs whose other array operations carry their
 stored equation theorems. -/
 def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     Except String Unit := do
@@ -349,6 +406,10 @@ def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     | throw s!"array: unsupported or missing pinned types for {op.leanName}"
   let ty ← match op, p.decl? f with
     | .mk, some (.ctor true 1 _ 0 1 1 ty) => pure ty
+    | .toLimbs, some (.defn .defn .safe 0 ty _)
+    | .ofLimbs, some (.defn .defn .safe 0 ty _) => pure ty
+    | .toLimbs, _ | .ofLimbs, _ =>
+      throw s!"array: {op.leanName} is not a safe level-monomorphic declaration"
     | _, some (.defn .defn .safe 1 ty _) => pure ty
     | _, _ => throw s!"array: {op.leanName} is not a safe 1-level-polymorphic declaration"
   if p.byStatement.contains f then
@@ -365,7 +426,7 @@ def checkArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm 
     throw s!"array: {op.leanName} address is not the pinned one"
   let some expected := arrayEqnType p pins op
     | throw s!"array: missing pinned constants or unsupported equation for {op.leanName}"
-  let some (.defn .thm .safe 1 ty _) := p.decl? thm
+  let some (.thm .safe 1 ty _) := p.decl? thm
     | throw s!"array: equation for {op.leanName} is not a safe 1-level-polymorphic theorem"
   if p.byStatement.contains thm then
     throw s!"array: equation for {op.leanName} was read by statement without its proof"
@@ -375,12 +436,36 @@ def checkArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm 
     throw s!"array: theorem does not state {op.leanName}'s reference-body equation"
   checkAxiomClosure p thm
 
+/-- Check a representation primitive's entry `op` (`toLimbs`, `ofLimbs`) justified by stored
+theorem `thm`: `checkArrayOp` for a level-monomorphic theorem whose statement is
+`natRepEqnType`. -/
+def checkNatRepOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
+    Except String Unit := do
+  unless some (Pinned.addrNat (p.addr f)) == pins.arrayOp? op do
+    throw s!"array: {op.leanName} address is not the pinned one"
+  let some expected := natRepEqnType p pins op
+    | throw s!"array: missing pinned constants or unsupported equation for {op.leanName}"
+  let some (.thm .safe 0 ty _) := p.decl? thm
+    | throw s!"array: equation for {op.leanName} is not a safe level-monomorphic theorem"
+  if p.byStatement.contains thm then
+    throw s!"array: equation for {op.leanName} was read by statement without its proof"
+  unless ty.nodesLe maxTermNodes do
+    throw s!"array: equation for {op.leanName} exceeds node budget"
+  unless ty.eqv expected do
+    throw s!"array: theorem does not state {op.leanName}'s canonical equation"
+  checkAxiomClosure p thm
+
+/-- Check an `Array` entry `op` justified by stored theorem `thm`: `checkNatRepOp` for the
+representation primitives, `checkArrayOp` otherwise. -/
+def checkArrayThm (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
+    Except String Unit :=
+  if op.isNatRep then checkNatRepOp pins p f op thm else checkArrayOp pins p f op thm
+
 /-- Check an `Array` table entry: when `thm == f`, validate as a pinned array primitive
-(`checkArrayPrim`); otherwise validate against its stored `Array.toList` equation theorem
-(`checkArrayOp`). -/
+(`checkArrayPrim`); otherwise validate against its stored equation theorem (`checkArrayThm`). -/
 def checkArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
     Except String Unit :=
-  if thm == f then checkArrayPrim pins p f op else checkArrayOp pins p f op thm
+  if thm == f then checkArrayPrim pins p f op else checkArrayThm pins p f op thm
 
 /-- Check a `ByteArray` primitive entry `op` justified by stored theorem `thm`. -/
 def checkByteArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ByteArrayOp) (thm : CId) :
@@ -389,7 +474,7 @@ def checkByteArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ByteArrayO
     throw s!"bytearray: {op.leanName} address is not the pinned one"
   let some expected := byteArrayEqnType p pins op
     | throw s!"bytearray: missing pinned constants or unsupported equation for {op.leanName}"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw s!"bytearray: equation for {op.leanName} is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw s!"bytearray: equation for {op.leanName} was read by statement without its proof"
@@ -406,7 +491,7 @@ def checkStringOp (pins : ArrayPins) (p : Program) (f : CId) (op : StringOp) (th
     throw s!"string: {op.leanName} address is not the pinned one"
   let some expected := stringEqnType p pins op
     | throw s!"string: missing pinned constants or unsupported equation for {op.leanName}"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw s!"string: equation for {op.leanName} is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw s!"string: equation for {op.leanName} was read by statement without its proof"
@@ -423,7 +508,7 @@ structure ValidArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : Array
   pinned : some (Pinned.addrNat (p.addr f)) = pins.arrayOp? op
   eqn : ∃ expected ty val,
     arrayEqnType p pins op = some expected ∧
-    p.decl? thm = some (.defn .thm .safe 1 ty val) ∧
+    p.decl? thm = some (.thm .safe 1 ty val) ∧
     p.byStatement.contains thm = false ∧
     ty.eqv expected = true ∧
     checkAxiomClosure p thm = .ok ()
@@ -432,7 +517,7 @@ structure ValidByteArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : B
   pinned : some (Pinned.addrNat (p.addr f)) = pins.byteArrayOp? op
   eqn : ∃ expected ty val,
     byteArrayEqnType p pins op = some expected ∧
-    p.decl? thm = some (.defn .thm .safe 0 ty val) ∧
+    p.decl? thm = some (.thm .safe 0 ty val) ∧
     p.byStatement.contains thm = false ∧
     ty.eqv expected = true ∧
     checkAxiomClosure p thm = .ok ()
@@ -441,7 +526,7 @@ structure ValidStringEntry (pins : ArrayPins) (p : Program) (f : CId) (op : Stri
   pinned : some (Pinned.addrNat (p.addr f)) = pins.stringOp? op
   eqn : ∃ expected ty val,
     stringEqnType p pins op = some expected ∧
-    p.decl? thm = some (.defn .thm .safe 0 ty val) ∧
+    p.decl? thm = some (.thm .safe 0 ty val) ∧
     p.byStatement.contains thm = false ∧
     ty.eqv expected = true ∧
     checkAxiomClosure p thm = .ok ()
@@ -460,10 +545,10 @@ theorem checkArrayOp_sound {pins : ArrayPins} {p : Program} {f : CId} {op : Arra
       | some d =>
         simp only [hd] at h
         cases d with
-        | defn k safety uparams ty val =>
-          cases k <;> cases safety <;> cases uparams <;>
+        | thm safety uparams ty val =>
+          cases safety <;> cases uparams <;>
             try simp [throw, throwThe, MonadExceptOf.throw] at h
-          case thm.safe.succ n =>
+          case safe.succ n =>
             cases n with
             | succ _ => simp at h
             | zero =>
@@ -495,8 +580,8 @@ theorem checkByteArrayOp_sound {pins : ArrayPins} {p : Program} {f : CId} {op : 
       | some d =>
         simp only [hd] at h
         cases d with
-        | defn k safety uparams ty val =>
-          cases k <;> cases safety <;> cases uparams <;>
+        | thm safety uparams ty val =>
+          cases safety <;> cases uparams <;>
             try simp [throw, throwThe, MonadExceptOf.throw] at h
           by_cases hbs : p.byStatement.contains thm = true
           · simp [hbs] at h
@@ -526,8 +611,8 @@ theorem checkStringOp_sound {pins : ArrayPins} {p : Program} {f : CId} {op : Str
       | some d =>
         simp only [hd] at h
         cases d with
-        | defn k safety uparams ty val =>
-          cases k <;> cases safety <;> cases uparams <;>
+        | thm safety uparams ty val =>
+          cases safety <;> cases uparams <;>
             try simp [throw, throwThe, MonadExceptOf.throw] at h
           by_cases hbs : p.byStatement.contains thm = true
           · simp [hbs] at h

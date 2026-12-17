@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.FirOpt
 import IxCC.Own.Plain.Live
+import IxCC.Fir.ShapeInfer
 
 /-! Focused canonical-transfer controls. Expected action sequences are written
 independently; mutants exercise the safety obligations the later refinement
@@ -396,22 +397,6 @@ example : lowerCode [0, 9] [] immElisionCode =
 example : checkBody [] [0, 9] immElisionCode (lowerCode [0, 9] [] immElisionCode) = true := by decide +kernel
 
 -- 8. Wave 5 FirOpt & Live regressions:
--- (a) SpecInline inlines leaf constructor wrappers in `bind` position (while preserving shared
--- `tcall` constructor wrappers so large match tables do not duplicate inline allocations).
-private def leafCtorProg : Fir.Program :=
-  { funs := Src.NatMap.ofDense [
-      { key := .const 900 [], params := [(0, .tobj), (1, .tobj)],
-        body := .bind 3 (.call 1 [.var 0, .var 1]) (.ret (.var 3)) },
-      { key := .const 901 [], params := [(0, .tobj), (1, .tobj)],
-        body := .bind 2 (.ctor consInfo [.var 0, .var 1]) (.ret (.var 2)) }]
-    size := 2, exports := [0], ctors := [], known := default }
-
-#guard match (SpecInline.run leafCtorProg).fun? 0 with
-  | some fd => match fd.body with
-    | .bind 3 (.ctor _ [.var 0, .var 1]) (.ret (.var 3)) => true
-    | _ => false
-  | none => false
-
 -- (b) Sink sinks pure constructor allocations past pure projections into a unique case arm.
 private def sinkPastProjCode : Fir.Code :=
   .bind 2 (.ctor consInfo [.var 0, .var 1])
@@ -514,7 +499,7 @@ private def smallChainProg : Fir.Program :=
           (.bind 2 (.prim .natAdd [.var 1, .var 1]) (.ret (.var 2))), vars := 3 }]
     size := 3, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run smallChainProg).fun? 0 with
+#guard match (SmallInline.run .leaf smallChainProg).fun? 0 with
   | some fd => !hasCallCode fd.body && !hasJpCode fd.body
   | none => false
 
@@ -530,7 +515,7 @@ private def branchingHelperProg : Fir.Program :=
           .mk natSuccKey (.bind 1 (.proj 0 natSuccKey 0) (.ret (.var 1)))] none, vars := 2 }]
     size := 2, exports := [0], ctors := listCtors, known := listKnown }
 
-#guard match (SmallInline.run branchingHelperProg).fun? 0 with
+#guard match (SmallInline.run .leaf branchingHelperProg).fun? 0 with
   | some fd => !hasCallCode fd.body && hasJpCode fd.body
   | none => false
 
@@ -545,7 +530,7 @@ private def mutRecProg : Fir.Program :=
         body := .tcall 1 [.var 0], vars := 1 }]
     size := 3, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run mutRecProg).fun? 0 with
+#guard match (SmallInline.run .leaf mutRecProg).fun? 0 with
   | some fd => hasCallCode fd.body
   | none => false
 
@@ -558,7 +543,7 @@ private def recJpHelperProg : Fir.Program :=
         body := .jp 0 [1] true (.ret (.var 1)) (.jmp 0 [.var 0]), vars := 2, joins := 1 }]
     size := 2, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run recJpHelperProg).fun? 0 with
+#guard match (SmallInline.run .leaf recJpHelperProg).fun? 0 with
   | some fd => hasCallCode fd.body
   | none => false
 
@@ -575,12 +560,12 @@ private def singleUseBigProg : Fir.Program :=
         body := mkAddChain 90 0, vars := 91 }]
     size := 2, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run singleUseBigProg).fun? 0 with
+#guard match (SmallInline.run .leaf singleUseBigProg).fun? 0 with
   | some fd => !hasCallCode fd.body && !hasJpCode fd.body
   | none => false
 
 -- (f) Dead single-use callee is stubbed to `.trap` after inlining (keeping `P.size` & `programDomain`):
-#guard match (SmallInline.run singleUseBigProg).fun? 1 with
+#guard match (SmallInline.run .leaf singleUseBigProg).fun? 1 with
   | some fd => match fd.body with | .trap => true | _ => false
   | none => false
 
@@ -598,7 +583,7 @@ private def wrapperToCycleProg : Fir.Program :=
         body := .tcall 2 [.var 0], vars := 1 }]
     size := 4, exports := [0], ctors := [], known := default }
 
-#guard match (SmallInline.run wrapperToCycleProg).fun? 0, (SmallInline.run wrapperToCycleProg).fun? 1 with
+#guard match (SmallInline.run .leaf wrapperToCycleProg).fun? 0, (SmallInline.run .leaf wrapperToCycleProg).fun? 1 with
   | some f0, some f1 =>
     (match f0.body with
       | .bind 2 (.arg (.var 0)) (.bind 1 (.call 2 [.var 2]) (.ret (.var 1))) => true
@@ -758,5 +743,1255 @@ private def fuseInterleavedProg : Fir.Program := mkArrFuseProg fuseInterleavedBo
              Fir.run (ArrLitFuse.run fuseInterleavedProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
+
+/-! ## Cross-Function Constant `arrEmpty` Parameter Unsharing (`UnboxProd.splitEmptyProg`) -/
+
+-- (a) Positive control: non-exported helper receiving `arrEmpty 0` at every call site (including
+-- transitive forwarding to a second helper) materializes fresh `arrEmpty 0` at each use site
+-- and preserves exact `Fir.run` semantics.
+private def emptyParamPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 970 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+        (.bind 2 (.call 1 [.var 0, .var 1]) (.ret (.var 2)))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 971 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .push) [.var 1, .var 0])
+        (.bind 3 (.call 2 [.var 1, .var 2]) (.ret (.var 3)))
+  }
+  let f2 : Fir.Fun := {
+    key := .const 972 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .push) [.var 0, .lit (.nat 7)])
+        (.bind 3 (.prim (.arr .size) [.var 2])
+          (.bind 4 (.prim (.arr .size) [.var 1])
+            (.bind 5 (.prim .natAdd [.var 3, .var 4]) (.ret (.var 5)))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
+    ctors := listCtors, known := arrFuseKnown }
+
+#guard match (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 1,
+             (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 2 with
+  | some fd1, some fd2 =>
+    countArrOpCode .empty fd1.body == 2 &&
+    countArrOpCode .empty fd2.body == 1
+  | _, _ => false
+
+#guard match Fir.run emptyParamPosProg 20 0 [.lit (.nat 42)],
+             Fir.run (UnboxProd.splitEmptyProg emptyParamPosProg) 20 0 [.lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2)
+  | _, _ => false
+
+-- (b) Negative control: mixed-capacity callers (`arrEmpty 0` vs `arrEmpty 16`) must NOT split.
+private def emptyParamMixedCapProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 973 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+        (.bind 2 (.prim (.arr .empty) [.lit (.nat 16)])
+          (.bind 3 (.call 1 [.var 1])
+            (.bind 4 (.call 1 [.var 2])
+              (.bind 5 (.prim .natAdd [.var 3, .var 4]) (.ret (.var 5))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 974 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .push) [.var 0, .lit (.nat 1)])
+        (.bind 2 (.prim (.arr .push) [.var 0, .lit (.nat 2)])
+          (.bind 3 (.prim (.arr .size) [.var 1])
+            (.bind 4 (.prim (.arr .size) [.var 2])
+              (.bind 5 (.prim .natAdd [.var 3, .var 4]) (.ret (.var 5))))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := listCtors, known := arrFuseKnown }
+
+#guard match (UnboxProd.splitEmptyProg emptyParamMixedCapProg).fun? 1 with
+  | some fd1 => countArrOpCode .empty fd1.body == 0
+  | none => false
+
+#guard match Fir.run emptyParamMixedCapProg 20 0 [.lit (.nat 0)],
+             Fir.run (UnboxProd.splitEmptyProg emptyParamMixedCapProg) 20 0 [.lit (.nat 0)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 4)
+  | _, _ => false
+
+-- (c) Negative control: shadowed parameter before recursive self-call must NOT split.
+private def emptyParamShadowedProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 975 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+        (.bind 2 (.call 1 [.var 0, .var 1]) (.ret (.var 2)))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 976 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .case 0
+        [ .mk natZeroKey (.bind 3 (.prim (.arr .size) [.var 1]) (.ret (.var 3)))
+        , .mk natSuccKey
+            (.bind 4 (.proj 0 natSuccKey 0)
+              (.bind 1 (.prim (.arr .push) [.var 1, .var 0])
+                (.tcall 1 [.var 4, .var 1]))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := listCtors, known := arrFuseKnown }
+
+#guard match (UnboxProd.splitEmptyProg emptyParamShadowedProg).fun? 1 with
+  | some fd1 => countArrOpCode .empty fd1.body == 0
+  | none => false
+
+#guard match Fir.run emptyParamShadowedProg 20 0 [.lit (.nat 3)],
+             Fir.run (UnboxProd.splitEmptyProg emptyParamShadowedProg) 20 0 [.lit (.nat 3)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
+  | _, _ => false
+
+/-! ## Shared Pair Constructor Fixtures for Join-Point Unpacking (`SmallInline` + `SpecInline`) -/
+
+private def pairKeyE : Key.CtorKey := .src 980
+private def pairInfoE : Fir.CtorInfo :=
+  { key := pairKeyE, tag := 0, nobj := 2, fieldKinds := [.shared, .shared] }
+private def elideCtors : List Lam.CtorInfo :=
+  { key := pairKeyE, tag := 0, arity := 2 } :: listCtors
+
+/-! ## Self-Tail-Rec Inlining + Non-Recursive `jp` Ctor Unpacking (`SmallInline` + `SpecInline`) -/
+
+mutual
+private def countCallsTo (target : Fir.FunId) : Fir.Code → Nat
+  | .bind _ (.call g _) k => (if g == target then 1 else 0) + countCallsTo target k
+  | .bind _ _ k => countCallsTo target k
+  | .jp _ _ _ b k => countCallsTo target b + countCallsTo target k
+  | .case _ alts d => countCallsToAlts target alts + countCallsToOpt target d
+  | .tcall g _ => if g == target then 1 else 0
+  | .jmp .. | .ret _ | .trap => 0
+
+private def countCallsToAlts (target : Fir.FunId) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countCallsTo target b + countCallsToAlts target rest
+
+private def countCallsToOpt (target : Fir.FunId) : Option Fir.Code → Nat
+  | none => 0
+  | some c => countCallsTo target c
+end
+
+-- (a) Positive control: self-tail-recursive helper returning 2-level nested `pairInfoE` is inlined
+-- into a recursive `jp` by `SmallInline.run` and completely unpacked by `SpecInline.run` (0 calls to
+-- helper and 0 `pairKeyE` constructors remain in caller `f0`).
+private def selfRecNestedPairProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 990 [], params := [(0, .tobj)], vars := 20
+    body :=
+      .bind 1 (.call 1 [.var 0, .lit (.nat 0), .lit (.nat 1)])
+        (.case 1
+          [ .mk pairKeyE
+              (.bind 2 (.proj 1 pairKeyE 0)
+                (.bind 3 (.proj 1 pairKeyE 1)
+                  (.case 3
+                    [ .mk pairKeyE
+                        (.bind 4 (.proj 3 pairKeyE 0)
+                          (.bind 5 (.proj 3 pairKeyE 1)
+                            (.bind 6 (.prim .natAdd [.var 2, .var 4])
+                              (.bind 7 (.prim .natAdd [.var 6, .var 5]) (.ret (.var 7)))))) ]
+                    none))) ]
+          none)
+  }
+  let f1 : Fir.Fun := {
+    key := .const 991 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 20
+    body :=
+      .case 0
+        [ .mk natZeroKey
+            (.bind 3 (.ctor pairInfoE [.var 1, .var 2])
+              (.bind 4 (.ctor pairInfoE [.var 0, .var 3]) (.ret (.var 4))))
+        , .mk natSuccKey
+            (.bind 5 (.proj 0 natSuccKey 0)
+              (.bind 6 (.prim .natAdd [.var 1, .var 0])
+                (.bind 7 (.prim .natAdd [.var 2, .lit (.nat 2)])
+                  (.tcall 1 [.var 5, .var 6, .var 7])))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
+  | none => false
+
+#guard match Fir.run selfRecNestedPairProg 30 0 [.lit (.nat 4)],
+             Fir.run (SpecInline.run (SmallInline.run .leaf selfRecNestedPairProg)) 30 0 [.lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 19)
+  | _, _ => false
+
+-- (b) Negative control: multi-use self-recursive helper returning a scalar `Nat` (not a
+-- constructor) must NOT be inlined into recursive `jp`s (avoids duplicating loop bodies).
+private def selfRecScalarProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 992 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.call 1 [.var 0, .lit (.nat 0)])
+        (.bind 2 (.call 1 [.var 0, .var 1])
+          (.ret (.var 2)))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 993 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .case 0
+        [ .mk natZeroKey (.ret (.var 1))
+        , .mk natSuccKey
+            (.bind 2 (.proj 0 natSuccKey 0)
+              (.bind 3 (.prim .natAdd [.var 1, .var 0])
+                (.tcall 1 [.var 2, .var 3]))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SmallInline.run .leaf selfRecScalarProg).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 2
+  | none => false
+
+#guard match Fir.run selfRecScalarProg 40 0 [.lit (.nat 4)],
+             Fir.run (SmallInline.run .leaf selfRecScalarProg) 40 0 [.lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 20)
+  | _, _ => false
+
+-- (c) Negative control: non-recursive `jp` receiving mixed constructors (`pairInfoE` vs `consInfo`)
+-- must NOT unpack.
+private def jpMixedCtorProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 994 [], params := [(0, .tobj), (1, .tobj)], vars := 15
+    body :=
+      .jp 0 [2] false
+        (.case 2
+          [ .mk pairKeyE (.bind 3 (.proj 2 pairKeyE 0) (.ret (.var 3)))
+          , .mk consKey (.bind 4 (.proj 2 consKey 0) (.ret (.var 4))) ]
+          none)
+        (.case 0
+          [ .mk natZeroKey (.bind 5 (.ctor pairInfoE [.var 1, .lit (.nat 1)]) (.jmp 0 [.var 5]))
+          , .mk natSuccKey (.bind 6 (.ctor consInfo [.var 1, .lit (.nat 2)]) (.jmp 0 [.var 6])) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.unpackJpProg jpMixedCtorProg).fun? 0 with
+  | some fd0 => countCtorKeyCode pairKeyE fd0.body == 1 && countCtorKeyCode consKey fd0.body == 1
+  | none => false
+
+#guard match Fir.run jpMixedCtorProg 20 0 [.lit (.nat 0), .lit (.nat 7)],
+             Fir.run (SpecInline.run jpMixedCtorProg) 20 0 [.lit (.nat 0), .lit (.nat 7)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+  | _, _ => false
+
+-- (d) Negative control: shadowed inner `jp` with same ID must NOT unpack outer `jp`.
+private def jpShadowedProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 995 [], params := [(0, .tobj)], vars := 15
+    body :=
+      .jp 0 [1] false
+        (.bind 2 (.proj 1 pairKeyE 0) (.ret (.var 2)))
+        (.jp 0 [3] false
+          (.ret (.var 3))
+          (.jmp 0 [.var 0]))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match Fir.run jpShadowedProg 20 0 [.lit (.nat 9)],
+             Fir.run (SpecInline.run jpShadowedProg) 20 0 [.lit (.nat 9)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 9)
+  | _, _ => false
+
+/-! ## Dead-Arm Projection Sinking (`Sink.run`) -/
+
+private def topBindCount : Fir.Code → Nat
+  | .bind _ _ k => 1 + topBindCount k
+  | _ => 0
+
+-- (a) Positive control: field projection used only in one `case` arm sinks into that arm.
+private def sinkProjPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 996 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.proj 2 pairKeyE 0)
+          (.bind 4 (.proj 2 pairKeyE 1)
+            (.case 3
+              [ .mk natZeroKey (.bind 5 (.prim .natAdd [.var 4, .lit (.nat 10)]) (.ret (.var 5)))
+              , .mk natSuccKey (.ret (.lit (.nat 0))) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (Sink.run sinkProjPosProg).fun? 0 with
+  | some fd0 => topBindCount fd0.body == 2
+  | none => false
+
+#guard match Fir.run sinkProjPosProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
+             Fir.run (Sink.run sinkProjPosProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
+  | _, _ => false
+
+-- (b) Negative control: projection used in BOTH arms must NOT sink.
+private def sinkProjBothArmsProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 997 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.proj 2 pairKeyE 0)
+          (.bind 4 (.proj 2 pairKeyE 1)
+            (.case 3
+              [ .mk natZeroKey (.bind 5 (.prim .natAdd [.var 4, .lit (.nat 1)]) (.ret (.var 5)))
+              , .mk natSuccKey (.bind 6 (.prim .natAdd [.var 4, .lit (.nat 2)]) (.ret (.var 6))) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (Sink.run sinkProjBothArmsProg).fun? 0 with
+  | some fd0 => topBindCount fd0.body == 3
+  | none => false
+
+#guard match Fir.run sinkProjBothArmsProg 20 0 [.lit (.nat 1), .lit (.nat 5)],
+             Fir.run (Sink.run sinkProjBothArmsProg) 20 0 [.lit (.nat 1), .lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+  | _, _ => false
+
+-- (c) Negative control: projection read by an intervening binding before `case` must NOT sink past it.
+private def sinkProjDepProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 998 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.proj 2 pairKeyE 0)
+          (.bind 4 (.proj 2 pairKeyE 1)
+            (.bind 5 (.prim .natAdd [.var 4, .lit (.nat 3)])
+              (.case 3
+                [ .mk natZeroKey (.ret (.var 5))
+                , .mk natSuccKey (.ret (.lit (.nat 0))) ]
+                none))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (Sink.run sinkProjDepProg).fun? 0 with
+  | some fd0 => topBindCount fd0.body == 4
+  | none => false
+
+#guard match Fir.run sinkProjDepProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
+             Fir.run (Sink.run sinkProjDepProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 8)
+  | _, _ => false
+
+/-! ## External Call-Site Counting for Multi-Arm Self-Tail-Rec Helpers (`SmallInline`) -/
+
+-- Positive control: a self-tail-recursive helper with 2 external call sites AND 2 self-`tcall`
+-- arms returning a 3-level nested `pairInfoE` has `extCounts = 2 <= 2` (self-`tcall`s excluded),
+-- so `SmallInline.run` inlines both external sites and `SpecInline.run` unpacks all 3 pair levels.
+private def unpack3PairBody (resV base : Fir.Var) (k : Fir.Var → Fir.Code) : Fir.Code :=
+  .case resV
+    [ .mk pairKeyE
+        (.bind base (.proj resV pairKeyE 0)
+          (.bind (base + 1) (.proj resV pairKeyE 1)
+            (.case (base + 1)
+              [ .mk pairKeyE
+                  (.bind (base + 2) (.proj (base + 1) pairKeyE 0)
+                    (.bind (base + 3) (.proj (base + 1) pairKeyE 1)
+                      (.case (base + 3)
+                        [ .mk pairKeyE
+                            (.bind (base + 4) (.proj (base + 3) pairKeyE 0)
+                              (.bind (base + 5) (.proj (base + 3) pairKeyE 1)
+                                (.bind (base + 6) (.prim .natAdd [.var base, .var (base + 2)])
+                                  (.bind (base + 7) (.prim .natAdd [.var (base + 4), .var (base + 5)])
+                                    (.bind (base + 8) (.prim .natAdd [.var (base + 6), .var (base + 7)])
+                                      (k (base + 8))))))) ]
+                        none))) ]
+              none))) ]
+    none
+
+private def selfRecTwoExtMultiArmProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1001 [], params := [(0, .tobj), (1, .tobj)], vars := 40
+    body :=
+      .bind 2 (.call 1 [.var 0, .lit (.nat 1), .lit (.nat 2), .lit (.nat 3)])
+        (unpack3PairBody 2 10 fun s1 =>
+          .bind 3 (.call 1 [.var 1, .lit (.nat 4), .lit (.nat 5), .lit (.nat 6)])
+            (unpack3PairBody 3 20 fun s2 =>
+              .bind 30 (.prim .natAdd [.var s1, .var s2]) (.ret (.var 30))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1002 [], params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj)], vars := 30
+    body :=
+      .case 0
+        [ .mk natZeroKey
+            (.bind 4 (.ctor pairInfoE [.var 2, .var 3])
+              (.bind 5 (.ctor pairInfoE [.var 1, .var 4])
+                (.bind 6 (.ctor pairInfoE [.var 0, .var 5]) (.ret (.var 6)))))
+        , .mk natSuccKey
+            (.bind 7 (.proj 0 natSuccKey 0)
+              (.case 7
+                [ .mk natZeroKey
+                    (.bind 8 (.prim .natAdd [.var 1, .lit (.nat 1)])
+                      (.bind 9 (.prim .natAdd [.var 2, .lit (.nat 2)])
+                        (.tcall 1 [.var 7, .var 8, .var 9, .var 3])))
+                , .mk natSuccKey
+                    (.bind 10 (.prim .natAdd [.var 1, .lit (.nat 2)])
+                      (.bind 11 (.prim .natAdd [.var 3, .lit (.nat 4)])
+                        (.tcall 1 [.var 7, .var 10, .var 2, .var 11]))) ]
+                none)) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
+  | none => false
+
+#guard match Fir.run selfRecTwoExtMultiArmProg 40 0 [.lit (.nat 3), .lit (.nat 2)],
+             Fir.run (SpecInline.run (SmallInline.run .leaf selfRecTwoExtMultiArmProg)) 40 0
+               [.lit (.nat 3), .lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+/-! ## Guard-Hoisted Constant-Bound Counted-Loop Specialization (`LoopUnroll`) -/
+
+private def boolFalseKey : Key.CtorKey := .src 915
+private def boolTrueKey : Key.CtorKey := .src 916
+
+private def loopUnrollCtors : List Lam.CtorInfo :=
+  elideCtors ++
+    [ { key := boolFalseKey, tag := 0, arity := 0 },
+      { key := boolTrueKey, tag := 1, arity := 0 } ]
+
+private def loopUnrollKnown : Lam.Known :=
+  { arrFuseKnown with boolFalse := some boolFalseKey, boolTrue := some boolTrueKey }
+
+private def hasCasePrefix : Fir.Code → Bool
+  | .bind _ _ k => hasCasePrefix k
+  | .case .. => true
+  | _ => false
+
+private def extractFastPath (kT : Key.CtorKey) : Nat → Fir.Code → Option Fir.Code
+  | 0, c => some c
+  | n + 1, .jp _ [] false _ k => extractFastPath kT n k
+  | n + 1, .bind x r k =>
+    if hasCasePrefix k then extractFastPath kT n k else some (.bind x r k)
+  | n + 1, .case _ alts d =>
+    match LoopUnroll.findAlt kT alts d with
+    | some b => extractFastPath kT n b
+    | none => none
+  | _, c => some c
+
+private def startsWithZeroGuard : Fir.Code → Bool
+  | .jp _ [] false _ (.bind _ (.prim .natBeq [_, .lit (.nat 0)]) (.case _ _ none)) => true
+  | _ => false
+
+-- (a) Positive control: 4-iteration constant-bound `arrGet` loop unrolls into a straight-line
+-- fast path (0 `tcall`s, 4 `arrGet`s) guarded by `i == 0` and `4 <= arrSize a`, with exact
+-- `Fir.run` parity on in-bounds fast path, OOB slow-path fallback, and non-zero start fallback.
+private def mkConstLoopFun (tripCount : Nat) (keyId : Nat) : Fir.Fun := {
+  key := .const keyId [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 20
+  body :=
+    .bind 3 (.prim .natBlt [.var 0, .lit (.nat tripCount)])
+      (.case 3
+        [ .mk boolFalseKey (.ret (.var 2))
+        , .mk boolTrueKey
+            (.bind 4 (.prim (.arr .size) [.var 1])
+              (.bind 5 (.prim .natBlt [.var 0, .var 4])
+                (.case 5
+                  [ .mk boolTrueKey
+                      (.bind 6 (.prim (.arr .get) [.var 1, .var 0])
+                        (.bind 7 (.prim .natAdd [.var 2, .var 6])
+                          (.bind 8 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                            (.tcall 1 [.var 8, .var 1, .var 7]))))
+                  , .mk boolFalseKey (.ret (.var 2)) ]
+                  none))) ]
+        none)
+}
+
+private def loopConstBoundProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1003 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.var 1, .lit (.nat 3)])
+        (.bind 3 (.call 1 [.var 0, .var 2, .lit (.nat 0)]) (.ret (.var 3)))
+  }
+  { funs := Src.NatMap.ofDense [f0, mkConstLoopFun 4 1004], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run loopConstBoundProg).fun? 1 with
+  | some fd1 =>
+    startsWithZeroGuard fd1.body &&
+    match extractFastPath boolTrueKey 30 fd1.body with
+    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 4
+    | none => false
+  | none => false
+
+-- In-bounds (`i = 0`, `len = 6`): executes unrolled fast path.
+#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 6)],
+             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
+  | _, _ => false
+
+-- OOB array (`i = 0`, `len = 2`): hoisted length guard falls back cleanly to slow path.
+#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 2)],
+             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
+  | _, _ => false
+
+-- Non-zero start (`i = 2`, `len = 6`): entry `i == 0` guard falls back cleanly to slow path.
+#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 2), .lit (.nat 6)],
+             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 2), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
+  | _, _ => false
+
+-- (b) Positive control: variable-offset (`offBound`) + `UInt8.toNat` 256-entry table-lookup
+-- 4-iteration loop unrolls straight-line (0 `tcall`s, 8 `arrGet`s) with exact parity on
+-- in-bounds fast path, OOB offset fallback, and short-table fallback.
+private def loopOffTableProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1005 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 12
+    body :=
+      .bind 3 (.prim (.arr .replicate) [.var 0, .lit (.nat 5)])
+        (.bind 4 (.prim (.arr .replicate) [.var 2, .lit (.nat 7)])
+          (.bind 5 (.call 1 [.lit (.nat 0), .var 3, .var 1, .var 4, .lit (.nat 0)]) (.ret (.var 5))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1006 [],
+    params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj), (4, .tobj)], vars := 25
+    body :=
+      .bind 5 (.prim .natBlt [.var 0, .lit (.nat 4)])
+        (.case 5
+          [ .mk boolFalseKey (.ret (.var 4))
+          , .mk boolTrueKey
+              (.bind 6 (.prim .natAdd [.var 2, .var 0])
+                (.bind 7 (.prim (.arr .size) [.var 1])
+                  (.bind 8 (.prim .natBlt [.var 6, .var 7])
+                    (.case 8
+                      [ .mk boolTrueKey
+                          (.bind 9 (.prim (.arr .get) [.var 1, .var 6])
+                            (.bind 10 (.prim (.word .w8 .toNat) [.var 9])
+                              (.bind 11 (.prim (.arr .size) [.var 3])
+                                (.bind 12 (.prim .natBlt [.var 10, .var 11])
+                                  (.case 12
+                                    [ .mk boolTrueKey
+                                        (.bind 13 (.prim (.arr .get) [.var 3, .var 10])
+                                          (.bind 14 (.prim .natAdd [.var 4, .var 13])
+                                            (.bind 15 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                                              (.tcall 1 [.var 15, .var 1, .var 2, .var 3, .var 14]))))
+                                    , .mk boolFalseKey (.ret (.var 4)) ]
+                                    none)))))
+                      , .mk boolFalseKey (.ret (.var 4)) ]
+                      none)))) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run loopOffTableProg).fun? 1 with
+  | some fd1 =>
+    startsWithZeroGuard fd1.body &&
+    match extractFastPath boolTrueKey 50 fd1.body with
+    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 8
+    | none => false
+  | none => false
+
+-- In-bounds (`srcLen = 8`, `off = 3`, `tblLen = 256`): fast path.
+#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)],
+             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+               [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
+  | _, _ => false
+
+-- OOB offset (`srcLen = 8`, `off = 6`, `tblLen = 256`): `offBound` fallback.
+#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)],
+             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+               [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 14)
+  | _, _ => false
+
+-- Short table (`srcLen = 8`, `off = 0`, `tblLen = 10`): `constBound 256` fallback.
+#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)],
+             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+               [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
+  | _, _ => false
+
+-- (c) Negative control: trip count `20 > LoopUnroll.maxUnroll` is left untouched.
+private def loopTooBigProg : Fir.Program :=
+  let f0 := mkConstLoopFun 20 1007
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match loopTooBigProg.fun? 0, (LoopUnroll.run loopTooBigProg).fun? 0 with
+  | some orig, some after => !startsWithZeroGuard after.body && after.vars == orig.vars
+  | _, _ => false
+
+-- (d) Regression control: a counted loop whose body contains an inner non-recursive `jp j0`
+-- (e.g. a conditional byte-unpack + `arrPush` loop) must NOT duplicate `jp j0` across guard
+-- fallback branches, preserving distinct join IDs and packed `u8` array shape inference under
+-- `FirOpt.run` + `Fir.ShapeInfer.run`.
+mutual
+private def collectJpIds : Fir.Code → List Fir.JoinId
+  | .bind _ _ k => collectJpIds k
+  | .jp j _ _ b k => j :: collectJpIds b ++ collectJpIds k
+  | .case _ alts d => collectJpIdsAlts alts ++ collectJpIdsOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => []
+
+private def collectJpIdsAlts : List Fir.Alt → List Fir.JoinId
+  | [] => []
+  | .mk _ b :: rest => collectJpIds b ++ collectJpIdsAlts rest
+
+private def collectJpIdsOpt : Option Fir.Code → List Fir.JoinId
+  | none => []
+  | some c => collectJpIds c
+end
+
+private def allDistinctIds : List Nat → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && allDistinctIds xs
+
+private def loopInnerJpU8Prog : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1008 [], params := [(0, .tobj), (1, .tobj)], vars := 12
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.var 1, .lit (.nat 305)])
+        (.bind 3 (.prim (.arr .empty) [.lit (.nat 0)])
+          (.bind 4 (.call 1 [.var 2, .var 3, .var 0]) (.ret (.var 4))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1009 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 25, joins := 1
+    body :=
+      .bind 3 (.prim .natBlt [.var 2, .lit (.nat 4)])
+        (.case 3
+          [ .mk boolFalseKey (.ret (.var 1))
+          , .mk boolTrueKey
+              (.bind 4 (.prim (.arr .size) [.var 0])
+                (.bind 5 (.prim .natBlt [.var 2, .var 4])
+                  (.jp 0 [6] false
+                    (.bind 7 (.prim (.word .w32 (.convert .w8)) [.var 6])
+                      (.bind 8 (.prim (.arr .push) [.var 1, .var 7])
+                        (.bind 9 (.prim .natAdd [.var 2, .lit (.nat 1)])
+                          (.tcall 1 [.var 0, .var 8, .var 9]))))
+                    (.case 5
+                      [ .mk boolTrueKey
+                          (.bind 10 (.prim (.arr .get) [.var 0, .var 2])
+                            (.jmp 0 [.var 10]))
+                      , .mk boolFalseKey (.jmp 0 [.lit (.nat 0)]) ]
+                      none)))) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run loopInnerJpU8Prog).fun? 1 with
+  | some fd1 =>
+    startsWithZeroGuard fd1.body &&
+    allDistinctIds (collectJpIds fd1.body) &&
+    match extractFastPath boolTrueKey 40 fd1.body with
+    | some fast =>
+      countCallsTo 1 fast == 0 &&
+      countArrOpCode .replicate fast == 1 &&
+      countArrOpCode .set fast == 3 &&
+      countArrOpCode .push fast == 0
+    | none => false
+  | none => false
+
+#guard
+  let optP := FirOpt.run .leaf loopInnerJpU8Prog
+  let (cert, ok) := Fir.ShapeInfer.run optP
+  let allJpsDistinct := (optP.funs.toList).all fun (_, fd) => allDistinctIds (collectJpIds fd.body)
+  let retPackedU8 := match (cert.fn 0).ret with
+    | .arr (.word .w8) _ => true
+    | .arr (.natLt b) _ => b ≤ 256
+    | _ => false
+  ok && allJpsDistinct && retPackedU8
+
+-- In-bounds fast path, OOB fallback, and non-zero start fallback all preserve exact `Fir.run` parity.
+#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 6)],
+             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 2)],
+             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 2), .lit (.nat 6)],
+             Fir.run (FirOpt.run .leaf loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+-- (e) Empty-accumulator guard fallback: calling the push loop with a non-empty accumulator array
+-- falls back cleanly via `jSlow` and preserves exact `Fir.run` parity.
+private def loopNonEmptyAccProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1010 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .bind 1 (.prim (.arr .replicate) [.lit (.nat 6), .lit (.nat 9)])
+        (.bind 2 (.prim (.arr .replicate) [.var 0, .lit (.nat 42)])
+          (.bind 3 (.call 1 [.var 1, .var 2, .lit (.nat 0)]) (.ret (.var 3))))
+  }
+  let f1 := (loopInnerJpU8Prog.fun? 1).get!
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 2)],
+             Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run loopNonEmptyAccProg 40 0 [.lit (.nat 0)],
+             Fir.run (LoopUnroll.run loopNonEmptyAccProg) 40 0 [.lit (.nat 0)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+-- (g) Negative control: non-ctor self-tail-rec helpers (both variable-bound `f1` and
+-- constant-bound `f2`) remain standalone calls under `SmallInline.run` so LIR loop peeling
+-- and `LoopUnroll` can specialize them cleanly without introducing nested `jp rec` blocks.
+private def selfRecVarBoundProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1014 [], params := [(0, .tobj), (1, .tobj)], vars := 8
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.var 0, .lit (.nat 3)])
+        (.bind 3 (.call 1 [.var 1, .var 2, .lit (.nat 0)])
+          (.bind 4 (.call 2 [.lit (.nat 0), .var 3, .lit (.nat 0)])
+            (.ret (.var 4))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1015 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 12
+    body :=
+      .bind 3 (.prim .natBlt [.var 2, .var 0])
+        (.case 3
+          [ .mk boolFalseKey (.ret (.var 1))
+          , .mk boolTrueKey
+              (.bind 4 (.prim .natAdd [.var 2, .lit (.nat 1)])
+                (.tcall 1 [.var 0, .var 1, .var 4])) ]
+          none)
+  }
+  let f2 : Fir.Fun := {
+    key := .const 1016 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 20
+    body :=
+      .bind 3 (.prim .natBlt [.var 0, .lit (.nat 4)])
+        (.case 3
+          [ .mk boolFalseKey (.ret (.var 2))
+          , .mk boolTrueKey
+              (.bind 4 (.prim (.arr .size) [.var 1])
+                (.bind 5 (.prim .natBlt [.var 0, .var 4])
+                  (.case 5
+                    [ .mk boolTrueKey
+                        (.bind 6 (.prim (.arr .get) [.var 1, .var 0])
+                          (.bind 7 (.prim .natAdd [.var 2, .var 6])
+                            (.bind 8 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                              (.tcall 2 [.var 8, .var 1, .var 7]))))
+                    , .mk boolFalseKey (.ret (.var 2)) ]
+                    none))) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (SmallInline.run .leaf selfRecVarBoundProg).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 1 && countCallsTo 2 fd0.body == 1
+  | none => false
+
+#guard match Fir.run selfRecVarBoundProg 40 0 [.lit (.nat 6), .lit (.nat 3)],
+             Fir.run (SmallInline.run .leaf selfRecVarBoundProg) 40 0 [.lit (.nat 6), .lit (.nat 3)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
+  | _, _ => false
+
+/-! ## Join-Point Known-Ctor Folding & Projection CSE / Pre-Call Hoisting (`ProjHoist`) -/
+
+private def optNoneKey : Key.CtorKey := .src 1020
+private def optSomeKey : Key.CtorKey := .src 1021
+private def quadKey : Key.CtorKey := .src 1022
+
+private def boolFalseInfo : Fir.CtorInfo := { key := boolFalseKey, tag := 0, nobj := 0, fieldKinds := [] }
+private def boolTrueInfo : Fir.CtorInfo := { key := boolTrueKey, tag := 1, nobj := 0, fieldKinds := [] }
+private def optNoneInfo : Fir.CtorInfo := { key := optNoneKey, tag := 0, nobj := 0, fieldKinds := [] }
+private def optSomeInfo : Fir.CtorInfo := { key := optSomeKey, tag := 1, nobj := 1, fieldKinds := [.shared] }
+private def quadInfo : Fir.CtorInfo :=
+  { key := quadKey, tag := 0, nobj := 4, fieldKinds := [.shared, .shared, .shared, .shared] }
+
+private def projHoistCtors : List Lam.CtorInfo :=
+  loopUnrollCtors ++
+    [ { key := optNoneKey, tag := 0, arity := 0 }
+    , { key := optSomeKey, tag := 1, arity := 1 }
+    , { key := quadKey, tag := 0, arity := 4 } ]
+
+private def postCallUsesVar (x : Var) : Fir.Code → Bool
+  | .bind _ (.call _ _) k => SpecInline.usesVar x k
+  | .bind _ _ k => postCallUsesVar x k
+  | _ => false
+
+mutual
+private def countProjOnVar (x : Var) : Fir.Code → Nat
+  | .bind _ (.proj y _ _) k => (if y == x then 1 else 0) + countProjOnVar x k
+  | .bind _ _ k => countProjOnVar x k
+  | .jp _ _ _ b k => countProjOnVar x b + countProjOnVar x k
+  | .case _ alts d => countProjOnVarAlts x alts + countProjOnVarOpt x d
+  | _ => 0
+
+private def countProjOnVarAlts (x : Var) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countProjOnVar x b + countProjOnVarAlts x rest
+
+private def countProjOnVarOpt (x : Var) : Option Fir.Code → Nat
+  | none => 0
+  | some c => countProjOnVar x c
+end
+
+-- (h) Positive control (`jpFoldProg`): nested `Bool → Option.some` join-point chain collapses
+-- completely, eliminating `Option.some` heap allocations while preserving exact `Fir.run` parity.
+private def jpFoldNestedOptProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1022 [], params := [(0, .tobj), (1, .tobj)], vars := 20, joins := 3
+    body :=
+      .jp 2 [10] false
+        (.bind 11 (.prim .natAdd [.var 10, .lit (.nat 1)]) (.ret (.var 11)))
+        (.jp 1 [8] false
+          (.case 8
+            [ .mk optNoneKey (.jmp 2 [.lit (.nat 0)])
+            , .mk optSomeKey (.bind 9 (.proj 8 optSomeKey 0) (.jmp 2 [.var 9])) ]
+            none)
+          (.jp 0 [4] false
+            (.case 4
+              [ .mk boolFalseKey (.bind 5 (.ctor optNoneInfo []) (.jmp 1 [.var 5]))
+              , .mk boolTrueKey
+                  (.bind 6 (.prim (.arr .get) [.var 0, .var 1])
+                    (.bind 7 (.ctor optSomeInfo [.var 6]) (.jmp 1 [.var 7]))) ]
+              none)
+            (.bind 2 (.prim (.arr .size) [.var 0])
+              (.bind 3 (.prim .natBlt [.var 1, .var 2])
+                (.case 3
+                  [ .mk boolFalseKey (.bind 12 (.ctor boolFalseInfo []) (.jmp 0 [.var 12]))
+                  , .mk boolTrueKey (.bind 13 (.ctor boolTrueInfo []) (.jmp 0 [.var 13])) ]
+                  none)))))
+  }
+  let fMain : Fir.Fun := {
+    key := .const 1023 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .replicate) [.lit (.nat 4), .lit (.nat 41)])
+        (.bind 2 (.call 0 [.var 1, .var 0]) (.ret (.var 2)))
+  }
+  { funs := Src.NatMap.ofDense [f0, fMain], size := 2, exports := [1],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.jpFoldProg jpFoldNestedOptProg).fun? 0 with
+  | some fd0 => countCtorKeyCode optSomeKey fd0.body == 0 && countCtorKeyCode optNoneKey fd0.body == 0
+  | none => false
+
+#guard match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 2)],
+             Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+  | _, _ => false
+
+#guard match Fir.run jpFoldNestedOptProg 40 1 [.lit (.nat 9)],
+             Fir.run (ProjHoist.run jpFoldNestedOptProg) 40 1 [.lit (.nat 9)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 1)
+  | _, _ => false
+
+-- (i) Negative control (`foldCaseJpProg`): capture-avoidance — outer variable `v1` used in `j0`'s
+-- arm is rebound before `jmp j0`, so `foldCaseJpProg` must NOT inline `j0`'s arm across the shadow.
+private def jpFoldCaptureNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1024 [], params := [(0, .tobj)], vars := 15, joins := 1
+    body :=
+      .bind 1 (.prim .natAdd [.var 0, .lit (.nat 10)])
+        (.jp 0 [2] false
+          (.case 2
+            [ .mk boolTrueKey (.ret (.var 1))
+            , .mk boolFalseKey (.ret (.lit (.nat 0))) ]
+            none)
+          (.bind 1 (.lit (.nat 999) |> .arg)
+            (.bind 3 (.ctor boolTrueInfo []) (.jmp 0 [.var 3]))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match Fir.run jpFoldCaptureNegProg 20 0 [.lit (.nat 5)],
+             Fir.run (ProjHoist.run jpFoldCaptureNegProg) 20 0 [.lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
+  | _, _ => false
+
+-- (j) Positive control (`hoistJpProg` + `foldCaseJpProg` + `unpackTopJpProg`): nested outer `jp j4`
+-- (`Bool`) wrapping inner `jp j5` (`Quad`) unpacks `j5` and eliminates all `Quad` allocations.
+private def jpHoistUnpackQuadProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1025 [], params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj)], vars := 25, joins := 2
+    body :=
+      .bind 4 (.ctor quadInfo [.var 0, .var 1, .var 2, .var 3])
+        (.jp 4 [5] false
+          (.jp 5 [6] false
+            (.bind 7 (.proj 6 quadKey 0)
+              (.bind 8 (.proj 6 quadKey 3)
+                (.bind 9 (.prim .natAdd [.var 7, .var 8]) (.ret (.var 9)))))
+            (.case 5
+              [ .mk boolFalseKey (.jmp 5 [.var 4])
+              , .mk boolTrueKey
+                  (.bind 10 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                    (.bind 11 (.ctor quadInfo [.var 10, .var 1, .var 2, .var 3])
+                      (.jmp 5 [.var 11]))) ]
+              none))
+          (.bind 12 (.prim .natBlt [.var 0, .lit (.nat 5)])
+            (.case 12
+              [ .mk boolTrueKey (.bind 13 (.ctor boolTrueInfo []) (.jmp 4 [.var 13]))
+              , .mk boolFalseKey (.bind 14 (.ctor boolFalseInfo []) (.jmp 4 [.var 14])) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.jpFoldProg jpHoistUnpackQuadProg).fun? 0 with
+  | some fd0 => countCtorKeyCode quadKey fd0.body == 0
+  | none => false
+
+#guard match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
+             Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 2), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 13)
+  | _, _ => false
+
+#guard match Fir.run jpHoistUnpackQuadProg 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)],
+             Fir.run (ProjHoist.run jpHoistUnpackQuadProg) 30 0 [.lit (.nat 7), .lit (.nat 0), .lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
+  | _, _ => false
+
+-- (k) Positive control (`projHoistProg`): dominated `.proj` CSE eliminates duplicate `s.0` after
+-- `call f1`, AND pre-call hoisting lifts `s.3` above `call f1`, leaving 0 post-call uses of `s`
+-- (breaking RC-pinning of `s`'s fields across the call!).
+private def projHoistPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1026 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .bind 1 (.proj 0 quadKey 0)
+        (.bind 2 (.proj 0 quadKey 1)
+          (.bind 3 (.call 1 [.var 1, .var 2])
+            (.bind 4 (.proj 0 quadKey 0)
+              (.bind 5 (.proj 0 quadKey 3)
+                (.bind 6 (.prim .natAdd [.var 3, .var 4])
+                  (.bind 7 (.prim .natAdd [.var 6, .var 5]) (.ret (.var 7))))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1027 [], params := [(0, .tobj), (1, .tobj)], vars := 6
+    body := .bind 2 (.prim .natAdd [.var 0, .var 1]) (.ret (.var 2))
+  }
+  let fMain : Fir.Fun := {
+    key := .const 1028 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 7), .lit (.nat 100)])
+        (.bind 3 (.call 0 [.var 2]) (.ret (.var 3)))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1, fMain], size := 3, exports := [2],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg projHoistPosProg).fun? 0 with
+  | some fd0 => !postCallUsesVar 0 fd0.body && countProjOnVar 0 fd0.body == 3
+  | none => false
+
+#guard match Fir.run projHoistPosProg 30 2 [.lit (.nat 10), .lit (.nat 20)],
+             Fir.run (ProjHoist.run projHoistPosProg) 30 2 [.lit (.nat 10), .lit (.nat 20)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 140)
+  | _, _ => false
+
+-- (l) Negative control (`projHoistProg`): a post-call `.proj 0 quadKey 3` when `v0` was NOT
+-- previously projected or cased as `quadKey` must NOT be hoisted above `call f1` (preserves
+-- exact trap/stuck ordering if `v0` is not `quadKey`!).
+private def projHoistNegUnprovenProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1029 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.call 1 [.var 1])
+        (.bind 3 (.proj 0 quadKey 3)
+          (.bind 4 (.prim .natAdd [.var 2, .var 3]) (.ret (.var 4))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1030 [], params := [(0, .tobj)], vars := 6
+    body := .trap
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg projHoistNegUnprovenProg).fun? 0 with
+  | some fd0 => postCallUsesVar 0 fd0.body
+  | none => false
+
+-- Even when `v0` is a raw `Nat` (not `quadKey`), `f1` traps BEFORE the post-call `.proj` runs.
+#guard match Fir.run projHoistNegUnprovenProg 20 0 [.lit (.nat 0), .lit (.nat 0)],
+             Fir.run (ProjHoist.run projHoistNegUnprovenProg) 20 0 [.lit (.nat 0), .lit (.nat 0)] with
+  | .trap, .trap => true
+  | _, _ => false
+
+/-! ## Round 3: `Sink` past `.jp`, `arrSet`/`arrGet` Swap Reordering, and `ProjHoist` Ctor-Eta -/
+
+-- Helper: check whether the top-level body starts with `.jp` (i.e. ctor sank past `jp`).
+private def startsWithJp : Fir.Code → Bool
+  | .jp .. => true
+  | _ => false
+
+-- Helper: check whether `arrGet` precedes `arrSet` anywhere in `Code`.
+mutual
+private def hasGetBeforeSet : Fir.Code → Bool
+  | .bind _ (.prim (.arr .get) _) (.bind _ (.prim (.arr .set) _) _) => true
+  | .bind _ _ k => hasGetBeforeSet k
+  | .jp _ _ _ b k => hasGetBeforeSet b || hasGetBeforeSet k
+  | .case _ alts d => hasGetBeforeSetAlts alts || hasGetBeforeSetOpt d
+  | _ => false
+private def hasGetBeforeSetAlts : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasGetBeforeSet b || hasGetBeforeSetAlts rest
+private def hasGetBeforeSetOpt : Option Fir.Code → Bool
+  | none => false
+  | some c => hasGetBeforeSet c
+end
+
+-- (m) Positive control (`Sink` past `.jp`): `v4 := quadInfo [...]` before `jp j0` (which does
+-- not mention `v4`) sinks past `jp j0` into the single `boolFalseKey` arm, matching `Fir.run`.
+private def sinkPastJpPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1031 [], params := [(0, .tobj), (1, .tobj)], vars := 12, joins := 2
+    body :=
+      .bind 2 (.prim .natBeq [.var 0, .lit (.nat 0)])
+        (.bind 4 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 2), .lit (.nat 3)])
+          (.jp 0 [5] false (.ret (.var 5))
+            (.case 2
+              [ .mk boolTrueKey (.jmp 0 [.var 1])
+              , .mk boolFalseKey (.bind 6 (.proj 4 quadKey 3) (.jmp 0 [.var 6])) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run sinkPastJpPosProg).fun? 0 with
+  | some fd0 =>
+    match fd0.body with
+    | .bind 2 (.prim .natBeq _) k => startsWithJp k
+    | _ => false
+  | none => false
+
+#guard match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
+             Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+  | _, _ => false
+
+#guard match Fir.run sinkPastJpPosProg 20 0 [.lit (.nat 5), .lit (.nat 42)],
+             Fir.run (Sink.run sinkPastJpPosProg) 20 0 [.lit (.nat 5), .lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
+  | _, _ => false
+
+-- (n) Negative control (`Sink` past `.jp`): when `v4` IS free in `jp j0`'s body, it MUST NOT
+-- sink past `jp j0` (preserving exact capture semantics!).
+private def sinkPastJpNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1032 [], params := [(0, .tobj), (1, .tobj)], vars := 12, joins := 2
+    body :=
+      .bind 2 (.prim .natBeq [.var 0, .lit (.nat 0)])
+        (.bind 4 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 2), .lit (.nat 3)])
+          (.jp 0 [5] false (.bind 7 (.proj 4 quadKey 2) (.bind 8 (.prim .natAdd [.var 5, .var 7]) (.ret (.var 8))))
+            (.case 2
+              [ .mk boolTrueKey (.jmp 0 [.var 1])
+              , .mk boolFalseKey (.bind 6 (.proj 4 quadKey 3) (.jmp 0 [.var 6])) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run sinkPastJpNegProg).fun? 0 with
+  | some fd0 =>
+    match fd0.body with
+    | .bind 2 (.prim .natBeq _) (.bind 4 (.ctor _ _) _) => true
+    | _ => false
+  | none => false
+
+#guard match Fir.run sinkPastJpNegProg 20 0 [.lit (.nat 0), .lit (.nat 42)],
+             Fir.run (Sink.run sinkPastJpNegProg) 20 0 [.lit (.nat 0), .lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 44)
+  | _, _ => false
+
+-- (o) Positive control (`Sink` same-index `arrSet`/`arrGet` reordering):
+-- `arrSet a i val; arrGet a i` reorders to `arrGet a i; arrSet a i val` while preserving both
+-- normal execution and out-of-bounds `.trap` behavior!
+private def swapReorderPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1033 [], params := [(0, .tobj), (1, .tobj)], vars := 12
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.lit (.nat 2), .lit (.nat 10)])
+        (.bind 3 (.prim (.arr .set) [.var 2, .lit (.nat 1), .lit (.nat 20)])
+          (.bind 4 (.prim (.arr .get) [.var 3, .var 1])
+            (.bind 5 (.prim (.arr .set) [.var 3, .var 0, .var 4])
+              (.bind 6 (.prim (.arr .get) [.var 3, .var 0])
+                (.bind 7 (.prim (.arr .set) [.var 5, .var 1, .var 6])
+                  (.bind 8 (.prim (.arr .get) [.var 7, .lit (.nat 0)])
+                    (.bind 9 (.prim (.arr .get) [.var 7, .lit (.nat 1)])
+                      (.bind 10 (.prim .natMul [.var 8, .lit (.nat 100)])
+                        (.bind 11 (.prim .natAdd [.var 10, .var 9]) (.ret (.var 11)))))))))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run swapReorderPosProg).fun? 0 with
+  | some fd0 => hasGetBeforeSet fd0.body
+  | none => false
+
+#guard match Fir.run swapReorderPosProg 20 0 [.lit (.nat 0), .lit (.nat 1)],
+             Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 0), .lit (.nat 1)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2010)
+  | _, _ => false
+
+#guard match Fir.run swapReorderPosProg 20 0 [.lit (.nat 5), .lit (.nat 1)],
+             Fir.run (Sink.run swapReorderPosProg) 20 0 [.lit (.nat 5), .lit (.nat 1)] with
+  | .trap, .trap => true
+  | _, _ => false
+
+-- (p) Negative control (`Sink` `arrSet`/`arrGet` reordering): different indices `i ≠ j` MUST NOT
+-- reorder (preserves exact trap ordering when `i` is in-bounds and `j` is out-of-bounds or vice versa!).
+private def swapReorderNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1034 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.lit (.nat 2), .lit (.nat 10)])
+        (.bind 3 (.prim (.arr .set) [.var 2, .var 0, .lit (.nat 99)])
+          (.bind 4 (.prim (.arr .get) [.var 2, .var 1])
+            (.ret (.var 4))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (Sink.run swapReorderNegProg).fun? 0 with
+  | some fd0 => !hasGetBeforeSet fd0.body
+  | none => false
+
+-- (q) Positive control (`ProjHoist` ctor-eta + `Sink`): projecting all 4 fields of a canonical
+-- `quadInfo` value and reconstructing `quadInfo [f0, f1, f2, f3]` in the common arm collapses the
+-- reconstruction to an alias of the original variable, leaving 0 `quadInfo` allocations in `f0`
+-- and allowing `Sink.run` to sink unused fields `f1..f3` into the single arm that uses them!
+private def ctorEtaPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1035 [], params := [(0, .tobj)], vars := 14
+    body :=
+      .case 0
+        [ .mk quadKey
+            (.bind 1 (.proj 0 quadKey 0)
+              (.bind 2 (.proj 0 quadKey 1)
+                (.bind 3 (.proj 0 quadKey 2)
+                  (.bind 4 (.proj 0 quadKey 3)
+                    (.bind 5 (.prim .natBeq [.var 1, .lit (.nat 0)])
+                      (.case 5
+                        [ .mk boolTrueKey
+                            (.bind 6 (.prim .natAdd [.var 2, .var 3])
+                              (.bind 7 (.ctor quadInfo [.lit (.nat 1), .var 6, .var 3, .var 4])
+                                (.ret (.var 7))))
+                        , .mk boolFalseKey
+                            (.bind 8 (.ctor quadInfo [.var 1, .var 2, .var 3, .var 4])
+                              (.ret (.var 8))) ]
+                        none)))))) ]
+        none
+  }
+  let fMain : Fir.Fun := {
+    key := .const 1036 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor quadInfo [.var 0, .var 1, .lit (.nat 7), .lit (.nat 9)])
+        (.bind 3 (.call 0 [.var 2])
+          (.bind 4 (.proj 3 quadKey 1) (.ret (.var 4))))
+  }
+  { funs := Src.NatMap.ofDense [f0, fMain], size := 2, exports := [1],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg ctorEtaPosProg).fun? 0 with
+  | some fd0 => countCtorKeyCode quadKey fd0.body == 1
+  | none => false
+
+#guard match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 0), .lit (.nat 10)],
+             Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 17)
+  | _, _ => false
+
+#guard match Fir.run ctorEtaPosProg 20 1 [.lit (.nat 5), .lit (.nat 10)],
+             Fir.run (Sink.run (ProjHoist.run ctorEtaPosProg)) 20 1 [.lit (.nat 5), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 10)
+  | _, _ => false
+
+-- (r) Negative control (`ProjHoist` ctor-eta): reordered fields `[f1, f0, f2, f3]` MUST NOT
+-- collapse to an alias of the original variable!
+private def ctorEtaNegProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1037 [], params := [(0, .tobj)], vars := 12
+    body :=
+      .case 0
+        [ .mk quadKey
+            (.bind 1 (.proj 0 quadKey 0)
+              (.bind 2 (.proj 0 quadKey 1)
+                (.bind 3 (.proj 0 quadKey 2)
+                  (.bind 4 (.proj 0 quadKey 3)
+                    (.bind 5 (.ctor quadInfo [.var 2, .var 1, .var 3, .var 4])
+                      (.ret (.var 5))))))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := projHoistCtors, known := loopUnrollKnown }
+
+#guard match (ProjHoist.projHoistProg ctorEtaNegProg).fun? 0 with
+  | some fd0 => countCtorKeyCode quadKey fd0.body == 1
+  | none => false
+
+-- (s) Regression guard (`Live.projCanReset` / `placeFbipCore`): nested-`case` multi-ctor
+-- `tag = 1` (`List.cons`) projections MUST NOT trigger `projCanReset` or emit speculative
+-- `.reset`/`.reuse` (prevents speculative reset + stack-spill regressions on shared ASTs).
+mutual
+private def countResets : Own.Plain.Code → Nat
+  | .bind _ _ k => countResets k
+  | .act _ k => countResets k
+  | .reset _ _ _ _ _ k => 1 + countResets k
+  | .reuse _ _ _ _ _ k => 1 + countResets k
+  | .dropSlot _ k => countResets k
+  | .ensureUnique _ _ k => countResets k
+  | .jp _ _ _ _ b k => countResets b + countResets k
+  | .case _ alts d => countResetsAlts alts + (match d with | some c => countResets c | none => 0)
+  | .jmp _ _ | .tcall _ _ | .ret _ | .trap => 0
+
+private def countResetsAlts : List Own.Plain.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countResets b + countResetsAlts rest
+end
+
+private def nestedConsProg : Fir.Program :=
+  let worker : Fir.Fun :=
+    { key := .const 1039 []
+      params := [(0, .tobj), (1, .tobj), (2, .tobj)]
+      vars := 10
+      body :=
+        .case 1
+          [ .mk nilKey (.ret (.var 0)),
+            .mk consKey
+              (.case 2
+                [ .mk nilKey (.ret (.var 0)),
+                  .mk consKey
+                    (.bind 3 (.proj 1 consKey 0) <|
+                     .bind 4 (.proj 1 consKey 1) <|
+                     .bind 5 (.proj 2 consKey 0) <|
+                     .bind 6 (.proj 2 consKey 1) <|
+                     .bind 7 (.ctor consInfo [.var 3, .var 0]) <|
+                     .tcall 1 [.var 7, .var 4, .var 6]) ]
+                none) ]
+          none }
+  let entry : Fir.Fun :=
+    { key := .const 1038 []
+      params := [(0, .tobj), (1, .tobj)]
+      vars := 6
+      body :=
+        .bind 2 (.ctor nilInfo []) <|
+        .bind 3 (.call 1 [.var 2, .var 0, .var 1]) <|
+        .ret (.var 3) }
+  { funs := Src.NatMap.ofDense [entry, worker]
+    size := 2, exports := [0], ctors := listCtors, known := listKnown }
+
+#guard
+  let (bodies, borrows, _, _, _, _) := Live.liveMapDeep nestedConsProg
+  match bodies.get? 1 with
+  | some c1 =>
+    countResets c1 == 0 && borrows.getD 1 [] == [false, false, true]
+  | none => false
 
 end IxCCTests.Own.Plain.PlainTests

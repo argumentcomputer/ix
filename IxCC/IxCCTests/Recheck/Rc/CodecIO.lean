@@ -1,8 +1,8 @@
 import IxCCTests.Recheck.Rc.CodecControls
 import IxCCTests.Recheck.Rc.Fixtures
-import IxCC.Cfg.Rc.Native
 import IxCC.Cfg.Rc.Scoped
 import IxCC.Recheck.Produce
+import IxCC.Recheck.Codec.CertFile
 import IxCCTests.Rt.Native
 
 set_option autoImplicit false
@@ -11,18 +11,18 @@ open IxCC Lean System
 open IxCCTests.Recheck.Rc.Fixtures IxCCTests.Recheck.Rc.CodecControls
 
 def manifestFiles (bundle : FilePath) : Array String :=
-  (#[(fixtureRoot / "anonymous.ixe").toString, (fixtureRoot / "consumer.equations.json").toString] ++
-    (roots.flatMap fun root => [(bundle / s!"{root}.cert.json").toString,
-      (bundle / s!"{root}.own.json").toString]).toArray)
+  (#[(fixtureRoot / "anonymous.ixe").toString] ++
+    (roots.flatMap fun root => [(bundle / s!"{root}.cert").toString,
+      (bundle / s!"{root}.own").toString]).toArray)
 
 def write (bundle : FilePath) : IO Unit := do
   for root in roots do
     let inp ← source root
     let cfg : Recheck.Config := { names := [root] }
     let (cert, artifact) ← IO.ofExcept ((Recheck.compileInput cfg inp).mapError (·.message))
-    IO.FS.writeFile (bundle / s!"{root}.cert.json") (cert.toText ++ "\n")
-    IO.FS.writeFile (bundle / s!"{root}.own.json")
-      (Own.Plain.Certificate.toText (Own.Plain.Program.canonical artifact.fir).bodies ++ "\n")
+    IO.FS.writeBinFile (bundle / s!"{root}.cert") cert.toBytes
+    IO.FS.writeBinFile (bundle / s!"{root}.own")
+      (Own.Plain.Certificate.proposal (Own.Plain.Program.canonical artifact.fir).bodies).encode
     IO.println s!"WROTE {root}: base certificate and explicit ownership overlay"
   let hashes ← IO.Process.output { cmd := "sha256sum", args := manifestFiles bundle }
   unless hashes.exitCode == 0 do throw (IO.userError "certificate bundle hash failed")
@@ -45,19 +45,19 @@ def read (bundle logs : FilePath) : IO Unit := do
   for root in roots do
     let inp ← source root
     let cfg : Recheck.Config := { names := [root] }
-    let cert ← IO.ofExcept ((Recheck.Cert.ofText (← IO.FS.readFile
-      (bundle / s!"{root}.cert.json"))).mapError (·.message))
+    let cert ← IO.ofExcept ((Recheck.Cert.ofBytes (← IO.FS.readBinFile
+      (bundle / s!"{root}.cert"))).mapError (·.message))
     let prior ← IO.ofExcept ((Recheck.runLir cfg inp.program cert).mapError (·.message))
-    let ownText ← IO.FS.readFile (bundle / s!"{root}.own.json")
-    let own ← IO.ofExcept (Own.Plain.Certificate.ofText prior.fir ownText)
+    let ownBytes ← IO.FS.readBinFile (bundle / s!"{root}.own")
+    let own ← IO.ofExcept (admitBytes prior.fir ownBytes)
     unless Own.Plain.bodyMapEq own.bodies (Own.Plain.Program.canonical prior.fir).bodies do
       throw (IO.userError "decoded body map differs from exact complete source-bound map")
-    negatives prior.fir (← IO.ofExcept (Json.parse ownText))
+    negatives prior.fir ownBytes
     let some candidate := Cfg.Rc.generate prior.fir own.bodies |
       throw (IO.userError "decoded candidate declined by Cfg")
     unless Cfg.Rc.checkScopedProgram prior.fir own.bodies candidate do
       throw (IO.userError "fresh decoded candidate fails exact scoped/dense-source gate")
-    let lowered ← IO.ofExcept (Cfg.Rc.Native.lower { names := [root] } prior.fir own.bodies candidate)
+    let lowered ← IO.ofExcept ((Cfg.Rc.Public.lowerUnifiedAuto { names := [root] } prior.fir own.bodies candidate).map (·.runtime))
     let artifact ← IO.ofExcept ((lowered.compile (.ixir1Policy (Ixon.Address.replicate 0x55) 1 4)).mapError toString)
     let some (_, symbol) := lowered.roots.head? | throw (IO.userError "missing native root")
     let some (_, c) := inp.program.roots.head? | throw (IO.userError "missing source root")
@@ -87,8 +87,8 @@ def read (bundle logs : FilePath) : IO Unit := do
       cmd := "sha256sum", args := #[exe.toString, (logs / s!"certificate-{root}.o").toString] }
     unless hashes.exitCode == 0 do throw (IO.userError "native artifact hash failed")
     IO.FS.writeFile (logs / s!"{root}.artifacts.sha256") hashes.stdout
-    IO.println s!"PASS fresh-process {root}: exact complete map, nine refusals, scoped gate, three full native values by two decoders"
+    IO.println s!"PASS fresh-process {root}: exact complete map, ten refusals, scoped gate, three full native values by two decoders"
   IO.println s!"PASS codec read{← IxCCTests.Rt.Native.agreement}"
-  IO.FS.writeFile (logs / "result.txt") "Three fresh source/certificate rechecks,27 actual-source corruptions plus12 synthetic decoder controls refused, a reordered captured list accepted,9 full native values. This codec gate uses the existing backend producer; the separate complete replay gate validates serialized RC backend decisions.\n"
+  IO.FS.writeFile (logs / "result.txt") "Three fresh source/certificate rechecks,30 actual-source corruptions plus 11 synthetic decoder controls refused, a reordered captured list accepted,9 full native values. This codec gate uses the existing backend producer; the separate complete replay gate validates serialized RC backend decisions.\n"
 
 end IxCCTests.Recheck.Rc.CodecIO

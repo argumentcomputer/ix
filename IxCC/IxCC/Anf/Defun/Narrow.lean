@@ -46,7 +46,7 @@ structure Cert where
   siteRets : List (GlobalId × List Abs) := []
   deriving Inhabited
 
-/-- Resource bounds on a P9 certificate (checked by `CertJson` and `checkMidCert`). -/
+/-- Resource bounds on a P9 certificate (checked by `checkMidCert`). -/
 def maxCertGlobals : Nat := 100000
 def maxCertFields : Nat := 4096
 def maxCertKeys : Nat := 32

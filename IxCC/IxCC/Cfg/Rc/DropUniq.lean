@@ -30,7 +30,7 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.DropUniq
 
-open IxCC.Own.Plain (UniqSigs JUniq BorrowSigs effectiveJUniq)
+open IxCC.Own.Plain (UniqSigs JUniq BorrowSigs OwnSigs)
 open IxCC.Cfg.Rc.ArrayUniq (UniqSetMap recordBind recordBind_preserves_false recordBind_self_false
   stepUniqBind eraseArgs funEntryUniq joinEntryUniq)
 
@@ -112,27 +112,24 @@ def collectOpt (slotBase : Nat) (U : Src.NatSet) (d : Option Own.Plain.Code)
   | some c => collectCode slotBase U c uniqs ctors jUniqs m
 end
 
-/-- The classification of one function body, with the join-point masks the checker uses
-(`effectiveJUniq`, as `ArrayUniq.collectFun`) and the function's slot base (`fd.vars`, the
-`slotBase` of `Cfg.Rc.lowerFunction`). -/
+/-- The classification of one function body, at the join-point masks `jUniqs` the checker
+validated (as `ArrayUniq.collectFun`) and the function's slot base (`fd.vars`, the `slotBase` of
+`Cfg.Rc.lowerFunction`). -/
 def collectFun (fd : Fir.Fun) (body : Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (selfBorrows : List Bool := [])
+    (selfBorrows : List Bool := [])
     (uniqs : UniqSigs := .leaf) (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) : UniqDecMap :=
+    (ctors : List Lam.CtorInfo := []) (jUniqs : JUniq := .leaf) : UniqDecMap :=
   let U0 := funEntryUniq (fd.params.map (·.1)) selfBorrows selfUniq.1
-  let jUniqs := effectiveJUniq fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset
   collectCode fd.vars U0 body uniqs ctors jUniqs .leaf
 
 /-- The classification of every function of `F` (as `ArrayUniq.collectProgram`). -/
 def collectProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : ProgramUniqDecs :=
-  let allowUniqReset := !Own.Plain.mapHasEnsureUnique bodies
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs) : ProgramUniqDecs :=
   (List.range F.size).foldl (init := .leaf) fun acc f =>
     match F.fun? f, bodies.get? f with
     | some fd, some body =>
-      acc.insert f (collectFun fd body borrows (borrows.getD f [])
-        uniqs (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset)
+      acc.insert f (collectFun fd body (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors (sigs.jUniqs.getD f .leaf))
     | _, _ => acc
 
 /-! ## Soundness -/
@@ -330,25 +327,23 @@ end
 /-- **Soundness of the classification** (the counterpart of `ArrayUniq.collectFun_sound`): the
 classification of a body satisfies `UniqDecsOk` from the function's entry set, unconditionally. -/
 theorem collectFun_sound (fd : Fir.Fun) (body : Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (selfBorrows : List Bool := [])
+    (selfBorrows : List Bool := [])
     (uniqs : UniqSigs := .leaf) (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) :
+    (ctors : List Lam.CtorInfo := []) (jUniqs : JUniq := .leaf) :
     let U0 := funEntryUniq (fd.params.map (·.1)) selfBorrows selfUniq.1
-    let jUniqs := effectiveJUniq fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset
     UniqDecsOk fd.vars uniqs ctors jUniqs
-      (collectFun fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset) U0 body := by
+      (collectFun fd body selfBorrows uniqs selfUniq ctors jUniqs) U0 body := by
   dsimp only [collectFun]
   exact collectCode_sound _ _ body uniqs ctors _ .leaf _ (fun _ h => h)
 
 private theorem foldl_collectProgram_get?_not_mem (F : Fir.Program)
     (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (allowUniqReset : Bool) (fs : List Nat) (acc : ProgramUniqDecs) {f : Nat} (hnot : f ∉ fs) :
+    (sigs : OwnSigs) (fs : List Nat) (acc : ProgramUniqDecs) {f : Nat} (hnot : f ∉ fs) :
     (fs.foldl (init := acc) fun m g =>
       match F.fun? g, bodies.get? g with
       | some fd, some body =>
-        m.insert g (collectFun fd body borrows (borrows.getD g [])
-          uniqs (uniqs.getD g ([], false)) F.ctors F.known allowUniqReset)
+        m.insert g (collectFun fd body (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) F.ctors (sigs.jUniqs.getD g .leaf))
       | _, _ => m).get? f = acc.get? f := by
   induction fs generalizing acc with
   | nil => rfl
@@ -362,70 +357,69 @@ private theorem foldl_collectProgram_get?_not_mem (F : Fir.Program)
 
 private theorem foldl_collectProgram_get? (F : Fir.Program)
     (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (allowUniqReset : Bool) (fs : List Nat) (hnodup : fs.Nodup) (acc : ProgramUniqDecs)
+    (sigs : OwnSigs) (fs : List Nat) (hnodup : fs.Nodup) (acc : ProgramUniqDecs)
     {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
     (hmem : f ∈ fs) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
     (fs.foldl (init := acc) fun m g =>
       match F.fun? g, bodies.get? g with
       | some fd', some body' =>
-        m.insert g (collectFun fd' body' borrows (borrows.getD g [])
-          uniqs (uniqs.getD g ([], false)) F.ctors F.known allowUniqReset)
+        m.insert g (collectFun fd' body' (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) F.ctors (sigs.jUniqs.getD g .leaf))
       | _, _ => m).get? f =
-      some (collectFun fd body borrows (borrows.getD f [])
-        uniqs (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset) := by
+      some (collectFun fd body (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors (sigs.jUniqs.getD f .leaf)) := by
   induction fs generalizing acc with
   | nil => cases hmem
   | cons g rest ih =>
     obtain ⟨hgNot, hrestNd⟩ := List.nodup_cons.mp hnodup
     simp only [List.foldl_cons]
     rcases List.mem_cons.mp hmem with rfl | hmem'
-    · rw [foldl_collectProgram_get?_not_mem F bodies borrows uniqs allowUniqReset rest _ hgNot]
+    · rw [foldl_collectProgram_get?_not_mem F bodies borrows uniqs sigs rest _ hgNot]
       simp only [hfd, hbody, Src.NatMap.get?_insert_self]
     · exact ih hrestNd _ hmem'
 
 /-- Exact per-function lookup in `collectProgram`. -/
 theorem collectProgram_get? (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs)
     {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
     (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
-    (collectProgram F bodies borrows uniqs).get? f =
-      some (collectFun fd body borrows (borrows.getD f [])
-        uniqs (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)) :=
-  foldl_collectProgram_get? F bodies borrows uniqs (!Own.Plain.mapHasEnsureUnique bodies)
+    (collectProgram F bodies borrows uniqs sigs).get? f =
+      some (collectFun fd body (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors (sigs.jUniqs.getD f .leaf)) :=
+  foldl_collectProgram_get? F bodies borrows uniqs sigs
     (List.range F.size) List.nodup_range .leaf (List.mem_range.mpr hf) hfd hbody
 
 /-- **The array lowering's uniqueness facts**: `ArrayUniq.collectProgram`'s unique `set` sites
 (`sets`) and this module's unique releases (`decs`), both replayed from the same checked ownership
-bodies and signatures. Recomputed wherever it is used (the lowering, `verify-exe`'s replay of it,
-`DefAsserts`' count view); never read from a certificate. -/
+bodies and signatures at the join masks of the signature triple `sigs` the checker validated.
+Recomputed wherever it is used (the lowering, `verify-exe`'s replay of it, `DefAsserts`' count
+view); never read from a certificate. -/
 def collectAll (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : ArrayUniq.ProgramUniqSets :=
-  { ArrayUniq.collectProgram F bodies borrows uniqs with
-    decs := collectProgram F bodies borrows uniqs }
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs) : ArrayUniq.ProgramUniqSets :=
+  { ArrayUniq.collectProgram F bodies borrows uniqs sigs with
+    decs := collectProgram F bodies borrows uniqs sigs }
 
 theorem collectAll_sets (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) :
-    (collectAll F bodies borrows uniqs).sets = (ArrayUniq.collectProgram F bodies borrows uniqs).sets :=
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs) :
+    (collectAll F bodies borrows uniqs sigs).sets =
+      (ArrayUniq.collectProgram F bodies borrows uniqs sigs).sets :=
   rfl
 
 /-- Program-level soundness of the release classification (the counterpart of
 `ArrayUniq.collectProgram_sound`): from each function's entry set, `UniqDecsOk` holds over its
 body, unconditionally. -/
 theorem collectAll_sound (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs)
     {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
     (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
-    let allowUniqReset := !Own.Plain.mapHasEnsureUnique bodies
     let U0 := funEntryUniq (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
-    let jUniqs := effectiveJUniq fd body borrows (borrows.getD f []) uniqs
-      (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset
-    UniqDecsOk fd.vars uniqs F.ctors jUniqs
-      ((collectAll F bodies borrows uniqs).decs.getD f .leaf) U0 body := by
-  have hget := collectProgram_get? F bodies borrows uniqs hf hfd hbody
-  have hget' : (collectAll F bodies borrows uniqs).decs.get? f = some _ := hget
+    UniqDecsOk fd.vars uniqs F.ctors (sigs.jUniqs.getD f .leaf)
+      ((collectAll F bodies borrows uniqs sigs).decs.getD f .leaf) U0 body := by
+  have hget := collectProgram_get? F bodies borrows uniqs sigs hf hfd hbody
+  have hget' : (collectAll F bodies borrows uniqs sigs).decs.get? f = some _ := hget
   simp only [Src.NatMap.getD, hget', Option.getD_some]
-  exact collectFun_sound fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-    F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
+  exact collectFun_sound fd body (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+    F.ctors (sigs.jUniqs.getD f .leaf)
 
 /-- At a classified release, the released variable is an immediate or statically unique: the
 fact the lowering's specification consumes, from `UniqDecsOk` at a `dec x` and `ArrayUniq.UOk`. -/

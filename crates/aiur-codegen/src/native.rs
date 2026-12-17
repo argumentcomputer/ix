@@ -1,18 +1,23 @@
 //! Rust source for a native kernel.
 //!
-//! Each function becomes a Rust function over a local register array, so
-//! registers written on several paths (match arms joining into shared result
-//! registers, overwrites, simultaneous copies) keep their bytecode semantics
-//! without SSA conversion. Control flow is forward-only, which the checker
-//! enforces; it is emitted as a dispatch loop over basic blocks. A block
-//! starts at entry 0, at every branch or jump target and at every entry with
-//! several predecessors; every other entry has exactly one predecessor, the
-//! fall-through of the entry before it, and is emitted inline after it. No
-//! block is duplicated.
+//! Each function is lowered through [`crate::opt::optimize_function`] (forward
+//! constant propagation, path refinement, algebraic simplification, dead-code
+//! elimination, dead-destination division lowering, switch collapsing,
+//! read-only input promotion, and exact backward-liveness register compaction)
+//! and emitted over a compacted local register array. Forward-only (acyclic)
+//! CFGs are emitted directly as structured dominator-tree labeled blocks
+//! (`'b_j: { ... }`, `break 'b_j;`) with zero block duplication and no state-
+//! machine dispatch loop; cyclic CFGs fall back to a `match s` loop.
+use crate::opt::{
+  DomLayout, OptBlock, OptFunction, OptOp, OptTerm, PrefetchSpec, Val,
+  block_early_prefetches, call_wrapper_entry_prefetches, compute_heavy_callees,
+  compute_stack_plan, optimize_function, spec_same_target,
+};
 use aiur::bytecode::Binary;
 use aiur::native::{
   DirectHint, DirectIoRead, NativeFunction, NativeOp, NativePlan,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 pub(crate) struct Kernel<'a> {
@@ -60,29 +65,72 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
       Some(cs) => format!("p{}::f_{id}", id / cs),
       None => format!("f_{id}"),
     };
-    let _ = writeln!(
-      s,
-      "{id} => {{ let a: [B::Element; {n}] = args.try_into().expect(\"argument width\"); \
-       let o = {target}::<B>(rt, row, a)?; output.extend_from_slice(&o); }}",
-      n = f.inputs
-    );
+    let (n, m) = (f.inputs, f.outputs);
+    let _ = match m {
+      0 => writeln!(
+        s,
+        "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
+         {target}::<B>(rt, row, a)?; }}"
+      ),
+      1 => writeln!(
+        s,
+        "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
+         let o = {target}::<B>(rt, row, a)?; output.push(o); }}"
+      ),
+      _ => writeln!(
+        s,
+        "{id} => {{ let a: &[B::Element; {n}] = args.try_into().expect(\"argument width\"); \
+         let mut o = [rt.field().zero(); {m}]; {target}::<B>(rt, row, a, &mut o)?; \
+         output.extend_from_slice(&o); }}"
+      ),
+    };
   }
   s.push_str("_ => unreachable!(\"unknown function\"),\n}\nOk(())\n}\n}\n");
+  // Shared cold helpers kept out-of-line so hot blocks stay compact and
+  // LLVM treats fallback/failure paths as cold.
+  s.push_str(
+    "#[cold]\n#[inline(never)]\n#[allow(dead_code)]\n\
+     fn map_slow<B: FieldBackend<Word = u64>, const N: usize, const M: usize>(\
+     rt: &mut Runtime<'_, B>, id: usize, pc: usize, map: usize, \
+     args: &[B::Element; N]) -> Result<[B::Element; M], Failed> {\n\
+     let mut o = [rt.field().zero(); M];\n\
+     rt.map(id, pc, map, args, &mut o)?;\n\
+     Ok(o)\n}\n\
+     #[cold]\n#[inline(never)]\n#[allow(dead_code)]\n\
+     fn map_slow_unit<B: FieldBackend<Word = u64>, const N: usize>(\
+     rt: &mut Runtime<'_, B>, id: usize, pc: usize, map: usize, \
+     args: &[B::Element; N]) -> Result<(), Failed> {\n\
+     rt.map(id, pc, map, args, &mut [])\n}\n\
+     #[cold]\n#[inline(never)]\n#[allow(dead_code)]\n\
+     fn fail_assert_scalar<B: FieldBackend<Word = u64>>(\
+     rt: &mut Runtime<'_, B>, id: usize, pc: usize, message: &str, \
+     lv: B::Element, rv: B::Element) -> Failed {\n\
+     let fd = rt.field();\n\
+     let l = fd.to_u64(lv);\n\
+     let r = fd.to_u64(rv);\n\
+     let m = format!(\"{message} (got=0x{l:x} ({l}), expected=0x{r:x} ({r}))\");\n\
+     rt.fail(id, pc, &m)\n}\n\
+     #[cold]\n#[inline(never)]\n#[allow(dead_code)]\n\
+     fn fail_assert_word<B: FieldBackend<Word = u64>>(\
+     rt: &mut Runtime<'_, B>, id: usize, pc: usize, message: &str, \
+     idx: usize, lv: B::Element, rv: B::Element) -> Failed {\n\
+     let fd = rt.field();\n\
+     let l = fd.to_u64(lv);\n\
+     let r = fd.to_u64(rv);\n\
+     let m = format!(\"{message} (word {idx}: got=0x{l:x} ({l}), expected=0x{r:x} ({r}))\");\n\
+     rt.fail(id, pc, &m)\n}\n",
+  );
   let closed = closed_forms(k.program);
-  let compacted: Vec<std::borrow::Cow<'_, NativeFunction>> = k
+  let optimized: Vec<OptFunction> = k
     .plan
     .functions
     .iter()
-    .map(|f| {
-      if f.registers > COMPACT_REGISTERS_THRESHOLD {
-        std::borrow::Cow::Owned(compact_registers(f))
-      } else {
-        std::borrow::Cow::Borrowed(f)
-      }
-    })
+    .map(|f| optimize_function(f, k.plan.modulus, n_fns, &closed))
     .collect();
+  let stack_plan = compute_stack_plan(&optimized);
+  let is_heavy = compute_heavy_callees(&optimized, &stack_plan);
   if let Some(cs) = chunk_size {
-    for (chunk_idx, chunk) in compacted.chunks(cs).enumerate() {
+    for (chunk_idx, chunk) in optimized.chunks(cs).enumerate() {
       let base = chunk_idx * cs;
       let _ = writeln!(
         s,
@@ -92,9 +140,23 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
          #[allow(unused_imports)]\n\
          use ::aiur::field::FieldBackend;"
       );
-      for (offset, f) in chunk.iter().enumerate() {
+      for (offset, opt_f) in chunk.iter().enumerate() {
         let id = base + offset;
-        call_wrapper(&mut s, "pub(super) ", id, f);
+        let raw_f = &k.plan.functions[id];
+        let entry_pf = call_wrapper_entry_prefetches(
+          opt_f,
+          stack_plan.skip_grow[id],
+          &is_heavy,
+        );
+        call_wrapper(
+          &mut s,
+          "pub(super) ",
+          id,
+          opt_f,
+          stack_plan.skip_grow[id],
+          stack_plan.red_zone_base[id],
+          &entry_pf,
+        );
         body(
           &mut s,
           "pub(super) ",
@@ -103,72 +165,197 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
           k.plan,
           &closed,
           id,
-          f,
+          raw_f,
+          opt_f,
+          &is_heavy,
+          &entry_pf,
         );
       }
       s.push_str("}\n");
     }
   } else {
-    for (id, f) in compacted.iter().enumerate() {
-      call_wrapper(&mut s, "", id, f);
-      body(&mut s, "", None, k.program, k.plan, &closed, id, f);
+    for (id, opt_f) in optimized.iter().enumerate() {
+      let raw_f = &k.plan.functions[id];
+      let entry_pf = call_wrapper_entry_prefetches(
+        opt_f,
+        stack_plan.skip_grow[id],
+        &is_heavy,
+      );
+      call_wrapper(
+        &mut s,
+        "",
+        id,
+        opt_f,
+        stack_plan.skip_grow[id],
+        stack_plan.red_zone_base[id],
+        &entry_pf,
+      );
+      body(
+        &mut s, "", None, k.program, k.plan, &closed, id, raw_f, opt_f,
+        &is_heavy, &entry_pf,
+      );
     }
   }
   s.push_str("}\n");
   s
 }
 
-fn call_wrapper(s: &mut String, vis: &str, id: usize, f: &NativeFunction) {
-  let (n, m) = (f.inputs, f.outputs);
-  if m <= 8 {
-    let _ = writeln!(
-      s,
-      "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-       {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
-       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
-       let mut o = [rt.field().zero(); {m}];\n\
-       match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, &a, &mut o)? {{\n\
-       None => Ok(o),\n\
-       Some(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
-      regs = f.registers
-    );
-  } else {
-    let _ = writeln!(
-      s,
-      "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-       {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
-       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
-       match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
-       Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
-       rt.read_output({id}, row, &mut o); Ok(o) }}\n\
-       Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
-      regs = f.registers
-    );
+fn emit_wrapper_val(v: Val) -> String {
+  match v {
+    Val::Arg(i) => format!("a[{i}]"),
+    Val::Const(0) => "fd.zero()".into(),
+    Val::Const(1) => "fd.one()".into(),
+    Val::Const(c) => format!("fd.from_canonical_u64({c})"),
+    Val::Reg(_) => unreachable!("wrapper prefetch cannot reference local reg"),
   }
 }
 
-fn regs(list: &[usize]) -> String {
-  list.iter().map(|r| format!("r[{r}]")).collect::<Vec<_>>().join(", ")
+fn emit_wrapper_prefetches(id: usize, specs: &[PrefetchSpec]) -> String {
+  if specs.is_empty() {
+    return String::new();
+  }
+  let needs_fd = specs.iter().any(|sp| match sp {
+    PrefetchSpec::Load { pointer, .. } => matches!(pointer, Val::Const(_)),
+    PrefetchSpec::Call { args, .. } => {
+      args.iter().any(|v| matches!(v, Val::Const(_)))
+    },
+  });
+  let mut p = String::new();
+  if needs_fd {
+    p.push_str("let fd = rt.field();\n");
+  }
+  for spec in specs {
+    match spec {
+      PrefetchSpec::Load { pc, pointer } => {
+        let _ = writeln!(
+          p,
+          "rt.prefetch_load({id}, {pc}, {});",
+          emit_wrapper_val(*pointer)
+        );
+      },
+      PrefetchSpec::Call { function, args } => {
+        let vals = args
+          .iter()
+          .map(|&v| emit_wrapper_val(v))
+          .collect::<Vec<_>>()
+          .join(", ");
+        let _ = writeln!(
+          p,
+          "rt.prefetch_call::<{}>({function}, &[{vals}]);",
+          args.len()
+        );
+      },
+    }
+  }
+  p
 }
 
-fn tests(list: &[(usize, u64)]) -> String {
+fn call_wrapper(
+  s: &mut String,
+  vis: &str,
+  id: usize,
+  f: &OptFunction,
+  skip_grow: bool,
+  red_zone_base: usize,
+  entry_pf: &[PrefetchSpec],
+) {
+  let (n, m) = (f.inputs, f.outputs);
+  let regs = f.registers;
+  let pf = emit_wrapper_prefetches(id, entry_pf);
+  let invoke = |extra_arg: &str| {
+    if skip_grow {
+      format!("f_{id}::<B>(rt, row, a{extra_arg})")
+    } else {
+      format!(
+        "grow({red_zone_base} + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
+         || f_{id}::<B>(rt, row, a{extra_arg}))"
+      )
+    }
+  };
+  match m {
+    0 => {
+      let call = invoke("");
+      let _ = writeln!(
+        s,
+        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         a: &[B::Element; {n}]) -> Result<(), Failed> {{\n\
+         {pf}let mut o = [rt.field().zero(); 0];\n\
+         match rt.begin_or_read::<{n}, 0>(caller, pc, {id}, a, &mut o)? {{\n\
+         None => Ok(()),\n\
+         Some(row) => {call},\n}}\n}}"
+      );
+    },
+    1 => {
+      let call = invoke("");
+      let _ = writeln!(
+        s,
+        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         a: &[B::Element; {n}]) -> Result<B::Element, Failed> {{\n\
+         {pf}let mut o = [rt.field().zero(); 1];\n\
+         match rt.begin_or_read::<{n}, 1>(caller, pc, {id}, a, &mut o)? {{\n\
+         None => Ok(o[0]),\n\
+         Some(row) => {call},\n}}\n}}"
+      );
+    },
+    2..=8 => {
+      let call = invoke(", o");
+      let _ = writeln!(
+        s,
+        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
+         {pf}match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, a, o)? {{\n\
+         None => Ok(()),\n\
+         Some(row) => {call},\n}}\n}}"
+      );
+    },
+    _ => {
+      let call = invoke(", o");
+      let _ = writeln!(
+        s,
+        "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+         {vis}fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+         a: &[B::Element; {n}], o: &mut [B::Element; {m}]) -> Result<(), Failed> {{\n\
+         {pf}match rt.begin::<{n}, {m}>(caller, pc, {id}, a)? {{\n\
+         Begin::Cached(row) => {{ rt.read_output({id}, row, o); Ok(()) }}\n\
+         Begin::Started(row) => {call},\n}}\n}}"
+      );
+    },
+  }
+}
+
+fn emit_val(v: Val) -> String {
+  match v {
+    Val::Reg(r) => format!("r{r}"),
+    Val::Arg(i) => format!("arg[{i}]"),
+    Val::Const(0) => "fd.zero()".into(),
+    Val::Const(1) => "fd.one()".into(),
+    Val::Const(c) => format!("fd.from_canonical_u64({c})"),
+  }
+}
+
+fn emit_vals(list: &[Val]) -> String {
+  list.iter().map(|&v| emit_val(v)).collect::<Vec<_>>().join(", ")
+}
+
+fn emit_tests(list: &[(Val, u64)]) -> String {
   if list.is_empty() {
     return "true".into();
   }
   list
     .iter()
-    .map(|(r, v)| format!("r[{r}] == fd.from_u64({v})"))
+    .map(|&(v, c)| format!("{} == {}", emit_val(v), emit_val(Val::Const(c))))
     .collect::<Vec<_>>()
     .join(" && ")
 }
 
-fn writes(dest: &[usize], source: &str) -> String {
+fn emit_opt_writes(dest: &[Option<usize>], source: &str) -> String {
   dest
     .iter()
     .enumerate()
-    .map(|(i, d)| format!("r[{d}] = {source}[{i}];"))
+    .filter_map(|(i, d)| d.map(|r| format!("r{r} = {source}[{i}];")))
     .collect::<Vec<_>>()
     .join(" ")
 }
@@ -177,9 +364,10 @@ fn writes(dest: &[usize], source: &str) -> String {
 /// lists every argument tuple once in mixed-radix order (first argument most
 /// significant) and each output column equals one of [`CANDIDATES`] on every
 /// row. Calls then cost arithmetic and one counter increment.
-struct ClosedForm {
-  radix: Vec<u64>,
-  outputs: Vec<&'static str>,
+pub(crate) struct ClosedForm {
+  pub(crate) radix: Vec<u64>,
+  pub(crate) outputs: Vec<&'static str>,
+  pub(crate) eval_fns: Vec<fn(u64, u64) -> u64>,
 }
 
 type Candidate = (&'static str, fn(u64, u64) -> u64);
@@ -242,518 +430,20 @@ fn closed_forms(program: &aiur::Program) -> Vec<Option<ClosedForm>> {
       }
       let columns = outputs.first().map_or(0, Vec::len);
       let mut forms = vec![];
+      let mut eval_fns = vec![];
       for c in 0..columns {
-        let (name, _) = CANDIDATES.iter().find(|(_, f)| {
+        let (name, f) = CANDIDATES.iter().find(|(_, f)| {
           inputs.iter().zip(outputs).all(|(input, output)| {
             output.len() == columns
               && f(input[0], input.get(1).copied().unwrap_or(0)) == output[c]
           })
         })?;
         forms.push(*name);
+        eval_fns.push(*f);
       }
-      Some(ClosedForm { radix, outputs: forms })
+      Some(ClosedForm { radix, outputs: forms, eval_fns })
     })
     .collect()
-}
-
-/// Functions with more virtual registers than this threshold undergo exact
-/// backward-liveness register compaction so large straight-line circuits (such
-/// as `Blake3::compress` with >12K SSA registers) keep their local register
-/// frame inside L1d cache instead of zeroing ~96 KiB per call.
-const COMPACT_REGISTERS_THRESHOLD: usize = 64;
-
-fn op_reads(op: &NativeOp, out: &mut Vec<usize>) {
-  out.clear();
-  match op {
-    NativeOp::Literal { .. }
-    | NativeOp::Jump { .. }
-    | NativeOp::Nop
-    | NativeOp::Fail { .. } => {},
-    NativeOp::Copy { source, .. } => out.extend_from_slice(source),
-    NativeOp::Neg { source, .. } => out.push(*source),
-    NativeOp::Binary { left, right, .. }
-    | NativeOp::PtrEq { left, right, .. } => {
-      out.push(*left);
-      out.push(*right);
-    },
-    NativeOp::Guard { tests, .. } | NativeOp::Branch { tests, .. } => {
-      for &(r, _) in tests {
-        out.push(r);
-      }
-    },
-    NativeOp::Call { args, .. } | NativeOp::Map { args, .. } => {
-      out.extend_from_slice(args);
-    },
-    NativeOp::Store { value, .. } => out.extend_from_slice(value),
-    NativeOp::Load { pointer, .. } => out.push(*pointer),
-    NativeOp::Hint { key, .. } => out.extend_from_slice(key),
-    NativeOp::Assert { left, right, .. } => {
-      out.extend_from_slice(left);
-      out.extend_from_slice(right);
-    },
-    NativeOp::Return { values } => out.extend_from_slice(values),
-  }
-}
-
-fn remap_op(op: &NativeOp, map: &[usize]) -> NativeOp {
-  let m = |r: usize| map[r];
-  let mv = |rs: &[usize]| rs.iter().map(|&r| map[r]).collect();
-  match op {
-    NativeOp::Literal { dest, value } => {
-      NativeOp::Literal { dest: m(*dest), value: *value }
-    },
-    NativeOp::Copy { dest, source } => {
-      NativeOp::Copy { dest: mv(dest), source: mv(source) }
-    },
-    NativeOp::Neg { dest, source } => {
-      NativeOp::Neg { dest: m(*dest), source: m(*source) }
-    },
-    NativeOp::Binary { dest, operator, left, right } => NativeOp::Binary {
-      dest: m(*dest),
-      operator: *operator,
-      left: m(*left),
-      right: m(*right),
-    },
-    NativeOp::Guard { tests, message } => NativeOp::Guard {
-      tests: tests.iter().map(|&(r, v)| (m(r), v)).collect(),
-      message: message.clone(),
-    },
-    NativeOp::Branch { tests, target } => NativeOp::Branch {
-      tests: tests.iter().map(|&(r, v)| (m(r), v)).collect(),
-      target: *target,
-    },
-    NativeOp::Jump { target } => NativeOp::Jump { target: *target },
-    NativeOp::Call { function, args, dest } => {
-      NativeOp::Call { function: *function, args: mv(args), dest: mv(dest) }
-    },
-    NativeOp::Map { function, args, dest } => {
-      NativeOp::Map { function: *function, args: mv(args), dest: mv(dest) }
-    },
-    NativeOp::Store { value, dest } => {
-      NativeOp::Store { value: mv(value), dest: m(*dest) }
-    },
-    NativeOp::Load { pointer, dest } => {
-      NativeOp::Load { pointer: m(*pointer), dest: mv(dest) }
-    },
-    NativeOp::Hint { key, dest } => {
-      NativeOp::Hint { key: mv(key), dest: mv(dest) }
-    },
-    NativeOp::Assert { left, right, message } => NativeOp::Assert {
-      left: mv(left),
-      right: mv(right),
-      message: message.clone(),
-    },
-    NativeOp::Nop => NativeOp::Nop,
-    NativeOp::Return { values } => NativeOp::Return { values: mv(values) },
-    NativeOp::Fail { message } => NativeOp::Fail { message: message.clone() },
-    NativeOp::PtrEq { dest, left, right } => {
-      NativeOp::PtrEq { dest: m(*dest), left: m(*left), right: m(*right) }
-    },
-  }
-}
-
-/// Exact basic-block backward-liveness register compaction.
-///
-/// Preserves bytecode semantics identically for multi-def non-SSA functions,
-/// simultaneous multi-register copies/calls, and any register read before an
-/// explicit write (which remains live from entry 0 so its initial `fd.zero()`
-/// or `f.initial` value is never clobbered).
-fn compact_registers(f: &NativeFunction) -> NativeFunction {
-  let num_regs = f.registers.max(f.inputs);
-  let entries = &f.entries;
-  if entries.is_empty() || num_regs <= f.inputs {
-    return f.clone();
-  }
-
-  // Partition into true single-entry, single-exit CFG basic blocks: a block
-  // starts at entry 0, every branch/jump target, every entry following a
-  // `Branch`, and every entry with `preds != 1`.
-  let mut preds = vec![0usize; entries.len()];
-  let mut targets = vec![false; entries.len()];
-  let mut after_branch = vec![false; entries.len()];
-  for e in entries {
-    if let Some(n) = e.next {
-      preds[n] += 1;
-    }
-    match &e.op {
-      NativeOp::Branch { target, .. } => {
-        preds[*target] += 1;
-        targets[*target] = true;
-        if let Some(n) = e.next {
-          after_branch[n] = true;
-        }
-      },
-      NativeOp::Jump { target } => {
-        preds[*target] += 1;
-        targets[*target] = true;
-      },
-      _ => {},
-    }
-  }
-  let is_leader =
-    |i: usize| i == 0 || targets[i] || after_branch[i] || preds[i] != 1;
-  let mut entry_to_block = vec![usize::MAX; entries.len()];
-  let mut blocks: Vec<Vec<usize>> = Vec::new();
-  for start in (0..entries.len()).filter(|&i| is_leader(i)) {
-    let bid = blocks.len();
-    let mut seq = Vec::new();
-    let mut i = start;
-    loop {
-      entry_to_block[i] = bid;
-      seq.push(i);
-      let e = &entries[i];
-      if matches!(
-        e.op,
-        NativeOp::Branch { .. }
-          | NativeOp::Jump { .. }
-          | NativeOp::Return { .. }
-          | NativeOp::Fail { .. }
-      ) {
-        break;
-      }
-      match e.next {
-        Some(n) if !is_leader(n) => i = n,
-        _ => break,
-      }
-    }
-    blocks.push(seq);
-  }
-
-  let nb = blocks.len();
-  let words = num_regs.div_ceil(64);
-  let mut b_use = vec![vec![0u64; words]; nb];
-  let mut b_def = vec![vec![0u64; words]; nb];
-  let mut b_succs: Vec<[Option<usize>; 2]> = vec![[None, None]; nb];
-  let mut reads = Vec::new();
-
-  for (bid, seq) in blocks.iter().enumerate() {
-    let use_set = &mut b_use[bid];
-    let def_set = &mut b_def[bid];
-    for &idx in seq {
-      let op = &entries[idx].op;
-      op_reads(op, &mut reads);
-      for &r in &reads {
-        let w = r >> 6;
-        let bit = 1u64 << (r & 63);
-        if (def_set[w] & bit) == 0 {
-          use_set[w] |= bit;
-        }
-      }
-      for &d in op_writes(op) {
-        def_set[d >> 6] |= 1u64 << (d & 63);
-      }
-    }
-    let last = &entries[*seq.last().unwrap()];
-    b_succs[bid] = match &last.op {
-      NativeOp::Return { .. } | NativeOp::Fail { .. } => [None, None],
-      NativeOp::Jump { target } => [Some(entry_to_block[*target]), None],
-      NativeOp::Branch { target, .. } => {
-        [Some(entry_to_block[*target]), last.next.map(|n| entry_to_block[n])]
-      },
-      _ => [last.next.map(|n| entry_to_block[n]), None],
-    };
-  }
-
-  // Backward liveness fixed point over basic blocks (converges in 1 pass on
-  // forward-only CFGs).
-  let mut live_in = vec![vec![0u64; words]; nb];
-  let mut live_out = vec![vec![0u64; words]; nb];
-  let mut changed = true;
-  while changed {
-    changed = false;
-    for bid in (0..nb).rev() {
-      let mut out = vec![0u64; words];
-      for succ in b_succs[bid].into_iter().flatten() {
-        let sin = &live_in[succ];
-        for w in 0..words {
-          out[w] |= sin[w];
-        }
-      }
-      let mut inn = vec![0u64; words];
-      let bu = &b_use[bid];
-      let bd = &b_def[bid];
-      for w in 0..words {
-        inn[w] = bu[w] | (out[w] & !bd[w]);
-      }
-      if inn != live_in[bid] || out != live_out[bid] {
-        live_in[bid] = inn;
-        live_out[bid] = out;
-        changed = true;
-      }
-    }
-  }
-
-  // Sparse interference graph + compact active live-set tracking.
-  let mut adj: Vec<Vec<u32>> = vec![Vec::new(); num_regs];
-  let mut add_edge = |a: usize, b: usize| {
-    if a != b {
-      #[allow(clippy::cast_possible_truncation)]
-      {
-        adj[a].push(b as u32);
-        adj[b].push(a as u32);
-      }
-    }
-  };
-
-  // Record first-definition order for greedy coloring (interval-optimal on
-  // straight-line SSA functions like `Blake3::compress`).
-  let mut def_order = Vec::with_capacity(num_regs);
-  let mut seen_def = vec![false; num_regs];
-  let mut record_def = |r: usize| {
-    if !seen_def[r] {
-      seen_def[r] = true;
-      def_order.push(r);
-    }
-  };
-  for r in 0..f.inputs {
-    record_def(r);
-  }
-  for &(r, _) in &f.initial {
-    record_def(r);
-  }
-
-  // All registers live at entry 0 (inputs, live `f.initial`, and any
-  // uninitialized-zero register read before write) mutually interfere so no
-  // initial value is ever overwritten before its use.
-  let mut entry_live: Vec<usize> = (0..f.inputs).collect();
-  for (w, &word) in live_in[0].iter().enumerate() {
-    let mut bits = word;
-    while bits != 0 {
-      let r = (w << 6) + bits.trailing_zeros() as usize;
-      if r >= f.inputs {
-        entry_live.push(r);
-        record_def(r);
-      }
-      bits &= bits - 1;
-    }
-  }
-  for i in 0..entry_live.len() {
-    for j in (i + 1)..entry_live.len() {
-      add_edge(entry_live[i], entry_live[j]);
-    }
-  }
-
-  // Walk entries forward once to record definition order.
-  for seq in &blocks {
-    for &idx in seq {
-      for &d in op_writes(&entries[idx].op) {
-        record_def(d);
-      }
-    }
-  }
-
-  // Walk each basic block backward to add exact def-vs-live_out interferences.
-  let mut live_list: Vec<usize> = Vec::new();
-  let mut live_pos: Vec<u32> = vec![u32::MAX; num_regs];
-  let live_insert = |r: usize, list: &mut Vec<usize>, pos: &mut [u32]| {
-    if pos[r] == u32::MAX {
-      #[allow(clippy::cast_possible_truncation)]
-      {
-        pos[r] = list.len() as u32;
-      }
-      list.push(r);
-    }
-  };
-  let live_remove = |r: usize, list: &mut Vec<usize>, pos: &mut [u32]| {
-    let idx = pos[r];
-    if idx != u32::MAX {
-      let last = list.pop().unwrap();
-      let idx_usize = idx as usize;
-      if idx_usize < list.len() {
-        list[idx_usize] = last;
-        pos[last] = idx;
-      }
-      pos[r] = u32::MAX;
-    }
-  };
-
-  for (bid, seq) in blocks.iter().enumerate() {
-    for &r in &live_list {
-      live_pos[r] = u32::MAX;
-    }
-    live_list.clear();
-    for (w, &word) in live_out[bid].iter().enumerate() {
-      let mut bits = word;
-      while bits != 0 {
-        let r = (w << 6) + bits.trailing_zeros() as usize;
-        live_insert(r, &mut live_list, &mut live_pos);
-        bits &= bits - 1;
-      }
-    }
-    for &idx in seq.iter().rev() {
-      let op = &entries[idx].op;
-      let writes = op_writes(op);
-      for (wi, &d) in writes.iter().enumerate() {
-        for &l in &live_list {
-          add_edge(d, l);
-        }
-        for &d2 in &writes[wi + 1..] {
-          add_edge(d, d2);
-        }
-      }
-      for &d in writes {
-        live_remove(d, &mut live_list, &mut live_pos);
-      }
-      op_reads(op, &mut reads);
-      for &r in &reads {
-        live_insert(r, &mut live_list, &mut live_pos);
-      }
-    }
-  }
-
-  // Greedy lowest-slot coloring with inputs pinned to `0..f.inputs`.
-  let mut color = vec![usize::MAX; num_regs];
-  for (r, slot) in color.iter_mut().enumerate().take(f.inputs) {
-    *slot = r;
-  }
-  let mut used_stamp = vec![0u32; num_regs];
-  let mut stamp = 0u32;
-  let mut max_slot = f.inputs;
-  for &r in &def_order {
-    if color[r] != usize::MAX {
-      continue;
-    }
-    stamp += 1;
-    for &nbr in &adj[r] {
-      let c = color[nbr as usize];
-      if c != usize::MAX {
-        used_stamp[c] = stamp;
-      }
-    }
-    let slot = used_stamp.iter().position(|&s| s != stamp).unwrap();
-    color[r] = slot;
-    max_slot = max_slot.max(slot + 1);
-  }
-  // Any completely unused register gets slot 0 (never referenced in entries).
-  for c in &mut color {
-    if *c == usize::MAX {
-      *c = 0;
-    }
-  }
-
-  // Only keep initial literals that are live at entry 0 (and non-zero, since
-  // `let mut r = [fd.zero(); N]` already zero-initializes every slot).
-  let mut initial = Vec::new();
-  for &(r, v) in &f.initial {
-    let is_live = (live_in[0][r >> 6] & (1u64 << (r & 63))) != 0;
-    if is_live && v != 0 {
-      initial.push((color[r], v));
-    }
-  }
-  let new_entries = entries
-    .iter()
-    .map(|e| aiur::native::NativeEntry {
-      pc: e.pc,
-      instructions: e.instructions,
-      op: remap_op(&e.op, &color),
-      next: e.next,
-    })
-    .collect();
-
-  NativeFunction {
-    name: f.name.clone(),
-    inputs: f.inputs,
-    outputs: f.outputs,
-    registers: max_slot.max(f.inputs),
-    initial,
-    entries: new_entries,
-  }
-}
-
-/// The registers `op` reads, when it is a call, store or load: each one's
-/// first access usually misses the cache (an index bucket, a row or a cell).
-fn miss_reads(op: &NativeOp) -> Option<&[usize]> {
-  match op {
-    NativeOp::Call { args, .. } => Some(args),
-    NativeOp::Store { value, .. } => Some(value),
-    NativeOp::Load { pointer, .. } => Some(std::slice::from_ref(pointer)),
-    _ => None,
-  }
-}
-
-/// The registers `op` writes.
-fn op_writes(op: &NativeOp) -> &[usize] {
-  match op {
-    NativeOp::Literal { dest, .. }
-    | NativeOp::Neg { dest, .. }
-    | NativeOp::Binary { dest, .. }
-    | NativeOp::PtrEq { dest, .. }
-    | NativeOp::Store { dest, .. } => std::slice::from_ref(dest),
-    NativeOp::Copy { dest, .. }
-    | NativeOp::Call { dest, .. }
-    | NativeOp::Map { dest, .. }
-    | NativeOp::Load { dest, .. }
-    | NativeOp::Hint { dest, .. } => dest,
-    _ => &[],
-  }
-}
-
-/// The calls, stores and loads of the block at `start` whose first access
-/// can be prefetched before another one runs: those whose operands are
-/// final before an earlier call, store or load of the block. Each is keyed
-/// by the entry after which its operands are final (`None`: the block's
-/// start), where its prefetch is emitted, so the misses of independent
-/// accesses overlap instead of following one another.
-fn early_prefetches(
-  entries: &[aiur::native::NativeEntry],
-  start: usize,
-  leader: impl Fn(usize) -> bool,
-) -> std::collections::BTreeMap<Option<usize>, Vec<usize>> {
-  let mut block = vec![];
-  let mut i = start;
-  loop {
-    block.push(i);
-    let e = &entries[i];
-    if matches!(
-      e.op,
-      NativeOp::Jump { .. } | NativeOp::Return { .. } | NativeOp::Fail { .. }
-    ) {
-      break;
-    }
-    match e.next {
-      Some(n) if !leader(n) => i = n,
-      _ => break,
-    }
-  }
-  let mut early = std::collections::BTreeMap::<_, Vec<_>>::new();
-  // The position after which each register was last written, and the
-  // position of the last call, store or load.
-  let mut written = std::collections::HashMap::new();
-  let mut last_miss = None;
-  for (position, &i) in block.iter().enumerate() {
-    let op = &entries[i].op;
-    if let Some(reads) = miss_reads(op) {
-      let ready = reads.iter().filter_map(|r| written.get(r)).copied().max();
-      if last_miss.is_some_and(|miss| ready.is_none_or(|ready| ready < miss)) {
-        early.entry(ready.map(|p: usize| block[p])).or_default().push(i);
-      }
-      last_miss = Some(position);
-    }
-    for &r in op_writes(op) {
-      written.insert(r, position);
-    }
-  }
-  early
-}
-
-/// Emit the prefetch of `e`'s first access.
-fn prefetch(s: &mut String, id: usize, e: &aiur::native::NativeEntry) {
-  let pc = e.pc;
-  let _ = match &e.op {
-    NativeOp::Call { function, args, .. } => writeln!(
-      s,
-      "rt.prefetch_call::<{}>({function}, &[{}]);",
-      args.len(),
-      regs(args)
-    ),
-    NativeOp::Store { value, .. } => {
-      writeln!(s, "rt.prefetch_store::<{}>(&[{}]);", value.len(), regs(value))
-    },
-    NativeOp::Load { pointer, .. } => {
-      writeln!(s, "rt.prefetch_load({id}, {pc}, r[{pointer}]);")
-    },
-    _ => Ok(()),
-  };
 }
 
 struct Blake3CompressDirect {
@@ -1159,6 +849,7 @@ fn detect_blake3_compress_direct(
   })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn body(
   s: &mut String,
   vis: &str,
@@ -1167,21 +858,25 @@ fn body(
   plan: &NativePlan,
   closed: &[Option<ClosedForm>],
   id: usize,
-  f: &NativeFunction,
+  raw_f: &NativeFunction,
+  opt_f: &OptFunction,
+  is_heavy: &[bool],
+  entry_pf: &[PrefetchSpec],
 ) {
   if let Some(fast) =
-    detect_blake3_compress_direct(program, plan, closed, id, f)
+    detect_blake3_compress_direct(program, plan, closed, id, raw_f)
   {
     let _ = writeln!(
       s,
       "#[inline(never)]\n\
        #[allow(non_snake_case, clippy::all)]\n\
-       {vis}fn f_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: [B::Element; 106]) \
-       -> Result<[B::Element; 32], Failed> {{\n\
-       if let Some(o) = rt.blake3_compress_direct({id}, row, {ret_pc}, {total_ic}, {range_map}, {xor_map}, {rot4_map}, {rot7_map}, &a)? {{\n\
-       return Ok(o);\n\
+       {vis}fn f_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: &[B::Element; 106], out: &mut [B::Element; 32]) \
+       -> Result<(), Failed> {{\n\
+       if let Some(res) = rt.blake3_compress_direct({id}, row, {ret_pc}, {total_ic}, {range_map}, {xor_map}, {rot4_map}, {rot7_map}, a)? {{\n\
+       *out = res;\n\
+       return Ok(());\n\
        }}\n\
-       f_{id}_slow::<B>(rt, row, a)\n\
+       f_{id}_slow::<B>(rt, row, a, out)\n\
        }}",
       ret_pc = fast.ret_pc,
       total_ic = fast.total_ic,
@@ -1190,7 +885,7 @@ fn body(
       rot4_map = fast.rot4_map,
       rot7_map = fast.rot7_map,
     );
-    emit_body(
+    emit_opt_body(
       s,
       "",
       &format!("f_{id}_slow"),
@@ -1200,11 +895,13 @@ fn body(
       plan,
       closed,
       id,
-      f,
+      opt_f,
+      is_heavy,
+      entry_pf,
     );
     return;
   }
-  emit_body(
+  emit_opt_body(
     s,
     vis,
     &format!("f_{id}"),
@@ -1214,12 +911,885 @@ fn body(
     plan,
     closed,
     id,
-    f,
+    opt_f,
+    is_heavy,
+    entry_pf,
   );
 }
 
+struct EmitCtx<'a> {
+  id: usize,
+  functions: usize,
+  chunk_size: Option<usize>,
+  source_code: &'a [aiur::bytecode::Instruction],
+  closed: &'a [Option<ClosedForm>],
+  opt: &'a OptFunction,
+  is_heavy: &'a [bool],
+  entry_pf: &'a [PrefetchSpec],
+  use_ic_var: bool,
+}
+
+impl<'a> EmitCtx<'a> {
+  fn helper_prefix(&self) -> &'static str {
+    if self.chunk_size.is_some() { "super::" } else { "" }
+  }
+
+  fn callee_path(&self, function: usize) -> String {
+    match self.chunk_size {
+      Some(cs) => format!("super::p{}::c_{function}", function / cs),
+      None => format!("c_{function}"),
+    }
+  }
+
+  fn closed_map_info(&self, op: &OptOp) -> Option<(usize, u64)> {
+    match op {
+      OptOp::Map { function, .. } | OptOp::BumpTally { function, .. } => {
+        let form = self
+          .closed
+          .get((*function).checked_sub(self.functions)?)?
+          .as_ref()?;
+        Some((*function, form.radix.iter().product::<u64>()))
+      },
+      _ => None,
+    }
+  }
+
+  fn is_closed_map(&self, function: usize) -> bool {
+    function
+      .checked_sub(self.functions)
+      .and_then(|idx| self.closed.get(idx))
+      .is_some_and(Option::is_some)
+  }
+
+  fn is_fail_block(&self, bid: usize) -> bool {
+    matches!(
+      self.opt.blocks[bid].term,
+      OptTerm::Fail { .. } | OptTerm::EndOfFunction { .. }
+    )
+  }
+
+  fn is_tiny_leaf(&self, bid: usize) -> bool {
+    let b = &self.opt.blocks[bid];
+    b.ops.is_empty()
+      && matches!(
+        b.term,
+        OptTerm::Fail { .. }
+          | OptTerm::EndOfFunction { .. }
+          | OptTerm::Return { .. }
+      )
+  }
+
+  fn ic_expr(&self, block_ic: u64) -> String {
+    if !self.use_ic_var {
+      format!("{block_ic}")
+    } else if block_ic == 0 {
+      "ic".into()
+    } else {
+      format!("ic + {block_ic}")
+    }
+  }
+}
+
+fn op_scratch_width(ctx: &EmitCtx<'_>, op: &OptOp) -> Option<usize> {
+  match op {
+    OptOp::Call { dest, .. } if dest.len() >= 2 => Some(dest.len()),
+    OptOp::Load { dest, .. } => Some(dest.len()),
+    OptOp::Map { function, dest, .. }
+      if !ctx.is_closed_map(*function) && !dest.is_empty() =>
+    {
+      Some(dest.len())
+    },
+    OptOp::Hint { pc, key, dest } if !dest.is_empty() => {
+      let direct = ctx
+        .source_code
+        .get(*pc)
+        .and_then(DirectHint::match_instruction)
+        .is_some_and(|d| key.len() == d.inputs() && dest.len() == d.outputs());
+      let io = ctx
+        .source_code
+        .get(*pc)
+        .and_then(DirectIoRead::match_instruction)
+        .is_some_and(|d| key.len() == 2 && dest.len() == d.outputs());
+      (!direct && !io).then_some(dest.len())
+    },
+    _ => None,
+  }
+}
+
+fn ensure_out_buf(
+  s: &mut String,
+  reused: &BTreeSet<usize>,
+  declared: &mut BTreeSet<usize>,
+  width: usize,
+) -> Option<String> {
+  if reused.contains(&width) {
+    if declared.insert(width) {
+      let _ = writeln!(s, "let mut o_{width} = [fd.zero(); {width}];");
+    }
+    Some(format!("o_{width}"))
+  } else {
+    None
+  }
+}
+
+fn emit_prefetch_spec(s: &mut String, id: usize, spec: &PrefetchSpec) {
+  let _ = match spec {
+    PrefetchSpec::Load { pc, pointer } => {
+      writeln!(s, "rt.prefetch_load({id}, {pc}, {});", emit_val(*pointer))
+    },
+    PrefetchSpec::Call { function, args } => writeln!(
+      s,
+      "rt.prefetch_call::<{}>({function}, &[{}]);",
+      args.len(),
+      emit_vals(args)
+    ),
+  };
+}
+
+fn emit_op(
+  ctx: &EmitCtx<'_>,
+  s: &mut String,
+  op: &OptOp,
+  reused_bufs: &BTreeSet<usize>,
+  declared_bufs: &mut BTreeSet<usize>,
+) {
+  let id = ctx.id;
+  let hp = ctx.helper_prefix();
+  match op {
+    OptOp::Assign { dest, value } => {
+      let _ = writeln!(s, "r{dest} = {};", emit_val(*value));
+    },
+    OptOp::Copy { dest, source } => {
+      let mut has_conflict = false;
+      for (i, &d) in dest.iter().enumerate() {
+        if dest[i + 1..].contains(&d) || source.contains(&Val::Reg(d)) {
+          has_conflict = true;
+          break;
+        }
+      }
+      if !has_conflict {
+        for (&d, &v) in dest.iter().zip(source) {
+          let _ = writeln!(s, "r{d} = {};", emit_val(v));
+        }
+      } else {
+        let writes = dest
+          .iter()
+          .enumerate()
+          .map(|(i, d)| format!("r{d} = t[{i}];"))
+          .collect::<Vec<_>>()
+          .join(" ");
+        let _ = writeln!(s, "{{ let t = [{}]; {writes} }}", emit_vals(source));
+      }
+    },
+    OptOp::Neg { dest, source } => {
+      let _ = writeln!(s, "r{dest} = fd.neg({});", emit_val(*source));
+    },
+    OptOp::Binary { dest, operator, left, right } => {
+      let l = emit_val(*left);
+      let r = emit_val(*right);
+      let _ = match operator {
+        Binary::Add => writeln!(s, "r{dest} = fd.add({l}, {r});"),
+        Binary::Sub => writeln!(s, "r{dest} = fd.sub({l}, {r});"),
+        Binary::Mul => writeln!(s, "r{dest} = fd.mul({l}, {r});"),
+        Binary::Div => unreachable!("Div is represented by OptOp::Div"),
+      };
+    },
+    OptOp::Div { pc, dest, left, right } => {
+      let _ = writeln!(
+        s,
+        "r{dest} = rt.divide({id}, {pc}, {}, {})?;",
+        emit_val(*left),
+        emit_val(*right)
+      );
+    },
+    OptOp::CheckNonZero { pc, value } => {
+      let _ = writeln!(
+        s,
+        "if {} == fd.zero() {{ return Err(rt.fail({id}, {pc}, \"division by zero\")); }}",
+        emit_val(*value)
+      );
+    },
+    OptOp::CheckNe { pc, left, right } => {
+      let _ = writeln!(
+        s,
+        "if {} == {} {{ return Err(rt.fail({id}, {pc}, \"division by zero\")); }}",
+        emit_val(*left),
+        emit_val(*right)
+      );
+    },
+    OptOp::PtrEq { dest, left, right } => {
+      let _ = writeln!(
+        s,
+        "r{dest} = fd.from_canonical_u64(u64::from({} == {}));",
+        emit_val(*left),
+        emit_val(*right)
+      );
+    },
+    OptOp::Guard { pc, tests, message } => {
+      if !tests.is_empty() {
+        let _ = writeln!(
+          s,
+          "if !({}) {{ return Err(rt.fail({id}, {pc}, {message:?})); }}",
+          emit_tests(tests)
+        );
+      }
+    },
+    OptOp::Call { pc, function, args, dest } => {
+      debug_assert!(*function < ctx.functions);
+      let callee = ctx.callee_path(*function);
+      match dest.len() {
+        0 => {
+          let _ = writeln!(
+            s,
+            "{callee}::<B>(rt, {id}, {pc}, &[{}])?;",
+            emit_vals(args)
+          );
+        },
+        1 => {
+          if let Some(d) = dest[0] {
+            let _ = writeln!(
+              s,
+              "r{d} = {callee}::<B>(rt, {id}, {pc}, &[{}])?;",
+              emit_vals(args)
+            );
+          } else {
+            let _ = writeln!(
+              s,
+              "let _ = {callee}::<B>(rt, {id}, {pc}, &[{}])?;",
+              emit_vals(args)
+            );
+          }
+        },
+        m => {
+          if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m) {
+            let w = emit_opt_writes(dest, &buf);
+            let _ = writeln!(
+              s,
+              "{callee}::<B>(rt, {id}, {pc}, &[{}], &mut {buf})?; {w}",
+              emit_vals(args)
+            );
+          } else {
+            let w = emit_opt_writes(dest, "o");
+            let _ = writeln!(
+              s,
+              "{{ let mut o = [fd.zero(); {m}]; {callee}::<B>(rt, {id}, {pc}, &[{}], &mut o)?; {w} }}",
+              emit_vals(args)
+            );
+          }
+        },
+      }
+    },
+    OptOp::BumpTally { function, row } => {
+      let _ = writeln!(s, "t_{function}.bump({row});");
+    },
+    OptOp::Map { pc, function, args, dest } if ctx.is_closed_map(*function) => {
+      let form = ctx.closed[*function - ctx.functions].as_ref().unwrap();
+      let names = ["a", "b"];
+      let mut code = String::from("{ ");
+      for (name, &arg) in names.iter().zip(args) {
+        match arg {
+          Val::Const(c) => {
+            let _ = write!(code, "let {name} = {c}u64; ");
+          },
+          _ => {
+            let _ = write!(code, "let {name} = fd.to_u64({}); ", emit_val(arg));
+          },
+        }
+      }
+      let bounds = if form.radix.len() == 2
+        && form.radix[0] == form.radix[1]
+        && form.radix[0].is_power_of_two()
+      {
+        format!("(a | b) < {}", form.radix[0])
+      } else {
+        names
+          .iter()
+          .zip(&form.radix)
+          .map(|(n, d)| format!("{n} < {d}"))
+          .collect::<Vec<_>>()
+          .join(" && ")
+      };
+      let row = if form.radix.len() == 2 && form.radix[1].is_power_of_two() {
+        format!("((a << {}) | b)", form.radix[1].trailing_zeros())
+      } else {
+        names
+          .iter()
+          .zip(&form.radix)
+          .skip(1)
+          .fold(String::from("a"), |row, (n, d)| format!("({row}) * {d} + {n}"))
+      };
+      let _ =
+        write!(code, "if {bounds} {{ t_{function}.bump(({row}) as usize); ");
+      if args.len() == 1 {
+        code.push_str("let b = 0u64; ");
+      }
+      for (d_opt, expr) in dest.iter().zip(&form.outputs) {
+        if let Some(d) = *d_opt {
+          let _ = write!(code, "r{d} = fd.from_canonical_u64({expr}); ");
+        }
+      }
+      if dest.is_empty() {
+        let _ = write!(
+          code,
+          "}} else {{ {hp}map_slow_unit::<B, {}>(rt, {id}, {pc}, {function}, &[{}])?; }} }}",
+          args.len(),
+          emit_vals(args)
+        );
+      } else {
+        let w = emit_opt_writes(dest, "o");
+        if w.is_empty() {
+          let _ = write!(
+            code,
+            "}} else {{ let _ = {hp}map_slow::<B, {}, {}>(rt, {id}, {pc}, {function}, &[{}])?; }} }}",
+            args.len(),
+            dest.len(),
+            emit_vals(args)
+          );
+        } else {
+          let _ = write!(
+            code,
+            "}} else {{ let o = {hp}map_slow::<B, {}, {}>(rt, {id}, {pc}, {function}, &[{}])?; {w} }} }}",
+            args.len(),
+            dest.len(),
+            emit_vals(args)
+          );
+        }
+      }
+      let _ = writeln!(s, "{code}");
+    },
+    OptOp::Map { pc, function, args, dest } => {
+      if dest.is_empty() {
+        let _ = writeln!(
+          s,
+          "rt.map({id}, {pc}, {function}, &[{}], &mut [])?;",
+          emit_vals(args)
+        );
+      } else {
+        let m = dest.len();
+        if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m) {
+          let w = emit_opt_writes(dest, &buf);
+          let _ = writeln!(
+            s,
+            "rt.map({id}, {pc}, {function}, &[{}], &mut {buf})?; {w}",
+            emit_vals(args)
+          );
+        } else {
+          let w = emit_opt_writes(dest, "o");
+          let _ = writeln!(
+            s,
+            "{{ let mut o = [fd.zero(); {m}]; rt.map({id}, {pc}, {function}, &[{}], &mut o)?; {w} }}",
+            emit_vals(args)
+          );
+        }
+      }
+    },
+    OptOp::Store { pc, value, dest } => {
+      if let Some(d) = *dest {
+        let _ = writeln!(
+          s,
+          "r{d} = rt.store::<{}>({id}, {pc}, &[{}])?;",
+          value.len(),
+          emit_vals(value)
+        );
+      } else {
+        let _ = writeln!(
+          s,
+          "let _ = rt.store::<{}>({id}, {pc}, &[{}])?;",
+          value.len(),
+          emit_vals(value)
+        );
+      }
+    },
+    OptOp::Load { pc, pointer, dest } => {
+      let m = dest.len();
+      if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m) {
+        let w = emit_opt_writes(dest, &buf);
+        let _ = writeln!(
+          s,
+          "rt.load::<{m}>({id}, {pc}, {}, &mut {buf})?; {w}",
+          emit_val(*pointer)
+        );
+      } else {
+        let w = emit_opt_writes(dest, "o");
+        let _ = writeln!(
+          s,
+          "{{ let mut o = [fd.zero(); {m}]; rt.load::<{m}>({id}, {pc}, {}, &mut o)?; {w} }}",
+          emit_val(*pointer)
+        );
+      }
+    },
+    OptOp::Hint { pc, key, dest } => {
+      if let Some(direct) = ctx
+        .source_code
+        .get(*pc)
+        .and_then(DirectHint::match_instruction)
+        .filter(|d| key.len() == d.inputs() && dest.len() == d.outputs())
+      {
+        let method = direct.runtime_method();
+        let w = emit_opt_writes(dest, "o");
+        if w.is_empty() {
+          let _ = writeln!(
+            s,
+            "let _ = rt.{method}({id}, {pc}, &[{}])?;",
+            emit_vals(key)
+          );
+        } else {
+          let _ = writeln!(
+            s,
+            "{{ let o = rt.{method}({id}, {pc}, &[{}])?; {w} }}",
+            emit_vals(key)
+          );
+        }
+      } else if let Some(io) = ctx
+        .source_code
+        .get(*pc)
+        .and_then(DirectIoRead::match_instruction)
+        .filter(|d| key.len() == 2 && dest.len() == d.outputs())
+      {
+        let out_len = io.outputs();
+        let w = emit_opt_writes(dest, "o");
+        if w.is_empty() {
+          let _ = writeln!(
+            s,
+            "let _ = rt.hint_io_read::<{out_len}>({id}, {pc}, &[{}])?;",
+            emit_vals(key)
+          );
+        } else {
+          let _ = writeln!(
+            s,
+            "{{ let o = rt.hint_io_read::<{out_len}>({id}, {pc}, &[{}])?; {w} }}",
+            emit_vals(key)
+          );
+        }
+      } else if dest.is_empty() {
+        let _ =
+          writeln!(s, "rt.hint({id}, {pc}, &[{}], &mut [])?;", emit_vals(key));
+      } else {
+        let m = dest.len();
+        if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m) {
+          let w = emit_opt_writes(dest, &buf);
+          let _ = writeln!(
+            s,
+            "rt.hint({id}, {pc}, &[{}], &mut {buf})?; {w}",
+            emit_vals(key)
+          );
+        } else {
+          let w = emit_opt_writes(dest, "o");
+          let _ = writeln!(
+            s,
+            "{{ let mut o = [fd.zero(); {m}]; rt.hint({id}, {pc}, &[{}], &mut o)?; {w} }}",
+            emit_vals(key)
+          );
+        }
+      }
+    },
+    OptOp::Assert { pc, total_len, pairs, message } => {
+      if *total_len == 1 {
+        if let &[(0, a, b)] = pairs.as_slice() {
+          let la = emit_val(a);
+          let rb = emit_val(b);
+          let _ = writeln!(
+            s,
+            "if {la} != {rb} {{ return Err({hp}fail_assert_scalar::<B>(rt, {id}, {pc}, {message:?}, {la}, {rb})); }}"
+          );
+        }
+      } else if !pairs.is_empty() {
+        for &(idx, a, b) in pairs {
+          let la = emit_val(a);
+          let rb = emit_val(b);
+          let _ = writeln!(
+            s,
+            "if {la} != {rb} {{ return Err({hp}fail_assert_word::<B>(rt, {id}, {pc}, {message:?}, {idx}, {la}, {rb})); }}"
+          );
+        }
+      }
+    },
+  }
+}
+
+/// Check if the last op in `block.ops` directly produces `block.term`'s
+/// `Return` values and can write straight into `out` (or return directly for
+/// width 1) without going through `r[..]` or a temporary scratch buffer.
+fn can_tail_forward_return(ctx: &EmitCtx<'_>, block: &OptBlock) -> bool {
+  let OptTerm::Return { values, .. } = &block.term else {
+    return false;
+  };
+  let Some(last) = block.ops.last() else {
+    return false;
+  };
+  let m = values.len();
+  if m == 0 {
+    return false;
+  }
+  let matches_1to1 = |dest: &[Option<usize>]| -> bool {
+    dest.len() == m
+      && dest
+        .iter()
+        .zip(values)
+        .all(|(&d, &v)| d.is_some_and(|r| v == Val::Reg(r)))
+  };
+  match last {
+    OptOp::Call { dest, .. } => matches_1to1(dest),
+    OptOp::Load { dest, .. } | OptOp::Hint { dest, .. } if m >= 2 => {
+      matches_1to1(dest)
+    },
+    OptOp::Map { function, dest, .. }
+      if m >= 2 && !ctx.is_closed_map(*function) =>
+    {
+      matches_1to1(dest)
+    },
+    _ => false,
+  }
+}
+
+/// Emit `block.ops` (plus tail-forwarded `Return` if applicable). Returns
+/// `true` if `block.term` was already emitted by tail-return forwarding.
+fn emit_block_ops(
+  ctx: &EmitCtx<'_>,
+  s: &mut String,
+  bid: usize,
+  in_scope_tallies: &mut BTreeSet<usize>,
+) -> bool {
+  let block = &ctx.opt.blocks[bid];
+  let mut needed = BTreeMap::new();
+  for op in &block.ops {
+    if let Some((map, rows)) = ctx.closed_map_info(op)
+      && !in_scope_tallies.contains(&map)
+    {
+      needed.insert(map, rows);
+    }
+  }
+  for (map, rows) in needed {
+    let _ =
+      writeln!(s, "let t_{map} = unsafe {{ rt.tally::<{rows}>({map}) }};");
+    in_scope_tallies.insert(map);
+  }
+
+  let tail_fwd = can_tail_forward_return(ctx, block);
+  let emit_len = if tail_fwd { block.ops.len() - 1 } else { block.ops.len() };
+  let early = block_early_prefetches(&ctx.opt.blocks, bid, ctx.is_heavy);
+
+  // Only hoist scratch output buffers `o_{width}` when that width is used >= 2
+  // times in this block, and scope them strictly to `block.ops[..emit_len]` so
+  // their stack slots never stay live across nested arms or recursive calls.
+  let mut buf_counts: BTreeMap<usize, usize> = BTreeMap::new();
+  for op in &block.ops[..emit_len] {
+    if let Some(w) = op_scratch_width(ctx, op) {
+      *buf_counts.entry(w).or_insert(0) += 1;
+    }
+  }
+  let reused_bufs: BTreeSet<usize> =
+    buf_counts.into_iter().filter_map(|(w, c)| (c >= 2).then_some(w)).collect();
+  let mut declared_bufs = BTreeSet::new();
+  let wrap_reused = !reused_bufs.is_empty();
+  if wrap_reused {
+    s.push_str("{\n");
+  }
+
+  for spec in early.get(&None).into_iter().flatten() {
+    if bid == 0 && ctx.entry_pf.iter().any(|ep| spec_same_target(ep, spec)) {
+      continue;
+    }
+    emit_prefetch_spec(s, ctx.id, spec);
+  }
+  for (idx, op) in block.ops[..emit_len].iter().enumerate() {
+    emit_op(ctx, s, op, &reused_bufs, &mut declared_bufs);
+    for spec in early.get(&Some(idx)).into_iter().flatten() {
+      emit_prefetch_spec(s, ctx.id, spec);
+    }
+  }
+  if wrap_reused {
+    s.push_str("}\n");
+  }
+
+  if !tail_fwd {
+    return false;
+  }
+
+  let id = ctx.id;
+  let OptTerm::Return { pc: ret_pc, values } = &block.term else {
+    unreachable!();
+  };
+  let m = values.len();
+  let ic_expr = ctx.ic_expr(block.ic);
+  let last = block.ops.last().unwrap();
+
+  if m == 1 {
+    let OptOp::Call { pc: call_pc, function, args, .. } = last else {
+      unreachable!();
+    };
+    let callee = ctx.callee_path(*function);
+    let _ = writeln!(
+      s,
+      "{{ let o = [{callee}::<B>(rt, {id}, {call_pc}, &[{}])?]; rt.count({ic_expr})?; \
+       rt.finish::<1>({id}, row, {ret_pc}, &o)?; return Ok(o[0]); }}",
+      emit_vals(args)
+    );
+    return true;
+  }
+
+  // `m >= 2`: write straight into `out: &mut [B::Element; m]`.
+  match last {
+    OptOp::Call { pc: call_pc, function, args, .. } => {
+      let callee = ctx.callee_path(*function);
+      let _ = writeln!(
+        s,
+        "{callee}::<B>(rt, {id}, {call_pc}, &[{}], out)?;",
+        emit_vals(args)
+      );
+    },
+    OptOp::Load { pc: load_pc, pointer, .. } => {
+      let _ = writeln!(
+        s,
+        "rt.load::<{m}>({id}, {load_pc}, {}, out)?;",
+        emit_val(*pointer)
+      );
+    },
+    OptOp::Map { pc: map_pc, function, args, .. } => {
+      let _ = writeln!(
+        s,
+        "rt.map({id}, {map_pc}, {function}, &[{}], out)?;",
+        emit_vals(args)
+      );
+    },
+    OptOp::Hint { pc: hint_pc, key, .. } => {
+      if let Some(direct) = ctx
+        .source_code
+        .get(*hint_pc)
+        .and_then(DirectHint::match_instruction)
+        .filter(|d| key.len() == d.inputs() && m == d.outputs())
+      {
+        let method = direct.runtime_method();
+        let _ = writeln!(
+          s,
+          "*out = rt.{method}({id}, {hint_pc}, &[{}])?;",
+          emit_vals(key)
+        );
+      } else if let Some(io) = ctx
+        .source_code
+        .get(*hint_pc)
+        .and_then(DirectIoRead::match_instruction)
+        .filter(|d| key.len() == 2 && m == d.outputs())
+      {
+        let out_len = io.outputs();
+        let _ = writeln!(
+          s,
+          "*out = rt.hint_io_read::<{out_len}>({id}, {hint_pc}, &[{}])?;",
+          emit_vals(key)
+        );
+      } else {
+        let _ =
+          writeln!(s, "rt.hint({id}, {hint_pc}, &[{}], out)?;", emit_vals(key));
+      }
+    },
+    _ => unreachable!(),
+  }
+  let _ = writeln!(
+    s,
+    "rt.count({ic_expr})?; rt.finish::<{m}>({id}, row, {ret_pc}, out)?; return Ok(());"
+  );
+  true
+}
+
+fn emit_return_or_fail_term(
+  ctx: &EmitCtx<'_>,
+  s: &mut String,
+  block: &OptBlock,
+) -> bool {
+  let id = ctx.id;
+  match &block.term {
+    OptTerm::Return { pc, values } => {
+      let ic_expr = ctx.ic_expr(block.ic);
+      match values.len() {
+        0 => {
+          let _ = writeln!(
+            s,
+            "{{ rt.count({ic_expr})?; rt.finish::<0>({id}, row, {pc}, &[])?; return Ok(()); }}"
+          );
+        },
+        1 => {
+          let _ = writeln!(
+            s,
+            "{{ let o = [{}]; rt.count({ic_expr})?; rt.finish::<1>({id}, row, {pc}, &o)?; return Ok(o[0]); }}",
+            emit_val(values[0])
+          );
+        },
+        m => {
+          let _ = writeln!(
+            s,
+            "{{ *out = [{}]; rt.count({ic_expr})?; rt.finish::<{m}>({id}, row, {pc}, out)?; return Ok(()); }}",
+            emit_vals(values)
+          );
+        },
+      }
+      true
+    },
+    OptTerm::Fail { pc, message } => {
+      let _ = writeln!(s, "return Err(rt.fail({id}, {pc}, {message:?}));");
+      true
+    },
+    OptTerm::EndOfFunction { pc } => {
+      let _ = writeln!(
+        s,
+        "return Err(rt.fail({id}, {pc}, \"control reached the end of the function\"));"
+      );
+      true
+    },
+    _ => false,
+  }
+}
+
+fn emit_edge_dom(
+  ctx: &EmitCtx<'_>,
+  s: &mut String,
+  target: usize,
+  dom: &DomLayout,
+  in_scope_tallies: &BTreeSet<usize>,
+) {
+  if dom.in_edges[target] == 1 {
+    emit_dom_node(ctx, s, target, dom, in_scope_tallies);
+  } else {
+    let _ = writeln!(s, "break 'b_{target};");
+  }
+}
+
+fn emit_dom_node(
+  ctx: &EmitCtx<'_>,
+  s: &mut String,
+  bid: usize,
+  dom: &DomLayout,
+  in_scope_tallies: &BTreeSet<usize>,
+) {
+  let joins = &dom.joins[bid];
+  for &j in joins.iter().rev() {
+    let _ = writeln!(s, "'b_{j}: {{");
+  }
+
+  let block = &ctx.opt.blocks[bid];
+  let mut block_tallies = in_scope_tallies.clone();
+  let already_returned = emit_block_ops(ctx, s, bid, &mut block_tallies);
+
+  if !already_returned && !emit_return_or_fail_term(ctx, s, block) {
+    if ctx.use_ic_var && block.ic > 0 {
+      let _ = writeln!(s, "ic += {};", block.ic);
+    }
+    match &block.term {
+      OptTerm::Jump { target } => {
+        emit_edge_dom(ctx, s, *target, dom, &block_tallies);
+      },
+      OptTerm::Branch { tests, target, fallthrough } => {
+        let tgt_large =
+          dom.in_edges[*target] == 1 && !ctx.is_tiny_leaf(*target);
+        let ft_large =
+          dom.in_edges[*fallthrough] == 1 && !ctx.is_tiny_leaf(*fallthrough);
+        if !tgt_large && ft_large {
+          let _ = writeln!(s, "if !({}) {{", emit_tests(tests));
+          emit_edge_dom(ctx, s, *target, dom, &block_tallies);
+          s.push_str("}\n");
+          emit_edge_dom(ctx, s, *fallthrough, dom, &block_tallies);
+        } else if !ft_large {
+          let _ = writeln!(s, "if {} {{", emit_tests(tests));
+          emit_edge_dom(ctx, s, *fallthrough, dom, &block_tallies);
+          s.push_str("}\n");
+          emit_edge_dom(ctx, s, *target, dom, &block_tallies);
+        } else {
+          let _ = writeln!(s, "if {} {{", emit_tests(tests));
+          emit_edge_dom(ctx, s, *fallthrough, dom, &block_tallies);
+          s.push_str("} else {\n");
+          emit_edge_dom(ctx, s, *target, dom, &block_tallies);
+          s.push_str("}\n");
+        }
+      },
+      OptTerm::Switch { scrutinee, arms, default_ic, default_target } => {
+        let _ = writeln!(s, "match fd.to_u64({}) {{", emit_val(*scrutinee));
+        for &(val, extra_ic, tgt) in arms {
+          let _ = writeln!(s, "{val} => {{");
+          if ctx.use_ic_var && extra_ic > 0 && !ctx.is_fail_block(tgt) {
+            let _ = writeln!(s, "ic += {extra_ic};");
+          }
+          emit_edge_dom(ctx, s, tgt, dom, &block_tallies);
+          s.push_str("}\n");
+        }
+        s.push_str("_ => {\n");
+        if ctx.use_ic_var
+          && *default_ic > 0
+          && !ctx.is_fail_block(*default_target)
+        {
+          let _ = writeln!(s, "ic += {default_ic};");
+        }
+        emit_edge_dom(ctx, s, *default_target, dom, &block_tallies);
+        s.push_str("}\n}\n");
+      },
+      OptTerm::Return { .. }
+      | OptTerm::Fail { .. }
+      | OptTerm::EndOfFunction { .. } => unreachable!(),
+    }
+  }
+
+  for &j in joins {
+    s.push_str("}\n");
+    emit_dom_node(ctx, s, j, dom, in_scope_tallies);
+  }
+}
+
+fn emit_cyclic_fallback(ctx: &EmitCtx<'_>, s: &mut String) {
+  s.push_str("let mut s: usize = 0;\nloop {\nmatch s {\n");
+  for (bid, block) in ctx.opt.blocks.iter().enumerate() {
+    let _ = writeln!(s, "{bid} => {{");
+    let mut tallies = BTreeSet::new();
+    let already_returned = emit_block_ops(ctx, s, bid, &mut tallies);
+    if !already_returned && !emit_return_or_fail_term(ctx, s, block) {
+      if ctx.use_ic_var && block.ic > 0 {
+        let _ = writeln!(s, "ic += {};", block.ic);
+      }
+      match &block.term {
+        OptTerm::Jump { target } => {
+          let _ = writeln!(s, "s = {target}; continue;");
+        },
+        OptTerm::Branch { tests, target, fallthrough } => {
+          let _ = writeln!(
+            s,
+            "if !({}) {{ s = {target}; continue; }}\ns = {fallthrough}; continue;",
+            emit_tests(tests)
+          );
+        },
+        OptTerm::Switch { scrutinee, arms, default_ic, default_target } => {
+          let _ = writeln!(s, "match fd.to_u64({}) {{", emit_val(*scrutinee));
+          for &(val, extra_ic, tgt) in arms {
+            if ctx.use_ic_var && extra_ic > 0 && !ctx.is_fail_block(tgt) {
+              let _ = writeln!(
+                s,
+                "{val} => {{ ic += {extra_ic}; s = {tgt}; continue; }}"
+              );
+            } else {
+              let _ = writeln!(s, "{val} => {{ s = {tgt}; continue; }}");
+            }
+          }
+          if ctx.use_ic_var
+            && *default_ic > 0
+            && !ctx.is_fail_block(*default_target)
+          {
+            let _ = writeln!(
+              s,
+              "_ => {{ ic += {default_ic}; s = {default_target}; continue; }}\n}}"
+            );
+          } else {
+            let _ =
+              writeln!(s, "_ => {{ s = {default_target}; continue; }}\n}}");
+          }
+        },
+        OptTerm::Return { .. }
+        | OptTerm::Fail { .. }
+        | OptTerm::EndOfFunction { .. } => unreachable!(),
+      }
+    }
+    s.push_str("}\n");
+  }
+  s.push_str("_ => unreachable!(\"invalid block\"),\n}\n}\n");
+}
+
 #[allow(clippy::too_many_arguments)]
-fn emit_body(
+fn emit_opt_body(
   s: &mut String,
   vis: &str,
   fn_name: &str,
@@ -1229,333 +1799,83 @@ fn emit_body(
   plan: &NativePlan,
   closed: &[Option<ClosedForm>],
   id: usize,
-  f: &NativeFunction,
+  opt: &OptFunction,
+  is_heavy: &[bool],
+  entry_pf: &[PrefetchSpec],
 ) {
-  let functions = plan.functions.len();
-  let source_code = &program.functions[id].code;
-  let entries = &f.entries;
-  let mut preds = vec![0usize; entries.len()];
-  let mut targets = vec![false; entries.len()];
-  for e in entries {
-    if let Some(n) = e.next {
-      preds[n] += 1;
-    }
-    match &e.op {
-      NativeOp::Branch { target, .. } | NativeOp::Jump { target } => {
-        preds[*target] += 1;
-        targets[*target] = true;
-      },
-      _ => {},
-    }
-  }
-  let leader = |i: usize| i == 0 || targets[i] || preds[i] != 1;
+  let (n, m) = (opt.inputs, opt.outputs);
+  let sig = match m {
+    0 => format!(
+      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}]) \
+       -> Result<(), Failed>"
+    ),
+    1 => format!(
+      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}]) \
+       -> Result<B::Element, Failed>"
+    ),
+    _ => format!(
+      "{vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, arg: &[B::Element; {n}], out: &mut [B::Element; {m}]) \
+       -> Result<(), Failed>"
+    ),
+  };
   let _ = writeln!(
     s,
     "{extra_attrs}#[inline(never)]\n\
      #[allow(non_snake_case, unused_mut, unused_variables, unused_assignments, \
      unreachable_code, clippy::all)]\n\
-     {vis}fn {fn_name}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, row: usize, a: [B::Element; {n}]) \
-     -> Result<[B::Element; {m}], Failed> {{\n\
-     let fd = rt.field();\n\
-     let mut r = [fd.zero(); {regs}];\n\
-     let mut ic: u64 = 0;",
-    n = f.inputs,
-    m = f.outputs,
-    regs = f.registers.max(f.inputs)
+     {sig} {{\n\
+     let fd = rt.field();"
   );
-  for i in 0..f.inputs {
-    let _ = writeln!(s, "r[{i}] = a[{i}];");
-  }
-  for (r, v) in &f.initial {
-    if *v != 0 {
-      let _ = writeln!(s, "r[{r}] = fd.from_u64({v});");
+  if opt.registers > 0 {
+    let mut inits: Vec<String> = vec!["fd.zero()".into(); opt.registers];
+    for &(arg_i, slot) in &opt.live_inputs {
+      inits[slot] = format!("arg[{arg_i}]");
+    }
+    for &(slot, v) in &opt.initial {
+      inits[slot] = emit_val(Val::Const(v));
+    }
+    for (slot, init) in inits.iter().enumerate() {
+      let _ = writeln!(s, "let mut r{slot} = {init};");
     }
   }
-  s.push_str("let mut s: usize = 0;\nloop {\nmatch s {\n");
-  let closed_map = |op: &NativeOp| match op {
-    NativeOp::Map { function, .. } => closed[*function - functions]
-      .as_ref()
-      .map(|form| (*function, form.radix.iter().product::<u64>())),
-    _ => None,
+
+  let has_return =
+    opt.blocks.iter().any(|b| matches!(b.term, OptTerm::Return { .. }));
+  let use_ic_var = has_return && opt.blocks.len() > 1;
+  if use_ic_var {
+    s.push_str("let mut ic: u64 = 0;\n");
+  }
+
+  if opt.blocks.is_empty() {
+    s.push_str("unreachable!(\"empty function\")\n}\n");
+    return;
+  }
+
+  let ctx = EmitCtx {
+    id,
+    functions: plan.functions.len(),
+    chunk_size,
+    source_code: &program.functions[id].code,
+    closed,
+    opt,
+    is_heavy,
+    entry_pf,
+    use_ic_var,
   };
-  for start in (0..entries.len()).filter(|&i| leader(i)) {
-    let _ = writeln!(s, "{start} => {{");
-    // Each block fetches the counters of the fixed tables it counts once.
-    let mut tallied = std::collections::BTreeMap::new();
-    let mut i = start;
-    loop {
-      let e = &entries[i];
-      if let Some((map, rows)) = closed_map(&e.op) {
-        tallied.insert(map, rows);
-      }
-      if matches!(
-        e.op,
-        NativeOp::Jump { .. } | NativeOp::Return { .. } | NativeOp::Fail { .. }
-      ) {
-        break;
-      }
-      match e.next {
-        Some(n) if !leader(n) => i = n,
-        _ => break,
-      }
-    }
-    for (map, rows) in &tallied {
-      let _ =
-        writeln!(s, "let t_{map} = unsafe {{ rt.tally::<{rows}>({map}) }};");
-    }
-    let early = early_prefetches(entries, start, leader);
-    for &j in early.get(&None).into_iter().flatten() {
-      prefetch(s, id, &entries[j]);
-    }
-    let mut i = start;
-    loop {
-      let e = &entries[i];
-      let pc = e.pc;
-      let _ = writeln!(s, "ic += {};", e.instructions);
-      let mut terminated = false;
-      match &e.op {
-        NativeOp::Literal { dest, value } => {
-          let _ = writeln!(s, "r[{dest}] = fd.from_u64({value});");
-        },
-        NativeOp::Copy { dest, source } => {
-          if let ([d], [src]) = (dest.as_slice(), source.as_slice()) {
-            let _ = writeln!(s, "r[{d}] = r[{src}];");
-          } else {
-            let _ = writeln!(
-              s,
-              "{{ let t = [{}]; {} }}",
-              regs(source),
-              writes(dest, "t")
-            );
-          }
-        },
-        NativeOp::Neg { dest, source } => {
-          let _ = writeln!(s, "r[{dest}] = fd.neg(r[{source}]);");
-        },
-        NativeOp::Binary { dest, operator, left, right } => {
-          let _ = match operator {
-            Binary::Add => {
-              writeln!(s, "r[{dest}] = fd.add(r[{left}], r[{right}]);")
-            },
-            Binary::Sub => {
-              writeln!(s, "r[{dest}] = fd.sub(r[{left}], r[{right}]);")
-            },
-            Binary::Mul => {
-              writeln!(s, "r[{dest}] = fd.mul(r[{left}], r[{right}]);")
-            },
-            Binary::Div => writeln!(
-              s,
-              "r[{dest}] = rt.divide({id}, {pc}, r[{left}], r[{right}])?;"
-            ),
-          };
-        },
-        NativeOp::Guard { tests: t, message } => {
-          if !t.is_empty() {
-            let _ = writeln!(
-              s,
-              "if !({}) {{ return Err(rt.fail({id}, {pc}, {message:?})); }}",
-              tests(t)
-            );
-          }
-        },
-        NativeOp::Branch { tests: t, target } => {
-          let _ =
-            writeln!(s, "if !({}) {{ s = {target}; continue; }}", tests(t));
-        },
-        NativeOp::Jump { target } => {
-          let _ = writeln!(s, "s = {target}; continue;");
-          terminated = true;
-        },
-        NativeOp::Call { function, args, dest } => {
-          debug_assert!(*function < functions);
-          let callee = match chunk_size {
-            Some(cs) => format!("super::p{}::c_{function}", *function / cs),
-            None => format!("c_{function}"),
-          };
-          let _ = writeln!(
-            s,
-            "{{ let o = {callee}::<B>(rt, {id}, {pc}, [{}])?; {} }}",
-            regs(args),
-            writes(dest, "o")
-          );
-        },
-        NativeOp::Map { function, args, dest }
-          if closed[*function - functions].is_some() =>
-        {
-          let form = closed[*function - functions].as_ref().unwrap();
-          let names = ["a", "b"];
-          let mut code = String::from("{ ");
-          for (name, arg) in names.iter().zip(args) {
-            let _ = write!(code, "let {name} = fd.to_u64(r[{arg}]); ");
-          }
-          let bounds = names
-            .iter()
-            .zip(&form.radix)
-            .map(|(n, d)| format!("{n} < {d}"))
-            .collect::<Vec<_>>()
-            .join(" && ");
-          let row = names
-            .iter()
-            .zip(&form.radix)
-            .skip(1)
-            .fold(String::from("a"), |row, (n, d)| {
-              format!("({row}) * {d} + {n}")
-            });
-          let _ = write!(
-            code,
-            "if {bounds} {{ t_{function}.bump(({row}) as usize); "
-          );
-          if args.len() == 1 {
-            code.push_str("let b = 0u64; ");
-          }
-          for (d, expr) in dest.iter().zip(&form.outputs) {
-            let _ = write!(code, "r[{d}] = fd.from_u64({expr}); ");
-          }
-          let _ = write!(
-            code,
-            "}} else {{ let mut o = [fd.zero(); {}]; rt.map({id}, {pc}, {function}, &[{}], &mut o)?; {} }} }}",
-            dest.len(),
-            regs(args),
-            writes(dest, "o")
-          );
-          let _ = writeln!(s, "{code}");
-        },
-        NativeOp::Map { function, args, dest } => {
-          let _ = writeln!(
-            s,
-            "{{ let mut o = [fd.zero(); {}]; rt.map({id}, {pc}, {function}, &[{}], &mut o)?; {} }}",
-            dest.len(),
-            regs(args),
-            writes(dest, "o")
-          );
-        },
-        NativeOp::Store { value, dest } => {
-          let _ = writeln!(
-            s,
-            "r[{dest}] = rt.store::<{}>({id}, {pc}, &[{}])?;",
-            value.len(),
-            regs(value)
-          );
-        },
-        NativeOp::Load { pointer, dest } => {
-          let _ = writeln!(
-            s,
-            "{{ let mut o = [fd.zero(); {}]; rt.load::<{}>({id}, {pc}, r[{pointer}], &mut o)?; {} }}",
-            dest.len(),
-            dest.len(),
-            writes(dest, "o")
-          );
-        },
-        NativeOp::Hint { key, dest } => {
-          if let Some(direct) = source_code
-            .get(pc)
-            .and_then(DirectHint::match_instruction)
-            .filter(|d| key.len() == d.inputs() && dest.len() == d.outputs())
-          {
-            let method = direct.runtime_method();
-            let _ = writeln!(
-              s,
-              "{{ let o = rt.{method}({id}, {pc}, &[{}])?; {} }}",
-              regs(key),
-              writes(dest, "o")
-            );
-          } else if let Some(io) = source_code
-            .get(pc)
-            .and_then(DirectIoRead::match_instruction)
-            .filter(|d| key.len() == 2 && dest.len() == d.outputs())
-          {
-            let out_len = io.outputs();
-            let _ = writeln!(
-              s,
-              "{{ let o = rt.hint_io_read::<{out_len}>({id}, {pc}, &[{}])?; {} }}",
-              regs(key),
-              writes(dest, "o")
-            );
-          } else {
-            let _ = writeln!(
-              s,
-              "{{ let mut o = [fd.zero(); {}]; rt.hint({id}, {pc}, &[{}], &mut o)?; {} }}",
-              dest.len(),
-              regs(key),
-              writes(dest, "o")
-            );
-          }
-        },
-        NativeOp::Assert { left, right, message } => {
-          if let ([a], [b]) = (left.as_slice(), right.as_slice()) {
-            let _ = writeln!(
-              s,
-              "if r[{a}] != r[{b}] {{ let l = fd.to_u64(r[{a}]); let rv = fd.to_u64(r[{b}]); \
-               let m = format!(\"{{}} (got=0x{{l:x}} ({{l}}), expected=0x{{rv:x}} ({{rv}}))\", {message:?}); \
-               return Err(rt.fail({id}, {pc}, &m)); }}"
-            );
-          } else if !left.is_empty() {
-            let pairs = left
-              .iter()
-              .zip(right)
-              .map(|(a, b)| format!("(r[{a}], r[{b}])"))
-              .collect::<Vec<_>>()
-              .join(", ");
-            let _ = writeln!(
-              s,
-              "for (idx, (lv, rv)) in [{pairs}].into_iter().enumerate() {{ \
-               if lv != rv {{ let l = fd.to_u64(lv); let r_val = fd.to_u64(rv); \
-               let m = format!(\"{{}} (word {{idx}}: got=0x{{l:x}} ({{l}}), expected=0x{{r_val:x}} ({{r_val}}))\", {message:?}); \
-               return Err(rt.fail({id}, {pc}, &m)); }} }}"
-            );
-          }
-        },
-        NativeOp::Nop => {},
-        NativeOp::Return { values } => {
-          let _ = writeln!(
-            s,
-            "{{ let o = [{}]; rt.count(ic)?; rt.finish::<{}>({id}, row, {pc}, &o)?; return Ok(o); }}",
-            regs(values),
-            values.len()
-          );
-          terminated = true;
-        },
-        NativeOp::Fail { message } => {
-          let _ = writeln!(s, "return Err(rt.fail({id}, {pc}, {message:?}));");
-          terminated = true;
-        },
-        NativeOp::PtrEq { dest, left, right } => {
-          let _ = writeln!(
-            s,
-            "r[{dest}] = fd.from_u64(u64::from(r[{left}] == r[{right}]));"
-          );
-        },
-      }
-      for &j in early.get(&Some(i)).into_iter().flatten() {
-        prefetch(s, id, &entries[j]);
-      }
-      if terminated {
-        break;
-      }
-      match e.next {
-        Some(n) if !leader(n) => i = n,
-        Some(n) => {
-          let _ = writeln!(s, "s = {n}; continue;");
-          break;
-        },
-        None => {
-          let _ = writeln!(
-            s,
-            "return Err(rt.fail({id}, {pc}, \"control reached the end of the function\"));"
-          );
-          break;
-        },
-      }
-    }
-    s.push_str("}\n");
+
+  if let Some(dom) = &opt.dom {
+    let empty_tallies = BTreeSet::new();
+    emit_dom_node(&ctx, s, 0, dom, &empty_tallies);
+  } else {
+    emit_cyclic_fallback(&ctx, s);
   }
-  s.push_str("_ => unreachable!(\"invalid block\"),\n}\n}\n}\n");
+  s.push_str("}\n");
 }
 
 #[cfg(test)]
 mod tests {
   use aiur::{
-    bytecode::{Entry, Function, Instruction, Program, Type, VERSION},
+    bytecode::{Binary, Entry, Function, Instruction, Program, Type, VERSION},
     value::IoType,
   };
 
@@ -1624,14 +1944,28 @@ mod tests {
     let source = crate::native_executor(&program, "AssertDiag").unwrap();
     assert!(
       source.contains(
-        "format!(\"{} (got=0x{l:x} ({l}), expected=0x{rv:x} ({rv}))\", \"verifier returned non-1\")"
+        "format!(\"{message} (got=0x{l:x} ({l}), expected=0x{r:x} ({r}))\")"
       ),
       "{source}"
     );
     assert!(
       source.contains(
-        "format!(\"{} (word {idx}: got=0x{l:x} ({l}), expected=0x{r_val:x} ({r_val}))\", \"pair mismatch\")"
+        "format!(\"{message} (word {idx}: got=0x{l:x} ({l}), expected=0x{r:x} ({r}))\")"
       ),
+      "{source}"
+    );
+    assert!(
+      source.contains(
+        "fail_assert_scalar::<B>(rt, 0, 0, \"verifier returned non-1\","
+      ),
+      "{source}"
+    );
+    assert!(
+      source.contains("fail_assert_word::<B>(rt, 1, 0, \"pair mismatch\", 0,"),
+      "{source}"
+    );
+    assert!(
+      source.contains("fail_assert_word::<B>(rt, 1, 0, \"pair mismatch\", 1,"),
       "{source}"
     );
   }
@@ -1731,7 +2065,6 @@ mod tests {
         16,
         4,
       ),
-      // Non-direct custom hint must stay on generic rt.hint.
       (
         "f_custom",
         "custom.io",
@@ -1742,7 +2075,6 @@ mod tests {
         1,
         1,
       ),
-      // Wrong-signature u32.bytes must stay on generic rt.hint.
       (
         "f_wrong_sig",
         "u32.bytes",
@@ -1753,7 +2085,6 @@ mod tests {
         1,
         1,
       ),
-      // Direct IO read hints (IxVM scalar + Stark 1/8/64-element reads).
       (
         "f_ixvm_read",
         "ixvm.io.read",
@@ -1784,7 +2115,6 @@ mod tests {
         2,
         64,
       ),
-      // Wrong-signature ixvm.io.read must stay on generic rt.hint.
       (
         "f_wrong_io",
         "ixvm.io.read",
@@ -1907,14 +2237,15 @@ mod tests {
   }
 
   #[test]
-  fn compact_registers_shrinks_large_ssa_chain_and_preserves_branches_and_uninit()
-   {
-    use aiur::bytecode::Binary;
+  fn optimizer_shrinks_ssa_chain_inlines_constants_and_preserves_merged_uninit()
+  {
     use aiur::native::{NativeEntry, NativeFunction, NativeOp};
-    // Build a 200-step straight-line SSA chain plus a branch reading an
-    // uninitialized-zero register (r[5]) and a multi-dest copy.
+    // Build a 200-step straight-line SSA chain plus a diamond where r[5] is
+    // written on one branch and left at its initial value 42 on the other,
+    // then read after the merge (so r[5] must stay initialized & live!).
     let mut entries = Vec::new();
-    // Entry 0: branch on r[0] == 0 -> jump to entry 203 (reads uninit r[5])
+    // Entry 0: if r[0] == 1 fall through to chain (writes r[5] = prev);
+    // else jump to entry 203 (leaves r[5] = initial 42) -> merges at 204.
     entries.push(NativeEntry {
       pc: 0,
       instructions: 1,
@@ -1931,75 +2262,131 @@ mod tests {
           dest: dst,
           operator: Binary::Add,
           left: prev,
-          right: 1, // live input r[1]
+          right: 1,
         },
         next: Some(step + 2),
       });
       prev = dst;
     }
-    // Entry 201: multi-dest copy reading (prev, r[5]) into (210, 211)
+    // Entry 201: copy prev into r[5], r[6] (initial 99, read-only constant) into 211
     entries.push(NativeEntry {
       pc: 201,
       instructions: 1,
-      op: NativeOp::Copy { dest: vec![210, 211], source: vec![prev, 5] },
+      op: NativeOp::Copy { dest: vec![5, 211], source: vec![prev, 6] },
       next: Some(202),
     });
-    // Entry 202: return [210, 211]
     entries.push(NativeEntry {
       pc: 202,
       instructions: 1,
-      op: NativeOp::Return { values: vec![210, 211] },
+      op: NativeOp::Jump { target: 204 },
       next: None,
     });
-    // Entry 203: branch target returning uninitialized r[5] and initial r[6]
+    // Entry 203: leaves r[5] untouched (initial 42), sets 211 = r[7] (uninit 0)
     entries.push(NativeEntry {
       pc: 203,
       instructions: 1,
-      op: NativeOp::Return { values: vec![5, 6] },
+      op: NativeOp::Copy { dest: vec![211], source: vec![7] },
+      next: Some(204),
+    });
+    // Entry 204: merge returning [r[5], r[211]]
+    entries.push(NativeEntry {
+      pc: 204,
+      instructions: 1,
+      op: NativeOp::Return { values: vec![5, 211] },
       next: None,
     });
 
     let func = NativeFunction {
-      name: "ssa_chain".into(),
+      name: "ssa_diamond".into(),
       inputs: 2,
       outputs: 2,
       registers: 212,
-      initial: vec![(6, 42), (7, 0), (8, 99)], // r[7]=0 and dead r[8] pruned
+      initial: vec![(5, 42), (6, 99), (8, 123)],
       entries,
     };
-    let compacted = super::compact_registers(&func);
+    let opt = crate::opt::optimize_function(&func, GOLDILOCKS, 0, &[]);
     assert!(
-      compacted.registers <= 8,
-      "212 SSA registers should compact to <=8, got {}",
-      compacted.registers
+      opt.registers <= 6,
+      "212 SSA registers should compact to <=6, got {}",
+      opt.registers
     );
-    // Live initial (r[6]=42) kept, dead r[8] and zero r[7] pruned.
-    assert_eq!(compacted.initial.len(), 1);
-    assert_eq!(compacted.initial[0].1, 42);
-    // Uninitialized r[5] must never be overwritten by the chain before entry 201.
-    let NativeOp::Return { values } = &compacted.entries[203].op else {
-      panic!("expected return at 203");
-    };
-    let slot_r5 = values[0];
-    let slot_r6 = values[1];
-    assert_ne!(slot_r5, 0);
-    assert_ne!(slot_r5, 1);
-    assert_ne!(slot_r5, slot_r6);
-    for e in &compacted.entries[1..=200] {
-      let NativeOp::Binary { dest, .. } = e.op else {
-        panic!("expected binary");
-      };
-      assert_ne!(
-        dest, slot_r5,
-        "chain clobbered live uninitialized-zero register slot {slot_r5}"
-      );
+    // r[5]=42 is live across the untouched branch and must remain initialized;
+    // r[6]=99 was inlined into entry 201 and dead r[8]=123 pruned.
+    assert_eq!(opt.initial.len(), 1, "initial = {:?}", opt.initial);
+    assert_eq!(opt.initial[0].1, 42);
+    assert!(opt.dom.is_some(), "acyclic CFG should have dominator layout");
+  }
+
+  #[test]
+  fn dead_div_lowers_to_check_ne_and_switch_eliminates_loop() {
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![Function {
+        name: "dead_div_and_switch".into(),
+        params: vec![Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 6,
+        code: vec![
+          // r[2] = 7; r[3] = r[1] - r[2]; r[4] = 1 / r[3] (dead dest!)
+          Instruction::Literal { dest: 2, value: 7 },
+          Instruction::Binary {
+            operator: Binary::Sub,
+            dest: 3,
+            left: 1,
+            right: 2,
+          },
+          Instruction::Literal { dest: 5, value: 1 },
+          Instruction::Binary {
+            operator: Binary::Div,
+            dest: 4,
+            left: 5,
+            right: 3,
+          },
+          // 3-way branch chain on r[0] == 0 | 1 | 2
+          Instruction::Branch { tests: vec![(0, 0)], otherwise: 6 },
+          Instruction::Ret { value: vec![1] },
+          Instruction::Branch { tests: vec![(0, 1)], otherwise: 8 },
+          Instruction::Ret { value: vec![5] },
+          Instruction::Branch { tests: vec![(0, 2)], otherwise: 10 },
+          Instruction::Ret { value: vec![2] },
+          Instruction::Fail { message: "bad tag".into() },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 0,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      }],
     }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "DeadDivSwitch").unwrap();
+    assert!(
+      !source.contains("rt.divide("),
+      "dead div should not call rt.divide:\n{source}"
+    );
+    assert!(
+      source.contains("\"division by zero\""),
+      "dead div must preserve division-by-zero check:\n{source}"
+    );
+    assert!(
+      !source.contains("loop {"),
+      "acyclic function must not emit dispatch loop:\n{source}"
+    );
+    assert!(
+      source.contains("match fd.to_u64("),
+      "3-way branch chain should collapse to match:\n{source}"
+    );
   }
 
   #[test]
   fn blake3_compress_ref_matches_empty_digest_and_rejects_bogus_body() {
-    // Official BLAKE3 empty-message compression: IV as cv, zero block,
-    // counter=0, block_len=0, flags = CHUNK_START(1) | CHUNK_END(2) | ROOT(8) = 11.
     let mut raw = [0u8; 106];
     let iv: [u32; 8] = [
       0x6A09_E667,
@@ -2030,8 +2417,6 @@ mod tests {
     assert_eq!(bumps.iter().filter(|&&(m, _)| m == 12).count(), 224);
     assert_eq!(bumps.iter().filter(|&&(m, _)| m == 13).count(), 224);
 
-    // A non-BLAKE3 function named `Blake3::compress` with signature 106 -> 32
-    // must NOT emit `rt.blake3_compress_direct`.
     let fields = |n: usize| Type::Tuple { items: vec![Type::Field; n] };
     let io_fields = |n: usize| IoType::Tuple { items: vec![IoType::Field; n] };
     let program = Program {
@@ -2058,5 +2443,113 @@ mod tests {
     .unwrap();
     let source = crate::native_executor(&program, "FakeBlake3").unwrap();
     assert!(!source.contains("blake3_compress_direct"), "{source}");
+  }
+
+  #[test]
+  fn prefetch_scheduling_hoists_wrapper_entry_and_skips_leaf_helpers() {
+    let pair = Type::Tuple { items: vec![Type::Field, Type::Field] };
+    let ptr_pair = Type::Ptr { target: Box::new(pair.clone()) };
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![
+        // f_0: tiny acyclic leaf arithmetic helper (no Load/Store)
+        Function {
+          name: "leaf_add".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 3,
+          code: vec![
+            Instruction::Binary {
+              operator: Binary::Add,
+              dest: 2,
+              left: 0,
+              right: 1,
+            },
+            Instruction::Ret { value: vec![2] },
+          ],
+        },
+        // f_1: heavy 1-arg ROM reader (starts with Load on arg[0])
+        Function {
+          name: "read_tag".into(),
+          params: vec![ptr_pair.clone()],
+          result: Type::Field,
+          registers: 3,
+          code: vec![
+            Instruction::Load {
+              r#type: pair.clone(),
+              pointer: 0,
+              dest: vec![1, 2],
+            },
+            Instruction::Ret { value: vec![1] },
+          ],
+        },
+        // f_2: calls f_1(arg[0]), branches on tag == 0, then loads arg[0] and
+        // calls leaf_add twice on the same args.
+        Function {
+          name: "walk".into(),
+          params: vec![ptr_pair.clone()],
+          result: Type::Field,
+          registers: 6,
+          code: vec![
+            Instruction::Call { function: 1, args: vec![0], dest: vec![1] },
+            Instruction::Branch { tests: vec![(1, 0)], otherwise: 3 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Load {
+              r#type: pair.clone(),
+              pointer: 0,
+              dest: vec![2, 3],
+            },
+            Instruction::Call { function: 0, args: vec![2, 3], dest: vec![4] },
+            Instruction::Call { function: 0, args: vec![2, 3], dest: vec![5] },
+            Instruction::Ret { value: vec![5] },
+          ],
+        },
+        // f_3: entry point storing a pair and invoking walk.
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 4,
+          code: vec![
+            Instruction::Store { r#type: pair, value: vec![0, 1], dest: 2 },
+            Instruction::Call { function: 2, args: vec![2], dest: vec![3] },
+            Instruction::Ret { value: vec![3] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 3,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "PrefetchTest").unwrap();
+    // c_1 hoists entry Load before begin_or_read.
+    let c1 = source
+      .split("fn c_1<")
+      .nth(1)
+      .and_then(|s| s.split("fn f_1<").next())
+      .expect("c_1 wrapper");
+    assert!(c1.contains("rt.prefetch_load(1, 0, a[0]);"), "c_1:\n{c1}");
+    // c_2 hoists entry heavy 1-arg call c_1 AND narrow-branch Load before begin_or_read.
+    let c2 = source
+      .split("fn c_2<")
+      .nth(1)
+      .and_then(|s| s.split("fn f_2<").next())
+      .expect("c_2 wrapper");
+    assert!(c2.contains("rt.prefetch_call::<1>(1, &[a[0]]);"), "c_2:\n{c2}");
+    assert!(c2.contains("rt.prefetch_load(2, 3, a[0]);"), "c_2:\n{c2}");
+    // f_2 does not re-emit the wrapper-hoisted Load prefetch or prefetch leaf f_0.
+    let f2 = source.split("fn f_2<").nth(1).expect("f_2 body");
+    assert!(!f2.contains("rt.prefetch_load(2, 3,"), "dup in f_2:\n{f2}");
+    assert!(!f2.contains("rt.prefetch_call::<2>(0,"), "leaf prefetched:\n{f2}");
   }
 }

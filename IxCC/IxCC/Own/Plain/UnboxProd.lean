@@ -80,6 +80,30 @@ def eraseAll {α : Type} (m : Src.NatMap α) : List Nat → Src.NatMap α
   | [] => m
   | x :: xs => eraseAll (m.erase x) xs
 
+mutual
+/-- Whether `p` has a non-projection, non-matching-`case` use in `code` that requires
+materializing `p := ctor c [u_0..]` rather than unpacking projections lazily. -/
+def needsMaterialize (p : Nat) (ck : Key.CtorKey) : Code → Bool
+  | .bind x (.proj y ck' _) k =>
+    (y == p && ck' != ck) || (x != p && needsMaterialize p ck k)
+  | .bind x r k => rhsHas p r || (x != p && needsMaterialize p ck k)
+  | .jp _ ps _ b k => (!ps.contains p && needsMaterialize p ck b) || needsMaterialize p ck k
+  | .jmp _ as | .tcall _ as => argsHas p as
+  | .case s alts d =>
+    (s == p && !alts.any (fun a => a.key == ck)) ||
+      needsMaterializeAlts p ck alts || needsMaterializeOpt p ck d
+  | .ret a => argHas p a
+  | .trap => false
+
+def needsMaterializeAlts (p : Nat) (ck : Key.CtorKey) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => needsMaterialize p ck b || needsMaterializeAlts p ck rest
+
+def needsMaterializeOpt (p : Nat) (ck : Key.CtorKey) : Option Code → Bool
+  | none => false
+  | some c => needsMaterialize p ck c
+end
+
 /-- Fresh constructor arguments `[.var base, ..., .var (base + arity - 1)]`. -/
 def fieldArgs (base arity : Nat) : List Arg :=
   (List.range arity).map fun j => .var (base + j)
@@ -113,7 +137,7 @@ def unpackCode (p : Nat) (c : CtorInfo) (base : Nat)
       .bind x r' (unpackCode p c base (al.erase x) pBound k)
   | .jp j ps rec b k =>
     let alB := eraseAll al ps
-    if !pBound && freeInCode p b then
+    if !pBound && needsMaterialize p c.key b then
       .bind p (.ctor c (fieldArgs base c.arity))
         (.jp j ps rec (unpackCode p c base alB true b) (unpackCode p c base al true k))
     else
@@ -310,9 +334,9 @@ def hasSelfCtorCallOpt (f idx : Nat) (ck : Key.CtorKey) (known : List (Nat × Ke
   | some c => hasSelfCtorCall f idx ck known c
 end
 
-/-- Valid product constructor predicate (`1 ≤ arity ≤ 4`, not array or Nat zero/succ). -/
+/-- Valid product constructor predicate (`1 ≤ arity ≤ 6`, not array or Nat zero/succ). -/
 def validProdCtor (P : Program) (c : CtorInfo) : Bool :=
-  1 ≤ c.arity && c.arity ≤ 4 && c.key != .arr &&
+  1 ≤ c.arity && c.arity ≤ 6 && c.key != .arr &&
   P.known.natZero != some c.key && P.known.natSucc != some c.key
 
 mutual
@@ -369,13 +393,19 @@ def collectCtorCallsOpt (known : List (Nat × Key.CtorKey)) : Option Code → Li
   | some c => collectCtorCalls known c
 end
 
+/-- Whether `fd` carries any non-default surface contract (`contracts`, `result`, or `letContracts`).
+Functions with written contracts are skipped by worker-wrapper unboxing so worker parameter
+indices and return types never diverge from `fd.key`'s source-level contracts. -/
+def funHasWrittenContracts (fd : Fun) : Bool :=
+  fd.contracts.any (!·.isDefault) || !fd.result.isDefault || !fd.letContracts.isEmpty
+
 /-- Find one candidate `(idx, c)` to unbox for function `(f, fd)`:
 1. Self-recursive product parameter (projected via `c`, called recursively with a local `ctor c`), OR
 2. Small non-exported helper (`body.size ≤ 60`, `params ≤ 6`) whose parameter `p` is scrutinized
    by `case p` on `c` and called with a locally constructed `ctor c` elsewhere in `P`. -/
 def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.CtorKey))
     (f : FunId) (fd : Fun) : Option (Nat × CtorInfo) :=
-  if P.exports.contains f || fd.params.length > 8 then none
+  if P.exports.contains f || fd.params.length > 8 || funHasWrittenContracts fd then none
   else
     let rec goSelf : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo)
       | _, [] => none
@@ -385,7 +415,7 @@ def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.C
           let hit := keys.findSome? fun ck =>
             match CtorInfo.ofKey P.ctors ck with
             | some c =>
-              if validProdCtor P c && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
+              if validProdCtor P c && fd.params.length + c.arity ≤ 10 && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
               else none
             | none => none
           match hit with
@@ -400,7 +430,7 @@ def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.C
           if g == f then
             match fd.params[idx]?, CtorInfo.ofKey P.ctors ck with
             | some (p, _), some c =>
-              if validProdCtor P c && varNotBound p fd.body && scrutinizesKey p ck fd.body then
+              if validProdCtor P c && fd.params.length + c.arity ≤ 10 && varNotBound p fd.body && scrutinizesKey p ck fd.body then
                 some (idx, c)
               else none
             | _, _ => none
@@ -426,6 +456,17 @@ def discoverSpecs (P : Program) : List Spec :=
       | none => go rest nextId
   go (List.range P.size) P.size
 
+/-- Build the P4 specialisation `ArgKey` list describing `makeWorker`'s parameter layout:
+parameter `idx` is unpacked into `ck` with `arity` holes (`idx .. idx + arity - 1`),
+parameters before `idx` keep their indices, and parameters after `idx` shift by `arity - 1`.
+Using `.spec fd.key args` as the worker key preserves `DefAsserts.gkeyOrigin?`, `srcKeyResult`,
+and exact index-aligned `srcKeyContracts` (including Pi-type-only written contracts). -/
+def unboxSpecArgs (n idx : Nat) (ck : Key.CtorKey) (arity : Nat) : List Key.ArgKey :=
+  (List.range n).map fun i =>
+    if i < idx then .hole i
+    else if i == idx then .con ck ((List.range arity).map fun j => .hole (idx + j))
+    else .hole (i + arity - 1)
+
 /-- Build the worker `Fun` for a `Spec` (before call-site rewriting). -/
 def makeWorker (s : Spec) (fd : Fun) : Fun :=
   let base := freshBase fd
@@ -433,6 +474,7 @@ def makeWorker (s : Spec) (fd : Fun) : Fun :=
   let extraParams := (List.range s.ctor.arity).map fun j => (base + j, Fir.Rep.tobj)
   let extraContracts := List.replicate s.ctor.arity Ixon.V3.BinderMode.many
   { fd with
+    key := .spec fd.key (unboxSpecArgs fd.params.length s.idx s.ctor.key s.ctor.arity)
     params := replaceAt s.idx extraParams fd.params
     contracts := replaceAt s.idx extraContracts fd.contracts
     body := unpackCode p s.ctor base .leaf false fd.body
@@ -703,6 +745,7 @@ def discoverRetSpecs (P : Program) : List RetSpec :=
       else
         match P.fun? f with
         | some fd =>
+          if funHasWrittenContracts fd then go rest nextId else
           let hit := allCalls.findSome? fun (g, ck, idx) =>
             if g == f then
               match CtorInfo.ofKey P.ctors ck with
@@ -881,14 +924,291 @@ def splitEmptyFun (fd : Fun) : Fun :=
   let (body', nv') := splitEmptyCode [] base fd.body
   { fd with body := body', vars := max fd.vars nv' }
 
-def splitEmptyProg (P : Program) : Program :=
-  { P with funs := P.funs.map splitEmptyFun }
+/-! ## Cross-function constant `arrEmpty` parameter unsharing -/
 
-/-- **Entry point**: run two passes of loop-carried product unboxing (handles 2-level nested
-`Prod` accumulators like `Prod arr (Prod lo hi)` in `fannkuch` and `Prod arr seed` in
-`array-qsort`), followed by single-field return-projection worker-wrapper (`retStep`) and
-polymorphic `arrEmpty` unsharing (`splitEmptyProg`). Preserves `exports`, `ctors`, `known`,
-`P.size ≤ (run P).size`, and exact same-clock `Fir.eval` semantics (`Own.Plain.Proof.UnboxProd`). -/
+/-- Map parameter-index specifications `[(idx, cap)]` to `(paramVar, cap)` entries for `fd`. -/
+def seedEmpties (fd : Fun) : List (Nat × Nat) → List (Var × Nat)
+  | [] => []
+  | (idx, cap) :: rest =>
+    match fd.params[idx]? with
+    | some (p, _) => (p, cap) :: seedEmpties fd rest
+    | none => seedEmpties fd rest
+
+/-- Check that every constant empty-array parameter required by `ep` for callee `g` is supplied
+by a variable currently tracked in `envEmpty` with the exact matching capacity literal. -/
+def checkEmptyCallArgs (ep : Src.NatMap (List (Nat × Nat))) (envEmpty : List (Var × Nat))
+    (g : FunId) (as : List Arg) : Bool :=
+  (ep.getD g []).all fun (idx, cap) =>
+    match as[idx]? with
+    | some (.var y) => lookupEmpty y envEmpty == some cap
+    | _ => false
+
+mutual
+/-- Sound whole-body checker verifying that every `call` and `tcall` respects the constant
+empty-array parameter table `ep`. -/
+def checkEmptyCalls (ep : Src.NatMap (List (Nat × Nat))) (envEmpty : List (Var × Nat)) :
+    Code → Bool
+  | .bind x (.prim (.arr .empty) [.lit (.nat cap)]) k =>
+    checkEmptyCalls ep ((x, cap) :: envEmpty.filter (·.1 != x)) k
+  | .bind x (.arg (.var y)) k =>
+    let env' :=
+      match lookupEmpty y envEmpty with
+      | some cap => (x, cap) :: envEmpty.filter (·.1 != x)
+      | none => envEmpty.filter (·.1 != x)
+    checkEmptyCalls ep env' k
+  | .bind x (.call g as) k =>
+    checkEmptyCallArgs ep envEmpty g as &&
+    checkEmptyCalls ep (envEmpty.filter (·.1 != x)) k
+  | .bind x _ k =>
+    checkEmptyCalls ep (envEmpty.filter (·.1 != x)) k
+  | .jp _ ps _ b k =>
+    checkEmptyCalls ep (envEmpty.filter fun e => !ps.contains e.1) b &&
+    checkEmptyCalls ep envEmpty k
+  | .jmp _ _ => true
+  | .case _ alts d =>
+    checkEmptyCallsAlts ep envEmpty alts && checkEmptyCallsOpt ep envEmpty d
+  | .ret _ => true
+  | .tcall g as => checkEmptyCallArgs ep envEmpty g as
+  | .trap => true
+
+def checkEmptyCallsAlts (ep : Src.NatMap (List (Nat × Nat))) (envEmpty : List (Var × Nat)) :
+    List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => checkEmptyCalls ep envEmpty b && checkEmptyCallsAlts ep envEmpty rest
+
+def checkEmptyCallsOpt (ep : Src.NatMap (List (Nat × Nat))) (envEmpty : List (Var × Nat)) :
+    Option Code → Bool
+  | none => true
+  | some c => checkEmptyCalls ep envEmpty c
+end
+
+/-- Verify `ep` on every function stored in a `Src.NatMap Fun`. -/
+def checkEmptyFunsMap (ep : Src.NatMap (List (Nat × Nat))) :
+    Nat → Nat → Src.NatMap Fun → Bool
+  | _, _, .leaf => true
+  | k, w, .node v z o =>
+    (match v with
+     | none => true
+     | some fd =>
+       let specs := ep.getD k []
+       (specs.isEmpty ||
+         (allDistinct (fd.params.map (·.1)) && specs.all fun p => p.1 < fd.params.length)) &&
+       checkEmptyCalls ep (seedEmpties fd specs) fd.body) &&
+    checkEmptyFunsMap ep k (2 * w) z &&
+    checkEmptyFunsMap ep (k + w) (2 * w) o
+
+/-- Whole-program sound verifier for cross-function constant `arrEmpty` parameter specs `ep`:
+exports are unconstrained, every specified function has distinct parameters and in-bounds
+indices, and every call/tail-call supplies matching `arrEmpty (lit cap)` arguments. -/
+def emptyParamsValid (P : Program) (ep : Src.NatMap (List (Nat × Nat))) : Bool :=
+  P.exports.all (fun e => (ep.getD e []).isEmpty) &&
+  checkEmptyFunsMap ep 0 1 P.funs
+
+/-- Lattice state for untrusted constant `arrEmpty` parameter inference. -/
+inductive EmptyCap where
+  | unseen
+  | exact (cap : Nat)
+  | conflict
+  deriving BEq, DecidableEq
+
+def EmptyCap.join : EmptyCap → EmptyCap → EmptyCap
+  | .unseen, x => x
+  | x, .unseen => x
+  | .exact a, .exact b => if a == b then .exact a else .conflict
+  | _, _ => .conflict
+
+private def setCapAt (caps : Src.NatMap (List EmptyCap)) (g idx : Nat) (v : EmptyCap) :
+    Src.NatMap (List EmptyCap) :=
+  match caps.get? g with
+  | none => caps
+  | some cs =>
+    if h : idx < cs.length then
+      let cur := cs[idx]
+      let nxt := cur.join v
+      if nxt == cur then caps else caps.insert g (cs.set idx nxt)
+    else caps
+
+private def recordEmptyCall (self : FunId) (localEmpties paramIdx : List (Var × Nat))
+    (g : FunId) (as : List Arg)
+    (st : Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))) :
+    Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat)) :=
+  (as.zipIdx).foldl (fun (caps, edges) (a, j) =>
+    match a with
+    | .var y =>
+      match lookupEmpty y localEmpties with
+      | some cap => (setCapAt caps g j (.exact cap), edges)
+      | none =>
+        match lookupEmpty y paramIdx with
+        | some i => (caps, ((self, i), (g, j)) :: edges)
+        | none => (setCapAt caps g j .conflict, edges)
+    | _ => (setCapAt caps g j .conflict, edges)) st
+
+mutual
+private def collectEmptySitesCode (self : FunId) (localEmpties paramIdx : List (Var × Nat))
+    (st : Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))) :
+    Code → Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))
+  | .bind x (.prim (.arr .empty) [.lit (.nat cap)]) k =>
+    collectEmptySitesCode self ((x, cap) :: localEmpties.filter (·.1 != x))
+      (paramIdx.filter (·.1 != x)) st k
+  | .bind x (.arg (.var y)) k =>
+    let le' :=
+      match lookupEmpty y localEmpties with
+      | some cap => (x, cap) :: localEmpties.filter (·.1 != x)
+      | none => localEmpties.filter (·.1 != x)
+    let pi' :=
+      match lookupEmpty y paramIdx with
+      | some i => (x, i) :: paramIdx.filter (·.1 != x)
+      | none => paramIdx.filter (·.1 != x)
+    collectEmptySitesCode self le' pi' st k
+  | .bind x (.call g as) k =>
+    let st1 := recordEmptyCall self localEmpties paramIdx g as st
+    collectEmptySitesCode self (localEmpties.filter (·.1 != x)) (paramIdx.filter (·.1 != x)) st1 k
+  | .bind x _ k =>
+    collectEmptySitesCode self (localEmpties.filter (·.1 != x)) (paramIdx.filter (·.1 != x)) st k
+  | .jp _ ps _ b k =>
+    let st1 := collectEmptySitesCode self
+      (localEmpties.filter fun e => !ps.contains e.1)
+      (paramIdx.filter fun e => !ps.contains e.1) st b
+    collectEmptySitesCode self localEmpties paramIdx st1 k
+  | .case _ alts d =>
+    let st1 := collectEmptySitesAlts self localEmpties paramIdx st alts
+    collectEmptySitesOpt self localEmpties paramIdx st1 d
+  | .tcall g as => recordEmptyCall self localEmpties paramIdx g as st
+  | .jmp .. | .ret _ | .trap => st
+
+private def collectEmptySitesAlts (self : FunId) (localEmpties paramIdx : List (Var × Nat))
+    (st : Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))) :
+    List Alt → Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))
+  | [] => st
+  | .mk _ b :: rest =>
+    let st1 := collectEmptySitesCode self localEmpties paramIdx st b
+    collectEmptySitesAlts self localEmpties paramIdx st1 rest
+
+private def collectEmptySitesOpt (self : FunId) (localEmpties paramIdx : List (Var × Nat))
+    (st : Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))) :
+    Option Code → Src.NatMap (List EmptyCap) × List ((FunId × Nat) × (FunId × Nat))
+  | none => st
+  | some c => collectEmptySitesCode self localEmpties paramIdx st c
+end
+
+private def propEmptyEdges (edges : List ((FunId × Nat) × (FunId × Nat))) :
+    Nat → Src.NatMap (List EmptyCap) → Src.NatMap (List EmptyCap)
+  | 0, caps => caps
+  | fuel + 1, caps =>
+    let (caps', changed) := edges.foldl (fun (acc, ch) ((sf, si), (df, di)) =>
+      let sv := (acc.getD sf []).getD si .conflict
+      match sv with
+      | .unseen => (acc, ch)
+      | _ =>
+        let cur := (acc.getD df []).getD di .unseen
+        let nxt := cur.join sv
+        if nxt == cur then (acc, ch) else (setCapAt acc df di sv, true)) (caps, false)
+    if changed then propEmptyEdges edges fuel caps' else caps'
+
+private def pruneCallArgs (ep : Src.NatMap (List (Nat × Nat))) (envEmpty : List (Var × Nat))
+    (g : FunId) (as : List Arg) : Src.NatMap (List (Nat × Nat)) × Bool :=
+  let specs := ep.getD g []
+  if specs.isEmpty then (ep, false)
+  else
+    let kept := specs.filter fun (idx, cap) =>
+      match as[idx]? with
+      | some (.var y) => lookupEmpty y envEmpty == some cap
+      | _ => false
+    if kept.length == specs.length then (ep, false)
+    else (ep.insert g kept, true)
+
+mutual
+private def pruneEmptyCalls (envEmpty : List (Var × Nat))
+    (st : Src.NatMap (List (Nat × Nat)) × Bool) :
+    Code → Src.NatMap (List (Nat × Nat)) × Bool
+  | .bind x (.prim (.arr .empty) [.lit (.nat cap)]) k =>
+    pruneEmptyCalls ((x, cap) :: envEmpty.filter (·.1 != x)) st k
+  | .bind x (.arg (.var y)) k =>
+    let env' :=
+      match lookupEmpty y envEmpty with
+      | some cap => (x, cap) :: envEmpty.filter (·.1 != x)
+      | none => envEmpty.filter (·.1 != x)
+    pruneEmptyCalls env' st k
+  | .bind x (.call g as) k =>
+    let (ep1, ch1) := pruneCallArgs st.1 envEmpty g as
+    pruneEmptyCalls (envEmpty.filter (·.1 != x)) (ep1, st.2 || ch1) k
+  | .bind x _ k =>
+    pruneEmptyCalls (envEmpty.filter (·.1 != x)) st k
+  | .jp _ ps _ b k =>
+    let st1 := pruneEmptyCalls (envEmpty.filter fun e => !ps.contains e.1) st b
+    pruneEmptyCalls envEmpty st1 k
+  | .case _ alts d =>
+    let st1 := pruneEmptyCallsAlts envEmpty st alts
+    pruneEmptyCallsOpt envEmpty st1 d
+  | .tcall g as =>
+    let (ep1, ch1) := pruneCallArgs st.1 envEmpty g as
+    (ep1, st.2 || ch1)
+  | .jmp .. | .ret _ | .trap => st
+
+private def pruneEmptyCallsAlts (envEmpty : List (Var × Nat))
+    (st : Src.NatMap (List (Nat × Nat)) × Bool) :
+    List Alt → Src.NatMap (List (Nat × Nat)) × Bool
+  | [] => st
+  | .mk _ b :: rest =>
+    pruneEmptyCallsAlts envEmpty (pruneEmptyCalls envEmpty st b) rest
+
+private def pruneEmptyCallsOpt (envEmpty : List (Var × Nat))
+    (st : Src.NatMap (List (Nat × Nat)) × Bool) :
+    Option Code → Src.NatMap (List (Nat × Nat)) × Bool
+  | none => st
+  | some c => pruneEmptyCalls envEmpty st c
+end
+
+private def pruneEmptyLoop (funs : List (FunId × Fun)) :
+    Nat → Src.NatMap (List (Nat × Nat)) → Src.NatMap (List (Nat × Nat))
+  | 0, ep => ep
+  | fuel + 1, ep =>
+    let (ep', changed) := funs.foldl (fun st (f, fd) =>
+      pruneEmptyCalls (seedEmpties fd (st.1.getD f [])) st fd.body) (ep, false)
+    if changed then pruneEmptyLoop funs fuel ep' else ep'
+
+/-- Untrusted oracle inferring non-exported function parameters that only ever receive a
+matching `arrEmpty (lit cap)` value across all callers (including transitive forwarding). -/
+def inferEmptyParams (P : Program) : Src.NatMap (List (Nat × Nat)) :=
+  let funs := P.funList
+  let initCaps : Src.NatMap (List EmptyCap) := funs.foldl (fun m (f, fd) =>
+    let init := if P.exports.contains f || !allDistinct (fd.params.map (·.1)) then .conflict else .unseen
+    m.insert f (List.replicate fd.params.length init)) .leaf
+  let (caps0, edges) := funs.foldl (fun st (f, fd) =>
+    let paramIdx :=
+      if allDistinct (fd.params.map (·.1)) then
+        (fd.params.zipIdx).map fun ((p, _), i) => (p, i)
+      else []
+    collectEmptySitesCode f [] paramIdx st fd.body) (initCaps, [])
+  let caps1 := propEmptyEdges edges 16 caps0
+  let ep0 : Src.NatMap (List (Nat × Nat)) := funs.foldl (fun m (f, fd) =>
+    if P.exports.contains f || !allDistinct (fd.params.map (·.1)) then m
+    else
+      let specs := ((caps1.getD f []).zipIdx).filterMap fun (c, idx) =>
+        match c with
+        | .exact cap => some (idx, cap)
+        | _ => none
+      if specs.isEmpty then m else m.insert f specs) .leaf
+  pruneEmptyLoop funs 8 ep0
+
+def splitEmptyFunWith (ep : Src.NatMap (List (Nat × Nat))) (f : FunId) (fd : Fun) : Fun :=
+  let base := freshBase fd
+  let (body', nv') := splitEmptyCode (seedEmpties fd (ep.getD f [])) base fd.body
+  { fd with body := body', vars := max fd.vars nv' }
+
+def splitEmptyProgWith (ep : Src.NatMap (List (Nat × Nat))) (P : Program) : Program :=
+  { P with funs := mapWithKeyAux (splitEmptyFunWith ep) 0 1 P.funs }
+
+def splitEmptyProg (P : Program) : Program :=
+  let ep := inferEmptyParams P
+  let ep' := if emptyParamsValid P ep then ep else .leaf
+  splitEmptyProgWith ep' P
+
+/-- **Entry point**: run two passes of loop-carried product unboxing, followed by single-field
+return-projection worker-wrapper (`retStep`) and polymorphic `arrEmpty` unsharing (both local
+and cross-function constant empty-array parameters, `splitEmptyProg`). Preserves `exports`,
+`ctors`, `known`, `P.size ≤ (run P).size`, and exact same-clock `Fir.eval` semantics
+(`Own.Plain.Proof.UnboxProd`). -/
 def run (P : Program) : Program :=
   splitEmptyProg (retStep (step (step P)))
 

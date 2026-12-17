@@ -91,6 +91,7 @@ theorem set_shared_boxed_step {P : Program} {fn : FunId} {t : Fns}
   obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
     fresh_copy hd halloc0 hlo hhi h0 ha (off := 0) (n := xs.length) (by omega) hcap
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hA3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   simp only [List.drop_zero, List.take_length] at hb3
   let m3 := m2.write .w64 (b + 8) (UInt64.ofNat xs.length)
@@ -247,6 +248,7 @@ theorem push_shared_boxed_step {P : Program} {fn : FunId} {t : Fns}
   obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
     fresh_copy hd halloc0 hlo hhi h0 ha (off := 0) (n := xs.length) (by omega) (by omega)
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hA3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   simp only [List.drop_zero, List.take_length] at hb3
   let m3 := m2.write .w64 (b + 8) (UInt64.ofNat xs.length)
@@ -439,6 +441,7 @@ theorem pop_shared_boxed_step {P : Program} {fn : FunId} {t : Fns}
   obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
     fresh_copy hd halloc0 hlo hhi h0 ha (off := 0) (n := xs.length - 1) (by omega) hcap
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hA3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   simp only [List.drop_zero, ← List.dropLast_eq_take] at hb3
   let m3 := m2.write .w64 (b + 8) (UInt64.ofNat (xs.length - 1))
@@ -612,6 +615,7 @@ theorem extract_boxed_step {P : Program} {fn : FunId} {t : Fns}
     fresh_copy hd halloc0 hlo hhi h0 ha (off := extractStart xs.length start stop)
       (n := extractLen xs.length start stop) hle hcap
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hA3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   have hb3e := hb3
   refine ⟨b, _, bump', lists', ?_, hb3, ha3, hal3, hd.allocated, hA3,

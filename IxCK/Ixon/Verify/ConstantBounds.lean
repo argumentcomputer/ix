@@ -20,12 +20,20 @@ theorem getBool_bound : ReaderBound (Serialize.get (α := Bool)) (fun _ => 2) :=
   have byteSpan := getU8_bound _ _ _ valid byteRead
   split at read <;> first | (cases read; exact byteSpan) | cases read
 
+theorem getDefAssertsExt_bound (hi : UInt8) : ReaderBound (getDefAssertsExt hi) (fun _ => 0) := by
+  unfold getDefAssertsExt
+  split
+  · exact getU8_bound.weaken _ (fun _ => Nat.zero_le _)
+  · exact pure_bound _
+
 theorem getDefinition_bound : ReaderBound getDefinition Definition.resourceSize := by
   unfold getDefinition
   apply getU8_bound.skip
   intro mode
   refine guard_bound _ ?_
-  cases DefAsserts.ofCode? (mode >>> 4) with
+  apply (getDefAssertsExt_bound (mode >>> 4)).skip
+  intro ext
+  cases DefAsserts.ofCodes? (mode >>> 4) ext with
   | none => exact throw_bound _ _
   | some asserts =>
     apply (getTagN_bound 0).skip

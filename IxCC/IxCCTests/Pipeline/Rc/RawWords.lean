@@ -5,8 +5,8 @@ import IxCCTests.Exe.Support
 
 `phase1-boundary`'s `vs0` (`Vs0.vs0`): a `UInt64` loop whose value has its top bit set on most
 iterations. Under `--rc on` (`RcReplay.produce`) the loop holds the `UInt64` in a raw 64-bit
-register: the layout the replay infers (`Cfg.Rc.Raw.withLayout`) names raw registers, and the
-replay accepts it. Natively each case gives the value the manifest records (Lean's interpreter;
+register: the layout the lowering uses (`Cfg.Rc.ArrayNative.verifiedArrLayout`) names raw 64-bit
+registers, and the replay accepts it. Natively each case gives the value the manifest records (Lean's interpreter;
 `vs0 1` is `0x9E3779B97F4A7C15 >>> 1`), where a tagged word fails `natOverflow` (the immortal
 route's cases are `allow`ed that failure in the manifest).
 
@@ -32,14 +32,17 @@ def check (label : String) (ok : Bool) : IO Unit :=
 /-- VS0 compiles to plain RC with raw registers; with `work`, each case also runs natively as the
 standalone executable IxCC writes. -/
 def run (work : Option System.FilePath) : IO Unit := do
-  let bytes ← IO.FS.readBinFile s!"{dir}/vs0.ixe"
-  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{dir}/vs0.equations.json"))
-  let inp ← IO.ofExcept ((Recheck.ingress bytes eqs [root]).mapError (·.message))
+  let ixe : System.FilePath := s!"{dir}/vs0.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe [root]
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
   let cfg : Recheck.Config := { names := [root] }
   match Recheck.RcReplay.produce cfg inp with
   | .error e => throw (IO.userError s!"FAIL: vs0: {e.render}")
   | .ok (cert, artifact) =>
-    let raws := artifact.front.cfg.raw.vars.toList.foldl (fun n entry => n + entry.2.length) 0
+    let layout := Cfg.Rc.ArrayNative.verifiedArrLayout artifact.front.fir
+    let raws := layout.vars.toList.foldl
+      (fun n entry => n + (entry.2.toList.filter (·.2 == .w64)).length) 0
     check "vs0: the replayed layout names no raw register" (raws > 0)
     IO.println s!"PASS vs0: --rc on compiles {root} to plain RC with {raws} raw registers, replay accepted"
     -- `--rc auto`: zero RC qualifies, and the raw registers make it prefer plain RC

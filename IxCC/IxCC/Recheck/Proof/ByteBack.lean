@@ -36,11 +36,11 @@ theorem backTypedBytes_parts {cfg : Config} {l : Rt.Lowered} {root : Ixon.Addres
     {xv : Xv.VProgram} {xl : Xv.LProgram} {stacked : Xv.Stacking.Stacked} {program : X86.Program}
     {exports : List (String × X86.BlockId)}
     (h : backTypedBytes cfg l root c = .ok (xv, xl, stacked, program, exports)) :
-    Xv.Select.select l.program = .ok xv ∧ Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok xl ∧
+    Xv.Select.selectFor cfg.isa l.program = .ok xv ∧ Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok xl ∧
       Backend.lay xl (backendConfigBytes cfg l root c) = .ok (stacked, program, exports) := by
   unfold backTypedBytes at h
   simp only [bind, Except.bind, Except.mapError] at h
-  cases hs : Xv.Select.select l.program with
+  cases hs : Xv.Select.selectFor cfg.isa l.program with
   | error e => simp [hs] at h
   | ok xv' =>
     simp only [hs] at h
@@ -102,7 +102,7 @@ theorem runBytes_runLir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifac
 theorem runBytes_parts {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     (h : runBytes cfg P c = .ok a) :
     runLir cfg P c = .ok a.front ∧ ∃ xv : Xv.VProgram,
-      Xv.Select.select a.lowered.program = .ok xv ∧ Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl ∧
+      Xv.Select.selectFor cfg.isa a.lowered.program = .ok xv ∧ Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl ∧
       Backend.emit a.xl (backendConfigBytes cfg a.lowered ((a.src.roots.head?.map (·.1)).getD default) c) =
         .ok a.backend ∧
       Backend.SymbolsApart a.backend := by
@@ -152,7 +152,7 @@ theorem runBytes_parts {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact
 
 theorem runBytes_init {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     (h : runBytes cfg P c = .ok a)
-    {xv : Xv.VProgram} (hs : Xv.Select.select a.lowered.program = .ok xv)
+    {xv : Xv.VProgram} (hs : Xv.Select.selectFor cfg.isa a.lowered.program = .ok xv)
     (hv : Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl) :
     ∃ xf, a.xl.funcs[a.lowered.init]? = some xf ∧ xf.conv = .sysvExport Rt.Procs.initSymbol ∧
       xf.params.length = 2 := by
@@ -160,12 +160,12 @@ theorem runBytes_init {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
   obtain ⟨-, -, -, -, -, -, -, hlow⟩ := runLir_spec hf
   have hinit := Rt.lower_cxInit hlow
   rw [← (Rt.lower_shape hlow).1] at hinit
-  obtain ⟨xf, hxf, hc, hp⟩ := Backend.xl_func hs hv hinit
+  obtain ⟨xf, hxf, hc, hp⟩ := Backend.xl_funcFor hs hv hinit
   exact ⟨xf, hxf, hc, hp⟩
 
 theorem runBytes_root {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     (h : runBytes cfg P c = .ok a)
-    {xv : Xv.VProgram} (hs : Xv.Select.select a.lowered.program = .ok xv)
+    {xv : Xv.VProgram} (hs : Xv.Select.selectFor cfg.isa a.lowered.program = .ok xv)
     (hv : Xv.Validate.run (replayEnv cfg c) xv c.alloc = .ok a.xl)
     {r fn : Nat} {sym : String} (hr : a.lowered.roots[r]? = some (fn, sym)) :
     ∃ xf, a.xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport sym ∧ xf.params.length = cfgParams a.cfg fn ∧
@@ -179,7 +179,7 @@ theorem runBytes_root {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     exact List.mem_map.2 ⟨_, List.mem_of_getElem? hr, rfl⟩
   have hlt := runLir_exports_lt hf fn hex
   obtain ⟨fd, F, hfd, hF, hconv, hpar⟩ := Rt.Proof.lower_root_func hlow hr hlt
-  obtain ⟨xf, hxf, hc, hp⟩ := Backend.xl_func hs hv hF
+  obtain ⟨xf, hxf, hc, hp⟩ := Backend.xl_funcFor hs hv hF
   refine ⟨xf, hxf, hc.trans hconv, ?_, ?_⟩
   · rw [hp, hpar]
     show fd.params.length = ((a.cfg.fun? fn).map (·.params.length)).getD 0
@@ -242,7 +242,7 @@ theorem callBytes_sim_fir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artif
     (hConsOk : CtorOk (Rt.Lower.tables a.cfg) consInfo) (hConsTag : consInfo.tag = 1)
     (hConsAr : consInfo.arity = 2) (hConsFl : consInfo.fieldless = false)
     (bs : List UInt8) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1) + 1)
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1) + 1)
       (fun k => (Fir.run a.fir k fn [firByteList nilInfo consInfo bs]).bind fun fv =>
         Sem.viewResult a.front.view 0 (Fir.obsV fv))
       (fun k => callBytes (a.linkedAt D s) (rootOf a 0 fn sym) bs k) := by
@@ -268,7 +268,7 @@ theorem callBytes_sim_fir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artif
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.lowered.init } a.lowered.repsBytes) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.repsBytes, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
+  have hsim₀ := Backend.call_sim_exportFor hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
     D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.lowered.program with main := a.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := by rw [hinitEq]; exact hinit
@@ -360,7 +360,7 @@ theorem callBytes_sim_fir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artif
       | none => exact ClockMono.const _
       | some p' =>
         exact ClockMono.bind (rootCallWords_mono _ _ _ _) fun _ => ClockMono.const _
-    have hSimBack : Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    have hSimBack : Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
         (fun k => (Lir.eval { a.lowered.program with main := a.lowered.init } k [D.size, D.budget]
           D.lirMem D.ctx).bind fun _ =>
             (Lir.eval { a.lowered.program with main := fn } k [w] mem'' D.ctx).map fun r' =>
@@ -396,7 +396,7 @@ theorem callBytes_sim_fir {cfg : Config} {P : Src.Program} {c : Cert} {a : Artif
           { toEntryBase := hbase
             args := by rw [hreps, wrapperArgs_one_word]
             fit := by rw [hreps]; exact argsFit_one_word _ }
-        have hsim₁ := (Backend.call_sim_export hs hv' he hapart hxf hxfc [w_m] mem'' D.ctx _ (D.withSite s).base
+        have hsim₁ := (Backend.call_sim_exportFor hs hv' he hapart hxf hxfc [w_m] mem'' D.ctx _ (D.withSite s).base
           (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
             (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
         refine (hsim₁.map_eq (g₁ := fun r' => (entryOf a 0 fn).observe (model D).fuel r'.1 r'.2)

@@ -185,7 +185,7 @@ def revealModeCases (r : Runner) : IO Unit := do
     ⟨false, 0, 0, #[.zero ⟨.unique, .unique⟩]⟩,
     ⟨false, 1, 0, #[.zero ⟨.once, .shared⟩]⟩]
   let defConst : Ixon.Constant :=
-    ⟨.defn ⟨.defn, .safe, ⟨.noAlloc, true⟩, 0, .all (.sort 0) (.var 0), .lam (.sort 0) (.var 0)⟩,
+    ⟨.defn ⟨.defn, .safe, { alloc := .noAlloc, boundedStack := true }, 0, .all (.sort 0) (.var 0), .lam (.sort 0) (.var 0)⟩,
      #[], #[], #[.zero], defBinders⟩
   let (envDef, defAddr) := Exploits.storeAt {} defConst
   let envDef ← IO.ofExcept (bare envDef)
@@ -194,16 +194,16 @@ def revealModeCases (r : Runner) : IO Unit := do
 
   for (label, claim, accept, reason) in [
       ("defn-asserts-binders-none",
-       Ix.Claim.reveal defAddr (.defn none none none none none (some ⟨.noAlloc, true⟩)) none,
+       Ix.Claim.reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := true })) none,
        true, none),
       ("defn-asserts-binders-some",
-       .reveal defAddr (.defn none none none none none (some ⟨.noAlloc, true⟩)) (some defSecAddr),
+       .reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := true })) (some defSecAddr),
        true, none),
       ("defn-wrong-alloc",
-       .reveal defAddr (.defn none none none none none (some ⟨.noRc, true⟩)) none,
+       .reveal defAddr (.defn none none none none none (some { alloc := .noRc, boundedStack := true })) none,
        false, some "claimed definition asserts != real"),
       ("defn-wrong-bounded-stack",
-       .reveal defAddr (.defn none none none none none (some ⟨.noAlloc, false⟩)) none,
+       .reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := false })) none,
        false, some "claimed definition asserts != real"),
       ("defn-wrong-binders-addr",
        .reveal defAddr (.defn none none none none none none) (some wrongAddr),
@@ -235,7 +235,7 @@ def revealModeCases (r : Runner) : IO Unit := do
   let indInfo : Ixon.Inductive :=
     { isUnsafe := false, lvls := 0, params := 0, indices := 0
       typ := .sort 0, ctors := #[ctor0, ctor1] }
-  let mutDef : Ixon.Definition := ⟨.defn, .safe, ⟨.noRc, true⟩, 0, .sort 0, .sort 0⟩
+  let mutDef : Ixon.Definition := ⟨.defn, .safe, { alloc := .noRc, boundedStack := true }, 0, .sort 0, .sort 0⟩
   let mutConst : Ixon.Constant :=
     ⟨.muts #[.indc indInfo, .defn mutDef], #[], #[], #[.zero], #[]⟩
   let (envMut, mutAddr) := Exploits.storeAt {} mutConst
@@ -259,9 +259,9 @@ def revealModeCases (r : Runner) : IO Unit := do
       ("ctor-listed-rejects-long", ctorReveal 1 #[.inherited, .shared, .inherited],
        false, some "KernelClaim::check_field_modes"),
       ("mut-defn-asserts-exact",
-       .muts #[(1, .defn none none none none none (some ⟨.noRc, true⟩))], true, none),
+       .muts #[(1, .defn none none none none none (some { alloc := .noRc, boundedStack := true }))], true, none),
       ("mut-defn-asserts-wrong",
-       .muts #[(1, .defn none none none none none (some ⟨.unrestricted, true⟩))],
+       .muts #[(1, .defn none none none none none (some { alloc := .unrestricted, boundedStack := true }))],
        false, some "claimed definition asserts != real")] do
     let w ← IO.ofExcept (IxVM.ClaimHarness.buildClaimWitness envMut (.reveal mutAddr info none))
     add label w accept reason

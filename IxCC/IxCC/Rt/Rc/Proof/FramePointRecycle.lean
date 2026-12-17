@@ -29,7 +29,7 @@ theorem ReleasePoint.recycle_move_frame {p : ReleasePoint nc} {addresses externa
   have hdispatch := hi'.advance_dispatch p.env hr'
   have hdispatch' : Sem.Star (semStep releaseProgram) (releaseState p.mem context p.env 6 0) 0
       (releaseState p.mem context env 9 0) := by
-    simpa only [if_pos hv, env, cls, remaining] using hdispatch
+    simpa only [ite_eq_left hv, env, cls, remaining] using hdispatch
   obtain ⟨parent, hm, ha, hc, hiNext⟩ := hi'.recycle_complete_details hv
   have vp := hi'.partition.valid parent hm
   have hpred : loadWord p.mem .w64 .zero (parent.address+8) = some (cursorHead tail) := by

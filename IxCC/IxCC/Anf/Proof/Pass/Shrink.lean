@@ -88,7 +88,7 @@ theorem roundOn_walkProg {sel : GlobalId → Bool} {P : Program} (h : Agree P0 P
   known := rfl
   globals g gd hg := by
     refine ⟨if sel g then roundOr P0 p gd else gd, ?_, ?_⟩
-    · rw [roundOn_global, if_pos (h.below g gd hg), hg]; rfl
+    · rw [roundOn_global, ite_eq_left (h.below g gd hg), hg]; rfl
     · split
       · exact roundOr_walked gd
       · exact ⟨rfl, .inl rfl⟩
@@ -142,7 +142,7 @@ theorem roundOn_agree {sel : GlobalId → Bool} {P : Program} (h : Agree P0 P) :
     have hdk : Walk.isDispatchDef gd = true := by
       obtain ⟨ar, m, alts, dflt, hkey, hbody, hm0, hm1⟩ := har
       simp [Walk.isDispatchDef, Walk.isDispatchKey, hkey, hbody, hm0, hm1]
-    rw [roundOn_global, if_pos (h.below g gd hP), hP]
+    rw [roundOn_global, ite_eq_left (h.below g gd hP), hP]
     simp [roundOr_disp hdk]
 
 theorem agree_self (h0 : P0.GlobalsBelow) : Agree P0 P0 :=
@@ -175,9 +175,9 @@ theorem stage_global (h0 : P0.GlobalsBelow) {cert : Cert} : ∀ i g, (stage P0 p
       | some gd =>
         simp only [Option.map_some, Option.some.injEq]
         by_cases hi : i < cert.getD g 0
-        · rw [if_pos (by simpa using hi), show min (i + 1) (cert.getD g 0) = min i (cert.getD g 0) + 1 by omega]
+        · rw [ite_eq_left (by simpa using hi), show min (i + 1) (cert.getD g 0) = min i (cert.getD g 0) + 1 by omega]
           rfl
-        · rw [if_neg (by simpa using hi), show min (i + 1) (cert.getD g 0) = min i (cert.getD g 0) by omega]
+        · rw [ite_eq_right (by simpa using hi), show min (i + 1) (cert.getD g 0) = min i (cert.getD g 0) by omega]
     · rfl
 
 theorem iter_succ' (gd : GDef) : ∀ j, iter P0 p gd (j + 1) = iter P0 p (roundOr P0 p gd) j

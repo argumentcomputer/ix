@@ -1,4 +1,9 @@
-import IxCC.Cfg.Rc.Proof.Native.FrameState
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Native.Split
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.CtorAdmission
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawSlots
+import IxCC.Cfg.Rc.Proof.Physical.ConsumedMarkers
+import IxCC.Cfg.Rc.Proof.Physical.FusedLexical
 
 /-! The history needed at a non-tail return. Physical slots may be recycled,
 while old logical location mappings remain available for stale registers.
@@ -55,41 +60,5 @@ theorem HeapHistory.words {oldSize newSize bound : Nat} {oldAddresses newAddress
   intro x value lookup live
   obtain ⟨word, represented, physical⟩ := registers.word lookup live
   exact ⟨word, (history.value (bounded x value lookup)).trans represented, physical⟩
-
-theorem HeapHistory.frame {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {oldSize newSize bound : Nat} {oldAddresses newAddresses : AddressMap}
-    (history : HeapHistory oldSize oldAddresses newSize newAddresses)
-    {function : Cfg.Fun} {source : Cfg.Frame} {target : Lir.Frame}
-    (before : FrameState P pairs lp oldAddresses oldSize bound function source target) :
-    FrameState P pairs lp newAddresses newSize bound function source target :=
-  ⟨before.lookup, before.cursor, history.words before.words before.bounded, before.raws,
-    before.bounded.mono history.growth, before.compatible⟩
-
-/-- The actual return instruction restores a saved caller after any composed
-heap history. The target frame itself was never rewritten during the callee. -/
-theorem HeapHistory.resume {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {oldSize newSize bound : Nat} {oldAddresses newAddresses : AddressMap}
-    (history : HeapHistory oldSize oldAddresses newSize newAddresses)
-    {function : Cfg.Fun} {source : Cfg.Frame} {caller returning : Lir.Frame}
-    (before : FrameState P pairs lp oldAddresses oldSize bound function source caller)
-    {x : Nat} (destination : caller.dsts = [x]) (real : x < bound)
-    (notRaw : (tablesOf P pairs).rawVar source.fn x = false)
-    {value : Own.RVal} {word : Lir.Word} (represented : valueWord newAddresses value = some word)
-    (bounded : Own.Plain.Bounded newSize value) (compatible : ValueCtorOk (tablesOf P pairs) value)
-    (returned : Rt.Proof.RetAt lp returning word)
-    (memory : X86.Memory) (context : Lir.Word) (callers : List Lir.Frame) :
-    let resumed := {caller with env := caller.env.insert x word, dsts := []}
-    Lir.step lp {mem := memory, ctx := context, stack := returning :: caller :: callers} =
-      .next {mem := memory, ctx := context, stack := resumed :: callers} false ∧
-    FrameState P pairs lp newAddresses newSize bound function
-      {source with env := source.env.insert x value} resumed :=
-  (history.frame before).resume destination real notRaw represented bounded compatible returned memory context callers
-
-
-
-
-
-
-
 
 end IxCC.Cfg.Rc.Native.Spec

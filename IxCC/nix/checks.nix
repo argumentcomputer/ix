@@ -22,13 +22,15 @@
 }: let
   root = workspace + "/IxCC";
   # Every target the shared build makes: the complete proof and fence
-  # collection (`IxCCTests.Proofs`), the grounding library and the target
-  # statements with their axiom fences, and every executable the checks and
-  # ixcc.yml's steps run.
+  # collection (`IxCCTests.Proofs`), the elaboration-time test collection
+  # (`IxCCTests.Checks`), the grounding library and the target statements with
+  # their axiom fences, and every executable the checks and ixcc.yml's steps run.
   targets = [
     "IxCCTests.Proofs"
+    "IxCCTests.Checks"
     "IxCCGrounding"
     "IxCCCorrect"
+    "IxMP"
     "ixcc"
     "tests-ixon-v3"
     "census"
@@ -75,8 +77,9 @@
     "tests-kernel-front"
     "tests-soundness"
     "tests-bignat"
-    "tests-bignat-slowpath"
-    "tests-bignat-nativediff"
+    "tests-ixmp"
+    "ixmp-ground"
+    "ixmp-shape"
     "tests-array"
     "gen-src-artifacts"
     "gen-recheck-artifacts"

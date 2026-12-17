@@ -289,22 +289,41 @@ def runRoot (a : Assert) (o : Options) (native : Option Rt.Native.Tools) (work :
     out := out ++ (← runExe a work label r c srcObs bytesOut driverOut t)
   return out
 
+/-- Run `defaultModeCheck` once for a fixture's `.ixe` bytes (its verdict is independent of the
+chosen root) so multi-root fixtures do not repeat `IxCK.Resource.check` per root. -/
+def cachedModeCheck (bytes : ByteArray) (nRoots : Nat) : IxCC.Src.KernelFront.ModeCheckHook :=
+  if nRoots ≤ 1 then IxCC.Src.KernelFront.defaultModeCheck
+  else
+    match (IxCC.Ixon.V3.decodeAnonymousEnv bytes).bind fun env =>
+        ((IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "").map
+          (env, ·) with
+    | .ok (env, acc) =>
+      let pins := IxCC.Src.KernelFront.pinsOfTable acc.table
+      let eqns := IxCC.Recheck.modeCheckEqns { roots := #[], proposals := IxCC.Src.AutoHints.discover env pins }
+      let res := IxCC.Src.KernelFront.defaultModeCheck { acc with eqns }
+      fun _ => res
+    | .error _ => IxCC.Src.KernelFront.defaultModeCheck
+
 /-- Ingress (without typing: the census covers it) and compile one root,
 with the roots it is compiled `together` with; an ingress failure is a
 decline at `ingress`. -/
-def compileRoot (m : Family) (f : Fixture) (r : Root) : IO (Except Err (Cert × Artifact)) := do
+def compileRoot (m : Family) (f : Fixture) (r : Root)
+    (modeCheck : IxCC.Src.KernelFront.ModeCheckHook := IxCC.Src.KernelFront.defaultModeCheck) :
+    IO (Except Err (Cert × Artifact)) := do
   let dir : FilePath := m.directory
   let bytes ← IO.FS.readBinFile (dir / f.closure.path)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / f.equations.path)))
+  let specs := f.rootSpecs (r.name :: r.together)
   IO.lazyPure fun _ => do
-    let inp ← ingress bytes json (r.name :: r.together)
+    let inp ← ingressAuto bytes specs (modeCheck := modeCheck)
     compileInputRetry {} inp
 
 /-- One root: declined as the manifest expects, or compiled and run. -/
 def root (a : Assert) (o : Options) (native : Option Rt.Native.Tools) (work : FilePath) (m : Family) (f : Fixture) (r : Root)
-    (t : IO.Ref Tally) : IO (Array String) := do
+    (t : IO.Ref Tally)
+    (modeCheck : IxCC.Src.KernelFront.ModeCheckHook := IxCC.Src.KernelFront.defaultModeCheck) :
+    IO (Array String) := do
   let label := s!"{f.name}/{r.name}"
-  let result ← compileRoot m f r
+  let result ← compileRoot m f r modeCheck
   match result, r.decline with
   | .error e, some d =>
     expect a (e.stage.name == d.stage && e.code == d.code)
@@ -455,18 +474,17 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
     | do expect a false "phase1-machines: no fixture natural"; return #[]
   let dir : FilePath := m.directory
   let bytes ← IO.FS.readBinFile (dir / f.closure.path)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / f.equations.path)))
   let off : Config := { budgets := { shrink := { pendForce := some false } } }
   let mut out := #[]
   for r in f.roots do
     let label := s!"natural/{r.name}"
-    let inp ← IO.ofExcept ((ingress bytes json [r.name]).mapError (·.render))
+    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
     match CompileClaim.produce cfg inp with
     | .error e => expect a false s!"{label}: no claim under --rc auto: {e.render}"
     | .ok (claim, cert, _) =>
       expect a (claim.policy matches .zeroRc) s!"{label}: the claim's policy is not zero RC"
-      expect a (CompileClaim.verifyProgram cfg inp.program claim cert) s!"{label}: verifyProgram refuses the claim"
+      expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert) s!"{label}: verifyProgram refuses the claim"
     match compileInputRetry {} inp with
     | .error e => expect a false s!"{label}: declined: {e.render}"
     | .ok (cert, art) =>
@@ -538,7 +556,7 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
   let dev (n : String) : Config := { names := [n], budgets := { shrink := { pendForce := some false } } }
   if let some r := f.roots.find? (·.name == "Natural.fibMain") then
     let label := s!"natural/{r.name}, a producer with the pending choice forced off"
-    let inp ← IO.ofExcept ((ingress bytes json [r.name]).mapError (·.render))
+    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
     -- the checker derives another program: from its middle end, or (since the closure
     -- round makes the two middle ends agree) from its closures step's post-P8 shrink steps
@@ -547,26 +565,26 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
       s!"{label}: the checker's replay of its middle end and of its closures step give its program"
     match CompileClaim.produce cfg inp, produceWith (dev r.name) inp with
     | .ok (claim, cert, _), .ok p =>
-      expect a (CompileClaim.verifyProgram cfg inp.program claim cert) s!"{label}: the honest claim is refused"
+      expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert) s!"{label}: the honest claim is refused"
       match IxCC.Recheck.run cfg inp.program p.cert with
       | .ok _ => expect a false s!"{label}: the checker accepts its certificate"
       | .error e =>
         expect a (e.stage.name == "alloc" && e.code == "alloc.shape")
           s!"{label}: refused at {e.stage.name}: {e.code}, expected alloc: alloc.shape"
-      expect a (!CompileClaim.verifyProgram cfg inp.program { claim with policy := .immortal } p.cert.toText)
+      expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program { claim with policy := .immortal } claim.policy.stdRoute p.cert.toBytes)
         s!"{label}: verifyProgram accepts a claim carrying its certificate"
       out := out.push s!"{label}: its middle end or its closures step, replayed by the checker, is another \
         program; refused (alloc: alloc.shape), and the claim carrying it too; the honest claim verified"
     | .error e, _ | _, .error e => expect a false s!"{label}: {e.render}"
   if let some r := f.roots.find? (·.name == "Natural.onMessage") then
     let label := s!"natural/{r.name}, a producer with the pending choice forced off"
-    let inp ← IO.ofExcept ((ingress bytes json [r.name]).mapError (·.render))
+    let inp ← IO.ofExcept ((ingressAuto bytes (f.rootSpecs [r.name])).mapError (·.render))
     let cfg : Config := { names := [r.name] }
     expect a (replaysAlike (dev r.name) inp matches .ok true)
       s!"{label}: the checker's replay of its middle end is not its program"
     match CompileClaim.produce (dev r.name) inp, RcReplay.produceFir (dev r.name) inp with
     | .ok (claim, cert, _), .ok front =>
-      expect a (claim.policy matches .zeroRc && CompileClaim.verifyProgram cfg inp.program claim cert)
+      expect a (claim.policy matches .zeroRc && IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert)
         s!"{label}: its claim is not a verified zero-RC claim"
       let keys := front.anf.ctors.length -
         ((Anf.Pipeline.run front.mid front.lam).toOption.map (·.ctors.length)).getD front.anf.ctors.length
@@ -600,10 +618,14 @@ def suite (a : Assert) (o : Options) (work : FilePath) : IO Unit := do
     let m ← Family.read path
     for f in m.fixtures do
       if !o.only.isEmpty && !o.only.contains f.name then continue
-      for r in f.roots do
-        if !o.roots.isEmpty && !o.roots.contains r.name then continue
+      let selected := f.roots.filter fun r => o.roots.isEmpty || o.roots.contains r.name
+      if selected.isEmpty then continue
+      let dir : FilePath := m.directory
+      let fBytes ← IO.FS.readBinFile (dir / f.closure.path)
+      let mcHook := cachedModeCheck fBytes selected.length
+      for r in selected do
         let before ← a.get
-        let (lines, ms) ← timed (root a o native work m f r t)
+        let (lines, ms) ← timed (root a o native work m f r t mcHook)
         IO.println s!"  {m.family}/{f.name}/{r.name}: {(← a.get) - before} assertions, {ms} ms"
         for l in lines do IO.println s!"    {l}"
         (← IO.getStdout).flush
@@ -683,7 +705,7 @@ def survey (o : Options) : IO Unit := do
         if let .error e := result then
           IO.println s!"  {(e.render.take 300).toString}"
           if o.dump && [Stage.alloc, .stacking, .layout, .x86, .elf].contains e.stage then
-            let inp ← ingressFile (dir / f.closure.path) (dir / f.equations.path) (r.name :: r.together)
+            let inp ← ingressFile (dir / f.closure.path) (r.name :: r.together)
             match dumpIR inp with
             | .ok text => IO.println text
             | .error m => IO.println s!"  (no dump: {m})"

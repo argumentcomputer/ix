@@ -139,7 +139,6 @@ def midMinimal (L : Lam.Program) : Except String Anf.Program := do
   pure (Anf.Prune.run P)
 
 def declineIxe : FilePath := "fixtures/corpus/phase1-decline/closures.ixe"
-def declineEqs : FilePath := "fixtures/corpus/phase1-decline/closures.equations.json"
 
 /-- `Decline.composeClosure k n` on Lean's interpreter (`lean --run` on
 `Closures.lean`, 2026-11-10): `n + 2^k`. -/
@@ -231,8 +230,8 @@ def refusedLater : List (String × String) := []
 
 /-- The producer's budgets with specialisation disabled (the closures
 design's "P4 disabled"), and inlining with it: P4 makes no decision and P3 no
-round, so the certificate's middle end is P1, P2, pruning and empty P4 steps
-(the certified form of the `p1p2` schedule), and every closure the Phase 1
+round, so the certificate's middle end is P1, P2 and pruning steps (the
+certified form of the `p1p2` schedule), and every closure the Phase 1
 middle end would remove reaches the closures step. -/
 def noSpec : Config := { budgets := { spec := { maxSpecs := 0 }, inline := { rounds := 0 } } }
 
@@ -252,7 +251,7 @@ def certifiedBoth (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) (root
     (inp : Input) (bytes : ByteArray) (json : Lean.Json) (cases : List (List Nat × Nat)) : IO String := do
   let mut line := s!"{label}-certified:"
   for (sched, cfg0) in [("default", ({} : Config)), ("no-P3-P4", noSpec)] do
-    -- the root by name, as `verifyBytes` selects it from the sidecar (`selectTargetRoots`)
+    -- the root by name, as `verifyBytes` selects it from the sidecar (`selectTargetRootsH`)
     let cfg := { cfg0 with names := [root] }
     let l := s!"{label}-{sched}"
     let (cert, art) ← ofErr s!"{l}: compileInput" fun _ => compileInput cfg inp
@@ -263,9 +262,9 @@ def certifiedBoth (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) (root
           | .specialize c => c.decisions.isEmpty | .inline _ => false | _ => true)
         s!"{l}: a specialisation decision or an inline round with both disabled"
       expect a changed s!"{l}: the closures step left the program unchanged"
-    let (claim, certText, _) ← ofErr s!"{l}: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
-    expect a (CompileClaim.verifyProgram cfg inp.program claim certText) s!"{l}: verifyProgram refuses the claim"
-    expect a (CompileClaim.verifyBytes cfg bytes json claim certText) s!"{l}: verifyBytes refuses the claim"
+    let (claim, certBytes, _) ← ofErr s!"{l}: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
+    expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute certBytes) s!"{l}: verifyProgram refuses the claim"
+    expect a (CompileClaim.verifyBytesFile cfg bytes json claim claim.policy.stdRoute certBytes) s!"{l}: verifyBytes refuses the claim"
     line := line ++ s!" {sched}: certified, {if changed then "P8 ran" else "first order before P8"}, \
       claim ({policyName claim.policy}) verified;"
     if let some nt := native then
@@ -289,11 +288,11 @@ def workloads (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO (Arr
   let fam ← IxCCTests.Corpus.Family.read (closuresDir / "corpus.json")
   let some fx := fam.fixtures.head? | do expect a false "phase2-closures: no fixture"; return #[]
   let bytes ← IO.FS.readBinFile (closuresDir / fx.closure.path)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (closuresDir / fx.equations.path)))
   let mut out := #[]
   for r in fx.roots do
     let cases := r.cases.map fun c => (c.args, c.value.toNat!)
-    let inp ← ingressFile (closuresDir / fx.closure.path) (closuresDir / fx.equations.path) [r.name]
+    let inp ← ingressFile (closuresDir / fx.closure.path) [r.name]
+    let json := Src.Hints.toK1Json inp.hints
     if refusedLater.lookup r.name |>.isNone then
       out := out.push (← certifiedBoth a native r.name (r.name.replace "." "_") inp bytes json cases)
     for (sched, mid) in [("phase1", midDefault), ("p1p2", midMinimal)] do
@@ -363,11 +362,12 @@ def entryAccepted (inp : Input) (kind : Src.ProposalKind) (subject : Ixon.Addres
     | _ => false
   | none => false
 
-/-- A sidecar root's address by name. -/
-def sidecarAddr (h : Src.Hints) (n : String) : IO Ixon.Address :=
-  match h.roots.find? (·.2 == some n) with
-  | some (addr, _) => pure addr
-  | none => throw (IO.userError s!"phase2-arity: no sidecar root {n}")
+/-- A recorded constant's address by name (from `corpus.json` or `extraCorpusConsts`). -/
+def recordedAddr (ixe : FilePath) (n : String) : IO Ixon.Address := do
+  let specs ← rootSpecsFor ixe [n]
+  match specs.head? >>= fun s => (Src.AutoHints.parseRootSpec s).toOption with
+  | some (.byAddr addr _) => pure addr
+  | _ => throw (IO.userError s!"{ixe}: no recorded address for {n}")
 
 /-- The roots of `fixtures/corpus/phase2-arity` under the Phase 1 schedule:
 those of `arityEntered` compiled through an entry at their declared count
@@ -383,11 +383,10 @@ def arity (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO (Array S
   let fam ← IxCCTests.Corpus.Family.read (arityDir / "corpus.json")
   let some fx := fam.fixtures.head? | do expect a false "phase2-arity: no fixture"; return #[]
   let ixe := arityDir / fx.closure.path
-  let eqs := arityDir / fx.equations.path
   let mut out := #[]
   let mut entered : List String := []
   for r in fx.roots do
-    let inp ← ingressFile ixe eqs [r.name]
+    let inp ← ingressFile ixe [r.name]
     let label := s!"{r.name.replace "." "_"}-phase1"
     let res ← IO.lazyPure fun _ => compile {} inp midDefault
     match arityEntered.find? (·.1 == r.name) with
@@ -417,19 +416,18 @@ def arity (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO (Array S
           let cases := r.cases.map fun c => (c.args, c.value.toNat!)
           out := out.push (← one a native label inp midDefault cases 10 (closures := false))
   out := out.push s!"phase2-arity: given an entry (Anf/declared): {", ".intercalate entered}"
-  let h ← IO.ofExcept (Src.Hints.ofK1Json (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))))
   -- each proposal is made before ingress's walk, so that its theorem is read
-  -- with its proof as a sidecar proposal's is (`ingressFileWith`)
-  let eta : Src.Proposal := { kind := .eqn, subject := ← sidecarAddr h "Arity.main4"
-                              theorem? := some (← sidecarAddr h "Arity.main4_eta"), name? := some "Arity.main4" }
-  let main4 ← ingressFileWith ixe eqs #[eta] ["Arity.main4"]
+  -- with its proof (`ingressFileWith`)
+  let eta : Src.Proposal := { kind := .eqn, subject := ← recordedAddr ixe "Arity.main4"
+                              theorem? := some (← recordedAddr ixe "Arity.main4_eta"), name? := some "Arity.main4" }
+  let main4 ← ingressFileWith ixe #[eta] ["Arity.main4"]
   expect a (entryAccepted main4 .eqn eta.subject) "main4_eta-phase1: the η-long equation is not accepted"
   out := out.push (← one a native "main4_eta-phase1" main4 midDefault
     [([3, 4], 34), ([12, 5], 125)] 10 (closures := false))
-  let cs : Src.Proposal := { kind := .csimp, subject := ← sidecarAddr h "Arity.slowDouble"
-                             target? := some (← sidecarAddr h "Arity.fastDouble")
-                             theorem? := some (← sidecarAddr h "Arity.slowDouble_eq"), name? := some "Arity.slowDouble" }
-  let sdc ← ingressFileWith ixe eqs #[cs] ["Arity.slowDouble"]
+  let cs : Src.Proposal := { kind := .csimp, subject := ← recordedAddr ixe "Arity.slowDouble"
+                             target? := some (← recordedAddr ixe "Arity.fastDouble")
+                             theorem? := some (← recordedAddr ixe "Arity.slowDouble_eq"), name? := some "Arity.slowDouble" }
+  let sdc ← ingressFileWith ixe #[cs] ["Arity.slowDouble"]
   expect a (entryAccepted sdc .csimp cs.subject) "slowDouble_csimp-phase1: the csimp entry is not accepted"
   let _ ← expectEntry a "slowDouble_csimp-phase1" 0 1 (← IO.lazyPure fun _ => compile {} sdc midDefault)
   out := out.push (← one a native "slowDouble_csimp-phase1" sdc midDefault [([5], 10), ([0], 0)] 10
@@ -443,7 +441,7 @@ program (a dispatcher and closure keys), natively Lean's values, and a
 compile claim (`CompileClaim.produce`) that `verifyProgram` and `verifyBytes`
 accept, with the closure typed. -/
 def certified (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO String := do
-  let inp ← ingressFile declineIxe declineEqs ["Decline.composeClosure"]
+  let inp ← ingressFile declineIxe ["Decline.composeClosure"]
   let (cert, art) ← ofErr "composeClosure: compileInput" fun _ => compileInput {} inp
   expect a (IxCC.Anf.firstOrder art.anf) "composeClosure: the program Fir lowers is not first order"
   let pre := (IxCC.Anf.Pipeline.run cert.mid art.lam).toOption
@@ -460,15 +458,15 @@ def certified (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO Stri
       expect a (l.status == 0 && l.ok) s!"composeClosure-certified {args}: status {l.status}"
       expect a (l.obs == some (toString want)) s!"composeClosure-certified {args}: native {l.obs}, Lean {want}"
     line := line ++ s!"; natively, {composeCases.length} cases equal Lean's"
-  -- no names: `verifyBytes` then selects the sidecar root by the claim's target
+  -- no names: `verifyBytes` then selects the root by the claim's target
   let cfg : Config := {}
-  let (claim, certText, _) ← ofErr "composeClosure: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
+  let (claim, certBytes, _) ← ofErr "composeClosure: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
   expect a (claim.abiArity == 2) s!"composeClosure: the claim's arity is {claim.abiArity}"
-  expect a (CompileClaim.verifyProgram cfg inp.program claim certText)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute certBytes)
     "composeClosure: verifyProgram refuses the claim"
   let bytes ← IO.FS.readBinFile declineIxe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile declineEqs))
-  expect a (CompileClaim.verifyBytes cfg bytes json claim certText)
+  let json := Src.Hints.toK1Json inp.hints
+  expect a (CompileClaim.verifyBytesFile cfg bytes json claim claim.policy.stdRoute certBytes)
     "composeClosure: verifyBytes refuses the claim"
   return line ++ "; its compile claim (arity 2) verifies on the program and on the bytes"
 
@@ -481,21 +479,21 @@ same object, whose Anf program has the entry. -/
 def entryNotInCert (a : Assert) : IO String := do
   let fam ← IxCCTests.Corpus.Family.read (arityDir / "corpus.json")
   let some fx := fam.fixtures.head? | do expect a false "phase2-arity: no fixture"; return ""
-  let inp ← ingressFile (arityDir / fx.closure.path) (arityDir / fx.equations.path) ["Arity.main3"]
+  let inp ← ingressFile (arityDir / fx.closure.path) ["Arity.main3"]
   let cfg := ({} : Config).forInput inp
   let (cert, art) ← ofErr "main3: compileInput" fun _ => compileInput {} inp
   expect a ((art.anf.global? (art.anf.roots.headD 0)).any fun g => g.key matches .entry _ 2)
     "main3: the compiled root is not an entry of two parameters"
   let t ← ofErr "main3: Anf.Pipeline.produce" fun _ =>
     (IxCC.Anf.Pipeline.produce cfg.budgets art.lam).mapError fun m => ({ stage := .anf, code := "anf.produce", message := m } : Err)
-  expect a ((CertJson.mid t.cert).compress == (CertJson.mid cert.mid).compress)
+  expect a (Recheck.Codec.putMid t.cert == Recheck.Codec.putMid cert.mid)
     "main3: the certificate's middle end is not the schedule's"
-  let text := cert.toText
-  let c' ← ofErr "main3: Cert.ofText" fun _ => Cert.ofText text
-  expect a (c'.toText == text) "main3: the certificate does not round-trip"
+  let bytes := cert.toBytes
+  let c' ← ofErr "main3: Cert.ofBytes" fun _ => Cert.ofBytes bytes
+  expect a (c'.toBytes == bytes) "main3: the certificate does not round-trip"
   let art' ← ofErr "main3: run" fun _ => run cfg inp.program c'
   expect a (art'.object == art.object) "main3: the parsed certificate makes a different object"
-  return s!"main3: compiled through an entry; the certificate ({text.utf8ByteSize} bytes) is the \
+  return s!"main3: compiled through an entry; the certificate ({bytes.size} bytes) is the \
     schedule's middle end, round-trips and makes the same object"
 
 /-- `Decline.applyArg` (a function parameter applied), built by this part's
@@ -510,7 +508,7 @@ is stuck as well (it applies a number), so nothing is claimed of the run
 (`Front.GoesWrong`); the trap is the target's choice where the source is
 stuck (`Rt.lower_refines`). -/
 def applyArg (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO String := do
-  let inp ← ingressFile declineIxe declineEqs ["Decline.applyArg"]
+  let inp ← ingressFile declineIxe ["Decline.applyArg"]
   let m ← ofErr "applyArg" fun _ => compile {} inp midDefault
   let disps := m.after.globalList.filter fun (_, g) => g.key matches .dispatch _
   expect a (disps.length == 1) s!"applyArg: {disps.length} dispatchers, expected one"
@@ -573,7 +571,7 @@ and `verifyProgram` and `verifyBytes` reject a claim naming it at its arity
 says of every root the compiler refuses), so no claim covers it. -/
 def applyArgSurfaces (a : Assert) (t : Compiler.Tools) : IO String := do
   let root := "Decline.applyArg"
-  let inp ← ingressFile declineIxe declineEqs [root]
+  let inp ← ingressFile declineIxe [root]
   let some (target, c) := inp.program.roots.head? | do expect a false "applyArg: no source root"; return ""
   expect a (fnParam? inp.program c == some 0) s!"applyArg: fnParam? gives {fnParam? inp.program c}, expected parameter 0"
   -- the producer refuses it
@@ -583,12 +581,11 @@ def applyArgSurfaces (a : Assert) (t : Compiler.Tools) : IO String := do
   let exe := t.work / "defun_applyArg.exe"
   for f in [obj, exe] do
     if ← f.pathExists then IO.FS.removeFile f
-  let code ← Compiler.cli t ["compile", declineIxe.toString, "--equations", declineEqs.toString,
-    "--root", root, "-o", obj.toString]
+  let rootArgs ← rootArgsFor declineIxe [root]
+  let code ← Compiler.cli t (["compile", declineIxe.toString] ++ rootArgs ++ ["-o", obj.toString])
   expectEq a code 1 "applyArg: ixcc compile's exit code"
   expect a (!(← obj.pathExists)) "applyArg: ixcc compile wrote an object"
-  let code ← Compiler.cli t ["compile", declineIxe.toString, "--equations", declineEqs.toString,
-    "--root", root, "--exe", exe.toString]
+  let code ← Compiler.cli t (["compile", declineIxe.toString] ++ rootArgs ++ ["--exe", exe.toString])
   expectEq a code 1 "applyArg: ixcc compile --exe's exit code"
   expect a (!(← exe.pathExists)) "applyArg: ixcc compile --exe wrote an executable"
   -- compile claims: the producer, under each RC mode
@@ -606,13 +603,13 @@ def applyArgSurfaces (a : Assert) (t : Compiler.Tools) : IO String := do
   | .ok _ => expect a false "applyArg: the executables' fragment accepts it"
   -- and the verifiers, on a claim right in every field but the root's parameters
   let bytes ← IO.FS.readBinFile declineIxe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile declineEqs))
+  let json := Src.Hints.toK1Json inp.hints
   let claim : CompileClaim :=
     { env := inp.env.root, roleTable := inp.env.bindingAddress, target, policy := .immortal,
       abiArity := r.params, elfHash := Ixon.Address.blake3Pure art.object }
-  let text := cert.toText
-  expect a (!CompileClaim.verifyProgram {} inp.program claim text) "applyArg: verifyProgram accepts the claim"
-  expect a (!CompileClaim.verifyBytes {} bytes json claim text) "applyArg: verifyBytes accepts the claim"
+  let certBytes := cert.toBytes
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile {} inp.program claim claim.policy.stdRoute certBytes) "applyArg: verifyProgram accepts the claim"
+  expect a (!CompileClaim.verifyBytesFile {} bytes json claim claim.policy.stdRoute certBytes) "applyArg: verifyBytes accepts the claim"
   return s!"applyArg: refused with rt.fnparam by ixcc compile (with and without --exe), the producer and \
     CompileClaim.produce under each RC mode; with an unchecked producer's certificate the recheck path builds \
     the object, the executables refuse it (exe.params) and verifyProgram and verifyBytes refuse a claim naming it"
@@ -668,11 +665,15 @@ def run (a : Assert) (t : Compiler.Tools) : IO (Array String) := do
   out := out.push (← fnParamTable a)
   out := out.push (← certified a native)
   out := out.push (← entryNotInCert a)
-  let compose ← ingressFile declineIxe declineEqs ["Decline.composeClosure"]
+  let compose ← ingressFile declineIxe ["Decline.composeClosure"]
   out := out.push (← one a native "composeClosure-phase1" compose midDefault composeCases 10)
   out := out.push (← one a native "composeClosure-p1p2" compose midMinimal composeCases 10)
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile k1Eqs))
-  let noEqs := json.setObjVal! "equations" (Lean.Json.arr #[])
+  let k1Specs ← rootSpecsFor k1Ixe []
+  let k1RootsArr ← k1Specs.toArray.mapM fun s => do
+    match Src.AutoHints.parseRootSpec s with
+    | .ok (.byAddr addr nm?) => pure (addr, nm?)
+    | _ => throw (IO.userError s!"k1: bad root spec {s}")
+  let noEqs := Src.Hints.toK1Json { roots := k1RootsArr, proposals := #[] }
   let bytes ← IO.FS.readBinFile k1Ixe
   for (root, inputs) in fallbackInputs do
     let inp ← ofErr root fun _ => ingress bytes noEqs [root]

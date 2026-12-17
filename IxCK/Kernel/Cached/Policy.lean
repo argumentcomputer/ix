@@ -105,7 +105,7 @@ block's member and installs nothing; `propext` and `Classical.choice` install
 when their environment and type are the pins' (`stdAxiomOkF`) and decline
 otherwise; `sorryAx` is tolerated and installs nothing; any other axiom
 declines. -/
-def checkStdAxiomDeclC (fe : FEnv md) (cv : ConstantVal md) : (CheckCM md) (FEnv md) :=
+@[specialize mode md] def checkStdAxiomDeclC (fe : FEnv md) (cv : ConstantVal md) : (CheckCM md) (FEnv md) :=
   if cv.name = quotSoundName then
     (if ConstantInfo.canonEq (.axiomInfo cv) (quotBasis.getD 4 (.axiomInfo default)) then
       pure fe
@@ -148,7 +148,7 @@ and the axiom installed as `.axiomInfo`, unless its type restates an axiom
 role's pinned specification (`axiomRoleSpecHit?`), which declines: such an
 axiom is the role's own (Lean's `sorryAx`, say) read under an input key
 because the role table leaves the role unbound. -/
-def checkUserAxiomDeclC (fe : FEnv md) (cv : ConstantVal md) : (CheckCM md) (FEnv md) := do
+@[specialize mode md] def checkUserAxiomDeclC (fe : FEnv md) (cv : ConstantVal md) : (CheckCM md) (FEnv md) := do
   let (cvA, _) ← checkConstantValC mode fe cv
   match axiomRoleSpecHit? cvA with
   | some r => throw (.notImplemented
@@ -158,20 +158,20 @@ def checkUserAxiomDeclC (fe : FEnv md) (cv : ConstantVal md) : (CheckCM md) (FEn
 /-- **The axiom arm under a policy**: the user arm at a key the policy admits
 (`AxiomPolicy.admits`), the strict arm otherwise. This is the only place the
 policy is read. -/
-def checkAxiomDeclC (policy : AxiomPolicy) (fe : FEnv md) (cv : ConstantVal md) :
+@[specialize mode md] def checkAxiomDeclC (policy : AxiomPolicy) (fe : FEnv md) (cv : ConstantVal md) :
     (CheckCM md) (FEnv md) :=
   if policy.admits cv.name then checkUserAxiomDeclC mode fe cv else checkStdAxiomDeclC mode fe cv
 
 /-- `checkDeclStepC` at an axiom, under a policy: from the empty memo state
 (`resetC`), the axiom arm. -/
-def checkAxiomDeclStepC (policy : AxiomPolicy) (fe : FEnv md) (cv : ConstantVal md) :
+@[specialize mode md] def checkAxiomDeclStepC (policy : AxiomPolicy) (fe : FEnv md) (cv : ConstantVal md) :
     (CheckCM md) (FEnv md) := do
   resetC
   checkAxiomDeclC mode policy fe cv
 
 /-- **Phase A's step body under a policy**: `annotStepC`, with the axiom arm
 under the policy (`annotStepUnderC_strict`). -/
-def annotStepUnderC (policy : AxiomPolicy) (ev : Evidences md) (i : Nat) (fe : FEnv md)
+@[specialize mode md] def annotStepUnderC (policy : AxiomPolicy) (ev : Evidences md) (i : Nat) (fe : FEnv md)
     (pend : Array (PendingCheck md)) :
     (Declaration md) → (CheckCM md) (FEnv md × Array (PendingCheck md))
   | .axiomDecl cv => do
@@ -180,7 +180,7 @@ def annotStepUnderC (policy : AxiomPolicy) (ev : Evidences md) (i : Nat) (fe : F
 
 /-- **Phase A's step under a policy**: `annotDeclStep` over `annotStepUnderC`
 (the anchors validated first, the position carried and the error tagged). -/
-def annotDeclStepUnder (policy : AxiomPolicy) (ev : Evidences md)
+@[specialize mode md] def annotDeclStepUnder (policy : AxiomPolicy) (ev : Evidences md)
     (p : Nat × FEnv md × Array (PendingCheck md)) (pd : Declaration md) :
     StateT (CState md) (Except (CheckError md × Nat)) (Nat × FEnv md × Array (PendingCheck md)) :=
   fun s =>
@@ -206,7 +206,7 @@ def checkDeclsUnder (mode : CheckMode) (policy : AxiomPolicy) (ev : Evidences md
 
 /-- **Phase A's step with user axioms admitted** (`allowUser`): the step the
 host's record-by-record driver runs. -/
-def annotDeclStepWithUserAxioms (ev : Evidences md)
+@[specialize mode md] def annotDeclStepWithUserAxioms (ev : Evidences md)
     (p : Nat × FEnv md × Array (PendingCheck md)) (pd : Declaration md) :
     StateT (CState md) (Except (CheckError md × Nat)) (Nat × FEnv md × Array (PendingCheck md)) :=
   annotDeclStepUnder mode .allowUser ev p pd

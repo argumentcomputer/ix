@@ -267,18 +267,19 @@ def runRing0Tests : IO Unit := do
 
   -- 1. Compile SIP 1 (`gcd`) and verify its Ring-0 PCC claims (`.zeroRc` and `.plainRc`)
   let gcdIxe := benchIxe "gcd"
-  let gcdEqs := benchEqs "gcd"
   let gcdBytes ← IO.FS.readBinFile gcdIxe
-  let gcdJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile gcdEqs))
   let gcdInp ← benchInput "gcd"
+  let gcdHints := gcdInp.hints
   let gcdCfg : Config := { names := ["entry"], provenance := some IxCCTests.Rt.Machine.testProvenance }
 
   let (gcdZeroClaim, gcdZeroCert, _gcdZeroElf) ← ofErr "Ring0 gcd zeroRc CompileClaim.produce" fun _ =>
     CompileClaim.produce gcdCfg gcdInp
+  let gcdZeroRc ← IO.ofExcept
+    ((RouteCert.ofBytesAt gcdZeroClaim.policy.stdRoute gcdZeroCert).mapError (·.render))
   let sip1Zero : Ring0Sip := {
     cfg := gcdCfg
     claim := gcdZeroClaim
-    certText := gcdZeroCert
+    rc := gcdZeroRc
     driver := sip1Driver
   }
   check "sip1 (gcd zeroRc) policy is .zeroRc and abiArity is 2"
@@ -286,9 +287,9 @@ def runRing0Tests : IO Unit := do
   check "sip1 (gcd zeroRc) verifyProgram accepts valid claim"
     (sip1Zero.verifyProgram gcdInp.program)
   check "sip1 (gcd zeroRc) verifyBytes accepts valid claim"
-    (sip1Zero.verifyBytes gcdBytes gcdJson)
-  check "M-5: sip1 (gcd zeroRc) verifyBytes rejects tampered certText (KF-4/Stage A/EM-0)"
-    (!( { sip1Zero with certText := gcdZeroCert ++ " bogus" }.verifyBytes gcdBytes gcdJson ))
+    (sip1Zero.verifyBytes gcdBytes gcdHints)
+  check "M-5: sip1 (gcd zeroRc) tampered certificate file does not read as a certificate"
+    ((RouteCert.ofBytesAt gcdZeroClaim.policy.stdRoute (gcdZeroCert.push 0)).toOption.isNone)
   check "sip1 (gcd zeroRc) verifyProgram rejects tampered elfHash"
     (!( { sip1Zero with claim := { gcdZeroClaim with elfHash := badAddr } }.verifyProgram gcdInp.program ))
   check "sip1 (gcd zeroRc) verifyProgram rejects non-canonical driver (misaligned region)"
@@ -296,32 +297,34 @@ def runRing0Tests : IO Unit := do
 
   let (gcdRcClaim, gcdRcCert, _gcdRcElf) ← ofErr "Ring0 gcd plainRc CompileClaim.produce" fun _ =>
     CompileClaim.produce gcdCfg gcdInp .plainRc
+  let gcdRcRc ← IO.ofExcept
+    ((RouteCert.ofBytesAt gcdRcClaim.policy.stdRoute gcdRcCert).mapError (·.render))
   let sip1Rc : Ring0Sip := {
     cfg := gcdCfg
     claim := gcdRcClaim
-    certText := gcdRcCert
+    rc := gcdRcRc
     driver := sip1Driver
   }
   check "sip1 (gcd plainRc) policy is .plainRc and verifyProgram accepts"
-    (gcdRcClaim.policy == .plainRc && sip1Rc.verifyProgram gcdInp.program && sip1Rc.verifyBytes gcdBytes gcdJson)
-  let gcdRcCertParsed ← IO.ofExcept (RcReplay.Cert.ofText gcdRcCert)
-  let gcdRcArt ← ofErr "Ring0 gcd plainRc RcReplay.run" fun _ =>
-    RcReplay.run (Config.forInput gcdCfg gcdInp) gcdInp.program gcdRcCertParsed
+    (gcdRcClaim.policy == .plainRc && sip1Rc.verifyProgram gcdInp.program && sip1Rc.verifyBytes gcdBytes gcdHints)
+  let gcdRcCertParsed ← IO.ofExcept (RcReplay.Cert.ofBytes gcdRcCert)
+  let gcdRcArt ← ofErr "Ring0 gcd plainRc RcReplay.runUnified" fun _ =>
+    RcReplay.runUnified (Config.forInput gcdCfg gcdInp) gcdInp.program gcdRcCertParsed
 
   -- 2. Compile SIP 2 (`OS16-plain` heap list build + reverse + sum) and verify its Ring-0 PCC claim
   let osIxe : FilePath := "fixtures/ownership/OS16-plain.ixe"
-  let osEqs : FilePath := "fixtures/ownership/OS16-plain.equations.json"
   let osBytes ← IO.FS.readBinFile osIxe
-  let osJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile osEqs))
-  let osInp ← ingressFile osIxe osEqs ["entry"]
+  let osInp ← ingressFile osIxe ["entry"]
+  let osHints := osInp.hints
   let osCfg : Config := { names := ["entry"], provenance := some IxCCTests.Rt.Machine.testProvenance }
 
   let (osClaim, osCert, _osElf) ← ofErr "Ring0 OS16-plain CompileClaim.produce" fun _ =>
     CompileClaim.produce osCfg osInp
+  let osRc ← IO.ofExcept ((RouteCert.ofBytesAt osClaim.policy.stdRoute osCert).mapError (·.render))
   let sip2 : Ring0Sip := {
     cfg := osCfg
     claim := osClaim
-    certText := osCert
+    rc := osRc
     driver := sip2Driver
   }
   check "sip2 (OS16-plain) policy is .plainRc and abiArity is 1"
@@ -329,13 +332,13 @@ def runRing0Tests : IO Unit := do
   check "sip2 (OS16-plain) verifyProgram accepts valid claim"
     (sip2.verifyProgram osInp.program)
   check "sip2 (OS16-plain) verifyBytes accepts valid claim"
-    (sip2.verifyBytes osBytes osJson)
+    (sip2.verifyBytes osBytes osHints)
   check "sip2 (OS16-plain) verifyProgram rejects tampered elfHash"
     (!( { sip2 with claim := { osClaim with elfHash := badAddr } }.verifyProgram osInp.program ))
 
-  let osCertParsed ← IO.ofExcept (RcReplay.Cert.ofText osCert)
-  let osArt ← ofErr "Ring0 OS16-plain RcReplay.run" fun _ =>
-    RcReplay.run (Config.forInput osCfg osInp) osInp.program osCertParsed
+  let osCertParsed ← IO.ofExcept (RcReplay.Cert.ofBytes osCert)
+  let osArt ← ofErr "Ring0 OS16-plain RcReplay.runUnified" fun _ =>
+    RcReplay.runUnified (Config.forInput osCfg osInp) osInp.program osCertParsed
 
   let text1 := gcdRcArt.backend.encoded.text
   let text2 := osArt.backend.encoded.text

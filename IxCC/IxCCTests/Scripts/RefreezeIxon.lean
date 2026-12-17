@@ -139,10 +139,9 @@ def foldInput : RcInput :=
       "shl0Past", "shl1At", "shl1Past", "shl2Past", "mulChain32", "litIn", "litOut"].map
       ("IxCCTests.Fold." ++ ·) }
 
-/-- An RC input's directory: the closure of its roots and its sidecar, by `corpus rebuild`'s
-fixture step (the anonymous closure, the named twin, every root, definition and equation resolved
-with `ix addr-of`; the roots have no cases), then `provenance.json` and every hash of
-`manifest.sha256` (whose file list is kept). -/
+/-- An RC input's directory: the closure of its roots by `corpus rebuild`'s fixture step (the
+anonymous closure, the named twin, every root resolved with `ix addr-of`; the roots have no cases),
+then every hash of `manifest.sha256` (whose file list is kept). -/
 def rcInput (input : RcInput) (ix : String) (ixPath : List String) (work : FilePath) : IO Unit := do
   let rcDir := input.dir
   let rcRoots := input.roots
@@ -156,29 +155,12 @@ def rcInput (input : RcInput) (ix : String) (ixPath : List String) (work : FileP
   let f : IxCCTests.Corpus.Fixture :=
     { name := "anonymous", source := { path := source, license := "Apache-2.0 OR MIT", variant := "original" },
       consts := rcRoots, closure := { path := "anonymous.ixe" },
-      equations := { path := "consumer.equations.json" }, census := { path := "anonymous.census.json" },
+      census := { path := "anonymous.census.json" },
       roots := rcRoots.map fun name => { name, params := 0 } }
   let log ← IO.mkRef #[]
   let f ← IxCCTests.Corpus.rebuildFixture { ix := some ⟨ix⟩, ixPath, work } m f log
   for line in ← log.get do IO.println line
-  for file in ["anonymous.ixe", "consumer.equations.json"] do
-    IO.FS.writeBinFile (rcDir / file) (← IO.FS.readBinFile (stage / file))
-  let lean ← run "lean" #["--version"]
-  let provenance := Json.mkObj [
-    ("source_path", toJson rcDir.toString),
-    ("source_sha256", Json.mkObj [(input.source, toJson (← sha256 source)),
-      ("anonymous.ixe", toJson (← sha256 (rcDir / "anonymous.ixe"))),
-      ("consumer.equations.json", toJson (← sha256 (rcDir / "consumer.equations.json")))]),
-    ("producer", toJson IxCCTests.Corpus.producerIx),
-    ("producer_version", toJson m.producer.ixVersion),
-    ("named_env_sha256", toJson f.namedEnvSha256),
-    ("lean_version", toJson lean),
-    ("regenerate", toJson s!"lake exe refreeze-ixon {input.command} --ix IX --ix-path FAKE (docs/corpus.md, Refreezing)"),
-    ("commands", toJson [
-      s!"ix compile --no-build --consts <roots> --equations --anon --out anonymous.ixe --equations-out anonymous.equations.json {source}",
-      s!"ix compile --no-build --consts <roots> --equations --out named.ixe --equations-out named.equations.json {source}",
-      "ix addr-of --ixe named.ixe NAME, for every root, definition and equation"])]
-  IO.FS.writeFile (rcDir / "provenance.json") (provenance.pretty ++ "\n")
+  IO.FS.writeBinFile (rcDir / "anonymous.ixe") (← IO.FS.readBinFile (stage / "anonymous.ixe"))
   -- the manifest's hashes, its file list kept
   let manifest := rcDir / "manifest.sha256"
   let mut lines : Array String := #[]
@@ -187,7 +169,9 @@ def rcInput (input : RcInput) (ix : String) (ixPath : List String) (work : FileP
     let [_, path] := line.splitOn "  " | throw (IO.userError s!"{manifest}: malformed line {line}")
     lines := lines.push s!"{← sha256 path}  {path}"
   IO.FS.writeFile manifest (String.intercalate "\n" lines.toList ++ "\n")
-  IO.println s!"{rcDir}: closure {f.closure.bytes.getD 0} bytes, {f.equationCount} equations; provenance and manifest rewritten"
+  IO.println s!"{rcDir}: closure {f.closure.bytes.getD 0} bytes; manifest rewritten"
+  for r in f.roots do
+    IO.println s!"  ({repr r.name}, {repr r.address})"
 
 def usage : String :=
   "usage: refreeze-ixon package --ix-repo DIR --ix-revision REV\n" ++

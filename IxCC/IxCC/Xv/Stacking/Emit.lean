@@ -78,15 +78,52 @@ def trapStatus : Nat := 4
 
 /-! ## Frames -/
 
-/-- The prologue after the stack check: allocate the frame, save. -/
-def prologue (l : FrameLayout) : List X86.Instr :=
-  (if l.size == 0 then [] else [subRsp l.size]) ++
-    l.saveOff.map fun (r, o) => X86.Instr.store .w64 (rspAt o) r
+/-- Whether a list of `(reg, offset)` pairs occupies contiguous 8-byte stack slots
+starting at `base`: `base, base + 8, base + 16, …`. -/
+def contiguousSaves (base : Nat) : List (X86.GPR × Nat) → Bool
+  | [] => true
+  | (_, o) :: rest => o == base && contiguousSaves (base + 8) rest
 
-/-- The epilogue before `ret` or a tail call: restore, free the frame. -/
+/-- When `l.saveOff` is non-empty and occupies contiguous 8-byte slots `[botPad, botPad + 8*k)`
+inside `l.size` with `topPad = l.size - (botPad + 8*k)` and `push`/`pop` emission is strictly
+more compact (`topPad == 0 || botPad == 0 || k ≥ 2`), returns `some (botPad, topPad)`. -/
+def pushPopPads? (l : FrameLayout) : Option (Nat × Nat) :=
+  match l.saveOff with
+  | [] => none
+  | (_, lo) :: rest =>
+      let k := rest.length + 1
+      let hi := lo + 8 * k
+      if contiguousSaves (lo + 8) rest && decide (hi ≤ l.size) then
+        let topPad := l.size - hi
+        if topPad == 0 || lo == 0 || decide (2 ≤ k) then some (lo, topPad) else none
+      else none
+
+@[simp] theorem pushPopPads?_nil {size outArgs : Nat} {slotOff : List Nat} :
+    pushPopPads? ⟨size, slotOff, [], outArgs⟩ = none := rfl
+
+/-- The prologue after the stack check: allocate the frame and save callee-saved registers,
+using compact 1–2-byte `push r64` instructions whenever `pushPopPads? l` applies. -/
+def prologue (l : FrameLayout) : List X86.Instr :=
+  match pushPopPads? l with
+  | some (botPad, topPad) =>
+      (if topPad == 0 then [] else [subRsp topPad]) ++
+        l.saveOff.reverse.map (fun (r, _) => X86.Instr.push r) ++
+        (if botPad == 0 then [] else [subRsp botPad])
+  | none =>
+      (if l.size == 0 then [] else [subRsp l.size]) ++
+        l.saveOff.map fun (r, o) => X86.Instr.store .w64 (rspAt o) r
+
+/-- The epilogue before `ret` or a tail call: restore callee-saved registers and free the frame,
+using compact 1–2-byte `pop r64` instructions whenever `pushPopPads? l` applies. -/
 def epilogue (l : FrameLayout) : List X86.Instr :=
-  l.saveOff.map (fun (r, o) => X86.Instr.load .w64 r (rspAt o)) ++
-    (if l.size == 0 then [] else [addRsp l.size])
+  match pushPopPads? l with
+  | some (botPad, topPad) =>
+      (if botPad == 0 then [] else [addRsp botPad]) ++
+        l.saveOff.map (fun (r, _) => X86.Instr.pop r) ++
+        (if topPad == 0 then [] else [addRsp topPad])
+  | none =>
+      l.saveOff.map (fun (r, o) => X86.Instr.load .w64 r (rspAt o)) ++
+        (if l.size == 0 then [] else [addRsp l.size])
 
 /-- The stack check: `lea r11, [rsp − (size + slack)]; cmp r11,
 [r15 − 56]; jb fail₂`, else on to label 0. -/
@@ -190,7 +227,7 @@ unless `narrowOk` (a fused consumer, whose destination is zeroed first), no
 8- or 16-bit write-only register destination. The validator's row checks
 (`Validate.rowShapeOk`) imply all of them for allocated code. -/
 def rowShape (o : X86.Op) (bs : List (Bound Loc)) (xs : List X86.Arg) (narrowOk : Bool) : Bool :=
-  (X86.desc o).stack == .none &&
+  (X86.desc o).stack == .none && (X86.desc o).vecSem.isNone &&
     (X86.desc o).implicit.all (fun i => i.role.reads || i.width == .w32 || i.width == .w64) &&
     decide (memArgs xs ≤ 1) && distinctLocs (bs.flatMap Bound.defs) &&
     (narrowOk || !bs.any Bound.narrowOutput)
@@ -265,6 +302,31 @@ def inst (c : FnCtx) : Inst Loc → Except String (List X86.Instr)
       | none => throw "chain operands do not bind"
   | .move dst src => c.move dst src
   | .zero x => do pure [zeroReg (← gpr x)]
+  | .vec16 op dst src1 src2 => do
+      let md ← amode dst
+      let ms1 ← src1.mapM amode
+      let ms2 ← src2.mapM amode
+      match op.emitRows md ms1 ms2 with
+      | some rows => pure (rows.map fun (o, xs) => .op o xs)
+      | none => throw "vec16 operand arity mismatch"
+  | .vec vi => do
+      match vi with
+      | .vload128 d src => do
+          let m ← amode src
+          pure [.op X86.Op.movdquLoad [.xmm d, .mem m.normalize]]
+      | .vstore128 dst s => do
+          let m ← amode dst
+          pure [.op X86.Op.movdquStore [.mem m.normalize, .xmm s]]
+      | .vmov d s => pure [.op X86.Op.movdqaRR [.xmm d, .xmm s]]
+      | .vzero d => pure [.op X86.Op.pxorRR [.xmm d, .xmm d]]
+      | .vbin op d s => pure [.op op.row [.xmm d, .xmm s]]
+      | .vshift op d imm => pure [.op op.row [.xmm d, .imm (X86.signExtend8 imm)]]
+      | .vpshufd d s imm => pure [.op X86.Op.pshufdRMI8 [.xmm d, .xmm s, .imm (X86.signExtend8 imm)]]
+      | .vmovdFromGpr d src => do pure [.op X86.Op.movdLoad [.xmm d, .reg (← gpr src)]]
+      | .vmovdToGpr dst s => do pure [.op X86.Op.movdStore [.reg (← gpr dst), .xmm s]]
+      | .vmovqFromGpr d src => do pure [.op X86.Op.movqLoad [.xmm d, .reg (← gpr src)]]
+      | .vmovqToGpr dst s => do pure [.op X86.Op.movqStore [.reg (← gpr dst), .xmm s]]
+      | .vpmovmskb dst s => do pure [.op X86.Op.pmovmskbRM [.reg (← gpr dst), .xmm s]]
   | .call g args rets => do
       unless Xl.conventionArgs args && Xl.conventionResults rets do
         throw "call operands are off the convention"
@@ -303,22 +365,219 @@ def block (c : FnCtx) (pre : List X86.Instr) (b : Block Loc) : Except String X86
 
 end FnCtx
 
-/-- The blocks of one function starting at block `start`: the stack check
-(if any), then one block per label. -/
+/-- Empty frame layout (`size = 0`, no slots/saves/outArgs), used to emit
+unframed early-return blocks before a function's prologue runs. -/
+def emptyLayout : FrameLayout := ⟨0, [], [], 0⟩
+
+/-- Multi-block prefix early-return shrink-wrapping plan for a function whose
+entry prefix (`pfx`, starting at `0`) consists of frame-free `.jcc` blocks
+reaching unframed early-return `.ret` blocks (`fastRets`) vs slow-path entries
+(`slows`). When active, `emitHeader` places the unframed header before the
+framed blocks:
+- `start + i` (`i < pfx.length`): unframed prefix block `pfx[i]` with edges redirected
+- `start + pfx.length + j` (`j < fastRets.length`): unframed fast-return block `fastRets[j]`
+- `start + pfx.length + fastRets.length + k * slowStride` (`k < slows.length`):
+  deferred `stackCheck` (if `checked`) + `prologue l; .jump (labelBase + slows[k])`
+- `labelBase + 0 .. labels - 1`: original framed blocks untouched. -/
+structure ShrinkWrap where
+  pfx : List Label
+  fastRets : List Label
+  slows : List Label
+  checked : Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- First index of `lbl` in `xs`, if present. -/
+def idxOf? : List Label → Label → Option Nat
+  | [], _ => none
+  | x :: xs, lbl => if x == lbl then some 0 else (idxOf? xs lbl).map (· + 1)
+
+/-- Number of header blocks per slow trampoline (`2` when checked, `1` otherwise). -/
+def ShrinkWrap.slowStride (sw : ShrinkWrap) : Nat :=
+  if sw.checked then 2 else 1
+
+/-- Total number of header blocks emitted for a shrink-wrap plan. -/
+def ShrinkWrap.headerLen (sw : ShrinkWrap) : Nat :=
+  sw.pfx.length + sw.fastRets.length + sw.slows.length * sw.slowStride
+
+/-- Local header offset (relative to `start`) for a target label leaving a prefix block. -/
+def ShrinkWrap.targetOffset (sw : ShrinkWrap) (lbl : Label) : Nat :=
+  match idxOf? sw.pfx lbl with
+  | some i => i
+  | none =>
+      match idxOf? sw.fastRets lbl with
+      | some j => sw.pfx.length + j
+      | none =>
+          match idxOf? sw.slows lbl with
+          | some k => sw.pfx.length + sw.fastRets.length + k * sw.slowStride
+          | none => 0
+
+/-- Whether an instruction touches no stack cells, writes no saved callee-saved
+register, and is a single-frame scalar op (`op`, `fused`, `move`, `zero`). -/
+def instFrameFree (saved : List X86.GPR) : Inst Loc → Bool
+  | .call .. | .chain .. | .vec16 .. | .vec .. => false
+  | i =>
+      (i.uses ++ i.defs).all (!·.isCell) &&
+      i.defs.all fun | .reg r => !saved.contains r | _ => true
+
+def blockBodyFrameFree (saved : List X86.GPR) (b : Block Loc) : Bool :=
+  b.params.isEmpty && b.body.toList.all (instFrameFree saved)
+
+/-- Registers forbidden from being defined in any shrink-wrapped prefix block:
+all callee-saved registers in `l.saved`, plus `r11` whenever a deferred stack
+check runs on the slow path (`stackCheck` clobbers `r11`). -/
+def swEntryForbidden (l : FrameLayout) (a : Facts) : List X86.GPR :=
+  if FrameLayout.checked a l then .r11 :: l.saved else l.saved
+
+/-- Whether block `lbl` is a frame-free early-return `.ret` block. -/
+def isFastRetBlock (f : Func Loc) (l : FrameLayout) (lbl : Label) : Bool :=
+  match f.blocks[lbl]? with
+  | some bf =>
+      blockBodyFrameFree l.saved bf &&
+        match bf.term with
+        | .ret _ => true
+        | _ => false
+  | none => false
+
+/-- Whether block `lbl` is a frame-free `.jcc` block eligible for the unframed prefix. -/
+def isPfxBlock (f : Func Loc) (l : FrameLayout) (a : Facts) (lbl : Label) : Bool :=
+  let forbid := swEntryForbidden l a
+  match f.blocks[lbl]? with
+  | none => false
+  | some b =>
+      blockBodyFrameFree forbid b &&
+        match b.term with
+        | .jcc _ _ _ _ eT eF =>
+            eT.args.isEmpty && eF.args.isEmpty &&
+            decide (eT.target < f.blocks.size) && decide (eF.target < f.blocks.size) &&
+            (b.term.uses ++ b.term.defs).all (!·.isCell) &&
+            (b.term.defs.all fun | .reg r => !forbid.contains r | _ => true)
+        | _ => false
+
+/-- Trusted flat validator for a `ShrinkWrap` plan (all soundness proofs invert this). -/
+def shrinkWrapValid (f : Func Loc) (l : FrameLayout) (a : Facts) (sw : ShrinkWrap) : Bool :=
+  l.size != 0 && a.inArgs == 0 && (sw.checked == FrameLayout.checked a l) &&
+  (sw.pfx[0]? == some 0) && !sw.fastRets.isEmpty && !sw.slows.isEmpty &&
+  sw.pfx.all (fun x => !sw.fastRets.contains x) &&
+  sw.pfx.all (fun lbl =>
+    isPfxBlock f l a lbl &&
+      match f.blocks[lbl]? with
+      | some b =>
+          match b.term with
+          | .jcc _ _ _ _ eT eF =>
+              (sw.pfx.contains eT.target || sw.fastRets.contains eT.target || sw.slows.contains eT.target) &&
+              (sw.pfx.contains eF.target || sw.fastRets.contains eF.target || sw.slows.contains eF.target)
+          | _ => false
+      | none => false) &&
+  sw.fastRets.all (isFastRetBlock f l) &&
+  sw.slows.all (fun lbl => decide (lbl < f.blocks.size) && lbl != 0)
+
+/-- Append `x` to `xs` if not already present. -/
+private def pushUniq (xs : List Label) (x : Label) : List Label :=
+  if xs.contains x then xs else xs ++ [x]
+
+/-- Bounded BFS collecting up to `fuel` frame-free prefix `.jcc` blocks from entry `0`. -/
+private def collectPrefix (f : Func Loc) (l : FrameLayout) (a : Facts) :
+    Nat → List Label → List Label → List Label → List Label →
+      (List Label × List Label × List Label)
+  | 0, queue, pfx, fast, slow =>
+      queue.foldl (fun (p, fa, sl) lbl =>
+        if p.contains lbl then (p, fa, sl)
+        else if isFastRetBlock f l lbl then (p, pushUniq fa lbl, sl)
+        else (p, fa, pushUniq sl lbl)) (pfx, fast, slow)
+  | _ + 1, [], pfx, fast, slow => (pfx, fast, slow)
+  | fuel + 1, lbl :: rest, pfx, fast, slow =>
+      if pfx.contains lbl || fast.contains lbl || slow.contains lbl then
+        collectPrefix f l a fuel rest pfx fast slow
+      else if isPfxBlock f l a lbl then
+        match f.blocks[lbl]? with
+        | some b =>
+            match b.term with
+            | .jcc _ _ _ _ eT eF =>
+                collectPrefix f l a fuel (rest ++ [eT.target, eF.target])
+                  (pfx ++ [lbl]) fast slow
+            | _ => collectPrefix f l a fuel rest pfx fast (pushUniq slow lbl)
+        | none => collectPrefix f l a fuel rest pfx fast (pushUniq slow lbl)
+      else if isFastRetBlock f l lbl then
+        collectPrefix f l a fuel rest pfx (pushUniq fast lbl) slow
+      else
+        collectPrefix f l a fuel rest pfx fast (pushUniq slow lbl)
+
+def shrinkWrap? (f : Func Loc) (l : FrameLayout) (a : Facts) : Option ShrinkWrap :=
+  if l.size == 0 || a.inArgs != 0 then none
+  else
+    let (pfx, fastRets, slows) := collectPrefix f l a 8 [0] [] [] []
+    if pfx.length > 4 || slows.length > 2 then none
+    else
+      let sw : ShrinkWrap := { pfx, fastRets, slows, checked := FrameLayout.checked a l }
+      if shrinkWrapValid f l a sw then some sw else none
+
+/-- Number of header blocks `emitFunc` places before `labelBase + 0`. -/
+def headerBlocks (f : Func Loc) (l : FrameLayout) (a : Facts) : Nat :=
+  let chk := if FrameLayout.checked a l then 1 else 0
+  match shrinkWrap? f l a with
+  | none => chk
+  | some sw => sw.headerLen
+
+/-- Prefix block `b` with its branch edges redirected to local header offsets
+`sw.targetOffset e.target`, for emission with `labelBase := start`. -/
+def swEntryBlock (b : Block Loc) (sw : ShrinkWrap) : Block Loc :=
+  let term' := match b.term with
+    | .jcc p pargs defs cond eT eF =>
+        .jcc p pargs defs cond
+          { target := sw.targetOffset eT.target, args := [] }
+          { target := sw.targetOffset eF.target, args := [] }
+    | t => t
+  { b with term := term' }
+
+/-- Emit one deferred slow-path trampoline (optional `stackCheck` + `prologue; jump`). -/
+def emitSlowTrampoline (l : FrameLayout) (chk : Bool) (fail₂ : X86.BlockId)
+    (slowStart target : Nat) : List X86.Block :=
+  let prolJump : X86.Block :=
+    { instructions := (prologue l).toArray
+      terminator := .jump (UInt32.ofNat target) }
+  if chk then [stackCheck l fail₂ (UInt32.ofNat (slowStart + 1)), prolJump]
+  else [prolJump]
+
+/-- Header blocks of one function before `labelBase + 0`: either the optional
+stack check, or the unframed multi-block early-return prefix followed by the
+fast-return blocks and deferred slow-path trampolines. -/
+def emitHeader (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : FrameLayout) (a : Facts)
+    (start : Nat) : Except String (List X86.Block) :=
+  let chk := FrameLayout.checked a l
+  let fail₂ : X86.BlockId := UInt32.ofNat (exit + 2 - 1)
+  match shrinkWrap? f l a with
+  | none =>
+      pure (if chk then [stackCheck l fail₂ (UInt32.ofNat (start + 1))] else [])
+  | some sw => do
+      let shift := headerBlocks f l a
+      let c0 : FnCtx := { layout := emptyLayout, inArgs := 0, labelBase := start, labels := shift, funcs, exit }
+      let pfxBlks ← sw.pfx.mapM fun lbl => do
+        let some b := f.blocks[lbl]? | throw "shrink-wrap: missing prefix block"
+        (c0.block [] (swEntryBlock b sw)).mapError ("shrink-wrap entry: " ++ ·)
+      let fastBlks ← sw.fastRets.mapM fun lbl => do
+        let some b := f.blocks[lbl]? | throw "shrink-wrap: missing fast block"
+        (c0.block [] b).mapError ("shrink-wrap fast: " ++ ·)
+      let slowBase := start + sw.pfx.length + sw.fastRets.length
+      let slowBlks := (sw.slows.zipIdx.map fun (lbl, k) =>
+        emitSlowTrampoline l sw.checked fail₂ (slowBase + k * sw.slowStride) (start + shift + lbl)).flatten
+      pure (pfxBlks ++ fastBlks ++ slowBlks)
+
+/-- The blocks of one function starting at block `start`: the header blocks
+(optional early-return fast path and/or stack check), then one block per label. -/
 def emitFunc (funcs : NatMap (Nat × Nat)) (exit : Nat) (f : Func Loc) (l : FrameLayout) (a : Facts)
     (start : Nat) : Except String (List X86.Block) := do
   unless f.blocks.size != 0 do throw "no blocks"
   unless a.inArgsUsed ≤ a.inArgs do throw "reads an incoming cell past its parameters"
   unless f.blocks.toList.all (fun b => !b.term.succs.contains 0) do throw "the entry block has a predecessor"
-  let chk := FrameLayout.checked a l
-  let shift := if chk then 1 else 0
+  let shift := headerBlocks f l a
   let c : FnCtx := { layout := l, inArgs := a.inArgs, labelBase := start + shift, labels := f.blocks.size, funcs, exit }
+  let header ← emitHeader funcs exit f l a start
   let body ← f.blocks.toList.zipIdx.mapM fun (b, lbl) =>
     (c.block (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)
-  pure ((if chk then [stackCheck l (c.failBlock 2) (UInt32.ofNat (start + 1))] else []) ++ body)
+  pure (header ++ body)
 
 /-- How many blocks `emitFunc` produces. -/
 def funcBlocks (f : Func Loc) (l : FrameLayout) (a : Facts) : Nat :=
-  (if FrameLayout.checked a l then 1 else 0) + f.blocks.size
+  headerBlocks f l a + f.blocks.size
 
 end IxCC.Xv.Stacking

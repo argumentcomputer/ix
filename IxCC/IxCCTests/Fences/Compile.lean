@@ -1,9 +1,14 @@
+import IxCC.Recheck.Codec.Hints
 import IxCC.Recheck.Proof.Compile
 import IxCC.Compiler.Proof
 import IxCC.CompileClaim.Proof
 import IxCC.Ring0.Proof
 import IxCC.Src.Proof.Lazify
 import IxCC.Ixon.PureHash
+import IxCC.Recheck.Codec.Own
+import IxCC.Recheck.Codec.CertRoundTrip
+import IxCC.Lir.Opt.TraceCodecRoundTrip
+import IxCC.Recheck.Route
 
 /-! The actual compiler statements, through ingress and production, and the replay
 fences alike rest on the standard axioms only: every address IxCC computes is pure BLAKE3
@@ -19,32 +24,32 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Recheck.compileInput_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.compileInput_parts
 
-/-- info: 'IxCC.Recheck.compile_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compile_parts
+/-- info: 'IxCC.Recheck.compileHints_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileHints_parts
 
 /-- info: 'IxCC.Recheck.compileInput_object_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.compileInput_object_refines
 
-/-- info: 'IxCC.Recheck.compile_object_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compile_object_refines
+/-- info: 'IxCC.Recheck.compileHints_object_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileHints_object_refines
 
-/-- info: 'IxCC.Recheck.compile_driver_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compile_driver_exists
+/-- info: 'IxCC.Recheck.compileHints_driver_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileHints_driver_exists
 
-/-- info: 'IxCC.Recheck.compiled_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compiled_sound
+/-- info: 'IxCC.Recheck.compileHints_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileHints_sound
 
-/-- info: 'IxCC.Recheck.compile_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compile_bytes
+/-- info: 'IxCC.Recheck.compileHints_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileHints_bytes
 
-/-- info: 'IxCC.Recheck.compileInput_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compileInput_text
+/-- info: 'IxCC.Recheck.compileInput_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileInput_bytes
 
-/-- info: 'IxCC.Compiler.produceImmortal_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.produceImmortal_text
+/-- info: 'IxCC.Compiler.produceImmortal_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.produceImmortal_bytes
 
-/-- info: 'IxCC.Compiler.producePlain_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.producePlain_text
+/-- info: 'IxCC.Compiler.producePlain_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.producePlain_bytes
 
 /-- info: 'IxCC.Recheck.sound_of_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.sound_of_eval
@@ -52,8 +57,8 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Recheck.recheckWithContracts_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.recheckWithContracts_sound
 
-/-- info: 'IxCC.Recheck.compileWithContracts_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compileWithContracts_sound
+/-- info: 'IxCC.Recheck.compileWithContractsHints_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileWithContractsHints_sound
 
 /-- info: 'IxCC.Compiler.recheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Compiler.recheck_sound
@@ -61,8 +66,8 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Compiler.compileInput_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Compiler.compileInput_sound
 
-/-- info: 'IxCC.Compiler.compile_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.compile_sound
+/-- info: 'IxCC.Compiler.compileHints_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.compileHints_sound
 
 /-- info: 'IxCC.Compiler.produceAuto_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Compiler.produceAuto_zeroRc_sound
@@ -70,17 +75,17 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Compiler.produceAuto_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Compiler.produceAuto_plainRc_sound
 
-/-- info: 'IxCC.Compiler.compileAuto_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.compileAuto_zeroRc_sound
+/-- info: 'IxCC.Compiler.compileAutoHints_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.compileAutoHints_zeroRc_sound
 
-/-- info: 'IxCC.Compiler.compileAuto_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.compileAuto_plainRc_sound
+/-- info: 'IxCC.Compiler.compileAutoHints_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.compileAutoHints_plainRc_sound
 
 /-- info: 'IxCC.Compiler.produceAuto_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Compiler.produceAuto_immortal_sound
 
-/-- info: 'IxCC.Compiler.compileAuto_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.compileAuto_immortal_sound
+/-- info: 'IxCC.Compiler.compileAutoHints_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.compileAutoHints_immortal_sound
 
 /-- info: 'IxCC.CompileClaim.ofPayloadBytes_toPayloadBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.ofPayloadBytes_toPayloadBytes
@@ -91,14 +96,14 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.CompileClaim.checkClaim_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.checkClaim_ok_iff
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_sound
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_immortal_sound
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_zeroRc_sound
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_zeroRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_zeroRc_sound
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_plainRc_sound
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_plainRc_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_plainRc_sound
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_immortal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_immortal_sound
@@ -393,11 +398,11 @@ readback-discovery facts they rest on (`IxCC.Recheck.Readback`). -/
 /-- info: 'IxCC.Recheck.Artifact.goesWrong_immortalRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Artifact.goesWrong_immortalRoot
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_immortal_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_rootShape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_immortal_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_immortal_rootShape
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_zeroRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_zeroRc_rootShape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_zeroRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_zeroRc_rootShape
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_immortal_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_immortal_rootShape
@@ -475,14 +480,14 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.discover_treeView' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.discover_treeView
 
-/-- info: 'IxCC.Recheck.RcReplay.runFront_ctors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFront_ctors
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_ctors' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_ctors
 
-/-- info: 'IxCC.Recheck.RcReplay.runFront_boolKnown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFront_boolKnown
+/-- info: 'IxCC.Recheck.RcReplay.runFrontUnified_boolKnown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runFrontUnified_boolKnown
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.boolRows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.boolRows
+/-- info: 'IxCC.Recheck.RcReplay.Front.boolRows_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.boolRows_unified
 
 /-- info: 'IxCC.Recheck.RcReplay.isImmortalViewType_boolSig' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.isImmortalViewType_boolSig
@@ -490,20 +495,20 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.Recheck.RcReplay.treeView_flat' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.treeView_flat
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.view_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.view_plainShape
+/-- info: 'IxCC.Recheck.RcReplay.Front.view_plainShape_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.view_plainShape_unified
 
-/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_plainShape
+/-- info: 'IxCC.Recheck.RcReplay.Front.goesWrong_plainShape_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.goesWrong_plainShape_unified
 
-/-- info: 'IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot
+/-- info: 'IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_immortal_shape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_immortal_shape
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_zeroRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_zeroRc_shape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_zeroRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_zeroRc_shape
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_immortal_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_immortal_shape
@@ -511,11 +516,32 @@ plain-RC roots (`IxCC.Recheck.Rc.Proof.RootTree`). -/
 /-- info: 'IxCC.CompileClaim.verifyBytes_zeroRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_zeroRc_shape
 
-/-- info: 'IxCC.CompileClaim.verifyProgram_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgram_plainRc_rootShape
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_plainRc_rootShape
 
 /-- info: 'IxCC.CompileClaim.verifyBytes_plainRc_rootShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.verifyBytes_plainRc_rootShape
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.plainShapeGoesWrong_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.plainShapeGoesWrong_iff
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.sound_plainShape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.sound_plainShape
+
+/-- info: 'IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Front.plainRoot_of_rootsOf
+
+/-- info: 'IxCC.Recheck.RcReplay.Artifact.shapeClaim_unified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.Artifact.shapeClaim_unified
+
+/-- info: 'IxCC.CompileClaim.rcOptRun_shapeClaim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.rcOptRun_shapeClaim
+
+/-- info: 'IxCC.CompileClaim.verifyProgramRc_plainRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyProgramRc_plainRc_shape
+
+/-- info: 'IxCC.CompileClaim.verifyBytesRc_plainRc_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.CompileClaim.verifyBytesRc_plainRc_shape
 
 /-! The compiler's function-parameter refusal (`rt.fnparam`) agrees with the
 claims': every root it refuses, `rootParamsAllNat` refuses. -/
@@ -525,3 +551,29 @@ claims': every root it refuses, `rootParamsAllNat` refuses. -/
 
 /-- info: 'IxCC.CompileClaim.rootParamsAllNat_of_fnParam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.CompileClaim.rootParamsAllNat_of_fnParam
+
+/-! The ownership certificate's binary codec round-trips every proposal within `natBound`. -/
+
+/-- info: 'IxCC.Recheck.Codec.Own.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.Codec.Own.decode_encode
+
+/-! The plain certificate's file reads back as every certificate its decoder accepts in every part
+(`Cert.fits`). -/
+
+/-- info: 'IxCC.Recheck.Cert.ofBytes_toBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.Cert.ofBytes_toBytes
+
+/-- info: 'IxCC.Src.Hints.ofBytes_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Hints.ofBytes_eq
+
+/-- info: 'IxCC.Src.Hints.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Hints.decode_encode
+
+/-- info: 'IxCC.Src.Hints.ofBytes_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Hints.ofBytes_encode
+
+/-- info: 'IxCC.Lir.Opt.TraceCodec.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.TraceCodec.decode_encode
+
+/-- info: 'IxCC.Recheck.RouteCert.ofBytesAt_toBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RouteCert.ofBytesAt_toBytes

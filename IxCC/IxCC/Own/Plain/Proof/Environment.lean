@@ -145,10 +145,10 @@ theorem ImmEnv.insert_rhs {ρ : Own.Env} {live imm : List Fir.Var}
   rw [hnext]
   cases hr : isImmRhs imm r with
   | false =>
-    rw [if_neg Bool.false_ne_true]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     exact ⟨fun y hy => List.mem_append_left _ (hsub y hy), h.insert_keep hsub x v hx⟩
   | true =>
-    rw [if_pos rfl]
+    simp only [↓reduceIte]
     refine ⟨fun y hy => ?_, h.insert_imm hsub x v hx (hv hr)⟩
     rcases List.mem_append.mp hy with hy | hy
     · exact List.mem_append_left _ (hsub y hy)

@@ -6,7 +6,8 @@ import IxCC.Src.KernelFront.Annotate
 run's innermost body, and `Ctx.sortCond` continues with the empty memo when the kernel fails it
 (2026-11-13). Below is the definition it replaced, verbatim but for names: the kernel asked at
 every λ (`walk`'s `propWhenOf (d + 1) kb`), and `sortCond` kept the state from before its call
-for its failure branches. The two are tested equal (`LamRuns`), not proved equal; this copy is
+for its failure branches. The driver (`annotateRun`) is production's, constructor records E9
+reads included. The two are tested equal (`LamRuns`), not proved equal; this copy is
 the reference for that test and is not in the production library. The helpers the two share
 (`Ctx.annotate`, `endsInSort`, `propWhenOf`, `openPi`, `kernelTermOf`, …) are production's. -/
 
@@ -149,7 +150,14 @@ def annotateRun (p : Program) (rd : Reading) (core : Ix.Kernel.Cached.CoreFnsI .
       queue := queue ++ acc.refs
       for s in acc.projs do ctorQueue := ctorQueue ++ ctorsOf p s
     queue := queue ++ (p.runtimeRefs c).toArray.map (·.1)
-  for c in ctorQueue do
+  -- the constructor records E9 reads for every string literal, reached or not, as production's
+  -- `annotateRun` seeds them
+  let e9 : Array CId := match p.known.stringOfByteArray with
+    | some cs =>
+      #[cs] ++ p.known.byteArrayMk.toArray ++ (p.known.wordCtors.lookup .w8).toArray ++
+        p.known.bitVecOfFin.toArray ++ p.known.finMk.toArray
+    | none => #[]
+  for c in ctorQueue ++ e9 do
     if (ctors[c]?).join.isNone then
       let some (.ctor cv np nf) := rd.info? c
         | throw s!"relevance annotator: constant {c} is not a constructor in the kernel's reading"

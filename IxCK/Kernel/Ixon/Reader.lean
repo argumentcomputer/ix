@@ -2313,484 +2313,6 @@ def readRecordsBare (cx : Ctx md) (st : State md) (records : Array (Address × I
     | .error e => throw (e, i)
   return (st, out)
 
-/-! ## Memoized record and stream reading (`@[csimp]` replacements)
-
-These helpers share one `LitCache cx.blob` across every expression of a record
-and across every record of a stream, so repeated `.nat` and `.str` literal blobs
-are converted at most once per distinct blob address (`IX-39`). Each helper is
-proved equal to its uncached counterpart on standard axioms only, keeping all
-existing logical definitions and theorems unchanged. -/
-
-def readDefinitionWith (cx : Ctx md) (st : State md) (heights : CName md → Nat)
-    (ref : ConstRef Address) (lps : List LevelParam) (mr : MemberReader md)
-    (lits : LitCache mr.ecx.cx.blob) (d : Ixon.Definition) : ReadM (CDecl md × Bool) := do
-  let name ← cx.memberKey ref
-  let cv : CVal md := ⟨name, lps, ← mr.readWith lits d.typ⟩
-  let value ← mr.readWith lits d.value
-  lowerDefinition (cx.hint ref) st heights cv value d.kind d.safety
-
-private theorem readDefinitionWith_eq (cx : Ctx md) (st : State md) (heights : CName md → Nat)
-    (ref : ConstRef Address) (lps : List LevelParam) (mr : MemberReader md)
-    (lits : LitCache mr.ecx.cx.blob) (d : Ixon.Definition) :
-    readDefinitionWith cx st heights ref lps mr lits d =
-      readDefinition cx st heights ref lps mr d := by
-  unfold readDefinitionWith readDefinition
-  simp only [MemberReader.readWith_eq]
-
-private theorem readDefinitionWith_mk'With_eq (cx : Ctx md) (st : State md)
-    (heights : CName md → Nat) (ref : ConstRef Address) (lps : List LevelParam)
-    (lits lits' : LitCache cx.blob) (src : Ixon.Constant) (param : Nat → LevelParam)
-    (self : Nat → Option (ReadM (CName md))) (d : Ixon.Definition) :
-    readDefinitionWith cx st heights ref lps (MemberReader.mk'With cx lits src param self) lits' d =
-      readDefinition cx st heights ref lps (MemberReader.mk' cx src param self) d :=
-  (readDefinitionWith_eq cx st heights ref lps
-    (MemberReader.mk'With cx lits src param self) lits' d).trans
-    (congrArg (fun m => readDefinition cx st heights ref lps m d)
-      (MemberReader.mk'With_eq cx lits src param self))
-
-def readRecursorWith (cx : Ctx md) (lits : LitCache cx.blob) (blockLps : List LevelParam)
-    (ref : ConstRef Address) (entry : RecEntry) :
-    ReadM (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := do
-  let .member rOwner j := ref | malformed "recursor reference is a constructor"
-  let some rc := cx.store rOwner | malformed "recursor record is missing"
-  let some (_, r) := (recursorMembers rc).find? (·.1 == j) | malformed "recursor member is missing"
-  if r.isUnsafe then declined "unsafe inductive declaration"
-  let key ← cx.memberKey ref
-  let rself : Nat → Option (ReadM (CName md)) := fun i => match rc.info with
-    | .muts rms => if i < rms.size then some (cx.memberKey (.member rOwner i)) else none
-    | _ => if i == 0 then some (pure key) else none
-  let lps := recLps entry.large blockLps
-  let lits := lits.addConst cx.blob rc
-  let mr := MemberReader.mk'With cx lits rc (recParam lps) rself
-  let cv : CVal md := ⟨key, lps, ← mr.readWith lits r.typ⟩
-  let some major := inductiveAt cx.store entry.major
-    | declined s!"recursor {key}: its major premise is not an inductive"
-  unless major.ctors.size == r.rules.size do
-    malformed s!"recursor {key} has {r.rules.size} rules for {major.ctors.size} constructors"
-  let .member mb mi := entry.major | malformed "recursor major is a constructor"
-  let mut rules : List (Ix.Kernel.RecRule md) := []
-  for (rule, k) in r.rules.zipIdx do
-    rules := rules ++ [Ix.Kernel.RecRule.mk (← cx.memberKey (.ctor mb mi k)) rule.fields.toNat 0 .inert
-      (← mr.readWith lits rule.rhs) false false false]
-  pure (cv, ⟨r.params.toNat, r.motives.toNat, r.minors.toNat, r.indices.toNat, r.k,
-    some entry.motive⟩, rules)
-
-private theorem readRecursorWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
-    (blockLps : List LevelParam) (ref : ConstRef Address) (entry : RecEntry) :
-    readRecursorWith cx lits blockLps ref entry = readRecursor cx blockLps ref entry := by
-  unfold readRecursorWith readRecursor
-  simp only [MemberReader.mk'With_readWith_eq]
-
-def lowerTwinWith (cx : Ctx md) (lits : LitCache cx.blob)
-    (twins : Array (ConstRef Address × RecEntry)) : ReadM (Read md) := do
-  let some (_, firstEntry) := twins[0]? | pure {}
-  let b := firstEntry.block
-  unless twins.all (·.2.block == b) do malformed "recursor block eliminates multiple inductive blocks"
-  let some shape := cx.index.blocks[b]?
-    | declined "recursor whose inductive block is not in the input"
-  let some bc := cx.store b | malformed "inductive block is missing"
-  let .muts bms := bc.info | malformed "inductive block is not a mutual block"
-  let self : Nat → Option (ReadM (CName md)) := fun i =>
-    if i < bms.size then some (cx.memberKey (.member b i)) else none
-  let indcs : Array (Nat × Ixon.Inductive) :=
-    shape.order.filterMap fun i => match (bms[i]? : Option Ixon.MutConst) with
-      | some (.indc ind) => some (i, ind)
-      | _ => none
-  unless indcs.size == shape.order.size do malformed "recursor motive is not a member of its block"
-  let some (_, first) := indcs[0]? | malformed "empty inductive block"
-  if indcs.any (·.2.isUnsafe) then declined "unsafe inductive declaration"
-  let nPd := first.params.toNat
-  unless indcs.all (·.2.params.toNat == nPd) do
-    declined "inductive block whose type records disagree on numParams"
-  let blockLps := List.range first.lvls.toNat
-  let lits := lits.addConst cx.blob bc
-  let mrInd := MemberReader.mk'With cx lits bc id self
-  let mut typeExprs : Array (CExpr md) := #[]
-  let mut nCtors := 0
-  for (_, ind) in indcs do
-    if ind.ctors.any (·.isUnsafe) then declined "unsafe inductive declaration"
-    typeExprs := typeExprs.push (← mrInd.readWith lits ind.typ)
-    nCtors := nCtors + ind.ctors.size
-  let mut recs : Array (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := #[]
-  for (ref, entry) in twins do
-    recs := recs.push (← readRecursorWith cx lits blockLps ref entry)
-  let nTypes := typeExprs.size
-  let numNested := match recs[0]? with
-    | some (_, r, _) => r.motives - nTypes
-    | none => 0
-  let nested := numNested != 0
-  let kExpected? : Option Bool :=
-    match typeExprs.toList, indcs.toList with
-    | [ty], [(_, ind)] =>
-      match ind.ctors.toList with
-      | [ctor] =>
-        match ty.piResult with
-        | .sort s => some (ctor.fields.toNat == 0 && Ix.Kernel.Level.isZero s)
-        | _ => none
-      | _ => some false
-    | _, _ => some false
-  if nested then
-    for (cv, r, _) in recs do
-      if r.k then malformed s!"recursor {cv.name} of a nested block declares k := true"
-  else
-    for (cv, r, _) in recs do
-      unless r.params == nPd do
-        malformed s!"recursor {cv.name} declares {r.params} parameters; the block declares {nPd}"
-      unless r.motives == nTypes do
-        malformed s!"recursor {cv.name} declares {r.motives} motives; the block has {nTypes} types"
-      unless r.minors == nCtors do
-        malformed s!"recursor {cv.name} declares {r.minors} minor premises; the block has {nCtors} constructors"
-      if let some kE := kExpected? then
-        unless r.k == kE do
-          malformed s!"recursor {cv.name} declares k := {r.k}; the generated recursor is{if kE then "" else " not"} K-like"
-      if let some m := r.motive then
-        if let some ty := typeExprs[m]? then
-          if let some n := ty.piSortTeleLen? then
-            unless nPd + r.indices == n do
-              malformed s!"recursor {cv.name} declares {r.indices} indices; motive {m} has {n - nPd}"
-  let recInfos : List (CInfo md) := recs.toList.map fun (cv, r, rules) =>
-    .recInfo cv (r.params + r.motives + r.minors + r.indices) (r.params + r.motives + r.minors) rules
-  if let some k := firstRepeatedKey (recInfos.map (·.name)) then
-    declined s!"recursor block declares {k} twice"
-  pure { decls := #[.indDecl recInfos nPd] }
-
-private theorem lowerTwinWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
-    (twins : Array (ConstRef Address × RecEntry)) :
-    lowerTwinWith cx lits twins = lowerTwin cx twins := by
-  unfold lowerTwinWith lowerTwin
-  simp only [MemberReader.mk'With_readWith_eq, readRecursorWith_eq]
-
-def lowerTwinsWith (cx : Ctx md) (lits : LitCache cx.blob)
-    (twins : Array (ConstRef Address × RecEntry)) : ReadM (Read md) := do
-  let some (_, first) := twins[0]? | pure {}
-  if twins.all (·.2.block == first.block) then lowerTwinWith cx lits twins
-  else
-    let mut decls := #[]
-    for family in groupTwins twins do
-      let read ← lowerTwinWith cx lits family
-      decls := decls ++ read.decls
-    pure { decls }
-
-private theorem lowerTwinsWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
-    (twins : Array (ConstRef Address × RecEntry)) :
-    lowerTwinsWith cx lits twins = lowerTwins cx twins := by
-  unfold lowerTwinsWith lowerTwins
-  simp only [lowerTwinWith_eq]
-
-def readInductiveWith (cx : Ctx md) (lits : LitCache cx.blob) (st : State md) (owner : Address)
-    (c : Ixon.Constant) (ms : Array Ixon.MutConst) : ReadM (Read md) := do
-  let some shape := blockShapeOf cx.index owner ms
-    | declined "inductive block without a recursor in the input"
-  let self : Nat → Option (ReadM (CName md)) := fun i =>
-    if i < ms.size then some (cx.memberKey (.member owner i)) else none
-  let indcs : Array (Nat × Ixon.Inductive) :=
-    shape.order.filterMap fun i => match (ms[i]? : Option Ixon.MutConst) with
-      | some (.indc ind) => some (i, ind)
-      | _ => none
-  unless indcs.size == shape.order.size do malformed "recursor motive is not a member of its block"
-  let some (_, first) := indcs[0]? | malformed "empty inductive block"
-  if indcs.any (·.2.isUnsafe) then declined "unsafe inductive declaration"
-  let nPd := first.params.toNat
-  unless indcs.all (·.2.params.toNat == nPd) do
-    declined "inductive block whose type records disagree on numParams"
-  let blockLps := List.range first.lvls.toNat
-  let mrInd := MemberReader.mk'With cx lits c id self
-  let mut types : Array (CVal md × Nat × Nat) := #[]
-  for (i, ind) in indcs do
-    types := types.push (⟨← cx.memberKey (.member owner i), List.range ind.lvls.toNat,
-      ← mrInd.readWith lits ind.typ⟩,
-      ind.params.toNat, ind.indices.toNat)
-  let mut ctors : Array (CVal md × Nat × Nat) := #[]
-  let mut ctorNames : Array (List (CName md)) := #[]
-  for (i, ind) in indcs do
-    let mut names : List (CName md) := []
-    for (ctor, j) in ind.ctors.zipIdx do
-      unless ctor.cidx.toNat == j do malformed "constructor index differs from its position"
-      if ctor.isUnsafe then declined "unsafe inductive declaration"
-      let cv : CVal md :=
-        ⟨← cx.memberKey (.ctor owner i j), List.range ctor.lvls.toNat, ← mrInd.readWith lits ctor.typ⟩
-      unless nPd + ctor.fields.toNat == piTeleLen cv.type do
-        malformed s!"constructor {cv.name} declares {ctor.fields} fields at {nPd} parameters; \
-          its type has {piTeleLen cv.type} binders"
-      ctors := ctors.push (cv, ctor.params.toNat, ctor.fields.toNat)
-      names := names ++ [cv.name]
-    ctorNames := ctorNames.push names
-  let mut recs : Array (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := #[]
-  for ref in shape.recs do
-    let some entry := cx.index.recs[ref]? | malformed "unindexed recursor"
-    recs := recs.push (← readRecursorWith cx lits blockLps ref entry)
-  lowerInductive st ⟨nPd, types, ctors, ctorNames, recs⟩
-
-private theorem readInductiveWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (st : State md)
-    (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
-    readInductiveWith cx lits st owner c ms = readInductive cx st owner c ms := by
-  unfold readInductiveWith readInductive
-  simp only [MemberReader.mk'With_readWith_eq, readRecursorWith_eq]
-
-def finishInductiveReadWith (cx : Ctx md) (lits : LitCache cx.blob) (owner : Address)
-    (ms : Array Ixon.MutConst) (rInd : Read md) : ReadM (Read md) := do
-  if recordRecursorsIndexed cx.index owner ms then
-    let twins := recordTwins cx.index owner ms
-    if twins.isEmpty then pure rInd
-    else
-      let rTwin ← lowerTwinsWith cx lits twins
-      pure { rInd with decls := rInd.decls ++ rTwin.decls }
-  else
-    declined "recursor cannot be assigned to an inductive family"
-
-private theorem finishInductiveReadWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
-    (owner : Address) (ms : Array Ixon.MutConst) (rInd : Read md) :
-    finishInductiveReadWith cx lits owner ms rInd = finishInductiveRead cx owner ms rInd := by
-  unfold finishInductiveReadWith finishInductiveRead
-  simp only [lowerTwinsWith_eq]
-
-def readRecordWith (cx : Ctx md) (lits : LitCache cx.blob) (st : State md) (owner : Address)
-    (c : Ixon.Constant) : ReadM (Read md) := do
-  match c.info with
-  | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ =>
-    if (resolveSource cx.store owner c).isNone then
-      malformed "projection record has invalid tables, owner, kind, or position"
-    pure {}
-  | .defn d =>
-    let self : Nat → Option (ReadM (CName md)) := fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
-    let (decl, rw) ← readDefinitionWith cx st (st.heights.getD · 0) (.member owner 0)
-      (List.range d.lvls.toNat) (.mk'With cx lits c id self) lits d
-    pure { decls := #[decl], projRewrites := if rw then 1 else 0 }
-  | .recr _ =>
-    if cx.index.recs.contains (.member owner 0) then pure {}
-    else if let some entry := cx.index.twins[ConstRef.member owner 0]? then
-      lowerTwinWith cx lits #[(.member owner 0, entry)]
-    else declined "recursor whose inductive block is not in the input"
-  | .axio a =>
-    if a.isUnsafe then declined "unsafe axiom"
-    let mr := MemberReader.mk'With cx lits c id (fun _ => none)
-    let cv : CVal md := ⟨← cx.memberKey (.member owner 0), List.range a.lvls.toNat, ← mr.readWith lits a.typ⟩
-    pure { decls := #[Ix.Kernel.Declaration.axiomDecl cv] }
-  | .quot q =>
-    let mr := MemberReader.mk'With cx lits c id (fun _ => none)
-    let cv : CVal md := ⟨← cx.memberKey (.member owner 0), List.range q.lvls.toNat, ← mr.readWith lits q.typ⟩
-    let kind : Ix.Kernel.QuotKind := match q.kind with
-      | .type => .type | .ctor => .ctor | .lift => .lift | .ind => .ind
-    pure { decls := #[Ix.Kernel.Declaration.quotDecl kind cv] }
-  | .muts ms =>
-    if ms.any (fun | .indc _ => true | _ => false) then
-      if ms.any (fun | .defn _ => true | _ => false) then
-        malformed "a block mixes inductives and definitions"
-      let rInd ← readInductiveWith cx lits st owner c ms
-      finishInductiveReadWith cx lits owner ms rInd
-    else if ms.all (fun | .recr _ => true | _ => false) then
-      if (List.range ms.size).all (fun j => cx.index.recs.contains (.member owner j)) then
-        pure {}
-      else
-        let mut twins : Array (ConstRef Address × RecEntry) := #[]
-        for j in (List.range ms.size).toArray do
-          let ref : ConstRef Address := .member owner j
-          if let some entry := cx.index.twins[ref]? then
-            twins := twins.push (ref, entry)
-          else unless cx.index.recs.contains ref do
-            declined "recursor whose inductive block is not in the input"
-        lowerTwinsWith cx lits twins
-    else if ms.all (fun | .defn _ => true | _ => false) then
-      let defs : Array Ixon.Definition := ms.filterMap fun | .defn d => some d | _ => none
-      if let some why := defs.findSome? safetyDecline then declined why
-      let some order := defOrder (defs.map (recurDeps c))
-        | declined "mutually recursive definition block"
-      let self : Nat → Option (ReadM (CName md)) := fun i =>
-        if i < ms.size then some (cx.memberKey (.member owner i)) else none
-      let mr := MemberReader.mk'With cx lits c id self
-      let mut blockHeights : Std.HashMap (CName md) Nat := {}
-      let mut out : Array (CDecl md) := #[]
-      let mut rewrites := 0
-      for i in order do
-        let heights : CName md → Nat := fun n => blockHeights.getD n (st.heights.getD n 0)
-        let (decl, rw) ← readDefinitionWith cx st heights (.member owner i)
-          (List.range defs[i]!.lvls.toNat) mr lits defs[i]!
-        if let .defnDecl cv _ h := decl then
-          blockHeights := blockHeights.insert cv.name (Ix.Kernel.Frontend.InModel.hintHeight h)
-        if rw then rewrites := rewrites + 1
-        out := out.push decl
-      pure { decls := out, projRewrites := rewrites }
-    else malformed "a block mixes recursors and definitions"
-
-private theorem readRecordWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (st : State md)
-    (owner : Address) (c : Ixon.Constant) :
-    readRecordWith cx lits st owner c = readRecord cx st owner c := by
-  unfold readRecordWith readRecord
-  simp only [readDefinitionWith_mk'With_eq, MemberReader.mk'With_readWith_eq,
-    lowerTwinWith_eq, lowerTwinsWith_eq, readInductiveWith_eq, finishInductiveReadWith_eq]
-
-def readInductiveBareWith (cx : Ctx md) (lits : LitCache cx.blob) (owner : Address)
-    (c : Ixon.Constant) (ms : Array Ixon.MutConst) : ReadM (Read md) := do
-  let some shape := blockShapeOf cx.index owner ms
-    | declined "inductive block without a recursor in the input"
-  let self : Nat → Option (ReadM (CName md)) := fun i =>
-    if i < ms.size then some (cx.memberKey (.member owner i)) else none
-  let indcs : Array (Nat × Ixon.Inductive) :=
-    shape.order.filterMap fun i => match (ms[i]? : Option Ixon.MutConst) with
-      | some (.indc ind) => some (i, ind)
-      | _ => none
-  unless indcs.size == shape.order.size do malformed "recursor motive is not a member of its block"
-  let some (_, first) := indcs[0]? | malformed "empty inductive block"
-  if indcs.any (·.2.isUnsafe) then declined "unsafe inductive declaration"
-  let nPd := first.params.toNat
-  unless indcs.all (·.2.params.toNat == nPd) do
-    declined "inductive block whose type records disagree on numParams"
-  let blockLps := List.range first.lvls.toNat
-  let mrInd := MemberReader.mk'With cx lits c id self
-  let mut types : Array (CVal md × Nat × Nat) := #[]
-  for (i, ind) in indcs do
-    types := types.push (⟨← cx.memberKey (.member owner i), List.range ind.lvls.toNat,
-      ← mrInd.readWith lits ind.typ⟩,
-      ind.params.toNat, ind.indices.toNat)
-  let mut ctors : Array (CVal md × Nat × Nat) := #[]
-  let mut ctorNames : Array (List (CName md)) := #[]
-  for (i, ind) in indcs do
-    let mut names : List (CName md) := []
-    for (ctor, j) in ind.ctors.zipIdx do
-      unless ctor.cidx.toNat == j do malformed "constructor index differs from its position"
-      if ctor.isUnsafe then declined "unsafe inductive declaration"
-      let cv : CVal md :=
-        ⟨← cx.memberKey (.ctor owner i j), List.range ctor.lvls.toNat, ← mrInd.readWith lits ctor.typ⟩
-      unless nPd + ctor.fields.toNat == piTeleLen cv.type do
-        malformed s!"constructor {cv.name} declares {ctor.fields} fields at {nPd} parameters; \
-          its type has {piTeleLen cv.type} binders"
-      ctors := ctors.push (cv, ctor.params.toNat, ctor.fields.toNat)
-      names := names ++ [cv.name]
-    ctorNames := ctorNames.push names
-  let mut recs : Array (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := #[]
-  for ref in shape.recs do
-    let some entry := cx.index.recs[ref]? | malformed "unindexed recursor"
-    recs := recs.push (← readRecursorWith cx lits blockLps ref entry)
-  lowerInductiveBare ⟨nPd, types, ctors, ctorNames, recs⟩
-
-private theorem readInductiveBareWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
-    (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
-    readInductiveBareWith cx lits owner c ms = readInductiveBare cx owner c ms := by
-  unfold readInductiveBareWith readInductiveBare
-  simp only [MemberReader.mk'With_readWith_eq, readRecursorWith_eq]
-
-def readRecordBareWith (cx : Ctx md) (lits : LitCache cx.blob) (st : State md) (owner : Address)
-    (c : Ixon.Constant) : ReadM (Read md) := do
-  match c.info with
-  | .muts ms =>
-    if ms.any (fun | .indc _ => true | _ => false) then
-      if ms.any (fun | .defn _ => true | _ => false) then
-        malformed "a block mixes inductives and definitions"
-      let rInd ← readInductiveBareWith cx lits owner c ms
-      finishInductiveReadWith cx lits owner ms rInd
-    else readRecordWith cx lits st owner c
-  | _ => readRecordWith cx lits st owner c
-
-private theorem readRecordBareWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (st : State md)
-    (owner : Address) (c : Ixon.Constant) :
-    readRecordBareWith cx lits st owner c = readRecordBare cx st owner c := by
-  unfold readRecordBareWith readRecordBare
-  simp only [readInductiveBareWith_eq, finishInductiveReadWith_eq, readRecordWith_eq]
-
-/-- Compiled replacement for `readRecord` that pre-populates a `LitCache` once for the
-record's expressions (`readRecord_eq_fast`). -/
-@[noinline] def readRecordFast (cx : Ctx md) (st : State md) (owner : Address)
-    (c : Ixon.Constant) : ReadM (Read md) :=
-  readRecordWith cx (LitCache.addConst cx.blob c {}) st owner c
-
-@[csimp] theorem readRecord_eq_fast : @readRecord = @readRecordFast := by
-  funext md cx st owner c
-  exact (readRecordWith_eq cx _ st owner c).symm
-
-/-- Compiled replacement for `readRecordBare` sharing one `LitCache` across the record
-(`readRecordBare_eq_fast`). -/
-@[noinline] def readRecordBareFast (cx : Ctx md) (st : State md) (owner : Address)
-    (c : Ixon.Constant) : ReadM (Read md) :=
-  readRecordBareWith cx (LitCache.addConst cx.blob c {}) st owner c
-
-@[csimp] theorem readRecordBare_eq_fast : @readRecordBare = @readRecordBareFast := by
-  funext md cx st owner c
-  exact (readRecordBareWith_eq cx _ st owner c).symm
-
-/-- Tail-recursive stream-reading loop threading one `LitCache cx.blob` across all records. -/
-def readRecordsFastLoop (cx : Ctx md)
-    (step : LitCache cx.blob → State md → Address → Ixon.Constant → ReadM (Read md)) :
-    List ((Address × Ixon.Constant) × Nat) →
-    LitCache cx.blob → Std.HashSet Address → State md → Array (CDecl md) →
-    Except (ReadError × Nat) (State md × Array (CDecl md))
-  | [], _, _, st, out => pure (st, out)
-  | ((a, c), i) :: rest, lits, seen, st, out =>
-    if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
-    else
-      let seen := seen.insert a
-      let lits := lits.addConst cx.blob c
-      match step lits st a c with
-      | .ok r => readRecordsFastLoop cx step rest lits seen (st.commit r) (out ++ r.decls)
-      | .error e => throw (e, i)
-
-private theorem readRecordsFastLoop_eq (cx : Ctx md)
-    (stepFast : LitCache cx.blob → State md → Address → Ixon.Constant → ReadM (Read md))
-    (stepSlow : State md → Address → Ixon.Constant → ReadM (Read md))
-    (hstep : ∀ lits st a c, stepFast lits st a c = stepSlow st a c)
-    (l : List ((Address × Ixon.Constant) × Nat)) :
-    ∀ (lits : LitCache cx.blob) (seen : Std.HashSet Address) (st : State md)
-      (out : Array (CDecl md)),
-      readRecordsFastLoop cx stepFast l lits seen st out =
-        (do
-          let mut seen := seen
-          let mut st := st
-          let mut out := out
-          for ((a, c), i) in l do
-            if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
-            seen := seen.insert a
-            match stepSlow st a c with
-            | .ok r =>
-              st := st.commit r
-              out := out ++ r.decls
-            | .error e => throw (e, i)
-          return (st, out)) := by
-  induction l with
-  | nil =>
-    intro lits seen st out
-    rfl
-  | cons hd tl ih =>
-    intro lits seen st out
-    rcases hd with ⟨⟨a, c⟩, i⟩
-    simp only [readRecordsFastLoop, List.forIn_cons]
-    by_cases hseen : seen.contains a
-    · simp only [hseen, ↓reduceIte]
-      rfl
-    · simp only [hseen]
-      rw [hstep (lits.addConst cx.blob c) st a c]
-      cases hres : stepSlow st a c with
-      | error e => rfl
-      | ok r =>
-        exact ih (lits.addConst cx.blob c) (seen.insert a) (st.commit r) (out ++ r.decls)
-
-/-- Compiled replacement for `readRecords` that threads one stream-wide `LitCache cx.blob`
-across every record in `records`, so each distinct `.nat` or `.str` literal blob is
-converted at most once across the entire stream (`readRecords_eq_fast`). -/
-@[noinline] def readRecordsFast (cx : Ctx md) (st : State md)
-    (records : Array (Address × Ixon.Constant)) :
-    Except (ReadError × Nat) (State md × Array (CDecl md)) :=
-  readRecordsFastLoop cx (readRecordWith cx) (records.zipIdx).toList {} {} st #[]
-
-@[csimp] theorem readRecords_eq_fast : @readRecords = @readRecordsFast := by
-  funext md cx st records
-  rw [readRecordsFast, readRecordsFastLoop_eq cx (readRecordWith cx) (readRecord cx)
-    (fun lits st a c => readRecordWith_eq cx lits st a c)]
-  unfold readRecords
-  simp only [Array.forIn_toList]
-
-/-- Compiled replacement for `readRecordsBare` that threads one stream-wide `LitCache cx.blob`
-across every record (`readRecordsBare_eq_fast`). -/
-@[noinline] def readRecordsBareFast (cx : Ctx md) (st : State md)
-    (records : Array (Address × Ixon.Constant)) :
-    Except (ReadError × Nat) (State md × Array (CDecl md)) :=
-  readRecordsFastLoop cx (readRecordBareWith cx) (records.zipIdx).toList {} {} st #[]
-
-@[csimp] theorem readRecordsBare_eq_fast : @readRecordsBare = @readRecordsBareFast := by
-  funext md cx st records
-  rw [readRecordsBareFast, readRecordsFastLoop_eq cx (readRecordBareWith cx) (readRecordBare cx)
-    (fun lits st a c => readRecordBareWith_eq cx lits st a c)]
-  unfold readRecordsBare
-  simp only [Array.forIn_toList]
-
 end Ix.Kernel.Reader
 
 namespace Ix.Kernel.Reader
@@ -2837,5 +2359,1013 @@ def evidenceOf (cx : Ctx md) (st : State md) (t : Ix.Kernel.RoleTable) : Ix.Kern
         | .defeq => some Ix.Kernel.Evidence.defeq
         | .proof a => (evidenceValue? cx st a).map Ix.Kernel.Evidence.proof :
         Option (Ix.Kernel.Evidence (CName md × CExpr md))))).getD [])
+
+end Ix.Kernel.Reader
+
+namespace Ix.Kernel.Reader
+
+/-! ### Expression leaf interning (`InternCache` & static persistent pools)
+
+Restores cross-declaration pointer sharing for common expression leaves (`Prop`,
+`Type 0..2`, `Sort u_i`, `Type u_i`, nullary and unary `Expr.const`, and short
+level lists) so `Expr.beq` (`withPtrEq`) and `CState` memo maps hit in `O(1)`
+across declarations and parallel `preReadRecord` workers without modifying any
+logical definition. -/
+
+def sortZeroAnon : CExpr .anon := .sort .zero
+def sortZeroMeta : CExpr .meta := .sort .zero
+def sortZeroSource : CExpr .source := .sort .zero
+
+def sortOneAnon : CExpr .anon := .sort (.succ .zero)
+def sortOneMeta : CExpr .meta := .sort (.succ .zero)
+def sortOneSource : CExpr .source := .sort (.succ .zero)
+
+def sortTwoAnon : CExpr .anon := .sort (.succ (.succ .zero))
+def sortTwoMeta : CExpr .meta := .sort (.succ (.succ .zero))
+def sortTwoSource : CExpr .source := .sort (.succ (.succ .zero))
+
+def sortThreeAnon : CExpr .anon := .sort (.succ (.succ (.succ .zero)))
+def sortThreeMeta : CExpr .meta := .sort (.succ (.succ (.succ .zero)))
+def sortThreeSource : CExpr .source := .sort (.succ (.succ (.succ .zero)))
+
+def sortParamsAnon : Array (CExpr .anon) :=
+  (Array.range 16).map fun i => .sort (.param i)
+def sortParamsMeta : Array (CExpr .meta) :=
+  (Array.range 16).map fun i => .sort (.param i)
+def sortParamsSource : Array (CExpr .source) :=
+  (Array.range 16).map fun i => .sort (.param i)
+
+def sortSuccParamsAnon : Array (CExpr .anon) :=
+  (Array.range 16).map fun i => .sort (.succ (.param i))
+def sortSuccParamsMeta : Array (CExpr .meta) :=
+  (Array.range 16).map fun i => .sort (.succ (.param i))
+def sortSuccParamsSource : Array (CExpr .source) :=
+  (Array.range 16).map fun i => .sort (.succ (.param i))
+
+@[inline] def internSort {md : Mode} : CLevel → CExpr md
+  | .zero => match md with
+    | .anon => sortZeroAnon | .meta => sortZeroMeta | .source => sortZeroSource
+  | .succ .zero => match md with
+    | .anon => sortOneAnon | .meta => sortOneMeta | .source => sortOneSource
+  | .succ (.succ .zero) => match md with
+    | .anon => sortTwoAnon | .meta => sortTwoMeta | .source => sortTwoSource
+  | .succ (.succ (.succ .zero)) => match md with
+    | .anon => sortThreeAnon | .meta => sortThreeMeta | .source => sortThreeSource
+  | .param i =>
+    if h : i < 16 then
+      match md with
+      | .anon => sortParamsAnon[i]'(by simp [sortParamsAnon]; exact h)
+      | .meta => sortParamsMeta[i]'(by simp [sortParamsMeta]; exact h)
+      | .source => sortParamsSource[i]'(by simp [sortParamsSource]; exact h)
+    else .sort (.param i)
+  | .succ (.param i) =>
+    if h : i < 16 then
+      match md with
+      | .anon => sortSuccParamsAnon[i]'(by simp [sortSuccParamsAnon]; exact h)
+      | .meta => sortSuccParamsMeta[i]'(by simp [sortSuccParamsMeta]; exact h)
+      | .source => sortSuccParamsSource[i]'(by simp [sortSuccParamsSource]; exact h)
+    else .sort (.succ (.param i))
+  | l => .sort l
+
+private theorem internSort_eq {md : Mode} (l : CLevel) :
+    internSort (md := md) l = .sort l := by
+  cases l with
+  | zero => cases md <;> rfl
+  | param i =>
+    simp only [internSort]
+    split
+    · cases md with
+      | anon => simp [sortParamsAnon]
+      | «meta» => simp [sortParamsMeta]
+      | source => simp [sortParamsSource]
+    · rfl
+  | max _ _ => rfl
+  | imax _ _ => rfl
+  | succ u =>
+    cases u with
+    | zero => cases md <;> rfl
+    | param i =>
+      simp only [internSort]
+      split
+      · cases md with
+        | anon => simp [sortSuccParamsAnon]
+        | «meta» => simp [sortSuccParamsMeta]
+        | source => simp [sortSuccParamsSource]
+      · rfl
+    | max _ _ => rfl
+    | imax _ _ => rfl
+    | succ v =>
+      cases v with
+      | zero => cases md <;> rfl
+      | succ w =>
+        cases w with
+        | zero => cases md <;> rfl
+        | _ => rfl
+      | _ => rfl
+
+def lvlListZero : List CLevel := [.zero]
+def lvlListOne : List CLevel := [.succ .zero]
+def lvlListParams : Array (List CLevel) :=
+  (Array.range 16).map fun i => [.param i]
+def lvlListSuccParams : Array (List CLevel) :=
+  (Array.range 8).map fun i => [.succ (.param i)]
+def lvlListParamPairs : Array (List CLevel) :=
+  (Array.range 16).map fun k => [.param (k / 4), .param (k % 4)]
+
+private theorem pair_lt {i j : Nat} (hi : i < 4) (hj : j < 4) : i * 4 + j < 16 := by omega
+private theorem pair_div {i j : Nat} (hj : j < 4) : (i * 4 + j) / 4 = i := by omega
+private theorem pair_mod {i j : Nat} (hj : j < 4) : (i * 4 + j) % 4 = j := by omega
+
+/-- Return a static persistent `List CLevel` equal to `ls` for common universe
+parameter lists (`[]`, `[0]`, `[1]`, `[u_i]`, `[u_i+1]`, `[u_i, u_j]`). -/
+@[inline] def internLevels : List CLevel → List CLevel
+  | [] => []
+  | [l] => match l with
+    | .zero => lvlListZero
+    | .succ .zero => lvlListOne
+    | .param i =>
+      if h : i < 16 then lvlListParams[i]'(by simp [lvlListParams]; exact h) else [.param i]
+    | .succ (.param i) =>
+      if h : i < 8 then lvlListSuccParams[i]'(by simp [lvlListSuccParams]; exact h)
+      else [.succ (.param i)]
+    | l => [l]
+  | [l1, l2] => match l1, l2 with
+    | .param i, .param j =>
+      if hi : i < 4 then
+        if hj : j < 4 then
+          lvlListParamPairs[i * 4 + j]'(by
+            simp only [lvlListParamPairs, Array.size_map, Array.size_range]
+            exact pair_lt hi hj)
+        else [.param i, .param j]
+      else [.param i, .param j]
+    | l1, l2 => [l1, l2]
+  | ls => ls
+
+private theorem internLevels_eq (ls : List CLevel) : internLevels ls = ls := by
+  match ls with
+  | [] => rfl
+  | [l] =>
+    cases l with
+    | zero => rfl
+    | param i =>
+      simp only [internLevels]
+      split
+      · simp [lvlListParams]
+      · rfl
+    | max _ _ | imax _ _ => rfl
+    | succ u =>
+      cases u with
+      | zero => rfl
+      | param i =>
+        simp only [internLevels]
+        split
+        · simp [lvlListSuccParams]
+        · rfl
+      | succ _ | max _ _ | imax _ _ => rfl
+  | [l1, l2] =>
+    cases l1 with
+    | param i =>
+      cases l2 with
+      | param j =>
+        simp only [internLevels]
+        split
+        · split
+          · next hj =>
+            simp only [lvlListParamPairs, Array.getElem_map, Array.getElem_range]
+            rw [pair_div hj, pair_mod hj]
+          · rfl
+        · rfl
+      | zero | succ _ | max _ _ | imax _ _ => rfl
+    | zero | succ _ | max _ _ | imax _ _ => rfl
+  | _ :: _ :: _ :: _ => rfl
+
+def roleNatAnon : CExpr .anon := .const (.role .nat) []
+def roleNatZeroAnon : CExpr .anon := .const (.role .natZero) []
+def roleNatSuccAnon : CExpr .anon := .const (.role .natSucc) []
+def roleBoolAnon : CExpr .anon := .const (.role .bool) []
+def roleBoolFalseAnon : CExpr .anon := .const (.role .boolFalse) []
+def roleBoolTrueAnon : CExpr .anon := .const (.role .boolTrue) []
+def roleTrueAnon : CExpr .anon := .const (.role .true) []
+def roleTrueIntroAnon : CExpr .anon := .const (.role .trueIntro) []
+def roleFalseAnon : CExpr .anon := .const (.role .false) []
+def roleAndAnon : CExpr .anon := .const (.role .and) []
+def roleAndIntroAnon : CExpr .anon := .const (.role .andIntro) []
+def roleIffAnon : CExpr .anon := .const (.role .iff) []
+def roleIffIntroAnon : CExpr .anon := .const (.role .iffIntro) []
+def roleEmptyAnon : CExpr .anon := .const (.role .empty) []
+def roleStringAnon : CExpr .anon := .const (.role .string) []
+def roleCharAnon : CExpr .anon := .const (.role .char) []
+def roleIntAnon : CExpr .anon := .const (.role .int) []
+def roleNotPropAnon : CExpr .anon := .const (.role .notProp) []
+def roleDecidableAnon : CExpr .anon := .const (.role .decidable) []
+def roleNatAddAnon : CExpr .anon := .const (.role .natAdd) []
+def roleNatSubAnon : CExpr .anon := .const (.role .natSub) []
+def roleNatMulAnon : CExpr .anon := .const (.role .natMul) []
+def roleNatLeAnon : CExpr .anon := .const (.role .natLe) []
+def rolePropextAnon : CExpr .anon := .const (.role .propext) []
+
+@[inline] def internNullaryConst {md : Mode} (k : CName md) : CExpr md :=
+  match md, k with
+  | .anon, .role .nat => roleNatAnon
+  | .anon, .role .natZero => roleNatZeroAnon
+  | .anon, .role .natSucc => roleNatSuccAnon
+  | .anon, .role .bool => roleBoolAnon
+  | .anon, .role .boolFalse => roleBoolFalseAnon
+  | .anon, .role .boolTrue => roleBoolTrueAnon
+  | .anon, .role .true => roleTrueAnon
+  | .anon, .role .trueIntro => roleTrueIntroAnon
+  | .anon, .role .false => roleFalseAnon
+  | .anon, .role .and => roleAndAnon
+  | .anon, .role .andIntro => roleAndIntroAnon
+  | .anon, .role .iff => roleIffAnon
+  | .anon, .role .iffIntro => roleIffIntroAnon
+  | .anon, .role .empty => roleEmptyAnon
+  | .anon, .role .string => roleStringAnon
+  | .anon, .role .char => roleCharAnon
+  | .anon, .role .int => roleIntAnon
+  | .anon, .role .notProp => roleNotPropAnon
+  | .anon, .role .decidable => roleDecidableAnon
+  | .anon, .role .natAdd => roleNatAddAnon
+  | .anon, .role .natSub => roleNatSubAnon
+  | .anon, .role .natMul => roleNatMulAnon
+  | .anon, .role .natLe => roleNatLeAnon
+  | .anon, .role .propext => rolePropextAnon
+  | _, k => .const k []
+
+private theorem internNullaryConst_eq {md : Mode} (k : CName md) :
+    internNullaryConst k = .const k [] := by
+  cases md with
+  | «meta» | source => rfl
+  | anon =>
+    cases k with
+    | id _ | aux _ _ => rfl
+    | role r => cases r <;> rfl
+
+/-- Soundness-carrying cross-declaration interning cache for `Expr.const` leaves
+(`[]`, `[.param 0]`, `[.zero]`). Every entry proves its own value equality so
+stream-wide and parallel pre-read interning require zero trust. -/
+structure InternCache (md : Mode) where
+  nullary : Std.HashMap (CName md) (CExpr md) := {}
+  nullary_sound : ∀ (k : CName md) (e : CExpr md), nullary[k]? = some e → e = Ix.Kernel.Expr.const k [] := by simp
+  unary0 : Std.HashMap (CName md) (CExpr md) := {}
+  unary0_sound : ∀ (k : CName md) (e : CExpr md), unary0[k]? = some e → e = Ix.Kernel.Expr.const k [.param 0] := by simp
+  unaryZ : Std.HashMap (CName md) (CExpr md) := {}
+  unaryZ_sound : ∀ (k : CName md) (e : CExpr md), unaryZ[k]? = some e → e = Ix.Kernel.Expr.const k [.zero] := by simp
+
+instance : EmptyCollection (InternCache md) := ⟨{}⟩
+
+def InternCache.insertNullary (ic : InternCache md) (k : CName md) : InternCache md :=
+  if ic.nullary.contains k then ic else
+  { ic with
+    nullary := ic.nullary.insert k (internNullaryConst k)
+    nullary_sound := fun k' e' h' => by
+      rw [Std.HashMap.getElem?_insert] at h'
+      split at h'
+      · next he => cases h'; rw [← beq_iff_eq.mp he, internNullaryConst_eq]
+      · exact ic.nullary_sound k' e' h' }
+
+def InternCache.insertUnary (ic : InternCache md) (k : CName md) : InternCache md :=
+  let ic :=
+    if ic.unary0.contains k then ic else
+    { ic with
+      unary0 := ic.unary0.insert k (.const k (internLevels [.param 0]))
+      unary0_sound := fun k' e' h' => by
+        rw [Std.HashMap.getElem?_insert] at h'
+        split at h'
+        · next he => cases h'; rw [← beq_iff_eq.mp he, internLevels_eq]
+        · exact ic.unary0_sound k' e' h' }
+  if ic.unaryZ.contains k then ic else
+  { ic with
+    unaryZ := ic.unaryZ.insert k (.const k (internLevels [.zero]))
+    unaryZ_sound := fun k' e' h' => by
+      rw [Std.HashMap.getElem?_insert] at h'
+      split at h'
+      · next he => cases h'; rw [← beq_iff_eq.mp he, internLevels_eq]
+      · exact ic.unaryZ_sound k' e' h' }
+
+def InternCache.insertByLvls (ic : InternCache md) (lvls : Nat) (k : CName md) :
+    InternCache md :=
+  match lvls with
+  | 0 => ic.insertNullary k
+  | 1 => ic.insertUnary k
+  | _ => ic
+
+/-- Seed an `InternCache` with common polymorphic prelude/standard roles so
+references to `Eq`, `List`, `Nonempty`, `Quot`, `PUnit`, etc. share pointers
+even when supplied by the fallback prelude. -/
+def InternCache.seedRoles (md : Mode) : InternCache md :=
+  let unaryRoles : Array Role :=
+    #[.eq, .eqRefl, .punit, .punitUnit, .list, .listNil, .listCons,
+      .nonempty, .nonemptyIntro, .quot, .quotMk]
+  unaryRoles.foldl (fun ic r => ic.insertUnary (.role r)) ∅
+
+/-- Intern the keys declared by record `(owner, c)` into `ic` according to each
+member's universe parameter count (`0` → `nullary`, `1` → `unary0`/`unaryZ`). -/
+def InternCache.addConst (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
+    (ic : InternCache md) : InternCache md :=
+  let addRef (ic : InternCache md) (ref : ConstRef Address) (lvls : Nat) : InternCache md :=
+    if lvls ≤ 1 then
+      match cx.memberKey ref with
+      | .ok k => ic.insertByLvls lvls k
+      | .error _ => ic
+    else ic
+  match c.info with
+  | .defn d => addRef ic (.member owner 0) d.lvls.toNat
+  | .axio a => addRef ic (.member owner 0) a.lvls.toNat
+  | .quot q => addRef ic (.member owner 0) q.lvls.toNat
+  | .recr r => addRef ic (.member owner 0) r.lvls.toNat
+  | .muts ms => Id.run do
+    let mut acc := ic
+    for (m, i) in ms.zipIdx do
+      match m with
+      | .defn d => acc := addRef acc (.member owner i) d.lvls.toNat
+      | .recr r => acc := addRef acc (.member owner i) r.lvls.toNat
+      | .indc ind =>
+        acc := addRef acc (.member owner i) ind.lvls.toNat
+        for (ctor, j) in ind.ctors.zipIdx do
+          acc := addRef acc (.ctor owner i j) ctor.lvls.toNat
+    return acc
+  | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ => ic
+
+/-- Build a cross-declaration `InternCache` once from a record store (e.g.
+skeletons in `CheckIxeStream`) so parallel `preReadRecord` workers share
+identical persistent `Expr.const` leaves. -/
+def InternCache.ofStore (cx : Ctx md) (store : Std.HashMap Address Ixon.Constant) :
+    InternCache md :=
+  store.fold (init := InternCache.seedRoles md) fun ic a c => ic.addConst cx a c
+
+/-- Build a cross-declaration `InternCache` once from a record stream. -/
+def InternCache.ofRecords (cx : Ctx md) (records : Array (Address × Ixon.Constant)) :
+    InternCache md :=
+  records.foldl (init := InternCache.seedRoles md) fun ic (a, c) => ic.addConst cx a c
+
+@[inline, specialize md] def InternCache.constExpr (ic : InternCache md) (k : CName md)
+    (ls : List CLevel) : CExpr md :=
+  match ls with
+  | [] => match ic.nullary[k]? with
+    | some e => e
+    | none => internNullaryConst k
+  | [.param 0] => match ic.unary0[k]? with
+    | some e => e
+    | none => .const k (internLevels [.param 0])
+  | [.zero] => match ic.unaryZ[k]? with
+    | some e => e
+    | none => .const k (internLevels [.zero])
+  | _ => .const k (internLevels ls)
+
+private theorem InternCache.constExpr_eq (ic : InternCache md) (k : CName md) (ls : List CLevel) :
+    ic.constExpr k ls = Ix.Kernel.Expr.const k ls := by
+  unfold InternCache.constExpr
+  match ls with
+  | [] =>
+    cases h : ic.nullary[k]? with
+    | some e => exact ic.nullary_sound k e h
+    | none => exact internNullaryConst_eq k
+  | [.param 0] =>
+    cases h : ic.unary0[k]? with
+    | some e => exact ic.unary0_sound k e h
+    | none => simp [internLevels_eq]
+  | [.zero] =>
+    cases h : ic.unaryZ[k]? with
+    | some e => exact ic.unaryZ_sound k e h
+    | none => simp [internLevels_eq]
+  | [.succ _] | [.param (_ + 1)] | [.max _ _] | [.imax _ _] | _ :: _ :: _ =>
+    simp [internLevels_eq]
+
+/-- Per-member pre-resolved expression context: converts each `univs[i]` to a
+shared `Expr.sort` and each `refs[i]` to its key and nullary `Expr.const` once
+per member instead of once per reference occurrence. -/
+structure FastECx (md : Mode) where
+  ecx : ECx md
+  ic : InternCache md
+  sorts : Array (CExpr md)
+  sorts_eq : ∀ (i : Nat), sorts[i]? = ecx.univs[i]?.map Expr.sort
+  refKeys : Array (ReadM (CName md))
+  refKeys_eq : ∀ (i : Nat), refKeys[i]? = ecx.src.refs[i]?.map ecx.cx.keyAt
+  refNullary : Array (ReadM (CExpr md))
+  refNullary_eq : ∀ (i : Nat), refNullary[i]? = ecx.src.refs[i]?.map fun a => do
+    let k ← ecx.cx.keyAt a; pure (Ix.Kernel.Expr.const k [])
+
+def FastECx.mk' (ecx : ECx md) (ic : InternCache md) : FastECx md :=
+  let sorts := ecx.univs.map internSort
+  let refKeys := ecx.src.refs.map ecx.cx.keyAt
+  let refNullary := refKeys.map fun rk => do
+    let k ← rk
+    pure (ic.constExpr k [])
+  { ecx, ic, sorts, refKeys, refNullary
+    sorts_eq := fun i => by
+      simp only [sorts, Array.getElem?_map]
+      cases ecx.univs[i]? <;> simp [internSort_eq]
+    refKeys_eq := fun i => by
+      simp only [refKeys, Array.getElem?_map]
+    refNullary_eq := fun i => by
+      simp only [refNullary, refKeys, Array.getElem?_map]
+      cases ecx.src.refs[i]? <;> simp [InternCache.constExpr_eq] }
+
+/-- Expression conversion against a pre-populated literal cache `lits` and
+pre-resolved member tables `fcx`. -/
+@[specialize md] def convExprFastWith (fcx : FastECx md) (lits : LitCache fcx.ecx.cx.blob)
+    (tbl : Array (ReadM (CExpr md))) : Ixon.Expr → ReadM (CExpr md)
+  | .var i => pure (Ix.Kernel.Expr.mkBvar i.toNat)
+  | .sort i =>
+    match fcx.sorts[i.toNat]? with
+    | some e => pure e
+    | none => malformed "universe table index is out of bounds"
+  | .ref i us =>
+    if _ : us.size = 0 then
+      match fcx.refNullary[i.toNat]? with
+      | some r => r
+      | none => malformed "reference index is out of bounds"
+    else
+      match fcx.refKeys[i.toNat]? with
+      | some rk => do
+        let k ← rk
+        pure (fcx.ic.constExpr k (← fcx.ecx.levels us))
+      | none => malformed "reference index is out of bounds"
+  | .recur i us => do
+    let some n := fcx.ecx.self i.toNat | malformed "recursive reference is outside its block"
+    pure (fcx.ic.constExpr (← n) (← fcx.ecx.levels us))
+  | .prj i field v =>
+    match fcx.refKeys[i.toNat]? with
+    | some rk => do
+      let k ← rk
+      pure (.proj k field.toNat (← convExprFastWith fcx lits tbl v))
+    | none => malformed "reference index is out of bounds"
+  | .str i => do pure (.lit (.strVal (← fcx.ecx.strAtWith lits i)))
+  | .nat i => do pure (.lit (.natVal (← fcx.ecx.natAtWith lits i)))
+  | .app f a => do pure (.app (← convExprFastWith fcx lits tbl f) (← convExprFastWith fcx lits tbl a))
+  | .lam t b => do
+    pure (.lam (← convExprFastWith fcx lits tbl t) (← convExprFastWith fcx lits tbl b) BinderMeta.leanNever)
+  | .all t b => do
+    pure (.forallE (← convExprFastWith fcx lits tbl t) (← convExprFastWith fcx lits tbl b) BinderMeta.leanNever)
+  | .letE nonDep _ t v b => do
+    pure (.letE (← convExprFastWith fcx lits tbl t) (← convExprFastWith fcx lits tbl v)
+      (← convExprFastWith fcx lits tbl b) { nonDep })
+  | .share i =>
+    match tbl[i.toNat]? with
+    | some r => r
+    | none => malformed "sharing reference is not to an earlier entry"
+
+private theorem convExprFastWith_eq (fcx : FastECx md) (lits : LitCache fcx.ecx.cx.blob)
+    (tbl : Array (ReadM (CExpr md))) (x : Ixon.Expr) :
+    convExprFastWith fcx lits tbl x = convExpr fcx.ecx tbl x := by
+  induction x with
+  | var _ | share _ => rfl
+  | sort i =>
+    simp only [convExprFastWith, convExpr, ECx.level, fcx.sorts_eq]
+    cases fcx.ecx.univs[i.toNat]? <;> rfl
+  | ref i us =>
+    simp only [convExprFastWith, convExpr, ECx.keyAt]
+    split
+    · next hsz =>
+      have hnil : us.toList = [] := List.eq_nil_of_length_eq_zero (by simpa using hsz)
+      rw [fcx.refNullary_eq]
+      cases fcx.ecx.src.refs[i.toNat]? with
+      | none => rfl
+      | some a =>
+        simp only [Option.map_some, ECx.levels, hnil, List.mapM_nil]
+        rfl
+    · rw [fcx.refKeys_eq]
+      cases fcx.ecx.src.refs[i.toNat]? with
+      | none => rfl
+      | some a =>
+        simp only [Option.map_some, InternCache.constExpr_eq]
+  | recur i us =>
+    simp only [convExprFastWith, convExpr, InternCache.constExpr_eq]
+  | prj i field v ih =>
+    simp only [convExprFastWith, convExpr, ECx.keyAt, fcx.refKeys_eq, ih]
+    cases fcx.ecx.src.refs[i.toNat]? <;> rfl
+  | str i =>
+    simp only [convExprFastWith, convExpr, ECx.strAtWith_eq]
+    cases fcx.ecx.blobAt i with
+    | error _ => rfl
+    | ok bytes =>
+      cases h : String.fromUTF8? bytes <;>
+        simp [h, bind, Except.bind, pure, Except.pure, malformed, throw, throwThe, MonadExceptOf.throw]
+  | nat i => simp only [convExprFastWith, convExpr, ECx.natAtWith_eq]
+  | app f a ihf iha => simp only [convExprFastWith, convExpr, ihf, iha]
+  | lam t b iht ihb => simp only [convExprFastWith, convExpr, iht, ihb]
+  | all t b iht ihb => simp only [convExprFastWith, convExpr, iht, ihb]
+  | letE nonDep _ t v b iht ihv ihb => simp only [convExprFastWith, convExpr, iht, ihv, ihb]
+
+/-- Fast member reader holding a pre-resolved `FastECx` alongside the sharing table. -/
+structure FastMemberReader (md : Mode) where
+  fcx : FastECx md
+  tbl : Array (ReadM (CExpr md))
+
+def FastMemberReader.mk' (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (src : Ixon.Constant) (param : Nat → LevelParam)
+    (self : Nat → Option (ReadM (CName md))) : FastMemberReader md :=
+  let ecx : ECx md := ⟨cx, src, src.univs.map (convUniv param), self⟩
+  let fcx := FastECx.mk' ecx ic
+  ⟨fcx, src.sharing.foldl (fun tbl entry => tbl.push (convExprFastWith fcx lits tbl entry))
+    (Array.mkEmpty src.sharing.size)⟩
+
+def FastMemberReader.read (m : FastMemberReader md) (lits : LitCache m.fcx.ecx.cx.blob)
+    (e : Ixon.Expr) : ReadM (CExpr md) :=
+  convExprFastWith m.fcx lits m.tbl e
+
+private theorem FastMemberReader.mk'_tbl_eq (cx : Ctx md) (lits : LitCache cx.blob)
+    (ic : InternCache md) (src : Ixon.Constant) (param : Nat → LevelParam)
+    (self : Nat → Option (ReadM (CName md))) :
+    (FastMemberReader.mk' cx lits ic src param self).tbl =
+      (MemberReader.mk' cx src param self).tbl := by
+  simp only [FastMemberReader.mk', MemberReader.mk', Id.run, bind, pure,
+    array_forIn_id_yield_eq_foldl]
+  congr 1
+  funext tbl entry
+  exact congrArg tbl.push (convExprFastWith_eq
+    (FastECx.mk' ⟨cx, src, src.univs.map (convUniv param), self⟩ ic) lits tbl entry)
+
+private theorem FastMemberReader.mk'_read_eq (cx : Ctx md) (lits lits' : LitCache cx.blob)
+    (ic : InternCache md) (src : Ixon.Constant) (param : Nat → LevelParam)
+    (self : Nat → Option (ReadM (CName md))) (e : Ixon.Expr) :
+    (FastMemberReader.mk' cx lits ic src param self).read lits' e =
+      (MemberReader.mk' cx src param self).read e := by
+  have htbl := FastMemberReader.mk'_tbl_eq cx lits ic src param self
+  unfold FastMemberReader.read MemberReader.read
+  rw [htbl]
+  exact convExprFastWith_eq (FastMemberReader.mk' cx lits ic src param self).fcx lits' _ e
+
+/-! ## Memoized record and stream reading (`@[csimp]` replacements)
+
+These helpers share one `LitCache cx.blob` across every expression of a record
+and across every record of a stream, so repeated `.nat` and `.str` literal blobs
+are converted at most once per distinct blob address (`IX-39`). Each helper is
+proved equal to its uncached counterpart on standard axioms only, keeping all
+existing logical definitions and theorems unchanged. -/
+
+def readDefinitionWith (cx : Ctx md) (st : State md) (heights : CName md → Nat)
+    (ref : ConstRef Address) (lps : List LevelParam) (mr : FastMemberReader md)
+    (lits : LitCache mr.fcx.ecx.cx.blob) (d : Ixon.Definition) : ReadM (CDecl md × Bool) := do
+  let name ← cx.memberKey ref
+  let cv : CVal md := ⟨name, lps, ← mr.read lits d.typ⟩
+  let value ← mr.read lits d.value
+  lowerDefinition (cx.hint ref) st heights cv value d.kind d.safety
+
+private theorem readDefinitionWith_mk'With_eq (cx : Ctx md) (st : State md)
+    (heights : CName md → Nat) (ref : ConstRef Address) (lps : List LevelParam)
+    (lits lits' : LitCache cx.blob) (ic : InternCache md) (src : Ixon.Constant)
+    (param : Nat → LevelParam) (self : Nat → Option (ReadM (CName md))) (d : Ixon.Definition) :
+    readDefinitionWith cx st heights ref lps (FastMemberReader.mk' cx lits ic src param self) lits' d =
+      readDefinition cx st heights ref lps (MemberReader.mk' cx src param self) d := by
+  unfold readDefinitionWith readDefinition
+  simp only [FastMemberReader.mk'_read_eq]
+
+def readRecursorWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (blockLps : List LevelParam) (ref : ConstRef Address) (entry : RecEntry) :
+    ReadM (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := do
+  let .member rOwner j := ref | malformed "recursor reference is a constructor"
+  let some rc := cx.store rOwner | malformed "recursor record is missing"
+  let some (_, r) := (recursorMembers rc).find? (·.1 == j) | malformed "recursor member is missing"
+  if r.isUnsafe then declined "unsafe inductive declaration"
+  let key ← cx.memberKey ref
+  let rself : Nat → Option (ReadM (CName md)) := fun i => match rc.info with
+    | .muts rms => if i < rms.size then some (cx.memberKey (.member rOwner i)) else none
+    | _ => if i == 0 then some (pure key) else none
+  let lps := recLps entry.large blockLps
+  let lits := lits.addConst cx.blob rc
+  let mr := FastMemberReader.mk' cx lits ic rc (recParam lps) rself
+  let cv : CVal md := ⟨key, lps, ← mr.read lits r.typ⟩
+  let some major := inductiveAt cx.store entry.major
+    | declined s!"recursor {key}: its major premise is not an inductive"
+  unless major.ctors.size == r.rules.size do
+    malformed s!"recursor {key} has {r.rules.size} rules for {major.ctors.size} constructors"
+  let .member mb mi := entry.major | malformed "recursor major is a constructor"
+  let mut rules : List (Ix.Kernel.RecRule md) := []
+  for (rule, k) in r.rules.zipIdx do
+    rules := rules ++ [Ix.Kernel.RecRule.mk (← cx.memberKey (.ctor mb mi k)) rule.fields.toNat 0 .inert
+      (← mr.read lits rule.rhs) false false false]
+  pure (cv, ⟨r.params.toNat, r.motives.toNat, r.minors.toNat, r.indices.toNat, r.k,
+    some entry.motive⟩, rules)
+
+private theorem readRecursorWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (blockLps : List LevelParam) (ref : ConstRef Address) (entry : RecEntry) :
+    readRecursorWith cx lits ic blockLps ref entry = readRecursor cx blockLps ref entry := by
+  unfold readRecursorWith readRecursor
+  simp only [FastMemberReader.mk'_read_eq]
+
+def lowerTwinWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (twins : Array (ConstRef Address × RecEntry)) : ReadM (Read md) := do
+  let some (_, firstEntry) := twins[0]? | pure {}
+  let b := firstEntry.block
+  unless twins.all (·.2.block == b) do malformed "recursor block eliminates multiple inductive blocks"
+  let some shape := cx.index.blocks[b]?
+    | declined "recursor whose inductive block is not in the input"
+  let some bc := cx.store b | malformed "inductive block is missing"
+  let .muts bms := bc.info | malformed "inductive block is not a mutual block"
+  let self : Nat → Option (ReadM (CName md)) := fun i =>
+    if i < bms.size then some (cx.memberKey (.member b i)) else none
+  let indcs : Array (Nat × Ixon.Inductive) :=
+    shape.order.filterMap fun i => match (bms[i]? : Option Ixon.MutConst) with
+      | some (.indc ind) => some (i, ind)
+      | _ => none
+  unless indcs.size == shape.order.size do malformed "recursor motive is not a member of its block"
+  let some (_, first) := indcs[0]? | malformed "empty inductive block"
+  if indcs.any (·.2.isUnsafe) then declined "unsafe inductive declaration"
+  let nPd := first.params.toNat
+  unless indcs.all (·.2.params.toNat == nPd) do
+    declined "inductive block whose type records disagree on numParams"
+  let blockLps := List.range first.lvls.toNat
+  let lits := lits.addConst cx.blob bc
+  let mrInd := FastMemberReader.mk' cx lits ic bc id self
+  let mut typeExprs : Array (CExpr md) := #[]
+  let mut nCtors := 0
+  for (_, ind) in indcs do
+    if ind.ctors.any (·.isUnsafe) then declined "unsafe inductive declaration"
+    typeExprs := typeExprs.push (← mrInd.read lits ind.typ)
+    nCtors := nCtors + ind.ctors.size
+  let mut recs : Array (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := #[]
+  for (ref, entry) in twins do
+    recs := recs.push (← readRecursorWith cx lits ic blockLps ref entry)
+  let nTypes := typeExprs.size
+  let numNested := match recs[0]? with
+    | some (_, r, _) => r.motives - nTypes
+    | none => 0
+  let nested := numNested != 0
+  let kExpected? : Option Bool :=
+    match typeExprs.toList, indcs.toList with
+    | [ty], [(_, ind)] =>
+      match ind.ctors.toList with
+      | [ctor] =>
+        match ty.piResult with
+        | .sort s => some (ctor.fields.toNat == 0 && Ix.Kernel.Level.isZero s)
+        | _ => none
+      | _ => some false
+    | _, _ => some false
+  if nested then
+    for (cv, r, _) in recs do
+      if r.k then malformed s!"recursor {cv.name} of a nested block declares k := true"
+  else
+    for (cv, r, _) in recs do
+      unless r.params == nPd do
+        malformed s!"recursor {cv.name} declares {r.params} parameters; the block declares {nPd}"
+      unless r.motives == nTypes do
+        malformed s!"recursor {cv.name} declares {r.motives} motives; the block has {nTypes} types"
+      unless r.minors == nCtors do
+        malformed s!"recursor {cv.name} declares {r.minors} minor premises; the block has {nCtors} constructors"
+      if let some kE := kExpected? then
+        unless r.k == kE do
+          malformed s!"recursor {cv.name} declares k := {r.k}; the generated recursor is{if kE then "" else " not"} K-like"
+      if let some m := r.motive then
+        if let some ty := typeExprs[m]? then
+          if let some n := ty.piSortTeleLen? then
+            unless nPd + r.indices == n do
+              malformed s!"recursor {cv.name} declares {r.indices} indices; motive {m} has {n - nPd}"
+  let recInfos : List (CInfo md) := recs.toList.map fun (cv, r, rules) =>
+    .recInfo cv (r.params + r.motives + r.minors + r.indices) (r.params + r.motives + r.minors) rules
+  if let some k := firstRepeatedKey (recInfos.map (·.name)) then
+    declined s!"recursor block declares {k} twice"
+  pure { decls := #[.indDecl recInfos nPd] }
+
+private theorem lowerTwinWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (twins : Array (ConstRef Address × RecEntry)) :
+    lowerTwinWith cx lits ic twins = lowerTwin cx twins := by
+  unfold lowerTwinWith lowerTwin
+  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+
+def lowerTwinsWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (twins : Array (ConstRef Address × RecEntry)) : ReadM (Read md) := do
+  let some (_, first) := twins[0]? | pure {}
+  if twins.all (·.2.block == first.block) then lowerTwinWith cx lits ic twins
+  else
+    let mut decls := #[]
+    for family in groupTwins twins do
+      let read ← lowerTwinWith cx lits ic family
+      decls := decls ++ read.decls
+    pure { decls }
+
+private theorem lowerTwinsWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (twins : Array (ConstRef Address × RecEntry)) :
+    lowerTwinsWith cx lits ic twins = lowerTwins cx twins := by
+  unfold lowerTwinsWith lowerTwins
+  simp only [lowerTwinWith_eq]
+
+def readInductiveWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (st : State md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
+    ReadM (Read md) := do
+  let some shape := blockShapeOf cx.index owner ms
+    | declined "inductive block without a recursor in the input"
+  let self : Nat → Option (ReadM (CName md)) := fun i =>
+    if i < ms.size then some (cx.memberKey (.member owner i)) else none
+  let indcs : Array (Nat × Ixon.Inductive) :=
+    shape.order.filterMap fun i => match (ms[i]? : Option Ixon.MutConst) with
+      | some (.indc ind) => some (i, ind)
+      | _ => none
+  unless indcs.size == shape.order.size do malformed "recursor motive is not a member of its block"
+  let some (_, first) := indcs[0]? | malformed "empty inductive block"
+  if indcs.any (·.2.isUnsafe) then declined "unsafe inductive declaration"
+  let nPd := first.params.toNat
+  unless indcs.all (·.2.params.toNat == nPd) do
+    declined "inductive block whose type records disagree on numParams"
+  let blockLps := List.range first.lvls.toNat
+  let mrInd := FastMemberReader.mk' cx lits ic c id self
+  let mut types : Array (CVal md × Nat × Nat) := #[]
+  for (i, ind) in indcs do
+    types := types.push (⟨← cx.memberKey (.member owner i), List.range ind.lvls.toNat,
+      ← mrInd.read lits ind.typ⟩,
+      ind.params.toNat, ind.indices.toNat)
+  let mut ctors : Array (CVal md × Nat × Nat) := #[]
+  let mut ctorNames : Array (List (CName md)) := #[]
+  for (i, ind) in indcs do
+    let mut names : List (CName md) := []
+    for (ctor, j) in ind.ctors.zipIdx do
+      unless ctor.cidx.toNat == j do malformed "constructor index differs from its position"
+      if ctor.isUnsafe then declined "unsafe inductive declaration"
+      let cv : CVal md :=
+        ⟨← cx.memberKey (.ctor owner i j), List.range ctor.lvls.toNat, ← mrInd.read lits ctor.typ⟩
+      unless nPd + ctor.fields.toNat == piTeleLen cv.type do
+        malformed s!"constructor {cv.name} declares {ctor.fields} fields at {nPd} parameters; \
+          its type has {piTeleLen cv.type} binders"
+      ctors := ctors.push (cv, ctor.params.toNat, ctor.fields.toNat)
+      names := names ++ [cv.name]
+    ctorNames := ctorNames.push names
+  let mut recs : Array (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := #[]
+  for ref in shape.recs do
+    let some entry := cx.index.recs[ref]? | malformed "unindexed recursor"
+    recs := recs.push (← readRecursorWith cx lits ic blockLps ref entry)
+  lowerInductive st ⟨nPd, types, ctors, ctorNames, recs⟩
+
+private theorem readInductiveWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (st : State md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
+    readInductiveWith cx lits ic st owner c ms = readInductive cx st owner c ms := by
+  unfold readInductiveWith readInductive
+  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+
+def finishInductiveReadWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (owner : Address) (ms : Array Ixon.MutConst) (rInd : Read md) : ReadM (Read md) := do
+  if recordRecursorsIndexed cx.index owner ms then
+    let twins := recordTwins cx.index owner ms
+    if twins.isEmpty then pure rInd
+    else
+      let rTwin ← lowerTwinsWith cx lits ic twins
+      pure { rInd with decls := rInd.decls ++ rTwin.decls }
+  else
+    declined "recursor cannot be assigned to an inductive family"
+
+private theorem finishInductiveReadWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
+    (ic : InternCache md) (owner : Address) (ms : Array Ixon.MutConst) (rInd : Read md) :
+    finishInductiveReadWith cx lits ic owner ms rInd = finishInductiveRead cx owner ms rInd := by
+  unfold finishInductiveReadWith finishInductiveRead
+  simp only [lowerTwinsWith_eq]
+
+def readRecordWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (st : State md) (owner : Address) (c : Ixon.Constant) : ReadM (Read md) := do
+  match c.info with
+  | .dPrj _ | .iPrj _ | .rPrj _ | .cPrj _ =>
+    if (resolveSource cx.store owner c).isNone then
+      malformed "projection record has invalid tables, owner, kind, or position"
+    pure {}
+  | .defn d =>
+    let self : Nat → Option (ReadM (CName md)) := fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
+    let (decl, rw) ← readDefinitionWith cx st (st.heights.getD · 0) (.member owner 0)
+      (List.range d.lvls.toNat) (FastMemberReader.mk' cx lits ic c id self) lits d
+    pure { decls := #[decl], projRewrites := if rw then 1 else 0 }
+  | .recr _ =>
+    if cx.index.recs.contains (.member owner 0) then pure {}
+    else if let some entry := cx.index.twins[ConstRef.member owner 0]? then
+      lowerTwinWith cx lits ic #[(.member owner 0, entry)]
+    else declined "recursor whose inductive block is not in the input"
+  | .axio a =>
+    if a.isUnsafe then declined "unsafe axiom"
+    let mr := FastMemberReader.mk' cx lits ic c id (fun _ => none)
+    let cv : CVal md := ⟨← cx.memberKey (.member owner 0), List.range a.lvls.toNat, ← mr.read lits a.typ⟩
+    pure { decls := #[Ix.Kernel.Declaration.axiomDecl cv] }
+  | .quot q =>
+    let mr := FastMemberReader.mk' cx lits ic c id (fun _ => none)
+    let cv : CVal md := ⟨← cx.memberKey (.member owner 0), List.range q.lvls.toNat, ← mr.read lits q.typ⟩
+    let kind : Ix.Kernel.QuotKind := match q.kind with
+      | .type => .type | .ctor => .ctor | .lift => .lift | .ind => .ind
+    pure { decls := #[Ix.Kernel.Declaration.quotDecl kind cv] }
+  | .muts ms =>
+    if ms.any (fun | .indc _ => true | _ => false) then
+      if ms.any (fun | .defn _ => true | _ => false) then
+        malformed "a block mixes inductives and definitions"
+      let rInd ← readInductiveWith cx lits ic st owner c ms
+      finishInductiveReadWith cx lits ic owner ms rInd
+    else if ms.all (fun | .recr _ => true | _ => false) then
+      if (List.range ms.size).all (fun j => cx.index.recs.contains (.member owner j)) then
+        pure {}
+      else
+        let mut twins : Array (ConstRef Address × RecEntry) := #[]
+        for j in (List.range ms.size).toArray do
+          let ref : ConstRef Address := .member owner j
+          if let some entry := cx.index.twins[ref]? then
+            twins := twins.push (ref, entry)
+          else unless cx.index.recs.contains ref do
+            declined "recursor whose inductive block is not in the input"
+        lowerTwinsWith cx lits ic twins
+    else if ms.all (fun | .defn _ => true | _ => false) then
+      let defs : Array Ixon.Definition := ms.filterMap fun | .defn d => some d | _ => none
+      if let some why := defs.findSome? safetyDecline then declined why
+      let some order := defOrder (defs.map (recurDeps c))
+        | declined "mutually recursive definition block"
+      let self : Nat → Option (ReadM (CName md)) := fun i =>
+        if i < ms.size then some (cx.memberKey (.member owner i)) else none
+      let mr := FastMemberReader.mk' cx lits ic c id self
+      let mut blockHeights : Std.HashMap (CName md) Nat := {}
+      let mut out : Array (CDecl md) := #[]
+      let mut rewrites := 0
+      for i in order do
+        let heights : CName md → Nat := fun n => blockHeights.getD n (st.heights.getD n 0)
+        let (decl, rw) ← readDefinitionWith cx st heights (.member owner i)
+          (List.range defs[i]!.lvls.toNat) mr lits defs[i]!
+        if let .defnDecl cv _ h := decl then
+          blockHeights := blockHeights.insert cv.name (Ix.Kernel.Frontend.InModel.hintHeight h)
+        if rw then rewrites := rewrites + 1
+        out := out.push decl
+      pure { decls := out, projRewrites := rewrites }
+    else malformed "a block mixes recursors and definitions"
+
+private theorem readRecordWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (st : State md) (owner : Address) (c : Ixon.Constant) :
+    readRecordWith cx lits ic st owner c = readRecord cx st owner c := by
+  unfold readRecordWith readRecord
+  simp only [readDefinitionWith_mk'With_eq, FastMemberReader.mk'_read_eq,
+    lowerTwinWith_eq, lowerTwinsWith_eq, readInductiveWith_eq, finishInductiveReadWith_eq]
+
+/-- Read one record against a prebuilt cross-declaration `InternCache` (for
+parallel host pre-reading). Proved equal to `readRecord` (`readRecordWithIntern_eq`). -/
+def readRecordWithIntern (cx : Ctx md) (ic : InternCache md) (st : State md)
+    (owner : Address) (c : Ixon.Constant) : ReadM (Read md) :=
+  readRecordWith cx (LitCache.addConst cx.blob c {}) ic st owner c
+
+theorem readRecordWithIntern_eq (cx : Ctx md) (ic : InternCache md) (st : State md)
+    (owner : Address) (c : Ixon.Constant) :
+    readRecordWithIntern cx ic st owner c = readRecord cx st owner c :=
+  readRecordWith_eq cx _ ic st owner c
+
+def readInductiveBareWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) : ReadM (Read md) := do
+  let some shape := blockShapeOf cx.index owner ms
+    | declined "inductive block without a recursor in the input"
+  let self : Nat → Option (ReadM (CName md)) := fun i =>
+    if i < ms.size then some (cx.memberKey (.member owner i)) else none
+  let indcs : Array (Nat × Ixon.Inductive) :=
+    shape.order.filterMap fun i => match (ms[i]? : Option Ixon.MutConst) with
+      | some (.indc ind) => some (i, ind)
+      | _ => none
+  unless indcs.size == shape.order.size do malformed "recursor motive is not a member of its block"
+  let some (_, first) := indcs[0]? | malformed "empty inductive block"
+  if indcs.any (·.2.isUnsafe) then declined "unsafe inductive declaration"
+  let nPd := first.params.toNat
+  unless indcs.all (·.2.params.toNat == nPd) do
+    declined "inductive block whose type records disagree on numParams"
+  let blockLps := List.range first.lvls.toNat
+  let mrInd := FastMemberReader.mk' cx lits ic c id self
+  let mut types : Array (CVal md × Nat × Nat) := #[]
+  for (i, ind) in indcs do
+    types := types.push (⟨← cx.memberKey (.member owner i), List.range ind.lvls.toNat,
+      ← mrInd.read lits ind.typ⟩,
+      ind.params.toNat, ind.indices.toNat)
+  let mut ctors : Array (CVal md × Nat × Nat) := #[]
+  let mut ctorNames : Array (List (CName md)) := #[]
+  for (i, ind) in indcs do
+    let mut names : List (CName md) := []
+    for (ctor, j) in ind.ctors.zipIdx do
+      unless ctor.cidx.toNat == j do malformed "constructor index differs from its position"
+      if ctor.isUnsafe then declined "unsafe inductive declaration"
+      let cv : CVal md :=
+        ⟨← cx.memberKey (.ctor owner i j), List.range ctor.lvls.toNat, ← mrInd.read lits ctor.typ⟩
+      unless nPd + ctor.fields.toNat == piTeleLen cv.type do
+        malformed s!"constructor {cv.name} declares {ctor.fields} fields at {nPd} parameters; \
+          its type has {piTeleLen cv.type} binders"
+      ctors := ctors.push (cv, ctor.params.toNat, ctor.fields.toNat)
+      names := names ++ [cv.name]
+    ctorNames := ctorNames.push names
+  let mut recs : Array (CVal md × RecCounts × List (Ix.Kernel.RecRule md)) := #[]
+  for ref in shape.recs do
+    let some entry := cx.index.recs[ref]? | malformed "unindexed recursor"
+    recs := recs.push (← readRecursorWith cx lits ic blockLps ref entry)
+  lowerInductiveBare ⟨nPd, types, ctors, ctorNames, recs⟩
+
+private theorem readInductiveBareWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
+    (ic : InternCache md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
+    readInductiveBareWith cx lits ic owner c ms = readInductiveBare cx owner c ms := by
+  unfold readInductiveBareWith readInductiveBare
+  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+
+def readRecordBareWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (st : State md) (owner : Address) (c : Ixon.Constant) : ReadM (Read md) := do
+  match c.info with
+  | .muts ms =>
+    if ms.any (fun | .indc _ => true | _ => false) then
+      if ms.any (fun | .defn _ => true | _ => false) then
+        malformed "a block mixes inductives and definitions"
+      let rInd ← readInductiveBareWith cx lits ic owner c ms
+      finishInductiveReadWith cx lits ic owner ms rInd
+    else readRecordWith cx lits ic st owner c
+  | _ => readRecordWith cx lits ic st owner c
+
+private theorem readRecordBareWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
+    (ic : InternCache md) (st : State md) (owner : Address) (c : Ixon.Constant) :
+    readRecordBareWith cx lits ic st owner c = readRecordBare cx st owner c := by
+  unfold readRecordBareWith readRecordBare
+  simp only [readInductiveBareWith_eq, finishInductiveReadWith_eq, readRecordWith_eq]
+
+/-- Compiled replacement for `readRecord` that pre-populates a `LitCache` once for the
+record's expressions (`readRecord_eq_fast`). -/
+@[noinline] def readRecordFast (cx : Ctx md) (st : State md) (owner : Address)
+    (c : Ixon.Constant) : ReadM (Read md) :=
+  readRecordWith cx (LitCache.addConst cx.blob c {}) (InternCache.seedRoles md) st owner c
+
+@[csimp] theorem readRecord_eq_fast : @readRecord = @readRecordFast := by
+  funext md cx st owner c
+  exact (readRecordWith_eq cx _ _ st owner c).symm
+
+/-- Compiled replacement for `readRecordBare` sharing one `LitCache` across the record
+(`readRecordBare_eq_fast`). -/
+@[noinline] def readRecordBareFast (cx : Ctx md) (st : State md) (owner : Address)
+    (c : Ixon.Constant) : ReadM (Read md) :=
+  readRecordBareWith cx (LitCache.addConst cx.blob c {}) (InternCache.seedRoles md) st owner c
+
+@[csimp] theorem readRecordBare_eq_fast : @readRecordBare = @readRecordBareFast := by
+  funext md cx st owner c
+  exact (readRecordBareWith_eq cx _ _ st owner c).symm
+
+/-- Tail-recursive stream-reading loop threading one `LitCache cx.blob` and one
+`InternCache md` across all records. -/
+def readRecordsFastLoop (cx : Ctx md)
+    (step : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md)) :
+    List ((Address × Ixon.Constant) × Nat) →
+    LitCache cx.blob → InternCache md → Std.HashSet Address → State md → Array (CDecl md) →
+    Except (ReadError × Nat) (State md × Array (CDecl md))
+  | [], _, _, _, st, out => pure (st, out)
+  | ((a, c), i) :: rest, lits, ic, seen, st, out =>
+    if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
+    else
+      let seen := seen.insert a
+      let lits := lits.addConst cx.blob c
+      let ic := ic.addConst cx a c
+      match step lits ic st a c with
+      | .ok r => readRecordsFastLoop cx step rest lits ic seen (st.commit r) (out ++ r.decls)
+      | .error e => throw (e, i)
+
+private theorem readRecordsFastLoop_eq (cx : Ctx md)
+    (stepFast : LitCache cx.blob → InternCache md → State md → Address → Ixon.Constant → ReadM (Read md))
+    (stepSlow : State md → Address → Ixon.Constant → ReadM (Read md))
+    (hstep : ∀ lits ic st a c, stepFast lits ic st a c = stepSlow st a c)
+    (l : List ((Address × Ixon.Constant) × Nat)) :
+    ∀ (lits : LitCache cx.blob) (ic : InternCache md) (seen : Std.HashSet Address)
+      (st : State md) (out : Array (CDecl md)),
+      readRecordsFastLoop cx stepFast l lits ic seen st out =
+        (do
+          let mut seen := seen
+          let mut st := st
+          let mut out := out
+          for ((a, c), i) in l do
+            if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
+            seen := seen.insert a
+            match stepSlow st a c with
+            | .ok r =>
+              st := st.commit r
+              out := out ++ r.decls
+            | .error e => throw (e, i)
+          return (st, out)) := by
+  induction l with
+  | nil =>
+    intro lits ic seen st out
+    rfl
+  | cons hd tl ih =>
+    intro lits ic seen st out
+    rcases hd with ⟨⟨a, c⟩, i⟩
+    simp only [readRecordsFastLoop, List.forIn_cons]
+    by_cases hseen : seen.contains a
+    · simp only [hseen, ↓reduceIte]
+      rfl
+    · simp only [hseen]
+      rw [hstep (lits.addConst cx.blob c) (ic.addConst cx a c) st a c]
+      cases hres : stepSlow st a c with
+      | error e => rfl
+      | ok r =>
+        exact ih (lits.addConst cx.blob c) (ic.addConst cx a c) (seen.insert a) (st.commit r) (out ++ r.decls)
+
+/-- Compiled replacement for `readRecords` that threads one stream-wide `LitCache cx.blob`
+and `InternCache md` across every record in `records` (`readRecords_eq_fast`). -/
+@[noinline] def readRecordsFast (cx : Ctx md) (st : State md)
+    (records : Array (Address × Ixon.Constant)) :
+    Except (ReadError × Nat) (State md × Array (CDecl md)) :=
+  readRecordsFastLoop cx (readRecordWith cx) (records.zipIdx).toList {} (InternCache.seedRoles md) {} st #[]
+
+@[csimp] theorem readRecords_eq_fast : @readRecords = @readRecordsFast := by
+  funext md cx st records
+  rw [readRecordsFast, readRecordsFastLoop_eq cx (readRecordWith cx) (readRecord cx)
+    (fun lits ic st a c => readRecordWith_eq cx lits ic st a c)]
+  unfold readRecords
+  simp only [Array.forIn_toList]
+
+/-- Compiled replacement for `readRecordsBare` that threads one stream-wide `LitCache cx.blob`
+and `InternCache md` across every record (`readRecordsBare_eq_fast`). -/
+@[noinline] def readRecordsBareFast (cx : Ctx md) (st : State md)
+    (records : Array (Address × Ixon.Constant)) :
+    Except (ReadError × Nat) (State md × Array (CDecl md)) :=
+  readRecordsFastLoop cx (readRecordBareWith cx) (records.zipIdx).toList {} (InternCache.seedRoles md) {} st #[]
+
+@[csimp] theorem readRecordsBare_eq_fast : @readRecordsBare = @readRecordsBareFast := by
+  funext md cx st records
+  rw [readRecordsBareFast, readRecordsFastLoop_eq cx (readRecordBareWith cx) (readRecordBare cx)
+    (fun lits ic st a c => readRecordBareWith_eq cx lits ic st a c)]
+  unfold readRecordsBare
+  simp only [Array.forIn_toList]
 
 end Ix.Kernel.Reader

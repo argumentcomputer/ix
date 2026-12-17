@@ -152,7 +152,7 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 def projectRoots : List String :=
   ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
-   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxCCAiur",
+   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxMP", "IxCCAiur",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
@@ -178,7 +178,7 @@ def moduleToSourcePath (modName : String) : String :=
   match parts with
   | "IxSetTheoryModel" :: _ => "Models/SetTheory/" ++ rel
   | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
-  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ => "IxCC/" ++ rel
+  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ | "IxMP" :: _ => "IxCC/" ++ rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
   | root :: _ =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
@@ -330,6 +330,7 @@ def selfCheck : IO Unit := do
     ("IxCCGrounding.Fence", "IxCC/IxCCGrounding/Fence.lean"),
     ("IxCCCorrect.Fence", "IxCC/IxCCCorrect/Fence.lean"),
     ("IxCCTranslate.Core", "IxCC/IxCCTranslate/Core.lean"),
+    ("IxMP.Word", "IxCC/IxMP/Word.lean"),
     ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
     ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
     ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
@@ -445,8 +446,10 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Ix/Cli/VerifyCmd.lean", "ixcc-aiur"),
   ("Ix/Cli/ClaimPolicy.lean", "ixcc-aiur"),
   ("Ix/Cli/BatchVerifier.lean", "ixcc-aiur"),
-  ("Scripts/CheckIxvmFir.sh", "ixcc-aiur"),
+  ("Scripts/CheckIxvmFirDriver.lean", "ixcc-aiur"),
+  ("Scripts/CheckIxvmFir.lean", "ixcc-aiur"),
   ("Scripts/CheckIxvmFir.lean.in", "ixcc-aiur"),
+  ("Scripts/ClassifyTranslateLog.lean", "ixcc-aiur"),
   ("Scripts/VerifyIxvmTranslateClosure.sh", "ixcc-aiur"),
   ("Tests/Fixtures/MultiStark/sample.bin", "formal"),
   ("Tests/Fixtures/fri-security/ixvm-2p23.json", "formal"),
@@ -506,6 +509,9 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCC/IxCC/Anf/Defun.lean", "ixcc-aiur"),
   ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc"),
   ("IxCC/IxCC/Src/Relevance/Check.lean", "ixcc-aiur"),
+  ("IxCC/IxMP/Word.lean", "ixcc"),
+  ("IxCC/IxMP/Word.lean", "ixcc-aiur"),
+  ("IxCC/IxMP/Word.lean", "kernel-bridge"),
   ("IxCCAiur/lakefile.toml", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/Wire.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/IxonWire.lean", "ixcc-aiur"),
@@ -558,7 +564,9 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCCAiur/IxCCAiur/IxVM/CompiledEndToEnd.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/CompiledDriverBridge.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/GeneralDriverSound.lean", "ixcc-aiur"),
-  ("IxCCAiur/tests/certified-ixvm-gate.sh", "ixcc-aiur"),
+  ("IxCCAiur/tests/CertifiedIxvmGate.lean", "ixcc-aiur"),
+  ("IxCCAiur/tests/GeneralCertifiedGate.lean", "ixcc-aiur"),
+  ("IxCCAiur/tests/FlipPinDigest.lean", "ixcc-aiur"),
   ("IxCCAiur/tests/certified-ixvm-gate/PolicyCheck.lean", "ixcc-aiur"),
   ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur"),
   ("Aiur/Aiur/Optimized/Vectorize/Plan.lean", "formal"),

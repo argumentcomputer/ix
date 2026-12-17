@@ -6,15 +6,16 @@ import IxCCTests.Backend.Native
 # Certified `--opt` Replay & `rbp` Reclaim Verification Suite
 
 Exercises and benchmarks:
-1. Certified `--opt` replay (`Recheck.OptReplay.produceOpt`, `runOpt`, `runOptWithBackend`,
-   `produceOptRc`, `runOptRc`, `runOptRcWithBackend`) on K1 benchmarks (`fib`, `gcd`, `tak`,
+1. Certified `--opt` replay (`Recheck.OptReplay.produceOpt`, `runOpt`, `produceOptRc`,
+   `runOptRc`) on K1 benchmarks (`fib`, `gcd`, `tak`,
    `ackermann`, `sum-loop`, `prime-count`, `collatz`, `sfib`, `even-odd`), verifying both
    typed/byte machine models and native x86-64 execution against unoptimized baselines.
 2. Reclaiming `rbp` as a 14th allocatable callee-saved GPR (`Xl.Env.allowRbp := true`) on
    high register-pressure benchmarks (both IRC graph coloring and linear scan) and on K1
    fixtures, verifying spill reduction, code-size reduction, dynamic step reduction,
    `Validate`/`Stacking` acceptance, and native x86-64 execution with callee-saved checks.
-3. Fail-closed negative/tamper controls for mutated `optLir`, mutated `optPlan`, plain-RC
+3. Fail-closed negative/tamper controls for tampered optimisation traces (moved site, wrong plan,
+   wrong patch), plain-RC
    tampering, `.rsp`/`.r15` rejection under `allowRbp := true`, and `.rbp` gating under
    default `allowRbp := false`.
 -/
@@ -74,23 +75,23 @@ private def runNativeChecked (tools : Rt.Native.Tools) (tag : String)
 
 /-! ## Part 1: Certified `--opt` Replay & 14-GPR Comparison on K1 Fixtures -/
 
-/-- `(name, nativeArgs, simArgs, testRc, testDirectBackend)`:
+/-- `(name, nativeArgs, simArgs, testRc)`:
 - `nativeArgs` run on actual compiled x86-64 ELF64 executables (`Rt.Native`);
 - `simArgs` run through the Lean typed/byte x86 step counters (`Rt.Machine`);
-- `testRc` enables plain-RC certified `--opt` replay (`compileOptRc`/`runOptRc`);
-- `testDirectBackend` exercises `runOptWithBackend`/`runOptRcWithBackend`. -/
-private def k1Cases : List (String × List Nat × List Nat × Bool × Bool) :=
-  [("fib",         [13],             [7],          true,  true),
-   ("gcd",         [1071, 462],      [1071, 462],  true,  true),
-   ("tak",         [12, 12, 8, 4],   [6, 4, 2, 1], true,  false),
-   ("ackermann",   [3, 3],           [2, 2],       true,  false),
-   ("sum-loop",    [5000],           [50],         true,  false),
-   ("prime-count", [100],            [10],         true,  false),
-   ("collatz",     [27],             [7],          true,  true),
-   ("sfib",        [1000],           [20],         false, false),
-   ("even-odd",    [1001],           [21],         false, false)]
+- `testRc` enables plain-RC certified `--opt` replay (`compileOptRc`/`runOptRc`). -/
+private def k1Cases : List (String × List Nat × List Nat × Bool) :=
+  [("fib",         [13],             [7],          true),
+   ("gcd",         [1071, 462],      [1071, 462],  true),
+   ("tak",         [12, 12, 8, 4],   [6, 4, 2, 1], true),
+   ("ackermann",   [3, 3],           [2, 2],       true),
+   ("sum-loop",    [5000],           [50],         true),
+   ("prime-count", [100],            [10],         true),
+   ("collatz",     [27],             [7],          true),
+   ("sfib",        [1000],           [20],         false),
+   ("even-odd",    [1001],           [21],         false)]
 
-private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptReplayCert × RcOptReplayCert) := do
+private def runOptReplayBenchmarks (work : FilePath) :
+    IO (Recheck.Input × OptReplayCert × RcOptReplayCert) := do
   printlnFlush "=== Part 1: Certified --opt Replay (Zero-RC & Plain-RC) & 14-GPR on K1 Fixtures ==="
   let tools : Rt.Native.Tools := { work := work / "opt-k1" }
   IO.FS.createDirAll tools.work
@@ -98,9 +99,8 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
   let rbpCfg : Recheck.Config := { env := { allowRbp := true } }
   let mut savedFib : Option (Recheck.Input × OptReplayCert × RcOptReplayCert) := none
 
-  for (name, args, simArgs, testRc, testDirect) in k1Cases do
+  for (name, args, simArgs, testRc) in k1Cases do
     let inp ← benchInput name
-    let baseCfg := cfg13.forInput inp
 
     -- Unoptimized baseline (13-GPR and 14-GPR)
     let (_, baseArt) ← compileIn s!"{name}/base13" inp cfg13
@@ -108,21 +108,11 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
     let some root := baseArt.roots.head?
       | throw (IO.userError s!"{name}: missing root")
 
-    -- Certified --opt replay (13-GPR with explicit plan + inferred-plan validateCert)
-    let (optCert, optArt) ← ofErr s!"{name}/opt13" fun _ => compileOpt cfg13 inp true
-    let optArtNoPlan ← ofErr s!"{name}/opt13-noplan" fun _ =>
-      runOpt baseCfg inp.program { optCert with optPlan := none }
-    need (optArtNoPlan.object == optArt.object)
-      s!"{name}: optPlan=none and optPlan=some produced different objects"
+    -- Certified --opt replay (13-GPR)
+    let (optCert, optArt) ← ofErr s!"{name}/opt13" fun _ => compileOpt cfg13 inp
 
     -- Certified --opt replay + 14-GPR rbp reclaim
-    let (_, optArt14) ← ofErr s!"{name}/opt14" fun _ => compileOpt rbpCfg inp true
-
-    -- Direct Backend.compileWithOptCert composition check
-    if testDirect then
-      let (_, bArt) ← ofErr s!"{name}/runOptWithBackend" fun _ =>
-        runOptWithBackend baseCfg inp.program optCert
-      need (bArt.encoded.text.size > 0) s!"{name}: runOptWithBackend empty text"
+    let (_, optArt14) ← ofErr s!"{name}/opt14" fun _ => compileOpt rbpCfg inp
 
     -- Machine model (typed + byte x86) step measurements on simArgs
     let ccBase := compiledOf baseArt
@@ -148,9 +138,11 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
     need (natBase.obs == natBase14.obs && natBase.value == natBase14.value)
       s!"{name}: native mismatch base13 vs base14"
     need (natBase.obs == natOpt.obs && natBase.value == natOpt.value)
-      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) opt13=({natOpt.obs},{natOpt.value})"
+      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) \
+        opt13=({natOpt.obs},{natOpt.value})"
     need (natBase.obs == natOpt14.obs && natBase.value == natOpt14.value)
-      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) opt14=({natOpt14.obs},{natOpt14.value})"
+      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) \
+        opt14=({natOpt14.obs},{natOpt14.value})"
 
     let stmts0 := countStmts baseArt.lowered.program
     let stmts1 := countStmts optArt.optLir
@@ -172,22 +164,15 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
 
     printlnFlush s!"  [zero-RC] {name} {args} (sim {simArgs}): obs={natOpt.obs.getD "-"} | \
       stmts {stmts0}→{stmts1} ({pctDelta stmts0 stmts1}) | \
-      text base={text0}B (14r={text0_14}B), opt={text1}B ({pctDelta text0 text1}), opt14={text14}B ({pctDelta text0 text14}) | \
+      text base={text0}B (14r={text0_14}B), opt={text1}B ({pctDelta text0 text1}), \
+      opt14={text14}B ({pctDelta text0 text14}) | \
       typed {tSteps0}→{tSteps1} ({pctDelta tSteps0 tSteps1}), opt14={tSteps14} | \
       bytes {bSteps0}→{bSteps1} ({pctDelta bSteps0 bSteps1}), opt14={bSteps14} | \
       spills base {spBase13}→{spBase14}, opt {spOpt13}→{spOpt14} ({rbpFlag})"
 
     if testRc then
-      let (rcCert13, rcArt13) ← ofErr s!"{name}/rc-opt13" fun _ => compileOptRc cfg13 inp true
-      let rcArtNoPlan ← ofErr s!"{name}/rc-opt13-noplan" fun _ =>
-        runOptRc baseCfg inp.program { rcCert13 with optPlan := none }
-      need (rcArtNoPlan.object == rcArt13.object)
-        s!"{name}: plain-RC optPlan=none and optPlan=some produced different objects"
-      let (_, rcArt14) ← ofErr s!"{name}/rc-opt14" fun _ => compileOptRc rbpCfg inp true
-      if testDirect then
-        let (_, rcBackArt) ← ofErr s!"{name}/rc-runOptWithBackend" fun _ =>
-          runOptRcWithBackend baseCfg inp.program rcCert13
-        need (rcBackArt.encoded.text.size > 0) s!"{name}: runOptRcWithBackend empty text"
+      let (rcCert13, rcArt13) ← ofErr s!"{name}/rc-opt13" fun _ => compileOptRc cfg13 inp
+      let (_, rcArt14) ← ofErr s!"{name}/rc-opt14" fun _ => compileOptRc rbpCfg inp
 
       let natRc13 ← runNativeChecked tools s!"{name}-rc-opt13" rcArt13.object root args
       let natRc14 ← runNativeChecked tools s!"{name}-rc-opt14" rcArt14.object root args
@@ -388,8 +373,10 @@ private def measurePressureOne (tools : IxCCTests.Backend.Native.Tools)
 
   let env13 : Xv.Xl.Env := { allowRbp := false }
   let env14 : Xv.Xl.Env := { allowRbp := true }
-  let cfg13 : Backend.Config := { provenance := testProv, reps := wordReps args.length, env := env13 }
-  let cfg14 : Backend.Config := { provenance := testProv, reps := wordReps args.length, env := env14 }
+  let cfg13 : Backend.Config :=
+    { provenance := testProv, reps := wordReps args.length, env := env13 }
+  let cfg14 : Backend.Config :=
+    { provenance := testProv, reps := wordReps args.length, env := env14 }
 
   -- IRC Graph Coloring & LinearScan: 13 GPR vs 14 GPR
   let alloc13 ← IO.ofExcept (Xv.Alloc.run env13 xv)
@@ -470,7 +457,8 @@ private def measurePressureOne (tools : IxCCTests.Backend.Native.Tools)
   let lsSp13 := countSpillSlots ls13.program
   let lsSp14 := countSpillSlots ls14.program
   need (sp14 < sp13) s!"{name}: expected IRC 14-reg spills ({sp14}) < 13-reg spills ({sp13})"
-  need (lsSp14 < lsSp13) s!"{name}: expected LinearScan 14-reg spills ({lsSp14}) < 13-reg spills ({lsSp13})"
+  need (lsSp14 < lsSp13)
+    s!"{name}: expected LinearScan 14-reg spills ({lsSp14}) < 13-reg spills ({lsSp13})"
 
   let sz13 := art13.encoded.text.size
   let sz14 := art14.encoded.text.size
@@ -503,35 +491,95 @@ private def mutateLirReturn (p : Lir.Program) : Lir.Program :=
     { f with blocks }
   { p with funcs }
 
+/-- Replace the first step of `t` that `f` rewrites. -/
+private def tamperFirst (f : Lir.Opt.Step → Option Lir.Opt.Step) (t : Lir.Opt.Trace) :
+    Option Lir.Opt.Trace :=
+  match t with
+  | [] => none
+  | s :: rest =>
+      match f s with
+      | some s' => some (s' :: rest)
+      | none => (tamperFirst f rest).map (s :: ·)
+
+/-- Tampered variants of a trace, each named: a moved site, a wrong availability map, an
+availability row with no earlier parent, a wrong plan, a wrong patch. -/
+private def tamperTraces (t : Lir.Opt.Trace) : List (String × Option Lir.Opt.Trace) :=
+  [("a moved site", tamperFirst (fun
+      | .mergeJump fi a b => some (.mergeJump fi (a + 100000) b)
+      | .inlineCall fi blk pos => some (.inlineCall fi blk (pos + 100000))
+      | .ifConv fi b av => some (.ifConv fi (b + 100000) av)
+      | .unroll fi h U => some (.unroll fi (h + 100000) U)
+      | _ => none) t),
+   ("a wrong availability map", tamperFirst (fun
+      | .ifConv fi b av =>
+        some (.ifConv fi b (av.map fun r => { r with runs := r.runs ++ [.lit 999999] }))
+      | _ => none) t),
+   ("an availability row stated against itself", tamperFirst (fun
+      | .ifConv fi b (r :: rs) => some (.ifConv fi b ({ r with parent := some 0 } :: rs))
+      | _ => none) t),
+   ("a wrong plan", tamperFirst (fun
+      | .check fi pt _ => some (.check fi pt { blocks := #[] })
+      | _ => none) t),
+   ("a wrong patch", tamperFirst (fun
+      | .check fi pt pl => some (.check fi
+          { pt with blocks := pt.blocks.map fun (l, b) =>
+              match b.term with
+              | .ret [_] => (l, { b with term := .ret [.imm 999999] })
+              | _ => (l, { b with term := .fail .natOverflow }) } pl)
+      | _ => none) t)]
+
 private def runTamperControls (inp : Recheck.Input) (optCert : OptReplayCert)
     (rcCert : RcOptReplayCert) : IO Unit := do
   printlnFlush "=== Part 3: Tamper & Negative Controls ==="
   let cfg := ({} : Recheck.Config).forInput inp
 
-  -- 1. Mutated optLir rejected by runOpt (both optPlan=some and optPlan=none) and runOptWithBackend
-  let badOptLir := mutateLirReturn optCert.optLir
-  need (badOptLir != optCert.optLir) "tamper: Lir mutation was a no-op"
-  need (!(runOpt cfg inp.program { optCert with optLir := badOptLir }).isOk)
-    "tamper: runOpt(optPlan=some) accepted mutated optLir!"
-  need (!(runOpt cfg inp.program { optCert with optLir := badOptLir, optPlan := none }).isOk)
-    "tamper: runOpt(optPlan=none) accepted mutated optLir!"
-  need (!(runOptWithBackend cfg inp.program { optCert with optLir := badOptLir }).isOk)
-    "tamper: runOptWithBackend accepted mutated optLir!"
+  -- 1. Tampered optimisation traces are refused by runOpt / runOptRc: a site moved off its
+  --    proved transform's applicability, a validated replacement under a wrong plan, and a
+  --    validated replacement whose patch is not the candidate its plan validates.
+  for (what, bad?) in tamperTraces optCert.trace do
+    match bad? with
+    | none => printlnFlush s!"  (no {what} step in the zero-RC trace)"
+    | some t =>
+        need (!(runOpt cfg inp.program { optCert with trace := t }).isOk)
+          s!"tamper: runOpt accepted a trace with {what}!"
+  for (what, bad?) in tamperTraces rcCert.trace do
+    match bad? with
+    | none => printlnFlush s!"  (no {what} step in the plain-RC trace)"
+    | some t =>
+        need (!(runOptRc cfg inp.program { rcCert with trace := t }).isOk)
+          s!"tamper: runOptRc accepted a trace with {what}!"
 
-  -- 2. Mutated optPlan rejected by runOpt
-  let badPlan : Lir.Opt.ProgPlan := { funcs := Array.replicate optCert.optLir.funcs.size (some { blocks := #[] }) }
-  need (!(runOpt cfg inp.program { optCert with optPlan := some badPlan }).isOk)
-    "tamper: runOpt accepted corrupted optPlan!"
-
-  -- 3. Plain-RC mutated optLir rejected by runOptRc and runOptRcWithBackend
-  let badRcLir := mutateLirReturn rcCert.optLir
-  need (badRcLir != rcCert.optLir) "tamper: plain-RC Lir mutation was a no-op"
-  need (!(runOptRc cfg inp.program { rcCert with optLir := badRcLir }).isOk)
-    "tamper: runOptRc(optPlan=some) accepted mutated optLir!"
-  need (!(runOptRc cfg inp.program { rcCert with optLir := badRcLir, optPlan := none }).isOk)
-    "tamper: runOptRc(optPlan=none) accepted mutated optLir!"
-  need (!(runOptRcWithBackend cfg inp.program { rcCert with optLir := badRcLir }).isOk)
-    "tamper: runOptRcWithBackend accepted mutated optLir!"
+  -- 2. The certificate file reads back to the same trace and re-encodes to the same bytes; a
+  --    file with a changed magic, version or route byte, truncated, or with a trailing byte is
+  --    refused, and one with a body byte altered is refused or reads as another certificate.
+  let bytes := optCert.toBytes
+  let rcBytes := rcCert.toBytes
+  need (match OptReplayCert.ofBytes bytes with
+      | .ok c => c.trace == optCert.trace && c.toBytes == bytes
+      | .error _ => false)
+    "tamper: the zero-RC certificate file does not read back"
+  need (match RcOptReplayCert.ofBytes rcBytes with
+      | .ok c => c.trace == rcCert.trace && c.toBytes == rcBytes
+      | .error _ => false)
+    "tamper: the plain-RC certificate file does not read back"
+  let flip := fun (i : Nat) => bytes.set! i (bytes.get! i ^^^ 0x01)
+  let refusedMutants : List (String × ByteArray) :=
+    [("a changed magic byte", flip 0), ("a changed version byte", flip 4),
+     ("the rc-opt route byte", bytes.set! 5 X86.Exe.Cert.Route.rcOpt.toUInt8),
+     ("a truncated file", bytes.extract 0 (bytes.size - 1)), ("a trailing byte", bytes.push 0)]
+  for (what, bad) in refusedMutants do
+    need (!(OptReplayCert.ofBytes bad).isOk) s!"tamper: a file with {what} was read"
+  let bodyMutants : List (String × ByteArray) :=
+    (List.range 8).map fun k =>
+      let i := 6 + (bytes.size - 6) / 8 * k
+      (s!"byte {i} altered", flip i)
+  for (what, bad) in bodyMutants do
+    match OptReplayCert.ofBytes bad with
+    | .error _ => pure ()
+    | .ok c =>
+      need (c.toBytes != bytes) s!"tamper: {what} read as the original certificate"
+      if (runOpt cfg inp.program c).isOk then
+        printlnFlush s!"  ({what}: read as another certificate the checker accepts)"
 
   -- 4. Reserved register controls: rsp and r15 ALWAYS rejected even when allowRbp = true;
   --    rbp rejected under default allowRbp = false and accepted under allowRbp = true.
@@ -590,6 +638,206 @@ private def runTamperControls (inp : Recheck.Input) (optCert : OptReplayCert)
 
   printlnFlush "  All 14 negative/tamper controls passed (rejected as expected)."
 
+/-! ## Part 4: Zero-byte Jump Fallthrough (`BlockEnc.jmpFall`) Compile-Time Checks -/
+
+private def addRaxRdi : X86.Instr :=
+  .op { mn := .add, w := .w64, form := .MR } [.reg .rax, .reg .rdi]
+
+private def jmpFallProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[addRaxRdi], terminator := .jump 1 },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallEmptyProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[], terminator := .jump 1 },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallNonAdjProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[addRaxRdi], terminator := .jump 2 },
+    { instructions := #[addRaxRdi], terminator := .ret },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallUnalignedOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true }
+  let plan := X86.Layout.planCompact jmpFallProg (fun _ => false) opts
+  let planK := X86.Layout.planCompactK jmpFallProg (fun _ => false) opts
+  plan == planK &&
+  (plan.at 0).jmpFall && !(plan.at 0).jmpShort && (plan.at 1).padBefore == 0 &&
+  match jmpFallProg.checkK with
+  | .error _ => false
+  | .ok checked =>
+    match X86.StreamCompact.encodeWith checked plan,
+          X86.StreamCompact.encodeKWith checked planK with
+    | .ok c1, .ok c2 =>
+      let instrBytes := X86.Stream.instructionSize addRaxRdi
+      let expectedSize := instrBytes + instrBytes + 1
+      let text := c1.output.text
+      -- 0 bytes for `.jump 1`: total text is instr0 + instr1 + ret (no `eb 00`).
+      c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
+      c1.output.relocations == c2.output.relocations && text.size == expectedSize &&
+      X86.StreamCompact.checkWith jmpFallProg plan c1.output &&
+      X86.StreamCompact.checkWithIndexed jmpFallProg plan c1.output &&
+      X86.StreamCompact.checkWithK jmpFallProg plan c1.output &&
+      X86.StreamCompact.checkWithStreamK jmpFallProg plan c1.output &&
+      (let retAddr : X86.Word := 0x9000
+       let base : X86.Word := 0x1000
+       let rsp0 : X86.Word := 0x4000
+       let mem0 : X86.Memory :=
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } :
+           X86.Memory).write64 rsp0 retAddr
+       let core0 : X86.Core :=
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg
+           .rsp rsp0 |>.setReg .rax 10 |>.setReg .rdi 7)
+       let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
+       let bytes := X86.ByteEval.run text base 3 ⟨core0, base, {}⟩
+       match typed.status, bytes with
+       | .halted v, .ok st =>
+         v == 24 && st.rip == retAddr && st.core.readReg .rax == 24 &&
+         st.core.readReg .rsp == rsp0 + 8
+       | _, _ => false)
+    | _, _ => false
+
+private def jmpFallOneNopProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[addRaxRdi, addRaxRdi, addRaxRdi], terminator := .jump 1 },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallAlignedOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true, alignBytes := 16 }
+  let aligned : Nat → Bool := fun i => i == 1
+  -- Block 0 is 3B, so falling through to 16B-aligned block 1 would cross 13B (2 NOPs);
+  -- `skipFallForAlign` emits a 2-byte `jmp rel8` over the 11B pad.
+  let plan := X86.Layout.planCompact jmpFallProg aligned opts
+  let planK := X86.Layout.planCompactK jmpFallProg aligned opts
+  let pad1 := (plan.at 1).padBefore
+  plan == planK &&
+  !(plan.at 0).jmpFall && (plan.at 0).jmpShort &&
+  pad1 == 11 &&
+  X86.Compact.blockStartWith jmpFallProg plan 1 % 16 == 0 &&
+  match jmpFallProg.checkK with
+  | .error _ => false
+  | .ok checked =>
+    match X86.StreamCompact.encodeWith checked plan,
+          X86.StreamCompact.encodeKWith checked planK with
+    | .ok c1, .ok c2 =>
+      let text := c1.output.text
+      c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
+      c1.output.relocations == c2.output.relocations &&
+      X86.StreamCompact.checkWithStreamK jmpFallProg plan c1.output &&
+      (let retAddr : X86.Word := 0x9000
+       let base : X86.Word := 0x1000
+       let rsp0 : X86.Word := 0x4000
+       let mem0 : X86.Memory :=
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } :
+           X86.Memory).write64 rsp0 retAddr
+       let core0 : X86.Core :=
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg
+           .rsp rsp0 |>.setReg .rax 10 |>.setReg .rdi 7)
+       let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
+       let bytes := X86.ByteEval.run text base 4 ⟨core0, base, {}⟩
+       match typed.status, bytes with
+       | .halted v, .ok st =>
+         v == 24 && st.rip == retAddr && st.core.readReg .rax == 24 &&
+         st.core.readReg .rsp == rsp0 + 8
+       | _, _ => false)
+    | _, _ => false
+
+private def jmpFallAlignedOneNopOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true, alignBytes := 16 }
+  let aligned : Nat → Bool := fun i => i == 1
+  -- Block 0 is 9B, so 16B alignment of block 1 needs a single 7B NOP; keep zero-byte fallthrough.
+  let plan := X86.Layout.planCompact jmpFallOneNopProg aligned opts
+  let planK := X86.Layout.planCompactK jmpFallOneNopProg aligned opts
+  let pad1 := (plan.at 1).padBefore
+  plan == planK &&
+  (plan.at 0).jmpFall && !(plan.at 0).jmpShort &&
+  pad1 == 7 && (X86.Compact.nopLengths pad1).length == 1 &&
+  X86.Compact.blockStartWith jmpFallOneNopProg plan 1 % 16 == 0 &&
+  match jmpFallOneNopProg.checkK with
+  | .error _ => false
+  | .ok checked =>
+    match X86.StreamCompact.encodeWith checked plan,
+          X86.StreamCompact.encodeKWith checked planK with
+    | .ok c1, .ok c2 =>
+      let text := c1.output.text
+      c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
+      c1.output.relocations == c2.output.relocations &&
+      X86.StreamCompact.checkWithStreamK jmpFallOneNopProg plan c1.output &&
+      (let retAddr : X86.Word := 0x9000
+       let base : X86.Word := 0x1000
+       let rsp0 : X86.Word := 0x4000
+       let mem0 : X86.Memory :=
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } :
+           X86.Memory).write64 rsp0 retAddr
+       let core0 : X86.Core :=
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg
+           .rsp rsp0 |>.setReg .rax 10 |>.setReg .rdi 7)
+       let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
+       let bytes := X86.ByteEval.run text base 6 ⟨core0, base, {}⟩
+       match typed.status, bytes with
+       | .halted v, .ok st =>
+         v == 38 && st.rip == retAddr && st.core.readReg .rax == 38 &&
+         st.core.readReg .rsp == rsp0 + 8
+       | _, _ => false)
+    | _, _ => false
+
+private def jmpFallNegativeControlsOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true }
+  -- 1. Empty block ending in `.jump 1`: planner must not set `jmpFall`;
+  -- validators reject forged `jmpFall := true`.
+  let emptyPlan := X86.Layout.planCompact jmpFallEmptyProg (fun _ => false) opts
+  let emptyPlanK := X86.Layout.planCompactK jmpFallEmptyProg (fun _ => false) opts
+  let emptyPlannerSafe := !(emptyPlan.at 0).jmpFall && !(emptyPlanK.at 0).jmpFall
+  let forgedEmptyPlan : X86.Compact.EncodingPlan := { blocks := #[{ jmpFall := true }, {}] }
+  let emptyRejected :=
+    match jmpFallEmptyProg.checkK with
+    | .error _ => false
+    | .ok checked =>
+      match X86.EncodeCompact.encodeKWith checked forgedEmptyPlan with
+      | .error _ => true
+      | .ok out =>
+        !X86.StreamCompact.checkWith jmpFallEmptyProg forgedEmptyPlan out &&
+        !X86.StreamCompact.checkWithIndexed jmpFallEmptyProg forgedEmptyPlan out &&
+        !X86.StreamCompact.checkWithK jmpFallEmptyProg forgedEmptyPlan out &&
+        !X86.StreamCompact.checkWithStreamK jmpFallEmptyProg forgedEmptyPlan out
+  -- 2. Non-adjacent target (`.jump 2` from block 0): planner must not set `jmpFall`;
+  -- validators reject forged `jmpFall := true`.
+  let nonAdjPlan := X86.Layout.planCompact jmpFallNonAdjProg (fun _ => false) opts
+  let nonAdjPlanK := X86.Layout.planCompactK jmpFallNonAdjProg (fun _ => false) opts
+  let nonAdjPlannerSafe := !(nonAdjPlan.at 0).jmpFall && !(nonAdjPlanK.at 0).jmpFall
+  let forgedNonAdjPlan : X86.Compact.EncodingPlan := { blocks := #[{ jmpFall := true }, {}, {}] }
+  let nonAdjRejected :=
+    match jmpFallNonAdjProg.checkK with
+    | .error _ => false
+    | .ok checked =>
+      match X86.EncodeCompact.encodeKWith checked forgedNonAdjPlan with
+      | .error _ => true
+      | .ok out =>
+        !X86.StreamCompact.checkWith jmpFallNonAdjProg forgedNonAdjPlan out &&
+        !X86.StreamCompact.checkWithIndexed jmpFallNonAdjProg forgedNonAdjPlan out &&
+        !X86.StreamCompact.checkWithK jmpFallNonAdjProg forgedNonAdjPlan out &&
+        !X86.StreamCompact.checkWithStreamK jmpFallNonAdjProg forgedNonAdjPlan out
+  emptyPlannerSafe && emptyRejected && nonAdjPlannerSafe && nonAdjRejected
+
+#guard jmpFallUnalignedOk = true
+#guard jmpFallAlignedOk = true
+#guard jmpFallAlignedOneNopOk = true
+#guard jmpFallNegativeControlsOk = true
+
 def runAll : IO Unit := do
   let work : FilePath := "/tmp/ixcc-perfw3-work"
   IO.FS.createDirAll work
@@ -599,5 +847,3 @@ def runAll : IO Unit := do
   printlnFlush "=== PerfW3Tests: ALL CHECKS PASSED ==="
 
 end IxCCTests.X86.PerfW3Tests
-
-def main : IO Unit := IxCCTests.X86.PerfW3Tests.runAll

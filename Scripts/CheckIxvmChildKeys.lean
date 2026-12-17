@@ -433,17 +433,17 @@ private def buildAllowedBlob (vmRaw aggrRaw : ByteArray) (idxV idxA : Nat) : Lis
   (Address.blake3 vmRaw).hash.data.toList ++ u64LeBytes idxV ++
     (Address.blake3 aggrRaw).hash.data.toList ++ u64LeBytes idxA
 
-private def checkStaticPolicyOnKeys (vmRaw aggrRaw : ByteArray)
+private def checkStaticPolicyOnKeys (vmLabel aggrLabel : String) (vmRaw aggrRaw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) (src : Source MultiStark.F) : IO Unit := do
   let idxV := 0
   let idxA := 0
   let blob := buildAllowedBlob vmRaw aggrRaw idxV idxA
   unless checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV blob do
-    throw (IO.userError "StaticPolicy failed on the shipped IxVM-C and aggregation-c keys")
+    throw (IO.userError s!"StaticPolicy failed on the shipped {vmLabel} and {aggrLabel} keys")
   -- Negative controls: swapped keys, swapped digests, wrong blob length, wrong entry indices,
   -- mutated digest byte.
   if checkStaticPolicyFast src aggrRaw vmRaw tbl idxA idxV blob then
-    throw (IO.userError "StaticPolicy accepted swapped IxVM-C and aggregation-c keys")
+    throw (IO.userError s!"StaticPolicy accepted swapped {vmLabel} and {aggrLabel} keys")
   let swappedBlob := buildAllowedBlob aggrRaw vmRaw idxV idxA
   if checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV swappedBlob then
     throw (IO.userError "StaticPolicy accepted swapped digests in the allowed blob")
@@ -458,7 +458,7 @@ private def checkStaticPolicyOnKeys (vmRaw aggrRaw : ByteArray)
     | [] => []
   if checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV mutatedBlob then
     throw (IO.userError "StaticPolicy accepted a mutated digest byte in the allowed blob")
-  IO.println "StaticPolicy passed on shipped IxVM-C and aggregation-c keys and rejected all 5 negative controls"
+  IO.println s!"StaticPolicy passed on shipped {vmLabel} and {aggrLabel} keys and rejected all 5 negative controls"
   (← IO.getStdout).flush
 
 /-- Compare both fixed function bodies and their actual parameter lists
@@ -490,9 +490,9 @@ private def checkParent (s : Source MultiStark.F) : IO Unit := do
 
 /-- Check the table consumed by the fixed child model, including the ROM
 charge. Comparing lists also checks the circuit count and order. -/
-private def checkFixed (raw : ByteArray) :
+private def checkFixed (vmName : String) (raw : ByteArray) :
     IO (MultiStark.FixedIxvmKey.FlatIxvmTables × Source MultiStark.F) := do
-  let some k := decodeKey raw | throw (IO.userError "IxVM-C key decoding failed")
+  let some k := decodeKey raw | throw (IO.userError s!"{vmName} key decoding failed")
   let some tbl := WireBridge.FixedChild.tableFor raw | throw (IO.userError "table decoding failed")
   let some ws := WireBridge.fixedRowWeightsWithRom tbl | throw (IO.userError "invalid row charge")
   unless WireBridge.natListToList ws == k.circuits.toList.map keyCircuitRowWeight do
@@ -500,7 +500,7 @@ private def checkFixed (raw : ByteArray) :
   unless WireBridge.FixedChild.checkKey raw do throw (IO.userError "fixed child key rejected")
   if WireBridge.FixedChild.checkEntry tbl raw ByteArray.empty ByteArray.empty then
     throw (IO.userError "fixed child accepted empty claims and proof")
-  IO.println s!"ixvm-c fixed child key passed, including {k.circuits.size} ROM-aware row charges"
+  IO.println s!"{vmName} fixed child key passed, including {k.circuits.size} ROM-aware row charges"
   (← IO.getStdout).flush
   let prog ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure raw)
   let prepared ← IO.ofExcept (Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"])
@@ -594,11 +594,16 @@ private def checkFixed (raw : ByteArray) :
   return (tbl, src)
 
 def main (args : List String) : IO Unit := do
-  let (fixed, vm, aggr) ← match args with
-    | [vm, aggr] => pure (false, vm, aggr)
-    | ["--fixed", vm, aggr] => pure (true, vm, aggr)
-    | _ => throw (IO.userError "expected [--fixed] IXVM_C_KEY AGGREGATION_C_KEY")
-  let keys ← [(compiledIxvmProgram, vm, 0), (compiledAggrProgram, aggr, 1)].mapM
+  let (fixed, vmProg, aggrProg, vmLabel, aggrLabel, vm, aggr) ← match args with
+    | [vm, aggr] =>
+      pure (false, compiledIxvmProgram, compiledAggrProgram, "IxVM-C", "aggregation-c", vm, aggr)
+    | ["--fixed", vm, aggr] =>
+      pure (true, compiledIxvmProgram, compiledAggrProgram, "IxVM-C", "aggregation-c", vm, aggr)
+    | ["--fixed-a", vm, aggr] =>
+      pure (true, ixvmAProgram, ixvmAFixedAggrProgram, "IxVM-A", "aggregation-a", vm, aggr)
+    | _ =>
+      throw (IO.userError "expected [--fixed | --fixed-a] IXVM_KEY AGGREGATION_KEY")
+  let keys ← [(vmProg, vm, 0), (aggrProg, aggr, 1)].mapM
     fun (name, path, kind) => do
       let p ← pinned name
       let raw ← IO.FS.readBinFile path
@@ -606,9 +611,9 @@ def main (args : List String) : IO Unit := do
       return (name, raw, childWidth kind)
   let mut fixedPrepared : Option (MultiStark.FixedIxvmKey.FlatIxvmTables × Source MultiStark.F) := none
   for (name, raw, width) in keys do
-    if name == compiledIxvmProgram then
+    if name == vmProg then
       if fixed then
-        fixedPrepared := some (← checkFixed raw)
+        fixedPrepared := some (← checkFixed name raw)
         continue
       compareFixed raw
       checkKnownMismatch raw
@@ -617,5 +622,5 @@ def main (args : List String) : IO Unit := do
   if fixed then
     match keys, fixedPrepared with
     | [(_, vmRaw, _), (_, aggrRaw, _)], some (tbl, src) =>
-      checkStaticPolicyOnKeys vmRaw aggrRaw tbl src
+      checkStaticPolicyOnKeys vmLabel aggrLabel vmRaw aggrRaw tbl src
     | _, _ => pure ()

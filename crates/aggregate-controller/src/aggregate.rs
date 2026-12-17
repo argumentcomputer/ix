@@ -22,7 +22,8 @@ use crate::{
   scheduler::{Prepared, SlotWorker, run_scheduler_with},
   statement::Statement,
   store::{
-    InputProofs, load_cached, load_input_proofs, persist_wrapper, wrapper_bytes,
+    InputProofs, load_cached, load_input_proofs, persist_wrapper,
+    resolve_aggregate_cache_dir, resolve_store_dir, wrapper_bytes,
   },
 };
 
@@ -46,17 +47,12 @@ pub struct Config {
   /// their binding (as with `assume_binding`), and the root discharges
   /// that assumption before any wrap.
   pub binding_proof: Option<BindingSource>,
-  /// The content-addressed store; `None` is `~/.ix/store`.
+  /// The content-addressed store; `None` is `IX_STORE_DIR` or `~/.ix/store`.
   pub store_dir: Option<PathBuf>,
-  /// The aggregate cache; `None` is `AIUR_LANES_CACHE_DIR/aggregate`, or
-  /// `~/.ix/cache/aggregate`.
+  /// The aggregate cache; `None` is `AIUR_LANES_CACHE_DIR/aggregate`,
+  /// `IX_CACHE_DIR/aggregate`, `<store>/.cache/aggregate` when a custom
+  /// store is active, or `~/.ix/cache/aggregate`.
   pub cache_dir: Option<PathBuf>,
-}
-
-fn home() -> Result<PathBuf, String> {
-  std::env::var_os("HOME")
-    .map(PathBuf::from)
-    .ok_or_else(|| "no HOME environment variable".into())
 }
 
 /// A reservation outside any shared budget: slots here are gated by the
@@ -456,17 +452,11 @@ where
     return Ok(None);
   }
 
-  let store_dir = match &cfg.store_dir {
-    Some(dir) => dir.clone(),
-    None => home()?.join(".ix").join("store"),
-  };
-  let cache_path = match &cfg.cache_dir {
-    Some(dir) => dir.clone(),
-    None => match std::env::var_os("AIUR_LANES_CACHE_DIR") {
-      Some(dir) => PathBuf::from(dir).join("aggregate"),
-      None => home()?.join(".ix").join("cache").join("aggregate"),
-    },
-  };
+  let store_dir = resolve_store_dir(cfg.store_dir.as_deref())?;
+  let cache_path = resolve_aggregate_cache_dir(
+    cfg.cache_dir.as_deref(),
+    cfg.store_dir.as_deref(),
+  )?;
   let cache_dir = cfg.use_cache.then_some(cache_path.as_path());
   if let Some(dir) = cache_dir
     && cfg.write_outputs

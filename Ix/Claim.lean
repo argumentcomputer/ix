@@ -13,6 +13,7 @@
 
 module
 public import Ix.Ixon
+public import Ix.ElabClaimTypes
 import all IxCK.Ixon.Codec
 
 public section
@@ -65,14 +66,16 @@ private def getQuotKind : GetM QuotKind := do
   | 0 => return .type | 1 => return .ctor | 2 => return .lift | 3 => return .ind
   | v => throw s!"getQuotKind: invalid {v}"
 
-private def putDefAsserts (a : DefAsserts) : PutM Unit :=
+private def putDefAsserts (a : DefAsserts) : PutM Unit := do
   putU8 a.toCode
+  putDefAssertsExt a
 
 private def getDefAsserts : GetM DefAsserts := do
   let v ← getU8
-  match DefAsserts.ofCode? v with
+  let ext ← getDefAssertsExt v
+  match DefAsserts.ofCodes? v ext with
   | some a => return a
-  | none => throw s!"getDefAsserts: invalid {v}"
+  | none => throw s!"getDefAsserts: invalid {v} {ext}"
 
 private def getTagN0Value : GetM UInt64 := return (← getTagN 0).value
 
@@ -295,6 +298,9 @@ inductive Claim where
   role table `roleTable`, and target constant `target` under `policy` and
   `abiArity` to `elfHash`. -/
   | compile  (c : CompileClaim)
+  /-- Certified frontend elaboration claim (`0xE8 0x0B | 04 03`) binding a
+  UTF-8 source digest to its parsed syntax or elaborated output. -/
+  | elab     (e : Ixon.ElabClaim)
   deriving BEq, Repr, Inhabited
 
 -- ============================================================================
@@ -705,11 +711,13 @@ is 8). A claim's scope is two bytes: the object format's version
 | 0xE | 13 (`E8 05`) | IxCC compile claim (Lean-only; refused by Rust `crates/ixon`) |
 | 0xE | 14 (`E8 06`) | reserved: frontend `.ixsp` header |
 | 0xE | 15–18 (`E8 07`–`E8 0A`) | reserved: frontend `.ixc`, `.ixes`, `.ixprof` and host-admission tags (this tree's files of those kinds use ASCII magic) |
-| 0xE | 19 (`E8 0B`) | reserved: frontend elaboration claim |
+| 0xE | 19 (`E8 0B`) | frontend elaboration claim (Lean-only; refused by Rust `crates/ixon`) |
 | 0xE | 20 (`E8 0C`) | reserved: frontend `.ixs` header |
 | 0xF | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
 | 0xF | 6 (`F6`) | **retired** (resource proof): refused |
 | 0xF | 8 (`F8 00`) | IxCC compile proof (Lean-only; refused by Rust `crates/ixon`) |
+| 0xF | 9 (`F8 01`) | `DynamicLinkProof` envelope (`Ix.DynamicLink.Codec`, refused by `Ixon.Proof.get`) |
+| 0xF | 10 (`F8 02`) | frontend elaboration proof (Lean-only; refused by Rust `crates/ixon`) |
 | validator | 0, 3, 4, 5 | structural-v1, erased-lean-v2, erased-lean-v2-assumed, erased-lean-v2-class |
 | validator | 1 | retired (erased-lean-v1): refused |
 | validator | 2 | **retired** (resource-v1): refused |
@@ -747,6 +755,7 @@ def VARIANT_CATALOG_CLAIM    : UInt64 := 8
 def VARIANT_RESOURCE_CLAIM_RETIRED : UInt64 := 9
 def VARIANT_BINDING_CLAIM    : UInt64 := 10
 def VARIANT_COMPILE_CLAIM    : UInt64 := 13
+def VARIANT_ELAB_CLAIM       : UInt64 := 19
 
 def VARIANT_EVAL_PROOF       : UInt64 := 0
 def VARIANT_CHECK_PROOF      : UInt64 := 1
@@ -757,11 +766,14 @@ def VARIANT_CATALOG_PROOF    : UInt64 := 5
 def VARIANT_RESOURCE_PROOF_RETIRED : UInt64 := 6
 def VARIANT_BINDING_PROOF    : UInt64 := 7
 def VARIANT_COMPILE_PROOF    : UInt64 := 8
+def VARIANT_ELAB_PROOF       : UInt64 := 10
 
 /-- The claim variant a proof variant wraps: `v + 3`, except the compile proof
-(`8`), which wraps the compile claim (`13`). -/
+(`8` → `13`) and the elaboration proof (`10` → `19`). -/
 def claimVariantOfProof (variant : UInt64) : UInt64 :=
-  if variant == VARIANT_COMPILE_PROOF then VARIANT_COMPILE_CLAIM else variant + 3
+  if variant == VARIANT_COMPILE_PROOF then VARIANT_COMPILE_CLAIM
+  else if variant == VARIANT_ELAB_PROOF then VARIANT_ELAB_CLAIM
+  else variant + 3
 
 /-- Encode an `Option Address` as `[0x00]` (none) or `[0x01][addr:32]`
     (some). Mirrors `put_opt_addr` in crates/ixon/src/proof.rs. -/
@@ -832,6 +844,7 @@ def variantOf : Claim → UInt64
   | .catalog .. => VARIANT_CATALOG_CLAIM
   | .binding .. => VARIANT_BINDING_CLAIM
   | .compile .. => VARIANT_COMPILE_CLAIM
+  | .elab .. => VARIANT_ELAB_CLAIM
 
 /-- The validator a claim's scope names: its variant's,
     erased-lean-v2-assumed for a `check` or `checkEnv` claim that assumes
@@ -884,6 +897,49 @@ def getContext : GetM ClaimContext := do
   let axioms ← getOptAddr
   return { spec, binding, axioms }
 
+def putFlagOptAddr (o : Option Address) : PutM Unit :=
+  match o with
+  | some a => Serialize.put a
+  | none => pure ()
+
+def getFlagOptAddr (present : Bool) : GetM (Option Address) :=
+  if present then some <$> Serialize.get else pure none
+
+def putElabPayload (c : Ixon.ElabClaim) : PutM Unit := do
+  putU8 c.kind.toU8
+  putU8 c.flagsByte
+  Serialize.put c.sourceAddr
+  Serialize.put c.outputAddr
+  putFlagOptAddr c.importsAddr
+  putFlagOptAddr c.syntaxAddr
+  putFlagOptAddr c.exportsAddr
+
+def getElabPayload : GetM Ixon.ElabClaim := do
+  let kindByte ← getU8
+  let some kind := Ixon.ElabOutputKind.ofU8? kindByte
+    | throw s!"ElabClaim.get: invalid output kind {kindByte}"
+  let flags ← getU8
+  if (flags &&& 0xE0) != 0 then
+    throw s!"ElabClaim.get: reserved flag bits set in {flags}"
+  let fullCompiler := (flags &&& Ixon.ElabClaim.FLAG_FULL_COMPILER) != 0
+  if fullCompiler && (kind == .parseOnly || kind == .alphaEnv) then
+    throw s!"ElabClaim.get: FLAG_FULL_COMPILER (0x10) is invalid for kind {repr kind}"
+  let sourceAddr ← Serialize.get
+  let outputAddr ← Serialize.get
+  let importsAddr ← getFlagOptAddr ((flags &&& Ixon.ElabClaim.FLAG_HAS_IMPORTS) != 0)
+  let syntaxAddr ← getFlagOptAddr ((flags &&& Ixon.ElabClaim.FLAG_HAS_SYNTAX) != 0)
+  let exportsAddr ← getFlagOptAddr ((flags &&& Ixon.ElabClaim.FLAG_HAS_EXPORTS) != 0)
+  return {
+    kind
+    seedPrelude := (flags &&& Ixon.ElabClaim.FLAG_SEED_PRELUDE) != 0
+    fullCompiler
+    sourceAddr
+    outputAddr
+    importsAddr
+    syntaxAddr
+    exportsAddr
+  }
+
 /-- The bytes after the scope, shared by claims and proofs. -/
 def putPayload : Claim → PutM Unit
   | .eval ctx input output assumptions => do
@@ -916,6 +972,9 @@ def putPayload : Claim → PutM Unit
   | .compile cc => do
     -- A two-byte claim tag: `E8 05` on the wire.
     CompileClaim.put cc
+  | .elab ec => do
+    -- A two-byte claim tag: `E8 0B` on the wire.
+    putElabPayload ec
 
 /-- Read the bytes after the scope of the claim variant `variant`;
     `validator` is what the scope said (`getScope`). -/
@@ -948,6 +1007,8 @@ def getPayload (variant : UInt64) (validator : UInt8) : GetM Claim := do
     return .binding (← Serialize.get) (← Serialize.get)
   else if variant == VARIANT_COMPILE_CLAIM then
     return .compile (← CompileClaim.get)
+  else if variant == VARIANT_ELAB_CLAIM then
+    return .elab (← getElabPayload)
   else
     throw s!"Claim.get: invalid claim variant {variant}"
 
@@ -966,6 +1027,14 @@ def get : GetM Claim := do
   getPayload tag.value validator
 
 def ser (c : Claim) : ByteArray := runPut (put c)
+
+/-- Wire identity between `Ix.Claim.ser (.elab c)` and standalone `ElabClaim.put`. -/
+theorem ser_elab_eq (c : Ixon.ElabClaim) :
+    ser (.elab c) = runPut (do
+      putTagN 4 FLAG_CLAIM VARIANT_ELAB_CLAIM
+      putScope VALIDATOR_ERASED_LEAN
+      putElabPayload c) := by
+  rfl
 def de (bytes : ByteArray) : Except String Claim := runGetExact get bytes
 def commit (c : Claim) : Address := Address.blake3 (ser c)
 
@@ -1047,6 +1116,7 @@ def WF : Claim → Prop
   | .binding spec bound =>
     spec.hash.size = 32 ∧ bound.hash.size = 32
   | .compile cc => cc.WF
+  | .elab ec => ec.WF
 
 section RoundTripProof
 
@@ -1421,9 +1491,20 @@ private theorem RoundTrips.quotKind (k : QuotKind) :
 private theorem RoundTrips.defAsserts (a : DefAsserts) :
     RoundTrips (putDefAsserts a) getDefAsserts a := by
   unfold putDefAsserts getDefAsserts
-  refine (RoundTrips.u8 a.toCode).seq_pure ?_
-  simp only [DefAsserts.ofCode?_toCode]
-  exact Reads.pure a
+  refine (RoundTrips.u8 a.toCode).seq ?_
+  simp only [putDefAssertsExt, getDefAssertsExt, DefAsserts.toCode_ext]
+  by_cases hx : (a.extCode != 0) = true
+  · simp only [hx, ↓reduceIte]
+    refine (RoundTrips.u8 a.extCode).seq_pure ?_
+    simp only [DefAsserts.ofCodes?_toCode]
+    exact Reads.pure a
+  · simp only [hx]
+    have he : a.extCode = 0 := by simpa [bne] using hx
+    have hdec : DefAsserts.ofCodes? a.toCode 0 = some a := by
+      rw [← he]; exact DefAsserts.ofCodes?_toCode a
+    refine RoundTrips.seq_right (Reads.pure 0) ?_
+    simp only [hdec]
+    exact RoundTrips.pure a
 
 private theorem RoundTrips.compilePolicy (p : CompilePolicy) :
     RoundTrips (CompilePolicy.put p) CompilePolicy.get p := by
@@ -2099,6 +2180,62 @@ private theorem context_roundTrips (ctx : ClaimContext) (h : ctx.WF) :
   refine (RoundTrips.optAddr h.2.2).seq_pure ?_
   exact Reads.pure _
 
+private theorem elabFlags_bits (sp imp stx exp fc : Bool) :
+    let f : UInt8 :=
+      (if sp then Ixon.ElabClaim.FLAG_SEED_PRELUDE else 0) |||
+      (if imp then Ixon.ElabClaim.FLAG_HAS_IMPORTS else 0) |||
+      (if stx then Ixon.ElabClaim.FLAG_HAS_SYNTAX else 0) |||
+      (if exp then Ixon.ElabClaim.FLAG_HAS_EXPORTS else 0) |||
+      (if fc then Ixon.ElabClaim.FLAG_FULL_COMPILER else 0)
+    ((f &&& 0xE0) != 0) = false ∧
+    ((f &&& Ixon.ElabClaim.FLAG_SEED_PRELUDE) != 0) = sp ∧
+    ((f &&& Ixon.ElabClaim.FLAG_HAS_IMPORTS) != 0) = imp ∧
+    ((f &&& Ixon.ElabClaim.FLAG_HAS_SYNTAX) != 0) = stx ∧
+    ((f &&& Ixon.ElabClaim.FLAG_HAS_EXPORTS) != 0) = exp ∧
+    ((f &&& Ixon.ElabClaim.FLAG_FULL_COMPILER) != 0) = fc := by
+  cases sp <;> cases imp <;> cases stx <;> cases exp <;> cases fc <;> decide
+
+private theorem elabPayload_roundTrips (ec : Ixon.ElabClaim) (h : ec.WF) :
+    RoundTrips (putElabPayload ec) getElabPayload ec := by
+  rcases ec with ⟨kind, sp, fc, src, out, imp, stx, exp⟩
+  obtain ⟨hfc, hsrc, hout, himp, hstx, hexp⟩ := h
+  unfold putElabPayload getElabPayload Ixon.ElabClaim.flagsByte
+  dsimp only
+  have hbits := elabFlags_bits sp imp.isSome stx.isSome exp.isSome fc
+  dsimp only at hbits
+  obtain ⟨hres, hsp, himpb, hstxb, hexpb, hfcb⟩ := hbits
+  have hfcOk : (fc && (kind == .parseOnly || kind == .alphaEnv)) = false := by
+    cases fc with
+    | false => rfl
+    | true =>
+      have ⟨h1, h2⟩ := hfc rfl
+      cases kind with
+      | parseOnly => exact absurd rfl h1
+      | alphaEnv => exact absurd rfl h2
+      | ixonEnv => rfl
+      | singleConst => rfl
+  refine (RoundTrips.u8 kind.toU8).seq ?_
+  rw [Ixon.ElabOutputKind.ofU8?_toU8]
+  dsimp only
+  refine (RoundTrips.u8 _).seq ?_
+  rw [hres, hfcb, hfcOk, himpb, hstxb, hexpb, hsp]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine (RoundTrips.addr hsrc).seq ?_
+  refine (RoundTrips.addr hout).seq ?_
+  have rOpt : ∀ (o : Option Address) (_ : ∀ a, o = some a → a.hash.size = 32),
+      RoundTrips (putFlagOptAddr o) (getFlagOptAddr o.isSome) o := by
+    intro o ho
+    cases o with
+    | none => exact RoundTrips.pure none
+    | some a =>
+      unfold putFlagOptAddr getFlagOptAddr
+      simp only [Option.isSome_some, ↓reduceIte]
+      exact (RoundTrips.addr (ho a rfl)).map some
+  refine (rOpt imp himp).seq ?_
+  refine (rOpt stx hstx).seq ?_
+  refine (rOpt exp hexp).seq_pure ?_
+  exact Reads.pure _
+
 private theorem scope_roundTrips (c : Claim) :
     RoundTrips (putScope (validatorOf c)) (getScope (variantOf c)) (validatorOf c) := by
   unfold putScope getScope
@@ -2140,6 +2277,9 @@ private theorem scope_roundTrips (c : Claim) :
   | compile _ =>
     simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
     exact Reads.pure _
+  | «elab» _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
 
 private theorem put_get_roundTrips (c : Claim) (hwf : c.WF) :
     RoundTrips (put c) get c := by
@@ -2150,7 +2290,7 @@ private theorem put_get_roundTrips (c : Claim) (hwf : c.WF) :
     cases c <;> simp [variantOf, VARIANT_RESOURCE_CLAIM_RETIRED,
       VARIANT_EVAL_CLAIM, VARIANT_CHECK_CLAIM, VARIANT_CHECK_ENV_CLAIM,
       VARIANT_REVEAL_CLAIM, VARIANT_CONTAINS_CLAIM, VARIANT_CATALOG_CLAIM,
-      VARIANT_BINDING_CLAIM, VARIANT_COMPILE_CLAIM]
+      VARIANT_BINDING_CLAIM, VARIANT_COMPILE_CLAIM, VARIANT_ELAB_CLAIM]
   simp only [hflag, hret, Bool.false_eq_true, ↓reduceIte]
   refine (scope_roundTrips c).seq ?_
   cases c with
@@ -2216,6 +2356,10 @@ private theorem put_get_roundTrips (c : Claim) (hwf : c.WF) :
     unfold putPayload getPayload variantOf validatorOf
     refine (compileClaim_roundTrips cc hwf).seq_pure ?_
     exact Reads.pure _
+  | «elab» ec =>
+    unfold putPayload getPayload variantOf validatorOf
+    refine (elabPayload_roundTrips ec hwf).seq_pure ?_
+    exact Reads.pure _
 
 end RoundTripProof
 
@@ -2260,6 +2404,7 @@ instance : ToString Claim where
     | .catalog m => s!"Catalog({m})"
     | .binding spec bound => s!"Binding({bound} meets spec {spec})"
     | .compile cc => s!"Compile({cc.env}, {cc.target}, {cc.policy}, {cc.abiArity}, {cc.elfHash})"
+    | .elab ec => s!"Elab(kind={repr ec.kind}, source={ec.sourceAddr}, output={ec.outputAddr})"
 
 end Claim
 
@@ -2400,6 +2545,7 @@ def variantOf : Ix.Claim → UInt64
   | .catalog ..  => Ix.Claim.VARIANT_CATALOG_PROOF
   | .binding ..  => Ix.Claim.VARIANT_BINDING_PROOF
   | .compile ..  => Ix.Claim.VARIANT_COMPILE_PROOF
+  | .elab ..     => Ix.Claim.VARIANT_ELAB_PROOF
 
 def put (p : Proof) : PutM Unit := do
   putTagN 4 Ix.Claim.FLAG_PROOF (variantOf p.claim)
@@ -2412,7 +2558,7 @@ def get : GetM Proof := do
   let tag ← getTagN 4
   if tag.flag != Ix.Claim.FLAG_PROOF then
     throw s!"Ixon.Proof.get: expected flag 0xF, got {tag.flag}"
-  if tag.value > Ix.Claim.VARIANT_COMPILE_PROOF then
+  if tag.value > Ix.Claim.VARIANT_COMPILE_PROOF && tag.value != Ix.Claim.VARIANT_ELAB_PROOF then
     throw s!"Ixon.Proof.get: invalid proof variant {tag.value}"
   if tag.value == Ix.Claim.VARIANT_RESOURCE_PROOF_RETIRED then
     throw s!"proof: variant {tag.value} (the resource proof) is retired"

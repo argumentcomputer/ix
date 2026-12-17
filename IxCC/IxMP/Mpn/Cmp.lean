@@ -5,7 +5,8 @@
 at the first limb that differs. Its value is stated in `IxMP.Mpn.Proof.Cmp`:
 `cmpN … = compare (natOfWindow a aOff n) (natOfWindow b bOff n)`.
 
-Code shape as in `IxMP.Mpn.Add` (proof-indexed loads, unsigned compares on the loaded limbs).
+Code shape as in `IxMP.Mpn.Add` (proof-indexed loads, unsigned compares on the loaded limbs, step-1
+countdown so `peelAndBceFastLoops` eliminates every bounds check and header reload).
 -/
 
 set_option autoImplicit false
@@ -19,9 +20,9 @@ def cmpNLoop (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff n : Nat)
   | k + 1, hk =>
     let x := a[aOff + k]'(by omega)
     let y := b[bOff + k]'(by omega)
-    if x < y then .lt
-    else if y < x then .gt
-    else cmpNLoop a aOff b bOff n ha hb k (by omega)
+    if x = y then cmpNLoop a aOff b bOff n ha hb k (by omega)
+    else if x < y then .lt
+    else .gt
 
 /-- **`cmpN`**: compare the windows `a[aOff, n)` and `b[bOff, n)` as numbers. -/
 def cmpN (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff n : Nat)

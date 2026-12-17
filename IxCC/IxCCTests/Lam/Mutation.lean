@@ -45,11 +45,11 @@ def MTally.render (t : MTally) : String :=
 def clock : Nat := 1000000
 
 def fixture (a : Assert) (name : String) (count seed : Nat) : IO MTally := do
-  let bytes ← IO.FS.readBinFile (fixtures / "bench-k1" / s!"{name}.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse
-    (← IO.FS.readFile (fixtures / "bench-k1" / s!"{name}.equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "bench-k1" / s!"{name}.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let cfg : LoadConfig := {}
   let (p0, k0, _, _) ← IO.ofExcept ((prepare cfg env hints).mapError toString)
   let ann ← IO.ofExcept (k0.annotateChecked p0)

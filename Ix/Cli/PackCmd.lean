@@ -1,76 +1,133 @@
 module
 public import Cli
 public import Ix.Ixon
+public import Ix.KernelCheck
 public import Ix.Cli.ConstsFile
+public import Ix.Cli.Options
+public import Lean.Data.Json
 
-/-! # `ix pack <env.ixe> <name>`: Prune an `.ixe` to a Single-Constant Bundle
+/-! # `ix env pack <env.ixe>`: Prune an `.ixe` to a Standalone Bundle or Sub-Env
 
-Prunes a serialized `.ixe` environment to the self-contained bundle pinning one named
-constant (`main`), and writes it as a standalone `.ixe`. A bundle's `main` address pins the
-explicit value dependency DAG; a bound artifact also carries its exact role binding and the
-reader/evidence support needed to interpret it. `--assume` / `--assume-file` declare
-trust-boundary cut-points recorded in `assumptions` instead of being carried (thin bundles).
-
-The bundle carries the root's transitive reference closure and, when bound, its binding's
-members/proofs and required reader support, never its compilation unit (a bundle carries what
-is needed to check or evaluate the root, whereas units exist for compilation parallelism over
-the DAG). The closure is computed in Rust by address (`Env::prune_to_closure` via
-`Ixon.rsPackEnv`: the 3-edge value closure of `main`, display metadata carried to fixpoint)
-followed by `Env::validate_closed`. Bound pruning also checks support availability and refuses
-assumption cuts through mandatory support; neither packing nor value-closure checking is
-semantic role/proof admission. `Tests.Ix.Compile.PackUnits` checks that a root's bundle omits
-unreferenced unit members.
-
-Unlike `ix shard extract` (general sub-env with no `main` or `assumptions`), `ix pack`
-produces a verified bundle with a root and an explicit trust boundary. -/
+Supports two complementary closure-pruning modes:
+- **Pinned single-constant bundle** (`ix env pack <env.ixe> <name> [--assume ...] [--anon]`):
+  prunes to the self-contained value closure + bound support of `main`, recording any
+  trust-boundary cut-points in `assumptions` (`Ixon.rsPackEnv`).
+- **Multi-root sub-environment** (`ix env pack <env.ixe> --consts <n1,n2,...> | --consts-file <f>`):
+  extracts the named constants' dependency closure into a standalone `.ixe` without setting
+  `main` or `assumptions` (`Ix.KernelCheck.rsEnvExtractFFI`, replacing retired `ix shard extract`).
+-/
 
 public section
 
 namespace Ix.Cli.PackCmd
 
+open Ix.Cli.Options
+
 def runPackCmd (p : Cli.Parsed) : IO UInt32 := do
   let some pathArg := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a source .ixe file"
-      return 1
+      return exitUsage
   let envPath := pathArg.as! String
-  let some nameArg := p.positionalArg? "name"
-    | p.printError "error: must specify <name> of the bundle root constant"
-      return 1
-  let mainName := nameArg.as! String
-  let assume ← Ix.Cli.ConstsFile.gather p "assume" "assume-file"
-  let outPath : String :=
-    match p.flag? "out" with
-    | some flag => flag.as! String
-    | none => s!"{mainName}.ixe"
+  let nameArg? := (p.variableArgsAs! String).toList
+  if nameArg?.length > 1 then
+    p.printError "error: pass at most one positional <name> (use --consts / --consts-file for multiple roots)"
+    return exitUsage
+  let mainName? := nameArg?.head?
+  let consts ← try
+      Ix.Cli.ConstsFile.gather p "consts" "consts-file"
+    catch e =>
+      IO.eprintln s!"error: {e.toString}"
+      return exitError
+  let hasMulti := !consts.isEmpty || p.hasFlag "consts" || p.hasFlag "consts-file"
+  let hasAssume := p.hasFlag "assume" || p.hasFlag "assume-file"
   let anon := p.hasFlag "anon"
   let verbose := p.hasFlag "verbose"
-  try
-    Ixon.rsPackEnv envPath mainName assume outPath anon verbose
-    let mode := if anon then " [anon]" else ""
-    IO.println s!"[pack] wrote {outPath} (main {mainName}, \
-      {assume.size} assumption cut(s) declared){mode}"
-    return (0 : UInt32)
-  catch e =>
-    IO.eprintln s!"error: {e.toString}"
-    return (1 : UInt32)
+  let asJson := p.hasFlag "json"
+  match mainName?, hasMulti with
+  | none, false =>
+    p.printError "error: specify a positional <name> (single-root bundle) or --consts / --consts-file (multi-root closure)"
+    return exitUsage
+  | some _, true =>
+    p.printError "error: cannot combine positional <name> with --consts / --consts-file"
+    return exitUsage
+  | some mainName, false =>
+    let assume ← try
+        Ix.Cli.ConstsFile.gather p "assume" "assume-file"
+      catch e =>
+        IO.eprintln s!"error: {e.toString}"
+        return exitError
+    let outPath : String :=
+      match p.flag? "out" with
+      | some flag => flag.as! String
+      | none => s!"{mainName}.ixe"
+    try
+      Ixon.rsPackEnv envPath mainName assume outPath anon verbose
+      if asJson then
+        IO.println (Lean.Json.mkObj [
+          ("mode", Lean.Json.str "bundle"),
+          ("out", Lean.Json.str outPath),
+          ("main", Lean.Json.str mainName),
+          ("assumptions", Lean.toJson assume.size),
+          ("anon", Lean.Json.bool anon)
+        ]).compress
+      else
+        let mode := if anon then " [anon]" else ""
+        IO.println s!"[pack] wrote {outPath} (main {mainName}, {assume.size} assumption cut(s) declared){mode}"
+      return exitOk
+    catch e =>
+      IO.eprintln s!"error: {e.toString}"
+      return exitError
+  | none, true =>
+    if hasAssume || anon then
+      p.printError "error: --assume, --assume-file, and --anon require single-root positional <name> mode"
+      return exitUsage
+    if consts.isEmpty then
+      p.printError "error: pass at least one constant name via --consts or --consts-file"
+      return exitUsage
+    let outPath : String :=
+      match p.flag? "out" with
+      | some flag => flag.as! String
+      | none =>
+        let slug := consts[0]!.map fun c =>
+          if c.isAlphanum then c.toLower else '_'
+        s!"{slug}.ixe"
+    try
+      Ix.KernelCheck.rsEnvExtractFFI envPath consts outPath (!verbose)
+      if asJson then
+        IO.println (Lean.Json.mkObj [
+          ("mode", Lean.Json.str "extract"),
+          ("out", Lean.Json.str outPath),
+          ("roots", Lean.toJson consts.size)
+        ]).compress
+      else
+        IO.println s!"[pack] wrote {outPath} ({consts.size} root name(s))"
+      return exitOk
+    catch e =>
+      IO.eprintln s!"error: {e.toString}"
+      return exitError
 
 end Ix.Cli.PackCmd
 
-open Ix.Cli.PackCmd in
-def packCmd : Cli.Cmd := `[Cli|
-  pack VIA runPackCmd;
-  "Pack one constant's value closure and bound checker support into a `.ixe` bundle"
+open Ix.Cli.PackCmd Ix.Cli.Options in
+def packCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    pack VIA runPackCmd;
+    "Extract a standalone `.ixe` bundle (single positional `<name>`) or multi-root closure (`--consts`/`--consts-file`)"
 
-  FLAGS:
-    anon;                   "Pack anonymous structure, binding and checker support, without named/original metadata; anonymous hints remain."
-    assume        : String; "Comma-separated ordinary cut-points — displayed names or 64-hex addresses. Reached cuts become assumptions; mandatory bound reader/evidence support cannot be cut."
-    "assume-file" : String; "Additionally read cut-points from a file (one per line; `#` comments and blank lines ignored). Unions with --assume."
-    out           : String; "Output `.ixe` path. Defaults to `<name>.ixe` (e.g. `Nat.add.ixe`)."
-    verbose;                "Print pack details (source stats, kept counts, bytes written) to stderr."
+    FLAGS:
+      anon;                   "Single-root mode: pack anonymous structure, binding and checker support without named/original metadata."
+      assume        : String; "Single-root mode: comma-separated assumption cut-points (names or 64-hex addresses)."
+      "assume-file" : String; "Single-root mode: file of cut-points (one per line; `#` comments ignored). Unions with --assume."
+      consts        : String; "Multi-root mode: comma-separated exact constant names to extract with their dependency closure."
+      "consts-file" : String; "Multi-root mode: file of constant names (one per line; `#` comments ignored). Unions with --consts."
 
-  ARGS:
-    path : String; "Path to the source `.ixe` (e.g. from `ix compile`)."
-    name : String; "Displayed name of the bundle root constant (e.g. `Nat.add`)."
-]
+    ARGS:
+      path : String;    "Path to the source `.ixe` (e.g. from `ix compile`)."
+      ...name : String; "Optional single root constant name for pinned-bundle mode (omit when using --consts/--consts-file)."
+  ] #[
+    outFlag "Output `.ixe` path (default: `<name>.ixe` or `<first-const-slug>.ixe`).",
+    verboseFlag "Print pack/extraction statistics to stderr.",
+    jsonFlag
+  ]
 
 end

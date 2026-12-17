@@ -68,7 +68,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
             subst hq2
             have ha' : ρl[ya]? = some wa := ha
             have hya := hra ya rfl
-            exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', ↓reduceIte, if_neg]; try rfl),
+            exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', ↓reduceIte]; try rfl),
               div2_word hwa, by simp, fun y hy hyx => by regs_ne⟩
           | imm wai =>
             lower_run at hrun
@@ -83,7 +83,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
             subst ha hb
             have hq2 : q = 2 := (natWord_eq_five hwb).1 rfl
             subst hq2
-            exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ↓reduceIte, if_neg]; try rfl),
+            exact ⟨_, _, by (simp (disch := omega) only [lir_eval]; try rfl),
               div2_word hwa, by simp, fun y hy hyx => by regs_ne⟩
         · have hw5' : (wbi == 5) = false := by simpa using hw5
           by_cases hw9 : wbi = 9
@@ -121,7 +121,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
               have ha' : ρl[ya]? = some wa := ha
               have hya := hra ya rfl
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), div_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
             | imm wai =>
               lower_run at hrun
@@ -136,7 +136,7 @@ theorem prim_natDiv {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               simp only [Lir.Arg.eval_imm, Option.some.injEq] at ha hb
               subst ha hb
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), div_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
   | v yb =>
     have hrun' : (divModVar x .udiv (fun _ => .imm 1) la (.v yb)).run st = .ok ((), st') := hrun
@@ -254,7 +254,7 @@ theorem prim_natMod {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
               have ha' : ρl[ya]? = some wa := ha
               have hya := hra ya rfl
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, ha', untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), mod_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
             | imm wai =>
               lower_run at hrun
@@ -269,7 +269,7 @@ theorem prim_natMod {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word}
               simp only [Lir.Arg.eval_imm, Option.some.injEq] at ha hb
               subst ha hb
               have hq : q ≠ 0 := fun h => hw ((natWord_eq_one hwb).2 h)
-              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte, if_neg,
+              exact ⟨_, _, by (simp (disch := omega) only [lir_eval, untag_ne_zero hwb hq, ↓reduceIte,
                 UInt64.mul_one]; try rfl), mod_word hwa hwb hq, by simp, fun y hy hyx => by regs_ne⟩
   | v yb =>
     have hrun' : (divModVar x .urem id la (.v yb)).run st = .ok ((), st') := hrun

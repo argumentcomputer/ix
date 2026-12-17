@@ -42,7 +42,7 @@ path = ".."
 # compiled from the root workspace / explicitly listed in CI.
 [[lean_lib]]
 name = "IxCCAiur"
-roots = ["IxCCAiur", "IxCCAiur.GroundCompose", "IxCCAiur.GeneralDriverSound", "IxCCAiur.TypedBackward.Peephole", "IxCCAiur.TypedBackward.WordBase", "IxCCAiur.TypedBackward.WordPrims", "IxCCAiur.TypedBackward.WordCoerce", "IxCCAiur.TypedBackward.WordSim", "IxCCAiur.TypedForward.World", "IxCCAiur.TypedForward.Coerce", "IxCCAiur.TypedForward.Prim", "IxCCAiur.TypedForward.Case", "IxCCAiur.TypedForward", "IxCCAiur.BigNatClaim", "IxCCAiur.BigNatForward.World", "IxCCAiur.BigNatForward.Sim", "IxCCAiur.BigNatForward", "IxCCAiur.BigNatWordBackward", "IxCCAiur.CertifiedBuildBridges", "IxCCAiur.SourceForward", "IxCCAiur.BoundHookBelow", "IxCCAiur.PrimLinkBridges", "IxCCAiur.BoundAdapters", "IxCCAiur.PartialEvalNonVac", "IxCCAiur.InlineFuseNonVac", "IxCCAiur.OptimizedForwardBridge", "IxCCAiur.MultiStarkForwardBridge", "IxCCAiur.PartitionCoherence", "IxCCAiur.GroundedClaim", "IxCCAiur.FibCert", "IxCCAiur.IxVMCert", "IxCCAiur.ConcreteArtifactWitness", "IxCCAiur.BidirectionalClaim", "IxCCAiur.IxVM.Blake3Linear", "IxCCAiur.IxVM.PureVerify", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.WireLift", "IxCCAiur.IxVM.VerifySemantics", "IxCCAiur.IxVM.AxiomsTreeSemantics", "IxCCAiur.IxVM.ConsistencyCorollary", "IxCCAiur.IxVM.ConditionalSound", "IxCCAiur.IxVM.PartitionGlue", "IxCCAiur.IxVM.RuntimeAudit", "IxCCAiur.IxVM.CompiledChain", "IxCCAiur.IxVM.CompiledVerifyBridge", "IxCCAiur.IxVM.CompiledEndToEnd", "IxCCAiur.IxVM.CompiledDriverBridge", "IxCCAiur.InlineFuseDriverBridge", "IxCCAiur.BoundSound", "IxCCAiur.CodecBytesBoundSound", "IxCCAiur.CertifiedBindings23", "IxCCAiur.CertifiedBindings23Concrete", "IxCCAiur.CertifiedBindingsCodecBytes", "IxCCAiur.BigNatWholeProof", "IxCCAiur.BigNatChainBridge", "IxCCAiur.ParamsEntrySound", "IxCCAiur.StreamElimBridge", "IxCCAiur.StreamElimStageB", "IxCCAiur.StreamElimStageBBridge", "IxCCAiur.IxVMCertChain", "IxCCAiur.LinkPasses", "IxCCAiur.CertifiedBuild", "IxCCAiur.ClosureManifest", "IxCCAiur.CompressionIntrinsicsStarkWireProof", "IxCCAiur.Translate.PureVerifyBridge", "IxCCAiur.Translate.Slice.Root", "IxCCAiur.Translate.Tool", "IxCCAiur.Translate.CheckSlice"]
+roots = ["IxCCAiur", "IxCCAiur.GroundCompose", "IxCCAiur.GeneralDriverSound", "IxCCAiur.TypedBackward.Peephole", "IxCCAiur.TypedBackward.WordBase", "IxCCAiur.TypedBackward.WordPrims", "IxCCAiur.TypedBackward.WordCoerce", "IxCCAiur.TypedBackward.WordSim", "IxCCAiur.TypedForward.World", "IxCCAiur.TypedForward.Coerce", "IxCCAiur.TypedForward.Prim", "IxCCAiur.TypedForward.Case", "IxCCAiur.TypedForward", "IxCCAiur.BigNatClaim", "IxCCAiur.BigNatForward.World", "IxCCAiur.BigNatForward.Sim", "IxCCAiur.BigNatForward", "IxCCAiur.BigNatWordBackward", "IxCCAiur.CertifiedBuildBridges", "IxCCAiur.SourceForward", "IxCCAiur.BoundHookBelow", "IxCCAiur.PrimLinkBridges", "IxCCAiur.BoundAdapters", "IxCCAiur.PartialEvalNonVac", "IxCCAiur.InlineFuseNonVac", "IxCCAiur.OptimizedForwardBridge", "IxCCAiur.MultiStarkForwardBridge", "IxCCAiur.PartitionCoherence", "IxCCAiur.GroundedClaim", "IxCCAiur.FibCert", "IxCCAiur.IxVMCert", "IxCCAiur.ConcreteArtifactWitness", "IxCCAiur.BidirectionalClaim", "IxCCAiur.IxVM.Blake3Linear", "IxCCAiur.IxVM.PureVerify", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.WireLift", "IxCCAiur.IxVM.VerifySemantics", "IxCCAiur.IxVM.AxiomsTreeSemantics", "IxCCAiur.IxVM.MutualMemberSemantics", "IxCCAiur.IxVM.ConsistencyCorollary", "IxCCAiur.IxVM.ConditionalSound", "IxCCAiur.IxVM.PartitionGlue", "IxCCAiur.IxVM.RuntimeAudit", "IxCCAiur.IxVM.CompiledChain", "IxCCAiur.IxVM.CompiledVerifyBridge", "IxCCAiur.IxVM.CompiledEndToEnd", "IxCCAiur.IxVM.CompiledDriverBridge", "IxCCAiur.InlineFuseDriverBridge", "IxCCAiur.BoundSound", "IxCCAiur.CodecBytesBoundSound", "IxCCAiur.CertifiedBindings23", "IxCCAiur.CertifiedBindings23Concrete", "IxCCAiur.CertifiedBindingsCodecBytes", "IxCCAiur.BigNatWholeProof", "IxCCAiur.BigNatChainBridge", "IxCCAiur.ParamsEntrySound", "IxCCAiur.StreamElimBridge", "IxCCAiur.StreamElimStageB", "IxCCAiur.StreamElimStageBBridge", "IxCCAiur.IxVMCertChain", "IxCCAiur.LinkPasses", "IxCCAiur.CertifiedBuild", "IxCCAiur.ClosureManifest", "IxCCAiur.CompressionIntrinsicsStarkWireProof", "IxCCAiur.Translate.PureVerifyBridge", "IxCCAiur.Translate.Slice.Root", "IxCCAiur.Translate.Tool", "IxCCAiur.Translate.CheckSlice"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
@@ -106,7 +106,7 @@ leanOptions = { warningAsError = true }
 
 # The same check for the whole-closure manifest (plus root arity 9 and VerifyParams
 # structured-constructor checks). Its root and `IxCCTranslate.Closure.Data*` are generated
-# on the box by `Tools/box/mkall.sh` and are not committed; only this target needs them.
+# by `Scripts/VerifyIxvmTranslateClosure.sh` and are not committed; only this target needs them.
 [[lean_exe]]
 name = "ixvm-translate-check-all"
 root = "IxCCAiur.Translate.CheckAll"
@@ -156,4 +156,24 @@ leanOptions = { warningAsError = true }
 [[lean_exe]]
 name = "fixed-ixvm-export"
 root = "IxCCAiur.Compression.FixedIxvmExport"
+
+# `Scripts/CheckFrontendFir.lean` compiled: evaluates the run-evaluable bridge
+# and R6 2-binding gate hypotheses (`certifiedFrontendLinkedBelow_of_driverCertified`)
+# on a linked frontend circuit closure.
+[[lean_exe]]
+name = "check-frontend-fir"
+srcDir = ".."
+root = "Scripts.CheckFrontendFir"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
+
+# `Scripts/CheckIxvmFir.lean` compiled: the shipped-link gate evaluating every
+# run-evaluable hypothesis of the pinned IxVM-C theorem on the PGO link and
+# emitting the linked binding bodies for kernel reduction against
+# `Scripts/CheckIxvmFir.lean.in`.
+[[lean_exe]]
+name = "check-ixvm-fir"
+srcDir = ".."
+root = "Scripts.CheckIxvmFir"
+moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }

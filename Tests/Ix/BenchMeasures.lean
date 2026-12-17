@@ -299,26 +299,26 @@ def testEnvProofOptions : LSpec.Spec := do
   itBool "whole-env compression defaults to Endpoint 1 stark (not plonk) and supports stark-zk"
     ((options ["--env-mode", "compress"]).any (fun opts =>
         opts.mode == .compress && opts.compression == "stark" && opts.isStark &&
-        opts.compressArgs == #["--stark"])
+        opts.compressArgs == #["--mode", "stark"])
       && (options ["--env-mode", "compress", "--env-compression", "stark"]).any (fun opts =>
-        opts.compression == "stark" && opts.compressArgs == #["--stark"])
+        opts.compression == "stark" && opts.compressArgs == #["--mode", "stark"])
       && (options ["--env-mode", "compress", "--env-compression", "stark-zk"]).any (fun opts =>
-        opts.compression == "stark-zk" && opts.isStark && opts.compressArgs == #["--stark-zk"])
+        opts.compression == "stark-zk" && opts.isStark && opts.compressArgs == #["--mode", "stark-zk"])
       && (options ["--env-mode", "compress", "--env-compression", "stark", "--env-dev-srs"]).isNone)
   itBool "whole-env compression refuses plonk and kzg"
     ((options ["--env-mode", "compress", "--env-compression", "plonk"]).isNone
       && (options ["--env-mode", "compress", "--env-compression", "kzg"]).isNone)
   itBool "GPU configuration reaches the prover"
     ((options ["--env-mode", "compress", "--env-compression", "aiur-bn",
-      "--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin",
+      "--aiur-chain", "trusted-chain.json", "--aiur-chain-digest", "expected-pin",
       "--gpu-device", "0", "--max-ram", "200"]).any fun opts =>
-      opts.compressArgs == #["--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin"] &&
+      opts.compressArgs == #["--aiur-chain", "trusted-chain.json", "--aiur-chain-digest", "expected-pin"] &&
       opts.hostArgs == #["--gpu-device", "0", "--max-ram", "200"])
   itBool "Aiur BN forwards only the independently selected chain manifest"
     ((options ["--env-mode", "compress", "--env-compression", "aiur-bn",
-      "--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin", "--env-dev-srs"]).any fun opts =>
-      opts.aiurArgs == #["--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin"] &&
-      opts.compressArgs == #["--dev-kzg-srs", "--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin"])
+      "--aiur-chain", "trusted-chain.json", "--aiur-chain-digest", "expected-pin", "--env-dev-srs"]).any fun opts =>
+      opts.aiurArgs == #["--aiur-chain", "trusted-chain.json", "--aiur-chain-digest", "expected-pin"] &&
+      opts.compressArgs == #["--dev-srs", "--aiur-chain", "trusted-chain.json", "--aiur-chain-digest", "expected-pin"])
 
 def suite : LSpec.Spec := do
   testRows

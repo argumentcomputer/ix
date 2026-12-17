@@ -323,12 +323,22 @@ impl Rom {
       let width = payload_width + 3;
       let active_values = &mut values[..rows * width];
       let write_row = |(offset, row): (usize, &mut [Val])| {
-        let cell = cells.get(first_row + offset).expect("ROM cell");
-        row[0] = Val::from_u64(cell.multiplicity);
+        let addr = first_row + offset;
+        let mult = cells.multiplicity(addr).expect("ROM cell");
+        row[0] = Val::from_u64(mult);
         row[1] = Val::ONE;
-        row[2] = Val::from_usize(cell.address);
-        for (dest, &value) in row[3..].iter_mut().zip(cell.cell.value) {
-          *dest = B::into_stark(value);
+        row[2] = Val::from_usize(addr);
+        match cells.row_words(addr).expect("ROM cell") {
+          crate::memory::RomRow::Wide(words) => {
+            for (dest, &value) in row[3..].iter_mut().zip(words) {
+              *dest = B::into_stark(value);
+            }
+          },
+          crate::memory::RomRow::Narrow(words) => {
+            for (dest, &value) in row[3..].iter_mut().zip(words) {
+              *dest = Val::from_u64(u64::from(value));
+            }
+          },
         }
       };
       #[cfg(feature = "parallel")]
@@ -347,19 +357,29 @@ impl Rom {
     let active_values = &mut values[..rows * width];
     let write_row = |(offset, row): (usize, &mut [Val])| {
       let base_idx = (first_row + offset) * lanes;
-      let first_addr = cells.get(base_idx).expect("ROM cell").address;
-      row[0] = Val::from_usize(first_addr);
+      row[0] = Val::from_usize(base_idx);
       let active_in_row = (len - base_idx).min(lanes);
       for lane in 0..active_in_row {
-        let cell = cells.get(base_idx + lane).expect("ROM cell");
-        debug_assert_eq!(cell.address, first_addr + lane);
+        let addr = base_idx + lane;
+        let mult = cells.multiplicity(addr).expect("ROM cell");
         let off = 1 + lane * stride;
-        row[off] = Val::from_u64(cell.multiplicity);
+        row[off] = Val::from_u64(mult);
         row[off + 1] = Val::ONE;
-        for (dest, &value) in
-          row[off + 2..off + 2 + payload_width].iter_mut().zip(cell.cell.value)
-        {
-          *dest = B::into_stark(value);
+        match cells.row_words(addr).expect("ROM cell") {
+          crate::memory::RomRow::Wide(words) => {
+            for (dest, &value) in
+              row[off + 2..off + 2 + payload_width].iter_mut().zip(words)
+            {
+              *dest = B::into_stark(value);
+            }
+          },
+          crate::memory::RomRow::Narrow(words) => {
+            for (dest, &value) in
+              row[off + 2..off + 2 + payload_width].iter_mut().zip(words)
+            {
+              *dest = Val::from_u64(u64::from(value));
+            }
+          },
         }
       }
     };

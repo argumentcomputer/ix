@@ -1502,11 +1502,34 @@ private theorem ite_pos_rel {α : Sort _} {P : Prop} [Decidable P] (h : P) (x y 
 private theorem ite_neg_rel {α : Sort _} {P : Prop} [Decidable P] (h : ¬ P) (x y : α) :
     (if P then x else y) = y := by simp [h]
 
+/-- Related values have related constructor forms (E9): a string literal's is the same on both
+sides, as the pins are. -/
+private theorem valIrrSim_ctorForm (hPQ : Program.RelRefines p q) {v v' : Value}
+    (hv : ValIrrSim p q v v') : ValIrrSim p q (p.ctorForm v) (q.ctorForm v') := by
+  by_cases hs : ∃ t, v = .str t
+  · obtain ⟨t, rfl⟩ := hs
+    cases hv with
+    | irr_right => exact .irr_right _ _ _ _
+    | str t =>
+      simp only [Program.ctorForm, Program.strExpand?_congr hPQ.known]
+      exact ValIrrSim.refl p q _
+  · have h1 : p.ctorForm v = v := by
+      cases v <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    have h2 : q.ctorForm v' = v' := by
+      cases hv <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    rw [h1, h2]
+    exact hv
+
 private theorem projectField_relRefines (hPQ : Program.RelRefines p q) {s i : Nat}
     {v v' w : Value} (hv : ValIrrSim p q v v') (hp : p.projectField s i v = .ok w) :
     (∃ w', q.projectField s i v' = .ok w' ∧ ValIrrSim p q w w') ∨
     q.projectField s i v' = .stuck := by
-  cases hv with
+  rw [← Program.projectField_ctorForm] at hp
+  rw [← Program.projectField_ctorForm]
+  have hv2 := valIrrSim_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hp hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | irr_right _ _ _ _ => exact .inr rfl
   | @con c ls _ _ fs fs' _ hfs =>
     have hd := hPQ.decl? s
@@ -1536,6 +1559,7 @@ private theorem projectField_relRefines (hPQ : Program.RelRefines p q) {s i : Na
           | _ => cases hp
         | defn _ _ _ _ _ => cases hp
         | recr _ _ _ _ _ _ _ _ _ _ => cases hp
+  | str t => simp [Program.projectField, Program.ctorForm_str hw] at hp
   | _ => simp [Program.projectField] at hp
 
 private theorem selectRule_relRefines (hPQ : Program.RelRefines p q) {ind np : CId}
@@ -1543,7 +1567,12 @@ private theorem selectRule_relRefines (hPQ : Program.RelRefines p q) {ind np : C
     (hv : ValIrrSim p q v v') (hs : p.selectRule ind np v = some (j, fs)) :
     (∃ fs', q.selectRule ind np v' = some (j, fs') ∧ SlotsIrrSim p q fs fs') ∨
     q.selectRule ind np v' = none := by
-  cases hv with
+  rw [← Program.selectRule_ctorForm] at hs
+  rw [← Program.selectRule_ctorForm]
+  have hv2 := valIrrSim_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hs hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | irr_right _ _ _ _ => exact .inr rfl
   | lit n =>
     simp only [Program.selectRule, hPQ.known] at hs ⊢
@@ -1571,6 +1600,7 @@ private theorem selectRule_relRefines (hPQ : Program.RelRefines p q) {ind np : C
           | _ => cases hs
         | defn _ _ _ _ _ => cases hs
         | recr _ _ _ _ _ _ _ _ _ _ => cases hs
+  | str t => simp [Program.selectRule, Program.ctorForm_str hw] at hs
   | _ => simp [Program.selectRule] at hs
 
 private theorem litArgs_relRefines : ∀ {vs vs' : List Value} {ns : List Nat},
@@ -1879,10 +1909,87 @@ private theorem arrayForceSlots_relRefines {op : ArrayOp} {args args' : List Slo
           | nil => simp [Program.arrayForceSlots] at h
         | nil => simp [Program.arrayForceSlots] at h
       | nil => simp [Program.arrayForceSlots] at h
+    | toLimbs | ofLimbs =>
+      cases hrest with
+      | nil =>
+        simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨_, _, rfl, SlotIrrSim.refl p q _, .cons h1 .nil⟩
+      | cons _ _ => simp [Program.arrayForceSlots] at h
     | _ =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨_, _, rfl, h1, hrest⟩
+
+private theorem mapM_asWord?_relRefines (hPQ : Program.RelRefines p q) {w : Width} :
+    ∀ {xs xs' : List Value} {ns : List Nat}, ValsIrrSim p q xs xs' →
+      xs.mapM (p.asWord? w) = some ns →
+      xs'.mapM (q.asWord? w) = some ns ∨ xs'.mapM (q.asWord? w) = none
+  | [], [], ns, .nil, h => by simp at h; subst h; simp
+  | x :: xs, x' :: xs', ns, .cons hx hxs, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq] at h
+    obtain ⟨n, hn, ns₁, hns, rfl⟩ := h
+    rcases asWord?_relRefines hPQ hx hn with h1 | h1
+    · rcases mapM_asWord?_relRefines hPQ hxs hns with h2 | h2
+      · exact .inl (by simp [List.mapM_cons, h1, h2])
+      · exact .inr (by simp [List.mapM_cons, h1, h2])
+    · exact .inr (by simp [List.mapM_cons, h1])
+
+private theorem natRepValue_relRefines (hPQ : Program.RelRefines p q) {op : ArrayOp}
+    {ls : Levels} {vs vs' : List Value} {v : Value} (hvs : ValsIrrSim p q vs vs')
+    (ha : p.natRepValue op ls vs = .ok v) :
+    (∃ v', q.natRepValue op ls vs' = .ok v' ∧ ValIrrSim p q v v') ∨
+    q.natRepValue op ls vs' = .stuck := by
+  have hmkW : p.mkWord? = q.mkWord? := by
+    funext w n; simp [Program.mkWord?, Program.wordCtor?, hPQ.known]
+  unfold Program.natRepValue at ha ⊢
+  rw [← hPQ.known, ← hmkW]
+  split at ha
+  · cases ha
+  · rename_i hls
+    simp only [hls, Bool.false_eq_true, ↓reduceIte]
+    split at ha
+    · -- toLimbs
+      rename_i n cU64 hu
+      cases hvs with
+      | cons h1 hnil =>
+        cases hnil
+        cases h1 with
+        | irr_right => exact .inr (by simp)
+        | lit =>
+          simp only [hu]
+          split at ha
+          · rename_i ws hws
+            try simp only [hws]
+            cases hmk : p.mkArray? (.val (.irr (some (.const cU64 [])) [] [])) ws with
+            | none => simp [hmk, IxCC.Sem.Result.ofOption] at ha
+            | some w =>
+              simp only [hmk, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.ok.injEq] at ha
+              subst ha
+              obtain ⟨w', hw', hww'⟩ := mkArray?_relRefines hPQ
+                (SlotIrrSim.refl p q _) (ValsIrrSim.refl p q ws) hmk
+              exact .inl ⟨w', by simp [hw', IxCC.Sem.Result.ofOption], hww'⟩
+          · cases ha
+    · -- ofLimbs
+      rename_i a _
+      cases hvs with
+      | cons h1 hnil =>
+        cases hnil
+        split at ha
+        · rename_i xs has
+          rcases asArray?_relRefines hPQ h1 has with ⟨xs', hxs', hxsSim⟩ | hnone
+          · simp only [hxs']
+            split at ha
+            · rename_i ns hns
+              cases ha
+              rcases mapM_asWord?_relRefines hPQ hxsSim hns with h2 | h2
+              · exact .inl ⟨_, by simp [h2], .lit _⟩
+              · exact .inr (by simp [h2])
+            · cases ha
+          · exact .inr (by simp [hnone])
+        · cases ha
+    · cases ha
 
 private theorem arrayValue_relRefines (hPQ : Program.RelRefines p q) {op : ArrayOp} {ls : Levels}
     {sα sα' : Slot} {vs vs' : List Value} {v : Value}
@@ -1891,10 +1998,15 @@ private theorem arrayValue_relRefines (hPQ : Program.RelRefines p q) {op : Array
     (∃ v', q.arrayValue op ls sα' vs' = .ok v' ∧ ValIrrSim p q v v') ∨
     q.arrayValue op ls sα' vs' = .stuck := by
   simp only [Program.arrayValue] at ha ⊢
+  by_cases hnr : op.isNatRep = true
+  · simp only [hnr, ↓reduceIte] at ha ⊢
+    exact natRepValue_relRefines hPQ hvs ha
+  simp only [hnr, Bool.false_eq_true, ↓reduceIte] at ha ⊢
   by_cases hls : (ls != [0]) = true
   · simp only [ite_pos_rel hls] at ha; cases ha
   · simp only [ite_neg_rel hls] at ha ⊢
     cases op with
+    | toLimbs | ofLimbs => simp at hnr
     | mk =>
       cases hvs with
       | @cons v1 v1' _ _ h1 hnil =>

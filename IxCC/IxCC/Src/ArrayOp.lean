@@ -128,13 +128,6 @@ def mayTrap : ArrOp → Bool
   | .get | .set => true
   | _ => false
 
-/-- Whether the operation is one of the two representation primitives of `Nat` (`toLimbs`,
-`ofLimbs`). Until their native procedures are proved (IxMP track 2, stage R-3), the shape check
-refuses them (`Fir.Shape.arrOk`) and the reference-counted lowering has no wrapper for them. -/
-def isRep : ArrOp → Bool
-  | .toLimbs | .ofLimbs => true
-  | _ => false
-
 /-- A stable name, for printing and serialisation. -/
 def name : ArrOp → String
   | .empty => "arrEmpty" | .replicate => "arrReplicate" | .size => "arrSize" | .get => "arrGet"

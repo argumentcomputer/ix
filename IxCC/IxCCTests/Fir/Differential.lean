@@ -23,9 +23,9 @@ def finalAnf (L : LProgram) : IO AProgram := do
   return ((t.stages.getLast?).map (·.2)).getD default
 
 /-- Roots and first-order constants of one pack. -/
-def pack (a : Assert) (label : String) (ixe eqs : System.FilePath)
+def pack (a : Assert) (label : String) (ixe : System.FilePath)
     (args : String → List (List Nat)) (rootClock : Nat) : IO (Array String) := do
-  let (l, fo) ← loadWithFirstOrder ixe eqs
+  let (l, fo) ← loadWithFirstOrder ixe
   let e ← eraseLoaded l
   let A ← finalAnf e.lam
   let L ← IO.ofExcept (lower A)
@@ -49,21 +49,20 @@ def pack (a : Assert) (label : String) (ixe eqs : System.FilePath)
     s!"  {fo.size} first-order constants {tf.render}"]
 
 def packs (a : Assert) : IO (Array String) := do
-  let mut out ← pack a "k1.ixe" (fixtures / "k1/k1.ixe") (fixtures / "k1/equations.json")
-    rootArgs 1000000
+  let mut out ← pack a "k1.ixe" (fixtures / "k1/k1.ixe") rootArgs 1000000
   for name in benchNames do
     out := out ++ (← pack a name (fixtures / "bench-k1" / s!"{name}.ixe")
-      (fixtures / "bench-k1" / s!"{name}.equations.json") (fun _ => benchArgs name) 1000000)
+      (fun _ => benchArgs name) 1000000)
   return out
 
 /-- The fallback route keeps closures after the middle end (`fn`, `app`,
 function `glob`): Fir declines it, naming exactly the residual globals. -/
 def fallback (a : Assert) : IO (Array String) := do
-  let bytes ← IO.FS.readBinFile (fixtures / "k1/k1.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (fixtures / "k1/equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "k1/k1.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-  let l ← match loadEnv {} env { hints with proposals := #[] } with
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let l ← match loadEnv {} env { roots, proposals := #[] } with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"fallback load: {d}")
   let e ← eraseLoaded l

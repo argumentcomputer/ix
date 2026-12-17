@@ -50,7 +50,7 @@ theorem shape_inc {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → P
       Shape Γ' I (fun y => if y = x ∧ I x = false then t y + 1 else t y) P := by
   cases hi : I x with
   | true =>
-    refine ⟨Γ, ?_, h.congr (fun y => by simp [hi])⟩
+    refine ⟨Γ, ?_, h.congr (fun y => by simp)⟩
     simp [Ctx.inc, h.imm, hi]
   | false =>
     have hp' : 0 < t x := by simpa [hi] using hx
@@ -63,7 +63,7 @@ theorem shape_inc {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → P
         fun y hy => ?_, fun y hy => ?_⟩
       · rw [Ctx.tokens_addOwn, Ctx.tokens_clearUniq]
         by_cases he : y = x
-        · subst he; simp [hi, h.tokens]
+        · subst he; simp [h.tokens]
         · simp [he, h.tokens]
       · have hne : y ≠ x := by intro he; subst he; rw [hi] at hy; cases hy
         simp [hne, h.immZero y hy]
@@ -79,7 +79,7 @@ theorem shape_take {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → 
       Shape Γ' I (fun y => if y = x ∧ I x = false then t y - 1 else t y) P := by
   cases hi : I x with
   | true =>
-    refine ⟨Γ, ?_, rfl, h.congr (fun y => by simp [hi])⟩
+    refine ⟨Γ, ?_, rfl, h.congr (fun y => by simp)⟩
     simp [Ctx.take, h.imm, hi]
   | false =>
     have hp' : 0 < t x := by simpa [hi] using hx
@@ -93,7 +93,7 @@ theorem shape_take {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → 
         simp only [Option.getD_some] at this
         exact ⟨m - 1, by rw [show m - 1 + 1 = m by omega]⟩
     have hti : Γ.isImm x = false := by rw [h.imm]; exact hi
-    have htake : Γ.take x = .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1 } := by
+    have htake : Γ.take x = .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1, dun := Γ.dun.erase x } := by
       simp [Ctx.take, hti, hn]
     refine ⟨_, htake, rfl, ?_⟩
     obtain ⟨toks, htok⟩ := h.toks
@@ -104,7 +104,7 @@ theorem shape_take {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → 
       · subst he
         have := h.tokens y
         rw [Ctx.tokens_eq, hn] at this
-        simp [hi]; simp at this; omega
+        simp; simp at this; omega
       · simp only [he, ↓reduceIte, false_and]
         exact h.tokens y
     · have hne : y ≠ x := by intro he; subst he; rw [hi] at hy; cases hy
@@ -155,6 +155,11 @@ theorem Shape.setProj {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var �
   ⟨h.imm, h.tokens, h.brw, h.pbrw, h.rset,
     by obtain ⟨toks, ht⟩ := h.toks; exact ⟨toks, ht.same rfl rfl⟩, h.immZero, h.own⟩
 
+theorem Shape.markDun {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → Prop}
+    (h : Shape Γ I t P) (x : Var) (d : Bool) : Shape (Γ.markDun x d) I t P :=
+  ⟨h.imm, h.tokens, h.brw, h.pbrw, h.rset,
+    by obtain ⟨toks, ht⟩ := h.toks; exact ⟨toks, ht.same rfl rfl⟩, h.immZero, h.own⟩
+
 /-! ## Action lists -/
 
 theorem actionPrefix_append (as bs : List Action) (k : Code) :
@@ -185,7 +190,7 @@ theorem check_incs {Δ : JCtx} {I : Var → Bool} {P : Var → Prop} {k : Code}
       · right; split <;> omega
     · by_cases he : y = x
       · subst he
-        cases hi : I y <;> simp [hi, List.count_cons] <;> omega
+        cases hi : I y <;> simp <;> omega
       · have hxy : (x == y) = false := beq_eq_false_iff_ne.mpr (fun h => he h.symm)
         simp [he, List.count_cons, hxy]
 
@@ -213,7 +218,7 @@ theorem check_decs {Δ : JCtx} {I : Var → Bool} {P : Var → Prop} {k : Code}
     · by_cases he : y = x
       · subst he
         have hc : xs.count y = 0 := List.count_eq_zero.mpr hn.1
-        cases hi : I y <;> simp [hi, List.count_cons, hc]
+        cases hi : I y <;> simp [hc]
       · have hxy : (x == y) = false := beq_eq_false_iff_ne.mpr (fun h => he h.symm)
         simp [he, List.count_cons, hxy]
 
@@ -242,7 +247,7 @@ theorem check_takeArgs {I : Var → Bool} {P : Var → Prop} :
       | false =>
         right
         have := hc x hi
-        simp [argVars, List.count_cons] at this
+        simp [argVars] at this
         omega
     obtain ⟨Γ₁, htake, he₁, h₁⟩ := shape_take h hx (hp x (by simp [argVars]))
     have hpre : ∀ y, I y = false →
@@ -250,7 +255,7 @@ theorem check_takeArgs {I : Var → Bool} {P : Var → Prop} :
       intro y hy
       have := hc y hy
       by_cases he : y = x
-      · subst he; simp [hy, argVars, List.count_cons] at this ⊢; omega
+      · subst he; simp [hy, argVars] at this ⊢; omega
       · have hxy : (x == y) = false := beq_eq_false_iff_ne.mpr (fun h => he h.symm)
         simp [he, argVars, List.count_cons, hxy] at this ⊢; exact this
     obtain ⟨Γ', h1, h2, h3⟩ := check_takeArgs as h₁ hpre
@@ -259,7 +264,7 @@ theorem check_takeArgs {I : Var → Bool} {P : Var → Prop} :
     · simp only [Ctx.takeArgs, Ctx.takeArg, htake]; exact h1
     · by_cases he : y = x
       · subst he
-        cases hi : I y <;> simp [hi, argVars, List.count_cons] <;> omega
+        cases hi : I y <;> simp [argVars] <;> omega
       · have hxy : (x == y) = false := beq_eq_false_iff_ne.mpr (fun h => he h.symm)
         simp [he, argVars, List.count_cons, hxy]
 
@@ -283,7 +288,7 @@ theorem check_takeVars {I : Var → Bool} {P : Var → Prop} :
     · by_cases he : y = x
       · subst he
         have hc : xs.count y = 0 := List.count_eq_zero.mpr hn.1
-        cases hi : I y <;> simp [hi, List.count_cons, hc]
+        cases hi : I y <;> simp [hc]
       · have hxy : (x == y) = false := beq_eq_false_iff_ne.mpr (fun h => he h.symm)
         simp [he, List.count_cons, hxy]
 
@@ -297,7 +302,7 @@ theorem shape_closed {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var �
     | cons y ys =>
       have := htok.count y
       rw [h.tokens, hz] at this
-      simp [List.count_cons] at this
+      simp at this
   subst hnil
   have : Γ.total = 0 := by rw [htok.total]; rfl
   simp [Ctx.closed, this, h.rset, mapIsEmpty]
@@ -315,8 +320,8 @@ theorem drops_eq (cap : List Var) : ∀ live : List Var,
   | [] => rfl
   | x :: xs => by
     by_cases h : x ∈ cap
-    · simp [drops, h, drops_eq cap xs, List.filter_cons]
-    · simp [drops, h, drops_eq cap xs, List.filter_cons]
+    · simp [drops, h, drops_eq cap xs]
+    · simp [drops, h, drops_eq cap xs]
 
 /-- The variables `moveCopies` increments. -/
 def moveVars (seen : List Var) : List Arg → List Var
@@ -372,11 +377,10 @@ theorem moveVars_count : ∀ (seen : List Var) (as : List Arg) (y : Var),
           hx, not_false_eq_true, and_self, beq_self_eq_true] at ih₂ ⊢
         omega
       · have hxy : (x == y) = false := beq_eq_false_iff_ne.mpr he
-        simp only [hxy, Bool.false_eq_true, ↓reduceIte, List.mem_cons, Ne.symm he, false_or,
-          not_or] at ih₂ ⊢
+        simp only [hxy, Bool.false_eq_true, ↓reduceIte, List.mem_cons, Ne.symm he, false_or] at ih₂ ⊢
         by_cases hy : y ∈ seen
         · simp [hy] at ih₂ ⊢; omega
-        · simp [hy, Ne.symm he] at ih₂ ⊢; omega
+        · simp [hy] at ih₂ ⊢; omega
   | seen, .lit _ :: as, y => moveVars_count seen as y
   | seen, .erased :: as, y => moveVars_count seen as y
 
@@ -466,7 +470,7 @@ theorem canonical_transfer {Γ : Ctx} {Δ : JCtx} {live : List Var} {joins : Joi
     have hl : x ∈ live := hargs x (heapArgs_sub imm args x (moveVars_sub _ _ x hx))
     refine ⟨?_, hl⟩
     cases hi : Γ.isImm x
-    · right; simp [hl, hi]
+    · right; simp [hl]
     · left; rfl
   intro Γ₁ h₁
   apply check_decs _ (h.nodup.filter _) h₁
@@ -474,7 +478,7 @@ theorem canonical_transfer {Γ : Ctx} {Δ : JCtx} {live : List Var} {joins : Joi
     have hl : x ∈ live := (List.mem_filter.mp hx).1
     refine ⟨?_, hl⟩
     cases hi : Γ.isImm x
-    · right; simp [hl, hi] <;> omega
+    · right; simp [hl] <;> omega
     · left; rfl
   intro Γ₂ h₂
   apply hk Γ₂ _ h₂
@@ -489,17 +493,17 @@ theorem canonical_transfer {Γ : Ctx} {Δ : JCtx} {live : List Var} {joins : Joi
   · by_cases hc : y ∈ C
     · have hin : y ∈ C ++ imm := List.mem_append_left _ hc
       simp only [hin, not_true_eq_false, false_and, ↓reduceIte] at hmc
-      simp [hl, hc, hin, hy]
+      simp [hl, hc]
       omega
     · have hin : y ∉ C ++ imm := by simp [hc, hyimm]
       by_cases hh : y ∈ argVars (heapArgs imm args)
       · have hpos : 0 < (argVars (heapArgs imm args)).count y := List.count_pos_iff.mpr hh
         simp only [hin, not_false_eq_true, hh, and_self, ↓reduceIte] at hmc
-        simp [hl, hc, hyimm, hh, hy]
+        simp [hl, hc, hyimm, hh]
         omega
       · have hz : (argVars (heapArgs imm args)).count y = 0 := List.count_eq_zero.mpr hh
         simp only [hh, and_false, ↓reduceIte] at hmc
-        simp [hl, hc, hyimm, hh, hy]
+        simp [hl, hc, hyimm, hh]
         omega
   · have ha : (argVars args).count y = 0 :=
       List.count_eq_zero.mpr (fun hm => hl (hargs y hm))
@@ -692,6 +696,10 @@ theorem Canon.setCtor (h : Canon Γ Δ live joins imm arities) (x : Var) (key : 
 theorem Canon.setProj (h : Canon Γ Δ live joins imm arities) (x y : Var) (key : Key.CtorKey) (idx : Nat) :
     Canon (Γ.setProj x y key idx) Δ live joins imm arities :=
   ⟨h.shape.setProj x y key idx, h.immSub, h.immIn, h.jctx, h.capIn, h.arity, h.nodup⟩
+
+theorem Canon.markDun (h : Canon Γ Δ live joins imm arities) (x : Var) (d : Bool) :
+    Canon (Γ.markDun x d) Δ live joins imm arities :=
+  ⟨h.shape.markDun x d, h.immSub, h.immIn, h.jctx, h.capIn, h.arity, h.nodup⟩
 
 end
 

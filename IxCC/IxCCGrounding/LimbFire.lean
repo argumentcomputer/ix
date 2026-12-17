@@ -112,18 +112,6 @@ def boolSortB : Bool :=
   | some (.indInfo cv _) => cv.levelParams.isEmpty && cv.type == .sort (.succ .zero)
   | _ => false
 
-def uint64BasisB (tk : TowKeys) : Bool :=
-  (match env.find? tk.ty with
-    | some ci => ci.toConstantVal.levelParams.isEmpty &&
-        ci.toConstantVal.type == .sort (.succ .zero)
-    | none => false) &&
-  (match env.find? tk.ofNat with
-    | some ci =>
-      ci.toConstantVal.levelParams.isEmpty &&
-      match ci.toConstantVal.type with
-      | .forallE (.const kN []) (.const kU []) _ => kN == natName && kU == tk.ty
-      | _ => false
-    | none => false)
 
 def prodCtorTyB (lk : LimbKeys) : Bool :=
   match env.find? lk.prodMk with
@@ -438,7 +426,7 @@ end CheckSound
 
 section Fire
 
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env} {p : Program}
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {strict : Bool} {M : Model V env} {p : Program}
   {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
 
 /-- **`divWide64`'s 4th proof argument is `pt`**, from `M.graded` and `Fits` (exact mirror of
@@ -486,7 +474,7 @@ theorem relV_asBool (hcv : CvalParams M) (hB : BoolBasis env)
     (hBT : ∀ c, p.known.boolTrue = some c → κ c = boolTrueName)
     (hBF : ∀ c, p.known.boolFalse = some c → κ c = boolFalseName)
     {v : Value} {X : V} {b : Bool}
-    (hv : RelV M p κ lpsOf S Ok v X) (hb : p.asBool? v = some b) (φ : LevelParam → Nat) :
+    (hv : RelVS strict M p κ lpsOf S Ok v X) (hb : p.asBool? v = some b) (φ : LevelParam → Nat) :
     X = boolSet M φ b := by
   unfold Program.asBool? at hb
   split at hb
@@ -519,7 +507,7 @@ theorem relV_boolValue (hB : BoolBasis env)
     (hBT : ∀ c, p.known.boolTrue = some c → S c ∧ lpsOf c = [] ∧ κ c = boolTrueName)
     (hBF : ∀ c, p.known.boolFalse = some c → S c ∧ lpsOf c = [] ∧ κ c = boolFalseName)
     {b : Bool} {v : Value} (hv : p.boolValue b = .ok v) (φ : LevelParam → Nat) :
-    RelV M p κ lpsOf S Ok v (boolSet M φ b) := by
+    RelVS strict M p κ lpsOf S Ok v (boolSet M φ b) := by
   unfold Program.boolValue at hv
   cases b with
   | true =>
@@ -533,7 +521,7 @@ theorem relV_boolValue (hB : BoolBasis env)
       obtain ⟨hSc, hl0, hkc⟩ := hBT c hc
       obtain ⟨cvT, hfT, -, -⟩ := hB.bTrue
       have hlv : LvAt φ (lpsOf c) [] := by rw [hl0]; intro i q h; simp at h
-      have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+      have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
         (c := c) (ls := []) (ps := []) (fs := []) (φ := φ) (Ps := []) (Fs := [])
         (ρ := fun _ => empty) hSc hlv (by rw [hkc]; exact hfT) rfl rfl .nil .nil .nil (.inl hl0)
       simpa [boolSet, hkc] using h
@@ -548,7 +536,7 @@ theorem relV_boolValue (hB : BoolBasis env)
       obtain ⟨hSc, hl0, hkc⟩ := hBF c hc
       obtain ⟨cvF, hfF, -, -⟩ := hB.bFalse
       have hlv : LvAt φ (lpsOf c) [] := by rw [hl0]; intro i q h; simp at h
-      have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+      have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
         (c := c) (ls := []) (ps := []) (fs := []) (φ := φ) (Ps := []) (Fs := [])
         (ρ := fun _ => empty) hSc hlv (by rw [hkc]; exact hfF) rfl rfl .nil .nil .nil (.inl hl0)
       simpa [boolSet, hkc] using h
@@ -564,10 +552,10 @@ theorem relV_mkProd (hcv : CvalParams M) {lk : LimbKeys} (hPC : ProdCtorTyStored
     (hfB : env.find? (κ cB) = some ciB) (hlB : ciB.toConstantVal.levelParams = [])
     (htB : ciB.toConstantVal.type = .sort (.succ .zero))
     {va vb v : Value} {Xa Xb : V} (φ : LevelParam → Nat)
-    (hva : RelV M p κ lpsOf S Ok va Xa) (hvb : RelV M p κ lpsOf S Ok vb Xb)
+    (hva : RelVS strict M p κ lpsOf S Ok va Xa) (hvb : RelVS strict M p κ lpsOf S Ok vb Xb)
     (hXa : Xa ∈ˢ M.cval (κ cA) φ) (hXb : Xb ∈ˢ M.cval (κ cB) φ)
     (hmk : p.mkProd? cA cB va vb = some v) :
-    RelV M p κ lpsOf S Ok v
+    RelVS strict M p κ lpsOf S Ok v
       (prodV M lk.prodMk cvP.levelParams φ (M.cval (κ cA) φ) (M.cval (κ cB) φ) Xa Xb) := by
   obtain ⟨cvP', p0, p1, mb1, mb2, mb3, mb4, hfP', hlpP', htyP'⟩ := hPC
   rw [hfP] at hfP'
@@ -607,13 +595,13 @@ theorem relV_mkProd (hcv : CvalParams M) {lk : LimbKeys} (hPC : ProdCtorTyStored
         (.cons (hU p1 _) hB1
           (.cons (.bvar (i := 1)) hXa
             (.cons (.bvar (i := 1)) hXb .nil)))
-    have hRelA : RelSlot M p κ lpsOf S Ok (.val (.irr (some (.const cA [])) [] []))
+    have hRelA : RelSlotS strict M p κ lpsOf S Ok (.val (.irr (some (.const cA [])) [] []))
         (M.cval (κ cA) φ) :=
       .val (.irr (φ := φ) (lps := []) (σ := []) (ρk := fun _ => empty) (e := .const (κ cA) [])
         (by intro i q h; simp at h) .nil
         (.const rfl (by intro _ _ _ h; simp at h))
         ((den_const0 hfA hlA).mpr rfl))
-    have hRelB : RelSlot M p κ lpsOf S Ok (.val (.irr (some (.const cB [])) [] []))
+    have hRelB : RelSlotS strict M p κ lpsOf S Ok (.val (.irr (some (.const cB [])) [] []))
         (M.cval (κ cB) φ) :=
       .val (.irr (φ := φ) (lps := []) (σ := []) (ρk := fun _ => empty) (e := .const (κ cB) [])
         (by intro i q h; simp at h) .nil
@@ -630,7 +618,7 @@ theorem relV_mkProd (hcv : CvalParams M) {lk : LimbKeys} (hPC : ProdCtorTyStored
         · by_cases h01 : q = p0
           · simp [Level.substFn, Level.eval, h01]
           · simp [Level.substFn, Level.eval]
-    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+    have hCon := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
       (c := cPM) (ls := [0, 0])
       (ps := [.val (.irr (some (.const cA [])) [] []), .val (.irr (some (.const cB [])) [] [])])
       (fs := [va, vb]) (φ := fun _ => 0) (cvC := cvP) (np := 2) (nf := 2)
@@ -645,7 +633,7 @@ theorem limbFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
     (hgr : GradedLaw M.cval env) (hN : NatBasis env) {aux : LimbAuxKeys}
     (hLF : LimbFacts p env κ lpsOf S aux)
     (hOkPM : ∀ c, p.known.prodMk = some c → Ok c [0, 0]) :
-    LimbFires M p κ lpsOf S Ok := by
+    LimbFiresS strict M p κ lpsOf S Ok := by
   intro c op thm hSc hr
   obtain ⟨hHead, hE, hB, hBS, hBN, hCN, hLog, hPC, hDivPf, tk, hW, hU64, hPins, hStmt⟩ :=
     hLF c op thm hSc hr
@@ -679,7 +667,7 @@ theorem limbFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
           have hresLt : (if x == 0 then 64 else 63 - Nat.log2 x) < Width.size .w64 := by
             split <;> (simp only [Width.size, Width.bits]; omega)
           simp only [List.foldl_cons, List.foldl_nil]
-          change RelV M p κ lpsOf S Ok v (app (M.cval (κ c) φ) (towV M tk 64 size64 φ x))
+          change RelVS strict M p κ lpsOf S Ok v (app (M.cval (κ c) φ) (towV M tk 64 size64 φ x))
           rw [clz64_accel M hL.nat_accel hN hB hE hBr hCN hLog hStmt φ hxs]
           exact relV_mkWord hL.nat_accel hN hgr hBr hT hW.pins hW.inS hresLt hmk φ
     · simp [Program.limbValue] at hlv
@@ -738,11 +726,11 @@ theorem limbFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
                       omega
                     have hkU64 : κ cU64 = tk.ty := hPins.uint64 cU64 hcU
                     simp only [List.foldl_cons, List.foldl_nil]
-                    change RelV M p κ lpsOf S Ok v
+                    change RelVS strict M p κ lpsOf S Ok v
                       (app (app (M.cval (κ c) φ) (towV M tk 64 size64 φ x)) (towV M tk 64 size64 φ y))
                     rw [mulWide64_accel M hL.nat_accel hN hE hBr hfP hlP2 hStmt φ hxs hys]
-                    have hRelLo := relV_mkWord (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hloLt hlo φ
-                    have hRelHi := relV_mkWord (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hhiLt hhi φ
+                    have hRelLo := relV_mkWord (strict := strict) (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hloLt hlo φ
+                    have hRelHi := relV_mkWord (strict := strict) (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hhiLt hhi φ
                     have hLoMem := towV_mem_of_ofNat M hL.nat_accel hN hE hBr hU64 φ hloLt
                     have hHiMem := towV_mem_of_ofNat M hL.nat_accel hN hE hBr hU64 φ hhiLt
                     have hP := relV_mkProd hL.cval_params hPC hfP hPins.prodMk hOkPM
@@ -823,12 +811,12 @@ theorem limbFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
                               (towV M tk 64 size64 φ ((hi * size64 + lo) / d))
                               (towV M tk 64 size64 φ ((hi * size64 + lo) % d)) := by
                             simpa using hAcc
-                          change RelV M p κ lpsOf S Ok v
+                          change RelVS strict M p κ lpsOf S Ok v
                             (([towV M tk 64 size64 φ hi, towV M tk 64 size64 φ lo,
                                towV M tk 64 size64 φ d] ++ [pt]).foldl app (M.cval (κ c) φ))
                           rw [hFoldEq]
-                          have hRelQ := relV_mkWord (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hqLt hq φ
-                          have hRelR := relV_mkWord (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hrLt hr0 φ
+                          have hRelQ := relV_mkWord (strict := strict) (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hqLt hq φ
+                          have hRelR := relV_mkWord (strict := strict) (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hrLt hr0 φ
                           have hQMem := towV_mem_of_ofNat M hL.nat_accel hN hE hBr hU64 φ hqLt
                           have hRMem := towV_mem_of_ofNat M hL.nat_accel hN hE hBr hU64 φ hrLt
                           have hP := relV_mkProd hL.cval_params hPC hfP hPins.prodMk hOkPM
@@ -888,13 +876,13 @@ theorem limbFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
                           have hloLt : (x + y + cb.toNat) % size64 < size64 := hModLt _
                           have hkU64 : κ cU64 = tk.ty := hPins.uint64 cU64 hcU
                           have hkBool : κ cBool = boolKey := hPins.bool cBool hcB
-                          change RelV M p κ lpsOf S Ok v
+                          change RelVS strict M p κ lpsOf S Ok v
                             ([towV M tk 64 size64 φ x, towV M tk 64 size64 φ y,
                               boolSet M φ cb].foldl app (M.cval (κ c) φ))
                           rw [addCarry64_accel M hL.nat_accel hN hB hE hBr hBN hfP hlP2 hStmt φ
                             hxs hys cb]
-                          have hRelLo := relV_mkWord (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hloLt hlo φ
-                          have hRelCar := relV_boolValue (M := M) (Ok := Ok) hB hPins.boolTrue hPins.boolFalse hcar φ
+                          have hRelLo := relV_mkWord (strict := strict) (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hloLt hlo φ
+                          have hRelCar := relV_boolValue (strict := strict) (M := M) (Ok := Ok) hB hPins.boolTrue hPins.boolFalse hcar φ
                           have hLoMem := towV_mem_of_ofNat M hL.nat_accel hN hE hBr hU64 φ hloLt
                           have hCarMem := boolLit_mem M hB φ (decide (size64 ≤ x + y + cb.toNat))
                           have hP := relV_mkProd hL.cval_params hPC hfP hPins.prodMk hOkPM
@@ -967,13 +955,13 @@ theorem limbFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)
                             split <;> omega
                           have hkU64 : κ cU64 = tk.ty := hPins.uint64 cU64 hcU
                           have hkBool : κ cBool = boolKey := hPins.bool cBool hcB
-                          change RelV M p κ lpsOf S Ok v
+                          change RelVS strict M p κ lpsOf S Ok v
                             ([towV M tk 64 size64 φ x, towV M tk 64 size64 φ y,
                               boolSet M φ bb].foldl app (M.cval (κ c) φ))
                           rw [subBorrow64_accel M hL.nat_accel hN hB hE hBr hBN hCN hfP hlP2 hStmt φ
                             hxs hys bb]
-                          have hRelLo := relV_mkWord (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hdiffLt hlo φ
-                          have hRelBor := relV_boolValue (M := M) (Ok := Ok) hB hPins.boolTrue hPins.boolFalse hbor φ
+                          have hRelLo := relV_mkWord (strict := strict) (Ok := Ok) hL.nat_accel hN hgr hBr hT hW.pins hW.inS hdiffLt hlo φ
+                          have hRelBor := relV_boolValue (strict := strict) (M := M) (Ok := Ok) hB hPins.boolTrue hPins.boolFalse hbor φ
                           have hLoMem := towV_mem_of_ofNat M hL.nat_accel hN hE hBr hU64 φ hdiffLt
                           have hBorMem := boolLit_mem M hB φ (decide (x < y + bb.toNat))
                           have hP := relV_mkProd hL.cval_params hPC hfP hPins.prodMk hOkPM

@@ -27,11 +27,13 @@ def dir : System.FilePath := fixtures / "src-sortpoly"
 relevant parameter of a type-polymorphic callee. -/
 def typeRoot : String := "SortPoly.typeArg"
 
-/-- The pack's environment and sidecar. -/
+/-- The pack's environment and auto-discovered hints. -/
 def pack : IO (IxCC.Ixon.V3.Env × Hints) := do
-  let bytes ← IO.FS.readBinFile (dir / "sortpoly.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "sortpoly.equations.json")))
-  return (← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes), ← IO.ofExcept (Hints.ofK1Json json))
+  let ixe := dir / "sortpoly.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  return (env, { roots, proposals := AutoHints.discover env Pins.fixed })
 
 /-- The native value of each root. -/
 def native : String → Option (Nat → Nat)

@@ -207,7 +207,9 @@ theorem skipDefinition_eq : skipDefinition = (fun _ => ()) <$> getDefinition := 
   congr 1; funext flags
   split
   · simp only [map_throw, throw_bind]
-  · cases DefAsserts.ofCode? (flags >>> 4) with
+  · simp only [map_bind]
+    congr 1; funext ext
+    cases DefAsserts.ofCodes? (flags >>> 4) ext with
     | none => simp only [map_throw]
     | some asserts =>
       cases unpackDefKindSafety (flags &&& 15)

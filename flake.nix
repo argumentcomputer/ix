@@ -92,6 +92,7 @@
             ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
             ./tools/formal-aiur.keys
             ./tools/ixvm-c.pin.json
+            ./tools/frontend.certified-bindings.json
           ];
           # Rust format, host-admission and kernel-boundary tests include
           # immutable fixtures that cleanCargoSource does not retain by extension.
@@ -115,14 +116,15 @@
           # `.cargo/config.toml` selects `-Ctarget-cpu=native`.
           #
           # crane keeps that config file in the source, so the sandboxed build
-          # overrides it with one fixed baseline. x86-64-v3 (AVX2) runs on any
-          # x86-64 machine from the last decade; x86-64-v4 would need AVX-512,
-          # which most current Intel client CPUs lack. Every machine builds the
-          # same store path, so local builds can substitute CI's from Cachix.
+          # overrides it with one fixed baseline: `x86_64-modern` (Broadwell
+          # 2014+ / Zen 1 2017+, adding ADX, AES-NI, and PCLMULQDQ to AVX2/BMI2
+          # without requiring AVX-512, which most Intel client CPUs lack). Every
+          # machine builds the same store path, so local builds can substitute
+          # CI's from Cachix.
           craneArgs =
             pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
-              # Environment form of the `build.rustflags` key the config file sets
-              CARGO_BUILD_RUSTFLAGS = "-Ctarget-cpu=x86-64-v3";
+              # Environment form of the `build.rustflags` key the config file sets (`x86_64-modern`)
+              CARGO_BUILD_RUSTFLAGS = "-Ctarget-cpu=x86-64-v3 -Ctarget-feature=+adx,+aes,+pclmulqdq";
             }
             // {
               inherit src;
@@ -183,9 +185,10 @@
               (withoutIxcc (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.)))
               ./IxCK/lake-manifest.json
               ./IxCK/lean-toolchain
-              # The pinned verifying keys and compiled-IxVM provenance pin `FormalAiurKeys` embeds.
+              # The pinned verifying keys, compiled-IxVM pin, and frontend allowlist `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
               ./tools/ixvm-c.pin.json
+              ./tools/frontend.certified-bindings.json
               # The multi-hop outer-key digest manifest `FormalTiling2Keys` embeds.
               ./tools/ep1-tiling2/manifest.json
             ];
@@ -281,13 +284,11 @@
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
               substituteInPlace Main.lean \
-                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
-                --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
-                --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
+                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
               substituteInPlace Ix/Cli/LegacyCmd.lean \
                 --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
-                --replace-fail 'Ix.Cli.AiurStages.compressCmd' '_root_.compressCmd' \
-                --replace-fail '    Ix.Cli.AiurStages.runStagesCmd;' ""
+                --replace-fail 'Ix.Cli.AiurStages.legacyCompressCmd' 'Ix.Cli.CompressCmd.legacyCompressBaseCmd' \
+                --replace-fail 'Ix.Cli.AiurStages.runStagesCmd,' ""
             '';
             # The packaged targets must not import Mathlib or CertiFriProofs,
             # whose builds `lakeDeps` stubs: Lake would compile them here, for
@@ -357,7 +358,7 @@
                 [ -x "$f" ] || continue
                 makeWrapper "$f" "$out/bin/$(basename "$f")" \
                   --set LEAN_SYSROOT "${lean}" \
-                  --set LEAN_PATH "${
+                  --suffix LEAN_PATH : "${
                     pkgs.lib.concatStringsSep ":" (
                       [
                         "${drv}/.lake/build/lib/lean"
@@ -451,6 +452,7 @@
                   ./IxCK/Host
                   ./IxCK/Resource
                   ./IxCK/Resource.lean
+                  ./IxCK/Source
                 ];
               }
             }/. $out/IxCK/
@@ -486,6 +488,11 @@
             lean_lib IxCK.Resource where
               roots := #[`IxCK.Resource]
               globs := #[.andSubmodules `IxCK.Resource]
+
+            @[default_target]
+            lean_lib IxCK.Source where
+              roots := #[`IxCK.Source.Asserts, `IxCK.Source.AssertsAttr]
+              globs := #[.submodules `IxCK.Source]
             LAKEFILE
           '';
           ixckPkg = lake2nix.mkLakeDerivation {
@@ -494,14 +501,19 @@
             buildLibrary = false;
             buildPhase = ''
               runHook preBuild
-              lake build IxCK.Kernel IxCK.Ixon IxCK.Host IxCK.Resource \
-                IxCK.Kernel:static IxCK.Ixon:static IxCK.Host:static IxCK.Resource:static
+              lake build IxCK.Kernel IxCK.Ixon IxCK.Host IxCK.Resource IxCK.Source \
+                IxCK.Kernel:static IxCK.Ixon:static IxCK.Host:static IxCK.Resource:static IxCK.Source:static
               runHook postBuild
             '';
           };
           ixccSrc = pkgs.lib.fileset.toSource {
             root = ./IxCC;
-            fileset = pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./IxCC);
+            fileset = pkgs.lib.fileset.unions [
+              (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./IxCC))
+              # `IxCCTests.X86.ReferenceModelTests` (imported by `IxCCTests.Checks`)
+              # reads `docs/x86-reference-model.json` at elaboration time.
+              ./IxCC/docs/x86-reference-model.json
+            ];
           };
           ixccManifest = builtins.fromJSON (builtins.readFile ./IxCC/lake-manifest.json);
           ixccLakeDeps = lake2nix.buildDeps {

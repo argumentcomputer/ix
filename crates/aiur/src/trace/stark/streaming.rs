@@ -1609,11 +1609,44 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   /// lane, with a backend over the same trace plan.
   pub fn prepare_host(
     &self,
-    record: Execution<B>,
+    mut record: Execution<B>,
     entry: &str,
     args: &[B::Element],
   ) -> Result<HostPrepared<B>, String> {
     let parts = self.prepare_host_parts(&record, Some((entry, args)), true)?;
+    let num_functions = self.plan.artifact.functions.len();
+    let mut keep_tables = vec![false; num_functions];
+    let mut keep_rom_widths = rustc_hash::FxHashSet::default();
+    for ci in 0..self.members.len() {
+      if !parts.generated[ci] && parts.rows[ci] > 0 {
+        for &f in &self.members[ci] {
+          self.plan.fills[f].host_lookup_requirements(
+            num_functions,
+            &mut keep_tables,
+            &mut keep_rom_widths,
+          );
+          self.plan.depth.fills[self.plan.members[f]]
+            .host_lookup_tables(&mut keep_tables);
+        }
+      }
+    }
+    if record.queries.tables.iter().any(|t| t.refs.is_some())
+      && let Some(ref_plan) = self.plan.program.ref_plan()
+    {
+      for frefs in ref_plan.functions.iter().flatten() {
+        for aliases in &frefs.aliases {
+          for &alias in aliases {
+            if let Some(flag) = keep_tables.get_mut(alias) {
+              *flag = true;
+            }
+          }
+        }
+      }
+    }
+    let _freed_queries = record.queries.drop_indexes(&keep_tables);
+    let _freed_memory = record
+      .memory
+      .compact_for_proving(self.plan.program.field, &keep_rom_widths);
     Ok(HostPrepared {
       record,
       entry: entry.to_owned(),

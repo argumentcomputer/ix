@@ -90,6 +90,13 @@ def entry (i : Nat) : Nat :=
 end ByteArrayFixture
 "
 
+def aliasSource : String := "namespace AliasFixture
+
+def entry (n : Nat) : Nat := ((Array.mkEmpty 4 : Array Nat).push n).size
+
+end AliasFixture
+"
+
 def elaborate (dir : System.FilePath) (file : String) (text : String) : IO Environment := do
   let path := dir / file
   IO.FS.writeFile path text
@@ -139,6 +146,13 @@ def suite : IO LSpec.Spec := do
       (`Array.getD, `IxArrayEquations.Array_getD),
       (`Array.getInternal, `IxArrayEquations.Array_getInternal),
       (`Array.setIfInBounds, `IxArrayEquations.Array_setIfInBounds)]
+    let aliasEnv ← elaborate dir "Alias.lean" aliasSource
+    let aliasReached :=
+      Ix.Compile.ArrayEquations.reachedOutsideTheorems aliasEnv [`AliasFixture.entry]
+    let (_, aliasClosed, _, _) ←
+      Ix.Compile.Equations.close aliasEnv [`AliasFixture.entry] (words := true)
+    let aliasProposals :=
+      (Ix.Compile.Equations.theorems (aliasClosed.map (·.1))).filter (·.kind == "array")
     let env ← elaborate dir "Array.lean" arraySource
     let (_, closed, _, failed) ← Ix.Compile.Equations.close env [`ArrayFixture.entry] (words := true)
     let (_, closedOff, _, _) ← Ix.Compile.Equations.close env [`ArrayFixture.entry]
@@ -185,6 +199,13 @@ def suite : IO LSpec.Spec := do
           and propose their stored equations: {baProposals.map (·.subject)}"
         (baExpected.all fun (op, thm) => baReached.contains op &&
           baProposals.any fun t => t.subject == op && t.theorem == thm)
+      itBool s!"`Array.mkEmpty` is declared as `Array.emptyWithCapacity` is, and reaching it reaches \
+          and proposes that operation's equation: {aliasReached.toList}"
+        (Ix.Compile.ArrayEquations.operationOf? aliasEnv `Array.mkEmpty ==
+            some `Array.emptyWithCapacity &&
+          aliasReached.contains `Array.emptyWithCapacity && !aliasReached.contains `Array.mkEmpty &&
+          aliasProposals.any fun t => t.subject == `Array.emptyWithCapacity &&
+            t.theorem == `IxArrayEquations.Array_emptyWithCapacity)
       itBool "a closure without arrays gets no `array` proposal"
         (!(kinds (plainClosed.map (·.1))).contains "array" &&
           !(kinds (wordClosed.map (·.1))).contains "array")

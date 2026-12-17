@@ -62,7 +62,7 @@ theorem prologue_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes 
         (inFrame core' (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0)) 0
           (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
             (offsetOf l fr.label fr.pos codes) :: m.returns)) holes' m' ∧
-      Match S W { s with regs := regs', stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
+      Match S W { s with regs := regs', xmms := X86.Xmms.empty, stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
           below.map (·.1)) } m' holes' callee (calleeAct S g gf gl a.sp m.core)
         (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label)) (offsetOf l fr.label fr.pos codes))
         ((Xl.suspend fr s.regs (S.env.clobbers g) rets.length, { a with regs := m.core.readReg }, ret) :: below) := by

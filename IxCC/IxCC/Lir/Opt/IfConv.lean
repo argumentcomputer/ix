@@ -261,8 +261,9 @@ def verifyArmMatches (F : Func) (b start join : Label) (commonRes? : Option Sem.
         | _, _ => false
   arm.join == join && go start arm.steps
 
-/-- Decidable soundness check for diamond if-conversion at block `b` with arms `armT, armF`. -/
-def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg) : Bool :=
+/-- `ifConvDiamondOk` given the registers available at each block entry (`computeAvail F`). -/
+def ifConvDiamondOkWith (avail : Array (List VReg)) (F : Func) (b : Label) (armT armF : DiamondArm)
+    (off : VReg) : Bool :=
   match F.blocks[b]? with
   | none => false
   | some blk =>
@@ -270,7 +271,6 @@ def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
       | .br _ _ a bArg eT eF =>
           let join := armT.join
           let n := F.blocks.size
-          let avail := computeAvail F
           let commonRes? := armT.failRes?.orElse fun _ => armF.failRes?
           let armTDefs := armT.defs
           let armFDefs := armF.defs
@@ -343,6 +343,10 @@ def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
                 (fLbls.contains u || uUses.all fun x => !armFDefs.contains x)
       | _ => false
 
+/-- Decidable soundness check for diamond if-conversion at block `b` with arms `armT, armF`. -/
+def ifConvDiamondOk (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg) : Bool :=
+  ifConvDiamondOkWith (computeAvail F) F b armT armF off
+
 /-! ## Emitting speculative arm statements + branchless `select` + predicated guard -/
 
 /-- Emit a pure total limb operation computing `(x, flag)` where `flag ≠ 0 ↔ (o.eval a b).2 = true`. -/
@@ -380,6 +384,17 @@ def emitSpeculativeArm (armDefs : Src.NatSet) (off shiftMul : Nat) (arm : Diamon
             let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v fReg))
             (acc ++ bodyShifted ++ [gSt, orSt], .v orReg, nextReg + 2)
 
+/-- Select-merge fold step for one join parameter pair `(at_, af_)`: collapses identical arms
+and constant-condition `select`s directly without emitting a `.select` statement. -/
+def selStep (c : Cond) (w : Width) (a bArg : Arg)
+    (acc : List Stmt × List Arg × VReg) (pair : Arg × Arg) : List Stmt × List Arg × VReg :=
+  let (ss, out, fr) := acc
+  let (at_, af_) := pair
+  if at_ == af_ then (ss, at_ :: out, fr)
+  else match a, bArg with
+    | .imm va, .imm vb => (ss, (if c.holds w va vb then at_ else af_) :: out, fr)
+    | _, _ => (ss ++ [.assign fr (.select c w a bArg at_ af_)], .v fr :: out, fr + 1)
+
 /-- Build the if-converted function for validated diamond `(b, armT, armF)`. -/
 def buildIfConvFunc (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg) : Func :=
   let blk := F.blocks[b]!
@@ -394,9 +409,7 @@ def buildIfConvFunc (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
       let argsT := armT.joinArgs.map (loopMapArg armTDefs off 1)
       let argsF := armF.joinArgs.map (loopMapArg armFDefs off 2)
       let (selStmts, selArgsRev, fr3) : List Stmt × List Arg × VReg :=
-        (argsT.zip argsF).foldl (init := ([], [], fr2)) fun (ss, out, fr) (at_, af_) =>
-          if at_ == af_ then (ss, at_ :: out, fr)
-          else (ss ++ [.assign fr (.select c w a bArg at_ af_)], .v fr :: out, fr + 1)
+        (argsT.zip argsF).foldl (selStep c w a bArg) ([], [], fr2)
       let selArgs := selArgsRev.reverse
       let commonRes? := armT.failRes?.orElse fun _ => armF.failRes?
       match commonRes? with
@@ -435,8 +448,11 @@ def buildIfConvFunc (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
           { F with blocks := (before ++ [blk', hopBlk] ++ after ++ [failBlk]).toArray }
   | _ => F
 
-/-- Apply diamond if-conversion at `(fi, b)` if all soundness preconditions hold. -/
-def ifConvDiamondSite (p : Program) (fi : FunId) (b : Label) : Option Program :=
+/-- Apply diamond if-conversion at `(fi, b)` if all soundness preconditions hold, with `avail F` as
+the registers available at each block entry of the function `F` at `fi` (checked by
+`checkAvailMap` inside `ifConvDiamondOkWith`). -/
+def ifConvDiamondSiteWith (avail : Func → Array (List VReg)) (p : Program) (fi : FunId) (b : Label) :
+    Option Program :=
   match p.funcs[fi]? with
   | none => none
   | some F =>
@@ -448,12 +464,17 @@ def ifConvDiamondSite (p : Program) (fi : FunId) (b : Label) : Option Program :=
               match extractDiamondArm F b b 5 eT.target, extractDiamondArm F b b 5 eF.target with
               | some armT, some armF =>
                   let off := nextFreshVReg F
-                  if ifConvDiamondOk F b armT armF off then
+                  if ifConvDiamondOkWith (avail F) F b armT armF off then
                     let F' := buildIfConvFunc F b armT armF off
                     some { p with funcs := p.funcs.set! fi F' }
                   else none
               | _, _ => none
           | _ => none
+
+/-- Apply diamond if-conversion at `(fi, b)` if all soundness preconditions hold, computing the
+available registers (`computeAvail`). -/
+def ifConvDiamondSite (p : Program) (fi : FunId) (b : Label) : Option Program :=
+  ifConvDiamondSiteWith computeAvail p fi b
 
 /-- Checked single-site diamond if-conversion preserving `WellFormed`. -/
 def ifConvDiamondSiteChecked (p : Program) (fi : FunId) (b : Label) : Program × Bool :=
@@ -521,7 +542,8 @@ def findIfConvDiamondSite (F : Func) : Option Label :=
       if loopCands.isEmpty then none
       else
         let off := nextFreshVReg F
+        let avail := computeAvail F
         loopCands.findSome? fun (b, armT, armF) =>
-          if ifConvDiamondOk F b armT armF off then some b else none
+          if ifConvDiamondOkWith avail F b armT armF off then some b else none
 
 end IxCC.Lir.Opt

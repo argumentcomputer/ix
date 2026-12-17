@@ -124,11 +124,11 @@ theorem WalkProg.hyp (H : WalkProg P Q Valid) : Hyp P Q Valid noXc where
       · have hl' : ws.length = gd'.ps.length := by rw [hwk.1, hvl, hl]
         refine (SimUpTo.later fun m hm => walked_body H (hlow m (by omega)).1 (hlow m (by omega)).2.1 hwk
           (of_pw hvs) hl).congr (fun k => ?_) (fun k => ?_)
-        · simp only [Result.ofOption, Result.bind_ok, callVal, hl, if_true]
-        · rw [hQ]; simp only [Result.ofOption, Result.bind_ok, callVal, hl', if_true]
+        · simp only [Result.ofOption, Result.bind_ok, callVal, hl, ite_true]
+        · rw [hQ]; simp only [Result.ofOption, Result.bind_ok, callVal, hl', ite_true]
       · have hl' : ¬ ws.length = gd'.ps.length := by rw [hwk.1, hvl]; exact hl
         refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
-        simp only [Result.ofOption, Result.bind_ok, callVal, hl, if_false]
+        simp only [Result.ofOption, Result.bind_ok, callVal, hl, ite_false]
   glob n hlow g := by
     cases hP : P.global? g with
     | none => exact (SimUpTo.stuck _).congr (fun k => rfl) (fun _ => rfl)

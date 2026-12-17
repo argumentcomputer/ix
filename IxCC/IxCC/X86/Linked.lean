@@ -1,5 +1,6 @@
 import IxCC.X86.Driver
 import IxCC.Rt.Readback
+import IxCC.Rt.PlaceNat
 import IxCC.Sem.Entry
 import IxCC.Sem.Transform
 
@@ -165,6 +166,58 @@ theorem LinkedAt.lang_run (L : LinkedAt) (i : Nat × List Nat) : Lang.run L i = 
 /-- **The one-site model is the two-site one at the driver's own site.** -/
 theorem LinkedAt.run_site (L : Linked) (i : Nat × List Nat) (k : Nat) :
     Lang.run (⟨L, L.driver.site⟩ : LinkedAt) i k = Lang.run L i k := rfl
+
+/-! ## Inputs of any size
+
+A caller of a root of a program lowered with counted `Nat` cells passes each natural below
+`2^63` as its tagged word `2n + 1` and each other natural as a leaf cell it places itself on the
+region's heap, after `cx_init` and before the root (`placeArgs`, `Rt.placeNatArgs`); the result is
+read back with `Nat`s of any size (`Rt.readbackBig`). A failed check of the allocator's words or a
+cell without room is heap exhaustion. -/
+
+/-- The naturals `ns` placed on the bytes `bytes` that `cx_init` left: the bump pointer and the
+limit read from the context block (`region + 24`, `region + 32`), checked as the standard-input
+shell checks them, then `Rt.placeNatArgs`. Returns the root's argument words and the memory. -/
+def placeArgs (D : Driver) (bytes : Word → UInt8) (ns : List Nat) : Option (List Word × Memory) :=
+  let m : Memory := ⟨bytes, fun _ => true, fun _ => true⟩
+  let bump := m.read64 (D.region + 24)
+  let limit := m.read64 (D.region + 32)
+  if bump.toNat % 8 = 0 ∧ D.region.toNat + 640 ≤ bump.toNat ∧ bump.toNat ≤ limit.toNat ∧
+      limit.toNat ≤ D.region.toNat + D.size.toNat then
+    Rt.placeNatArgs D.ctx m ns
+  else none
+
+/-- A returned word read back at a root's type with `Nat`s of any size. -/
+def Linked.observeBig (L : Linked) (r : Linked.Root) (w : Word) (m : Memory) : Option Obs :=
+  match r.ty with
+  | some (sig, ty) => Rt.readbackBig sig (L.driver.size.toNat / 8) (L.driver.lirView m) ty w
+  | none => none
+
+/-- A root's call on the words `args`, from the bytes `bytes`, at the root's site. -/
+def LinkedAt.rootCallWords (L : LinkedAt) (r : Linked.Root) (args : List Word)
+    (bytes : Word → UInt8) (k : Nat) : Result (Word × Memory) :=
+  ObjectEval.call L.linked.object r.symbol L.rootDriver.base (L.rootDriver.core args bytes)
+    L.rootDriver.flags k
+
+/-- A call of a root on `Nat`s of any size, at the root's site: `cx_init`, the arguments placed
+(`placeArgs`; heap exhaustion when that fails), the root on the placed words, the result read back
+with `Nat`s of any size. -/
+def LinkedAt.callBig (L : LinkedAt) (r : Linked.Root) (ns : List Nat) (k : Nat) :
+    Result (Option Obs) :=
+  (L.linked.initCall k).bind fun v =>
+    match placeArgs L.linked.driver v.2.bytes ns with
+    | none => .resource .heap
+    | some (ws, m) =>
+      (L.rootCallWords r ws m.bytes k).map fun v' => L.linked.observeBig r v'.1 v'.2
+
+theorem LinkedAt.callBig_mono (L : LinkedAt) (r : Linked.Root) (ns : List Nat) :
+    ClockMono (L.callBig r ns) := by
+  unfold callBig
+  refine ClockMono.bind (ObjectEval.call_mono _ _ _ _ _) fun v => ?_
+  cases placeArgs L.linked.driver v.2.bytes ns with
+  | none => exact ClockMono.const _
+  | some p =>
+    exact ClockMono.bind (ObjectEval.call_mono _ _ _ _ _) fun _ => ClockMono.const _
 
 /-! ## Linked object with read-only `.rodata` static cells (DR1)
 

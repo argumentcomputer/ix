@@ -25,9 +25,9 @@ open IxCCTests.Src.Relevance.Stuck (smallTuples rootArgs benchArgs)
 open IxCCTests.Lam.Differential (loadWithFirstOrder)
 
 /-- Roots and first-order constants of one pack. -/
-def pack (a : Assert) (label : String) (ixe eqs : System.FilePath)
+def pack (a : Assert) (label : String) (ixe : System.FilePath)
     (args : String → List (List Nat)) : IO (Array String) := do
-  let (l, fo) ← loadWithFirstOrder ixe eqs
+  let (l, fo) ← loadWithFirstOrder ixe
   let e ← eraseLoaded l
   let A ← Differential.finalAnf e.lam
   let S ← IO.ofExcept (lowerAll A)
@@ -58,10 +58,9 @@ def pack (a : Assert) (label : String) (ixe eqs : System.FilePath)
     s!"  roots {t.render}", s!"  {fo.size} first-order constants {tf.render}"]
 
 def packs (a : Assert) : IO (Array String) := do
-  let mut out ← pack a "k1.ixe" (fixtures / "k1/k1.ixe") (fixtures / "k1/equations.json") rootArgs
+  let mut out ← pack a "k1.ixe" (fixtures / "k1/k1.ixe") rootArgs
   for name in benchNames do
-    out := out ++ (← pack a name (fixtures / "bench-k1" / s!"{name}.ixe")
-      (fixtures / "bench-k1" / s!"{name}.equations.json") (fun _ => benchArgs name))
+    out := out ++ (← pack a name (fixtures / "bench-k1" / s!"{name}.ixe") (fun _ => benchArgs name))
   return out
 
 /-! ## The bench entries at their test sizes -/

@@ -133,23 +133,36 @@ def alloc (t : Fns) (k : ElemKind) : Func where
     -- 7: refused, or the arena is exhausted
     { term := .fail .heap, cold := true }]
 
-/-- Copy `n` elements of kind `k` from `src` at `srcOff` to `dst` at `dstOff`, first to last. -/
+/-- Copy `n` elements of kind `k` from `src` at `srcOff` to `dst` at `dstOff`, first to last:
+`k.perWord` elements (one 64-bit word) per step while a whole word remains, then one element per
+step. The memory model has no alignment rule, so the word moves need no alignment test. -/
 def copy (k : ElemKind) : Func where
   name := s!"rt_arr_copy_{kindName k}"
   params := [0, 1, 2, 3, 4]
   results := 0
   blocks := #[
     { term := .jump (to 1 [i 0]) },
-    -- 1: j = v5
+    -- 1: j = v5; fewer than `k.perWord` elements left?
     { params := [5]
-      term := .br .ult .w64 (v 5) (v 4) (to 2) (to 3) },
-    -- 2: dst[dstOff + j] := src[srcOff + j]
+      body := #[.assign 10 (.bin .sub .w64 (v 4) (v 5))]
+      term := .br .ult .w64 (v 10) (i k.perWord) (to 3 [v 5]) (to 2) },
+    -- 2: one word: dst[dstOff + j ..] := src[srcOff + j ..]
     { body := #[.assign 6 (.bin .add .w64 (v 1) (v 5)),
-        .assign 7 (.load k.width .zero (elemAt k 0 6)),
+        .assign 7 (.load .w64 .zero (elemAt k 0 6)),
         .assign 8 (.bin .add .w64 (v 3) (v 5)),
-        .store k.width (elemAt k 2 8) (v 7),
-        .assign 9 (.bin .add .w64 (v 5) (i 1))]
+        .store .w64 (elemAt k 2 8) (v 7),
+        .assign 9 (.bin .add .w64 (v 5) (i k.perWord))]
       term := .jump (to 1 [v 9]) },
+    -- 3: the tail, j = v11
+    { params := [11]
+      term := .br .ult .w64 (v 11) (v 4) (to 4) (to 5) },
+    -- 4: dst[dstOff + j] := src[srcOff + j]
+    { body := #[.assign 12 (.bin .add .w64 (v 1) (v 11)),
+        .assign 13 (.load k.width .zero (elemAt k 0 12)),
+        .assign 14 (.bin .add .w64 (v 3) (v 11)),
+        .store k.width (elemAt k 2 14) (v 13),
+        .assign 15 (.bin .add .w64 (v 11) (i 1))]
+      term := .jump (to 3 [v 15]) },
     { term := .ret [] }]
 
 /-- Increment the elements `from ..< to` of a boxed array, by the one increment. -/

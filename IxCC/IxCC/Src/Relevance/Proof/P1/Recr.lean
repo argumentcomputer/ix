@@ -1,5 +1,6 @@
 import IxCC.Src.Relevance.Proof.P1.Cases
 import IxCC.Src.Relevance.Proof.P1.Basic
+import IxCC.Src.Relevance.Proof.P1.Str
 
 /-! # P1, relevance preservation: a recursor fired (F2, F3)
 
@@ -201,7 +202,12 @@ theorem frame_F2 (hf : Facts p ann ch) (hs : ShapeOk p) {k : Nat} {r : CId} {ls 
       have hfs : fields[n - (np + nmot + nmin)]? = some s := by
         rw [← hS, List.getElem?_append_right (by omega), hpre_len] at hsx
         exact hsx
-      cases major with
+      -- the major as `selectRule` reads it: a literal as its constructor form (E9)
+      obtain ⟨major', hcf⟩ : ∃ m, p.ctorForm major = m := ⟨_, rfl⟩
+      rw [← Program.selectRule_ctorForm, hcf] at hsel
+      have hmj : (major'.isIrr = false → Live p ann ch major') ∧ Whole p major' :=
+        hcf ▸ ctorForm_live hf hmj
+      cases major' with
       | lit m =>
         have hmem : s ∈ fields := List.mem_iff_getElem?.2 ⟨_, hfs⟩
         simp only [Program.selectRule] at hsel
@@ -336,6 +342,7 @@ theorem frame_F2 (hf : Facts p ann ch) (hs : ShapeOk p) {k : Nat} {r : CId} {ls 
                     · exact h2
                 · rw [hno] at hmx; cases hmx
               · exact (hnomark hms (hnotRSE _ (Or.inr (by rw [← hi]; simpa using hwe)))).elim
+      | str t => simp [Program.selectRule, Program.ctorForm_str hcf] at hsel
       | _ => simp [Program.selectRule] at hsel
   · -- RefsHandled
     intro x hx

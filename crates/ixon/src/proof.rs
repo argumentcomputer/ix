@@ -32,11 +32,13 @@
 //! | 0xE | 13 (`E8 05`) | reserved: IxCC compile claim (not implemented here) |
 //! | 0xE | 14 (`E8 06`) | reserved: frontend `.ixsp` header |
 //! | 0xE | 15–18 (`E8 07`–`E8 0A`) | reserved: frontend `.ixc`, `.ixes`, `.ixprof` and host-admission tags (this tree's files of those kinds use ASCII magic) |
-//! | 0xE | 19 (`E8 0B`) | reserved: frontend elaboration claim |
+//! | 0xE | 19 (`E8 0B`) | frontend elaboration claim (Lean-only; refused here) |
 //! | 0xE | 20 (`E8 0C`) | reserved: frontend `.ixs` header |
 //! | 0xF | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
 //! | 0xF | 6 (`F6`) | **retired** (resource proof): refused |
 //! | 0xF | 8 (`F8 00`) | reserved: IxCC compile proof |
+//! | 0xF | 9 (`F8 01`) | reserved: DynamicLinkProof envelope |
+//! | 0xF | 10 (`F8 02`) | frontend elaboration proof (Lean-only; refused here) |
 //! | validator | 0, 3, 4, 5 | structural-v1, erased-lean-v2, erased-lean-v2-assumed, erased-lean-v2-class |
 //! | validator | 1 | retired (erased-lean-v1): refused |
 //! | validator | 2 | **retired** (resource-v1): refused |
@@ -490,11 +492,17 @@ fn get_bool_field(buf: &mut &[u8]) -> Result<bool, String> {
 
 fn put_def_asserts(a: DefAsserts, buf: &mut Vec<u8>) {
   buf.push(a.to_code());
+  let ext = a.ext_code();
+  if ext != 0 {
+    buf.push(ext);
+  }
 }
 
 fn get_def_asserts(buf: &mut &[u8]) -> Result<DefAsserts, String> {
   let b = get_u8(buf)?;
-  DefAsserts::of_code(b).ok_or_else(|| format!("get_def_asserts: invalid {b}"))
+  let ext = if b & 8 == 8 { get_u8(buf)? } else { 0 };
+  DefAsserts::of_codes(b, ext)
+    .ok_or_else(|| format!("get_def_asserts: invalid {b} {ext}"))
 }
 
 fn put_field_modes(modes: &[FieldMode], buf: &mut Vec<u8>) {
@@ -2489,6 +2497,7 @@ mod tests {
         asserts: Some(DefAsserts {
           alloc: AllocAssert::NoAlloc,
           bounded_stack: true,
+          ..Default::default()
         }),
       },
       binders: Some(Address::hash(b"binders")),
@@ -2895,37 +2904,45 @@ mod tests {
     let comm = Address::hash(b"comm");
     let binders = Address::hash(b"binders");
 
-    // Every legal DefAsserts code (0, 1, 2, 4, 5, 6) round-trips; illegal codes
-    // (3, 7, >= 8) are refused on both standalone and mutual definitions.
+    // Every legal DefAsserts code (single-byte 0, 1, 2, 4, 5, 6 and extended
+    // bit-3 codes 8..16 with ext 1..=3) round-trips; illegal codes (3, 7, >= 16,
+    // alloc 3, or ext 0 / >= 4) are refused.
     for code in 0..=16u8 {
-      let mut bytes = vec![0xE6, 0x04, 0x00];
-      bytes.extend_from_slice(comm.as_bytes());
-      bytes.extend_from_slice(&[0x00, 0x20, code, 0x01]);
-      bytes.extend_from_slice(binders.as_bytes());
-      match DefAsserts::of_code(code) {
-        Some(expected) => {
-          let claim = Claim::from_bytes(&bytes).unwrap();
-          assert_eq!(
-            claim,
-            Claim::Reveal {
-              comm: comm.clone(),
-              info: RevealConstantInfo::Defn {
-                kind: None,
-                safety: None,
-                lvls: None,
-                typ: None,
-                value: None,
-                asserts: Some(expected),
-              },
-              binders: Some(binders.clone()),
-            }
-          );
-          assert_eq!(claim.commit().1, bytes);
-        },
-        None => {
-          let err = Claim::from_bytes(&bytes).unwrap_err();
-          assert!(err.contains("get_def_asserts"), "{code}: {err}");
-        },
+      let exts: &[u8] = if code & 8 == 8 { &[0, 1, 2, 3, 4] } else { &[0] };
+      for &ext in exts {
+        let mut bytes = vec![0xE6, 0x04, 0x00];
+        bytes.extend_from_slice(comm.as_bytes());
+        bytes.extend_from_slice(&[0x00, 0x20, code]);
+        if code & 8 == 8 {
+          bytes.push(ext);
+        }
+        bytes.push(0x01);
+        bytes.extend_from_slice(binders.as_bytes());
+        match DefAsserts::of_codes(code, ext) {
+          Some(expected) => {
+            let claim = Claim::from_bytes(&bytes).unwrap();
+            assert_eq!(
+              claim,
+              Claim::Reveal {
+                comm: comm.clone(),
+                info: RevealConstantInfo::Defn {
+                  kind: None,
+                  safety: None,
+                  lvls: None,
+                  typ: None,
+                  value: None,
+                  asserts: Some(expected),
+                },
+                binders: Some(binders.clone()),
+              }
+            );
+            assert_eq!(claim.commit().1, bytes);
+          },
+          None => {
+            let err = Claim::from_bytes(&bytes).unwrap_err();
+            assert!(err.contains("get_def_asserts"), "{code}/{ext}: {err}");
+          },
+        }
       }
     }
 
@@ -3019,6 +3036,7 @@ mod tests {
         asserts: Some(DefAsserts {
           alloc: AllocAssert::NoRc,
           bounded_stack: true,
+          ..Default::default()
         }),
       },
       // Defn with no fields
@@ -3130,6 +3148,7 @@ mod tests {
               asserts: Some(DefAsserts {
                 alloc: AllocAssert::NoAlloc,
                 bounded_stack: false,
+                ..Default::default()
               }),
             },
           ),
@@ -3329,5 +3348,29 @@ mod tests {
 
     let plain = Proof::new(claim, b"IXAGGR2\0payload".to_vec());
     assert!(!plain.is_l3_proof());
+  }
+
+  #[test]
+  fn refuses_lean_only_elab_claim_and_proof_tags() {
+    // 0xE8 0x0B | 04 03 | kind=0 | flags=0 | sourceAddr(32) | outputAddr(32)
+    let mut elab_claim = vec![0xE8, 0x0B, 0x04, 0x03, 0x00, 0x00];
+    elab_claim.extend_from_slice(&[0x11; 32]);
+    elab_claim.extend_from_slice(&[0x22; 32]);
+    let mut c_slice = elab_claim.as_slice();
+    assert!(
+      Claim::get(&mut c_slice).is_err(),
+      "Rust crates/ixon must refuse Lean-only ElabClaim (0xE8 0x0B)"
+    );
+
+    // 0xF8 0x02 | 04 03 | kind=0 | flags=0 | sourceAddr(32) | outputAddr(32) | len=0
+    let mut elab_proof = vec![0xF8, 0x02, 0x04, 0x03, 0x00, 0x00];
+    elab_proof.extend_from_slice(&[0x11; 32]);
+    elab_proof.extend_from_slice(&[0x22; 32]);
+    elab_proof.push(0x00);
+    let mut p_slice = elab_proof.as_slice();
+    assert!(
+      Proof::get(&mut p_slice).is_err(),
+      "Rust crates/ixon must refuse Lean-only ElabProof (0xF8 0x02)"
+    );
   }
 }

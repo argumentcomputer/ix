@@ -250,6 +250,28 @@ def SourceContract.fromAnnotations (source : Lean.ConstantInfo) :
           binders := binders.push { annotation with site := bodySite, result := none }
   return { source, binders }
 
+/-- Every source annotation a declaration's type and body carry, on binder domains and
+elsewhere. -/
+def sourceAnnotationsOf (source : Lean.ConstantInfo) :
+    Except SourceContractError (Array BinderAnnotation) := do
+  let acc ← collectAnnotations source.name .type source.type [] {}
+  let acc ← match sourceBody? source with
+    | some body => collectAnnotations source.name .body body [] acc
+    | none => pure acc
+  return acc.binders.map (·.2) ++ acc.markers.map (·.2)
+
+/-- Whether every source annotation `source` carries is one of `annotations` (equal origin,
+binder name, mode, result and borrow flag). A malformed marker is not a copy. -/
+def annotationsCopiedFrom (annotations : Array BinderAnnotation) (source : Lean.ConstantInfo) :
+    Bool :=
+  let foreign (e : Lean.Expr) : Bool := (e.find? fun
+    | .mdata data _ => match BinderAnnotation.ofMetadata? data with
+      | .ok (some annotation) => !annotations.contains annotation
+      | .ok none => false
+      | .error _ => true
+    | _ => false).isSome
+  !foreign source.type && !((sourceBody? source).map foreign).getD false
+
 /-- Check direct declaration telescope correspondence. This is a structural
 preflight, not inference of nested function types or proof of resource validity.
 A body whose telescope needs normalization is explicitly unsupported when a
@@ -280,7 +302,7 @@ def SourceContract.resolve (contract : SourceContract) (actual : Lean.ConstantIn
   -- including metadata and BinderInfo. Do not substitute Expr's hash equality.
   if contract.source != actual then throw (.staleSource contract.source.name)
   validateDefAsserts actual contract.defAsserts
-  if sourceHasAnnotations actual then
+  if sourceHasAnnotations actual && !contract.copied then
     let expected ← SourceContract.fromAnnotations actual
     for annotation in expected.binders do
       let some supplied := contract.binders.find? (·.site == annotation.site)
@@ -313,7 +335,7 @@ def SourceContract.resolve (contract : SourceContract) (actual : Lean.ConstantIn
       fieldModes := fieldModes.push fm
     fieldModes := fieldModes.qsort fun a b => a.fieldIndex < b.fieldIndex
   let result : ResolvedSourceContract := {
-    source := actual, binders, fieldModes, defAsserts := contract.defAsserts }
+    source := actual, binders, fieldModes, defAsserts := contract.defAsserts, copied := contract.copied }
   checkTelescopeConsistency result
   return result
 

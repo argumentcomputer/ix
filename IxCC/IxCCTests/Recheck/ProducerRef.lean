@@ -15,7 +15,8 @@ imports it.
   every edge of the depth-first search, a filter of the pending blocks and a
   scan of every loop at each chain start) and exponential in the two-way
   branches of a loop body (its loop search expanded a block once per path to
-  it).
+  it); its output is assembled as the producer's is (the hot blocks per group,
+  then every group's cold blocks in one trailing list).
 * `inlineProduce`, `specializeProduce` and `shrinkProduce`: the middle end's
   default oracles for P3, P4 and P2 (see their section). The producer now
   also cuts their choices to the certificate's caps and the re-run's
@@ -121,9 +122,9 @@ def chains (m : NatMap Block) (ok : Nat → Bool) (loops : List (Nat × NatSet))
           chains m ok loops none' bound fuel (extendChain m ok loops none' bound (done, order) start)
             (first :: rest)
 
-/-- One group's order: the entry, chains through hot blocks, then the cold
-blocks in index order. -/
-def groupOrder (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat :=
+/-- One group split into `(hot, cold)`: the entry and chains through hot
+blocks, and the non-entry cold blocks in index order. -/
+def groupHotCold (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat × List Nat :=
   let members := ((List.range g.count).map (g.start + ·)).filter seen.contains
   let isCold (b : Nat) : Bool := g.cold.contains b && g.entry != some b
   let hot := members.filter (!isCold ·)
@@ -139,12 +140,17 @@ def groupOrder (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat :=
   let preds := predsIn m ok hot
   let loops := backs.foldl (init := []) fun loops (u, h) =>
     addLoop loops h (loopBody preds fuel (({} : NatSet).insert h) [u])
-  (chains m ok loops fuel fuel fuel ({}, []) pending).2.reverse ++ cold
+  ((chains m ok loops fuel fuel fuel ({}, []) pending).2.reverse, cold)
 
+/-- Every group's hot blocks, one list per group, then the cold blocks of
+all groups in one trailing list (`.text.cold`), absent when there are none:
+the output shape `X86.Layout.Order.produce` gives. -/
 def orderProduce (p : X86.Program) (s : X86.Layout.Shape) : X86.Layout.Order :=
   let m := X86.Layout.blockMap p
   let seen := X86.Layout.reachable p s.roots
-  s.groups.map (groupOrder m seen)
+  let split := s.groups.map (groupHotCold m seen)
+  let colds := (split.map (·.2)).flatten
+  if colds.isEmpty then split.map (·.1) else split.map (·.1) ++ [colds]
 
 
 /-! ## The middle end's default oracles

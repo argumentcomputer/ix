@@ -1,4 +1,5 @@
 import IxCC.Lam.Erase.Proof.Reg
+import IxCC.Lam.Erase.Proof.Str
 
 /-! # Erasure registers every constructor key it emits
 
@@ -186,7 +187,7 @@ theorem reg_arrayPrimTerm {T : CTab} {bt bf : CId} {op : Src.ArrayOp} {v1 v2 v3 
     (hbt : T (.src bt) 0) (hbf : T (.src bf) 0)
     (h1 : RegT T v1) (h2 : RegT T v2) (h3 : RegT T v3) : RegT T body := by
   cases op with
-  | mk | emptyWithCapacity | size | pop =>
+  | mk | emptyWithCapacity | size | pop | toLimbs | ofLimbs =>
     simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
     exact .prim fun a ha => by simp at ha; subst ha; exact h1
   | push | getInternal =>
@@ -232,6 +233,7 @@ theorem reg_arrayForm (wf : ProgWF I) (cx : Cx) (op : Src.ArrayOp) (args : List 
       have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
       have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
       subst hbfEq; subst hbtEq
+      refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
       refine CSound.bind (csound_registerArrayPins I wf hp) fun _ =>
         CSound.bind (reg_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
           CSound.bind (reg_refTerm hrec cx' _) fun v1 =>
@@ -496,6 +498,272 @@ theorem reg_projForm (wf : ProgWF I) (cx : Cx) (s i : Nat) (e : Src.Term) :
 
 end Spines
 
+/-- A byte list spine registers its keys where both `List` constructors have rows. -/
+theorem regT_byteList {T : CTab} {cNil cCons : CId} (hn : T (.src cNil) 0) (hc : T (.src cCons) 2) :
+    ∀ bs : List Nat, RegT T (byteList cNil cCons bs)
+  | [] => .con ⟨0, hn⟩ (by simp)
+  | b :: bs => .con ⟨2, hc⟩ (by
+      intro f hf
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+      rcases hf with rfl | rfl
+      · exact .lit _
+      · exact regT_byteList hn hc bs)
+
+/-- A `List` spine registers its keys where both `List` constructors have rows and its elements
+register theirs. -/
+theorem regT_listTerm {T : CTab} {cNil cCons : CId} (hn : T (.src cNil) 0) (hc : T (.src cCons) 2) :
+    ∀ {ts : List Term}, (∀ t ∈ ts, RegT T t) → RegT T (listTerm cNil cCons ts)
+  | [], _ => .con ⟨0, hn⟩ (by simp)
+  | _ :: _, h => .con ⟨2, hc⟩ (by
+      intro f hf
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+      rcases hf with rfl | rfl
+      · exact h _ List.mem_cons_self
+      · exact regT_listTerm hn hc fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+theorem valTerm_src (I : Input) (c : CId) (fs : List Val) :
+    valTerm I (.con (.src c) fs) = .con (.src c) (valTerms I fs) := rfl
+
+theorem mem_valTerms {I : Input} :
+    ∀ {ws : List Val} {t : Term}, t ∈ valTerms I ws → ∃ w ∈ ws, t = valTerm I w
+  | [], _, h => by simp [valTerms] at h
+  | w :: _, _, h => by
+    simp only [valTerms, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact ⟨w, List.mem_cons_self, rfl⟩
+    · obtain ⟨w', hw', rfl⟩ := mem_valTerms h
+      exact ⟨w', List.mem_cons_of_mem _ hw', rfl⟩
+
+/-- The elements of a `List` spine whose term registers its keys register theirs. -/
+theorem regT_asList {T : CTab} {I : Input} {nilK : Key.CtorKey} {cCons : CId} :
+    ∀ {l : Val} {xs : List Val}, Val.asList nilK (.src cCons) l = some xs →
+      RegT T (valTerm I l) → ∀ x ∈ xs, RegT T (valTerm I x)
+  | .con _ [], _, h, _, _, hx => by
+    unfold Val.asList at h
+    split at h
+    · cases h; cases hx
+    · cases h
+  | .con k [hd, tl], _, h, hl, x, hx => by
+    unfold Val.asList at h
+    split at h
+    · next hk =>
+      subst hk
+      obtain ⟨ys, hys, rfl⟩ := Option.map_eq_some_iff.1 h
+      rw [valTerm_src] at hl
+      cases hl with
+      | con _ hf =>
+        have hhd : RegT T (valTerm I hd) := hf _ (by simp [valTerms])
+        have htl : RegT T (valTerm I tl) := hf _ (by simp [valTerms])
+        rcases List.mem_cons.1 hx with he | hx
+        · exact he ▸ hhd
+        · exact regT_asList hys htl x hx
+    · cases h
+  | .con _ [_], _, h, _, _, _ => by simp [Val.asList] at h
+  | .con _ (_ :: _ :: _ :: _), _, h, _, _, _ => by simp [Val.asList] at h
+  | .clos .., _, h, _, _, _ => by simp [Val.asList] at h
+  | .lit _, _, h, _, _, _ => by simp [Val.asList] at h
+  | .box, _, h, _, _, _ => by simp [Val.asList] at h
+
+mutual
+
+/-- The rows `registerForm` registers for a value: its kept fields', and its own as erasure keeps
+it (the `List` rows of a native array, the row of a constructor kept under its key). -/
+def RegV (I : Input) (T : CTab) : Src.Value → Prop
+  | .con c ls _ fs =>
+    match I.decl? c with
+    | some (.ctor _ _ ind _ _ nf _) =>
+      RegVFields I T c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs ∧
+        (if I.hasArray && some c == I.known.arrayMk then
+          T (.src (I.known.listNil.getD 0)) 0 ∧ T (.src (I.known.listCons.getD 0)) 2
+        else
+          match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
+          | some _ => True
+          | none => T (I.ctorKey c) (I.keptCount c (Profile.normalize (Src.profileOf ls) (I.lvls c)) nf))
+    | _ => True
+  | _ => True
+
+def RegVFields (I : Input) (T : CTab) (c : CId) (q : Profile) : Nat → List Src.Value → Prop
+  | _, [] => True
+  | j, f :: fs => (I.kept c q j = true → RegV I T f) ∧ RegVFields I T c q (j + 1) fs
+
+end
+
+theorem RegVFields.get {I : Input} {T : CTab} {c : CId} {q : Profile} :
+    ∀ {i : Nat} {fs : List Src.Value}, RegVFields I T c q i fs →
+      ∀ k f, fs[k]? = some f → I.kept c q (i + k) = true → RegV I T f
+  | _, [], _, _, _, hk, _ => by simp at hk
+  | i, g :: fs, h, k, f, hk, hkept => by
+    simp only [RegVFields] at h
+    cases k with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hk
+      subst hk
+      exact h.1 hkept
+    | succ k =>
+      simp only [List.getElem?_cons_succ] at hk
+      exact RegVFields.get h.2 k f hk (by rw [← hkept]; congr 1; omega)
+
+theorem CSound.check_bind {I : Input} {β : Type} {c : Bool} {code message : String}
+    {k : Option CId} {f : Unit → M β} {R : β → CTab → Prop} (h : c = true → CSound I (f ()) R) :
+    CSound I ((if c = true then Pure.pure () else Erase.decline code message k : M Unit) >>= f) R := by
+  cases c with
+  | true => simp only [↓reduceIte, pure_bind]; exact h rfl
+  | false => exact CSound.decline_bind
+
+mutual
+
+theorem csound_registerForm (I : Input) (wf : ProgWF I) :
+    ∀ v : Src.Value, CSound I (registerForm I v) fun _ T => RegV I T v
+  | .con c ls ps fs => by
+    unfold registerForm
+    split
+    · next sf lv ind cidx np nf ty hd =>
+      refine CSound.bind (csound_registerFormFields I wf c _ 0 fs) fun _ => ?_
+      refine CSound.ite (fun harr => ?_) fun harr => ?_
+      · refine CSound.check_bind fun hpB => ?_
+        have hp := arrayPinsOk_of_B hpB
+        exact (csound_registerArrayPins_rows I wf hp).imp fun _ T h hf => by
+          simp only [RegV, hd, harr, ↓reduceIte]
+          exact ⟨hf, h.2.2.1, h.2.2.2⟩
+      · split
+        · next j hu =>
+          exact CSound.ite (fun _ => CSound.pure fun T hf => by
+              simp only [RegV, hd, harr, hu]
+              exact ⟨hf, trivial⟩)
+            fun _ => CSound.decline
+        · next hu =>
+          exact (csound_registerCtor I _ cidx _
+            ⟨c, sf, lv, ind, cidx, np, nf, ty, hd, rfl, Input.keptCount_prof I c _ nf⟩).imp
+            fun _ T h hf => by
+              simp only [RegV, hd, harr, Bool.false_eq_true, ↓reduceIte, hu]
+              exact ⟨hf, h⟩
+    · next hd => exact CSound.decline
+  | .lit _ => CSound.pure fun _ => by simp [RegV]
+  | .str _ => CSound.pure fun _ => by simp [RegV]
+  | .irr .. => CSound.pure fun _ => by simp [RegV]
+  | .clo .. => CSound.pure fun _ => by simp [RegV]
+  | .pap .. => CSound.pure fun _ => by simp [RegV]
+
+theorem csound_registerFormFields (I : Input) (wf : ProgWF I) (c : CId) (q : Profile) :
+    ∀ (j : Nat) (fs : List Src.Value),
+      CSound I (registerFormFields I c q j fs) fun _ T => RegVFields I T c q j fs
+  | _, [] => CSound.pure fun _ => by simp [RegVFields]
+  | j, f :: fs => by
+    unfold registerFormFields
+    refine CSound.bind (R₁ := fun _ T => I.kept c q j = true → RegV I T f) ?_ fun _ =>
+      (csound_registerFormFields I wf c q (j + 1) fs).imp fun _ T h hf => by
+        simp only [RegVFields]
+        exact ⟨hf, h⟩
+    refine CSound.ite (fun _ => (csound_registerForm I wf f).imp fun _ _ h _ => h) fun hk => ?_
+    exact CSound.ite (fun _ => CSound.pure fun _ h => absurd h hk) fun _ => CSound.decline
+
+end
+
+section
+
+variable {I : Input} {G : Key.GKey → GlobalId → Prop} {T : CTab}
+
+mutual
+
+/-- **The term of a checked constructor value's erasure registers its keys** where
+`registerForm` registered the value's rows. -/
+theorem regT_of_regV : ∀ {v : Src.Value} {w : Val}, VR I G v w → formOkB I v = true →
+    RegV I T v → RegT T (valTerm I w)
+  | _, _, .lit, _, _ => .lit _
+  | _, _, .irr, _, _ => .box
+  | _, _, .str _, hf, _ | _, _, .strE9 _ _, hf, _ | _, _, .strForm _ _ _ _, hf, _ => by
+    simp [formOkB] at hf
+  | _, _, .clo .., hf, _ => by simp [formOkB] at hf
+  | _, _, .pap .., hf, _ => by simp [formOkB] at hf
+  | _, _, .quot hd _, hf, _ => by simp [formOkB, hd] at hf
+  | _, _, .unboxed hd _ hu hj ha _, hf, hr => by
+    simp only [formOkB, hd, hu, beq_iff_eq, Bool.and_eq_true] at hf
+    simp only [RegV, hd] at hr
+    exact regT_of_regV ha (formOkNthB_get hf.2.1.2 hj)
+      (RegVFields.get hr.1 _ _ hj (by rw [Nat.zero_add, Input.kept_prof]; exact hf.2.1.1))
+  | _, _, .con (c := c) hd _ hu hna hk, hf, hr => by
+    simp only [formOkB, hd, hu, beq_iff_eq, Bool.and_eq_true] at hf
+    have harr : ¬(I.hasArray = true ∧ I.known.arrayMk = some c) := fun ⟨a, b⟩ => hna a b
+    simp only [harr, ↓reduceIte] at hf
+    have harr' : ¬(I.hasArray = true ∧ some c = I.known.arrayMk) := fun ⟨a, b⟩ => hna a b.symm
+    simp only [RegV, hd, beq_iff_eq, Bool.and_eq_true, harr', ↓reduceIte, Input.unbox?_prof,
+      hu] at hr
+    unfold Input.ctorKey at hr ⊢
+    rw [valTerm_src]
+    exact .con ⟨_, hr.2⟩ fun t ht => by
+      obtain ⟨f', hf', rfl⟩ := mem_valTerms ht
+      exact regT_of_keptR hk hf.2 hr.1 f' hf'
+  | _, _, .arr ha hp hmk _ _ hl has, hf, hr => by
+    rw [hp.hMk] at hmk
+    cases hmk
+    obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+    rw [formOkB, hdMk] at hf
+    dsimp only at hf
+    rw [hp.noUnboxArr] at hf
+    dsimp only at hf
+    have hbeq : (I.known.arrayMk == some hp.cMk) = true := by rw [hp.hMk]; exact beq_iff_eq.2 rfl
+    rw [ha, hbeq] at hf
+    simp only [Bool.and_self, ↓reduceIte, Bool.and_eq_true] at hf
+    rw [RegV, hdMk] at hr
+    dsimp only at hr
+    have hbeq' : (some hp.cMk == I.known.arrayMk) = true := by rw [hp.hMk]; exact beq_iff_eq.2 rfl
+    rw [ha, hbeq'] at hr
+    simp only [Bool.and_self, ↓reduceIte, RegVFields] at hr
+    have hl' := regT_of_regV hl (formOkNthB_get hf.2.2 rfl)
+      (hr.1.1 (by rw [Input.kept_prof]; exact hf.2.1.2))
+    exact .prim fun a ha' => by
+      simp only [List.mem_singleton] at ha'
+      subst ha'
+      exact regT_listTerm hr.2.1 hr.2.2 fun t ht => by
+        obtain ⟨x, hx, rfl⟩ := mem_valTerms ht
+        exact regT_asList has hl' x hx
+
+theorem regT_of_keptR {q : Profile} : ∀ {c : CId} {i : Nat} {fs : List Src.Value} {fs' : List Val},
+    KeptR I G c i fs fs' → formOkKeptB I c i fs = true → RegVFields I T c q i fs →
+      ∀ f' ∈ fs', RegT T (valTerm I f')
+  | _, _, _, _, .nil, _, _, _, hf' => by cases hf'
+  | _, _, _, _, .kept hk hv hr, hf, hreg, f', hf' => by
+    simp only [formOkKeptB, hk, ↓reduceIte, Bool.and_eq_true] at hf
+    simp only [RegVFields] at hreg
+    have ih := regT_of_regV hv hf.1 (hreg.1 (by rw [Input.kept_prof]; exact hk))
+    rcases List.mem_cons.1 hf' with he | hf'
+    · exact he ▸ ih
+    · exact regT_of_keptR hr hf.2 hreg.2 f' hf'
+  | _, _, _, _, .drop hk _ hr, hf, hreg, f', hf' => by
+    simp only [formOkKeptB, hk, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hf
+    simp only [RegVFields] at hreg
+    exact regT_of_keptR hr hf.2 hreg.2 f' hf'
+
+end
+
+end
+
+theorem reg_strForm (I : Input) (wf : ProgWF I) (s : String) :
+    CSound I (strForm I s) fun t T => RegT T t := by
+  unfold strForm
+  split
+  · exact CSound.pure fun _ => .lit _
+  · next v h =>
+    refine CSound.ite (fun hc => ?_) fun hc => ?_
+    · simp only [Input.strArrB, Bool.and_eq_true] at hc
+      have hp := arrayPinsOk_of_B hc.1.1.1.2
+      exact CSound.bind (csound_registerArrayPins_rows I wf hp) fun _ =>
+        CSound.pure fun _ h => .prim fun a ha => by
+          simp only [List.mem_singleton] at ha
+          subst ha
+          exact regT_byteList h.2.2.1 h.2.2.2 _
+    · have hc' : I.strArrB = false := by simpa using hc
+      unfold strFormBoxed
+      refine CSound.bind (csound_registerForm I wf v) fun _ => ?_
+      refine CSound.bind (CSound.ite (R := fun _ _ => formOkB I v = true)
+        (fun hok => CSound.pure fun _ => hok) fun _ => CSound.decline) fun _ => ?_
+      split
+      · next w hw =>
+        exact CSound.pure fun _ hok hreg =>
+          regT_of_regV (G := fun _ _ => True) (vr_of_formOkB hok ((strImage_of_form I h hc') ▸ hw))
+            hok hreg
+      · exact CSound.decline
+
 /-- Erasure of terms registers its keys at every fuel. -/
 theorem reg_term (I : Input) (wf : ProgWF I) : ∀ n : Nat, RecReg I (term I n)
   | 0 => fun cx t => by
@@ -515,7 +783,7 @@ theorem reg_term (I : Input) (wf : ProgWF I) : ∀ n : Nat, RecReg I (term I n)
     | sort u => exact CSound.pure fun _ => .box
     | pi b d c => exact CSound.pure fun _ => .box
     | natLit k => exact CSound.pure fun _ => .lit _
-    | strLit s => exact CSound.pure fun _ => .lit _
+    | strLit s => exact reg_strForm I wf s
     | lam b d body =>
       exact CSound.bind (ih cx.bind body) fun t => CSound.pure fun _ h => .lam h
     | letE nd m r ty v b =>

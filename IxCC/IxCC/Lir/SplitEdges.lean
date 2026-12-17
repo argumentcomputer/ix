@@ -73,7 +73,7 @@ def splitCriticalEdges (f : Func) : Func :=
 end Func
 
 /-- Split every function's critical edges. The functions are mapped as a list (no
-library `Array` loop: `RcReplay.run` reaches this); `splitCriticalEdges_eq` is the
+library `Array` loop: `RcReplay.runUnified` reaches this); `splitCriticalEdges_eq` is the
 `Array.map` form. -/
 def Program.splitCriticalEdges (p : Program) : Program :=
   { p with funcs := ⟨p.funcs.toList.map Func.splitCriticalEdges⟩ }

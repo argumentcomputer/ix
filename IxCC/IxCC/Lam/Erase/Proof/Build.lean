@@ -288,14 +288,14 @@ theorem erase_spec_run {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progr
         · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
           exact ((Sound.decline_bind (Q := fun _ _ => False) _ _ _ e).2 (fun _ _ => True)
             fun _ _ _ => trivial).elim
-      · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+      · simp only [hha, Bool.false_eq_true, ↓reduceIte] at e
         exact afterPins {} hk (fun h' => absurd h' hha) e (CtorsOnly.refl {})
     unfold Erase.run at hrun
     dsimp only at hrun
     split at hrun
     · next s₁ hs =>
       by_cases hkept : (Input.ofProgram p ch).kept s₁ [] 0 = true
-      · rw [if_pos hkept] at hrun
+      · simp only [hkept, ↓reduceIte] at hrun
         exact main {} (fun s₂ h₂ => by
           have : s₂ = s₁ := by
             have h₂' : (Input.ofProgram p ch).known.natSucc = some s₂ := h₂
@@ -303,7 +303,7 @@ theorem erase_spec_run {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progr
             cases h₂'
             rfl
           subst this; exact hkept) hrun rfl
-      · rw [if_neg hkept] at hrun
+      · simp only [hkept] at hrun
         exact ((Sound.decline_bind (Q := fun _ _ => False) _ _ _ hrun).2 (fun _ _ => True)
           fun _ _ _ => trivial).elim
     · next hs =>

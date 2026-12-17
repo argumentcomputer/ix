@@ -96,7 +96,7 @@ private def check : IO Nat := do
     let label := if eager then "eager" else "lazy"
     let path := dir / s!"{label}.json"
     let out ← IO.Process.output {
-      cmd := ix.toString, args := #["validate-lean", file.toString, "--ns", toString defsModule,
+      cmd := ix.toString, args := #["dev", "validate-lean", file.toString, "--ns", toString defsModule,
         "--workers", "4", "--report", path.toString],
       env := neutral ++ (if eager then #[("IX_META_EAGER", some "1")] else #[]) }
     return (label, path, out)

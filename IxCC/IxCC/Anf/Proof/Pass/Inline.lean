@@ -97,7 +97,7 @@ theorem round_refines (h0 : P.WF) {Q : Program} {f : Walk.Fires} (h : round P r 
   obtain ⟨hroots, hknown, hsize, hQ⟩ := round_global h
   refine ⟨wf_of_mapped hsize hQ h0, WalkProof.WalkProg.refines (Valid := V P)
     { roots := hroots, known := hknown
-      globals := fun g gd hg => ⟨after P r g gd, by rw [hQ, if_pos (h0.1 g gd hg), hg]; rfl, after_walked g gd⟩
+      globals := fun g gd hg => ⟨after P r g gd, by rw [hQ, ite_eq_left (h0.1 g gd hg), hg]; rfl, after_walked g gd⟩
       suffix := fun _ _ _ _ _ _ hV _ _ => hV
       cknown := fun C _ _ _ hV => by rw [hV.1]
       cglob := fun C _ _ _ hV g => by rw [hV.1]

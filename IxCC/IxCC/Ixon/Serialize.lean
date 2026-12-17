@@ -993,7 +993,7 @@ theorem getTag0_encoded_spec (t : Tag0) : GetSpec getTag0 (tag0Bytes t) t := by
   rcases t with ⟨size⟩
   intro pre suffix
   by_cases hs : size < 128
-  · simp only [tag0Bytes, hs, if_pos]
+  · simp only [tag0Bytes, hs, ite_eq_left]
     simp only [getTag0, StateT.run_bind]
     rw [getU8_spec size.toUInt8 pre suffix]
     simp only [bind, Except.bind]
@@ -1002,14 +1002,14 @@ theorem getTag0_encoded_spec (t : Tag0) : GetSpec getTag0 (tag0Bytes t) t := by
     obtain ⟨hheader, hlow⟩ := HeaderBits.tag0_small size.toUInt8 hs8
     have hheader : size.toUInt8 &&& 0x80 == 0 := by
       exact hheader
-    rw [if_pos hheader]
+    rw [ite_eq_left hheader]
     have hvalue : (size.toUInt8 &&& 0x7F).toUInt64 = size := by
       rw [hlow]
       exact HeaderBits.u64_to_u8_to_u64_of_lt size
         (UInt64.lt_trans hs (by decide))
     simp [hvalue, u8Bytes]
     rfl
-  · simp only [tag0Bytes, hs, if_false]
+  · simp only [tag0Bytes, hs, ite_false]
     let n := u64ByteCount size
     let header : UInt8 := 0x80 ||| (n - 1)
     change getTag0.run
@@ -1038,7 +1038,7 @@ theorem getTag0_encoded_spec (t : Tag0) : GetSpec getTag0 (tag0Bytes t) t := by
       (by simpa [n] using HeaderBits.byteCount_pos_of_ne_zero size hne) hnle
     change (header &&& 0x7F) + 1 = n at hn
     change ¬(header &&& 0x80 == 0) at hlarge
-    rw [if_neg hlarge]
+    rw [ite_eq_right hlarge]
     rw [hn]
     dsimp only [n]
     let next : UInt64 → GetM Tag0 := fun decoded => do
@@ -1108,7 +1108,7 @@ theorem getTag2_encoded_spec (t : Tag2) (hflag : t.flag < 4) :
   rcases t with ⟨flag, size⟩
   intro pre suffix
   by_cases hs : size < 32
-  · simp only [tag2Bytes, hs, if_pos]
+  · simp only [tag2Bytes, hs, ite_eq_left]
     let header : UInt8 := (flag <<< 6) ||| size.toUInt8
     change getTag2.run ⟨pre ++ u8Bytes header ++ suffix, pre.size⟩ = _
     simp only [getTag2, StateT.run_bind]
@@ -1129,10 +1129,10 @@ theorem getTag2_encoded_spec (t : Tag2) (hflag : t.flag < 4) :
       rw [HeaderBits.tag2_small_size flag size.toUInt8 hflag hs8]
       exact HeaderBits.u64_to_u8_to_u64_of_lt size
         (UInt64.lt_trans hs (by decide))
-    rw [hdecodedFlag, if_pos hheader, hvalue]
+    rw [hdecodedFlag, ite_eq_left hheader, hvalue]
     simp [u8Bytes]
     rfl
-  · simp only [tag2Bytes, hs, if_false]
+  · simp only [tag2Bytes, hs, ite_false]
     let n := u64ByteCount size
     let header : UInt8 := (flag <<< 6) ||| 0x20 ||| (n - 1)
     change getTag2.run
@@ -1163,7 +1163,7 @@ theorem getTag2_encoded_spec (t : Tag2) (hflag : t.flag < 4) :
     change (header &&& 0x1F) + 1 = n at hn
     change ¬(header &&& 0x20 == 0) at hlarge
     rw [hdecodedFlag]
-    rw [if_neg hlarge, hn]
+    rw [ite_eq_right hlarge, hn]
     dsimp only [n]
     let next : UInt64 → GetM Tag2 := fun decoded => do
       if u64ByteCount decoded != u64ByteCount size then
@@ -1232,7 +1232,7 @@ theorem getTag4_encoded_spec (t : Tag4) (hflag : t.flag < 16) :
   rcases t with ⟨flag, size⟩
   intro pre suffix
   by_cases hs : size < 8
-  · simp only [tag4Bytes, hs, if_pos]
+  · simp only [tag4Bytes, hs, ite_eq_left]
     let header : UInt8 := (flag <<< 4) ||| size.toUInt8
     change getTag4.run ⟨pre ++ u8Bytes header ++ suffix, pre.size⟩ = _
     simp only [getTag4, StateT.run_bind]
@@ -1253,10 +1253,10 @@ theorem getTag4_encoded_spec (t : Tag4) (hflag : t.flag < 16) :
       rw [HeaderBits.tag4_small_size flag size.toUInt8 hs8]
       exact HeaderBits.u64_to_u8_to_u64_of_lt size
         (UInt64.lt_trans hs (by decide))
-    rw [hdecodedFlag, if_pos hheader, hvalue]
+    rw [hdecodedFlag, ite_eq_left hheader, hvalue]
     simp [u8Bytes]
     rfl
-  · simp only [tag4Bytes, hs, if_false]
+  · simp only [tag4Bytes, hs, ite_false]
     let n := u64ByteCount size
     let header : UInt8 := (flag <<< 4) ||| 0x08 ||| (n - 1)
     change getTag4.run
@@ -1287,7 +1287,7 @@ theorem getTag4_encoded_spec (t : Tag4) (hflag : t.flag < 16) :
     change (header &&& 0x07) + 1 = n at hn
     change ¬(header &&& 0x08 == 0) at hlarge
     rw [hdecodedFlag]
-    rw [if_neg hlarge, hn]
+    rw [ite_eq_right hlarge, hn]
     dsimp only [n]
     let next : UInt64 → GetM Tag4 := fun decoded => do
       if u64ByteCount decoded != u64ByteCount size then
@@ -1375,7 +1375,7 @@ theorem getU64TrimmedLE_canonical (n : Nat) :
     GetCanonical (getU64TrimmedLE n) (fun value => u64LEBytes value n) := by
   intro pre rest value st' h
   by_cases hn : n ≤ 8
-  · simp only [getU64TrimmedLE, show ¬n > 8 by omega, if_false,
+  · simp only [getU64TrimmedLE, show ¬n > 8 by omega, ite_false,
       StateT.run_bind] at h
     cases hc : (getBytes n).run ⟨pre ++ rest, pre.size⟩ with
     | error err =>
@@ -1403,7 +1403,7 @@ theorem getU64TrimmedLE_canonical (n : Nat) :
       refine ⟨suffix, ?_, ?_⟩
       · simpa [hcanonical] using hrest
       · simpa [hcanonical] using hmid
-  · simp only [getU64TrimmedLE, show n > 8 by omega, if_true] at h
+  · simp only [getU64TrimmedLE, show n > 8 by omega, ite_true] at h
     change (Except.error _) = Except.ok (value, st') at h
     contradiction
 
@@ -1431,12 +1431,12 @@ theorem getTag0_canonical : GetCanonical getTag0 tag0Bytes := by
         (HeaderBits.tag0_canonical header).1 hsmall
       have hcanonical :
           tag0Bytes ⟨header.toUInt64 &&& 0x7F⟩ = u8Bytes header := by
-        simp only [tag0Bytes, hsize, if_pos]
+        simp only [tag0Bytes, hsize, ite_eq_left]
         rw [hheader8]
       refine ⟨afterHead, ?_, ?_⟩
       · simpa [hcanonical] using hrest
       · simp [headPre, hrest, hcanonical, ByteArray.append_assoc]
-    · simp only [hsmall, Bool.false_eq_true, if_false] at h
+    · simp only [hsmall, Bool.false_eq_true, ite_false] at h
       let next : UInt64 → GetM Tag0 := fun size => do
         if u64ByteCount size != (header &&& 0x7F) + 1 then
           throw "getTag0: non-minimal size"
@@ -1462,7 +1462,7 @@ theorem getTag0_canonical : GetCanonical getTag0 tag0Bytes := by
           · simp [hsize] at h
             change (Except.error _) = Except.ok (tag, st') at h
             contradiction
-          · simp only [hsize, if_false] at h
+          · simp only [hsize, ite_false] at h
             simp at h
             cases h
             obtain ⟨suffix, hafterHead, hafterPayload⟩ :=
@@ -1507,7 +1507,7 @@ theorem getTag2_canonical : GetCanonical getTag2 tag2Bytes := by
         simp [tag2Bytes, hsize, hheader8]
       · simp [headPre, hrest, tag2Bytes, hsize, hheader8,
           ByteArray.append_assoc]
-    · simp only [hsmall, Bool.false_eq_true, if_false,
+    · simp only [hsmall, Bool.false_eq_true, ite_false,
         ] at h
       let next : UInt64 → GetM Tag2 := fun size => do
         if u64ByteCount size != (header &&& 0x1F) + 1 then
@@ -1534,7 +1534,7 @@ theorem getTag2_canonical : GetCanonical getTag2 tag2Bytes := by
           · simp [hsize] at h
             change (Except.error _) = Except.ok (tag, st') at h
             contradiction
-          · simp only [hsize, if_false] at h
+          · simp only [hsize, ite_false] at h
             simp at h
             cases h
             obtain ⟨suffix, hafterHead, hafterPayload⟩ :=
@@ -1580,7 +1580,7 @@ theorem getTag4_canonical : GetCanonical getTag4 tag4Bytes := by
         simp [tag4Bytes, hsize, hheader8]
       · simp [headPre, hrest, tag4Bytes, hsize, hheader8,
           ByteArray.append_assoc]
-    · simp only [hsmall, Bool.false_eq_true, if_false] at h
+    · simp only [hsmall, Bool.false_eq_true, ite_false] at h
       let next : UInt64 → GetM Tag4 := fun size => do
         if u64ByteCount size != (header &&& 0x07) + 1 then
           throw "getTag4: non-minimal size"
@@ -1606,7 +1606,7 @@ theorem getTag4_canonical : GetCanonical getTag4 tag4Bytes := by
           · simp [hsize] at h
             change (Except.error _) = Except.ok (tag, st') at h
             contradiction
-          · simp only [hsize, if_false] at h
+          · simp only [hsize, ite_false] at h
             simp at h
             cases h
             obtain ⟨suffix, hafterHead, hafterPayload⟩ :=

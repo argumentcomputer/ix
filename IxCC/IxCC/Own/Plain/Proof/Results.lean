@@ -22,7 +22,7 @@ def ExternalPreserved (before after : Heap nc) (external : Nat → Nat) : Prop :
 
 theorem ReachablePreserved.externalPreserved {before after : Heap nc} {external : Nat → Nat}
     (hp : ReachablePreserved before after external) : ExternalPreserved before after external :=
-  fun root _ hr hd => hp.den (ReachableFrom.of_externalRoot hr) hd
+  fun _ _ hr hd => hp.den (ReachableFrom.of_externalRoot hr) hd
 
 inductive ResultRel (before : Heap nc) (external : Nat → Nat) :
     Result Fir.Val → Result (RVal × Heap nc) → Prop
@@ -62,10 +62,11 @@ theorem ResultRel.success {before : Heap nc} {external : Nat → Nat} {w : Fir.V
 
 /-- Strengthened result relation used internally by `Owned.Simulation`: additionally tracks
 private-frame preservation (`PrivPreserved`), non-aliasing of the returned value against private
-locations (`retNoPriv`), and `@[unique]` return guarantees (`UniqVal`). Projects directly to
-`ResultRel`. -/
+locations (`retNoPriv`), `@[unique]` return guarantees (`UniqVal`), and deep-uniqueness return
+guarantees (`DeepUniqVal`). Projects directly to `ResultRel`. -/
 inductive ResultRelFull (before : Heap nc) (external : Nat → Nat) (priv : Nat → Prop)
-    (ctors : List Lam.CtorInfo) (retUniq : Bool) (strictCtor0 : Bool := true) :
+    (ctors : List Lam.CtorInfo) (retUniq : Bool) (strictCtor0 : Bool := true)
+    (retDun : Bool := false) :
     Result Fir.Val → Result (RVal × Heap nc) → Prop
   | ok {w : Fir.Val} {v : RVal} {after : Heap nc}
       (den : Proof.Den after v w)
@@ -74,37 +75,38 @@ inductive ResultRelFull (before : Heap nc) (external : Nat → Nat) (priv : Nat 
       (reach : ReachablePreserved before after external)
       (privPres : PrivPreserved before after priv)
       (retNoPriv : ∀ l, priv l → v ≠ .loc l)
-      (retU : retUniq = true → UniqVal ctors after external [v] v strictCtor0) :
-      ResultRelFull before external priv ctors retUniq strictCtor0 (.ok w) (.ok (v, after))
-  | timeout : ResultRelFull before external priv ctors retUniq strictCtor0 .timeout .timeout
-  | trap : ResultRelFull before external priv ctors retUniq strictCtor0 .trap .trap
+      (retU : retUniq = true → UniqVal ctors after external [v] v strictCtor0)
+      (retD : retDun = true → DeepUniqVal ctors after external [v] v strictCtor0) :
+      ResultRelFull before external priv ctors retUniq strictCtor0 retDun (.ok w) (.ok (v, after))
+  | timeout : ResultRelFull before external priv ctors retUniq strictCtor0 retDun .timeout .timeout
+  | trap : ResultRelFull before external priv ctors retUniq strictCtor0 retDun .trap .trap
   | resource (r : Sem.Resource) :
-      ResultRelFull before external priv ctors retUniq strictCtor0 (.resource r) (.resource r)
+      ResultRelFull before external priv ctors retUniq strictCtor0 retDun (.resource r) (.resource r)
   | stuck {target : Result (RVal × Heap nc)} :
-      ResultRelFull before external priv ctors retUniq strictCtor0 .stuck target
+      ResultRelFull before external priv ctors retUniq strictCtor0 retDun .stuck target
 
 theorem ResultRelFull.toResultRel {before : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
-    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 retDun : Bool}
     {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
-    (h : ResultRelFull before external priv ctors retUniq strictCtor0 source target) :
+    (h : ResultRelFull before external priv ctors retUniq strictCtor0 retDun source target) :
     ResultRel before external source target := by
   cases h with
-  | ok hd hb hp hr _ _ _ => exact .ok hd hb hp hr
+  | ok hd hb hp hr _ _ _ _ => exact .ok hd hb hp hr
   | timeout => exact .timeout
   | trap => exact .trap
   | resource r => exact .resource r
   | stuck => exact .stuck
 
 theorem ResultRelFull.preheap {H₀ H₁ : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
-    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 retDun : Bool}
     {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
-    (h : ResultRelFull H₁ external priv ctors retUniq strictCtor0 source target)
+    (h : ResultRelFull H₁ external priv ctors retUniq strictCtor0 retDun source target)
     (hr : ReachablePreserved H₀ H₁ external) (hpv : PrivPreserved H₀ H₁ priv) :
-    ResultRelFull H₀ external priv ctors retUniq strictCtor0 source target := by
+    ResultRelFull H₀ external priv ctors retUniq strictCtor0 retDun source target := by
   cases h with
-  | ok hd hb hp hreach hpriv hret hru =>
+  | ok hd hb hp hreach hpriv hret hru hrd =>
     exact .ok hd hb (fun root w he hd' => hp root w he (hr.externalPreserved root w he hd'))
-      (hr.trans hreach) (hpv.trans hpriv) hret hru
+      (hr.trans hreach) (hpv.trans hpriv) hret hru hrd
   | timeout => exact .timeout
   | trap => exact .trap
   | resource r => exact .resource r

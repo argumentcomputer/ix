@@ -1,6 +1,7 @@
 import IxCCTests.Pipeline.Rc.Support
 import IxCCTests.Rt.Native
 import IxCC.Recheck.Rc.Proof.KeyIndex
+import IxCC.Recheck.Codec.Own
 
 set_option autoImplicit false
 namespace IxCCTests.Pipeline.Rc.Levels
@@ -44,7 +45,7 @@ def one (c : Compiled) (n seed : Nat) : IO (List (String × Sem.Obs)) := do
   for (label, evaluate) in [
       ("lir", fun (_ : Unit) => Lir.eval { f.lowered.program with main := root.fn } clock words memory IxCCTests.Rt.ctx),
       ("xv", fun (_ : Unit) => Xv.eval { c.machine.xv with main := root.fn } clock words memory IxCCTests.Rt.ctx),
-      ("xl", fun (_ : Unit) => Xv.Xl.eval { c.machine.xl with main := root.fn } (f.env {}) clock words memory IxCCTests.Rt.ctx)] do
+      ("xl", fun (_ : Unit) => Xv.Xl.eval { c.machine.xl with main := root.fn } (f.envUnified {}) clock words memory IxCCTests.Rt.ctx)] do
     let result ← IO.lazyPure evaluate
     let value ← match result with
       | .ok ([word], mem) =>
@@ -283,24 +284,27 @@ parameters (`n : Nat` on `build`, `acc : Nat` on `sumL`) unannotated selects
 base program's annotation); `selectPolicy` and `produceAuto` refuse the
 in-memory program, whose contracts are not its bytes' reading. -/
 def verifyMixedScalarRealSource : IO Unit := do
-  let bytes ← IO.FS.readBinFile "fixtures/ownership/OS16-plain.ixe"
-  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile "fixtures/ownership/OS16-plain.equations.json"))
-  let baseInp ← IO.ofExcept ((Recheck.ingress bytes eqs ["entry"]).mapError (·.message))
+  let ixe : System.FilePath := "fixtures/ownership/OS16-plain.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe ["entry"]
+  let baseInp ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
   let p0 := baseInp.program
   let cOnce : Ixon.V3.AllMode := .once
   let cUnique : Ixon.V3.AllMode := .unique
   let cBorrow : Ixon.V3.AllMode := .borrowed
-  let lookupDef (name : String) : IO (Src.CId × Src.CId) := do
-    let some prop := baseInp.hints.proposals.find? (·.name? == some name)
+  let lookupDef (name hex : String) : IO (Src.CId × Src.CId) := do
+    let some subj := Ixon.Address.fromString hex
+      | throw (IO.userError s!"OS16: bad address {hex} for {name}")
+    let some prop := baseInp.hints.proposals.find? fun p => p.kind == .eqn && p.subject == subj
       | throw (IO.userError s!"OS16: missing equation proposal for {name}")
     let some f := p0.lookup prop.subject
       | throw (IO.userError s!"OS16: missing definition {name}")
     let some thm := prop.theorem?.bind p0.lookup
       | throw (IO.userError s!"OS16: missing equation theorem for {name}")
     pure (f, thm)
-  let (buildId, buildEqId) ← lookupDef "build"
-  let (revId, revEqId) ← lookupDef "revAcc"
-  let (sumId, sumEqId) ← lookupDef "sumL"
+  let (buildId, buildEqId) ← lookupDef "build" "ce37ca43161f13aa77baa811ea70654837065a21f7f1eb12a12b0c957f94f9c5"
+  let (revId, revEqId) ← lookupDef "revAcc" "446a935c8ad5ac67569c8608556d75a12bfce0aafd570891f78e7c61f1074571"
+  let (sumId, sumEqId) ← lookupDef "sumL" "b5b74be0f85c54551ca7dbcdc7dc100d697086f6071f7297f782d4b3f6cfa007"
   let specs : List (Src.CId × Src.CId × List Ixon.V3.AllMode) :=
     [(buildId, buildEqId, [{}, cOnce]),
      (revId, revEqId, [cUnique, cUnique]),
@@ -311,10 +315,10 @@ def verifyMixedScalarRealSource : IO Unit := do
     let Src.Decl.defn .defn .safe n tf vf := fEntry.decl
       | throw (IO.userError s!"OS16: unexpected decl for {f}")
     let some thmEntry := consts.get? thm | throw (IO.userError s!"OS16: missing eq const {thm}")
-    let Src.Decl.defn .thm .safe n' tθ vθ := thmEntry.decl
+    let Src.Decl.thm .safe n' tθ vθ := thmEntry.decl
       | throw (IO.userError s!"OS16: unexpected eq decl for {thm}")
     consts := consts.insert f { fEntry with decl := .defn .defn .safe n (setPiContracts cs tf) (setLamContracts cs vf) }
-    consts := consts.insert thm { thmEntry with decl := .defn .thm .safe n' (setPiContracts cs tθ) vθ }
+    consts := consts.insert thm { thmEntry with decl := .thm .safe n' (setPiContracts cs tθ) vθ }
   let annotated : Src.Program := { p0 with consts }
   let annotatedInp : Recheck.Input := { baseInp with program := annotated }
   let cfg := (Recheck.Config.forInput { names := ["entry"] } annotatedInp)
@@ -360,10 +364,9 @@ def run (logs : System.FilePath) : IO Unit := do
   check "400-let affine alias chain selects .zeroRc" (polZero == .zeroRc)
   check "400-let duplicating alias chain selects .plainRc" (polPlain == .plainRc)
   check s!"400-let alias chain selectRcPolicy took {t1 - t0} ms (expected < 50 ms)" (t1 - t0 < 50)
-  check "Certificate.ofText rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.ofText default "[1e100000000000]").isOk)
-  check "Certificate.ofTextContract rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.ofTextContract default "[1e100000000000]").isOk)
+  check "Certificate.Proposal.decode refuses a natural at the codec bound"
+    (Own.Plain.Certificate.Proposal.decode (Own.Plain.Certificate.Proposal.encode
+      { format := .v1, bodies := .node (some (.act (.dec Recheck.Codec.natBound) .ret)) .leaf .leaf })).isNone
   verifyMixedScalarRealSource
   let mut report : List String := []
   for name in IxCCTests.Recheck.Rc.Fixtures.roots do

@@ -90,6 +90,8 @@ after its tree has settled. It is started through `env --default-signal=INT` (wh
 `ixcc` in place): a job started in the background by a non-interactive shell inherits SIGINT
 ignored, and the interrupt case then hung the suite (KK-gates1). Recorded in `spawned`, which
 the caller kills and reaps on every way out. -/
+def fibRoot : String := "entry=bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
+
 def held (spawned : IO.Ref (Array HeldChild)) (dir : FilePath) (env : Array (String × Option String)) :
     IO (HeldChild × FilePath) := do
   let fifo := dir / s!"hold-{← IO.monoNanosNow}"
@@ -98,8 +100,7 @@ def held (spawned : IO.Ref (Array HeldChild)) (dir : FilePath) (env : Array (Str
   let app := (← IO.FS.realPath ixccPath).toString
   let child ← IO.Process.spawn {
     cmd := "env", stdin := .null, stdout := .piped, stderr := .piped, env, setsid := true
-    args := #["--default-signal=INT", app, "compile", fifo.toString, "--equations",
-      (fx / "fib.equations.json").toString,
+    args := #["--default-signal=INT", app, "compile", fifo.toString, "--root", fibRoot,
       "-o", (dir / "held.o").toString] }
   spawned.modify (·.push child)
   IO.sleep 1500
@@ -218,10 +219,9 @@ def heldPart (dir : FilePath) : IO (Nat × Nat) := do
 
 def suite (dir : FilePath) : IO (Nat × Nat) := do
   check (← ixccPath.pathExists) s!"{ixccPath} is not built"
-  let eq := (fx / "fib.equations.json").toString
   let ixe := (fx / "fib.ixe").toString
   let compile (o : String) (flags : Array String := #[]) :=
-    #["compile", ixe, "--equations", eq, "-o", (dir / o).toString] ++ flags
+    #["compile", ixe, "--root", fibRoot, "-o", (dir / o).toString] ++ flags
   let mut n := 0
   let base ← run (compile "base.o") plain
   check (base.exitCode == 0) s!"compile at the defaults: {base.exitCode}\n{base.stderr}"
@@ -272,14 +272,16 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
      ("--opt --shape-only certified", #["--opt", "--shape-only", "--stats"], 0, "lir.opt: enabled"),
-     ("--opt under default grounded refused", #["--opt"], 2, "refuses --opt"),
-     ("--bignat under default grounded refused", #["--bignat"], 2, "refuses --bignat"),
+     ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("default compile grounded", #[], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("--opt --grounded zero-RC grounded", #["--opt", "--grounded"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("--bignat an unknown option", #["--bignat"], 2, "unknown option --bignat"),
      ("--certified --uncertified conflict refused", #["--certified", "--uncertified"], 2, "conflicting")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain
     check (r.exitCode == status && has r needle) s!"{label}: exit {r.exitCode}, expected {status}\n{r.stderr}"
     n := n + 1
-  let viaStdin ← sh s!"{← IO.FS.realPath ixccPath} compile /dev/stdin --equations {eq} -o {dir / "stdin.o"} < {ixe}" plain
+  let viaStdin ← sh s!"{← IO.FS.realPath ixccPath} compile /dev/stdin --root {fibRoot} -o {dir / "stdin.o"} < {ixe}" plain
   check (viaStdin.exitCode == 0) s!"the closure on standard input: {viaStdin.exitCode}\n{viaStdin.stderr}"
   check ((← IO.FS.readBinFile (dir / "stdin.o")) == object) "standard input: a different object"
   n := n + 1
@@ -291,7 +293,7 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   let deep := { env with consts := env.consts.insert (IxCC.Ixon.Address.blake3Pure record) record }
   let deepIxe := dir / "deep.ixe"
   IO.FS.writeBinFile deepIxe (IxCCTests.Support.Envelope.envelope deep (env.binding.map fun b => (b.address, b.bytes)))
-  let deepArgs := #["compile", deepIxe.toString, "--equations", eq, "-o", (dir / "deep.o").toString]
+  let deepArgs := #["compile", deepIxe.toString, "--root", fibRoot, "-o", (dir / "deep.o").toString]
   let a ← run deepArgs plain
   check (a.exitCode == 1 && has a "nests deeper than the kernel reads (2560")
     s!"the deep record with the re-execution: {a.exitCode}\n{a.stderr}"

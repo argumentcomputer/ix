@@ -39,8 +39,6 @@
       "--anon",
       "--out",
       "{ixe}",
-      "--equations-out",
-      "{equations}",
       "{src}"
     ],
     "named": [
@@ -52,8 +50,6 @@
       "--equations",
       "--out",
       "{named}",
-      "--equations-out",
-      "{named-equations}",
       "{src}"
     ],
     "address": [
@@ -174,16 +170,10 @@
         "sha256": "24320ee8286313f93bd0d3310edec32354abc6026231980053935c13ab3f964c",
         "bytes": 2719241
       },
-      "equations": {
-        "path": "scalar.equations.json",
-        "sha256": "2e10a391d6de31cbf6724717924bb2cf0f8b7aeb637b765a1a7c25098ab1db26",
-        "equations": 56,
-        "failures": 0
-      },
       "named_env_sha256": "1f96dfc4119f1706808494ef8814b3c37ea9475008056283d55674dfb6dd8617",
       "census": {
         "path": "scalar.census.json",
-        "sha256": "677239714378ebed3e816370e406eb18e7a4a1176dd191bc16dcbbe2be6584fd"
+        "sha256": "d05c482ff94457b7c43141ba106c9d528916e81bb8bf782dcd807820f5e77ba4"
       },
       "roots": [
         {
@@ -1847,16 +1837,10 @@
         "sha256": "e9793f4aca3ffb31c08a6d96cd73c9e6428beeae5bb432a606f37bc488fcb2e2",
         "bytes": 98879
       },
-      "equations": {
-        "path": "strictAndOr.equations.json",
-        "sha256": "bde8bba7946d2b13218d1dc63ee600ccbacaa17ea148707f84416db4eb8517a1",
-        "equations": 3,
-        "failures": 0
-      },
       "named_env_sha256": "913d224c4de19fa6b054b3065d6bcfd409af672d35b2f8e73c6013a5cd5210e4",
       "census": {
         "path": "strictAndOr.census.json",
-        "sha256": "3c587dc562d288c6bb6056562dc317ac5d68a437abdb3639d3a927c08449eb60"
+        "sha256": "5a998c7890ccb1edfde1323774fe87eed8f5391a1303458ecdc7bc216fb50b73"
       },
       "roots": [
         {
@@ -1989,16 +1973,10 @@
         "sha256": "1f80a7dfaf6bea567db25facc67cb0c2eb4efdc060f174817931bb1f79de532a",
         "bytes": 71973
       },
-      "equations": {
-        "path": "tuple.equations.json",
-        "sha256": "c4e62314ecafa3ae36a2ece418410f82fe5ba3ac73f088417544655a2c9824b7",
-        "equations": 2,
-        "failures": 0
-      },
       "named_env_sha256": "5e0e8b8ec387b28f2004bbafe73c556f0889ff1e6a03853344d6fd791b2611fc",
       "census": {
         "path": "tuple.census.json",
-        "sha256": "03a56c4afbc10ef2a3231be54ab6f5abb7d23a4555d57245dcc435d960380968"
+        "sha256": "78e3ce8d5d67630c1e9e9c5ee153aecaa3ce8098d6c3077f171ab05d8e6098a6"
       },
       "roots": [
         {
@@ -2117,16 +2095,10 @@
         "sha256": "9bb375bcefd7c6e819bc941d51dd1a49e3fb9a82754965b9ec55cf55fef23be6",
         "bytes": 84913
       },
-      "equations": {
-        "path": "bigctor.equations.json",
-        "sha256": "9b133679702f0608768d8309b4f50d7fba9a5fceb79b6481cc5bf776aaaf6184",
-        "equations": 2,
-        "failures": 0
-      },
       "named_env_sha256": "2b1723d900eceec36b5fdbfdc1e4c42bf3142e6dd2ffb78aa4d63aca19acfb8e",
       "census": {
         "path": "bigctor.census.json",
-        "sha256": "75d985543fe62cdef491b9067a051f26032b25fe9f527e44ed1bd18d6585a9fa"
+        "sha256": "d93fe2606dd698122c0ef482d82565f01673da08eb77172b5a11f4fecf0a9b36"
       },
       "roots": [
         {
@@ -2188,16 +2160,10 @@
         "sha256": "e134c1c2d61d3b238e119c415c7531724137e00c16dc6b5e4c0d191520856ac2",
         "bytes": 71952
       },
-      "equations": {
-        "path": "typeFormerPolymorphism.equations.json",
-        "sha256": "041583c7e1d0b097af640579fcf647929fffec5fa56b3983c28237df1757a16a",
-        "equations": 2,
-        "failures": 0
-      },
       "named_env_sha256": "718f03279ab23d2b385f72c225477541def4626f2a43b5a490c12d756192aac0",
       "census": {
         "path": "typeFormerPolymorphism.census.json",
-        "sha256": "f14c0360cd10df5a0cba2e57fb9d6bcd08e8ee314b68707558c33549a0a98fdd"
+        "sha256": "28cd1c8b157a65a97f486ecbe8d22f1aa3376f8637eab91c7397c8228bc3ff0d"
       },
       "roots": [
         {
@@ -2262,16 +2228,10 @@
         "sha256": "819578d550eb482244a28ba82af5a3ff375488a3fd50a7db567045ef682022a5",
         "bytes": 183523
       },
-      "equations": {
-        "path": "natShiftr.equations.json",
-        "sha256": "492f926b90a4607185ff1e5dec7ae13ef52541f64fbc0976314fd46d79296936",
-        "equations": 9,
-        "failures": 0
-      },
       "named_env_sha256": "71d6545ccdbdcdfe47386049db09f85e6e555dc99bb87fd55abb224f68ce92de",
       "census": {
         "path": "natShiftr.census.json",
-        "sha256": "259fb27e3b8ec6517cb7ff2aed34760de3fd2a7fe99122e5fe2ee63a197bb8bd"
+        "sha256": "972ef90ea80e3918ba60b5683abf9503b9db5025751e9e73a86e21f5a5b2af04"
       },
       "roots": [
         {

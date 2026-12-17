@@ -1,7 +1,7 @@
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinned
 
 /-! The verifier import environment of the 4-hop key-pinning EP1 verifiers, for
-`Scripts/VerifyEp1Elf.sh` (profiles `tiling2-compact`, `tiling2-balanced`). The counterpart of
+`Scripts/VerifyEp1Elf.lean` (profiles `tiling2-compact`, `tiling2-balanced`). The counterpart of
 `Ep1Helpers.lean`, kept separate so that the closures of the 1-hop verifiers do not move.
 
 Keep these two equations in the verifier import environment. Mathlib changes

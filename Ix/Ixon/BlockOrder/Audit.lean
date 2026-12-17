@@ -48,7 +48,9 @@ by the logical-body scan) with no externs or unsafe primitives beyond
 -- `scanLogical` following `implemented_by` and `csimp` targets) resolves specialized
 -- kernel helpers and their ruled `computed_field` / `withExclusive` overrides.
 -- Kernel hardening updates counts (refreshed in reconciliation).
-/-- info: runtime closure of [Ixon.BlockOrder.checkRecord]: 239 compiled functions; inherited externs 46, implemented_by 0, unsafe 38, csimp 0; ruled computed_field 31, implemented_by 1, csimp 6 -/
+-- Fast `Address`/`Key` equality (`addrBeqFast`, `Key.beqPtr`, `Key.decEqFast`) updates
+-- counts with zero unruled findings.
+/-- info: runtime closure of [Ixon.BlockOrder.checkRecord]: 255 compiled functions; inherited externs 48, implemented_by 0, unsafe 38, csimp 1; ruled computed_field 31, implemented_by 1, csimp 8 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.BlockOrder.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 

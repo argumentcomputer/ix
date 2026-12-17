@@ -23,7 +23,7 @@ where the time goes.
 
 `stages` mirrors `Recheck.produceWith` (and, for `--rc on` and `auto`, the
 plain-RC producer and the policy choice of `RcReplay.produceAuto`) and then
-the checker (`Recheck.run`, `RcReplay.run`), timing each step and counting
+the checker (`Recheck.run`, `RcReplay.runUnified`), timing each step and counting
 its allocations (the runtime's heartbeats); with `PERF_DETAIL` set it also
 times the allocator's and `Backend.finish`'s parts. `anfStages` does the same
 from an Anf program (`anfProgram`: the loop shapes `loop` and `loop0`, or one
@@ -222,32 +222,41 @@ def zeroCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.Cert 
   stage rows "checkParams" fun _ => Recheck.checkParams cfg C (C.exports.zipIdx.map fun (g, i) => (i, g))
   let lowered ← stage rows "rt.lower" fun _ => (Rt.lower { names := cfg.names } C).mapError Recheck.Err.ofRt
   let (alloc, frames, order) ← back rows cfg.env lowered.program lowered.reps
-  return { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order }
+  return { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
+           allowRbp := cfg.env.allowRbp }
 
-/-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcCert`). -/
+/-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcWith` on the canonical
+map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through
+`Cfg.Rc.Public.lowerUnifiedAuto`: the certificate's allocation outcomes are checked against that
+lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
   let own ← stage rows "own.canonical" fun _ => .ok (Own.Plain.Program.canonicalForSrc f.src f.fir)
-  let ownJson ← stage rows "own.encode" fun _ => .ok (Own.Plain.Certificate.encode own.bodies)
+  let ownP ← stage rows "own.propose" fun _ => .ok (Own.Plain.Certificate.proposal own.bodies)
   let admitted ← stage rows "own.admit" fun _ =>
-    (Own.Plain.Certificate.admit f.fir ownJson).mapError (errOf .cert "own.plain")
+    (Own.Plain.Certificate.admit f.fir ownP).mapError
+      (errOf .cert "own.plain")
   let candidate ← stage rows "rc.generate" fun _ =>
     match Cfg.Rc.generate f.fir admitted.bodies with
     | some c => .ok c
     | none => .error (errOf .rt "rc.cfg" "ownership candidate lowering declined")
   stage rows "rc.scope" fun _ =>
-    if Cfg.Rc.checkScopedProgram f.fir admitted.bodies candidate then .ok ()
+    if Cfg.Rc.checkScopedProgramAuto f.fir admitted.bodies candidate admitted.borrows admitted.uniqs
+    then .ok ()
     else .error (errOf .rt "rc.scope" "scoped dense-source RC gate refused")
   stage rows "checkParams" fun _ =>
     Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (g, i) => (i, g))
   let lowered ← stage rows "rc.lower" fun _ =>
-    (Cfg.Rc.Public.lower { names := cfg.names } f.fir admitted.bodies candidate).mapError (errOf .rt "rc.lower")
+    (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } f.fir admitted.bodies candidate admitted.borrows
+      admitted.uniqs).mapError (errOf .rt "rc.lower")
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout := ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let (alloc, frames, order) ← back rows (layout.env cfg.env) lowered.runtime.program reps
+  let rcEnv := layout.arrEnv cfg.env
+  let (alloc, frames, order) ← back rows rcEnv lowered.runtime.program reps
   let base : Recheck.Cert :=
-    { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order }
-  return { base, own := ownJson }
+    { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
+      allowRbp := cfg.env.allowRbp }
+  return { base, own := ownP }
 
 /-- `Recheck.run` from Cfg on, step by step. -/
 def checkBack (rows : Rows) (cfg : Recheck.Config) (C : Cfg.Program) (root : Addr)
@@ -348,11 +357,11 @@ def stages (file eqs : System.FilePath) (mode : String) (roots : List String) : 
     let zero : IO String := do
       let c ← zeroCert rows cfg f
       let size ← check rows cfg inp.program c
-      pure s!"zero-rc, certificate {c.toText.utf8ByteSize} bytes, object {size} bytes"
+      pure s!"zero-rc, certificate {c.toBytes.size} bytes, object {size} bytes"
     let plain : IO String := do
       let c ← plainCert rows cfg f
-      let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.run cfg inp.program c
-      pure s!"plain-rc, certificate {c.toText.utf8ByteSize} bytes, object {a.backend.object.size} bytes"
+      let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.runUnified cfg inp.program c
+      pure s!"plain-rc, certificate {c.toBytes.size} bytes, object {a.backend.object.size} bytes"
     match policy with
     | .zeroRc => zero
     | .plainRc =>

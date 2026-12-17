@@ -1,6 +1,7 @@
 import Cli
 import Ix.Cli.BenchCmd
 import Ix.Cli.FormalAggregate
+import Ix.Cli.Options
 import Ix.KernelCheck
 import Ix.Prover.Compiler
 
@@ -105,11 +106,12 @@ def prove (p : Cli.Parsed) (ctx : FormalAggregate.Context) (ixe name out : Strin
   let (_, handle) ← Ix.Check.loadBoundIxe one
   let options ← hostOptions p
   let lanes := Ix.Cli.BenchCmd.proveShards
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.LaneConfig := {
     manifest, lanes, device := options.device
     maxRamBytes := ((p.flag? "max-ram").map (·.as! Nat)).map (· * 1024^3) |>.getD 0
     execJobs := 0, structuralAbove := defaultStructuralAbove, outManifest := some proven
-    select := none, bindingProof := none, options := options.job
+    select := none, bindingProof := none, options := options.job, storeDir
     useCache := false, useIndex := false, claimsOnly := false, assumeBinding := false }
   let (result, proveSeconds, provePeak) ← measured
     (FormalProver.proveLanes ctx.ixvmSystem ctx.aggrSystem handle config)
@@ -190,7 +192,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
 end Benchmarks.IxVM
 
 open Benchmarks.IxVM in
-def benchIxvmCmd : Cli.Cmd := `[Cli|
+private def benchIxvmCmdBase : Cli.Cmd := `[Cli|
   "bench-ixvm" VIA run;
   "Measure one constant's IxVM execution, and with --mode prove its aggregate proof and root verification, in one process; merge the fields into its row of a benchmark results JSON."
 
@@ -201,17 +203,10 @@ def benchIxvmCmd : Cli.Cmd := `[Cli|
     mode            : String; "execute (default) or prove"
     "root-out"      : String; "With --mode prove: write the verified root's store address here"
     "max-ram"       : Nat;    "Total RAM budget in GiB for execution and the controller's lanes (default: MemTotal less 20%)"
-    "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources"
-    "ixvm-a"; "Use the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
-    "ixvm-compiled" : String; "Override the default compiled IxVM-C artifact with an explicit IxCCAiur-compiled `.ixa` artifact."
-    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled."
-    "ixvm-compiled-pin-digest" : String; "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes."
-    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits."
-    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key."
-    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index."
-    "allow-uncertified-ixvm"; "With --ixvm-compiled: explicitly opt in to an uncertified compiled IxVM artifact."
-    "dev-keys"; "With an explicit custom IxVM artifact: allow unpinned development keys (not production-secure)."
-    "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources"
 ]
 
-def main (args : List String) : IO UInt32 := benchIxvmCmd.validate args
+def benchIxvmCmd : Cli.Cmd :=
+  Ix.Cli.Options.withFlags benchIxvmCmdBase
+    (Ix.Cli.Options.ixvmBackendFlags ++ Ix.Cli.Options.aggrBackendFlags)
+
+def main (args : List String) : IO UInt32 := Ix.Cli.Options.runCli benchIxvmCmd args

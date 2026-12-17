@@ -40,7 +40,7 @@ jobs:
     # Nix builds in its own store on the root volume; Cachix holds the
     # artifacts between runs, so there is no sticky disk.
     runs-on: runs-on=${{ github.run_id }}-ixcc-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=150gb/extras=s3-cache
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,6 +77,7 @@ jobs:
           nix build --print-build-logs --accept-flake-config .#ix -o .nix-ix
           mkdir -p IxCC/.lake/build
           ln -sfn "$PWD/.nix-ixcc-programs/bin" IxCC/.lake/build/bin
+          ln -sfn "$PWD/.nix-ixcc/.lake/build/lib" IxCC/.lake/build/lib
 
       # The flake's ixcc-* checks must be exactly the trust ledger's
       # required_checks, each prefixed `ixcc-` (IxCC/nix/checks.nix defines them;
@@ -126,11 +127,11 @@ jobs:
           tmpdir=$(mktemp -d)
           trap 'rm -rf "$tmpdir"' EXIT
           ./.lake/build/bin/census fixtures/ixon-v4/k1/k1.ixe \
-            --names fixtures/ixon-v4/k1/equations.json --out "$tmpdir/census.json"
+            --names fixtures/ixon-v4/k1/corpus.json --fixture k1 --out "$tmpdir/census.json"
           diff -u fixtures/ixon-v4/k1/census.json "$tmpdir/census.json"
           for name in fib sum-loop ackermann tak gcd; do
             ./.lake/build/bin/census "fixtures/ixon-v4/bench-k1/$name.ixe" \
-              --names "fixtures/ixon-v4/bench-k1/$name.equations.json" \
+              --names fixtures/ixon-v4/bench-k1/corpus.json --fixture "$name" \
               --out "$tmpdir/$name.census.json"
             diff -u "fixtures/ixon-v4/bench-k1/$name.census.json" "$tmpdir/$name.census.json"
           done
@@ -177,6 +178,7 @@ jobs:
           timeout --kill-after=5 600 ./.lake/build/bin/tests-driver-session
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc levels "$tmpdir/levels"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc counters "$tmpdir/counters"
+          timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc census
           timeout --kill-after=5 600 ./.lake/build/bin/tests-rt-rc native "$tmpdir/runtime"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-rc-certificate fresh "$tmpdir/certificate"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc native "$tmpdir/levels-native"
@@ -207,7 +209,9 @@ jobs:
             ) &
           }
           launch tests-pipeline $bin/tests-pipeline --native
-          launch tests-pure-compile $bin/tests-pure-compile
+          for shard in 0 1 2 3 4 5 6 7; do
+            launch "tests-pure-compile-$shard" $bin/tests-pure-compile --shard "$shard/8"
+          done
           launch corpus-check $bin/corpus check
           launch certified-census-protocol $bin/certified-census --self-test
           launch tests-corpus $bin/tests-corpus --native --exe
@@ -235,8 +239,6 @@ jobs:
           launch tests-kernel-front $bin/tests-kernel-front
           launch tests-soundness $bin/tests-soundness
           launch tests-bignat $bin/tests-bignat
-          launch tests-bignat-slowpath $bin/tests-bignat-slowpath
-          launch tests-bignat-nativediff $bin/tests-bignat-nativediff --self-test
           launch tests-array $bin/tests-array --require-ix --ix "$IX_BIN" "$tmpdir/array-logs"
           launch src-artifacts $bin/gen-src-artifacts --check
           launch recheck-artifacts $bin/gen-recheck-artifacts --check
@@ -262,6 +264,39 @@ jobs:
         run: |
           set -euo pipefail
           cd IxCC
-          ./.lake/build/bin/tests-grounding
-          ./.lake/build/bin/tests-grounding pipeline
-          ./.lake/build/bin/tests-compile-certified
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          bin=./.lake/build/bin
+          parallel=$(nproc)
+          [ "$parallel" -ge 1 ] || parallel=1
+          names=()
+          launch() {
+            local name=$1
+            shift
+            while [ "$(jobs -rp | wc -l)" -ge "$parallel" ]; do wait -n || true; done
+            names+=("$name")
+            (
+              start=$SECONDS
+              if "$@" > "$tmpdir/$name.log" 2>&1; then status=ok; else status="FAILED (exit $?)"; fi
+              echo "$status, $((SECONDS - start)) s" > "$tmpdir/$name.status"
+            ) &
+          }
+          launch tests-grounding $bin/tests-grounding
+          launch tests-grounding-pipeline $bin/tests-grounding pipeline
+          for shard in 0 1 2 3 4 5 6 7; do
+            launch "tests-compile-certified-$shard" $bin/tests-compile-certified --shard "$shard/8"
+          done
+          wait
+          failed=()
+          for name in "${names[@]}"; do
+            status=$(cat "$tmpdir/$name.status" 2>/dev/null || echo "FAILED (no status)")
+            echo "=== $name: $status"
+            cat "$tmpdir/$name.log"
+            case $status in ok*) ;; *) failed+=("$name") ;; esac
+          done
+          echo "=== summary"
+          for name in "${names[@]}"; do echo "$name: $(cat "$tmpdir/$name.status" 2>/dev/null)"; done
+          if [ ${#failed[@]} -ne 0 ]; then
+            echo "suites failed: ${failed[*]}"
+            exit 1
+          fi

@@ -27,16 +27,40 @@ def bindResult (Γ : Ctx) (x : Var) : ResUse → Ctx
   | .fresh false => Γ.addOwn x 1
   | .borrowed _ => Γ.setBorrow x
 
+/-- Whether `primStep` marks its result deeply unique: only a `.fresh true` result, as
+`Ctx.freshDun` says. -/
+def Ctx.resultDun (Γ : Ctx) (sig : PrimSig) (args : List Arg) : Bool :=
+  match sig.result with
+  | .fresh true => Γ.freshDun sig args
+  | _ => false
+
+theorem Ctx.resultDun_of_ne {Γ : Ctx} {sig : PrimSig} {args : List Arg}
+    (h : sig.result ≠ .fresh true) : Γ.resultDun sig args = false := by
+  unfold Ctx.resultDun
+  split
+  · next he => exact absurd he h
+  · rfl
+
+theorem Ctx.freshDun_of_never {Γ : Ctx} {sig : PrimSig} {args : List Arg}
+    (h : sig.freshDun = .never) : Γ.freshDun sig args = false := by
+  unfold Ctx.freshDun; rw [h]
+
+/-- A scalar primitive never claims a deeply unique result. -/
+theorem lamSig_freshDun (op : Lam.Prim) (arity : Nat) (natCells : Bool) :
+    (lamSig op arity natCells).freshDun = .never := by
+  cases natCells <;> rfl
+
 /-- `primStep`, its `do` block written out. -/
 theorem primStep_eq (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) :
     primStep Γ sig x args =
       (Γ.needArgs args >>= fun _ =>
         takeConsumed Γ sig.args args >>= fun Γ₁ =>
           checkRead Γ₁ sig.args args >>= fun _ =>
-            pure (bindResult
-              (if sig.release then (markImm Γ₁ sig.args args).release
-                else markImm Γ₁ sig.args args) x sig.result)) := by
-  obtain ⟨uses, result, release⟩ := sig
+            pure ((bindResult
+              ((if sig.release then (markImm Γ₁ sig.args args).release
+                else markImm Γ₁ sig.args args).cutDunIf sig.shareRead) x sig.result).markDun x
+              (Γ.resultDun sig args))) := by
+  obtain ⟨uses, result, release, shareRead, fd⟩ := sig
   cases result with
   | imm => rfl
   | fresh unique => cases unique <;> rfl
@@ -144,9 +168,10 @@ theorem primStep_noConsume (Γ : Ctx) {sig : PrimSig} (x : Var) (args : List Arg
     (hno : ∀ u, u ∈ sig.args → u ≠ .consume) :
     primStep Γ sig x args =
       (Γ.needArgs args >>= fun _ =>
-        pure (bindResult
-          (if sig.release then (markImm Γ sig.args args).release else markImm Γ sig.args args)
-          x sig.result)) := by
+        pure ((bindResult
+          ((if sig.release then (markImm Γ sig.args args).release else markImm Γ sig.args args).cutDunIf
+            sig.shareRead)
+          x sig.result).markDun x (Γ.resultDun sig args))) := by
   rw [primStep_eq]
   cases hneed : Γ.needArgs args with
   | error e => rfl
@@ -173,11 +198,26 @@ theorem primSig_of_not_arr (ctors : List Lam.CtorInfo) {op : Lam.Prim} (hp : op.
     (arity : Nat) {natCells : Bool} : primSig ctors op arity natCells = lamSig op arity natCells := by
   cases op <;> first | rfl | cases hp
 
-/-- An array primitive's signature is `arrSig`'s, its unique-result claim kept when the table
-leaves the reserved key field-less. -/
-theorem primSig_arr (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) {natCells : Bool} :
-    primSig ctors (.arr op) arity natCells = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) :=
+/-- An array primitive's signature is `arrSig`'s, its unique-result claim on an array result kept
+when the table leaves the reserved key field-less. -/
+theorem primSig_arrValued (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) {natCells : Bool} :
+    primSig ctors (.arr op) arity natCells =
+      (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0) || !arrValued op) :=
   rfl
+
+/-- Except for `ofLimbs`, an array primitive's signature is `arrSig`'s, its unique-result claim
+kept when the table leaves the reserved key field-less. -/
+theorem primSig_arr (ctors : List Lam.CtorInfo) {op : Src.ArrOp} (arity : Nat) {natCells : Bool}
+    (hop : op ≠ .ofLimbs) :
+    primSig ctors (.arr op) arity natCells = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) := by
+  cases op <;> first | exact absurd rfl hop | simp [primSig, arrValued, arrSig, PrimSig.uniqueIf]
+
+/-- `ofLimbs`'s signature: its argument read, its result owned and statically unique (a natural is
+never the empty-array immediate), no release. -/
+theorem primSig_ofLimbs (ctors : List Lam.CtorInfo) (arity : Nat) {natCells : Bool} :
+    primSig ctors (.arr .ofLimbs) arity natCells =
+      { args := [.read], result := .fresh true, release := false } := by
+  simp [primSig, arrValued, arrSig, PrimSig.uniqueIf]
 
 /-- An accepted primitive step was `primStep` under the primitive's signature (`primSig`). -/
 theorem bindStep_prim {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : List Arg}

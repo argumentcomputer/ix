@@ -221,14 +221,15 @@ taken; Lean's sparse casesOn, a `lazy` row) are the same at `n = 10` and
 `n = 100000`, while at `b = 0` (taken) they grow with `n`. -/
 def sparseSteps : IO Unit := do
   let dir : System.FilePath := "fixtures/corpus/phase2-closures"
-  let bytes ← IO.FS.readBinFile (dir / "sparse.ixe")
-  let eqs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "sparse.equations.json")))
+  let ixe := dir / "sparse.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   for root in ["Sparse.minS", "Sparse.minO", "Sparse.minE", "Sparse.minN"] do
-    let input ← IO.ofExcept ((Recheck.ingress bytes eqs [root]).mapError (·.message))
+    let specs ← IxCCTests.Src.rootSpecsFor ixe [root]
+    let input ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.message))
     let cfg : Recheck.Config := { names := [root] }
     let (written, _) ← IO.ofExcept ((Recheck.RcReplay.produce cfg input).mapError (·.message))
-    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText written.toText)
-    let artifact ← IO.ofExcept ((Recheck.RcReplay.run cfg input.program cert).mapError (·.message))
+    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes written.toBytes)
+    let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
     let P := artifact.front.cfg
     let some r := P.base.exports.head? | throw (IO.userError s!"{root}: no export")
     let mut steps : List Nat := []

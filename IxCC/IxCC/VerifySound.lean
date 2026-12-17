@@ -1,9 +1,15 @@
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.Recheck.Rc.RawOptReplay
+import IxCC.Recheck.DefAsserts
 import IxCC.Shape.Src.Check
+import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
+import IxCC.Shape.Src.Hook
 import IxCC.Exe
+import IxCC.Exe.Cert.Proof
 import IxCC.X86.ELFCheckK
 import IxCC.X86.Exe.Cert
+import IxCC.Check
 
 /-! # Pure soundness verifier core and deterministic quality metrics (`IxCC.VerifySound`)
 
@@ -99,26 +105,51 @@ def Replayed.policyTier : Replayed → Nat
   | .opt _ _ => 0
   | .rcOpt _ _ => 1
 
+/-- The ISA admission gate on a replay: `some rep` exactly when the replayed program's every
+instruction is admitted by the verifier's required target `cfg.requireIsa` (always, when none is
+named).
+The gate is recomputed from the replayed program, so a certificate whose routes the selection
+target does not reach is refused rather than trusted. -/
+def Replayed.gate (cfg : Recheck.Config) (rep : Replayed) : Option Replayed :=
+  if Xv.Select.programAllowsIsa cfg.requireIsa rep.artifact.backend.program then some rep else none
+
+theorem Replayed.gate_eq {cfg : Recheck.Config} {rep rep' : Replayed}
+    (h : Replayed.gate cfg rep = some rep') : rep' = rep := by
+  unfold Replayed.gate at h
+  split at h
+  · exact (Option.some.inj h).symm
+  · cases h
+
+theorem Replayed.gate_allows {cfg : Recheck.Config} {rep rep' : Replayed}
+    (h : Replayed.gate cfg rep = some rep') :
+    Xv.Select.programAllowsIsa cfg.requireIsa rep'.artifact.backend.program = true := by
+  have e := Replayed.gate_eq h
+  subst e
+  unfold Replayed.gate at h
+  split at h
+  · assumption
+  · cases h
+
 /-- Single replay dispatching on `ZeroOrRcRawCert` (zero JSON, zero duplicate passes). The `--opt`
 certificates (IxMP lane R, E6) replay through `OptReplay.runOpt` and the algebraic
-`OptReplay.runOptRcRaw`: the certified `Lir.Opt.run` pipeline, then the certificate's optimised
-program checked by the proved validator (`checkOptCert`). -/
+`OptReplay.runOptRcRaw`: the certificate's optimisation trace checked by `Lir.Opt.replayTrace`.
+Every replay passes `Replayed.gate`. -/
 def replayOne (cfg : Recheck.Config) (P : Src.Program) : ZeroOrRcRawCert → Option Replayed
   | .zero c =>
     match Recheck.run cfg P c with
-    | .ok a => some (.zero c a)
+    | .ok a => Replayed.gate cfg (.zero c a)
     | .error _ => none
   | .plainRc c =>
     match Recheck.RcReplay.runRawFull cfg P c with
-    | .ok full => some (.plainRc c full)
+    | .ok full => Replayed.gate cfg (.plainRc c full)
     | .error _ => none
   | .opt c =>
     match Recheck.OptReplay.runOpt cfg P c with
-    | .ok a => some (.opt c a)
+    | .ok a => Replayed.gate cfg (.opt c a)
     | .error _ => none
   | .rcOpt c =>
     match Recheck.OptReplay.runOptRcRaw cfg P c with
-    | .ok a => some (.rcOpt c a)
+    | .ok a => Replayed.gate cfg (.rcOpt c a)
     | .error _ => none
 
 /-! ## Zero-`String` kernel-reducible executable rebuild (`buildExeK`) -/
@@ -135,6 +166,7 @@ def fragmentRaw (a : Recheck.Artifact) : Option (Recheck.Root × X86.Exe.ResultK
         if CompileClaim.isImmortalViewType sig (.ind i) then
           some (root, .enum ((sig.inds[i]?.map List.length).getD 0))
         else none
+      | some (_, .arr _) => none
       | none => none
     else none
 
@@ -181,6 +213,7 @@ theorem fragmentRaw_to_fragment {a : Recheck.Artifact} {p : Recheck.Root × X86.
         | some st =>
           rcases st with ⟨sig, ty⟩
           cases ty with
+          | arr _ => simp [hty] at h
           | nat =>
             simp only [hty, Option.some.injEq] at h
             subst h
@@ -303,8 +336,8 @@ theorem replayOne_zero {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cer
   cases hrun : Recheck.run cfg P c with
   | error e => simp [hrun] at h
   | ok a =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨a, rfl, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨a, rfl, Replayed.gate_eq h⟩
 
 /-- Exact specification of `replayOne` in the algebraic plain-RC case. -/
 theorem replayOne_plainRc {cfg : Recheck.Config} {P : Src.Program}
@@ -315,8 +348,8 @@ theorem replayOne_plainRc {cfg : Recheck.Config} {P : Src.Program}
   cases hrun : Recheck.RcReplay.runRawFull cfg P c with
   | error e => simp [hrun] at h
   | ok full =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨full, rfl, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨full, rfl, Replayed.gate_eq h⟩
 
 /-- Exact specification of `replayOne` in the immortal / zero-RC `--opt` case (IxMP lane R, E6). -/
 theorem replayOne_opt {cfg : Recheck.Config} {P : Src.Program}
@@ -327,8 +360,8 @@ theorem replayOne_opt {cfg : Recheck.Config} {P : Src.Program}
   cases hrun : Recheck.OptReplay.runOpt cfg P c with
   | error e => simp [hrun] at h
   | ok a =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨a, rfl, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨a, rfl, Replayed.gate_eq h⟩
 
 /-- Exact specification of `replayOne` in the plain-RC `--opt` case (IxMP lane R, E6): the
 algebraic replay, and the `runOptRc` replay of the proof-only JSON certificate it stands for. -/
@@ -341,8 +374,34 @@ theorem replayOne_rcOpt {cfg : Recheck.Config} {P : Src.Program}
   cases hrun : Recheck.OptReplay.runOptRcRaw cfg P c with
   | error e => simp [hrun] at h
   | ok a =>
-    simp only [hrun, Option.some.injEq] at h
-    exact ⟨a, rfl, Recheck.OptReplay.runOptRcRaw_to_runOptRc hrun, h.symm⟩
+    simp only [hrun] at h
+    exact ⟨a, rfl, Recheck.OptReplay.runOptRcRaw_to_runOptRc hrun, Replayed.gate_eq h⟩
+
+/-- **ISA admission of every accepted replay**: whatever `replayOne` returns runs only
+instructions the verifier's required target `cfg.requireIsa` admits. With
+`cfg.requireIsa = some .base`, an artifact
+selected for `.v3` (any `mulx`/`rorx`/`shlx`/`shrx`/`sarx`/`adcx`/`adox` row) is refused. -/
+theorem replayOne_isa {cfg : Recheck.Config} {P : Src.Program} {cert : ZeroOrRcRawCert}
+    {rep : Replayed} (h : replayOne cfg P cert = some rep) :
+    Xv.Select.programAllowsIsa cfg.requireIsa rep.artifact.backend.program = true := by
+  unfold replayOne at h
+  cases cert with
+  | zero c =>
+    cases hrun : Recheck.run cfg P c with
+    | error e => simp [hrun] at h
+    | ok a => simp only [hrun] at h; exact Replayed.gate_allows h
+  | plainRc c =>
+    cases hrun : Recheck.RcReplay.runRawFull cfg P c with
+    | error e => simp [hrun] at h
+    | ok full => simp only [hrun] at h; exact Replayed.gate_allows h
+  | opt c =>
+    cases hrun : Recheck.OptReplay.runOpt cfg P c with
+    | error e => simp [hrun] at h
+    | ok a => simp only [hrun] at h; exact Replayed.gate_allows h
+  | rcOpt c =>
+    cases hrun : Recheck.OptReplay.runOptRcRaw cfg P c with
+    | error e => simp [hrun] at h
+    | ok a => simp only [hrun] at h; exact Replayed.gate_allows h
 
 /-- **Shipped-file production core verifier**: checks exact deterministic
 `.ix.cert` trailer assembly (`X86.Exe.Cert.checkTrailer core payload shipped`)
@@ -511,6 +570,7 @@ theorem fragmentRawExt_of_fragmentRaw {a : Recheck.Artifact} {root : Recheck.Roo
           | some st =>
             rcases st with ⟨sig, ty⟩
             cases ty with
+            | arr _ => simp [hty] at h
             | nat => simp [hty] at h; exact h.1
             | ind i =>
               simp only [hty] at h
@@ -638,5 +698,434 @@ theorem verifySoundShippedMode02Core_ok
         obtain ⟨rfl, rfl⟩ := h
         exact ⟨rfl, rfl, hchk⟩
       · cases h
+
+/-! ## `DefAsserts`-enforcing verifier cores (`Replayed.checkDefAsserts`)
+
+Closes the gap between `VerifySound*` and `Recheck.DefAsserts`: enforces decoded
+Ixon v5 `Definition.asserts` (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`,
+including middle-end inline preservation and pre/post-`Lir.Opt` checks on
+`--opt` routes) directly on `Replayed` artifacts with zero `Lean.Json`. -/
+
+/-- Enforce decoded Ixon v5 `Definition.asserts` on a `Replayed` artifact across
+all 4 certificate forms (`.zero`, `.plainRc`, `.opt`, `.rcOpt`), requiring zero
+`Lean.Json` even on algebraic plain-RC routes. -/
+def Replayed.checkDefAsserts (rd : Src.KernelFront.Reading)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    Replayed → Except Recheck.Err Unit
+  | .zero c a =>
+    Recheck.DefAsserts.checkWithReading rd a c witness?
+  | .plainRc c full =>
+    let asserts := rd.assertsMap full.artifact.front.src
+    do
+      Recheck.DefAsserts.checkMidNoUnsafeInline asserts
+        full.artifact.front.src full.artifact.front.lam c.base.mid
+      let ctx := Recheck.DefAsserts.ctxOfRcFront
+        full.artifact.front full.artifact.front.lowered.program c.base.frames
+      Recheck.DefAsserts.check ctx asserts witness?
+  | .opt c a =>
+    Recheck.OptReplay.checkOptWithReading rd a c witness?
+  | .rcOpt c a =>
+    let asserts := rd.assertsMap a.front.src
+    do
+      Recheck.DefAsserts.checkMidNoUnsafeInline asserts a.front.src a.front.lam c.rc.base.mid
+      let gcMap := (Lir.Gc.compactExports a.optLir).2
+      let preGcFrames := Lir.Gc.unmapList gcMap default c.rc.base.frames
+      let preCtx := Recheck.DefAsserts.ctxOfRcFront
+        a.front a.front.lowered.program preGcFrames
+      Recheck.DefAsserts.check preCtx asserts none
+      let postCtx := Recheck.DefAsserts.ctxOfRcFront a.front a.optLir preGcFrames
+      Recheck.DefAsserts.check postCtx asserts witness?
+
+/-- `Replayed.checkDefAsserts` on `.plainRc` agrees definitionally with
+`DefAsserts.checkRcWithReading` on the equivalent JSON certificate `c.toCert`. -/
+theorem Replayed.checkDefAsserts_plainRc_eq (rd : Src.KernelFront.Reading)
+    (c : Recheck.RcReplay.RcRawCert) (full : Recheck.RcReplay.RawFull)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    (Replayed.plainRc c full).checkDefAsserts rd witness? =
+      Recheck.DefAsserts.checkRcWithReading rd full.artifact c.toCert witness? := rfl
+
+/-- `Replayed.checkDefAsserts` on `.rcOpt` agrees definitionally with
+`OptReplay.checkRcOptWithReading` on the equivalent JSON certificate `c.toCert`. -/
+theorem Replayed.checkDefAsserts_rcOpt_eq (rd : Src.KernelFront.Reading)
+    (c : Recheck.OptReplay.RcOptRawCert) (a : Recheck.OptReplay.RcOptArtifact)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    (Replayed.rcOpt c a).checkDefAsserts rd witness? =
+      Recheck.OptReplay.checkRcOptWithReading rd a c.toCert witness? := rfl
+
+/-- **Pure soundness verifier core with `DefAsserts` enforcement**: runs
+`replayOne`, enforces `rep.checkDefAsserts rd witness?` (including `@[no_rc]`,
+`@[no_alloc]`, `@[bounded_stack]`, middle-end inline checks, and pre/post-opt
+checks on `--opt`), rebuilds `core` via `buildExeK`, checks byte match,
+`SrcShape.certOk`, and `groundPred`. -/
+def verifySoundCoreWithAsserts
+    (layout : X86.Exe.Layout)
+    (core : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) : Option QualityMetrics :=
+  match replayOne cfg P cert with
+  | none => none
+  | some rep =>
+    match rep.checkDefAsserts rd witness? with
+    | .error _ => none
+    | .ok () =>
+      match buildExeK rep.artifact layout with
+      | none => none
+      | some ⟨_, ce⟩ =>
+        if X86.ELF.bytesEq core ce.bytes &&
+           SrcShape.certOk rep.src sc &&
+           groundPred rep.src rep.checked rep.ann rep.view0 then
+          some (computeQualityMetrics rep.artifact ce.bytes rep.policyTier)
+        else none
+
+/-- Decomposition of `verifySoundCoreWithAsserts`: implies EVERY guarantee of
+`verifySoundCore` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundCoreWithAsserts_ok
+    {layout : X86.Exe.Layout} {core : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert} {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {m : QualityMetrics}
+    (h : verifySoundCoreWithAsserts layout core cfg P rd cert sc groundPred witness? = some m) :
+    verifySoundCore layout core cfg P cert sc groundPred = some m ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundCoreWithAsserts at h
+  cases hrep : replayOne cfg P cert with
+  | none => simp [hrep] at h
+  | some rep =>
+    simp only [hrep] at h
+    cases hda : rep.checkDefAsserts rd witness? with
+    | error e => simp [hda] at h
+    | ok u =>
+      cases u
+      simp only [hda] at h
+      exact ⟨by unfold verifySoundCore; simp only [hrep]; exact h, rep, rfl, hda⟩
+
+/-- **Shipped-file production core verifier with `DefAsserts` enforcement**. -/
+def verifySoundShippedCoreWithAsserts
+    (layout : X86.Exe.Layout)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) : Option QualityMetrics :=
+  if X86.Exe.Cert.checkTrailer core payload shipped then
+    verifySoundCoreWithAsserts layout core cfg P rd cert sc groundPred witness?
+  else none
+
+/-- Decomposition of `verifySoundShippedCoreWithAsserts`: implies
+`verifySoundShippedCore` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundShippedCoreWithAsserts_ok
+    {layout : X86.Exe.Layout} {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert} {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {m : QualityMetrics}
+    (h : verifySoundShippedCoreWithAsserts layout core payload shipped cfg P rd cert sc groundPred
+      witness? = some m) :
+    verifySoundShippedCore layout core payload shipped cfg P cert sc groundPred = some m ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundShippedCoreWithAsserts at h
+  cases hchk : X86.Exe.Cert.checkTrailer core payload shipped with
+  | false => simp [hchk] at h
+  | true =>
+    simp only [hchk, ↓reduceIte] at h
+    obtain ⟨hcore, hda⟩ := verifySoundCoreWithAsserts_ok h
+    exact ⟨by unfold verifySoundShippedCore; simp [hchk, hcore], hda⟩
+
+/-- **Mode `0x02` shipped-file verifier core with `DefAsserts` enforcement**. -/
+def verifySoundShippedMode02CoreWithAsserts
+    (layout : X86.Exe.Layout)
+    (envAddr roleTableAddr targetAddr : Ixon.Address)
+    (core payload shipped : ByteArray)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (sc : SrcShape.Cert)
+    (groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    Option (X86.Exe.Cert.CertMode02Payload × QualityMetrics) :=
+  match verifySoundShippedCoreWithAsserts layout core payload shipped cfg P rd cert sc groundPred
+      witness? with
+  | none => none
+  | some m =>
+    match X86.Exe.Cert.decodeMode02Payload payload with
+    | .error _ => none
+    | .ok p =>
+      if checkMode02Header p core envAddr roleTableAddr targetAddr layout m then
+        some (p, m)
+      else none
+
+/-- Decomposition of `verifySoundShippedMode02CoreWithAsserts`: implies
+`verifySoundShippedMode02Core` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundShippedMode02CoreWithAsserts_ok
+    {layout : X86.Exe.Layout} {envAddr roleTableAddr targetAddr : Ixon.Address}
+    {core payload shipped : ByteArray}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert} {sc : SrcShape.Cert}
+    {groundPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      (Option Sem.Obs → Option (Option Sem.Obs)) → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {p : X86.Exe.Cert.CertMode02Payload} {m : QualityMetrics}
+    (h : verifySoundShippedMode02CoreWithAsserts layout envAddr roleTableAddr targetAddr
+      core payload shipped cfg P rd cert sc groundPred witness? = some (p, m)) :
+    verifySoundShippedMode02Core layout envAddr roleTableAddr targetAddr
+      core payload shipped cfg P cert sc groundPred = some (p, m) ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundShippedMode02CoreWithAsserts at h
+  cases hvs : verifySoundShippedCoreWithAsserts layout core payload shipped cfg P rd cert sc
+      groundPred witness? with
+  | none => simp [hvs] at h
+  | some m' =>
+    simp only [hvs] at h
+    obtain ⟨hship, hda⟩ := verifySoundShippedCoreWithAsserts_ok hvs
+    exact ⟨by unfold verifySoundShippedMode02Core; simp only [hship]; exact h, hda⟩
+
+/-- **Object-level extended verifier core with `DefAsserts` enforcement**. -/
+def verifySoundObjExtCoreWithAsserts
+    (obj : ByteArray)
+    (sch : ExtRootSchema)
+    (cfg : Recheck.Config) (P : Src.Program) (rd : Src.KernelFront.Reading)
+    (cert : ZeroOrRcRawCert)
+    (groundExtPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      Recheck.Root → List ExtRootTy → ExtRootTy → Bool)
+    (witness? : Option Recheck.DefAsserts.StackWitness := none) :
+    Option (Recheck.Root × List ExtRootTy × ExtRootTy) :=
+  match replayOne cfg P cert with
+  | none => none
+  | some rep =>
+    match rep.checkDefAsserts rd witness? with
+    | .error _ => none
+    | .ok () =>
+      match fragmentRawExt rep.artifact sch with
+      | none => none
+      | some (root, args, res) =>
+        if X86.ELF.bytesEq obj rep.artifact.object &&
+           groundExtPred rep.src rep.checked rep.ann root args res then
+          some (root, args, res)
+        else none
+
+/-- Decomposition of `verifySoundObjExtCoreWithAsserts`: implies
+`verifySoundObjExtCore` PLUS `rep.checkDefAsserts rd witness? = .ok ()`. -/
+theorem verifySoundObjExtCoreWithAsserts_ok
+    {obj : ByteArray} {sch : ExtRootSchema}
+    {cfg : Recheck.Config} {P : Src.Program} {rd : Src.KernelFront.Reading}
+    {cert : ZeroOrRcRawCert}
+    {groundExtPred : Src.Program → Src.Relevance.Checked → Src.Relevance.Ann →
+      Recheck.Root → List ExtRootTy → ExtRootTy → Bool}
+    {witness? : Option Recheck.DefAsserts.StackWitness}
+    {root : Recheck.Root} {args : List ExtRootTy} {res : ExtRootTy}
+    (h : verifySoundObjExtCoreWithAsserts obj sch cfg P rd cert groundExtPred witness? =
+      some (root, args, res)) :
+    verifySoundObjExtCore obj sch cfg P cert groundExtPred = some (root, args, res) ∧
+    ∃ rep, replayOne cfg P cert = some rep ∧ rep.checkDefAsserts rd witness? = .ok () := by
+  unfold verifySoundObjExtCoreWithAsserts at h
+  cases hrep : replayOne cfg P cert with
+  | none => simp [hrep] at h
+  | some rep =>
+    simp only [hrep] at h
+    cases hda : rep.checkDefAsserts rd witness? with
+    | error e => simp [hda] at h
+    | ok u =>
+      cases u
+      simp only [hda] at h
+      exact ⟨by unfold verifySoundObjExtCore; simp only [hrep]; exact h, rep, rfl, hda⟩
+
+/-! ## Route-uniform progress & W3 discharge helpers (`NeverWrong` and `NeverStuck`) -/
+
+/-- `NeverWrong` at root 0 on an immortal/zero-RC front from `certOk` + `frontRootsOk`. -/
+theorem front_neverWrong_of_rootsOk {f : Recheck.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOk f.src sc = true) {ns : List Nat}
+    (hr : SrcShape.frontRootsOk f sc 0 [ns.length] = true) :
+    Progress.NeverWrong f.source (0, ns) := by
+  have hn := SrcShape.frontRootsOk_get [ns.length] 0 hr 0 ns.length rfl
+  rw [Nat.zero_add] at hn
+  unfold SrcShape.rootOk at hn
+  simp only [Bool.or_eq_true] at hn
+  rcases hn with hn | hn
+  · exact SrcShape.neverWrong_of_check hc ns hn
+  · exact SrcShape.neverWrong_of_enumRoot hc ns hn
+
+/-- `NeverStuck` at root 0 on an immortal/zero-RC front from `certOkT` + `frontRootsOk`. -/
+theorem front_neverStuck_of_rootsOk {f : Recheck.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOkT f.src sc = true) {ns : List Nat}
+    (hr : SrcShape.frontRootsOk f sc 0 [ns.length] = true) :
+    Progress.NeverStuck f.source (0, ns) := by
+  have hn := SrcShape.frontRootsOk_get [ns.length] 0 hr 0 ns.length rfl
+  rw [Nat.zero_add] at hn
+  unfold SrcShape.rootOk at hn
+  simp only [Bool.or_eq_true] at hn
+  rcases hn with hn | hn
+  · exact SrcShape.neverStuck_of_checkT_nat hc ns hn
+  · exact SrcShape.neverStuck_of_checkT_enum hc ns hn
+
+/-- `NeverWrong` at root 0 on a plain-RC front from `certOk` + `SrcShape.rcDataRootOk`. -/
+theorem rcFront_neverWrong_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOk f.src sc = true) {ns : List Nat}
+    (hr : SrcShape.rcDataRootOk f sc 0 ns.length = true) :
+    Progress.NeverWrong f.source (0, ns) :=
+  SrcShape.rc_neverWrong_of_dataRoot hc ns hr
+
+/-- `NeverStuck` at root 0 on a plain-RC front from `certOkT` + `SrcShape.rcDataRootOk`. -/
+theorem rcFront_neverStuck_of_plainRootOk {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert}
+    (hc : SrcShape.certOkT f.src sc = true) {ns : List Nat}
+    (hr : SrcShape.rcDataRootOk f sc 0 ns.length = true) :
+    Progress.NeverStuck f.source (0, ns) :=
+  SrcShape.rc_neverStuck_of_dataRootT hc ns hr
+
+/-- Generic value soundness + zero-stuck discharge from `Sem.RefinesOn` and `NeverStuck`. -/
+theorem refines_sound_of_neverStuck {Dm : Nat × List Nat → Prop}
+    {s : Sem.Viewed Lam.Erase.Proof.CheckedProgram} {obj : X86.Linked}
+    (href : Sem.RefinesOn Dm s obj) {i : Nat × List Nat} (hi : Dm i)
+    (hns : Progress.NeverStuck s i) :
+    (∀ k w, Sem.Lang.run obj i k = .ok w →
+      ∃ k' v, Sem.Lang.run s.prog i k' = .ok v ∧ s.view i.1 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, Sem.Lang.run obj i k ≠ .stuck) := by
+  refine ⟨fun k w hw => ?_, Progress.not_stuck_of_refinesOn href hi hns⟩
+  rcases href.backward hi hw with ⟨k', o, ho, hobs⟩ | ⟨k', hst⟩
+  · obtain ⟨v, hv, hview⟩ := Sem.Viewed.run_ok ho
+    have hEq : o = w := hobs
+    exact ⟨k', v, hv, hview.trans (congrArg some hEq)⟩
+  · exact absurd hst (hns k')
+
+/-- `Recheck.OptReplay.runOpt_sound` under `NeverWrong` (zero `GoesWrong` escape). -/
+theorem opt_sound_of_neverWrong {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a) (D : X86.Driver)
+    (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat)
+    (hi : a.front.Covered c.base i) (hp : Progress.NeverWrong a.front.source i) :
+    (∀ k w, Sem.Lang.run (a.linked D) i k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) i k' = .ok v ∧
+        a.front.view i.1 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) i k).GoesWrong) := by
+  have hs := Recheck.OptReplay.runOpt_sound h D hD i hi
+  have hn : ¬ a.front.GoesWrong i := Progress.not_goesWrong_iff.2 hp
+  refine ⟨fun k w hw => ?_, hs.2.1 hn⟩
+  rcases hs.1 k w hw with h' | h'
+  · exact h'
+  · exact absurd h' hn
+
+/-- `Recheck.OptReplay.runOpt_rc_sound` under `NeverWrong` (zero `GoesWrong` escape). -/
+theorem rcOpt_sound_of_neverWrong {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a) (D : X86.Driver)
+    (hD : D.Ok a.backend.encoded.text.size) (i : Nat × List Nat)
+    (hi : a.front.Covered c.rc i) (hp : Progress.NeverWrong a.front.source i) :
+    (∀ k w, Sem.Lang.run (a.linked D) i k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) i k' = .ok v ∧
+        a.front.view i.1 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) i k).GoesWrong) := by
+  have hs := Recheck.OptReplay.runOpt_rc_sound h D hD i hi
+  have hn : ¬ a.front.GoesWrong i := Progress.rc_not_goesWrong_iff.2 hp
+  refine ⟨fun k w hw => ?_, hs.2.1 hn⟩
+  rcases hs.1 k w hw with h' | h'
+  · exact h'
+  · exact absurd h' hn
+
+/-- **Anti-downgrade soundness of `verify-exe`'s verifier** (`Exe.Cert.verifyExeBytesCertified`,
+a wrapper over `Check.run`): whenever it accepts `exeBytes` at `minLevel`,
+1. the trailer records parameters `p` (`Check.trailerParams`), at the base ISA tier, and
+   `Check.run p` accepted the file with the same result;
+2. the reported level and route are the recorded ones, and the level is at least `minLevel`;
+3. at the replay-only level, `minLevel` is replay-only and `verifyExeBytesAny` accepted;
+4. at the shaped level, the file is not a standard-input one and the shaped verifier of the
+   recorded route (`verifyExeBytesShapedT` or `verifyExeBytesShaped`) accepted, checking the
+   shape certificate the trailer ships;
+5. at the grounded level, the grounded verifier of the recorded kind and route
+   (`verifyExeBytesGroundedBytes`, `…GroundedAT` or `verifyExeBytesGrounded`) accepted.
+No case runs a shape producer. Stated at any kernel `limits`. -/
+theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {c : Exe.Cert.VerifiedExeCertified}
+    {limits : Ix.Kernel.Admission.Limits}
+    (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
+      limits = .ok c) :
+    ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧
+      (p.isa = .base ∨ p.isa = .modern) ∧
+      Check.run p exeBytes extEnv? extEq? limits = .ok c ∧
+      Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
+      c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
+      minLevel.rank ≤ c.enforcedLevel.rank ∧
+      (p.level = .replayOnly → minLevel = .replayOnly ∧
+        Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? limits = .ok c.verified) ∧
+      (p.level = .shaped → p.exeKind ≠ .bytes ∧
+        ∃ vs : Exe.Cert.VerifiedExeShaped, vs.verified = c.verified ∧
+          (p.trapAllowed = true →
+            Exe.Cert.verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) ∧
+          (p.trapAllowed = false →
+            Exe.Cert.verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs)) ∧
+      (p.level = .grounded →
+        ∃ vg : Exe.Cert.VerifiedExeGrounded, vg.verified = c.verified ∧
+          (p.exeKind = .bytes →
+            Exe.Cert.verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) ∧
+          (p.exeKind ≠ .bytes → p.trapAllowed = true →
+            Exe.Cert.verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm
+              exeBytes extEnv? extEq? limits = .ok vg) ∧
+          (p.trapAllowed = false →
+            Exe.Cert.verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg)) := by
+  obtain ⟨p, hp, hmin, hrun⟩ := Exe.Cert.verifyExeBytesCertified_run h
+  obtain ⟨hl, -, -⟩ := Exe.Cert.trailerParams_spec hp
+  obtain ⟨he, htr⟩ := Check.run_enforced hrun
+  have hisa := (Check.run_params hrun).2.1
+  refine ⟨p, hp, hisa, hrun, hl, he, htr, he ▸ hmin, ?_, ?_, ?_⟩
+  · intro hlev
+    obtain ⟨level, trap, kind, isa⟩ := p
+    simp only at hlev
+    subst hlev
+    refine ⟨?_, (Check.run_replayOnly hrun).2⟩
+    cases minLevel <;> simp_all [X86.Exe.Cert.CertLevel.rank]
+  · intro hlev
+    obtain ⟨level, trap, kind, isa⟩ := p
+    simp only at hlev
+    subst hlev
+    obtain ⟨vs, hvs, -, -, hk, hT, hS⟩ := Check.run_shaped hrun
+    exact ⟨hk, vs, hvs, hT, hS⟩
+  · intro hlev
+    obtain ⟨level, trap, kind, isa⟩ := p
+    simp only at hlev
+    subst hlev
+    obtain ⟨vg, hvg, -, -, hB, hT, hS⟩ := Check.run_grounded hrun
+    exact ⟨vg, hvg, hB, hT, hS⟩
+
+/-- The `defaultLimits` instance of `verifyExeBytesCertified_sound_at`. -/
+theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {c : Exe.Cert.VerifiedExeCertified}
+    (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
+      Src.KernelFront.defaultLimits = .ok c) :
+    ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧
+      (p.isa = .base ∨ p.isa = .modern) ∧
+      Check.run p exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok c ∧
+      Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
+      c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
+      minLevel.rank ≤ c.enforcedLevel.rank ∧
+      (p.level = .replayOnly → minLevel = .replayOnly ∧
+        Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? Src.KernelFront.defaultLimits =
+          .ok c.verified) ∧
+      (p.level = .shaped → p.exeKind ≠ .bytes ∧
+        ∃ vs : Exe.Cert.VerifiedExeShaped, vs.verified = c.verified ∧
+          (p.trapAllowed = true → Exe.Cert.verifyExeBytesShapedT exeBytes extEnv? extEq?
+            Src.KernelFront.defaultLimits = .ok vs) ∧
+          (p.trapAllowed = false → Exe.Cert.verifyExeBytesShaped exeBytes extEnv? extEq?
+            Src.KernelFront.defaultLimits = .ok vs)) ∧
+      (p.level = .grounded →
+        ∃ vg : Exe.Cert.VerifiedExeGrounded, vg.verified = c.verified ∧
+          (p.exeKind = .bytes → Exe.Cert.verifyExeBytesGroundedBytes exeBytes extEnv? extEq?
+            Src.KernelFront.defaultLimits = .ok vg) ∧
+          (p.exeKind ≠ .bytes → p.trapAllowed = true →
+            Exe.Cert.verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm
+              exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vg) ∧
+          (p.trapAllowed = false → Exe.Cert.verifyExeBytesGrounded exeBytes extEnv? extEq?
+            Src.KernelFront.defaultLimits = .ok vg)) :=
+  verifyExeBytesCertified_sound_at h
 
 end IxCC

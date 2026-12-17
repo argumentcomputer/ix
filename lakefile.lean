@@ -1,25 +1,68 @@
 import Lake
 open System Lake DSL
 
+/-- Opt-in C compiler flags for native/LTO/PGO/profiling builds (`lake -R -K...`):
+* `-Kprofile`: frame pointers (`-fno-omit-frame-pointer`) for `perf` unwinding;
+* `-Knative`: host-tuned codegen (`-O3 -march=native`);
+* `-Klto`: ThinLTO (`-flto=thin`) across Lean-generated C translation units;
+* `-KpgoGen[=<dir>]` / `-KpgoUse[=<file>]`: clang PGO instrumentation / use.
+Default and sandboxed Nix builds pass none of these and remain portable. -/
+def optLeancArgs : Array String :=
+  (if (get_config? profile).isSome then #["-fno-omit-frame-pointer"] else #[]) ++
+  (if (get_config? native).isSome then #["-O3", "-march=native"] else #[]) ++
+  (if (get_config? lto).isSome then #["-flto=thin"] else #[]) ++
+  (match get_config? pgoGen with
+   | some dir => if dir.isEmpty then #["-fprofile-generate"] else #[s!"-fprofile-generate={dir}"]
+   | none => #[]) ++
+  (match get_config? pgoUse with
+   | some path => if path.isEmpty then #["-fprofile-use"] else #[s!"-fprofile-use={path}"]
+   | none => #[])
+
+/-- Opt-in linker flags paired with `optLeancArgs` (`-Klto`, `-Klld`, PGO). -/
+def optLinkArgs : Array String :=
+  (if (get_config? lto).isSome then #["-flto=thin"] else #[]) ++
+  (if (get_config? lld).isSome then #["-fuse-ld=lld"] else #[]) ++
+  (match get_config? pgoGen with
+   | some dir => if dir.isEmpty then #["-fprofile-generate"] else #[s!"-fprofile-generate={dir}"]
+   | none => #[]) ++
+  (match get_config? pgoUse with
+   | some path => if path.isEmpty then #["-fprofile-use"] else #[s!"-fprofile-use={path}"]
+   | none => #[])
+
+/-- Config options forwarded to the `ix-ck` package so kernel and host C units
+compile with matching flags. -/
+def ixckConfig : Lean.NameMap String := Id.run do
+  let mut m : Lean.NameMap String := {}
+  if let some v := get_config? profile then m := m.insert `profile v
+  if let some v := get_config? native then m := m.insert `native v
+  if let some v := get_config? lto then m := m.insert `lto v
+  if let some v := get_config? lld then m := m.insert `lld v
+  if let some v := get_config? pgoGen then m := m.insert `pgoGen v
+  if let some v := get_config? pgoUse then m := m.insert `pgoUse v
+  return m
+
 package ix where
   version := v!"0.5.0"
+  moreLeancArgs := optLeancArgs
   -- CUDA builds load their shared libraries from `.lake/build/lib`. Those
   -- resolve libc against the running system, whose glibc can be newer than
   -- Lean's link-time stubs; each library is itself linked with -z defs. The
   -- flags are unconditional because Lake does not re-elaborate this file when
   -- `IX_CUDA` changes, and they are inert without CUDA.
-  moreLinkArgs := if System.Platform.isLinux then
-    #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]
+  moreLinkArgs :=
+    (if System.Platform.isLinux then
+      #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]) ++
+    optLinkArgs
 
 require aiur from "Aiur"
 require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "8a3e63d91c41ba1ba2b8ba52474298badd43705d"
+  "https://github.com/argumentcomputer/CertiFRI" @ "784c2b8995cd581e7088e8332d74845db6c76fbf"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "8a3e63d91c41ba1ba2b8ba52474298badd43705d" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "784c2b8995cd581e7088e8332d74845db6c76fbf" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
@@ -35,10 +78,7 @@ require Cli from git
 require batteries from git
   "https://github.com/leanprover-community/batteries" @ "v4.34.0"
 
-require «ix-ck» from "IxCK" with
-  if (get_config? profile).isSome then
-    ({} : Lean.NameMap String).insert `profile ""
-  else {}
+require «ix-ck» from "IxCK" with ixckConfig
 
 /-! ## FFI
 
@@ -431,12 +471,6 @@ target ix_rs_net pkg : FilePath := do
 
 end FFI
 
-/-- `lake -R -Kprofile build` compiles with frame pointers, so `perf` can unwind
-call graphs through generated C (LBR and DWARF unwinding are unavailable on
-the benchmark machines). The default build is unaffected. -/
-def profileLeancArgs : Array String :=
-  if (get_config? profile).isSome then #["-fno-omit-frame-pointer"] else #[]
-
 /-- The committed pins of the certified formal Aiur programs' identities
 and verifying keys (`Scripts/CheckFormalKeys.lean`). -/
 input_file formalAiurKeys where
@@ -449,10 +483,16 @@ input_file ixvmCPin where
   path := "tools/ixvm-c.pin.json"
   text := true
 
+/-- The committed canonical 2-entry certified-bindings allowlist for the four
+certified frontend circuits (`blake3.hash_words` and `ixvm.bytes.digest_words_eq`). -/
+input_file frontendAllowlist where
+  path := "tools/frontend.certified-bindings.json"
+  text := true
+
 /-- The pins, embedded in the module `FormalAiurKeys`, which Lake rebuilds
-whenever either pin file changes. -/
+whenever any pin or allowlist file changes. -/
 lean_lib FormalAiurKeys where
-  needs := #[formalAiurKeys, ixvmCPin]
+  needs := #[formalAiurKeys, ixvmCPin, frontendAllowlist]
 
 /-- The committed outer-VK and metadata digest manifest for pinned multi-hop
 `lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/
@@ -474,7 +514,6 @@ under their roots. -/
 @[default_target]
 lean_lib Ix where
   moreLinkObjs := #[ix_rs]
-  moreLeancArgs := profileLeancArgs
   -- disabled because it breaks the binary
   --precompileModules := true
 
@@ -511,7 +550,13 @@ lean_exe «verify-multistark» where
 lean_exe «gen-paper-fixtures» where
   root := `Scripts.GenPaperFixtures
 
-/-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.sh`). A separate executable
+/-- Standalone unkeyed BLAKE3 checksum tool (`Scripts/Blake3Sum.lean`), zero
+external dependencies. Used by `.github/actions/ensure-ixvm-c` and EP1 pin
+derivation. -/
+lean_exe «b3sum» where
+  root := `Scripts.Blake3Sum
+
+/-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.lean`). A separate executable
 because `ix`'s link closure does not contain `Ix.Cert.MultiStark.BatchLogDeg23`
 (the CLI imports `BatchLogDeg23Core`), and so that the shipped verifier gets no
 diagnostic dependency. Links the same Rust archive as `ix`. -/
@@ -628,7 +673,7 @@ lean_exe «formal-package-tests» where
 lean_exe IxTests where
   root := `Tests.Main
   supportInterpreter := true
-  needs := #[`@/ix, `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
+  needs := #[`@/ix, `@/«ix-compile», `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
   moreLinkObjs := #[ix_rs_test]
 
 /-- IxVM circuit-verdict and FFT-pin test runner (`--tier ci:ixvm`,

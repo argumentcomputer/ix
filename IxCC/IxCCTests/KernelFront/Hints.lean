@@ -1,7 +1,7 @@
 import IxCCTests.Src.Support
 import IxCCTests.Support.Envelope
 import IxCC.Recheck.Produce
-import IxCC.Recheck.Json
+import IxCC.Recheck.Codec.CertFile
 
 /-! # The artifact's reducibility hints at the kernel front end
 
@@ -114,8 +114,9 @@ def mutations : List String := ["removed", "zero", "abbrev", "opaque", "inverted
 /-- One case (the child process): the closure at `stem` with its hints mutated, through
 ingress, the producer and `Recheck.run` for `root`; one JSON line. -/
 def caseMain (stem root mutation : String) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile s!"{stem}.ixe"
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
+  let ixe : System.FilePath := s!"{stem}.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe [root]
   let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
   let some b := env.binding | throw (IO.userError s!"{stem}: not role-bound")
   let env' := mutate mutation env
@@ -123,7 +124,7 @@ def caseMain (stem root mutation : String) : IO UInt32 := do
     else IxCCTests.Support.Envelope.envelope env' (some (b.address, b.bytes))
   let t0 ← IO.monoMsNow
   let hash := fun (x : ByteArray) => toString (Ixon.Address.blake3Pure x)
-  let out : List (String × Lean.Json) ← match Recheck.ingress bytes' json [root] with
+  let out : List (String × Lean.Json) ← match Recheck.ingressAuto bytes' specs with
     | .error e =>
       let outcome := if e.code != "kernel" then "-" else
         match KernelFront.accept env' with
@@ -140,7 +141,7 @@ def caseMain (stem root mutation : String) : IO UInt32 := do
         match Recheck.run cfg k.program cert with
         | .error e => pure [("status", .str "run-refused"), ("code", .str e.code)]
         | .ok a => pure [("status", .str "compiled"), ("object", .str (hash a.object)),
-            ("cert", .str (hash cert.toText.toUTF8))]
+            ("cert", .str (hash cert.toBytes))]
   let ms := (← IO.monoMsNow) - t0
   IO.println (Lean.Json.mkObj (out ++ [("ms", Lean.toJson ms)])).compress
   return 0

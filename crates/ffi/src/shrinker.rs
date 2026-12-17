@@ -120,11 +120,24 @@ const fn aiur_tiling2_outer_params(
   }
 }
 
-fn fast_pow_requested() -> bool {
-  matches!(
-    std::env::var("IX_AIUR_SHRINK_FAST_POW").as_deref(),
-    Ok("1" | "true" | "TRUE")
-  )
+fn aiur_outer_params_from_code(profile: u8) -> Result<OuterFriParams, String> {
+  match profile {
+    0 => Ok(aiur_outer_params(false, false)),
+    1 => Ok(aiur_outer_params(true, false)),
+    2 => Ok(aiur_outer_params(false, true)),
+    other => Err(format!("invalid shrinker outer profile code {other}")),
+  }
+}
+
+fn aiur_tiling2_outer_params_from_code(
+  profile: u8,
+) -> Result<OuterFriParams, String> {
+  match profile {
+    0 => Ok(aiur_tiling2_outer_params(false, false)),
+    1 => Ok(aiur_tiling2_outer_params(true, false)),
+    2 => Ok(aiur_tiling2_outer_params(false, true)),
+    other => Err(format!("invalid shrinker outer profile code {other}")),
+  }
 }
 
 fn device_index(has_device: bool, device: u32) -> Result<Option<i32>, String> {
@@ -207,7 +220,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
   inner_claims: LeanByteArray<LeanBorrowed<'_>>,
   inner_proof: LeanByteArray<LeanBorrowed<'_>>,
   is_zk: bool,
-  compact: bool,
+  profile: u8,
   has_device: bool,
   device: u32,
   wide_export_bin: LeanString<LeanBorrowed<'_>>,
@@ -255,7 +268,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
     }
     let config = AiurProveConfig {
       mode: if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 },
-      params: aiur_outer_params(compact, fast_pow_requested()),
+      params: aiur_outer_params_from_code(profile)?,
       options,
       device: device_index(has_device, device)?,
       exporter: exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
@@ -701,7 +714,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
   inner_claims: LeanByteArray<LeanBorrowed<'_>>,
   inner_proof: LeanByteArray<LeanBorrowed<'_>>,
   is_zk: bool,
-  compact: bool,
+  profile: u8,
   has_device: bool,
   device: u32,
   spill_dir: LeanString<LeanBorrowed<'_>>,
@@ -730,7 +743,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
     }
     let config = AiurProveConfig {
       mode: if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 },
-      params: aiur_tiling2_outer_params(compact, fast_pow_requested()),
+      params: aiur_tiling2_outer_params_from_code(profile)?,
       options,
       device: device_index(has_device, device)?,
       exporter: None,
@@ -1235,6 +1248,32 @@ mod tests {
       aiur_outer_params(true, true),
       OuterFriParams::ULTRA_COMPACT_400KB_ZK
     );
+    assert_eq!(
+      aiur_outer_params_from_code(0).unwrap(),
+      OuterFriParams::COMPACT_400KB_BALANCED
+    );
+    assert_eq!(
+      aiur_outer_params_from_code(1).unwrap(),
+      OuterFriParams::ULTRA_COMPACT_400KB_ZK
+    );
+    assert_eq!(
+      aiur_outer_params_from_code(2).unwrap(),
+      OuterFriParams::COMPACT_400KB_FAST
+    );
+    assert!(aiur_outer_params_from_code(3).is_err());
+    assert_eq!(
+      aiur_tiling2_outer_params_from_code(0).unwrap(),
+      OuterFriParams::COMPACT_400KB_BALANCED_LB5
+    );
+    assert_eq!(
+      aiur_tiling2_outer_params_from_code(1).unwrap(),
+      OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5
+    );
+    assert_eq!(
+      aiur_tiling2_outer_params_from_code(2).unwrap(),
+      OuterFriParams::COMPACT_400KB_FAST_LB5
+    );
+    assert!(aiur_tiling2_outer_params_from_code(3).is_err());
   }
 
   #[test]

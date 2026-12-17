@@ -3,6 +3,7 @@ import IxCCTests.Array.NativeControls
 import IxCCTests.Array.WireTests
 import IxCCTests.Array.RcLowerTest
 import IxCCTests.Array.FirOptTest
+import IxCCTests.Array.CopyWordTests
 
 /-! # Combined Array/ByteArray/LimbArray + `.rodata` + DR3/DR4 Wiring Test Driver -/
 
@@ -27,4 +28,5 @@ def main (args : List String) : IO Unit := do
   let nWire ← IxCCTests.Array.WireTests.run logs cliIx requireIx
   let nRc ← IxCCTests.Array.RcLowerTest.run logs
   let nFirOpt ← IxCCTests.Array.FirOptTest.run logs
-  IO.println s!"ALL ARRAY TESTS PASSED: {nLir} Lir/.rodata/readback + {nNat} native Xeon + {nWire} DR3/DR4 wiring + {nRc} certified RC array native + {nFirOpt} certified FirOpt assertions"
+  let nCopy ← IxCCTests.Array.CopyWordTests.run
+  IO.println s!"ALL ARRAY TESTS PASSED: {nLir} Lir/.rodata/readback + {nNat} native Xeon + {nWire} DR3/DR4 wiring + {nRc} certified RC array native + {nFirOpt} certified FirOpt + {nCopy} word-copy assertions"

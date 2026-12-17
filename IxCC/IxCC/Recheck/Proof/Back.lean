@@ -19,7 +19,7 @@ same parameter count). An exact call (`call_sim_linked`):
 - `cx_init`: the loaded program's run of `cx_init` returns the same value
   at every clock (`Rt.init_correct_checked_lir`, on the part of the region
   Lir uses); the object's call of `cx_init` simulates it
-  (`Backend.call_sim_export`, the wrapper's entry invariant from the
+  (`Backend.call_sim_exportFor`, the wrapper's entry invariant from the
   driver's contract, `Driver.entryBase_init`);
 - the root: for every memory the object's `cx_init` leaves related to
   Lir's (`Lifted StackFinal`), the invariant holds again (the budget word,
@@ -147,7 +147,7 @@ same for every site: a site changes neither the region nor the budget. -/
 theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = cfgParams a.cfg fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => (a.front.loaded (model D)).call (entryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (rootOf a r fn sym) ns k) := by
   obtain ⟨hf, xv, hs, hv, he, hapart⟩ := run_parts h
@@ -180,7 +180,7 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.lowered.init } a.lowered.reps) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.reps, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
+  have hsim₀ := Backend.call_sim_exportFor hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
     D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.lowered.program with main := a.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := by rw [hinitEq]; exact hinit
@@ -216,14 +216,14 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
         ((a.linkedAt D s).rootCall (rootOf a r fn sym) ns v.2.bytes k).map
           fun v' => (a.linked D).observe (rootOf a r fn sym) v'.1 v'.2)
       ?_ (fun k => by simp [Rt.Loaded.call, hws, Front.loaded, Rt.Loaded.ofLowered, model]; rfl)
-      (fun k => by rw [X86.LinkedAt.call, if_pos h64] <;> rfl)
+      (fun k => by simp only [X86.LinkedAt.call, h64, ↓reduceIte]; rfl)
     refine Sim.bind_const hinit' (call_mono _ _ _ _ _) hsim₀ hmono fun ⟨wv, m⟩ hl => ?_
     have hinv : EntryInv { a.xl with main := fn } bcfg.reps ((D.withSite s).core (ns.map UInt64.ofNat) m.bytes)
         (D.withSite s).ret ws mem' D.ctx :=
       { toEntryBase := hbase wv m hl
         args := by rw [hreps, X86.Driver.wrapperArgs_nat hlen5, hwsEq]
         fit := by rw [hreps]; exact (X86.Driver.argsFit_nat hlen5 (fun n hn => by have := hlt n hn; omega) _).2 hlt }
-    have hsim₁ := (Backend.call_sim_export hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
+    have hsim₁ := (Backend.call_sim_exportFor hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
       (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
         (P := fun v => Lir.SamePerms mem' v.2) fun k v hk => Lir.eval_perms hk
     refine hsim₁.map_eq fun v w hvw => ?_
@@ -241,7 +241,7 @@ theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backen
           ((a.linked D).initCall k).bind fun v =>
             ((a.linkedAt D s).rootCall (rootOf a r fn sym) ns v.2.bytes k).map
               fun v' => (a.linked D).observe (rootOf a r fn sym) v'.1 v'.2 :=
-        fun k => by rw [X86.LinkedAt.call, if_pos h64] <;> rfl
+        fun k => by simp only [X86.LinkedAt.call, h64, ↓reduceIte]; rfl
       obtain ⟨k₀, hr₀⟩ := hsim₀.forward 0 (by rw [hinit']; simp)
       rw [hinit'] at hr₀
       change Result.Refines _ _ ((a.linked D).initCall k₀) at hr₀
@@ -277,7 +277,7 @@ include h hD in
 /-- **An exact call of a root**: `call_sim_linked_at` at the driver's own site. -/
 theorem call_sim_linked {r fn : Nat} {sym : String} (hr : a.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = cfgParams a.cfg fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => (a.front.loaded (model D)).call (entryOf a r fn) ns k)
       (fun k => (a.linked D).call (rootOf a r fn sym) ns k) :=
   call_sim_linked_at h hD (s := D.site) hD hr ns hns
@@ -289,7 +289,7 @@ contract and the roots from a site `s` at which it is kept too refines the
 lowered Lir program loaded into `D`'s region. -/
 theorem back_refines_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (k + 1), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (2 * k + 1), ?_⟩
   show Sim Eq _ ((a.front.loaded (model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (model D)).entries[r]? = (a.lowered.roots[r]?).map fun p => entryOf a r p.1 := by

@@ -497,4 +497,18 @@ theorem ofLimbs_cons_eqn (x : Nat) (ls : List UInt64) :
     (congrArg (fun t => Nat.add t
       (Nat.mul (nat_lit 18446744073709551616) (ofLimbs (@Array.mk UInt64 ls)))) h)
 
+/-- **Canonical equation of `toLimbs`, zero.** With `toLimbs_succ_eqn` it determines `toLimbs` on
+every natural (by strong induction: `n / 2^64 < n` for `n ≠ 0`) without `cond`. -/
+theorem toLimbs_zero_eqn :
+    @Array.toList UInt64 (toLimbs (nat_lit 0)) = @List.nil UInt64 := rfl
+
+/-- **Canonical equation of `toLimbs`, a successor**: the low limb, then the limbs of the
+quotient. -/
+theorem toLimbs_succ_eqn (n : Nat) :
+    @Array.toList UInt64 (toLimbs (Nat.succ n)) =
+      @List.cons UInt64 (UInt64.ofNat (Nat.mod (Nat.succ n) (nat_lit 18446744073709551616)))
+        (@Array.toList UInt64
+          (toLimbs (Nat.div (Nat.succ n) (nat_lit 18446744073709551616)))) :=
+  toList_toLimbs_of_ne (Nat.succ_ne_zero n)
+
 end IxCC.NatRep

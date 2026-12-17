@@ -27,6 +27,7 @@ import Tests.Ix.Compile.PackUnits
 import Tests.Ix.Compile.Equations
 import Tests.Ix.Compile.WordEquations
 import Tests.Ix.Compile.ArrayEquations
+import Tests.Ix.Compile.StringEquations
 import Tests.Ix.Decompile
 import Tests.Ix.Kernel.BuildPrimitives
 import Tests.Ix.Kernel.Tutorial
@@ -155,6 +156,8 @@ def registry : List Entry := [
   .suiteIO "compile-word-equations" .primary Tests.Ix.Compile.WordEquations.suite,
   -- and the pinned `Array` operations' equations with the `List` helpers (none without arrays)
   .suiteIO "compile-array-equations" .primary Tests.Ix.Compile.ArrayEquations.suite,
+  -- and `String.length` / `String.decEq` through equations to byte-level definitions
+  .suiteIO "compile-string-equations" .primary Tests.Ix.Compile.StringEquations.suite,
   -- the raw dependency collector (`Lean.collectDependenciesMany`) lists a mutual family once
   .suite "collect-dependencies" .primary Tests.Ix.CollectDependencies.suite,
   -- the formal IxVM program holds no address literal but its specification digest

@@ -31,11 +31,12 @@ started it and stops (exit 4, `IxCC.Cli.Outcome.internal`) when it is not. That 
 ends, and Lean's runtime waits for every task before a process ends, so the
 second process ends by `IO.Process.exit` with `main`'s status.
 
-Outputs: a run that fails writes none of its files and removes only files newly created by this
-run (`IxCC.Cli.removeOutputs` with `IxCC.Cli.existingOutputs` snapshotted at startup, preserving
-pre-existing files); so does the first process when it refuses to start the second (exit 2),
-when the second dies by a signal (`128 + n`), and the second when it stops because the first is
-gone. -/
+Outputs: a run that fails writes none of its files, removes only the outputs it newly created
+and leaves every file that existed at an output's path before it untouched
+(`IxCC.Cli.removeOutputs`, given `IxCC.Cli.existingOutputs` taken at startup, before the second
+process can write anything); so does the first process when it refuses to start the second (exit
+2), when the second dies by a signal (`128 + n`), and the second when it stops because the first
+is gone. -/
 
 namespace IxCC.Cli.Process
 
@@ -66,7 +67,8 @@ def watchParent (cleanup : IO Unit) : IO Unit := do
 /-- `ixcc`: for `compile` and `check-cert`, run again on the stack the kernel's limits
 need (the module's comment), else `IxCC.Cli.main` here. -/
 def run (args : List String) : IO UInt32 := do
-  -- what a failure removes: only outputs newly created by this run (never pre-existing files)
+  -- what a failure removes: the outputs the command line names that did not exist at startup
+  -- (none if it is malformed)
   let parsed := IxCC.Cli.parse args
   let preExisting ← match parsed with
     | .ok o => IxCC.Cli.existingOutputs o

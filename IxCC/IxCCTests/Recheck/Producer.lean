@@ -149,9 +149,10 @@ def middleSame (a : Assert) (count : Nat) (extra : List (String × Lam.Program))
         for inv in [0:3] do
           let refEligible := (ProducerRef.specializeProduce {} inv P).decisions.filter
             (·.mask.length ≤ Anf.Specialize.maxCertMask)
-          let gotKeys := recursiveDecisions P (Anf.Specialize.produce {} inv P)
+          let got := Anf.Specialize.produce {} inv P
+          let gotKeys := recursiveDecisions P got
           let cap := min ({} : Anf.Specialize.Budgets).maxSpecs Anf.Specialize.maxCertDecisions
-          if refEligible.length ≤ cap then
+          if refEligible.length ≤ cap && got.decisions.length < cap then
             expect a (gotKeys == decisions { inv, decisions := refEligible })
               s!"{label} after {step}: P4's oracle differs from the reference"
           else

@@ -148,8 +148,8 @@ def div128By128 (ah al bh bl : UInt64) : Option (UInt64 × UInt64 × UInt64) :=
     let invS := (64 : UInt64) - s
     let btop := (bh <<< s) ||| (bl >>> invS)
     let a2 := ah >>> invS
-    let a1 := (ah <<< s) ||| (al >>> invS)
     if hlt : a2 < btop then
+      let a1 := (ah <<< s) ||| (al >>> invS)
       let (qh0, _) := divWide64 a2 a1 btop hlt
       let (p0, p1a) := mulWide64 qh0 bl
       let (p1b, p2a) := mulWide64 qh0 bh

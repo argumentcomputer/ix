@@ -140,7 +140,15 @@ mutual
 
 inductive VR : Src.Value → Val → Prop
   | lit {n : Nat} : VR (.lit n) (.lit (.nat n))
-  | str {s : String} : VR (.str s) (.lit (.str s))
+  | str {s : String} : I.pinProg.strExpand? s = none → VR (.str s) (.lit (.str s))
+  /-- A string literal read as its constructor form (E9): the native array of its UTF-8 bytes
+  (`Input.strImage`). -/
+  | strE9 {s : String} {v : Src.Value} : I.pinProg.strExpand? s = some v → I.strArrB = true →
+      VR (.str s) (.con .arr (s.toUTF8.toList.map fun b => .lit (.nat b.toNat)))
+  /-- A string literal read as its constructor form (E9) where `Input.strArrB` does not hold: that
+  form's erasure (`Input.strImage`), related to the form. -/
+  | strForm {s : String} {v : Src.Value} {w : Val} : I.pinProg.strExpand? s = some v →
+      I.strArrB = false → I.strImage s = some w → VR v w → VR (.str s) w
   | irr {t : Option Src.Term} {ρ : Src.Env} {ls : Levels} : VR (.irr t ρ ls) .box
   | quot {c : CId} {ls : Levels} {ps : List Src.Slot} {a : Src.Value} {v' : Val} {lv : Nat}
       {ty : Src.Term} :

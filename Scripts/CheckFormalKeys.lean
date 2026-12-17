@@ -11,8 +11,11 @@ in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
 recursive verifier (`verifier`), and aggregation (`aggregation`) programs, the program
 identity (the content digest of the compiled artifact) and the BLAKE3 digest of the
 verifying key under the default STARK parameters (plus an optional `ixvm-c-pin` line pinning
-the BLAKE3 digest of `tools/ixvm-c.pin.json` and optional `binding` / `binding-c` lines pinning
-the default role-table binding proof digests for `IxVM-A` and `IxVM-C`). `ix verify` and the aggregate acceptance
+the BLAKE3 digest of `tools/ixvm-c.pin.json`, optional `frontend-parse`, `frontend-elab-stx`,
+`frontend-elab`, and `frontend-ixon-lite` lines with matching `frontend-*-pin` provenance-pin
+digests validated against `tools/frontend-*.pin.json` and `tools/frontend.certified-bindings.json`,
+and optional `binding` / `binding-c` lines pinning the default role-table binding proof digests
+for `IxVM-A` and `IxVM-C`). `ix verify` and the aggregate acceptance
 check (`Ix.Cli.FormalAggregate.context`, `accept`) embed the pins and reject keys that
 differ, and aggregate proofs commit to the pinned IxVM and aggregation keys. The file also
 pins the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one
@@ -54,6 +57,22 @@ open System
 
 def pinRelPath : FilePath := "tools" / "formal-aiur.keys"
 def compiledPinRelPath : FilePath := "tools" / "ixvm-c.pin.json"
+def frontendAllowlistRelPath : FilePath := "tools" / "frontend.certified-bindings.json"
+def frontendAllowlistCount : Nat := 2
+def frontendPrograms : Array String := #[
+  "frontend-parse",
+  "frontend-elab-stx",
+  "frontend-elab",
+  "frontend-ixon-lite"
+]
+def frontendPinRelPath (program : String) : FilePath :=
+  "tools" / s!"{program}.pin.json"
+def frontendExpectedRootName? : String → Option String
+  | "frontend-parse"     => some "IxCCAiur.Frontend.verifyParsePure"
+  | "frontend-elab-stx"  => some "IxCCAiur.Frontend.verifyElabStxPure"
+  | "frontend-elab"      => some "IxCCAiur.Frontend.verifyElabPure"
+  | "frontend-ixon-lite" => some "IxCCAiur.Frontend.verifyElabIxonLitePure"
+  | _                    => none
 def minCompiledFuelErase : Nat := 2 ^ 55
 def maxCompiledRowCap : Nat := 2 ^ 39
 def maxCompiledCallDepth : Nat := 2 ^ 56
@@ -61,9 +80,9 @@ def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 
 def usage : String :=
-  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
+  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--with-aggr-a] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
   "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`.\n" ++
-  "Supports optional pinned `aggregation-c`, `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines.\n" ++
+  "Supports optional pinned `aggregation-a`, `aggregation-c`, `frontend-{parse,elab-stx,elab,ixon-lite}` (+ `-pin`), `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines.\n" ++
   "`--check-tiling2` only re-derives the `lean-tiling2-v1` lines from `tools/ep1-tiling2/` (no build; `--check` does it too)."
 
 inductive Mode where
@@ -80,6 +99,7 @@ structure Options where
   bindingDigest? : Option String := none
   compiledBindingDigest? : Option String := none
   withAggrC : Bool := false
+  withAggrA : Bool := false
   deriving BEq, Repr
 
 private def isHexChar (c : Char) : Bool :=
@@ -88,53 +108,56 @@ private def isHexChar (c : Char) : Bool :=
 def isHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all isHexChar
 
-def parseOptions (args : List String) : Except String Options := go args none none none false
+def parseOptions (args : List String) : Except String Options := go args none none none false false
 where
-  go : List String → Option Mode → Option String → Option String → Bool → Except String Options
-    | [], mode?, binding?, bindingC?, withAggrC =>
+  go : List String → Option Mode → Option String → Option String → Bool → Bool → Except String Options
+    | [], mode?, binding?, bindingC?, withAggrC, withAggrA =>
       .ok {
         mode := mode?.getD .check
         bindingDigest? := binding?
         compiledBindingDigest? := bindingC?
         withAggrC
+        withAggrA
       }
-    | "--check" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .check) binding? bindingC? withAggrC
-    | "--update" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .update) binding? bindingC? withAggrC
-    | "--update-tiling2" :: dir :: rest, none, binding?, bindingC?, withAggrC =>
+    | "--check" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .check) binding? bindingC? withAggrC withAggrA
+    | "--update" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .update) binding? bindingC? withAggrC withAggrA
+    | "--update-tiling2" :: dir :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
       if dir.isEmpty then .error "--update-tiling2 requires a bundle directory"
-      else go rest (some (.updateTiling2 dir)) binding? bindingC? withAggrC
-    | "--update-tiling2" :: [], _, _, _, _ =>
+      else go rest (some (.updateTiling2 dir)) binding? bindingC? withAggrC withAggrA
+    | "--update-tiling2" :: [], _, _, _, _, _ =>
       .error "--update-tiling2 requires a bundle directory"
-    | "--check-tiling2" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .checkTiling2) binding? bindingC? withAggrC
-    | "--self-test" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .selfTest) binding? bindingC? withAggrC
-    | "--help" :: rest, none, binding?, bindingC?, withAggrC
-    | "-h" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .help) binding? bindingC? withAggrC
-    | "--with-aggr-c" :: rest, mode?, binding?, bindingC?, _ =>
-      go rest mode? binding? bindingC? true
-    | "--binding-proof" :: digest :: rest, mode?, none, bindingC?, withAggrC =>
+    | "--check-tiling2" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .checkTiling2) binding? bindingC? withAggrC withAggrA
+    | "--self-test" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .selfTest) binding? bindingC? withAggrC withAggrA
+    | "--help" :: rest, none, binding?, bindingC?, withAggrC, withAggrA
+    | "-h" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .help) binding? bindingC? withAggrC withAggrA
+    | "--with-aggr-c" :: rest, mode?, binding?, bindingC?, _, withAggrA =>
+      go rest mode? binding? bindingC? true withAggrA
+    | "--with-aggr-a" :: rest, mode?, binding?, bindingC?, withAggrC, _ =>
+      go rest mode? binding? bindingC? withAggrC true
+    | "--binding-proof" :: digest :: rest, mode?, none, bindingC?, withAggrC, withAggrA =>
       if isHex64 digest then
-        go rest mode? (some digest.toLower) bindingC? withAggrC
+        go rest mode? (some digest.toLower) bindingC? withAggrC withAggrA
       else
         .error s!"--binding-proof expects a 64-character hex digest, got '{digest}'"
-    | "--binding-proof" :: [], _, _, _, _ =>
+    | "--binding-proof" :: [], _, _, _, _, _ =>
       .error "--binding-proof requires a 64-character hex digest"
-    | "--binding-proof" :: _ :: _, _, some _, _, _ =>
+    | "--binding-proof" :: _ :: _, _, some _, _, _, _ =>
       .error "--binding-proof specified more than once"
-    | "--binding-c" :: digest :: rest, mode?, binding?, none, withAggrC =>
+    | "--binding-c" :: digest :: rest, mode?, binding?, none, withAggrC, withAggrA =>
       if isHex64 digest then
-        go rest mode? binding? (some digest.toLower) withAggrC
+        go rest mode? binding? (some digest.toLower) withAggrC withAggrA
       else
         .error s!"--binding-c expects a 64-character hex digest, got '{digest}'"
-    | "--binding-c" :: [], _, _, _, _ =>
+    | "--binding-c" :: [], _, _, _, _, _ =>
       .error "--binding-c requires a 64-character hex digest"
-    | "--binding-c" :: _ :: _, _, _, some _, _ =>
+    | "--binding-c" :: _ :: _, _, _, some _, _, _ =>
       .error "--binding-c specified more than once"
-    | other, _, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
+    | other, _, _, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
 
 def parseArgs (args : List String) : Except String Mode :=
   (parseOptions args).map (·.mode)
@@ -246,6 +269,10 @@ def scrubbedEnvVars : Array String := #[
   "IX_IXVM_COMPILED_PIN_DIGEST",
   "IX_IXVM_COMPILED_DIGEST",
   "IX_IXVM_COMPILED_VK_DIGEST",
+  "IX_FRONTEND_PARSE_ARTIFACT",
+  "IX_FRONTEND_ELAB_STX_ARTIFACT",
+  "IX_FRONTEND_ELAB_ARTIFACT",
+  "IX_FRONTEND_IXON_LITE_ARTIFACT",
   "IX_AIUR_PIN",
   "IX_AIUR_ADVICE"
 ]
@@ -376,9 +403,40 @@ def splitOptionalCompiledAggrPin (text : String) :
       kept := kept.push raw
   return ("\n".intercalate kept.toList, found?)
 
-/-- Insert an optional validated `aggregation-c` pin line directly after `aggregation ...`
+/-- Parse and validate an optional fixed-IxVM-A aggregation pin line:
+`aggregation-a <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
+def parseIxvmAAggrPinLine (line : String) : Except String CompiledIxvmKeyPin := do
+  let trimmed := line.trimAscii.toString
+  match trimmed.splitOn " " with
+  | ["aggregation-a", identity, key, entryStr] =>
+    unless isLowerHex64 identity && isLowerHex64 key do
+      throw s!"malformed `aggregation-a` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
+    match entryStr.toNat? with
+    | some entry => return { identity, key, entry, rawLine := trimmed }
+    | none => throw s!"malformed `aggregation-a` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
+  | _ =>
+    throw s!"malformed `aggregation-a` pin line `{trimmed}` (expected `aggregation-a <64-hex-id> <64-hex-vk> <entry-nat>`)"
+
+/-- Partition `text` into non-`aggregation-a` lines and an optional `aggregation-a` pin line,
+failing closed on duplicate or malformed `aggregation-a` lines. -/
+def splitOptionalIxvmAAggrPin (text : String) :
+    Except String (String × Option CompiledIxvmKeyPin) := do
+  let mut kept : Array String := #[]
+  let mut found? : Option CompiledIxvmKeyPin := none
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "aggregation-a " || trimmed == "aggregation-a" then
+      if found?.isSome then
+        throw "duplicate `aggregation-a` pin line in tools/formal-aiur.keys"
+      let pin ← parseIxvmAAggrPinLine trimmed
+      found? := some pin
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, found?)
+
+/-- Insert an optional validated `aggregation-a` pin line directly after `aggregation ...`
 (or at the end if absent), preserving trailing newline. -/
-def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
+def withOptionalIxvmAAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
   match pin? with
   | none => base
   | some pin =>
@@ -389,6 +447,26 @@ def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPi
       | [last] => if last.isEmpty then [line, ""] else [last, line]
       | h :: t =>
         if h.trimAscii.toString.startsWith "aggregation " then
+          h :: line :: t
+        else
+          h :: insertAfterAggr t
+    "\n".intercalate (insertAfterAggr parts)
+
+/-- Insert an optional validated `aggregation-c` pin line directly after `aggregation-a ...`
+(or after `aggregation ...` if `aggregation-a` is absent, or at the end), preserving trailing newline. -/
+def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
+  match pin? with
+  | none => base
+  | some pin =>
+    let line := pin.rawLine
+    let parts := base.splitOn "\n"
+    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-a "
+    let anchor := if hasAggrA then "aggregation-a " else "aggregation "
+    let rec insertAfterAggr : List String → List String
+      | [] => [line, ""]
+      | [last] => if last.isEmpty then [line, ""] else [last, line]
+      | h :: t =>
+        if h.trimAscii.toString.startsWith anchor then
           h :: line :: t
         else
           h :: insertAfterAggr t
@@ -411,6 +489,161 @@ def withOptionalCompiledPinDigest (base : String) (digest? : Option String) : St
         else
           h :: insertAfterCompiled t
     "\n".intercalate (insertAfterCompiled parts)
+
+/-- Parsed optional certified frontend circuit pin entry from `tools/formal-aiur.keys`:
+`<prog> <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`,
+where `<prog>` is one of `frontendPrograms`. -/
+structure FrontendKeyPin where
+  program : String
+  identity : String
+  key : String
+  entry : Nat
+  rawLine : String
+  deriving BEq, Repr
+
+/-- Extracted optional frontend circuit key pins (`frontend-*`) and provenance-pin file digests
+(`frontend-*-pin`) from `tools/formal-aiur.keys`. -/
+structure FrontendPins where
+  keys : Array FrontendKeyPin := #[]
+  pinDigests : Array (String × String) := #[]
+  deriving BEq, Repr
+
+def FrontendPins.isEmpty (fp : FrontendPins) : Bool :=
+  fp.keys.isEmpty && fp.pinDigests.isEmpty
+
+def FrontendPins.findKey? (fp : FrontendPins) (program : String) : Option FrontendKeyPin :=
+  fp.keys.find? (·.program == program)
+
+def FrontendPins.findPinDigest? (fp : FrontendPins) (program : String) : Option String :=
+  (fp.pinDigests.find? (·.1 == program)).map (·.2)
+
+/-- Parse and validate a `frontend-*` key pin line:
+`<prog> <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
+def parseFrontendKeyPinLine (line : String) : Except String FrontendKeyPin := do
+  let trimmed := line.trimAscii.toString
+  match trimmed.splitOn " " with
+  | [program, identity, key, entryStr] =>
+    unless frontendPrograms.contains program do
+      throw s!"unknown frontend pin program `{program}` in `{trimmed}`"
+    unless isLowerHex64 identity && isLowerHex64 key do
+      throw s!"malformed `{program}` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
+    match entryStr.toNat? with
+    | some entry => return { program, identity, key, entry, rawLine := trimmed }
+    | none => throw s!"malformed `{program}` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
+  | head :: _ =>
+    unless frontendPrograms.contains head do
+      throw s!"unknown frontend pin program `{head}` in `{trimmed}`"
+    throw s!"malformed `{head}` pin line `{trimmed}` (expected `{head} <64-hex-id> <64-hex-vk> <entry-nat>`)"
+  | [] =>
+    throw s!"malformed frontend pin line `{trimmed}`"
+
+/-- Parse and validate a `frontend-*-pin` provenance-pin digest line:
+`<prog>-pin <64-lower-hex-pin-json-blake3>`. Returns `(prog, digest)`. -/
+def parseFrontendPinDigestLine (line : String) : Except String (String × String) := do
+  let trimmed := line.trimAscii.toString
+  match trimmed.splitOn " " with
+  | [pinKey, digest] =>
+    let some program := frontendPrograms.find? (fun p => pinKey == p ++ "-pin")
+      | throw s!"unknown frontend provenance pin key `{pinKey}` in `{trimmed}`"
+    unless isLowerHex64 digest do
+      throw s!"malformed `{pinKey}` line `{trimmed}` (expected 64-char lowercase hex)"
+    return (program, digest)
+  | head :: _ =>
+    unless frontendPrograms.any (fun p => head == p ++ "-pin") do
+      throw s!"unknown frontend provenance pin key `{head}` in `{trimmed}`"
+    throw s!"malformed `{head}` line `{trimmed}` (expected `{head} <64-hex>`)"
+  | [] =>
+    throw s!"malformed frontend provenance pin line `{trimmed}`"
+
+/-- Partition `text` into lines without `frontend-*` / `frontend-*-pin` pins and the validated
+`FrontendPins` collection. Fails closed on unknown `frontend-*` keys, malformed lines, duplicate
+pins, or orphan `<prog>-pin` lines without a corresponding `<prog>` key pin. -/
+def splitOptionalFrontendPins (text : String) : Except String (String × FrontendPins) := do
+  let mut kept : Array String := #[]
+  let mut keys : Array FrontendKeyPin := #[]
+  let mut pinDigests : Array (String × String) := #[]
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    let head := (trimmed.splitOn " ").headD ""
+    if head.startsWith "frontend-" then
+      if head.endsWith "-pin" then
+        let (program, digest) ← parseFrontendPinDigestLine trimmed
+        if pinDigests.any (·.1 == program) then
+          throw s!"duplicate `{program}-pin` line in tools/formal-aiur.keys"
+        pinDigests := pinDigests.push (program, digest)
+      else
+        let pin ← parseFrontendKeyPinLine trimmed
+        if keys.any (·.program == pin.program) then
+          throw s!"duplicate `{pin.program}` pin line in tools/formal-aiur.keys"
+        keys := keys.push pin
+    else
+      kept := kept.push raw
+  for (program, _) in pinDigests do
+    unless keys.any (·.program == program) do
+      throw s!"orphan `{program}-pin` line in tools/formal-aiur.keys without matching `{program}` pin"
+  return ("\n".intercalate kept.toList, { keys, pinDigests })
+
+/-- Verify that every committed `frontend-*` key pin has a matching `<prog>-pin` provenance digest
+line (matching `Ix/Cli/FormalAiur.lean`, which refuses to authenticate `tools/frontend-*.pin.json`
+without a committed `<prog>-pin` BLAKE3 digest) and vice versa. -/
+def checkFrontendPinPairing (fp : FrontendPins) : Except String Unit := do
+  for pin in fp.keys do
+    if (fp.findPinDigest? pin.program).isNone then
+      throw s!"{pinRelPath} pins `{pin.program}` without required `{pin.program}-pin <64-hex>` provenance digest"
+  for (program, _) in fp.pinDigests do
+    if (fp.findKey? program).isNone then
+      throw s!"orphan `{program}-pin` line in {pinRelPath} without matching `{program}` pin"
+  return ()
+
+/-- Render `FrontendPins` lines in canonical `frontendPrograms` order (each `<prog>` followed
+immediately by its `<prog>-pin` line when present). -/
+def renderFrontendPinLines (fp : FrontendPins) : List String := Id.run do
+  let mut lines : List String := []
+  for program in frontendPrograms do
+    if let some pin := fp.findKey? program then
+      lines := lines ++ [pin.rawLine]
+      if let some digest := fp.findPinDigest? program then
+        lines := lines ++ [s!"{program}-pin {digest}"]
+  return lines
+
+/-- Re-insert optional validated `frontend-*` and `frontend-*-pin` lines directly after
+`aggregation-c ...` (or after `aggregation-a ...` / `aggregation ...` if absent, or at the end),
+preserving trailing newline. -/
+def withOptionalFrontendPins (base : String) (fp : FrontendPins) : String :=
+  let extra := renderFrontendPinLines fp
+  if extra.isEmpty then base
+  else
+    let parts := base.splitOn "\n"
+    let hasAggrC := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-c "
+    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-a "
+    let anchor := if hasAggrC then "aggregation-c " else if hasAggrA then "aggregation-a " else "aggregation "
+    let rec insertAfterAnchor : List String → List String
+      | [] => extra ++ [""]
+      | [last] => if last.isEmpty then extra ++ [""] else [last] ++ extra
+      | h :: t =>
+        if h.trimAscii.toString.startsWith anchor then
+          h :: extra ++ t
+        else
+          h :: insertAfterAnchor t
+    "\n".intercalate (insertAfterAnchor parts)
+
+/-- Resolve frontend pins written by `--update`: for each canonical program in `frontendPrograms`,
+prefer a freshly derived key pin over an existing committed one; for its provenance-pin digest,
+prefer a freshly derived digest, then the current on-disk `tools/<prog>.pin.json` BLAKE3 digest,
+then any existing committed `<prog>-pin` digest. -/
+def resolveUpdatedFrontendPins (actual existing : FrontendPins)
+    (freshPinDigests : Array (String × String)) : FrontendPins := Id.run do
+  let mut keys : Array FrontendKeyPin := #[]
+  let mut pinDigests : Array (String × String) := #[]
+  for program in frontendPrograms do
+    if let some pin := (actual.findKey? program).orElse (fun _ => existing.findKey? program) then
+      keys := keys.push pin
+      let fresh? := (freshPinDigests.find? (·.1 == program)).map (·.2)
+      let dig? := (actual.findPinDigest? program).orElse
+        (fun _ => fresh?.orElse (fun _ => existing.findPinDigest? program))
+      if let some d := dig? then
+        pinDigests := pinDigests.push (program, d)
+  return { keys, pinDigests }
 
 /-- Parsed `tools/ixvm-c.pin.json` (`ixcc-aiur-pin/1`) certified provenance summary.
 `vkBlake3?` is optional because raw `ixcc-aiur` output emits `package_blake3` and `entry_index`
@@ -583,6 +816,162 @@ def validateCompiledIxvmPinJson (pinPath pinText : String) (expected : CompiledI
     throw s!"{pinPath}: entry_index ({parsed.entryIndex}) != ixvm-c pin ({expected.entry})"
   return ()
 
+/-- Parse `tools/frontend-*.pin.json` (`ixcc-aiur-pin/1`), enforcing all unfused certified
+frontend provenance invariants: `format = "ixcc-aiur-pin/1"`, `entry = "IxVM::verify_claim"`,
+`package_blake3`, `program_blake3`, `root_address`, required single-element `roots` matching
+`expectedRootName?` (when provided), `certified_bindings_allowlist_count = 2`,
+`certified_bindings_allowlist_blake3 = expectedAllowlistDigest`, `certified_build = true`,
+`certified_artifact = true`, `params_entry = true`, `const_fold = false`, `inline_fuse = false`,
+`join_point_inline ≠ true`, `static_hfuel_ok = true`, `fuel_erase_min ≥ 2^55`,
+`row_cap ∈ 1..=2^39`, `inlined_fn_count ≥ 1`, re-evaluated `checkGroupedCallDepthCap` and
+`checkStaticHfuelParametric`, consistent `vectorized` / `vectorized_count`, and zero forbidden
+stream/recursive/fragment/aggregation markers. -/
+def parseFrontendPinJson (pinPath pinText expectedAllowlistDigest : String)
+    (expectedRootName? : Option String := none) :
+    Except String ParsedCompiledIxvmPinJson := do
+  let j ← (Lean.Json.parse pinText).mapError fun e =>
+    s!"invalid JSON in {pinPath}: {e}"
+  let fmt ← (j.getObjValAs? String "format").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'format'"
+  unless fmt == "ixcc-aiur-pin/1" do
+    throw s!"{pinPath}: unsupported format '{fmt}' (expected 'ixcc-aiur-pin/1')"
+  let entryName ← (j.getObjValAs? String "entry").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'entry'"
+  unless entryName == "IxVM::verify_claim" do
+    throw s!"{pinPath}: unsupported entry '{entryName}' (expected 'IxVM::verify_claim')"
+  let pkg ← (j.getObjValAs? String "package_blake3").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'package_blake3'"
+  unless isLowerHex64 pkg do
+    throw s!"{pinPath}: malformed package_blake3 '{pkg}'"
+  let prog ← (j.getObjValAs? String "program_blake3").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'program_blake3'"
+  unless isLowerHex64 prog do
+    throw s!"{pinPath}: malformed program_blake3 '{prog}'"
+  let vk? : Option String ← match j.getObjVal? "vk_blake3" with
+    | .error _ | .ok .null => pure none
+    | .ok (.str vk) =>
+      unless isLowerHex64 vk do
+        throw s!"{pinPath}: malformed vk_blake3 '{vk}'"
+      pure (some vk)
+    | .ok _ => throw s!"{pinPath}: invalid 'vk_blake3' field"
+  let entryIdx ← (j.getObjValAs? Nat "entry_index").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'entry_index'"
+  let rootAddr ← (j.getObjValAs? String "root_address").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'root_address'"
+  unless isLowerHex64 rootAddr do
+    throw s!"{pinPath}: malformed root_address '{rootAddr}'"
+  if let some wantRoot := expectedRootName? then
+    let elems ← (j.getObjVal? "roots" >>= (·.getArr?)).mapError fun _ =>
+      s!"{pinPath}: missing or invalid 'roots' array (expected ['{wantRoot}'])"
+    match elems.toList with
+    | [.str r] =>
+      unless r == wantRoot do
+        throw s!"{pinPath}: roots=['{r}'] (expected ['{wantRoot}'])"
+    | _ =>
+      throw s!"{pinPath}: invalid 'roots' array (expected single root ['{wantRoot}'])"
+  let alCount ← (j.getObjValAs? Nat "certified_bindings_allowlist_count").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'certified_bindings_allowlist_count'"
+  unless alCount == frontendAllowlistCount do
+    throw s!"{pinPath}: certified_bindings_allowlist_count={alCount} (required {frontendAllowlistCount})"
+  let alDigest ← (j.getObjValAs? String "certified_bindings_allowlist_blake3").mapError fun _ =>
+    s!"{pinPath}: missing or invalid 'certified_bindings_allowlist_blake3'"
+  unless isLowerHex64 alDigest do
+    throw s!"{pinPath}: malformed certified_bindings_allowlist_blake3 '{alDigest}'"
+  unless alDigest == expectedAllowlistDigest do
+    throw s!"{pinPath}: certified_bindings_allowlist_blake3 ({alDigest}) != {frontendAllowlistRelPath} ({expectedAllowlistDigest})"
+  let reqBool (field : String) (want : Bool) : Except String Unit := do
+    let v ← (j.getObjValAs? Bool field).mapError fun _ =>
+      s!"{pinPath}: missing or invalid boolean '{field}'"
+    unless v == want do
+      throw s!"{pinPath}: {field}={v} (required {want})"
+  let reqAnyBool (field : String) : Except String Bool :=
+    (j.getObjValAs? Bool field).mapError fun _ =>
+      s!"{pinPath}: missing or invalid boolean '{field}'"
+  let reqNat (field : String) : Except String Nat :=
+    (j.getObjValAs? Nat field).mapError fun _ =>
+      s!"{pinPath}: missing or invalid natural number '{field}'"
+  reqBool "certified_build" true
+  reqBool "certified_artifact" true
+  reqBool "params_entry" true
+  reqBool "const_fold" false
+  reqBool "inline_fuse" false
+  match j.getObjVal? "join_point_inline" with
+  | .error _ | .ok .null | .ok (.bool false) => pure ()
+  | .ok (.bool true) =>
+    throw s!"{pinPath}: join_point_inline=true is forbidden under certified frontend policy"
+  | .ok _ =>
+    throw s!"{pinPath}: invalid boolean 'join_point_inline'"
+  let vectorized ← reqAnyBool "vectorized"
+  let vecCount ← reqNat "vectorized_count"
+  unless vectorized == (vecCount != 0) do
+    throw s!"{pinPath}: vectorized={vectorized} inconsistent with vectorized_count={vecCount}"
+  reqBool "static_hfuel_ok" true
+  let fuelErase ← reqNat "fuel_erase_min"
+  unless fuelErase ≥ minCompiledFuelErase do
+    throw s!"{pinPath}: fuel_erase_min={fuelErase} (required >= {minCompiledFuelErase})"
+  let rowCap ← reqNat "row_cap"
+  unless rowCap ≥ 1 && rowCap ≤ maxCompiledRowCap do
+    throw s!"{pinPath}: row_cap={rowCap} out of certified range 1..={maxCompiledRowCap}"
+  let inlinedFnCount ← reqNat "inlined_fn_count"
+  unless inlinedFnCount ≥ 1 do
+    throw s!"{pinPath}: inlined_fn_count={inlinedFnCount} (must be >= 1)"
+  let maxExpandDepth ← reqNat "max_expand_depth"
+  let bindSlope ← reqNat "bind_slope"
+  let bindSlack ← reqNat "bind_slack"
+  let ptrSlope ← reqNat "ptr_slope"
+  let ptrSlack ← reqNat "ptr_slack"
+  let romDepth ← reqNat "rom_depth"
+  let u32D ← reqNat "u32_d"
+  match j.getObjVal? "rom_depth_per_row" with
+  | .error _ | .ok .null => pure ()
+  | .ok v =>
+    match v.getNat? with
+    | .ok rdpr =>
+      unless romDepth == rowCap * rdpr do
+        throw s!"{pinPath}: rom_depth_per_row={rdpr} inconsistent with rom_depth={romDepth} at row_cap={rowCap}"
+    | .error _ => throw s!"{pinPath}: invalid natural number 'rom_depth_per_row'"
+  unless checkGroupedCallDepthCap false rowCap inlinedFnCount maxExpandDepth u32D do
+    throw s!"{pinPath}: grouped call depth exceeds natLimit {maxCompiledCallDepth} (2^56)"
+  unless checkStaticHfuelParametric false rowCap fuelErase inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D false do
+    throw s!"{pinPath}: static_hfuel_ok parametric clock bound failed"
+  for forbiddenFlag in #["params_stream_entry", "byte_list_elim", "recursive_entry",
+      "bignat_proof_fragment"] do
+    match j.getObjVal? forbiddenFlag with
+    | .ok (.bool true) =>
+      throw s!"{pinPath}: {forbiddenFlag}=true is forbidden under certified frontend policy"
+    | .ok (.bool false) | .ok .null | .error _ => pure ()
+    | .ok _ => throw s!"{pinPath}: invalid boolean '{forbiddenFlag}'"
+  for aggrKey in #["aggregation_envelope_version", "aggregation_range_shape",
+      "aggregation_wrap_shape", "aggregation_pair_shape"] do
+    match j.getObjVal? aggrKey with
+    | .ok .null | .error _ => pure ()
+    | .ok _ => throw s!"{pinPath}: {aggrKey} is forbidden under certified frontend policy"
+  return {
+    packageBlake3 := pkg
+    vkBlake3? := vk?
+    entryIndex := entryIdx
+  }
+
+/-- Verify that `tools/frontend-*.pin.json` satisfies certified unfused frontend policy (including
+allowlist digest against `tools/frontend.certified-bindings.json`), carries a non-null `vk_blake3`
+(required by `Ix/Cli/FormalAiur.lean` pure-Lean `--frontend-vk` verification), and matches its
+pinned `frontend-*` line in `tools/formal-aiur.keys` on `package_blake3`, `vk_blake3`, and
+`entry_index`. -/
+def validateFrontendPinJson (pinPath pinText expectedAllowlistDigest : String)
+    (expected : FrontendKeyPin) : Except String Unit := do
+  let parsed ← parseFrontendPinJson pinPath pinText expectedAllowlistDigest
+    (frontendExpectedRootName? expected.program)
+  unless parsed.packageBlake3 == expected.identity do
+    throw s!"{pinPath}: package_blake3 ({parsed.packageBlake3}) != {expected.program} pin ({expected.identity})"
+  let some vk := parsed.vkBlake3?
+    | throw s!"{pinPath}: missing required non-null 'vk_blake3' (stamp the derived VK digest before committing)"
+  unless vk == expected.key do
+    throw s!"{pinPath}: vk_blake3 ({vk}) != {expected.program} pin ({expected.key})"
+  unless parsed.entryIndex == expected.entry do
+    throw s!"{pinPath}: entry_index ({parsed.entryIndex}) != {expected.program} pin ({expected.entry})"
+  return ()
+
 /-- Whether `--update` should ask `formal-keys` to freshly derive `aggregation-c`:
 always true when `--with-aggr-c` was passed OR when `tools/formal-aiur.keys` already
 commits an `aggregation-c` pin (preventing a stale `aggregation-c` from surviving an
@@ -607,6 +996,37 @@ def resolveUpdatedCompiledAggrPin (actualAggrC? existingAggrC? : Option Compiled
     else
       .error "STALE COMPILED AGGR PIN: ixvm-c changed without a fresh aggregation-c derivation; \
         supply IX_IXVM_COMPILED_ARTIFACT (or cached ixvm-c.ixa) and re-run --update"
+
+/-- Whether `--update` should ask `formal-keys` to freshly derive `aggregation-a`:
+always true when `--with-aggr-a` was passed OR when `tools/formal-aiur.keys` already
+commits an `aggregation-a` pin (preventing a stale `aggregation-a` from surviving an
+`ixvm-a` rotation). -/
+def shouldDeriveIxvmAAggr (withAggrA : Bool)
+    (existingAggrA? : Option CompiledIxvmKeyPin) : Bool :=
+  withAggrA || existingAggrA?.isSome
+
+/-- Extract the trimmed `ixvm-a ...` pin line from pin-file text, if present. -/
+def extractIxvmAPinLine (text : String) : Option String :=
+  (text.splitOn "\n").findSome? fun raw =>
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "ixvm-a " then some trimmed else none
+
+/-- Resolve the `aggregation-a` pin written by `--update`. Accepts any freshly derived
+`actualAggrA?`; when `actualAggrA?` is `none` and `existingAggrA?` was previously
+committed, refuses fail-closed if `ixvm-a` changed so an `aggregation-a` baked for an
+older `ixvm-a` VK can never silently carry over. -/
+def resolveUpdatedIxvmAAggrPin (actualAggrA? existingAggrA? : Option CompiledIxvmKeyPin)
+    (ixvmALine? existingIxvmALine? : Option String) :
+    Except String (Option CompiledIxvmKeyPin) :=
+  match actualAggrA?, existingAggrA? with
+  | some fresh, _ => .ok (some fresh)
+  | none, none => .ok none
+  | none, some existing =>
+    if ixvmALine?.isSome && existingIxvmALine? == ixvmALine? then
+      .ok (some existing)
+    else
+      .error "STALE IXVM-A AGGR PIN: ixvm-a changed without a fresh aggregation-a derivation; \
+        re-run --update --with-aggr-a"
 
 /-- Extract the 64-lower-hex BLAKE3 digest printed by `key-parity digest <file>`
 (`<file>: <size> bytes, blake3 <64-hex>, decodes <bool>`). -/
@@ -1212,6 +1632,48 @@ def selfTest : Except String Unit := do
 
 end Tiling2Derive
 
+/-- Required canonical intrinsic names in `tools/frontend.certified-bindings.json`. -/
+def frontendAllowlistIntrinsics : Array String := #[
+  "blake3.hash_words",
+  "ixvm.bytes.digest_words_eq"
+]
+
+/-- Validate the canonical 2-entry `tools/frontend.certified-bindings.json` allowlist file
+(schema, binding count, per-entry 64-hex `address` + non-empty `lean_name`, and exact intrinsic
+set `{"blake3.hash_words", "ixvm.bytes.digest_words_eq"}`) and return its lowercase 64-hex
+BLAKE3 digest. -/
+def parseFrontendAllowlistJson (allowlistPath : String) (bytes : ByteArray) :
+    Except String String := do
+  let some text := String.fromUTF8? bytes
+    | throw s!"{allowlistPath}: not valid UTF-8"
+  let j ← (Lean.Json.parse text).mapError fun e =>
+    s!"invalid JSON in {allowlistPath}: {e}"
+  let fmt ← (j.getObjValAs? String "format").mapError fun _ =>
+    s!"{allowlistPath}: missing or invalid 'format'"
+  unless fmt == "ixcc-aiur-certified-bindings/1" do
+    throw s!"{allowlistPath}: unsupported format '{fmt}' (expected 'ixcc-aiur-certified-bindings/1')"
+  let bindings ← (j.getObjVal? "bindings" >>= (·.getArr?)).mapError fun _ =>
+    s!"{allowlistPath}: missing or invalid 'bindings' array"
+  unless bindings.size == frontendAllowlistCount do
+    throw s!"{allowlistPath}: bindings count {bindings.size} (expected {frontendAllowlistCount})"
+  let mut intrinsics : Array String := #[]
+  for entry in bindings do
+    let addr ← (entry.getObjValAs? String "address").mapError fun _ =>
+      s!"{allowlistPath}: binding entry missing or invalid 'address'"
+    unless isLowerHex64 addr do
+      throw s!"{allowlistPath}: malformed binding address '{addr}'"
+    let intr ← (entry.getObjValAs? String "intrinsic").mapError fun _ =>
+      s!"{allowlistPath}: binding entry missing or invalid 'intrinsic'"
+    let leanName ← (entry.getObjValAs? String "lean_name").mapError fun _ =>
+      s!"{allowlistPath}: binding entry missing or invalid 'lean_name'"
+    if leanName.isEmpty then
+      throw s!"{allowlistPath}: binding entry has empty 'lean_name'"
+    intrinsics := intrinsics.push intr
+  for required in frontendAllowlistIntrinsics do
+    unless intrinsics.contains required do
+      throw s!"{allowlistPath}: missing required certified binding intrinsic '{required}'"
+  return Tiling2Derive.hexOf (Tiling2Derive.blake3 bytes)
+
 /-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
 equal to the toolchain sysroot, which differs from an outer shell where
 `LEAN_SYSROOT` is unset and would invalidate `rustInputDeps` / `lean-ffi`.
@@ -1275,7 +1737,10 @@ def selfTest : IO Unit := do
   for k in #["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT", "IX_FORMAL_KEYS",
       "IX_IXVM_COMPILED", "IX_IXVM_COMPILED_ARTIFACT", "IX_IXVM_COMPILED_PIN",
       "IX_IXVM_COMPILED_PIN_DIGEST", "IX_IXVM_COMPILED_DIGEST",
-      "IX_IXVM_COMPILED_VK_DIGEST", "IX_AIUR_PIN", "IX_AIUR_ADVICE"] do
+      "IX_IXVM_COMPILED_VK_DIGEST",
+      "IX_FRONTEND_PARSE_ARTIFACT", "IX_FRONTEND_ELAB_STX_ARTIFACT",
+      "IX_FRONTEND_ELAB_ARTIFACT", "IX_FRONTEND_IXON_LITE_ARTIFACT",
+      "IX_AIUR_PIN", "IX_AIUR_ADVICE"] do
     ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
   let hexA := String.ofList (List.replicate 64 'a')
   let hexB := String.ofList (List.replicate 64 'b')
@@ -1377,6 +1842,50 @@ def selfTest : IO Unit := do
   let freshAggrCPin : CompiledIxvmKeyPin := { expectedAggrCPin with key := hexA }
   ensure ((resolveUpdatedCompiledAggrPin (some freshAggrCPin) (some expectedAggrCPin) rotatedCompiledPin (some expectedPin)).toOption == some (some freshAggrCPin))
     "resolveUpdatedCompiledAggrPin prefers freshly derived aggregation-c"
+  -- Optional `aggregation-a` pin line parsing, round-trip, ordering with `aggregation-c`, and fail-closed controls.
+  let validAggrALine := s!"aggregation-a {hexA} {hexB} 0"
+  let expectedAggrAPin : CompiledIxvmKeyPin := {
+    identity := hexA, key := hexB, entry := 0, rawLine := validAggrALine
+  }
+  ensure ((parseIxvmAAggrPinLine validAggrALine).toOption == some expectedAggrAPin)
+    "parseIxvmAAggrPinLine parses valid aggregation-a line"
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexA} {hexB}").toOption.isNone)
+    "parseIxvmAAggrPinLine rejects missing entry"
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexUpper} {hexB} 0").toOption.isNone)
+    "parseIxvmAAggrPinLine rejects uppercase digest"
+  let withAggrA := withOptionalIxvmAAggrPin aggrSampleBase (some expectedAggrAPin)
+  match splitOptionalIxvmAAggrPin withAggrA with
+  | .ok (stripped, some extracted) =>
+    ensure (stripped == aggrSampleBase) "splitOptionalIxvmAAggrPin restores base cleanly"
+    ensure (extracted == expectedAggrAPin) "splitOptionalIxvmAAggrPin preserves aggregation-a pin"
+  | _ => throw <| IO.userError "splitOptionalIxvmAAggrPin failed on valid input"
+  ensure ((splitOptionalIxvmAAggrPin (withAggrA ++ validAggrALine ++ "\n")).toOption.isNone)
+    "splitOptionalIxvmAAggrPin rejects duplicate aggregation-a lines"
+  let withAggrAAndC := withOptionalCompiledAggrPin withAggrA (some expectedAggrCPin)
+  let expectedAggrAAndC :=
+    s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\n{validAggrALine}\n{validAggrCLine}\n"
+  ensure (withAggrAAndC == expectedAggrAAndC)
+    "withOptionalIxvmAAggrPin + withOptionalCompiledAggrPin orders aggregation -> aggregation-a -> aggregation-c"
+  ensure (shouldDeriveIxvmAAggr false (some expectedAggrAPin))
+    "shouldDeriveIxvmAAggr auto-enables when aggregation-a is already committed"
+  ensure (shouldDeriveIxvmAAggr true none)
+    "shouldDeriveIxvmAAggr honors explicit --with-aggr-a"
+  ensure (!shouldDeriveIxvmAAggr false none)
+    "shouldDeriveIxvmAAggr stays off when neither requested nor committed"
+  let ixvmALine1 := s!"ixvm-a {hexA} {hexB} 0"
+  let ixvmALine2 := s!"ixvm-a {hexB} {hexC} 0"
+  ensure ((resolveUpdatedIxvmAAggrPin none (some expectedAggrAPin) (some ixvmALine2) (some ixvmALine1)).toOption.isNone)
+    "resolveUpdatedIxvmAAggrPin rejects stale aggregation-a when ixvm-a rotates"
+  ensure ((resolveUpdatedIxvmAAggrPin none (some expectedAggrAPin) (some ixvmALine1) none).toOption.isNone)
+    "resolveUpdatedIxvmAAggrPin rejects stale aggregation-a when prior ixvm-a is absent"
+  ensure ((resolveUpdatedIxvmAAggrPin none (some expectedAggrAPin) (some ixvmALine1) (some ixvmALine1)).toOption == some (some expectedAggrAPin))
+    "resolveUpdatedIxvmAAggrPin preserves existing aggregation-a when ixvm-a is unchanged"
+  let freshAggrAPin : CompiledIxvmKeyPin := { expectedAggrAPin with key := hexC }
+  ensure ((resolveUpdatedIxvmAAggrPin (some freshAggrAPin) (some expectedAggrAPin) (some ixvmALine2) (some ixvmALine1)).toOption == some (some freshAggrAPin))
+    "resolveUpdatedIxvmAAggrPin prefers freshly derived aggregation-a"
+  ensure ((parseOptions ["--update", "--with-aggr-a", "--with-aggr-c"]).toOption ==
+    some { mode := .update, withAggrC := true, withAggrA := true })
+    "--update --with-aggr-a --with-aggr-c"
   -- `tools/ixvm-c.pin.json` schema and certified policy controls.
   let validPinJson :=
     "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
@@ -1526,6 +2035,231 @@ def selfTest : IO Unit := do
     "reject --check-tiling2 with --check"
   if let .error e := Tiling2Derive.selfTest then
     throw <| IO.userError s!"lean-tiling2-v1 re-derivation: {e}"
+  -- Certified frontend pin (`frontend-*` & `frontend-*-pin`) parsing, round-trip, and tamper controls.
+  let feAllowlistText :=
+    "{\"format\":\"ixcc-aiur-certified-bindings/1\",\"bindings\":[{\"address\":\"" ++ hexA ++
+    "\",\"intrinsic\":\"blake3.hash_words\",\"lean_name\":\"IxCCAiur.IxVM.blake3PureWords\"}," ++
+    "{\"address\":\"" ++ hexB ++
+    "\",\"intrinsic\":\"ixvm.bytes.digest_words_eq\",\"lean_name\":\"IxCCAiur.IxVM.Wire.digestWordsEq\"}]}"
+  let feAllowlistBytes := feAllowlistText.toUTF8
+  let feAllowlistDigest ← match parseFrontendAllowlistJson "test.allowlist.json" feAllowlistBytes with
+    | .ok d => pure d
+    | .error e => throw <| IO.userError s!"parseFrontendAllowlistJson failed on valid allowlist: {e}"
+  ensure (isLowerHex64 feAllowlistDigest) "parseFrontendAllowlistJson returns 64-lower-hex digest"
+  ensure ((parseFrontendAllowlistJson "test.allowlist.json"
+      "{\"format\":\"ixcc-aiur-certified-bindings/1\",\"bindings\":[]}".toUTF8).toOption.isNone)
+    "parseFrontendAllowlistJson rejects wrong binding count"
+  ensure ((parseFrontendAllowlistJson "test.allowlist.json"
+      (feAllowlistText.replace "ixvm.bytes.digest_words_eq" "ixvm.u32.add").toUTF8).toOption.isNone)
+    "parseFrontendAllowlistJson rejects unexpected intrinsic name"
+  ensure ((parseFrontendAllowlistJson "test.allowlist.json"
+      (feAllowlistText.replace "ixvm.bytes.digest_words_eq" "blake3.hash_words").toUTF8).toOption.isNone)
+    "parseFrontendAllowlistJson rejects duplicate intrinsic name"
+  ensure ((parseFrontendAllowlistJson "test.allowlist.json"
+      (feAllowlistText.replace hexA hexUpper).toUTF8).toOption.isNone)
+    "parseFrontendAllowlistJson rejects non-lowercase-hex binding address"
+  ensure ((parseFrontendAllowlistJson "test.allowlist.json"
+      (feAllowlistText.replace "IxCCAiur.IxVM.blake3PureWords" "").toUTF8).toOption.isNone)
+    "parseFrontendAllowlistJson rejects empty lean_name"
+  let feParsePin : FrontendKeyPin := {
+    program := "frontend-parse", identity := hexA, key := hexB, entry := 0,
+    rawLine := s!"frontend-parse {hexA} {hexB} 0"
+  }
+  let feElabStxPin : FrontendKeyPin := {
+    program := "frontend-elab-stx", identity := hexB, key := hexC, entry := 0,
+    rawLine := s!"frontend-elab-stx {hexB} {hexC} 0"
+  }
+  let feElabPin : FrontendKeyPin := {
+    program := "frontend-elab", identity := hexC, key := hexA, entry := 0,
+    rawLine := s!"frontend-elab {hexC} {hexA} 0"
+  }
+  let feIxonLitePin : FrontendKeyPin := {
+    program := "frontend-ixon-lite", identity := hex64c, key := hexB, entry := 0,
+    rawLine := s!"frontend-ixon-lite {hex64c} {hexB} 0"
+  }
+  for pin in #[feParsePin, feElabStxPin, feElabPin, feIxonLitePin] do
+    ensure ((parseFrontendKeyPinLine pin.rawLine).toOption == some pin)
+      s!"parseFrontendKeyPinLine accepts valid {pin.program} line"
+    ensure ((parseFrontendPinDigestLine s!"{pin.program}-pin {hexC}").toOption ==
+      some (pin.program, hexC)) s!"parseFrontendPinDigestLine accepts valid {pin.program}-pin line"
+  -- Malformed & unknown frontend key / digest lines.
+  ensure ((parseFrontendKeyPinLine s!"frontend-parse {hexA} {hexB}").toOption.isNone)
+    "parseFrontendKeyPinLine rejects missing entry"
+  ensure ((parseFrontendKeyPinLine s!"frontend-parse short {hexB} 0").toOption.isNone)
+    "parseFrontendKeyPinLine rejects short identity digest"
+  ensure ((parseFrontendKeyPinLine s!"frontend-parse {hexUpper} {hexB} 0").toOption.isNone)
+    "parseFrontendKeyPinLine rejects uppercase digest"
+  ensure ((parseFrontendKeyPinLine s!"frontend-parse {hexA} {hexBad} 0").toOption.isNone)
+    "parseFrontendKeyPinLine rejects non-hex vk digest"
+  ensure ((parseFrontendKeyPinLine s!"frontend-parse {hexA} {hexB} -1").toOption.isNone)
+    "parseFrontendKeyPinLine rejects negative entry"
+  ensure ((parseFrontendKeyPinLine s!"frontend-parse {hexA} {hexB} 0 extra").toOption.isNone)
+    "parseFrontendKeyPinLine rejects extra field"
+  ensure ((parseFrontendKeyPinLine s!"frontend-bogus {hexA} {hexB} 0").toOption.isNone)
+    "parseFrontendKeyPinLine rejects unknown frontend program"
+  ensure ((parseFrontendPinDigestLine s!"frontend-parse-pin {hexUpper}").toOption.isNone)
+    "parseFrontendPinDigestLine rejects uppercase digest"
+  ensure ((parseFrontendPinDigestLine "frontend-parse-pin short").toOption.isNone)
+    "parseFrontendPinDigestLine rejects short digest"
+  ensure ((parseFrontendPinDigestLine "frontend-parse-pin").toOption.isNone)
+    "parseFrontendPinDigestLine rejects missing digest"
+  ensure ((parseFrontendPinDigestLine s!"frontend-parse-pin {hexC} extra").toOption.isNone)
+    "parseFrontendPinDigestLine rejects extra field"
+  ensure ((parseFrontendPinDigestLine s!"frontend-bogus-pin {hexC}").toOption.isNone)
+    "parseFrontendPinDigestLine rejects unknown frontend pin key"
+  -- Empty, partial, and full 4-circuit round-trips + duplicate/orphan/malformed rejection.
+  let feSampleBase :=
+    s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\naggregation-c {hexB} {hexC} 0\nshrinker stark balanced 1 compiled-trace-v1 {hexA}\n"
+  match splitOptionalFrontendPins feSampleBase with
+  | .ok (stripped, extracted) =>
+    ensure (stripped == feSampleBase && extracted.isEmpty)
+      "splitOptionalFrontendPins preserves base when zero frontend pins are committed"
+  | .error e => throw <| IO.userError s!"splitOptionalFrontendPins failed on empty input: {e}"
+  let allFourFe : FrontendPins := {
+    keys := #[feParsePin, feElabStxPin, feElabPin, feIxonLitePin]
+    pinDigests := #[
+      ("frontend-parse", hexC),
+      ("frontend-elab-stx", hexA),
+      ("frontend-elab", hexB),
+      ("frontend-ixon-lite", hex64c)
+    ]
+  }
+  let withAllFe := withOptionalFrontendPins feSampleBase allFourFe
+  match splitOptionalFrontendPins withAllFe with
+  | .ok (stripped, extracted) =>
+    ensure (stripped == feSampleBase)
+      "splitOptionalFrontendPins restores base cleanly with all 4 frontend pins"
+    ensure (extracted == allFourFe)
+      "splitOptionalFrontendPins preserves all 4 frontend key + provenance pins"
+  | .error e => throw <| IO.userError s!"splitOptionalFrontendPins failed on 4-circuit input: {e}"
+  ensure ((splitOptionalFrontendPins (withAllFe ++ feParsePin.rawLine ++ "\n")).toOption.isNone)
+    "splitOptionalFrontendPins rejects duplicate frontend-parse line"
+  ensure ((splitOptionalFrontendPins (withAllFe ++ s!"frontend-parse-pin {hexC}\n")).toOption.isNone)
+    "splitOptionalFrontendPins rejects duplicate frontend-parse-pin line"
+  ensure ((splitOptionalFrontendPins (feSampleBase ++ s!"frontend-elab-pin {hexB}\n")).toOption.isNone)
+    "splitOptionalFrontendPins rejects orphan frontend-elab-pin without frontend-elab"
+  ensure ((splitOptionalFrontendPins (feSampleBase ++ s!"frontend-bogus {hexA} {hexB} 0\n")).toOption.isNone)
+    "splitOptionalFrontendPins rejects unknown frontend-* line"
+  ensure ((splitOptionalFrontendPins (feSampleBase ++ "frontend-parse\n")).toOption.isNone)
+    "splitOptionalFrontendPins rejects bare frontend-parse line"
+  ensure ((splitOptionalFrontendPins (feSampleBase ++ "frontend-parse-pin\n")).toOption.isNone)
+    "splitOptionalFrontendPins rejects bare frontend-parse-pin line"
+  ensure ((checkFrontendPinPairing {}).toOption.isSome)
+    "checkFrontendPinPairing accepts empty frontend pins"
+  ensure ((checkFrontendPinPairing allFourFe).toOption.isSome)
+    "checkFrontendPinPairing accepts paired 4-circuit frontend pins"
+  ensure ((checkFrontendPinPairing { keys := #[feParsePin], pinDigests := #[] }).toOption.isNone)
+    "checkFrontendPinPairing rejects frontend-* key pin missing matching <prog>-pin"
+  ensure ((checkFrontendPinPairing { keys := #[], pinDigests := #[("frontend-parse", hexC)] }).toOption.isNone)
+    "checkFrontendPinPairing rejects orphan <prog>-pin without matching frontend-* key pin"
+  -- `resolveUpdatedFrontendPins` refreshes on-disk pin digests and preserves existing key pins.
+  let updatedFe := resolveUpdatedFrontendPins {} allFourFe #[("frontend-parse", hex64c)]
+  ensure (updatedFe.findKey? "frontend-parse" == some feParsePin)
+    "resolveUpdatedFrontendPins preserves existing frontend-parse key pin"
+  ensure (updatedFe.findPinDigest? "frontend-parse" == some hex64c)
+    "resolveUpdatedFrontendPins prefers fresh on-disk frontend-parse-pin digest"
+  ensure (updatedFe.findPinDigest? "frontend-elab" == some hexB)
+    "resolveUpdatedFrontendPins preserves other frontend-*-pin digests"
+  -- Frontend `.pin.json` provenance validation and tamper controls.
+  let validFePinJson :=
+    "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
+    "\"roots\":[\"IxCCAiur.Frontend.verifyParsePure\"]," ++
+    s!"\"root_address\":\"{hex64c}\"," ++
+    s!"\"package_blake3\":\"{hexA}\",\"program_blake3\":\"{hexC}\",\"vk_blake3\":\"{hexB}\",\"entry_index\":0," ++
+    s!"\"certified_bindings_allowlist_count\":2,\"certified_bindings_allowlist_blake3\":\"{feAllowlistDigest}\"," ++
+    "\"certified_build\":true,\"certified_artifact\":true,\"params_entry\":true," ++
+    "\"const_fold\":false,\"inline_fuse\":false,\"vectorized\":false,\"vectorized_count\":0," ++
+    "\"static_hfuel_ok\":true,\"fuel_erase_min\":36028797018963968,\"row_cap\":1073741824," ++
+    "\"inlined_fn_count\":1,\"max_expand_depth\":5,\"bind_slope\":63,\"bind_slack\":256," ++
+    "\"ptr_slope\":0,\"ptr_slack\":0,\"rom_depth\":0,\"u32_d\":0}"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json" validFePinJson feAllowlistDigest feParsePin).toOption.isSome)
+    "validateFrontendPinJson accepts valid certified unfused frontend pin JSON"
+  let fePinJsonNullVk :=
+    validFePinJson.replace s!"\"vk_blake3\":\"{hexB}\"" "\"vk_blake3\":null"
+  match parseFrontendPinJson "tools/frontend-parse.pin.json" fePinJsonNullVk
+      feAllowlistDigest (frontendExpectedRootName? "frontend-parse") with
+  | .ok parsed =>
+    ensure parsed.vkBlake3?.isNone
+      "parseFrontendPinJson parses raw frontend pin JSON with null vk_blake3"
+  | .error e =>
+    throw <| IO.userError s!"parseFrontendPinJson failed on raw null vk_blake3: {e}"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      fePinJsonNullVk feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects committed frontend pin JSON with null vk_blake3"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"roots\":[\"IxCCAiur.Frontend.verifyParsePure\"]," "")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects missing roots field"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "[\"IxCCAiur.Frontend.verifyParsePure\"]" "null")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects null roots field"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "[\"IxCCAiur.Frontend.verifyParsePure\"]" "[]")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects empty roots array"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      validFePinJson feAllowlistDigest { feParsePin with identity := hexC }).toOption.isNone)
+    "validateFrontendPinJson rejects tampered package_blake3"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      validFePinJson feAllowlistDigest { feParsePin with key := hexC }).toOption.isNone)
+    "validateFrontendPinJson rejects tampered vk_blake3"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      validFePinJson feAllowlistDigest { feParsePin with entry := 1 }).toOption.isNone)
+    "validateFrontendPinJson rejects tampered entry_index"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      validFePinJson hexC feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects tampered allowlist digest"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"certified_bindings_allowlist_count\":2" "\"certified_bindings_allowlist_count\":31")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects wrong allowlist count"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "IxCCAiur.Frontend.verifyParsePure" "IxCCAiur.Frontend.verifyElabPure")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects mismatched roots entry"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"certified_build\":true" "\"certified_build\":false")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects certified_build=false"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"certified_artifact\":true" "\"certified_artifact\":false")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects certified_artifact=false"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"params_entry\":true" "\"params_entry\":false")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects params_entry=false"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"static_hfuel_ok\":true" "\"static_hfuel_ok\":false")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects static_hfuel_ok=false"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"inline_fuse\":false" "\"inline_fuse\":true")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects fused inline_fuse=true on frontend pin"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"const_fold\":false" "\"const_fold\":true")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects const_fold=true on frontend pin"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"u32_d\":0}" "\"u32_d\":0,\"params_stream_entry\":true}")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects params_stream_entry=true on frontend pin"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      (validFePinJson.replace "\"u32_d\":0}" "\"u32_d\":0,\"join_point_inline\":true}")
+      feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects join_point_inline=true on frontend pin"
+  let tamperedFeHfuel :=
+    (validFePinJson.replace "\"row_cap\":1073741824" "\"row_cap\":549755813888").replace
+      "\"inlined_fn_count\":1" "\"inlined_fn_count\":3394"
+  ensure ((validateFrontendPinJson "tools/frontend-parse.pin.json"
+      tamperedFeHfuel feAllowlistDigest feParsePin).toOption.isNone)
+    "validateFrontendPinJson rejects spoofed static_hfuel_ok=true when clock bound fails"
+  let fePinDigest1 := Tiling2Derive.hexOf (Tiling2Derive.blake3 validFePinJson.toUTF8)
+  let fePinDigest2 := Tiling2Derive.hexOf (Tiling2Derive.blake3 (validFePinJson ++ " ").toUTF8)
+  ensure (isLowerHex64 fePinDigest1 && fePinDigest1 != fePinDigest2)
+    "frontend pin JSON BLAKE3 detects 1-byte tamper"
   IO.println "[check-formal-keys] self-tests passed."
 
 /-- Build `key-parity` once per invocation, surfacing diagnostics on failure. -/
@@ -1571,10 +2305,16 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
   let (s2, stripped2) := match splitCompiledBindingLine s1 with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (s1, false)
-  let (forKeyParity, stripped3) := match splitOptionalCompiledAggrPin s2 with
+  let (s3, stripped3) := match splitOptionalCompiledAggrPin s2 with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (s2, false)
-  let needsCopy := stripped1 || stripped2 || stripped3
+  let (s3a, stripped3a) := match splitOptionalIxvmAAggrPin s3 with
+    | .ok (stripped, some _) => (stripped, true)
+    | _ => (s3, false)
+  let (forKeyParity, stripped4) := match splitOptionalFrontendPins s3a with
+    | .ok (stripped, fp) => (stripped, !fp.isEmpty)
+    | _ => (s3a, false)
+  let needsCopy := stripped1 || stripped2 || stripped3 || stripped3a || stripped4
   let runOn (path : FilePath) : IO UInt32 := do
     let child ← IO.Process.spawn {
       cmd := "lake"
@@ -1862,6 +2602,58 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
       IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-c DIFFERS from Rust key of {aggrIxa}"
     return parityCode
 
+/-- Enforce cached artifact BLAKE3 verification and Lean↔Rust verifying-key parity
+on a committed or candidate `aggregation-a` pin (`MultiStark.FixedIxvmKey` for `ixvm-a`).
+Verifies the cached `stark-export-fixed-ixvm-<identity>.ixa` digest, exports
+`aggregation-a.rust.key.bin` via `formal-keys --export --aggr-a`, checks its digest
+against `aggrPin.key`, and runs `lake exe key-parity ixa`. -/
+def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option String))
+    (aggrPin : CompiledIxvmKeyPin) : IO UInt32 := do
+  let some aggrIxa ← locateCompiledAggrArtifact repoRoot aggrPin
+    | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrPin.identity}.ixa after formal-keys --with-aggr-a"
+      return 1
+  match ← computeFileBlake3 repoRoot env aggrIxa with
+  | .ok actualPkg =>
+    unless actualPkg == aggrPin.identity do
+      IO.eprintln s!"[check-formal-keys] {aggrIxa} hashes to {actualPkg}, expected {aggrPin.identity}"
+      return 1
+  | .error e =>
+    IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
+    return 1
+  IO.FS.withTempDir fun dir => do
+    let expOut ← IO.Process.output {
+      cmd := "lake"
+      args := #["exe", "formal-keys", "--export", dir.toString, "--aggr-a", aggrIxa.toString]
+      cwd := some repoRoot
+      env
+    }
+    unless expOut.exitCode == 0 do
+      if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
+      if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
+      IO.eprintln s!"[check-formal-keys] `formal-keys --export --aggr-a` failed on {aggrIxa}"
+      return expOut.exitCode
+    let rustKeyPath := dir / "aggregation-a.rust.key.bin"
+    match ← computeFileBlake3 repoRoot env rustKeyPath with
+    | .ok rustVkDigest =>
+      unless rustVkDigest == aggrPin.key do
+        IO.eprintln s!"[check-formal-keys] exported aggregation-a Rust VK hashes to {rustVkDigest}, expected {aggrPin.key}"
+        return 1
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
+      return 1
+    let parityChild ← IO.Process.spawn {
+      cmd := "lake"
+      args := #["exe", "key-parity", "ixa", aggrIxa.toString, rustKeyPath.toString]
+      cwd := some repoRoot
+      env
+    }
+    let parityCode ← parityChild.wait
+    if parityCode == 0 then
+      IO.println s!"aggregation-a: Lean<->Rust verifying key byte-equal and matches pinned {aggrPin.key}"
+    else
+      IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-a DIFFERS from Rust key of {aggrIxa}"
+    return parityCode
+
 /-- Verify `tools/ixvm-c.pin.json` exists, passes certified policy, matches `pin`, and (when
 `pinJsonDigest?` is pinned via `ixvm-c-pin`) matches its exact BLAKE3 file digest. -/
 def checkCompiledIxvmPinFile (repoRoot : FilePath) (env : Array (String × Option String))
@@ -1889,6 +2681,63 @@ def checkCompiledIxvmPinFile (repoRoot : FilePath) (env : Array (String × Optio
       return 1
   else
     IO.println s!"compiled IxVM pin {compiledPinRelPath} matches ixvm-c ({pin.identity}, vk {pin.key}, entry {pin.entry})"
+  return 0
+
+/-- Verify optional committed `frontend-*` / `frontend-*-pin` pins against `tools/frontend-*.pin.json`
+and `tools/frontend.certified-bindings.json`. Succeeds silently when zero frontend pins and zero
+`tools/frontend-*.pin.json` files are committed yet; fails closed on unpinned `tools/frontend-*.pin.json`,
+missing `tools/frontend-*.pin.json` for a committed `frontend-*` pin, missing `<prog>-pin` provenance
+digest, missing/null `vk_blake3`, allowlist/provenance policy failure, or `<prog>-pin` BLAKE3 digest
+mismatch. -/
+def checkFrontendPinFiles (repoRoot : FilePath) (fp : FrontendPins) : IO UInt32 := do
+  for program in frontendPrograms do
+    let rel := frontendPinRelPath program
+    if (← (repoRoot / rel).pathExists) && (fp.findKey? program).isNone then
+      IO.eprintln s!"UNPINNED FRONTEND PIN FILE: {rel} exists, but {pinRelPath} has no `{program}` pin line"
+      return 1
+  if let .error e := checkFrontendPinPairing fp then
+    IO.eprintln s!"FRONTEND PIN PAIRING ERROR: {e}"
+    return 1
+  if fp.keys.isEmpty then
+    return 0
+  let allowlistPath := repoRoot / frontendAllowlistRelPath
+  unless ← allowlistPath.pathExists do
+    IO.eprintln s!"FRONTEND ALLOWLIST MISSING: {frontendAllowlistRelPath} does not exist"
+    return 1
+  let allowlistBytes ← IO.FS.readBinFile allowlistPath
+  let allowlistDigest ← match parseFrontendAllowlistJson frontendAllowlistRelPath.toString allowlistBytes with
+    | .ok d => pure d
+    | .error e =>
+      IO.eprintln s!"INVALID FRONTEND ALLOWLIST {frontendAllowlistRelPath}: {e}"
+      return 1
+  for pin in fp.keys do
+    let rel := frontendPinRelPath pin.program
+    let fullPath := repoRoot / rel
+    unless ← fullPath.pathExists do
+      IO.eprintln s!"FRONTEND PIN MISSING: {rel} does not exist (required by `{pin.program}` in {pinRelPath})"
+      return 1
+    let pinBytes ← IO.FS.readBinFile fullPath
+    let pinText ← match String.fromUTF8? pinBytes with
+      | some t => pure t
+      | none =>
+        IO.eprintln s!"INVALID FRONTEND PIN FILE {rel}: not valid UTF-8"
+        return 1
+    match validateFrontendPinJson rel.toString pinText allowlistDigest pin with
+    | .ok () => pure ()
+    | .error e =>
+      IO.eprintln s!"INVALID FRONTEND PIN FILE {rel}: {e}"
+      return 1
+    let expectedDigest ← match fp.findPinDigest? pin.program with
+      | some d => pure d
+      | none =>
+        IO.eprintln s!"FRONTEND PIN DIGEST MISSING: {pinRelPath} pins `{pin.program}` without `{pin.program}-pin`"
+        return 1
+    let actualDigest := Tiling2Derive.hexOf (Tiling2Derive.blake3 pinBytes)
+    unless actualDigest == expectedDigest do
+      IO.eprintln s!"FRONTEND PIN DIGEST MISMATCH: {rel} hashes to {actualDigest}, \
+        but {pinRelPath} `{pin.program}-pin` pins {expectedDigest}"
+      return 1
+    IO.println s!"frontend pin {rel} matches {pin.program} and {pin.program}-pin ({expectedDigest})"
   return 0
 
 def run (opts : Options) : IO UInt32 := do
@@ -1995,9 +2844,9 @@ def run (opts : Options) : IO UInt32 := do
     IO.eprintln s!"[check-formal-keys] `lake build formal-keys` failed with exit code {buildOut.exitCode}"
     return buildOut.exitCode
 
-  -- Read existing committed `aggregation-c` (when updating) upfront so `--update`
-  -- automatically refreshes `aggregation-c` whenever it is already committed instead
-  -- of risking carrying a stale `aggregation-c` across an `ixvm-c` rotation.
+  -- Read existing committed `aggregation-c` and `aggregation-a` upfront so `--update`
+  -- refreshes both automatically whenever committed and `--check` derives `aggregation-a`
+  -- in a single `formal-keys` invocation whenever `aggregation-a` is committed.
   let existingAggrCUpfront? : Option CompiledIxvmKeyPin ←
     if mode == .update && (← pinPath.pathExists) then
       let existing ← IO.FS.readFile pinPath
@@ -2005,6 +2854,15 @@ def run (opts : Options) : IO UInt32 := do
       | .ok (_, ac?) => pure ac?
       | .error e =>
         IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
+        return 1
+    else pure none
+  let existingAggrAUpfront? : Option CompiledIxvmKeyPin ←
+    if (mode == .update || mode == .check) && (← pinPath.pathExists) then
+      let existing ← IO.FS.readFile pinPath
+      match splitOptionalIxvmAAggrPin existing with
+      | .ok (_, aa?) => pure aa?
+      | .error e =>
+        IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
         return 1
     else pure none
 
@@ -2025,6 +2883,9 @@ def run (opts : Options) : IO UInt32 := do
   let wantAggrC := shouldDeriveCompiledAggr opts.withAggrC existingAggrCUpfront?
   if mode == .update && wantAggrC && (updateIxvmCPath?.isSome || opts.withAggrC) then
     formalKeysArgs := formalKeysArgs.push "--with-aggr-c"
+  let wantAggrA := shouldDeriveIxvmAAggr opts.withAggrA existingAggrAUpfront?
+  if wantAggrA then
+    formalKeysArgs := formalKeysArgs.push "--with-aggr-a"
   let child ← IO.Process.spawn {
     cmd := "lake"
     args := formalKeysArgs
@@ -2049,7 +2910,17 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-c line: {e}"
       return 1
-  let (actualNoCompiled, actualCompiled?) ← match splitOptionalCompiledPin actualNoAggrC with
+  let (actualNoAggrA, actualAggrA?) ← match splitOptionalIxvmAAggrPin actualNoAggrC with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-a line: {e}"
+      return 1
+  let (actualNoFrontend, actualFrontendPins) ← match splitOptionalFrontendPins actualNoAggrA with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid frontend pin line: {e}"
+      return 1
+  let (actualNoCompiled, actualCompiled?) ← match splitOptionalCompiledPin actualNoFrontend with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid ixvm-c line: {e}"
@@ -2103,6 +2974,19 @@ def run (opts : Options) : IO UInt32 := do
           IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
           return 1
       else pure none
+    let existingAggrA? ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalIxvmAAggrPin existing with
+        | .ok (_, aa?) => pure aa?
+        | .error e =>
+          IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
+          return 1
+      else pure none
+    let existingIxvmALine? ←
+      if ← pinPath.pathExists then
+        pure (extractIxvmAPinLine (← IO.FS.readFile pinPath))
+      else pure none
     let existingCompiled? ←
       if ← pinPath.pathExists then
         let existing ← IO.FS.readFile pinPath
@@ -2112,6 +2996,22 @@ def run (opts : Options) : IO UInt32 := do
           IO.eprintln s!"INVALID COMPILED IXVM PIN in {pinRelPath}: {e}"
           return 1
       else pure none
+    let existingFrontendPins : FrontendPins ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalFrontendPins existing with
+        | .ok (_, fp) => pure fp
+        | .error e =>
+          IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
+          return 1
+      else pure {}
+    let mut freshFePinDigests : Array (String × String) := #[]
+    for program in frontendPrograms do
+      let fePinPath := repoRoot / frontendPinRelPath program
+      if ← fePinPath.pathExists then
+        let bytes ← IO.FS.readBinFile fePinPath
+        freshFePinDigests := freshFePinDigests.push (program, Tiling2Derive.hexOf (Tiling2Derive.blake3 bytes))
+    let updatedFrontendPins := resolveUpdatedFrontendPins actualFrontendPins existingFrontendPins freshFePinDigests
     let compiledPin ← match actualCompiled?, existingCompiled? with
       | some c, _ => pure c
       | none, some c => pure c
@@ -2142,6 +3042,12 @@ def run (opts : Options) : IO UInt32 := do
       | .error e =>
         IO.eprintln e
         return 1
+    let aggrAPin? ← match resolveUpdatedIxvmAAggrPin actualAggrA? existingAggrA?
+        (extractIxvmAPinLine actualBody) existingIxvmALine? with
+      | .ok p? => pure p?
+      | .error e =>
+        IO.eprintln e
+        return 1
     let freshPinDigest? ←
       if ← compiledPinPath.pathExists then
         match ← computeFileBlake3 repoRoot env compiledPinPath with
@@ -2154,6 +3060,9 @@ def run (opts : Options) : IO UInt32 := do
     let pinCheckCode ← checkCompiledIxvmPinFile repoRoot env compiledPin pinDigest?
     unless pinCheckCode == 0 do
       return pinCheckCode
+    let fePinCheckCode ← checkFrontendPinFiles repoRoot updatedFrontendPins
+    unless fePinCheckCode == 0 do
+      return fePinCheckCode
     let preservedBinding? ← match opts.bindingDigest? with
       | some d => pure (some d)
       | none =>
@@ -2180,9 +3089,13 @@ def run (opts : Options) : IO UInt32 := do
       withCompiledBindingLine
         (withBindingLine
           (withOptionalTiling2Pins
-            (withOptionalCompiledAggrPin
-              (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
-              aggrCPin?)
+            (withOptionalFrontendPins
+              (withOptionalCompiledAggrPin
+                (withOptionalIxvmAAggrPin
+                  (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+                  aggrAPin?)
+                aggrCPin?)
+              updatedFrontendPins)
             existingTiling2)
           preservedBinding?)
         preservedCompiledBinding?
@@ -2201,6 +3114,11 @@ def run (opts : Options) : IO UInt32 := do
     unless parityCode == 0 do
       IO.eprintln s!"{pinRelPath} left unchanged: ixvm-c Lean<->Rust key parity failed"
       return parityCode
+    if let some aggrAPin := aggrAPin? then
+      let aggrAParityCode ← checkIxvmAAggrParity repoRoot env aggrAPin
+      unless aggrAParityCode == 0 do
+        IO.eprintln s!"{pinRelPath} left unchanged: aggregation-a pin/parity check failed"
+        return aggrAParityCode
     if let some aggrPin := aggrCPin? then
       let aggrParityCode ← checkCompiledAggrParity repoRoot env compiledPin aggrPin
         compiledArtEnv? requireParity
@@ -2227,7 +3145,17 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
       return 1
-  let (committedNoCompiled, compiledPin) ← match splitRequiredCompiledPin committedNoAggrC with
+  let (committedNoAggrA, committedAggrA?) ← match splitOptionalIxvmAAggrPin committedNoAggrC with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedNoFrontend, committedFrontendPins) ← match splitOptionalFrontendPins committedNoAggrA with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedNoCompiled, compiledPin) ← match splitRequiredCompiledPin committedNoFrontend with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID OR MISSING REQUIRED COMPILED IXVM PIN in {pinRelPath}: {e}"
@@ -2265,10 +3193,34 @@ def run (opts : Options) : IO UInt32 := do
       IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrC?.map (·.rawLine)}`, \
         derived `{derivedAggrC.rawLine}`"
       return 1
+  if let some committedAggrA := committedAggrA? then
+    let some derivedAggrA := actualAggrA?
+      | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-a` produced no `aggregation-a` line"
+        return 1
+    unless committedAggrA == derivedAggrA do
+      IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrA.rawLine}`, \
+        derived `{derivedAggrA.rawLine}`"
+      return 1
+  else if let some derivedAggrA := actualAggrA? then
+    IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins no `aggregation-a`, \
+      derived `{derivedAggrA.rawLine}`"
+    return 1
   if let some derivedPinDigest := actualPinDigest? then
     unless committedPinDigest? == some derivedPinDigest do
       IO.eprintln s!"COMPILED IXVM PIN DIGEST MISMATCH: {pinRelPath} pins {committedPinDigest?}, \
         derived {derivedPinDigest}"
+      return 1
+  for derivedFe in actualFrontendPins.keys do
+    let gotFe := committedFrontendPins.findKey? derivedFe.program
+    unless gotFe == some derivedFe do
+      let gotLine := gotFe.map (·.rawLine)
+      IO.eprintln s!"FRONTEND PIN MISMATCH: {pinRelPath} pins `{gotLine}`, derived `{derivedFe.rawLine}`"
+      return 1
+  for (program, derivedDig) in actualFrontendPins.pinDigests do
+    let gotDig := committedFrontendPins.findPinDigest? program
+    unless gotDig == some derivedDig do
+      IO.eprintln s!"FRONTEND PIN DIGEST MISMATCH: {pinRelPath} pins {gotDig}, \
+        derived {derivedDig} for {program}-pin"
       return 1
   unless committedBody == actualBody do
     IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
@@ -2308,13 +3260,19 @@ def run (opts : Options) : IO UInt32 := do
       IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
       return 1
 
+  let feSuffix :=
+    if committedFrontendPins.keys.isEmpty then ""
+    else s!" and {committedFrontendPins.keys.size} frontend pin(s)"
   if tiling2Pins.isEmpty then
-    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin)"
+    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin{feSuffix})"
   else
-    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin and {tiling2Pins.size} lean-tiling2-v1 pin(s))"
+    IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin, {tiling2Pins.size} lean-tiling2-v1 pin(s){feSuffix})"
   let pinFileCode ← checkCompiledIxvmPinFile repoRoot env compiledPin committedPinDigest?
   unless pinFileCode == 0 do
     return pinFileCode
+  let fePinFileCode ← checkFrontendPinFiles repoRoot committedFrontendPins
+  unless fePinFileCode == 0 do
+    return fePinFileCode
   let leanCode ← checkLeanKeys repoRoot env
   unless leanCode == 0 do
     return leanCode
@@ -2322,6 +3280,10 @@ def run (opts : Options) : IO UInt32 := do
     compiledArtEnv? aiurHostEnv? requireParity
   unless ixvmParityCode == 0 do
     return ixvmParityCode
+  if let some aggrAPin := committedAggrA? then
+    let aggrAParityCode ← checkIxvmAAggrParity repoRoot env aggrAPin
+    unless aggrAParityCode == 0 do
+      return aggrAParityCode
   if let some aggrPin := committedAggrC? then
     return ← checkCompiledAggrParity repoRoot env compiledPin aggrPin
       compiledArtEnv? requireParity

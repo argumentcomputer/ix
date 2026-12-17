@@ -584,7 +584,7 @@ perform the request, and pass the answer as the next event.
   request)` whose two fields the shell reads instead of shifting; the state is
   passed back opaque (a pointer the shell never decodes); `cx_init` runs once,
   and the shell releases each request after performing it, so the per-call
-  theorem gives way to the re-entry lemmas (`Recheck/Rc/Proof/Reentry.lean`)
+  theorem gives way to re-entry lemmas over `Cfg.Rc.Public.lowerUnifiedAuto`
   generalised to heap arguments (DR6). The session model and its refinement
   lemma are stated for any per-call relation, so they carry over.
 

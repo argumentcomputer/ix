@@ -160,7 +160,7 @@ theorem grows_check {st : St} (hl : Labels st) (ho : Open st) (r : Sem.Resource)
   done {j b} h := by
     have := hl.done h
     simp only [checkSt, NatMap.get?_insert]
-    rw [if_neg (by intro e; subst e; rw [ho] at h; cases h), if_neg (by omega)]
+    rw [ite_eq_right (by intro e; subst e; rw [ho] at h; cases h), ite_eq_right (by omega)]
     exact h
   cur _ := .inr ⟨{ params := st.params, body := st.acc.reverse, term := mk (loc (st.next + 1)) (loc st.next) },
     by simp [checkSt, NatMap.get?_insert], rfl, List.prefix_refl _⟩
@@ -180,7 +180,7 @@ theorem labels_check {st : St} (hl : Labels st) (r : Sem.Resource) (mk : PEdge �
 theorem open_check {st : St} (hl : Labels st) (r : Sem.Resource) (mk : PEdge → PEdge → PTerm) :
     Open (checkSt st r mk) := by
   simp only [Open, checkSt, NatMap.get?_insert]
-  rw [if_neg (by have := hl.cur; omega), if_neg (by omega)]
+  rw [ite_eq_right (by have := hl.cur; omega), ite_eq_right (by omega)]
   cases h : st.done.get? (st.next + 1) with
   | none => rfl
   | some b => have := hl.done h; omega
@@ -194,7 +194,7 @@ theorem ext_check {st : St} {C : List PBlock} {r : Sem.Resource} {mk : PEdge →
       (Open (checkSt st r mk) → ∃ b, C[st.next + 1]? = some b ∧ b.params = []) := by
   refine ⟨hC.done (by simp [checkSt, NatMap.get?_insert]), hC.done ?_, fun ho => ?_⟩
   · simp only [checkSt, NatMap.get?_insert]
-    rw [if_neg (by have := hl.cur; omega)]
+    rw [ite_eq_right (by have := hl.cur; omega)]
     simp
   · obtain ⟨b, hb, hp, -⟩ := hC.cur ho
     exact ⟨b, hb, hp⟩

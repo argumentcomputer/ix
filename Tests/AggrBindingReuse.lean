@@ -101,12 +101,12 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
   let ixe := dir / s!"{label}.ixe"
   let ixes := dir / s!"{label}.ixes"
   IO.FS.writeBinFile ixe (← IO.ofExcept (Ixon.serEnv env))
-  let sharded ← ix exe home #["shard", ixe.toString, "--shards", toString shards,
+  let sharded ← ix exe home #["shard", "split", ixe.toString, "--shards", toString shards,
     "--out", ixes.toString]
-  if sharded.exitCode != 0 then return #[(s!"{label}: ix shard", false)]
+  if sharded.exitCode != 0 then return #[(s!"{label}: ix shard split", false)]
   let proveFlags := if traceShards then #["--assume-binding", "--trace-shards"]
     else #["--assume-binding"]
-  let proved ← ix exe home (#["prove", "--ixe", ixe.toString, "--ixes", ixes.toString]
+  let proved ← ix exe home (#["prove", "env", ixe.toString, "--ixes", ixes.toString]
     ++ proveFlags)
   -- Claims proven on the controller print `shard-id address`.
   let proofs := (lines proved.stdout).filterMap (fun l => (l.splitOn " ").getLast?) |>.filter isAddressHex
@@ -145,14 +145,14 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
       (·.exitCode == 0) <$> ix exe home (#["verify", "--aggregate", root] ++ envArgs)
     else pure false
   let crossBackendRejected ← if aggregated.exitCode == 0 && isAddressHex root then
-      (·.exitCode != 0) <$> ix exe home (#["verify", "--aggregate", "--ixvm-a", root] ++ envArgs)
+      (·.exitCode != 0) <$> ix exe home (#["verify", "--aggregate", "--backend", "ixvm-a", root] ++ envArgs)
     else pure false
   return refusals ++ #[
     (s!"{label}: the aggregate with the binding proof file succeeds",
       aggregated.exitCode == 0 && isAddressHex root),
     (s!"{label}: its root verifies as the environment's claim validating its binding",
       verified),
-    (s!"{label}: the default IxVM-C root is refused when verified under --ixvm-a",
+    (s!"{label}: the default IxVM-C root is refused when verified under --backend ixvm-a",
       crossBackendRejected)]
 
 /-- Successful shard executions print one claim digest each. Compare the
@@ -163,13 +163,13 @@ private def stringControl (exe : String) (home dir : System.FilePath)
   let ixe := dir / s!"{label}.ixe"
   let ixes := dir / s!"{label}.ixes"
   IO.FS.writeBinFile ixe (← IO.ofExcept (Ixon.serEnv env))
-  let sharded ← ix exe home #["shard", ixe.toString, "--shards", toString shards,
+  let sharded ← ix exe home #["shard", "split", ixe.toString, "--shards", toString shards,
     "--out", ixes.toString]
-  if sharded.exitCode != 0 then return #[(s!"{label}: ix shard", false)]
-  let args := #["prove", "--ixe", ixe.toString, "--ixes", ixes.toString,
+  if sharded.exitCode != 0 then return #[(s!"{label}: ix shard split", false)]
+  let args := #["prove", "env", ixe.toString, "--ixes", ixes.toString,
     "--assume-binding", "--exec-only"]
   let compiled ← ix exe home args
-  let handwritten ← ix exe home (args.push "--ixvm-a")
+  let handwritten ← ix exe home (args ++ #["--backend", "ixvm-a"])
   let digests := fun (out : IO.Process.Output) => (lines out.stdout).filterMap fun line => do
     let json ← (Lean.Json.parse line).toOption
     let digest ← (json.getObjVal? "claim_digest" >>= Lean.Json.getStr?).toOption
@@ -215,10 +215,10 @@ def runWith (name : String) (aggregate : Bool) : IO UInt32 := do
     let rolesIxe := dir / "roles.ixe"
     IO.FS.writeBinFile rolesIxe (← IO.ofExcept (Ixon.serEnv roles))
     let bindingProof := dir / "binding.proof"
-    let proved ← ix exe home #["prove-binding", rolesIxe.toString,
+    let proved ← ix exe home #["prove", "binding", rolesIxe.toString,
       "--max-ram", "64", "--out", bindingProof.toString]
     unless proved.exitCode == 0 && (← bindingProof.pathExists) do
-      IO.eprintln "ix prove-binding failed"
+      IO.eprintln "ix prove binding failed"
       return 1
     -- Two claim sets over that binding, both with the constants the kernel
     -- fabricates: `id` in one shard, and a theorem whose proof reduces

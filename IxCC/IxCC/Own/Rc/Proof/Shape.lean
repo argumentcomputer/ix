@@ -34,7 +34,7 @@ theorem heapOk_set_count {H : Heap nc} {l rc rc' : Nat} {b : Body}
     simp only [ite_true, Option.some.injEq, Cell.live.injEq] at h
     rcases h with ⟨rfl, rfl, rfl⟩
     exact ⟨rfl, hp, (hh l rc .dyn b hc).2.2⟩
-  · rw [if_neg he] at h
+  · rw [ite_eq_right he] at h
     exact hh k count mode body h
 
 theorem heapOk_free {H : Heap nc} {l : Nat}
@@ -43,7 +43,7 @@ theorem heapOk_free {H : Heap nc} {l : Nat}
   rw [setCell_cell H l _ hl k] at h
   by_cases he : l = k
   · simp [he] at h
-  · rw [if_neg he] at h
+  · rw [ite_eq_right he] at h
     exact hh k count mode body h
 
 theorem heapOk_alloc {H : Heap nc} {b : Body}
@@ -116,7 +116,7 @@ theorem dropAll_heapOk (H : Heap nc) (pending : List RVal) {external : Nat → N
     (hb : Balance H external pending) (hh : HeapOk H) :
     ∃ H', dropAll H pending = some H' ∧ Balance H' external [] ∧ HeapOk H' := by
   match hPending : pending with
-  | [] => exact ⟨H, by simp [hPending, dropAll], by simpa [hPending] using hb, hh⟩
+  | [] => exact ⟨H, by simp [dropAll], by simpa [hPending] using hb, hh⟩
   | v :: ps =>
     have hb0 : Balance H external (v :: ps) := by simpa [hPending] using hb
     obtain ⟨H', ps', hstep, hb'⟩ := releaseOne_balance hb0

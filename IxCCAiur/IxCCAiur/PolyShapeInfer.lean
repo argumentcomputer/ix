@@ -29,7 +29,7 @@ open IxCC.Fir (Var FunId JoinId Arg Rhs Code Alt Program CtorInfo)
 open IxCC.Fir.Shape (ShapeCert FunShapes)
 open IxCC.Fir.ShapeInfer (Config Group Tables FunInfo
   join joinOpt joinList tables keyIndex funInfos
-  setVar argShape? argShapes? boolEnum? paramVars)
+  setVarT argShape? argShapes? boolEnum? paramVars)
 
 /-! ## 1. Imperative Steensgaard Union-Find with Congruence Closure (Pure Total `Id.run`) -/
 
@@ -376,7 +376,7 @@ private def joinRetFast (widen : Bool) (f : FunId) (w : PolyW) (r : Option Shape
 
 private def jmpArgsFast (widen : Bool) : List Var → List Arg → PolyW → PolyW
   | p :: ps, a :: as, w =>
-    let (vm, ch) := setVar widen w.vm p (argShape? w.vm a)
+    let (vm, ch) := setVarT {} [] widen w.vm p (argShape? w.vm a)
     jmpArgsFast widen ps as { vm, st := w.st.touch ch }
   | _, _, w => w
 
@@ -439,7 +439,7 @@ private def polyRhsShapeFast (cx : PolyCx) (w : PolyW) (lhs : Var) : Rhs → Opt
       | .var v =>
         match acc.vm.get? v with
         | some (.data _) | some (.enum _) | some .irr =>
-          let (vm', ch1) := setVar cx.widen acc.vm v (some .any)
+          let (vm', ch1) := setVarT {} [] cx.widen acc.vm v (some .any)
           let st1 := acc.st.touch ch1
           let st2 := match cx.paramList.findIdx? (· == v) with
             | some idx =>
@@ -467,7 +467,7 @@ mutual
 private def polyGoCodeFast (cx : PolyCx) : Code → PolyW → PolyW
   | .bind x r k, w =>
     let (s, w1) := polyRhsShapeFast cx w x r
-    let (vm, ch) := setVar cx.widen w1.vm x s
+    let (vm, ch) := setVarT {} [] cx.widen w1.vm x s
     polyGoCodeFast cx k { vm, st := w1.st.touch ch }
   | .jp _ _ _ body k, w => polyGoCodeFast cx k (polyGoCodeFast cx body w)
   | .jmp j as, w => jmpArgsFast cx.widen (cx.jps.getD j []) as w
@@ -493,7 +493,7 @@ private def polyFunPassFast (cxBase : PolyCxBase) (widen : Bool) (st : PolySt) (
   let cx : PolyCx := { base := cxBase, widen, f := fi.f, jps := fi.jps, paramList }
   let curVm := st.vars.getD fi.f .leaf
   let curPs := st.params.getD fi.f []
-  -- `paramVars {} []` is `ShapeInfer.setVar`'s join (no array-specialization tables), the
+  -- `paramVars {} []` is `ShapeInfer.setVarT {} []`'s join (no array-specialization tables), the
   -- join this pass uses everywhere else.
   let (vm, ch) := paramVars {} [] widen paramList curPs (curVm, false)
   let w := polyGoCodeFast cx fi.fd.body { vm, st := st.touch ch }
@@ -1138,7 +1138,15 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
     t0Raw with
     enums := t0Raw.enums.map fun (ind, ks) =>
       let isBool := ks.any fun k => P.known.boolTrue == some k || P.known.boolFalse == some k
-      if isBool then (ind, ks)
+      if isBool then
+        -- Canonicalize 2-constructor `Bool` enum order to `[boolFalse, boolTrue]` so
+        -- `TypedLower.enumDecls` always emits `[falseCtor, trueCtor]`, matching the
+        -- `findBoolEnumDesc` invariant assumed by `BytesPrimLink`, `CodecPrimLink`,
+        -- `KernelPrimLink`, and `ContainerPrimLink`.
+        match P.known.boolFalse, P.known.boolTrue with
+        | some kf, some kt =>
+          if ks.length == 2 && ks.contains kf && ks.contains kt then (ind, [kf, kt]) else (ind, ks)
+        | _, _ => (ind, ks)
       else
         let live := ks.filter fun k =>
           match k with

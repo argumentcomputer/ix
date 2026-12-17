@@ -808,7 +808,13 @@ private theorem cond_getPayload_variant {variant : UInt64} {valByte : UInt8}
     rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
     obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hok
     cases hscope
-  simp [hv13, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hok
+  simp only [hv13, Bool.false_eq_true, ↓reduceIte] at hok
+  by_cases hv19 : (variant == Ix.Claim.VARIANT_ELAB_CLAIM) = true
+  · simp only [hv19, ↓reduceIte, bind, EStateM.bind, pure, EStateM.pure] at hok
+    rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
+    obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hok
+    cases hscope
+  simp [hv19, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hok
 
 private theorem rcLim_of_assumed {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}
     {valByte : UInt8} {assumed : Bool} {r : SourceValue F} {h : Heap F}

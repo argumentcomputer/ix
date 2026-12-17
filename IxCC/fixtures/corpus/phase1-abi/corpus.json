@@ -39,8 +39,6 @@
       "--anon",
       "--out",
       "{ixe}",
-      "--equations-out",
-      "{equations}",
       "{src}"
     ],
     "named": [
@@ -52,8 +50,6 @@
       "--equations",
       "--out",
       "{named}",
-      "--equations-out",
-      "{named-equations}",
       "{src}"
     ],
     "address": [
@@ -103,16 +99,10 @@
         "sha256": "f093da700e26623d97be94f5e2e6e27f5cac2cbae2d90c919d08386c8c012511",
         "bytes": 394705
       },
-      "equations": {
-        "path": "abi.equations.json",
-        "sha256": "13b9a4f1ebde2f26fbb6f09548e0bdfaf7a632462a68983dbd6a28e063f474ae",
-        "equations": 12,
-        "failures": 0
-      },
       "named_env_sha256": "8bf885026b0c90fd54b2fd4d1d934ec9ca190c7e16564033f136693a21659a28",
       "census": {
         "path": "abi.census.json",
-        "sha256": "42995f341aafa9c1c61a4f709b6e438a79f91459c41f30bf54b2e8a4d48a3f93"
+        "sha256": "85014165712a296279ed780e645c14edad57409b18272a14fd446f8a190962ce"
       },
       "roots": [
         {

@@ -7,7 +7,7 @@ IxVM's consistency theorem (PR #678) covers `check` and `checkEnv` claims, not `
 `ix verify` says of an `Eval` proof that no theorem states the output is the input's normal
 form. An evaluation lifts into a type. `run_eq_rfl : input = output` is the closed equation
 "the certificate checker's run on the committed fib artifact (`Recheck.run`, its object read
-as `Nat`s) is exactly the object's 2032 bytes" (`RecheckFib.input`, `RecheckFib.output`, the
+as `Nat`s) is exactly the object's 1680 bytes" (`RecheckFib.input`, `RecheckFib.output`, the
 endpoints of the `Eval` claim), proved by `Eq.refl` (`kernel_rfl`: the kernel's
 definitional-equality check reduces the run); `RecheckFib.input_eq_output` is the same equation
 proved by `decide +kernel` (the kernel reduces the decision `decide (input = output)` to `true`).

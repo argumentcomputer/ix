@@ -90,6 +90,8 @@ theorem byte_nil {roots : List Linked.Root} {r : Linked.Root} (hroot0 : roots[0]
           exact .inr (.inl ⟨hmk .notValue (.inr ⟨.word w, hres, fun _ h => by cases h⟩), writeSeq_nil 2 _ _⟩)
         | bytes b =>
           exact .inr (.inl ⟨hmk .notValue (.inr ⟨.bytes b, hres, fun _ h => by cases h⟩), writeSeq_nil 2 _ _⟩)
+        | arr es =>
+          exact .inr (.inl ⟨hmk .notValue (.inr ⟨.arr es, hres, fun _ h => by cases h⟩), writeSeq_nil 2 _ _⟩)
       | enum k =>
         rw [hkind] at hmk
         cases obs with
@@ -105,6 +107,8 @@ theorem byte_nil {roots : List Linked.Root} {r : Linked.Root} (hroot0 : roots[0]
           exact .inr (.inl ⟨hmk .notValue (.inr ⟨.word w, hres, fun _ _ h => by cases h⟩), writeSeq_nil 2 _ _⟩)
         | bytes b =>
           exact .inr (.inl ⟨hmk .notValue (.inr ⟨.bytes b, hres, fun _ _ h => by cases h⟩), writeSeq_nil 2 _ _⟩)
+        | arr es =>
+          exact .inr (.inl ⟨hmk .notValue (.inr ⟨.arr es, hres, fun _ _ h => by cases h⟩), writeSeq_nil 2 _ _⟩)
 
 /-- From a return at `ret` (`cx_init`'s at block 8 or the root's at block 10) with a nonzero
 status: `cmp rsp, r13` (equal), `initBack`/`rootBack`, then the failure dispatch. -/

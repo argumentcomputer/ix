@@ -1,4 +1,5 @@
 import IxCC.Lam.Erase.Proof.Forms
+import IxCC.Lam.Erase.Proof.Word
 
 /-! # Erasure's native array case
 
@@ -110,16 +111,16 @@ theorem arrayPinsOk_of_B {I : Input} (h : I.arrayPinsOkB = true) : ArrayPinsOk I
                             | _ => cases hResMk
                           | _ => cases hResMk
                       exact {
-                        hMk := by simpa [hMk]
-                        hNil := by simpa [hNil]
-                        hCons := by simpa [hCons]
-                        hBf := by simpa [hBf]
-                        hBt := by simpa [hBt]
-                        dMk := ⟨sfMk, lvMk, tyMk, by simpa [hMk, dMk]⟩
-                        dNil := ⟨sfNil, lvNil, tyNil, by simpa [hNil, dNil]⟩
-                        dCons := ⟨sfCons, lvCons, tyCons, by simpa [hNil, hCons, dNil, dCons]⟩
-                        dBf := ⟨sfBf, lvBf, indBf, tyBf, by simpa [hBf, dBf]⟩
-                        dBt := ⟨sfBt, lvBt, indBt, tyBt, by simpa [hBt, dBt]⟩
+                        hMk := by simp [hMk]
+                        hNil := by simp [hNil]
+                        hCons := by simp [hCons]
+                        hBf := by simp [hBf]
+                        hBt := by simp [hBt]
+                        dMk := ⟨sfMk, lvMk, tyMk, by simp [hMk, dMk]⟩
+                        dNil := ⟨sfNil, lvNil, tyNil, by simp [hNil, dNil]⟩
+                        dCons := ⟨sfCons, lvCons, tyCons, by simp [hNil, hCons, dNil, dCons]⟩
+                        dBf := ⟨sfBf, lvBf, indBf, tyBf, by simp [hBf, dBf]⟩
+                        dBt := ⟨sfBt, lvBt, indBt, tyBt, by simp [hBt, dBt]⟩
                         ctorsArr := by simpa [hMk, dMk] using hCtors
                         noUnboxArr := by simpa [hMk, dMk] using hNoArr
                         noUnboxList := by simpa [hNil, dNil] using hNoList
@@ -348,6 +349,50 @@ theorem vr_mkArray {p : Src.Program} (hk : p.known = I.known) (ha : I.hasArray =
     have hl := vr_mkList hk ha hp hxs hml
     exact VR.arr ha hp hp.hMk rfl rfl hl (Val.asList_ofList xs')
 
+
+/-- The towers `mapM (mkWord? .w64)` builds are related to their numbers' literals. -/
+theorem vr_mapM_mkWord {p : Src.Program} (hk : p.known = I.known) (hu : WordUnboxAt I .w64) :
+    ∀ {ns : List Nat} {ws : List Src.Value}, ns.mapM (p.mkWord? .w64) = some ws →
+      Forall2 (VR I G) ws (ns.map fun n => Val.lit (.nat n))
+  | [], ws, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact .nil
+  | n :: ns, ws, h => by
+    cases hw : p.mkWord? .w64 n with
+    | none => simp [List.mapM_cons, hw] at h
+    | some w =>
+      cases hws : ns.mapM (p.mkWord? .w64) with
+      | none => simp [List.mapM_cons, hw, hws] at h
+      | some ws' =>
+        simp only [List.mapM_cons, hw, hws, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def, Option.some.injEq] at h
+        subst h
+        exact .cons (vr_mkWord hk hu hw) (vr_mapM_mkWord hk hu hws)
+
+/-- Elements `asWord? .w64` reads as `ns` are related only to the literals of `ns`, which
+`limbVals` reads back as limbs. -/
+theorem vr_limbVals {p : Src.Program} (hk : p.known = I.known) (hu : WordUnboxAt I .w64) :
+    ∀ {xs : List Src.Value} {xs' : List Val} {ns : List Nat}, Forall2 (VR I G) xs xs' →
+      xs.mapM (p.asWord? .w64) = some ns → Src.ArrOp.limbVals Val.asNat xs' = some ns
+  | [], [], ns, .nil, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    rfl
+  | x :: xs, x' :: xs', ns, .cons hx hr, h => by
+    cases hw : p.asWord? .w64 x with
+    | none => simp [List.mapM_cons, hw] at h
+    | some n =>
+      cases hws : xs.mapM (p.asWord? .w64) with
+      | none => simp [List.mapM_cons, hw, hws] at h
+      | some ns' =>
+        simp only [List.mapM_cons, hw, hws, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def, Option.some.injEq] at h
+        subst h
+        have e := vr_word hk hu hw hx
+        subst e
+        have hlt : n < NatRep.limbBase := (asWord?_some hw).1
+        simp [Src.ArrOp.limbVals, Val.asNat, vr_limbVals hk hu hr hws, hlt]
 end Rel
 
 /-! ## `Array.toList` and F6a simulation -/
@@ -394,6 +439,7 @@ private theorem evalList_cons (k : Nat) (ρ : Env) (t : Term) (ts : List Term) :
 /-- Evaluate `arrayPrimTerm` against `Src.Program.arrayValue` when the 3 argument terms evaluate
 freely to values related to `vs`. -/
 theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : ArrayOp}
+    (hw : op.isNatRep = true → S.I.wordUnboxAtB .w64 = true)
     {bt bf : CId} (hbf : S.I.known.boolFalse = some bf) (hbt : S.I.known.boolTrue = some bt)
     {v1 v2 v3 body : Term} (hbody : arrayPrimTerm bt bf op v1 v2 v3 = some body)
     {ls' : Levels} {sα : Src.Slot} {vs : List Src.Value} {ρ'' : Env} {m : Nat}
@@ -416,6 +462,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
     have hBtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
     subst hBfEq; subst hBtEq
     cases op with
+    | toLimbs | ofLimbs => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue])
     | mk =>
       simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
       cases vs with
@@ -609,7 +656,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                       evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                       evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                     simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                      evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                      result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                       hK, Input.lamKnown]
                     rw [hp.hBt]
                     simp only [decide_eq_true hilt', ↓reduceIte, Option.map_some,
@@ -629,7 +676,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                       evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                       evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                     simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                      evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                      result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                       hK, Input.lamKnown]
                     rw [hp.hBf]
                     simp only [decide_eq_false hilt', Bool.false_eq_true, ↓reduceIte,
@@ -676,7 +723,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                         evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                         evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                       simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                        evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                        result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                         hK, Input.lamKnown]
                       rw [hp.hBt]
                       simp only [decide_eq_true hilt', ↓reduceIte, Option.map_some,
@@ -699,7 +746,7 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
                         evalList_cons, Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok,
                         evalList_nil, result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
                       simp only [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, Sem.Result.bind_ok,
-                        evalList_nil, result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
+                        result_map_ok, Lam.primResult, Lam.natArgs, Lam.Prim.sem,
                         hK, Input.lamKnown]
                       rw [hp.hBf]
                       simp only [decide_eq_false hilt', Bool.false_eq_true, ↓reduceIte,
@@ -713,17 +760,93 @@ theorem array_value_sim (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : 
         | nil => exact simStuck (by simp [Src.Program.arrayValue])
       | nil => exact simStuck (by simp [Src.Program.arrayValue])
     | extract | copySlice | swap => simp [arrayPrimTerm] at hbody
-  · exact simStuck (by have hne : (ls' != [0]) = true := bne_iff_ne.2 hls; simp [Src.Program.arrayValue, hne])
+  · have hne : (ls' != [0]) = true := bne_iff_ne.2 hls
+    have natRepStuck : ∀ {o : ArrayOp}, o.isNatRep = true → ls' ≠ [] →
+        S.p.arrayValue o ls' sα vs = .stuck := fun ho hl0 => by
+      have : (ls' != []) = true := bne_iff_ne.2 hl0
+      simp only [Src.Program.arrayValue, Src.Program.natRepValue]
+      rw [ite_eq_left ho, ite_eq_left this]
+    cases op with
+    | toLimbs =>
+      simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+      have hu := wordUnboxAt_of_B (hw rfl)
+      by_cases hl0 : ls' = []
+      · subst hl0
+        cases vs with
+        | cons vc rest =>
+          cases rest with
+          | nil =>
+            cases vc with
+            | lit n =>
+              obtain ⟨a0, ha0, hv0, hev1⟩ := h1 (by simp)
+              simp only [List.getElem?_cons_zero, Option.some.injEq] at ha0; subst ha0
+              cases hv0
+              cases hcu : S.p.known.uint64 with
+              | none =>
+                exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue, hcu])
+              | some cU64 =>
+                cases hws : (NatRep.limbsOf n).mapM (S.p.mkWord? .w64) with
+                | none =>
+                  exact simStuck (by
+                    simp [Src.Program.arrayValue, Src.Program.natRepValue, hcu, hws])
+                | some ws =>
+                  cases hm : S.p.mkArray? (.val (.irr (some (.const cU64 [])) [] [])) ws with
+                  | none =>
+                    exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue,
+                      hcu, hws, hm, Result.ofOption])
+                  | some arrV =>
+                    refine (SimUpTo.ok (vr_mkArray rfl ha hp (vr_mapM_mkWord rfl hu hws) hm)).congr
+                      (fun _ => by simp [Src.Program.arrayValue, Src.Program.natRepValue, hcu, hws,
+                        hm, Result.ofOption]) fun k => ?_
+                    rw [Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok, evalList_nil,
+                      result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
+                    simp [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asNat]
+            | _ => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue])
+          | cons _ _ => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue])
+        | nil => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue])
+      · exact simStuck (natRepStuck rfl hl0)
+    | ofLimbs =>
+      simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+      have hu := wordUnboxAt_of_B (hw rfl)
+      by_cases hl0 : ls' = []
+      · subst hl0
+        cases vs with
+        | cons a rest =>
+          cases rest with
+          | nil =>
+            obtain ⟨a0, ha0, hv0, hev1⟩ := h1 (by simp)
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at ha0; subst ha0
+            cases has : S.p.asArray? a with
+            | none => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue, has])
+            | some xs =>
+              obtain ⟨xs', rfl, hfa⟩ := vr_asArray rfl ha hp has hv0
+              cases hns : xs.mapM (S.p.asWord? .w64) with
+              | none =>
+                exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue, has, hns])
+              | some ns =>
+                refine (SimUpTo.ok (VR.lit (n := NatRep.natOfLimbs ns))).congr
+                  (fun _ => by simp [Src.Program.arrayValue, Src.Program.natRepValue, has, hns])
+                  fun k => ?_
+                rw [Lam.eval_prim, evalList_cons, hev1, Sem.Result.bind_ok, evalList_nil,
+                  result_map_ok, Sem.Result.bind_ok, Lam.primResult_arr]
+                simp [Src.ArrOp.eval, Lam.modelOf, Lam.Val.asArr, vr_limbVals rfl hu hfa hns]
+          | cons _ _ => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue])
+        | nil => exact simStuck (by simp [Src.Program.arrayValue, Src.Program.natRepValue])
+      · exact simStuck (natRepStuck rfl hl0)
+    | mk | emptyWithCapacity | size | getInternal | getD | set | setIfInBounds | push | pop
+    | extract | copySlice | swap =>
+      exact simStuck (by simp [Src.Program.arrayValue, hne])
 
 /-- **F6a against `arrayPrimTerm`** (used by both saturated array spines and array wrappers). -/
 theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : ArrayOp}
+    (hw : op.isNatRep = true → S.I.wordUnboxAtB .w64 = true)
     {bt bf : CId} (hbf : S.I.known.boolFalse = some bf) (hbt : S.I.known.boolTrue = some bt)
     {cx : Cx} {ρ : Src.Env} {ρ'' : Env} {ls ls' : Levels} (hd : cx.depth = ρ''.length)
     {refs : List Ref} {ss : List Src.Slot}
     (hfa : FormArgs S.I S.G (.array op) ls ρ ρ'' refs ss) (hlen : ss.length = op.srcArity)
     (hnn : ∀ i, ∀ a, refs.getD i .box ≠ .name a)
     {v1 v2 v3 body : Term}
-    (hr1 : RefR S.I S.G cx (refs.getD 1 .box) v1)
+    (hr1 : RefR S.I S.G cx (refs.getD op.firstArg .box) v1)
     (hr2 : RefR S.I S.G cx (refs.getD 2 .box) v2)
     (hr3 : RefR S.I S.G cx (refs.getD 3 .box) v3)
     (hbody : arrayPrimTerm bt bf op v1 v2 v3 = some body) {m : Nat} :
@@ -750,7 +873,7 @@ theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : Array
         cases rest1 with
         | nil =>
           obtain ⟨x1, x1', hv1, hk1⟩ := evalAt 1 v1 (by simp) (by simp [headReads]) hr1
-          refine (S.array_value_sim ha hp hbf hbt hbody (ls' := ls') (sα := sα) (vs := [x1])
+          refine (S.array_value_sim ha hp hw hbf hbt hbody (ls' := ls') (sα := sα) (vs := [x1])
             (x1 := x1') (x2 := .box) (x3 := .box)
             (fun _ => ⟨x1, rfl, hv1, fun k => (hk1 k).2⟩) (fun h => by simp at h)
             (fun h => by simp at h)).congr (fun k => ?_) (fun _ => rfl)
@@ -773,7 +896,7 @@ theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : Array
           | nil =>
             obtain ⟨x1, x1', hv1, hk1⟩ := evalAt 1 v1 (by simp) (by simp [headReads]) hr1
             obtain ⟨x2, x2', hv2, hk2⟩ := evalAt 2 v2 (by simp) (by simp [headReads]) hr2
-            refine (S.array_value_sim ha hp hbf hbt hbody (ls' := ls') (sα := sα) (vs := [x1, x2])
+            refine (S.array_value_sim ha hp hw hbf hbt hbody (ls' := ls') (sα := sα) (vs := [x1, x2])
               (x1 := x1') (x2 := x2') (x3 := .box)
               (fun _ => ⟨x1, rfl, hv1, fun k => (hk1 k).2⟩)
               (fun _ => ⟨x2, rfl, hv2, fun k => (hk2 k).2⟩)
@@ -800,7 +923,7 @@ theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : Array
             | nil =>
               obtain ⟨x1, x1', hv1, hk1⟩ := evalAt 1 v1 (by simp) (by simp [headReads]) hr1
               obtain ⟨x2, x2', hv2, hk2⟩ := evalAt 2 v2 (by simp) (by simp [headReads]) hr2
-              refine (S.array_value_sim ha hp hbf hbt hbody (ls' := ls') (sα := sα) (vs := [x1, x2])
+              refine (S.array_value_sim ha hp hw hbf hbt hbody (ls' := ls') (sα := sα) (vs := [x1, x2])
                 (x1 := x1') (x2 := x2') (x3 := .box)
                 (fun _ => ⟨x1, rfl, hv1, fun k => (hk1 k).2⟩)
                 (fun _ => ⟨x2, rfl, hv2, fun k => (hk2 k).2⟩)
@@ -829,7 +952,7 @@ theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : Array
               obtain ⟨x1, x1', hv1, hk1⟩ := evalAt 1 v1 (by simp) (by simp [headReads]) hr1
               obtain ⟨x2, x2', hv2, hk2⟩ := evalAt 2 v2 (by simp) (by simp [headReads]) hr2
               obtain ⟨x3, x3', hv3, hk3⟩ := evalAt 3 v3 (by simp) (by simp [headReads]) hr3
-              refine (S.array_value_sim ha hp hbf hbt hbody (ls' := ls') (sα := sα)
+              refine (S.array_value_sim ha hp hw hbf hbt hbody (ls' := ls') (sα := sα)
                 (vs := [x1, x2, x3]) (x1 := x1') (x2 := x2') (x3 := x3')
                 (fun _ => ⟨x1, rfl, hv1, fun k => (hk1 k).2⟩)
                 (fun _ => ⟨x2, rfl, hv2, fun k => (hk2 k).2⟩)
@@ -861,7 +984,7 @@ theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : Array
                 obtain ⟨x1, x1', hv1, hk1⟩ := evalAt 1 v1 (by simp) (by simp [headReads]) hr1
                 obtain ⟨x2, x2', hv2, hk2⟩ := evalAt 2 v2 (by simp) (by simp [headReads]) hr2
                 obtain ⟨x3, x3', hv3, hk3⟩ := evalAt 3 v3 (by simp) (by simp [headReads]) hr3
-                refine (S.array_value_sim ha hp hbf hbt hbody (ls' := ls') (sα := sα)
+                refine (S.array_value_sim ha hp hw hbf hbt hbody (ls' := ls') (sα := sα)
                   (vs := [x1, x2, x3]) (x1 := x1') (x2 := x2') (x3 := x3')
                   (fun _ => ⟨x1, rfl, hv1, fun k => (hk1 k).2⟩)
                   (fun _ => ⟨x2, rfl, hv2, fun k => (hk2 k).2⟩)
@@ -877,6 +1000,23 @@ theorem array_form (ha : S.I.hasArray = true) (hp : ArrayPinsOk S.I) {op : Array
           | nil => simp [ArrayOp.srcArity] at hlen
         | nil => simp [ArrayOp.srcArity] at hlen
       | nil => simp [ArrayOp.srcArity] at hlen
+    | nil => simp [ArrayOp.srcArity] at hlen
+  | toLimbs | ofLimbs =>
+    cases ss with
+    | cons s0 rest =>
+      cases rest with
+      | nil =>
+        obtain ⟨x1, x1', hv1, hk1⟩ := evalAt 0 v1 (by simp) (by simp [headReads]) hr1
+        refine (S.array_value_sim ha hp hw hbf hbt hbody (ls' := ls')
+          (sα := .val (.irr none [] [])) (vs := [x1]) (x1 := x1') (x2 := .box) (x3 := .box)
+          (fun _ => ⟨x1, rfl, hv1, fun k => (hk1 k).2⟩) (fun h => by simp at h)
+          (fun h => by simp at h)).congr (fun k => ?_) (fun _ => rfl)
+        rw [Src.fire_array]
+        simp only [Src.Program.arrayForceSlots, Src.forceAll_cons, Src.forceAll_nil,
+          Sem.Result.bind_ok]
+        have h1s : Src.force S.p k s0 = .ok x1 := (hk1 k).1
+        rw [h1s]; rfl
+      | cons _ _ => simp [ArrayOp.srcArity] at hlen
     | nil => simp [ArrayOp.srcArity] at hlen
   | extract | copySlice | swap => simp [arrayPrimTerm] at hbody
 

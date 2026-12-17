@@ -11,6 +11,7 @@ import IxCC.X86.CheckK
 import IxCC.X86.StreamK
 import IxCC.X86.CompactK
 import IxCC.X86.ELFWriteK
+import IxCC.X86.BlockSharing
 
 /-!
 # The backend
@@ -18,7 +19,7 @@ import IxCC.X86.ELFWriteK
 `Backend.compile` takes a Lir program to a checked ELF object:
 
 ```text
-Lir ─Select.run→ Xv ─Alloc.run (linear scan, validated; all-slots fallback)→ Xl
+Lir ─Select.runFor cfg.isa→ Xv ─Alloc.run (linear scan, validated; all-slots fallback)→ Xl
     ─stacking (FrameLayout per function, checked)→ X86 ─tunnel→ ─order (checked)→ ─linearize→
     ─Program.check→ E1 bytes ─Stream.encode (E2 check)→ ─ELF.writeChecked→ object
 ```
@@ -50,6 +51,9 @@ structure Config where
   env : Xl.Env := {}
   /-- Code-layout optimization controls (`relaxShort` and 16-byte `alignLoops` enabled by default). -/
   layoutOpts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true }
+  /-- The target ISA selection rewrites for (`Select.runFor`); `none` is `Select.run`'s
+  selection. -/
+  isa : Option Select.IsaTarget := none
 
 inductive Error where
   | select (why : String)
@@ -111,21 +115,39 @@ def lay (p : LProgram) (cfg : Config) : Except Error (Stacking.Stacked × X86.Pr
   let exports := stacked.exports.map fun e => (e.symbol, UInt32.ofNat ((pos.get? e.block).getD e.block))
   pure (stacked, program, exports)
 
-/-- The laid-out typed program to a checked ELF object: `Program.checkK`, compact E1
-encoding (`EncodeCompact.encodeKWith`) with E2's kernel-reducible stream check
-(`StreamCompact.checkWithStreamK`, proved sound via `StreamCompact.checkWith_sound`),
-and the ELF writer with its validator (`ELF.writeCheckedK`).
+/-- Apply certified bottom-up block sharing (`X86.BlockSharing.shareProgramChecked`) when
+it strictly shrinks the block count and passes `Program.checkK`; otherwise keep the
+original checked program, exports, and compact encoding plan unchanged. -/
+def shareChecked (program : X86.Program) (checked0 : X86.Checked)
+    (exports : List (String × X86.BlockId)) (plan0 : X86.Compact.EncodingPlan) :
+    X86.Program × X86.Checked × List (String × X86.BlockId) × X86.Compact.EncodingPlan × Option (Array Nat) :=
+  match X86.BlockSharing.shareProgramChecked program with
+  | some (shared, map) =>
+      if shared.blocks.size < program.blocks.size then
+        match shared.checkK with
+        | .ok sc =>
+            let splan := X86.Layout.planForProgramK shared { relaxShort := true, alignLoops := true }
+            (shared, sc, X86.BlockSharing.remapExports map exports, splan, some map)
+        | .error _ => (program, checked0, exports, plan0, none)
+      else (program, checked0, exports, plan0, none)
+  | none => (program, checked0, exports, plan0, none)
+
+/-- The laid-out typed program to a checked ELF object: `Program.checkK`, certified
+bottom-up block sharing (`shareChecked`), compact E1 encoding (`EncodeCompact.encodeKWith`)
+with E2's kernel-reducible stream check (`StreamCompact.checkWithStreamK`, proved sound via
+`StreamCompact.checkWith_sound`), and the ELF writer with its validator (`ELF.writeCheckedK`).
 `main` is the function whose wrapper is the entry symbol.
 
 When `plan?` is `none`, defaults to monotonic `rel8` relaxation plus 16-byte loop
-header alignment (`X86.Layout.planForProgram program { relaxShort := true, alignLoops := true }`),
+header alignment (`X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true }`),
 which coincides definitionally with `layWith`'s plan under the default `layoutOpts`. -/
 def finish (main : Lir.FunId) (stacked : Stacking.Stacked) (program : X86.Program)
     (exports : List (String × X86.BlockId)) (provenance : X86.ELF.Provenance)
     (plan? : Option X86.Compact.EncodingPlan := none) :
     Except Error Artifact := do
-  let checked ← program.checkK.mapError .check
-  let plan := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+  let checked0 ← program.checkK.mapError .check
+  let plan0 := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
+  let (program, checked, exports, plan, _) := shareChecked program checked0 exports plan0
   let stream ← (X86.StreamCompact.encodeKWith checked plan).mapError .stream
   let some entry := stacked.exports.find? (·.fn == main) | throw (.stacking .noEntry)
   let object ← (X86.ELF.writeCheckedK
@@ -159,7 +181,7 @@ def emit (p : LProgram) (cfg : Config) : Except Error Artifact := do
 /-- Lir to an ELF object: selection, the given allocator, then `emit`. -/
 def compileWith (alloc : VProgram → Except String LProgram) (p : Lir.Program) (cfg : Config) :
     Except Error Artifact := do
-  let (xv, _) ← (Select.run p).mapError fun e => .select s!"{e.form}: {e.reason}"
+  let (xv, _) ← (Select.runFor cfg.isa p).mapError fun e => .select s!"{e.form}: {e.reason}"
   let xl ← (alloc xv).mapError .alloc
   emit xl cfg
 

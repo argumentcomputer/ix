@@ -149,7 +149,15 @@ inductive TR : Cx → Src.Term → Term → Prop
   | pi {cx : Cx} {b : Src.Binder} {d c : Src.Term} :
       TR cx (.pi b d c) .box
   | natLit {cx : Cx} {n : Nat} : TR cx (.natLit n) (.lit (.nat n))
-  | strLit {cx : Cx} {s : String} : TR cx (.strLit s) (.lit (.str s))
+  | strLit {cx : Cx} {s : String} : I.pinProg.strExpand? s = none → TR cx (.strLit s) (.lit (.str s))
+  /-- A string literal read as its constructor form (E9): its bytes as a native array. -/
+  | strE9 {cx : Cx} {s : String} {v : Src.Value} : I.pinProg.strExpand? s = some v →
+      I.strArrB = true → TR cx (.strLit s) (strTerm I s)
+  /-- A string literal read as its constructor form (E9) where `Input.strArrB` does not hold: the
+  term of that form's erasure (`Input.strImage`), the form checked as a value written out. -/
+  | strForm {cx : Cx} {s : String} {v : Src.Value} {w : Val} : I.pinProg.strExpand? s = some v →
+      I.strArrB = false → formOkB I v = true → I.strImage s = some w →
+      TR cx (.strLit s) (valTerm I w)
   | lam {cx : Cx} {b : Src.Binder} {d body : Src.Term} {body' : Term} (m : Mode) :
       TR cx.bind body body' → TR cx (.lam b d body) (.lam m b.mode.input body')
   | letIrr {cx : Cx} {nd : Bool} {m : Ixon.V3.LetMode} {r : Src.Rel} {ty v b : Src.Term} {b' : Term} :
@@ -280,7 +288,8 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.hasArray = true → ArrayPinsOk I →
       I.known.boolFalse = some bf → I.known.boolTrue = some bt →
       BindR cx (args.map (·, false)) lets refs cx' →
-      RefR cx' (refs.getD 1 .box) v1 → RefR cx' (refs.getD 2 .box) v2 →
+      (op.isNatRep = true → I.wordUnboxAtB .w64 = true) →
+      RefR cx' (refs.getD op.firstArg .box) v1 → RefR cx' (refs.getD 2 .box) v2 →
       RefR cx' (refs.getD 3 .box) v3 →
       arrayPrimTerm bt bf op v1 v2 v3 = some body →
       SatR cx (.array op) q args (wrapLets lets body)
@@ -592,8 +601,9 @@ inductive WrapR (h : Head) (q : Profile) : Term → Prop
   | array {op : Src.ArrayOp} {bt bf : CId} {body : Term} :
       h = .array op → I.hasArray = true → ArrayPinsOk I →
       I.known.boolFalse = some bf → I.known.boolTrue = some bt →
+      (op.isNatRep = true → I.wordUnboxAtB .w64 = true) →
       arrayPrimTerm bt bf op
-        (if 1 < headArity I h then (wrapCx q (headArity I h)).lvl 1 else .box)
+        (if op.firstArg < headArity I h then (wrapCx q (headArity I h)).lvl op.firstArg else .box)
         (if 2 < headArity I h then (wrapCx q (headArity I h)).lvl 2 else .box)
         (if 3 < headArity I h then (wrapCx q (headArity I h)).lvl 3 else .box) = some body →
       WrapR h q (Term.lams (List.replicate (headArity I h) .strict) body)

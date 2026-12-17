@@ -107,7 +107,7 @@ def accepted : List String := NoCanon.acceptedFamily ++ NoCanon.acceptedExtra
 /-- The closures the per-spine decision refuses (moved with the η-short step, GR21: was
 `["phase2-closures/closures", "diag"]`; `closures`' ten spines at c38 meet an η-reduced definition
 and are now read and accepted). -/
-def refused : List String := ["diag"]
+def refused : List String := []
 
 /-- The closure whose spines the η-short step reads, the constant they are at, and how many. -/
 def etaLabel : String := "phase2-closures/closures"
@@ -125,7 +125,7 @@ def deltaClosuresExpected : Nat := 25
 /-- Of those, the closures whose unplanted reading is false (per spine or per site), where the δ
 plants' refusals are not attributable to them, so not counted as passes (GA: until GA these three
 plants on `diag`, refused unplanted for its projection heads, were counted among the 75). -/
-def deltaUnattributedExpected : List String := ["diag"]
+def deltaUnattributedExpected : List String := []
 
 /-- The closures with a bound-variable head of a `∀` context type (one plant each); 33 since the
 VS0 fixture (`phase1-boundary/vs0`, vs0-raw-words) joined the committed closures. -/
@@ -134,7 +134,7 @@ def bvExpected : Nat := 33
 /-- Of those, the closures whose unplanted reading is false (per spine or per site), where the
 plant's refusal is not attributable to it, so not counted as a pass of the control (GR21: the
 attribution made explicit; `diag`, refused for its projection heads). -/
-def bvUnattributedExpected : List String := ["diag"]
+def bvUnattributedExpected : List String := []
 
 /-- In a type's binder domains, the selector `D`'s first argument (the one `autoParam` and
 `optParam` select) replaced by `Nat`. -/

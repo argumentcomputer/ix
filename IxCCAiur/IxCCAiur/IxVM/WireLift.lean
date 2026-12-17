@@ -2508,6 +2508,28 @@ private theorem defFlags_asserts_eq (b : Fin 256) :
   have h := defFlags_asserts_eq_grid ⟨b.val / 16, by omega⟩ ⟨b.val % 16, by omega⟩
   rwa [show 16 * (b.val / 16) + b.val % 16 = b.val by omega] at h
 
+private theorem defFlags_noExt_grid : ∀ (hi lo : Fin 16),
+    let b := 16 * hi.val + lo.val
+    let sp4 := splitTag4 b
+    validDefAssertsCode sp4.q = true →
+    ((UInt8.ofNat b >>> 4) &&& 8 == 8) = false ∧
+      Ixon.DefAsserts.ofCodes? (UInt8.ofNat b >>> 4) 0 = Ixon.DefAsserts.ofCode? (UInt8.ofNat b >>> 4) := by
+  decide
+
+/-- An assertion code the circuit accepts (`validDefAssertsCode`) never announces the extension
+byte, so the decoder reads none and decodes the code alone. -/
+private theorem defFlags_noExt (b : Fin 256) :
+    let sp4 := splitTag4 b.val
+    validDefAssertsCode sp4.q = true →
+    Ixon.getDefAssertsExt (UInt8.ofNat b.val >>> 4) = pure 0 ∧
+      Ixon.DefAsserts.ofCodes? (UInt8.ofNat b.val >>> 4) 0 =
+        Ixon.DefAsserts.ofCode? (UInt8.ofNat b.val >>> 4) := by
+  intro sp4 hv
+  have h := defFlags_noExt_grid ⟨b.val / 16, by omega⟩ ⟨b.val % 16, by omega⟩
+  rw [show 16 * (b.val / 16) + b.val % 16 = b.val by omega] at h
+  obtain ⟨h8, hc⟩ := h hv
+  exact ⟨by simp only [Ixon.getDefAssertsExt, h8, Bool.false_eq_true, ↓reduceIte], hc⟩
+
 private theorem defFlags_kindSafety_eq_grid : ∀ (hi lo : Fin 16),
     let b := 16 * hi.val + lo.val
     let sp4 := splitTag4 b
@@ -2624,6 +2646,7 @@ theorem parseWDef_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
             have hNotBad := defFlags_valid_ok ⟨pF.val, hFLt⟩ hvalid
             obtain ⟨hAssSome, hAssCode⟩ := defFlags_asserts_eq ⟨pF.val, hFLt⟩ hA.2
             obtain ⟨hKindEq, hSafEq⟩ := defFlags_kindSafety_eq ⟨pF.val, hFLt⟩ hA.1
+            obtain ⟨hExt, hCodes⟩ := defFlags_noExt ⟨pF.val, hFLt⟩ hA.2
             cases hAss : Ixon.DefAsserts.ofCode? (UInt8.ofNat pF.val >>> 4) with
             | none => rw [hAss] at hAssSome; cases hAssSome
             | some asserts =>
@@ -2642,7 +2665,7 @@ theorem parseWDef_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                     uint64_ofNat_toNat_lt hLvlsLt, heTyp, heVal]
               · unfold Ixon.getDefinition
                 refine PrefixReadsN.bind_k 3 (by decide) hrF ?_
-                simp only [hNotBad, Bool.false_eq_true, ↓reduceIte, hAss]
+                simp only [hNotBad, Bool.false_eq_true, ↓reduceIte, hExt, pure_bind, hCodes, hAss]
                 try rw [pure_bind]
                 try rw [getm_pure_seqRight]
                 refine PrefixReadsN.bind_k 2 (by decide) hrLvls ?_
@@ -4953,7 +4976,11 @@ private theorem getPayload_variant_of_claim {v : UInt64} {val : UInt8} {s s' : I
                 · rename_i hv; obtain ⟨_, _, _, hp⟩ := Ixon.Verify.TagN.bind_ok_inv h
                   obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hp
                   exact eq_of_beq hv
-                · exact (Ixon.Verify.TagN.throw_ok_false h).elim
+                · split at h
+                  · rename_i hv; obtain ⟨_, _, _, hp⟩ := Ixon.Verify.TagN.bind_ok_inv h
+                    obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hp
+                    exact eq_of_beq hv
+                  · exact (Ixon.Verify.TagN.throw_ok_false h).elim
 
 private theorem claimKind_of_variant_3 {k : ClaimKind} (h : claimVariantOfKind k = 3) :
     k = .eval := by

@@ -611,6 +611,64 @@ fn boolean_facts(
   BooleanFacts { excl, forced, covers }
 }
 
+/// Whether every column in `need` is transitively covered by `target` under
+/// `facts.covers` and `facts.forced`: i.e., on every satisfying row,
+/// `n = 1 → ∃ t ∈ target, t = 1`.
+fn all_covered_by(need: &[u32], target: &[u32], facts: &BooleanFacts) -> bool {
+  let mut covered: BTreeSet<u32> = target.iter().copied().collect();
+  covered.extend(facts.forced.iter().copied());
+  loop {
+    let mut changed = false;
+    for (a, bs) in &facts.covers {
+      if !covered.contains(a) && bs.iter().all(|b| covered.contains(b)) {
+        covered.insert(*a);
+        changed = true;
+      }
+    }
+    if !changed {
+      break;
+    }
+  }
+  need.iter().all(|n| covered.contains(n))
+}
+
+/// Sound check for a difference of two pairwise-exclusive boolean sums
+/// `Σ_P x_p − Σ_N x_n` (or its complement `1 − (Σ_P x_p − Σ_N x_n)`), where
+/// `P` and `N` are disjoint subsets of `boolean`, both are at-most-one under
+/// `facts.excl`/`facts.forced`, and every `n ∈ N` is transitively covered by
+/// `P` (`Σ_N = 1 → Σ_P = 1`). Then the expression lies in `{0, 1}` on every
+/// satisfying row.
+fn is_covered_exclusive_diff(
+  a: &Affine,
+  boolean: &BTreeSet<u32>,
+  facts: &BooleanFacts,
+) -> bool {
+  let form = if a.1 == Val::ZERO {
+    a.clone()
+  } else if a.1 == Val::ONE {
+    aff_one_minus(a)
+  } else {
+    return false;
+  };
+  let mut pos = vec![];
+  let mut neg = vec![];
+  for (&col, &coeff) in &form.0 {
+    if !boolean.contains(&col) {
+      return false;
+    }
+    if coeff == Val::ONE {
+      pos.push(col);
+    } else if coeff == -Val::ONE {
+      neg.push(col);
+    } else {
+      return false;
+    }
+  }
+  is_at_most_one(&pos, &facts.excl, &facts.forced)
+    && is_at_most_one(&neg, &facts.excl, &facts.forced)
+    && all_covered_by(&neg, &pos, facts)
+}
+
 struct Search<'g> {
   g: &'g ConstraintGraph<Val>,
   at: Vec<Vec<BoolZero>>,
@@ -929,7 +987,8 @@ fn check_circuit(
     }
     if let Some(ref a) = e_aff
       && (direct_bool_affs.contains(a)
-        || direct_bool_affs.contains(&aff_one_minus(a)))
+        || direct_bool_affs.contains(&aff_one_minus(a))
+        || is_covered_exclusive_diff(a, &boolean, &facts))
     {
       proven += 1;
       continue;
@@ -1415,6 +1474,86 @@ fn self_test() -> Result<(), String> {
         cs
       },
       vec![x(1) + x(11)],
+      false,
+    ),
+    // Difference of mutually-exclusive sums with transitive cover:
+    // (x1 + x2) - (x5 + x6) where {x1,x2} and {x5,x6} are exclusive and
+    // x5 -> x3 -> {x1,x2}, x6 -> x4 -> {x1,x2}.
+    (
+      "covered exclusive difference (x1 + x2) - (x5 + x6)",
+      8,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        boolean(5),
+        boolean(6),
+        x(1) * x(2),
+        x(5) * x(6),
+        x(3) * (x(1) + x(2) - one()),
+        x(4) * (x(1) + x(2) - one()),
+        x(5) * (x(3) - one()),
+        x(6) * (x(4) - one()),
+      ],
+      vec![x(1) + x(2) - x(5) - x(6)],
+      true,
+    ),
+    (
+      "covered difference without exclusion on subtracted arms",
+      8,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        boolean(5),
+        boolean(6),
+        x(1) * x(2),
+        x(3) * (x(1) + x(2) - one()),
+        x(4) * (x(1) + x(2) - one()),
+        x(5) * (x(3) - one()),
+        x(6) * (x(4) - one()),
+      ],
+      vec![x(1) + x(2) - x(5) - x(6)],
+      false,
+    ),
+    (
+      "exclusive difference without cover on one subtracted arm",
+      8,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        boolean(5),
+        boolean(6),
+        x(1) * x(2),
+        x(5) * x(6),
+        x(3) * (x(1) + x(2) - one()),
+        x(5) * (x(3) - one()),
+        x(6) * (x(4) - one()),
+      ],
+      vec![x(1) + x(2) - x(5) - x(6)],
+      false,
+    ),
+    (
+      "covered difference without exclusion on positive arms",
+      8,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        boolean(5),
+        boolean(6),
+        x(5) * x(6),
+        x(3) * (x(1) + x(2) - one()),
+        x(4) * (x(1) + x(2) - one()),
+        x(5) * (x(3) - one()),
+        x(6) * (x(4) - one()),
+      ],
+      vec![x(1) + x(2) - x(5) - x(6)],
       false,
     ),
   ];

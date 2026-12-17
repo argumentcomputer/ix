@@ -3,7 +3,7 @@ import IxCC.Anf.Defun.Flow
 import IxCC.Anf.Defun.Narrow
 import IxCC.Anf.DeadParam
 import IxCC.Anf.Pipeline.Closures
-import IxCC.Recheck.Json
+import IxCC.Recheck.Codec.Cert
 import IxCC.Fir.Lower
 import IxCCTests.Anf.Defun
 
@@ -21,7 +21,8 @@ Covers:
      to a 4-parameter worker (`≤ 7` tail-call register limit);
    - transitive dead parameters over 2 rounds;
    - all-dead parameters keep ≥ 1 parameter; roots and dispatchers stay untouched.
-4. `PostCert` + `Recheck.CertJson.mid` / `mid?` round-trip and plain omission. -/
+4. `PostCert` + the binary middle-end codec (`Recheck.Codec.putMid` / `getMid`): round-trip,
+   plain omission, and refusal of truncated, trailing and over-budget bytes. -/
 
 namespace IxCCTests.Anf.ClosuresOpt
 
@@ -232,15 +233,23 @@ def testDeadParam (a : Assert) : IO String := do
       s!"P5 stripped({u},{v}): {anfOutcome r2} vs {anfOutcome r0}"
   return "P5 dead-param stripping: 8→4 worker, transitive 5→4 in round 2, all-dead≥1, root preserved"
 
-/-! ## 4. `PostCert` + `CertJson.mid` / `mid?` round-trip -/
+/-! ## 4. `PostCert` + the binary `putMid` / `getMid` round-trip -/
 
-def testCertJson (a : Assert) : IO String := do
-  -- Plain cert (`post = none`) omits `"post"` key for byte-identical compatibility
+def midBytes (c : IxCC.Anf.Pipeline.Cert) : ByteArray :=
+  ⟨(IxCC.Recheck.Codec.putMid c).toArray⟩
+
+def midOf? (bytes : ByteArray) : Option IxCC.Anf.Pipeline.Cert :=
+  IxCC.Recheck.Codec.decodeAll IxCC.Recheck.Codec.getMid bytes
+
+def testMidCodec (a : Assert) : IO String := do
+  -- Plain cert (`post = none`): its encoding ends with the empty-option byte
   let plainCert : IxCC.Anf.Pipeline.Cert := { shrink := {}, steps := [.prune], post := none }
-  let plainJson := IxCC.Recheck.CertJson.mid plainCert
-  expect a (!(plainJson.getObjVal? "post").isOk) "CertJson.mid: plain cert should omit 'post' field"
-  let plainBack ← IO.ofExcept (IxCC.Recheck.CertJson.mid? plainJson)
-  expect a (plainBack.post.isNone) "CertJson.mid?: plain cert did not round-trip post=none"
+  let plainBytes := midBytes plainCert
+  expect a (plainBytes.data.back? == some 0) "putMid: plain cert should end with an absent 'post'"
+  match midOf? plainBytes with
+  | some plainBack =>
+    expect a (plainBack.post.isNone) "getMid: plain cert did not round-trip post=none"
+  | none => expect a false "getMid: refused the plain cert"
   -- Non-empty post cert with all 5 PostStep kinds round-trips identically
   let nc : IxCC.Anf.Defun.Narrow.Cert :=
     { maxArms := 4
@@ -254,25 +263,31 @@ def testCertJson (a : Assert) : IO String := do
       shrink := { caseOfCase := 256, smallJoin := 16 }
       steps := [.shrink [2, 1, 0], .inline [(0, [1, 2])], .prune, .narrow nc, .deadParam] }
   let fullCert : IxCC.Anf.Pipeline.Cert := { shrink := {}, steps := [.prune], post := some pc }
-  let j1 := IxCC.Recheck.CertJson.mid fullCert
-  let back ← IO.ofExcept (IxCC.Recheck.CertJson.mid? j1)
-  let j2 := IxCC.Recheck.CertJson.mid back
-  expect a (j1.compress == j2.compress)
-    s!"CertJson.mid round-trip mismatch:\n  {j1.compress}\n  {j2.compress}"
-  -- Over-budget P9 cert (maxArms > 16) is rejected by `CertJson.mid?`
+  let b1 := midBytes fullCert
+  match midOf? b1 with
+  | some back =>
+    let b2 := midBytes back
+    expect a (b1.data == b2.data)
+      s!"putMid/getMid round-trip mismatch:\n  {b1.data}\n  {b2.data}"
+    expect a back.post.isSome "getMid: full cert lost its 'post'"
+  | none => expect a false "getMid: refused the full cert"
+  -- Hostile bytes: every proper prefix and a trailing byte are refused
+  expect a ((List.range b1.size).all fun n => (midOf? (b1.extract 0 n)).isNone)
+    "getMid: accepted a truncated cert"
+  expect a (midOf? (b1.push 0)).isNone "getMid: accepted a cert with a trailing byte"
+  -- Over-budget P9 cert (maxArms > 16) is refused by `getMid`
   let badNc : IxCC.Anf.Defun.Narrow.Cert := { maxArms := 99 }
   let badCert : IxCC.Anf.Pipeline.Cert :=
     { shrink := {}, steps := [], post := some { baseSize := 1, steps := [.narrow badNc] } }
-  match IxCC.Recheck.CertJson.mid? (IxCC.Recheck.CertJson.mid badCert) with
-  | .error _ => expect a true ""
-  | .ok _ => expect a false "CertJson.mid?: accepted over-budget P9 cert (maxArms=99)"
-  return "CertJson post-P8 codec: plain omits 'post'; all 5 PostStep kinds round-trip; over-budget refused"
+  expect a (midOf? (midBytes badCert)).isNone
+    "getMid: accepted over-budget P9 cert (maxArms=99)"
+  return "post-P8 binary codec: plain has no 'post'; all 5 PostStep kinds round-trip; truncation, trailing byte and over-budget refused"
 
 def run (a : Assert) : IO (Array String) := do
   let l1 ← testKnownDispatch a
   let l2 ← testNarrowing a
   let l3 ← testDeadParam a
-  let l4 ← testCertJson a
+  let l4 ← testMidCodec a
   return #[l1, l2, l3, l4]
 
 end IxCCTests.Anf.ClosuresOpt

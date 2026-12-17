@@ -197,7 +197,7 @@ theorem LiveCell.scalar_values {addresses : AddressMap} {mem : X86.Memory} {addr
     ∀ j value, body.fields[j]? = some value → body.ctor.nobj ≤ j → ∃ n, value = .lit (.nat n) := by
   intro j value hj hs
   obtain ⟨word, hw, _⟩ := h.fields j value hj
-  simp only [fieldWord, show ¬ j < body.ctor.nobj by omega, if_false] at hw
+  simp only [fieldWord, show ¬ j < body.ctor.nobj by omega, ite_false] at hw
   exact scalarWord_lit hw
 
 /-! ## Today's cells and partitions are cells and partitions of any layout -/

@@ -322,7 +322,7 @@ def root : Name := ``IxVM.Consistency.CircuitComposed
 def manifestPath : System.FilePath := "Tests/Fixtures/circuit-composed-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "d469a047d5446ee0f3be002aaa4a74413e3b824738c2b2fddec33789915a4d81"
+def pinnedDigest : String := "f72ceeaeb82eb44dc1c03c151ac39068fc6285a4e1b7d66dd34949e43d1bce9e"
 
 /-- Lines of `a` not in `b`. -/
 def missingFrom (a b : Array String) : Array String :=

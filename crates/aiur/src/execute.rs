@@ -629,6 +629,40 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
           path.display()
         ),
       }
+    } else if std::env::var("AIUR_AUTO_INDEX_SIZES").as_deref() != Ok("0")
+      && let Some((table_hints, rom_hints)) =
+        self.program.auto_index_size_hints()
+    {
+      // Soft-capped adaptive cross-shard/cross-join index pre-sizing:
+      // eliminates doubling rehashes without ever failing tight-budget runs.
+      const MAX_AUTO_PRESIZE_BYTES: usize = 512 << 20;
+      let mut budgeted = 0usize;
+      for (bucket_id, &rows) in rom_hints.iter().enumerate() {
+        if rows == 0 {
+          continue;
+        }
+        let est = memory.bucket_index_reservation_bytes(bucket_id, rows);
+        if budgeted.saturating_add(est) > MAX_AUTO_PRESIZE_BYTES {
+          continue;
+        }
+        if memory.reserve_bucket_index(bucket_id, rows).is_err() {
+          break;
+        }
+        budgeted += est;
+      }
+      for (table, &rows) in queries.tables.iter_mut().zip(&table_hints) {
+        if rows == 0 {
+          continue;
+        }
+        let est = table.index_reservation_bytes(rows);
+        if budgeted.saturating_add(est) > MAX_AUTO_PRESIZE_BYTES {
+          continue;
+        }
+        if table.reserve_index(rows).is_err() {
+          break;
+        }
+        budgeted += est;
+      }
     }
     Ok((queries, memory))
   }
@@ -681,6 +715,9 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
     machine.run_query(root).inspect_err(|e| machine.print_backtrace(e))?;
     machine.record.queries.drop_prefetched();
     machine.record.memory.drop_prefetched();
+    self
+      .program
+      .record_index_sizes(&machine.record.queries, &machine.record.memory);
     if self.program.refs.is_some() {
       machine.record.queries.compact_refs()?;
     }

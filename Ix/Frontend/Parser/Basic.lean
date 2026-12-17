@@ -780,7 +780,8 @@ def hashRefFn : ParserFn := fun ctx s =>
     s'.mkErrorAt (s% "content-hash reference") iniPos iniSz iniBytes
 
 /-- Run `p` with a modified minimum precedence `prec`. -/
-def withPrecFn (prec : Nat) (p : ParserFn) : ParserFn := fun ctx s =>
+def withPrecFn (prec : Nat) (p : ParserFn) (ctx : IxParserContext) (s : ParserState) :
+    ParserState :=
   match ctx with
   | ⟨inputCtx, env, _⟩ => p ⟨inputCtx, env, prec⟩ s
 

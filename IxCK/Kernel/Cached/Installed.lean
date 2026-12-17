@@ -93,7 +93,7 @@ structure PendingCheck (md : Mode) where
 
 /-- `checkConstantValC` minus its inference: the syntactic guards and
 the annotation of the type — `installConstantVal`'s cached twin. -/
-def annotConstantValC (fe : FEnv md) (cv : ConstantVal md) :
+@[specialize mode md] def annotConstantValC (fe : FEnv md) (cv : ConstantVal md) :
     (CheckCM md) (ConstantVal md × Expr md) := do
   if (fe.find? cv.name).isSome then
     throw (.invalid msg!"duplicate declaration {cv.name}")
@@ -118,7 +118,7 @@ def annotConstantValC (fe : FEnv md) (cv : ConstantVal md) :
 /-- The value half of `checkDefnValC`/`checkThmValC`/`checkOpaqueValC`
 minus its inference: the guards and the annotation — `installValue`'s
 cached twin. -/
-def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
+@[specialize mode md] def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
     (CheckCM md) (Expr md) := do
   unless Expr.looseBVarsBounded 0 value do
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
@@ -136,7 +136,7 @@ def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
 memo state (`resetC`), the header's and the value's
 install halves; returns the header with its annotated type, that type,
 and the annotated value. -/
-def annotValueC (fe : FEnv md) (cv : ConstantVal md) (value : Expr md) :
+@[specialize mode md] def annotValueC (fe : FEnv md) (cv : ConstantVal md) (value : Expr md) :
     (CheckCM md) (ConstantVal md × Expr md × Expr md) := do
   resetC
   let (cvA, jty) ← annotConstantValC mode fe cv
@@ -148,7 +148,7 @@ kinds, the ordinary step `checkDeclStepC` for everything else.  `i` is
 the fold position the record is tagged with.  (The continuations read
 the install's result by projection, so that the statements about this
 function match it syntactically.) -/
-def annotStepC (ev : Evidences md) (i : Nat) (fe : FEnv md)
+@[specialize mode md] def annotStepC (ev : Evidences md) (i : Nat) (fe : FEnv md)
     (pend : Array (PendingCheck md)) :
     (Declaration md) → (CheckCM md) (FEnv md × Array (PendingCheck md))
   | .defnDecl cv value hint =>
@@ -193,7 +193,7 @@ First it validates the anchors no use site validates (`Bool.rec`, `And`,
 that declares one whose type is not its specification's
 (`Declaration.anchorMismatch?`) declines here, before anything is
 installed. -/
-def annotDeclStep (ev : Evidences md)
+@[specialize mode md] def annotDeclStep (ev : Evidences md)
     (p : Nat × FEnv md × Array (PendingCheck md)) (pd : Declaration md) :
     StateT (CState md) (Except (CheckError md × Nat)) (Nat × FEnv md × Array (PendingCheck md)) :=
   fun s =>
@@ -291,7 +291,7 @@ flushed memo state: `checkValueGroup`'s inference and conversion calls
 (`IxCK/Kernel/CheckerSplit.lean`) — those of `checkConstantValC` and
 `check{Defn,Thm,Opaque}ValC`, in their order, with their messages — on
 the cached core at the view. -/
-def checkPending (fe : FEnv md) (pc : PendingCheck md) : (CheckCM md) Unit := do
+@[specialize mode md] def checkPending (fe : FEnv md) (pc : PendingCheck md) : (CheckCM md) Unit := do
   flushC
   let fe := fe.restrictTo pc.vis
   let jsty ← (coreKnotI mode fe checkFuel).infer 0 pc.vg.cvA.type
@@ -466,7 +466,7 @@ module holding them would enter every capstone's proof closure. -/
 
 /-- Phase B as a pure walk: every record checked from a fresh memo
 state at `core`, a failure tagged with the record's fold position. -/
-def checkPendingList (fe : FEnv md) : List (PendingCheck md) → (core : CoreConfig := {}) →
+@[specialize mode md] def checkPendingList (fe : FEnv md) : List (PendingCheck md) → (core : CoreConfig := {}) →
     Except (CheckError md × Nat) Unit
   | [], _ => .ok ()
   | pc :: rest, core =>
@@ -538,7 +538,7 @@ task of its own, the verdicts read back in record order. `workers` bounds the
 tasks: `none`, one per 64 records; `some 0`, none (the walk runs on the calling
 thread); `some w`, at most `w`. The bound is a setting, not a function of the
 input, so a host can fit the threads it may cause into its address space. -/
-def checkPendingTasks (fe : FEnv md) (pend : Array (PendingCheck md))
+@[specialize mode md] def checkPendingTasks (fe : FEnv md) (pend : Array (PendingCheck md))
     (workers : Option Nat := none) (core : CoreConfig := {}) :
     Except (CheckError md × Nat) Unit :=
   match workers with
@@ -613,7 +613,7 @@ which is where `InstallRun` and every lemma above it live; the
 `× Nat` of the error is the failure's POSITION — here the record's
 position in the fold, in the frontend's half of the same error type
 the input's LINE number (`IxCK/Kernel/Frontend/Export.lean`). -/
-def checkDecls (mode : CheckMode) (ev : Evidences md)
+@[specialize mode md] def checkDecls (mode : CheckMode) (ev : Evidences md)
     (ds : Array (Declaration md)) (cfg : FoldConfig := {}) :
     Except (CheckError md × Nat) (Env md) := do
   let (p, _) ← (ds.foldlM (annotDeclStep mode ev) (0, mkFEnv Env.empty, #[])) { core := cfg.core }
@@ -777,5 +777,175 @@ theorem checkDecls_units {ev : Evidences md} {ds : Array (Declaration md)}
       cases hu : checkUnits ds with
       | error e => rw [hu] at h; exact nomatch h
       | ok v => rfl
+
+/-! ## Load-balanced bounded-window Phase B & Thunk-cached `checkPending` (`@[csimp]`)
+
+Placed after all logical definitions so auxiliary helpers never perturb the
+pinned closure manifests. -/
+
+/-- `annotValC` taking a pre-built knot `k` (shared across `checkPendingFast`). -/
+@[inline, specialize md] def annotValCWith (k : CoreFnsI md) (fe : FEnv md)
+    (cvA : ConstantVal md) (value : Expr md) : (CheckCM md) (Expr md) := do
+  unless Expr.looseBVarsBounded 0 value do
+    throw (.invalid msg!"loose bound variable in value of {cvA.name}")
+  if value.hasFvar then
+    throw (.invalid msg!"unexpected free variable in value of {cvA.name}")
+  let jv ← k.annotate 0 value
+  unless Expr.allLevelParamsDefinedC cvA.levelParams value &&
+      Expr.allLevelParamsDefinedC cvA.levelParams jv do
+    throw (.invalid msg!"undeclared universe parameter in value of {cvA.name}")
+  unless constsResolveFC fe jv do
+    throw (unresolvedConstsError msg!"value of {cvA.name}" jv)
+  pure jv
+
+/-- Phase B `checkPending` sharing a single `coreKnotIThunk` instance across
+type inference, sort check, theorem value annotation, value inference, and
+defeq conversion whenever `fe.idx`'s bucket array is already persistent or
+multi-threaded (Phase B), while keeping non-Thunk `coreKnotI` when `fe.idx`
+is still single-threaded exclusive (e.g. `Tier.checkDeclC`, avoiding
+`lean_mark_mt` on its mutable index). -/
+@[specialize mode md] def checkPendingFast (fe : FEnv md) (pc : PendingCheck md) :
+    (CheckCM md) Unit := do
+  flushC
+  let k := withExclusive fe.idx
+    (fun excl =>
+      let fe' := fe.restrictTo pc.vis
+      if excl then coreKnotI mode fe' checkFuel
+      else coreKnotIThunk mode fe' checkFuel)
+    (by simp [coreKnotIThunk_eq])
+  let fe := fe.restrictTo pc.vis
+  let jsty ← k.infer 0 pc.vg.cvA.type
+  let u ← ensureSortI k 0 jsty
+  let jv ← if pc.vg.kind = .thm then do
+      unless Level.isZero u do
+        throw (.invalid (Msg.withTerms msg!"type of theorem {pc.vg.cvA.name} is not a proposition"
+          [("type", pc.vg.cvA.type)]))
+      annotValCWith k fe pc.vg.cvA pc.vg.jv
+    else pure pc.vg.jv
+  let jvt ← k.infer 0 jv
+  unless ← k.defeq 0 jvt pc.vg.cvA.type do
+    throw (.invalid (Msg.withTerms msg!"type mismatch in {pc.vg.kind.word} {pc.vg.cvA.name}"
+      [("has type", jvt), ("but is expected to have type", pc.vg.cvA.type)]))
+
+@[csimp] theorem checkPending_eq_fast : @checkPending = @checkPendingFast := by
+  funext mode md fe pc
+  unfold checkPending checkPendingFast opSIxC annotValC annotValCWith withExclusive
+  simp only [coreKnotIThunk_eq, ite_self]
+
+@[specialize mode md] def checkPendingListFast (fe : FEnv md) :
+    List (PendingCheck md) → (core : CoreConfig := {}) →
+    Except (CheckError md × Nat) Unit
+  | [], _ => .ok ()
+  | pc :: rest, core =>
+    match checkPendingFast mode fe pc { core } with
+    | .ok _ => checkPendingListFast fe rest core
+    | .error e => .error (e, pc.pos)
+
+private theorem checkPendingListFast_eq (fe : FEnv md) (l : List (PendingCheck md))
+    (core : CoreConfig) :
+    checkPendingListFast mode fe l core = checkPendingList mode fe l core := by
+  induction l with
+  | nil => rfl
+  | cons pc rest ih =>
+    unfold checkPendingListFast checkPendingList
+    have h : checkPendingFast mode fe pc = checkPending mode fe pc := by
+      exact congrFun (congrFun (congrFun (congrFun checkPending_eq_fast.symm mode) md) fe) pc
+    rw [h]
+    cases checkPending mode fe pc { core } with
+    | error e => rfl
+    | ok _ => exact ih
+
+def awaitWindow {α ε : Type} (spawn : List α → Task (Except ε Unit)) :
+    List (Task (Except ε Unit)) → List (List α) → Except ε Unit
+  | [], [] => .ok ()
+  | [], c :: cs => awaitWindow spawn [spawn c] cs
+  | t :: ts, cs =>
+    match t.get with
+    | .error e => .error e
+    | .ok () =>
+      match cs with
+      | [] => awaitWindow spawn ts []
+      | c :: rest => awaitWindow spawn (ts ++ [spawn c]) rest
+termination_by ts cs => ts.length + 2 * cs.length
+
+private theorem awaitWindow_eq {α ε : Type} (spawn : List α → Task (Except ε Unit))
+    (ts : List (Task (Except ε Unit))) (cs : List (List α)) :
+    awaitWindow spawn ts cs = awaitInOrder (ts ++ cs.map spawn) := by
+  match ts, cs with
+  | [], [] => simp [awaitWindow, awaitInOrder]
+  | [], c :: cs =>
+    simp only [awaitWindow, List.nil_append, List.map_cons]
+    exact (awaitWindow_eq spawn [spawn c] cs).trans (by simp)
+  | t :: ts, [] =>
+    simp only [awaitWindow, List.map_nil, List.append_nil, awaitInOrder]
+    cases ht : t.get with
+    | error e => rfl
+    | ok u => exact (awaitWindow_eq spawn ts []).trans (by simp)
+  | t :: ts, c :: rest =>
+    simp only [awaitWindow, List.cons_append, List.map_cons, awaitInOrder]
+    cases ht : t.get with
+    | error e => rfl
+    | ok u => exact (awaitWindow_eq spawn (ts ++ [spawn c]) rest).trans (by simp [List.append_assoc])
+termination_by ts.length + 2 * cs.length
+
+@[noinline] def checkPendingListAnon (fe : FEnv .anon) (l : List (PendingCheck .anon))
+    (core : CoreConfig) : Except (CheckError .anon × Nat) Unit :=
+  checkPendingListFast .verified (md := .anon) fe l core
+
+@[noinline] def checkPendingListMeta (fe : FEnv .meta) (l : List (PendingCheck .meta))
+    (core : CoreConfig) : Except (CheckError .meta × Nat) Unit :=
+  checkPendingListFast .verified (md := .meta) fe l core
+
+@[noinline] def checkPendingListSource (fe : FEnv .source) (l : List (PendingCheck .source))
+    (core : CoreConfig) : Except (CheckError .source × Nat) Unit :=
+  checkPendingListFast .verified (md := .source) fe l core
+
+@[inline] def checkPendingListMode (mode : CheckMode) {md : Mode}
+    (fe : FEnv md) (l : List (PendingCheck md)) (core : CoreConfig) :
+    Except (CheckError md × Nat) Unit :=
+  match mode with
+  | .verified =>
+    match md, fe, l with
+    | .anon, fe, l => checkPendingListAnon fe l core
+    | .meta, fe, l => checkPendingListMeta fe l core
+    | .source, fe, l => checkPendingListSource fe l core
+  | .trusted => checkPendingListFast .trusted fe l core
+
+private theorem checkPendingListMode_eq (mode : CheckMode) {md : Mode}
+    (fe : FEnv md) (l : List (PendingCheck md)) (core : CoreConfig) :
+    checkPendingListMode mode fe l core = checkPendingList mode fe l core := by
+  cases mode
+  · cases md <;> exact checkPendingListFast_eq .verified fe l core
+  · exact checkPendingListFast_eq .trusted fe l core
+
+@[noinline, specialize mode md] def checkPendingTasksFast (fe : FEnv md)
+    (pend : Array (PendingCheck md)) (workers : Option Nat := none) (core : CoreConfig := {}) :
+    Except (CheckError md × Nat) Unit :=
+  match workers with
+  | some 0 | some 1 => checkPendingListMode mode fe pend.toList core
+  | none =>
+    let chunks := chunksOf (phaseBChunk - 1) pend.toList
+    awaitInOrder (chunks.map fun l => Task.spawn fun _ => checkPendingListMode mode fe l core)
+  | some w =>
+    let chunks := chunksOf (phaseBChunk - 1) pend.toList
+    let spawn := fun l => Task.spawn fun _ => checkPendingListMode mode fe l core
+    awaitWindow spawn ((chunks.take w).map spawn) (chunks.drop w)
+
+@[csimp] theorem checkPendingTasks_eq_fast : @checkPendingTasks = @checkPendingTasksFast := by
+  funext mode md fe pend workers core
+  rw [checkPendingTasks_eq]
+  cases workers with
+  | none =>
+    simp only [checkPendingTasksFast, checkPendingListMode_eq, awaitInOrder_walks, chunksOf_flatten]
+  | some w =>
+    cases w with
+    | zero => exact (checkPendingListMode_eq mode fe pend.toList core).symm
+    | succ w' =>
+      cases w' with
+      | zero => exact (checkPendingListMode_eq mode fe pend.toList core).symm
+      | succ w'' =>
+        simp only [checkPendingTasksFast]
+        rw [awaitWindow_eq, ← List.map_append, List.take_append_drop]
+        simp only [checkPendingListMode_eq, awaitInOrder_walks, chunksOf_flatten]
 
 end Ix.Kernel.Cached

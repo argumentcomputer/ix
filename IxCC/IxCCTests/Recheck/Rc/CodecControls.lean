@@ -1,74 +1,170 @@
 import IxCC.Own.Plain.Certificate
 import IxCC.Own.Plain.Live
+import IxCC.Recheck.Codec.Own
 
 set_option autoImplicit false
 namespace IxCCTests.Recheck.Rc.CodecControls
 open IxCC Lean System
+open IxCC.Own.Plain (Action)
+open IxCC.Own.Plain.Certificate (Step Skel SkelMap Proposal)
 
-def mutateFirst (rewrite : Json → Option Json) : Nat → Json → Option Json
+/-- Replace the first element `f` rewrites. -/
+def firstSome {α : Type} (f : α → Option α) : List α → Option (List α)
+  | [] => none
+  | x :: xs => match f x with
+    | some y => some (y :: xs)
+    | none => (firstSome f xs).map (x :: ·)
+
+/-- Rewrite the first skeleton node, in pre-order, that `r` rewrites. -/
+def mutateSkel (r : Skel → Option Skel) : Nat → Skel → Option Skel
   | 0, _ => none
-  | fuel + 1, j =>
-    match rewrite j with
+  | fuel + 1, sk =>
+    match r sk with
     | some result => some result
-    | none => match j with
-      | .arr xs =>
-        let (ys, changed) := xs.foldl (init := (#[], false)) fun (out, changed) child =>
-          if changed then (out.push child, true)
-          else match mutateFirst rewrite fuel child with
-            | some replacement => (out.push replacement, true)
-            | none => (out.push child, false)
-        if changed then some (.arr ys) else none
+    | none =>
+      match sk with
+      | .seq steps k => (mutateSkel r fuel k).map (.seq steps ·)
+      | .act a k => (mutateSkel r fuel k).map (.act a ·)
+      | .bind k => (mutateSkel r fuel k).map .bind
+      | .reset s x ci fs u k => (mutateSkel r fuel k).map (.reset s x ci fs u ·)
+      | .reuse s u k => (mutateSkel r fuel k).map (.reuse s u ·)
+      | .dropSlot s k => (mutateSkel r fuel k).map (.dropSlot s ·)
+      | .ensureUnique k => (mutateSkel r fuel k).map .ensureUnique
+      | .join captured b k =>
+        match mutateSkel r fuel b with
+        | some b' => some (.join captured b' k)
+        | none => (mutateSkel r fuel k).map (.join captured b ·)
+      | .case alts dflt =>
+        match firstSome (mutateSkel r fuel) alts with
+        | some alts' => some (.case alts' dflt)
+        | none => match dflt with
+          | some d => (mutateSkel r fuel d).map fun d' => .case alts (some d')
+          | none => none
+      | .jump | .ret | .tail | .trap => none
+
+/-- Rewrite the first function-map node or body skeleton, in pre-order, that `rm` or `rs`
+rewrites. -/
+def mutateMap (rm : SkelMap → Option SkelMap) (rs : Skel → Option Skel) :
+    Nat → SkelMap → Option SkelMap
+  | 0, _ => none
+  | fuel + 1, m =>
+    match rm m with
+    | some result => some result
+    | none =>
+      match m with
+      | .leaf => none
+      | .node v z o =>
+        match v.bind (mutateSkel rs fuel) with
+        | some v' => some (.node (some v') z o)
+        | none =>
+          match mutateMap rm rs fuel z with
+          | some z' => some (.node v z' o)
+          | none => (mutateMap rm rs fuel o).map (.node v z ·)
+
+/-- Rewrite the first action of a skeleton node, whether a node of its own or a step of a flat
+`seq` block. -/
+def onAction (f : Action → Option Action) : Skel → Option Skel
+  | .act a k => (f a).map (.act · k)
+  | .seq steps k =>
+    let step (st : Step) : Option Step := match st with
+      | .act a => (f a).map Step.act
       | _ => none
+    (firstSome step steps).map (.seq · k)
+  | _ => none
 
-def rewrite (kind : String) (j : Json) : Option Json := do
-  let xs ← j.getArr?.toOption
-  match kind, xs.toList with
-  | "remove-action", [.str "act", _, next] => some next
-  | "inc-count", [.str "inc", x, n] =>
-    some (.arr #[.str "inc", x, toJson ((n.getNat?.toOption.getD 0) + 1)])
-  | "dec-variable", [.str "dec", x] =>
-    some (.arr #[.str "dec", toJson ((x.getNat?.toOption.getD 0) + 4096)])
-  | "extra-map-node", [.str "leaf"] =>
-    some (.arr #[.str "node", .null, j, j])
-  | "extra-action-field", [.str "inc", x, n] =>
-    some (.arr #[.str "inc", x, n, .str "ignored?"])
-  | "wrong-control-shape", [.str "return"] => some (.arr #[.str "trap"])
-  | "capture-remove", [.str "join", .arr captured, b, k] =>
-    some (.arr #[.str "join", .arr captured.pop, b, k])
-  | "capture-duplicate", [.str "join", .arr captured, b, k] =>
-    some (.arr #[.str "join", .arr (captured.push (captured[0]?.getD .null)), b, k])
-  | "capture-order", [.str "join", .arr captured, b, k] =>
-    some (.arr #[.str "join", .arr captured.reverse, b, k])
-  | "branch-remove", [.str "case", .arr branches, d] =>
-    some (.arr #[.str "case", .arr branches.pop, d])
-  | "branch-extra", [.str "case", .arr branches, d] =>
-    some (.arr #[.str "case", .arr (branches.push (branches[0]?.getD .null)), d])
-  | "default-remove", [.str "case", branches, _] =>
-    some (.arr #[.str "case", branches, .null])
-  | "occupied-entry-null", [.str "node", value, z, o] =>
-    if value == .null then none else some (.arr #[.str "node", .null, z, o])
-  | "empty-entry-code", [.str "node", .null, z, o] =>
-    some (.arr #[.str "node", .arr #[.str "return"], z, o])
-  | "negative-natural", [.str "inc", x, _] =>
-    some (.arr #[.str "inc", x, toJson (-1 : Int)])
-  | "wrong-scalar-type", [.str "inc", _, n] =>
-    some (.arr #[.str "inc", .str "0", n])
-  | _, _ => none
+def removeFirstAct : List Step → Option (List Step)
+  | [] => none
+  | .act _ :: rest => some rest
+  | st :: rest => (removeFirstAct rest).map (st :: ·)
 
-def refused (F : Fir.Program) (label : String) (j : Json) : IO Unit := do
-  match Own.Plain.Certificate.admit F j with
+structure Mutation where
+  map : SkelMap → Option SkelMap := fun _ => none
+  skel : Skel → Option Skel := fun _ => none
+
+def mutation : String → Mutation
+  | "remove-action" => { skel := fun
+      | .act _ k => some k
+      | .seq steps k => (removeFirstAct steps).map (.seq · k)
+      | _ => none }
+  | "inc-count" => { skel := onAction fun
+      | .inc x n => some (.inc x (n + 1))
+      | _ => none }
+  | "dec-variable" => { skel := onAction fun
+      | .dec x => some (.dec (x + 4096))
+      | _ => none }
+  | "natural-at-bound" => { skel := onAction fun
+      | .inc x _ => some (.inc x Recheck.Codec.natBound)
+      | _ => none }
+  | "extra-map-node" => { map := fun
+      | .leaf => some (.node none .leaf .leaf)
+      | _ => none }
+  | "wrong-control-shape" => { skel := fun
+      | .ret => some .trap
+      | _ => none }
+  | "capture-remove" => { skel := fun
+      | .join captured b k => some (.join captured.dropLast b k)
+      | _ => none }
+  | "capture-duplicate" => { skel := fun
+      | .join captured b k => some (.join (captured ++ [captured.headD 0]) b k)
+      | _ => none }
+  | "capture-order" => { skel := fun
+      | .join captured b k => some (.join captured.reverse b k)
+      | _ => none }
+  | "branch-remove" => { skel := fun
+      | .case alts dflt => some (.case alts.dropLast dflt)
+      | _ => none }
+  | "branch-extra" => { skel := fun
+      | .case alts dflt => some (.case (alts ++ alts.take 1) dflt)
+      | _ => none }
+  | "default-remove" => { skel := fun
+      | .case alts (some _) => some (.case alts none)
+      | _ => none }
+  | "occupied-entry-null" => { map := fun
+      | .node (some _) z o => some (.node none z o)
+      | _ => none }
+  | "empty-entry-code" => { map := fun
+      | .node none z o => some (.node (some .ret) z o)
+      | _ => none }
+  | _ => {}
+
+def mutate (kind : String) (p : Proposal) : Option Proposal :=
+  let m := mutation kind
+  (mutateMap m.map m.skel 4096 p.bodies).map fun bodies => { p with bodies }
+
+def encodedEq (a b : Proposal) : Bool :=
+  Recheck.Codec.Own.putProposal a == Recheck.Codec.Own.putProposal b
+
+/-- Decode a certificate file's bytes and admit them against `F`. -/
+def admitBytes (F : Fir.Program) (bytes : ByteArray) : Except String Own.Plain.Program :=
+  match Own.Plain.Certificate.Proposal.decode bytes with
+  | none => .error "own.cert.codec: undecodable ownership certificate"
+  | some p => Own.Plain.Certificate.admit F p
+
+def refusedBytes (F : Fir.Program) (label : String) (bytes : ByteArray) : IO Unit := do
+  match admitBytes F bytes with
   | .error _ => IO.println s!"PASS refusal {label}"
   | .ok _ => throw (IO.userError s!"damaged ownership certificate accepted: {label}")
 
-def negatives (F : Fir.Program) (j : Json) : IO Unit := do
-  let xs ← IO.ofExcept j.getArr?
-  unless xs.size == 2 do throw (IO.userError "unexpected producer envelope")
-  refused F "version" (.arr #[.str "ixcc/own-plain/999", xs[1]!])
-  refused F "extra-envelope-field" (.arr (xs.push (.str "extra")))
-  refused F "missing-complete-map" (.arr #[xs[0]!, .arr #[.str "leaf"]])
+def refused (F : Fir.Program) (label : String) (p : Proposal) : IO Unit :=
+  refusedBytes F label p.encode
+
+def withByte (bytes : ByteArray) (i : Nat) (b : UInt8) : ByteArray :=
+  bytes.set! i b
+
+/-- Damaged copies of an admitted ownership certificate file, `bytes`, all refused: three
+byte-level controls on the framing, a missing body map, and six typed corruptions of the first
+matching node. -/
+def negatives (F : Fir.Program) (bytes : ByteArray) : IO Unit := do
+  let some p := Own.Plain.Certificate.Proposal.decode bytes |
+    throw (IO.userError "producer ownership certificate does not decode")
+  unless bytes.size ≥ 2 do throw (IO.userError "unexpected producer encoding")
+  refusedBytes F "format-tag" (withByte bytes 0 4)
+  refusedBytes F "trailing-byte" (bytes.push 0)
+  refusedBytes F "truncated" (bytes.extract 0 (bytes.size - 1))
+  refused F "missing-complete-map" { p with bodies := .leaf }
   for kind in ["remove-action", "inc-count", "dec-variable", "extra-map-node",
-      "extra-action-field", "wrong-control-shape", "negative-natural", "wrong-scalar-type"] do
-    let some corrupted := mutateFirst (rewrite kind) 4096 j |
+      "wrong-control-shape", "natural-at-bound"] do
+    let some corrupted := mutate kind p |
       throw (IO.userError s!"control {kind} did not actually mutate the certificate")
     refused F kind corrupted
 
@@ -82,36 +178,68 @@ def syntheticControls : IO Unit := do
     funs := .node (some fd) (.node none .leaf .leaf) .leaf
     size := 1, exports := [0], ctors := [], known := {} }
   let candidate := Own.Plain.Program.canonical F
-  let j := Own.Plain.Certificate.encode candidate.bodies
-  let _ ← IO.ofExcept (Own.Plain.Certificate.admit F j)
+  let p := Own.Plain.Certificate.proposal candidate.bodies
+  let bytes := p.encode
+  let _ ← IO.ofExcept (admitBytes F bytes)
   for kind in ["capture-remove", "capture-duplicate", "branch-remove",
       "branch-extra", "default-remove", "occupied-entry-null", "empty-entry-code"] do
-    let some corrupted := mutateFirst (rewrite kind) 4096 j |
+    let some corrupted := mutate kind p |
       throw (IO.userError s!"synthetic control {kind} did not mutate")
-    unless corrupted != j do throw (IO.userError s!"synthetic control {kind} was a no-op")
+    if encodedEq corrupted p then throw (IO.userError s!"synthetic control {kind} was a no-op")
     refused F kind corrupted
   -- The ownership checker treats a join's captured list as a set of variables, so the reversed
-  -- list is another placement it types, and admission accepts it (heap stage 2; before, admission
-  -- refused every map but the canonical one). `OwnedIO.capturedOrder` takes such a certificate
-  -- through the whole verifier and runs its object.
-  let some reordered := mutateFirst (rewrite "capture-order") 4096 j |
+  -- list is another placement it types, and admission accepts it. `OwnedIO.capturedOrder` takes
+  -- such a certificate through the whole verifier and runs its object.
+  let some reordered := mutate "capture-order" p |
     throw (IO.userError "synthetic control capture-order did not mutate")
-  unless reordered != j do throw (IO.userError "synthetic control capture-order was a no-op")
-  match Own.Plain.Certificate.admit F reordered with
+  if encodedEq reordered p then throw (IO.userError "synthetic control capture-order was a no-op")
+  match admitBytes F reordered.encode with
   | .ok _ => IO.println "PASS acceptance capture-order (another placement the checker types)"
   | .error e => throw (IO.userError s!"reordered captured list refused: {e}")
-  let encoded := Own.Plain.Certificate.code (Own.Plain.lowerCode [0, 1] [] body)
-  match Own.Plain.Certificate.code? F.ctors 0 encoded body with
+  let sk := Own.Plain.Certificate.skelOf [] (Own.Plain.lowerCode [0, 1] [] body)
+  let encoded : ByteArray := ⟨(Recheck.Codec.Own.putSkel sk).toArray⟩
+  let some decoded := Recheck.Codec.decodeAll (Recheck.Codec.Own.getSkel 4096) encoded |
+    throw (IO.userError "skeleton does not decode")
+  match Own.Plain.Certificate.code? F.ctors 0 decoded body with
   | .error _ => IO.println "PASS refusal action-depth"
   | .ok _ => throw (IO.userError "zero code depth accepted")
-  match Own.Plain.Certificate.bodyMap? F.ctors 1 (Own.Plain.Certificate.bodyMap candidate.bodies) F.funs with
+  let encodedMap : ByteArray :=
+    ⟨(Recheck.Codec.Own.putSkelMap (Own.Plain.Certificate.skelMapOf [] candidate.bodies)).toArray⟩
+  let some decodedMap := Recheck.Codec.decodeAll (Recheck.Codec.Own.getSkelMap 4096) encodedMap |
+    throw (IO.userError "function map does not decode")
+  match Own.Plain.Certificate.bodyMap? F.ctors 1 decodedMap F.funs with
   | .error _ => IO.println "PASS refusal map-depth"
   | .ok _ => throw (IO.userError "insufficient map depth accepted")
-  match Own.Plain.Certificate.ofText F "{" with
-  | .error _ => IO.println "PASS refusal malformed-json"
-  | .ok _ => throw (IO.userError "malformed JSON accepted")
-  -- Deep straight-line chain (> maxJsonDepth = 512) must encode via flat `"seq"` and pass
-  -- `Src.Hints.checkJsonText` + `Own.Plain.Certificate.ofText` cleanly (prevents blake3 hang).
+  -- Hostile bytes: empty, every proper prefix, a trailing byte.
+  if (Own.Plain.Certificate.Proposal.decode ByteArray.empty).isSome then
+    throw (IO.userError "empty ownership certificate decoded")
+  for n in List.range bytes.size do
+    if (Own.Plain.Certificate.Proposal.decode (bytes.extract 0 n)).isSome then
+      throw (IO.userError s!"ownership certificate truncated to {n} bytes decoded")
+  if (Own.Plain.Certificate.Proposal.decode (bytes.push 0)).isSome then
+    throw (IO.userError "ownership certificate with a trailing byte decoded")
+  IO.println "PASS refusal malformed-bytes (empty, every truncation, trailing byte)"
+  -- Depth fuel: a skeleton decodes under fuel at least its depth and is refused under less.
+  if (Recheck.Codec.decodeAll (Recheck.Codec.Own.getSkel 0) encoded).isSome then
+    throw (IO.userError "skeleton decoded with no fuel")
+  if (Recheck.Codec.decodeAll (Recheck.Codec.Own.getSkel 2) encoded).isSome then
+    throw (IO.userError "nested skeleton decoded with fuel 2")
+  let deep : Skel :=
+    (List.range Own.Plain.Certificate.maxDepth).foldl (fun (k : Skel) _ => Skel.bind k) Skel.ret
+  let deepEncoded : ByteArray := ⟨(Recheck.Codec.Own.putSkel deep).toArray⟩
+  if (Recheck.Codec.decodeAll (Recheck.Codec.Own.getSkel Own.Plain.Certificate.maxDepth)
+      deepEncoded).isSome then
+    throw (IO.userError "skeleton deeper than maxDepth decoded")
+  if (Recheck.Codec.decodeAll (Recheck.Codec.Own.getSkel (Own.Plain.Certificate.maxDepth + 1))
+      deepEncoded).isNone then
+    throw (IO.userError "skeleton of depth maxDepth + 1 refused under fuel maxDepth + 1")
+  if (Own.Plain.Certificate.Proposal.decode
+      (Own.Plain.Certificate.Proposal.encode
+        { format := .v1, bodies := .node (some deep) .leaf .leaf })).isSome then
+    throw (IO.userError "ownership certificate nested past maxDepth decoded")
+  IO.println "PASS refusal depth-fuel (getSkel 0, getSkel 2, maxDepth + 1 levels)"
+  -- A deep straight-line chain encodes as one flat `seq` block, so it decodes within
+  -- `maxDepth` and admission accepts it.
   let mut deepBody : Fir.Code := .ret (.var 700)
   for k in List.range 700 do
     let v := 700 - k
@@ -121,12 +249,8 @@ def syntheticControls : IO Unit := do
     funs := .node (some deepFd) .leaf .leaf
     size := 1, exports := [0], ctors := [], known := {} }
   let deepBodies := Own.Plain.Live.liveMap deepF
-  let deepText := Own.Plain.Certificate.toText deepBodies
-  match Src.Hints.checkJsonText deepText with
-  | .ok () => pure ()
-  | .error e => throw (IO.userError s!"deep flat seq certificate failed checkJsonText: {e}")
-  match Own.Plain.Certificate.ofText deepF deepText with
-  | .ok _ => IO.println "PASS acceptance deep-flat-seq (700 straight-line bindings under maxJsonDepth)"
-  | .error e => throw (IO.userError s!"deep flat seq certificate refused by ofText: {e}")
+  match admitBytes deepF (Own.Plain.Certificate.proposal deepBodies).encode with
+  | .ok _ => IO.println "PASS acceptance deep-flat-seq (700 straight-line bindings within maxDepth)"
+  | .error e => throw (IO.userError s!"deep flat seq certificate refused: {e}")
 
 end IxCCTests.Recheck.Rc.CodecControls

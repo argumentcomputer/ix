@@ -24,7 +24,8 @@ structure OwnedPre (functions : Signatures) (H : Heap nc) (external : Nat → Na
     (retUniq : Bool := false) (ctors : List Lam.CtorInfo := []) (K : Lam.Known := {})
     (priv : Nat → Prop := fun _ => False)
     (slots : Src.NatMap RVal := .leaf) (slotVals : List RVal := [])
-    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true) : Prop where
+    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) : Prop where
   den : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧ Proof.Den H v w
   roots : ∃ toks, Ctx.Tokens Γ toks ∧ EnvRoots ρo toks owned
   slotRoots : ∃ skeys, Ctx.SlotKeys Γ skeys ∧ EnvRoots slots skeys slotVals
@@ -51,50 +52,167 @@ structure OwnedPre (functions : Signatures) (H : Heap nc) (external : Nat → Na
        (∃ l b, sv = .loc l ∧ H.cell? l = some (.live 1 .dyn b) ∧
          Ctx.validReuseCtor b.ctor = some cls ∧ b.fields = List.replicate b.ctor.arity .erased ∧
          external l = 0 ∧ edgeCount H l = 0 ∧ refsIn l (owned ++ slotVals) = 1))
-  privBound : ∀ l, priv l → l < H.size
-  privNoEdge : ∀ l, priv l → edgeCount H l = 0
+  privClosed : IsoClosed H priv
   privNoVar : ∀ l, priv l → ∀ x, Γ.avail x = true → ρo.get? x ≠ some (.loc l)
   privNoSlot : ∀ l, priv l → ∀ s, Γ.rset.contains s = true → slots.get? s ≠ some (.loc l)
-  stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γ.pbrw ρf ρo live lex Jf Jo
+  stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 duns retDun jDuns Γ.pbrw ρf ρo live lex Jf Jo
   scope : StackScope functions live lex Jf
+  dunSubUniq : ∀ x, Γ.isDun x = true → Γ.isUniq x = true
+  dunOk : ∀ x, Γ.isDun x = true →
+    ∃ v, ρo.get? x = some v ∧ DunVal ctors H external (owned ++ slotVals) v strictCtor0
 
 section
 variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
 
 theorem OwnedState.pre (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) :
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) :
     OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 :=
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns :=
   ⟨st.den, st.roots, st.slotRoots, st.known, st.distinct, st.immOk, st.borrowed, st.pbrwOk,
     st.epochs, st.ctorOfKnown, st.projOfKnown, st.ctorOfOk, st.projOfOk, st.uniqOk, st.rsetOk,
-    st.privBound, st.privNoEdge, st.privNoVar, st.privNoSlot, st.stack, st.scope⟩
+    st.privClosed, st.privNoVar, st.privNoSlot, st.stack, st.scope, st.dunSubUniq, st.dunOk⟩
 
 theorem OwnedPre.toState (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (hb : Balance H external (owned ++ slotVals)) :
     OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 :=
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns :=
   ⟨pre.den, pre.roots, pre.slotRoots, hb, pre.known, pre.distinct, pre.immOk, pre.borrowed,
     pre.pbrwOk, pre.epochs, pre.ctorOfKnown, pre.projOfKnown, pre.ctorOfOk, pre.projOfOk,
-    pre.uniqOk, pre.rsetOk, pre.privBound, pre.privNoEdge, pre.privNoVar, pre.privNoSlot,
-    pre.stack, pre.scope⟩
+    pre.uniqOk, pre.rsetOk, pre.privClosed, pre.privNoVar, pre.privNoSlot,
+    pre.stack, pre.scope, pre.dunSubUniq, pre.dunOk⟩
 
-/-- Locations owned uniquely by surviving `@[unique]` variables or live reset slots of `pre`. -/
-def OwnedPre.localPriv (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) (l : Nat) : Prop :=
+/-- A fresh variable is not deeply unique: deeply unique variables are unique, hence known. -/
+theorem OwnedPre.dun_ne (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {x : Var} (hx : x ∉ live) {y : Var} (hy : Γ.isDun y = true) : y ≠ x := by
+  rintro rfl
+  have hu := pre.dunSubUniq y hy
+  cases hk : Γ.known y with
+  | true => exact hx (pre.known y hk)
+  | false =>
+    simp only [Ctx.known_eq, Bool.or_eq_false_iff] at hk
+    obtain ⟨⟨⟨h1, h2⟩, _⟩, _⟩ := hk
+    have ht := ((pre.uniqOk y hu).1 h1).1
+    simp only [Src.NatMap.contains] at h2
+    simp only [Ctx.tokens_eq] at ht
+    cases hg : Γ.own.get? y with
+    | none => simp [hg] at ht
+    | some n => rw [hg] at h2; cases h2
+
+/-- Locations owned uniquely by surviving `@[unique]` variables or live reset slots of `pre`, and
+the cells reachable from the surviving non-immediate deeply unique variables selected by `keep`. -/
+def OwnedPre.localPrivK (_pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) (keep : Var → Prop)
+    (l : Nat) : Prop :=
   priv l ∨
   (∃ s cls u, Γ.rset.get? s = some (cls, u) ∧ slots.get? s = some (.loc l)) ∨
-  (∃ z, Γ.isUniq z = true ∧ Γ.isImm z = false ∧ ρo.get? z = some (.loc l))
+  (∃ z, Γ.isUniq z = true ∧ Γ.isImm z = false ∧ ρo.get? z = some (.loc l)) ∨
+  (∃ z vz, keep z ∧ Γ.isDun z = true ∧ Γ.isImm z = false ∧ ρo.get? z = some vz ∧
+    ReachFromVal H vz l)
 
-theorem OwnedPre.localPriv_facts (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) {l : Nat} (hl : pre.localPriv l) :
+/-- `localPrivK` over every surviving deeply unique variable. -/
+abbrev OwnedPre.localPriv (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) : Nat → Prop :=
+  pre.localPrivK fun _ => True
+
+theorem OwnedPre.localPrivK_mono (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {keep keep' : Var → Prop}
+    (hk : ∀ z, keep z → keep' z) {l : Nat} (hl : pre.localPrivK keep l) : pre.localPrivK keep' l := by
+  rcases hl with h | h | h | ⟨z, vz, hkz, h⟩
+  · exact Or.inl h
+  · exact Or.inr (Or.inl h)
+  · exact Or.inr (Or.inr (Or.inl h))
+  · exact Or.inr (Or.inr (Or.inr ⟨z, vz, hk z hkz, h⟩))
+
+/-- Every cell reachable from a kept deeply unique variable is local-private. -/
+theorem OwnedPre.dun_reach_localPrivK (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {keep : Var → Prop}
+    {z : Var} {v : RVal} (hz : Γ.isDun z = true) (hk : keep z) (hv : ρo.get? z = some v) :
+    ∀ k, ReachFromVal H v k → pre.localPrivK keep k := by
+  intro k hr
+  cases hi : Γ.isImm z with
+  | true =>
+    obtain ⟨u, hu, himm⟩ := pre.immOk z hi
+    have : u = v := Option.some.inj (hu.symm.trans hv); subst this
+    exact absurd hr (ReachFromVal.imm_false himm)
+  | false => exact Or.inr (Or.inr (Or.inr ⟨z, v, hk, hz, hi, hv, hr⟩))
+
+/-- Across a heap step preserving them, the local private locations of the later state are those
+of the earlier one. -/
+theorem OwnedPre.localPrivK_of_privPreserved {owned' : List RVal} {H' : Heap nc}
+    (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    (pre' : OwnedPre functions H' external live Γ ρf ρo owned' lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {keep : Var → Prop} (hp : PrivPreserved H H' (pre.localPrivK keep)) {l : Nat}
+    (hl : pre'.localPrivK keep l) : pre.localPrivK keep l := by
+  rcases hl with h | h | h | ⟨z, vz, hkz, hz, hi, hv, hr⟩
+  · exact Or.inl h
+  · exact Or.inr (Or.inl h)
+  · exact Or.inr (Or.inr (Or.inl h))
+  · have hr0 := (ReachFromVal.iff_of_privPreserved
+      (hp.mono (pre.dun_reach_localPrivK hz hkz hv)) l).1 hr
+    exact Or.inr (Or.inr (Or.inr ⟨z, vz, hkz, hz, hi, hv, hr0⟩))
+
+/-- The converse of `localPrivK_of_privPreserved`: the same locations are private in both. -/
+theorem OwnedPre.localPrivK_to_privPreserved {owned' : List RVal} {H' : Heap nc}
+    (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    (pre' : OwnedPre functions H' external live Γ ρf ρo owned' lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {keep : Var → Prop} (hp : PrivPreserved H H' (pre.localPrivK keep)) {l : Nat}
+    (hl : pre.localPrivK keep l) : pre'.localPrivK keep l := by
+  rcases hl with h | h | h | ⟨z, vz, hkz, hz, hi, hv, hr⟩
+  · exact Or.inl h
+  · exact Or.inr (Or.inl h)
+  · exact Or.inr (Or.inr (Or.inl h))
+  · have hr0 := (ReachFromVal.iff_of_privPreserved
+      (hp.mono (pre.dun_reach_localPrivK hz hkz hv)) l).2 hr
+    exact Or.inr (Or.inr (Or.inr ⟨z, vz, hkz, hz, hi, hv, hr0⟩))
+
+/-- Transport of the `dun` facts across a heap step that preserves the dun subtrees, with an owner
+list in which every surviving root keeps its count. -/
+theorem OwnedPre.dunOk_of_privPreserved (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {keep : Var → Prop}
+    {H' : Heap nc} {owned' slotVals' : List RVal} (hpriv : PrivPreserved H H' (pre.localPrivK keep))
+    {z : Var} (hz : Γ.isDun z = true) (hk : keep z)
+    (hroot : ∀ l, ρo.get? z = some (.loc l) → refsIn l (owned' ++ slotVals') = 1) :
+    ∃ v, ρo.get? z = some v ∧ DunVal ctors H' external (owned' ++ slotVals') v strictCtor0 := by
+  obtain ⟨v, hv, hd⟩ := pre.dunOk z hz
+  exact ⟨v, hv, hd.of_privPreserved (hpriv.mono (pre.dun_reach_localPrivK hz hk hv))
+    (fun l hl => hroot l (hl ▸ hv))⟩
+
+theorem OwnedPre.dun_root_refs (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {z : Var} {l : Nat} (hz : Γ.isDun z = true) (hl : ρo.get? z = some (.loc l)) :
+    refsIn l (owned ++ slotVals) = 1 := by
+  obtain ⟨v, hv, hd⟩ := pre.dunOk z hz
+  have : v = .loc l := Option.some.inj (hv.symm.trans hl); subst this
+  exact hd.root_refs
+
+/-- An immediate deeply unique variable keeps its `DunVal` under any owner list. -/
+theorem OwnedPre.dunOk_imm (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {z : Var} (hz : Γ.isDun z = true) (hi : Γ.isImm z = true) (owned' : List RVal) :
+    ∃ v, ρo.get? z = some v ∧ DunVal ctors H external owned' v strictCtor0 := by
+  obtain ⟨v, hv, hd⟩ := pre.dunOk z hz
+  obtain ⟨u, hu, himm⟩ := pre.immOk z hi
+  have : u = v := Option.some.inj (hu.symm.trans hv); subst this
+  exact ⟨u, hv, hd.of_rootRefs (fun l hl => absurd hl (himm l))⟩
+
+/-- The locations of live reset slots and surviving non-immediate `@[unique]` variables have no
+incoming heap edges. -/
+theorem OwnedPre.localPriv_local_facts (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {l : Nat}
+    (hl : (∃ s cls u, Γ.rset.get? s = some (cls, u) ∧ slots.get? s = some (.loc l)) ∨
+      (∃ z, Γ.isUniq z = true ∧ Γ.isImm z = false ∧ ρo.get? z = some (.loc l))) :
     l < H.size ∧ edgeCount H l = 0 := by
-  rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, hu, hi, hz⟩
-  · exact ⟨pre.privBound l hp, pre.privNoEdge l hp⟩
+  rcases hl with ⟨s, cls, u, hrs, hsl⟩ | ⟨z, hu, hi, hz⟩
   · obtain ⟨sv, hsv, hcase⟩ := pre.rsetOk s cls u hrs
     have : sv = .loc l := Option.some.inj (hsv.symm.trans hsl); subst this
     rcases hcase with ⟨hc, _⟩ | ⟨l', b, hEq, hc, _, _, _, hedge, _⟩
@@ -105,33 +223,67 @@ theorem OwnedPre.localPriv_facts (pre : OwnedPre functions H external live Γ ρ
     obtain ⟨b, hc, _, hedge, _⟩ := hvu
     exact ⟨Proof.cell?_some hc, hedge⟩
 
-theorem OwnedPre.weaker (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+theorem OwnedPre.localPrivK_closed (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) (keep : Var → Prop) :
+    IsoClosed H (pre.localPrivK keep) := by
+  have hslot : IsoClosed H (fun l => ∃ s cls u, Γ.rset.get? s = some (cls, u) ∧
+      slots.get? s = some (.loc l)) :=
+    IsoClosed.of_noEdge (fun _ hl => (pre.localPriv_local_facts (Or.inl hl)).1)
+      (fun _ hl => (pre.localPriv_local_facts (Or.inl hl)).2)
+  have huniq : IsoClosed H (fun l => ∃ z, Γ.isUniq z = true ∧ Γ.isImm z = false ∧
+      ρo.get? z = some (.loc l)) :=
+    IsoClosed.of_noEdge (fun _ hl => (pre.localPriv_local_facts (Or.inr hl)).1)
+      (fun _ hl => (pre.localPriv_local_facts (Or.inr hl)).2)
+  have hdun : IsoClosed H (fun l => ∃ z vz, keep z ∧ Γ.isDun z = true ∧ Γ.isImm z = false ∧
+      ρo.get? z = some vz ∧ ReachFromVal H vz l) := by
+    refine ⟨fun k ⟨z, vz, _, hz, _, hv, hr⟩ => ?_,
+      fun l rc m b hnl hc k ⟨z, vz, hkz, hz, hi, hv, hr⟩ => ?_⟩
+    · obtain ⟨v, hv', hd⟩ := pre.dunOk z hz
+      have : v = vz := Option.some.inj (hv'.symm.trans hv); subst this
+      exact hd.2.1 k hr
+    · obtain ⟨v, hv', hd⟩ := pre.dunOk z hz
+      have : v = vz := Option.some.inj (hv'.symm.trans hv); subst this
+      exact hd.2.2 l rc m b (fun hr' => hnl ⟨z, v, hkz, hz, hi, hv, hr'⟩) hc k hr
+  exact IsoClosed.union pre.privClosed (IsoClosed.union hslot (IsoClosed.union huniq hdun))
+
+theorem OwnedPre.localPriv_closed (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) :
+    IsoClosed H pre.localPriv :=
+  pre.localPrivK_closed _
+
+/-- A value with an incoming heap edge that avoids `priv` avoids every local private location
+outside the deeply unique subtrees (a borrowed value may point into one of them). -/
+theorem OwnedPre.localPrivK_avoid_of_borrow (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {keep : Var → Prop}
+    (hk : ∀ z, keep z → Γ.isDun z = true → Γ.isImm z = false → False) {u : RVal}
+    (hb : BorrowVal H u) (hp : ∀ l, priv l → u ≠ .loc l) : ∀ l, pre.localPrivK keep l → u ≠ .loc l := by
+  intro l hl hEq
+  subst hEq
+  rcases hl with hp' | hloc | hloc | ⟨z, _, hkz, hz, hi, _⟩
+  · exact hp l hp' rfl
+  · have h1 : 0 < edgeCount H l := hb
+    have h2 := (pre.localPriv_local_facts (Or.inl hloc)).2
+    omega
+  · have h1 : 0 < edgeCount H l := hb
+    have h2 := (pre.localPriv_local_facts (Or.inr hloc)).2
+    omega
+  · exact hk z hkz hz hi
+
+theorem OwnedPre.weaker
+ (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {Γ' : Ctx} {owned' : List RVal} (hw : Ctx.Weaker Γ' Γ)
     (hr : ∃ toks, Ctx.Tokens Γ' toks ∧ EnvRoots ρo toks owned')
     (hle : ∀ k, refsIn k owned' ≤ refsIn k owned) :
     OwnedPre functions H external live Γ' ρf ρo owned' lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨skeys, hsk, hsroots⟩ := pre.slotRoots
   obtain ⟨toks', htok', hroots'⟩ := hr
-  refine ⟨fun x hx => pre.den x (hw.avail hx), ⟨toks', htok', hroots'⟩,
-    ⟨skeys, hsk.same hw.rset, hsroots⟩,
-    fun x hx => pre.known x (hw.known hx), pre.distinct,
-    fun x hx => pre.immOk x (by rw [← hw.isImm x]; exact hx),
-    fun x hx => pre.borrowed x (by rw [← hw.borrowed x]; exact hx),
-    fun x hx => pre.pbrwOk x (by rw [← hw.isPbrw x]; exact hx),
-    fun x e hx => by rw [hw.epoch]; exact pre.epochs x e (by rw [← hw.brw]; exact hx),
-    fun x key hc => pre.ctorOfKnown x key (by rw [← hw.ctorOf]; exact hc),
-    fun v x key idx hp => pre.projOfKnown v x key idx (by rw [← hw.projOf]; exact hp),
-    fun x key hx hc => pre.ctorOfOk x key (hw.avail hx) (by rw [← hw.ctorOf]; exact hc),
-    fun v x key idx hx hv hp => pre.projOfOk v x key idx (hw.avail hx) (hw.avail hv)
-      (by rw [← hw.projOf]; exact hp),
-    fun x hx => ?_, fun s cls u hrs => ?_,
-    pre.privBound, pre.privNoEdge,
-    fun l hl x hx => pre.privNoVar l hl x (hw.avail hx),
-    fun l hl s hs => pre.privNoSlot l hl s (by rw [← hw.rset]; exact hs),
-    hw.pbrw ▸ pre.stack, pre.scope⟩
-  · have hx0 := hw.isUniq x hx
+  have huq : ∀ x, Γ'.isUniq x = true →
+      (Γ'.isImm x = false → Γ'.tokens x = 1 ∧ Γ'.isPbrw x = false) ∧
+      ∃ v, ρo.get? x = some v ∧ UniqVal ctors H external (owned' ++ slotVals) v strictCtor0 := by
+    intro x hx
+    have hx0 := hw.isUniq x hx
     obtain ⟨hmeta, v, hv, hvu⟩ := pre.uniqOk x hx0
     refine ⟨fun hi => ?_, v, hv, ?_⟩
     · have hi0 : Γ.isImm x = false := by rw [← hw.isImm x]; exact hi
@@ -155,6 +307,24 @@ theorem OwnedPre.weaker (pre : OwnedPre functions H external live Γ ρf ρo own
           have hl' := hle l
           rw [refsIn_append] at hrefs
           exact ⟨b, hc, hext, hedge, by rw [refsIn_append]; omega⟩
+  refine ⟨fun x hx => pre.den x (hw.avail hx), ⟨toks', htok', hroots'⟩,
+    ⟨skeys, hsk.same hw.rset, hsroots⟩,
+    fun x hx => pre.known x (hw.known hx), pre.distinct,
+    fun x hx => pre.immOk x (by rw [← hw.isImm x]; exact hx),
+    fun x hx => pre.borrowed x (by rw [← hw.borrowed x]; exact hx),
+    fun x hx => pre.pbrwOk x (by rw [← hw.isPbrw x]; exact hx),
+    fun x e hx => by rw [hw.epoch]; exact pre.epochs x e (by rw [← hw.brw]; exact hx),
+    fun x key hc => pre.ctorOfKnown x key (by rw [← hw.ctorOf]; exact hc),
+    fun v x key idx hp => pre.projOfKnown v x key idx (by rw [← hw.projOf]; exact hp),
+    fun x key hx hc => pre.ctorOfOk x key (hw.avail hx) (by rw [← hw.ctorOf]; exact hc),
+    fun v x key idx hx hv hp => pre.projOfOk v x key idx (hw.avail hx) (hw.avail hv)
+      (by rw [← hw.projOf]; exact hp),
+    huq, fun s cls u hrs => ?_,
+    pre.privClosed,
+    fun l hl x hx => pre.privNoVar l hl x (hw.avail hx),
+    fun l hl s hs => pre.privNoSlot l hl s (by rw [← hw.rset]; exact hs),
+    hw.pbrw ▸ pre.stack, pre.scope,
+    fun y hy => (hw.dun y hy).2 (pre.dunSubUniq y (hw.dun y hy).1), fun y hy => ?_⟩
   · have hrs0 : Γ.rset.get? s = some (cls, u) := by rw [← hw.rset]; exact hrs
     obtain ⟨sv, hsv, hcase⟩ := pre.rsetOk s cls u hrs0
     refine ⟨sv, hsv, ?_⟩
@@ -167,12 +337,17 @@ theorem OwnedPre.weaker (pre : OwnedPre functions H external live Γ ρf ρo own
       have hl' := hle l
       rw [refsIn_append] at hrefs
       exact ⟨l, b, rfl, hc, hvc, hbf, hext, hedge, by rw [refsIn_append]; omega⟩
+  · obtain ⟨h0, hsub0⟩ := hw.dun y hy
+    obtain ⟨v, hv, hd⟩ := pre.dunOk y h0
+    obtain ⟨_, v', hv', hu⟩ := huq y (hsub0 (pre.dunSubUniq y h0))
+    have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
+    exact ⟨v', hv, hd.of_uniqVal hu⟩
 
 /-- A release: nothing stays epoch-borrowed (`pbrw`, `uniq`, `rset`, `ctorOf`, `projOf` survive). -/
 theorem OwnedPre.release (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) :
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) :
     OwnedPre functions H external live Γ.release ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   have hnb := release_borrowed pre.epochs
   have hav : ∀ y, Γ.release.avail y = true → Γ.avail y = true := fun y hy => by
     simp only [Ctx.avail_eq, Ctx.isImm_release, Ctx.tokens_release, Ctx.isPbrw_release, hnb,
@@ -192,14 +367,14 @@ theorem OwnedPre.release (pre : OwnedPre functions H external live Γ ρf ρo ow
     pre.ctorOfKnown, pre.projOfKnown,
     fun y key hy hc => pre.ctorOfOk y key (hav y hy) hc,
     fun v y key idx hy hv hp => pre.projOfOk v y key idx (hav y hy) (hav v hv) hp,
-    pre.uniqOk, pre.rsetOk, pre.privBound, pre.privNoEdge,
-    fun l hl y hy => pre.privNoVar l hl y (hav y hy), pre.privNoSlot, pre.stack, pre.scope⟩
+    pre.uniqOk, pre.rsetOk, pre.privClosed,
+    fun l hl y hy => pre.privNoVar l hl y (hav y hy), pre.privNoSlot, pre.stack, pre.scope, pre.dunSubUniq, pre.dunOk⟩
   simp only [Ctx.brw_release, Ctx.epoch_release] at hy ⊢
   have := pre.epochs y e hy; omega
 
 /-- Transport across a non-releasing heap step (`inc`, `alloc`, `reuse` of a shell). -/
 theorem OwnedPre.transport (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {H' : Heap nc}
     (hden : ∀ v w, Proof.Den H v w → Proof.Den H' v w)
     (hbrw : ∀ v, BorrowVal H v → BorrowVal H' v)
@@ -208,7 +383,7 @@ theorem OwnedPre.transport (pre : OwnedPre functions H external live Γ ρf ρo 
       v.asCtor K H = some (key, fields) → v.asCtor K H' = some (key, fields))
     (hpriv : PrivPreserved H H' pre.localPriv) :
     OwnedPre functions H' external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 :=
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns :=
   { pre with
     den := fun x hx => by
       obtain ⟨v, w, h1, h2, h3⟩ := pre.den x hx
@@ -238,27 +413,28 @@ theorem OwnedPre.transport (pre : OwnedPre functions H external live Γ ρf ρo 
           have : u = .loc l := Option.some.inj (hu.symm.trans hv); subst this
           exact absurd rfl (himm l)
         | false =>
-          obtain ⟨b, hc, hext, _, hrefs⟩ := hvu
-          obtain ⟨hcell, hedge⟩ := hpriv l (Or.inr (Or.inr ⟨x, hx, hi, hv⟩))
-          exact ⟨b, hcell.trans hc, hext, hedge, hrefs⟩
+          obtain ⟨b, hc, hext, h0, hrefs⟩ := hvu
+          obtain ⟨hcell, hedge⟩ := hpriv l (Or.inr (Or.inr (Or.inl ⟨x, hx, hi, hv⟩)))
+          exact ⟨b, hcell.trans hc, hext, hedge.trans h0, hrefs⟩
     rsetOk := fun s cls u hrs => by
       obtain ⟨sv, hsv, hcase⟩ := pre.rsetOk s cls u hrs
       refine ⟨sv, hsv, ?_⟩
-      rcases hcase with h0 | ⟨l, b, rfl, hc, hvc, hbf, hext, _, hrefs⟩
+      rcases hcase with h0 | ⟨l, b, rfl, hc, hvc, hbf, hext, he0, hrefs⟩
       · exact Or.inl h0
       · obtain ⟨hcell, hedge⟩ := hpriv l (Or.inr (Or.inl ⟨s, cls, u, hrs, hsv⟩))
-        exact Or.inr ⟨l, b, rfl, hcell.trans hc, hvc, hbf, hext, hedge, hrefs⟩
-    privBound := fun l hl => Nat.lt_of_lt_of_le (pre.privBound l hl) hreach.1
-    privNoEdge := fun l hl => (hpriv l (Or.inl hl)).2 }
+        exact Or.inr ⟨l, b, rfl, hcell.trans hc, hvc, hbf, hext, hedge.trans he0, hrefs⟩
+    privClosed := pre.privClosed.of_privPreserved (hpriv.mono fun _ h => Or.inl h)
+    dunOk := fun z hz => pre.dunOk_of_privPreserved hpriv hz trivial
+      (fun _ hl => pre.dun_root_refs hz hl) }
 
 /-- After a releasing step (`dec`, `dropSlot`, non-tail `call`). -/
 theorem OwnedPre.call (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (hnb : ∀ y, Γ.borrowed y = false) {H' : Heap nc}
     (hr : ReachablePreserved H H' (holdRoots external (owned ++ slotVals)))
     (hpriv : PrivPreserved H H' pre.localPriv) :
     OwnedPre functions H' external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨toks, htok, hroots⟩ := pre.roots
   have hrext : ReachablePreserved H H' external := hr.of_holdRoots
   have hreachAvail : ∀ x v, Γ.avail x = true → ρo.get? x = some v →
@@ -301,23 +477,24 @@ theorem OwnedPre.call (pre : OwnedPre functions H external live Γ ρf ρo owned
           have : u = .loc l := Option.some.inj (hu.symm.trans hv); subst this
           exact absurd rfl (himm l)
         | false =>
-          obtain ⟨b, hc, hext, _, hrefs⟩ := hvu
-          obtain ⟨hcell, hedge⟩ := hpriv l (Or.inr (Or.inr ⟨x, hx, hi, hv⟩))
-          exact ⟨b, hcell.trans hc, hext, hedge, hrefs⟩
+          obtain ⟨b, hc, hext, h0, hrefs⟩ := hvu
+          obtain ⟨hcell, hedge⟩ := hpriv l (Or.inr (Or.inr (Or.inl ⟨x, hx, hi, hv⟩)))
+          exact ⟨b, hcell.trans hc, hext, hedge.trans h0, hrefs⟩
     rsetOk := fun s cls u hrs => by
       obtain ⟨sv, hsv, hcase⟩ := pre.rsetOk s cls u hrs
       refine ⟨sv, hsv, ?_⟩
-      rcases hcase with h0 | ⟨l, b, rfl, hc, hvc, hbf, hext, _, hrefs⟩
+      rcases hcase with h0 | ⟨l, b, rfl, hc, hvc, hbf, hext, he0, hrefs⟩
       · exact Or.inl h0
       · obtain ⟨hcell, hedge⟩ := hpriv l (Or.inr (Or.inl ⟨s, cls, u, hrs, hsv⟩))
-        exact Or.inr ⟨l, b, rfl, hcell.trans hc, hvc, hbf, hext, hedge, hrefs⟩
-    privBound := fun l hl => Nat.lt_of_lt_of_le (pre.privBound l hl) hr.1
-    privNoEdge := fun l hl => (hpriv l (Or.inl hl)).2 }
+        exact Or.inr ⟨l, b, rfl, hcell.trans hc, hvc, hbf, hext, hedge.trans he0, hrefs⟩
+    privClosed := pre.privClosed.of_privPreserved (hpriv.mono fun _ h => Or.inl h)
+    dunOk := fun z hz => pre.dunOk_of_privPreserved hpriv hz trivial
+      (fun _ hl => pre.dun_root_refs hz hl) }
 
 /-! ## The fresh variable -/
 
 theorem OwnedPre.fresh_facts (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) :
     Γ.isImm x = false ∧ Γ.own.contains x = false ∧ Γ.brw.get? x = none ∧
       Γ.tokens x = 0 ∧ Γ.isPbrw x = false ∧ Γ.isUniq x = false ∧
@@ -352,14 +529,14 @@ theorem OwnedPre.fresh_facts (pre : OwnedPre functions H external live Γ ρf ρ
   exact ⟨h1, h2, by simpa using h3, htok0, h4, hun, hct, hpr⟩
 
 theorem OwnedPre.not_tok (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {toks : List Var} (htok : Ctx.Tokens Γ toks) : x ∉ toks := by
   intro hm
   exact hx (pre.known x (Tokens.mem_known htok hm))
 
 /-- The state after a fresh binding, from what the step establishes for each variable. -/
 theorem OwnedPre.extend (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {Γ' : Ctx} {H' : Heap nc} {v : RVal} {w : Fir.Val}
     {owned' : List RVal}
     (hden : ∀ y, y ≠ x → Γ'.avail y = true →
@@ -397,13 +574,16 @@ theorem OwnedPre.extend (pre : OwnedPre functions H external live Γ ρf ρo own
          (∃ l b, sv = .loc l ∧ H'.cell? l = some (.live 1 .dyn b) ∧
            Ctx.validReuseCtor b.ctor = some cls ∧ b.fields = List.replicate b.ctor.arity .erased ∧
            external l = 0 ∧ edgeCount H' l = 0 ∧ refsIn l (owned' ++ slotVals) = 1)))
-    (hpBound : ∀ l, priv l → l < H'.size)
-    (hpEdge : ∀ l, priv l → edgeCount H' l = 0)
+    (hpClosed : IsoClosed H' priv)
     (hpVar : ∀ l, priv l → ∀ y, y ≠ x → Γ'.avail y = true → ρo.get? y ≠ some (.loc l))
     (hpVarx : ∀ l, priv l → v ≠ .loc l)
-    (hpSlot : ∀ l, priv l → ∀ s, Γ'.rset.contains s = true → slots.get? s ≠ some (.loc l)) :
+    (hpSlot : ∀ l, priv l → ∀ s, Γ'.rset.contains s = true → slots.get? s ≠ some (.loc l))
+    (hdunSub : ∀ y, Γ'.isDun y = true → Γ'.isUniq y = true)
+    (hdun : ∀ y, y ≠ x → Γ'.isDun y = true →
+      ∃ v', ρo.get? y = some v' ∧ DunVal ctors H' external (owned' ++ slotVals) v' strictCtor0)
+    (hdunx : Γ'.isDun x = true → DunVal ctors H' external (owned' ++ slotVals) v strictCtor0) :
     OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-      lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨_, _, _, _, _, _, hctNone, hprNone⟩ := pre.fresh_facts hx
   refine ⟨fun y hy => ?_, hroots, hsroots, hcounts, fun y hy => ?_,
     fresh_nodup_append pre.distinct (by simp [fresh, hx]), fun y hy => ?_, fun y hy => ?_,
@@ -413,8 +593,9 @@ theorem OwnedPre.extend (pre : OwnedPre functions H external live Γ ρf ρo own
       let p := pre.projOfKnown y z key idx (hprojK ▸ hp)
       ⟨List.mem_append_left _ p.1, List.mem_append_left _ p.2⟩,
     fun y key hy hc => ?_, fun y z key idx hz hy hp => ?_,
-    fun y hy => ?_, hrset, hpBound, hpEdge, fun l hl y hy => ?_, hpSlot,
-    (pre.stack.mono_pbrw hpbrwSub).bind x v w hx, pre.scope.bind x⟩
+    fun y hy => ?_, hrset, hpClosed, fun l hl y hy => ?_, hpSlot,
+    (pre.stack.mono_pbrw hpbrwSub).bind x v w hx, pre.scope.bind x,
+    hdunSub, fun y hy => ?_⟩
   · by_cases he : y = x
     · subst he
       exact ⟨v, w, Src.NatMap.get?_insert_self .., Src.NatMap.get?_insert_self .., hdenx⟩
@@ -462,6 +643,11 @@ theorem OwnedPre.extend (pre : OwnedPre functions H external live Γ ρf ρo own
       intro hEq; cases hEq; exact hpVarx l hl rfl
     · rw [Src.NatMap.get?_insert_ne _ _ he]
       exact hpVar l hl y he hy
+  · by_cases he : y = x
+    · subst he
+      exact ⟨v, Src.NatMap.get?_insert_self .., hdunx hy⟩
+    · obtain ⟨v', h1, h2⟩ := hdun y he hy
+      exact ⟨v', by rw [Src.NatMap.get?_insert_ne _ _ he]; exact h1, h2⟩
 
 private theorem uniqVal_cons_ne {v : RVal} {u : RVal}
     (h : UniqVal ctors H external (owned ++ slotVals) u strictCtor0)
@@ -477,13 +663,33 @@ private theorem uniqVal_cons_ne {v : RVal} {u : RVal}
     simp only [List.cons_append, refsIn, hv, ↓reduceIte, Nat.zero_add]
     exact hrefs
 
+theorem dunVal_cons_ne {v : RVal} {u : RVal}
+    (h : DunVal ctors H external (owned ++ slotVals) u strictCtor0)
+    (hne : ∀ l, u = .loc l → v ≠ .loc l) :
+    DunVal ctors H external ((v :: owned) ++ slotVals) u strictCtor0 :=
+  ⟨⟨uniqVal_cons_ne h.1.1 hne, h.1.2⟩, h.2⟩
+
+/-- A value avoiding the local private locations differs from every unique variable's location. -/
+theorem OwnedPre.uniq_avoid (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {keep : Var → Prop}
+    {v : RVal} (hpv : ∀ l, pre.localPrivK keep l → v ≠ .loc l) {y : Var} {u : RVal}
+    (hy : Γ.isUniq y = true) (hu : ρo.get? y = some u) : ∀ l, u = .loc l → v ≠ .loc l := by
+  intro l hEq
+  subst hEq
+  cases hiy : Γ.isImm y with
+  | true =>
+    obtain ⟨u', hu', himm⟩ := pre.immOk y hiy
+    have : u' = .loc l := Option.some.inj (hu'.symm.trans hu); subst this
+    exact absurd rfl (himm l)
+  | false => exact hpv l (Or.inr (Or.inr (Or.inl ⟨y, hy, hiy, hu⟩)))
+
 theorem OwnedPre.bindOwned (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (hb : Balance H external ((v :: owned) ++ slotVals))
     (hpv : ∀ l, pre.localPriv l → v ≠ .loc l) :
     OwnedState functions H external (live ++ [x]) (Γ.addOwn x 1) (ρf.insert x w)
-      (ρo.insert x v) (v :: owned) lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      (ρo.insert x v) (v :: owned) lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨hi, _, hbx, _, hpbx, hunx, _, _⟩ := pre.fresh_facts hx
   obtain ⟨toks, htok, hr⟩ := pre.roots
   obtain ⟨skeys, hsk, hsr⟩ := pre.slotRoots
@@ -506,9 +712,14 @@ theorem OwnedPre.bindOwned (pre : OwnedPre functions H external live Γ ρf ρo 
       pre.projOfOk y z key idx (hav' z hez hz) (hav' y hey hy) hp)
     (fun y he hy => ?_) (fun hy => by simp [hunx] at hy)
     (fun s cls u hrs => ?_)
-    pre.privBound pre.privNoEdge
+    pre.privClosed
     (fun l hl y he hy => pre.privNoVar l hl y (hav' y he hy))
     (fun l hl => hpv l (Or.inl hl)) pre.privNoSlot
+    (fun y hy => pre.dunSubUniq y hy)
+    (fun y _ hy => by
+      obtain ⟨u, hu, hdu⟩ := pre.dunOk y hy
+      exact ⟨u, hu, dunVal_cons_ne hdu (pre.uniq_avoid hpv (pre.dunSubUniq y hy) hu)⟩)
+    (fun hy => absurd rfl (pre.dun_ne hx hy))
   · simp only [Ctx.known_eq, Ctx.isImm_addOwn, Ctx.ownHas_addOwn, Ctx.brw_addOwn, Ctx.isPbrw_addOwn,
       Bool.or_eq_true, decide_eq_true_eq] at hy ⊢
     rcases hy with ((h | h | h) | h) | h
@@ -528,7 +739,7 @@ theorem OwnedPre.bindOwned (pre : OwnedPre functions H external live Γ ρf ρo 
           obtain ⟨u', hu', himm⟩ := pre.immOk y hiy
           have : u' = .loc l := Option.some.inj (hu'.symm.trans hu); subst this
           exact absurd rfl (himm l)
-        | false => exact hpv l (Or.inr (Or.inr ⟨y, hy, hiy, hu⟩)))⟩
+        | false => exact hpv l (Or.inr (Or.inr (Or.inl ⟨y, hy, hiy, hu⟩))))⟩
   · obtain ⟨sv, hsv, hcase⟩ := pre.rsetOk s cls u hrs
     refine ⟨sv, hsv, ?_⟩
     rcases hcase with h0 | ⟨l, b, rfl, hc, hvc, hbf, hext, hedge, hrefs⟩
@@ -538,13 +749,13 @@ theorem OwnedPre.bindOwned (pre : OwnedPre functions H external live Γ ρf ρo 
         simp only [List.cons_append, refsIn, hne, ↓reduceIte, Nat.zero_add]; exact hrefs⟩
 
 theorem OwnedPre.bindUniqOwned (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (hb : Balance H external ((v :: owned) ++ slotVals))
     (hvU : UniqVal ctors H external ((v :: owned) ++ slotVals) v strictCtor0)
     (hpv : ∀ l, pre.localPriv l → v ≠ .loc l) :
     OwnedState functions H external (live ++ [x]) (Γ.addUniqOwn x) (ρf.insert x w)
-      (ρo.insert x v) (v :: owned) lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      (ρo.insert x v) (v :: owned) lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   have st := pre.bindOwned hx hd hb hpv
   obtain ⟨hi, _, _, ht0, hpbx, _, _, _⟩ := pre.fresh_facts hx
   obtain ⟨toks, htok, hr⟩ := st.roots
@@ -552,7 +763,9 @@ theorem OwnedPre.bindUniqOwned (pre : OwnedPre functions H external live Γ ρf 
   refine { st with
     roots := ⟨toks, htok.same rfl rfl, hr⟩
     slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
-    uniqOk := fun y hy => ?_ }
+    uniqOk := fun y hy => ?_
+    dunSubUniq := fun y hy => by
+      rw [Ctx.isUniq_addUniqOwn, Bool.or_eq_true]; exact Or.inr (pre.dunSubUniq y hy) }
   rw [Ctx.isUniq_addUniqOwn, Bool.or_eq_true, decide_eq_true_eq] at hy
   rcases hy with rfl | hy
   · refine ⟨fun _ => ⟨by simp [Ctx.tokens_addUniqOwn, ht0], hpbx⟩, v,
@@ -564,11 +777,11 @@ theorem OwnedPre.bindUniqOwned (pre : OwnedPre functions H external live Γ ρf 
     · exact st.uniqOk y hy
 
 theorem OwnedPre.bindImm (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w) (himm : ImmVal v)
     (hb : Balance H external (owned ++ slotVals)) :
     OwnedState functions H external (live ++ [x]) (Γ.setImm x) (ρf.insert x w)
-      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨_, _, hbx, _, hpbx, _, _, _⟩ := pre.fresh_facts hx
   obtain ⟨toks, htok, hr⟩ := pre.roots
   obtain ⟨skeys, hsk, hsr⟩ := pre.slotRoots
@@ -596,9 +809,14 @@ theorem OwnedPre.bindImm (pre : OwnedPre functions H external live Γ ρf ρo ow
     (fun y z key idx hey hez hz hy hp =>
       pre.projOfOk y z key idx (hav' z hez hz) (hav' y hey hy) hp)
     (fun y he hy => ?_) (fun hy => by simp [Ctx.isUniq_setImm] at hy)
-    pre.rsetOk pre.privBound pre.privNoEdge
+    pre.rsetOk pre.privClosed
     (fun l hl y he hy => pre.privNoVar l hl y (hav' y he hy))
     (fun l _ hEq => himm l hEq) pre.privNoSlot
+    (fun y hy => by
+      obtain ⟨hne, hy⟩ := (Ctx.contains_erase_iff _ _ _).1 hy
+      simp [Ctx.isUniq_setImm, hne, pre.dunSubUniq y hy])
+    (fun y _ hy => pre.dunOk y ((Ctx.contains_erase_iff _ _ _).1 hy).2)
+    (fun hy => absurd rfl ((Ctx.contains_erase_iff _ _ _).1 hy).1)
   · simp only [Ctx.known_eq, Ctx.isImm_setImm, Ctx.ownHas_setImm, Ctx.brw_setImm, Ctx.isPbrw_setImm,
       Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hy ⊢
     by_cases he : y = x
@@ -618,18 +836,33 @@ theorem OwnedPre.bindImm (pre : OwnedPre functions H external live Γ ρf ρo ow
     exact ⟨by simp [Ctx.tokens_setImm, he, ht1], hpb⟩
 
 theorem OwnedPre.bindImmUniq (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (himm : ImmUniq ctors v strictCtor0) (hb : Balance H external (owned ++ slotVals)) :
     OwnedState functions H external (live ++ [x]) (Γ.setImmUniq x) (ρf.insert x w)
-      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   have st := pre.bindImm hx hd himm.1 hb
   obtain ⟨toks, htok, hr⟩ := st.roots
   obtain ⟨skeys, hsk, hsr⟩ := st.slotRoots
   refine { st with
     roots := ⟨toks, htok.same rfl rfl, hr⟩
     slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
-    uniqOk := fun y hy => ?_ }
+    uniqOk := fun y hy => ?_
+    dunSubUniq := fun y hy => by
+      rw [Ctx.isDun_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hy
+      rw [Ctx.isUniq_setImmUniq, Bool.or_eq_true, decide_eq_true_eq]
+      rcases hy with hy | hy
+      · exact Or.inl hy
+      · exact Or.inr (pre.dunSubUniq y hy)
+    dunOk := fun y hy => by
+      rw [Ctx.isDun_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hy
+      by_cases he : y = x
+      · subst he
+        exact ⟨v, Src.NatMap.get?_insert_self .., DunVal.of_immUniq himm⟩
+      · rcases hy with hy | hy
+        · exact absurd hy he
+        obtain ⟨u, hu, hdu⟩ := pre.dunOk y hy
+        exact ⟨u, by rw [Src.NatMap.get?_insert_ne _ _ he]; exact hu, hdu⟩ }
   rw [Ctx.isUniq_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hy
   rcases hy with rfl | hy
   · refine ⟨fun hc => by simp [Ctx.isImm_setImmUniq] at hc, v,
@@ -641,11 +874,12 @@ theorem OwnedPre.bindImmUniq (pre : OwnedPre functions H external live Γ ρf ρ
     · exact st.uniqOk y (by simp [Ctx.isUniq_setImm, he, hy])
 
 theorem OwnedPre.bindBorrow (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
-    (hbrw : BorrowVal H v) (hb : Balance H external (owned ++ slotVals)) :
+    (hbrw : BorrowVal H v) (hnp : ∀ l, priv l → v ≠ .loc l)
+    (hb : Balance H external (owned ++ slotVals)) :
     OwnedState functions H external (live ++ [x]) (Γ.setBorrow x) (ρf.insert x w)
-      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨hi, _, _, _, hpbx, hunx, _, _⟩ := pre.fresh_facts hx
   obtain ⟨toks, htok, hr⟩ := pre.roots
   obtain ⟨skeys, hsk, hsr⟩ := pre.slotRoots
@@ -666,11 +900,11 @@ theorem OwnedPre.bindBorrow (pre : OwnedPre functions H external live Γ ρf ρo
     (fun y z key idx hey hez hz hy hp =>
       pre.projOfOk y z key idx (hav' z hez hz) (hav' y hey hy) hp)
     (fun y _ hy => pre.uniqOk y hy) (fun hy => by simp [hunx] at hy)
-    pre.rsetOk pre.privBound pre.privNoEdge
+    pre.rsetOk pre.privClosed
     (fun l hl y he hy => pre.privNoVar l hl y (hav' y he hy))
-    (fun l hl hEq => by
-      subst hEq; change 0 < edgeCount H l at hbrw; have := pre.privNoEdge l hl; omega)
-    pre.privNoSlot
+    hnp
+    pre.privNoSlot (fun y hy => pre.dunSubUniq y hy) (fun y _ hy => pre.dunOk y hy)
+    (fun hy => absurd rfl (pre.dun_ne hx hy))
   · simp only [Ctx.known_eq, Ctx.isImm_setBorrow, Ctx.own_setBorrow, Ctx.brw_setBorrow,
       Ctx.isPbrw_setBorrow, Bool.or_eq_true] at hy ⊢
     by_cases he : y = x
@@ -682,12 +916,12 @@ theorem OwnedPre.bindBorrow (pre : OwnedPre functions H external live Γ ρf ρo
     · exact pre.epochs y e hy
 
 theorem OwnedPre.bindPbrw (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} (hx : x ∉ live) {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (hreach : ReachableFrom H external v) (hb : Balance H external (owned ++ slotVals))
     (hpv : ∀ l, priv l → v ≠ .loc l) :
     OwnedState functions H external (live ++ [x]) (Γ.setPbrw x) (ρf.insert x w)
-      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      (ρo.insert x v) owned lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨hi, _, hbx, _, _, hunx, _, _⟩ := pre.fresh_facts hx
   obtain ⟨toks, htok, hr⟩ := pre.roots
   obtain ⟨skeys, hsk, hsr⟩ := pre.slotRoots
@@ -716,9 +950,10 @@ theorem OwnedPre.bindPbrw (pre : OwnedPre functions H external live Γ ρf ρo o
       exact ⟨fun hiy => ⟨(hmeta hiy).1, by simp [Ctx.isPbrw_setPbrw, he, (hmeta hiy).2]⟩,
         u, hu, hvu⟩)
     (fun hy => by simp [hunx] at hy)
-    pre.rsetOk pre.privBound pre.privNoEdge
+    pre.rsetOk pre.privClosed
     (fun l hl y he hy => pre.privNoVar l hl y (hav' y he hy))
-    hpv pre.privNoSlot
+    hpv pre.privNoSlot (fun y hy => pre.dunSubUniq y hy) (fun y _ hy => pre.dunOk y hy)
+    (fun hy => absurd rfl (pre.dun_ne hx hy))
   · simp only [Ctx.known_eq, Ctx.isImm_setPbrw, Ctx.own_setPbrw, Ctx.brw_setPbrw, Ctx.isPbrw_setPbrw,
       Bool.or_eq_true, decide_eq_true_eq] at hy ⊢
     by_cases he : y = x
@@ -727,11 +962,11 @@ theorem OwnedPre.bindPbrw (pre : OwnedPre functions H external live Γ ρf ρo o
 
 /-- Record a constructor key witnessed by `case` on `x`. -/
 theorem OwnedState.setCtor (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} {key : Key.CtorKey} {vx : RVal} {fs : List RVal}
     (hx : x ∈ live) (hvx : ρo.get? x = some vx) (hac : vx.asCtor K H = some (key, fs)) :
     OwnedState functions H external live (Γ.setCtor x key) ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨toks, htok, hr⟩ := st.roots
   obtain ⟨skeys, hsk, hsr⟩ := st.slotRoots
   refine { st with
@@ -750,18 +985,28 @@ theorem OwnedState.setCtor (st : OwnedState functions H external live Γ ρf ρo
 
 /-- Record a projection `(y, key, idx)` on `x`. -/
 theorem OwnedState.setProj (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x y : Var} {key : Key.CtorKey} {idx : Nat} {vy uv : RVal} {fs : List RVal}
     (hx : x ∈ live) (hy : y ∈ live)
     (hvy : ρo.get? y = some vy) (hac : vy.asCtor K H = some (key, fs))
     (hget : fs[idx]? = some uv) (huv : ρo.get? x = some uv) :
     OwnedState functions H external live (Γ.setProj x y key idx) ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   obtain ⟨toks, htok, hr⟩ := st.roots
   obtain ⟨skeys, hsk, hsr⟩ := st.slotRoots
   refine { st with
     roots := ⟨toks, htok.same rfl rfl, hr⟩
     slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
+    ctorOfKnown := fun z key' hc => by
+      rw [Ctx.ctorOf_setProj] at hc
+      split at hc
+      · next he => subst he; exact hy
+      · exact st.ctorOfKnown z key' hc
+    ctorOfOk := fun z key' hz hc => by
+      rw [Ctx.ctorOf_setProj] at hc
+      split at hc
+      · next he => subst he; cases hc; exact ⟨vy, fs, hvy, hac⟩
+      · exact st.ctorOfOk z key' hz hc
     projOfKnown := fun v z key' idx' hp => by
       rw [Ctx.projOf_setProj] at hp
       split at hp
@@ -775,11 +1020,11 @@ theorem OwnedState.setProj (st : OwnedState functions H external live Γ ρf ρo
 
 /-- A variable whose value is a valid immediate becomes one (`setImmUniq`); its tokens were vacuous. -/
 theorem OwnedPre.setImmUniqVar (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {y : Var} (hy : Γ.avail y = true) {u : RVal} (hu : ρo.get? y = some u)
     (himm : ImmUniq ctors u strictCtor0) :
     ∃ owned', OwnedPre functions H external live (Γ.setImmUniq y) ρf ρo owned' lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧ SameRefs owned owned' := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧ SameRefs owned owned' := by
   obtain ⟨toks, htok, hr⟩ := pre.roots
   obtain ⟨skeys, hsk, hsr⟩ := pre.slotRoots
   obtain ⟨owned', hr', hs⟩ := EnvRoots.filter_imm hu himm.1 hr
@@ -798,9 +1043,21 @@ theorem OwnedPre.setImmUniqVar (pre : OwnedPre functions H external live Γ ρf 
     fun z key hz hc => pre.ctorOfOk z key (hav' z hz) hc,
     fun v z key idx hz hv hp => pre.projOfOk v z key idx (hav' z hz) (hav' v hv) hp,
     fun z hz => ?_, fun s cls u' hrs => ?_,
-    pre.privBound, pre.privNoEdge,
+    pre.privClosed,
     fun l hl z hz => pre.privNoVar l hl z (hav' z hz), pre.privNoSlot,
-    pre.stack, pre.scope⟩, hs⟩
+    pre.stack, pre.scope,
+    fun z hz => by
+      rw [Ctx.isDun_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hz
+      rw [Ctx.isUniq_setImmUniq, Bool.or_eq_true, decide_eq_true_eq]
+      rcases hz with hz | hz
+      · exact Or.inl hz
+      · exact Or.inr (pre.dunSubUniq z hz),
+    fun z hz => by
+      rw [Ctx.isDun_setImmUniq, Bool.or_eq_true, decide_eq_true_eq] at hz
+      rcases hz with rfl | hz
+      · exact ⟨u, hu, DunVal.of_immUniq himm⟩
+      · obtain ⟨v, hv, hdv⟩ := pre.dunOk z hz
+        exact ⟨v, hv, hdv.sameRefs (fun k => by rw [refsIn_append, refsIn_append, hs k])⟩⟩, hs⟩
   · by_cases he : z = y
     · subst he; exact Ctx.avail_known hy
     · simp only [Ctx.known_eq, Ctx.isImm_setImmUniq, Ctx.ownHas_setImmUniq, Ctx.brw_setImmUniq,
@@ -848,10 +1105,10 @@ theorem Ctx.avail_setImmUniq {Γ : Ctx} {y z : Var} (h : Γ.avail y = true) :
 theorem OwnedPre.immArgs :
     ∀ (ms : List Bool) (args : List Arg) {Γ : Ctx} {owned : List RVal},
       OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 →
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns →
       (∀ y, Arg.var y ∈ args → Γ.avail y = true ∧ ∃ u, ρo.get? y = some u ∧ ImmUniq ctors u) →
       ∃ owned', OwnedPre functions H external live (Γ.immArgs ms args) ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧ SameRefs owned owned'
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧ SameRefs owned owned'
   | true :: ms, .var y :: as, Γ, owned, pre, hargs => by
     obtain ⟨hy, u, hu, himm⟩ := hargs y List.mem_cons_self
     obtain ⟨owned₁, pre₁, hs₁⟩ := pre.setImmUniqVar hy hu himm.weakenStrict
@@ -881,11 +1138,11 @@ it remains for the `Cfg.Rc` bridge.) -/
 theorem OwnedPre.markImm :
     ∀ (us : List ArgUse) (args : List Arg) {Γ : Ctx} {owned : List RVal},
       OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 →
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns →
       (∀ (i : Nat) (y : Var), us[i]? = some ArgUse.imm → args[i]? = some (Arg.var y) →
         Γ.avail y = true ∧ ∃ u, ρo.get? y = some u ∧ ImmUniq ctors u) →
       ∃ owned', OwnedPre functions H external live (Plain.markImm Γ us args) ρf ρo owned' lex Δ
-        Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧ SameRefs owned owned'
+        Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧ SameRefs owned owned'
   | [], args, Γ, owned, pre, _ => by
     have hΓ : Plain.markImm Γ [] args = Γ := by cases args <;> rfl
     refine ⟨owned, ?_, SameRefs.refl _⟩
@@ -912,12 +1169,89 @@ theorem OwnedPre.markImm :
 
 /-- A release where the signature has one: nothing stays epoch-borrowed. -/
 theorem OwnedPre.releaseIf (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0) (release : Bool) :
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) (release : Bool) :
     OwnedPre functions H external live (if release then Γ.release else Γ) ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
   cases release <;> simp only [Bool.false_eq_true, ↓reduceIte]
   · exact pre
   · exact pre.release
+
+/-- Cutting `dun` keeps the state: it only forgets deep uniqueness. -/
+theorem OwnedPre.cutDunIf (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) (cut : Bool) :
+    OwnedPre functions H external live (Γ.cutDunIf cut) ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns :=
+  pre.weaker (Ctx.cutDunIf_weaker Γ cut)
+    (by obtain ⟨t, ht, hr⟩ := pre.roots; exact ⟨t, ht.same rfl rfl, hr⟩) (fun _ => Nat.le_refl _)
+
+/-- Marking `x` deeply unique needs `x` unique and its value a `DunVal`. -/
+theorem OwnedState.markDun (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {x : Var} {d : Bool}
+    (hx : d = true → Γ.isUniq x = true ∧
+      ∃ v, ρo.get? x = some v ∧ DunVal ctors H external (owned ++ slotVals) v strictCtor0) :
+    OwnedState functions H external live (Γ.markDun x d) ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns := by
+  cases d with
+  | false => exact st
+  | true =>
+    obtain ⟨hu, hv⟩ := hx rfl
+    obtain ⟨toks, htok, hr⟩ := st.roots
+    obtain ⟨skeys, hsk, hsr⟩ := st.slotRoots
+    exact { st with
+      roots := ⟨toks, htok.same rfl rfl, hr⟩
+      slotRoots := ⟨skeys, hsk.same rfl, hsr⟩
+      dunSubUniq := fun y hy => by
+        rw [Ctx.isDun_markDun] at hy
+        by_cases hyx : y = x
+        · subst hyx; exact hu
+        · simp only [hyx, decide_false, Bool.and_false, Bool.false_or] at hy
+          exact st.dunSubUniq y hy
+      dunOk := fun y hy => by
+        rw [Ctx.isDun_markDun] at hy
+        by_cases hyx : y = x
+        · subst hyx; exact hv
+        · simp only [hyx, decide_false, Bool.and_false, Bool.false_or] at hy
+          exact st.dunOk y hy }
+
+/-- The values of deeply unique arguments (`Ctx.allDun`) satisfy the strict zero-arity leaf
+condition and reach only `.live 1 .dyn` cells with no external owner and valid leaves. -/
+theorem OwnedPre.allDun_fields (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) :
+    ∀ {args : List Arg} {vs : List RVal}, Own.evalArgs ρo args = some vs →
+      Γ.allDun args = true → ∀ u, u ∈ vs →
+      (∀ c, u = .ctor0 c → strictCtor0 = true →
+        ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0) ∧
+      ∀ k, ReachFromVal H u k →
+        ∃ bk, H.cell? k = some (.live 1 .dyn bk) ∧ external k = 0 ∧
+          (∀ c, RVal.ctor0 c ∈ bk.fields → strictCtor0 = true →
+            ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0)
+  | [], vs, hev, _, u, hu => by
+    simp [Own.evalArgs] at hev; subst hev; cases hu
+  | a :: as, vs, hev, hall, u, hu => by
+    simp only [Ctx.allDun, List.all_cons, Bool.and_eq_true] at hall
+    cases ha : Own.evalArg ρo a with
+    | none => simp [Own.evalArgs, ha] at hev
+    | some v0 =>
+      cases has : Own.evalArgs ρo as with
+      | none => simp [Own.evalArgs, ha, has] at hev
+      | some vs' =>
+        have : v0 :: vs' = vs := by simpa [Own.evalArgs, ha, has] using hev
+        subst this
+        rcases List.mem_cons.mp hu with rfl | hu'
+        · cases a with
+          | var y =>
+            obtain ⟨v, hv, hd⟩ := pre.dunOk y hall.1
+            have : v = u := Option.some.inj (hv.symm.trans ha); subst this
+            exact ⟨fun c hc => (by subst hc; exact hd.1.1), hd.1.2⟩
+          | lit l =>
+            simp only [Own.evalArg, Option.some.injEq] at ha; subst ha
+            exact ⟨fun c hc => (by cases hc),
+              fun _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩
+          | erased =>
+            simp only [Own.evalArg, Option.some.injEq] at ha; subst ha
+            exact ⟨fun c hc => (by cases hc),
+              fun _ hr => False.elim (ReachFromVal.imm_false (fun _ h => by cases h) hr)⟩
+        · exact pre.allDun_fields has hall.2 u hu'
 
 end
 

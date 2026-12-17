@@ -54,17 +54,17 @@ theorem applyN_agrees_of {k' : Nat} (hk : k ≤ k') :
       rw [applyN_clos, applyN_clos]
       refine Agrees.later hk fun j j' hj hj' => ?_
       by_cases hg : got.length < n
-      · simp only [hg, if_true]
+      · simp only [hg, ite_true]
         by_cases hs : got.length + (v :: rest).length < n
-        · simp only [hs, if_true]; exact .refl _
-        · simp only [hs, if_false, enter]
+        · simp only [hs, ite_true]; exact .refl _
+        · simp only [hs, ite_false, enter]
           refine .bind (ih j (by omega) j' (by omega) _ _ b) fun r _ => ?_
           rw [hj, hj']
           cases m with
           | zero => simp at hm
           | succ m =>
             exact applyN_agrees_of hk m r _ (by simp at hm ⊢; omega)
-      · simp only [hg, if_false]; exact .refl _
+      · simp only [hg, ite_false]; exact .refl _
     | _ =>
       rw [applyN_not_clos P k' _ v rest (by intros; nofun),
         applyN_not_clos P k _ v rest (by intros; nofun)]
@@ -89,9 +89,9 @@ theorem jumpTo_agrees_of {k' : Nat} (hk : k ≤ k') (jc : JClo) (vs : List Val) 
   obtain ⟨ρ', J', n, b, r⟩ := jc
   simp only [jumpTo]
   by_cases h : vs.length = n
-  · simp only [h, if_true]
+  · simp only [h, ite_true]
     exact Agrees.later hk fun j j' hj hj' => ih j (by omega) j' (by omega) _ _ b
-  · simp only [h, if_false]; exact .refl _
+  · simp only [h, ite_false]; exact .refl _
 
 mutual
 

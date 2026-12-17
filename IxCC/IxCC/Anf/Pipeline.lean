@@ -556,10 +556,17 @@ is not taken: a refused round is retried once without the callers whose walk
 the re-run refuses alone (`Budgets.retryInline`, `takeRound`); if it is still
 refused, the part of it that removes closures is taken instead, through the
 same retry and in the run with the retry only (`closurePart`: the callees each
-caller passes a known closure to, `Budgets.closureRound`), and the invocation's
-rounds end when that is refused or empty too; a refused
-specialisation ends the schedule's phases, as one that adds no global does;
-and a round or specialisation is only begun while the certificate has room
+caller passes a known closure to, `Budgets.closureRound`), and the phase's
+rounds end when that is refused or empty too. Each phase after the first
+begins with a specialisation, recorded only when the re-run accepts it and it
+adds a global; from the third phase on, a phase that records neither a
+specialisation nor a round ends the phases. Non-recursive closure callees are
+left to the inline rounds while those rounds work: the first specialisation
+takes none (`Specialize.Budgets.allowNonRecClosure`) and later ones only
+callees over `Inline.Budgets.size` nodes, unless the preceding phase's rounds
+ended on a round the re-run refused, when the callees that round would have
+inlined are still there and the specialisation takes them as well. A round or
+specialisation is only begun while the certificate has room
 for its two steps and the final prune (`maxSteps`). Every shrink step is
 repeated while it still changes the program (`shrinkFixpoint`), so the next
 inline round's oracle, the specialiser and P8 see each global at its shrink
@@ -578,19 +585,35 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
   (P, steps, stages, fires) := shrinkFixpoint B 3 maxSteps P steps stages fires
   P := Prune.run P
   steps := steps.push .prune; stages := stages.push ("prune", P)
+  -- whether the last phase's inline rounds ended on a round the re-run refused
+  let mut refused := false
   for phase in [0:6] do
     let mut progressed := false
     if phase > 0 then
       -- P4, then P2
       if steps.size + 3 > maxSteps then break
-      let sc0 := Specialize.produce B.spec (phase - 1) P
+      let specBud : Specialize.Budgets :=
+        if phase == 1 then
+          if refused then B.spec else { B.spec with allowNonRecClosure := false }
+        else
+          { B.spec with
+            minNonRecClosureNodes :=
+              if refused then B.spec.minNonRecClosureNodes
+              else max B.spec.minNonRecClosureNodes B.inline.size
+            maxNonRecClosureNodes :=
+              if B.spec.maxNonRecClosureNodes == 0 then 384 else B.spec.maxNonRecClosureNodes
+            maxNonRecClosureArgs :=
+              if B.spec.maxNonRecClosureArgs == 0 then 3 else B.spec.maxNonRecClosureArgs
+            maxNonRecClosureSites :=
+              if B.spec.maxNonRecClosureSites == 0 then 2 else B.spec.maxNonRecClosureSites }
+      let sc0 := Specialize.produce specBud (phase - 1) P
       -- the re-run's step (`Step.run`) in its two halves: the pass, whose
       -- output still holds the originals, so that its size says whether it
       -- added a global; then the step's check, which keeps what the roots reach
       match fitSpec P sc0 with
       | none => pure ()
       | some (sc, S, P4) =>
-        if phase > 1 && S.size == P.size then pure ()
+        if S.size == P.size then pure ()
         else
           match Shrink.produce B.shrink P4 >>= fun (c, P2, f) =>
               (checkGlobalNodes P2).map fun P2' => (c, P2', f) with
@@ -602,6 +625,7 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
             progressed := true
           | .error _ => pure ()
     -- (P3, P2⁺) rounds
+    refused := false
     for _ in [0:B.inline.rounds] do
       if steps.size + 3 > maxSteps then break
       let r := Inline.produce B.inline P
@@ -629,6 +653,9 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
             via256.orElse fun _ =>
               let rs := trimSmallCallees P 48 r
               if rs.isEmpty then none else commitInline (takeRound B P rs)
+      if picked.isNone then
+        refused := true
+        break
       let some (r, P3, c, P2', f) := picked | break
       steps := steps.push (.inline r); stages := stages.push ("P3", P3)
       P := P2'; fires := fires.add f

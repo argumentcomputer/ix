@@ -58,15 +58,15 @@ theorem ingressRoots_parts {env : Ixon.V3.Env} {chosen : Array (Ixon.Address × 
     (h : ingressRoots env chosen limits = .ok inp) :
     inp.env = env ∧
     Src.KernelFront.accept env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck inp.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
     inp.hints.proposals =
       Src.AutoHints.discover env (Src.KernelFront.pinsOfTable inp.kernel.acc.table) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
     inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env := by
   unfold ingressRoots at h
   obtain ⟨acc, hacc, h⟩ := bind_ok h
-  obtain ⟨_, hmode, h⟩ := bind_ok h
   obtain ⟨records, -, h⟩ := bind_ok h
+  obtain ⟨_, hmode, h⟩ := bind_ok h
   obtain ⟨p, -, h⟩ := bind_ok h
   obtain ⟨rd, hrd, h⟩ := bind_ok h
   cases h
@@ -80,7 +80,7 @@ theorem ingressAs_parts {envBytes : ByteArray} {target : Ixon.Address} {name : O
     Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
     inp.env.consts.contains target = true ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck inp.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
     inp.hints.proposals =
       Src.AutoHints.discover inp.env (Src.KernelFront.pinsOfTable inp.kernel.acc.table) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd := by
@@ -98,7 +98,7 @@ theorem ingress_parts {envBytes : ByteArray} {target : Ixon.Address}
     Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
     inp.env.consts.contains target = true ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
-    Src.KernelFront.defaultModeCheck inp.kernel.acc = .ok () ∧
+    Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
     inp.hints.proposals =
       Src.AutoHints.discover inp.env (Src.KernelFront.pinsOfTable inp.kernel.acc.table) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd :=
@@ -107,19 +107,19 @@ theorem ingress_parts {envBytes : ByteArray} {target : Ixon.Address}
 /-! ## The certificate checker -/
 
 /-- **What the checker accepted, as a proposition.** The certificate is what the
-verifier's reader reads from the certificate's file text; its replay at `cfg`
+verifier's reader reads from the certificate's file; its replay at `cfg`
 accepted the program `P` and made the artifact; and the policy is one the artifact
 supports: a zero-RC-format certificate is claimed `.immortal` when the checked program
 does not select zero RC, and `.zeroRc` when it selects zero RC and passes the contract
 recheck (`zeroRcOk`): never `.immortal` for a program that selects zero RC; a plain-RC
 certificate is claimed `.plainRc`. -/
-def Replay.Accepted (cfg : Config) (P : Src.Program) (text : String) (policy : CompilePolicy) :
+def Replay.Accepted (cfg : Config) (P : Src.Program) (bytes : ByteArray) (policy : CompilePolicy) :
     Replay → Prop
   | .zero cert a =>
-    Recheck.Cert.ofText text = .ok cert ∧ Recheck.run cfg P cert = .ok a ∧
+    Recheck.Cert.ofBytes bytes = .ok cert ∧ Recheck.run cfg P cert = .ok a ∧
       (policy = .immortal ∧ selectsZeroRc a = false ∨ policy = .zeroRc ∧ zeroRcOk a = true)
   | .plain cert rc a =>
-    RcReplay.Cert.ofText text = .ok cert ∧ RcReplay.runUnified cfg P cert = .ok rc ∧
+    RcReplay.Cert.ofBytes bytes = .ok cert ∧ RcReplay.runUnified cfg P cert = .ok rc ∧
       rc.toRecheckArtifact cert = .ok a ∧ policy = .plainRc
 
 /-- What `certify` guarantees of its result at configuration `cfg`. -/
@@ -198,7 +198,7 @@ theorem certifyPlain_sound {cfg : Config} {inp : Input} {p : RcReplay.Produced}
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨a, hto, h⟩ := bind_ok h
   cases h
-  exact ⟨rfl, mapError_ok p.read, hrun, hto, rfl⟩
+  exact ⟨rfl, p.read, hrun, hto, rfl⟩
 
 theorem certifyOn_sound {cfg : Config} {inp : Input} {c : Certified}
     (h : certifyOn cfg inp = .ok c) : c.Sound cfg inp := by
@@ -207,7 +207,7 @@ theorem certifyOn_sound {cfg : Config} {inp : Input} {c : Certified}
   obtain ⟨⟨rc, a⟩, hchk, h⟩ := bind_ok h
   cases h
   obtain ⟨-, hrun, -, hto⟩ := checkPlain_ok hchk
-  exact ⟨rfl, mapError_ok p.read, hrun, hto, rfl⟩
+  exact ⟨rfl, p.read, hrun, hto, rfl⟩
 
 theorem certifyAuto_sound {cfg : Config} {inp : Input} {front : RcReplay.ProducedFir}
     {c : Certified} (h : certifyAuto cfg inp front = .ok c) : c.Sound cfg inp := by
@@ -217,7 +217,7 @@ theorem certifyAuto_sound {cfg : Config} {inp : Input} {front : RcReplay.Produce
     exact certifyZero_sound h
   · split at h
     · rename_i p rc hp
-      exact certifyPlain_sound (IxCC.Compiler.producePlain_text hp).2 h
+      exact certifyPlain_sound (IxCC.Compiler.producePlain_bytes hp).2 h
     · obtain ⟨p, -, h⟩ := bind_ok h
       exact certifyZero_sound h
 
@@ -261,7 +261,7 @@ theorem targetIsRoot_ok {inp : Input} {target : Ixon.Address} (h : targetIsRoot 
 /-- **What `check` returned.** The input is the ingress of the bytes for the
 target at the options' kernel limits; the program's first root is the target; the
 environment is role-bound with the returned role table; and the proved checker
-accepted the returned certificate text for that input's program, at the input's
+accepted the returned certificate file for that input's program, at the input's
 configuration or that without the inline-round retry (which differ in the
 producer's budgets only), under the returned policy. -/
 theorem check_sound {envBytes : ByteArray} {target : Ixon.Address} {opts : Options} {c : Checked}
@@ -347,7 +347,7 @@ theorem executable_machine {layout : X86.Exe.Layout} {a : Recheck.Artifact} {x :
 /-- **What `build` returned.** The claim names the target, the options, the input's
 environment root and role table and the checker's policy; its `exe` is the BLAKE3
 digest of exactly the returned bytes and its `object` that of the artifact's object;
-the certificate text is the one the checker accepted; and the bytes, with the
+the certificate file is the one the checker accepted; and the bytes, with the
 claim's arity and rendering, are those of the executable written and checked for
 the artifact the checker made. -/
 theorem build_spec {target : Ixon.Address} {opts : Options} {c : Checked} {out : Output}
@@ -409,12 +409,12 @@ theorem checkShapeZero_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Ce
     · cases h
 
 /-- What `checkShapeRc` checked: the proposed certificate passes `SrcShape.certOk` and
-`SrcShape.natRootOk` at `n` parameters. -/
+`SrcShape.rcDataRootOk` at `n` parameters. -/
 theorem checkShapeRc_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
     (h : checkShapeRc a n = .ok sc) :
     sc = shapeCertOf a.front.src ∧
     SrcShape.certOk a.front.src sc = true ∧
-    SrcShape.natRootOk a.front.src sc 0 n = true := by
+    SrcShape.rcDataRootOk a.front sc 0 n = true := by
   unfold checkShapeRc at h
   try simp only at h
   split at h
@@ -449,7 +449,116 @@ theorem checkShapeRc_notWrong {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : Sr
     ¬ a.front.GoesWrong (0, ns) := by
   obtain ⟨-, hc, hr⟩ := checkShapeRc_checks h
   rw [← hns] at hr
-  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_check hc ns hr)
+  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_dataRoot hc ns hr)
+
+/-- **The object, at a root `checkShapeRc` accepted** (plain-RC path, any result the check
+admits: a `Nat`, or a first-order constructor tree of `Nat`s): on every covered input of arity
+`n`, a value the linked object returns is the root's view (`a.front.view 0`, the tree view at the
+root's readback type) of a value SrcEval returns, and the object goes wrong at no clock. -/
+theorem checkShapeRc_object_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
+    (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRc a n = .ok sc) (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size)
+    (ns : List Nat) (hns : ns.length = n) (hi : a.front.Covered c (0, ns)) :
+    (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+      ∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .ok v ∧
+        a.front.view 0 (Sem.Lang.obs v) = some w) ∧
+    (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) :=
+  IxCC.Progress.rc_sound_of_neverWrong hrun D hD (0, ns) hi
+    (IxCC.Progress.rc_not_goesWrong_iff.1 (checkShapeRc_notWrong h ns hns))
+
+/-- What `checkShapeZeroT` checked: `SrcShape.certOkT` and `SrcShape.rootOk` at `n`. -/
+theorem checkShapeZeroT_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeZeroT a n = .ok sc) :
+    sc = shapeCertTOf a.src ∧
+    SrcShape.certOkT a.src sc = true ∧
+    SrcShape.rootOk a.front sc 0 n = true := by
+  unfold checkShapeZeroT at h
+  try simp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hc
+      split at h
+      · rename_i hr
+        cases h
+        exact ⟨rfl, hc, hr⟩
+      · cases h
+    · cases h
+
+/-- What `checkShapeRcT` checked: `SrcShape.certOkT` and `SrcShape.rcDataRootOk` at `n`. -/
+theorem checkShapeRcT_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRcT a n = .ok sc) :
+    sc = shapeCertTOf a.front.src ∧
+    SrcShape.certOkT a.front.src sc = true ∧
+    SrcShape.rcDataRootOk a.front sc 0 n = true := by
+  unfold checkShapeRcT at h
+  try simp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hc
+      split at h
+      · rename_i hr
+        cases h
+        exact ⟨rfl, hc, hr⟩
+      · cases h
+    · cases h
+
+/-- **No input of arity `n` is stuck** (zero-RC-format path): acceptance by `checkShapeZeroT`
+gives `NeverStuck` at root 0; the source may trap. -/
+theorem checkShapeZeroT_notStuck {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeZeroT a n = .ok sc) (ns : List Nat) (hns : ns.length = n) :
+    IxCC.Progress.NeverStuck a.front.source (0, ns) := by
+  obtain ⟨-, hc, hr⟩ := checkShapeZeroT_checks h
+  rw [← hns] at hr
+  unfold SrcShape.rootOk at hr
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hn | hn
+  · exact SrcShape.neverStuck_of_checkT_nat (f := a.front) hc ns hn
+  · exact SrcShape.neverStuck_of_checkT_enum (f := a.front) hc ns hn
+
+/-- **No input of arity `n` is stuck** (plain-RC path): acceptance by `checkShapeRcT` gives
+`NeverStuck` at root 0 of the RC front; the source may trap. -/
+theorem checkShapeRcT_notStuck {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRcT a n = .ok sc) (ns : List Nat) (hns : ns.length = n) :
+    IxCC.Progress.NeverStuck a.front.source (0, ns) := by
+  obtain ⟨-, hc, hr⟩ := checkShapeRcT_checks h
+  rw [← hns] at hr
+  exact SrcShape.rc_neverStuck_of_dataRootT hc ns hr
+
+/-- **The object, at a root `checkShapeRcT` accepted** (plain-RC path, trap-allowing: a `Nat`
+root or a first-order data root): on every covered input of arity `n`, a value the linked
+object returns is the root's view of a value SrcEval returns, or SrcEval traps on that input;
+the object is stuck at no clock. -/
+theorem checkShapeRcT_object_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.RcReplay.Cert} {a : Recheck.RcReplay.Artifact}
+    (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a) {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRcT a n = .ok sc) (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size)
+    (ns : List Nat) (hns : ns.length = n) (hi : a.front.Covered c (0, ns)) :
+    (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+      (∃ k' v, Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .ok v ∧
+        a.front.view 0 (Sem.Lang.obs v) = some w) ∨
+      ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' = .trap) ∧
+    (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  have hst := checkShapeRcT_notStuck h ns hns
+  refine ⟨fun k w hw => ?_, IxCC.Progress.rc_not_stuck hrun D hD (0, ns) hi hst⟩
+  rcases (Recheck.RcReplay.soundUnified hrun D hD (0, ns) hi).1 k w hw with hv | ⟨k', hk'⟩
+  · exact .inl hv
+  · refine .inr ⟨k', ?_⟩
+    have hk := IxCC.Progress.neverStuck_iff.1 hst k'
+    rcases hk' with hgw | ⟨v, hv, hn⟩
+    · cases hr : Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' with
+      | trap => rfl
+      | stuck => exact absurd hr hk.1
+      | ok _ => rw [hr] at hgw; exact hgw.elim
+      | timeout => rw [hr] at hgw; exact hgw.elim
+      | resource _ => rw [hr] at hgw; exact hgw.elim
+    · exact absurd hn (hk.2 v hv)
 
 /-- **A successful `compileShaped` is a successful `check`, `build`, and HOOK (a)
 `checkShape`.** -/

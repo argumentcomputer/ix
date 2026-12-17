@@ -738,7 +738,7 @@ theorem newLabel_oob (l : Layout) (F : Lir.Func) {t : Nat} (ht : F.blocks.size �
   apply Array.getElem?_eq_none
   have hlen : (inlineFunc l F).blocks.size =
       F.blocks.size + (F.blocks.toList.map (blockExtra l)).sum := by
-    simp [inlineFunc, expandBlocks_length]
+    simp [inlineFunc_eq_spec, expandBlocks_length]
   rw [hlen]
   have htake : (F.blocks.toList.map (blockExtra l)).take t = F.blocks.toList.map (blockExtra l) :=
     List.take_of_length_le (by simp [ht])
@@ -783,7 +783,7 @@ theorem entry (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : Lir.Block}
     posLe := Nat.zero_le _
     blocksMatch := fun k blk hk => by
       have h0 := hblk k blk (by simpa [newLabel, expandBlock] using hk)
-      simpa [inlineFunc, newLabel] using h0
+      simpa [inlineFunc_eq_spec, newLabel] using h0
     inPosEq := rfl
     endLbl := rfl }⟩
 
@@ -924,7 +924,7 @@ theorem entry_params (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : Lir.Block}
       simpa using cp.blocksMatch 0 blk hblk
     have h2 : (inlineFunc l F).blocks[newLabel l F b]? = some blk0 := by
       have := hblk0 0 blk0 (by simpa [newLabel, expandBlock] using h0)
-      simpa [inlineFunc, newLabel] using this
+      simpa [inlineFunc_eq_spec, newLabel] using this
     rw [h1] at h2; cases h2; rw [← hp, hp0]
   exact ⟨blk, by simpa using cp.blocksMatch 0 blk hblk, hp.trans hpB⟩
 

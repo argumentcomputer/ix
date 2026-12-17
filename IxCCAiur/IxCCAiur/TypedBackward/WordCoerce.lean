@@ -189,27 +189,28 @@ def wordCoreProgram (P : Program) (cert : ShapeCert) : Bool :=
   natPinsDistinct P &&
   w32TierOk P cert &&
   wordCoreRepsOk P cert &&
-  P.funList.all fun (f, fd) => codeWordOk (cert.fn f) fd.body
+  (P.funList.all fun (f, fd) => codeWordOk (cert.fn f) fd.body) &&
+  noNatBoundNarrowing P cert
 
 theorem wordCoreProgram_checked {P : Program} {cert : ShapeCert}
     (h : wordCoreProgram P cert = true) : Checked P cert := by
   simp only [wordCoreProgram, Bool.and_eq_true] at h
-  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1
+  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1.1
 
 theorem wordCoreProgram_paramsNodup {P : Program} {cert : ShapeCert}
     (h : wordCoreProgram P cert = true) : paramsNodup P = true := by
   simp only [wordCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.1.2
+  exact h.1.1.1.1.1.2
 
 theorem wordCoreProgram_natPinsDistinct {P : Program} {cert : ShapeCert}
     (h : wordCoreProgram P cert = true) : natPinsDistinct P = true := by
   simp only [wordCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 theorem wordCoreProgram_w32TierOk {P : Program} {cert : ShapeCert}
     (h : wordCoreProgram P cert = true) : w32TierOk P cert = true := by
   simp only [wordCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.2
+  exact h.1.1.1.2
 
 theorem wordCoreProgram_funInfo {P : Program} {cert : ShapeCert}
     (h : wordCoreProgram P cert = true)
@@ -220,8 +221,19 @@ theorem wordCoreProgram_funInfo {P : Program} {cert : ShapeCert}
   have hmem := funList_mem_of_fun? hfun hsz
   have hpn := List.all_eq_true.mp (wordCoreProgram_paramsNodup h) (f, fd) hmem
   simp only [Bool.and_eq_true] at hpn
-  have hw := List.all_eq_true.mp (by simp only [wordCoreProgram, Bool.and_eq_true] at h; exact h.2) (f, fd) hmem
+  have hw := List.all_eq_true.mp (by simp only [wordCoreProgram, Bool.and_eq_true] at h; exact h.1.2) (f, fd) hmem
   exact ⟨(Lower.allDistinct_iff_nodup _).mp hpn.1, hpn.2, hw⟩
+
+theorem wordCoreProgram_noNatBoundNarrowing {P : Program} {cert : ShapeCert}
+    (h : wordCoreProgram P cert = true) : noNatBoundNarrowing P cert = true := by
+  simp only [wordCoreProgram, Bool.and_eq_true] at h
+  exact h.2
+
+theorem wordCoreProgram_codeNarrowFree {P : Program} {cert : ShapeCert}
+    (h : wordCoreProgram P cert = true) {f : FunId} {fd : Fun}
+    (hfun : P.fun? f = some fd) (hsz : f < P.size) :
+    codeNarrowFree P cert (cert.fn f) fd.body = true :=
+  List.all_eq_true.mp (wordCoreProgram_noNatBoundNarrowing h) (f, fd) (funList_mem_of_fun? hfun hsz)
 
 theorem programUsesW32Any_of_validData_field {P : Program} {cert : ShapeCert}
     {d : Nat} {D : DataDecl CtorKey} {k : CtorKey} {fl : List Shape} {sh : Shape}
@@ -314,32 +326,33 @@ def bigCompatCoreProgram (P : Program) (cert : ShapeCert) : Bool :=
   natPinsDistinct P &&
   !feat.usesW32 &&
   natCoreRepsOk P cert &&
-  P.funList.all fun (f, fd) => codeBigCompatOk P cert feat (cert.fn f) fd.body
+  (P.funList.all fun (f, fd) => codeBigCompatOk P cert feat (cert.fn f) fd.body) &&
+  noNatBoundNarrowing P cert
 
 theorem bigCompatCoreProgram_checked {P : Program} {cert : ShapeCert}
     (h : bigCompatCoreProgram P cert = true) : Checked P cert := by
   simp only [bigCompatCoreProgram, Bool.and_eq_true] at h
-  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1
+  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1.1
 
 theorem bigCompatCoreProgram_paramsNodup {P : Program} {cert : ShapeCert}
     (h : bigCompatCoreProgram P cert = true) : paramsNodup P = true := by
   simp only [bigCompatCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.1.2
+  exact h.1.1.1.1.1.2
 
 theorem bigCompatCoreProgram_natPinsDistinct {P : Program} {cert : ShapeCert}
     (h : bigCompatCoreProgram P cert = true) : natPinsDistinct P = true := by
   simp only [bigCompatCoreProgram, Bool.and_eq_true] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 theorem bigCompatCoreProgram_not_usesW32 {P : Program} {cert : ShapeCert}
     (h : bigCompatCoreProgram P cert = true) : (scanFeatures P).usesW32 = false := by
   simp only [bigCompatCoreProgram, Bool.and_eq_true, Bool.not_eq_true'] at h
-  exact h.1.1.2
+  exact h.1.1.1.2
 
 theorem bigCompatCoreProgram_natCoreRepsOk {P : Program} {cert : ShapeCert}
     (h : bigCompatCoreProgram P cert = true) : natCoreRepsOk P cert = true := by
   simp only [bigCompatCoreProgram, Bool.and_eq_true] at h
-  exact h.1.2
+  exact h.1.1.2
 
 theorem bigCompatCoreProgram_datasNatCoreReps {P : Program} {cert : ShapeCert}
     (h : bigCompatCoreProgram P cert = true) :
@@ -361,13 +374,24 @@ theorem bigCompatCoreProgram_funInfo {P : Program} {cert : ShapeCert}
   have hmem := funList_mem_of_fun? hfun hsz
   have hpn := List.all_eq_true.mp (bigCompatCoreProgram_paramsNodup h) (f, fd) hmem
   simp only [Bool.and_eq_true] at hpn
-  have hbc := List.all_eq_true.mp (by simp only [bigCompatCoreProgram, Bool.and_eq_true] at h; exact h.2) (f, fd) hmem
+  have hbc := List.all_eq_true.mp (by simp only [bigCompatCoreProgram, Bool.and_eq_true] at h; exact h.1.2) (f, fd) hmem
   have hnr := bigCompatCoreProgram_natCoreRepsOk h
   simp only [natCoreRepsOk, Bool.and_eq_true] at hnr
   have hfn := List.all_eq_true.mp hnr.2 (f, fd) hmem
   simp only [Bool.and_eq_true] at hfn
   exact ⟨(Lower.allDistinct_iff_nodup _).mp hpn.1, hpn.2, hbc, hfn.1.1,
     List.all_eq_true.mp hfn.1.2, hfn.2⟩
+
+theorem bigCompatCoreProgram_noNatBoundNarrowing {P : Program} {cert : ShapeCert}
+    (h : bigCompatCoreProgram P cert = true) : noNatBoundNarrowing P cert = true := by
+  simp only [bigCompatCoreProgram, Bool.and_eq_true] at h
+  exact h.2
+
+theorem bigCompatCoreProgram_codeNarrowFree {P : Program} {cert : ShapeCert}
+    (h : bigCompatCoreProgram P cert = true) {f : FunId} {fd : Fun}
+    (hfun : P.fun? f = some fd) (hsz : f < P.size) :
+    codeNarrowFree P cert (cert.fn f) fd.body = true :=
+  List.all_eq_true.mp (bigCompatCoreProgram_noNatBoundNarrowing h) (f, fd) (funList_mem_of_fun? hfun hsz)
 
 mutual
 

@@ -99,7 +99,7 @@ theorem branch_fo {isFn : GlobalId → Bool} {here : Here} {k : Kont} {body : He
 theorem ticks_fo {isFn : GlobalId → Bool} : ∀ {m : Nat} {e : Exp},
     e.firstOrder isFn = true → (Walk.ticks m e).firstOrder isFn = true
   | 0, _, h => h
-  | m + 1, e, h => ticks_fo (m := m) h
+  | m + 1, _, h => ticks_fo (m := m) h
 
 theorem stripTicks_fo {isFn : GlobalId → Bool} : ∀ {e : Exp},
     e.firstOrder isFn = true → (Walk.stripTicks e).2.firstOrder isFn = true
@@ -351,7 +351,7 @@ theorem walk_fo_all {isFn : GlobalId → Bool} : ∀ (fuel : Nat),
                               have haltfo := select_fo hgdfo.1 hgdfo.2 hsel
                               have hσ' : NoFnEnv ((if isAlt then Walk.entsOf cfs.2.reverse else []) ++
                                   Walk.entsOf (fo :: osRest).reverse) := by
-                                cases isAlt <;> simp [NoFnEnv.append, NoFnEnv.entsOf, NoFnEnv.nil]
+                                cases isAlt <;> simp [NoFnEnv.append, NoFnEnv.entsOf]
                               exact ihW' _ _ _ alt0 k' e' s4 s5 hC.strip hσ' .nil haltfo hk' h5
                           · cases hkd
                   · cases hkd
@@ -612,9 +612,9 @@ theorem walk_fo_all {isFn : GlobalId → Bool} : ∀ (fuel : Nat),
                   exact ⟨ihAlts' C env here' xo alts k' alts' s0 s4 hC hσ hJ he.1 hk' h3,
                          ihW' C env here' d k' d' s4 s5 hC hσ hJ he.2 hk' hd'⟩
               by_cases hbr : alts.length + (if dflt.isSome then 1 else 0) ≥ 2
-              · rw [if_pos hbr] at h2
+              · rw [ite_eq_left hbr] at h2
                 exact branch_fo hk hgo h2
-              · rw [if_neg hbr] at h2
+              · rw [ite_eq_right hbr] at h2
                 exact hgo _ k out _ _ hk h2
 
 theorem walk_global_fo {isFn : GlobalId → Bool} {C : Cfg} {gd gd' : GDef} {s s' : Fires}
@@ -685,7 +685,7 @@ theorem shrink_firstOrder {P Q : Program} {p : Shrink.Params} {cert : Shrink.Cer
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hp
   obtain ⟨gd1, h1, rfl, rfl⟩ := hp
   have hltP : g' < P.size := by rw [← hsize]; exact List.mem_range.1 hg'
-  rw [hQ g', if_pos hltP] at h1
+  rw [hQ g', ite_eq_left hltP] at h1
   cases hPg : P.global? g' with
   | none => rw [hPg] at h1; cases h1
   | some gd =>
@@ -723,7 +723,7 @@ theorem inline_firstOrder {P Q : Program} {r : Inline.Round} {f : Walk.Fires}
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hp
   obtain ⟨gd1, h1, rfl, rfl⟩ := hp
   have hltP : g' < P.size := by rw [← hsize]; exact List.mem_range.1 hg'
-  rw [hQ g', if_pos hltP] at h1
+  rw [hQ g', ite_eq_left hltP] at h1
   cases hPg : P.global? g' with
   | none => rw [hPg] at h1; cases h1
   | some gd =>

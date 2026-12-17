@@ -82,20 +82,29 @@ def oInfer (env : Env .anon) (lim : OracleLimits) (d : Nat) (e : KExpr) :
   let k := Ix.Kernel.Cached.coreKnotI .verified (Ix.Kernel.mkFEnv env) lim.fuel
   (oInferM k d e).run' {}
 
-/-- The kept fields of a constructor at the type's arguments, opened: each
-field's depth and type, by the oracle's classes (monadic over `OracleM`). -/
-def keptFieldsM (irr : Nat → KExpr → OracleM Bool) :
+/-- Core of `keptFieldsM`: `acc` holds the free variables of the binders
+already opened, innermost first, and `t` is the rest of the telescope under
+them. Each domain is instantiated once, when its binder is opened, instead of
+instantiating the whole rest of the telescope at every binder. -/
+def keptFieldsGo (irr : Nat → KExpr → OracleM Bool) (acc : List KExpr) :
     Nat → Nat → KExpr → List Bool → OracleM (Option (List (Nat × KExpr)))
   | 0, _, _, _ => pure none
   | _ + 1, _, _, [] => pure (some [])
   | n + 1, d, t, e :: er => do
     match t with
     | .forallE A B _ => do
-      let rest ← keptFieldsM irr n (d + 1) (B.instantiate1 (.fvar d A)) er
+      let dom := A.instantiateList acc
+      let rest ← keptFieldsGo irr (.fvar d dom :: acc) n (d + 1) B er
       match rest with
       | none => pure none
-      | some out => if e || (← irr d A) then pure (some out) else pure (some ((d, A) :: out))
+      | some out => if e || (← irr d dom) then pure (some out) else pure (some ((d, dom) :: out))
     | _ => pure none
+
+/-- The kept fields of a constructor at the type's arguments, opened: each
+field's depth and type, by the oracle's classes (monadic over `OracleM`). -/
+def keptFieldsM (irr : Nat → KExpr → OracleM Bool) (n d : Nat) (t : KExpr) (er : List Bool) :
+    OracleM (Option (List (Nat × KExpr))) :=
+  keptFieldsGo irr [] n d t er
 
 /-- The kept fields of a constructor at the type's arguments, opened: each
 field's depth and type, by the oracle's classes. -/
@@ -116,19 +125,70 @@ def keptFields (env : Env .anon) (lim : OracleLimits) (irr : Nat → KExpr → E
 head constant with its levels, and the first `nParams` arguments. -/
 abbrev InstKey := KExpr × List KExpr
 
+/-- Core of `oIsIrrM`: `acc` holds the free variables of the binders already
+opened, innermost first, and `T` is the rest of the type under them. A
+syntactic `∀` is opened without asking the kernel (`oWhnfM` returns it
+unchanged, and substituting free variables never makes a `∀` head), so a
+telescope costs one instantiation per domain and one for the codomain, instead
+of one of the whole rest of the telescope per binder. Each binder spends one
+unit of `n`, as when it is reached through `oWhnfM`. -/
+def oIsIrrGo (k : Ix.Kernel.Cached.CoreFnsI .anon) (acc : List KExpr) :
+    Nat → Nat → KExpr → OracleM Bool
+  | 0, _, _ => throw "decline: the class oracle's depth limit"
+  | n + 1, d, T =>
+    match T with
+    | .forallE A B _ => oIsIrrGo k (.fvar d (A.instantiateList acc) :: acc) n (d + 1) B
+    | _ => do
+      let some W ← oWhnfM k d (T.instantiateList acc) | return false
+      match W with
+      | .sort _ => return true
+      | .forallE A B _ => oIsIrrGo k [.fvar d A] n (d + 1) B
+      | _ =>
+        let tyOfW ← oInferM k d W
+        if let some S := tyOfW then
+          let sortOfW ← oWhnfM k d S
+          if let some (.sort u) := sortOfW then
+            match Ix.Kernel.Level.isEquiv u .zero with
+            | some true => return true
+            | some false => return false
+            | none => throw "decline: the level comparison ran out of fuel"
+        return false
+
 /-- Whether terms of type `T` are irrelevant (`Prop`, a sort, or a function type into an
 irrelevant codomain), without recursing into inductive constructor analysis (which never
 answers `.irr`). Using `oIsIrrM` for `forallE` codomains and constructor-field irrelevance
 queries avoids exponential constructor walks on nested multi-field structures while preserving
 exact equivalence on `.irr` and full V7/depth-limit behavior on wrapper chains. -/
-def oIsIrrM (k : Ix.Kernel.Cached.CoreFnsI .anon) :
+def oIsIrrM (k : Ix.Kernel.Cached.CoreFnsI .anon) (n d : Nat) (T : KExpr) : OracleM Bool :=
+  oIsIrrGo k [] n d T
+
+/-- `keptFieldsM` opening one binder at a time: the whole rest of the telescope
+is instantiated at every binder. The specification of `keptFieldsM`, which equals it
+(`keptFieldsM_eq_seq`). -/
+def keptFieldsSeqM (irr : Nat → KExpr → OracleM Bool) :
+    Nat → Nat → KExpr → List Bool → OracleM (Option (List (Nat × KExpr)))
+  | 0, _, _, _ => pure none
+  | _ + 1, _, _, [] => pure (some [])
+  | n + 1, d, t, e :: er => do
+    match t with
+    | .forallE A B _ => do
+      let rest ← keptFieldsSeqM irr n (d + 1) (B.instantiate1 (.fvar d A)) er
+      match rest with
+      | none => pure none
+      | some out => if e || (← irr d A) then pure (some out) else pure (some ((d, A) :: out))
+    | _ => pure none
+
+/-- `oIsIrrM` opening one binder at a time: every `∀` goes through `oWhnfM`
+and the whole rest of the type is instantiated at every binder. The specification of `oIsIrrM`,
+which equals it (`oIsIrrM_eq_seq`). -/
+def oIsIrrSeqM (k : Ix.Kernel.Cached.CoreFnsI .anon) :
     Nat → Nat → KExpr → OracleM Bool
   | 0, _, _ => throw "decline: the class oracle's depth limit"
   | n + 1, d, T => do
     let some W ← oWhnfM k d T | return false
     match W with
     | .sort _ => return true
-    | .forallE A B _ => oIsIrrM k n (d + 1) (B.instantiate1 (.fvar d A))
+    | .forallE A B _ => oIsIrrSeqM k n (d + 1) (B.instantiate1 (.fvar d A))
     | _ =>
       let tyOfW ← oInferM k d W
       if let some S := tyOfW then
@@ -139,6 +199,7 @@ def oIsIrrM (k : Ix.Kernel.Cached.CoreFnsI .anon) :
           | some false => return false
           | none => throw "decline: the level comparison ran out of fuel"
       return false
+
 
 /-- **The class of the terms of type `T`** over a prebuilt cached kernel knot
 `k`, threading `CState` across sub-queries. See `oTypeClass` for the full

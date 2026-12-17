@@ -145,8 +145,8 @@ def zetaTable : List (String × Nat × List (CId × String)) :=
   [("bench-k1/sum-loop", 3, []), ("bench-k1/collatz", 3, []), ("bench-k1/prime-count", 3, []),
    ("phase1-scalar/scalar", 12, []), ("phase1-boundary/fields254", 1, []),
    ("phase1-resource/resource", 4, []), ("phase1-decline/loops", 4, []),
-   ("phase1-decline/strings", 7, [(1439, "string")]),
-   ("phase1-decline/panic", 2, [(257, "string"), (181, "string")]),
+   ("phase1-decline/strings", 7, [(1440, "string")]),
+   ("phase1-decline/panic", 2, [(257, "string"), (180, "string")]),
    ("phase2-closures/closures", 6, []),
    ("phase1-machines/machines", 3, []), ("phase1-machines/natural", 4, []),
    ("phase2-arity/arity", 1, []),
@@ -168,12 +168,16 @@ def refusedTable : List (String × List String) :=
    ("phase1-resource/resource", ["eqnShape"]),
    ("phase1-decline/loops", ["eqnShape"]),
    -- `proj` dropped by IxMP lane R task 3: the structure it refused has only proof fields (`projPropB`);
-   -- `recShape` added by S1-10 (`Table.Check.checkAxiomClosure` tightening `allStandard` for `byStatement`),
-   -- which refuses `ByteArray.utf8Decode?.go` eqn proposals and leaves `Nat.rec` reachable in `strings`.
-   ("phase1-decline/strings", ["noWord", "recShape", "caseRec", "valueCorr", "caseShape", "caseProg"]),
+   -- `recShape` holds: the axiom walk enumerates the proofs behind the `ByteArray.utf8Decode?.go`
+   -- equations from their shared form, so both eqn entries are in the table and `Nat.rec` is not
+   -- reached; `strs`: the closure holds string literals with `String.ofByteArray` pinned (E9),
+   -- which this family refuses.
+   ("phase1-decline/strings",
+     ["noWord", "caseRec", "valueCorr", "caseShape", "caseProg", "strs"]),
    -- `String.Internal.append` is allowlisted in `Pinned.dr4OpaqueByValuePins` (DR4 `panic!` admission),
-   -- so `groundCheck`'s Phase-1 `notOpaque` conjunct also rejects `phase1-decline/panic`.
-   ("phase1-decline/panic", ["noWord", "notOpaque", "valueCorr"]),  -- `proj` dropped (task 3), as strings
+   -- so `groundCheck`'s Phase-1 `notOpaque` conjunct also rejects `phase1-decline/panic`;
+   -- `strs`: the panic message is a string literal, as in `strings`.
+   ("phase1-decline/panic", ["noWord", "notOpaque", "valueCorr", "strs"]),
    ("phase2-closures/closures", ["caseRec", "caseShape"]),
    ("phase2-arity/arity", []),
    ("fixtures/ixon-v4/src-diag/diag",

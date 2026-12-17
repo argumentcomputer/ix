@@ -6,7 +6,6 @@ import IxCC.Cfg.Rc.Proof.Physical.ReservedHeader
 import IxCC.Cfg.Rc.Proof.Physical.NativeMarkers
 import IxCC.Cfg.Rc.Proof.Physical.CheckedPrefix
 import IxCC.Cfg.Rc.Proof.Physical.PrefixHeap
-import IxCC.Cfg.Rc.Proof.Physical.ReuseResult
 import IxCC.Cfg.Rc.Proof.Physical.BindLayout
 import IxCC.Cfg.Rc.Proof.Physical.FrameTransport
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarAdmission
@@ -27,6 +26,10 @@ import IxCC.Own.Plain.Proof.Owned.Reset
 import IxCC.Own.Plain.Proof.Scalars
 import IxCC.Own.Plain.Proof.NonCall
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Cfg.Rc.Proof.Physical.ReuseWrappers
+import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
 
 /-! # Certified RC Array Physical Step Lemmas (Actions, Bindings, Allocation, Projection, Array Ops)
 
@@ -48,6 +51,8 @@ width-indexed raw scalars (`Rt.LowerRaw` / `CursorRaw`) and static-kind arrays (
 set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array
+
+variable {nc : Bool}
 
 open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc.Proof.Physical.Bridge
@@ -251,8 +256,8 @@ theorem cursorRaw_bind_lt_supOf {R : LowerRaw.RawTables} {P : Cfg.Program} {lp :
   unfold Rt.Proof.supOf
   omega
 
-theorem canDup_of_den_unified {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
-    {external : Nat → Nat} {context base bump limit : Lir.Word}
+theorem canDup_of_den_unified {nc : Bool} {H : Own.Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {v : Own.RVal} {w : Fir.Val} (hd : Own.Proof.Den H v w) : CanDup H v := by
@@ -261,10 +266,10 @@ theorem canDup_of_den_unified {H : Own.Heap} {addresses : AddressMap} {mem : X86
   | loc l =>
     unfold Own.Proof.Den Own.Heap.value? at hd
     cases hcl : H.cell? l with
-    | none => simp [Own.toFir, hcl] at hd
+    | none => cases nc <;> simp [Own.toFir, hcl] at hd
     | some c =>
       cases c with
-      | dead => simp [Own.toFir, hcl] at hd
+      | dead => cases nc <;> simp [Own.toFir, hcl] at hd
       | live rc m bd =>
         obtain ⟨rfl, _⟩ := ready.idle.placed l rc m bd hcl
         obtain ⟨_, _, _, _, _, hlc⟩ := ready.idle.live_slot hcl
@@ -336,7 +341,7 @@ private theorem arr_bindParams_range_aux : ∀ (n off : Nat) (env : Lir.Env) (ws
         have := hhi j' (by omega)
         simpa [show off + (j' + 1) = off + 1 + j' by omega] using this
 
-private theorem arr_bindParams_range (n : Nat) (ws : List Lir.Word) (hlen : ws.length = n) :
+theorem arr_bindParams_range (n : Nat) (ws : List Lir.Word) (hlen : ws.length = n) :
     ∃ env', Lir.bindParams {} (List.range n) ws = some env' ∧
       ∀ j (hj : j < n), env'[j]? = some (ws[j]'(by omega)) := by
   obtain ⟨env', hbp, _, hset⟩ := arr_bindParams_range_aux n 0 {} ws hlen
@@ -349,7 +354,7 @@ theorem arr_state_eq {mem : X86.Memory} {context : Lir.Word} {frame : Lir.Frame}
       Lir.atState mem context frame.fn frame.label frame.pos frame.env callers := by
   cases frame; simp_all [Lir.atState]
 
-theorem arr_balance_ext_eq {H : Own.Heap} {e₁ e₂ : Nat → Nat}
+theorem arr_balance_ext_eq {H : Own.Heap nc} {e₁ e₂ : Nat → Nat}
     (h1 : Balance H e₁ []) (h2 : Balance H e₂ []) : e₁ = e₂ := by
   funext k
   have b1 := h1 k
@@ -357,7 +362,7 @@ theorem arr_balance_ext_eq {H : Own.Heap} {e₁ e₂ : Nat → Nat}
   simp only [refsIn, Nat.add_zero] at b1 b2
   omega
 
-theorem arr_evalArgs_bounded {H : Own.Heap} {ρ : Own.Env} {args : List Fir.Arg} {vs : List RVal}
+theorem arr_evalArgs_bounded {H : Own.Heap nc} {ρ : Own.Env} {args : List Fir.Arg} {vs : List RVal}
     (hb : Own.Plain.EnvBounded H.size ρ) (hev : Own.evalArgs ρ args = some vs) :
     ∀ v ∈ vs, Own.Plain.Bounded H.size v := by
   induction args generalizing vs with
@@ -393,14 +398,14 @@ theorem flowOkRep_of_allBoxed (tbl : Array Bool) :
       Fir.ShapeInfer.flowOkRep tbl σ τ = true
   | .arr e n, .arr e' n', h1, h2 => by
     simp only [Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true, beq_iff_eq] at h1 h2
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq]
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq]
     exact ⟨h1.1.trans h2.1.symm, flowOkRep_of_allBoxed tbl h1.2 h2.2⟩
   | .data d, .data d', h1, h2 => by
     simp only [Fir.ShapeInfer.shapeAllBoxed] at h1 h2
-    simp [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, h1, h2]
+    simp [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, h1, h2]
   | .inter a b, τ, h1, h2 => by
     simp only [Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true] at h1
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true]
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true]
     exact .inl (flowOkRep_of_allBoxed tbl h1.1 h2)
   | .any, .inter c d, h1, h2 | .irr, .inter c d, h1, h2 | .nat, .inter c d, h1, h2
   | .natLt _, .inter c d, h1, h2 | .word _, .inter c d, h1, h2 | .enum _, .inter c d, h1, h2
@@ -445,7 +450,7 @@ theorem valRepOk_allBoxed_of_flow {α : Type} {cert : Fir.Shape.ShapeCert} {rep 
       Fir.ShapeInfer.shapeAllBoxed tbl τ = true →
       ValRepOk cert rep σ v → AllBoxed rep v
   | .inter a b, τ, v, hflow, hbox, .inter ha hb => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at hflow
     rcases hflow with hfa | hfb
     · exact valRepOk_allBoxed_of_flow htbl hfa hbox ha
     · exact valRepOk_allBoxed_of_flow htbl hfb hbox hb
@@ -458,7 +463,7 @@ theorem valRepOk_allBoxed_of_flow {α : Type} {cert : Fir.Shape.ShapeCert} {rep 
   | .fn _ _, _, _, _, _, .fn hb => hb
   | .arr e n, .arr e' n', v, hflow, hbox, .arr hArr hk hElems => by
     simp only [Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true, beq_iff_eq] at hbox
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hflow
     exact .arr hArr (fun k' h => (hk k' h).trans (hflow.1.trans hbox.1)) fun x hx =>
       valRepOk_allBoxed_of_flow htbl hflow.2 hbox.2 (hElems x hx)
   | .arr e n, .inter c d, v, hflow, hbox, hrep => by
@@ -469,11 +474,11 @@ theorem valRepOk_allBoxed_of_flow {α : Type} {cert : Fir.Shape.ShapeCert} {rep 
   | .arr e n, .nat, v, hflow, _, hrep | .arr e n, .natLt _, v, hflow, _, hrep
   | .arr e n, .word _, v, hflow, _, hrep | .arr e n, .enum _, v, hflow, _, hrep
   | .arr e n, .data _, v, hflow, _, hrep | .arr e n, .fn _ _, v, hflow, _, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hflow
     exact valRepOk_allBoxed htbl hrep hflow.1
   | .data d, .data d', v, hflow, hbox, hrep => by
     simp only [Fir.ShapeInfer.shapeAllBoxed] at hbox
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hflow
     rcases hflow with rfl | ⟨h1, _⟩
     · exact valRepOk_allBoxed htbl hrep hbox
     · exact valRepOk_allBoxed htbl hrep h1
@@ -485,7 +490,7 @@ theorem valRepOk_allBoxed_of_flow {α : Type} {cert : Fir.Shape.ShapeCert} {rep 
   | .data d, .nat, v, hflow, _, hrep | .data d, .natLt _, v, hflow, _, hrep
   | .data d, .word _, v, hflow, _, hrep | .data d, .enum _, v, hflow, _, hrep
   | .data d, .fn _ _, v, hflow, _, hrep | .data d, .arr _ _, v, hflow, _, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, Bool.and_eq_true] at hflow
     exact valRepOk_allBoxed htbl hrep hflow.1
 termination_by σ τ => sizeOf σ + sizeOf τ
 
@@ -562,17 +567,17 @@ theorem flowOkRep_sound_rep {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepM
       ValRepOk cert rep σ v → ValRepOk cert rep τ v
   | .word _, .word _, _, _, _, .word hb => .word hb
   | .arr e n, .arr e' n', _, hle, hflow, .arr hArr hk hElems => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hflow
     exact .arr hArr (fun k' h => (hk k' h).trans hflow.1) fun x hx =>
       flowOkRep_sound_rep htbl hle hflow.2 (hElems x hx)
   | .arr _ _, .any, _, _, hflow, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
     exact .any (valRepOk_allBoxed htbl hrep hflow)
   | .data _, .any, _, _, hflow, hrep => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.shapeAllBoxed, Bool.and_true] at hflow
     exact .any (valRepOk_allBoxed htbl hrep hflow)
   | .inter a b, .any, _, _, hflow, .inter ha hb => by
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at hflow
     rcases hflow with hfa | hfb
     · exact flowOkRep_sound_rep htbl (ShapeLeRep.to_any a) hfa ha
     · exact flowOkRep_sound_rep htbl (ShapeLeRep.to_any b) hfb hb
@@ -634,7 +639,7 @@ theorem valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel 
   | .inter a b, ρ, τ, v, hle, h1, h2, .inter ha hb => by
     cases τ with
     | any =>
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at h1
+      simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at h1
       rcases h1 with h1a | h1b
       · exact valRepOk_flow2 htbl (ShapeLeRep.to_any a) h1a h2 ha
       · exact valRepOk_flow2 htbl (ShapeLeRep.to_any b) h1b h2 hb
@@ -651,7 +656,7 @@ theorem valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel 
   | .fn _ _, .inter a b, τ, v, hle, h1, h2, hrep
   | .arr _ _, .inter a b, τ, v, hle, h1, h2, hrep => by
     rw [flowOkRep_inter_right _ _ _ _ (by intro _ _ h; cases h), Bool.and_eq_true] at h1
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at h2
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at h2
     rcases h2 with h2a | h2b
     · exact valRepOk_flow2 htbl hle h1.1 h2a hrep
     · exact valRepOk_flow2 htbl hle h1.2 h2b hrep
@@ -677,7 +682,7 @@ theorem valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel 
     cases ρ with
     | inter a b =>
       rw [flowOkRep_inter_right _ _ _ _ (by intro _ _ h; cases h), Bool.and_eq_true] at h1
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at h2
+      simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at h2
       rcases h2 with h2a | h2b
       · exact valRepOk_flow2 htbl (ShapeLeRep.to_any (.data d)) h1.1 h2a hrep
       · exact valRepOk_flow2 htbl (ShapeLeRep.to_any (.data d)) h1.2 h2b hrep
@@ -690,7 +695,7 @@ theorem valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel 
     cases ρ with
     | inter a b =>
       rw [flowOkRep_inter_right _ _ _ _ (by intro _ _ h; cases h), Bool.and_eq_true] at h1
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at h2
+      simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at h2
       rcases h2 with h2a | h2b
       · exact valRepOk_flow2 htbl (ShapeLeRep.to_any (.arr e n)) h1.1 h2a hrep
       · exact valRepOk_flow2 htbl (ShapeLeRep.to_any (.arr e n)) h1.2 h2b hrep
@@ -703,12 +708,12 @@ theorem valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel 
     cases ρ with
     | inter a b =>
       rw [flowOkRep_inter_right _ _ _ _ (by intro _ _ h; cases h), Bool.and_eq_true] at h1
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at h2
+      simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at h2
       rcases h2 with h2a | h2b
       · exact valRepOk_flow2 htbl hle h1.1 h2a (.arr hArr hk hElems)
       · exact valRepOk_flow2 htbl hle h1.2 h2b (.arr hArr hk hElems)
     | arr e2 n2 =>
-      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at h1 h2
+      simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at h1 h2
       exact .arr hArr (fun k' h => (hk k' h).trans (h1.1.trans h2.1)) fun x hx =>
         valRepOk_flow2 htbl hle h1.2 h2.2 (hElems x hx)
     | any | irr | nat | natLt _ | word _ | enum _ | data _ | fn _ _ =>
@@ -743,7 +748,7 @@ theorem valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel 
     simp [ShapeLeRep] at hle
 termination_by σ ρ τ => sizeOf σ + sizeOf ρ + sizeOf τ
 
-theorem valRepOk_of_lit_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
+theorem valRepOk_of_lit_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {σ : Shape.Shape} {l : Lam.Lit}
     (h : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ (.lit l)) :
     RawW.ValRepOk cert (arrRepModel H addresses mem) σ (.lit l) := by
@@ -760,7 +765,7 @@ theorem valRepOk_of_lit_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
   | arr _ _ => cases h with | arr ha _ _ => simp [Fir.Shape.arrEnc, Fir.Val.asArr] at ha
   | inter _ _ iha ihb => cases h with | inter ha hb => exact .inter (iha ha) (ihb hb)
 
-theorem valRepOk_of_erased_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
+theorem valRepOk_of_erased_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {σ : Shape.Shape}
     (h : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ .erased) :
     RawW.ValRepOk cert (arrRepModel H addresses mem) σ .erased := by
@@ -772,7 +777,7 @@ theorem valRepOk_of_erased_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
   | arr _ _ => cases h with | arr ha _ _ => simp [Fir.Shape.arrEnc, Fir.Val.asArr] at ha
   | inter _ _ iha ihb => cases h with | inter ha hb => exact .inter (iha ha) (ihb hb)
 
-theorem valRepOk_of_nonArr_ctor0_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
+theorem valRepOk_of_nonArr_ctor0_valOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {σ : Shape.Shape} {c : Fir.CtorInfo}
     (hne : c.key ≠ .arr)
     (h : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ (.ctor c [])) :
@@ -813,9 +818,9 @@ theorem arrShape_wantFit_var {F : Fir.Program} {f : Nat} {fd : Fir.Fun} {H : Own
   | none => trivial
   | some sw =>
     have hle := (hparts.varsOk hfd hvw).2
-    exact WantFit_of_den_natLt hden hv hle
+    exact WantFit_of_den_natFit hden hv hle
 
-theorem arrShape_arg_valRepOk {F : Fir.Program} {H : Own.Heap} {addresses : AddressMap}
+theorem arrShape_arg_valRepOk {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry} {code : Own.Plain.Code}
     (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins code)
@@ -839,7 +844,97 @@ theorem arrShape_arg_valRepOk {F : Fir.Program} {H : Own.Heap} {addresses : Addr
     simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
     exact .irr (.atom rfl rfl)
 
-theorem arrShape_bind_update {F : Fir.Program} {H H' : Own.Heap}
+theorem FsRefines.flowOkRep_sound_rep {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel α}
+    {tbl : Array Bool} {fs fs0 : Fir.Shape.FunShapes} (href : FsRefines fs fs0)
+    (htbl : Fir.ShapeInfer.allBoxedTableOk cert tbl = true)
+    {a : Fir.Arg} {τ : Shape.Shape} {v : α}
+    (hle : ShapeLeRep (Fir.Shape.argShape fs a) τ)
+    (hfl : Fir.ShapeInfer.flowOkRep tbl (Fir.Shape.argShape fs0 a) τ = true)
+    (hv : ValRepOk cert rep (Fir.Shape.argShape fs0 a) v) :
+    ValRepOk cert rep τ v := by
+  rcases href.argShape_eq_or_natLt a with heq | ⟨k, hk, hle0⟩
+  · rw [heq] at hle
+    exact Array.flowOkRep_sound_rep htbl hle hfl hv
+  · rw [hk] at hle
+    have hbox : AllBoxed rep v := by
+      cases hσ : Fir.Shape.argShape fs0 a with
+      | any => rw [hσ] at hv; cases hv with | any hb => exact hb
+      | nat => rw [hσ] at hv; cases hv with | nat hb => exact hb
+      | natLt _ => rw [hσ] at hv; cases hv with | natLt hb => exact hb
+      | word _ => rw [hσ] at hv; cases hv with | word hb => exact hb
+      | _ => rw [hσ] at hle0; simp [Shape.Shape.le] at hle0
+    cases τ with
+    | any => exact .any hbox
+    | nat => exact .nat hbox
+    | natLt _ => exact .natLt hbox
+    | word _ => exact .word hbox
+    | _ => simp [ShapeLeRep] at hle
+
+theorem FsRefines.valRepOk_flow2 {α : Type} {cert : Fir.Shape.ShapeCert} {rep : RepModel α}
+    {tbl : Array Bool} {fs fs0 : Fir.Shape.FunShapes} (href : FsRefines fs fs0)
+    (htbl : Fir.ShapeInfer.allBoxedTableOk cert tbl = true)
+    {a : Fir.Arg} {ρ τ : Shape.Shape} {v : α}
+    (hle : ShapeLeRep (Fir.Shape.argShape fs a) τ)
+    (h1 : Fir.ShapeInfer.flowOkRep tbl (Fir.Shape.argShape fs0 a) ρ = true)
+    (h2 : Fir.ShapeInfer.flowOkRep tbl ρ τ = true)
+    (hv : ValRepOk cert rep (Fir.Shape.argShape fs0 a) v) :
+    ValRepOk cert rep τ v := by
+  rcases href.argShape_eq_or_natLt a with heq | ⟨k, hk, hle0⟩
+  · rw [heq] at hle
+    exact Array.valRepOk_flow2 htbl hle h1 h2 hv
+  · rw [hk] at hle
+    have hbox : AllBoxed rep v := by
+      cases hσ : Fir.Shape.argShape fs0 a with
+      | any => rw [hσ] at hv; cases hv with | any hb => exact hb
+      | nat => rw [hσ] at hv; cases hv with | nat hb => exact hb
+      | natLt _ => rw [hσ] at hv; cases hv with | natLt hb => exact hb
+      | word _ => rw [hσ] at hv; cases hv with | word hb => exact hb
+      | _ => rw [hσ] at hle0; simp [Shape.Shape.le] at hle0
+    cases τ with
+    | any => exact .any hbox
+    | nat => exact .nat hbox
+    | natLt _ => exact .natLt hbox
+    | word _ => exact .word hbox
+    | _ => simp [ShapeLeRep] at hle
+
+theorem codeOk_bind_arr_inv {F : Fir.Program} {cert : Fir.Shape.ShapeCert} {fs : Fir.Shape.FunShapes}
+    {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {k : Fir.Code}
+    (h : Fir.Shape.CodeOk F cert fs (.bind x (.prim (.arr op) args) k)) :
+    Fir.Shape.RhsOk F cert fs (.prim (.arr op) args) (fs.var x) ∧ Fir.Shape.CodeOk F cert fs k := by
+  generalize hc : Fir.Code.bind x (.prim (.arr op) args) k = c at h
+  cases h with
+  | bind hrhs hk => cases hc; exact ⟨hrhs, hk⟩
+  | caseNatBound hfact _ _ _ => cases hc; simp [Fir.Shape.natBoundOfPrim] at hfact
+  | _ => cases hc
+
+theorem FsRefines.var_arr_iff {fs fs0 : Fir.Shape.FunShapes} (href : FsRefines fs fs0)
+    (z : Fir.Var) (e : Shape.Shape) (len : Option Nat) :
+    fs.var z = .arr e len ↔ fs0.var z = .arr e len := by
+  rcases href.varEqOrNatLt z with heq | ⟨k, hk, hle⟩
+  · rw [heq]
+  · rw [hk]; constructor
+    · intro h; cases h
+    · intro h; rw [h] at hle; simp [Shape.Shape.le] at hle
+
+theorem FsRefines.argShape_arr_iff {fs fs0 : Fir.Shape.FunShapes} (href : FsRefines fs fs0)
+    (a : Fir.Arg) (e : Shape.Shape) (len : Option Nat) :
+    Fir.Shape.argShape fs a = .arr e len ↔ Fir.Shape.argShape fs0 a = .arr e len := by
+  rcases href.argShape_eq_or_natLt a with heq | ⟨k, hk, hle⟩
+  · rw [heq]
+  · rw [hk]; constructor
+    · intro h; cases h
+    · intro h; rw [h] at hle; simp [Shape.Shape.le] at hle
+
+theorem FsRefines.argShape_data_iff {fs fs0 : Fir.Shape.FunShapes} (href : FsRefines fs fs0)
+    (a : Fir.Arg) (d : Nat) :
+    Fir.Shape.argShape fs a = .data d ↔ Fir.Shape.argShape fs0 a = .data d := by
+  rcases href.argShape_eq_or_natLt a with heq | ⟨k, hk, hle⟩
+  · rw [heq]
+  · rw [hk]; constructor
+    · intro h; cases h
+    · intro h; rw [h] at hle; simp [Shape.Shape.le] at hle
+
+theorem arrShape_bind_update {F : Fir.Program} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f : Nat} {Γ Γ' : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
@@ -852,6 +947,10 @@ theorem arrShape_bind_update {F : Fir.Program} {H H' : Own.Heap}
     (hak : ArrKindsPreserved H H' addresses addresses' mem mem')
     (hlb : LiveBack H H')
     (hbnd : Own.Plain.EnvBounded H.size ownedEnv)
+    (hnextCode : ∃ fs : Fir.Shape.FunShapes,
+      FsRefines fs ((arrLayoutOf F).cert.fn f) ∧
+      ArrCodeOk F fs (sourceEnv.insert x logical) (Own.Plain.eraseCode k) ∧
+      Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fs (sourceEnv.insert x logical))
     (hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
       (((arrLayoutOf F).cert.fn f).var x) logical)
     (hrepOk : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H' addresses' mem')
@@ -860,8 +959,6 @@ theorem arrShape_bind_update {F : Fir.Program} {H H' : Own.Heap}
     (hden' : ∀ z v, z ≠ x → Γ'.avail z = true → ownedEnv.get? z = some v → ∃ w, Own.Proof.Den H' v w) :
     ArrShapeState F H' addresses' mem' f Γ' (sourceEnv.insert x logical) (ownedEnv.insert x value)
       sourceJoins ownedJoins k := by
-  have hcodeOk := before.codeOk
-  cases hcodeOk with | bind _ hkOk =>
   have hflows := before.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Bool.and_eq_true] at hflows
   have harrC := before.arrCode
@@ -876,11 +973,11 @@ theorem arrShape_bind_update {F : Fir.Program} {H H' : Own.Heap}
       | _ => simpa [Own.Plain.eraseCode, Raw.arrCodeConsistent] using harrC
     | arg _ | ctor _ _ | proj _ _ _ | call _ _ =>
       simpa [Own.Plain.eraseCode, Raw.arrCodeConsistent] using harrC
-  have hnswK : ∀ z, (Raw.switchOrSuccVars F.known (Own.Plain.eraseCode k) .leaf).contains z = true →
+  have hnswK : ∀ z, (Raw.nonNatSwitchVars F.known (Own.Plain.eraseCode k) .leaf).contains z = true →
       (arrLayoutOf F).varWidth f z = none := fun z hz =>
-    before.noSwitchRaw z (switchOrSuccVars_of_leaf F.known (Own.Plain.eraseCode k) _ z hz)
+    before.noSwitchRaw z (nonNatSwitchVars_of_leaf F.known (Own.Plain.eraseCode k) _ z hz)
   refine {
-    codeOk := hkOk
+    codeOk := hnextCode
     codeFlows := hflows.2
     arrCode := harrCk
     noSwitchRaw := hnswK
@@ -901,13 +998,17 @@ theorem arrShape_bind_update {F : Fir.Program} {H H' : Own.Heap}
     joinsImmRepOk := fun je hje z v hz himm =>
       ValRepOk_imm_irrel himm (before.joinsImmRepOk je hje z v hz himm) }
 
-theorem arrShape_bind_update_sameHeap {F : Fir.Program} {H : Own.Heap}
+theorem arrShape_bind_update_sameHeap {F : Fir.Program} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory}
     {f : Nat} {Γ Γ' : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code} {logical : Fir.Val} {value : Own.RVal}
     (before : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
       (.bind x rhs k))
+    (hnextCode : ∃ fs : Fir.Shape.FunShapes,
+      FsRefines fs ((arrLayoutOf F).cert.fn f) ∧
+      ArrCodeOk F fs (sourceEnv.insert x logical) (Own.Plain.eraseCode k) ∧
+      Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc fs (sourceEnv.insert x logical))
     (hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
       (((arrLayoutOf F).cert.fn f).var x) logical)
     (hrepOk : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem)
@@ -915,8 +1016,6 @@ theorem arrShape_bind_update_sameHeap {F : Fir.Program} {H : Own.Heap}
     (havailSub : ∀ z, z ≠ x → Γ'.avail z = true → Γ.avail z = true) :
     ArrShapeState F H addresses mem f Γ' (sourceEnv.insert x logical) (ownedEnv.insert x value)
       sourceJoins ownedJoins k := by
-  have hcodeOk := before.codeOk
-  cases hcodeOk with | bind _ hkOk =>
   have hflows := before.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Bool.and_eq_true] at hflows
   have harrC := before.arrCode
@@ -931,11 +1030,11 @@ theorem arrShape_bind_update_sameHeap {F : Fir.Program} {H : Own.Heap}
       | _ => simpa [Own.Plain.eraseCode, Raw.arrCodeConsistent] using harrC
     | arg _ | ctor _ _ | proj _ _ _ | call _ _ =>
       simpa [Own.Plain.eraseCode, Raw.arrCodeConsistent] using harrC
-  have hnswK : ∀ z, (Raw.switchOrSuccVars F.known (Own.Plain.eraseCode k) .leaf).contains z = true →
+  have hnswK : ∀ z, (Raw.nonNatSwitchVars F.known (Own.Plain.eraseCode k) .leaf).contains z = true →
       (arrLayoutOf F).varWidth f z = none := fun z hz =>
-    before.noSwitchRaw z (switchOrSuccVars_of_leaf F.known (Own.Plain.eraseCode k) _ z hz)
+    before.noSwitchRaw z (nonNatSwitchVars_of_leaf F.known (Own.Plain.eraseCode k) _ z hz)
   refine {
-    codeOk := hkOk
+    codeOk := hnextCode
     codeFlows := hflows.2
     arrCode := harrCk
     noSwitchRaw := hnswK
@@ -1007,7 +1106,7 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
      | .boxed => (arrRawTablesOf F P pairs).paramWidths callee 0 = []
      | .packed _ =>
        match op with
-       | .empty | .size => (arrRawTablesOf F P pairs).paramWidths callee 0 = []
+       | .empty | .size | .toLimbs | .ofLimbs => (arrRawTablesOf F P pairs).paramWidths callee 0 = []
        | _ => (arrRawTablesOf F P pairs).paramWidths callee 0 =
          (arrOpParamWidths k op).map (Option.map ArrayNative.x86ToSrcWidth)) ∧
     (arrRawTablesOf F P pairs).retWidth callee =
@@ -1033,16 +1132,38 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
     all_goals omega
   | packed pw =>
     cases op with
-    | toLimbs | ofLimbs => simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
+    | ofLimbs => simp [ArrayNative.arrStaticOpId] at hcid
+    | toLimbs =>
+      cases pw <;> simp [ArrayNative.arrStaticOpId, ArrayNative.toLimbsId] at hcid
+      subst callee
+      have hge : P.base.size ≤ ArrayNative.arrBase (layoutOf P) + 126 := by omega
+      rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
+      have hb : ArrayNative.arrBase (layoutOf P) = (layoutOf P).init + 3 := rfl
+      have h3 : ¬ (ArrayUniq.setUniqBase (layoutOf P) + 1 ≤ ArrayNative.arrBase (layoutOf P) + 126 ∧
+          ArrayNative.arrBase (layoutOf P) + 126 < ArrayUniq.setUniqBase (layoutOf P) + 5) := by
+        simp only [ArrayUniq.setUniqBase, Lir.FunId]; omega
+      dsimp only
+      refine ⟨?_, ?_⟩
+      · simp only [ArrayNative.runtimeParamWidths]
+        split
+        · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq, Lir.FunId] at hc; omega
+        · split
+          · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq, Lir.FunId] at hc; omega
+          · simp only [ArrayUniq.uniqRuntimeParamWidths]
+            split
+            · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact h3 hc
+            · rfl
+      · simp only [ArrayNative.runtimeRetWidth]
+        split
+        · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq, Lir.FunId] at hc; omega
+        · rfl
     | empty =>
       simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hcid; subst callee
       have hge : P.base.size ≤ ArrayNative.arrOpWrapperId (layoutOf P) 0 := by
         simp [ArrayNative.arrOpWrapperId]; omega
       rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
       simp [ArrayNative.arrOpWrapperId, ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth,
-        ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase, arrOpRetWidth,
-        show ¬ (ArrayNative.arrBase (layoutOf P) + 67 ≤ ArrayNative.arrBase (layoutOf P) + 15) by omega,
-        show ¬ ((layoutOf P).init + 110 ≤ (layoutOf P).init + 3 + 15) by omega]
+        ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase, arrOpRetWidth]
       all_goals
         split
         · omega
@@ -1055,9 +1176,7 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
         simp [ArrayNative.arrOpWrapperId]; omega
       rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
       simp [ArrayNative.arrOpWrapperId, ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth,
-        ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase, arrOpRetWidth,
-        show ¬ (ArrayNative.arrBase (layoutOf P) + 67 ≤ ArrayNative.arrBase (layoutOf P) + 15 + 2) by omega,
-        show ¬ ((layoutOf P).init + 110 ≤ (layoutOf P).init + 3 + 15 + 2) by omega]
+        ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase, arrOpRetWidth]
       all_goals
         split
         · omega
@@ -1073,8 +1192,7 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
           rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge] <;>
           subst callee <;>
           simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth,
-            ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase,
-            arrOpParamWidths, arrOpRetWidth, ArrayNative.x86ToSrcWidth] <;>
+            ArrayNative.arrBase, arrOpParamWidths, arrOpRetWidth, ArrayNative.x86ToSrcWidth] <;>
           (try omega)
 
 theorem arrSetUniq_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
@@ -1228,13 +1346,13 @@ theorem arr_inc_marker_step
   have hfit0 : WantFit ((arrLayoutOf F).varWidth source.fn dummy) (.lit (.nat 0)) := by
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
-    | some sw => exact ⟨0, rfl, sw.size_pos⟩
+    | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
   cases hwx : (arrLayoutOf F).varWidth source.fn x with
   | none =>
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (marker P.base.size dummy (.inc x 1)) uniqSets =
         .ok (.bind dummy (.fir (.call P.base.size [.var x, .lit (.nat 1)]))) :=
-      arrConsume_inc_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets hwx
+      arrConsume_inc_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hwx
     obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
     rw [hcons] at hcons'; cases hcons'
     have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1350,7 +1468,7 @@ theorem arr_inc_marker_step
     obtain ⟨n, rfl, _, _⟩ := RawValW.lit hraw
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (marker P.base.size dummy (.inc x 1)) uniqSets = .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
-      arrConsume_inc_raw P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets (by simp [hwx])
+      arrConsume_inc_raw P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true (by simp [hwx])
     obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
     rw [hcons] at hcons'; cases hcons'
     have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1431,13 +1549,13 @@ theorem arr_dec_marker_step
   have hfit0 : WantFit ((arrLayoutOf F).varWidth source.fn dummy) (.lit (.nat 0)) := by
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
-    | some sw => exact ⟨0, rfl, sw.size_pos⟩
+    | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
   cases hwx : (arrLayoutOf F).varWidth source.fn x with
   | none =>
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (marker P.base.size dummy (.dec x)) uniqSets =
         .ok (.bind dummy (.fir (.call (P.base.size + 1) [.var x]))) :=
-      arrConsume_dec_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets hwx (hkeep hwx)
+      arrConsume_dec_tagged P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hwx (hkeep hwx)
     obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
     rw [hcons] at hcons'; cases hcons'
     have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1539,7 +1657,7 @@ theorem arr_dec_marker_step
     obtain ⟨n, rfl, _, _⟩ := RawValW.lit hraw
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (marker P.base.size dummy (.dec x)) uniqSets = .ok (.bind dummy (.fir (.arg (.lit (.nat 0))))) :=
-      arrConsume_dec_raw P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets (by simp [hwx])
+      arrConsume_dec_raw P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true (by simp [hwx])
     obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
     rw [hcons] at hcons'; cases hcons'
     have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1593,7 +1711,7 @@ theorem arrRawTablesOf_freeLeaf_abi (F : Fir.Program) (P : Program) (pairs : Lis
 
 /-- A live cell bound to a value of packed array shape holds no reference: its elements are raw
 words (lane D; from the shape's representation invariant and the cell's header kind). -/
-theorem ValRepOk_packed_noRefs {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
+theorem ValRepOk_packed_noRefs {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1612,7 +1730,7 @@ theorem ValRepOk_packed_noRefs {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
   · rename_i hctor
     have hctorEq : b.ctor = Fir.arrInfo b.fields.length := by simpa using hctor
     have hkey : b.ctor.key = .arr := by rw [hctorEq]; rfl
-    obtain ⟨_, slot, _, _, ha, _, _, k', cap, xs, _, hac, hwords⟩ := hready.idle.live_arr hc hkey
+    obtain ⟨_, slot, _, _, ha, _, _, k', cap, xs, _, hac, hwords⟩ := hready.idle.live_arr hc hctorEq
     have hk' : k' = Raw.shapeElemKindToRt e.elemKind := LiveArrKind.eq_of_arrCell ha hac hK
     cases hkk : Raw.shapeElemKindToRt e.elemKind with
     | boxed => rw [hkk] at hpk; cases hpk
@@ -1674,11 +1792,11 @@ theorem arr_free_marker_step
   have hfit0 : WantFit ((arrLayoutOf F).varWidth source.fn dummy) (.lit (.nat 0)) := by
     cases h : (arrLayoutOf F).varWidth source.fn dummy with
     | none => trivial
-    | some sw => exact ⟨0, rfl, sw.size_pos⟩
+    | some sw => exact ⟨0, rfl, fun _ => sw.size_pos⟩
   have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
       (marker P.base.size dummy (.dec x)) uniqSets =
       .ok (.bind dummy (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))) :=
-    arrConsume_dec_free P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets hnone hdrop
+    arrConsume_dec_free P (layoutOf P) (arrLayoutOf F) source.fn dummy x uniqSets true hnone hdrop
   obtain ⟨actual, rest, hcons', hrem, pos⟩ := cursor.next head
   rw [hcons] at hcons'; cases hcons'
   have hdummyLt : dummy < Rt.Proof.supOf function := cursorRaw_bind_lt_supOf sourceLookup pos
@@ -1822,9 +1940,9 @@ section Actions
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
-private theorem arrShape_withCode {F : Fir.Program} {H : Own.Heap} {addresses : AddressMap}
+private theorem arrShape_withCode {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {c₁ c₂ : Own.Plain.Code}
@@ -1855,7 +1973,7 @@ private theorem ctx_release_avail_sub {Γ : Ctx}
     omega
   · exact .inr h4
 
-private theorem ctx_setImm_avail_ne {Γ : Ctx} {x z : Fir.Var} (hne : z ≠ x)
+theorem ctx_setImm_avail_ne {Γ : Ctx} {x z : Fir.Var} (hne : z ≠ x)
     (hz : (Γ.setImm x).avail z = true) : Γ.avail z = true := by
   simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.setImm, Own.Plain.Ctx.isImm,
     Own.Plain.Ctx.tokens, Own.Plain.Ctx.borrowed, Own.Plain.Ctx.isPbrw,
@@ -1941,14 +2059,32 @@ private theorem arr_dec_avail_sub {Γ Γ' : Ctx} {x : Fir.Var}
       rw [hw.brw, hw.epoch]; exact hepoch
     exact hw.avail (ctx_release_avail_sub he1 hz)
 
+/-- `Own.Plain.checkCode_bind` at any deep-uniqueness signatures: away from calls the binding
+step does not read them. -/
+theorem arr_checkCode_bind {Δ : JCtx} {Γ : Ctx} {x : Fir.Var} {r : Fir.Rhs} {k : Own.Plain.Code}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : Own.Plain.JUniq}
+    {allowUniqReset : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
+    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset false
+      duns retDun jDuns = .ok ())
+    (hr : r.isArrPrim = false := by rfl)
+    (hc : ∀ f args, r ≠ .call f args := by intro _ _ h; cases h) :
+    ∃ Γ', Own.Plain.bindCtx Γ x r borrows uniqs ctors = .ok Γ' ∧
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset false
+        duns retDun jDuns = .ok () := by
+  obtain ⟨Γ', hb, hk⟩ := Own.Plain.checkCode_bindStep h
+  rw [Own.Plain.bindStepN_false, Own.Plain.bindStep_duns_of_not_call hc,
+    Own.Plain.bindStep_eq_bindCtx _ _ _ _ _ _ hr] at hb
+  exact ⟨Γ', hb, hk⟩
+
 /-- **`.act (.inc x n) k`** on the certified RC array route. -/
 theorem arr_physical_inc
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} {n : Nat} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.act (.inc x n) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   obtain ⟨Γ', hinc, typed⟩ := Own.Plain.checkCode_inc before.typed
@@ -2001,14 +2137,16 @@ theorem arr_physical_inc
         (funcFirst bodies source.fn sourceFunction) function
         { source with rest := tail } afterF borrows uniqs retUniq priv rslots slotVals
         jUniqs (arrUniqSetsOf F bodies borrows uniqs) (uniqVars.erase x)
-        (!Own.Plain.mapHasEnsureUnique bodies) :=
+        (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
       ⟨state, typed, after,
         ⟨before.frame.lookup, cursor', words', raws', by rw [hsize]; exact before.frame.bounded,
           before.frame.compatible⟩,
         hshape', before.scope, hafterRun, hfused', before.noToList, before.joinsNoToList,
-        before.uok.inc hinc, before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+        before.uok.inc hinc, before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk,
+        before.projNotIn.of_inc hinc,
+        before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by rw [rset_inc hinc] at hs; exact hs)⟩
     exact ArrResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb ⟨mem', rfl, hak⟩ (by omega)
-      (next H' addresses external retUniq priv rslots slotVals jUniqs (uniqVars.erase x) live Γ' Δ
+      (next H' addresses external retUniq priv rslots slotVals jUniqs retDun jDuns (uniqVars.erase x) live Γ' Δ
         sourceEnv ownedEnv owned' lex ownedJoins sourceFunction function { source with rest := tail }
         afterF mem' context base bump limit regionBytes slots lists callers sourceLookup activation heap')
   · exact ArrResultAt.of_fails failed
@@ -2017,10 +2155,10 @@ theorem arr_physical_inc
 theorem arr_physical_dec
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.act (.dec x) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   obtain ⟨Γ', hdec, typed⟩ := Own.Plain.checkCode_dec before.typed
@@ -2102,68 +2240,35 @@ theorem arr_physical_dec
         (funcFirst bodies source.fn sourceFunction) function
         { source with rest := tail } afterF borrows uniqs retUniq priv rslots slotVals
         jUniqs (arrUniqSetsOf F bodies borrows uniqs) (uniqVars.erase x)
-        (!Own.Plain.mapHasEnsureUnique bodies) :=
+        (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
       ⟨state, typed, after,
         ⟨before.frame.lookup, cursor', words', raws', by rw [hsize]; exact before.frame.bounded,
           before.frame.compatible⟩,
         hshape', before.scope, hafterRun, hfused', before.noToList, before.joinsNoToList,
         before.uok.dec hdec,
-        before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk.dec, before.joinsDecsOk⟩
+        before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk.dec, before.joinsDecsOk,
+        before.projNotIn.of_dec hdec,
+        before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by rw [rset_dec hdec] at hs; exact hs)⟩
     exact ArrResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb ⟨mem', rfl, hak⟩ (by omega)
-      (next H' addresses external retUniq priv rslots slotVals jUniqs (uniqVars.erase x) live Γ' Δ
+      (next H' addresses external retUniq priv rslots slotVals jUniqs retDun jDuns (uniqVars.erase x) live Γ' Δ
         sourceEnv ownedEnv owned' lex ownedJoins sourceFunction function { source with rest := tail }
         afterF mem' context base bump limit regionBytes slots' lists' callers sourceLookup activation heap')
   · exact ArrResultAt.of_fails failed
-
-/-- **`.reset`** is rejected by `ArrayNative.consume` (`arrConsume_not_reuse`). -/
-theorem arr_physical_reset
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
-    {k : Own.Plain.Code} :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
-    roots lex ownedJoins sourceFunction function source target memory context base bump limit
-    regionBytes slots lists callers sourceLookup before heap
-  exfalso
-  obtain ⟨_, _, _, _, _, first, _, slotBase, _, _, _, cursor, _, _, _, _, _, _, _, _⟩ := before.layout
-  have hhead : source.rest = resetMarker P.base.size (slotBase + s) x
-      (heapCtorIndex F.ctors ctor.key) (Own.Plain.fieldsMask fields) uniq ::
-      Cfg.Proof.spine (skeleton P.base.size first k F.ctors slotBase) := cursor
-  obtain ⟨_, _, hcons, _, _⟩ := before.frame.cursor.next hhead
-  exact arrConsume_not_reuse hcons (isReuseOp_resetMarker ..)
-
-/-- **`.reuse`** is rejected by `ArrayNative.consume` (`arrConsume_not_reuse`). -/
-theorem arr_physical_reuse
-    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
-    {k : Own.Plain.Code} :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
-    roots lex ownedJoins sourceFunction function source target memory context base bump limit
-    regionBytes slots lists callers sourceLookup before heap
-  exfalso
-  obtain ⟨_, _, _, _, _, first, _, slotBase, _, _, _, cursor, _, _, _, _, _, _, _, _⟩ := before.layout
-  have hhead : source.rest = reuseMarker P.base.size x (slotBase + s)
-      (heapCtorIndex F.ctors ctor.key) uniq args ::
-      Cfg.Proof.spine (skeleton P.base.size first k F.ctors slotBase) := cursor
-  obtain ⟨_, _, hcons, _, _⟩ := before.frame.cursor.next hhead
-  exact arrConsume_not_reuse hcons (isReuseOp_reuseMarker ..)
 
 /-- **`.dropSlot s k`** releases slot `s` via unified `Gen.decArr`. -/
 theorem arr_physical_dropSlot
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {s : Nat} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.dropSlot s k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   obtain ⟨Γ', hdrop, typed⟩ := Own.Plain.checkCode_dropSlot before.typed
   have hdropInv : Γ.rset.contains s = true ∧ Γ'.rset = Γ.rset.erase s ∧
-      (∀ z, Γ'.avail z = true → Γ.avail z = true) ∧ ArrayUniq.UOk Γ' uniqVars := by
+      (∀ z, Γ'.avail z = true → Γ.avail z = true) ∧ ArrayUniq.UOk Γ' uniqVars ∧
+      ProjNotIn Γ' uniqVars := by
     unfold Own.Plain.Ctx.dropSlot at hdrop
     cases hc : Γ.rset.contains s with
     | false =>
@@ -2171,8 +2276,9 @@ theorem arr_physical_dropSlot
     | true =>
       simp only [hc, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hdrop
       subst hdrop
-      exact ⟨rfl, rfl, fun z hz => ctx_release_avail_sub before.owned.pre.epochs hz, before.uok⟩
-  obtain ⟨hscont, hΓ'rset, hΓ'avail, huok'⟩ := hdropInv
+      exact ⟨rfl, rfl, fun z hz => ctx_release_avail_sub before.owned.pre.epochs hz, before.uok,
+        before.projNotIn⟩
+  obtain ⟨hscont, hΓ'rset, hΓ'avail, huok', hpnu'⟩ := hdropInv
   obtain ⟨sv, H', slotVals', hsv, hev, state, hreach, hpriv⟩ :=
     Own.Plain.dropSlot_step before.owned hdrop
   obtain ⟨fd, scope, params, acc, nextB, first, lo, slotBase, lookup, range, layout, cursor,
@@ -2259,14 +2365,16 @@ theorem arr_physical_dropSlot
         { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
         afterF borrows uniqs retUniq priv (rslots.erase s) slotVals'
         jUniqs (arrUniqSetsOf F bodies borrows uniqs) uniqVars
-        (!Own.Plain.mapHasEnsureUnique bodies) :=
+        (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
       ⟨state, typed, afterLayout,
         ⟨before.frame.lookup, cursor', words', raws', by rw [hdropSize]; exact before.frame.bounded,
           before.frame.compatible⟩,
         hshape', before.scope, hafterRun, hfused', before.noToList, before.joinsNoToList,
-        huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk.dropSlot, before.joinsDecsOk⟩
+        huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk.dropSlot, before.joinsDecsOk, hpnu',
+        before.slotsNonArr.of_erase before.owned hlb (fun s' hne hs' => by
+          rw [hΓ'rset, Src.NatMap.contains, Src.NatMap.get?_erase, ite_eq_right hne] at hs'; exact hs')⟩
     exact ArrResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb ⟨mem', rfl, hak⟩ (by omega)
-      (next H' addresses external retUniq priv (rslots.erase s) slotVals' jUniqs uniqVars live Γ' Δ
+      (next H' addresses external retUniq priv (rslots.erase s) slotVals' jUniqs retDun jDuns uniqVars live Γ' Δ
         sourceEnv ownedEnv roots lex ownedJoins sourceFunction function
         { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
         afterF mem' context base bump limit regionBytes slots' lists' callers sourceLookup
@@ -2281,7 +2389,7 @@ section ScalarSteps
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 private theorem bindCtx_arg_avail {Γ Γ' : Ctx} {x : Fir.Var} {a : Fir.Arg}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ctors : List Lam.CtorInfo}
@@ -2353,15 +2461,15 @@ private theorem immArgs_avail_sub {Γ : Ctx} :
 theorem arr_argument_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} (arg : Fir.Arg) {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.arg arg) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.arg arg) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_bind_arg]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.arg arg) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -2372,7 +2480,7 @@ theorem arr_argument_result
       simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Own.Plain.rhsIn, Bool.and_eq_true,
         and_assoc] using before.scope
     obtain ⟨fresh, _, bodyScope⟩ := scope
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := arr_checkCode_bind before.typed
     obtain ⟨hargAvail, havailSub⟩ := bindCtx_arg_avail hbind
     have sourceArg : arg.eval sourceEnv = some logical :=
       Own.Plain.Result.ofOption_ok (by simpa only [Fir.evalRhs] using evaluation)
@@ -2385,11 +2493,14 @@ theorem arr_argument_result
       sourceLookup before.frame.lookup before.layout trivial
     -- Shape & representation soundness for `logical` and `value`
     have hparts := admission.arrLayoutParts
-    have hcodeOk := before.shape.codeOk
-    cases hcodeOk with | bind hrhsOk _ =>
+    obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+    have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+    cases hcodeOk with | bind hrhsOk hkOk =>
+    have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (fs.var x) logical :=
+      Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk evaluation
     have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
         (((arrLayoutOf F).cert.fn source.fn).var x) logical :=
-      Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk evaluation
+      Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
     have hdenRes : Own.Proof.Den H value logical := by
       cases arg with
       | var y =>
@@ -2409,10 +2520,10 @@ theorem arr_argument_result
     have hflows := before.shape.codeFlows
     simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Fir.ShapeInfer.rhsFlowsData,
       Bool.and_eq_true] at hflows
-    have hargLe : ShapeLeRep (Fir.Shape.argShape ((arrLayoutOf F).cert.fn source.fn) arg)
+    have hargLe : ShapeLeRep (Fir.Shape.argShape fs arg)
         (((arrLayoutOf F).cert.fn source.fn).var x) := by
-      have rec_le : ∀ {r τ}, Fir.Shape.RhsOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn source.fn)
-          r τ → r = .arg arg → ShapeLeRep (Fir.Shape.argShape ((arrLayoutOf F).cert.fn source.fn) arg) τ := by
+      have rec_le : ∀ {r τ}, Fir.Shape.RhsOk F (arrLayoutOf F).cert fs
+          r τ → r = .arg arg → ShapeLeRep (Fir.Shape.argShape fs arg) τ := by
         intro r τ hr hEq
         induction hr with
         | arg ha =>
@@ -2420,11 +2531,11 @@ theorem arr_argument_result
           exact ShapeLeRep.of_le (by cases ha with | var h => exact h | nat h => exact h | str => rfl | erased h => exact h)
         | weaken _ hle ih => exact ShapeLeRep.trans (ih hEq) (ShapeLeRep.of_le hle)
         | _ => cases hEq
-      exact rec_le hrhsOk rfl
+      exact ShapeLeRep.trans (rec_le hrhsOk rfl) (ShapeLeRep.of_le (href.var_le x))
     have hargRep := arrShape_arg_valRepOk before.shape lexicalArg hargAvail
     have hresRep : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
         (((arrLayoutOf F).cert.fn source.fn).var x) value :=
-      flowOkRep_sound_rep hparts.allBoxedOk hargLe hflows.1 hargRep
+      href.flowOkRep_sound_rep hparts.allBoxedOk hargLe hflows.1 hargRep
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (.bind x (.fir (.arg arg))) (arrUniqSetsOf F bodies borrows uniqs) =
         .ok (.bind x (.fir (.arg arg))) :=
@@ -2464,7 +2575,8 @@ theorem arr_argument_result
           (arrUniqSetsOf F bodies borrows uniqs) :=
         ⟨before.frame.lookup, ⟨rest, hrem, hcurAfter⟩, hWafter, hRafter, hbound',
           before.frame.compatible.bind x hvalCtor⟩
-      have hshape' := arrShape_bind_update_sameHeap before.shape hvalOk hresRep havailSub
+      have hshape' := arrShape_bind_update_sameHeap before.shape
+        ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩ hvalOk hresRep havailSub
       have hfused := arrConsumed_nonCmp_done before.frame.lookup before.frame.cursor head hcons
         (fun _ _ h => by cases h) (source.env.insert x value)
       have huok' : ArrayUniq.UOk Γ'
@@ -2477,10 +2589,14 @@ theorem arr_argument_result
           { source with rest := tail, env := source.env.insert x value } after
           borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
           (ArrayUniq.stepUniqBind uniqVars x (.arg arg) uniqs F.ctors)
-          (!Own.Plain.mapHasEnsureUnique bodies) :=
+          (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
         ⟨state, typed, continuation value, frame, hshape', bodyScope, afterRun, hfused,
           fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-          huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+          huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+          before.projNotIn.of_bindStep (r := .arg arg) (nc := false)
+            (projOf_none_of_fresh before.owned fresh).1 hbind,
+          before.slotsNonArr.of_rset_sub (fun s hs => by
+            rw [rset_bindStep (r := .arg arg) (nc := false) hbind] at hs; exact hs)⟩
       have refsAll : Own.Plain.SameRefs (owned' ++ slotVals) (roots ++ slotVals) :=
         Own.Plain.SameRefs.append refs (Own.Plain.SameRefs.refl slotVals)
       have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
@@ -2490,10 +2606,10 @@ theorem arr_argument_result
       exact ArrResultAt.prefix
         (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
         (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+        (Own.Plain.PrivPreserved.refl)
         (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
         (by omega)
-        (next H addresses external retUniq priv rslots slotVals jUniqs
+        (next H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
           (ArrayUniq.stepUniqBind uniqVars x (.arg arg) uniqs F.ctors) (live ++ [x]) Γ' Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins
           sourceFunction function { source with rest := tail, env := source.env.insert x value }
@@ -2507,15 +2623,15 @@ theorem arr_fieldless_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} (ctor : Fir.CtorInfo) (args : List Fir.Arg) (zero : ctor.arity = 0)
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_bind_ctor]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.ctor ctor args) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -2533,7 +2649,7 @@ theorem arr_fieldless_result
     have logicalEqual : Fir.Val.ctor ctor [] = logical := by
       simpa [Fir.evalRhs, Fir.evalArgs, zero] using evaluation
     subst logical
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := arr_checkCode_bind before.typed
     have hΓ : (if Own.Plain.ctor0Valid F.ctors ctor then Γ.setImmUniq x else Γ.setImm x) = Γ' := by
       simpa [Own.Plain.bindCtx, zero] using hbind
     subst hΓ
@@ -2541,7 +2657,7 @@ theorem arr_fieldless_result
         (if Own.Plain.ctor0Valid F.ctors ctor then Γ.setImmUniq x else Γ.setImm x)
         (sourceEnv.insert x (.ctor ctor [])) (ownedEnv.insert x (.ctor0 ctor)) roots lex Δ
         sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
-        jUniqs (!Own.Plain.mapHasEnsureUnique bodies) := by
+        jUniqs (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns := by
       cases hcv : Own.Plain.ctor0Valid F.ctors ctor with
       | true =>
         simp only [↓reduceIte]
@@ -2561,17 +2677,21 @@ theorem arr_fieldless_result
     rcases hcase with ⟨_, hactEq⟩ | ⟨hflF, _⟩
     · subst hactEq
       have hparts := admission.arrLayoutParts
-      have hcodeOk := before.shape.codeOk
-      cases hcodeOk with | bind hrhsOk _ =>
+      obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+      have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+      cases hcodeOk with | bind hrhsOk hkOk =>
+      have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+          (fs.var x) (.ctor ctor []) :=
+        Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk evaluation
       have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
           (((arrLayoutOf F).cert.fn source.fn).var x) (.ctor ctor []) :=
-        Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk evaluation
+        Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
       have hxTagged : (arrLayoutOf F).varWidth source.fn x = none := by
         cases hvw : (arrLayoutOf F).varWidth source.fn x with
         | none => rfl
         | some sw =>
           exfalso
-          obtain ⟨_, hc, _⟩ := ValOk_of_den_natLt (Own.Proof.den_ctor0 H ctor) hvalOk
+          obtain ⟨_, hc, _⟩ := ValOk_of_den_natFit (Own.Proof.den_ctor0 H ctor) hvalOk
             (hparts.varsOk sourceLookup hvw).2
           cases hc
       have hresRep : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
@@ -2606,7 +2726,8 @@ theorem arr_fieldless_result
           split at hz
           · exact ctx_setImmUniq_avail_ne hne hz
           · exact ctx_setImm_avail_ne hne hz
-        have hshape' := arrShape_bind_update_sameHeap before.shape hvalOk hresRep havailSub
+        have hshape' := arrShape_bind_update_sameHeap before.shape
+          ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩ hvalOk hresRep havailSub
         have hfused := arrConsumed_nonCmp_done before.frame.lookup before.frame.cursor head hcons
           (fun _ _ h => by cases h) (source.env.insert x (.ctor0 ctor))
         have huok' : ArrayUniq.UOk
@@ -2623,17 +2744,21 @@ theorem arr_fieldless_result
             function { source with rest := tail, env := source.env.insert x (.ctor0 ctor) } after
             borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
             (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor []) uniqs F.ctors)
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨state, typed, continuation (.ctor0 ctor), frame, hshape', bodyScope, afterRun, hfused,
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+            before.projNotIn.of_bindStep (r := .ctor ctor []) (borrows := borrows) (uniqs := uniqs) (nc := false)
+              (projOf_none_of_fresh before.owned fresh).1 hbind,
+            before.slotsNonArr.of_rset_sub (fun s hs => by
+              rw [rset_bindStep (r := .ctor ctor []) (borrows := borrows) (uniqs := uniqs) (nc := false) hbind] at hs; exact hs)⟩
         exact ArrResultAt.prefix
           (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
           (Own.Plain.ReachablePreserved.refl H external)
-          (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+          (Own.Plain.PrivPreserved.refl)
           (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
           (by omega)
-          (next H addresses external retUniq priv rslots slotVals jUniqs
+          (next H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
             (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor []) uniqs F.ctors) (live ++ [x])
             (if Own.Plain.ctor0Valid F.ctors ctor then Γ.setImmUniq x else Γ.setImm x) Δ
             (sourceEnv.insert x (.ctor ctor []))
@@ -2731,7 +2856,7 @@ private theorem cursorRaw_cmp_bools_or_fails
       · rcases withCoercedArgs_run lowered with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
         · have hlen := coerceArgs_length_eq hco
           rcases las with _ | ⟨la, _ | ⟨lb, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
-          simp [hbl, throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift, Except.bind,
+          simp [hbl, throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift,
             Except.map, Functor.map] at hk
         · cases hf
       · rcases withCoercedArgs_run lowered with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
@@ -2782,15 +2907,15 @@ theorem arr_scalar_prim_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} (op : Lam.Prim) (notArr : op.isArr = false) (args : List Fir.Arg)
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.prim op args) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.prim op args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_bind_prim]
   have scope : x ∉ live ∧ Own.Plain.rhsIn (Own.Plain.signatures F) live (.prim op args) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
@@ -2804,7 +2929,7 @@ theorem arr_scalar_prim_result
     obtain ⟨fresh, _, bodyScope⟩ := scope
     have pins := Own.Plain.checkBoolPins_sound
       (checkScopedProgram_ownedParts admission.scopedProgram).2.1
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed notArr
+    obtain ⟨Γ', hbind, typed⟩ := arr_checkCode_bind before.typed notArr
     have hbindS : Own.Plain.bindStep Γ x (.prim op args) borrows uniqs F.ctors = .ok Γ' :=
       (Own.Plain.bindStep_eq_bindCtx Γ x (.prim op args) borrows uniqs F.ctors notArr).trans hbind
     obtain ⟨u, hneed, hΓ⟩ := Own.Plain.except_bind_ok hbind
@@ -2840,11 +2965,13 @@ theorem arr_scalar_prim_result
       sourceLookup before.frame.lookup before.layout trivial
     -- Shape & representation soundness for `logical` and `value`
     have hparts := admission.arrLayoutParts
-    have hcodeOk := before.shape.codeOk
-    cases hcodeOk with | bind hrhsOk _ =>
+    obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+    obtain ⟨hrhsOk, hkNext⟩ := hco0.step_prim evaluation
+    have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (fs.var x) logical :=
+      Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk evaluation
     have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
         (((arrLayoutOf F).cert.fn source.fn).var x) logical :=
-      Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk evaluation
+      Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
     have hfitRes := arrShape_wantFit_var hparts sourceLookup den hvalOk
     have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
         (.bind x (.fir (.prim op args))) (arrUniqSetsOf F bodies borrows uniqs) =
@@ -3017,10 +3144,8 @@ theorem arr_scalar_prim_result
                 { source with rest := tail, env := source.env.insert x value }) ∨
           Sem.Fails (Lir.semStep (arrSourceStage P (arrRawSource config F P pairs) main ll))
             { mem := memory, ctx := context, stack := target :: callers } := by
-        cases hop : op with
-        | arr a => rw [hop] at notArr; cases notArr
-        | word w wop =>
-          subst hop
+        by_cases hword : ∃ w wop, op = .word w wop
+        · obtain ⟨w, wop, rfl⟩ := hword
           rcases CursorRaw.step_word_any (source := { source with rest := .bind x (.fir (.prim (.word w wop) args)) :: rest })
               before.frame.lookup pos before.frame.words before.frame.raws supply
               rfl real fullEffect hfitRes memory context callers with
@@ -3031,9 +3156,7 @@ theorem arr_scalar_prim_result
               arrConsumed_nonCmp_done before.frame.lookup before.frame.cursor head (by simpa [Own.immRhs] using hcons)
                 (fun op' _ h => by cases h; rfl) (source.env.insert x value)⟩
           · exact .inr (by rw [hinit]; exact failed)
-        | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd | natBeq | natBle | natBlt
-        | natLand | natLor | natXor | natShl | natShr | natPred =>
-          have hlen := arr_source_stage_len P (arrRawSource config F P pairs)
+        · have hlen := arr_source_stage_len P (arrRawSource config F P pairs)
           have hpow : (arrSourceStage P (arrRawSource config F P pairs) main ll).funcs[(arrTablesOf P pairs).natPow]? =
               some Rt.Procs.natPow := arrRaw_natPow hlen main ll
           have hgcd : (arrSourceStage P (arrRawSource config F P pairs) main ll).funcs[(arrTablesOf P pairs).natGcd]? =
@@ -3046,7 +3169,7 @@ theorem arr_scalar_prim_result
             | none => rfl
             | some sw =>
               exfalso
-              obtain ⟨n, hvalNat, _⟩ := ValOk_of_den_natLt den hvalOk (hparts.varsOk sourceLookup hvw).2
+              obtain ⟨n, hvalNat, _⟩ := ValOk_of_den_natFit den hvalOk (hparts.varsOk sourceLookup hvw).2
               have hresP := result
               unfold Own.primResult at hresP
               cases hna : Own.natArgs values with
@@ -3071,12 +3194,15 @@ theorem arr_scalar_prim_result
                       · simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hresP
                         rw [hvalNat] at hresP; cases hresP
                       · simp [Sem.Result.ofOption] at hresP
-          have hnotW : ∀ w o, op ≠ .word w o := by intro w o h; rw [hop] at h; cases h
-          have hnotA : ∀ o, op ≠ .arr o := by intro o h; rw [hop] at h; cases h
+          have hnotW : ∀ w o, op ≠ .word w o := fun w o h => hword ⟨w, o, h⟩
+          have hnotA : ∀ o, op ≠ .arr o := fun o h => by rw [h] at notArr; cases notArr
           rcases CursorRaw.step_prim_nonWord (source := { source with rest := .bind x (.fir (.prim op args)) :: rest })
               (arrTablesOf_boolsOk P pairs) hpow hgcd before.frame.lookup pos
               before.frame.words before.frame.raws supply rfl hnotW hnotA hcmpTagged real fullEffect
-              hfitRes memory context callers with
+              hfitRes (fun hc sw n hvw hv => by
+                obtain ⟨n', hn', hlt⟩ := ValOk_of_den_natLt den hvalOk
+                  (ArrLayout.checkedVar_false (L := arrLayoutOf F) hc hvw)
+                rw [hv] at hn'; cases hn'; exact hlt) memory context callers with
             ⟨_, ⟨charge, after, afterRun, trace, hcurAfter, hWafter, hRafter, hdone⟩ | failed⟩
           · refine .inl ⟨charge, after, afterRun,
               by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace,
@@ -3108,7 +3234,8 @@ theorem arr_scalar_prim_result
             ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x).avail z = true →
             Γ.avail z = true := fun z hne hz =>
           immArgs_avail_sub havail z (ctx_setImmUniq_avail_ne hne hz)
-        have hshape' := arrShape_bind_update_sameHeap before.shape hvalOk hresRep havailSub
+        have hshape' := arrShape_bind_update_sameHeap before.shape
+          ⟨fs, href, hkNext, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩ hvalOk hresRep havailSub
         have huok' : ArrayUniq.UOk
             ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x)
             (ArrayUniq.stepUniqBind uniqVars x (.prim op args) uniqs F.ctors) :=
@@ -3122,19 +3249,22 @@ theorem arr_scalar_prim_result
             { source with rest := tail, env := source.env.insert x value } after
             borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
             (ArrayUniq.stepUniqBind uniqVars x (.prim op args) uniqs F.ctors)
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨state, typed, continuation value, frame, hshape', bodyScope, afterRun, hfused,
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+            before.projNotIn.of_bindStep (projOf_none_of_fresh before.owned fresh).1
+              hbindS,
+            before.slotsNonArr.of_rset_sub (fun s hs => by rw [rset_bindStep hbindS] at hs; exact hs)⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
             context base bump limit regionBytes slots lists :=
           ⟨by rw [← holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
             heap.extent⟩
         exact ArrResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-          (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
+          (Own.Plain.PrivPreserved.refl)
           (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
           (by omega)
-          (next H addresses external retUniq priv rslots slotVals jUniqs
+          (next H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
             (ArrayUniq.stepUniqBind uniqVars x (.prim op args) uniqs F.ctors) (live ++ [x])
             ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x) Δ
             (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins
@@ -3249,10 +3379,12 @@ private theorem arr_pop_free_head_ge1 {mem : X86.Memory} {context base bump limi
   · intro c₁ c₂ a₁ a₂ ha₁ ha₂; exact h.free_disjoint c₁ c₂ a₁ a₂ (hmem_old c₁ a₁ ha₁) (hmem_old c₂ a₂ ha₂)
 
 /-- Execute a non-fieldless constructor allocation wrapper (`allocationWrapper`) on
-`UnifiedAllocatorReady`, also preserving `ArrKindsPreserved` across all prior live cells `< H.size`. -/
-theorem arr_alloc_ctor_wrapper_step
+`UnifiedAllocatorReady`, in either heap mode, also preserving `ArrKindsPreserved` across all prior
+live cells `< H.size`. The allocation step taken, the bytes it writes (the allocator's own and the
+fresh cell's) and the reserved slots it keeps are exposed for invariants of the untouched memory. -/
+theorem arr_alloc_ctor_wrapper_step'
     {lp : Lir.Program} {wrapper procedure destination : Nat} {env : Lir.Env}
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {ctor : Fir.CtorInfo} {fields : List RVal} {words : Nat → Lir.Word}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (hHok : HeapOk H)
@@ -3267,7 +3399,10 @@ theorem arr_alloc_ctor_wrapper_step
     (henv : ∀ i < ctor.arity, env[i]? = some (words i))
     (hvals : ∀ j v, fields[j]? = some v → valueWord addresses v = some (words j))
     (caller : Lir.Frame) (callers : List Lir.Frame) (hdest : caller.dsts = [destination]) :
-    (∃ address bump' mem' slots' lists',
+    (∃ address bump' mem' slots' lists' cls,
+      AllocStep bump lists cls address bump' lists' ∧
+      MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes address cls y) ∧
+      ReservedKept slots slots' ∧
       UnifiedAllocatorReady (H.alloc .rc { ctor, fields }).2 (placeAddr addresses H.size address)
         mem' (fun k => external k + refsIn k [(H.alloc .rc { ctor, fields }).1])
         context base bump' limit slots' lists' ∧
@@ -3446,10 +3581,11 @@ theorem arr_alloc_ctor_wrapper_step
       simpa only [mem', body, hlen] using hp
     have hstep : AllocStep bump lists cls s.address bump (Rt.Rc.Gen.popFree lists cls) :=
       Or.inl ⟨by simp [Rt.Rc.Gen.popFree, hlist], fun c hc => by simp [Rt.Rc.Gen.popFree, hc], rfl⟩
-    obtain ⟨slots', hready'⟩ := hready.install_fresh_cell hHok hstep hcls1 hclsMax hal'
+    obtain ⟨slots', hkept, hready'⟩ := hready.install_fresh_cell_kept hHok hstep hcls1 hclsMax hal'
       (.ctor hneArr hclassOf.symm hliveCtor) hfrAll hfieldsLive hbalAlloc
     have hak := hready.allocStep_arrKindsPreserved hstep hfrAll hliveBack
-    exact .inl ⟨s.address, bump, mem', slots', Rt.Rc.Gen.popFree lists cls, hready', hak, hstar⟩
+    exact .inl ⟨s.address, bump, mem', slots', Rt.Rc.Gen.popFree lists cls, cls, hstep, hfrAll,
+      hkept, hready', hak, hstar⟩
   | nil =>
     have hheadLoad : Lir.loadWord mem .w64 .zero (Rt.Rc.Gen.headAddress context cls) = some 0 := by
       rw [hheadEq]; rw [hlist] at hwh; simp [Lir.loadWord, hwh.read64]
@@ -3541,16 +3677,54 @@ theorem arr_alloc_ctor_wrapper_step
           | loc l => simpa [valueWord, placeAddr, Nat.ne_of_lt hbv] using hval)
         simpa only [mem', body, hlen] using hp
       have hstep : AllocStep bump lists cls bump next lists := Or.inr ⟨hlist, rfl, rfl, rfl⟩
-      obtain ⟨slots', hready'⟩ := hready.install_fresh_cell hHok hstep hcls1 hclsMax hal'
-        (.ctor hneArr hclassOf.symm hliveCtor) hfrAll hfieldsLive hbalAlloc
+      obtain ⟨slots', hkept, hready'⟩ := hready.install_fresh_cell_kept hHok hstep hcls1 hclsMax
+        hal' (.ctor hneArr hclassOf.symm hliveCtor) hfrAll hfieldsLive hbalAlloc
       have hak := hready.allocStep_arrKindsPreserved hstep hfrAll hliveBack
-      exact .inl ⟨bump, next, mem', slots', lists, hready', hak, hstar⟩
+      exact .inl ⟨bump, next, mem', slots', lists, cls, hstep, hfrAll, hkept, hready', hak, hstar⟩
     · have hfitFalse : Lir.Cond.holds .ule .w64 (bump + UInt64.ofNat (classBytes cls)) limit = false := by
         simp only [Lir.Cond.holds, truncate_w64, decide_eq_false_iff_not, UInt64.le_iff_toNat_le, hnextNat]
         omega
       have hshort := Rt.Rc.Gen.alloc_short mem context bump limit L cls 0 hLok hLcls
         hheadLoad hbumpLoad hlimLoad hcarry hfitFalse
       exact .inr (allocation_wrapper_failure hpos hsmall htag hshort hwrap hproc (caller :: callers))
+
+/-- Execute a non-fieldless constructor allocation wrapper (`allocationWrapper`) on
+`UnifiedAllocatorReady`, also preserving `ArrKindsPreserved` across all prior live cells `< H.size`. -/
+theorem arr_alloc_ctor_wrapper_step
+    {lp : Lir.Program} {wrapper procedure destination : Nat} {env : Lir.Env}
+    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {ctor : Fir.CtorInfo} {fields : List RVal} {words : Nat → Lir.Word}
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    (hHok : HeapOk H)
+    (hready : UnifiedAllocatorReady H addresses mem (fun k => external k + refsIn k fields)
+      context base bump limit slots lists)
+    (hpos : 0 < ctor.arity) (hsmall : ctor.arity ≤ Rt.maxFields) (htag : ctor.tag ≤ Rt.maxTag)
+    (hneArr : ctor.key ≠ .arr) (hlen : fields.length = ctor.arity)
+    (hnobj : ctor.nobj = ctor.arity) (hnsc : ctor.nscalar = 0)
+    (hshared : ctor.fieldKinds = List.replicate ctor.arity .shared)
+    (hwrap : lp.funcs[wrapper]? = some (allocationWrapper procedure ctor.arity))
+    (hproc : lp.funcs[procedure]? = some (Rt.Rc.Gen.alloc (CellLayout.ofFields ctor.arity ctor.tag)))
+    (henv : ∀ i < ctor.arity, env[i]? = some (words i))
+    (hvals : ∀ j v, fields[j]? = some v → valueWord addresses v = some (words j))
+    (caller : Lir.Frame) (callers : List Lir.Frame) (hdest : caller.dsts = [destination]) :
+    (∃ address bump' mem' slots' lists',
+      UnifiedAllocatorReady (H.alloc .rc { ctor, fields }).2 (placeAddr addresses H.size address)
+        mem' (fun k => external k + refsIn k [(H.alloc .rc { ctor, fields }).1])
+        context base bump' limit slots' lists' ∧
+      ArrKindsPreserved H (H.alloc .rc { ctor, fields }).2 addresses (placeAddr addresses H.size address)
+        mem mem' ∧
+      Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers } 1
+        { mem := mem', ctx := context,
+          stack := { caller with env := caller.env.insert destination address, dsts := [] } :: callers }) ∨
+    Sem.Reaches (Lir.semStep lp)
+      { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers }
+      1 (.resource .heap) := by
+  rcases arr_alloc_ctor_wrapper_step' hHok hready hpos hsmall htag hneArr hlen hnobj hnsc hshared
+      hwrap hproc henv hvals caller callers hdest with
+    ⟨address, bump', mem', slots', lists', _, _, _, _, hready', hak, hstar⟩ | hfail
+  · exact .inl ⟨address, bump', mem', slots', lists', hready', hak, hstar⟩
+  · exact .inr hfail
 
 private theorem arr_alloc_takeArgs_noPriv {Γ Γ₁ : Ctx} {ρo : Own.Env} {priv : Nat → Prop}
     (hpriv : ∀ l, priv l → ∀ x, Γ.avail x = true → ρo.get? x ≠ some (.loc l))
@@ -3614,13 +3788,14 @@ private theorem takeArgs_avail {Γ Γ₁ : Ctx} :
       · exact (Own.Plain.Ctx.takeArg_weaker hta).avail (takeArgs_avail ht y hm')
 
 private theorem args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
-    {fs : Fir.Shape.FunShapes} {ρ : Own.Env} {tbl : Array Bool}
+    {fs fs0 : Fir.Shape.FunShapes} {ρ : Own.Env} {tbl : Array Bool}
+    (href : FsRefines fs fs0)
     (htbl : Fir.ShapeInfer.allBoxedTableOk cert tbl = true) :
     ∀ {as : List Fir.Arg} {σs : List Shape.Shape} {vs : List Own.RVal},
       Fir.Shape.ArgsOk fs as σs →
-      Fir.ShapeInfer.argsFlowData tbl fs as σs = true →
+      Fir.ShapeInfer.argsFlowData tbl fs0 as σs = true →
       Own.evalArgs ρ as = some vs →
-      (∀ a v, a ∈ as → Own.evalArg ρ a = some v → ValRepOk cert rep (Fir.Shape.argShape fs a) v) →
+      (∀ a v, a ∈ as → Own.evalArg ρ a = some v → ValRepOk cert rep (Fir.Shape.argShape fs0 a) v) →
       ValsRepOk cert rep σs vs
   | [], [], [], .nil, _, _, _ => .nil
   | [], [], _ :: _, .nil, _, hev, _ => by simp [Own.evalArgs] at hev
@@ -3637,8 +3812,8 @@ private theorem args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : RepMod
         have hle : (Fir.Shape.argShape fs a).le σ = true := by
           cases ha with | var h => exact h | nat h => exact h | str => rfl | erased h => exact h
         exact .cons
-          (flowOkRep_sound htbl hle hflow.1 (hrep a v0 List.mem_cons_self hav))
-          (args_valRepOk_of_flow htbl hrest hflow.2 hvas
+          (href.flowOkRep_sound_rep htbl (ShapeLeRep.of_le hle) hflow.1 (hrep a v0 List.mem_cons_self hav))
+          (args_valRepOk_of_flow href htbl hrest hflow.2 hvas
             (fun b u hb hu => hrep b u (List.mem_cons_of_mem _ hb) hu))
 
 private theorem args_allBoxed_of_flow_any {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
@@ -3671,7 +3846,7 @@ section AllocStep
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 /-- **`.bind x (.ctor ctor args) k`** with `0 < ctor.arity` on the certified RC array route
 (via `CursorRaw.step_call` + `arr_alloc_ctor_wrapper_step`). -/
@@ -3679,15 +3854,15 @@ theorem arr_allocation_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} {ctor : Fir.CtorInfo} {args : List Fir.Arg} (positive : 0 < ctor.arity)
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, rhsScope, bodyScope⟩ := scopeFacts
@@ -3695,7 +3870,7 @@ theorem arr_allocation_result
   have argsArity : args.length = ctor.arity := by
     simp only [Own.Plain.rhsIn, Bool.and_eq_true, decide_eq_true_eq] at rhsScope
     exact rhsScope.1.1.1.1
-  obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+  obtain ⟨Γ', hbind, typed⟩ := arr_checkCode_bind before.typed
   have hbindOrig : Own.Plain.bindStep Γ x (.ctor ctor args) borrows uniqs F.ctors = .ok Γ' := hbind
   have nonzero : (ctor.arity == 0) = false := by simp; omega
   simp only [Own.Plain.bindCtx, nonzero, Bool.false_eq_true, ↓reduceIte] at hbind
@@ -3796,12 +3971,16 @@ theorem arr_allocation_result
       have tailEq : actualTail = tail := (List.cons.inj (actualHead.symm.trans bindingHead)).2
       subst actualTail
       have hparts := admission.arrLayoutParts
-      have hcodeOk := before.shape.codeOk
-      cases hcodeOk with | bind hrhsOk _ =>
+      obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+      have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+      cases hcodeOk with | bind hrhsOk hkOk =>
+      have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+          (fs.var x) (.ctor ctor logical) :=
+        Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk
+          (by rw [Fir.evalRhs_ctor, sourceArgs]; simp [Sem.Result.ofOption, logicalArity])
       have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
           (((arrLayoutOf F).cert.fn source.fn).var x) (.ctor ctor logical) :=
-        Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk
-          (by rw [Fir.evalRhs_ctor, sourceArgs]; simp [Sem.Result.ofOption, logicalArity])
+        Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
       have hdenNew : Own.Proof.Den allocated.2 allocated.1 (.ctor ctor logical) :=
         Own.Proof.den_alloc .rc H ctor den
       have hxTagged : (arrLayoutOf F).varWidth source.fn x = none := by
@@ -3809,7 +3988,7 @@ theorem arr_allocation_result
         | none => rfl
         | some sw =>
           exfalso
-          obtain ⟨_, hlit, _⟩ := ValOk_of_den_natLt hdenNew hvalOk (hparts.varsOk sourceLookup hvw).2
+          obtain ⟨_, hlit, _⟩ := ValOk_of_den_natFit hdenNew hvalOk (hparts.varsOk sourceLookup hvw).2
           rw [Own.Proof.alloc_fst] at hlit; cases hlit
       have hfitRes : WantFit ((arrLayoutOf F).varWidth source.fn x) allocated.1 := by
         rw [hxTagged]; trivial
@@ -3847,33 +4026,10 @@ theorem arr_allocation_result
           have := refs l; rw [refsIn_append] at this; omega
         have pre₁ := before.owned.pre.weaker weaker inv₁.roots hle
         have hpriv_vs := arr_alloc_takeArgs_noPriv before.owned.privNoVar ownArgs taken
-        have hloc_vs : ∀ l, pre₁.localPriv l → refsIn l fields = 0 := by
-          intro l hl
-          rcases hl with hpr | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hz⟩
-          · exact hpriv_vs l hpr
-          · obtain ⟨sv, hsv, hrc⟩ := pre₁.rsetOk s cls u hrs
-            have : sv = .loc l := Option.some.inj (hsv.symm.trans hsl); subst this
-            rcases hrc with ⟨hc0, _⟩ | ⟨l', _, hEq', _, _, _, _, _, hrefs⟩
-            · cases hc0
-            · cases hEq'
-              have hrefs0 : refsIn l (roots ++ slotVals) = 1 := by
-                obtain ⟨sv', hsv', hrc'⟩ := before.owned.rsetOk s cls u (by rw [← weaker.rset]; exact hrs)
-                have : sv' = .loc l := Option.some.inj (hsv'.symm.trans hsl); subst this
-                rcases hrc' with ⟨hc0, _⟩ | ⟨l'', _, hEq'', _, _, _, _, _, hr0⟩
-                · cases hc0
-                · cases hEq''; exact hr0
-              rw [refsIn_append, refs l, refsIn_append] at hrefs0; rw [refsIn_append] at hrefs; omega
-          · obtain ⟨_, u', hu', hvu⟩ := pre₁.uniqOk z huz
-            have : u' = .loc l := Option.some.inj (hu'.symm.trans hz); subst this
-            obtain ⟨_, _, _, _, hrefs⟩ := hvu
-            have hrefs0 : refsIn l (roots ++ slotVals) = 1 := by
-              obtain ⟨_, u'', hu'', hvu0⟩ := before.owned.uniqOk z (weaker.isUniq z huz)
-              have : u'' = .loc l := Option.some.inj (hu''.symm.trans hz); subst this
-              obtain ⟨_, _, _, _, hr0⟩ := hvu0; exact hr0
-            rw [refsIn_append, refs l, refsIn_append] at hrefs0; rw [refsIn_append] at hrefs; omega
+        have hloc_vs : ∀ l, pre₁.localPriv l → refsIn l fields = 0 :=
+          Own.Plain.taken_avoids_localPriv before.owned weaker inv₁.roots refs hpriv_vs
         have hprivLoc : Own.Plain.PrivPreserved H allocated.2 pre₁.localPriv :=
-          Own.Plain.PrivPreserved.alloc (fun l hl => (pre₁.localPriv_facts hl).1)
-            (fun l hl => (pre₁.localPriv_facts hl).2) hloc_vs
+          Own.Plain.PrivPreserved.alloc pre₁.localPriv_closed hloc_vs
         have hpresDen : ∀ v w, Own.Proof.Den H v w → Own.Proof.Den allocated.2 v w :=
           fun _ _ hd => hd.ext (Own.Proof.Ext.alloc .rc H { ctor, fields })
         have pre₂ := pre₁.transport hpresDen (fun v hv => hv.alloc _) hreach
@@ -3904,13 +4060,16 @@ theorem arr_allocation_result
           exact ⟨{ ctor, fields }, hcell', by omega, hedge', by simp [refsIn, hown0]⟩
         have hnoPrivNew : ∀ l, pre₂.localPriv l → allocated.1 ≠ .loc l := fun l hl hEq => by
           rw [Own.Proof.alloc_fst] at hEq; cases hEq
-          have := (pre₁.localPriv_facts hl).1; omega
+          have := (pre₁.localPriv_closed.1 _ (pre₁.localPrivK_of_privPreserved pre₂ hprivLoc hl)); omega
         have state : Own.Plain.OwnedState (Own.Plain.signatures F) allocated.2 external (live ++ [x])
-            (Γ₁.addUniqOwn x) (sourceEnv.insert x (.ctor ctor logical))
+            ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) (allocated.1 :: owned₁) lex Δ sourceJoins ownedJoins
             borrows uniqs retUniq F.ctors F.known priv rslots slotVals
-            jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
-          pre₂.bindUniqOwned fresh hdenNew hbal' huniqNew hnoPrivNew
+            jUniqs (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
+          (pre₂.bindUniqOwned fresh hdenNew hbal' huniqNew hnoPrivNew).markDun (fun hd =>
+            ⟨by simp [Own.Plain.Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+              Own.Plain.DunVal.of_alloc_fields hbal' huniqNew
+                (before.owned.pre.allDun_fields ownArgs hd)⟩)
         -- Build `ValRepOk` for the freshly allocated constructor cell
         have hlb := LiveBack.of_alloc H .rc { ctor, fields }
         have hliveFwd : ∀ l' r0 m b, l' < H.size → H.cell? l' = some (.live r0 m b) →
@@ -3945,12 +4104,12 @@ theorem arr_allocation_result
           have hflRhs := hflows.1
           -- Extract what `RhsOk` tells us about `.ctor ctor args`
           have hctorShape : ∀ {r τ},
-              Fir.Shape.RhsOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn source.fn) r τ →
+              Fir.Shape.RhsOk F (arrLayoutOf F).cert fs r τ →
               r = .ctor ctor args →
               τ = .any ∨
               (∃ d D fl, τ = .data d ∧ (arrLayoutOf F).cert.data? d = some D ∧
                 (ctor.key, fl) ∈ D.ctors ∧
-                Fir.Shape.ArgsOk ((arrLayoutOf F).cert.fn source.fn) args fl) ∨
+                Fir.Shape.ArgsOk fs args fl) ∨
               (∃ σ₁ σ₂, τ = .fn σ₁ σ₂) := by
             intro r τ hr hEq
             induction hr with
@@ -3973,10 +4132,14 @@ theorem arr_allocation_result
                 | _ => simp [Shape.Shape.le] at hle
             | _ => cases hEq
           rcases hctorShape hrhsOk rfl with hAny | ⟨d, D, fl, hData, hD, hmem, hargsOk⟩ | ⟨σ₁, σ₂, hFn⟩
-          · rw [hAny] at hflRhs ⊢
+          · have hAny0 : ((arrLayoutOf F).cert.fn source.fn).var x = .any :=
+              (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
+            rw [hAny0] at hflRhs ⊢
             exact .any (.ctor hnoArrNew hctorNew
               (args_allBoxed_of_flow_any hparts.allBoxedOk hflRhs ownArgs hargRep'))
-          · rw [hData] at hflRhs ⊢
+          · have hData0 : ((arrLayoutOf F).cert.fn source.fn).var x = .data d :=
+              (href.var_eq_of_not_natLt x (fun _ h => by rw [hData] at h; cases h)).symm.trans hData
+            rw [hData0] at hflRhs ⊢
             have hcf : Fir.Shape.ctorFields D ctor.key = some fl := by
               unfold Fir.Shape.ctorFields
               cases hf : D.ctors.find? (·.1 == ctor.key) with
@@ -3991,16 +4154,19 @@ theorem arr_allocation_result
                 simp [heqFl]
             simp only [hD, Option.bind_some, hcf] at hflRhs
             exact .data hD hmem hnoArrNew hctorNew
-              (args_valRepOk_of_flow hparts.allBoxedOk hargsOk hflRhs ownArgs hargRep')
-          · rw [hFn] at hflRhs ⊢
+              (args_valRepOk_of_flow href hparts.allBoxedOk hargsOk hflRhs ownArgs hargRep')
+          · have hFn0 : ((arrLayoutOf F).cert.fn source.fn).var x = .fn σ₁ σ₂ :=
+              (href.var_eq_of_not_natLt x (fun _ h => by rw [hFn] at h; cases h)).symm.trans hFn
+            rw [hFn0] at hflRhs ⊢
             exact .fn (.ctor hnoArrNew hctorNew
               (args_allBoxed_of_flow_any hparts.allBoxedOk hflRhs ownArgs hargRep'))
         have havailSub : ∀ z, z ≠ x → (Γ₁.addUniqOwn x).avail z = true → Γ.avail z = true :=
           fun z hne hz => weaker.avail (ctx_addUniqOwn_avail_ne hne hz)
         have hshape' : ArrShapeState F allocated.2 (placeAddr addresses H.size address) mem'
-            source.fn (Γ₁.addUniqOwn x) (sourceEnv.insert x (.ctor ctor logical))
+            source.fn ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) sourceJoins ownedJoins k :=
           arrShape_bind_update before.shape heap.ready heap.ordered hak hlb before.lexical.2.2.2.1
+            ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩
             hvalOk hresRep havailSub (fun z v hne ha hz => by
               obtain ⟨v', w', hv', _, hdw⟩ := state.den z ha
               rw [Src.NatMap.get?_insert_ne _ _ hne] at hv'
@@ -4024,21 +4190,25 @@ theorem arr_allocation_result
             slots' lists' :=
           ⟨hready'', Own.Rc.heapOk_alloc heap.ordered hbodyOrd,
             heap.compatible.alloc hbodyOk, heap.extent⟩
-        have huok' : ArrayUniq.UOk (Γ₁.addUniqOwn x)
+        have huok' : ArrayUniq.UOk ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args))
             (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors) :=
           before.uok.bindStep hbindOrig (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
         have activation : ArrActivation F P pairs lp allocated.2 (placeAddr addresses H.size address)
-            mem' external (live ++ [x]) (Γ₁.addUniqOwn x) Δ
+            mem' external (live ++ [x]) ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) Δ
             (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x allocated.1)
             (allocated.1 :: owned₁) lex sourceJoins ownedJoins k
             (funcFirst bodies source.fn sourceFunction) function
             { source with rest := tail, env := source.env.insert x allocated.1 } after
             borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
             (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors)
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨state, typed, actualLayout, hframe', hshape', bodyScope, afterRun, hfused',
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+            before.projNotIn.of_bindStep (projOf_none_of_fresh before.owned fresh).1
+              hbindOrig,
+            before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
+              rw [rset_bindStep hbindOrig] at hs; exact hs)⟩
         have htrace : Sem.Star (Lir.semStep lp)
             { mem := memory, ctx := context, stack := target :: callers } (0 + (1 + 1) + 0)
             { mem := mem', ctx := context, stack := after :: callers } := by
@@ -4050,8 +4220,8 @@ theorem arr_allocation_result
         exact ArrResultAt.prefix htrace hreach (hprivLoc.mono (fun _ h => Or.inl h)) hhist hlb
           ⟨mem', rfl, hak⟩ (by omega)
           (next allocated.2 (placeAddr addresses H.size address) external retUniq priv rslots slotVals
-            jUniqs (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors)
-            (live ++ [x]) (Γ₁.addUniqOwn x) Δ (sourceEnv.insert x (.ctor ctor logical))
+            jUniqs retDun jDuns (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors)
+            (live ++ [x]) ((Γ₁.addUniqOwn x).markDun x (Γ.allDun args)) Δ (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x allocated.1) (allocated.1 :: owned₁) lex ownedJoins sourceFunction
             function { source with rest := tail, env := source.env.insert x allocated.1 } after
             mem' context base bump' limit regionBytes slots' lists' callers sourceLookup
@@ -4070,7 +4240,7 @@ end AllocStep
 
 /-! ## Section 5: Projection (`.proj y key i`) via `CursorRaw.step_proj` -/
 
-private theorem arr_proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Own.Heap} {K : Lam.Known}
+private theorem arr_proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Own.Heap nc} {K : Lam.Known}
     {parent v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal}
     (himm : Own.Plain.ImmVal parent) (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
     Own.Plain.ImmUniq ctors v := by
@@ -4094,40 +4264,7 @@ private theorem arr_proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : O
         have : v = .lit (.nat n) := by simpa using hm
         subst this; exact ⟨(fun _ h => by cases h), trivial⟩
 
-private theorem arr_proj_asCtor_field_noPriv {H : Own.Heap} {K : Lam.Known} {priv : Nat → Prop}
-    (he : ∀ l, priv l → Own.Rc.edgeCount H l = 0) {parent v : Own.RVal} {key : Key.CtorKey}
-    {fields : List Own.RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
-    ∀ l, priv l → v ≠ .loc l := by
-  intro l hl hEq; subst hEq
-  cases parent with
-  | loc k =>
-    cases hk : H.cell? k with
-    | none => simp [Own.RVal.asCtor, hk] at hc
-    | some cell =>
-      cases cell with
-      | dead => simp [Own.RVal.asCtor, hk] at hc
-      | live rc m b =>
-        have hbf : b.fields = fields :=
-          (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor, hk] using hc))).2
-        rw [← hbf] at hm
-        exact Own.Rc.fields_avoid (he l hl) hk hm
-  | lit lit =>
-    cases lit with
-    | str _ => simp [Own.RVal.asCtor] at hc
-    | nat n =>
-      cases n with
-      | zero =>
-        cases hk : K.natZero <;> simp [Own.RVal.asCtor, hk] at hc
-        obtain ⟨rfl, rfl⟩ := hc; simp at hm
-      | succ n =>
-        cases hk : K.natSucc <;> simp [Own.RVal.asCtor, hk] at hc
-        obtain ⟨rfl, rfl⟩ := hc; simp at hm
-  | ctor0 c =>
-    have hbf : [] = fields := (Prod.mk.inj (Option.some.inj (by simpa [Own.RVal.asCtor] using hc))).2
-    rw [← hbf] at hm; simp at hm
-  | erased => simp [Own.RVal.asCtor] at hc
-
-private theorem valsRepOk_get {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal} :
+theorem valsRepOk_get {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal} :
     ∀ {fl : List Shape.Shape} {fs : List Own.RVal},
       ValsRepOk cert rep fl fs →
       ∀ {i : Nat} {σ : Shape.Shape} {v : Own.RVal},
@@ -4143,21 +4280,21 @@ section ProjStep
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 /-- **`.bind x (.proj y key i) k`** on the certified RC array route (via `CursorRaw.step_proj`). -/
 theorem arr_projection_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} (y : Fir.Var) (key : Key.CtorKey) (i : Nat) {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.proj y key i) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.proj y key i) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_bind_proj]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.proj y key i) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -4169,7 +4306,7 @@ theorem arr_projection_result
         and_assoc] using before.scope
     obtain ⟨fresh, hyLive, bodyScope⟩ := scope
     have hyx : y ≠ x := fun h => fresh (h ▸ hyLive)
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := arr_checkCode_bind before.typed
     have hbindOrig : Own.Plain.bindStep Γ x (.proj y key i) borrows uniqs F.ctors = .ok Γ' := hbind
     obtain ⟨u, hneed, hΓ⟩ := Own.Plain.except_bind_ok hbind
     have hΓ := Own.Plain.except_pure_ok hΓ
@@ -4208,7 +4345,7 @@ theorem arr_projection_result
         have state : Own.Plain.OwnedState (Own.Plain.signatures F) H external (live ++ [x]) Γnext
             (sourceEnv.insert x logical) (ownedEnv.insert x value) roots lex Δ sourceJoins ownedJoins
             borrows uniqs retUniq F.ctors F.known priv rslots slotVals
-            jUniqs (!Own.Plain.mapHasEnsureUnique bodies) := by
+            jUniqs (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns := by
           dsimp only [Γnext]
           cases immediateY : Γ.isImm y with
           | true =>
@@ -4228,19 +4365,26 @@ theorem arr_projection_result
               obtain ⟨parent, parentLookup, hreach⟩ := before.owned.pbrwOk y pbrwY
               have : parent = vy := Option.some.inj (parentLookup.symm.trans hvy); subst this
               exact (before.owned.pre.bindPbrw fresh den (hreach.asCtor_field hview hm)
-                before.owned.counts (arr_proj_asCtor_field_noPriv before.owned.privNoEdge hview hm)).setProj
+                before.owned.counts (Own.Plain.asCtor_field_noPriv before.owned.privClosed hview hm
+                  (fun l hl h => before.owned.privNoVar l hl y available (h ▸ hvy)))).setProj
                 hxlive hylive' hvy' hview hget hvx'
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
               exact (before.owned.pre.bindBorrow fresh den (Own.Plain.BorrowVal.asCtor_field hview hm)
+                (Own.Plain.asCtor_field_noPriv before.owned.privClosed hview hm
+                  (fun l hl h => before.owned.privNoVar l hl y available (h ▸ hvy)))
                 before.owned.counts).setProj hxlive hylive' hvy' hview hget hvx'
-        -- Prove `hyTagged`, `hfitRes`, `hvalOk`, `hresRep`, and the two-branch `hproj` for `CursorRaw.step_proj`!
+        -- Prove `hfitRes`, `hvalOk`, `hresRep`, and the two-branch `hproj` for `CursorRaw.step_proj`!
         have hparts := admission.arrLayoutParts
-        have hcodeOk := before.shape.codeOk
-        cases hcodeOk with | bind hrhsOk _ =>
+        obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+        have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+        cases hcodeOk with | bind hrhsOk hkOk =>
+        have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+            (fs.var x) logical :=
+          Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk evaluation
         have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
             (((arrLayoutOf F).cert.fn source.fn).var x) logical :=
-          Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk evaluation
+          Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
         have hfitRes := arrShape_wantFit_var hparts sourceLookup den hvalOk
         have hcons : ArrayNative.consume P (layoutOf P) (arrLayoutOf F) source.fn
             (.bind x (.proj y key' i)) (arrUniqSetsOf F bodies borrows uniqs) =
@@ -4255,33 +4399,6 @@ theorem arr_projection_result
           rw [before.frame.lookup] at hfd'; cases hfd'
           exact Rt.Proof.instr_live hblk' hbody y (by simp [Cfg.Check.rhsVars])
         have hvySrc : source.env.get? y = some vy := before.lexical.1 y vy hvy
-        have hyTagged : (arrLayoutOf F).varWidth source.fn y = none := by
-          by_cases hns : F.known.natSucc = some key'
-          · apply before.shape.noSwitchRaw y
-            have hmem : (Src.NatSet.insert .leaf y).contains y = true := by
-              simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_self]
-            have hstep := switchOrSuccVars_mono F.known (Own.Plain.eraseCode k) (Src.NatSet.insert .leaf y) y hmem
-            simpa [Own.Plain.eraseCode, Raw.switchOrSuccVars, hns] using hstep
-          · cases hvw : (arrLayoutOf F).varWidth source.fn y with
-            | none => rfl
-            | some sw =>
-              exfalso
-              obtain ⟨n, rfl, _⟩ := ValOk_of_den_natLt hdy (before.shape.envOk y wy hwy)
-                (hparts.varsOk sourceLookup hvw).2
-              cases n with
-              | zero =>
-                simp only [Own.RVal.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hview
-                obtain ⟨_, -, -, rfl⟩ := hview; simp at hget
-              | succ n =>
-                simp only [Own.RVal.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hview
-                obtain ⟨_, hns', rfl, _⟩ := hview
-                exact hns hns'
-        have hyNotOm : ¬ OmitW ((arrLayoutOf F).varWidth source.fn)
-            (Rt.Proof.Fused (arrTablesOf P pairs) function) y := by
-          rintro (hf | hr)
-          · exact hyNotFused hf
-          · simp [hyTagged] at hr
-        obtain ⟨wyW, hvwY, hρy⟩ := before.frame.words.word hvySrc hyNotOm
         -- Build `hproj`, `hvalCtor`, `hvalBnd`, and `hresRep`
         have hprojAndProps :
             (((arrRawTablesOf F P pairs).base.known.natSucc = some key' ∧ i = 0 ∧
@@ -4327,10 +4444,12 @@ theorem arr_projection_result
                   | live rc m bd =>
                     simp only [hcl, Option.some.injEq, Prod.mk.injEq] at hview
                     obtain ⟨rfl, _⟩ := hview
-                    rcases (heap.compatible ℓ rc m bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
+                    rcases (heap.compatible ℓ rc m bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩ | ⟨nb, hnatBd, _⟩
                     · have hnn := hcok.notNat
                       simp [Rt.Lower.isNatKey, arrTablesOf_known, hknownEq, hns] at hnn
                     · rw [harrBd] at hns
+                      exact absurd ((congrArg Lam.Known.natSucc hknownEq).trans hns) admission.noArrNatSucc
+                    · rw [hnatBd] at hns
                       exact absurd ((congrArg Lam.Known.natSucc hknownEq).trans hns) admission.noArrNatSucc
             obtain ⟨n, rfl, rfl, rfl⟩ := hvyNat
             have hlogNat : logical = .lit (.nat n) :=
@@ -4339,6 +4458,27 @@ theorem arr_projection_result
             refine ⟨.inl ⟨by rw [arrRawTablesOf_base, arrTablesOf_known, hknownEq]; exact hns, rfl,
               n, hvySrc, rfl⟩, trivial, trivial, valRepOk_of_lit_valOk hvalOk⟩
           · -- Dynamic heap constructor cell projection (`vy = .loc ℓ`, `bd.ctor.key = key' ≠ .arr`)
+            have hyTagged : (arrLayoutOf F).varWidth source.fn y = none := by
+              cases hvw : (arrLayoutOf F).varWidth source.fn y with
+              | none => rfl
+              | some sw =>
+                exfalso
+                obtain ⟨n, rfl, _⟩ := ValOk_of_den_natFit hdy (before.shape.envOk y wy hwy)
+                  (hparts.varsOk sourceLookup hvw).2
+                cases n with
+                | zero =>
+                  simp only [Own.RVal.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hview
+                  obtain ⟨_, -, -, rfl⟩ := hview; simp at hget
+                | succ n =>
+                  simp only [Own.RVal.asCtor, Option.map_eq_some_iff, Prod.mk.injEq] at hview
+                  obtain ⟨_, hns', rfl, _⟩ := hview
+                  exact hns hns'
+            have hyNotOm : ¬ OmitW ((arrLayoutOf F).varWidth source.fn)
+                (Rt.Proof.Fused (arrTablesOf P pairs) function) y := by
+              rintro (hf | hr)
+              · exact hyNotFused hf
+              · simp [hyTagged] at hr
+            obtain ⟨wyW, hvwY, hρy⟩ := before.frame.words.word hvySrc hyNotOm
             have hkeyNeArr : key' ≠ .arr := by
               intro heq; subst heq
               -- Wait: `Lower.proj` checks `ofKey T.ctors .arr`, which is `none` by `admission.noArrCtor`;
@@ -4352,6 +4492,15 @@ theorem arr_projection_result
                 simp only [Cfg.Instr.bind.injEq] at himp; cases himp.2
               obtain ⟨_, _, hinst, _⟩ := restRaw_cons hlow' hnotFusedLast
               dsimp only [LowerRaw.instrRaw] at hinst
+              have hnotRawSucc : ((arrRawTablesOf F P pairs).base.known.natSucc == some Key.CtorKey.arr &&
+                  ((arrRawTablesOf F P pairs).varWidth source.fn y).isSome) = false := by
+                have hno : (arrRawTablesOf F P pairs).base.known.natSucc ≠ some Key.CtorKey.arr := by
+                  rw [arrRawTablesOf_base, arrTablesOf_known]; exact admission.noArrNatSucc
+                cases hb : (arrRawTablesOf F P pairs).base.known.natSucc == some Key.CtorKey.arr with
+                | false => rfl
+                | true => exact absurd (beq_iff_eq.mp hb) hno
+              rw [hnotRawSucc] at hinst
+              simp only [Bool.false_eq_true, ↓reduceIte] at hinst
               have hprojOk : ∃ rDst stA stB, (Rt.Lower.proj source.fn (arrTablesOf P pairs)
                   rDst y .arr i).run stA = .ok ((), stB) := by
                 split at hinst
@@ -4408,6 +4557,7 @@ theorem arr_projection_result
             have heqW : wyW = slot.address := Option.some.inj (hvwY.symm.trans ha)
             subst heqW
             cases hlc with
+            | nat _ _ _ _ _ hnc => cases hnc
             | arr hctorArr _ _ _ _ _ =>
               exfalso; apply hkeyNeArr; rw [← hkeyBd, hctorArr]; rfl
             | ctor _ _ hliveCtor =>
@@ -4415,7 +4565,7 @@ theorem arr_projection_result
                 have := hliveCtor.arity
                 have := (List.getElem?_eq_some_iff.mp hget).1
                 have hsc0 : bd.ctor.nscalar = 0 := by
-                  rcases (heap.compatible ℓ rc .dyn bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩
+                  rcases (heap.compatible ℓ rc .dyn bd hcl).1 with ⟨hcok, _⟩ | ⟨harrBd, _⟩ | ⟨nb, hnatBd, _⟩
                   · have hofBd := hcok.table
                     rw [arrTablesOf_ctors] at hofBd
                     unfold Fir.CtorInfo.ofKey at hofBd
@@ -4423,6 +4573,7 @@ theorem arr_projection_result
                     | none => simp [hf] at hofBd
                     | some c' => simp only [hf, Option.map_some, Option.some.injEq] at hofBd; rw [← hofBd]
                   · exact absurd (by rw [← hkeyBd, harrBd]; rfl) hkeyNeArr
+                  · exact absurd (by rw [← hkeyBd, hnatBd]; rfl) hkeyNeArr
                 omega
               obtain ⟨w', hrep', hbytes⟩ := hliveCtor.scanned hget hsc
               have hload : Lir.loadWord memory .w64 .zero (slot.address + UInt64.ofNat (8 + 8 * i)) = some w' := by
@@ -4452,10 +4603,10 @@ theorem arr_projection_result
                   (((arrLayoutOf F).cert.fn source.fn).var x) value := by
                 -- Extract `projData` / `projAny` from `hrhsOk`
                 have hprojRule : ∀ {r τ},
-                    Fir.Shape.RhsOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn source.fn) r τ →
+                    Fir.Shape.RhsOk F (arrLayoutOf F).cert fs r τ →
                     r = .proj y key' i →
                     τ = .any ∨
-                    (∃ d D fl σ, ((arrLayoutOf F).cert.fn source.fn).var y = .data d ∧
+                    (∃ d D fl σ, fs.var y = .data d ∧
                       (arrLayoutOf F).cert.data? d = some D ∧ (key', fl) ∈ D.ctors ∧
                       fl[i]? = some σ ∧ ShapeLeRep σ τ) := by
                   intro r τ hr hEq
@@ -4472,7 +4623,9 @@ theorem arr_projection_result
                   | _ => cases hEq
                 rcases hprojRule hrhsOk rfl with hAny | ⟨d, D, fl, σ, hyD, hD, hmem, hi', hle⟩
                 · -- `fs.var x = .any`: either `projShape = some σ` (via data `d`) or `projShape = none` (allBoxed)!
-                  rw [hAny] at hflRhs ⊢
+                  have hAny0 : ((arrLayoutOf F).cert.fn source.fn).var x = .any :=
+                    (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
+                  rw [hAny0] at hflRhs ⊢
                   cases hps : Fir.Shape.projShape F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn source.fn) y key' i with
                   | none =>
                     rw [hps] at hflRhs
@@ -4520,6 +4673,8 @@ theorem arr_projection_result
                     | any | irr | nat | enum _ | fn _ _ | arr _ _ | inter _ _ =>
                       simp [hvyS, beq_false_of_ne hns] at hps
                 · -- `projData`: `fs.var y = .data d`, `projShape = some σ`!
+                  have hyD0 : ((arrLayoutOf F).cert.fn source.fn).var y = .data d :=
+                    (href.var_eq_of_not_natLt y (fun _ h => by rw [hyD] at h; cases h)).symm.trans hyD
                   have hcf : Fir.Shape.ctorFields D key' = some fl := by
                     unfold Fir.Shape.ctorFields
                     cases hf : D.ctors.find? (·.1 == key') with
@@ -4532,16 +4687,17 @@ theorem arr_projection_result
                       simp [hEq]
                   have hps : Fir.Shape.projShape F (arrLayoutOf F).cert
                       ((arrLayoutOf F).cert.fn source.fn) y key' i = some σ := by
-                    simp [Fir.Shape.projShape, hyD, hD, hcf, hi']
+                    simp [Fir.Shape.projShape, hyD0, hD, hcf, hi']
                   rw [hps] at hflRhs
-                  rw [hyD] at hvyRep
+                  rw [hyD0] at hvyRep
                   cases hvyRep with
                   | data hD2 hmem2 _ hC2 hfs2 =>
                     rw [hD] at hD2; cases hD2
                     rw [hctorLoc] at hC2; cases hC2
                     have hflEq := hparts.checked.wf d D hD key' _ fl hmem2 hmem
                     subst hflEq
-                    exact flowOkRep_sound_rep hparts.allBoxedOk hle hflRhs
+                    exact flowOkRep_sound_rep hparts.allBoxedOk
+                      (ShapeLeRep.trans hle (ShapeLeRep.of_le (href.var_le x))) hflRhs
                       (valsRepOk_get hfs2 hi' hget)
               refine ⟨.inr ⟨by rw [arrRawTablesOf_base, arrTablesOf_known, hknownEq]; exact hns,
                 slot.address, w', hρy, hload, hrep'⟩,
@@ -4549,62 +4705,68 @@ theorem arr_projection_result
                 hvalBnd, hresRep⟩
         obtain ⟨hprojBranch, hvalCtor, hvalBnd, hresRep⟩ := hprojAndProps
         have hinit := arr_state_eq (mem := memory) (context := context) (callers := callers) before.running
-        obtain ⟨after, afterRun, trace, hcurAfter, hWafter, hRafter⟩ :=
-          CursorRaw.step_proj (source := { source with rest := .bind x (.proj y key' i) :: rest })
+        rcases CursorRaw.step_proj (source := { source with rest := .bind x (.proj y key' i) :: rest })
             before.frame.lookup pos before.frame.words before.frame.raws supply rfl
-            hyTagged real hfitRes hprojBranch
-        have hbound' : Own.Plain.EnvBounded H.size (source.env.insert x value) := by
-          intro z v hz
-          by_cases hzx : z = x
-          · subst hzx; rw [Src.NatMap.get?_insert_self] at hz; cases hz; exact hvalBnd
-          · rw [Src.NatMap.get?_insert_ne _ _ hzx] at hz; exact before.frame.bounded z v hz
-        have frame' : ArrFrameState F P pairs
-            (arrSourceStage P (arrRawSource config F P pairs) main ll) addresses H.size
-            (funcFirst bodies source.fn sourceFunction) function
-            { source with rest := tail, env := source.env.insert x value } after
-            (arrUniqSetsOf F bodies borrows uniqs) :=
-          ⟨before.frame.lookup, ⟨rest, hrem, hcurAfter⟩, hWafter, hRafter, hbound',
-            before.frame.compatible.bind x hvalCtor⟩
-        have havailSub : ∀ z, z ≠ x → Γnext.avail z = true → Γ.avail z = true := fun z hne hz => by
-          dsimp only [Γnext] at hz
-          have hz1 : (if Γ.isImm y then Γ.setImmUniq x else if Γ.isPbrw y then Γ.setPbrw x else Γ.setBorrow x).avail z = true := by
-            simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.setProj, Own.Plain.Ctx.isImm,
-              Own.Plain.Ctx.tokens, Own.Plain.Ctx.borrowed, Own.Plain.Ctx.isPbrw] at hz ⊢
-            exact hz
-          split at hz1
-          · exact ctx_setImmUniq_avail_ne hne hz1
-          · split at hz1
-            · exact ctx_setPbrw_avail_ne hne hz1
-            · exact ctx_setBorrow_avail_ne hne hz1
-        have hshape' := arrShape_bind_update_sameHeap before.shape hvalOk hresRep havailSub
-        have fused' := arrConsumed_nonCmp_done before.frame.lookup before.frame.cursor head
-          (by simpa [Own.immRhs] using hcons) (fun _ _ h => by cases h) (source.env.insert x value)
-        have huok' : ArrayUniq.UOk Γnext
-            (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors) :=
-          before.uok.bindStep hbindOrig (fun z hu hi => (before.owned.uniqOk z hu).1 hi)
-        have activation : ArrActivation F P pairs
-            (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory external
-            (live ++ [x]) Γnext Δ (sourceEnv.insert x logical) (ownedEnv.insert x value) roots
-            lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
-            { source with rest := tail, env := source.env.insert x value } after
-            borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
-            (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors)
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
-          ⟨state, typed, continuation value, frame', hshape', bodyScope, afterRun, fused',
-            fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
-        exact ArrResultAt.prefix
-          (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
-          (Own.Plain.ReachablePreserved.refl H external)
-          (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
-          (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
-          (by omega)
-          (next H addresses external retUniq priv rslots slotVals jUniqs
-            (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors) (live ++ [x]) Γnext Δ
-            (sourceEnv.insert x logical) (ownedEnv.insert x value) roots lex ownedJoins
-            sourceFunction function { source with rest := tail, env := source.env.insert x value }
-            after memory context base bump limit regionBytes slots lists callers sourceLookup
-            activation heap)
+            real hfitRes hprojBranch with
+          ⟨after, afterRun, trace, hcurAfter, hWafter, hRafter⟩ | failed
+        · have hbound' : Own.Plain.EnvBounded H.size (source.env.insert x value) := by
+            intro z v hz
+            by_cases hzx : z = x
+            · subst hzx; rw [Src.NatMap.get?_insert_self] at hz; cases hz; exact hvalBnd
+            · rw [Src.NatMap.get?_insert_ne _ _ hzx] at hz; exact before.frame.bounded z v hz
+          have frame' : ArrFrameState F P pairs
+              (arrSourceStage P (arrRawSource config F P pairs) main ll) addresses H.size
+              (funcFirst bodies source.fn sourceFunction) function
+              { source with rest := tail, env := source.env.insert x value } after
+              (arrUniqSetsOf F bodies borrows uniqs) :=
+            ⟨before.frame.lookup, ⟨rest, hrem, hcurAfter⟩, hWafter, hRafter, hbound',
+              before.frame.compatible.bind x hvalCtor⟩
+          have havailSub : ∀ z, z ≠ x → Γnext.avail z = true → Γ.avail z = true := fun z hne hz => by
+            dsimp only [Γnext] at hz
+            have hz1 : (if Γ.isImm y then Γ.setImmUniq x else if Γ.isPbrw y then Γ.setPbrw x else Γ.setBorrow x).avail z = true := by
+              simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.setProj, Own.Plain.Ctx.isImm,
+                Own.Plain.Ctx.tokens, Own.Plain.Ctx.borrowed, Own.Plain.Ctx.isPbrw] at hz ⊢
+              exact hz
+            split at hz1
+            · exact ctx_setImmUniq_avail_ne hne hz1
+            · split at hz1
+              · exact ctx_setPbrw_avail_ne hne hz1
+              · exact ctx_setBorrow_avail_ne hne hz1
+          have hshape' := arrShape_bind_update_sameHeap before.shape
+            ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩ hvalOk hresRep havailSub
+          have fused' := arrConsumed_nonCmp_done before.frame.lookup before.frame.cursor head
+            (by simpa [Own.immRhs] using hcons) (fun _ _ h => by cases h) (source.env.insert x value)
+          have huok' : ArrayUniq.UOk Γnext
+              (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors) :=
+            before.uok.bindStep hbindOrig (fun z hu hi => (before.owned.uniqOk z hu).1 hi)
+          have activation : ArrActivation F P pairs
+              (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory external
+              (live ++ [x]) Γnext Δ (sourceEnv.insert x logical) (ownedEnv.insert x value) roots
+              lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
+              { source with rest := tail, env := source.env.insert x value } after
+              borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
+              (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors)
+              (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
+            ⟨state, typed, continuation value, frame', hshape', bodyScope, afterRun, fused',
+              fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
+              huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+              before.projNotIn.of_bindStep (projOf_none_of_fresh before.owned fresh).1
+                hbindOrig,
+              before.slotsNonArr.of_rset_sub (fun s hs => by
+                rw [rset_bindStep hbindOrig] at hs; exact hs)⟩
+          exact ArrResultAt.prefix
+            (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
+            (Own.Plain.ReachablePreserved.refl H external)
+            (Own.Plain.PrivPreserved.refl)
+            (HeapHistory.refl _ _) (LiveBack.refl H) ⟨memory, rfl, ArrKindsPreserved.refl H addresses memory⟩
+            (by omega)
+            (next H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
+              (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors) (live ++ [x]) Γnext Δ
+              (sourceEnv.insert x logical) (ownedEnv.insert x value) roots lex ownedJoins
+              sourceFunction function { source with rest := tail, env := source.env.insert x value }
+              after memory context base bump limit regionBytes slots lists callers sourceLookup
+              activation heap)
+        · exact ArrResultAt.of_fails (by rw [hinit]; exact failed)
       · simp [hk] at evF
 
 end ProjStep
@@ -4615,7 +4777,7 @@ section ArrPrimStep
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 private theorem arr_reaches_trap_star_aux {lp : Lir.Program} {s : Lir.State} {fuel : Nat}
     {out : Sem.Result (List Lir.Word × X86.Memory)} (hr : Sem.Reaches (Lir.semStep lp) s fuel out)
@@ -4806,7 +4968,7 @@ private theorem listDataElem?_parts {F : Fir.Program} {cert : Fir.Shape.ShapeCer
             all_goals try simp [hnil, hcons] at h
             cases s1 with
             | data d' =>
-              simp only [hnil, hcons] at h
+              simp only at h
               split at h
               · rename_i hdEq
                 subst hdEq; cases h
@@ -4830,9 +4992,9 @@ private theorem listDataElem?_parts {F : Fir.Program} {cert : Fir.Shape.ShapeCer
                     rw [← hk, ← hcons]; exact hm
                 exact ⟨nilC, consC, D, rfl, rfl, hmemN, hmemC⟩
               · cases h
-            | _ => simp [hnil, hcons] at h
+            | _ => simp at h
 
-private theorem list_elems_valRepOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
+private theorem list_elems_valRepOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {nilC consC : Fir.CtorInfo}
     {d : Nat} {D : Shape.DataDecl Key.CtorKey} {e : Shape.Shape}
     (hwf : cert.WF) (hD : cert.data? d = some D) (hconsM : (consC.key, [e, .data d]) ∈ D.ctors)
@@ -4884,7 +5046,7 @@ private theorem list_elems_valRepOk {cert : Fir.Shape.ShapeCert} {H : Own.Heap}
                   · exact list_elems_valRepOk hwf hD hconsM hconsNeArr fuel tl rest htl htlRep u hu'
           · cases hasL
 
-private theorem list_elems_allBoxed {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+private theorem list_elems_allBoxed {H : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {nilC consC : Fir.CtorInfo} (hconsNeArr : consC.key ≠ .arr) :
     ∀ (fuel : Nat) (vL : Own.RVal) (fs : List Own.RVal),
       Own.RVal.asListAux nilC consC H fuel vL = some fs →
@@ -4928,7 +5090,7 @@ private theorem list_elems_allBoxed {H : Own.Heap} {addresses : AddressMap} {mem
           · cases hasL
 
 private theorem allocListStep_cells_intact {consC : Fir.CtorInfo} :
-    ∀ {xs : List Own.RVal} {H H' : Own.Heap} {acc res : Own.RVal},
+    ∀ {xs : List Own.RVal} {H H' : Own.Heap nc} {acc res : Own.RVal},
       Own.Plain.allocListStep consC H acc xs = some (res, H') →
       H.size ≤ H'.size ∧
       (∀ l r m b, l < H.size → H.cell? l = some (.live r m b) →
@@ -4969,7 +5131,7 @@ private theorem allocListStep_cells_intact {consC : Fir.CtorInfo} :
                 | zero => simp at hi
                 | succ rx' =>
                   simp only [Nat.succ_ne_zero, beq_iff_eq, ↓reduceIte, bind, Option.bind,
-                    Nat.add_eq_zero_iff, One.one, Nat.one_ne_zero, and_false, Option.some.injEq] at hi
+                    Option.some.injEq] at hi
                   subst hi
                   rw [Own.Rc.setCell_cell H lx _ (Own.Proof.cell?_some hcx) l]
                   by_cases hll : lx = l
@@ -4985,7 +5147,7 @@ private theorem allocListStep_valRepOk_data {cert : Fir.Shape.ShapeCert}
     {d : Nat} {D : Shape.DataDecl Key.CtorKey} {e : Shape.Shape}
     (hD : cert.data? d = some D) (hconsM : (consC.key, [e, .data d]) ∈ D.ctors)
     (hconsNeArr : consC.key ≠ .arr) :
-    ∀ {xs : List Own.RVal} {H H' : Own.Heap} {acc res : Own.RVal},
+    ∀ {xs : List Own.RVal} {H H' : Own.Heap nc} {acc res : Own.RVal},
       Own.Plain.allocListStep consC H acc xs = some (res, H') →
       ValRepOk cert (arrRepModel H' addresses' mem') (.data d) acc →
       (∀ u ∈ xs, ValRepOk cert (arrRepModel H' addresses' mem') e u) →
@@ -5017,7 +5179,7 @@ private theorem allocListStep_valRepOk_data {cert : Fir.Shape.ShapeCert}
 
 private theorem allocListStep_allBoxed {consC : Fir.CtorInfo} {addresses' : AddressMap} {mem' : X86.Memory}
     (hconsNeArr : consC.key ≠ .arr) :
-    ∀ {xs : List Own.RVal} {H H' : Own.Heap} {acc res : Own.RVal},
+    ∀ {xs : List Own.RVal} {H H' : Own.Heap nc} {acc res : Own.RVal},
       Own.Plain.allocListStep consC H acc xs = some (res, H') →
       AllBoxed (arrRepModel H' addresses' mem') acc →
       (∀ u ∈ xs, AllBoxed (arrRepModel H' addresses' mem') u) →
@@ -5094,7 +5256,39 @@ private theorem pmodel_asNat_some {H : Own.Heap} {lc : Option (Fir.CtorInfo × F
     | str _ => simp [Own.pmodel, Own.PVal.asNat] at h
   | ctor0 _ | loc _ | erased => simp [Own.pmodel, Own.PVal.asNat] at h
 
-private theorem pmodel_asArr_some {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+private theorem pmodel_asNat_natIn {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    {v : Own.RVal} {n : Nat} (h : (Own.pmodel H lc).asNat (.val v) = some n) :
+    v.natIn H = some n := by
+  rw [← Own.PVal.asNat_val]; exact h
+
+theorem rval_asArr_lit {H : Own.Heap nc} {l : Lam.Lit} : (Own.RVal.lit l).asArr H = none := by
+  cases nc <;> rfl
+
+theorem rval_asArr_erased {H : Own.Heap nc} : Own.RVal.erased.asArr H = none := by
+  cases nc <;> rfl
+
+theorem rval_asArr_ctor0 {H : Own.Heap nc} {c : Fir.CtorInfo} :
+    (Own.RVal.ctor0 c).asArr H = if c.key = .arr then some [] else none := by
+  cases nc <;> rfl
+
+/-- In the default heap mode a value holding a natural is that natural's literal. -/
+theorem natIn_eq_lit_default {H : Own.Heap} {v : Own.RVal} {n : Nat}
+    (h : v.natIn H = some n) : v = .lit (.nat n) :=
+  pmodel_asNat_some (lc := none)
+    (show Own.PVal.asNat H (.val v) = some n by rw [Own.PVal.asNat_val]; exact h)
+
+/-- A value denoting a natural certified below `b` holds that natural (`RVal.natIn`), in either
+heap mode. -/
+theorem valOk_natLt_natIn {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
+    {v : Own.RVal} {w : Fir.Val} {σ : Shape.Shape} {b : Nat}
+    (hden : Own.Proof.Den H v w) (hv : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ w)
+    (hle : σ.le (.natLt b) = true) : ∃ n, v.natIn H = some n ∧ n < b := by
+  have hnat : Fir.Shape.ValOk cert Fir.Shape.arrEnc (.natLt b) w :=
+    Fir.Proof.Shape.leSound Fir.Shape.arrEnc cert σ (.natLt b) w hle hv
+  obtain ⟨n, rfl, hn⟩ := Fir.Proof.Shape.valOk_natLt_inv hnat
+  exact ⟨n, by rw [Own.Proof.natIn_den hden]; rfl, hn⟩
+
+private theorem pmodel_asArr_some {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {v : Own.RVal} {ps : List Own.PVal} (h : (Own.pmodel H lc).asArr (.val v) = some ps) :
     ∃ fs, v.asArr H = some fs ∧ ps = fs.map .val := by
   simp only [Own.pmodel, Own.PVal.asArr] at h
@@ -5107,20 +5301,20 @@ private theorem pvals_map_val (fs : List Own.RVal) : Own.Plain.pvals (fs.map .va
   | nil => rfl
   | cons a rest ih => simp [Own.Plain.pvals, ih]
 
-private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+private theorem arr_eval_nonStuck_asNat {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {op : Src.ArrOp} {vs : List Own.RVal}
     (hne : op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck) :
     match op, vs with
-    | .replicate, [vn, _] => ∃ n, vn = .lit (.nat n)
-    | .get, [va, vi] => (va.asArr H ≠ none) ∧ ∃ i, vi = .lit (.nat i)
-    | .set, [va, vi, _] => (va.asArr H ≠ none) ∧ ∃ i, vi = .lit (.nat i)
+    | .replicate, [vn, _] => ∃ n, vn.natIn H = some n
+    | .get, [va, vi] => (va.asArr H ≠ none) ∧ ∃ i, vi.natIn H = some i
+    | .set, [va, vi, _] => (va.asArr H ≠ none) ∧ ∃ i, vi.natIn H = some i
     | .push, [va, _] => va.asArr H ≠ none
     | .pop, [va] => va.asArr H ≠ none
     | .append, [va, vb] => va.asArr H ≠ none ∧ vb.asArr H ≠ none
-    | .extract, [va, vs0, vt0] => (va.asArr H ≠ none) ∧ (∃ s, vs0 = .lit (.nat s)) ∧ (∃ t, vt0 = .lit (.nat t))
+    | .extract, [va, vs0, vt0] => (va.asArr H ≠ none) ∧ (∃ s, vs0.natIn H = some s) ∧ (∃ t, vt0.natIn H = some t)
     | .copySlice, [va, vs0, vd, vt0, vn] =>
       (va.asArr H ≠ none) ∧ (vd.asArr H ≠ none) ∧
-      (∃ s, vs0 = .lit (.nat s)) ∧ (∃ t, vt0 = .lit (.nat t)) ∧ (∃ n, vn = .lit (.nat n))
+      (∃ s, vs0.natIn H = some s) ∧ (∃ t, vt0.natIn H = some t) ∧ (∃ n, vn.natIn H = some n)
     | .toList, [va] => va.asArr H ≠ none
     | _, _ => True := by
   cases op with
@@ -5130,7 +5324,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
     all_goals try trivial
     cases hn : (Own.pmodel H lc).asNat (.val vn) with
     | none => exfalso; apply hne; simp [Src.ArrOp.eval, hn]
-    | some n => exact ⟨n, pmodel_asNat_some hn⟩
+    | some n => exact ⟨n, pmodel_asNat_natIn hn⟩
   | get =>
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨_, _⟩⟩⟩
     all_goals try trivial
@@ -5141,7 +5335,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
       | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha, hi]
       | some i =>
         obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha
-        exact ⟨by simp [hfs], i, pmodel_asNat_some hi⟩
+        exact ⟨by simp [hfs], i, pmodel_asNat_natIn hi⟩
   | set =>
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩⟩
     all_goals try trivial
@@ -5152,7 +5346,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
       | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha, hi]
       | some i =>
         obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha
-        exact ⟨by simp [hfs], i, pmodel_asNat_some hi⟩
+        exact ⟨by simp [hfs], i, pmodel_asNat_natIn hi⟩
   | push =>
     rcases vs with _ | ⟨va, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩
     all_goals try trivial
@@ -5190,7 +5384,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
         | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha, hs, ht]
         | some t =>
           obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha
-          exact ⟨by simp [hfs], ⟨s, pmodel_asNat_some hs⟩, ⟨t, pmodel_asNat_some ht⟩⟩
+          exact ⟨by simp [hfs], ⟨s, pmodel_asNat_natIn hs⟩, ⟨t, pmodel_asNat_natIn ht⟩⟩
   | copySlice =>
     rcases vs with _ | ⟨va, _ | ⟨vs0, _ | ⟨vd, _ | ⟨vt0, _ | ⟨vn, _ | ⟨_, _⟩⟩⟩⟩⟩⟩
     all_goals try trivial
@@ -5211,8 +5405,8 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
             | some n =>
               obtain ⟨fsa, hfsa, _⟩ := pmodel_asArr_some ha
               obtain ⟨fsd, hfsd, _⟩ := pmodel_asArr_some hd
-              exact ⟨by simp [hfsa], by simp [hfsd], ⟨s, pmodel_asNat_some hs⟩,
-                ⟨t, pmodel_asNat_some ht⟩, ⟨n, pmodel_asNat_some hn⟩⟩
+              exact ⟨by simp [hfsa], by simp [hfsd], ⟨s, pmodel_asNat_natIn hs⟩,
+                ⟨t, pmodel_asNat_natIn ht⟩, ⟨n, pmodel_asNat_natIn hn⟩⟩
   | toList =>
     rcases vs with _ | ⟨va, _ | ⟨_, _⟩⟩
     all_goals try trivial
@@ -5220,7 +5414,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
     | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha]
     | some _ => obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha; simp [hfs]
 
-private theorem evalArr_nonStuck_opEval {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+theorem evalArr_nonStuck_opEval {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {op : Src.ArrOp} {vs : List Own.RVal}
     (h : Own.Plain.evalArr H op vs lc = .trap ∨ ∃ r, Own.Plain.evalArr H op vs lc = .ok r) :
     op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck := by
@@ -5231,7 +5425,7 @@ private theorem evalArr_nonStuck_opEval {H : Own.Heap} {lc : Option (Fir.CtorInf
   · cases h1
   · cases h2
 
-private theorem arr_evalArgs_nth {ρo : Own.Env} {ρf : Fir.Env} {H : Own.Heap}
+theorem arr_evalArgs_nth {ρo : Own.Env} {ρf : Fir.Env} {H : Own.Heap nc}
     {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
     (hvs : Own.evalArgs ρo args = some vs) (hws : Fir.evalArgs ρf args = some ws)
     (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
@@ -5266,7 +5460,7 @@ private theorem arr_evalArgs_nth {ρo : Own.Env} {ρf : Fir.Env} {H : Own.Heap}
                 simp only [List.getElem?_cons_succ] at ha hv
                 exact ih hvas hwas hds' ha hv
 
-private theorem arg_eval_valOk_of_envOk {cert : Fir.Shape.ShapeCert} {fs : Fir.Shape.FunShapes}
+theorem arg_eval_valOk_of_envOk {cert : Fir.Shape.ShapeCert} {fs : Fir.Shape.FunShapes}
     {ρf : Fir.Env} (henv : Fir.Shape.EnvOk cert Fir.Shape.arrEnc fs ρf)
     {a : Fir.Arg} {w : Fir.Val} (ha : a.eval ρf = some w) :
     Fir.Shape.ValOk cert Fir.Shape.arrEnc (Fir.Shape.argShape fs a) w := by
@@ -5284,15 +5478,15 @@ private theorem arg_eval_valOk_of_envOk {cert : Fir.Shape.ShapeCert} {fs : Fir.S
     simp only [Fir.Arg.eval, Option.some.injEq] at ha; subst ha
     exact .irr
 
-private def arrExpectedParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option Src.Width) :=
+def arrExpectedParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option Src.Width) :=
   match k with
   | .boxed => []
   | .packed _ =>
     match op with
-    | .empty | .size => []
+    | .empty | .size | .toLimbs | .ofLimbs => []
     | _ => (arrOpParamWidths k op).map (Option.map ArrayNative.x86ToSrcWidth)
 
-private theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     {k : ElemKind} {op : Src.ArrOp} {callee : Nat}
     (hcid : ArrayNative.arrStaticOpId (layoutOf P) k op = some callee) :
     (arrRawTablesOf F P pairs).paramWidths callee 0 = arrExpectedParamWidths k op ∧
@@ -5303,7 +5497,7 @@ private theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List
   | boxed => exact h
   | packed pw => cases op <;> exact h
 
-private theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (k : ElemKind) :
     (arrRawTablesOf F P pairs).paramWidths (ArrayUniq.setUniqId (layoutOf P) k) 0 =
       arrExpectedParamWidths k .set ∧
@@ -5314,7 +5508,7 @@ private theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs :
   | packed pw => exact arrSetUniq_abi_match F P pairs (.packed pw)
 
 /-- The count-free push wrapper's raw ABI is the packed `push`'s (lane D, D3). -/
-private theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (pw : X86.Width) :
     (arrRawTablesOf F P pairs).paramWidths (ArrayNative.pushUniqWrapId (layoutOf P) pw) 0 =
       arrExpectedParamWidths (.packed pw) .push ∧
@@ -5344,6 +5538,193 @@ private theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs 
     · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact h1 hc
     · rfl
 
+theorem width_size_le_of_ne {sw : Src.Width} (h : sw ≠ .w64) : sw.size ≤ 2 ^ 63 := by
+  cases sw with
+  | w64 => exact absurd rfl h
+  | _ => decide
+
+/-- **The operands at an array wrapper's raw positions**, in either heap mode: an operand at a
+raw position of the wrapper's parameter widths `pws` holds a natural, and below a 64-bit
+position it is a literal fitting the position's width. -/
+theorem arr_prim_fitArgsN {F : Fir.Program} {L : Raw.ArrLayout} {natCells : Bool}
+    {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    {f x : Nat} {op : Src.ArrOp} {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
+    {ρo : Own.Env} {ρf : Fir.Env} {pws : List (Option Src.Width)}
+    (henvOk : Fir.Shape.EnvOk L.cert Fir.Shape.arrEnc (L.cert.fn f) ρf)
+    (harrPrim : Raw.arrPrimConsistent F L.cert (L.cert.fn f) x op args = true)
+    (hvs : Own.evalArgs ρo args = some vs) (hws : Fir.evalArgs ρf args = some ws)
+    (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
+    (habi : pws = arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args natCells) op)
+    (hne : op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck) :
+    ∀ i sw v, pws.getD i none = some sw → vs[i]? = some v →
+      ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size) := by
+  intro i sw v hsw hv
+  have hnonStuck := arr_eval_nonStuck_asNat hne
+  have hlen : vs.length = args.length := Own.evalArgs_length ρo hvs
+  cases hkk : ArrayNative.arrOpKind L f x op args natCells with
+  | boxed =>
+    rw [hkk] at habi
+    simp only [arrExpectedParamWidths] at habi
+    rw [habi] at hsw; simp at hsw
+  | packed pw =>
+    rw [hkk] at habi
+    simp only [arrExpectedParamWidths] at habi
+    cases op with
+    | empty | size | toLimbs | ofLimbs =>
+      rw [habi] at hsw; simp at hsw
+    | pop | append | ofList | toList =>
+      rw [habi] at hsw
+      cases i <;> simp [arrOpParamWidths] at hsw
+      all_goals rename_i j; cases j <;> simp at hsw
+    | get =>
+      rw [habi] at hsw
+      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
+      rcases i with _ | _ | i'
+      · simp [arrOpParamWidths] at hsw
+      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
+          ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
+          List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv
+        subst hv
+        obtain ⟨_, n, hn⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp [arrOpParamWidths] at hsw
+    | replicate =>
+      rw [habi] at hsw
+      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
+      have hkx : L.arrKind f x = .packed pw := by
+        simpa [ArrayNative.arrOpKind] using hkk
+      simp only [Raw.ArrLayout.arrKind] at hkx
+      rw [hkx] at harrPrim
+      rcases i with _ | _ | i'
+      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨n, hn⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, w1, _, hw1, hden1⟩ := arr_evalArgs_nth hvs hws hds (i := 1) rfl rfl
+        have hle : (Fir.Shape.argShape (L.cert.fn f) a1).le
+            (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
+          cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using harrPrim
+        obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
+        exact ⟨n, hn, fun hne => ⟨natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (width_size_le_of_ne hne)), hlt⟩⟩
+      · simp [arrOpParamWidths] at hsw
+    | set =>
+      rw [habi] at hsw
+      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
+      have hkx : L.arrKind f x = .packed pw := by
+        simpa [ArrayNative.arrOpKind] using hkk
+      simp only [Raw.ArrLayout.arrKind] at hkx
+      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape (L.cert.fn f) a0) = .packed pw :=
+        harrPrim.1.trans hkx
+      have hlePrim := harrPrim.2; rw [hka] at hlePrim
+      rcases i with _ | _ | _ | i'
+      · simp [arrOpParamWidths] at hsw
+      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, n, hn⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, w2, _, hw2, hden2⟩ := arr_evalArgs_nth hvs hws hds (i := 2) rfl rfl
+        have hle : (Fir.Shape.argShape (L.cert.fn f) a2).le
+            (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
+          cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using hlePrim
+        obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hden2 (arg_eval_valOk_of_envOk henvOk hw2) hle
+        exact ⟨n, hn, fun hne => ⟨natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (width_size_le_of_ne hne)), hlt⟩⟩
+      · simp [arrOpParamWidths] at hsw
+    | push =>
+      rw [habi] at hsw
+      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
+      have hkx : L.arrKind f x = .packed pw := by
+        simpa [ArrayNative.arrOpKind] using hkk
+      simp only [Raw.ArrLayout.arrKind] at hkx
+      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape (L.cert.fn f) a0) = .packed pw :=
+        harrPrim.1.trans hkx
+      have hlePrim := harrPrim.2; rw [hka] at hlePrim
+      rcases i with _ | _ | i'
+      · simp [arrOpParamWidths] at hsw
+      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, w1, _, hw1, hden1⟩ := arr_evalArgs_nth hvs hws hds (i := 1) rfl rfl
+        have hle : (Fir.Shape.argShape (L.cert.fn f) a1).le
+            (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
+          cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using hlePrim
+        obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
+        exact ⟨n, hn, fun hne => ⟨natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (width_size_le_of_ne hne)), hlt⟩⟩
+      · simp [arrOpParamWidths] at hsw
+    | extract =>
+      rw [habi] at hsw
+      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
+      rcases i with _ | _ | _ | i'
+      · simp [arrOpParamWidths] at hsw
+      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, ⟨n, hn⟩, _⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
+          ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
+          List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, _, ⟨n, hn⟩⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp [arrOpParamWidths] at hsw
+    | copySlice =>
+      rw [habi] at hsw
+      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨a3, _ | ⟨a4, _ | ⟨_, _⟩⟩⟩⟩⟩⟩ <;>
+        simp [Raw.arrPrimConsistent] at harrPrim
+      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨_, _⟩⟩⟩⟩⟩⟩ <;> simp at hlen
+      rcases i with _ | _ | _ | _ | _ | i'
+      · simp [arrOpParamWidths] at hsw
+      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, _, ⟨n, hn⟩, _, _⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp [arrOpParamWidths] at hsw
+      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
+          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
+          Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, _, _, ⟨n, hn⟩, _⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
+          ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
+          List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
+        subst hsw
+        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
+        obtain ⟨_, _, _, _, ⟨n, hn⟩⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
+      · simp [arrOpParamWidths] at hsw
+
 private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {f x : Nat} {op : Src.ArrOp} {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
@@ -5358,182 +5739,20 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
     ∀ i sw v, ((arrRawTablesOf F P pairs).paramWidths callee 0).getD i none = some sw →
       vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ (sw ≠ .w64 → n < sw.size) := by
   intro i sw v hsw hv
-  have hnonStuck := arr_eval_nonStuck_asNat hne
-  have hlen : vs.length = args.length := Own.evalArgs_length ρo hvs
-  cases hkk : ArrayNative.arrOpKind (arrLayoutOf F) f x op args with
-  | boxed =>
-    rw [hkk] at habi
-    simp only [arrExpectedParamWidths] at habi
-    rw [habi] at hsw; simp at hsw
-  | packed pw =>
-    rw [hkk] at habi
-    simp only [arrExpectedParamWidths] at habi
-    cases op with
-    | empty | size =>
-      rw [habi] at hsw; simp at hsw
-    | pop | append | ofList | toList | toLimbs | ofLimbs =>
-      rw [habi] at hsw
-      cases i <;> simp [arrOpParamWidths] at hsw
-      all_goals rename_i j; cases j <;> simp [arrOpParamWidths] at hsw
-    | get =>
-      rw [habi] at hsw
-      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
-      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
-      rcases i with _ | _ | i'
-      · simp [arrOpParamWidths] at hsw
-      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
-          ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
-          List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv
-        subst hv
-        obtain ⟨_, n, rfl⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp [arrOpParamWidths] at hsw
-    | replicate =>
-      rw [habi] at hsw
-      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
-      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
-      have hkx : (arrLayoutOf F).arrKind f x = .packed pw := by
-        simpa [ArrayNative.arrOpKind] using hkk
-      simp only [Raw.ArrLayout.arrKind] at hkx
-      rw [hkx] at harrPrim
-      rcases i with _ | _ | i'
-      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨n, rfl⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, w1, _, hw1, hden1⟩ := arr_evalArgs_nth hvs hws hds (i := 1) rfl rfl
-        have hle : (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a1).le
-            (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
-          cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using harrPrim
-        obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
-        exact ⟨n, rfl, fun _ => hlt⟩
-      · simp [arrOpParamWidths] at hsw
-    | set =>
-      rw [habi] at hsw
-      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
-      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
-      have hkx : (arrLayoutOf F).arrKind f x = .packed pw := by
-        simpa [ArrayNative.arrOpKind] using hkk
-      simp only [Raw.ArrLayout.arrKind] at hkx
-      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0) = .packed pw :=
-        harrPrim.1.trans hkx
-      have hlePrim := harrPrim.2; rw [hka] at hlePrim
-      rcases i with _ | _ | _ | i'
-      · simp [arrOpParamWidths] at hsw
-      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, n, rfl⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, w2, _, hw2, hden2⟩ := arr_evalArgs_nth hvs hws hds (i := 2) rfl rfl
-        have hle : (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a2).le
-            (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
-          cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using hlePrim
-        obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hden2 (arg_eval_valOk_of_envOk henvOk hw2) hle
-        exact ⟨n, rfl, fun _ => hlt⟩
-      · simp [arrOpParamWidths] at hsw
-    | push =>
-      rw [habi] at hsw
-      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
-      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
-      have hkx : (arrLayoutOf F).arrKind f x = .packed pw := by
-        simpa [ArrayNative.arrOpKind] using hkk
-      simp only [Raw.ArrLayout.arrKind] at hkx
-      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0) = .packed pw :=
-        harrPrim.1.trans hkx
-      have hlePrim := harrPrim.2; rw [hka] at hlePrim
-      rcases i with _ | _ | i'
-      · simp [arrOpParamWidths] at hsw
-      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, w1, _, hw1, hden1⟩ := arr_evalArgs_nth hvs hws hds (i := 1) rfl rfl
-        have hle : (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a1).le
-            (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
-          cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using hlePrim
-        obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
-        exact ⟨n, rfl, fun _ => hlt⟩
-      · simp [arrOpParamWidths] at hsw
-    | extract =>
-      rw [habi] at hsw
-      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
-      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
-      rcases i with _ | _ | _ | i'
-      · simp [arrOpParamWidths] at hsw
-      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, ⟨n, rfl⟩, _⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
-          ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
-          List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, ⟨n, rfl⟩⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp [arrOpParamWidths] at hsw
-    | copySlice =>
-      rw [habi] at hsw
-      rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨a3, _ | ⟨a4, _ | ⟨_, _⟩⟩⟩⟩⟩⟩ <;>
-        simp [Raw.arrPrimConsistent] at harrPrim
-      rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | ⟨v4, _ | ⟨_, _⟩⟩⟩⟩⟩⟩ <;> simp at hlen
-      rcases i with _ | _ | _ | _ | _ | i'
-      · simp [arrOpParamWidths] at hsw
-      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, ⟨n, rfl⟩, _, _⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp [arrOpParamWidths] at hsw
-      · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
-          List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
-          Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, _, ⟨n, rfl⟩, _⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
-          ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
-          List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
-        subst hsw
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, _, _, ⟨n, rfl⟩⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
-      · simp [arrOpParamWidths] at hsw
+  obtain ⟨n, hn, hsmall⟩ :=
+    arr_prim_fitArgsN henvOk harrPrim hvs hws hds habi hne i sw v hsw hv
+  exact ⟨n, natIn_eq_lit_default hn, fun h => (hsmall h).2⟩
 
-private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
+theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {L : Raw.ArrLayout} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H)
-    (hparts : ArrLayoutOkParts F (arrLayoutOf F)) :
+    (hparts : ArrLayoutOkParts F L) :
     ∀ {σ τ : Shape.Shape} {v : Own.RVal},
       (τ = .any ∨ ∃ e' len', τ = .arr e' len') →
-      ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem) σ v →
-      Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) σ τ = true →
+      ValRepOk L.cert (arrRepModel H addresses mem) σ v →
+      Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable L.cert) σ τ = true →
       Raw.ArrLayout.shapeArrKind σ = Raw.ArrLayout.shapeArrKind τ →
       ∀ {l : Nat}, v = .loc l → v.asArr H ≠ none →
       LiveArrKind addresses mem l (Raw.ArrLayout.shapeArrKind σ)
@@ -5549,38 +5768,43 @@ private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
     ValRepOk_allBoxed_liveArrKind hready hHok hb l hv hasArr
   | .data d, _, _, _, .data _ _ hNoArr _ _, _, _, l, hv, hasArr => by
     exfalso; subst hv
+    rw [Own.RVal.asArr_loc] at hasArr
     cases hc : H.cell? l with
-    | none => simp [Own.RVal.asArr, hc] at hasArr
+    | none => simp [hc] at hasArr
     | some cell =>
       cases cell with
-      | dead => simp [Own.RVal.asArr, hc] at hasArr
+      | dead => simp [hc] at hasArr
       | live r m b =>
-        simp only [Own.RVal.asArr, hc] at hasArr
+        simp only [hc] at hasArr
         split at hasArr
         · rename_i hkey
           obtain ⟨_, slot, _, _, _, hlc⟩ := hready.idle.live_slot hc
           cases hlc with
-          | ctor hne _ _ => exact absurd hkey hne
+          | ctor hne _ _ => exact absurd hkey.1 hne
+          | nat n hb _ _ hlc hnc =>
+            subst hb hnc
+            have hge := hlc.ge
+            simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hkey
           | arr hctorEq _ _ _ _ _ _ _ => simp [arrRepModel, hc, hctorEq] at hNoArr
         · exact hasArr rfl
   | .inter a b, τ, v, hτ, .inter ha hb, hflow, hkEq, l, hv, hasArr => by
     have hkτ : Raw.ArrLayout.shapeArrKind τ = .boxed := hkEq.symm
     have hside : ∀ {s : Shape.Shape},
-        ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem) s v →
-        Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) s τ = true →
+        ValRepOk L.cert (arrRepModel H addresses mem) s v →
+        Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable L.cert) s τ = true →
         Raw.ArrLayout.shapeArrKind s = .boxed := by
       intro s _ hfs
       cases s with
       | arr es _ =>
         rcases hτ with rfl | ⟨e', len', rfl⟩
-        · simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true,
+        · simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true,
             beq_iff_eq] at hfs
           simp [Raw.ArrLayout.shapeArrKind, Raw.shapeElemKindToRt, hfs.1]
-        · simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hfs
+        · simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hfs
           simpa [Raw.ArrLayout.shapeArrKind, hfs.1] using hkτ
       | _ => rfl
     simp only [Raw.ArrLayout.shapeArrKind] at hkEq ⊢
-    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.or_eq_true] at hflow
+    simp only [Fir.ShapeInfer.flowOkRep, Bool.or_eq_true] at hflow
     rcases hflow with hfa | hfb
     · have hka := hside ha hfa
       rw [← hka]
@@ -5589,7 +5813,7 @@ private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
       rw [← hkb]
       exact liveArrKind_of_valRepOk_eq hready hHok hparts hτ hb hfb (hkb.trans hkτ.symm) hv hasArr
 
-private theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
+theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
     {fs : Fir.Shape.FunShapes} {op : Src.ArrOp} {args : List Fir.Arg}
     (h1 : op ≠ .size) (h2 : op ≠ .get) (h3 : op ≠ .toList) (h4 : op ≠ .ofLimbs) :
     ∀ {τ}, Fir.Shape.RhsOk F cert fs (.prim (.arr op) args) τ →
@@ -5626,28 +5850,91 @@ private theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCer
     | _ => cases hEq
   intro τ hr; exact rec_s hr rfl
 
-private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
+/-- **The shape facts of an array primitive's binding** at a layout `L`, in either heap mode: what
+`arr_prim_fitArgsN`, `arr_prim_inputsKindOkN` and `arr_prim_resValRepOkN` read of the activation's
+shape state (`ArrShapeState.toPrim` at `arrLayoutOf F`). -/
+structure ArrPrimShape (F : Fir.Program) (L : Raw.ArrLayout) (H : Own.Heap nc)
+    (addresses : AddressMap) (memory : X86.Memory) (f : Nat) (Γ : Ctx) (sourceEnv : Fir.Env)
+    (ownedEnv : Own.Env) (code : Own.Plain.Code) : Prop where
+  codeOk : ∃ fs : Fir.Shape.FunShapes,
+    FsRefines fs (L.cert.fn f) ∧ Fir.Shape.CodeOk F L.cert fs (Own.Plain.eraseCode code)
+  codeFlows : Fir.ShapeInfer.codeFlowsData F L.cert
+    (Fir.ShapeInfer.allBoxedTable L.cert) (L.cert.fn f) (Own.Plain.eraseCode code) = true
+  arrCode : Raw.arrCodeConsistent F L.cert (L.cert.fn f) (Own.Plain.eraseCode code) = true
+  envOk : Fir.Shape.EnvOk L.cert Fir.Shape.arrEnc (L.cert.fn f) sourceEnv
+  envRepOk : ∀ x v, Γ.avail x = true → ownedEnv.get? x = some v →
+    RawW.ValRepOk L.cert (arrRepModel H addresses memory) ((L.cert.fn f).var x) v
+
+theorem ArrShapeState.toPrim {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
+    {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
+    {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {k : Own.Plain.Code}
+    (h : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
+      (.bind x (.prim (.arr op) args) k)) :
+    ArrPrimShape F (arrLayoutOf F) H addresses mem f Γ sourceEnv ownedEnv
+      (.bind x (.prim (.arr op) args) k) := by
+  obtain ⟨fs, href, hco0, _⟩ := h.codeOk
+  exact ⟨⟨fs, href, hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)⟩,
+    h.codeFlows, h.arrCode, h.envOk, h.envRepOk⟩
+
+theorem arrPrimShape_arg_valRepOk {F : Fir.Program} {L : Raw.ArrLayout} {H : Own.Heap nc}
+    {addresses : AddressMap} {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env}
+    {ownedEnv : Own.Env} {code : Own.Plain.Code}
+    (hshape : ArrPrimShape F L H addresses mem f Γ sourceEnv ownedEnv code)
+    {a : Fir.Arg} {v : Own.RVal}
+    (hev : Own.evalArg ownedEnv a = some v)
+    (havail : ∀ y, a = .var y → Γ.avail y = true) :
+    RawW.ValRepOk L.cert (arrRepModel H addresses mem) (Fir.Shape.argShape (L.cert.fn f) a) v := by
+  cases a with
+  | var y =>
+    exact hshape.envRepOk y v (havail y rfl) hev
+  | lit l =>
+    cases l with
+    | nat n =>
+      simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
+      exact .natLt (.atom rfl rfl)
+    | str s =>
+      simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
+      exact .any (.atom rfl rfl)
+  | erased =>
+    simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
+    exact .irr (.atom rfl rfl)
+
+/-- **The input arrays of an array primitive have the operation's static kind**, in either heap
+mode. In the big-`Nat` mode an `ofList` into a packed 64-bit array reads a list whose certified
+element shape is below `2^63` (`hofList`; the packed-store check gives it on the cells route), so
+its elements are literals. -/
+theorem arr_prim_inputsKindOkN {F : Fir.Program} {L : Raw.ArrLayout} {natCells : Bool}
+    {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f x : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
-    {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {op : Src.ArrOp} {args : List Fir.Arg} {k : Own.Plain.Code}
     {vs : List Own.RVal} {ws : List Fir.Val}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H)
-    (hparts : ArrLayoutOkParts F (arrLayoutOf F))
-    (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
+    (hparts : ArrLayoutOkParts F L)
+    (hshape : ArrPrimShape F L H addresses mem f Γ sourceEnv ownedEnv
       (.bind x (.prim (.arr op) args) k))
     (havail : ∀ y, Fir.Arg.var y ∈ args → Γ.avail y = true)
     (hvs : Own.evalArgs ownedEnv args = some vs)
     (hws : Fir.evalArgs sourceEnv args = some ws)
     (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
-    (hnoArrCtor : !F.ctors.any (·.key == .arr) = true)
-    (hne : op.eval (Own.pmodel H (Fir.listCtors F.ctors F.known)) (vs.map .val) ≠ .stuck) :
+    (hne : op.eval (Own.pmodel H (Fir.listCtors F.ctors F.known)) (vs.map .val) ≠ .stuck)
+    (hofList : nc = true → ∀ a0, args = [a0] → ∀ d e,
+      Fir.Shape.argShape (L.cert.fn f) a0 = .data d →
+      Fir.Shape.listDataElem? F L.cert d = some e → L.arrKind f x = .packed .w64 →
+      e.le (.natLt (2 ^ 63)) = true) :
     ArrInputsKindOk H (Fir.listCtors F.ctors F.known) addresses mem
-      (ArrayNative.arrOpKind (arrLayoutOf F) f x op args) op vs := by
-  have hcodeOk := hshape.codeOk
-  cases hcodeOk with | bind hrhsOk _ =>
+      (ArrayNative.arrOpKind L f x op args natCells) op vs := by
+  obtain ⟨fsA, href, hcodeOk⟩ := hshape.codeOk
+  obtain ⟨hrhsOk, _⟩ := codeOk_bind_arr_inv hcodeOk
+  have hdstArrBase : op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs →
+      ((L.cert.fn f).var x) = .any ∨
+        ∃ e n, ((L.cert.fn f).var x) = .arr e n := fun h1 h2 h3 h4 => by
+    rcases rhsOk_arr_dst_shape h1 h2 h3 h4 hrhsOk with hAny | ⟨e, n, hArr⟩
+    · exact .inl ((href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny)
+    · exact .inr ⟨e, n, (href.var_arr_iff x e n).mp hArr⟩
   have hflows := hshape.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Fir.ShapeInfer.rhsFlowsData,
     Bool.and_eq_true] at hflows
@@ -5656,10 +5943,10 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
   have hnonStuck := arr_eval_nonStuck_asNat hne
   have hlen : vs.length = args.length := Own.evalArgs_length ownedEnv hvs
   have hargRep : ∀ i a v, args[i]? = some a → vs[i]? = some v →
-      ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem)
-        (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a) v := fun i a v ha hv => by
+      ValRepOk L.cert (arrRepModel H addresses mem)
+        (Fir.Shape.argShape (L.cert.fn f) a) v := fun i a v ha hv => by
     have hev := (arr_evalArgs_nth hvs hws hds ha hv).1
-    exact arrShape_arg_valRepOk hshape hev (fun y hy => by
+    exact arrPrimShape_arg_valRepOk hshape hev (fun y hy => by
       subst hy; exact havail y (List.mem_of_getElem? ha))
   cases op with
   | empty | replicate | size | toLimbs | ofLimbs => trivial
@@ -5670,7 +5957,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr0 := hargRep 0 a0 v0 rfl rfl
     have hfl0 := hflows.1; dsimp only at hfl0
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.argArrKind]
-    cases hs0 : Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0 with
+    cases hs0 : Fir.Shape.argShape (L.cert.fn f) a0 with
     | arr e len =>
       rw [hs0] at hr0
       exact ValRepOk_liveArrKind hready hHok hr0 l hv0
@@ -5686,7 +5973,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr0 := hargRep 0 a0 v0 rfl rfl
     have hfl0 := hflows.1; dsimp only at hfl0
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.argArrKind]
-    cases hs0 : Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0 with
+    cases hs0 : Fir.Shape.argShape (L.cert.fn f) a0 with
     | arr e len =>
       rw [hs0] at hr0
       exact ValRepOk_liveArrKind hready hHok hr0 l hv0
@@ -5705,7 +5992,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc.1]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1.2 hc.1 hv0 hnonStuck.1
+      (hdstArrBase (by decide) (by decide) (by decide) (by decide)) hr0 hfl.1.2 hc.1 hv0 hnonStuck.1
   | push =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
@@ -5716,7 +6003,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc.1]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1.2 hc.1 hv0 hnonStuck
+      (hdstArrBase (by decide) (by decide) (by decide) (by decide)) hr0 hfl.1.2 hc.1 hv0 hnonStuck
   | pop =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
@@ -5727,7 +6014,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1 hc hv0 hnonStuck
+      (hdstArrBase (by decide) (by decide) (by decide) (by decide)) hr0 hfl.1 hc hv0 hnonStuck
   | extract =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
@@ -5738,7 +6025,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1 hc hv0 hnonStuck.1
+      (hdstArrBase (by decide) (by decide) (by decide) (by decide)) hr0 hfl.1 hc hv0 hnonStuck.1
   | append =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
@@ -5746,7 +6033,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr1 := hargRep 1 a1 v1 rfl rfl
     have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
     have hc := harrC.1
-    have hdst := rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk
+    have hdst := hdstArrBase (by decide) (by decide) (by decide) (by decide)
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     exact ⟨fun l hv0 => by
         rw [← hc.1]
@@ -5762,7 +6049,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr2 := hargRep 2 a2 v2 rfl rfl
     have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
     have hc := harrC.1
-    have hdst := rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk
+    have hdst := hdstArrBase (by decide) (by decide) (by decide) (by decide)
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     exact ⟨fun l hv0 => by
         rw [← hc.1]
@@ -5775,13 +6062,13 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
     intro pw hpk fs hasL u hu
     have hc := harrC.1
-    have hkx : Raw.ArrLayout.shapeArrKind (((arrLayoutOf F).cert.fn f).var x) = .packed pw := by
+    have hkx : Raw.ArrLayout.shapeArrKind ((L.cert.fn f).var x) = .packed pw := by
       simpa [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind] using hpk
     rw [hkx] at hc; dsimp only at hc
-    cases hs0 : Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0 with
+    cases hs0 : Fir.Shape.argShape (L.cert.fn f) a0 with
     | data d =>
       rw [hs0] at hc; dsimp only at hc
-      cases hle' : Fir.Shape.listDataElem? F (arrLayoutOf F).cert d with
+      cases hle' : Fir.Shape.listDataElem? F L.cert d with
       | none => simp [hle'] at hc
       | some e =>
         rw [hle'] at hc; dsimp only at hc
@@ -5806,9 +6093,9 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
           have hlistDenOk : ∀ (fuel : Nat) (vL : Own.RVal) (wL : Fir.Val) (xs : List Own.RVal),
               Own.RVal.asListAux nilC consC H fuel vL = some xs →
               Own.Proof.Den H vL wL →
-              Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) wL →
+              Fir.Shape.ValOk L.cert Fir.Shape.arrEnc (.data d) wL →
               ∀ y ∈ xs, ∃ wy, Own.Proof.Den H y wy ∧
-                Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc e wy := by
+                Fir.Shape.ValOk L.cert Fir.Shape.arrEnc e wy := by
             intro fuel
             induction fuel with
             | zero =>
@@ -5838,8 +6125,10 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
                         rcases hbf : bd.fields with _ | ⟨hd, _ | ⟨tl, _ | ⟨_, _⟩⟩⟩
                         all_goals try simp [hbf] at haux
                         obtain ⟨rest, htl, rfl⟩ := haux
-                        obtain ⟨r', m', b', ws', hcl', rfl, htlDen⟩ := Own.Proof.den_loc hdL
+                        obtain ⟨r', m', b', hcl', hcase⟩ := Own.Proof.den_locN hdL
                         rw [hcl] at hcl'; cases hcl'
+                        rcases hcase with ⟨_, _, rfl⟩ | ⟨_, ws', rfl, htlDen⟩
+                        · cases hwL
                         rw [hbf] at htlDen
                         have htlF2 := Own.Proof.dens_of_toFirList (Nat.le_succ _) htlDen
                         cases hwL with
@@ -5862,22 +6151,37 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
                                   · exact ih tl _ rest htl htlD2 htlOk2 y hy'
                       · cases haux
           obtain ⟨wu, hdenU, hokU⟩ := hlistDenOk (H.size + 1) v0 w0 fs0 hal hden0 hw0Ok u hu
-          obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hdenU hokU heLe
+          obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hdenU hokU heLe
+          have hlit : u = .lit (.nat n) := by
+            cases nc with
+            | false => exact natIn_eq_lit_default hn
+            | true =>
+              cases pw with
+              | w64 =>
+                have hle63 := hofList rfl a0 rfl d e hs0 hle'
+                  (by simpa [ArrayNative.arrOpKind] using hpk)
+                obtain ⟨n', hn', hlt'⟩ := valOk_natLt_natIn hdenU hokU hle63
+                rw [hn] at hn'; cases hn'
+                exact natIn_lit_of_lt hn hlt'
+              | _ =>
+                exact natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (by
+                  simp [ArrayNative.x86ToSrcWidth, Src.Width.size, Src.Width.bits]))
+          subst hlit
           exact ⟨n, rfl, by cases pw <;> simpa [ArrayNative.x86ToSrcWidth, X86.Width.bits, Src.Width.bits, Src.Width.size] using hlt⟩
     | any | irr | nat | natLt _ | word _ | enum _ | fn _ _ | arr _ _ | inter _ _ =>
       simp [hs0] at hc
 
-private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
+theorem arr_prim_resValRepOkN {F : Fir.Program} {L : Raw.ArrLayout} {natCells : Bool}
+    {H H' : Own.Heap nc}
     {addresses addrs' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f x : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
-    {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {op : Src.ArrOp} {args : List Fir.Arg} {k : Own.Plain.Code}
     {vs : List Own.RVal} {ws : List Fir.Val} {res : Own.RVal} {logical : Fir.Val}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H)
-    (hparts : ArrLayoutOkParts F (arrLayoutOf F))
-    (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
+    (hparts : ArrLayoutOkParts F L)
+    (hshape : ArrPrimShape F L H addresses mem f Γ sourceEnv ownedEnv
       (.bind x (.prim (.arr op) args) k))
     (havail : ∀ y, Fir.Arg.var y ∈ args → Γ.avail y = true)
     (hvs : Own.evalArgs ownedEnv args = some vs)
@@ -5887,33 +6191,36 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
     (hnoArrCtor : !F.ctors.any (·.key == .arr) = true)
     (heval : Own.Plain.evalArr H op vs (Fir.listCtors F.ctors F.known) = .ok (res, H'))
     (hdenRes : Own.Proof.Den H' res logical)
-    (hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-      (((arrLayoutOf F).cert.fn f).var x) logical)
+    (hvalOk : Fir.Shape.ValOk L.cert Fir.Shape.arrEnc
+      ((L.cert.fn f).var x) logical)
     (hak : ArrKindsPreserved H H' addresses addrs' mem mem')
     (hlb : LiveBack H H')
-    (hresKind : ArrResKindOk op (ArrayNative.arrOpKind (arrLayoutOf F) f x op args) addrs' mem' res) :
-    ValRepOk (arrLayoutOf F).cert (arrRepModel H' addrs' mem')
-      (((arrLayoutOf F).cert.fn f).var x) res := by
-  -- Extract `hrhsOk`, `hflows`, `harrC`, and `hresKind`!
-  have hcodeOk := hshape.codeOk
-  cases hcodeOk with | bind hrhsOk _ =>
-  have hcodeOk := hshape.codeOk
-  cases hcodeOk with | bind hrhsOk _ =>
+    (hresKind : ArrResKindOk op (ArrayNative.arrOpKind L f x op args natCells) addrs' mem' res)
+    (hofl : nc = true → op ≠ .ofLimbs) :
+    ValRepOk L.cert (arrRepModel H' addrs' mem') ((L.cert.fn f).var x) res := by
+  obtain ⟨fsA, href, hcodeOk⟩ := hshape.codeOk
+  obtain ⟨hrhsOk, _⟩ := codeOk_bind_arr_inv hcodeOk
+  have hdstArrBase : op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs →
+      ((L.cert.fn f).var x) = .any ∨
+        ∃ e n, ((L.cert.fn f).var x) = .arr e n := fun h1 h2 h3 h4 => by
+    rcases rhsOk_arr_dst_shape h1 h2 h3 h4 hrhsOk with hAny | ⟨e, n, hArr⟩
+    · exact .inl ((href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny)
+    · exact .inr ⟨e, n, (href.var_arr_iff x e n).mp hArr⟩
   have hflows := hshape.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Fir.ShapeInfer.rhsFlowsData,
     Bool.and_eq_true] at hflows
   have harrC := hshape.arrCode
   simp only [Own.Plain.eraseCode, Raw.arrCodeConsistent, Bool.and_eq_true] at harrC
-  let cert := (arrLayoutOf F).cert
+  let cert := L.cert
   let fs := cert.fn f
   let tbl := Fir.ShapeInfer.allBoxedTable cert
   let dst := fs.var x
   let rep0 := arrRepModel H addresses mem
   let rep1 := arrRepModel H' addrs' mem'
   have hlen : vs.length = args.length := Own.evalArgs_length ownedEnv hvs
-  have hArgOkLe : ∀ {a : Fir.Arg} {σ : Shape.Shape}, Fir.Shape.ArgOk fs a σ →
-      (Fir.Shape.argShape fs a).le σ = true := by
-    intro a σ ha
+  have hArgOkLe : ∀ {fs' : Fir.Shape.FunShapes} {a : Fir.Arg} {σ : Shape.Shape}, Fir.Shape.ArgOk fs' a σ →
+      (Fir.Shape.argShape fs' a).le σ = true := by
+    intro fs' a σ ha
     cases ha with
     | var h | nat h | erased h => exact h
     | str => rfl
@@ -5931,7 +6238,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       simp [hEq]
   have hargRep0 : ∀ i a v, args[i]? = some a → vs[i]? = some v →
       ValRepOk cert rep0 (Fir.Shape.argShape fs a) v := fun i a v ha hv =>
-    arrShape_arg_valRepOk hshape (arr_evalArgs_nth hvs hws hds ha hv).1
+    arrPrimShape_arg_valRepOk hshape (arr_evalArgs_nth hvs hws hds ha hv).1
       (fun y hy => by subst hy; exact havail y (List.mem_of_getElem? ha))
   -- Helper: preserve a `ValRepOk` element from `H` into `H'` once it denotes in `H'`
   have hpresElem : ∀ {σ : Shape.Shape} {u : Own.RVal},
@@ -5947,11 +6254,11 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       Own.Plain.Bounded H.size a → a.asArr H = some xs → ∀ u ∈ xs, Own.Plain.Bounded H.size u := by
     intro a xs hba has u hu
     cases a with
-    | lit _ | erased => simp [Own.RVal.asArr] at has
+    | lit _ | erased => simp [rval_asArr_lit, rval_asArr_erased] at has
     | ctor0 _ =>
-      simp only [Own.RVal.asArr] at has; split at has <;> cases has; cases hu
+      rw [rval_asArr_ctor0] at has; split at has <;> cases has; cases hu
     | loc ℓ =>
-      simp only [Own.RVal.asArr] at has
+      rw [Own.RVal.asArr_loc] at has
       cases hc : H.cell? ℓ with
       | none => simp [hc] at has
       | some cell =>
@@ -5984,7 +6291,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hp
         exact .inl ⟨hp.1.symm, rfl⟩
     | cons u0 us' =>
-      have hlocCell : ∀ {l : Nat} {Hmid : Own.Heap} {dropVs : List Own.RVal},
+      have hlocCell : ∀ {l : Nat} {Hmid : Own.Heap nc} {dropVs : List Own.RVal},
           res = .loc l →
           Hmid.cell? l = some (.live 1 .dyn (Own.Plain.arrBody (u0 :: us'))) →
           Own.Rc.dropAll Hmid dropVs = some H' →
@@ -5993,7 +6300,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             (∀ u ∈ u0 :: us', ∃ w, Own.Proof.Den H' u w) := by
         intro l Hmid dropVs hresLoc hcellMid hdrop
         subst hresLoc
-        obtain ⟨r, m, bd, ws', hc', _, htl⟩ := Own.Proof.den_loc hdenRes
+        obtain ⟨r, m, bd, ws', hc', htl⟩ := den_loc_fields hdenRes
         have hltMid : l < Hmid.size := Own.Proof.cell?_some hcellMid
         obtain ⟨r0, hc0⟩ := (LiveBack.of_dropAll Hmid dropVs hdrop).2 l r m bd hltMid hc'
         rw [hcellMid] at hc0; cases hc0
@@ -6089,14 +6396,14 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       (AllBoxed rep0 a → ∀ u ∈ xs, AllBoxed rep0 u) := by
     intro a xs σ hasA hrepA
     cases a with
-    | lit _ | erased => simp [Own.RVal.asArr] at hasA
+    | lit _ | erased => simp [rval_asArr_lit, rval_asArr_erased] at hasA
     | ctor0 c =>
-      simp only [Own.RVal.asArr] at hasA
+      rw [rval_asArr_ctor0] at hasA
       split at hasA
       · cases hasA; exact ⟨(fun _ _ _ _ hu => nomatch hu), (fun _ _ hu => nomatch hu)⟩
       · cases hasA
     | loc l =>
-      simp only [Own.RVal.asArr] at hasA
+      rw [Own.RVal.asArr_loc] at hasA
       cases hc : H.cell? l with
       | none => simp [hc] at hasA
       | some cell =>
@@ -6108,7 +6415,11 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             simp only [Option.some.injEq] at hasA; subst hasA
             obtain ⟨_, slot, _, _, _, hlc⟩ := hready.idle.live_slot hc
             cases hlc with
-            | ctor hne _ _ => exact absurd hkey hne
+            | ctor hne _ _ => exact absurd hkey.1 hne
+            | nat n hb _ _ hlc hnc =>
+              subst hb hnc
+              have hge := hlc.ge
+              simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hkey
             | arr hctorEq _ _ _ _ _ _ _ =>
               have hA' : rep0.asArr (.loc l) = some (some (cellShapeElemKind addresses mem l), bd.fields) := by
                 simp [rep0, arrRepModel, hc, hctorEq]
@@ -6121,14 +6432,96 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 | ctor hNoA _ _ => rw [hA'] at hNoA; cases hNoA
                 | atom hNoA _ => rw [hA'] at hNoA; cases hNoA
           · cases hasA
-  -- Helper: shape of `dst` from `RhsOk` for any array-producing op (`op ≠ .size, .get, .toList`)
-  have hdstArrShape : op ≠ .size → op ≠ .get → op ≠ .toList → dst = .any ∨ ∃ e len, dst = .arr e len :=
-    fun h1 h2 h3 => rhsOk_arr_dst_shape h1 h2 h3 (by
-      rintro rfl; rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC) hrhsOk
+  -- Helper: shape of `dst` from `RhsOk` for any array-producing op (`op ≠ .size, .get, .toList, .ofLimbs`)
+  have hdstArrShape : op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs →
+      dst = .any ∨ ∃ e len, dst = .arr e len := hdstArrBase
   -- Now dispatch cleanly on all 12 `Src.ArrOp`s (the representation primitives have no wrapper)!
   cases op with
-  | toLimbs | ofLimbs =>
+  | toLimbs =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
+    rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
+    unfold Own.Plain.evalArr at heval; dsimp only [List.map] at heval
+    cases hn : (Own.pmodel H (Fir.listCtors F.ctors F.known)).asNat (.val v0) with
+    | none => simp [Src.ArrOp.eval, hn] at heval
+    | some n =>
+      simp only [Src.ArrOp.eval, hn] at heval
+      simp only [Own.pmodel, show (NatRep.limbsOf n).map (fun k => Own.PVal.val (.lit (.nat k))) =
+        ((NatRep.limbsOf n).map (fun k => Own.RVal.lit (.nat k))).map .val by simp,
+        pvals_map_val] at heval
+      have hfl := hflows.1; dsimp only at hfl
+      have hlimbRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .toLimbs) [a0] →
+          ∀ e len, τ = .arr e len → ShapeLeRep (.natLt (2 ^ 64)) e := by
+        intro r τ hr hEq
+        induction hr with
+        | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
+        | primBool hb _ _ _ _ _ => cases hEq; simp [Fir.Shape.isBoolPrim] at hb
+        | primAny => cases hEq; intro _ _ h; cases h
+        | arr _ harr =>
+          cases hEq
+          cases harr with
+          | toLimbs => intro e len hEq2; cases hEq2; exact ShapeLeRep.refl _
+          | arrAny _ _ _ => intro e len hEq2; cases hEq2; exact ShapeLeRep.to_any _
+          | any => intro _ _ h; cases h
+        | @weaken _ σ' _ _ hle ih =>
+          intro e len hEq2; subst hEq2
+          cases σ' with
+          | arr e0 len0 =>
+            simp only [Shape.Shape.le, Bool.and_eq_true] at hle
+            exact ShapeLeRep.trans (ih hEq e0 len0 rfl) (ShapeLeRep.of_le hle.1)
+          | _ => simp [Shape.Shape.le] at hle
+        | _ => cases hEq
+      refine hfinishArr heval
+        (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
+      · intro e len hdst u hu _
+        obtain ⟨k, _, rfl⟩ := List.mem_map.1 hu
+        dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
+        exact flowOkRep_sound_rep hparts.allBoxedOk
+          (hlimbRule hrhsOk rfl e len ((href.var_arr_iff x e len).mpr hdst)) hfl (.natLt (.atom rfl rfl))
+      · intro _ u hu _
+        obtain ⟨k, _, rfl⟩ := List.mem_map.1 hu
+        exact .atom rfl rfl
+  | ofLimbs =>
+    obtain rfl : nc = false := by
+      cases nc with
+      | false => rfl
+      | true => exact absurd rfl (hofl rfl)
+    rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
+    rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
+    unfold Own.Plain.evalArr at heval; dsimp only [List.map] at heval
+    cases ha : (Own.pmodel H (Fir.listCtors F.ctors F.known)).asArr (.val v0) with
+    | none => simp [Src.ArrOp.eval, ha] at heval
+    | some xs =>
+      cases hl : Src.ArrOp.limbVals (Own.pmodel H (Fir.listCtors F.ctors F.known)).asNat xs with
+      | none => simp [Src.ArrOp.eval, ha, hl] at heval
+      | some ls =>
+        simp only [Src.ArrOp.eval, ha, hl] at heval
+        cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .ofLimbs).args [v0]) with
+        | none => simp [hd, Own.pmodel, Sem.Result.ofOption] at heval
+        | some H₁ =>
+          simp only [hd, Option.map_some, Own.Plain.placeVal, Sem.Result.ofOption] at heval
+          obtain ⟨rfl, -⟩ := heval
+          have hfl := hflows.1; dsimp only at hfl
+          have hnatRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ →
+              r = .prim (.arr .ofLimbs) [a0] → ShapeLeRep .nat τ := by
+            intro r τ hr hEq
+            induction hr with
+            | prim _ hprim => cases hEq; cases hprim with | natAny _ => exact ShapeLeRep.to_any _
+            | primBool hb _ _ _ _ _ => cases hEq; simp [Fir.Shape.isBoolPrim] at hb
+            | primAny => cases hEq; exact ShapeLeRep.to_any _
+            | arr _ harr =>
+              cases hEq
+              cases harr with
+              | ofLimbs => exact ShapeLeRep.refl _
+              | arrAny _ _ _ h4 => exact absurd rfl h4
+              | any => exact ShapeLeRep.to_any _
+            | @weaken _ σ' _ _ hle ih => exact ShapeLeRep.trans (ih hEq) (ShapeLeRep.of_le hle)
+            | _ => cases hEq
+          have hle0 := hnatRule hrhsOk rfl
+          have hnot : ∀ k, fsA.var x ≠ .natLt k := fun k h => by
+            rw [h] at hle0; simp [ShapeLeRep] at hle0
+          rw [href.var_eq_of_not_natLt x hnot] at hle0
+          exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl (.nat (.atom rfl rfl))
   | empty =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
@@ -6144,7 +6537,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           · rw [h0] at hl; cases hl
           · exact absurd rfl hne)
         (fun _ _ _ _ hm => nomatch hm)
-        (fun _ _ hm => nomatch hm) (hdstArrShape (by decide) (by decide) (by decide))
+        (fun _ _ hm => nomatch hm) (hdstArrShape (by decide) (by decide) (by decide) (by decide))
   | size =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
@@ -6157,7 +6550,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .size).args [v0]) with
       | none => simp [hd, Sem.Result.ofOption] at heval
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+        simp only [hd, Option.map_some, Sem.Result.ofOption,
+          Own.Plain.placeVal, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
         obtain ⟨rfl, rfl⟩ := heval
         have hlogNat : logical = .lit (.nat ps.length) :=
           (by simpa [Own.Proof.Den, Own.Heap.value?, Own.toFir] using hdenRes : Fir.Val.lit (.nat ps.length) = logical).symm
@@ -6186,15 +6580,16 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .get).args [v0, v1]) with
             | none => simp [hd, Sem.Result.ofOption] at heval
             | some H₁ =>
-              simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+              simp only [hd, Option.map_some, Sem.Result.ofOption,
+                Own.Plain.placeVal, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
               obtain ⟨rfl, rfl⟩ := heval
               have huMem : u ∈ fs0 := List.mem_of_getElem? hget0
               have huBnd : Own.Plain.Bounded H.size u := hElemBnd (hbnd v0 (by simp)) hfs0 u huMem
               have hr0 := hargRep0 0 a0 v0 rfl rfl
               have hfl0 := hflows.1; dsimp only at hfl0
               -- Extract `e.le dst` from `hrhsOk` when `argShape fs a0 = .arr e _` (or `dst = .any` otherwise)
-              have hgetRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .get) [a0, a1] →
-                  τ = .any ∨ ∃ e len, Fir.Shape.argShape fs a0 = .arr e len ∧ ShapeLeRep e τ := by
+              have hgetRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .get) [a0, a1] →
+                  τ = .any ∨ ∃ e len, Fir.Shape.argShape fsA a0 = .arr e len ∧ ShapeLeRep e τ := by
                 intro r τ hr hEq
                 induction hr with
                 | prim _ hprim => cases hEq; cases hprim with | natAny _ => exact .inl rfl
@@ -6209,7 +6604,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                       cases haOk with
                       | nat h | erased h => simp [Shape.Shape.le] at h
                       | @var y _ h =>
-                        cases hsha : fs.var y with
+                        cases hsha : fsA.var y with
                         | arr e0 len0 =>
                           rw [hsha] at h
                           simp only [Shape.Shape.le, Bool.and_eq_true] at h
@@ -6229,17 +6624,24 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 have huRep1 := hpresElem huRep0 huBnd ⟨logical, hdenRes⟩
                 have hle : ShapeLeRep e dst := by
                   rcases hgetRule hrhsOk rfl with hAny | ⟨e0, len0, hsha, hle0⟩
-                  · dsimp only [dst, fs, cert]; rw [hAny]; exact ShapeLeRep.to_any e
-                  · rw [hs0] at hsha; cases hsha; exact hle0
+                  · have hAny0 : dst = .any :=
+                      (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
+                    rw [hAny0]; exact ShapeLeRep.to_any e
+                  · have hsha0 := (href.argShape_arr_iff a0 e0 len0).mp hsha
+                    rw [hs0] at hsha0; cases hsha0
+                    exact ShapeLeRep.trans hle0 (ShapeLeRep.of_le (href.var_le x))
                 exact flowOkRep_sound_rep hparts.allBoxedOk hle hfl0 huRep1
               | _ =>
                 rw [hs0] at hr0 hfl0
                 simp only [Bool.and_eq_true] at hfl0
                 have hbox0 := (hInArrElems hfs0 hr0).2 (valRepOk_allBoxed hparts.allBoxedOk hr0 hfl0.1) u huMem
                 have hbox1 := hpresBox hbox0 huBnd ⟨logical, hdenRes⟩
-                rcases hgetRule hrhsOk rfl with hAny | ⟨_, _, hsha, _⟩
-                · rw [hAny]; exact .any hbox1
-                · rw [hs0] at hsha; cases hsha
+                rcases hgetRule hrhsOk rfl with hAny | ⟨e0, len0, hsha, _⟩
+                · have hAny0 : ((L.cert.fn f).var x) = .any :=
+                    (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
+                  rw [hAny0]; exact .any hbox1
+                · have hsha0 := (href.argShape_arr_iff a0 e0 len0).mp hsha
+                  rw [hs0] at hsha0; cases hsha0
   | replicate =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
@@ -6253,8 +6655,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       have hr1 := hargRep0 1 a1 v1 rfl rfl
       have hb1 : Own.Plain.Bounded H.size v1 := hbnd v1 (by simp)
       have hfl := hflows.1; dsimp only at hfl
-      have hrepRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .replicate) [a0, a1] →
-          ∀ e len, τ = .arr e len → ShapeLeRep (Fir.Shape.argShape fs a1) e := by
+      have hrepRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .replicate) [a0, a1] →
+          ∀ e len, τ = .arr e len → ShapeLeRep (Fir.Shape.argShape fsA a1) e := by
         intro r τ hr hEq
         induction hr with
         | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6284,11 +6686,12 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | _ => cases hEq
       refine hfinishArr heval
         (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
       · intro e len hdst u hu hdenU
         have rflU : u = v1 := List.eq_of_mem_replicate hu; subst rflU
         dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
-        exact flowOkRep_sound_rep hparts.allBoxedOk (hrepRule hrhsOk rfl e len hdst) hfl (hpresElem hr1 hb1 hdenU)
+        exact href.flowOkRep_sound_rep hparts.allBoxedOk
+          (hrepRule hrhsOk rfl e len ((href.var_arr_iff x e len).mpr hdst)) hfl (hpresElem hr1 hb1 hdenU)
       · intro hdst u hu hdenU
         have rflU : u = v1 := List.eq_of_mem_replicate hu; subst rflU
         dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl; simp only [Bool.and_eq_true] at hfl
@@ -6313,10 +6716,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           have hb0 := hbnd v0 (by simp)
           have hb2 := hbnd v2 (by simp)
           have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
-          have hsetRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .set) [a0, a1, a2] →
+          have hsetRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .set) [a0, a1, a2] →
               ∀ e' len', τ = .arr e' len' →
-                e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fs a0 = .arr e0 len0 ∧
-                  ShapeLeRep e0 e' ∧ ShapeLeRep (Fir.Shape.argShape fs a2) e') := by
+                e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧
+                  ShapeLeRep e0 e' ∧ ShapeLeRep (Fir.Shape.argShape fsA a2) e') := by
             intro r τ hr hEq
             induction hr with
             | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6335,7 +6738,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                     | cons ha2 _ =>
                       have h0 := hArgOkLe ha0
                       have h2' := hArgOkLe ha2
-                      cases hsa : Fir.Shape.argShape fs a0 with
+                      cases hsa : Fir.Shape.argShape fsA a0 with
                       | arr e0 len0 =>
                         rw [hsa] at h0; simp only [Shape.Shape.le, Bool.and_eq_true] at h0
                         exact .inr ⟨e0, len0, rfl, ShapeLeRep.of_le h0.1, ShapeLeRep.trans (ShapeLeRep.of_le h2') (ShapeLeRep.of_le hleV)⟩
@@ -6354,14 +6757,15 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             | _ => cases hEq
           refine hfinishArr heval
             (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
           · intro e' len' hdst u hu hdenU
             have huCase : u ∈ fs0 ∨ u = v2 := by
               obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
               by_cases hji : j = idx
               · subst hji; right; simp [List.getElem_set_self]
               · left; rw [List.getElem_set_ne (Ne.symm hji)]; exact List.getElem_mem _
-            rcases hsetRule hrhsOk rfl e' len' hdst with rfl | ⟨e0, len0, hsa, hle0, hle2⟩
+            rcases hsetRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+              rfl | ⟨e0, len0, hsaA, hle0, hle2⟩
             · -- `e' = .any`: flow from `sa` and `a2` to `.any` gives `AllBoxed`!
               dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
               have hflSa : Fir.ShapeInfer.flowOkRep tbl (Fir.Shape.argShape fs a0) (.arr .any len') = true := hfl.1.2
@@ -6371,17 +6775,18 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
               · cases hs0 : Fir.Shape.argShape fs a0 with
                 | arr e0 _ =>
                   rw [hs0] at hfl hflSa
-                  simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflSa
+                  simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hflSa
                   exact valRepOk_flow2 hparts.allBoxedOk (ShapeLeRep.to_any _) hfl.1.1 hflSa.2 (hpresElem hr2 hb2 hdenU)
                 | _ =>
                   rw [hs0] at hfl
                   exact .any (valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1 rfl (hpresElem hr2 hb2 hdenU))
-            · dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
-              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hfl
+            · have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+              dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
+              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hfl
               rcases huCase with hu0 | rfl
               · have huRep1 := hpresElem ((hInArrElems hfs0 hr0).1 e0 len0 hsa u hu0) (hElemBnd hb0 hfs0 u hu0) hdenU
                 exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl.1.2.2 huRep1
-              · exact valRepOk_flow2 hparts.allBoxedOk hle2 hfl.1.1 hfl.1.2.2 (hpresElem hr2 hb2 hdenU)
+              · exact href.valRepOk_flow2 hparts.allBoxedOk hle2 hfl.1.1 hfl.1.2.2 (hpresElem hr2 hb2 hdenU)
           · intro hdst u hu hdenU
             have huCase : u ∈ fs0 ∨ u = v2 := by
               obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
@@ -6397,7 +6802,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 rw [hs0] at hfl
                 have hboxE0 : Fir.ShapeInfer.shapeAllBoxed tbl e0 = true := by
                   have h1 := hfl.1.2
-                  simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true] at h1
+                  simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true] at h1
                   exact h1.1.2
                 exact valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1 hboxE0 (hpresElem hr2 hb2 hdenU)
               | _ =>
@@ -6420,10 +6825,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       have hb0 := hbnd v0 (by simp)
       have hb1 := hbnd v1 (by simp)
       have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
-      have hpushRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .push) [a0, a1] →
+      have hpushRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .push) [a0, a1] →
           ∀ e' len', τ = .arr e' len' →
-            e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fs a0 = .arr e0 len0 ∧
-              ShapeLeRep e0 e' ∧ ShapeLeRep (Fir.Shape.argShape fs a1) e') := by
+            e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧
+              ShapeLeRep e0 e' ∧ ShapeLeRep (Fir.Shape.argShape fsA a1) e') := by
         intro r τ hr hEq
         induction hr with
         | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6440,7 +6845,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
               | cons ha1 _ =>
                 have h0 := hArgOkLe ha0
                 have h1' := hArgOkLe ha1
-                cases hsa : Fir.Shape.argShape fs a0 with
+                cases hsa : Fir.Shape.argShape fsA a0 with
                 | arr e0 len0 =>
                   rw [hsa] at h0; simp only [Shape.Shape.le, Bool.and_eq_true] at h0
                   exact .inr ⟨e0, len0, rfl, ShapeLeRep.of_le h0.1, ShapeLeRep.trans (ShapeLeRep.of_le h1') (ShapeLeRep.of_le hleV)⟩
@@ -6459,10 +6864,11 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | _ => cases hEq
       refine hfinishArr heval
         (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
       · intro e' len' hdst u hu hdenU
         have huCase : u ∈ fs0 ∨ u = v1 := by simpa using hu
-        rcases hpushRule hrhsOk rfl e' len' hdst with rfl | ⟨e0, len0, hsa, hle0, hle1⟩
+        rcases hpushRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+          rfl | ⟨e0, len0, hsaA, hle0, hle1⟩
         · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
           have hflSa : Fir.ShapeInfer.flowOkRep tbl (Fir.Shape.argShape fs a0) (.arr .any len') = true := hfl.1.2
           have hboxA : AllBoxed rep0 v0 := valRepOk_allBoxed_of_flow hparts.allBoxedOk hflSa (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr0
@@ -6471,17 +6877,18 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           · cases hs0 : Fir.Shape.argShape fs a0 with
             | arr e0 _ =>
               rw [hs0] at hfl hflSa
-              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hflSa
+              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hflSa
               exact valRepOk_flow2 hparts.allBoxedOk (ShapeLeRep.to_any _) hfl.1.1 hflSa.2 (hpresElem hr1 hb1 hdenU)
             | _ =>
               rw [hs0] at hfl
               exact .any (valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1 rfl (hpresElem hr1 hb1 hdenU))
-        · dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
-          simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true, beq_iff_eq] at hfl
+        · have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+          dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
+          simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true, beq_iff_eq] at hfl
           rcases huCase with hu0 | rfl
           · have huRep1 := hpresElem ((hInArrElems hfs0 hr0).1 e0 len0 hsa u hu0) (hElemBnd hb0 hfs0 u hu0) hdenU
             exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl.1.2.2 huRep1
-          · exact valRepOk_flow2 hparts.allBoxedOk hle1 hfl.1.1 hfl.1.2.2 (hpresElem hr1 hb1 hdenU)
+          · exact href.valRepOk_flow2 hparts.allBoxedOk hle1 hfl.1.1 hfl.1.2.2 (hpresElem hr1 hb1 hdenU)
       · intro hdst u hu hdenU
         have huCase : u ∈ fs0 ∨ u = v1 := by simpa using hu
         dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
@@ -6493,7 +6900,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             rw [hs0] at hfl
             have hboxE0 : Fir.ShapeInfer.shapeAllBoxed tbl e0 = true := by
               have h1 := hfl.1.2
-              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true] at h1
+              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.shapeAllBoxed, Bool.and_eq_true] at h1
               exact h1.1.2
             exact valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1 hboxE0 (hpresElem hr1 hb1 hdenU)
           | _ =>
@@ -6513,9 +6920,9 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       have hr0 := hargRep0 0 a0 v0 rfl rfl
       have hb0 := hbnd v0 (by simp)
       have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
-      have hpopRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .pop) [a0] →
+      have hpopRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .pop) [a0] →
           ∀ e' len', τ = .arr e' len' →
-            e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fs a0 = .arr e0 len0 ∧ ShapeLeRep e0 e') := by
+            e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧ ShapeLeRep e0 e') := by
         intro r τ hr hEq
         induction hr with
         | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6529,7 +6936,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             cases hargsOk with
             | cons ha0 _ =>
               have h0 := hArgOkLe ha0
-              cases hsa : Fir.Shape.argShape fs a0 with
+              cases hsa : Fir.Shape.argShape fsA a0 with
               | arr e0 len0 =>
                 rw [hsa] at h0; simp only [Shape.Shape.le, Bool.and_eq_true] at h0
                 exact .inr ⟨e0, len0, rfl, ShapeLeRep.of_le h0.1⟩
@@ -6548,15 +6955,17 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | _ => cases hEq
       refine hfinishArr heval
         (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+        ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
       · intro e' len' hdst u hu hdenU
         have hu0 : u ∈ fs0 := List.dropLast_subset fs0 hu
-        rcases hpopRule hrhsOk rfl e' len' hdst with rfl | ⟨e0, len0, hsa, hle0⟩
+        rcases hpopRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+          rfl | ⟨e0, len0, hsaA, hle0⟩
         · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
           have hboxA := valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1 (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr0
           exact .any (hpresBox ((hInArrElems hfs0 hr0).2 hboxA u hu0) (hElemBnd hb0 hfs0 u hu0) hdenU)
-        · dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
-          simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hfl
+        · have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+          dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
+          simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hfl
           exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl.1.2
             (hpresElem ((hInArrElems hfs0 hr0).1 e0 len0 hsa u hu0) (hElemBnd hb0 hfs0 u hu0) hdenU)
       · intro hdst u hu hdenU
@@ -6586,9 +6995,9 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           have hr0 := hargRep0 0 a0 v0 rfl rfl
           have hb0 := hbnd v0 (by simp)
           have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
-          have hexRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .extract) [a0, a1, a2] →
+          have hexRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .extract) [a0, a1, a2] →
               ∀ e' len', τ = .arr e' len' →
-                e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fs a0 = .arr e0 len0 ∧ ShapeLeRep e0 e') := by
+                e' = .any ∨ (∃ e0 len0, Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧ ShapeLeRep e0 e') := by
             intro r τ hr hEq
             induction hr with
             | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6602,7 +7011,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 cases hargsOk with
                 | cons ha0 _ =>
                   have h0 := hArgOkLe ha0
-                  cases hsa : Fir.Shape.argShape fs a0 with
+                  cases hsa : Fir.Shape.argShape fsA a0 with
                   | arr e0 len0 =>
                     rw [hsa] at h0; simp only [Shape.Shape.le, Bool.and_eq_true] at h0
                     exact .inr ⟨e0, len0, rfl, ShapeLeRep.of_le h0.1⟩
@@ -6621,15 +7030,17 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             | _ => cases hEq
           refine hfinishArr heval
             (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+            ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
           · intro e' len' hdst u hu hdenU
             have hu0 : u ∈ fs0 := Fir.Proof.Shape.mem_extractList hu
-            rcases hexRule hrhsOk rfl e' len' hdst with rfl | ⟨e0, len0, hsa, hle0⟩
+            rcases hexRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+              rfl | ⟨e0, len0, hsaA, hle0⟩
             · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
               have hboxA := valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1 (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr0
               exact .any (hpresBox ((hInArrElems hfs0 hr0).2 hboxA u hu0) (hElemBnd hb0 hfs0 u hu0) hdenU)
-            · dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
-              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hfl
+            · have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+              dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
+              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hfl
               exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl.1.2
                 (hpresElem ((hInArrElems hfs0 hr0).1 e0 len0 hsa u hu0) (hElemBnd hb0 hfs0 u hu0) hdenU)
           · intro hdst u hu hdenU
@@ -6657,10 +7068,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         have hb0 := hbnd v0 (by simp)
         have hb1 := hbnd v1 (by simp)
         have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
-        have happRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .append) [a0, a1] →
+        have happRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .append) [a0, a1] →
             ∀ e' len', τ = .arr e' len' →
-              e' = .any ∨ (∃ e0 len0 e1 len1, Fir.Shape.argShape fs a0 = .arr e0 len0 ∧
-                Fir.Shape.argShape fs a1 = .arr e1 len1 ∧ ShapeLeRep e0 e' ∧ ShapeLeRep e1 e') := by
+              e' = .any ∨ (∃ e0 len0 e1 len1, Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧
+                Fir.Shape.argShape fsA a1 = .arr e1 len1 ∧ ShapeLeRep e0 e' ∧ ShapeLeRep e1 e') := by
           intro r τ hr hEq
           induction hr with
           | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6677,9 +7088,9 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 | cons ha1 _ =>
                   have h0 := hArgOkLe ha0
                   have h1' := hArgOkLe ha1
-                  cases hsa : Fir.Shape.argShape fs a0 with
+                  cases hsa : Fir.Shape.argShape fsA a0 with
                   | arr e0 len0 =>
-                    cases hsb : Fir.Shape.argShape fs a1 with
+                    cases hsb : Fir.Shape.argShape fsA a1 with
                     | arr e1 len1 =>
                       rw [hsa] at h0; rw [hsb] at h1'
                       simp only [Shape.Shape.le, Bool.and_eq_true] at h0 h1'
@@ -6700,23 +7111,27 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           | _ => cases hEq
         refine hfinishArr heval
           (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
         · intro e' len' hdst u hu hdenU
           rcases List.mem_append.mp hu with hua | hub
-          · rcases happRule hrhsOk rfl e' len' hdst with rfl | ⟨e0, len0, _, _, hsa, _, hle0, _⟩
+          · rcases happRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+              rfl | ⟨e0, len0, _, _, hsaA, _, hle0, _⟩
             · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
               have hboxA := valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1.1 (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr0
               exact .any (hpresBox ((hInArrElems hfsa hr0).2 hboxA u hua) (hElemBnd hb0 hfsa u hua) hdenU)
-            · dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
-              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hfl
+            · have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+              dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
+              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hfl
               exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl.1.1.1.2
                 (hpresElem ((hInArrElems hfsa hr0).1 e0 len0 hsa u hua) (hElemBnd hb0 hfsa u hua) hdenU)
-          · rcases happRule hrhsOk rfl e' len' hdst with rfl | ⟨_, _, e1, len1, _, hsb, _, hle1⟩
+          · rcases happRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+              rfl | ⟨_, _, e1, len1, _, hsbA, _, hle1⟩
             · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
               have hboxB := valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1.2 (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr1
               exact .any (hpresBox ((hInArrElems hfsb hr1).2 hboxB u hub) (hElemBnd hb1 hfsb u hub) hdenU)
-            · dsimp only [dst, fs, cert] at hdst; rw [hsb, hdst] at hfl
-              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hfl
+            · have hsb := (href.argShape_arr_iff a1 e1 len1).mp hsbA
+              dsimp only [dst, fs, cert] at hdst; rw [hsb, hdst] at hfl
+              simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hfl
               exact flowOkRep_sound_rep hparts.allBoxedOk hle1 hfl.1.1.2.2
                 (hpresElem ((hInArrElems hfsb hr1).1 e1 len1 hsb u hub) (hElemBnd hb1 hfsb u hub) hdenU)
         · intro hdst u hu hdenU
@@ -6759,10 +7174,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
               have hb0 := hbnd v0 (by simp)
               have hb2 := hbnd v2 (by simp)
               have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
-              have hcsRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .copySlice) [a0, a1, a2, a3, a4] →
+              have hcsRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .copySlice) [a0, a1, a2, a3, a4] →
                   ∀ e' len', τ = .arr e' len' →
-                    e' = .any ∨ (∃ e0 len0 e2 len2, Fir.Shape.argShape fs a0 = .arr e0 len0 ∧
-                      Fir.Shape.argShape fs a2 = .arr e2 len2 ∧ ShapeLeRep e0 e' ∧ ShapeLeRep e2 e') := by
+                    e' = .any ∨ (∃ e0 len0 e2 len2, Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧
+                      Fir.Shape.argShape fsA a2 = .arr e2 len2 ∧ ShapeLeRep e0 e' ∧ ShapeLeRep e2 e') := by
                 intro r τ hr hEq
                 induction hr with
                 | prim _ hprim => cases hEq; cases hprim with | natAny _ => intro _ _ h; cases h
@@ -6781,9 +7196,9 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                         | cons ha2 _ =>
                           have h0 := hArgOkLe ha0
                           have h2' := hArgOkLe ha2
-                          cases hsa : Fir.Shape.argShape fs a0 with
+                          cases hsa : Fir.Shape.argShape fsA a0 with
                           | arr e0 len0 =>
-                            cases hsb : Fir.Shape.argShape fs a2 with
+                            cases hsb : Fir.Shape.argShape fsA a2 with
                             | arr e2 len2 =>
                               rw [hsa] at h0; rw [hsb] at h2'
                               simp only [Shape.Shape.le, Bool.and_eq_true] at h0 h2'
@@ -6804,23 +7219,27 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 | _ => cases hEq
               refine hfinishArr heval
                 (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-                ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+                ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
               · intro e' len' hdst u hu hdenU
                 rcases Fir.Proof.Shape.mem_copySliceList hu with hua | hub
-                · rcases hcsRule hrhsOk rfl e' len' hdst with rfl | ⟨e0, len0, _, _, hsa, _, hle0, _⟩
+                · rcases hcsRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+                    rfl | ⟨e0, len0, _, _, hsaA, _, hle0, _⟩
                   · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
                     have hboxA := valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1.1 (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr0
                     exact .any (hpresBox ((hInArrElems hfsa hr0).2 hboxA u hua) (hElemBnd hb0 hfsa u hua) hdenU)
-                  · dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
-                    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hfl
+                  · have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+                    dsimp only [dst, fs, cert] at hdst; rw [hsa, hdst] at hfl
+                    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hfl
                     exact flowOkRep_sound_rep hparts.allBoxedOk hle0 hfl.1.1.1.2
                       (hpresElem ((hInArrElems hfsa hr0).1 e0 len0 hsa u hua) (hElemBnd hb0 hfsa u hua) hdenU)
-                · rcases hcsRule hrhsOk rfl e' len' hdst with rfl | ⟨_, _, e2, len2, _, hsb, _, hle2⟩
+                · rcases hcsRule hrhsOk rfl e' len' ((href.var_arr_iff x e' len').mpr hdst) with
+                    rfl | ⟨_, _, e2, len2, _, hsbA, _, hle2⟩
                   · dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
                     have hboxB := valRepOk_allBoxed_of_flow hparts.allBoxedOk hfl.1.1.2 (by simp [Fir.ShapeInfer.shapeAllBoxed, Shape.Shape.elemKind]) hr2
                     exact .any (hpresBox ((hInArrElems hfsb hr2).2 hboxB u hub) (hElemBnd hb2 hfsb u hub) hdenU)
-                  · dsimp only [dst, fs, cert] at hdst; rw [hsb, hdst] at hfl
-                    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Fir.ShapeInfer.flowOkRepData, Fir.ShapeInfer.flowOkRepOther, Bool.and_eq_true] at hfl
+                  · have hsb := (href.argShape_arr_iff a2 e2 len2).mp hsbA
+                    dsimp only [dst, fs, cert] at hdst; rw [hsb, hdst] at hfl
+                    simp only [Fir.ShapeInfer.flowOkRep, Fir.ShapeInfer.flowOkRepArr, Bool.and_eq_true] at hfl
                     exact flowOkRep_sound_rep hparts.allBoxedOk hle2 hfl.1.1.2.2
                       (hpresElem ((hInArrElems hfsb hr2).1 e2 len2 hsb u hub) (hElemBnd hb2 hfsb u hub) hdenU)
               · intro hdst u hu hdenU
@@ -6895,9 +7314,9 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                     · cases haux
         have hr0 := hargRep0 0 a0 v0 rfl rfl
         have hfl := hflows.1; dsimp only at hfl
-        have hofRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .ofList) [a0] →
+        have hofRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .ofList) [a0] →
             ∀ e len, τ = .arr e len →
-              e = .any ∨ (∃ d e', Fir.Shape.argShape fs a0 = .data d ∧
+              e = .any ∨ (∃ d e', Fir.Shape.argShape fsA a0 = .data d ∧
                 Fir.Shape.listDataElem? F cert d = some e' ∧ ShapeLeRep e' e) := by
           intro r τ hr hEq
           induction hr with
@@ -6913,7 +7332,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             cases hEq
             intro e len hEq2; cases hEq2
             have hleA := hArgOkLe ha0
-            cases hsa : Fir.Shape.argShape fs a0 with
+            cases hsa : Fir.Shape.argShape fsA a0 with
             | data d' =>
               rw [hsa] at hleA
               have hdEq : d' = d0 := by simpa [Shape.Shape.le] using hleA
@@ -6937,16 +7356,17 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           | _ => cases hEq
         refine hfinishArr heval
           (fun l hl => by subst hl; simpa [ArrResKindOk, ArrayNative.arrOpKind, Raw.ArrLayout.arrKind, dst, fs, cert] using hresKind)
-          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide))
+          ?_ ?_ (hdstArrShape (by decide) (by decide) (by decide) (by decide))
         · intro e len hdst u hu hdenU
           have huBnd := hListElemBnd (H.size + 1) v0 fs0 hal u hu
-          rcases hofRule hrhsOk rfl e len hdst with rfl | ⟨d, e', hsa, hlde, hle'⟩
+          rcases hofRule hrhsOk rfl e len ((href.var_arr_iff x e len).mpr hdst) with
+            rfl | ⟨d, e', hsaA, hlde, hle'⟩
           · -- `e = .any`: `v0` is `AllBoxed` (or typed list whose elements flow to `.any`)!
             dsimp only [dst, fs, cert] at hdst; rw [hdst] at hfl
             cases hsa : Fir.Shape.argShape fs a0 with
             | data d =>
               rw [hsa] at hr0 hfl; dsimp only at hfl
-              cases hlde : Fir.Shape.listDataElem? F (arrLayoutOf F).cert d with
+              cases hlde : Fir.Shape.listDataElem? F L.cert d with
               | none =>
                 rw [hlde] at hfl; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
                 have hboxL := valRepOk_allBoxed hparts.allBoxedOk hr0 hfl.2
@@ -6961,7 +7381,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
               rw [hsa] at hr0 hfl; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
               have hboxL := valRepOk_allBoxed hparts.allBoxedOk hr0 hfl.2
               exact .any (hpresBox (list_elems_allBoxed hconsNeArr (H.size + 1) v0 fs0 hal hboxL u hu) huBnd hdenU)
-          · dsimp only [dst, fs, cert] at hdst hlde; rw [hsa, hdst] at hfl; dsimp only at hfl
+          · have hsa := (href.argShape_data_iff a0 d).mp hsaA
+            dsimp only [dst, fs, cert] at hdst hlde; rw [hsa, hdst] at hfl; dsimp only at hfl
             rw [hlde] at hfl; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
             rw [hsa] at hr0
             obtain ⟨nilC', consC', D, hlc', hD, _, hconsM⟩ := listDataElem?_parts hlde
@@ -6991,13 +7412,14 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig .toList).args [v0]) with
         | none => simp [hd, Sem.Result.ofOption] at heval
         | some H₁ =>
-          simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          simp only [hd, Option.map_some, Sem.Result.ofOption,
+            Own.Plain.placeVal, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
           obtain ⟨rfl, rfl⟩ := heval
           have hlogE : logical = .erased :=
             (by simpa [Own.Proof.Den, Own.Heap.value?, Own.toFir] using hdenRes : Fir.Val.erased = logical).symm
           subst hlogE
-          have hvalErased : ∀ {σ}, Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc σ .erased →
-              ValRepOk (arrLayoutOf F).cert (arrRepModel H₁ addrs' mem') σ .erased := by
+          have hvalErased : ∀ {σ}, Fir.Shape.ValOk L.cert Fir.Shape.arrEnc σ .erased →
+              ValRepOk L.cert (arrRepModel H₁ addrs' mem') σ .erased := by
             intro σ hok
             induction σ with
             | any => exact .any (.atom (by simp [arrRepModel]) (by simp [arrRepModel]))
@@ -7059,8 +7481,8 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             have hr0 := hargRep0 0 a0 v0 rfl rfl
             have hb0 := hbnd v0 (by simp)
             have hfl := hflows.1; dsimp only at hfl
-            have htlRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr .toList) [a0] →
-                τ = .any ∨ ∃ d e0 len0 e', τ = .data d ∧ Fir.Shape.argShape fs a0 = .arr e0 len0 ∧
+            have htlRule : ∀ {r τ}, Fir.Shape.RhsOk F cert fsA r τ → r = .prim (.arr .toList) [a0] →
+                τ = .any ∨ ∃ d e0 len0 e', τ = .data d ∧ Fir.Shape.argShape fsA a0 = .arr e0 len0 ∧
                   Fir.Shape.listDataElem? F cert d = some e' ∧ ShapeLeRep e0 e' := by
               intro r τ hr hEq
               induction hr with
@@ -7075,7 +7497,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
               | @arrToList _ d0 D0 nilC0 consC0 e' n' ha0 hlc' hD' hnilM hconsM =>
                 cases hEq
                 have hleA := hArgOkLe ha0
-                cases hsa : Fir.Shape.argShape fs a0 with
+                cases hsa : Fir.Shape.argShape fsA a0 with
                 | arr e0 len0 =>
                   rw [hsa] at hleA; simp only [Shape.Shape.le, Bool.and_eq_true] at hleA
                   rw [hlc] at hlc'; cases hlc'
@@ -7095,8 +7517,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                     subst this; exact .inr ⟨d, e0, len0, e', rfl, hsa, hlde, hle'⟩
                   | _ => simp [Shape.Shape.le] at hle
               | _ => cases hEq
-            rcases htlRule hrhsOk rfl with hAny | ⟨d, e0, len0, e', hData, hsa, hlde, hle'⟩
-            · rw [hAny] at hfl ⊢
+            rcases htlRule hrhsOk rfl with hAny | ⟨d, e0, len0, e', hDataA, hsaA, hlde, hle'⟩
+            · have hAny0 : ((L.cert.fn f).var x) = .any :=
+                (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
+              rw [hAny0] at hfl ⊢
               have hboxU : ∀ u ∈ fs0.reverse, AllBoxed rep1 u := fun u hu => by
                 have hu0 : u ∈ fs0 := List.mem_reverse.mp hu
                 have huBnd := hElemBnd hb0 hfs0 u hu0
@@ -7111,7 +7535,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                     ((hInArrElems hfs0 hr0).2 (valRepOk_allBoxed hparts.allBoxedOk hr0 hfl.1) u hu0)
               exact .any (allocListStep_allBoxed hconsNeArr halloc
                 (.ctor hnoArrNil hctorNil (fun _ hm => nomatch hm)) hboxU)
-            · rw [hData, hsa] at hfl; dsimp only at hfl; dsimp only [cert] at hlde; rw [hlde] at hfl
+            · have hData : ((L.cert.fn f).var x) = .data d :=
+                (href.var_eq_of_not_natLt x (fun _ h => by rw [hDataA] at h; cases h)).symm.trans hDataA
+              have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
+              rw [hData, hsa] at hfl; dsimp only at hfl; dsimp only [cert] at hlde; rw [hlde] at hfl
               rw [hData]
               obtain ⟨nilC', consC', D, hlc', hD, hnilM, hconsM⟩ := listDataElem?_parts hlde
               rw [hlc] at hlc'; cases hlc'
@@ -7130,15 +7557,15 @@ certified RC array route (via `CursorRaw.step_call_nat64` + `Own.Plain.arr_step`
 theorem arr_prim_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} (op : Src.ArrOp) (args : List Fir.Arg) {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x (.prim (.arr op) args) k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.prim (.arr op) args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_bind_prim]
   have scope : x ∉ live ∧ Own.Plain.rhsIn (Own.Plain.signatures F) live (.prim (.arr op) args) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
@@ -7254,8 +7681,9 @@ theorem arr_prim_result
   have hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v :=
     arr_evalArgs_bounded before.frame.bounded hframeArgs
   have hparts := admission.arrLayoutParts
-  have hcodeOk := before.shape.codeOk
-  cases hcodeOk with | bind hrhsOk _ =>
+  obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+  obtain ⟨hrhsOk, hkOk⟩ := codeOk_bind_arr_inv hcodeOk
   have hflows := before.shape.codeFlows
   simp only [Own.Plain.eraseCode, Fir.ShapeInfer.codeFlowsData, Fir.ShapeInfer.rhsFlowsData,
     Bool.and_eq_true] at hflows
@@ -7300,7 +7728,7 @@ theorem arr_prim_result
           ∃ entryEnv, Lir.bindParams {} wObj.params argWords = some entryEnv ∧
             ArrCallOutcomeK lp callee entryEnv kKind op H H' res addresses memory
               (arrNextExternal (holdRoots external (roots ++ slotVals)) op vs res)
-              context base bump limit) ∧
+              context base bump limit slots vs) ∧
         (Own.Plain.evalArr H op vs lc = .trap →
           ∃ entryEnv, Lir.bindParams {} wObj.params argWords = some entryEnv ∧
             ArrTrapOutcome lp callee entryEnv memory context) := by
@@ -7412,8 +7840,9 @@ theorem arr_prim_result
     have hneStuck := evalArr_nonStuck_opEval (.inl hevalTrap)
     have hfitArgs := arr_prim_fitArgs (P := P) (pairs := pairs) before.shape.envOk harrC.1
       hvs hws hds habi.1 hneStuck
-    have hkIn := arr_prim_inputsKindOk heap.ready heap.ordered hparts before.shape havail
-      hvs hws hds hnoArrF hneStuck
+    have hkIn := arr_prim_inputsKindOkN (natCells := false) heap.ready heap.ordered hparts
+      before.shape.toPrim havail
+      hvs hws hds hneStuck (by intro h; cases h)
     rcases CursorRaw.step_call_nat64
         (source := { source with rest := .bind x (.fir (.call callee args)) :: rest })
         before.frame.lookup pos before.frame.words before.frame.raws supply
@@ -7433,7 +7862,7 @@ theorem arr_prim_result
         | packed pw =>
           rw [hkk] at habi1
           cases op with
-          | empty | size =>
+          | empty | size | toLimbs | ofLimbs =>
             simp only [arrExpectedParamWidths] at habi1; rw [habi1] at hslots
             exact arrArgsRel_of_slotsRelW_nil (by simp [arrOpParamWidths])
               (by simpa [hkk] using hlenVs) hslots
@@ -7469,8 +7898,9 @@ theorem arr_prim_result
     have hneStuck := evalArr_nonStuck_opEval (.inr ⟨(res, H'), hevalOk⟩)
     have hfitArgs := arr_prim_fitArgs (P := P) (pairs := pairs) before.shape.envOk harrC.1
       hvs hws hds habi.1 hneStuck
-    have hkIn := arr_prim_inputsKindOk heap.ready heap.ordered hparts before.shape havail
-      hvs hws hds hnoArrF hneStuck
+    have hkIn := arr_prim_inputsKindOkN (natCells := false) heap.ready heap.ordered hparts
+      before.shape.toPrim havail
+      hvs hws hds hneStuck (by intro h; cases h)
     rcases CursorRaw.step_call_nat64
         (source := { source with rest := .bind x (.fir (.call callee args)) :: rest })
         before.frame.lookup pos before.frame.words before.frame.raws supply
@@ -7490,7 +7920,7 @@ theorem arr_prim_result
         | packed pw =>
           rw [hkk] at habi1
           cases op with
-          | empty | size =>
+          | empty | size | toLimbs | ofLimbs =>
             simp only [arrExpectedParamWidths] at habi1; rw [habi1] at hslots
             exact arrArgsRel_of_slotsRelW_nil (by simp [arrOpParamWidths])
               (by simpa [hkk] using hlenVs) hslots
@@ -7511,7 +7941,7 @@ theorem arr_prim_result
         Lir.step_call (mem := memory) (ctx := context) (rest := callers)
           hfnObj hblk hppos hstmt hevalArgs henter
       rcases hout with ⟨resW, mem', bump', addrs', slots', lists', charges,
-          hret1, hready', hresRel, holdAddr, hak, hresKindOk, _, _⟩ | ⟨_, hresFail⟩
+          hret1, hready', -, hresRel, holdAddr, hak, hresKindOk, _, _⟩ | ⟨_, -, hresFail⟩
       · have hretStar := hret1 { fn := target.fn, label := lbl, pos := ppos + 1, env := ρl₁, dsts := [dst] }
           callers dst rfl
         have hbalOwned : Balance H' (holdRoots external (owned' ++ slotVals)) [] := by
@@ -7527,9 +7957,12 @@ theorem arr_prim_result
           Own.Plain.evalArr_shape (fun _ _ h => (Fir.listCtors_spec h).2.1) heap.ordered hbnd hevalOk
         have hhist : HeapHistory H.size addresses H'.size addrs' := ⟨hgrow, holdAddr⟩
         have hlb : LiveBack H H' := LiveBack.of_evalArr hevalOk
+        have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+            (fs.var x) logical :=
+          Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk hfirOk
         have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
             (((arrLayoutOf F).cert.fn source.fn).var x) logical :=
-          Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk hfirOk
+          Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
         have hdenRes : Own.Proof.Den H' res logical := by
           obtain ⟨v', w', hv', hw', hd⟩ := st'.den x (primStep_avail_self hbind)
           have : v' = res := Option.some.inj (hv'.symm.trans (Src.NatMap.get?_insert_self ..))
@@ -7564,11 +7997,13 @@ theorem arr_prim_result
             (source.env.insert x res)
           have hresRep : ValRepOk (arrLayoutOf F).cert (arrRepModel H' addrs' mem')
               (((arrLayoutOf F).cert.fn source.fn).var x) res :=
-            arr_prim_resValRepOk heap.ready heap.ordered hparts before.shape havail
+            arr_prim_resValRepOkN heap.ready heap.ordered hparts before.shape.toPrim havail
               hvs hws hds hbnd hnoArrF hevalOk hdenRes hvalOk hak hlb hresKindOk
+              (by intro h; cases h)
           have hshape' : ArrShapeState F H' addrs' mem' source.fn Γ'
               (sourceEnv.insert x logical) (ownedEnv.insert x res) sourceJoins ownedJoins k :=
             arrShape_bind_update before.shape heap.ready heap.ordered hak hlb before.lexical.2.2.2.1
+              ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩
               hvalOk hresRep (primStep_avail_sub before.owned.pre.epochs hbind) (fun z v hne ha hz => by
                 obtain ⟨v', w', hv', _, hdw⟩ := st'.den z ha
                 rw [Src.NatMap.get?_insert_ne _ _ hne] at hv'
@@ -7586,9 +8021,12 @@ theorem arr_prim_result
               { source with rest := tail, env := source.env.insert x res } after
               borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
               (ArrayUniq.stepUniqBind uniqVars x (.prim (.arr op) args) uniqs F.ctors)
-              (!Own.Plain.mapHasEnsureUnique bodies) :=
+              (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
             ⟨st', typed, continuation res, hframe', hshape', bodyScope, afterRun, hfused',
-              hkTL, before.joinsNoToList, huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
+              hkTL, before.joinsNoToList, huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+              before.projNotIn.of_primStep (projOf_none_of_fresh before.owned fresh).1 hbind,
+              before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
+                rw [rset_primStep hbind] at hs; exact hs)⟩
           have htrace : Sem.Star (Lir.semStep lp)
               { mem := memory, ctx := context, stack := target :: callers } (0 + (1 + charges) + 0)
               { mem := mem', ctx := context, stack := after :: callers } := by
@@ -7596,7 +8034,7 @@ theorem arr_prim_result
             have hmid := (Sem.Star.single (Lir.semStep_next.mpr hcall1)).trans hretStar
             exact (hpreStar.trans hmid).trans hpostStar
           exact ArrResultAt.prefix htrace hreach hpriv hhist hlb ⟨mem', rfl, hak⟩ (by omega)
-            (next H' addrs' external retUniq priv rslots slotVals jUniqs
+            (next H' addrs' external retUniq priv rslots slotVals jUniqs retDun jDuns
               (ArrayUniq.stepUniqBind uniqVars x (.prim (.arr op) args) uniqs F.ctors)
               (live ++ [x]) Γ' Δ
               (sourceEnv.insert x logical) (ownedEnv.insert x res) owned' lex ownedJoins
@@ -7617,7 +8055,7 @@ theorem arr_prim_result
 
 /-! ## Section 7: Certified Loop-Entry `ensureUnique` (`.ensureUnique dst src k`) -/
 
-private theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {fr : Cfg.Frame}
+theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {fr : Cfg.Frame}
     {ρ : Own.Env} {saved : List Own.Plain.JEntry} {dst src : Fir.Var} {k : Own.Plain.Code}
     {rslots : Src.NatMap Own.RVal}
     (stateRel : At F P fr ρ saved (.ensureUnique dst src k) rslots) :
@@ -7645,9 +8083,9 @@ private theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {f
     intro y hy
     exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ dst)
 
-private theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
-    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+theorem checked_ensureUniq_realN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {nc : Bool}
+    (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
     {dst src : Fir.Var} {k : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
     (before : At F P source ρ saved (.ensureUnique dst src k) rslots)
@@ -7656,7 +8094,8 @@ private theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap O
   obtain ⟨fd, scope, params, acc, next, first, lo, slotBase, lookup, range, layout, _,
     _, _, _, _, _, _, _, _⟩ := before
   obtain ⟨_, blockLookup⟩ := Cfg.Proof.impl_head layout
-  have bound := functionBounds_block (checked_source_bounds checked range sourceLookup lookup) blockLookup
+  have bound := functionBounds_block
+    (checked_source_boundsN checked range sourceLookup lookup) blockLookup
   have member : ensureUniqMarker P.base.size dst src ∈
       acc.reverse ++ Cfg.Proof.spine (skeleton P.base.size first (.ensureUnique dst src k) F.ctors slotBase) := by
     simp [skeleton, ensureUniqMarker, Cfg.Proof.spine]
@@ -7672,7 +8111,17 @@ private theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap O
     Bool.and_eq_true, decide_eq_true_eq] at hbi
   exact hbi.1
 
-private theorem ensureUnique_avail_sub {Γ Γ' : Ctx} {dst src : Fir.Var}
+theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
+    {dst src : Fir.Var} {k : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
+    (before : At F P source ρ saved (.ensureUnique dst src k) rslots)
+    {sourceFunction : Fir.Fun} (sourceLookup : F.fun? source.fn = some sourceFunction) :
+    dst < funcFirst bodies source.fn sourceFunction :=
+  checked_ensureUniq_realN (nc := false) checked before sourceLookup
+
+theorem ensureUnique_avail_sub {Γ Γ' : Ctx} {dst src : Fir.Var}
     (hepoch : ∀ y e, Γ.brw.get? y = some e → e ≤ Γ.epoch)
     (h : Γ.ensureUnique dst src = .ok Γ') :
     (Γ.avail src = true) ∧ (∀ z, z ≠ dst → Γ'.avail z = true → Γ.avail z = true) := by
@@ -7702,7 +8151,7 @@ private theorem ensureUnique_avail_sub {Γ Γ' : Ctx} {dst src : Fir.Var}
         refine ⟨ctx_take_avail ht, fun z hne hz =>
           hw.avail (ctx_release_avail_sub he1 (ctx_addUniqOwn_avail_ne hne hz))⟩
 
-private theorem ensureUnique_avail_self {Γ Γ' : Ctx} {dst src : Fir.Var}
+theorem ensureUnique_avail_self {Γ Γ' : Ctx} {dst src : Fir.Var}
     (h : Γ.ensureUnique dst src = .ok Γ') : Γ'.avail dst = true := by
   unfold Own.Plain.Ctx.ensureUnique at h
   cases hk : Γ.known dst with
@@ -7777,15 +8226,15 @@ private theorem liveBack_of_evalEnsureUnique {H H' : Own.Heap} {ρ : Own.Env} {s
 theorem arr_ensureUnique_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {dst src : Fir.Var} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.ensureUnique dst src k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind dst (.arg (.var src)) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   rw [Fir.eval_bind_arg]
   -- Extract `allowUniqReset = false`, `Γ.ensureUnique dst src = .ok Γ'`, and `typed` from `before.typed`
   have htypedEU := before.typed
@@ -7800,7 +8249,8 @@ theorem arr_ensureUnique_result
   simp only [hstrictF, Bool.false_eq_true, ↓reduceIte] at htypedEU
   obtain ⟨Γ', hEU, typed⟩ :
       ∃ Γ', Γ.ensureUnique dst src = .ok Γ' ∧
-        checkCode Δ Γ' k borrows uniqs retUniq F.ctors F.known jUniqs false = .ok () := by
+        checkCode Δ Γ' k borrows uniqs retUniq F.ctors F.known jUniqs false false
+          duns retDun jDuns = .ok () := by
     cases h1 : Γ.ensureUnique dst src with
     | error e => simp [h1, bind, Except.bind] at htypedEU
     | ok Γ' => simp only [h1, bind, Except.bind] at htypedEU; exact ⟨Γ', rfl, htypedEU⟩
@@ -7814,7 +8264,7 @@ theorem arr_ensureUnique_result
     fun hno => (code_hasToList_bind (before.noToList hno)).2
   have hownedF : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γ sourceEnv ownedEnv
       roots lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
-      jUniqs false := by
+      jUniqs false duns retDun jDuns := by
     have h0 := before.owned
     rw [hstrictF] at h0; exact h0
   obtain ⟨logical, res, H', owned', hfirOk, hevalEU, st'F, hreach, hpriv⟩ :=
@@ -7822,7 +8272,7 @@ theorem arr_ensureUnique_result
   have st' : Own.Plain.OwnedState (Own.Plain.signatures F) H' external (live ++ [dst]) Γ'
       (sourceEnv.insert dst logical) (ownedEnv.insert dst res) owned' lex Δ sourceJoins ownedJoins
       borrows uniqs retUniq F.ctors F.known priv rslots slotVals jUniqs
-      (!Own.Plain.mapHasEnsureUnique bodies) := by
+      (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns := by
     rw [hstrictF]; exact st'F
   rw [hfirOk, Sem.Result.bind_ok]
   obtain ⟨hsrcAvail, havailSub⟩ := ensureUnique_avail_sub before.owned.pre.epochs hEU
@@ -7955,7 +8405,7 @@ theorem arr_ensureUnique_result
       Lir.step_call (mem := memory) (ctx := context) (rest := callers)
         hfnObj hblk hppos hstmt hevalArgs henter
     rcases hout with ⟨resW, mem', bump', addrs', slots', lists', charges,
-        hret1, hready', hresW, holdAddr, hak, hresKindOk, _, _⟩ | hfailEU
+        hret1, hready', -, hresW, holdAddr, hak, hresKindOk, _, _⟩ | hfailEU
     · have hretStar := hret1 { fn := target.fn, label := lbl, pos := ppos + 1, env := ρl₁, dsts := [dstReg] }
         callers dstReg rfl
       have hbalOwned : Balance H' (holdRoots external (owned' ++ slotVals)) [] := by
@@ -8015,11 +8465,15 @@ theorem arr_ensureUnique_result
       obtain ⟨hheapOkCtor', hresOkCtor⟩ := hctorPres
       -- Shape & representation preservation for `dst` (erases to `.bind dst (.arg (.var src)) k`)
       have hparts := admission.arrLayoutParts
-      have hcodeOk := before.shape.codeOk
-      cases hcodeOk with | bind hrhsOk _ =>
+      obtain ⟨fs, href, hco0, henvFs⟩ := before.shape.codeOk
+      have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+      cases hcodeOk with | bind hrhsOk hkOk =>
+      have hvalOkFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+          (fs.var dst) logical :=
+        Fir.Proof.Shape.rhsSound hparts.checked.wf henvFs hrhsOk hfirOk
       have hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
           (((arrLayoutOf F).cert.fn source.fn).var dst) logical :=
-        Fir.Proof.Shape.rhsSound hparts.checked.wf before.shape.envOk hrhsOk hfirOk
+        Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le dst) hvalOkFs
       have hdenRes : Own.Proof.Den H' res logical := by
         obtain ⟨v', w', hv', hw', hd⟩ := st'.den dst (ensureUnique_avail_self hEU)
         have : v' = res := Option.some.inj (hv'.symm.trans (Src.NatMap.get?_insert_self ..))
@@ -8058,16 +8512,18 @@ theorem arr_ensureUnique_result
           Bool.and_eq_true] at hflows
         have hargLe : ShapeLeRep (.arr eSrc lenSrc)
             (((arrLayoutOf F).cert.fn source.fn).var dst) := by
-          have rec_le : ∀ {r τ}, Fir.Shape.RhsOk F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn source.fn)
+          have hvarSrcFs : fs.var src = .arr eSrc lenSrc :=
+            (href.var_arr_iff src eSrc lenSrc).mpr hvarSrc
+          have rec_le : ∀ {r τ}, Fir.Shape.RhsOk F (arrLayoutOf F).cert fs
               r τ → r = .arg (.var src) → ShapeLeRep (.arr eSrc lenSrc) τ := by
             intro r τ hr hEq
             induction hr with
             | arg ha =>
               cases hEq
-              cases ha with | var hle => rw [hvarSrc] at hle; exact ShapeLeRep.of_le hle
+              cases ha with | var hle => rw [hvarSrcFs] at hle; exact ShapeLeRep.of_le hle
             | weaken _ hle ih => exact ShapeLeRep.trans (ih hEq) (ShapeLeRep.of_le hle)
             | _ => cases hEq
-          exact rec_le hrhsOk rfl
+          exact ShapeLeRep.trans (rec_le hrhsOk rfl) (ShapeLeRep.of_le (href.var_le dst))
         have hresArrRep : ValRepOk (arrLayoutOf F).cert (arrRepModel H' addrs' mem')
             (.arr eSrc lenSrc) res := by
           have hsrcRepA : ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
@@ -8196,6 +8652,7 @@ theorem arr_ensureUnique_result
         have hshape' : ArrShapeState F H' addrs' mem' source.fn Γ'
             (sourceEnv.insert dst logical) (ownedEnv.insert dst res) sourceJoins ownedJoins k :=
           arrShape_bind_update hshapeAsBind heap.ready heap.ordered hak hlb before.lexical.2.2.2.1
+            ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkFs⟩
             hvalOk hresRep havailSub (fun z v hne ha hz => by
               obtain ⟨v', w', hv', _, hdw⟩ := st'.den z ha
               rw [Src.NatMap.get?_insert_ne _ _ hne] at hv'
@@ -8211,9 +8668,12 @@ theorem arr_ensureUnique_result
             k (funcFirst bodies source.fn sourceFunction) function
             { source with rest := tail, env := source.env.insert dst res } after
             borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
-            (Src.NatSet.insert (uniqVars.erase src) dst) (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (Src.NatSet.insert (uniqVars.erase src) dst) (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨st', (by rw [hstrictF]; exact typed), continuation res, hframe', hshape', bodyScope, afterRun, hfused',
-            hkTL, before.joinsNoToList, huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+            hkTL, before.joinsNoToList, huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk,
+            before.projNotIn.of_ensureUnique (projOf_none_of_fresh before.owned fresh).1 hEU,
+            before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
+              rw [rset_ensureUnique hEU] at hs; exact hs)⟩
         have htrace : Sem.Star (Lir.semStep lp)
             { mem := memory, ctx := context, stack := target :: callers } (0 + (1 + charges) + 0)
             { mem := mem', ctx := context, stack := after :: callers } := by
@@ -8221,7 +8681,7 @@ theorem arr_ensureUnique_result
           have hmid := (Sem.Star.single (Lir.semStep_next.mpr hcall1)).trans hretStar
           exact (hpreStar.trans hmid).trans hpostStar
         exact ArrResultAt.prefix htrace hreach hpriv hhist hlb ⟨mem', rfl, hak⟩ (by omega)
-          (next H' addrs' external retUniq priv rslots slotVals jUniqs
+          (next H' addrs' external retUniq priv rslots slotVals jUniqs retDun jDuns
             (Src.NatSet.insert (uniqVars.erase src) dst) (live ++ [dst]) Γ' Δ
             (sourceEnv.insert dst logical) (ownedEnv.insert dst res) owned' lex ownedJoins
             sourceFunction function { source with rest := tail, env := source.env.insert dst res }

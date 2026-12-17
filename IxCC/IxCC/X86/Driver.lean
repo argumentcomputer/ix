@@ -55,6 +55,8 @@ structure Driver where
   flags : ByteEval.Flags
   /-- The caller's other registers at each call's entry. -/
   other : Registers
+  /-- The caller's XMM registers at each call's entry. -/
+  otherXmm : XMMRegisters := XMMRegisters.zero
 
 namespace Driver
 
@@ -100,7 +102,8 @@ def regs (args : List Word) : Registers
   | r => D.other r
 
 /-- A call's machine. -/
-def core (args : List Word) (bytes : Word → UInt8) : Core := ⟨D.regs args, D.mem bytes⟩
+def core (args : List Word) (bytes : Word → UInt8) : Core :=
+  { registers := D.regs args, memory := D.mem bytes, xmms := D.otherXmm }
 
 /-- The bytes before `cx_init`: `init`, with the stack budget at `ctx − 48`. -/
 def initBytes : Word → UInt8 :=
@@ -254,12 +257,14 @@ structure Site where
   ret : Word
   flags : ByteEval.Flags
   other : Registers
+  otherXmm : XMMRegisters := XMMRegisters.zero
 
 /-- A driver's own site. -/
-def site (D : Driver) : Site := ⟨D.ret, D.flags, D.other⟩
+def site (D : Driver) : Site := ⟨D.ret, D.flags, D.other, D.otherXmm⟩
 
 /-- `D` with the call made from site `s`: the layout and the bytes are `D`'s. -/
-def withSite (D : Driver) (s : Site) : Driver := { D with ret := s.ret, flags := s.flags, other := s.other }
+def withSite (D : Driver) (s : Site) : Driver :=
+  { D with ret := s.ret, flags := s.flags, other := s.other, otherXmm := s.otherXmm }
 
 @[simp] theorem withSite_site (D : Driver) : D.withSite D.site = D := rfl
 

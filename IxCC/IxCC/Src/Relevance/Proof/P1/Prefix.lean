@@ -432,6 +432,7 @@ theorem eval_erased_prefix (hf : Facts p ann ch) {k : Nat} {ls : Levels} {ρ : E
              · cases hv0)
       | induct => simp only [hres, hd] at hv0; cases hv0
       | axio => simp only [hres, hd] at hv0; cases hv0
+      | thm => simp only [hres, hd] at hv0; cases hv0
   | lam b d0 body =>
     obtain ⟨bd, hbd, hwr⟩ := hwe
     rw [hlen] at hbd

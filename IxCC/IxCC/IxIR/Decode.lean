@@ -115,7 +115,7 @@ theorem getNatFuel_spec (value fuel : Nat)
   induction value using Nat.strongRecOn generalizing fuel with
   | ind value ih =>
       by_cases hsmall : value < 128
-      · rw [Encoding.nat, dif_pos hsmall] at hfuel ⊢
+      · rw [Encoding.nat, dite_eq_left hsmall] at hfuel ⊢
         cases fuel with
         | zero => simp at hfuel
         | succ fuel =>
@@ -134,7 +134,7 @@ theorem getNatFuel_spec (value fuel : Nat)
               (getU8_tag_spec byte) hnext
             simpa [getNatFuel, byte, next] using htotal
       · have hlarge : 128 ≤ value := Nat.le_of_not_gt hsmall
-        rw [Encoding.nat, dif_neg hsmall] at hfuel ⊢
+        rw [Encoding.nat, dite_eq_right hsmall] at hfuel ⊢
         cases fuel with
         | zero => simp at hfuel
         | succ fuel =>
@@ -202,7 +202,7 @@ theorem string_fromUTF8_toUTF8 (value : String) :
   unfold String.fromUTF8?
   have hvalid : value.toUTF8.IsValidUTF8 := by
     simpa using value.isValidUTF8
-  rw [dif_pos hvalid]
+  rw [dite_eq_left hvalid]
   congr
 
 theorem toUTF8_of_fromUTF8 {bytes : ByteArray} {value : String}

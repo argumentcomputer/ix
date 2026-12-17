@@ -181,7 +181,26 @@ def statementTests : LSpec.Spec := do
   itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and ChildKnowledgeAfter"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
       ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
-       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"])
+       "Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth",
+       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
+      ["FixedIxvmKey"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate true)
+      ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
+       "Ix.Cert.Aggr.FixedIxvmKey",
+       "Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123",
+       "WellFounded Dep", "ChildKnowledgeAfter"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate true)
+      ["ix_aggregation_consumer_sound_pcd_depth"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed false false true)
+      ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
+       "Ix.Cert.Aggr.FixedIxvmKey",
+       "Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123",
+       "outer STARK or legacy pairing layer"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true false true)
+      ["theorem: none", "WARNING: unpinned --dev-keys outer shrinker key"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed true false true)
+      ["FixedIxvmKey"])
   itBool "Mode 2 EvalDischargedClaim (validators 14/15) is distinct from Ix.Claim.de and refused by default"
     (let dc : Ix.DynamicLink.EvalDischargedClaim := { ctx := mkCtx (), kind := .check (addr "c"), assumptions := none }
      let bytes := Ix.DynamicLink.serEvalDischargedClaim dc
@@ -243,7 +262,8 @@ def statementTests : LSpec.Spec := do
        statementSays c (route := r) ["theorem: none"] &&
        !statementSays c (route := r) ["aggregated_root_checkEnv_sound"] &&
        !statementSays c (route := r) ["circuitComposed"]
-     [Route.aggregate, Route.compressed false false].all fun r =>
+     [Route.aggregate, Route.aggregate true,
+      Route.compressed false false, Route.compressed false false true].all fun r =>
        withholds axClaim r && withholds asmClaim r && withholds assumedClaim r &&
        withholds litClaim r && withholds checkClaim r &&
        statementSays checkClaim (route := r) ["CheckEnv"])
@@ -253,7 +273,9 @@ def statementTests : LSpec.Spec := do
      let checkBytes := Ix.Claim.ser checkClaim
      let routes : List Route := [
        .aggregate,
+       .aggregate true,
        .compressed false false,
+       .compressed false false true,
        .compiledAggregated false false,
        .compiledAggregated false true,
        .compiledCompressed false false false false,
@@ -273,7 +295,8 @@ def statementTests : LSpec.Spec := do
   itBool "Route.isDirect distinguishes direct from aggregated/compressed routes"
     (Route.direct.isDirect && (Route.compiledDirect true).isDirect &&
      (Route.compiledDirect false).isDirect &&
-     !Route.aggregate.isDirect && !(Route.compressed false).isDirect &&
+     !Route.aggregate.isDirect && !(Route.aggregate true).isDirect &&
+     !(Route.compressed false).isDirect && !(Route.compressed false false true).isDirect &&
      !(Route.compressed true).isDirect && !(Route.compressed false true).isDirect &&
      !(Route.compiledAggregated false).isDirect && !(Route.compiledAggregated true).isDirect &&
      !(Route.compiledCompressed false false).isDirect && !(Route.compiledCompressed true false).isDirect &&
@@ -758,6 +781,8 @@ def compiledAggrTests : IO Spec := do
   let dummyId : Ix.Cli.FormalAggregate.Identity := { key := aggrKey, index := 0 }
   let vcHand : Ix.Cli.FormalAggregate.VerifyContext :=
     { aggr := dummyId, allowed := expectedAllowed }
+  let vcHandFixed : Ix.Cli.FormalAggregate.VerifyContext :=
+    { aggr := dummyId, allowed := expectedAllowed, fixedIxvmVk := true }
   let vcCert : Ix.Cli.FormalAggregate.VerifyContext :=
     { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := false }
   let vcUncert : Ix.Cli.FormalAggregate.VerifyContext :=
@@ -769,11 +794,17 @@ def compiledAggrTests : IO Spec := do
     { vcCert with devKeysOuter := true }
   let vcHandDev : Ix.Cli.FormalAggregate.VerifyContext :=
     { vcHand with devKeysOuter := true }
+  let vcHandFixedDev : Ix.Cli.FormalAggregate.VerifyContext :=
+    { vcHandFixed with devKeysOuter := true }
   let routeMappingOk :=
     vcHand.route false == .aggregate &&
     vcHand.route true == .compressed false &&
+    vcHandFixed.route false == .aggregate true &&
+    vcHandFixed.route true == .compressed false false true &&
     vcHandDev.route false == .aggregate &&
     vcHandDev.route true == .compressed true &&
+    vcHandFixedDev.route false == .aggregate true &&
+    vcHandFixedDev.route true == .compressed true false true &&
     vcCert.route false == .compiledAggregated false false &&
     vcCert.route true false == .compiledCompressed false false false false &&
     vcCert.route true true == .compiledCompressed false true false false &&
@@ -786,9 +817,9 @@ def compiledAggrTests : IO Spec := do
     vcFixed.route true false == .compiledCompressed false false true false &&
     vcFixed.route true true == .compiledCompressed false true true false
 
-  -- 4. CLI flag acceptance across `proveCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
+  -- 4. CLI flag acceptance across `proveEnvCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
   let proveFlagsOk :=
-    parseOk proveCmd [
+    parseOk Ix.Cli.ProveCmd.proveEnvCmd [
       "--ixvm-compiled", "c.ixa",
       "--ixvm-compiled-pin", "c.ixa.pin.json",
       "--ixvm-compiled-pin-digest", zeroHex,
@@ -796,8 +827,8 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
       "--allow-uncertified-ixvm",
-      "--aggregate", "--fixed-ixvm-vk", "--compress", "stark",
-      "--ixe", "e.ixe", "--ixes", "e.ixes"
+      "--aggregate", "--aggr-mode", "fixed", "--compress", "--mode", "stark",
+      "--ixes", "e.ixes", "e.ixe"
     ]
   let aggrFlagsOk :=
     parseOk aggregateCmd [
@@ -808,7 +839,7 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
       "--allow-uncertified-ixvm",
-      "--fixed-ixvm-vk",
+      "--aggr-mode", "fixed",
       "--ixe", "e.ixe", "--ixes", "e.ixes"
     ]
   let compressFlagsOk :=
@@ -820,7 +851,7 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
       "--allow-uncertified-ixvm",
-      "--fixed-ixvm-vk", "--stark-zk",
+      "--aggr-mode", "fixed", "--mode", "stark-zk",
       zeroHex
     ]
   let verifyAggrFlagsOk :=
@@ -837,27 +868,34 @@ def compiledAggrTests : IO Spec := do
     ]
 
   -- 5. Fail-closed incompatible flag combinations on `VerifyCmd` & `CompressCmd` & `FormalAggregate`
-  let verifyRefuses (args : List String) : IO Bool := do
-    match verifyCmd.parse args with
-    | .ok (_, parsed) => return (← Ix.Cli.VerifyCmd.runVerifyCmd parsed) != 0
+  let legacyVerifyRefuses (args : List String) : IO Bool := do
+    match legacyVerifyCmd.parse args with
+    | .ok (_, parsed) => return (← Ix.Cli.VerifyCmd.runLegacyVerifyCmd parsed) != 0
     | .error _ => return false
   let verifyIncompatibleRefused :=
-    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--l3-verifier", "b.json",
-                      "--l3-verifier-blake3", zeroHex, "--allow-legacy", zeroHex]) &&
-    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-gl", "g.ixa",
-                      "--allow-legacy", zeroHex]) &&
-    (← verifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-chain", "ch.json",
-                      "--allow-legacy", zeroHex]) &&
+    -- Production `verifyCmd` does not even accept legacy pairing flags
+    !parseOk verifyCmd ["--l3-verifier", "b.json", zeroHex] &&
+    !parseOk verifyCmd ["--aiur-gl", "g.ixa", zeroHex] &&
+    !parseOk verifyCmd ["--aiur-chain", "ch.json", zeroHex] &&
+    !parseOk verifyCmd ["--allow-legacy", zeroHex] &&
+    -- `legacyVerifyCmd` rejects `--ixvm-compiled` combined with legacy pairing flags
+    (← legacyVerifyRefuses ["--ixvm-compiled", "c.ixa", "--l3-verifier", "b.json",
+                      "--l3-verifier-digest", zeroHex, zeroHex]) &&
+    (← legacyVerifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-gl", "g.ixa",
+                      zeroHex]) &&
+    (← legacyVerifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-chain", "ch.json",
+                      zeroHex]) &&
     parseOk verifyCmd ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex]
 
-  let compressRefusesLegacy ← match compressCmd.parse [
+  let compressRefusesLegacy ← match Ix.Cli.CompressCmd.legacyCompressBaseCmd.parse [
       "--ixvm-compiled", "c.ixa", "--aiur-gl", "g.ixa", zeroHex] with
     | .ok (_, parsed) =>
       failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "cannot be combined"
     | .error _ => pure false
-  let compressRefusesNoStark ← match compressCmd.parse ["--ixvm-compiled", "c.ixa", zeroHex] with
+  let compressRefusesNoStark ← match Ix.Cli.CompressCmd.legacyCompressBaseCmd.parse [
+      "--ixvm-compiled", "c.ixa", zeroHex] with
     | .ok (_, parsed) =>
-      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "requires --stark or --stark-zk"
+      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "ixvm-a"
     | .error _ => pure false
 
   let parseVerify (args : List String) : IO Cli.Parsed := do
@@ -875,8 +913,8 @@ def compiledAggrTests : IO Spec := do
   let vcAggrVkRejectsFixed ← failsSaying
     (Ix.Cli.FormalAggregate.verifyContext (← parseVerify [
       "--aggregate", "--aggr-vk", "a.vk", "--ixvm-vk", "i.vk",
-      "--ixvm-compiled-pin", "p.json", "--fixed-ixvm-vk", zeroHex]))
-    "cannot be combined with --fixed-ixvm-vk"
+      "--ixvm-compiled-pin", "p.json", "--aggr-mode", "fixed", zeroHex]))
+    "cannot be combined with --aggr-mode fixed"
   -- The formal CI environment can already supply an artifact. In that
   -- case the modifier has a source, so require digest validation instead.
   let envSource ← #["IX_IXVM_COMPILED_ARTIFACT", "IX_AIUR_ARTIFACT"].anyM fun name => do
@@ -970,6 +1008,8 @@ def compiledAggrTests : IO Spec := do
   -- 7. P1-2 + Wave 5 Track 5A: `CatalogAggregate.catalogTheoremLine` matrix (raw IXAGGR2 + shrunk IXSTARK6 transparent/ZK, handwritten / certified dynamic / certified --fixed-ixvm-vk / uncertified)
   let contains (hay needle : String) : Bool := (hay.splitOn needle).length > 1
   let lineHand := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand
+  let lineHandFixed := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHandFixed
+  let lineHandFixedCompact := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHandFixed true false
   let lineHandCompact := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand true false
   let lineHandZk := Ix.Cli.CatalogAggregate.catalogTheoremLine vcHand true true
   let lineCert := Ix.Cli.CatalogAggregate.catalogTheoremLine vcCert
@@ -983,7 +1023,15 @@ def compiledAggrTests : IO Spec := do
   let lineUncertZk := Ix.Cli.CatalogAggregate.catalogTheoremLine vcUncert true true
   let catalogLineOk :=
     contains lineHand "aggregated_root_catalog_sound" &&
+    !contains lineHand "FixedIxvmKey" &&
     contains lineHand "theorem: none" &&
+    contains lineHandFixed "aggregated_root_catalog_sound" &&
+    contains lineHandFixed "Ix.Cert.Aggr.FixedIxvmKey" &&
+    contains lineHandFixed "fixed_ixvm_aggr_parametric_pcd_depth_bits_123" &&
+    contains lineHandFixed "theorem: none" &&
+    contains lineHandFixedCompact "aggregated_root_catalog_sound" &&
+    contains lineHandFixedCompact "Ix.Cert.Aggr.FixedIxvmKey" &&
+    contains lineHandFixedCompact "OuterCompact.outerVerify_sound" &&
     contains lineHandCompact "aggregated_root_catalog_sound" &&
     contains lineHandCompact "OuterCompact.outerVerify_sound" &&
     !contains lineHandCompact "outerVerify_zk_sound" &&
@@ -1118,9 +1166,9 @@ def compiledAggrTests : IO Spec := do
   let checkCatalogNoStarkRefused ← failsSaying
     (Ix.Cli.CompressCmd.checkInput dummyCatalogWrapper false)
     "KZG/SNARK compression requires an aggregate CheckEnv proof"
-  let compressParsedStark ← match compressCmd.parse ["--stark", zeroHex] with
+  let compressParsedStark ← match compressCmd.parse ["--mode", "stark", zeroHex] with
     | .ok (_, parsed) => pure parsed
-    | .error _ => throw (IO.userError "failed to parse compress --stark")
+    | .error _ => throw (IO.userError "failed to parse compress --mode stark")
   let admitCatalogStarkOk ← match ←
       (Ix.Cli.CompressCmd.admitForCompress compressParsedStark catalogClaim true
         (.compiledAggregated false false)).toBaseIO with
@@ -1382,13 +1430,16 @@ def compiledAggrTests : IO Spec := do
 
   -- 10. Newly wired CLI flags & Wave 6 Track 6E `--dev-keys` parity across all compiled-IxVM commands
   let extraCliFlagsOk :=
-    parseOk proveCmd [
+    parseOk Ix.Cli.ProveCmd.proveClaimCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys"
+    ] &&
+    parseOk Ix.Cli.ProveCmd.proveEnvCmd [
+      "--ixvm-compiled", "c.ixa", "--dev-keys", "e.ixe"
     ] &&
     parseOk aggregateCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "--ixe", "e.ixe", "--ixes", "e.ixes"
     ] &&
-    parseOk checkCmd [
+    parseOk Ix.Cli.CheckCmd.checkVmCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
@@ -1398,7 +1449,7 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys", "e.ixe"
     ] &&
-    parseOk shardRefineCmd [
+    parseOk Ix.Cli.RefineCmd.shardRefineCmd [
       "--ixes", "m.ixes", "--out", "o.ixes",
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
@@ -1410,39 +1461,41 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ]
 
-  -- 11. Wave 6 Track 6E: `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `prove`),
-  --     and direct `prove --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
+  -- 11. Wave 6 Track 6E: `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `prove env`),
+  --     and direct `prove env --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
   let runExitsNonZero (cmd : Cli.Cmd) (fn : Cli.Parsed → IO UInt32) (args : List String) : IO Bool := do
     match cmd.parse args with
     | .ok (_, parsed) => return (← fn parsed) != 0
     | .error _ => return false
-  let proveDirectDevKeysPassesGuard ← match proveCmd.parse [
-      "--ixvm-compiled", "c.ixa", "--dev-keys", "--plan-only"] with
+  let proveDirectDevKeysPassesGuard ← match Ix.Cli.ProveCmd.proveEnvCmd.parse [
+      "--ixvm-compiled", "c.ixa", "--dev-keys", "--plan-only", "e.ixe"] with
     | .ok (_, parsed) =>
-      failsSaying (discard <| Ix.Cli.ProveCmd.runProveCmd parsed) "--plan-only requires --ixe and --ixes"
+      let (out, rc) ← IO.FS.withIsolatedStreams (Ix.Cli.ProveCmd.runProveEnvCmd parsed)
+      pure (rc != 0 && (out.splitOn "--ixes").length > 1)
     | .error _ => pure false
   let hasEnvCustomIxvm ← Ix.Cli.FormalAiur.hasExplicitCustomIxvm default
   let formalAiurRunRefusesBareDevKeys ←
     if hasEnvCustomIxvm then pure true
-    else match checkCmd.parse ["--dev-keys"] with
+    else match Ix.Cli.CheckCmd.checkVmCmd.parse ["--dev-keys"] with
       | .ok (_, parsed) =>
         failsSaying (discard <| Ix.Cli.FormalAiur.run parsed false)
           "--dev-keys requires an explicit custom IxVM artifact"
       | .error _ => pure false
-  let ixvmADevKeysRefused ← match checkCmd.parse ["--ixvm-a", "--dev-keys"] with
+  let ixvmADevKeysRefused ← match Ix.Cli.CheckCmd.checkVmCmd.parse ["--backend", "ixvm-a", "--dev-keys"] with
     | .ok (_, parsed) =>
       failsSaying (Ix.Cli.FormalAiur.checkDevKeysIxvmGuard parsed)
-        "--dev-keys is not supported with --ixvm-a"
+        "--dev-keys is not supported with --backend ixvm-a"
     | .error _ => pure false
   let bareDevKeyCmdsOk ←
     if hasEnvCustomIxvm then pure true
     else pure <|
-      (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--dev-keys"]) &&
+      (← runExitsNonZero Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--dev-keys"]) &&
+      (← runExitsNonZero Ix.Cli.ProveCmd.proveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd ["--dev-keys", "e.ixe"]) &&
       (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
-      (← runExitsNonZero checkCmd Ix.Cli.CheckCmd.runCheckCmd ["--dev-keys"]) &&
+      (← runExitsNonZero Ix.Cli.CheckCmd.checkVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--dev-keys"]) &&
       (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
       (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"]) &&
-      (← runExitsNonZero shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
+      (← runExitsNonZero Ix.Cli.RefineCmd.shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
         ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
   let devKeysFailClosedOk :=
     proveDirectDevKeysPassesGuard &&
@@ -1450,27 +1503,27 @@ def compiledAggrTests : IO Spec := do
     ixvmADevKeysRefused &&
     bareDevKeyCmdsOk
 
-  -- 12. Default IxVM-C vs `--ixvm-a`: mutual exclusion, legacy pairing refusal, and
+  -- 12. Default IxVM-C vs `--backend ixvm-a`: mutual exclusion, legacy pairing refusal, and
   --     `extractAggrEmbeddedAllowedWords` cross-backend preamble inspection.
   let ixvmAConflictOk :=
-    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]) &&
-    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
-    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
-    (← runExitsNonZero checkCmd Ix.Cli.CheckCmd.runCheckCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
-    (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
-    (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
-    (← runExitsNonZero compressCmd Ix.Cli.CompressCmd.runCompressCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa", "--stark", zeroHex]) &&
-    (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]) &&
-    (← runExitsNonZero shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
-      ["--ixes", "m.ixes", "--out", "o.ixes", "--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
-    (← match verifyCmd.parse ["--ixvm-a", "--ixvm-compiled-digest", zeroHex, zeroHex] with
+    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]) &&
+    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
+    (← runExitsNonZero Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
+    (← runExitsNonZero Ix.Cli.CheckCmd.checkVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
+    (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
+    (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
+    (← runExitsNonZero compressCmd Ix.Cli.CompressCmd.runCompressCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "--mode", "stark", zeroHex]) &&
+    (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]) &&
+    (← runExitsNonZero Ix.Cli.RefineCmd.shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
+      ["--ixes", "m.ixes", "--out", "o.ixes", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
+    (← match verifyCmd.parse ["--backend", "ixvm-a", "--ixvm-compiled-digest", zeroHex, zeroHex] with
       | .ok (_, parsed) =>
         failsSaying (Ix.Cli.FormalAiur.rejectIxvmACompiledConflict parsed)
-          "--ixvm-a cannot be combined with --ixvm-compiled-digest"
+          "--backend ixvm-a cannot be combined with"
       | .error _ => pure false)
-  let defaultLegacyRefused ← match compressCmd.parse ["--aiur-gl", "g.ixa", zeroHex] with
+  let defaultLegacyRefused ← match Ix.Cli.CompressCmd.legacyCompressBaseCmd.parse ["--aiur-gl", "g.ixa", zeroHex] with
     | .ok (_, parsed) =>
-      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "pass --ixvm-a"
+      failsSaying (Ix.Cli.CompressCmd.preflight parsed { stark := none }) "ixvm-a"
     | .error _ => pure false
   let u64le (n : Nat) : ByteArray :=
     ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
@@ -1513,8 +1566,8 @@ def compiledAggrTests : IO Spec := do
     "aggregation-c entry function index is not the pinned one"
   let dynamicAggrConflictFail ← failsSaying
     (Ix.Cli.FormalAiur.fixedIxvmVkEnabled (← parseVerify [
-      "--aggregate", "--fixed-ixvm-vk", "--dynamic-aggr", zeroHex]))
-    "--fixed-ixvm-vk cannot be combined with --dynamic-aggr"
+      "--aggregate", "--aggr-mode", "bogus", zeroHex]))
+    "invalid --aggr-mode"
   let parsedCodegenDynDigest ← match codegenCmd.parse [
       "--out", "/tmp/unused", "--aggr-artifact", "dyn.ixa", "--aggr-artifact-digest", zeroHex] with
     | .ok (_, parsed) => pure parsed
@@ -1525,6 +1578,42 @@ def compiledAggrTests : IO Spec := do
   let aggrCPinOk :=
     aggrCParseOk && aggrCCommittedOk && aggrCVkOk &&
     aggrCWrongKeyFail && aggrCWrongEntryFail && dynamicAggrConflictFail && fixedNoBleedOk
+  let synthIxvmAPin : Ix.Cli.FormalKeys.Pin :=
+    { program := Ix.Cli.FormalKeys.ixvmAProgram, identity := toString pkgDigest,
+      key := ixvmKeyDigest, entry := some 0 }
+  let synthAggrAPin : Ix.Cli.FormalKeys.Pin :=
+    { program := Ix.Cli.FormalKeys.ixvmAFixedAggrProgram, identity := zeroHex,
+      key := aggrKeyDigest, entry := some 0 }
+  let aggrAParseOk :=
+    (Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-a {zeroHex} {aggrKeyDigest} 0\n").isOk &&
+    !(Ix.Cli.FormalKeys.parse s!"parameters log_blowup 2 num_queries 128\naggregation-a {zeroHex} {aggrKeyDigest}\n").isOk
+  let aggrACommittedOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
+      aggrKey 0 (some ixvmKeyHash) (some synthIxvmAPin) (some (some synthAggrAPin))).toBaseIO with
+    | .ok blob => pure (blob == expectedAllowed)
+    | .error _ => pure false
+  let aggrAVkOk ← match ← (Ix.Cli.FormalKeys.pinnedAllowedForCommittedFixedIxvmAAggrVk
+      aggrKey 0 (some synthIxvmAPin) (some synthAggrAPin)).toBaseIO with
+    | .ok blob => pure (blob == expectedAllowed)
+    | .error _ => pure false
+  let aggrAWrongKeyFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
+      "wrong-aggr-vk".toUTF8 0 (some ixvmKeyHash) (some synthIxvmAPin) (some (some synthAggrAPin)))
+    "aggregation-a verifying key is not the pinned one"
+  let aggrAWrongEntryFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForCommittedFixedIxvmAAggrVk
+      aggrKey 1 (some synthIxvmAPin) (some synthAggrAPin))
+    "aggregation-a entry function index is not the pinned one"
+  let aggrANoBakedFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
+      aggrKey 0 none (some synthIxvmAPin) (some (some synthAggrAPin)))
+    "does not carry FixedIxvmKey"
+  let aggrAWrongBakedFail ← failsSaying
+    (Ix.Cli.FormalKeys.pinnedAllowedForFixedIxvmAggr
+      aggrKey 0 (some wrongHash) (some synthIxvmAPin) (some (some synthAggrAPin)))
+    "pins IxVM VK digest"
+  let aggrAPinOk :=
+    aggrAParseOk && aggrACommittedOk && aggrAVkOk &&
+    aggrAWrongKeyFail && aggrAWrongEntryFail && aggrANoBakedFail && aggrAWrongBakedFail
   let autoBindingDecisionOk :=
     !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 0 false false &&
     !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 1 false false &&
@@ -1547,10 +1636,10 @@ def compiledAggrTests : IO Spec := do
     !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 true false true &&
     !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 false true true
   let autoBindingCliOk :=
-    parseOk proveCmd ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate", "--no-assume-binding"] &&
-    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--no-assume-binding"]) &&
-    (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd
-      ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate",
+    parseOk Ix.Cli.ProveCmd.proveEnvCmd ["e.ixe", "--ixes", "m.ixes", "--aggregate", "--no-assume-binding"] &&
+    (← runExitsNonZero Ix.Cli.ProveCmd.proveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd ["e.ixe", "--no-assume-binding"]) &&
+    (← runExitsNonZero Ix.Cli.ProveCmd.proveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd
+      ["e.ixe", "--ixes", "m.ixes", "--aggregate",
        "--no-assume-binding", "--binding-proof", "b.proof"])
 
   return do
@@ -1603,6 +1692,8 @@ def compiledAggrTests : IO Spec := do
       (ixvmAConflictOk && defaultLegacyRefused && extractAllowedOk)
     itBool "aggregation-c pin parsing, committed fixed-IxVM-C key/entry enforcement, and --fixed-ixvm-vk/--dynamic-aggr mutual exclusion work and fail closed"
       aggrCPinOk
+    itBool "aggregation-a pin parsing, committed fixed-IxVM-A key/entry/baked-digest enforcement, and pure-VK path work and fail closed"
+      aggrAPinOk
     itBool "FormalAggregate.shouldAutoAmortizeBinding and prove --no-assume-binding guard behave and fail closed"
       (autoBindingDecisionOk && autoBindingCliOk)
 
@@ -1660,6 +1751,40 @@ def pinnedLiteralSupportTests : IO Spec := do
     itBool "IX-7: non-default accept statement names default table and unestablished reason" stmtUnest
     itBool "IX-7: verify and compress accept --allow-custom-literal-support" (verifyFlagOk && compressFlagOk)
 
+def elabPolicyTests : Spec :=
+  let ec : Ixon.ElabClaim := {
+    kind := .ixonEnv
+    seedPrelude := true
+    fullCompiler := false
+    sourceAddr := addr "elab-src"
+    outputAddr := addr "elab-out"
+  }
+  let ecFull : Ixon.ElabClaim := { ec with fullCompiler := true }
+  let defaultRefused := match refusal {} (.elab ec) with
+    | .ok (some msg) => (msg.splitOn "--allow-elab-claim").length > 1
+    | _ => false
+  let optInAccepted := match refusal { elabClaim := true } (.elab ec) with
+    | .ok none => true
+    | _ => false
+  let fullRefused := match refusal { elabClaim := true } (.elab ecFull) with
+    | .ok (some msg) => (msg.splitOn "FLAG_FULL_COMPILER").length > 1
+    | _ => false
+  let stmtOk := match statement (.elab ec) (route := .compiledFrontend true "frontend-ixon-lite") with
+    | .ok s =>
+      (s.splitOn "kind: elab").length > 1 &&
+      (s.splitOn "theorem: none").length > 1 &&
+      (s.splitOn "FrontendLinkGateSound").length > 1
+    | .error _ => false
+  let flagsOk :=
+    parseOk verifyCmd ["--allow-elab-claim", "--frontend-vk", "vk.bin", toString (addr "p")] &&
+    parseOk verifyCmd ["--elab-proof", "elab.proof", "--frontend-artifact", "fe.ixa", toString (addr "p")]
+  do
+    itBool "ElabClaim refused by default without --allow-elab-claim" defaultRefused
+    itBool "ElabClaim accepted with --allow-elab-claim when fullCompiler=false" optInAccepted
+    itBool "ElabClaim with fullCompiler=true refused even with --allow-elab-claim" fullRefused
+    itBool "ElabClaim statement on compiledFrontend cites FrontendLinkGateSound honestly" stmtOk
+    itBool "verify CLI accepts --allow-elab-claim, --elab-proof, --frontend-vk, --frontend-artifact" flagsOk
+
 def suite : IO Spec := do
   let standing ← standingTests
   let compiledAggr ← compiledAggrTests
@@ -1668,6 +1793,7 @@ def suite : IO Spec := do
     unitTests
     kindTests
     statementTests
+    elabPolicyTests
     standing
     compiledAggr
     pinnedLiteral

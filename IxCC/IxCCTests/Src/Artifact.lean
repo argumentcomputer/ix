@@ -114,6 +114,7 @@ def decl : Decl → String
       {listOf rule rules}\n    {term ty}"
   | .quot k l ty => paren s!".quot {quotKind k} {l}\n    {term ty}"
   | .axio s l ty => paren s!".axio {s} {l}\n    {term ty}"
+  | .thm s l ty pf => paren s!"Decl.thmOfTerm {safety s} {l}\n    {term ty}\n    {term pf.expand}"
 
 /-- A trie, literally; `f` receives each value's key (the subtrie's root
 holds key `k`, its children add bit weight `w`). -/
@@ -289,11 +290,11 @@ def path (modName : String) : System.FilePath :=
 /-- Load a bench-k1 closure as the recheck path receives it: the prepared
 program (before installation) and the annotator's annotation. -/
 def load (name : String) : IO (Program × Ann) := do
-  let bytes ← IO.FS.readBinFile (fixtures / "bench-k1" / s!"{name}.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse
-    (← IO.FS.readFile (fixtures / "bench-k1" / s!"{name}.equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "bench-k1" / s!"{name}.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← IxCCTests.Src.rootSpecsFor ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let (p, k, _, _) ← IO.ofExcept ((prepare {} env hints).mapError toString)
   let ann ← IO.ofExcept (k.annotateChecked p)
   return (p, ann)

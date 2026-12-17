@@ -199,23 +199,215 @@ def lowerK (d : Nat) : Nat → KExpr → Option KExpr
   | c, .proj s i e => do pure (.proj s i (← lowerK d c e))
   | _, e => some e
 
-/-- **The copy** (a producer: `TermCorrS` checks every occurrence against what it returns): the
-kernel term Src variable `k` first meets when `t` is walked against `e`, `d` kernel binders below
-the variable's scope, lowered to that scope (inner `let`s: their value against their own copy).
-Structural on `t`. -/
-def zcopyAt (k d : Nat) : Term → KExpr → Option KExpr
+theorem lowerK_zero : ∀ (c : Nat) (e : KExpr), lowerK 0 c e = some e := by
+  intro c e
+  induction e generalizing c with
+  | bvar i =>
+    simp only [lowerK, Nat.add_zero, Nat.sub_zero]
+    split <;> simp_all
+  | app f a ihf iha => simp [lowerK, ihf, iha]
+  | lam t b m iht ihb => simp [lowerK, iht, ihb]
+  | forallE t b m iht ihb => simp [lowerK, iht, ihb]
+  | letE t v b m iht ihv ihb => simp [lowerK, iht, ihv, ihb]
+  | proj s i e ih => simp [lowerK, ih]
+  | _ => rfl
+
+/-- A term whose loose variables are all below the cutoff is its own lowering. -/
+theorem lowerK_of_bvarBound_le (d : Nat) :
+    ∀ (c : Nat) (e : KExpr), e.bvarBound ≤ c → lowerK d c e = some e := by
+  intro c e
+  induction e generalizing c with
+  | bvar i =>
+    intro h
+    simp only [Expr.bvarBound] at h
+    simp [lowerK, show i < c by omega]
+  | app f a ihf iha =>
+    intro h
+    simp only [Expr.bvarBound, Nat.max_le] at h
+    simp [lowerK, ihf c h.1, iha c h.2]
+  | lam t b m iht ihb =>
+    intro h
+    simp only [Expr.bvarBound, Nat.max_le] at h
+    simp [lowerK, iht c h.1, ihb (c + 1) (by omega)]
+  | forallE t b m iht ihb =>
+    intro h
+    simp only [Expr.bvarBound, Nat.max_le] at h
+    simp [lowerK, iht c h.1, ihb (c + 1) (by omega)]
+  | letE t v b m iht ihv ihb =>
+    intro h
+    simp only [Expr.bvarBound, Nat.max_le] at h
+    simp [lowerK, iht c h.1.1, ihv c h.1.2, ihb (c + 1) (by omega)]
+  | proj s i e ih =>
+    intro h
+    simp only [Expr.bvarBound] at h
+    simp [lowerK, ih c h]
+  | _ => intro _; rfl
+
+/-- `lowerK`, answering a subterm without walking it when nothing is lowered (`d = 0`) or its
+cached loose-variable bound (`Expr.bvarBRaw`, exact below `satRange`) is at most the cutoff. -/
+def lowerKF (d : Nat) : Nat → KExpr → Option KExpr
+  | c, e@(.bvar i) =>
+    if d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c) then some e
+    else if i < c then some (.bvar i) else if i < c + d then none else some (.bvar (i - d))
+  | c, e@(.app f a) =>
+    if d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c) then some e
+    else do pure (.app (← lowerKF d c f) (← lowerKF d c a))
+  | c, e@(.lam t b m) =>
+    if d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c) then some e
+    else do pure (.lam (← lowerKF d c t) (← lowerKF d (c + 1) b) m)
+  | c, e@(.forallE t b m) =>
+    if d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c) then some e
+    else do pure (.forallE (← lowerKF d c t) (← lowerKF d (c + 1) b) m)
+  | c, e@(.letE t v b m) =>
+    if d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c) then some e
+    else do pure (.letE (← lowerKF d c t) (← lowerKF d c v) (← lowerKF d (c + 1) b) m)
+  | c, e@(.proj s i x) =>
+    if d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c) then some e
+    else do pure (.proj s i (← lowerKF d c x))
+  | _, e => some e
+
+theorem lowerKF_eq (d : Nat) : ∀ (c : Nat) (e : KExpr), lowerKF d c e = lowerK d c e := by
+  intro c e
+  have hshort : ∀ c (e : KExpr), (d == 0 || (e.bvarBRaw < satRange && e.bvarBRaw ≤ c)) = true →
+      some e = lowerK d c e := by
+    intro c e h
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    rcases h with rfl | ⟨hs, h⟩
+    · exact (lowerK_zero c e).symm
+    · rw [Expr.bvarBRaw_exact e hs] at h
+      exact (lowerK_of_bvarBound_le d c e h).symm
+  induction e generalizing c with
+  | bvar i =>
+    simp only [lowerKF]
+    split
+    · exact hshort c _ ‹_›
+    · rfl
+  | app f a ihf iha =>
+    simp only [lowerKF]
+    split
+    · exact hshort c _ ‹_›
+    · simp [lowerK, ihf, iha]
+  | lam t b m iht ihb =>
+    simp only [lowerKF]
+    split
+    · exact hshort c _ ‹_›
+    · simp [lowerK, iht, ihb]
+  | forallE t b m iht ihb =>
+    simp only [lowerKF]
+    split
+    · exact hshort c _ ‹_›
+    · simp [lowerK, iht, ihb]
+  | letE t v b m iht ihv ihb =>
+    simp only [lowerKF]
+    split
+    · exact hshort c _ ‹_›
+    · simp [lowerK, iht, ihv, ihb]
+  | proj s i x ih =>
+    simp only [lowerKF]
+    split
+    · exact hshort c _ ‹_›
+    · simp [lowerK, ih]
+  | _ => rfl
+
+/-- **The copy, specified**: the kernel term Src variable `k` first meets when `t` is walked
+against `e`, `d` kernel binders below the variable's scope, lowered to that scope (inner `let`s:
+their value against their own copy). Structural on `t`. Exponential in `let` nesting as written
+(a `let` walks its body for its own copy and again for `k`); `zcopyAt` computes it. -/
+def zcopyAtSpec (k d : Nat) : Term → KExpr → Option KExpr
   | .var i, e => if i == k then lowerK d 0 e else none
+  | .app f a _ _, .app f' a' => (zcopyAtSpec k d f f').orElse fun _ => zcopyAtSpec k d a a'
+  | .lam _ dm b, .lam dm' b' _ =>
+    (zcopyAtSpec k d dm dm').orElse fun _ => zcopyAtSpec (k + 1) (d + 1) b b'
+  | .pi _ dm c, .forallE dm' c' _ =>
+    (zcopyAtSpec k d dm dm').orElse fun _ => zcopyAtSpec (k + 1) (d + 1) c c'
+  | .proj _ _ x, .proj _ _ x' => zcopyAtSpec k d x x'
+  | .letE _ _ _ _ v b, e =>
+    ((zcopyAtSpec 0 0 b e).bind fun v2 => zcopyAtSpec k d v v2).orElse fun _ =>
+      zcopyAtSpec (k + 1) d b e
+  | _, _ => none
+
+/-- Src variable `k` occurs in `t` where `zcopyAtSpec` walks (everywhere but `let` types). -/
+def varIn : Nat → Term → Bool
+  | k, .var i => i == k
+  | k, .app f a _ _ => varIn k f || varIn k a
+  | k, .lam _ dm b => varIn k dm || varIn (k + 1) b
+  | k, .pi _ dm c => varIn k dm || varIn (k + 1) c
+  | k, .letE _ _ _ _ v b => varIn k v || varIn (k + 1) b
+  | k, .proj _ _ x => varIn k x
+  | _, _ => false
+
+theorem zcopyAtSpec_of_not_varIn :
+    ∀ (t : Term) (k d : Nat) (e : KExpr), varIn k t = false → zcopyAtSpec k d t e = none := by
+  intro t
+  induction t with
+  | var i =>
+    intro k d e h
+    simp only [varIn, beq_eq_false_iff_ne, ne_eq] at h
+    simp [zcopyAtSpec, h]
+  | app f a m r ihf iha =>
+    intro k d e h
+    simp only [varIn, Bool.or_eq_false_iff] at h
+    cases e <;> simp [zcopyAtSpec, ihf k d _ h.1, iha k d _ h.2]
+  | lam bz dm b ihd ihb =>
+    intro k d e h
+    simp only [varIn, Bool.or_eq_false_iff] at h
+    cases e <;> simp [zcopyAtSpec, ihd k d _ h.1, ihb (k + 1) (d + 1) _ h.2]
+  | pi bz dm c ihd ihc =>
+    intro k d e h
+    simp only [varIn, Bool.or_eq_false_iff] at h
+    cases e <;> simp [zcopyAtSpec, ihd k d _ h.1, ihc (k + 1) (d + 1) _ h.2]
+  | letE nonDep lm r ty v b _ ihv ihb =>
+    intro k d e h
+    simp only [varIn, Bool.or_eq_false_iff] at h
+    simp only [zcopyAtSpec, ihv k d _ h.1, ihb (k + 1) d _ h.2]
+    cases zcopyAtSpec 0 0 b e <;> rfl
+  | proj s i x ih =>
+    intro k d e h
+    simp only [varIn] at h
+    cases e <;> simp [zcopyAtSpec, ih k d _ h]
+  | _ => intro k d e _; cases e <;> rfl
+
+/-- **The copy** (a producer: `TermCorrS` checks every occurrence against what it returns):
+`zcopyAtSpec` (`zcopyAt_eq_spec`), computed without the second walk of a `let`'s body when the
+`let`'s value does not mention `k` (no copy of `k` can then come from the value), and lowering
+through `lowerKF`. -/
+def zcopyAt (k d : Nat) : Term → KExpr → Option KExpr
+  | .var i, e => if i == k then lowerKF d 0 e else none
   | .app f a _ _, .app f' a' => (zcopyAt k d f f').orElse fun _ => zcopyAt k d a a'
   | .lam _ dm b, .lam dm' b' _ => (zcopyAt k d dm dm').orElse fun _ => zcopyAt (k + 1) (d + 1) b b'
   | .pi _ dm c, .forallE dm' c' _ =>
     (zcopyAt k d dm dm').orElse fun _ => zcopyAt (k + 1) (d + 1) c c'
   | .proj _ _ x, .proj _ _ x' => zcopyAt k d x x'
   | .letE _ _ _ _ v b, e =>
-    ((zcopyAt 0 0 b e).bind fun v2 => zcopyAt k d v v2).orElse fun _ => zcopyAt (k + 1) d b e
+    if varIn k v then
+      ((zcopyAt 0 0 b e).bind fun v2 => zcopyAt k d v v2).orElse fun _ => zcopyAt (k + 1) d b e
+    else zcopyAt (k + 1) d b e
   | _, _ => none
+
+theorem zcopyAt_eq_spec :
+    ∀ (k d : Nat) (t : Term) (e : KExpr), zcopyAt k d t e = zcopyAtSpec k d t e := by
+  intro k d t
+  induction t generalizing k d with
+  | var i => intro e; simp [zcopyAt, zcopyAtSpec, lowerKF_eq]
+  | app f a m r ihf iha => intro e; cases e <;> simp [zcopyAt, zcopyAtSpec, ihf, iha]
+  | lam bz dm b ihd ihb => intro e; cases e <;> simp [zcopyAt, zcopyAtSpec, ihd, ihb]
+  | pi bz dm c ihd ihc => intro e; cases e <;> simp [zcopyAt, zcopyAtSpec, ihd, ihc]
+  | letE nonDep lm r ty v b _ ihv ihb =>
+    intro e
+    simp only [zcopyAt, zcopyAtSpec, ihv, ihb]
+    cases hv : varIn k v
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      have hn : ∀ v2, zcopyAtSpec k d v v2 = none := fun v2 => zcopyAtSpec_of_not_varIn v k d v2 hv
+      cases zcopyAtSpec 0 0 b e <;> simp [hn]
+    · rfl
+  | proj s i x ih => intro e; cases e <;> simp [zcopyAt, zcopyAtSpec, ih]
+  | _ => intro e; cases e <;> rfl
 
 /-- The copy of a `let`'s variable in its body's kernel term. -/
 def zcopy (b : Term) (e : KExpr) : Option KExpr := zcopyAt 0 0 b e
+
+theorem zcopy_eq_spec (b : Term) (e : KExpr) : zcopy b e = zcopyAtSpec 0 0 b e :=
+  zcopyAt_eq_spec 0 0 b e
 
 /-- `v` occurs in `e` with no binder between (through applications and projections). -/
 inductive SubAt0 (v : KExpr) : KExpr → Prop
@@ -556,6 +748,42 @@ def runTerms (p : Program) (c : CId) : List Term :=
     | _ => []
   | some (.eqn _ body) => [body]
   | _ => []
+
+/-- The string literals of a Src term. -/
+def strLitsOf : Term → List String
+  | .strLit s => [s]
+  | .app f a _ _ => strLitsOf f ++ strLitsOf a
+  | .lam _ d b => strLitsOf d ++ strLitsOf b
+  | .pi _ d c => strLitsOf d ++ strLitsOf c
+  | .letE _ _ _ ty v b => strLitsOf ty ++ strLitsOf v ++ strLitsOf b
+  | .proj _ _ e => strLitsOf e
+  | .var _ | .sort _ | .const _ _ | .natLit _ => []
+
+/-- The terms SrcEval evaluates at `c`: its run terms (`runTerms`) and, at a recursor, its rules'
+right-hand sides. -/
+def litTerms (p : Program) (c : CId) : List Term :=
+  runTerms p c ++
+    match p.decl? c with
+    | some (.recr _ _ _ _ _ _ _ _ rules _) => rules.map (·.rhs)
+    | _ => []
+
+/-- A string literal of a term SrcEval evaluates at a constant of `S` (`litTerms`). -/
+def ClosureLit (p : Program) (S : CId → Prop) (s : String) : Prop :=
+  ∃ c, S c ∧ ∃ t ∈ litTerms p c, s ∈ strLitsOf t
+
+/-- Every constant a Src term names is in `S`, and every string literal it holds is one of a term
+SrcEval evaluates at a constant of `S`. -/
+def TermIn (p : Program) (S : CId → Prop) (t : Term) : Prop :=
+  ConstsIn S t ∧ ∀ s ∈ strLitsOf t, ClosureLit p S s
+
+/-- The distinct string literals of the terms SrcEval evaluates at `Sl`. -/
+def closureStrs (p : Program) (Sl : List CId) : List String :=
+  (Sl.flatMap fun c => (litTerms p c).flatMap strLitsOf).eraseDups
+
+/-- No string literal of the closure has a constructor form (E9): it has none, or the program has
+no `String.ofByteArray` to expand one to. -/
+def noE9StrsB (p : Program) (Sl : List CId) : Bool :=
+  (closureStrs p Sl).isEmpty || p.known.stringOfByteArray.isNone
 
 /-- The constant nodes at positions SrcEval may evaluate at `ls`: not under an argument
 irrelevant at `ls`, not inside a type; under λ bodies and projections; a `let`'s value where the

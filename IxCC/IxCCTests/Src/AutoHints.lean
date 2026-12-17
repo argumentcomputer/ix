@@ -87,12 +87,14 @@ def testK1JsonRoundTrip (a : Assert) : IO Unit := do
 /-! ## 2. Root spec parsing and resolution (anonymous & named `.ixe`) -/
 
 def testRootResolution (a : Assert) : IO Unit := do
-  let fibBytes ← IO.FS.readBinFile (fixtures / "bench-k1/fib.ixe")
+  let fibIxe := fixtures / "bench-k1/fib.ixe"
+  let fibBytes ← IO.FS.readBinFile fibIxe
   let fibEnv ← IO.ofExcept (V3.decodeAnonymousEnv fibBytes)
-  let fibEqJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (fixtures / "bench-k1/fib.equations.json")))
-  let fibSidecar ← IO.ofExcept (Hints.ofK1Json fibEqJson)
+  let fibRoots ← IO.ofExcept (resolveRoots fibEnv (← rootSpecsFor fibIxe []))
+  let fibSidecar : Hints := { roots := fibRoots, proposals := AutoHints.discover fibEnv Pins.fixed }
+  let fibEqJson := Hints.toK1Json fibSidecar
   let some (entryAddr, _) := fibSidecar.roots[0]?
-    | throw (IO.userError "fib.equations.json missing entry root")
+    | throw (IO.userError "fib corpus entry missing entry root")
   let entryHex := toString entryAddr
   -- parseRootSpec positive cases
   expect a ((parseRootSpec entryHex).toOption == some (.byAddr entryAddr none)) "parseRootSpec bare 64-hex"
@@ -178,6 +180,7 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
   let pins := Pins.fixed
   let eqAddr := Pinned.addrOfNat (pins.eq.getD 0)
   let natAddr := Pinned.addrOfNat (pins.nat.getD 0)
+  let succAddr := Pinned.addrOfNat (pins.natSucc.getD 0)
   let natType : V3.Expr := .ref 0 #[]
   -- Safe definition `f : Nat → Nat := fun x => x`
   let fConst : V3.Constant := {
@@ -194,6 +197,29 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
     sharing := #[], refs := #[natAddr], univs := #[]
   }
   let (gAddr, gBytes) := mkConstRecord gConst
+  -- Distinct safe non-recursive definition `h : Nat → Nat := fun x => Nat.succ x`
+  let hConst : V3.Constant := {
+    info := .defn { kind := .defn, safety := .safe, lvls := 0,
+                    typ := .all natType natType,
+                    value := .lam natType (.app (.ref 1 #[]) (.var 0)) }
+    sharing := #[], refs := #[natAddr, succAddr], univs := #[]
+  }
+  let (hAddr, hBytes) := mkConstRecord hConst
+  -- Distinct safe mutual-pair definitions `mA` and `mB : Nat → Nat`
+  let mAConst : V3.Constant := {
+    info := .defn { kind := .defn, safety := .safe, lvls := 0,
+                    typ := .all natType natType,
+                    value := .lam natType (.app (.ref 1 #[]) (.app (.ref 1 #[]) (.var 0))) }
+    sharing := #[], refs := #[natAddr, succAddr], univs := #[]
+  }
+  let (mAAddr, mABytes) := mkConstRecord mAConst
+  let mBConst : V3.Constant := {
+    info := .defn { kind := .defn, safety := .safe, lvls := 0,
+                    typ := .all natType natType,
+                    value := .lam natType (.app (.ref 1 #[]) (.app (.ref 1 #[]) (.app (.ref 1 #[]) (.var 0)))) }
+    sharing := #[], refs := #[natAddr, succAddr], univs := #[]
+  }
+  let (mBAddr, mBBytes) := mkConstRecord mBConst
   let eqApp (eqIdx natIdx : UInt64) (lhs rhs : V3.Expr) : V3.Expr :=
     .app (.app (.app (.ref eqIdx #[0]) (.ref natIdx #[])) lhs) rhs
   -- 1. Partial lemma: `f 0 = 1` (LHS arg is `.nat 0`, NOT `.var 0`) -> MUST be filtered out
@@ -230,55 +256,110 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
     sharing := #[], refs := #[natAddr], univs := #[]
   }
   let (nonEqAddr, nonEqBytes) := mkConstRecord nonEqThm
-  -- 5. Real unfolding theorem: `∀ x : Nat, f x = x` -> MUST be discovered
-  let realThm : V3.Constant := {
+  -- 5. Competing non-recursive rewrite lemma for `f`: `∀ x : Nat, f x = x` -> MUST be filtered
+  --    out by self-reference dominance once `realThm` is present.
+  let competeThm : V3.Constant := {
     info := .defn { kind := .thm, safety := .safe, lvls := 0,
                     typ := .all (.ref 0 #[]) (eqApp 1 0 (.app (.ref 2 #[]) (.var 0)) (.var 0)),
                     value := .var 0 }
     sharing := #[], refs := #[natAddr, eqAddr, fAddr], univs := #[.succ .zero]
   }
+  let (competeAddr, competeBytes) := mkConstRecord competeThm
+  -- 6. Non-recursive `.eq_1` lemma for `h`: `∀ x : Nat, h x = Nat.succ x` -> MUST be filtered out
+  let nonRecThm : V3.Constant := {
+    info := .defn { kind := .thm, safety := .safe, lvls := 0,
+                    typ := .all (.ref 0 #[]) (eqApp 1 0 (.app (.ref 2 #[]) (.var 0)) (.app (.ref 3 #[]) (.var 0))),
+                    value := .var 0 }
+    sharing := #[], refs := #[natAddr, eqAddr, hAddr, succAddr], univs := #[.succ .zero]
+  }
+  let (nonRecAddr, nonRecBytes) := mkConstRecord nonRecThm
+  -- 7. Real self-recursive unfolding theorem: `∀ x : Nat, f x = Nat.succ (f x)` -> MUST be discovered
+  let realThm : V3.Constant := {
+    info := .defn { kind := .thm, safety := .safe, lvls := 0,
+                    typ := .all (.ref 0 #[]) (eqApp 1 0 (.app (.ref 2 #[]) (.var 0))
+                      (.app (.ref 3 #[]) (.app (.ref 2 #[]) (.var 0)))),
+                    value := .var 0 }
+    sharing := #[], refs := #[natAddr, eqAddr, fAddr, succAddr], univs := #[.succ .zero]
+  }
   let (realAddr, realBytes) := mkConstRecord realThm
-  -- 6. Share-wrapped unfolding theorem for `g`: `∀ x y : Nat, g x y = x` via `.share` nodes
+  -- 8. Share-wrapped self-recursive unfolding theorem for `g`: `∀ x y : Nat, g x y = Nat.succ (g x y)`
   let shareThm : V3.Constant := {
     info := .defn { kind := .thm, safety := .safe, lvls := 0,
                     typ := .all (.ref 0 #[]) (.share 0),
                     value := .var 0 }
     sharing := #[
       .all (.ref 0 #[]) (.share 1),
-      .app (.app (.share 2) (.share 3)) (.var 1),
+      .app (.app (.share 2) (.share 3)) (.app (.ref 3 #[]) (.share 3)),
       .app (.ref 1 #[0]) (.ref 0 #[]),
       .app (.app (.ref 2 #[]) (.share 4)) (.var 0),
       .var 1
     ]
-    refs := #[natAddr, eqAddr, gAddr], univs := #[.succ .zero]
+    refs := #[natAddr, eqAddr, gAddr, succAddr], univs := #[.succ .zero]
   }
   let (shareAddr, shareBytes) := mkConstRecord shareThm
+  -- 9. Mutually recursive pair: `∀ x, mA x = mB x` and `∀ x, mB x = mA x` -> BOTH MUST be discovered
+  let mutAThm : V3.Constant := {
+    info := .defn { kind := .thm, safety := .safe, lvls := 0,
+                    typ := .all (.ref 0 #[]) (eqApp 1 0 (.app (.ref 2 #[]) (.var 0)) (.app (.ref 3 #[]) (.var 0))),
+                    value := .var 0 }
+    sharing := #[], refs := #[natAddr, eqAddr, mAAddr, mBAddr], univs := #[.succ .zero]
+  }
+  let (mutAAddr, mutABytes) := mkConstRecord mutAThm
+  let mutBThm : V3.Constant := {
+    info := .defn { kind := .thm, safety := .safe, lvls := 0,
+                    typ := .all (.ref 0 #[]) (eqApp 1 0 (.app (.ref 2 #[]) (.var 0)) (.app (.ref 3 #[]) (.var 0))),
+                    value := .var 0 }
+    sharing := #[], refs := #[natAddr, eqAddr, mBAddr, mAAddr], univs := #[.succ .zero]
+  }
+  let (mutBAddr, mutBBytes) := mkConstRecord mutBThm
+  -- 10. Unguarded root self-call rewrite: `∀ x : Nat, h x = h (Nat.succ x)` -> MUST be rejected
+  -- (matches divergent rewrites like `ByteArray.utf8DecodeChar?_eq_utf8DecodeChar?_extract`).
+  let unguardedSelfThm : V3.Constant := {
+    info := .defn { kind := .thm, safety := .safe, lvls := 0,
+                    typ := .all (.ref 0 #[]) (eqApp 1 0 (.app (.ref 2 #[]) (.var 0))
+                      (.app (.ref 2 #[]) (.app (.ref 3 #[]) (.var 0)))),
+                    value := .var 0 }
+    sharing := #[], refs := #[natAddr, eqAddr, hAddr, succAddr], univs := #[.succ .zero]
+  }
+  let (unguardedAddr, unguardedBytes) := mkConstRecord unguardedSelfThm
   let mut consts : Src.AddrMap ByteArray := {}
-  for (k, v) in [(fAddr, fBytes), (gAddr, gBytes), (partialAddr, partialBytes),
-                 (reflAddr, reflBytes), (swapAddr, swapBytes), (nonEqAddr, nonEqBytes),
-                 (realAddr, realBytes), (shareAddr, shareBytes)] do
+  for (k, v) in [(fAddr, fBytes), (gAddr, gBytes), (hAddr, hBytes),
+                 (mAAddr, mABytes), (mBAddr, mBBytes),
+                 (partialAddr, partialBytes), (reflAddr, reflBytes),
+                 (swapAddr, swapBytes), (nonEqAddr, nonEqBytes),
+                 (competeAddr, competeBytes), (nonRecAddr, nonRecBytes),
+                 (unguardedAddr, unguardedBytes),
+                 (realAddr, realBytes), (shareAddr, shareBytes),
+                 (mutAAddr, mutABytes), (mutBAddr, mutBBytes)] do
     consts := consts.insert k v
   let synEnv : V3.Env := { consts }
   let props := AutoHints.discover synEnv pins
-  expectEq a props.size 2 "synthetic discover should emit exactly 2 proposals (real + share)"
+  expectEq a props.size 4 "synthetic discover should emit exactly 4 proposals (real + share + mutA + mutB)"
   expect a (props.any fun p => p.kind == .eqn && p.subject == fAddr && p.theorem? == some realAddr)
     "synthetic discover must find real f.eq_def"
   expect a (props.any fun p => p.kind == .eqn && p.subject == gAddr && p.theorem? == some shareAddr)
     "synthetic discover must find share-wrapped g.eq_def"
+  expect a (props.any fun p => p.kind == .eqn && p.subject == mAAddr && p.theorem? == some mutAAddr)
+    "synthetic discover must find mutual mA.eq_def"
+  expect a (props.any fun p => p.kind == .eqn && p.subject == mBAddr && p.theorem? == some mutBAddr)
+    "synthetic discover must find mutual mB.eq_def"
   expect a (!props.any fun p => p.theorem? == some partialAddr || p.theorem? == some reflAddr ||
-      p.theorem? == some swapAddr || p.theorem? == some nonEqAddr)
-    "synthetic discover must filter partial, refl, swap, and non-Eq theorems"
-  -- Verify Table.build non-shadowing: a failing earlier `.eqn` proposal for `K1.fib` does not
-  -- prevent a subsequent valid `K1.fib.eq_def` proposal from resolving `K1.fib`.
-  let fibEqJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (fixtures / "bench-k1/fib.equations.json")))
-  let fibSidecar ← IO.ofExcept (Hints.ofK1Json fibEqJson)
-  let some fibProp := fibSidecar.proposals.find? (·.name? == some "K1.fib")
-    | throw (IO.userError "fib.equations.json missing K1.fib proposal")
-  let some badProp := fibSidecar.proposals.find? (·.name? == some "Nat.add")
-    | throw (IO.userError "fib.equations.json missing Nat.add proposal")
-  let bogusFirst : Proposal := { kind := .eqn, subject := fibProp.subject, theorem? := badProp.theorem?, name? := some "bogus-first" }
+      p.theorem? == some swapAddr || p.theorem? == some nonEqAddr ||
+      p.theorem? == some competeAddr || p.theorem? == some nonRecAddr ||
+      p.theorem? == some unguardedAddr)
+    "synthetic discover must filter partial, refl, swap, non-Eq, competing rewrite, non-recursive, and unguarded self-call theorems"
+  -- Verify Table.build non-shadowing: a failing earlier `.eqn` proposal for a subject does not
+  -- prevent a subsequent valid `.eq_def` proposal from resolving it.
   let fibLoaded ← loadBench "fib"
-  let (tab, _, st) := Table.build {} fibLoaded.program (#[bogusFirst] ++ fibSidecar.proposals)
+  let fibEqns := fibLoaded.hints.proposals.filter fun p =>
+    p.kind == .eqn && (fibLoaded.program.lookup p.subject |>.bind fibLoaded.program.table.resolveOf) matches some (.eqn ..)
+  let some fibProp := fibEqns[0]?
+    | throw (IO.userError "fib auto-hints missing accepted .eqn proposal")
+  let some badProp := fibLoaded.hints.proposals.find? fun p =>
+      p.kind == .eqn && p.subject != fibProp.subject
+    | throw (IO.userError "fib auto-hints missing second distinct .eqn proposal")
+  let bogusFirst : Proposal := { kind := .eqn, subject := fibProp.subject, theorem? := badProp.theorem?, name? := some "bogus-first" }
+  let (tab, _, st) := Table.build {} fibLoaded.program (#[bogusFirst] ++ fibLoaded.hints.proposals)
   let some fibCid := fibLoaded.program.lookup fibProp.subject
     | throw (IO.userError "fib CId lookup failed")
   expect a (tab.resolveOf fibCid matches some (.eqn ..))
@@ -288,11 +369,9 @@ def testSyntheticCompeting (a : Assert) : IO Unit := do
 
 /-! ## 4. Closure-wide coverage, timing, determinism, and `loadAuto` vs `load` parity -/
 
-private def checkClosureDiscovery (a : Assert) (label : String) (ixe eqs : FilePath) : IO String := do
+private def checkClosureDiscovery (a : Assert) (label : String) (ixe : FilePath) : IO String := do
   let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (V3.decodeAnonymousEnv bytes)
-  let eqJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let sidecar ← IO.ofExcept (Hints.ofK1Json eqJson)
   let pins := Pins.fixed
   let t0 ← IO.monoNanosNow
   let props ← IO.lazyPure fun _ => AutoHints.discover env pins
@@ -304,35 +383,21 @@ private def checkClosureDiscovery (a : Assert) (label : String) (ixe eqs : FileP
       (props.toList.zip props2.toList).all fun (x, y) =>
         x.kind == y.kind && x.subject == y.subject && x.theorem? == y.theorem?)
     s!"{label}: AutoHints.discover must be 100% deterministic"
-  -- Coverage: every sidecar `.eqn` and `.word` proposal must be discovered!
-  let mut missingEqn := 0
-  let mut missingWord := 0
-  for sp in sidecar.proposals do
-    let hit := props.any fun p => p.kind == sp.kind && p.subject == sp.subject && p.theorem? == sp.theorem?
-    if !hit then
-      if sp.kind == .eqn then missingEqn := missingEqn + 1
-      else if sp.kind == .word then missingWord := missingWord + 1
-  expectEq a missingEqn 0 s!"{label}: missing sidecar .eqn proposals"
-  expectEq a missingWord 0 s!"{label}: missing sidecar .word proposals"
   let nEqn := props.foldl (fun n p => if p.kind == .eqn then n + 1 else n) 0
   let nWord := props.foldl (fun n p => if p.kind == .word then n + 1 else n) 0
-  let sideEqn := sidecar.proposals.foldl (fun n p => if p.kind == .eqn then n + 1 else n) 0
-  let sideWord := sidecar.proposals.foldl (fun n p => if p.kind == .word then n + 1 else n) 0
-  pure s!"{label}: {env.consts.size} recs -> {props.size} proposals ({nEqn} eqn [sidecar {sideEqn}], {nWord} word [sidecar {sideWord}]) in {us} us"
+  expect a (nEqn > 0 || nWord > 0) s!"{label}: AutoHints.discover should find proposals"
+  pure s!"{label}: {env.consts.size} recs -> {props.size} proposals ({nEqn} eqn, {nWord} word) in {us} us"
 
 /-- Verify `Src.loadAuto` preserves every resolved unfolding table entry (`prim`, `word`,
-`eqn`, `csimp`, `case`) of `Src.load` with `--equations` (allowing extra kernel-verified
-`.eqn` entries for non-recursive definitions that also carry an `Eq` theorem in the `.ixe`),
+`eqn`, `csimp`, `case`) of `Src.load` fed the canonical `Hints.toK1Json` serialization,
 matches `wordHints`, and agrees on `Src.run` evaluation when sample args are supplied. -/
-private def checkLoadAutoParity (a : Assert) (label : String) (ixe eqs : FilePath)
+private def checkLoadAutoParity (a : Assert) (label : String) (ixe : FilePath)
     (evalCase? : Option (List Nat × Nat) := none) : IO String := do
   let bytes ← IO.FS.readBinFile ixe
-  let eqJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let sidecar ← IO.ofExcept (Hints.ofK1Json eqJson)
-  let rootSpecs := sidecar.roots.toList.map fun (addr, nm?) =>
-    match nm? with
-    | some n => s!"{n}={addr}"
-    | none => toString addr
+  let env ← IO.ofExcept (V3.decodeAnonymousEnv bytes)
+  let rootSpecs ← rootSpecsFor ixe []
+  let resolvedRoots ← IO.ofExcept (resolveRoots env rootSpecs)
+  let eqJson := Hints.toK1Json { roots := resolvedRoots, proposals := AutoHints.discover env Pins.fixed }
   let loadedEq ← match load bytes eqJson with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"{label} load: {d}")
@@ -381,34 +446,107 @@ private def checkLoadAutoParity (a : Assert) (label : String) (ixe eqs : FilePat
     {loadedAuto.tableStats.eqnAccepted.size} eqn [+{extraEqns} extra], \
     {loadedAuto.tableStats.wordAccepted.size} word)"
 
+/-! ## 5. Statement-named 64-bit words, project-local `LimbPins`, and mode-check ordering -/
+
+def testStatementWordsAndLimbs (a : Assert) : IO String := do
+  -- 1. Statement-named 64-bit word ops (`Table.statementWordOps`) on `statement-words.ixe`.
+  let swBytes ← IO.FS.readBinFile (fixtures / "src-statement-words/statement-words.ixe")
+  let swEnv ← IO.ofExcept (V3.decodeAnonymousEnv swBytes)
+  let swNames ← IO.ofExcept (extractNamedMap swEnv)
+  let swProps := AutoHints.discover swEnv Pins.fixed
+  let expectedSW : List (String × String × WordOp) := [
+    ("StatementWords.mulHi", "StatementWords.mulHi_eqn", .mulWideHi),
+    ("StatementWords.mulHiRev", "StatementWords.mulHiRev_eqn", .mulWideHi),
+    ("StatementWords.addLo", "StatementWords.addLo_eqn", .addCarryLo),
+    ("StatementWords.addOut", "StatementWords.addOut_eqn", .addCarryOut),
+    ("StatementWords.subLo", "StatementWords.subLo_eqn", .subBorrowLo),
+    ("StatementWords.subOut", "StatementWords.subOut_eqn", .subBorrowOut)
+  ]
+  for (s, t, _) in expectedSW do
+    let some sa := swNames[s]? | throw (IO.userError s!"statement-words: missing {s}")
+    let some ta := swNames[t]? | throw (IO.userError s!"statement-words: missing {t}")
+    expect a (swProps.any fun p => p.kind == .word && p.subject == sa && p.theorem? == some ta)
+      s!"AutoHints.discover must emit .word proposal for {s} ({t})"
+  for (s, t) in [
+    ("StatementWords.mulHi", "StatementWords.mulHi_eqn_swapped"),
+    ("StatementWords.mulHi", "StatementWords.mulHi_comm"),
+    ("StatementWords.mulHi", "StatementWords.mulHi_eqn_notation"),
+    ("StatementWords.mulLo", "StatementWords.mulLo_eqn"),
+    ("StatementWords.mulHi32", "StatementWords.mulHi32_eqn"),
+    ("StatementWords.addLo", "StatementWords.addLo_eqn_swapped"),
+    ("StatementWords.addLo", "StatementWords.addLo_eqn_notation")
+  ] do
+    let some sa := swNames[s]? | throw (IO.userError s!"statement-words: missing {s}")
+    let some ta := swNames[t]? | throw (IO.userError s!"statement-words: missing {t}")
+    expect a (!swProps.any fun p => p.kind == .word && p.subject == sa && p.theorem? == some ta)
+      s!"AutoHints.discover should pre-filter near-miss word theorem {t}"
+  let swLoaded ← match loadAuto swBytes ["StatementWords.entry"] with
+    | .ok l => pure l
+    | .error d => throw (IO.userError s!"statement-words loadAuto failed: {d}")
+  for (s, t, op) in expectedSW do
+    let some sa := swNames[s]? | throw (IO.userError s!"statement-words: missing {s}")
+    let some ta := swNames[t]? | throw (IO.userError s!"statement-words: missing {t}")
+    let some sc := swLoaded.program.lookup sa | throw (IO.userError s!"statement-words: {s} not read")
+    let some tc := swLoaded.program.lookup ta | throw (IO.userError s!"statement-words: {t} not read")
+    expect a (swLoaded.program.table.resolveOf sc == some (.word .w64 op tc))
+      s!"loadAuto must resolve {s} to .word .w64 {op.leanName .w64}"
+  -- 2. Project-local `Pinned.LimbPins` (`discoverWithLimbs`) on `bignat-ground.ixe`.
+  let bnBytes ← IO.FS.readBinFile "fixtures/bignat/bignat-ground.ixe"
+  let bnEnv ← IO.ofExcept (V3.decodeAnonymousEnv bnBytes)
+  let bnNames ← IO.ofExcept (extractNamedMap bnEnv)
+  let bnAddrNat (nm : String) : IO Nat := match bnNames[nm]? with
+    | some addr => pure (Pinned.addrNat addr)
+    | none => throw (IO.userError s!"bignat-ground: missing {nm}")
+  let limbOps ← LimbOp.all.mapM fun op => do pure (op, ← bnAddrNat op.leanName)
+  let limbPins : Pinned.LimbPins := {
+    ops := limbOps
+    prodType := some (← bnAddrNat "Prod")
+    prodMk := some (← bnAddrNat "Prod.mk")
+    natLog2 := some (← bnAddrNat "Nat.log2")
+    boolToNat := some (← bnAddrNat "Bool.toNat")
+    cond := some (← bnAddrNat "cond")
+  }
+  let bnProps := AutoHints.discoverWithLimbs bnEnv Pins.fixed limbPins
+  for op in LimbOp.all do
+    let some sa := bnNames[op.leanName]? | throw (IO.userError s!"bignat-ground: missing {op.leanName}")
+    expect a (bnProps.any fun p => p.kind == .limb && p.subject == sa && p.theorem?.isSome)
+      s!"discoverWithLimbs must discover .limb proposal for {op.leanName}"
+  -- 3. Mode-check ordering on mode-annotated recursive fixture (`WR1.ixe`).
+  let wr1Bytes ← IO.FS.readBinFile "fixtures/annotations/WR1.ixe"
+  match loadAuto wr1Bytes ["entry"] with
+  | .ok _ => expect a true "WR1 loadAuto mode-check with discovered eqns passed"
+  | .error d => expect a false s!"WR1 loadAuto failed: {d}"
+  pure "statementWordOps (6/6), discoverWithLimbs (5/5), and WR1 mode-check ordering passed"
+
 def run (a : Assert) : IO (Array String) := do
   testK1JsonRoundTrip a
   testRootResolution a
   testSyntheticCompeting a
   let mut out := #["unit + synthetic competing-theorem + root-resolution checks passed"]
-  let closures : List (String × FilePath × FilePath) := [
-    ("fib", fixtures / "bench-k1/fib.ixe", fixtures / "bench-k1/fib.equations.json"),
-    ("sfib", fixtures / "bench-k1/sfib.ixe", fixtures / "bench-k1/sfib.equations.json"),
-    ("even-odd", fixtures / "bench-k1/even-odd.ixe", fixtures / "bench-k1/even-odd.equations.json"),
-    ("gcd", fixtures / "bench-k1/gcd.ixe", fixtures / "bench-k1/gcd.equations.json"),
-    ("tak", fixtures / "bench-k1/tak.ixe", fixtures / "bench-k1/tak.equations.json"),
-    ("ackermann", fixtures / "bench-k1/ackermann.ixe", fixtures / "bench-k1/ackermann.equations.json"),
-    ("collatz", fixtures / "bench-k1/collatz.ixe", fixtures / "bench-k1/collatz.equations.json"),
-    ("prime-count", fixtures / "bench-k1/prime-count.ixe", fixtures / "bench-k1/prime-count.equations.json"),
-    ("sum-loop", fixtures / "bench-k1/sum-loop.ixe", fixtures / "bench-k1/sum-loop.equations.json"),
-    ("k1", fixtures / "k1/k1.ixe", fixtures / "k1/equations.json"),
-    ("src-words", fixtures / "src-words/words.ixe", fixtures / "src-words/words.equations.json"),
-    ("rc-real-source", "fixtures/rc/real-source/anonymous.ixe", "fixtures/rc/real-source/consumer.equations.json")
+  out := out.push (← testStatementWordsAndLimbs a)
+  let closures : List (String × FilePath) := [
+    ("fib", fixtures / "bench-k1/fib.ixe"),
+    ("sfib", fixtures / "bench-k1/sfib.ixe"),
+    ("even-odd", fixtures / "bench-k1/even-odd.ixe"),
+    ("gcd", fixtures / "bench-k1/gcd.ixe"),
+    ("tak", fixtures / "bench-k1/tak.ixe"),
+    ("ackermann", fixtures / "bench-k1/ackermann.ixe"),
+    ("collatz", fixtures / "bench-k1/collatz.ixe"),
+    ("prime-count", fixtures / "bench-k1/prime-count.ixe"),
+    ("sum-loop", fixtures / "bench-k1/sum-loop.ixe"),
+    ("k1", fixtures / "k1/k1.ixe"),
+    ("src-words", fixtures / "src-words/words.ixe"),
+    ("rc-real-source", "fixtures/rc/real-source/anonymous.ixe")
   ]
-  for (label, ixe, eqs) in closures do
-    out := out.push (← checkClosureDiscovery a label ixe eqs)
-  for (label, ixe, eqs, evalCase?) in [
-    ("fib", fixtures / "bench-k1/fib.ixe", fixtures / "bench-k1/fib.equations.json", some ([10], 55)),
-    ("even-odd", fixtures / "bench-k1/even-odd.ixe", fixtures / "bench-k1/even-odd.equations.json", none),
-    ("gcd", fixtures / "bench-k1/gcd.ixe", fixtures / "bench-k1/gcd.equations.json", some ([48, 18], 6)),
-    ("src-words", fixtures / "src-words/words.ixe", fixtures / "src-words/words.equations.json", none)
+  for (label, ixe) in closures do
+    out := out.push (← checkClosureDiscovery a label ixe)
+  for (label, ixe, evalCase?) in [
+    ("fib", fixtures / "bench-k1/fib.ixe", some ([10], 55)),
+    ("even-odd", fixtures / "bench-k1/even-odd.ixe", none),
+    ("gcd", fixtures / "bench-k1/gcd.ixe", some ([48, 18], 6)),
+    ("src-words", fixtures / "src-words/words.ixe", none)
   ] do
-    out := out.push (← checkLoadAutoParity a label ixe eqs evalCase?)
+    out := out.push (← checkLoadAutoParity a label ixe evalCase?)
   return out
 
 def main : IO UInt32 := do

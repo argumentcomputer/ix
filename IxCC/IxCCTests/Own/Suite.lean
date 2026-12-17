@@ -123,7 +123,7 @@ def pairs (m : Family) : IO (List (Fixture × Fixture)) := do
 
 def compileRoot (m : Family) (f : Fixture) (r : String) : IO (Cert × Artifact) := do
   let dir : FilePath := m.directory
-  let inp ← ingressFile (dir / f.closure.path) (dir / f.equations.path) [r]
+  let inp ← ingressFile (dir / f.closure.path) [r]
   compileIn s!"{f.name}/{r}" inp
 
 /-! ## Parts -/
@@ -312,7 +312,7 @@ def cx1 (a : Assert) (m : Family) : IO (Array String) := do
   let dir : FilePath := m.directory
   let input := fun (name : String) => do
     let f ← fixtureOf m name
-    ingressFile (dir / f.closure.path) (dir / f.equations.path) ["entry"]
+    ingressFile (dir / f.closure.path) ["entry"]
   -- the annotated OS-03 compiles (it failed with relevance-C0 before the annotator honoured `0`)
   let inp3 ← input "OS03-annotated"
   let _ ← compileIn "OS03-annotated" inp3

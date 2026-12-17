@@ -77,7 +77,7 @@ theorem get_of_map_pair {l : List CtorShape} {i : Nat} {k : KKey} {n : Nat}
     simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
     exact ⟨cs, rfl, h.1, h.2⟩
 
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {φ : LevelParam → Nat}
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {strict : Bool} {φ : LevelParam → Nat}
 
 theorem fits_piBody {cval : KKey → (LevelParam → Nat) → V} {ρ σ : BVarIdx → V} {T R : KExpr}
     {xs : List V} (h : Fits cval env φ ρ T xs σ R) : R = piBody xs.length T := by
@@ -115,7 +115,7 @@ variable {M : Model V env} {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
   {Ok : CId → Levels → Prop}
 
 theorem relSlots_of_relVs : ∀ {fs : List Value} {Fs : List V},
-    RelVs M p κ lpsOf S Ok fs Fs → RelSlots M p κ lpsOf S Ok (fs.map .val) Fs
+    RelVsS strict M p κ lpsOf S Ok fs Fs → RelSlotsS strict M p κ lpsOf S Ok (fs.map .val) Fs
   | [], _, h => by cases h; exact .nil
   | _ :: _, _, h => by
     cases h with
@@ -126,7 +126,7 @@ checked, from `caseIota`, the relation and canonicity. -/
 theorem caseFires_of_shape (hL : Laws M) {p : Program} {c r : CId} {sh : CaseShape}
     (hF : Faith p env κ lpsOf S) (hN : NatBasis env) (_hSc : S c)
     (hres : p.table.resolveOf c = some (.case r)) (hst : CaseStored env (κ c) (κ r) sh)
-    (hpr : CaseProg p κ S r sh) : CaseFires M p κ lpsOf S Ok c := by
+    (hpr : CaseProg p κ S r sh) : CaseFiresS strict M p κ lpsOf S Ok c := by
   intro r' sf kk lvls np nmot nmin ni ind rules ty hres' hd ls φ T ρ σ R As hh hfit hAsl hlast
     Tm mv j fields hTm hrelM hsel
   have hrr : r' = r := by rw [hres] at hres'; cases hres'; rfl
@@ -145,6 +145,9 @@ theorem caseFires_of_shape (hL : Laws M) {p : Program} {c r : CId} {sh : CaseSha
   have hTm' : As[sh.nP + 1]? = some Tm := by simpa using hTm
   have hidx : ∀ j', sh.nP + 1 + 0 + 1 + j' = sh.nP + 2 + j' := fun j' => by omega
   simp only [hidx]
+  rw [← Program.selectRule_ctorForm] at hsel
+  replace hrelM := relV_ctorForm hrelM
+  generalize hw : p.ctorForm mv = mv at hsel hrelM
   unfold Program.selectRule at hsel
   cases mv with
   | lit n =>
@@ -287,6 +290,7 @@ theorem caseFires_of_shape (hL : Laws M) {p : Program} {c r : CId} {sh : CaseSha
           exact ⟨Mn, Fs, hMn, relSlots_of_relVs hfs', heq, hch⟩
         · simp at hsel
       | _ => simp [hd'] at hsel
+  | str t => simp [Program.ctorForm_str hw] at hsel
   | _ => simp at hsel
 
 end IxCC.Grounding

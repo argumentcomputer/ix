@@ -232,6 +232,11 @@ def toK1Json (h : Hints) (source : String := "<auto-hints>") : Json :=
     [ ("failures", Json.arr #[]) ]
   Json.mkObj fields
 
+/-- The `(definition, equation theorem)` pairs of the `eqn` proposals. -/
+def eqns (h : Hints) : List (Ixon.Address × Ixon.Address) :=
+  h.proposals.toList.filterMap fun p =>
+    if p.kind == .eqn then p.theorem?.map (p.subject, ·) else none
+
 end Hints
 
 end IxCC.Src

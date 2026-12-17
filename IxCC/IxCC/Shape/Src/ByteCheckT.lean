@@ -126,7 +126,7 @@ private theorem wordValOkT_of_certT {p : Program} {cert : Cert}
     ∃ vb, p.mkWord? .w8 b.toNat = some vb ∧
       ValOkT p cert.sig vb (.data dU8) ∧ ValOkT p cert.sig vb (.word .w8) := by
   have hwd : cert.words.all (wordEntryOk p cert) = true := by
-    unfold certOkT at hc; simp only [Bool.and_eq_true] at hc; exact hc.2
+    unfold certOkT at hc; simp only [Bool.and_eq_true] at hc; exact hc.1.2
   have hw : cert.sig.words .w8 = some dU8 := by simp [Cert.sig, hl]
   have hlt : b.toNat < Width.w8.size := by
     have := b.toNat_lt

@@ -14,8 +14,8 @@ the envelope bytes themselves or the store object `ix compress` writes (`Ixon.Pr
 `outer-meta.json` and the terminal keys; `KEYS` defaults to `tools/formal-aiur.keys`. Writes
 `FRAME = encodeEp1Frame key claims payload`, the input of the pinned verifier of the envelope's mode
 and profile (`Ix.Cert.MultiStark.OuterTiling2CompiledPinned`; for a transparent envelope the
-standard input of its ELF, `Scripts/VerifyEp1Elf.sh --profile tiling2-<profile>`, run with
-`Scripts/Ep1/accept.sh`):
+standard input of its ELF, `Scripts/VerifyEp1Elf.lean --profile tiling2-<profile>`, run with
+`Scripts/Ep1/Accept.lean`):
 - `key` is `DIR/outer-<mode>-<profile>.vk`, whose BLAKE3 must be the Lean pin;
 - `payload` is the envelope's proof bytes after the 143-byte header, whose length field it must
   match;

@@ -61,7 +61,7 @@ theorem KFunR.suffix {α β : Type} {n : Nat} {ρ' ρ₂ : List Val} {J' J₂ : 
     S.KFunR n ρ₂ J₂ Match f SK :=
   fun _ _ _ _ _ _ hf hd hρ' hdj hJ' x hx => h hf hd (hρ.trans hρ') hdj (hJ.trans hJ') x hx
 
-theorem getElem?_suffix {α : Type} {xs ys : List α} (h : xs <:+ ys) {i : Nat} (hi : i < xs.length) :
+theorem getElem?_suffix {α : Type} {xs ys : List α} (h : xs <:+ ys) {i : Nat} (_ : i < xs.length) :
     ys[ys.length - xs.length + i]? = xs[i]? := by
   obtain ⟨u, rfl⟩ := h
   rw [List.getElem?_append_right (by simp)]

@@ -230,7 +230,7 @@ def valueAndCsimp (a : Assert) (hk : Hooks) : IO (Array String) := do
   let stmt := Src.Term.pi { mode := .erased } eS (.pi {} eS
     (Src.Term.mkApps (.const eqId [.succ .zero]) [(eS, .strict, .rel), (lhs, .strict, .rel), (.var 0, .strict, .rel)]))
   let ta := IxCCTests.Src.Builder.fakeAddr (P.size + 3000000)
-  let Pq := P.push { ref := .member ta 0, addr := ta, decl := .defn .thm .safe 0 stmt (.natLit 0) }
+  let Pq := P.push { ref := .member ta 0, addr := ta, decl := Src.Decl.thmOfTerm .safe 0 stmt (.natLit 0) }
   let eqnTc := { h.cert.table with resolve := (f, .eqn P.size) :: h.cert.table.resolve }
   match Src.Table.ofCert h.cfg.table Pq eqnTc with
   | .ok _ => expect a false "an eqn entry for f: accepted by the table"

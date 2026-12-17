@@ -257,6 +257,45 @@ theorem slice_writeBytes (m : Memory) (a : Word) (bs : List UInt8)
     simp only [slice, List.getElem_map, List.getElem_range]
     exact writeBytes_in m a bs hfit h2
 
+/-- **Weak buffer-frame predicate (D-P3g / E1)**: `m'` agrees with `m` on all memory
+permissions and on every byte outside `[buf, buf + count)`. Bytes inside `[buf, buf + count)`
+beyond a returned byte count (or on `-errno`) are unconstrained, matching Linux `read(2)`,
+`getrandom(2)`, and `clock_gettime(2)`. -/
+def WritesWithin (m m' : Memory) (buf : Word) (count : Nat) : Prop :=
+  m'.readable = m.readable ∧
+  m'.writable = m.writable ∧
+  ∀ x : Word, (∀ i < count, x ≠ buf + UInt64.ofNat i) → m'.bytes x = m.bytes x
+
+theorem WritesWithin.refl (m : Memory) (buf : Word) (count : Nat) :
+    WritesWithin m m buf count :=
+  ⟨rfl, rfl, fun _ _ => rfl⟩
+
+theorem WritesWithin.mono {m m' : Memory} {buf : Word} {c₁ c₂ : Nat}
+    (hle : c₁ ≤ c₂) (h : WritesWithin m m' buf c₁) : WritesWithin m m' buf c₂ :=
+  ⟨h.1, h.2.1, fun x hout => h.2.2 x (fun i hi => hout i (Nat.lt_of_lt_of_le hi hle))⟩
+
+theorem WritesWithin.trans {m₁ m₂ m₃ : Memory} {buf : Word} {count : Nat}
+    (h₁ : WritesWithin m₁ m₂ buf count) (h₂ : WritesWithin m₂ m₃ buf count) :
+    WritesWithin m₁ m₃ buf count :=
+  ⟨h₂.1.trans h₁.1, h₂.2.1.trans h₁.2.1, fun x hout => (h₂.2.2 x hout).trans (h₁.2.2 x hout)⟩
+
+theorem WritesWithin.of_writeBytes (m : Memory) (buf : Word) (bs : List UInt8) {count : Nat}
+    (hle : bs.length ≤ count) : WritesWithin m (writeBytes m buf bs) buf count := by
+  have hp := writeBytes_perms m buf bs
+  refine ⟨hp.1, hp.2, fun x hout => ?_⟩
+  exact writeBytes_out m buf bs x (fun i hi => hout i (Nat.lt_of_lt_of_le hi hle))
+
+theorem WritesWithin.slice_preserved {m m' : Memory} {buf a : Word} {count len : Nat}
+    (h : WritesWithin m m' buf count)
+    (hdisj : ∀ j < len, ∀ i < count, a + UInt64.ofNat j ≠ buf + UInt64.ofNat i) :
+    slice m' a len = slice m a len := by
+  apply List.ext_getElem
+  · simp [slice]
+  · intro j hj _
+    simp only [slice, List.getElem_map, List.getElem_range]
+    have hj' : j < len := by simpa [slice] using hj
+    exact h.2.2 _ (hdisj j hj')
+
 /-- Post-state of a system call that returns after updating memory (e.g. `read(2)`). -/
 def returnedWithMem (s : ByteEval.State) (mem : Memory) (result rcx r11 : Word)
     (flags : ByteEval.Flags) : ByteEval.State :=
@@ -288,11 +327,12 @@ def IoSys.ofSys : Sys → IoSys
 def IoDocumented (s : ByteEval.State) : Prop :=
   s.core.readReg .rax = 0 ∨ Documented s
 
-/-- **Linux x86-64 streaming I/O system call relation**: extends `Syscall` with
-`read(fd, buf, count)` (`rax = 0`, `read(2)`). On a non-negative result (`< 2^63`),
-`result ≤ count`, `bytes.length = result.toNat`, and `bytes` are written into
-`[buf, buf + result)` leaving all other bytes and permissions unchanged. On a negative
-`-errno` result (`≥ 2^63`), `bytes = []` and memory is unchanged. -/
+/-- **Linux x86-64 streaming I/O system call relation** (unified weak buffer frame, D-P3g):
+extends `Syscall` with `read(fd, buf, count)` (`rax = 0`, `read(2)`). Memory permissions and
+every byte outside `[buf, buf + count)` are preserved (`WritesWithin`). On a non-negative
+result (`< 2^63`), `result ≤ count` and `bytes = slice mem buf result.toNat` (leaving
+`[buf + result, buf + count)` unconstrained). On `-errno` (`≥ 2^63`), `bytes = []` and
+bytes within `[buf, buf + count)` are unconstrained. -/
 inductive IoSyscall : ByteEval.State → IoSys → Option ByteEval.State → Prop
   | prctl {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
       (h : s.core.readReg .rax = 157) (hopt : s.core.readReg .rdi = prSetNoNewPrivs) :
@@ -303,12 +343,16 @@ inductive IoSyscall : ByteEval.State → IoSys → Option ByteEval.State → Pro
       (hflags : s.core.readReg .rsi = 0) :
       IoSyscall s (.seccomp (s.core.readReg .rdi) (s.core.readReg .rsi) (s.core.readReg .rdx) result)
         (some (returned s result rcx r11 flags))
-  | read {s : ByteEval.State} {bytes : List UInt8} {result rcx r11 : Word} {flags : ByteEval.Flags}
+  | read {s : ByteEval.State} {mem : Memory} {bytes : List UInt8} {result rcx r11 : Word}
+      {flags : ByteEval.Flags}
       (h : s.core.readReg .rax = 0)
-      (hcount : result.toNat < 2 ^ 63 → result.toNat ≤ (s.core.readReg .rdx).toNat ∧ bytes.length = result.toNat)
+      (hframe : WritesWithin s.core.memory mem (s.core.readReg .rsi) (s.core.readReg .rdx).toNat)
+      (hcount : result.toNat < 2 ^ 63 →
+        result.toNat ≤ (s.core.readReg .rdx).toNat ∧
+        bytes = slice mem (s.core.readReg .rsi) result.toNat)
       (herr : 2 ^ 63 ≤ result.toNat → bytes = []) :
       IoSyscall s (.read (s.core.readReg .rdi) (s.core.readReg .rdx) bytes result)
-        (some (returnedWithMem s (writeBytes s.core.memory (s.core.readReg .rsi) bytes) result rcx r11 flags))
+        (some (returnedWithMem s mem result rcx r11 flags))
   | write {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
       (h : s.core.readReg .rax = 1)
       (hcount : result.toNat < 2 ^ 63 → result.toNat ≤ (s.core.readReg .rdx).toNat) :
@@ -319,6 +363,28 @@ inductive IoSyscall : ByteEval.State → IoSys → Option ByteEval.State → Pro
       IoSyscall s (.exit (s.core.readReg .rdi)) none
   | other {s : ByteEval.State} {after : Option ByteEval.State} (h : ¬ IoDocumented s) :
       IoSyscall s (.other (s.core.readReg .rax)) after
+
+/-- Any concrete `writeBytes`-based `read` transition satisfies the unified weak-frame
+`IoSyscall.read` relation whenever the buffer does not wrap `2^64`. -/
+theorem IoSyscall.read_of_writeBytes {s : ByteEval.State} {bytes : List UInt8}
+    {result rcx r11 : Word} {flags : ByteEval.Flags}
+    (h : s.core.readReg .rax = 0)
+    (hfit : (s.core.readReg .rsi).toNat + bytes.length < 2 ^ 64)
+    (hcount : result.toNat < 2 ^ 63 → result.toNat ≤ (s.core.readReg .rdx).toNat ∧ bytes.length = result.toNat)
+    (herr : 2 ^ 63 ≤ result.toNat → bytes = []) :
+    IoSyscall s (.read (s.core.readReg .rdi) (s.core.readReg .rdx) bytes result)
+      (some (returnedWithMem s (writeBytes s.core.memory (s.core.readReg .rsi) bytes) result rcx r11 flags)) := by
+  have hle : bytes.length ≤ (s.core.readReg .rdx).toNat := by
+    by_cases hlt : result.toNat < 2 ^ 63
+    · have ⟨hr, hl⟩ := hcount hlt
+      omega
+    · have he := herr (Nat.le_of_not_lt hlt)
+      simp [he]
+  refine .read h (WritesWithin.of_writeBytes s.core.memory (s.core.readReg .rsi) bytes hle) ?_ herr
+  intro hlt
+  have ⟨hr, hl⟩ := hcount hlt
+  refine ⟨hr, ?_⟩
+  rw [← hl, slice_writeBytes _ _ _ hfit]
 
 /-- Every documented four-syscall transition lifts to `IoSyscall`. -/
 theorem IoSyscall.ofSyscall {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.State}

@@ -131,9 +131,9 @@ private def ctor (id tag arity : Nat) : CtorInfo :=
 untrusted arguments. `check` re-reads the constructors, calls and layouts
 from the given program and shape certificate. -/
 def pinned : Candidate :=
-  { layout := ⟨ctor 2683 0 0, ctor 2684 1 2, ctor 9351 0 0, ctor 9352 1 0,
-      ctor 461 0 0, ctor 462 1 2, ctor 5115 0 8, ctor 8415 0 16,
-      ctor 8521 0 3, .src 3055, .src 3056, 13, 76, 607, 220, 221, 398, 219⟩
+  { layout := ⟨ctor 2684 0 0, ctor 2685 1 2, ctor 9354 0 0, ctor 9355 1 0,
+      ctor 461 0 0, ctor 462 1 2, ctor 5116 0 8, ctor 8419 0 16,
+      ctor 8525 0 3, .src 3056, .src 3057, 13, 76, 607, 220, 221, 398, 219⟩
     round := 399, dByte := 4, dOut := 0, idxNil := 14, idxCons := 21,
     idxOut := 0, bound := Lower.natLimit }
 

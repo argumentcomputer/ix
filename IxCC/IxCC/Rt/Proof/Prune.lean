@@ -253,9 +253,9 @@ theorem prune_sim {F : Lir.Func} {raw : List Lir.Block} (hF : F.blocks = raw.toA
       | brOvf o x a b' ok ovf =>
         refine ⟨g ok, g ovf, by simp [Lir.Term.setEdges, Lir.Term.edges], hedge ok ?_, hedge ovf ?_⟩ <;>
           · rw [ht]; simp [Lir.Term.edges]
-      | ret as => simp [Lir.TermSim, Lir.Term.setEdges, Lir.Term.edges]
-      | tail g' as => simp [Lir.TermSim, Lir.Term.setEdges, Lir.Term.edges]
-      | fail r => simp [Lir.TermSim, Lir.Term.setEdges, Lir.Term.edges]
-      | trap => simp [Lir.TermSim, Lir.Term.setEdges, Lir.Term.edges]
+      | ret as => simp [Lir.TermSim, Lir.Term.setEdges]
+      | tail g' as => simp [Lir.TermSim, Lir.Term.setEdges]
+      | fail r => simp [Lir.TermSim, Lir.Term.setEdges]
+      | trap => simp [Lir.TermSim, Lir.Term.setEdges]
 
 end IxCC.Rt.Proof

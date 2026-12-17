@@ -928,8 +928,18 @@ def unpackDefKindSafety (b : UInt8) : DefKind × DefinitionSafety :=
 def packDefinitionFlags (d : Definition) : UInt8 :=
   packDefKindSafety d.kind d.safety ||| (d.asserts.toCode <<< 4)
 
+/-- A definition's assertion extension byte, written after its flags byte exactly
+when it is nonzero (`DefAsserts.toCode` then has bit 3 set). -/
+def putDefAssertsExt (a : DefAsserts) : PutM Unit :=
+  if a.extCode != 0 then putU8 a.extCode else pure ()
+
+/-- The extension byte when the assertions' code `hi` announces one, else 0. -/
+def getDefAssertsExt (hi : UInt8) : GetM UInt8 :=
+  if hi &&& 8 == 8 then getU8 else pure 0
+
 def putDefinition (d : Definition) : PutM Unit := do
   putU8 (packDefinitionFlags d)
+  putDefAssertsExt d.asserts
   putTagN 0 0 d.lvls
   putExpr d.typ
   putExpr d.value
@@ -938,8 +948,9 @@ def getDefinition : GetM Definition := do
   let flags ← getU8
   if (flags >>> 2) &&& 3 > 2 || (flags &&& 3) > 2 then
     throw "invalid definition kind/safety"
-  let some asserts := DefAsserts.ofCode? (flags >>> 4)
-    | throw s!"invalid definition assertions {flags >>> 4}"
+  let ext ← getDefAssertsExt (flags >>> 4)
+  let some asserts := DefAsserts.ofCodes? (flags >>> 4) ext
+    | throw s!"invalid definition assertions {flags >>> 4} {ext}"
   let (kind, safety) := unpackDefKindSafety (flags &&& 15)
   let lvls := (← getTagN 0).value
   let typ ← getExpr

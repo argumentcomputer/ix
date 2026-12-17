@@ -30,7 +30,9 @@ def run (a : Assert) : IO (Array String) := do
   for (label, stem, root) in closures do
     let cfg : Recheck.Config := { names := [root] }
     let bb ← IO.FS.readBinFile s!"{stem}.ixe"
-    let bj ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
+    let specs ← IxCCTests.Src.rootSpecsFor s!"{stem}.ixe" [root]
+    let binp ← IO.ofExcept ((Recheck.ingressAuto bb specs).mapError (·.render))
+    let bj := Src.Hints.toK1Json binp.hints
     let ub ← IxCCTests.Support.Envelope.unboundTwin s!"{stem}.ixe"
     let benv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bb)
     let uenv ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv ub)
@@ -38,9 +40,9 @@ def run (a : Assert) : IO (Array String) := do
     expect a (benv.isBound && !uenv.isBound && bc.env == benv.root && uenv.root == benv.root &&
         bc.roleTable == benv.bindingAddress && bc.roleTable.isSome)
       s!"{label}: the claim names the closure's root and its role table"
-    expect a (CompileClaim.verifyBytes cfg bb bj bc bcert)
+    expect a (CompileClaim.verifyBytesFile cfg bb bj bc bc.policy.stdRoute bcert)
       s!"{label}: verifyBytes refused the role-bound claim"
-    expect a ((CompileClaim.checkClaim cfg bb bj bc bcert).toOption.isSome)
+    expect a ((IxCCTests.Recheck.Hostile.checkClaimFile cfg bb bj bc bc.policy.stdRoute bcert).toOption.isSome)
       s!"{label}: checkClaim refused the role-bound claim"
     -- the unbound envelope: refused at ingress by the kernel, as unbound
     let r := Recheck.ingress ub bj [root]
@@ -53,9 +55,9 @@ def run (a : Assert) : IO (Array String) := do
     expect a (CompileClaim.makeClaim cfg ub bj matches .error _)
       s!"{label}: makeClaim accepted the unbound envelope"
     let unboundClaim := { bc with roleTable := none }
-    expect a (!CompileClaim.verifyBytes cfg bb bj unboundClaim bcert &&
-      !CompileClaim.verifyBytes cfg ub bj bc bcert &&
-      !CompileClaim.verifyBytes cfg ub bj unboundClaim bcert)
+    expect a (!CompileClaim.verifyBytesFile cfg bb bj unboundClaim unboundClaim.policy.stdRoute bcert &&
+      !CompileClaim.verifyBytesFile cfg ub bj bc bc.policy.stdRoute bcert &&
+      !CompileClaim.verifyBytesFile cfg ub bj unboundClaim unboundClaim.policy.stdRoute bcert)
       s!"{label}: a claim naming no role table, or the unbound envelope, was accepted"
     lines := lines.push s!"{label}: root {benv.root}, role table {(bc.roleTable.map toString).getD "-"}, \
       object {bobj.size} bytes; the unbound envelope refused at ingress"

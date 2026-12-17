@@ -323,9 +323,9 @@ private theorem evalRhs_pureNoTrap {P : Program} {ρ : Env} {r : Rhs}
         by_cases hk : p.1 = ck
         · simp only [hk, ↓reduceIte]
           cases hpi : p.2[i]? with
-          | none => exact .inl (by simp [hpi, Result.ofOption])
-          | some w => exact .inr ⟨w, by simp [hpi, Result.ofOption]⟩
-        · simp only [hk, ↓reduceIte]; exact .inl (by simp [Result.ofOption])
+          | none => exact .inl (by simp [Result.ofOption])
+          | some w => exact .inr ⟨w, by simp [Result.ofOption]⟩
+        · simp only [hk, ↓reduceIte]; exact .inl (by simp)
   | prim op as =>
     simp only [evalRhs]
     cases evalArgs ρ as with
@@ -511,11 +511,11 @@ private theorem demandsNat_stuck (P : Program) (k : Nat) :
           · subst hjeq
             rw [nm_get?_insert_self] at hget
             cases hget
-            simp only [lookupJ, e, beq_self_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hlu
+            simp only [lookupJ, e, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hlu
             obtain ⟨rfl, rfl⟩ := hlu
             refine ⟨rfl, by simp [mask], ?_⟩
             intro i p vs hpi hmi hlen hvs
-            simp only [JEntry.after, hrec, ↓reduceIte]
+            simp only [JEntry.after, hrec]
             have hdemP : demandsNat JM p b = true := by
               simp only [mask, List.getElem?_map, hpi, Option.map_some, Option.some.injEq] at hmi
               exact hmi
@@ -679,7 +679,7 @@ private theorem guardJStack_after {P : Program} {base : Nat}
   cases hr1 : e₁.isRec with
   | false =>
     have hr2 : e₂.isRec = false := hrec.symm.trans hr1
-    simp only [JEntry.after, hr1, hr2, ↓reduceIte]
+    simp only [JEntry.after, hr1, hr2]
     exact hrest
   | true =>
     have hr2 : e₂.isRec = true := hrec.symm.trans hr1
@@ -691,7 +691,7 @@ private theorem guardJStack_after {P : Program} {base : Nat}
       simp only [JEntry.after, hr1] at h1 hlu ⊢
       by_cases hjeq : j' = e₁.id
       · subst hjeq; simp only [↓reduceIte, nm_get?_erase_self] at hget; cases hget
-      · simp only [lookupJ, beq_false_of_ne (Ne.symm hjeq), Bool.false_eq_true, ↓reduceIte] at h1 hlu
+      · simp only [lookupJ, Ne.symm hjeq, ↓reduceIte] at h1 hlu
         exact h1 hlu
     exact .cons hid rfl hps rfl hmaxP hmax henv JM nv hnv hJM'
       (by rcases hbody with ⟨hfalse, _⟩ | hplain
@@ -785,7 +785,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
       have hb_lt : maxCodeVar body < base := (Nat.max_lt.mp (Nat.max_lt.mp hmax).2).2
       cases r with
       | call g as =>
-        simp only [insertGuards, rhsIsBorrow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [insertGuards, rhsIsBorrowFor, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         simp only [eval]
         rw [evalArgs_agree_lt hag hr_lt]
         cases evalArgs ρ₂ as with
@@ -800,7 +800,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
           · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
           · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | arg a =>
-        simp only [insertGuards, rhsIsBorrow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [insertGuards, rhsIsBorrowFor, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         simp only [eval]
         rw [evalRhs_run_agree_lt hag hr_lt]
         apply refines_match (Result.Refines.refl (fun _ => rfl))
@@ -812,7 +812,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
         · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
         · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | ctor ci as =>
-        simp only [insertGuards, rhsIsBorrow, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        simp only [insertGuards, rhsIsBorrowFor, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
         simp only [eval]
         rw [evalRhs_run_agree_lt hag hr_lt]
         apply refines_match (Result.Refines.refl (fun _ => rfl))
@@ -825,7 +825,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
         · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | proj z ck i =>
         simp only [insertGuards]
-        by_cases hins : (rhsIsBorrow (.proj z ck i) && !alreadyScalarUse x body && demandsNat JM x body) = true
+        by_cases hins : (rhsIsBorrowFor (.proj z ck i) body && !alreadyScalarUse x body && demandsNat JM x body) = true
         · simp only [hins, ↓reduceIte]
           simp only [Bool.and_eq_true] at hins
           have hdem := hins.2
@@ -870,7 +870,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
           · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hag y hy
       | prim op as =>
         simp only [insertGuards]
-        by_cases hins : (rhsIsBorrow (.prim op as) && !alreadyScalarUse x body && demandsNat JM x body) = true
+        by_cases hins : (rhsIsBorrowFor (.prim op as) body && !alreadyScalarUse x body && demandsNat JM x body) = true
         · simp only [hins, ↓reduceIte]
           simp only [Bool.and_eq_true] at hins
           have hdem := hins.2
@@ -927,7 +927,7 @@ private theorem eval_insertGuards_step (P : Program) (k : Nat)
         intro k' j' mask' hget e' rest' hlu
         cases hrec : rec with
         | false =>
-          simp only [JEntry.after, e₁, hrec, ↓reduceIte] at hget hlu ⊢
+          simp only [JEntry.after, e₁, hrec] at hget hlu ⊢
           exact hJM k' j' mask' hget e' rest' hlu
         | true =>
           simp only [hrec, ↓reduceIte] at hget

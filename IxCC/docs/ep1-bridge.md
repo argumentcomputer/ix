@@ -35,7 +35,7 @@ The tool stays outside the production compiler's imports.
 
 ## EP1 release check
 
-[VerifyEp1Elf.sh](../../Scripts/VerifyEp1Elf.sh) fixes the target and binary
+[VerifyEp1Elf.lean](../../Scripts/VerifyEp1Elf.lean) fixes the target and binary
 environment addresses, the complete theorem-envelope BLAKE3 digest and the
 address of `verifyEp1BalancedCompiled_sound_bits_124_ep1`. From the repository
 root, build the imports, then supply an existing ELF or omit the path to
@@ -43,13 +43,13 @@ compile the grounded ELF with `--stdin --rc on --opt --embed-cert`.
 
 ```sh
 lake build ix Ix.Cert.MultiStark.OuterCompiledSound
-Scripts/VerifyEp1Elf.sh
+lean --run Scripts/VerifyEp1Elf.lean
 ```
 
 The script rebuilds the named binary closure and the anonymous theorem
 closure and links the checker natively. The binary name table lets IxCC
 resolve the explicit `--equations` sidecar, including array equations.
-Run `Scripts/VerifyEp1Elf.sh --closures-only` to reproduce the pins, IxCK
+Run `lean --run Scripts/VerifyEp1Elf.lean --closures-only` to reproduce the pins, IxCK
 admission and sub-reading check without compiling an ELF. This diagnostic
 does not establish a claim about an executable or its ABI.
 The 59,304-constant theorem closure exceeds IxCC's binary ingress limits.

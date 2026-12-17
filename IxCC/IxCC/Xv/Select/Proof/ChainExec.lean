@@ -211,4 +211,308 @@ theorem exec_chainCarry (isSub : Bool) {ρ : Env} {mem : X86.Memory} {ctx : Word
       hbS, hz, hne, Ne.symm hne, ite_and_255, X86.Width.truncate, X86.Width.mask]
     all_goals first | rfl | (split <;> rfl)
 
+theorem addFlags_carry64 (l r : Word) :
+    (X86.ByteEval.aluFlags .add .w64 l r).carry = some (decide (2 ^ 64 ≤ l.toNat + r.toNat)) := by
+  simp [X86.ByteEval.aluFlags, X86.ByteEval.addFlags, X86.ByteEval.resultFlags, X86.Width.bits,
+    BitVec.uaddOverflow]
+
+theorem subFlags_carry64 (l r : Word) :
+    (X86.ByteEval.aluFlags .sub .w64 l r).carry = some (decide (l.toNat < r.toNat)) := by
+  simp [X86.ByteEval.aluFlags, X86.ByteEval.subFlags, X86.ByteEval.resultFlags, X86.Width.bits,
+    BitVec.usubOverflow]
+
+/-- Two-row `add` + `adc 0` chain: computes `(vs + vr, vh + carry(vs + vr))`
+with zero `cmp` instruction. -/
+theorem exec_chainAddAdc {ρ : Env} {mem : X86.Memory} {ctx : Word}
+    {x y src rhs hi : VReg} {vs vr vh : Word}
+    (hs : ρ[src]? = some vs) (hr : ρ[rhs]? = some vr) (hh : ρ[hi]? = some vh) :
+    Inst.exec ρ mem ctx
+      (.chain [({ mn := .add, w := .w64, form := .MR }, [x], [.r src, .r rhs]),
+        ({ mn := .adc, w := .w64, form := .MI8 }, [y], [.r hi, .i 0])]) =
+      some ((ρ.insert x (vs + vr)).insert y
+        (vh + (if 2 ^ 64 ≤ vs.toNat + vr.toNat then 1 else 0)), mem) := by
+  have hpb : bindRow { mn := .add, w := .w64, form := .MR } [x] [.r src, .r rhs] =
+      some [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.regSlot .w64 .read) (.r rhs)] := rfl
+  have hqb : bindRow { mn := .adc, w := .w64, form := .MI8 } [y] [.r hi, .i 0] =
+      some [.tied (X86.Table.rmSlot .w64 .readWrite) hi y, .input (X86.Table.immSlot .imm8 .w64) (.i 0)] := rfl
+  obtain ⟨pR, qR, pargs, qargs, core, hpm, hqm, hass, hpsl, hqsl, hmem, _, htk, huse, _, hrun⟩ :=
+    parts2_run (ρ := ρ) (mem := mem) (ctx := ctx)
+      (p := { mn := .add, w := .w64, form := .MR })
+      (c := { mn := .adc, w := .w64, form := .MI8 })
+      (pb := [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.regSlot .w64 .read) (.r rhs)])
+      (cb := [.tied (X86.Table.rmSlot .w64 .readWrite) hi y, .input (X86.Table.immSlot .imm8 .w64) (.i 0)])
+      (by simp [Bound.need, XArg.regs]) (by simp [Bound.fixed?])
+      (by
+        intro z hz
+        simp only [Bound.uses, XArg.regs, List.cons_append, List.nil_append, List.flatMap_cons, List.flatMap_nil,
+          List.mem_cons, List.not_mem_nil, or_false] at hz
+        rcases hz with rfl | rfl | rfl
+        · exact ⟨vs, hs⟩
+        · exact ⟨vr, hr⟩
+        · exact ⟨vh, hh⟩)
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_r] at hpm
+  obtain ⟨_, _, rfl, ⟨rs, rx, rfl⟩, _, _, rfl, ⟨rr, rfl⟩, rfl⟩ := hpm
+  have hrx : rs = rx := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (src, rs) (x, rx)) (by simp)
+  subst hrx
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hpsl
+  subst hpsl
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_i] at hqm
+  obtain ⟨_, _, rfl, ⟨rh, ry, rfl⟩, _, _, rfl, rfl, rfl⟩ := hqm
+  have hry : rh = ry := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (hi, rh) (y, ry)) (by simp)
+  subst hry
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hqsl
+  subst hqsl
+  have hrs := huse (src, rs) (by simp [Bound.uses])
+  have hrr := huse (rhs, rr) (by simp [Bound.uses, XArg.regs])
+  have hrh := huse (hi, rh) (by simp [Bound.uses])
+  rw [hs] at hrs; rw [hr] at hrr; rw [hh] at hrh
+  have hne : rs ≠ rh := by
+    intro e
+    rw [List.flatMap_append] at htk
+    exact (List.nodup_append.1 htk).2.2 rs (by simp [Bound.taken]) rh (by simp [Bound.taken]) e
+  have hcf : ((X86.ByteEval.aluFlags .add .w64 vs vr).restrict [.cf]).carry =
+      some (decide (2 ^ 64 ≤ vs.toNat + vr.toNat)) := by
+    simpa [X86.ByteEval.Flags.restrict] using addFlags_carry64 vs vr
+  rw [Inst.exec, bindParts_cons, bindParts_cons, bindParts_nil, hpb, hqb]
+  simp only [Option.bind_eq_bind, Option.bind_some, hrun]
+  simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.flatMap_nil, List.append_nil, Bound.defs]
+  row_simp [hmem, (Option.some.inj hrs).symm, (Option.some.inj hrr).symm, (Option.some.inj hrh).symm,
+    X86.Table.arithDesc, X86.Table.addArith, X86.Table.aluSem, X86.AluOp.eval,
+    X86.Table.adcDesc, X86.Table.carryArithDesc, X86.Table.adcSem, hcf, hne, Ne.symm hne,
+    X86.Encode.truncate64, X86.Width.truncate, X86.Width.mask, UInt64.add_zero]
+  all_goals first | rfl | (split <;> rfl)
+
+/-- Two-row `add`/`sub` + `setb` chain: computes `(vs ± vr, carry/borrow)`
+with zero `cmp` instruction. -/
+theorem exec_chainAluSetb (isSub : Bool) {ρ : Env} {mem : X86.Memory} {ctx : Word}
+    {x y src rhs : VReg} {vs vr : Word}
+    (hs : ρ[src]? = some vs) (hr : ρ[rhs]? = some vr) :
+    Inst.exec ρ mem ctx
+      (.chain [({ mn := if isSub then .sub else .add, w := .w64, form := .MR }, [x], [.r src, .r rhs]),
+        (X86.Op.setccM .unsignedLt, [y], [])]) =
+      some ((ρ.insert x (if isSub then vs - vr else vs + vr)).insert y
+        (if (if isSub then vs.toNat < vr.toNat else 2 ^ 64 ≤ vs.toNat + vr.toNat) then 1 else 0), mem) := by
+  have hpb : bindRow { mn := if isSub then .sub else .add, w := .w64, form := .MR } [x] [.r src, .r rhs] =
+      some [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.regSlot .w64 .read) (.r rhs)] := by
+    cases isSub <;> rfl
+  have hqb : bindRow (X86.Op.setccM .unsignedLt) [y] [] = some [.output (X86.Table.rmSlot .w8 .write) y] := rfl
+  obtain ⟨pR, qR, pargs, qargs, core, hpm, hqm, hass, hpsl, hqsl, hmem, _, htk, huse, hout, hrun⟩ :=
+    parts2_run (ρ := ρ) (mem := mem) (ctx := ctx)
+      (p := { mn := if isSub then .sub else .add, w := .w64, form := .MR })
+      (c := X86.Op.setccM .unsignedLt)
+      (pb := [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.regSlot .w64 .read) (.r rhs)])
+      (cb := [.output (X86.Table.rmSlot .w8 .write) y])
+      (by simp [Bound.need, XArg.regs]) (by simp [Bound.fixed?])
+      (by
+        intro z hz
+        simp only [Bound.uses, XArg.regs, List.cons_append, List.nil_append, List.flatMap_cons, List.flatMap_nil,
+          List.mem_cons, List.not_mem_nil, or_false] at hz
+        rcases hz with rfl | rfl
+        · exact ⟨vs, hs⟩
+        · exact ⟨vr, hr⟩)
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_r] at hpm
+  obtain ⟨_, _, rfl, ⟨rs, rx, rfl⟩, _, _, rfl, ⟨rr, rfl⟩, rfl⟩ := hpm
+  have hrx : rs = rx := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (src, rs) (x, rx)) (by simp)
+  subst hrx
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hpsl
+  subst hpsl
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output] at hqm
+  obtain ⟨_, _, rfl, ⟨ry, rfl⟩, rfl⟩ := hqm
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, List.filter_cons, List.mapM_cons] at hqsl
+  subst hqsl
+  have hrs := huse (src, rs) (by simp [Bound.uses])
+  have hrr := huse (rhs, rr) (by simp [Bound.uses, XArg.regs])
+  rw [hs] at hrs; rw [hr] at hrr
+  have hz := hout (.output (X86.Table.rmSlot .w8 .write) (y, ry)) (by simp) (y, ry) (by simp [Bound.outputs])
+  have hne : rs ≠ ry := by
+    intro e
+    rw [List.flatMap_append] at htk
+    exact (List.nodup_append.1 htk).2.2 rs (by simp [Bound.taken]) ry (by simp [Bound.taken]) e
+  have hbA : ((X86.ByteEval.aluFlags .add .w64 vs vr).restrict X86.Condition.unsignedLt.reads).test
+      .unsignedLt = some (decide (2 ^ 64 ≤ vs.toNat + vr.toNat)) := by
+    rw [test_restrict]; exact addFlags_carry64 vs vr
+  have hbS : ((X86.ByteEval.aluFlags .sub .w64 vs vr).restrict X86.Condition.unsignedLt.reads).test
+      .unsignedLt = some (decide (vs.toNat < vr.toNat)) := by
+    rw [test_restrict]; exact subFlags_carry64 vs vr
+  rw [Inst.exec, bindParts_cons, bindParts_cons, bindParts_nil, hpb, hqb]
+  simp only [Option.bind_eq_bind, Option.bind_some, hrun]
+  simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.flatMap_nil, List.append_nil, Bound.defs]
+  cases isSub
+  · row_simp [hmem, (Option.some.inj hrs).symm, (Option.some.inj hrr).symm,
+      X86.Table.arithDesc, X86.Table.addArith, X86.Table.aluSem, X86.AluOp.eval,
+      X86.Op.setccM, X86.Table.setccDesc, X86.Table.setccSem, hbA, hz, hne, Ne.symm hne,
+      ite_and_255, X86.Encode.truncate64, X86.Width.truncate, X86.Width.mask]
+    all_goals first | rfl | (split <;> rfl)
+  · row_simp [hmem, (Option.some.inj hrs).symm, (Option.some.inj hrr).symm,
+      X86.Table.arithDesc, X86.Table.subArith, X86.Table.aluSem, X86.AluOp.eval,
+      X86.Op.setccM, X86.Table.setccDesc, X86.Table.setccSem, hbS, hz, hne, Ne.symm hne,
+      ite_and_255, X86.Encode.truncate64, X86.Width.truncate, X86.Width.mask]
+    all_goals first | rfl | (split <;> rfl)
+
+/-- Two-row `add r, imm` (`.MI8` or `.MI`) + `setb` chain. -/
+theorem exec_chainAddImmSetb {ρ : Env} {mem : X86.Memory} {ctx : Word} {form : X86.OpEn}
+    (hf : form = .MI8 ∨ form = .MI) {x y src : VReg} {vs k : Word}
+    (hs : ρ[src]? = some vs) :
+    Inst.exec ρ mem ctx
+      (.chain [({ mn := .add, w := .w64, form }, [x], [.r src, .i k]),
+        (X86.Op.setccM .unsignedLt, [y], [])]) =
+      some ((ρ.insert x (vs + k)).insert y (if 2 ^ 64 ≤ vs.toNat + k.toNat then 1 else 0), mem) := by
+  rcases hf with rfl | rfl
+  · have hpb : bindRow { mn := .add, w := .w64, form := .MI8 } [x] [.r src, .i k] =
+        some [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.immSlot .imm8 .w64) (.i k)] := rfl
+    have hqb : bindRow (X86.Op.setccM .unsignedLt) [y] [] = some [.output (X86.Table.rmSlot .w8 .write) y] := rfl
+    obtain ⟨pR, qR, pargs, qargs, core, hpm, hqm, hass, hpsl, hqsl, hmem, _, htk, huse, hout, hrun⟩ :=
+      parts2_run (ρ := ρ) (mem := mem) (ctx := ctx)
+        (p := { mn := .add, w := .w64, form := .MI8 }) (c := X86.Op.setccM .unsignedLt)
+        (pb := [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.immSlot .imm8 .w64) (.i k)])
+        (cb := [.output (X86.Table.rmSlot .w8 .write) y])
+        (by simp [Bound.need, XArg.regs]) (by simp [Bound.fixed?])
+        (by intro z hz; simp [Bound.uses, XArg.regs] at hz; subst hz; exact ⟨vs, hs⟩)
+    simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_i] at hpm
+    obtain ⟨_, _, rfl, ⟨rs, rx, rfl⟩, _, _, rfl, rfl, rfl⟩ := hpm
+    have hrx : rs = rx := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (src, rs) (x, rx)) (by simp)
+    subst hrx
+    simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hpsl
+    subst hpsl
+    simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output] at hqm
+    obtain ⟨_, _, rfl, ⟨ry, rfl⟩, rfl⟩ := hqm
+    simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, List.filter_cons, List.mapM_cons] at hqsl
+    subst hqsl
+    have hrs := huse (src, rs) (by simp [Bound.uses])
+    rw [hs] at hrs
+    have hz := hout (.output (X86.Table.rmSlot .w8 .write) (y, ry)) (by simp) (y, ry) (by simp [Bound.outputs])
+    have hne : rs ≠ ry := by
+      intro e; rw [List.flatMap_append] at htk
+      exact (List.nodup_append.1 htk).2.2 rs (by simp [Bound.taken]) ry (by simp [Bound.taken]) e
+    have hbA : ((X86.ByteEval.aluFlags .add .w64 vs k).restrict X86.Condition.unsignedLt.reads).test
+        .unsignedLt = some (decide (2 ^ 64 ≤ vs.toNat + k.toNat)) := by
+      rw [test_restrict]; exact addFlags_carry64 vs k
+    rw [Inst.exec, bindParts_cons, bindParts_cons, bindParts_nil, hpb, hqb]
+    simp only [Option.bind_eq_bind, Option.bind_some, hrun]
+    simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.flatMap_nil, List.append_nil, Bound.defs]
+    row_simp [hmem, (Option.some.inj hrs).symm, X86.Table.arithDesc, X86.Table.addArith, X86.Table.aluSem,
+      X86.AluOp.eval, X86.Op.setccM, X86.Table.setccDesc, X86.Table.setccSem, hbA, hz, hne, Ne.symm hne,
+      ite_and_255, X86.Encode.truncate64, X86.Width.truncate, X86.Width.mask]
+    all_goals first | rfl | (split <;> rfl)
+  · have hpb : bindRow { mn := .add, w := .w64, form := .MI } [x] [.r src, .i k] =
+        some [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.immSlot .imm32 .w64) (.i k)] := rfl
+    have hqb : bindRow (X86.Op.setccM .unsignedLt) [y] [] = some [.output (X86.Table.rmSlot .w8 .write) y] := rfl
+    obtain ⟨pR, qR, pargs, qargs, core, hpm, hqm, hass, hpsl, hqsl, hmem, _, htk, huse, hout, hrun⟩ :=
+      parts2_run (ρ := ρ) (mem := mem) (ctx := ctx)
+        (p := { mn := .add, w := .w64, form := .MI }) (c := X86.Op.setccM .unsignedLt)
+        (pb := [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.immSlot .imm32 .w64) (.i k)])
+        (cb := [.output (X86.Table.rmSlot .w8 .write) y])
+        (by simp [Bound.need, XArg.regs]) (by simp [Bound.fixed?])
+        (by intro z hz; simp [Bound.uses, XArg.regs] at hz; subst hz; exact ⟨vs, hs⟩)
+    simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_i] at hpm
+    obtain ⟨_, _, rfl, ⟨rs, rx, rfl⟩, _, _, rfl, rfl, rfl⟩ := hpm
+    have hrx : rs = rx := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (src, rs) (x, rx)) (by simp)
+    subst hrx
+    simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hpsl
+    subst hpsl
+    simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output] at hqm
+    obtain ⟨_, _, rfl, ⟨ry, rfl⟩, rfl⟩ := hqm
+    simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, List.filter_cons, List.mapM_cons] at hqsl
+    subst hqsl
+    have hrs := huse (src, rs) (by simp [Bound.uses])
+    rw [hs] at hrs
+    have hz := hout (.output (X86.Table.rmSlot .w8 .write) (y, ry)) (by simp) (y, ry) (by simp [Bound.outputs])
+    have hne : rs ≠ ry := by
+      intro e; rw [List.flatMap_append] at htk
+      exact (List.nodup_append.1 htk).2.2 rs (by simp [Bound.taken]) ry (by simp [Bound.taken]) e
+    have hbA : ((X86.ByteEval.aluFlags .add .w64 vs k).restrict X86.Condition.unsignedLt.reads).test
+        .unsignedLt = some (decide (2 ^ 64 ≤ vs.toNat + k.toNat)) := by
+      rw [test_restrict]; exact addFlags_carry64 vs k
+    rw [Inst.exec, bindParts_cons, bindParts_cons, bindParts_nil, hpb, hqb]
+    simp only [Option.bind_eq_bind, Option.bind_some, hrun]
+    simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.flatMap_nil, List.append_nil, Bound.defs]
+    row_simp [hmem, (Option.some.inj hrs).symm, X86.Table.arithDesc, X86.Table.addArith, X86.Table.aluSem,
+      X86.AluOp.eval, X86.Op.setccM, X86.Table.setccDesc, X86.Table.setccSem, hbA, hz, hne, Ne.symm hne,
+      ite_and_255, X86.Encode.truncate64, X86.Width.truncate, X86.Width.mask]
+    all_goals first | rfl | (split <;> rfl)
+
+/-- Three-row carry-propagate chain (`b = 0`): `cmp u, v`, then `adc`/`sbb x ← src, 0`,
+then `setb y`. -/
+theorem exec_chainCarryZero (isSub : Bool) {ρ : Env} {mem : X86.Memory} {ctx : Word}
+    {u v x y src : VReg} {vu vv vs : Word}
+    (hu : ρ[u]? = some vu) (hv : ρ[v]? = some vv) (hs : ρ[src]? = some vs) :
+    Inst.exec ρ mem ctx
+      (.chain [({ mn := .cmp, w := .w64, form := .MR }, [], [.r u, .r v]),
+        ({ mn := if isSub then .sbb else .adc, w := .w64, form := .MI8 }, [x], [.r src, .i 0]),
+        (X86.Op.setccM .unsignedLt, [y], [])]) =
+      some ((ρ.insert x (if isSub then vs - (if vu < vv then 1 else 0) else vs + (if vu < vv then 1 else 0))).insert y
+        (if (if isSub then vs.toNat < (if vu < vv then 1 else 0)
+          else 2 ^ 64 ≤ vs.toNat + (if vu < vv then 1 else 0)) then 1 else 0), mem) := by
+  have hpb : bindRow { mn := .cmp, w := .w64, form := .MR } [] [.r u, .r v] =
+      some [.input (X86.Table.rmSlot .w64 .read) (.r u), .input (X86.Table.regSlot .w64 .read) (.r v)] := rfl
+  have hcb : bindRow { mn := if isSub then .sbb else .adc, w := .w64, form := .MI8 } [x] [.r src, .i 0] =
+      some [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.immSlot .imm8 .w64) (.i 0)] := by
+    cases isSub <;> rfl
+  have hsb : bindRow (X86.Op.setccM .unsignedLt) [y] [] = some [.output (X86.Table.rmSlot .w8 .write) y] := rfl
+  obtain ⟨pR, cR, sR, pargs, cargs, sargs, core, hpm, hcm, hsm, hass, hpsl, hcsl, hssl, hmem, hctx, htk, huse,
+    hout, hrun⟩ :=
+    parts3_run (ρ := ρ) (mem := mem) (ctx := ctx)
+      (p := { mn := .cmp, w := .w64, form := .MR })
+      (q := { mn := if isSub then .sbb else .adc, w := .w64, form := .MI8 })
+      (r := X86.Op.setccM .unsignedLt)
+      (pb := [.input (X86.Table.rmSlot .w64 .read) (.r u), .input (X86.Table.regSlot .w64 .read) (.r v)])
+      (qb := [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.immSlot .imm8 .w64) (.i 0)])
+      (rb := [.output (X86.Table.rmSlot .w8 .write) y])
+      (by simp [Bound.need, XArg.regs]) (by simp [Bound.fixed?])
+      (by
+        intro z hz
+        simp only [Bound.uses, XArg.regs, List.cons_append, List.nil_append, List.flatMap_cons, List.flatMap_nil,
+          List.mem_cons, List.not_mem_nil, or_false] at hz
+        rcases hz with rfl | rfl | rfl
+        · exact ⟨vu, hu⟩
+        · exact ⟨vv, hv⟩
+        · exact ⟨vs, hs⟩)
+  have hpu : ∀ q ∈ pR.flatMap Bound.uses, ρ[q.1]? = some (core.readReg q.2) :=
+    fun q hq => huse q (by simp only [List.flatMap_append, List.mem_append]; exact .inl (.inl hq))
+  obtain ⟨hpx, hpd⟩ := fused_prod .cmp (w := .w64) (s₁ := X86.Table.rmSlot .w64 .read)
+    (s₂ := X86.Table.regSlot .w64 .read) (.inl rfl) rfl rfl hpm hpsl hmem hctx hpu
+    (by simpa [XArg.valIn] using hu) (by simpa [XArg.valIn] using hv)
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_i] at hcm
+  obtain ⟨_, _, rfl, ⟨rs, rx, rfl⟩, _, _, rfl, rfl, rfl⟩ := hcm
+  have hrx : rs = rx := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (src, rs) (x, rx)) (by simp)
+  subst hrx
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hcsl
+  subst hcsl
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_output] at hsm
+  obtain ⟨_, _, rfl, ⟨ry, rfl⟩, rfl⟩ := hsm
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, List.filter_cons, List.mapM_cons] at hssl
+  subst hssl
+  have hrs := huse (src, rs) (by simp [Bound.uses])
+  rw [hs] at hrs
+  have hz := hout (.output (X86.Table.rmSlot .w8 .write) (y, ry)) (by simp) (y, ry) (by simp [Bound.outputs])
+  have hne : rs ≠ ry := by
+    intro e; rw [List.flatMap_append] at htk
+    exact (List.nodup_append.1 htk).2.2 rs (by simp [Bound.taken]) ry (by simp [Bound.taken]) e
+  have hcf : ((Prod.cmp.flags .w64 vu vv).restrict [.cf]).carry = some (decide (vu < vv)) := by
+    have htest : (Prod.cmp.flags .w64 vu vv).test .unsignedLt = some (decide (vu < vv)) := by
+      simpa [Prod.flags, Lir.Ovf.eval] using Select.sub_borrow vu vv
+    simpa [X86.ByteEval.Flags.restrict, X86.ByteEval.Flags.test] using htest
+  have hbA : ∀ cf : Bool, ((X86.ByteEval.adcFlags .w64 vs 0 cf).restrict X86.Condition.unsignedLt.reads).test
+      .unsignedLt = some (decide (2 ^ 64 ≤ vs.toNat + (if cf then 1 else 0))) := fun cf => by
+    rw [test_restrict]; change (X86.ByteEval.adcFlags .w64 vs 0 cf).carry = _
+    simpa using adcFlags_carry64 vs 0 cf
+  have hbS : ∀ cf : Bool, ((X86.ByteEval.sbbFlags .w64 vs 0 cf).restrict X86.Condition.unsignedLt.reads).test
+      .unsignedLt = some (decide (vs.toNat < (if cf then 1 else 0))) := fun cf => by
+    rw [test_restrict]; change (X86.ByteEval.sbbFlags .w64 vs 0 cf).carry = _
+    simpa using sbbFlags_carry64 vs 0 cf
+  dsimp only [Prod.mnemonic] at hpx
+  rw [Inst.exec, bindParts_cons, bindParts_cons, bindParts_cons, bindParts_nil, hpb, hcb, hsb]
+  simp only [Option.bind_eq_bind, Option.bind_some, hrun, hpx]
+  simp only [List.flatMap_append, hpd, List.flatMap_cons, List.flatMap_nil, List.flatMap_nil, List.nil_append, List.append_nil,
+    Bound.defs]
+  cases isSub
+  · row_simp [hmem, (Option.some.inj hrs).symm, X86.Table.adcDesc,
+      X86.Table.carryArithDesc, X86.Table.adcSem, hcf, X86.Op.setccM, X86.Table.setccDesc, X86.Table.setccSem,
+      hbA, hz, hne, Ne.symm hne, ite_and_255, X86.Width.truncate, X86.Width.mask, UInt64.add_zero]
+    all_goals first | rfl | (split <;> rfl)
+  · row_simp [hmem, (Option.some.inj hrs).symm, X86.Table.sbbDesc,
+      X86.Table.carryArithDesc, X86.Table.sbbSem, hcf, X86.Op.setccM, X86.Table.setccDesc, X86.Table.setccSem,
+      hbS, hz, hne, Ne.symm hne, ite_and_255, X86.Width.truncate, X86.Width.mask, UInt64.sub_zero]
+    all_goals first | rfl | (split <;> rfl)
+
 end IxCC.Xv

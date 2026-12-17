@@ -263,7 +263,7 @@ theorem link_tests {R : Key.CtorKey × Cfg.Edge → KeyKind × PEdge → Prop}
         | some ap =>
           obtain ⟨a, pe⟩ := ap
           simp only [firstMatch]
-          rw [if_neg (fun ha => hk (hq.1 ⟨a, pe, hgq, ha⟩))]
+          rw [ite_eq_right (fun ha => hk (hq.1 ⟨a, pe, hgq, ha⟩))]
       rw [hsel, hfm]
       exact ⟨ih₁, ih₂⟩
 
@@ -286,7 +286,7 @@ theorem link_find {R : Key.CtorKey × Cfg.Edge → KeyKind × PEdge → Prop} {P
       refine ⟨fun e he => ?_, fun he => by rw [hsel] at he; cases he⟩
       rw [hsel] at he
       cases he
-      exact ⟨p, q, hpq, rfl, by simp [List.find?_cons, hP]⟩
+      exact ⟨p, q, hpq, rfl, by simp [hP]⟩
     · have hsel : Cfg.selectEdge c (p :: alts) none = Cfg.selectEdge c alts none := by
         obtain ⟨k, e⟩ := p
         simp only at hk

@@ -25,7 +25,6 @@ IxCC/IxCCTests/Src/Artifacts/*.lean linguist-generated=true
 IxCC/IxCCTests/Recheck/Artifacts/*.lean linguist-generated=true
 IxCC/IxCCTests/Corpus/Artifacts/*.lean linguist-generated=true
 IxCC/fixtures/**/*census.json linguist-generated=true
-IxCC/fixtures/**/*equations.json linguist-generated=true
 IxCC/fixtures/**/steps.json linguist-generated=true
 IxCC/docs/performance/**/*.json linguist-generated=true
 

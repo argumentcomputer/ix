@@ -2,8 +2,7 @@
 
 The same computation as `IxmpNdiv.lean` (same `entry` signature, same operands, same output) with
 the arithmetic done by Lean's `Nat` (`/`, `%`, `Nat.toDigits`, `+`, truncated `-`) instead of limb
-loops: the IxMP harness's independent oracle and its `lean` timing row (`lean -c`, `leanc`, GMP), and
-the side-path baseline row under `ixcc --rc off --bignat` (diagnostic). Generator and checksum copied
+loops: the IxMP harness's independent oracle and its `lean` timing row (`lean -c`, `leanc`, GMP). Generator and checksum copied
 from `IxmpNmulNat.lean`. -/
 namespace IxmpNdivNat
 

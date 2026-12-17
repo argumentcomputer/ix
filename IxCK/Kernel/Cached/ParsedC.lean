@@ -49,13 +49,13 @@ open Ix.Kernel
 variable (mode : CheckMode)
 
 /-- Parsed `ensureSort` (no per-call conversion). -/
-def opSIxC (fe : FEnv md) (d : Nat) (i : Expr md) : (CheckCM md) Level :=
+@[specialize mode md] def opSIxC (fe : FEnv md) (d : Nat) (i : Expr md) : (CheckCM md) Level :=
   ensureSortI (coreKnotI mode fe checkFuel) d i
 
 /-- `checkConstantVal` on a parsed declaration: the checks of
 `checkConstantValF` with the syntactic passes memoized on the `Expr`
 DAG and the cached operations on its nodes. -/
-def checkConstantValC (fe : FEnv md) (cv : ConstantVal md) :
+@[specialize mode md] def checkConstantValC (fe : FEnv md) (cv : ConstantVal md) :
     (CheckCM md) (ConstantVal md × Expr md) := do
   if (fe.find? cv.name).isSome then
     throw (.invalid msg!"duplicate declaration {cv.name}")
@@ -81,7 +81,7 @@ def checkConstantValC (fe : FEnv md) (cv : ConstantVal md) :
   pure (⟨cv.name, cv.levelParams, tyE⟩, jty)
 
 /-- `checkDefnValP` over `Expr`. -/
-def checkDefnValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
+@[specialize mode md] def checkDefnValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
     (value : Expr md) (hint : ReducibilityHint) : (CheckCM md) (FEnv md) := do
   unless Expr.looseBVarsBounded 0 value do
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
@@ -100,7 +100,7 @@ def checkDefnValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
   pure (fe.push (.defnInfo cvA vE hint))
 
 /-- `checkThmValP` over `Expr`. -/
-def checkThmValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
+@[specialize mode md] def checkThmValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
     (value : Expr md) : (CheckCM md) (FEnv md) := do
   let jsty ← (coreKnotI mode fe checkFuel).infer 0 jty
   let ul ← opSIxC mode fe 0 jsty
@@ -123,7 +123,7 @@ def checkThmValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
   pure (fe.push (.thmInfo cvA value))
 
 /-- `checkOpaqueValP` over `Expr`. -/
-def checkOpaqueValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
+@[specialize mode md] def checkOpaqueValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
     (value : Expr md) : (CheckCM md) (FEnv md) := do
   unless Expr.looseBVarsBounded 0 value do
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
@@ -142,7 +142,7 @@ def checkOpaqueValC (fe : FEnv md) (cvA : ConstantVal md) (jty : Expr md)
 
 /-- `checkBasisDecl`'s cached twin: the body the three records that
 install a pinned basis block share (task #293). -/
-def checkBasisDeclC (fe : FEnv md) (kind : BasisKind) : (CheckCM md) (FEnv md) := do
+@[specialize md] def checkBasisDeclC (fe : FEnv md) (kind : BasisKind) : (CheckCM md) (FEnv md) := do
   if kind = .quotK then
     unless fe.find? eqName = some eqA do
       throw (.notImplemented "quotient basis requires the pinned Eq basis")
@@ -152,7 +152,7 @@ def checkBasisDeclC (fe : FEnv md) (kind : BasisKind) : (CheckCM md) (FEnv md) :
 branch; inductive and basis blocks reuse the `Expr`-level drivers).
 `ev` is the role table's evidence the operations' install gates read,
 threaded from the fold. -/
-def checkDeclC (ev : Evidences md) (fe : FEnv md) (pd : Declaration md) :
+@[specialize mode md] def checkDeclC (ev : Evidences md) (fe : FEnv md) (pd : Declaration md) :
     (CheckCM md) (FEnv md) :=
   match pd with
   | .defnDecl cv value hint => do
@@ -304,7 +304,7 @@ def declCLabel : Declaration md → String
 
 /-- One step of the converted-declaration fold: from the empty memo state
 (`resetC`), check. -/
-def checkDeclStepC (ev : Evidences md) (fe : FEnv md) (pd : Declaration md) :
+@[specialize mode md] def checkDeclStepC (ev : Evidences md) (fe : FEnv md) (pd : Declaration md) :
     (CheckCM md) (FEnv md) := do
   resetC
   checkDeclC mode ev fe pd

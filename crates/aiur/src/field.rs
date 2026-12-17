@@ -62,6 +62,12 @@ pub trait FieldBackend: Copy + Debug + Send + Sync + 'static {
   fn from_canonical_u64(self, value: u64) -> Self::Element {
     self.from_u64(value)
   }
+  /// Stateless decoder converting a canonical `u32` (already below
+  /// `modulus()`) into `Self::Element`, when supported by this field backend.
+  #[inline(always)]
+  fn u32_decoder(self) -> Option<fn(u32) -> Self::Element> {
+    None
+  }
   fn try_to_u64(self, value: Self::Element) -> Result<u64, String> {
     self.to_word(value).try_to_u64()
   }
@@ -138,6 +144,10 @@ impl<F: PrimeField64> FieldBackend for NativeField<F> {
   #[inline]
   fn from_u64(self, value: u64) -> F {
     F::from_u64(value)
+  }
+  #[inline(always)]
+  fn u32_decoder(self) -> Option<fn(u32) -> F> {
+    Some(|v| F::from_u64(u64::from(v)))
   }
   #[inline]
   fn from_word(self, value: u64) -> F {
@@ -238,6 +248,10 @@ impl FieldBackend for PrimeField {
   #[inline(always)]
   fn from_canonical_u64(self, value: u64) -> u64 {
     value
+  }
+  #[inline(always)]
+  fn u32_decoder(self) -> Option<fn(u32) -> u64> {
+    Some(u64::from)
   }
   fn add(self, a: u64, b: u64) -> u64 {
     self.add(a, b)

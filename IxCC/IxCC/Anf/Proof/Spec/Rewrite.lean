@@ -272,25 +272,27 @@ theorem specialize_ok {inv : Nat} {fkey : Key.GKey} {defs : Src.NatMap Def} {d :
     rw [hst0, hst1] at h
     try dsimp only at h
     split at h
-    · -- an equal-keyed specialisation of this run
+    · -- an existing global with this key
       next s gd' hfind =>
-      have hp := List.find?_some hfind
       have hm := List.mem_of_find?_eq_some hfind
       obtain ⟨hlt, hgd'⟩ := Program.mem_globalList.1 hm
-      have hps : P.size ≤ s := by
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at hp; exact hp.1
-      obtain ⟨spec, st2, h1, h⟩ := run_bind_ok h
-      obtain ⟨hb, rfl⟩ := run_liftM_ok h1
       split at h
-      · next hc =>
-        obtain ⟨rfl, rfl⟩ := run_pure_ok h
-        refine ⟨hst, Grows.refl _, fun s' args e hg hfix hpre => ?_⟩
-        simp only [Option.some.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl⟩ := e
-        simp only [Bool.and_eq_true, beq_iff_eq] at hc
-        refine ⟨inv, fkey, gd, mask, t, keys, roots, spec, hg, hfix, hsite, hb,
-          ⟨gd', by rw [hpre s hps hlt, hgd'], hc.1.symm, (Exp.beq_eq hc.2).symm⟩, rfl⟩
-      · exact create_ok hsite hst h
+      · next hps =>
+        obtain ⟨spec, st2, h1, h2⟩ := run_bind_ok h
+        obtain ⟨hb, rfl⟩ := run_liftM_ok h1
+        split at h2
+        · next hc =>
+          obtain ⟨rfl, rfl⟩ := run_pure_ok h2
+          refine ⟨hst, Grows.refl _, fun s' args e hg hfix hpre => ?_⟩
+          simp only [Option.some.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          refine ⟨inv, fkey, gd, mask, t, keys, roots, spec, hg, hfix, hsite, hb,
+            ⟨gd', by rw [hpre s hps hlt, hgd'], hc.1.symm, (Exp.beq_eq hc.2).symm⟩, rfl⟩
+        · obtain ⟨rfl, rfl⟩ := run_pure_ok h2
+          exact ⟨hst, Grows.refl _, fun _ _ e => nomatch e⟩
+      · obtain ⟨rfl, rfl⟩ := run_pure_ok h
+        exact ⟨hst, Grows.refl _, fun _ _ e => nomatch e⟩
     · exact create_ok hsite hst h
 
 /-! ## A caller's rewrite -/

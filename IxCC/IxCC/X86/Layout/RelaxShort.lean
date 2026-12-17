@@ -152,7 +152,8 @@ def callEntryFlags (program : Program) : Array Bool := Id.run do
 
 /-- Identify function/export entries from a `Shape` and renumbering map `pos`,
 plus `program.entry` and all internal `.call` targets. -/
-def entryFlagsForLayout (program : Program) (shape : Shape) (pos : NatMap Nat) : Array Bool := Id.run do
+def entryFlagsForLayout (program : Program) (shape : Shape) (pos : NatMap Nat) :
+    Array Bool := Id.run do
   let n := program.blocks.size
   let mut flags := callEntryFlags program
   for r in shape.roots do
@@ -212,14 +213,25 @@ def shrinkStepNoAlignGo (program : Program) (plan : EncodingPlan) (idx : Compact
     let termOff := start + bodyBytes
     let enc' : BlockEnc :=
       match block.terminator with
-      | .jump target | .tailCall target =>
+      | .jump target =>
+          let jmpF := !block.instructions.isEmpty && target.toNat == i + 1 &&
+            target.toNat < program.blocks.size
+          let jmpS :=
+            if jmpF then false
+            else if enc.jmpShort then true
+            else
+              match idx.starts[target.toNat]? with
+              | some tgt => fits8At (termOff + 2) tgt
+              | none => false
+          { jccShort := false, jmpShort := jmpS, jmpFall := jmpF, padBefore := 0 }
+      | .tailCall target =>
           let jmpS :=
             if enc.jmpShort then true
             else
               match idx.starts[target.toNat]? with
               | some tgt => fits8At (termOff + 2) tgt
               | none => false
-          { jccShort := false, jmpShort := jmpS, padBefore := 0 }
+          { jccShort := false, jmpShort := jmpS, jmpFall := false, padBefore := 0 }
       | .branch producer args _ yes no .rel32 =>
           let pSize := (Encode.encodeOp producer args).size
           let jccS :=
@@ -256,7 +268,8 @@ signed 8-bit range `[-128, 127]`. Never flips `true` back to `false` and keeps
 `padBefore := 0`. -/
 def shrinkStepNoAlign (program : Program) (plan : EncodingPlan) : EncodingPlan × Bool :=
   let idx := buildCompactIndex program plan
-  let (blocks, changed) := shrinkStepNoAlignGo program plan idx 0 false (Array.mkEmpty program.blocks.size)
+  let (blocks, changed) :=
+    shrinkStepNoAlignGo program plan idx 0 false (Array.mkEmpty program.blocks.size)
   ({ blocks }, changed)
 
 /-- Iterate monotonic `shrinkStepNoAlign` to fixpoint (bounded by fuel). -/
@@ -271,10 +284,17 @@ Guaranteed never to increase code size (`relaxShortNoAlign_size_le`). -/
 def relaxShortNoAlign (program : Program) (maxIters : Nat := 16) : EncodingPlan :=
   relaxShortNoAlignLoop program maxIters (EncodingPlan.default program.blocks.size)
 
+/-- Whether eliding `.jump (i + 1)` into fallthrough would execute two or more
+alignment NOP instructions (`pad ≥ 10`, since `nopLengths k` has length `≥ 2`
+iff `k ≥ 10`) before aligned block `nextBlock`. -/
+def skipFallForAlign (aligned : Nat → Bool) (alignBytes nextBlock termOff : Nat) : Bool :=
+  aligned nextBlock && decide (10 ≤ padForAlign termOff alignBytes)
+
 /-- General relaxation step under an already-aligned layout: enables `rel8`
 where the current offsets fit in `[-128, 127]` and widens back to `rel32`
 where alignment padding pushed a target out of `[-128, 127]`. -/
-def relaxStepGeneral (program : Program) (plan : EncodingPlan) : EncodingPlan × Bool :=
+def relaxStepGeneral (program : Program) (plan : EncodingPlan)
+    (aligned : Nat → Bool := fun _ => false) (alignBytes : Nat := 0) : EncodingPlan × Bool :=
   let idx := buildCompactIndex program plan
   let rec go (i : Nat) (changed : Bool) (acc : Array BlockEnc) : Array BlockEnc × Bool :=
     if h : i < program.blocks.size then
@@ -285,12 +305,23 @@ def relaxStepGeneral (program : Program) (plan : EncodingPlan) : EncodingPlan ×
       let termOff := start + bodyBytes
       let enc' : BlockEnc :=
         match block.terminator with
-        | .jump target | .tailCall target =>
+        | .jump target =>
+            let jmpF := !block.instructions.isEmpty && target.toNat == i + 1 &&
+              target.toNat < program.blocks.size &&
+              !skipFallForAlign aligned alignBytes (i + 1) termOff
+            let jmpS :=
+              if jmpF then false
+              else
+                match idx.starts[target.toNat]? with
+                | some tgt => fits8At (termOff + 2) tgt
+                | none => false
+            { enc with jccShort := false, jmpShort := jmpS, jmpFall := jmpF }
+        | .tailCall target =>
             let jmpS :=
               match idx.starts[target.toNat]? with
               | some tgt => fits8At (termOff + 2) tgt
               | none => false
-            { enc with jccShort := false, jmpShort := jmpS }
+            { enc with jccShort := false, jmpShort := jmpS, jmpFall := false }
         | .branch producer args _ yes no .rel32 =>
             let pSize := (Encode.encodeOp producer args).size
             let jccS :=
@@ -331,7 +362,15 @@ def widenStep (program : Program) (plan : EncodingPlan) : EncodingPlan × Bool :
       let termOff := start + bodyBytes
       let enc' : BlockEnc :=
         match block.terminator with
-        | .jump target | .tailCall target =>
+        | .jump target =>
+            if enc.jmpFall then enc
+            else
+              let jmpS := enc.jmpShort &&
+                match idx.starts[target.toNat]? with
+                | some tgt => fits8At (termOff + 2) tgt
+                | none => false
+              { enc with jmpShort := jmpS }
+        | .tailCall target =>
             let jmpS := enc.jmpShort &&
               match idx.starts[target.toNat]? with
               | some tgt => fits8At (termOff + 2) tgt
@@ -367,7 +406,7 @@ private def relaxAlignPhase1 (program : Program) (aligned : Nat → Bool) (align
     Nat → EncodingPlan → EncodingPlan
   | 0, plan => plan
   | fuel + 1, plan =>
-      let (shrunk, _) := relaxStepGeneral program plan
+      let (shrunk, _) := relaxStepGeneral program plan aligned alignBytes
       let next := computeAlignment program aligned alignBytes shrunk
       if next == plan then next
       else relaxAlignPhase1 program aligned alignBytes fuel next
@@ -384,7 +423,8 @@ private def relaxAlignPhase2 (program : Program) (aligned : Nat → Bool) (align
 
 /-- Compute a compact & aligned `EncodingPlan` for `program` given a per-block
 alignment predicate `aligned` and options `opts`. -/
-def planCompact (program : Program) (aligned : Nat → Bool) (opts : LayoutOpts := {}) : EncodingPlan :=
+def planCompact (program : Program) (aligned : Nat → Bool) (opts : LayoutOpts := {}) :
+    EncodingPlan :=
   let wantAlign := (opts.alignLoops || opts.alignEntries) && decide (0 < opts.alignBytes)
   if !opts.relaxShort && !wantAlign then
     EncodingPlan.default program.blocks.size
@@ -401,7 +441,9 @@ def planCompact (program : Program) (aligned : Nat → Bool) (opts : LayoutOpts 
 /-- Compute an `EncodingPlan` directly from a linearized program (detecting
 loop headers and call/program entries automatically). -/
 def planForProgram (program : Program) (opts : LayoutOpts := {}) : EncodingPlan :=
-  let entries := if opts.alignEntries then callEntryFlags program else Array.replicate program.blocks.size false
+  let entries :=
+    if opts.alignEntries then callEntryFlags program
+    else Array.replicate program.blocks.size false
   let flags := alignedFlags program entries opts
   planCompact program (fun i => flags[i]?.getD false) opts
 

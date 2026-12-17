@@ -1,5 +1,7 @@
 import IxCC.Recheck
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.Codec.Own
+import IxCCTests.Src.Support
 
 /-! # The parameter total (`Anf.maxParamTotal`) through the verifier
 
@@ -12,12 +14,12 @@ artifact (after its last `prune`, every parameter of a function but a root is ma
 argument at a call, which costs Anf nodes; an argument from the code, not a proof), so the inputs
 over it are made by hand:
 
-* **at the boundary, hand-made Fir** with a certificate of no action, through the verifier's text
-  admission (`Certificate.ofText`): function parameters (512 functions of 2,048, `trap` bodies) and
+* **at the boundary, hand-made Fir** with a certificate of no action, through the verifier's
+  admission of the certificate file (`Certificate.Proposal.decode`, then `admit`): function parameters (512 functions of 2,048, `trap` bodies) and
   join parameters (64 functions each declaring 8 joins of 2,048), exactly at the limit admitted and
-  then lowered (`Cfg.Rc.generate`, `checkScopedProgram`, `Public.lower`); one parameter more
+  then lowered (`Cfg.Rc.generate`, `checkScopedProgram`, `Public.lowerUnifiedAuto`); one parameter more
   refused with `own.cert.params`, the total and the limit; the over-limit function form admitted at
-  a limit equal to its total (monotonicity, `admit_params_mono`); `ofTextContract` refuses too;
+  a limit equal to its total (monotonicity, `admit_params_mono`); `admitContract` refuses too;
 * **a registered root** (`Closures.stateLoop`, 129 parameters after P5 dead-parameter stripping
   and the post-P5 inline rounds): its plain-RC certificate refused by `admit` at a limit of 128 and admitted as the same program
   at 129 and at the default; its zero-RC certificate refused by `runWithContracts` at 128 and
@@ -49,8 +51,15 @@ def noActions : Fir.Code → Own.Plain.Code
   | .jp j ps rec b k => .jp j ps [] rec (noActions b) (noActions k)
   | _ => .trap
 
-def certText (F : Fir.Program) : String :=
-  Own.Plain.Certificate.toText (F.funs.map fun fd => noActions fd.body)
+def certBytes (F : Fir.Program) : ByteArray :=
+  (Own.Plain.Certificate.proposal (F.funs.map fun fd => noActions fd.body)).encode
+
+/-- Decode an ownership certificate file, then admit it with `adm`. -/
+def admitFile {α : Type} (adm : Own.Plain.Certificate.Proposal → Except String α) (bytes : ByteArray) :
+    Except String α :=
+  match Own.Plain.Certificate.Proposal.decode bytes with
+  | some p => adm p
+  | none => .error "own.cert.codec: undecodable ownership certificate"
 
 /-- `G` functions of `P` parameters whose bodies are `trap`, then one of `extra` parameters. -/
 def functionForm (P G extra : Nat) : Fir.Program :=
@@ -66,20 +75,20 @@ def joinForm (P J G extra : Nat) : Fir.Program :=
 
 def limit : Nat := Anf.maxParamTotal
 
-/-- At the limit: admitted from text and lowered. -/
+/-- At the limit: admitted from its certificate file and lowered. -/
 def atLimit (label : String) (F : Fir.Program) : IO Unit := do
   let total := Own.Plain.Certificate.paramTotal F
   unless total == limit do fail s!"{label}: parameter total {total}, expected the limit {limit}"
   let t0 ← IO.monoMsNow
-  let own ← match Own.Plain.Certificate.ofText F (certText F) with
+  let own ← match (admitFile (Own.Plain.Certificate.admit F ·) (certBytes F)) with
     | .ok own => pure own
     | .error e => fail s!"{label}: refused at the limit: {e}"
   let some cand := Cfg.Rc.generate F own.bodies | fail s!"{label}: generate declined"
   unless Cfg.Rc.checkScopedProgram F own.bodies cand do fail s!"{label}: checkScopedProgram refused"
-  match Cfg.Rc.Public.lower {} F own.bodies cand with
+  match Cfg.Rc.Public.lowerUnifiedAuto {} F own.bodies cand with
   | .ok _ => pure ()
   | .error e => fail s!"{label}: lowering refused: {e}"
-  IO.println s!"PASS parameter total at the limit ({label}, {total}): admitted from text and lowered ({(← IO.monoMsNow) - t0} ms)"
+  IO.println s!"PASS parameter total at the limit ({label}, {total}): admitted from its certificate file and lowered ({(← IO.monoMsNow) - t0} ms)"
 
 /-- One parameter past the limit: refused, by both admissions, naming the total and the limit;
 admitted at a limit equal to the total when `admitAtTotal`. -/
@@ -87,15 +96,15 @@ def pastLimit (label : String) (F : Fir.Program) (admitAtTotal : Bool) : IO Unit
   let total := Own.Plain.Certificate.paramTotal F
   unless total == limit + 1 do fail s!"{label}: parameter total {total}, expected {limit + 1}"
   let want := s!"own.cert.params: the program has {total} parameters (of its functions and join points together), past the limit {limit} (Anf.maxParamTotal)"
-  let text := certText F
-  match Own.Plain.Certificate.ofText F text with
+  let bytes := certBytes F
+  match (admitFile (Own.Plain.Certificate.admit F ·) bytes) with
   | .ok _ => fail s!"{label}: admitted past the limit"
   | .error e => unless e == want do fail s!"{label}: expected «{want}», got «{e}»"
-  match Own.Plain.Certificate.ofTextContract F text with
+  match (admitFile (Own.Plain.Certificate.admitContract F ·) bytes) with
   | .ok _ => fail s!"{label}: contract-aware admission accepted past the limit"
   | .error e => unless e == want do fail s!"{label} (contract-aware): expected «{want}», got «{e}»"
   if admitAtTotal then
-    match Own.Plain.Certificate.ofText F text (params := total) with
+    match (admitFile (Own.Plain.Certificate.admit F · (params := total)) bytes) with
     | .ok _ => pure ()
     | .error e => fail s!"{label}: refused at a limit equal to its total: {e}"
   IO.println s!"PASS parameter total past the limit ({label}, {total} > {limit}): refused by both admissions with the total and the limit{if admitAtTotal then s!", admitted at a limit of {total}" else ""}"
@@ -117,9 +126,10 @@ post-P5 single-use inline rounds (`Anf.Pipeline.produce`). -/
 def rootTotal : Nat := 129
 
 def registered : IO Unit := do
-  let bytes ← IO.FS.readBinFile (closuresDir / "closures.ixe")
-  let equations ← IO.ofExcept (Json.parse (← IO.FS.readFile (closuresDir / "closures.equations.json")))
-  let input ← IO.ofExcept ((Recheck.ingress bytes equations [rootName]).mapError (·.render))
+  let ixe := closuresDir / "closures.ixe"
+  let bytes ← IO.FS.readBinFile ixe
+  let specs ← IxCCTests.Src.rootSpecsFor ixe [rootName]
+  let input ← IO.ofExcept ((Recheck.ingressAuto bytes specs).mapError (·.render))
   let cfg0 : Recheck.Config := { names := ["stateLoop"] }
   let cfg := cfg0.forInput input
   -- plain RC: `admit`

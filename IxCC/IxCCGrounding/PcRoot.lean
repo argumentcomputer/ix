@@ -125,11 +125,11 @@ theorem srcs_nil_of_punit {c r : CId} {w : IxCC.Src.PropWhen} {srcs : List IxCC.
   have := List.all_eq_true.mp h ("srcs", srcs.isEmpty) (by simp [punitClauses])
   simpa using this
 
-/-- **`caseRecP` is sound**: the `case` clause at the kinds `KindsP`. -/
-theorem caseRecK_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
+/-- **`caseRecP` is sound**, from the conjunct alone: the `case` clause at the kinds `KindsP`. -/
+theorem caseRecK_of_caseRecP (h : ∀ c, c ∈ Sl → caseRecPB p env κ ann Sl c = true) :
     CaseRecK (KindsP p) p env κ (· ∈ Sl) := by
   intro c r hc hr
-  have h0 := caseRecP_of_checkWP h c hc
+  have h0 := h c hc
   simp only [caseRecPB, hr, Bool.and_eq_true] at h0
   obtain ⟨h1, h2⟩ := h0
   refine ⟨?_, ?_⟩
@@ -144,14 +144,17 @@ theorem caseRecK_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
       exact ⟨ci, hf, of_decide_eq_true h2⟩
     · cases h2
 
-/-- **`caseShapeP` and `caseProg` are sound**: the shapes at every entry not of kind `empty`. -/
-theorem caseFactsReadP_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
-    CaseFactsReadP p env κ (· ∈ Sl) := by
+/-- **`caseRecP` is sound**: the `case` clause at the kinds `KindsP`. -/
+theorem caseRecK_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
+    CaseRecK (KindsP p) p env κ (· ∈ Sl) :=
+  caseRecK_of_caseRecP (caseRecP_of_checkWP h)
+
+/-- **`caseShapeP` and `caseProg` are sound**, from the two conjuncts alone. -/
+theorem caseFactsReadP_of_parts (hS : ∀ c, c ∈ Sl → caseShapePB p env κ c = true)
+    (hP : ∀ c, c ∈ Sl → caseProgOkB p env κ Sl c = true) : CaseFactsReadP p env κ (· ∈ Sl) := by
   intro c r hc hr hk
-  have h1 := caseShapeP_of_checkWP h c hc
-  have h2 : caseProgOkB p env κ Sl c = true :=
-    List.all_eq_true.mp (List.all_eq_true.mp h _ (mem_checkPartsWP (name := "caseProg")
-      (by simp [checkParts, checkPartsWith]) (by decide))) c hc
+  have h1 := hS c hc
+  have h2 := hP c hc
   obtain ⟨sh, hsh, hst⟩ : ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧
       CaseStoredWith (fun _ _ => True) env (κ c) (κ r) sh := by
     simp only [caseShapePB, hr] at h1
@@ -168,6 +171,13 @@ theorem caseFactsReadP_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = tru
   refine ⟨sh, hsh, hst, ?_⟩
   simp only [caseProgOkB, hr, hsh] at h2
   exact caseProg_of_check h2
+
+/-- **`caseShapeP` and `caseProg` are sound**: the shapes at every entry not of kind `empty`. -/
+theorem caseFactsReadP_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
+    CaseFactsReadP p env κ (· ∈ Sl) :=
+  caseFactsReadP_of_parts (caseShapeP_of_checkWP h) fun c hc =>
+    List.all_eq_true.mp (List.all_eq_true.mp h _ (mem_checkPartsWP (name := "caseProg")
+      (by simp [checkParts, checkPartsWith]) (by decide))) c hc
 
 /-- **The Pc family's check is sound**: every fact `GroundFactsW` names, at the kinds `KindsP`, with
 the word clause `WordFacts`. -/
@@ -223,7 +233,8 @@ theorem fundHypsK_of_instWP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
       p.table.recKindOf r ≠ some .empty → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
     (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
     (hA : ArrayFires M p κ lpsOf S (OkIn p ann Inst))
-    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst)) :
+    (hLm : LimbFires M p κ lpsOf S (OkIn p ann Inst))
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (OkIn p ann Inst) s) :
     FundHypsK M p κ lpsOf S (OkIn p ann Inst) where
   laws := hL
   canon := hcanon
@@ -235,6 +246,7 @@ theorem fundHypsK_of_instWP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   words := hW
   arrays := hA
   limbs := hLm
+  strs := hStr
   kindAt := fun c r ls hS hr hOk => by
     rcases (hG.faith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
     · exact .inl (by rw [hk]; rfl)
@@ -265,6 +277,7 @@ theorem rootSound_678ASWP {p : Program}
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
       (KindsP p) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsReadP p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hP : PcInst p Inst)
@@ -283,7 +296,7 @@ theorem rootSound_678ASWP {p : Program}
         hNC hU)
       (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
       (arrayFires_of_noArray hG.faith.words.2.1)
-      (limbFires_of_noLimb hG.faith.words.2.2)))
+      (limbFires_of_noLimb hG.faith.words.2.2) hStr))
     ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678ASWP` with every site typed from `M.graded`. -/
@@ -293,6 +306,7 @@ theorem rootSound_678AGWP {p : Program}
     (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
       (KindsP p) p env κ lpsOf ann (· ∈ Sl))
     (hC : CaseFactsReadP p env κ (· ∈ Sl))
+    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
     (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
     (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
     (hP : PcInst p Inst)
@@ -304,7 +318,7 @@ theorem rootSound_678AGWP {p : Program}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X :=
-  rootSound_678ASWP hG hC hNC hLD hI hU hroot hP hR
+  rootSound_678ASWP hG hC hStr hNC hLD hI hU hroot hP hR
     (sitesOk_of_headRegime M.defn_value M.graded hH) hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_678AGW_of_check` with the Pc family's check `groundCheckWP` for `groundCheckW` and the
@@ -325,6 +339,7 @@ theorem rootSound_678AGWP_of_check {p : Program}
     Denotes M.cval env φ ρ eo X := by
   obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
   exact rootSound_678AGWP (groundFactsWP_of_check hchk) (caseFactsReadP_of_checkWP hchk)
+    (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hchk)))
     (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU (hseeds root (List.mem_singleton_self _))
     (pcInst_of_check hpc) (headRegimeS_of_sansK (sansK_of_checkWP hchk) hhr) hR hA hrun hrb hRT hO
     φ ρ X hX

@@ -36,11 +36,11 @@ open IxCCTests.Src.Rules (Gen)
 open IxCC.Sem (Result)
 
 /-- A pack loaded with its first-order constants as extra roots. -/
-def loadWithFirstOrder (ixe eqs : System.FilePath) : IO (Loaded × Array (CId × Nat)) := do
+def loadWithFirstOrder (ixe : System.FilePath) : IO (Loaded × Array (CId × Nat)) := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let cfg : LoadConfig := {}
   let (p0, _, _, _) ← IO.ofExcept ((prepare cfg env hints).mapError toString)
   let fo := firstOrderConsts p0
@@ -84,9 +84,9 @@ def sizes (e : Erased) : String :=
     {count (· matches .wrapper ..)} wrapper), {e.stats.nodes} nodes, {e.stats.ctors} constructors"
 
 /-- Roots and first-order constants of one pack. -/
-def pack (a : Assert) (label : String) (ixe eqs : System.FilePath) (args : String → List (List Nat))
+def pack (a : Assert) (label : String) (ixe : System.FilePath) (args : String → List (List Nat))
     (rootClock : Nat) : IO (Array String) := do
-  let (l, fo) ← loadWithFirstOrder ixe eqs
+  let (l, fo) ← loadWithFirstOrder ixe
   let e ← eraseLoaded l
   checkStatic a e label
   let unboxes ← unboxAgrees a e label
@@ -116,11 +116,11 @@ def benchSizes (a : Assert) : IO (Array String) := do
 
 /-- src-sortpoly, one root at a time. -/
 def sortpoly (a : Assert) : IO (Array String) := do
-  let dir := fixtures / "src-sortpoly"
-  let bytes ← IO.FS.readBinFile (dir / "sortpoly.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "sortpoly.equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "src-sortpoly/sortpoly.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let hints : Hints := { roots, proposals := AutoHints.discover env Pins.fixed }
   let mut out := #[]
   let mut t : Tally := {}
   for root in hints.roots do
@@ -238,11 +238,11 @@ through `brecOn` (`Nat.rec` with by-name IHs, projections out of `PProd`,
 whose field classes depend on its levels) and `ack` through
 `WellFounded.fix` (`Acc.rec`, a subsingleton recursor). -/
 def fallback (a : Assert) : IO (Array String) := do
-  let bytes ← IO.FS.readBinFile (fixtures / "k1/k1.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (fixtures / "k1/equations.json")))
-  let hints ← IO.ofExcept (Hints.ofK1Json json)
+  let ixe := fixtures / "k1/k1.ixe"
+  let bytes ← IO.FS.readBinFile ixe
   let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-  let l ← match loadEnv {} env { hints with proposals := #[] } with
+  let roots ← IO.ofExcept (AutoHints.resolveRoots env (← rootSpecsFor ixe []))
+  let l ← match loadEnv {} env { roots, proposals := #[] } with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"fallback load: {d}")
   let e ← eraseLoaded l
@@ -259,11 +259,10 @@ def fallback (a : Assert) : IO (Array String) := do
   return #[s!"fallback (no eqn entries): {sizes e}", s!"  {t.render}"]
 
 def packs (a : Assert) : IO (Array String) := do
-  let mut out ← pack a "k1.ixe" (fixtures / "k1/k1.ixe") (fixtures / "k1/equations.json")
-    rootArgs 1000000
+  let mut out ← pack a "k1.ixe" (fixtures / "k1/k1.ixe") rootArgs 1000000
   for name in benchNames do
     out := out ++ (← pack a name (fixtures / "bench-k1" / s!"{name}.ixe")
-      (fixtures / "bench-k1" / s!"{name}.equations.json") (fun _ => benchArgs name) 1000000)
+      (fun _ => benchArgs name) 1000000)
   return out
 
 end IxCCTests.Lam.Differential

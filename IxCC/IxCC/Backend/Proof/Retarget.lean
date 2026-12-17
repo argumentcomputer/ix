@@ -35,6 +35,34 @@ theorem select_withMain {p : Lir.Program} {q : VProgram} (h : Select.select p = 
     subst h
     rfl
 
+/-- Selection for a target does not read the entry function. -/
+theorem selectFor_withMain {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram}
+    (h : Select.selectFor isa p = .ok q) (g : Lir.FunId) :
+    Select.selectFor isa { p with main := g } = .ok { q with main := g } := by
+  cases isa with
+  | none => exact select_withMain h g
+  | some t =>
+    cases t with
+    | base =>
+      simp only [Select.selectFor, Except.map] at h ⊢
+      cases hs : Select.select p with
+      | error e => simp [hs] at h
+      | ok q₀ =>
+        simp only [hs, Except.ok.injEq] at h
+        subst h
+        rw [select_withMain hs g]
+        rfl
+    | modern | avx512 =>
+      simp only [Select.selectFor] at h ⊢
+      cases hr : (Select.selectFuncs false p.funcs.toList.zipIdx).run ∅ with
+      | error e => rw [hr] at h; cases h
+      | ok r =>
+        obtain ⟨fs, _⟩ := r
+        rw [hr] at h
+        simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rfl
+
 /-- The allocation's application does not read the entry function. -/
 theorem applyProgram_withMain {q : VProgram} {outs : List Alloc.Output} {l : LProgram}
     (h : Alloc.applyProgram q outs = .ok l) (g : Lir.FunId) :
@@ -66,6 +94,13 @@ theorem xl_sim_select (hs : Select.select p = .ok q) (hv : Validate.run env q ou
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xl.eval l env k args mem ctx) :=
   ((Select.sim hs args mem ctx).comp (Xl.eval_mono l env args mem ctx)
+    (Validate.program_sim hv args mem ctx)).mono fun _ _ ⟨_, h₁, h₂⟩ => h₁.trans h₂
+
+/-- `xl_sim_select` for selection for a target (`Select.selectFor`). -/
+theorem xl_sim_selectFor {isa : Option Select.IsaTarget} (hs : Select.selectFor isa p = .ok q)
+    (hv : Validate.run env q outs = .ok l) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xl.eval l env k args mem ctx) :=
+  ((Select.selectFor_sim hs args mem ctx).comp (Xl.eval_mono l env args mem ctx)
     (Validate.program_sim hv args mem ctx)).mono fun _ _ ⟨_, h₁, h₂⟩ => h₁.trans h₂
 
 end IxCC.Backend

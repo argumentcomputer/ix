@@ -300,6 +300,88 @@ def blockTemps (l : Layout) (b : Lir.Block) : Nat :=
 def newLabel (l : Layout) (F : Lir.Func) (i : Nat) : Nat :=
   i + ((F.blocks.toList.map (blockExtra l)).take i).sum
 
+private def labelTableStep (extra : Lir.Block → Nat) (st : Array Nat × Nat) (b : Lir.Block) :
+    Array Nat × Nat :=
+  let next := st.2 + 1 + extra b
+  (st.1.push next, next)
+
+private theorem labelTableFold_spec (extra : Lir.Block → Nat) (bs : List Lir.Block)
+    (arr : Array Nat) (base sum0 : Nat)
+    (hsz : arr.size = base + 1) (hlast : arr[base]? = some (base + sum0)) :
+    let res := bs.foldl (labelTableStep extra) (arr, base + sum0)
+    res.1.size = base + bs.length + 1 ∧
+    res.2 = base + bs.length + sum0 + (bs.map extra).sum ∧
+    (∀ k, k ≤ base → res.1[k]? = arr[k]?) ∧
+    (∀ j, j ≤ bs.length →
+      res.1[base + j]? = some (base + j + sum0 + ((bs.map extra).take j).sum)) := by
+  induction bs generalizing arr base sum0 with
+  | nil =>
+    refine ⟨by simpa using hsz, by simp, fun _ _ => rfl, fun j hj => ?_⟩
+    simp only [List.length_nil, Nat.le_zero] at hj
+    subst hj
+    simpa using hlast
+  | cons b rest ih =>
+    have hstep : labelTableStep extra (arr, base + sum0) b =
+        (arr.push (base + 1 + (sum0 + extra b)), base + 1 + (sum0 + extra b)) := by
+      simp only [labelTableStep]
+      have hEq : base + sum0 + 1 + extra b = base + 1 + (sum0 + extra b) := by omega
+      rw [hEq]
+    simp only [List.foldl_cons, hstep]
+    have hsz' : (arr.push (base + 1 + (sum0 + extra b))).size = (base + 1) + 1 := by
+      simp [Array.size_push, hsz]
+    have hlast' : (arr.push (base + 1 + (sum0 + extra b)))[base + 1]? =
+        some (base + 1 + (sum0 + extra b)) := by
+      rw [Array.getElem?_push, hsz]; simp
+    obtain ⟨h1, h2, h3, h4⟩ := ih (arr.push (base + 1 + (sum0 + extra b))) (base + 1)
+      (sum0 + extra b) hsz' hlast'
+    refine ⟨by simp [List.length_cons]; omega, by simp [List.length_cons, List.map_cons, List.sum_cons]; omega,
+      fun k hk => ?_, fun j hj => ?_⟩
+    · rw [h3 k (by omega), Array.getElem?_push_lt (by omega), Array.getElem?_eq_getElem (by omega)]
+    · cases j with
+      | zero =>
+        simp only [Nat.add_zero, List.take_zero, List.sum_nil]
+        rw [h3 base (by omega), Array.getElem?_push_lt (by omega), ← Array.getElem?_eq_getElem (by omega)]
+        exact hlast
+      | succ j' =>
+        have hidx : base + (j' + 1) = (base + 1) + j' := by omega
+        rw [hidx, h4 j' (by simp [List.length_cons] at hj; omega)]
+        simp only [List.map_cons, List.take_succ_cons, List.sum_cons]
+        congr 1; omega
+
+/-- Prefix-sum relabeling table `(table, totalExtra)` built in one `O(B)` pass over `blocks`,
+where `table[i]? = some (i + ((blocks.toList.map extra).take i).sum)` for `i ≤ blocks.size`.
+Returning a non-function pair ensures Lean evaluates the table once per function rather than
+eta-expanding it into every label lookup. -/
+def buildLabelTable (extra : Lir.Block → Nat) (blocks : Array Lir.Block) : Array Nat × Nat :=
+  let st := blocks.toList.foldl (labelTableStep extra) (#[0], 0)
+  (st.1, st.2 - blocks.size)
+
+/-- `O(1)` label lookup against a precomputed `buildLabelTable` table. -/
+def lookupLabelTable (tbl : Array Nat × Nat) (n : Nat) (i : Lir.Label) : Lir.Label :=
+  if i ≤ n then tbl.1[i]?.getD 0 else i + tbl.2
+
+theorem lookupLabelTable_build (extra : Lir.Block → Nat) (blocks : Array Lir.Block) (i : Nat) :
+    lookupLabelTable (buildLabelTable extra blocks) blocks.size i =
+      i + ((blocks.toList.map extra).take i).sum := by
+  unfold lookupLabelTable buildLabelTable
+  obtain ⟨_, h2, _, h4⟩ := labelTableFold_spec extra blocks.toList #[0] 0 0 rfl rfl
+  by_cases hi : i ≤ blocks.size
+  · simp only [hi, ↓reduceIte]
+    have hget := h4 i (by simpa using hi)
+    simpa using congrArg (·.getD 0) hget
+  · simp only [eq_false hi, ↓reduceIte]
+    have htake : (blocks.toList.map extra).take i = blocks.toList.map extra :=
+      List.take_of_length_le (by simp; omega)
+    rw [htake]
+    have hlen : blocks.toList.length = blocks.size := Array.length_toList
+    simp only [Nat.zero_add, Nat.add_zero, hlen] at h2
+    simp only [h2, Nat.add_sub_cancel_left]
+
+theorem lookupLabelTable_eq_newLabel (l : Layout) (F : Lir.Func) :
+    lookupLabelTable (buildLabelTable (blockExtra l) F.blocks) F.blocks.size = newLabel l F := by
+  funext i
+  exact lookupLabelTable_build (blockExtra l) F.blocks i
+
 /-- Relabel every outgoing edge of a terminator via `rel`. -/
 def relabelEdge (rel : Lir.Label → Lir.Label) (e : Lir.Edge) : Lir.Edge :=
   { e with target := rel e.target }
@@ -797,8 +879,13 @@ def expandBlocks (l : Layout) (rel : Lir.Label → Lir.Label) :
 
 /-- Inline all RC fast paths in one Lir function. -/
 def inlineFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
-  let rel := newLabel l F
-  { F with blocks := (expandBlocks l rel F.blocks.toList 0 (freshBase F)).toArray }
+  let tbl := buildLabelTable (blockExtra l) F.blocks
+  { F with blocks := (expandBlocks l (lookupLabelTable tbl F.blocks.size) F.blocks.toList 0 (freshBase F)).toArray }
+
+theorem inlineFunc_eq_spec (l : Layout) (F : Lir.Func) :
+    inlineFunc l F =
+      { F with blocks := (expandBlocks l (newLabel l F) F.blocks.toList 0 (freshBase F)).toArray } := by
+  simp only [inlineFunc, lookupLabelTable_eq_newLabel]
 
 /-- Inline RC fast paths in all source functions (`f < l.sourceCount`), leaving
 every runtime wrapper and procedure (`f ≥ l.sourceCount`) unchanged. -/

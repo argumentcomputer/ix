@@ -1,9 +1,10 @@
 import IxCC.CompileClaim
 import IxCC.Compiler.Proof
 import IxCC.Recheck.Proof.Soundness
-import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Proof.RootShape
 import IxCC.Recheck.Rc.Proof.RootTree
+import IxCC.Recheck.OptReplay
 
 /-! # `CompileClaim.Proof`: Wire Roundtrip & End-to-End Soundness Theorems
 
@@ -11,15 +12,15 @@ Proves canonical wire serialization roundtrip (`ofPayloadBytes_toPayloadBytes`,
 `ofClaimBytes_toClaimBytes`) and end-to-end verification soundness across all
 three policies (`.immortal`, `.zeroRc`, `.plainRc`):
 
-- `verifyProgram_immortal_sound`, `verifyProgram_zeroRc_sound`, `verifyProgram_plainRc_sound`
+- `verifyProgramRc_immortal_sound`, `verifyProgramRc_zeroRc_sound`, `verifyProgramRc_plainRc_sound`
 - `verifyBytes_immortal_sound`, `verifyBytes_zeroRc_sound`, `verifyBytes_plainRc_sound`
 
 ## Scope and Trust Boundary Notes
 
 1. **Ingress and the certified kernel's acceptance**:
-   - `verifyBytes` runs `Recheck.ingress`, whose acceptance by the certified kernel is not
+   - `verifyBytesRc` runs `Recheck.ingressHints`, whose acceptance by the certified kernel is not
      optional, and `verifyBytes_*_sound` explicitly exposes
-     `Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp`,
+     `Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp`,
      `Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env`, the kernel's tiered entry having
      accepted exactly the envelope's binding section, records and blobs
      (`Src.KernelFront.accept`, `AcceptedFrom`, `checkBytesTieredUsing … = .ok …`). The acceptance is of the whole artifact
@@ -46,7 +47,7 @@ three policies (`.immortal`, `.zeroRc`, `.plainRc`):
      disjoined with `a.front.GoesWrong`, which no theorem bounds.
 
 3. **Observable Roots & `Nat`-Parameter ABI**:
-   - `verifyProgram` rejects roots with `root.ty = none`, a declaration whose
+   - `verifyProgramRc` rejects roots with `root.ty = none`, a declaration whose
      Π-telescope length is not `root.params` or whose parameters are not `Nat`
      (`rootParamsAllNat`), and, on the immortal/`.zeroRc` paths, return types
      other than `Nat` or an enumeration of field-less constructors
@@ -58,7 +59,7 @@ three policies (`.immortal`, `.zeroRc`, `.plainRc`):
      enumeration), so the view-rejection case of `Front.GoesWrong` happens at
      the claim's root only for a result off that shape, or, on the pinned-`Bool`
      route, when a pinned `Bool` constructor has no row in the constructor table
-     (`verifyProgram_immortal_rootShape` and its `.zeroRc` and `verifyBytes`
+     (`verifyProgramRc_immortal_rootShape` and its `.zeroRc` and `verifyBytes`
      forms). This does not bound `Front.GoesWrong`: nothing proves that SrcEval
      on `a.src` returns a result of that shape, or does not get stuck. -/
 
@@ -68,6 +69,7 @@ namespace IxCC.CompileClaim
 
 open IxCC.Sem (Obs Lang)
 open IxCC.Lam.Erase.Proof (CheckedProgram)
+open IxCC.X86.Exe.Cert (Route)
 
 theorem checkWellFormed_iff (c : CompileClaim) :
     c.checkWellFormed = true ↔ c.WellFormed := by
@@ -604,19 +606,224 @@ theorem toClaimBytes_ofClaimBytes (bs : ByteArray) (c : CompileClaim)
       rw [hrest1] at hbs
       exact ⟨hbs.symm, hwf⟩
 
-/-- Soundness of `CompileClaim.verifyProgram` under `.immortal` policy, backed by
-`Recheck.sound`, `Recheck.object_refines`, `Recheck.run_front`, and `checkImmortalRoot`.
-It holds for every `P`; that the check runs within an 8 MiB stack assumes
-`P` came from ingress (`Recheck.run`'s precondition). -/
-theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-! ## Certified `--opt` replay helper lemmas (`OptArtifact`, `RcOptArtifact`) -/
+
+/-- `OptReplay.runOpt` computes `a.roots` from `a.front` via `Recheck.rootsOf`. -/
+theorem optRun_roots {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P cert = .ok a) :
+    a.roots = Recheck.rootsOf cfg a.front.src a.front.cfg a.front.lowered
+      ((List.range a.front.src.roots.length).zip
+        (a.front.src.roots.zip (a.front.cfg.exports.zip a.front.lowered.roots))) :=
+  Recheck.OptReplay.runOpt_roots h
+
+/-- Projection from `OptReplay.runOpt` to `Recheck.front`. -/
+theorem optRun_front {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P cert = .ok a) :
+    Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) :=
+  (Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts h).1).1
+
+/-- A certified `--opt` zero-RC / immortal claim's inputs are covered. -/
+theorem optRun_covered_head {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hnat : rootParamsAllNat a.front.src root = true)
+    {ns : List Nat} (hlen : ns.length = root.params) : a.front.Covered cert.base (0, ns) := by
+  rw [optRun_roots h] at hhead
+  exact Recheck.covered_rootsOf_head hhead hnat hlen
+
+/-- Decompose `OptReplay.runOptWithContracts` into `runOpt`, `checkContractPlainMap`,
+and contract-ownership refinement on `a.front`. -/
+theorem optRunWithContracts_parts {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOptWithContracts cfg P cert = .ok a) :
+    Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+    Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+    Sem.RefinesOn (a.front.Covered cert.base) (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+      (Own.Plain.Program.canonical a.front.fir) := by
+  obtain ⟨hrun, -, hown⟩ := Recheck.OptReplay.runOptWithContracts_parts h
+  have hcheck : Own.Plain.checkContractPlainMap a.front.fir
+      (Own.Plain.Program.canonical a.front.fir).bodies = true := by
+    have h1 := (Recheck.Artifact.checkContractOwn_iff a.toRecheckArtifact).mp hown
+    simpa [Recheck.OptReplay.OptArtifact.toRecheckArtifact, Recheck.Artifact.front] using h1
+  obtain ⟨_, ⟨_, herase⟩, hanf, hfir, _, _, _, _⟩ :=
+    Recheck.runLir_spec (Recheck.OptReplay.runOpt_parts hrun).1
+  exact ⟨hrun, hcheck, Sem.RefinesOn.refines_trans (Lam.Erase.Proof.erase_refines herase)
+    ((Recheck.anfOf_refines hanf).trans_refines
+      (Own.Plain.checked_contract_lower_refines hfir hcheck))⟩
+
+/-- Front half, root constant, and immortal view type for `OptReplay.runOpt`. -/
+theorem optRun_immortalRoot {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (hrun : Recheck.OptReplay.runOpt cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hok : checkImmortalRoot a.front.src root = true) :
+    Recheck.runLir cfg P cert.base = .ok a.front ∧
+      (∃ addr, a.front.src.roots[0]? = some (addr, root.const)) ∧
+      ∃ sig ty, a.front.tys 0 = some (sig, ty) ∧ isImmortalViewType sig ty = true := by
+  have hf := (Recheck.OptReplay.runOpt_parts hrun).1
+  rw [optRun_roots hrun, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, hrty⟩ := Recheck.rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  simp only [checkImmortalRoot, Bool.and_eq_true] at hok
+  obtain ⟨-, hok⟩ := hok
+  cases hty : root.ty with
+  | none => rw [hty] at hok; cases hok
+  | some st =>
+    obtain ⟨sig, ty⟩ := st
+    rw [hty] at hok
+    refine ⟨hf, ⟨addr, hsrc0⟩, sig, ty, ?_, hok⟩
+    rw [Recheck.Front.tys_root hf hsrc0, ← hrty, hty]
+
+/-- Certified `--opt` twin of `Recheck.RootWrongOffShape`. -/
+def OptRootWrongOffShape (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root) : Prop :=
+  ∀ ns : List Nat, a.front.GoesWrong (0, ns) →
+    (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
+      ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
+        ¬ Recheck.ResultShapeOpt a.front.src root.const (Lang.obs v)
+
+theorem optRun_goesWrong_immortalRoot {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (hrun : Recheck.OptReplay.runOpt cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hok : checkImmortalRoot a.front.src root = true) :
+    OptRootWrongOffShape a root := by
+  intro ns hgw
+  obtain ⟨hf, ⟨_, hsrc0⟩, _, _, htys, hview⟩ := optRun_immortalRoot hrun hhead hok
+  exact Recheck.Front.goesWrong_resultShape hf hsrc0 htys hview hgw
+
+/-- Certified `--opt` twin of `Recheck.ShapeClaim`. -/
+def OptShapeClaim (a : Recheck.OptReplay.OptArtifact) (cert : Recheck.OptReplay.OptReplayCert)
+    (root : Recheck.Root) (D : X86.Driver) : Prop :=
+  ∀ ns : List Nat, a.front.Covered cert.base (0, ns) →
+    (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+      (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+        a.front.shapeView 0 (Lang.obs v) = some w) ∨ a.front.ShapeGoesWrong (0, ns)) ∧
+    (¬ a.front.ShapeGoesWrong (0, ns) → ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong) ∧
+    (a.front.ShapeGoesWrong (0, ns) ↔
+      (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
+        ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
+          ¬ Recheck.ResultShapeOpt a.front.src root.const (Lang.obs v))
+
+theorem optRun_shapeClaim {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (hrun : Recheck.OptReplay.runOpt cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hok : checkImmortalRoot a.front.src root = true)
+    (D : X86.Driver)
+    (hview : ∀ ns : List Nat, a.front.Covered cert.base (0, ns) →
+      (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+        (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+          a.front.view 0 (Lang.obs v) = some w) ∨ a.front.GoesWrong (0, ns)) ∧
+      (¬ a.front.GoesWrong (0, ns) → ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong)) :
+    OptShapeClaim a cert root D := by
+  obtain ⟨hf, ⟨_, hsrc0⟩, _, _, htys, hvt⟩ := optRun_immortalRoot hrun hhead hok
+  intro ns hcov
+  exact ⟨fun k w hw => Recheck.Front.sound_shape (f := a.front) (i := (0, ns)) ((hview ns hcov).1 k w hw),
+    Recheck.Front.safe_shape (f := a.front) (i := (0, ns)) (hview ns hcov).2,
+    Recheck.Front.shapeGoesWrong_iff hf hsrc0 htys hvt ns⟩
+
+/-- `OptReplay.runOptRc` computes `a.roots` from `a.front` via `Recheck.rootsOf`. -/
+theorem rcOptRun_roots {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P cert = .ok a) :
+    a.roots = Recheck.rootsOf cfg a.front.src a.front.cfg.base a.front.lowered
+      ((List.range a.front.src.roots.length).zip
+        (a.front.src.roots.zip (a.front.cfg.base.exports.zip a.front.lowered.roots))) :=
+  Recheck.OptReplay.runOptRc_roots h
+
+/-- Projection from `OptReplay.runOptRc` to `Recheck.front`. -/
+theorem rcOptRun_front {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P cert = .ok a) :
+    Recheck.front cfg P cert.rc.base = .ok (a.front.src, a.front.checked) :=
+  (Recheck.RcReplay.runFrontUnified_spec (Recheck.OptReplay.runOptRc_parts h).1).1
+
+/-- A certified `--opt` plain-RC claim's inputs are covered. -/
+theorem rcOptRun_covered_head {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hnat : rootParamsAllNat a.front.src root = true)
+    {ns : List Nat} (hlen : ns.length = root.params) : a.front.Covered cert.rc (0, ns) := by
+  rw [rcOptRun_roots h] at hhead
+  exact Recheck.covered_rootsOf_head hhead hnat hlen
+
+/-- Certified `--opt` plain-RC twin of `Recheck.RcReplay.RootWrongOffPlainShape`. -/
+def RcOptRootWrongOffPlainShape (a : Recheck.OptReplay.RcOptArtifact) (root : Recheck.Root) : Prop :=
+  ∀ ns : List Nat, a.front.GoesWrong (0, ns) →
+    (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
+      ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
+        ¬ Recheck.PlainShapeOpt a.front.src root.const (Lang.obs v)
+
+theorem rcOptRun_goesWrong_plainRoot {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (hrun : Recheck.OptReplay.runOptRc cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hok : checkPlainRcRoot a.front.src root = true) :
+    RcOptRootWrongOffPlainShape a root := by
+  intro ns hgw
+  have hf := (Recheck.OptReplay.runOptRc_parts hrun).1
+  rw [rcOptRun_roots hrun, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, hrty⟩ := Recheck.rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  simp only [checkPlainRcRoot, Bool.and_eq_true] at hok
+  obtain ⟨-, hok⟩ := hok
+  cases hty : root.ty with
+  | none => rw [hty] at hok; cases hok
+  | some st =>
+    obtain ⟨sig, ty⟩ := st
+    have htys : a.front.tys 0 = some (sig, ty) := by
+      simp only [Recheck.RcReplay.Front.tys, hsrc0, Option.bind_some]
+      rw [← hrty, hty]
+    exact Recheck.RcReplay.Front.goesWrong_plainShape_unified hf hsrc0 htys hgw
+
+/-- Certified `--opt` plain-RC twin of `Recheck.RcReplay.ShapeClaim`. -/
+def RcOptShapeClaim (a : Recheck.OptReplay.RcOptArtifact)
+    (cert : Recheck.OptReplay.RcOptReplayCert) (root : Recheck.Root) (D : X86.Driver) : Prop :=
+  ∀ ns : List Nat, a.front.Covered cert.rc (0, ns) →
+    (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+      (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+        Recheck.PlainShapeOpt a.front.src root.const (Lang.obs v) ∧
+        a.front.view 0 (Lang.obs v) = some w) ∨
+        a.front.PlainShapeGoesWrong root.const (0, ns)) ∧
+    (¬ a.front.PlainShapeGoesWrong root.const (0, ns) →
+      ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong) ∧
+    (a.front.PlainShapeGoesWrong root.const (0, ns) ↔
+      (∃ k, (Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k).GoesWrong) ∨
+        ∃ k v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k = .ok v ∧
+          ¬ Recheck.PlainShapeOpt a.front.src root.const (Lang.obs v))
+
+theorem rcOptRun_shapeClaim {cfg : Recheck.Config} {P : Src.Program}
+    {cert : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (hrun : Recheck.OptReplay.runOptRc cfg P cert = .ok a) {root : Recheck.Root}
+    (hhead : a.roots.head? = some root) (hok : checkPlainRcRoot a.front.src root = true)
+    (D : X86.Driver)
+    (hview : ∀ ns : List Nat, a.front.Covered cert.rc (0, ns) →
+      (∀ k w, Lang.run (a.linked D) (0, ns) k = .ok w →
+        (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) (0, ns) k' = .ok v ∧
+          a.front.view 0 (Lang.obs v) = some w) ∨ a.front.GoesWrong (0, ns)) ∧
+      (¬ a.front.GoesWrong (0, ns) → ∀ k, ¬ (Lang.run (a.linked D) (0, ns) k).GoesWrong)) :
+    RcOptShapeClaim a cert root D := by
+  obtain ⟨⟨_, hsrc0⟩, _, _, htys⟩ :=
+    Recheck.RcReplay.Front.plainRoot_of_rootsOf (rcOptRun_roots hrun) hhead hok
+  intro ns hcov
+  exact ⟨fun k w hw => Recheck.RcReplay.Front.sound_plainShape ((hview ns hcov).1 k w hw),
+    Recheck.RcReplay.Front.safe_plainShape (hview ns hcov).2,
+    Recheck.RcReplay.Front.plainShapeGoesWrong_iff (Recheck.OptReplay.runOptRc_parts hrun).1
+      hsrc0 htys ns⟩
+
+/-! ## Program-level soundness (`verifyProgramRc`: standard `"ixcc/cert/1"` / `"ixcc/rc-cert/2"`
+and certified `--opt` `"ixcc/opt-cert/1"` / `"ixcc/rc-opt-cert/1"`) -/
+
+/-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
+under `.immortal` policy. -/
+theorem verifyProgramRc_immortal_sound_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
     (hpol : c.policy = .immortal)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
+    ∃ (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
       (sig : Rt.Sig) (ty : Rt.FoTy),
       c.WellFormed ∧
       P.roots.head? = some (c.target, rootId) ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
       Recheck.run cfg P cert = .ok a ∧
       Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
       a.roots.head? = some root ∧
@@ -625,6 +832,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
@@ -636,7 +844,7 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
           ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
             (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
               ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  unfold verifyProgram at hver
+  unfold verifyProgramRc at hver
   rw [Bool.and_eq_true] at hver
   rcases hver with ⟨hwf_b, hver⟩
   have hwf := (checkWellFormed_iff c).mp hwf_b
@@ -649,19 +857,118 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
     · next htarget =>
       have htargetEq : rootAddr = c.target := eq_of_beq htarget
       subst htargetEq
-      cases hcert : Recheck.Cert.ofText certText with
-      | error e => simp [hcert] at hver
-      | ok cert =>
-        simp only [hcert] at hver
-        cases hrun : Recheck.run cfg P cert with
-        | error e => simp [hrun] at hver
+      cases hrun : Recheck.run cfg P cert with
+      | error _ => simp [hrun] at hver
+      | ok a =>
+        simp only [hrun] at hver
+        cases hahead : a.roots.head? with
+        | none => simp [hahead] at hver
+        | some root =>
+          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+          unfold checkImmortalRoot at hrootOk
+          rw [Bool.and_eq_true] at hrootOk
+          rcases hrootOk with ⟨hnatParams, htyOk⟩
+          cases hty : root.ty with
+          | none => simp [hty] at htyOk
+          | some st =>
+            rcases st with ⟨sig, ty⟩
+            simp only [hty] at htyOk
+            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
+              Recheck.run_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
+              fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+            intro D hD
+            exact ⟨Recheck.object_refines hrun D hD, fun i hi => Recheck.sound hrun D hD i hi⟩
+    · cases hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` under `.immortal` policy (covering both
+standard `"ixcc/cert/1"` via `Recheck.sound` and certified `--opt` `"ixcc/opt-cert/1"`
+via `OptReplay.runOpt_sound`). -/
+theorem verifyProgramRc_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .immortal)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+      (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      rc = .plain cert ∧
+      Recheck.run cfg P cert = .ok a ∧
+      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      isImmortalViewType sig ty = true ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ k w, Lang.run (a.linked D) i k = .ok w →
+            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+              ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) ∨
+    (
+      ∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact)
+        (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        c.WellFormed ∧
+        P.roots.head? = some (c.target, rootId) ∧
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+        Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.base i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) := by
+  cases rc with
+  | plain cert =>
+    obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty, htyOk,
+      hparams, hhash, hisa, hcov, hsem⟩ := verifyProgramRc_immortal_sound_std hpol hver
+    exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+      hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
+  | opt cert =>
+    right
+    unfold verifyProgramRc at hver
+    rw [Bool.and_eq_true] at hver
+    rcases hver with ⟨hwf_b, hver⟩
+    have hwf := (checkWellFormed_iff c).mp hwf_b
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp only [hhead, hpol] at hver
+      split at hver
+      · next htarget =>
+        have htargetEq : rootAddr = c.target := eq_of_beq htarget
+        subst htargetEq
+        cases hrun : Recheck.OptReplay.runOpt cfg P cert with
+        | error _ => simp [hrun] at hver
         | ok a =>
           simp only [hrun] at hver
           cases hahead : a.roots.head? with
           | none => simp [hahead] at hver
           | some root =>
             simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-            rcases hver with ⟨⟨hrootOk, hparams⟩, hhash⟩
+            rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
             unfold checkImmortalRoot at hrootOk
             rw [Bool.and_eq_true] at hrootOk
             rcases hrootOk with ⟨hnatParams, htyOk⟩
@@ -671,25 +978,31 @@ theorem verifyProgram_immortal_sound {cfg : Recheck.Config} {P : Src.Program}
               rcases st with ⟨sig, ty⟩
               simp only [hty] at htyOk
               refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                Recheck.run_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash,
-                fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+                optRun_front hrun, hahead, hnatParams, hty, htyOk, hparams, hhash, hisa,
+                fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
               intro D hD
-              exact ⟨Recheck.object_refines hrun D hD, fun i hi => Recheck.sound hrun D hD i hi⟩
-    · cases hver
+              exact ⟨Recheck.OptReplay.runOpt_refines hrun D hD,
+                fun i hi => Recheck.OptReplay.runOpt_sound hrun D hD i hi⟩
+      · cases hver
+  | rc _ | rcOpt _ =>
+    exfalso
+    unfold verifyProgramRc at hver
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp [hhead, hpol] at hver
 
-/-- Soundness of `CompileClaim.verifyProgram` under `.zeroRc` policy, backed by
-`Recheck.recheckWithContracts_sound`, `Recheck.run_front`, and `checkImmortalRoot`.
-It holds for every `P`; that the check runs within an 8 MiB stack assumes
-`P` came from ingress (`Recheck.run`'s precondition). -/
-theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
+under `.zeroRc` policy. -/
+theorem verifyProgramRc_zeroRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
     (hpol : c.policy = .zeroRc)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
+    ∃ (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
       (sig : Rt.Sig) (ty : Rt.FoTy),
       c.WellFormed ∧
       P.roots.head? = some (c.target, rootId) ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
       Recheck.runWithContracts cfg P cert = .ok a ∧
       Recheck.run cfg P cert = .ok a ∧
       Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
@@ -701,6 +1014,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
@@ -714,7 +1028,7 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
           ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
             (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
               ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  unfold verifyProgram at hver
+  unfold verifyProgramRc at hver
   rw [Bool.and_eq_true] at hver
   rcases hver with ⟨hwf_b, hver⟩
   have hwf := (checkWellFormed_iff c).mp hwf_b
@@ -727,256 +1041,50 @@ theorem verifyProgram_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
     · next htarget =>
       have htargetEq : rootAddr = c.target := eq_of_beq htarget
       subst htargetEq
-      cases hcert : Recheck.Cert.ofText certText with
-      | error e => simp [hcert] at hver
-      | ok cert =>
-        simp only [hcert] at hver
-        cases hrunC : Recheck.runWithContracts cfg P cert with
-        | error e => simp [hrunC] at hver
-        | ok a =>
-          simp only [hrunC] at hver
-          cases hahead : a.roots.head? with
-          | none => simp [hahead] at hver
-          | some root =>
-            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-            rcases hver with ⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩
-            unfold checkImmortalRoot at hrootOk
-            rw [Bool.and_eq_true] at hrootOk
-            rcases hrootOk with ⟨hnatParams, htyOk⟩
-            cases hty : root.ty with
-            | none => simp [hty] at htyOk
-            | some st =>
-              rcases st with ⟨sig, ty⟩
-              simp only [hty] at htyOk
-              obtain ⟨hrun, hcheckMap⟩ := Recheck.runWithContracts_parts hrunC
-              have hcheckOwn : a.checkContractOwn = true :=
-                (Recheck.Artifact.checkContractOwn_iff a).mpr hcheckMap
-              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrunC, hrun,
-                Recheck.run_front hrun, hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk,
-                hparams, hhash,
-                fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
-              intro D hD
-              exact ⟨Recheck.recheck_contract_own_refines hrun hcheckOwn,
-                Recheck.object_refines hrun D hD,
-                fun i hi => Recheck.sound hrun D hD i hi⟩
+      cases hrunC : Recheck.runWithContracts cfg P cert with
+      | error _ => simp [hrunC] at hver
+      | ok a =>
+        simp only [hrunC] at hver
+        cases hahead : a.roots.head? with
+        | none => simp [hahead] at hver
+        | some root =>
+          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+          rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
+          unfold checkImmortalRoot at hrootOk
+          rw [Bool.and_eq_true] at hrootOk
+          rcases hrootOk with ⟨hnatParams, htyOk⟩
+          cases hty : root.ty with
+          | none => simp [hty] at htyOk
+          | some st =>
+            rcases st with ⟨sig, ty⟩
+            simp only [hty] at htyOk
+            obtain ⟨hrun, hcheckMap⟩ := Recheck.runWithContracts_parts hrunC
+            have hcheckOwn : a.checkContractOwn = true :=
+              (Recheck.Artifact.checkContractOwn_iff a).mpr hcheckMap
+            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
+              Recheck.run_front hrun, hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk,
+              hparams, hhash, hisa,
+              fun ns hl => Recheck.Artifact.covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+            intro D hD
+            exact ⟨Recheck.recheck_contract_own_refines hrun hcheckOwn,
+              Recheck.object_refines hrun D hD,
+              fun i hi => Recheck.sound hrun D hD i hi⟩
     · cases hver
 
-/-- Soundness of `CompileClaim.verifyProgram` under `.plainRc` policy, backed by
-`Recheck.RcReplay.sound`, `Recheck.RcReplay.object_refines`, `Recheck.RcReplay.run_front`,
-and `checkPlainRcRoot`.
-It holds for every `P`; that the check runs within an 8 MiB stack assumes
-`P` came from ingress (`Recheck.run`'s precondition). -/
-theorem verifyProgram_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
-    (hpol : c.policy = .plainRc)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (rootId : Src.CId)
-      (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+/-- Soundness of `CompileClaim.verifyProgramRc` under `.zeroRc` policy (covering both
+standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`). -/
+theorem verifyProgramRc_zeroRc_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .zeroRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (rootId : Src.CId) (root : Recheck.Root)
+      (sig : Rt.Sig) (ty : Rt.FoTy),
       c.WellFormed ∧
       P.roots.head? = some (c.target, rootId) ∧
-      Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
-      Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
-      a.roots.head? = some root ∧
-      rootParamsAllNat a.front.src root = true ∧
-      root.ty = some (sig, ty) ∧
-      root.params = c.abiArity ∧
-      Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
-      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
-        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
-        ∀ (i : Nat × List Nat), a.front.Covered cert i →
-          (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
-            (∃ sourceClock value,
-              Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
-                i sourceClock = .ok value ∧
-              a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
-          (¬ a.front.GoesWrong i →
-            ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
-          ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
-              i clock = .timeout) →
-            (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
-              ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource) := by
-  unfold verifyProgram at hver
-  rw [Bool.and_eq_true] at hver
-  rcases hver with ⟨hwf_b, hver⟩
-  have hwf := (checkWellFormed_iff c).mp hwf_b
-  cases hhead : P.roots.head? with
-  | none => simp [hhead] at hver
-  | some pair =>
-    obtain ⟨rootAddr, rootId⟩ := pair
-    simp only [hhead, hpol] at hver
-    split at hver
-    · next htarget =>
-      have htargetEq : rootAddr = c.target := eq_of_beq htarget
-      subst htargetEq
-      cases hcert : Recheck.RcReplay.Cert.ofText certText with
-      | error e => simp [hcert] at hver
-      | ok cert =>
-        simp only [hcert] at hver
-        cases hrun : Recheck.RcReplay.runUnified cfg P cert with
-        | error e => simp [hrun] at hver
-        | ok a =>
-          simp only [hrun] at hver
-          cases hahead : a.roots.head? with
-          | none => simp [hahead] at hver
-          | some root =>
-            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
-            rcases hver with ⟨⟨hrootOk, hparams⟩, hhash⟩
-            unfold checkPlainRcRoot at hrootOk
-            rw [Bool.and_eq_true] at hrootOk
-            rcases hrootOk with ⟨hnatParams, htySome⟩
-            cases hty : root.ty with
-            | none => simp [hty] at htySome
-            | some st =>
-              rcases st with ⟨sig, ty⟩
-              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
-                Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash,
-                fun ns hl => Recheck.RcReplay.Artifact.covered_head_unified hrun hahead hnatParams
-                  (hl.trans hparams.symm), ?_⟩
-              intro D hD
-              exact ⟨Recheck.RcReplay.object_refinesUnified hrun D hD,
-                fun i hi => Recheck.RcReplay.soundUnified hrun D hD i hi⟩
-    · cases hver
-
-/-- End-to-end byte-level soundness of `CompileClaim.verifyBytes` under `.immortal` policy,
-exposing `Recheck.ingress`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
-environment (`Src.KernelFront.accept`, `accept_spec`),
-`Src.Ingress.readConsts` of the records the seeds reach
-(`Src.Ingress.reach`) with the pins of the kernel's admitted table, the
-program read against the kernel's reading (`Recheck.ingress_parts`), canonical relevance over the kernel
-(`Recheck.checkCanonicalRelevance_iff`), `Recheck.front` (`Src.Relevance.Proof.WellAnnotated`),
-and `verifyProgram_immortal_sound`. -/
-theorem verifyBytes_immortal_sound {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
-    (hpol : c.policy = .immortal)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact)
-      (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
-      c.WellFormed ∧
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
-      Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
-      Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
-      Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
-        Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
-        inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
-      Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
-      inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-      (∃ rawHints chosen records rawProg,
-        Src.Hints.ofK1Json equations = .ok rawHints ∧
-        Recheck.selectRoots rawHints.roots (selectTargetRoots cfg equations c.target) = .ok chosen ∧
-        chosen.isEmpty = false ∧
-        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
-          (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
-        Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
-        inp.program = { rawProg with
-          known := Src.Pinned.known
-            { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
-      inp.env.root = c.env ∧
-      inp.env.bindingAddress = c.roleTable ∧
-      inp.program.roots.head? = some (c.target, rootId) ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      Recheck.front cfg inp.program cert = .ok (a.src, a.checked) ∧
-      (∃ table installed,
-        Src.Table.ofCert cfg.table inp.program cert.table = .ok table ∧
-        inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance ∧
-        Src.Relevance.install { inp.program with table } cert.relevance = .ok installed ∧
-        Src.Relevance.check installed cert.relevance = .ok a.checked ∧
-        Src.Relevance.Proof.WellAnnotated installed cert.relevance a.checked ∧
-        a.src = Src.Lazify.run installed a.checked.keys) ∧
-      a.roots.head? = some root ∧
-      rootParamsAllNat a.src root = true ∧
-      root.ty = some (sig, ty) ∧
-      isImmortalViewType sig ty = true ∧
-      root.params = c.abiArity ∧
-      Ixon.Address.blake3Pure a.object = c.elfHash ∧
-      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
-        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
-        ∀ (i : Nat × List Nat), a.front.Covered cert i →
-          (∀ k w, Lang.run (a.linked D) i k = .ok w →
-            (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
-              a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
-          (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
-          ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
-            (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
-              ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
-  | error e => simp [hing] at hver
-  | ok inp =>
-    simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨⟨⟨⟨⟨henv_b, hrole_b⟩, _hseed⟩, hcanonRel⟩, _hdefAsserts⟩, hprog⟩ := hver
-    have henv : inp.env.root = c.env := eq_of_beq henv_b
-    have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
-    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
-      verifyProgram_immortal_sound hpol hprog
-    simp only [checkCertCanonicalRelevance, hpol, hcert] at hcanonRel
-    obtain ⟨table₀, htab₀, hann⟩ :=
-      (Recheck.checkCanonicalRelevance_iff cfg inp cert.table cert.relevance).mp hcanonRel
-    obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
-      Recheck.front_wellAnnotated hfront
-    have htabEq : table₀ = table := by
-      rw [htab₀] at htab
-      cases htab
-      rfl
-    subst htabEq
-    exact ⟨inp, cert, a, rootId, root, sig, ty, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg,
-      henv, hrole, hhead, hcert, hrun, hfront, ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
-      hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩
-
-/-- End-to-end byte-level soundness of `CompileClaim.verifyBytes` under `.zeroRc` policy,
-exposing `Recheck.ingress`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
-environment (`Src.KernelFront.accept`, `accept_spec`),
-`Src.Ingress.readConsts` of the records the seeds reach
-(`Src.Ingress.reach`) with the pins of the kernel's admitted table, the
-program read against the kernel's reading (`Recheck.ingress_parts`), canonical relevance over the kernel
-(`Recheck.checkCanonicalRelevance_iff`), `Recheck.front` (`Src.Relevance.Proof.WellAnnotated`),
-and `verifyProgram_zeroRc_sound`. -/
-theorem verifyBytes_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
-    (hpol : c.policy = .zeroRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact)
-      (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
-      c.WellFormed ∧
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
-      Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
-      Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
-      Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
-        Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
-        inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
-      Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
-      inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-      (∃ rawHints chosen records rawProg,
-        Src.Hints.ofK1Json equations = .ok rawHints ∧
-        Recheck.selectRoots rawHints.roots (selectTargetRoots cfg equations c.target) = .ok chosen ∧
-        chosen.isEmpty = false ∧
-        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
-          (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
-        Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
-        inp.program = { rawProg with
-          known := Src.Pinned.known
-            { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
-      inp.env.root = c.env ∧
-      inp.env.bindingAddress = c.roleTable ∧
-      inp.program.roots.head? = some (c.target, rootId) ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.runWithContracts cfg inp.program cert = .ok a ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      Recheck.front cfg inp.program cert = .ok (a.src, a.checked) ∧
-      (∃ table installed,
-        Src.Table.ofCert cfg.table inp.program cert.table = .ok table ∧
-        inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance ∧
-        Src.Relevance.install { inp.program with table } cert.relevance = .ok installed ∧
-        Src.Relevance.check installed cert.relevance = .ok a.checked ∧
-        Src.Relevance.Proof.WellAnnotated installed cert.relevance a.checked ∧
-        a.src = Src.Lazify.run installed a.checked.keys) ∧
+      rc = .plain cert ∧
+      Recheck.runWithContracts cfg P cert = .ok a ∧
+      Recheck.run cfg P cert = .ok a ∧
+      Recheck.front cfg P cert = .ok (a.src, a.checked) ∧
       Own.Plain.selectRcPolicyForSrc a.src a.front.fir = .zeroRc ∧
       Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
       a.roots.head? = some root ∧
@@ -985,6 +1093,7 @@ theorem verifyBytes_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
       isImmortalViewType sig ty = true ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
@@ -997,85 +1106,113 @@ theorem verifyBytes_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
           (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
           ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
             (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
-              ∃ k failure, Lang.run (a.linked D) i k = .resource failure) := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
-  | error e => simp [hing] at hver
-  | ok inp =>
-    simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨⟨⟨⟨⟨henv_b, hrole_b⟩, _hseed⟩, hcanonRel⟩, _hdefAsserts⟩, hprog⟩ := hver
-    have henv : inp.env.root = c.env := eq_of_beq henv_b
-    have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
-    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
-      hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
-      verifyProgram_zeroRc_sound hpol hprog
-    simp only [checkCertCanonicalRelevance, hpol, hcert] at hcanonRel
-    obtain ⟨table₀, htab₀, hann⟩ :=
-      (Recheck.checkCanonicalRelevance_iff cfg inp cert.table cert.relevance).mp hcanonRel
-    obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
-      Recheck.front_wellAnnotated hfront
-    have htabEq : table₀ = table := by
-      rw [htab₀] at htab
-      cases htab
-      rfl
-    subst htabEq
-    exact ⟨inp, cert, a, rootId, root, sig, ty, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg,
-      henv, hrole, hhead, hcert, hrunC, hrun, hfront, ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
-      hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩
+              ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) ∨
+    (
+      ∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact)
+        (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        c.WellFormed ∧
+        P.roots.head? = some (c.target, rootId) ∧
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOptWithContracts cfg P cert = .ok a ∧
+        Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+        Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+        Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir = .zeroRc ∧
+        Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.base) (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+            (Own.Plain.Program.canonical a.front.fir) ∧
+          Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.base i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) := by
+  cases rc with
+  | plain cert =>
+    obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront, hrcPol, hcheckMap,
+      hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩ :=
+      verifyProgramRc_zeroRc_sound_std hpol hver
+    exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
+      hrcPol, hcheckMap, hahead, hnat, hty, htyOk, hparams, hhash, hisa, hcov, hsem⟩
+  | opt cert =>
+    right
+    unfold verifyProgramRc at hver
+    rw [Bool.and_eq_true] at hver
+    rcases hver with ⟨hwf_b, hver⟩
+    have hwf := (checkWellFormed_iff c).mp hwf_b
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp only [hhead, hpol] at hver
+      split at hver
+      · next htarget =>
+        have htargetEq : rootAddr = c.target := eq_of_beq htarget
+        subst htargetEq
+        cases hrunC : Recheck.OptReplay.runOptWithContracts cfg P cert with
+        | error _ => simp [hrunC] at hver
+        | ok a =>
+          simp only [hrunC] at hver
+          cases hahead : a.roots.head? with
+          | none => simp [hahead] at hver
+          | some root =>
+            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+            rcases hver with ⟨⟨⟨⟨hrootOk, hrcPol⟩, hparams⟩, hhash⟩, hisa⟩
+            unfold checkImmortalRoot at hrootOk
+            rw [Bool.and_eq_true] at hrootOk
+            rcases hrootOk with ⟨hnatParams, htyOk⟩
+            cases hty : root.ty with
+            | none => simp [hty] at htyOk
+            | some st =>
+              rcases st with ⟨sig, ty⟩
+              simp only [hty] at htyOk
+              obtain ⟨hrun, hcheckMap, hownRef⟩ := optRunWithContracts_parts hrunC
+              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl,
+                hrunC, hrun, optRun_front hrun, hrcPol, hcheckMap, hahead, hnatParams,
+                hty, htyOk, hparams, hhash, hisa,
+                fun ns hl => optRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+              intro D hD
+              exact ⟨hownRef, Recheck.OptReplay.runOpt_refines hrun D hD,
+                fun i hi => Recheck.OptReplay.runOpt_sound hrun D hD i hi⟩
+      · cases hver
+  | rc _ | rcOpt _ =>
+    exfalso
+    unfold verifyProgramRc at hver
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp [hhead, hpol] at hver
 
-/-- End-to-end byte-level soundness of `CompileClaim.verifyBytes` under `.plainRc` policy,
-exposing `Recheck.ingress`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
-environment (`Src.KernelFront.accept`, `accept_spec`),
-`Src.Ingress.readConsts` of the records the seeds reach
-(`Src.Ingress.reach`) with the pins of the kernel's admitted table, the
-program read against the kernel's reading (`Recheck.ingress_parts`), canonical relevance over the kernel
-(`Recheck.checkCanonicalRelevance_iff`), `Recheck.front` (`Src.Relevance.Proof.WellAnnotated`),
-and `verifyProgram_plainRc_sound`. -/
-theorem verifyBytes_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+/-- Soundness of `CompileClaim.verifyProgramRc` on a standard certificate
+under `.plainRc` policy. -/
+theorem verifyProgramRc_plainRc_sound_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.RcReplay.Cert}
     (hpol : c.policy = .plainRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact)
-      (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+    (hver : verifyProgramRc cfg P c (.rc cert) = true) :
+    ∃ (a : Recheck.RcReplay.Artifact) (rootId : Src.CId)
+      (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
       c.WellFormed ∧
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
-      Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
-      Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
-      Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
-        Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
-        inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
-      Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
-      inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-      (∃ rawHints chosen records rawProg,
-        Src.Hints.ofK1Json equations = .ok rawHints ∧
-        Recheck.selectRoots rawHints.roots (selectTargetRoots cfg equations c.target) = .ok chosen ∧
-        chosen.isEmpty = false ∧
-        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
-          (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
-        Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
-        inp.program = { rawProg with
-          known := Src.Pinned.known
-            { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
-      inp.env.root = c.env ∧
-      inp.env.bindingAddress = c.roleTable ∧
-      inp.program.roots.head? = some (c.target, rootId) ∧
-      Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
-      Recheck.front cfg inp.program cert.base = .ok (a.front.src, a.front.checked) ∧
-      (∃ table installed,
-        Src.Table.ofCert cfg.table inp.program cert.base.table = .ok table ∧
-        inp.kernel.annotateChecked { inp.program with table } = .ok cert.base.relevance ∧
-        Src.Relevance.install { inp.program with table } cert.base.relevance = .ok installed ∧
-        Src.Relevance.check installed cert.base.relevance = .ok a.front.checked ∧
-        Src.Relevance.Proof.WellAnnotated installed cert.base.relevance a.front.checked ∧
-        a.front.src = Src.Lazify.run installed a.front.checked.keys) ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
+      Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
       a.roots.head? = some root ∧
       rootParamsAllNat a.front.src root = true ∧
       root.ty = some (sig, ty) ∧
       root.params = c.abiArity ∧
       Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
       (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
       ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
         Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
@@ -1091,31 +1228,572 @@ theorem verifyBytes_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
               i clock = .timeout) →
             (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
               ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource) := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+  unfold verifyProgramRc at hver
+  rw [Bool.and_eq_true] at hver
+  rcases hver with ⟨hwf_b, hver⟩
+  have hwf := (checkWellFormed_iff c).mp hwf_b
+  cases hhead : P.roots.head? with
+  | none => simp [hhead] at hver
+  | some pair =>
+    obtain ⟨rootAddr, rootId⟩ := pair
+    simp only [hhead, hpol] at hver
+    split at hver
+    · next htarget =>
+      have htargetEq : rootAddr = c.target := eq_of_beq htarget
+      subst htargetEq
+      cases hrun : Recheck.RcReplay.runUnified cfg P cert with
+      | error _ => simp [hrun] at hver
+      | ok a =>
+        simp only [hrun] at hver
+        cases hahead : a.roots.head? with
+        | none => simp [hahead] at hver
+        | some root =>
+          simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+          rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+          unfold checkPlainRcRoot at hrootOk
+          rw [Bool.and_eq_true] at hrootOk
+          rcases hrootOk with ⟨hnatParams, htySome⟩
+          cases hty : root.ty with
+          | none => simp [hty] at htySome
+          | some st =>
+            rcases st with ⟨sig, ty⟩
+            refine ⟨a, rootId, root, sig, ty, hwf, rfl, rfl,
+              Recheck.RcReplay.runUnified_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
+              fun ns hl => Recheck.RcReplay.Artifact.covered_head_unified hrun hahead hnatParams
+                (hl.trans hparams.symm), ?_⟩
+            intro D hD
+            exact ⟨Recheck.RcReplay.object_refinesUnified hrun D hD,
+              fun i hi => Recheck.RcReplay.soundUnified hrun D hD i hi⟩
+    · cases hver
+
+/-- Soundness of `CompileClaim.verifyProgramRc` under `.plainRc` policy (covering both
+standard `"ixcc/rc-cert/2"` via `RcReplay.soundUnified` and certified `--opt`
+`"ixcc/rc-opt-cert/1"` via `OptReplay.runOpt_rc_sound`). -/
+theorem verifyProgramRc_plainRc_sound {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (rootId : Src.CId)
+      (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+      c.WellFormed ∧
+      P.roots.head? = some (c.target, rootId) ∧
+      rc = .rc cert ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
+      Recheck.front cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
+      a.roots.head? = some root ∧
+      rootParamsAllNat a.front.src root = true ∧
+      root.ty = some (sig, ty) ∧
+      root.params = c.abiArity ∧
+      Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+      Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+      (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+        ∀ (i : Nat × List Nat), a.front.Covered cert i →
+          (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+            (∃ sourceClock value,
+              Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i sourceClock = .ok value ∧
+              a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+          (¬ a.front.GoesWrong i →
+            ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+          ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+              i clock = .timeout) →
+            (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+              ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource)) ∨
+    (
+      ∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+        (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        c.WellFormed ∧
+        P.roots.head? = some (c.target, rootId) ∧
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg P cert = .ok a ∧
+        Recheck.front cfg P cert.rc.base = .ok (a.front.src, a.front.checked) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Xv.Select.programAllowsIsa cfg.requireIsa a.backend.program = true ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.rc (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.rc) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.rc i →
+            (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+              (∃ sourceClock value,
+                Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                  i sourceClock = .ok value ∧
+                a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i →
+              ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+            ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i clock = .timeout) →
+              (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+                ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource)) := by
+  cases rc with
+  | rc cert =>
+    obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead, hnat, hty,
+      hparams, hhash, hisa, hcov, hsem⟩ := verifyProgramRc_plainRc_sound_std hpol hver
+    exact .inl ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+      hnat, hty, hparams, hhash, hisa, hcov, hsem⟩
+  | rcOpt cert =>
+    right
+    unfold verifyProgramRc at hver
+    rw [Bool.and_eq_true] at hver
+    rcases hver with ⟨hwf_b, hver⟩
+    have hwf := (checkWellFormed_iff c).mp hwf_b
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp only [hhead, hpol] at hver
+      split at hver
+      · next htarget =>
+        have htargetEq : rootAddr = c.target := eq_of_beq htarget
+        subst htargetEq
+        cases hrun : Recheck.OptReplay.runOptRc cfg P cert with
+        | error _ => simp [hrun] at hver
+        | ok a =>
+          simp only [hrun] at hver
+          cases hahead : a.roots.head? with
+          | none => simp [hahead] at hver
+          | some root =>
+            simp only [hahead, Bool.and_eq_true, beq_iff_eq] at hver
+            rcases hver with ⟨⟨⟨hrootOk, hparams⟩, hhash⟩, hisa⟩
+            unfold checkPlainRcRoot at hrootOk
+            rw [Bool.and_eq_true] at hrootOk
+            rcases hrootOk with ⟨hnatParams, htySome⟩
+            cases hty : root.ty with
+            | none => simp [hty] at htySome
+            | some st =>
+              rcases st with ⟨sig, ty⟩
+              refine ⟨cert, a, rootId, root, sig, ty, hwf, rfl, rfl, hrun,
+                rcOptRun_front hrun, hahead, hnatParams, hty, hparams, hhash, hisa,
+                fun ns hl => rcOptRun_covered_head hrun hahead hnatParams (hl.trans hparams.symm), ?_⟩
+              intro D hD
+              exact ⟨Recheck.OptReplay.runOpt_rc_refines hrun D hD,
+                fun i hi => Recheck.OptReplay.runOpt_rc_sound hrun D hD i hi⟩
+      · cases hver
+  | plain _ | opt _ =>
+    exfalso
+    unfold verifyProgramRc at hver
+    cases hhead : P.roots.head? with
+    | none => simp [hhead] at hver
+    | some pair =>
+      obtain ⟨rootAddr, rootId⟩ := pair
+      simp [hhead, hpol] at hver
+
+/-- End-to-end byte-level soundness of `CompileClaim.verifyBytesRc` under `.immortal` policy
+(covering both standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`),
+exposing `Recheck.ingressHints`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
+environment (`Src.KernelFront.accept`, `accept_spec`),
+`Src.Ingress.readConsts` of the records the seeds reach
+(`Src.Ingress.reach`) with the pins of the kernel's admitted table, the
+program read against the kernel's reading (`Recheck.ingressHints_parts`), canonical relevance over the kernel
+(`Recheck.checkCanonicalRelevance_iff`), `Recheck.front` (`Src.Relevance.Proof.WellAnnotated`),
+and `verifyProgramRc_immortal_sound`. -/
+theorem verifyBytes_immortal_sound {cfg : Recheck.Config} {envBytes : ByteArray}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .immortal)
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      c.WellFormed ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
+      Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
+      Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
+      Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
+        Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
+        inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
+      Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
+      inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
+      (∃ chosen records rawProg,
+        Recheck.selectRoots hints.roots (selectTargetRootsH cfg hints c.target) = .ok chosen ∧
+        chosen.isEmpty = false ∧
+        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of hints
+          (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
+        Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
+        inp.program = { rawProg with
+          known := Src.Pinned.known
+            { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
+      inp.env.root = c.env ∧
+      inp.env.bindingAddress = c.roleTable ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact)
+          (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        inp.program.roots.head? = some (c.target, rootId) ∧
+        rc = .plain cert ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        Recheck.front cfg inp.program cert = .ok (a.src, a.checked) ∧
+        (∃ table installed,
+          Src.Table.ofCert cfg.table inp.program cert.table = .ok table ∧
+          inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance ∧
+          Src.Relevance.install { inp.program with table } cert.relevance = .ok installed ∧
+          Src.Relevance.check installed cert.relevance = .ok a.checked ∧
+          Src.Relevance.Proof.WellAnnotated installed cert.relevance a.checked ∧
+          a.src = Src.Lazify.run installed a.checked.keys) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.object = c.elfHash ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact)
+          (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        inp.program.roots.head? = some (c.target, rootId) ∧
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        Recheck.front cfg inp.program cert.base = .ok (a.front.src, a.front.checked) ∧
+        (∃ table installed,
+          Src.Table.ofCert cfg.table inp.program cert.base.table = .ok table ∧
+          inp.kernel.annotateChecked { inp.program with table } = .ok cert.base.relevance ∧
+          Src.Relevance.install { inp.program with table } cert.base.relevance = .ok installed ∧
+          Src.Relevance.check installed cert.base.relevance = .ok a.front.checked ∧
+          Src.Relevance.Proof.WellAnnotated installed cert.base.relevance a.front.checked ∧
+          a.front.src = Src.Lazify.run installed a.front.checked.keys) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.base i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure))) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
     obtain ⟨⟨⟨⟨⟨henv_b, hrole_b⟩, _hseed⟩, hcanonRel⟩, _hdefAsserts⟩, hprog⟩ := hver
     have henv : inp.env.root = c.env := eq_of_beq henv_b
     have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
-    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, hparams, hhash, hcov, hsem⟩ :=
-      verifyProgram_plainRc_sound hpol hprog
-    simp only [checkCertCanonicalRelevance, hpol, hcert] at hcanonRel
-    obtain ⟨table₀, htab₀, hann⟩ :=
-      (Recheck.checkCanonicalRelevance_iff cfg inp cert.base.table cert.base.relevance).mp hcanonRel
-    obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
-      Recheck.front_wellAnnotated hfront
-    have htabEq : table₀ = table := by
-      rw [htab₀] at htab
-      cases htab
-      rfl
-    subst htabEq
-    exact ⟨inp, cert, a, rootId, root, sig, ty, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg,
-      henv, hrole, hhead, hcert, hrun, hfront, ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
-      hahead, hnatParams, hty, hparams, hhash, hcov, hsem⟩
+    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rcases verifyProgramRc_immortal_sound hpol hprog with
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ |
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩
+    · obtain ⟨table₀, htab₀, hann⟩ :=
+        (Recheck.checkCanonicalRelevance_iff cfg inp cert.table cert.relevance).mp hcanonRel
+      obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
+        Recheck.front_wellAnnotated hfront
+      have htabEq : table₀ = table := by
+        rw [htab₀] at htab; cases htab; rfl
+      subst htabEq
+      exact ⟨inp, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henv, hrole,
+        .inl ⟨cert, a, rootId, root, sig, ty, hhead, rfl, hrun, hfront,
+          ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
+          hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩⟩
+    · obtain ⟨table₀, htab₀, hann⟩ :=
+        (Recheck.checkCanonicalRelevance_iff cfg inp cert.base.table cert.base.relevance).mp hcanonRel
+      obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
+        Recheck.front_wellAnnotated hfront
+      have htabEq : table₀ = table := by
+        rw [htab₀] at htab; cases htab; rfl
+      subst htabEq
+      exact ⟨inp, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henv, hrole,
+        .inr ⟨cert, a, rootId, root, sig, ty, hhead, rfl, hrun, hfront,
+          ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
+          hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩⟩
+
+/-- End-to-end byte-level soundness of `CompileClaim.verifyBytesRc` under `.zeroRc` policy
+(covering both standard `"ixcc/cert/1"` and certified `--opt` `"ixcc/opt-cert/1"`),
+exposing `Recheck.ingressHints`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
+environment (`Src.KernelFront.accept`, `accept_spec`),
+`Src.Ingress.readConsts` of the records the seeds reach
+(`Src.Ingress.reach`) with the pins of the kernel's admitted table, the
+program read against the kernel's reading (`Recheck.ingressHints_parts`), canonical relevance over the kernel
+(`Recheck.checkCanonicalRelevance_iff`), `Recheck.front` (`Src.Relevance.Proof.WellAnnotated`),
+and `verifyProgramRc_zeroRc_sound`. -/
+theorem verifyBytes_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .zeroRc)
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      c.WellFormed ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
+      Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
+      Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
+      Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
+        Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
+        inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
+      Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
+      inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
+      (∃ chosen records rawProg,
+        Recheck.selectRoots hints.roots (selectTargetRootsH cfg hints c.target) = .ok chosen ∧
+        chosen.isEmpty = false ∧
+        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of hints
+          (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
+        Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
+        inp.program = { rawProg with
+          known := Src.Pinned.known
+            { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
+      inp.env.root = c.env ∧
+      inp.env.bindingAddress = c.roleTable ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact)
+          (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        inp.program.roots.head? = some (c.target, rootId) ∧
+        rc = .plain cert ∧
+        Recheck.runWithContracts cfg inp.program cert = .ok a ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        Recheck.front cfg inp.program cert = .ok (a.src, a.checked) ∧
+        (∃ table installed,
+          Src.Table.ofCert cfg.table inp.program cert.table = .ok table ∧
+          inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance ∧
+          Src.Relevance.install { inp.program with table } cert.relevance = .ok installed ∧
+          Src.Relevance.check installed cert.relevance = .ok a.checked ∧
+          Src.Relevance.Proof.WellAnnotated installed cert.relevance a.checked ∧
+          a.src = Src.Lazify.run installed a.checked.keys) ∧
+        Own.Plain.selectRcPolicyForSrc a.src a.front.fir = .zeroRc ∧
+        Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.object = c.elfHash ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert) (⟨a.src, a.checked⟩ : CheckedProgram)
+            (Own.Plain.Program.canonical a.fir) ∧
+          Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.src, a.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure)) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact)
+          (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        inp.program.roots.head? = some (c.target, rootId) ∧
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOptWithContracts cfg inp.program cert = .ok a ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        Recheck.front cfg inp.program cert.base = .ok (a.front.src, a.front.checked) ∧
+        (∃ table installed,
+          Src.Table.ofCert cfg.table inp.program cert.base.table = .ok table ∧
+          inp.kernel.annotateChecked { inp.program with table } = .ok cert.base.relevance ∧
+          Src.Relevance.install { inp.program with table } cert.base.relevance = .ok installed ∧
+          Src.Relevance.check installed cert.base.relevance = .ok a.front.checked ∧
+          Src.Relevance.Proof.WellAnnotated installed cert.base.relevance a.front.checked ∧
+          a.front.src = Src.Lazify.run installed a.front.checked.keys) ∧
+        Own.Plain.selectRcPolicyForSrc a.front.src a.front.fir = .zeroRc ∧
+        Own.Plain.checkContractPlainMap a.front.fir (Own.Plain.Program.canonical a.front.fir).bodies = true ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        isImmortalViewType sig ty = true ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.base) (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+            (Own.Plain.Program.canonical a.front.fir) ∧
+          Sem.RefinesOn (a.front.Covered cert.base) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.base i →
+            (∀ k w, Lang.run (a.linked D) i k = .ok w →
+              (∃ k' v, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k' = .ok v ∧
+                a.front.view i.1 (Lang.obs v) = some w) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i → ∀ k, ¬ (Lang.run (a.linked D) i k).GoesWrong) ∧
+            ((∀ k, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram) i k = .timeout) →
+              (∀ k, Lang.run (a.linked D) i k = .timeout) ∨
+                ∃ k failure, Lang.run (a.linked D) i k = .resource failure))) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
+  | error e => simp [hing] at hver
+  | ok inp =>
+    simp only [hing, Bool.and_eq_true] at hver
+    obtain ⟨⟨⟨⟨⟨henv_b, hrole_b⟩, _hseed⟩, hcanonRel⟩, _hdefAsserts⟩, hprog⟩ := hver
+    have henv : inp.env.root = c.env := eq_of_beq henv_b
+    have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
+    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rcases verifyProgramRc_zeroRc_sound hpol hprog with
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ |
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩
+    · obtain ⟨table₀, htab₀, hann⟩ :=
+        (Recheck.checkCanonicalRelevance_iff cfg inp cert.table cert.relevance).mp hcanonRel
+      obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
+        Recheck.front_wellAnnotated hfront
+      have htabEq : table₀ = table := by
+        rw [htab₀] at htab; cases htab; rfl
+      subst htabEq
+      exact ⟨inp, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henv, hrole,
+        .inl ⟨cert, a, rootId, root, sig, ty, hhead, rfl, hrunC, hrun, hfront,
+          ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
+          hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩⟩
+    · obtain ⟨table₀, htab₀, hann⟩ :=
+        (Recheck.checkCanonicalRelevance_iff cfg inp cert.base.table cert.base.relevance).mp hcanonRel
+      obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
+        Recheck.front_wellAnnotated hfront
+      have htabEq : table₀ = table := by
+        rw [htab₀] at htab; cases htab; rfl
+      subst htabEq
+      exact ⟨inp, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henv, hrole,
+        .inr ⟨cert, a, rootId, root, sig, ty, hhead, rfl, hrunC, hrun, hfront,
+          ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
+          hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩⟩
+
+/-- End-to-end byte-level soundness of `CompileClaim.verifyBytesRc` under `.plainRc` policy
+(covering both standard `"ixcc/rc-cert/2"` and certified `--opt` `"ixcc/rc-opt-cert/1"`),
+exposing `Recheck.ingressHints`, `Ixon.V3.decodeAnonymousEnv`, the certified kernel's acceptance of the whole
+environment (`Src.KernelFront.accept`, `accept_spec`),
+`Src.Ingress.readConsts` of the records the seeds reach
+(`Src.Ingress.reach`) with the pins of the kernel's admitted table, the
+program read against the kernel's reading (`Recheck.ingressHints_parts`), canonical relevance over the kernel
+(`Recheck.checkCanonicalRelevance_iff`), `Recheck.front` (`Src.Relevance.Proof.WellAnnotated`),
+and `verifyProgramRc_plainRc_sound`. -/
+theorem verifyBytes_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      c.WellFormed ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
+      Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
+      Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
+      Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
+        Src.KernelFront.hash inp.kernel.acc.binding inp.kernel.acc.limits inp.kernel.acc.records
+        inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
+      Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
+      inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
+      (∃ chosen records rawProg,
+        Recheck.selectRoots hints.roots (selectTargetRootsH cfg hints c.target) = .ok chosen ∧
+        chosen.isEmpty = false ∧
+        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of hints
+          (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
+        Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
+        inp.program = { rawProg with
+          known := Src.Pinned.known
+            { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } }) ∧
+      inp.env.root = c.env ∧
+      inp.env.bindingAddress = c.roleTable ∧
+      ((∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact)
+          (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        inp.program.roots.head? = some (c.target, rootId) ∧
+        rc = .rc cert ∧
+        Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
+        Recheck.front cfg inp.program cert.base = .ok (a.front.src, a.front.checked) ∧
+        (∃ table installed,
+          Src.Table.ofCert cfg.table inp.program cert.base.table = .ok table ∧
+          inp.kernel.annotateChecked { inp.program with table } = .ok cert.base.relevance ∧
+          Src.Relevance.install { inp.program with table } cert.base.relevance = .ok installed ∧
+          Src.Relevance.check installed cert.base.relevance = .ok a.front.checked ∧
+          Src.Relevance.Proof.WellAnnotated installed cert.base.relevance a.front.checked ∧
+          a.front.src = Src.Lazify.run installed a.front.checked.keys) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert i →
+            (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+              (∃ sourceClock value,
+                Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                  i sourceClock = .ok value ∧
+                a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i →
+              ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+            ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i clock = .timeout) →
+              (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+                ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource)) ∨
+       (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+          (rootId : Src.CId) (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
+        inp.program.roots.head? = some (c.target, rootId) ∧
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg inp.program cert = .ok a ∧
+        Recheck.front cfg inp.program cert.rc.base = .ok (a.front.src, a.front.checked) ∧
+        (∃ table installed,
+          Src.Table.ofCert cfg.table inp.program cert.rc.base.table = .ok table ∧
+          inp.kernel.annotateChecked { inp.program with table } = .ok cert.rc.base.relevance ∧
+          Src.Relevance.install { inp.program with table } cert.rc.base.relevance = .ok installed ∧
+          Src.Relevance.check installed cert.rc.base.relevance = .ok a.front.checked ∧
+          Src.Relevance.Proof.WellAnnotated installed cert.rc.base.relevance a.front.checked ∧
+          a.front.src = Src.Lazify.run installed a.front.checked.keys) ∧
+        a.roots.head? = some root ∧
+        rootParamsAllNat a.front.src root = true ∧
+        root.ty = some (sig, ty) ∧
+        root.params = c.abiArity ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        (∀ ns : List Nat, ns.length = c.abiArity → a.front.Covered cert.rc (0, ns)) ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Sem.RefinesOn (a.front.Covered cert.rc) a.front.source (a.linked D) ∧
+          ∀ (i : Nat × List Nat), a.front.Covered cert.rc i →
+            (∀ clock output, Lang.run (a.linked D) i clock = .ok output →
+              (∃ sourceClock value,
+                Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                  i sourceClock = .ok value ∧
+                a.front.view i.1 (Lang.obs value) = some output) ∨ a.front.GoesWrong i) ∧
+            (¬ a.front.GoesWrong i →
+              ∀ clock, ¬ (Lang.run (a.linked D) i clock).GoesWrong) ∧
+            ((∀ clock, Lang.run (⟨a.front.src, a.front.checked⟩ : CheckedProgram)
+                i clock = .timeout) →
+              (∀ clock, Lang.run (a.linked D) i clock = .timeout) ∨
+                ∃ clock resource, Lang.run (a.linked D) i clock = .resource resource))) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
+  | error e => simp [hing] at hver
+  | ok inp =>
+    simp only [hing, Bool.and_eq_true] at hver
+    obtain ⟨⟨⟨⟨⟨henv_b, hrole_b⟩, _hseed⟩, hcanonRel⟩, _hdefAsserts⟩, hprog⟩ := hver
+    have henv : inp.env.root = c.env := eq_of_beq henv_b
+    have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
+    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rcases verifyProgramRc_plainRc_sound hpol hprog with
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ |
+      ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, hparams, hhash, -, hcov, hsem⟩
+    · obtain ⟨table₀, htab₀, hann⟩ :=
+        (Recheck.checkCanonicalRelevance_iff cfg inp cert.base.table cert.base.relevance).mp hcanonRel
+      obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
+        Recheck.front_wellAnnotated hfront
+      have htabEq : table₀ = table := by
+        rw [htab₀] at htab; cases htab; rfl
+      subst htabEq
+      exact ⟨inp, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henv, hrole,
+        .inl ⟨cert, a, rootId, root, sig, ty, hhead, rfl, hrun, hfront,
+          ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
+          hahead, hnatParams, hty, hparams, hhash, hcov, hsem⟩⟩
+    · obtain ⟨table₀, htab₀, hann⟩ :=
+        (Recheck.checkCanonicalRelevance_iff cfg inp cert.rc.base.table cert.rc.base.relevance).mp hcanonRel
+      obtain ⟨table, installed, htab, hinst, hchk, hwa, hlaz⟩ :=
+        Recheck.front_wellAnnotated hfront
+      have htabEq : table₀ = table := by
+        rw [htab₀] at htab; cases htab; rfl
+      subst htabEq
+      exact ⟨inp, hwf, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henv, hrole,
+        .inr ⟨cert, a, rootId, root, sig, ty, hhead, rfl, hrun, hfront,
+          ⟨table₀, installed, htab₀, hann, hinst, hchk, hwa, hlaz⟩,
+          hahead, hnatParams, hty, hparams, hhash, hcov, hsem⟩⟩
 
 
 /-! ## The view's rejections at the claim's root
@@ -1125,170 +1803,274 @@ so the last case of `a.front.GoesWrong` (the view rejects the result) happens
 there only when the result is not of the root's result shape
 (`Recheck.RootWrongOffShape`, `Recheck.Artifact.goesWrong_immortalRoot`). On
 the shape view the same guarantees hold, and its last case is exactly a
-result off the shape (`Recheck.ShapeClaim`, `verifyProgram_immortal_shape`
+result off the shape (`Recheck.ShapeClaim`, `verifyProgramRc_immortal_shape`
 and its `.zeroRc` and `verifyBytes` forms). -/
 
-/-- Under `.immortal`, `verifyProgram`'s artifact goes wrong at the claim's
-root only off the root's result shape. -/
-theorem verifyProgram_immortal_rootShape {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-- Standard-certificate root-shape guarantee under `.immortal`. -/
+theorem verifyProgramRc_immortal_rootShape_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
     (hpol : c.policy = .immortal)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.Cert.ofText certText = .ok cert ∧
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
+    ∃ (a : Recheck.Artifact) (root : Recheck.Root),
       Recheck.run cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
-  obtain ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, hview, -⟩ :=
-    verifyProgram_immortal_sound hpol hver
+  obtain ⟨a, _, root, sig, ty, _, _, hrun, _, hahead, hnat, hty, hview, -⟩ :=
+    verifyProgramRc_immortal_sound_std hpol hver
   have hok : checkImmortalRoot a.src root = true := by
     simp [checkImmortalRoot, hnat, hty, hview]
-  exact ⟨cert, a, root, hcert, hrun, hahead, hok,
+  exact ⟨a, root, hrun, hahead, hok,
     Recheck.Artifact.goesWrong_immortalRoot hrun hahead hok⟩
 
-/-- Under `.zeroRc`, `verifyProgram`'s artifact goes wrong at the claim's
-root only off the root's result shape. -/
-theorem verifyProgram_zeroRc_rootShape {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-- Under `.immortal`, `verifyProgramRc`'s artifact (standard or certified `--opt`) goes wrong
+at the claim's root only off the root's result shape. -/
+theorem verifyProgramRc_immortal_rootShape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .immortal)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+      rc = .plain cert ∧
+      Recheck.run cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkImmortalRoot a.src root = true ∧
+      Recheck.RootWrongOffShape a root) ∨
+    (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+      rc = .opt cert ∧
+      Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkImmortalRoot a.front.src root = true ∧
+      OptRootWrongOffShape a root) := by
+  rcases verifyProgramRc_immortal_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, hview, -⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, hview, -⟩
+  · have hok : checkImmortalRoot a.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok,
+      Recheck.Artifact.goesWrong_immortalRoot hrun hahead hok⟩
+  · have hok : checkImmortalRoot a.front.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok,
+      optRun_goesWrong_immortalRoot hrun hahead hok⟩
+
+/-- Standard-certificate root-shape guarantee under `.zeroRc`. -/
+theorem verifyProgramRc_zeroRc_rootShape_std {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {cert : Recheck.Cert}
     (hpol : c.policy = .zeroRc)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.Cert.ofText certText = .ok cert ∧
+    (hver : verifyProgramRc cfg P c (.plain cert) = true) :
+    ∃ (a : Recheck.Artifact) (root : Recheck.Root),
       Recheck.run cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
-  obtain ⟨cert, a, _, root, sig, ty, _, _, hcert, _, hrun, _, _, _, hahead, hnat, hty, hview, -⟩ :=
-    verifyProgram_zeroRc_sound hpol hver
+  obtain ⟨a, _, root, sig, ty, _, _, _, hrun, _, _, _, hahead, hnat, hty, hview, -⟩ :=
+    verifyProgramRc_zeroRc_sound_std hpol hver
   have hok : checkImmortalRoot a.src root = true := by
     simp [checkImmortalRoot, hnat, hty, hview]
-  exact ⟨cert, a, root, hcert, hrun, hahead, hok,
+  exact ⟨a, root, hrun, hahead, hok,
     Recheck.Artifact.goesWrong_immortalRoot hrun hahead hok⟩
 
-/-- Under `.immortal`, `verifyBytes`'s artifact (on the ingested program) goes
+/-- Under `.zeroRc`, `verifyProgramRc`'s artifact (standard or certified `--opt`) goes wrong
+at the claim's root only off the root's result shape. -/
+theorem verifyProgramRc_zeroRc_rootShape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .zeroRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+      rc = .plain cert ∧
+      Recheck.run cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkImmortalRoot a.src root = true ∧
+      Recheck.RootWrongOffShape a root) ∨
+    (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+      rc = .opt cert ∧
+      Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkImmortalRoot a.front.src root = true ∧
+      OptRootWrongOffShape a root) := by
+  rcases verifyProgramRc_zeroRc_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, _, hrun, _, _, _, hahead, hnat, hty, hview, -⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, _, hrun, _, _, _, hahead, hnat, hty, hview, -⟩
+  · have hok : checkImmortalRoot a.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok,
+      Recheck.Artifact.goesWrong_immortalRoot hrun hahead hok⟩
+  · have hok : checkImmortalRoot a.front.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok,
+      optRun_goesWrong_immortalRoot hrun hahead hok⟩
+
+/-- Under `.immortal`, `verifyBytesRc`'s artifact (on the ingested program) goes
 wrong at the claim's root only off the root's result shape. -/
 theorem verifyBytes_immortal_rootShape {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .immortal)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      checkImmortalRoot a.src root = true ∧
-      Recheck.RootWrongOffShape a root := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+        rc = .plain cert ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.src root = true ∧
+        Recheck.RootWrongOffShape a root) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.front.src root = true ∧
+        OptRootWrongOffShape a root)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨cert, a, root, h⟩ := verifyProgram_immortal_rootShape hpol hver.2
-    exact ⟨inp, cert, a, root, rfl, h⟩
+    exact ⟨inp, rfl, verifyProgramRc_immortal_rootShape hpol hver.2⟩
 
-/-- Under `.zeroRc`, `verifyBytes`'s artifact (on the ingested program) goes
+/-- Under `.zeroRc`, `verifyBytesRc`'s artifact (on the ingested program) goes
 wrong at the claim's root only off the root's result shape. -/
 theorem verifyBytes_zeroRc_rootShape {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .zeroRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      checkImmortalRoot a.src root = true ∧
-      Recheck.RootWrongOffShape a root := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+        rc = .plain cert ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.src root = true ∧
+        Recheck.RootWrongOffShape a root) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.front.src root = true ∧
+        OptRootWrongOffShape a root)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨cert, a, root, h⟩ := verifyProgram_zeroRc_rootShape hpol hver.2
-    exact ⟨inp, cert, a, root, rfl, h⟩
+    exact ⟨inp, rfl, verifyProgramRc_zeroRc_rootShape hpol hver.2⟩
 
-/-- Under `.immortal`, `verifyProgram`'s artifact has the shape-view
-guarantees at the claim's root, for every driver the object's text admits. -/
-theorem verifyProgram_immortal_shape {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-- Under `.immortal`, `verifyProgramRc`'s artifact (standard or certified `--opt`) has
+the shape-view guarantees at the claim's root, for every driver the object's text admits. -/
+theorem verifyProgramRc_immortal_shape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .immortal)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.Cert.ofText certText = .ok cert ∧
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+      rc = .plain cert ∧
       Recheck.run cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkImmortalRoot a.src root = true ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D := by
-  obtain ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, hview, -, -, -, hsem⟩ :=
-    verifyProgram_immortal_sound hpol hver
-  have hok : checkImmortalRoot a.src root = true := by
-    simp [checkImmortalRoot, hnat, hty, hview]
-  exact ⟨cert, a, root, hcert, hrun, hahead, hok, fun D hD =>
-    Recheck.Artifact.shapeClaim hrun hahead hok D fun ns hcv =>
-      ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) ∨
+    (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+      rc = .opt cert ∧
+      Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkImmortalRoot a.front.src root = true ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D) := by
+  rcases verifyProgramRc_immortal_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩
+  · have hok : checkImmortalRoot a.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok, fun D hD =>
+      Recheck.Artifact.shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
+  · have hok : checkImmortalRoot a.front.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok, fun D hD =>
+      optRun_shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
 
-/-- Under `.zeroRc`, `verifyProgram`'s artifact has the shape-view
-guarantees at the claim's root, for every driver the object's text admits. -/
-theorem verifyProgram_zeroRc_shape {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-- Under `.zeroRc`, `verifyProgramRc`'s artifact (standard or certified `--opt`) has
+the shape-view guarantees at the claim's root, for every driver the object's text admits. -/
+theorem verifyProgramRc_zeroRc_shape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .zeroRc)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.Cert.ofText certText = .ok cert ∧
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+      rc = .plain cert ∧
       Recheck.run cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkImmortalRoot a.src root = true ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D := by
-  obtain ⟨cert, a, _, root, sig, ty, _, _, hcert, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -,
-    hsem⟩ := verifyProgram_zeroRc_sound hpol hver
-  have hok : checkImmortalRoot a.src root = true := by
-    simp [checkImmortalRoot, hnat, hty, hview]
-  exact ⟨cert, a, root, hcert, hrun, hahead, hok, fun D hD =>
-    Recheck.Artifact.shapeClaim hrun hahead hok D fun ns hcv =>
-      ⟨((hsem D hD).2.2 (0, ns) hcv).1, ((hsem D hD).2.2 (0, ns) hcv).2.1⟩⟩
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) ∨
+    (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+      rc = .opt cert ∧
+      Recheck.OptReplay.runOpt cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkImmortalRoot a.front.src root = true ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D) := by
+  rcases verifyProgramRc_zeroRc_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, _, hrun, _, _, _, hahead, hnat, hty, hview, -, -, -, -, hsem⟩
+  · have hok : checkImmortalRoot a.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok, fun D hD =>
+      Recheck.Artifact.shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2.2 (0, ns) hcv).1, ((hsem D hD).2.2 (0, ns) hcv).2.1⟩⟩
+  · have hok : checkImmortalRoot a.front.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok, fun D hD =>
+      optRun_shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2.2 (0, ns) hcv).1, ((hsem D hD).2.2 (0, ns) hcv).2.1⟩⟩
 
-/-- Under `.immortal`, `verifyBytes`'s artifact (on the ingested program) has
+/-- Under `.immortal`, `verifyBytesRc`'s artifact (on the ingested program) has
 the shape-view guarantees at the claim's root. -/
 theorem verifyBytes_immortal_shape {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .immortal)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      checkImmortalRoot a.src root = true ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+        rc = .plain cert ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.front.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨cert, a, root, h⟩ := verifyProgram_immortal_shape hpol hver.2
-    exact ⟨inp, cert, a, root, rfl, h⟩
+    exact ⟨inp, rfl, verifyProgramRc_immortal_shape hpol hver.2⟩
 
-/-- Under `.zeroRc`, `verifyBytes`'s artifact (on the ingested program) has
+/-- Under `.zeroRc`, `verifyBytesRc`'s artifact (on the ingested program) has
 the shape-view guarantees at the claim's root. -/
 theorem verifyBytes_zeroRc_shape {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .zeroRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      checkImmortalRoot a.src root = true ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+        rc = .plain cert ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkImmortalRoot a.front.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨cert, a, root, h⟩ := verifyProgram_zeroRc_shape hpol hver.2
-    exact ⟨inp, cert, a, root, rfl, h⟩
+    exact ⟨inp, rfl, verifyProgramRc_zeroRc_shape hpol hver.2⟩
 
 /-! ## The view's rejections at a plain-RC claim's root
 
@@ -1297,88 +2079,150 @@ case of the plain-RC `GoesWrong` (the view rejects the result) happens there
 only when the result is not of the root's plain-RC shape: the constructor
 trees of its declared first-order type, or its `ResultShape` for a root
 returning the pinned `Nat` or `Bool` (`Recheck.RcReplay.RootWrongOffPlainShape`,
-`Recheck.RcReplay.Artifact.goesWrong_plainRoot`). -/
+`Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified`). -/
 
-/-- Under `.plainRc`, `verifyProgram`'s artifact goes wrong at the claim's
-root only off the root's plain-RC shape. -/
-theorem verifyProgram_plainRc_rootShape {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
+/-- Under `.plainRc`, `verifyProgramRc`'s artifact (standard or certified `--opt`) goes wrong
+at the claim's root only off the root's plain-RC shape. -/
+theorem verifyProgramRc_plainRc_rootShape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .plainRc)
-    (hver : verifyProgram cfg P c certText = true) :
-    ∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
-      Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+      rc = .rc cert ∧
       Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkPlainRcRoot a.front.src root = true ∧
-      Recheck.RcReplay.RootWrongOffPlainShape a root := by
-  obtain ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, -⟩ :=
-    verifyProgram_plainRc_sound hpol hver
-  have hok : checkPlainRcRoot a.front.src root = true := by
-    simp [checkPlainRcRoot, hnat, hty]
-  exact ⟨cert, a, root, hcert, hrun, hahead, hok,
-    Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified hrun hahead hok⟩
-
-/-- Under `.plainRc`, `verifyBytes`'s artifact (on the ingested program) goes
-wrong at the claim's root only off the root's plain-RC shape. -/
-theorem verifyBytes_plainRc_rootShape {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
-    (hpol : c.policy = .plainRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
-    ∃ (inp : Recheck.Input) (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact)
-      (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
+      Recheck.RcReplay.RootWrongOffPlainShape a root) ∨
+    (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact) (root : Recheck.Root),
+      rc = .rcOpt cert ∧
+      Recheck.OptReplay.runOptRc cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       checkPlainRcRoot a.front.src root = true ∧
-      Recheck.RcReplay.RootWrongOffPlainShape a root := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+      RcOptRootWrongOffPlainShape a root) := by
+  rcases verifyProgramRc_plainRc_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, -⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, -⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok,
+      Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified hrun hahead hok⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok,
+      rcOptRun_goesWrong_plainRoot hrun hahead hok⟩
+
+/-- Under `.plainRc`, `verifyBytesRc`'s artifact (on the ingested program) goes
+wrong at the claim's root only off the root's plain-RC shape. -/
+theorem verifyBytes_plainRc_rootShape {cfg : Recheck.Config} {envBytes : ByteArray}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+        rc = .rc cert ∧
+        Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkPlainRcRoot a.front.src root = true ∧
+        Recheck.RcReplay.RootWrongOffPlainShape a root) ∨
+       (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact) (root : Recheck.Root),
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkPlainRcRoot a.front.src root = true ∧
+        RcOptRootWrongOffPlainShape a root)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨cert, a, root, h⟩ := verifyProgram_plainRc_rootShape hpol hver.2
-    exact ⟨inp, cert, a, root, rfl, h⟩
+    exact ⟨inp, rfl, verifyProgramRc_plainRc_rootShape hpol hver.2⟩
+
+/-- Under `.plainRc`, `verifyProgramRc`'s artifact (standard or certified `--opt`) has the
+shape guarantees at the claim's root (`Recheck.RcReplay.ShapeClaim`), for every driver the
+object's text admits. -/
+theorem verifyProgramRc_plainRc_shape {cfg : Recheck.Config} {P : Src.Program}
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyProgramRc cfg P c rc = true) :
+    (∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+      rc = .rc cert ∧
+      Recheck.RcReplay.runUnified cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkPlainRcRoot a.front.src root = true ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+        Recheck.RcReplay.ShapeClaim a cert root D) ∨
+    (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+      (root : Recheck.Root),
+      rc = .rcOpt cert ∧
+      Recheck.OptReplay.runOptRc cfg P cert = .ok a ∧
+      a.roots.head? = some root ∧
+      checkPlainRcRoot a.front.src root = true ∧
+      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → RcOptShapeClaim a cert root D) := by
+  rcases verifyProgramRc_plainRc_sound hpol hver with
+    ⟨cert, a, _, root, sig, ty, _, _, hcert, hrun, _, hahead, hnat, hty, -⟩ |
+    ⟨cert, a, _, root, sig, ty, _, _, hoc, hrun, _, hahead, hnat, hty, -, -, -, -, hsem⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hok,
+      Recheck.RcReplay.Artifact.shapeClaim_unified hrun hahead hok⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hok, fun D hD =>
+      rcOptRun_shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
+
+/-- Under `.plainRc`, `verifyBytesRc`'s artifact (on the ingested program) has the shape
+guarantees at the claim's root. -/
+theorem verifyBytesRc_plainRc_shape {cfg : Recheck.Config} {envBytes : ByteArray}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hpol : c.policy = .plainRc)
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
+    ∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+        rc = .rc cert ∧
+        Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkPlainRcRoot a.front.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size →
+          Recheck.RcReplay.ShapeClaim a cert root D) ∨
+       (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact)
+          (root : Recheck.Root),
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        checkPlainRcRoot a.front.src root = true ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → RcOptShapeClaim a cert root D)) := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
+  | error e => simp [hing] at hver
+  | ok inp =>
+    simp only [hing, Bool.and_eq_true] at hver
+    exact ⟨inp, rfl, verifyProgramRc_plainRc_shape hpol hver.2⟩
 
 /-! ## `KF-4` + `SP-0` Seed-Closure Logical Kernel Soundness & `FE-4` Checked Program Verification -/
 
-private theorem checkCertSeedClosure_isOk {inp : Recheck.Input} {target : Ixon.Address}
-    {policy : CompilePolicy} {certText : String}
-    {limits : Ix.Kernel.Admission.Limits}
-    (h : (checkCertSeedClosure inp target policy certText limits).isOk = true) :
-    ∃ (tc : Src.Table.TableCert) (cl : ClosureAccepted inp target tc limits),
-      tableCertOfText policy certText = .ok tc ∧
-      checkSeedClosure inp target tc limits = .ok cl := by
-  have hstep : ∀ (r1 : Except String Src.Table.TableCert)
-      (f : (tc : Src.Table.TableCert) → Except String (ClosureAccepted inp target tc limits)),
-      (do let tc ← r1
-          let acc ← f tc
-          pure (⟨tc, acc⟩ : Σ t, ClosureAccepted inp target t limits)).isOk = true →
-      ∃ (tc : Src.Table.TableCert) (cl : ClosureAccepted inp target tc limits),
-        r1 = .ok tc ∧ f tc = .ok cl := by
-    intro r1 f hr
-    cases r1 with
-    | error e => cases hr
-    | ok tc =>
-      change (Except.bind (f tc)
-        (fun acc => Except.ok (⟨tc, acc⟩ : Σ t, ClosureAccepted inp target t limits))).isOk = true at hr
-      cases hft : f tc with
-      | error e => rw [hft] at hr; cases hr
-      | ok cl => exact ⟨tc, cl, rfl, hft⟩
-  exact hstep (tableCertOfText policy certText) (fun tc => checkSeedClosure inp target tc limits) h
+private theorem checkSeedClosure_isOk {inp : Recheck.Input} {target : Ixon.Address}
+    {tc : Src.Table.TableCert} {limits : Ix.Kernel.Admission.Limits}
+    (h : (checkSeedClosure inp target tc limits).isOk = true) :
+    ∃ cl : ClosureAccepted inp target tc limits, checkSeedClosure inp target tc limits = .ok cl := by
+  cases hcl : checkSeedClosure inp target tc limits with
+  | error e => rw [hcl] at h; cases h
+  | ok cl => exact ⟨cl, rfl⟩
 
-/-- `verifyBytes` enforces `KF-4` + `SP-0`: the exact seed closure
+/-- `verifyBytesRc` enforces `KF-4` + `SP-0`: the exact seed closure
 `S = {c.target} ∪ theorems(table)` is accepted by the pure logical certified
 kernel entry `Ix.Kernel.Admission.checkBytes` under committed `preludeFor` and
 committed `defaultBinding`, the artifact role table is an exact restriction of
 `defaultTable`, and `N5` `checkClosureModes` passes on the logical environment. -/
 theorem verifyBytes_kf4_closure {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
     ∃ (inp : Recheck.Input) (tc : Src.Table.TableCert)
       (cl : ClosureAccepted inp c.target tc Src.KernelFront.defaultLimits),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      tableCertOfText c.policy certText = .ok tc ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      rc.table = tc ∧
       checkSeedClosure inp c.target tc Src.KernelFront.defaultLimits = .ok cl ∧
       Ix.Kernel.Admission.defaultBinding = .ok cl.defBinding ∧
       Ix.Kernel.Admission.admitBinding Src.KernelFront.hash cl.defBinding = .ok cl.defTable ∧
@@ -1388,53 +2232,50 @@ theorem verifyBytes_kf4_closure {cfg : Recheck.Config} {envBytes : ByteArray}
       cl.seeds[0]? = some (Src.KernelFront.kaddr c.target) ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
-  unfold verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok () := by
+  unfold verifyBytesRc at hver
+  cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
   | error e => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true] at hver
-    obtain ⟨tc, cl, htc, hsc⟩ := checkCertSeedClosure_isOk hver.1.1.1.2
-    exact ⟨inp, tc, cl, rfl, htc, hsc, cl.defaultBind, cl.admittedDefTable,
+    obtain ⟨⟨⟨⟨⟨-, -⟩, hcl_b⟩, -⟩, -⟩, -⟩ := hver
+    obtain ⟨cl, hcl⟩ := checkSeedClosure_isOk hcl_b
+    exact ⟨inp, rc.table, cl, rfl, rfl, hcl, cl.defaultBind, cl.admittedDefTable,
       cl.tableRestricted, cl.preludeOk, cl.seedsOk, cl.seedTarget, cl.accepted, cl.modesOk⟩
 
-/-- `verifyBytes` succeeds iff there is a `KernelAccepted` witness for the same
-`envBytes` and `equations` on which `verifyProgramChecked` succeeds (`FE-4`). -/
+/-- `verifyBytesRc` succeeds iff there is a `KernelAccepted` witness for the same
+`envBytes` and `hints` on which `verifyProgramChecked` succeeds (`FE-4`). -/
 theorem verifyBytes_iff_kernelAccepted {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String} :
-    verifyBytes cfg envBytes equations c certText = true ↔
-      ∃ (inp : Recheck.Input) (hk : KernelAccepted cfg inp.program c certText),
-        hk.envBytes = envBytes ∧ hk.equations = equations ∧
-        verifyProgramChecked cfg inp.program c certText hk = true := by
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert} :
+    verifyBytesRc cfg envBytes hints c rc = true ↔
+      ∃ (inp : Recheck.Input) (hk : KernelAccepted cfg inp.program c rc),
+        hk.envBytes = envBytes ∧ hk.hints = hints ∧
+        verifyProgramChecked cfg inp.program c rc hk = true := by
   constructor
   · intro hver
-    unfold verifyBytes at hver
-    cases hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) with
+    unfold verifyBytesRc at hver
+    cases hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) with
     | error e => simp [hing] at hver
     | ok inp =>
       simp only [hing, Bool.and_eq_true] at hver
       obtain ⟨⟨⟨⟨⟨henv_b, hrole_b⟩, hcl_b⟩, hrel⟩, hass⟩, hprog⟩ := hver
-      cases hcl : checkCertSeedClosure inp c.target c.policy certText with
-      | error e => simp [hcl, Except.isOk, Except.toBool] at hcl_b
-      | ok pair =>
-        rcases pair with ⟨tc, cl⟩
-        exact ⟨inp, {
-          envBytes, equations, inp
-          ingressOk := hing
-          progEq := rfl
-          envEq := eq_of_beq henv_b
-          roleEq := eq_of_beq hrole_b
-          tableCert := tc
-          closure := cl
-          closureOk := hcl
-          canonRel := hrel
-          defAsserts := hass
-        }, rfl, rfl, hprog⟩
-  · rintro ⟨inp, hk, henvB, heqJ, hprog⟩
-    unfold verifyBytes
-    dsimp only
-    have hing : Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok hk.inp := by
-      rw [← henvB, ← heqJ]
+      obtain ⟨cl, hcl⟩ := checkSeedClosure_isOk hcl_b
+      exact ⟨inp, {
+        envBytes, hints, inp
+        ingressOk := hing
+        progEq := rfl
+        envEq := eq_of_beq henv_b
+        roleEq := eq_of_beq hrole_b
+        closure := cl
+        closureOk := hcl
+        canonRel := hrel
+        defAsserts := hass
+      }, rfl, rfl, hprog⟩
+  · rintro ⟨inp, hk, henvB, hhints, hprog⟩
+    unfold verifyBytesRc
+    have hing : Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok hk.inp := by
+      rw [← henvB, ← hhints]
       exact hk.ingressOk
     rw [hing]
     simp only [hk.envEq, hk.roleEq, hk.closureOk, Except.isOk, hk.canonRel, hk.defAsserts,
@@ -1443,135 +2284,177 @@ theorem verifyBytes_iff_kernelAccepted {cfg : Recheck.Config} {envBytes : ByteAr
     exact hprog
 
 /-- Any `KernelAccepted` witness + `verifyProgramChecked = true` directly implies
-`verifyBytes = true` on `hk.envBytes` and `hk.equations`, together with pure
+`verifyBytesRc = true` on `hk.envBytes` and `hk.hints`, together with pure
 logical `KF-4` seed-closure kernel acceptance (`Ix.Kernel.Admission.checkBytes`
 under committed `preludeFor` and `defaultBinding`, `tableRestrictsDefault`, and
 `N5` `checkClosureModes`). -/
 theorem verifyProgramChecked_sound {cfg : Recheck.Config} {P : Src.Program}
-    {c : CompileClaim} {certText : String}
-    (hk : KernelAccepted cfg P c certText)
-    (hver : verifyProgramChecked cfg P c certText hk = true) :
+    {c : CompileClaim} {rc : Recheck.RouteCert}
+    (hk : KernelAccepted cfg P c rc)
+    (hver : verifyProgramChecked cfg P c rc hk = true) :
     Ix.Kernel.Admission.checkBytes Src.KernelFront.hash hk.closure.defBinding
       Src.KernelFront.defaultLimits hk.closure.records hk.closure.blobs
       hk.closure.hints.lookup = .ok hk.closure.env ∧
     tableRestrictsDefault hk.inp.kernel.acc.table hk.closure.defTable = true ∧
     checkClosureModes hk.closure.defTable hk.closure.pre hk.closure.env
-      hk.closure.constants hk.closure.blobs = .ok () ∧
-    verifyBytes cfg hk.envBytes hk.equations c certText = true := by
+      hk.closure.constants hk.closure.blobs (Recheck.modeCheckEqns hk.inp.hints) = .ok () ∧
+    verifyBytesRc cfg hk.envBytes hk.hints c rc = true := by
   refine ⟨hk.closure.accepted, hk.closure.tableRestricted, hk.closure.modesOk, ?_⟩
-  unfold verifyBytes
-  dsimp only
+  unfold verifyBytesRc
   rw [hk.ingressOk]
   simp only [hk.envEq, hk.roleEq, hk.closureOk, Except.isOk, hk.canonRel, hk.defAsserts,
     beq_self_eq_true, Bool.and_true, Bool.true_and]
   rw [hk.progEq]
   exact hver
 
-/-- `verifyBytes` under `.immortal` policy enforces BOTH `verifyBytes_immortal_sound`
-and pure logical `KF-4` + `SP-0` seed-closure kernel acceptance (`Ix.Kernel.Admission.checkBytes`
-under committed `preludeFor` and committed `defaultBinding`, `tableRestrictsDefault`,
-and `N5` `checkClosureModes`). -/
+/-- `verifyBytesRc` under `.immortal` policy enforces BOTH `verifyBytes_immortal_sound`
+(standard or certified `--opt`) and pure logical `KF-4` + `SP-0` seed-closure kernel acceptance
+(`Ix.Kernel.Admission.checkBytes` under committed `preludeFor` and committed `defaultBinding`,
+`tableRestrictsDefault`, and `N5` `checkClosureModes`). -/
 theorem verifyBytes_kf4_immortal_sound {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .immortal)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
     (∃ (inp : Recheck.Input) (tc : Src.Table.TableCert)
         (cl : ClosureAccepted inp c.target tc Src.KernelFront.defaultLimits),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      tableCertOfText c.policy certText = .ok tc ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      rc.table = tc ∧
       Ix.Kernel.Admission.defaultBinding = .ok cl.defBinding ∧
       Ix.Kernel.Admission.admitBinding Src.KernelFront.hash cl.defBinding = .ok cl.defTable ∧
       tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       Ix.Kernel.Reader.preludeFor cl.defTable = .ok cl.pre ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
-    (∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.run cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      Ixon.Address.blake3Pure a.object = c.elfHash ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) := by
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
+    (∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+        rc = .plain cert ∧
+        Recheck.run cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        Ixon.Address.blake3Pure a.object = c.elfHash ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D))) := by
   obtain ⟨inp, tc, cl, hing, htc, _, hdb, hadm, hrest, hpre, _, _, hchk, hmod⟩ :=
     verifyBytes_kf4_closure hver
-  obtain ⟨inp2, cert, a, rootId, root, sig, ty, _, hing2, _, _, _, _, _, _, _, _, _, _, hcert, hrun,
-    _, _, hahead, hnat, hty, hview, _, hhash, _, hsem⟩ := verifyBytes_immortal_sound hpol hver
-  have hok : checkImmortalRoot a.src root = true := by
-    simp [checkImmortalRoot, hnat, hty, hview]
-  exact ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩,
-    ⟨inp2, cert, a, root, hing2, hcert, hrun, hahead, hhash, fun D hD =>
+  obtain ⟨inp2, _, hing2, _, _, _, _, _, _, _, _, _, hbranch⟩ := verifyBytes_immortal_sound hpol hver
+  refine ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩, ⟨inp2, hing2, ?_⟩⟩
+  rcases hbranch with
+    ⟨cert, a, _, root, sig, ty, _, hcert, hrun, _, _, hahead, hnat, hty, hview, _, hhash, _, hsem⟩ |
+    ⟨cert, a, _, root, sig, ty, _, hoc, hrun, _, _, hahead, hnat, hty, hview, _, hhash, _, hsem⟩
+  · have hok : checkImmortalRoot a.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hhash, fun D hD =>
       Recheck.Artifact.shapeClaim hrun hahead hok D fun ns hcv =>
-        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩⟩
+        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
+  · have hok : checkImmortalRoot a.front.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hhash, fun D hD =>
+      optRun_shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2 (0, ns) hcv).1, ((hsem D hD).2 (0, ns) hcv).2.1⟩⟩
 
-/-- `verifyBytes` under `.zeroRc` policy enforces BOTH `verifyBytes_zeroRc_sound`
-and pure logical `KF-4` + `SP-0` seed-closure kernel acceptance. -/
+/-- `verifyBytesRc` under `.zeroRc` policy enforces BOTH `verifyBytes_zeroRc_sound`
+(standard or certified `--opt`) and pure logical `KF-4` + `SP-0` seed-closure kernel acceptance. -/
 theorem verifyBytes_kf4_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .zeroRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
     (∃ (inp : Recheck.Input) (tc : Src.Table.TableCert)
         (cl : ClosureAccepted inp c.target tc Src.KernelFront.defaultLimits),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      tableCertOfText c.policy certText = .ok tc ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      rc.table = tc ∧
       Ix.Kernel.Admission.defaultBinding = .ok cl.defBinding ∧
       Ix.Kernel.Admission.admitBinding Src.KernelFront.hash cl.defBinding = .ok cl.defTable ∧
       tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       Ix.Kernel.Reader.preludeFor cl.defTable = .ok cl.pre ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
-    (∃ (inp : Recheck.Input) (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.Cert.ofText certText = .ok cert ∧
-      Recheck.runWithContracts cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      Ixon.Address.blake3Pure a.object = c.elfHash ∧
-      ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) := by
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
+    (∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
+        rc = .plain cert ∧
+        Recheck.runWithContracts cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        Ixon.Address.blake3Pure a.object = c.elfHash ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → Recheck.ShapeClaim a cert root D) ∨
+       (∃ (cert : Recheck.OptReplay.OptReplayCert) (a : Recheck.OptReplay.OptArtifact) (root : Recheck.Root),
+        rc = .opt cert ∧
+        Recheck.OptReplay.runOptWithContracts cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        ∀ (D : X86.Driver), D.Ok a.backend.encoded.text.size → OptShapeClaim a cert root D))) := by
   obtain ⟨inp, tc, cl, hing, htc, _, hdb, hadm, hrest, hpre, _, _, hchk, hmod⟩ :=
     verifyBytes_kf4_closure hver
-  obtain ⟨inp2, cert, a, rootId, root, sig, ty, _, hing2, _, _, _, _, _, _, _, _, _, _, hcert, hrunC,
-    hrun, _, _, _, _, hahead, hnat, hty, hview, _, hhash, _, hsem⟩ := verifyBytes_zeroRc_sound hpol hver
-  have hok : checkImmortalRoot a.src root = true := by
-    simp [checkImmortalRoot, hnat, hty, hview]
-  exact ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩,
-    ⟨inp2, cert, a, root, hing2, hcert, hrunC, hahead, hhash, fun D hD =>
+  obtain ⟨inp2, _, hing2, _, _, _, _, _, _, _, _, _, hbranch⟩ := verifyBytes_zeroRc_sound hpol hver
+  refine ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩, ⟨inp2, hing2, ?_⟩⟩
+  rcases hbranch with
+    ⟨cert, a, _, root, sig, ty, _, hcert, hrunC, hrun, _, _, _, _, hahead, hnat, hty, hview, _, hhash, _, hsem⟩ |
+    ⟨cert, a, _, root, sig, ty, _, hoc, hrunC, hrun, _, _, _, _, hahead, hnat, hty, hview, _, hhash, _, hsem⟩
+  · have hok : checkImmortalRoot a.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inl ⟨cert, a, root, hcert, hrunC, hahead, hhash, fun D hD =>
       Recheck.Artifact.shapeClaim hrun hahead hok D fun ns hcv =>
-        ⟨((hsem D hD).2.2 (0, ns) hcv).1, ((hsem D hD).2.2 (0, ns) hcv).2.1⟩⟩⟩
+        ⟨((hsem D hD).2.2 (0, ns) hcv).1, ((hsem D hD).2.2 (0, ns) hcv).2.1⟩⟩
+  · have hok : checkImmortalRoot a.front.src root = true := by
+      simp [checkImmortalRoot, hnat, hty, hview]
+    exact .inr ⟨cert, a, root, hoc, hrunC, hahead, hhash, fun D hD =>
+      optRun_shapeClaim hrun hahead hok D fun ns hcv =>
+        ⟨((hsem D hD).2.2 (0, ns) hcv).1, ((hsem D hD).2.2 (0, ns) hcv).2.1⟩⟩
 
-/-- `verifyBytes` under `.plainRc` policy enforces BOTH `verifyBytes_plainRc_sound`
-and pure logical `KF-4` + `SP-0` seed-closure kernel acceptance. -/
+/-- `verifyBytesRc` under `.plainRc` policy enforces BOTH `verifyBytes_plainRc_sound`
+(standard or certified `--opt`) and pure logical `KF-4` + `SP-0` seed-closure kernel acceptance. -/
 theorem verifyBytes_kf4_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
-    {equations : Lean.Json} {c : CompileClaim} {certText : String}
+    {hints : Src.Hints} {c : CompileClaim} {rc : Recheck.RouteCert}
     (hpol : c.policy = .plainRc)
-    (hver : verifyBytes cfg envBytes equations c certText = true) :
+    (hver : verifyBytesRc cfg envBytes hints c rc = true) :
     (∃ (inp : Recheck.Input) (tc : Src.Table.TableCert)
         (cl : ClosureAccepted inp c.target tc Src.KernelFront.defaultLimits),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      tableCertOfText c.policy certText = .ok tc ∧
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      rc.table = tc ∧
       Ix.Kernel.Admission.defaultBinding = .ok cl.defBinding ∧
       Ix.Kernel.Admission.admitBinding Src.KernelFront.hash cl.defBinding = .ok cl.defTable ∧
       tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       Ix.Kernel.Reader.preludeFor cl.defTable = .ok cl.pre ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
-    (∃ (inp : Recheck.Input) (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact)
-        (root : Recheck.Root),
-      Recheck.ingress envBytes equations (selectTargetRoots cfg equations c.target) = .ok inp ∧
-      Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
-      Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
-      Recheck.RcReplay.RootWrongOffPlainShape a root) := by
+      checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+        (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
+    (∃ (inp : Recheck.Input),
+      Recheck.ingressHints envBytes hints (selectTargetRootsH cfg hints c.target) = .ok inp ∧
+      ((∃ (cert : Recheck.RcReplay.Cert) (a : Recheck.RcReplay.Artifact) (root : Recheck.Root),
+        rc = .rc cert ∧
+        Recheck.RcReplay.runUnified cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        Recheck.RcReplay.RootWrongOffPlainShape a root) ∨
+       (∃ (cert : Recheck.OptReplay.RcOptReplayCert) (a : Recheck.OptReplay.RcOptArtifact) (root : Recheck.Root),
+        rc = .rcOpt cert ∧
+        Recheck.OptReplay.runOptRc cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        Ixon.Address.blake3Pure a.backend.object = c.elfHash ∧
+        RcOptRootWrongOffPlainShape a root))) := by
   obtain ⟨inp, tc, cl, hing, htc, _, hdb, hadm, hrest, hpre, _, _, hchk, hmod⟩ :=
     verifyBytes_kf4_closure hver
-  obtain ⟨inp2, cert, a, rootId, root, sig, ty, _, hing2, _, _, _, _, _, _, _, _, _, _, hcert, hrun,
-    _, _, hahead, hnat, hty, _, hhash, _, _⟩ := verifyBytes_plainRc_sound hpol hver
-  have hok : checkPlainRcRoot a.front.src root = true := by
-    simp [checkPlainRcRoot, hnat, hty]
-  exact ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩,
-    ⟨inp2, cert, a, root, hing2, hcert, hrun, hahead, hhash,
-      Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified hrun hahead hok⟩⟩
+  obtain ⟨inp2, _, hing2, _, _, _, _, _, _, _, _, _, hbranch⟩ := verifyBytes_plainRc_sound hpol hver
+  refine ⟨⟨inp, tc, cl, hing, htc, hdb, hadm, hrest, hpre, hchk, hmod⟩, ⟨inp2, hing2, ?_⟩⟩
+  rcases hbranch with
+    ⟨cert, a, _, root, sig, ty, _, hcert, hrun, _, _, hahead, hnat, hty, _, hhash, _, _⟩ |
+    ⟨cert, a, _, root, sig, ty, _, hoc, hrun, _, _, hahead, hnat, hty, _, hhash, _, _⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inl ⟨cert, a, root, hcert, hrun, hahead, hhash,
+      Recheck.RcReplay.Artifact.goesWrong_plainRoot_unified hrun hahead hok⟩
+  · have hok : checkPlainRcRoot a.front.src root = true := by
+      simp [checkPlainRcRoot, hnat, hty]
+    exact .inr ⟨cert, a, root, hoc, hrun, hahead, hhash,
+      rcOptRun_goesWrong_plainRoot hrun hahead hok⟩
 
 end IxCC.CompileClaim

@@ -438,7 +438,7 @@ theorem infoWithSigs_sound {t : Term} {gi : GInfo} {kinds : List Kind}
   dsimp only at h
   cases hcond : (gi.tele == ms && gi.sigs.length == ms.length)
   · simp [hcond, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  · simp only [hcond, Bool.not_true, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h
+  · simp only [hcond, ↓reduceIte, pure, Except.pure] at h
     have ⟨htele, hslen⟩ := Bool.and_eq_true_iff.1 hcond
     have htele : gi.tele = ms := beq_iff_eq.1 htele
     have hslen : gi.sigs.length = ms.length := beq_iff_eq.1 hslen
@@ -451,13 +451,13 @@ theorem infoWithSigs_sound {t : Term} {gi : GInfo} {kinds : List Kind}
       dsimp only at hf
       cases m with
       | strict =>
-        simp only [List.getD_eq_getElem?_getD, List.isEmpty_iff, pure,
+        simp only [List.getD_eq_getElem?_getD, List.isEmpty_iff,
           throw, throwThe, MonadExceptOf.throw] at hf
         split at hf
         · cases hf; exact ⟨fun _ => hy, fun h => Mode.noConfusion h⟩
         · cases hf
       | name =>
-        simp only [List.getD_eq_getElem?_getD, pure,
+        simp only [List.getD_eq_getElem?_getD,
           throw, throwThe, MonadExceptOf.throw] at hf
         split at hf
         · next hall =>
@@ -489,7 +489,7 @@ theorem infoWithSigs_sound {t : Term} {gi : GInfo} {kinds : List Kind}
         rw [hgs, hy]
         cases m with
         | strict =>
-          simp only [List.getD_eq_getElem?_getD, List.isEmpty_iff, pure,
+          simp only [List.getD_eq_getElem?_getD, List.isEmpty_iff,
             throw, throwThe, MonadExceptOf.throw] at hf
           split at hf
           · next hemp =>
@@ -497,7 +497,7 @@ theorem infoWithSigs_sound {t : Term} {gi : GInfo} {kinds : List Kind}
             simpa [List.getD_eq_getElem?_getD] using hemp
           · cases hf
         | name =>
-          simp only [List.getD_eq_getElem?_getD, pure,
+          simp only [List.getD_eq_getElem?_getD,
             throw, throwThe, MonadExceptOf.throw] at hf
           split at hf
           · cases hf; rfl

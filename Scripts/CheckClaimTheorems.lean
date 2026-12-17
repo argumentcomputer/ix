@@ -131,7 +131,7 @@ private def preface : String :=
   "A runnable predicate stays open unless this index identifies a check for that exact instance.\n" ++
   "* **open (local)** applies inside a result branch or after a witness has been supplied. " ++
   "The local names refer to that branch. Existential outputs and facts inside a bad event are not inputs.\n" ++
-  "* **CI** means discharged by [CheckIxvmFir](../Scripts/CheckIxvmFir.sh) in the IxCCAiur job " ++
+  "* **CI** means discharged by [CheckIxvmFir](../Scripts/CheckIxvmFirDriver.lean) in the IxCCAiur job " ++
   "for the linked program reconstructed from the pinned closure and equations only. " ++
   "It stays open for any other linked value.\n\n" ++
   "Read the Lean declaration for the conclusion, definitions, branch structure and implicit arguments " ++

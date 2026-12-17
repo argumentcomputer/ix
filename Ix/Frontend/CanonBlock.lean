@@ -166,8 +166,10 @@ def canonValidContractCode (kind code : Nat) : Bool :=
 
 def canonReadContractOrderKeyLoop :
     List (Ix.Name × Ix.DataValue) → Option Nat → Option Nat → Option Nat → Option Nat
-  | [], some 4, some k, some c =>
-    if canonValidContractCode k c then some (Nat.add (Nat.mul k 64) c) else none
+  | [], some ver, some k, some c =>
+    if Nat.beq ver 4 && canonValidContractCode k c then
+      some (Nat.add (Nat.mul k 64) c)
+    else none
   | [], _, _, _ => none
   | (nm, val) :: rest, ver?, kind?, code? =>
     match val with
@@ -267,7 +269,13 @@ def compareExprGo (c : CanonCmpCtx) (xl yl : List Ix.Name) : Nat → Ix.Expr →
             | _ => ⟨true, .eq⟩
           | .lit a _ =>
             match y with
-            | .lit b _ => ⟨true, compare a b⟩
+            | .lit b _ =>
+              let ord := match a, b with
+                | .natVal n1, .natVal n2 => natCmpPure n1 n2
+                | .natVal _, .strVal _ => .lt
+                | .strVal _, .natVal _ => .gt
+                | .strVal s1, .strVal s2 => strCmpPure s1 s2
+              ⟨true, ord⟩
             | _ => ⟨true, .eq⟩
           | .fvar fx _ =>
             match y with

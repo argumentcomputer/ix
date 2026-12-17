@@ -9,17 +9,20 @@ A loop in the shape the plain-RC route gives IxMP's kernels: it reads `src[i]` (
 and bounds test to a trap) and writes `dst.set i acc` (empty-array test, then the erased `set`'s
 guard `i < 2·size dst + 1` on tagged values, whose false arm skips the store):
 
-1. `TagUnswitch` versions it on the two tags; `GuardPeel.produce` then peels one iteration and
-   versions the copy on `n ≤ 2·size dst + 1`; the trusted checker `checkProgramWithPlan` accepts
-   the result with the plan the producer ships, the default inference (`Lir.Opt.check`) does
-   not (which is why the plan is shipped), the result is well formed, its fast loop has no set
+1. `TagUnswitch` versions it on the two tags; `GuardPeel.peelFunc` on that unswitch (without
+   `TagUnswitch.peelAndBceFastLoops`) peels one iteration and versions the copy on
+   `n ≤ 2·size dst + 1`; the trusted checker `checkProgramWithPlan` accepts
+   the result with the plan the producer ships (whether the default inference `Lir.Opt.check`
+   also does is printed), the result is well formed, its fast loop has no set
    guard left, and `Lir.eval` agrees with the source on every input (in bounds, `n` past the
-   length of `dst` with the no-op `set`s, empty loops, a trap);
+   length of `dst` with the no-op `set`s, empty loops, a trap); the live unswitch
+   (`unswitchFunc`, whose `peelAndBceFastLoops` peels the fast loop itself) leaves no more guards,
+   so `GuardPeel.produce` ships no plan for this loop;
 2. three wrong variants — the version guard dropped, compared the wrong way round, and the
    `2^58` guard dropped — are rejected by the trusted checker (with the shipped plan and with a
    re-inferred one); the first is shown wrong by evaluation (it stores past `dst`'s length);
 3. a loop whose `set` writes into an array other than the one it guards is left unchanged;
-4. the stage of `Lir.Opt.run` (`runLoopVersion`) keeps the producer's function, and the proved
+4. the stage of `Lir.Opt.run` (`runLoopVersion`) keeps the live unswitch's function, and the proved
    jump coalescing after it (`mergeJumpPassLoop` on the changed functions) removes relay blocks
    with `Lir.eval` still agreeing.
 -/
@@ -158,15 +161,19 @@ def run : IO Unit := do
   need p.wellFormed s!"the source loop is well formed: {p.check}"
   let F := p.funcs[0]!
   -- 1. fires, and the shipped plan is accepted by the trusted checker
-  let q := TagUnswitch.unswitchProgram p
-  need (q != p) "the tag unswitch fires first"
-  let (r, plan?) := GuardPeel.produce p
-  let some plan := plan? | throw (IO.userError "GuardPeel test failed: the producer fires and ships a plan")
-  let H := r.funcs[0]!
+  -- the tag unswitch without its own peel of the fast loops (`TagUnswitch.peelAndBceFastLoops`)
+  let G0 := gvnFunc (TagUnswitch.unswitchLoops (2 * F.blocks.size + TagUnswitch.maxGrowth) id
+    (TagUnswitch.loopHeaders F) F)
+  need (G0 != F) "the tag unswitch fires first"
+  let q : Program := { p with funcs := #[G0] }
+  let some (H, pl) := GuardPeel.peelFunc F G0
+    | throw (IO.userError "GuardPeel test failed: the producer fires on the unswitched loop")
+  let r : Program := { p with funcs := #[H] }
+  let plan : ProgPlan := { funcs := #[some pl] }
   need (r != q) "the peel changes the unswitched program"
   need r.wellFormed s!"the peeled program is well formed: {r.check}"
   need (checkProgramWithPlan p r plan) "checkProgramWithPlan accepts it with the shipped plan"
-  need (!Lir.Opt.check p r) "the default inference alone does not find the plan (hence it is shipped)"
+  let defaultFinds := Lir.Opt.check p r
   need (checkFuncWithPlan F H (inferFuncPlanAllDefs F H)) "checkFuncWithPlan accepts it with inferFuncPlanAllDefs"
   need ((r.funcs[0]!.blocks.filter fun blk => is58Guard blk.term).size == 1) "one `lim < 2^58` guard"
   need ((r.funcs[0]!.blocks.filter fun blk => isVersionGuard blk.term).size == 1) "one version guard"
@@ -178,7 +185,17 @@ def run : IO Unit := do
   need ((H.blocks.filter isRingGuard).size == 1 && (H.blocks.filter isRingGuard8).size == 1)
     "one pair of ring-gap guards"
   need (evalDigests p inputs == evalDigests r inputs) "Lir.eval agrees on every input"
-  IO.println s!"  [ok] fires after the tag unswitch: {F.blocks.size} → {q.funcs[0]!.blocks.size} → {H.blocks.size} blocks, shipped plan accepted, eval parity on {inputs.length} inputs"
+  IO.println s!"  [ok] fires after the tag unswitch: {F.blocks.size} → {q.funcs[0]!.blocks.size} → {H.blocks.size} blocks, shipped plan accepted (the default inference alone: {defaultFinds}), eval parity on {inputs.length} inputs"
+  -- the live unswitch peels the fast loop itself: it leaves as many set guards and loads of src's
+  -- length as the peel above (none in its fast loop), so `GuardPeel.produce` ships no plan
+  let u := TagUnswitch.unswitchProgram p
+  let U := u.funcs[0]!
+  need (setGuards U == setGuards H && lenLoads 12 U == lenLoads 12 H)
+    s!"the live unswitch's fast loop has no set guard nor load of src's length ({setGuards U}, {lenLoads 12 U} vs {setGuards H}, {lenLoads 12 H})"
+  need ((GuardPeel.produce p).2.isNone && (GuardPeel.produce p).1 == u)
+    "after the live unswitch's own peel, GuardPeel.produce finds nothing to peel"
+  need (evalDigests p inputs == evalDigests u inputs) "Lir.eval agrees with the live unswitch"
+  IO.println s!"  [ok] the live unswitch peels the fast loop itself: {U.blocks.size} blocks, GuardPeel.produce ships no plan"
   -- 2. wrong variants are rejected by the trusted checker
   let dropped := mutateTerm r isVersionGuard dropBr
   need (dropped != r) "mutant 1 built"
@@ -214,7 +231,7 @@ def run : IO Unit := do
   let v := runLoopVersion p
   need (v != p) "runLoopVersion versions the loop"
   need v.wellFormed s!"runLoopVersion's result is well formed: {v.check}"
-  need (v.funcs[0]! == H) "runLoopVersion keeps the producer's function (validated with its plan)"
+  need (v.funcs[0]! == U) "runLoopVersion keeps the live unswitch's function"
   let m := mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p v) v
   need m.wellFormed s!"the coalesced program is well formed: {m.check}"
   need (m.funcs[0]!.blocks.size ≤ v.funcs[0]!.blocks.size) "the jump coalescing does not grow the peeled function"

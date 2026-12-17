@@ -1086,7 +1086,13 @@ noncomputable def pins : Src.Pins :=
                 ((IxCC.Src.Width.w64, IxCC.Src.WordOp.convert (IxCC.Src.Width.w16)),
                  32107717534752838817514804924373142436595669940418023140707389649743829915865),
                 ((IxCC.Src.Width.w64, IxCC.Src.WordOp.convert (IxCC.Src.Width.w32)),
-                 73761687896304547640818327011323738133649889845289614876445600774419830825751)] }
+                 73761687896304547640818327011323738133649889845289614876445600774419830825751)],
+    arrayMk := some 88354334050592068040975585719891567025463967148766364007612333126208423133890,
+    listNil := some 78144223609962262869946902272382779126640667754894946896733562793077007456506,
+    listCons := some 45140276721172388641291068418751653276196116319034113079904195434552284283307,
+    prodMk := some 108483926022475061630569580089949251518934267196064675005307468354957511306063,
+    stringOfByteArray := some 55815176860648517157233704884605976585510561007380539828932426959308894092319,
+    byteArrayMk := some 55913662823411481190063516850231251334401784889239999606637930149393567465161 }
 
 /-- The hints `ingressRootsAdmitted` forms for the target alone. -/
 noncomputable def hints : Src.Hints :=
@@ -1095,20 +1101,20 @@ noncomputable def hints : Src.Hints :=
 /-- The target is a record (`ingressAdmitted`'s first step). -/
 noncomputable def pContains : Bool := env.consts.contains FibCompile.target
 
-/-- The proposals discovered (6 natively). -/
-noncomputable def pDiscover : Bool := (Src.AutoHints.discover env pins).size == 6
+/-- The proposals discovered (3 natively). -/
+noncomputable def pDiscover : Bool := (Src.AutoHints.discover env pins).size == 3
 
-/-- The records the walk reaches (75 natively). -/
+/-- The records the walk reaches (73 natively). -/
 noncomputable def pReach : Bool :=
   match Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins) with
-  | .ok rs => rs.size == 75
+  | .ok rs => rs.size == 73
   | .error _ => false
 
-/-- The program read from them (67 constants natively). -/
+/-- The program read from them (65 constants natively). -/
 noncomputable def pRead : Bool :=
   match Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins) with
   | .ok rs => match Src.Ingress.readConsts env rs #[FibCompile.target] with
-    | .ok p => p.size == 67
+    | .ok p => p.size == 65
     | .error _ => false
   | .error _ => false
 

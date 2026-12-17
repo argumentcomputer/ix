@@ -165,7 +165,7 @@ def verifyEp1AiurV3
     if expectedKeyPolicy == 0 && pinVerified then "Pinned VK : "
     else if expectedKeyPolicy == 0 then "Unchecked : UNVERIFIED pin (--dev-keys / no pin checked) "
     else "Dev VK    : UNPINNED development key (--dev-keys) "
-  return s!"Endpoint 1 Native Fp^3 Aiur STARK Shrinker (--stark-128 / Protocol v6, {expectedHops}-hop, {loweringName}, compact-v1)\n\
+  return s!"Endpoint 1 Native Fp^3 Aiur STARK Shrinker (--mode stark / Protocol v6, {expectedHops}-hop, {loweringName}, compact-v1)\n\
     \x20 Verifier  : Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned (zero Rust STARK FFI, stage_1_pinning=1)\n\
     \x20 Circuits  : Lean-compiled Aiur ({summary.activeCircuits}/{totalCircuits} circuits active)\n\
     \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor\n\

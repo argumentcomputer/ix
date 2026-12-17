@@ -41,7 +41,7 @@ documents (see [Planned extensions](#planned-extensions)).
   it can be tested differentially before and alongside its proofs.
 - **No new axioms.** Public theorems use only `propext`, `Classical.choice`
   and `Quot.sound`, each with an exact fence; theorems that mention ingress or
-  the producer (`verifyBytes_*_sound`, `Compiler.compile_sound`, …) also show
+  the producer (`verifyBytes_*_sound`, `Compiler.compileHints_sound`, …) also show
   the existing native Blake3 evaluation axiom, recorded in the trust ledger
   ([compile boundary](compile-boundary.md)). Runtime services, the ISA model
   and build inputs are recorded in the trust ledger.
@@ -249,10 +249,10 @@ on three specification assumptions in the
   (`x86-v0-elf-writer`);
 - SrcEval is the source's meaning (stage 2 is not proved).
 
-The separate `Recheck.compiled_sound` theorem now derives those same stage-1
+The separate `Recheck.compileHints_sound` theorem now derives those same stage-1
 guarantees from success of the actual byte-input `Recheck.compile`.
 `compile_parts` retains the exact ingress/producer/replay chain, and
-`compile_bytes` identifies the emitted bytes with its checked object. These
+`compileHints_bytes` identifies the emitted bytes with its checked object. These
 statements expose the existing native BLAKE3 dependency through ingress and the
 relevance producer; their exact fences are separate from the standard-axiom
 replay fences. The source remains the artifact's checked Src program. Pure
@@ -467,7 +467,7 @@ soon as it passes one of these fixed budgets
 | `Anf.maxStepWork` | the walk work of one inline or shrink step, over all its walks | 45,000,000 | 17,054,513 | 2.6× |
 | `Specialize.maxWork` | the work charged for the call sites a specialisation step examines | 67,108,864 | 5,028,389 | 13× |
 | `Specialize.maxNodes` | the nodes of the specialisations those sites may build | 1,048,576 | 3,316 | 316× |
-| `Anf.maxCapturedWork` | the captured tokens a plain-RC ownership certificate makes the ownership checker take (`Own.Plain.Certificate.capturedWork`: at each jump the target join's captured list, at each join declaration its own), at certificate admission, before the checker runs | 1,048,576 | 1,925 (`Machines.fibMain`, canonical placement; heap stage 2's survey, not `tests-corpus`'s); the test input `fixtures/rc/budget` sits at the boundary: `fanUnder` 1,044,352 (admitted; its plain-RC certificate is within the text limits, nesting 410 and 51,379,451 bytes (54,727,677 before 2026-11-13's `succBle` rule), since its roots call the fan functions in parts of two: in four parts it nested 2,208 deep and `check-cert` refused it), `fanOver` 1,049,600 (refused) | 545× |
+| `Anf.maxCapturedWork` | the captured tokens a plain-RC ownership certificate makes the ownership checker take (`Own.Plain.Certificate.capturedWork`: at each jump the target join's captured list, at each join declaration its own), at certificate admission, before the checker runs | 1,048,576 | 1,925 (`Machines.fibMain`, canonical placement; heap stage 2's survey, not `tests-corpus`'s); the test input `fixtures/rc/budget` sits at the boundary: `fanUnder` 1,044,352 (admitted; its plain-RC certificate is within the text limits, nesting 410 and 51,379,451 bytes (54,727,677 before 2026-11-13's `succBle` rule), since its roots call the fan functions in parts of two: in four parts it nested 2,208 deep and `check-cert` refused it), `fanOver` 1,049,600 (past this base; admission allows the base plus `Anf.capturedWorkPerNode` = 256 per source node, `Own.Plain.Certificate.capturedBudget`, a bound linear in the program) | 545× |
 | `Anf.maxParamTotal` | the parameters of a program's functions and of the join points their bodies declare (`Own.Plain.Certificate.paramTotal`), which cost no Anf node, while the source-domain check and the ownership checker walk each one; checked first at plain-RC certificate admission, before the certificate is decoded, and in `Recheck.runWithContracts` before its domain check (one run of the check takes under a second at the limit, the plain-RC verifier's steps from Fir about 4.7 s). Past it, `--rc on`, and `check-cert` or `--cert` with a plain-RC certificate, refuse with `cert: own.plain: own.cert.params: …` (the total and the limit), no object (exit 1 for `--rc on`, a decline; exit 3 for a given certificate, a rejection); `--rc auto` compiles under the immortal policy and prints that reason on its `rc policy:` line; `--rc off` and a zero-RC certificate are not affected (the immortal route runs no domain check). The producer is not expected to reach it from an artifact (an argument from the code, not a proof: [roadmap, "Hardening"](roadmap.md#hardening)), so only a certificate made by hand, one that skips the `prune` step, gets past the other limits with more. It does not bound the relevance check against the canonical annotator (Stage A, which runs on the source first; linear in the parameters since 2026-11-13, about 2 s at the limit), the plain-RC back end's per-function term (`Xv.Validate`, no pass over the whole state at a call since 2026-11-13; its parameters' distinctness check and the per-edge binding stay superlinear), the layout's function-count term (`Backend.lay`, linear in the functions and call sites since 2026-11-13) or the RC policy selection (linear in the function count since 2026-11-13); each is measured in the roadmap | 1,048,576 | 240 (`Closures.stateLoop`; the benchmark closures 386, `const_fold`; heap stage 2's survey, not `tests-corpus`'s) | 4,369× (2,716× over the benchmark closures) |
 
 The committed values are `tests-corpus`'s survey of every committed program
@@ -543,8 +543,8 @@ back through that reader before the verifier runs on it (`Cert.readBack`), and
 limits apply to what the compiler writes exactly as to what it is given. A
 refusal names its limit and the value measured on the whole text. At any of
 them, under each mode: `--rc off` and `--rc on` decline the compile with the
-limit's reason (`ixcc: cert: cert.parse: JSON nesting depth 726 exceeds
-maximum 512`) and write no object and no certificate; `--rc auto` treats a
+limit's reason (`ixcc: cert: cert.parse: JSON text size … exceeds
+maximum 67108864`) and write no object and no certificate; `--rc auto` treats a
 plain-RC refusal as any other, compiling under the immortal policy and printing
 `rc policy: immortal (plain RC refused: cert: cert.parse: …)`, and declines
 when the immortal certificate is past a limit too. The largest values are those
@@ -555,7 +555,7 @@ comparison of the landing, not `tests-corpus`'s survey):
 | Limit | Bounds | Value | Largest committed value | Reached by the producer |
 | --- | --- | --- | --- | --- |
 | `Src.Hints.maxJsonTextBytes` | the text's size | 67,108,864 bytes (64 MiB) | 51,379,451 (`fanUnder`, `fixtures/rc/budget`, plain RC; 54,727,677 before 2026-11-13's `succBle` rule); on the manifests 1,056,740 (`Closures.stateLoop`, plain RC), 380,245 under `--rc off` | yes, in every mode: probes of 56 of `fixtures/rc/budget`'s fan functions under one root (a zero-RC certificate of 68,888,457 bytes, under `--rc off` and the `auto` fallback) and of 80 functions of 101 parameters each, a chain of 100 tests whose `k`-th leaf returns parameter `k` (a plain-RC certificate of 73,006,286 bytes) |
-| `Src.Hints.maxJsonDepth` | the nesting of `[` and `{` outside strings | 512 | 410 (`fanUnder`, plain RC); on the manifests 121 (`Natural.fibMain`, plain RC); every zero-RC certificate 8 | under plain RC only: its ownership code nests one level per binding, action and join and two per `case`, so a function whose canonical code nests past about 510 levels (a chain of 169 tests, `fixtures/rc/deep`'s `deep240` at 726; one `inc` per extra copy of a variable passed, so about 500 copies at one point) is past it; the zero-RC encoding nests at most 8 by its shapes |
+| `Src.Hints.maxJsonDepth` | the nesting of `[` and `{` outside strings | 512 | 410 (`fanUnder`, plain RC); on the manifests 121 (`Natural.fibMain`, plain RC); every zero-RC certificate 8 | no: the ownership code of a body nesting past `streamEncodeDepthThreshold` (200) is written as one flat token stream (`Own.Plain.Certificate.bodyMapStreamWith`), which nests at a constant depth whatever the code; before that form, plain RC reached it from a chain of about 169 tests (`fixtures/rc/deep`'s `deep240`, 726); the zero-RC encoding nests at most 8 by its shapes |
 | `Src.Hints.maxJsonDigits` | a number token's digits, outside strings; no exponent or fraction | 32 | 5 (26,836, `fixtures/rc/budget`); 4 on the manifests | not found: the numbers are indices, counts, offsets and bounds below the program-size budgets (at most 7 digits), and no source literal reaches the certificate (numerals of 40 to 60 digits tried) |
 | `CertJson.maxAllocSlots` | one allocation's frame slots | 4,096 | 240 (`Limits.fields254`, plain RC); 3 under `--rc off` | not found: linear scan reuses slots, so its count is the values spilled at once, bounded by the values in scope (Anf depth 2,048 and the parameters, which `ix`'s output holds to about 230); the all-slots fallback (a slot per value) ran for no function of the corpus or the probes |
 | `CertJson.maxNatMapKey` | a constant's or a global's id in the table, the annotation and the P3 and P4 steps | 1,000,000 | 1,540 (`Scalar.collatz`) | not found: ids are dense, so it takes a program of more than a million reached constants or Anf globals |
@@ -1032,7 +1032,7 @@ parameters, of its functions and of the join points their bodies declare
 check and the checker walk each one), and refuses past `Anf.maxParamTotal`
 (`own.cert.params`) before it decodes the certificate; then sums the work the
 ownership code would make the checker do (`capturedWork`, a linear walk) and
-refuses past `Anf.maxCapturedWork` (`own.cert.budget`), then runs the
+refuses past `capturedBudget` (`Anf.maxCapturedWork` plus 256 per source node; `own.cert.budget`), then runs the
 ownership checker `Own.Plain.checkOwned` (`checkContractOwned`), which judges
 any placement of `inc` and `dec` against the Fir body and refuses with its
 first reason (`own.cert.check: ownership proposal refused: <reason>`); the
@@ -1178,19 +1178,21 @@ fast paths, are in
 [DR1, "The general release's cost"](data-and-roots-design.md#the-general-releases-cost).
 
 A successful physical source completion carries one owned output token.
-`Returned.release_public` in
-[`PublicRelease`](../IxCC/Recheck/Rc/Proof/PublicRelease.lean) executes
-the actual exported `cx_drop` on that exact represented word and restores full
-allocator readiness. The caller observes the complete result before dropping
+On the array lowering (`Cfg.Rc.ArrayPublic.lower`, `Cfg.Rc.Proof.Array.Reentry`),
+`ArrReturned.release_public` executes the actual exported `cx_drop` on that exact represented word,
+restores the unified heap invariant `ArrHeapState` over no roots and changes no byte outside the
+occupied arena and the class-head table (`Gen.ProtectedFrame`). The caller observes the complete result before dropping
 it; the `.word` export representation passes the original word unchanged,
 including immediates. Ownership comes from the return invariant, never from
 successful readback or a header inspection. With no external owners, the
-ordered-heap invariant proves complete reclamation.
+ordered-heap invariant proves complete reclamation (`ArrHeapState.reclaimed`).
 
-[`recycled_entry`](../IxCC/Recheck/Rc/Proof/Reentry.lean) starts another
-numeric root from that reached heap without resetting the bump pointer or
-free lists. The emitted drop export also has its existing backend ABI
-simulation under `EntryBase`. These are operation-composition results, not an
+`arr_recycled_entry` starts another call, at any root with the boxed entry
+interface (`ArrBoxedEntry`: tagged result and `.any`-shaped tagged parameters,
+which every export has), on numeric arguments from that reached heap without
+resetting the bump pointer or free lists, and `arr_recycled_session` threads the arena through any finite
+sequence of calls and releases. The emitted drop export also has its backend ABI
+simulation under `EntryBase` (`RcReplay.drop_sim_linked_unified`). These are operation-composition results, not an
 unconditional theorem that every successful arbitrary `DriverSession` trace
 owns each returned word: source-stuck behavior retains `GoesWrong`, and general
 session iteration also needs the whole-call budget-word frame. The required
@@ -1340,23 +1342,16 @@ modes apart and writes nothing it has not checked:
   - `ixcc compile --opt` validates `Lir` SSA optimization via `OptReplay`
     (`"ixcc/opt-cert/1"` for zero-RC/immortal, `"ixcc/rc-opt-cert/1"` for
     plain-RC).
-  - `ixcc compile --uncertified --bignat [--bignat-lib FILE] [--opt]` compiles Phase 4
-    arbitrary-precision `Nat` via `BigNatReplay` (`"ixcc/bignat-cert/1"`),
-    pinning the compiled `IxCC.BigNat.Entry` library by BLAKE3 digest
-    (`bigNatLibDigest`), embedding it in self-contained certificates for
-    offline `check-cert` and `verify-exe`, and enforcing Ixon v5
-    `Definition.asserts` (`@[no_alloc]`, `@[no_rc]`, `@[bounded_stack]`) on
-    the verified object. Because end-to-end `Fir/Cfg → Lir` semantic refinement
-    through `Rt.BigNat.lowerRepBig` is not yet proved, `--bignat` is a
-    **lib-pinned partial replay**: its provenance sets `uncertifiedPolicyBit`
-    (`0x80000000`, `provenanceCovered = false`), and `check-cert` /
-    `verify-exe` refuse `"ixcc/bignat-cert/1"` by default unless the verifier
-    explicitly requests replay only and supplies a trusted `--bignat-lib`
-    or `--expect-bignat-digest`.
+  - `ixcc compile --replay-only --nat-cells` is an uncertified staging route
+    (`Recheck.NatCells.produceObject`) that holds naturals from 2^63 on in
+    leaf cells. It writes an object (`-o`) or an executable without a
+    certificate (`--exe FILE --no-embed-cert`), runs no replay, and prints
+    `certification: none`. It checks no `Definition.asserts`, so a closure
+    that carries one is refused (`assert.route`). Every other level refuses
+    `--nat-cells`. `--bignat` is an unknown option.
 
   The four zero-RC and plain-RC modes carry a covered provenance note
-  (`provenanceCovered = true`, zero `uncertifiedPolicyBit`); `--bignat` modes
-  carry `uncertifiedPolicyBit` (`provenanceCovered = false`). All five
+  (`provenanceCovered = true`, zero `uncertifiedPolicyBit`). All four
   certificate formats combine with `--emit-cert`, `check-cert`,
   `--exe --embed-cert [--cert-mode 01|02]`, and `verify-exe`:
 
@@ -1366,14 +1361,15 @@ modes apart and writes nothing it has not checked:
   | plain RC (`--rc on`, `auto`) | `ixcc/rc-cert/2` | 3 | 1 | `true` | `03 00 00 00 01 00 00 00` |
   | zero RC `--opt` | `ixcc/opt-cert/1` | 1 | 2 | `true` | `01 00 00 00 02 00 00 00` |
   | plain RC `--opt` | `ixcc/rc-opt-cert/1` | 3 | 2 | `true` | `03 00 00 00 02 00 00 00` |
-  | `--bignat` (partial replay) | `ixcc/bignat-cert/1` | 4 | `1 \| 0x80000000` | `false` | `04 00 00 00 01 00 00 80` |
-  | `--bignat --opt` (partial replay) | `ixcc/bignat-cert/1` | 4 | `2 \| 0x80000000` | `false` | `04 00 00 00 02 00 00 80` |
 - **All or nothing.** A run computes the object, the executable, the
   certificate text and the signatures first, then writes them to temporary
-  files and renames them into place; a run that fails writes none and removes
-  the files its `-o`, `--exe`, `--emit-cert` and `--signatures` name, so no
-  stale or partial output survives a failure. No two outputs may name one
-  file, and no output an input.
+  files and renames them into place; a run that fails creates no new
+  output and leaves every file that already existed at its
+  `-o`, `--exe`, `--emit-cert` or `--signatures` path untouched: it removes
+  only the outputs it newly created. The exception is a rename failing
+  part-way through: an output already renamed over a pre-existing file keeps
+  the failed run's content. No two outputs may name one file, and no output
+  an input.
 - **Exit statuses.** 0 success; 1 declined (the program is outside what the
   compiler accepts); 2 a usage error (a malformed command line, or a file or
   root it names that cannot be used); 3 rejected (a certificate or an
@@ -1391,7 +1387,7 @@ modes apart and writes nothing it has not checked:
   claim's target, policy and arity, then its environment root and role table;
   each `--expect-*` rejects an executable whose claim names another, so a
   "verified" can be one for this target in this environment.
-- **The array analyses** of the `--bignat` lowering (`Rt.LowerRep`:
+- **The array analyses** of the `Rt.lowerRep` lowering (`Rt.LowerRep`:
   liveness, taint, parameter flags), which decide where an array is
   protected before an in-place update, run to their fixpoints within bounds
   that suffice (every round only adds elements of a finite universe the

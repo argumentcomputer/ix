@@ -33,8 +33,9 @@ def isArrInstr : Instr → Bool
 
 /-- One step. The mode is the first pattern, so that in the default mode the body and its `match`es
 are today's, at `Heap`. In the big-`Nat` mode (`Heap true`) a scalar primitive is `Own.Plain.evalPrim`
-(a `Nat` result at or above `Own.natCellMin` is a fresh leaf cell), as at the ownership level
-(`Own.Plain.evalRhs`); every other instruction is the default mode's, with the same text. -/
+(a `Nat` result at or above `Own.natCellMin` is a fresh leaf cell) and the field of a `Nat.succ` is the
+natural's predecessor placed by `placeNat`, as at the ownership level (`Own.Plain.evalRhs`); every
+other instruction is the default mode's, with the same text. -/
 def step (P : Program) : {nc : Bool} → State nc → Sem.Step (State nc) (RVal × Heap nc)
   | false, s =>
     match s with
@@ -152,6 +153,14 @@ def step (P : Program) : {nc : Bool} → State nc → Sem.Step (State nc) (RVal 
             | .trap => .trap
             | .timeout | .stuck => .stuck
           | none => .stuck
+        | .bind x (.proj y c idx) =>
+          if P.base.known.natSucc == some c && idx == 0 then
+            match Own.Plain.evalRhs P.base.tables fr.env H (.proj y c idx) with
+            | .ok (v, H') => .next (.run { fr with rest, env := fr.env.insert x v } stk H') false
+            | .resource r => .fail r
+            | .trap => .trap
+            | .timeout | .stuck => .stuck
+          else Cfg.step .rc P.base s
         | _ => Cfg.step .rc P.base s
       | [] => Cfg.step .rc P.base s
     | _ => Cfg.step .rc P.base s

@@ -1,6 +1,8 @@
 import IxCC.Recheck.Run
 import IxCC.Recheck.DefAsserts
-import IxCC.Recheck.Json
+import IxCC.Recheck.Codec.CertFile
+import IxCC.Src.Hints
+import IxCC.Src.AutoHints
 import IxCC.Ixon.V3.Env
 import IxCC.Src.Ingress
 import IxCC.Src.Pinned
@@ -20,9 +22,10 @@ The untrusted half of the compiler (D17) and the whole compiler:
   `ixcc/k1-equations/1` sidecar (the roots chosen by name, and the
   table proposals), the certified kernel's acceptance of the whole
   role-bound environment (`Src.KernelFront.accept`, the kernel's tiered
-  entry: not optional, and an unbound environment is refused), the N5
-  mode-checker hook (`Src.KernelFront.ModeCheckHook`), ingress of
-  the records the seeds reach (`Src.Ingress.reach`) into a `Src.Program`
+  entry: not optional, and an unbound environment is refused), the
+  records the seeds reach (`Src.Ingress.reach`, each within the consumer
+  budget), the N5 mode-checker hook (`Src.KernelFront.ModeCheckHook`),
+  ingress of those records into a `Src.Program`
   with the pinned identities of the kernel's admitted role table, and the
   program read against the kernel's reading
   (`Src.KernelFront.Reading.build`);
@@ -35,9 +38,9 @@ The untrusted half of the compiler (D17) and the whole compiler:
   (`Recheck.closuresOf`: the roots' entries and P8, a deterministic step that
   is not in the certificate), linear scan with its validated all-slots
   fallback (`Alloc.runProducer`), and the frame-layout and block-order oracles; the
-  result is the certificate, read back from its file text through the verifier's reader
-  (`Cert.readBack`: every text and decode limit of `Cert.ofText`), so `produce` returns the
-  certificate a verifier reads from the text it writes;
+  result is the certificate, read back from its file through the verifier's reader
+  (`Cert.readBack`: every limit of `Cert.ofBytes`), so `produce` returns the certificate a
+  verifier reads from the file it writes;
 * `compile = ingress; produce; Recheck.run`: the object is `run`'s, never
   `produce`'s. -/
 
@@ -88,34 +91,39 @@ def kernelLimitCode : Ix.Kernel.Admission.Resource → String
   | .depth => "kernel.limit.maxDepth"
   | .levelBudget => "kernel.limit.levelBudget"
 
+/-- The sidecar's `eqn` pairs at the kernel's addresses, from which the mode check binds its run
+table (`Src.KernelFront.runTableOf`). -/
+def modeCheckEqns (h : Src.Hints) : List (Src.KernelFront.KAddr × Src.KernelFront.KAddr) :=
+  h.eqns.map fun (f, t) => (Src.KernelFront.kaddr f, Src.KernelFront.kaddr t)
+
 /-- **Ingress**: decode the envelope, choose the roots, the certified kernel's
 acceptance of the whole environment (refused with the kernel's reason and
 classification, code `kernel`, or `kernelLimitCode` for a decline by a limit; only role-bound environments
-are accepted; the kernel runs under `limits`, IxCC's decoder caps by default), the N5
-mode-checker hook (`modeCheck`, defaulting to `Src.KernelFront.defaultModeCheck`, which runs
-`IxCK.Resource.check`), the records the seeds reach (`Src.Ingress.reach` from the
-seeds of the whole sidecar and the kernel's admitted role table, `Seeds.of`; a reached record
-over IxCC's consumer budget is refused with code `decode`), IxCC's reading of
+are accepted; the kernel runs under `limits`, IxCC's decoder caps by default), the records the
+seeds reach (`Src.Ingress.reach` from the seeds of the whole sidecar and the kernel's admitted
+role table, `Seeds.of`; a reached record over IxCC's consumer budget is refused with code
+`decode`, before the mode check reads it), the N5 mode-checker hook (`modeCheck`, defaulting to
+`Src.KernelFront.defaultModeCheck`, which runs `IxCK.Resource.check`), IxCC's reading of
 them into the table-free `Src.Program` for the chosen roots with the pinned
 identities of the kernel's admitted role table (`pinsOfTable`), and the program
-read against the kernel's reading (`Reading.build`, code `faithful`). -/
-def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := [])
+read against the kernel's reading (`Reading.build`, code `faithful`). The sidecar is the typed
+`Src.Hints`; `ingress` is the same over its `ixcc/k1-equations/1` JSON text. -/
+def ingressHints (bytes : ByteArray) (sidecar : Src.Hints) (roots : List String := [])
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
     Except Err Input := do
   let env ← (V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m }
-  let sidecar ← (Src.Hints.ofK1Json equations).mapError fun m => { stage := .ingress, code := "hints", message := m }
   let chosen ← selectRoots sidecar.roots roots
   if chosen.isEmpty then
     throw { stage := .ingress, code := "roots", message := "the sidecar names no root" }
   let hints := { sidecar with roots := chosen }
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
-  (modeCheck acc).mapError fun r =>
-    { stage := .ingress, code := "mode-check", message := r.report }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of sidecar
       (Src.KernelFront.pinsOfTable acc.table))).mapError fun m =>
     { stage := .ingress, code := "decode", message := m }
+  (modeCheck { acc with eqns := modeCheckEqns sidecar }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
   let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
     { stage := .ingress, code := "ingress", message := m }
   let p := { p with known := { pins := Src.KernelFront.pinsOfTable acc.table } }
@@ -125,12 +133,52 @@ def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := 
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
 
+/-- The sidecar's JSON text read by `Src.Hints.ofK1Json` (refused with code `hints`). -/
+def hintsOfJson (equations : Lean.Json) : Except Err Src.Hints :=
+  (Src.Hints.ofK1Json equations).mapError fun m => { stage := .ingress, code := "hints", message := m }
+
+/-- `ingressHints` over the sidecar's JSON text (`hintsOfJson`). -/
+def ingress (bytes : ByteArray) (equations : Lean.Json) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
+    Except Err Input := do
+  ingressHints bytes (← hintsOfJson equations) roots limits modeCheck
+
+/-- Auto-discovered ingress without an equations sidecar: decodes `bytes`, resolves `roots`
+(`NAME`, `<64-hex>`, `NAME=<64-hex>`, or default `entry`/`main`), runs kernel acceptance,
+discovers `.eqn`/`.word`/`.array` proposals via `Src.AutoHints.discover`, reaches seeds, runs
+`modeCheck` with discovered equations, reads the `Src.Program`, and builds the faithful reading. -/
+def ingressAuto (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
+    (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck)
+    (extraProposals : Array Src.Proposal := #[]) :
+    Except Err Input := do
+  let env ← (V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m }
+  let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => { stage := .cli, code := "cli.root", message := m }
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins ++ extraProposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
+    { stage := .ingress, code := "decode", message := m }
+  (modeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
+  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+    { stage := .ingress, code := "ingress", message := m }
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    { stage := .ingress, code := "faithful", message := m }
+  pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+
 /-- What `produce` found beside the certificate, for reports. -/
 structure Produced where
   cert : Cert
-  /-- The certificate's file text, which `cert` was read back from (`Cert.readBack`). -/
-  text : String
-  read : Cert.ofText text = .ok cert
+  /-- The certificate's file, which `cert` was read back from (`Cert.readBack`). -/
+  bytes : ByteArray
+  read : Cert.ofBytes bytes = .ok cert
   tableDiags : Array Src.Diag
   tableStats : Src.Table.Stats
   fires : Anf.Walk.Fires
@@ -187,14 +235,18 @@ def produceSource (cfg : Config) (inp : Input) : Except Err ProducedSource := do
   pure { table, tableDiags, tableStats, ann, src, checked
          wordHints := Src.Table.wordHints src adm.reached }
 
-/-- Collect all source `CId`s carrying non-default Ixon v5 `DefAsserts` so the ANF
-inline oracle never erases an assertion-annotated definition into a weaker caller. -/
+/-- Collect all source `CId`s carrying non-default Ixon v5 `DefAsserts` or written
+`@borrowed`/`@unique` parameter/result contracts so the ANF inline oracle never erases
+an annotated definition into a different caller. -/
 def assertedOrigins (rd : Src.KernelFront.Reading) (src : Src.Program) : Src.NatSet :=
-  Src.NatSet.ofList <|
+  let fromAsserts :=
     (rd.assertsMap src).toList.filterMap fun (c, a) =>
       if a == ({} : _root_.Ixon.DefAsserts) then none else some c
+  let fromContracts := (DefAsserts.writtenContractOrigins src).toList.map (·.1)
+  Src.NatSet.ofList (fromAsserts ++ fromContracts)
 
-/-- Merge `assertedOrigins` into `budgets.inline.noInlineOrigins`. -/
+/-- Merge `assertedOrigins` (both `DefAsserts` and written `@borrowed`/`@unique`
+contract origins) into `budgets.inline.noInlineOrigins`. -/
 def withAssertedNoInline (rd : Src.KernelFront.Reading) (src : Src.Program)
     (budgets : Anf.Pipeline.Budgets) : Anf.Pipeline.Budgets :=
   let origins := assertedOrigins rd src
@@ -250,16 +302,16 @@ def produceWith (cfg : Config) (inp : Input) : Except Err Produced := do
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the Phase 1 Rt.lower path requires DR3/DR4 Rt.lowerRep" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (xv, _) ← (Xv.Select.run lowered.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa lowered.program).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m => { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
   let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  -- the certificate as the verifier reads it: its file text, read back through `Cert.ofText`
+  -- the certificate as the verifier reads it: its file, read back through `Cert.ofBytes`
   let built : Cert := { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert,
                         alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Cert.readBack built
-  pure { cert, text, read, tableDiags, tableStats, fires := trace.fires, stages, alloc := r.outcomes
+  let ⟨bytes, cert, read⟩ ← Cert.readBack built
+  pure { cert, bytes, read, tableDiags, tableStats, fires := trace.fires, stages, alloc := r.outcomes
          wordHints }
 
 /-- **Stage A**: `rel` is exactly the annotation the relevance annotator over
@@ -310,9 +362,11 @@ def produceFir (cfg : Config) (inp : Input) : Except Err Cert := do
   pure { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert }
 
 /-- The configuration for an input: its root names unless the configuration
-gives some. -/
+gives some, and the FIR copy gate over the assertions the kernel reading decodes. -/
 def Config.forInput (cfg : Config) (inp : Input) : Config :=
-  if cfg.names.isEmpty then { cfg with names := inp.names } else cfg
+  if cfg.names.isEmpty then
+    { cfg with names := inp.names, copyGate := inp.kernel.rd.assertsMap inp.program }
+  else { cfg with copyGate := inp.kernel.rd.assertsMap inp.program }
 
 /-- The compiler on an ingested program: `produce`, `run`, and decoded Ixon v5
 `DefAsserts` enforcement (`DefAsserts.runWithReading`). -/
@@ -336,9 +390,14 @@ def compileInputRetry (cfg : Config) (inp : Input) : Except Err (Cert × Artifac
   Anf.Pipeline.withRetryFallback cfg.budgets.retryInline fun retry =>
     compileInput (if retry then cfg else cfg.noRetry) inp
 
-/-- The compiler: ingress, `produce`, `run`. -/
+/-- The compiler on a typed sidecar: `ingressHints`, `produce`, `run`. -/
+def compileHints (cfg : Config) (bytes : ByteArray) (hints : Src.Hints) (roots : List String := []) :
+    Except Err (Cert × Artifact) := do
+  compileInput cfg (← ingressHints bytes hints roots)
+
+/-- `compileHints` over the sidecar's JSON text (`hintsOfJson`). -/
 def compile (cfg : Config) (bytes : ByteArray) (equations : Lean.Json) (roots : List String := []) :
     Except Err (Cert × Artifact) := do
-  compileInput cfg (← ingress bytes equations roots)
+  compileHints cfg bytes (← hintsOfJson equations) roots
 
 end IxCC.Recheck

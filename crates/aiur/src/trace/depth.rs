@@ -117,6 +117,19 @@ impl<W> DepthFill<W> {
   pub(super) fn is_empty(&self) -> bool {
     self.column.is_none() && self.slots.is_empty()
   }
+
+  /// Marks every callee function table whose host index is probed while
+  /// populating depth slots for this circuit on the host.
+  #[cfg(feature = "stark")]
+  pub(super) fn host_lookup_tables(&self, tables: &mut [bool]) {
+    for slot in &self.slots {
+      for &callee in &slot.callees {
+        if let Some(flag) = tables.get_mut(callee) {
+          *flag = true;
+        }
+      }
+    }
+  }
 }
 
 /// A range table: the limb width and the map's callable index.

@@ -170,7 +170,7 @@ list fails just as loudly as one in a bare file.
       elaboration-time `RuntimeControls` negative-control fixtures verifying
       `checkRuntimeWith` rejects unruled escapes (their csimps included).
 
-  csimp in IxCK/Kernel/{Expr,Name,Key,Cached/CoreC,Cached/StateC,Canon,Core,
+  csimp in IxCK/Kernel/{Expr,Name,Key,Cached/CoreC,Cached/Installed,Cached/StateC,Canon,Core,
   CoreDefs,DeclCheck,ExprOps,FEnv,Inductives/NativeInstall,Inductives/Scope,
   Inductives/StructParts,Ixon/Reader,Level,StdAxioms,Units}.lean, IxCK/Ixon/Codec.lean and
   Ix/Cert/Compile.lean
@@ -323,6 +323,7 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Name.lean", ["computed_field", "csimp"]),
   ("IxCK/Kernel/Key.lean", ["computed_field", "ofReduceBool", "sorryAx", "trustCompiler", "csimp"]),
   ("IxCK/Kernel/Cached/CoreC.lean", ["csimp"]),
+  ("IxCK/Kernel/Cached/Installed.lean", ["csimp"]),
   ("IxCK/Kernel/Cached/StateC.lean", ["csimp"]),
   ("IxCK/Kernel/Canon.lean", ["csimp"]),
   ("IxCK/Kernel/Core.lean", ["csimp"]),

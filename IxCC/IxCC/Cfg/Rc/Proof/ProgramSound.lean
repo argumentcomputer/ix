@@ -24,7 +24,7 @@ theorem entries_ok {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
       cases hb : bodies.get? f with
       | none => simp [hb] at h
       | some body =>
-        simp only [hb, bind, Option.bind] at h
+        simp only [hb] at h
         split at h
         · cases h
         · next hbound =>
@@ -35,11 +35,11 @@ theorem entries_ok {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
               (instructions (lowerFunction F.size f source body F.ctors)) with
           | none => simp [ht] at h
           | some table =>
-            simp only [ht, bind, Option.bind] at h
+            simp only [ht] at h
             cases he : entries F bodies ids with
             | none => simp [he] at h
             | some tail =>
-              simp only [he, bind, Option.bind, Option.some.injEq] at h
+              simp only [he, Option.some.injEq] at h
               subst es
               intro e member
               rcases List.mem_cons.mp member with rfl | member

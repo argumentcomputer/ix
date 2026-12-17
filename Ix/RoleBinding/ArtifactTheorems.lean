@@ -84,6 +84,25 @@ private theorem admitPins_ok {p : Prepared} {pins : Ix.Kernel.Admission.RolePins
   | error e => rw [ha] at h; cases h
   | ok u => rfl
 
+private theorem checkFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+    {input : PreparedRecords} {hinput : prepareRecords artifact limits = .ok input}
+    {pins : Ix.Kernel.Admission.RolePins} {receipt : Receipt artifact limits}
+    (h : checkFromInput artifact limits input hinput pins = .ok receipt) :
+    Ix.Kernel.Admission.admitPinnedRoles pins receipt.prepared.table = .ok () := by
+  unfold checkFromInput at h
+  split at h
+  · cases h
+  · rename_i w _
+    split at h
+    · cases h
+    · rename_i hpins
+      split at h
+      · cases h
+      · have hEq : w.prepared = receipt.prepared :=
+          Except.ok.inj (congrArg (Except.map Receipt.prepared) h)
+        rw [← hEq]
+        exact admitPins_ok hpins
+
 private theorem check_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
     {pins : Ix.Kernel.Admission.RolePins} {receipt : Receipt artifact limits}
     (h : check artifact limits pins = .ok receipt) :
@@ -91,14 +110,25 @@ private theorem check_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Adm
   unfold check at h
   split at h
   · cases h
-  · rename_i prepared hprep
+  · exact checkFromInput_admitPins_ok h
+
+private theorem checkAtFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.Admission.Limits}
+    {order : Array Address} {input : PreparedRecords}
+    {hinput : prepareRecordsAt artifact limits order = .ok input}
+    {pins : Ix.Kernel.Admission.RolePins} {receipt : OrderedReceipt artifact limits order}
+    (h : checkAtFromInput artifact limits order input hinput pins = .ok receipt) :
+    Ix.Kernel.Admission.admitPinnedRoles pins receipt.prepared.table = .ok () := by
+  unfold checkAtFromInput at h
+  split at h
+  · cases h
+  · rename_i w _
     split at h
     · cases h
     · rename_i hpins
       split at h
       · cases h
-      · have hEq : prepared = receipt.prepared :=
-          Except.ok.inj (congrArg (Except.map Receipt.prepared) h)
+      · have hEq : w.prepared = receipt.prepared :=
+          Except.ok.inj (congrArg (Except.map OrderedReceipt.prepared) h)
         rw [← hEq]
         exact admitPins_ok hpins
 
@@ -110,16 +140,7 @@ private theorem checkAt_admitPins_ok {artifact : Ixon.Env} {limits : Ix.Kernel.A
   unfold checkAt at h
   split at h
   · cases h
-  · rename_i prepared hprep
-    split at h
-    · cases h
-    · rename_i hpins
-      split at h
-      · cases h
-      · have hEq : prepared = receipt.prepared :=
-          Except.ok.inj (congrArg (Except.map OrderedReceipt.prepared) h)
-        rw [← hEq]
-        exact admitPins_ok hpins
+  · exact checkAtFromInput_admitPins_ok h
 
 /-- **Default-table role-pinning soundness for `Artifact.check` under `.committed` (`IX-17` / `IX-56`)**:
 an accepted artifact receipt binds every pinned role identically to `Reader.defaultTable` (or leaves it unbound). -/

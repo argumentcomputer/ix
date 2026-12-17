@@ -447,4 +447,17 @@ def writeChecked (input : Input) : Except Error (Certified input) :=
     else .error .enumeration
   else .error .layout
 
+/-- Every row of the standard-input shell, its branches' flag producers included, is a portable
+x86-64 (base tier) row, whatever the layout and data it is built for. -/
+theorem shell_allows_base (s : Spec) : (shell s).allows .base = true := by
+  simp only [shell, Shell.Program.allows, Array.toList_append, List.all_append, List.map_cons,
+    List.map_nil, Message.all, List.all_cons, List.all_nil, Bool.and_eq_true, and_true, ins, movI,
+    movW, movR, ld, ld8, st, st8, addI, subI, andI, addR, subR, call, cmpI, cmpR, ifNonzero, jump,
+    messageBlock, Shell.allows_mov_base, Shell.allows_alu_base, Shell.termAllows_compare_base]
+  repeat' apply And.intro
+  all_goals first
+    | exact True.intro
+    | rfl
+    | (split <;> first | rfl | simp only [Shell.termAllows_compare_base])
+
 end IxCC.X86.Exe.Bytes

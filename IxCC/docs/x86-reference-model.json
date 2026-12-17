@@ -23,28 +23,44 @@
   },
   "table_summary": {
     "source": "IxCC/X86/Table/Rows.lean",
-    "total_op_rows": 288,
-    "non_branch_condition_expanded_rows": 259,
-    "standalone_non_control_rows": 261,
+    "total_op_rows": 345,
+    "standalone_non_control_rows": 318,
     "control_rows": 27,
-    "mnemonic_constructors": 34,
-    "non_control_mnemonic_constructors": 30,
+    "mnemonic_constructors": 76,
+    "non_control_mnemonic_constructors": 72,
     "mnemonics": [
       "add", "adc", "or", "and", "sub", "sbb", "xor", "cmp", "test",
-      "not", "neg",
+      "not", "neg", "dec",
       "shl", "shr", "sar", "rol", "ror",
-      "bswap", "bsr",
-      "mov", "movzx", "movsx", "movsxd", "lea", "imul", "mul", "div",
+      "bswap", "bsr", "lzcnt", "tzcnt",
+      "mov", "movzx", "movsx", "movsxd", "lea", "imul", "mul", "div", "idiv", "cdq", "cqo",
       "setcc", "cmovcc",
       "push", "pop",
-      "call", "jmp", "jcc", "ret"
+      "call", "jmp", "jcc", "ret",
+      "movdqu", "movdqa", "pxor", "por", "pand", "paddb", "paddd", "paddq", "psubb", "psubd",
+      "pslld", "psrld", "punpckldq", "punpckhdq", "pshufd", "pcmpeqb", "pcmpeqd", "pmovmskb",
+      "movd", "movq", "pshufb", "popcnt",
+      "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist", "pclmulqdq",
+      "rorx", "shlx", "shrx", "sarx", "mulx",
+      "adcx", "adox"
+    ],
+    "mapped_rows": 288,
+    "unmapped_rows": 57,
+    "unmapped_mnemonics": [
+      "dec", "lzcnt", "tzcnt", "idiv", "cdq", "cqo",
+      "movdqu", "movdqa", "pxor", "por", "pand", "paddb", "paddd", "paddq", "psubb", "psubd",
+      "pslld", "psrld", "punpckldq", "punpckhdq", "pshufd", "pcmpeqb", "pcmpeqd", "pmovmskb",
+      "movd", "movq", "pshufb", "popcnt",
+      "aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc", "aeskeygenassist", "pclmulqdq",
+      "rorx", "shlx", "shrx", "sarx", "mulx",
+      "adcx", "adox"
     ],
     "widths": ["w8", "w16", "w32", "w64"],
     "conditions": [
       "eq", "ne", "unsignedLt", "unsignedLe", "unsignedGt",
       "unsignedGe", "signedLt", "signedLe", "signedGt", "signedGe"
     ],
-    "encoding_classes": ["MR", "RM", "MI", "MI8", "M", "MC", "OI", "O", "RMI", "RMI8", "D32", "ZO"]
+    "encoding_classes": ["MR", "RM", "MI", "MI8", "M", "MC", "OI", "O", "RMI", "RMI8", "RMV", "VRM", "D32", "ZO"]
   },
   "status": {
     "archive_verified": true,

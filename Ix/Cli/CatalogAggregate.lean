@@ -262,7 +262,13 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
         Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
         ChildKnowledgeAfter); see each member's statement above"
   else
-    "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound (under dependency acyclicity \
+    let fixedSuffix :=
+      if vctx.fixedIxvmVk then
+        " over Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123 + \
+          Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed)"
+      else ""
+    "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound" ++
+    fixedSuffix ++ " (under dependency acyclicity \
       WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++
@@ -439,13 +445,15 @@ def aggregateCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     let some address := Address.fromString hex
       | throw (IO.userError s!"expected a 64-character hex address, got {hex}")
     pure address.hash
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.CatalogConfig := {
     members := members.map fun (m, _, _) => {
       label := m.label, claim := Ix.Claim.ser m.claim, bindingSection := m.bindingSection
       literalClass := m.literalClass.map (·.hash)
       axiomLeaves := (m.axiomTree.map (·.leaves.map (·.hash))).getD #[] }
     proofs, expectedRoot := Ix.Claim.ser expected, device := options.device
-    options := options.job, useCache := !(p.hasFlag "no-cache"), writeOutputs := true }
+    options := options.job, storeDir
+    useCache := !(p.hasFlag "no-cache"), writeOutputs := true }
   let address ← match ← (FormalProver.aggregateCatalog ctx.ixvmSystem ctx.aggrSystem
       config).toBaseIO with
     | .ok bytes => pure (⟨bytes⟩ : Address)

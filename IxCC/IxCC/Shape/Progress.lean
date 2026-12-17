@@ -29,8 +29,8 @@ What they give, with no hypothesis left about the source:
 
 | Theorem | From | Conclusion |
 | --- | --- | --- |
-| `recheck_sound_of_neverWrong`, `rc_sound_of_neverWrong` | `Recheck.sound`, `RcReplay.sound` | a value the object returns is the view of a value SrcEval returns; the object goes wrong at no clock |
-| `recheck_not_stuck`, `rc_not_stuck` (and `_at`) | `Recheck.object_refines`, `RcReplay.object_refines` | the object is stuck at no clock |
+| `recheck_sound_of_neverWrong`, `rc_sound_of_neverWrong` | `Recheck.sound`, `RcReplay.soundUnified` | a value the object returns is the view of a value SrcEval returns; the object goes wrong at no clock |
+| `recheck_not_stuck`, `rc_not_stuck` (and `_at`) | `Recheck.object_refines`, `RcReplay.object_refinesUnified` | the object is stuck at no clock |
 | `plain_exe_sound_of_neverWrong`, `rc_plain_exe_sound_of_neverWrong` | `plain_exe_sound`, `Rc.plain_exe_sound` | `PlainExeOutcome` with `fun _ => False` for its escape |
 | `plain_exe_specified_of_neverStuck`, `rc_plain_exe_specified_of_neverStuck` | `plain_shell_unspecified` | no reachable state of the process is `Unspecified` |
 

@@ -63,6 +63,7 @@ inductive BoxObs where
   | bytes (bs : List UInt8)
   | erased
   | ctor (cid : Src.CId) (fields : List BoxObs)
+  | arr (elems : List BoxObs)
   deriving Repr
 
 mutual
@@ -73,6 +74,7 @@ def BoxObs.toObs : BoxObs → Option Obs
   | .bytes bs => some (.bytes bs)
   | .erased => none
   | .ctor cid fs => (BoxObs.toObsList fs).map (.ctor cid)
+  | .arr fs => (BoxObs.toObsList fs).map .arr
 
 def BoxObs.toObsList : List BoxObs → Option (List Obs)
   | [] => some []
@@ -92,6 +94,7 @@ def lamBoxObs : Lam.Val → Option BoxObs
   | .lit (.str s) => some (.bytes s.toUTF8.toList)
   | .box => some .erased
   | .con (.src c) fs => (lamBoxObsList fs).map (.ctor c)
+  | .con .arr fs => (lamBoxObsList fs).map .arr
   | _ => none
 
 def lamBoxObsList : List Lam.Val → Option (List BoxObs)
@@ -112,6 +115,7 @@ def anfBoxObs : Val → Option BoxObs
   | .lit (.str s) => some (.bytes s.toUTF8.toList)
   | .box => some .erased
   | .con (.src c) fs => (anfBoxObsList fs).map (.ctor c)
+  | .con .arr fs => (anfBoxObsList fs).map .arr
   | _ => none
 
 def anfBoxObsList : List Val → Option (List BoxObs)
@@ -134,6 +138,7 @@ def firBoxObs : Fir.Val → Option BoxObs
   | .ctor info fs =>
     match info.key with
     | .src cid => (firBoxObsList fs).map (.ctor cid)
+    | .arr => (firBoxObsList fs).map .arr
     | _ => none
 
 def firBoxObsList : List Fir.Val → Option (List BoxObs)
@@ -162,7 +167,16 @@ theorem lamBoxObs_toObs : ∀ (v : Lam.Val), (lamBoxObs v).bind BoxObs.toObs = L
       rw [← ih]
       rfl
   | .con (.clo _ _) _ => rfl
-  | .con .arr _ => rfl
+  | .con .arr fs => by
+    simp only [lamBoxObs, Lam.Erase.Proof.obsV]
+    have ih := lamBoxObsList_toObs fs
+    cases h : lamBoxObsList fs with
+    | none => rw [h] at ih; simp only [Option.map_none, Option.bind_none]; rw [← ih]; rfl
+    | some bs =>
+      rw [h] at ih
+      simp only [Option.map_some, Option.bind_some, BoxObs.toObs]
+      rw [← ih]
+      rfl
   | .clos .. => rfl
 
 theorem lamBoxObsList_toObs : ∀ (fs : List Lam.Val),
@@ -211,7 +225,16 @@ theorem anfBoxObs_toObs : ∀ (v : Val), (anfBoxObs v).bind BoxObs.toObs = obsV 
       rw [← ih]
       rfl
   | .con (.clo _ _) _ => rfl
-  | .con .arr _ => rfl
+  | .con .arr fs => by
+    simp only [anfBoxObs, obsV]
+    have ih := anfBoxObsList_toObs fs
+    cases h : anfBoxObsList fs with
+    | none => rw [h] at ih; simp only [Option.map_none, Option.bind_none]; rw [← ih]; rfl
+    | some bs =>
+      rw [h] at ih
+      simp only [Option.map_some, Option.bind_some, BoxObs.toObs]
+      rw [← ih]
+      rfl
   | .clos .. => rfl
 
 theorem anfBoxObsList_toObs : ∀ (fs : List Val),
@@ -262,7 +285,15 @@ theorem firBoxObs_toObs : ∀ (w : Fir.Val), (firBoxObs w).bind BoxObs.toObs = F
         rw [← ih]
         rfl
     | clo _ _ => rfl
-    | arr => rfl
+    | arr =>
+      have ih := firBoxObsList_toObs fs
+      cases h : firBoxObsList fs with
+      | none => rw [h] at ih; simp only [Option.map_none, Option.bind_none]; rw [← ih]; rfl
+      | some bs =>
+        rw [h] at ih
+        simp only [Option.map_some, Option.bind_some, BoxObs.toObs]
+        rw [← ih]
+        rfl
 
 theorem firBoxObsList_toObs : ∀ (fs : List Fir.Val),
     (firBoxObsList fs).bind BoxObs.toObsList = Fir.obsList fs
@@ -303,7 +334,8 @@ theorem convertVR_boxObs {A : Convert.Arities} {G : Src.NatMap Lam.ModesOk.GInfo
   | _, _, .con (c := .src _) hvs => by
     simp only [lamBoxObs, anfBoxObs, convertVRs_boxObs hvs]
   | _, _, .con (c := .clo _ _) _ => rfl
-  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .con (c := .arr) hvs => by
+    simp only [lamBoxObs, anfBoxObs, convertVRs_boxObs hvs]
   | _, _, .clo (.mk _ _ _ _ _ _ _ _ rfl rfl) _ => rfl
 
 theorem convertVRs_boxObs {A : Convert.Arities} {G : Src.NatMap Lam.ModesOk.GInfo} :
@@ -325,7 +357,8 @@ theorem walkWV_boxObs {Q : Program} {Valid Xc} :
   | _, _, .con (c := .src _) hvs => by
     simp only [anfBoxObs, walkWVs_boxObs hvs]
   | _, _, .con (c := .clo _ _) _ => rfl
-  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .con (c := .arr) hvs => by
+    simp only [anfBoxObs, walkWVs_boxObs hvs]
   | _, _, .idc .. => rfl
   | _, _, .walkc .. => rfl
   | _, _, .xc .. => rfl
@@ -348,7 +381,8 @@ theorem pruneRV_boxObs {X : Prune.Proof.Setting} :
   | _, _, .con (c := .src _) hvs => by
     simp only [anfBoxObs, pruneRVs_boxObs hvs]
   | _, _, .con (c := .clo _ _) _ => rfl
-  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .con (c := .arr) hvs => by
+    simp only [anfBoxObs, pruneRVs_boxObs hvs]
   | _, _, .clos .. => rfl
 
 theorem pruneRVs_boxObs {X : Prune.Proof.Setting} :
@@ -368,7 +402,8 @@ theorem idV_boxObs : ∀ {v w : Val}, Rel.IdV v w → anfBoxObs v = anfBoxObs w
   | _, _, .con (c := .src _) hvs => by
     simp only [anfBoxObs, idVs_boxObs hvs]
   | _, _, .con (c := .clo _ _) _ => rfl
-  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .con (c := .arr) hvs => by
+    simp only [anfBoxObs, idVs_boxObs hvs]
   | _, _, .clos .. => rfl
 
 theorem idVs_boxObs : ∀ {vs ws : List Val}, Rel.IdVs vs ws → anfBoxObsList vs = anfBoxObsList ws
@@ -388,7 +423,8 @@ theorem defunDV_boxObs {X : Defun.Proof.Setting} :
   | _, _, .con (c := .src _) hvs => by
     simp only [anfBoxObs, defunDVs_boxObs hvs]
   | _, _, .con (c := .clo _ _) _ => rfl
-  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .con (c := .arr) hvs => by
+    simp only [anfBoxObs, defunDVs_boxObs hvs]
   | _, _, .lam .. => rfl
   | _, _, .glob .. => rfl
 
@@ -410,7 +446,8 @@ theorem deadParamDV_boxObs {X : DeadParam.Proof.Setting} :
   | _, _, .con (c := .src _) hvs => by
     simp only [anfBoxObs, deadParamDVs_boxObs hvs]
   | _, _, .con (c := .clo _ _) _ => rfl
-  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .con (c := .arr) hvs => by
+    simp only [anfBoxObs, deadParamDVs_boxObs hvs]
   | _, _, .closId .. => rfl
   | _, _, .closMask .. => rfl
   | _, _, .wrap .. => rfl
@@ -435,7 +472,7 @@ theorem firVR_boxObs {A : Program} :
     cases c with
     | src cid => simp only [anfBoxObs, firBoxObs, hk, firVRs_boxObs hvs]
     | clo _ _ => simp only [anfBoxObs, firBoxObs, hk]
-    | arr => simp only [anfBoxObs, firBoxObs, hk]
+    | arr => simp only [anfBoxObs, firBoxObs, hk, firVRs_boxObs hvs]
 
 theorem firVRs_boxObs {A : Program} :
     ∀ {vs : List Val} {ws : List Fir.Val}, Fir.Proof.VRs A vs ws →
@@ -446,14 +483,129 @@ theorem firVRs_boxObs {A : Program} :
 
 end
 
+/-- The elements of an observed `List` spine whose constructors are `nilC` and
+`consC`, as `Lam.Val.asList` reads them off the value. -/
+def boxAsList (nilC consC : Src.CId) : BoxObs → Option (List BoxObs)
+  | .ctor t [] => if t = nilC then some [] else none
+  | .ctor t [hd, tl] => if t = consC then (boxAsList nilC consC tl).map (hd :: ·) else none
+  | _ => none
+
+theorem lamBoxObsList_length : ∀ {vs : List Lam.Val} {os : List BoxObs}, lamBoxObsList vs = some os →
+    os.length = vs.length
+  | [], _, h => by simp only [lamBoxObsList, Option.some.injEq] at h; subst h; rfl
+  | v :: vs, os, h => by
+    simp only [lamBoxObsList] at h
+    split at h
+    · next o os' _ hvs =>
+      simp only [Option.some.injEq] at h
+      subst h
+      simp [lamBoxObsList_length hvs]
+    · cases h
+
+private theorem boxAsList_ctor_none {nilC consC t : Src.CId} {os : List BoxObs}
+    (h0 : os.length ≠ 0) (h2 : os.length ≠ 2) : boxAsList nilC consC (.ctor t os) = none := by
+  match os, h0, h2 with
+  | [_], _, _ => rfl
+  | _ :: _ :: _ :: _, _, _ => rfl
+
+/-- `Lam.Erase.Proof.asList_bind_obsList` for the non-lossy observation:
+reading a `List` spine commutes with observing it. -/
+theorem asList_bind_lamBoxObsList (nilC consC : Src.CId) : ∀ v : Lam.Val,
+    (Lam.Val.asList (.src nilC) (.src consC) v).bind lamBoxObsList =
+      (lamBoxObs v).bind (boxAsList nilC consC)
+  | .lit (.nat _) => rfl
+  | .lit (.str _) => rfl
+  | .box => rfl
+  | .clos .. => rfl
+  | .con k [] => by
+    cases k with
+    | src c =>
+      by_cases hc : c = nilC
+      · subst hc; simp [Lam.Val.asList, lamBoxObs, lamBoxObsList, boxAsList]
+      · simp [Lam.Val.asList, lamBoxObs, lamBoxObsList, boxAsList, hc]
+    | clo _ _ => simp [Lam.Val.asList, lamBoxObs]
+    | arr => simp [Lam.Val.asList, lamBoxObs, lamBoxObsList, boxAsList]
+  | .con k [hd, tl] => by
+    have ih := asList_bind_lamBoxObsList nilC consC tl
+    cases k with
+    | src c =>
+      by_cases hc : c = consC
+      · subst hc
+        simp only [Lam.Val.asList, lamBoxObs, lamBoxObsList]
+        cases hh : lamBoxObs hd with
+        | none =>
+          cases Lam.Val.asList (.src nilC) (.src c) tl <;> simp [lamBoxObsList, hh]
+        | some o =>
+          cases ht : lamBoxObs tl with
+          | none =>
+            rw [ht] at ih
+            cases hl : Lam.Val.asList (.src nilC) (.src c) tl with
+            | none => rfl
+            | some xs =>
+              rw [hl] at ih
+              simp only [Option.bind_some] at ih
+              simp [lamBoxObsList, hh, ih]
+          | some ot =>
+            rw [ht] at ih
+            simp only [Option.bind_some] at ih
+            cases hl : Lam.Val.asList (.src nilC) (.src c) tl with
+            | none =>
+              rw [hl] at ih
+              simp only [Option.bind_none] at ih
+              simp [boxAsList, ← ih]
+            | some xs =>
+              rw [hl] at ih
+              simp only [Option.bind_some] at ih
+              cases hxs : lamBoxObsList xs with
+              | none => rw [hxs] at ih; simp [lamBoxObsList, hh, hxs, boxAsList, ← ih]
+              | some os => rw [hxs] at ih; simp [lamBoxObsList, hh, hxs, boxAsList, ← ih]
+      · simp only [Lam.Val.asList, Key.CtorKey.src.injEq, hc, ite_false, Option.bind_none, lamBoxObs]
+        cases hos : lamBoxObsList [hd, tl] with
+        | none => rfl
+        | some os =>
+          have hlen := lamBoxObsList_length hos
+          match os, hlen with
+          | [_, _], _ => simp [boxAsList, hc]
+    | clo _ _ => simp [Lam.Val.asList, lamBoxObs]
+    | arr =>
+      simp only [Lam.Val.asList, reduceCtorEq, ite_false, Option.bind_none, lamBoxObs]
+      cases lamBoxObsList [hd, tl] <;> rfl
+  | .con k [a] => by
+    simp only [Lam.Val.asList, Option.bind_none]
+    cases k with
+    | src c =>
+      simp only [lamBoxObs]
+      cases hos : lamBoxObsList [a] with
+      | none => rfl
+      | some os =>
+        simp only [Option.map_some, Option.bind_some]
+        have := lamBoxObsList_length hos
+        exact (boxAsList_ctor_none (by simp_all) (by simp_all)).symm
+    | clo _ _ => rfl
+    | arr => simp only [lamBoxObs]; cases lamBoxObsList [a] <;> rfl
+  | .con k (a :: b :: c :: rest) => by
+    simp only [Lam.Val.asList, Option.bind_none]
+    cases k with
+    | src t =>
+      simp only [lamBoxObs]
+      cases hos : lamBoxObsList (a :: b :: c :: rest) with
+      | none => rfl
+      | some os =>
+        simp only [Option.map_some, Option.bind_some]
+        have := lamBoxObsList_length hos
+        exact (boxAsList_ctor_none (by simp_all) (by simp_all)).symm
+    | clo _ _ => rfl
+    | arr => simp only [lamBoxObs]; cases lamBoxObsList (a :: b :: c :: rest) <;> rfl
+
 mutual
 
 theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId → Prop} :
     ∀ {v : Src.Value} {v' : Lam.Val}, Lam.Erase.Proof.VR I G v v' →
       (Lam.Erase.eraseVal I v).bind lamBoxObs = lamBoxObs v'
-  | _, _, .lit => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .str => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .irr => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .lit => by rw [Lam.Erase.eraseVal_eq_lit]; rfl
+  | _, _, hv@(.str _) | _, _, hv@(.strE9 _ _) | _, _, hv@(.strForm _ _ _ _) => by
+    rw [Lam.Erase.Proof.eraseVal_str_of_vr hv]; rfl
+  | _, _, .irr => by rw [Lam.Erase.eraseVal_eq_irr]; rfl
   | _, _, .quot hd ha => by
     rw [Lam.Erase.Proof.eraseVal_con, hd]
     exact lamEraseVR_boxObs ha
@@ -490,7 +642,7 @@ theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId �
       simp only [Option.map_some, Option.bind_some, Lam.Erase.Input.ctorKey, lamBoxObs]
       rw [← ih]
       rfl
-  | _, _, .arr (c := c) ha hp hmk hls _ _ _ => by
+  | _, _, .arr (c := c) (l := l) (l' := l') (xs' := xs') ha hp hmk hls _ hl hxs => by
     rw [hp.hMk] at hmk; cases hmk
     obtain ⟨_, _, _, hdMk⟩ := hp.dMk
     rw [Lam.Erase.Proof.eraseVal_con, hdMk]
@@ -507,20 +659,26 @@ theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId �
     rw [hp.hNil, hp.hCons]
     dsimp only
     rw [Lam.Erase.Proof.eraseNth_of_getElem? (j := 0) rfl]
-    cases Lam.Erase.eraseVal I _ with
-    | none => simp [lamBoxObs]
+    have ih := lamEraseVR_boxObs hl
+    have hsp := asList_bind_lamBoxObsList hp.cNil hp.cCons l'
+    rw [hxs, Option.bind_some] at hsp
+    simp only [lamBoxObs, hsp, ← ih]
+    cases Lam.Erase.eraseVal I l with
+    | none => rfl
     | some l'' =>
+      have h2 := asList_bind_lamBoxObsList hp.cNil hp.cCons l''
+      simp only [Option.bind_some, ← h2]
       cases Lam.Val.asList (.src hp.cNil) (.src hp.cCons) l'' <;> simp [lamBoxObs]
-  | _, _, .clo .. => by rw [Lam.Erase.eraseVal]; rfl
-  | _, _, .pap .. => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .clo .. => by rw [Lam.Erase.eraseVal_eq_clo]; rfl
+  | _, _, .pap .. => by rw [Lam.Erase.eraseVal_eq_pap]; rfl
 
 theorem lamEraseKeptR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId → Prop} :
     ∀ {c : Src.CId} {i : Nat} {fs : List Src.Value} {fs' : List Lam.Val},
       Lam.Erase.Proof.KeptR I G c i fs fs' → ∀ {q : Src.Profile},
       (Lam.Erase.eraseKept I c q i fs).bind lamBoxObsList = lamBoxObsList fs'
-  | _, _, _, _, .nil, _ => by rw [Lam.Erase.eraseKept]; rfl
+  | _, _, _, _, .nil, _ => by rw [Lam.Erase.eraseKept_eq_nil]; rfl
   | c, i, _, _, .kept hk hv hr, q => by
-    rw [Lam.Erase.eraseKept]
+    rw [Lam.Erase.eraseKept_eq_cons]
     have hk' : I.kept c q i = true := by rw [Lam.Erase.Input.kept_prof]; exact hk
     have ih := lamEraseKeptR_boxObs hr (q := q)
     have hvo := lamEraseVR_boxObs hv
@@ -546,7 +704,7 @@ theorem lamEraseKeptR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalI
         rw [← hvo, ← ih]
         simp [lamBoxObsList]
   | c, i, _, _, .drop hk _ hr, q => by
-    rw [Lam.Erase.eraseKept]
+    rw [Lam.Erase.eraseKept_eq_cons]
     have hk' : I.kept c q i = false := by rw [Lam.Erase.Input.kept_prof]; exact hk
     have ih := lamEraseKeptR_boxObs hr (q := q)
     cases hrest : Lam.Erase.eraseKept I c q (i + 1) _ with
@@ -1353,10 +1511,16 @@ theorem srcObs_of_readbackAll_nat {f : FrontFir} {v : Src.Value} {n : Nat}
   rw [srcReadbackAll_eq_nat_iff.mp hrb]
   rfl
 
+/-- A `bytes` readback is a string literal; where E9 does not read that literal as its
+constructor form, its observation through erasure is the same bytes. -/
 theorem srcObs_of_readbackAll_bytes {f : FrontFir} {v : Src.Value} {bs : List UInt8}
-    (hrb : Src.readbackAll f.src v = some (.bytes bs)) : f.srcObs v = some (.bytes bs) := by
+    (hrb : Src.readbackAll f.src v = some (.bytes bs))
+    (hE9 : ∀ s, v = .str s →
+      (Lam.Erase.Input.ofProgram f.src f.checked).pinProg.strExpand? s = none) :
+    f.srcObs v = some (.bytes bs) := by
   obtain ⟨s, rfl, hs⟩ := srcReadbackAll_eq_bytes_iff.mp hrb
-  rw [← hs]
+  rw [← hs, FrontFir.srcObs,
+    Lam.Erase.Proof.eraseVal_str_of_vr (G := fun _ _ => True) (.str (hE9 s rfl))]
   rfl
 
 /-! ### Structured First-Order Argument Relation -/
@@ -1383,9 +1547,12 @@ theorem StructuredVal.nat (f : FrontFir) (n : Nat) :
     StructuredVal f (.lit n) (.lit (.nat n)) :=
   ⟨.lit (.nat n), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .lit, .lit (.nat n)⟩
 
-theorem StructuredVal.str (f : FrontFir) (s : String) :
+/-- A string literal E9 does not read as its constructor form is aligned with itself. -/
+theorem StructuredVal.str (f : FrontFir) (s : String)
+    (hs : (Lam.Erase.Input.ofProgram f.src f.checked).pinProg.strExpand? s = none) :
     StructuredVal f (.str s) (.lit (.str s)) :=
-  ⟨.lit (.str s), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .str, .lit (.str s)⟩
+  ⟨.lit (.str s), by simp [Anf.isFirstOrderVal], fun _ => by simp only [Anf.lamOfFO]; exact .str hs,
+    .lit (.str s)⟩
 
 /-- A structured first-order argument list aligned across `Src`, `Lam`, `Anf`, and `Fir`
 for a `FrontFir` artifact `f`. -/
@@ -1420,9 +1587,10 @@ theorem StructuredArgs.cons_nat {f : FrontFir} {srcArgs : List Src.Value} {firAr
   StructuredArgs.cons (.nat f n) hrest
 
 theorem StructuredArgs.cons_str {f : FrontFir} {srcArgs : List Src.Value} {firArgs : List Fir.Val}
-    (s : String) (hrest : StructuredArgs f srcArgs firArgs) :
+    (s : String) (hs : (Lam.Erase.Input.ofProgram f.src f.checked).pinProg.strExpand? s = none)
+    (hrest : StructuredArgs f srcArgs firArgs) :
     StructuredArgs f (.str s :: srcArgs) (.lit (.str s) :: firArgs) :=
-  StructuredArgs.cons (.str f s) hrest
+  StructuredArgs.cons (.str f s hs) hrest
 
 private theorem lamForall2_append {α β : Type} {R : α → β → Prop}
     {xs₁ xs₂ : List α} {ys₁ ys₂ : List β}
@@ -2016,7 +2184,7 @@ theorem vr_boxObs_injective {A : Anf.Program} :
   | _, _, _, _, _, .con (c := c₁) hi₁ hvs₁ _, h₂, ho₁, ho₂ => by
     have hk₁ := Fir.Proof.ofKey_key hi₁
     cases c₁ with
-    | clo _ _ | arr => simp [Anf.firBoxObs, hk₁] at ho₁
+    | clo _ _ => simp [Anf.firBoxObs, hk₁] at ho₁
     | src cid₁ =>
       simp only [Anf.firBoxObs, hk₁, Option.map_eq_some_iff] at ho₁
       obtain ⟨bs₁, hbs₁, rfl⟩ := ho₁
@@ -2032,6 +2200,25 @@ theorem vr_boxObs_injective {A : Anf.Program} :
           obtain ⟨bs₂, hbs₂, hEq⟩ := ho₂
           injection hEq with hcid hbs
           subst hcid hbs
+          rw [hi₁] at hi₂
+          injection hi₂ with hinfo
+          subst hinfo
+          rw [vrs_boxObsList_injective hvs₁ hvs₂ hbs₁ hbs₂]
+    | arr =>
+      simp only [Anf.firBoxObs, hk₁, Option.map_eq_some_iff] at ho₁
+      obtain ⟨bs₁, hbs₁, rfl⟩ := ho₁
+      cases h₂ with
+      | lit l₂ => cases l₂ <;> simp [Anf.firBoxObs] at ho₂
+      | box => simp [Anf.firBoxObs] at ho₂
+      | @con c₂ _ _ ws₂ hi₂ hvs₂ _ =>
+        have hk₂ := Fir.Proof.ofKey_key hi₂
+        cases c₂ with
+        | clo _ _ | src _ => simp [Anf.firBoxObs, hk₂] at ho₂
+        | arr =>
+          simp only [Anf.firBoxObs, hk₂, Option.map_eq_some_iff] at ho₂
+          obtain ⟨bs₂, hbs₂, hEq⟩ := ho₂
+          injection hEq with hbs
+          subst hbs
           rw [hi₁] at hi₂
           injection hi₂ with hinfo
           subst hinfo

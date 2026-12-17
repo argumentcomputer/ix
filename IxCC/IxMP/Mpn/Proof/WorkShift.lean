@@ -159,20 +159,20 @@ theorem inv3_mul_three : inv3 * 3 = 1 := by decide
 theorem divExact3Loop_step (w : Array UInt64) (d e : Nat) (c : UInt64) (hde : d < e)
     (hd : d < w.size) :
     divExact3Loop w d e c =
-      divExact3Loop (w.set d ((w[d] - c) * inv3) hd) (d + 1) e
-        (IxMP.Word.mulWideHi ((w[d] - c) * inv3) 3 + IxMP.Word.subBorrowOut w[d] c 0) := by
+      divExact3Loop (w.set d (inv3 * (w[d] - c)) hd) (d + 1) e
+        (IxMP.Word.mulWideHi (inv3 * (w[d] - c)) 3 + IxMP.Word.subBorrowOut w[d] c 0) := by
   conv => lhs; rw [divExact3Loop]
   rw [ite_eq_left hde, dite_eq_left hd]
 
 /-- One limb of the exact division: `3 q + c = x + c' · 2^64`, `c' ≤ 3`. -/
 theorem divExact3_limb (x c : UInt64) (hc : c.toNat ≤ 3) :
-    ((x - c) * inv3).toNat * 3 + c.toNat =
-      x.toNat + (IxMP.Word.mulWideHi ((x - c) * inv3) 3 + IxMP.Word.subBorrowOut x c 0).toNat *
+    (inv3 * (x - c)).toNat * 3 + c.toNat =
+      x.toNat + (IxMP.Word.mulWideHi (inv3 * (x - c)) 3 + IxMP.Word.subBorrowOut x c 0).toNat *
         2 ^ 64 ∧
-    (IxMP.Word.mulWideHi ((x - c) * inv3) 3 + IxMP.Word.subBorrowOut x c 0).toNat ≤ 3 := by
-  generalize hq : (x - c) * inv3 = q
+    (IxMP.Word.mulWideHi (inv3 * (x - c)) 3 + IxMP.Word.subBorrowOut x c 0).toNat ≤ 3 := by
+  generalize hq : inv3 * (x - c) = q
   have hq3 : q * 3 = x - c := by
-    rw [← hq, UInt64.mul_assoc, inv3_mul_three, UInt64.mul_one]
+    rw [← hq, UInt64.mul_comm inv3 (x - c), UInt64.mul_assoc, inv3_mul_three, UInt64.mul_one]
   have hlo : (q * 3).toNat = q.toNat * 3 % 2 ^ 64 := by
     rw [UInt64.toNat_mul]; all_goals rfl
   have hk : (IxMP.Word.mulWideHi q 3).toNat = q.toNat * 3 / 2 ^ 64 := by
@@ -216,7 +216,7 @@ theorem divExact3Loop_spec : ∀ (n : Nat) (w : Array UInt64) (d e : Nat) (c : U
     have hdx : limbAt w d = w[d] := limbAt_of_lt hd
     generalize hx : w[d] = x at hdx ⊢
     have hl := divExact3_limb x c hc
-    generalize hqv : (x - c) * inv3 = q at hl ⊢
+    generalize hqv : inv3 * (x - c) = q at hl ⊢
     generalize hcv : IxMP.Word.mulWideHi q 3 + IxMP.Word.subBorrowOut x c 0 = c1 at hl ⊢
     have hs1 : (w.set d q hd).size = w.size := Array.size_set ..
     obtain ⟨h1, h2, c', hc', h4⟩ := ih (w.set d q hd) (d + 1) e c1 (by omega) (by rw [hs1]; omega)

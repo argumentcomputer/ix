@@ -19,8 +19,8 @@ theorem Valid.withEntry {p : Program} {plan : EncodingPlan} {output : Encode.Out
     {externals : ExternalTargets} (valid : Valid p plan output externals) (b : BlockId) :
     Valid { p with entry := b } plan output externals := by
   cases p
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := valid
-  exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := valid
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 /-- Preserve the exact final return-slot mask of a compositional `SafeSteps` trace
 under a compact stream certificate `StreamCompact.Valid`. -/
@@ -32,7 +32,7 @@ theorem SafeSteps.run_with_calls_compact {runtime : Runtime} {checked : Checked}
     (related : RelatedWith checked.program plan base holes machine state)
     {result returnAddress : Word} (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
-    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ (3 + maxPadSteps plan) * count ∧
+    ∃ byteCount finalState, 0 < byteCount ∧ byteCount ≤ (maxChain + maxPadSteps plan) * count ∧
       ByteEval.run output.text base byteCount state = .ok finalState ∧ finalState.rip = returnAddress ∧
       CoreRelatedWith checked.program plan base finalHoles []
         (after.core.setReg .rsp (after.core.readReg .rsp + 8)) finalState.core := by
@@ -72,7 +72,7 @@ theorem SafeSteps.run_with_calls_compact {runtime : Runtime} {checked : Checked}
           obtain ⟨finalState, last, returned, core⟩ := final_ret_with valid runtime machine base holes state
             related access middleHalted (by simpa [first, same] using slot)
           refine ⟨1, finalState, by decide, ?_, by simp [ByteEval.run, last, bind, Except.bind], returned, ?_⟩
-          · have : 1 ≤ 3 + maxPadSteps plan := by omega
+          · have : 1 ≤ maxChain + maxPadSteps plan := by simp only [maxChain]; omega
             exact Nat.le_trans this (Nat.le_mul_of_pos_right _ (Nat.succ_pos count))
           · simpa only [first, same, maskSame] using core
 
@@ -92,10 +92,12 @@ theorem safeSteps_bytes_compact {runtime : Runtime} {checked : Checked} {plan : 
     (steps : Stream.SafeSteps runtime checked n holes machine finalHoles after) :
     ∀ {state : ByteEval.State}, StreamCompact.RelatedWith checked.program plan base holes machine state →
       after.status = .running →
-      ∃ count final, n ≤ count ∧ ByteEval.run output.text base count state = .ok final ∧
+      ∃ count final,
+        (if machine.pc.offset.toNat = 0 then n ≤ 2 * count else n ≤ 2 * count + 1) ∧
+        ByteEval.run output.text base count state = .ok final ∧
         StreamCompact.RelatedWith checked.program plan base finalHoles after final := by
   induction steps with
-  | refl => exact fun related _ => ⟨0, _, Nat.le_refl 0, rfl, related⟩
+  | refl => exact fun related _ => ⟨0, _, by split <;> omega, rfl, related⟩
   | @cons before middle after holes finalHoles count safe first rest ih =>
     intro state related running
     have middleRunning : middle.status = .running := by
@@ -111,9 +113,14 @@ theorem safeSteps_bytes_compact {runtime : Runtime} {checked : Checked} {plan : 
       StreamCompact.safe_progress_with valid runtime before base holes state related safe (first ▸ middleRunning)
     rw [first] at related₁
     obtain ⟨c₂, final, le₂, run₂, related₂⟩ := ih related₁ running
-    refine ⟨c₁ + c₂, final, by omega, ?_, related₂⟩
-    rw [Stream.byte_run_add, run₁]
-    exact run₂
+    refine ⟨c₁ + c₂, final, ?_, ?_, related₂⟩
+    · rcases pos with hpos | ⟨hgt, hzero⟩
+      · split at le₂ <;> split <;> omega
+      · rw [first] at hzero
+        simp only [hzero, ↓reduceIte] at le₂
+        split <;> omega
+    · rw [Stream.byte_run_add, run₁]
+      exact run₂
 
 section ObjectCompact
 
@@ -171,13 +178,14 @@ theorem exec_running_compact (hout : input.encoded.text.size ≤ (retAddr - base
     (steps : Stream.SafeSteps Runtime.rejecting checked n (fun _ => False) (Machine.initial checked core₀)
       holes after)
     (running : after.status = .running) (pos : 0 < n) :
-    exec bytes input.exportName base core₀ flags (n - 1) = .timeout := by
+    exec bytes input.exportName base core₀ flags ((n - 1) / 2) = .timeout := by
   obtain ⟨count, final, le, executed, _⟩ :=
     safeSteps_bytes_compact stream base steps
       (StreamCompact.initial_related_with checked plan base core₀ flags) running
-  obtain ⟨r, hr⟩ : ∃ r, count = (n - 1) + (r + 1) := ⟨count - n, by omega⟩
+  have hle : n ≤ 2 * count := by simpa [Machine.initial] using le
+  obtain ⟨r, hr⟩ : ∃ r, count = (n - 1) / 2 + (r + 1) := ⟨count - (n - 1) / 2 - 1, by omega⟩
   rw [hr, Stream.byte_run_add] at executed
-  cases h₁ : ByteEval.run input.encoded.text base (n - 1)
+  cases h₁ : ByteEval.run input.encoded.text base ((n - 1) / 2)
       ⟨core₀, base + UInt64.ofNat (blockStartWith checked.program plan checked.program.entry.toNat), flags⟩ with
   | error e => rw [h₁] at executed; cases executed
   | ok s₁ =>
@@ -196,7 +204,7 @@ theorem exec_running_compact (hout : input.encoded.text.size ≤ (retAddr - base
 include stream object entry hret in
 theorem sim_of_ends_compact (hout : input.encoded.text.size ≤ (retAddr - base).toNat) {α : Type}
     {Final : α → Word → Memory → Stream.Holes → Prop} {c : Nat → Result α}
-    {b f : Nat → Nat} (hb : ∀ k, k + 1 ≤ b (f k))
+    {b f : Nat → Nat} (hb : ∀ k, 2 * k + 1 ≤ b (f k))
     (hends : ∀ k, c k ≠ .stuck → Ends checked core₀ retAddr Final (b k) (c k)) :
     Sim (Lifted Final) f c (exec bytes input.exportName base core₀ flags) where
   forward k hk := by
@@ -301,13 +309,14 @@ theorem call_running_compact (hout : output.text.size ≤ (retAddr - base).toNat
     (steps : Stream.SafeSteps Runtime.rejecting checked n (fun _ => False) (Machine.initial checked core₀)
       holes after)
     (running : after.status = .running) (pos : 0 < n) :
-    call bytes name base core₀ flags (n - 1) = .timeout := by
+    call bytes name base core₀ flags ((n - 1) / 2) = .timeout := by
   obtain ⟨count, final, le, executed, _⟩ :=
     safeSteps_bytes_compact stream base steps
       (StreamCompact.initial_related_with checked plan base core₀ flags) running
-  obtain ⟨r, hr⟩ : ∃ r, count = (n - 1) + (r + 1) := ⟨count - n, by omega⟩
+  have hle : n ≤ 2 * count := by simpa [Machine.initial] using le
+  obtain ⟨r, hr⟩ : ∃ r, count = (n - 1) / 2 + (r + 1) := ⟨count - (n - 1) / 2 - 1, by omega⟩
   rw [hr, Stream.byte_run_add] at executed
-  cases h₁ : ByteEval.run output.text base (n - 1)
+  cases h₁ : ByteEval.run output.text base ((n - 1) / 2)
       ⟨core₀, base + UInt64.ofNat (blockStartWith checked.program plan checked.program.entry.toNat), flags⟩ with
   | error e => rw [h₁] at executed; cases executed
   | ok s₁ =>
@@ -326,7 +335,7 @@ theorem call_running_compact (hout : output.text.size ≤ (retAddr - base).toNat
 include stream htext hsym hret in
 theorem call_sim_of_ends_compact (hout : output.text.size ≤ (retAddr - base).toNat) {α : Type}
     {Final : α → Word → Memory → Stream.Holes → Prop} {c : Nat → Result α}
-    {b f : Nat → Nat} (hb : ∀ k, k + 1 ≤ b (f k))
+    {b f : Nat → Nat} (hb : ∀ k, 2 * k + 1 ≤ b (f k))
     (hends : ∀ k, c k ≠ .stuck → Ends checked core₀ retAddr Final (b k) (c k)) :
     Sim (Lifted Final) f c (call bytes name base core₀ flags) where
   forward k hk := by

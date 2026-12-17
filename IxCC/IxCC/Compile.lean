@@ -4,8 +4,14 @@ import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.Tree
 import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
+import IxCC.Ground.ExtRead
+import IxCC.Ground.ExtShape
+import IxCC.Exe.CertTrapFree
+import IxCC.Ground.StrRead
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -29,13 +35,13 @@ envBytes ─decode─→ ─kernel acceptance, N5 modes─→ ─hints derived, 
 ```
 
 **The certificate is an internal value.** `compile` is the deterministic producer
-followed by the certificate checker (`Recheck.run` or `RcReplay.run`, behind Stage A
+followed by the certificate checker (`Recheck.run` or `RcReplay.runUnified`, behind Stage A
 and the definition assertions: `checkZero`, `checkPlain`). The executable is built
 from the artifact the checker made, never from anything the producer computed, so
 `compile … = .ok out` implies that the checker accepted a certificate for the
 ingested program, and the checker's soundness theorems apply with no statement
 about any producer heuristic (`IxCC.Compile.Proof`, `IxCCCorrect.Compile`). The
-certificate's file text is returned beside the executable (`Output.cert`) for the
+certificate's file is returned beside the executable (`Output.cert`) for the
 developer path that embeds it; it is not part of the claim.
 
 **Two stages.** `check` is everything up to and including the certificate checker;
@@ -45,22 +51,22 @@ route are called (marked `HOOK` in `compile` below): they read what `check`
 returns and only refuse, so the function assembled with them has `compile`'s
 signature and refines it.
 
-**Scope.** The default certified pipeline: the zero-RC-format certificate on the
+**Scope.** The pure certified core: the zero-RC-format certificate on the
 immortal backend, the plain-RC certificate (unified 12/12 array semantics), and
-the automatic choice between them. Not here: certified `--opt` (`OptReplay`) and
-certified `--bignat` (`BigNatReplay`, whose compiled library comes from outside
-the process or is embedded in `"ixcc/bignat-cert/1"`).
+the automatic choice between them (default: `Rc.auto`). Certified LIR
+optimization (`OptReplay`) lives on the CLI path (`IxCC.Cli`); `ixcc compile --no-opt`
+routes single-root sidecar-free compiles directly through `compile`.
 
 **Checks.** Inside `compile`: the certified kernel's acceptance of the whole
 environment at `opts.kernelLimits` and the N5 mode check (ingress); that the
 program's first root is `target`; the function-parameter refusal; Stage A (the
 certificate's relevance annotation is the annotator's); the replay; the decoded
-definition assertions; the seed-closure check of `CompileClaim.verifyBytes` and
+definition assertions; the seed-closure check of `CompileClaim.verifyBytesRc` and
 `verify-exe` (`seedClosure`: the kernel a second time, through its logical entry,
 on the records the target and the table's theorems reach, under the committed
 default role table, which the environment's must restrict); the executable's own
 fragment (`Exe.fragment` or `Exe.machine`: all-`Nat` parameters, a result the
-shell renders), which implies the root checks of `CompileClaim.verifyProgram`; and
+shell renders), which implies the root checks of `CompileClaim.verifyProgramRc`; and
 the written file's structural and shell checks. So a file `compile` returns,
 packaged with its certificate, is one `verify-exe` accepts: `compile` refuses
 exactly where the verifier would. -/
@@ -75,24 +81,25 @@ open IxCC.Recheck
 
 /-- The reference-counting policy request (`ixcc compile --rc`). -/
 inductive Rc where
-  /-- A zero-RC-format certificate on the immortal backend (nothing is freed). -/
+  /-- Legacy/baseline: a zero-RC-format certificate on the immortal backend
+  (nothing is freed). -/
   | off
-  /-- Plain reference counting; a program outside its domain is declined. -/
+  /-- Strict plain reference counting; a program outside its domain is declined. -/
   | on
-  /-- Zero RC when `Own.Plain.selectRcPolicyForSrc` selects it; plain RC when it
-  selects that and the plain-RC certificate is produced and replayed; otherwise the
-  immortal backend. -/
+  /-- Default: zero RC when `Own.Plain.selectRcPolicyForSrc` selects it; plain RC
+  when it selects that and the plain-RC certificate is produced and replayed;
+  otherwise the immortal backend (never weakening written contracts or `assert.*`). -/
   | auto
   deriving DecidableEq, Repr, Inhabited
 
 /-- **The options**: exactly the inputs, beside the environment and the target,
 that may change the output. Each is a field of the claim (`Claim.options`). -/
 structure Options where
-  /-- The policy request. It selects the producer (and with it the certificate's
-  format and the checker that replays it), so it can change every byte of the
-  object. The policy compiled under is a function of the request and the program
-  (`Checked.policy`). -/
-  rc : Rc := .off
+  /-- The policy request (default: `.auto`). It selects the producer (and with it
+  the certificate's format and the checker that replays it), so it can change every
+  byte of the object. The policy compiled under is a function of the request and the
+  program (`Checked.policy`). -/
+  rc : Rc := .auto
   /-- The executable's kind: `plain` (decimal arguments, the result printed),
   `machine` (a numeric state machine run by the generic shell) or `bytes` (one
   `ByteArray` argument, standard input; `X86/Exe/Bytes.lean`). It selects the shell
@@ -158,9 +165,9 @@ structure Output where
   section table, exactly the bytes `Exe.build` (or `Exe.buildMachine`) wrote and
   checked. -/
   exe : ByteArray
-  /-- The certificate's file text the checker accepted. Not part of the claim; the
+  /-- The certificate's file the checker accepted. Not part of the claim; the
   developer path embeds it (`X86.Exe.Cert`, mode `0x01`). -/
-  cert : String
+  cert : ByteArray
 
 /-! ## Small steps -/
 
@@ -191,14 +198,14 @@ def ingressRoots (env : Ixon.V3.Env) (chosen : Array (Ixon.Address × Option Str
     (limits : Ix.Kernel.Admission.Limits) : Except Err Input := do
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
-  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
-    { stage := .ingress, code := "mode-check", message := r.report }
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
     ingressErr "decode" m
+  let () ← (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
+    { stage := .ingress, code := "mode-check", message := r.report }
   let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
     ingressErr "ingress" m
   let p := { p with known := { pins } }
@@ -235,8 +242,8 @@ def Replay.artifact : Replay → Recheck.Artifact
   | .zero _ a => a
   | .plain _ _ a => a
 
-/-- The accepted certificate's unfolding table (what `CompileClaim.tableCertOfText`
-reads from its text under the policy). -/
+/-- The accepted certificate's unfolding table (`Recheck.RouteCert.table` of the certificate
+the replay read). -/
 def Replay.table : Replay → Src.Table.TableCert
   | .zero cert _ => cert.table
   | .plain cert _ _ => cert.base.table
@@ -253,7 +260,7 @@ def checkZero (cfg : Config) (inp : Input) (cert : Recheck.Cert) : Except Err Re
   DefAsserts.runWithReading cfg inp.program inp.kernel.rd cert
 
 /-- **The certificate checker on a plain-RC certificate**: Stage A, the replay
-(`RcReplay.run`), the definition assertions, and the artifact in the immortal
+(`RcReplay.runUnified`), the definition assertions, and the artifact in the immortal
 replay's shape. -/
 def checkPlain (cfg : Config) (inp : Input) (cert : RcReplay.Cert) :
     Except Err (RcReplay.Artifact × Recheck.Artifact) := do
@@ -276,7 +283,7 @@ def zeroRcContractsOk (a : Recheck.Artifact) : Bool :=
 
 /-- Whether an artifact of the immortal replay is one the zero-RC policy claims:
 the checked program selects zero RC and passes the contract recheck. This is the
-selection that `CompileClaim.verifyProgram` requires of a `.zeroRc` claim. -/
+selection that `CompileClaim.verifyProgramRc` requires of a `.zeroRc` claim. -/
 def zeroRcOk (a : Recheck.Artifact) : Bool :=
   selectsZeroRc a && zeroRcContractsOk a
 
@@ -307,9 +314,9 @@ structure Certified where
   cfg : Config
   /-- The policy compiled under. -/
   policy : CompilePolicy
-  /-- The certificate's file text, which the certificate replayed was read back
+  /-- The certificate's file, which the certificate replayed was read back
   from. -/
-  cert : String
+  cert : ByteArray
   replay : Replay
   /-- Reports only (the command line prints them): the allocation outcomes, the
   word hints after admission, and under `Rc.auto` why plain RC was refused. -/
@@ -325,7 +332,7 @@ def certifyZero (cfg : Config) (inp : Input) (p : Recheck.Produced) (note : Opti
     Except Err Certified := do
   let a ← checkZero cfg inp p.cert
   let policy ← zeroPolicy a
-  pure { cfg, policy, cert := p.text
+  pure { cfg, policy, cert := p.bytes
          replay := .zero p.cert a, alloc := p.alloc, wordHints := p.wordHints, note }
 
 /-- A produced plain-RC certificate that its replay accepted (`rc`): Stage A, and
@@ -334,27 +341,28 @@ def certifyPlain (cfg : Config) (inp : Input) (p : RcReplay.Produced) (rc : RcRe
     Except Err Certified := do
   let () ← require (checkCanonicalRelevance cfg inp p.cert.base.table p.cert.base.relevance) relevanceErr
   let a ← rc.toRecheckArtifact p.cert
-  pure { cfg, policy := .plainRc, cert := p.text, replay := .plain p.cert rc a, alloc := p.alloc
+  pure { cfg, policy := .plainRc, cert := p.bytes, replay := .plain p.cert rc a, alloc := p.alloc
          wordHints := p.front.wordHints }
 
 /-- `Rc.on`: the plain-RC producer, then its checker. -/
 def certifyOn (cfg : Config) (inp : Input) : Except Err Certified := do
   let p ← RcReplay.produceWith cfg inp
   let (rc, a) ← checkPlain cfg inp p.cert
-  pure { cfg, policy := .plainRc, cert := p.text, replay := .plain p.cert rc a, alloc := p.alloc
+  pure { cfg, policy := .plainRc, cert := p.bytes, replay := .plain p.cert rc a, alloc := p.alloc
          wordHints := p.front.wordHints }
 
 /-- `Rc.auto` once the front half is produced: zero RC when selected; plain RC when
 selected and its certificate is produced and replayed (`RcReplay.producePlain`);
 otherwise the immortal backend, with the refusal as a note. -/
 def certifyAuto (cfg : Config) (inp : Input) (front : RcReplay.ProducedFir) : Except Err Certified :=
-  match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+  match RcReplay.autoPolicy front with
   | .zeroRc => (RcReplay.finishZeroRcCert cfg front) >>= fun p => certifyZero cfg inp p none
   | .plainRc =>
     match RcReplay.producePlain cfg inp front with
     | .ok (p, rc) => certifyPlain cfg inp p rc
     | .error reason =>
-      (if reason.code.startsWith "assert." then .error reason
+      (if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+          reason.code.startsWith "assert." then .error reason
        else RcReplay.finishZeroRcCert cfg front) >>= fun p =>
         certifyZero cfg inp p
           (some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})")
@@ -495,24 +503,11 @@ certified-route entry points below wire the two further decisions on top of `che
   (`IxCC.Tools.BuildGraph`). The target's logical tier is established in `check` already
   (`seedClosure`).
 
-**`--opt` is not here.** `Lir.Opt.run` is a total function with a clocked
-simulation of its input (`Lir.Opt.run_sim`: `Sem.Sim Eq runClock`, stated of
-`Lir.eval`, the program's `main`), and `Backend.compileOpt_refines_main` composes it
-with selection, the producer's own allocation (`Alloc.run`) and emission, for the
-main export. The replay theorems (`Recheck.sound`, `RcReplay.sound`) are stated of
-the object `Backend.finish` makes from the unoptimized Lir program, under
-allocation, frame-layout and block-order certificates validated against that
-program, for every export. Including the passes needs: (1) the optimizer run inside
-the replay (`Recheck.runLir` and `RcReplay.runFront`, after the runtime lowering and
-before selection), so that the certificate's back-end fields are produced for and
-validated against the optimized program, and the definition assertions are checked
-on it; (2) `run_sim` composed between the front theorem and the back theorem of the
-replay, which needs it at the functions the exports enter, not only at `main`, and
-the facts the back half assumes of the lowering's output re-established for the
-optimizer's (well-formedness is `Lir.Opt.run_wellFormed`; the export list and the
-representations must be shown unchanged); (3) the kernel-style audit of
-`Recheck.run` extended over `Lir.Opt`; and (4) an `Options` field, since it changes
-the output. -/
+**Unoptimized core.** `compile` covers the unoptimized `zero`/`plain` replay
+core (`Recheck.run` and `RcReplay.runUnified`), matching `IxCCCorrect.Compile`
+and `IxCCCorrect.CompileCertified`. Certified LIR optimization (`OptReplay`:
+`runOpt_sound` and `runOpt_rc_sound`) runs on the CLI path (`IxCC.Cli`), which
+delegates single-root sidecar-free `--no-opt` builds directly to `compile`. -/
 def compile (envBytes : ByteArray) (target : Ixon.Address) (opts : Options) : Except Err Output := do
   let c ← check envBytes target opts
   build target opts c
@@ -540,6 +535,55 @@ def paramsOf (kind : X86.Exe.Cert.ExeKind) (arity : Nat) : Nat :=
 def shapeErr (code message : String) : Err :=
   { stage := .cert, code, message }
 
+/-- Whether a source type is the pinned `String`: the inductive of `String.ofByteArray`. -/
+def isStrTerm (src : Src.Program) : Src.Term → Bool
+  | .const r _ => src.known.stringOfByteArray.bind (IxCC.Correct.ctorInd? src) == some r
+  | _ => false
+
+/-- Whether root 0 takes a `String` parameter. -/
+def root0StrParam (src : Src.Program) : Bool :=
+  match src.roots.head? with
+  | some (_, root) =>
+    match src.decl? root with
+    | some d => (Src.Term.pis d.type).1.any fun b => isStrTerm src b.2
+    | none => false
+  | none => false
+
+/-- Whether root 0 returns a `String`. -/
+def root0StrResult (src : Src.Program) : Bool :=
+  match src.roots.head? with
+  | some (_, root) => isStrTerm src (IxCC.Correct.resTermOf src root)
+  | none => false
+
+/-- The sentence a `String` parameter's refusal states. -/
+def strParamReason : String :=
+  "root 0 takes a String parameter: a caller's bytes need not be valid UTF-8, and no entry \
+    check decides that they are"
+
+/-- A refusal of root 0 by the shape check, named `shape.strParam` where root 0 takes a `String`
+parameter (`strParamReason`), else `shape.root` with `message`. What is refused is the shape
+check's decision; only the refusal's code and message are chosen here. -/
+def rootShapeErr (src : Src.Program) (message : String) : Err :=
+  if root0StrParam src then shapeErr "shape.strParam" strParamReason
+  else shapeErr "shape.root" message
+/-- A grounding refusal `e` (`ground.*`) of root 0, named for `String`: `ground.strParam` where
+root 0 takes a `String` parameter (`strParamReason`); where it returns a `String`, the refusal of
+the `String`-result gate (`checkGroundReplayAStr`, `Exe.Cert.checkArtifactGroundedAStr`, code
+`ground.strResult`, naming the decision that failed) as it is, any other refusal as
+`ground.strResult` with the gate named as not reached; else `e`. What is refused is the
+grounding check's decision; only the refusal's code and message are chosen here. -/
+def strGroundErr (src : Src.Program) (e : Err) : Err :=
+  if !e.code.startsWith "ground." then e
+  else if root0StrParam src then
+    { e with code := "ground.strParam", message := s!"{strParamReason}; {e.message}" }
+  else if root0StrResult src then
+    if e.code == "ground.strResult" then e
+    else
+      { e with code := "ground.strResult",
+               message := s!"root 0 returns a String, read through its byte field; the \
+                 String-result gate is not reached: {e.message}" }
+  else e
+
 /-- **HOOK (a) on a zero-RC-format replay artifact** at `n` parameters: checks `sc`
 against `a.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rootOk` (`Nat`
 or enumeration root). Returns the verified `SrcShape.Cert` on acceptance so downstream
@@ -551,22 +595,23 @@ def checkShapeZero (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOk a.src sc then
     if SrcShape.rootOk a.front sc 0 n then .ok sc
-    else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters")
+    else .error (rootShapeErr a.src
+      s!"root 0 is not a Nat or enumeration root of the shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
 /-- **HOOK (a) on a plain-RC replay artifact** at `n` parameters: checks `sc` against
-`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.natRootOk`. -/
+`a.front.src` via `SrcShape.certOk` and checks root 0 via `SrcShape.rcDataRootOk` (a `Nat`
+root, an enumeration root, or a first-order constructor tree of `Nat`s that the root's tree view reads). -/
 def checkShapeRc (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
   let sc := shapeCertOf a.front.src
   if maxShapeInsts < sc.insts.length then
     .error (shapeErr "shape.large"
       s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
   else if SrcShape.certOk a.front.src sc then
-    if SrcShape.natRootOk a.front.src sc 0 n then .ok sc
-    else .error (shapeErr "shape.root"
-      s!"root 0 is not a Nat root of the plain-RC shape certificate at {n} parameters")
+    if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
+    else .error (rootShapeErr a.front.src
+      s!"root 0 is not a Nat or first-order data root of the plain-RC shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
   else
     .error (shapeErr "shape.cert" "the shape certificate does not check")
 
@@ -576,6 +621,46 @@ parameters. Eliminates the "source goes wrong" escape (`checkShapeZero_notWrong`
 def checkShape : Replay → Nat → Except Err SrcShape.Cert
   | .zero _ a, n => checkShapeZero a n
   | .plain _ rc _, n => checkShapeRc rc n
+
+/-- Untrusted trap-allowing shape certificate (`produceAllT`) proposed for all roots of a checked
+source program; soundness rests solely on `SrcShape.certOkT` and the root checks. -/
+def shapeCertTOf (src : Src.Program) : SrcShape.Cert :=
+  SrcShape.Produce.produceAllT src (src.roots.map (·.2))
+
+/-- **HOOK (a), trap-allowing discipline, on a zero-RC-format replay artifact** at `n`
+parameters: `SrcShape.certOkT` and `SrcShape.rootOk`. Admits array programs; acceptance gives
+`NeverStuck` at root 0 (`checkShapeZeroT_notStuck`), not `NeverWrong`. -/
+def checkShapeZeroT (a : Recheck.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
+  let sc := shapeCertTOf a.src
+  if maxShapeInsts < sc.insts.length then
+    .error (shapeErr "shape.large"
+      s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
+  else if SrcShape.certOkT a.src sc then
+    if SrcShape.rootOk a.front sc 0 n then .ok sc
+    else .error (rootShapeErr a.src
+      s!"root 0 is not a Nat or enumeration root of the trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.src sc 0 n}")
+  else
+    .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
+
+/-- **HOOK (a), trap-allowing discipline, on a plain-RC replay artifact** at `n` parameters:
+`SrcShape.certOkT` on the RC front's source and `SrcShape.rcDataRootOk` (a `Nat` root, an
+enumeration root or a first-order data root). -/
+def checkShapeRcT (a : Recheck.RcReplay.Artifact) (n : Nat) : Except Err SrcShape.Cert :=
+  let sc := shapeCertTOf a.front.src
+  if maxShapeInsts < sc.insts.length then
+    .error (shapeErr "shape.large"
+      s!"the shape producer proposed {sc.insts.length} instances (at most {maxShapeInsts})")
+  else if SrcShape.certOkT a.front.src sc then
+    if SrcShape.rcDataRootOk a.front sc 0 n then .ok sc
+    else .error (rootShapeErr a.front.src
+      s!"root 0 is not a Nat or first-order data root of the plain-RC trap-allowing shape certificate at {n} parameters: {SrcShape.natRootMiss a.front.src sc 0 n}")
+  else
+    .error (shapeErr "shape.cert" "the trap-allowing shape certificate does not check")
+
+/-- **HOOK (a), trap-allowing discipline**, on what `Compile.check` accepted. -/
+def checkShapeT : Replay → Nat → Except Err SrcShape.Cert
+  | .zero _ a, n => checkShapeZeroT a n
+  | .plain _ rc _, n => checkShapeRcT rc n
 
 /-- **HOOK (b): parametric grounding hook** run after `check`, `build`, and HOOK (a)
 (`checkShape`). Instantiated in production by `groundHookTier1` (`compileCertifiedGrounded`). -/
@@ -603,6 +688,102 @@ def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.
   | .bytes, _ =>
     .error { stage := .cert, code := "ground.kind",
              message := "stdin executables are grounded through the byte-root verifier" }
+
+/-- **HOOK (b) for a data result on a plain-RC replay** (objects): the data-result grounding gate
+`IxCC.Correct.groundCheckExtResR` on the replayed front's source at `n` `Nat` parameters,
+returning the validated `(args, res)`. Only the plain-RC route, whose shape check types data
+roots (`checkShapeRc`), is covered. -/
+def checkGroundReplayExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err (List IxCC.Correct.FoTyExtP × IxCC.Correct.FoTyExtP) :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.groundCheckExtResR inp.kernel rc.front.src cert.base.relevance n target
+      (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
+      (rc.front.tys 0)).mapError
+      fun msg => { stage := .cert, code := "ground.ext", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.ext",
+             message := "data-result grounding covers the plain-RC route only" }
+
+/-- `IxCC.Correct.dataResShapeB` on a plain-RC replay's front: the shape certificate `sc` types
+root 0's result at a shape whose values all read back as kernel terms at `res`. Other replays:
+`false`. -/
+def dataResShapeOk (rep : Replay) (sc : SrcShape.Cert) (res : IxCC.Correct.FoTyExtP) (n : Nat) :
+    Bool :=
+  match rep with
+  | .plain _ rc _ => IxCC.Correct.dataResShapeB rc.front.src sc res n
+  | _ => false
+
+/-- `IxCC.Correct.strResShapeB` on a plain-RC replay's front: the shape certificate `sc` types
+root 0's `String` result with a byte field that reads back at `ByteArray`. Other replays:
+`false`. -/
+def strResShapeOk (rep : Replay) (sc : SrcShape.Cert) (n : Nat) : Bool :=
+  match rep with
+  | .plain _ rc _ => IxCC.Correct.strResShapeB rc.front.src sc n
+  | _ => false
+
+/-- **HOOK (b) for a data result on the array route** (plain-RC objects, under the trap-allowing
+shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtResR` with the
+trap-free decisions (`IxCC.Correct.trapFreeAExt`) on the replayed front's source at `n` `Nat`
+parameters, returning the validated result type. -/
+def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err IxCC.Correct.FoTyExtP :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.trapFreeAExt IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rc.front.src
+      cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+      rc.front.anf.ctors (rc.front.tys 0)).mapError
+      fun msg => { stage := .cert, code := "ground.ext", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.ext",
+             message := "data-result grounding covers the plain-RC route only" }
+
+/-- **HOOK (b) for a `String` result on the array route** (plain-RC objects, under the
+trap-allowing shape check `checkShapeRcT`): the `String`-result gate with the trap-free decisions
+(`IxCC.Correct.trapFreeAStr`) on the replayed front's source at `n` `Nat` parameters, which reads
+the result through its byte field and the object's observation of it at `ByteArray` (`strReadOkB`,
+on the front's erasure input, Anf constructor table and root 0's readback type), and decides on
+the closure it grounds that the source never traps. A refusal is `ground.strResult` with the
+decision named. -/
+def checkGroundReplayAStr (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err Unit :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.trapFreeAStr IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rc.front.src
+      cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+      rc.front.anf.ctors (rc.front.tys 0)).mapError
+      fun msg => { stage := .cert, code := "ground.strResult", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.strResult",
+             message := "String-result grounding covers the plain-RC route only" }
+
+/-- `checkGroundReplayT` at the in-range record `record` whose theorem is at `thm`. -/
+def checkGroundReplayTWith (record : ByteArray) (thm : Ixon.Address) (inp : Recheck.Input)
+    (rep : Replay) (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (sc : SrcShape.Cert) :
+    Except Err IxCC.Correct.Abi :=
+  match kind, rep with
+  | .plain, .zero cert a =>
+    match IxCC.Correct.trapFreeZ record thm inp cert a sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .plain, .plain cert rc _ =>
+    match IxCC.Correct.trapFreeRcF record thm inp cert rc.front sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .machine, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "grounding covers plain executables only (use --shape-only for machines)" }
+  | .bytes, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "stdin executables are grounded through the byte-root verifier" }
+
+/-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions and the
+trap-free decisions, `IxCC.Correct.trapFreeZ` (zero-RC / immortal) and `trapFreeRcF` (plain-RC, on
+the replayed front) at the in-range record `IxCC.Correct.arrayLtRecord`, against a certificate
+`checkShapeT` verified. A program that may trap is refused (`trapFree.*`). -/
+def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
+    (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+  checkGroundReplayTWith IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rep kind target sc
 
 /-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
 Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`
@@ -637,8 +818,8 @@ def compileGrounded (ground : GroundHook) (envBytes : ByteArray) (target : Ixon.
 
 /-- **Production grounded certified compiler (HOOK (a) + HOOK (b) wired)**:
 runs `Compile.check`, `Compile.build`, production HOOK (a) (`checkShape`), and
-production HOOK (b) (`groundHookTier1`). Shipped `ixcc compile` executes these exact
-stages by default (`--certified`). `IxCC.Correct.compileCertifiedGrounded_sound` proves
+production HOOK (b) (`groundHookTier1`). `ixcc compile --no-opt` without a sidecar runs these
+exact stages (`Cli.defaultPlan?`); the default optimised route is `Cli.compileCore`. `IxCC.Correct.compileCertifiedGrounded_sound` proves
 `Binds ∧ CompiledSound ∧ LayoutIs ∧ Tier1 ∧ Tier2` for every accepted output. -/
 def compileCertifiedGrounded (envBytes : ByteArray) (target : Ixon.Address)
     (opts : Options) : Except Err Output :=

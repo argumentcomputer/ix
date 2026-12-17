@@ -15,26 +15,26 @@ open IxCC.Fir (CtorInfo)
 private def ctor (id tag fields : Nat) : CtorInfo :=
   ⟨.src id, tag, fields, 0, List.replicate fields .shared⟩
 
-private def cf := ctor 9351 0 0
-private def ct := ctor 9352 1 0
-private def cn := ctor 2683 0 0
-private def cc := ctor 2684 1 2
-private def co := ctor 3966 0 2
-private def cs := ctor 2413 0 3
-private def cm := ctor 5695 0 2
+private def cf := ctor 9354 0 0
+private def ct := ctor 9355 1 0
+private def cn := ctor 2684 0 0
+private def cc := ctor 2685 1 2
+private def co := ctor 3967 0 2
+private def cs := ctor 2414 0 3
+private def cm := ctor 5697 0 2
 private def sn := ctor 461 0 0
 private def sc := ctor 462 1 2
 
 -- check 12 ixvm.bytes.digest_words_eq 2
-example : f12 = StreamBytes.compareCode (.src 5115) cf ct 8 := by rfl
+example : f12 = StreamBytes.compareCode (.src 5116) cf ct 8 := by rfl
 -- check 217 ixvm.bytes.byte_crumbs4 1
-example : f217 = StreamBytes.crumbsCode (ctor 9296 0 4) := by rfl
+example : f217 = StreamBytes.crumbsCode (ctor 9299 0 4) := by rfl
 -- check 775 ixvm.prim.bitvec_to_nat 2
 example : f775 = firCodeBitVecToNat := by rfl
 -- check 776 ixvm.prim.bitvec_ult 3
 example : f776 = firCodeBitVecUlt cf ct false := by rfl
 -- check 851 ixvm.prim.int_nat_abs 1
-example : f851 = firCodeIntNatAbs (.src 5695) := by rfl
+example : f851 = firCodeIntNatAbs (.src 5697) := by rfl
 -- check 850 ixvm.prim.int_neg 1
 example : f850 = StreamIntCalls.negCode cm cf ct := by rfl
 -- check 854 ixvm.prim.int_add 2
@@ -58,7 +58,7 @@ example : f418 = StreamStrings.eqCode 418 sn sc cf ct := by rfl
 -- check 486 ixvm.codec.write_u32_le 2
 example : f486 = StreamWriterCalls.wordCode cc := by rfl
 -- check 284 ixvm.bytes.prepend_digest 2
-example : f284 = StreamWriterCalls.prependCode (ctor 5115 0 8) 486 := by rfl
+example : f284 = StreamWriterCalls.prependCode (ctor 5116 0 8) 486 := by rfl
 -- check 283 ixvm.bytes.digest_to_stream 1
 example : f283 = .bind 1 (.ctor cn []) (.tcall 284 [.var 0, .var 1]) := by rfl
 -- check 131 blake3.hash_leaf33 1
@@ -70,13 +70,13 @@ example : f132 = .bind 2 (.call 283 [.var 1])
       (.bind 4 (.ctor cc [.lit (.nat 1), .var 3]) (.tcall 13 [.var 4]))) := by rfl
 
 -- check 484 helper 2
-example : f484 = StreamSliceCalls.skipAuxCode 484 (.src 3055) (.src 3056) cn cc cf ct co := by rfl
+example : f484 = StreamSliceCalls.skipAuxCode 484 (.src 3056) (.src 3057) cn cc cf ct co := by rfl
 -- check 280 ixvm.codec.skip_bytes_n 2
 example : f280 = StreamSliceCalls.skipCode 484 cf ct co := by rfl
 -- check 685 helper 2
 example : f685 = StreamSliceCalls.reverseCode 685 cn cc := by rfl
 -- check 279 helper 3
-example : f279 = StreamSliceCalls.takeAuxCode 279 685 (.src 3055) (.src 3056) cn cc cf ct cs := by rfl
+example : f279 = StreamSliceCalls.takeAuxCode 279 685 (.src 3056) (.src 3057) cn cc cf ct cs := by rfl
 -- check 128 ixvm.codec.read_bytes_slice 2
 example : f128 = StreamSliceCalls.sliceCode 279 cn cf ct cs := by rfl
 
@@ -90,7 +90,7 @@ example : f860 = StreamIntCalls.bmodCode cm cf ct := by rfl
 example : f861 = StreamIntCalls.bdivCode cm cf ct 854 := by rfl
 -- The linked caller has four sites. Each must preserve the scalar range.
 -- check 770 helper 0,2,3,4
-example : ScalarGuard.check 911 (.src 9352) f770.size .clear f770 = true := by decide
+example : ScalarGuard.check 911 (.src 9355) f770.size .clear f770 = true := by decide
 -- check 911 ixvm.prim.str_utf8_encode 2
 example : f911 = StreamStrings.encodeCode sc cf ct := by rfl
 -- check 912 helper 2
@@ -100,13 +100,13 @@ example : f853 = .tcall 912 [.lit (.nat 65), .var 0] := by rfl
 
 set_option maxRecDepth 8192
 
-private def cw := ctor 5090 0 3
-private def cd := ctor 5115 0 8
-private def cb := ctor 8415 0 16
-private def cp := ctor 2928 0 2
-private def td : StreamTagCalls.Layout := ⟨cn, cc, cf, ct, ctor 7781 0 5⟩
+private def cw := ctor 5091 0 3
+private def cd := ctor 5116 0 8
+private def cb := ctor 8419 0 16
+private def cp := ctor 2929 0 2
+private def td : StreamTagCalls.Layout := ⟨cn, cc, cf, ct, ctor 7784 0 5⟩
 -- check 17 ixvm.codec.read_addr32 1
-example : f17 = StreamAddrCalls.code cn cc cf ct cw cd (ctor 7029 0 3) := by rfl
+example : f17 = StreamAddrCalls.code cn cc cf ct cw cd (ctor 7032 0 3) := by rfl
 -- check 277 helper 2
 example : f277 = StreamTagWord.code cn cc cf ct cw := by rfl
 -- check 121 helper 7
@@ -124,7 +124,7 @@ example : f50 = StreamTagCalls.code4 td 121 120 cp := by rfl
 example : f220 = StreamBlake.compressCode cd cb 399 := by rfl
 
 private def b3 : StreamBlake.Layout :=
-  ⟨cn, cc, cf, ct, sn, sc, cd, cb, ctor 8521 0 3, .src 3055, .src 3056, 13, 76, 607, 220, 221, 398, 219⟩
+  ⟨cn, cc, cf, ct, sn, sc, cd, cb, ctor 8525 0 3, .src 3056, .src 3057, 13, 76, 607, 220, 221, 398, 219⟩
 -- check 221 helper 3
 example : b3 = StreamHashWords.pinned.layout := by rfl
 example : StreamHashWords.pinned.round = 399 := by rfl

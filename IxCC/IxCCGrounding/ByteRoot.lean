@@ -4,10 +4,11 @@ import IxCCGrounding.WordCanon
 import IxCCGrounding.WordCheck
 
 /-!
-# Root soundness for `ByteArray`-input roots (`IxCCGrounding.ByteRoot`)
+# Facts for `ByteArray`-input roots (`IxCCGrounding.ByteRoot`)
 
-Extends the Pc-Prop grounding theorem (`IxCCGrounding.PcProp.rootSound_678AGpWPP_of_check`)
-from `Nat`/enumeration argument lists (`FoArgs`) to a single canonical `ByteArray` input
+The facts the `ByteArray`-input root theorem
+(`IxCCCorrect.VerifySoundStdin.rootCanon_faithWK_byte`) reads beyond the `Nat`/enumeration argument
+lists (`FoArgs`): a single canonical `ByteArray` input
 (`byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs` ↔ `byteArrayE sch κ bs`).
 
 Main components (zero `sorry`, standard axioms `[propext, Classical.choice, Quot.sound]` only):
@@ -20,9 +21,6 @@ Main components (zero `sorry`, standard axioms `[propext, Classical.choice, Quot
 * `relV_byteListVal` and `relV_byteArrayVal` — provenance relation `RelV` between the canonical
   `Src.Value` built by `byteArrayVal?` and the canonical model set `byteArraySet` (via
   `WordCanon.relV_mkWord`, `WordBridge.ofNat_tow`, `RelV.irr`, and `RelV.con`).
-* `rootSound_coreWK_byte`, `rootSound_678ASWPP_byte`, `rootSound_678AGWPP_byte`,
-  `rootSound_678AGWPP_byte_of_check`, and `rootSound_678AGpWPP_byte_of_check` — full
-  canonicity-free, `selEnv`-retyped root soundness for `ByteArray → res` roots (`res : FoTy`).
 -/
 
 set_option autoImplicit false
@@ -191,10 +189,10 @@ private theorem lvAt_zero_singleton (lps : List Nat) : LvAt (fun _ => 0) lps [0]
 private theorem lvAt_nil (φ : LevelParam → Nat) : LvAt φ [] [] := by
   intro i _ h; simp at h
 
-private theorem relSlot_u8Type {M : Model V env} {p : Program} {sch : ExtSchema}
+private theorem relSlot_u8Type {strict : Bool} {M : Model V env} {p : Program} {sch : ExtSchema}
     {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok' : CId → Levels → Prop}
     (hW8 : WordTypeStored env κ (sch.word .w8)) (φ : LevelParam → Nat) :
-    RelSlot M p κ lpsOf S Ok' (u8TypeSlot sch) (M.cval (κ (sch.word .w8).ind) φ) := by
+    RelSlotS strict M p κ lpsOf S Ok' (u8TypeSlot sch) (M.cval (κ (sch.word .w8).ind) φ) := by
   obtain ⟨ciU8, hfU8, hlU8, _⟩ := hW8.ty
   exact .val (.irr (lps := []) (σ := []) (ρk := fun _ => empty) (lvAt_nil φ) .nil
     (.const rfl fun _ _ _ hu _ => by simp at hu)
@@ -213,9 +211,10 @@ private theorem byte_mem_u8 (M : Model V env) {sch : ExtSchema} {κ : CId → KK
   obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi ((hF.natD _ _).mpr rfl) hm (lit_mem M hF b.toNat)
   rwa [(den_const0 hfU8 hlU8).mp hB] at hmem
 
-/-- **`RelV` for `byteListVal?`**: the canonical `Src.Value` for `bs : List UInt8` relates to
+/-- **`RelVS` for `byteListVal?`**, in either mode: the canonical `Src.Value` for
+`bs : List UInt8` relates to
 `byteListSet M sch κ φ bs`, and `byteListSet M sch κ φ bs ∈ˢ List.{0} UInt8`. -/
-theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel M)
+theorem relV_byteListVal {strict : Bool} (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel M)
     (hgr : GradedLaw M.cval env)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {S : CId → Prop} {Ok' : CId → Levels → Prop}
@@ -225,7 +224,7 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     (φ : LevelParam → Nat) :
     ∀ {bs : List UInt8} {vl : Value},
       byteListVal? p sch (u8TypeSlot sch) bs = some vl →
-      RelV M p κ lpsOf S Ok' vl (byteListSet M sch κ φ bs) ∧
+      RelVS strict M p κ lpsOf S Ok' vl (byteListSet M sch κ φ bs) ∧
       byteListSet M sch κ φ bs ∈ˢ
         app (M.cval (κ sch.list.ind) (fun _ => 0)) (M.cval (κ (sch.word .w8).ind) φ)
   | [], vl, h => by
@@ -247,9 +246,10 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
         (.app (.const (κ sch.list.ind) [.param uN]) (.bvar 0)) := by
       rw [show cvN.type = _ from htyN]
       exact .cons hU hU8U .nil
-    have hRel : RelV M p κ lpsOf S Ok' (.con sch.list.nilCtor [0] [u8TypeSlot sch] [])
+    have hRel : RelVS strict M p κ lpsOf S Ok' (.con sch.list.nilCtor [0] [u8TypeSlot sch] [])
         (byteListSet M sch κ φ []) := by
-      have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+      have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+        (lpsOf := lpsOf) (S := S) (Ok := Ok')
         (c := sch.list.nilCtor) (ls := [0]) (ps := [u8TypeSlot sch]) (fs := [])
         (φ := fun _ => 0) (cvC := cvN) (np := 1) (nf := 0)
         (Ps := [M.cval (κ (sch.word .w8).ind) φ]) (Fs := [])
@@ -270,14 +270,14 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     simp only [byteListVal?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
     obtain ⟨vb, hvb, vt, hvt, rfl⟩ := h
-    obtain ⟨hRelT, hMemT⟩ := relV_byteListVal M hcv hacc hgr hNat hBA hC φ hvt
+    obtain ⟨hRelT, hMemT⟩ := relV_byteListVal (strict := strict) M hcv hacc hgr hNat hBA hC φ hvt
     obtain ⟨tk, hW8, hOfNatKey⟩ := hC.w8
     obtain ⟨kB, kR, kS, hB⟩ := hW8.bridge
     obtain ⟨ta, hT⟩ := hW8.tower
     have hlt : b.toNat < Width.w8.size := b.toBitVec.isLt
-    have hRelB : RelV M p κ lpsOf S Ok' vb
+    have hRelB : RelVS strict M p κ lpsOf S Ok' vb
         (app (M.cval (κ (sch.word .w8).ofNat) φ) (litSet M φ b.toNat)) := by
-      have htw := relV_mkWord (M := M) (Ok := Ok') hacc hNat.1 hgr hB hT hW8.pins hW8.inS
+      have htw := relV_mkWord (strict := strict) (M := M) (Ok := Ok') hacc hNat.1 hgr hB hT hW8.pins hW8.inS
         hlt hvb φ
       have hof := ofNat_tow M hacc hNat.1 hC.eqBasis hB φ b.toNat
       rw [Nat.mod_eq_of_lt hlt, hOfNatKey] at hof
@@ -307,9 +307,10 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
         (.app (.const (κ sch.list.ind) [.param uC]) (.bvar 2)) := by
       rw [show cvC.type = _ from htyC]
       exact .cons hU hU8U (.cons .bvar hMemB (.cons (hListT 1 _ rfl) hMemT .nil))
-    have hRel : RelV M p κ lpsOf S Ok' (.con sch.list.consCtor [0] [u8TypeSlot sch] [vb, vt])
+    have hRel : RelVS strict M p κ lpsOf S Ok' (.con sch.list.consCtor [0] [u8TypeSlot sch] [vb, vt])
         (byteListSet M sch κ φ (b :: bs)) := by
-      have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+      have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+        (lpsOf := lpsOf) (S := S) (Ok := Ok')
         (c := sch.list.consCtor) (ls := [0]) (ps := [u8TypeSlot sch]) (fs := [vb, vt])
         (φ := fun _ => 0) (cvC := cvC) (np := 1) (nf := 2)
         (Ps := [U8]) (Fs := [Xb, Xt])
@@ -325,7 +326,8 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     obtain ⟨B3, hB3, hm3⟩ := app_mem_den_pi hB2 (hListT 1 _ rfl) hm2 hMemT
     rwa [Denotes_functional hB3 (hListT 2 _ rfl)] at hm3
 
-/-- **`RelV` for `byteArrayVal?`**: the canonical `Src.Value` for `bs : List UInt8` relates to
+/-- **`RelVS` for `byteArrayVal?`**, in either mode: the canonical `Src.Value` for
+`bs : List UInt8` relates to
 `byteArraySet M sch κ φ bs`, and `byteArraySet M sch κ φ bs ∈ˢ ByteArray`. -/
 theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel M)
     (hgr : GradedLaw M.cval env)
@@ -335,13 +337,14 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
     (hBA : ByteArrayTypeStored env κ sch.list (sch.word .w8) sch.byteArray)
     (hC : ByteArrayCtors p env sch κ lpsOf S Ok')
     (φ : LevelParam → Nat) {bs : List UInt8} {vBa : Value}
-    (h : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa) :
-    RelV M p κ lpsOf S Ok' vBa (byteArraySet M sch κ φ bs) ∧
+    (h : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
+    (strict : Bool := false) :
+    RelVS strict M p κ lpsOf S Ok' vBa (byteArraySet M sch κ φ bs) ∧
     byteArraySet M sch κ φ bs ∈ˢ M.cval (κ sch.byteArray.ind) φ := by
   simp only [byteArrayVal?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at h
   obtain ⟨vl, hvl, rfl⟩ := h
-  obtain ⟨hRelL, hMemL⟩ := relV_byteListVal M hcv hacc hgr hNat hBA hC φ hvl
+  obtain ⟨hRelL, hMemL⟩ := relV_byteListVal (strict := strict) M hcv hacc hgr hNat hBA hC φ hvl
   obtain ⟨ciU8, hfU8, hlU8, htyU8⟩ := hBA.u8.ty
   obtain ⟨ciLI, uLI, _, hfLI, hlLI, _⟩ := hBA.list.ind
   obtain ⟨ciAI, uAI, _, hfAI, hlAI, _⟩ := hBA.arrayInd
@@ -370,9 +373,10 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
       (.app (.const (κ sch.byteArray.arrayInd) [.param uAM]) (.bvar 1)) := by
     rw [show cvAM.type = _ from htyAM]
     exact .cons hU hU8U (.cons hDomL hMemL .nil)
-  have hRelArr : RelV M p κ lpsOf S Ok' (.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl])
+  have hRelArr : RelVS strict M p κ lpsOf S Ok' (.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl])
       XArr := by
-    have h1 := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+    have h1 := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+      (lpsOf := lpsOf) (S := S) (Ok := Ok')
       (c := sch.byteArray.arrayMkCtor) (ls := [0]) (ps := [u8TypeSlot sch]) (fs := [vl])
       (φ := fun _ => 0) (cvC := cvAM) (np := 1) (nf := 1)
       (Ps := [U8]) (Fs := [XL])
@@ -399,10 +403,11 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
       ([] ++ [XArr]) (push XArr (fun _ => empty)) (.const (κ sch.byteArray.ind) []) := by
     rw [show cvBM.type = _ from htyBM]
     exact .cons hDomA hMemArr .nil
-  have hRelBa : RelV M p κ lpsOf S Ok'
+  have hRelBa : RelVS strict M p κ lpsOf S Ok'
       (.con sch.byteArray.mkCtor [] [] [.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl]])
       (byteArraySet M sch κ φ bs) := by
-    have h1 := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+    have h1 := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+      (lpsOf := lpsOf) (S := S) (Ok := Ok')
       (c := sch.byteArray.mkCtor) (ls := []) (ps := [])
       (fs := [.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl]])
       (φ := φ) (cvC := cvBM) (np := 0) (nf := 1)
@@ -418,228 +423,12 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
 
 end RelByteArray
 
-/-! ## Root soundness theorems for `ByteArray → res` roots -/
-
-section RootByte
-
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
-
-/-- **Core root soundness for a single `ByteArray` input**: mirrors `Root.rootSound_coreWK`,
-instantiating the single argument at `byteArrayVal?` / `byteArrayE`. -/
-theorem rootSound_coreWK_byte (hL : LawsCore M) (hgr : GradedLaw M.cval env)
-    {p : Program} {sch : ExtSchema} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
-    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
-    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
-    (hOkR : Ok' root [])
-    (hCtors : ByteArrayCtors p env sch κ lpsOf (· ∈ Sl) Ok')
-    {bs : List UInt8} {vBa : Value}
-    (hBa : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
-    {k : Nat} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hrun : IxCC.Src.run p k root [vBa] = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
-    Denotes M.cval env φ ρ eo X := by
-  have hN := hG.natBasis
-  have hF0 := natFacts M hN φ
-  have hAll := hAllK k
-  obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
-  have hBaSt : ExtTypeStored p env sch κ (· ∈ Sl) .byteArray := hR.argTypes .byteArray (by simp)
-  obtain ⟨hNatSt, hBA⟩ := hBaSt
-  -- δ on the root
-  rw [IxCC.Src.run_eq] at hrun
-  obtain ⟨f, hf, happ⟩ := IxCC.Sem.Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
-  rw [hfr] at hf2
-  cases hf2
-  have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; exact lvAt_nil φ
-  have hrelf := hAll.evalConst [] root f φ hf hR.mem hOkR hlv
-  -- unpack denotation of `root (byteArrayE bs)`
-  obtain ⟨F, A, hFd, hAd, rfl⟩ := den_app.mp hX
-  obtain rfl : F = M.cval (κ root) φ := (den_const0 hfr hlr).mp hFd
-  obtain ⟨ciU, hfU, hlU, _⟩ := hBA.u8.ty
-  obtain ⟨ciAM, _, _, _, hfAM, hlAM, _⟩ := hBA.arrayMk
-  obtain ⟨ciBI, hfBI, hlBI, _⟩ := hBA.baInd
-  obtain ⟨ciBM, _, hfBM, hlBM, _⟩ := hBA.baMk
-  have hDenBa : Denotes M.cval env φ ρ (byteArrayE sch κ bs) (byteArraySet M sch κ φ bs) :=
-    .app ((den_const0 hfBM hlBM).mpr rfl)
-      (.app (.app ((den_const_zero1 hL.cval_params hfAM hlAM).mpr rfl) ((den_const0 hfU hlU).mpr rfl))
-        ((byteListE_den M hL.cval_params hNatSt hBA φ ρ bs _).mpr rfl))
-  obtain rfl : A = byteArraySet M sch κ φ bs := Denotes_functional hAd hDenBa
-  -- provenance relation and domain membership for the `ByteArray` argument
-  obtain ⟨hRelBa, hMemBa⟩ :=
-    relV_byteArrayVal M hL.cval_params hL.nat_accel hgr hNatSt hBA hCtors φ hBa
-  -- graph-regime application chain of length 1
-  obtain ⟨TT, hTT, hmem⟩ := mem_key M hfr φ ρ
-  rw [htr] at hTT
-  have hFit : Fits M.cval env φ ρ
-      (piTele [((FoTyExt.byteArray).kexpr sch κ, { pw := PropWhen.never })] (res.toExt.kexpr sch κ))
-      [byteArraySet M sch κ φ bs]
-      (push (byteArraySet M sch κ φ bs) ρ)
-      (res.toExt.kexpr sch κ) :=
-    .cons ((den_const0 hfBI hlBI).mpr rfl) hMemBa .nil
-  have hchain : AppChain (M.cval (κ root) φ) [byteArraySet M sch κ φ bs] :=
-    appChain_of_fits _ _ hTT hmem hFit (by simp) (fun b hb => by
-      simp only [List.mem_map, List.mem_singleton, exists_eq_left] at hb
-      subst hb
-      simp [regime])
-  have hrelv := hAll.applyAll f [.val vBa] v _ [byteArraySet M sch κ φ bs] happ hrelf
-    (.cons (.val hRelBa) .nil) hchain
-  simp only [List.foldl_cons, List.foldl_nil] at hrelv
-  -- readback (identical to `Root.rootSound_coreWK`)
-  cases hO with
-  | nat w =>
-    obtain rfl := readback_nat hrb
-    rw [relV_lit_eq hL hN φ hrelv]
-    exact (lit_den M hF0 ρ w _).mpr rfl
-  | @enum D c i safe cs ty hd hc =>
-    obtain ⟨c'', ls, ps, rfl, htag⟩ := readback_ctor hrb
-    have hE : EnumStored p env κ (· ∈ Sl) D := hR.resType.1
-    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hG.faith hE hd hc φ
-    obtain ⟨_, _, _, hd', _, hcs, _⟩ := hE
-    rw [hd] at hd'
-    injection hd' with hd''
-    injection hd'' with _ _ _ _ _ hcs
-    subst hcs
-    obtain ⟨_, _, cvc, hfc, hlc, _⟩ := hcs i c hc
-    generalize hXv : app (M.cval (κ root) φ) (byteArraySet M sch κ φ bs) = Xv at hrelv ⊢
-    cases hrelv with
-    | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc hSc _ hfc' hPl hFl _ hfs _ =>
-    obtain rfl := List.eq_nil_of_length_eq_zero (relVs_length hfs)
-    have hnf : nf = 0 := by simpa using hFl.symm
-    subst hnf
-    have hkey : κ c'' = κ c := hRT safe ty cs c hd hc c'' hSc htag ⟨cvC, np, hfc'⟩
-    rw [hkey, hfc] at hfc'
-    simp only [Option.some.injEq, ConstantInfo.ctorInfo.injEq] at hfc'
-    obtain ⟨rfl, rfl, -⟩ := hfc'
-    obtain rfl := List.eq_nil_of_length_eq_zero hPl
-    rw [List.nil_append, List.foldl_nil, hkey,
-      hL.cval_params _ _ hfc ψ φ (by simp [ConstantInfo.toConstantVal, hlc])]
-    exact (hden ρ _).mpr rfl
-
-/-- Pc-Prop `ByteArray`-input root soundness directly over `Ix.Kernel.Model`. -/
-theorem rootSound_678ASWPP_byte {p : Program} {sch : ExtSchema}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {res : FoTy} {Inst : List (CId × Levels)}
-    (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
-      (KindsP p) p env κ lpsOf ann (· ∈ Sl))
-    (hC : CaseFactsReadP p env κ (· ∈ Sl))
-    (hPU : PUnitPropFacts p env κ (· ∈ Sl))
-    (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
-    (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
-    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
-    (hCtors : ByteArrayCtors p env sch κ lpsOf (· ∈ Sl) (OkIn p ann Inst))
-    (hT : SitesOk M p κ lpsOf ann (· ∈ Sl))
-    {bs : List UInt8} {vBa : Value}
-    (hBa : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
-    {k : Nat} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hrun : IxCC.Src.run p k root [vBa] = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
-    Denotes M.cval env φ ρ eo X :=
-  have hLN := lawsNoCanon_of_model M hLD
-  rootSound_coreWK_byte hLN.core M.graded hG hR
-    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG hT hI hU
-      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
-        hNC hU)
-      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
-    ⟨hR.ok, hroot⟩ hCtors hBa hrun hrb hRT hO φ ρ X hX
-
-/-- `rootSound_678ASWPP_byte` with every site typed from `M.graded`. -/
-theorem rootSound_678AGWPP_byte {p : Program} {sch : ExtSchema}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {res : FoTy} {Inst : List (CId × Levels)}
-    (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
-      (KindsP p) p env κ lpsOf ann (· ∈ Sl))
-    (hC : CaseFactsReadP p env κ (· ∈ Sl))
-    (hPU : PUnitPropFacts p env κ (· ∈ Sl))
-    (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
-    (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
-    (hH : HeadRegime p env κ lpsOf ann (· ∈ Sl))
-    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
-    (hCtors : ByteArrayCtors p env sch κ lpsOf (· ∈ Sl) (OkIn p ann Inst))
-    {bs : List UInt8} {vBa : Value}
-    (hBa : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
-    {k : Nat} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hrun : IxCC.Src.run p k root [vBa] = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
-    Denotes M.cval env φ ρ eo X :=
-  rootSound_678ASWPP_byte hG hC hPU hNC hLD hI hU hroot hR hCtors
-    (sitesOk_of_headRegime M.defn_value M.graded hH) hBa hrun hrb hRT hO φ ρ X hX
-
-/-- Checked Pc-Prop `ByteArray`-input root soundness (without `selEnv`). -/
-theorem rootSound_678AGWPP_byte_of_check {p : Program} {sch : ExtSchema}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {res : FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p env κ lpsOf ann Sl = true) (hnc : noCanonAB p env κ Sl = true)
-    (hld : litDefsB env = true) (hinst : instCheckB p env κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
-    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
-    (hctors : byteArrayCtorsB p env sch κ lpsOf ann Sl Inst = true)
-    {bs : List UInt8} {vBa : Value}
-    (hBa : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
-    {k : Nat} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hrun : IxCC.Src.run p k root [vBa] = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
-    Denotes M.cval env φ ρ eo X := by
-  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
-  have hwp := groundCheckWP_of_WPP hchk
-  exact rootSound_678AGWPP_byte (groundFactsWP_of_check hwp) (caseFactsReadP_of_checkWP hwp)
-    (punitPropFacts_of_checkWPP hchk) (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU
-    (hseeds root (List.mem_singleton_self _))
-    (headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr) hR (byteArrayCtors_of_check hctors)
-    hBa hrun hrb hRT hO φ ρ X hX
-
-/-- **Headline `ByteArray`-input root theorem**, directly over `Ix.Kernel.Model`:
-all checks run on the retyped environment `selEnv p env κ Sl`, and the conclusion
-holds in the original model `M : Model V env`. -/
-theorem rootSound_678AGpWPP_byte_of_check {p : Program} {sch : ExtSchema}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {res : FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFactsExt p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
-    (hctors : byteArrayCtorsB p (selEnv p env κ Sl) sch κ lpsOf ann Sl Inst = true)
-    {bs : List UInt8} {vBa : Value}
-    (hBa : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
-    {k : Nat} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hrun : IxCC.Src.run p k root [vBa] = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o)
-    (hRT : ResultTag p (selEnv p env κ Sl) κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
-    Denotes M.cval env φ ρ eo X := by
-  have hS := selRetype_selEnv p env κ Sl
-  obtain ⟨M', hc⟩ := model_selRetype M hS
-  have hden := denotes_selRetype hS M.cval φ
-  have h := rootSound_678AGWPP_byte_of_check (M := M') hchk hnc hld hinst hhr hR hctors
-    hBa hrun hrb hRT hO φ ρ X (by rw [hc, hden]; exact hX)
-  rw [hc, hden] at h
-  exact h
-
-end RootByte
-
 /-! ## Axiom Pins (`IxCCGrounding.ByteRoot`) -/
 
-/-- info: 'IxCC.Grounding.byteArrayCtors_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Grounding.byteArrayCtors_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.byteArrayCtors_of_check
 
 /-- info: 'IxCC.Grounding.relV_byteArrayVal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.relV_byteArrayVal
-
-/-- info: 'IxCC.Grounding.rootSound_678AGpWPP_byte_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpWPP_byte_of_check
 
 end IxCC.Grounding

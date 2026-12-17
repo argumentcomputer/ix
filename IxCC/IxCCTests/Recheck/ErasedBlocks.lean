@@ -277,10 +277,11 @@ structure Loaded where
   main : Src.CId
 
 def load (name : String) : IO Loaded := do
-  let raw ← IO.FS.readBinFile (blocksDir / "blocks.ixe")
-  let sc ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (blocksDir / "blocks.equations.json")))
+  let ixe := blocksDir / "blocks.ixe"
+  let raw ← IO.FS.readBinFile ixe
   let chosen := [s!"ErasedBlocks.{name}", "ErasedBlocks.r0", "ErasedBlocks.r1", "ErasedBlocks.r2"]
-  let inp ← ofErr s!"{name}: ingress" (Recheck.ingress raw sc chosen)
+  let specs ← IxCCTests.Src.rootSpecsFor ixe chosen
+  let inp ← ofErr s!"{name}: ingress" (Recheck.ingressAuto raw specs)
   IxCCTests.KernelFront.LamRuns.agree name inp
   let cfg := Recheck.Config.forInput {} inp
   let P := inp.program

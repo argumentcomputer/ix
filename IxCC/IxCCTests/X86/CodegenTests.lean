@@ -2,6 +2,7 @@ import IxCC.X86.CompactProof
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.X86.EvalExamples
 import IxCC.Recheck
+import IxCCTests.Src.Support
 
 /-!
 # Tests for linearized `Stream.checkK`, short `rel8` jumps/branches, and aligned multi-byte NOPs
@@ -75,7 +76,7 @@ private def mixedNearFarProgram : Program :=
       -- Block 1: short branch to block 2 (within 127 bytes), false edge jumps short to block 2
       { instructions := #[.alu .add .w64 .rax (.imm 2)]
         terminator := .branch { mn := .cmp, w := .w64, form := .MI8 } [.reg .rax, .imm 2] .eq 2 2 .rel32 },
-      -- Block 2: big filler (> 160 bytes) then short jump to block 3
+      -- Block 2: big filler (> 160 bytes) then a jump to the next block, encoded as zero bytes
       { instructions := filler
         terminator := .jump 3 },
       -- Block 3: ret (result = 42)
@@ -399,7 +400,8 @@ def runTests : IO Unit := do
   let mfPlan := planForProgram mixedNearFarProgram { relaxShort := true }
   need (!(mfPlan.at 0).jccShort) "mixedNearFar block 0 far jcc must stay rel32"
   need ((mfPlan.at 1).jccShort && (mfPlan.at 1).jmpShort) "mixedNearFar block 1 near branch must relax to rel8"
-  need ((mfPlan.at 2).jmpShort) "mixedNearFar block 2 near jump must relax to rel8"
+  need ((mfPlan.at 2).jmpFall && !(mfPlan.at 2).jmpShort)
+    "mixedNearFar block 2 jump to the next block must be a zero-byte fallthrough"
 
   -- 5b. DFS natural loop headers: cold-path return edge (`5 -> 3`) must NOT falsely align join block 3
   let crLoops := loopHeaderFlags coldReturnProgram
@@ -427,14 +429,15 @@ def runTests : IO Unit := do
 
   -- 6. K1 benchmark fixtures (fib, ackermann, tak): rel8 savings, 16B alignment & certification
   for name in ["fib", "ackermann", "tak"] do
-    let ixe ← IO.FS.readBinFile s!"fixtures/ixon-v4/bench-k1/{name}.ixe"
-    let eqStr ← IO.FS.readFile s!"fixtures/ixon-v4/bench-k1/{name}.equations.json"
-    let eqJson ← match Lean.Json.parse eqStr with
-      | .ok j => pure j
-      | .error e => throw (IO.userError s!"CodegenTests: {name} json parse: {repr e}")
-    let (_, art) ← match Recheck.compile {} ixe eqJson with
+    let ixePath : System.FilePath := s!"fixtures/ixon-v4/bench-k1/{name}.ixe"
+    let ixe ← IO.FS.readBinFile ixePath
+    let specs ← IxCCTests.Src.rootSpecsFor ixePath []
+    let inp ← match Recheck.ingressAuto ixe specs with
+      | .ok i => pure i
+      | .error e => throw (IO.userError s!"CodegenTests: {name} ingress: {e.render}")
+    let (_, art) ← match Recheck.compileInput {} inp with
       | .ok r => pure r
-      | .error e => throw (IO.userError s!"CodegenTests: {name} compile: {e}")
+      | .error e => throw (IO.userError s!"CodegenTests: {name} compile: {e.render}")
     let prog := art.backend.program
     let checked := art.backend.checked
     let expName := art.backend.exportName

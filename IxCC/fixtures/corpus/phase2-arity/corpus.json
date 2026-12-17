@@ -39,8 +39,6 @@
       "--anon",
       "--out",
       "{ixe}",
-      "--equations-out",
-      "{equations}",
       "{src}"
     ],
     "named": [
@@ -52,8 +50,6 @@
       "--equations",
       "--out",
       "{named}",
-      "--equations-out",
-      "{named-equations}",
       "{src}"
     ],
     "address": [
@@ -107,16 +103,10 @@
         "sha256": "ba9c600e18c57ab0caed7c7a3b15c39b2cba064f5e74e2e9e4bed6504aadc3e5",
         "bytes": 2623859
       },
-      "equations": {
-        "path": "arity.equations.json",
-        "sha256": "b0a4766ec01bc60d554d3bce07df5780ba6c068ec7f25c4a9c25675c8f218945",
-        "equations": 43,
-        "failures": 0
-      },
       "named_env_sha256": "879baff0292fc26df9b678be2cfaa2719eeaf17805d69a7eb03af5dc0a99092d",
       "census": {
         "path": "arity.census.json",
-        "sha256": "9d84c06ea7066bae642cfa2ef3e99cf2a3fdaa83ba2d2416255c7e81b73ed9bb"
+        "sha256": "efba27d113b1cfb7fc5d1d8db23320427ccb3b41a7132af2eb5fdc2f2a78b826"
       },
       "roots": [
         {

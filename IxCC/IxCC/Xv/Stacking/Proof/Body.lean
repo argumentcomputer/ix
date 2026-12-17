@@ -47,14 +47,16 @@ theorem Match.update {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : 
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {D : List Loc} (hwrites : ∀ r, Loc.reg r ∈ D → r ∈ f.facts.writes)
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory} {core' : Core} {holes' : Holes}
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory} {core' : Core} {holes' : Holes}
     (hafter : After (ctxOf S.placed pl) D s.regs fr s.mem m.core regs' fr'' mem' W.ctx core')
+    (hxmmsSize : xmms'.size = 16)
+    (hxmms : ∀ x v, xmms'.get x = some v → core'.readXmm x = v)
     (hholes : ∀ y, holes' y → holes y)
     (hdefined : ∀ y ∈ D, y.isCell = true → ∀ mm, (ctxOf S.placed pl).cell y = .ok mm →
       ReadableData holes' (mm.eval m.core) 8)
     {L p : Nat} {b' : Block Loc} {codes' : List (List Instr)} {post' : List Instr} {t' : X86.Terminator}
     (hpos' : XlPos S { fr'' with label := L, pos := p } f l pl b' codes' post' t') :
-    Match S W { s with mem := mem', regs := regs', stack := { fr'' with label := L, pos := p } :: below.map (·.1) }
+    Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with label := L, pos := p } :: below.map (·.1) }
       { m with core := core', pc := pcOf S pl L (offsetOf l L p codes') } holes'
       { fr'' with label := L, pos := p } a ret below := by
   have hg := hm.global
@@ -110,7 +112,7 @@ theorem Match.update {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : 
   have hperm₃ : core'.memory.readable = m.core.memory.readable := hafter.readable₂
   have hperm₄ : core'.memory.writable = m.core.memory.writable := hafter.writable₂
   refine ⟨hm.running, rfl, hm.returns, hm.ctx, ⟨f, l, pl, ?_⟩, ?_, ?_⟩
-  · refine ⟨by simpa [hctl.fn] using hf, ⟨b', codes', post', t', hpos', rfl⟩, ?_, hrsp', ?_, ?_, ?_, htop.room, ?_⟩
+  · refine ⟨by simpa [hctl.fn] using hf, ⟨b', codes', post', t', hpos', rfl⟩, ?_, hrsp', ?_, ?_, ?_, htop.room, ?_, hxmmsSize, hxmms⟩
     · have ha := hafter.agree
       exact ⟨ha.size, ha.regsRel, ha.ctxReg, ha.inside, fun y hy v hv => ha.cells y hy v hv, ha.frame⟩
     · intro r hr hrsp
@@ -182,12 +184,14 @@ theorem Match.body {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
     (hpos : XlPos S fr f l pl b codes post t) {x : Inst Loc} (hx : b.body[fr.pos]? = some x)
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory} {core' : Core} {holes' : Holes}
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory} {core' : Core} {holes' : Holes}
     (hafter : After (ctxOf S.placed pl) x.defs s.regs fr s.mem m.core regs' fr'' mem' W.ctx core')
+    (hxmmsSize : xmms'.size = 16)
+    (hxmms : ∀ x v, xmms'.get x = some v → core'.readXmm x = v)
     (hholes : ∀ y, holes' y → holes y)
     (hdefined : ∀ y ∈ x.defs, y.isCell = true → ∀ mm, (ctxOf S.placed pl).cell y = .ok mm →
       ReadableData holes' (mm.eval m.core) 8) :
-    Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+    Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
       { m with core := core', pc := pcOf S pl fr.label (offsetOf l fr.label (fr.pos + 1) codes) } holes'
       { fr'' with pos := fr.pos + 1 } a ret below := by
   have hctl := hafter.ctl
@@ -198,7 +202,7 @@ theorem Match.body {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     ⟨hpos.block, hpos.found, hpos.len, hpos.insts, hpos.term, by show fr.pos + 1 ≤ b.body.size; omega⟩
   have := Match.update hm htop (D := x.defs)
     (fun r hd => facts_inst (List.mem_of_getElem? (by simpa using hpos.block))
-      (List.mem_of_getElem? (by simpa using hx)) hd) hafter hholes hdefined hpos'
+      (List.mem_of_getElem? (by simpa using hx)) hd) hafter hxmmsSize hxmms hholes hdefined hpos'
   rwa [e] at this
 
 end IxCC.Xv.Stacking.Proof

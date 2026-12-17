@@ -2,6 +2,7 @@ import IxCC.Recheck.Produce
 import IxCC.Fir.ShapeInfer
 import IxCC.Fir.Rep
 import IxCCTests.Recheck.Audit
+import IxCCTests.Src.Support
 
 /-! # `tests-fir-shape`: the shape producer and the shape checker at `Fir`
 
@@ -54,37 +55,24 @@ def families : List (String × String) :=
   [("bench-k1", "fixtures/ixon-v4/bench-k1"),
    ("phase1-scalar", "fixtures/corpus/phase1-scalar")]
 
-/-- The closures of a directory: each `.ixe` with its sidecar (`<stem>.equations.json`, else
-`equations.json`), as `tests-shape` finds them. -/
-def closuresOf (dir : String) : IO (List (String × String × String)) := do
+/-- The closures of a directory: each `.ixe` file, sorted. -/
+def closuresOf (dir : String) : IO (List (String × String)) := do
   let entries ← System.FilePath.readDir dir
   let names := (entries.toList.map fun e => e.fileName).filter fun n => n.endsWith ".ixe"
   let names := names.mergeSort fun a b => a ≤ b
-  let mut out := []
-  for n in names do
-    let stem := (System.FilePath.mk n).fileStem.getD n
-    let cands := [s!"{dir}/{stem}.equations.json", s!"{dir}/equations.json"]
-    let mut eqs := none
-    for c in cands do
-      if eqs.isNone && (← System.FilePath.pathExists c) then eqs := some c
-    match eqs with
-    | some e => out := out ++ [(stem, s!"{dir}/{n}", e)]
-    | none => IO.println s!"{dir}/{n}: no sidecar found, skipped"
-  return out
+  return names.map fun n => ((System.FilePath.mk n).fileStem.getD n, s!"{dir}/{n}")
 
 /-- A closure through the certified front half: the checked source, the `Fir` program, and the
 names of the roots in order; or why the front half declines it (`.inr`). An ingress failure
 throws. -/
-def loadFir (ixe eqs : String) :
+def loadFir (ixe : String) :
     IO ((Src.Program × Fir.Program × List String) ⊕ String) := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let names := match Src.Hints.ofK1Json json with
-    | .ok h => h.roots.toList.map fun (r : Ixon.Address × Option String) => r.2.getD "?"
-    | .error _ => []
-  let k ← match Recheck.ingress bytes json [] with
+  let specs ← IxCCTests.Src.rootSpecsFor ixe []
+  let k ← match Recheck.ingressAuto bytes specs with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"ingress: {e.render}")
+  let names := k.names
   let cfg : Recheck.Config := {}
   let cfg := cfg.forInput k
   let c ← match Recheck.produce cfg k with
@@ -158,6 +146,37 @@ def runFlowControls : IO (List String) := do
       bad := bad ++ [s!"flow control at {render ret}"]
   return bad
 
+/-! ## Branch narrowing is a producer option (`Config.narrow`)
+
+`x < 10` decides a `case` whose true arm copies `x` into `y`. By default inference narrows `x` to
+`natLt 10` in that arm, so `y` is certified at `natLt 10` (which the checker admits only by
+`CodeOk.caseNatBound`); with `narrow := false`, `y` is certified at `x`'s own shape. The checker
+accepts both certificates. -/
+
+def narrowFalse : Key.CtorKey := .src 1990
+def narrowTrue : Key.CtorKey := .src 1991
+
+def narrowFun : Fir.Fun :=
+  { key := default, params := [(0, .tobj)], vars := 3, joins := 0
+    body := .bind 1 (.prim .natBlt [.var 0, .lit (.nat 10)])
+      (.case 1
+        [.mk narrowFalse (.ret (.lit (.nat 0))),
+         .mk narrowTrue (.bind 2 (.arg (.var 0)) (.ret (.var 2)))] none) }
+
+def narrowProgram : Fir.Program :=
+  { funs := Src.NatMap.ofList [(0, narrowFun)], size := 1, exports := [0]
+    ctors := [{ key := narrowFalse, tag := 0, arity := 0 }, { key := narrowTrue, tag := 1, arity := 0 }]
+    known := { boolFalse := some narrowFalse, boolTrue := some narrowTrue } }
+
+#guard
+  let c := Fir.ShapeInfer.infer narrowProgram
+  Fir.Shape.check narrowProgram c && (c.fn 0).var 2 == .natLt 10
+
+#guard
+  let c := Fir.ShapeInfer.infer narrowProgram { narrow := false }
+  Fir.Shape.check narrowProgram c && (c.fn 0).var 2 == (c.fn 0).var 0 &&
+    (c.fn 0).var 2 != .natLt 10
+
 /-- The inductive of a source constructor. -/
 def indOf (p : Src.Program) (c : Src.CId) : Option Src.CId :=
   match p.decl? c with
@@ -196,10 +215,10 @@ def run : IO UInt32 := do
   for (family, dir) in families do
     if only.isSome && only != some family then continue
     let mut row : Row := { family }
-    for (stem, ixe, eqs) in ← closuresOf dir do
+    for (stem, ixe) in ← closuresOf dir do
       let label := s!"{family} {stem}"
       let loaded ← try
-          pure (some (← loadFir ixe eqs))
+          pure (some (← loadFir ixe))
         catch e =>
           IO.println s!"{label}: not loaded: {(toString e).take 300}"
           pure none

@@ -32,10 +32,11 @@ def sparseRows : List (String × List Nat × Nat × Nat × Nat) := [
 def run (a : Assert) : IO (List String) := do
   let mut out := []
   let dir : System.FilePath := "fixtures/corpus/phase2-closures"
-  let bytes ← IO.FS.readBinFile (dir / "sparse.ixe")
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "sparse.equations.json")))
+  let sparseIxe := dir / "sparse.ixe"
+  let bytes ← IO.FS.readBinFile sparseIxe
   for (name, args, value, charged, least) in sparseRows do
-    let (inp, ps) ← IO.ofExcept ((Steps.front bytes json [name]).mapError (·.render))
+    let specs ← rootSpecsFor sparseIxe [name]
+    let (inp, ps) ← IO.ofExcept ((Steps.frontAuto bytes specs).mapError (·.render))
     let root ← IO.ofExcept (Steps.rootOf inp ps.src name)
     let m ← IO.ofExcept (Steps.measure ps.src root args 1000000000)
     expect a (natOf m.result == some value) s!"{name} {args}: {outcome m.result}, expected {value}"
@@ -43,10 +44,10 @@ def run (a : Assert) : IO (List String) := do
     expect a (m.leastClock == some least) s!"{name} {args}: least clock {m.leastClock}, pinned {least}"
     out := out ++ [s!"{name} {args} = {value}: {m.tally.charged} charged steps, least clock {m.leastClock.getD 0}"]
   for (name, args, value, charged, least) in rows do
-    let dir := fixtures / "bench-k1"
-    let bytes ← IO.FS.readBinFile (dir / s!"{name}.ixe")
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / s!"{name}.equations.json")))
-    let (inp, ps) ← IO.ofExcept ((Steps.front bytes json ["entry"]).mapError (·.render))
+    let ixe := fixtures / "bench-k1" / s!"{name}.ixe"
+    let bytes ← IO.FS.readBinFile ixe
+    let specs ← rootSpecsFor ixe ["entry"]
+    let (inp, ps) ← IO.ofExcept ((Steps.frontAuto bytes specs).mapError (·.render))
     let root ← IO.ofExcept (Steps.rootOf inp ps.src "entry")
     let m ← IO.ofExcept (Steps.measure ps.src root args 1000000000)
     expect a (natOf m.result == some value) s!"{name} {args}: {outcome m.result}, expected {value}"

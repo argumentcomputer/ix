@@ -41,14 +41,22 @@ public def run : IO UInt32 := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
   let ixck ← IO.FS.realPath ".lake/build/bin/ixck"
 
-  -- 1. Top-level `ix --help`
+  -- 1. Top-level `ix --help` (15 standardized commands, no deprecated aliases)
   checkHelp ix #["--help"]
-    ["elab", "margin", "legacy", "dev", "compress", "verify", "claim", "tree", "prove", "aggregate",
-     "DEPRECATED"]
+    ["compile", "elab", "check", "prove", "aggregate", "compress", "verify",
+     "env", "shard", "claim", "tree", "margin", "catalog", "dev", "legacy"]
+    ["DEPRECATED", "check-lean", "verify-host", "compile-lean",
+     "addr-of", "name-of", "prove-binding", "serve", "connect"]
 
   -- 1b. `ix elab --help`
   checkHelp ix #["elab", "--help"]
     ["ElabClaim", "--kind", "--lite", "--verify-claim"]
+
+  -- 1c. Symmetric namespace groups
+  checkHelp ix #["check", "--help"] ["kernel", "vm"]
+  checkHelp ix #["prove", "--help"] ["claim", "env", "binding", "elab"]
+  checkHelp ix #["env", "--help"] ["pack", "merge", "addr", "name"]
+  checkHelp ix #["shard", "--help"] ["split", "refine", "graph", "claims"]
 
   -- 2. Standalone `ixck --help`
   checkHelp ixck #["--help"]
@@ -62,9 +70,11 @@ public def run : IO UInt32 := do
     ["not supported in production", "~113b classical (limited by Cheon on Filecoin setup)"]
     ["~126"]
 
-  -- 4. `ix dev --help`
+  -- 4. `ix dev --help` & `ix dev net --help`
   checkHelp ix #["dev", "--help"]
-    ["bench", "codegen", "validate-lean", "diff", "decompile", "compile-lean", "compile-export"]
+    ["bench", "codegen", "validate-lean", "diff", "decompile", "compile-export", "net"]
+    ["compile-lean"]
+  checkHelp ix #["dev", "net", "--help"] ["serve", "put", "get"]
 
   -- 5. `ix margin --help`
   checkHelp ix #["margin", "--help"]
@@ -76,26 +86,31 @@ public def run : IO UInt32 := do
   checkHelp ix #["claim", "reveal", "--help"]
     ["RevealConstantInfo", "--info", "--binders"]
 
-  -- 7. `ix compress --help` & `ix compress setup --help`
+  -- 7. `ix compress --help` (100% Endpoint 1 STARK; legacy pairing confined to `ix legacy compress`)
   checkHelp ix #["compress", "--help"]
-    ["--stark", "--stark-zk", "--ixvm-a", "legacy demonstrations, not supported in production"]
-    ["~361-405 KiB"]
-  checkHelp ix #["compress", "setup", "--help"]
-    ["not supported in production", "~113b classical (limited by Cheon on Filecoin setup)"]
-    ["~126"]
+    ["--mode", "--profile", "--hops", "--hops 1", "--backend"]
+    ["--aiur-stages", "--l3-verifier", "--bn254", "--bls12-381", "~361-405 KiB"]
+  checkHelp ix #["legacy", "compress", "--help"]
+    ["--aiur-stages", "--bls12-381", "--bn254", "legacy"]
 
-  -- 8. `ix verify --help`, `ix prove --help`, `ix check --help`, `ix aggregate --help`
+  -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
-    ["--allow-legacy", "--allow-custom-binding", "--binding-proof", "IX_TABLE_ADMISSION_CACHE=1",
-     "--ixvm-a"]
-    ["table the kernel's executable admission admits"]
-  checkHelp ix #["prove", "--help"] ["--ixvm-a", "--ixvm-compiled"]
-  checkHelp ix #["check", "--help"] ["--ixvm-a", "--ixvm-compiled"]
-  checkHelp ix #["aggregate", "--help"] ["--ixvm-a", "--ixvm-compiled"]
+    ["--backend", "--aggr-mode", "--allow-custom-binding", "--binding-proof",
+     "--allow-elab-claim", "--elab-proof", "--frontend-vk", "IX_TABLE_ADMISSION_CACHE=1"]
+    ["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
+     "table the kernel's executable admission admits"]
+  checkHelp ix #["legacy", "verify", "--help"]
+    ["--l3-verifier", "--l3-verifier-digest", "--aiur-gl", "--aiur-chain", "--dev-srs"]
+  checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"]
+  checkHelp ix #["prove", "env", "--help"] ["--backend", "--ixvm-compiled", "--compress", "--mode", "--profile", "--hops"]
+  checkHelp ix #["prove", "binding", "--help"] ["--backend", "--ixvm-compiled"]
+  checkHelp ix #["prove", "elab", "--help"] ["ElabClaim", "--kind", "--frontend-artifact", "--frontend-circuit"]
+  checkHelp ix #["check", "vm", "--help"] ["--backend", "--ixvm-compiled"]
+  checkHelp ix #["aggregate", "--help"] ["--backend", "--ixvm-compiled", "--aggr-mode"]
 
-  -- 9. `ix bench run --help`
-  checkHelp ix #["bench", "run", "--help"]
-    ["stark (default", "stark-zk", "kzg and plonk are refused", "--ixvm-a"]
+  -- 9. `ix dev bench run --help`
+  checkHelp ix #["dev", "bench", "run", "--help"]
+    ["stark (default", "stark-zk", "kzg and plonk are refused", "--ixvm-backend"]
 
   -- 10. Golden `ClaimPolicy.statement` claim strings across direct, aggregate, and compressed
   --     routes for both IxVM-A and default compiled IxVM-C

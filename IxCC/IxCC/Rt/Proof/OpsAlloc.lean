@@ -152,16 +152,16 @@ theorem ctx_disp_neg (ctx : Word) {k : Nat} (hk : k ≤ 64) :
   omega
 
 theorem eval_bumpOff (ρ : Lir.Env) (ctx : Word) : Lir.Addr.eval ρ ctx (ctxAt bumpOff) = some (ctx - 40) := by
-  simp only [Lir.Addr.eval, ctxAt, bumpOff, Option.bind_eq_bind, Option.bind_some, Lir.option_pure]
+  simp only [Lir.Addr.eval, ctxAt, bumpOff, Option.bind_eq_bind, Option.bind_some]
   exact congrArg some (ctx_disp_neg ctx (k := 40) (by omega))
 
 theorem eval_limitOff (ρ : Lir.Env) (ctx : Word) : Lir.Addr.eval ρ ctx (ctxAt limitOff) = some (ctx - 32) := by
-  simp only [Lir.Addr.eval, ctxAt, limitOff, Option.bind_eq_bind, Option.bind_some, Lir.option_pure]
+  simp only [Lir.Addr.eval, ctxAt, limitOff, Option.bind_eq_bind, Option.bind_some]
   exact congrArg some (ctx_disp_neg ctx (k := 32) (by omega))
 
 theorem eval_mem {ρ : Lir.Env} {ctx : Word} {x : Nat} {a : Word} (hx : ρ[x]? = some a) (d : Nat) :
     Lir.Addr.eval ρ ctx (mem x (d : Int)) = some (a + UInt64.ofNat d) := by
-  simp only [Lir.Addr.eval, mem, Option.bind_eq_bind, Option.bind_some, Lir.option_pure, hx]
+  simp only [Lir.Addr.eval, mem, Option.bind_eq_bind, Option.bind_some, hx]
   rw [Lir.dispWord_ofNat]
   simp
 

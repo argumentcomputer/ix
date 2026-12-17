@@ -59,6 +59,41 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
     match ← (FormalAiur.checkPinnedIxvmIdentity key idx chan).toBaseIO with
     | .ok _ => throw (IO.userError s!"{label} was accepted")
     | .error e => IO.println s!"rejected {label}: {e}"
+  -- When `aggregation-a` is committed in `tools/formal-aiur.keys`, verify fail-closed
+  -- fixed IxVM-A key/entry/baked-digest checks (and live positive acceptance when cached).
+  if let some aggrAPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram then
+    let ixvmADigest := (Address.blake3 ixvmA.key).hash
+    let wrongDigest := ixvmADigest.set! 0 (ixvmADigest.get! 0 ^^^ 1)
+    for (label, checkIo) in
+        [("aggregation-a with dynamic aggregation key",
+          FormalKeys.pinnedAllowedFixedIxvm ixvmA.key ixvmA.index aggr.key aggr.index (some ixvmADigest)),
+         ("aggregation-a without baked FixedIxvmKey",
+          FormalKeys.pinnedAllowedFixedIxvm ixvmA.key ixvmA.index aggr.key aggr.index none),
+         ("aggregation-a with mismatched baked FixedIxvmKey",
+          FormalKeys.pinnedAllowedFixedIxvm ixvmA.key ixvmA.index aggr.key aggr.index (some wrongDigest)),
+         ("aggregation-a pure-VK with dynamic aggregation key",
+          FormalKeys.pinnedAllowedForCommittedFixedIxvmAAggrVk aggr.key aggr.index)] do
+      match ← checkIo.toBaseIO with
+      | .ok _ => throw (IO.userError s!"{label} was accepted")
+      | .error e => IO.println s!"rejected {label}: {e}"
+    let cachedPath := (← artifactCacheDir) /
+      s!"stark-export-fixed-ixvm-{aggrAPin.identity}.{Ix.AiurArtifact.extension}"
+    if ← cachedPath.pathExists then
+      let _ ← Ix.AiurArtifact.admit "stark-export-fixed-ixvm" cachedPath.toString (some aggrAPin.identity)
+      let aggrASelected ← Selected.load registry cachedPath.toString
+      let aggrASystem ← aggrASelected.system
+      let aggrA ← FormalAggregate.identity aggrASystem true
+      let baked ← aggrASelected.program.fixedIxvmKey
+      let blob1 ← FormalKeys.pinnedAllowedFixedIxvm ixvmA.key ixvmA.index aggrA.key aggrA.index baked
+      let blob2 ← FormalKeys.pinnedAllowedForFixedIxvmAggr aggrA.key aggrA.index baked
+      let blob3 ← FormalKeys.pinnedAllowedForCommittedFixedIxvmAAggrVk aggrA.key aggrA.index
+      unless blob1 == blob2 && blob2 == blob3 do
+        throw (IO.userError "aggregation-a allowed-blob helpers disagreed on pinned IxVM-A fixed key")
+      IO.println s!"pinned IxVM-A fixed keys accepted: ixvm-a {FormalKeys.keyDigest ixvmA.key} entry {ixvmA.index}, \
+        aggregation-a {FormalKeys.keyDigest aggrA.key} entry {aggrA.index}"
+      match ← (FormalKeys.pinnedAllowedFixedIxvm ixvmA.key ixvmA.index aggrA.key (aggrA.index + 1) baked).toBaseIO with
+      | .ok _ => throw (IO.userError "another aggregation-a entry index was accepted")
+      | .error e => IO.println s!"rejected another aggregation-a entry index: {e}"
   -- When `ixvm-c` is committed in `tools/formal-aiur.keys`, also check the default
   -- compiled IxVM-C acceptance path and return its pinned identity blob.
   if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isSome then
@@ -108,13 +143,36 @@ aggregate proof commits to. A direct IxVM proof (`IXAIUR2`, as `ix prove` withou
 `--aggregate` writes) commits to none; `ix verify` checks it against the pinned
 key, and `formal-aiur-tests pins` without `ROOT` runs the acceptance checks. The
 root is read before the acceptance checks, which derive both verifying keys. -/
-def run (root : String) (fixed := false) : IO Unit := do
+def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
   let wrapper ← readProofFileOrStore root
   let raw ← do
     try FormalAggregate.rawProof .aggr wrapper.proof
     catch e => throw (IO.userError s!"formal-aiur-tests pins ROOT takes an aggregate root proof \
       (IXAGGR2); {root}: {e}. For a direct IxVM proof run `formal-aiur-tests pins` without ROOT")
-  let (aggr, allowed) ← if fixed then do
+  let (aggr, allowed) ← if fixed && ixvmA then do
+      let some pin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram
+        | throw (IO.userError "missing aggregation-a pin")
+      let registry ← Ix.FormalProver.Registry.new
+      let cachedPath := (← artifactCacheDir) /
+        s!"stark-export-fixed-ixvm-{pin.identity}.{Ix.AiurArtifact.extension}"
+      let aggrPath ← if ← cachedPath.pathExists then
+          let _ ← Ix.AiurArtifact.admit "stark-export-fixed-ixvm" cachedPath.toString (some pin.identity)
+          pure cachedPath.toString
+        else
+          let resolvedA ← targetPathsWithPin default #[.ixvm] (forceIxvmA := true)
+          let some (ixvmAPath, _) := resolvedA[0]?
+            | throw (IO.userError "missing ixvm-a program")
+          let ixvmASel ← Selected.load registry ixvmAPath
+          let ixvmAKey ← (← ixvmASel.system).key
+          fixedIxvmAggregationArtifactPath default ixvmAKey (allowExternalOverride := false)
+      let aggrSelected ← Selected.load registry aggrPath
+      let aggrSystem ← aggrSelected.system
+      let aggrId ← FormalAggregate.identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      FormalKeys.checkIxvmAFixedAggrPin pin aggrId.key aggrId.index
+      let blob ← FormalKeys.pinnedAllowedForFixedIxvmAggr aggrId.key aggrId.index baked
+      pure (aggrId, blob)
+    else if fixed then do
       let some pin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram
         | throw (IO.userError "missing aggregation-c pin")
       let ctx ← FormalAggregate.verifyContext default

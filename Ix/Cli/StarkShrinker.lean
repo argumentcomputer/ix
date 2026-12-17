@@ -321,7 +321,7 @@ opaque shrinkAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
   (hop1Artifact hop1LayoutPath : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32)
+  (isZk : Bool) (profile : UInt8) (hasDevice : Bool) (device : UInt32)
   (wideExportBin wideExportCache spillDir : @& String)
   (pins : @& String) (devKeys : Bool) : IO ByteArray
 
@@ -498,7 +498,7 @@ a compact (~400 KiB) self-verified `IXSTARK6\0` v3 envelope. -/
 opaque shrinkAiurTiling2Raw
   (bundleDir : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32)
+  (isZk : Bool) (profile : UInt8) (hasDevice : Bool) (device : UInt32)
   (spillDir proverCacheDir pins : @& String) (devKeys : Bool) : IO ByteArray
 
 /-- Derive the 6 `shrinker ... lean-tiling2-v1` pin lines and write the compact

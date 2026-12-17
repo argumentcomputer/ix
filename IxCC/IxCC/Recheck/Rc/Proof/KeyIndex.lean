@@ -106,7 +106,9 @@ theorem progKeyResultBy_eq (src : Src.Program) (P : Fir.Program)
     ∀ k, progKeyResultBy src look k = progKeyResult src P k
   | .spec g _ => by simp only [progKeyResultBy, progKeyResult, progKeyResultBy_eq src P look hlook g]
   | .worker g _ => by simp only [progKeyResultBy, progKeyResult, progKeyResultBy_eq src P look hlook g]
-  | .lam g _ => by simp only [progKeyResultBy, progKeyResult, progKeyResultBy_eq src P look hlook g]
+  | .lam g _ => by
+    simp only [progKeyResultBy, progKeyResult, hlook]
+    cases List.find? _ _ <;> rfl
   | .const c p => by
     simp only [progKeyResultBy, progKeyResult, hlook]
     cases List.find? _ _ <;> rfl

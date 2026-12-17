@@ -1,4 +1,5 @@
 import IxCC.Xv.Select.Branch
+import IxCC.Xv.Select.Vec16
 
 /-!
 # The selection driver
@@ -118,10 +119,11 @@ def selectFuncs (stats : Bool) : List (Lir.Func × FunId) →
       let f ← selectFunc stats fn f
       return f :: (← selectFuncs stats rest)
 
-/-- Select a Lir program: the Xv program and how often each rule fired. -/
+/-- Select a Lir program: the Xv program (with 16-byte SSE2 vectorization) and
+how often each rule fired. -/
 def run (p : Lir.Program) : Except Error (VProgram × Std.TreeMap String Nat compare) := do
   let (funcs, fired) ← (selectFuncs true p.funcs.toList.zipIdx).run {}
-  return ({ funcs := funcs.toArray, main := p.main }, fired)
+  return (Vec16.optProgram { funcs := funcs.toArray, main := p.main }, fired)
 
 /-- Select a Lir program without the firing statistics: the recheck path's
 entry (`Recheck.run`), whose kernel evaluation keeps no
@@ -129,7 +131,67 @@ entry (`Recheck.run`), whose kernel evaluation keeps no
 `run` selects (`check-xv-select` and the pipeline suites compare). -/
 def select (p : Lir.Program) : Except Error VProgram := do
   let (funcs, _) ← (selectFuncs false p.funcs.toList.zipIdx).run {}
-  return { funcs := funcs.toArray, main := p.main }
+  return Vec16.optProgram { funcs := funcs.toArray, main := p.main }
+
+/-! ## Target ISA
+
+`select` is the selection every certified route replays when no target is
+named. It is neither `.base` nor `.modern`: its rules emit BMI2 `mulx` for every
+widening multiply and portable rows otherwise. A named target rewrites the
+selected program instruction by instruction, so the rewritten program
+simulates the selected one with the identity clock
+(`Select.Proof.retarget_sim`):
+
+- `.base`: `mulx` becomes `mul r/m64` (`demoteMulxInst`), so every row the
+  rules emit is portable `x86_64-base`;
+- `.modern` / `.avx512`: variable 32/64-bit shifts and constant rotates become
+  BMI2 `shlx`/`shrx`/`sarx`/`rorx` (`upgradeBmi2Inst`), then adjacent
+  independent carry chains fuse into ADX `adcx`/`adox` chains
+  (`CarryChain.optAdxBody`).
+
+The rewrites map over lists, not `Array.map`, so the recheck path stays
+kernel-evaluable. -/
+
+/-- The instruction rewrite of a target. -/
+def retargetInst : IsaTarget → Inst VReg → Inst VReg
+  | .base => demoteMulxInst
+  | .modern | .avx512 => upgradeBmi2Inst
+
+def retargetBlock (t : IsaTarget) (b : Block VReg) : Block VReg :=
+  { b with body := (b.body.toList.map (retargetInst t)).toArray }
+
+/-- ADX dual-carry fusion of every block of a function (`CarryChain.optAdxFunc`). -/
+def adxFunc (f : Func VReg) : Func VReg :=
+  if !CarryChain.hasChainCandidate f then f
+  else { f with blocks := (f.blocks.toList.map fun b =>
+    { b with body := (CarryChain.optAdxBody b.body.toList).toArray }).toArray }
+
+def retargetFunc : IsaTarget → Func VReg → Func VReg
+  | .base, f => { f with blocks := (f.blocks.toList.map (retargetBlock .base)).toArray }
+  | .modern, f => adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .modern)).toArray }
+  | .avx512, f => adxFunc { f with blocks := (f.blocks.toList.map (retargetBlock .avx512)).toArray }
+
+/-- Rewrite a selected program for target `t`. -/
+def retarget (t : IsaTarget) (p : VProgram) : VProgram :=
+  { p with funcs := (p.funcs.toList.map (retargetFunc t)).toArray }
+
+/-- Selection for an optional target: `select` itself when none is named.
+For `.modern` and `.avx512`, threads the target into `Vec16.optProgramWith`
+(enabling SSSE3 `pshufb` byte-aligned 4×32-bit lane rotates) before `retarget`. -/
+def selectFor : Option IsaTarget → Lir.Program → Except Error VProgram
+  | none, p => select p
+  | some .base, p => (select p).map (retarget .base)
+  | some t, p => do
+      let (funcs, _) ← (selectFuncs false p.funcs.toList.zipIdx).run {}
+      return retarget t (Vec16.optProgramWith t { funcs := funcs.toArray, main := p.main })
+
+/-- `run` for an optional target, with `run`'s firing statistics. -/
+def runFor : Option IsaTarget → Lir.Program → Except Error (VProgram × Std.TreeMap String Nat compare)
+  | none, p => run p
+  | some .base, p => (run p).map fun (q, fired) => (retarget .base q, fired)
+  | some t, p => do
+      let (funcs, fired) ← (selectFuncs true p.funcs.toList.zipIdx).run {}
+      return (retarget t (Vec16.optProgramWith t { funcs := funcs.toArray, main := p.main }), fired)
 
 /-- The rule names `run` reports, in table order. -/
 def ruleNames : List String :=

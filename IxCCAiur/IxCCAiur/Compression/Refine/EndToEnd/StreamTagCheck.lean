@@ -19,8 +19,8 @@ open ScalarEncoder (index)
 variable {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 variable {F : Type} [Field F] [DecidableEq F]
 
-def tagOut := ctor 7781 0 5
-def tagPair := ctor 2928 0 2
+def tagOut := ctor 7784 0 5
+def tagPair := ctor 2929 0 2
 def tagLayout : StreamTagCalls.Layout := ⟨cn, cc, cf, ct, tagOut⟩
 
 def tagDesc (P : Program) : StageBTagDesc :=
@@ -31,9 +31,9 @@ def checkTagOut (P : Program) (cert : ShapeCert) : Bool :=
   repOf P cert (scanFeatures P) .nat == .nat natLimit
 
 theorem tagOut_of_check (h : checkTagOut P cert = true)
-    (ok : BoolOutLayout P cert (.enum 9350)) :
+    (ok : BoolOutLayout P cert (.enum 9353)) :
     ∃ e, ∃ L : ParseTagNLayout P cert 32 tagOut (index P tagOut) e
-      true true (.enum 9350) natLimit (.data 4), L.okL = ok := by
+      true true (.enum 9353) natLimit (.data 4), L.okL = ok := by
   simp only [checkTagOut, checkSliceResult, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨h, rn⟩ := h
   split at h
@@ -42,9 +42,9 @@ theorem tagOut_of_check (h : checkTagOut P cert = true)
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨cs, np, rp, hc, re, rr⟩ := h
     obtain ⟨e, he, hk, ha⟩ := ctor_of_check hc
-    refine ⟨e, ⟨D, [.enum 9350, .nat, .nat, .nat, .data 4], ok, hd, np,
+    refine ⟨e, ⟨D, [.enum 9353, .nat, .nat, .nat, .data 4], ok, hd, np,
       by simp [cs], he, hk, ha, rp, by decide, ?_⟩, rfl⟩
-    exact ⟨.enum 9350, .nat, .nat, .nat, .data 4, rfl, re, rn, rn, rn, rr⟩
+    exact ⟨.enum 9353, .nat, .nat, .nat, .data 4, rfl, re, rn, rn, rn, rr⟩
 
 def checkWide (P : Program) : Bool :=
   checkHelper P 121 [0,1,2,3,4,5,6] (StreamTagCalls.wideCode tagLayout cw 277) &&

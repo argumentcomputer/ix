@@ -214,6 +214,19 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
         seen := "ixvm-c-pin" :: seen
         continue
       | _ => throw s!"malformed ixvm-c-pin line `{line}`"
+    let frontendPinKeys : List String := [
+      "frontend-parse-pin", "frontend-elab-stx-pin", "frontend-elab-pin", "frontend-ixon-lite-pin"
+    ]
+    if let some pkey := frontendPinKeys.find? (fun k => line.startsWith (k ++ " ") || line == k) then
+      match line.splitOn " " with
+      | [_, digest] =>
+        unless isLowerHex64 digest do
+          throw s!"malformed {pkey} line `{line}`"
+        if seen.contains pkey then
+          throw s!"{pkey} is pinned twice"
+        seen := pkey :: seen
+        continue
+      | _ => throw s!"malformed {pkey} line `{line}`"
     if line.startsWith "parameters " then
       let expected :=
         s!"parameters log_blowup {keyParams.logBlowup} num_queries {keyParams.numQueries}"
@@ -230,6 +243,9 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
     | "ixvm-c" :: _ =>
       throw s!"malformed ixvm-c pin line `{line}` (expected `ixvm-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
     | [program, identity, key] =>
+      if program == "aggregation-c" || program == "aggregation-a" ||
+          program.startsWith "frontend-" then
+        throw s!"malformed pin line `{line}` (expected `{program} <64-hex-id> <64-hex-vk> <entry-nat>`)"
       unless isLowerHex64 identity && isLowerHex64 key do
         throw s!"malformed pin line `{line}`"
       if seen.contains program then

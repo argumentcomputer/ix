@@ -155,7 +155,7 @@ private def testCafHoistDirect (logs : System.FilePath) (c : IO.Ref Nat) : IO Un
   -- f2 should no longer call f1 after hoisting
   let f2Body := (P'.fun? 2).map (·.body) |>.getD .trap
   assertTrue c (!hasCallTo 1 f2Body) "cafDirect hoisted f1 out of f2 loop"
-  let Popt := Own.Plain.FirOpt.run P
+  let Popt := Own.Plain.FirOpt.run .leaf P
   let nNat ← compileAndRun logs "firopt-caf-direct" Popt ["entry"] fun h => do
     let _ ← freshArena h 65536
     for n in [0, 1, 4, 10] do
@@ -204,7 +204,7 @@ private def testCafHoistBundled (c : IO.Ref Nat) : IO Unit := do
   for id in [1, 2, 3, 4, 5, 6, 7] do
     assertTrue c (!hasCallTo id f8Body) s!"cafBundled hoisted f{id} out of f8"
 
-/-- Test 3: `SpecInline` (known-ctor arg-0 dispatch → leaf prim wrapper + dead closure drop) +
+/-- Test 3: `SmallInline` (dispatch + leaf prim wrapper inlining) + `SpecInline` (semantics) +
 `NatDemand` (immediate narrowing after `arrGet`). -/
 private def testSpecInlineAndNatDemand (logs : System.FilePath) (c : IO.Ref Nat) : IO Unit := do
   -- f1 (a, b) = natAdd a b (leaf prim wrapper)
@@ -215,32 +215,29 @@ private def testSpecInlineAndNatDemand (logs : System.FilePath) (c : IO.Ref Nat)
   let f3 := mkFun 3 [0, 1, 2] <|
     .case 0 [.mk kCloA (.tcall 1 [v 1, v 2]), .mk kCloB (.tcall 2 [v 1, v 2])] none
   -- f0 (n) = let arr := push (empty 0) n;
-  --          jp j0 x := let ca := cloA []; let cb := cloB [];
-  --                     let s := call f3 ca x 5; call f3 cb s 2
+  --          jp j0 x := let s := natAdd x 5; let cb := cloB []; call f3 cb s 2
   --          in let v := get arr 0; jmp j0 v
   let f0 := mkFun 0 [0] <|
     .bind 1 (arr .empty [lit 0]) <|
     .bind 2 (arr .push [v 1, v 0]) <|
     .jp 0 [8] false
-      (.bind 4 (.ctor cloACtor []) <|
+      (.bind 6 (natOp .natAdd (v 8) (lit 5)) <|
        .bind 5 (.ctor cloBCtor []) <|
-       .bind 6 (.call 3 [v 4, v 8, lit 5]) <|
        .bind 7 (.call 3 [v 5, v 6, lit 2]) <|
        .ret (v 7))
       (.bind 3 (arr .get [v 2, lit 0]) <|
        .jmp 0 [v 3])
   let P := mkOptProg [f0, f1, f2, f3] [0]
   let Pspec := Own.Plain.SpecInline.run P
-  let Pfull := Own.Plain.FirOpt.run P
+  let Pfull := Own.Plain.FirOpt.run .leaf P
   for n in [0, 3, 7, 19] do
     let want := (n + 5) * 2
     assertEq c (evalNat P [n]) (some want) s!"specInline src n={n}"
     assertEq c (evalNat Pspec [n]) (some want) s!"specInline opt n={n}"
     assertEq c (evalNat Pfull [n]) (some want) s!"firOpt full n={n}"
-  let f0Spec := (Pspec.fun? 0).map (·.body) |>.getD .trap
-  assertTrue c (!hasCallTo 3 f0Spec && !hasCallTo 1 f0Spec && !hasCallTo 2 f0Spec)
-    "specInline eliminated all dispatch/wrapper calls from f0"
   let f0Full := (Pfull.fun? 0).map (·.body) |>.getD .trap
+  assertTrue c (!hasCallTo 3 f0Full && !hasCallTo 1 f0Full && !hasCallTo 2 f0Full)
+    "firOpt eliminated all dispatch/wrapper calls from f0"
   assertTrue c (hasPrimOp .natLor f0Full) "natDemand inserted natLor narrowing after arrGet"
   let nNat ← compileAndRun logs "firopt-spec-nat" Pfull ["entry"] fun h => do
     let _ ← freshArena h 65536
@@ -279,7 +276,7 @@ private def testAlphaRenameAndUnboxProd (logs : System.FilePath) (c : IO.Ref Nat
     .bind 2 (.call 2 [v 0, v 1]) <|
     .tcall 1 [v 2, lit 1, lit 2, lit 3, lit 4, lit 5, lit 6, lit 7]
   let P := mkOptProg [f0, f1, f2] [0]
-  let P' := Own.Plain.FirOpt.run P
+  let P' := Own.Plain.FirOpt.run .leaf P
   for n in [0, 1, 5, 10] do
     let want := (n * (n + 1)) / 2 + 28
     assertEq c (evalNat P [n]) (some want) s!"unbox+tcall8 src n={n}"

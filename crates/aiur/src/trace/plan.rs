@@ -626,6 +626,30 @@ impl<B: FieldBackend> FillPlan<B> {
     }
   }
 
+  /// Records every function query table and ROM width whose host index is
+  /// probed when populating rows of this function on the host.
+  #[cfg(feature = "stark")]
+  pub(super) fn host_lookup_requirements(
+    &self,
+    num_functions: usize,
+    tables: &mut [bool],
+    rom_widths: &mut FxHashSet<usize>,
+  ) {
+    for k in &self.kernels {
+      match &k.node {
+        Node::Call { callable, .. } if *callable < num_functions => {
+          if let Some(flag) = tables.get_mut(*callable) {
+            *flag = true;
+          }
+        },
+        Node::Store { values } => {
+          rom_widths.insert(values.len());
+        },
+        _ => {},
+      }
+    }
+  }
+
   pub(super) fn fill(
     &self,
     record: &Execution<B>,
@@ -731,14 +755,13 @@ impl<B: FieldBackend> FillPlan<B> {
           )
           .ok()
           .ok_or("ROM address overflow")?;
-          let words = record
-            .memory
-            .words_by_width(k.width, address)
-            .ok_or("missing recorded load")?;
-          if words.len() != k.width {
-            return Err("ROM load shape mismatch".into());
+          if !record.memory.read_words_by_width(
+            k.width,
+            address,
+            &mut scratch[k.start..k.start + k.width],
+          ) {
+            return Err("missing recorded load".into());
           }
-          scratch[k.start..k.start + k.width].copy_from_slice(words);
         },
         Node::Hint { instruction, key } => {
           let site = record.hints.sites[self.function][*instruction]

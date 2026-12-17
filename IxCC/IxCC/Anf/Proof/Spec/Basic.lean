@@ -198,7 +198,7 @@ theorem atom_opd_val {ρ : List Val} {a : Atom} {v : Val} (h : a.eval ρ = some 
     simp only [Atom.eval] at h
     have hi : i < ρ.length := (List.getElem?_eq_some_iff.1 h).1
     simp only [Atom.opd, Opd.val]
-    rw [if_pos (by omega)]
+    rw [ite_eq_left (by omega)]
     rw [show ρ.length - 1 - (ρ.length - 1 - i) = i by omega]
     exact h
   | lit l => exact h

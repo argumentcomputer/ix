@@ -365,7 +365,7 @@ theorem dv_obs : ∀ {v w : Val}, DV X v w → obsV v = obsV w
     cases c with
     | src c => simp only [obsV, dvs_obs h]
     | clo f j => rfl
-    | arr => rfl
+    | arr => simp only [obsV, dvs_obs h]
   | _, _, .closId .. => rfl
   | _, _, .closMask .. => rfl
   | _, _, .wrap .. => rfl
@@ -917,8 +917,8 @@ theorem fund_exp {n : Nat} (hlow : ∀ m < n, FundAt X m) (happ : Rel.AppSim X.P
             (fun k => by rw [eval_jump, hj1, ha1]; simp [Result.ofOption, jumpTo, hl])
             (fun k => by
               cases rmask with
-              | none => simp only [rewriteExp]; rw [eval_jump, hj2]; simp only [Result.ofOption, Result.bind_ok]; rw [ha2]; simp [Result.ofOption, jumpTo, hl']
-              | some m => simp only [rewriteExp]; rw [eval_jump, hj2]; simp only [Result.ofOption, Result.bind_ok]; rw [ha2]; simp [Result.ofOption, jumpTo, hl'])
+              | none => simp only [rewriteExp]; rw [eval_jump, hj2]; simp only [Result.ofOption, Result.bind_ok]; rw [ha2]; simp [jumpTo, hl']
+              | some m => simp only [rewriteExp]; rw [eval_jump, hj2]; simp only [Result.ofOption, Result.bind_ok]; rw [ha2]; simp [jumpTo, hl'])
         · refine (SimUpTo.stuck _).congr
             (fun k => by rw [eval_jump, hj1, ha1]; simp [Result.ofOption, jumpTo, hl]) (fun _ => rfl)
   | .case x alts dflt, rmask, d, ρ, ρ', J, J', hρ, hJ, hdf => by
@@ -974,13 +974,13 @@ theorem fund_alts {n : Nat} (hlow : ∀ m < n, FundAt X m) (happ : Rel.AppSim X.
         have := hρ.pushList hfs.reverse
         simpa [hm.2] using this
       refine (fund_exp hlow happ hcall hglob b hρ' hJ (ha (.mk key ar b) List.mem_cons_self)).congr
-        (fun k => by rw [evalAlts_cons, if_pos hm])
-        (fun k => by rw [rewriteAlts, evalAlts_cons, if_pos hm'])
+        (fun k => by rw [evalAlts_cons, ite_eq_left hm])
+        (fun k => by rw [rewriteAlts, evalAlts_cons, ite_eq_left hm'])
     · have hm' : ¬ (key = c ∧ ar = wfs.length) := fun h => hm ⟨h.1, by omega⟩
       refine (fund_alts hlow happ hcall hglob rest dflt c vfs wfs hfs hρ hJ
         (fun a hmem => ha a (List.mem_cons_of_mem _ hmem)) hd).congr
-        (fun k => by rw [evalAlts_cons, if_neg hm])
-        (fun k => by rw [rewriteAlts, evalAlts_cons, if_neg hm'])
+        (fun k => by rw [evalAlts_cons, ite_eq_right hm])
+        (fun k => by rw [rewriteAlts, evalAlts_cons, ite_eq_right hm'])
 
 theorem fund_bind {n : Nat} (hlow : ∀ m < n, FundAt X m) (happ : Rel.AppSim X.P X.Q (DV X) n)
     (hcall : Rel.CallSim X.P X.Q (DV X) n) (hglob : Rel.GlobSim X.P X.Q (DV X) n) :
@@ -1006,7 +1006,7 @@ theorem fund_bind {n : Nat} (hlow : ∀ m < n, FundAt X m) (happ : Rel.AppSim X.
         by_cases hc : c' = c
         · refine (Rel.sim_ofOption (hvs.get i)).congr
             (fun k => by rw [evalBind_proj, h1]; simp [Result.ofOption, projVal, hc])
-            (fun k => by cases rmask <;> simp only [rewriteBind, evalBind_proj, h2, Result.ofOption, Result.bind_ok, projVal, hc, beq_self_eq_true, ↓reduceIte])
+            (fun k => by cases rmask <;> simp only [rewriteBind, evalBind_proj, h2, Result.ofOption, Result.bind_ok, projVal, hc, ↓reduceIte])
         · refine (SimUpTo.stuck _).congr
             (fun k => by rw [evalBind_proj, h1]; simp [Result.ofOption, projVal, hc]) (fun _ => rfl)
       | lit _ | box | clos _ _ _ _ =>
@@ -1042,7 +1042,7 @@ theorem fund_bind {n : Nat} (hlow : ∀ m < n, FundAt X m) (happ : Rel.AppSim X.
           obtain ⟨w, keep⟩ := wk
           dsimp only
           by_cases hlen : (as'.length == keep.length) = true
-          · rw [if_pos hlen]
+          · rw [ite_eq_left hlen]
             have hkl : as.length = keep.length := by rw [← hasl]; exact beq_iff_eq.1 hlen
             cases hPg : X.P.global? g with
             | none =>
@@ -1057,7 +1057,7 @@ theorem fund_bind {n : Nat} (hlow : ∀ m < n, FundAt X m) (happ : Rel.AppSim X.
               refine (worker_call_sim hlow hPg hpl hvs hvl).congr
                 (fun k => by rw [evalBind_call, hPg]; simp [Result.ofOption, h1])
                 (fun k => by rw [evalBind_call]; cases X.Q.global? w <;> simp [Result.ofOption, hf2])
-          · rw [if_neg hlen]
+          · rw [ite_eq_right hlen]
             exact hcall_same as' ha'
       cases rmask with
       | none => exact hcall_plan as rfl h2
@@ -1247,7 +1247,7 @@ theorem rewriteOpt_firstOrder {plan : Plan} {isFn : GlobalId → Bool} :
     ∀ {rmask : Option (List Bool)} {d : Nat} (o : Option Exp),
       Exp.optFirstOrder isFn o = true → Exp.optFirstOrder isFn (rewriteOpt plan rmask d o) = true
   | _, _, none, _ => rfl
-  | rmask, d, some e, h => rewriteExp_firstOrder e h
+  | _, _, some e, h => rewriteExp_firstOrder e h
 
 end
 

@@ -2449,6 +2449,7 @@ private theorem tAltsE_find_fwd {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR
           (∀ g ∈ stB.lifted, g ∈ st1.lifted) ∧
           DemandLe stB.demand st1.demand ∧
           (AltsOk cx.P cx.cert fsh alts → CodeOk cx.P cx.cert fsh b) ∧
+          (altsNarrowFree cx.P cx.cert fsh alts = true → codeNarrowFree cx.P cx.cert fsh b = true) ∧
           (altsParamsNodup alts = true → codeParamsNodup b = true) ∧
           (altsNoWordPrims alts = true → codeNoWordPrims b = true) ∧
           (altsNatCoreReps cx.P cx.cert cx.feat fsh alts = true →
@@ -2485,6 +2486,7 @@ private theorem tAltsE_find_fwd {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR
         refine ⟨b, st, sMid, List.mem_cons_self, by simp [Code.altsSize], hb, Nat.le_refl _,
           fun g hg => hle2.lifted g hg, hle2.demand,
           fun hok => by cases hok with | cons hbOk _ => exact hbOk,
+          fun hnf => by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1,
           fun hpn => by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.1,
           fun hnw => by simp only [altsNoWordPrims, Bool.and_eq_true] at hnw; exact hnw.1,
           fun hcr => by simp only [altsNatCoreReps, Bool.and_eq_true] at hcr; exact hcr.1,
@@ -2492,11 +2494,12 @@ private theorem tAltsE_find_fwd {cx : TCx} {fid : FunId} {fsh : FunShapes} {retR
           fun kc ρ J d => by rw [FirEvalAltsWithinLimit_cons]; simp⟩
       · have hbeq : (k' == k) = false := beq_false_of_ne hk
         simp only [hbeq] at hp
-        obtain ⟨b', stA, stB, hmem', hsz, hcode, hleA, hlifB, hdemB, hokB, hpnB, hnwB, hcrB, hev, hlim⟩ :=
+        obtain ⟨b', stA, stB, hmem', hsz, hcode, hleA, hlifB, hdemB, hokB, hnfB, hpnB, hnwB, hcrB, hev, hlim⟩ :=
           ihSome p hp
         refine ⟨b', stA, stB, List.mem_cons_of_mem _ hmem', by simp only [Code.altsSize]; omega,
           hcode, Nat.le_trans hle1.nextLocal hleA, hlifB, hdemB,
           fun hok => hokB (by cases hok with | cons _ hrOk => exact hrOk),
+          fun hnf => hnfB (by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2),
           fun hpn => hpnB (by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.2),
           fun hnw => hnwB (by simp only [altsNoWordPrims, Bool.and_eq_true] at hnw; exact hnw.2),
           fun hcr => hcrB (by simp only [altsNatCoreReps, Bool.and_eq_true] at hcr; exact hcr.2),
@@ -2709,7 +2712,9 @@ def TFunFwdAt (P : Program) (cert : ShapeCert) (feat : Features)
           EvalFnN world d (qualified (funName f)) ws h w h' ∧
           TVR P cert feat h' (repOf P cert feat (cert.fn f).ret) v w
 
-/-- Clock-indexed code-level forward simulation invariant. -/
+/-- Clock-indexed code-level forward simulation invariant, for code that is narrow-free
+(`codeNarrowFree`: no branch narrowing after a `Nat` bound test), as the gate
+`noNatBoundNarrowing` guarantees for every function body. -/
 def TCodeFwdAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (enums : String → Option Aiur.EnumDecl) (world : World F) (k : Nat) : Prop :=
   ∀ (fid : FunId) (fsh : FunShapes) (retR : Rep)
@@ -2724,6 +2729,7 @@ def TCodeFwdAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     codeParamsNodup c = true →
     codeNoWordPrims c = true →
     codeNatCoreReps P cert feat fsh c = true →
+    codeNarrowFree P cert fsh c = true →
     TVarMapNatCore vm →
     (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isNatCoreRep pr = true) →
     tCodeE { P, cert, feat, sched } fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
@@ -2884,7 +2890,8 @@ private theorem tFunFwd_of_tCodeFwd {P : Program} {cert : ShapeCert} {sched : Ci
         hCode kPred hkPredLt f fsh (repOf P cert feat fsh.ret)
           (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
           (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h v
-          rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore hvmCore (fun _ hm => by cases hm)
+          rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore (coreProgram_codeNarrowFree hcore hfun hsz)
+          hvmCore (fun _ hm => by cases hm)
           hcode hdemLp hlocVm (fun _ hm => by simp at hm) (AllLocalLt_initOffs_fwd hpnsLt)
           (fun _ hm => by simp at hm) hlocLocals hprovLifted hEnvOk henv hScopeVals hScopeCov .nil
           (fun _ hx => by cases hx) hoffs .nil hcall hlim
@@ -3004,6 +3011,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
           codeParamsNodup c = true →
           codeNoWordPrims c = true →
           codeNatCoreReps P cert feat fsh c = true →
+          codeNarrowFree P cert fsh c = true →
           TVarMapNatCore vm →
           (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isNatCoreRep pr = true) →
           tCodeE cx fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
@@ -3035,13 +3043,13 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
       induction m using Nat.strongRecOn with
       | _ m ihM =>
         intro c J hmeas fid fsh retR vm jenv nz offs loaded st st' e ρ locals h v
-          hretEq hretCore hCodeOk hcpNd hnoW hcoreCode hvmCore hjCore hcode hdemLp
+          hretEq hretCore hCodeOk hcpNd hnoW hcoreCode hnf hvmCore hjCore hcode hdemLp
           hlocVm hlocJ hlocOffs hlocLoaded hlocLocals hLifted hEnvOk henv hSVals hSCov hjenv
           hnz hoffs hloaded heval hlim
         cases c with
         | bind x rhs kCont =>
-          cases hCodeOk with
-          | bind hrhsOk hkOk =>
+          cases codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+          | intro hrhsOk hkOk =>
             unfold tCodeE at hcode
             obtain ⟨s1, hle1, _, _, hrxObj, hcode⟩ := markRep_step_inv_fwd hcode
               (fun _ => rfl) (fun _ => rfl)
@@ -3163,7 +3171,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
                     (match xOff? with | some off => (x, off) :: offs.filter (·.1 != x) | none => offs.filter (·.1 != x))
                     (ld0.filter (·.1 != x)) { s2 with nextLocal := s2.nextLocal + 1 } s4 ke
                     (ρ.insert x v1) ((localName s2.nextLocal, w1) :: loc0) h1 v
-                    hretEq hretCore hkOk hcpNd hnoW.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
+                    hretEq hretCore hkOk hcpNd hnoW.2 hcoreCode.2 (codeNarrowFree_bind hnf) hvmCore' hjCore hk hdemLp
                     hlocVm' (hlocJ0.mono (Nat.le_trans hPreLeS2 (Nat.le_succ _))) hlocOffs'
                     (AllLocalLt_loaded_filter_fwd hlocLoaded0 (Nat.le_trans hPreLeS2 (Nat.le_succ _))) hlocLoc1 hLifted
                     (Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok)
@@ -3632,7 +3640,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
                     · exact ihK k1 hkLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs [] body _ s6 bodyExpr
                         (Fir.bindAll ρ ps vs) (je.after J)
                         ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 v1
-                        hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcoreCode.1.2 hbodyVmCore hjCoreBody
+                        hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcoreCode.1.2 (codeNarrowFree_jp hnf).1 hbodyVmCore hjCoreBody
                         hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody (fun _ hm => by simp at hm)
                         hlocLocBody hwfLiftedBody hEnvOkBody henvBody hSValsBody hSCovBody hjenvBody
                         hnzBody hoffsBody .nil hevB hlimB
@@ -3646,7 +3654,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
                         fid fsh retR bodyVm bodyJenv bodyNz bodyOffs [] _ s6 bodyExpr
                         (Fir.bindAll ρ ps vs)
                         ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 v1
-                        hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcoreCode.1.2 hbodyVmCore hjCoreBody
+                        hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcoreCode.1.2 (codeNarrowFree_jp hnf).1 hbodyVmCore hjCoreBody
                         hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody (fun _ hm => by simp at hm)
                         hlocLocBody hwfLiftedBody hEnvOkBody henvBody hSValsBody hSCovBody hjenvBody
                         hnzBody hoffsBody .nil hevB hlimB
@@ -3707,7 +3715,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
               rw [FirEvalWithinLimit_jp] at hlim
               exact ihM (kCont.size + Fir.jweight (je :: J)) hkContMeas kCont (je :: J) rfl
                 fid fsh retR vm (ji :: jenv) nz offs loaded _ st' e ρ locals h v
-                hretEq hretCore hkOk hcpNd.2 hnoW.2 hcoreCode.2 hvmCore hjCoreCons
+                hretEq hretCore hkOk hcpNd.2 hnoW.2 hcoreCode.2 (codeNarrowFree_jp hnf).2 hvmCore hjCoreCons
                 hk' hdemLp (hlocVm.mono hst6Ge) hlocJK (hlocOffs.mono hst6Ge)
                 (hlocLoaded.mono hst6Ge) (hlocLocals.mono hst6Ge) hLifted hEnvOk henv
                 hSValsK hSCovK hjenvK hnz hoffs hloaded heval hlim
@@ -3889,7 +3897,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
                     have hp1 : p.1 = ck := beq_iff_eq.mp (by simpa using List.find?_some hfind)
                     have hfind' : altEs.find? (·.1 == ck) = some (ck, p.2) := by
                       cases p; simp only at hp1; subst hp1; exact hfind
-                    obtain ⟨b, stA, stB, hbMem, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNd, hbNoW, hbCore, hevAlts, hlimAlts⟩ :=
+                    obtain ⟨b, stA, stB, hbMem, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNf, hbNd, hbNoW, hbCore, hevAlts, hlimAlts⟩ :=
                       hSome (ck, p.2) hfind'
                     rw [hevAlts] at heval
                     rw [hlimAlts] at hlim
@@ -3927,6 +3935,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
                       ihM (b.size + Fir.jweight J) hbMeas b J rfl fid fsh retR vm jenv _ offs ld0
                         stA stB p.2 ρ loc0 h v
                         hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbNoW hnoW.1) (hbCore hcoreCode.1)
+                        (hbNf (codeNarrowFree_case hnf).1)
                         hvmCore hjCore hbCode (hdemB.trans hdemS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                         (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (hlocLoc0.mono hleA)
                         (fun g hg => hlifS1 g (hlifB g hg))
@@ -3948,7 +3957,7 @@ theorem eval_tCodeE_complete {P : Program} {cert : ShapeCert} {sched : CircuitSc
                         obtain ⟨dB, wB, h', ext', evB, htvrB⟩ :=
                           ihM (dc.size + Fir.jweight J) hdcMeas dc J rfl fid fsh retR vm jenv nz offs ld0
                             s1 s2 de ρ loc0 h v
-                            hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcoreCode.2 hvmCore hjCore hcodeD hdemS2
+                            hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcoreCode.2 (codeNarrowFree_case hnf).2 hvmCore hjCore hcodeD hdemS2
                             (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
                             (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal)
                             (hlocLoc0.mono hleAlts.nextLocal) hlifS2
@@ -6110,6 +6119,7 @@ private inductive JEntriesDomOk (P : Program) (cert : ShapeCert) (feat : Feature
       (noA : codeNoArrPrims je.body = true)
       (inR : codeCallsInRange P.size je.body = true)
       (coreC : codeNatCoreReps P cert feat fsh je.body = true)
+      (nfC : codeNarrowFree P cert fsh je.body = true)
       (ofBody : ∃ jpsB, JpsCore P cert feat fsh jpsB ∧
         codeOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jpsB je.body = true)
       (tail : JEntriesDomOk P cert feat fsh Jrest) :
@@ -6130,17 +6140,18 @@ private theorem JEntriesDomOk.lookup {P : Program} {cert : ShapeCert} {feat : Fe
       codeNoArrPrims je.body = true ∧
       codeCallsInRange P.size je.body = true ∧
       codeNatCoreReps P cert feat fsh je.body = true ∧
+      codeNarrowFree P cert fsh je.body = true ∧
       (∃ jpsB, JpsCore P cert feat fsh jpsB ∧
         codeOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jpsB je.body = true) ∧
       JEntriesDomOk P cert feat fsh rest
   | [], _, _, _, .nil, h => by simp [lookupJ] at h
-  | _ :: _, j, je, rest, .cons eOk eLim pOk pCore bOk noW noA inR coreC ofB tl, h => by
+  | _ :: _, j, je, rest, .cons eOk eLim pOk pCore bOk noW noA inR coreC nfC ofB tl, h => by
     simp only [lookupJ] at h
     split at h
     · next hEq =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨hEq, eOk, eLim, hEq ▸ pOk, pCore, bOk, noW, noA, inR, coreC, ofB, tl⟩
+      exact ⟨hEq, eOk, eLim, hEq ▸ pOk, pCore, bOk, noW, noA, inR, coreC, nfC, ofB, tl⟩
     · exact JEntriesDomOk.lookup tl h
 
 private theorem JEntriesDomOk.after {P : Program} {cert : ShapeCert} {feat : Features}
@@ -6151,13 +6162,14 @@ private theorem JEntriesDomOk.after {P : Program} {cert : ShapeCert} {feat : Fea
     (bOk : CodeOk P cert fsh je.body) (noW : codeNoWordPrims je.body = true)
     (noA : codeNoArrPrims je.body = true) (inR : codeCallsInRange P.size je.body = true)
     (coreC : codeNatCoreReps P cert feat fsh je.body = true)
+    (nfC : codeNarrowFree P cert fsh je.body = true)
     (ofB : ∃ jpsB, JpsCore P cert feat fsh jpsB ∧
       codeOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jpsB je.body = true)
     (tl : JEntriesDomOk P cert feat fsh rest) :
     JEntriesDomOk P cert feat fsh (je.after rest) := by
   unfold Fir.JEntry.after
   split
-  · exact .cons eOk eLim pOk pCore bOk noW noA inR coreC ofB tl
+  · exact .cons eOk eLim pOk pCore bOk noW noA inR coreC nfC ofB tl
   · exact tl
 
 private theorem alts_dom_step_fwd {P : Program} {cert : ShapeCert} {feat : Features}
@@ -6174,6 +6186,8 @@ private theorem alts_dom_step_fwd {P : Program} {cert : ShapeCert} {feat : Featu
       optCallsInRange P.size dOpt = true →
       altsNatCoreReps P cert feat fsh alts = true →
       optNatCoreReps P cert feat fsh dOpt = true →
+      altsNarrowFree P cert fsh alts = true →
+      optNarrowFree P cert fsh dOpt = true →
       altsOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jps alts = true →
       optOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jps dOpt = true →
       (∀ b,
@@ -6183,29 +6197,32 @@ private theorem alts_dom_step_fwd {P : Program} {cert : ShapeCert} {feat : Featu
         codeNoArrPrims b = true →
         codeCallsInRange P.size b = true →
         codeNatCoreReps P cert feat fsh b = true →
+        codeNarrowFree P cert fsh b = true →
         codeOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jps b = true →
         FirEvalWithinLimit P k ρ J b ∧ (∀ v, Fir.eval P k ρ J b = .ok v → ValWithinLimit v)) →
       FirEvalAltsWithinLimit P k ρ J ck alts dOpt ∧
       (∀ v, Fir.evalAlts P k ρ J ck alts dOpt = .ok v → ValWithinLimit v)
-  | [], _, hOptOk, _, hOW, _, hOA, _, hOR, _, hOC, _, hOOf, hstep => by
+  | [], _, hOptOk, _, hOW, _, hOA, _, hOR, _, hOC, _, hONf, _, hOOf, hstep => by
     rw [FirEvalAltsWithinLimit_nil, Fir.evalAlts_nil]
     cases dOpt with
     | none => exact ⟨trivial, fun _ hv => by cases hv⟩
     | some dCode =>
       cases hOptOk with
       | present hdOk =>
-        exact hstep dCode (by simp [Code.altsSize, Code.optSize]) hdOk hOW hOA hOR hOC hOOf
-  | .mk k0 b0 :: rest, hAltsOk, hOptOk, hAW, hOW, hAA, hOA, hAR, hOR, hAC, hOC, hAOf, hOOf, hstep => by
+        exact hstep dCode (by simp [Code.altsSize, Code.optSize]) hdOk hOW hOA hOR hOC
+          (by simpa only [optNarrowFree] using hONf) hOOf
+  | .mk k0 b0 :: rest, hAltsOk, hOptOk, hAW, hOW, hAA, hOA, hAR, hOR, hAC, hOC, hANf, hONf, hAOf, hOOf,
+      hstep => by
     cases hAltsOk with
     | cons hbOk hrOk =>
-      simp only [altsNoWordPrims, altsNoArrPrims, altsCallsInRange, altsNatCoreReps,
-        altsOverflowFree', Bool.and_eq_true] at hAW hAA hAR hAC hAOf
+      simp only [altsNoWordPrims, altsNoArrPrims, altsCallsInRange, altsNatCoreReps, altsNarrowFree,
+        altsOverflowFree', Bool.and_eq_true] at hAW hAA hAR hAC hANf hAOf
       rw [FirEvalAltsWithinLimit_cons, Fir.evalAlts_cons]
       by_cases hEq : k0 = ck
       · simp only [hEq, ↓reduceIte]
-        exact hstep b0 (by simp [Code.altsSize]; omega) hbOk hAW.1 hAA.1 hAR.1 hAC.1 hAOf.1
+        exact hstep b0 (by simp [Code.altsSize]; omega) hbOk hAW.1 hAA.1 hAR.1 hAC.1 hANf.1 hAOf.1
       · simp only [hEq, ↓reduceIte]
-        exact alts_dom_step_fwd hrOk hOptOk hAW.2 hOW hAA.2 hOA hAR.2 hOR hAC.2 hOC hAOf.2 hOOf
+        exact alts_dom_step_fwd hrOk hOptOk hAW.2 hOW hAA.2 hOA hAR.2 hOR hAC.2 hOC hANf.2 hONf hAOf.2 hOOf
           (fun b hbSz => hstep b (by simp [Code.altsSize] at hbSz ⊢; omega))
 
 private def CodeDomAt (P : Program) (cert : ShapeCert) (feat : Features) (k : Nat) : Prop :=
@@ -6216,6 +6233,7 @@ private def CodeDomAt (P : Program) (cert : ShapeCert) (feat : Features) (k : Na
     codeNoArrPrims c = true →
     codeCallsInRange P.size c = true →
     codeNatCoreReps P cert feat fsh c = true →
+    codeNarrowFree P cert fsh c = true →
     JpsCore P cert feat fsh jps →
     codeOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jps c = true →
     EnvOk cert dummyEnc fsh ρ →
@@ -6260,6 +6278,7 @@ private theorem callDom_of_codeDom {P : Program} {cert : ShapeCert}
       exact ihK kPred (Nat.lt_succ_self kPred) fd.body [] (cert.fn f) []
         (Fir.bindAll .leaf (fd.params.map Prod.fst) vs)
         hretCore hbodyOk hnoW (typedNoArrPrims_fun hna hfun hsz) (hcalls f fd hfun hsz) hcodeCore
+        (coreProgram_codeNarrowFree hcore hfun hsz)
         (fun _ hm => by cases hm) (typedOverflowFree_fun hof hfun hsz)
         hEnvOk hEnvLim .nil
     · simp only [hlen, ↓reduceIte]
@@ -6288,6 +6307,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
           codeNoArrPrims c = true →
           codeCallsInRange P.size c = true →
           codeNatCoreReps P cert feat fsh c = true →
+          codeNarrowFree P cert fsh c = true →
           JpsCore P cert feat fsh jps →
           codeOverflowFree' P cert feat fsh (repOf P cert feat fsh.ret) jps c = true →
           EnvOk cert dummyEnc fsh ρ →
@@ -6298,7 +6318,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
       intro m
       induction m using Nat.strongRecOn with
       | _ m ihM =>
-        intro c J hmeas fsh jps ρ hretCore hCodeOk hnoW hnoA hinR hcoreC hjpsCore hofC hEnvOk hρ hJOk
+        intro c J hmeas fsh jps ρ hretCore hCodeOk hnoW hnoA hinR hcoreC hnf hjpsCore hofC hEnvOk hρ hJOk
         cases c with
         | trap =>
           constructor
@@ -6314,8 +6334,8 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
             have hneW64 : repOf P cert feat fsh.ret ≠ .w64 := fun heq => by rw [heq] at hretCore; cases hretCore
             exact argWithinLimit_of_safeArgFor hρ hneW64 hofC haEv
         | bind x rhs kCont =>
-          cases hCodeOk with
-          | bind hrhsOk hkOk =>
+          cases codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+          | intro hrhsOk hkOk =>
             have hkMeas : kCont.size + Fir.jweight J < m := by
               rw [← hmeas]; simp only [Code.size]; omega
             simp only [codeNoWordPrims, codeNatCoreReps, codeOverflowFree', Bool.and_eq_true] at hnoW hcoreC hofC
@@ -6373,7 +6393,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                       hRetImp v1 (evalCall_valOk_fwd hchk hsz hvsOk hres)
                     have hv1Lim : ValWithinLimit v1 := hcallVal v1 hres
                     obtain ⟨hkLim, hkVal⟩ := ihM (kCont.size + Fir.jweight J) hkMeas kCont J rfl
-                      fsh jps (ρ.insert x v1) hretCore hkOk hnoW.2 hnoAK hinRK hcoreC.2 hjpsCore hofC.2
+                      fsh jps (ρ.insert x v1) hretCore hkOk hnoW.2 hnoAK hinRK hcoreC.2 (codeNarrowFree_bind hnf) hjpsCore hofC.2
                       (Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok) (envWithinLimit_insert hρ hv1Lim) hJOk
                     exact ⟨⟨hcallLim, hkLim⟩, fun v hv => hkVal v (by simpa [Sem.Result.bind] using hv)⟩
             · have hnotCall : ∀ g as, rhs ≠ .call g as := fun g as heq => hcall ⟨g, as, heq⟩
@@ -6395,7 +6415,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                     (by simp [codeNatCoreReps, hcoreC])
                     (Or.inr ⟨jps, by simp [codeOverflowFree', hofC]⟩) hnotCall hres
                 obtain ⟨hkLim, hkVal⟩ := ihM (kCont.size + Fir.jweight J) hkMeas kCont J rfl
-                  fsh jps (ρ.insert x v1) hretCore hkOk hnoW.2 hnoAK hinRK hcoreC.2 hjpsCore hofC.2
+                  fsh jps (ρ.insert x v1) hretCore hkOk hnoW.2 hnoAK hinRK hcoreC.2 (codeNarrowFree_bind hnf) hjpsCore hofC.2
                   (Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok) (envWithinLimit_insert hρ hv1Lim) hJOk
                 exact ⟨⟨hv1Lim, hkLim⟩, fun v hv => hkVal v (by simpa [Sem.Result.bind] using hv)⟩
         | jp j ps isRec b kCont =>
@@ -6412,7 +6432,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
               · exact hjpsCore jp htl
             set je : Fir.JEntry := { id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec }
             have hJOk' : JEntriesDomOk P cert feat fsh (je :: J) :=
-              .cons hEnvOk hρ hpsOk hpsCore hbOk hnoW.1 hnoA.1 hinR.1 hcoreC.1.2
+              .cons hEnvOk hρ hpsOk hpsCore hbOk hnoW.1 hnoA.1 hinR.1 hcoreC.1.2 (codeNarrowFree_jp hnf).1
                 ⟨(j, ps) :: jps, hjpsCore', hofC.1⟩ hJOk
             have hkMeas : kCont.size + Fir.jweight (je :: J) < m := by
               rw [← hmeas]
@@ -6420,7 +6440,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
               omega
             rw [FirEvalWithinLimit_jp, Fir.eval_jp]
             exact ihM (kCont.size + Fir.jweight (je :: J)) hkMeas kCont (je :: J) rfl
-              fsh ((j, ps) :: jps) ρ hretCore hkOk hnoW.2 hnoA.2 hinR.2 hcoreC.2 hjpsCore' hofC.2
+              fsh ((j, ps) :: jps) ρ hretCore hkOk hnoW.2 hnoA.2 hinR.2 hcoreC.2 (codeNarrowFree_jp hnf).2 hjpsCore' hofC.2
               hEnvOk hρ hJOk'
         | jmp j as =>
           cases hCodeOk with
@@ -6437,7 +6457,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                 by_cases hlen : vs.length = je.params.length
                 · simp only [hlen, ↓reduceIte]
                   obtain ⟨hjeId, hjeEnvOk, hjeEnvLim, hjePOk, hjePCore, hjeBOk, hjeNoW, hjeNoA,
-                    hjeInR, hjeCoreC, ⟨jpsB, hjpsBCore, hofB⟩, hrestOk⟩ := JEntriesDomOk.lookup hJOk hlook
+                    hjeInR, hjeCoreC, hjeNf, ⟨jpsB, hjpsBCore, hofB⟩, hrestOk⟩ := JEntriesDomOk.lookup hJOk hlook
                   have hvsOk : ValsOk cert dummyEnc (fsh.join j) vs :=
                     Fir.Proof.Shape.argsSound hEnvOk as (fsh.join j) vs hArgsOk hvs
                   simp only [codeOverflowFree'] at hofC
@@ -6471,7 +6491,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                       envWithinLimit_bindAll hjeEnvLim hvsLim
                     have hAfterOk : JEntriesDomOk P cert feat fsh (je.after rest) :=
                       JEntriesDomOk.after hjeEnvOk hjeEnvLim (hjeId.symm ▸ hjePOk) hjePCore hjeBOk
-                        hjeNoW hjeNoA hjeInR hjeCoreC ⟨jpsB, hjpsBCore, hofB⟩ hrestOk
+                        hjeNoW hjeNoA hjeInR hjeCoreC hjeNf ⟨jpsB, hjpsBCore, hofB⟩ hrestOk
                     cases hch : je.charged with
                     | true =>
                       simp only [↓reduceIte]
@@ -6480,7 +6500,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                       | succ kPred =>
                         simp only [Sem.later]
                         exact ihK kPred (Nat.lt_succ_self kPred) je.body (je.after rest) fsh jpsB
-                          (Fir.bindAll je.env je.params vs) hretCore hjeBOk hjeNoW hjeNoA hjeInR hjeCoreC
+                          (Fir.bindAll je.env je.params vs) hretCore hjeBOk hjeNoW hjeNoA hjeInR hjeCoreC hjeNf
                           hjpsBCore hofB hEnvOkB hEnvLimB hAfterOk
                     | false =>
                       simp only [Bool.false_eq_true, ↓reduceIte]
@@ -6490,7 +6510,7 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                         simp only [Code.size, Fir.JEntry.weight, hch, Bool.false_eq_true, ↓reduceIte] at hwt ⊢
                         omega
                       exact ihM (je.body.size + Fir.jweight (je.after rest)) hjeMeas je.body (je.after rest) rfl
-                        fsh jpsB (Fir.bindAll je.env je.params vs) hretCore hjeBOk hjeNoW hjeNoA hjeInR hjeCoreC
+                        fsh jpsB (Fir.bindAll je.env je.params vs) hretCore hjeBOk hjeNoW hjeNoA hjeInR hjeCoreC hjeNf
                         hjpsBCore hofB hEnvOkB hEnvLimB hAfterOk
                 · simp only [hlen, ↓reduceIte]
                   exact ⟨trivial, fun _ hv => by cases hv⟩
@@ -6509,9 +6529,10 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
               | some ckfs =>
                 rcases ckfs with ⟨ck, fs⟩
                 exact alts_dom_step_fwd hAltsOk hOptOk hnoW.1 hnoW.2 hnoA.1 hnoA.2 hinR.1 hinR.2
-                  hcoreC.1 hcoreC.2 hofC.1 hofC.2 (fun b hbSz hbOk hbNoW hbNoA hbInR hbCore hbOf =>
+                  hcoreC.1 hcoreC.2 (codeNarrowFree_case hnf).1 (codeNarrowFree_case hnf).2 hofC.1 hofC.2
+                  (fun b hbSz hbOk hbNoW hbNoA hbInR hbCore hbNf hbOf =>
                     ihM (b.size + Fir.jweight J) (by rw [← hmeas]; simp only [Code.size]; omega)
-                      b J rfl fsh jps ρ hretCore hbOk hbNoW hbNoA hbInR hbCore hjpsCore hbOf hEnvOk hρ hJOk)
+                      b J rfl fsh jps ρ hretCore hbOk hbNoW hbNoA hbInR hbCore hbNf hjpsCore hbOf hEnvOk hρ hJOk)
         | tcall g as =>
           cases hCodeOk with
           | tcall hArgsOk _ =>
@@ -6550,8 +6571,8 @@ private theorem codeDomAt_of_dom {P : Program} {cert : ShapeCert}
                 have hvsLim : ∀ v ∈ vs, ValWithinLimit v :=
                   evalArgs_valWithinLimit_of_safe hρ (by simp [hlenA]) hrsCore hsafeZip hvs
                 exact hCallK g gd vs hfun hinR hvsOk hvsLim
-    intro c J fsh jps ρ hretCore hCodeOk hnoW hnoA hinR hcoreC hjpsCore hofC hEnvOk hρ hJOk
-    exact byMeas (c.size + Fir.jweight J) c J rfl fsh jps ρ hretCore hCodeOk hnoW hnoA hinR hcoreC
+    intro c J fsh jps ρ hretCore hCodeOk hnoW hnoA hinR hcoreC hnf hjpsCore hofC hEnvOk hρ hJOk
+    exact byMeas (c.size + Fir.jweight J) c J rfl fsh jps ρ hretCore hCodeOk hnoW hnoA hinR hcoreC hnf
       hjpsCore hofC hEnvOk hρ hJOk
 
 /-- **Static Overflow-Free Discharge Theorem**: under `TypedForwardDom P cert` and successful

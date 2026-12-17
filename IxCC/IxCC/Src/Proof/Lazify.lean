@@ -1385,10 +1385,31 @@ theorem ValModeEq.readbackAll_eq (hPQ : Program.ModeLazifies p q) {v v' : Value}
     (h : ValModeEq p q v v') : readbackAll p v = readbackAll q v' :=
   h.readback_eq hPQ (fun _ _ _ => true)
 
+/-- Related values have related constructor forms (E9): a string literal's is the same on both
+sides, as the pins are. -/
+theorem valModeEq_ctorForm (hPQ : Program.ModeLazifies p q) {v v' : Value}
+    (hv : ValModeEq p q v v') : ValModeEq p q (p.ctorForm v) (q.ctorForm v') := by
+  by_cases hs : ∃ t, v = .str t
+  · obtain ⟨t, rfl⟩ := hs
+    cases hv
+    simp only [Program.ctorForm, Program.strExpand?_congr hPQ.known]
+    exact ValModeEq.refl p q _
+  · have h1 : p.ctorForm v = v := by
+      cases v <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    have h2 : q.ctorForm v' = v' := by
+      cases hv <;> first | rfl | exact absurd ⟨_, rfl⟩ hs
+    rw [h1, h2]
+    exact hv
+
 theorem projectField_modeLazifies (hPQ : Program.ModeLazifies p q) {s i : Nat}
     {v v' w : Value} (hv : ValModeEq p q v v') (hp : p.projectField s i v = .ok w) :
     ∃ w', q.projectField s i v' = .ok w' ∧ ValModeEq p q w w' := by
-  cases hv with
+  rw [← Program.projectField_ctorForm] at hp
+  rw [← Program.projectField_ctorForm]
+  have hv2 := valModeEq_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hp hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | @con c ls _ _ fs fs' _ hfs =>
     have hd := hPQ.decl? s
     simp only [Program.projectField] at hp ⊢
@@ -1417,13 +1438,19 @@ theorem projectField_modeLazifies (hPQ : Program.ModeLazifies p q) {s i : Nat}
           | _ => cases hp
         | defn _ _ _ _ _ => cases hp
         | recr _ _ _ _ _ _ _ _ _ _ => cases hp
+  | str t => simp [Program.projectField, Program.ctorForm_str hw] at hp
   | _ => simp [Program.projectField] at hp
 
 theorem selectRule_modeLazifies (hPQ : Program.ModeLazifies p q) {ind np : CId}
     {v v' : Value} {j : Nat} {fs : List Slot}
     (hv : ValModeEq p q v v') (hs : p.selectRule ind np v = some (j, fs)) :
     ∃ fs', q.selectRule ind np v' = some (j, fs') ∧ SlotsModeEq p q fs fs' := by
-  cases hv with
+  rw [← Program.selectRule_ctorForm] at hs
+  rw [← Program.selectRule_ctorForm]
+  have hv2 := valModeEq_ctorForm hPQ hv
+  generalize hw : p.ctorForm v = u at hs hv2
+  generalize q.ctorForm v' = u' at hv2 ⊢
+  cases hv2 with
   | lit n =>
     simp only [Program.selectRule, hPQ.known] at hs ⊢
     exact ⟨fs, hs, SlotsModeEq.refl p q fs⟩
@@ -1450,6 +1477,7 @@ theorem selectRule_modeLazifies (hPQ : Program.ModeLazifies p q) {ind np : CId}
           | _ => cases hs
         | defn _ _ _ _ _ => cases hs
         | recr _ _ _ _ _ _ _ _ _ _ => cases hs
+  | str t => simp [Program.selectRule, Program.ctorForm_str hw] at hs
   | _ => simp [Program.selectRule] at hs
 
 theorem litArgs_modeLazifies : ∀ {vs vs' : List Value} {ns : List Nat},
@@ -1738,17 +1766,97 @@ theorem arrayForceSlots_modeLazifies {op : ArrayOp} {args args' : List Slot}
           | nil => simp [Program.arrayForceSlots] at h
         | nil => simp [Program.arrayForceSlots] at h
       | nil => simp [Program.arrayForceSlots] at h
+    | toLimbs | ofLimbs =>
+      cases hrest with
+      | nil =>
+        simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨_, _, rfl, .val (.irr _ _ _ _ _ _), .cons h1 .nil⟩
+      | cons _ _ => simp [Program.arrayForceSlots] at h
     | _ =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨_, _, rfl, h1, hrest⟩
+
+theorem mapM_asWord?_modeLazifies (hPQ : Program.ModeLazifies p q) {w : Width} :
+    ∀ {xs xs' : List Value} {ns : List Nat}, ValsModeEq p q xs xs' →
+      xs.mapM (p.asWord? w) = some ns → xs'.mapM (q.asWord? w) = some ns
+  | [], [], ns, .nil, h => by simpa using h
+  | x :: xs, x' :: xs', ns, .cons hx hxs, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+      Option.some.injEq] at h ⊢
+    obtain ⟨n, hn, ns₁, hns, rfl⟩ := h
+    exact ⟨n, asWord?_modeLazifies hPQ hx hn, ns₁, mapM_asWord?_modeLazifies hPQ hxs hns, rfl⟩
+
+theorem natRepValue_modeLazifies (hPQ : Program.ModeLazifies p q) {op : ArrayOp} {ls : Levels}
+    {vs vs' : List Value} {v : Value} (hvs : ValsModeEq p q vs vs')
+    (ha : p.natRepValue op ls vs = .ok v) :
+    ∃ v', q.natRepValue op ls vs' = .ok v' ∧ ValModeEq p q v v' := by
+  have hmkW : p.mkWord? = q.mkWord? := by
+    funext w n; simp [Program.mkWord?, Program.wordCtor?, hPQ.known]
+  simp only [Program.natRepValue] at ha ⊢
+  by_cases hls : (ls != []) = true
+  · simp only [ite_pos_eq hls] at ha; cases ha
+  · simp only [ite_neg_eq hls] at ha ⊢
+    rw [← hPQ.known]
+    cases op <;> try (cases hvs <;> simp at ha)
+    · -- toLimbs
+      cases hvs with
+      | nil => simp at ha
+      | @cons v1 v1' _ _ h1 hnil =>
+        cases hnil with
+        | cons _ _ => simp at ha
+        | nil =>
+          cases h1 <;> try simp at ha
+          cases hu : p.known.uint64 with
+          | none => simp [hu] at ha
+          | some cU64 =>
+            simp only [hu] at ha ⊢
+            rw [← hmkW]
+            cases hws : (NatRep.limbsOf _).mapM (p.mkWord? .w64) with
+            | none => simp [hws] at ha
+            | some ws =>
+              simp only [hws, IxCC.Sem.Result.ofOption] at ha ⊢
+              cases hmk : p.mkArray? (.val (.irr (some (.const cU64 [])) [] [])) ws with
+              | none => simp [hmk] at ha
+              | some w =>
+                simp only [hmk, IxCC.Sem.Result.ok.injEq] at ha
+                subst ha
+                obtain ⟨w', hw', hww'⟩ := mkArray?_modeLazifies hPQ
+                  (.val (.irr (some (.const cU64 [])) (some (.const cU64 [])) [] [] [] []))
+                  (ValsModeEq.refl p q ws) hmk
+                exact ⟨w', by rw [hw']; try rfl, hww'⟩
+    · -- ofLimbs
+      cases hvs with
+      | nil => simp at ha
+      | @cons v1 v1' _ _ h1 hnil =>
+        cases hnil with
+        | cons _ _ => simp at ha
+        | nil =>
+          cases has : p.asArray? v1 with
+          | none => simp [has] at ha
+          | some xs =>
+            obtain ⟨xs', hxs', hxsSim⟩ := asArray?_modeLazifies hPQ h1 has
+            simp only [has] at ha
+            cases hns : xs.mapM (p.asWord? .w64) with
+            | none => simp [hns] at ha
+            | some ns =>
+              simp only [hns, IxCC.Sem.Result.ok.injEq] at ha
+              subst ha
+              exact ⟨_, by simp [hxs', mapM_asWord?_modeLazifies hPQ hxsSim hns], .lit _⟩
 
 theorem arrayValue_modeLazifies (hPQ : Program.ModeLazifies p q) {op : ArrayOp} {ls : Levels}
     {sα sα' : Slot} {vs vs' : List Value} {v : Value}
     (hsα : SlotModeEq p q sα sα') (hvs : ValsModeEq p q vs vs')
     (ha : p.arrayValue op ls sα vs = .ok v) :
     ∃ v', q.arrayValue op ls sα' vs' = .ok v' ∧ ValModeEq p q v v' := by
-  simp only [Program.arrayValue] at ha ⊢
+  by_cases hnrT : op.isNatRep = true
+  · have ha' : p.natRepValue op ls vs = .ok v := by
+      unfold Program.arrayValue at ha; rwa [ite_pos_eq hnrT] at ha
+    obtain ⟨v', h1, h2⟩ := natRepValue_modeLazifies hPQ hvs ha'
+    exact ⟨v', by unfold Program.arrayValue; rwa [ite_pos_eq hnrT], h2⟩
+  have hnr : op.isNatRep = false := by simpa using hnrT
+  simp only [Program.arrayValue, hnr, Bool.false_eq_true, ↓reduceIte] at ha ⊢
   by_cases hls : (ls != [0]) = true
   · simp only [ite_pos_eq hls] at ha; cases ha
   · simp only [ite_neg_eq hls] at ha ⊢
@@ -1953,6 +2061,7 @@ theorem arrayValue_modeLazifies (hPQ : Program.ModeLazifies p q) {op : ArrayOp} 
       | nil => simp at ha
     | extract | copySlice | swap =>
       simp at ha
+    | toLimbs | ofLimbs => simp at hnr
 
 theorem limbForceSlots_modeLazifies {op : LimbOp} {args args' : List Slot}
     {toForce : List Slot} (hargs : SlotsModeEq p q args args')
@@ -2954,13 +3063,8 @@ private theorem boolValue_ne_resource (p : Program) (b : Bool) (fl : Resource) :
 private theorem projectField_ne_resource (p : Program) (s i : Nat) (v : Value) (fl : Resource) :
     p.projectField s i v ≠ .resource fl := by
   unfold Program.projectField
-  split
-  · split
-    · split
-      · exact result_ofOption_ne_resource _ fl
-      · simp
-    · simp
-  · simp
+  repeat' split
+  all_goals first | exact result_ofOption_ne_resource _ fl | simp
 
 private theorem ctorResult_ne_resource (p : Program) (c : CId) (ls : Levels) (ps : List Slot)
     (fs : List Value) (fl : Resource) : ctorResult p c ls ps fs ≠ .resource fl := by
@@ -3012,15 +3116,22 @@ private theorem wordValue_ne_resource (p : Program) (w : Width) (op : WordOp) (v
       · simp
   · simp
 
+private theorem natRepValue_ne_resource (p : Program) (op : ArrayOp) (ls : Levels)
+    (vs : List Value) (fl : Resource) : p.natRepValue op ls vs ≠ .resource fl := by
+  unfold Program.natRepValue
+  repeat' (first | exact result_ofOption_ne_resource _ fl | (intro h; cases h) | split)
+
 private theorem arrayValue_ne_resource (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot)
     (vs : List Value) (fl : Resource) : p.arrayValue op ls sα vs ≠ .resource fl := by
   unfold Program.arrayValue
   split
-  · simp
-  · split <;> first
-      | exact result_ofOption_ne_resource _ fl
-      | (split <;> first | exact result_ofOption_ne_resource _ fl | (split <;> simp) | simp)
-      | simp
+  · exact natRepValue_ne_resource p op ls vs fl
+  · split
+    · simp
+    · split <;> first
+        | exact result_ofOption_ne_resource _ fl
+        | (split <;> first | exact result_ofOption_ne_resource _ fl | (split <;> simp) | simp)
+        | simp
 
 private theorem limbValue_ne_resource (p : Program) (op : LimbOp) (vs : List Value)
     (fl : Resource) : p.limbValue op vs ≠ .resource fl := by

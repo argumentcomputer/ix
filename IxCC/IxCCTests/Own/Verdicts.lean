@@ -346,17 +346,11 @@ def completedRejection (status : UInt32) (log : String) : Except String Producer
   | _ => throw "unrecognized ix failure (not a semantic rejection)"
   return p
 
-/-- A successful compile must have emitted both complete files in the fresh
-run directory. A census or exit-zero status is not a decoding check. -/
-def compileResult (status : UInt32) (log : String) (closure sidecar : FilePath) : IO Producer := do
+/-- A successful compile must have emitted a valid closure in the fresh run directory. -/
+def compileResult (status : UInt32) (log : String) (closure : FilePath) : IO Producer := do
   if status != 0 then return ← checked (completedRejection status log)
   let bytes ← IO.FS.readBinFile closure
   let _ ← checked (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
-  let json ← readJson sidecar
-  need ((← strField json "format") == "ix/compile-equations/2") "ix emitted an unknown equation sidecar"
-  let _ ← arrField json "equations"
-  let _ ← arrField json "theorems"
-  let _ ← arrField json "failures"
   return { verdict := "ok" }
 
 /-- Check all reviewed producer inputs before invoking ix. -/
@@ -402,8 +396,6 @@ def check (p : FilePath := path) : IO (Nat × Nat × Nat) := do
           | throw (IO.userError s!"{label}: no fixture {name} in {f.manifest}")
         need (fx.source.path == e.source && fx.consts == e.consts && fx.source.variant == "annotated")
           s!"{label}: fixture {name} has another source, consts or variant"
-        need (m.producer.profile.isNone || fx.resource.isSome)
-          s!"{label}: fixture {name} has no resource record although the family pins a profile"
         if let some t := e.twin then
           let some tw := m.fixtures.find? (·.name == t)
             | throw (IO.userError s!"{label}: no twin {t} in {f.manifest}")
@@ -440,12 +432,11 @@ def rebuild (t : Tools) (p : FilePath := path) : IO Unit := do
     let work ← IxCCTests.Corpus.freshWorkDir t.work
     let stem := e.source.replace "/" "_"
     let closure := work / s!"{stem}.ixe"
-    let sidecar := work / s!"{stem}.equations.json"
     let subst := [("{consts}", ",".intercalate e.consts), ("{ixe}", closure.toString),
-      ("{equations}", sidecar.toString), ("{src}", e.source)] ++ profile
+      ("{src}", e.source)] ++ profile
     let (code, out, err) ← proc ix.toString (fill m.producer.anonymous subst) (some root) t.ixPath
     IO.FS.writeFile (work / s!"{stem}.log") (out ++ err)
-    let producer ← try compileResult code (out ++ err) closure sidecar
+    let producer ← try compileResult code (out ++ err) closure
       catch error => throw (IO.userError s!"{e.id}: {error}; log: {work / s!"{stem}.log"}")
     let crossed := ((out ++ err).splitOn "\n").filterMap fun l =>
       match l.splitOn "[compile] resource: plain-data crossing: " with

@@ -1,7 +1,6 @@
 import IxCC.Recheck
 import IxCC.Recheck.Proof.Compile
 import IxCC.Recheck.Rc.Produce
-import IxCC.Recheck.Rc.Proof.ObjectSound
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Own.Plain.Proof.Language
 import IxCC.Own.Plain.Proof.Certificate
@@ -14,15 +13,15 @@ Connects contract-aware `Own.Plain` verification (`checkContractPlainMap`,
    `checked_contract_refines_lang`, `checked_contract_lower_refines`,
    `checkedContractPass`, and `Recheck.Rc.contract_source_refines`);
 2. Contract-aware `Recheck.run` / `Recheck.runWithContracts` and
-   `Recheck.compile` / `Recheck.compileWithContracts` (`recheck_sound`,
-   `recheck_contract_own_refines`, `compile_sound`,
-   `compileWithContracts_sound`);
-3. Automatic RC policy selection (`RcReplay.produceAuto` / `RcReplay.compileAuto`)
+   `Recheck.compileHints` / `Recheck.compileWithContractsHints` (`recheck_sound`,
+   `recheck_contract_own_refines`, `compileHints_sound`,
+   `compileWithContractsHints_sound`);
+3. Automatic RC policy selection (`RcReplay.produceAuto` / `RcReplay.compileAutoHints`)
    across the `.zeroRc` and `.plainRc` paths and the immortal fallback taken when
    plain RC is selected but refused (`produceAuto_zeroRc_sound`,
    `produceAuto_plainRc_sound`, `produceAuto_immortal_sound`,
-   `compileAuto_zeroRc_sound`, `compileAuto_plainRc_sound`,
-   `compileAuto_immortal_sound`). -/
+   `compileAutoHints_zeroRc_sound`, `compileAutoHints_plainRc_sound`,
+   `compileAutoHints_immortal_sound`). -/
 
 set_option autoImplicit false
 
@@ -267,15 +266,15 @@ theorem compileInputWithContracts_parts {cfg : Config} {inp : Input} {cert : Cer
         obtain ⟨rfl, rfl⟩ := accepted
         exact ⟨rfl, replayed⟩
 
-theorem compileWithContracts_parts {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+theorem compileWithContractsHints_parts {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compileWithContracts cfg bytes equations roots = .ok (cert, artifact)) :
-    ∃ inp, ingress bytes equations roots = .ok inp ∧
+    (accepted : compileWithContractsHints cfg bytes hints roots = .ok (cert, artifact)) :
+    ∃ inp, ingressHints bytes hints roots = .ok inp ∧
       produce (cfg.forInput inp) inp = .ok cert ∧
       runWithContracts (cfg.forInput inp) inp.program cert = .ok artifact := by
-  unfold compileWithContracts at accepted
+  unfold compileWithContractsHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases ingested : ingress bytes equations roots with
+  cases ingested : ingressHints bytes hints roots with
   | error e => simp [ingested] at accepted
   | ok inp =>
     simp only [ingested] at accepted
@@ -333,10 +332,10 @@ theorem recheckWithContracts_sound {cfg : Config} {P : Src.Program} {cert : Cert
     object_refines hrun driver valid,
     sound hrun driver valid input hi⟩
 
-/-- End-to-end soundness of `Recheck.compileWithContracts`. -/
-theorem compileWithContracts_sound {cfg : Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `Recheck.compileWithContractsHints`. -/
+theorem compileWithContractsHints_sound {cfg : Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Cert} {artifact : Artifact}
-    (accepted : compileWithContracts cfg bytes equations roots = .ok (cert, artifact))
+    (accepted : compileWithContractsHints cfg bytes hints roots = .ok (cert, artifact))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     Sem.RefinesOn (artifact.front.Covered cert) (⟨artifact.src, artifact.checked⟩ : CheckedProgram)
@@ -349,7 +348,7 @@ theorem compileWithContracts_sound {cfg : Config} {bytes : ByteArray} {equations
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure)) := by
-  obtain ⟨inp, _, _, replayed⟩ := compileWithContracts_parts accepted
+  obtain ⟨inp, _, _, replayed⟩ := compileWithContractsHints_parts accepted
   exact recheckWithContracts_sound replayed driver valid input hi
 
 end IxCC.Recheck
@@ -389,10 +388,10 @@ theorem compileInput_sound {cfg : Recheck.Config} {inp : Recheck.Input}
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) :=
   Recheck.sound (Recheck.compileInput_parts accepted).2 driver valid input hi
 
-/-- End-to-end soundness of byte-input `Recheck.compile` (`Compiler.compile_sound`). -/
-theorem compile_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of byte-input `Recheck.compileHints` (`Compiler.compileHints_sound`). -/
+theorem compileHints_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String} {cert : Recheck.Cert} {artifact : Recheck.Artifact}
-    (accepted : Recheck.compile cfg bytes equations roots = .ok (cert, artifact))
+    (accepted : Recheck.compileHints cfg bytes hints roots = .ok (cert, artifact))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -402,7 +401,7 @@ theorem compile_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Le
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) :=
-  Recheck.compiled_sound accepted driver valid input hi
+  Recheck.compileHints_sound accepted driver valid input hi
 
 /-- What `RcReplay.produceImmortal` computed: the zero-RC certificate and its
 `Recheck.run`. -/
@@ -424,45 +423,51 @@ theorem produceImmortal_parts {cfg : Recheck.Config} {inp : Recheck.Input}
       exact ⟨rfl, (Recheck.DefAsserts.runWithReading_ok hr).1⟩
 
 /-- What `RcReplay.producePlain` computed: the plain-RC certificate and its
-`RcReplay.run`. -/
+`RcReplay.runUnified`. -/
 theorem producePlain_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.RcReplay.Produced}
     {a : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
-    Recheck.RcReplay.finishPlainRcCert cfg front = .ok p ∧
+    ∃ front', Recheck.RcReplay.plainFront cfg inp front = .ok front' ∧
+      Recheck.RcReplay.finishPlainRcCert cfg front' = .ok p ∧
       Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a := by
   unfold Recheck.RcReplay.producePlain at h
   simp only [bind, Except.bind] at h
-  cases hf : Recheck.RcReplay.finishPlainRcCert cfg front with
-  | error e => simp [hf] at h
-  | ok p' =>
-    simp only [hf] at h
-    cases hr : Recheck.DefAsserts.runRcWithReading cfg inp.program inp.kernel.rd p'.cert with
-    | error e => simp [hr] at h
-    | ok a' =>
-      simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, (Recheck.DefAsserts.runRcWithReading_ok hr).1⟩
+  cases hpf : Recheck.RcReplay.plainFront cfg inp front with
+  | error e => simp [hpf] at h
+  | ok front' =>
+    simp only [hpf] at h
+    cases hf : Recheck.RcReplay.finishPlainRcCert cfg front' with
+    | error e => simp [hf] at h
+    | ok p' =>
+      simp only [hf] at h
+      cases hr : Recheck.DefAsserts.runRcWithReading cfg inp.program inp.kernel.rd p'.cert with
+      | error e => simp [hr] at h
+      | ok a' =>
+        simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨front', rfl, hf, (Recheck.DefAsserts.runRcWithReading_ok hr).1⟩
 
-/-- **The immortal finisher's text is what was verified.** The zero-RC certificate file text
-`RcReplay.produceImmortal` produced (`finishZeroRcCert`'s `text`) is read by the verifier's
-reader (`Cert.ofText`) as exactly the certificate `Recheck.run` accepted. -/
-theorem produceImmortal_text {cfg : Recheck.Config} {inp : Recheck.Input}
+/-- **The immortal finisher's file is what was verified.** The zero-RC certificate file
+`RcReplay.produceImmortal` produced (`finishZeroRcCert`'s `bytes`) is read by the verifier's
+reader (`Cert.ofBytes`) as exactly the certificate `Recheck.run` accepted. -/
+theorem produceImmortal_bytes {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.Produced} {a : Recheck.Artifact}
     (h : Recheck.RcReplay.produceImmortal cfg inp front = .ok (p, a)) :
-    Recheck.Cert.ofText p.text = .ok p.cert ∧ Recheck.run cfg inp.program p.cert = .ok a :=
+    Recheck.Cert.ofBytes p.bytes = .ok p.cert ∧ Recheck.run cfg inp.program p.cert = .ok a :=
   ⟨p.read, (produceImmortal_parts h).2⟩
 
-/-- **The plain-RC finisher's text is what was verified.** The plain-RC certificate file text
-`RcReplay.producePlain` produced (`finishPlainRcCert`'s `text`) is read by the verifier's reader
-(`RcReplay.Cert.parse`) as exactly the certificate `RcReplay.run` accepted. -/
-theorem producePlain_text {cfg : Recheck.Config} {inp : Recheck.Input}
+/-- **The plain-RC finisher's file is what was verified.** The plain-RC certificate file
+`RcReplay.producePlain` produced (`finishPlainRcCert`'s `bytes`) is read by the verifier's
+reader (`RcReplay.Cert.ofBytes`) as exactly the certificate `RcReplay.runUnified` accepted. -/
+theorem producePlain_bytes {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.RcReplay.Produced}
     {a : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
-    Recheck.RcReplay.Cert.parse p.text = .ok p.cert ∧
+    Recheck.RcReplay.Cert.ofBytes p.bytes = .ok p.cert ∧
       Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a :=
-  ⟨p.read, (producePlain_parts h).2⟩
+  let ⟨_, _, _, hrun⟩ := producePlain_parts h
+  ⟨p.read, hrun⟩
 
 /-- Decomposition of `RcReplay.produceAuto` when it selects `.zeroRc` (including
 contract-annotated zero-RC programs). -/
@@ -481,9 +486,14 @@ theorem produceAuto_zeroRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
   | error e => simp [hfront] at accepted
   | ok front =>
     simp only [hfront] at accepted
-    cases hpol : Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    cases hpol : Recheck.RcReplay.autoPolicy front with
     | zeroRc =>
       simp only [hpol] at accepted
+      have hsel : Own.Plain.selectRcPolicyForSrc front.src front.fir = .zeroRc := by
+        unfold Recheck.RcReplay.autoPolicy at hpol
+        split at hpol
+        · exact hpol
+        · cases hpol
       cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
       | error e => simp [hi] at accepted
       | ok r =>
@@ -492,7 +502,7 @@ theorem produceAuto_zeroRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
           Recheck.RcReplay.AutoCompiled.zeroRc.injEq] at accepted
         obtain ⟨rfl, rfl, rfl⟩ := accepted
         obtain ⟨hfin, hrun⟩ := produceImmortal_parts hi
-        exact ⟨front, p, rfl, hpol, hfin, rfl, rfl, hrun⟩
+        exact ⟨front, p, rfl, hsel, hfin, rfl, rfl, hrun⟩
     | plainRc =>
       simp only [hpol] at accepted
       cases hpl : Recheck.RcReplay.producePlain (cfg.forInput inp) inp front with
@@ -501,9 +511,10 @@ theorem produceAuto_zeroRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         simp [hpl, pure, Except.pure] at accepted
       | error reason =>
         simp only [hpl] at accepted
-        by_cases ha : reason.code.startsWith "assert."
+        by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason.code.startsWith "assert.") = true
         · simp [ha, throw, throwThe, MonadExceptOf.throw] at accepted
-        · simp only [ha, Bool.false_eq_true, ↓reduceIte] at accepted
+        · simp only [ha] at accepted
           cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
           | error e => simp [hi] at accepted
           | ok r =>
@@ -515,10 +526,11 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
     {cert : Recheck.RcReplay.Cert} {artifact : Recheck.RcReplay.Artifact}
     {alloc : List Xv.Alloc.Outcome}
     (accepted : Recheck.RcReplay.produceAuto cfg inp = .ok (.plainRc cert artifact alloc)) :
-    ∃ front p,
+    ∃ front front' p,
       Recheck.RcReplay.produceFir (cfg.forInput inp) inp = .ok front ∧
-      Own.Plain.selectRcPolicyForSrc front.src front.fir = .plainRc ∧
-      Recheck.RcReplay.finishPlainRcCert (cfg.forInput inp) front = .ok p ∧
+      Recheck.RcReplay.autoPolicy front = .plainRc ∧
+      Recheck.RcReplay.plainFront (cfg.forInput inp) inp front = .ok front' ∧
+      Recheck.RcReplay.finishPlainRcCert (cfg.forInput inp) front' = .ok p ∧
       p.cert = cert ∧ p.alloc = alloc ∧
       Recheck.RcReplay.runUnified (cfg.forInput inp) inp.program cert = .ok artifact := by
   unfold Recheck.RcReplay.produceAuto at accepted
@@ -527,7 +539,7 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
   | error e => simp [hfront] at accepted
   | ok front =>
     simp only [hfront] at accepted
-    cases hpol : Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    cases hpol : Recheck.RcReplay.autoPolicy front with
     | zeroRc =>
       simp only [hpol] at accepted
       cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
@@ -543,13 +555,14 @@ theorem produceAuto_plainRc_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         simp only [hpl, pure, Except.pure, Except.ok.injEq,
           Recheck.RcReplay.AutoCompiled.plainRc.injEq] at accepted
         obtain ⟨rfl, rfl, rfl⟩ := accepted
-        obtain ⟨hfin, hrun⟩ := producePlain_parts hpl
-        exact ⟨front, p, rfl, hpol, hfin, rfl, rfl, hrun⟩
+        obtain ⟨front', hpf, hfin, hrun⟩ := producePlain_parts hpl
+        exact ⟨front, front', p, rfl, hpol, hpf, hfin, rfl, rfl, hrun⟩
       | error reason =>
         simp only [hpl] at accepted
-        by_cases ha : reason.code.startsWith "assert."
+        by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason.code.startsWith "assert.") = true
         · simp [ha, throw, throwThe, MonadExceptOf.throw] at accepted
-        · simp only [ha, Bool.false_eq_true, ↓reduceIte] at accepted
+        · simp only [ha] at accepted
           cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
           | error e => simp [hi] at accepted
           | ok r =>
@@ -576,7 +589,7 @@ theorem produceAuto_immortal_parts {cfg : Recheck.Config} {inp : Recheck.Input}
   | error e => simp [hfront] at accepted
   | ok front =>
     simp only [hfront] at accepted
-    cases hpol : Own.Plain.selectRcPolicyForSrc front.src front.fir with
+    cases hpol : Recheck.RcReplay.autoPolicy front with
     | zeroRc =>
       simp only [hpol] at accepted
       cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
@@ -592,18 +605,25 @@ theorem produceAuto_immortal_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         simp [hpl, pure, Except.pure] at accepted
       | error reason' =>
         simp only [hpl] at accepted
-        by_cases ha : reason'.code.startsWith "assert."
+        by_cases ha : (!Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
+            reason'.code.startsWith "assert.") = true
         · simp [ha, throw, throwThe, MonadExceptOf.throw] at accepted
-        · simp only [ha, Bool.false_eq_true, ↓reduceIte] at accepted
+        · simp only [ha] at accepted
+          have hwr : Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf = true := by
+            cases hwh : Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf with
+            | true => rfl
+            | false => simp [hwh] at ha
+          have hsel : Own.Plain.selectRcPolicyForSrc front.src front.fir = .plainRc := by
+            unfold Recheck.RcReplay.autoPolicy at hpol
+            simpa [hwr] using hpol
           cases hi : Recheck.RcReplay.produceImmortal (cfg.forInput inp) inp front with
           | error e => simp [hi] at accepted
           | ok r =>
             obtain ⟨p, a⟩ := r
-            simp only [hi, pure, Except.pure, Except.ok.injEq,
-              Recheck.RcReplay.AutoCompiled.immortal.injEq] at accepted
-            obtain ⟨rfl, rfl, rfl, rfl⟩ := accepted
+            simp only [hi, pure, Except.pure] at accepted
+            cases accepted
             obtain ⟨hfin, hrun⟩ := produceImmortal_parts hi
-            exact ⟨front, p, rfl, hpol, hpl, hfin, rfl, rfl, hrun⟩
+            exact ⟨front, p, rfl, hsel, hpl, hfin, rfl, rfl, hrun⟩
 
 /-- End-to-end soundness of `RcReplay.produceAuto` on the `.zeroRc` path
 (covering both scalar closures and contract-annotated zero-RC heap closures). -/
@@ -640,7 +660,7 @@ theorem produceAuto_plainRc_sound {cfg : Recheck.Config} {inp : Recheck.Input}
         input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock resource, Lang.run (artifact.linked driver) input clock = .resource resource) := by
-  obtain ⟨_, _, _, _, _, _, _, hrun⟩ := produceAuto_plainRc_parts accepted
+  obtain ⟨_, _, _, _, _, _, _, _, _, hrun⟩ := produceAuto_plainRc_parts accepted
   exact Recheck.RcReplay.soundUnified hrun driver valid input hi
 
 /-- End-to-end soundness of `RcReplay.produceAuto` on its immortal fallback
@@ -661,11 +681,11 @@ theorem produceAuto_immortal_sound {cfg : Recheck.Config} {inp : Recheck.Input}
   obtain ⟨_, _, _, _, _, _, _, _, hrun⟩ := produceAuto_immortal_parts accepted
   exact Recheck.sound hrun driver valid input hi
 
-/-- End-to-end soundness of `RcReplay.compileAuto` on the `.zeroRc` path. -/
-theorem compileAuto_zeroRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `RcReplay.compileAutoHints` on the `.zeroRc` path. -/
+theorem compileAutoHints_zeroRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String}
     {cert : Recheck.Cert} {artifact : Recheck.Artifact} {alloc : List Xv.Alloc.Outcome}
-    (accepted : Recheck.RcReplay.compileAuto cfg bytes equations roots = .ok (.zeroRc cert artifact alloc))
+    (accepted : Recheck.RcReplay.compileAutoHints cfg bytes hints roots = .ok (.zeroRc cert artifact alloc))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -675,20 +695,20 @@ theorem compileAuto_zeroRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {equ
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) := by
-  unfold Recheck.RcReplay.compileAuto at accepted
+  unfold Recheck.RcReplay.compileAutoHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases hing : Recheck.ingress bytes equations roots with
+  cases hing : Recheck.ingressHints bytes hints roots with
   | error e => simp [hing] at accepted
   | ok inp =>
     simp only [hing] at accepted
     exact produceAuto_zeroRc_sound accepted driver valid input hi
 
-/-- End-to-end soundness of `RcReplay.compileAuto` on the `.plainRc` path. -/
-theorem compileAuto_plainRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `RcReplay.compileAutoHints` on the `.plainRc` path. -/
+theorem compileAutoHints_plainRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String}
     {cert : Recheck.RcReplay.Cert} {artifact : Recheck.RcReplay.Artifact}
     {alloc : List Xv.Alloc.Outcome}
-    (accepted : Recheck.RcReplay.compileAuto cfg bytes equations roots = .ok (.plainRc cert artifact alloc))
+    (accepted : Recheck.RcReplay.compileAutoHints cfg bytes hints roots = .ok (.plainRc cert artifact alloc))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
     (∀ clock output, Lang.run (artifact.linked driver) input clock = .ok output →
@@ -702,20 +722,20 @@ theorem compileAuto_plainRc_sound {cfg : Recheck.Config} {bytes : ByteArray} {eq
         input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock resource, Lang.run (artifact.linked driver) input clock = .resource resource) := by
-  unfold Recheck.RcReplay.compileAuto at accepted
+  unfold Recheck.RcReplay.compileAutoHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases hing : Recheck.ingress bytes equations roots with
+  cases hing : Recheck.ingressHints bytes hints roots with
   | error e => simp [hing] at accepted
   | ok inp =>
     simp only [hing] at accepted
     exact produceAuto_plainRc_sound accepted driver valid input hi
 
-/-- End-to-end soundness of `RcReplay.compileAuto` on its immortal fallback. -/
-theorem compileAuto_immortal_sound {cfg : Recheck.Config} {bytes : ByteArray} {equations : Lean.Json}
+/-- End-to-end soundness of `RcReplay.compileAutoHints` on its immortal fallback. -/
+theorem compileAutoHints_immortal_sound {cfg : Recheck.Config} {bytes : ByteArray} {hints : Src.Hints}
     {roots : List String}
     {cert : Recheck.Cert} {artifact : Recheck.Artifact} {alloc : List Xv.Alloc.Outcome}
     {reason : Recheck.Err}
-    (accepted : Recheck.RcReplay.compileAuto cfg bytes equations roots =
+    (accepted : Recheck.RcReplay.compileAutoHints cfg bytes hints roots =
       .ok (.immortal cert artifact alloc reason))
     (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
     (input : Nat × List Nat) (hi : artifact.front.Covered cert input) :
@@ -726,9 +746,9 @@ theorem compileAuto_immortal_sound {cfg : Recheck.Config} {bytes : ByteArray} {e
     ((∀ clock, Lang.run (⟨artifact.src, artifact.checked⟩ : CheckedProgram) input clock = .timeout) →
       (∀ clock, Lang.run (artifact.linked driver) input clock = .timeout) ∨
         ∃ clock failure, Lang.run (artifact.linked driver) input clock = .resource failure) := by
-  unfold Recheck.RcReplay.compileAuto at accepted
+  unfold Recheck.RcReplay.compileAutoHints at accepted
   simp only [bind, Except.bind] at accepted
-  cases hing : Recheck.ingress bytes equations roots with
+  cases hing : Recheck.ingressHints bytes hints roots with
   | error e => simp [hing] at accepted
   | ok inp =>
     simp only [hing] at accepted
@@ -738,7 +758,7 @@ end IxCC.Compiler
 
 namespace IxCC.Recheck
 
-/-- **What ingress established** (`Recheck.ingress`): the envelope decoded to
+/-- **What ingress established** (`Recheck.ingressHints`): the envelope decoded to
 `inp.env`; the certified kernel's tiered entry accepted the whole environment
 (`Src.KernelFront.accept`, at the limits ingress ran with, the front end's batch limits
 `defaultLimits` unless a caller raised or lowered them: it ran on exactly the envelope's
@@ -758,9 +778,9 @@ strong model of the logical environment, at IxCC's hash, under the artifact's
 own table and behind its own prelude; it is not the end-to-end statements'
 first premise, which is about the closure of the seeds under the default table
 and the committed prelude. -/
-theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
+theorem ingressHints_parts {bytes : ByteArray} {rawHints : Src.Hints}
     {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
-    (h : ingress bytes equations roots limits = .ok inp) :
+    (h : ingressHints bytes rawHints roots limits = .ok inp) :
     Ixon.V3.decodeAnonymousEnv bytes = .ok inp.env ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
     Src.KernelFront.AcceptedFrom inp.env limits inp.kernel.acc ∧
@@ -769,8 +789,7 @@ theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
       inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
     Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
     inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-    ∃ rawHints chosen records rawProg,
-      Src.Hints.ofK1Json equations = .ok rawHints ∧
+    ∃ chosen records rawProg,
       selectRoots rawHints.roots roots = .ok chosen ∧
       chosen.isEmpty = false ∧
       Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
@@ -779,62 +798,57 @@ theorem ingress_parts {bytes : ByteArray} {equations : Lean.Json}
       inp.program = { rawProg with
         known := Src.Pinned.known
           { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } } := by
-  unfold ingress at h
+  unfold ingressHints at h
   cases henv : Ixon.V3.decodeAnonymousEnv bytes with
   | error e => simp [henv, bind, Except.bind, Except.mapError] at h
   | ok env =>
     rw [henv] at h
     simp only [Except.mapError, bind, Except.bind] at h
-    cases hhints : Src.Hints.ofK1Json equations with
-    | error e => rw [hhints] at h; cases h
-    | ok rawHints =>
-      rw [hhints] at h
+    cases hchosen : selectRoots rawHints.roots roots with
+    | error e => rw [hchosen] at h; cases h
+    | ok chosen =>
+      rw [hchosen] at h
       simp only at h
-      cases hchosen : selectRoots rawHints.roots roots with
-      | error e => rw [hchosen] at h; cases h
-      | ok chosen =>
-        rw [hchosen] at h
-        simp only at h
-        cases hempty : chosen.isEmpty with
-        | true => simp [hempty] at h
-        | false =>
-          rw [hempty] at h
-          simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at h
-          cases hacc : Src.KernelFront.accept env limits with
-          | error e => rw [hacc] at h; cases h
-          | ok acc =>
-            rw [hacc] at h
+      cases hempty : chosen.isEmpty with
+      | true => simp [hempty] at h
+      | false =>
+        rw [hempty] at h
+        simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at h
+        cases hacc : Src.KernelFront.accept env limits with
+        | error e => rw [hacc] at h; cases h
+        | ok acc =>
+          rw [hacc] at h
+          simp only at h
+          cases hreach : Src.Ingress.reach env (Src.Ingress.Seeds.of rawHints
+              (Src.KernelFront.pinsOfTable acc.table)) with
+          | error e => rw [hreach] at h; cases h
+          | ok records =>
+            rw [hreach] at h
             simp only at h
-            cases hmode : Src.KernelFront.defaultModeCheck acc with
+            cases hmode : Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns rawHints } with
             | error e => rw [hmode] at h; cases h
             | ok _ =>
               rw [hmode] at h
               simp only at h
-              cases hreach : Src.Ingress.reach env (Src.Ingress.Seeds.of rawHints
-                  (Src.KernelFront.pinsOfTable acc.table)) with
-              | error e => rw [hreach] at h; cases h
-              | ok records =>
-                rw [hreach] at h
+              cases hprog : Src.Ingress.readConsts env records (chosen.map (·.1)) with
+              | error e => rw [hprog] at h; cases h
+              | ok rawProg =>
+                rw [hprog] at h
                 simp only at h
-                cases hprog : Src.Ingress.readConsts env records (chosen.map (·.1)) with
-                | error e => rw [hprog] at h; cases h
-                | ok rawProg =>
-                  rw [hprog] at h
-                  simp only at h
-                  -- the reading against the kernel's
-                  split at h
-                  · cases h
-                  · rename_i rd0 hb
-                    split at hb
-                    · cases hb
-                    · rename_i rd hrd
-                      injection hb with hb
-                      subst hb
-                      injection h with h
-                      subst h
-                      have hspec := Src.KernelFront.accept_spec hacc
-                      exact ⟨rfl, hacc, hspec.1, hspec.2, hrd, rfl,
-                        rawHints, chosen, records, rawProg, rfl, hchosen, hempty, hreach, hprog, rfl⟩
+                -- the reading against the kernel's
+                split at h
+                · cases h
+                · rename_i rd0 hb
+                  split at hb
+                  · cases hb
+                  · rename_i rd hrd
+                    injection hb with hb
+                    subst hb
+                    injection h with h
+                    subst h
+                    have hspec := Src.KernelFront.accept_spec hacc
+                    exact ⟨rfl, hacc, hspec.1, hspec.2, hrd, rfl,
+                      chosen, records, rawProg, rfl, hempty, hreach, hprog, rfl⟩
 
 /-- Projection from `Recheck.run` to the front-end recheck step `Recheck.front`
 (`Src.Table.ofCert`, then `Src.Recheck.annotation`, which runs `Lazify.run`). -/
@@ -842,12 +856,5 @@ theorem run_front {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifact}
     (h : run cfg P c = .ok a) :
     front cfg P c = .ok (a.src, a.checked) :=
   (runLir_spec (run_parts h).1).1
-
-/-- Projection from `Recheck.RcReplay.run` to the front-end recheck step
-`Recheck.front` (`Src.Table.ofCert`, then `Src.Recheck.annotation`, which runs `Lazify.run`). -/
-theorem RcReplay.run_front {cfg : Config} {P : Src.Program} {c : RcReplay.Cert}
-    {a : RcReplay.Artifact} (h : RcReplay.run cfg P c = .ok a) :
-    front cfg P c.base = .ok (a.front.src, a.front.checked) :=
-  (RcReplay.runFront_spec (RcReplay.run_parts h).1).1
 
 end IxCC.Recheck

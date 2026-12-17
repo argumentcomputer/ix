@@ -1,4 +1,4 @@
-import IxCC.Recheck.Rc.Proof.ObjectSound
+import IxCC.Recheck.Rc.Proof.Back
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Fir.Proof.ArrayLower
 import IxCC.Fir.Proof.Retained
@@ -6,15 +6,17 @@ import IxCC.Rt.Rc.Proof.Readback.View
 
 /-! # End-to-End Soundness of Unified Certified Plain-RC Replay (`RcReplay.soundUnified`)
 
-Certifies `RcReplay.runUnified` and `RcReplay.runFrontUnified` across BOTH:
-* array-free programs (`F.hasArrPrim = false`, lowering via `Cfg.Rc.Public.lower` + `layout.env`),
-* array-using programs (`F.hasArrPrim = true`, lowering via `Cfg.Rc.ArrayPublic.lower` +
-  `layout.arrEnv` with verified static `ElemKind` and width-parametric raw scalar registers for
-  all 12/12 `Src.ArrOp`s including `ofList` and `toList`).
+Certifies `RcReplay.runUnified` and `RcReplay.runFrontUnified` over
+`Cfg.Rc.Public.lowerUnifiedAuto`, the array lowering (`Cfg.Rc.ArrayPublic.lower` +
+`layout.arrEnv`, verified static `ElemKind` and width-parametric raw scalar registers, all
+12/12 `Src.ArrOp`s including `ofList` and `toList`) followed by `Public.Lowered.stub`. The array
+proofs are about the unstubbed program; `runFrontUnified_eval_export` and
+`runFrontUnified_eval_init` carry them to the stubbed one, which evaluates identically from
+every entry.
 
 Exports `RcReplay.object_refinesUnified`, `RcReplay.object_refinesUnified_at`,
 `RcReplay.soundUnified`, `RcReplay.soundUnified_at`, `RcReplay.driver_exists_unified`,
-and the linked soundness/safety/divergence corollaries, matching `ObjectSound.lean` verbatim. -/
+and the linked soundness/safety/divergence corollaries. -/
 
 set_option autoImplicit false
 
@@ -34,35 +36,98 @@ open IxCC.Xv.Stacking.Proof (EntryInv mainReps)
 section ArrWitness
 
 mutual
-/-- Any observable `ArrVR` value contains no `.arr` node and lifts directly to `Fir.Proof.VR`. -/
-theorem arrVR_to_vr_of_obs {A : Anf.Program} :
-    ∀ {v : Anf.Val} {w : Fir.Val} {o : Obs},
-      Fir.Proof.ArrVR A v w → Fir.obsV w = some o → Fir.Proof.VR A v w
-  | _, _, _, .lit l, _ => .lit l
-  | _, _, _, .box, h => by simp [Fir.obsV] at h
-  | _, _, _, .arr _, h => by simp [Fir.obsV, Fir.arrInfo] at h
-  | .con key vs, .ctor c ws, _, .con _ row hvs harity, h => by
-    have hk := Fir.Proof.ofKey_key row
+/-- Constructor and array provenance of an accepted tree view, from the retained
+`Fir.lowerArr` value relation: arrays are `Fir.arrInfo` cells, every other constructor uses
+its table row. -/
+theorem treeView_of_arrVR {A : Anf.Program} {sig : Rt.Sig} :
+    ∀ {v : Anf.Val} {value : Fir.Val}, Fir.Proof.ArrVR A v value →
+      ∀ {ty : Rt.FoTy} {source target : Obs}, Fir.obsV value = some source →
+        Readback.treeView A.ctors sig ty source = some target →
+        Readback.SourceTree A.ctors sig ty value source target
+  | _, _, .lit (.nat n), ty, source, target, hs, ht => by
+    simp only [Fir.obsV, Option.some.injEq] at hs
+    subst source
+    cases ty with
+    | nat => simp only [Readback.treeView, Option.some.injEq] at ht; subst target; exact .nat n
+    | ind _ | arr _ => simp [Readback.treeView] at ht
+  | _, _, .lit (.str _), ty, source, target, hs, ht => by
+    simp only [Fir.obsV, Option.some.injEq] at hs
+    subst source
+    cases ty <;> simp [Readback.treeView] at ht
+  | _, _, .box, _, _, _, hs, _ => by simp [Fir.obsV] at hs
+  | _, _, .arr related, ty, source, target, hs, ht => by
+    simp only [Fir.obsV, Fir.arrInfo] at hs
+    obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
+    subst source
+    cases ty with
+    | nat | ind _ => simp [Readback.treeView] at ht
+    | arr t =>
+      simp only [Readback.treeView, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at ht
+      obtain ⟨targetFields, fields, rfl⟩ := ht
+      have forest := fieldsView_of_arrVRs related sourceRead fields
+      have len := forest.length
+      simp only [List.length_replicate] at len
+      rw [len] at forest
+      exact .arr rfl forest
+  | .con key _, .ctor c _, .con hne row related arity, ty, source, target, hs, ht => by
+    have keyEq := Fir.Proof.ofKey_key row
     cases key with
-    | clo _ _ => simp [Fir.obsV, hk] at h
-    | arr => simp [Fir.obsV, hk] at h
+    | clo _ _ => simp [Fir.obsV, keyEq] at hs
+    | arr => exact absurd rfl hne
     | src cid =>
-      simp only [Fir.obsV, hk, Option.map_eq_some_iff] at h
-      obtain ⟨os, hos, _⟩ := h
-      exact .con row (arrVRs_to_vrs_of_obs hvs hos) harity
+      simp only [Fir.obsV, keyEq] at hs
+      obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
+      subst source
+      cases ty with
+      | nat | arr _ => simp [Readback.treeView] at ht
+      | ind i =>
+        simp only [Readback.treeView, row, bind, Option.bind_some] at ht
+        cases signature : sig.ctor? i c.tag with
+        | none => simp [signature] at ht
+        | some types =>
+          simp only [signature, Option.bind_some] at ht
+          cases fields : Readback.fieldsView A.ctors sig types sourceFields with
+          | none => simp [fields] at ht
+          | some targetFields =>
+            simp only [fields, Option.bind_some, pure, Option.some.injEq] at ht
+            subst target
+            exact .ctor keyEq (by rw [keyEq]; exact row) signature arity.symm
+              (fieldsView_of_arrVRs related sourceRead fields)
 
-theorem arrVRs_to_vrs_of_obs {A : Anf.Program} :
-    ∀ {vs : List Anf.Val} {ws : List Fir.Val} {os : List Obs},
-      Fir.Proof.ArrVRs A vs ws → Fir.obsList ws = some os → Fir.Proof.VRs A vs ws
-  | _, _, _, .nil, _ => .nil
-  | v :: vs, w :: ws, _, .cons hhd htl, h => by
-    cases ho1 : Fir.obsV w with
-    | none => simp [Fir.obsList, ho1] at h
-    | some o1 =>
-      cases ho2 : Fir.obsList ws with
-      | none => simp [Fir.obsList, ho1, ho2] at h
-      | some o2 =>
-        exact .cons (arrVR_to_vr_of_obs hhd ho1) (arrVRs_to_vrs_of_obs htl ho2)
+theorem fieldsView_of_arrVRs {A : Anf.Program} {sig : Rt.Sig} :
+    ∀ {vs : List Anf.Val} {values : List Fir.Val}, Fir.Proof.ArrVRs A vs values →
+      ∀ {types : List Rt.FoTy} {source target : List Obs}, Fir.obsList values = some source →
+        Readback.fieldsView A.ctors sig types source = some target →
+        Readback.SourceForest A.ctors sig types values source target
+  | _, _, .nil, types, source, target, hs, ht => by
+    simp only [Fir.obsList, Option.some.injEq] at hs
+    subst source
+    cases types with
+    | nil => simp only [Readback.fieldsView, Option.some.injEq] at ht; subst target; exact .nil
+    | cons _ _ => simp [Readback.fieldsView] at ht
+  | _ :: _, value :: values, .cons related rest, types, source, target, hs, ht => by
+    cases headObs : Fir.obsV value with
+    | none => simp [Fir.obsList, headObs] at hs
+    | some head =>
+      cases tailObs : Fir.obsList values with
+      | none => simp [Fir.obsList, headObs, tailObs] at hs
+      | some tail =>
+        simp only [Fir.obsList, headObs, tailObs, Option.some.injEq] at hs
+        subst source
+        cases types with
+        | nil => simp [Readback.fieldsView] at ht
+        | cons ty types =>
+          cases headView : Readback.treeView A.ctors sig ty head with
+          | none => simp [Readback.fieldsView, headView] at ht
+          | some first =>
+            cases tailView : Readback.fieldsView A.ctors sig types tail with
+            | none => simp [Readback.fieldsView, headView, tailView] at ht
+            | some remaining =>
+              simp only [Readback.fieldsView, headView, tailView, bind, Option.bind_some, pure,
+                Option.some.injEq] at ht
+              subst target
+              exact .cons (treeView_of_arrVR related headObs headView)
+                (fieldsView_of_arrVRs rest tailObs tailView)
 end
 
 /-- Retained value relation for `Fir.lowerArr` (including arrays and partial-application `.erased`). -/
@@ -160,12 +225,10 @@ theorem SourceArrFirWitness.observations {A : Anf.Program} {observation : Option
 
 theorem SourceArrFirWitness.value {A : Anf.Program} {observation : Obs}
     {logical : Fir.Val} (witness : SourceArrFirWitness A (some observation) logical) :
-    ∃ value, Fir.Proof.VR A value logical ∧ Fir.obsV logical = some observation := by
+    ∃ value, Fir.Proof.ArrVR A value logical ∧ Fir.obsV logical = some observation := by
   obtain ⟨value, observed, related⟩ := witness
   rcases related with hvr | ⟨unobserved, _⟩
-  · have hobs : Fir.obsV logical = some observation :=
-      (Fir.Proof.arrVR_obs hvr).symm.trans observed
-    exact ⟨value, arrVR_to_vr_of_obs hvr hobs, hobs⟩
+  · exact ⟨value, hvr, (Fir.Proof.arrVR_obs hvr).symm.trans observed⟩
   · rw [observed] at unobserved; cases unobserved
 
 end ArrWitness
@@ -179,12 +242,12 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
     Recheck.front cfg P c.base = .ok (f.src, f.checked) ∧
     (∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)) ∧
     Recheck.anfOf c.base f.src f.lam = .ok f.anf ∧
-    (∃ rawFir, Fir.lowerArr f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run rawFir = f.fir) ∧
+    (∃ rawFir, Fir.lowerArr f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run cfg.copyGate rawFir = f.fir) ∧
     Own.Plain.Certificate.admit f.fir c.own = .ok f.own ∧
     Cfg.Rc.generate f.fir f.own.bodies f.cfg.raw = some f.cfg ∧
-    Cfg.Rc.checkScopedProgram f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs = true ∧
+    Cfg.Rc.checkScopedProgramAuto f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs = true ∧
     Recheck.checkParams cfg f.cfg.base (f.cfg.base.exports.zipIdx.map fun (g, i) => (i, g)) = .ok () ∧
-    Cfg.Rc.Public.lowerUnified { names := cfg.names } f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs ll =
+    Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs ll =
       .ok ⟨f.lowered, f.drop⟩ := by
   unfold runFrontUnified at accepted
   cases hfront : Recheck.front cfg P c.base with
@@ -206,17 +269,15 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
         | error e => rw [hfir] at accepted; cases accepted
         | ok rawFir =>
           simp only [hfir] at accepted
-          cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run rawFir) c.own with
+          cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run cfg.copyGate rawFir) c.own with
           | error e => rw [hown] at accepted; cases accepted
           | ok own =>
             simp only [hown] at accepted
-            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
+            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies with
             | none => rw [hgen] at accepted; cases accepted
-            | some candidate₀ =>
+            | some candidate =>
               simp only [hgen] at accepted
-              generalize hcand : (if (Own.Plain.FirOpt.run rawFir).hasArrPrim then candidate₀
-                else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) candidate₀) = candidate at accepted
-              cases hscope : Cfg.Rc.checkScopedProgram (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
+              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
                 simp only [hscope, ↓reduceIte, pure, Except.pure] at accepted
@@ -226,17 +287,14 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
                 | ok u =>
                   cases u
                   simp only [hparams] at accepted
-                  cases hnative : Cfg.Rc.Public.lowerUnified { names := cfg.names }
-                      (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs ll with
+                  cases hnative : Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names }
+                      (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies candidate own.borrows own.uniqs ll with
                   | error e => rw [hnative] at accepted; cases accepted
                   | ok lowered =>
                     simp only [hnative, Except.ok.injEq] at accepted
                     subst accepted
                     refine ⟨rfl, ⟨st, herase⟩, hanf, ⟨rawFir, hfir, rfl⟩, hown, ?_, hscope, hparams, hnative⟩
-                    rw [← hcand]
-                    split
-                    · rw [Cfg.Rc.generate_raw hgen]; exact hgen
-                    · exact Cfg.Rc.generate_withRaw hgen _
+                    rw [Cfg.Rc.generate_raw hgen]; exact hgen
 
 theorem runFrontUnified_params {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) {index fn : Nat}
@@ -254,20 +312,39 @@ theorem runFrontUnified_exports_lt {cfg : Config} {P : Src.Program} {c : Cert} {
   obtain ⟨_, _, _, ⟨rawFir, hfir, hsink⟩, _, generated, _⟩ := runFrontUnified_spec accepted
   rw [Cfg.Rc.generate_exports generated, Cfg.Rc.generate_size generated,
     ← hsink, Own.Plain.FirOpt.run_exports]
-  have hle := Own.Plain.FirOpt.run_size_le rawFir
+  have hle := Own.Plain.FirOpt.run_size_le (A := cfg.copyGate) rawFir
   obtain ⟨_, _, _, hroots, _, _, rfl⟩ := Fir.Proof.lowerArr_ok hfir
   intro fn hfn
   exact Nat.lt_of_lt_of_le (hroots fn hfn) hle
 
 theorem runFrontUnified_budget {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) :
-    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Anf.maxCapturedWork :=
+    Own.Plain.Certificate.capturedWork f.own.bodies ≤ Own.Plain.Certificate.capturedBudget f.fir :=
   Own.Plain.Certificate.admit_budget (runFrontUnified_spec accepted).2.2.2.2.1
 
 theorem runFrontUnified_paramTotal {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) :
     Own.Plain.Certificate.paramTotal f.fir ≤ Anf.maxParamTotal :=
   Own.Plain.Certificate.admit_paramTotal (runFrontUnified_spec accepted).2.2.2.2.1
+
+/-- `source_fir_retained_unified` for any source program `s` that the front's erased program
+refines: the front from Lam on does not depend on how the source reads its inputs. -/
+theorem source_fir_retained_unified_of {cfg : Config} {P : Src.Program} {c : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f)
+    {S : Type} [Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s f.lam)
+    (i : Nat × List Nat) (hi : f.Covered c i) :
+    Sem.Behaviour.Refines
+      (fun value logical => SourceArrFirWitness f.anf (Lang.obs (S := S) value) logical)
+      (Lang.behaviour s i) (Lang.behaviour f.fir i) := by
+  obtain ⟨_, _, anf, ⟨rawFir, fir, hsink⟩, _⟩ := runFrontUnified_spec accepted
+  have front := Sem.RefinesOn.refines_trans hS (Recheck.anfOf_refines anf)
+  have hraw := (lowerArr_retained fir i).refines (Lang.mono f.anf i) (Lang.mono rawFir i)
+  have tail : Sem.Behaviour.Refines (ArrFirWitness f.anf)
+      (Lang.behaviour f.anf i) (Lang.behaviour f.fir i) :=
+    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained (A := cfg.copyGate) rawFir i)).mono
+      fun _ _ ⟨_, hw, heq⟩ => heq ▸ hw
+  exact ((front i hi).trans tail).mono fun _ _ ⟨value, observed, retained⟩ =>
+    ⟨value, observed.symm, retained⟩
 
 theorem source_fir_retained_unified {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) (i : Nat × List Nat)
@@ -277,16 +354,8 @@ theorem source_fir_retained_unified {cfg : Config} {P : Src.Program} {c : Cert} 
         (Lang.obs (S := CheckedProgram) value) logical)
       (Lang.behaviour (⟨f.src, f.checked⟩ : CheckedProgram) i)
       (Lang.behaviour f.fir i) := by
-  obtain ⟨_, ⟨st, erased⟩, anf, ⟨rawFir, fir, hsink⟩, _⟩ := runFrontUnified_spec accepted
-  have front := Sem.RefinesOn.refines_trans (Lam.Erase.Proof.erase_refines erased)
-    (Recheck.anfOf_refines anf)
-  have hraw := (lowerArr_retained fir i).refines (Lang.mono f.anf i) (Lang.mono rawFir i)
-  have tail : Sem.Behaviour.Refines (ArrFirWitness f.anf)
-      (Lang.behaviour f.anf i) (Lang.behaviour f.fir i) :=
-    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained rawFir i)).mono
-      fun _ _ ⟨_, hw, heq⟩ => heq ▸ hw
-  exact ((front i hi).trans tail).mono fun _ _ ⟨value, observed, retained⟩ =>
-    ⟨value, observed.symm, retained⟩
+  obtain ⟨_, ⟨st, erased⟩, _⟩ := runFrontUnified_spec accepted
+  exact source_fir_retained_unified_of accepted _ (Lam.Erase.Proof.erase_refines erased) i hi
 
 /-- Conditional viewed relation over `SourceArrFirWitness`. -/
 def ViewedArrFirRel (f : Front) (root : Nat) (logical : Fir.Val) (observed : Option Obs) : Prop :=
@@ -303,22 +372,25 @@ theorem erased_view_arr (f : Front) (root : Nat) : ViewedArrFirRel f root .erase
   | none => exact .ok rfl
   | some _ => exact .stuck
 
-theorem source_view_refines_of_fir_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+/-- `source_view_refines_of_fir_unified` for any source program `s` that the front's erased
+program refines, viewed through the front's view. -/
+theorem source_view_refines_of_fir_unified_of {cfg : Config} {P : Src.Program} {cert : Cert}
     {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
-    (model : Rt.Model)
+    (model : Rt.Model) {S : Type} [Lang (Nat × List Nat) S] (s : S)
+    (hS : Sem.Refines s f.lam)
     (physical : ∀ input : Nat × List Nat,
       Sem.Behaviour.Refines (ViewedArrFirRel f input.1)
         (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input)) :
-    Sem.RefinesOn (f.Covered cert) f.source (f.loaded model) := by
+    Sem.RefinesOn (f.Covered cert) (⟨s, f.view⟩ : Sem.Viewed S) (f.loaded model) := by
   intro input hi
   rw [Sem.Viewed.behaviour_eq]
-  have composed := (source_fir_retained_unified accepted input hi).trans (physical input)
+  have composed :=
+    (source_fir_retained_unified_of accepted s hS input hi).trans (physical input)
   change Sem.Behaviour.Refines Eq
-    ((Lang.behaviour (⟨f.src, f.checked⟩ : CheckedProgram) input).then
+    ((Lang.behaviour s input).then
       fun value => Sem.viewResult f.view input.1 (Lang.obs value))
     (Lang.behaviour (f.loaded model) input)
-  generalize Lang.behaviour (⟨f.src, f.checked⟩ : CheckedProgram) input = sourceBehavior
-    at composed ⊢
+  generalize Lang.behaviour s input = sourceBehavior at composed ⊢
   generalize Lang.behaviour (f.loaded model) input = targetBehavior at composed ⊢
   cases composed with
   | terminates related =>
@@ -328,6 +400,17 @@ theorem source_view_refines_of_fir_unified {cfg : Config} {P : Src.Program} {cer
   | trap => exact .trap
   | stuck => exact .stuck
   | resource failure => exact .resource failure
+
+theorem source_view_refines_of_fir_unified {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    (model : Rt.Model)
+    (physical : ∀ input : Nat × List Nat,
+      Sem.Behaviour.Refines (ViewedArrFirRel f input.1)
+        (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input)) :
+    Sem.RefinesOn (f.Covered cert) f.source (f.loaded model) := by
+  obtain ⟨_, ⟨st, erased⟩, _⟩ := runFrontUnified_spec accepted
+  exact source_view_refines_of_fir_unified_of accepted model _
+    (Lam.Erase.Proof.erase_refines erased) physical
 
 end FrontUnified
 
@@ -394,6 +477,31 @@ private theorem liveBefore_capacity_unified {H : Own.Heap} {addresses : AddressM
     exact List.mem_range.mpr (hbound location live)
   simpa [Readback.liveBefore] using distinct.length_le_of_subset subset
 
+/-- The logical values of a packed array cell's fields read back as the cell's raw values. -/
+private theorem packed_readbackList {addresses : AddressMap} {H : Own.Heap} {fuel : Nat}
+    {width : X86.Width} {fields : List Own.RVal} {xs : List Lir.Word}
+    (related : Rt.Proof.ListRel (arrElemRel addresses (.packed width)) fields xs) :
+    ∀ {logical : List Fir.Val}, Own.toFirList H fuel fields = some logical →
+      Fir.readbackList logical = some (xs.map fun x => .nat x.toNat) := by
+  induction related with
+  | nil =>
+    intro logical h
+    simp only [Own.toFirList, Option.some.injEq] at h
+    subst h
+    rfl
+  | @cons field x fields xs hfield _ ih =>
+    intro logical h
+    obtain ⟨n, rfl, hlt, rfl⟩ := hfield
+    cases tail : Own.toFirList H fuel fields with
+    | none => simp [Own.toFirList, Own.toFir, tail] at h
+    | some rest =>
+      simp only [Own.toFirList, Own.toFir, tail, Option.some.injEq] at h
+      subst h
+      have hle : 2 ^ width.bits ≤ 2 ^ 64 := by cases width <;> decide
+      have hn : (UInt64.ofNat n).toNat = n := by
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hle)]
+      simp [Fir.readbackList, Fir.readback, ih tail, hn]
+
 private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)}
     {table : List Lam.CtorInfo} {sig : Rt.Sig}
     {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
@@ -421,11 +529,17 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree with
-      | ctor _ _ hsig _ hforest =>
+      | ctor hkey _ hsig _ hforest =>
         cases hforest
         obtain ⟨harity, htag, rfl⟩ := Readback.ctor0_rep hrep
         have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
-        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, harity, Fir.readbackList]
+        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, hkey, harity, Fir.readbackList]
+      | arr hkey hforest =>
+        cases hforest
+        obtain ⟨_, htag, rfl⟩ := Readback.ctor0_rep hrep
+        have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
+        rw [Rt.readback_arr_odd (Rt.odd_word (Rt.ctor0Word_toNat ht)).1]
+        simp [Own.toFir, Fir.readback, hkey, Fir.readbackList]
   | succ fuel ih =>
     intro ty v logical source target w hto tree hrep
     cases v with
@@ -439,11 +553,17 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree with
-      | ctor _ _ hsig _ hforest =>
+      | ctor hkey _ hsig _ hforest =>
         cases hforest
         obtain ⟨harity, htag, rfl⟩ := Readback.ctor0_rep hrep
         have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
-        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, harity, Fir.readbackList]
+        simp [Rt.readback_ctor0 ht hsig, Own.toFir, Fir.readback, hkey, harity, Fir.readbackList]
+      | arr hkey hforest =>
+        cases hforest
+        obtain ⟨_, htag, rfl⟩ := Readback.ctor0_rep hrep
+        have ht : c.tag < Rt.natLimit := Nat.lt_of_le_of_lt htag (by decide)
+        rw [Rt.readback_arr_odd (Rt.odd_word (Rt.ctor0Word_toNat ht)).1]
+        simp [Own.toFir, Fir.readback, hkey, Fir.readbackList]
     | loc location =>
       simp only [Own.toFir] at hto
       cases hcell : H.cell? location with
@@ -477,7 +597,7 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
             · have len := Rt.Proof.toFirList_length hfs
               have arity : body.ctor.arity = body.fields.length := by
                 simp only [Fir.CtorInfo.arity]; omega
-              simp [Own.toFir, hcell, hfs, Fir.readback, len, arity]
+              simp [Own.toFir, hcell, hfs, Fir.readback, hkey, len, arity]
             · obtain ⟨word, hvalW, hmemW⟩ := physical.scanned hu
                 (by have := (List.getElem?_eq_some_iff.mp hu).1; omega)
               simp only [Nat.zero_add]
@@ -487,6 +607,81 @@ private theorem readback_toFir_unified {P : Cfg.Rc.Program} {pairs : List (Nat �
               obtain ⟨lf, hlf, htoF⟩ := hrel.get hu
               obtain ⟨sf, tf, subtree⟩ := forest.get j t lf ht hlf
               exact ih htoF subtree hvalW
+          | @arr t _ _ _ _ hkey forest =>
+            obtain ⟨_, slot, _, _, ha, _, hne, k, cap, xs, _, hac, hwords⟩ :=
+              ready.idle.live_arrKey hcell hkey
+            have hweq : slot.address = w := Option.some.inj (ha.symm.trans hrep)
+            subst hweq
+            have hrel := Readback.toFirList_rel hfs
+            have hfsLen : fs.length = body.fields.length := Rt.Proof.toFirList_length hfs
+            have hxlen : xs.length = body.fields.length := hwords.length_eq.symm
+            have hsize : (UInt64.ofNat xs.length).toNat = xs.length := by
+              have := hac.shell.payload_le
+              have := hac.shell.fit
+              have := hac.shell.size_le
+              have : cap ≤ k.bytes * cap := Nat.le_mul_of_pos_left cap k.bytes_pos
+              rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+            have htag := (k.header_fields hac.shell.cls_hi hac.shell.refs_pos hac.shell.refs_le).2.2.1
+            have hk : Rt.arrayKindOfTag ((k.header slot.cls refs >>> 16) &&& 0xFFFF).toNat = some k := by
+              rw [htag]; exact Rt.arrayKindOfTag_tag k
+            have hs : mem.read64? (slot.address + 8) = .ok (UInt64.ofNat xs.length) :=
+              hac.shell.size_word.read64
+            rw [Rt.readback_arr_even (Rt.Proof.cell_even hac.shell.aligned) hac.shell.header_word.read64]
+            cases k with
+            | boxed =>
+              rw [Rt.arrCell_boxed hk hs, hsize, hxlen]
+              unfold Rt.wordElems
+              rw [Rt.Proof.fields_readback (H := H) (k := fuel) _ body.fields 0 (by simp)
+                fun j t' u ht hu => ?_]
+              · simp [Own.toFir, hcell, hfs, Fir.readback, hkey]
+              · have htt : t' = t := (List.mem_replicate.mp (List.mem_of_getElem? ht)).2
+                subst htt
+                obtain ⟨x, hx, hux⟩ := hwords.get hu
+                obtain ⟨hjx, hxj⟩ := List.getElem?_eq_some_iff.mp hx
+                have loaded : mem.read64? (slot.address +
+                    UInt64.ofNat (Rt.Rc.Array.arrayPayloadOffset + 8 * j)) = .ok x := by
+                  have hread := (hac.elems j hjx).toWordAt.read64
+                  rw [hxj] at hread
+                  change mem.read? .w64 _ = _
+                  simpa [elemAddr, ElemKind.bytes, ElemKind.width, X86.Width.bytes] using hread
+                simp only [Nat.zero_add]
+                rw [loaded]
+                obtain ⟨lf, hlf, htoF⟩ := hrel.get hu
+                have hj : j < fs.length := (List.getElem?_eq_some_iff.mp hlf).1
+                obtain ⟨_, _, subtree⟩ := forest.get j t' lf (by simp [hj]) hlf
+                exact ih htoF subtree hux
+            | packed width =>
+              obtain ⟨x0, hx0, hr0⟩ := hwords.get (List.getElem?_eq_getElem hne)
+              obtain ⟨n0, hn0, _, _⟩ := hr0
+              obtain ⟨lf, hlf, htoF⟩ := hrel.get (List.getElem?_eq_getElem hne)
+              rw [hn0] at htoF
+              simp only [Own.toFir, Option.some.injEq] at htoF
+              subst htoF
+              have h0 : 0 < fs.length := (List.getElem?_eq_some_iff.mp hlf).1
+              obtain ⟨_, _, subtree⟩ := forest.get 0 t _ (by simp [h0]) hlf
+              cases subtree
+              rw [Rt.arrCell_packed hk hs, hsize,
+                Rt.packedElems_of_reads xs 0 fun i hi => ?_]
+              · simp [Own.toFir, hcell, hfs, Fir.readback, hkey, packed_readbackList hwords hfs]
+              · have hread := (hac.elems i hi).read
+                rw [truncate_of_lt (hac.fits _ (List.getElem_mem hi))] at hread
+                simpa [elemAddr, ElemKind.bytes, ElemKind.width] using hread
+
+/-- Readback of a `Returned` value whose retained relation is the array-aware `ArrVR`. -/
+theorem returned_observe_arr {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
+    {origin : Own.Heap} {originAddresses : AddressMap} {external : Nat → Nat}
+    {context base limit : Lir.Word} {regionBytes : Nat} {logical : Fir.Val}
+    (returned : Returned P pairs lp origin originAddresses external context base limit
+      regionBytes logical)
+    {A : Anf.Program} {sig : Rt.Sig} {ty : Rt.FoTy} {anfValue : Anf.Val}
+    {source target : Obs} (related : Fir.Proof.ArrVR A anfValue logical)
+    (observed : Fir.obsV logical = some source)
+    (viewed : Readback.treeView A.ctors sig ty source = some target) :
+    Rt.readback sig (regionBytes / 8) returned.memory ty returned.word = some target :=
+  (Readback.source_readback_region (treeView_of_arrVR related observed viewed)
+    returned.state.ready.idle.live (fun l r m b h => (returned.state.compatible l r m b h).1.scanned)
+    returned.state.ready.idle.partition returned.state.ordered returned.state.extent
+    returned.den returned.represented).2
 
 /-- Unified-heap readback of an `ArrReturned` value matching `Returned.observe`. -/
 theorem arrReturned_observe {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
@@ -495,11 +690,11 @@ theorem arrReturned_observe {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)}
     (returned : ArrReturned P pairs lp origin originAddresses external context base limit
       regionBytes logical)
     {A : Anf.Program} {sig : Rt.Sig} {ty : Rt.FoTy} {anfValue : Anf.Val}
-    {source target : Obs} (related : Fir.Proof.VR A anfValue logical)
+    {source target : Obs} (related : Fir.Proof.ArrVR A anfValue logical)
     (observed : Fir.obsV logical = some source)
     (viewed : Readback.treeView A.ctors sig ty source = some target) :
     Rt.readback sig (regionBytes / 8) returned.memory ty returned.word = some target := by
-  have tree := Readback.treeView_of_vr related observed viewed
+  have tree := treeView_of_arrVR related observed viewed
   have small := liveBefore_capacity_unified returned.state.ready returned.state.extent
   have exactValue : Own.toFir returned.heap (regionBytes / 8) returned.value = some logical :=
     Own.Proof.toFir_ext (Own.Proof.Ext.refl returned.heap) small
@@ -532,7 +727,7 @@ theorem returned_view_arr {f : Front} {root : Nat} {logical : Fir.Val}
       | some observed =>
         simp only [Option.bind_some, viewed, Option.map_some]
         obtain ⟨_, related, obsEq⟩ := witness.value
-        exact .ok (returned.observe related obsEq viewed).symm
+        exact .ok (returned_observe_arr returned related obsEq viewed).symm
 
 theorem arrReturned_view {f : Front} {root : Nat} {logical : Fir.Val}
     {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fun)} {program : Lir.Program}
@@ -562,7 +757,7 @@ theorem arrReturned_view {f : Front} {root : Nat} {logical : Fir.Val}
 
 end UnifiedReadback
 
-/-! ## Section 4: `ArrayPublic` & `lowerUnified` Export Shape Lemmas -/
+/-! ## Section 4: `ArrayPublic` & `lowerUnifiedAuto` Export Shape Lemmas -/
 
 section UnifiedExports
 
@@ -585,15 +780,18 @@ private theorem arrAssembled_function {original : Rt.Lowered} {layout : Layout}
     {functions : List Lir.Func} {main f : Nat} {ll : ListLayout} {function : Lir.Func}
     (hlt : f < layout.sourceCount)
     (program : original.program =
-      (Cfg.Rc.ArrayInline.inlineProgram layout
+      (Cfg.Rc.ArrayInline.finishProgram layout
         (Cfg.Rc.ArrayNative.rawProgram layout functions main ll)).splitCriticalEdges)
     (lookup : (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).funcs[f]? = some function) :
     (Cfg.Rc.Public.Spec.assemble original layout).runtime.program.funcs[f]? =
       some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
   have actual : original.program.funcs[f]? =
       some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
+    have hne : f ≠ layout.decProc := by
+      simp only [Layout.decProc, Layout.incProc]; omega
     rw [program]
-    simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt layout _ hlt, lookup]
+    simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.finishProgram_get_ne layout _ hne,
+      Cfg.Rc.ArrayInline.inlineProgram_get_lt layout _ hlt, lookup]
   exact (Cfg.Rc.Public.Spec.assemble_existing original layout
     (Array.getElem?_eq_some_iff.mp actual).1).trans actual
 
@@ -644,8 +842,11 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
   · change fn ≠ original.program.funcs.size
     have splitLookup : original.program.funcs[fn]? =
         some (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
+      have hne : fn ≠ (layoutOf P).decProc := by
+        simp only [layoutOf, Layout.decProc, Layout.incProc]; omega
       rw [program]
-      simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
+      simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.finishProgram_get_ne (layoutOf P) _ hne,
+        Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
     exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
 
 theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
@@ -670,7 +871,7 @@ theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
     omega
   have hltInit : original.init < original.program.funcs.size := by
     rw [program, init, Lir.Program.splitCriticalEdges_eq]
-    simpa [Cfg.Rc.ArrayInline.inlineProgram] using hltRaw
+    simpa using hltRaw
   exact ⟨Rt.Procs.cxInit, hinit, rfl, rfl, Nat.ne_of_lt hltInit⟩
 
 theorem arr_public_roots {config : Rt.Config} {F : Fir.Program}
@@ -688,45 +889,134 @@ theorem arr_public_roots {config : Rt.Config} {F : Fir.Program}
 theorem unified_public_root {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered)
+    (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered)
     {r fn : Nat} {symbol : String} (root : lowered.runtime.roots[r]? = some (fn, symbol))
     (range : fn < P.base.size) :
     ∃ fd function, P.base.fun? fn = some fd ∧
       lowered.runtime.program.funcs[fn]? = some function ∧
       function.conv = .sysvExport symbol ∧ function.params.length = fd.params.length ∧
       fn ≠ lowered.runtime.init ∧ fn ≠ lowered.drop := by
-  unfold Cfg.Rc.Public.lowerUnified at accepted
-  split at accepted
-  · exact arr_public_root accepted root range
-  · exact public_root accepted root range
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  obtain ⟨fd, function, hfd, hfun, hconv, hparams, hinit, hdrop⟩ := arr_public_root horig root range
+  exact ⟨fd, function, hfd, Cfg.Rc.Public.Lowered.stub_get_sysvExport hfun hconv, hconv, hparams,
+    hinit, hdrop⟩
 
 theorem unified_public_init {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered) :
+    (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ function, lowered.runtime.program.funcs[lowered.runtime.init]? = some function ∧
       function.conv = .sysvExport Rt.Procs.initSymbol ∧ function.params.length = 2 ∧
       lowered.runtime.init ≠ lowered.drop := by
-  unfold Cfg.Rc.Public.lowerUnified at accepted
-  split at accepted
-  · exact arr_public_init accepted
-  · exact public_init accepted
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  obtain ⟨function, hfun, hconv, hparams, hne⟩ := arr_public_init horig
+  exact ⟨function, Cfg.Rc.Public.Lowered.stub_get_sysvExport hfun hconv, hconv, hparams, hne⟩
 
 theorem unified_public_roots {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered) :
+    (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered) :
     lowered.runtime.roots.map Prod.fst = P.base.exports := by
-  unfold Cfg.Rc.Public.lowerUnified at accepted
-  split at accepted
-  · exact arr_public_roots accepted
-  · exact public_roots accepted
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  have roots := arr_public_roots horig
+  exact roots
 
 theorem loaded_root_shape_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) :
     f.lowered.roots.map Prod.fst = f.fir.exports := by
   obtain ⟨_, _, _, _, _, generated, _, _, hlow⟩ := runFrontUnified_spec accepted
   exact (unified_public_roots hlow).trans (Cfg.Rc.generate_exports generated)
+
+/-- The plain-RC lowering of an accepted front is `Public.Lowered.stub` of an accepted
+`ArrayPublic.lower`. -/
+theorem runFrontUnified_original {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) :
+    ∃ original, Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+        f.own.borrows f.own.uniqs ll = .ok original ∧
+      (⟨f.lowered, f.drop⟩ : Cfg.Rc.Public.Lowered) =
+        original.stub f.fir ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩ :=
+  Cfg.Rc.Public.lowerUnifiedAuto_ok (runFrontUnified_spec accepted).2.2.2.2.2.2.2.2
+
+theorem runFrontUnified_stub {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
+    {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original) :
+    f.lowered = (original.stub f.fir
+      ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩).runtime := by
+  obtain ⟨other, hother, heq⟩ := runFrontUnified_original accepted
+  have same : original = other := Except.ok.inj (horig.symm.trans hother)
+  subst same
+  exact congrArg Cfg.Rc.Public.Lowered.runtime heq
+
+/-- Every exported source function is a `.sysvExport` function of the unstubbed program. -/
+theorem runFrontUnified_export_sysv {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    {fn : Nat} (exported : fn ∈ f.fir.exports) :
+    ∃ G sym, original.runtime.program.funcs[fn]? = some G ∧ G.conv = .sysvExport sym := by
+  obtain ⟨_, _, _, _, _, generated, _, _, _⟩ := runFrontUnified_spec accepted
+  have hexp : fn ∈ original.runtime.roots.map Prod.fst := by
+    rw [arr_public_roots horig, Cfg.Rc.generate_exports generated]
+    exact exported
+  obtain ⟨⟨fn', sym⟩, hmem, rfl⟩ := List.mem_map.1 hexp
+  obtain ⟨r, hr⟩ := List.getElem?_of_mem hmem
+  have range : fn' < f.cfg.base.size :=
+    runFrontUnified_exports_lt accepted fn'
+      (by rw [Cfg.Rc.generate_exports generated]; exact exported)
+  obtain ⟨_, G, _, hG, hc, _⟩ := arr_public_root horig hr range
+  exact ⟨G, sym, hG, hc⟩
+
+/-- From an exported source function, the stubbed program evaluates exactly like the unstubbed
+one. -/
+theorem runFrontUnified_eval_export {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    {fn : Nat} (exported : fn ∈ f.fir.exports)
+    (k : Nat) (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word) :
+    Lir.eval { f.lowered.program with main := fn } k args mem ctx =
+      Lir.eval { original.runtime.program with main := fn } k args mem ctx := by
+  obtain ⟨G, sym, hG, hc⟩ := runFrontUnified_export_sysv accepted horig exported
+  rw [runFrontUnified_stub accepted horig]
+  exact Cfg.Rc.Public.Lowered.stub_eval_sysvExport hG hc k args mem ctx
+
+/-- From `cx_init`, the stubbed program evaluates exactly like the unstubbed one. -/
+theorem runFrontUnified_eval_init {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    (k : Nat) (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word) :
+    Lir.eval { f.lowered.program with main := f.lowered.init } k args mem ctx =
+      Lir.eval { original.runtime.program with main := original.runtime.init } k args mem ctx := by
+  obtain ⟨G, hG, hc, _, _⟩ := arr_public_init horig
+  rw [runFrontUnified_stub accepted horig]
+  exact Cfg.Rc.Public.Lowered.stub_eval_sysvExport hG hc k args mem ctx
+
+/-- A simulation into the unstubbed program from an exported source function is one into the
+stubbed program. -/
+theorem runFrontUnified_sim_export {α : Type}
+    {R : α → (List Lir.Word × X86.Memory) → Prop} {clockMap : Nat → Nat} {source : Nat → Result α}
+    {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    {fn : Nat} (exported : fn ∈ f.fir.exports)
+    {args : List Lir.Word} {mem : X86.Memory} {ctx : Lir.Word}
+    (h : Sim R clockMap source
+      (fun clock => Lir.eval { original.runtime.program with main := fn } clock args mem ctx)) :
+    Sim R clockMap source
+      (fun clock => Lir.eval { f.lowered.program with main := fn } clock args mem ctx) := by
+  have heq : (fun clock => Lir.eval { f.lowered.program with main := fn } clock args mem ctx) =
+      fun clock => Lir.eval { original.runtime.program with main := fn } clock args mem ctx :=
+    funext fun k => runFrontUnified_eval_export accepted horig exported k args mem ctx
+  rw [heq]
+  exact h
 
 end UnifiedExports
 
@@ -748,27 +1038,29 @@ private theorem arrHeapState_numeric_roots {P : Cfg.Rc.Program} {pairs : List (N
     simp [Own.Rc.holdRoots, Own.Rc.refsIn, h0]
   exact ⟨heap.ready.congr_external hext, heap.ordered, heap.compatible, heap.extent⟩
 
-/-- Clock scaling function for unified loaded calls: `Cfg.Rc.ArrayInline.arrInlineEntryClock` on
-array-using programs and `Cfg.Rc.Inline.inlineEntryClock` on array-free programs. -/
-def unifiedEntryClock (f : Front) : Nat → Nat :=
-  if f.fir.hasArrPrim then Cfg.Rc.ArrayInline.arrInlineEntryClock f.lowered.program
-  else Cfg.Rc.Inline.inlineEntryClock f.lowered.program
+/-- Clock scaling function for unified loaded calls: `Cfg.Rc.ArrayInline.arrInlineEntryClock` of
+the program `ArrayPublic.lower` built (`original`), before `Public.Lowered.stub`. The stub pass
+evaluates exactly like it from every entry, so the bound carries over unchanged. -/
+def unifiedEntryClock (original : Cfg.Rc.Public.Lowered) : Nat → Nat :=
+  Cfg.Rc.ArrayInline.arrInlineEntryClock original.runtime.program
 
-theorem unifiedEntryClock_pos (f : Front) (k : Nat) : 0 < unifiedEntryClock f k := by
+theorem unifiedEntryClock_pos (original : Cfg.Rc.Public.Lowered) (k : Nat) :
+    0 < unifiedEntryClock original k := by
   unfold unifiedEntryClock
-  split
-  · simp [Cfg.Rc.ArrayInline.arrInlineEntryClock]
-  · simp [Cfg.Rc.Inline.inlineEntryClock]
+  simp [Cfg.Rc.ArrayInline.arrInlineEntryClock]
 
 theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
     (region : Rt.Proof.RegionOk model.ctx model.size)
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (root fn : Nat) {sourceFunction : Fir.Fun}
     (sourceLookup : f.fir.fun? fn = some sourceFunction)
     (exported : fn ∈ f.fir.exports)
     (numbers : List Nat) (arity : numbers.length = sourceFunction.params.length) :
-    Sim (ViewedArrFirRel f root) (unifiedEntryClock f)
+    Sim (ViewedArrFirRel f root) (unifiedEntryClock original)
       (fun clock => Fir.run f.fir clock fn (Fir.litArgs numbers))
       (fun clock => (f.loaded model).call
         { fn, params := sourceFunction.params.length, ty := f.tys root } numbers clock) := by
@@ -778,103 +1070,73 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
     refine Sim.ofEq (Sim.to_resource .natOverflow) (fun _ => rfl) ?_
     intro clock; simp only [Rt.Loaded.call, encoded]
   | some words =>
-    obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
-    have exported' : fn ∈ f.cfg.base.exports := by
-      rw [Cfg.Rc.generate_exports generated]; exact exported
     unfold unifiedEntryClock
-    cases harr : f.fir.hasArrPrim with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      have hpub : Cfg.Rc.Public.lower { names := cfg.names } f.fir f.own.bodies f.cfg
-          f.own.borrows f.own.uniqs = .ok ⟨f.lowered, f.drop⟩ := by
-        simpa [Cfg.Rc.Public.lowerUnified, harr] using hlow
-      obtain ⟨pairs, functions, left, initialized, base, limit, admission, init, post, heap, _⟩ :=
-        numeric_entry checked hpub sourceLookup encoded arity exported' region readable
-      obtain ⟨den, balance, represented, compatible⟩ :=
-        numeric_inputs (P := f.cfg) pairs encoded
-      have simulation := public_entry_eval_sim admission hpub sourceLookup den
-        (numeric_selectOwned_balance _ numbers balance)
-        (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
-        (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
-        represented (entry_of_export admission.rawOk exported') compatible
-        (by simpa only [Own.litArgs, List.length_map] using arity)
-        (heap.numeric_selectOwned _ numbers)
-      have observed := simulation.map_right fun output =>
-        entry.observe model.fuel output.1 output.2
-      refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
-      · rintro logical observation ⟨output, retained, rfl⟩
-        obtain ⟨returned, rfl⟩ := retained
-        exact returned_view_arr returned entry rfl
-      · intro clock
-        simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
-        rw [init clock, Result.bind_ok]
-    | true =>
-      simp only [↓reduceIte]
-      have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
-          f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-        simpa [Cfg.Rc.Public.lowerUnified, harr] using hlow
-      obtain ⟨_, pairs, functions, admission, _⟩ := ArrCodeAdmission.of_public harrPub
-      obtain ⟨left, initialized, base, limit, init, _, emptyHeap⟩ :=
-        arr_public_init_heap harrPub pairs (budget := model.budget) region readable
-      obtain ⟨den, balance, represented, compatible⟩ :=
-        numeric_inputs (P := f.cfg) pairs encoded
-      have arrCompat : ∀ v ∈ Own.litArgs numbers, ArrValueCtorOk (arrTablesOf f.cfg pairs) v := by
-        intro v hv
-        obtain ⟨n, _, rfl⟩ := List.mem_map.mp hv
-        trivial
-      have hselMem : ∀ (bs : List Bool) (vs : List Own.RVal) (v : Own.RVal),
-          v ∈ Own.Plain.selectOwnedVals bs vs → v ∈ vs := by
-        intro bs
-        induction bs with
-        | nil => intro vs v hv; simpa [Own.Plain.selectOwnedVals] using hv
-        | cons b bs ih =>
-          intro vs v hv
-          cases vs with
-          | nil => cases hv
-          | cons u us =>
-            cases b with
-            | true => exact List.mem_cons_of_mem _ (ih us v hv)
-            | false =>
-              rcases List.mem_cons.mp hv with rfl | hv'
-              · exact List.mem_cons_self
-              · exact List.mem_cons_of_mem _ (ih us v hv')
-      have hselNonLoc : ∀ v ∈ Own.Plain.selectOwnedVals (f.own.borrows.getD fn []) (Own.litArgs numbers),
-          ∀ l, v ≠ .loc l := by
-        intro v hv l
-        have hm : v ∈ Own.litArgs numbers := hselMem _ _ v hv
-        obtain ⟨n, _, rfl⟩ := List.mem_map.mp hm
-        intro h; cases h
-      have heap := arrHeapState_numeric_roots emptyHeap _ hselNonLoc
-      have simulation := arr_public_entry_eval_sim admission harrPub exported sourceLookup den
-        (numeric_selectOwned_balance _ numbers balance)
-        (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
-        (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
-        represented arrCompat
-        (fun v hv => by obtain ⟨n, _, rfl⟩ := List.mem_map.mp hv; exact .atom rfl rfl)
-        (by simpa only [Own.litArgs, List.length_map] using arity)
-        heap
-      have observed := simulation.map_right fun output =>
-        entry.observe model.fuel output.1 output.2
-      refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
-      · rintro logical observation ⟨output, retained, rfl⟩
-        obtain ⟨returned, rfl⟩ := retained
-        exact arrReturned_view returned entry rfl
-      · intro clock
-        simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
-        rw [init clock, Result.bind_ok]
+    have harrPub := horig
+    obtain ⟨_, pairs, functions, admission, _⟩ := ArrCodeAdmission.of_public harrPub
+    obtain ⟨left, initialized, base, limit, init, _, emptyHeap⟩ :=
+      arr_public_init_heap harrPub pairs (budget := model.budget) region readable
+    obtain ⟨den, balance, represented, compatible⟩ :=
+      numeric_inputs (P := f.cfg) pairs encoded
+    have arrCompat : ∀ v ∈ Own.litArgs numbers, ArrValueCtorOk (arrTablesOf f.cfg pairs) v := by
+      intro v hv
+      obtain ⟨n, _, rfl⟩ := List.mem_map.mp hv
+      trivial
+    have hselMem : ∀ (bs : List Bool) (vs : List Own.RVal) (v : Own.RVal),
+        v ∈ Own.Plain.selectOwnedVals bs vs → v ∈ vs := by
+      intro bs
+      induction bs with
+      | nil => intro vs v hv; simpa [Own.Plain.selectOwnedVals] using hv
+      | cons b bs ih =>
+        intro vs v hv
+        cases vs with
+        | nil => cases hv
+        | cons u us =>
+          cases b with
+          | true => exact List.mem_cons_of_mem _ (ih us v hv)
+          | false =>
+            rcases List.mem_cons.mp hv with rfl | hv'
+            · exact List.mem_cons_self
+            · exact List.mem_cons_of_mem _ (ih us v hv')
+    have hselNonLoc : ∀ v ∈ Own.Plain.selectOwnedVals (f.own.borrows.getD fn []) (Own.litArgs numbers),
+        ∀ l, v ≠ .loc l := by
+      intro v hv l
+      have hm : v ∈ Own.litArgs numbers := hselMem _ _ v hv
+      obtain ⟨n, _, rfl⟩ := List.mem_map.mp hm
+      intro h; cases h
+    have heap := arrHeapState_numeric_roots emptyHeap _ hselNonLoc
+    have simulation := arr_public_entry_eval_sim admission harrPub exported sourceLookup den
+      (numeric_selectOwned_balance _ numbers balance)
+      (fun v hv => numeric_selectBorrowed_reachable {} _ _ numbers v hv)
+      (fun v hv => numeric_selectUnique_uniq f.fir.ctors {} _ _ _ _ numbers v hv)
+      represented arrCompat
+      (fun v hv => by obtain ⟨n, _, rfl⟩ := List.mem_map.mp hv; exact .atom rfl rfl)
+      (by simpa only [Own.litArgs, List.length_map] using arity)
+      heap
+    have observed := simulation.map_right fun output =>
+      entry.observe model.fuel output.1 output.2
+    refine Sim.ofEq (observed.mono ?_) (fun _ => rfl) ?_
+    · rintro logical observation ⟨output, retained, rfl⟩
+      obtain ⟨returned, rfl⟩ := retained
+      exact arrReturned_view returned entry rfl
+    · intro clock
+      simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded,
+        runFrontUnified_eval_init accepted horig, runFrontUnified_eval_export accepted horig exported]
+      rw [init clock, Result.bind_ok]
 
 theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
     (region : Rt.Proof.RegionOk model.ctx model.size)
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (input : Nat × List Nat) :
-    Sim (ViewedArrFirRel f input.1) (unifiedEntryClock f)
+    Sim (ViewedArrFirRel f input.1) (unifiedEntryClock original)
       (Fir.firRun f.fir input) ((f.loaded model).run input) := by
   obtain ⟨root, numbers⟩ := input
-  change Sim (ViewedArrFirRel f root) (unifiedEntryClock f) (Fir.firRun f.fir (root, numbers))
+  change Sim (ViewedArrFirRel f root) (unifiedEntryClock original) (Fir.firRun f.fir (root, numbers))
     (fun clock => Rt.Loaded.run (f.loaded model) (root, numbers) clock)
-  obtain ⟨_, _, _, _, _, _, checked, _, _⟩ := runFrontUnified_spec accepted
-  have basic := (Cfg.Rc.checkScopedProgram_parts checked).1
+  obtain ⟨_, _, _, _, _, hgen, checked, _, _⟩ := runFrontUnified_spec accepted
   unfold Fir.firRun
   cases rootLookup : f.fir.exports[root]? with
   | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
@@ -883,9 +1145,9 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
     cases sourceLookup : f.fir.fun? fn with
     | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
     | some source =>
-      have range := Cfg.Rc.checked_source_dense checked sourceLookup
+      have range := Cfg.Rc.checkScopedProgramAuto_dense checked sourceLookup
       obtain ⟨target, table, targetLookup, _, actual, body, actualLookup, _, lowering, _, _⟩ :=
-        Cfg.Rc.checked_entry basic range
+        Cfg.Rc.generate_entry hgen range
       have same : actual = source := Option.some.inj (actualLookup.symm.trans sourceLookup)
       subst actual
       have mapped : (f.lowered.roots[root]?).map Prod.fst = some fn := by
@@ -902,7 +1164,7 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
       simp only [Rt.Loaded.run, entry]
       by_cases exactArity : numbers.length = source.params.length
       · simp only [Sem.entryRun, exactArity, ↓reduceIte]
-        exact loaded_call_sim_unified accepted region readable root fn sourceLookup
+        exact loaded_call_sim_unified accepted horig region readable root fn sourceLookup
           (List.mem_of_getElem? rootLookup) numbers exactArity
       · by_cases underapplied : numbers.length < source.params.length
         · simp only [Sem.entryRun, exactArity, underapplied, ↓reduceIte]
@@ -910,11 +1172,11 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
           · simp only [empty, ↓reduceIte]
             exact Sim.okConst (erased_view_arr f root)
           · simp only [empty, ↓reduceIte]
-            exact Sim.laterConst (f := unifiedEntryClock f) (erased_view_arr f root)
-              (fun k h => absurd h (Nat.ne_of_gt (unifiedEntryClock_pos f k)))
+            exact Sim.laterConst (f := unifiedEntryClock original) (erased_view_arr f root)
+              (fun k h => absurd h (Nat.ne_of_gt (unifiedEntryClock_pos original k)))
         · simp only [Sem.entryRun, exactArity, underapplied, ↓reduceIte]
           exact Sim.bindStuck (g := fun _ _ => .stuck)
-            (loaded_call_sim_unified accepted region readable root fn sourceLookup
+            (loaded_call_sim_unified accepted horig region readable root fn sourceLookup
               (List.mem_of_getElem? rootLookup)
               (numbers.take source.params.length) (by simp only [List.length_take]; omega))
             (fun _ _ _ => rfl)
@@ -925,9 +1187,10 @@ theorem loaded_run_refines_unified {cfg : Config} {P : Src.Program} {cert : Cert
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (input : Nat × List Nat) :
     Sem.Behaviour.Refines (ViewedArrFirRel f input.1)
-      (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input) :=
-  Sem.Sim.refines (Lang.mono f.fir input) (Lang.mono (f.loaded model) input)
-    (loaded_run_sim_unified accepted region readable input)
+      (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input) := by
+  obtain ⟨original, horig, _⟩ := runFrontUnified_original accepted
+  exact Sem.Sim.refines (Lang.mono f.fir input) (Lang.mono (f.loaded model) input)
+    (loaded_run_sim_unified accepted horig region readable input)
 
 theorem front_refines_lir_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
@@ -935,6 +1198,17 @@ theorem front_refines_lir_unified {cfg : Config} {P : Src.Program} {cert : Cert}
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size) :
     Sem.RefinesOn (f.Covered cert) f.source (f.loaded model) :=
   source_view_refines_of_fir_unified accepted model
+    (loaded_run_refines_unified accepted region readable)
+
+/-- `front_refines_lir_unified` for any source program `s` that the front's erased program
+refines, viewed through the front's view. -/
+theorem front_refines_lir_unified_of {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {model : Rt.Model} (region : Rt.Proof.RegionOk model.ctx model.size)
+    (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
+    {S : Type} [Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s f.lam) :
+    Sem.RefinesOn (f.Covered cert) (⟨s, f.view⟩ : Sem.Viewed S) (f.loaded model) :=
+  source_view_refines_of_fir_unified_of accepted model s hS
     (loaded_run_refines_unified accepted region readable)
 
 end UnifiedLoaded
@@ -951,7 +1225,7 @@ def emittedConfigUnified (cfg : Config) (f : Front) (c : Recheck.Cert) : Backend
 theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) :
     runFrontUnified cfg P c ll = .ok a.front ∧ ∃ xv : Xv.VProgram, ∃ xl : Xv.LProgram,
-      Xv.Select.select a.front.lowered.program = .ok xv ∧
+      Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv ∧
       Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl ∧
       Backend.emit xl (emittedConfigUnified cfg a.front c.base) = .ok a.backend ∧
       Backend.SymbolsApart a.backend := by
@@ -961,7 +1235,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
   | ok f =>
     rw [hf] at accepted
     simp only [bind, Except.bind, Except.mapError] at accepted
-    cases hs : Xv.Select.select f.lowered.program with
+    cases hs : Xv.Select.selectFor cfg.isa f.lowered.program with
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
@@ -1025,7 +1299,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
 theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
-    (selected : Xv.Select.select a.front.lowered.program = .ok xv)
+    (selected : Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv)
     (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl)
     {r fn : Nat} {symbol : String} (root : a.front.lowered.roots[r]? = some (fn, symbol)) :
     ∃ xf, xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport symbol ∧
@@ -1039,7 +1313,7 @@ theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
     exact List.mem_map.mpr ⟨(fn, symbol), List.mem_of_getElem? root, rfl⟩
   obtain ⟨fd, function, fdLookup, functionLookup, convention, params, notInit, notDrop⟩ :=
     unified_public_root hlow root (runFrontUnified_exports_lt front fn member)
-  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated functionLookup
+  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_funcFor selected validated functionLookup
   refine ⟨xf, xfLookup, xfConv.trans convention, ?_, notInit, notDrop, ?_⟩
   · rw [xfParams, params]; simp [Recheck.cfgParams, fdLookup]
   · simp [emittedConfigUnified, Front.reps, Cfg.Rc.Public.Lowered.reps,
@@ -1048,35 +1322,33 @@ theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
 theorem runUnified_init {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
-    (selected : Xv.Select.select a.front.lowered.program = .ok xv)
+    (selected : Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv)
     (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl) :
     ∃ xf, xl.funcs[a.front.lowered.init]? = some xf ∧
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 ∧
       (emittedConfigUnified cfg a.front c.base).reps a.front.lowered.init = some [.word, .word] := by
   have hlow := (runFrontUnified_spec (runUnified_parts accepted).1).2.2.2.2.2.2.2.2
   obtain ⟨function, lookup, convention, params, notDrop⟩ := unified_public_init hlow
-  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated lookup
+  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_funcFor selected validated lookup
   refine ⟨xf, xfLookup, xfConv.trans convention, xfParams.trans params, ?_⟩
   simp [emittedConfigUnified, Front.reps, Cfg.Rc.Public.Lowered.reps, Rt.Lowered.reps, notDrop]
 
 theorem unified_init_heap {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered)
+    (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered)
     {size budget context : Lir.Word} {memory : X86.Memory}
     (region : Rt.Proof.RegionOk context size) (readable : Rt.Proof.LirRegion memory context size) :
     ∃ left initialized,
       (∀ clock, Lir.eval { lowered.runtime.program with main := lowered.runtime.init }
         clock [size, budget] memory context = .ok ([left], initialized)) ∧
       Rt.Proof.InitPost context budget memory initialized := by
-  unfold Cfg.Rc.Public.lowerUnified at accepted
-  split at accepted
-  · obtain ⟨left, initialized, _, _, hinit, hpost, _⟩ :=
-      arr_public_init_heap accepted [] (budget := budget) region readable
-    exact ⟨left, initialized, hinit, hpost⟩
-  · obtain ⟨left, initialized, _, _, hinit, hpost, _⟩ :=
-      Cfg.Rc.Public.Spec.initialize_heap accepted [] (budget := budget) region readable
-    exact ⟨left, initialized, hinit, hpost⟩
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  obtain ⟨left, initialized, _, _, hinit, hpost, _⟩ :=
+    arr_public_init_heap horig [] (budget := budget) region readable
+  obtain ⟨function, hfun, hconv, _, _⟩ := arr_public_init horig
+  exact ⟨left, initialized, fun clock =>
+    (Cfg.Rc.Public.Lowered.stub_eval_sysvExport hfun hconv clock _ _ _).trans (hinit clock), hpost⟩
 
 private theorem rootsOf_finalConfig_unified (cfg : Config) (f : Front)
     (rows : List (Nat × (Ixon.Address × Src.CId) × Fir.FunId × (Lir.FunId × String))) :
@@ -1102,7 +1374,7 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
   | ok f =>
     rw [hf] at accepted
     simp only [bind, Except.bind, Except.mapError] at accepted
-    cases hs : Xv.Select.select f.lowered.program with
+    cases hs : Xv.Select.selectFor cfg.isa f.lowered.program with
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
@@ -1177,7 +1449,7 @@ theorem call_sim_linked_unified_at {cfg : Config} {P : Src.Program} {c : Cert} {
     {s : Driver.Site} (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = cfgParams a.front.cfg.base fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => (a.front.loaded (model D)).call (entryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (rootOf a r fn sym) ns k) := by
   obtain ⟨hf, xv, xl, hs, hv, he, hapart⟩ := runUnified_parts h
@@ -1207,7 +1479,7 @@ theorem call_sim_linked_unified_at {cfg : Config} {P : Src.Program} {c : Cert} {
         show Xv.Stacking.Proof.ArgsFit (mainReps { xl with main := a.front.lowered.init } bcfg.reps) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, show bcfg.reps a.front.lowered.init = some [.word, .word] from initReps, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
+  have hsim₀ := Backend.call_sim_exportFor hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
     D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.front.lowered.program with main := a.front.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := hinit
@@ -1250,7 +1522,7 @@ theorem call_sim_linked_unified_at {cfg : Config} {P : Src.Program} {c : Cert} {
       { toEntryBase := hbase wv m hl
         args := by rw [hreps, X86.Driver.wrapperArgs_nat hlen5, hwsEq]
         fit := by rw [hreps]; exact (X86.Driver.argsFit_nat hlen5 (fun n hn => by have := hlt n hn; omega) _).2 hlt }
-    have hsim₁ := (Backend.call_sim_export hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
+    have hsim₁ := (Backend.call_sim_exportFor hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
       (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
         (P := fun v => Lir.SamePerms mem' v.2) fun k v hk => Lir.eval_perms hk
     refine hsim₁.map_eq fun v w hvw => ?_
@@ -1305,7 +1577,7 @@ theorem back_refinesUnified_at {cfg : Config} {P : Src.Program} {c : Cert} {ll :
     (hD : D.Ok a.backend.encoded.text.size)
     {s : Driver.Site} (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (k + 1), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (2 * k + 1), ?_⟩
   show Sim Eq _ ((a.front.loaded (model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (model D)).entries[r]? = (a.front.lowered.roots[r]?).map fun p => entryOf a r p.1 := by
@@ -1355,6 +1627,17 @@ theorem object_refinesUnified (accepted : runUnified cfg P cert ll = .ok artifac
     Sem.RefinesOn (artifact.front.Covered cert) artifact.front.source (artifact.linked driver) :=
   (front_refines_lir_unified (runUnified_parts accepted).1 (model := Recheck.model driver)
     (X86.Driver.regionOk valid) (X86.Driver.lirRegion valid)).trans_refines
+    (back_refinesUnified accepted valid)
+
+/-- `object_refinesUnified` for any source program `s` that the front's erased program refines,
+viewed through the front's view. -/
+theorem object_refinesUnified_of (accepted : runUnified cfg P cert ll = .ok artifact)
+    (driver : X86.Driver) (valid : driver.Ok artifact.backend.encoded.text.size)
+    {S : Type} [Lang (Nat × List Nat) S] (s : S) (hS : Sem.Refines s artifact.front.lam) :
+    Sem.RefinesOn (artifact.front.Covered cert) (⟨s, artifact.front.view⟩ : Sem.Viewed S)
+      (artifact.linked driver) :=
+  (front_refines_lir_unified_of (runUnified_parts accepted).1 (model := Recheck.model driver)
+    (X86.Driver.regionOk valid) (X86.Driver.lirRegion valid) s hS).trans_refines
     (back_refinesUnified accepted valid)
 
 theorem object_refinesUnified_traced (accepted : runUnified cfg P cert ll = .ok artifact)

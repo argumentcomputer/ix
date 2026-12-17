@@ -501,13 +501,16 @@ theorem zip_cellWrite_of {core : Core} {l : Loc} (hl : l.isCell = true) {m : Mem
 
 /-- The stacked row writes each cell definition's eight bytes. -/
 theorem zip_write_of_def {core : Core} {l : Loc} (hl : l.isCell = true) {m : MemAddr} (hm : c.cell l = .ok m) :
-    ∀ {L : List (Bound Loc)} {S : List Slot} {xs₁ xs₂ : List Arg}, Zip4 (PosOk c LB) L S xs₁ xs₂ →
+    ∀ {L : List (Bound Loc)} {S : List Slot} {xs₁ xs₂ : List Arg},
+      Zip4 (PosOk c LB) L S xs₁ xs₂ → (∀ s ∈ S, s.vec = false) →
       l ∈ L.flatMap Bound.defs → (⟨m.eval core, 8⟩ : Access) ∈ slotWrites core S xs₂
-  | _, _, _, _, .nil, h => by simp at h
-  | _, _, _, _, .cons (a := b) (b := s) (d := a₂) (as := L) (bs := S) (ds := xs₂) ⟨hp, hb, hr, hpl⟩ t, h => by
+  | _, _, _, _, .nil, _, h => by simp at h
+  | _, _, _, _, .cons (a := b) (b := s) (d := a₂) (as := L) (bs := S) (ds := xs₂) ⟨hp, hb, hr, hpl⟩ t, hnv, h => by
+      have hv0 : s.vec = false := hnv s List.mem_cons_self
+      have hnvs : ∀ s' ∈ S, s'.vec = false := fun s' hs' => hnv s' (List.mem_cons_of_mem _ hs')
       have hcons : slotWrites core (s :: S) (a₂ :: xs₂) =
-          (if s.role.writes then a₂.access core s.width else []) ++ slotWrites core S xs₂ := by
-        obtain ⟨kinds, width, role⟩ := s
+          (if s.role.writes then a₂.accessBytes core s.bytes else []) ++ slotWrites core S xs₂ := by
+        obtain ⟨kinds, width, role, vec⟩ := s
         cases role <;> rfl
       rw [hcons, List.mem_append]
       rw [List.flatMap_cons, List.mem_append] at h
@@ -520,8 +523,8 @@ theorem zip_write_of_def {core : Core} {l : Loc} (hl : l.isCell = true) {m : Mem
         · subst h
           rw [hm] at hm'
           cases hm'
-          simp [hw, hw64 hw, Arg.access, Width.bytes]
-      · exact .inr (zip_write_of_def hl hm t h)
+          simp [hw, hw64 hw, Arg.accessBytes, Slot.bytes, hv0, Width.bytes]
+      · exact .inr (zip_write_of_def hl hm t hnvs h)
 
 /-- A cell the stacked row reads is one of its uses. -/
 theorem zip_cellArg {core : Core} {a : Word} {r : GPR} :
@@ -871,8 +874,8 @@ theorem part_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).leng
         (⟨m.eval c₂, 8⟩ : Access) ∈ Op.writes o xs₂ c₂) ∧
       (desc o).stack = .none := by
   simp only [rowShape, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
-    Bool.or_eq_true] at hshape
-  obtain ⟨⟨⟨⟨hstack, hwide⟩, hmem⟩, hdist⟩, -⟩ := hshape
+    Bool.or_eq_true, Option.isNone_iff_eq_none] at hshape
+  obtain ⟨⟨⟨⟨⟨hstack, hvec⟩, hwide⟩, hmem⟩, hdist⟩, -⟩ := hshape
   obtain ⟨bs₁, bs₂, rfl, hs₁, hs₂, hrole⟩ := bindRow_shape hbind
   have hfilt := filter_isSlot hs₁ hs₂
   rw [hfilt] at hx₂
@@ -917,7 +920,7 @@ theorem part_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).leng
     exact nodup_map_on (fun x hx y hy e => Xl.placeL_inj hcells (hdefsLoc x hx) (hdefsLoc y hy) e)
       (distinctLocs_nodup hdist)
   have hone : memCount xs₂ ≤ 1 := by rw [memCount_eq]; exact hmem
-  obtain ⟨c₂', h₂, out⟩ := exec_rel hstack hin hargs himp hnd hone h
+  obtain ⟨c₂', h₂, out⟩ := exec_rel hstack hvec hin hargs himp hnd hone h
   refine ⟨c₂', h₂, out, fun r => ?_, fun r => ?_, fun a r hc => ?_, fun l hl hc => ?_,
     fun a r hc => ?_, fun l hl hc m hm => ?_, hstack⟩
   · rw [rowWrites, zip_slotWrites₂ hcells hz, hI₁, List.mem_append, List.flatMap_append, List.mem_append,
@@ -951,7 +954,7 @@ theorem part_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).leng
   · rw [List.flatMap_append, List.mem_append] at hl
     simp only [Op.writes, Op.pushes, hstack, List.nil_append]
     rcases hl with hl | hl
-    · exact zip_write_of_def hcells hc hm hz hl
+    · exact zip_write_of_def hcells hc hm hz (fun s hs => by simpa using List.all_eq_true.1 (o.scalar_noVec hvec) s hs) hl
     · obtain ⟨r, rfl⟩ := hI₂ l hl
       simp [Loc.isCell] at hc
 
@@ -961,7 +964,7 @@ theorem uses_agree {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB).le
     {regs : Xl.Regs} {fr : Xl.Frame} {mem : Memory} {ctx : Word} {core : Core} (ha : Agree c regs fr mem ctx core)
     {z : List GPR} (hz : ∀ r ∈ z, r ∈ xlNamed LB) (hres : (xlNamed LB).all (!Xl.reserved ·) = true)
     {u : Loc} (hu : u ∈ xlLocs LB) (hzu : ∀ r, u = .reg r → r ∉ z) {v : Word} (hv : Xl.read regs fr u = some v) :
-    LocAgree c LB ⟨Xl.rowRegisters regs fr ctx (xlTable LB) z, mem⟩ core u := by
+    LocAgree c LB { registers := Xl.rowRegisters regs fr ctx (xlTable LB) z, memory := mem } core u := by
   have hres' : ∀ r, u = .reg r → Xl.reserved r = false := fun r e => by
     subst e
     have := List.all_eq_true.1 hres r (Xl.mem_xlNamed.2 hu)
@@ -1016,7 +1019,7 @@ theorem op_sim {c : FnCtx} {o : Op} {defs : List Loc} {args : List (XArg Loc)} {
     simp only [rowShape, Bool.and_eq_true, Bool.or_eq_true, Bool.false_eq_true, false_or,
       Bool.not_eq_true', List.any_eq_false] at hshape'
     have hnn := hshape'.2
-    have huse : ∀ u ∈ bs.flatMap Bound.uses, LocAgree c bs ⟨Xl.rowRegisters regs fr ctx (xlTable bs) [], mem⟩ core u :=
+    have huse : ∀ u ∈ bs.flatMap Bound.uses, LocAgree c bs { registers := Xl.rowRegisters regs fr ctx (xlTable bs) [], memory := mem } core u :=
       fun u hu => by
         have hl : u ∈ xlLocs bs := by
           obtain ⟨b, hb, hu⟩ := List.mem_flatMap.1 hu

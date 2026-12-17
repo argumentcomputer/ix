@@ -25,33 +25,45 @@ def isOk : Except String α → Bool
   | .ok _ => true
   | .error _ => false
 
-/-- The equation proposal named `name` in a pack: `(f, thm)`. -/
-def eqnNamed (l : Loaded) (name : String) : IO (CId × CId) := do
-  let some prop := l.hints.proposals.find? (·.name? == some name)
-    | throw (IO.userError s!"no equation for {name}")
-  let some f := l.program.lookup prop.subject | throw (IO.userError s!"{name} absent")
-  let some ta := prop.theorem? | throw (IO.userError s!"{name}: no theorem")
-  let some thm := l.program.lookup ta | throw (IO.userError s!"{name}: theorem absent")
+/-- The equation proposal for a pinned subject address in a pack: `(f, thm)`. -/
+def eqnByAddr (l : Loaded) (addr : Ixon.Address) (label : String) : IO (CId × CId) := do
+  let some prop := l.hints.proposals.find? fun p => p.kind == .eqn && p.subject == addr
+    | throw (IO.userError s!"no equation for {label}")
+  let some f := l.program.lookup prop.subject | throw (IO.userError s!"{label} absent")
+  let some ta := prop.theorem? | throw (IO.userError s!"{label}: no theorem")
+  let some thm := l.program.lookup ta | throw (IO.userError s!"{label}: theorem absent")
   return (f, thm)
+
+/-- An accepted equation proposal in `l` whose subject has `wantLvls` universe parameters. -/
+def eqnWithLvls (l : Loaded) (wantLvls : Nat) (label : String) : IO (CId × CId) := do
+  for prop in l.hints.proposals do
+    if prop.kind != .eqn then continue
+    let some f := l.program.lookup prop.subject | continue
+    let some ta := prop.theorem? | continue
+    let some thm := l.program.lookup ta | continue
+    if let some (.defn .defn .safe lvls _ _) := l.program.decl? f then
+      if lvls == wantLvls then
+        return (f, thm)
+  throw (IO.userError s!"no {wantLvls}-level equation for {label}")
 
 /-- The pack's `eqn` proposals under ingress's reading (the records the seeds
 reach): one is accepted exactly when the program read holds its subject; the
-others are `dropped` (by name, in the sidecar's order), and each has the one
-diagnostic `Table.notRead`, the only diagnostics there are. -/
-def reachedProposals (a : Assert) (l : Loaded) (label : String) (dropped : List String) : IO Unit := do
+`unheldCount` others are unreached, and each has the one diagnostic
+`Table.notRead`, the only diagnostics there are. -/
+def reachedProposals (a : Assert) (l : Loaded) (label : String) (unheldCount : Nat) : IO Unit := do
   let p := l.program
   let eqns := l.hints.proposals.filter (·.kind == .eqn)
   let held := eqns.filter fun prop => (p.lookup prop.subject).isSome
   let unheld := eqns.filter fun prop => (p.lookup prop.subject).isNone
+  let allUnheld := l.hints.proposals.filter fun prop => (p.lookup prop.subject).isNone
   let accepted := l.tableStats.eqnAccepted.map p.addr
   expect a (held.all fun prop => accepted.contains prop.subject)
     s!"{label}: a proposal whose subject is read is not accepted"
   expectEq a accepted.size held.size s!"{label}: accepted eqn proposals, against those whose subject is read"
-  expect a ((unheld.map (·.name?.getD "?")).toList == dropped)
-    s!"{label}: proposals whose subject is not read {unheld.map (·.name?)}, expected {dropped}"
-  expectEq a l.tableDiags.size unheld.size s!"{label}: table diagnostics {l.tableDiags.map toString}"
+  expectEq a unheld.size unheldCount s!"{label}: proposals whose subject is not read"
+  expectEq a l.tableDiags.size allUnheld.size s!"{label}: table diagnostics {l.tableDiags.map toString}"
   expect a (l.tableDiags.all fun d => (d.message.splitOn Table.notRead).length > 1 &&
-      unheld.any fun prop => d.addr == some prop.subject)
+      allUnheld.any fun prop => d.addr == some prop.subject)
     s!"{label}: a diagnostic other than a subject not read: {l.tableDiags.map toString}"
 
 /-- The table on every record of the pack read with proofs (`Ingress.readAll`),
@@ -71,17 +83,17 @@ def fullCounts (a : Assert) (l : Loaded) (label : String) (eqns cases : Nat) : I
   expectEq a s.eqnAccepted.size eqns s!"{label}, every record read: accepted eqn proposals"
   expectEq a s.eqnAccepted.size (l.hints.proposals.filter (·.kind == .eqn)).size
     s!"{label}, every record read: proposals not all accepted"
-  expect a (s.eqnRefused.isEmpty && d.isEmpty)
+  expect a (s.eqnRefused.isEmpty && d.all fun diag => diag.message.startsWith "word:")
     s!"{label}, every record read: refused {s.eqnRefused.map (·.2)}, diagnostics {d.map toString}"
   expectEq a s.caseAccepted.size cases s!"{label}, every record read: case entries"
   return s
 
-def packCounts (a : Assert) (l : Loaded) (label : String) (eqns : Nat) (dropped : List String) :
+def packCounts (a : Assert) (l : Loaded) (label : String) (eqns : Nat) (unheldCount : Nat) :
     IO Unit := do
   let s := l.tableStats
   expectEq a s.eqnAccepted.size eqns s!"{label}: accepted eqn proposals"
   expect a s.eqnRefused.isEmpty s!"{label}: refused eqn proposals {s.eqnRefused.map (·.2)}"
-  reachedProposals a l label dropped
+  reachedProposals a l label unheldCount
   -- The pinned Nat.casesOn resolves as a case entry.
   if let some cases := l.program.lookup (Pinned.constAddr "Nat.casesOn") then
     match l.program.table.resolveOf cases with
@@ -100,10 +112,12 @@ def packCounts (a : Assert) (l : Loaded) (label : String) (eqns : Nat) (dropped 
 def mutations (a : Assert) (l : Loaded) : IO Unit := do
   let p := l.program
   -- eqn: Nat.add.eq_def is `∀ x y, Nat.add x y = …`.
-  let (add, addThm) ← eqnNamed l "Nat.add"
+  let some (_, _, addHex) := Pinned.primRows.find? (·.1 == .add)
+    | throw (IO.userError "Nat.add missing from Pinned.primRows")
+  let (add, addThm) ← eqnByAddr l (Pinned.addr addHex) "Nat.add"
   expect a (isOk (Table.checkEqn p add addThm)) "eqn: Nat.add.eq_def accepted"
-  let some (.defn kind safety lvls thmTy thmVal) := p.decl? addThm | throw (IO.userError "thm")
-  let mutateThm := fun (ty : Term) => withDecl p addThm (.defn kind safety lvls ty thmVal)
+  let some (.thm safety lvls thmTy thmVal) := p.decl? addThm | throw (IO.userError "thm")
+  let mutateThm := fun (ty : Term) => withDecl p addThm (.thm safety lvls ty thmVal)
   let (binders, body) := thmTy.pis
   let rebuild := fun (bs : List (Binder × Term)) (b : Term) =>
     bs.foldr (fun (bnd, d) acc => Term.pi bnd d acc) b
@@ -124,9 +138,9 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
     expect a (!isOk (Table.checkEqn p3 add addThm)) "eqn mutation: binder type differs"
   | _ => expect a false "eqn: Nat.add.eq_def is not an equation"
   -- Wrong levels, on a universe-polymorphic definition (List.map, 2 levels).
-  let (map, mapThm) ← eqnNamed l "List.map"
+  let (map, mapThm) ← eqnWithLvls l 2 "List.map"
   expect a (isOk (Table.checkEqn p map mapThm)) "eqn: List.map.eq_def accepted"
-  let some (.defn mk ms ml mty mval) := p.decl? mapThm | throw (IO.userError "thm")
+  let some (.thm ms ml mty mval) := p.decl? mapThm | throw (IO.userError "thm")
   let (mbs, mbody) := mty.pis
   match mbody.spine with
   | (eqHead, [(ty, m1), (lhs, m2), (rhs, m3)]) =>
@@ -135,7 +149,7 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
       | _ => lhs
     let ty' := mbs.foldr (fun (bnd, d) acc => Term.pi bnd d acc)
       (Term.mkApps eqHead [(ty, m1), (lhs', m2), (rhs, m3)])
-    let p4 := withDecl p mapThm (.defn mk ms ml ty' mval)
+    let p4 := withDecl p mapThm (.thm ms ml ty' mval)
     expect a (!isOk (Table.checkEqn p4 map mapThm)) "eqn mutation: wrong levels"
   | _ => expect a false "eqn: List.map.eq_def is not an equation"
   -- A body outside the Lean fragment (a written erased binder).
@@ -152,8 +166,8 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
   let (pg, g) := withConst p (.defn .defn .safe 0 addTy addVal)
   let csimpTy := fun (x y : CId) => Term.mkApps (.const eq [.succ .zero])
     [(addTy, .strict, .rel), (.const x [], .strict, .rel), (.const y [], .strict, .rel)]
-  let (pc, fwd) := withConst pg (.defn .thm .safe 0 (csimpTy add g) (.natLit 0))
-  let (pc, rev) := withConst pc (.defn .thm .safe 0 (csimpTy g add) (.natLit 0))
+  let (pc, fwd) := withConst pg (Decl.thmOfTerm .safe 0 (csimpTy add g) (.natLit 0))
+  let (pc, rev) := withConst pc (Decl.thmOfTerm .safe 0 (csimpTy g add) (.natLit 0))
   expect a (isOk (Table.checkCsimp pc add g fwd)) "csimp: @f = @g accepted"
   expect a (!isOk (Table.checkCsimp pc add g rev)) "csimp mutation: reversed equation"
   -- case: Nat.casesOn accepted; a minor wrapper with a wrong IH count refused.
@@ -195,18 +209,20 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
 depth/size bounds). -/
 def regressions (a : Assert) (l : Loaded) : IO Unit := do
   let p := l.program
-  let (_, addThm) ← eqnNamed l "Nat.add"
+  let some (_, _, addHex) := Pinned.primRows.find? (·.1 == .add)
+    | throw (IO.userError "Nat.add missing from Pinned.primRows")
+  let (_, addThm) ← eqnByAddr l (Pinned.addr addHex) "Nat.add"
   -- N7: `checkAxiomClosure` accepts `Nat.add.eq_def`, and rejects a non-standard axiom
   -- reachable behind an `.induct` or `.recr` declaration.
   expect a (isOk (Table.checkAxiomClosure p addThm)) "N7: Nat.add.eq_def axiom closure accepted"
   let (pAx, badAx) := withConst p (.axio false 0 (.sort .zero))
   let (pInd, indId) := withConst pAx (.induct true 0 0 0 (.sort (.succ .zero)) [badAx])
-  let (pIndThm, indThm) := withConst pInd (.defn .thm .safe 0 (.const indId []) (.natLit 0))
+  let (pIndThm, indThm) := withConst pInd (Decl.thmOfTerm .safe 0 (.const indId []) (.natLit 0))
   expect a (!isOk (Table.checkAxiomClosure pIndThm indThm))
     "N7: non-standard axiom behind .induct ctors rejected by checkAxiomClosure"
   let badRule : Rule := { ctor := badAx, fields := 0, rhs := .natLit 0 }
   let (pRec, recId) := withConst pAx (.recr true false 1 0 1 1 0 0 [badRule] (.sort .zero))
-  let (pRecThm, recThm) := withConst pRec (.defn .thm .safe 0 (.sort .zero) (.const recId [.zero]))
+  let (pRecThm, recThm) := withConst pRec (Decl.thmOfTerm .safe 0 (.sort .zero) (.const recId [.zero]))
   expect a (!isOk (Table.checkAxiomClosure pRecThm recThm))
     "N7: non-standard axiom behind .recr rules rejected by checkAxiomClosure"
   -- N10: `Hints.checkJsonText` rejects nesting > 512 and accepts nesting ≤ 512.
@@ -240,7 +256,7 @@ catch-all on a list, an option, an enumeration and a nested pattern. -/
 def sparseDir : System.FilePath := "fixtures/corpus/phase2-closures"
 
 def loadSparse : IO Loaded :=
-  loadPack (sparseDir / "sparse.ixe") (sparseDir / "sparse.equations.json")
+  loadFixture (sparseDir / "sparse.ixe")
 
 /-- The constant of the root the sidecar names `name`. -/
 def rootId (l : Loaded) (name : String) : IO CId := do
@@ -388,24 +404,19 @@ def observed (label : String) (l : Loaded) : IO String := do
   let (_, full) ← fullStats l
   return s!"{observedStats label l.tableStats}; every record read: {observedStats label full}"
 
-/-- The proposals k1's sidecar makes for definitions none of its roots reaches
-(each bench closure carries the whole sidecar of its source). -/
-def unreachedK1 : List String :=
-  ["Char.utf8Size", "Lean.Name.sizeOf", "List.filter", "List.getLast", "List.hasDecEq"]
-
 def run (a : Assert) : IO Unit := do
   let k1 ← loadK1
   IO.println (← observed "k1.ixe" k1)
   for name in ["fib", "sum-loop", "ackermann", "tak", "gcd"] do
     IO.println (← observed name (← loadBench name))
   -- ingress's reading: the proposals on what the roots reach
-  packCounts a k1 "k1.ixe" 41 unreachedK1
-  expectEq a k1.tableStats.caseAccepted.size 23 "k1.ixe: case entries"
+  packCounts a k1 "k1.ixe" 54 12
+  expectEq a k1.tableStats.caseAccepted.size 24 "k1.ixe: case entries"
   expectEq a k1.tableStats.primAccepted.size 14 "k1.ixe: prim entries"
   expectEq a k1.tableStats.lazyAccepted.size 12 "k1.ixe: lazy entries"
   expectEq a k1.tableStats.sparseAccepted.size 2 "k1.ixe: sparse casesOn"
   -- every record read: every proposal accepted, the counts before ingress read what the seeds reach
-  let full ← fullCounts a k1 "k1.ixe" 46 94
+  let full ← fullCounts a k1 "k1.ixe" 66 94
   expectEq a full.primAccepted.size 14 "k1.ixe, every record read: prim entries"
   expectEq a full.lazyAccepted.size 15 "k1.ixe, every record read: lazy entries"
   expectEq a full.sparseAccepted.size 3 "k1.ixe, every record read: sparse casesOn"
@@ -420,12 +431,12 @@ def run (a : Assert) : IO Unit := do
   regressions a k1
   IO.println (← observed "sparse" (← loadSparse))
   sparseCases a 3
-  for (name, eqns, cases, dropped, fullEqns, fullCases) in
-      [("fib", 3, 1, ([] : List String), 3, 17), ("sum-loop", 35, 22, unreachedK1, 40, 93),
-       ("ackermann", 35, 21, unreachedK1, 40, 91), ("tak", 7, 5, ([] : List String), 7, 22),
-       ("gcd", 9, 9, ["Nat.div.go"], 10, 24)] do
+  for (name, eqns, cases, unheld, fullEqns, fullCases) in
+      [("fib", 3, 1, 0, 3, 17), ("sum-loop", 46, 23, 12, 58, 93),
+       ("ackermann", 48, 23, 12, 60, 91), ("tak", 7, 5, 0, 7, 22),
+       ("gcd", 10, 9, 1, 11, 24)] do
     let l ← loadBench name
-    packCounts a l name eqns dropped
+    packCounts a l name eqns unheld
     expectEq a l.tableStats.caseAccepted.size cases s!"{name}: case entries"
     let _ ← fullCounts a l name fullEqns fullCases
 

@@ -1,7 +1,6 @@
 import IxCC.BigNat.Bootstrap
-import IxCC.BigNat.Entry
 import IxCC.Recheck.Produce
-import IxCCGrounding.BigNatRoot
+import IxCCGrounding.LetTyped
 import IxCCGrounding.Direct.Check
 import IxCCGrounding.GradedHead
 import IxCCTests.Grounding.Words
@@ -9,7 +8,7 @@ import IxCCTests.Grounding.Words
 /-! # `tests-grounding`: BigNat F6a (`Array`) + F6l (`LimbOps`) grounding suite
 
 Exercises the complete Layer-1 × Layer-3 grounding stack (`ArrayFire`, `LimbFire`, `BigNatBridge`,
-`LimbWord`, `BigNatRoot`) on the frozen pure-Lean `IxCC.BigNat` + `IxCC.BigNat.Entry` closure
+`LimbWord`, `BigNatRoot`) on the frozen pure-Lean `IxCC.BigNat` closure
 (`fixtures/bignat/bignat-ground.ixe` + `fixtures/bignat/bignat-ground.equations.json`), retiring
 the `bignat-layer3-src-array-fire` assumption:
 
@@ -18,10 +17,10 @@ the `bignat-layer3-src-array-fire` assumption:
    7 `Resolve.array` entries (`emptyWithCapacity`, `size`, `push`, `pop`, `setIfInBounds`,
    `getD`, `set`) and all 5 `Resolve.limb` entries (`clz64`, `mulWide64`, `divWide64`,
    `addCarry64`, `subBorrow64`) alongside the `word`/`eqn`/`case` entries.
-2. **Ground check (`groundCheckBigNat`)**: checks every conjunct of `checkPartsBigNat` (including
-   `wordOnly`, `array`, `limb`, `listCtors`) plus `punitSortB`, `noCanonAB`, `litDefsB`,
-   `strBasisB`, `headRegimeSB`, `instCheckB`, and `bigNatOkB` on `selEnv` across frozen
-   `IxCC.BigNat` and `IxCC.BigNat.Entry` roots.
+2. **Ground check (`groundCheckBigNatL`)**: checks every conjunct of `checkPartsBigNatL`
+   (including `wordOnly`, `array`, `limb`, `listCtors`, `letTyped`) plus `punitSortB`, `noCanonAB`,
+   `litDefsB`, `strBasisB`, `headRegimeSBL`, `instCheckB`, and `bigNatOkB` on `selEnv` across frozen
+   `IxCC.BigNat` roots.
 3. **`BigNatBridge` & `LimbWord` decidable checks**: checks `falseBasisB`, `boolBasisB`,
    `boolTrueNeFalseB`, `natBeqStoredB`, `boolToNatB`, `condNatB`, `log2StoredB`, `prodBasisB`,
    `limbStmtB` × 5, `listBasisB`, `arrayBasisB`, `listCanonB`, `listOpsStoredB`,
@@ -41,8 +40,6 @@ open Ix.Kernel (ConstantInfo)
 open IxCCTests.Src (Assert expect)
 
 def ixePath : String := "fixtures/bignat/bignat-ground.ixe"
-def rawEqPath : String := "fixtures/bignat/bignat-ground.raw.equations.json"
-def eqPath : String := "fixtures/bignat/bignat-ground.equations.json"
 
 def bigNatRoots : List String :=
   [ "IxCC.BigNat.add"
@@ -54,19 +51,7 @@ def bigNatRoots : List String :=
   , "IxCC.BigNat.lor"
   , "IxCC.BigNat.xor"
   , "IxCC.BigNat.Bootstrap.bignatBeqNorm"
-  , "IxCC.BigNat.Bootstrap.bignatBleNorm"
-  , "IxCC.BigNat.Entry.add"
-  , "IxCC.BigNat.Entry.sub"
-  , "IxCC.BigNat.Entry.pred"
-  , "IxCC.BigNat.Entry.mul"
-  , "IxCC.BigNat.Entry.div"
-  , "IxCC.BigNat.Entry.mod"
-  , "IxCC.BigNat.Entry.beq"
-  , "IxCC.BigNat.Entry.ble"
-  , "IxCC.BigNat.Entry.blt"
-  , "IxCC.BigNat.Entry.land"
-  , "IxCC.BigNat.Entry.lor"
-  , "IxCC.BigNat.Entry.xor" ]
+  , "IxCC.BigNat.Bootstrap.bignatBleNorm" ]
 
 def opSeeds : List String :=
   [ "Array.emptyWithCapacity"
@@ -136,16 +121,6 @@ def auxSeeds : List String :=
 
 def allRootNames : List String := bigNatRoots ++ opSeeds ++ auxSeeds
 
-/-- One-shot generator for `fixtures/bignat/bignat-ground.equations.json` from the frozen
-`.ixe` and raw `ix/compile-equations/2` sidecar. -/
-def generateEquationsJson : IO Unit := do
-  let bytes ← IO.FS.readBinFile ixePath
-  let rawJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile rawEqPath))
-  let namedMap ← IO.ofExcept (extractNamedMap bytes)
-  let eqJson ← IO.ofExcept (convertIxEquations "IxCC/BigNat/Bootstrap.lean" allRootNames namedMap rawJson)
-  IO.FS.writeFile eqPath (eqJson.pretty ++ "\n")
-  IO.println s!"bignat-ground: wrote {eqPath} ({namedMap.size} named constants, {allRootNames.length} roots)"
-
 private def addrNatOf (namedMap : Std.HashMap String String) (nm : String) : IO Nat := do
   let some hex := namedMap[nm]? | throw (IO.userError s!"bignat: missing name {nm} in .ixe")
   let some a := hexToAddr? hex | throw (IO.userError s!"bignat: bad hex for {nm}: {hex}")
@@ -182,12 +157,17 @@ def run : IO Bool := do
   try
     let bytes ← IO.FS.readBinFile ixePath
     let namedMap ← IO.ofExcept (extractNamedMap bytes)
-    let eqText ← IO.FS.readFile eqPath
-    let eqJson ← IO.ofExcept (Lean.Json.parse eqText)
-    let k ← match Recheck.ingress bytes eqJson bigNatRoots with
+    let limbPins ← buildLimbPins namedMap
+    let env0 ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+    let allRoots ← allRootNames.toArray.mapM fun nm => do
+      let some hex := namedMap[nm]? | throw (IO.userError s!"bignat: missing name {nm} in .ixe")
+      let some a := hexToAddr? hex | throw (IO.userError s!"bignat: bad hex for {nm}: {hex}")
+      pure (a, some nm)
+    let sidecar : Src.Hints :=
+      { roots := allRoots, proposals := Src.AutoHints.discoverWithLimbs env0 Src.Pins.fixed limbPins }
+    let k ← match Recheck.ingressHints bytes sidecar bigNatRoots with
       | .ok k => pure k
       | .error e => throw (IO.userError s!"bignat: ingress: {e.render}")
-    let limbPins ← buildLimbPins namedMap
     let P := k.program
     let idx := Src.Table.addrIndex P
     let findC (nm : String) : IO CId := do
@@ -202,7 +182,7 @@ def run : IO Bool := do
 
     let cfg0 : Recheck.Config := { names := bigNatRoots }
     let cfg0 := cfg0.forInput k
-    let tblCfg : Src.Table.Config := { cfg0.table with limbPins }
+    let tblCfg : Src.Table.Config := { cfg0.table with limbPins, arrayHints := true }
     let (table, diags, stats) := Src.Table.build tblCfg P k.hints.proposals
     if stats.arrayAccepted.size != 7 || stats.limbAccepted.size != 5 then
       for d in diags do
@@ -317,7 +297,8 @@ def run : IO Bool := do
       expect a (bigNatCmpThmB env tk64 arrAux.ak bnKeys (← findK opNm) (primKey primOp) (← findK thmNm))
         s!"bignat: bigNatCmpThmB {opNm}"
 
-    -- 2. Check `groundCheckBigNat` + `noCanonAB` + `litDefsB` + `strBasisB` + `headRegimeSB` + `instCheckB` + `bigNatOkB` on frozen roots
+    -- 2. Check `groundCheckBigNatL` + `noCanonAB` + `litDefsB` + `strBasisB` + `headRegimeSBL` +
+    -- `instCheckB` + `bigNatOkB` on frozen roots
     let basePins : List CId :=
       ([src.known.boolTrue, src.known.boolFalse, src.known.arrayMk, src.known.listNil,
         src.known.listCons, src.known.prodMk, src.known.uint64, src.known.bool,
@@ -336,25 +317,18 @@ def run : IO Bool := do
       , "IxCC.BigNat.lor"
       , "IxCC.BigNat.xor"
       , "IxCC.BigNat.Bootstrap.bignatBeqNorm"
-      , "IxCC.BigNat.Bootstrap.bignatBleNorm"
-      , "IxCC.BigNat.Entry.add"
-      , "IxCC.BigNat.Entry.sub"
-      , "IxCC.BigNat.Entry.mul"
-      , "IxCC.BigNat.Entry.div"
-      , "IxCC.BigNat.Entry.mod"
-      , "IxCC.BigNat.Entry.beq"
-      , "IxCC.BigNat.Entry.ble" ]
+      , "IxCC.BigNat.Bootstrap.bignatBleNorm" ]
     for rnm in testedRoots do
       let rt ← findC rnm
       let sl := reachClosure src (rt :: basePins)
       let envS := selEnv src env κ sl
-      let parts := checkPartsBigNat src envS κ lpsOf ann sl arrAux limbAux
+      let parts := checkPartsBigNatL src envS κ lpsOf ann sl arrAux limbAux
       let failing := parts.filterMap fun (n, b) => if b then none else some n
       let pu := sl.all (punitSortB src envS κ)
       let nc := noCanonAB src envS κ sl
       let ld := litDefsB envS
       let sb := strBasisB envS
-      let hr := headRegimeSB src envS κ lpsOf ann sl
+      let hr := headRegimeSBL src envS κ lpsOf ann sl
       let (ic, bok) := match instWalk src [rt] 1000000 with
         | none => (false, false)
         | some inst0 =>
@@ -417,7 +391,7 @@ def run : IO Bool := do
     -- Plant 1: swap sides of array_push_eqn -> array conjunct alone flips
     let kPushEqn ← findK "IxCC.BigNat.Bootstrap.array_push_eqn"
     let envP1 := Words.mapType envAdd kPushEqn Words.swapEq
-    let failP1 := (checkPartsBigNat src envP1 κ lpsOf ann slAdd arrAux limbAux).filterMap
+    let failP1 := (checkPartsBigNatL src envP1 κ lpsOf ann slAdd arrAux limbAux).filterMap
       fun (n, b) => if b then none else some n
     expect a (failP1 == ["array"]) s!"bignat plant 1 (array_push_eqn): expected [array], got {failP1}"
 
@@ -434,7 +408,7 @@ def run : IO Bool := do
     let envMul := selEnv src env κ slMul
     let kMulW ← findK "IxCC.BigNat.Bootstrap.mulWide64_eqn"
     let envP3 := Words.mapType envMul kMulW Words.swapEq
-    let failP3 := (checkPartsBigNat src envP3 κ lpsOf ann slMul arrAux limbAux).filterMap
+    let failP3 := (checkPartsBigNatL src envP3 κ lpsOf ann slMul arrAux limbAux).filterMap
       fun (n, b) => if b then none else some n
     expect a (failP3 == ["limb"]) s!"bignat plant 3 (mulWide64_eqn): expected [limb], got {failP3}"
 
@@ -445,21 +419,21 @@ def run : IO Bool := do
         .forallE A (.forallE B (.forallE C (.forallE (.sort .zero) R m4) m3) m2) m1
       | e => e
     let envP4 := Words.mapType envDiv kDivW corrupt4th
-    let failP4 := (checkPartsBigNat src envP4 κ lpsOf ann slDiv arrAux limbAux).filterMap
+    let failP4 := (checkPartsBigNatL src envP4 κ lpsOf ann slDiv arrAux limbAux).filterMap
       fun (n, b) => if b then none else some n
     expect a (failP4 == ["limb"]) s!"bignat plant 4 (divWide64 proof binder): expected [limb], got {failP4}"
 
     -- Plant 5: corrupt list_id_eq -> array conjunct alone flips
     let kListId ← findK "IxCC.BigNat.Bootstrap.list_id_eq"
     let envP5 := Words.mapType envAdd kListId Words.swapEq
-    let failP5 := (checkPartsBigNat src envP5 κ lpsOf ann slAdd arrAux limbAux).filterMap
+    let failP5 := (checkPartsBigNatL src envP5 κ lpsOf ann slAdd arrAux limbAux).filterMap
       fun (n, b) => if b then none else some n
     expect a (failP5 == ["array"]) s!"bignat plant 5 (list_id_eq): expected [array], got {failP5}"
 
     -- Plant 6: corrupt list_concat_cons -> array conjunct alone flips
     let kConcatCons ← findK "IxCC.BigNat.Bootstrap.list_concat_cons"
     let envP6 := Words.mapType envAdd kConcatCons Words.swapEq
-    let failP6 := (checkPartsBigNat src envP6 κ lpsOf ann slAdd arrAux limbAux).filterMap
+    let failP6 := (checkPartsBigNatL src envP6 κ lpsOf ann slAdd arrAux limbAux).filterMap
       fun (n, b) => if b then none else some n
     expect a (failP6 == ["array"]) s!"bignat plant 6 (list_concat_cons): expected [array], got {failP6}"
 

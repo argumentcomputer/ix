@@ -9,8 +9,8 @@ incremented), the old array released, and the exchange made in the copy:
 | procedure | path | theorem | charges |
 | --- | --- | --- | --- |
 | `swap k` | unique | `swap_unique` | `0` |
-| `swap (.packed w)` | shared | `swap_shared_packed` | `n + 6` |
-| `swap (.packed w)` | static source | `swap_static_packed` | `n + 6` |
+| `swap (.packed w)` | shared | `swap_shared_packed` | `copyCharges (.packed w) n + 6` |
+| `swap (.packed w)` | static source | `swap_static_packed` | `copyCharges (.packed w) n + 6` |
 | `swap .boxed` | shared | `swap_shared_boxed` | `3n + 7` |
 | `swap .boxed` | static source | `swap_static_boxed` | `3n + 7` |
 | `swap (.packed w)` | shared or static, refused | `swap_shared_packed_refuses`, `swap_static_packed_refuses` | clock `3` |
@@ -132,7 +132,7 @@ theorem swap_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (ha : Allocated base bump lists a (classBytes cls)) {i j : Nat} (hi : i < xs.length)
     (hj : j < xs.length) (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (swapEnv a i j) mem ctx (xs.length + 6) b mem' ∧
+      Returns1 P fn (swapEnv a i j) mem ctx (copyCharges (.packed w) xs.length + 6) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) xs.length)
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w)
         (IxCC.Src.ArraySpec.swapList xs i j hi hj) ∧
@@ -197,7 +197,7 @@ theorem swap_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hne
     (evalArgs_nil _) rfl rfl ?_
   refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-  refine star_call1_eq (c' := xs.length + 3) hfn rfl (by body_pos) rfl
+  refine star_call1_eq (c' := copyCharges (.packed w) xs.length + 3) hfn rfl (by body_pos) rfl
     (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
   refine star_call0_eq (c' := 2) hfn rfl (by body_pos) rfl
     (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -220,7 +220,7 @@ theorem swap_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hj : j < xs.length) (hn : xs.length ≤ (ElemKind.packed w).maxCap)
     (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (swapEnv a i j) mem ctx (xs.length + 6) b mem' ∧
+      Returns1 P fn (swapEnv a i j) mem ctx (copyCharges (.packed w) xs.length + 6) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) xs.length)
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w)
         (IxCC.Src.ArraySpec.swapList xs i j hi hj) ∧
@@ -261,7 +261,7 @@ theorem swap_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) (by decide)
     (evalArgs_nil _) rfl rfl ?_
   refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-  refine star_call1_eq (c' := xs.length + 3) hfn rfl (by body_pos) rfl
+  refine star_call1_eq (c' := copyCharges (.packed w) xs.length + 3) hfn rfl (by body_pos) rfl
     (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
   refine star_call0_eq (c' := 2) hfn rfl (by body_pos) rfl
     (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -306,6 +306,7 @@ theorem swap_shared_boxed {P : Program} {fn : FunId} {t : Fns}
     fresh_copy hd halloc0 hlo hhi h0 ha (off := 0) (n := xs.length) (by omega) hcap
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns (ctx := ctx) hf.copy hfit hdrop hsb hdb hsrc hacc
     hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hA3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   simp only [List.drop_zero, List.take_length] at hb3
   have ha24 := ha3.shell.classBytes_ge_24
@@ -399,6 +400,7 @@ theorem swap_static_boxed {P : Program} {fn : FunId} {t : Fns}
     fresh_copy_static hd halloc0 h0 hap (off := 0) (n := xs.length) (by omega) hcap
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns (ctx := ctx) hf.copy hfit hdrop hsb hdb hsrc hacc
     hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   simp only [List.drop_zero, List.take_length] at hb3
   have hdec := ha3.decArr_returns hf.dec ctx

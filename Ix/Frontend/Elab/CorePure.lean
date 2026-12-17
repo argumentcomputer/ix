@@ -1178,6 +1178,11 @@ def elabTermBinOpGo (elabRec : ElabTermRec) (fuel : Nat) (ctx : ElabContext) (st
         #[Syntax.mkNode SyntaxKind.appTerm #[fnIdStx, lhsStx], rhsStx]
       elabRec ctx st appStx expectedType?
 
+/-- Pure first-order `List.zip` specialized to `Ix.Expr` (avoids unsaturated `Prod.mk` in `List.zipWith`). -/
+def zipExprLists : List Ix.Expr → List Ix.Expr → List (Ix.Expr × Ix.Expr)
+  | x :: xs, y :: ys => (x, y) :: zipExprLists xs ys
+  | _, _ => []
+
 def elabTermAnonCtorGo (elabRec : ElabTermRec) (fuel : Nat) (ctx : ElabContext) (st : ElabState)
     (stx : Stx) (args : Stx) (expectedType? : Option Ix.Expr) : ElabRes Ix.Expr :=
   let elemStxs := Syntax.getArgs (args.getD 1 .missing)
@@ -1211,7 +1216,7 @@ def elabTermAnonCtorGo (elabRec : ElabTermRec) (fuel : Nat) (ctx : ElabContext) 
           | .ok (ctorConst, ctorTy) st1 =>
             let ((ctorApplied, instGoals, afterParamsTy), st2) := insertImplicitArgsPure ctx st1 16 ctorConst ctorTy []
             let (_, ctorParamMVars) := getAppFnArgs ctorApplied
-            let st3 := unifyExprPairsPure ctx fuel st2 (ctorParamMVars.toList.zip (expArgs.toList.take ival.numParams))
+            let st3 := unifyExprPairsPure ctx fuel st2 (zipExprLists ctorParamMVars.toList (expArgs.toList.take ival.numParams))
             match elabAnonElemsGo elabRec fuel ctx st3 stx effectiveElems.toList ctorApplied afterParamsTy with
             | .error e => .error e
             | .ok curFn st4 =>
@@ -1266,7 +1271,7 @@ def elabTermStructInstGo (elabRec : ElabTermRec) (fuel : Nat) (ctx : ElabContext
           | .ok (ctorConst, ctorTy) st3 =>
             let ((ctorApplied, instGoals, afterParamsTy), st4) := insertImplicitArgsPure ctx st3 16 ctorConst ctorTy []
             let (_, ctorParamMVars) := getAppFnArgs ctorApplied
-            let st5 := unifyExprPairsPure ctx fuel st4 (ctorParamMVars.toList.zip expArgs.toList)
+            let st5 := unifyExprPairsPure ctx fuel st4 (zipExprLists ctorParamMVars.toList expArgs.toList)
             match elabStructFieldsGo elabRec fuel ctx st5 stx structName assignedMap baseExpr? sInfo.fields.toList ctorApplied afterParamsTy with
             | .error e => .error e
             | .ok curFn st6 =>
@@ -1661,9 +1666,9 @@ def elabTermSugarOrTacGo (elabRec : ElabTermRec) (fuel : Nat) (ctx : ElabContext
 
 -- Structural-`Nat` bidirectional core term elaborator (zero `IxElabM`, split for narrow Aiur chips).
 def elabTermCoreGo :
-    Nat → ElabContext → ElabState → Stx → Option Ix.Expr → ElabRes Ix.Expr
-  | 0, ctx, _, stx, _ => errPure ctx (str% "elaborator fuel exhausted in term") (some stx)
-  | fuel + 1, ctx, st, stx0, expectedType? =>
+    Nat → ElabTermRec
+  | 0 => fun ctx _ stx _ => errPure ctx (str% "elaborator fuel exhausted in term") (some stx)
+  | fuel + 1 => fun ctx st stx0 expectedType? =>
     let elabRec : ElabTermRec := elabTermCoreGo fuel
     let stx := expandMacroPureSt st 16 stx0
     withRefPure ctx stx0 <|

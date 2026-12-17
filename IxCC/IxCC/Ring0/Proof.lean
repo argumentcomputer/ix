@@ -31,7 +31,7 @@ Proves:
 3. **Non-Vacuous Certified-Compilation Admission (`AdmittedRing0Sip` & `verifyRing0Sip_sound`)**:
    `AdmittedRing0Sip sip P` explicitly binds the parsed certificate `cert` and
    the rechecked artifact `a` (`Recheck.run` / `Recheck.runWithContracts` /
-   `Recheck.RcReplay.run`), `Recheck.front`, `CompileClaim.rootParamsAllNat`,
+   `Recheck.RcReplay.runUnified`), `Recheck.front`, `CompileClaim.rootParamsAllNat`,
    `root.ty = some (sig, ty)`, `sip.driver.CanonicalOk a.backend.encoded.text.size`,
    `Sem.Refines`, and `Ring0Safety`.
 4. **Admitted-SIP Absence of Faults**:
@@ -83,7 +83,7 @@ theorem step_rip_inText (D : X86.Driver) {text : ByteArray} {state next : X86.By
 3. Any `ByteEval.step` executes at `state.rip` inside `D.inText output.text.size`.
 Note: `ret` is an indirect control transfer that pops its return address
 from `[rsp]`; return-slot integrity is guaranteed by the backend frame simulation
-(`Recheck.sound` / `RcReplay.sound`). -/
+(`Recheck.sound` / `RcReplay.soundUnified`). -/
 theorem stream_check_cfi (D : X86.Driver) {program : X86.Program}
     {output : X86.Encode.Output} {externals : X86.Stream.ExternalTargets}
     (hcheck : X86.Stream.check program output externals = true)
@@ -138,6 +138,9 @@ theorem store_framePreserved {before core after : Core} {w : Width} {v : Word} {
   | reg _ =>
     cases h
     cases w <;> exact FramePreserved.refl _
+  | xmm _ =>
+    cases h
+    exact FramePreserved.refl _
   | imm _ =>
     cases h
     exact FramePreserved.refl _
@@ -149,6 +152,82 @@ theorem store_framePreserved {before core after : Core} {w : Width} {v : Word} {
       rw [hw] at h
       cases h
       exact write?_framePreserved hw
+
+/-- A successful 128-bit memory write preserves the frame of all non-writable bytes. -/
+theorem write128?_framePreserved {m m' : Memory} {a : Word} {v : X86.Vec128}
+    (h : m.write128? a v = .ok m') : FramePreserved m m' := by
+  unfold Memory.write128? at h
+  split at h
+  · rename_i hallowed
+    cases h
+    unfold Memory.write128 Memory.write64 Memory.write
+    have hlo : m.write? .w64 a v.lo = .ok (m.writeLittle a v.lo 8) := by
+      unfold Memory.write? Memory.write
+      have h8 : Memory.rangeAllowed m.writable a 8 = true := by
+        rw [Rt.Proof.rangeAllowed_iff] at hallowed ⊢
+        intro i hi; exact hallowed i (by omega)
+      simp [Width.bytes, h8]
+    have hfp1 : FramePreserved m (m.writeLittle a v.lo 8) := write?_framePreserved hlo
+    have hhi : (m.writeLittle a v.lo 8).write? .w64 (a + 8) v.hi =
+        .ok ((m.writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8) := by
+      unfold Memory.write? Memory.write
+      have h8 : Memory.rangeAllowed m.writable (a + 8) 8 = true := by
+        rw [Rt.Proof.rangeAllowed_iff] at hallowed ⊢
+        intro i hi
+        have hsum : a + 8 + UInt64.ofNat i = a + UInt64.ofNat (8 + i) := by
+          rw [UInt64.ofNat_add, UInt64.add_assoc]; rfl
+        rw [hsum]
+        exact hallowed (8 + i) (by omega)
+      simp [Width.bytes, h8]
+    exact hfp1.trans (write?_framePreserved hhi)
+  · cases h
+
+/-- Storing a vector-row operand preserves the frame of all non-writable bytes. -/
+theorem storeVec_framePreserved {before core after : Core} {slot : Slot} {v : X86.RegVal} {arg : Arg}
+    (h : arg.storeVec before slot v core = .ok after) : FramePreserved core.memory after.memory := by
+  cases arg with
+  | reg _ =>
+    cases h
+    cases slot.width <;> exact FramePreserved.refl _
+  | xmm _ =>
+    cases h
+    exact FramePreserved.refl _
+  | imm _ =>
+    cases h
+    exact FramePreserved.refl _
+  | mem addr =>
+    simp only [Arg.storeVec] at h
+    cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
+    · cases hw : core.memory.write? slot.width (addr.eval before) v.asWord with
+      | error _ => rw [hw] at h; cases h
+      | ok mem' => rw [hw] at h; cases h; exact write?_framePreserved hw
+    · cases hw : core.memory.write128? (addr.eval before) v.asVec with
+      | error _ => rw [hw] at h; cases h
+      | ok mem' => rw [hw] at h; cases h; exact write128?_framePreserved hw
+
+/-- Writing vector output operand slots preserves the frame of all non-writable bytes. -/
+theorem writeVecSlots_framePreserved (before : Core) (slots : List Slot)
+    (args : List Arg) (results : List X86.RegVal) :
+    ∀ {core after : Core}, X86.writeVecSlots before core slots args results = .ok after →
+      FramePreserved core.memory after.memory := by
+  induction slots generalizing args results with
+  | nil =>
+    intro core after h
+    cases args <;> (cases h; exact FramePreserved.refl _)
+  | cons slot slots ih =>
+    intro core after h
+    cases args with
+    | nil => cases h; exact FramePreserved.refl _
+    | cons arg args =>
+      unfold X86.writeVecSlots at h
+      cases hrole : slot.role <;> rw [hrole] at h
+      case read | address => exact ih args results h
+      all_goals
+        cases hstore : arg.storeVec before slot (results.headD (.vec 0)) core with
+        | error _ => rw [hstore] at h; cases h
+        | ok middle =>
+          rw [hstore] at h
+          exact (storeVec_framePreserved hstore).trans (ih args results.tail h)
 
 /-- Writing output operand slots preserves the frame of all non-writable bytes. -/
 theorem writeSlots_framePreserved (before : Core) (slots : List Slot)
@@ -208,6 +287,111 @@ theorem op_run_framePreserved {o : Op} {args : List Arg} {core after : Core}
     (h : o.run args core observed = .ok (after, out)) :
     FramePreserved core.memory after.memory := by
   unfold Op.run at h
+  cases hvec : (X86.desc o).vecSem with
+  | some f =>
+    simp only [hvec] at h
+    cases hinputs : X86.readVecSlots core (X86.desc o).slots args with
+    | error _ => simp [hinputs, Except.mapError] at h
+    | ok inputs =>
+      cases hwrite : X86.writeVecSlots core core (X86.desc o).slots args (f inputs) with
+      | error _ => simp [hinputs, hwrite, Except.mapError] at h
+      | ok final =>
+        simp [hinputs, hwrite, Except.mapError] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact writeVecSlots_framePreserved core _ args _ hwrite
+  | none =>
+    simp only [hvec] at h
+    cases hinputs : o.inputs args core with
+    | error _ => simp [hinputs, Except.mapError] at h
+    | ok inputs =>
+      cases hsem : (X86.desc o).sem ⟨inputs, observed⟩ with
+      | error _ => simp [hinputs, hsem, Except.mapError] at h
+      | ok result =>
+        cases hstage : o.stage core result with
+        | error _ => simp [hinputs, hsem, hstage, Except.mapError] at h
+        | ok staged =>
+          cases hwrite : X86.writeSlots core staged (X86.desc o).slots args result.results with
+          | error _ => simp [hinputs, hsem, hstage, hwrite, Except.mapError] at h
+          | ok final =>
+            simp [hinputs, hsem, hstage, hwrite, Except.mapError] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ((stage_framePreserved hstage).trans
+              (writeSlots_framePreserved core _ args _ hwrite)).trans
+              (writeImplicits_framePreserved _ _ _)
+
+/-- Executing any instruction-table row `Op.exec` preserves the frame of all non-writable bytes. -/
+theorem op_exec_framePreserved {o : Op} {args : List Arg} {core after : Core}
+    {flags flagsAfter : X86.ByteEval.Flags}
+    (h : o.exec args core flags = .ok (after, flagsAfter)) :
+    FramePreserved core.memory after.memory := by
+  obtain ⟨out, hran⟩ := X86.Stream.exec_ok h
+  exact op_run_framePreserved hran
+
+private theorem store_preserves_xmms {before core after : Core} {w : Width} {v : Word} {arg : Arg}
+    (h : arg.store before w v core = .ok after) : after.xmms = core.xmms := by
+  cases arg with
+  | reg _ => cases h; cases w <;> rfl
+  | xmm _ => cases h; rfl
+  | imm _ => cases h; rfl
+  | mem addr =>
+    simp only [Arg.store, bind, Except.bind, pure, Except.pure] at h
+    cases hw : core.memory.write? w (addr.eval before) v with
+    | error _ => rw [hw] at h; cases h
+    | ok mem' => rw [hw] at h; cases h; rfl
+
+private theorem writeSlots_preserves_xmms (before : Core) (slots : List Slot)
+    (args : List Arg) (results : List Word) :
+    ∀ {core after : Core}, X86.writeSlots before core slots args results = .ok after →
+      after.xmms = core.xmms := by
+  induction slots generalizing args results with
+  | nil => intro core after h; cases args <;> (cases h; rfl)
+  | cons slot slots ih =>
+    intro core after h
+    cases args with
+    | nil => cases h; rfl
+    | cons arg args =>
+      unfold X86.writeSlots at h
+      cases hrole : slot.role <;> rw [hrole] at h
+      case read | address => exact ih args results h
+      all_goals
+        cases hstore : arg.store before slot.width (results.headD 0) core with
+        | error _ => rw [hstore] at h; cases h
+        | ok middle =>
+          rw [hstore] at h
+          exact (ih args results.tail h).trans (store_preserves_xmms hstore)
+
+private theorem writeImplicits_preserves_xmms (core : Core) (implicits : List Implicit) (results : List Word) :
+    (X86.writeImplicits core implicits results).xmms = core.xmms := by
+  induction implicits generalizing core results with
+  | nil => cases results <;> rfl
+  | cons implicit implicits ih =>
+    simp only [X86.writeImplicits]
+    split
+    · have h1 : (core.writeReg implicit.width implicit.reg (results.headD 0)).xmms = core.xmms := by
+        cases implicit.width <;> rfl
+      exact (ih _ _).trans h1
+    · exact ih _ _
+
+private theorem stage_preserves_xmms {o : Op} {core after : Core} {out : X86.SemOut}
+    (h : o.stage core out = .ok after) : after.xmms = core.xmms := by
+  unfold Op.stage at h
+  cases hstack : (X86.desc o).stack <;> rw [hstack] at h
+  · cases h; rfl
+  · cases hw : core.memory.write64? (core.readReg .rsp - 8) (out.results.headD 0) with
+    | error _ => rw [hw] at h; cases h
+    | ok mem' => rw [hw] at h; cases h; rfl
+  · cases h; rfl
+
+/-- Any strict Ring-0 scalar row (`o.isRing0Scalar = true`) preserves all 16
+XMM registers bit-for-bit across execution. -/
+theorem op_run_ring0Scalar_preserves_xmms {o : Op} {args : List Arg} {core after : Core}
+    {observed : X86.ByteEval.Flags} {out : X86.SemOut}
+    (hscalar : o.isRing0Scalar = true)
+    (h : o.run args core observed = .ok (after, out)) :
+    after.xmms = core.xmms := by
+  simp only [Op.isRing0Scalar, Bool.and_eq_true, Option.isNone_iff_eq_none] at hscalar
+  unfold Op.run at h
+  rw [hscalar.2] at h
   cases hinputs : o.inputs args core with
   | error _ => simp [hinputs, Except.mapError] at h
   | ok inputs =>
@@ -222,17 +406,8 @@ theorem op_run_framePreserved {o : Op} {args : List Arg} {core after : Core}
         | ok final =>
           simp [hinputs, hsem, hstage, hwrite, Except.mapError] at h
           obtain ⟨rfl, rfl⟩ := h
-          exact ((stage_framePreserved hstage).trans
-            (writeSlots_framePreserved core _ args _ hwrite)).trans
-            (writeImplicits_framePreserved _ _ _)
-
-/-- Executing any instruction-table row `Op.exec` preserves the frame of all non-writable bytes. -/
-theorem op_exec_framePreserved {o : Op} {args : List Arg} {core after : Core}
-    {flags flagsAfter : X86.ByteEval.Flags}
-    (h : o.exec args core flags = .ok (after, flagsAfter)) :
-    FramePreserved core.memory after.memory := by
-  obtain ⟨out, hran⟩ := X86.Stream.exec_ok h
-  exact op_run_framePreserved hran
+          exact (writeImplicits_preserves_xmms _ _ _).trans
+            ((writeSlots_preserves_xmms core _ args _ hwrite).trans (stage_preserves_xmms hstage))
 
 /-- Every linear typed instruction step preserves the frame of all non-writable bytes. -/
 theorem linear_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
@@ -861,7 +1036,7 @@ structure Ring0Safety (sip : Ring0Sip) (Covered : (Nat × List Nat) → Prop) (c
 /-- **Strong Non-Vacuous Ring-0 Certified-Compilation Admission Proposition**:
 Explicitly binds the parsed certificate `cert` and the rechecked artifact `a`
 produced by `Recheck.run` (for `.immortal`), `Recheck.runWithContracts` (for `.zeroRc`),
-or `Recheck.RcReplay.run` (for `.plainRc`) on `P`, pinning `checkedProg`, `view`,
+or `Recheck.RcReplay.runUnified` (for `.plainRc`) on `P`, pinning `checkedProg`, `view`,
 `GoesWrong`, `program`, `encoded`, and `linked := a.linked sip.driver` directly
 to `a` and establishing `sip.driver.CanonicalOk a.backend.encoded.text.size`
 and `Sem.Refines a.front.source (a.linked sip.driver)`. -/
@@ -872,7 +1047,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       (sig : Rt.Sig) (ty : Rt.FoTy),
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
-      Recheck.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .plain cert ∧
       Recheck.run sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert = .ok (a.src, a.checked) ∧
       a.roots.head? = some root ∧
@@ -891,7 +1066,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       (sig : Rt.Sig) (ty : Rt.FoTy),
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
-      Recheck.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .plain cert ∧
       Recheck.runWithContracts sip.cfg P cert = .ok a ∧
       Recheck.run sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert = .ok (a.src, a.checked) ∧
@@ -915,7 +1090,7 @@ def AdmittedRing0Sip (sip : Ring0Sip) (P : Src.Program) : Prop :=
       (root : Recheck.Root) (sig : Rt.Sig) (ty : Rt.FoTy),
       sip.claim.WellFormed ∧
       P.roots.head? = some (sip.claim.target, rootId) ∧
-      Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .rc cert ∧
       Recheck.RcReplay.runUnified sip.cfg P cert = .ok a ∧
       Recheck.front sip.cfg P cert.base = .ok (a.front.src, a.front.checked) ∧
       a.roots.head? = some root ∧
@@ -980,34 +1155,39 @@ theorem ring0Safety_of_parts {sip : Ring0Sip} {Covered : (Nat × List Nat) → P
     · intro kpt hkpt
       exact kernelTablesPreserved_of_session_runCalls (s := s) hOk' (hs ▸ hkpt) hcalls
 
-/-- Single-pass `Ring0Sip.verifyProgram` is logically equivalent to
-`CompileClaim.verifyProgram` together with `sip.driver.checkCanonical` on
-`sip.verifiedTextSize? P`. -/
+/-- Single-pass `Ring0Sip.verifyProgram` is logically equivalent to the certificate being
+along the policy's standard route, `CompileClaim.verifyProgramRc`, and
+`sip.driver.checkCanonical` on `sip.verifiedTextSize? P`. -/
 theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
     sip.verifyProgram P = true ↔
-      CompileClaim.verifyProgram sip.cfg P sip.claim sip.certText = true ∧
+      sip.rc.route = sip.claim.policy.stdRoute ∧
+      CompileClaim.verifyProgramRc sip.cfg P sip.claim sip.rc = true ∧
       (match sip.verifiedTextSize? P with
        | some textSize => sip.driver.checkCanonical textSize
        | none => false) = true := by
   unfold Ring0Sip.verifyProgram Ring0Sip.verifyProgramWithTextSize?
-    CompileClaim.verifyProgram Ring0Sip.verifiedTextSize?
-  cases hwf : sip.claim.checkWellFormed
-  · simp
-  · simp only [Bool.true_and, ite_true]
-    cases hhead : P.roots.head? with
-    | none => simp
-    | some pair =>
-      rcases pair with ⟨rootAddr, rootId⟩
-      simp only
-      by_cases htarget : (rootAddr == sip.claim.target) = true
-      · simp only [htarget, ite_true]
-        cases hpol : sip.claim.policy with
-        | immortal =>
+    CompilePolicy.stdRoute Ring0Sip.verifiedTextSize?
+  cases hpol : sip.claim.policy with
+  | immortal =>
+    simp only
+    cases hrc : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
+    | plain cert =>
+      simp only [Recheck.RouteCert.route, true_and]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : sip.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.Cert.ofText sip.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == sip.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.run sip.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1018,13 +1198,29 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                 simp only
                 cases hcond : (CompileClaim.checkImmortalRoot a.src root &&
                   (root.params == sip.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash)) <;> simp
-        | zeroRc =>
+                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa sip.cfg.requireIsa a.backend.program) <;> simp
+          · simp [htarget]
+  | zeroRc =>
+    simp only
+    cases hrc : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
+    | plain cert =>
+      simp only [Recheck.RouteCert.route, true_and]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : sip.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.Cert.ofText sip.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == sip.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.runWithContracts sip.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1036,13 +1232,29 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                 cases hcond : (CompileClaim.checkImmortalRoot a.src root &&
                   (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc) &&
                   (root.params == sip.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash)) <;> simp
-        | plainRc =>
+                  (Ixon.Address.blake3Pure a.object == sip.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa sip.cfg.requireIsa a.backend.program) <;> simp
+          · simp [htarget]
+  | plainRc =>
+    simp only
+    cases hrc : sip.rc with
+    | plain _ | opt _ | rcOpt _ =>
+      simp only [Recheck.RouteCert.route, reduceCtorEq, false_and, iff_false]
+      rcases P.roots.head? with _ | ⟨_, _⟩ <;> cases sip.claim.checkWellFormed <;> simp
+    | rc cert =>
+      simp only [Recheck.RouteCert.route, true_and]
+      unfold CompileClaim.verifyProgramRc
+      simp only [hpol]
+      cases hwf : sip.claim.checkWellFormed
+      · simp
+      · simp only [Bool.true_and, ite_true]
+        cases hhead : P.roots.head? with
+        | none => simp
+        | some pair =>
+          rcases pair with ⟨rootAddr, rootId⟩
           simp only
-          cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
-          | error _ => simp
-          | ok cert =>
-            simp only
+          by_cases htarget : (rootAddr == sip.claim.target) = true
+          · simp only [htarget, ite_true]
             cases hrun : Recheck.RcReplay.runUnified sip.cfg P cert with
             | error _ => simp
             | ok a =>
@@ -1053,8 +1265,9 @@ theorem verifyProgramRing0Sip_iff (sip : Ring0Sip) (P : Src.Program) :
                 simp only
                 cases hcond : (CompileClaim.checkPlainRcRoot a.front.src root &&
                   (root.params == sip.claim.abiArity) &&
-                  (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash)) <;> simp
-      · simp [htarget]
+                  (Ixon.Address.blake3Pure a.backend.object == sip.claim.elfHash) &&
+                  Xv.Select.programAllowsIsa sip.cfg.requireIsa a.backend.program) <;> simp
+          · simp [htarget]
 
 /-- **End-to-End Ring-0 Certified-Compilation Admission Theorem (`verifyRing0Sip_sound`)**:
 Any `Ring0Sip` that passes `sip.verifyProgram P = true` (under `.immortal`,
@@ -1065,55 +1278,67 @@ It holds for every `P`; that the check runs within an 8 MiB stack assumes
 theorem verifyRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     (hver : sip.verifyProgram P = true) :
     AdmittedRing0Sip sip P := by
-  obtain ⟨hclaimVer, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
+  obtain ⟨hroute, hclaimVer, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
   unfold AdmittedRing0Sip
   cases hpol : sip.claim.policy with
   | immortal =>
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
-      CompileClaim.verifyProgram_immortal_sound hpol hclaimVer
-    simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
-    have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
-      (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
-    obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
-      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
-    have hsemD := hsem sip.driver hCanon.toOk
-    exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon, hsemD.1,
-      ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
+    cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
+      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
+        hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
+        CompileClaim.verifyProgramRc_immortal_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
+      simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
+      have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
+        (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
+      obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
+      obtain ⟨input, hem⟩ := Backend.emit_parts hemit
+      have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+        ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
+      have hsemD := hsem sip.driver hCanon.toOk
+      exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon, hsemD.1,
+        ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
   | zeroRc =>
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
-      hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hsem⟩ :=
-      CompileClaim.verifyProgram_zeroRc_sound hpol hclaimVer
-    simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
-    have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
-      (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
-    obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
-      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
-    have hsemD := hsem sip.driver hCanon.toOk
-    exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrunC, hrun, hfront,
-      hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon,
-      hsemD.1, hsemD.2.1,
-      ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2.2⟩
+    cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
+      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrunC, hrun, hfront,
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ :=
+        CompileClaim.verifyProgramRc_zeroRc_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
+      simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrunC] at hcanonCheck
+      have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
+        (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
+      obtain ⟨_, _, _, _, hemit, _⟩ := Recheck.run_parts hrun
+      obtain ⟨input, hem⟩ := Backend.emit_parts hemit
+      have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+        ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
+      have hsemD := hsem sip.driver hCanon.toOk
+      exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
+        hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, hcov, hCanon,
+        hsemD.1, hsemD.2.1,
+        ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2.2⟩
   | plainRc =>
-    obtain ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, hparams, hhash, hcov, hsem⟩ :=
-      CompileClaim.verifyProgram_plainRc_sound hpol hclaimVer
-    simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
-    have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
-      (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
-    obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun
-    obtain ⟨input, hem⟩ := Backend.emit_parts hemit
-    have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
-      ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
-    have hsemD := hsem sip.driver hCanon.toOk
-    exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, hcert, hrun, hfront, hahead,
-      hnatParams, hty, hparams, hhash, hcov, hCanon, hsemD.1,
-      ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
+    cases hcert : sip.rc with
+    | plain _ | opt _ | rcOpt _ =>
+      simp [hcert, hpol, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | rc cert =>
+      obtain ⟨a, rootId, root, sig, ty, hwf, hhead, hrun, hfront, hahead,
+        hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ :=
+        CompileClaim.verifyProgramRc_plainRc_sound_std hpol (by rw [hcert] at hclaimVer; exact hclaimVer)
+      simp only [Ring0Sip.verifiedTextSize?, hpol, hcert, hrun] at hcanonCheck
+      have hCanon : sip.driver.CanonicalOk a.backend.encoded.text.size :=
+        (X86.Driver.checkCanonical_iff sip.driver _).mp hcanonCheck
+      obtain ⟨_, _, _, _, _, hemit, _⟩ := Recheck.RcReplay.runUnified_parts hrun
+      obtain ⟨input, hem⟩ := Backend.emit_parts hemit
+      have hstream : ∃ plan, X86.StreamCompact.Valid a.backend.checked.program plan a.backend.encoded :=
+        ⟨a.backend.plan, hem.encoded ▸ hem.stream⟩
+      have hsemD := hsem sip.driver hCanon.toOk
+      exact ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
+        hnatParams, hty, hparams, hhash, hcov, hCanon, hsemD.1,
+        ring0Safety_of_parts rfl hCanon hhash hstream hsemD.2⟩
 
 theorem verifyProgramRing0Sip_sound {sip : Ring0Sip} {P : Src.Program}
     (hver : sip.verifyProgram P = true) :
@@ -1128,20 +1353,20 @@ entry ran on exactly the envelope's binding section, records and blobs, and acce
 `inp.program` built by `Src.Ingress.readConsts`
 from the records of `inp.env` the seeds reach (`Src.Ingress.reach`) and the selected roots,
 with the pins of the kernel's admitted table, and read
-against the kernel's reading (`Recheck.ingress_parts`), and canonical relevance (`Stage A`):
+against the kernel's reading (`Recheck.ingressHints_parts`), and canonical relevance (`Stage A`):
 the certificate's table passes `Src.Table.ofCert` and its annotation is exactly
 `inp.kernel.annotateChecked { inp.program with table }` (`Recheck.checkCanonicalRelevance_iff`,
-for the certificate `sip.certText` parses to under the claim's policy). Its program satisfies
+for the certificate `sip.rc`). Its program satisfies
 the non-vacuous `AdmittedRing0Sip sip inp.program`.
 As for `CompileClaim.verifyBytes_*_sound`, these facts bind `a.src` to
 `(inp.env, cert.table)`; they do not relate it semantically to `inp.program` (open item S6 in
 `IxCC/docs/certification-design.md`). -/
 theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
-    {equations : Lean.Json}
-    (hver : sip.verifyBytes envBytes equations = true) :
+    {hints : Src.Hints}
+    (hver : sip.verifyBytes envBytes hints = true) :
     ∃ inp : Recheck.Input,
-      Recheck.ingress envBytes equations
-        (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) = .ok inp ∧
+      Recheck.ingressHints envBytes hints
+        (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) = .ok inp ∧
       Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
       Src.KernelFront.accept inp.env Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
       Src.KernelFront.AcceptedFrom inp.env Src.KernelFront.defaultLimits inp.kernel.acc ∧
@@ -1150,12 +1375,11 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
         inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
       Src.KernelFront.Reading.build inp.kernel.acc inp.program = .ok inp.kernel.rd ∧
       inp.kernel.fe = Ix.Kernel.mkFEnv inp.kernel.acc.env ∧
-      (∃ rawHints chosen records rawProg,
-        Src.Hints.ofK1Json equations = .ok rawHints ∧
-        Recheck.selectRoots rawHints.roots
-          (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) = .ok chosen ∧
+      (∃ chosen records rawProg,
+        Recheck.selectRoots hints.roots
+          (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) = .ok chosen ∧
         chosen.isEmpty = false ∧
-        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of rawHints
+        Src.Ingress.reach inp.env (Src.Ingress.Seeds.of hints
           (Src.KernelFront.pinsOfTable inp.kernel.acc.table)) = .ok records ∧
         Src.Ingress.readConsts inp.env records (chosen.map (·.1)) = .ok rawProg ∧
         inp.program = { rawProg with
@@ -1165,87 +1389,85 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
       inp.env.bindingAddress = sip.claim.roleTable ∧
       (∃ (tc : Src.Table.TableCert)
          (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
-        CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
-          Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+        sip.rc.table = tc ∧
+        CompileClaim.checkSeedClosure inp sip.claim.target tc Src.KernelFront.defaultLimits = .ok cl ∧
         Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
           Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
         CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-        CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok ()) ∧
-      CompileClaim.checkCertCanonicalRelevance sip.cfg inp sip.claim.policy sip.certText = true ∧
-      CompileClaim.checkCertDefAsserts sip.cfg inp sip.claim.policy sip.certText = true ∧
+        CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+          (Recheck.modeCheckEqns inp.hints) = .ok ()) ∧
+      Recheck.checkCanonicalRelevance sip.cfg inp sip.rc.table sip.rc.relevance = true ∧
+      CompileClaim.checkDefAssertsRc sip.cfg inp sip.rc = true ∧
       (match sip.claim.policy with
        | .immortal | .zeroRc =>
          ∃ (cert : Recheck.Cert) (table : Src.Table),
-           Recheck.Cert.ofText sip.certText = .ok cert ∧
+           sip.rc = .plain cert ∧
            Src.Table.ofCert sip.cfg.table inp.program cert.table = .ok table ∧
            inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance
        | .plainRc =>
          ∃ (cert : Recheck.RcReplay.Cert) (table : Src.Table),
-           Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
+           sip.rc = .rc cert ∧
            Src.Table.ofCert sip.cfg.table inp.program cert.base.table = .ok table ∧
            inp.kernel.annotateChecked { inp.program with table } = .ok cert.base.relevance) ∧
       AdmittedRing0Sip sip inp.program := by
   unfold Ring0Sip.verifyBytes at hver
-  cases hing : Recheck.ingress envBytes equations
-      (CompileClaim.selectTargetRoots sip.cfg equations sip.claim.target) with
+  cases hing : Recheck.ingressHints envBytes hints
+      (CompileClaim.selectTargetRootsH sip.cfg hints sip.claim.target) with
   | error _ => simp [hing] at hver
   | ok inp =>
     simp only [hing, Bool.and_eq_true, beq_iff_eq] at hver
     obtain ⟨⟨⟨⟨⟨henvRoot, hrole⟩, hseed⟩, hcanon⟩, hasserts⟩, hprog⟩ := hver
-    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingress_parts hing
+    obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
     have hkf4 :
         ∃ (tc : Src.Table.TableCert)
           (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
-          CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
-            Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+          sip.rc.table = tc ∧
+          CompileClaim.checkSeedClosure inp sip.claim.target tc Src.KernelFront.defaultLimits = .ok cl ∧
           Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
             Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
           CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-          CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () := by
-      cases hcl : CompileClaim.checkCertSeedClosure inp sip.claim.target sip.claim.policy sip.certText
+          CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
+            (Recheck.modeCheckEqns inp.hints) = .ok () := by
+      cases hcl : CompileClaim.checkSeedClosure inp sip.claim.target sip.rc.table
           Src.KernelFront.defaultLimits with
       | error _ => rw [hcl] at hseed; cases hseed
-      | ok pair =>
-        exact ⟨pair.1, pair.2, rfl, pair.2.accepted, pair.2.tableRestricted, pair.2.modesOk⟩
+      | ok cl =>
+        exact ⟨sip.rc.table, cl, rfl, hcl, cl.accepted, cl.tableRestricted, cl.modesOk⟩
+    have hadm : AdmittedRing0Sip sip inp.program := verifyRing0Sip_sound hprog
     have hann :
         (match sip.claim.policy with
          | .immortal | .zeroRc =>
            ∃ (cert : Recheck.Cert) (table : Src.Table),
-             Recheck.Cert.ofText sip.certText = .ok cert ∧
+             sip.rc = .plain cert ∧
              Src.Table.ofCert sip.cfg.table inp.program cert.table = .ok table ∧
              inp.kernel.annotateChecked { inp.program with table } = .ok cert.relevance
          | .plainRc =>
            ∃ (cert : Recheck.RcReplay.Cert) (table : Src.Table),
-             Recheck.RcReplay.Cert.ofText sip.certText = .ok cert ∧
+             sip.rc = .rc cert ∧
              Src.Table.ofCert sip.cfg.table inp.program cert.base.table = .ok table ∧
              inp.kernel.annotateChecked { inp.program with table } =
                .ok cert.base.relevance) := by
-      unfold CompileClaim.checkCertCanonicalRelevance at hcanon
-      cases hpol : sip.claim.policy <;> simp only [hpol] at hcanon ⊢
-      · cases hcert : Recheck.Cert.ofText sip.certText with
-        | error _ => simp [hcert] at hcanon
-        | ok cert =>
-          simp only [hcert] at hcanon
-          obtain ⟨table, htab, hann⟩ :=
-            (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
-          exact ⟨cert, table, rfl, htab, hann⟩
-      · cases hcert : Recheck.Cert.ofText sip.certText with
-        | error _ => simp [hcert] at hcanon
-        | ok cert =>
-          simp only [hcert] at hcanon
-          obtain ⟨table, htab, hann⟩ :=
-            (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
-          exact ⟨cert, table, rfl, htab, hann⟩
-      · cases hcert : Recheck.RcReplay.Cert.ofText sip.certText with
-        | error _ => simp [hcert] at hcanon
-        | ok cert =>
-          simp only [hcert] at hcanon
-          obtain ⟨table, htab, hann⟩ :=
-            (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.base.table
-              cert.base.relevance).mp hcanon
-          exact ⟨cert, table, rfl, htab, hann⟩
+      have hadm' := hadm
+      unfold AdmittedRing0Sip at hadm'
+      cases hpol : sip.claim.policy <;> simp only [hpol] at hadm' ⊢
+      · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
+        simp only [hcert] at hcanon
+        obtain ⟨table, htab, hann⟩ :=
+          (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
+        exact ⟨cert, table, hcert, htab, hann⟩
+      · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
+        simp only [hcert] at hcanon
+        obtain ⟨table, htab, hann⟩ :=
+          (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.table cert.relevance).mp hcanon
+        exact ⟨cert, table, hcert, htab, hann⟩
+      · obtain ⟨cert, _, _, _, _, _, _, _, hcert, -⟩ := hadm'
+        simp only [hcert] at hcanon
+        obtain ⟨table, htab, hann⟩ :=
+          (Recheck.checkCanonicalRelevance_iff sip.cfg inp cert.base.table
+            cert.base.relevance).mp hcanon
+        exact ⟨cert, table, hcert, htab, hann⟩
     exact ⟨inp, rfl, hdec, hacc, hfrom, htier, hrd, hfe, hingProg, henvRoot, hrole,
-      hkf4, hcanon, hasserts, hann, verifyRing0Sip_sound hprog⟩
+      hkf4, hcanon, hasserts, hann, hadm⟩
 
 /-- What a SIP's certificate determines on `P`: the checked source, its `view` and
 `GoesWrong`, the checked stream and the linked object. -/
@@ -1265,29 +1487,29 @@ it leaves none of these objects to an existential. -/
 noncomputable def Ring0Sip.artifact? (sip : Ring0Sip) (P : Src.Program) : Option Ring0Artifact :=
   match sip.claim.policy with
   | .immortal =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.run sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.src, a.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .zeroRc =>
-    match Recheck.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .plain cert =>
       match Recheck.runWithContracts sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.src, a.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none
-    | .error _ => none
+    | _ => none
   | .plainRc =>
-    match Recheck.RcReplay.Cert.ofText sip.certText with
-    | .ok cert =>
+    match sip.rc with
+    | .rc cert =>
       match Recheck.RcReplay.runUnified sip.cfg P cert with
       | .ok a => some ⟨a.front.Covered cert, ⟨a.front.src, a.front.checked⟩, a.front.view, a.front.GoesWrong,
           a.backend.checked.program, a.backend.encoded, a.linked sip.driver⟩
       | .error _ => none
-    | .error _ => none
+    | _ => none
 
 /-- The guarantees an admitted SIP's artifact carries:
 1. **No model faults, with no `.ok` premise.** On a covered (`Covered i`:
@@ -1633,15 +1855,27 @@ theorem verifyRing0Sip_rootShape {sip : Ring0Sip} {P : Src.Program}
     (hver : sip.verifyProgram P = true)
     (hpol : sip.claim.policy = .immortal ∨ sip.claim.policy = .zeroRc) :
     ∃ (cert : Recheck.Cert) (a : Recheck.Artifact) (root : Recheck.Root),
-      Recheck.Cert.ofText sip.certText = .ok cert ∧
+      sip.rc = .plain cert ∧
       Recheck.run sip.cfg P cert = .ok a ∧
       a.roots.head? = some root ∧
       CompileClaim.checkImmortalRoot a.src root = true ∧
       Recheck.RootWrongOffShape a root := by
-  have hclaim := ((verifyProgramRing0Sip_iff sip P).mp hver).1
+  obtain ⟨hroute, hclaim, hcanonCheck⟩ := (verifyProgramRing0Sip_iff sip P).mp hver
   rcases hpol with h | h
-  · exact CompileClaim.verifyProgram_immortal_rootShape h hclaim
-  · exact CompileClaim.verifyProgram_zeroRc_rootShape h hclaim
+  · cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, h, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
+      obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
+        CompileClaim.verifyProgramRc_immortal_rootShape_std h (by rw [hcert] at hclaim; exact hclaim)
+      exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
+  · cases hcert : sip.rc with
+    | opt _ | rc _ | rcOpt _ =>
+      simp [hcert, h, Recheck.RouteCert.route, CompilePolicy.stdRoute] at hroute
+    | plain cert =>
+      obtain ⟨a, root, hrun, hahead, hok, hwrong⟩ :=
+        CompileClaim.verifyProgramRc_zeroRc_rootShape_std h (by rw [hcert] at hclaim; exact hclaim)
+      exact ⟨cert, a, root, rfl, hrun, hahead, hok, hwrong⟩
 
 /-- **Admitted Two-SIP Coexistence & Frame Theorem**:
 Connecting `sip₁.verifyProgram P₁ = true` and `sip₂.verifyProgram P₂ = true`

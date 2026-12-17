@@ -9,6 +9,7 @@ import IxCC.Ground.ExtraCheck
 import IxCC.Ground.ArrayCheck
 import IxCC.Ground.Claim
 import IxCC.Shape.Src.ByteCheckT
+import IxCC.Ground.NatEntryCheck
 
 /-!
 # Production `Denotes`-free pipeline grounding check (`IxCC.Ground.Pipeline`)
@@ -59,10 +60,18 @@ def resultCtors (p : Program) (root : CId) : List CId :=
     | _ => []
   | none => []
 
-/-- **The closure the check runs on**, for one root. -/
+/-- The constants of a string literal's constructor form (`strPinsB` checks them in the closure). -/
+def strLitPins (p : Program) : List CId :=
+  [p.known.stringOfByteArray, p.known.byteArrayMk, p.wordCtor? .w8, p.known.bitVecOfFin,
+    p.known.finMk, p.known.arrayMk, p.known.listNil, p.known.listCons].filterMap id
+
+/-- **The closure the check runs on**, for one root: what the root and the enumeration pins reach,
+and, where that holds a string literal, what the literal's constructor form reaches. -/
 def closureOf (p : Program) (root : CId) : List CId :=
   let pins := [p.known.boolTrue, p.known.boolFalse].filterMap id ++ resultCtors p root
-  let sl := reach p (root :: pins.filter (· != root))
+  let sl0 := reach p (root :: pins.filter (· != root))
+  let sl := if (closureStrs p sl0).isEmpty then sl0
+    else reach p (sl0 ++ (strLitPins p).filter (!sl0.contains ·))
   let refs := (sl.flatMap fun c => match p.table.resolveOf c with
     | some (.word ..) => (p.runtimeRefs c).map (·.1)
     | _ => []).eraseDups
@@ -227,11 +236,11 @@ def groundOkB (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input) (v
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) : Bool :=
   rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res &&
-  groundCheckWPP src env' κ lpsOf ann Sl &&
+  groundCheckWPL src env' κ lpsOf ann Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
   decide (addr = target) &&
   decide (key target = some (κ root)) &&
   resultOkB src I view key κ res
@@ -242,9 +251,9 @@ theorem groundOkB_sound {src : Program} {ann : Src.Relevance.Ann} {I : Lam.Erase
     {Inst : List (CId × Levels)}
     (h : groundOkB src ann I view key target addr root res κ lpsOf Sl env' Inst = true) :
     rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res = true ∧
-    groundCheckWPP src env' κ lpsOf ann Sl = true ∧ noCanonAB src env' κ Sl = true ∧
+    groundCheckWPL src env' κ lpsOf ann Sl = true ∧ noCanonAB src env' κ Sl = true ∧
     litDefsB env' = true ∧ instCheckB src env' κ lpsOf [root] Inst = true ∧
-    headRegimeSB src env' κ lpsOf ann Sl = true ∧ addr = target ∧
+    headRegimeSBL src env' κ lpsOf ann Sl = true ∧ addr = target ∧
     key target = some (κ root) ∧ resultOkB src I view key κ res = true := by
   simp only [groundOkB, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
@@ -260,15 +269,15 @@ def groundRefusal (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input
   let parts : List (String × (Unit → Bool) × (Unit → String)) :=
     [("root", fun _ => rootCheck src env' κ Sl ann root args res,
         fun _ => ",".intercalate (falseOf (rootParts src env' κ Sl ann root args res))),
-     ("check", fun _ => groundCheckWPP src env' κ lpsOf ann Sl,
+     ("check", fun _ => groundCheckWPL src env' κ lpsOf ann Sl,
         fun _ =>
-          let bad := falseOf (checkPartsWP src env' κ lpsOf ann Sl)
+          let bad := falseOf (checkPartsWPL src env' κ lpsOf ann Sl)
           ",".intercalate (if bad.isEmpty then ["punitSort"] else bad)),
      ("noCanon", fun _ => noCanonAB src env' κ Sl, fun _ => ""),
      ("litDefs", fun _ => litDefsB env', fun _ => ""),
      ("instCheck", fun _ => instCheckB src env' κ lpsOf [root] Inst,
         fun _ => if walked then "" else "the instance walk ran out of fuel"),
-     ("headRegime", fun _ => headRegimeSB src env' κ lpsOf ann Sl, fun _ => ""),
+     ("headRegime", fun _ => headRegimeSBL src env' κ lpsOf ann Sl, fun _ => ""),
      ("target", fun _ => decide (addr = target) && decide (key target = some (κ root)),
         fun _ => if addr = target then "the reader's key for the target is not the reading's"
           else "root 0 is not the claimed address"),
@@ -382,6 +391,27 @@ def groundShapeCheckRc (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
           else .error "shape: the certificate does not list root 0 at its first-order type"
         else .error "shape: certOk refused the certificate"
 
+/-- **The plain-RC combined check on a replayed RC front**: `groundShapeCheckRc` reads only the
+artifact's front and the certificate's relevance, so this is the same decision on a
+`RcReplay.Front` alone. It grounds plain-RC `--opt` builds, whose replay (`runOptRc`) keeps the
+front `RcReplay.runFrontUnified` produces for the certificate's RC part. -/
+def groundShapeCheckRcFront (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
+    (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (target : Ixon.Address) :
+    Except String Abi :=
+  match groundCheck inp.kernel f.src f.checked c.base.relevance (f.view 0) target with
+  | .error e => .error e
+  | .ok abi =>
+    match f.src.roots.head? with
+    | none => .error "noRoot"
+    | some (_, root) =>
+      match resTy f.src root with
+      | none => .error "resultType"
+      | some res =>
+        if SrcShape.certOk f.src sc then
+          if shapeRootB f.src sc root (arityOf f.src root) res then .ok abi
+          else .error "shape: the certificate does not list root 0 at its first-order type"
+        else .error "shape: certOk refused the certificate"
+
 /-- **The tier-1 check**: the committed environment the checker ingested has the claim's root and
 role table, and the combined check accepts the claim's target at the claim's calling convention. -/
 def tier1Check (claim : Claim) (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
@@ -391,17 +421,22 @@ def tier1Check (claim : Claim) (inp : Recheck.Input) (c : Recheck.Cert) (a : Rec
     | .ok abi => decide (abi = claim.abi)
     | .error _ => false
 
+/-- **The tier-1 check on the plain-RC route**: `tier1Check` with the combined check on the
+plain-RC artifact (`groundShapeCheckRc`). -/
+def tier1CheckRc (claim : Claim) (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
+    (rc : Recheck.RcReplay.Artifact) (sc : SrcShape.Cert) : Bool :=
+  decide (inp.env.root = claim.env) && decide (inp.env.bindingAddress = some claim.roleTable) &&
+    match groundShapeCheckRc inp c rc sc claim.target with
+    | .ok abi => decide (abi = claim.abi)
+    | .error _ => false
+
 /-! ## Unified Extended Grounding Dispatchers (`S1-06`, `S1-07`)
 
 Production `Denotes`-free extended grounding dispatchers unifying:
 - **`FoTyExtP` / `ExtSchemaP` / `groundCheckExt` / `groundCheckExtRecheck` / `groundCheckExtFir`**:
   extended first-order root ABIs (`Nat`, `Enum`, `Word`, `Option`, `Prod`, `List`, `ByteArray`),
   mirroring `IxCCGrounding.RootCheckExt`'s decidable checks.
-- **`FoTyStrP` / `groundCheckStrWPP`**: string-literal-widened Pc-Prop grounding check, mirroring
-  `IxCCGrounding.StrLit`'s decidable checks.
-- **`groundCheckBigNat`**: `BigNat` (`Array UInt64` + 64-bit hardware limb ops) pipeline
-  grounding dispatcher, mirroring `IxCCGrounding.BigNatRoot`'s core checks.
-- **`groundCheckCsimpQuot`**: `.csimp` + `Quot` widened Pc-Prop pipeline dispatcher.
+- **`groundCheckCsimpQuot`**: `.csimp` + `Quot` widened typed-let pipeline dispatcher.
 
 Exact semantic equivalence and end-to-end soundness theorems over `Ix.Kernel.Model` are proved in
 `IxCCCorrect.GroundExt` (preserving the strict import boundary: production `IxCC` imports neither
@@ -416,6 +451,7 @@ inductive FoTyExtP where
   | pair (a b : FoTyExtP)
   | list (t : FoTyExtP)
   | byteArray
+  | array (t : FoTyExtP)
   deriving DecidableEq, Repr
 
 /-- Conservative embedding of `FoTy` into `FoTyExtP`. -/
@@ -474,6 +510,7 @@ def FoTyExtP.kexpr (sch : ExtSchemaP) (κ : CId → KKey) : FoTyExtP → KExpr
   | .pair a b => .app (.app (.const (κ sch.pair.ind) [.zero, .zero]) (a.kexpr sch κ)) (b.kexpr sch κ)
   | .list t => .app (.const (κ sch.list.ind) [.zero]) (t.kexpr sch κ)
   | .byteArray => .const (κ sch.byteArray.ind) []
+  | .array t => .app (.const (κ sch.byteArray.arrayInd) [.zero]) (t.kexpr sch κ)
 
 def natTypeStoredPB (env : KEnv) : Bool :=
   (match env.find? Ix.Kernel.natName with
@@ -542,10 +579,10 @@ def pairTypeStoredPB (env : KEnv) (κ : CId → KKey) (ps : PairSchemaP) : Bool 
   (match env.find? (κ ps.ind) with
    | some ci =>
      match ci.toConstantVal.levelParams, ci.toConstantVal.type with
-     | [u, v], .forallE d1 (.forallE d2 b _) _ =>
+     | [u, v], .forallE d1 (.forallE d2 (.sort s) _) _ =>
        decide (d1 = .sort (.succ (.param u))) &&
        decide (d2 = .sort (.succ (.param v))) &&
-       decide (b = .sort (.succ (.max (.param u) (.param v))))
+       decide (levelEval (fun _ => 0) s = 1)
      | _, _ => false
    | none => false) &&
   (match env.find? (κ ps.mkCtor) with
@@ -621,6 +658,27 @@ def byteArrayTypeStoredPB (env : KEnv) (κ : CId → KKey) (ls : ListSchemaP)
      | _ => false
    | none => false)
 
+/-- The `Array` half of `byteArrayTypeStoredPB` (mirror of `IxCC.Grounding.arrayTypeStoredB`). -/
+def arrayTypeStoredPB (env : KEnv) (κ : CId → KKey) (ls : ListSchemaP)
+    (bs : ByteArraySchemaP) : Bool :=
+  listTypeStoredPB env κ ls &&
+  (match env.find? (κ bs.arrayInd) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d b _ =>
+       decide (d = .sort (.succ (.param u))) && decide (b = .sort (.succ (.param u)))
+     | _, _ => false
+   | none => false) &&
+  (match env.find? (κ bs.arrayMkCtor) with
+   | some ci =>
+     match ci.toConstantVal.levelParams, ci.toConstantVal.type with
+     | [u], .forallE d1 (.forallE d2 b _) _ =>
+       decide (d1 = .sort (.succ (.param u))) &&
+       decide (d2 = .app (.const (κ ls.ind) [.param u]) (.bvar 0)) &&
+       decide (b = .app (.const (κ bs.arrayInd) [.param u]) (.bvar 1))
+     | _, _ => false
+   | none => false)
+
 def extTypeStoredPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) : FoTyExtP → Bool
   | .nat => natTypeStoredPB env
@@ -632,6 +690,7 @@ def extTypeStoredPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → 
   | .list t => listTypeStoredPB env κ sch.list && extTypeStoredPB p env sch κ Sl t
   | .byteArray => natTypeStoredPB env &&
       byteArrayTypeStoredPB env κ sch.list (sch.word .w8) sch.byteArray
+  | .array t => arrayTypeStoredPB env κ sch.list sch.byteArray && extTypeStoredPB p env sch κ Sl t
 
 /-- Production extended root check (mirror of `IxCC.Grounding.rootCheckExt`). -/
 def rootCheckExtPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
@@ -655,7 +714,7 @@ def rootCheckExtPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → K
 def foValExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     FoTyExtP → Value → KExpr → Bool
   | .nat, .lit n, e => decide (e = litE n)
-  | .enum D, .con c [] [] [], e =>
+  | .enum D, .con c _ [] [], e =>
     decide (e = .const (κ c) []) &&
     match enumCtors p D with
     | some cs => decide (c ∈ cs)
@@ -710,6 +769,64 @@ def foValExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     foValExtPB p sch κ (.list (.word .w8)) vList eList
   | _, _, _ => false
 
+/-- Production result-side reading (mirror of `IxCC.Grounding.FoValExtR`): `foValExtPB` with a
+word read through `Program.asWord?`, so a returned word may carry any level lists, parameter slots
+and proof field. Arguments keep the exact tower (`foValExtPB`). -/
+def foValExtRPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
+    FoTyExtP → Value → KExpr → Bool
+  | .nat, .lit n, e => decide (e = litE n)
+  | .enum D, .con c _ [] [], e =>
+    decide (e = .const (κ c) []) &&
+    match enumCtors p D with
+    | some cs => decide (c ∈ cs)
+    | none => false
+  | .word w, v, .app (.const k []) (.lit (.natVal n)) =>
+    decide (k = κ (sch.word w).ofNat) &&
+    decide (p.asWord? w v = some n)
+  | .option t, .con c [0] [_] [], .app (.const k [.zero]) te =>
+    decide (c = sch.opt.noneCtor) &&
+    decide (k = κ sch.opt.noneCtor) &&
+    decide (te = t.kexpr sch κ)
+  | .option t, .con c [0] [_] [v], .app (.app (.const k [.zero]) te) e =>
+    decide (c = sch.opt.someCtor) &&
+    decide (k = κ sch.opt.someCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ t v e
+  | .pair a b, .con c [0, 0] [_, _] [va, vb],
+      .app (.app (.app (.app (.const k [.zero, .zero]) ta) tb) ea) eb =>
+    decide (c = sch.pair.mkCtor) &&
+    decide (k = κ sch.pair.mkCtor) &&
+    decide (ta = a.kexpr sch κ) &&
+    decide (tb = b.kexpr sch κ) &&
+    foValExtRPB p sch κ a va ea &&
+    foValExtRPB p sch κ b vb eb
+  | .list t, .con c [0] [_] [], .app (.const k [.zero]) te =>
+    decide (c = sch.list.nilCtor) &&
+    decide (k = κ sch.list.nilCtor) &&
+    decide (te = t.kexpr sch κ)
+  | .list t, .con c [0] [_] [vh, vt],
+      .app (.app (.app (.const k [.zero]) te) eh) et =>
+    decide (c = sch.list.consCtor) &&
+    decide (k = κ sch.list.consCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ t vh eh &&
+    foValExtRPB p sch κ (.list t) vt et
+  | .byteArray,
+      .con c1 [] [] [.con c2 [0] [_] [vList]],
+      .app (.const k1 []) (.app (.app (.const k2 [.zero]) (.const kU8 [])) eList) =>
+    decide (c1 = sch.byteArray.mkCtor) &&
+    decide (c2 = sch.byteArray.arrayMkCtor) &&
+    decide (k1 = κ sch.byteArray.mkCtor) &&
+    decide (k2 = κ sch.byteArray.arrayMkCtor) &&
+    decide (kU8 = κ (sch.word .w8).ind) &&
+    foValExtRPB p sch κ (.list (.word .w8)) vList eList
+  | .array t, .con c [0] [_] [vList], .app (.app (.const k [.zero]) te) eList =>
+    decide (c = sch.byteArray.arrayMkCtor) &&
+    decide (k = κ sch.byteArray.arrayMkCtor) &&
+    decide (te = t.kexpr sch κ) &&
+    foValExtRPB p sch κ (.list t) vList eList
+  | _, _, _ => false
+
 /-- Production extended first-order arguments check (mirror of `IxCC.Grounding.foArgsExtB`). -/
 def foArgsExtPB (p : Program) (sch : ExtSchemaP) (κ : CId → KKey) :
     List FoTyExtP → List Value → List KExpr → Bool
@@ -725,11 +842,11 @@ def groundOkExtProdB (src : Program) (sch : ExtSchemaP) (ann : Src.Relevance.Ann
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) : Bool :=
   rootCheckExtPB src env' sch κ Sl ann root args res &&
-  groundCheckWPP src env' κ lpsOf ann Sl &&
+  groundCheckWPL src env' κ lpsOf ann Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
   decide (addr = target) &&
   decide (key target = some (κ root))
 
@@ -740,11 +857,11 @@ theorem groundOkExtProdB_sound {src : Program} {sch : ExtSchemaP} {ann : Src.Rel
     {Inst : List (CId × Levels)}
     (h : groundOkExtProdB src sch ann key target addr root args res κ lpsOf Sl env' Inst = true) :
     rootCheckExtPB src env' sch κ Sl ann root args res = true ∧
-    groundCheckWPP src env' κ lpsOf ann Sl = true ∧
+    groundCheckWPL src env' κ lpsOf ann Sl = true ∧
     noCanonAB src env' κ Sl = true ∧
     litDefsB env' = true ∧
     instCheckB src env' κ lpsOf [root] Inst = true ∧
-    headRegimeSB src env' κ lpsOf ann Sl = true ∧
+    headRegimeSBL src env' κ lpsOf ann Sl = true ∧
     addr = target ∧
     key target = some (κ root) := by
   simp only [groundOkExtProdB, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -816,125 +933,6 @@ def groundCheckExtFir (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Arti
         if fn.params.length == args.length then .ok sig
         else .error "groundCheckExtFir: FIR root arity mismatch"
 
-/-! ### String-widened pipeline dispatcher (`groundCheckStrWPP`) -/
-
-/-- Production first-order types widened with `String` (mirror of `IxCC.Grounding.FoTyStr`). -/
-inductive FoTyStrP where
-  | nat
-  | str
-  | enum (ind : CId)
-  deriving DecidableEq, Repr
-
-def FoTyStrP.kexpr (κ : CId → KKey) : FoTyStrP → KExpr
-  | .nat => .const Ix.Kernel.natName []
-  | .str => .const Ix.Kernel.stringName []
-  | .enum D => .const (κ D) []
-
-/-- Production root check for `FoTyStrP` (deciding `IxCC.Grounding.RootFactsStr`). -/
-def rootCheckStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId)
-    (ann : Src.Relevance.Ann) (root : CId) (args : List FoTyStrP) (res : FoTyStrP) : Bool :=
-  decide (root ∈ Sl) &&
-  (lvlsOf p root == 0 &&
-    match constClass ann root with
-    | some r => r.irrAt [] == false
-    | none => false) &&
-  (match env.find? (κ root) with
-   | some ci => ci.toConstantVal.levelParams == [] &&
-       decide (ci.toConstantVal.type =
-         piTele (args.map fun t => (t.kexpr κ, { pw := Ix.Kernel.PropWhen.never })) (res.kexpr κ))
-   | none => false) &&
-  (args ++ [res]).all fun t =>
-    match t with
-    | .enum D => enumStoredB p env κ Sl D
-    | _ => true
-
-/-- Production string-widened grounding decision. -/
-def groundOkStrProdB (src : Program) (ann : Src.Relevance.Ann)
-    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId)
-    (args : List FoTyStrP) (res : FoTyStrP)
-    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
-    (Inst : List (CId × Levels)) : Bool :=
-  rootCheckStrPB src env' κ Sl ann root args res &&
-  groundCheckStrWPPB src env' κ lpsOf ann Sl &&
-  noCanonAB src env' κ Sl &&
-  litDefsB env' &&
-  strBasisPB env' &&
-  instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
-  decide (addr = target) &&
-  decide (key target = some (κ root))
-
-/-- **Production string-widened Pc-Prop pipeline dispatcher (`groundCheckStrWPP`)**. -/
-def groundCheckStrWPP (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
-    (args : List FoTyStrP) (res : FoTyStrP) (target : Ixon.Address)
-    (extraSeeds : List CId := []) : Except String (List FoTyStrP × FoTyStrP) :=
-  match src.roots.head? with
-  | none => .error "noRoot"
-  | some (addr, root) =>
-    let κ := keyMap k.rd
-    let Sl := closureOfExt src root extraSeeds
-    if budgetB src k.acc.env κ Sl then
-      let lpsOf := lpsMap k.acc.env κ
-      let env' := selEnv src k.acc.env κ Sl
-      let Inst := (instWalk src [root] instFuel).getD []
-      let cx := k.acc.ctx
-      let key : Ixon.Address → Option KKey :=
-        fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
-      if groundOkStrProdB src ann key target addr root args res κ lpsOf Sl env' Inst then
-        .ok (args, res)
-      else
-        .error "groundCheckStrWPP: string-widened grounding check refused"
-    else
-      .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
-
-/-! ### BigNat pipeline dispatcher (`groundCheckBigNat`) -/
-
-/-- Production BigNat grounding decision (parameterized by an array/limb check callback so
-production stays `Denotes`-free). -/
-def groundOkBigNatProdB (src : Program) (ann : Src.Relevance.Ann)
-    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId)
-    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
-    (Inst : List (CId × Levels))
-    (arrLimbCheck : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool) : Bool :=
-  groundCheckBigNatCoreB src env' κ lpsOf ann Sl arrLimbCheck &&
-  noCanonAB src env' κ Sl &&
-  litDefsB env' &&
-  instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
-  bigNatOkPB src ann Inst &&
-  decide (root ∈ Sl) &&
-  (lvlsOf src root == 0 &&
-    match constClass ann root with
-    | some r => r.irrAt [] == false
-    | none => false) &&
-  decide (addr = target) &&
-  decide (key target = some (κ root))
-
-/-- **Production BigNat pipeline dispatcher (`groundCheckBigNat`)**: checks `BigNat` core
-grounding (`groundCheckBigNatCoreB`), `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`,
-`bigNatOkPB`, root membership/relevance, and target key binding on `k.acc.env`. -/
-def groundCheckBigNat (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
-    (target : Ixon.Address) (extraSeeds : List CId := [])
-    (arrLimbCheck : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool :=
-      fun _ _ _ _ _ => true) : Except String CId :=
-  match src.roots.head? with
-  | none => .error "noRoot"
-  | some (addr, root) =>
-    let κ := keyMap k.rd
-    let Sl := closureOfExt src root extraSeeds
-    if budgetB src k.acc.env κ Sl then
-      let lpsOf := lpsMap k.acc.env κ
-      let Inst := (instWalk src [root] instFuel).getD []
-      let cx := k.acc.ctx
-      let key : Ixon.Address → Option KKey :=
-        fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
-      if groundOkBigNatProdB src ann key target addr root κ lpsOf Sl k.acc.env Inst arrLimbCheck then
-        .ok root
-      else
-        .error "groundCheckBigNat: BigNat grounding check refused"
-    else
-      .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
-
 /-! ### `.csimp` + `Quot` widened pipeline dispatcher (`groundCheckCsimpQuot`) -/
 
 /-- Production `.csimp` + `Quot` widened grounding decision. -/
@@ -942,11 +940,11 @@ def groundOkCsimpQuotB (src : Program) (ann : Src.Relevance.Ann)
     (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId)
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) : Bool :=
-  groundCheckWPPCsimpQuot src env' κ lpsOf ann Sl &&
+  groundCheckWPLCsimpQuot src env' κ lpsOf ann Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
   quotInstUniformB src Inst &&
   decide (root ∈ Sl) &&
   decide (addr = target) &&
@@ -1201,5 +1199,458 @@ def groundShapeCheckStdinA (k : Src.KernelFront.Kernel) (src : Program)
           .error "shape: root 0 does not match the ByteArray -> res shape certificate"
         else
           groundCheckStdinA k src checked ann view ids target
+
+/-! ### Array programs at `Nat` arguments (`groundShapeCheckA`)
+
+The grounding of a root of `Nat` parameters whose program uses `Array` entries: `groundOkB`'s
+parts with the word family's check replaced by the Route M + F6a array check (`groundCheckArrL`,
+`headRegimeSBL`, `arrOkCtorPB`, as on the standard-input route), the closure and instance witnesses
+extended by the constructors F6a materializes, and the trap-allowing shape check (`certOkT`). -/
+
+/-- **The array grounding decision** at root `root` of `Nat` parameters. -/
+def groundOkBAL (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input) (view : View)
+    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId) (res : FoTy)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
+  rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res &&
+  groundCheckArrL src env' κ lpsOf ann Sl aux &&
+  noCanonAB src env' κ Sl &&
+  litDefsB env' &&
+  instCheckB src env' κ lpsOf [root] Inst &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
+  arrOkCtorPB src ann Inst &&
+  decide (addr = target) &&
+  decide (key target = some (κ root)) &&
+  resultOkB src I view key κ res
+
+theorem groundOkBAL_sound {src : Program} {ann : Src.Relevance.Ann} {I : Lam.Erase.Input}
+    {view : View} {key : Ixon.Address → Option KKey} {target addr : Ixon.Address} {root : CId}
+    {res : FoTy} {κ : CId → KKey} {lpsOf : CId → List Nat} {Sl : List CId} {env' : KEnv}
+    {Inst : List (CId × Levels)} {aux : ArrayAuxKeys}
+    (h : groundOkBAL src ann I view key target addr root res κ lpsOf Sl env' Inst aux = true) :
+    rootCheck src env' κ Sl ann root (List.replicate (arityOf src root) FoTy.nat) res = true ∧
+    groundCheckArrL src env' κ lpsOf ann Sl aux = true ∧ noCanonAB src env' κ Sl = true ∧
+    litDefsB env' = true ∧ instCheckB src env' κ lpsOf [root] Inst = true ∧
+    headRegimeSBL src env' κ lpsOf ann Sl = true ∧ arrOkCtorPB src ann Inst = true ∧
+    addr = target ∧ key target = some (κ root) ∧ resultOkB src I view key κ res = true := by
+  simp only [groundOkBAL, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+
+/-- **The first refusal of `groundOkBAL`, by name** (diagnostic). -/
+def groundRefusalAL (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Input) (view : View)
+    (key : Ixon.Address → Option KKey) (target addr : Ixon.Address) (root : CId) (res : FoTy)
+    (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
+    (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) (walked : Bool) : String :=
+  let args := List.replicate (arityOf src root) FoTy.nat
+  let falseOf := fun (ps : List (String × Bool)) => ps.filterMap fun x => if x.2 then none else some x.1
+  let parts : List (String × (Unit → Bool) × (Unit → String)) :=
+    [("root", fun _ => rootCheck src env' κ Sl ann root args res,
+        fun _ => ",".intercalate (falseOf (rootParts src env' κ Sl ann root args res))),
+     ("checkArrL", fun _ => groundCheckArrL src env' κ lpsOf ann Sl aux,
+        fun _ =>
+          let bad := falseOf (checkPartsArrL src env' κ lpsOf ann Sl aux)
+          ",".intercalate (if bad.isEmpty then ["punitSort"] else bad)),
+     ("noCanon", fun _ => noCanonAB src env' κ Sl, fun _ => ""),
+     ("litDefs", fun _ => litDefsB env', fun _ => ""),
+     ("instCheck", fun _ => instCheckB src env' κ lpsOf [root] Inst,
+        fun _ => if walked then "" else "the instance walk ran out of fuel"),
+     ("headRegimeL", fun _ => headRegimeSBL src env' κ lpsOf ann Sl, fun _ => ""),
+     ("arrOk", fun _ => arrOkCtorPB src ann Inst, fun _ => ""),
+     ("target", fun _ => decide (addr = target) && decide (key target = some (κ root)),
+        fun _ => if addr = target then "the reader's key for the target is not the reading's"
+          else "root 0 is not the claimed address"),
+     ("result", fun _ => resultOkB src I view key κ res, fun _ => "")]
+  match parts.find? fun x => !x.2.1 () with
+  | some (name, _, detail) =>
+    let d := detail ()
+    if d.isEmpty then name else s!"{name}: {d}"
+  | none => "none"
+
+/-- **The array grounding check**: `groundCheck` with `groundOkBAL` on the closure and instance
+witnesses extended by the constructors F6a materializes (`slWithArraysP`, `instWithArraysP`) and
+the array clause's keys found by `arrayAuxOfEnv?` (untrusted; `groundCheckArrL` checks them). -/
+def groundCheckA (k : Src.KernelFront.Kernel) (src : Program) (checked : Src.Relevance.Checked)
+    (ann : Src.Relevance.Ann) (view : View) (target : Ixon.Address) : Except String Abi :=
+  match src.roots.head? with
+  | none => .error "noRoot"
+  | some (addr, root) =>
+    match resTy src root with
+    | none => .error "resultType: the root's declared type does not end in a constant"
+    | some res =>
+      let κ := keyMap k.rd
+      let Sl := slWithArraysP src (closureOf src root)
+      if budgetB src k.acc.env κ Sl then
+        let lpsOf := lpsMap k.acc.env κ
+        let env' := selEnv src k.acc.env κ Sl
+        let walk := instWalk src [root] instFuel
+        let Inst := instWithArraysP src (walk.getD [])
+        let cx := k.acc.ctx
+        let key : Ixon.Address → Option KKey :=
+          fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
+        let I := Lam.Erase.Input.ofProgram src checked
+        let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+        if groundOkBAL src ann I view key target addr root res κ lpsOf Sl env' Inst aux then
+          .ok (abiOf src I view root res)
+        else
+          .error (groundRefusalAL src ann I view key target addr root res κ lpsOf Sl env' Inst aux
+            walk.isSome)
+      else
+        .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
+
+/-- **The array grounding check with the trap-allowing shape check**, on a checked source and its
+root view: `groundCheckA`, then `SrcShape.certOkT` and `shapeRootB` at root 0. Shared by the
+immortal / zero-RC (`groundShapeCheckA`) and plain-RC (`groundShapeCheckRcFrontA`) routes. -/
+def groundShapeCheckSrcA (k : Src.KernelFront.Kernel) (src : Program)
+    (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann) (view : View)
+    (sc : SrcShape.Cert) (target : Ixon.Address) : Except String Abi :=
+  match groundCheckA k src checked ann view target with
+  | .error e => .error e
+  | .ok abi =>
+    match src.roots.head? with
+    | none => .error "noRoot"
+    | some (_, root) =>
+      match resTy src root with
+      | none => .error "resultType"
+      | some res =>
+        if SrcShape.certOkT src sc then
+          if shapeRootB src sc root (arityOf src root) res then .ok abi
+          else .error "shape: the certificate does not list root 0 at its first-order type"
+        else .error "shape: certOkT refused the certificate"
+
+/-- **Array grounding + trap-allowing shape (immortal / zero-RC, with or without `--opt`)** on the
+replayed artifact and the base certificate's relevance annotation. -/
+def groundShapeCheckA (inp : Recheck.Input) (c : Recheck.Cert) (a : Recheck.Artifact)
+    (sc : SrcShape.Cert) (target : Ixon.Address) : Except String Abi :=
+  groundShapeCheckSrcA inp.kernel a.src a.checked c.relevance (a.front.view 0) sc target
+
+/-- **Array grounding + trap-allowing shape (plain-RC, with or without `--opt`)** on a replayed RC
+front and the RC certificate's relevance annotation. -/
+def groundShapeCheckRcFrontA (inp : Recheck.Input) (c : Recheck.RcReplay.Cert)
+    (f : Recheck.RcReplay.Front) (sc : SrcShape.Cert) (target : Ixon.Address) :
+    Except String Abi :=
+  groundShapeCheckSrcA inp.kernel f.src f.checked c.base.relevance (f.view 0) sc target
+
+
+/-! ### The `Nat` library entries (`groundNatEntries`)
+
+The grounding of the entries a counted-cells compile calls on its slow edges, each listed with
+its primitive and the theorem stating its canonical equation: one run of the `BigNat` checker
+over the closure the entries reach, with the entries as the instance walk's seeds, the array
+check (`arrayB`) and no 64-bit limb entry (`noLimbPB`) as its array and limb clause, and for
+each entry its stored equation (`natEntryStoredB`) and its first-order type (`rootCheck`). The
+bases the proof of the entries' meaning reads are checked with them: `Eq`, `Bool` and its
+constructors, and the recursors of `Nat` and `Bool`, which separate numerals and the two
+`Bool` constructors in a model. -/
+
+/-- **The closure the entries' grounding runs on**: what the entries and the enumeration pins of
+the first entry's result reach (untrusted: the checks verify what it returns). -/
+def natEntryClosure (src : Program) : List (Lam.Prim × CId × CId) → List CId
+  | [] => []
+  | (_, e, _) :: rest => closureOfExt src e (rest.map (·.2.1))
+
+/-- The first-order result type of an entry of `op`: the pinned `Bool` at a comparison, `Nat`
+otherwise. -/
+def natEntryResTy (src : Program) (op : Lam.Prim) : Option FoTy :=
+  if Src.Table.natEntryBool op then src.known.bool.map FoTy.enum else some .nat
+
+/-- **One entry's part of the check**: its stored equation, its root facts at
+`Nat → … → Nat` (or `Bool`), and at a comparison the pinned `Bool` constructors declared as
+constructors of the pinned `Bool` and keyed as the kernel's. -/
+def natEntryOkB (src : Program) (ann : Src.Relevance.Ann) (κ : CId → KKey) (Sl : List CId)
+    (env : KEnv) : Lam.Prim × CId × CId → Bool
+  | (op, e, thm) =>
+    natEntryStoredB env op (κ e) (κ thm) &&
+      match natEntryResTy src op with
+      | some .nat => rootCheck src env κ Sl ann e (List.replicate op.arity .nat) .nat
+      | some (.enum D) =>
+        rootCheck src env κ Sl ann e (List.replicate op.arity .nat) (.enum D) &&
+          boolPinOkB src κ D Ix.Kernel.boolTrueName src.known.boolTrue &&
+          boolPinOkB src κ D Ix.Kernel.boolFalseName src.known.boolFalse
+      | none => false
+
+/-- The array and limb clause of the entries' `BigNat` check: `arrayB` at the keys `aux`, and no
+64-bit limb entry in the closure. -/
+def natEntryArrLimbB (aux : ArrayAuxKeys) :
+    Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool :=
+  fun p env κ lpsOf Sl => arrayB p env κ lpsOf Sl aux && noLimbPB p Sl
+
+/-- The parts of the entries' grounding decision, by name. -/
+def groundNatEntriesParts (src : Program) (ann : Src.Relevance.Ann)
+    (E : List (Lam.Prim × CId × CId)) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) (env : KEnv) (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) :
+    List (String × (Unit → Bool)) :=
+  [("check", fun _ => groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux)),
+   ("noCanon", fun _ => noCanonAB src env κ Sl),
+   ("litDefs", fun _ => litDefsB env),
+   ("instCheck", fun _ => instCheckB src env κ lpsOf (E.map (·.2.1)) Inst),
+   ("headRegime", fun _ => headRegimeSBL src env κ lpsOf ann Sl),
+   ("bigNatOk", fun _ => bigNatOkPB src ann Inst),
+   ("eqBasis", fun _ => eqBasisB env),
+   ("boolBasis", fun _ => boolBasisPB env),
+   ("natRec", fun _ => natRecPB env),
+   ("boolRec", fun _ => boolRecPB env),
+   ("entries", fun _ => E.all (natEntryOkB src ann κ Sl env))]
+
+/-- **The entries' grounding decision.** -/
+def groundOkNatEntriesB (src : Program) (ann : Src.Relevance.Ann)
+    (E : List (Lam.Prim × CId × CId)) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) (env : KEnv) (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
+  groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) &&
+  noCanonAB src env κ Sl &&
+  litDefsB env &&
+  instCheckB src env κ lpsOf (E.map (·.2.1)) Inst &&
+  headRegimeSBL src env κ lpsOf ann Sl &&
+  bigNatOkPB src ann Inst &&
+  eqBasisB env &&
+  boolBasisPB env &&
+  natRecPB env &&
+  boolRecPB env &&
+  E.all (natEntryOkB src ann κ Sl env)
+
+theorem groundOkNatEntriesB_sound {src : Program} {ann : Src.Relevance.Ann}
+    {E : List (Lam.Prim × CId × CId)} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {Sl : List CId} {env : KEnv} {Inst : List (CId × Levels)} {aux : ArrayAuxKeys}
+    (h : groundOkNatEntriesB src ann E κ lpsOf Sl env Inst aux = true) :
+    groundCheckBigNatCoreL src env κ lpsOf ann Sl (natEntryArrLimbB aux) = true ∧
+    noCanonAB src env κ Sl = true ∧ litDefsB env = true ∧
+    instCheckB src env κ lpsOf (E.map (·.2.1)) Inst = true ∧
+    headRegimeSBL src env κ lpsOf ann Sl = true ∧ bigNatOkPB src ann Inst = true ∧
+    eqBasisB env = true ∧ boolBasisPB env = true ∧ natRecPB env = true ∧
+    boolRecPB env = true ∧ ∀ x ∈ E, natEntryOkB src ann κ Sl env x = true := by
+  simp only [groundOkNatEntriesB, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩
+
+/-- Why `natRepB` refuses: the first failing step, from the width facts to the primitive's stored
+equations (`toLimbsStoredB` or `ofLimbsStoredB`, by conjunct). -/
+def natRepMiss (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) (aux : ArrayAuxKeys) (c : CId) (op : Src.ArrayOp) (thm : CId) : String :=
+  if !widthB src env κ lpsOf Sl .w64 then "width"
+  else match towKeys? src κ .w64 with
+    | none => "towKeys"
+    | some tk =>
+      if !uint64BasisB env tk then "uint64Basis"
+      else
+        let ak := aux.ak
+        match op with
+        | .toLimbs =>
+          match findThm0EnvP env 0 (fun _ => toZeroK tk ak (κ c)) with
+          | none => s!"thmToZero (toLimbs {κ c})"
+          | some tz =>
+            let parts : List (String × Bool) :=
+              [("toTy", const0TyB env (κ c) 1 (toTyK tk ak)),
+               ("toZero", thm0B env tz 0 (fun _ => toZeroK tk ak (κ c))),
+               (s!"toSucc ({κ thm})", thm0B env (κ thm) 1 (toSuccK tk ak (κ c))),
+               ("primKeys", [IxCC.Src.PrimOp.mod, .div].all
+                  (fun o => keyStoredB env (primKey o)))]
+            match (parts.filter (!·.2)).map (·.1) with
+            | [] => "natRep"
+            | ms => s!"stored: {", ".intercalate ms}"
+        | .ofLimbs =>
+          match findThm0EnvP env 0 (fun _ => ofNilK tk ak (κ c)) with
+          | none => s!"thmOfNil (ofLimbs {κ c})"
+          | some on =>
+            let parts : List (String × Bool) :=
+              [("ofTy", const0TyB env (κ c) 1 (ofTyK tk ak)),
+               ("ofNil", thm0B env on 0 (fun _ => ofNilK tk ak (κ c))),
+               (s!"ofCons ({κ thm})", thm0B env (κ thm) 2 (ofConsK tk ak (κ c))),
+               ("primKeys", [IxCC.Src.PrimOp.add, .mul, .mod].all
+                  (fun o => keyStoredB env (primKey o)))]
+            match (parts.filter (!·.2)).map (·.1) with
+            | [] => "natRep"
+            | ms => s!"stored: {", ".intercalate ms}"
+        | _ => "notNatRep"
+
+/-- The parts of `arrayB` that fail on `Sl`, by name, then the first `.array` entry it refuses
+(Src index, operation, and whether the head, the representation check or the stored equation
+fails). -/
+def natEntryArrayMisses (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) (aux : ArrayAuxKeys) : List String :=
+  let parts : List (String × Bool) :=
+    [("eqBasis", eqBasisB env), ("listBasis", listBasisB env),
+     ("arrayBasis", arrayBasisB env aux.ak), ("listCanon", listCanonB env aux.lc),
+     ("listOpsStored", listOpsStoredB env aux.lo),
+     ("arrayPins", arrayPinsOkB src env κ lpsOf Sl aux.ak)]
+  let entry := Sl.findSome? fun c =>
+    match src.table.resolveOf c with
+    | some (.array op thm) =>
+      if !arrayHeadB env (κ c) op then some s!"c{c}={κ c}:{repr op}: head"
+      else if op.isNatRep then
+        if natRepB src env κ lpsOf Sl aux c op thm then none
+        else some s!"c{c}={κ c}:{repr op}: natRep: {natRepMiss src env κ lpsOf Sl aux c op thm}"
+      else if arrayStmtOkB env aux.ak aux.lo (κ c) (κ thm) op || arrayMkOkB aux.ak (κ c) op then
+        none
+      else some s!"c{c}={κ c}:{repr op}: stmt"
+    | _ => none
+  (parts.filter (!·.2)).map (·.1) ++ entry.toList
+
+/-- A Src term's head, for diagnostics. -/
+def srcTermTag : Src.Term → String
+  | .var i => s!"var {i}"
+  | .sort _ => "sort"
+  | .const c _ => s!"const c{c}"
+  | .app .. => "app"
+  | .lam .. => "lam"
+  | .pi .. => "pi"
+  | .letE .. => "let"
+  | .proj s i _ => s!"proj c{s}.{i}"
+  | .natLit n => s!"nat {n}"
+  | .strLit _ => "str"
+
+/-- A kernel term's head, for diagnostics. -/
+def kExprTag : KExpr → String
+  | .bvar i => s!"bvar {i}"
+  | .fvar .. => "fvar"
+  | .sort _ => "sort"
+  | .const k _ => s!"const {k}"
+  | .app .. => "app"
+  | .lam .. => "lam"
+  | .forallE .. => "forall"
+  | .letE .. => "let"
+  | .lit _ => "lit"
+  | .proj k i _ => s!"proj {k}.{i}"
+
+/-- **Where `corrLetSB` refuses** (diagnostic): the path to the first node at which the Src term
+and the kernel term do not correspond, and the two heads there. -/
+def corrLetMiss (κ : CId → KKey) (lps : List Nat) : Src.Term → Sig → KExpr → Option String
+  | t@(.app f a _ _), σ, e =>
+    if corrLetSB κ lps σ t e then none
+    else match e with
+      | .app f' a' =>
+        if !corrLetSB κ lps σ f f' then (corrLetMiss κ lps f σ f').map ("app.f/" ++ ·)
+        else (corrLetMiss κ lps a σ a').map ("app.a/" ++ ·)
+      | _ => some s!"app ≠ {kExprTag e}"
+  | t@(.lam _ d b), σ, e =>
+    if corrLetSB κ lps σ t e then none
+    else match e with
+      | .lam d' b' _ =>
+        if !corrLetSB κ lps σ d d' then (corrLetMiss κ lps d σ d').map ("lam.dom/" ++ ·)
+        else (corrLetMiss κ lps b (liftσ σ) b').map ("lam.body/" ++ ·)
+      | _ => some s!"lam ≠ {kExprTag e}"
+  | t@(.pi _ d c), σ, e =>
+    if corrLetSB κ lps σ t e then none
+    else match e with
+      | .forallE d' c' _ =>
+        if !corrLetSB κ lps σ d d' then (corrLetMiss κ lps d σ d').map ("pi.dom/" ++ ·)
+        else (corrLetMiss κ lps c (liftσ σ) c').map ("pi.cod/" ++ ·)
+      | _ => some s!"pi ≠ {kExprTag e}"
+  | t@(.proj _ _ x), σ, e =>
+    if corrLetSB κ lps σ t e then none
+    else match e with
+      | .proj _ _ x' =>
+        match corrLetMiss κ lps x σ x' with
+        | some m => some ("proj/" ++ m)
+        | none => some s!"{srcTermTag t} ≠ {kExprTag e}"
+      | _ => some s!"{srcTermTag t} ≠ {kExprTag e}"
+  | t@(.letE _ _ _ _ v b), σ, e =>
+    if corrLetSB κ lps σ t e then none
+    else match zcopy b e with
+      | none => (corrLetMiss κ lps b (none :: σ) e).map ("let(unused)/" ++ ·)
+      | some v' =>
+        if !corrLetSB κ lps (some v' :: σ) b e then
+          (corrLetMiss κ lps b (some v' :: σ) e).map ("let.body/" ++ ·)
+        else some s!"let.val: {srcTermTag v} vs copy {kExprTag v'} (in {kExprTag e})"
+  | t, σ, e =>
+    if corrLetSB κ lps σ t e then none else some s!"{srcTermTag t} ≠ {kExprTag e}"
+
+/-- The parts of the entries' `BigNat` core check that fail on `Sl`, by name: the failing parts of
+`checkPartsBigNatCoreL` (with the first constant `valueCorrLetB` refuses and the first mismatch
+`corrLetMiss` finds in it), `letTypedCheckB`, `arrayB` (with its failing parts,
+`natEntryArrayMisses`), the `.limb` entries `noLimbPB` refuses (at most eight), and the first
+constant `punitSortB` refuses. Constants are shown by their Src index. -/
+def natEntryCoreMisses (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : Src.Relevance.Ann) (Sl : List CId) (aux : ArrayAuxKeys) : List String :=
+  let parts := ((checkPartsBigNatCoreL src env κ lpsOf ann Sl).filter (!·.2)).map fun x =>
+    if x.1 = "valueCorrLet" then
+      match Sl.find? fun c => !valueCorrLetB src env κ lpsOf c with
+      | some c =>
+        let site := match src.table.resolveOf c, src.decl? c, env.find? (κ c) with
+          | none, some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
+            (corrLetMiss κ (lpsOf c) v [] val).getD "?"
+          | _, _, _ => "?"
+        s!"valueCorrLet (c{c}={κ c}: {site})"
+      | none => x.1
+    else x.1
+  let typed := if letTypedCheckB src env κ lpsOf ann Sl then [] else ["letTyped"]
+  let arr := if arrayB src env κ lpsOf Sl aux then []
+    else [s!"arrayB ({", ".intercalate (natEntryArrayMisses src env κ lpsOf Sl aux)})"]
+  let limbs := Sl.filterMap fun c =>
+    match src.table.resolveOf c with
+    | some (.limb op _) => some s!"c{c}:{repr op}"
+    | _ => none
+  let limb := if limbs.isEmpty then [] else [s!"noLimb ({", ".intercalate (limbs.take 8)})"]
+  let punit := match Sl.find? fun c => !punitSortB src env κ c with
+    | some c => [s!"punitSort (c{c})"]
+    | none => []
+  parts ++ typed ++ arr ++ limb ++ punit
+
+/-- One entry's refusal at the entries' part: its stored equation, its root facts, or (at a `Bool`
+result) a pin. -/
+def natEntryMiss (src : Program) (ann : Src.Relevance.Ann) (κ : CId → KKey) (Sl : List CId)
+    (env : KEnv) : Lam.Prim × CId × CId → Option String
+  | (op, e, thm) =>
+    if natEntryOkB src ann κ Sl env (op, e, thm) then none
+    else
+      let why :=
+        if !natEntryStoredB env op (κ e) (κ thm) then "stored"
+        else match natEntryResTy src op with
+          | some .nat => "root"
+          | some (.enum D) =>
+            if !rootCheck src env κ Sl ann e (List.replicate op.arity .nat) (.enum D) then "root"
+            else "boolPin"
+          | none => "resultType"
+      some s!"{repr op} (c{e}): {why}"
+
+/-- **The refusal of `groundOkNatEntriesB`, by name** (diagnostic: evaluated only when the decision
+is false): every failing part, in order. At the core check: its failing parts on the whole
+closure, then, per entry, those on the entry's own closure. At the entries' part: per entry,
+`natEntryMiss`. -/
+def groundNatEntriesRefusal (src : Program) (ann : Src.Relevance.Ann)
+    (E : List (Lam.Prim × CId × CId)) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) (env : KEnv) (Inst : List (CId × Levels)) (aux : ArrayAuxKeys)
+    (walked auxFound : Bool) : String :=
+  let fails := (groundNatEntriesParts src ann E κ lpsOf Sl env Inst aux).filter fun x => !x.2 ()
+  let shown := fails.map fun x =>
+    match x.1 with
+    | "check" =>
+      let whole := natEntryCoreMisses src env κ lpsOf ann Sl aux
+      let per := E.filterMap fun (op, e, _) =>
+        match natEntryCoreMisses src env κ lpsOf ann (closureOfExt src e) aux with
+        | [] => none
+        | ms => some s!"{repr op} (c{e}): {", ".intercalate ms}"
+      let keys := if auxFound then "" else " (no array keys found: `arrayAuxOfEnv?` failed)"
+      s!"check{keys}: {", ".intercalate whole}; per entry: {"; ".intercalate per}"
+    | "instCheck" =>
+      if walked then "instCheck" else "instCheck: the instance walk ran out of fuel"
+    | "entries" =>
+      s!"entries: {"; ".intercalate (E.filterMap (natEntryMiss src ann κ Sl env))}"
+    | name => name
+  if shown.isEmpty then "natlib.ground" else s!"natlib.ground: {" | ".intercalate shown}"
+
+/-- **The entries' grounding check**: `groundOkNatEntriesB` on the kernel's admitted environment,
+over `natEntryClosure`, the instance walk from the entries, and the array keys `arrayAuxOfEnv?`
+finds (untrusted; `arrayB` checks them). No entry: nothing to ground. -/
+def groundNatEntries (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Relevance.Ann)
+    (E : List (Lam.Prim × CId × CId)) : Except String Unit :=
+  match E with
+  | [] => .ok ()
+  | _ :: _ =>
+    let κ := keyMap k.rd
+    let Sl := natEntryClosure src E
+    if budgetB src k.acc.env κ Sl then
+      let lpsOf := lpsMap k.acc.env κ
+      let walk := instWalk src (E.map (·.2.1)) instFuel
+      let Inst := walk.getD []
+      let key : Ixon.Address → Option KKey :=
+        fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+      let auxP := arrayAuxOfEnv? k.acc.env key
+      let aux := auxP.getD arrayAuxDummy
+      if groundOkNatEntriesB src ann E κ lpsOf Sl k.acc.env Inst aux then .ok ()
+      else .error (groundNatEntriesRefusal src ann E κ lpsOf Sl k.acc.env Inst aux walk.isSome
+        auxP.isSome)
+    else
+      .error "natlib.ground: budget: the kernel's stored terms of the entries' closure exceed \
+        2^24 tree nodes"
 
 end IxCC.Correct

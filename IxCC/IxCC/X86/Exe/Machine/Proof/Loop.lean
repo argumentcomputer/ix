@@ -218,9 +218,9 @@ theorem fail_report {b j b' : Nat} (hb : b < 47) (hb' : b' < 47)
 
 /-- **A failure after either call returns**: `cx_init`'s return (after `loop`) or the step's
 (after `callStep`) with status `k + 1`, then the failure's report. -/
-theorem returned_fail {s₀ s' : ByteEval.State} {code : Word}
+theorem returned_fail {s₀ s' : ByteEval.State} {code : Word} {xmms : XMMRegisters}
     (hret : Returned (initDriverOf L ce s₀) (initDriverOf L ce s₀).initBytes code s' ∨
-      Returned ((initDriverOf L ce s₀).withSite (stepSite L ce s₀)) (initDriverOf L ce s₀).initBytes code s')
+      Returned ((initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms)) (initDriverOf L ce s₀).initBytes code s')
     {k : Nat} (hk : k < 4) (hcode : code = UInt64.ofNat (k + 1)) {f : Machine.Failure}
     (hf : Machine.B.message f = 38 + k) {s : ByteEval.State}
     (hmem0 : s₀.core.memory = s.core.memory.write .w64 (UInt64.ofNat L.regionStart + UInt64.ofNat 16)
@@ -235,7 +235,7 @@ theorem returned_fail {s₀ s' : ByteEval.State} {code : Word}
     exact fail_report ce (b := 6) (j := 12) (b' := 7) (by decide) (by decide) (by rw [block_loop] <;> rfl)
       (by rw [block_loop] <;> rfl) (by rw [block_loop] <;> rfl) (block_initBack L step _) hr.rip (hr.rsp.trans hC) hk
       (hr.rax.trans hcode) hf (fun i hi => (hkept _ (.inl (file_outside ce hi))).trans (hfile i hi)) htr
-  · have hkept := kept_calls ce (D := (initDriverOf L ce s₀).withSite (stepSite L ce s₀)) hmem0 hinit
+  · have hkept := kept_calls ce (D := (initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms)) hmem0 hinit
       (Driver.withSite_mapped _ _) hr
     exact fail_report ce (b := 8) (j := 10) (b' := 9) (by decide) (by decide) (by rw [block_callStep] <;> rfl)
       (by rw [block_callStep] <;> rfl) (by rw [block_callStep] <;> rfl) (block_stepBack L step _) hr.rip (hr.rsp.trans hC)
@@ -627,12 +627,12 @@ theorem iter_value {roots : List Linked.Root} {n₀ : Nat} (ih : LoopIH ce roots
     (hinit : s₀.core.memory.bytes = (initDriverOf L ce s₀).initBytes) {w : Word}
     (hc : loopCall object roots ce.checked.plan.placement.textSize cfg.state cfg.event
       (.ok (if w &&& 1 == 1 then some (.nat (w >>> 1).toNat) else none)))
-    {s' : ByteEval.State}
-    (hret : Returned ((initDriverOf L ce s₀).withSite (stepSite L ce s₀)) (initDriverOf L ce s₀).initBytes 0 s')
+    {s' : ByteEval.State} {xmms : XMMRegisters}
+    (hret : Returned ((initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms)) (initDriverOf L ce s₀).initBytes 0 s')
     (hw : s'.core.readReg .rdx = w) {n : Nat} {σ : List Sys} (hn : n ≤ n₀)
     (htr : TraceN ce.checked.bytes n s' σ) :
     LoopGoal (loopCall object roots ce.checked.plan.placement.textSize) cfg σ := by
-  have hkept := kept_calls ce (D := (initDriverOf L ce s₀).withSite (stepSite L ce s₀)) hmem0 hinit
+  have hkept := kept_calls ce (D := (initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms)) hmem0 hinit
     (Driver.withSite_mapped _ _) hret
   have hC := sp_add8 ce (shellAddr L step ce.checked Machine.B.loop 12) s₀.core.memory.bytes
   obtain ⟨fl1, e1⟩ := back ce (b := 8) (j := 10) (b' := 9) (by decide) (by decide) (by rw [block_callStep] <;> rfl)
@@ -712,9 +712,9 @@ theorem iteration {roots : List Linked.Root} {sig : Rt.Sig}
     · exact (hword 8 (by decide)).trans hevv
   have hcl := iteration_calls_at ce hroot hst hev hat0 hst0 n₀
   have hcall : loopCall object roots ce.checked.plan.placement.textSize cfg.state cfg.event
-      (Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)) (0, [cfg.state, cfg.event]) n₀) :=
-    ⟨_, _, n₀, initDriver_ok ce s₀, stepDriver_ok ce s₀, rfl⟩
-  generalize Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)) (0, [cfg.state, cfg.event]) n₀ = res
+      (Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ n₀)) (0, [cfg.state, cfg.event]) n₀) :=
+    ⟨_, _, n₀, initDriver_ok ce s₀, stepDriver_ok ce s₀ _, rfl⟩
+  generalize Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ n₀)) (0, [cfg.state, cfg.event]) n₀ = res
     at hcl hcall
   cases res with
   | timeout =>

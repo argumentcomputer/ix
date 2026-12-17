@@ -59,10 +59,10 @@ def parseOptions : List String → Except String Options
 
 /-- The primitives each fixture's Cfg program uses (diagnostics). -/
 def listPrims : IO Unit := do
-  let packs := [("k1", fixtures / "k1/k1.ixe", fixtures / "k1/equations.json")] ++
-    benchNames.map fun n => (n, fixtures / "bench-k1" / s!"{n}.ixe", fixtures / "bench-k1" / s!"{n}.equations.json")
-  for (name, ixe, eqs) in packs do
-    let (l, _) ← IxCCTests.Lam.Differential.loadWithFirstOrder ixe eqs
+  let packs := [("k1", fixtures / "k1/k1.ixe")] ++
+    benchNames.map fun n => (n, fixtures / "bench-k1" / s!"{n}.ixe")
+  for (name, ixe) in packs do
+    let (l, _) ← IxCCTests.Lam.Differential.loadWithFirstOrder ixe
     let e ← IxCCTests.Lam.eraseLoaded l
     let A ← IxCCTests.Fir.Differential.finalAnf e.lam
     let L ← IO.ofExcept (IxCCTests.Fir.lower A)

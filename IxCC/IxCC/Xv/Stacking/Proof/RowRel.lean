@@ -1,6 +1,7 @@
 import IxCC.Xv.Stacking.Proof.Trunc
 import IxCC.Xv.Validate.Proof.Exec
 import IxCC.X86.Memory
+import IxCC.X86.Table.Safe
 
 /-!
 # A row in Xl and in the stacked code
@@ -423,7 +424,7 @@ theorem readSlots_rel {c₁ c₂ : Core} (hin : Inside c₁.memory c₂.memory) 
       simp only [readSlots, pure, Except.pure, Except.ok.injEq] at h
       subst h
       exact ⟨[], rfl, by simp [inWidths, RelW]⟩
-  | ⟨kinds, width, role⟩ :: ss, a₁ :: as₁, a₂ :: as₂, vs₁, ⟨ha, hs⟩, h => by
+  | ⟨kinds, width, role, vec⟩ :: ss, a₁ :: as₁, a₂ :: as₂, vs₁, ⟨ha, hs⟩, h => by
       cases role with
       | write =>
         simp only [readSlots] at h ⊢
@@ -441,7 +442,7 @@ theorem readSlots_rel {c₁ c₂ : Core} (hin : Inside c₁.memory c₂.memory) 
             rw [hr] at h
             simp only [pure, Except.pure, Except.ok.injEq] at h
             subst h
-            obtain ⟨v₂, hl₂, hv⟩ := ArgRel.load_read (s := ⟨kinds, width, .read⟩) hin ha rfl hl
+            obtain ⟨v₂, hl₂, hv⟩ := ArgRel.load_read (s := ⟨kinds, width, .read, vec⟩) hin ha rfl hl
             obtain ⟨vs₂, hr₂, hrel⟩ := readSlots_rel hin hs hr
             refine ⟨v₂ :: vs₂, by simp only at hl₂; rw [hl₂, hr₂]; rfl, ?_⟩
             simp only [inWidths, List.filterMap_cons]
@@ -458,7 +459,7 @@ theorem readSlots_rel {c₁ c₂ : Core} (hin : Inside c₁.memory c₂.memory) 
             rw [hr] at h
             simp only [pure, Except.pure, Except.ok.injEq] at h
             subst h
-            have hl₂ := ArgRel.load_rw (s := ⟨kinds, width, .readWrite⟩) hin ha rfl hl
+            have hl₂ := ArgRel.load_rw (s := ⟨kinds, width, .readWrite, vec⟩) hin ha rfl hl
             obtain ⟨vs₂, hr₂, hrel⟩ := readSlots_rel hin hs hr
             refine ⟨v₁ :: vs₂, by simp only at hl₂; rw [hl₂, hr₂]; rfl, ?_⟩
             simp only [inWidths, List.filterMap_cons]
@@ -474,7 +475,7 @@ theorem readSlots_rel {c₁ c₂ : Core} (hin : Inside c₁.memory c₂.memory) 
           obtain ⟨vs₂, hr₂, hrel⟩ := readSlots_rel hin hs hr
           refine ⟨a₂.address c₂ :: vs₂, by rw [hr₂]; rfl, ?_⟩
           simp only [inWidths, List.filterMap_cons]
-          exact ⟨ArgRel.address (s := ⟨kinds, width, .address⟩) ha rfl, hrel⟩
+          exact ⟨ArgRel.address (s := ⟨kinds, width, .address, vec⟩) ha rfl, hrel⟩
 
 theorem RelW.append {ws₁ ws₂ : List (Option Width)} :
     ∀ {as₁ bs₁ as₂ bs₂ : List Word}, RelW ws₁ as₁ bs₁ → RelW ws₂ as₂ bs₂ →
@@ -569,12 +570,12 @@ theorem writeSlots_rel {b₁ b₂ : Core} {slots : List Slot} :
     obtain ⟨ha, hs⟩ := hargs
     have hone' : memCount as₂ ≤ 1 := Nat.le_trans (memCount_cons_le a₂ as₂) hone
     have hsub := ArgsRel.slotWrites_sublist hs
-    obtain ⟨kinds, width, role⟩ := s
+    obtain ⟨kinds, width, role, vec⟩ := s
     by_cases hW : role.writes = true
     case neg =>
       have hW' : role.writes = false := by simpa using hW
       have hskip : ∀ (b cur : Core) (a : Arg) (as : List Arg) (rs : List Word),
-          writeSlots b cur (⟨kinds, width, role⟩ :: ss) (a :: as) rs = writeSlots b cur ss as rs := by
+          writeSlots b cur (⟨kinds, width, role, vec⟩ :: ss) (a :: as) rs = writeSlots b cur ss as rs := by
         intro b cur a as rs
         cases role <;> simp [Role.writes] at hW' <;> rfl
       rw [hskip] at h
@@ -657,7 +658,7 @@ theorem writeSlots_rel {b₁ b₂ : Core} {slots : List Slot} :
             (cur₁.writeReg .w64 r (rs₁.headD 0)).readReg r' = b₁.readReg r' := fun r' hr => by
           rw [readReg_writeReg_other _ _ _ (fun e => hnd'.1 (by subst e; exact hr))]
           exact hreg₁ r' (by simp [Validate.slotWrites, Role.writes, hr])
-        obtain ⟨fin₂, h₂, out⟩ := ih (cur₂ := ⟨cur₂.registers, cur₂.memory.write .w64 (m.eval b₂) (rs₂.headD 0)⟩)
+        obtain ⟨fin₂, h₂, out⟩ := ih (cur₂ := { cur₂ with memory := cur₂.memory.write .w64 (m.eval b₂) (rs₂.headD 0) })
           hs hres' (by simpa using hin.write_cell hc₁ (rs₂.headD 0))
           (by simpa using hp₁) (by simpa using hp₂) (by simpa using hp₃) (by simpa using hp₄) hreg₁'
           (fun r' hr => hreg₂ r' (by simpa [Validate.slotWrites] using hr)) hnd'.2 hone' h
@@ -693,7 +694,7 @@ theorem writeSlots_rel {b₁ b₂ : Core} {slots : List Slot} :
         rw [write?_congr _ _ _ hres₀.symm, hw₂]
         simp only [bind, Except.bind, pure, Except.pure]
         have hz : memCount as₂ = 0 := by simp [memCount] at hone; omega
-        obtain ⟨fin₂, h₂, out⟩ := ih (cur₁ := ⟨cur₁.registers, xm'⟩) (cur₂ := ⟨cur₂.registers, mm'⟩) hs hres' hin' (by simpa [q₁] using hp₁) (by simpa [q₂] using hp₂)
+        obtain ⟨fin₂, h₂, out⟩ := ih (cur₁ := { cur₁ with memory := xm' }) (cur₂ := { cur₂ with memory := mm' }) hs hres' hin' (by simpa [q₁] using hp₁) (by simpa [q₂] using hp₂)
           (by simpa [q₃] using hp₃) (by simpa [q₄] using hp₄)
           (fun r hr => hreg₁ r (by simpa [Validate.slotWrites] using hr))
           (fun r hr => hreg₂ r (by simpa [Validate.slotWrites] using hr))
@@ -779,17 +780,20 @@ theorem CellWrite.mem_slotWrites {c₂ : Core} {a : Word} {r : GPR} :
 
 /-- Memory the stacked row reads: what Xl read, or a cell. -/
 theorem reads_rel {c₁ c₂ : Core} :
-    ∀ {slots : List Slot} {as₁ as₂ : List Arg} {vs₁ : List Word}, ArgsRel c₁ c₂ slots as₁ as₂ →
+    ∀ {slots : List Slot} {as₁ as₂ : List Arg} {vs₁ : List Word},
+      (∀ s ∈ slots, s.vec = false) → ArgsRel c₁ c₂ slots as₁ as₂ →
       readSlots c₁ slots as₁ = .ok vs₁ →
       ∀ acc ∈ slotReads c₂ slots as₂,
         (∀ i < acc.bytes, c₁.memory.readable (acc.address + UInt64.ofNat i) = true) ∨
           (acc.bytes ≤ 8 ∧ ∃ r, CellArg c₂ acc.address r slots as₁ as₂)
-  | [], [], [], _, _, _, acc, hacc => by simp [slotReads] at hacc
-  | ⟨kinds, width, role⟩ :: ss, a₁ :: as₁, a₂ :: as₂, vs₁, ⟨ha, hs⟩, h, acc, hacc => by
+  | [], [], [], _, _, _, _, acc, hacc => by simp [slotReads] at hacc
+  | ⟨kinds, width, role, vec⟩ :: ss, a₁ :: as₁, a₂ :: as₂, vs₁, hnv, ⟨ha, hs⟩, h, acc, hacc => by
+      have hv0 : vec = false := hnv ⟨kinds, width, role, vec⟩ List.mem_cons_self
+      have hnvs : ∀ s ∈ ss, s.vec = false := fun s hs' => hnv s (List.mem_cons_of_mem _ hs')
       have tail : ∀ vs, readSlots c₁ ss as₁ = .ok vs → acc ∈ slotReads c₂ ss as₂ →
           (∀ i < acc.bytes, c₁.memory.readable (acc.address + UInt64.ofNat i) = true) ∨
-            (acc.bytes ≤ 8 ∧ ∃ r, CellArg c₂ acc.address r (⟨kinds, width, role⟩ :: ss) (a₁ :: as₁) (a₂ :: as₂)) :=
-        fun vs hr hm => (reads_rel hs hr acc hm).imp_right fun ⟨hb, r, hc⟩ => ⟨hb, r, .inr hc⟩
+            (acc.bytes ≤ 8 ∧ ∃ r, CellArg c₂ acc.address r (⟨kinds, width, role, vec⟩ :: ss) (a₁ :: as₁) (a₂ :: as₂)) :=
+        fun vs hr hm => (reads_rel hnvs hs hr acc hm).imp_right fun ⟨hb, r, hc⟩ => ⟨hb, r, .inr hc⟩
       cases role with
       | write =>
         simp only [slotReads, List.nil_append] at hacc
@@ -812,7 +816,7 @@ theorem reads_rel {c₁ c₂ : Core} :
         rename_i vs hr
         simp only [slotReads, List.mem_append] at hacc
         rcases hacc with hacc | hacc
-        · cases a₁ <;> cases a₂ <;> simp only [ArgRel] at ha <;> simp [Arg.access] at hacc
+        · cases a₁ <;> cases a₂ <;> simp only [ArgRel] at ha <;> simp [Arg.accessBytes, Slot.bytes, hv0] at hacc
           · subst hacc
             exact .inr ⟨width_bytes_le _, _, .inl ⟨by simp, rfl, _, rfl, rfl⟩⟩
           · subst hacc
@@ -828,19 +832,22 @@ theorem reads_rel {c₁ c₂ : Core} :
 
 /-- Memory the stacked row writes: what Xl wrote, or a cell (8 bytes). -/
 theorem writes_rel {b₁ b₂ : Core} :
-    ∀ {slots : List Slot} {as₁ as₂ : List Arg} {rs : List Word} {cur fin : Core}, ArgsRel b₁ b₂ slots as₁ as₂ →
+    ∀ {slots : List Slot} {as₁ as₂ : List Arg} {rs : List Word} {cur fin : Core},
+      (∀ s ∈ slots, s.vec = false) → ArgsRel b₁ b₂ slots as₁ as₂ →
       cur.memory.writable = b₁.memory.writable →
       writeSlots b₁ cur slots as₁ rs = .ok fin →
       ∀ acc ∈ slotWrites b₂ slots as₂,
         (∀ i < acc.bytes, b₁.memory.writable (acc.address + UInt64.ofNat i) = true) ∨
           (acc.bytes = 8 ∧ ∃ r, CellWrite b₂ acc.address r slots as₁ as₂)
-  | [], [], [], _, _, _, _, _, _, acc, hacc => by simp [slotWrites] at hacc
-  | ⟨kinds, width, role⟩ :: ss, a₁ :: as₁, a₂ :: as₂, rs, cur, fin, ⟨ha, hs⟩, hp, h, acc, hacc => by
+  | [], [], [], _, _, _, _, _, _, _, acc, hacc => by simp [slotWrites] at hacc
+  | ⟨kinds, width, role, vec⟩ :: ss, a₁ :: as₁, a₂ :: as₂, rs, cur, fin, hnv, ⟨ha, hs⟩, hp, h, acc, hacc => by
+      have hv0 : vec = false := hnv ⟨kinds, width, role, vec⟩ List.mem_cons_self
+      have hnvs : ∀ s ∈ ss, s.vec = false := fun s hs' => hnv s (List.mem_cons_of_mem _ hs')
       cases role with
       | read | address =>
         simp only [slotWrites, List.nil_append] at hacc
         simp only [writeSlots] at h
-        exact (writes_rel hs hp h acc hacc).imp_right fun ⟨hb, r, hc⟩ => ⟨hb, r, .inr hc⟩
+        exact (writes_rel hnvs hs hp h acc hacc).imp_right fun ⟨hb, r, hc⟩ => ⟨hb, r, .inr hc⟩
       | write | readWrite =>
         simp only [writeSlots, bind, Except.bind] at h
         split at h
@@ -849,6 +856,7 @@ theorem writes_rel {b₁ b₂ : Core} :
         have hp' : cur'.memory.writable = b₁.memory.writable := by
           cases a₁ with
           | reg r => simp only [Arg.store, Except.ok.injEq] at hst; subst hst; simpa using hp
+          | xmm r => simp only [Arg.store, Except.ok.injEq] at hst; subst hst; exact hp
           | imm v => simp only [Arg.store, Except.ok.injEq] at hst; subst hst; exact hp
           | mem m =>
             simp only [Arg.store, bind, Except.bind] at hst
@@ -863,7 +871,7 @@ theorem writes_rel {b₁ b₂ : Core} :
               · simp at hw
         simp only [slotWrites, List.mem_append] at hacc
         rcases hacc with hacc | hacc
-        · cases a₁ <;> cases a₂ <;> simp only [ArgRel] at ha <;> simp [Arg.access] at hacc
+        · cases a₁ <;> cases a₂ <;> simp only [ArgRel] at ha <;> simp [Arg.accessBytes, Slot.bytes, hv0] at hacc
           · subst hacc
             rename_i r m
             obtain ⟨-, hw64, -, -⟩ := ha
@@ -883,7 +891,7 @@ theorem writes_rel {b₁ b₂ : Core} :
                 rw [← hp, ← ha]
                 exact (rangeAllowed_iff _ _ _).1 hall i hi
               · simp at hw
-        · exact (writes_rel hs hp' h acc hacc).imp_right fun ⟨hb, r, hc⟩ => ⟨hb, r, .inr hc⟩
+        · exact (writes_rel hnvs hs hp' h acc hacc).imp_right fun ⟨hb, r, hc⟩ => ⟨hb, r, .inr hc⟩
 
 /-! ## A row -/
 
@@ -911,7 +919,7 @@ structure RowOut (o : Op) (c₁ c₂ f₁ f₂ : Core) (as₁ as₂ : List Arg) 
 /-- A row without stack traffic, run by Xl (`as₁` on `c₁`) and by the
 stacked code (`as₂` on `c₂`): the stacked run succeeds with the same flags
 and outcome, and leaves related cores. -/
-theorem run_rel {o : Op} (hstack : (desc o).stack = .none) {as₁ as₂ : List Arg} {c₁ c₂ f₁ : Core}
+theorem run_rel {o : Op} (hstack : (desc o).stack = .none) (hvec : (desc o).vecSem = none) {as₁ as₂ : List Arg} {c₁ c₂ f₁ : Core}
     {obs : ByteEval.Flags} {out₁ : SemOut}
     (hin : Inside c₁.memory c₂.memory) (hargs : ArgsRel c₁ c₂ (desc o).slots as₁ as₂)
     (himp : ∀ i ∈ (desc o).implicit, (i.role.reads = true ∨ (i.role.writes = true ∧ ¬ Wide i.width)) →
@@ -924,7 +932,7 @@ theorem run_rel {o : Op} (hstack : (desc o).stack = .none) {as₁ as₂ : List A
   have hsub := ArgsRel.slotWrites_sublist hargs
   have himpR : readImplicits c₁ (desc o).implicit = readImplicits c₂ (desc o).implicit :=
     Validate.readImplicits_corr fun i hi hr => himp i hi (.inl hr)
-  rw [Validate.run_eq hstack] at h ⊢
+  rw [Validate.run_eq hstack hvec] at h ⊢
   cases hr : readSlots c₁ (desc o).slots as₁ with
   | error e => simp [hr] at h
   | ok vs₁ =>
@@ -997,13 +1005,13 @@ theorem run_rel {o : Op} (hstack : (desc o).stack = .none) {as₁ as₂ : List A
     exact wout.bytes x hx hout
   · intro acc hacc
     simp only [Op.reads, Op.pops, hstack, List.append_nil] at hacc
-    exact reads_rel hargs hr acc hacc
+    exact reads_rel (fun s hs => by simpa using List.all_eq_true.1 (o.scalar_noVec hvec) s hs) hargs hr acc hacc
   · intro acc hacc
     simp only [Op.writes, Op.pushes, hstack, List.nil_append] at hacc
-    exact writes_rel hargs rfl hw₁ acc hacc
+    exact writes_rel (fun s hs => by simpa using List.all_eq_true.1 (o.scalar_noVec hvec) s hs) hargs rfl hw₁ acc hacc
 
 /-- `run_rel` for `Op.exec`: the flags agree too. -/
-theorem exec_rel {o : Op} (hstack : (desc o).stack = .none) {as₁ as₂ : List Arg} {c₁ c₂ f₁ : Core}
+theorem exec_rel {o : Op} (hstack : (desc o).stack = .none) (hvec : (desc o).vecSem = none) {as₁ as₂ : List Arg} {c₁ c₂ f₁ : Core}
     {flags flags' : ByteEval.Flags}
     (hin : Inside c₁.memory c₂.memory) (hargs : ArgsRel c₁ c₂ (desc o).slots as₁ as₂)
     (himp : ∀ i ∈ (desc o).implicit, (i.role.reads = true ∨ (i.role.writes = true ∧ ¬ Wide i.width)) →
@@ -1018,7 +1026,7 @@ theorem exec_rel {o : Op} (hstack : (desc o).stack = .none) {as₁ as₂ : List 
     obtain ⟨fin, out⟩ := res
     simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨f₂, out₂, h₂, hfl, -, rest⟩ := run_rel hstack hin hargs himp hw hone hr
+    obtain ⟨f₂, out₂, h₂, hfl, -, rest⟩ := run_rel hstack hvec hin hargs himp hw hone hr
     rw [h₂]
     refine ⟨f₂, ?_, rest⟩
     simp only [pure, Except.pure, hfl]

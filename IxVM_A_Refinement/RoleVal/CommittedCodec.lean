@@ -1531,11 +1531,21 @@ private theorem packDefinitionFlagsFast_eq (d : Ixon.Definition) :
   cases kind <;> cases safety <;>
     simp [packDefinitionFlagsFast, packDefKindSafetyFast, Ixon.packDefinitionFlags, Ixon.packDefKindSafety]
 
+private def defAssertsExtFast (a : Ixon.DefAsserts) : List UInt8 :=
+  if a.extCode != 0 then [a.extCode] else []
+
+private theorem defAssertsExtFast_spec (a : Ixon.DefAsserts) (k : List UInt8) :
+    EncodesTo (Ixon.putDefAssertsExt a) k (defAssertsExtFast a ++ k) := by
+  unfold Ixon.putDefAssertsExt defAssertsExtFast
+  split
+  · exact EncodesTo.putU8 _ _
+  · exact EncodesTo.pure
+
 private def encDefFuel (fuel : Nat) (d : Ixon.Definition) (k : List UInt8) : Option (List UInt8) :=
   match encExprFuel fuel d.value k with
   | some rv =>
     match encExprFuel fuel d.typ rv with
-    | some rt => some (packDefinitionFlagsFast d :: encTagN 0 0 d.lvls rt)
+    | some rt => some (packDefinitionFlagsFast d :: (defAssertsExtFast d.asserts ++ encTagN 0 0 d.lvls rt))
     | none => none
   | none => none
 
@@ -1553,8 +1563,9 @@ private theorem encDefFuel_spec (fuel : Nat) (d : Ixon.Definition) {k out : List
       rw [ht] at h; injection h with ho; subst ho
       rw [packDefinitionFlagsFast_eq]
       exact EncodesTo.bindUnit (EncodesTo.putU8 _ _)
-        (EncodesTo.bindUnit (encTagN_spec 0 0 d.lvls _)
-          (EncodesTo.bindUnit (encExprFuel_spec fuel d.typ ht) (encExprFuel_spec fuel d.value hv)))
+        (EncodesTo.bindUnit (defAssertsExtFast_spec d.asserts _)
+          (EncodesTo.bindUnit (encTagN_spec 0 0 d.lvls _)
+            (EncodesTo.bindUnit (encExprFuel_spec fuel d.typ ht) (encExprFuel_spec fuel d.value hv))))
 
 private def encRecRuleFuel (fuel : Nat) (r : Ixon.RecursorRule) (k : List UInt8) : Option (List UInt8) :=
   match encExprFuel fuel r.rhs k with

@@ -45,7 +45,7 @@ theorem walkc_params {σP : List Ent} {ρ' got got' : List Val} {nn m : Nat}
         (got' ++ ws)[p - (nn - m)]? := by
       rw [lvl_val_ext ρ' _ (by simp; omega), List.getElem?_reverse (by simp; omega)]
       simp only [List.length_reverse, hall, List.getElem?_take]
-      rw [if_pos (by omega)]
+      rw [ite_eq_left (by omega)]
       congr 1; omega
     by_cases hpg : p < got.length
     · have hqg : p - (nn - m) < got'.length := by omega
@@ -93,7 +93,7 @@ theorem enter_walkc (hlow : ∀ m < n, ∀ fuel, WalkAt P Q Valid Xc m fuel)
     · rw [List.getElem?_eq_getElem hi] at hσ; exact Option.some.inj hσ
     · rw [List.getElem?_reverse (by simp; omega)]
       simp only [List.length_take, List.length_append, List.getElem?_take]
-      rw [show min nn (got.length + vs.length) - 1 - i = nn - 1 - i by omega, if_pos (by omega)]
+      rw [show min nn (got.length + vs.length) - 1 - i = nn - 1 - i by omega, ite_eq_left (by omega)]
       exact hv) (henv.suffix hsuf)
   rw [hσP] at henvb
   have hk : KontW Q Valid Xc i .ret (fun v _ => .ok v) (((got' ++ ws).take m).reverse ++ ρ') [] :=
@@ -173,8 +173,8 @@ theorem app_at (hlow : ∀ m < n, ∀ fuel, WalkAt P Q Valid Xc m fuel)
         · have hu' : got'.length + (w :: ws').length < m := by simp at hvl hu ⊢; omega
           refine (SimUpTo.later fun _ _ => SimUpTo.ok (WV.xc (n := m) hρ (of_pw (hgot'.append hvs)) hb)).congr
             (fun k => ?_) (fun k => ?_)
-          · rw [applyN_clos]; simp only [hg, hu, if_true]
-          · rw [applyN_clos]; simp only [show got'.length < m by omega, hu', if_true]
+          · rw [applyN_clos]; simp only [hg, hu, ite_true]
+          · rw [applyN_clos]; simp only [show got'.length < m by omega, hu', ite_true]
         · have hall := hgot'.append hvs
           refine (SimUpTo.bind (d := fun r k => applyN P k r ((got ++ v :: vs').drop m))
             (d' := fun r k => applyN Q k r ((got' ++ w :: ws').drop m))
@@ -188,20 +188,20 @@ theorem app_at (hlow : ∀ m < n, ∀ fuel, WalkAt P Q Valid Xc m fuel)
               exact (SimUpTo.ok hr).congr (fun k => applyN_nil' P k r) (fun k => applyN_nil' Q k r')
             · exact ih _ (by simp at hnil hlen ⊢; omega) (Nat.le_refl _) hr (hall.drop m)
           · rw [applyN_clos]
-            simp only [hg, hu, if_true, if_false]
+            simp only [hg, hu, ite_true, ite_false]
             cases k with
             | zero => rfl
             | succ k => simp only [later_succ, enter]
           · rw [applyN_clos]
-            simp only [show got'.length < m by omega, if_true,
-              show ¬ (got'.length + (w :: ws').length < m) by simp at hvl hu ⊢; omega, if_false]
+            simp only [show got'.length < m by omega, ite_true,
+              show ¬ (got'.length + (w :: ws').length < m) by simp at hvl hu ⊢; omega, ite_false]
             cases k with
             | zero => rfl
             | succ k => simp only [later_succ, enter]
       · refine (SimUpTo.later (c₁ := fun _ => (.stuck : Result Val)) (c₂ := fun _ => .stuck)
           fun _ _ => SimUpTo.stuck _).congr (fun k => ?_) (fun k => ?_)
-        · rw [applyN_clos]; simp only [hg, if_false]
-        · rw [applyN_clos]; simp only [show ¬ got'.length < m by omega, if_false]
+        · rw [applyN_clos]; simp only [hg, ite_false]
+        · rw [applyN_clos]; simp only [show ¬ got'.length < m by omega, ite_false]
   | walkc hV hrun henv hf hnd hσP hmn hng hgn hgg hpre hpreg hown hownv =>
     rename_i C fuel s s' σP σ0 live facts ρ ρ' got got' nn m b b' oOf wOf
     have hwl := hvs.length
@@ -233,8 +233,8 @@ theorem app_at (hlow : ∀ m < n, ∀ fuel, WalkAt P Q Valid Xc m fuel)
               · rw [hv1] at hu; rw [hw1] at hu'; cases hu; cases hu'; exact hvw1
         refine (SimUpTo.later (c₁ := fun _ => .ok _) (c₂ := fun _ => .ok _) fun _ _ => SimUpTo.ok hwv).congr
           (fun k => ?_) (fun k => ?_)
-        · rw [applyN_clos]; simp only [hgn, if_true, hu]
-        · rw [applyN_clos]; simp only [hgn', if_true, hu']
+        · rw [applyN_clos]; simp only [hgn, ite_true, hu]
+        · rw [applyN_clos]; simp only [hgn', ite_true, hu']
       · -- saturated: the body, then the rest
         have hu' : ¬ (got'.length + (w :: ws₀).length < m) := by simp at hu hwl ⊢; omega
         have hsat : nn ≤ got.length + (v :: vs₀).length := by omega
@@ -253,12 +253,12 @@ theorem app_at (hlow : ∀ m < n, ∀ fuel, WalkAt P Q Valid Xc m fuel)
             exact (SimUpTo.ok hr).congr (fun k => applyN_nil' P k r) (fun k => applyN_nil' Q k r')
           · exact hrest hr ((pw_of hvs').drop _) (by simp at hnil' ⊢; omega)
         · rw [applyN_clos]
-          simp only [hgn, if_true, hu, if_false]
+          simp only [hgn, ite_true, hu, ite_false]
           cases k with
           | zero => rfl
           | succ k => simp only [later_succ, enter]
         · rw [applyN_clos]
-          simp only [hgn', if_true, hu', if_false]
+          simp only [hgn', ite_true, hu', ite_false]
           cases k with
           | zero => rfl
           | succ k => simp only [later_succ, enter]

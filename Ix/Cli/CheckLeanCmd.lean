@@ -11,6 +11,7 @@ public import Ix.RoleBinding.UserAxioms
 public import Ix.Store
 public import Ix.Runtime.Thread
 public import Ix.Cli.KernelLimits
+public import Ix.Cli.Options
 public import Ix.Benchmark.Results
 
 public section
@@ -76,10 +77,19 @@ structure CheckCfg where
   /-- Require per-record execution telemetry (`--per-const`, `--json`); disables
   the single-pass `checkWhole`-first shortcut on bound whole-artifact runs. -/
   perRecord : Bool := false
+  /-- Mark worker-shared checker inputs (`setup`, `fe`, `pend`, `owners`)
+  persistent before parallel phases so workers avoid thread-shared RC
+  contention. Set by single-run CLI invocations when `workers > 1`; false by
+  default for reusable library callers. -/
+  persist : Bool := false
+  /-- Allow `runPrepared` to release decoded `Ixon.Constant` caches and dead
+  host state before Phase B. Set by single-run CLI invocations; false by
+  default when callers reuse `PreparedInput` across multiple runs. -/
+  consumeInput : Bool := false
   progressMs : Nat := 2000
   slowMs : Nat := 7000
   stackBytes : Nat := 256 * 1024 * 1024
-  tag : String := "[check-lean]"
+  tag : String := "[check]"
 
 structure PreparedInput where
   parts : Ixon.LazyEnvParts
@@ -130,6 +140,66 @@ def limitOr (s : Ix.Kernel.Host.Resolved) (limit : Option Admission.Resource) (o
   | some r => .declined (Ix.Kernel.Host.declineMessage s r)
   | none => other
 
+/-- Validate batch preflight limits (`maxRecords`, `maxBlobs`, `maxTotalBytes`)
+directly over an already-parsed `Ixon.Env` without copying payloads. -/
+private def checkEnvPreflight (settings : Ix.Kernel.Host.Resolved) (env : Ixon.Env) :
+    Except DriverError Unit := do
+  let limits := settings.limits
+  let mut totalBytes : Nat := 0
+  let mut count : Nat := 0
+  for (_, lc) in env.consts do
+    if count ≥ limits.maxRecords then
+      throw (.declined (Ix.Kernel.Host.declineMessage settings .records))
+    count := count + 1
+    totalBytes := totalBytes + lc.len
+    if totalBytes > limits.maxTotalBytes then
+      throw (.declined (Ix.Kernel.Host.declineMessage settings .totalBytes))
+  let mut blobCount : Nat := 0
+  for (_, b) in env.blobs do
+    if blobCount ≥ limits.maxBlobs then
+      throw (.declined (Ix.Kernel.Host.declineMessage settings .blobs))
+    blobCount := blobCount + 1
+    totalBytes := totalBytes + b.size
+    if totalBytes > limits.maxTotalBytes then
+      throw (.declined (Ix.Kernel.Host.declineMessage settings .totalBytes))
+
+private def validateAndSketchChunk (settings : Ix.Kernel.Host.Resolved) (bound : Bool)
+    (proofRecords : Std.HashSet Address)
+    (entries : Array (Address × Ixon.LazyConstant)) (lo hi : Nat) :
+    Except DriverError (Array (Address × Ixon.Constant × (Bool × Bool) × Bool)) := do
+  let limits := settings.limits
+  let mut out : Array (Address × Ixon.Constant × (Bool × Bool) × Bool) :=
+    Array.emptyWithCapacity (hi - lo)
+  for idx in [lo:hi] do
+    let (a, lc) := entries[idx]!
+    let c ← (match lc.cache with
+      | some c => Except.ok c
+      | none =>
+        let raw := lc.rawBytes
+        Ixon.deConstantAt raw 0 lc.len).mapError DriverError.infrastructure
+    if bound then
+      if lc.len > limits.maxRecordBytes then
+        throw (.declined (Ix.Kernel.Host.declineMessage settings .recordBytes))
+      if Ixon.Bounded.univNodes c.univs > limits.maxRecordUnivNodes then
+        throw (.declined (Ix.Kernel.Host.declineMessage settings .recordUnivNodes))
+      unless Ixon.WireCheck.validConstant c do
+        throw (.artifact s!"artifact: decode ({a}): value outside the wire domain")
+      unless c.bindersCanonical do
+        throw (.artifact s!"artifact: decode ({a}): level count or binder data not in canonical form")
+      unless c.modesCanonical do
+        throw (.artifact s!"artifact: decode ({a}): a theorem with assertions")
+      if Ix.Kernel.Admission.expandedFails limits c then
+        throw (.declined (Ix.Kernel.Host.declineMessage settings .depth))
+    unless Ix.Kernel.Admission.levelsWithin (a, c) do
+      throw (.artifact s!"artifact: limit: the record ({a}) has a member with \
+{Ix.Kernel.Admission.levelCount c.info} universe parameters; the strict admission reads at most \
+{Ix.Kernel.Admission.maxRecordLevelParams}")
+    let lits := literalKinds c
+    let isTier := Ix.Kernel.Admission.isTierInfo c.info
+    let stored := if proofRecords.contains a then c else Benchmarks.Kernel.CheckIxeStream.skeleton c
+    out := out.push (a, stored, lits, isTier)
+  return out
+
 /-- Authenticate first; retain raw windows and reader skeletons. No metadata
 field is rebuilt through an incomplete Env literal. A bound artifact's binding
 is admitted with its records (`Artifact.prepareRecords`). In meta mode its
@@ -144,66 +214,124 @@ with no binding is refused. `pins` is recorded for the run (`PreparedInput.pins`
 def prepareInput (bytes : ByteArray) (anon : Bool := false) (allowUserAxioms : Bool := false)
     (settings : Ix.Kernel.Host.Resolved := defaultSettings)
     (pins : Ix.Kernel.Admission.RolePins := .committed)
-    (stackBytes : Nat := settings.limits.stackFor) :
+    (stackBytes : Nat := settings.limits.stackFor)
+    (workers : Nat := settings.limits.workers.getD 32)
+    (needNames : Bool := !anon)
+    (persistTables : Bool := false) :
     IO (Except DriverError PreparedInput) := do
   let start ← IO.monoMsNow
   -- Decode `.ixe` records and prepare the role binding on a large-stack worker
   -- thread so deeply nested ASTs do not exhaust the default main thread stack.
-  let run : IO (Except DriverError PreparedInput) := IO.lazyPure fun _ => do
+  let run : IO (Except DriverError PreparedInput) := do
+    let maxTasks := Nat.max 1 workers
     -- the loader scans every record before decoding it (`Ixon.depthLimitError`)
-    let parts ← (Ixon.deEnvVerifiedLazy bytes settings.limits.maxDepth).mapError fun e =>
-      limitOr settings (Ix.Cli.KernelLimits.loaderLimitOf e) (.infrastructure e)
-    let boundInput ← if parts.env.roleBinding.isSome then
-        (Ix.RoleBinding.Artifact.prepareRecords parts.env settings.limits).map some
-          |>.mapError fun e => limitOr settings (Ix.Cli.KernelLimits.artifactLimitOf e) (.artifact (toString e))
-      else do
-        -- Enforce the strict universe-parameter bound on unbound `.ixe`
-        -- files too, before per-declaration `Reader.readRecord` can OOM.
-        let raw := (parts.env.consts.toArray.qsort fun x y => x.1.cmpBytes y.1 == .lt).toList
-        let constants ← raw.mapM fun (a, lc) => do
-          let c ← lc.get.mapError DriverError.infrastructure
-          pure (a, c)
-        (Ix.Kernel.Admission.admitLevels constants).mapError
-          fun e => DriverError.artifact s!"artifact: {e}"
-        pure none
+    let partsRes : Except String Ixon.LazyEnvParts ←
+      if !needNames then
+        IO.lazyPure fun _ =>
+          (Ixon.deEnvVerifiedForVerify bytes settings.limits.maxDepth maxTasks).map fun env =>
+            { env, namedRows := #[], rowIdx := {}, nameRev := #[], backing := .empty }
+      else
+        Ixon.deEnvVerifiedLazyIO bytes settings.limits.maxDepth
+          (retainConsts := false) (workers := maxTasks) (persistTables := persistTables)
+    let parts ← match partsRes with
+      | .ok v => pure v
+      | .error e =>
+        return .error (limitOr settings (Ix.Cli.KernelLimits.loaderLimitOf e) (.infrastructure e))
+    let bound := parts.env.roleBinding.isSome
+    let (table, boundBinding?) ← match parts.env.roleBinding with
+      | some raw =>
+        if let .error e := checkEnvPreflight settings parts.env then return .error e
+        match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨raw.address, raw.bytes⟩ with
+        | .error e => return .error (.artifact (toString (Ix.RoleBinding.Artifact.Error.binding e)))
+        | .ok t => pure (t, some raw)
+      | none =>
+        match defaultTable with
+        | .error e => return .error (.infrastructure e)
+        | .ok t => pure (t, none)
     if allowUserAxioms then
-      (Ix.RoleBinding.UserAxioms.requireAxiomRoles parts.env.roleBinding).mapError
-        fun e => DriverError.artifact s!"artifact: decline: --allow-user-axioms: {e}"
-    if !anon && boundInput.isSome && !parts.namedRows.isEmpty then
-      let named ← parts.materializeAllNamed.mapError DriverError.infrastructure
-      if let some e := Ix.RoleBinding.Compile.roleBindingError named then
-        throw (.artifact s!"artifact: role binding: {e}")
-    let (table, pre) ← match boundInput with
-      | some input => pure (input.prepared.table, input.prepared.pre)
-      | none => do
-        let table ← defaultTable.mapError DriverError.infrastructure
-        let pre ← (preludeFor table : Except String (Prelude .anon)).mapError DriverError.infrastructure
-        pure (table, pre)
+      if let .error e := Ix.RoleBinding.UserAxioms.requireAxiomRoles parts.env.roleBinding then
+        return .error (.artifact s!"artifact: decline: --allow-user-axioms: {e}")
     -- Evidence is read through this store, so a bound theorem and its owner
     -- must retain their real bodies instead of the diagnostic skeleton.
     let mut proofRecords : Std.HashSet Address := {}
-    if boundInput.isSome then
+    if bound then
       for (_, entries) in table.evidence do
         for entry in entries do
           if let .proof address := entry then
             proofRecords := proofRecords.insert address
             if let some lazy := parts.env.consts[address]? then
-              let record ← lazy.get.mapError DriverError.infrastructure
-              proofRecords := proofRecords.insert (owner address record)
-    let mut store : RecordStore := {}
-    let mut literals := #[]
-    for (a, lc) in parts.env.consts do
-      let c ← lc.get.mapError DriverError.infrastructure
-      let (nat, str) := literalKinds c
-      if nat || str then literals := literals.push (a, Benchmarks.Kernel.CheckIxeStream.literalStandIn nat str)
-      store := store.insert a (if proofRecords.contains a then c else Benchmarks.Kernel.CheckIxeStream.skeleton c)
+              match lazy.get with
+              | .ok record => proofRecords := proofRecords.insert (owner address record)
+              | .error e => return .error (.infrastructure e)
+    -- Single parallel pass over the already-decoded constants: run canonical/limit
+    -- checks and compute skeletons, literal-kind flags, and tier presence together.
+    let constEntries := parts.env.consts.toArray
+    let chunkResults : Except DriverError (Array (Array (Address × Ixon.Constant × (Bool × Bool) × Bool))) ←
+      IO.lazyPure fun _ => do
+        if maxTasks == 1 || constEntries.size ≤ 256 then
+          let one ← validateAndSketchChunk settings bound proofRecords constEntries 0 constEntries.size
+          pure #[one]
+        else
+          let chunkSize := Nat.max 256 ((constEntries.size + maxTasks - 1) / maxTasks)
+          let numChunks := (constEntries.size + chunkSize - 1) / chunkSize
+          let tasks := (Array.range numChunks).map fun c =>
+            let lo := c * chunkSize
+            let hi := Nat.min ((c + 1) * chunkSize) constEntries.size
+            Task.spawn fun _ => validateAndSketchChunk settings bound proofRecords constEntries lo hi
+          let mut out := Array.emptyWithCapacity numChunks
+          for t in tasks do
+            out := out.push (← t.get)
+          pure out
+    let chunks ← match chunkResults with
+      | .ok cs => pure cs
+      | .error e => return .error e
+    let mut store : RecordStore := Std.HashMap.emptyWithCapacity constEntries.size
+    let mut litFlags : Array (Address × Bool × Bool) := #[]
+    let mut hasTier := false
+    for chunk in chunks do
+      for (a, stored, (nat, str), isTier) in chunk do
+        if nat || str then litFlags := litFlags.push (a, nat, str)
+        if isTier then hasTier := true
+        store := store.insert a stored
+    let pre : Prelude .anon ← match boundBinding? with
+      | some _ =>
+        if let .error e := Ix.RoleBinding.Artifact.checkBindings table store then
+          return .error (.artifact (toString e))
+        let fullLookup : Address → Option Ixon.Constant := fun a =>
+          (parts.env.consts[a]?).bind (·.get?)
+        let preRecords ← match Ix.RoleBinding.preludeRecords table fullLookup Ix.Kernel.preludeShape with
+          | .ok rs => pure rs
+          | .error e => return .error (.artifact (toString (Ix.RoleBinding.Artifact.Error.prelude e)))
+        let blobsList := parts.env.blobs.toList
+        let pre ← match readPrelude table preRecords #[] blobsList with
+          | .ok p => pure p
+          | .error e => return .error (.artifact (toString (Ix.RoleBinding.Artifact.Error.prelude e)))
+        if let .error e := checkPreludeShape pre then
+          return .error (.artifact (toString (Ix.RoleBinding.Artifact.Error.prelude e)))
+        if let .error e := checkFallbackRecursors pre then
+          return .error (.artifact (toString (Ix.RoleBinding.Artifact.Error.prelude e)))
+        if let .error e := Ix.RoleBinding.Artifact.checkPreludePinned table preRecords then
+          return .error (.artifact (toString e))
+        pure pre
+      | none =>
+        match (preludeFor table : Except String (Prelude .anon)) with
+        | .ok p => pure p
+        | .error e => return .error (.infrastructure e)
+    if !anon && bound && !parts.namedRows.isEmpty then
+      if let some e := Ix.RoleBinding.Compile.roleBindingErrorOfRows parts.env parts.namedRows parts.rowIdx maxTasks then
+        return .error (.artifact s!"artifact: role binding: {e}")
     let hints := Hints.ofStore store parts.env.anonHints
-    let setup := Benchmarks.Kernel.CheckIxeStep.setup store (parts.env.blobs[·]?) table pre hints.lookup
-      (literals := some literals)
-    let inventory ← if anon then (anonymousCandidates store).mapError targetError else
-      pure (namedCandidates store (parts.namedRows.map fun (r : Ixon.NamedRow) => (toString r.name, r.addr)))
-    pure { parts, setup, pre, hints, inventory, anon, bound := boundInput.isSome
-           hasTier := (boundInput.map (·.hasTier)).getD false, allowUserAxioms, pins, settings : PreparedInput }
+    let blobs := parts.env.blobs
+    let setup := Benchmarks.Kernel.CheckIxeStep.setup store (blobs[·]?) table pre hints.lookup
+      (literalFlags := some litFlags)
+    let inventory ← if anon then
+        match (anonymousCandidates store).mapError targetError with
+        | .ok inv => pure inv
+        | .error e => return .error e
+      else
+        pure (namedCandidates store (parts.namedRows.map fun (r : Ixon.NamedRow) => (toString r.name, r.addr)))
+    return .ok { parts, setup, pre, hints, inventory, anon, bound, hasTier, allowUserAxioms,
+                 pins, settings : PreparedInput }
   if stackBytes != 0 then Ix.Runtime.setLeanThreadStackSize (USize.ofNat stackBytes)
   let result ← IO.ofExcept (← IO.wait (← IO.asTask (prio := .dedicated) run))
   let elapsed := (← IO.monoMsNow) - start
@@ -589,17 +717,17 @@ def coverageNotice (report : CheckReport) (wholeRequested : Bool)
   | some _ => none
   | none =>
     if allowDeclined then
-      some "[check-lean] record check (--allow-declined); no whole-artifact receipt"
+      some "[check] record check (--allow-declined); no whole-artifact receipt"
     else if report.bound then
       if wholeRequested then
-        some "[check-lean] whole-artifact admission did not run because declaration checks failed"
-      else some "[check-lean] selected checking only; no whole-artifact receipt"
+        some "[check] whole-artifact admission did not run because declaration checks failed"
+      else some "[check] selected checking only; no whole-artifact receipt"
     else if wholeRequested then
-      some s!"[check-lean] partial check: the artifact carries no role binding, so the \
+      some s!"[check] partial check: the artifact carries no role binding, so the \
 whole-artifact admission did not run; only the per-declaration checks ran \
 ({report.targetsCovered} subjects)"
     else
-      some "[check-lean] selected checking only; the artifact carries no role binding, so no \
+      some "[check] selected checking only; the artifact carries no role binding, so no \
 whole-artifact admission could run"
 
 /-- The only failures were declines and their blocked dependents. -/
@@ -645,7 +773,8 @@ def admittedUserAxioms (read : Std.HashSet Address) (rows : Array Row) : Array A
 The exact cached tier declarations and onRead values supply key observations. -/
 def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev : Evidences md)
     (erase : Key md → Key .anon) (decorate : Read md → Read md) (decorateTier : Tier.TierDecl md → Tier.TierDecl md)
-    (spell : Key md → String) (prepareStart : Nat) (failOut? : Option IO.FS.Handle) :
+    (spell : Key md → String) (prepareStart : Nat) (failOut? : Option IO.FS.Handle)
+    (onPhaseADone : Bool → IO Unit := fun _ => pure ()) :
     IO (Except DriverError CheckReport) := do
   let mut tiers : Std.HashMap Address (Except ReadError (Tier.TierDecl md)) := {}
   let mut observed : Produced := {}
@@ -654,13 +783,17 @@ def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev
       let d := (p.record a >>= fun c => (readTierAt cx a c).getD (.error (.malformed "missing tier declaration"))).map decorateTier
       tiers := tiers.insert a d
       if let .ok decl := d then observed := noteTier erase observed a decl
+  let tierAddrSet : Std.HashSet Address :=
+    tiers.fold (fun s a _ => s.insert a) {}
   let seen ← IO.mkRef observed
-  let actual ← IO.mkRef (tiers.fold (init := {}) fun (set : Std.HashSet Address) a _ => set.insert a)
+  let actual ← IO.mkRef tierAddrSet
   let userAxioms ← IO.mkRef ({} : Std.HashSet Address)
+  let ic := InternCache.ofStore cx p.setup.store
   let src : LoopSource (State md) md := {
     view := p.setup.view, init := pure {}, commit := fun st _ rd => st.commit rd,
-    read := fun st a => (p.record a >>= readRecord cx st a).map decorate,
-    tier := some fun _ a => tiers[a]? }
+    read := fun st a => (p.record a >>= readRecordWithIntern cx ic st a).map decorate,
+    tier := some fun _ a => tiers[a]?,
+    tierAddresses := some tierAddrSet }
   let byProducer := plan.targets.foldl (fun (m : Std.HashMap Address (List Target)) t =>
     m.insert t.producer (t :: m.getD t.producer [])) {}
   let prepareMs := (← IO.monoMsNow) - prepareStart
@@ -680,8 +813,9 @@ def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev
   try
     let run ← runRecords src ev (fun _ => #[]) plan.addresses
       { workers := some cfg.workers, tier := true, allowUserAxioms := p.allowUserAxioms,
-        core := p.settings.limits.fold.core }
+        persist := cfg.persist, core := p.settings.limits.fold.core }
       (spell := spell)
+      (onPhaseADone := onPhaseADone)
       (onRead := fun a r _ => do
         actual.modify (·.insert a)
         if let .ok rd := r then
@@ -696,7 +830,7 @@ def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev
         if selected.isEmpty && cfg.verbose && !cfg.silent && !success row.outcome then
           IO.eprintln s!"{cfg.tag} support #{row.address}: {row.outcome} {row.reason}"
         for t in selected do
-          let covered := (← seen.get).getD row.address {} |>.contains t.key
+          let covered := (← seen.get).getD row.address #[] |>.contains t.key
           let isInert := row.outcome == "accept" && covered && isInertKey t.key
           let outcome := if success row.outcome && !covered then "decline"
             else if isInert then "inert" else row.outcome
@@ -723,6 +857,375 @@ def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev
     return .ok {
       targets, rows := run.rows, execution := run.execution, omitted := plan.omitted, records := actual.size
       inputMs := p.prepareMs, prepareMs, elapsedMs, subjectMicros := subject
+      supportMicros := total - subject, readMicros := reads
+      userAxioms := admittedUserAxioms (← userAxioms.get) run.rows }
+  finally
+    stop.set true
+    let _ ← IO.wait reporter
+    pure ()
+
+private structure AnonBatchState where
+  st : Reader.State .anon := {}
+  nextIdx : Nat := 0
+  preReads : Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead := {}
+  fallback : Std.HashMap Address Ixon.Constant := {}
+  errors : Std.HashMap Address ReadError := {}
+  addrs : Array Address := #[]
+  consts : Std.HashMap Address Ixon.LazyConstant := {}
+
+/-- Commit a record's reading to `Reader.State .anon`, skipping the duplicate
+unannotated `constTypes`/`defValues` entries for non-inductive records outside
+`indDeps` (which are never read by `InModel` or `lowerDefinition`). -/
+private def commitAnonState (indDeps : Std.HashSet Address) (st : Reader.State .anon)
+    (a : Address) (rd : Read .anon) : Reader.State .anon :=
+  if indDeps.contains a || !rd.owners.isEmpty || !rd.blocks.isEmpty || rd.generated > 0 then
+    st.commit rd
+  else
+    let heights := st.heights
+    let projRewrites := st.projRewrites + rd.projRewrites
+    let st := { st with heights := {} }
+    let heights := rd.decls.foldl (init := heights) fun hs d =>
+      match d with
+      | .defnDecl cv _ h => hs.insert cv.name (Ix.Kernel.Frontend.InModel.hintHeight h)
+      | _ => hs
+    { st with heights, projRewrites }
+
+private def loadAnonBatch (cx : Ctx .anon) (ic : InternCache .anon)
+    (consts : Std.HashMap Address Ixon.LazyConstant) (addrs : Array Address)
+    (startIdx batchSize workers : Nat) (deferThms : Bool)
+    (noDeferThms : Std.HashSet Address) :
+    Nat × Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead ×
+      Std.HashMap Address Ixon.Constant × Std.HashMap Address ReadError := Id.run do
+  let stopIdx := Nat.min addrs.size (startIdx + batchSize)
+  let mut items : Array (Address × Ixon.LazyConstant) := Array.emptyWithCapacity (stopIdx - startIdx)
+  for idx in [startIdx:stopIdx] do
+    let a := addrs[idx]!
+    if let some lc := consts[a]? then
+      items := items.push (a, lc)
+  let mut preReads : Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead :=
+    Std.HashMap.emptyWithCapacity items.size
+  let mut fallback : Std.HashMap Address Ixon.Constant := {}
+  let mut errors : Std.HashMap Address ReadError := {}
+  let maxTasks := Nat.max 1 workers
+  let processOne (a : Address) (lc : Ixon.LazyConstant) :
+      Address × Option ReadError × Option Benchmarks.Kernel.CheckIxeStream.PreRead ×
+        Option Ixon.Constant :=
+    let decRes : Except String Ixon.Constant := match lc.cache with
+      | some c => .ok c
+      | none =>
+        let raw := lc.rawBytes
+        Ixon.deConstantAt raw 0 lc.len
+    match decRes with
+    | .error e => (a, some (.malformed e), none, none)
+    | .ok c =>
+      match if deferThms && !noDeferThms.contains a then
+          Benchmarks.Kernel.CheckIxeStream.canDeferThmRecord c
+        else none with
+      | some d =>
+        let rd := Benchmarks.Kernel.CheckIxeStream.readThmTypeOnly cx ic a c d
+        (a, none, some (.ready rd), none)
+      | none =>
+        let pr := Benchmarks.Kernel.CheckIxeStream.preReadRecordWith cx ic a c
+        (a, none, pr, if pr.isNone then some c else none)
+  if maxTasks == 1 || items.size ≤ 64 then
+    for (a, lc) in items do
+      let (a, err?, pr?, c?) := processOne a lc
+      if let some e := err? then errors := errors.insert a e
+      if let some pr := pr? then preReads := preReads.insert a pr
+      if let some c := c? then fallback := fallback.insert a c
+  else
+    let chunkSize := Nat.max 32 ((items.size + maxTasks - 1) / maxTasks)
+    let numChunks := (items.size + chunkSize - 1) / chunkSize
+    let tasks := (Array.range numChunks).map fun i =>
+      let lo := i * chunkSize
+      let hi := Nat.min items.size (lo + chunkSize)
+      let slice := items.extract lo hi
+      Task.spawn fun () => slice.map fun (a, lc) => processOne a lc
+    for t in tasks do
+      for (a, err?, pr?, c?) in t.get do
+        if let some e := err? then errors := errors.insert a e
+        if let some pr := pr? then preReads := preReads.insert a pr
+        if let some c := c? then fallback := fallback.insert a c
+  return (stopIdx, preReads, fallback, errors)
+
+/-- Anonymous streaming runner: pre-reads context-free records in bounded
+parallel batches (`4096` records per wave) across `cfg.workers` tasks
+(`CheckIxeStream.preReadRecordWith`), consumes and drops each `PreRead` during
+Phase A, and releases raw/decoded `Ixon.Constant` caches before Phase B so peak
+RSS stays bounded even on Mathlib-scale artifacts. -/
+private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env))
+    (inputMs : Nat) (allowUserAxioms : Bool) (core : Ix.Kernel.Cached.CoreConfig)
+    (cfg : CheckCfg) (plan : Plan) (prepareStart : Nat) (failOut? : Option IO.FS.Handle)
+    (keepEnvOnPass : Bool) : IO (Except DriverError CheckReport) := do
+  -- Mark only the hot read-only lookup maps (`cx.keys.byAddress`, `cx.roles.names`,
+  -- `cx.blob`, `ic`) persistent when workers > 1 so parallel pre-read and Phase B
+  -- tasks avoid MT-RC contention without pinning `setup.store` skeletons.
+  let cx := setup.cx
+  if cfg.persist && cfg.workers > 1 then
+    let _ ← unsafe Runtime.markPersistent cx.keys.byAddress
+    let _ ← unsafe Runtime.markPersistent cx.roles.names
+    let _ ← unsafe Runtime.markPersistent cx.blob
+  let ic := InternCache.ofStore cx setup.store
+  let ic ← if cfg.persist && cfg.workers > 1 then
+      unsafe Runtime.markPersistent ic
+    else pure ic
+  let (tiers, observed, tierAddrSet, batchAddrs, initConsts) ← do
+    let env? ← envRef.get
+    let constsMap := match env? with | some e => e.consts | none => {}
+    let getConst (a : Address) : Option (Except ReadError Ixon.Constant) :=
+      match constsMap[a]? with
+      | some lc => some (lc.get.mapError .malformed)
+      | none => none
+    let mut tiers : Std.HashMap Address (Except ReadError (Tier.TierDecl .anon)) := {}
+    let mut observed : Produced := {}
+    let mut recConsumed : Std.HashSet Address := {}
+    for a in plan.addresses do
+      for r in recursorRecords cx.index a do
+        recConsumed := recConsumed.insert r
+      if (setup.store[a]?).any (fun c => Ix.Kernel.Admission.isTierInfo c.info) then
+        let recRes : Except ReadError Ixon.Constant := match getConst a with
+          | some r => r
+          | none => match setup.store[a]? with
+            | some c => .ok c
+            | none => .error (.malformed "record is missing")
+        let d := recRes >>= fun c => (readTierAt cx a c).getD (.error (.malformed "missing tier declaration"))
+        tiers := tiers.insert a d
+        if let .ok decl := d then observed := noteTier id observed a decl
+    let tierAddrSet : Std.HashSet Address :=
+      tiers.fold (fun s a _ => s.insert a) {}
+    let mut batchAddrs : Array Address := Array.emptyWithCapacity plan.addresses.size
+    for a in plan.addresses do
+      if !tiers.contains a && !recConsumed.contains a && constsMap.contains a then
+        batchAddrs := batchAddrs.push a
+    -- Strip decoded AST caches immediately so only compact raw byte slices are
+    -- retained while streaming batches through Phase A.
+    let strippedConsts :=
+      if cfg.consumeInput then
+        constsMap.fold (init := Std.HashMap.emptyWithCapacity constsMap.size)
+          fun m a lc => m.insert a { lc with cache := none }
+      else constsMap
+    if cfg.consumeInput then
+      if keepEnvOnPass then
+        if let some env := env? then
+          envRef.set (some { env with consts := strippedConsts })
+      else
+        envRef.set none
+    pure (tiers, observed, tierAddrSet, batchAddrs, strippedConsts)
+  let deferThms := cfg.workers > 1
+  -- Compute the transitive dependency closure of all inductive blocks so
+  -- `commitAnonState` only populates `st.constTypes` / `st.defValues` (which
+  -- are exclusively read by `InModel.generate` on inductive blocks) for
+  -- records actually reachable from an inductive block.
+  let indDeps : Std.HashSet Address := Id.run do
+    let mut seen : Std.HashSet Address := {}
+    let mut stack : Array Address := #[]
+    for a in plan.addresses do
+      if let some c := setup.store[a]? then
+        let isInd := match c.info with
+          | .muts ms => ms.any (fun | .indc _ => true | _ => false)
+          | _ => false
+        if isInd && !seen.contains a then
+          seen := seen.insert a
+          stack := stack.push a
+    while !stack.isEmpty do
+      let a := stack.back!
+      stack := stack.pop
+      if let some v := setup.view a then
+        for d in v.deps () do
+          if !seen.contains d then
+            seen := seen.insert d
+            stack := stack.push d
+    return seen
+  -- Do not defer theorems in the transitive dependency closure of `Nat.div` /
+  -- `Nat.mod` or evidence proofs, because `evidenceLocal` (`refClosureGo`)
+  -- inspects `ConstantInfo.refExprs` (including `.thmInfo` values) during Phase A.
+  let noDeferThms : Std.HashSet Address := Id.run do
+    if !deferThms then return {}
+    let mut seen : Std.HashSet Address := {}
+    let mut stack : Array Address := #[]
+    for (r, a) in setup.table.bound do
+      if r == .natDiv || r == .natMod then
+        let own := match setup.store[a]? with | some c => owner a c | none => a
+        if !seen.contains own then
+          seen := seen.insert own
+          stack := stack.push own
+    for (_, evEntries) in setup.table.evidence do
+      for entry in evEntries do
+        if let .proof a := entry then
+          let own := match setup.store[a]? with | some c => owner a c | none => a
+          if !seen.contains own then
+            seen := seen.insert own
+            stack := stack.push own
+    while !stack.isEmpty do
+      let a := stack.back!
+      stack := stack.pop
+      if let some v := setup.view a then
+        for d in v.deps () do
+          if !seen.contains d then
+            seen := seen.insert d
+            stack := stack.push d
+    return seen
+  let noDeferThms ← if deferThms && cfg.persist then
+      unsafe Runtime.markPersistent noDeferThms
+    else pure noDeferThms
+  let thmConsts ← if deferThms && cfg.persist then
+      unsafe Runtime.markPersistent initConsts
+    else pure initConsts
+  let resolveThmVal? : Option (Address → Option (Except ReadError (Ix.Kernel.Expr .anon))) :=
+    if !deferThms then none
+    else some fun a =>
+      if noDeferThms.contains a then none
+      else match thmConsts[a]? with
+      | none => none
+      | some lc =>
+        let decRes : Except String Ixon.Constant := match lc.cache with
+          | some c => .ok c
+          | none => Ixon.deConstantAt lc.rawBytes 0 lc.len
+        match decRes with
+        | .error e => some (.error (.malformed e))
+        | .ok c =>
+          match Benchmarks.Kernel.CheckIxeStream.canDeferThmRecord c with
+          | some d => some (Benchmarks.Kernel.CheckIxeStream.readThmValueOnly cx ic a c d)
+          | none => none
+  let initConstsRef ← IO.mkRef initConsts
+  let batchSize := 4096
+  let seen ← IO.mkRef observed
+  let actual ← IO.mkRef tierAddrSet
+  let userAxioms ← IO.mkRef ({} : Std.HashSet Address)
+  let src : LoopSource AnonBatchState .anon := {
+    view := setup.view
+    init := do
+      let consts ← initConstsRef.modifyGet fun m => (m, {})
+      let (nextIdx, preReads, fallback, errors) :=
+        loadAnonBatch cx ic consts batchAddrs 0 batchSize cfg.workers deferThms noDeferThms
+      let done := nextIdx ≥ batchAddrs.size
+      pure {
+        nextIdx, preReads, fallback, errors
+        addrs := if done then #[] else batchAddrs
+        consts := if done then {} else consts }
+    commit := fun ss a rd =>
+      let st := commitAnonState indDeps ss.st a rd
+      let wasInBatch := ss.preReads.contains a || ss.fallback.contains a || ss.errors.contains a
+      let preReads := ss.preReads.erase a
+      let fallback := ss.fallback.erase a
+      let errors := ss.errors.erase a
+      let needRefill := (preReads.isEmpty && fallback.isEmpty) ||
+        (!wasInBatch && !tierAddrSet.contains a && ss.consts.contains a)
+      if needRefill && ss.nextIdx < ss.addrs.size then
+        let startIdx := if !wasInBatch && ss.addrs[ss.nextIdx]? == some a then ss.nextIdx + 1 else ss.nextIdx
+        let (nextIdx, preReads', fallback', errors') :=
+          loadAnonBatch cx ic ss.consts ss.addrs startIdx batchSize cfg.workers deferThms noDeferThms
+        let done := nextIdx ≥ ss.addrs.size
+        { st, nextIdx, preReads := preReads', fallback := fallback', errors := errors',
+          addrs := if done then #[] else ss.addrs,
+          consts := if done then {} else ss.consts }
+      else
+        { ss with st, preReads, fallback, errors }
+    read := fun ss a =>
+      match ss.errors[a]? with
+      | some e => .error e
+      | none =>
+        match ss.preReads[a]? with
+        | some (.ready r) => r
+        | some (.defn cv value kind safety) =>
+          match lowerDefinition (cx.hint (.member a 0)) ss.st (ss.st.heights.getD · 0)
+              cv value kind safety with
+          | .ok (decl, rw) => .ok { decls := #[decl], projRewrites := if rw then 1 else 0 }
+          | .error e => .error e
+        | none =>
+          match ss.fallback[a]? with
+          | some source => readRecordWithIntern cx ic ss.st a source
+          | none =>
+            match ss.consts[a]? with
+            | some lc =>
+              let decRes : Except String Ixon.Constant := match lc.cache with
+                | some c => .ok c
+                | none =>
+                  let raw := lc.rawBytes
+                  Ixon.deConstantAt raw 0 lc.len
+              match decRes with
+              | .ok source =>
+                match if deferThms && !noDeferThms.contains a then
+                    Benchmarks.Kernel.CheckIxeStream.canDeferThmRecord source
+                  else none with
+                | some d => Benchmarks.Kernel.CheckIxeStream.readThmTypeOnly cx ic a source d
+                | none => readRecordWithIntern cx ic ss.st a source
+              | .error e => .error (.malformed e)
+            | none =>
+              match setup.store[a]? with
+              | some c => readRecordWithIntern cx ic ss.st a c
+              | none => .error (.malformed "record is missing")
+    tier := some fun _ a => tiers[a]?
+    tierAddresses := some tierAddrSet }
+  let byProducer := plan.targets.foldl (fun (m : Std.HashMap Address (List Target)) t =>
+    m.insert t.producer (t :: m.getD t.producer [])) {}
+  let prepareMs := (← IO.monoMsNow) - prepareStart
+  let phaseLog := (← IO.getEnv "IX_KERNEL_CHECK_PHASE_LOG").isSome
+  let start ← IO.monoMsNow
+  let completed ← IO.mkRef (0, 0)
+  let stop ← IO.mkRef false
+  let reporter ← IO.asTask (prio := .dedicated) do
+    if cfg.silent || cfg.progressMs == 0 then return
+    let mut last := start
+    while !(← stop.get) do
+      IO.sleep (min 100 cfg.progressMs).toUInt32
+      let now ← IO.monoMsNow
+      if now - last ≥ cfg.progressMs && !(← stop.get) then
+        let (subjects, records) ← completed.get
+        IO.eprintln s!"{cfg.tag} {subjects}/{plan.targets.size} subjects, {records} record rows, elapsed {(now - start) / 1000}s"
+        last := now
+  try
+    let run ← runRecords src setup.evidence (fun _ => #[]) plan.addresses
+      { workers := some cfg.workers, tier := true, allowUserAxioms,
+        persist := cfg.persist, core }
+      (log := fun msg => if phaseLog then IO.eprintln s!"{cfg.tag} {msg}" else pure ())
+      (spell := toString)
+      (onPhaseADone := fun hasFailures => do
+        initConstsRef.set {}
+        if cfg.consumeInput && (!keepEnvOnPass || hasFailures) then
+          envRef.set none)
+      (resolveThmVal := resolveThmVal?)
+      (onRead := fun a r _ => do
+        actual.modify (·.insert a)
+        if let .ok rd := r then
+          seen.modify (noteRead id · a rd)
+          if allowUserAxioms then
+            for d in rd.decls do
+              if let some cv := d.userAxiom? then
+                if let .id address := cv.name then userAxioms.modify (·.insert address))
+      (emit := fun row => do
+        let selected := (byProducer.getD row.address []).reverse
+        completed.modify fun (n, r) => (n + selected.length, r + 1)
+        if selected.isEmpty && cfg.verbose && !cfg.silent && !success row.outcome then
+          IO.eprintln s!"{cfg.tag} support #{row.address}: {row.outcome} {row.reason}"
+        for t in selected do
+          let covered := (← seen.get).getD row.address #[] |>.contains t.key
+          let isInert := row.outcome == "accept" && covered && isInertKey t.key
+          let outcome := if success row.outcome && !covered then "decline"
+            else if isInert then "inert" else row.outcome
+          let reason := if success row.outcome && !covered then "selected key was not emitted"
+            else if isInert then "tolerated (not installed)" else row.reason
+          if !cfg.silent && (cfg.verbose || !success outcome || (cfg.slowMs > 0 && row.micros / 1000 ≥ cfg.slowMs)) then
+            IO.eprintln s!"{cfg.tag} {t.label}: {outcome} {reason} ({row.micros / 1000}ms)"
+          if let some h := failOut? then
+            if !success outcome then
+              h.putStrLn s!"\n# {outcome}: {(reason.replace "\n" " | ").replace "\r" ""}"
+              h.putStrLn t.fileLabel
+              h.flush)
+    let rawTargets ← match results plan run.rows (← seen.get) with
+      | .ok xs => pure xs | .error e => return .error (targetError e)
+    let targets := rawTargets.map fun r =>
+      if r.outcome == "accept" && isInertKey r.target.key then
+        { r with outcome := "inert", reason := "tolerated (not installed)" }
+      else r
+    let actual ← actual.get
+    let subject := run.rows.foldl (fun n r => if actual.contains r.address && byProducer.contains r.address then n + r.micros else n) 0
+    let total := run.rows.foldl (fun n r => if actual.contains r.address then n + r.micros else n) 0
+    let reads := run.rows.foldl (fun n r => if actual.contains r.address then n + r.readMicros else n) 0
+    let elapsedMs := (← IO.monoMsNow) - start
+    return .ok {
+      targets, rows := run.rows, execution := run.execution, omitted := plan.omitted, records := actual.size
+      inputMs, prepareMs, elapsedMs, subjectMicros := subject
       supportMicros := total - subject, readMicros := reads
       userAxioms := admittedUserAxioms (← userAxioms.get) run.rows }
   finally
@@ -795,53 +1298,105 @@ def runPrepared (p : PreparedInput) (cfg : CheckCfg) (selection : Selection)
     let whole ← match wholeEntry p selection maxGroups with
       | .ok w => pure w | .error e => return .error e
     if !cfg.silent then IO.eprintln s!"{cfg.tag} {plan.targets.size} selected subjects, {plan.producers.size} producers, {plan.addresses.size} support/prelude records; workers {cfg.workers}; {plan.omitted.size} omitted by cap"
+    let wholeFirst := whole && !cfg.allowDeclined && !cfg.verbose && !cfg.perRecord && failOut?.isNone
+    let keepEnvOnPass := whole && !cfg.allowDeclined
+    let envRef ← IO.mkRef (some p.parts.env)
+    -- When `cfg.consumeInput` is true, move `parts.env` solely into `envRef`
+    -- and drop `inventory` right after `select` so `p` does not pin the full
+    -- decoded/raw constant store across Phase B.
+    let pSlim : PreparedInput :=
+      if cfg.consumeInput then
+        { p with parts := { p.parts with env := {} }, inventory := #[] }
+      else p
     let runDeclarations : IO (Except DriverError CheckReport) := do
-      if p.anon then
-        runMode p cfg plan p.setup.cx p.setup.evidence id id id toString start failOut?
+      if pSlim.anon then
+        runModeAnonStream pSlim.setup envRef pSlim.prepareMs pSlim.allowUserAxioms
+          pSlim.settings.limits.fold.core cfg plan start failOut? keepEnvOnPass
       else
+        let some baseEnv ← envRef.get | return .error (.infrastructure "environment already released")
         let mut included := plan.addresses.foldl (fun (s : Std.HashSet Address) a => s.insert a) {}
         for a in plan.addresses do
-          for r in recursorRecords p.setup.cx.index a do included := included.insert r
-        let mut env := p.parts.env
-        for row in p.parts.namedRows do
-          if (p.setup.store[row.addr]?).any (fun c => included.contains (owner row.addr c)) then
-            let named ← IO.ofExcept (row.materialize p.parts.backing p.parts.nameRev)
-            env := { env with named := env.named.insert row.name named }
-        let pre : Prelude .meta ← IO.ofExcept <| if p.bound then do
-            let pre ← readPrelude p.setup.table p.pre.records #[] p.pre.blobs
+          for r in recursorRecords pSlim.setup.cx.index a do included := included.insert r
+        let filteredRows := pSlim.parts.namedRows.filter fun row =>
+          (pSlim.setup.store[row.addr]?).any (fun c => included.contains (owner row.addr c))
+        let maxTasks := Nat.max 1 cfg.workers
+        let nameRev ← if cfg.persist && maxTasks > 1 && filteredRows.size > 256 then
+            unsafe Runtime.markPersistent pSlim.parts.nameRev
+          else pure pSlim.parts.nameRev
+        let backing := pSlim.parts.backing
+        let mut namedMap := baseEnv.named
+        if maxTasks == 1 || filteredRows.size ≤ 256 then
+          for row in filteredRows do
+            let named ← IO.ofExcept (row.materialize backing nameRev)
+            namedMap := namedMap.insert row.name named
+        else
+          let chunkSize := Nat.max 256 ((filteredRows.size + maxTasks - 1) / maxTasks)
+          let numChunks := (filteredRows.size + chunkSize - 1) / chunkSize
+          let tasks := (Array.range numChunks).map fun c =>
+            let lo := c * chunkSize
+            let hi := Nat.min ((c + 1) * chunkSize) filteredRows.size
+            Task.spawn fun _ => Id.run do
+              let mut out : Except String (Array (Ix.Name × Ixon.Named)) :=
+                .ok (Array.emptyWithCapacity (hi - lo))
+              for i in [lo:hi] do
+                match out with
+                | .error _ => break
+                | .ok acc =>
+                  let row := filteredRows[i]!
+                  match row.materialize backing nameRev with
+                  | .ok n => out := .ok (acc.push (row.name, n))
+                  | .error e => out := .error e
+              return out
+          for t in tasks do
+            let entries ← IO.ofExcept t.get
+            for (nm, entry) in entries do
+              namedMap := namedMap.insert nm entry
+        let env := { baseEnv with named := namedMap }
+        let pre : Prelude .meta ← IO.ofExcept <| if pSlim.bound then do
+            let pre ← readPrelude pSlim.setup.table pSlim.pre.records #[] pSlim.pre.blobs
             checkPreludeShape pre
             checkFallbackRecursors pre
             pure pre
-          else preludeFor p.setup.table
-        let (cx, ev) := metaContext p.setup (env.blobs[·]?) p.setup.table pre p.hints.lookup
+          else preludeFor pSlim.setup.table
+        let (cx, ev) := metaContext pSlim.setup (env.blobs[·]?) pSlim.setup.table pre pSlim.hints.lookup
         let display := displayTable env cx
         let nc : Ix.KernelDisplay.NameCx := ⟨env.names, Ix.KernelDisplay.metaTable env cx⟩
-        runMode p cfg plan cx ev (fun k => Key.map (md := .meta) (md' := .anon) id k)
+        let pMeta := { pSlim with parts := { pSlim.parts with env := baseEnv } }
+        runMode pMeta cfg plan cx ev (fun k => Key.map (md := .meta) (md' := .anon) id k)
           (fun rd => (Ix.KernelDisplay.nameRead nc (withDisplay display rd)).1)
           (fun d => (nameTier nc d {}).1) (spellWith display) start failOut?
-    let wholeFirst := whole && !cfg.allowDeclined && !cfg.verbose && !cfg.perRecord && failOut?.isNone
+          (onPhaseADone := fun hasFailures => do
+            if cfg.consumeInput && (!keepEnvOnPass || hasFailures) then
+              envRef.set none)
+    let checkWholeFromRef (selection : Selection) (maxGroups : Option Nat) :
+        IO (Except DriverError (Option (ArtifactAdmission × Option Ix.HostAdmission.Statement × WholeCoverage))) := do
+      let some env ← envRef.get | return .error (.infrastructure "environment already released")
+      let p' := { pSlim with parts := { pSlim.parts with env } }
+      IO.lazyPure fun _ => checkWholeWithCoverage p' selection maxGroups
     let run : IO (Except DriverError CheckReport) := do
       if wholeFirst then
         let wholeStart ← IO.monoMsNow
-        let admitted ← IO.lazyPure fun _ => checkWholeWithCoverage p selection maxGroups
+        let admitted ← checkWholeFromRef selection maxGroups
         let now ← IO.monoMsNow
         let artifactMs := now - wholeStart
         match admitted with
         | .ok (some (admission, statement?, coverage)) =>
-          return wholeOnlyReport p plan admission statement? coverage
+          let some env ← envRef.get | return .error (.infrastructure "environment already released")
+          let p' := { pSlim with parts := { pSlim.parts with env } }
+          return wholeOnlyReport p' plan admission statement? coverage
             (wholeStart - start) artifactMs (now - start)
         | .ok none =>
           match ← runDeclarations with
           | .error e => return .error e
           | .ok report =>
-            return .ok { report with bound := p.bound, roles := some (roleCounts p report.rows) }
+            return .ok { report with bound := pSlim.bound, roles := some (roleCounts pSlim report.rows) }
         | .error wholeErr =>
           if let .declined _ := wholeErr then return .error wholeErr
           match ← runDeclarations with
           | .error e => return .error e
           | .ok report =>
             let report := { report with
-              bound := p.bound, roles := some (roleCounts p report.rows) }
+              bound := pSlim.bound, roles := some (roleCounts pSlim report.rows) }
             if !report.failures.isEmpty then return .ok report
             return .error wholeErr
       else
@@ -850,25 +1405,29 @@ def runPrepared (p : PreparedInput) (cfg : CheckCfg) (selection : Selection)
         | .ok report =>
           if !cfg.allowDeclined &&
               report.rows.any (fun r => Ix.Kernel.Host.limitOfText r.reason == some .levelBudget) then
-            return .error (.declined (Ix.Kernel.Host.declineMessage p.settings .levelBudget))
+            return .error (.declined (Ix.Kernel.Host.declineMessage pSlim.settings .levelBudget))
           let report := { report with
-            bound := p.bound, roles := if whole then some (roleCounts p report.rows) else none }
+            bound := pSlim.bound, roles := if whole then some (roleCounts pSlim report.rows) else none }
           if !whole || cfg.allowDeclined || !report.failures.isEmpty then return .ok report
           let started ← IO.monoMsNow
-          let admitted ← IO.lazyPure fun _ => checkWhole p selection maxGroups
+          let admitted ← (checkWholeFromRef selection maxGroups)
           let elapsed := (← IO.monoMsNow) - started
           match admitted with
           | .error e => return .error e
           | .ok admission =>
             return .ok { report with
-              artifactAdmission := admission.map (·.1), hostStatement := admission.bind (·.2)
+              artifactAdmission := admission.map (·.1), hostStatement := admission.bind (·.2.1)
               artifactMs := elapsed }
     if cfg.stackBytes != 0 then Ix.Runtime.setLeanThreadStackSize (USize.ofNat cfg.stackBytes)
     let result ← IO.ofExcept (← IO.wait (← IO.asTask (prio := .dedicated) run))
-    return result.bind fun report => do
-      if report.artifactAdmission.isNone || !p.hasTier then return report
-      let tier ← (tierNotice p.parts.env).mapError DriverError.infrastructure
-      return { report with tier }
+    match result with
+    | .error e => return .error e
+    | .ok report =>
+      if report.artifactAdmission.isNone || !pSlim.hasTier then return .ok report
+      let some env ← envRef.get | return .error (.infrastructure "environment already released")
+      match tierNotice env with
+      | .error e => return .error (.infrastructure e)
+      | .ok tier => return .ok { report with tier }
   catch e => return .error (.infrastructure e.toString)
 
 def runMetaCheck (bytes : ByteArray) (cfg : CheckCfg) (selection : Selection)
@@ -899,7 +1458,7 @@ def checkConfig (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO (Exce
   let slow ← envNat ["IX_KERNEL_CHECK_SLOW_MS"] 7000
   return do pure {
     workers, verbose := p.hasFlag "verbose", allowDeclined := p.hasFlag "allow-declined"
-    perRecord := (p.flag? "per-const").isSome || (p.flag? "json").isSome
+    perRecord := (p.flag? "per-const").isSome || (p.flag? "bench-out").isSome
     progressMs := ← progress, slowMs := ← slow, stackBytes := settings.limits.stackFor }
 
 private def csvField (s : String) : String :=
@@ -987,41 +1546,44 @@ structure Options where
   under `RolePins.trustAnchors` (`rolePins`), while still refusing moved `True`
   or `True.intro`. -/
   allowCustomLiteralSupport : Bool := false
+  /-- Emit compact JSON summary to stdout (`--json`). -/
+  stdoutJson : Bool := false
   /-- The kernel's limits (`--max-*`, `--level-budget`, `--workers`, `IX_KERNEL_*`). -/
   settings : Ix.Kernel.Host.Resolved
 
 def Options.selection (o : Options) : Selection := if o.hasConsts then .only o.only else .all
 def Options.wholeRequested (o : Options) : Bool := o.selection.isWhole && o.cap.isNone
 def Options.hostRequested (o : Options) : Bool := o.hostOut?.isSome || o.hostStore || o.hostV2
-/-- `--json` with a selection: one full-closure run and row per selected name,
+/-- `--bench-out` with a selection: one full-closure run and row per selected name,
 into this results file. -/
 def Options.perName? (o : Options) : Option String := if o.hasConsts then o.json? else none
 
 def parseOptions (p : Cli.Parsed) (path : String) : IO (Except DriverError Options) := do
   let settings ← match ← Ix.Cli.KernelLimits.resolveCli artifactLimits p with
-    | .ok s => pure s | .error e => return .error (.usage s!"[check-lean] {e}")
+    | .ok s => pure s | .error e => return .error (.usage s!"[check] {e}")
   let cfg ← match ← checkConfig p settings with | .ok c => pure c | .error e => return .error e
   let string (flag : String) := (p.flag? flag).map (·.as! String)
   let o : Options := {
     path, cfg, anon := p.hasFlag "anon", allowUserAxioms := p.hasFlag "allow-user-axioms"
     hasConsts := (p.flag? "consts").isSome || (p.flag? "consts-file").isSome
     only := (← ConstsFile.gather p), cap := (p.flag? "max").map (·.as! Nat)
-    json? := string "json", jsonName? := string "json-name", perConst? := string "per-const"
+    json? := string "bench-out", jsonName? := string "bench-name", perConst? := string "per-const"
     failOut? := string "fail-out", hostOut? := string "host-out", hostStore := p.hasFlag "host-store"
     hostV2 := p.hasFlag "host-v2"
     allowCustomLiteralSupport := p.hasFlag "allow-custom-literal-support"
+    stdoutJson := p.hasFlag "json"
     settings }
   if o.hostRequested && (o.hasConsts || o.cap.isSome || o.cfg.allowDeclined) then
-    return .error (.usage "[check-lean] host statement output requires a complete bound artifact check")
+    return .error (.usage "[check] host statement output requires a complete bound artifact check")
   if o.perName?.isSome && o.failOut?.isSome then
-    return .error (.usage "[check-lean] --json per-name rows and --fail-out cannot be combined")
+    return .error (.usage "[check] --bench-out per-name rows and --fail-out cannot be combined")
   if o.perName?.isSome && o.only.isEmpty then
-    return .error (.usage "[check-lean] explicit selector is empty")
+    return .error (.usage "[check] explicit selector is empty")
   return .ok o
 
 /-- Print a refusal and record it in the fail-out file; its exit status. -/
 def refuse (out : Option IO.FS.Handle) (e : DriverError) : IO UInt32 := do
-  IO.eprintln s!"[check-lean] {e.message}"
+  IO.eprintln s!"[check] {e.message}"
   if let some h := out then
     h.putStrLn s!"# {e.message.replace "\n" " | "}"
     if let .refused label _ := e then h.putStrLn (if label.startsWith "#" then (label.drop 1).toString else label)
@@ -1035,11 +1597,11 @@ def conditionalLines (p : PreparedInput) (scope : String) (axioms : Array Addres
   unless p.anon do
     for r in p.parts.namedRows do
       names := names.insert r.addr ((names.getD r.addr #[]).push (toString r.name))
-  let mut lines := #[s!"[check-lean] {scope}: CONDITIONAL on {axioms.size} user axioms:"]
+  let mut lines := #[s!"[check] {scope}: CONDITIONAL on {axioms.size} user axioms:"]
   for a in axioms do
     lines := lines.push <| match names[a]? with
-      | some ns => s!"[check-lean]   {a} {" | ".intercalate ns.toList}"
-      | none => s!"[check-lean]   {a}"
+      | some ns => s!"[check]   {a} {" | ".intercalate ns.toList}"
+      | none => s!"[check]   {a}"
   return lines
 
 /-- One full-closure run per selected name, each written as its own results
@@ -1069,13 +1631,13 @@ def runPerName (o : Options) (p : PreparedInput) (json : String) :
       | .error e => if p.anon then findIndexed namedIndex name else .error e
     match found with
     | .error e =>
-      IO.eprintln s!"[check-lean] {name}: unresolved: {(targetError e).message}"
+      IO.eprintln s!"[check] {name}: unresolved: {(targetError e).message}"
       unresolved := unresolved.push name
     | .ok c =>
       let single := { p with inventory := #[{ c with label := name, fileLabel := name }] }
       match ← runPrepared single o.cfg (.only #[name]) o.cap none with
       | .error (.refused label message) =>
-        IO.eprintln s!"[check-lean] {label}: {message}"
+        IO.eprintln s!"[check] {label}: {message}"
         Ix.Benchmark.Results.writeRow json (key name) "rejected" []
         refused := refused.push name
       | .error e => return .error e
@@ -1098,25 +1660,7 @@ def emitReport (o : Options) (p : PreparedInput) (report : CheckReport) (out : O
     (wallMs : Nat) (v2? : Option ByteArray := none) : IO Unit := do
   if let some h := out then h.putStrLn s!"\n# total failures: {report.failures.size}"; h.flush
   if let some csv := o.perConst? then writePerConstCsv p report.rows csv
-  if let some (admitted, refused) := report.roles then
-    IO.println s!"[check-lean] bound roles: {admitted} admitted, {refused} refused"
-  match report.artifactAdmission with
-  | some (.logical records) =>
-    IO.println s!"[check-lean] whole artifact: logical entry accepted all {records} records ({report.artifactMs}ms)"
-  | some (.tiered records typed) =>
-    IO.println s!"[check-lean] whole artifact: logical entry and typing tier accepted all {records} records; {typed} tier constants typed only ({report.artifactMs}ms)"
-  | some (.conditional records typed axioms) =>
-    for line in conditionalLines p "whole artifact" axioms do IO.println line
-    let entry := match typed with
-      | some n => s!"conditional logical entry and typing tier ({n} tier constants typed only)"
-      | none => "conditional logical entry"
-    IO.println s!"[check-lean] {entry}: {records} records checked with these axioms admitted; \
-uncertified, no host statement ({report.artifactMs}ms)"
-  | none =>
-    if report.failures.isEmpty && !report.userAxioms.isEmpty then
-      for line in conditionalLines p "selected checking" report.userAxioms do IO.println line
-    if let some notice := coverageNotice report o.wholeRequested o.cfg.allowDeclined then IO.println notice
-  report.tier.print "[check-lean]"
+  let mut hostAddr? : Option Address := none
   if let some statement := report.hostStatement then
     let hostBytes ← match v2? with
       | some bytes => pure bytes
@@ -1124,28 +1668,64 @@ uncertified, no host statement ({report.artifactMs}ms)"
         if o.hostV2 then throw (IO.userError "missing v2 statement")
         IO.ofExcept statement.bytes
     let address := Address.admissionHash hostBytes
-    IO.println s!"[check-lean] host admission statement: {address}"
+    hostAddr? := some address
     if report.failures.isEmpty then
       if let some output := o.hostOut? then
-        IO.FS.writeBinFile output hostBytes
+        Ix.Cli.Options.writeAtomic output hostBytes
       if o.hostStore then
         let stored ← StoreIO.toIO (Store.write hostBytes)
         unless stored == address do throw (IO.userError "stored host statement address differs")
-  else if o.hostRequested && report.failures.isEmpty then
-    let axioms := report.conditionalOn
-    IO.eprintln <| if axioms.isEmpty then
-        "[check-lean] host statement output requires a complete bound artifact check"
-      else s!"[check-lean] host statement output requires an unconditional whole-artifact \
+  if o.stdoutJson then
+    let statusStr := runStatus report o.wholeRequested o.cfg.allowDeclined
+    IO.println (Lean.Json.mkObj [
+      ("status", Lean.Json.str statusStr),
+      ("passed", Lean.toJson report.passed),
+      ("failed", Lean.toJson report.failures.size),
+      ("targets", Lean.toJson report.targetsCovered),
+      ("typed", Lean.toJson report.typed),
+      ("inert", Lean.toJson report.inert),
+      ("records", Lean.toJson report.records),
+      ("admitted", Lean.Json.bool report.artifactAdmission.isSome),
+      ("hostStatement", match hostAddr? with | some a => Lean.Json.str (toString a) | none => Lean.Json.null),
+      ("wallMs", Lean.toJson wallMs)
+    ]).compress
+  else
+    if let some (admitted, refused) := report.roles then
+      IO.println s!"[check] bound roles: {admitted} admitted, {refused} refused"
+    match report.artifactAdmission with
+    | some (.logical records) =>
+      IO.println s!"[check] whole artifact: logical entry accepted all {records} records ({report.artifactMs}ms)"
+    | some (.tiered records typed) =>
+      IO.println s!"[check] whole artifact: logical entry and typing tier accepted all {records} records; {typed} tier constants typed only ({report.artifactMs}ms)"
+    | some (.conditional records typed axioms) =>
+      for line in conditionalLines p "whole artifact" axioms do IO.println line
+      let entry := match typed with
+        | some n => s!"conditional logical entry and typing tier ({n} tier constants typed only)"
+        | none => "conditional logical entry"
+      IO.println s!"[check] {entry}: {records} records checked with these axioms admitted; \
+uncertified, no host statement ({report.artifactMs}ms)"
+    | none =>
+      if report.failures.isEmpty && !report.userAxioms.isEmpty then
+        for line in conditionalLines p "selected checking" report.userAxioms do IO.println line
+      if let some notice := coverageNotice report o.wholeRequested o.cfg.allowDeclined then IO.println notice
+    report.tier.print "[check]"
+    if let some address := hostAddr? then
+      IO.println s!"[check] host admission statement: {address}"
+    else if o.hostRequested && report.failures.isEmpty then
+      let axioms := report.conditionalOn
+      IO.eprintln <| if axioms.isEmpty then
+          "[check] host statement output requires a complete bound artifact check"
+        else s!"[check] host statement output requires an unconditional whole-artifact \
 admission: this run is CONDITIONAL on {axioms.size} user axioms and issues no host statement"
-  if report.inert > 0 then
-    let inertLabels := (report.targets.filter (·.outcome == "inert")).map (·.target.label)
-    IO.println s!"[check-lean] tolerated inert declarations (not installed; any use declines): \
+    if report.inert > 0 then
+      let inertLabels := (report.targets.filter (·.outcome == "inert")).map (·.target.label)
+      IO.println s!"[check] tolerated inert declarations (not installed; any use declines): \
 {report.inert} ({", ".intercalate inertLabels.toList})"
-  let inertNote := if report.inert > 0 then s!", {report.inert} inert/not installed" else ""
-  let scope := if report.artifactAdmission.isNone then " (uncertified per-record verdict)" else ""
-  IO.println s!"[check-lean] {report.passed}/{report.targetsCovered} subjects passed ({report.typed} typed only{inertNote}), {report.records} checked/read records{scope}"
-  IO.println s!"[check-lean] authenticated input {report.inputMs}ms; run preparation {report.prepareMs}ms; selected checker {report.subjectMicros / 1000}ms; support checker {report.supportMicros / 1000}ms; reading {report.readMicros / 1000}ms; run {report.elapsedMs}ms"
-  IO.println s!"##check-lean## {wallMs} {report.passed} {report.failures.size} {report.targetsCovered}"
+    let inertNote := if report.inert > 0 then s!", {report.inert} inert/not installed" else ""
+    let scope := if report.artifactAdmission.isNone then " (uncertified per-record verdict)" else ""
+    IO.println s!"[check] {report.passed}/{report.targetsCovered} subjects passed ({report.typed} typed only{inertNote}), {report.records} checked/read records{scope}"
+    IO.println s!"[check] authenticated input {report.inputMs}ms; run preparation {report.prepareMs}ms; selected checker {report.subjectMicros / 1000}ms; support checker {report.supportMicros / 1000}ms; reading {report.readMicros / 1000}ms; run {report.elapsedMs}ms"
+    IO.println s!"##check## {wallMs} {report.passed} {report.failures.size} {report.targetsCovered}"
   if let some json := o.json? then
     writeJsonReportRow json (o.jsonName?.getD "env") report o.wholeRequested o.cfg.allowDeclined wallMs
 
@@ -1154,21 +1734,26 @@ def runOptions (o : Options) (started : Nat) : IO UInt32 := do
   try
     let out ← o.failOut?.mapM fun f => do
       let h ← IO.FS.Handle.mk f .write
-      h.putStrLn s!"# ix check-lean failures\n# env: {o.path}"
+      h.putStrLn s!"# ixck check failures\n# env: {o.path}"
       pure h
     let bytes ← IO.FS.readBinFile o.path
-    IO.println s!"Running IxCK record check ({if o.anon then "anon" else "meta"} mode\
+    unless o.stdoutJson do
+      IO.println s!"Running IxCK record check ({if o.anon then "anon" else "meta"} mode\
 {if o.allowUserAxioms then "; user axioms allowed" else ""}\
 {if o.cfg.allowDeclined then "; declined allowed" else ""})"
+    let needNames := !o.anon || o.perName?.isSome || o.perConst?.isSome
+    let singleRun := o.perName?.isNone
     let prepared ← match ← prepareInput bytes o.anon o.allowUserAxioms o.settings
-        (rolePins o.allowCustomLiteralSupport) o.cfg.stackBytes with
+        (rolePins o.allowCustomLiteralSupport) o.cfg.stackBytes
+        (workers := o.cfg.workers) (needNames := needNames)
+        (persistTables := singleRun && o.cfg.workers > 1) with
       | .ok prep => pure prep
       | .error e => return (← refuse out e)
     -- the binding, against the default role table, before any declaration is checked
     let comparison ← match prepared.bindingComparison with
       | .ok c => pure c
       | .error e => return (← refuse out (.infrastructure e))
-    if let .error e ← bindingGate comparison "[check-lean]" o.allowCustomLiteralSupport then
+    if let .error e ← bindingGate comparison "[check]" o.allowCustomLiteralSupport then
       return (← refuse out e)
     -- the kernel's pinned-role admission, for selected runs too (whole runs repeat it)
     if let .error e := prepared.admitPins then
@@ -1178,106 +1763,105 @@ def runOptions (o : Options) (started : Nat) : IO UInt32 := do
         | .ok r => pure r
         | .error e => return (← refuse out e)
       if let some csv := o.perConst? then writePerConstCsv prepared report.rows csv
-      if report.failures.isEmpty && refused.isEmpty && !report.userAxioms.isEmpty then
-        for line in conditionalLines prepared "selected checking" report.userAxioms do IO.println line
-      if report.inert > 0 then
-        let inertLabels := (report.targets.filter (·.outcome == "inert")).map (·.target.label)
-        IO.println s!"[check-lean] tolerated inert declarations (not installed; any use declines): \
-{report.inert} ({", ".intercalate inertLabels.toList})"
-      let inertNote := if report.inert > 0 then s!", {report.inert} inert/not installed" else ""
       let failed := report.failures.size + refused.size
-      IO.println s!"[check-lean] {report.passed}/{o.only.size} subjects passed ({report.typed} typed only{inertNote}), \
+      if o.stdoutJson then
+        IO.println (Lean.Json.mkObj [
+          ("passed", Lean.toJson report.passed),
+          ("failed", Lean.toJson failed),
+          ("unresolved", Lean.toJson unresolved.size),
+          ("targets", Lean.toJson o.only.size),
+          ("wallMs", Lean.toJson ((← IO.monoMsNow) - started))
+        ]).compress
+      else
+        if report.failures.isEmpty && refused.isEmpty && !report.userAxioms.isEmpty then
+          for line in conditionalLines prepared "selected checking" report.userAxioms do IO.println line
+        if report.inert > 0 then
+          let inertLabels := (report.targets.filter (·.outcome == "inert")).map (·.target.label)
+          IO.println s!"[check] tolerated inert declarations (not installed; any use declines): \
+{report.inert} ({", ".intercalate inertLabels.toList})"
+        let inertNote := if report.inert > 0 then s!", {report.inert} inert/not installed" else ""
+        IO.println s!"[check] {report.passed}/{o.only.size} subjects passed ({report.typed} typed only{inertNote}), \
 {failed} failed, {unresolved.size} unresolved (uncertified per-record verdict)"
-      IO.println s!"##check-lean## {(← IO.monoMsNow) - started} {report.passed} {failed + unresolved.size} {o.only.size}"
+        IO.println s!"##check## {(← IO.monoMsNow) - started} {report.passed} {failed + unresolved.size} {o.only.size}"
       return if !unresolved.isEmpty then Ix.Benchmark.Results.exitUsage
         else if !refused.isEmpty then Ix.Benchmark.Results.exitRejected
         else runExit report false (allowDeclined := o.cfg.allowDeclined)
-    match ← runPrepared prepared o.cfg o.selection o.cap out with
+    let runCfg := { o.cfg with persist := o.cfg.workers > 1, consumeInput := !o.hostV2 }
+    -- Extract minimal post-report metadata when `--host-v2` and `--per-const` are
+    -- absent so `runOptions` does not pin `prepared.parts` across Phase B.
+    let reportPrep : PreparedInput :=
+      if o.hostV2 || o.perConst?.isSome then prepared
+      else
+        let rows := if !o.anon && o.allowUserAxioms then prepared.parts.namedRows else #[]
+        { prepared with
+          parts := { env := {}, namedRows := rows, rowIdx := {}, nameRev := #[], backing := .empty }
+          setup := { prepared.setup with store := {} }
+          inventory := #[] }
+    match ← runPrepared prepared runCfg o.selection o.cap out with
     | .error e => return (← refuse out e)
     | .ok report =>
       let mut v2? := none
       if o.hostV2 then
         if let some statement := report.hostStatement then
           let checker ← Ix.HostAdmission.V2.buildId
-          match Ix.HostAdmission.V2.frame checker prepared.parts.env prepared.settings.limits
-              prepared.pins statement report.tier.main with
+          match Ix.HostAdmission.V2.frame checker reportPrep.parts.env reportPrep.settings.limits
+              reportPrep.pins statement report.tier.main with
           | .error e => return (← refuse out (.artifact (toString e)))
           | .ok bytes =>
-            IO.println s!"[check-lean] IXHC v2, checker build {checker}"
+            unless o.stdoutJson do
+              IO.println s!"[check] IXHC v2, checker build {checker}"
             v2? := some bytes
-      emitReport o prepared report out ((← IO.monoMsNow) - started) v2?
+      emitReport o reportPrep report out ((← IO.monoMsNow) - started) v2?
       return runExit report o.wholeRequested o.hostRequested o.cfg.allowDeclined
-  catch e => IO.eprintln s!"[check-lean] {e}"; return 1
+  catch e => IO.eprintln s!"[check] {e}"; return 1
 
-/-- `ixck check` (and deprecated `ix check-lean`): the settings resolved (a malformed one is a usage error, exit 2) and
-printed when not at their defaults; the threads sized from them before any task
-(`KernelLimits.prepareThreads`: a run that cannot fit the address-space limit is refused,
-exit 2); then the whole run, from reading the input on, on a thread of that size. -/
+/-- `ixck check` / `ix check kernel`: resolve kernel limits, size threads, and run IxCK. -/
 def runCheckLeanCmd (p : Cli.Parsed) : IO UInt32 := do
   let started ← IO.monoMsNow
   let some path := p.positionalArg? "path" | p.printError "error: must specify <path>"; return 2
   try
     let o ← match ← parseOptions p (path.as! String) with
       | .ok o => pure o | .error e => IO.eprintln e.message; return e.exitCode
-    if let some h := Ix.Kernel.Host.header o.settings then IO.eprintln s!"[check-lean] {h}"
+    if let some h := Ix.Kernel.Host.header o.settings then IO.eprintln s!"[check] {h}"
     if let some why ← Ix.Cli.KernelLimits.prepareThreads o.settings then
-      IO.eprintln s!"[check-lean] {why}"
+      IO.eprintln s!"[check] {why}"
       return Ix.Benchmark.Results.exitUsage
     Ix.Cli.KernelLimits.onKernelThread (runOptions o started)
-  catch e => IO.eprintln s!"[check-lean] {e}"; return 1
-
-/-- Deprecation notice printed to stderr when invoked via the legacy `ix check-lean` alias. -/
-def deprecatedCheckLeanNotice : String :=
-  "warning: `ix check-lean` is deprecated and will be removed in a future release; use `ixck check` instead"
-
-/-- Legacy `ix check-lean` alias: prints a deprecation notice to stderr and runs `runCheckLeanCmd`. -/
-def runDeprecatedCheckLeanCmd (p : Cli.Parsed) : IO UInt32 := do
-  IO.eprintln deprecatedCheckLeanNotice
-  runCheckLeanCmd p
+  catch e => IO.eprintln s!"[check] {e}"; return 1
 
 end Ix.Cli.CheckLeanCmd
 
-open Ix.Cli.CheckLeanCmd in
-def checkLeanCmd : Cli.Cmd := `[Cli|
-  "check-lean" VIA runCheckLeanCmd;
-  "Check authenticated .ixe declarations with IxCK (bound whole inputs use actual artifact admission; meta display by default). Strict: safe axioms beyond propext, Classical.choice and Quot.sound decline unless --allow-user-axioms, except the four inert axiom roles (sorryAx, Lean.trustCompiler, Lean.ofReduceBool, Lean.ofReduceNat) and two compiler-trust opaques (Lean.reduceBool, Lean.reduceNat), which are tolerated without installation (any use declines) and reported as inert. The artifact's role binding is printed and compared with the default role table; one that puts a literal-support role elsewhere than the default table's record is refused (3) unless --allow-custom-literal-support, and one that puts True or True.intro elsewhere is always refused (3). Exit 0 means the requested checks passed. Selected, capped and --allow-declined runs give uncertified per-record verdicts. Exit 3 reports rejection or artifact refusal. Exit 4 reports missing whole-artifact admission, including whole --allow-declined runs. Exit 8 reports unsupported declarations without a rejection. Exit 9 reports successful admission with tier axioms or a main in the typing tier. 5: CONDITIONAL, everything passed only with the listed user axioms admitted (--allow-user-axioms); 6: declined by a kernel limit, which the message names with the flag and variable that raise it; 2: usage, including a selector naming no declaration, a host statement the run could not issue, a malformed limit and a run whose threads cannot fit the address-space limit; 1: infrastructure"
-  FLAGS:
-    anon; "Anonymous keys and #hex display labels"
-    workers : String; "Requested workers (>0; else IX_KERNEL_WORKERS, else LEAN_NUM_THREADS or the processor count). Given, it also bounds the tasks of the whole-artifact entry's phase B"
-    "max-records" : String; "Kernel limit: records in the artifact (else IX_KERNEL_MAX_RECORDS; default 4194304)"
-    "max-blobs" : String; "Kernel limit: blobs in the artifact (else IX_KERNEL_MAX_BLOBS; default 4194304)"
-    "max-total-bytes" : String; "Kernel limit: payload bytes of records and blobs (else IX_KERNEL_MAX_TOTAL_BYTES; default 17179869184)"
-    "max-record-bytes" : String; "Kernel limit: one record's payload bytes (else IX_KERNEL_MAX_RECORD_BYTES; default 268435456)"
-    "max-record-univ-nodes" : String; "Kernel limit: one record's universe nodes, expanded (else IX_KERNEL_MAX_RECORD_UNIV_NODES; default 67108864)"
-    "max-depth" : String; "Kernel limit: how deep a record nests, as stored and with shares expanded (else IX_KERNEL_MAX_DEPTH; default 16384); the threads get 16 KiB of stack per level, at least 256 MiB"
-    "level-budget" : String; "Kernel limit: work budget per one-directional universe-level comparison (else IX_KERNEL_LEVEL_BUDGET; default 65536)"
-    "allow-user-axioms"; "Admit safe axioms beyond the standard three; the role binding must bind all axiom roles (propext, Classical.choice, sorryAx, Lean.trustCompiler, Lean.ofReduceBool, Lean.ofReduceNat). A whole run whose declarations hold any runs the uncertified conditional entry, lists the axioms, issues no host statement and exits 5; so does a selected run that reads one"
-    "allow-declined"; "Uncertified record-only mode, without whole-artifact admission or a host statement. Declines and blocked declarations exit 8, rejects exit 3 and a clean whole run exits 4"
-    "fail-out" : String; "Write failing selected labels in consts-file format"
-    "host-v2"; "Issue IXHC v2, checking binder and sharing shape and binding the executable digest, reference table, pin policy, limits and main partition. Replay with verify-host --v2 under the same executable and settings"
-    "host-out" : String; "Write the checked whole-artifact host admission statement (certified, unconditional runs only)"
-    "host-store"; "Persist the checked host admission statement in the content-addressed store"
-    "allow-custom-literal-support"; "Check an artifact whose role binding puts a literal-support role (String, String.ofList, List, List.nil, List.cons, Char, Char.ofNat, Nat, Nat.zero, Nat.succ) elsewhere than the default role table's record. Refused without it: a literal means its unfolding through the bound constants, so an accepted statement about a literal may be false in Lean. With it the kernel's strict admission runs under RolePins.trustAnchors, leaving String, String.ofList, List, List.nil, List.cons, Char and Char.ofNat unpinned (checked by type only) while still pinning True and True.intro to the default role table (moved True or True.intro is always refused); the run prints a warning naming the unpinned roles"
-    consts : String; "Comma-separated selected names or anonymous addresses"
-    "consts-file" : String; "Selected labels, one per line; # introduces comments"
-    max : Nat; "Select the first N producer groups; all dependencies/prelude remain"
-    "per-const" : String; "Write a per-record attribution CSV (name, addr, consts, nanos, counters, cost) to this path; with --json and a selection, over every per-name run, one row per record"
-    json : String; "Write benchmark results rows to this path: the whole-run row keyed by --json-name, or with --consts/--consts-file one full-closure row per selected name; constants is the records checked or read"
-    "json-name" : String; "Key of the whole-run --json row (default: env); with a selection, the prefix <json-name>/ of every per-name row key"
-    verbose; "Print one outcome per selected subject"
-  ARGS:
-    path : String; "Path to a serialized .ixe environment"
-]
+open Ix.Cli.CheckLeanCmd Ix.Cli.Options in
+def checkLeanCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    check VIA runCheckLeanCmd;
+    "Check authenticated .ixe declarations with the certified IxCK kernel (exit 0 pass, 3 rejected, 4 uncertified whole, 5 conditional, 6 kernel limit, 8 unsupported, 9 tier, 2 usage, 1 infra)."
+    FLAGS:
+      anon; "Anonymous keys and #hex display labels."
+      "allow-user-axioms"; "Admit safe axioms beyond the standard three (requires axiom role bindings; conditional runs exit 5 with no host statement)."
+      "allow-declined"; "Uncertified record-only mode, without whole-artifact admission or a host statement."
+      "fail-out" : String; "Write failing selected labels in consts-file format."
+      "host-v2"; "Issue IXHC v2 binding executable digest, reference table, pin policy, limits and main partition."
+      "host-out" : String; "Write the checked whole-artifact host admission statement (certified unconditional runs only)."
+      "host-store"; "Persist the checked host admission statement in the content-addressed store."
+      "allow-custom-literal-support"; "Run under RolePins.trustAnchors (leaves literal-support roles unpinned while keeping True/True.intro pinned)."
+      consts : String; "Comma-separated selected names or anonymous addresses."
+      "consts-file" : String; "Selected labels, one per line; # introduces comments."
+      max : Nat; "Select the first N producer groups; all dependencies/prelude remain."
+      "per-const" : String; "Write a per-record attribution CSV to this path."
+    ARGS:
+      path : String; "Path to a serialized .ixe environment."
+  ] (#[
+    verboseFlag "Print one outcome per selected subject.",
+    jsonFlag "Emit compact JSON verdict summary to stdout."
+  ] ++ benchOutFlags ++ kernelLimitFlags)
 
 /-- Primary `ixck check` subcommand carrying the full IxCK checker surface. -/
-def ixckCheckCmd : Cli.Cmd :=
-  .init { checkLeanCmd.meta with name := "check" }
-    Ix.Cli.CheckLeanCmd.runCheckLeanCmd checkLeanCmd.subCmds checkLeanCmd.extension?
+def ixckCheckCmd : Cli.Cmd := checkLeanCmd
 
-/-- One-release deprecated `ix check-lean` alias pointing users to `ixck check`. -/
-def deprecatedCheckLeanCmd : Cli.Cmd :=
-  .init { checkLeanCmd.meta with
-    description := "DEPRECATED (use `ixck check` instead): " ++ checkLeanCmd.meta.description }
-    Ix.Cli.CheckLeanCmd.runDeprecatedCheckLeanCmd checkLeanCmd.subCmds checkLeanCmd.extension?
+/-- Symmetric `ix check kernel` subcommand sharing the exact IxCK checker surface. -/
+def checkKernelCmd : Cli.Cmd :=
+  Ix.Cli.Options.renameCmd checkLeanCmd "kernel"
+    (some "Check authenticated .ixe declarations with the certified IxCK kernel (identical to `ixck check`).")
 
 end

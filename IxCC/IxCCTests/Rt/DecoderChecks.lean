@@ -7,7 +7,9 @@ import IxCCTests.Src.Support
 and `Rt.Sig.encode` write, and its decoding against `Rt.readback` and against
 a written expectation, on well-formed results and on the ways a result fails to
 decode (an even `Nat` word, a constructor with fields as an immediate, a wrong
-field count, a tag out of range, a pointer outside the region, fuel exhausted).
+field count, a tag out of range, a pointer outside the region, fuel exhausted),
+and on arrays: a packed byte cell, a tagged-word cell, the empty array, a byte
+cell read at an inductive element type and one whose bytes run past the region.
 The native suites compare the two decoders on every result they decode; these
 cases reach the failures, which well-formed native results do not. -/
 
@@ -41,13 +43,15 @@ def both (a : Assert) (label : String) (sig : Rt.Sig) (ty : Rt.FoTy) (live : Byt
 
 def run (a : Assert) : IO (Array String) := do
   -- the parsers
-  expectEq a (Decoder.parseType "n") (some (-1)) "parse n"
-  expectEq a (Decoder.parseType "i12") (some 12) "parse i12"
-  for bad in ["", "x", "i", "n1", "i1x", "i-1"] do
+  expectEq a (Decoder.parseType "n") (some .nat) "parse n"
+  expectEq a (Decoder.parseType "i12") (some (.ind 12)) "parse i12"
+  expectEq a (Decoder.parseType "an") (some (.arr .nat)) "parse an"
+  expectEq a (Decoder.parseType "ai3") (some (.arr (.ind 3))) "parse ai3"
+  for bad in ["", "x", "i", "n1", "i1x", "i-1", "a"] do
     expectEq a (Decoder.parseType bad) none s!"parse {bad}"
   let sig : Rt.Sig := { inds := [[[], []], [[.nat, .nat]], [[], [.nat]]] }
   expectEq a sig.encode "()()/(n,n)/()(n)" "the signature's text"
-  expectEq a (Decoder.parseSig sig.encode) (some #[#[#[], #[]], #[#[-1, -1]], #[#[], #[-1]]]) "parse the signature"
+  expectEq a (Decoder.parseSig sig.encode) (some #[#[#[], #[]], #[#[.nat, .nat]], #[#[], #[.nat]]]) "parse the signature"
   expectEq a (Decoder.parseSig "") (some #[]) "parse the empty signature"
   for bad in ["(", "(n", "(n;n)", "()x", "(q)"] do
     expectEq a (Decoder.parseSig bad) none s!"parse the signature {bad}"
@@ -70,6 +74,15 @@ def run (a : Assert) : IO (Array String) := do
   both a "a tag out of range" list (.ind 0) badTag 4 c1 none
   let late := region [(base + size - 16, header 1 2), (base + size - 8, 11)]
   both a "a field past the region" list (.ind 0) late 4 (base + size - 16) none
-  return #["the independent decoder: its type and signature parsers on 15 texts; with Rt.readback, 11 results decoded or refused alike"]
+  -- arrays: a packed byte cell (`0x7F02`), a tagged-word cell (`0x7F01`), the empty array
+  let bytes := region [(c1, header 0x7F02 0), (c1 + 8, 3), (c1 + 16, 8), (c1 + 24, 104 + 195 * 256 + 169 * 65536)]
+  both a "a byte array" list (.arr .nat) bytes 4 c1 (some "[104,195,169]")
+  both a "a byte array read at an inductive element" list (.arr (.ind 0)) bytes 4 c1 none
+  both a "the empty array" list (.arr .nat) bytes 4 1 (some "[]")
+  let boxed := region [(c1, header 0x7F01 0xFF), (c1 + 8, 2), (c1 + 16, 2), (c1 + 24, 11), (c1 + 32, 13)]
+  both a "a tagged-word array" list (.arr .nat) boxed 4 c1 (some "[5,6]")
+  let long := region [(base + size - 32, header 0x7F02 0), (base + size - 24, 64)]
+  both a "a byte array past the region" list (.arr .nat) long 4 (base + size - 32) none
+  return #["the independent decoder: its type and signature parsers on 18 texts; with Rt.readback, 16 results decoded or refused alike"]
 
 end IxCCTests.Rt.DecoderChecks

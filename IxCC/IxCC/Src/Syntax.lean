@@ -116,13 +116,142 @@ inductive Term where
   | strLit (s : String)
   deriving BEq, Repr, Inhabited, Hashable
 
-/-- The value ingress stores for a theorem it reads by its statement
-(`Program.byStatement`): `Sort 0`, which is no proof of an equation (its type
-is `Sort 1`). It stands for a proof that is not in the program; the theorem is
-recorded in `Program.byStatement`, and every consumer that could take a
-theorem's value either never takes one (SrcEval, erasure, the annotator: a
-theorem is never a runtime term) or refuses a theorem recorded there. -/
+/-- The proof ingress stores (as `Shared.ofTerm Term.unreadProof`) for a theorem
+it reads by its statement (`Program.byStatement`): `Sort 0`, which is no proof
+of an equation (its type is `Sort 1`). It stands for a proof that is not in the
+program; the theorem is recorded in `Program.byStatement`, and every consumer
+that could take a theorem's proof either never takes one (SrcEval, erasure, the
+annotator: a theorem is never a runtime term) or refuses a theorem recorded
+there. -/
 def Term.unreadProof : Term := .sort .zero
+
+/-- `k l`, with `l` brought to a constructor first: a list accumulator threaded through `k`
+is evaluated as it is built, not left as a chain of pending calls for the kernel to unwind. -/
+def forceThen (l : List CId) (k : List CId → List CId) : List CId :=
+  match l with
+  | [] => k []
+  | x :: xs => k (x :: xs)
+
+theorem forceThen_eq (l : List CId) (k : List CId → List CId) : forceThen l k = k l := by
+  cases l <;> rfl
+
+/-- A term of a shared table (`Shared`): `Term`'s nodes plus `ref i`, which stands for
+entry `i` of the table, pasted literally (no shifting, as an Ixon `share`). -/
+inductive STerm where
+  | var (i : Nat)
+  | sort (u : Univ)
+  | const (c : CId) (us : List Univ)
+  | app (f a : STerm) (m : Mode) (r : Rel)
+  | lam (b : Binder) (dom body : STerm)
+  | pi (b : Binder) (dom cod : STerm)
+  | letE (nonDep : Bool) (letMode : V3.LetMode) (r : Rel) (ty val body : STerm)
+  | proj (s : CId) (field : Nat) (e : STerm)
+  | natLit (n : Nat)
+  | strLit (s : String)
+  | ref (i : Nat)
+  deriving Repr, Inhabited
+
+namespace STerm
+
+/-- The term `t` stands for, entry `i` being `env.get? i` (a missing entry is
+`Term.unreadProof`, which mentions no constant). -/
+def expand (env : NatMap Term) : STerm → Term
+  | .var i => .var i
+  | .sort u => .sort u
+  | .const c us => .const c us
+  | .app f a m r => .app (f.expand env) (a.expand env) m r
+  | .lam b d t => .lam b (d.expand env) (t.expand env)
+  | .pi b d t => .pi b (d.expand env) (t.expand env)
+  | .letE n lm r t v b => .letE n lm r (t.expand env) (v.expand env) (b.expand env)
+  | .proj s i e => .proj s i (e.expand env)
+  | .natLit n => .natLit n
+  | .strLit s => .strLit s
+  | .ref i => (env.get? i).getD Term.unreadProof
+
+/-- `t` as a shared term with no `ref`. -/
+def ofTerm : Term → STerm
+  | .var i => .var i
+  | .sort u => .sort u
+  | .const c us => .const c us
+  | .app f a m r => .app (ofTerm f) (ofTerm a) m r
+  | .lam b d t => .lam b (ofTerm d) (ofTerm t)
+  | .pi b d t => .pi b (ofTerm d) (ofTerm t)
+  | .letE n lm r t v b => .letE n lm r (ofTerm t) (ofTerm v) (ofTerm b)
+  | .proj s i e => .proj s i (ofTerm e)
+  | .natLit n => .natLit n
+  | .strLit s => .strLit s
+
+/-- Whether constant `c` occurs in `t` itself (not behind a `ref`). -/
+def mentions (c : CId) : STerm → Bool
+  | .const d _ => c == d
+  | .app f a _ _ => f.mentions c || a.mentions c
+  | .lam _ d t | .pi _ d t => d.mentions c || t.mentions c
+  | .letE _ _ _ t v b => t.mentions c || v.mentions c || b.mentions c
+  | .proj s _ e => s == c || e.mentions c
+  | _ => false
+
+/-- Whether every `ref` in `t` is below `n`. -/
+def refsBelow (n : Nat) : STerm → Bool
+  | .app f a _ _ => f.refsBelow n && a.refsBelow n
+  | .lam _ d t | .pi _ d t => d.refsBelow n && t.refsBelow n
+  | .letE _ _ _ t v b => t.refsBelow n && v.refsBelow n && b.refsBelow n
+  | .proj _ _ e => e.refsBelow n
+  | .ref i => decide (i < n)
+  | _ => true
+
+/-- The constants `t` itself mentions, added to `acc` (each once; structural, one visit per node). -/
+def consts : STerm → List CId → List CId
+  | .const c _, acc => if acc.contains c then acc else c :: acc
+  | .app f a _ _, acc => forceThen (f.consts acc) fun acc => a.consts acc
+  | .lam _ d t, acc | .pi _ d t, acc => forceThen (d.consts acc) fun acc => t.consts acc
+  | .letE _ _ _ t v b, acc =>
+    forceThen (t.consts acc) fun acc => forceThen (v.consts acc) fun acc => b.consts acc
+  | .proj s _ e, acc => e.consts (if acc.contains s then acc else s :: acc)
+  | _, acc => acc
+
+end STerm
+
+/-- A term with sharing: `entries[i]` may refer (`STerm.ref`) only to entries below `i`, and
+`root` to any entry. Its term is `expand`; a reference at or above its own entry's index
+expands to `Term.unreadProof`, and `wellScoped` detects one. -/
+structure Shared where
+  entries : List STerm := []
+  root : STerm := .sort .zero
+  deriving Repr, Inhabited
+
+namespace Shared
+
+/-- The expanded entries from index `n` on, given those below `n` in `env`. -/
+def expandFrom : List STerm → Nat → NatMap Term → NatMap Term
+  | [], _, env => env
+  | e :: es, n, env => expandFrom es (n + 1) (env.insert n (e.expand env))
+
+/-- The expanded entries (each built once, from the ones below it). -/
+def env (s : Shared) : NatMap Term := expandFrom s.entries 0 .leaf
+
+/-- The term `s` stands for. -/
+def expand (s : Shared) : Term := s.root.expand s.env
+
+/-- Every `ref` of entry `i` is below `i`, and the root's below the entry count. -/
+def wellScoped (s : Shared) : Bool :=
+  go s.entries 0 && s.root.refsBelow s.entries.length
+where
+  go : List STerm → Nat → Bool
+    | [], _ => true
+    | e :: es, n => e.refsBelow n && go es (n + 1)
+
+/-- The constants of the entries and the root, each stored node visited once. -/
+def consts (s : Shared) : List CId :=
+  go s.entries (s.root.consts [])
+where
+  go : List STerm → List CId → List CId
+    | [], acc => acc
+    | e :: es, acc => forceThen (e.consts acc) fun acc => go es acc
+
+/-- A term without sharing. -/
+def ofTerm (t : Term) : Shared := { root := STerm.ofTerm t }
+
+end Shared
 
 /-- One recursor rule: `rhs = λ ps motives minors fields. …`, selected by
 `ctor` (constructor index `rules[j]` of the major inductive). -/
@@ -140,17 +269,24 @@ inductive Decl where
       (rules : List Rule) (type : Term)
   | quot (kind : QuotKind) (lvls : Nat) (type : Term)
   | axio (safe : Bool) (lvls : Nat) (type : Term)
+  /-- A theorem: its statement, and its proof with sharing (`Shared`). A theorem read by its
+  statement only (`Program.byStatement`) has the proof `Shared.ofTerm Term.unreadProof`. -/
+  | thm (safety : DefinitionSafety) (lvls : Nat) (type : Term) (proof : Shared)
   deriving Repr, Inhabited
 
 namespace Decl
 
 def type : Decl → Term
   | .defn _ _ _ type _ | .induct _ _ _ _ type _ | .ctor _ _ _ _ _ _ type
-  | .recr _ _ _ _ _ _ _ _ _ type | .quot _ _ type | .axio _ _ type => type
+  | .recr _ _ _ _ _ _ _ _ _ type | .quot _ _ type | .axio _ _ type | .thm _ _ type _ => type
 
 def lvls : Decl → Nat
   | .defn _ _ lvls .. | .induct _ lvls .. | .ctor _ lvls .. | .recr _ _ lvls ..
-  | .quot _ lvls _ | .axio _ lvls _ => lvls
+  | .quot _ lvls _ | .axio _ lvls _ | .thm _ lvls _ _ => lvls
+
+/-- A theorem whose proof is the term `v`, without sharing. -/
+def thmOfTerm (safety : DefinitionSafety) (lvls : Nat) (type v : Term) : Decl :=
+  .thm safety lvls type (Shared.ofTerm v)
 
 /-- Short kind label for diagnostics. -/
 def kindName : Decl → String
@@ -158,7 +294,8 @@ def kindName : Decl → String
   | .defn .defn .unsaf .. => "unsafe definition"
   | .defn .defn .part .. => "partial definition"
   | .defn .opaq .. => "opaque"
-  | .defn .thm .. => "theorem"
+  | .defn .thm .. => "definition of kind theorem"
+  | .thm .. => "theorem"
   | .induct .. => "inductive"
   | .ctor .. => "constructor"
   | .recr .. => "recursor"
@@ -342,6 +479,9 @@ structure Pins where
   listNil : Option Nat := none
   listCons : Option Nat := none
   prodMk : Option Nat := none
+  /-- The constructors a string literal reads as (E9): `String.ofByteArray` and `ByteArray.mk`. -/
+  stringOfByteArray : Option Nat := none
+  byteArrayMk : Option Nat := none
   deriving Repr, Inhabited
 
 namespace Pins
@@ -467,7 +607,9 @@ def fixed : Pins :=
     arrayMk := some 0xc356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2
     listNil := some 0xacc4102c8c32f222b755f3f15b5046484ca98618da9a4932143a9711786818fa
     listCons := some 0x63cc7dc0943c85e1d79b41c5ca23cbb5e080b67aec17e5c6bfca4fd0073e01ab
-    prodMk := some 0xefd7b9e8886802b68f43ed65519c1fbbfac7c28c2190b94b97ebf499d04d2b4f }
+    prodMk := some 0xefd7b9e8886802b68f43ed65519c1fbbfac7c28c2190b94b97ebf499d04d2b4f
+    stringOfByteArray := some 0x7b66454521da4be88795d96d021b712db573aa0bc848a02b3e9dd0b044bdbc1f
+    byteArrayMk := some 0x7b9e02fc85465ac6a3f62c910e4f4d21a95543e0b552dc3c4614e1b2a1363ec9 }
 
 
 /-- The pin of a primitive operation, if it has one. -/
@@ -504,6 +646,11 @@ structure Known where
   listCons : Option CId := none
   prodMk : Option CId := none
   uint64 : Option CId := none
+  /-- The constructors and element type a string literal reads as (E9): `String.ofByteArray`,
+  `ByteArray.mk`, and `UInt8`. -/
+  stringOfByteArray : Option CId := none
+  byteArrayMk : Option CId := none
+  uint8 : Option CId := none
   /-- The pins: ingress's choice for the environment the program was read
   from; every check of a pinned identity compares with these. -/
   pins : Pins := Pins.fixed
@@ -527,10 +674,10 @@ structure Program where
   /-- The theorems ingress read by their statement (`Src.Ingress.reach`):
   theorems the program reaches only as constants, not as ones whose proof the
   unfolding table may examine. Each one's type is read; its proof is not, and
-  its stored value is `Term.unreadProof`. The unfolding table's checks refuse
-  such a theorem (`Table.checkEqn`, `checkCsimp`, and `checkAxiomClosure` on
-  both its branches: the walk at its first step, and its all-standard shortcut
-  does not apply to such a theorem), and the recheck path refuses an
+  its stored proof is `Shared.ofTerm Term.unreadProof`. The unfolding table's
+  checks refuse such a theorem (`Table.checkEqn`, `checkCsimp`, and
+  `checkAxiomClosure`, whose walk refuses any constant recorded here), and the
+  recheck path refuses an
   annotation that names its value (`Recheck.checkRelevanceKeys`). -/
   byStatement : NatSet := .leaf
   deriving Inhabited

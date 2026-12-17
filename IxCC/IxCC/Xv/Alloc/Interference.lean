@@ -41,6 +41,11 @@ def K : Nat := 13
 /-- Compile-time node budget for graph coloring (falls back to linear scan above). -/
 def maxVRegs : Nat := 2500
 
+/-- Compile-time per-block live-set budget for graph coloring (falls back to linear scan above,
+avoiding quadratic clique/spill-slot blowup on functions with hundreds of simultaneously live
+values). -/
+def maxLive : Nat := 180
+
 /-- Compile-time virtual-virtual interference edge budget. -/
 def maxEdges : Nat := 150000
 
@@ -347,6 +352,10 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
   let preds := g.preds
   let (depth, header) := loopDepth f preds
   let (liveIn, liveOut) ← exactLiveness f order
+  for b in order do
+    let m := max liveIn[b]!.size liveOut[b]!.size
+    if m > maxLive then
+      throw s!"graph-coloring live-set budget exceeded (block {b}: {m} > {maxLive})"
   let numNodes := numColors + vregs.size
   let uses := f.blocks.map usePositions
 

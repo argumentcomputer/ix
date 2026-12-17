@@ -343,6 +343,64 @@ def roleBindingError (ixe : Ixon.Env)
                 some s!"the bound address {b} of the literal-support role {repr s} is not published under {(Ix.Cert.literalRoleIxName s).pretty}"
               | none => none
 
+/-- Structural source-address map over lazy §5 rows (`(row.name, row.addr)`),
+    avoiding §5 metadata materialization. -/
+def sourceAddressesOfRows (rows : Array Ixon.NamedRow) (workers : Nat := 32) :
+    Except String (Std.HashMap Ix.Kernel.Name Address) := do
+  let entries := Ix.Compile.Parallel.map (Nat.max 1 workers)
+    (fun (r : Ixon.NamedRow) => (Ix.LeanIngress.ingressName r.name, r.addr))
+    rows
+  let mut out : Std.HashMap Ix.Kernel.Name Address := Std.HashMap.emptyWithCapacity entries.size
+  for (key, addr) in entries do
+    if out.contains key then throw s!"role generation: duplicate source spelling {key}"
+    out := out.insert key addr
+  return out
+
+/-- Same binding checks as `roleBindingError`, reading `(row.name, row.addr)`
+    directly from `LazyEnvParts.namedRows` without materializing §5 metadata. -/
+def roleBindingErrorOfRows (ixe : Ixon.Env) (rows : Array Ixon.NamedRow)
+    (rowIdx : Std.HashMap Ix.Name Nat) (workers : Nat := 32) : Option String :=
+  match sourceAddressesOfRows rows workers with
+  | .error e => some e
+  | .ok existing =>
+    match ixe.roleBinding with
+    | none => none
+    | some binding =>
+      match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨binding.address, binding.bytes⟩ with
+      | .error e => some (toString (Ix.Kernel.Admission.Error.binding e))
+      | .ok table =>
+        let hasRoleMismatch := Role.all.any fun r =>
+          match existing[r.leanName]? with
+          | some addr => table.addressOf? r != some addr
+          | none => false
+        let roleMismatch := if !hasRoleMismatch then none else
+          (Ix.Compile.Parallel.map (Nat.max 1 workers) (fun (r : Ixon.NamedRow) =>
+            match Role.ofLeanName? (Ix.LeanIngress.ingressName r.name) with
+            | some role =>
+              if table.addressOf? role == some r.addr then none
+              else some s!"the published role {r.name.pretty} ({repr role}) is at {r.addr}, not its bound address"
+            | none => none) rows).findSome? id
+        if let some msg := roleMismatch then some msg
+        else
+          let kindMismatch := table.bound.toList.findSome? fun (r, p) =>
+            match (ixe.consts.get? p).bind (·.get?) with
+            | some c =>
+              if Ix.Cert.roleRecordKindOk r c then none
+              else some s!"the record at {p}, the bound address of {repr r}, is not of its role's kind"
+            | none => some s!"the bound address {p} of {repr r} holds no readable record"
+          if let some msg := kindMismatch then some msg
+          else
+            let unnamed := table.bound.toList.filter fun (s, b) =>
+              Ix.Cert.literalSupportRoles.contains s && ixe.consts.contains b &&
+                ((rowIdx.get? (Ix.Cert.literalRoleIxName s)).bind (fun i => rows[i]?.map (·.addr))) != some b
+            if unnamed.isEmpty then none
+            else
+              let roles := Ix.Cert.storedLiteralRoles ixe
+              match unnamed.find? fun (s, _) => roles.contains s with
+              | some (s, b) =>
+                some s!"the bound address {b} of the literal-support role {repr s} is not published under {(Ix.Cert.literalRoleIxName s).pretty}"
+              | none => none
+
 /-- Fast check for `Ix.Cert.roleRecordKind`: probes only the bound addresses in
 `ixe.consts` before falling back to `Ix.Cert.roleRecordKind` on a mismatch. -/
 def fastRoleRecordKind (ixe : Ixon.Env) : Option (Ix.Kernel.Role × Address) :=

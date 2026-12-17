@@ -58,7 +58,7 @@ def Digest.text : Digest → String
   | d => labels[d.index]!
 
 /-- Step Xv by hand: the outcome, steps taken and charges spent. -/
-def countRun (p : VProgram) (fuel k : Nat) (s : Lir.State) : Outcome × Nat × Nat := Id.run do
+def countRun (p : VProgram) (fuel k : Nat) (s : Xv.State) : Outcome × Nat × Nat := Id.run do
   let mut s := s
   let mut k := k
   let mut steps := 0

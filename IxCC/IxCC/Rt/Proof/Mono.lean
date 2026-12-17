@@ -235,14 +235,14 @@ theorem Mono.divModVar' (x : Nat) (o : Lir.BinOp) (zero : Lir.Arg → Lir.Arg) (
         have hjlt := hl.done hj
         have hjne : j ≠ st.cur := fun e => by subst e; rw [ho] at hj; cases hj
         simp only [natMap_get?_insert]
-        rw [if_neg (nat_ne_add_of_lt hjlt), if_neg (nat_ne_add_of_lt hjlt),
-          if_neg (nat_ne_add_of_lt hjlt), if_neg (Nat.ne_of_lt hjlt), if_neg hjne]
+        rw [ite_eq_right (nat_ne_add_of_lt hjlt), ite_eq_right (nat_ne_add_of_lt hjlt),
+          ite_eq_right (nat_ne_add_of_lt hjlt), ite_eq_right (Nat.ne_of_lt hjlt), ite_eq_right hjne]
         exact hj
       · intro _
         refine .inr ⟨curBlk, ?_, rfl, List.prefix_refl _⟩
         simp only [natMap_get?_insert]
-        rw [if_neg (nat_ne_add_of_lt hcur), if_neg (nat_ne_add_of_lt hcur),
-          if_neg (nat_ne_add_of_lt hcur), if_neg (Nat.ne_of_lt hcur)]
+        rw [ite_eq_right (nat_ne_add_of_lt hcur), ite_eq_right (nat_ne_add_of_lt hcur),
+          ite_eq_right (nat_ne_add_of_lt hcur), ite_eq_right (Nat.ne_of_lt hcur)]
         simp only [↓reduceIte]
     · refine ⟨Nat.lt_succ_self (st.next + 4), ?_⟩
       intro j bj hj
@@ -260,11 +260,11 @@ theorem Mono.divModVar' (x : Nat) (o : Lir.BinOp) (zero : Lir.Arg → Lir.Arg) (
       · rename_i e; subst e; exact Nat.lt_of_lt_of_le hcur (Nat.le_add_right st.next 5)
       exact Nat.lt_of_lt_of_le (hl.done hj) (Nat.le_add_right st.next 5)
     · simp only [Open, natMap_get?_insert]
-      rw [if_neg (nat_add_ne_add (by decide : 4 ≠ 3)),
-        if_neg (nat_add_ne_add (by decide : 4 ≠ 2)),
-        if_neg (nat_add_ne_add (by decide : 4 ≠ 1)),
-        if_neg (Ne.symm (Nat.ne_of_lt (Nat.lt_add_of_pos_right (n := st.next) (by decide : 0 < 4)))),
-        if_neg (Ne.symm (nat_ne_add_of_lt hcur))]
+      rw [ite_eq_right (nat_add_ne_add (by decide : 4 ≠ 3)),
+        ite_eq_right (nat_add_ne_add (by decide : 4 ≠ 2)),
+        ite_eq_right (nat_add_ne_add (by decide : 4 ≠ 1)),
+        ite_eq_right (Ne.symm (Nat.ne_of_lt (Nat.lt_add_of_pos_right (n := st.next) (by decide : 0 < 4)))),
+        ite_eq_right (Ne.symm (nat_ne_add_of_lt hcur))]
       cases hq : st.done.get? (st.next + 4) with
       | none => rfl
       | some bj => exact absurd (hl.done hq) (Nat.not_lt.mpr (Nat.le_add_right st.next 4))
@@ -344,7 +344,7 @@ theorem Mono.clz64Code' (x : Nat) (u : Lir.Arg) (tagged : Bool) :
       | some bj => exact absurd (hl.done hq) (Nat.not_lt.mpr (Nat.le_add_right st.next 2))
   cases tagged <;>
     (simp only [clz64Code, newLabel, close, openAt, put, freshReg, retag, StateT.run, bind,
-       StateT.bind, pure, StateT.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+       StateT.bind, pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
        MonadState.modifyGet, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq,
        Bool.false_eq_true, ↓reduceIte] at h
      obtain ⟨-, rfl⟩ := h
@@ -557,9 +557,9 @@ theorem instr_mono {f : Fir.FunId} {T : Tables} {i : Cfg.Instr} {st st' : St}
   | .bind x (.fir (.call g as)), h => exact withOperandsAt_mono (fun las => Mono.emit' _) h hl ho
   | .bind x (.alloc c as κ), h => exact withOperands_mono (fun las => alloc_mono f T x c las) h hl ho
   | .bind x (.fir (.ctor ..)), h =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run] at h
+    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run] at h
   | .bind x (.fir (.proj ..)), h =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run] at h
+    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run] at h
   | .bind x (.proj y c i), h =>
     have hrun' : (Lower.proj f T x y c i).run st = .ok ((), st') := by
       simp only [instr, bind, StateT.bind, StateT.run, pure, StateT.pure, Except.bind, Except.pure] at h
