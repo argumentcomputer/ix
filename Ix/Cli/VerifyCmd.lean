@@ -202,6 +202,8 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ix
     | other =>
       throw <| IO.userError s!"--elab-proof cannot link against non-typing claim {other} in proof {targetAddr}"
   let (program, certified) ← FormalAiur.verifyElabProofWrapper p elabWrapper
+  let route := ClaimPolicy.Route.compiledFrontend certified program
+  let _ ← ClaimPolicy.admit p elabWrapper.claim (route := route)
   return (ec, program, certified)
 
 private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do

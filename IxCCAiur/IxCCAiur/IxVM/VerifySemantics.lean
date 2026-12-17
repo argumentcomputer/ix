@@ -1086,6 +1086,8 @@ private theorem insertSimpleModels_aux :
   | _, _, _ :: _, [], _, h => nomatch h
   | acc, acc', k :: ks, a :: as, hacc, h => by
     unfold insertSimpleModels at h
+    dsimp only at h
+    split at h; · exact nomatch h
     exact insertSimpleModels_aux (modelKeysOnlyAux_insert hacc rfl) h
 
 private theorem insertOneRecIotas_aux {rKey : Key .anon} {isLarge : Bool} {indLvls : Nat} :
@@ -1097,6 +1099,7 @@ private theorem insertOneRecIotas_aux {rKey : Key .anon} {isLarge : Bool} {indLv
   | _, _ + 1, _, _, [], _, _, h => nomatch h
   | j, rem + 1, acc, acc', a :: tl, rest, hacc, h => by
     unfold insertOneRecIotas at h
+    split at h; · exact nomatch h
     exact insertOneRecIotas_aux (modelKeysOnlyAux_insert hacc rfl) h
 
 private theorem insertRecAndIotaModels_aux {indLvls : Nat} :
@@ -1111,6 +1114,7 @@ private theorem insertRecAndIotaModels_aux {indLvls : Nat} :
   | acc, acc', m :: ms, rm :: rms, iotas, hacc, h => by
     unfold insertRecAndIotaModels at h
     dsimp only at h
+    split at h; · exact nomatch h
     cases h1 : insertOneRecIotas
         (addrModelInsert acc rm { key := auxKey m.key .model, remapLarge := m.isLarge, indLvls := indLvls })
         m.key m.isLarge indLvls 0 m.numRules iotas with
@@ -1129,6 +1133,9 @@ private theorem insertProjModelPairsAux_aux {tKey : Key .anon} :
   | _, _, _, [_], _, h => nomatch h
   | i, acc, acc', pAddr :: ioAddr :: rest, hacc, h => by
     unfold insertProjModelPairsAux at h
+    split at h; · exact nomatch h
+    dsimp only at h
+    split at h; · exact nomatch h
     have haux1 : ({ key := projModelName tKey i, remapLarge := false, indLvls := 0 } : ModelKeyEntry).key.isAux = true := rfl
     have haux2 : ({ key := auxKey (projModelName tKey i) .projIota, remapLarge := false, indLvls := 0 } : ModelKeyEntry).key.isAux = true := rfl
     have hacc1 := modelKeysOnlyAux_insert (a := pAddr) hacc haux1
@@ -1356,6 +1363,8 @@ private theorem insertSimpleModels_preserves_pred {P : DigestWords → Prop} :
   | _, _, _ :: _, [], _, _, h => nomatch h
   | _, _, _ :: _, a :: as, hacc, has, h => by
     unfold insertSimpleModels at h
+    dsimp only at h
+    split at h; · exact nomatch h
     exact insertSimpleModels_preserves_pred
       (addrModelInsert_preserves_pred hacc (has a List.mem_cons_self))
       (fun x hx => has x (List.mem_cons_of_mem a hx)) h
@@ -1371,6 +1380,7 @@ private theorem insertOneRecIotas_preserves_pred {P : DigestWords → Prop}
   | _, _ + 1, _, _, [], _, _, _, h => nomatch h
   | _, _ + 1, _, _, a :: tl, _, hacc, hiotas, h => by
     unfold insertOneRecIotas at h
+    split at h; · exact nomatch h
     exact insertOneRecIotas_preserves_pred
       (addrModelInsert_preserves_pred hacc (hiotas a List.mem_cons_self))
       (fun x hx => hiotas x (List.mem_cons_of_mem a hx)) h
@@ -1389,6 +1399,7 @@ private theorem insertRecAndIotaModels_preserves_pred {P : DigestWords → Prop}
   | _, _, m :: _, rm :: _, iotas, hacc, hrms, hiotas, h => by
     unfold insertRecAndIotaModels at h
     dsimp only at h
+    split at h; · exact nomatch h
     cases h1 : insertOneRecIotas
         (addrModelInsert _ rm { key := auxKey m.key .model, remapLarge := m.isLarge, indLvls := indLvls })
         m.key m.isLarge indLvls 0 m.numRules iotas with
@@ -1410,6 +1421,9 @@ private theorem insertProjModelPairsAux_preserves_pred {P : DigestWords → Prop
   | _, _, _, [_], _, _, h => nomatch h
   | i, _, _, pAddr :: ioAddr :: rest, hacc, hps, h => by
     unfold insertProjModelPairsAux at h
+    split at h; · exact nomatch h
+    dsimp only at h
+    split at h; · exact nomatch h
     have hacc1 := addrModelInsert_preserves_pred
       (e := { key := projModelName tKey i, remapLarge := false, indLvls := 0 })
       hacc (hps pAddr List.mem_cons_self)
@@ -2403,6 +2417,7 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
                   | false => rw [hTailOk] at hres; cases hres; exact hfail
                   | true =>
                     rw [hTailOk] at hres; dsimp only at hres
+                    split at hres; · cases hres; exact hfail
                     cases hmk1 : insertSimpleModels st1.modelKeys tcKeys.1 pTail.typeModels with
                     | none => rw [hmk1] at hres; cases hres; exact hfail
                     | some mk1 =>
@@ -4161,6 +4176,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
   dsimp only at h
   split at h; · exact nomatch h
   rename_i ds' pre1 hbl
+  split at h; · exact nomatch h
   have hdsEq : ds = ds' := by
     split at h
     · cases h; rfl
@@ -4494,13 +4510,14 @@ theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
   unfold wSingletonToDeclPreWith at h
   dsimp only at h
   have hself : (match addrModelLookup mk srcAddr with
-      | some entry => (entry.key, entry.remapLarge, entry.indLvls)
-      | none => (keyOfAddr rt srcAddr, false, 0)).1 = keyOfAddrWith rt mk srcAddr := by
+      | some entry => (true, entry.key, entry.remapLarge, entry.indLvls)
+      | none => (false, keyOfAddr rt srcAddr, false, 0)).2.1 = keyOfAddrWith rt mk srcAddr := by
     unfold keyOfAddrWith
     cases addrModelLookup mk srcAddr <;> rfl
   cases hinfo : c.info with
   | defn wd =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     cases hk : wd.kind with
     | defn =>
       rw [hk] at h; dsimp only at h
@@ -4518,6 +4535,7 @@ theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
       cases h; exact hself
     | opaq =>
       rw [hk] at h; dsimp only at h
+      split at h; · exact nomatch h
       cases hs : wd.safety with
       | unsaf => rw [hs] at h; exact nomatch h
       | safe | part =>
@@ -4527,6 +4545,7 @@ theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
         cases h; exact hself
   | axio a =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     cases hu : a.isUnsafe with
     | true => rw [hu] at h; exact nomatch h
     | false =>
@@ -4536,6 +4555,7 @@ theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
       · cases h; exact hself
   | quot _ =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     split at h; · exact nomatch h
     · cases h; trivial
     · cases h; trivial
@@ -4707,6 +4727,7 @@ theorem declMatchesSingleton_type_annot {rt : WRoleTable} {mk : AddrModelTrie} {
     dsimp only at hsing
     rcases hKind with ⟨wd, hwd⟩ | ⟨a, ha⟩
     · rw [hwd] at hsing; dsimp only at hsing
+      split at hsing; · exact nomatch hsing
       cases hk : wd.kind with
       | defn =>
         rw [hk] at hsing; dsimp only at hsing
@@ -4724,6 +4745,7 @@ theorem declMatchesSingleton_type_annot {rt : WRoleTable} {mk : AddrModelTrie} {
         cases hsing; trivial
       | opaq =>
         rw [hk] at hsing; dsimp only at hsing
+        split at hsing; · exact nomatch hsing
         cases hs : wd.safety with
         | unsaf => rw [hs] at hsing; exact nomatch hsing
         | safe | part =>
@@ -4732,6 +4754,7 @@ theorem declMatchesSingleton_type_annot {rt : WRoleTable} {mk : AddrModelTrie} {
           split at hsing; · exact nomatch hsing
           cases hsing; trivial
     · rw [ha] at hsing; dsimp only at hsing
+      split at hsing; · exact nomatch hsing
       cases hu : a.isUnsafe with
       | true => rw [hu] at hsing; exact nomatch hsing
       | false =>
@@ -4779,6 +4802,7 @@ theorem declMatchesSingleton_defn_annot {rt : WRoleTable} {mk : AddrModelTrie} {
   have hd0Shape : ∃ cv₀ val₀, d₀ = .defnDecl cv₀ val₀ (hintOfTag hintTag) := by
     unfold wSingletonToDeclPreWith at hsing
     rw [hInfo] at hsing; dsimp only at hsing
+    split at hsing; · exact nomatch hsing
     rw [hKind, hSafe] at hsing; dsimp only at hsing
     split at hsing; · exact nomatch hsing
     split at hsing; · exact nomatch hsing
@@ -6025,6 +6049,7 @@ private theorem wSingletonToDeclPre_defn_lps_nil {rt : WRoleTable} {addr : Diges
     cv₀.levelParams = [] := by
   unfold wSingletonToDeclPre wSingletonToDeclPreWith at h
   rw [hInfo] at h; dsimp only at h
+  split at h; · exact nomatch h
   rw [hKind, hSafe, hLvls] at h; dsimp only at h
   split at h; · exact nomatch h
   split at h; · exact nomatch h

@@ -690,6 +690,10 @@ inductive AddrDigestTrie where
   | bucket (es : AddrDigestBucket)
   deriving BEq, DecidableEq, Inhabited
 
+def addrDigestTrieIsEmpty : AddrDigestTrie → Bool
+  | .empty => true
+  | .leaf _ _ | .branch _ _ _ _ | .bucket _ => false
+
 def addrDigestBucketLookup (k : DigestWords) : AddrDigestBucket → Option DigestWords
   | .nil => none
   | .cons ek ev rest =>
@@ -5374,9 +5378,9 @@ def wSingletonToDeclPreWith
     (hint : ReducibilityHint)
     (blobs : BlobTrie) :
     Option (Declaration .anon × Bool) :=
-  let (selfKey, remapLarge, indLvls) := match addrModelLookup modelKeys selfAddr with
-    | some entry => (entry.key, entry.remapLarge, entry.indLvls)
-    | none => (keyOfAddr roleTable selfAddr, false, 0)
+  let (hasModelKey, selfKey, remapLarge, indLvls) := match addrModelLookup modelKeys selfAddr with
+    | some entry => (true, entry.key, entry.remapLarge, entry.indLvls)
+    | none => (false, keyOfAddr roleTable selfAddr, false, 0)
   let conv : ConvCtx :=
     { refsTree := buildIdxDigestTree c.refs
       refKeysTree := buildRefKeysTreeWith roleTable modelKeys c.refs
@@ -5387,13 +5391,27 @@ def wSingletonToDeclPreWith
       blobs }
   match c.info with
   | .defn d =>
-    let lps := match remapLarge && Nat.beq d.lvls (Nat.succ indLvls) with
-      | true => indLvls :: levelParamsRange indLvls
-      | false => levelParamsRange d.lvls
-    match d.kind with
-    | .defn =>
-      match d.safety with
-      | .safe =>
+    match remapLarge && !Nat.beq d.lvls (Nat.succ indLvls) with
+    | true => none
+    | false =>
+      let lps := match remapLarge with
+        | true => indLvls :: levelParamsRange indLvls
+        | false => levelParamsRange d.lvls
+      match d.kind with
+      | .defn =>
+        match d.safety with
+        | .safe =>
+          let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
+          let rt := convertRootSlotCtx rctx 0 d.typ
+          match rt.toExpr? with
+          | none => none
+          | some tyE =>
+            let rv := convertRootSlotCtx rctx 1 d.value
+            match rv.toExpr? with
+            | none => none
+            | some valE => some (.defnDecl ⟨selfKey, lps, tyE⟩ valE hint, rt.isPre && rv.isPre)
+        | .unsaf | .part => none
+      | .thm =>
         let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
         let rt := convertRootSlotCtx rctx 0 d.typ
         match rt.toExpr? with
@@ -5402,46 +5420,44 @@ def wSingletonToDeclPreWith
           let rv := convertRootSlotCtx rctx 1 d.value
           match rv.toExpr? with
           | none => none
-          | some valE => some (.defnDecl ⟨selfKey, lps, tyE⟩ valE hint, rt.isPre && rv.isPre)
-      | .unsaf | .part => none
-    | .thm =>
-      let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
-      let rt := convertRootSlotCtx rctx 0 d.typ
-      match rt.toExpr? with
-      | none => none
-      | some tyE =>
-        let rv := convertRootSlotCtx rctx 1 d.value
-        match rv.toExpr? with
-        | none => none
-        | some valE => some (.thmDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
-    | .opaq =>
-      match d.safety with
-      | .unsaf => none
-      | .safe | .part =>
-        let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
-        let rt := convertRootSlotCtx rctx 0 d.typ
-        match rt.toExpr? with
-        | none => none
-        | some tyE =>
-          let rv := convertRootSlotCtx rctx 1 d.value
-          match rv.toExpr? with
-          | none => none
-          | some valE => some (.opaqueDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
+          | some valE => some (.thmDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
+      | .opaq =>
+        match hasModelKey with
+        | true => none
+        | false =>
+          match d.safety with
+          | .unsaf => none
+          | .safe | .part =>
+            let rctx := mkRootConvCtx conv c.binders remapLarge indLvls c.sharing
+            let rt := convertRootSlotCtx rctx 0 d.typ
+            match rt.toExpr? with
+            | none => none
+            | some tyE =>
+              let rv := convertRootSlotCtx rctx 1 d.value
+              match rv.toExpr? with
+              | none => none
+              | some valE => some (.opaqueDecl ⟨selfKey, lps, tyE⟩ valE, rt.isPre && rv.isPre)
   | .axio a =>
-    match a.isUnsafe with
+    match hasModelKey with
+    | true => none
+    | false =>
+      match a.isUnsafe with
+      | true => none
+      | false =>
+        let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+        match convertRootSlotCtx rctx 0 a.typ with
+        | .fail => none
+        | .okPre tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, true)
+        | .okUnannot tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, false)
+  | .quot q =>
+    match hasModelKey with
     | true => none
     | false =>
       let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-      match convertRootSlotCtx rctx 0 a.typ with
+      match convertRootSlotCtx rctx 0 q.typ with
       | .fail => none
-      | .okPre tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, true)
-      | .okUnannot tyE => some (.axiomDecl ⟨selfKey, levelParamsRange a.lvls, tyE⟩, false)
-  | .quot q =>
-    let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-    match convertRootSlotCtx rctx 0 q.typ with
-    | .fail => none
-    | .okPre tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, true)
-    | .okUnannot tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, false)
+      | .okPre tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, true)
+      | .okUnannot tyE => some (.quotDecl q.kind ⟨selfKey, levelParamsRange q.lvls, tyE⟩, false)
   | .recr _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => none
 
 /-- Decode a singleton `WConstant` (`defn`, `axio`, `quot`) into `(Declaration .anon, preAnnotated)`

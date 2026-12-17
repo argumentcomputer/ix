@@ -23,8 +23,11 @@ them under the formally verified rules of **IxCK**, and compiles programs to
 x86-64 binaries (**IxCC**) or **Aiur** arithmetic circuits (**IxCCAiur**).
 **IxVM** produces transparent **CertiFRI** multi-STARK proofs for these circuits.
 The [post-quantum bounds](#cryptographic-endpoints--security-claims) apply to
-verifier calls in the typed ideal-sponge model. For the default compiled circuit,
-the proof connecting every hand-bound operation to IxCK remains open.
+verifier calls in the typed ideal-sponge model. For the default compiled circuit
+(`ixvm-c`), all 31 substituted functions carry kernel-checked backward contracts
+with bodies pinned by digest, while the native link gate (`ShippedLinkGate.ok` /
+`Scripts/CheckIxvmFir.lean`) validates the Aiur wrapper bodies, package pins, and
+driver hypotheses.
 
 For the release walkthrough and interactive browser verifier, see the
 [Release 0.5 announcement](https://argument.xyz/blog/ix-0-5). For the full

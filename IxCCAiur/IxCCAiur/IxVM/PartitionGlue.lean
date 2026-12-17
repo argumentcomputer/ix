@@ -2080,7 +2080,9 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
                     | false => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                     | true =>
                       dsimp only
-                      cases insertSimpleModels st1.modelKeys _ _ with
+                      split
+                      · exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+                      · cases insertSimpleModels st1.modelKeys _ _ with
                       | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                       | some mk1 =>
                         dsimp only
@@ -2354,7 +2356,9 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
                     | false => exact ⟨id, fun _ => id⟩
                     | true =>
                       dsimp only
-                      cases insertSimpleModels st1.modelKeys _ _ with
+                      split
+                      · exact ⟨id, fun _ => id⟩
+                      · cases insertSimpleModels st1.modelKeys _ _ with
                       | none => exact ⟨id, fun _ => id⟩
                       | some mk1 =>
                         dsimp only
@@ -4305,6 +4309,7 @@ theorem buildDeclsFromLoaded_emits_owned_singleton {rt : WRoleTable}
   | some p =>
     obtain ⟨ds0, pre0⟩ := p
     rw [hbl] at hbuild; dsimp only at hbuild
+    split at hbuild; · exact nomatch hbuild
     have hdsEq : ds = ds0 := by
       split at hbuild
       · cases hbuild; rfl
@@ -9754,6 +9759,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
   cases hinfo : c.info with
   | defn wd =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     cases hk : wd.kind with
     | defn =>
       rw [hk] at h; dsimp only at h
@@ -9771,6 +9777,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
       cases h; trivial
     | opaq =>
       rw [hk] at h; dsimp only at h
+      split at h; · exact nomatch h
       cases hs : wd.safety with
       | unsaf => rw [hs] at h; exact nomatch h
       | safe | part =>
@@ -9780,6 +9787,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
         cases h; trivial
   | axio wa =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     cases hu : wa.isUnsafe with
     | true => rw [hu] at h; exact nomatch h
     | false =>
@@ -9790,6 +9798,7 @@ private theorem wSingletonToDeclPreWith_nonTwin {rt : WRoleTable} {mk : AddrMode
       · cases h; trivial
   | quot _ =>
     rw [hinfo] at h; dsimp only at h
+    split at h; · exact nomatch h
     split at h
     · exact nomatch h
     · cases h; trivial
@@ -10082,7 +10091,14 @@ theorem buildOwnedDeclsAt_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → 
               · cases hcm : convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
                 | none => rw [hcm] at h; exact nomatch h
                 | some dInd =>
-                  rw [hcm] at h; cases h
+                  rw [hcm] at h; dsimp only at h
+                  have hdsEq : ds = [dInd] := by
+                    split at h
+                    · cases h; rfl
+                    · split at h
+                      · cases h; rfl
+                      · exact nomatch h
+                  subst hdsEq
                   intro d hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
                   subst hm; exact convertMutsIndBlock_nonTwin hi hcm
         | false =>
@@ -10301,6 +10317,7 @@ theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList �
   | some p =>
     obtain ⟨ds0, pre0⟩ := p
     rw [hbl] at h; dsimp only at h
+    split at h; · exact nomatch h
     have hdsEq : ds = ds0 := by
       split at h
       · cases h; rfl

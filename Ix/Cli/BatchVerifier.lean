@@ -97,7 +97,9 @@ def installQrom64 (v : Verifier) : IO Unit := qrom64VerifierRef.set (some v)
 
 /-- What `ix verify` prints after an acceptance that only a Rust verifier decided. -/
 def rustOnlyNotice : String :=
-  "  note: a Rust verifier alone accepted this proof; no Lean soundness theorem covers it"
+  "  warning (diagnostic only): --rust-verifier bypassed the Lean batch verifier, pure-Lean \
+  verifier, consumerKeyCheck, outerAcceptsStrict, Lean outer claim/key checks, and zk \
+  admitted_budget checks; no Lean soundness theorem covers this acceptance"
 
 /-- The flag that selects `Mode.rust` in `ix verify`. -/
 def rustFlag : String := "rust-verifier"

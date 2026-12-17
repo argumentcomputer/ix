@@ -945,6 +945,9 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
                       match pTail.ok with
                       | false => fail
                       | true =>
+                        match modelSlotsValid pHead.advice asmSet blockAddr recBlock pTail lc.c ms with
+                        | false => fail
+                        | true =>
                         match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
                         | none => fail
                         | some mk1 =>
