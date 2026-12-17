@@ -74,7 +74,7 @@ private def checkProfile (name : String) (vk : ByteArray) (cut expectedWide : Na
 private def verifyDirect (vm vmKey aggr aggrKey : String) : IO Unit := do
   let x ← readPinned compiledIxvmProgram vm vmKey
   let y ← readPinned compiledAggrProgram aggr aggrKey
-  checkProfile compiledIxvmProgram x 70 9
+  checkProfile compiledIxvmProgram x 70 8
   checkProfile compiledAggrProgram y 79 8
   IO.println "Pinned profile reproduced. Both keys fail the integer channel check."
 

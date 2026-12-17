@@ -94,8 +94,7 @@ runs:
           IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
           --consts IxCCAiur.IxVM.verify \
           --equations --word-equations \
-          --out "$tmp/pureVerify.ixe" \
-          --equations-out "$tmp/pureVerify.eq.json"
+          --out "$tmp/pureVerify.ixe"
         mkdir -p "$OUT_DIR"
         # The same digest pins the CLI's own build passes (`FormalAiur.buildCompiledIxvmArtifact`).
         allowlist_blake3=$(jq -r .certified_bindings_allowlist_blake3 tools/ixvm-c.pin.json)
@@ -114,7 +113,7 @@ runs:
           )
         fi
         lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur \
-          "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
+          "$tmp/pureVerify.ixe" \
           --preset ixvm --certified-build --stream-elim \
           --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
           --certified-bindings-allowlist-digest "$allowlist_blake3" \

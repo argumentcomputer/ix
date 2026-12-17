@@ -685,6 +685,50 @@ def certifiedFrontendLinkedBelow_of_driverCertified
   certifiedFrontendLinkedBelow_of_cutover verFn l fr fuelEraseMin rootIdx hCut hRaw hlow
     (frontCertified_runFir hFrontDrv) hBind hRunTrans hBound
 
+/-- **Auto-hints driver constructor** (counterpart of `certifiedFrontendLinkedBelow_of_driverCertified`
+for `Driver.frontAutoCertified`, zero sidecar JSON). -/
+def certifiedFrontendLinkedBelow_of_driverAutoCertified
+    (verFn : PureFrontendFn)
+    {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List IxCC.Ixon.Address}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : IxCC.AiurBackend.Driver.frontAutoCertified bytes roots limits noInlineAddrs frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true false profileRows = .ok l)
+    {allowlist? : Option IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingAllowlist}
+    {expectedRootName : String} {expectedRootAddr? : Option IxCC.Ixon.Address}
+    (hGate : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr) allowlist?
+      expectedRootName false false false false expectedRootAddr?).mandatoryOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hBound : l.bigNatPlan.isEmpty = false →
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan l.prepared.environment.source.world l.boundFunIds
+        (some (bindSlope, bindSlack)) maxDepth) :
+    CertifiedFrontendLinkedBelow verFn fr rootIdx (fun d => (List.ofFn d).map .field) :=
+  let hCut := (certifiedCutoverChecks_rootAddr_implies_hyps l fuelEraseMin false rootIdx (some fr)
+    allowlist? hGate).1
+  let hRaw : l.loweredRaw? = some (l.loweredRaw?.get (loweredRaw_isSome_of_cutAddr hCut)) :=
+    option_get_eq_some_fdb (loweredRaw_isSome_of_cutAddr hCut)
+  let hlow : lowerProgramWithBigNat (functionsOnly l.firWork) l.lowered.cert l.resolvedSched true
+      profileRows = .ok (l.loweredRaw?.get (loweredRaw_isSome_of_cutAddr hCut), l.bigNatPlan) := by
+    obtain ⟨_, lpOrig, hRaw', hlow'⟩ := linkTypedWithEnv_certified_low hLinkDrv
+    rw [hRaw, Option.some.injEq] at hRaw'
+    subst hRaw'
+    exact hlow'
+  certifiedFrontendLinkedBelow_of_cutover verFn l fr fuelEraseMin rootIdx hCut hRaw hlow
+    (IxCC.AiurBackend.Driver.frontAutoCertified_runFir hFrontDrv) hBind hRunTrans hBound
+
 /-- **Driver constructor for a package with an empty big-`Nat` plan**: when
 `l.bigNatPlan.isEmpty = true` (a Boolean) the bound hook is not needed, and the only input that is
 not run-evaluable is the translator run `hRunTrans`. -/

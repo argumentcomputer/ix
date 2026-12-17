@@ -1,4 +1,5 @@
 import IxCCTests.Pipeline.Levels
+import IxCCTests.Support.Envelope
 import IxCC.Lam.Erase.Input
 
 /-! Fixed-width words end to end (stage W1): the words fixture (`fixtures/ixon-v4/src-words`,
@@ -203,18 +204,25 @@ emptied: `Words.u8` reaches 20), none when every one is an entry (the fixture as
 reached (bench-k1's `fib`, a registered root); the exit code is 0 each time. -/
 def cliHints (a : Assert) (work : FilePath) : IO (Array String) := do
   let u8Inp ← input .w8
-  let bareHints : Src.Hints :=
-    { roots := u8Inp.hints.roots, proposals := u8Inp.hints.proposals.filter (·.kind != .word) }
-  let bare := work / "words-no-theorems.equations.json"
-  IO.FS.writeFile bare (Src.Hints.toK1Json bareHints).compress
+  let wordThms : Std.HashSet Ixon.Address :=
+    u8Inp.hints.proposals.foldl (init := {}) fun s p =>
+      if p.kind == .word then match p.theorem? with | some addr => s.insert addr | none => s else s
+  let bareConsts := u8Inp.hints.proposals.foldl (init := u8Inp.env.consts) fun m p =>
+    if p.kind == .word then match p.theorem? with | some addr => m.erase addr | none => m else m
+  let bareHints := u8Inp.env.hints.filter fun (addr, _) => !wordThms.contains addr
+  let bareEnv := { u8Inp.env with consts := bareConsts, hints := bareHints }
+  let bareBytes := IxCCTests.Support.Envelope.envelope bareEnv
+    (u8Inp.env.binding.map fun b => (b.address, b.bytes))
+  let bare := work / "words-no-theorems.ixe"
+  IO.FS.writeBinFile bare bareBytes
+  let u8Roots ← rootArgsFor ixe ["Words.u8"]
   let obj := (work / "words-hint.o").toString
-  let (rc, lines) ← hintLines ["compile", ixe.toString, "--equations", bare.toString, "--root", "Words.u8", "--uncertified", "-o", obj]
+  let (rc, lines) ← hintLines (["compile", bare.toString] ++ u8Roots ++ ["--uncertified", "-o", obj])
   expect a (rc == 0) s!"Words.u8 without word equations: exit {rc}"
   expectEq a lines [s!"hint: 20 word operations are reached at run time without an accepted word \
     equation and run their reference bodies (UInt8.toNat, UInt16.toNat, UInt8.toUInt16 and 17 more): \
     {Src.Table.wordEquationsAdvice}"]
     s!"Words.u8 without word equations: one hint line"
-  let u8Roots ← rootArgsFor ixe ["Words.u8"]
   let (rc, full) ← hintLines (["compile", ixe.toString] ++ u8Roots ++ ["--uncertified", "-o", obj])
   expect a (rc == 0 && full.isEmpty) s!"Words.u8 with its word equations: exit {rc}, no hint line ({full})"
   let fibRoots ← rootArgsFor (benchIxe "fib") []

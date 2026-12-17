@@ -15,17 +15,20 @@ theorem form and driver form), `hBind`, `hPtrEq`, and whether the bound hook is 
 open IxCC IxCC.AiurBackend
 
 def main (args : List String) : IO UInt32 := do
-  let [path, eqPath, allowlistPath, rootName, rootAddrHex] := args
-    | throw <| IO.userError "expected closure, equations, bindings allowlist, root name, root address"
+  let (path, allowlistPath, rootName, rootAddrHex) ← match args with
+    | [path, allowlistPath, rootName, rootAddrHex] =>
+      pure (path, allowlistPath, rootName, rootAddrHex)
+    | [path, _eqPath, allowlistPath, rootName, rootAddrHex] =>
+      pure (path, allowlistPath, rootName, rootAddrHex)
+    | _ =>
+      throw <| IO.userError "expected closure, bindings allowlist, root name, root address"
   let bytes ← IO.FS.readBinFile path
-  let text ← IO.FS.readFile eqPath
-  let json ← IO.ofExcept (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text)
   let some (sched, _) ← IO.ofExcept (IxonSchedule.fromIxeBytesFast bytes)
     | throw <| IO.userError "missing embedded schedule"
   let ci := Driver.certifiedFrontInputs (some sched) { dictSpecFirst := true }
   -- `hFrontDrv`.
-  let front ← IO.ofExcept (Driver.frontCertified bytes json [rootName]
-    ci.noInlineAddrs ci.limits ci.frontOpts)
+  let front ← IO.ofExcept (Driver.frontAutoCertified bytes [rootName]
+    ci.limits ci.noInlineAddrs ci.frontOpts)
   IO.println s!"front: {front.levels.fir.funList.length} FIR functions"
   let mut results : Array (String × Bool) := #[]
   results := results.push ("front: no temporary roots (userFir = levels.fir)",

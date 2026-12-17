@@ -55,7 +55,7 @@ open IxCC.AiurBackend.CertifiedBuild
    bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded)
 open IxCC.AiurBackend.BigNatWholeProof (bigCoreProgram_checked)
 open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
-open IxCC.AiurBackend.Driver (Front TypedLinked frontCertified linkTypedWithEnv)
+open IxCC.AiurBackend.Driver (Front TypedLinked frontAutoCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
@@ -208,9 +208,9 @@ theorem frontend_link_gate_single_run
       verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
       Concl d8)
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -236,22 +236,25 @@ theorem frontend_link_gate_single_run
         pins.pkgDigest pins.vkDigest := by
   obtain ⟨sys, hsys, _hNoTmp, hGate, _hDeadJp, hPtrEq, _hSlope, _hSlack, hdec, hkey, hbase, hplain,
     hfixed, hroot, _hPkgBytes, hpin, hT, hDepthCap, hHfuel, hBound, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
-  have hFrontDrv : frontCertified bytes equations [cfg.rootName]
-      ci.noInlineAddrs ci.limits ci.frontOpts = .ok fr := hFront
+  have hFrontDrv : frontAutoCertified bytes [cfg.rootName]
+      ci.limits ci.noInlineAddrs ci.frontOpts = .ok fr := hFront
   have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
       false false false IxCC.AiurBackend.FrontendLinkGate.compression true cfg.fuelEraseMin
       true false false true true false cfg.profileRows = .ok l := hLink
+  let c := certifiedFrontendLinkedBelow_of_driverAutoCertified verFn
+    hFrontDrv hLinkDrv hGate hBind hRunTrans (fun _ => hBound)
+  have hProg := verifiedFrontendProgramBoundedArgsWithCap_of_certifiedBelow_checkActivePtrEq
+    c pc.cert hPtrEq hDepthCap hHfuel
   exact ⟨sys, hsys,
-    compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip
-      hFrontDrv hLinkDrv hGate hBind (fun _ => hBound) hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed
-      hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ hSem hRunTrans⟩
+    compiled_frontend_package_fields8_single_run_soundness_bounded_withCap_perChip hSem hProg
+      hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT hbl hqn hqpow s₀⟩
 
 /-- **`verifyParsePure` per-chip single-run headline from the frontend gate's verdict.** -/
 theorem frontend_link_gate_parse_single_run
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -282,9 +285,9 @@ theorem frontend_link_gate_parse_single_run
 /-- **`verifyElabPure` per-chip single-run headline from the frontend gate's verdict.** -/
 theorem frontend_link_gate_elab_single_run
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -315,9 +318,9 @@ theorem frontend_link_gate_elab_single_run
 /-- **`verifyElabStxPure` per-chip single-run headline from the frontend gate's verdict.** -/
 theorem frontend_link_gate_elab_stx_single_run
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -348,9 +351,9 @@ theorem frontend_link_gate_elab_stx_single_run
 /-- **`verifyElabIxonLitePure` per-chip single-run headline from the frontend gate's verdict.** -/
 theorem frontend_link_gate_elab_ixon_lite_single_run
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -381,9 +384,9 @@ theorem frontend_link_gate_elab_ixon_lite_single_run
 /-- **`verifyElabIxonLitePure` 124-bit per-chip headline from the frontend gate's verdict.** -/
 theorem frontend_link_gate_elab_ixon_lite_bits_124
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -430,12 +433,12 @@ theorem frontend_link_gate_elab_ixon_lite_bits_124
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44)) := by
   obtain ⟨sys, hsys, _hNoTmp, hGate, _hDeadJp, hPtrEq, _hSlope, _hSlack, hdec, hkey, hbase, hplain,
     hfixed, hroot, _hPkgBytes, hpin, hT, hDepthCap, hHfuel, hBound, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
-  have hFrontDrv : frontCertified bytes equations [cfg.rootName]
-      ci.noInlineAddrs ci.limits ci.frontOpts = .ok fr := hFront
+  have hFrontDrv : frontAutoCertified bytes [cfg.rootName]
+      ci.limits ci.noInlineAddrs ci.frontOpts = .ok fr := hFront
   have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
       false false false IxCC.AiurBackend.FrontendLinkGate.compression true cfg.fuelEraseMin
       true false false true true false cfg.profileRows = .ok l := hLink
-  let c := certifiedFrontendLinkedBelow_of_driverCertified verifyElabIxonLitePure
+  let c := certifiedFrontendLinkedBelow_of_driverAutoCertified verifyElabIxonLitePure
     hFrontDrv hLinkDrv hGate hBind hRunTrans (fun _ => hBound)
   have hbud := bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
     (bigCoreProgram_checked c.hBigCore) hPtrEq

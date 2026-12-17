@@ -68,7 +68,7 @@ open IxCC.AiurBackend.CertifiedBuild
   (evaluateCertifiedCutoverChecks activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric)
 open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
 open IxCC.AiurBackend.Driver
-  (Front FrontOptions TypedLinked CompressionOptions frontCertified linkTypedWithEnv)
+  (Front FrontOptions TypedLinked CompressionOptions frontAutoCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
@@ -87,8 +87,8 @@ open Refine.EndToEnd.CompiledIxVM128 (wireOk_of_pinnedKeyOk)
 open Refine.EndToEnd.CompiledIxVMAggrE2E
   (IxVMVSetFullLeafConclusion IxVMVSetFullTwoRunConclusion)
 open Refine.EndToEnd.StreamDriverFixedE2E
-  (compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked
-   compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked)
+  (compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked_auto
+   compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked_auto)
 
 universe u
 
@@ -161,12 +161,12 @@ theorem hyps_of_ok
       fixedTraceOk sys
         (FixedTables.fixedTrace sys
           (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true ∧
-      pc.cert.compiled.inlined.program.functions.length = 2438 ∧
+      pc.cert.compiled.inlined.program.functions.length = 2436 ∧
       pc.cert.compiled.inlined.maxExpandDepth = 5 ∧
       activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
       activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
       effectiveRomDepthBound pc.cert.compiled.system
-        pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800 ∧
+        pc.cert.specialized.program.enums 1 (2 ^ 39) = 47119570808340480 ∧
       key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
       key.params.queryPowBits = 20 := by
   obtain ⟨_hNoTmp, _hAlDigest, _hAlSched, _hAlFront, _hFuelErase, hStrict, _hStrictDrv, hLinked,
@@ -229,9 +229,9 @@ the pins. The remaining hypotheses are the model assumption `hΩ` and the transl
 `hBind`, `hRunTrans`. -/
 theorem shipped_link_gate_single_run
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.ShippedLinkGate.front bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.ShippedLinkGate.front bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -279,15 +279,15 @@ theorem shipped_link_gate_single_run
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44)) := by
   obtain ⟨sys, hsys, hStrict, hLinked, hdec, hkey, hbase, hplain, hfixed, hroot, hpin, hT,
     hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
-  have hFrontDrv : frontCertified bytes equations IxCC.AiurBackend.ShippedLinkGate.roots
-      ci.noInlineAddrs ci.limits ci.frontOpts = .ok fr := hFront
+  have hFrontDrv : frontAutoCertified bytes IxCC.AiurBackend.ShippedLinkGate.roots
+      ci.limits ci.noInlineAddrs ci.frontOpts = .ok fr := hFront
   have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
       true false false IxCC.AiurBackend.ShippedLinkGate.compression true
       IxCC.AiurBackend.ShippedLinkGate.fuelEraseMin true true false true true true
       profileRows = .ok l := hLink
   have hFuel : IxCC.AiurBackend.ShippedLinkGate.fuelEraseMin = 4611686018427387903 := by decide
   exact ⟨sys, hsys,
-    compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked hΩ
+    compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked_auto hΩ
       hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hb hex hk hsys hdec hkey hbase hplain
       hfixed hroot hpin hT hCount hExpand hFuel rfl hPtrSlope hPtrSlack hRom hbl hqn hqpow s₀⟩
 
@@ -296,9 +296,9 @@ with the conclusion of
 `compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked`. -/
 theorem shipped_link_gate_two_run
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
-    (hFront : IxCC.AiurBackend.ShippedLinkGate.front bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.ShippedLinkGate.front bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.ShippedLinkGate.link ci fr profileRows = .ok l)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
@@ -349,15 +349,15 @@ theorem shipped_link_gate_two_run
           (work2 ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 43)) := by
   obtain ⟨sys, hsys, hStrict, hLinked, hdec, hkey, hbase, hplain, hfixed, hroot, hpin, hT,
     hCount, hExpand, hPtrSlope, hPtrSlack, hRom, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
-  have hFrontDrv : frontCertified bytes equations IxCC.AiurBackend.ShippedLinkGate.roots
-      ci.noInlineAddrs ci.limits ci.frontOpts = .ok fr := hFront
+  have hFrontDrv : frontAutoCertified bytes IxCC.AiurBackend.ShippedLinkGate.roots
+      ci.limits ci.noInlineAddrs ci.frontOpts = .ok fr := hFront
   have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
       true false false IxCC.AiurBackend.ShippedLinkGate.compression true
       IxCC.AiurBackend.ShippedLinkGate.fuelEraseMin true true false true true true
       profileRows = .ok l := hLink
   have hFuel : IxCC.AiurBackend.ShippedLinkGate.fuelEraseMin = 4611686018427387903 := by decide
   exact ⟨sys, hsys,
-    compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked hΩ
+    compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked_auto hΩ
       hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hb hex hk hsys hdec hkey hbase hplain
       hfixed hroot hpin hT hCount hExpand hFuel rfl hPtrSlope hPtrSlack hRom hbl hqn hqpow s₀⟩
 

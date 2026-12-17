@@ -49,20 +49,24 @@ def shippedColdRowThreshold : Nat := 20000
 def shippedAutoGroupMaxMembers : Nat := 64
 
 def main (args : List String) : IO UInt32 := do
-  let [path, eqPath, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath] :=
-      args
-    | throw <| IO.userError "expected closure, equations, pin, template, output, PGO profile, \
+  let (path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath) ←
+    match args with
+    | [path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath] =>
+      pure (path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath)
+    | [path, _eqPath, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath] =>
+      pure (path, pinPath, template, output, profilePath, allowlistPath, packagePath, keysPath)
+    | _ =>
+      throw <| IO.userError "expected closure, pin, template, output, PGO profile, \
         bindings allowlist, package and key pin paths"
   let pinText ← IO.FS.readFile pinPath
   let pin ← IO.ofExcept (Lean.Json.parse pinText)
   let bytes ← pinned pin path "closure_blake3"
-  let equations ← pinned pin eqPath "equations_blake3"
-  let some text := String.fromUTF8? equations | throw <| IO.userError "bad equations UTF-8"
-  let json ← IO.ofExcept (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text)
+  unless (pin.getObjVal? "equations_blake3").toOption == some .null do
+    throw <| IO.userError s!"{pinPath}: expected equations_blake3 = null (auto-hints)"
   let some (sched, _) ← IO.ofExcept (IxonSchedule.fromIxeBytesFast bytes)
     | throw <| IO.userError "missing embedded schedule"
   let ci := Driver.certifiedFrontInputs (some sched)
-  let front ← IO.ofExcept (ShippedLinkGate.front bytes json ci)
+  let front ← IO.ofExcept (ShippedLinkGate.front bytes ci)
   -- The certified bindings allowlist, as `run` loads it.
   let alBytes ← IO.FS.readBinFile allowlistPath
   let some alText := String.fromUTF8? alBytes | throw <| IO.userError "bad allowlist UTF-8"
@@ -132,7 +136,7 @@ def main (args : List String) : IO UInt32 := do
       ("bound definitions", linked.boundFunIds.all fun g =>
          orig.program.functions.any (fun f => f.name == Lower.funName g)),
       ("bytes library", BytesPrimLink.usesBytesPrimLibrary linked.lowered.program.functions),
-      ("Unicode caller guard", ScalarGuard.checkProgram fir 911 (.src 9352)),
+      ("Unicode caller guard", ScalarGuard.checkProgram fir 911 (.src 9355)),
       ("string implementations", StreamBindings.StringCheck.checkSource source [linked.entry] fir cert plan fns),
       ("Stage A BLAKE3", linked.boundFunIds.contains 13 &&
          (checkHash?.map (· candidate)).getD false),

@@ -350,28 +350,47 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
 /-! ## Stage A on the command line, and the kernel's acceptance of the whole closure -/
 
 /-- `ixcc check-cert` on files in `dir`, in process, returning the error. -/
-def checkCert (dir : System.FilePath) (cert : Recheck.Cert) (extra : List String) :
-    IO (Except Recheck.Err Unit) := do
+def checkCert (dir : System.FilePath) (rootArgs : List String) (cert : Recheck.Cert)
+    (extra : List String) : IO (Except Recheck.Err Unit) := do
   IO.FS.writeBinFile (dir / "c.cert") cert.toBytes
-  let o ← IO.ofExcept (IxCC.Cli.parse (["check-cert", (dir / "c.ixe").toString, "--equations",
-    (dir / "c.json").toString, "--cert", (dir / "c.cert").toString] ++ extra))
+  let o ← IO.ofExcept (IxCC.Cli.parse (["check-cert", (dir / "c.ixe").toString] ++ rootArgs ++
+    ["--cert", (dir / "c.cert").toString] ++ extra))
   (IxCC.Cli.execute o).run
 
 def cliStageA (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let c ← mkCase 3
+  let rootSpecs := c.inp.hints.roots.toList.map fun (a, n?) =>
+    match n? with | some n => s!"{n}={a}" | none => toString a
+  let rootArgs := rootSpecs.flatMap (["--root", ·])
+  let inpAuto ← ofErr "cliStageA: ingressAuto" (Recheck.ingressAuto c.bytes rootSpecs)
+  let cfgAuto := Recheck.Config.forInput {} inpAuto
+  let honestAuto ← ofErr "cliStageA: produce" (Recheck.produce cfgAuto inpAuto)
+  let b := base (← loadBase) 3
+  let some idcId := inpAuto.program.lookup b.idc
+    | throw (IO.userError "cliStageA: idc not ingested")
+  let some mainId := inpAuto.program.lookup c.main
+    | throw (IO.userError "cliStageA: main not ingested")
+  let hostileAnn : Src.Relevance.Ann :=
+    { honestAuto.relevance with
+      consts := honestAuto.relevance.consts.modify idcId fun cr =>
+        { cr with params := cr.params.map fun _ => .type }
+      nodes := honestAuto.relevance.nodes.map fun (k, tags) =>
+        if k == Src.TermKey.value mainId then
+          (k, tags.map fun t => match t with | .arg _ => .arg .type | t => t)
+        else (k, tags) }
+  let hostileAuto ← ofErr "cliStageA: hostile" (mkCert cfgAuto inpAuto.program honestAuto.table hostileAnn)
   IO.FS.writeBinFile (dir / "c.ixe") c.bytes
-  IO.FS.writeFile (dir / "c.json") c.json.pretty
-  match ← checkCert dir c.honest [] with
+  match ← checkCert dir rootArgs honestAuto [] with
   | .ok () => expect a true ""
   | .error e => expect a false s!"check-cert refused the honest certificate: {e.render}"
   -- The hostile certificate (also refused later, by `checkCanonical`, with
   -- `relevance-S1`), and the honest one with its annotated terms listed in
   -- reverse: the same annotation to every checker but Stage A's equality.
-  let reversed := { c.honest with relevance := { c.honest.relevance with
-    nodes := c.honest.relevance.nodes.reverse } }
-  expect a (reversed.relevance != c.honest.relevance) "the reversed annotation equals the honest one"
-  for (label, cert) in [("hostile", c.hostile), ("reordered", reversed)] do
-    match ← checkCert dir cert [] with
+  let reversed := { honestAuto with relevance := { honestAuto.relevance with
+    nodes := honestAuto.relevance.nodes.reverse } }
+  expect a (reversed.relevance != honestAuto.relevance) "the reversed annotation equals the honest one"
+  for (label, cert) in [("hostile", hostileAuto), ("reordered", reversed)] do
+    match ← checkCert dir rootArgs cert [] with
     | .ok () => expect a false s!"check-cert accepted the {label} certificate"
     | .error e =>
       expect a (e.stage == .relevance && e.code == "relevance-canonical")
@@ -412,16 +431,17 @@ def kernelWhole (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   expect a (!(checkClaimFile c.cfg bs c.json claim claim.policy.stdRoute certBytes).isOk) "ill-typed: checkClaim accepted"
   let sip : SipFile := { cfg := c.cfg, claim, bytes := certBytes, driver }
   expect a (!sip.verifyBytes bs c.json) "ill-typed: Ring0Sip.verifyBytes accepted"
+  let rootArgs := c.inp.hints.roots.toList.flatMap fun (a, n?) =>
+    ["--root", match n? with | some n => s!"{n}={a}" | none => toString a]
   IO.FS.writeBinFile (dir / "c.ixe") bs
-  IO.FS.writeFile (dir / "c.json") c.json.pretty
-  match ← checkCert dir c.honest [] with
+  match ← checkCert dir rootArgs c.honest [] with
   | .ok () => expect a false "ill-typed: check-cert accepted"
   | .error e => expect a (declined e) s!"ill-typed: check-cert refused, but not by the kernel: {e.render}"
-  match ← runCli ["compile", (dir / "c.ixe").toString, "--equations", (dir / "c.json").toString,
-      "-o", (dir / "c.o").toString] with
+  match ← runCli (["compile", (dir / "c.ixe").toString] ++ rootArgs ++
+      ["-o", (dir / "c.o").toString]) with
   | .ok () => expect a false "ill-typed: compile accepted"
   | .error e => expect a (declined e) s!"ill-typed: compile refused, but not by the kernel: {e.render}"
-  expect a (!(IxCC.Cli.parse ["compile", "c.ixe", "--equations", "c.json", "-o", "c.o",
+  expect a (!(IxCC.Cli.parse ["compile", "c.ixe", "-o", "c.o",
       "--no-typecheck"]).toBool) "--no-typecheck is still accepted"
   return "an unreachable ill-typed record: ingress declines the artifact (kernel, declined, type \
     mismatch), so makeClaim, verifyBytes, checkClaim, Ring0Sip.verifyBytes, check-cert and compile \
@@ -557,8 +577,8 @@ def autoWritten (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
     "auto: verifyBytes accepted the claim under the immortal policy"
   -- the command line: `--rc auto` and `--rc on` both compile under plain RC
   IO.FS.writeBinFile (dir / "c.ixe") bs
-  IO.FS.writeFile (dir / "c.json") json.pretty
-  let common := [(dir / "c.ixe").toString, "--equations", (dir / "c.json").toString]
+  let rootArgs := roots.flatMap fun (nm, addr) => ["--root", s!"{nm}={addr}"]
+  let common := [(dir / "c.ixe").toString] ++ rootArgs
   match ← cli (["compile"] ++ common ++ ["--rc", "auto", "--uncertified", "-o", (dir / "auto.o").toString,
       "--emit-cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
@@ -601,8 +621,8 @@ and the single middle-end step `inline [(g, [f])]`. -/
 def ampCase (dF dG : Nat) : IO (ByteArray × Lean.Json × Recheck.Input × Recheck.Config × Addr × Recheck.Cert) := do
   let (env, f, g, main) := ampEnv (← loadBase) dF dG
   let bs := bytes env
-  let json := sidecar [("main", main)]
-  let inp ← ofErr "amp: ingress" (Recheck.ingress bs json [])
+  let inp ← ofErr "amp: ingress" (Recheck.ingressAuto bs [s!"main={main}"])
+  let json := Src.Hints.toK1Json inp.hints
   let P := inp.program
   let cfg := Recheck.Config.forInput {} inp
   let (table0, _, _) := Src.Table.build cfg.table P inp.hints.proposals
@@ -651,9 +671,10 @@ def amplifier (a : Assert) (dF dG : Nat) (budget : String) : IO String := IO.FS.
   expect a (!(checkClaimProgramFile cfg P claim claim.policy.stdRoute certBytes).isOk) "amp: checkClaimProgram accepted"
   expect a (!sip.verifyBytes bs json) "amp: Ring0Sip.verifyBytes accepted"
   expect a (!sip.verifyProgram P) "amp: Ring0Sip.verifyProgram accepted"
+  let rootArgs := inp.hints.roots.toList.flatMap fun (a, n?) =>
+    ["--root", match n? with | some n => s!"{n}={a}" | none => toString a]
   IO.FS.writeBinFile (dir / "c.ixe") bs
-  IO.FS.writeFile (dir / "c.json") json.pretty
-  match ← checkCert dir hostile [] with
+  match ← checkCert dir rootArgs hostile [] with
   | .ok () => expect a false "amp: check-cert accepted"
   | .error e => expect a (e.stage == .anf && e.code == "anf.replay") s!"amp: check-cert: {e.render}"
   return s!"amp-{dF}-{dG} (.ixe {bs.size} bytes, certificate {certBytes.size} bytes): Recheck.run refused \

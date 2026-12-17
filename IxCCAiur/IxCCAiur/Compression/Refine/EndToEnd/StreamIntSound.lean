@@ -24,14 +24,14 @@ variable {skip : List String} {base : World F} {fns : List Fn}
 
 private theorem layout_of_check (h : checkLayout P cert plan = true) :
     FirBoolPins P cf ct ∧ ∃ m f t, Nonempty
-      (SignedNatDataLayout P cert plan 193 cm 533 m 9350 cf ct 6 7 f t) := by
+      (SignedNatDataLayout P cert plan 193 cm 533 m 9353 cf ct 6 7 f t) := by
   unfold checkLayout at h
   dsimp only at h
   split at h
   · rename_i D m f t hd hm hf ht
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨hp, hk, hptr, hc, hmk, har, hn, hnp, hmag, he, hfk, htk, haf, hat⟩ := h
-    refine ⟨pins_of_check hp, m, f, t, ⟨⟨D, [cf.key, ct.key], .enum 9350, .nat, hd,
+    refine ⟨pins_of_check hp, m, f, t, ⟨⟨D, [cf.key, ct.key], .enum 9353, .nat, hd,
       hptr, by rw [hc]; rfl, ?_, hm, hmk, har, hn, hnp, hmag, he, by simp, by simp,
       ?_, by simp [ctorNameOf, cf, ct, ScalarEncoder.pinned, Lower.natDigits]; decide, hf, ht, hfk, htk, haf, hat, ctor_inj hk⟩⟩⟩
     · rintro (_ | i) k l hkl <;> simp [hc] at hkl
@@ -63,7 +63,7 @@ private theorem dataName : TypedRep.dataQName 193 = qualified "D193" := by
   simp [TypedRep.dataQName, TypedRep.dataName, Lower.natDigits]
   rfl
 
-private theorem signName : TypedRep.enumQName 9350 = qualified "E9350" := by
+private theorem signName : TypedRep.enumQName 9353 = qualified "E9353" := by
   simp [TypedRep.enumQName, TypedRep.enumName, Lower.natDigits]
   rfl
 

@@ -268,25 +268,20 @@ def autoHintsCommandLine (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a c2 0 s!"named fib default root: exit code ({o2})"
   expect a ((← IO.FS.readBinFile namedObj2) == (← IO.FS.readBinFile (t.work / "fib.o")))
     "named fib default root: object differs from primary fib.o"
-  -- 5. certified --opt --shape-only without --equations -> byte-identical to --equations (in-memory K1 JSON)
+  -- 5. certified --opt --shape-only via auto-hints -> matches OptReplay.compileOpt
   let fibInp ← benchInput "fib"
-  let fibEqTmp := t.work / "fib.eq.json"
-  IO.FS.writeFile fibEqTmp (Src.Hints.toK1Json fibInp.hints).compress
-  let fibOptEq := t.work / "fib.opt.eq.o"
+  let (_, fibOptExpected) ← IO.ofExcept ((OptReplay.compileOpt (Config.forInput {} fibInp) fibInp).mapError (·.render))
   let fibOptAuto := t.work / "fib.opt.auto.o"
-  let (cOptEq, _) ← cliCapture t ["compile", (benchIxe "fib").toString, "--equations", fibEqTmp.toString,
-    "--root", "entry", "--opt", "--shape-only", "-o", fibOptEq.toString]
-  expectEq a cOptEq 0 "fib --opt --shape-only with --equations"
   let (cOptAuto, _) ← cliCapture t ["compile", (benchIxe "fib").toString,
     "--root", s!"entry={fibAddr}", "--opt", "--shape-only", "-o", fibOptAuto.toString]
   expectEq a cOptAuto 0 "fib --opt --shape-only auto-hints"
-  expect a ((← IO.FS.readBinFile fibOptAuto) == (← IO.FS.readBinFile fibOptEq))
-    "fib --opt auto-hints: object differs from --equations --opt"
+  expect a ((← IO.FS.readBinFile fibOptAuto) == fibOptExpected.object)
+    "fib --opt auto-hints: object differs from OptReplay.compileOpt"
   -- 6. --rc on and --rc auto without --equations on reverseList
   let rcIxe := "fixtures/rc/real-source/anonymous.ixe"
   let rcRoot := "IxCCTests.Own.H0.reverseList"
-  let rcSideRoots ← fixtureRootAddrs rcIxe
-  let some (rcAddr, _) := rcSideRoots.find? (·.2 == some rcRoot)
+  let rcSideRoots ← fixtureRootAddrs ⟨rcIxe⟩
+  let some (rcAddr, _) := rcSideRoots.find? (fun p => p.2 == some rcRoot)
     | throw (IO.userError "reverseList: missing recorded root")
   let revAutoOn := t.work / "reverseList.auto.rc-on.o"
   let revAutoAuto := t.work / "reverseList.auto.rc-auto.o"
@@ -673,8 +668,6 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
   -- closures step removes (the defun part runs these objects natively)
   let k1Addrs ← fixtureRootAddrs k1Ixe
   let noEqs := Src.Hints.toK1Json { roots := k1Addrs, proposals := #[] }
-  let noEqsFile := t.work / "k1-no-equations.json"
-  IO.FS.writeFile noEqsFile noEqs.pretty
   let bytes ← IO.FS.readBinFile k1Ixe
   for (root, _) in k1Roots do
     match compile {} bytes noEqs [root] with
@@ -683,9 +676,9 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
       expect a (Anf.Pipeline.residual art.anf).fns.isEmpty s!"fallback route {root}: a local function is left"
       out := out.push s!"fallback route {root}: compiled through the closures step ({art.object.size} bytes)"
     | .error e => expect a false s!"fallback route {root}: {e.render}, expected it to compile"
-  let code ← cli t ["compile", k1Ixe.toString, "--equations", noEqsFile.toString, "--root", "K1.fib",
-    "--uncertified", "-o", (t.work / "fallback.o").toString]
-  expectEq a code 0 "fallback route: the command line's exit code"
+  let code ← cli t ["compile", k1Ixe.toString, "--equations", (t.work / "unused.json").toString,
+    "--root", "K1.fib", "--uncertified", "-o", (t.work / "fallback.o").toString]
+  expectEq a code 2 "retired --equations flag: exit code"
   -- six parameters: declined before lowering; five are fine
   out := out.push (← expectErr a "six parameters" (checkParams { names := ["wide"] } (wide 6) [(0, 0)])
     .rt "rt.params")
@@ -700,7 +693,7 @@ def declines (a : Assert) (t : Tools) : IO (Array String) := do
   | .ok _ => expect a false "six parameters without the check: the backend accepted it"
   out := out.push "  (without the check, stacking rejects the six-parameter wrapper: stacking.export)"
   -- names, certificates
-  out := out.push (← expectErr a "unknown root" (ingress bytes json ["K1.nope"]) .cli "cli.root")
+  out := out.push (← expectErr a "unknown root" (ingressAuto bytes ["K1.nope"]) .cli "cli.root")
   out := out.push (← expectErr a "an empty certificate file" (Cert.ofBytes ByteArray.empty)
     .cert "cert.parse")
   let (gcdCert, _) ← compileIn "gcd" (← benchInput "gcd")
@@ -731,15 +724,15 @@ private def notePolicy (object : ByteArray) : Option (ByteArray × Nat × Nat) :
   | .ixir2 _ => none
 
 /-- The two-constructor enumeration program of `Hostile.enumEnv` (`main : Bool := idc true`), its
-`main` asserting `@[no_alloc]`: the closure's bytes and sidecar. -/
-def assertsCase : IO (ByteArray × Lean.Json) := do
+`main` asserting `@[no_alloc]`: the closure's bytes and root spec. -/
+def assertsCase : IO (ByteArray × String) := do
   let b := IxCCTests.Recheck.Hostile.base (← IxCCTests.Support.Bound.loadBase) 2
   let asserted : IxCC.Ixon.V3.ConstantInfo :=
     .defn { kind := .defn, safety := .safe, asserts := { alloc := .noAlloc }, lvls := 0
             typ := IxCCTests.Recheck.Hostile.enumC, value := .app (.ref 1 #[]) (.ref 2 #[]) }
   let (e, main) := IxCCTests.IxonV3.Builder.store b.env
     ⟨asserted, #[], #[b.enumI, b.idc, b.ctors[1]!], #[], #[]⟩
-  pure (IxCCTests.Recheck.Hostile.bytes e, IxCCTests.Recheck.Hostile.sidecar [("main", main)])
+  pure (IxCCTests.Recheck.Hostile.bytes e, s!"main={main}")
 
 /-- `ixcc` failing closed, in process (or the binary with `--bin`):
 * **certification levels**: certified `--opt` (`(1, 2)` note) compiles cleanly with
@@ -864,12 +857,10 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     refuses --machine, --bignat is an unknown option; \
     --no-opt grounded (1,1), default opt shaped (1,2)"
   -- a definition assertion: checked across all modes (--no-opt --shape-only, --shape-only (opt))
-  let (asBytes, asJson) ← assertsCase
+  let (asBytes, asRoot) ← assertsCase
   let asIxe := w / "asserts.ixe"
-  let asEqs := w / "asserts.equations.json"
   IO.FS.writeBinFile asIxe asBytes
-  IO.FS.writeFile asEqs asJson.pretty
-  let asserted := [asIxe.toString, "--equations", asEqs.toString]
+  let asserted := [asIxe.toString, "--root", asRoot]
   let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--no-opt", "--shape-only", "-o", (w / "asserts.o").toString])
   expectEq a code 0 s!"@[no_alloc] main --no-opt --shape-only: compile ({msg})"
   let (code, msg) ← cliCapture t (["compile"] ++ asserted ++ ["--opt", "--shape-only", "-o", (w / "asserts.opt.o").toString])
@@ -1014,7 +1005,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
 /-- The command line's parser, its IR dumps, statistics and signatures
 (the parts `compile` prints). -/
 def reports (a : Assert) : IO (Array String) := do
-  let base := ["compile", "c.ixe", "--equations", "e.json", "-o", "o.o"]
+  let base := ["compile", "c.ixe", "-o", "o.o"]
   match IxCC.Cli.parse (base ++ ["--root", "A", "--root", "B", "--dump-ir", "all", "--stats"]) with
   | .ok o => expect a (o.roots == ["A", "B"] && o.dumps == IxCC.Cli.dumpLevels && o.stats &&
       o.rc == .auto && !o.rcExplicit && o.opt && !o.optExplicit &&
@@ -1043,26 +1034,26 @@ def reports (a : Assert) : IO (Array String) := do
   | .ok o => expect a (o.expectTarget == some (IxCC.Ixon.Address.replicate 9) &&
       o.expectEnv == some (IxCC.Ixon.Address.replicate 9)) "parse verify-exe --expect-target --expect-env"
   | .error e => expect a false s!"parse verify-exe --expect-target --expect-env: {e}"
-  -- optional `--equations`: `compile` and `check-cert` parse cleanly without `--equations`
+  -- `compile` and `check-cert` parse cleanly with auto-hints (no `--equations`)
   match IxCC.Cli.parse ["compile", "c.ixe", "-o", "o.o"] with
-  | .ok o => expect a (o.equations.isNone && o.out == some "o.o") "parse compile without --equations"
-  | .error e => expect a false s!"parse compile without --equations: {e}"
+  | .ok o => expect a (o.out == some "o.o") "parse compile"
+  | .error e => expect a false s!"parse compile: {e}"
   match IxCC.Cli.parse ["compile", "c.ixe", "--root", "entry", "-o", "o.o"] with
-  | .ok o => expect a (o.equations.isNone && o.roots == ["entry"]) "parse compile --root without --equations"
-  | .error e => expect a false s!"parse compile --root without --equations: {e}"
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.cert"] with
-  | .ok o => expect a (o.equations.isNone && o.cert == some "c.cert") "parse check-cert without --equations"
-  | .error e => expect a false s!"parse check-cert without --equations: {e}"
+  | .ok o => expect a (o.roots == ["entry"]) "parse compile --root"
+  | .error e => expect a false s!"parse compile --root: {e}"
   -- a certificate fixes the RC policy: `check-cert` parses without `--rc`, and refuses it (below)
-  match IxCC.Cli.parse ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert"] with
-  | .ok o => expect a (o.cert.isSome && !o.rcExplicit) "parse check-cert"
+  match IxCC.Cli.parse ["check-cert", "c.ixe", "--cert", "c.cert"] with
+  | .ok o => expect a (o.cert == some "c.cert" && !o.rcExplicit) "parse check-cert"
   | .error e => expect a false s!"parse check-cert: {e}"
   for (flag, mode) in [("off", IxCC.Cli.RcMode.off), ("on", .on), ("auto", .auto)] do
     match IxCC.Cli.parse (base ++ ["--rc", flag]) with
     | .ok o => expect a (o.rc == mode) s!"parse --rc {flag}"
     | .error e => expect a false s!"parse --rc {flag}: {e}"
-  for bad in [["compile", "c.ixe"], ["compile", "c.ixe", "--equations", "e.json"], ["check-cert", "c.ixe",
-      "--equations", "e.json"], base ++ ["--dump-ir", "asm"], base ++ ["--rc", "bogus"], ["frobnicate"],
+  for bad in [["compile", "c.ixe"], ["check-cert", "c.ixe"],
+      base ++ ["--equations", "e.json"],
+      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert"],
+      ["verify-exe", "a.out", "--equations", "e.json"],
+      base ++ ["--dump-ir", "asm"], base ++ ["--rc", "bogus"], ["frobnicate"],
       base ++ ["extra"], base ++ ["--cert", "c.cert", "--rc", "auto"],
       base ++ ["--opt", "--cert", "c.cert"],
       base ++ ["--no-opt", "--cert", "c.cert"],
@@ -1079,12 +1070,12 @@ def reports (a : Assert) : IO (Array String) := do
       base ++ ["--certified", "--uncertified"],
       base ++ ["--shape-only", "--uncertified"],
       base ++ ["--uncertified", "--opt", "--cert", "c.cert"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--opt"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--no-opt"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--bignat"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--certified"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--shape-only"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--uncertified"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--opt"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--no-opt"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--bignat"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--certified"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--shape-only"],
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--uncertified"],
       ["verify-exe", "a.out", "--opt"],
       ["verify-exe", "a.out", "--no-opt"],
       ["verify-exe", "a.out", "--split-recheck"],
@@ -1099,8 +1090,7 @@ def reports (a : Assert) : IO (Array String) := do
       base ++ ["--expect-target", addr], base ++ ["--expect-env", addr],
       -- no two outputs on one file, no output on an input
       base ++ ["--emit-cert", "o.o"], base ++ ["--signatures", "./o.o"], base ++ ["--exe", "c.ixe"],
-      ["compile", "c.ixe", "--equations", "e.json", "-o", "e.json"],
-      ["check-cert", "c.ixe", "--equations", "e.json", "--cert", "c.cert", "--rc", "auto"]] do
+      ["check-cert", "c.ixe", "--cert", "c.cert", "--rc", "auto"]] do
     expect a (!(IxCC.Cli.parse bad).toBool) s!"parse accepted {bad}"
   -- every erasure decline renders with its own code
   let eraseCodes := ["erase-const-kind", "erase-mode", "erase-minor", "erase-lazy",

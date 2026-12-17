@@ -529,7 +529,7 @@ def parseLeanBoolLit (raw : String) : Except String Bool := do
 structure LivePinJson where
   rootAddress : String
   closureBlake3 : String
-  equationsBlake3 : String
+  equationsBlake3 : Option String
   programBlake3 : String
   packageBlake3 : String
   inlineFuse : Bool
@@ -637,7 +637,13 @@ def parseLivePinJson (pinText : String) : Except String LivePinJson := do
 
   let rootAddress ← reqHex64 "root_address"
   let closureBlake3 ← reqHex64 "closure_blake3"
-  let equationsBlake3 ← reqHex64 "equations_blake3"
+  let equationsBlake3 : Option String ← match j.getObjVal? "equations_blake3" with
+    | .ok .null => pure none
+    | .ok (.str s) =>
+      if isLowerHex64 s then pure (some s)
+      else throw s!"tools/ixvm-c.pin.json: 'equations_blake3' must be null or 64-hex, got '{s}'"
+    | .ok _ => throw "tools/ixvm-c.pin.json: 'equations_blake3' must be null or 64-hex string"
+    | .error _ => throw "tools/ixvm-c.pin.json: missing required 'equations_blake3' field"
   let programBlake3 ← reqHex64 "program_blake3"
   let packageBlake3 ← reqHex64 "package_blake3"
   let inlineFuse ← reqBool "inline_fuse"
@@ -1079,7 +1085,7 @@ def checkBridgeAndWitnessPins (pin : LivePinJson) (keys : FormalKeysSummary)
       errs := errs ++ checkStrField ctx f "entry" "IxVM::verify_claim"
       errs := errs ++ checkOptStrField ctx f "rootAddrHex" (some pin.rootAddress)
       errs := errs ++ checkStrField ctx f "closureDigestHex" pin.closureBlake3
-      errs := errs ++ checkOptStrField ctx f "equationsDigestHex" (some pin.equationsBlake3)
+      errs := errs ++ checkOptStrField ctx f "equationsDigestHex" pin.equationsBlake3
       errs := errs ++ checkStrField ctx f "programDigestHex" pin.programBlake3
       errs := errs ++ checkStrField ctx f "packageDigestHex" pin.packageBlake3
       errs := errs ++ checkNatField ctx f "chosenMaxDegree" pin.chosenMaxDegree
@@ -1309,7 +1315,7 @@ def checkNonVacuityPinnedConstants (pin : LivePinJson) (keys : FormalKeysSummary
       let ctx := "NonVacuityWitnesses.liveIxvmCPinConstants"
       errs := errs ++ checkStrField ctx f "rootAddress" pin.rootAddress
       errs := errs ++ checkStrField ctx f "closureBlake3" pin.closureBlake3
-      errs := errs ++ checkStrField ctx f "equationsBlake3" pin.equationsBlake3
+      errs := errs ++ checkOptStrField ctx f "equationsBlake3" pin.equationsBlake3
       errs := errs ++ checkStrField ctx f "programBlake3" pin.programBlake3
       errs := errs ++ checkStrField ctx f "packageBlake3" pin.packageBlake3
       errs := errs ++ checkBoolField ctx f "inlineFuse" pin.inlineFuse
@@ -1789,7 +1795,7 @@ private def syntheticPinJson (allowlistDigest : String) (allowlistCount : Nat :=
   s!"\"inlined_fn_count\": {inlinedFnCount}, " ++
   s!"\"inline_fuse\": {inlineFuse}, \"fuel_erase_min\": 4611686018427387903, " ++
   "\"format\": \"ixcc-aiur-pin/1\", \"export\": 0, \"entry_index\": 0, " ++
-  "\"equations_blake3\": \"31510889857856f3f97ccb86c3f3372088133cf4cd1db50b26c8fa18ab4eec8b\", " ++
+  "\"equations_blake3\": null, " ++
   "\"entry\": \"IxVM::verify_claim\", \"const_fold\": true, " ++
   "\"closure_blake3\": \"5160a14ae640738f6cf93b641fbd5e86b09d1e9217518ef9c1aba32eb63d5ae9\", " ++
   "\"chosen_max_degree\": 5, \"certified_build\": true, " ++
@@ -1819,7 +1825,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "  roots := [\"IxCCAiur.IxVM.verify\"]\n" ++
     "  rootAddrHex := some \"e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad\"\n" ++
     "  closureDigestHex := \"5160a14ae640738f6cf93b641fbd5e86b09d1e9217518ef9c1aba32eb63d5ae9\"\n" ++
-    "  equationsDigestHex := some \"31510889857856f3f97ccb86c3f3372088133cf4cd1db50b26c8fa18ab4eec8b\"\n" ++
+    "  equationsDigestHex := none\n" ++
     "  programDigestHex := \"22ed4d9592e9e61705d959838201f691316e2215e8e127d58ba7845379e4c52e\"\n" ++
     s!"  packageDigestHex := \"{pkgHex}\"\n" ++
     "  chosenMaxDegree := 5\n" ++
@@ -1868,7 +1874,7 @@ private def mkCleanSyntheticSnapshot : RepoSnapshot :=
     "def liveIxvmCPinConstants : LiveIxvmCPinConstants := {\n" ++
     "  rootAddress := \"e13b834462e6b672f3f509e8ccd57a615a147d3797120737f413762b74bf57ad\"\n" ++
     "  closureBlake3 := \"5160a14ae640738f6cf93b641fbd5e86b09d1e9217518ef9c1aba32eb63d5ae9\"\n" ++
-    "  equationsBlake3 := \"31510889857856f3f97ccb86c3f3372088133cf4cd1db50b26c8fa18ab4eec8b\"\n" ++
+    "  equationsBlake3 := none\n" ++
     "  programBlake3 := \"22ed4d9592e9e61705d959838201f691316e2215e8e127d58ba7845379e4c52e\"\n" ++
     s!"  packageBlake3 := \"{pkgHex}\"\n" ++
     "  inlineFuse := true\n" ++

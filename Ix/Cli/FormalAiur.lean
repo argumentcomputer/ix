@@ -1234,7 +1234,7 @@ subprocess invocation of `ix-compile` (linked against `ix_rs` without
 `formal_generated`, avoiding any build-graph cycle through `ix`) and `IxCCAiur`
 (`lake -d IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur`,
 `ix-compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean --consts IxCCAiur.IxVM.verify --equations --word-equations ...`,
-`ixcc-aiur <ixe> --equations <eq> --preset ixvm --certified-build --certified-bindings-allowlist tools/ixvm-c.certified-bindings.json --root IxCCAiur.IxVM.verify -o <outIxa>`).
+`ixcc-aiur <ixe> --preset ixvm --certified-build --certified-bindings-allowlist tools/ixvm-c.certified-bindings.json --root IxCCAiur.IxVM.verify -o <outIxa>`).
 Requires `IxCCAiur/lakefile.toml` and `tools/ixvm-c.certified-bindings.json` in `root`.
 Returns `(outIxa, pinPath)`. -/
 def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath) :
@@ -1283,13 +1283,11 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
   let mergedLeanPath := sep.intercalate lpParts.toList
   IO.FS.withTempDir fun tmpDir => do
     let ixePath := tmpDir / "pureVerify.ixe"
-    let eqPath := tmpDir / "pureVerify.eq.json"
     let compileSubArgs := #[
       "--no-build", schedulePath.toString,
       "--consts", "IxCCAiur.IxVM.verify",
       "--equations", "--word-equations",
-      "--out", ixePath.toString,
-      "--equations-out", eqPath.toString
+      "--out", ixePath.toString
     ]
     let ixCompileBin := root / ".lake" / "build" / "bin" / "ix-compile"
     let app ← IO.appPath
@@ -1318,7 +1316,6 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
     command "lake" (#[
       "-d", ixccAiurDir.toString, "env", ixccAiurBin.toString,
       ixePath.toString,
-      "--equations", eqPath.toString,
       "--preset", "ixvm",
       "--certified-build",
       "--stream-elim",

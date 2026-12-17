@@ -227,18 +227,14 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- (`--consts`, `--consts-file`, `--local`, `--module`); a whole environment
   -- gets them only with `--equations` (the cost there is not measured).
   -- `--no-equations` and `--no-word-equations` turn them off.
-  -- Realized theorems are embedded directly in the `.ixe` artifact (and
-  -- auto-discovered by `IxCC.Src.AutoHints`); `--equations-out` writes an
-  -- optional legacy JSON sidecar only when explicitly requested.
+  -- Realized theorems are embedded directly in the `.ixe` artifact and
+  -- auto-discovered by `IxCC.Src.AutoHints`.
   for (on, off) in [("equations", "no-equations"), ("word-equations", "no-word-equations")] do
     if p.hasFlag on && p.hasFlag off then
       p.printError s!"error: --{on} and --{off} contradict each other"
       return exitUsage
   let selected := p.hasFlag "local" || !constsSeeds.isEmpty || ((p.flag? "module").isSome && !wholeEnv)
   let equations := p.hasFlag "equations" || (selected && !p.hasFlag "no-equations")
-  if (p.flag? "equations-out").isSome && !equations then
-    p.printError "error: --equations-out needs equations (the default for a selected closure, or --equations)"
-    return exitUsage
   if p.hasFlag "word-equations" && !equations then
     p.printError "error: --word-equations needs equations (the default for a selected closure, or --equations)"
     return exitUsage
@@ -257,7 +253,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       pure (closed, checkers.toList)
     else pure (constList, [])
 
-  let (leanEnv, constList, unfoldings, equationsSidecar?) ← if equations then do
+  let (leanEnv, constList, unfoldings) ← if equations then do
       let (env, closed, found, failed) ←
         Ix.Compile.Equations.close leanEnv (constList.map (·.1))
           (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
@@ -266,12 +262,8 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       if postAdded > 0 then
         IO.println s!"[compile] circuit-guesses (post-equations): added {postAdded} companion declaration(s); {closed.length} constants"
       IO.println s!"[compile] equations: {found.size} unfolding theorem(s), {failed.size} failure(s); {closed.length} constants"
-      let sidecar? := (p.flag? "equations-out").map fun f =>
-        let theorems := Ix.Compile.Equations.theorems (closed.map (·.1))
-        let payload := (Ix.Compile.Equations.toJson found theorems failed).pretty ++ "\n"
-        (f.as! String, payload)
-      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)), sidecar?)
-    else pure (leanEnv, constList, [], none)
+      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)))
+    else pure (leanEnv, constList, [])
 
   let totalConsts := constList.length
   println! "Total constants: {totalConsts}"
@@ -338,8 +330,6 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
             pure embedded
         else pure bytes
       Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) finalBytes
-      if let some (sidecar, payload) := equationsSidecar? then
-        writeAtomicString sidecar payload
       let nameToAddr : Std.HashMap Lean.Name String :=
         if wantCircuitSchedule || wantCircuitGuesses then
           nameToRawAddr.fold (init := {}) fun m k addr =>
@@ -496,7 +486,6 @@ def compileCmd : Cli.Cmd :=
       "no-equations" ;         "Realize no unfolding theorem and add no word equation."
       "word-equations" ;       "Include stored fixed-width word operation equations (default ON whenever equations are enabled)."
       "no-word-equations" ;    "Keep unfolding theorems but add no word equation."
-      "equations-out" : String; "Optional legacy path to also write the equations sidecar JSON (`ix/compile-equations/2`)."
       "circuit-schedule-out" : String; "Path for the address-keyed CircuitSchedule sidecar JSON (`ixcc/circuit-schedule/1`)."
       "circuit-guesses-out"  : String; "Path for the address-keyed Tier-2 guess hints sidecar JSON (`ixcc/k1-equations/1`)."
 

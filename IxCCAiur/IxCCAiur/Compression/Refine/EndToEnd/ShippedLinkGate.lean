@@ -38,11 +38,11 @@ def fuelEraseMin : Nat := 2 ^ 62 - 1
 def compression : Driver.CompressionOptions :=
   { linkBlake3 := true, witnessIO := true, entryName := some "IxVM::verify_claim" }
 
-/-- The certified front of the shipped build on closure bytes and equation hints, with the front
+/-- The certified auto-hints front of the shipped build on closure bytes, with the front
 inputs `ci` (`Driver.certifiedFrontInputs` of the closure's embedded schedule). -/
-def front (bytes : ByteArray) (equations : Lean.Json) (ci : Driver.CertifiedFrontInputs) :
+def front (bytes : ByteArray) (ci : Driver.CertifiedFrontInputs) :
     Except String Driver.Front :=
-  Driver.frontCertified bytes equations roots ci.noInlineAddrs ci.limits ci.frontOpts
+  Driver.frontAutoCertified bytes roots ci.limits ci.noInlineAddrs ci.frontOpts
 
 /-- The link of the shipped build: `--preset ixvm --certified-build --stream-elim` on the front
 `fr`, with the row profile `profileRows` (`--profile-rows`). -/
@@ -227,10 +227,10 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
       | some sys => Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec sys
           (Ix.Cert.MultiStark.FixedTables.fixedTrace sys fixedSrc.fixedTables)
       | none => false),
-    (s!"hCount: 2438 inlined functions (got {fnCount})", fnCount == 2438),
+    (s!"hCount: 2436 inlined functions (got {fnCount})", fnCount == 2436),
     (s!"hExpand: maxExpandDepth 5 (got {maxExpand})", maxExpand == 5),
-    (s!"hRom: effectiveRomDepthBound = 47127817145548800 (got {rom})",
-      rom == 47127817145548800),
+    (s!"hRom: effectiveRomDepthBound = 47119570808340480 (got {rom})",
+      rom == 47119570808340480),
     ("hbl, hqn, hqpow: logBlowup 2, numQueries ≥ 128, queryPowBits 20",
       key.params.logBlowup == 2 && decide (128 ≤ key.params.numQueries) &&
         key.params.queryPowBits == 20) ]

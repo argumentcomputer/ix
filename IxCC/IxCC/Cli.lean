@@ -275,7 +275,6 @@ end RcMode
 structure Options where
   command : String := ""
   closure : Option FilePath := none
-  equations : Option FilePath := none
   roots : List String := []
   out : Option FilePath := none
   cert : Option FilePath := none
@@ -350,16 +349,16 @@ structure Options where
 def usage : String :=
   "\n".intercalate [
     "usage:",
-    "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
+    "  ixcc compile CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
     "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--nat-cells]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] [--isa base|modern|avx512]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
-    "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
+    "  ixcc check-cert CLOSURE.ixe [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [--experimental [--split-recheck] [--check-ct]] [--stdin]",
     "      [--isa base|modern|avx512]",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
-    "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
+    "  ixcc verify-exe FILE [--closure CLOSURE.ixe]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|modern|avx512] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all; natcells (with --nat-cells only)",
@@ -460,10 +459,10 @@ def setCertLevel (o : Options) (lvl : X86.Exe.Cert.CertLevel) : Except String Op
     pure { o with certLevel := lvl, certLevelExplicit := true }
 
 def parseRest (o : Options) : List String → Except String Options
-  | [] => pure o
+  | [] =>
+    pure { o with roots := o.roots.reverse, dumps := o.dumps.reverse, kernel := o.kernel.reverse }
   | "--closure" :: f :: rest => parseRest { o with closure := some f } rest
-  | "--equations" :: f :: rest => parseRest { o with equations := some f } rest
-  | "--root" :: n :: rest => parseRest { o with roots := o.roots ++ [n] } rest
+  | "--root" :: n :: rest => parseRest { o with roots := n :: o.roots } rest
   | "-o" :: f :: rest => parseRest { o with out := some f } rest
   | "--rc" :: m :: rest =>
     match RcMode.parse m with
@@ -474,12 +473,30 @@ def parseRest (o : Options) : List String → Except String Options
   | "--split-recheck" :: rest => parseRest { o with splitRecheck := true } rest
   | "--check-ct" :: rest => parseRest { o with checkCt := true } rest
   | "--experimental" :: rest => parseRest { o with experimental := true } rest
-  | "--certified" :: rest => do parseRest (← setCertLevel o .grounded) rest
-  | "--grounded" :: rest => do parseRest (← setCertLevel o .grounded) rest
-  | "--shape-only" :: rest => do parseRest (← setCertLevel o .shaped) rest
-  | "--strict-shape" :: rest => do parseRest (← setCertLevel o .shaped) rest
-  | "--uncertified" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
-  | "--replay-only" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
+  | "--certified" :: rest =>
+    match setCertLevel o .grounded with
+    | .ok o' => parseRest o' rest
+    | .error e => throw e
+  | "--grounded" :: rest =>
+    match setCertLevel o .grounded with
+    | .ok o' => parseRest o' rest
+    | .error e => throw e
+  | "--shape-only" :: rest =>
+    match setCertLevel o .shaped with
+    | .ok o' => parseRest o' rest
+    | .error e => throw e
+  | "--strict-shape" :: rest =>
+    match setCertLevel o .shaped with
+    | .ok o' => parseRest o' rest
+    | .error e => throw e
+  | "--uncertified" :: rest =>
+    match setCertLevel o .replayOnly with
+    | .ok o' => parseRest o' rest
+    | .error e => throw e
+  | "--replay-only" :: rest =>
+    match setCertLevel o .replayOnly with
+    | .ok o' => parseRest o' rest
+    | .error e => throw e
   | "--nat-cells" :: rest => parseRest { o with natCells := true } rest
   | "--expect-target" :: a :: rest =>
     match Ixon.Address.fromString a with
@@ -493,20 +510,20 @@ def parseRest (o : Options) : List String → Except String Options
   | "--emit-cert" :: f :: rest => parseRest { o with emitCert := some f } rest
   | "--signatures" :: f :: rest => parseRest { o with signatures := some f } rest
   | "--dump-ir" :: l :: rest =>
-    if l == "all" then parseRest { o with dumps := o.dumps ++ dumpLevels } rest
-    else if dumpLevels.contains l then parseRest { o with dumps := o.dumps ++ [l] } rest
-    else if l == "natcells" then parseRest { o with dumps := o.dumps ++ [l] } rest
+    if l == "all" then parseRest { o with dumps := dumpLevels.reverse ++ o.dumps } rest
+    else if dumpLevels.contains l then parseRest { o with dumps := l :: o.dumps } rest
+    else if l == "natcells" then parseRest { o with dumps := l :: o.dumps } rest
     else throw s!"unknown IR level {l}"
   | "--stats" :: rest => parseRest { o with stats := true } rest
-  | "--max-records" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.maxRecords, v)] } rest
-  | "--max-blobs" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.maxBlobs, v)] } rest
-  | "--max-total-bytes" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.maxTotalBytes, v)] } rest
-  | "--max-record-bytes" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.maxRecordBytes, v)] } rest
+  | "--max-records" :: v :: rest => parseRest { o with kernel := (.maxRecords, v) :: o.kernel } rest
+  | "--max-blobs" :: v :: rest => parseRest { o with kernel := (.maxBlobs, v) :: o.kernel } rest
+  | "--max-total-bytes" :: v :: rest => parseRest { o with kernel := (.maxTotalBytes, v) :: o.kernel } rest
+  | "--max-record-bytes" :: v :: rest => parseRest { o with kernel := (.maxRecordBytes, v) :: o.kernel } rest
   | "--max-record-univ-nodes" :: v :: rest =>
-    parseRest { o with kernel := o.kernel ++ [(.maxRecordUnivNodes, v)] } rest
-  | "--max-depth" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.maxDepth, v)] } rest
-  | "--workers" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.workers, v)] } rest
-  | "--level-budget" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.levelBudget, v)] } rest
+    parseRest { o with kernel := (.maxRecordUnivNodes, v) :: o.kernel } rest
+  | "--max-depth" :: v :: rest => parseRest { o with kernel := (.maxDepth, v) :: o.kernel } rest
+  | "--workers" :: v :: rest => parseRest { o with kernel := (.workers, v) :: o.kernel } rest
+  | "--level-budget" :: v :: rest => parseRest { o with kernel := (.levelBudget, v) :: o.kernel } rest
   | "--exe" :: f :: rest => parseRest { o with exe := some f } rest
   | "--embed-cert" :: rest => parseRest { o with embedCert := true } rest
   | "--no-embed-cert" :: rest => parseRest { o with noEmbedCert := true } rest
@@ -546,7 +563,7 @@ def Options.outputs (o : Options) : List FilePath := [o.out, o.exe, o.emitCert, 
 
 /-- The files a run reads, as given. -/
 def Options.inputs (o : Options) : List FilePath :=
-  [o.closure, o.equations, o.cert].filterMap id
+  [o.closure, o.cert].filterMap id
 
 /-- A path as written, without its `.` components and repeated separators: two outputs, or an
 output and an input, that name the same file this way are refused. -/
@@ -602,7 +619,7 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
         (or pass --replay-only)"
   if o.natCells && (o.signatures.isSome || o.dumps.any (· != "natcells") || o.stdin ||
       o.machine || o.stats || (o.rcExplicit && o.rc == .off) || o.certModeExplicit) then
-    throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... \
+    throw "--nat-cells takes only CLOSURE [--root ...]... \
       [--grounded|--replay-only] [-o OUT.o] [--cert FILE] [--emit-cert FILE] [--no-opt] \
       [--exe FILE [--embed-cert|--no-embed-cert] [--stack BYTES] [--region BYTES]] \
       [--rc auto|on] [--isa base|modern|avx512] [--dump-ir natcells]"
@@ -639,7 +656,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
         !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.splitRecheck ||
         o.checkCt || o.experimental || o.machine || o.stdin || o.embedCert ||
         o.noEmbedCert || o.certModeExplicit then
-      throw "verify-exe --nat-cells accepts only FILE [--closure FILE] [--equations FILE] \
+      throw "verify-exe --nat-cells accepts only FILE [--closure FILE] \
         [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|modern|avx512] \
         [--grounded|--replay-only] [--expect-target ADDR] [--expect-env ADDR] [--stats] \
         and kernel limits"
@@ -649,7 +666,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
         o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
         o.splitRecheck || o.checkCt || o.experimental || o.layoutGiven ||
         o.machine || o.stdin || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
-      throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
+      throw "verify-exe accepts only FILE [--closure FILE] \
         [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] \
         [--expect-target ADDR] [--expect-env ADDR] [--isa base|modern|avx512] [--stats] and kernel limits"
     pure o
@@ -735,22 +752,6 @@ def readText (f : FilePath) : ExceptT Err IO String := do
   (IO.FS.readFile f).toBaseIO >>= fun
     | .ok t => pure t
     | .error e => throw (cliErr "cli.read" s!"{f}: {e}")
-
-/-- The JSON of `ix`'s equations sidecar `eqs` (`--equations`), its text bounded by
-`Src.Hints.checkJsonText` before it is parsed. -/
-def equationsOfText (eqs : FilePath) (text : String) : Except Err Lean.Json :=
-  match Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text with
-  | .ok j => .ok j
-  | .error e => .error { stage := .ingress, code := "hints", message := s!"{eqs}: {e}" }
-
-def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json) := do
-  let some closure := o.closure | throw (cliErr "cli.args" "no closure")
-  let some eqs := o.equations | throw (cliErr "cli.args" "no equations")
-  let bytes ← readBin closure
-  let text ← readText eqs
-  match equationsOfText eqs text with
-  | .ok json => pure (bytes, json)
-  | .error e => throw e
 
 /-- A certified CLI certificate: zero-RC (route `plain`), plain-RC (`rc`), certified `--opt`
 zero-RC (`opt`), certified `--opt` plain-RC (`rcOpt`). -/
@@ -1261,7 +1262,7 @@ def claimLine (c : CompileClaim) : String :=
 /-- Whether a run delegates directly to `IxCC.Compile.compile` (`compile --no-opt` with no
 `--equations` sidecar, no given certificate, no `--split-recheck`, and no `--check-ct`). -/
 def Options.defaultPath (o : Options) : Bool :=
-  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.opt &&
+  o.command == "compile" && o.cert.isNone && !o.opt &&
     !o.splitRecheck && !o.checkCt && !o.stdin && !o.natCells && o.isa.isNone
 
 /-- The pure compiler's policy request for `--rc`. -/
@@ -2143,14 +2144,8 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       let extEnv? ← phase .usage (match o.closure with
         | some cf => some <$> readBin cf
         | none => pure none)
-      let extEq? ← match o.equations with
-        | some ef => do
-          let text ← phase .usage (readText ef)
-          let hints ← phase .rejected (lift fun _ => equationsOfText ef text >>= hintsOfJson)
-          pure (some hints.encode)
-        | none => pure none
       let (vg, tVerify) ← phase .rejected (timed (lift fun _ =>
-        Exe.Cert.verifyCellsExeBytesGrounded exeBytes extEnv? extEq? limits))
+        Exe.Cert.verifyCellsExeBytesGrounded exeBytes extEnv? none limits))
       let req := Exe.Cert.requiredIsaOf vg.art.backend.program
       if let some t := o.isa then
         unless req.within t do
@@ -2200,28 +2195,10 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       failure .usage (cliErr "cli.args"
         "--expect-target and --expect-env apply only to grounded Mode 0x03 .ix.cert executables")
     let (inp, tIngress) ← phase .declined do
-      match o.equations with
-      | some _ =>
-        let ((bytes, json), _) ← timed (readInputs o)
-        let (json, ingressRoots) ← lift fun _ => do
-          if ((json.getObjVal? "format") >>= (·.getStr?)).toOption ==
-              some "ix/compile-equations/2" then
-            let env ← (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
-              { stage := .ingress, code := "decode", message := m }
-            let (k1, _) ← (Src.AutoHints.normalizeEquationsJson env json o.roots).mapError fun m =>
-              { stage := .ingress, code := "hints", message := m }
-            pure (k1, ([] : List String))
-          else
-            pure (json, o.roots)
-        let (inp, tIng) ← timed (lift fun _ => do
-          let sidecar ← hintsOfJson json
-          ingressHints bytes sidecar ingressRoots limits)
-        pure (inp, tIng)
-      | none =>
-        let some closure := o.closure | throw (cliErr "cli.args" "no closure")
-        let (bytes, _) ← timed (readBin closure)
-        let ((inp, _, _, _), tIng) ← timed (ingressAuto bytes o.roots limits false)
-        pure (inp, tIng)
+      let some closure := o.closure | throw (cliErr "cli.args" "no closure")
+      let (bytes, _) ← timed (readBin closure)
+      let ((inp, _, _, _), tIng) ← timed (ingressAuto bytes o.roots limits false)
+      pure (inp, tIng)
     let certBytes? ← match o.cert with
       | some cf => some <$> phase .usage (readBin cf)
       | none => pure none
@@ -2247,14 +2224,8 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let extEnv? ← phase .usage (match o.closure with
     | some cf => some <$> readBin cf
     | none => pure none)
-  let extEq? ← match o.equations with
-    | some ef => do
-      let text ← phase .usage (readText ef)
-      let hints ← phase .rejected (lift fun _ => equationsOfText ef text >>= hintsOfJson)
-      pure (some hints.encode)
-    | none => pure none
   let (vc, tVerify) ← phase .rejected (timed (lift fun _ =>
-    Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel exeBytes extEnv? extEq? limits))
+    Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel exeBytes extEnv? none limits))
   let v := vc.verified
   let req := v.requiredIsa
   if let some t := o.isa then
@@ -2565,28 +2536,10 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   if o.defaultPath then
     if let some plan ← defaultPlan? o limits then return plan
   let (bytes, eqBytes, inp, tRead, tIngress, autoStats?, certRoots) ← phase .declined do
-    match o.equations with
-    | some _ =>
-      let ((bytes, json), tRead) ← timed (readInputs o)
-      let (json, ingressRoots, converted) ← lift fun _ => do
-        if ((json.getObjVal? "format") >>= (·.getStr?)).toOption == some "ix/compile-equations/2" then
-          let env ← (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
-            { stage := .ingress, code := "decode", message := m }
-          let (k1, _) ← (Src.AutoHints.normalizeEquationsJson env json o.roots).mapError fun m =>
-            { stage := .ingress, code := "hints", message := m }
-          pure (k1, ([] : List String), true)
-        else
-          pure (json, o.roots, false)
-      let ((sidecar, inp), tIngress) ← timed (lift fun _ => do
-        let sidecar ← hintsOfJson json
-        pure (sidecar, ← ingressHints bytes sidecar ingressRoots limits))
-      let certRoots := if converted then inp.names else o.roots
-      pure (bytes, sidecar.encode, inp, tRead, tIngress, (none : Option (Nat × Nat)), certRoots)
-    | none =>
-      let some closure := o.closure | throw (cliErr "cli.args" "no closure")
-      let (bytes, tRead) ← timed (readBin closure)
-      let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
-      pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
+    let some closure := o.closure | throw (cliErr "cli.args" "no closure")
+    let (bytes, tRead) ← timed (readBin closure)
+    let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
+    pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
   if o.natCells then
     if o.dumps.contains "natcells" then

@@ -19,11 +19,11 @@ def main (args : List String) : IO UInt32 := do
   let uncertified := args.contains "--uncertified"
   let cleanArgs := args.filter (· != "--uncertified")
   match cleanArgs with
-  | [ixe, eq, root] =>
+  | [ixe, root] | [ixe, _, root] =>
     let t0 ← IO.monoMsNow
     let (f, _) ←
-      if uncertified then Translate.frontDriverOfFiles ixe eq root
-      else Translate.frontDriverCertifiedOfFiles ixe eq root
+      if uncertified then Translate.frontDriverAutoOfFiles ixe root
+      else Translate.frontDriverAutoCertifiedOfFiles ixe root
     let front := f.levels
     let p := front.src
     let t1 ← IO.monoMsNow
@@ -43,5 +43,5 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"(front {t1 - t0} ms, check {t2 - t1} ms, {p.size} constants)"
     return if okAgrees && okArity && okCtors && okBind then 0 else 1
   | _ =>
-    IO.eprintln "usage: ixvm-translate-check-all [--uncertified] IXE EQUATIONS ROOT"
+    IO.eprintln "usage: ixvm-translate-check-all [--uncertified] IXE ROOT"
     return 2

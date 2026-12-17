@@ -30,7 +30,6 @@ namespace IxCC.AiurBackend.Main
 
 structure Options where
   closure : Option String := none
-  equations : Option String := none
   root : Option String := none
   args : Option (List Nat) := none
   out : Option String := none
@@ -148,7 +147,7 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
     witnessIO := o.witnessIO }
 
 def usage : String :=
-  "usage: ixcc-aiur [verify-ixvm-pin] CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
+  "usage: ixcc-aiur [verify-ixvm-pin] CLOSURE.ixe \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--verify-pin PACKAGE.ixa] [--pin-json PIN.json] [--vk-file VK.bin] [--vk-blake3 64-HEX] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
@@ -315,7 +314,6 @@ def parsePairEntry? (s : String) : Option AggrStreamABI.Entry :=
 def parse : List String → Options → Except String Options
   | [], o => .ok (finalizeOptions o)
   | "--preset" :: name :: rest, o => do parse rest (← applyPreset name o)
-  | "--equations" :: path :: rest, o => parse rest { o with equations := some path }
   | "--root" :: name :: rest, o => parse rest { o with root := some name }
   | "--args" :: ns :: rest, o => do parse rest { o with args := some (← parseNats ns) }
   | "-o" :: path :: rest, o => parse rest { o with out := some path }
@@ -546,7 +544,6 @@ def parse : List String → Options → Except String Options
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
     else if o.closure.isNone then parse rest { o with closure := some arg }
-    else if o.equations.isNone then parse rest { o with equations := some arg }
     else .error s!"unexpected argument {arg}"
 
 def showObs : Option Sem.Obs → String
@@ -1816,31 +1813,16 @@ def run (o : Options) : IO UInt32 := do
     IO.println s!"ixon-meta: auto-loaded §7 binary metadata (byAddress {baseSched.byAddress.length}, \
       byFun {baseSched.byFun.length}, groups {baseSched.groups.length}, guesses {embeddedGuesses.length})"
   let start ← IO.monoMsNow
-  let (front, equationsBytes?) ← match o.equations with
-    | some eqPath =>
-      let text ← IO.FS.readFile eqPath
-      let json ← IO.ofExcept (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text)
-      let f ← if o.enableGuesses then
-        IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList limits noInlineAddrs frontOpts
-          embeddedGuesses.toArray)
-      else if o.groundedFront then
-        IO.ofExcept (Driver.frontGrounded bytes json o.root.toList noInlineAddrs limits frontOpts)
-      else if o.certifiedWordPrimsOnly then
-        IO.ofExcept (Driver.frontCertified bytes json o.root.toList noInlineAddrs limits frontOpts)
-      else
-        IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts)
-      pure (f, some text.toUTF8)
-    | none =>
-      let f ← if !embeddedGuesses.isEmpty then
-        IO.ofExcept (Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
-          noInlineAddrs frontOpts)
-      else if o.groundedFront then
-        IO.ofExcept (Driver.frontAutoGrounded bytes o.root.toList limits noInlineAddrs frontOpts)
-      else if o.certifiedWordPrimsOnly then
-        IO.ofExcept (Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts)
-      else
-        IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
-      pure (f, none)
+  let front ← if !embeddedGuesses.isEmpty then
+      IO.ofExcept (Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
+        noInlineAddrs frontOpts)
+    else if o.groundedFront then
+      IO.ofExcept (Driver.frontAutoGrounded bytes o.root.toList limits noInlineAddrs frontOpts)
+    else if o.certifiedWordPrimsOnly then
+      IO.ofExcept (Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts)
+    else
+      IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
+  let equationsBytes? : Option ByteArray := none
   let fir := front.userFir
   IO.println s!"front: roots {front.userNames}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
@@ -2147,6 +2129,10 @@ private def testAllowlistDigestHex : String :=
   | .ok o => o.vecMaxLanes == 32 && (certifiedPolicyError? o).isNone
   | .error _ => false
 #guard (parse ["--vec-aggr-col-ops", "abc"] {}).isOk == false
+
+-- Retired `--equations` flag and legacy second positional sidecar argument are refused.
+#guard (parse ["a.ixe", "--equations", "a.equations.json"] {}).isOk == false
+#guard (parse ["a.ixe", "a.equations.json"] {}).isOk == false
 
 end IxCC.AiurBackend.Main
 

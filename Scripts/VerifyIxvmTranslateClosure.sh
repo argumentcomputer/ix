@@ -5,7 +5,7 @@
 #
 # Runs the entire pipeline in an isolated workdir (never mutating repo
 # `.lake/build/` or tracked Lean sources):
-#   1. Export `pureVerify.ixe` + `pureVerify.eq.json` via `.lake/build/bin/ix compile --no-build`.
+#   1. Export `pureVerify.ixe` via `.lake/build/bin/ix compile --no-build`.
 #   2. Dump `IxCCTranslate.Closure.Data{,1..N}.lean`, `order.tsv`, `strs.tsv`, and `census/`
 #      using `driver-certified` `ixvm-translate` (built into `$WORKDIR/bin/` from prebuilt
 #      `.c.o.export` objects when `IxCCAiur/.lake/build/bin/ixvm-translate` is absent).
@@ -37,7 +37,6 @@
 #                            auto-defaults to IxCCAiur.Frontend.Schedule in frontend mode)
 #   --mode ixvm|frontend     Gate mode (default: auto-detected from --root)
 #   --ixe PATH               Reuse an existing exported .ixe closure instead of running ix compile
-#   --equations PATH         Reuse an existing .eq.json sidecar (requires --ixe)
 #   --hb HEARTBEATS          Per-command maxHeartbeats in All.lean (default: 1000000)
 #   --parts N                Number of Data parts (default: 12)
 #   --jobs N                 Parallel jobs for Data*.lean / C compilation (default: 12)
@@ -58,7 +57,6 @@ ROOT="IxCCAiur.IxVM.verify"
 ROOT_MOD=""
 MODE=""
 PRE_IXE=""
-PRE_EQ=""
 HB=1000000
 PARTS=12
 JOBS=12
@@ -83,8 +81,6 @@ while [ $# -gt 0 ]; do
       MODE="$2"; shift 2 ;;
     --ixe)
       PRE_IXE="$2"; shift 2 ;;
-    --equations)
-      PRE_EQ="$2"; shift 2 ;;
     --hb)
       HB="$2"; shift 2 ;;
     --parts)
@@ -215,7 +211,6 @@ done
 
 OVERLAY_LEAN_PATH="${WORKDIR}/lib/lean:${BASE_LEAN_PATH}"
 IXE="${WORKDIR}/pureVerify.ixe"
-EQ="${WORKDIR}/pureVerify.eq.json"
 STUB="${WORKDIR}/ExportRoot.lean"
 
 clang_compile() {
@@ -237,13 +232,12 @@ echo "workdir: ${WORKDIR}"
 echo "root:    ${ROOT} (module ${ROOT_MOD})"
 
 # ---------------------------------------------------------------------------
-# Stage 1: Export pureVerify.ixe + pureVerify.eq.json (read-only LEAN_PATH)
+# Stage 1: Export pureVerify.ixe (read-only LEAN_PATH)
 # ---------------------------------------------------------------------------
 T0="$(date +%s)"
-if [ -n "${PRE_IXE}" ] && [ -n "${PRE_EQ}" ]; then
-  echo "[1/6] Reusing pre-exported closure ${PRE_IXE} and ${PRE_EQ}..."
+if [ -n "${PRE_IXE}" ]; then
+  echo "[1/6] Reusing pre-exported closure ${PRE_IXE}..."
   cp "${PRE_IXE}" "${IXE}"
-  cp "${PRE_EQ}" "${EQ}"
 else
   printf 'import %s\n' "${ROOT_MOD}" > "${STUB}"
   echo "[1/6] Exporting ${ROOT} closure via ix compile --no-build..."
@@ -251,11 +245,10 @@ else
     --consts "${ROOT}" \
     --equations --word-equations \
     --out "${IXE}" \
-    --equations-out "${EQ}" \
     > "${WORKDIR}/logs/export.out" 2>&1
 fi
 T1="$(date +%s)"
-echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe, $(du -sh "${EQ}" | cut -f1) .eq.json)"
+echo "      done in $((T1 - T0))s ($(du -sh "${IXE}" | cut -f1) .ixe)"
 
 # ---------------------------------------------------------------------------
 # Stage 2: Build/locate ixvm-translate (in $WORKDIR/bin) and dump closure data
@@ -279,7 +272,7 @@ LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" \
 
 IXCC_AIUR_RSP="${REPO_ROOT}/IxCCAiur/.lake/build/bin/ixcc-aiur.rsp"
 DUMP_ARGS=(
-  --ixe "${IXE}" --equations "${EQ}" --root "${ROOT}"
+  --ixe "${IXE}" --root "${ROOT}"
   --all --out "${WORKDIR}/src/IxCCTranslate/Closure/Data.lean"
   --parts "${PARTS}" --module IxCCTranslate.Closure.Data --ns IxccAll
   --order "${WORKDIR}/data/order.tsv"
@@ -551,7 +544,7 @@ PY
       BUILD_CHECK_RC=$?
     fi
     if [ "${BUILD_CHECK_RC}" = 0 ]; then
-      "${WORKDIR}/bin/ixvm-translate-check-all" "${IXE}" "${EQ}" "${ROOT}" \
+      "${WORKDIR}/bin/ixvm-translate-check-all" "${IXE}" "${ROOT}" \
         >> "${WORKDIR}/logs/checkall.out" 2>&1
       RC_CHECK=$?
     else
@@ -560,7 +553,7 @@ PY
   else
     LEAN_PATH="${OVERLAY_LEAN_PATH}" "${LEAN_BIN}" --run \
       "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lean" \
-      "${IXE}" "${EQ}" "${ROOT}" \
+      "${IXE}" "${ROOT}" \
       > "${WORKDIR}/logs/checkall.out" 2>&1
     RC_CHECK=$?
   fi

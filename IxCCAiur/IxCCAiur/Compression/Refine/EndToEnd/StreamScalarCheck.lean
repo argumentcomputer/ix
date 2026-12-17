@@ -30,7 +30,7 @@ structure Layout where
 
 def pinned : Layout :=
   ⟨254, ⟨.src 461, 0, 0, 0, []⟩, ⟨.src 462, 1, 2, 0, [.shared, .shared]⟩,
-    ⟨.src 9351, 0, 0, 0, []⟩, ⟨.src 9352, 1, 0, 0, []⟩, "l103780", "l103781"⟩
+    ⟨.src 9354, 0, 0, 0, []⟩, ⟨.src 9355, 1, 0, 0, []⟩, "l103780", "l103781"⟩
 
 def index (P : Program) (c : CtorInfo) : Nat :=
   P.ctors.findIdx (fun e => e.key == c.key)

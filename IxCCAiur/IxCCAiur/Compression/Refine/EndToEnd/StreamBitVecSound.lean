@@ -58,7 +58,7 @@ theorem core775 (hash : StreamHashCalls.Hash P) (h : check775 P cert plan fns = 
     obtain ⟨r1, _, h1, ps⟩ := paramsCons ps
     obtain ⟨r2, _, h2, ps⟩ := paramsCons ps
     rw [h1, h2, List.map_eq_nil_iff.mp ps] at h0
-    let L : BoolOutLayout P cert (.enum 9350) :=
+    let L : BoolOutLayout P cert (.enum 9353) :=
       .ofEnum cf ct (index P cf) (index P ct) ef et hem (by simp) (by simp) hef het hkf hkt haf hat
     refine Core.bitVecUlt (wNm := "l93817") (lNm := "l93818") (rNm := "l93819")
       (asFieldNat := false) (pins_of_check pins) hf h0 (Driver.firCodeEq_eq body)

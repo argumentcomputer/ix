@@ -385,8 +385,8 @@ def writeShrink (dir : System.FilePath) (d : Nat) (rounds : Nat := 64) (steps : 
     (stem : String := s!"tree-{d}") : IO Unit := do
   let (e, main) := treeEnv (← loadBase) d
   let bs := bytes e
-  let json := sidecar [("main", main)]
-  let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bs [s!"main={main}"]).mapError (·.render))
+  let json := Src.Hints.toK1Json inp.hints
   let cfg := Recheck.Config.forInput {} inp
   let base ← IO.ofExcept (baseCert inp cfg)
   let cert : Recheck.Cert :=
@@ -408,18 +408,16 @@ sidecar with `N` empty equation entries), or `tags N` (`tree 4` with a
 certificate whose annotation has one more term of `N` tags). The honest
 certificate is Stage A's. -/
 def wideInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × ByteArray) := do
-  let honest := fun (e : Env) (main : Addr) (json : Lean.Json) => do
+  let honest := fun (e : Env) (main : Addr) => do
     let bs := bytes e
-    let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
+    let inp ← IO.ofExcept ((Recheck.ingressAuto bs [s!"main={main}"]).mapError (·.render))
     let cert ← IO.ofExcept (baseCert inp (Recheck.Config.forInput {} inp))
-    let _ := main
-    pure (bs, json, cert)
+    pure (bs, Src.Hints.toK1Json inp.hints, cert)
   match kind with
   | "tree" | "many" =>
     let env0 ← loadBase
     let (e, main) := if kind == "tree" then treeEnv env0 n else manyEnv env0 n
-    let json := sidecar [("main", main)]
-    let (bs, json, cert) ← honest e main json
+    let (bs, json, cert) ← honest e main
     return (bs, json, cert.toBytes)
   | "roots" =>
     let (e, main) := deepAppEnv (← loadBase) 4
@@ -433,7 +431,7 @@ def wideInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × ByteArra
     return (bytes e, json, ByteArray.empty)
   | _ =>
     let (e, main) := treeEnv (← loadBase) 4
-    let (bs, json, cert) ← honest e main (sidecar [("main", main)])
+    let (bs, json, cert) ← honest e main
     let key := (cert.relevance.nodes.head?.map (·.1)).getD (.value 0)
     let wide : Recheck.Cert := { cert with relevance := { cert.relevance with
       nodes := cert.relevance.nodes ++ [(key, List.replicate n (.arg .rel))] } }
@@ -475,10 +473,13 @@ def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json
     s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimFile cfg bs json claim claim.policy.stdRoute certBytes).isOk}",
     s!"Ring0Sip.verifyBytes {word (sip.verifyBytes bs json)}"]
   IO.FS.writeBinFile (dir / "c.ixe") bs
-  IO.FS.writeFile (dir / "c.json") json.compress
   IO.FS.writeBinFile (dir / "c.cert") certBytes
-  let o ← IO.ofExcept (IxCC.Cli.parse ["check-cert", (dir / "c.ixe").toString, "--equations",
-    (dir / "c.json").toString, "--cert", (dir / "c.cert").toString])
+  let rootArgs : List String := match Src.Hints.ofK1Json json with
+    | .ok h => (h.roots.foldl (init := Array.mkEmpty (h.roots.size * 2)) fun acc (a, n?) =>
+        acc.push "--root" |>.push (match n? with | some n => s!"{n}={a}" | none => toString a)).toList
+    | .error _ => []
+  let o ← IO.ofExcept (IxCC.Cli.parse (["check-cert", (dir / "c.ixe").toString] ++ rootArgs ++
+    ["--cert", (dir / "c.cert").toString]))
   let cc ← match ← (IxCC.Cli.execute o).run with
     | .ok () => pure "accepted"
     | .error e => pure s!"refused ({e.stage.name}: {e.code})"
@@ -609,9 +610,16 @@ def entryPoints (dir : System.FilePath) (label : String) (bs : ByteArray) (json 
       let run := match Recheck.run cfg P cert with
         | .ok _ => "accepted"
         | .error e => s!"refused ({e.stage.name}: {e.code}: {e.message.take 60})"
+      let rootSpecs := inp.hints.roots.toList.map fun (a, n?) =>
+        match n? with | some n => s!"{n}={a}" | none => toString a
+      let rootArgs := rootSpecs.flatMap (["--root", ·])
+      let certCli ← match Recheck.ingressAuto bs rootSpecs with
+        | .ok inpCli => match mkCert inpCli (Recheck.Config.forInput {} inpCli) with
+          | .ok c => pure c
+          | .error _ => pure cert
+        | .error _ => pure cert
       IO.FS.writeBinFile (dir / "c.ixe") bs
-      IO.FS.writeFile (dir / "c.json") json.pretty
-      let cc ← match ← checkCert dir cert [] with
+      let cc ← match ← checkCert dir rootArgs certCli [] with
         | .ok () => pure "accepted"
         | .error e => pure s!"refused ({e.stage.name}: {e.code})"
       pure [s!"verifyProgram {word (verifyProgramFile cfg P claim claim.policy.stdRoute certBytes)}",
@@ -1106,8 +1114,8 @@ verifier but for the claim's hash), as bytes, sidecar and certificate. -/
 def honestTree9 : IO (ByteArray × Lean.Json × Recheck.Cert) := do
   let (e, main) := treeEnv (← loadBase) 9
   let bs := bytes e
-  let json := sidecar [("main", main)]
-  let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingressAuto bs [s!"main={main}"]).mapError (·.render))
+  let json := Src.Hints.toK1Json inp.hints
   let cert ← IO.ofExcept ((Recheck.produce (Recheck.Config.forInput {} inp) inp).mapError (·.render))
   return (bs, json, cert)
 

@@ -82,11 +82,11 @@ structure Config where
 
 /-! ## The frontend front and unfused link -/
 
-/-- Certified front for `cfg.rootName` on closure bytes and equation hints, with front inputs `ci`
+/-- Certified auto-hints front for `cfg.rootName` on closure bytes, with front inputs `ci`
 (`Driver.certifiedFrontInputs (some sched) { dictSpecFirst := true }`). -/
-def front (cfg : Config) (bytes : ByteArray) (equations : Lean.Json)
+def front (cfg : Config) (bytes : ByteArray)
     (ci : Driver.CertifiedFrontInputs) : Except String Driver.Front :=
-  Driver.frontCertified bytes equations [cfg.rootName] ci.noInlineAddrs ci.limits ci.frontOpts
+  Driver.frontAutoCertified bytes [cfg.rootName] ci.limits ci.noInlineAddrs ci.frontOpts
 
 /-- Unfused certified frontend link on the front `fr`: `inlineFuse := false`, `constFold := false`,
 `streamElim := false`, `certifiedLink := true`, `paramsEntry := true`, parameterized by

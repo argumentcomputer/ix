@@ -17,6 +17,6 @@ def main (args : List String) : IO UInt32 := do
   let mode := if uncertified then "driver-uncertified" else "driver-certified"
   IO.eprintln s!"front: start ({mode}, root={root})"
   let (p, named) ←
-    if uncertified then Translate.frontOfFiles o.ixe o.eq o.root
-    else Translate.frontCertifiedOfFiles o.ixe o.eq o.root
+    if uncertified then Translate.frontAutoOfFiles o.ixe o.root
+    else Translate.frontAutoCertifiedOfFiles o.ixe o.root
   IxCC.Translate.Dump.runOn o p named

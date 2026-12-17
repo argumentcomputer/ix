@@ -528,16 +528,10 @@ private def Tests.Cli.testKernelLimits : IO Unit := do
     IO.FS.removeDirAll dir
 
 /-- `ix compile`'s equations on a file with a structurally recursive, a
-well-founded and a mutual definition, reached from a non-recursive root: the
-associations it writes are the same for the anonymous and named compiles,
-list each local definition with its `eq_def` and no failure, and the named
-artifact resolves every theorem. They are the default for a selected closure:
-without `--equations` the compile writes the same associations and, since
-`eqLog`'s `omega` termination proof is a theorem, no word equation (the
-`theorems` list is empty); `--no-word-equations` keeps the associations;
-`--no-equations` writes none and refuses `--equations-out`; each flag and its
-`--no-` form together, and `--word-equations` with `--no-equations`, are
-refused. -/
+well-founded and a mutual definition, reached from a non-recursive root:
+realized `eq_def` unfolding theorems are embedded directly into the `.ixe`
+closure (with no `.equations.json` sidecar written, and retired `--equations-out`
+refused), and are on by default for a selected closure. -/
 private def Tests.Cli.testCompileEquations : IO Unit := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
   IO.FS.withTempDir fun dir => do
@@ -552,67 +546,56 @@ private def Tests.Cli.testCompileEquations : IO Unit := do
     let run (out : String) (flags : Array String) : IO IO.Process.Output :=
       IO.Process.output { cmd := ix.toString, args := #["compile", source.toString,
         "--no-build", "--consts", "eqEntry", "--out", (dir / s!"{out}.ixe").toString] ++ flags }
-    let compile (out : String) (flags : Array String) : IO (Lean.Json × ByteArray) := do
-      let json := dir / s!"{out}.json"
-      let result ← run out (#["--equations-out", json.toString] ++ flags)
+    let compile (out : String) (flags : Array String) : IO ByteArray := do
+      let result ← run out flags
       unless result.exitCode == 0 do
         throw <| IO.userError s!"compile {flags} failed:\n{result.stdout}\n{result.stderr}"
-      return (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile json)),
-        ← IO.FS.readBinFile (dir / s!"{out}.ixe"))
-    let (anonJson, anonBytes) ← compile "anon" #["--equations", "--anon"]
-    let (namedJson, _) ← compile "named" #["--equations"]
-    unless anonJson == namedJson do
-      throw <| IO.userError "compile --equations: the anonymous and named associations differ"
-    let rows ← IO.ofExcept (namedJson.getObjValAs? (Array Lean.Json) "equations")
-    let pairs := rows.toList.filterMap fun row =>
-      match row.getObjValAs? String "definition", row.getObjValAs? String "equation" with
-      | .ok d, .ok e => some (d, e)
-      | _, _ => none
-    let failures ← IO.ofExcept (namedJson.getObjValAs? (Array Lean.Json) "failures")
+      if ← (dir / s!"{out}.ixe.equations.json").pathExists then
+        throw <| IO.userError s!"compile {flags} unexpectedly wrote a .equations.json sidecar"
+      IO.FS.readBinFile (dir / s!"{out}.ixe")
+    let anonBytes ← compile "anon" #["--equations", "--anon"]
+    let namedBytes ← compile "named" #["--equations"]
+    let anon ← IO.ofExcept (Ixon.deEnv anonBytes)
+    let named ← IO.ofExcept (Ixon.deEnv namedBytes)
+    unless anon.named.isEmpty do
+      throw <| IO.userError "compile --equations --anon: names in the anonymous artifact"
+    unless anon.consts.size == named.consts.size do
+      throw <| IO.userError s!"compile --equations: anon consts ({anon.consts.size}) != named ({named.consts.size})"
     for d in ["eqLen", "eqLog", "eqEven", "eqOdd"] do
-      unless pairs.contains (d, s!"{d}.eq_def") do
-        throw <| IO.userError s!"compile --equations: no association for {d}: {namedJson.compress}"
       let addrArgs := #["env", "addr", "--ixe", (dir / "named.ixe").toString, s!"{d}.eq_def"]
       let addr ← IO.Process.output { cmd := ix.toString, args := addrArgs }
       unless addr.exitCode == 0 && addr.stdout.trimAscii.toString.length == 64 do
         throw <| IO.userError s!"env addr {d}.eq_def in the named artifact: {addr.stdout}{addr.stderr}"
-    if pairs.any (·.1 == "eqEntry") || !failures.isEmpty then
-      throw <| IO.userError s!"compile --equations: unexpected association or failure: {namedJson.compress}"
-    let anon ← IO.ofExcept (Ixon.deEnv anonBytes)
-    unless anon.named.isEmpty do
-      throw <| IO.userError "compile --equations --anon: names in the anonymous artifact"
-    -- Default compile embeds equations into `.ixe` without writing a `<out>.equations.json` sidecar.
-    let noSidecar ← run "no-sidecar" #[]
-    if noSidecar.exitCode != 0 || (← (dir / "no-sidecar.ixe.equations.json").pathExists) then
-      throw <| IO.userError s!"compile without --equations-out: exit {noSidecar.exitCode} or unexpected .equations.json written"
-    -- The default for a selected closure: the same associations, no word equation (the omega
-    -- proof that reaches word operations is a theorem).
-    let (defaultJson, defaultBytes) ← compile "default" #[]
-    let noSidecarBytes ← IO.FS.readBinFile (dir / "no-sidecar.ixe")
-    unless noSidecarBytes == defaultBytes do
-      throw <| IO.userError "compile without --equations-out produced different .ixe bytes"
-    let (explicitJson, explicitBytes) ← compile "explicit" #["--equations", "--word-equations"]
-    unless defaultJson == namedJson && explicitJson == namedJson && defaultBytes == explicitBytes do
-      throw <| IO.userError s!"compile without flags differs from --equations: {defaultJson.compress}"
-    unless (defaultJson.getObjValAs? (Array Lean.Json) "theorems").toOption.map (·.size) == some 0 do
-      throw <| IO.userError s!"compile: a word equation for an omega proof: {defaultJson.compress}"
-    let (noWordsJson, _) ← compile "no-words" #["--no-word-equations"]
-    unless noWordsJson == namedJson do
-      throw <| IO.userError s!"compile --no-word-equations changed the associations: {noWordsJson.compress}"
-    let off ← run "off" #["--no-equations"]
-    if off.exitCode != 0 || (← (dir / "off.ixe.equations.json").pathExists) then
-      throw <| IO.userError s!"compile --no-equations: exit {off.exitCode} or an equations file written"
-    for (flags, what) in [(#["--no-equations", "--equations-out", (dir / "x.json").toString],
-          "--equations-out with --no-equations"),
+    let entryEq ← IO.Process.output { cmd := ix.toString, args := #["env", "addr", "--ixe",
+      (dir / "named.ixe").toString, "eqEntry.eq_def"] }
+    if entryEq.exitCode == 0 then
+      throw <| IO.userError "compile --equations: unexpected eqEntry.eq_def in named artifact"
+    -- The default for a selected closure embeds the exact same unfolding theorems without
+    -- adding word equations (the omega proof that reaches word operations is a theorem).
+    let defaultBytes ← compile "default" #[]
+    let explicitBytes ← compile "explicit" #["--equations", "--word-equations"]
+    let noWordsBytes ← compile "no-words" #["--no-word-equations"]
+    unless defaultBytes == namedBytes && explicitBytes == namedBytes && noWordsBytes == namedBytes do
+      throw <| IO.userError "compile default / --equations --word-equations / --no-word-equations .ixe bytes differ"
+    let offBytes ← compile "off" #["--no-equations"]
+    let offEnv ← IO.ofExcept (Ixon.deEnv offBytes)
+    unless offEnv.consts.size < named.consts.size do
+      throw <| IO.userError s!"compile --no-equations did not omit unfolding theorems ({offEnv.consts.size} vs {named.consts.size})"
+    let offEq ← IO.Process.output { cmd := ix.toString, args := #["env", "addr", "--ixe",
+      (dir / "off.ixe").toString, "eqLen.eq_def"] }
+    if offEq.exitCode == 0 then
+      throw <| IO.userError "compile --no-equations still included eqLen.eq_def"
+    for (flags, what) in [(#["--equations-out", (dir / "x.json").toString],
+          "retired --equations-out"),
         (#["--equations", "--no-equations"], "--equations with --no-equations"),
         (#["--word-equations", "--no-word-equations"], "--word-equations with --no-word-equations"),
         (#["--word-equations", "--no-equations"], "--word-equations with --no-equations")] do
       let refused ← run "refused" flags
       if refused.exitCode == 0 || (← (dir / "refused.ixe").pathExists) then
         throw <| IO.userError s!"compile accepted {what}"
-    IO.println s!"compile: {pairs.length} associations by default and with --equations, the same \
-      for the anonymous and named compiles; no word equation for an omega proof; the --no- forms \
-      turn them off; contradictory flags refused"
+    IO.println s!"compile: unfolding theorems embedded in .ixe by default and with --equations \
+      ({named.consts.size} consts vs {offEnv.consts.size} with --no-equations); no sidecar JSON; \
+      retired --equations-out and contradictory flags refused"
 
 /-- `ix compile` automatically embeds closure-scoped `Ix.Circuit` attributes and
 Tier-2 `checked def` guess specs into unhashed Ixon §7 binary metadata without

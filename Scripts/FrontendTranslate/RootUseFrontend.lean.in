@@ -145,11 +145,11 @@ theorem frontend_link_gate_single_run_instantiated
       @ROOT@ p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
       Concl d8)
     {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
-    {bytes : ByteArray} {equations : Lean.Json}
+    {bytes : ByteArray}
     {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs}
     {fr : IxCC.AiurBackend.Driver.Front}
     {l : IxCC.AiurBackend.Driver.TypedLinked}
-    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
     (hag : IxccAll.manifest.agrees fr.levels.src = true)
     (hBind : IxCC.AiurBackend.Translate.checkTranslatorBinding fr.levels fr.input.env 0

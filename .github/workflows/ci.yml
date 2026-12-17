@@ -1993,8 +1993,7 @@ jobs:
             IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
             --consts IxCCAiur.IxVM.verify \
             --equations --word-equations \
-            --out "$tmp/pureVerify.ixe" \
-            --equations-out "$tmp/pureVerify.eq.json"
+            --out "$tmp/pureVerify.ixe"
           ixvmc_vk=$(awk '$1 == "ixvm-c" { print $3; exit }' tools/formal-aiur.keys)
           test -n "$ixvmc_vk"
           pgo_args=()
@@ -2008,7 +2007,7 @@ jobs:
           fi
           verify_pin() {
             lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur verify-ixvm-pin \
-              "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
+              "$tmp/pureVerify.ixe" \
               --certified-build --stream-elim \
               --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
               "${pgo_args[@]}" \
@@ -2026,12 +2025,11 @@ jobs:
           grep -Fx 'verify_ixvm_pin_all_ok: false' "$tmp/negative.log"
           # The shipped-link gate: every Boolean hypothesis of the pinned theorem on the PGO link.
           lean --run Scripts/CheckIxvmFirDriver.lean --package "$IX_IXVM_COMPILED_ARTIFACT" \
-            "$tmp/pureVerify.ixe" "$tmp/pureVerify.eq.json"
+            "$tmp/pureVerify.ixe"
           bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule \
             --workdir "$tmp/translate"
           # The translator binding must be about the closure the gate checked against the pin.
           cmp "$tmp/pureVerify.ixe" "$tmp/translate/pureVerify.ixe"
-          cmp "$tmp/pureVerify.eq.json" "$tmp/translate/pureVerify.eq.json"
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,
   # whose modules treat warnings as errors, its axiom-fence inventory, and
