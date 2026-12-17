@@ -1,6 +1,7 @@
 import IxCC.Exe.Cert.CellsCheck
 import IxCC.CompileClaim
 import IxCC.Recheck.Codec.Hints
+import IxCC.Recheck.Rc.CellsAsserts
 import IxCC.Shape.Codec
 import IxCC.Shape.Src.CheckT
 import IxCC.Ground.Pipeline
@@ -410,13 +411,24 @@ def checkCellsRootAndTrapFree (lib : Recheck.NatLib.Prepared) (art : CellsArtifa
       { stage := .cert, code := "ground.natlib.trapFree", message := msg }
     pure abi
 
+/-- Enforce Ixon v5 `Definition.asserts` and written ownership contracts on a replayed
+counted-cells certificate and artifact. -/
+def checkCellsGroundedAsserts (rd : Src.KernelFront.Reading) (cert : CellsGroundedCert)
+    (art : CellsArtifact) (ll : ListLayout) : Except Err Unit :=
+  match cert with
+  | .unopt c => Recheck.DefAsserts.checkCellsWithReading rd art c ll
+  | .opt c => Recheck.DefAsserts.checkOptCellsWithReading rd art c ll
+
 /-- **Self-contained grounded verifier for a shipped `.ix.cert` Mode `0x03` counted-cells ELF
 image**: requires no external `--closure` or `--equations` when embedded in the trailer, checks
 kernel admission (`ingressHints`), `NatLib.prepare`, full `runCells` / `runOptCells` replay,
-deterministic `X86.Exe.Cells.writeChecked` re-assembly, whole-image `checkTrailer`, user-root
-grounding + trap-freedom (`groundCheck` under scalar `SrcShape.certOk`, or `trapFreeKernel` +
-`groundShapeCheckSrcATB` + `groundNatEntriesT` under `SrcShape.certOkT`), `shapeRootB`, and
-`NatLib` `groundNatEntries` + shape / arity / `Bool` / root-index / non-library-root-0 gates. -/
+`CompileClaim.checkSeedClosure` (`KF-4` + committed default role table restriction + `N5` modes),
+canonical relevance (`checkCanonicalRelevance`), Ixon v5 `Definition.asserts` and written ownership
+contracts (`checkCellsGroundedAsserts`), deterministic `X86.Exe.Cells.writeChecked` re-assembly,
+whole-image `checkTrailer`, user-root grounding + trap-freedom (`groundCheck` under scalar
+`SrcShape.certOk`, or `trapFreeKernel` + `groundShapeCheckSrcATB` + `groundNatEntriesT` under
+`SrcShape.certOkT`), `shapeRootB`, and `NatLib` `groundNatEntries` + shape / arity / `Bool` /
+root-index / non-library-root-0 gates. -/
 def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -429,9 +441,9 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     { stage := .exe, code := "exe.cert.claim",
       message := "malformed CompileClaim bytes in Mode 0x03 .ix.cert" }
     (CompileClaim.ofClaimBytes payload.claimBytes)
-  let () ← requireB claim.checkWellFormed
+  let () ← requireB (claim.checkWellFormed && decide (claim.policy = .plainRc))
     { stage := .exe, code := "exe.cert.claim",
-      message := "CompileClaim failed well-formedness check" }
+      message := "CompileClaim failed well-formedness or plainRc policy check" }
   let envBytes ← resolveCellsEnvBytes payload extEnv?
   let eqRaw ← resolveCellsEqBytes payload extEq?
   let hints ← Src.Hints.ofBytes eqRaw
@@ -449,6 +461,12 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     requireIsa := if payload.isaV3 then some .modern else none
   }
   let (cert, art) ← replayCellsGrounded payload.isOpt cfg lib payload.certBytes ll
+  let _ ← (CompileClaim.checkSeedClosure lib.input claim.target cert.base.table limits).mapError
+    fun e => { stage := .exe, code := "exe.cert.kf4", message := e }
+  let () ← requireB
+    (Recheck.checkCanonicalRelevance cfg lib.input cert.base.table cert.base.relevance)
+    { stage := .exe, code := "exe.cert.relevance", message := "canonical relevance check failed" }
+  let () ← checkCellsGroundedAsserts lib.input.kernel.rd cert art ll
   let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
   let input ← art.exeInput layout
   let ce ← (X86.Exe.Cells.writeChecked input).mapError fun e =>
@@ -595,6 +613,7 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   decodePayload : CellsGroundedPayload.decode payloadBytes = .ok payload
   claimDecode : CompileClaim.ofClaimBytes payload.claimBytes = some vg.claim
   claimWf : vg.claim.checkWellFormed = true
+  claimPolicy : vg.claim.policy = .plainRc
   ingress : Recheck.ingressHints envBytes hints
     (CompileClaim.selectTargetRootsH { names := payload.rootNames } hints vg.claim.target)
     limits = .ok inp0
@@ -608,6 +627,14 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
     (vg.isOpt = true ∧ ∃ c : CellsOptCert, vg.cert = .opt c ∧
       decodeCellsOpt payload.certBytes = .ok c ∧ encodeCellsOpt c = payload.certBytes ∧
       runOptCells cfg lib.input.program c lib.entries lib.nUser lib.diags ll = .ok vg.art)
+  seedClosure : CompileClaim.ClosureAccepted lib.input vg.claim.target vg.cert.base.table limits
+  seedClosureOk :
+    CompileClaim.checkSeedClosure lib.input vg.claim.target vg.cert.base.table limits =
+      .ok seedClosure
+  canonRel :
+    Recheck.checkCanonicalRelevance cfg lib.input vg.cert.base.table vg.cert.base.relevance = true
+  defAssertsOk :
+    checkCellsGroundedAsserts lib.input.kernel.rd vg.cert vg.art ll = .ok ()
   exeInput : vg.art.exeInput vg.layout = .ok vg.input
   writeChecked : X86.Exe.Cells.writeChecked vg.input = .ok ce
   trailerOk : X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true
@@ -656,7 +683,9 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
   have hcl := requireSome_ok hclM
   obtain ⟨u, hwfM, h⟩ := cellsGrounded_bind_ok h
   cases u
-  have hwf := requireB_ok hwfM
+  have hwfPol := requireB_ok hwfM
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hwfPol
+  obtain ⟨hwf, hpol⟩ := hwfPol
   obtain ⟨envBytes, -, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨eqRaw, -, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨hints, -, h⟩ := cellsGrounded_bind_ok h
@@ -668,6 +697,13 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
   obtain ⟨henv, hrole⟩ := henvRole
   obtain ⟨lib, hprep, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨⟨cert, art⟩, hrep, h⟩ := cellsGrounded_bind_ok h
+  obtain ⟨cl, hclSeedM, h⟩ := cellsGrounded_bind_ok h
+  have hclSeed := cellsGrounded_mapError_ok hclSeedM
+  obtain ⟨u, hrelM, h⟩ := cellsGrounded_bind_ok h
+  cases u
+  have hrel := requireB_ok hrelM
+  obtain ⟨u, hda, h⟩ := cellsGrounded_bind_ok h
+  cases u
   obtain ⟨input, hinp, h⟩ := cellsGrounded_bind_ok h
   obtain ⟨ce, hceM, h⟩ := cellsGrounded_bind_ok h
   have hce := cellsGrounded_mapError_ok hceM
@@ -753,11 +789,16 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
     decodePayload := hdec
     claimDecode := hcl
     claimWf := hwf
+    claimPolicy := hpol
     ingress := hing
     envRoot := henv
     roleTable := hrole
     prepare := hprep
     replay := replayCellsGrounded_parts hrep
+    seedClosure := cl
+    seedClosureOk := hclSeed
+    canonRel := hrel
+    defAssertsOk := hda
     exeInput := hinp
     writeChecked := hce
     trailerOk := hchk
