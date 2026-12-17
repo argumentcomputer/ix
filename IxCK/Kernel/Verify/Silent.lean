@@ -147,13 +147,13 @@ theorem annotateBodySilent_false (r : (CoreFns md) (SilentM md)) (env : Env md) 
 theorem coreKnotSilent_rel (mode : CheckMode) (env : Env md) :
     ∀ fuel : Nat,
       FnsRel (silentRel (md := md)) (coreKnot mode env id fuel) (coreKnotSilent mode env false fuel)
-  | 0 => ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => rfl,
+  | 0 => ⟨fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => rfl,
       fun _ _ => rfl, fun _ _ => rfl⟩
   | fuel + 1 => by
     have ih := coreKnotSilent_rel mode env fuel
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-    · intro d e
-      have hp := (whnfCoreBody mode (pairFns _ _ ih) env d e).property
+    · intro c d e
+      have hp := (whnfCoreBody mode (pairFns _ _ ih) env c d e).property
       rwa [whnfCoreBody_fst_proj, whnfCoreBody_snd_proj] at hp
     · intro d e
       have hp := (whnfBody (pairFns _ _ ih) env d e).property
@@ -198,9 +198,10 @@ theorem coreKnotSilent_inferIO_indep (mode : CheckMode) (env : Env md) (pre : Bo
     (coreKnotSilent mode env pre F).inferIO = (coreKnotSilent mode env false F).inferIO := by
   cases F <;> rfl
 
-theorem toSilent_whnfCore (mode : CheckMode) (env : Env md) (F d : Nat) (e : Expr md) :
-    toSilent (whnfCore mode env F d e) = whnfCoreSilent mode env F d e :=
-  (coreKnotSilent_rel mode env F).1 d e
+theorem toSilent_whnfCore (mode : CheckMode) (env : Env md) (F d : Nat) (e : Expr md)
+    (c : Bool := false) :
+    toSilent (whnfCore mode env F d e c) = whnfCoreSilent mode env F d e c :=
+  (coreKnotSilent_rel mode env F).1 c d e
 
 theorem toSilent_whnf (mode : CheckMode) (env : Env md) (F d : Nat) (e : Expr md) :
     toSilent (whnf mode env F d e) = whnfSilent mode env F d e :=

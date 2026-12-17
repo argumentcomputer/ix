@@ -24,9 +24,11 @@ variable (mode : CheckMode)
 def pureFns (env : Env md) : Nat → (CoreFns md) (CheckM md) :=
   coreKnot mode env id
 
-/-- Head normalization without delta (fueled). -/
-def whnfCore (env : Env md) (fuel depth : Nat) (e : Expr md) : CheckM md (Expr md) :=
-  (pureFns mode env fuel).whnfCore depth e
+/-- Head normalization without delta (fueled); `cheap` is the official
+kernel's `cheap_proj` (`whnfCoreBody`), off by default. -/
+def whnfCore (env : Env md) (fuel depth : Nat) (e : Expr md) (cheap : Bool := false) :
+    CheckM md (Expr md) :=
+  (pureFns mode env fuel).whnfCore cheap depth e
 
 /-- The full reduction loop (fueled). -/
 def whnf (env : Env md) (fuel depth : Nat) (e : Expr md) : CheckM md (Expr md) :=

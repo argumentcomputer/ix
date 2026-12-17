@@ -1075,6 +1075,11 @@ are M2 changes that arrive with their proofs, because they are ports of proved c
 leaves the `ixvm-c` and `ixvm-a` pin gates red until K6. K5 is part of M3. K6 is rotation A1,
 now including `ixvm-a` and `aggregation-a`.
 
+**Approved by the owner, 2026-12-17, with this order.** The port from con-leche comes first
+and is finished before anything else: W9 stages K0 to K3, and K4 if the counters decide for
+it. The fidelity theorems (W1's targets and W9 K5) and the recursion assumption
+`ChildKnowledgeAfter` (W2, W8) are not started until the port is complete.
+
 ## 7. Pins and rotations
 
 Rotations are long, memory-heavy runs and were not attempted on the machine this plan was

@@ -14,7 +14,7 @@ statement below is about `denote`, `Env.find?` and the literal-support
 guard — no typing judgment, no `EnvTT` field beyond level insensitivity.  Both
 lanes need them: the TT lane at its string-literal inference clause, the
 `IxCK/Kernel/SetR/*` bridge at R7/R16 (`Red.strLitCtor`'s `denoteClosed` side
-condition) and at `defeqStep`'s two string-expansion cases.
+condition) and at `defeqStuck`'s two string-expansion cases.
 
 The `EnvTT`-shaped specializations stay where their consumers are
 (`denote_const_nolevels`, `denote_nilTerm`, `denote_consTerm`,
@@ -243,7 +243,7 @@ theorem denote_strLitListV {env : Env md} {cval : TConstVal md} (φ : LevelParam
       denote_natLit, if_pos hnat, ih, substFn_nil]
 
 /-- **A string literal's constructor form denotes to the literal.**
-The fact R7/R16 (`Red.strLitCtor`) and `defeqStep`'s two string
+The fact R7/R16 (`Red.strLitCtor`) and `defeqStuck`'s two string
 expansions all consume. -/
 theorem denote_strLitToConstructorV {env : Env md} {cval : TConstVal md}
     (φ : LevelParam → Nat) (hg : strLitSupported env = true) (d : Nat)

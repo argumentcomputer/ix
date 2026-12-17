@@ -144,7 +144,7 @@ theorem coreKnot_sim (mode : CheckMode) (hE : EnvRelG P f L env env') :
   | 0 => CoreSim.zero mode env env'
   | F + 1 =>
     have ih := coreKnot_sim mode hE F
-    { whnfCore := fun d _ he => whnfCoreBody_sim mode hE ih d he
+    { whnfCore := fun c d _ he => whnfCoreBody_sim mode hE ih c d he
       whnf := fun d _ he => whnfBody_sim hE ih d he
       infer := fun d _ he => inferBody_sim mode hE ih d he
       defeq := fun d _ _ ha hb => defeqBody_sim mode hE ih d ha hb

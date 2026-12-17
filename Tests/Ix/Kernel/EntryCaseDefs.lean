@@ -350,6 +350,54 @@ case by Géran's sublevels (`IxCK/Kernel/LevelGeran.lean`).
 theorem levelCanon.{w, x} {a b : {_f : (K : Type w) → (P : Sort x) → P // True}} (h : a = b) :
     a = b := h
 
+/-! Projections of an expensive structure, differing only in an
+argument: `.re` unfolds on both sides to a projection of `S u` and of
+`S ()`. Definitional equality head-normalizes with the official kernel's
+`cheap_proj` mode, which leaves both projections stuck at `S _`, and lazy
+delta then compares the arguments of `S`. Reducing either structure with
+the full `whnf` evaluates `S`, Θ(2^17) steps, beyond the reduction loop's
+fuel. -/
+namespace ProjCheap
+
+structure C where
+  re : Nat
+  im : Nat
+
+def N : Nat := 2 ^ 17
+
+def S (_ : Unit) : C := (List.range N).foldr (fun i acc => ⟨i + acc.re, 0⟩) ⟨0, 0⟩
+
+def u : Unit := ()
+
+theorem projCheapStruct : (S u).re = (S ()).re := rfl
+
+end ProjCheap
+
+/-! Same-slot projections whose scrutinees differ only in the field the
+projection does not select. The official kernel's
+`lazy_delta_proj_reduction` unfolds `P` and `Q`, projects both constructor
+applications and compares `0 =?= 0`; comparing the whole scrutinees
+reaches `slow 100000 =?= slow 100001`, an unfolding chain beyond the
+lazy-delta loop's fuel. `Q` spells its first field `Nat.zero` so that it is
+not α-equivalent to `P`: content addressing would identify the two, and the
+lazy-delta step's same-head argument comparison would then compare
+`slow 100000 =?= slow 100001` before any projection. -/
+namespace ProjLazy
+
+def loop : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => loop n (acc + 1)
+
+def slow (n : Nat) : Nat := loop n 0
+
+def P (a : Nat) : Nat × Nat := (0, a)
+
+def Q (a : Nat) : Nat × Nat := (Nat.zero, a)
+
+theorem projLazyStruct : (P (slow 100000)).1 = (Q (slow 100001)).1 := rfl
+
+end ProjLazy
+
 /-! ## Refused -/
 
 /-- An axiom other than the pinned standard ones. -/
