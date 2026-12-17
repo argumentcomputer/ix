@@ -1948,14 +1948,14 @@ def constTriePick (c : Nat) : ConstTrie → ConstTrie
     | _ => c3
   | t => t
 
-/-- Descend up to 6 radix-4 levels in `ConstTrie` using only `(w0, t)` (`2` input words vs `17`). -/
+/-- Descend up to 8 radix-4 levels in `ConstTrie` using only `(w0, t)` (`2` input words vs `17`). -/
 def constTrieLookupAux (w0 : Nat) (t : ConstTrie) : ConstTrie :=
   let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
   let t4 := constTriePick c0.c3 (constTriePick c0.c2 (constTriePick c0.c1 (constTriePick c0.c0 t)))
   match t4 with
   | .branch .. =>
     let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
-    constTriePick c1.c1 (constTriePick c1.c0 t4)
+    constTriePick c1.c3 (constTriePick c1.c2 (constTriePick c1.c1 (constTriePick c1.c0 t4)))
   | _ => t4
 
 /-- Leaf/bucket terminal check for `constTrieLookup`. -/
@@ -1975,7 +1975,7 @@ def constTrieLookup (t : ConstTrie) (k : DigestWords) : Option LoadedConst :=
   | .branch .. => constTrieLookupLeaf (constTrieLookupAux k.w0 t) k
   | _ => constTrieLookupLeaf t k
 
-/-- Split two distinct `ConstTrie` leaves along remaining countdown `rem` (`≤ 6`). -/
+/-- Split two distinct `ConstTrie` leaves along remaining countdown `rem` (`≤ 8`). -/
 def constTrieSplitLeaf (rk erk : RadixKey) (v ev : LoadedConst) (leafNew leafOld : ConstTrie) :
     Nat → ConstTrie
   | 0 =>
@@ -2056,7 +2056,7 @@ def constTrieInsertAux (rk : RadixKey) (v : LoadedConst) : Nat → ConstTrie →
 def constTrieInsert (t : ConstTrie) (k : DigestWords) (v : LoadedConst) : ConstTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux (mkRadixKey k) v 6 t
+  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux (mkRadixKey k) v 8 t
 
 /-- Collision bucket for `RecsTrie` (`indProjAddr ↦ List LoadedConst`). -/
 inductive RecsBucket where

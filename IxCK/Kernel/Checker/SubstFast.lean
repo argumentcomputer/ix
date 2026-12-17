@@ -102,10 +102,21 @@ def exprMetaFO : Expr md → ExprMeta
     let ms := exprMetaFO sub
     ⟨ms.bvarBound, ms.fvarBound, true, ms.hasLet⟩
 
-/-- Pure 1-argument loose-`bvar` upper bound (`Expr.bvarBound`), backed by
-single-pass pointer-memoized `exprMetaFO`. -/
-@[inline] def bvarBoundFO (e : Expr md) : Nat :=
-  (exprMetaFO e).bvarBound
+/-- Pure 1-argument loose-`bvar` upper bound (`Expr.bvarBound`), memoizable by
+heap pointer in Formal Aiur. Returns `0` in O(1) on `.fvar` without descending
+into the type annotation. -/
+def bvarBoundFO : Expr md → Nat
+  | .bvar i => i + 1
+  | .fvar _ _ => 0
+  | .sort _ => 0
+  | .const _ _ => 0
+  | .lit _ => 0
+  | .app f a => natMaxFO (bvarBoundFO f) (bvarBoundFO a)
+  | .lam ty body _ => natMaxFO (bvarBoundFO ty) (bvarBoundFO body - 1)
+  | .forallE ty body _ => natMaxFO (bvarBoundFO ty) (bvarBoundFO body - 1)
+  | .letE ty val body _ =>
+    natMaxFO (natMaxFO (bvarBoundFO ty) (bvarBoundFO val)) (bvarBoundFO body - 1)
+  | .proj _ _ sub => bvarBoundFO sub
 
 /-- First-order `Expr.looseBVarsBounded` backed by memoized `bvarBoundFO`
 (zero-`sub_borrow_56` `Nat.beq _ 0` fast path when `k = 0`). -/
@@ -136,6 +147,25 @@ def hasLooseBVarFO (i : Nat) (e : Expr md) : Bool :=
 type annotations), backed by single-pass pointer-memoized `exprMetaFO`. -/
 @[inline] def fvarBoundFO (e : Expr md) : Nat :=
   (exprMetaFO e).fvarBound
+
+/-- Guarded first-order query: whether `e` contains `.fvar d _` (not descending
+into `.fvar` type annotations, matching `Expr.abstract1`). O(1) skip whenever
+`fvarBoundFO e ≤ d`. -/
+def hasFVarExactFO (d : Nat) (e : Expr md) : Bool :=
+  if Nat.ble (fvarBoundFO e) d then false
+  else
+    match e with
+    | .bvar _ => false
+    | .fvar idx _ => Nat.beq idx d
+    | .sort _ => false
+    | .const _ _ => false
+    | .lit _ => false
+    | .app f a => hasFVarExactFO d f || hasFVarExactFO d a
+    | .lam ty body _ => hasFVarExactFO d ty || hasFVarExactFO d body
+    | .forallE ty body _ => hasFVarExactFO d ty || hasFVarExactFO d body
+    | .letE ty val body _ =>
+      hasFVarExactFO d ty || hasFVarExactFO d val || hasFVarExactFO d body
+    | .proj _ _ sub => hasFVarExactFO d sub
 
 /-- First-order `Expr.hasFvar` backed by memoized `fvarBoundFO`. -/
 @[inline] def hasFvarFO (e : Expr md) : Bool :=
@@ -285,12 +315,40 @@ def mkBvarCold (i : Nat) : Expr md := .bvar i
 lookups never pay for `check_u56` (`d + rem`) or an `Expr` heap store. -/
 def mkBvarAddCold (d rem : Nat) : Expr md := .bvar (d + rem)
 
+/-- Lower every loose `bvar i` with `i ≥ c` by `1` (pure 2-arg `(c, e)` walk,
+independent of any replacement term for cross-call memoization). -/
+def lowerLooseBVars1GoFO (c : Nat) (e : Expr md) : Expr md :=
+  if Nat.ble (bvarBoundFO e) c then e
+  else
+    match e with
+    | .bvar i => mkBvarCold (i - 1)
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a =>
+      .app (lowerLooseBVars1GoFO c f) (lowerLooseBVars1GoFO c a)
+    | .lam ty body m =>
+      let c1 := c + 1
+      .lam (lowerLooseBVars1GoFO c ty) (lowerLooseBVars1GoFO c1 body) m
+    | .forallE ty body m =>
+      let c1 := c + 1
+      .forallE (lowerLooseBVars1GoFO c ty) (lowerLooseBVars1GoFO c1 body) m
+    | .letE ty val body lmeta =>
+      let c1 := c + 1
+      .letE (lowerLooseBVars1GoFO c ty) (lowerLooseBVars1GoFO c val)
+        (lowerLooseBVars1GoFO c1 body) lmeta
+    | .lit _ => e
+    | .proj s i sub => .proj s i (lowerLooseBVars1GoFO c sub)
+
 /-- Guarded first-order `Expr.instantiate1` at depth `d ≥ 1`: single top-of-function
-`bvarBoundFO` short-circuit with flat 1-level structural recursion (narrow chip,
-single `exprMetaFO` lookup, zero nested `if`s, zero 2-jump join points), with cold
-`.letE` outlined by `@[circuit_split_fastpath]`. -/
+`bvarBoundFO` short-circuit, `v`-independent `lowerLooseBVars1GoFO` dispatch when
+`d` does not occur loosely, and flat 1-level structural recursion, with cold `.letE`
+outlined by `@[circuit_split_fastpath]`. -/
 def instantiate1GoFO (v : Expr md) (d : Nat) (e : Expr md) : Expr md :=
-  if Nat.ble (bvarBoundFO e) d then e
+  let bb := bvarBoundFO e
+  if Nat.ble bb d then e
+  else if Nat.blt (d + 1) bb && !hasLooseBVarFO d e then
+    lowerLooseBVars1GoFO (d + 1) e
   else
     match e with
     | .bvar i => if Nat.beq i d then v else mkBvarCold (i - 1)
@@ -313,10 +371,14 @@ def instantiate1GoFO (v : Expr md) (d : Nat) (e : Expr md) : Expr md :=
     | .proj s i sub => .proj s i (instantiate1GoFO v d sub)
 
 /-- Specialized `d = 0` guarded first-order `Expr.instantiate1`: zero `d` parameter,
-zero `sub_borrow_56`, single top-of-function `bvarBoundFO` short-circuit with flat
-1-level structural recursion, with cold `.letE` outlined by `@[circuit_split_fastpath]`. -/
+`bvarBoundFO` short-circuit, `v`-independent `lowerLooseBVars1GoFO` dispatch when
+`bvar 0` does not occur loosely, and flat 1-level structural recursion, with cold
+`.letE` outlined by `@[circuit_split_fastpath]`. -/
 def instantiate1Go0FO (v : Expr md) (e : Expr md) : Expr md :=
-  if Nat.beq (bvarBoundFO e) 0 then e
+  let bb := bvarBoundFO e
+  if Nat.beq bb 0 then e
+  else if Nat.blt 1 bb && !hasLooseBVarFO 0 e then
+    lowerLooseBVars1GoFO 1 e
   else
     match e with
     | .bvar i => if Nat.beq i 0 then v else mkBvarCold (i - 1)
@@ -537,10 +599,13 @@ def instSpineFO : List (Expr md) → Nat → Expr md → Expr md
 
 /-! ## Guarded structurally-recursive abstraction -/
 
-/-- Guarded first-order `Expr.abstract1`: single top-of-function `fvarBoundFO`
-short-circuit with flat 1-level structural recursion. -/
+/-- Guarded first-order `Expr.abstract1`: top-of-function `fvarBoundFO` short-circuit,
+exact-`fvar` skip via `hasFVarExactFO` when `fvarBoundFO e > d + 1`, and flat 1-level
+structural recursion. -/
 def abstract1GoFO (d : Nat) (k : Nat) (e : Expr md) : Expr md :=
-  if Nat.ble (fvarBoundFO e) d then e
+  let fb := fvarBoundFO e
+  if Nat.ble fb d then e
+  else if Nat.blt (d + 1) fb && !hasFVarExactFO d e then e
   else
     match e with
     | .bvar _ => e

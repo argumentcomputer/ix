@@ -4,6 +4,7 @@ public import IxCK.Kernel.Checker.EqFast
 public import IxCK.Kernel.Verify.KeyTrie
 public import IxCK.Kernel.Verify.SubstFast
 public import IxCK.Kernel.Verify.Utf8Nat
+import IxCK.Kernel.Verify.InstLevels
 
 public section
 
@@ -764,6 +765,18 @@ private theorem exprInstLevelParamsGoFO_eq (ks : List LevelParam) (us : List Lev
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]; simp only [Expr.instantiateLevelParams, ihs]
 
+private theorem isIdentityLevelSubstFO_imp_eq :
+    ∀ (ks : List LevelParam) (us : List Level),
+      isIdentityLevelSubstFO ks us = true → us = ks.map .param
+  | [], [], _ => rfl
+  | k :: ks, .param p :: us, h => by
+    simp only [isIdentityLevelSubstFO, Bool.and_eq_true] at h
+    rw [Nat.eq_of_beq_eq_true h.1, isIdentityLevelSubstFO_imp_eq ks us h.2]; rfl
+  | [], _ :: _, h => nomatch h
+  | _ :: _, [], h => nomatch h
+  | _ :: _, .zero :: _, h | _ :: _, .succ _ :: _, h
+  | _ :: _, .max _ _ :: _, h | _ :: _, .imax _ _ :: _, h => nomatch h
+
 @[simp] theorem exprInstLevelParamsFO_eq (ks : List LevelParam) (us : List Level) (e : Expr md) :
     exprInstLevelParamsFO ks us e = e.instantiateLevelParams ks us := by
   unfold exprInstLevelParamsFO
@@ -776,7 +789,10 @@ private theorem exprInstLevelParamsGoFO_eq (ks : List LevelParam) (us : List Lev
         (exprMaxLevelParamFO_eq_zero_iff e).mp (Nat.eq_of_beq_eq_true hp)
       exact (Expr.instantiateLevelParams_eq_self h0).symm
     · rw [if_neg hp]
-      exact exprInstLevelParamsGoFO_eq (k :: ks') us e
+      by_cases hid : isIdentityLevelSubstFO (k :: ks') us = true
+      · rw [if_pos hid, isIdentityLevelSubstFO_imp_eq _ _ hid, Expr.instantiateLevelParams_self]
+      · rw [if_neg hid]
+        exact exprInstLevelParamsGoFO_eq (k :: ks') us e
 
 @[simp] theorem exprErasePwEqFO_eq :
     ∀ (a b : Expr md), exprErasePwEqFO a b = a.erasePwEq b

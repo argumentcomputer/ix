@@ -4394,7 +4394,7 @@ private theorem step_inferIOForallTele_ext (ih : CoreFastSoundExt prim final lim
           simp only [hsu] at h
           have hw := exprAsSort?_eq_some hsu; subst hw
           have hsubs' : allBVarClosedFO (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) = true := by
-            simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
+            simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and, hsubs]
           cases hrec : inferIOForallTeleFastP prim fuel final limit (d + 1) p.body
               (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) with
           | error _ => simp only [hrec] at h; exact nomatch h
@@ -4588,7 +4588,7 @@ private theorem step_defeqTele_ext (ih : CoreFastSoundExt prim final limit env X
           | true => exact ⟨ih.defeq d true _ _ h1, h⟩
     obtain ⟨hde1, h⟩ := hdom
     have hsubs' : allBVarClosedFO (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) = true := by
-      simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
+      simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and, hsubs]
     cases h2 : defeqTeleFastP prim fuel final limit (d + 1) isForall bp.body₁ bp.body₂
         (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) with
     | error _ => simp only [h2] at h; exact nomatch h
@@ -5147,7 +5147,7 @@ private theorem step_inferForallTele_ext {prim : PrimEnable} {final : FinalTrie 
           simp only [hsu] at h
           have hw := exprAsSort?_eq_some hsu; subst hw
           have hsubs' : allBVarClosedFO (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) = true := by
-            simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
+            simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and, hsubs]
           cases hrec : inferForallTeleFastP prim fuel final limit (d + 1) p.body
               (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) with
           | error _ => simp only [hrec] at h; exact nomatch h

@@ -6363,7 +6363,7 @@ private theorem step_inferIOForallTele (ih : CoreFastSound prim final limit env 
           simp only [hsu] at h
           have hw := exprAsSort?_eq_some hsu; subst hw
           have hsubs' : allBVarClosedFO (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) = true := by
-            simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
+            simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and, hsubs]
           cases hrec : inferIOForallTeleFastP prim fuel final limit (d + 1) p.body
               (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) with
           | error _ => simp only [hrec] at h; exact nomatch h
@@ -6556,7 +6556,7 @@ private theorem step_defeqTele (ih : CoreFastSound prim final limit env fuel) :
           | true => exact ⟨ih.defeq d true _ _ h1, h⟩
     obtain ⟨hde1, h⟩ := hdom
     have hsubs' : allBVarClosedFO (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) = true := by
-      simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
+      simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and, hsubs]
     cases h2 : defeqTeleFastP prim fuel final limit (d + 1) isForall bp.body₁ bp.body₂
         (.fvar d (bp.ty₂.instantiateList fvsRev 0) :: fvsRev) with
     | error _ => simp only [h2] at h; exact nomatch h
@@ -7089,7 +7089,7 @@ private theorem step_inferForallTele {prim : PrimEnable} {final : FinalTrie md} 
           simp only [hsu] at h
           have hw := exprAsSort?_eq_some hsu; subst hw
           have hsubs' : allBVarClosedFO (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) = true := by
-            simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and, hsubs]
+            simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and, hsubs]
           cases hrec : inferForallTeleFastP prim fuel final limit (d + 1) p.body
               (.fvar d (p.ty.instantiateList fvsRev 0) :: fvsRev) with
           | error _ => simp only [hrec] at h; exact nomatch h
@@ -7279,231 +7279,431 @@ theorem inferFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat
     Rules.Infer env .full d e t :=
   (inferFast_sound_allP hag hSC hprim fuel).infer d e t h
 
+private structure AnnotSoundP (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) (fuel : Nat) : Prop where
+  annot : ∀ {pre : Bool} {d : Nat} {e e' : Expr md},
+    annotateFastP prim fuel final limit pre d e = .ok e' →
+    Rules.Annot d e e'
+  preTele : ∀ {baseDepth k : Nat} {e res : Expr md} {fvsRev : List (Expr md)},
+    fvsRev.length = k →
+    IsFvarChain baseDepth fvsRev →
+    e.fvarRange ≤ baseDepth →
+    e.bvarBound ≤ k →
+    annotatePreTeleFastP prim fuel final limit baseDepth k e fvsRev = .ok res →
+    ∃ rawOut, Rules.Annot (baseDepth + k) (e.instantiateList fvsRev 0) rawOut ∧
+      res = rawOut.abstractRange baseDepth k 0
+
+private theorem annotateFast_sound_allP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat}
+    {env : Env md} (_hag : EnvAgree final limit env) (_hSC : StoreClosed env) :
+    ∀ fuel : Nat, AnnotSoundP prim final limit fuel
+  | 0 =>
+    { annot := fun h => by unfold annotateFastP at h; exact nomatch h
+      preTele := fun _ _ _ _ h => by unfold annotatePreTeleFastP at h; exact nomatch h }
+  | fuel + 1 =>
+    let ih := annotateFast_sound_allP _hag _hSC fuel
+    { annot := fun {pre d e e'} h => by
+        unfold annotateFastP at h
+        simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
+          exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange, keyEqFO_eq,
+          instantiate1FO_eq, abstract1FO_eq, collectAppSpineAcc_nil_fn,
+          collectAppSpineAcc_nil_args] at h
+        have hskipStep {e₀ : Expr md} {k : SilentM md (Expr md)}
+            (hk : (if pre && !hasLetFO e₀ && (e₀.bvarBound == 0) &&
+                Nat.ble (fvarBoundDeep e₀) d then .ok e₀ else k) = .ok e')
+            (hfall : k = .ok e' → Rules.Annot d e₀ e') : Rules.Annot d e₀ e' := by
+          by_cases hsk : (pre && !hasLetFO e₀ && (e₀.bvarBound == 0) &&
+              Nat.ble (fvarBoundDeep e₀) d) = true
+          · rw [if_pos hsk] at hk
+            obtain rfl := SilentM.ok.inj hk
+            simp only [Bool.and_eq_true, beq_iff_eq] at hsk
+            exact annot_self_of_noLet (not_eq_true_imp_false hsk.1.1.2) hsk.1.2
+              (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hsk.2))
+          · rw [if_neg hsk] at hk
+            exact hfall hk
+        have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
+            (hk : (if Nat.blt (clampDepthFO d e₀) d then
+              match annotateFastP prim fuel final limit pre (clampDepthFO d e₀) e₀ with
+              | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
+              | .error _ => .error ()
+            else kCont) = .ok e')
+            (hfall : kCont = .ok e' → Rules.Annot d e₀ e') : Rules.Annot d e₀ e' := by
+          by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
+          · rw [if_pos hreb] at hk
+            obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
+            cases h0 : annotateFastP prim fuel final limit pre (clampDepthFO d e₀) e₀ with
+            | error _ => simp only [h0] at hk; exact nomatch hk
+            | ok r0 =>
+              simp only [h0] at hk
+              by_cases hrz : fvarBoundDeepLeFO (clampDepthFO d e₀) r0 = true
+              · rw [if_pos hrz] at hk
+                obtain rfl := SilentM.ok.inj hk
+                exact annot_lift_open_eq (Nat.le_of_lt hlt) heD
+                  (fvarsLtDeep_of_fvarBoundDeepLeFO hrz) (ih.annot h0)
+              · rw [if_neg hrz] at hk; exact nomatch hk
+          · rw [if_neg hreb] at hk
+            exact hfall hk
+        have hteleStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
+            (hk : (if pre && (e₀.bvarBound == 0) && Nat.ble (fvarBoundDeep e₀) d then
+              annotatePreTeleFastP prim fuel final limit d 0 e₀ []
+            else kCont) = .ok e')
+            (hfall : kCont = .ok e' → Rules.Annot d e₀ e') : Rules.Annot d e₀ e' := by
+          by_cases htele : (pre && (e₀.bvarBound == 0) && Nat.ble (fvarBoundDeep e₀) d) = true
+          · rw [if_pos htele] at hk
+            simp only [Bool.and_eq_true, beq_iff_eq] at htele
+            have hfv0 : e₀.fvarRange ≤ d :=
+              Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true htele.2)
+            obtain ⟨rawOut, hraw, rfl⟩ :=
+              ih.preTele (baseDepth := d) (k := 0) (fvsRev := []) rfl trivial hfv0 (by omega) hk
+            rw [Expr.instantiateList_nil, Nat.add_zero] at hraw
+            rw [abstractRange_zero]
+            exact hraw
+          · rw [if_neg htele] at hk
+            exact hfall hk
+        cases e with
+        | bvar _ => dsimp only at h; obtain rfl := SilentM.ok.inj h; exact .bvar
+        | fvar idx ty =>
+          dsimp only at h
+          by_cases hlt : idx < d
+          · rw [if_pos hlt] at h; obtain rfl := SilentM.ok.inj h; exact .fvar hlt
+          · rw [if_neg hlt] at h; exact nomatch h
+        | sort _ => dsimp only at h; obtain rfl := SilentM.ok.inj h; exact .sort
+        | const _ _ => dsimp only at h; obtain rfl := SilentM.ok.inj h; exact .const
+        | lit l =>
+          cases l with
+          | natVal _ =>
+            dsimp only at h
+            by_cases hs : natLitSupportedIdx final limit = true
+            · rw [if_pos hs] at h; obtain rfl := SilentM.ok.inj h; exact .lit
+            · rw [if_neg hs] at h; exact nomatch h
+          | strVal _ =>
+            dsimp only at h
+            by_cases hs : strLitSupportedIdx final limit = true
+            · rw [if_pos hs] at h; obtain rfl := SilentM.ok.inj h; exact .lit
+            · rw [if_neg hs] at h; exact nomatch h
+        | app f a =>
+          dsimp only at h
+          refine hskipStep (e₀ := .app f a) h fun h => ?_
+          refine hrebStep (e₀ := .app f a) h fun h => ?_
+          cases hf : annotateFastP prim fuel final limit pre d f with
+          | error _ => simp only [hf] at h; exact nomatch h
+          | ok f' =>
+            simp only [hf] at h
+            cases ha : annotateFastP prim fuel final limit pre d a with
+            | error _ => simp only [ha] at h; exact nomatch h
+            | ok a' =>
+              simp only [ha] at h; obtain rfl := SilentM.ok.inj h
+              exact .app (ih.annot hf) (ih.annot ha)
+        | forallE ty body mb =>
+          dsimp only at h
+          refine hskipStep (e₀ := .forallE ty body mb) h fun h => ?_
+          refine hrebStep (e₀ := .forallE ty body mb) h fun h => ?_
+          refine hteleStep (e₀ := .forallE ty body mb) h fun h => ?_
+          cases hty : annotateFastP prim fuel final limit pre d ty with
+          | error _ => simp only [hty] at h; exact nomatch h
+          | ok ty' =>
+            simp only [hty] at h
+            cases hb : annotateFastP prim fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
+            | error _ => simp only [hb] at h; exact nomatch h
+            | ok body' =>
+              simp only [hb] at h
+              by_cases hpre : (pre || pwWritten mb.pw) = true
+              · rw [if_pos hpre] at h
+                obtain rfl := SilentM.ok.inj h
+                exact .forallE (ih.annot hty) (ih.annot hb)
+              · rw [if_neg hpre] at h
+                cases hts : typeSortPWIdx final limit body' with
+                | some _ =>
+                  simp only [hts] at h
+                  obtain rfl := SilentM.ok.inj h
+                  exact .forallE (ih.annot hty) (ih.annot hb)
+                | none =>
+                  simp only [hts] at h
+                  cases hinf : inferIOFastP prim fuel final limit (d + 1) body' with
+                  | error _ => simp only [hinf] at h; exact nomatch h
+                  | ok sb =>
+                    simp only [hinf] at h
+                    cases hwb : whnfFastP prim fuel final limit (d + 1) sb with
+                    | error _ => simp only [hwb] at h; exact nomatch h
+                    | ok wb =>
+                      simp only [hwb] at h
+                      cases hsv : exprAsSort? wb with
+                      | none => simp only [hsv] at h; exact nomatch h
+                      | some _ =>
+                        simp only [hsv] at h
+                        obtain rfl := SilentM.ok.inj h
+                        exact .forallE (ih.annot hty) (ih.annot hb)
+        | lam ty body mb =>
+          dsimp only at h
+          refine hskipStep (e₀ := .lam ty body mb) h fun h => ?_
+          refine hrebStep (e₀ := .lam ty body mb) h fun h => ?_
+          refine hteleStep (e₀ := .lam ty body mb) h fun h => ?_
+          cases hty : annotateFastP prim fuel final limit pre d ty with
+          | error _ => simp only [hty] at h; exact nomatch h
+          | ok ty' =>
+            simp only [hty] at h
+            cases hb : annotateFastP prim fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
+            | error _ => simp only [hb] at h; exact nomatch h
+            | ok body' =>
+              simp only [hb] at h
+              by_cases hpre : (pre || pwWritten mb.pw) = true
+              · rw [if_pos hpre] at h
+                obtain rfl := SilentM.ok.inj h
+                exact .lam (ih.annot hty) (ih.annot hb)
+              · rw [if_neg hpre] at h
+                cases hts : proofPWIdx final limit body' with
+                | some _ =>
+                  simp only [hts] at h
+                  obtain rfl := SilentM.ok.inj h
+                  exact .lam (ih.annot hty) (ih.annot hb)
+                | none =>
+                  simp only [hts] at h
+                  cases hinf : inferIOFastP prim fuel final limit (d + 1) body' with
+                  | error _ => simp only [hinf] at h; exact nomatch h
+                  | ok bt =>
+                    simp only [hinf] at h
+                    cases hinf2 : inferIOFastP prim fuel final limit (d + 1) bt with
+                    | error _ => simp only [hinf2] at h; exact nomatch h
+                    | ok btt =>
+                      simp only [hinf2] at h
+                      cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
+                      | error _ => simp only [hwb] at h; exact nomatch h
+                      | ok wb =>
+                        simp only [hwb] at h
+                        cases hsv : exprAsSort? wb with
+                        | none => simp only [hsv] at h; exact nomatch h
+                        | some _ =>
+                          simp only [hsv] at h
+                          obtain rfl := SilentM.ok.inj h
+                          exact .lam (ih.annot hty) (ih.annot hb)
+        | letE ty v b lm =>
+          dsimp only at h
+          refine hrebStep (e₀ := .letE ty v b lm) h fun h => ?_
+          cases hty : annotateFastP prim fuel final limit pre d ty with
+          | error _ => simp only [hty] at h; exact nomatch h
+          | ok ty' =>
+            simp only [hty] at h
+            cases hity : inferFastP prim fuel final limit d ty' with
+            | error _ => simp only [hity] at h; exact nomatch h
+            | ok sty =>
+              simp only [hity] at h
+              cases hsort : whnfFastP prim fuel final limit d sty with
+              | error _ => simp only [hsort] at h; exact nomatch h
+              | ok w =>
+                simp only [hsort] at h
+                cases hs : exprAsSort? w with
+                | none => simp only [hs] at h; exact nomatch h
+                | some _ =>
+                  simp only [hs] at h
+                  cases hv : annotateFastP prim fuel final limit pre d v with
+                  | error _ => simp only [hv] at h; exact nomatch h
+                  | ok v' =>
+                    simp only [hv] at h
+                    cases hiv : inferFastP prim fuel final limit d v' with
+                    | error _ => simp only [hiv] at h; exact nomatch h
+                    | ok tv =>
+                      simp only [hiv] at h
+                      cases hde : defeqFastP prim fuel final limit d true tv ty' with
+                      | error _ => simp only [hde] at h; exact nomatch h
+                      | ok bde =>
+                        simp only [hde] at h
+                        cases bde with
+                        | false => exact nomatch h
+                        | true => exact .letE' (ih.annot hv) (ih.annot h)
+        | proj sn i pe =>
+          dsimp only at h
+          refine hskipStep (e₀ := .proj sn i pe) h fun h => ?_
+          refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
+          cases hpe : annotateFastP prim fuel final limit pre d pe with
+          | error _ => simp only [hpe] at h; exact nomatch h
+          | ok pe' =>
+            simp only [hpe] at h
+            cases hinf : inferIOFastP prim fuel final limit d pe' with
+            | error _ => simp only [hinf] at h; exact nomatch h
+            | ok tpe =>
+              simp only [hinf] at h
+              cases hw : whnfFastP prim fuel final limit d tpe with
+              | error _ => simp only [hw] at h; exact nomatch h
+              | ok te =>
+                simp only [hw] at h
+                cases hhd : exprAsConst? te.getAppFn with
+                | none => simp only [hhd] at h; exact nomatch h
+                | some hd =>
+                  simp only [hhd] at h
+                  cases hfp : indexedFindProj? final limit hd.name i with
+                  | none => simp only [hfp] at h; exact nomatch h
+                  | some entry =>
+                    simp only [hfp] at h
+                    by_cases hcond : (hd.name == sn && te.getAppArgs.length == entry.numParams) = true
+                    · rw [if_pos hcond] at h; obtain rfl := SilentM.ok.inj h
+                      exact .proj (ih.annot hpe)
+                    · rw [if_neg hcond] at h; exact nomatch h
+      preTele := fun {baseDepth k e res fvsRev} hlen hchain hfv hbb h => by
+        unfold annotatePreTeleFastP at h
+        dsimp only at h
+        by_cases hnl : (!(exprMetaFO e).hasLet) = true
+        · rw [if_pos hnl] at h
+          obtain rfl := SilentM.ok.inj h
+          have hnoLet : hasLetFO e = false := not_eq_true_imp_false hnl
+          refine ⟨e.instantiateList fvsRev 0, ?_, ?_⟩
+          · exact annot_self_of_noLet
+              (hasLetFO_instantiateList_fvarChain hchain e 0 hnoLet)
+              (Nat.le_zero.mp (bvarBound_instantiateList_fvarChain hchain e 0 (by omega)))
+              (by rw [← hlen]; exact fvarRange_instantiateList_fvarChain hchain e 0 hfv)
+          · rw [← hlen]
+            exact (abstractRange_instantiateList_fvarChain hchain e 0 hfv (by omega)).symm
+        · rw [if_neg hnl] at h
+          have hleaf :
+              (match annotateFastP prim fuel final limit true (baseDepth + k)
+                  (instantiateListClosedFO e fvsRev 0) with
+               | .error _ => (SilentM.error () : SilentM md (Expr md))
+               | .ok body' => SilentM.ok (abstractRangeFO body' baseDepth k 0)) = SilentM.ok res →
+              ∃ rawOut, Rules.Annot (baseDepth + k) (e.instantiateList fvsRev 0) rawOut ∧
+                res = rawOut.abstractRange baseDepth k 0 := by
+            intro hl
+            rw [instantiateListClosedFO_eq e fvsRev hchain.allBVarClosed 0] at hl
+            cases hb : annotateFastP prim fuel final limit true (baseDepth + k)
+                (e.instantiateList fvsRev 0) with
+            | error _ => simp only [hb] at hl; exact nomatch hl
+            | ok body' =>
+              simp only [hb, abstractRangeFO_eq] at hl
+              obtain rfl := SilentM.ok.inj hl
+              exact ⟨body', ih.annot hb, rfl⟩
+          cases e with
+          | forallE ty body mb =>
+            dsimp only at h
+            simp only [Expr.fvarRange, Expr.bvarBound, Nat.max_le] at hfv hbb
+            rw [instantiateListClosedFO_eq ty fvsRev hchain.allBVarClosed 0] at h
+            have hmb : ({ mb with pw := mb.pw } : BinderMeta) = mb := by cases mb; rfl
+            by_cases htynl : (!(exprMetaFO ty).hasLet) = true
+            · rw [if_pos htynl] at h
+              have hnoLetT : hasLetFO ty = false := not_eq_true_imp_false htynl
+              have hty : Rules.Annot (baseDepth + k) (ty.instantiateList fvsRev 0)
+                  (ty.instantiateList fvsRev 0) :=
+                annot_self_of_noLet
+                  (hasLetFO_instantiateList_fvarChain hchain ty 0 hnoLetT)
+                  (Nat.le_zero.mp (bvarBound_instantiateList_fvarChain hchain ty 0 (by omega)))
+                  (by rw [← hlen]; exact fvarRange_instantiateList_fvarChain hchain ty 0 hfv.1)
+              have hdom : (ty.instantiateList fvsRev 0).abstractRange baseDepth k 0 = ty := by
+                rw [← hlen]
+                exact abstractRange_instantiateList_fvarChain hchain ty 0 hfv.1 (by omega)
+              have hlen' : (Expr.fvar (baseDepth + k) (ty.instantiateList fvsRev 0) :: fvsRev).length = k + 1 := by
+                simp [hlen]
+              have hchain' : IsFvarChain baseDepth
+                  (Expr.fvar (baseDepth + k) (ty.instantiateList fvsRev 0) :: fvsRev) :=
+                ⟨⟨_, by rw [hlen]⟩, hchain⟩
+              cases hrec : annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+                  (.fvar (baseDepth + k) (ty.instantiateList fvsRev 0) :: fvsRev) with
+              | error _ => simp only [hrec] at h; exact nomatch h
+              | ok bodyRes =>
+                simp only [hrec] at h
+                obtain rfl := SilentM.ok.inj h
+                obtain ⟨rawBody, hbody, hresBody⟩ :=
+                  ih.preTele hlen' hchain' hfv.2 (by omega) hrec
+                rw [Expr.instantiateList_cons fvsRev body _ 0] at hbody
+                refine ⟨.forallE (ty.instantiateList fvsRev 0)
+                  (rawBody.abstract1 (baseDepth + k) 0) mb, ?_, ?_⟩
+                · rw [Expr.instantiateList]
+                  have hr := Rules.Annot.forallE (mb := mb) (pw := mb.pw) hty hbody
+                  rwa [hmb] at hr
+                · simp only [Expr.abstractRange, hdom, ← abstractRange_succ rawBody baseDepth k 0,
+                    ← hresBody]
+            · rw [if_neg htynl] at h
+              cases hty : annotateFastP prim fuel final limit true (baseDepth + k)
+                  (ty.instantiateList fvsRev 0) with
+              | error _ => simp only [hty] at h; exact nomatch h
+              | ok ty' =>
+                simp only [hty] at h
+                have hlen' : (Expr.fvar (baseDepth + k) ty' :: fvsRev).length = k + 1 := by
+                  simp [hlen]
+                have hchain' : IsFvarChain baseDepth (Expr.fvar (baseDepth + k) ty' :: fvsRev) :=
+                  ⟨⟨_, by rw [hlen]⟩, hchain⟩
+                cases hrec : annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+                    (.fvar (baseDepth + k) ty' :: fvsRev) with
+                | error _ => simp only [hrec] at h; exact nomatch h
+                | ok bodyRes =>
+                  simp only [hrec, abstractRangeFO_eq] at h
+                  obtain rfl := SilentM.ok.inj h
+                  obtain ⟨rawBody, hbody, hresBody⟩ :=
+                    ih.preTele hlen' hchain' hfv.2 (by omega) hrec
+                  rw [Expr.instantiateList_cons fvsRev body _ 0] at hbody
+                  refine ⟨.forallE ty' (rawBody.abstract1 (baseDepth + k) 0) mb, ?_, ?_⟩
+                  · rw [Expr.instantiateList]
+                    have hr := Rules.Annot.forallE (mb := mb) (pw := mb.pw) (ih.annot hty) hbody
+                    rwa [hmb] at hr
+                  · simp only [Expr.abstractRange, ← abstractRange_succ rawBody baseDepth k 0,
+                      ← hresBody]
+          | lam ty body mb =>
+            dsimp only at h
+            simp only [Expr.fvarRange, Expr.bvarBound, Nat.max_le] at hfv hbb
+            rw [instantiateListClosedFO_eq ty fvsRev hchain.allBVarClosed 0] at h
+            have hmb : ({ mb with pw := mb.pw } : BinderMeta) = mb := by cases mb; rfl
+            by_cases htynl : (!(exprMetaFO ty).hasLet) = true
+            · rw [if_pos htynl] at h
+              have hnoLetT : hasLetFO ty = false := not_eq_true_imp_false htynl
+              have hty : Rules.Annot (baseDepth + k) (ty.instantiateList fvsRev 0)
+                  (ty.instantiateList fvsRev 0) :=
+                annot_self_of_noLet
+                  (hasLetFO_instantiateList_fvarChain hchain ty 0 hnoLetT)
+                  (Nat.le_zero.mp (bvarBound_instantiateList_fvarChain hchain ty 0 (by omega)))
+                  (by rw [← hlen]; exact fvarRange_instantiateList_fvarChain hchain ty 0 hfv.1)
+              have hdom : (ty.instantiateList fvsRev 0).abstractRange baseDepth k 0 = ty := by
+                rw [← hlen]
+                exact abstractRange_instantiateList_fvarChain hchain ty 0 hfv.1 (by omega)
+              have hlen' : (Expr.fvar (baseDepth + k) (ty.instantiateList fvsRev 0) :: fvsRev).length = k + 1 := by
+                simp [hlen]
+              have hchain' : IsFvarChain baseDepth
+                  (Expr.fvar (baseDepth + k) (ty.instantiateList fvsRev 0) :: fvsRev) :=
+                ⟨⟨_, by rw [hlen]⟩, hchain⟩
+              cases hrec : annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+                  (.fvar (baseDepth + k) (ty.instantiateList fvsRev 0) :: fvsRev) with
+              | error _ => simp only [hrec] at h; exact nomatch h
+              | ok bodyRes =>
+                simp only [hrec] at h
+                obtain rfl := SilentM.ok.inj h
+                obtain ⟨rawBody, hbody, hresBody⟩ :=
+                  ih.preTele hlen' hchain' hfv.2 (by omega) hrec
+                rw [Expr.instantiateList_cons fvsRev body _ 0] at hbody
+                refine ⟨.lam (ty.instantiateList fvsRev 0)
+                  (rawBody.abstract1 (baseDepth + k) 0) mb, ?_, ?_⟩
+                · rw [Expr.instantiateList]
+                  have hr := Rules.Annot.lam (mb := mb) (pw := mb.pw) hty hbody
+                  rwa [hmb] at hr
+                · simp only [Expr.abstractRange, hdom, ← abstractRange_succ rawBody baseDepth k 0,
+                    ← hresBody]
+            · rw [if_neg htynl] at h
+              cases hty : annotateFastP prim fuel final limit true (baseDepth + k)
+                  (ty.instantiateList fvsRev 0) with
+              | error _ => simp only [hty] at h; exact nomatch h
+              | ok ty' =>
+                simp only [hty] at h
+                have hlen' : (Expr.fvar (baseDepth + k) ty' :: fvsRev).length = k + 1 := by
+                  simp [hlen]
+                have hchain' : IsFvarChain baseDepth (Expr.fvar (baseDepth + k) ty' :: fvsRev) :=
+                  ⟨⟨_, by rw [hlen]⟩, hchain⟩
+                cases hrec : annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+                    (.fvar (baseDepth + k) ty' :: fvsRev) with
+                | error _ => simp only [hrec] at h; exact nomatch h
+                | ok bodyRes =>
+                  simp only [hrec, abstractRangeFO_eq] at h
+                  obtain rfl := SilentM.ok.inj h
+                  obtain ⟨rawBody, hbody, hresBody⟩ :=
+                    ih.preTele hlen' hchain' hfv.2 (by omega) hrec
+                  rw [Expr.instantiateList_cons fvsRev body _ 0] at hbody
+                  refine ⟨.lam ty' (rawBody.abstract1 (baseDepth + k) 0) mb, ?_, ?_⟩
+                  · rw [Expr.instantiateList]
+                    have hr := Rules.Annot.lam (mb := mb) (pw := mb.pw) (ih.annot hty) hbody
+                    rwa [hmb] at hr
+                  · simp only [Expr.abstractRange, ← abstractRange_succ rawBody baseDepth k 0,
+                      ← hresBody]
+          | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+            exact hleaf h }
+
 /-- Soundness of standalone `annotateFast` into `Rules.Annot` (for any `preAnnotated : Bool`). -/
 theorem annotateFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
-    (_hag : EnvAgree final limit env) (_hSC : StoreClosed env)
+    (hag : EnvAgree final limit env) (hSC : StoreClosed env)
     {fuel : Nat} {pre : Bool} {d : Nat} {e e' : Expr md}
     (h : annotateFastP prim fuel final limit pre d e = .ok e') :
-    Rules.Annot d e e' := by
-  induction fuel generalizing d e e' with
-  | zero => unfold annotateFastP at h; exact nomatch h
-  | succ fuel ih =>
-    unfold annotateFastP at h
-    simp only [natBeq_eq_beq, hasFvarFO_eq, bvarBoundFO_eq, fvarBoundFO_eq,
-      exprMetaFO_bvarBound, exprMetaFO_fvarBound, clampDepthWithFO_fvarRange, keyEqFO_eq,
-      instantiate1FO_eq, abstract1FO_eq, collectAppSpineAcc_nil_fn,
-      collectAppSpineAcc_nil_args] at h
-    have hskipStep {e₀ : Expr md} {k : SilentM md (Expr md)}
-        (hk : (if pre && !hasLetFO e₀ && (e₀.bvarBound == 0) &&
-            Nat.ble (fvarBoundDeep e₀) d then .ok e₀ else k) = .ok e')
-        (hfall : k = .ok e' → Rules.Annot d e₀ e') : Rules.Annot d e₀ e' := by
-      by_cases hsk : (pre && !hasLetFO e₀ && (e₀.bvarBound == 0) &&
-          Nat.ble (fvarBoundDeep e₀) d) = true
-      · rw [if_pos hsk] at hk
-        obtain rfl := SilentM.ok.inj hk
-        simp only [Bool.and_eq_true, beq_iff_eq] at hsk
-        exact annot_self_of_noLet (not_eq_true_imp_false hsk.1.1.2) hsk.1.2
-          (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hsk.2))
-      · rw [if_neg hsk] at hk
-        exact hfall hk
-    have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
-        (hk : (if Nat.blt (clampDepthFO d e₀) d then
-          match annotateFastP prim fuel final limit pre (clampDepthFO d e₀) e₀ with
-          | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
-          | .error _ => .error ()
-        else kCont) = .ok e')
-        (hfall : kCont = .ok e' → Rules.Annot d e₀ e') : Rules.Annot d e₀ e' := by
-      by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
-      · rw [if_pos hreb] at hk
-        obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-        cases h0 : annotateFastP prim fuel final limit pre (clampDepthFO d e₀) e₀ with
-        | error _ => simp only [h0] at hk; exact nomatch hk
-        | ok r0 =>
-          simp only [h0] at hk
-          by_cases hrz : fvarBoundDeepLeFO (clampDepthFO d e₀) r0 = true
-          · rw [if_pos hrz] at hk
-            obtain rfl := SilentM.ok.inj hk
-            exact annot_lift_open_eq (Nat.le_of_lt hlt) heD
-              (fvarsLtDeep_of_fvarBoundDeepLeFO hrz) (ih h0)
-          · rw [if_neg hrz] at hk; exact nomatch hk
-      · rw [if_neg hreb] at hk
-        exact hfall hk
-    cases e with
-    | bvar _ => dsimp only at h; obtain rfl := SilentM.ok.inj h; exact .bvar
-    | fvar idx ty =>
-      dsimp only at h
-      by_cases hlt : idx < d
-      · rw [if_pos hlt] at h; obtain rfl := SilentM.ok.inj h; exact .fvar hlt
-      · rw [if_neg hlt] at h; exact nomatch h
-    | sort _ => dsimp only at h; obtain rfl := SilentM.ok.inj h; exact .sort
-    | const _ _ => dsimp only at h; obtain rfl := SilentM.ok.inj h; exact .const
-    | lit l =>
-      cases l with
-      | natVal _ =>
-        dsimp only at h
-        by_cases hs : natLitSupportedIdx final limit = true
-        · rw [if_pos hs] at h; obtain rfl := SilentM.ok.inj h; exact .lit
-        · rw [if_neg hs] at h; exact nomatch h
-      | strVal _ =>
-        dsimp only at h
-        by_cases hs : strLitSupportedIdx final limit = true
-        · rw [if_pos hs] at h; obtain rfl := SilentM.ok.inj h; exact .lit
-        · rw [if_neg hs] at h; exact nomatch h
-    | app f a =>
-      dsimp only at h
-      refine hskipStep (e₀ := .app f a) h fun h => ?_
-      refine hrebStep (e₀ := .app f a) h fun h => ?_
-      cases hf : annotateFastP prim fuel final limit pre d f with
-      | error _ => simp only [hf] at h; exact nomatch h
-      | ok f' =>
-        simp only [hf] at h
-        cases ha : annotateFastP prim fuel final limit pre d a with
-        | error _ => simp only [ha] at h; exact nomatch h
-        | ok a' =>
-          simp only [ha] at h; obtain rfl := SilentM.ok.inj h
-          exact .app (ih hf) (ih ha)
-    | forallE ty body mb =>
-      dsimp only at h
-      refine hskipStep (e₀ := .forallE ty body mb) h fun h => ?_
-      refine hrebStep (e₀ := .forallE ty body mb) h fun h => ?_
-      cases hty : annotateFastP prim fuel final limit pre d ty with
-      | error _ => simp only [hty] at h; exact nomatch h
-      | ok ty' =>
-        simp only [hty] at h
-        cases hb : annotateFastP prim fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
-        | error _ => simp only [hb] at h; exact nomatch h
-        | ok body' =>
-          simp only [hb] at h
-          by_cases hpre : (pre || pwWritten mb.pw) = true
-          · rw [if_pos hpre] at h
-            obtain rfl := SilentM.ok.inj h
-            exact .forallE (ih hty) (ih hb)
-          · rw [if_neg hpre] at h
-            cases hts : typeSortPWIdx final limit body' with
-            | some _ =>
-              simp only [hts] at h
-              obtain rfl := SilentM.ok.inj h
-              exact .forallE (ih hty) (ih hb)
-            | none =>
-              simp only [hts] at h
-              cases hinf : inferIOFastP prim fuel final limit (d + 1) body' with
-              | error _ => simp only [hinf] at h; exact nomatch h
-              | ok sb =>
-                simp only [hinf] at h
-                cases hwb : whnfFastP prim fuel final limit (d + 1) sb with
-                | error _ => simp only [hwb] at h; exact nomatch h
-                | ok wb =>
-                  simp only [hwb] at h
-                  cases hsv : exprAsSort? wb with
-                  | none => simp only [hsv] at h; exact nomatch h
-                  | some _ =>
-                    simp only [hsv] at h
-                    obtain rfl := SilentM.ok.inj h
-                    exact .forallE (ih hty) (ih hb)
-    | lam ty body mb =>
-      dsimp only at h
-      refine hskipStep (e₀ := .lam ty body mb) h fun h => ?_
-      refine hrebStep (e₀ := .lam ty body mb) h fun h => ?_
-      cases hty : annotateFastP prim fuel final limit pre d ty with
-      | error _ => simp only [hty] at h; exact nomatch h
-      | ok ty' =>
-        simp only [hty] at h
-        cases hb : annotateFastP prim fuel final limit pre (d + 1) (body.instantiate1 (.fvar d ty') 0) with
-        | error _ => simp only [hb] at h; exact nomatch h
-        | ok body' =>
-          simp only [hb] at h
-          by_cases hpre : (pre || pwWritten mb.pw) = true
-          · rw [if_pos hpre] at h
-            obtain rfl := SilentM.ok.inj h
-            exact .lam (ih hty) (ih hb)
-          · rw [if_neg hpre] at h
-            cases hts : proofPWIdx final limit body' with
-            | some _ =>
-              simp only [hts] at h
-              obtain rfl := SilentM.ok.inj h
-              exact .lam (ih hty) (ih hb)
-            | none =>
-              simp only [hts] at h
-              cases hinf : inferIOFastP prim fuel final limit (d + 1) body' with
-              | error _ => simp only [hinf] at h; exact nomatch h
-              | ok bt =>
-                simp only [hinf] at h
-                cases hinf2 : inferIOFastP prim fuel final limit (d + 1) bt with
-                | error _ => simp only [hinf2] at h; exact nomatch h
-                | ok btt =>
-                  simp only [hinf2] at h
-                  cases hwb : whnfFastP prim fuel final limit (d + 1) btt with
-                  | error _ => simp only [hwb] at h; exact nomatch h
-                  | ok wb =>
-                    simp only [hwb] at h
-                    cases hsv : exprAsSort? wb with
-                    | none => simp only [hsv] at h; exact nomatch h
-                    | some _ =>
-                      simp only [hsv] at h
-                      obtain rfl := SilentM.ok.inj h
-                      exact .lam (ih hty) (ih hb)
-    | letE ty v b lm =>
-      dsimp only at h
-      refine hrebStep (e₀ := .letE ty v b lm) h fun h => ?_
-      cases hty : annotateFastP prim fuel final limit pre d ty with
-      | error _ => simp only [hty] at h; exact nomatch h
-      | ok ty' =>
-        simp only [hty] at h
-        cases hity : inferFastP prim fuel final limit d ty' with
-        | error _ => simp only [hity] at h; exact nomatch h
-        | ok sty =>
-          simp only [hity] at h
-          cases hsort : whnfFastP prim fuel final limit d sty with
-          | error _ => simp only [hsort] at h; exact nomatch h
-          | ok w =>
-            simp only [hsort] at h
-            cases hs : exprAsSort? w with
-            | none => simp only [hs] at h; exact nomatch h
-            | some _ =>
-              simp only [hs] at h
-              cases hv : annotateFastP prim fuel final limit pre d v with
-              | error _ => simp only [hv] at h; exact nomatch h
-              | ok v' =>
-                simp only [hv] at h
-                cases hiv : inferFastP prim fuel final limit d v' with
-                | error _ => simp only [hiv] at h; exact nomatch h
-                | ok tv =>
-                  simp only [hiv] at h
-                  cases hde : defeqFastP prim fuel final limit d true tv ty' with
-                  | error _ => simp only [hde] at h; exact nomatch h
-                  | ok bde =>
-                    simp only [hde] at h
-                    cases bde with
-                    | false => exact nomatch h
-                    | true => exact .letE' (ih hv) (ih h)
-    | proj sn i pe =>
-      dsimp only at h
-      refine hskipStep (e₀ := .proj sn i pe) h fun h => ?_
-      refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
-      cases hpe : annotateFastP prim fuel final limit pre d pe with
-      | error _ => simp only [hpe] at h; exact nomatch h
-      | ok pe' =>
-        simp only [hpe] at h
-        cases hinf : inferIOFastP prim fuel final limit d pe' with
-        | error _ => simp only [hinf] at h; exact nomatch h
-        | ok tpe =>
-          simp only [hinf] at h
-          cases hw : whnfFastP prim fuel final limit d tpe with
-          | error _ => simp only [hw] at h; exact nomatch h
-          | ok te =>
-            simp only [hw] at h
-            cases hhd : exprAsConst? te.getAppFn with
-            | none => simp only [hhd] at h; exact nomatch h
-            | some hd =>
-              simp only [hhd] at h
-              cases hfp : indexedFindProj? final limit hd.name i with
-              | none => simp only [hfp] at h; exact nomatch h
-              | some entry =>
-                simp only [hfp] at h
-                by_cases hcond : (hd.name == sn && te.getAppArgs.length == entry.numParams) = true
-                · rw [if_pos hcond] at h; obtain rfl := SilentM.ok.inj h
-                  exact .proj (ih hpe)
-                · rw [if_neg hcond] at h; exact nomatch h
+    Rules.Annot d e e' :=
+  (annotateFast_sound_allP hag hSC fuel).annot h
 
 /-! ## Unparameterized (`PrimEnable.none`) soundness aliases -/
 

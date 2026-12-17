@@ -2117,9 +2117,11 @@ termination_by structural _ fuel => fuel
 
 end
 
+mutual
+
 /-- First-order annotation pass with O(1) pre-annotated let-free zero-walk
-skip, guarded `SubstFast`, and closed-subterm `depth := 0` rebasing. Standalone
-`.peel` recursion outside `reduceNatFast._mutual`. -/
+skip, telescope batching for pre-annotated binders, guarded `SubstFast`, and
+closed-subterm `depth := 0` rebasing. -/
 def annotateFastP : PrimEnable → Nat → FinalTrie md → Nat → Bool → Nat → Expr md → SilentM md (Expr md)
   | _, 0, _, _, _, _, _ => .error ()
   | prim, fuel + 1, final, limit, preAnnotated, depth, e =>
@@ -2163,6 +2165,8 @@ def annotateFastP : PrimEnable → Nat → FinalTrie md → Nat → Bool → Nat
           match annotateFastP prim fuel final limit preAnnotated k e with
           | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
           | .error _ => .error ()
+        else if preAnnotated && Nat.beq me.bvarBound 0 && Nat.ble me.fvarBound depth then
+          annotatePreTeleFastP prim fuel final limit depth 0 e []
         else
           match annotateFastP prim fuel final limit preAnnotated depth ty with
           | .error _ => .error ()
@@ -2200,6 +2204,8 @@ def annotateFastP : PrimEnable → Nat → FinalTrie md → Nat → Bool → Nat
           match annotateFastP prim fuel final limit preAnnotated k e with
           | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
           | .error _ => .error ()
+        else if preAnnotated && Nat.beq me.bvarBound 0 && Nat.ble me.fvarBound depth then
+          annotatePreTeleFastP prim fuel final limit depth 0 e []
         else
           match annotateFastP prim fuel final limit preAnnotated depth ty with
           | .error _ => .error ()
@@ -2292,6 +2298,60 @@ def annotateFastP : PrimEnable → Nat → FinalTrie md → Nat → Bool → Nat
                       .ok (.proj hd.name i pe')
                     else .error ()
                   | none => .error ()
+termination_by structural _ fuel => fuel
+
+/-- Telescope-batched pre-annotated binder pass: peels consecutive `.forallE`
+and `.lam` binders, skips let-free subtrees and domains in O(1), and performs
+one bulk `instantiateListClosedFO` / `abstractRangeFO` at the body leaf. -/
+def annotatePreTeleFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Nat → Expr md →
+    List (Expr md) → SilentM md (Expr md)
+  | _, 0, _, _, _, _, _, _ => .error ()
+  | prim, fuel + 1, final, limit, baseDepth, k, e, fvsRev =>
+    if !(exprMetaFO e).hasLet then
+      .ok e
+    else
+      let curDepth := baseDepth + k
+      match e with
+      | .forallE ty body mb =>
+        if !(exprMetaFO ty).hasLet then
+          let tyInst := instantiateListClosedFO ty fvsRev 0
+          match annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+              (.fvar curDepth tyInst :: fvsRev) with
+          | .error _ => .error ()
+          | .ok bodyRes => .ok (.forallE ty bodyRes mb)
+        else
+          match annotateFastP prim fuel final limit true curDepth
+              (instantiateListClosedFO ty fvsRev 0) with
+          | .error _ => .error ()
+          | .ok ty' =>
+            match annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+                (.fvar curDepth ty' :: fvsRev) with
+            | .error _ => .error ()
+            | .ok bodyRes => .ok (.forallE (abstractRangeFO ty' baseDepth k 0) bodyRes mb)
+      | .lam ty body mb =>
+        if !(exprMetaFO ty).hasLet then
+          let tyInst := instantiateListClosedFO ty fvsRev 0
+          match annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+              (.fvar curDepth tyInst :: fvsRev) with
+          | .error _ => .error ()
+          | .ok bodyRes => .ok (.lam ty bodyRes mb)
+        else
+          match annotateFastP prim fuel final limit true curDepth
+              (instantiateListClosedFO ty fvsRev 0) with
+          | .error _ => .error ()
+          | .ok ty' =>
+            match annotatePreTeleFastP prim fuel final limit baseDepth (k + 1) body
+                (.fvar curDepth ty' :: fvsRev) with
+            | .error _ => .error ()
+            | .ok bodyRes => .ok (.lam (abstractRangeFO ty' baseDepth k 0) bodyRes mb)
+      | _ =>
+        match annotateFastP prim fuel final limit true curDepth
+            (instantiateListClosedFO e fvsRev 0) with
+        | .error _ => .error ()
+        | .ok body' => .ok (abstractRangeFO body' baseDepth k 0)
+termination_by structural _ fuel => fuel
+
+end
 
 /-- `.pass` wrapper: ensure `e` head-normalizes to a sort. -/
 def ensureSortFastP (prim : PrimEnable) (fuel : Nat) (final : FinalTrie md) (limit depth : Nat)

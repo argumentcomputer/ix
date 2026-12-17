@@ -228,42 +228,44 @@ def splitRadix6Fast (w : Nat) : SplitRadix6 :=
 /-- Boxed 2-constructor radix key handle (`TypedRep.dataIsPtr = true` → 1-word `&D` pointer
 across recursive trie insert calls instead of 15 unboxed words for `DigestWords` + `SplitRadix6`).
 Because `DigestWords` has width `8 > thresh(2) = 4`, `dataFieldNeedsPtr = true`, so the cell is
-`[tag, &DigestWords, c0, c1, c2, c3, c4, c5]` = 8 words (reusing `<ROM:8>`), and storing the raw
+`[tag, &DigestWords, c0, c1, c2, c3, c4, c5, c6, c7]` = 10 words, and storing the raw
 `0..3` crumb `Nat`s keeps `mkRadixKey` completely branch-free (zero lifted join points). -/
 inductive RadixKey where
-  | mk (k : DigestWords) (c0 c1 c2 c3 c4 c5 : Nat)
+  | mk (k : DigestWords) (c0 c1 c2 c3 c4 c5 c6 c7 : Nat)
   | dummy
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Pre-split the low 12 bits of `k.w0` into 6 base-4 crumb digits inside a 1-word boxed `RadixKey`. -/
+/-- Pre-split the low 16 bits of `k.w0` into 8 base-4 crumb digits inside a 1-word boxed `RadixKey`. -/
 def mkRadixKey (k : DigestWords) : RadixKey :=
   let b0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)
   let b1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div k.w0 256))
-  .mk k b0.c0 b0.c1 b0.c2 b0.c3 b1.c0 b1.c1
+  .mk k b0.c0 b0.c1 b0.c2 b0.c3 b1.c0 b1.c1 b1.c2 b1.c3
 
-/-- Extract the `Quad` digit at countdown step `rem'` (`5 → c0`, `4 → c1`, ..., `0 → c5`),
+/-- Extract the `Quad` digit at countdown step `rem'` (`7 → c0`, `6 → c1`, ..., `0 → c7`),
 without dereferencing the boxed `&DigestWords` pointer. -/
 def radixKeyQuadAtRem (rk : RadixKey) (rem' : Nat) : Quad :=
   match rk with
-  | .mk _ c0 c1 c2 c3 c4 c5 =>
+  | .mk _ c0 c1 c2 c3 c4 c5 c6 c7 =>
     let c := match rem' with
-      | 5 => c0
-      | 4 => c1
-      | 3 => c2
-      | 2 => c3
-      | 1 => c4
-      | _ => c5
+      | 7 => c0
+      | 6 => c1
+      | 5 => c2
+      | 4 => c3
+      | 3 => c4
+      | 2 => c5
+      | 1 => c6
+      | _ => c7
     quadOfCrumb c
   | .dummy => .q0
 
-/-- Collision bucket for `AddrNatTrie` (rare 12-bit `w0` collisions, verified via `digestWordsEq`). -/
+/-- Collision bucket for `AddrNatTrie` (rare 16-bit `w0` collisions, verified via `digestWordsEq`). -/
 inductive AddrNatBucket where
   | nil
   | cons (key : DigestWords) (val : Nat) (rest : AddrNatBucket)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Path-compressed 4-way radix trie mapping `DigestWords → Nat` (`0` = absent, `v > 0` = present;
-4,096 buckets on `w0` low 12 bits + exact collision bucket). Serves as both `AddrSet` (`v = 1`)
+65,536 buckets on `w0` low 16 bits + exact collision bucket). Serves as both `AddrSet` (`v = 1`)
 and `RoleTable` reverse map (`v = roleIdx + 1`) with zero `Option` allocations. -/
 inductive AddrNatTrie where
   | empty
@@ -296,7 +298,7 @@ def addrNatPick (c : Nat) : AddrNatTrie → AddrNatTrie
     | _ => c3
   | t => t
 
-/-- Descend up to 6 radix-4 levels in `AddrNatTrie` using only the 1-word `w0` key and 1-word
+/-- Descend up to 8 radix-4 levels in `AddrNatTrie` using only the 1-word `w0` key and 1-word
 trie pointer (`2` input words vs `17`), computing byte-1 crumbs lazily only when depth > 4. -/
 def addrNatLookupAux (w0 : Nat) (t : AddrNatTrie) : AddrNatTrie :=
   let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
@@ -304,7 +306,7 @@ def addrNatLookupAux (w0 : Nat) (t : AddrNatTrie) : AddrNatTrie :=
   match t4 with
   | .branch .. =>
     let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
-    addrNatPick c1.c1 (addrNatPick c1.c0 t4)
+    addrNatPick c1.c3 (addrNatPick c1.c2 (addrNatPick c1.c1 (addrNatPick c1.c0 t4)))
   | _ => t4
 
 /-- Leaf/bucket terminal check for `addrNatLookup` (outlined so `addrNatLookup` has one `digestWordsEq`). -/
@@ -324,7 +326,7 @@ def addrNatLookup (t : AddrNatTrie) (k : DigestWords) : Nat :=
   | .branch .. => addrNatLookupLeaf (addrNatLookupAux k.w0 t) k
   | _ => addrNatLookupLeaf t k
 
-/-- Split two distinct leaves along remaining countdown `rem` (`≤ 6`) using boxed `RadixKey`s. -/
+/-- Split two distinct leaves along remaining countdown `rem` (`≤ 8`) using boxed `RadixKey`s. -/
 def addrNatSplitLeaf (rk erk : RadixKey) (v ev : Nat) (leafNew leafOld : AddrNatTrie) :
     Nat → AddrNatTrie
   | 0 =>
@@ -406,7 +408,7 @@ def addrNatInsertAux (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNat
 def addrNatInsert (t : AddrNatTrie) (k : DigestWords) (v : Nat) : AddrNatTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux (mkRadixKey k) v 6 t
+  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux (mkRadixKey k) v 8 t
 
 /-- Membership check using `AddrNatTrie` as an address set (`0` = absent, `> 0` = present). -/
 def addrSetContains (t : AddrNatTrie) (k : DigestWords) : Bool :=
@@ -459,14 +461,14 @@ def blobTriePick (c : Nat) : BlobTrie → BlobTrie
     | _ => c3
   | t => t
 
-/-- Descend up to 6 radix-4 levels in `BlobTrie` using only `(w0, t)` (`2` input words vs `17`). -/
+/-- Descend up to 8 radix-4 levels in `BlobTrie` using only `(w0, t)` (`2` input words vs `17`). -/
 def blobTrieLookupAux (w0 : Nat) (t : BlobTrie) : BlobTrie :=
   let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
   let t4 := blobTriePick c0.c3 (blobTriePick c0.c2 (blobTriePick c0.c1 (blobTriePick c0.c0 t)))
   match t4 with
   | .branch .. =>
     let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
-    blobTriePick c1.c1 (blobTriePick c1.c0 t4)
+    blobTriePick c1.c3 (blobTriePick c1.c2 (blobTriePick c1.c1 (blobTriePick c1.c0 t4)))
   | _ => t4
 
 /-- Leaf/bucket terminal check for `blobTrieLookup`. -/
@@ -486,7 +488,7 @@ def blobTrieLookup (t : BlobTrie) (k : DigestWords) : Option ByteList :=
   | .branch .. => blobTrieLookupLeaf (blobTrieLookupAux k.w0 t) k
   | _ => blobTrieLookupLeaf t k
 
-/-- Split two distinct `BlobTrie` leaves along remaining countdown `rem` (`≤ 6`). -/
+/-- Split two distinct `BlobTrie` leaves along remaining countdown `rem` (`≤ 8`). -/
 def blobTrieSplitLeaf (rk erk : RadixKey) (v ev : ByteList) (leafNew leafOld : BlobTrie) :
     Nat → BlobTrie
   | 0 =>
@@ -567,7 +569,7 @@ def blobTrieInsertAux (rk : RadixKey) (v : ByteList) : Nat → BlobTrie → Blob
 def blobTrieInsert (t : BlobTrie) (k : DigestWords) (v : ByteList) : BlobTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux (mkRadixKey k) v 6 t
+  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux (mkRadixKey k) v 8 t
 
 /-- Model-advice key override entry: maps a channel-2 model record address to its
 `IxCK` `auxKey ... .model` / `auxKey (auxKey ... .model) (.iota j)` key, plus

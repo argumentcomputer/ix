@@ -607,11 +607,11 @@ private theorem constTriePick_step (rk : RadixKey) (rem c : Nat) (t : ConstTrie)
     cases quadOfCrumb c <;> rfl
 
 private theorem constTrieLookupAux_eq_descendRem (k : DigestWords) (t : ConstTrie) :
-    constTrieLookupAux k.w0 t = constTrieDescendRem (mkRadixKey k) 6 t := by
-  rw [constTriePick_step _ 5 _ _ rfl,
-      constTriePick_step _ 4 _ _ rfl,
-      constTriePick_step _ 3 _ _ rfl,
-      constTriePick_step _ 2 _ _ rfl]
+    constTrieLookupAux k.w0 t = constTrieDescendRem (mkRadixKey k) 8 t := by
+  rw [constTriePick_step _ 7 _ _ rfl,
+      constTriePick_step _ 6 _ _ rfl,
+      constTriePick_step _ 5 _ _ rfl,
+      constTriePick_step _ 4 _ _ rfl]
   unfold constTrieLookupAux
   dsimp only
   cases ht4 : constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
@@ -619,13 +619,16 @@ private theorem constTrieLookupAux_eq_descendRem (k : DigestWords) (t : ConstTri
         (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
           (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
   | empty | leaf _ _ | bucket _ =>
-    exact (constTrieDescendRem_nonBranch _ 2 _ trivial).symm
+    exact (constTrieDescendRem_nonBranch _ 4 _ trivial).symm
   | branch a0 a1 a2 a3 =>
-    rw [constTriePick_step _ 1 _ _ rfl, constTriePick_step _ 0 _ _ rfl]
+    rw [constTriePick_step _ 3 _ _ rfl,
+        constTriePick_step _ 2 _ _ rfl,
+        constTriePick_step _ 1 _ _ rfl,
+        constTriePick_step _ 0 _ _ rfl]
     rfl
 
 private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : DigestWords) :
-    constTrieLookup t k = constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) 6 t) k := by
+    constTrieLookup t k = constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) 8 t) k := by
   cases t with
   | empty => rfl
   | leaf _ _ => rfl
@@ -752,13 +755,13 @@ theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : Lo
     | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
   | leaf ek ev =>
     rw [constTrieLookup_eq_descendRem] at h ⊢
-    exact constTrieDescendRem_insertAux_mem k k' v' 6 (.leaf ek ev) h
+    exact constTrieDescendRem_insertAux_mem k k' v' 8 (.leaf ek ev) h
   | branch c0 c1 c2 c3 =>
     rw [constTrieLookup_eq_descendRem] at h ⊢
-    exact constTrieDescendRem_insertAux_mem k k' v' 6 (.branch c0 c1 c2 c3) h
+    exact constTrieDescendRem_insertAux_mem k k' v' 8 (.branch c0 c1 c2 c3) h
   | bucket es =>
     rw [constTrieLookup_eq_descendRem] at h ⊢
-    exact constTrieDescendRem_insertAux_mem k k' v' 6 (.bucket es) h
+    exact constTrieDescendRem_insertAux_mem k k' v' 8 (.bucket es) h
 
 private def ConstTrieDepthLe (n : Nat) : ConstTrie → Prop
   | .empty => True
@@ -819,14 +822,14 @@ private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) :
     · exact ⟨h0, h1, constTrieInsertAux_depthLe k v rem c2 h2, h3⟩
     · exact ⟨h0, h1, h2, constTrieInsertAux_depthLe k v rem c3 h3⟩
 
-private theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
+private theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 8 t)
     (k : DigestWords) (v : LoadedConst) :
-    ConstTrieDepthLe 6 (constTrieInsert t k v) := by
+    ConstTrieDepthLe 8 (constTrieInsert t k v) := by
   unfold constTrieInsert
   cases t with
   | empty => trivial
   | leaf _ _ | branch _ _ _ _ | bucket _ =>
-    exact constTrieInsertAux_depthLe k v 6 _ hd
+    exact constTrieInsertAux_depthLe k v 8 _ hd
 
 private theorem constBucketLookup_insert_self (k : DigestWords) (v : LoadedConst) :
     ∀ (es : ConstBucket), constBucketLookup k (constBucketInsert k v es) = some v
@@ -999,7 +1002,7 @@ private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k �
       simp only [constTrieDescendRem, hq]
     all_goals exact constTrieDescendRem_insertAux_ne hne v rem _
 
-private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
+private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 8 t)
     (k : DigestWords) (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k v) k = some v := by
   unfold constTrieInsert
@@ -1007,13 +1010,13 @@ private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepth
   | empty => dsimp only; unfold constTrieLookup constTrieLookupLeaf; dsimp only; rw [digestWordsEq_refl]
   | leaf ek ev =>
     rw [constTrieLookup_eq_descendRem]
-    exact constTrieDescendRem_insertAux_self k v 6 (.leaf ek ev) hd
+    exact constTrieDescendRem_insertAux_self k v 8 (.leaf ek ev) hd
   | branch c0 c1 c2 c3 =>
     rw [constTrieLookup_eq_descendRem]
-    exact constTrieDescendRem_insertAux_self k v 6 (.branch c0 c1 c2 c3) hd
+    exact constTrieDescendRem_insertAux_self k v 8 (.branch c0 c1 c2 c3) hd
   | bucket es =>
     rw [constTrieLookup_eq_descendRem]
-    exact constTrieDescendRem_insertAux_self k v 6 (.bucket es) hd
+    exact constTrieDescendRem_insertAux_self k v 8 (.bucket es) hd
 
 private theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (hne : k ≠ k')
     (v : LoadedConst) :
@@ -1025,15 +1028,15 @@ private theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (
     rw [digestWordsEq_false_of_ne hne.symm]
   | leaf ek ev =>
     rw [constTrieLookup_eq_descendRem, constTrieLookup_eq_descendRem]
-    exact constTrieDescendRem_insertAux_ne hne v 6 (.leaf ek ev)
+    exact constTrieDescendRem_insertAux_ne hne v 8 (.leaf ek ev)
   | branch c0 c1 c2 c3 =>
     rw [constTrieLookup_eq_descendRem, constTrieLookup_eq_descendRem]
-    exact constTrieDescendRem_insertAux_ne hne v 6 (.branch c0 c1 c2 c3)
+    exact constTrieDescendRem_insertAux_ne hne v 8 (.branch c0 c1 c2 c3)
   | bucket es =>
     rw [constTrieLookup_eq_descendRem, constTrieLookup_eq_descendRem]
-    exact constTrieDescendRem_insertAux_ne hne v 6 (.bucket es)
+    exact constTrieDescendRem_insertAux_ne hne v 8 (.bucket es)
 
-/-- Depth invariant for `AddrNatTrie` (always ≤ 6 for any trie built from `.empty` via
+/-- Depth invariant for `AddrNatTrie` (always ≤ 8 for any trie built from `.empty` via
 `addrSetInsert`), ensuring `addrNatInsert` never hits the `rem = 0, .branch` no-op arm. -/
 private def AddrTrieDepthLe (n : Nat) : AddrNatTrie → Prop
   | .empty => True
@@ -1094,13 +1097,13 @@ private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) :
     · exact ⟨h0, h1, addrNatInsertAux_depthLe k v rem c2 h2, h3⟩
     · exact ⟨h0, h1, h2, addrNatInsertAux_depthLe k v rem c3 h3⟩
 
-private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 6 t) (k : DigestWords) :
-    AddrTrieDepthLe 6 (addrSetInsert t k) := by
+private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 8 t) (k : DigestWords) :
+    AddrTrieDepthLe 8 (addrSetInsert t k) := by
   unfold addrSetInsert addrNatInsert
   cases t with
   | empty => trivial
   | leaf _ _ | branch _ _ _ _ | bucket _ =>
-    exact addrNatInsertAux_depthLe k 1 6 _ h
+    exact addrNatInsertAux_depthLe k 1 8 _ h
 
 private theorem addrNatBucketLookup_insert_self (k : DigestWords) (v : Nat) :
     ∀ (es : AddrNatBucket), addrNatBucketLookup k (addrNatBucketInsert k v es) = v
@@ -1179,11 +1182,11 @@ private theorem addrNatPick_step (rk : RadixKey) (rem c : Nat) (t : AddrNatTrie)
     cases quadOfCrumb c <;> rfl
 
 private theorem addrNatLookupAux_eq_descendRem (k : DigestWords) (t : AddrNatTrie) :
-    addrNatLookupAux k.w0 t = addrNatDescendRem (mkRadixKey k) 6 t := by
-  rw [addrNatPick_step _ 5 _ _ rfl,
-      addrNatPick_step _ 4 _ _ rfl,
-      addrNatPick_step _ 3 _ _ rfl,
-      addrNatPick_step _ 2 _ _ rfl]
+    addrNatLookupAux k.w0 t = addrNatDescendRem (mkRadixKey k) 8 t := by
+  rw [addrNatPick_step _ 7 _ _ rfl,
+      addrNatPick_step _ 6 _ _ rfl,
+      addrNatPick_step _ 5 _ _ rfl,
+      addrNatPick_step _ 4 _ _ rfl]
   unfold addrNatLookupAux
   dsimp only
   cases ht4 : addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
@@ -1191,13 +1194,16 @@ private theorem addrNatLookupAux_eq_descendRem (k : DigestWords) (t : AddrNatTri
         (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
           (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
   | empty | leaf _ _ | bucket _ =>
-    exact (addrNatDescendRem_nonBranch _ 2 _ trivial).symm
+    exact (addrNatDescendRem_nonBranch _ 4 _ trivial).symm
   | branch a0 a1 a2 a3 =>
-    rw [addrNatPick_step _ 1 _ _ rfl, addrNatPick_step _ 0 _ _ rfl]
+    rw [addrNatPick_step _ 3 _ _ rfl,
+        addrNatPick_step _ 2 _ _ rfl,
+        addrNatPick_step _ 1 _ _ rfl,
+        addrNatPick_step _ 0 _ _ rfl]
     rfl
 
 private theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : DigestWords) :
-    addrNatLookup t k = addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) 6 t) k := by
+    addrNatLookup t k = addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) 8 t) k := by
   cases t with
   | empty => rfl
   | leaf _ _ => rfl
@@ -1346,7 +1352,7 @@ private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠
       simp only [addrNatDescendRem, hq]
     all_goals exact addrNatDescendRem_insertAux_ne hne v rem _
 
-private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
+private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDepthLe 8 t)
     (k : DigestWords) :
     addrSetContains (addrSetInsert t k) k = true := by
   unfold addrSetContains addrSetInsert addrNatInsert
@@ -1354,15 +1360,15 @@ private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDept
   | empty => dsimp only; unfold addrNatLookup addrNatLookupLeaf; dsimp only; rw [digestWordsEq_refl]; rfl
   | leaf ek ev =>
     rw [addrNatLookup_eq_descendRem]
-    rw [addrNatDescendRem_insertAux_self k 1 6 (.leaf ek ev) hd]
+    rw [addrNatDescendRem_insertAux_self k 1 8 (.leaf ek ev) hd]
     rfl
   | branch c0 c1 c2 c3 =>
     rw [addrNatLookup_eq_descendRem]
-    rw [addrNatDescendRem_insertAux_self k 1 6 (.branch c0 c1 c2 c3) hd]
+    rw [addrNatDescendRem_insertAux_self k 1 8 (.branch c0 c1 c2 c3) hd]
     rfl
   | bucket es =>
     rw [addrNatLookup_eq_descendRem]
-    rw [addrNatDescendRem_insertAux_self k 1 6 (.bucket es) hd]
+    rw [addrNatDescendRem_insertAux_self k 1 8 (.bucket es) hd]
     rfl
 
 private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords} (hne : k ≠ k') :
@@ -1374,15 +1380,15 @@ private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords}
     rw [digestWordsEq_false_of_ne hne.symm]
   | leaf ek ev =>
     rw [addrNatLookup_eq_descendRem, addrNatLookup_eq_descendRem]
-    rw [addrNatDescendRem_insertAux_ne hne 1 6 (.leaf ek ev)]
+    rw [addrNatDescendRem_insertAux_ne hne 1 8 (.leaf ek ev)]
   | branch c0 c1 c2 c3 =>
     rw [addrNatLookup_eq_descendRem, addrNatLookup_eq_descendRem]
-    rw [addrNatDescendRem_insertAux_ne hne 1 6 (.branch c0 c1 c2 c3)]
+    rw [addrNatDescendRem_insertAux_ne hne 1 8 (.branch c0 c1 c2 c3)]
   | bucket es =>
     rw [addrNatLookup_eq_descendRem, addrNatLookup_eq_descendRem]
-    rw [addrNatDescendRem_insertAux_ne hne 1 6 (.bucket es)]
+    rw [addrNatDescendRem_insertAux_ne hne 1 8 (.bucket es)]
 
-private theorem addrSetContains_insert_mono {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
+private theorem addrSetContains_insert_mono {t : AddrNatTrie} (hd : AddrTrieDepthLe 8 t)
     {k k' : DigestWords} (h : addrSetContains t k = true) :
     addrSetContains (addrSetInsert t k') k = true := by
   by_cases heq : k = k'
@@ -1399,9 +1405,9 @@ private theorem addrSetContains_insert_mem {t : AddrNatTrie} {k k' : DigestWords
 
 private theorem parseRoleEvItems_evSet_spec :
     ∀ (n : Nat) (evSet : AddrNatTrie) (s : ByteList),
-      AddrTrieDepthLe 6 evSet →
+      AddrTrieDepthLe 8 evSet →
       (parseRoleEvItems evSet n s).ok = true →
-      AddrTrieDepthLe 6 (parseRoleEvItems evSet n s).evSet ∧
+      AddrTrieDepthLe 8 (parseRoleEvItems evSet n s).evSet ∧
       ∀ addr, addrSetContains (parseRoleEvItems evSet n s).evSet addr =
         (evItemsContainAddr addr (parseRoleEvItems evSet n s).vals || addrSetContains evSet addr)
   | 0, evSet, s, hd, _ => by
@@ -1432,7 +1438,7 @@ private theorem parseRoleEvItems_evSet_spec :
           | false => rw [hRestOk] at hok; cases hok
           | true =>
             rw [hRestOk] at hok; dsimp only at hok ⊢
-            have hd1 : AddrTrieDepthLe 6 (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr) :=
+            have hd1 : AddrTrieDepthLe 8 (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr) :=
               addrSetInsert_depthLe hd (parseAddrWords (parseU8 s).rest).addr
             obtain ⟨hd', heq⟩ := parseRoleEvItems_evSet_spec n
               (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr)
@@ -1453,9 +1459,9 @@ private theorem parseRoleEvItems_evSet_spec :
 
 private theorem parseRoleEvEntries_evSet_spec :
     ∀ (n : Nat) (evSet : AddrNatTrie) (s : ByteList),
-      AddrTrieDepthLe 6 evSet →
+      AddrTrieDepthLe 8 evSet →
       (parseRoleEvEntries evSet n s).ok = true →
-      AddrTrieDepthLe 6 (parseRoleEvEntries evSet n s).evSet ∧
+      AddrTrieDepthLe 8 (parseRoleEvEntries evSet n s).evSet ∧
       ∀ addr, addrSetContains (parseRoleEvEntries evSet n s).evSet addr =
         (evEntriesContainAddr addr (parseRoleEvEntries evSet n s).vals || addrSetContains evSet addr)
   | 0, evSet, s, hd, _ => by
@@ -1642,8 +1648,8 @@ private theorem recordLoadedConst_order_eq (lc : LoadedConst) (st : LoadedEnv) :
   cases constTrieLookup st.consts lc.addr <;> exact ⟨rfl, rfl, rfl⟩
 
 private theorem recordLoadedConst_depthLe (lc : LoadedConst) {st : LoadedEnv}
-    (hd : ConstTrieDepthLe 6 st.consts) :
-    ConstTrieDepthLe 6 (recordLoadedConst lc st).consts := by
+    (hd : ConstTrieDepthLe 8 st.consts) :
+    ConstTrieDepthLe 8 (recordLoadedConst lc st).consts := by
   unfold recordLoadedConst
   cases constTrieLookup st.consts lc.addr with
   | some _ => exact hd
@@ -1661,7 +1667,7 @@ private theorem recordLoadedConst_lookup_mono (lc : LoadedConst) {st : LoadedEnv
     exact h
 
 private theorem recordLoadedConst_lookup_self (lc : LoadedConst) {st : LoadedEnv}
-    (hd : ConstTrieDepthLe 6 st.consts) :
+    (hd : ConstTrieDepthLe 8 st.consts) :
     (constTrieLookup (recordLoadedConst lc st).consts lc.addr).isSome = true := by
   unfold recordLoadedConst
   cases hcur : constTrieLookup st.consts lc.addr with
@@ -2153,11 +2159,11 @@ private theorem preloadBlockRefsStore_authPred {s : Store} {P : DigestWords → 
 
 private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : DigestWords)
     (st : LoadedEnv) :
-    (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadOneEvConstStore s rt addr st).st.consts) ∧
+    (ConstTrieDepthLe 8 st.consts → ConstTrieDepthLe 8 (loadOneEvConstStore s rt addr st).st.consts) ∧
     (∀ a, (constTrieLookup st.consts a).isSome = true →
       (constTrieLookup (loadOneEvConstStore s rt addr st).st.consts a).isSome = true) := by
   have hrec : ∀ (lc : LoadedConst) (s0 : LoadedEnv),
-      (ConstTrieDepthLe 6 s0.consts → ConstTrieDepthLe 6 (recordLoadedConst lc s0).consts) ∧
+      (ConstTrieDepthLe 8 s0.consts → ConstTrieDepthLe 8 (recordLoadedConst lc s0).consts) ∧
       (∀ a, (constTrieLookup s0.consts a).isSome = true →
         (constTrieLookup (recordLoadedConst lc s0).consts a).isSome = true) := fun lc s0 =>
     ⟨recordLoadedConst_depthLe lc, fun _ h => recordLoadedConst_lookup_mono lc h⟩
@@ -2241,7 +2247,7 @@ private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : D
 
 private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
     ∀ (ps : List DigestWords) (st : LoadedEnv),
-      (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadEvProofsStore s rt ps st).st.consts) ∧
+      (ConstTrieDepthLe 8 st.consts → ConstTrieDepthLe 8 (loadEvProofsStore s rt ps st).st.consts) ∧
       (∀ a, (constTrieLookup st.consts a).isSome = true →
         (constTrieLookup (loadEvProofsStore s rt ps st).st.consts a).isSome = true)
   | [], _ => ⟨id, fun _ => id⟩
@@ -2259,7 +2265,7 @@ private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
 
 private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : DigestWords)
     (st : LoadedEnv) (asmSet : AddrNatTrie) :
-    (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadModelAdviceStore s rt blk st asmSet).st.consts) ∧
+    (ConstTrieDepthLe 8 st.consts → ConstTrieDepthLe 8 (loadModelAdviceStore s rt blk st asmSet).st.consts) ∧
     (∀ a, (constTrieLookup st.consts a).isSome = true →
       (constTrieLookup (loadModelAdviceStore s rt blk st asmSet).st.consts a).isSome = true) := by
   unfold loadModelAdviceStore; dsimp only
@@ -2293,7 +2299,7 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
               split
               · exact ⟨id, fun _ => id⟩
               · rename_i recC st1 recDeps hrl
-                have hR : (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 st1.consts) ∧
+                have hR : (ConstTrieDepthLe 8 st.consts → ConstTrieDepthLe 8 st1.consts) ∧
                     (∀ a, (constTrieLookup st.consts a).isSome = true →
                       (constTrieLookup st1.consts a).isSome = true) := by
                   cases hlkR : constTrieLookup st.consts recBlock with
@@ -2376,11 +2382,11 @@ private theorem preloadIndRefsStore_target {s : Store} {rt : WRoleTable} {asmSet
     {target : DigestWords} :
     ∀ (xs : List DigestWords) (st st' : LoadedEnv),
       ConstTrieAuthPred s (fun a => a ≠ target) st.consts →
-      ConstTrieDepthLe 6 st.consts →
+      ConstTrieDepthLe 8 st.consts →
       (addrSetContains asmSet target = false ∨ (constTrieLookup st.consts target).isSome = true) →
       preloadIndRefsStore s rt asmSet xs st = some st' →
       ConstTrieAuthPred s (fun a => a ≠ target) st'.consts ∧
-      ConstTrieDepthLe 6 st'.consts ∧
+      ConstTrieDepthLe 8 st'.consts ∧
       (∀ a, (constTrieLookup st.consts a).isSome = true →
         (constTrieLookup st'.consts a).isSome = true)
   | [], _, _, hP, hd, _, h => by cases h; exact ⟨hP, hd, fun _ => id⟩
@@ -2443,8 +2449,8 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
     ∀ (fuel : Nat) (todo : List OwnedSetItem) (ownedSet : AddrNatTrie) (st : LoadedEnv)
       {ownedOut : AddrNatTrie} {stOut : LoadedEnv},
       ConstTrieAuthPred s (fun a => a ≠ target) st.consts →
-      ConstTrieDepthLe 6 st.consts →
-      AddrTrieDepthLe 6 ownedSet →
+      ConstTrieDepthLe 8 st.consts →
+      AddrTrieDepthLe 8 ownedSet →
       (addrSetContains asmSet target = false ∨ (constTrieLookup st.consts target).isSome = true) →
       ((constTrieLookup st.consts target).isSome = true ∨
         (addrSetContains asmSet target = false ∧
@@ -2452,7 +2458,7 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
          (addrSetContains ownedSet target = true → (constTrieLookup st.consts target).isSome = true))) →
       collectOwnedSetEnvStoreFuel s rt strictOwned asmSet origOwnedSet fuel todo ownedSet st =
         some (ownedOut, stOut) →
-      TargetPinnedFull s target stOut.consts ∧ ConstTrieDepthLe 6 stOut.consts
+      TargetPinnedFull s target stOut.consts ∧ ConstTrieDepthLe 8 stOut.consts
   | 0, _, _, _, _, _, _, _, _, _, _, h => nomatch h
   | _ + 1, [], _, _, _, _, hP, hdC, _, _, hTrack, h => by
     cases h
@@ -2542,7 +2548,7 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                     rw [h3] at h; dsimp only at h
                     have hStep : ∀ (st1 : LoadedEnv),
                         ConstTrieAuthPred s (fun a => a ≠ target) st1.consts →
-                        ConstTrieDepthLe 6 st1.consts →
+                        ConstTrieDepthLe 8 st1.consts →
                         (constTrieLookup st1.consts addr).isSome = true →
                         (∀ x, (constTrieLookup st.consts x).isSome = true →
                           (constTrieLookup st1.consts x).isSome = true) →
@@ -2551,7 +2557,7 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                           preloadIndRefsStore s rt asmSet cDeps
                             (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1).st = some st2 →
                         ConstTrieAuthPred s (fun a => a ≠ target) st2.consts ∧
-                        ConstTrieDepthLe 6 st2.consts ∧
+                        ConstTrieDepthLe 8 st2.consts ∧
                         (constTrieLookup st2.consts addr).isSome = true ∧
                         (∀ x, (constTrieLookup st.consts x).isSome = true →
                           (constTrieLookup st2.consts x).isSome = true) := by
@@ -2571,7 +2577,7 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                       · exact nomatch h
                       · rename_i st2 hPre2
                         have hSt2 : ConstTrieAuthPred s (fun a => a ≠ target) st2.consts ∧
-                            ConstTrieDepthLe 6 st2.consts ∧
+                            ConstTrieDepthLe 8 st2.consts ∧
                             (constTrieLookup st2.consts addr).isSome = true ∧
                             (∀ x, (constTrieLookup st.consts x).isSome = true →
                               (constTrieLookup st2.consts x).isSome = true) := by
@@ -3386,9 +3392,9 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
     {useAssumed strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} {target : DigestWords} :
     ∀ (fuel : Nat) (todo : List WorkItem) (visiting : AddrNatTrie) (st st' : LoadedEnv),
       ConstTrieAuthBoth s st.consts →
-      AddrTrieDepthLe 6 visiting →
-      AddrTrieDepthLe 6 st.orderSet →
-      AddrTrieDepthLe 6 st.assumedSet →
+      AddrTrieDepthLe 8 visiting →
+      AddrTrieDepthLe 8 st.orderSet →
+      AddrTrieDepthLe 8 st.assumedSet →
       TargetExitInv target todo visiting →
       TargetFullOrAssumed s target todo st →
       (s.absent target = false → TargetOrderTracked target todo visiting st) →
@@ -3451,7 +3457,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
       | false =>
         rw [hOs] at h; dsimp only at h
         let assumed' := match isAssumed with | true => addrSetInsert st.assumedSet addr | false => st.assumedSet
-        have hdA' : AddrTrieDepthLe 6 assumed' := by
+        have hdA' : AddrTrieDepthLe 8 assumed' := by
           cases isAssumed
           · exact hdA
           · exact addrSetInsert_depthLe hdA addr
@@ -3658,7 +3664,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                         | false => rw [hev] at hParsed; exact ⟨cBytes, pc, rfl, rfl, Or.inr ⟨trivial, hParsed⟩⟩
                       · exact ⟨cBytes, pc, rfl, rfl, Or.inl hParsed⟩
               let visiting' := addrSetInsert visiting addr
-              have hdV' : AddrTrieDepthLe 6 visiting' := addrSetInsert_depthLe hdV addr
+              have hdV' : AddrTrieDepthLe 8 visiting' := addrSetInsert_depthLe hdV addr
               split at h
               · cases hStepOk : (collectAssumedNodeStore s rt ownedSet addr pc ac st todo).ok with
                 | false => rw [hStepOk] at h; exact nomatch h
@@ -3909,8 +3915,8 @@ private theorem promoteAssumedModeledLoopStore_invs {s : Store} {rt : WRoleTable
     ∀ (rem : Nat) (asmCur ownedCur extraAdvCur : AddrNatTrie) (stPreCur stCur stOut : LoadedEnv),
       roots ≠ [] →
       (∀ t ∈ roots, TargetPinnedFull s t stPreCur.consts) →
-      ConstTrieDepthLe 6 stPreCur.consts →
-      AddrTrieDepthLe 6 ownedCur →
+      ConstTrieDepthLe 8 stPreCur.consts →
+      AddrTrieDepthLe 8 ownedCur →
       ConstTrieAuthBoth s stCur.consts →
       (∀ t ∈ roots,
         (addrSetContains stCur.assumedSet t = false →
@@ -3966,20 +3972,20 @@ private theorem promoteAssumedModeledLoopStore_invs {s : Store} {rt : WRoleTable
               have hp := hPin t ht
               exact (collectOwnedSetEnvStoreFuel_target claimWalkFuel _ ownedCur stInitPre hp.1 hdPre hdOwn
                 (Or.inr hp.2) (Or.inl hp.2) ho).1
-            have hdPreNext : ConstTrieDepthLe 6 stPreNext.consts := by
+            have hdPreNext : ConstTrieDepthLe 8 stPreNext.consts := by
               cases roots with
               | nil => exact absurd rfl hNe
               | cons r0 _ =>
                 have hp := hPin r0 List.mem_cons_self
                 exact (collectOwnedSetEnvStoreFuel_target claimWalkFuel _ ownedCur stInitPre hp.1 hdPre hdOwn
                   (Or.inr hp.2) (Or.inl hp.2) ho).2
-            have hdOwnNext : AddrTrieDepthLe 6 ownedNext := by
+            have hdOwnNext : AddrTrieDepthLe 8 ownedNext := by
               -- `collectOwnedSetEnvStoreFuel` only modifies `ownedSet` via `addrSetInsert`
               have hAux : ∀ (f : Nat) (td : List OwnedSetItem) (os : AddrNatTrie) (st0 : LoadedEnv)
                   {os' : AddrNatTrie} {st1 : LoadedEnv},
-                  AddrTrieDepthLe 6 os →
+                  AddrTrieDepthLe 8 os →
                   collectOwnedSetEnvStoreFuel s rt false asmNext origOwnedSet f td os st0 = some (os', st1) →
-                  AddrTrieDepthLe 6 os' := by
+                  AddrTrieDepthLe 8 os' := by
                 intro f
                 induction f with
                 | zero => intro _ _ _ _ _ _ hc; exact nomatch hc
@@ -4998,16 +5004,16 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                         | some pOwned =>
                           obtain ⟨ownedSet, stPre⟩ := pOwned
                           rw [hpo] at hp; dsimp only at hp
-                          have hPinPre : TargetPinnedFull s tgt stPre.consts ∧ ConstTrieDepthLe 6 stPre.consts :=
+                          have hPinPre : TargetPinnedFull s tgt stPre.consts ∧ ConstTrieDepthLe 8 stPre.consts :=
                             collectOwnedSetEnvStoreFuel_target claimWalkFuel [.enter tgt false] .empty default
                               (fun _ _ h => nomatch h) trivial trivial (Or.inl hinAsm)
                               (Or.inr ⟨hinAsm, ⟨false, List.mem_cons_self⟩, fun h => nomatch h⟩) hpo
-                          have hdOwn : AddrTrieDepthLe 6 ownedSet := by
+                          have hdOwn : AddrTrieDepthLe 8 ownedSet := by
                             have hAux : ∀ (f : Nat) (td : List OwnedSetItem) (os : AddrNatTrie) (st0 : LoadedEnv)
                                 {os' : AddrNatTrie} {st1 : LoadedEnv},
-                                AddrTrieDepthLe 6 os →
+                                AddrTrieDepthLe 8 os →
                                 collectOwnedSetEnvStoreFuel s rt false asmSet .empty f td os st0 = some (os', st1) →
-                                AddrTrieDepthLe 6 os' := by
+                                AddrTrieDepthLe 8 os' := by
                               intro f
                               induction f with
                               | zero => intro _ _ _ _ _ _ hc; exact nomatch hc
@@ -5199,16 +5205,16 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                                 (collectOwnedSetEnvStoreFuel_target claimWalkFuel (mkOwnedSetItems true ownedList) .empty default
                                   (fun _ _ h => nomatch h) trivial trivial (Or.inl (hAllNotInAsm a ha))
                                   (Or.inr ⟨hAllNotInAsm a ha, ⟨true, mkOwnedSetItems_enter_mem true ha⟩, fun h => nomatch h⟩) hpo).1
-                              have hdPre : ConstTrieDepthLe 6 stPre.consts :=
+                              have hdPre : ConstTrieDepthLe 8 stPre.consts :=
                                 (collectOwnedSetEnvStoreFuel_target claimWalkFuel (mkOwnedSetItems true ownedList) .empty default
                                   (fun _ _ h => nomatch h) trivial trivial (Or.inl (hAllNotInAsm hd List.mem_cons_self))
                                   (Or.inr ⟨hAllNotInAsm hd List.mem_cons_self, ⟨true, mkOwnedSetItems_enter_mem true List.mem_cons_self⟩, fun h => nomatch h⟩) hpo).2
-                              have hdOwn : AddrTrieDepthLe 6 ownedSet := by
+                              have hdOwn : AddrTrieDepthLe 8 ownedSet := by
                                 have hAux : ∀ (f : Nat) (td : List OwnedSetItem) (os : AddrNatTrie) (st0 : LoadedEnv)
                                     {os' : AddrNatTrie} {st1 : LoadedEnv},
-                                    AddrTrieDepthLe 6 os →
+                                    AddrTrieDepthLe 8 os →
                                     collectOwnedSetEnvStoreFuel s rt true asmSet origOwnedSet f td os st0 = some (os', st1) →
-                                    AddrTrieDepthLe 6 os' := by
+                                    AddrTrieDepthLe 8 os' := by
                                   intro f
                                   induction f with
                                   | zero => intro _ _ _ _ _ _ hc; exact nomatch hc

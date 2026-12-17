@@ -516,8 +516,9 @@ fn planned_scratch_covers_concurrent_writers() {
   }
 }
 
-/// The device record is charged beside the stage-one and stage-two LDEs it
-/// populates, and, when releasable, not beside the quotient peak.
+/// The device record is charged beside the stage-one LDEs it populates; a
+/// releasable per-shard record is not charged beside the quotient peak, while
+/// whole-record residency keeps it charged across opening.
 #[test]
 fn device_peak_charges_the_record_while_populating() {
   let (program, artifact) = grouped();
@@ -528,21 +529,101 @@ fn device_peak_charges_the_record_while_populating() {
   backend.device_plans = Some(DevicePlans::new(&backend));
   let record: u64 = 3 << 30;
   let population = 1u128 << 28;
-  // Population dominates: the record adds at least its own bytes.
+  // Stage-1 population dominates: the record adds at least its own bytes.
   assert!(
-    backend.device_peak(population, population, record, 1 << 10)
-      >= backend.device_peak(population, population, 0, 1 << 10)
+    backend.device_peak(population, population, population, record, 1 << 10, true)
+      >= backend.device_peak(population, population, population, 0, 1 << 10, true)
         + u128::from(record)
   );
-  // The quotient phase dominates: a releasable record adds nothing.
+  // The quotient phase dominates: whole-record residency stays charged, while
+  // a releasable per-shard record adds nothing.
   let committed = population * 64;
+  assert_eq!(
+    backend.device_peak(committed, population, population, record, 1 << 10, false),
+    backend.device_peak(committed, population, population, 0, 1 << 10, false)
+      + u128::from(record)
+  );
   if !super::super::gpu::release_enabled() {
     return;
   }
   assert_eq!(
-    backend.device_peak(committed, population, record, 1 << 10),
-    backend.device_peak(committed, population, 0, 1 << 10)
+    backend.device_peak(committed, population, population, record, 1 << 10, true),
+    backend.device_peak(committed, population, population, 0, 1 << 10, true)
   );
+}
+
+/// Stage-1 population charges only stage-1 LDEs and Merkle buffers beside a
+/// releasable per-shard device record, not stage-2 LDEs or FRI opening buffers.
+#[test]
+fn device_peak_separates_stage1_stage2_and_opening_phases() {
+  if !super::super::gpu::release_enabled() {
+    return;
+  }
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let params = parameters();
+  let blowup = 1u128 << params.log_blowup;
+  let mut backend =
+    Backend::build_with_lookup_policy(&plan, params, true, None, true).unwrap();
+  backend.device_plans = Some(DevicePlans::new(&backend));
+
+  let tallest = 1usize << 23;
+  let stage1: u128 = 720_000_000;
+  let population: u128 = 1_280_000_000;
+  let committed: u128 = 1_600_000_000;
+  let record: u64 = 40 << 30;
+
+  let peak_sharded = backend.device_peak(
+    committed, stage1, population, record, tallest, true,
+  );
+  let peak_with_s2_in_s1 = backend.device_peak(
+    committed, population, population, record, tallest, true,
+  );
+  assert_eq!(
+    peak_with_s2_in_s1 - peak_sharded,
+    (population - stage1) * 8 * (blowup + 1)
+  );
+
+  // When stage 1 dominates, tallest-row scaling charges Merkle buffers (88 B)
+  // rather than FRI opening buffers (192 + 160 + 88 B).
+  let peak_half = backend.device_peak(
+    committed,
+    stage1,
+    population,
+    record,
+    tallest / 2,
+    true,
+  );
+  assert_eq!(peak_sharded - peak_half, (tallest / 2) as u128 * blowup * 88);
+
+  // When stage 2 dominates without a device record, tallest-row scaling also
+  // charges only Merkle buffers.
+  let s2_full = backend.device_peak(
+    2_000_000_000,
+    100_000_000,
+    2_000_000_000,
+    0,
+    tallest,
+    true,
+  );
+  let s2_half = backend.device_peak(
+    2_000_000_000,
+    100_000_000,
+    2_000_000_000,
+    0,
+    tallest / 2,
+    true,
+  );
+  assert_eq!(s2_full - s2_half, (tallest / 2) as u128 * blowup * 88);
+
+  // Whole-record residency keeps `record` charged during opening.
+  let peak_whole = backend.device_peak(
+    committed, stage1, population, record, tallest, false,
+  );
+  let peak_host =
+    backend.device_peak(committed, stage1, population, 0, tallest, false);
+  assert_eq!(peak_whole, peak_host + u128::from(record));
+  assert!(peak_whole > peak_sharded);
 }
 
 /// Device population plans the layout host population gets, and keeps a

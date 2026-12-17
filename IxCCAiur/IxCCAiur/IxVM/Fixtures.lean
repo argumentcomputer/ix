@@ -378,10 +378,10 @@ private def dupRoleBytes : ByteList :=
   | some t => t.hasDupAddr && !checkWRoleTable t
   | none => false
 
--- 24. `ConstTrie` & `RecsTrie` forced 12-bit `w0` collision bucket parity
-private def triA : DigestWords := { w0 := 0x00000ABC, w1 := 1, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
-private def triB : DigestWords := { w0 := 0x00001ABC, w1 := 2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
-private def triC : DigestWords := { w0 := 0x00002ABC, w1 := 3, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+-- 24. `ConstTrie` & `RecsTrie` forced 16-bit `w0` collision bucket parity
+private def triA : DigestWords := { w0 := 0x0000ABCD, w1 := 1, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+private def triB : DigestWords := { w0 := 0x0001ABCD, w1 := 2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+private def triC : DigestWords := { w0 := 0x0002ABCD, w1 := 3, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
 private def lcA : LoadedConst := { addr := triA, c := default, hintTag := 10 }
 private def lcB : LoadedConst := { addr := triB, c := default, hintTag := 20 }
 private def lcC : LoadedConst := { addr := triC, c := default, hintTag := 30 }

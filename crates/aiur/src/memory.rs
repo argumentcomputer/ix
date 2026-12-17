@@ -112,6 +112,26 @@ impl<F: Copy> RomWords<F> {
     }
   }
 
+  #[cfg(feature = "stark")]
+  fn clear_and_release(&mut self, budget: &crate::budget::Budget) {
+    match self {
+      Self::Live(chunks) => chunks.clear_and_release(budget),
+      Self::Compacted { chunks, len, .. } => {
+        let bytes = chunks
+          .iter()
+          .map(|c| match c {
+            CompactChunk::Narrow(v) => v.capacity() * size_of::<u32>(),
+            CompactChunk::Wide(v) => v.capacity() * size_of::<F>(),
+          })
+          .sum::<usize>()
+          + chunks.capacity() * size_of::<CompactChunk<F>>();
+        *chunks = Vec::new();
+        *len = 0;
+        budget.release(bytes);
+      },
+    }
+  }
+
   #[inline(always)]
   #[allow(clippy::cast_possible_truncation)]
   fn locate_compacted(
@@ -681,6 +701,8 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       let index_bytes = std::mem::take(&mut bucket.index_bytes);
       bucket.index = RowIndex::default();
       self.budget.release(index_bytes);
+      bucket.index_dropped = true;
+      bucket.rebuilt_index = OnceLock::new();
       let hot_bytes =
         bucket.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
       bucket.hot_cache = Vec::new();
@@ -697,10 +719,13 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let bucket = &mut self.buckets[idx];
     bucket.pending_len = 0;
     bucket.words.clear_and_release(&self.budget);
-    bucket.cells.clear_and_release(&self.budget);
+    bucket.counts.clear_and_release(&self.budget);
+    bucket.indices.clear_and_release(&self.budget);
     let index_bytes = std::mem::take(&mut bucket.index_bytes);
     bucket.index = RowIndex::default();
     self.budget.release(index_bytes);
+    bucket.index_dropped = true;
+    bucket.rebuilt_index = OnceLock::new();
     let hot_bytes =
       bucket.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
     bucket.hot_cache = Vec::new();

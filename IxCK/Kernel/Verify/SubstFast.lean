@@ -62,8 +62,21 @@ theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.b
       exprMetaFO_bvarBound val, exprMetaFO_bvarBound body]
   | .proj _ _ sub => exprMetaFO_bvarBound sub
 
-@[simp] theorem bvarBoundFO_eq (e : Expr md) : bvarBoundFO e = e.bvarBound :=
-  exprMetaFO_bvarBound e
+@[simp] theorem bvarBoundFO_eq : ∀ (e : Expr md), bvarBoundFO e = e.bvarBound
+  | .bvar _ | .fvar _ _ | .sort _ | .const _ _ | .lit _ => rfl
+  | .app f a => by
+    dsimp only [bvarBoundFO, Expr.bvarBound]
+    rw [natMaxFO_eq, bvarBoundFO_eq f, bvarBoundFO_eq a]
+  | .lam ty body _ => by
+    dsimp only [bvarBoundFO, Expr.bvarBound]
+    rw [natMaxFO_eq, bvarBoundFO_eq ty, bvarBoundFO_eq body]
+  | .forallE ty body _ => by
+    dsimp only [bvarBoundFO, Expr.bvarBound]
+    rw [natMaxFO_eq, bvarBoundFO_eq ty, bvarBoundFO_eq body]
+  | .letE ty val body _ => by
+    dsimp only [bvarBoundFO, Expr.bvarBound]
+    rw [natMaxFO_eq, natMaxFO_eq, bvarBoundFO_eq ty, bvarBoundFO_eq val, bvarBoundFO_eq body]
+  | .proj _ _ sub => bvarBoundFO_eq sub
 
 @[simp] theorem looseBVarsBoundedFO_eq (k : Nat) (e : Expr md) :
     looseBVarsBoundedFO k e = e.looseBVarsBounded k := by
@@ -595,121 +608,353 @@ private theorem gt_of_not_natBle {a b : Nat} (h : ¬(Nat.ble a b = true)) : b < 
   · exact hlt
   · exact absurd (Nat.ble_eq_true_of_le hle) h
 
+private theorem eq_false_of_and_not_eq_true {a b : Bool} (h : (a && !b) = true) : b = false := by
+  cases b with
+  | false => rfl
+  | true => simp only [Bool.not_true, Bool.and_false] at h; exact nomatch h
+
+private theorem instantiate1_eq_self_of_le_succ_no_bvar (v : Expr md) :
+    ∀ (e : Expr md) (d : Nat),
+      e.bvarBound ≤ d + 1 →
+      hasLooseBVarFO d e = false →
+      e.instantiate1 v d = e := by
+  intro e
+  induction e with
+  | bvar i =>
+    intro d hbb hno
+    dsimp only [Expr.bvarBound] at hbb
+    unfold hasLooseBVarFO at hno
+    by_cases hle : Nat.ble (bvarBoundFO (.bvar i : Expr md)) d = true
+    · rw [bvarBoundFO_eq] at hle
+      exact Expr.instantiate1_of_bvarBound_le (.bvar i : Expr md) v d (Nat.le_of_ble_eq_true hle)
+    · rw [if_neg hle] at hno
+      have hlt := gt_of_not_natBle hle
+      rw [bvarBoundFO_eq] at hlt; dsimp only [Expr.bvarBound] at hlt
+      have heq : d = i := by omega
+      subst heq
+      simp only [Nat.beq_refl] at hno
+      exact nomatch hno
+  | fvar _ _ | sort _ | const _ _ | lit _ => intro _ _ _; rfl
+  | app f a ihf iha =>
+    intro d hbb hno
+    by_cases hle : (Expr.app f a).bvarBound ≤ d
+    · exact Expr.instantiate1_of_bvarBound_le (.app f a) v d hle
+    · unfold hasLooseBVarFO at hno
+      have hble : ¬(Nat.ble (bvarBoundFO (.app f a)) d = true) := fun hb => by
+        rw [bvarBoundFO_eq] at hb; exact hle (Nat.le_of_ble_eq_true hb)
+      rw [if_neg hble] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.bvarBound, Nat.max_le] at hbb
+      simp only [Expr.instantiate1, ihf d hbb.1 hno.1, iha d hbb.2 hno.2]
+  | lam ty body m iht ihb =>
+    intro d hbb hno
+    by_cases hle : (Expr.lam ty body m).bvarBound ≤ d
+    · exact Expr.instantiate1_of_bvarBound_le (.lam ty body m) v d hle
+    · unfold hasLooseBVarFO at hno
+      have hble : ¬(Nat.ble (bvarBoundFO (.lam ty body m)) d = true) := fun hb => by
+        rw [bvarBoundFO_eq] at hb; exact hle (Nat.le_of_ble_eq_true hb)
+      rw [if_neg hble] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.bvarBound, Nat.max_le] at hbb
+      simp only [Expr.instantiate1, iht d hbb.1 hno.1, ihb (d + 1) (by omega) hno.2]
+  | forallE ty body m iht ihb =>
+    intro d hbb hno
+    by_cases hle : (Expr.forallE ty body m).bvarBound ≤ d
+    · exact Expr.instantiate1_of_bvarBound_le (.forallE ty body m) v d hle
+    · unfold hasLooseBVarFO at hno
+      have hble : ¬(Nat.ble (bvarBoundFO (.forallE ty body m)) d = true) := fun hb => by
+        rw [bvarBoundFO_eq] at hb; exact hle (Nat.le_of_ble_eq_true hb)
+      rw [if_neg hble] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.bvarBound, Nat.max_le] at hbb
+      simp only [Expr.instantiate1, iht d hbb.1 hno.1, ihb (d + 1) (by omega) hno.2]
+  | letE ty val body lmeta iht ihv ihb =>
+    intro d hbb hno
+    by_cases hle : (Expr.letE ty val body lmeta).bvarBound ≤ d
+    · exact Expr.instantiate1_of_bvarBound_le (.letE ty val body lmeta) v d hle
+    · unfold hasLooseBVarFO at hno
+      have hble : ¬(Nat.ble (bvarBoundFO (.letE ty val body lmeta)) d = true) := fun hb => by
+        rw [bvarBoundFO_eq] at hb; exact hle (Nat.le_of_ble_eq_true hb)
+      rw [if_neg hble] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.bvarBound, Nat.max_le] at hbb
+      simp only [Expr.instantiate1, iht d hbb.1.1 hno.1.1, ihv d hbb.1.2 hno.1.2,
+        ihb (d + 1) (by omega) hno.2]
+  | proj s i sub ihs =>
+    intro d hbb hno
+    by_cases hle : (Expr.proj s i sub).bvarBound ≤ d
+    · exact Expr.instantiate1_of_bvarBound_le (.proj s i sub) v d hle
+    · unfold hasLooseBVarFO at hno
+      have hble : ¬(Nat.ble (bvarBoundFO (.proj s i sub)) d = true) := fun hb => by
+        rw [bvarBoundFO_eq] at hb; exact hle (Nat.le_of_ble_eq_true hb)
+      rw [if_neg hble] at hno
+      dsimp only [Expr.bvarBound] at hbb
+      simp only [Expr.instantiate1, ihs d hbb hno]
+
+private theorem lowerLooseBVars1GoFO_eq_instantiate1 (v : Expr md) :
+    ∀ (e : Expr md) (d : Nat),
+      hasLooseBVarFO d e = false →
+      lowerLooseBVars1GoFO (d + 1) e = e.instantiate1 v d := by
+  intro e
+  induction e with
+  | bvar i =>
+    intro d hno
+    unfold lowerLooseBVars1GoFO
+    by_cases hle : Nat.ble (bvarBoundFO (.bvar i : Expr md)) (d + 1) = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (instantiate1_eq_self_of_le_succ_no_bvar v (.bvar i : Expr md) d
+        (Nat.le_of_ble_eq_true hle) hno).symm
+    · rw [if_neg hle]
+      have hlt := gt_of_not_natBle hle
+      rw [bvarBoundFO_eq] at hlt; dsimp only [Expr.bvarBound] at hlt
+      simp only [Expr.instantiate1, mkBvarCold, if_neg (show i ≠ d by omega),
+        if_pos (show i > d by omega)]
+  | fvar _ _ | sort _ | const _ _ | lit _ =>
+    intro d _; unfold lowerLooseBVars1GoFO; rw [bvarBoundFO, if_pos (Nat.ble_eq_true_of_le (Nat.zero_le _))]; rfl
+  | app f a ihf iha =>
+    intro d hno
+    unfold lowerLooseBVars1GoFO
+    by_cases hle : Nat.ble (bvarBoundFO (.app f a)) (d + 1) = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (instantiate1_eq_self_of_le_succ_no_bvar v (.app f a) d
+        (Nat.le_of_ble_eq_true hle) hno).symm
+    · rw [if_neg hle]
+      have hlt := gt_of_not_natBle hle; rw [bvarBoundFO_eq] at hlt
+      unfold hasLooseBVarFO at hno
+      rw [if_neg (fun hb => by rw [bvarBoundFO_eq] at hb; have := Nat.le_of_ble_eq_true hb; omega)] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.instantiate1, ihf d hno.1, iha d hno.2]
+  | lam ty body m iht ihb =>
+    intro d hno
+    unfold lowerLooseBVars1GoFO
+    by_cases hle : Nat.ble (bvarBoundFO (.lam ty body m)) (d + 1) = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (instantiate1_eq_self_of_le_succ_no_bvar v (.lam ty body m) d
+        (Nat.le_of_ble_eq_true hle) hno).symm
+    · rw [if_neg hle]
+      have hlt := gt_of_not_natBle hle; rw [bvarBoundFO_eq] at hlt
+      unfold hasLooseBVarFO at hno
+      rw [if_neg (fun hb => by rw [bvarBoundFO_eq] at hb; have := Nat.le_of_ble_eq_true hb; omega)] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      dsimp only
+      simp only [Expr.instantiate1, iht d hno.1, ihb (d + 1) hno.2]
+  | forallE ty body m iht ihb =>
+    intro d hno
+    unfold lowerLooseBVars1GoFO
+    by_cases hle : Nat.ble (bvarBoundFO (.forallE ty body m)) (d + 1) = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (instantiate1_eq_self_of_le_succ_no_bvar v (.forallE ty body m) d
+        (Nat.le_of_ble_eq_true hle) hno).symm
+    · rw [if_neg hle]
+      have hlt := gt_of_not_natBle hle; rw [bvarBoundFO_eq] at hlt
+      unfold hasLooseBVarFO at hno
+      rw [if_neg (fun hb => by rw [bvarBoundFO_eq] at hb; have := Nat.le_of_ble_eq_true hb; omega)] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      dsimp only
+      simp only [Expr.instantiate1, iht d hno.1, ihb (d + 1) hno.2]
+  | letE ty val body lmeta iht ihv ihb =>
+    intro d hno
+    unfold lowerLooseBVars1GoFO
+    by_cases hle : Nat.ble (bvarBoundFO (.letE ty val body lmeta)) (d + 1) = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (instantiate1_eq_self_of_le_succ_no_bvar v (.letE ty val body lmeta) d
+        (Nat.le_of_ble_eq_true hle) hno).symm
+    · rw [if_neg hle]
+      have hlt := gt_of_not_natBle hle; rw [bvarBoundFO_eq] at hlt
+      unfold hasLooseBVarFO at hno
+      rw [if_neg (fun hb => by rw [bvarBoundFO_eq] at hb; have := Nat.le_of_ble_eq_true hb; omega)] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      dsimp only
+      simp only [Expr.instantiate1, iht d hno.1.1, ihv d hno.1.2, ihb (d + 1) hno.2]
+  | proj s i sub ihs =>
+    intro d hno
+    unfold lowerLooseBVars1GoFO
+    by_cases hle : Nat.ble (bvarBoundFO (.proj s i sub)) (d + 1) = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (instantiate1_eq_self_of_le_succ_no_bvar v (.proj s i sub) d
+        (Nat.le_of_ble_eq_true hle) hno).symm
+    · rw [if_neg hle]
+      have hlt := gt_of_not_natBle hle; rw [bvarBoundFO_eq] at hlt
+      unfold hasLooseBVarFO at hno
+      rw [if_neg (fun hb => by rw [bvarBoundFO_eq] at hb; have := Nat.le_of_ble_eq_true hb; omega)] at hno
+      simp only [Expr.instantiate1, ihs d hno]
+
 @[simp] theorem instantiate1GoFO_eq (v : Expr md) :
     ∀ (e : Expr md) (d : Nat), instantiate1GoFO v d e = e.instantiate1 v d := by
   intro e
   induction e with
   | bvar i =>
     intro d
-    unfold instantiate1GoFO
+    unfold instantiate1GoFO; dsimp only
     by_cases hle : Nat.ble (bvarBoundFO (.bvar i : Expr md)) d = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le (.bvar i : Expr md) v d
         (Nat.le_of_ble_eq_true hle)).symm
-    · rw [if_neg hle]; dsimp only [Expr.instantiate1, mkBvarCold]
-      have hlt := gt_of_not_natBle hle
-      rw [bvarBoundFO_eq] at hlt
-      simp only [Expr.bvarBound] at hlt
-      by_cases heq : Nat.beq i d = true
-      · rw [if_pos heq, if_pos (Nat.eq_of_beq_eq_true heq)]
-      · have hne : i ≠ d := fun h => heq (by subst h; exact Nat.beq_refl _)
-        rw [if_neg heq, if_neg hne, if_pos (by omega)]
+    · rw [if_neg hle]
+      by_cases hlo : (Nat.blt (d + 1) (bvarBoundFO (.bvar i : Expr md)) &&
+          !hasLooseBVarFO d (.bvar i : Expr md)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.bvar i : Expr md) d
+          (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; dsimp only [Expr.instantiate1, mkBvarCold]
+        have hlt := gt_of_not_natBle hle
+        rw [bvarBoundFO_eq] at hlt
+        simp only [Expr.bvarBound] at hlt
+        by_cases heq : Nat.beq i d = true
+        · rw [if_pos heq, if_pos (Nat.eq_of_beq_eq_true heq)]
+        · have hne : i ≠ d := fun h => heq (by subst h; exact Nat.beq_refl _)
+          rw [if_neg heq, if_neg hne, if_pos (by omega)]
   | fvar _ _ | sort _ | const _ _ | lit _ =>
-    intro d; unfold instantiate1GoFO; split <;> rfl
+    intro d; unfold instantiate1GoFO; dsimp only
+    rw [bvarBoundFO, if_pos (Nat.ble_eq_true_of_le (Nat.zero_le d))]; rfl
   | app f a ihf iha =>
     intro d
-    unfold instantiate1GoFO
+    unfold instantiate1GoFO; dsimp only
     by_cases hle : Nat.ble (bvarBoundFO (.app f a)) d = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le (.app f a) v d (Nat.le_of_ble_eq_true hle)).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.instantiate1, ihf d, iha d]
+    · rw [if_neg hle]
+      by_cases hlo : (Nat.blt (d + 1) (bvarBoundFO (.app f a)) &&
+          !hasLooseBVarFO d (.app f a)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.app f a) d (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, ihf d, iha d]
   | lam ty body m iht ihb =>
     intro d
-    unfold instantiate1GoFO
+    unfold instantiate1GoFO; dsimp only
     by_cases hle : Nat.ble (bvarBoundFO (.lam ty body m)) d = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le (.lam ty body m) v d (Nat.le_of_ble_eq_true hle)).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.instantiate1, iht d, ihb (d + 1)]
+    · rw [if_neg hle]
+      by_cases hlo : (Nat.blt (d + 1) (bvarBoundFO (.lam ty body m)) &&
+          !hasLooseBVarFO d (.lam ty body m)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.lam ty body m) d (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, iht d, ihb (d + 1)]
   | forallE ty body m iht ihb =>
     intro d
-    unfold instantiate1GoFO
+    unfold instantiate1GoFO; dsimp only
     by_cases hle : Nat.ble (bvarBoundFO (.forallE ty body m)) d = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le (.forallE ty body m) v d
         (Nat.le_of_ble_eq_true hle)).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.instantiate1, iht d, ihb (d + 1)]
+    · rw [if_neg hle]
+      by_cases hlo : (Nat.blt (d + 1) (bvarBoundFO (.forallE ty body m)) &&
+          !hasLooseBVarFO d (.forallE ty body m)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.forallE ty body m) d (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, iht d, ihb (d + 1)]
   | letE ty val body lmeta iht ihv ihb =>
     intro d
-    unfold instantiate1GoFO
+    unfold instantiate1GoFO; dsimp only
     by_cases hle : Nat.ble (bvarBoundFO (.letE ty val body lmeta)) d = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le (.letE ty val body lmeta) v d
         (Nat.le_of_ble_eq_true hle)).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.instantiate1, iht d, ihv d, ihb (d + 1)]
+    · rw [if_neg hle]
+      by_cases hlo : (Nat.blt (d + 1) (bvarBoundFO (.letE ty val body lmeta)) &&
+          !hasLooseBVarFO d (.letE ty val body lmeta)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.letE ty val body lmeta) d (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, iht d, ihv d, ihb (d + 1)]
   | proj s i sub ihs =>
     intro d
-    unfold instantiate1GoFO
+    unfold instantiate1GoFO; dsimp only
     by_cases hle : Nat.ble (bvarBoundFO (.proj s i sub)) d = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le (.proj s i sub) v d
         (Nat.le_of_ble_eq_true hle)).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.instantiate1, ihs d]
+    · rw [if_neg hle]
+      by_cases hlo : (Nat.blt (d + 1) (bvarBoundFO (.proj s i sub)) &&
+          !hasLooseBVarFO d (.proj s i sub)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.proj s i sub) d (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, ihs d]
 
 @[simp] theorem instantiate1Go0FO_eq (v : Expr md) :
     ∀ (e : Expr md), instantiate1Go0FO v e = e.instantiate1 v 0 := by
   intro e
   induction e with
   | bvar i =>
-    unfold instantiate1Go0FO
+    unfold instantiate1Go0FO; dsimp only
     by_cases hz : Nat.beq (bvarBoundFO (.bvar i : Expr md)) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le (.bvar i : Expr md) v 0
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
-    · rw [if_neg hz]; dsimp only [Expr.instantiate1, mkBvarCold]
-      by_cases heq : Nat.beq i 0 = true
-      · rw [if_pos heq, if_pos (Nat.eq_of_beq_eq_true heq)]
-      · have hne : i ≠ 0 := fun h => heq (by subst h; exact Nat.beq_refl _)
-        rw [if_neg heq, if_neg hne, if_pos (by omega)]
-  | fvar _ _ | sort _ | const _ _ | lit _ =>
-    unfold instantiate1Go0FO; split <;> rfl
+    · rw [if_neg hz]
+      by_cases hlo : (Nat.blt 1 (bvarBoundFO (.bvar i : Expr md)) &&
+          !hasLooseBVarFO 0 (.bvar i : Expr md)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.bvar i : Expr md) 0
+          (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; dsimp only [Expr.instantiate1, mkBvarCold]
+        by_cases heq : Nat.beq i 0 = true
+        · rw [if_pos heq, if_pos (Nat.eq_of_beq_eq_true heq)]
+        · have hne : i ≠ 0 := fun h => heq (by subst h; exact Nat.beq_refl _)
+          rw [if_neg heq, if_neg hne, if_pos (by omega)]
+  | fvar _ _ | sort _ | const _ _ | lit _ => rfl
   | app f a ihf iha =>
-    unfold instantiate1Go0FO
+    unfold instantiate1Go0FO; dsimp only
     by_cases hz : Nat.beq (bvarBoundFO (.app f a)) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le (.app f a) v 0
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
-    · rw [if_neg hz]; dsimp only; simp only [Expr.instantiate1, ihf, iha]
+    · rw [if_neg hz]
+      by_cases hlo : (Nat.blt 1 (bvarBoundFO (.app f a)) && !hasLooseBVarFO 0 (.app f a)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.app f a) 0 (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, ihf, iha]
   | lam ty body m iht _ =>
-    unfold instantiate1Go0FO
+    unfold instantiate1Go0FO; dsimp only
     by_cases hz : Nat.beq (bvarBoundFO (.lam ty body m)) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le (.lam ty body m) v 0
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
-    · rw [if_neg hz]; dsimp only
-      simp only [Expr.instantiate1, Nat.zero_add, iht, instantiate1GoFO_eq]
+    · rw [if_neg hz]
+      by_cases hlo : (Nat.blt 1 (bvarBoundFO (.lam ty body m)) &&
+          !hasLooseBVarFO 0 (.lam ty body m)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.lam ty body m) 0 (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]
+        simp only [Expr.instantiate1, Nat.zero_add, iht, instantiate1GoFO_eq]
   | forallE ty body m iht _ =>
-    unfold instantiate1Go0FO
+    unfold instantiate1Go0FO; dsimp only
     by_cases hz : Nat.beq (bvarBoundFO (.forallE ty body m)) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le (.forallE ty body m) v 0
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
-    · rw [if_neg hz]; dsimp only
-      simp only [Expr.instantiate1, Nat.zero_add, iht, instantiate1GoFO_eq]
+    · rw [if_neg hz]
+      by_cases hlo : (Nat.blt 1 (bvarBoundFO (.forallE ty body m)) &&
+          !hasLooseBVarFO 0 (.forallE ty body m)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.forallE ty body m) 0 (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]
+        simp only [Expr.instantiate1, Nat.zero_add, iht, instantiate1GoFO_eq]
   | letE ty val body lmeta iht ihv _ =>
-    unfold instantiate1Go0FO
+    unfold instantiate1Go0FO; dsimp only
     by_cases hz : Nat.beq (bvarBoundFO (.letE ty val body lmeta)) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le (.letE ty val body lmeta) v 0
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
-    · rw [if_neg hz]; dsimp only
-      simp only [Expr.instantiate1, Nat.zero_add, iht, ihv, instantiate1GoFO_eq]
+    · rw [if_neg hz]
+      by_cases hlo : (Nat.blt 1 (bvarBoundFO (.letE ty val body lmeta)) &&
+          !hasLooseBVarFO 0 (.letE ty val body lmeta)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.letE ty val body lmeta) 0 (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]
+        simp only [Expr.instantiate1, Nat.zero_add, iht, ihv, instantiate1GoFO_eq]
   | proj s i sub ihs =>
-    unfold instantiate1Go0FO
+    unfold instantiate1Go0FO; dsimp only
     by_cases hz : Nat.beq (bvarBoundFO (.proj s i sub)) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le (.proj s i sub) v 0
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
-    · rw [if_neg hz]; dsimp only; simp only [Expr.instantiate1, ihs]
+    · rw [if_neg hz]
+      by_cases hlo : (Nat.blt 1 (bvarBoundFO (.proj s i sub)) &&
+          !hasLooseBVarFO 0 (.proj s i sub)) = true
+      · rw [if_pos hlo]
+        exact lowerLooseBVars1GoFO_eq_instantiate1 v (.proj s i sub) 0 (eq_false_of_and_not_eq_true hlo)
+      · rw [if_neg hlo]; simp only [Expr.instantiate1, ihs]
 
 @[simp] theorem instantiate1FO_eq (e v : Expr md) (d : Nat) :
     instantiate1FO e v d = e.instantiate1 v d := by
@@ -1091,64 +1336,169 @@ private theorem liftLooseBVars_zero :
   | a :: as, t, e => by
     simp only [instSpineFO, Expr.instSpine, instantiate1FO_eq, instSpineFO_eq as (t - 1)]
 
+private theorem abstract1_eq_self_of_hasFVarExactFO_false (d : Nat) :
+    ∀ (e : Expr md) (k : Nat),
+      hasFVarExactFO d e = false →
+      e.abstract1 d k = e := by
+  intro e
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ => intro _ _; rfl
+  | fvar idx ty =>
+    intro k hno
+    unfold hasFVarExactFO at hno
+    by_cases hle : Nat.ble (fvarBoundFO (.fvar idx ty)) d = true
+    · rw [fvarBoundFO_eq] at hle
+      exact Expr.abstract1_of_fvarRange_le (.fvar idx ty) d k
+        (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))
+    · rw [if_neg hle] at hno
+      have hne : idx ≠ d := fun h => by
+        subst h; simp only [Nat.beq_refl] at hno; exact nomatch hno
+      simp only [Expr.abstract1, if_neg hne]
+  | app f a ihf iha =>
+    intro k hno
+    unfold hasFVarExactFO at hno
+    by_cases hle : Nat.ble (fvarBoundFO (.app f a)) d = true
+    · rw [fvarBoundFO_eq] at hle
+      exact Expr.abstract1_of_fvarRange_le (.app f a) d k
+        (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))
+    · rw [if_neg hle] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.abstract1, ihf k hno.1, iha k hno.2]
+  | lam ty body m iht ihb =>
+    intro k hno
+    unfold hasFVarExactFO at hno
+    by_cases hle : Nat.ble (fvarBoundFO (.lam ty body m)) d = true
+    · rw [fvarBoundFO_eq] at hle
+      exact Expr.abstract1_of_fvarRange_le (.lam ty body m) d k
+        (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))
+    · rw [if_neg hle] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.abstract1, iht k hno.1, ihb (k + 1) hno.2]
+  | forallE ty body m iht ihb =>
+    intro k hno
+    unfold hasFVarExactFO at hno
+    by_cases hle : Nat.ble (fvarBoundFO (.forallE ty body m)) d = true
+    · rw [fvarBoundFO_eq] at hle
+      exact Expr.abstract1_of_fvarRange_le (.forallE ty body m) d k
+        (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))
+    · rw [if_neg hle] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.abstract1, iht k hno.1, ihb (k + 1) hno.2]
+  | letE ty val body lmeta iht ihv ihb =>
+    intro k hno
+    unfold hasFVarExactFO at hno
+    by_cases hle : Nat.ble (fvarBoundFO (.letE ty val body lmeta)) d = true
+    · rw [fvarBoundFO_eq] at hle
+      exact Expr.abstract1_of_fvarRange_le (.letE ty val body lmeta) d k
+        (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))
+    · rw [if_neg hle] at hno
+      simp only [Bool.or_eq_false_iff] at hno
+      simp only [Expr.abstract1, iht k hno.1.1, ihv k hno.1.2, ihb (k + 1) hno.2]
+  | proj s i sub ihs =>
+    intro k hno
+    unfold hasFVarExactFO at hno
+    by_cases hle : Nat.ble (fvarBoundFO (.proj s i sub)) d = true
+    · rw [fvarBoundFO_eq] at hle
+      exact Expr.abstract1_of_fvarRange_le (.proj s i sub) d k
+        (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))
+    · rw [if_neg hle] at hno
+      simp only [Expr.abstract1, ihs k hno]
+
 @[simp] theorem abstract1GoFO_eq (d : Nat) :
     ∀ (e : Expr md) (k : Nat), abstract1GoFO d k e = e.abstract1 d k := by
   intro e
   induction e with
   | bvar _ | sort _ | const _ _ | lit _ =>
-    intro k; unfold abstract1GoFO; split <;> rfl
+    intro k; unfold abstract1GoFO; dsimp only
+    rw [fvarBoundFO_eq, fvarBoundDeep, if_pos (Nat.ble_eq_true_of_le (Nat.zero_le d))]; rfl
   | fvar idx ty =>
     intro k
-    unfold abstract1GoFO
+    unfold abstract1GoFO; dsimp only
     by_cases hle : Nat.ble (fvarBoundFO (.fvar idx ty)) d = true
     · rw [if_pos hle]; rw [fvarBoundFO_eq] at hle
       exact (Expr.abstract1_of_fvarRange_le (.fvar idx ty) d k
         (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))).symm
-    · rw [if_neg hle]; dsimp only
-      simp only [Expr.abstract1, natBeq_eq_beq]
-      by_cases heq : idx = d
-      · subst heq; simp
-      · simp [heq]
+    · rw [if_neg hle]
+      by_cases hno : (Nat.blt (d + 1) (fvarBoundFO (.fvar idx ty)) &&
+          !hasFVarExactFO d (.fvar idx ty)) = true
+      · rw [if_pos hno]
+        exact (abstract1_eq_self_of_hasFVarExactFO_false d (.fvar idx ty) k
+          (eq_false_of_and_not_eq_true hno)).symm
+      · rw [if_neg hno]
+        simp only [Expr.abstract1, natBeq_eq_beq]
+        by_cases heq : idx = d
+        · subst heq; simp
+        · simp [heq]
   | app f a ihf iha =>
     intro k
-    unfold abstract1GoFO
+    unfold abstract1GoFO; dsimp only
     by_cases hle : Nat.ble (fvarBoundFO (.app f a)) d = true
     · rw [if_pos hle]; rw [fvarBoundFO_eq] at hle
       exact (Expr.abstract1_of_fvarRange_le (.app f a) d k
         (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.abstract1, ihf k, iha k]
+    · rw [if_neg hle]
+      by_cases hno : (Nat.blt (d + 1) (fvarBoundFO (.app f a)) &&
+          !hasFVarExactFO d (.app f a)) = true
+      · rw [if_pos hno]
+        exact (abstract1_eq_self_of_hasFVarExactFO_false d (.app f a) k
+          (eq_false_of_and_not_eq_true hno)).symm
+      · rw [if_neg hno]; simp only [Expr.abstract1, ihf k, iha k]
   | lam ty body m iht ihb =>
     intro k
-    unfold abstract1GoFO
+    unfold abstract1GoFO; dsimp only
     by_cases hle : Nat.ble (fvarBoundFO (.lam ty body m)) d = true
     · rw [if_pos hle]; rw [fvarBoundFO_eq] at hle
       exact (Expr.abstract1_of_fvarRange_le (.lam ty body m) d k
         (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.abstract1, iht k, ihb (k + 1)]
+    · rw [if_neg hle]
+      by_cases hno : (Nat.blt (d + 1) (fvarBoundFO (.lam ty body m)) &&
+          !hasFVarExactFO d (.lam ty body m)) = true
+      · rw [if_pos hno]
+        exact (abstract1_eq_self_of_hasFVarExactFO_false d (.lam ty body m) k
+          (eq_false_of_and_not_eq_true hno)).symm
+      · rw [if_neg hno]; simp only [Expr.abstract1, iht k, ihb (k + 1)]
   | forallE ty body m iht ihb =>
     intro k
-    unfold abstract1GoFO
+    unfold abstract1GoFO; dsimp only
     by_cases hle : Nat.ble (fvarBoundFO (.forallE ty body m)) d = true
     · rw [if_pos hle]; rw [fvarBoundFO_eq] at hle
       exact (Expr.abstract1_of_fvarRange_le (.forallE ty body m) d k
         (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.abstract1, iht k, ihb (k + 1)]
+    · rw [if_neg hle]
+      by_cases hno : (Nat.blt (d + 1) (fvarBoundFO (.forallE ty body m)) &&
+          !hasFVarExactFO d (.forallE ty body m)) = true
+      · rw [if_pos hno]
+        exact (abstract1_eq_self_of_hasFVarExactFO_false d (.forallE ty body m) k
+          (eq_false_of_and_not_eq_true hno)).symm
+      · rw [if_neg hno]; simp only [Expr.abstract1, iht k, ihb (k + 1)]
   | letE ty val body lmeta iht ihv ihb =>
     intro k
-    unfold abstract1GoFO
+    unfold abstract1GoFO; dsimp only
     by_cases hle : Nat.ble (fvarBoundFO (.letE ty val body lmeta)) d = true
     · rw [if_pos hle]; rw [fvarBoundFO_eq] at hle
       exact (Expr.abstract1_of_fvarRange_le (.letE ty val body lmeta) d k
         (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.abstract1, iht k, ihv k, ihb (k + 1)]
+    · rw [if_neg hle]
+      by_cases hno : (Nat.blt (d + 1) (fvarBoundFO (.letE ty val body lmeta)) &&
+          !hasFVarExactFO d (.letE ty val body lmeta)) = true
+      · rw [if_pos hno]
+        exact (abstract1_eq_self_of_hasFVarExactFO_false d (.letE ty val body lmeta) k
+          (eq_false_of_and_not_eq_true hno)).symm
+      · rw [if_neg hno]; simp only [Expr.abstract1, iht k, ihv k, ihb (k + 1)]
   | proj s i sub ihs =>
     intro k
-    unfold abstract1GoFO
+    unfold abstract1GoFO; dsimp only
     by_cases hle : Nat.ble (fvarBoundFO (.proj s i sub)) d = true
     · rw [if_pos hle]; rw [fvarBoundFO_eq] at hle
       exact (Expr.abstract1_of_fvarRange_le (.proj s i sub) d k
         (Nat.le_trans (fvarRange_le_fvarBoundDeep _) (Nat.le_of_ble_eq_true hle))).symm
-    · rw [if_neg hle]; dsimp only; simp only [Expr.abstract1, ihs k]
+    · rw [if_neg hle]
+      by_cases hno : (Nat.blt (d + 1) (fvarBoundFO (.proj s i sub)) &&
+          !hasFVarExactFO d (.proj s i sub)) = true
+      · rw [if_pos hno]
+        exact (abstract1_eq_self_of_hasFVarExactFO_false d (.proj s i sub) k
+          (eq_false_of_and_not_eq_true hno)).symm
+      · rw [if_neg hno]; simp only [Expr.abstract1, ihs k]
 
 @[simp] theorem abstract1FO_eq (e : Expr md) (d k : Nat) :
     abstract1FO e d k = e.abstract1 d k := by
@@ -1307,7 +1657,7 @@ theorem IsFvarChain.allBVarClosed {baseDepth : Nat} :
     ∀ {fvsRev : List (Expr md)}, IsFvarChain baseDepth fvsRev → allBVarClosedFO fvsRev = true
   | [], _ => rfl
   | _ :: rest, ⟨⟨_, rfl⟩, hrest⟩ => by
-    simp only [allBVarClosedFO, bvarBoundFO, exprMetaFO, Nat.beq_refl, Bool.true_and,
+    simp only [allBVarClosedFO, bvarBoundFO, Nat.beq_refl, Bool.true_and,
       IsFvarChain.allBVarClosed hrest]
 
 theorem IsFvarChain.bvarBound_zero {baseDepth : Nat} {fvsRev : List (Expr md)}
@@ -1739,5 +2089,52 @@ theorem annot_self_of_noLet {e : Expr md} {d : Nat}
     (hlp : hasLetFO e = false) (hbb : e.bvarBound = 0) (hfv : e.fvarRange ≤ d) :
     Rules.Annot d e e :=
   annot_self_of_noLet_aux e.sizeB e d (Nat.le_refl _) hlp hbb hfv
+
+/-- Instantiating by an `IsFvarChain` preserves `hasLetFO = false`. -/
+theorem hasLetFO_instantiateList_fvarChain {baseDepth : Nat} :
+    ∀ {fvsRev : List (Expr md)},
+      IsFvarChain baseDepth fvsRev →
+      ∀ (e : Expr md) (c : Nat),
+        hasLetFO e = false →
+        hasLetFO (e.instantiateList fvsRev c) = false
+  | [], _, e, c, h => by rw [Expr.instantiateList_nil]; exact h
+  | _ :: rest, ⟨⟨ty, rfl⟩, hrest⟩, e, c, h => by
+    rw [Expr.instantiateList_cons]
+    exact hasLetFO_instantiate1_fvar (baseDepth + rest.length) ty _ c
+      (hasLetFO_instantiateList_fvarChain hrest e (c + 1) h)
+
+/-- Instantiating by an `IsFvarChain` lowers `bvarBound` by `fvsRev.length` down to `c`. -/
+theorem bvarBound_instantiateList_fvarChain {baseDepth : Nat} :
+    ∀ {fvsRev : List (Expr md)},
+      IsFvarChain baseDepth fvsRev →
+      ∀ (e : Expr md) (c : Nat),
+        e.bvarBound ≤ c + fvsRev.length →
+        (e.instantiateList fvsRev c).bvarBound ≤ c
+  | [], _, e, c, h => by rw [Expr.instantiateList_nil]; simpa using h
+  | _ :: rest, ⟨⟨ty, rfl⟩, hrest⟩, e, c, h => by
+    rw [Expr.instantiateList_cons]
+    have h1 := bvarBound_instantiateList_fvarChain hrest e (c + 1)
+      (by simp only [List.length_cons] at h; omega)
+    have h2 := bvarBound_instantiate1_closed (v := Expr.fvar (baseDepth + rest.length) ty) rfl
+      (e.instantiateList rest (c + 1)) c
+    omega
+
+/-- Instantiating an expression with `fvarRange ≤ baseDepth` by an `IsFvarChain`
+at `baseDepth` keeps `fvarRange ≤ baseDepth + fvsRev.length`. -/
+theorem fvarRange_instantiateList_fvarChain {baseDepth : Nat} :
+    ∀ {fvsRev : List (Expr md)},
+      IsFvarChain baseDepth fvsRev →
+      ∀ (e : Expr md) (c : Nat),
+        e.fvarRange ≤ baseDepth →
+        (e.instantiateList fvsRev c).fvarRange ≤ baseDepth + fvsRev.length
+  | [], _, e, c, h => by rw [Expr.instantiateList_nil]; simpa using h
+  | _ :: rest, ⟨⟨ty, rfl⟩, hrest⟩, e, c, h => by
+    rw [Expr.instantiateList_cons]
+    have h1 := fvarRange_instantiateList_fvarChain hrest e (c + 1) h
+    have h2 := fvarRange_instantiate1_le (v := Expr.fvar (baseDepth + rest.length) ty)
+      (d' := baseDepth + rest.length + 1) (Nat.le_refl _) (e.instantiateList rest (c + 1)) c
+      (by omega)
+    simp only [List.length_cons]
+    omega
 
 end Ix.Kernel

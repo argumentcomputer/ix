@@ -2267,7 +2267,7 @@ private theorem f55_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
     whnfCoreFinal (fuel + 1) f55AddCtx 0 (.app (.app f55ZeroBody a) b) =
       .ok (.const natZeroName []) := by
   have hbv : bvarBoundFO (.app (.app f55ZeroBody a) b) = 0 := by
-    simp [bvarBoundFO, exprMetaFO, exprMetaMergeBinFO, f55ZeroBody, f55NatTy,
+    simp [bvarBoundFO_eq, Expr.bvarBound, f55ZeroBody, f55NatTy,
       BinderMeta.leanNever] at ha hb ⊢
     omega
   unfold whnfCoreFinal
@@ -2603,7 +2603,7 @@ private theorem f60_whnfCore_beta0 (fuel : Nat) (a b : Expr .anon)
     whnfCoreFinal (fuel + 1) f60AddAt0 0 (.app (.app f55ZeroBody a) b) =
       .ok (.const natZeroName []) := by
   have hbv : bvarBoundFO (.app (.app f55ZeroBody a) b) = 0 := by
-    simp [bvarBoundFO, exprMetaFO, exprMetaMergeBinFO, f55ZeroBody, f55NatTy,
+    simp [bvarBoundFO_eq, Expr.bvarBound, f55ZeroBody, f55NatTy,
       BinderMeta.leanNever] at ha hb ⊢
     omega
   unfold whnfCoreFinal

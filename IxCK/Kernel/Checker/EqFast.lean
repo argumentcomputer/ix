@@ -606,14 +606,21 @@ def exprInstLevelParamsGoFO (ks : List LevelParam) (us : List Level) (e : Expr m
     | .lit l => .lit l
     | .proj s i sub => .proj s i (exprInstLevelParamsGoFO ks us sub)
 
-/-- First-order `Expr.instantiateLevelParams` (O(1) short-circuit on `ks = []`
-or `exprMaxLevelParamFO e = 0`). -/
+/-- Check whether substituting `ks ↦ us` is the identity (`us = ks.map .param`). -/
+def isIdentityLevelSubstFO : List LevelParam → List Level → Bool
+  | [], [] => true
+  | k :: ks, .param p :: us => Nat.beq k p && isIdentityLevelSubstFO ks us
+  | _, _ => false
+
+/-- First-order `Expr.instantiateLevelParams` (O(1) short-circuit on `ks = []`,
+`exprMaxLevelParamFO e = 0`, or identity substitution `us = ks.map .param`). -/
 @[inline] def exprInstLevelParamsFO (ks : List LevelParam) (us : List Level)
     (e : Expr md) : Expr md :=
   match ks with
   | [] => e
   | _ :: _ =>
     if Nat.beq (exprMaxLevelParamFO e) 0 then e
+    else if isIdentityLevelSubstFO ks us then e
     else exprInstLevelParamsGoFO ks us e
 
 /-- First-order `Expr.erasePwEq` (nested single-scrutinee `match`, zero `DecidableEq`). -/

@@ -685,6 +685,9 @@ attribute [circuit_noinline]
   Ix.Kernel.checkIndRecsFast
   Ix.Kernel.exprMetaMergeLetEFO
   Ix.Kernel.exprMetaMergeBinFO
+  Ix.Kernel.slotMax1
+  Ix.Kernel.maxNatLitSlotFinalNat
+  Ix.Kernel.maxStrLitSlotFinalNat
   Ix.Kernel.mkBvarCold
   Ix.Kernel.mkBvarAddCold
   Ix.Kernel.Level.isAlwaysZero
@@ -757,7 +760,9 @@ attribute [circuit_split_fastpath]
   Ix.Kernel.exprEqFO
   Ix.Kernel.exprErasePwEqFO
   Ix.Kernel.exprMetaFO
+  Ix.Kernel.bvarBoundFO
   Ix.Kernel.exprMaxLevelParamFO
+  Ix.Kernel.maxConstSlotFinalNat
   Ix.Kernel.inferFinal
   Ix.Kernel.isNativeRedCandidate
   Ix.Kernel.isPrimRedCandidate
@@ -1811,6 +1816,9 @@ attribute [circuit_group "ixvm_hot_infer_io"]
 attribute [circuit_group "ixvm_hot_annotate"]
   Ix.Kernel.annotateFinal
 
+attribute [circuit_group "ixvm_hot_annotate_tele"]
+  Ix.Kernel.annotatePreTeleFinal
+
 attribute [circuit_group "ixvm_hot_slots_never"]
   Ix.Kernel.slotsNeverFO
 
@@ -1848,6 +1856,21 @@ attribute [circuit_group "ixvm_hot_iota_certs"]
 
 attribute [circuit_group "ixvm_hot_expr_meta"]
   Ix.Kernel.exprMetaFO
+
+attribute [circuit_group "ixvm_hot_bvar_bound"]
+  Ix.Kernel.bvarBoundFO
+
+attribute [circuit_group "ixvm_hot_has_bvar"]
+  Ix.Kernel.hasLooseBVarFO
+
+attribute [circuit_group "ixvm_hot_has_fvar_exact"]
+  Ix.Kernel.hasFVarExactFO
+
+attribute [circuit_group "ixvm_hot_lower_bvars1"]
+  Ix.Kernel.lowerLooseBVars1GoFO
+
+attribute [circuit_group "ixvm_hot_id_lvl_subst"]
+  Ix.Kernel.isIdentityLevelSubstFO
 
 attribute [circuit_group "ixvm_hot_fvar_deep"]
   Ix.Kernel.fvarBoundDeepFO
@@ -2119,6 +2142,16 @@ attribute [circuit_group "ixvm_k_str_cold"]
 
 attribute [circuit_group "ixvm_hot_consts_resolve"]
   Ix.Kernel.constsResolveIdx
+
+attribute [circuit_group "ixvm_hot_max_const_slot"]
+  Ix.Kernel.maxConstSlotFinalNat
+
+attribute [circuit_group "ixvm_hot_slot_max1"]
+  Ix.Kernel.slotMax1
+
+attribute [circuit_group "ixvm_hot_lit_slot"]
+  Ix.Kernel.maxNatLitSlotFinalNat
+  Ix.Kernel.maxStrLitSlotFinalNat
 
 attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.checkDecl

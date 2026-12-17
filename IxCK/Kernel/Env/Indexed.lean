@@ -224,12 +224,71 @@ def maxConstSlotFinal (final : FinalTrie md) : Expr md → Option Nat
       | none => none
       | some me => some (if Nat.ble ps.1 me then me else ps.1)
 
-/-- Indexed twin of `Expr.constsResolve`, backed by limit-free
-`maxConstSlotFinal` checked once against `limit`. -/
+/-- 1-word encoded optional slot lookup (`0` = missing, `slot + 1` = present). -/
+@[inline] def findSlot1 (final : FinalTrie md) (k : Key md) : Nat :=
+  match final.find? k with
+  | none => 0
+  | some p => p.1 + 1
+
+/-- Combine two 1-word encoded optional slots (`0` = missing, `m + 1` = slot `m`). -/
+def slotMax1 (a b : Nat) : Nat :=
+  if Nat.beq a 0 then 0
+  else if Nat.beq b 0 then 0
+  else if Nat.ble a b then b else a
+
+/-- 1-word encoded maximum installation slot required by `.lit (.natVal _)` in `final`
+(`0` = missing, `m + 1` = slot `m`, memoized once per shard). -/
+def maxNatLitSlotFinalNat (final : FinalTrie md) : Nat :=
+  slotMax1 (slotMax1 (findSlot1 final natName) (findSlot1 final natZeroName))
+    (findSlot1 final natSuccName)
+
+/-- 1-word encoded maximum installation slot required by `.lit (.strVal _)` in `final`
+(`0` = missing, `m + 1` = slot `m`, memoized once per shard). -/
+def maxStrLitSlotFinalNat (final : FinalTrie md) : Nat :=
+  slotMax1
+    (slotMax1
+      (slotMax1
+        (slotMax1
+          (slotMax1
+            (slotMax1
+              (slotMax1 (maxNatLitSlotFinalNat final) (findSlot1 final stringName))
+              (findSlot1 final stringOfListName))
+            (findSlot1 final listName))
+          (findSlot1 final listNilName))
+        (findSlot1 final listConsName))
+      (findSlot1 final charName))
+    (findSlot1 final charOfNatName)
+
+/-- Limit-free 1-word maximum constant installation slot in `e` under `final`
+(`0` = missing constant, `m + 1` = all constants resolve with max slot `m`).
+Uses outlined `slotMax1` on hot `.app`/`.lam`/`.forallE` arms so
+`@[circuit_split_fastpath]` outlines cold `.letE`/`.proj` arms. -/
+def maxConstSlotFinalNat (final : FinalTrie md) : Expr md → Nat
+  | .bvar _ => 1
+  | .sort _ => 1
+  | .lit l =>
+    match l with
+    | .natVal _ => maxNatLitSlotFinalNat final
+    | .strVal _ => maxStrLitSlotFinalNat final
+  | .const n _ => findSlot1 final n
+  | .fvar _ ty => maxConstSlotFinalNat final ty
+  | .app f a =>
+    slotMax1 (maxConstSlotFinalNat final f) (maxConstSlotFinalNat final a)
+  | .lam ty body _ =>
+    slotMax1 (maxConstSlotFinalNat final ty) (maxConstSlotFinalNat final body)
+  | .forallE ty body _ =>
+    slotMax1 (maxConstSlotFinalNat final ty) (maxConstSlotFinalNat final body)
+  | .letE ty val body _ =>
+    slotMax1 (slotMax1 (maxConstSlotFinalNat final ty) (maxConstSlotFinalNat final val))
+      (maxConstSlotFinalNat final body)
+  | .proj s _ e =>
+    slotMax1 (findSlot1 final s) (maxConstSlotFinalNat final e)
+
+/-- Indexed twin of `Expr.constsResolve`, backed by limit-free 1-word
+`maxConstSlotFinalNat` checked once against `limit`. -/
 def constsResolveIdx (final : FinalTrie md) (limit : Nat) (e : Expr md) : Bool :=
-  match maxConstSlotFinal final e with
-  | some m => Nat.ble m limit
-  | none => false
+  let r := maxConstSlotFinalNat final e
+  if Nat.beq r 0 then false else Nat.ble (r - 1) limit
 
 /-- Indexed twin of `natLitSupported` (zero `Expr.decEq` / `Key.decEq`). -/
 def natLitSupportedIdx (final : FinalTrie md) (limit : Nat) : Bool :=

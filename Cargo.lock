@@ -2063,6 +2063,8 @@ version = "0.5.0"
 dependencies = [
  "aiur",
  "formal-generated",
+ "ix-common",
+ "ixon",
  "ixvm",
  "multi-stark",
  "serde",

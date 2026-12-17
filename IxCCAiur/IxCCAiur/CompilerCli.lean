@@ -52,6 +52,7 @@ abbrev Tiling2Check := Driver.TypedLinked → Aiur.Optimized.Config → Nat → 
 
 structure Options where
   closure : Option String := none
+  equationOverrides : Option String := none
   tiling2Check? : Option Tiling2CheckFiles := none
   root : Option String := none
   args : Option (List Nat) := none
@@ -391,6 +392,8 @@ def parse : List String → Options → Except String Options
     parse rest { o with aggrEntry? := some .envelopeSplitFixed, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--ixvm-tables" :: path :: rest, o =>
     parse rest { o with ixvmTables? := some path }
+  | "--equation-overrides" :: path :: rest, o =>
+    parse rest { o with equationOverrides := some path }
   | "--aggr-pair-entry" :: kind :: rest, o => do
     let entry ← match parsePairEntry? kind with
       | some e => pure e
@@ -2422,17 +2425,33 @@ def run (o : Options) (keyCheck? : Option Tiling2Check := none) : IO UInt32 := d
   if embeddedSchedLoaded || !embeddedGuesses.isEmpty then
     IO.println s!"ixon-meta: auto-loaded §7 binary metadata (byAddress {baseSched.byAddress.length}, \
       byFun {baseSched.byFun.length}, groups {baseSched.groups.length}, guesses {embeddedGuesses.length})"
+  let (ovBytes?, ovJson?) ← match o.equationOverrides with
+    | none => pure (none, none)
+    | some ovPath => do
+      let raw ← IO.FS.readBinFile ovPath
+      let txt ← IO.ofExcept <|
+        match String.fromUTF8? raw with
+        | some s => .ok s
+        | none => .error s!"equation overrides file is not valid UTF-8: {ovPath}"
+      let j ← IO.ofExcept (Lean.Json.parse txt)
+      pure (some raw, some j)
+  if ovJson?.isSome && (!embeddedGuesses.isEmpty || o.groundedFront) then
+    IO.eprintln "ixcc-aiur: --equation-overrides cannot be combined with embedded guesses or --grounded-front"
+    return 1
   let start ← IO.monoMsNow
   let front ← if !embeddedGuesses.isEmpty then
       IO.ofExcept (Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
         noInlineAddrs frontOpts)
     else if o.groundedFront then
       IO.ofExcept (Driver.frontAutoGrounded bytes o.root.toList limits noInlineAddrs frontOpts)
+    else if let some ovJson := ovJson? then
+      IO.ofExcept (Driver.frontAutoCertifiedWithOverrides bytes ovJson o.root.toList limits
+        noInlineAddrs frontOpts)
     else if o.certifiedWordPrimsOnly then
       IO.ofExcept (Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts)
     else
       IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
-  let equationsBytes? : Option ByteArray := none
+  let equationsBytes? : Option ByteArray := ovBytes?
   let fir := front.userFir
   IO.println s!"front: roots {front.userNames}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"

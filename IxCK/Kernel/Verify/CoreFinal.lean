@@ -717,20 +717,43 @@ theorem ensureSortFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : N
     ensureSortFinal fuel (mkFinalEnvAt0 t) d e = ensureSortFast fuel t 0 d e :=
   ensureSortFinal_at0With true hz fuel d e
 
-theorem annotateFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) :
-    ∀ (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md),
-      annotateFinal fuel (mkFinalEnvAt0With natOps t) pre d e = annotateFastP { natOps } fuel t 0 pre d e
-  | 0, _, _, _ => rfl
-  | fuel + 1, pre, d, e => by
-    unfold annotateFinal annotateFastP
+private structure AnnotAt0With (natOps : Bool) (t : FinalTrie md) (fuel : Nat) : Prop where
+  annot : ∀ (pre : Bool) (d : Nat) (e : Expr md),
+    annotateFinal fuel (mkFinalEnvAt0With natOps t) pre d e =
+      annotateFastP { natOps } fuel t 0 pre d e
+  preTele : ∀ (baseDepth k : Nat) (e : Expr md) (fvsRev : List (Expr md)),
+    annotatePreTeleFinal fuel (mkFinalEnvAt0With natOps t) baseDepth k e fvsRev =
+      annotatePreTeleFastP { natOps } fuel t 0 baseDepth k e fvsRev
+
+private theorem annotateFinal_at0With_all (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t) :
+    ∀ fuel : Nat, AnnotAt0With natOps t fuel
+  | 0 =>
+    { annot := fun _ _ _ => rfl
+      preTele := fun _ _ _ _ => rfl }
+  | fuel + 1 =>
+    let ih := annotateFinal_at0With_all natOps hz fuel
     have hnat : (mkFinalEnvAt0With natOps t).hasNat = natLitSupportedIdx t 0 := rfl
     have hstr : (mkFinalEnvAt0With natOps t).hasStr = strLitSupportedIdx t 0 := rfl
     have hfp : ∀ sn i, finalFindProj? (mkFinalEnvAt0With natOps t).trie sn i = indexedFindProj? t 0 sn i :=
       hz.finalFindProj?_eq
-    cases e <;> simp only [hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO, hasLetProjFO,
-      Bool.not_not, typeSortPWFinal_at0With natOps hz, proofPWFinal_at0With natOps hz,
-      annotateFinal_at0With natOps hz fuel, inferIOFinal_at0With natOps hz fuel, whnfFinal_at0With natOps hz fuel,
-      inferFinal_eq_at0With natOps hz fuel, (coreFinal_at0With natOps hz fuel).defeq] <;> close_at0
+    { annot := fun pre d e => by
+        unfold annotateFinal annotateFastP
+        cases e <;> simp only [hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO, hasLetProjFO,
+          Bool.not_not, typeSortPWFinal_at0With natOps hz, proofPWFinal_at0With natOps hz,
+          ih.annot, ih.preTele, inferIOFinal_at0With natOps hz fuel, whnfFinal_at0With natOps hz fuel,
+          inferFinal_eq_at0With natOps hz fuel, (coreFinal_at0With natOps hz fuel).defeq] <;> close_at0
+      preTele := fun baseDepth k e fvsRev => by
+        unfold annotatePreTeleFinal annotatePreTeleFastP
+        dsimp only
+        by_cases hnl : (!(exprMetaFO e).hasLet) = true
+        · rw [if_pos hnl, if_pos hnl]
+        · rw [if_neg hnl, if_neg hnl]
+          cases e <;> simp only [ih.annot, ih.preTele] <;> close_at0 }
+
+theorem annotateFinal_at0With (natOps : Bool) {t : FinalTrie md} (hz : AllZeroSlots t)
+    (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md) :
+    annotateFinal fuel (mkFinalEnvAt0With natOps t) pre d e = annotateFastP { natOps } fuel t 0 pre d e :=
+  (annotateFinal_at0With_all natOps hz fuel).annot pre d e
 
 theorem annotateFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t)
     (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md) :
@@ -6659,15 +6682,28 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
         | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _ | letE _ _ _ _
         | lit _ | proj _ _ _ => dsimp only [exprAsLam?]; exact ⟨rfl, fun _ h => nomatch h⟩ }
 
-private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
+private structure AnnotFinalSim (env : Env md) (ctx : FinalEnv md) (fuel : Nat) : Prop where
+  annot : ∀ (pre : Bool) (d : Nat) (e : Expr md),
+    e.constsResolve env = true →
+    annotateFinal fuel ctx pre d e = annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d e ∧
+    ∀ e', annotateFinal fuel ctx pre d e = .ok e' → e'.constsResolve env = true
+  preTele : ∀ (baseDepth k : Nat) (e : Expr md) (fvsRev : List (Expr md)),
+    e.constsResolve env = true →
+    allBVarClosedFO fvsRev = true →
+    (∀ s ∈ fvsRev, s.constsResolve env = true) →
+    annotatePreTeleFinal fuel ctx baseDepth k e fvsRev =
+      annotatePreTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth k e fvsRev ∧
+    ∀ out, annotatePreTeleFinal fuel ctx baseDepth k e fvsRev = .ok out → out.constsResolve env = true
+
+private theorem annotateFinal_sim_all {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env) :
-    ∀ (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md),
-      e.constsResolve env = true →
-      annotateFinal fuel ctx pre d e = annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d e ∧
-      ∀ e', annotateFinal fuel ctx pre d e = .ok e' → e'.constsResolve env = true
-  | 0, _, _, _, _ => ⟨by simp only [annotateFinal, annotateFastP], fun _ h => by (try simp only [annotateFinal] at h); exact nomatch h⟩
-  | fuel + 1, pre, d, e, he => by
+    ∀ fuel : Nat, AnnotFinalSim env ctx fuel
+  | 0 =>
+    { annot := fun _ _ _ _ => ⟨by simp only [annotateFinal, annotateFastP], fun _ h => by (try simp only [annotateFinal] at h); exact nomatch h⟩
+      preTele := fun _ _ _ _ _ _ _ => ⟨by simp only [annotatePreTeleFinal, annotatePreTeleFastP], fun _ h => by (try simp only [annotatePreTeleFinal] at h); exact nomatch h⟩ }
+  | fuel + 1 =>
+    let ih := annotateFinal_sim_all hfa hwf hrc hnop fuel
     have hag := mkTrieOfEnv_agree env
     have hnatE : ctx.hasNat = natLitSupportedIdx (mkTrieOfEnv env) 0 :=
       hfa.hasNat.trans (natLitSupportedIdx_eq hag).symm
@@ -6675,371 +6711,532 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
       hfa.hasStr.trans (strLitSupportedIdx_eq hag).symm
     let hc := coreFinal_sim hfa hwf hrc hnop fuel
     let hi := inferFinal_sim hfa hwf hrc hnop fuel
-    unfold annotateFinal annotateFastP
-    cases e with
-    | bvar _ | sort _ | const _ _ =>
-      exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-    | fvar idx ty =>
-      try dsimp only
-      by_cases hlt : idx < d
-      · (rw [if_pos hlt] <;> try rw [if_pos hlt])
-        exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-      · (rw [if_neg hlt] <;> try rw [if_neg hlt]); exact ⟨rfl, fun _ h => nomatch h⟩
-    | lit l =>
-      try dsimp only
-      cases l with
-      | natVal _ =>
-        try dsimp only
-        rw [hnatE]
-        by_cases hn : natLitSupportedIdx (mkTrieOfEnv env) 0 = true
-        · (rw [if_pos hn] <;> try rw [if_pos hn])
+    { annot := fun pre d e he => by
+        unfold annotateFinal annotateFastP
+        cases e with
+        | bvar _ | sort _ | const _ _ =>
           exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-        · (rw [if_neg hn] <;> try rw [if_neg hn]); exact ⟨rfl, fun _ h => nomatch h⟩
-      | strVal _ =>
-        try dsimp only
-        rw [hstrE]
-        by_cases hs : strLitSupportedIdx (mkTrieOfEnv env) 0 = true
-        · (rw [if_pos hs] <;> try rw [if_pos hs])
-          exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-        · (rw [if_neg hs] <;> try rw [if_neg hs]); exact ⟨rfl, fun _ h => nomatch h⟩
-    | app f a =>
-      try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.app f a)).hasLet &&
-          Nat.beq (exprMetaFO (.app f a)).bvarBound 0 &&
-          Nat.ble (exprMetaFO (.app f a)).fvarBound d) = true
-      · simp only [hsk, ↓reduceIte]
-        exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-      · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
-        try dsimp only
-        by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) d = true
-        · simp only [hreb, ↓reduceIte]
-          obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
-            (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) (.app f a) he
-          rw [haEq]
-          refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
-              (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) (.app f a) with
-          | error _ => (try simp only [ha] at h); exact nomatch h
-          | ok o =>
-            try dsimp only
-            try simp only [ha] at h
-            split at h
-            · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
-            · exact nomatch h
-        · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
-          simp only [Expr.constsResolve, Bool.and_eq_true] at he
-          obtain ⟨hfEq, hfRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d f he.1
-          obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d a he.2
-          rw [hfEq, haEq]
-          refine ⟨by close_at0, fun e' h => ?_⟩
-          cases hf' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d f with
-          | error _ => (try simp only [hf'] at h); exact nomatch h
-          | ok f' =>
-            try dsimp only
-            try simp only [hf'] at h
-            cases ha' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d a with
-            | error _ => (try simp only [ha'] at h); exact nomatch h
-            | ok a' =>
-              try dsimp only
-              try simp only [ha'] at h
-              obtain rfl := SilentM.ok.inj h
-              simp only [Expr.constsResolve, Bool.and_eq_true]
-              exact ⟨hfRes f' (hfEq.trans hf'), haRes a' (haEq.trans ha')⟩
-    | forallE ty body mb =>
-      try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.forallE ty body mb)).hasLet &&
-          Nat.beq (exprMetaFO (.forallE ty body mb)).bvarBound 0 &&
-          Nat.ble (exprMetaFO (.forallE ty body mb)).fvarBound d) = true
-      · simp only [hsk, ↓reduceIte]
-        exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-      · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
-        try dsimp only
-        by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) d = true
-        · simp only [hreb, ↓reduceIte]
-          obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
-            (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) (.forallE ty body mb) he
-          rw [haEq]
-          refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
-              (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) (.forallE ty body mb) with
-          | error _ => (try simp only [ha] at h); exact nomatch h
-          | ok o =>
-            try dsimp only
-            try simp only [ha] at h
-            split at h
-            · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
-            · exact nomatch h
-        · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
-          simp only [Expr.constsResolve, Bool.and_eq_true] at he
-          obtain ⟨htEq, htRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d ty he.1
-          rw [htEq]
-          cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
-          | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-          | ok ty' =>
-            try dsimp only
-            have hty'R := htRes ty' (htEq.trans ht')
-            have hbIn : (instantiate1FO body (.fvar d ty') 0).constsResolve env = true := by
-              rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty') hty'R 0 he.2
-            obtain ⟨hbEq, hbRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre (d + 1) _ hbIn
-            rw [hbEq]
-            cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
-            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-            | ok body' =>
-              try dsimp only
-              have hbody'R := hbRes body' (hbEq.trans hb')
-              have hmkR : ∀ pw : PropWhen,
-                  (Expr.forallE ty' (abstract1FO body' d 0) { mb with pw }).constsResolve env = true := by
-                intro pw
-                simp only [Expr.constsResolve, Bool.and_eq_true, abstract1FO_eq]
-                exact ⟨hty'R, constsResolve_abstract1 d body' 0 hbody'R⟩
-              by_cases hpre : (pre || pwWritten mb.pw) = true
-              · (rw [if_pos hpre] <;> try rw [if_pos hpre])
-                try dsimp only
-                exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR mb.pw⟩
-              · (rw [if_neg hpre] <;> try rw [if_neg hpre])
-                rw [typeSortPWFinal_eq hfa hbody'R, typeSortPWIdx_eq hag]
-                cases typeSortPW env.find? body' with
-                | some pw =>
-                  try dsimp only
-                  exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR pw⟩
-                | none =>
-                  try dsimp only
-                  obtain ⟨hsbEq, hsbRes⟩ := hc.inferIO (d + 1) body' hbody'R
-                  rw [hsbEq]
-                  cases hsb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
-                  | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                  | ok sb =>
-                    try dsimp only
-                    rw [(hc.whnf (d + 1) sb (hsbRes sb (hsbEq.trans hsb))).1]
-                    cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) sb with
-                    | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                    | ok wb =>
-                      try dsimp only
-                      cases exprAsSort? wb with
-                      | none => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                      | some v =>
-                        try dsimp only
-                        exact ⟨rfl, fun e' h => by
-                          obtain rfl := SilentM.ok.inj h; exact hmkR (Level.zeronessOf v)⟩
-    | lam ty body mb =>
-      try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.lam ty body mb)).hasLet &&
-          Nat.beq (exprMetaFO (.lam ty body mb)).bvarBound 0 &&
-          Nat.ble (exprMetaFO (.lam ty body mb)).fvarBound d) = true
-      · simp only [hsk, ↓reduceIte]
-        exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-      · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
-        try dsimp only
-        by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) d = true
-        · simp only [hreb, ↓reduceIte]
-          obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
-            (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) he
-          rw [haEq]
-          refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
-              (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
-          | error _ => (try simp only [ha] at h); exact nomatch h
-          | ok o =>
-            try dsimp only
-            try simp only [ha] at h
-            split at h
-            · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
-            · exact nomatch h
-        · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
-          simp only [Expr.constsResolve, Bool.and_eq_true] at he
-          obtain ⟨htEq, htRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d ty he.1
-          rw [htEq]
-          cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
-          | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-          | ok ty' =>
-            try dsimp only
-            have hty'R := htRes ty' (htEq.trans ht')
-            have hbIn : (instantiate1FO body (.fvar d ty') 0).constsResolve env = true := by
-              rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty') hty'R 0 he.2
-            obtain ⟨hbEq, hbRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre (d + 1) _ hbIn
-            rw [hbEq]
-            cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
-            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-            | ok body' =>
-              try dsimp only
-              have hbody'R := hbRes body' (hbEq.trans hb')
-              have hmkR : ∀ pw : PropWhen,
-                  (Expr.lam ty' (abstract1FO body' d 0) { mb with pw }).constsResolve env = true := by
-                intro pw
-                simp only [Expr.constsResolve, Bool.and_eq_true, abstract1FO_eq]
-                exact ⟨hty'R, constsResolve_abstract1 d body' 0 hbody'R⟩
-              by_cases hpre : (pre || pwWritten mb.pw) = true
-              · (rw [if_pos hpre] <;> try rw [if_pos hpre])
-                try dsimp only
-                exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR mb.pw⟩
-              · (rw [if_neg hpre] <;> try rw [if_neg hpre])
-                rw [proofPWFinal_eq hfa hwf hbody'R, proofPWIdx_eq hag]
-                cases proofPW env.find? body' with
-                | some pw =>
-                  try dsimp only
-                  exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR pw⟩
-                | none =>
-                  try dsimp only
-                  obtain ⟨hbtEq, hbtRes⟩ := hc.inferIO (d + 1) body' hbody'R
-                  rw [hbtEq]
-                  cases hbt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
-                  | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                  | ok bt =>
-                    try dsimp only
-                    obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (d + 1) bt (hbtRes bt (hbtEq.trans hbt))
-                    rw [hbttEq]
-                    cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
-                    | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                    | ok btt =>
-                      try dsimp only
-                      rw [(hc.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))).1]
-                      cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
-                      | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                      | ok wb =>
-                        try dsimp only
-                        cases exprAsSort? wb with
-                        | none => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
-                        | some vb =>
-                          try dsimp only
-                          exact ⟨rfl, fun e' h => by
-                            obtain rfl := SilentM.ok.inj h; exact hmkR (Level.zeronessOf vb)⟩
-    | letE ty v b lm =>
-      try dsimp only
-      by_cases hreb : Nat.blt (clampDepthFO d (.letE ty v b lm)) d = true
-      · simp only [hreb, ↓reduceIte]
-        obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
-          (clampDepthFO d (.letE ty v b lm)) (.letE ty v b lm) he
-        rw [haEq]
-        refine ⟨by close_at0, fun e' h => ?_⟩
-        cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
-            (clampDepthFO d (.letE ty v b lm)) (.letE ty v b lm) with
-        | error _ => (try simp only [ha] at h); exact nomatch h
-        | ok o =>
+        | fvar idx ty =>
           try dsimp only
-          try simp only [ha] at h
-          split at h
-          · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
-          · exact nomatch h
-      · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
-        simp only [Expr.constsResolve, Bool.and_eq_true] at he
-        obtain ⟨htEq, htRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d ty he.1.1
-        rw [htEq]
-        cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
-        | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-        | ok ty' =>
+          by_cases hlt : idx < d
+          · (rw [if_pos hlt] <;> try rw [if_pos hlt])
+            exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+          · (rw [if_neg hlt] <;> try rw [if_neg hlt]); exact ⟨rfl, fun _ h => nomatch h⟩
+        | lit l =>
           try dsimp only
-          have hty'R := htRes ty' (htEq.trans ht')
-          obtain ⟨hityEq, hityRes⟩ := hi.infer d ty' hty'R
-          rw [hityEq]
-          cases hity : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty' with
-          | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-          | ok sty =>
+          cases l with
+          | natVal _ =>
             try dsimp only
-            obtain ⟨hwsEq, _⟩ := hc.whnf d sty (hityRes sty (hityEq.trans hity))
-            rw [hwsEq]
-            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
-            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-            | ok w =>
-              try dsimp only
-              cases exprAsSort? w with
-              | none => exact ⟨rfl, fun _ h => nomatch h⟩
-              | some _ =>
+            rw [hnatE]
+            by_cases hn : natLitSupportedIdx (mkTrieOfEnv env) 0 = true
+            · (rw [if_pos hn] <;> try rw [if_pos hn])
+              exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+            · (rw [if_neg hn] <;> try rw [if_neg hn]); exact ⟨rfl, fun _ h => nomatch h⟩
+          | strVal _ =>
+            try dsimp only
+            rw [hstrE]
+            by_cases hs : strLitSupportedIdx (mkTrieOfEnv env) 0 = true
+            · (rw [if_pos hs] <;> try rw [if_pos hs])
+              exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+            · (rw [if_neg hs] <;> try rw [if_neg hs]); exact ⟨rfl, fun _ h => nomatch h⟩
+        | app f a =>
+          try dsimp only
+          by_cases hsk : (pre && !(exprMetaFO (.app f a)).hasLet &&
+              Nat.beq (exprMetaFO (.app f a)).bvarBound 0 &&
+              Nat.ble (exprMetaFO (.app f a)).fvarBound d) = true
+          · simp only [hsk, ↓reduceIte]
+            exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+          · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
+            try dsimp only
+            by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) d = true
+            · simp only [hreb, ↓reduceIte]
+              obtain ⟨haEq, haRes⟩ := ih.annot pre
+                (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) (.app f a) he
+              rw [haEq]
+              refine ⟨by close_at0, fun e' h => ?_⟩
+              cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
+                  (clampDepthWithFO d (exprMetaFO (.app f a)).fvarBound (.app f a)) (.app f a) with
+              | error _ => (try simp only [ha] at h); exact nomatch h
+              | ok o =>
                 try dsimp only
-                obtain ⟨hvEq, hvRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d v he.1.2
-                rw [hvEq]
-                cases hv' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d v with
+                try simp only [ha] at h
+                split at h
+                · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
+                · exact nomatch h
+            · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
+              simp only [Expr.constsResolve, Bool.and_eq_true] at he
+              obtain ⟨hfEq, hfRes⟩ := ih.annot pre d f he.1
+              obtain ⟨haEq, haRes⟩ := ih.annot pre d a he.2
+              rw [hfEq, haEq]
+              refine ⟨by close_at0, fun e' h => ?_⟩
+              cases hf' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d f with
+              | error _ => (try simp only [hf'] at h); exact nomatch h
+              | ok f' =>
+                try dsimp only
+                try simp only [hf'] at h
+                cases ha' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d a with
+                | error _ => (try simp only [ha'] at h); exact nomatch h
+                | ok a' =>
+                  try dsimp only
+                  try simp only [ha'] at h
+                  obtain rfl := SilentM.ok.inj h
+                  simp only [Expr.constsResolve, Bool.and_eq_true]
+                  exact ⟨hfRes f' (hfEq.trans hf'), haRes a' (haEq.trans ha')⟩
+        | forallE ty body mb =>
+          try dsimp only
+          by_cases hsk : (pre && !(exprMetaFO (.forallE ty body mb)).hasLet &&
+              Nat.beq (exprMetaFO (.forallE ty body mb)).bvarBound 0 &&
+              Nat.ble (exprMetaFO (.forallE ty body mb)).fvarBound d) = true
+          · simp only [hsk, ↓reduceIte]
+            exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+          · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
+            try dsimp only
+            by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) d = true
+            · simp only [hreb, ↓reduceIte]
+              obtain ⟨haEq, haRes⟩ := ih.annot pre
+                (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) (.forallE ty body mb) he
+              rw [haEq]
+              refine ⟨by close_at0, fun e' h => ?_⟩
+              cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
+                  (clampDepthWithFO d (exprMetaFO (.forallE ty body mb)).fvarBound (.forallE ty body mb)) (.forallE ty body mb) with
+              | error _ => (try simp only [ha] at h); exact nomatch h
+              | ok o =>
+                try dsimp only
+                try simp only [ha] at h
+                split at h
+                · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
+                · exact nomatch h
+            · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
+              by_cases htele : (pre && Nat.beq (exprMetaFO (.forallE ty body mb)).bvarBound 0 &&
+                  Nat.ble (exprMetaFO (.forallE ty body mb)).fvarBound d) = true
+              · simp only [htele, ↓reduceIte]
+                exact ih.preTele d 0 (.forallE ty body mb) [] he rfl (fun _ h => nomatch h)
+              · simp only [htele, Bool.false_eq_true, ↓reduceIte]
+                simp only [Expr.constsResolve, Bool.and_eq_true] at he
+                obtain ⟨htEq, htRes⟩ := ih.annot pre d ty he.1
+                rw [htEq]
+                cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                | ok v' =>
+                | ok ty' =>
                   try dsimp only
-                  have hv'R := hvRes v' (hvEq.trans hv')
-                  obtain ⟨hivEq, hivRes⟩ := hi.infer d v' hv'R
-                  rw [hivEq]
-                  cases hiv : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d v' with
+                  have hty'R := htRes ty' (htEq.trans ht')
+                  have hbIn : (instantiate1FO body (.fvar d ty') 0).constsResolve env = true := by
+                    rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty') hty'R 0 he.2
+                  obtain ⟨hbEq, hbRes⟩ := ih.annot pre (d + 1) _ hbIn
+                  rw [hbEq]
+                  cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
                   | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                  | ok tv =>
+                  | ok body' =>
                     try dsimp only
-                    rw [hc.defeq d true tv ty' (hivRes tv (hivEq.trans hiv)) hty'R]
-                    cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true tv ty' with
-                    | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                    | ok ok =>
+                    have hbody'R := hbRes body' (hbEq.trans hb')
+                    have hmkR : ∀ pw : PropWhen,
+                        (Expr.forallE ty' (abstract1FO body' d 0) { mb with pw }).constsResolve env = true := by
+                      intro pw
+                      simp only [Expr.constsResolve, Bool.and_eq_true, abstract1FO_eq]
+                      exact ⟨hty'R, constsResolve_abstract1 d body' 0 hbody'R⟩
+                    by_cases hpre : (pre || pwWritten mb.pw) = true
+                    · (rw [if_pos hpre] <;> try rw [if_pos hpre])
                       try dsimp only
-                      cases ok with
-                      | false => exact ⟨rfl, fun _ h => nomatch h⟩
-                      | true =>
+                      exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR mb.pw⟩
+                    · (rw [if_neg hpre] <;> try rw [if_neg hpre])
+                      rw [typeSortPWFinal_eq hfa hbody'R, typeSortPWIdx_eq hag]
+                      cases typeSortPW env.find? body' with
+                      | some pw =>
                         try dsimp only
-                        have hbvR : (instantiate1FO b v' 0).constsResolve env = true := by
-                          rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen hv'R 0 he.2
-                        exact annotateFinal_sim hfa hwf hrc hnop fuel pre d _ hbvR
-    | proj sn i pe =>
-      try dsimp only
-      by_cases hsk : (pre && !(exprMetaFO (.proj sn i pe)).hasLet &&
-          Nat.beq (exprMetaFO (.proj sn i pe)).bvarBound 0 &&
-          Nat.ble (exprMetaFO (.proj sn i pe)).fvarBound d) = true
-      · simp only [hsk, ↓reduceIte]
-        exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
-      · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
-        try dsimp only
-        by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) d = true
-        · simp only [hreb, ↓reduceIte]
-          obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
-            (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) he
-          rw [haEq]
-          refine ⟨by close_at0, fun e' h => ?_⟩
-          cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
-              (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) with
-          | error _ => (try simp only [ha] at h); exact nomatch h
-          | ok o =>
+                        exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR pw⟩
+                      | none =>
+                        try dsimp only
+                        obtain ⟨hsbEq, hsbRes⟩ := hc.inferIO (d + 1) body' hbody'R
+                        rw [hsbEq]
+                        cases hsb : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
+                        | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                        | ok sb =>
+                          try dsimp only
+                          rw [(hc.whnf (d + 1) sb (hsbRes sb (hsbEq.trans hsb))).1]
+                          cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) sb with
+                          | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                          | ok wb =>
+                            try dsimp only
+                            cases exprAsSort? wb with
+                            | none => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                            | some v =>
+                              try dsimp only
+                              exact ⟨rfl, fun e' h => by
+                                obtain rfl := SilentM.ok.inj h; exact hmkR (Level.zeronessOf v)⟩
+        | lam ty body mb =>
+          try dsimp only
+          by_cases hsk : (pre && !(exprMetaFO (.lam ty body mb)).hasLet &&
+              Nat.beq (exprMetaFO (.lam ty body mb)).bvarBound 0 &&
+              Nat.ble (exprMetaFO (.lam ty body mb)).fvarBound d) = true
+          · simp only [hsk, ↓reduceIte]
+            exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+          · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
             try dsimp only
-            try simp only [ha] at h
-            split at h
-            · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
-            · exact nomatch h
-        · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
-          simp only [Expr.constsResolve, Bool.and_eq_true] at he
-          obtain ⟨hpeEq, hpeRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d pe he.2
-          rw [hpeEq]
-          cases hpe' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d pe with
-          | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-          | ok pe' =>
-            try dsimp only
-            have hpe'R := hpeRes pe' (hpeEq.trans hpe')
-            obtain ⟨hiEq, hiRes⟩ := hc.inferIO d pe' hpe'R
-            rw [hiEq]
-            cases hi' : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d pe' with
-            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-            | ok tpe =>
-              try dsimp only
-              obtain ⟨hwEq, hwRes⟩ := hc.whnf d tpe (hiRes tpe (hiEq.trans hi'))
-              rw [hwEq]
-              cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tpe with
-              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-              | ok te =>
+            by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) d = true
+            · simp only [hreb, ↓reduceIte]
+              obtain ⟨haEq, haRes⟩ := ih.annot pre
+                (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) he
+              rw [haEq]
+              refine ⟨by close_at0, fun e' h => ?_⟩
+              cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
+                  (clampDepthWithFO d (exprMetaFO (.lam ty body mb)).fvarBound (.lam ty body mb)) (.lam ty body mb) with
+              | error _ => (try simp only [ha] at h); exact nomatch h
+              | ok o =>
                 try dsimp only
-                have hteRes := hwRes te (hwEq.trans hw)
-                have hsp := collectAppSpineAcc_eq te []
-                have hfnRes : (collectAppSpineAcc te []).fn.constsResolve env = true := by
-                  rw [hsp.1]; exact constsResolve_getAppFn hteRes
-                try dsimp only
-                cases hfn : (collectAppSpineAcc te []).fn with
-                | const T us =>
+                try simp only [ha] at h
+                split at h
+                · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
+                · exact nomatch h
+            · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
+              by_cases htele : (pre && Nat.beq (exprMetaFO (.lam ty body mb)).bvarBound 0 &&
+                  Nat.ble (exprMetaFO (.lam ty body mb)).fvarBound d) = true
+              · simp only [htele, ↓reduceIte]
+                exact ih.preTele d 0 (.lam ty body mb) [] he rfl (fun _ h => nomatch h)
+              · simp only [htele, Bool.false_eq_true, ↓reduceIte]
+                simp only [Expr.constsResolve, Bool.and_eq_true] at he
+                obtain ⟨htEq, htRes⟩ := ih.annot pre d ty he.1
+                rw [htEq]
+                cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
+                | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                | ok ty' =>
                   try dsimp only
-                  rw [hfn] at hfnRes
-                  dsimp only [exprAsConst?]
-                  rw [hfa.findProj hfnRes, EnvAgree.findProj?_eq hag]
-                  cases env.findProj? T i with
-                  | none => exact ⟨rfl, fun _ h => nomatch h⟩
-                  | some entry =>
+                  have hty'R := htRes ty' (htEq.trans ht')
+                  have hbIn : (instantiate1FO body (.fvar d ty') 0).constsResolve env = true := by
+                    rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen (v := .fvar d ty') hty'R 0 he.2
+                  obtain ⟨hbEq, hbRes⟩ := ih.annot pre (d + 1) _ hbIn
+                  rw [hbEq]
+                  cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre (d + 1) _ with
+                  | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                  | ok body' =>
                     try dsimp only
-                    by_cases hcond : (keyEqFO T sn &&
-                        Nat.beq (collectAppSpineAcc te []).args.length entry.numParams) = true
-                    · (rw [if_pos hcond] <;> try rw [if_pos hcond])
-                      refine ⟨by close_at0, fun e' h => ?_⟩
-                      obtain rfl := SilentM.ok.inj h
-                      simp only [Expr.constsResolve, Bool.and_eq_true]
-                      exact ⟨hfnRes, hpe'R⟩
-                    · (rw [if_neg hcond] <;> try rw [if_neg hcond]); exact ⟨rfl, fun _ h => nomatch h⟩
-                | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-                | lit _ | proj _ _ _ => dsimp only [exprAsConst?]; exact ⟨rfl, fun _ h => nomatch h⟩
+                    have hbody'R := hbRes body' (hbEq.trans hb')
+                    have hmkR : ∀ pw : PropWhen,
+                        (Expr.lam ty' (abstract1FO body' d 0) { mb with pw }).constsResolve env = true := by
+                      intro pw
+                      simp only [Expr.constsResolve, Bool.and_eq_true, abstract1FO_eq]
+                      exact ⟨hty'R, constsResolve_abstract1 d body' 0 hbody'R⟩
+                    by_cases hpre : (pre || pwWritten mb.pw) = true
+                    · (rw [if_pos hpre] <;> try rw [if_pos hpre])
+                      try dsimp only
+                      exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR mb.pw⟩
+                    · (rw [if_neg hpre] <;> try rw [if_neg hpre])
+                      rw [proofPWFinal_eq hfa hwf hbody'R, proofPWIdx_eq hag]
+                      cases proofPW env.find? body' with
+                      | some pw =>
+                        try dsimp only
+                        exact ⟨rfl, fun e' h => by obtain rfl := SilentM.ok.inj h; exact hmkR pw⟩
+                      | none =>
+                        try dsimp only
+                        obtain ⟨hbtEq, hbtRes⟩ := hc.inferIO (d + 1) body' hbody'R
+                        rw [hbtEq]
+                        cases hbt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) body' with
+                        | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                        | ok bt =>
+                          try dsimp only
+                          obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (d + 1) bt (hbtRes bt (hbtEq.trans hbt))
+                          rw [hbttEq]
+                          cases hbtt : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
+                          | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                          | ok btt =>
+                            try dsimp only
+                            rw [(hc.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))).1]
+                            cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                            | error _ => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                            | ok wb =>
+                              try dsimp only
+                              cases exprAsSort? wb with
+                              | none => (try dsimp only); exact ⟨rfl, fun _ h => nomatch h⟩
+                              | some vb =>
+                                try dsimp only
+                                exact ⟨rfl, fun e' h => by
+                                  obtain rfl := SilentM.ok.inj h; exact hmkR (Level.zeronessOf vb)⟩
+        | letE ty v b lm =>
+          try dsimp only
+          by_cases hreb : Nat.blt (clampDepthFO d (.letE ty v b lm)) d = true
+          · simp only [hreb, ↓reduceIte]
+            obtain ⟨haEq, haRes⟩ := ih.annot pre
+              (clampDepthFO d (.letE ty v b lm)) (.letE ty v b lm) he
+            rw [haEq]
+            refine ⟨by close_at0, fun e' h => ?_⟩
+            cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
+                (clampDepthFO d (.letE ty v b lm)) (.letE ty v b lm) with
+            | error _ => (try simp only [ha] at h); exact nomatch h
+            | ok o =>
+              try dsimp only
+              try simp only [ha] at h
+              split at h
+              · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
+              · exact nomatch h
+          · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
+            simp only [Expr.constsResolve, Bool.and_eq_true] at he
+            obtain ⟨htEq, htRes⟩ := ih.annot pre d ty he.1.1
+            rw [htEq]
+            cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d ty with
+            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+            | ok ty' =>
+              try dsimp only
+              have hty'R := htRes ty' (htEq.trans ht')
+              obtain ⟨hityEq, hityRes⟩ := hi.infer d ty' hty'R
+              rw [hityEq]
+              cases hity : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d ty' with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok sty =>
+                try dsimp only
+                obtain ⟨hwsEq, _⟩ := hc.whnf d sty (hityRes sty (hityEq.trans hity))
+                rw [hwsEq]
+                cases whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d sty with
+                | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                | ok w =>
+                  try dsimp only
+                  cases exprAsSort? w with
+                  | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                  | some _ =>
+                    try dsimp only
+                    obtain ⟨hvEq, hvRes⟩ := ih.annot pre d v he.1.2
+                    rw [hvEq]
+                    cases hv' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d v with
+                    | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                    | ok v' =>
+                      try dsimp only
+                      have hv'R := hvRes v' (hvEq.trans hv')
+                      obtain ⟨hivEq, hivRes⟩ := hi.infer d v' hv'R
+                      rw [hivEq]
+                      cases hiv : inferFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d v' with
+                      | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                      | ok tv =>
+                        try dsimp only
+                        rw [hc.defeq d true tv ty' (hivRes tv (hivEq.trans hiv)) hty'R]
+                        cases defeqFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d true tv ty' with
+                        | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                        | ok ok =>
+                          try dsimp only
+                          cases ok with
+                          | false => exact ⟨rfl, fun _ h => nomatch h⟩
+                          | true =>
+                            try dsimp only
+                            have hbvR : (instantiate1FO b v' 0).constsResolve env = true := by
+                              rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen hv'R 0 he.2
+                            exact ih.annot pre d _ hbvR
+        | proj sn i pe =>
+          try dsimp only
+          by_cases hsk : (pre && !(exprMetaFO (.proj sn i pe)).hasLet &&
+              Nat.beq (exprMetaFO (.proj sn i pe)).bvarBound 0 &&
+              Nat.ble (exprMetaFO (.proj sn i pe)).fvarBound d) = true
+          · simp only [hsk, ↓reduceIte]
+            exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+          · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
+            try dsimp only
+            by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) d = true
+            · simp only [hreb, ↓reduceIte]
+              obtain ⟨haEq, haRes⟩ := ih.annot pre
+                (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) he
+              rw [haEq]
+              refine ⟨by close_at0, fun e' h => ?_⟩
+              cases ha : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre
+                  (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) with
+              | error _ => (try simp only [ha] at h); exact nomatch h
+              | ok o =>
+                try dsimp only
+                try simp only [ha] at h
+                split at h
+                · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
+                · exact nomatch h
+            · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
+              simp only [Expr.constsResolve, Bool.and_eq_true] at he
+              obtain ⟨hpeEq, hpeRes⟩ := ih.annot pre d pe he.2
+              rw [hpeEq]
+              cases hpe' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d pe with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok pe' =>
+                try dsimp only
+                have hpe'R := hpeRes pe' (hpeEq.trans hpe')
+                obtain ⟨hiEq, hiRes⟩ := hc.inferIO d pe' hpe'R
+                rw [hiEq]
+                cases hi' : inferIOFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d pe' with
+                | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                | ok tpe =>
+                  try dsimp only
+                  obtain ⟨hwEq, hwRes⟩ := hc.whnf d tpe (hiRes tpe (hiEq.trans hi'))
+                  rw [hwEq]
+                  cases hw : whnfFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 d tpe with
+                  | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                  | ok te =>
+                    try dsimp only
+                    have hteRes := hwRes te (hwEq.trans hw)
+                    have hsp := collectAppSpineAcc_eq te []
+                    have hfnRes : (collectAppSpineAcc te []).fn.constsResolve env = true := by
+                      rw [hsp.1]; exact constsResolve_getAppFn hteRes
+                    try dsimp only
+                    cases hfn : (collectAppSpineAcc te []).fn with
+                    | const T us =>
+                      try dsimp only
+                      rw [hfn] at hfnRes
+                      dsimp only [exprAsConst?]
+                      rw [hfa.findProj hfnRes, EnvAgree.findProj?_eq hag]
+                      cases env.findProj? T i with
+                      | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                      | some entry =>
+                        try dsimp only
+                        by_cases hcond : (keyEqFO T sn &&
+                            Nat.beq (collectAppSpineAcc te []).args.length entry.numParams) = true
+                        · (rw [if_pos hcond] <;> try rw [if_pos hcond])
+                          refine ⟨by close_at0, fun e' h => ?_⟩
+                          obtain rfl := SilentM.ok.inj h
+                          simp only [Expr.constsResolve, Bool.and_eq_true]
+                          exact ⟨hfnRes, hpe'R⟩
+                        · (rw [if_neg hcond] <;> try rw [if_neg hcond]); exact ⟨rfl, fun _ h => nomatch h⟩
+                    | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+                    | lit _ | proj _ _ _ => dsimp only [exprAsConst?]; exact ⟨rfl, fun _ h => nomatch h⟩
+      preTele := fun baseDepth k e fvsRev he hvsC hvsR => by
+        unfold annotatePreTeleFinal annotatePreTeleFastP
+        dsimp only
+        by_cases hnl : (!(exprMetaFO e).hasLet) = true
+        · rw [if_pos hnl, if_pos hnl]
+          exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+        · rw [if_neg hnl, if_neg hnl]
+          have hleaf :
+              (match annotateFinal fuel ctx true (baseDepth + k) (instantiateListClosedFO e fvsRev 0) with
+               | .error _ => (SilentM.error () : SilentM md (Expr md))
+               | .ok body' => SilentM.ok (abstractRangeFO body' baseDepth k 0)) =
+              (match annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 true (baseDepth + k)
+                  (instantiateListClosedFO e fvsRev 0) with
+               | .error _ => (SilentM.error () : SilentM md (Expr md))
+               | .ok body' => SilentM.ok (abstractRangeFO body' baseDepth k 0)) ∧
+              ∀ out, (match annotateFinal fuel ctx true (baseDepth + k) (instantiateListClosedFO e fvsRev 0) with
+               | .error _ => (SilentM.error () : SilentM md (Expr md))
+               | .ok body' => SilentM.ok (abstractRangeFO body' baseDepth k 0)) = SilentM.ok out →
+              out.constsResolve env = true := by
+            have heInstR : (instantiateListClosedFO e fvsRev 0).constsResolve env = true :=
+              instantiateListClosedFO_constsResolve hvsC 0 he hvsR
+            obtain ⟨hbEq, hbRes⟩ := ih.annot true (baseDepth + k) _ heInstR
+            rw [hbEq]
+            cases hb' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 true (baseDepth + k) _ with
+            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+            | ok body' =>
+              exact ⟨rfl, fun out h => by
+                obtain rfl := SilentM.ok.inj h
+                rw [abstractRangeFO_eq]
+                exact constsResolve_abstractRange baseDepth k body' 0 (hbRes body' (hbEq.trans hb'))⟩
+          cases e with
+          | forallE ty body mb =>
+            simp only [Expr.constsResolve, Bool.and_eq_true] at he
+            dsimp only
+            by_cases htynl : (!(exprMetaFO ty).hasLet) = true
+            · rw [if_pos htynl, if_pos htynl]
+              try dsimp only
+              have htyInstR : (instantiateListClosedFO ty fvsRev 0).constsResolve env = true :=
+                instantiateListClosedFO_constsResolve hvsC 0 he.1 hvsR
+              have hvsC' : allBVarClosedFO (.fvar (baseDepth + k) (instantiateListClosedFO ty fvsRev 0) :: fvsRev) = true := by
+                simp only [allBVarClosedFO, bvarBoundFO_eq, Expr.bvarBound, Nat.beq_refl, Bool.true_and, hvsC]
+              have hvsR' : ∀ s ∈ (.fvar (baseDepth + k) (instantiateListClosedFO ty fvsRev 0) :: fvsRev),
+                  s.constsResolve env = true := by
+                intro s hs
+                rcases List.mem_cons.mp hs with rfl | hs'
+                · exact htyInstR
+                · exact hvsR s hs'
+              obtain ⟨hbEq, hbRes⟩ := ih.preTele baseDepth (k + 1) body _ he.2 hvsC' hvsR'
+              rw [hbEq]
+              cases hb' : annotatePreTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body _ with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok bodyRes =>
+                dsimp only
+                exact ⟨rfl, fun out h => by
+                  obtain rfl := SilentM.ok.inj h
+                  simp only [Expr.constsResolve, Bool.and_eq_true]
+                  exact ⟨he.1, hbRes bodyRes (hbEq.trans hb')⟩⟩
+            · rw [if_neg htynl, if_neg htynl]
+              try dsimp only
+              have htyInstR : (instantiateListClosedFO ty fvsRev 0).constsResolve env = true :=
+                instantiateListClosedFO_constsResolve hvsC 0 he.1 hvsR
+              obtain ⟨htEq, htRes⟩ := ih.annot true (baseDepth + k) _ htyInstR
+              rw [htEq]
+              cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 true (baseDepth + k) _ with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok ty' =>
+                dsimp only
+                have hty'R := htRes ty' (htEq.trans ht')
+                have hvsC' : allBVarClosedFO (.fvar (baseDepth + k) ty' :: fvsRev) = true := by
+                  simp only [allBVarClosedFO, bvarBoundFO_eq, Expr.bvarBound, Nat.beq_refl, Bool.true_and, hvsC]
+                have hvsR' : ∀ s ∈ (.fvar (baseDepth + k) ty' :: fvsRev), s.constsResolve env = true := by
+                  intro s hs
+                  rcases List.mem_cons.mp hs with rfl | hs'
+                  · exact hty'R
+                  · exact hvsR s hs'
+                obtain ⟨hbEq, hbRes⟩ := ih.preTele baseDepth (k + 1) body _ he.2 hvsC' hvsR'
+                rw [hbEq]
+                cases hb' : annotatePreTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body _ with
+                | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                | ok bodyRes =>
+                  dsimp only
+                  exact ⟨rfl, fun out h => by
+                    obtain rfl := SilentM.ok.inj h
+                    simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
+                    exact ⟨constsResolve_abstractRange baseDepth k ty' 0 hty'R, hbRes bodyRes (hbEq.trans hb')⟩⟩
+          | lam ty body mb =>
+            simp only [Expr.constsResolve, Bool.and_eq_true] at he
+            dsimp only
+            by_cases htynl : (!(exprMetaFO ty).hasLet) = true
+            · rw [if_pos htynl, if_pos htynl]
+              try dsimp only
+              have htyInstR : (instantiateListClosedFO ty fvsRev 0).constsResolve env = true :=
+                instantiateListClosedFO_constsResolve hvsC 0 he.1 hvsR
+              have hvsC' : allBVarClosedFO (.fvar (baseDepth + k) (instantiateListClosedFO ty fvsRev 0) :: fvsRev) = true := by
+                simp only [allBVarClosedFO, bvarBoundFO_eq, Expr.bvarBound, Nat.beq_refl, Bool.true_and, hvsC]
+              have hvsR' : ∀ s ∈ (.fvar (baseDepth + k) (instantiateListClosedFO ty fvsRev 0) :: fvsRev),
+                  s.constsResolve env = true := by
+                intro s hs
+                rcases List.mem_cons.mp hs with rfl | hs'
+                · exact htyInstR
+                · exact hvsR s hs'
+              obtain ⟨hbEq, hbRes⟩ := ih.preTele baseDepth (k + 1) body _ he.2 hvsC' hvsR'
+              rw [hbEq]
+              cases hb' : annotatePreTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body _ with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok bodyRes =>
+                dsimp only
+                exact ⟨rfl, fun out h => by
+                  obtain rfl := SilentM.ok.inj h
+                  simp only [Expr.constsResolve, Bool.and_eq_true]
+                  exact ⟨he.1, hbRes bodyRes (hbEq.trans hb')⟩⟩
+            · rw [if_neg htynl, if_neg htynl]
+              try dsimp only
+              have htyInstR : (instantiateListClosedFO ty fvsRev 0).constsResolve env = true :=
+                instantiateListClosedFO_constsResolve hvsC 0 he.1 hvsR
+              obtain ⟨htEq, htRes⟩ := ih.annot true (baseDepth + k) _ htyInstR
+              rw [htEq]
+              cases ht' : annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 true (baseDepth + k) _ with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok ty' =>
+                dsimp only
+                have hty'R := htRes ty' (htEq.trans ht')
+                have hvsC' : allBVarClosedFO (.fvar (baseDepth + k) ty' :: fvsRev) = true := by
+                  simp only [allBVarClosedFO, bvarBoundFO_eq, Expr.bvarBound, Nat.beq_refl, Bool.true_and, hvsC]
+                have hvsR' : ∀ s ∈ (.fvar (baseDepth + k) ty' :: fvsRev), s.constsResolve env = true := by
+                  intro s hs
+                  rcases List.mem_cons.mp hs with rfl | hs'
+                  · exact hty'R
+                  · exact hvsR s hs'
+                obtain ⟨hbEq, hbRes⟩ := ih.preTele baseDepth (k + 1) body _ he.2 hvsC' hvsR'
+                rw [hbEq]
+                cases hb' : annotatePreTeleFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 baseDepth (k + 1) body _ with
+                | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                | ok bodyRes =>
+                  dsimp only
+                  exact ⟨rfl, fun out h => by
+                    obtain rfl := SilentM.ok.inj h
+                    simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
+                    exact ⟨constsResolve_abstractRange baseDepth k ty' 0 hty'R, hbRes bodyRes (hbEq.trans hb')⟩⟩
+          | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+            exact hleaf }
+
+private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
+    (fuel : Nat) (pre : Bool) (d : Nat) (e : Expr md)
+    (he : e.constsResolve env = true) :
+    annotateFinal fuel ctx pre d e = annotateFastP ctx.effectivePrim fuel (mkTrieOfEnv env) 0 pre d e ∧
+    ∀ e', annotateFinal fuel ctx pre d e = .ok e' → e'.constsResolve env = true :=
+  (annotateFinal_sim_all hfa hwf hrc hnop fuel).annot pre d e he
 
 /-! ## Part 3: Direct soundness corollaries into `Ix.Kernel.Rules` -/
 

@@ -1334,9 +1334,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let shard_cells = self.shard_committed_cells(heights, rows);
       let device_peak = self.device_peak(
         shard_cells,
+        self.shard_stage1_cells(heights, rows),
         self.shard_population_cells(heights, rows),
         device_record_bytes,
         rows,
+        false,
       );
       let (mut single, retained, prep) = self.prove_allocation(heights, rows);
       if cfg!(feature = "cuda") {
@@ -1391,7 +1393,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         || shards >= Self::MAX_SHARDS
         || generation > u128::from(budget)
         || device_budget.is_some_and(|budget| {
-          self.device_peak(0, 0, device_record_bytes, 0) > u128::from(budget)
+          self.device_peak(0, 0, 0, device_record_bytes, 0, false)
+            > u128::from(budget)
         })
       {
         return Ok(BatchPlan {
@@ -1448,21 +1451,33 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     Ok(None)
   }
 
-  /// Device peak of a shard committing `cells` cells, `population_cells` of
-  /// them stage-one and stage-two cells, with `tallest` rows and a device
-  /// record of `record` bytes (zero without device population).
+  /// Device peak of a shard committing `cells` cells (`stage1_cells` of them
+  /// stage-one main trace cells and `population_cells` of them stage-one plus
+  /// stage-two cells), with `tallest` rows and a device record of `record`
+  /// bytes (zero without device population).
   ///
-  /// Population and lookups need the device record, its launch workspaces,
-  /// and the stage-one and stage-two LDEs together; the quotient and opening
-  /// phases need every committed LDE but no record when it is releasable,
-  /// since admission reclaims a releasable record before anything else. A
-  /// pinned record is charged in both phases.
+  /// Models three residency phases separately:
+  /// - Stage-1 population needs the device record, its launch workspaces,
+  ///   preprocessed tables, Merkle hashing buffers, and stage-1 traces/LDEs.
+  /// - Stage-2 lookup commitment needs stage-1 and stage-2 traces/LDEs plus
+  ///   Merkle buffers; a releasable per-shard record (`sharded_record`) is
+  ///   already finished after stage 1 and is reclaimed before stage-2
+  ///   allocations when VRAM is tight.
+  /// - Quotient and FRI opening need all committed LDEs plus FRI opening and
+  ///   Merkle buffers, without a releasable per-shard record.
+  ///
+  /// Whole-record residency (`!sharded_record`) keeps `record` charged across
+  /// stage 2 and opening so the planner only chooses non-sharded residency
+  /// when the full record survives every shard without mid-batch eviction.
+  #[allow(clippy::too_many_arguments)]
   pub(super) fn device_peak(
     &self,
     cells: u128,
+    stage1_cells: u128,
     population_cells: u128,
     record: u64,
     tallest: usize,
+    sharded_record: bool,
   ) -> u128 {
     #[cfg(feature = "cuda")]
     {
@@ -1488,27 +1503,36 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           .max()
           .unwrap_or(0),
       );
-      // Opening, FRI and Merkle buffers scale with the tallest LDE, even
-      // when a narrow circuit consumes few committed cells.
-      let opening = height as u128 * blowup * (192 + 160 + 88);
+      // Merkle commitment buffers are needed during stage 1 and stage 2; FRI
+      // opening buffers (`192 + 160` bytes per tallest LDE row) only coexist
+      // with committed LDEs during quotient and opening.
+      let merkle = height as u128 * blowup * 88;
+      let opening = height as u128 * blowup * (192 + 160) + merkle;
       // During stage-one/two generation, 1× traces coexist with `blowup`×
       // LDEs. By quotient and FRI opening, 1× traces have been released after
       // lookup evaluation and quotient chunks are written directly into their
       // LDE buffers, so resident committed storage is `blowup` words per cell.
-      // This matches the measured 71.1 GB peak of a 2.1e9-cell root wrap
-      // (modelled 71.2 GB vs legacy 88.1 GB) and admits 2.0–2.1e9-cell shards
-      // cleanly on a 96 GiB device without false halving.
       let generation_lde = |cells: u128| cells * 8 * (blowup + 1);
       let proving_lde = |cells: u128| cells * 8 * blowup;
-      let generation =
-        population + fixed + opening + generation_lde(population_cells);
-      let pinned = if gpu::release_enabled() { 0 } else { population };
+      let stage1 =
+        population + fixed + merkle + generation_lde(stage1_cells);
+      let pinned =
+        if sharded_record && gpu::release_enabled() { 0 } else { population };
+      let stage2 =
+        pinned + fixed + merkle + generation_lde(population_cells);
       let proving = pinned + fixed + opening + proving_lde(cells);
-      generation.max(proving)
+      stage1.max(stage2).max(proving)
     }
     #[cfg(not(feature = "cuda"))]
     {
-      let _ = (cells, population_cells, record, tallest);
+      let _ = (
+        cells,
+        stage1_cells,
+        population_cells,
+        record,
+        tallest,
+        sharded_record,
+      );
       0
     }
   }
@@ -1523,6 +1547,19 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   /// [`Self::shard_committed_cells`] without the quotient columns.
   fn shard_population_cells(&self, heights: &[usize], rows: usize) -> u128 {
     self.shard_cells_of(heights, rows, false)
+  }
+
+  /// Stage-one main trace cells of the first (largest) shard.
+  fn shard_stage1_cells(&self, heights: &[usize], rows: usize) -> u128 {
+    heights
+      .iter()
+      .zip(&self.system.circuits)
+      .map(|(&height, c)| {
+        let n =
+          if c.preprocessed_height == 0 { height.min(rows) } else { height };
+        n as u128 * c.main_width as u128
+      })
+      .sum()
   }
 
   fn shard_cells_of(

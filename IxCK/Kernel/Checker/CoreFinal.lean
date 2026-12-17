@@ -2342,9 +2342,11 @@ termination_by structural fuel => fuel
 
 end
 
+mutual
+
 /-- First-order annotation pass with O(1) pre-annotated let-free zero-walk
-skip, guarded `SubstFast`, and closed-subterm `depth := 0` rebasing. Standalone
-`.peel` recursion outside `reduceNatFinal._mutual`. -/
+skip, telescope batching for pre-annotated binders, guarded `SubstFast`, and
+closed-subterm `depth := 0` rebasing. -/
 def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM md (Expr md)
   | 0, _, _, _, _ => .error ()
   | fuel + 1, ctx, preAnnotated, depth, e =>
@@ -2388,6 +2390,8 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
           match annotateFinal fuel ctx preAnnotated k e with
           | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
           | .error _ => .error ()
+        else if preAnnotated && Nat.beq me.bvarBound 0 && Nat.ble me.fvarBound depth then
+          annotatePreTeleFinal fuel ctx depth 0 e []
         else
           match annotateFinal fuel ctx preAnnotated depth ty with
           | .error _ => .error ()
@@ -2425,6 +2429,8 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
           match annotateFinal fuel ctx preAnnotated k e with
           | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
           | .error _ => .error ()
+        else if preAnnotated && Nat.beq me.bvarBound 0 && Nat.ble me.fvarBound depth then
+          annotatePreTeleFinal fuel ctx depth 0 e []
         else
           match annotateFinal fuel ctx preAnnotated depth ty with
           | .error _ => .error ()
@@ -2517,6 +2523,57 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
                       .ok (.proj hd.name i pe')
                     else .error ()
                   | none => .error ()
+termination_by structural fuel => fuel
+
+/-- Telescope-batched pre-annotated binder pass: peels consecutive `.forallE`
+and `.lam` binders, skips let-free subtrees and domains in O(1), and performs
+one bulk `instantiateListClosedFO` / `abstractRangeFO` at the body leaf. -/
+def annotatePreTeleFinal : Nat → FinalEnv md → Nat → Nat → Expr md → List (Expr md) →
+    SilentM md (Expr md)
+  | 0, _, _, _, _, _ => .error ()
+  | fuel + 1, ctx, baseDepth, k, e, fvsRev =>
+    if !(exprMetaFO e).hasLet then
+      .ok e
+    else
+      let curDepth := baseDepth + k
+      match e with
+      | .forallE ty body mb =>
+        if !(exprMetaFO ty).hasLet then
+          let tyInst := instantiateListClosedFO ty fvsRev 0
+          match annotatePreTeleFinal fuel ctx baseDepth (k + 1) body
+              (.fvar curDepth tyInst :: fvsRev) with
+          | .error _ => .error ()
+          | .ok bodyRes => .ok (.forallE ty bodyRes mb)
+        else
+          match annotateFinal fuel ctx true curDepth (instantiateListClosedFO ty fvsRev 0) with
+          | .error _ => .error ()
+          | .ok ty' =>
+            match annotatePreTeleFinal fuel ctx baseDepth (k + 1) body
+                (.fvar curDepth ty' :: fvsRev) with
+            | .error _ => .error ()
+            | .ok bodyRes => .ok (.forallE (abstractRangeFO ty' baseDepth k 0) bodyRes mb)
+      | .lam ty body mb =>
+        if !(exprMetaFO ty).hasLet then
+          let tyInst := instantiateListClosedFO ty fvsRev 0
+          match annotatePreTeleFinal fuel ctx baseDepth (k + 1) body
+              (.fvar curDepth tyInst :: fvsRev) with
+          | .error _ => .error ()
+          | .ok bodyRes => .ok (.lam ty bodyRes mb)
+        else
+          match annotateFinal fuel ctx true curDepth (instantiateListClosedFO ty fvsRev 0) with
+          | .error _ => .error ()
+          | .ok ty' =>
+            match annotatePreTeleFinal fuel ctx baseDepth (k + 1) body
+                (.fvar curDepth ty' :: fvsRev) with
+            | .error _ => .error ()
+            | .ok bodyRes => .ok (.lam (abstractRangeFO ty' baseDepth k 0) bodyRes mb)
+      | _ =>
+        match annotateFinal fuel ctx true curDepth (instantiateListClosedFO e fvsRev 0) with
+        | .error _ => .error ()
+        | .ok body' => .ok (abstractRangeFO body' baseDepth k 0)
+termination_by structural fuel => fuel
+
+end
 
 /-- `.pass` wrapper: ensure `e` head-normalizes to a sort. -/
 def ensureSortFinal (fuel : Nat) (ctx : FinalEnv md) (depth : Nat)

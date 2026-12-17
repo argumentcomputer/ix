@@ -284,6 +284,9 @@ pub struct PreparedRecord<'r, B: WitnessField> {
   rows: Vec<usize>,
   #[cfg(feature = "cuda")]
   device: Option<std::sync::Arc<gpu::DeviceRecord>>,
+  #[cfg(feature = "cuda")]
+  shard_rows_cache:
+    std::sync::Mutex<Vec<Option<std::sync::Arc<gpu::ShardRows>>>>,
 }
 
 fn ram_budget(options: &planning::Options) -> u64 {
@@ -1558,6 +1561,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       rows: host.rows.clone(),
       #[cfg(feature = "cuda")]
       device,
+      #[cfg(feature = "cuda")]
+      shard_rows_cache: std::sync::Mutex::new(Vec::new()),
     })
   }
 
@@ -1709,7 +1714,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     shard: &ShardLayout,
   ) -> Result<PreparedWitness<Val>, String> {
     self
-      .timed_witness_inner(prepared, shard, 0, None, None)
+      .timed_witness_inner(prepared, shard, None, 0, None, None)
       .map(|(witness, _)| witness)
   }
 
@@ -1718,6 +1723,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     &self,
     prepared: &PreparedRecord<'_, B>,
     shard: &ShardLayout,
+    #[cfg_attr(not(feature = "cuda"), allow(unused_variables))]
+    shard_cache: Option<(usize, bool)>,
     round: usize,
     deferred: Option<(
       &std::sync::Mutex<RangeCounts>,
@@ -1738,7 +1745,37 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     #[cfg(feature = "cuda")]
     let rows = match &prepared.device {
       Some(device) => {
-        let rows = device.shard_rows(prepared.record, shard)?;
+        let cached = shard_cache.and_then(|(idx, final_round)| {
+          let mut guard = prepared
+            .shard_rows_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+          if final_round {
+            guard.get_mut(idx).and_then(Option::take)
+          } else {
+            guard
+              .get(idx)
+              .and_then(|entry| entry.as_ref().map(std::sync::Arc::clone))
+          }
+        });
+        let rows = match cached {
+          Some(rows) => Some(rows),
+          None => {
+            let rows = device.shard_rows(prepared.record, shard)?;
+            if let (Some((idx, false)), Some(r)) = (shard_cache, rows.as_ref())
+            {
+              let mut guard = prepared
+                .shard_rows_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+              if guard.len() <= idx {
+                guard.resize(idx + 1, None);
+              }
+              guard[idx] = Some(std::sync::Arc::clone(r));
+            }
+            rows
+          },
+        };
         if let Some(rows) = &rows {
           device.prefetch(rows);
         }
@@ -2729,6 +2766,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         let (witness, time) = self.timed_witness_inner(
           &prepared,
           &layout.shards[shard],
+          Some((shard, round == prove_round)),
           round,
           deferred,
           cached_host,
@@ -2890,10 +2928,18 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       candidates.push(planning::PlanCandidate::from(&batch));
       batch.candidates = candidates.clone();
       batch.layout = Some(layout);
+      let sharded_record = record.host_population.sharded();
       if batch.fits
         || limit <= 1
         || batch.device_budget_bytes.is_some_and(|n| {
-          self.device_peak(0, 0, batch.device_record_bytes, 0) > u128::from(n)
+          self.device_peak(
+            0,
+            0,
+            0,
+            batch.device_record_bytes,
+            0,
+            sharded_record,
+          ) > u128::from(n)
         })
       {
         return Ok(batch);
@@ -2904,8 +2950,10 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             && self.device_peak(
               u128::from(batch.shard_cells),
               u128::from(batch.shard_cells),
+              u128::from(batch.shard_cells),
               batch.device_record_bytes,
               0,
+              sharded_record,
             ) <= u128::from(n)
         })
       {
@@ -3039,7 +3087,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       if plan.fits
         || cap == 1
         || device_budget.is_some_and(|n| {
-          self.device_peak(0, 0, plan.device_record_bytes, 0) > u128::from(n)
+          self.device_peak(
+            0,
+            0,
+            0,
+            plan.device_record_bytes,
+            0,
+            record.host_population.sharded(),
+          ) > u128::from(n)
         })
       {
         return Ok(plan);
@@ -3259,6 +3314,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut stage1_cells = 0;
     let mut host_cells = 0;
     let mut max_rows = 0;
+    let sharded_record = shard_record_bytes.is_some();
     for (s, shard) in terms.shards.iter().enumerate() {
       let main: u128 = shard
         .main
@@ -3285,9 +3341,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       host_cells += main;
       device_peak = device_peak.max(self.device_peak(
         committed,
+        cells,
         population,
         record_bytes,
         tallest,
+        sharded_record,
       ));
       max_rows = max_rows.max(shard.max_rows);
       retained += saved;
