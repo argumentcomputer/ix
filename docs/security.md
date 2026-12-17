@@ -81,7 +81,7 @@ Every other lookup has width at most 70 for `ixvm-c` and 79 for
 a nonzero word beyond that cutoff identifies the original width as 140.
 Padding back to 140 then recovers the unique raw message. Messages whose
 trimmed length is at or below the cutoff retain the trimmed-count guarantee.
-`Scripts/CheckPinnedProfile.sh` checks the key widths and verifies that
+`Scripts/CheckPinnedProfile.lean` checks the key widths and verifies that
 lowering each cutoff by one would fail. Public widths depend on the batch.
 
 ## 2. Security Summary Table

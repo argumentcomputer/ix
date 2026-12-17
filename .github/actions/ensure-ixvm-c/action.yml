@@ -139,9 +139,10 @@ runs:
         keys=tools/formal-aiur.keys
         test -s "$OUT_DIR/ixvm-c.ixa"
         test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+        lake build --wfail b3sum
         b3() {
           local out
-          out=$(python3 .github/actions/ensure-ixvm-c/blake3sum.py "$1")
+          out=$(.lake/build/bin/b3sum "$1")
           printf '%s\n' "${out%% *}"
         }
         fail() {

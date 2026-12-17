@@ -27,7 +27,7 @@ Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and 
 
 - **Standard axioms only:** Every certified theorem must depend exclusively on `[propext, Classical.choice, Quot.sound]`. Never introduce `sorry`, custom `axiom`, `native_decide`, or `bv_decide` into production or proof modules.
 - **Zero warnings:** Check changed Lean files with `-DwarningAsError=true` and replay new/modified theorem modules with `lake env lean --run Scripts/KernelReplay.lean --worker <Module>`.
-- **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `python3 Scripts/CheckSharedLakePins.py`).
+- **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `lean --run Scripts/CheckSharedLakePins.lean`).
 - **Source hygiene:** `Scripts/SourceHygiene.lean` bans retired compiler identifiers and private queue/handoff labels across the tree. Keep comments, docstrings, and docs factual and free of scratch-iteration notes.
 - **Never commit scratch artifacts:** Keep temporary files in `/tmp` or gitignored `plans/` directories; never stage multi-GB `fixed.bin` bundles or `.lane/` directories.
 
@@ -52,7 +52,7 @@ lake env lean --run Scripts/CheckNonVacuityWitnesses.lean --check
 lake env lean --run Scripts/CheckFormal.lean --self-test
 lake env lean --run Scripts/CheckFormalKeys.lean --self-test
 lake env lean --run Scripts/SourceHygiene.lean
-python3 Scripts/CheckSharedLakePins.py
+lean --run Scripts/CheckSharedLakePins.lean
 
 # Compiled theorem & binder inventory check (after theorem signature edits)
 lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckClaimTheorems.lean

@@ -529,7 +529,13 @@ lean_exe «verify-multistark» where
 lean_exe «gen-paper-fixtures» where
   root := `Scripts.GenPaperFixtures
 
-/-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.sh`). A separate executable
+/-- Standalone unkeyed BLAKE3 checksum tool (`Scripts/Blake3Sum.lean`), zero
+external dependencies. Used by `.github/actions/ensure-ixvm-c` and EP1 pin
+derivation. -/
+lean_exe «b3sum» where
+  root := `Scripts.Blake3Sum
+
+/-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.lean`). A separate executable
 because `ix`'s link closure does not contain `Ix.Cert.MultiStark.BatchLogDeg23`
 (the CLI imports `BatchLogDeg23Core`), and so that the shipped verifier gets no
 diagnostic dependency. Links the same Rust archive as `ix`. -/

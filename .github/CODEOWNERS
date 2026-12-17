@@ -18,7 +18,8 @@
 /Tests/Fixtures/*-closure-manifest.txt @argumentcomputer/ix-reviewers
 **/*ClosureManifest.lean @argumentcomputer/ix-reviewers
 /.github/CODEOWNERS @argumentcomputer/ix-reviewers
-/Scripts/CheckSharedLakePins.py @argumentcomputer/ix-reviewers
+/Scripts/CheckSharedLakePins.lean @argumentcomputer/ix-reviewers
+/Scripts/Blake3Sum.lean @argumentcomputer/ix-reviewers
 /Scripts/CheckIxvmFir* @argumentcomputer/ix-reviewers
 /Scripts/VerifyIxvmTranslateClosure.sh @argumentcomputer/ix-reviewers
 /Ix/Cert/MultiStark/OuterCompiledPinned.lean @argumentcomputer/ix-reviewers

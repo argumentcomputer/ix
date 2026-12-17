@@ -70,11 +70,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check newly added source lines for private task labels
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: python3 Scripts/CheckNewTaskLabels.py "$BASE_SHA"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -89,6 +84,7 @@ jobs:
               - '.cargo/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
+              - 'Scripts/Blake3Sum.lean'
             rust:
               - 'crates/**'
               - '**/*.rs'
@@ -133,7 +129,7 @@ jobs:
               - 'MultiStark/**'
               - 'IxCCAiur/**'
               - 'Scripts/SourceHygiene.lean'
-              - 'Scripts/CheckIxckDifferential.py'
+              - 'Scripts/CheckIxckDifferential.lean'
               - 'Scripts/CheckDocs.lean'
               - 'Scripts/CheckCiFilters.lean'
               - 'AGENTS.md'
@@ -707,6 +703,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
       - name: Check Lean versions match across all workspaces
         run: |
           checked=0
@@ -716,7 +718,12 @@ jobs:
           done < <(find . -name lean-toolchain -not -path './.lake/*' -not -path '*/.lake/*' -not -path './target/*' | sort)
           test "$checked" -ge 10
       - name: Check shared Lake dependencies and the Rust verifier revision
-        run: python3 Scripts/CheckSharedLakePins.py
+        run: lean --run Scripts/CheckSharedLakePins.lean
+      - name: Check newly added source lines for private task labels
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: lean --run Scripts/CheckNewTaskLabels.lean "$BASE_SHA"
 
   rust-test:
     name: Rust lint & tests
@@ -978,7 +985,7 @@ jobs:
             lake build --wfail ix ixck ix-compile IxTests kernel-check-ixe
           fi
       - name: Compare Lean kernel acceptance with recorded IxCK verdicts
-        run: lake env python3 Scripts/CheckIxckDifferential.py
+        run: lake env lean --run Scripts/CheckIxckDifferential.lean
       - name: Restore cached IxVM-C artifact if available
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1396,7 +1403,8 @@ jobs:
       - name: Check every lookup enable of the exported artifacts is boolean
         run: |
           fixed=".lake/aiur/stark-export-fixed-ixvm-$(awk '$1=="aggregation-c" {print $2}' tools/formal-aiur.keys).ixa"
-          bash Scripts/CheckPinnedProfile.sh "$IX_IXVM_COMPILED_ARTIFACT" "$fixed"
+          lake build --wfail check-pinned-profile
+          lake env .lake/build/bin/check-pinned-profile "$IX_IXVM_COMPILED_ARTIFACT" "$fixed"
           target/release/examples/check_enables --self-test "$fixed" \
             "${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa" \
             "${{ runner.temp }}/ci-artifacts/ixvm.ixa" \
@@ -1474,7 +1482,7 @@ jobs:
           cargo test --release --locked -p stark-shrinker --test param_mirror
       - name: Check Aiur advice sites and exercise the word constraints inside BLAKE3
         run: |
-          python3 Scripts/CheckAiurAdvice.py
+          lean --run Scripts/CheckAiurAdvice.lean
           export IX_AIUR_HINT_FIXTURE="$RUNNER_TEMP/aiur-hash-hints.ixa"
           lake env lean --run Scripts/ExportHintFixture.lean "$IX_AIUR_HINT_FIXTURE"
           cargo test --release --locked -p aiur --features native --lib hash_rejects_corrupt_word_hints -- --ignored
@@ -2009,13 +2017,7 @@ jobs:
               --pin-json "$1" --vk-blake3 "$ixvmc_vk"
           }
           verify_pin "$PWD/tools/ixvm-c.pin.json"
-          python3 - "$tmp/changed.json" <<'PYTHON'
-          import json, pathlib, sys
-          pin = json.loads(pathlib.Path("tools/ixvm-c.pin.json").read_text())
-          digest = pin["package_blake3"]
-          pin["package_blake3"] = ("1" if digest[0] == "0" else "0") + digest[1:]
-          pathlib.Path(sys.argv[1]).write_text(json.dumps(pin))
-          PYTHON
+          lean --run IxCCAiur/tests/FlipPinDigest.lean tools/ixvm-c.pin.json "$tmp/changed.json"
           if verify_pin "$tmp/changed.json" > "$tmp/negative.log"; then
             echo "accepted a modified package pin" >&2
             exit 1

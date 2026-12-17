@@ -194,7 +194,7 @@ proofs without comparing their propositions, `DefEq.proofFast` decides on head
 information, and `DefEq.unitLike` relates unit-like inhabitants without
 comparing universe levels. Each of these rules is sound in the model. IxCK is
 narrower elsewhere: theorems, opaque constants and typing-tier declarations do
-not unfold. The [CI comparison](../Scripts/CheckIxckDifferential.py) runs Lean
+not unfold. The [CI comparison](../Scripts/CheckIxckDifferential.lean) runs Lean
 and `ixck` on four small sources, all of which Lean accepts, and compares
 recorded verdicts. It contains no source that Lean rejects and gives no general
 equivalence result. One recorded difference is in the

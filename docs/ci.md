@@ -70,11 +70,11 @@ in [SourceHygiene.lean](../Scripts/SourceHygiene.lean). The queue-label
 pattern matches the letters C then Q followed by a digit, or by an uppercase
 letter followed by a dot or digit. Other tracker labels are checked only
 against the explicit list. The scanner runs controls on every invocation.
-A separate [change check](../Scripts/CheckNewTaskLabels.py) rejects new
+A separate [change check](../Scripts/CheckNewTaskLabels.lean) rejects new
 numbered task references on added Lean, Rust and Markdown lines in pull
 requests and merge groups. Older unchanged references can remain.
 
-The host CLI job runs a [Lean and IxCK comparison](../Scripts/CheckIxckDifferential.py)
+The host CLI job runs a [Lean and IxCK comparison](../Scripts/CheckIxckDifferential.lean)
 on a small source corpus with recorded agreement, unsupported declarations
 and typing-tier warnings. The kernel job checks [literal arithmetic
 guards](../Scripts/CheckLiteralGuards.lean) on both executable checker paths.
