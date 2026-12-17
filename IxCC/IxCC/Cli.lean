@@ -647,6 +647,8 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.natCells then
     if o.certLevelExplicit && o.effectiveCertLevel == .shaped then
       throw "shape-only mode refuses verify-exe --nat-cells (use --grounded or --replay-only)"
+    if o.cert.isSome && o.effectiveCertLevel == .grounded then
+      throw "verify-exe --nat-cells --cert verifies a replay-only executable (pass --replay-only)"
     if o.cert.isSome && o.closure.isNone then
       throw "verify-exe --nat-cells --cert requires --closure FILE"
     if o.cert.isSome && (o.expectTarget.isSome || o.expectEnv.isSome) then

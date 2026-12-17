@@ -47,6 +47,10 @@ open IxCC.Rt.Rc.Array (ListLayout)
 disjoint from `X86.Exe.Cert.modeRecheck` (`0x01`) and `X86.Exe.Cert.modeSuccinct` (`0x02`). -/
 def modeCellsGrounded : UInt8 := 0x03
 
+/-- Fixed memory-management policy carried and enforced by Mode `0x03` grounded counted-cells
+claims (`CompilePolicy.plainRc`). -/
+def cellsGroundedPolicy : CompilePolicy := .plainRc
+
 /-- Structured contents of a self-contained `.ix.cert` Mode `0x03` counted-cells trailer. -/
 structure CellsGroundedPayload where
   isOpt : Bool
@@ -229,7 +233,7 @@ def buildCellsGroundedExe (inp : Recheck.Input) (rootSelection : List String)
     env := inp.env.root
     roleTable := inp.env.bindingAddress
     target
-    policy := .plainRc
+    policy := cellsGroundedPolicy
     abiArity := root.params
     elfHash := Ixon.Address.blake3Pure art.object
   }
@@ -394,12 +398,12 @@ def checkCellsGroundedAsserts (rd : Src.KernelFront.Reading) (cert : CellsGround
 /-- **Self-contained grounded verifier for a shipped `.ix.cert` Mode `0x03` counted-cells ELF
 image**: requires no external `--closure` or `--equations` when embedded in the trailer, checks
 kernel admission (`ingressHints`), `NatLib.prepare`, full `runCells` / `runOptCells` replay,
-`CompileClaim.checkSeedClosure` (`KF-4` + committed default role table restriction + `N5` modes),
-canonical relevance (`checkCanonicalRelevance`), Ixon v5 `Definition.asserts` and written ownership
-contracts (`checkCellsWithReading` / `checkOptCellsWithReading`), deterministic
-`X86.Exe.Cells.writeChecked` re-assembly, whole-image `checkTrailer`, user-root `groundCheck` +
-`SrcShape.certOk` / `SrcShape.certOkT` + `shapeRootB`, and `NatLib` `groundNatEntries` + shape /
-arity / `Bool` / root-index / non-library-root-0 gates. -/
+`CompileClaim.checkSeedClosure` (seed-closure admission, committed default role table restriction,
+and resource-mode checks), canonical relevance (`checkCanonicalRelevance`), Ixon v5
+`Definition.asserts` and written ownership contracts (`checkCellsWithReading` /
+`checkOptCellsWithReading`), deterministic `X86.Exe.Cells.writeChecked` re-assembly, whole-image
+`checkTrailer`, user-root `groundCheck` + `SrcShape.certOk` / `SrcShape.certOkT` + `shapeRootB`,
+and `NatLib` `groundNatEntries` + shape / arity / `Bool` / root-index / non-library-root-0 gates. -/
 def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -412,7 +416,7 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     { stage := .exe, code := "exe.cert.claim",
       message := "malformed CompileClaim bytes in Mode 0x03 .ix.cert" }
     (CompileClaim.ofClaimBytes payload.claimBytes)
-  let () ← requireB (claim.checkWellFormed && decide (claim.policy = .plainRc))
+  let () ← requireB (claim.checkWellFormed && decide (claim.policy = cellsGroundedPolicy))
     { stage := .exe, code := "exe.cert.claim",
       message := "CompileClaim failed well-formedness or plainRc policy check" }
   let envBytes ← resolveCellsEnvBytes payload extEnv?
@@ -585,7 +589,7 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   decodePayload : CellsGroundedPayload.decode payloadBytes = .ok payload
   claimDecode : CompileClaim.ofClaimBytes payload.claimBytes = some vg.claim
   claimWf : vg.claim.checkWellFormed = true
-  claimPolicy : vg.claim.policy = .plainRc
+  claimPolicy : vg.claim.policy = cellsGroundedPolicy
   ingress : Recheck.ingressHints envBytes hints
     (CompileClaim.selectTargetRootsH { names := payload.rootNames } hints vg.claim.target)
     limits = .ok inp0
