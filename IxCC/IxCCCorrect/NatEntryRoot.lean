@@ -1,4 +1,7 @@
 import IxCCGrounding.NatEntryRoot
+import IxCCGrounding.NoTrapL
+import IxCC.Ground.PipelineT
+import IxCCCorrect.GroundArrayLT
 import IxCCCorrect.UniqueNat
 import IxCCCorrect.GroundExt
 import IxCCCorrect.GroundRoot
@@ -386,5 +389,124 @@ theorem groundNatEntries_src_sound_nat {V : Type u} [Ix.Kernel.SetTheory V]
     have hrb : IxCC.Src.readbackAll src (.lit m) = some (.nat m) := rfl
     rw [(groundNatEntries_src_sound M h he hsem hrun).1 n m rfl hrb]
     rfl
+
+/-! ## Trap-freedom of `groundNatEntriesT` -/
+
+/-- Unpack an accepting `groundNatEntriesT` into the exact `groundOkNatEntriesB` and `trapFreeGate`
+witnesses on `k.acc.env` over `natEntryClosure src E`. -/
+theorem groundNatEntriesT_ok {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {E : List (Lam.Prim × CId × CId)}
+    {ltKeys : List (CId × Ixon.Address)}
+    (h : groundNatEntriesT k src ann E ltKeys = .ok ()) :
+    E = [] ∨
+      let κ := keyMap k.rd
+      let Sl := natEntryClosure src E
+      let key : Ixon.Address → Option KKey :=
+        fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+      let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+      let lt : CId → Option KKey := fun c => (ltKeys.lookup c).bind key
+      ∃ (lpsOf : CId → List Nat) (Inst : List (CId × Levels)),
+        groundOkNatEntriesB src ann E κ lpsOf Sl k.acc.env Inst aux = true ∧
+        Sl.all (strictLetsLB src k.acc.env κ) = true ∧
+        arrayLtAllB src k.acc.env κ aux.ak aux.lo lt Sl = true ∧
+        emptyRecsAllB src k.acc.env κ Sl = true ∧
+        emptyCasesAllB src k.acc.env κ Sl = true := by
+  cases E with
+  | nil => exact .inl rfl
+  | cons x xs =>
+    refine .inr ?_
+    unfold groundNatEntriesT at h
+    cases hg : groundNatEntries k src ann (x :: xs) with
+    | error e => rw [hg] at h; cases h
+    | ok u =>
+      cases u
+      rw [hg] at h
+      dsimp only at h
+      obtain ⟨hl, hlt, hrec, hcase⟩ := trapFreeGate_ok h
+      simp only [groundNatEntries] at hg
+      by_cases hb : budgetB src k.acc.env (keyMap k.rd) (natEntryClosure src (x :: xs)) = true
+      · simp only [hb, ↓reduceIte] at hg
+        by_cases hok : groundOkNatEntriesB src ann (x :: xs) (keyMap k.rd)
+            (lpsMap k.acc.env (keyMap k.rd)) (natEntryClosure src (x :: xs)) k.acc.env
+            ((instWalk src ((x :: xs).map (·.2.1)) instFuel).getD [])
+            ((arrayAuxOfEnv? k.acc.env
+              (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption)).getD
+              arrayAuxDummy) = true
+        · exact ⟨_, _, hok, hl, hlt, hrec, hcase⟩
+        · simp only [hok] at hg; cases hg
+      · simp only [hb] at hg; cases hg
+
+/-- **Every `Nat` library entry accepted by `groundNatEntriesT` never traps**, at any clock, on
+`Nat` literals of its primitive's arity, in any model of `k.acc.env`. -/
+theorem groundNatEntriesT_noTrap_model {V : Type u} [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {src : Program} {ann : Src.Relevance.Ann}
+    {E : List (Lam.Prim × CId × CId)} {ltKeys : List (CId × Ixon.Address)}
+    (M : Model V k.acc.env) (h : groundNatEntriesT k src ann E ltKeys = .ok ())
+    {op : Lam.Prim} {e thm : CId} (he : (op, e, thm) ∈ E)
+    {ns : List Nat} (hlen : ns.length = op.arity) :
+    ∀ fuel, IxCC.Src.run src fuel e (ns.map Value.lit) ≠ .trap := by
+  rcases groundNatEntriesT_ok h with hE | ⟨lpsOf, Inst, hok, hl, hlt, hrec, hcase⟩
+  · subst hE; cases he
+  obtain ⟨hchk, hnc, hld, hinst, hhr, hbok, -, -, -, -, hent⟩ :=
+    groundOkNatEntriesB_sound hok
+  have hchk' := groundCheckBigNatL_of_natEntry noLimbKeys hchk
+  have hbok' : bigNatOkB src ann Inst = true := by rw [← bigNatOkPB_eq]; exact hbok
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
+  have hmem : e ∈ E.map (·.2.1) := List.mem_map.mpr ⟨_, he, rfl⟩
+  have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
+  obtain ⟨hfaith, hN, -, -⟩ :=
+    coreFacts_of_sansKS (sansKS_of_checkBigNatL hchk')
+      (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk')) (caseRecK_of_checkBigNatL hchk')
+  have H := fundHypsKS_of_checkBigNatL (M := M) (strict := true) hchk' hnc hld hinst hhr hbok'
+    (fun _ => hl)
+  have hO := trapOrigins_of_checkBigNatL (M := M) (Ok := OkIn src ann Inst) hLN.core hchk'
+    (arrayLt_of_check hlt) (emptyRecs_of_check hrec) (emptyCases_of_check hcase)
+  obtain ⟨-, hkind⟩ := natEntryOk_sound (hent _ he)
+  have hRexists : ∃ res, RootFacts src k.acc.env (keyMap k.rd) ann
+      (· ∈ natEntryClosure src E) e (List.replicate op.arity .nat) res := by
+    rcases hkind with ⟨-, hrc⟩ | ⟨D, -, hrc, -, -⟩
+    · exact ⟨.nat, rootFacts_of_check hrc⟩
+    · exact ⟨.enum D, rootFacts_of_check hrc⟩
+  obtain ⟨res, hR⟩ := hRexists
+  rw [← hlen] at hR
+  have hOkR : OkIn src ann Inst e [] := ⟨hR.ok, hseeds e hmem⟩
+  let φ : LevelParam → Nat := fun _ => 0
+  let ρ : BVarIdx → V := fun _ => empty
+  obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored e hR.mem
+  rw [hfr] at hf2
+  cases hf2
+  have hlv : LvAt φ (lpsOf e) [] := by rw [← hlps, hlr]; intro i q hq; simp at hq
+  have hF0 := natFacts M hN φ
+  have hchain : AppChain (M.cval (keyMap k.rd e) φ) (ns.map (litSet M φ)) := by
+    obtain ⟨TT, hTT, hmemT⟩ := mem_key M hfr φ ρ
+    rw [htr] at hTT
+    exact appChain_of_fits _ _ hTT hmemT (fits_nats M hF0 (keyMap k.rd) _ ns ρ) (by simp)
+      (fun b hb => by
+        simp only [List.mem_map] at hb
+        obtain ⟨_, _, rfl⟩ := hb
+        simp [regime])
+  intro fuel
+  unfold IxCC.Src.run
+  cases hec : IxCC.Src.evalConst src fuel [] e with
+  | ok f =>
+    have hrelf := (allPK H fuel).evalConst [] e f φ hec hR.mem hOkR hlv
+    exact (noTrapK H hO fuel).applyAll f _ _ _ hrelf (relSlots_lits hN φ ns) hchain
+  | trap => exact absurd hec (noTrap_const H hO hR.mem hOkR hlv fuel)
+  | timeout => simp
+  | resource _ => simp
+  | stuck => simp
+
+/-- **Every `Nat` library entry accepted by `groundNatEntriesT` never traps**, discharging the
+environment model directly from `k.acc` in any set theory `V`. -/
+theorem groundNatEntriesT_noTrap (V : Type u) [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {src : Program} {ann : Src.Relevance.Ann}
+    {E : List (Lam.Prim × CId × CId)} {ltKeys : List (CId × Ixon.Address)}
+    (h : groundNatEntriesT k src ann E ltKeys = .ok ())
+    {op : Lam.Prim} {e thm : CId} (he : (op, e, thm) ∈ E)
+    {ns : List Nat} (hlen : ns.length = op.arity) :
+    ∀ fuel, IxCC.Src.run src fuel e (ns.map Value.lit) ≠ .trap := by
+  obtain ⟨M⟩ := acceptedEnv_model V k.acc
+  exact groundNatEntriesT_noTrap_model M h he hlen
 
 end IxCC.Correct

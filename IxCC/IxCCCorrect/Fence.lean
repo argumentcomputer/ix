@@ -1528,3 +1528,9 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_shapeT
+
+/-- info: 'IxCC.Correct.cellsGrounded_neverTraps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_neverTraps
+
+/-- info: 'IxCC.Correct.groundNatEntriesT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundNatEntriesT_noTrap

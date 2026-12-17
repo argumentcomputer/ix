@@ -2380,10 +2380,9 @@
   "IxCCCorrect.VerifySoundStdin",
   "IxCCCorrect.VerifySoundStdinA"],
  "correct_axiom_sha256":
- "37964d5ac789b24ac1b2c692c0410c2358c59c39dae6de0055b711005373540c",
- "correct_axiom_count": 458,
- "baseline":
- "post-sb/ixcc merge: refresh coverage after retired BigNat.Entry and ISA/trailer proofs",
+ "11ca40b72878bcdf5232a3db6bd713334a258a76022dd7b8aa33cc2929241370",
+ "correct_axiom_count": 460,
+ "baseline": "nix/ci-coverage.json",
  "axiom_sha256":
  "612e6ea0b3f56622405232a62a2aba3e1890d1760dcc165fc90afa63cfcc236c",
  "axiom_count": 9562}

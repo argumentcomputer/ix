@@ -4,6 +4,7 @@ import IxCC.Recheck.Codec.Hints
 import IxCC.Shape.Codec
 import IxCC.Shape.Src.CheckT
 import IxCC.Ground.Pipeline
+import IxCC.Exe.CertTrapFree
 import IxCC.Recheck.Rc.View
 
 /-! # Self-Contained Grounded Counted-Cells `.ix.cert` Verifier (`IxCC.Exe.Cert.CellsGrounded`)
@@ -382,12 +383,40 @@ def replayCellsGrounded (isOpt : Bool) (cfg : Recheck.Config) (lib : Recheck.Nat
     let art ← runCells cfg lib.input.program cert lib.entries lib.nUser lib.diags ll
     pure (.unopt cert, art)
 
+/-- Root-0 grounding + trap-free decisions for Mode `0x03`:
+* when `isScalarShape = true` (`SrcShape.certOk`), runs scalar `groundCheck` (already trap-free);
+* when `isScalarShape = false` (`SrcShape.certOkT`), builds the extended kernel `k'` with
+  `IxCC.Correct.arrayLtRecord` and enforces both `groundShapeCheckSrcATB` (array grounding +
+  root-0 trap-freedom) and `groundNatEntriesT` (`NatLib` trap-freedom) on `k'`. -/
+def checkCellsRootAndTrapFree (lib : Recheck.NatLib.Prepared) (art : CellsArtifact)
+    (ann : Src.Relevance.Ann) (root0 : Recheck.Root) (sc : SrcShape.Cert)
+    (target : Ixon.Address) (limits : Ix.Kernel.Admission.Limits) (isScalarShape : Bool) :
+    Except Err IxCC.Correct.Abi :=
+  if isScalarShape then
+    (IxCC.Correct.groundCheck lib.input.kernel art.src art.checked ann
+        (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) target).mapError fun msg =>
+      { stage := .cert, code := "ground.tier1", message := msg }
+  else do
+    let k' ← (IxCC.Correct.trapFreeKernel lib.input.env lib.input.program
+        IxCC.Correct.arrayLtRecord limits).mapError fun msg =>
+      { stage := .cert, code := "ground.trapFree", message := msg }
+    let abi ← (IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' art.src art.checked ann
+        (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) sc IxCC.Correct.arrayLtThm
+        target).mapError fun msg =>
+      { stage := .cert, code := "ground.tier1", message := msg }
+    let () ← (IxCC.Correct.groundNatEntriesT k' art.src ann
+        (lib.entries.map fun e => (e.op, e.entry, e.thm))
+        (IxCC.Correct.ltKeysOf art.src IxCC.Correct.arrayLtThm)).mapError fun msg =>
+      { stage := .cert, code := "ground.natlib.trapFree", message := msg }
+    pure abi
+
 /-- **Self-contained grounded verifier for a shipped `.ix.cert` Mode `0x03` counted-cells ELF
 image**: requires no external `--closure` or `--equations` when embedded in the trailer, checks
 kernel admission (`ingressHints`), `NatLib.prepare`, full `runCells` / `runOptCells` replay,
 deterministic `X86.Exe.Cells.writeChecked` re-assembly, whole-image `checkTrailer`, user-root
-`groundCheck` + `SrcShape.certOk` / `SrcShape.certOkT` + `shapeRootB`, and `NatLib`
-`groundNatEntries` + shape / arity / `Bool` / root-index / non-library-root-0 gates. -/
+grounding + trap-freedom (`groundCheck` under scalar `SrcShape.certOk`, or `trapFreeKernel` +
+`groundShapeCheckSrcATB` + `groundNatEntriesT` under `SrcShape.certOkT`), `shapeRootB`, and
+`NatLib` `groundNatEntries` + shape / arity / `Bool` / root-index / non-library-root-0 gates. -/
 def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -441,9 +470,8 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
   let () ← requireB (isScalarShape || SrcShape.certOkT art.src sc)
     { stage := .cert, code := "shape.cert",
       message := "the shape certificate does not check" }
-  let abi ← (IxCC.Correct.groundCheck lib.input.kernel art.src art.checked cert.base.relevance
-      (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) claim.target).mapError fun msg =>
-    { stage := .cert, code := "ground.tier1", message := msg }
+  let abi ← checkCellsRootAndTrapFree lib art cert.base.relevance root0 sc claim.target limits
+    isScalarShape
   let (_, rootCId) ← requireSome
     { stage := .cert, code := "shape.root", message := "source program has no root" }
     art.src.roots.head?
@@ -586,9 +614,21 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   rootHead : vg.art.roots.head? = some root0
   shapeOkT : SrcShape.certOkT vg.art.src vg.shapeCert = true
   shapeOkScalar : vg.isScalarShape = true → SrcShape.certOk vg.art.src vg.shapeCert = true
-  groundRoot : IxCC.Correct.groundCheck lib.input.kernel vg.art.src vg.art.checked
-    vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0)
-    vg.claim.target = .ok vg.abi
+  groundRoot :
+    (vg.isScalarShape = true ∧
+      IxCC.Correct.groundCheck lib.input.kernel vg.art.src vg.art.checked
+        vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0)
+        vg.claim.target = .ok vg.abi) ∨
+    (vg.isScalarShape = false ∧
+      ∃ k' : Src.KernelFront.Kernel,
+        IxCC.Correct.trapFreeKernel lib.input.env lib.input.program
+          IxCC.Correct.arrayLtRecord limits = .ok k' ∧
+        IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' vg.art.src vg.art.checked
+          vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0)
+          vg.shapeCert IxCC.Correct.arrayLtThm vg.claim.target = .ok vg.abi ∧
+        IxCC.Correct.groundNatEntriesT k' vg.art.src vg.cert.base.relevance
+          (lib.entries.map fun e => (e.op, e.entry, e.thm))
+          (IxCC.Correct.ltKeysOf vg.art.src IxCC.Correct.arrayLtThm) = .ok ())
   srcRootHead : vg.art.src.roots.head? = some (rootAddr, rootCId)
   resTyEq : IxCC.Correct.resTy vg.art.src rootCId = some res
   shapeRoot : IxCC.Correct.shapeRootB vg.art.src vg.shapeCert rootCId
@@ -644,8 +684,38 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
   obtain ⟨u, hcertOkM, h⟩ := cellsGrounded_bind_ok h
   cases u
   have hcertOk := requireB_ok hcertOkM
-  obtain ⟨abi, hgrM, h⟩ := cellsGrounded_bind_ok h
-  have hgr := cellsGrounded_mapError_ok hgrM
+  obtain ⟨abi, hgr, h⟩ := cellsGrounded_bind_ok h
+  have hgrSplit :
+      (SrcShape.certOk art.src sc = true ∧
+        IxCC.Correct.groundCheck lib.input.kernel art.src art.checked cert.base.relevance
+          (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) claim.target = .ok abi) ∨
+      (SrcShape.certOk art.src sc = false ∧
+        ∃ k' : Src.KernelFront.Kernel,
+          IxCC.Correct.trapFreeKernel lib.input.env lib.input.program
+            IxCC.Correct.arrayLtRecord limits = .ok k' ∧
+          IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' art.src art.checked
+            cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) sc
+            IxCC.Correct.arrayLtThm claim.target = .ok abi ∧
+          IxCC.Correct.groundNatEntriesT k' art.src cert.base.relevance
+            (lib.entries.map fun e => (e.op, e.entry, e.thm))
+            (IxCC.Correct.ltKeysOf art.src IxCC.Correct.arrayLtThm) = .ok ()) := by
+    unfold checkCellsRootAndTrapFree at hgr
+    cases hsc : SrcShape.certOk art.src sc with
+    | true =>
+      rw [hsc] at hgr
+      simp only [↓reduceIte] at hgr
+      exact .inl ⟨rfl, cellsGrounded_mapError_ok hgr⟩
+    | false =>
+      rw [hsc] at hgr
+      simp only [Bool.false_eq_true, ↓reduceIte] at hgr
+      obtain ⟨k', hk'M, hgr⟩ := cellsGrounded_bind_ok hgr
+      obtain ⟨abi', habiM, hgr⟩ := cellsGrounded_bind_ok hgr
+      obtain ⟨u, hgnTM, hgr⟩ := cellsGrounded_bind_ok hgr
+      cases u
+      simp only [pure, Except.pure, Except.ok.injEq] at hgr
+      subst hgr
+      exact .inr ⟨rfl, k', cellsGrounded_mapError_ok hk'M, cellsGrounded_mapError_ok habiM,
+        cellsGrounded_mapError_ok hgnTM⟩
   obtain ⟨⟨rootAddr, rootCId⟩, hsrM, h⟩ := cellsGrounded_bind_ok h
   have hsr := requireSome_ok hsrM
   obtain ⟨res, hresM, h⟩ := cellsGrounded_bind_ok h
@@ -696,7 +766,7 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
       | .inl hs => SrcShape.certOkT_of_certOk hs
       | .inr ht => ht
     shapeOkScalar := fun hsc => hsc
-    groundRoot := hgr
+    groundRoot := hgrSplit
     srcRootHead := hsr
     resTyEq := hres
     shapeRoot := hsrB

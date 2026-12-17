@@ -667,6 +667,49 @@ theorem verifyCellsOptTrailedExeBytes_sound_of_shapeT {V : Type u} [Ix.Kernel.Se
 /-! ## Section 4: Parametric Shipped-File `FileTrace` & Full `Tier2` Combinators -/
 
 /-- Lift any `ExecAgree` + `HeaderEquiv` cells-shell `PlainExeOutcomeBig` transfer directly to
+`CellsFileTier1` and `CellsCoreSafety` on the shipped `.ix.cert` trailered file `shipped` over
+the `GroundOkS` interface (covering both scalar and array grounding). -/
+theorem cells_shipped_tier1_of_trailer_transferS {claim : Claim}
+    {acc : Src.KernelFront.Accepted} {src : Src.Program} {checked : Src.Relevance.Checked}
+    {ctors : List Lam.CtorInfo} {ty : Option (Rt.Sig × Rt.FoTy)}
+    {inp : X86.Exe.Input} (ce : X86.Exe.Cells.Certified inp)
+    {payload shipped : ByteArray}
+    (hchk : checkTrailer ce.checked.bytes payload shipped = true)
+    (hok : GroundOkS.{u} acc src (Lam.Erase.Input.ofProgram src checked)
+      (treeViewOf ctors (fun _ => ty) 0) claim.target claim.abi)
+    (harity : claim.abi.arity = inp.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = inp.arity → ReturnsCanon src ns)
+    (hTransfer : ∀ {img : ByteArray}, ExecAgree ce.checked.bytes img →
+      ∀ {args : List (List Nat)}, ArgsOk args →
+      ∀ {s_core s_img : ByteEval.State},
+        Loaded ce.checked args s_core →
+        ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+          (fun a => OutsideSegments (X86.Exe.Cells.frame inp).segments a ∧
+            CanonicalUser a ∧ ¬ HeaderAddr a) →
+        HeaderEquiv s_core s_img →
+        ∀ {σ : List Sys}, Trace img s_img σ →
+          PlainExeOutcomeBig (SrcCellsEval src checked ctors ty) (fun _ => False)
+            inp.arity inp.result (fileBase + ce.checked.plan.placement.dataOffset) args σ) :
+    CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+    CellsCoreSafety claim shipped := by
+  have himg := execImage_trailer ce.checked hchk
+  have hag : ExecAgree ce.checked.bytes (execImage shipped) := by
+    rw [himg]; exact execAgree_trailer hchk
+  refine ⟨fun args hargs s₀ hload σ hσ => ?_, fun args hargs s₀ hload => ?_⟩
+  · obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+    have hout := hTransfer hag hargs hcoreLoad hargCore heq hσ
+    exact ⟨cellsTier1Stdout_of_outcomeBigS.{u} hok harity hcanon hout,
+      cellsTier1Exit_of_outcomeBigS.{u} hok harity hcanon hout⟩
+  · obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
+    have hTr : ∀ τ, Trace (execImage shipped) s₀ τ →
+        PlainExeOutcomeBig (SrcCellsEval src checked ctors ty) (fun _ => False)
+          inp.arity inp.result (fileBase + ce.checked.plan.placement.dataOffset) args τ :=
+      fun τ hτ => hTransfer hag hargs hcoreLoad hargCore heq hτ
+    refine ⟨fun σ hσ e he => ?_, fun σ s hr => ?_⟩
+    · exact claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcomeBig (hTr σ hσ) e he)
+    · exact not_unspecified_of_outcomeBig hTr hr
+
+/-- Lift any `ExecAgree` + `HeaderEquiv` cells-shell `PlainExeOutcomeBig` transfer directly to
 `CellsFileTier1` and `CellsCoreSafety` on the shipped `.ix.cert` trailered file `shipped`. -/
 theorem cells_shipped_tier1_of_trailer_transfer {claim : Claim}
     {acc : Src.KernelFront.Accepted} {src : Src.Program} {checked : Src.Relevance.Checked}
@@ -690,23 +733,8 @@ theorem cells_shipped_tier1_of_trailer_transfer {claim : Claim}
           PlainExeOutcomeBig (SrcCellsEval src checked ctors ty) (fun _ => False)
             inp.arity inp.result (fileBase + ce.checked.plan.placement.dataOffset) args σ) :
     CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
-    CellsCoreSafety claim shipped := by
-  have himg := execImage_trailer ce.checked hchk
-  have hag : ExecAgree ce.checked.bytes (execImage shipped) := by
-    rw [himg]; exact execAgree_trailer hchk
-  refine ⟨fun args hargs s₀ hload σ hσ => ?_, fun args hargs s₀ hload => ?_⟩
-  · obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
-    have hout := hTransfer hag hargs hcoreLoad hargCore heq hσ
-    exact ⟨cellsTier1Stdout_of_outcomeBig.{u} hok harity hcanon hout,
-      cellsTier1Exit_of_outcomeBig.{u} hok harity hcanon hout⟩
-  · obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core ce.checked hchk hload
-    have hTr : ∀ τ, Trace (execImage shipped) s₀ τ →
-        PlainExeOutcomeBig (SrcCellsEval src checked ctors ty) (fun _ => False)
-          inp.arity inp.result (fileBase + ce.checked.plan.placement.dataOffset) args τ :=
-      fun τ hτ => hTransfer hag hargs hcoreLoad hargCore heq hτ
-    refine ⟨fun σ hσ e he => ?_, fun σ s hr => ?_⟩
-    · exact claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcomeBig (hTr σ hσ) e he)
-    · exact not_unspecified_of_outcomeBig hTr hr
+    CellsCoreSafety claim shipped :=
+  cells_shipped_tier1_of_trailer_transferS.{u} ce hchk hok.toS harity hcanon hTransfer
 
 /-- Lift an `ExecAgree` + `HeaderEquiv` cells-shell `PlainExeOutcomeBig` transfer together with
 `OutsideSegments` byte preservation directly to full `Tier2 claim shipped` (`SysAllowed ∧

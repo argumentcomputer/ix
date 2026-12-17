@@ -1,5 +1,6 @@
 import IxCCCorrect.CellsNatLibEqns
 import IxCCCorrect.ComposeExit
+import IxCCCorrect.GroundArray
 import IxCC.Cfg.Rc.Proof.Array.CellsLibrarySim
 import IxCC.Recheck.Rc.Proof.CellsReplaySound
 
@@ -390,11 +391,22 @@ theorem abi_parse_of_parseArgsListBig {abi : Abi} {args : List (List Nat)} {ns :
     abi.parse args = some ns := by
   simp [Abi.parse, hlen, mapM_parseArg_of_parseArgsListBig h]
 
-/-- Arbitrary-size rendering agreement: any answer observed as `resultObsBig result v` renders
-identically to `renderPlain result v` under a grounded calling convention `GroundOk`. -/
-theorem render_eq_of_obsBig {claim : Claim} {acc : Src.KernelFront.Accepted} {src : Src.Program}
+/-- Lift scalar `GroundOk` directly to the `GroundOkS` interface. -/
+theorem GroundOk.toS {acc : Src.KernelFront.Accepted} {src : Src.Program}
+    {I : Lam.Erase.Input} {view : View} {target : Ixon.Address} {abi : Abi}
+    (h : GroundOk acc src I view target abi) :
+    GroundOkS.{u} acc src I view target abi := by
+  obtain ⟨κ, lpsOf, ann, Sl, Inst, root, res, hroot, hres, hkey, hparams, hG, hRes⟩ := h
+  refine ⟨κ, root, res, hroot, hres, hkey, hparams, ?_, hRes⟩
+  intro ns harity V _ M k val hrun hcan φ ρ
+  rw [harity] at hG
+  exact hG.same M hrun hcan φ ρ
+
+/-- Arbitrary-size rendering agreement over the `GroundOkS` interface (covering both scalar and
+array grounding). -/
+theorem render_eq_of_obsBigS {claim : Claim} {acc : Src.KernelFront.Accepted} {src : Src.Program}
     {I : Lam.Erase.Input} {view : View}
-    (hok : GroundOk acc src I view claim.target claim.abi) {xs : List Nat} {answer : Answer}
+    (hok : GroundOkS.{u} acc src I view claim.target claim.abi) {xs : List Nat} {answer : Answer}
     (hag : Agrees.{u} claim acc xs answer) {result : ResultKind} {v : Nat}
     (hobs : resultObsBig result v = abiObs claim.abi answer) :
     claim.abi.render answer = renderPlain result v := by
@@ -422,6 +434,16 @@ theorem render_eq_of_obsBig {claim : Claim} {acc : Src.KernelFront.Accepted} {sr
         simp only [resultObsBig, abiObs, Obs.ctor.injEq, and_true] at hobs
         subst hobs
         simp [Abi.render, Abi.resultKind, hr, renderPlain]
+
+/-- Arbitrary-size rendering agreement: any answer observed as `resultObsBig result v` renders
+identically to `renderPlain result v` under a grounded calling convention `GroundOk`. -/
+theorem render_eq_of_obsBig {claim : Claim} {acc : Src.KernelFront.Accepted} {src : Src.Program}
+    {I : Lam.Erase.Input} {view : View}
+    (hok : GroundOk acc src I view claim.target claim.abi) {xs : List Nat} {answer : Answer}
+    (hag : Agrees.{u} claim acc xs answer) {result : ResultKind} {v : Nat}
+    (hobs : resultObsBig result v = abiObs claim.abi answer) :
+    claim.abi.render answer = renderPlain result v :=
+  render_eq_of_obsBigS.{u} hok.toS hag hobs
 
 /-- Eliminate the `goesWrong` escape arm of `PlainExeOutcomeBig` when the source never goes wrong
 at `arity`. -/
@@ -554,11 +576,11 @@ def CellsTier1ExitAt.{w} (claim : Claim) (acc : Src.KernelFront.Accepted) (D : N
       σ = started D ++ full ∧
       WriteSeq 1 0 (claim.abi.render answer) true full
 
-/-- Lift a safe `PlainExeOutcomeBig` to `CellsTier1StdoutAt` under `GroundOk` + `ReturnsCanon`. -/
-theorem cellsTier1Stdout_of_outcomeBig {claim : Claim} {acc : Src.KernelFront.Accepted}
+/-- Lift a safe `PlainExeOutcomeBig` to `CellsTier1StdoutAt` under `GroundOkS` + `ReturnsCanon`. -/
+theorem cellsTier1Stdout_of_outcomeBigS {claim : Claim} {acc : Src.KernelFront.Accepted}
     {src : Src.Program} {checked : Src.Relevance.Checked} {ctors : List Lam.CtorInfo}
     {ty : Option (Rt.Sig × Rt.FoTy)}
-    (hok : GroundOk acc src (Lam.Erase.Input.ofProgram src checked)
+    (hok : GroundOkS.{u} acc src (Lam.Erase.Input.ofProgram src checked)
       (treeViewOf ctors (fun _ => ty) 0) claim.target claim.abi)
     {arity : Nat} (harity : claim.abi.arity = arity)
     (hcanon : ∀ ns : List Nat, ns.length = arity → ReturnsCanon src ns)
@@ -570,13 +592,49 @@ theorem cellsTier1Stdout_of_outcomeBig {claim : Claim} {acc : Src.KernelFront.Ac
   · exact .inl hnil
   · have hns : ns.length = arity := (parseArgsListBig_ok_length hparse).trans hlen
     obtain ⟨answer, hobs, hag⟩ :=
-      agrees_of_srcPlainEval.{u} (view := treeViewOf ctors (fun _ => ty)) hok
+      agrees_of_srcPlainEvalS.{u} (view := treeViewOf ctors (fun _ => ty)) hok
         (viewNat_treeViewOf ctors (fun _ => ty) 0) (hns.trans harity.symm) (hcanon ns hns) hsrc
-    have hre := render_eq_of_obsBig.{u} hok hag hobs
+    have hre := render_eq_of_obsBigS.{u} hok hag hobs
     obtain ⟨ok, full, hw, hpf⟩ := hpr
     exact .inr ⟨ns, answer, ρ, ok, full,
       abi_parse_of_parseArgsListBig (hlen.trans harity.symm) hparse, hag, rfl,
       hre.symm ▸ hw, hpf⟩
+
+/-- Lift a safe `PlainExeOutcomeBig` to `CellsTier1ExitAt` under `GroundOkS` + `ReturnsCanon`. -/
+theorem cellsTier1Exit_of_outcomeBigS {claim : Claim} {acc : Src.KernelFront.Accepted}
+    {src : Src.Program} {checked : Src.Relevance.Checked} {ctors : List Lam.CtorInfo}
+    {ty : Option (Rt.Sig × Rt.FoTy)}
+    (hok : GroundOkS.{u} acc src (Lam.Erase.Input.ofProgram src checked)
+      (treeViewOf ctors (fun _ => ty) 0) claim.target claim.abi)
+    {arity : Nat} (harity : claim.abi.arity = arity)
+    (hcanon : ∀ ns : List Nat, ns.length = arity → ReturnsCanon src ns)
+    {result : ResultKind} {D : Nat} {args : List (List Nat)} {σ : List Sys}
+    (h : PlainExeOutcomeBig (SrcCellsEval src checked ctors ty)
+      (fun _ => False) arity result D args σ) :
+    CellsTier1ExitAt.{u} claim acc D args σ := by
+  intro hexit
+  obtain ⟨ns, v, full, hlen, hparse, _, hsrc, rfl, hw⟩ := exit_of_outcomeBig h hexit
+  have hns : ns.length = arity := (parseArgsListBig_ok_length hparse).trans hlen
+  obtain ⟨answer, hobs, hag⟩ :=
+    agrees_of_srcPlainEvalS.{u} (view := treeViewOf ctors (fun _ => ty)) hok
+      (viewNat_treeViewOf ctors (fun _ => ty) 0) (hns.trans harity.symm) (hcanon ns hns) hsrc
+  have hre := render_eq_of_obsBigS.{u} hok hag hobs
+  exact ⟨ns, answer, full, abi_parse_of_parseArgsListBig (hlen.trans harity.symm) hparse, hag,
+    rfl, hre.symm ▸ hw⟩
+
+/-- Lift a safe `PlainExeOutcomeBig` to `CellsTier1StdoutAt` under `GroundOk` + `ReturnsCanon`. -/
+theorem cellsTier1Stdout_of_outcomeBig {claim : Claim} {acc : Src.KernelFront.Accepted}
+    {src : Src.Program} {checked : Src.Relevance.Checked} {ctors : List Lam.CtorInfo}
+    {ty : Option (Rt.Sig × Rt.FoTy)}
+    (hok : GroundOk acc src (Lam.Erase.Input.ofProgram src checked)
+      (treeViewOf ctors (fun _ => ty) 0) claim.target claim.abi)
+    {arity : Nat} (harity : claim.abi.arity = arity)
+    (hcanon : ∀ ns : List Nat, ns.length = arity → ReturnsCanon src ns)
+    {result : ResultKind} {D : Nat} {args : List (List Nat)} {σ : List Sys}
+    (h : PlainExeOutcomeBig (SrcCellsEval src checked ctors ty)
+      (fun _ => False) arity result D args σ) :
+    CellsTier1StdoutAt.{u} claim acc D args σ :=
+  cellsTier1Stdout_of_outcomeBigS.{u} hok.toS harity hcanon h
 
 /-- Lift a safe `PlainExeOutcomeBig` to `CellsTier1ExitAt` under `GroundOk` + `ReturnsCanon`. -/
 theorem cellsTier1Exit_of_outcomeBig {claim : Claim} {acc : Src.KernelFront.Accepted}
@@ -589,16 +647,8 @@ theorem cellsTier1Exit_of_outcomeBig {claim : Claim} {acc : Src.KernelFront.Acce
     {result : ResultKind} {D : Nat} {args : List (List Nat)} {σ : List Sys}
     (h : PlainExeOutcomeBig (SrcCellsEval src checked ctors ty)
       (fun _ => False) arity result D args σ) :
-    CellsTier1ExitAt.{u} claim acc D args σ := by
-  intro hexit
-  obtain ⟨ns, v, full, hlen, hparse, _, hsrc, rfl, hw⟩ := exit_of_outcomeBig h hexit
-  have hns : ns.length = arity := (parseArgsListBig_ok_length hparse).trans hlen
-  obtain ⟨answer, hobs, hag⟩ :=
-    agrees_of_srcPlainEval.{u} (view := treeViewOf ctors (fun _ => ty)) hok
-      (viewNat_treeViewOf ctors (fun _ => ty) 0) (hns.trans harity.symm) (hcanon ns hns) hsrc
-  have hre := render_eq_of_obsBig.{u} hok hag hobs
-  exact ⟨ns, answer, full, abi_parse_of_parseArgsListBig (hlen.trans harity.symm) hparse, hag,
-    rfl, hre.symm ▸ hw⟩
+    CellsTier1ExitAt.{u} claim acc D args σ :=
+  cellsTier1Exit_of_outcomeBigS.{u} hok.toS harity hcanon h
 
 /-- **Crowning unconditional kernel-agreement theorem for counted-cells executables (unoptimized
 replay, scalar `SrcShape.certOk`)**: every finite trace of `ce.checked.bytes` on arbitrary-size

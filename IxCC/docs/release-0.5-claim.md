@@ -63,7 +63,11 @@ record `IxCC.Correct.arrayLtRecord` added (`neverTraps_of_verifyExeBytesGrounded
 `neverTraps_of_verifyExeBytesGroundedBytes`); a root they refuse is refused by name
 (`trapFree.lets`, `trapFree.arrayLt`, `trapFree.emptyRec`, `trapFree.emptyCases`, and
 `trapFree.blob` for a record the kernel does not accept), naming `--shape-only`. A program that
-can trap is shaped at most. There is no flag that turns the decisions off.
+can trap is shaped at most. There is no flag that turns the decisions off. Mode `0x03`
+(`--nat-cells`) enforces the same trap-free decisions (`trapFreeKernel`, `groundShapeCheckSrcATB`,
+and `groundNatEntriesT` on `IxCC.Correct.arrayLtRecord`) whenever `SrcShape.certOk` does not
+accept, establishing `cellsGrounded_neverTraps` and unconditional `cellsGrounded_shipped_sound`
+(`IxCCCorrect/CellsGroundedSound.lean`) for both scalar and array-using Mode `0x03` executables.
 
 The verifier's own decomposition is `IxCC.Exe.Cert.verifyExeBytesGrounded_sound`
 (`IxCC/Exe/CertShaped.lean`). It has four route cases:
