@@ -49,7 +49,7 @@ pub(crate) const NO_MEMO_QUERY: usize = usize::MAX;
 
 /// Hard frame-stack depth cap guarding non-memoized calls against malformed
 /// cyclic programs. Must stay comfortably above deep non-TCO worklist DFS loops
-/// (e.g. `collectCircuitFuel` on 3-shard `Init+Std` exceeds `1 << 20` frames).
+/// (e.g. `collectStoreFuel` on 3-shard `Init+Std` exceeds `1 << 20` frames).
 pub(crate) const MAX_DEMAND_FRAME_DEPTH: usize = 1 << 24;
 
 /// Minimum recorded rows before a non-reaching `MemoAdaptive` table is cleared

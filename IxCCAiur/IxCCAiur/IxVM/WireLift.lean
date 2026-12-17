@@ -36,11 +36,10 @@ and Claim specifications in `IxCK.Ixon.Codec`, `Ix.Claim`, and
      `parseWConstantExact_refines_deConstantExact`: any buffer accepted by the
      first-order constant parser decodes under `Ixon.deConstantExact` to a
      specification `c : Ixon.Constant` with `ofIxonConstant c = w`.
-4. **Claim & assumption-tree refinement (`parseClaimHeader`, `parseClaimContext` ↔ `Ix.Claim.de`):**
+4. **Claim refinement (`parseClaimHeader`, `parseClaimContext` ↔ `Ix.Claim.de`):**
    - Forward (wire → `Ix.Claim.de`) and backward (`Ix.Claim.de` → wire)
      refinement for `binding`, `check`, `checkEnv`, `eval`, and `contains`
-     claims on specification validators (`0`, `3`, `4`), plus
-     `parseATreeBodyCircuit_refines_getBody` for `Ix.AssumptionTree.getBody`.
+     claims on specification validators (`0`, `3`, `4`).
 
 Pure total Lean 4 proofs depending only on standard axioms
 `[propext, Classical.choice, Quot.sound]`. -/
@@ -3959,7 +3958,7 @@ theorem parseWConstantExact_refines_deConstantExact {bytes : ByteArray} {w : WCo
   rw [byteArrayOfByteList_ofByteArray] at hde
   exact ⟨c, hde, hproj⟩
 
-/-! ## Section 4: Claim Header, Claim Context, `Ix.Claim.de` & `AssumptionTree` Refinement -/
+/-! ## Section 4: Claim Header, Claim Context & `Ix.Claim.de` Refinement -/
 
 /-- Specification variant number corresponding to an accepted `Wire.ClaimKind`. -/
 def claimVariantOfKind : ClaimKind → UInt64
@@ -5417,191 +5416,6 @@ theorem claimDe_contains_refines_wire {bytes : ByteArray} {tree target : Address
     · rw [hhdr.2.2.1, hpTree.2.1]; exact hpTgt.2.2.2
     · rw [hhdr.2.2.1, hpTree.2.1, hpTgt.2.1]; exact hEnd
 
-/-! ### `AssumptionTree` Body & Full Decoder Refinement -/
-
-/-- Structural node depth of an `Ix.AssumptionTree` (`0` for leaves and padding). -/
-def atreeDepth : AssumptionTree → Nat
-  | .leaf _ => 0
-  | .padding => 0
-  | .node l r => max (atreeDepth l) (atreeDepth r) + 1
-
-/-- Total in-order leaf list of an `Ix.AssumptionTree` (skipping `padding`). -/
-def atreeLeaves : AssumptionTree → List Address
-  | .leaf a => [a]
-  | .padding => []
-  | .node l r => atreeLeaves l ++ atreeLeaves r
-
-/-- Circuit-side root digest computation structurally lifted to `Ix.AssumptionTree`. -/
-def atreeRootCircuit : AssumptionTree → DigestWords
-  | .leaf a => hashLeaf33Circuit (digestWordsOfAddress a)
-  | .padding => zeroDigestWords
-  | .node l r => hashNode65Circuit (atreeRootCircuit l) (atreeRootCircuit r)
-
-private theorem digestWordsListToList_append : ∀ xs ys : DigestWordsList,
-    digestWordsListToList (digestWordsListAppend xs ys) =
-      digestWordsListToList xs ++ digestWordsListToList ys
-  | .nil, _ => rfl
-  | .cons h t, ys => congrArg (h :: ·) (digestWordsListToList_append t ys)
-
-/-- Any byte stream accepted by `ClaimVerify.parseATreeBodyCircuit` decodes identically
-under `Ix.AssumptionTree.getBody depth` for every `depth ≥ atreeDepth t`, preserving
-both the in-order leaf list and the Merkle root hash structure. -/
-theorem parseATreeBodyCircuit_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
-    {res : ParseATreeWords},
-    ByteListOk s → parseATreeBodyCircuit fuel s = res → res.ok = true →
-    ∃ t : AssumptionTree,
-      atreeDepth t < fuel ∧
-      (digestWordsListToList res.leaves).map addressOfDigestWords = atreeLeaves t ∧
-      (∀ d ∈ digestWordsListToList res.leaves, DigestWordsOk d) ∧
-      res.rootHash = atreeRootCircuit t ∧
-      ByteListOk res.rest ∧
-      ∀ depth, atreeDepth t ≤ depth →
-        PrefixReadsN (AssumptionTree.getBody depth) 1 s res.rest t
-  | 0, s, res, _, h, ht => by
-    simp only [parseATreeBodyCircuit] at h; subst h; cases ht
-  | fuel + 1, s, res, hok, h, ht => by
-    cases s with
-    | nil => simp [parseATreeBodyCircuit] at h; subst h; cases ht
-    | cons tag rest =>
-      unfold parseATreeBodyCircuit at h
-      dsimp only at h
-      cases h0 : Nat.beq tag 0 with
-      | true =>
-        simp only [h0] at h
-        have htag : tag = 0 := Nat.eq_of_beq_eq_true h0; subst htag
-        generalize hpADef : parseAddrWords rest = pA at h
-        cases hpAOk : pA.ok with
-        | false => simp only [hpAOk] at h; subst h; cases ht
-        | true =>
-          simp only [hpAOk] at h; subst h
-          obtain ⟨hdA, hARest, _, _, _, hrA⟩ := parseAddrWords_reads hok.2 hpADef hpAOk
-          refine ⟨.leaf (addressOfDigestWords pA.addr), Nat.zero_lt_succ _, rfl, ?_, ?_, hARest, ?_⟩
-          · intro d hd
-            simp only [digestWordsListToList, List.mem_singleton] at hd
-            exact hd ▸ hdA
-          · simp only [atreeRootCircuit, digestWordsOfAddress_ofDigestWords hdA]
-          · intro depth _
-            have htagR : PrefixReadsN Ixon.getU8 1 (.cons 0 rest) rest (0 : UInt8) :=
-              getU8_reads_byteList 0 (by decide) rest
-            cases depth with
-            | zero =>
-              unfold AssumptionTree.getBody
-              refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
-              simp only [AssumptionTree.BODY_LEAF, beq_self_eq_true, ↓reduceIte]
-              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrA ?_
-              exact PrefixReadsN.pure _
-            | succ _ =>
-              unfold AssumptionTree.getBody
-              refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
-              simp only [AssumptionTree.BODY_LEAF, beq_self_eq_true, ↓reduceIte]
-              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrA ?_
-              exact PrefixReadsN.pure _
-      | false =>
-        simp only [h0] at h
-        cases h1 : Nat.beq tag 1 with
-        | true =>
-          simp only [h1] at h; subst h
-          have htag : tag = 1 := Nat.eq_of_beq_eq_true h1; subst htag
-          refine ⟨.padding, Nat.zero_lt_succ _, rfl, (fun _ hd => nomatch hd), rfl, hok.2, ?_⟩
-          intro depth _
-          have htagR : PrefixReadsN Ixon.getU8 1 (.cons 1 rest) rest (1 : UInt8) :=
-            getU8_reads_byteList 1 (by decide) rest
-          cases depth with
-          | zero =>
-            unfold AssumptionTree.getBody
-            refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
-            simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
-              show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
-              Bool.false_eq_true, ↓reduceIte]
-            exact PrefixReadsN.pure AssumptionTree.padding
-          | succ _ =>
-            unfold AssumptionTree.getBody
-            refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
-            simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
-              show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
-              Bool.false_eq_true, ↓reduceIte]
-            exact PrefixReadsN.pure AssumptionTree.padding
-        | false =>
-          simp only [h1] at h
-          cases h2 : Nat.beq tag 2 with
-          | false => simp only [h2] at h; subst h; cases ht
-          | true =>
-            simp only [h2] at h
-            have htag : tag = 2 := Nat.eq_of_beq_eq_true h2; subst htag
-            generalize hpLDef : parseATreeBodyCircuit fuel rest = pL at h
-            cases hpLOk : pL.ok with
-            | false => simp only [hpLOk] at h; subst h; cases ht
-            | true =>
-              simp only [hpLOk] at h
-              generalize hpRDef : parseATreeBodyCircuit fuel pL.rest = pR at h
-              cases hpROk : pR.ok with
-              | false => simp only [hpROk] at h; subst h; cases ht
-              | true =>
-                simp only [hpROk] at h; subst h
-                obtain ⟨tL, hdL, hlL, hokL, hrtL, hLRest, hrL⟩ :=
-                  parseATreeBodyCircuit_refines_getBody fuel hok.2 hpLDef hpLOk
-                obtain ⟨tR, hdR, hlR, hokR, hrtR, hRRest, hrR⟩ :=
-                  parseATreeBodyCircuit_refines_getBody fuel hLRest hpRDef hpROk
-                refine ⟨.node tL tR, ?_, ?_, ?_, ?_, hRRest, ?_⟩
-                · simp only [atreeDepth]; omega
-                · simp only [digestWordsListToList_append, List.map_append, hlL, hlR, atreeLeaves]
-                · intro d hd
-                  rw [digestWordsListToList_append, List.mem_append] at hd
-                  rcases hd with hdl | hdr
-                  · exact hokL d hdl
-                  · exact hokR d hdr
-                · simp only [atreeRootCircuit, hrtL, hrtR]
-                · intro depth hdepth
-                  cases depth with
-                  | zero => simp only [atreeDepth] at hdepth; omega
-                  | succ d =>
-                    simp only [atreeDepth] at hdepth
-                    have htagR : PrefixReadsN Ixon.getU8 1 (.cons 2 rest) rest (2 : UInt8) :=
-                      getU8_reads_byteList 2 (by decide) rest
-                    unfold AssumptionTree.getBody
-                    refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
-                    simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
-                      AssumptionTree.BODY_NODE,
-                      show ((2 : UInt8) == 0) = false by decide,
-                      show ((2 : UInt8) == 1) = false by decide,
-                      beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
-                    refine PrefixReadsN.bind_ge (Nat.zero_le _) (hrL d (by omega)) ?_
-                    refine PrefixReadsN.bind_ge (Nat.zero_le _) (hrR d (by omega)) ?_
-                    exact PrefixReadsN.pure _
-
-/-- Full `AssumptionTree` refinement: a `0xE2`-framed buffer whose body is accepted by
-`parseATreeBodyCircuit` (with EOF and `atreeDepth t ≤ AssumptionTree.maxDepth`, which holds
-automatically whenever `fuel ≤ AssumptionTree.maxDepth + 1`) decodes identically under
-`Ix.AssumptionTree.de`. -/
-theorem parseATree_refines_assumptionTreeDe {fuel : Nat} {body : ByteList} {res : ParseATreeWords}
-    (hok : ByteListOk body) (h : parseATreeBodyCircuit fuel body = res) (ht : res.ok = true)
-    (hEnd : res.rest = .nil) (hFuel : fuel ≤ AssumptionTree.maxDepth + 1) :
-    ∃ t : AssumptionTree,
-      AssumptionTree.de (byteArrayOfByteList (.cons 226 body)) = .ok t ∧
-      (digestWordsListToList res.leaves).map addressOfDigestWords = atreeLeaves t ∧
-      res.rootHash = atreeRootCircuit t := by
-  obtain ⟨t, hdepth, hleaves, _, hroot, _, hrBody⟩ :=
-    parseATreeBodyCircuit_refines_getBody fuel hok h ht
-  have hrMax := hrBody AssumptionTree.maxDepth (by omega)
-  rw [hEnd] at hrMax
-  have hrTag : PrefixReadsN (Ixon.getTagN 4) 1 (.cons 226 body) body ⟨0xE, 2⟩ := by
-    unfold Ixon.getTagN
-    refine PrefixReadsN.bind_ge (Nat.le_refl 1) (getU8_reads_byteList 226 (by decide) body) ?_
-    rw [show (UInt8.ofNat 226).toNat = 226 by decide,
-      show 2 ^ (8 - 4) = 16 by decide,
-      show 2 ^ (8 - 4 - 1) = 8 by decide,
-      ite_eq_left (by decide : 226 % 16 < 8)]
-    exact PrefixReadsN.pure (⟨0xE, 2⟩ : Ixon.TagN)
-  have hrFull : PrefixReadsN AssumptionTree.get 1 (.cons 226 body) .nil t := by
-    unfold AssumptionTree.get
-    refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
-    simp only [AssumptionTree.FLAG, AssumptionTree.VARIANT, bne_self_eq_false,
-      Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    try rw [pure_bind]
-    try rw [getm_pure_seqRight]
-    exact hrMax.toZero
-  exact ⟨t, hrFull.runGetExact_byteList, hleaves, hroot⟩
-
 /-! ## Section 5: Standard-Axiom Verification Fences -/
 
 /-- info: 'IxCCAiur.IxVM.WireLift.parseWConstantWithRefs_refines_deConstantExact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -5651,14 +5465,6 @@ theorem parseATree_refines_assumptionTreeDe {fuel : Nat} {body : ByteList} {res 
 /-- info: 'IxCCAiur.IxVM.WireLift.claimDe_contains_refines_wire' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms claimDe_contains_refines_wire
-
-/-- info: 'IxCCAiur.IxVM.WireLift.parseATreeBodyCircuit_refines_getBody' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms parseATreeBodyCircuit_refines_getBody
-
-/-- info: 'IxCCAiur.IxVM.WireLift.parseATree_refines_assumptionTreeDe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms parseATree_refines_assumptionTreeDe
 
 end IxCCAiur.IxVM.WireLift
 

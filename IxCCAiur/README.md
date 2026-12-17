@@ -81,7 +81,7 @@ directly into a Formal Aiur `IxVM::verify_claim` circuit (8 flat Goldilocks
 | `IxVM/Wire.lean` | Pure monomorphic `ByteList`/`NatList`/`DigestWords` ADTs, exact Ixon v5 `TagN` and `IxVM` claim header decoders (rejecting retired variant `9`), and `ixvm.io.*` / `blake3.*` intrinsic stubs. |
 | `IxVM/IxonWire.lean` | Pure first-order Ixon v5 constant decoder/serializer, list-based `RoleTable` validator, `AssumptionTree` Merkle verifier, and lowering to `Ix.Kernel` types (zero `EStateM`, `Std.HashMap`, or `USize`). |
 | `IxVM/ClaimVerify.lean` | Full claim verifier covering `Eval` (3), `Check` (4), `CheckEnv` (5), `Reveal` (6), `Contains` (7), and `Binding` (10) over certified `Ix.Kernel` trie/final fast-checker and pure reference entrypoints. |
-| `IxVM/Entry.lean` | 8-word `IxVM::verify_claim` ABI entrypoints (`entryCheckSlice`, `entryCheckCoreSlice`, `verifyContains`, `verifyReveal`, `verifyClaim`) importing zero `Ix.Compile.CircuitContract`, `Aiur`, or `Mathlib`. |
+| `IxVM/Entry.lean` | 8-word `IxVM::verify_claim` ABI entrypoints (`entryCheckSlice`, `entryCheckCoreSlice`, and the `verify` alias `verifyPure`) importing zero `Ix.Compile.CircuitContract`, `Aiur`, or `Mathlib`. |
 | `IxVM/PureVerify.lean` | Pure parameter-taking `IxCCAiur.IxVM.verify` over `VerifyParams` with real `Blake3.Pure` (zero IO placeholders), closing `D2′` orphan recursors, `V1`–`V5` assumed-edge/unsafe/inert-role checks, `D2` `seedsStored`, `D5` 108-role `allRolesBoundB` + `checkRoleEquationsStrictFO`, `D6` strict `exprEqFO`, and `K1`–`K5` assumed-block coherence. |
 | `IxVM/VerifySemantics.lean`, `IxVM/AxiomsTreeSemantics.lean`, `IxVM/PartitionGlue.lean` | Non-vacuous byte-tied semantic soundness of `IxCCAiur.IxVM.verify = 1`, run-hashed `ByteArray` `no-False` corollaries, unconditional `Binding` `PrimEqnEnv`/`PrimEnableValid`, and `TopoShardOrdered` sharded multi-leaf gluing (`Ix.Cert.Aggr.CompiledLeaf`). |
 | `IxVM/CompiledVerifyBridge.lean`, `IxVM/CompiledChain.lean`, `IxVM/CompiledDriverBridge.lean`, `IxVM/CompiledEndToEnd.lean` | Zero-`hDepth` certified `--params-entry` compiler bridges (`--preset ixvm` default `fuel_erase_min = 2^61` at `rowCap = 2^39`), `.ixa`/VK pinning, and CertiFRI probabilistic 124b single-run / 123b two-run `VSet.{u}` `no-False` theorems. |
@@ -234,22 +234,22 @@ compatibility:
 # 1. Compile out-of-band schedule + pure IxVM entry to Ixon closure + schedule sidecar
 LEAN_PATH=IxCCAiur/.lake/build/lib/lean:$LEAN_PATH \
   lake exe ix compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
-  --consts IxCCAiur.IxVM.Entry.verifyReveal \
-  --out /tmp/verifyReveal.ixe \
-  --circuit-schedule-out /tmp/verifyReveal.schedule.json
+  --consts IxCCAiur.IxVM.Entry.entryCheckSlice \
+  --out /tmp/entryCheckSlice.ixe \
+  --circuit-schedule-out /tmp/entryCheckSlice.schedule.json
 
 # 2. Lower & link IxVMIO + Blake3 to Formal Aiur (.ixa + .ixa.pin.json)
-lake -d IxCCAiur exe ixcc-aiur /tmp/verifyReveal.ixe \
-  --root IxCCAiur.IxVM.Entry.verifyReveal \
+lake -d IxCCAiur exe ixcc-aiur /tmp/entryCheckSlice.ixe \
+  --root IxCCAiur.IxVM.Entry.entryCheckSlice \
   --typed --inline-fuse --link-blake3 --witness-io \
   --entry-name IxVM::verify_claim --assert-ok \
-  --schedule /tmp/verifyReveal.schedule.json \
-  -o /tmp/verifyReveal.ixa --stats
+  --schedule /tmp/entryCheckSlice.schedule.json \
+  -o /tmp/entryCheckSlice.ixa --stats
 
 # 3. Prove, verify with artifact pin + negative controls, and check CompressWrap
 cargo run --release -p ixvm --features parallel --bin ixvm-proof -- \
-  prove /tmp/verifyReveal.ixa /tmp/case.ixi /tmp/case.proof \
-  --pin /tmp/verifyReveal.ixa.pin.json --controls
+  prove /tmp/entryCheckSlice.ixa /tmp/case.ixi /tmp/case.proof \
+  --pin /tmp/entryCheckSlice.ixa.pin.json --controls
 cargo run --release -p ix-prover --features parallel --bin ix-prover -- \
   wrap-check /tmp/case.proof.vk /tmp/case.proof.claims /tmp/case.proof
 ```
