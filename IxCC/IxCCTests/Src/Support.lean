@@ -164,7 +164,8 @@ def fixtureRootsOf (ixe : System.FilePath) : IO (Option (List (String × String)
   return none
 
 /-- Additional non-root constants recorded in anonymous corpus closures (`Decline.composeClosure`
-in `phase1-decline/closures.ixe`, and the `csimp` helper theorems in `phase2-arity/arity.ixe`). -/
+in `phase1-decline/closures.ixe`, and the explicit proposal helper theorems in
+`phase2-arity/arity.ixe`). -/
 def extraCorpusConsts : List (String × List (String × String)) := [
   ("fixtures/corpus/phase1-decline/closures.ixe", [
     ("Decline.composeClosure", "46bb0e02bf940ad5fb203bc2fc93a2192cdf9641719cab6a1ca08da72a2fb2a3")
@@ -172,7 +173,8 @@ def extraCorpusConsts : List (String × List (String × String)) := [
   ("fixtures/corpus/phase2-arity/arity.ixe", [
     ("Arity.main4_eta", "507a37596db14a6e4e48427ddc5f2192ab36510164ad8d3ccf958ac667ff015d"),
     ("Arity.fastDouble", "0dbf8bd626c480ab9b7c005c353647b2d7a15bda66ec6ffc60f889ceaa6860e4"),
-    ("Arity.slowDouble_eq", "0eaff813ac0fe2d349b679ec17c2c95f6e189f6397efe3cd546d9979c854f297")
+    ("Arity.slowDouble_eq", "0eaff813ac0fe2d349b679ec17c2c95f6e189f6397efe3cd546d9979c854f297"),
+    ("Arity.spin.eq_def", "5f7cb2af05f2e2620036a4977173ca102a122f1fe0807d092800392977a3a257")
   ])
 ]
 

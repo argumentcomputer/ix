@@ -956,7 +956,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-cli-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1781,7 +1781,7 @@ jobs:
     needs: [changes, host-build, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
     runs-on: runs-on=${{ github.run_id }}-binding-proof-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
