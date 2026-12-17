@@ -211,6 +211,7 @@ The ten rules in `AGENTS.md` section 2 on the branch. The ones that shape this p
 | Breaking changes to constant addresses are acceptable if annotation removal goes ahead (decision 22) | owner, 2026-12-17 |
 | Aggregation is fully certified end to end; the recursion theorem is proved, not assumed (decision 13) | owner, 2026-12-17 |
 | Everything outside W9 is handed to a second contributor (`HANDOFF-non-kernel.md`) | owner, 2026-12-17 |
+| The whole pipeline is certified end to end and as complete as possible: every accept has a theorem, features are proved and not moved under `ix dev`, key-to-program links are proved (decisions 2, 3) | owner, 2026-12-17 |
 
 ## 4. Done so far
 
@@ -1133,8 +1134,8 @@ differ from, or add to, this session's.
 - 23. **K4 itself. Waits for K0's counters.** It must be decided before IxVM-A's part of K3
   starts.
 
-Decision 13 is decided (aggregation fully certified). Decisions 1 to 3, 5 to 8, 11, 12, 18
-and 19 are still open as written below.
+Decisions 2, 3 and 13 are decided (the whole pipeline certified end to end, aggregation
+included). Decisions 1, 5 to 8, 11, 12, 18 and 19 are still open as written below.
 
 1. **Named assumptions** (section 1). Recommended: accept the list in section 1, with
    `ChildExtractionAfter` named and `AcceptedSound` proved. Remove the Rust BLAKE3
@@ -1151,10 +1152,22 @@ and 19 are still open as written below.
    Everything else under `ix dev`, including four-hop shrunk proofs and IxVM-A. This removes
    from 0.5: the multi-arity bridge (3 to 6k lines), L9, M1, the four-hop bundle rotation,
    the IxVM-A circuit changes and proofs, and Modes 0x01 and 0x02.
+
+   **Decided by the owner (2026-12-17): not the reduced core.** The whole pipeline is
+   certified end to end and stays as complete as possible: every way a command can say
+   "accepted" gets a theorem, features are proved and not moved under `ix dev`, and only
+   switches that exist to skip a check stop being verifiers. Order of proof: direct,
+   aggregated, one-hop shrunk, then four-hop, zero-knowledge, the other claim kinds,
+   assumptions, prover-chosen circuits.
 3. **Offline facts** (W7). Recommended: wire the existing `hRunTrans` proof into the build;
    move key-only checks into the verifier; state one named, digest-bound assumption per
    pinned artifact for the compile chain and key links. The alternative, per-function
    certificates checked in the kernel, is a project of unknown size.
+
+   **Decided by the owner (2026-12-17): nothing is trusted because a script checked it.**
+   The key-to-program links are proved by certificates the kernel checks. A named artifact
+   assumption is a fallback only, and only if the owner accepts it after the certificate
+   work has been scoped.
 4. **IxVM-A in 0.5.** Two options:
    - under `ix dev`, left untouched, used as the differential oracle (external review). This
      saves its circuit changes, proofs and rotation, and leaves its known gaps unfixed but
