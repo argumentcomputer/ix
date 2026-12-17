@@ -1,15 +1,28 @@
 # Ix 0.5 end-to-end soundness plan
 
-Revision 3, 2026-12-17. Branch `sb/e2e-soundness`.
-Nothing is pushed. No plan step after commit `29e4825e0` is implemented. Section 0 gives the
-state at handoff.
+Revision 4, 2026-12-17. Branch `sb/e2e-soundness`.
+No plan step after commit `29e4825e0` is implemented. Section 0 gives the state at handoff.
+This revision is for review before implementation starts.
 
-Revision 3 folds in the revised IxVM-C design (D8), reviews R13 to R23, and an external
-four-agent review of revision 2. The external review's code claims were checked against the
-tree (R23): most hold, several are wrong or overstated, and the corrections are applied
-below. Items still marked "external" were confirmed unless a correction says otherwise.
+What revision 4 changes:
 
-What revision 3 changes:
+- **The kernel is fixed once for 0.5** (owner). W9 is rewritten as one kernel plan with stages
+  K0 to K6: one checked inductive route with no prover-supplied models, Lean's cheap
+  projections in every core, aligned step budgets, and, only on a measured win, an
+  annotation-free checker.
+- **IxVM-A stays, fully proved** (owner), as an independent route beside IxVM-C and a possible
+  way to bootstrap trust in the IxCC compilers. It is no longer a candidate for `ix dev`.
+- **W1's work on the modeled route is superseded.** Steps S3 to S7, design D6 and decisions 9,
+  10 and 16 hardened a route that K3 deletes.
+- **The projection fix exists for the host kernel**, reviewed (R29), not yet on this branch.
+- **Seven new notes**: R29, R30, R31, D13, D14, D15, D16, and the census E2. They correct
+  revision 3 in several places; the corrections are listed at the end of W9.
+- **The x86 checker added by `a89e4e41` is removed** (owner): it has no consumer.
+
+Revision 3 (same day) folded in the revised IxVM-C design (D8), reviews R13 to R23, and an
+external four-agent review of revision 2, whose code claims were checked against the tree
+(R23). Items marked "external" were confirmed unless a correction says otherwise. What it
+changed, still in force:
 
 - **Order: prove first, rotate last** (section 6). Key rotation waits until the proofs build.
 - **Recursion assumption:** name `ChildExtractionAfter` and prove `AcceptedSound`; assuming
@@ -23,13 +36,11 @@ What revision 3 changes:
   0x01 and 0x02, and the EP1 ELFs are rebuilt only on the unified mode.
 - **Release surface:** `--ixvm-vk` and `--aggr-vk` are pinned paths and stay in release;
   producer and verifier flags move together (W6).
-- **Four more findings against the IxVM-C design** (W1, rows 19 to 22).
-- **A proposed minimal release core of five paths** (section 8, decision 2).
+- **A proposed minimal release core** (section 8, decision 2).
 
 ## 0. State at handoff (2026-12-17)
 
-**Read this section first.** Sections 1 to 11 are the plan as it grew; W9 is the newest
-part and supersedes parts of W1 where they conflict.
+**Read this section first.** W9 is the kernel plan and supersedes the parts of W1 it names.
 
 **What exists.**
 
@@ -39,20 +50,25 @@ part and supersedes parts of W1 where they conflict.
   `IxCCAiur/IxCCAiur/IxVM/{RouteAgree,ModeledProjFixture}.lean` and
   `IxCCAiur/tests/{ConLecheCases,FixtureImport,KernelDrivers,ParamsOfEnv,Regressions}.lean`.
   Their status is in `E1-experiments.md`.
-- This plan and its supporting notes (designs `D*`, reviews `R*`, probes `I*`, the audit
-  `REPORT.md`). Notes were written by review agents, mostly from reading; each says what it
-  did not check.
-- Nothing is pushed. Pins and keys are untouched; pin gates that were red stay red.
+- **A port of upstream's cheap-projection change to the host kernel**, outside this branch:
+  42 files on a branch `cheap-proj` cut from `ed26ff03`, uncommitted, sharing no file with
+  this branch. It builds except for pins. R29 reviewed it: sound and faithful to upstream,
+  not mergeable until its pins are regenerated and six findings are fixed (K1).
+- This plan and its supporting notes (designs `D*`, reviews `R*`, probes `I*`, experiments
+  `E*`, the audit `REPORT.md`). Notes were written by review agents, mostly from reading; each
+  says what it did not check.
+- Pins and keys are untouched; pin gates that were red stay red.
 
 **Where the design stands.**
 
 | Area | State |
 |---|---|
-| IxVM-C inductives (W1, W9) | No design is ready. D7 and D8 were rejected or sent back by review. The current direction is the no-models route: structural checks and checker-generated recursors (rung 1), then one model-existence theorem so no model is supplied (rung 2). D11 sketches it; R28 found two blockers in rung 1; D12 studies porting upstream con-leche's proof. The owner prefers going straight to rung 2 and porting upstream's theorems where they fit |
-| Projections (D6) | Approved as a compromise, attacked by R14 (completeness blocker). Superseded if rung 2 is adopted |
+| Kernel (W9) | One plan, stages K0 to K6, sized from seven reviews. Three things gate it: a one-week experiment on whether upstream's inductive proof transfers to IxCK's rules tier; step counters that decide the annotation-free checker; a circuit measurement that decides whether single blocks share the new route |
+| IxVM-C verifier (W1) | The modeled-route steps are superseded by K3. The driver, `CheckEnv`, fallback and capstone steps stand |
+| IxVM-A | Stays, fully proved (owner). Scoped in D16; its work is part of every kernel stage |
 | Recursion soundness (W8) | `ChildKnowledgeAfter` is vacuous as used. Aggregated and shrunk proofs have no soundness theorem with satisfiable hypotheses. A relativised-oracle theorem is proposed, unreviewed |
 | Aggregation (W2) | Acyclicity is assumed, not derived; owner and assumer readings can diverge; several join shapes are uncovered |
-| Accept surface (W6) | 84 accept paths inventoried; none prints a covering theorem; dispositions proposed |
+| Accept paths (W6) | 84 inventoried; none prints a covering theorem; dispositions proposed |
 | Offline facts (W7) | Characterised; the checker for `hRunTrans` exists and is kernel-checked only in a temporary directory |
 | EP1 and certificate modes (W3) | Depends on `sb/ixcc-unify`, whose purpose is one mode with arbitrary-precision numbers |
 
@@ -80,39 +96,21 @@ part and supersedes parts of W1 where they conflict.
   opinion for modeled blocks.
 - The producer hangs under the interpreter when the environment contains a well-founded
   definition (`PTree.size`).
-- Annotations, by reading: the annotation pass reads a written annotation to skip computing
-  it, and the proof-irrelevance fast path's "no" answer skips the full check.
 - Not run: the isolation and loose-input regressions and the fixture import (code written,
-  never executed); the counting copy of the core; the per-block cost split and the other
-  measurements proposed in D11; anything needing an `ix` binary.
+  never executed); the counting copy of the core; the per-block cost split; anything needing
+  a build of this tree.
 
-**Porting upstream's model-existence proof (`D12-rung2-proof-transfer.md`; interim, closed
-early; every claim there is tagged read, measured, header-only or estimate).**
+**Measurements added in revision 4.**
 
-- Upstream's proof at snapshot `445b9cf4a` (2026-09-30, Lean v4.33): the carrier is the
-  least pre-fixed tuple of families, one per member; existence comes from the operator
-  being accessible; monotonicity is by induction on a positivity derivation obtained by
-  inverting the checker's run; nested occurrences are walked at the concrete instantiation;
-  recursors are graphs obtained as a least fixed point of the rules.
-- **Transfers:** upstream's model at that snapshot has the same law fields as IxCK's, so the
-  worry about the fourteen model laws is largely unfounded. The set-level layers (about 10k
-  lines) should port as text. The lemmas R28 expected to fail are replaced, not generalised.
-- **Does not transfer directly:** IxCK's operator hard-wires one family; upstream's theorem
-  is about reference-checker runs and its positivity walk calls `whnf`, while IxCK's
-  inductive theorems are stated over `Judgements`, which has no `whnf` (73 of the 234 route
-  files use run lemmas); the cover invariant needs a recorded fixed-point block for every
-  stored inductive, which IxCK's modeled-route containers cannot supply. That last point is
-  the first thing likely to fail.
-- **Nested:** use upstream's concrete-instantiation walk, not Lean's auxiliary translation.
-  Upstream's generated recursors are Lean-shaped with auxiliary motives and follow the
-  input's order, which absorbs the Ix compiler's reordering. The proof does not depend on
-  upstream's wider acceptance; a stricter gate in front keeps it valid.
-- **Sizes (estimates scaled from measured line counts):** port, 25 to 47k lines authored or
-  changed on top of about 101k imported; re-derive, 45 to 90k. D12 recommends the port,
-  conditional on a one-week experiment (its section 8.3).
-- Not established: whether a later upstream task repairs a gap present at the snapshot;
-  projections and eta on the uniform route; later soundness fixes were searched by commit
-  subject only.
+- **Block census** (E2, from compiled `.ixe` files): 3 of 871 inductive blocks in Init+Std and
+  51 of 6,133 in Mathlib are on the modeled route. Of Mathlib's 51, 39 are `Lean.*`, 4 Aesop,
+  1 ProofWidgets, 1 Batteries and 5 Mathlib's own. 552,670 of Mathlib's 661,304 definition
+  records reach one transitively.
+- **Host cost of the projection port**: within run-to-run spread on Init+Std (W9).
+- **A real failing input**: one declaration of a Mathlib-scale project
+  (`Data.heightLe_inv_ratio`) exhausts the host kernel's budget today and checks with the
+  port. By reading, the circuit cores would not answer on it: they share the strategy and
+  have no effective budget.
 
 **Owner directions that bind whoever continues.**
 
@@ -124,25 +122,23 @@ early; every claim there is tagged read, measured, header-only or estimate).**
 - IxVM-C may not get slower.
 - `ChildKnowledgeAfter` is treated as unjustified; nothing may be called sound on the
   strength of it.
+- The kernel is fixed once, for 0.5.
+- IxVM-A stays, as a fully proved alternate route.
+- Annotations are removed only if that is a measured win for both soundness and performance.
 
 **Next steps, in order.**
 
-1. Finish the measurements in `E1-experiments.md` that did not run, above all the
-   unconfirmed beta-redex case, the per-block cost split and the annotation counters.
-2. Run the one-week port experiment in `D12-rung2-proof-transfer.md` section 8.3 and its
-   nine reading steps (section 9); D12 is interim.
-3. Revise the inductive design with R28's fixes (compare auxiliary motives as a
-   permutation; generate in the input's order; add the omitted Lean checks; decide the
-   native route's future) and have it attacked again.
-4. Owner decisions in section 8, of which 2, 10, 13 and 16 set the 0.5 scope and timeline.
-5. Only then: implementation, starting with the steps no later decision can undo (S0 and
-   the R13 follow-ups on `29e4825e0`).
+1. Review of this revision by the owner.
+2. K0: the gates and measurements, including the one-week inductive-port experiment and the
+   step counters. Several need a cold build of IxCK and IxCCAiur.
+3. K1: the host projection port with R29's fixes, and the x86 removal.
+4. K2 and K3 in parallel; then the K4 decision from the counters.
+5. Owner decisions in section 8 that are still open.
 
-**Reference material outside the tree.** Lean v4.34.1 kernel sources were fetched for rule
-comparisons with
-`gh api "repos/leanprover/lean4/contents/src/kernel/<file>?ref=v4.34.1" -H "Accept: application/vnd.github.raw"`
-(`inductive.cpp`, `type_checker.cpp`, `level.cpp` and headers). Upstream con-leche is the
-public repository `leanprover/con-leche`; the reviews read it at `e3f386afa`.
+**Reference material outside the tree.** Lean v4.34.1 kernel sources are read from the
+`v4.34.1` tag of a lean4 clone (`git show v4.34.1:src/kernel/<file>`: `inductive.cpp`,
+`type_checker.cpp`, `level.cpp` and headers). Upstream con-leche is the public repository
+`leanprover/con-leche`; the reviews read it at `e3f386afa`.
 
 ## 1. Goal
 
@@ -200,11 +196,15 @@ The ten rules in `AGENTS.md` section 2 on the branch. The ones that shape this p
 |---|---|
 | All work converges on one branch, a fast-forward of `sb/fix-ixvm-c-c1` | owner |
 | IxVM-C may not get slower than it is today; verifier-generated models are out unless measured free | owner |
-| Kernel projections: block shape decides the route, one modeled checker, projection types from the public constructor, no eta on modeled structures | owner approved (D6); under review (R14) |
+| Kernel projections: block shape decides the route, one modeled checker, projection types from the public constructor, no eta on modeled structures | owner approved (D6); superseded in revision 4: K3 deletes the modeled route |
 | Reducibility hints stay as a prover channel and are erased from statements | D1b |
 | IxCK is not aligned with upstream con-leche: no merge, no re-base; useful ideas are taken singly and may be rewritten in IxCK's own code | owner |
 | Ideas may come from any released Lean version; the toolchain stays on v4.34.1 | owner |
 | One `AGENTS.md` | owner |
+| The kernel is fixed once for 0.5: one checked inductive route with no prover-supplied models, cheap projections in every core (W9) | owner, 2026-12-17 |
+| IxVM-A stays, as a fully proved alternate route and a possible bootstrap for IxCC | owner, 2026-12-17 |
+| Binder annotations are removed only on a measured win for both soundness and performance | owner, 2026-12-17 |
+| The x86 checker of `a89e4e41` is removed if unused; it is unused | owner, 2026-12-17 |
 
 ## 4. Done so far
 
@@ -241,6 +241,25 @@ Findings confirmed since the audit:
 Target: IxVM-C keeps IxCK's kernel, drops every mechanism IxVM-A shows to be unnecessary, and
 gets a fidelity capstone with two hypotheses. Step detail is in `D7-converge-plan.md`, which is
 design by reading and under review (R18, R14).
+
+**Revision 4: what in this workstream is superseded.** W9 stage K3 deletes the modeled route,
+channel 7, the universe remap, the auxiliary keys and the projection rewrite, in IxVM-C and in
+IxVM-A. Therefore:
+
+- Steps S3 to S7 below (admissibility on the modeled route, routing by block shape, D6's
+  projection functions, the dual reading, one builder for modeled installs) and design
+  choices O1 to O6 and O8 are not built. Gate G in K3 takes S3's place.
+- The rows of the findings tables that concern models as advice are closed by deletion.
+  Review R26 lists them as rows 8, 10 to 14, 16, 19, 20, 23 to 27, 30 and 32. R28 says rows
+  12 and 16, and R22's B1 and B3, are not closed by removing models; those stay open until
+  checked against K3's installer.
+- What stands: S0 (gates, including the differential run against IxVM-A), S1 (fallbacks on
+  absent assumed records reject), S8 (one driver), S9 (`CheckEnv` containment), S10, S12, the
+  native-shortcut decision, the target theorems, and the rows not in R26's list: 1 to 7, 9,
+  15, 17, 18, 21, 22, 28, 29 and 31. S11 (IxVM-A) is replaced by the IxVM-A subsection of
+  W9. S13 is K6.
+- The tables below are kept as written in revision 3, because the notes cite their row
+  numbers.
 
 **Design decisions**
 
@@ -646,7 +665,7 @@ default by group, to be confirmed:
 | `Check` and `CheckEnv` claims, default binding, pinned keys, no assumptions, IxVM-C | release, with theorem (W1, W5) |
 | Aggregated roots with no assumptions | release, with theorem (W2) |
 | EP1 shrunk proofs through the certified ELF | release, with theorem (W3) |
-| IxVM-A direct and aggregate | release only if P8's acceptance theorem lands; otherwise `ix dev` |
+| IxVM-A direct and aggregate | release, with theorem (owner, revision 4: IxVM-A stays, fully proved); the acceptance theorem does not exist yet (W9, D16) |
 | `--allow-eval-claim`, `--allow-reveal-claim`, `--allow-contains-claim`, `--allow-binding-claim` | `ix dev` unless a theorem is written for that claim kind |
 | `--allow-axioms`, `--allow-assumptions`, `--allow-assumed-binding`, `--allow-custom-binding`, `--allow-custom-literal-support` | release only with a stated conditional meaning (W2 step 10); otherwise `ix dev` |
 | `--allow-dynamic-circuit`, `--allow-linked-circuit`, `--dynamic-claim` (prover-chosen keys) | `ix dev`: CertiFRI has no theorem for adversary-chosen keys |
@@ -732,289 +751,280 @@ proved; composition is conjectural, with no stated bit level."
 Confidence: high on the definitions and structure; medium on the informal argument that the
 natural-class assumption is false. Three capstones were read in full; none was elaborated.
 
-### W9. con-leche (new; IxCK is a fork at `ae0c0c4e`, upstream is 5,040 commits ahead)
+### W9. The kernel for 0.5: IxCK, IxVM-C, IxVM-A (rewritten in revision 4)
 
-**Owner's direction (2026-12-17).** IxCK has diverged from upstream on purpose, for its own
-semantics and for performance in Aiur. Alignment with upstream is not a goal. No merge and
-no re-base. Upstream is a source of ideas, proof arguments and test inputs; each useful one
-is taken on its merits and may be rewritten in IxCK's own code. The merge-forward and
-re-base options sized below are therefore rejected; the sizing is kept only for its census
-and its list of what each idea depends on. Design note D11 restates the useful ideas as
-IxCK-native changes.
+IxCK is a fork of upstream con-leche at `ae0c0c4e` (2026-09-21); upstream is 5,040 commits
+ahead. The owner's direction stands: IxCK is its own kernel, with no merge and no re-base.
+Upstream is a source of ideas, proofs and test inputs, each taken on its merits and rewritten
+where IxCK differs.
 
-Reviews R26 (soundness) and R27 (performance) are running. From R25 (read only), on the
-projection-fix port document `con-leche-port.md`:
+This section replaces revision 3's W9, which was a digest of reviews R25 to R28 and designs D10
+to D12. Those notes are still in this directory; where a later review corrected them, the
+correction is listed at the end of this section. Nothing here is implemented. Sizes are the
+reviews' estimates unless marked measured; no work rate has been measured.
 
-- **The diagnosis is right** and the upstream fix (`8afe1815c`) changes no rule: it reorders
-  projection handling in definitional equality to follow Lean's kernel step by step. It is
-  not more permissive than Lean. Port `61f4c5ffc` with it; upstream later reverted only a
-  separate change.
-- **The document misses the IxVM-C kernel cores** (`CoreFinal`, `CoreFast`) and their proofs
-  (about 17k lines). Ported as written, `ix check kernel` would accept the failing input
-  while IxVM-C still rejected it. It also misses several proof files and host consumers.
-- **Its performance gate conflicts with the no-slowdown constraint:** upstream measured +4.8%
-  instructions on Init for this change. The cost in IxVM-C is unmeasured.
-- Other errors: it says upstream had no beta certificate at that commit (it did, so the port
-  is easier); "byte-identical `.ixe`" detects changes but shows nothing about soundness; its
-  reproduction needs 332 GB and cannot run here.
-- **The failing input stays rejected under D6.** It involves plain structures only, which D6
-  does not touch. The port and D6 are separate work on the same files.
-- **Upstream has since deleted what D6 patches:** the modeled route, the model generator, the
-  projection rewrite, model-typed projection functions and eta from model theorems. It
-  checks `.proj` natively on nested and mutual members with Lean's own eta rule. That is
-  sound only because upstream built one canonical model per inductive block, with nothing
-  prover-supplied (about +219k and −97k lines over 1,969 commits). This is the worked
-  example of the long-term "no models" option in W1. It cannot replace D6 while Ix's models
-  are prover-supplied, and it accepts some inductive blocks Lean rejects, which breaks
-  rule 4.
-- Small pieces worth taking now: the split between rejecting and declining `.proj` on a type
-  with no projection table, and Lean's recursive-block rule if eta on non-recursive mutual
-  members is restored.
-- Combined gap: D6's projection-function applications reduce with full normalisation, so
-  modeled structures would not get the cheap path.
+#### What is taken from upstream
 
-Order proposed by R25: an experiment on a throwaway branch first (does the port fix the
-input, what does it cost in IxVM-C); then the projection steps of W1; then the port, fully
-proved and including the IxVM-C cores; all before the proof phase and the rotation. Not on
-`sb/ixcc-unify`, which has no kernel changes.
+1. **Inductive types without prover-supplied models.** The checker checks positivity and
+   universes itself and generates the recursors; one theorem says every accepted block has a
+   model. The model is the least fixed point of the block's constructor operator, which
+   exists because positivity bounds the recursive occurrences each element needs. A mutual
+   block is a tuple of families, one per member. Nested occurrences are walked at the
+   container's concrete instantiation. Source: upstream `7efab414` (2026-10-04, Lean v4.33.0).
+2. **Definitional equality in Lean's order (cheap projections).** Head normalisation does not
+   unfold under a projection; `a.i =?= b.i` tries `a =?= b` first. No rule changes. Source:
+   upstream `8afe1815c`, contained in `7efab414`. With it: a stuck projection returns its input
+   (`3ca9e2fe7`), and the loop budgets become effectively unbounded (`b0a170c96` with
+   `65e74db49`).
+3. **A checker with no binder annotations (conditional, K4).** Upstream changed the model so
+   that every proof denotes one point and reduction and equality claims hold only away from
+   it; beta then needs no certificate, and the annotation pass, the pre-annotation advice and
+   the certificates go. Source: upstream series `49fee50cf..e74d32ad8` (Lean v4.35.0-rc3), as
+   a reference to rewrite on v4.34.1.
+4. **Lean's own inductive rules where IxCK is looser**: the uniform-occurrence check, structure
+   eta decided on the raw recursive test, parameters read syntactically.
+5. **Guards on the trusted statement**: the main theorem over the decoded input records, a
+   specification-only module with a comparison gate, "malformed is not empty", and upstream's
+   fixtures as a conformance battery pinned to Lean v4.34.1's verdicts.
 
-**From R26 (upstream soundness survey, read only; the upstream clone is at `e3f386afa`).**
+Not taken: upstream's reordering of proof irrelevance (#333; it departs from the pinned
+Lean's order); its removal of the `And` eta rescue (#669; it follows a Lean newer than
+v4.34.1); its standalone performance changes, which the sweep found not worth taking without
+items 1 or 3 (R31 §2).
 
-*The strategic finding.* Upstream deleted its model generator five days after IxCK forked
-and has no models at all. Every non-basis inductive block goes through one installer:
+#### What replaces what
 
-- positivity follows Lean's own check, walking containers at their concrete instantiation;
-- recursors are generated by the checker, and the input's recursors are compared with them;
-- one proved theorem gives a model for every accepted block.
-
-This is the "no models" option, and the theorem the earlier study said did not exist exists
-upstream. Adopting it in IxCK would delete channel 7, the universe remap, the auxiliary
-keys and the projection rewrite, and close W1 rows 8, 10 to 14, 16, 19, 20, 23 to 27, 30
-and 32 and decisions 9 and 10.
-
-| | Value |
-|---|---|
-| Size | about 4.6k executed lines and 70k proof lines, on a base that has diverged from IxCK: a re-base of the inductive subsystem, not a cherry-pick |
-| Circuit | checking model records is replaced by positivity walks and recursor generation. Upstream's cost was flat across the switch on a stream with one nested block; the earlier study estimated 7 to 30x cheaper on modeled blocks. Must be measured on Ix |
-| Strictness | upstream accepts more than Lean by design in listed cases, so Ix needs conformance checks on top |
-| Pins | rotates `ixvm-c` and the IxCC ledger |
-| Interim | port upstream's positivity and recursor-generation files as the admissibility check on today's modeled route |
-
-*Candidate cases where IxCK accepts what Lean rejects, by reading; fixtures added to the
-running experiments.*
-
-- A large eliminator for a one-constructor family whose sort may be `Prop`, without Lean's
-  per-field rule: `inductive Foo (α : Sort u) : Sort u | mk : α → Foo α` eliminating into
-  `Sort v`. Not in any earlier finding. Upstream keeps this rule on purpose.
-- A self-referential recursor rule accepted on the modeled route (a fixture for row 19).
-- Recursor types compared up to definitional equality accept forged inputs Lean rejects, so
-  the comparison in D8's choice O2 should be syntactic.
-
-*Other ports proposed.*
-
-1. The main theorem restated over the decoded input records. IxCK's still concludes that
-   the checker's environment has a model, which is the gap C1 lived in.
-2. A statement lock: a specification-only module with the shipped functions as holes, and a
-   gate that compares the proofs against it in the kernel.
-3. "Malformed is not empty": an absent or undecodable record is a reject, never a smaller
-   claim (row 9).
-4. A Lean-conformance battery from upstream's forged fixtures (683, about 270 on
-   inductives).
-
-*Proposed additions to `AGENTS.md`, one sentence each:* capstones are also stated in a
-specification-only module checked by a comparison gate; malformed is not empty; every rule
-that differs from Lean cites the Lean source line and lands with a fixture pinning Lean's
-verdict; an allowlist with reasons for specification-tier declarations reachable from a
-shipped entry point; committed generated data has a regenerate-and-diff gate.
-
-Not read by R26: most of upstream's design record, the whitepaper, and the source diff of
-its core.
-
-**From R27 (upstream performance survey, read only; every Ix-side figure is an estimate).**
-
-Upstream's own measurements against the official Lean v4.33.0 kernel, in instructions:
-
-| Stream | Official | con-leche | Ratio | At IxCK's fork point |
-|---|---|---|---|---|
-| all of `Init` | 439.85 G | 253.37 G | 0.58x | 1.03x |
-| all of Mathlib | 10.26 T | 5.06 T | 0.49x | 0.79x |
-
-So upstream has cut about 44% on `Init` and 37.5% on Mathlib since IxCK forked.
-
-| # | Port | Upstream effect | Estimated circuit effect | Also removes |
-|---|---|---|---|---|
-| 1 | Annotation-free checker (tasks 340 to 350) | −14.95% on `Init`, −17.55% on a Mathlib prefix | −10 to −30% of steps, up to 3x on beta-heavy terms | the pre-annotation pass and its prover advice, binder data on the wire, W1 finding 11 and D8's choices O3 and O4 |
-| 2 | Level comparison as a canonical map with a cheap first stage | neutral on average; worst cases 60.19 G to 0.097 G | neutral; removes blow-ups | four duplicate copies and the fuel paths |
-| 3 | Cheap projections (`8afe1815c`, the port above) | +4.8% on `Init`; fixes exponential cases | small cost, removes blow-ups | nothing |
-| 4 | Proof irrelevance before reduction | small | small; removes non-terminating tails | nothing |
-| 5 | One record lookup per iota step, static iota facts | −1 to −3% | each lookup is a trie walk in the circuit | nothing |
-
-- Port 1 has a very high proof cost and rewrites the same proofs as W1's proof steps, so it
-  must be decided before them.
-- Upstream uses Lean's stored reducibility hints and computes no order itself, so the hint
-  advice channel stays.
-- Flags: port 2 is more permissive than the pinned Lean v4.34.1, whose level comparison is
-  incomplete (IxCK's existing fallback already is); port 4 accepts some terms Lean fails on
-  resource grounds, not logical ones; upstream reverted or dropped five other attempts.
-- Experiments proposed, all native counters on an `Init` shard: the share of kernel calls
-  spent in the beta certificate, the iota slot certificates, the honesty fallbacks and the
-  annotation pass (bounds port 1); which stage decides each level comparison; the call trees
-  under projection normalisation; record lookups per iota step.
-
-**What W9 means for the plan.** Two upstream changes each remove a prover-advice channel
-and are expected to make the circuit faster: the uniform inductive route (removes models)
-and the annotation-free checker (removes pre-annotation). Both are large proof ports onto a
-base that has diverged for 5,040 commits. The alternative to cherry-picking them one by one
-is to re-base IxCK on current upstream and re-apply Ix's own additions. Which is cheaper is
-not known and needs its own study before W1 is designed any further, because either choice
-replaces most of W1's executed steps. Decision 14.
-
-**Sizing study (`D10-con-leche-rebase-sizing.md`; read only; effort figures assume an agent
-work rate that was not measured).**
-
-Divergence, by full census:
-
-| | Figure |
-|---|---|
-| Upstream since the fork | +240,233 and −182,847 lines; 17% of fork-point lines survive |
-| IxCK kernel | 736 files, 391,747 lines: 187,052 Ix-only, 29,296 lines of Ix edits to inherited files, 175,399 untouched upstream |
-| Inherited files upstream has since deleted | 282 of 446 (109,356 IxCK lines); 161 more rewritten |
-| Textual merge conflicts | 204 of 253 files at the 2026-10-04 commit; 149 of 161 at upstream HEAD |
-
-| Option | Estimated effort |
-|---|---|
-| W1 as designed (D8 with R22's fixes) | 1.5 to 3 months |
-| Merge forward to upstream `7efab414` (2026-10-04) | 4 to 6 months |
-| Every selected port | 7 to 11 months |
-| Full re-base on upstream HEAD | 7 to 12 months, plus a toolchain move of unknown size |
-
-- `7efab414` is the last upstream commit on Lean v4.33. It has the uniform inductive route,
-  no model generator, generated recursors and cheap projections. It still has the annotated
-  checker.
-- **Toolchain.** Upstream HEAD needs Lean v4.37. Ix is on v4.34.1. No upstream commit after
-  2026-10-04 is on v4.34 or older.
-- **Rules tier.** At `7efab414` it differs from the fork by about 150 lines and one
-  constructor. At HEAD 11 constructors are gone, 39 are new and binder annotations are
-  removed. That tier is the target of the first-order cores' 43k proof lines and of IxVM-A's
-  refinement, so a full re-base breaks both.
-- **A full re-base must rebuild the first-order cores** (16.6k executed, 43k proof lines):
-  upstream's checker uses closures and a monad and cannot be compiled into the circuit.
-- The merge-forward already deletes 171 of the 282 files (70k lines) plus the 42
-  modeled-route files (20k).
-- Risks of the merge-forward: the 2026-10-04 route is an early version that upstream changed
-  in 125 later commits; the recursor-rule comparison fix must be forward-ported by hand; the
-  new proofs may not supply the fourteen model laws IxCK's other proofs use.
-- The annotation-free checker is not in the merge-forward. It comes only with the later
-  ports or the full re-base.
-- `IxCK/Kernel/NOTICE` has stale file counts.
-
-Study's recommendation: merge forward to `7efab414`, then decide again. Its first step is
-an experiment that implements nothing: build unmodified upstream at `7efab414` and at HEAD
-in scratch and run both on v4.34.1 exports of `Init`, `Std` and the nested corpus, recording
-verdicts against `ixck` and Lean, cost per block, build time and memory. Those are two cold
-builds and need the owner's agreement.
-
-What would change that recommendation: Ix moving to v4.37 anyway; IxVM-A leaving the tree;
-the counter experiment showing annotations are over a quarter of circuit steps; the
-2026-10-04 route declining honest blocks.
-
-**IxCK-native designs (`D11-ixck-native-ideas.md`; read only; every size an estimate;
-proof bodies, the verifier sources and the other cores were not read).**
-
-*Inductives: a two-rung ladder in IxCK's own code.*
-
-| | Rung 1 | Rung 2 |
+| Today | 0.5 | Notes |
 |---|---|---|
-| What the checker does | on the modeled route: compute Lean's auxiliary list in Lean's order, check positivity and universes on the flattened family, generate the recursor family, compare the input's syntactically | the same, plus projection tables; no model is read |
-| Model advice | still supplied, but can only cause a reject | gone: channel 7, the model generator and `Modeled.lean` are deleted |
-| Executed lines | about 1.0 to 1.7k | none beyond rung 1 |
-| Proof | 0.3 to 0.6k lines | extends IxCK's own native fixpoint theory: mutual blocks as one family over a tagged index (8 to 15k), a new cover invariant (2 to 4k), nested blocks by Lean's auxiliary translation (10 to 20k); deletes about 30k lines of modeled proof |
-| Circuit | modeled blocks an estimated 3 to 15% slower | expected cheaper than today: the advice already contains a native check of an equivalent family |
-| Effort | 3 to 5 weeks | months |
-| Replaces in W1 | S3 | D6, the dual reading, the adapter, and several of P1, P2, P5 |
+| Modeled route: prover-supplied models on channel 7, model generator, universe remap, auxiliary keys, projection rewrite | One checked inductive route, with gate G | D13, R30 |
+| Native route for single blocks, a second positivity implementation | The same one route, subject to a circuit measurement at one block | D13 §6 |
+| Full normalisation under projections in every core | One cheap flag in host, `Silent`, `CoreFast`, `CoreFinal` | D15; host port reviewed in R29 |
+| Host budgets 100,000, circuit budgets 2^62 − 1 | Loop budgets aligned; overall `checkFuel` kept separate | D15 §4 |
+| Binder annotations and certificates | Removed only on a measured win (K4) | D14 |
+| Over-acceptances against Lean, unnamed | Closed, or named in `docs/claims.md` with a fixture | R31 §0, R30 §1 |
+| `IxCK/Kernel/X86/`, `tools/ixck-x86/` | Removed: no consumer | D15 §5 |
 
-- With one rotation at the end, rung 1's slowdown never ships if rung 2 lands first.
-- Rung 2 must be decided before S5, S6, S7 and before any W1 proof step.
-- The definitional-equality comparison of recursor types is on the native route too
-  (`NativeInstall.lean:498`), so that candidate over-acceptance is not confined to modeled
-  blocks.
-- The local lean4 clone is at master, not v4.34.1, and its large-elimination rule already
-  differs. Every Lean rule cited in this plan must be re-read at the pinned tag.
+#### Facts this section rests on
 
-*Annotations.* One use does skip work: the annotation is read as a checked sort summary
-that decides proof irrelevance without inference (`Env/FinalEnv.lean:395-467`, used at
-`CoreFinal.lean:1033-1036`). Everything else (beta, iota and infer-only certificates, lambda
-honesty fallbacks, the annotation pass) is cost that only IxCK's two-regime model needs.
-Recommended: keep in 0.5; let the counters choose between dropping only the certificates
-and full removal; do not add a new unverified hint.
+Checked in the code or the upstream history while writing this revision:
 
-*Other ideas.*
+- `8afe1815c` is seven commits after `445b9cf4a`; both are ancestors of `7efab414`; all are on
+  Lean v4.33.0. `8afe1815c` touches 27 lines of the inductive proof.
+- The host projection port (`cheap-proj`, 42 files, based on `ed26ff03`) shares no file with
+  this branch.
+- `CoreFinal`'s `.proj` arm fully normalises the scrutinee (`Checker/CoreFinal.lean:1233-1241`)
+  and, when stuck, returns the reduced scrutinee (`:1254`); the host returns the original
+  (`Core.lean:1197-1200`).
+- `CoreFinal` is proved bit-for-bit equal to `CoreFast` (`Verify/CoreFinal.lean`, header), so
+  the two change together. No theorem ties either to the host core.
+- Lean v4.34.1 runs proof irrelevance after the cheap head normalisation
+  (`type_checker.cpp:1194-1203`).
+- The Lean-to-Ixon compiler keeps Lean's member and constructor order and never merges members
+  (`Ix/CompileM.lean:1415-1431`). Canonical reordering is in the Ix language frontend
+  (`Ix/Frontend/CanonBlock.lean`).
+- IxCK's `Rules.Red` has constructors upstream's lacks (`appArg`, `deltaThm`, `eqProof`,
+  `defEqClosed`, and others; `Rules/Rel.lean:229-295`).
+- Upstream's one `0 = 1` fix on the uniform route (`2ee12c467`) is in `7efab414`. Its later
+  recursor comparisons (#386, #431, #645) are not.
+- Host cost of the projection port, `ix check kernel` on Init+Std, two runs each on a
+  saturated machine: 383 s and 376 s CPU before, 384 s and 401 s after; verdicts identical
+  (117,689 of 117,689).
+- The cached host kernel stops at 100,000 steps (`Core.lean` `checkFuel`, `defeqLoopFuel`,
+  `whnfLoopFuel`); the circuit cores pass 2^62 − 1 (`Checker/CoreHelpers.lean:24`).
 
-- Cheap projections: only projection-headed terms take the new path, so the common case
-  runs the same calls as today; one view covers `.proj` and D6's projection functions.
-- Levels: one total function can replace six copies. IxCK is already wider than Lean
-  v4.34.1 here, and a strictly Lean-faithful comparison is not well defined on Ixon,
-  because compilation canonicalises levels.
-- Conformance battery: `Ix.LeanExport` already reads upstream's 683 fixtures. It needs a
-  driver and Lean v4.34.1's verdict for each.
+From the reviews, by their own reading or measurement:
 
-*Order proposed.* Measurements and the battery in report-only mode; rung 1 as the new S3,
-with the two native-route fixes; decide rung 2; step savers, levels and cheap projections;
-the specification module at the start of the proof phase; annotations after 0.5.
+- No upstream fix since the fork closes an accepted `False` in code IxCK carries (R31 §1.1).
+- Modeled-route blocks: 3 of 871 in Init+Std and 51 of 6,133 in Mathlib; 552,670 of Mathlib's
+  661,304 definition records reach one transitively. The three "is modeled" predicates agree
+  on every honest block (E2, measured from `.ixe` files by a standalone reader).
+- The host port matches upstream definition for definition, keeps every IxCK certificate, and
+  leaves the capstone statements and their axioms unchanged (R29).
+- The circuit-specific projection design in D11 §3 does not cover a projection function
+  applied to an argument, which unfolds to a lambda-headed term (D15 §1).
+- Upstream's installer at `7efab414` never reads the input's recursor rules, compares recursor
+  types up to definitional equality, and takes the auxiliary types of a nested block from
+  the input's own motives (R30 §2).
 
-**Attack on D11 (`R28-attack-D11.md`; read only). Verdict: needs revision.**
+#### Stages
 
-Blockers:
+Each stage ends with the tree building, no `sorry`, and its gates green or red for a stated
+reason (pins). K2 and K3 are independent at the proof level and can run in parallel. K4
+follows K3. IxVM-A's part of each stage is in the next subsection.
 
-- **Lean's order is not the order of honest Ixon blocks.** The Ix compiler reorders
-  constructors and mutual members canonically, merges identical mutual members and rewrites
-  the recursors to match (`Ix/Frontend/CanonBlock.lean:1-14`,
-  `Ix/KernelFidelity/Reader.lean:822-826`). IxCK's own frontend records that honest
-  auxiliary motives arrive out of discovery order, which is why it compares them as a set
-  today. Rung 1 as written rejects honest input. Fix: compare the auxiliary motives as a
-  permutation of the set Lean's rule derives, then generate in the input's motive order and
-  stored constructor order, and compare syntactically.
-- **Rung 1 alone does not close the C1 class.** C1 worked through the reference renaming and
-  universe remap in the wire reader, which rung 1 leaves unchanged. The original input is
-  stopped today only by the level guard already on the branch. Rung 1 is reject-only only
-  together with the dual reading (S6), or with a lemma that an auxiliary-key copy of a
-  record means the same as its plain reading.
+**K0. Gates and measurements (no kernel change).**
 
-Must-fix:
+1. Statement lock: a specification-only module with the capstones, a fence on its closure,
+   its hash in the ledger (R31 item 7).
+2. Conformance battery, report-only: upstream's 683 fixtures, each with Lean v4.34.1's
+   verdict; 509 load as written (R31 item 10).
+3. Name today's supersets in `docs/claims.md`, each with a fixture (R31 item 5).
+4. Step counters on a counting copy of `CoreFinal`, on an Init shard: share of steps in the
+   annotation pass, each certificate, the proof-irrelevance fast path and its fallbacks;
+   projection normalisations; terms normalised in both projection modes (D14 §3, D15 §1).
+5. The order scan (D11's C3): are honest auxiliary motives in Lean's discovery order.
+6. The one-week go/no-go experiment for the inductive port (D13 §7.3).
+7. `AGENTS.md` additions: malformed is not empty; every departure from Lean cites the Lean
+   source line and lands with a fixture; a no-local-paths gate (R31 items 8, 11, 12).
+8. The experiments E1 left unrun.
 
-1. Rung 1 omits most of Lean's inductive checks: matching parameter telescopes and result
-   levels across members, constructor parameters and return types, and pins on record
-   fields the kernel ignores today (the K flag, motive and minor counts, constructor index).
-2. Syntactic comparison works only if the generator applies Ixon's level normalisation to
-   every level it produces and its normal forms match the compiler's.
-3. The native route already accepts more than Lean: on
-   `T | mk : (fun _ => T) (Option T) → T` it accepts a forged one-recursor family where Lean
-   builds two. By reading; needs a fixture.
-4. Keeping the native route beside a general installer is two copies of one decision.
-5. Rung 2 does not close rows 12, 16 or 22, nor R22's B1 and B3.
-6. Shipping rung 1's slowdown needs the owner to override the no-slowdown constraint.
+Items 2, 4, 5, 6 and 8 need a cold build of IxCK and IxCCAiur.
 
-Other results:
+**K1. Host projection port, and the x86 removal.**
 
-- **Annotation fast path: sound today as far as reading shows.** Every owned declaration is
-  fully inferred after annotation, and that inference validates every binder datum; binder
-  data is part of the hashed record. Two residuals: assumed unannotated roots are sound only
-  relative to the base, and "both are proofs" is answered without a common-type check where
-  Lean returns false (no reachable verdict change found).
-- **Levels:** semantically harmless; one concrete divergence, `Sort (imax 1 0)` used as a
-  proposition.
-- **Rung 2 is cheaper in the circuit:** well supported. Today's modeled block already
-  type-checks its recursors and also checks every model.
-- **Rung 2's proof is larger than D11 said:** 35 to 65k lines, 4 to 8 months. The native
-  theory has one family variable and one index telescope throughout; the cover invariant
-  must be proved for every install route and the basis types.
+- Remove `IxCK/Kernel/X86.lean`, `IxCK/Kernel/X86/` and `tools/ixck-x86/` (11 files, 5,257
+  lines, commit `a89e4e41`; no reference from any other tracked file).
+- Land the port with R29's fixes: restore upstream's `proj_lazy_struct` text; regenerate the
+  six pins and manifests by their documented commands; update `Schedule.lean`'s reference to
+  `defeqLoop`; run `lake test`, kernel replay, warnings-as-errors and the hygiene gates; add
+  the two missing tests.
+- Add the loop-budget change with its `@[noinline]` companion.
 
-**Pinned Lean sources.** The local lean4 clone has no v4.34.1 tag. The kernel sources at
-the tag are now in `lean-v4.34.1-kernel/` (`inductive.cpp`, `type_checker.cpp`, `level.cpp`
-and headers). Checked there: `check_uniform_ind_occs` exists at the tag, and the
-one-constructor large-elimination rule is the per-field rule (`inductive.cpp:522-580`), so
-the `Foo (α : Sort u) : Sort u` candidate stands against the pinned version. The tag's
-`inductive.cpp` differs from master in about 200 lines.
+**K2. Projections in the circuit cores.**
+
+1. A stuck projection returns its input in `CoreFast` and `CoreFinal` (about 12 executed
+   lines, 100 to 300 proof lines; R31 item 4). Prerequisite of step 2.
+2. The cheap flag through head normalisation in both cores, same semantics as the host
+   (about 0.5k executed lines, 1.3k to 2.3k proof lines; D15 §3).
+3. Measure against K0's counters. If slower, set the flag from the memoised has-projection
+   bit in every core at once (D15 §1).
+4. `docs/claims.md`: host and circuit share one strategy.
+
+**K3. One inductive route.** Conditional on K0 item 6.
+
+1. Bottom layers taken as text from `7efab414`: `SetTheory/Derive/LfpTuple`, `SetModel`,
+   `Semantics/Tower`, `Semantics/Inductives`, the `lfpTuple` basis constant.
+2. `Judgements.whnf`, and the block record restated over `Judgements` with the run's own
+   normal-form table carried in it (D13 §1.3, §2).
+3. The installer, with gate G (R30 §1):
+   - every Ixon record field pinned, the K flag included;
+   - Lean's uniform-occurrence check on the declared type, before `let` is inlined;
+   - Lean's syntactic list of auxiliary types, compared with the input's;
+   - each recursive field calling the class Lean's encoding gives it;
+   - Lean's elimination rule in both directions;
+   - recursors compared syntactically with the generated ones, report-only first;
+   - exactly one recursor per class;
+   - structure eta gated on the raw `is_rec`; parameters of a definition-headed former read
+     syntactically (R31 items 1 to 3);
+   - the executed member-freeness scan (D13 §1.3).
+4. The first-order twin of the installer, its equality proof and the rules-tier inversion.
+5. Measure one single block in the circuit. If not slower, route single blocks through the
+   same installer and delete the native pair (about 45k lines).
+6. Delete the modeled route, channel 7, the model generator, the universe remap, the
+   auxiliary keys and the projection rewrite.
+7. Outside the kernel, first: the Ix frontend's K-flag rule (R30 G1).
+
+Size: about 101k lines imported; 26k to 48k authored or changed (D13 §7.1).
+
+**K4. Annotation-free checker.** Conditional. It goes ahead only if both hold:
+
+- **Performance:** K0 item 4's counters, on IxVM-C and on IxVM-A, show fewer steps with the
+  certificates and the annotation pass removed than are added by inference at lambda
+  congruence and eta and by the weaker proof-irrelevance fast path.
+- **Soundness:** it removes prover freedom or trusted mechanism the proofs otherwise carry
+  (the pre-annotation advice, the certificates, the two-regime model), and no accept path
+  loses its theorem at any stage, IxVM-A's included.
+
+No hole is known in the annotated checker today (R28; R31 §1.1), so the soundness case is
+fewer mechanisms, not a fix. If either condition fails, 0.5 ships annotated and K3's proofs
+are not reworked.
+
+If it goes ahead, staged as upstream did: model and rules lanes with the annotated checker
+unchanged; one switch in which the model, the lambda rule and every core copy change
+together; deletions; wire and compile cleanup. Size: executed +2.5k to +5k and −6k to −11k;
+proof +55k to +90k and −60k to −95k across IxCK, IxCCAiur and IxCC, of which 15k to 17k is
+rework of K3's proofs (D14 §5, D13 §7.1); IxVM-A is on top.
+
+**K5. Capstones on frozen code.** The main theorem restated over the decoded input records;
+the leaf fidelity capstone (W1); the statement lock and the conformance battery switched to
+enforcing; non-vacuity over the decoded input and a byte-level "a stream proving `False` is
+rejected" corollary (R31 item 9).
+
+**K6. One rotation.** `ixvm-c`, `aggregation-c`, `ixvm-a`, `aggregation-a`, the closure and
+refinement manifests, the IxCC ledger. If K4 changes compiled binder data, every constant
+with a binder gets a new content address, so existing `.ixe` files, claims and proofs are
+regenerated once.
+
+#### IxVM-A (owner: stays, fully proved; scoped in D16)
+
+IxVM-A proves against IxCK's rules tier, not its cores: no file of `IxVM_A` or
+`IxVM_A_Refinement` references `CoreFast` or `CoreFinal`. 284 of its files (249k lines,
+measured) depend on records K3 changes.
+
+- **What it already has.** It takes models as advice today, but it also runs and proves a
+  reconstruction: recursors generated over the flattened family and compared syntactically
+  with the stored ones (`KernelCheck.lean:2740-2866`), auxiliary members derived, Lean's K and
+  large-elimination rules. Eighteen proof files (25.8k lines) mirror that function by
+  function.
+- **What it lacks.** Positivity and universe checks on the auxiliary members, and gate G's
+  checks for uniform occurrences, Lean's auxiliary order, two-way elimination and record
+  pins.
+- **A superset of Lean today.** A bad block is rejected only when no model exists
+  (`MustReject.lean:181`). Every existing must-reject fixture is inconsistent, so none
+  exercises a block that has a model but that Lean rejects.
+- **Plan.** Move IxVM-A onto the checked route by reusing its reconstruction, add the missing
+  checks, and delete its model advice. The alternative, keeping models as advice, costs 15k
+  to 35k new proof lines but keeps about 22k lines of IxCK's modeled-route proofs alive for
+  one consumer and still needs every gate G check.
+
+| Part | Removed | Added or changed |
+|---|---|---|
+| Executed Aiur | 1.5k to 1.9k lines (1,832 measured for the advice-only functions) | 0.4k to 1.0k |
+| IxVM-A proofs | 80k to 120k (134 advice-only files, 104k lines measured) | 45k to 95k |
+| IxCK | none | 2k to 6k, so a native-route run counts as a block-record run and IxVM-A's 108 native-route files keep their target |
+
+- **K2** needs no IxVM-A change.
+- **K3:** IxVM-A's port starts after K3 step 2 (the restated block record), runs in parallel
+  with K3 steps 3 to 6 and with K2, and must land before K3 step 6 deletes the modeled
+  route.
+- **K4** adds 20k to 60k proof lines and 0.3k to 0.8k executed lines for IxVM-A. K4 must be
+  decided before IxVM-A's K3 port starts, or that port is done twice (10k to 25k more).
+- **K0 additions:** two fixtures that have a model but that Lean rejects, pinned report-only;
+  a report-only comparison of IxVM-A's auxiliary order with Lean's over Init and Std.
+- **Differential gate** between IxVM-A and IxVM-C on every fixture store (W1 S0).
+
+**Bootstrapping trust in IxCC with IxVM-A: possible after 0.5, not in it** (D16 §6). The
+idea: an IxVM-A proof that the environment containing IxCCAiur's correctness theorems
+type-checks, so that trust in IxVM-C's compile chain no longer rests on a developer's Lean
+run. It needs IxVM-A to check an environment of roughly 0.3M to 1.5M constants. What stops
+it today: IxCC's own types are nested; the cost is 100 to 1,000 times the largest measured
+run; the aggregation assumption is unproved (W8); many proofs use `decide +kernel`, and
+every root must be audited for `native_decide` and user axioms. It would show that
+environment has a set model. It would not remove the program-to-key links (W7), statement
+faithfulness, or the gap between "has a model" and "true".
+
+#### Risks
+
+1. IxCK's rules tier is not a model of `whnf`, so three syntactic facts upstream's inductive
+   proof uses do not hold where the circuits consume it: two runs agree; reduction
+   introduces no constant of the block being checked; a reduct is well scoped. The fix
+   (carry the run's table in the record, one executed scan per constructor) is a design,
+   not yet tried. K0 item 6 decides it.
+2. The annotation-free checker may slow the circuits. K0 item 4 decides it.
+3. About 32k lines of first-order-core proofs, and proofs in IxCCAiur and IxCC, have no
+   upstream counterpart under K4.
+4. The syntactic recursor comparison may reject honest input; hence report-only first.
+5. Scale: without K4 and before IxVM-A, 28k to 51k lines authored or changed on about 101k
+   imported; K4 adds 55k to 90k. `D10` put "every selected port" at 7 to 11 months at an
+   unmeasured rate.
+
+#### Corrections to earlier notes
+
+- Revision 3's W9 and R25 §1.1: Lean v4.34.1 runs proof irrelevance after the cheap
+  normalisation, not before.
+- Revision 3's W9 and R28 B1: the shipped compiler keeps Lean's order. The blocker applies to
+  the Ix frontend and to legacy artifacts only.
+- R28: Lean's cheap path does not cover recursor majors (D15).
+- R27 §2A: #349's counterexample is against an upstream prototype, not the annotated
+  checker.
+- Revision 3 said the Lean v4.34.1 kernel sources are in `lean-v4.34.1-kernel/`. They are not
+  in the tree; the reviews read the `v4.34.1` tag of a lean4 clone.
+- R25 E1 is right and `con-leche-port.md` was wrong: upstream had the beta certificate at
+  `8afe1815c`. The copy in this directory is updated.
+- D12's port source `445b9cf4a` is replaced by `7efab414`. Its run-lemma count (67) does not
+  reproduce; D13's recorded rule gives 84.
+- Decision 15's experiment is answered on the host: the port makes the failing declaration
+  check (reproduction closure, 148,470 of 148,470). Its circuit cost is K2 step 3.
 
 ### Residual checklist
 
@@ -1050,6 +1060,12 @@ change.
 
 Two rotations at least are unavoidable: the ELFs embed the rotated keys.
 
+**Kernel stages (W9) in this order.** K0 is part of M0. K1 changes the host kernel only: the
+closure manifests and the IxCC ledger are regenerated, no circuit key changes. K2, K3 and K4
+are M2 changes that arrive with their proofs, because they are ports of proved code; each
+leaves the `ixvm-c` and `ixvm-a` pin gates red until K6. K5 is part of M3. K6 is rotation A1,
+now including `ixvm-a` and `aggregation-a`.
+
 ## 7. Pins and rotations
 
 Rotations are long, memory-heavy runs and were not attempted on the machine this plan was
@@ -1061,7 +1077,9 @@ or bypassed.
 | `ixvm-c`, `tools/ixvm-c.pin.json`, closure manifests, binder tables | C1 fix (already), copy deletion, every W1 circuit step | `Scripts/CheckFormalKeys.lean --update` on a large-memory runner |
 | `aggregation-c` | Every `ixvm-c` rotation: the `ixvm-c` key is baked into its circuit and tables (external). The one-hop `compiled-trace-v1` key and the first hop pin do not rotate | same |
 | IxCC trust ledger | W1 kernel steps | `check-trusted-externs --record`, reviewed |
-| `ixvm-a`, `aggregation-a`, refinement manifests | W1 S8 | same key update |
+| `ixvm-a`, `aggregation-a`, refinement manifests | W1 S8; W9 K3 and K4 (IxVM-A moves to the checked route) | same key update |
+| Closure manifests (IxCK, compile-correct, `ixvm-c`, compiled-ixvm-e2e), `Audit/Roots` counts, IxCC ledger hashes | W9 K1 (host projection port), then every kernel stage | their documented regeneration commands (R29 F1); never by hand |
+| Content addresses of compiled constants | W9 K4, only if compiled binder data changes | recompile every `.ixe`; regenerate claims and proofs |
 | Hop keys, terminal keys, shrinker lines | M1, and `aggregation-c` if its key changes | `Scripts/BuildEp1Tiling2Bundle.sh --update-pins` (hours) |
 | EP1 claim ELF digests, Route D pins | W3, after rotation A | CI job |
 | Honest proofs for non-vacuity witnesses | rotation A | proving runs, heavy |
@@ -1069,7 +1087,38 @@ or bypassed.
 ## 8. Decisions needed from the owner
 
 Each has a recommendation. The external review's suggested answers are noted where they
-differ from, or add to, this session's. None of these is decided.
+differ from, or add to, this session's.
+
+**Decided by the owner in revision 4 (2026-12-17).**
+
+- Decision 4: IxVM-A stays in release, fully proved. This overrides the recommendation
+  below and removes IxVM-A from decision 2's "everything else under `ix dev`".
+- Decisions 9, 10 and 16: superseded. There is one checked inductive route and no model
+  advice, in both verifiers (W9 K3).
+- Decision 14: no merge, no re-base (already decided).
+- Decision 15: answered for the host; the circuit cost is measured in K2.
+- Decision 17: annotations are removed only on a measured win for both soundness and
+  performance (W9 K4).
+- The kernel is fixed once for 0.5; the x86 checker is removed.
+
+**New open decisions from revision 4.**
+
+- 20. **One inductive route.** Send single blocks through the new installer too and delete
+  the native route (about 45k lines), if the single-block circuit measurement holds.
+  Recommended: yes; otherwise positivity is implemented twice.
+- 21. **Other producers.** Whether the 0.5 verifiers must accept inductive blocks not
+  produced by the Lean-to-Ixon compiler: old `.ixe` files from the retired Rust compiler
+  (records carrying `Named.original`), and blocks from the Ix language frontend, which orders
+  members canonically and has its own K-flag rule. Recommended: refuse the legacy records;
+  fix the frontend's K rule and check its blocks in their stored order.
+- 22. **Compiled binder data, only if K4 goes ahead.** Keep the bytes (a new compile-side
+  annotator, since the kernel's annotation pass is deleted) or let them change, which changes
+  the content address of every constant with a binder and so invalidates existing `.ixe`
+  files, claims and proofs once. Recommended: decide with K4.
+- 23. **K4 itself**, from K0's counters. It must be decided before IxVM-A's part of K3
+  starts.
+
+Decisions 1 to 3, 5 to 8, 11 to 13, 18 and 19 are still open as written below.
 
 1. **Named assumptions** (section 1). Recommended: accept the list in section 1, with
    `ChildExtractionAfter` named and `AcceptedSound` proved. Remove the Rust BLAKE3
@@ -1097,8 +1146,9 @@ differ from, or add to, this session's. None of these is decided.
    - kept in release and fixed (this session's earlier lean). This needs an acceptance
      theorem that does not exist on either backend today.
 
-   Recommended: the first, given that the owner's concern was IxVM-C being weaker than
-   IxVM-A, which the differential gate addresses either way.
+   Recommended in revision 3: the first, given that the owner's concern was IxVM-C being
+   weaker than IxVM-A, which the differential gate addresses either way.
+   **Decided by the owner (2026-12-17): the second.** IxVM-A stays, fully proved (W9, D16).
 5. **Native Int, BitVec, String shortcuts.** Recommended: decide from the measurement (Nat
    natives kept on). Disable if the slowdown is under about 2x and within the record
    ceiling; otherwise keep them and prove the seam.
@@ -1199,7 +1249,13 @@ Settled by evidence, unless the owner objects: `CheckEnv` containment is enforce
 - **Hardest work:** executed positivity and canonical-recursor checks; builder unification
   with install determinism; projection-function proofs for mutual blocks; the aggregate
   proof when two leaves own one block.
-- **Designs not yet settled:** D8 is under attack (R22). Nothing in W1 is implemented.
+- **Designs not yet settled:** D8 was sent back by R22; its modeled-route parts are superseded
+  by W9. Nothing in W1 is implemented.
+- **Kernel (W9).** Upstream's inductive proof may not transfer to IxCK's wider rules tier
+  without the untried table-in-the-record design; the annotation-free checker may slow the
+  circuits; IxVM-A's retarget is 45k to 95k proof lines on the same untried design. Scale,
+  all estimates: K2 and K3, 28k to 51k lines authored or changed on about 101k imported;
+  IxVM-A, 45k to 95k; K4 if taken, 55k to 90k plus 20k to 60k for IxVM-A.
 - **Read but not executed:** the projection-rewrite divergence, the owner and assumer
   divergence, the join-shape gap, IxVM-A's `CheckEnv` behaviour, and every external-review
   claim not yet confirmed by R23.
@@ -1217,7 +1273,7 @@ Settled by evidence, unless the owner objects: `CheckEnv` containment is enforce
 | `R16-review-mode03.md` | Do the other contributor's fixes close the findings in executed, verified code? | done; folded into W3, W4, W5 |
 | `R17-plan-coverage.md` | What does this plan miss? | done; produced W6, W7, the two rotations |
 | `R18-attack-D7.md` | Can the merged convergence plan be broken? | done; four blockers in the target theorem, eight must-fixes (W1) |
-| `R22-attack-D8.md` | Can the revised design (D8) be broken: statements, new executed checks, step order, design choices? Also checks W1 rows 19 to 22 | running |
+| `R22-attack-D8.md` | Can the revised design (D8) be broken: statements, new executed checks, step order, design choices? Also checks W1 rows 19 to 22 | done; needs another revision; its modeled-route findings are superseded by W9 K3 |
 | `R23-verify-external-review.md` | Are the external review's code claims true; what is the conflict surface with `sb/ixcc-unify`? | done; corrections applied throughout |
 | `R24-recursion-assumption.md` | Is the recursion assumption vacuous; what do aggregated and shrunk capstones really give? | done; vacuous as used (W8) |
 | `D9-verifier-generated-models.md` | Who should produce models, at what circuit cost? | done; IxVM-A-style adapter recommended (W1) |
@@ -1227,7 +1283,15 @@ Settled by evidence, unless the owner objects: `CheckEnv` containment is enforce
 | `D10-con-leche-rebase-sizing.md` | Port onto IxCK or re-base on upstream: which is cheaper and safer? | done; its merge-forward recommendation is rejected by the owner (W9) |
 | `D11-ixck-native-ideas.md` | Which upstream ideas are worth taking, restated as IxCK-native changes designed for Aiur? | done; two-rung inductive ladder, keep annotations for 0.5 (W9) |
 | `R28-attack-D11.md` | Does the ladder hold up? | done; needs revision: two blockers, rung 2 proof 4 to 8 months (W9) |
-| `D12-rung2-proof-transfer.md` | Can upstream's model-existence proof be ported? | interim; port recommended, 25 to 47k lines changed on about 101k imported (section 0) |
+| `D12-rung2-proof-transfer.md` | Can upstream's model-existence proof be ported? | interim; completed by D13 |
+| `D13-rung2-transfer-completion.md` | D12's open items: run lemmas, `Judgements.whnf`, source snapshot, later fixes, one route or two | done; go with conditions, port from `7efab414`, 26 to 48k lines authored or changed (W9 K3) |
+| `R29-host-port-review.md` | Is the host cheap-projection port mergeable? | done; sound and faithful, six findings to fix, pins to regenerate (W9 K1) |
+| `R30-uniform-installer-vs-lean.md` | What must IxCK add to upstream's installer so it never accepts more than Lean v4.34.1? | done; gate G, seven checks; corrects R28 B1 (W9 K3) |
+| `R31-upstream-sweep.md` | Every other upstream change since the fork worth taking for soundness or performance | done; no accepted `False` carried; twelve items for 0.5 (W9) |
+| `D14-annotation-free-scoping.md` | Size, order and staging of removing binder annotations | done; after the inductive route; conditional on counters (W9 K4) |
+| `D15-projections-all-cores.md` | One projection strategy and one budget for every core | done; one cheap flag everywhere (W9 K2) |
+| `D16-ixvm-a-scoping.md` | IxVM-A as a fully proved route under the kernel plan; bootstrapping IxCC | done; reuse its reconstruction, delete its advice (W9) |
+| `E2-block-census.md` | How many inductive blocks fall in each class | done; 3 of 871 and 51 of 6,133 on the modeled route |
 | `E1-experiments.md` | Experiments on the current code: positive fixture, mutations, both drivers, regressions, host scans, timing | stopped early; results in section 0 |
 | `R19-offline-facts.md` | Which capstone hypotheses are facts about pinned artifacts, and how can each become a theorem or an executed check? | done; 21 groups, folded into W7 |
 | `R20-accept-surface.md` | Exhaustive inventory of accept paths across every command and flag | done; 84 paths, folded into W6 and W5 |
@@ -1267,3 +1331,6 @@ All in this directory.
 | `R13` to `R18` | The review wave in section 10 |
 | `I2`, `I4`, `I5` | Experiments and the deletion inventory |
 | `W1-agent-rules.md` | Survey of agent rules in other Lean repositories |
+| `D9` to `D12`, `R19` to `R28`, `E1` | The second review wave and the first con-leche studies (section 10) |
+| `D13` to `D16`, `R29` to `R31`, `E2` | The revision 4 reviews behind W9 |
+| `con-leche-port.md` | The handoff document for the host projection port (W9 K1); R25 and R29 review it |
