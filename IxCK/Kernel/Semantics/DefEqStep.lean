@@ -19,8 +19,8 @@ grading `DeqS` uses and for the same reason: `symm`, `trans` and the
 binder congruences are one-liners only if no `WellDenoted` has to cross a
 `DefEq`.  Breaking that grading would immediately re-break them.
 
-`defeqStep`'s seventh block (structural congruence) is seventeen cases;
-Tier A is the fifteen that are pure interpretation algebra.  The two
+The structural arms of the definitional-equality body (`quickDefEq`,
+`defeqStuck`) are many cases; Tier A is the fifteen that are pure interpretation algebra.  The two
 that are not — the capability rescues (`structEta`, `structUnit`,
 `pairEta`) and the literal acceleration — are Tier C and Tier B
 respectively, and appear here only as names.

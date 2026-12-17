@@ -591,7 +591,7 @@ def runOne (name : String) (n : Nat) : IO String := do
     let (_, e) := nestedChain (if name == "nested0" then 0 else 3) n
     let core := _root_.Ix.Kernel.Cached.coreKnotI .verified
       (_root_.Ix.Kernel.mkFEnv (⟨[]⟩ : _root_.Ix.Kernel.Env .anon)) _root_.Ix.Kernel.checkFuel
-    IO.lazyPure fun _ => match StateT.run (core.whnfCore 0 e) {} with
+    IO.lazyPure fun _ => match StateT.run (core.whnfCore false 0 e) {} with
       | .ok (.lam .., st) => s!"returned the λ, whnfCoreC {st.whnfCoreC.size}"
       | .ok _ => "returned another term"
       | .error err => let (o, reason) := checkOutcome err; s!"error {o}: {reason.take 120}"

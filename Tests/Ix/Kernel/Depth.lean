@@ -2,7 +2,7 @@ import IxCK.Kernel.Admission.Bytes
 
 /-! # Reduction steps and record counts take no native stack (`lake test -- kernel-depth`)
 
-The kernel's reduction loops (`whnfCoreLoopI`, `whnfLoopI`, `defeqLoopI`)
+The kernel's reduction loops (`whnfCoreLoopI`, `whnfLoopI`, `lazyDeltaReductionI`)
 used to keep two to three native frames per step, and the recursions over
 the number of records (the index build `mkFEnvGo`, the certified entry's
 whole-unit check `unitsGo`, the host's record loop `checkLoopWith`) one or two

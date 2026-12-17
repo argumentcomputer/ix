@@ -846,11 +846,6 @@ theorem isCtorAppC_spec' {env : Env md} {e : Expr md} {ex : Expr md}
     isCtorAppC (mkFEnv env) e = isCtorApp env ex := by
   rw [isCtorAppC_spec, h]
 
-/-- `Expr.quickPair` transported along the value equations. -/
-theorem quickPair_spec' {a b : Expr md} {ax bx : Expr md}
-    (ha : a = ax) (hb : b = bx) : Expr.quickPair a b = Expr.quickPair ax bx := by
-  rw [ha, hb]
-
 /-- The eta constructor-shape gate agrees with the spec's `etaCtorShape`
 (`Expr = Expr`; only the environment lookup differs). -/
 theorem etaCtorShapeC_spec' {env : Env md} {e : Expr md} {ex : Expr md}

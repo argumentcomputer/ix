@@ -18,7 +18,12 @@ ae0c0c4e4ce6a0081648aff03fe9c39d002c4526, except seven taken at revision
 3ca9e2fe749a51cba4c6e3527aeecba074c29316 (upstream task #323):
 Cached/CoreC.lean, Core.lean, Verify/BetaSpine.lean,
 Verify/Cached/DiscC4.lean, Verify/InferLeaves.lean, Verify/InferLemmas.lean
-and Verify/Rules/RedBridge.lean.
+and Verify/Rules/RedBridge.lean. The cheap-projection head normalization
+and the definitional-equality procedure that follows the official kernel's
+is_def_eq_core are taken from revision
+8afe1815cbc49ccc69dc3a16e1677cb4a5a45599 and adapted to the moded types and
+Ix's certificates: Core.lean, Cached/CoreC.lean, Cached/StateC.lean and the
+Verify/ files that revision changes.
 
 Outside this directory, at the first revision: Tests/Ix/Kernel/Axioms.lean
 is derived from con-leche's tests/ConLecheTests/Axioms.lean and modified;
@@ -102,12 +107,12 @@ departures include:
     use Level.isZero (proved equal to isEquiv l .zero == some true by
     Level.isEquiv_zero_beq_true).
   * Native stack per step and per record (2026-11): Cached/CoreC.lean runs
-    whnfCoreLoopI, whnfLoopI and defeqLoopI, through three proved @[csimp]
-    theorems (whnfCoreLoopI_eq_whnfCoreLoopFast, whnfLoopI_eq_whnfLoopFast,
-    defeqLoopI_eq_defeqLoopFast), as loops over a twin of the step that
-    returns its tail call of the continuation instead of making it
-    (whnfCoreStepR, whnfAppR, betaPeelR, whnfStepR, defeqStepR; each step
-    proved to factor through its twin); FEnv.lean runs mkFEnvGo
+    whnfCoreLoopI and whnfLoopI, through two proved @[csimp] theorems
+    (whnfCoreLoopI_eq_whnfCoreLoopFast, whnfLoopI_eq_whnfLoopFast), as
+    loops over a twin of the step that returns its tail call of the
+    continuation instead of making it (whnfCoreStepR, whnfAppR, betaPeelR,
+    whnfStepR; each step proved to factor through its twin), and
+    lazyDeltaReductionI is a self tail call; FEnv.lean runs mkFEnvGo
     (mkFEnvGo_eq_mkFEnvGoFast) as a fold over the reversed list and
     Units.lean runs unitsGo (unitsGo_eq_unitsGoFast) with an accumulator.
     The functions themselves are unchanged. The loops called their

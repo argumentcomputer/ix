@@ -712,11 +712,10 @@ def Expr.isBoolTrue : Expr md → Bool
 
 /-- The pairs official's `quick_is_def_eq` decides by itself
 (`type_checker.cpp:770-793`): two sorts, two literals, two `∀`s, two
-`λ`s.  On such a pair `is_def_eq_core` never reaches proof irrelevance,
-so `defeqStep`'s hoisted `propIrrel` is
-additionally gated on `!quickPair`; the arms themselves are the
-structural ones further down (values are `whnfCore`-inert, so nothing
-else happens in between). -/
+`λ`s.  On such a pair `is_def_eq_core` never reaches proof irrelevance.
+The specification core decides these pairs in `quickDefEq` before its
+proof-irrelevance probe; the first-order cores (`Checker/CoreFast.lean`,
+`Checker/CoreFinal.lean`) gate their hoisted probe on `!quickPair`. -/
 def Expr.quickPair : Expr md → Expr md → Bool
   | .sort _, .sort _ => true
   | .lit _, .lit _ => true

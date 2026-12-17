@@ -187,6 +187,12 @@ def cases : List Case := [
   { label := "structure-with-projection", seeds := [seed "Point", seed "Point.x", seed "Point.xMk"],
     expected := .accept },
   { label := "quotient", seeds := [seed "quotLiftMk"], expected := .accept },
+  -- same-slot projections compared by their structures (`cheap_proj`)
+  { label := "projection-cheap-struct", seeds := [seed "ProjCheap.projCheapStruct"],
+    expected := .accept },
+  -- same-slot projections compared by their projected fields
+  { label := "projection-lazy-struct", seeds := [seed "ProjLazy.projLazyStruct"],
+    expected := .accept },
   { label := "nat-literal", seeds := [seed "natLit"], expected := .accept },
   { label := "nat-operation", seeds := [seed "natAdd"], expected := .accept },
   { label := "string-literal", seeds := [seed "strLit"], expected := .accept },

@@ -32,11 +32,11 @@ well-scoped inputs.  Declared here so the per-body walks can
 take it as their induction hypothesis; the knot batch proves it at
 every fuel. -/
 structure SSimC (mode : CheckMode) (env : Env md) (f : Nat) : Prop where
-  whnfCore : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
+  whnfCore : ∀ {c : Bool} {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
     CSOK mode env s₀ → RelC i e → Expr.WScoped d e →
     SimC mode env s₀ (RelEC d)
-      ((coreKnotI mode (mkFEnv env) f).whnfCore d i)
-      ((fueledFns mode env).whnfCore d e)
+      ((coreKnotI mode (mkFEnv env) f).whnfCore c d i)
+      ((fueledFns mode env).whnfCore c d e)
   whnf : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
     CSOK mode env s₀ → RelC i e → Expr.WScoped d e →
     SimC mode env s₀ (RelEC d)
