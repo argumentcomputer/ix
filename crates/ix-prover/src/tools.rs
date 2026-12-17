@@ -467,11 +467,16 @@ fn bind_and_run(
         let demand_attempt =
           run_demand(program, &bound_eager, locator.demand_plan());
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-        let needs_full_retry = match &demand_attempt {
-          Ok((rec, _)) => !rec.output.is_empty(),
-          Err(_) => true,
-        };
-        let (demand_rec, _demand_ran, demand_exec_ms) = if needs_full_retry
+        let hit_frame_depth = demand_attempt
+          .as_ref()
+          .err()
+          .is_some_and(|err| is_demand_frame_depth_error(err));
+        let needs_full_retry = !hit_frame_depth
+          && match &demand_attempt {
+            Ok((rec, _)) => !rec.output.is_empty(),
+            Err(_) => true,
+          };
+        let (demand_attempt, demand_exec_ms) = if needs_full_retry
           && uses_params
           && matches!(leaf, Leaf::Shard(_))
         {
@@ -508,32 +513,51 @@ fn bind_and_run(
           .map_err(bind_error)?;
           static_scope = Some((full_c, full_b));
           let t_full = Instant::now();
-          let (full_rec, full_ran) =
-            run_demand(program, &bound_eager, locator.demand_plan())
-              .map_err(|e| format!("fast demand execution failed: {e}"))?;
+          let full_attempt =
+            run_demand(program, &bound_eager, locator.demand_plan());
           let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
-          (full_rec, full_ran, demand_exec_ms + full_exec_ms)
+          (full_attempt, demand_exec_ms + full_exec_ms)
         } else {
-          let (rec, ran) = demand_attempt
-            .map_err(|e| format!("fast demand execution failed: {e}"))?;
-          (rec, ran, demand_exec_ms)
+          (demand_attempt, demand_exec_ms)
         };
-        if !demand_rec.output.is_empty() {
-          // Never hand a DemandExecution to callers expecting a sound Execution:
-          // run the sound eager execution directly to return its exact record.
-          drop(demand_rec);
-          let (eager_rec, eager_ran) = run(program, &bound_eager)?;
-          bound_eager
-            .report
-            .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
-          return Ok(ExecutedRequest {
-            entry: bound_eager.entry,
-            args: bound_eager.args,
-            report: bound_eager.report,
-            record: eager_rec,
-            ran: eager_ran,
-          });
-        }
+        let demand_rec = match demand_attempt {
+          Ok((rec, _)) if rec.output.is_empty() => rec,
+          Ok((rec, _)) => {
+            // Never hand a DemandExecution to callers expecting a sound Execution:
+            // run the sound eager execution directly to return its exact record.
+            drop(rec);
+            let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+            bound_eager
+              .report
+              .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+            return Ok(ExecutedRequest {
+              entry: bound_eager.entry,
+              args: bound_eager.args,
+              report: bound_eager.report,
+              record: eager_rec,
+              ran: eager_ran,
+            });
+          },
+          Err(err) if is_demand_frame_depth_error(&err) => {
+            eprintln!(
+              "[ix-prover] fast-demand hit frame-depth cap ({err}); falling back to sound eager execution"
+            );
+            let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+            bound_eager
+              .report
+              .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+            return Ok(ExecutedRequest {
+              entry: bound_eager.entry,
+              args: bound_eager.args,
+              report: bound_eager.report,
+              record: eager_rec,
+              ran: eager_ran,
+            });
+          },
+          Err(err) => {
+            return Err(format!("fast demand execution failed: {err}"));
+          },
+        };
         let roles = role_maps();
         let extracted = locator.extract_needed_assumed_demand(
           program.checked().field(),
@@ -1204,6 +1228,10 @@ fn run_demand(
   Ok((record.map_err(|e| e.to_string())?, ran))
 }
 
+fn is_demand_frame_depth_error(err: &str) -> bool {
+  err.contains("demand frame depth limit exceeded")
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1213,5 +1241,13 @@ mod tests {
     assert!(proof_shards(&[]).is_err());
     assert!(ranges(&[1, 2, 3], 1).is_err());
     assert!(ranges(&[], 0).is_err());
+  }
+
+  #[test]
+  fn detects_demand_frame_depth_error() {
+    assert!(is_demand_frame_depth_error(
+      "Prog::f756 at instruction 34: demand frame depth limit exceeded"
+    ));
+    assert!(!is_demand_frame_depth_error("verifier returned a value"));
   }
 }

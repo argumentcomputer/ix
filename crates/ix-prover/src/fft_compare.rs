@@ -66,7 +66,7 @@ const USAGE: &str = "usage: ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa \
   [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... \
   [--shard-range LO..HI] [--sample-stride K] [--drill-shard ID]... \
   [--drill-only] [--drill-block-rss-cap G] [--drill-top N] \
-  [--no-names] [--jobs J] [--assume-binding] [--no-lazy-assumed] \
+  [--no-names] [--jobs J] [--assume-binding|--no-assume-binding] [--no-lazy-assumed] \
   [--no-fast-demand] [--verify-fast-demand] \
   [--lookup-group-policy fft|fri] \
   [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] \
@@ -162,7 +162,7 @@ fn parse_config(
   let mut drill_top = 20usize;
   let mut load_names = true;
   let mut jobs = None;
-  let mut assume_binding = false;
+  let mut assume_binding: Option<bool> = None;
   let mut lazy_assumed = true;
   let mut fast_demand = crate::lazy_assumed::fast_demand_enabled();
   let mut verify_fast_demand =
@@ -275,7 +275,8 @@ fn parse_config(
         }
         jobs = Some(j);
       },
-      "--assume-binding" => assume_binding = true,
+      "--assume-binding" => assume_binding = Some(true),
+      "--no-assume-binding" => assume_binding = Some(false),
       "--no-lazy-assumed" => lazy_assumed = false,
       "--no-fast-demand" => fast_demand = false,
       "--verify-fast-demand" => verify_fast_demand = true,
@@ -340,6 +341,7 @@ fn parse_config(
   if drill_only && drill_shards.is_empty() {
     return Err("--drill-only requires at least one --drill-shard ID".into());
   }
+  let assume_binding = assume_binding.unwrap_or(manifest.is_some());
   let mut iter = pos.into_iter();
   Ok(FftCompareConfig {
     compiled: iter.next().unwrap(),
@@ -4673,6 +4675,46 @@ mod tests {
     .unwrap();
     assert!(cfg_no_fast.lazy_assumed);
     assert!(!cfg_no_fast.fast_demand);
+    assert!(!cfg_no_fast.assume_binding);
+
+    let cfg_manifest_default = parse_config(
+      [
+        "comp.ixa",
+        "hand.ixa",
+        "--ixe",
+        "initstd.ixe",
+        "--manifest",
+        "initstd.ixes",
+      ]
+      .into_iter()
+      .map(str::to_owned),
+    )
+    .unwrap();
+    assert!(cfg_manifest_default.assume_binding);
+
+    let cfg_manifest_opt_out = parse_config(
+      [
+        "comp.ixa",
+        "hand.ixa",
+        "--ixe",
+        "initstd.ixe",
+        "--manifest",
+        "initstd.ixes",
+        "--no-assume-binding",
+      ]
+      .into_iter()
+      .map(str::to_owned),
+    )
+    .unwrap();
+    assert!(!cfg_manifest_opt_out.assume_binding);
+
+    let cfg_single_explicit = parse_config(
+      ["comp.ixa", "hand.ixa", "--ixe", "initstd.ixe", "--assume-binding"]
+        .into_iter()
+        .map(str::to_owned),
+    )
+    .unwrap();
+    assert!(cfg_single_explicit.assume_binding);
     let cfg_verify = parse_config(
       ["comp.ixa", "hand.ixa", "--ixe", "initstd.ixe", "--verify-fast-demand"]
         .into_iter()
