@@ -389,6 +389,32 @@ def levelIsAlwaysNonZero : Ix.Level → Bool
   | .param _ _ => false
   | .mvar _ _ => false
 
+/-- Lean's `normalizes_to_zero` (`src/kernel/level.cpp`): `true` when `u` is
+    `0` under every universe-parameter assignment, read syntactically (`imax a b`
+    by `b`, `max a b` by both sides). -/
+def levelNormalizesToZero : Ix.Level → Bool
+  | .zero _ => true
+  | .succ _ _ => false
+  | .max a b _ => levelNormalizesToZero a && levelNormalizesToZero b
+  | .imax _ b _ => levelNormalizesToZero b
+  | .param _ _ => false
+  | .mvar _ _ => false
+
+/-- Lean's K-target rule (`init_K_target`, `src/kernel/inductive.cpp`): the block
+    has exactly one type, its result level normalizes to zero, the type has exactly
+    one constructor, and that constructor's type has no binder beyond the block's
+    `nParams` parameters. The frontend emits no nested auxiliaries, so the block's
+    types are Lean's whole type list. -/
+def isKTarget (items : List (Ix.InductiveVal × Array Ix.ConstructorVal)) (nParams : Nat)
+    (resultLevel : Ix.Level) : Bool :=
+  match items with
+  | [(_, ctors)] =>
+    levelNormalizesToZero resultLevel &&
+      match ctors.toList with
+      | [c] => countForalls (nParams + 1) c.cnst.type ≤ nParams
+      | _ => false
+  | _ => false
+
 def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
   | [] => none
   | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
@@ -451,14 +477,14 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
     let indSortLvl : Ix.Level := match stripMData targetSortExpr with
       | .sort u _ => u
       | _         => Level.mkSucc Level.mkZero
-    let isPropInd : Bool := match indSortLvl with
-      | .zero _ => true
-      | _       => false
     let mayBeZero : Bool := !levelIsAlwaysNonZero indSortLvl
 
     let totalCtors := countTotalCtors itemsList 0
+    -- Lean's `elim_only_at_universe_zero`: a block of two or more types that may
+    -- live in `Prop` eliminates only into `Prop`, whatever its constructors
     let elimIntoAnySort : Bool :=
       if !mayBeZero then true
+      else if items.size > 1 then false
       else if totalCtors == 0 then true
       else if totalCtors == 1 then
         match targetCtors.toList with
@@ -507,10 +533,7 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
             paramFVarsList prefixDecls minorByCtor targetCtors.toList [] with
     | none => none
     | some rules =>
-      let isK : Bool :=
-        match targetCtors.toList with
-        | c0 :: [] => isPropInd && c0.numFields == 0 && targetInd.numIndices > 0
-        | _        => false
+      let isK : Bool := isKTarget itemsList nParams indSortLvl
       let recName := Name.mkStr targetInd.cnst.name (str% "rec")
       some {
         cnst := {
