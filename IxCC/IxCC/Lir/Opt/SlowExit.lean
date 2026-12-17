@@ -42,9 +42,8 @@ structure SlowExit where
 def blockCalls (b : Block) : Bool :=
   b.body.any fun s => match s with | .call .. => true | _ => false
 
-/-- Raw candidate slow-exit edges of `F` before loop-header filtering: a cold non-entry block
-containing a call that jumps with arguments into a hot non-entry block. -/
-private def rawSlowExitEdges (F : Func) : List (Label × Label) :=
+/-- Cold non-entry blocks jumping with arguments into a hot non-entry block. -/
+private def coldArgJumps (F : Func) : List (Label × Label) :=
   (List.range F.blocks.size).filterMap fun s =>
     match F.blocks[s]? with
     | none => none
@@ -54,10 +53,31 @@ private def rawSlowExitEdges (F : Func) : List (Label × Label) :=
             let hotJoin := match F.blocks[e.target]? with
               | some bj => !bj.cold
               | none => false
-            if s != 0 && b.cold && blockCalls b && !e.args.isEmpty && e.target != 0 &&
-                hotJoin then some (s, e.target)
+            if s != 0 && b.cold && !e.args.isEmpty && e.target != 0 && hotJoin then
+              some (s, e.target)
             else none
         | _ => none
+
+/-- Whether cold block `s` contains a call or reaches one backward within `depth` cold hops
+(covering slow paths whose trailing `ensureUniq` expansion ends in an empty cold join block). -/
+private def coldHasCallAnc (F : Func) (preds : Array (List Label)) : Nat → Label → Bool
+  | 0, s => (F.blocks[s]?.map blockCalls).getD false
+  | d + 1, s =>
+      match F.blocks[s]? with
+      | none => false
+      | some b =>
+          b.cold && (blockCalls b || (preds[s]?.getD []).any (coldHasCallAnc F preds d))
+
+/-- Raw candidate slow-exit edges of `F` before loop-header filtering: a cold non-entry block
+with a call (directly or within two cold predecessor hops) that jumps with arguments into a hot
+non-entry block. -/
+private def rawSlowExitEdges (F : Func) : List (Label × Label) :=
+  let jumps := coldArgJumps F
+  if jumps.isEmpty then []
+  else if jumps.all fun (s, _) => (F.blocks[s]?.map blockCalls).getD false then jumps
+  else
+    let preds := F.preds
+    jumps.filter fun (s, _) => coldHasCallAnc F preds 2 s
 
 /-- The slow exits of `F`: a cold block other than the entry that calls a function and ends in a
 jump with arguments into a block that is neither cold, nor the entry, nor in `hdrs`. -/
@@ -159,7 +179,8 @@ def chooseSlowExits (F : Func) (budget : Nat) : List SlowExit :=
       else
         let needsLive := hasHdrs && cands.any fun (_, _, r) => regionEntersHdr F hdrs r
         let liveIn := if needsLive then computeLiveIn F else #[]
-        let (_, chosen) := cands.foldl (init := (budget, ([] : List SlowExit)))
+        let ordered := cands.mergeSort fun a b => a.2.2.length ≤ b.2.2.length
+        let (_, chosen) := ordered.foldl (init := (budget, ([] : List SlowExit)))
           fun (left, acc) (s, j, r) =>
             if r.length ≤ left then
               let ok := !needsLive || !regionEntersHdr F hdrs r ||
@@ -167,7 +188,7 @@ def chooseSlowExits (F : Func) (budget : Nat) : List SlowExit :=
               if ok then (left - r.length, { src := s, join := j, region := r } :: acc)
               else (left, acc)
             else (left, acc)
-        chosen.reverse
+        chosen.mergeSort fun a b => a.src ≤ b.src
 
 /-- `t` with every edge target replaced by `tgt` of it. -/
 def retargetTerm (tgt : Label → Label) (t : Term) : Term :=
@@ -186,7 +207,8 @@ region; `none` when there is none. Copy `k` (from `0`) moves the registers it de
 `(k + 1) * nextFreshVReg F`, above every register of `F` and of the other copies. -/
 def slowExitFunc (F : Func) : Option Func :=
   let n := F.blocks.size
-  let exits := chooseSlowExits F n
+  let budget := min (4 * n) (2500 - n)
+  let exits := chooseSlowExits F budget
   if exits.isEmpty then none
   else
     let fresh := nextFreshVReg F

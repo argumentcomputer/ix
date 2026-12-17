@@ -570,7 +570,7 @@ private structure LoopCloneFacts (F : Func) (h : Nat) (nodes leafExits nonLeafEx
   node_edges : ∀ b ∈ nodes, ∀ blk, F.blocks[b]? = some blk →
     ∀ e ∈ blk.term.edges,
       e.target = h ∨
-      (e.target ∈ nodes ∧ b < e.target) ∨
+      (e.target ∈ nodes ∧ e.target ≠ h) ∨
       (e.target ∈ leafExits ∧ b < e.target) ∨
       e.target ∈ nonLeafExits
   outside_edges : ∀ u < F.blocks.size, u ∉ nodes → ∀ blk, F.blocks[u]? = some blk →
@@ -628,9 +628,11 @@ private theorem loopCloneFacts_of_ok {F : Func} {h : Nat} {nodes leafExits nonLe
     simp only [List.all_eq_true] at hnodeE
     have h1 := hnodeE b hb; rw [hB] at h1
     simp only [List.all_eq_true, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h1
-    rcases h1 e he with ((heq | ⟨hn, hlt⟩) | ⟨hl, hlt⟩) | hnl
+    rcases h1 e he with ((heq | hn) | ⟨hl, hlt⟩) | hnl
     · exact .inl heq
-    · exact .inr (.inl ⟨(natSet_ofList_contains nodes e.target).1 hn, hlt⟩)
+    · by_cases hth : e.target = h
+      · exact .inl hth
+      · exact .inr (.inl ⟨(natSet_ofList_contains nodes e.target).1 hn, hth⟩)
     · exact .inr (.inr (.inl ⟨(natSet_ofList_contains leafExits e.target).1 hl, hlt⟩))
     · exact .inr (.inr (.inr ((natSet_ofList_contains nonLeafExits e.target).1 hnl)))
   · intro u hu hun blk hB e he
@@ -2217,7 +2219,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                 rw [hbp] at hte; simp only [Step.next.injEq] at hte; obtain ⟨rfl, rfl⟩ := hte
                 have hev2 : evalArgs ρ₂ (e.args.map (loopMapArg clonedDefs off c)) = some vs := by
                   rw [loopMapArgs_eval hcopy heargs heav, hev]
-                rcases hf.node_edges u huMem blk hB e he with hth | ⟨htn, hult⟩ | ⟨htl, hult⟩ | htnl
+                rcases hf.node_edges u huMem blk hB e he with hth | ⟨htn, ht_ne_h⟩ | ⟨htl, hult⟩ | htnl
                 · -- Case A: Back-edge `e.target = h`!
                   have hh_le_u : h ≤ u := hf.h_le_node huMem
                   have hbp1 : decide (e.target ≤ u) = true := by rw [hth]; simp [hh_le_u]
@@ -2302,17 +2304,19 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       have hpnew : unrollFramePot fi cut K E T U ⟨fi, h, 0, ρ₂', d₂⟩ = U - 1 :=
                         unrollFramePot_lt_cut fi cut K E T U rfl hh_lt_cut
                       omega
-                · -- Case B: Strictly forward internal edge `e.target ∈ nodes ∧ u < e.target`!
-                  have ht_ne_h : e.target ≠ h := Nat.ne_of_gt (Nat.lt_of_le_of_lt (hf.h_le_node huMem) hult)
-                  have hbp0 : decide (e.target ≤ u) = false := decide_eq_false (Nat.not_le.2 hult)
+                · -- Case B: Internal edge `e.target ∈ nodes ∧ e.target ≠ h` (clock preserved by sortedness of `nodes`)!
                   obtain ⟨idx', hidx'Of, hidx'⟩ := mem_listIndexOf htn
                   have hidx'Lt : idx' < K := (List.getElem?_eq_some_iff.1 hidx').1
-                  have hidx_lt : idx < idx' := by
-                    by_cases hle : idx' ≤ idx
-                    · cases Nat.eq_or_lt_of_le hle with
-                      | inl heq => subst heq; rw [hidx] at hidx'; cases hidx'; omega
-                      | inr hlt => have := isStrictlySorted_lt hf.nodes_sorted hidx' hidx hlt; omega
-                    · omega
+                  have hchg_iff : idx' ≤ idx ↔ e.target ≤ u := by
+                    constructor
+                    · intro hle
+                      cases Nat.eq_or_lt_of_le hle with
+                      | inl heq => subst heq; rw [hidx] at hidx'; cases hidx'; exact Nat.le_refl _
+                      | inr hlt => exact Nat.le_of_lt (isStrictlySorted_lt hf.nodes_sorted hidx' hidx hlt)
+                    · intro hle
+                      by_cases hle' : idx' ≤ idx
+                      · exact hle'
+                      · exact absurd hle (Nat.not_le.2 (isStrictlySorted_lt hf.nodes_sorted hidx hidx' (Nat.lt_of_not_ge hle')))
                   have htCut : e.target < cut := hf.node_lt_cut htn
                   obtain ⟨tBlk, avT, htB, havT, havTsub⟩ := havEdges e he (.inl ⟨htn, ht_ne_h⟩)
                   obtain rfl : tBlk = tgtB := Option.some.inj (htB.symm.trans hftgt)
@@ -2344,25 +2348,29 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       exact ⟨_, buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off
                         (by omega) hcU hidx' htB, rfl⟩
                   obtain ⟨B', hB', hpar'⟩ := htgt2
-                  have hfwd : decide ((if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx') ≤
-                      (if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx)) = false := by
-                    by_cases hc0 : c = 0 <;> simp [hc0] <;> omega
-                  refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                  have hchg_eq : decide ((if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx') ≤
+                      (if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx)) =
+                      decide (e.target ≤ u) := by
+                    by_cases hc0 : c = 0
+                    · simp [hc0]
+                    · simp only [hc0, ↓reduceIte, Nat.add_le_add_iff_left, decide_eq_decide]
+                      exact hchg_iff
+                  refine ⟨(decide (e.target ≤ u)).toNat, { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
                       { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
-                      .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ :: rest₂ } false := by
-                    rw [hrem, ← hfwd]; exact takeEdge_ok hev2 hB' (by rw [hpar']; exact hbp2)
+                      .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ :: rest₂ } (decide (e.target ≤ u)) := by
+                    rw [hrem, ← hchg_eq]; exact takeEdge_ok hev2 hB' (by rw [hpar']; exact hbp2)
                   refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
                   · exact .loopNode hcU hidx' htB havT (Nat.zero_le _) (fun hc => by cases hc) (by simpa using hcopyT)
-                  · simp only [unrollPot, List.map_cons, List.sum_cons, hbp0, Bool.toNat_false, Nat.zero_add, Nat.mul_zero, hpot_cur]
-                    have hpnew : unrollFramePot fi cut K E T U
+                  · have hpnew : unrollFramePot fi cut K E T U
                         ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ = U - 1 - c := by
                       by_cases hc0 : c = 0
                       · subst hc0; simp only [↓reduceIte, Nat.sub_zero]; exact unrollFramePot_lt_cut fi cut K E T U rfl htCut
                       · simp only [hc0, ↓reduceIte]; exact unrollFramePot_copy_node fi cut K E T U c idx' rfl (by omega) hcU hidx'Lt rfl
-                    omega
+                    simp only [unrollPot, List.map_cons, List.sum_cons, hpot_cur, hpnew]
+                    cases decide (e.target ≤ u) <;> simp <;> omega
                 · -- Case C: Forward exit to `e.target ∈ leafExits` (`u < e.target`)!
                   have htnn : e.target ∉ nodes := (hf.leaf_ok e.target htl).2.2
                   have ht_ne_h : e.target ≠ h := fun heq => htnn (heq ▸ List.mem_of_getElem? hh0)
@@ -4541,7 +4549,7 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                 rw [hbp] at hte; simp only [Step.next.injEq] at hte; obtain ⟨rfl, rfl⟩ := hte
                 have hev2 : evalArgs ρ₂ (e.args.map (loopMapArg clonedDefs off c)) = some vs := by
                   rw [loopMapArgs_eval hcopy heargs heav, hev]
-                rcases hf.node_edges u huMem blk hB e he with hth | ⟨htn, hult⟩ | ⟨htl, hult⟩ | htnl
+                rcases hf.node_edges u huMem blk hB e he with hth | ⟨htn, ht_ne_h⟩ | ⟨htl, hult⟩ | htnl
                 · -- Back-edge `e.target = h`: `c = 0` jumps to `h`; `c = 1` re-dispatches via `verDisp`!
                   have hh_le_u : h ≤ u := hf.h_le_node huMem
                   have hbp1 : decide (e.target ≤ u) = true := by rw [hth]; simp [hh_le_u]
@@ -4652,16 +4660,18 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       refine ⟨cStep, s₂', fun hst => ?_⟩
                       obtain ⟨hstar, hle, hrel'⟩ := hgo hst
                       exact ⟨hstar, by rw [hbp1]; exact hle, by rw [hth]; exact hrel'⟩
-                · -- Forward internal edge `e.target ∈ nodes ∧ u < e.target` (`0 ≤ 0`)!
-                  have ht_ne_h : e.target ≠ h := Nat.ne_of_gt (Nat.lt_of_le_of_lt (hf.h_le_node huMem) hult)
-                  have hbp0 : decide (e.target ≤ u) = false := decide_eq_false (Nat.not_le.2 hult)
+                · -- Internal edge `e.target ∈ nodes ∧ e.target ≠ h` (clock preserved by sortedness of `nodes`)!
                   obtain ⟨idx', hidx'Of, hidx'⟩ := mem_listIndexOf htn
-                  have hidx_lt : idx < idx' := by
-                    by_cases hle : idx' ≤ idx
-                    · cases Nat.eq_or_lt_of_le hle with
-                      | inl heq => subst heq; rw [hidx] at hidx'; cases hidx'; omega
-                      | inr hlt => have := isStrictlySorted_lt hf.nodes_sorted hidx' hidx hlt; omega
-                    · omega
+                  have hchg_iff : idx' ≤ idx ↔ e.target ≤ u := by
+                    constructor
+                    · intro hle
+                      cases Nat.eq_or_lt_of_le hle with
+                      | inl heq => subst heq; rw [hidx] at hidx'; cases hidx'; exact Nat.le_refl _
+                      | inr hlt => exact Nat.le_of_lt (isStrictlySorted_lt hf.nodes_sorted hidx' hidx hlt)
+                    · intro hle
+                      by_cases hle' : idx' ≤ idx
+                      · exact hle'
+                      · exact absurd hle (Nat.not_le.2 (isStrictlySorted_lt hf.nodes_sorted hidx hidx' (Nat.lt_of_not_ge hle')))
                   have htCut : e.target < cut := hf.node_lt_cut htn
                   obtain ⟨tBlk, avT, htB, havT, havTsub⟩ := havEdges e he (.inl ⟨htn, ht_ne_h⟩)
                   obtain rfl : tBlk = tgtB := Option.some.inj (htB.symm.trans hftgt)
@@ -4694,10 +4704,14 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       subst hc1; simp only [Nat.one_ne_zero, ↓reduceIte]
                       exact ⟨_, buildVersioned_blocks_fastNode F h nodes leafExits nonLeafExits testParamIdxs outerTestRegs off hidx' htB, rfl⟩
                   obtain ⟨B', hB', hpar'⟩ := htgt2
-                  have hfwd : decide ((if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx') ≤
-                      (if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx)) = false := by
-                    by_cases hc0 : c = 0 <;> simp [hc0] <;> omega
-                  refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx', 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                  have hchg_eq : decide ((if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx') ≤
+                      (if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx)) =
+                      decide (e.target ≤ u) := by
+                    by_cases hc0 : c = 0
+                    · simp [hc0]
+                    · simp only [hc0, ↓reduceIte, Nat.add_le_add_iff_left, decide_eq_decide]
+                      exact hchg_iff
+                  refine ⟨(decide (e.target ≤ u)).toNat, { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx', 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
                       { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
@@ -4705,9 +4719,9 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                               ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
                           e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
-                      .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx', 0, ρ₂', d₂⟩ :: rest₂ } false := by
-                    rw [hrem, ← hfwd]; exact takeEdge_ok hev2 hB' (by rw [hpar']; exact hbp2)
-                  exact ⟨star_of_step (hst.trans hte2), by simp [hbp0],
+                      .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx', 0, ρ₂', d₂⟩ :: rest₂ } (decide (e.target ≤ u)) := by
+                    rw [hrem, ← hchg_eq]; exact takeEdge_ok hev2 hB' (by rw [hpar']; exact hbp2)
+                  exact ⟨star_of_step (hst.trans hte2), Nat.le_refl _,
                     ⟨rfl, rfl, .cons (.loopNode hc2 hidx' htB havT (Nat.zero_le _) (fun hc => by cases hc)
                       (by simpa using hcopyT)) hrest⟩⟩
                 · -- Forward exit to `e.target ∈ leafExits` (`0 ≤ 0`)!

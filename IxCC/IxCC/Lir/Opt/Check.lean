@@ -2585,10 +2585,13 @@ private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (
     | _, _ => none
   let parityFacts := defList.filterMap fun x =>
     let sx := (srcLookup srcEnv1 x).norm
-    match parityOf facts sx with
-    | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
-    | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
-    | .unknown => none
+    let cand? : Option PFact := match parityOf facts sx with
+      | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .unknown => none
+    match cand? with
+    | some f => if condFromFacts facts f.cond f.width sx (.imm 1) == some true then some f else none
+    | none => none
   -- Past the carried-fact budget only the width bound of a narrow value (a zero-extended narrow
   -- load or a narrow operation) is still stated: a later block's checker needs it to see
   -- `x & w.mask` as `x`, and nothing downstream can re-derive it once `x` is an opaque register.
