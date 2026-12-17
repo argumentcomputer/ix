@@ -14,21 +14,13 @@ states its rules with: the walk's keys and holes, the block context, the
 occurrence test, the whole-application abstraction of a constructor type at
 a key, and the container lookups.
 
-The container lookups read the recorded block, the parameter count and the
-constructor list of a stored inductive. `IndCaps` records none of these, so
-the context carries them as `NestCtx.indAux`.
+The container lookups read a stored inductive's recorded block, parameter
+count and constructor list from its `IndCaps` (`all`, `nparams`, `ctors`).
 -/
 
 namespace Ix.Kernel
 
 variable {md : Mode}
-
-/-- What the walk reads of a stored inductive beyond its type: its recorded
-block, its parameter count and its constructors. -/
-structure IndAux (md : Mode) where
-  all : List (Key md) := []
-  nparams : Nat := 0
-  ctors : List (Key md) := []
 
 /-- Does a member or a hole occur in `e`? Member constants, and the hole
 variables `lo ..< hi`; a free variable's annotation is not looked into and a
@@ -95,7 +87,6 @@ structure NestCtx (md : Mode) where
   params : List (Expr md)
   sort : Level
   find? : Key md → Option (ConstantInfo md)
-  indAux : Key md → IndAux md
 
 /-- A stored constant's entry as a constructor of `C`. -/
 def nestCtorEntry (C : Key md) : ConstantInfo md → Option (ConstantVal md × Nat × Nat)
@@ -112,10 +103,10 @@ def nestCtorEntry (C : Key md) : ConstantInfo md → Option (ConstantVal md × N
 def nestContainer (ctx : NestCtx md) (C : Key md) :
     Option (Nat × List (ConstantVal md × Nat)) :=
   match ctx.find? C with
-  | some (.indInfo _ _) =>
-    let cs := (ctx.indAux C).ctors.filterMap fun n => (ctx.find? n).bind (nestCtorEntry C)
+  | some (.indInfo _ caps) =>
+    let cs := caps.ctors.filterMap fun n => (ctx.find? n).bind (nestCtorEntry C)
     match cs with
-    | [] => some ((ctx.indAux C).nparams, [])
+    | [] => some (caps.nparams, [])
     | (_, nPc, _) :: _ => some (nPc, cs.map fun c => (c.1, c.2.2))
   | _ => none
 
@@ -208,10 +199,18 @@ def nestCrest (names : List (Key md)) (us : List Level) (ds holes : List (Expr m
     (cty : Expr md) : Option (Expr md) :=
   (nestCanonCrest names us ds.length cty).map (·.replaceFVars (nestKeyMap ds holes))
 
-variable {m : Type → Type} [Monad m] [MonadExceptOf (CheckError md) m]
+variable {m : Type → Type} [Monad m] [MonadExcept (CheckError md) m]
 
 /-- The instantiation's type former, checked as Lean's kernel checks
-the auxiliary type before the block exists. -/
+the auxiliary type before the block exists.
+
+The instantiation's sort must equal the block's. Lean v4.34.1 adds the
+auxiliary type to the block and compares the sorts with `is_equivalent`
+(`inductive.cpp:293`), which is syntactic equality or equality of normal
+forms (`level.cpp:518`); this check uses the kernel's own
+`Level.isEquiv`, which decides semantic equality and so accepts every pair
+Lean accepts. An exhausted comparison is an internal error, never an
+accept. -/
 def nestInstType (ctx : NestCtx md) (hi : Nat) (key : NestKey md) : m (Nat × Expr md) := do
   let cvC ← unwrapOr (match ctx.find? key.cname with
       | some (.indInfo cv _) => some cv
@@ -230,7 +229,7 @@ def nestInstType (ctx : NestCtx md) (hi : Nat) (key : NestKey md) : m (Nat × Ex
     (.invalid "nested positivity: the container's type is not a telescope ending in a sort")
   if ty.piBinders.1.any (fun b => b.1.nestOcc ctx.names ctx.nP hi) then
     throw (.invalid "nested positivity: a container's index telescope mentions the block")
-  unless (Level.isEquiv s ctx.sort) == some true do
+  unless ← liftFueled "level comparison" (Level.isEquiv s ctx.sort) do
     throw (.invalid "nested positivity: mutually inductive types must live in the same universe")
   pure (ty.piBinders.1.length, ty)
 
@@ -243,7 +242,7 @@ def nestResHead (e : Expr md) : Bool :=
 /-- The recorded block of the inductive `C`: `[]` when none is recorded. -/
 def nestBlockOf (ctx : NestCtx md) (C : Key md) : List (Key md) :=
   match ctx.find? C with
-  | some (.indInfo _ _) => (ctx.indAux C).all
+  | some (.indInfo _ caps) => caps.all
   | _ => []
 
 /-- A frame's group-mates: every other member of `C`'s recorded block, once. -/
