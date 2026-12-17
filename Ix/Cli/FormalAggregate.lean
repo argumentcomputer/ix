@@ -1443,9 +1443,8 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
     let covered ← IO.ofExcept (auditAggregateConstantsWith env statement claimable)
-    if covered < env.consts.size then
-      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+    IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+      ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some statement.claim, [env])
   | some envPath, some ixesPath => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile envPath))
@@ -1456,9 +1455,8 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     let root ← IO.ofExcept (Reference.expectedFromManifest env view above (inert? := some inert))
     let claimable := IxVM.ClaimHarness.claimableConstsWithInert env inert
     let covered ← IO.ofExcept (auditAggregateConstantsWith env root claimable)
-    if covered < env.consts.size then
-      IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-        ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+    IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
+      ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some root.claim, [env])
 
 def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
@@ -1476,6 +1474,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   -- the expected claim, and the environment whose records the kernel's admission of
   -- the claim's table reads
   let (expected, tableEnvs) ← expectedClaimForVerify p
+  if expected.isNone then
+    IO.eprintln "note: no --ixe supplied; aggregate root is verified only against the proof itself \
+      (pass --ixe FILE [--ixes MANIFEST] to bind the root to an environment and report covered/excluded constants)"
   let proofs := p.variableArgsAs! String
   if proofs.isEmpty then throw (IO.userError "expected an aggregate proof address")
   let vctxRef ← IO.mkRef (none : Option VerifyContext)

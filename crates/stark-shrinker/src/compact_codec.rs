@@ -65,7 +65,7 @@ pub const QROM64_OUTER_ZK_FAST_MAX_LOG_DEGREE: u8 = 23;
 pub const QROM64_OUTER_ZK_COMPACT_MAX_LOG_DEGREE: u8 = 18;
 
 /// Returns the exact per-preset 64.0-bit PQ QROM active trace log-degree cap
-/// matching CertiFRI's 133-bit joint multi-arity PCS RBR bounds and
+/// matching CertiFRI's joint multi-arity PCS RBR bounds and
 /// `Ix.Cert.MultiStark.BatchLogDeg23.outerCompact64MaxLogDegreeOfFri`:
 /// - `compact400KBBalanced`: transparent `22`, hiding (`--stark-zk`) `21`
 /// - `compact400KBFast`: transparent `24`, hiding (`--stark-zk`) `23`
@@ -241,6 +241,46 @@ struct ProofLayout {
   has_preprocessed: bool,
   ood_shapes: [Vec<(usize, usize)>; 4], // (points, width) per matrix
   batch_widths: Vec<Vec<usize>>,        // 3 or 4 batches
+  expected_log_arities: Vec<u8>,
+}
+
+/// Canonical FRI fold-arity schedule matching CertiFRI's `scheduleOfShape`:
+/// given descending distinct LDE log-heights, greedily fold by up to
+/// `max_log_arity` without skipping past the next pending input height or
+/// `log_final_height`.
+fn canonical_log_arities(
+  mut distinct_heights_desc: Vec<usize>,
+  log_final_height: usize,
+  max_log_arity: usize,
+) -> Result<Vec<u8>, String> {
+  distinct_heights_desc.sort_unstable_by(|a, b| b.cmp(a));
+  distinct_heights_desc.dedup();
+  let Some(&tallest) = distinct_heights_desc.first() else {
+    return Ok(Vec::new());
+  };
+  if tallest < log_final_height {
+    return Err("compact codec: tallest LDE height below FRI final height".into());
+  }
+  let mut pending_idx = 1usize;
+  let mut cur = tallest;
+  let mut out = Vec::new();
+  while cur > log_final_height {
+    let to_target = cur - log_final_height;
+    let max_fold = match distinct_heights_desc.get(pending_idx) {
+      Some(&next) if next < cur => (cur - next).min(to_target),
+      _ => to_target,
+    };
+    let la = max_fold.min(max_log_arity);
+    if la == 0 {
+      return Err("compact codec: zero canonical FRI log_arity".into());
+    }
+    cur -= la;
+    if distinct_heights_desc.get(pending_idx) == Some(&cur) {
+      pending_idx += 1;
+    }
+    out.push(u8::try_from(la).map_err(|_| "compact codec: log_arity overflow")?);
+  }
+  Ok(out)
 }
 
 fn expected_cap_roots(cap_height: usize, log_height: usize) -> usize {
@@ -377,6 +417,35 @@ where
     }
   }
 
+  let mut distinct_lde_heights: Vec<usize> = log_degrees
+    .iter()
+    .map(|&ld| usize::from(ld) + zk_shift + log_blowup)
+    .collect();
+  if has_preprocessed {
+    for (ci, (&prep_idx, &is_active)) in
+      system.preprocessed_indices.iter().zip(active).enumerate()
+    {
+      if prep_idx.is_some() {
+        let c = &system.circuits[ci];
+        let pts = if is_active {
+          1 + usize::from(system.opens_next_row(ci, Source::Preprocessed))
+        } else {
+          usize::from(!system.config.omit_inactive_preprocessed_openings())
+        };
+        if pts > 0 && c.preprocessed_height > 0 {
+          let prep_log = c.preprocessed_height.trailing_zeros() as usize;
+          distinct_lde_heights.push(prep_log + zk_shift + log_blowup);
+        }
+      }
+    }
+  }
+  let log_final_height = log_blowup + fri.log_final_poly_len;
+  let expected_log_arities = canonical_log_arities(
+    distinct_lde_heights,
+    log_final_height,
+    fri.max_log_arity,
+  )?;
+
   let mut batch_widths = vec![s1_widths, s2_widths, q_widths];
   if has_preprocessed {
     batch_widths.push(prep_widths);
@@ -393,6 +462,7 @@ where
     has_preprocessed,
     ood_shapes: [s1_ood, s2_ood, q_ood, prep_ood],
     batch_widths,
+    expected_log_arities,
   })
 }
 
@@ -1050,6 +1120,9 @@ fn decode_v6_from_cursor(
   if cur_log_h != layout.log_blowup + layout.log_final_poly_len {
     return Err("compact codec: FRI total log reduction mismatch".into());
   }
+  if log_arities != layout.expected_log_arities {
+    return Err("compact codec: FRI log_arity schedule is not canonical".into());
+  }
 
   let mut commit_pow_witnesses = Vec::with_capacity(num_rounds);
   for _ in 0..num_rounds {
@@ -1255,6 +1328,9 @@ pub fn decode_v6_zk(
   }
   if cur_log_h != layout.log_blowup + layout.log_final_poly_len {
     return Err("compact codec: FRI total log reduction mismatch".into());
+  }
+  if log_arities != layout.expected_log_arities {
+    return Err("compact codec: FRI log_arity schedule is not canonical".into());
   }
 
   let mut commit_pow_witnesses = Vec::with_capacity(num_rounds);
