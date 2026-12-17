@@ -884,17 +884,6 @@ def decompileProjection (cnst : Constant) (cMeta : ConstantMeta)
 
 /-! ## Main Entry Points -/
 
-/-- Select the source address and metadata (including constructors). Keep the
-    canonical address-to-name index: original bodies still refer to canonical
-    addresses. This view never adds checker records. -/
-def originalView (ixonEnv : Ixon.Env) : Ixon.Env :=
-  let named := ixonEnv.named.fold (init := {}) fun m name entry =>
-    let selected := match entry.original with
-      | none => entry
-      | some (addr, constMeta) => { entry with addr := addr, constMeta := constMeta }
-    m.insert name selected
-  { ixonEnv with named }
-
 /-- Read exact bytes from the canonical store. Validate the address and
     canonical encoding, ignoring a lazy value's cache. This is a decoding check,
     not a typing judgment. -/
@@ -910,15 +899,14 @@ def readConstant (ixonEnv : Ixon.Env) (addr : Address) : Except String Constant 
   pure constant
 
 /-- A compiler-created mutual container, not a source declaration, labelled
-    `Ix.<addr>.*`.
-    Original-bearing entries must still decode as declarations. -/
+    `Ix.<addr>.*`. -/
 private def isMutsContainer (ixName : Ix.Name) (named : Ixon.Named)
     (mutuals : Array Ixon.MutConst) : Bool :=
   match named.constMeta.info with
   | .muts all _ =>
     let containerPrefix := Lean.Name.str (.str .anonymous "Ix") (toString named.addr)
     let name := ixNameToLean ixName
-    named.original.isNone && !mutuals.isEmpty && all.size == mutuals.size &&
+    !mutuals.isEmpty && all.size == mutuals.size &&
       all.all (fun members => !members.isEmpty) &&
       containerPrefix.isPrefixOf name && name != containerPrefix
   | _ => false
@@ -973,8 +961,7 @@ def decompileChunk (env : DecompileEnv) (ixonEnv : Ixon.Env)
 
 /-- Decompile all constants in parallel using chunked pure Tasks. Returns Ix types.
 
-    `skip` filters named entries out of the pass entirely. The full driver
-    passes `originalView`.
+    `skip` filters named entries out of the pass entirely.
     Default skips nothing (standalone whole-env use). -/
 def decompileAllParallel (ixonEnv : Ixon.Env) (numWorkers : Nat := 32)
     (skip : Ix.Name → Ixon.Named → Bool := fun _ _ => false)

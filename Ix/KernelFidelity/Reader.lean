@@ -96,16 +96,6 @@ No reader defect is known. Every difference on the fixture closure and on all of
     on Init and Std: `GT.gt`, `GE.ge`, `id`, …);
   - the modeller's generated records (`Read.generated`) have no Lean
     counterpart; they are counted, not compared.
-* **Ixon canonicalizations** of an artifact's compiler:
-  - *auxiliary regenerated*: `Named.original` is set: the constant was
-    regenerated in canonical form, so its record is not Lean's term. The
-    compiler (`Ix.CompileM`) compiles Lean's declarations as given and sets
-    no `Named.original`; the class covers artifacts that carry one.
-  These must still agree with the reference on kind, name, level parameters and
-  counts (`weakAgree`); Ix.Tc's meta roundtrip skips the same classes. A
-  block whose recursors are regenerated may also be in the compiler's member
-  order (counted, not a problem).
-  None of these occurs in `Init` and `Std`.
 * **Declines** the reader is expected to make (unsafe and partial constants).
 * Anything else is **unexplained** and fails the drivers. -/
 
@@ -443,8 +433,6 @@ inductive Verdict where
   | equal
   /-- an intentional normalization of the reader -/
   | normalized (kind : String)
-  /-- one of the compiler's canonicalizations -/
-  | canonicalized (kind : String)
   /-- an expected decline -/
   | declined (reason : String)
   | unexplained (detail : String)
@@ -453,7 +441,6 @@ inductive Verdict where
 def Verdict.label : Verdict → String
   | .equal => "equal"
   | .normalized k => s!"normalized: {k}"
-  | .canonicalized k => s!"canonicalized: {k}"
   | .declined r => s!"declined: {r}"
   | .unexplained _ => "unexplained"
 
@@ -471,11 +458,6 @@ structure Report where
   Lean environment (the compiled source's own declarations: informational, as
   Ix.Tc's `notFound`) -/
   foreign : Nat := 0
-  /-- regenerated auxiliaries whose reader name differs from the Lean convention -/
-  renamedAux : Nat := 0
-  /-- inductive blocks whose member order is the compiler's canonical one (their
-  recursors regenerated), not Lean's -/
-  reorderedBlocks : Array Lean.Name := #[]
   /-- reader constants no Lean constant translates to -/
   unmatched : Array (CName .anon) := #[]
   /-- names, shape data and pin-table checks: problems found -/
@@ -529,7 +511,6 @@ def Report.merge (base sub : Report) : Report := Id.run do
     constants := base.constants + sub.constants
     counts
     foreign := base.foreign + sub.foreign
-    reorderedBlocks := base.reorderedBlocks ++ sub.reorderedBlocks
     unmatched := base.unmatched ++ sub.unmatched
     problems := base.problems ++ sub.problems
     unexplained := base.unexplained ++ sub.unexplained
@@ -549,8 +530,6 @@ def Report.summary (r : Report) (shown : Nat := 25) : String := Id.run do
     lines := lines.push s!"  {n}\t{label}"
     for ex in (r.examples.getD label #[]) do lines := lines.push s!"      {ex}"
   lines := lines.push s!"reader constants of records outside the Lean environment: {r.foreign}"
-  lines := lines.push s!"regenerated auxiliaries named off the Lean convention: {r.renamedAux}"
-  lines := lines.push s!"inductive blocks in the compiler's canonical member order: {r.reorderedBlocks.size} {r.reorderedBlocks.extract 0 shown}"
   lines := lines.push s!"reader constants without a Lean constant: {r.unmatched.size}"
   for n in r.unmatched.extract 0 shown do lines := lines.push s!"  {n}"
   lines := lines.push s!"problems: {r.problems.size}"
@@ -697,12 +676,6 @@ def InputAccess.read (input : InputAccess) (address : Address)
     throw s!"fidelity: record structure changed at {address}"
   return c
 
-/-- The metadata facts comparison actually needs. Arenas, original metadata
-and their expression tables are released after extracting these flags. -/
-structure NamedFacts where
-  addr : Address
-  original : Bool
-
 /-! ## The closure of seeds -/
 
 /-- The constants a declaration names, including an inductive's
@@ -764,7 +737,6 @@ def bindingProblems (roles : Bindings .anon)
 structure Cx where
   lean : Lean.Name → Option Lean.ConstantInfo
   rcx : RefCx
-  named : Std.HashMap Lean.Name NamedFacts
   byName : Std.HashMap (CName .anon) (Array Lean.Name)
   /-- record owners whose metadata names constants outside the Lean
   environment (the compiled source's own declarations) -/
@@ -777,61 +749,6 @@ structure Cx where
   advisory : Lean.Name → Option Ix.Kernel.ReducibilityHint
   /-- how many Lean constants share a Lean constant's reference -/
   aliases : Lean.Name → Nat
-  recursorKey : ConstRef Address → Option (CName .anon) := fun _ => none
-
-/-- The decoded index's unique recursor for this exact owning type. -/
-def canonicalRecursor (cx : Ctx .anon) (type : ConstRef Address) : Option (CName .anon) := do
-  let shape ← cx.index.blocks[type.block]?
-  let candidates := shape.recs.filter fun r => (cx.index.recs[r]?).any fun e =>
-    e.block == type.block && e.major == type
-  let [recursor] := candidates.toList | none
-  (cx.memberKey recursor).toOption
-
-def sameUniqueKeys (actual expected : List (CName .anon)) : Bool :=
-  let expected := expected.eraseDups
-  actual.length == expected.length && actual.eraseDups.length == actual.length &&
-    actual.all expected.contains
-
-/-- Flat source members may project many-to-one into a changed block. Check
-the exact canonical keys by kind, including the index-derived recursors. -/
-def flatCollapseOrder (cx : Cx) (iv : Lean.InductiveVal) (block : List (CInfo .anon)) : Bool :=
-  (do
-    guard (iv.numNested == 0 && iv.all.eraseDups.length == iv.all.length)
-    let refs ← iv.all.mapM cx.rcx.refOf
-    let first :: _ := refs | none
-    guard (refs.eraseDups.length < refs.length)
-    guard (refs.all fun | .member b _ => b == first.block | _ => false)
-    let types ← iv.all.mapM fun n => (cx.rcx.name n).toOption
-    let mut ctors := []
-    for n in iv.all do
-      let some (.inductInfo member) := cx.lean n | none
-      guard (member.numNested == 0 && member.all == iv.all)
-      guard ((cx.named[n ++ `rec]?).any fun (nd : NamedFacts) => nd.original)
-      ctors := ctors ++ (← member.ctors.mapM fun c => (cx.rcx.name c).toOption)
-    let recs ← refs.mapM cx.recursorKey
-    let actualTypes := block.filterMap fun (ci : CInfo .anon) => match ci with
-      | .indInfo cv _ => some cv.name | _ => none
-    let actualCtors := block.filterMap fun (ci : CInfo .anon) => match ci with
-      | .ctorInfo cv .. => some cv.name | _ => none
-    let actualRecs := block.filterMap fun (ci : CInfo .anon) => match ci with
-      | .recInfo cv .. => some cv.name | _ => none
-    return block.length == actualTypes.length + actualCtors.length + actualRecs.length &&
-      sameUniqueKeys actualTypes types && sameUniqueKeys actualCtors ctors &&
-      sameUniqueKeys actualRecs recs).getD false
-
-/-- What a canonicalized constant must still agree on: its kind, name and
-level parameters, an inductive's parameter count, a constructor's counts,
-and a recursor's argument counts and the set of its rules' constructors (the
-compiler's canonical member order permutes motives, minors and rules). -/
-def weakAgree (a e : Entry) : Bool :=
-  a.kind == e.kind && a.name == e.name && a.cv.levelParams == e.cv.levelParams &&
-  match a, e with
-  | .induct _ p, .induct _ q => p == q
-  | .ctor _ p f, .ctor _ q g => p == q && f == g
-  | .recr _ m r rs, .recr _ n s ts =>
-    m == n && r == s && rs.length == ts.length &&
-      rs.all (fun x => ts.any (·.ctor == x.ctor)) && ts.all (fun y => rs.any (·.ctor == y.ctor))
-  | _, _ => true
 
 /-- The verdict on one Lean constant against the reader's entry, at the
 reader's state before the record. -/
@@ -854,22 +771,12 @@ def judge (cx : Cx) (st : State .anon) (n : Lean.Name) (actual : Entry) (expecte
           | .defn a v _, .defn b w _ => CVal.beq a b && v == w
           | _, _ => false
         let actualHint := match actual with | .defn _ _ h => some h | _ => none
-        let nd := cx.named[n]?
         if hintOnly then
           -- the environment check supplies the compiler's per-address hint, which Ix
           -- min-merges over the alpha-equivalent definitions at one address
           if actualHint == cx.advisory n && cx.aliases n > 1 then .normalized "compiler hint (per address)"
           else .unexplained s!"{diff} (the reader's hint is not the per-address hint of an alias set)"
-        else
-          let regenerated := (nd.map (·.original)).getD false
-          let canon? : Option String :=
-            if regenerated then some "auxiliary regenerated" else none
-          match actual, expected, canon? with
-          | _, _, some k =>
-            -- the record is not Lean's term, but it is the same constant
-            if weakAgree actual expected then .canonicalized k
-            else .unexplained s!"{diff} ({k}, and the kind, level parameters or counts differ)"
-          | _, _, none => .unexplained diff
+        else .unexplained diff
 
 /-- Compare one record's reading: every constant it emits (not the
 modeller's generated ones) against each Lean constant that translates to its
@@ -916,14 +823,8 @@ def compareRecord (cx : Cx) (st : State .anon) (address : Address) (rd : Read .a
       return iv.all ++ ctors ++ recs
     let expectedNames := leanOrder.filterMap fun n => (cx.rcx.name n).toOption
     unless actualNames == expectedNames do
-      let regenerated := leanOrder.any fun n => ((cx.named[n]?).map (·.original)).getD false
-      if (regenerated && actualNames.length == expectedNames.length &&
-          actualNames.all expectedNames.contains && expectedNames.all actualNames.contains) ||
-          flatCollapseOrder cx iv block then
-        report := { report with reorderedBlocks := report.reorderedBlocks.push ln }
-      else
-        report := report.problem s!"block order of {ln}: reader {actualNames.take 6}…, \
-          Lean {expectedNames.take 6}…"
+      report := report.problem s!"block order of {ln}: reader {actualNames.take 6}…, \
+        Lean {expectedNames.take 6}…"
   -- the shape data the reader computed for the modeller (one block per record)
   if let some (_, b) := rd.blocks.head? then
     for t in b.types do
@@ -960,8 +861,8 @@ def runAccess (input : InputAccess) (limit : Option Nat := none) (keep : Lean.Na
   let store := s.store
   -- the bridge: Lean name ↦ reference, from the compiled metadata
   let resolveMetaRange (lo hi : Nat) :
-      Except String (Array (Lean.Name × NamedFacts × ConstRef Address)) := do
-    let mut out : Array (Lean.Name × NamedFacts × ConstRef Address) :=
+      Except String (Array (Lean.Name × Address × ConstRef Address)) := do
+    let mut out : Array (Lean.Name × Address × ConstRef Address) :=
       Array.emptyWithCapacity (hi - lo)
     for n in input.names.extract lo hi do
       let ixName := _root_.Ix.Name.fromLeanName n
@@ -974,14 +875,14 @@ def runAccess (input : InputAccess) (limit : Option Nat := none) (keep : Lean.Na
         throw s!"fidelity: metadata address changed for {n}"
       let some r := resolve (store[·]?) address
         | throw s!"fidelity: source record {address} for {n} does not resolve"
-      out := out.push (n, { addr := address, original := nd.original.isSome }, r)
+      out := out.push (n, address, r)
     return out
   let mut refs : Std.HashMap Lean.Name (ConstRef Address) := {}
-  let mut named : Std.HashMap Lean.Name NamedFacts := {}
+  let mut addrs : Std.HashMap Lean.Name Address := {}
   if input.names.size ≤ 256 then
     let rows ← IO.ofExcept (resolveMetaRange 0 input.names.size)
-    for (n, facts, r) in rows do
-      named := named.insert n facts
+    for (n, address, r) in rows do
+      addrs := addrs.insert n address
       refs := refs.insert n r
   else
     let chunkSize := Nat.max 256 ((input.names.size + 31) / 32)
@@ -992,11 +893,11 @@ def runAccess (input : InputAccess) (limit : Option Nat := none) (keep : Lean.Na
       Task.spawn fun _ => resolveMetaRange lo hi
     for task in tasks do
       let rows ← IO.ofExcept task.get
-      for (n, facts, r) in rows do
-        named := named.insert n facts
+      for (n, address, r) in rows do
+        addrs := addrs.insert n address
         refs := refs.insert n r
   let rcx : RefCx :=
-    { find := input.lean, addrOf := fun n => (named[n]?).map (·.addr), refOf := (refs[·]?),
+    { find := input.lean, addrOf := (addrs[·]?), refOf := (refs[·]?),
       roles := s.cx.roles }
   let mut report : Report := {}
   -- reference names, the inverse map, and the reader's own names
@@ -1012,10 +913,7 @@ def runAccess (input : InputAccess) (limit : Option Nat := none) (keep : Lean.Na
       byName := byName.insert c ((byName.getD c #[]).push n)
       let actual := (s.cx.memberKey r).toOption
       if actual != some c then
-        if (named[n]?.map (·.original)).getD false then
-          report := { report with renamedAux := report.renamedAux + 1 }
-        else
-          report := report.problem s!"name of {n}: reader {actual}, reference {c}"
+        report := report.problem s!"name of {n}: reader {actual}, reference {c}"
     | .error e => report := report.problem s!"name of {n}: {e}"
   for p in bindingProblems s.cx.roles byRef do report := report.problem p
   for (n, address) in input.headers do
@@ -1029,8 +927,8 @@ def runAccess (input : InputAccess) (limit : Option Nat := none) (keep : Lean.Na
   let advisory (n : Lean.Name) : Option Ix.Kernel.ReducibilityHint := (refs[n]?).bind s.cx.hint
   let aliases (n : Lean.Name) : Nat := ((refs[n]?).map fun r => (byRef.getD r #[]).size).getD 0
   let cx : Cx := {
-    lean := input.lean, rcx, named, byName, foreign, preludeOnly
-    keep, advisory, aliases, recursorKey := canonicalRecursor s.cx }
+    lean := input.lean, rcx, byName, foreign, preludeOnly
+    keep, advisory, aliases }
   -- read in the check order, comparing each record's constants at the
   -- reader's state before it, streamed in bounded batches so comparisons
   -- run in parallel without retaining all decoded reads in memory.
