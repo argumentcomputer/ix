@@ -4117,8 +4117,8 @@ theorem inlineSelfLoop_wellFormed : ∀ (fuel : Nat) (counts : Src.NatMap Nat) {
         dsimp only
         split
         · exact inlineSelfLoop_wellFormed fuel (counts.insert fi (counts.getD fi 0 + 1))
-            (mergeJumpAt_wellFormed (runLocalAt_wellFormed
-              (acceptFuncStep_wellFormed hwf fun _ h => inlineCallSite_sameIfaceAt h)))
+            (slowExitStep_wellFormed (mergeJumpAt_wellFormed (runLocalAt_wellFormed
+              (acceptFuncStep_wellFormed hwf fun _ h => inlineCallSite_sameIfaceAt h))))
         · exact hwf
 
 theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Program)
@@ -4139,12 +4139,14 @@ theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Pro
             fun _ h => inlineCallSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi args mem ctx
+          have h2s := slowExitStep_sim (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) fi args mem ctx
           have h3 := inlineSelfLoop_sim fuel (counts.insert fi (counts.getD fi 0 + 1))
-            (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) args mem ctx
+            (slowExitStep (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
               (sim_eq_comp (eval_mono _ args mem ctx) h2
-                (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
+                (sim_eq_comp (eval_mono _ args mem ctx) h2m
+                  (sim_eq_comp (eval_mono _ args mem ctx) h2s h3))))
         · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
 
 theorem unrollLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -4531,8 +4533,9 @@ private theorem inlineSelfLoop_sameIface : ∀ (fuel : Nat) (counts : Src.NatMap
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineCallSite_sameIfaceAt h).1.trans
+        · exact ((((acceptFuncStep_sameIfaceAt fun _ h => inlineCallSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
+            (slowExitStep_sameIface _ fi)).trans
             (inlineSelfLoop_sameIface fuel (counts.insert fi (counts.getD fi 0 + 1)) _)
         · exact SameIface.refl p
 
@@ -5149,9 +5152,9 @@ private theorem slowExitStep_withMain (p : Program) (g fi : FunId) :
       split
       · rfl
       · rw [mergeJumpAt_withMain]
-        have e : ∀ r : Program, hotSizeAt { r with main := g } fi = hotSizeAt r fi := fun _ => rfl
+        have e : ∀ r : Program, hotCostAt { r with main := g } fi = hotCostAt r fi := fun _ => rfl
         rw [e, e]
-        by_cases hc : hotSizeAt (mergeJumpAt q1 fi) fi < hotSizeAt p fi <;>
+        by_cases hc : hotCostAt (mergeJumpAt q1 fi) fi < hotCostAt p fi <;>
           simp only [hc, ↓reduceIte]
 
 private theorem slowExitPass_withMain : ∀ (fis : List FunId) (p : Program) (g : FunId),
@@ -5382,7 +5385,7 @@ private theorem inlineSelfLoop_withMain : ∀ (fuel : Nat) (counts : Src.NatMap 
           rw [inlineCallSite_withMain, acceptFuncStep_withMain]
           dsimp only
           split
-          · rw [runLocalAt_withMain, mergeJumpAt_withMain]
+          · rw [runLocalAt_withMain, mergeJumpAt_withMain, slowExitStep_withMain]
             exact inlineSelfLoop_withMain fuel (counts.insert fi (counts.getD fi 0 + 1)) _ g
           · rfl
 

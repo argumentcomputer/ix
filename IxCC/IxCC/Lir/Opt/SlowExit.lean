@@ -42,42 +42,69 @@ structure SlowExit where
 def blockCalls (b : Block) : Bool :=
   b.body.any fun s => match s with | .call .. => true | _ => false
 
-/-- Cold non-entry blocks jumping with arguments into a hot non-entry block. -/
+/-- Blocks reachable from block `0` along non-cold blocks only. Any block with `false` is either
+marked cold or only reachable through cold blocks. -/
+private def hotReachableBlocks (F : Func) : Array Bool :=
+  let n := F.blocks.size
+  if n == 0 then #[]
+  else
+    let rec go : Nat → List Label → Array Bool → Array Bool
+      | 0, _, vis => vis
+      | _, [], vis => vis
+      | fuel + 1, l :: todo, vis =>
+          let (todo', vis') := (F.succs l).foldl (init := (todo, vis)) fun (td, vs) t =>
+            if h : t < vs.size then
+              if vs[t] then (td, vs)
+              else if (F.blocks[t]?.map (·.cold)).getD true then (td, vs)
+              else (t :: td, vs.set t true)
+            else (td, vs)
+          go fuel todo' vis'
+    go (n + 1) [0] ((Array.replicate n false).set! 0 true)
+
+/-- Cold non-entry blocks jumping with arguments into a hot-reachable non-entry block. -/
 private def coldArgJumps (F : Func) : List (Label × Label) :=
+  let hotReach := hotReachableBlocks F
   (List.range F.blocks.size).filterMap fun s =>
     match F.blocks[s]? with
     | none => none
     | some b =>
         match b.term with
         | .jump e =>
-            let hotJoin := match F.blocks[e.target]? with
-              | some bj => !bj.cold
-              | none => false
+            let hotJoin := hotReach[e.target]?.getD false
             if s != 0 && b.cold && !e.args.isEmpty && e.target != 0 && hotJoin then
               some (s, e.target)
             else none
         | _ => none
 
-/-- Whether cold block `s` contains a call or reaches one backward within `depth` cold hops
-(covering slow paths whose trailing `ensureUniq` expansion ends in an empty cold join block). -/
-private def coldHasCallAnc (F : Func) (preds : Array (List Label)) : Nat → Label → Bool
-  | 0, s => (F.blocks[s]?.map blockCalls).getD false
-  | d + 1, s =>
-      match F.blocks[s]? with
-      | none => false
-      | some b =>
-          b.cold && (blockCalls b || (preds[s]?.getD []).any (coldHasCallAnc F preds d))
+/-- Whether cold block `s` contains a call or reaches one backward through cold predecessor blocks
+(covering slow paths whose trailing join or cold slow-loop exit block lies after a cold call). -/
+private def coldHasCallAnc (F : Func) (preds : Array (List Label)) (s : Label) : Bool :=
+  let rec go : Nat → List Label → Src.NatSet → Bool
+    | 0, _, _ => false
+    | _, [], _ => false
+    | fuel + 1, l :: todo, seen =>
+        match F.blocks[l]? with
+        | none => go fuel todo seen
+        | some b =>
+            if !b.cold then go fuel todo seen
+            else if blockCalls b then true
+            else
+              let (todo', seen') := (preds[l]?.getD []).foldl (init := (todo, seen))
+                fun (td, sn) p =>
+                  if sn.contains p then (td, sn) else (p :: td, sn.insert p)
+              go fuel todo' seen'
+  go (F.blocks.size + 1) [s] (Src.NatSet.insert .leaf s)
 
 /-- Raw candidate slow-exit edges of `F` before loop-header filtering: a cold non-entry block
-with a call (directly or within two cold predecessor hops) that jumps with arguments into a hot
-non-entry block. -/
+with a call (directly or reachable backward through cold predecessors) that jumps with arguments
+into a hot non-entry block. -/
 private def rawSlowExitEdges (F : Func) : List (Label × Label) :=
   let jumps := coldArgJumps F
   if jumps.isEmpty then []
   else if jumps.all fun (s, _) => (F.blocks[s]?.map blockCalls).getD false then jumps
   else
     let preds := F.preds
-    jumps.filter fun (s, _) => coldHasCallAnc F preds 2 s
+    jumps.filter fun (s, _) => coldHasCallAnc F preds s
 
 /-- The slow exits of `F`: a cold block other than the entry that calls a function and ends in a
 jump with arguments into a block that is neither cold, nor the entry, nor in `hdrs`. -/
@@ -202,29 +229,151 @@ def exitCopyBlock (kept : Src.NatSet) (off : Nat) (tgt : Label → Label) (b : B
     term := retargetTerm tgt (fastMapTerm kept off 0 b.term)
     cold := true }
 
+/-- Split mixed hot/cold dispatch clusters `(d, m1, m2)` where a hot branch block `d` with
+parameters (`d.body.size ≤ 4`, call-free) branches to two 0-stmt, 0-param sole-predecessor hop
+blocks `m1 < m2` (`d < m1 < m2`) and `d` has both hot-reachable and effectively-cold predecessors
+(all outside `[d, m2]`). Places a hot copy `[d_hot, m1_hot, m2_hot]` immediately after `m2`
+(preserving every edge clock direction identically), marks the original cluster cold for cold
+predecessors, and redirects hot predecessors to `d_hot` so local GVN can fold proven-hot dispatch
+checks without poisoning from cold predecessors. -/
+def splitMixedDispatchFunc (F : Func) : Option Func :=
+  let n := F.blocks.size
+  if n == 0 then none
+  else
+    let hotReach := hotReachableBlocks F
+    let preds := F.preds
+    let isHopFrom (d t : Label) (m1 m2 : Label) : Bool :=
+      match F.blocks[t]? with
+      | some tb =>
+          tb.params.isEmpty && tb.body.isEmpty &&
+          (let ps := preds[t]?.getD []
+           !ps.isEmpty && ps.all (· == d)) &&
+          match tb.term with
+          | .jump e => e.target != d && e.target != m1 && e.target != m2
+          | _ => false
+      | none => false
+    let defsUnusedOutside (d m1 m2 : Label) (defs : Src.NatSet) : Bool :=
+      (List.range n).all fun u =>
+        if u == d || u == m1 || u == m2 then true
+        else match F.blocks[u]? with
+        | none => true
+        | some b =>
+            b.body.all (fun s => s.uses.all fun x => !defs.contains x) &&
+            b.term.uses.all (fun x => !defs.contains x) &&
+            b.term.edgeUses.all (fun x => !defs.contains x)
+    let rawClusters : List (Label × Label × Label) :=
+      (List.range n).filterMap fun d =>
+        if d == 0 || !(hotReach[d]?.getD false) then none
+        else match F.blocks[d]? with
+        | none => none
+        | some db =>
+            if db.cold || db.params.isEmpty || blockCalls db || db.body.size > 4 then none
+            else match db.term with
+            | .br _ _ _ _ e1 e2 =>
+                if !e1.args.isEmpty || !e2.args.isEmpty then none
+                else
+                  let t1 := e1.target
+                  let t2 := e2.target
+                  let m1 := min t1 t2
+                  let m2 := max t1 t2
+                  if !(d < m1 && m1 < m2 && m2 < n) then none
+                  else if !isHopFrom d m1 m1 m2 || !isHopFrom d m2 m1 m2 then none
+                  else
+                    let ps := preds[d]?.getD []
+                    let allOutside := ps.all fun p => p < d || m2 < p
+                    let hasHot := ps.any fun p => hotReach[p]?.getD false
+                    let hasCold := ps.any fun p => !(hotReach[p]?.getD false)
+                    if allOutside && hasHot && hasCold &&
+                       defsUnusedOutside d m1 m2 (regionDefs F [d, m1, m2]) then
+                      some (d, m1, m2)
+                    else none
+            | _ => none
+    -- Keep pairwise disjoint clusters within the block budget.
+    let (_, clustersRev) := rawClusters.foldl (init := (0, ([] : List (Label × Label × Label))))
+      fun (minNext, acc) (d, m1, m2) =>
+        if (acc.isEmpty || d > minNext) && n + 3 * (acc.length + 1) ≤ 2400 then
+          (m2, (d, m1, m2) :: acc)
+        else (minNext, acc)
+    let clusters := clustersRev.reverse
+    if clusters.isEmpty then none
+    else
+      let fresh := nextFreshVReg F
+      let postLenAt : Src.NatMap Nat :=
+        clusters.foldl (init := .leaf) fun m (_, _, m2) => m.insert m2 3
+      let (mainLbl, _) := (List.range n).foldl (init := ((#[] : Array Label), 0))
+        fun (acc, before) l =>
+          let post := (postLenAt.get? l).getD 0
+          (acc.push (l + before), before + post)
+      let newMain (l : Label) : Label := mainLbl[l]?.getD l
+      let hotDispMap : Src.NatMap Label :=
+        clusters.foldl (init := .leaf) fun m (d, _, m2) => m.insert d (newMain m2 + 1)
+      let coldClusterMember : Src.NatSet :=
+        clusters.foldl (init := .leaf) fun s (d, m1, m2) =>
+          ((s.insert d).insert m1).insert m2
+      let clusterAtM2 : Src.NatMap ((Label × Label × Label) × Nat) :=
+        clusters.zipIdx.foldl (init := .leaf) fun m (c, k) => m.insert c.2.2 (c, k)
+      let hotTarget (t : Label) : Label := (hotDispMap.get? t).getD (newMain t)
+      let copyCluster (d m1 m2 : Label) (k : Nat) : List Block :=
+        let base := newMain m2 + 1
+        let defs := regionDefs F [d, m1, m2]
+        let kept := regionKept F [d, m1, m2] defs
+        let off := (k + 1) * fresh
+        let tgt (t : Label) : Label :=
+          if t == d then base
+          else if t == m1 then base + 1
+          else if t == m2 then base + 2
+          else hotTarget t
+        [d, m1, m2].filterMap fun l =>
+          (F.blocks[l]?).map fun b =>
+            { (exitCopyBlock kept off tgt b) with cold := b.cold }
+      let blocks : List Block := (List.range n).flatMap fun l =>
+        match F.blocks[l]? with
+        | none => []
+        | some b =>
+            let isColdOrig := coldClusterMember.contains l
+            let isHot := !isColdOrig && (hotReach[l]?.getD false)
+            let mainB : Block :=
+              { b with
+                term := retargetTerm (if isHot then hotTarget else newMain) b.term
+                cold := b.cold || isColdOrig }
+            match clusterAtM2.get? l with
+            | some ((d, m1, m2), k) => mainB :: copyCluster d m1 m2 k
+            | none => [mainB]
+      some { F with blocks := blocks.toArray }
+
 /-- `F` with each slow exit of `chooseSlowExits` redirected into its own copy of the join's
-region; `none` when there is none. Copy `k` (from `0`) moves the registers it defines by
-`(k + 1) * nextFreshVReg F`, above every register of `F` and of the other copies. -/
+region, or (when none apply) mixed hot/cold dispatch clusters split via `splitMixedDispatchFunc`;
+`none` when neither applies. Copy `k` (from `0`) moves the registers it defines by
+`(k + 1) * nextFreshVReg F`, above every register of `F` and of the other copies. Copies for
+backward slow exits (`x.join ≤ x.src`) sit immediately before `x.src`, and copies for forward
+slow exits (`x.src < x.join`) sit immediately after `x.src`, preserving edge clock direction. -/
 def slowExitFunc (F : Func) : Option Func :=
   let n := F.blocks.size
   let budget := min (4 * n) (2500 - n)
   let exits := chooseSlowExits F budget
-  if exits.isEmpty then none
+  if exits.isEmpty then splitMixedDispatchFunc F
   else
     let fresh := nextFreshVReg F
-    let lenAt : Src.NatMap Nat :=
-      exits.foldl (init := .leaf) fun m x => m.insert x.src x.region.length
-    -- The new label of every original block: its label plus the copies placed before it.
+    let preLenAt : Src.NatMap Nat :=
+      exits.foldl (init := .leaf) fun m x =>
+        if x.join ≤ x.src then m.insert x.src x.region.length else m
+    let postLenAt : Src.NatMap Nat :=
+      exits.foldl (init := .leaf) fun m x =>
+        if x.src < x.join then m.insert x.src x.region.length else m
+    -- The new label of every original block: its label plus all copies placed before it.
     let (mainLbl, _) := (List.range n).foldl (init := ((#[] : Array Label), 0))
       fun (acc, before) l =>
-        let before := before + (lenAt.get? l).getD 0
-        (acc.push (l + before), before)
+        let pre := (preLenAt.get? l).getD 0
+        let post := (postLenAt.get? l).getD 0
+        (acc.push (l + before + pre), before + pre + post)
     let newMain (l : Label) : Label := mainLbl[l]?.getD l
     let copies : List (SlowExit × Nat) := exits.zipIdx
     let copyAt : Src.NatMap (SlowExit × Nat) :=
       copies.foldl (init := .leaf) fun m (x, k) => m.insert x.src (x, k)
+    let copyBase (x : SlowExit) : Label :=
+      if x.join ≤ x.src then newMain x.src - x.region.length else newMain x.src + 1
     let copyOf (x : SlowExit) (k : Nat) : List Block :=
-      let base := newMain x.src - x.region.length
+      let base := copyBase x
       let idx : Src.NatMap Nat :=
         x.region.zipIdx.foldl (init := .leaf) fun m (l, i) => m.insert l (base + i)
       let defs := regionDefs F x.region
@@ -235,7 +384,7 @@ def slowExitFunc (F : Func) : Option Func :=
     let mainBlock (l : Label) (b : Block) : Block :=
       match copyAt.get? l with
       | some (x, _) =>
-          let into := newMain x.src - x.region.length +
+          let into := copyBase x +
             ((x.region.zipIdx.find? (·.1 == x.join)).map (·.2)).getD 0
           { b with term := retargetTerm (fun t => if t == x.join then into else newMain t) b.term }
       | none => { b with term := retargetTerm newMain b.term }
@@ -243,10 +392,11 @@ def slowExitFunc (F : Func) : Option Func :=
       match F.blocks[l]? with
       | none => []
       | some b =>
-          let pre := match copyAt.get? l with
-            | some (x, k) => copyOf x k
-            | none => []
-          pre ++ [mainBlock l b]
+          match copyAt.get? l with
+          | some (x, k) =>
+              if x.join ≤ x.src then copyOf x k ++ [mainBlock l b]
+              else [mainBlock l b] ++ copyOf x k
+          | none => [mainBlock l b]
     some { F with blocks := blocks.toArray }
 
 end IxCC.Lir.Opt

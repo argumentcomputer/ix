@@ -219,13 +219,14 @@ def loopCloneOk (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Labe
   nodes.all (fun b => decide (b < n)) &&
   leafExits.all (fun b => decide (0 < b) && decide (b < n) && !nodeSet.contains b) &&
   nonLeafExits.all (fun b =>
-    decide (cut ≤ b) && decide (b < n) && !nodeSet.contains b && !leafSet.contains b) &&
+    decide (0 < b) && decide (b < n) && !nodeSet.contains b && !leafSet.contains b) &&
   funcRegsLt F off &&
   -- Every leaf exit truly has no outgoing CFG edges
   leafExits.all (fun b =>
     match F.blocks[b]? with | some blk => blk.term.edges.isEmpty | none => false) &&
   -- All edges from `nodes` are either back-edges to `h`, intra-loop edges within `nodes`,
-  -- strictly forward edges to `leafExits`, or edges to `nonLeafExits`
+  -- strictly forward edges to `leafExits`, or edges to `nonLeafExits` (shifted `cut ≤ target`
+  -- or backward `target ≤ b` so trampoline forwarding preserves clock direction)
   nodes.all (fun b =>
     match F.blocks[b]? with
     | none => false
@@ -234,7 +235,7 @@ def loopCloneOk (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Labe
           e.target == h ||
           nodeSet.contains e.target ||
           (leafSet.contains e.target && decide (b < e.target)) ||
-          nonLeafSet.contains e.target) &&
+          (nonLeafSet.contains e.target && (decide (cut ≤ e.target) || decide (e.target ≤ b)))) &&
   -- Outside blocks: only enter `nodes` at `h`, and non-leaf outside blocks never use `clonedDefs`
   (List.range n).all (fun u =>
     if nodeSet.contains u then true
@@ -256,9 +257,9 @@ def loopCloneOk (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Labe
 
 /-! ## Helper: building trampoline blocks for non-leaf exits -/
 
-/-- Build `nonLeafExits.length` 0-stmt trampoline blocks forwarding to `x + delta` using
-disjoint fresh parameter registers starting at `trampRegBase`. -/
-def buildTrampBlocks (F : Func) (nonLeafExits : List Label) (delta : Nat)
+/-- Build `nonLeafExits.length` 0-stmt trampoline blocks forwarding to `if x < cut then x else x + delta`
+using disjoint fresh parameter registers starting at `trampRegBase`. -/
+def buildTrampBlocks (F : Func) (nonLeafExits : List Label) (cut delta : Nat)
     (trampRegBase : VReg) (stride : Nat) : List Block :=
   nonLeafExits.zipIdx.map fun (x, idx) =>
     let nParams := (F.blocks[x]?.map (·.params.length)).getD 0
@@ -266,7 +267,7 @@ def buildTrampBlocks (F : Func) (nonLeafExits : List Label) (delta : Nat)
     let ps := (List.range nParams).map (regStart + ·)
     { params := ps
       body := #[]
-      term := .jump { target := x + delta, args := ps.map .v }
+      term := .jump { target := if x < cut then x else x + delta, args := ps.map .v }
       cold := (F.blocks[x]?.map (·.cold)).getD false }
 
 /-- Shift a `Term`'s arguments/defs for copy `c` and remap every outgoing edge via `remapEdge`. -/
@@ -340,7 +341,7 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
           term := blk.term.setEdges
             (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
   let trampRegBase (c : Nat) : VReg := U * off + c * (T * off)
-  let copy0Tramps : List Block := buildTrampBlocks F nonLeafExits delta (trampRegBase 0) off
+  let copy0Tramps : List Block := buildTrampBlocks F nonLeafExits cut delta (trampRegBase 0) off
   let copiesBlks : List Block :=
     (List.range (U - 1)).flatMap fun ci =>
       let c := ci + 1
@@ -356,7 +357,7 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
           body := blk.body.map (loopMapStmt clonedDefs off c)
           term := mapLoopTerm clonedDefs off c (fun l => l) blk.term
           cold := blk.cold }
-      let cTramps : List Block := buildTrampBlocks F nonLeafExits delta (trampRegBase c) off
+      let cTramps : List Block := buildTrampBlocks F nonLeafExits cut delta (trampRegBase c) off
       cNodes ++ cExits ++ cTramps
   let suffixBlks : List Block :=
     (List.range (F.blocks.size - cut)).map fun d =>
@@ -381,9 +382,16 @@ def classifyLoopExits (F : Func) (h : Label) :
       let nodes0 := (List.range n).filter nodeSet0.contains
       let maxNode0 := nodes0.getLastD h
       let cut0 := maxNode0 + 1
-      -- Absorb internal forward-only exit DAG blocks `t ∈ (h, cut0)` (e.g. `brOvf -> ret, fail`)
-      -- whose predecessors are all inside `nodeSet` and whose outgoing edges are strictly forward
-      -- (`t < e.target`), so their terminal leaves (`ret`/`fail`/`trap`) classify as `leafExits`.
+      -- Absorb internal exit DAG blocks `t ∈ (h, cut0)` whose predecessors are all inside
+      -- `nodeSet`: forward-only blocks, 0-stmt backward jump relays staying above `h`,
+      -- backward-targeted terminal leaves (so clock direction is preserved within `nodes`),
+      -- and cold exit sub-DAGs whose edges stay internal, go forward, or exit backward to a
+      -- non-zero non-leaf block (e.g. a slow-loop header `< h`).
+      let isNonZeroNonLeaf (tgt : Label) : Bool :=
+        decide (0 < tgt) &&
+          match F.blocks[tgt]? with
+          | some tBlk => !tBlk.term.edges.isEmpty
+          | none => false
       let absorbOnce (ns : Src.NatSet) : Src.NatSet :=
         (List.range cut0).foldl (init := ns) fun s t =>
           if t ≤ h || s.contains t then s
@@ -391,17 +399,27 @@ def classifyLoopExits (F : Func) (h : Label) :
           | none => s
           | some blk =>
               let ps := preds[t]!
-              if !blk.term.edges.isEmpty && !ps.isEmpty &&
-                 ps.all (fun p => s.contains p) &&
-                 blk.term.edges.all (fun e => decide (t < e.target)) then
-                s.insert t
+              if !ps.isEmpty && ps.all (fun p => s.contains p) then
+                if blk.term.edges.isEmpty then
+                  if ps.any (fun p => decide (t ≤ p)) then s.insert t else s
+                else if blk.term.edges.all (fun e => decide (t < e.target)) ||
+                    (blk.body.isEmpty &&
+                      match blk.term with
+                      | .jump e => decide (e.target < t) && decide (h < e.target)
+                      | _ => false) ||
+                    (blk.cold &&
+                      blk.term.edges.all (fun e =>
+                        s.contains e.target || decide (t < e.target) ||
+                          (decide (e.target < t) && isNonZeroNonLeaf e.target))) then
+                  s.insert t
+                else s
               else s
       let rec absorbLoop : Nat → Src.NatSet → Src.NatSet
         | 0, s => s
         | fuel + 1, s =>
             let s' := absorbOnce s
             if s'.toList == s.toList then s else absorbLoop fuel s'
-      let nodeSet := absorbLoop 8 nodeSet0
+      let nodeSet := absorbLoop 32 nodeSet0
       let nodes := (List.range n).filter nodeSet.contains
       let maxNode := nodes.getLastD h
       let cut := maxNode + 1
@@ -416,7 +434,13 @@ def classifyLoopExits (F : Func) (h : Label) :
         | none => false
       let nonLeafExits := exitTargets.filter fun t =>
         match F.blocks[t]? with
-        | some blk => !blk.term.edges.isEmpty && decide (cut ≤ t)
+        | some blk =>
+            !blk.term.edges.isEmpty && decide (0 < t) &&
+            (decide (cut ≤ t) ||
+              nodes.all fun b =>
+                match F.blocks[b]? with
+                | some bBlk => bBlk.term.edges.all fun e => e.target != t || decide (t ≤ b)
+                | none => true)
         | none => false
       some (nodes, leafExits, nonLeafExits)
 
@@ -718,6 +742,19 @@ def fastBackStaySet (F : Func) (h : Label) (nodes : List Label)
             else stay
         | _ => stay
 
+/-- Whether an original non-loop block `b` in `buildVersionedOddFunc` is cold: either already
+cold, or a `leafExit` whose CFG predecessors all lie inside `nodes` (so after versioning the
+original block is only reachable from the cold slow copy, while the fast copy uses `fastExits`). -/
+def verOutsideCold (F : Func) (nodes leafExits : List Label) (b : Label) (blk : Block) : Bool :=
+  blk.cold ||
+    (leafExits.contains b &&
+      let nodeSet := Src.NatSet.ofList nodes
+      (List.range F.blocks.size).all fun u =>
+        nodeSet.contains u ||
+          match F.blocks[u]? with
+          | some uBlk => uBlk.term.edges.all fun e => e.target != b
+          | none => true)
+
 /-- Build the odd-fixnum versioned function for loop `(h, nodes)`.
 Layout:
 - `[0 .. maxNode]`: original prefix & slow loop (outside edges `u → h` redirected to `disp = cut`;
@@ -778,8 +815,8 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
     | some tidx => slowTrampBase + tidx
     | none => remapOrig tgt
   let staySet := fastBackStaySet F h nodes testParamIdxs outerTestRegs
-  let remapFastTarget (stayFast : Bool) (tgt : Label) : Label :=
-    if tgt == h then (if stayFast then fastNodeBase else dispLbl)
+  let remapFastTarget (stayFast isCold : Bool) (tgt : Label) : Label :=
+    if tgt == h then (if stayFast then fastNodeBase else if isCold then h else dispLbl)
     else if nodeSet.contains tgt then
       match listIndexOf nodes tgt with
       | some idx => fastNodeBase + idx
@@ -798,14 +835,15 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
       else
         { blk with
           term := blk.term.setEdges
-            (blk.term.edges.map fun e => { e with target := remapOutside e.target }) }
-  let slowTramps := buildTrampBlocks F nonLeafExits delta (3 * off) off
-  let fastTramps := buildTrampBlocks F nonLeafExits delta (3 * off + T * off) off
+            (blk.term.edges.map fun e => { e with target := remapOutside e.target })
+          cold := verOutsideCold F nodes leafExits b blk }
+  let slowTramps := buildTrampBlocks F nonLeafExits cut delta (3 * off) off
+  let fastTramps := buildTrampBlocks F nonLeafExits cut delta (3 * off + T * off) off
   let fastNodes : List Block := nodes.map fun b =>
     let blk := F.blocks[b]!
     { params := blk.params.map (loopMapReg clonedDefs off 1)
       body := blk.body.map (loopMapStmt clonedDefs off 1)
-      term := mapLoopTerm clonedDefs off 1 (remapFastTarget (staySet.contains b)) blk.term
+      term := mapLoopTerm clonedDefs off 1 (remapFastTarget (staySet.contains b) blk.cold) blk.term
       cold := blk.cold }
   let fastExits : List Block := leafExits.map fun b =>
     let blk := F.blocks[b]!
@@ -818,7 +856,8 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
       let blk := F.blocks[cut + d]!
       { blk with
         term := blk.term.setEdges
-          (blk.term.edges.map fun e => { e with target := remapOutside e.target }) }
+          (blk.term.edges.map fun e => { e with target := remapOutside e.target })
+        cold := verOutsideCold F nodes leafExits (cut + d) blk }
   { F with
     blocks := (prefixBlks ++ [dispBlk, slowHopBlk, fastHopBlk] ++ slowTramps ++
       fastNodes ++ fastExits ++ fastTramps ++ suffixBlks).toArray }
@@ -1178,7 +1217,7 @@ private def funcParamNeedsOddVersion (F : Func) (p : VReg) : Bool :=
 /-- Find an eligible function `F` and its odd-scalar parameters for entry-level odd versioning. -/
 def findVersionOddFuncSite (F : Func) : Option (List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 600 || funcWeightedBlockCount F > 160 || funcHotBlockCount F > 100 ||
+  if n ≤ 1 || funcHotBlockCount F > 100 || 2 * n + 1 > 2400 ||
      F.params.isEmpty || F.params.length > 6 then none
   else
     let oddParams := (F.params.filter (funcParamNeedsOddVersion F)).eraseDups
@@ -1249,16 +1288,23 @@ Tests ALL header parameters and function parameters involved in scalar tag check
 inside the loop! -/
 def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 800 || funcWeightedBlockCount F > 240 || funcHotBlockCount F > 180 then none
+  if n ≤ 1 || funcHotBlockCount F > 180 || n > 2000 then none
   else
     -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
       match classifyLoopExits F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
-          let loopStmts :=
-            nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
-          if nodes.length > 48 || loopStmts > 128 then none
+          let hotNodes :=
+            nodes.foldl (fun acc b =>
+              if (F.blocks[b]?.map (·.cold)).getD true then acc else acc + 1) 0
+          let hotStmts :=
+            nodes.foldl (fun acc b =>
+              match F.blocks[b]? with
+              | some blk => if blk.cold then acc else acc + blk.body.size
+              | none => acc) 0
+          let extra := 3 + nodes.length + leafExits.length + 2 * nonLeafExits.length
+          if hotNodes > 48 || hotStmts > 128 || n + extra > 2400 then none
           else
             let off := nextFreshVReg F
             let availMap := computeLoopAvail F h nodes leafExits
@@ -1295,36 +1341,60 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
           | some hBlk =>
               if hBlk.cold then none
               else
-                let loopStmts :=
-            nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
+                let hotNodes := nodes.foldl (init := 0) fun acc b =>
+                  match F.blocks[b]? with
+                  | some blk => if blk.cold then acc else acc + 1
+                  | none => acc
+                let loopStmts := nodes.foldl (init := 0) fun acc b =>
+                  match F.blocks[b]? with
+                  | some blk => if blk.cold then acc else acc + blk.body.size
+                  | none => acc
                 let hasCall := nodes.any fun b =>
                   match F.blocks[b]? with
-                  | some blk => blk.body.any fun | .call .. => true | _ => false
+                  | some blk => !blk.cold && blk.body.any fun | .call .. => true | _ => false
                   | none => false
                 let hasIndexedStore := nodes.any fun b =>
                   match F.blocks[b]? with
-                  | some blk => blk.body.any fun
+                  | some blk => !blk.cold && blk.body.any fun
                       | .store _ m _ => m.index.isSome
+                      | _ => false
+                  | none => false
+                -- Defer unrolling indexed-store loops that still contain un-unswitched tag tests
+                -- or bounds-check traps so `loopStages` (`TagUnswitch` + BCE + `stripMine4`)
+                -- specializes them cleanly before `postLoopStages` unrolls or strip-mines them.
+                let hasUnswitchedStoreGuard := hasIndexedStore && nodes.any fun b =>
+                  match F.blocks[b]? with
+                  | some blk =>
+                      match blk.term with
+                      | .trap => true
+                      | .br .tz .w64 _ (.imm 1) _ _ | .br .tnz .w64 _ (.imm 1) _ _
+                      | .br .tz .w64 (.imm 1) _ _ _ | .br .tnz .w64 (.imm 1) _ _ _ => !blk.cold
                       | _ => false
                   | none => false
                 let activeNodes := nodes.foldl (init := 0) fun acc b =>
                   match F.blocks[b]? with
                   | some blk =>
-                      if blk.body.isEmpty && (match blk.term with | .jump _ => true | _ => false) then acc
+                      if blk.cold || (blk.body.isEmpty && (match blk.term with | .jump _ => true | _ => false)) then acc
                       else acc + 1
                   | none => acc
                 let isTight :=
-                  activeNodes ≤ 4 && nodes.length ≤ 12 &&
+                  activeNodes ≤ 4 && hotNodes ≤ 12 &&
                     (loopStmts ≤ 14 || (hasIndexedStore && loopStmts ≤ 20))
                 let maxStmts := if hasIndexedStore then 20 else 18
-                if hasCall || activeNodes > 6 || nodes.length > 12 || loopStmts > maxStmts ||
-                   (!isTight && w > 180) then none
+                if hasCall || hasUnswitchedStoreGuard || activeNodes > 6 || hotNodes > 12 ||
+                   loopStmts > maxStmts || (!isTight && w > 180) then none
                 else
                   let U := if isTight || (activeNodes ≤ 5 && loopStmts ≤ 12) then 4 else 2
+                  let hotLeaf := leafExits.foldl (init := 0) fun acc b =>
+                    match F.blocks[b]? with | some blk => if blk.cold then acc else acc + 1 | none => acc
+                  let hotNonLeaf := nonLeafExits.foldl (init := 0) fun acc b =>
+                    match F.blocks[b]? with | some blk => if blk.cold then acc else acc + 1 | none => acc
                   let extra := nonLeafExits.length +
                     (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
+                  let extraHot := hotNonLeaf + (U - 1) * (hotNodes + hotLeaf + hotNonLeaf)
+                  let extraW := extraHot + (extra - extraHot) / 4
                   let maxW := if isTight then 450 else 200
-                  if w + extra > maxW || n + extra > 1400 then none
+                  if w + extraW > maxW || n + extra > 1400 then none
                   else
                     let off := nextFreshVReg F
                     let availMap := computeLoopAvail F h nodes leafExits
