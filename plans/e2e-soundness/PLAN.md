@@ -209,6 +209,8 @@ The ten rules in `AGENTS.md` section 2 on the branch. The ones that shape this p
 | One inductive route for every block, unless a big performance overhead is measured (decision 20) | owner, 2026-12-17 |
 | Old Rust-compiler `.ixe` files are not supported; the Ix frontend's blocks are (decision 21) | owner, 2026-12-17 |
 | Breaking changes to constant addresses are acceptable if annotation removal goes ahead (decision 22) | owner, 2026-12-17 |
+| Aggregation is fully certified end to end; the recursion theorem is proved, not assumed (decision 13) | owner, 2026-12-17 |
+| Everything outside W9 is handed to a second contributor (`HANDOFF-non-kernel.md`) | owner, 2026-12-17 |
 
 ## 4. Done so far
 
@@ -1131,7 +1133,8 @@ differ from, or add to, this session's.
 - 23. **K4 itself. Waits for K0's counters.** It must be decided before IxVM-A's part of K3
   starts.
 
-Decisions 1 to 3, 5 to 8, 11 to 13, 18 and 19 are still open as written below.
+Decision 13 is decided (aggregation fully certified). Decisions 1 to 3, 5 to 8, 11, 12, 18
+and 19 are still open as written below.
 
 1. **Named assumptions** (section 1). Recommended: accept the list in section 1, with
    `ChildExtractionAfter` named and `AcceptedSound` proved. Remove the Rust BLAKE3
@@ -1216,6 +1219,10 @@ Decisions 1 to 3, 5 to 8, 11 to 13, 18 and 19 are still open as written below.
     Under the release rule as written, the second option is not allowed: those paths would
     have no theorem with satisfiable hypotheses. This also reduces the five-path core in
     decision 2 to three paths unless the theorem is proved.
+
+    **Decided by the owner (2026-12-17): the first.** Aggregation is fully certified end to
+    end: an accepted aggregated proof comes with a theorem that covers every proof in the
+    tree. Aggregated verification does not move under `ix dev`.
 
 14. **IxCK and upstream con-leche** (W9). Options:
     - keep IxCK as it is and harden it (W1 as designed, D8 with R22's fixes);
