@@ -454,7 +454,9 @@ def installOuterKey (c : OuterKeyChecker) : IO Unit := outerKeyCheckerRef.set (s
 outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
   "  note: OuterCompact.outerAcceptsStrict accepted the outer proof. \
-  OuterCompact.outerVerify_sound bounds this verifier at about 124 bits of hashing work. \
+  OuterCompact.outerVerify_sound bounds this verifier at about 124 bits of hashing work \
+  (under the fixed-root hypothesis when fixed traces are omitted and only \
+  outerKeyChecksPinnedVk runs). \
   Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
   witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted."
 
