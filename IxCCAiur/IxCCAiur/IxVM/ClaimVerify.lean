@@ -3402,52 +3402,58 @@ def insertProjModelsLoop (advSet asmSet : AddrNatTrie) (blockAddr recBlock : Dig
     (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
-  match tail with
-  | .nil => some acc
-  | .cons _ _ =>
-    match ms with
-    | [] => some acc
-    | m :: restMs =>
-      match m with
-      | .indc ind =>
-        match typeKeys with
-        | [] => some acc
-        | tKey :: restKeys =>
-          let eligFields : Option Nat :=
-            match Nat.beq ind.indices 0 && wIndTypeSortNever c ind.params ind.typ with
-            | false => none
-            | true =>
-              match ind.ctors with
-              | [] => none
-              | ct :: moreCtors =>
-                match moreCtors with
-                | _ :: _ => none
-                | [] =>
-                  match Nat.beq ct.lvls ind.lvls && Nat.beq ct.params ind.params && Nat.blt 0 ct.fields with
-                  | true => some ct.fields
-                  | false => none
-          match eligFields with
-          | none => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc restKeys restMs tail
-          | some nF =>
+  match ms with
+  | [] =>
+    match tail with
+    | .nil => some acc
+    | .cons _ _ => none
+  | m :: restMs =>
+    match m with
+    | .indc ind =>
+      match typeKeys with
+      | [] => none
+      | tKey :: restKeys =>
+        let eligFields : Option Nat :=
+          match Nat.beq ind.indices 0 && wIndTypeSortNever c ind.params ind.typ with
+          | false => none
+          | true =>
+            match ind.ctors with
+            | [] => none
+            | ct :: moreCtors =>
+              match moreCtors with
+              | _ :: _ => none
+              | [] =>
+                match Nat.beq ct.lvls ind.lvls && Nat.beq ct.params ind.params && Nat.blt 0 ct.fields with
+                | true => some ct.fields
+                | false => none
+        match eligFields with
+        | none => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc restKeys restMs tail
+        | some nF =>
+          match tail with
+          | .nil => none
+          | .cons _ _ =>
             let pProjs := parseAddrWordsList (Nat.add nF nF) tail
             match pProjs.ok with
-            | false => some acc
+            | false => none
             | true =>
               match insertProjModelPairsAux advSet asmSet blockAddr recBlock acc tKey 0 pProjs.vals with
               | none => none
               | some acc' => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc' restKeys restMs pProjs.rest
-      | .defn _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys restMs tail
-      | .recr _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys restMs tail
+    | .defn _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys restMs tail
+    | .recr _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys restMs tail
 
 /-- For every projection-eligible member (single-constructor, 0-index, non-`Prop`, `fields > 0`,
 matching `Ix/IxVM/Model.lean:ixonMemberProjEligible` for both single- and multi-type mutual blocks)
 whose channel-7 payload carries trailing `(proj_i, proj_i.iota)` pairs, validate each slot and
-register its key override in `modelKeys`. -/
+register its key override in `modelKeys`. Fails closed (`none`) if a non-empty trailing section is
+truncated or has unconsumed trailing bytes. -/
 def insertProjModelsIfPresent (advSet asmSet : AddrNatTrie) (blockAddr recBlock : DigestWords)
     (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
-  insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys ms tail
+  match tail with
+  | .nil => some acc
+  | .cons _ _ => insertProjModelsLoop advSet asmSet blockAddr recBlock c acc typeKeys ms tail
 
 def addrSetInsertList (acc : AddrNatTrie) : List DigestWords → AddrNatTrie
   | [] => acc
@@ -3528,6 +3534,212 @@ def ctorKeysOfRecMajor (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords
           | _ => none
       | _ => some fallbackCtors
 
+/-- True iff `e` mentions any key in `ks`. -/
+def exprMentionsAnyKey (ks : List (Key .anon)) : Ix.Kernel.Expr .anon → Bool
+  | .bvar _ | .sort _ | .lit _ => false
+  | .fvar _ ty => exprMentionsAnyKey ks ty
+  | .const k _ => keyListContainsFO ks k
+  | .app f a => exprMentionsAnyKey ks f || exprMentionsAnyKey ks a
+  | .lam t b _ => exprMentionsAnyKey ks t || exprMentionsAnyKey ks b
+  | .forallE t b _ => exprMentionsAnyKey ks t || exprMentionsAnyKey ks b
+  | .letE t v b _ => exprMentionsAnyKey ks t || exprMentionsAnyKey ks v || exprMentionsAnyKey ks b
+  | .proj s _ e => keyListContainsFO ks s || exprMentionsAnyKey ks e
+
+def bindersMentionAnyKey (ks : List (Key .anon)) :
+    List (Ix.Kernel.Expr .anon × BinderMeta) → Bool
+  | [] => false
+  | p :: rest => exprMentionsAnyKey ks p.1 || bindersMentionAnyKey ks rest
+
+def exprListMentionsAnyKey (ks : List (Key .anon)) : List (Ix.Kernel.Expr .anon) → Bool
+  | [] => false
+  | e :: rest => exprMentionsAnyKey ks e || exprListMentionsAnyKey ks rest
+
+/-- Strip all leading `.lam` binders, counting them and rejecting any binder domain that
+mentions a key in `recKeys`. -/
+def stripAllLamsCount (recKeys : List (Key .anon)) (k : Nat) :
+    Ix.Kernel.Expr .anon → Option (Nat × Ix.Kernel.Expr .anon)
+  | .lam dom body _ =>
+    match exprMentionsAnyKey recKeys dom with
+    | true => none
+    | false => stripAllLamsCount recKeys (Nat.succ k) body
+  | e => some (k, e)
+
+/-- True iff `es` is exactly `[.bvar (top - 1), ..., .bvar (top - count)]`. -/
+def isBvarRangeRev (top : Nat) : Nat → List (Ix.Kernel.Expr .anon) → Bool
+  | 0, [] => true
+  | 0, _ :: _ => false
+  | _ + 1, [] => false
+  | count + 1, e :: rest =>
+    let hi := Nat.sub top 1
+    match e with
+    | .bvar idx =>
+      match Nat.beq idx hi with
+      | true => isBvarRangeRev hi count rest
+      | false => false
+    | .fvar .. | .sort _ | .const .. | .app .. | .lam .. | .forallE ..
+    | .letE .. | .lit _ | .proj .. => false
+
+def splitTakeExpr : Nat → List (Ix.Kernel.Expr .anon) →
+    Option (List (Ix.Kernel.Expr .anon) × List (Ix.Kernel.Expr .anon))
+  | 0, xs => some ([], xs)
+  | _ + 1, [] => none
+  | n + 1, x :: xs =>
+    match splitTakeExpr n xs with
+    | none => none
+    | some p => some (x :: p.1, p.2)
+
+def splitInitLastExpr : List (Ix.Kernel.Expr .anon) →
+    Option (List (Ix.Kernel.Expr .anon) × Ix.Kernel.Expr .anon)
+  | [] => none
+  | [x] => some ([], x)
+  | x :: y :: rest =>
+    match splitInitLastExpr (y :: rest) with
+    | none => none
+    | some p => some (x :: p.1, p.2)
+
+/-- Verify one inductive-hypothesis argument of a modeled recursor rule has Lean 4's canonical
+shape `λ a⃗, R' p⃗' e⃗ (x_j a⃗)` where `R' ∈ recKeys` at `rlvls`, `p⃗'` are the lifted `rP` prefix
+variables, `a⃗` binder domains and `e⃗` indices do not mention `recKeys`, and the major premise
+is strictly a constructor field variable `x_j` applied to `a⃗`. Returns `some j` (`0 ≤ j < nF`). -/
+def checkOneCanonicalIH (recKeys : List (Key .anon)) (rlvls : List Ix.Kernel.Level)
+    (rP nF : Nat) (ih : Ix.Kernel.Expr .anon) : Option Nat :=
+  match stripAllLamsCount recKeys 0 ih with
+  | none => none
+  | some pLam =>
+    let k := pLam.1
+    let ihBody := pLam.2
+    match ihBody.getAppFn with
+    | .const calleeKey calleeLvls =>
+      match keyListContainsFO recKeys calleeKey && levelListEqFO calleeLvls rlvls with
+      | false => none
+      | true =>
+        let ihArgs := ihBody.getAppArgsFast
+        match splitTakeExpr rP ihArgs with
+        | none => none
+        | some pSplit =>
+          match isBvarRangeRev (Nat.add (Nat.add k nF) rP) rP pSplit.1 with
+          | false => none
+          | true =>
+            match splitInitLastExpr pSplit.2 with
+            | none => none
+            | some pTail =>
+              match exprListMentionsAnyKey recKeys pTail.1 with
+              | true => none
+              | false =>
+                let major := pTail.2
+                match major.getAppFn with
+                | .bvar mv =>
+                  match Nat.ble k mv && Nat.blt mv (Nat.add k nF) with
+                  | false => none
+                  | true =>
+                    match isBvarRangeRev k k major.getAppArgsFast with
+                    | false => none
+                    | true => some (Nat.sub (Nat.sub nF 1) (Nat.sub mv k))
+                | .fvar .. | .sort _ | .const .. | .app .. | .lam .. | .forallE ..
+                | .letE .. | .lit _ | .proj .. => none
+    | .bvar _ | .fvar .. | .sort _ | .app .. | .lam .. | .forallE ..
+    | .letE .. | .lit _ | .proj .. => none
+
+def checkCanonicalIHList (recKeys : List (Key .anon)) (rlvls : List Ix.Kernel.Level)
+    (rP nF minNext : Nat) : List (Ix.Kernel.Expr .anon) → Bool
+  | [] => true
+  | ih :: rest =>
+    match checkOneCanonicalIH recKeys rlvls rP nF ih with
+    | none => false
+    | some fIdx =>
+      match Nat.ble minNext fIdx with
+      | false => false
+      | true => checkCanonicalIHList recKeys rlvls rP nF (Nat.succ fIdx) rest
+
+/-- Verify one modeled recursor rule has Lean 4's canonical shape
+`λ p⃗ m⃗ h⃗ x⃗, h_s x⃗ (λ a⃗, R' p⃗ m⃗ h⃗ e⃗ (x_j a⃗))…`, returning `some s` (`0 ≤ s < minorBound`).
+Blocks self-referential rules (e.g. `MColor.rec ... MColor.r`) and non-subterm recursive calls. -/
+def modeledRuleCanonicalSlot? (recKeys : List (Key .anon)) (rlvls : List Ix.Kernel.Level)
+    (rP minorBound : Nat) (rule : RecRule .anon) : Option Nat :=
+  let nF := rule.nfields
+  match stripLamsFO (Nat.add rP nF) rule.rhs with
+  | none => none
+  | some pLam =>
+    match bindersMentionAnyKey recKeys pLam.1 with
+    | true => none
+    | false =>
+      let body := pLam.2
+      match body.getAppFn with
+      | .bvar minorIdx =>
+        match Nat.ble nF minorIdx && Nat.blt minorIdx (Nat.add nF minorBound) with
+        | false => none
+        | true =>
+          let args := body.getAppArgsFast
+          match splitTakeExpr nF args with
+          | none => none
+          | some pSplit =>
+            match isBvarRangeRev nF nF pSplit.1 with
+            | false => none
+            | true =>
+              match checkCanonicalIHList recKeys rlvls rP nF 0 pSplit.2 with
+              | false => none
+              | true => some (Nat.sub (Nat.sub (Nat.add nF minorBound) 1) minorIdx)
+      | .fvar .. | .sort _ | .const .. | .app .. | .lam .. | .forallE ..
+      | .letE .. | .lit _ | .proj .. => none
+
+def modeledRulesCanonicalLoop (recKeys : List (Key .anon)) (rlvls : List Ix.Kernel.Level)
+    (rP minorBound : Nat) (seen : List Nat) : List (RecRule .anon) → Option (List Nat)
+  | [] => some seen
+  | rule :: rest =>
+    match modeledRuleCanonicalSlot? recKeys rlvls rP minorBound rule with
+    | none => none
+    | some slot =>
+      match natListContainsFO seen slot with
+      | true => none
+      | false => modeledRulesCanonicalLoop recKeys rlvls rP minorBound (slot :: seen) rest
+
+def collectRecKeys : List (ConstantInfo .anon) → List (Key .anon)
+  | [] => []
+  | .recInfo cv _ _ _ :: rest => cv.name :: collectRecKeys rest
+  | .axiomInfo _ :: rest | .defnInfo .. :: rest | .thmInfo .. :: rest
+  | .indInfo .. :: rest | .ctorInfo .. :: rest | .projInfo _ :: rest => collectRecKeys rest
+
+def modeledRecInfosCanonicalLoop (recKeys : List (Key .anon)) (nP numRecs : Nat)
+    (exactMinorsOpt : Option Nat) (seen : List Nat) : List (ConstantInfo .anon) → Bool
+  | [] => true
+  | ci :: rest =>
+    match ci with
+    | .recInfo cv _ rP rules =>
+      let minorBoundOpt : Option Nat :=
+        match exactMinorsOpt with
+        | some nMin =>
+          match Nat.ble nMin rP with
+          | true => some nMin
+          | false => none
+        | none =>
+          match Nat.ble (Nat.add nP numRecs) rP with
+          | true => some (Nat.sub rP (Nat.add nP numRecs))
+          | false => none
+      match minorBoundOpt with
+      | none => false
+      | some minorBound =>
+        match modeledRulesCanonicalLoop recKeys (levelParamsAsLevels cv.levelParams) rP minorBound seen rules with
+        | none => false
+        | some seen' => modeledRecInfosCanonicalLoop recKeys nP numRecs exactMinorsOpt seen' rest
+    | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .ctorInfo .. | .projInfo _ =>
+      modeledRecInfosCanonicalLoop recKeys nP numRecs exactMinorsOpt seen rest
+
+def wRecsFamilyShapeLoop (nP nM nMin : Nat) : List WMutConst → Bool
+  | [] => true
+  | .recr r :: rest =>
+    Nat.beq r.params nP && Nat.beq r.motives nM && Nat.beq r.minors nMin &&
+    wRecsFamilyShapeLoop nP nM nMin rest
+  | .indc _ :: _ | .defn _ :: _ => false
+
+def wRecsFamilyMinors? (rms : List WMutConst) : Option Nat :=
+  match rms with
+  | [] => none
+  | .recr r0 :: rest =>
+    match Nat.beq r0.motives rms.length && wRecsFamilyShapeLoop r0.params r0.motives r0.minors rest with
+    | true => some r0.minors
+    | false => none
+  | .indc _ :: _ | .defn _ :: _ => none
+
 def convertModelRecBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
     (recBlock : DigestWords) (indLvls : Nat) (fallbackCtors : List (Key .anon)) :
     Option (List (ConstantInfo .anon)) :=
@@ -3538,30 +3750,44 @@ def convertModelRecBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
     let rRefKeysTree := buildRefKeysTreeWith rt st.modelKeys recLC.c.refs
     match recLC.c.info with
     | .recr r =>
-      let rKey := keyOfAddrWith rt st.modelKeys recBlock
-      let rRecurKeysTree := idxKeyInsert .empty 0 rKey
-      match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r fallbackCtors with
-      | none => none
-      | some cKeys =>
-        match convertWRec rKey indLvls cKeys r recLC.c.sharing rRefsTree rRefKeysTree rRecurKeysTree recLC.c.univs st.blobs with
+      match Nat.beq r.motives 1 with
+      | false => none
+      | true =>
+        let rKey := keyOfAddrWith rt st.modelKeys recBlock
+        let rRecurKeysTree := idxKeyInsert .empty 0 rKey
+        match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r fallbackCtors with
         | none => none
-        | some rInfo => some [rInfo]
-    | .muts rms =>
-      let rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn recBlock 0 rms)
-      let rec go (j : Nat) : List WMutConst → Option (List (ConstantInfo .anon))
-        | [] => some []
-        | .recr r :: rest =>
-          let rAddr := mutMemberProjAddr hashWordsFn recBlock j (.recr r)
-          let rKey := keyOfAddrWith rt st.modelKeys rAddr
-          match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r fallbackCtors with
+        | some cKeys =>
+          match convertWRec rKey indLvls cKeys r recLC.c.sharing rRefsTree rRefKeysTree rRecurKeysTree recLC.c.univs st.blobs with
           | none => none
-          | some cKeys =>
-            match convertWRec rKey indLvls cKeys r recLC.c.sharing rRefsTree rRefKeysTree rRecurKeysTree recLC.c.univs st.blobs,
-                  go (Nat.succ j) rest with
-            | some rInfo, some restRs => some (rInfo :: restRs)
-            | _, _ => none
-        | _ :: _ => none
-      go 0 rms
+          | some rInfo =>
+            match modeledRecInfosCanonicalLoop [rKey] r.params 1 (some r.minors) [] [rInfo] with
+            | true => some [rInfo]
+            | false => none
+    | .muts rms =>
+      match wRecsFamilyMinors? rms with
+      | none => none
+      | some nMin =>
+        let rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn recBlock 0 rms)
+        let rec go (j : Nat) : List WMutConst → Option (List (ConstantInfo .anon))
+          | [] => some []
+          | .recr r :: rest =>
+            let rAddr := mutMemberProjAddr hashWordsFn recBlock j (.recr r)
+            let rKey := keyOfAddrWith rt st.modelKeys rAddr
+            match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r fallbackCtors with
+            | none => none
+            | some cKeys =>
+              match convertWRec rKey indLvls cKeys r recLC.c.sharing rRefsTree rRefKeysTree rRecurKeysTree recLC.c.univs st.blobs,
+                    go (Nat.succ j) rest with
+              | some rInfo, some restRs => some (rInfo :: restRs)
+              | _, _ => none
+          | _ :: _ => none
+        match go 0 rms with
+        | none => none
+        | some recs =>
+          match modeledRecInfosCanonicalLoop (collectRecKeys recs) 0 rms.length (some nMin) [] recs with
+          | true => some recs
+          | false => none
     | _ => none
 
 def listAppendConstInfo : List (ConstantInfo .anon) → List (ConstantInfo .anon) → List (ConstantInfo .anon)
@@ -5194,6 +5420,241 @@ def planPushCisStrict (acc : PlanAcc) : List (ConstantInfo .anon) → Option Pla
           env := ⟨ci :: acc.env.consts⟩
           revPlanned := ci :: acc.revPlanned } rest
 
+/-- Build `[.bvar (top - 1), ..., .bvar (top - count)]` (first-order). -/
+def mkBvarRangeRev : Nat → Nat → List (Ix.Kernel.Expr .anon)
+  | _, 0 => []
+  | top, count + 1 =>
+    let hi := Nat.sub top 1
+    .bvar hi :: mkBvarRangeRev hi count
+
+def binderDomsEqNoMeta :
+    List (Ix.Kernel.Expr .anon × BinderMeta) → List (Ix.Kernel.Expr .anon × BinderMeta) → Bool
+  | [], [] => true
+  | [], _ :: _ => false
+  | _ :: _, [] => false
+  | a :: as, b :: bs =>
+    match exprEqFO (Ix.Kernel.Expr.resetMeta a.1) (Ix.Kernel.Expr.resetMeta b.1) with
+    | true => binderDomsEqNoMeta as bs
+    | false => false
+
+/-- Syntactically validate one `(T._model.proj_i, T._model.proj_i.iota)` advice pair against
+member `tKey`, its unique constructor `cKey` (`nP` params, `nF` fields), and `C._model`'s
+binder domains: verifies level parameters, binder domains, `Eq` head, `lhs = proj_i p⃗ (C._model p⃗ x⃗)`,
+and exact `rhs = bvar (nF - 1 - i)` (closing swapped `projModels` advice). -/
+def checkOneProjModelPair (ciP ciIo : ConstantInfo .anon) (tKey cKey : Key .anon)
+    (lps : List LevelParam) (nP nF i : Nat)
+    (cModBinders : Option (List (Ix.Kernel.Expr .anon × BinderMeta))) : Bool :=
+  match ciP with
+  | .defnInfo mcv _ _ =>
+    match ciIo with
+    | .thmInfo tcv _ =>
+      match natListEqFO mcv.levelParams lps && natListEqFO tcv.levelParams lps with
+      | false => false
+      | true =>
+        match cModBinders with
+        | none => false
+        | some cbs =>
+          let depth := Nat.add nP nF
+          match stripPisFO depth tcv.type with
+          | none => false
+          | some pPi =>
+            match binderDomsEqNoMeta pPi.1 cbs with
+            | false => false
+            | true =>
+              match pPi.2 with
+              | .app (.app (.app (.const eqC eqLvls) _) lhsC) rhsC =>
+                match eqLvls with
+                | [_] =>
+                  match keyEqFO eqC eqName && exprEqFO rhsC (.bvar (Nat.sub (Nat.sub nF 1) i)) with
+                  | false => false
+                  | true =>
+                    let lvls := levelParamsAsLevels lps
+                    let pArgs := mkBvarRangeRev depth nP
+                    let xArgs := mkBvarRangeRev nF nF
+                    let mkSpine := Ix.Kernel.Expr.mkAppN
+                      (.const (auxKey cKey .model) lvls) (projListAppendExpr pArgs xArgs)
+                    let lhsS := Ix.Kernel.Expr.mkAppN
+                      (.const (projModelName tKey i) lvls) (projListAppendExpr pArgs [mkSpine])
+                    exprEqFO lhsC lhsS
+                | [] | _ :: _ :: _ => false
+              | _ => false
+    | .axiomInfo _ | .defnInfo .. | .indInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
+  | .axiomInfo _ | .thmInfo .. | .indInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ => false
+
+def checkMemberProjModelsLoop (trie : FinalTrie .anon)
+    (tKey cKey : Key .anon) (lps : List LevelParam) (nP nF : Nat)
+    (cModBinders : Option (List (Ix.Kernel.Expr .anon × BinderMeta))) : Nat → Nat → Bool
+  | _, 0 => true
+  | i, rem + 1 =>
+    let pKey := projModelName tKey i
+    let ioKey := auxKey pKey .projIota
+    match indexedFind? trie 0 pKey, indexedFind? trie 0 ioKey with
+    | none, none => checkMemberProjModelsLoop trie tKey cKey lps nP nF cModBinders (Nat.succ i) rem
+    | some ciP, some ciIo =>
+      match checkOneProjModelPair ciP ciIo tKey cKey lps nP nF i cModBinders with
+      | true => checkMemberProjModelsLoop trie tKey cKey lps nP nF cModBinders (Nat.succ i) rem
+      | false => false
+    | some _, none => false
+    | none, some _ => false
+
+/-- Collect constructors in `block` whose result head (after `cnP + cnF` Π binders) is `tKey`. -/
+def ctorsTargetingInd (tKey : Key .anon) :
+    List (ConstantInfo .anon) → List (ConstantVal .anon × Nat × Nat)
+  | [] => []
+  | .ctorInfo cvC cnP cnF :: rest =>
+    let hit : Bool :=
+      match stripPisFO (Nat.add cnP cnF) cvC.type with
+      | none => false
+      | some p =>
+        match p.2.getAppFn with
+        | .const hKey _ => keyEqFO hKey tKey
+        | .bvar _ | .fvar .. | .sort _ | .app .. | .lam .. | .forallE ..
+        | .letE .. | .lit _ | .proj .. => false
+    match hit with
+    | true => (cvC, cnP, cnF) :: ctorsTargetingInd tKey rest
+    | false => ctorsTargetingInd tKey rest
+  | .axiomInfo _ :: rest | .defnInfo .. :: rest | .thmInfo .. :: rest
+  | .indInfo .. :: rest | .recInfo .. :: rest | .projInfo _ :: rest => ctorsTargetingInd tKey rest
+
+def modeledBlockProjModelsLoop (trie : FinalTrie .anon) (nP : Nat)
+    (block : List (ConstantInfo .anon)) : List (ConstantInfo .anon) → Bool
+  | [] => true
+  | ci :: rest =>
+    match ci with
+    | .indInfo cvT _ =>
+      let okMember : Bool :=
+        match ctorsTargetingInd cvT.name block with
+        | [(cvC, cnP, cnF)] =>
+          match Nat.beq cnP nP && natListEqFO cvC.levelParams cvT.levelParams && Nat.blt 0 cnF with
+          | true =>
+            let cModBinders : Option (List (Ix.Kernel.Expr .anon × BinderMeta)) :=
+              match indexedFind? trie 0 (auxKey cvC.name .model) with
+              | some (.defnInfo cvm _ _) =>
+                match stripPisFO (Nat.add cnP cnF) cvm.type with
+                | some p => some p.1
+                | none => none
+              | _ => none
+            checkMemberProjModelsLoop trie cvT.name cvC.name cvT.levelParams cnP cnF cModBinders 0 cnF
+          | false =>
+            (indexedFind? trie 0 (projModelName cvT.name 0)).isNone &&
+            (indexedFind? trie 0 (auxKey (projModelName cvT.name 0) .projIota)).isNone
+        | [] | _ :: _ :: _ =>
+          (indexedFind? trie 0 (projModelName cvT.name 0)).isNone &&
+          (indexedFind? trie 0 (auxKey (projModelName cvT.name 0) .projIota)).isNone
+      match okMember with
+      | true => modeledBlockProjModelsLoop trie nP block rest
+      | false => false
+    | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .ctorInfo .. | .recInfo .. | .projInfo _ =>
+      modeledBlockProjModelsLoop trie nP block rest
+
+/-- Combined pre-check for modeled inductive blocks in `planDeclCisFinal`:
+1. Every recursor rule matches Lean 4's canonical non-self-referential shape.
+2. Every present `(projModelName T i, .projIota)` advice pair binds field `i` syntactically. -/
+def modeledBlockGuardsOk (trie : FinalTrie .anon) (nP : Nat)
+    (block : List (ConstantInfo .anon)) : Bool :=
+  let recKeys := collectRecKeys block
+  modeledRecInfosCanonicalLoop recKeys nP recKeys.length none [] block &&
+  modeledBlockProjModelsLoop trie nP block block
+
+/-- Fast syntactic extraction of the final `Sort s` of an inductive type former. -/
+def peelToSortSyntactic : Ix.Kernel.Expr .anon → Option Ix.Kernel.Level
+  | .sort s => some s
+  | .forallE _ body _ => peelToSortSyntactic body
+  | .bvar _ | .fvar .. | .const .. | .app .. | .lam .. | .letE .. | .lit _ | .proj .. => none
+
+/-- Cold `whnfFinal` fallback for `def`-hidden inductive telescopes. -/
+def peelToSortFuel (trie : FinalTrie .anon) (natOps : Bool) :
+    Nat → Nat → Ix.Kernel.Expr .anon → Option Ix.Kernel.Level
+  | 0, _, _ => none
+  | fuel + 1, d, e =>
+    match e with
+    | .sort s => some s
+    | .forallE dom body _ =>
+      peelToSortFuel trie natOps fuel (Nat.succ d) (instantiate1FO body (.fvar d dom))
+    | .bvar _ | .fvar .. | .const .. | .app .. | .lam .. | .letE .. | .lit _ | .proj .. =>
+      match whnfFinal claimKernelFuel (mkFinalEnvAt0With natOps trie) d e with
+      | .error _ => none
+      | .ok w =>
+        match w with
+        | .sort s => some s
+        | .forallE dom body _ =>
+          peelToSortFuel trie natOps fuel (Nat.succ d) (instantiate1FO body (.fvar d dom))
+        | .bvar _ | .fvar .. | .const .. | .app .. | .lam .. | .letE .. | .lit _ | .proj .. => none
+
+def indResultSort? (trie : FinalTrie .anon) (natOps : Bool)
+    (ty : Ix.Kernel.Expr .anon) : Option Ix.Kernel.Level :=
+  match peelToSortSyntactic ty with
+  | some s => some s
+  | none => peelToSortFuel trie natOps 64 0 ty
+
+def splitIndBlockCis : List (ConstantInfo .anon) →
+    List (ConstantVal .anon × IndCaps .anon) × List (ConstantVal .anon × Nat × Nat) × List (ConstantVal .anon)
+  | [] => ([], [], [])
+  | ci :: rest =>
+    let p := splitIndBlockCis rest
+    match ci with
+    | .indInfo cv caps => ((cv, caps) :: p.1, p.2.1, p.2.2)
+    | .ctorInfo cv cnP cnF => (p.1, (cv, cnP, cnF) :: p.2.1, p.2.2)
+    | .recInfo cv _ _ _ => (p.1, p.2.1, cv :: p.2.2)
+    | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .projInfo _ => p
+
+def anyRecLarge (indLvls : Nat) : List (ConstantVal .anon) → Bool
+  | [] => false
+  | cvR :: rest =>
+    match Nat.blt indLvls cvR.levelParams.length with
+    | true => true
+    | false => anyRecLarge indLvls rest
+
+def checkIndLargeElimAll (triePre : FinalTrie .anon) (natOps : Bool)
+    (nInds nRecs : Nat) (ctors : List (ConstantVal .anon × Nat × Nat))
+    (recs : List (ConstantVal .anon)) : List (ConstantVal .anon × IndCaps .anon) → Bool
+  | [] => true
+  | ind :: rest =>
+    let cvTa := ind.1
+    let caps := ind.2
+    match anyRecLarge cvTa.levelParams.length recs with
+    | false => checkIndLargeElimAll triePre natOps nInds nRecs ctors recs rest
+    | true =>
+      match indResultSort? triePre natOps cvTa.type with
+      | none => false
+      | some resSort =>
+        match resSort.isNeverZero with
+        | true => checkIndLargeElimAll triePre natOps nInds nRecs ctors recs rest
+        | false =>
+          match Nat.beq nInds 1 && Nat.beq nRecs 1 with
+          | false => false
+          | true =>
+            match ctors with
+            | [] => checkIndLargeElimAll triePre natOps nInds nRecs ctors recs rest
+            | _ :: _ :: _ => false
+            | [(cvCa, cnP, cnF)] =>
+              match Nat.beq cnF 0 with
+              | true => checkIndLargeElimAll triePre natOps nInds nRecs ctors recs rest
+              | false =>
+                match openPisAtFvarsFO cnP cvCa.type 0 with
+                | none => false
+                | some cq =>
+                  match openPisAtFvarsFO cnF cq.2 cnP with
+                  | none => false
+                  | some xq =>
+                    match splitTakeExpr cnP xq.2.getAppArgsFast with
+                    | none => false
+                    | some pIdx =>
+                      let trieInd := triePre.overlay (.indInfo cvTa caps)
+                      match checkStructFieldSortsIFast trieInd true true resSort cnP xq.1 pIdx.2 natOps cnF with
+                      | .ok _ => checkIndLargeElimAll triePre natOps nInds nRecs ctors recs rest
+                      | .error _ => false
+
+/-- Enforce Lean 4's `elim_only_at_universe_zero` on both native and modeled inductive blocks:
+when a recursor is large (`cvR.levelParams.length > cvT.levelParams.length`) and the inductive's
+result sort may be `Prop` (`!resSort.isNeverZero`), reject multi-type / multi-recursor / `≥ 2`-ctor
+blocks and enforce the subsingleton-elimination field rule (`Prop` or index arg) on 1-ctor blocks
+even when `resSort` is a polymorphic sort such as `Sort u` (`Foo.rec.{v,u}`). -/
+def indBlockLargeElimOk (triePre : FinalTrie .anon) (natOps : Bool)
+    (addedChron : List (ConstantInfo .anon)) : Bool :=
+  let sp := splitIndBlockCis addedChron
+  checkIndLargeElimAll triePre natOps sp.1.length sp.2.2.length sp.2.1 sp.2.2 sp.1
+
 /-- Plan the exact chronological constants that `checkDeclTrieFinal` will install for `d`,
 advancing `acc : PlanAcc`. For non-basis `.indDecl`, invokes `checkNativeFast`/`checkModeledFO`
 on `acc.env` so Phase 2 hits the exact same `(env, p)` / `(env, block)` call via Aiur memoization
@@ -5276,15 +5737,23 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
             match nativeParts?FO nP block with
             | some p =>
               match (indexedFind? acc.trie 0 (auxKey p.cvT.name .model)).isSome with
-              | true => checkModeledFO acc.env block acc.natOps
+              | true =>
+                match modeledBlockGuardsOk acc.trie nP block with
+                | true => checkModeledFO acc.env block acc.natOps
+                | false => .error ()
               | false => checkNativeFast acc.env p acc.natOps
-            | none => checkModeledFO acc.env block acc.natOps
+            | none =>
+              match modeledBlockGuardsOk acc.trie nP block with
+              | true => checkModeledFO acc.env block acc.natOps
+              | false => .error ()
           match res with
           | .error _ => none
           | .ok env' =>
             let k := Nat.sub env'.consts.length acc.env.consts.length
             let addedChron := listReverseConstInfo (listTakeConstInfo k env'.consts)
-            planPushCisStrict acc addedChron
+            match indBlockLargeElimOk acc.trie acc.natOps addedChron with
+            | false => none
+            | true => planPushCisStrict acc addedChron
   | .quotDecl k cv =>
     match quotPinHitFO k cv with
     | false => none
