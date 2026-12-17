@@ -2414,8 +2414,15 @@ with a case on each side: result level zero (`KIdx` against `KType`), one constr
 not block K (`KIdx`). The one-type condition is shown on its positive side only (`KTrue`):
 the frontend groups a block by mutual reference, so in a block of two or more types every
 member has a constructor with a field, and no such block reaches the condition (`KMA`/`KMB`
-is one). The mutual blocks `KEA`/`KEB` and `KOA`/`KOB` have two types and at most
-one constructor each, so they eliminate only into `Prop`. -/
+is one).
+
+Elimination level: a block of two or more types eliminates only into `Prop` (`KEA`/`KEB`,
+`KOA`/`KOB`, each type with at most one constructor), an empty one into any sort (`KFalse`).
+With one constructor, every field must live in `Prop`, as its inferred sort decides, or occur
+as an argument of the result type. Fields in `Prop`: a `∀` over `Prop` (`EPiProp`), a
+`β`-redex (`EBeta`), a parameter in `Prop` (`EParamProp`), a function type into `Prop`
+(`EForallTrue`); not in `Prop`: `Nat` (`ENat`), `α : Sort u` (`ESort`). A field that is an
+index argument (`EBare`) allows it; one buried in an index argument (`EBoxed`) does not. -/
 
 namespace Tests.Ix.Frontend.KRef
 
@@ -2461,6 +2468,27 @@ inductive KOA : Prop
 inductive KOB : Prop
   | ob : KOA → KOB → KOB
 end
+
+inductive EPiProp : Prop
+  | mk : (∀ (Q : Prop), Q) → EPiProp
+
+inductive EBeta : Prop
+  | mk : ((fun (x : Prop) => x) True) → EBeta
+
+inductive EParamProp (p : Prop) : Prop
+  | mk : p → EParamProp p
+
+inductive ESort.{u} (α : Sort u) : Prop
+  | mk : α → ESort α
+
+inductive EBare : Nat → Nat → Prop
+  | mk (n : Nat) : EBare 0 n
+
+inductive EBoxed : Nat → Prop
+  | mk (n : Nat) : EBoxed (Nat.succ n)
+
+inductive EForallTrue : Prop
+  | mk : (Nat → True) → EForallTrue
 
 inductive ENat : Prop
   | mk : Nat → ENat
@@ -2509,6 +2537,27 @@ inductive KOA : Prop
 inductive KOB : Prop
   | ob : KOA → KOB → KOB
 
+inductive EPiProp : Prop
+  | mk : (∀ (Q : Prop), Q) → EPiProp
+
+inductive EBeta : Prop
+  | mk : ((fun (x : Prop) => x) True) → EBeta
+
+inductive EParamProp (p : Prop) : Prop
+  | mk : p → EParamProp p
+
+inductive ESort.{u} (α : Sort u) : Prop
+  | mk : α → ESort α
+
+inductive EBare : Nat → Nat → Prop
+  | mk (n : Nat) : EBare 0 n
+
+inductive EBoxed : Nat → Prop
+  | mk (n : Nat) : EBoxed (Nat.succ n)
+
+inductive EForallTrue : Prop
+  | mk : (Nat → True) → EForallTrue
+
 inductive ENat : Prop
   | mk : Nat → ENat
 "
@@ -2519,7 +2568,8 @@ def kTargetFrontendRecs : Except String (List (String × Bool × Nat)) := do
   let (stx, _) ← parseModuleWithEnv kTargetSrc "<k-target>"
   let env ← elabModuleSyntaxCorePure stx IxElabEnv.empty true
   ["True", "Eq", "And", "KTrue", "KParam", "KIdx", "KField", "KTwo", "KType", "KFalse",
-   "KMA", "KMB", "KEA", "KEB", "KOA", "KOB", "ENat"].mapM fun n =>
+   "KMA", "KMB", "KEA", "KEB", "KOA", "KOB", "EPiProp", "EBeta", "EParamProp", "ESort", "EBare",
+   "EBoxed", "EForallTrue", "ENat"].mapM fun n =>
     match env.find? (Name.mkStr2 n "rec") with
     | some (.recInfo r) => pure (n, r.k, r.cnst.levelParams.size)
     | _ => throw s!"{n}.rec missing"

@@ -14,6 +14,7 @@
 module
 
 public import Ix.Frontend.CanonBlock
+public import Ix.Frontend.Elab.Meta
 
 @[expose] public section
 
@@ -347,14 +348,6 @@ def buildRecursorRulesLoop
         paramFVarsList prefixDecls minorByCtor rest
         ({ ctor := ctor.cnst.name, nfields := ctor.numFields, rhs } :: revRules)
 
-/-- Peel leading `∀` binders from an expression (bounded by `fuel`). -/
-def peelForallsAux : Nat → Ix.Expr → Ix.Expr
-  | 0, e => e
-  | fuel + 1, e =>
-    match stripMData e with
-    | .forallE _ _ b _ _ => peelForallsAux fuel b
-    | other => other
-
 /-- Check whether `e` contains `.fvar fvId` anywhere. -/
 def exprMentionsFVar (fvId : Ix.Name) : Ix.Expr → Bool
   | .fvar n _ => n == fvId
@@ -415,41 +408,33 @@ def isKTarget (items : List (Ix.InductiveVal × Array Ix.ConstructorVal)) (nPara
       | _ => false
   | _ => false
 
-def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
-  | [] => none
-  | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
+/-- The local context of an opened telescope, for the elaborator's type inference. -/
+def auxLocalContext (decls : List AuxLocalDecl) : LocalContext :=
+  decls.foldl (fun lctx d => lctx.addDecl
+    { fvarId := d.fvarId, userName := d.binderName, type := d.domain, binderInfo := d.binderInfo })
+    LocalContext.empty
 
-/-- Check whether a type expression `ty` lives in `Prop` (`ty : Prop`), used for Lean's
-    subsingleton large-elimination rule on 1-constructor `Prop` (or `mayBeZero`) inductives. -/
-def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.Expr) : Bool :=
-  let body := peelForallsAux 64 ty
-  let (hd, _) := getAppFnArgs (stripMData body)
-  match hd with
-  | .const nm _ _ =>
-    match env.find? nm with
-    | some ci =>
-      match stripMData (peelForallsAux 64 ci.getCnst.type) with
-      | .sort (.zero _) _ => true
-      | _ => false
-    | none => false
-  | .fvar fvId _ =>
-    match lookupAuxDeclDomain fvId localDecls with
-    | some dom =>
-      match stripMData (peelForallsAux 64 dom) with
-      | .sort (.zero _) _ => true
-      | _ => false
-    | none => false
-  | _ => false
+/-- Whether the field type `ty` lives in `Prop`, as Lean decides it for large elimination
+    (`elim_only_at_universe_zero`, `src/kernel/inductive.cpp`): the sort of `ty`, inferred and
+    put in weak head normal form (`ensure_type`), has a level that normalizes to zero. `lctx`
+    holds the parameters and the earlier fields. A type whose sort cannot be inferred counts
+    as not in `Prop`, which only narrows elimination. -/
+def fieldTypeIsProp (env : IxElabEnv) (lctx : LocalContext) (ty : Ix.Expr) : Bool :=
+  match ensureSortPure { lctx } { env } 32 ty with
+  | .ok u _ => levelNormalizesToZero u
+  | .error _ => false
 
-/-- Every field of a 1-constructor `Prop` / `mayBeZero` inductive supporting large elimination
-    must either appear as a bare `.fvar` in the constructor's return-type index arguments or
-    live in `Prop`. -/
-def fieldsAllowLargeElim (env : IxElabEnv) (localDecls : List AuxLocalDecl)
+/-- Lean's field condition for a one-constructor inductive that may live in `Prop` to
+    eliminate into any sort: every field after the parameters lives in `Prop`
+    (`fieldTypeIsProp`) or occurs as an argument of the constructor's result type. Parameter
+    arguments are the parameters themselves, so only the index arguments `idxArgs` can hold a
+    field. -/
+def fieldsAllowLargeElim (env : IxElabEnv) (lctx : LocalContext)
     (idxArgs : List Ix.Expr) : List AuxLocalDecl → Bool
   | [] => true
   | d :: rest =>
-    (idxArgListHasBareFVar d.fvarId idxArgs || isPropTypeExpr env localDecls d.domain) &&
-    fieldsAllowLargeElim env localDecls idxArgs rest
+    (idxArgListHasBareFVar d.fvarId idxArgs || fieldTypeIsProp env lctx d.domain) &&
+    fieldsAllowLargeElim env lctx idxArgs rest
 
 /-- Generate the canonical recursor (`Ix.RecursorVal`) for target inductive `targetIdx`
     in a canonicalized mutual inductive block `items : Array (Ix.InductiveVal × Array Ix.ConstructorVal)`. -/
@@ -494,7 +479,8 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
             openForallTelescope c0.numFields c0AfterParams (str% "le") 0 #[] #[]
           let (_, c0RetArgs) := getAppFnArgs c0RetTy
           let c0IdxArgs := (arraySlice c0RetArgs nParams c0RetArgs.size).toList
-          fieldsAllowLargeElim env (paramDecls.toList ++ c0FieldDecls.toList) c0IdxArgs c0FieldDecls.toList
+          fieldsAllowLargeElim env (auxLocalContext (paramDecls.toList ++ c0FieldDecls.toList))
+            c0IdxArgs c0FieldDecls.toList
         | _ => false
       else false
     let uMotiveBase := Name.simple (str% "u_motive")
