@@ -18,8 +18,7 @@ the entry points that reach it; before the change each aborted with
   definitions) at 90,000, accepted by the certified entry
   (`Ixon.Authenticated.checkBytes`, what `ix verify-host` runs) and by the
   tiered entry (`checkBytesTiered`) (aborted at
-  13,000 on 2 MiB, 52,000 on 8 MiB); at 150,000, past the conversion loop's
-  fuel (100,000 steps), declined with the fuel named, not aborted;
+  13,000 on 2 MiB, 52,000 on 8 MiB), and at 150,000 by the certified entry;
 * `iota` (`X : Prop := Nat.rec (fun _ => Prop) P (fun n ih => ih) n`, a
   literal, and `T : X := fun p h => h`: one head normalisation runs `n` ι
   and `n` β steps) at 100,000, accepted by the certified entry (aborted:
@@ -56,7 +55,7 @@ def cases : List (String × Nat × String) :=
   [("control", 1000000, ""),
    ("delta", 90000, "accepted"),
    ("delta-tiered", 90000, "accepted"),
-   ("delta", 150000, "declined"),
+   ("delta", 150000, "accepted"),
    ("iota", 100000, "accepted"),
    ("wide", 200000, "accepted"),
    ("tagn0-values", 200000, "decoded ok"),
@@ -151,7 +150,6 @@ def run : IO UInt32 := do
     let ok :=
       if want.isEmpty then out.exitCode != 0 && out.stderr.contains "Stack overflow"
       else out.exitCode == 0 && verdict.startsWith want &&
-        (name != "delta" || n < 100000 || verdict.contains "fuel exhausted: defeq loop") &&
         (bound == 0 || (reportedMs verdict).any (· ≤ bound))
     let shown := if want.isEmpty then
         s!"aborted (exit {out.exitCode}){if out.stderr.contains "Stack overflow" then ", stack overflow" else ""}"

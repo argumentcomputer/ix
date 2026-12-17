@@ -1239,17 +1239,27 @@ to the shared recursion-depth budget (and to the native stack).  The
 `Expr`-level specification below stays chained — the refinement bridge
 reproduces a loop run by the chained recursion *at some knot fuel*
 (`IxCK/Kernel/Verify/BetaSpine.lean`), so the specification and everything
-above it are unchanged. -/
-@[irreducible] def whnfCoreLoopFuel : Nat := 1000000
+above it are unchanged.
 
-/-- Step budget of the `whnf` reduction loop (lean4lean's
-`FuelConfig.whnf`, same value).  Literal-acceleration and delta steps
+The three loop budgets (this one, `whnfLoopFuel`, `defeqLoopFuel`) are
+`2^62 - 1`, the circuit cores' `fastLevelFuel`: effectively unbounded, as
+Lean's kernel loops are. Exhaustion is an `.internal` error, never a
+verdict, so the size of a budget decides only how long a runaway input runs
+before it is declined. The loops take no native stack, so a large budget
+costs no stack either; the knot's recursion depth (`checkFuel`) is the bound
+that does, and stays separate. `2^62 - 1` is an unboxed scalar, and
+`noinline` makes the compiler build it once at module initialisation rather
+than parse the literal at every use. -/
+@[irreducible, noinline] def whnfCoreLoopFuel : Nat := 4611686018427387903
+
+/-- Step budget of the `whnf` reduction loop.  Literal-acceleration and delta steps
 are *iteration*, not recursion: the official kernel's loop is a
 `while (true)` and lean4lean's is a fixed-fuel local loop.  Formerly,
 routing them through the knot instead charged every unfolding step to
 the shared *recursion depth* budget (and to the native stack), so a
-long-but-perfectly-ordinary unfolding chain exhausted `checkFuel`. -/
-@[irreducible] def whnfLoopFuel : Nat := 100000
+long-but-perfectly-ordinary unfolding chain exhausted `checkFuel`.
+Effectively unbounded, as `whnfCoreLoopFuel`. -/
+@[irreducible, noinline] def whnfLoopFuel : Nat := 4611686018427387903
 
 /-- One iteration of the reduction loop (the official kernel's `whnf`
 body, lean4lean's `whnf'` loop body): head-normalize, try literal
@@ -1789,10 +1799,9 @@ inductive LazyRes (md : Mode) where
   | verdict (v : Bool)
   | unknown (a b : Expr md)
 
-/-- Step budget of the two lazy-delta loops (lean4lean's
-`FuelConfig.lazyDelta`, generously sized).  Exhaustion is an internal
-error, never a verdict. -/
-@[irreducible] def defeqLoopFuel : Nat := 100000
+/-- Step budget of the two lazy-delta loops. Effectively unbounded, as
+`whnfCoreLoopFuel`; exhaustion is an internal error, never a verdict. -/
+@[irreducible, noinline] def defeqLoopFuel : Nat := 4611686018427387903
 
 /-- **The lazy-delta loop** (the official kernel's
 `lazy_delta_reduction`): per iteration the offset check, the literal
@@ -1935,9 +1944,9 @@ def defeqStuck (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md)
 left side fvar-free — official's `(!has_fvar(t) || m_eager_reduce) &&
 is_constant(s, Bool.true)`; the eager flag is not mirrored); the cheap
 head normalization of both sides (`whnfCore` with `cheap_proj`);
-`quickDefEq`; proof irrelevance (`is_def_eq_proof_irrel`, before any
-delta — with theorem values delta-unfolding, a later probe
-would grind through proof bodies first); the lazy-delta loop
+`quickDefEq`; proof irrelevance (`is_def_eq_proof_irrel`, after the
+cheap head normalization and before any delta, in Lean's order); the
+lazy-delta loop
 (`lazyDeltaReduction`); the proj/proj check (`defeqProjPair`); the
 FULL `whnfCore` of both sides and, if either changed, a restart; and
 the stuck comparison (`defeqStuck`).  The restarts — after a literal
