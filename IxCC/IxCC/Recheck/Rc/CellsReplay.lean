@@ -223,19 +223,25 @@ def runCells (cfg : Config) (P : Src.Program) (c : CellsCert)
       roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered.runtime rows,
       natLibEntries := f.natLibEntries, nUser := f.nUser }
 
-/-- **Certified optimized counted-cells replay**: replays `runCellsFront`, validates the shipped
-LIR optimization trace (`OptReplay.optStage` / `Lir.Opt.replayTrace`), compacts unreachable
-functions (`Lir.Gc.compactExports`), selects Xv, validates and applies the post-opt allocation
-certificate under the GC-remapped `cellsOptBackendConfig`, checks distinct export symbols, and
-emits the checked ELF64 object. -/
+/-- Replace functions unreachable from `p.main` and `.sysvExport` entries with one-block `trap`
+stubs while preserving every `FunId` and export interface (`NatCells.stubCellsProgram`). -/
+abbrev stubCellsProgram : Lir.Program → Lir.Program := NatCells.stubCellsProgram
+
+/-- **Certified optimized counted-cells replay**: replays `runCellsFront`, stubs unreachable
+functions (`stubCellsProgram`), validates the shipped LIR optimization trace
+(`OptReplay.optStage` / `Lir.Opt.replayTrace`), compacts unreachable functions
+(`Lir.Gc.compactExports`), selects Xv, validates and applies the post-opt allocation certificate
+under the GC-remapped `cellsOptBackendConfig`, checks distinct export symbols, and emits the
+checked ELF64 object. -/
 def runOptCells (cfg : Config) (P : Src.Program) (c : CellsOptCert)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String) := [])
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err CellsArtifact := do
   let f ← runCellsFront cfg P c.cells natLibEntries nUser diags ll
+  let preLir := stubCellsProgram f.lowered.runtime.program
   let optLir ← OptReplay.optStage
-    (OptReplay.optDeny cfg f.cfg.base f.lowered.runtime.program)
-    f.lowered.runtime.program c.trace
+    (OptReplay.optDeny cfg f.cfg.base preLir)
+    preLir c.trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := cellsOptBackendConfig cfg f c.cells.base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect

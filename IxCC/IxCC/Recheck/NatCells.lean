@@ -57,6 +57,11 @@ def buildExe (p : Produced) (layout : X86.Exe.Layout) : Except Err ByteArray := 
   | .ok c => pure c.checked.bytes
   | .error e => throw { stage := .exe, code := "exe.write", message := e.render }
 
+/-- Replace functions unreachable from `p.main` and `.sysvExport` entries with one-block `trap`
+stubs while preserving every `FunId` and export interface. -/
+def stubCellsProgram (p : Lir.Program) : Lir.Program :=
+  Lir.Gc.stubUnreachable (Lir.Gc.exportRoots p) p
+
 /-- How each export of `lowered` passes its arguments: the functions `Cfg.Rc.NatCells.wrapRoots`
 appends, from the first root's wrapper on, take words passed unchanged (a root's wrapper
 (`Rt.NatCells.rootWrapper`) untagged words, a root's `placedExport` placed tagged words); every
@@ -136,7 +141,9 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
         candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
         (slow := slow)).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
-    let (compactLir, gcMap) := Lir.Gc.compactExports (Lir.Opt.run lowered.runtime.program)
+    let (preLir, preMap) := Lir.Gc.compactExports lowered.runtime.program
+    let (compactLir, postMap) := Lir.Gc.compactExports (Lir.Opt.run preLir)
+    let gcMap := preMap.map fun m => m.bind fun mid => (postMap[mid]?).join
     let layout : Cfg.Rc.Native.Layout :=
       ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
     let env := remapXlEnv gcMap { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }

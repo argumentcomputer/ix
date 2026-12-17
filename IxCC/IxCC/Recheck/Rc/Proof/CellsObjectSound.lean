@@ -847,7 +847,8 @@ theorem cells_opt_linkedAt_callBig_sim
     (sourceLookup : F.fun? root = some sourceFunction)
     (hle5 : sourceFunction.params.length ≤ 5)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)
@@ -873,8 +874,33 @@ theorem cells_opt_linkedAt_callBig_sim
     (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i
   obtain ⟨hinitF, hinitLt⟩ := cells_lowerPublic_init accepted
   obtain ⟨hpfnF, hpfnLt⟩ := cells_lowerPublic_placedExport adm accepted hi sourceLookup
-  obtain ⟨Gi, hGi, hGiconv, -⟩ := OptReplay.optStage_func ho hinitF
-  obtain ⟨Gp, hGp, hGpconv, -⟩ := OptReplay.optStage_func ho hpfnF
+  have hinitReach :
+      (Lir.Gc.reachable (Lir.Gc.exportRoots lowered.runtime.program)
+        lowered.runtime.program).contains lowered.runtime.init = true :=
+    (Lir.Gc.reachable_spec _ _).2.1 _ (Lir.Gc.mem_exportRoots_of_sysvExport hinitF rfl) hinitLt
+  have hpfnReach :
+      (Lir.Gc.reachable (Lir.Gc.exportRoots lowered.runtime.program)
+        lowered.runtime.program).contains pfn = true :=
+    (Lir.Gc.reachable_spec _ _).2.1 _ (Lir.Gc.mem_exportRoots_of_sysvExport hpfnF rfl) hpfnLt
+  have hinitF' :
+      (Recheck.NatCells.stubCellsProgram lowered.runtime.program).funcs[lowered.runtime.init]? =
+        some Rt.Procs.cxInit := by
+    rw [Recheck.NatCells.stubCellsProgram, Lir.Gc.stubUnreachable_get_of_reached hinitReach, hinitF]
+  have hpfnF' := hpfnF
+  rw [← Lir.Gc.stubUnreachable_get_of_reached hpfnReach] at hpfnF'
+  have hpfnF' : (Recheck.NatCells.stubCellsProgram lowered.runtime.program).funcs[pfn]? = _ :=
+    hpfnF'
+  have hinitLt' :
+      lowered.runtime.init <
+        (Recheck.NatCells.stubCellsProgram lowered.runtime.program).funcs.size := by
+    rw [Recheck.NatCells.stubCellsProgram, Lir.Gc.stubUnreachable_size]
+    exact hinitLt
+  have hpfnLt' :
+      pfn < (Recheck.NatCells.stubCellsProgram lowered.runtime.program).funcs.size := by
+    rw [Recheck.NatCells.stubCellsProgram, Lir.Gc.stubUnreachable_size]
+    exact hpfnLt
+  obtain ⟨Gi, hGi, hGiconv, -⟩ := OptReplay.optStage_func ho hinitF'
+  obtain ⟨Gp, hGp, hGpconv, -⟩ := OptReplay.optStage_func ho hpfnF'
   obtain ⟨init', Gi', hmapInit, hGi', hGi'conv, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hGi hGiconv
   obtain ⟨pfn', Gp', hmapPfn, hGp', hGp'conv, -⟩ :=
@@ -909,11 +935,17 @@ theorem cells_opt_linkedAt_callBig_sim
           show ArgsFit (mainReps { xl with main := init' } bcfg.reps) _
           simp only [mainReps, hxi, Xv.Stacking.exportReps, hinitReps, Option.getD_some]
           exact X86.Driver.argsFit_words _ }
-    have h := OptReplay.call_sim_export_optStage_gc ho hinitLt hGi hGiconv hmapInit hs hv he hapart
+    have h := OptReplay.call_sim_export_optStage_gc ho hinitLt' hGi hGiconv hmapInit hs hv he hapart
       hxi hxiConv [D.size, D.budget] D.lirMem D.ctx (D.core [D.size, D.budget] D.initBytes)
       D.base D.ret D.flags hinv₀ hD.retOut
+    have hev : ∀ clock,
+        Lir.eval { Recheck.NatCells.stubCellsProgram lowered.runtime.program with
+          main := lowered.runtime.init } clock [D.size, D.budget] D.lirMem D.ctx =
+        Lir.eval { lowered.runtime.program with main := lowered.runtime.init }
+          clock [D.size, D.budget] D.lirMem D.ctx :=
+      fun clock => Lir.Gc.eval_stubUnreachable (fun _ => hinitReach) clock _ _ _
     show Sim _ _ _ (fun k => L.linked.initCall k)
-    simpa only [X86.Linked.initCall, hobj, hinitSym] using h
+    simpa only [X86.Linked.initCall, hobj, hinitSym, hev] using h
   refine cells_linkedAt_callBig_sim_of_eval adm accepted hi entries exported huser sourceLookup
     hD hsite arity hsimInit fun ws mem' mBytes hwsLen hbase => ?_
   have hinv : EntryInv { xl with main := pfn' } bcfg.reps (L.rootDriver.core ws mBytes)
@@ -927,12 +959,18 @@ theorem cells_opt_linkedAt_callBig_sim
         show ArgsFit (mainReps _ bcfg.reps) (L.rootDriver.core ws mBytes)
         simp only [mainReps, hxf, Xv.Stacking.exportReps, hpfnReps, Option.getD_some]
         exact argsFit_words_replicate _ _ }
-  have h := OptReplay.call_sim_export_optStage_gc ho hpfnLt hGp hGpconv hmapPfn hs hv he hapart
+  have h := OptReplay.call_sim_export_optStage_gc ho hpfnLt' hGp hGpconv hmapPfn hs hv he hapart
     hxf hxfConv ws mem' L.rootDriver.ctx (L.rootDriver.core ws mBytes) L.rootDriver.base
     L.rootDriver.ret L.rootDriver.flags hinv hsite.retOut
+  have hev : ∀ clock,
+      Lir.eval { Recheck.NatCells.stubCellsProgram lowered.runtime.program with main := pfn }
+        clock ws mem' L.rootDriver.ctx =
+      Lir.eval { lowered.runtime.program with main := pfn }
+        clock ws mem' L.rootDriver.ctx :=
+    fun clock => Lir.Gc.eval_stubUnreachable (fun _ => hpfnReach) clock _ _ _
   show Sim _ _ (fun k => Lir.eval _ k ws mem' L.rootDriver.ctx)
     (fun k => L.rootCallWords r ws mBytes k)
-  simpa only [X86.LinkedAt.rootCallWords, hobj, hrSym] using h
+  simpa only [X86.LinkedAt.rootCallWords, hobj, hrSym, hev] using h
 
 /-- **Optimized + GC backend `LinkedAt.callBig` behavioural refinement**. -/
 theorem cells_opt_linkedAt_callBig_refines
@@ -952,7 +990,8 @@ theorem cells_opt_linkedAt_callBig_refines
     (sourceLookup : F.fun? root = some sourceFunction)
     (hle5 : sourceFunction.params.length ≤ 5)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)
@@ -1052,7 +1091,8 @@ theorem cells_opt_linkedAt_callBig_sim_of_none
     (sourceLookup : F.fun? root = some sourceFunction)
     (hle5 : sourceFunction.params.length ≤ 5)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)
@@ -1088,7 +1128,8 @@ theorem cells_opt_linkedAt_callBig_refines_of_none
     (sourceLookup : F.fun? root = some sourceFunction)
     (hle5 : sourceFunction.params.length ≤ 5)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)

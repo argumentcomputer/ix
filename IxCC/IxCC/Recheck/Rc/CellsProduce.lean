@@ -187,8 +187,9 @@ def finishOptCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
     (diags : List (Option Lam.Prim × String) := [])
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (CellsOptCert × CellsArtifact) := do
   let pl ← produceCellsLowered cfg front natLibEntries nUser diags ll
-  let (optLir, optTrace) := Lir.Opt.runTraced pl.lowered.runtime.program
-    (OptReplay.optDeny cfg pl.cfg.base pl.lowered.runtime.program)
+  let preLir := stubCellsProgram pl.lowered.runtime.program
+  let (optLir, optTrace) := Lir.Opt.runTraced preLir
+    (OptReplay.optDeny cfg pl.cfg.base preLir)
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let reps := Lir.Gc.remapReps gcMap (NatCells.cellsReps pl.lowered)
   let layout : Cfg.Rc.Native.Layout :=

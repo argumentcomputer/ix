@@ -66,12 +66,42 @@ def csimpProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
   let thm ← resolveHint index ta "theorem"
   return (f, ← checkCsimp p f g thm)
 
+def csimpProposalC (p : Program) (index : AddrMap CId) (cache : RefsCache) (prop : Proposal) :
+    Except String (CId × Resolve) × RefsCache :=
+  match resolveHint index prop.subject "subject" with
+  | .error e => (.error e, cache)
+  | .ok f =>
+    match prop.target?, prop.theorem? with
+    | none, _ => (.error "csimp: missing target", cache)
+    | _, none => (.error "csimp: missing theorem", cache)
+    | some ga, some ta =>
+      match resolveHint index ga "target", resolveHint index ta "theorem" with
+      | .error e, _ => (.error e, cache)
+      | _, .error e => (.error e, cache)
+      | .ok g, .ok thm =>
+        let (res, cache') := checkCsimpC p cache f g thm
+        (res.map (f, ·), cache')
+
 def eqnProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
     Except String (CId × Resolve) := do
   let f ← resolveHint index prop.subject "subject"
   let some ta := prop.theorem? | throw "eqn: missing theorem"
   let thm ← resolveHint index ta "theorem"
   return (f, ← checkEqn p f thm)
+
+def eqnProposalC (p : Program) (index : AddrMap CId) (cache : RefsCache) (prop : Proposal) :
+    Except String (CId × Resolve) × RefsCache :=
+  match resolveHint index prop.subject "subject" with
+  | .error e => (.error e, cache)
+  | .ok f =>
+    match prop.theorem? with
+    | none => (.error "eqn: missing theorem", cache)
+    | some ta =>
+      match resolveHint index ta "theorem" with
+      | .error e => (.error e, cache)
+      | .ok thm =>
+        let (res, cache') := checkEqnC p cache f thm
+        (res.map (f, ·), cache')
 
 /-- A `word` proposal (stage W1): its subject is a pinned word operation, its theorem the
 operation's stored equation (`checkWord`); or (stage W-a) its theorem states, for its subject at
@@ -145,6 +175,7 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
   let mut resolve : NatMap Resolve := .leaf
   let mut diags : Array Diag := #[]
   let mut stats : Stats := {}
+  let mut refsCache : RefsCache := RefsCache.empty p
   let hintDiag := fun (prop : Proposal) (msg : String) =>
     ({ code := "hint", addr := some prop.subject, name := prop.name?, message := msg } : Diag)
   -- prim: every pinned primitive present in the closure.
@@ -216,7 +247,9 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
   -- csimp hints.
   for prop in hints do
     if prop.kind != .csimp then continue
-    match csimpProposal p index prop with
+    let (res, cache') := csimpProposalC p index refsCache prop
+    refsCache := cache'
+    match res with
     | .ok (f, entry) =>
       if (resolve.get? f).isNone then
         resolve := resolve.insert f entry
@@ -235,7 +268,9 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
   -- eqn hints (checked even when a higher-priority entry already resolves f).
   for prop in hints do
     if prop.kind != .eqn then continue
-    match eqnProposal p index prop with
+    let (res, cache') := eqnProposalC p index refsCache prop
+    refsCache := cache'
+    match res with
     | .ok (f, entry) =>
       stats := { stats with eqnAccepted := stats.eqnAccepted.push f }
       if (resolve.get? f).isNone then resolve := resolve.insert f entry

@@ -343,6 +343,28 @@ def ownUnfolding? (p : Src.Program) (L : Src.NatSet) (c : Src.CId) (prop : Src.P
   guard (Src.Table.checkEqn p c t).isOk
   pure (c, ty)
 
+/-- `ownUnfolding?` with a prebuilt address index and a threaded `RefsCache`. -/
+private def ownUnfoldingC? (p : Src.Program) (index : Src.AddrMap Src.CId)
+    (cache : Src.Table.RefsCache) (L : Src.NatSet) (c : Src.CId) (prop : Src.Proposal) :
+    Option (Src.CId × Src.Term) × Src.Table.RefsCache :=
+  match prop.theorem?.bind index.get? with
+  | none => (none, cache)
+  | some t =>
+    match p.decl? t with
+    | some (.thm _ _ ty _) =>
+      match Src.Table.eqApp? p ty.pis.2 with
+      | none => (none, cache)
+      | some (_, _, rhs) =>
+        if !(rhs.mentions c && (Src.NatMap.toList (termConsts rhs .leaf)).all fun (d, _) =>
+            d == c || L.contains d || codeless p d) then
+          (none, cache)
+        else if !recursiveByValue p (p.size + 1) c then
+          (none, cache)
+        else
+          let (res, cache') := Src.Table.checkEqnC p cache c t
+          (if res.isOk then some (c, ty) else none, cache')
+    | _ => (none, cache)
+
 /-- **The proposals a counted-cells compile keeps** of `props`, for the library `L` of `p`
 (`libraryOf`). A proposal that is no unfolding (`.eqn`), or whose subject is not in `L`, is kept.
 An unfolding proposal about a function `c` of `L` is kept only when it is `c`'s own unfolding
@@ -367,16 +389,125 @@ What the rule does not see, since it decides by statements and not by names:
   is in `L` and keeps only its own unfolding for every caller. -/
 def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Proposal) :
     Array Src.Proposal :=
+  let index := Src.Table.addrIndex p
   let about (prop : Src.Proposal) : Option Src.CId :=
-    if prop.kind == .eqn then (p.lookup prop.subject).filter L.contains else none
-  let info := props.toList.map fun prop =>
-    (prop, (about prop).map fun c => ownUnfolding? p L c prop)
+    if prop.kind == .eqn then (index.get? prop.subject).filter L.contains else none
+  let (infoRev, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p))
+    fun (acc, cache) prop =>
+      match about prop with
+      | none => ((prop, none) :: acc, cache)
+      | some c =>
+        let (o, cache') := ownUnfoldingC? p index cache L c prop
+        ((prop, some o) :: acc, cache')
+  let info := infoRev.reverse
   let own := info.filterMap fun (_, o) => o.bind id
   (info.filterMap fun
     | (prop, none) => some prop
     | (_, some none) => none
     | (prop, some (some (c, ty))) =>
       if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none).toArray
+
+/-- Collect the constants `t` mentions and whether `t` contains a `Nat` literal outside the
+immediate word range (`Rt.natWord n = none`, which `Cfg.Rc.NatCells.Box` lowers via `.natAdd`). -/
+def termConstsAndBig : Src.Term → Src.NatSet × Bool → Src.NatSet × Bool
+  | .const c _, (acc, big) => (acc.insert c, big)
+  | .natLit n, (acc, big) => (acc, big || (Rt.natWord n).isNone)
+  | .app f a _ _, st => termConstsAndBig a (termConstsAndBig f st)
+  | .lam _ d t, st | .pi _ d t, st => termConstsAndBig t (termConstsAndBig d st)
+  | .letE _ _ _ t v b, st => termConstsAndBig b (termConstsAndBig v (termConstsAndBig t st))
+  | .proj s _ e, (acc, big) => termConstsAndBig e (acc.insert s, big)
+  | _, st => st
+
+/-- Walk one constant `c` during the conservative user-root reachability scan: returns
+`some (found, big)` extending `(acc, big)`, or `none` if any inspected term exceeds its node
+budget. Stops expanding definitions that `checkPrim` resolves to a pinned `Nat` primitive so
+those primitives do not pull in their Lean definitions' `Nat.rec`/`Nat.pred`/`Nat.add` bodies. -/
+private def neededStepConst (p : Src.Program) (eqnMap csimpMap guessMap : Src.NatMap (List Src.CId))
+    (c : Src.CId) (st : Src.NatSet × Bool) : Option (Src.NatSet × Bool) := do
+  let isCheckedPrim :=
+    match Src.Pinned.primAt? p.known.pins (p.addr c) with
+    | some po => (Src.Table.checkPrim p c po Src.PrimOp.all).isOk
+    | none => false
+  if isCheckedPrim then
+    pure st
+  else
+    let st ← match p.decl? c with
+      | some (.defn _ _ _ _ v) =>
+        if v.nodesLe Src.Table.maxBodyNodes then pure (termConstsAndBig v st) else none
+      | some (.recr _ _ _ _ _ _ _ ind rules _) =>
+        let st := (st.1.insert ind, st.2)
+        rules.foldlM (init := st) fun acc r =>
+          if r.rhs.nodesLe Src.Table.maxBodyNodes then pure (termConstsAndBig r.rhs acc) else none
+      | some (.ctor _ _ ind _ _ _ _) =>
+        pure (st.1.insert ind, st.2)
+      | _ => pure st
+    let st ← (eqnMap.getD c []).foldlM (init := st) fun acc thm =>
+      match p.decl? thm with
+      | some (.thm _ _ ty _) =>
+        if ty.nodesLe Src.Table.maxTermNodes then pure (termConstsAndBig ty acc) else none
+      | _ => pure acc
+    let st := (csimpMap.getD c []).foldl (fun (s, b) g => (s.insert g, b)) st
+    let st := (guessMap.getD c []).foldl (fun (s, b) chk => (s.insert chk, b)) st
+    pure st
+
+/-- Fuel-bounded BFS collecting all constants reachable from `frontier` (already in `seen`) along
+definition values, recursor rules, and sidecar proposals, plus whether any reached term holds a
+big `Nat` literal (`none` on budget or fuel exhaustion). -/
+private def neededLoop (p : Src.Program) (eqnMap csimpMap guessMap : Src.NatMap (List Src.CId)) :
+    Nat → Src.NatSet → List Src.CId → Bool → Option (Src.NatSet × Bool)
+  | _, seen, [], big => some (seen, big)
+  | 0, _, _ :: _, _ => none
+  | fuel + 1, seen, frontier, big => do
+    let (found, big') ← frontier.foldlM (init := (.leaf, big)) fun acc c =>
+      neededStepConst p eqnMap csimpMap guessMap c acc
+    let new := (Src.NatMap.toList found).filterMap fun (d, _) =>
+      if seen.contains d then none else some d
+    neededLoop p eqnMap csimpMap guessMap fuel (new.foldl Src.NatSet.insert seen) new big'
+
+/-- Conservative over-approximation of the `Nat` primitives whose slow entries the user roots of
+`p` can consult after table resolution, erasure, ANF (`natBle` → `natBlt`), and `Box` (big
+literals → `natAdd`, `natSucc` / `Nat` recursors → `natAdd` + `natPred`). Returns `none` if any
+inspected term exceeds its node budget or BFS fuel runs out, signalling the caller to keep all
+discovered `Nat` library entries. -/
+def neededOps? (p : Src.Program) (props : Array Src.Proposal) : Option (List Lam.Prim) := do
+  let index := Src.Table.addrIndex p
+  let (eqnMap, csimpMap, guessMap) := props.foldl
+    (init := ((.leaf : Src.NatMap (List Src.CId)), (.leaf : Src.NatMap (List Src.CId)),
+      (.leaf : Src.NatMap (List Src.CId))))
+    fun (em, cm, gm) prop =>
+      match index.get? prop.subject with
+      | none => (em, cm, gm)
+      | some f =>
+        match prop.kind with
+        | .eqn =>
+          match prop.theorem?.bind index.get? with
+          | some t => (em.insert f (t :: em.getD f []), cm, gm)
+          | none => (em, cm, gm)
+        | .csimp =>
+          match prop.target?.bind index.get? with
+          | some g => (em, cm.insert f (g :: cm.getD f []), gm)
+          | none => (em, cm, gm)
+        | .guess =>
+          match prop.checker?.bind index.get? with
+          | some chk => (em, cm, gm.insert f (chk :: gm.getD f []))
+          | none => (em, cm, gm)
+        | _ => (em, cm, gm)
+  let roots := p.roots.map (·.2)
+  let (seen, bigLit) ← neededLoop p eqnMap csimpMap guessMap (p.size + 1)
+    (Src.NatSet.ofList roots) roots false
+  let pins := p.known.pins
+  let mut ops : List Lam.Prim := if bigLit then [.natAdd] else []
+  for (c, _) in Src.NatMap.toList seen do
+    if let some po := Src.Pinned.primAt? pins (p.addr c) then
+      ops := Lam.Prim.ofSrc po :: ops
+      if po == .ble then
+        ops := .natBlt :: ops
+    if p.known.natSucc == some c then
+      ops := .natAdd :: .natPred :: ops
+    if let some (.recr _ _ _ _ _ _ _ ind _ _) := p.decl? c then
+      if p.known.nat == some ind then
+        ops := .natPred :: .natAdd :: ops
+  pure (Rt.NatCells.natPrims.filter ops.contains)
 
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's
 `nUser` roots, the entries, and the diagnostics of the candidates refused. -/
@@ -386,16 +517,27 @@ structure Prepared where
   nUser : Nat
   diags : List (Option Lam.Prim × String)
 
-/-- **The input of a counted-cells compile**: the candidates of the admitted environment
+/-- **The input of a counted-cells compile**: the `Nat` primitives reachable from the user roots
+(`neededOps?`), their candidates discovered in the admitted environment
 (`Src.AutoHints.discoverNatLib`), read into the program (`reread`), selected (`check`) and
 attached as roots after the user's (`attach`), with the unfolding proposals about the library's
 functions reduced to their own unfoldings (`libraryOf`, `libraryProposals`), whether discovered or
 read from a sidecar. -/
 def prepare (inp : Input) : Except Err Prepared := do
   let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
-  let cands := Src.AutoHints.discoverNatLib inp.env pins
+  let needed? := neededOps? inp.program inp.hints.proposals
+  let cands := match needed? with
+    | some [] => #[]
+    | some ops =>
+      let prims := pins.prims.filter fun (po, _) =>
+        ops.any fun op => Src.Table.natEntryPrimOp? op == some po
+      Src.AutoHints.discoverNatLib inp.env { pins with prims }
+    | none => Src.AutoHints.discoverNatLib inp.env pins
   let inp ← reread inp cands
   let (entries, diags) := check inp.program cands.toList
+  let entries := match needed? with
+    | some ops => entries.filter fun e => ops.contains e.op
+    | none => entries
   let proposals := libraryProposals inp.program (libraryOf inp.program entries) inp.hints.proposals
   let nUser := inp.program.roots.length
   pure { input := { inp with program := attach inp.program entries
