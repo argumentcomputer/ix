@@ -60,7 +60,7 @@ def firByteArr (bs : List UInt8) : Fir.Val :=
 
 /-! ## Section 1: `ProgSim` & `Lir.eval` transfer for `wrapBytesProgram` -/
 
-private theorem funcSim_refl (F : Func) : FuncSim F F Eq where
+theorem funcSim_refl (F : Func) : FuncSim F F Eq where
   params := rfl
   entry := rfl
   block := by
@@ -73,7 +73,7 @@ private theorem funcSim_refl (F : Func) : FuncSim F F Eq where
     | brOvf _ _ _ _ ok ovf => exact ⟨ok, ovf, rfl, fun _ => .inl ⟨rfl, rfl, rfl⟩, fun _ => .inl ⟨rfl, rfl, rfl⟩⟩
     | ret _ | tail _ _ | fail _ | trap => rfl
 
-private theorem funcSim_conv (F : Func) (c : Conv) : FuncSim F { F with conv := c } Eq where
+theorem funcSim_conv (F : Func) (c : Conv) : FuncSim F { F with conv := c } Eq where
   params := rfl
   entry := rfl
   block := by
@@ -606,7 +606,7 @@ private theorem reaches_frame_fail {p : Program} {s : Lir.State} {k : Nat} {r : 
 
 /-! ## Section 2: `X86.Exe.Bytes.layList` geometry & `ListAt` -/
 
-private theorem byteWord_odd (b : UInt8) : Cond.holds .tnz .w64 (byteWord b) 1 = true := by
+theorem byteWord_odd (b : UInt8) : Cond.holds .tnz .w64 (byteWord b) 1 = true := by
   have hlt : b.toNat < 256 := b.toNat_lt
   unfold byteWord Cond.holds
   have hnat : (UInt64.ofNat (2 * b.toNat + 1)).toNat = 2 * b.toNat + 1 :=
@@ -641,11 +641,11 @@ def revCells (addr : Word) : Nat → List Word
   | 0 => []
   | n + 1 => (addr + UInt64.ofNat (24 * n)) :: revCells addr n
 
-private theorem revCells_length (addr : Word) : ∀ n, (revCells addr n).length = n
+theorem revCells_length (addr : Word) : ∀ n, (revCells addr n).length = n
   | 0 => rfl
   | n + 1 => by simp [revCells, revCells_length addr n]
 
-private theorem revCells_mem {addr : Word} {n : Nat} {c : Word}
+theorem revCells_mem {addr : Word} {n : Nat} {c : Word}
     (hc : c ∈ revCells addr n) :
     ∃ i < n, c = addr + UInt64.ofNat (24 * i) := by
   induction n with
@@ -801,9 +801,9 @@ private theorem writeCells_listAt (m : Word → UInt8) (rd wr : Word → Bool)
 6. `Gen.AllocatorReady maxClass {} (fun _ => none) mem1 (fun _ => 0) D.ctx bump' bump' limit [] (fun _ => [])` holds;
 7. Every cell `c ∈ revCells base bs.length` satisfies `SrcApart D.ctx bump' bump' limit (fun _ => []) c 24`;
 8. `mem1` agrees with `mem0` at `D.ctx - 48` (stack budget) and everywhere outside `[D.region + 24, D.region + 32) ∪ [base, bump')`. -/
-theorem layList_rc_init {D : Driver} {mem0 : Memory} {base limit : Word}
+theorem layList_rc_init {nc : Bool} {D : Driver} {mem0 : Memory} {base limit : Word}
     (hreg : D.ctx = D.region + 64) (hctxLo : 64 ≤ D.ctx.toNat)
-    (hready0 : Gen.AllocatorReady maxClass ({} : Own.Heap) (fun _ => none) mem0 (fun _ => 0)
+    (hready0 : Gen.AllocatorReady maxClass ({} : Own.Heap nc) (fun _ => none) mem0 (fun _ => 0)
       D.ctx base base limit [] (fun _ => []))
     {bs : List UInt8} {bytes' : Word → UInt8} {w : Word}
     (hlay : layList D mem0.bytes bs = some (bytes', w)) :
@@ -818,7 +818,7 @@ theorem layList_rc_init {D : Driver} {mem0 : Memory} {base limit : Word}
       let c := base + UInt64.ofNat (24 * i)
       WordAt mem1 (c + 8) (byteWord (bs[bs.length - 1 - i]'(by omega))) ∧
       WordAt mem1 (c + 16) (if i = 0 then nilWord else base + UInt64.ofNat (24 * (i - 1)))) ∧
-    Gen.AllocatorReady maxClass ({} : Own.Heap) (fun _ => none) mem1 (fun _ => 0)
+    Gen.AllocatorReady maxClass ({} : Own.Heap nc) (fun _ => none) mem1 (fun _ => 0)
       D.ctx bump' bump' limit [] (fun _ => []) ∧
     ArrayAllocator mem1 D.ctx bump' bump' limit (fun _ => []) ∧
     (∀ c ∈ revCells base bs.length, SrcApart D.ctx bump' bump' limit (fun _ => []) c 24) ∧
@@ -943,7 +943,7 @@ theorem layList_rc_init {D : Driver} {mem0 : Memory} {base limit : Word}
       refine hfullFrame.wordAt (hready0.idle.free_heads cls hc1 hc2) (by omega) fun x hx1 hx2 ht => ?_
       unfold maxClass at hcb hc2
       rcases ht with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> omega
-    have hready1 : Gen.AllocatorReady maxClass ({} : Own.Heap) (fun _ => none) mem1 (fun _ => 0)
+    have hready1 : Gen.AllocatorReady maxClass ({} : Own.Heap nc) (fun _ => none) mem1 (fun _ => 0)
         D.ctx bump' bump' limit [] (fun _ => []) := by
       refine
         { idle :=
@@ -1027,21 +1027,21 @@ theorem layList_rc_init {D : Driver} {mem0 : Memory} {base limit : Word}
 
 /-! ## Section 3: Array-using (`hasArrPrim = true`) bridge (`bytesArrEntry_sim_fir`) -/
 
-private theorem incAll_odd {mem : Memory} :
+theorem incAll_odd {mem : Memory} :
     ∀ {xs : List Word}, (∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = true) → IncAll mem xs mem
   | [], _ => .nil mem
   | y :: _, hodd =>
     .cons (.inl ⟨hodd y List.mem_cons_self, rfl⟩)
       (incAll_odd fun z hz => hodd z (List.mem_cons_of_mem _ hz))
 
-private theorem countWords_odd_false {xs : List Word}
+theorem countWords_odd_false {xs : List Word}
     (hodd : ∀ y ∈ xs, Cond.holds .tnz .w64 y 1 = true) (x : Nat) :
     ¬ CountWords xs x := by
   intro ⟨y, hy, hnot, _⟩
   rw [hodd y hy] at hnot
   cases hnot
 
-private theorem arrElemRel_byteWords (addresses : AddressMap) :
+theorem arrElemRel_byteWords (addresses : AddressMap) :
     ∀ bs : List UInt8,
       ListRel (arrElemRel addresses .boxed) (bs.map fun b => Own.RVal.lit (.nat b.toNat)) (bs.map byteWord)
   | [] => .nil
@@ -1051,14 +1051,14 @@ private theorem arrElemRel_byteWords (addresses : AddressMap) :
       have := b.toNat_lt; unfold Rt.natLimit; omega
     simp only [arrElemRel, valueWord, Rt.natWord, hlt, ↓reduceIte, byteWord]
 
-private theorem den_byteLits {H : Own.Heap} :
+theorem den_byteLits {nc : Bool} {H : Own.Heap nc} :
     ∀ bs : List UInt8,
       Sem.Forall2 (Own.Proof.Den H) (bs.map fun b => Own.RVal.lit (.nat b.toNat))
         (bs.map fun b => Fir.Val.lit (.nat b.toNat))
   | [] => .nil
   | b :: bs => .cons (Own.Proof.den_lit H (.nat b.toNat)) (den_byteLits bs)
 
-private theorem allBoxed_byteLits {H : Own.Heap} {addresses : AddressMap} {mem : Memory} :
+theorem allBoxed_byteLits {nc : Bool} {H : Own.Heap nc} {addresses : AddressMap} {mem : Memory} :
     ∀ bs : List UInt8,
       ∀ v ∈ bs.map fun b => Own.RVal.lit (.nat b.toNat),
         RawW.AllBoxed (arrRepModel H addresses mem) v := by
@@ -1068,14 +1068,14 @@ private theorem allBoxed_byteLits {H : Own.Heap} {addresses : AddressMap} {mem :
 
 /-- Single-cell unified heap invariant for a freshly allocated non-empty boxed byte array at
 location `0`, address `b`, class `cls`, capacity `cap`, with `refs = 1` and empty free lists. -/
-private theorem singleArrCell_ready {mem : Memory} {ctx base bump limit b : Word}
+theorem singleArrCell_ready {nc : Bool} {mem : Memory} {ctx base bump limit b : Word}
     {cls cap : Nat} {bs : List UInt8}
     (hne : 0 < bs.length)
     (hcell : ArrCell mem b 1 cls cap .boxed (bs.map byteWord))
     (halloc : ArrayAllocator mem ctx base bump limit (fun _ => []))
     (hloc : Allocated base bump (fun _ => []) b (classBytes cls))
     (hstep : ∀ x, base.toNat ≤ x → x < bump.toNat → b.toNat ≤ x ∧ x < b.toNat + classBytes cls) :
-    let H : Own.Heap := ({} : Own.Heap).alloc .rc ⟨Fir.arrInfo bs.length, bs.map fun b => .lit (.nat b.toNat)⟩ |>.2
+    let H : Own.Heap nc := ({} : Own.Heap nc).alloc .rc ⟨Fir.arrInfo bs.length, bs.map fun b => .lit (.nat b.toNat)⟩ |>.2
     let addresses : AddressMap := fun l => if l = 0 then some b else none
     UnifiedAllocatorReady H addresses mem (fun l => if l = 0 then 1 else 0)
       ctx base bump limit [⟨b, cls, .live 0⟩] (fun _ => []) := by
@@ -1083,8 +1083,8 @@ private theorem singleArrCell_ready {mem : Memory} {ctx base bump limit b : Word
   have hHcell : ∀ l, H.cell? l = if l = 0 then some (.live 1 .dyn ⟨Fir.arrInfo bs.length, bs.map fun b => .lit (.nat b.toNat)⟩) else none := by
     intro l
     cases l with
-    | zero => exact Own.Proof.alloc_cell .rc ({} : Own.Heap) _
-    | succ k => exact alloc_cell_none (H := ({} : Own.Heap)) (by simp [Own.Heap.size])
+    | zero => exact Own.Proof.alloc_cell .rc ({} : Own.Heap nc) _
+    | succ k => exact alloc_cell_none (H := ({} : Own.Heap nc)) (by simp [Own.Heap.size])
   have hcls1 : 1 ≤ cls := by have := hcell.shell.cls_lo; unfold minArrayClass at this; omega
   have hclsMax : cls ≤ maxClass := hcell.shell.cls_hi
   have hedge : ∀ l, Own.Rc.edgeCount H l = 0 := by
@@ -1092,7 +1092,7 @@ private theorem singleArrCell_ready {mem : Memory} {ctx base bump limit b : Word
     have h0 : Own.Rc.refsIn l (bs.map fun b => Own.RVal.lit (.nat b.toNat)) = 0 :=
       Own.Plain.refsIn_zero_of_avoid fun v hv => by
         obtain ⟨b, _, rfl⟩ := List.mem_map.mp hv; intro h; cases h
-    show Own.Rc.total (Own.Rc.fieldRefs l) ((({} : Own.Heap).alloc .rc _).2.cells).toList = 0
+    show Own.Rc.total (Own.Rc.fieldRefs l) ((({} : Own.Heap nc).alloc .rc _).2.cells).toList = 0
     simp [Own.Heap.alloc, Own.Rc.total, Own.Rc.fieldRefs, h0]
   refine
     { idle :=
@@ -1238,7 +1238,7 @@ private theorem raw_to_arrLowered_eval_sim {config : Rt.Config} {F : Fir.Program
 /-- Helper: step a `bytesArrEntry` call to `wrapFn` given an `.ok ([r], mem2)` or `.resource res`
 outcome of `{ prog' with main := wrapFn }`, either yielding a `.resource res` refinement or
 simulating `{ prog' with main := rootFn }` via `id`. -/
-private theorem bytesArrEntry_step_call {prog' : Program} {entryFn rootFn wrapFn : FunId}
+theorem bytesArrEntry_step_call {prog' : Program} {entryFn rootFn wrapFn : FunId}
     {sym : String} {rf : Func} {w : Word} {mem1 : Memory} {ctx : Word}
     (hEntry : prog'.funcs[entryFn]? = some (bytesArrEntry sym wrapFn rootFn))
     (hRoot : prog'.funcs[rootFn]? = some { rf with conv := .internal })
@@ -1347,7 +1347,7 @@ private theorem bytesArrEntry_step_call {prog' : Program} {entryFn rootFn wrapFn
 /-- Select `external` for a single-value root argument `[v]` so that
 `holdRoots external (selectOwnedVals b [v]) = fun l => refsIn l [v]`, matching both borrowed
 and owned calling conventions of `rootFn`. -/
-private theorem single_arg_ownership (b : List Bool) (v : Own.RVal) :
+theorem single_arg_ownership (b : List Bool) (v : Own.RVal) :
     let ext : Nat → Nat := if b.headD false then fun l => Own.Rc.refsIn l [v] else fun _ => 0
     Own.Rc.holdRoots ext (Own.Plain.selectOwnedVals b [v]) = (fun l => Own.Rc.refsIn l [v]) ∧
     (b.headD false = true →
@@ -1716,7 +1716,7 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
               exact addr_toNat (by omega)
             rw [hbEq] at hbn2 ⊢
             exact ⟨h1, by omega⟩
-          have hReadyUni0 := singleArrCell_ready hne hCell hAlloc2 hLoc hStepAcc
+          have hReadyUni0 := singleArrCell_ready (nc := false) hne hCell hAlloc2 hLoc hStepAcc
           have hReadyUni : UnifiedAllocatorReady H addresses mem2
               (Own.Rc.holdRoots ext (Own.Plain.selectOwnedVals (f.own.borrows.getD rootFn []) [.loc 0]))
               D.ctx bump' bump2 limit [⟨b, allocClass .boxed bs.length, .live 0⟩] (fun _ => []) := by
@@ -1873,16 +1873,16 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
 /-- Inductive dynamic-RC `Own.Heap` and head `Own.RVal` representing `bs : List UInt8`:
 cell `i < bs.length` lives at location `i` (corresponding to address `base + 24 * i`),
 holding `cons(bs[bs.length - 1 - i], if i = 0 then nil else loc (i - 1))` with `refs = 1`. -/
-def listHeap (nilInfo consInfo : Fir.CtorInfo) : List UInt8 → Own.Heap × Own.RVal
+def listHeap (nilInfo consInfo : Fir.CtorInfo) {nc : Bool} : List UInt8 → Own.Heap nc × Own.RVal
   | [] => ({}, .ctor0 nilInfo)
   | b :: bs =>
     let (H, tail) := listHeap nilInfo consInfo bs
     let (v, H') := H.alloc .rc ⟨consInfo, [.lit (.nat b.toNat), tail]⟩
     (H', v)
 
-private theorem listHeap_spec (nilInfo consInfo : Fir.CtorInfo) (hConsAr : consInfo.arity = 2) :
+theorem listHeap_spec (nilInfo consInfo : Fir.CtorInfo) (hConsAr : consInfo.arity = 2) {nc : Bool} :
     ∀ bs : List UInt8,
-      let (H, v) := listHeap nilInfo consInfo bs
+      let (H, v) := @listHeap nilInfo consInfo nc bs
       H.size = bs.length ∧
       v = (if bs.length = 0 then .ctor0 nilInfo else .loc (bs.length - 1)) ∧
       (∀ l, H.cell? l = if h : l < bs.length then
@@ -1900,8 +1900,8 @@ private theorem listHeap_spec (nilInfo consInfo : Fir.CtorInfo) (hConsAr : consI
   | b :: bs => by
     obtain ⟨hsz, hv, hcell, hok, hden, hedge⟩ := listHeap_spec nilInfo consInfo hConsAr bs
     simp only [listHeap]
-    let H := (listHeap nilInfo consInfo bs).1
-    let tail := (listHeap nilInfo consInfo bs).2
+    let H : Own.Heap nc := (listHeap nilInfo consInfo bs).1
+    let tail := (listHeap (nc := nc) nilInfo consInfo bs).2
     let body : Own.Body := ⟨consInfo, [.lit (.nat b.toNat), tail]⟩
     have hAllocSz : (H.alloc .rc body).2.size = H.size + 1 := Own.Proof.alloc_size .rc H body
     have hAllocFst : (H.alloc .rc body).1 = .loc H.size := Own.Proof.alloc_fst .rc H body
@@ -1968,7 +1968,8 @@ private theorem listHeap_spec (nilInfo consInfo : Fir.CtorInfo) (hConsAr : consI
         exact hok l rc m bd hc
     have hDenNew : Own.Proof.Den (H.alloc .rc body).2 (H.alloc .rc body).1
         (firByteList nilInfo consInfo (b :: bs)) :=
-      Own.Proof.den_alloc .rc H consInfo (.cons (Own.Proof.den_lit H (.nat b.toNat)) (.cons hden .nil))
+      Own.Proof.den_allocN .rc H consInfo (.cons (Own.Proof.den_lit H (.nat b.toNat)) (.cons hden .nil))
+        (by cases nc <;> rfl)
     have hEdgeNew : ∀ l, Own.Rc.edgeCount (H.alloc .rc body).2 l = if l + 1 < (b :: bs).length then 1 else 0 := by
       intro l
       have hStepEdge : Own.Rc.edgeCount (H.alloc .rc body).2 l =
@@ -2007,7 +2008,7 @@ private theorem listHeap_spec (nilInfo consInfo : Fir.CtorInfo) (hConsAr : consI
 `dynamicHeader 2 3 1 1` to `[c + 0]` of every cell `c ∈ revCells base bs.length`, preserving
 all bytes outside `⋃_{i < bs.length} [base + 24*i, base + 24*i + 8)`, and returning to
 block 3 in `bs.length` charges. -/
-private theorem stampList_star {p : Program} {entryFn rootFn : FunId} {sym : String}
+theorem stampList_star {p : Program} {entryFn rootFn : FunId} {sym : String}
     (hEntry : p.funcs[entryFn]? = some (bytesListEntry sym rootFn))
     {base : Word} (hAlign : base.toNat % 8 = 0) {ctx w0 : Word} :
     ∀ (bs : List UInt8) (cur : Word) (m : Memory) (e : Env),
@@ -2241,9 +2242,9 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
     .free hJump0 (hStarLoop.trans hTail)
   have hEntryToRootSim := sim_of_star_to_initial hInitEntry hInitRoot hStarFull
   -- Build `HeapState` over `listHeap nilInfo consInfo bs`
-  let H := (listHeap nilInfo consInfo bs).1
-  let v := (listHeap nilInfo consInfo bs).2
-  obtain ⟨hHsz, hvForm, hHcell, hHeapOk, hDenV, hEdge⟩ := listHeap_spec nilInfo consInfo hConsArity bs
+  let H : Own.Heap false := (listHeap nilInfo consInfo bs).1
+  let v := (listHeap (nc := false) nilInfo consInfo bs).2
+  obtain ⟨hHsz, hvForm, hHcell, hHeapOk, hDenV, hEdge⟩ := listHeap_spec (nc := false) nilInfo consInfo hConsArity bs
   let addresses : AddressMap := fun l => if l < bs.length then some (base + UInt64.ofNat (24 * l)) else none
   let slots : List Slot := (List.range bs.length).map fun i => ⟨base + UInt64.ofNat (24 * i), 3, .live i⟩
   let ext : Nat → Nat := if (f.own.borrows.getD rootFn []).headD false

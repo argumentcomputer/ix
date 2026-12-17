@@ -2,8 +2,8 @@ import IxCC.Exe.Cells.SafeShared
 
 /-! # Safe Simulation of Big-Cell Division & Strip Loops (`IxCC.Exe.Cells.SafeRenderDiv`)
 
-Polymorphic over `(P : ShellAt)` holding `--exe`'s blocks (`hE : ExeAt P s`) and `renderBlocks`
-(`hR : RenderAt P B.render0 cellsTargets s.layout.regionStart (regionEnd s.layout)`):
+Polymorphic over `(P : ShellAt)` holding `renderBlocks` at any base block and writable heap span
+`[R, E)` (`hR : RenderAt P base t R E`, `hReg : RenderRegion segs R E`):
 limb value helpers (`limbsNat`, `limbsHi`) and safe-run invariants for the in-place division
 (`divInner`/`divStep`) and zero-limb stripping (`strip`/`strip1`/`strip2`) loops. -/
 
@@ -19,7 +19,6 @@ open IxCC.X86.Exe.Cert
 open SB CB
 
 section GenericRenderDiv
-variable {P : ShellAt} {s : Spec} (hE : ExeAt P s) (h64 : 64 ≤ P.origin)
 
 /-! ## Limb Value Helpers -/
 
@@ -139,19 +138,115 @@ theorem addr_limb_eq (w : Word) (off idx : Nat)
     toNat_add_small _ _ (by omega), toNat_add_small _ _ (by omega)]
   omega
 
+/-! ## Parameterized Render Region & Bounds -/
+
+/-- Writable heap span `[R, E)` embedded inside `segs` and disjoint from the ELF header. -/
+structure RenderRegion (segs : List (Nat × Nat)) (R E : Nat) : Prop where
+  dataLe : dataBase ≤ R
+  leEnd : R ≤ E
+  endLe : E ≤ 2 ^ 47
+  inSeg : ∀ {a : Word}, R ≤ a.toNat → a.toNat < E → ¬ OutsideSegments segs a
+
+theorem RenderRegion.notHeader {segs : List (Nat × Nat)} {R E : Nat}
+    (h : RenderRegion segs R E) {a : Word} (ha : R ≤ a.toNat) : ¬ HeaderAddr a :=
+  c_notHeader_of_ge_dataBase (Nat.le_trans h.dataLe ha)
+
+theorem RenderRegion.ofExeAt {P : ShellAt} {s : Spec} (hE : ExeAt P s) :
+    RenderRegion s.layout.segments s.layout.regionStart (regionEnd s.layout) := by
+  have hL := hE.numbers
+  exact ⟨by omega, by unfold regionEnd; omega, by unfold regionEnd; omega,
+    fun h1 h2 => c_region_inRegion h1 h2⟩
+
+/-- 32-bit block-index bounds for `renderBlocks base t`. -/
+structure RenderBounds (base : Nat) (t : RenderTargets) : Prop where
+  baseLt : base < 2 ^ 31
+  writeLt : t.write < 2 ^ 32
+  exitLt : t.exit < 2 ^ 32
+  notValueLt : t.notValue < 2 ^ 32
+  heapLt : t.heap < 2 ^ 32
+
+syntax "rb32" : tactic
+macro_rules
+  | `(tactic| rb32) =>
+    `(tactic| (first
+      | decide
+      | (dsimp only [RB.big0, RB.big1, RB.big2, RB.big3, RB.big4, RB.big5, RB.big6, RB.big7,
+          RB.big8, RB.big9, RB.room, RB.above, RB.below0, RB.below, RB.start, RB.divOuter,
+          RB.divInner, RB.divStep, RB.strip, RB.strip1, RB.strip2, RB.padInit, RB.padDigit,
+          RB.lastInit, RB.lastDigit, RB.output, RB.count] at *; omega)))
+
+theorem rs_ifNz {P : ShellAt} (h64 : 64 ≤ P.origin) {segs : List (Nat × Nat)}
+    {b j : Nat} (hb : b < P.prog.blocks.size)
+    (hsz : (blockAt P.prog b).instructions.size = j)
+    {r : GPR} {t f : Nat}
+    (hterm : (blockAt P.prog b).terminator = SB.ifNz r t f)
+    (core : Core) (fl : ByteEval.Flags) {taken : Bool}
+    (htk : (core.readReg r != 0) = taken)
+    (ht : t < 2 ^ 32 := by rb32) (hf : f < 2 ^ 32 := by rb32) :
+    ∃ fl', SafeByteRun P.image segs (if taken then 2 else 3) ⟨core, P.addr b j, fl⟩
+      ⟨core.withPerms noHeaderR (inSegsW segs), P.addr (if taken then t else f) 0, fl'⟩ :=
+  safe_ifNz h64 (segs := segs) hb hsz hterm core fl htk ht hf
+
+theorem rs_cmpI {P : ShellAt} (h64 : 64 ≤ P.origin) {segs : List (Nat × Nat)}
+    {b j : Nat} (hb : b < P.prog.blocks.size)
+    (hsz : (blockAt P.prog b).instructions.size = j)
+    {r : GPR} {v : Nat} {c : Condition} {t f : Nat}
+    (hterm : (blockAt P.prog b).terminator = SB.cmpI r v c t f)
+    (core : Core) (fl : ByteEval.Flags) {taken : Bool}
+    (htk : c.holds .w64 (core.readReg r) (signExtend32 (UInt32.ofNat v)) = taken)
+    (ht : t < 2 ^ 32 := by rb32) (hf : f < 2 ^ 32 := by rb32) :
+    ∃ fl', SafeByteRun P.image segs (if taken then 2 else 3) ⟨core, P.addr b j, fl⟩
+      ⟨core.withPerms noHeaderR (inSegsW segs), P.addr (if taken then t else f) 0, fl'⟩ :=
+  safe_cmpI h64 (segs := segs) hb hsz hterm core fl htk ht hf
+
+theorem rs_cmpR {P : ShellAt} (h64 : 64 ≤ P.origin) {segs : List (Nat × Nat)}
+    {b j : Nat} (hb : b < P.prog.blocks.size)
+    (hsz : (blockAt P.prog b).instructions.size = j)
+    {r s : GPR} {c : Condition} {t f : Nat}
+    (hterm : (blockAt P.prog b).terminator = SB.cmpR r s c t f)
+    (core : Core) (fl : ByteEval.Flags) {taken : Bool}
+    (htk : c.holds .w64 (core.readReg r) (core.readReg s) = taken)
+    (ht : t < 2 ^ 32 := by rb32) (hf : f < 2 ^ 32 := by rb32) :
+    ∃ fl', SafeByteRun P.image segs (if taken then 2 else 3) ⟨core, P.addr b j, fl⟩
+      ⟨core.withPerms noHeaderR (inSegsW segs), P.addr (if taken then t else f) 0, fl'⟩ :=
+  safe_cmpR h64 (segs := segs) hb hsz hterm core fl htk ht hf
+
+theorem rs_jump {P : ShellAt} (h64 : 64 ≤ P.origin) {segs : List (Nat × Nat)}
+    {b j : Nat} (hb : b < P.prog.blocks.size)
+    (hsz : (blockAt P.prog b).instructions.size = j)
+    {t : Nat} (hterm : (blockAt P.prog b).terminator = SB.jmp t)
+    (core : Core) (fl : ByteEval.Flags) (ht : t < 2 ^ 32 := by rb32) :
+    SafeByteRun P.image segs 1 ⟨core, P.addr b j, fl⟩
+      ⟨core.withPerms noHeaderR (inSegsW segs), P.addr t 0, fl⟩ :=
+  safe_jump h64 (segs := segs) hb hsz hterm core fl ht
+
+theorem rs_call {P : ShellAt} (h64 : 64 ≤ P.origin) {segs : List (Nat × Nat)}
+    {b j : Nat} (hb : b < P.prog.blocks.size) {t : Nat}
+    (hi : (blockAt P.prog b).instructions[j]? = some (.instr (.call (UInt32.ofNat t))))
+    (core : Core) (fl : ByteEval.Flags)
+    (hseg : ∀ k < 8, ¬ OutsideSegments segs (core.readReg .rsp - 8 + UInt64.ofNat k))
+    (ht : t < 2 ^ 32 := by rb32) :
+    SafeByteRun P.image segs 1 ⟨core, P.addr b j, fl⟩
+      ⟨({ core.setReg .rsp (core.readReg .rsp - 8) with
+          memory := core.memory.write .w64 (core.readReg .rsp - 8) (P.addr b (j + 1)) }).withPerms
+        noHeaderR (inSegsW segs), P.addr t 0, fl⟩ :=
+  safe_call h64 (segs := segs) hb hi core fl hseg ht
+
 /-! ## Safe Simulation of `divInner`/`divStep` and `strip` -/
 
 section BigRenderDiv
-variable (hR : RenderAt P B.render0 cellsTargets s.layout.regionStart (regionEnd s.layout))
+variable {P : ShellAt} {base : Nat} {t : RenderTargets} {segs : List (Nat × Nat)} {R E : Nat}
+variable (h64 : 64 ≤ P.origin) (hbase : base < 2 ^ 31) (hReg : RenderRegion segs R E)
+variable (hR : RenderAt P base t R E)
 
 include hR in
-theorem rb_lt' {i : Nat} (hi : i < RB.count) : B.render0 + i < P.prog.blocks.size := by
+theorem rb_lt' {i : Nat} (hi : i < RB.count) : base + i < P.prog.blocks.size := by
   have := hR.1; omega
 
-include hE h64 hR in
+include h64 hbase hReg hR in
 theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
-    (hlo : s.layout.regionStart + 16 ≤ w.toNat)
-    (hhi : w.toNat + 24 + 8 * k ≤ regionEnd s.layout) :
+    (hlo : R + 16 ≤ w.toNat)
+    (hhi : w.toNat + 24 + 8 * k ≤ E) :
     ∀ (j : Nat) {core : Core} {fl : ByteEval.Flags},
       j ≤ k →
       core.readReg .r8 = w →
@@ -162,10 +257,10 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
       limbsHi core.memory w j (k - j) * chunkBase +
         (core.readReg .rdx).toNat * 2 ^ (64 * j) + limbsNat core.memory w j = V →
       ∃ (m : Nat) (c' : Core) (fl' : ByteEval.Flags),
-        SafeByteRun P.image s.layout.segments m
-          ⟨core, P.addr (B.render0 + RB.divInner) 0, fl⟩
-          ⟨c'.withPerms noHeaderR (inSegsW s.layout.segments),
-            P.addr (B.render0 + RB.strip) 0, fl'⟩ ∧
+        SafeByteRun P.image segs m
+          ⟨core, P.addr (base + RB.divInner) 0, fl⟩
+          ⟨c'.withPerms noHeaderR (inSegsW segs),
+            P.addr (base + RB.strip) 0, fl'⟩ ∧
         c'.readReg .r8 = w ∧
         c'.readReg .r9 = UInt64.ofNat k ∧
         c'.readReg .r10 = UInt64.ofNat chunkBase ∧
@@ -176,8 +271,8 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
         limbsNat c'.memory w k * chunkBase + (c'.readReg .rdx).toNat = V ∧
         (∀ y : Word, y.toNat < w.toNat + 24 ∨ w.toNat + 24 + 8 * k ≤ y.toNat →
           c'.memory.bytes y = core.memory.bytes y) := by
-  have hL := hE.numbers
-  have hEend : regionEnd s.layout ≤ 2 ^ 47 := by unfold regionEnd; omega
+  have hRle := hReg.leEnd
+  have hEend : E ≤ 2 ^ 47 := hReg.endLe
   have hcb : chunkBase = 10 ^ 19 := rfl
   have hcb64 : chunkBase < 2 ^ 64 := by rw [hcb]; decide
   have hbI := rb_lt' hR (i := RB.divInner) (by decide)
@@ -190,7 +285,7 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
     intro core fl _ hr8 hr9 hrcx hr10 hrdx hV
     have hcmp : Condition.holds .eq .w64 (core.readReg .rcx)
         (signExtend32 (UInt32.ofNat 0)) = true := by rw [hrcx]; decide
-    obtain ⟨f1, e1⟩ := safe_cmpI h64 (segs := s.layout.segments) hbI (j := 0)
+    obtain ⟨f1, e1⟩ := rs_cmpI h64 (segs := segs) hbI (j := 0)
       (by rw [kI]; rfl) (by rw [kI]) core fl hcmp
     rw [Nat.sub_zero, limbsHi_zero_eq, Nat.mul_zero, Nat.pow_zero, Nat.mul_one,
       show limbsNat core.memory w 0 = 0 from rfl, Nat.add_zero] at hV
@@ -205,9 +300,9 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
       intro h0
       have := congrArg UInt64.toNat h0
       rw [toNat_small hj64, show (0 : Word).toNat = 0 from rfl] at this; omega
-    obtain ⟨f1, e1⟩ := safe_cmpI h64 (segs := s.layout.segments) hbI (j := 0)
+    obtain ⟨f1, e1⟩ := rs_cmpI h64 (segs := segs) hbI (j := 0)
       (by rw [kI]; rfl) (by rw [kI]) core fl hcmp
-    obtain ⟨f2, e2⟩ := safe_alu h64 (segs := s.layout.segments) hbS (j := 0)
+    obtain ⟨f2, e2⟩ := safe_alu h64 (segs := segs) hbS (j := 0)
       (by rw [kS]; rfl) core f1
     obtain ⟨c1, hc1⟩ : ∃ x : Core, x = core.writeReg .w64 .rcx
       (AluOp.sub.eval (core.readReg .rcx) (signExtend32 (UInt32.ofNat 1))) := ⟨_, rfl⟩
@@ -228,13 +323,13 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
       rw [eval_idx8 c1 .r8 24 .rcx (by decide)]; dsimp only [IndexReg.gpr]
       rw [h1reg .r8 (by decide), hr8, hcx1, addr_limb_eq w 24 j (by omega)]
     have hlimbBound : ∀ o < 8,
-        s.layout.regionStart ≤ (w + UInt64.ofNat (24 + 8 * j) + UInt64.ofNat o).toNat ∧
-        (w + UInt64.ofNat (24 + 8 * j) + UInt64.ofNat o).toNat < regionEnd s.layout := by
+        R ≤ (w + UInt64.ofNat (24 + 8 * j) + UInt64.ofNat o).toNat ∧
+        (w + UInt64.ofNat (24 + 8 * j) + UInt64.ofNat o).toNat < E := by
       intro o ho
       rw [UInt64.add_assoc, ← UInt64.ofNat_add, toNat_add_small _ _ (by omega)]
       omega
-    have e3 := safe_load64 h64 (segs := s.layout.segments) hbS (j := 1) (by rw [kS]; rfl) c1 f2
-      (fun o ho => by rw [hev1]; exact exe_region_notHeader hE (hlimbBound o ho).1)
+    have e3 := safe_load64 h64 (segs := segs) hbS (j := 1) (by rw [kS]; rfl) c1 f2
+      (fun o ho => by rw [hev1]; exact hReg.notHeader (hlimbBound o ho).1)
     let L := core.memory.read64 (w + UInt64.ofNat (24 + 8 * j))
     obtain ⟨c2, hc2⟩ : ∃ x : Core,
         x = c1.setReg .rax (c1.memory.read64 ((CB.atIdx .r8 24 .rcx .eight).eval c1)) := ⟨_, rfl⟩
@@ -251,7 +346,7 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
       (h2reg .rdx (by decide)).trans (h1reg .rdx (by decide))
     have hrdx_2 : (c2.readReg .rdx).toNat < (c2.readReg .r10).toNat := by
       rw [hr10_2, hdx2]; exact hrdx
-    obtain ⟨f4, e4⟩ := safe_div128 h64 (segs := s.layout.segments) hbS (j := 2)
+    obtain ⟨f4, e4⟩ := safe_div128 h64 (segs := segs) hbS (j := 2)
       (by rw [kS]; rfl) c2 f2 hrdx_2
     let D := (c2.readReg .rdx).toNat * 2 ^ 64 + (c2.readReg .rax).toNat
     obtain ⟨c3, hc3⟩ : ∃ x : Core,
@@ -266,15 +361,15 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
       rw [h3reg .r8 (by decide) (by decide), h2reg .r8 (by decide), h1reg .r8 (by decide), hr8,
         h3reg .rcx (by decide) (by decide), h2reg .rcx (by decide), hcx1,
         addr_limb_eq w 24 j (by omega)]
-    have e5 := safe_store64 h64 (segs := s.layout.segments) hbS (j := 3) (by rw [kS]; rfl) c3 f4
-      (fun o ho => by rw [hev3]; exact c_region_inRegion (hlimbBound o ho).1 (hlimbBound o ho).2)
+    have e5 := safe_store64 h64 (segs := segs) hbS (j := 3) (by rw [kS]; rfl) c3 f4
+      (fun o ho => by rw [hev3]; exact hReg.inSeg (hlimbBound o ho).1 (hlimbBound o ho).2)
     obtain ⟨c4, hc4⟩ : ∃ x : Core,
         x = { c3 with memory :=
           c3.memory.write .w64 ((CB.atIdx .r8 24 .rcx .eight).eval c3) (c3.readReg .rax) } :=
       ⟨_, rfl⟩
     rw [← hc4] at e5
     have h4reg : ∀ r, c4.readReg r = c3.readReg r := by intro r; rw [hc4]; rfl
-    have e6 := safe_jump h64 (segs := s.layout.segments) hbS (j := 4)
+    have e6 := rs_jump h64 (segs := segs) hbS (j := 4)
       (by rw [kS]; rfl) (by rw [kS]) c4 f4
     have hDlt : D / chunkBase < 2 ^ 64 := by
       have hLlt : (c2.readReg .rax).toNat < 2 ^ 64 := (c2.readReg .rax).toBitVec.isLt
@@ -362,19 +457,19 @@ theorem render_safe_div_inner (w : Word) (k : Nat) (V : Nat)
           · exact .inl (by omega)
           · exact .inr (by omega)))⟩
 
-include hE h64 hR in
+include h64 hbase hReg hR in
 theorem render_safe_strip (w : Word) (k0 : Nat)
-    (hlo : s.layout.regionStart + 16 ≤ w.toNat)
-    (hhi : w.toNat + 24 + 8 * k0 ≤ regionEnd s.layout) :
+    (hlo : R + 16 ≤ w.toNat)
+    (hhi : w.toNat + 24 + 8 * k0 ≤ E) :
     ∀ (r : Nat) {core : Core} {fl : ByteEval.Flags},
       r ≤ k0 →
       core.readReg .r8 = w →
       core.readReg .r9 = UInt64.ofNat r →
       (∃ (m : Nat) (c' : Core) (fl' : ByteEval.Flags),
-        SafeByteRun P.image s.layout.segments m
-          ⟨core, P.addr (B.render0 + RB.strip) 0, fl⟩
-          ⟨c'.withPerms noHeaderR (inSegsW s.layout.segments),
-            P.addr (B.render0 + RB.lastInit) 0, fl'⟩ ∧
+        SafeByteRun P.image segs m
+          ⟨core, P.addr (base + RB.strip) 0, fl⟩
+          ⟨c'.withPerms noHeaderR (inSegsW segs),
+            P.addr (base + RB.lastInit) 0, fl'⟩ ∧
         limbsNat core.memory w r = 0 ∧
         c'.memory.bytes = core.memory.bytes ∧
         c'.readReg .rdx = core.readReg .rdx ∧
@@ -382,10 +477,10 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
         c'.readReg .rsi = core.readReg .rsi ∧
         c'.readReg .rsp = core.readReg .rsp) ∨
       (∃ (m r' : Nat) (c' : Core) (fl' : ByteEval.Flags),
-        SafeByteRun P.image s.layout.segments m
-          ⟨core, P.addr (B.render0 + RB.strip) 0, fl⟩
-          ⟨c'.withPerms noHeaderR (inSegsW s.layout.segments),
-            P.addr (B.render0 + RB.padInit) 0, fl'⟩ ∧
+        SafeByteRun P.image segs m
+          ⟨core, P.addr (base + RB.strip) 0, fl⟩
+          ⟨c'.withPerms noHeaderR (inSegsW segs),
+            P.addr (base + RB.padInit) 0, fl'⟩ ∧
         1 ≤ r' ∧ r' ≤ r ∧
         1 ≤ limbsNat core.memory w r' ∧
         limbsNat core.memory w r' = limbsNat core.memory w r ∧
@@ -397,8 +492,8 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
         c'.readReg .rbx = core.readReg .rbx ∧
         c'.readReg .rsi = core.readReg .rsi ∧
         c'.readReg .rsp = core.readReg .rsp) := by
-  have hL := hE.numbers
-  have hEend : regionEnd s.layout ≤ 2 ^ 47 := by unfold regionEnd; omega
+  have hRle := hReg.leEnd
+  have hEend : E ≤ 2 ^ 47 := hReg.endLe
   have hb0 := rb_lt' hR (i := RB.strip) (by decide)
   have hb1 := rb_lt' hR (i := RB.strip1) (by decide)
   have hb2 := rb_lt' hR (i := RB.strip2) (by decide)
@@ -411,7 +506,7 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
     intro core fl _ hr8 hr9
     have hc : Condition.holds .eq .w64 (core.readReg .r9)
         (signExtend32 (UInt32.ofNat 0)) = true := by rw [hr9]; decide
-    obtain ⟨f1, e1⟩ := safe_cmpI h64 (segs := s.layout.segments) hb0 (j := 0)
+    obtain ⟨f1, e1⟩ := rs_cmpI h64 (segs := segs) hb0 (j := 0)
       (by rw [k0b]; rfl) (by rw [k0b]) core fl hc
     exact .inl ⟨_, core, f1, e1, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | succ r ih =>
@@ -424,16 +519,16 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
       intro h0
       have := congrArg UInt64.toNat h0
       rw [toNat_small hr64, show (0 : Word).toNat = 0 from rfl] at this; omega
-    obtain ⟨f1, e1⟩ := safe_cmpI h64 (segs := s.layout.segments) hb0 (j := 0)
+    obtain ⟨f1, e1⟩ := rs_cmpI h64 (segs := segs) hb0 (j := 0)
       (by rw [k0b]; rfl) (by rw [k0b]) core fl hc
     have hev : (CB.atIdx .r8 16 .r9 .eight).eval core = w + UInt64.ofNat (24 + 8 * r) := by
       rw [eval_idx8 core .r8 16 .r9 (by decide)]; dsimp only [IndexReg.gpr]
       rw [hr8, hr9, addr_limb_eq w 16 (r + 1) (by omega)]
       congr 1; congr 1; omega
-    have e2 := safe_load64 h64 (segs := s.layout.segments) hb1 (j := 0) (by rw [k1b]; rfl) core f1
+    have e2 := safe_load64 h64 (segs := segs) hb1 (j := 0) (by rw [k1b]; rfl) core f1
       (fun o ho => by
         rw [hev, UInt64.add_assoc, ← UInt64.ofNat_add]
-        exact exe_region_notHeader hE (by rw [toNat_add_small _ _ (by omega)]; omega))
+        exact hReg.notHeader (by rw [toNat_add_small _ _ (by omega)]; omega))
     obtain ⟨c1, hc1⟩ : ∃ x : Core,
         x = core.setReg .rax (core.memory.read64 ((CB.atIdx .r8 16 .r9 .eight).eval core)) :=
       ⟨_, rfl⟩
@@ -444,9 +539,9 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
     have hax1 : c1.readReg .rax = core.memory.read64 (w + UInt64.ofNat (24 + 8 * r)) := by
       rw [hc1]; show core.memory.read64 ((CB.atIdx .r8 16 .r9 .eight).eval core) = _; rw [hev]
     by_cases hz : c1.readReg .rax = 0
-    · obtain ⟨f3, e3⟩ := safe_ifNz h64 (segs := s.layout.segments) hb1 (j := 1)
+    · obtain ⟨f3, e3⟩ := rs_ifNz h64 (segs := segs) hb1 (j := 1)
         (by rw [k1b]; rfl) (by rw [k1b]) c1 f1 (taken := false) (by rw [hz]; rfl)
-      obtain ⟨f4, e4⟩ := safe_alu h64 (segs := s.layout.segments) hb2 (j := 0)
+      obtain ⟨f4, e4⟩ := safe_alu h64 (segs := segs) hb2 (j := 0)
         (by rw [k2b]; rfl) c1 f3
       obtain ⟨c2, hc2⟩ : ∃ x : Core, x = c1.writeReg .w64 .r9
         (AluOp.sub.eval (c1.readReg .r9) (signExtend32 (UInt32.ofNat 1))) := ⟨_, rfl⟩
@@ -463,7 +558,7 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
             (by rw [UInt64.le_iff_toNat_le, toNat_small hr64, toNat_small (by decide)]; omega),
           toNat_small hr64, toNat_small (by decide), toNat_small (by omega)]
         omega
-      have e5 := safe_jump h64 (segs := s.layout.segments) hb2 (j := 1)
+      have e5 := rs_jump h64 (segs := segs) hb2 (j := 1)
         (by rw [k2b]; rfl) (by rw [k2b]) c2 f4
       have hln : limbsNat core.memory w (r + 1) = limbsNat core.memory w r := by
         show limbsNat core.memory w r +
@@ -492,7 +587,7 @@ theorem render_safe_strip (w : Word) (k0 : Nat)
           hbx'.trans (h2keep .rbx (by decide) (by decide)),
           hsi'.trans (h2keep .rsi (by decide) (by decide)),
           hsp'.trans (h2keep .rsp (by decide) (by decide))⟩
-    · obtain ⟨f3, e3⟩ := safe_ifNz h64 (segs := s.layout.segments) hb1 (j := 1)
+    · obtain ⟨f3, e3⟩ := rs_ifNz h64 (segs := segs) hb1 (j := 1)
         (by rw [k1b]; rfl) (by rw [k1b]) c1 f1 (taken := true) (by simpa using hz)
       have hpos : 1 ≤ limbsNat core.memory w (r + 1) :=
         limbsNat_pos_of_top (by omega) (by

@@ -1,5 +1,6 @@
 import IxCC.Exe.Bytes.RcExe
 import IxCC.X86.Exe.Cert.TrailerProof
+import IxCC.Exe.Cells.SafeStepBranch
 
 /-! # Standard-Input Executable `Kept` (Tier 2) and Shipped-File Trailer Transfer
 
@@ -156,37 +157,177 @@ theorem safeRun_through_read {core img : ByteArray} {segs : List (Nat × Nat)}
         fun a ha => (hk2 a ha).trans (hkeptU a ha)⟩
     · exact .inr hp
 
-/-! ## Section 2: Bytes Shell Address, Segment, and Safe-Step Wrappers -/
+/-! ## Section 2: Parameterized Bytes-Shell Context & Safe-Step Wrappers -/
+
+/-- Abstract view of a standard-input shell (`Bytes.shell` or `CellsBytes.shell`) sharing all 48
+blocks `b < 49, b ≠ 12` with `Bytes.shell`. -/
+structure BytesShellCtx (input : X86.Exe.Input) where
+  P : X86.Exe.Cells.ShellAt
+  plan : Plan
+  originEq : P.origin = plan.placement.shellOffset
+  exEq : P.ex = exportAt input.object plan.placement
+  offsets64 : 64 ≤ plan.placement.textOffset ∧ 64 ≤ plan.placement.dataOffset ∧
+    64 ≤ plan.placement.shellOffset
+  size : P.image.size = plan.placement.fileSize
+  below : fileBase + plan.placement.fileSize ≤ dataBase
+  dataEnd : plan.placement.dataOffset + plan.placement.dataSize ≤ plan.placement.shellOffset
+  dataSlice : (X86.Exe.Bytes.dataBytes (fileBase + plan.placement.dataOffset)).size =
+      plan.placement.dataSize ∧
+    ∀ i < plan.placement.dataSize,
+      P.image[plan.placement.dataOffset + i]? =
+        (X86.Exe.Bytes.dataBytes (fileBase + plan.placement.dataOffset))[i]?
+  calls : ∀ c ∈ plan.calls,
+    fileBase + plan.placement.textOffset + plan.placement.textSize ≤ c.ret ∧ c.ret < dataBase
+  progSize : 49 ≤ P.prog.blocks.size
+  blockEq : ∀ {b : Nat}, b < 49 → b ≠ 12 →
+    blockAt P.prog b = blockAt (X86.Exe.Bytes.shell
+      { result := input.result, root := input.root, layout := input.layout,
+        data := fileBase + plan.placement.dataOffset }) b
+  layoutNums :
+    let L := input.layout
+    256 ≤ L.stackArea ∧
+    L.stack + 256 ≤ L.stackArea ∧
+    L.stackTop = dataBase + L.stackArea - 256 ∧
+    L.shellTop = dataBase + L.stackArea ∧
+    L.regionStart = dataBase + L.stackArea + 0x1000 ∧
+    L.region ≤ L.regionArea ∧
+    L.regionStart + L.regionArea ≤ 2 ^ 47 ∧
+    8192 ≤ L.stack ∧ 4096 ≤ L.region ∧ 64 ≤ L.budget ∧ L.budget = L.stack - 4096
+  bufNums :
+    let L := input.layout
+    dataBase < inputBase L ∧
+    inputBase L + inputCap L = L.regionStart + L.region ∧
+    L.regionStart + L.region ≤ 2 ^ 47 ∧
+    4096 ≤ heap L ∧
+    heapEnd L = inputBase L ∧
+    inputBase L = L.regionStart + heap L ∧
+    fileBase + P.image.size ≤ dataBase
+  fileText :
+    ∃ text, ELFRead.text? input.object = some text ∧
+      (∀ i < text.size, P.image[plan.placement.textOffset + i]? = text[i]?) ∧
+      plan.placement.textOffset + text.size ≤ 2 ^ 64
+  initDriver : ByteEval.State → Driver
+  rootSite : ByteEval.State → ByteEval.Flags → XMMRegisters → Driver.Site
+  initDriver_eq : ∀ s₀, initDriver s₀ =
+    { bytesDriverAt input.layout plan.placement.textOffset
+        (fileBase + (P.origin + Shell.blockOffset P.prog 8 +
+          Shell.instrOffset (blockAt P.prog 8) 10))
+        s₀.core.memory.bytes s₀.flags s₀.core.registers with
+      otherXmm := s₀.core.xmms }
+  rootSite_eq : ∀ s₀ fl xmms, rootSite s₀ fl xmms =
+    ⟨UInt64.ofNat (fileBase + (P.origin + Shell.blockOffset P.prog 10 +
+        Shell.instrOffset (blockAt P.prog 10) 11)),
+      fl, ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0, xmms⟩
+  initDriver_ok : ∀ s₀, (initDriver s₀).Ok plan.placement.textSize
+  rootDriver_ok : ∀ s₀ fl xmms, ((initDriver s₀).withSite (rootSite s₀ fl xmms)).Ok plan.placement.textSize
+  sp_add8 : ∀ s₀, (initDriver s₀).sp + 8 = UInt64.ofNat input.layout.stackTop
+  ctx_sub48 : ∀ s₀, (initDriver s₀).ctx - 48 = UInt64.ofNat input.layout.regionStart + 16
+  driver_unmapped : ∀ s₀ {a : Word},
+    (a.toNat < dataBase ∨ inputBase input.layout ≤ a.toNat) → (initDriver s₀).mapped a = false
+
+abbrev BytesShellCtx.bytes {input : X86.Exe.Input} (ce : BytesShellCtx input) : ByteArray :=
+  ce.P.image
+
+abbrev BytesShellCtx.spec {input : X86.Exe.Input} (ce : BytesShellCtx input) : X86.Exe.Bytes.Spec :=
+  { result := input.result, root := input.root, layout := input.layout,
+    data := fileBase + ce.plan.placement.dataOffset }
+
+abbrev BytesShellCtx.addr {input : X86.Exe.Input} (ce : BytesShellCtx input) (b j : Nat) : Word :=
+  ce.P.addr b j
+
+theorem BytesShellCtx.origin_ge64 {input : X86.Exe.Input} (ce : BytesShellCtx input) :
+    64 ≤ ce.P.origin := by rw [ce.originEq]; exact ce.offsets64.2.2
+
+theorem BytesShellCtx.blk_lt {input : X86.Exe.Input} (ce : BytesShellCtx input) {b : Nat}
+    (hb : b < 49) : b < ce.P.prog.blocks.size :=
+  Nat.lt_of_lt_of_le hb ce.progSize
+
+/-- Continuation contract for block 12 (`B.result`) in `bytes_ctx_kept_safe`. -/
+abbrev CtxResultHook {input : X86.Exe.Input} (ce : BytesShellCtx input) (img : ByteArray) : Prop :=
+  ∀ {k : Nat} {core : Core} {fl : ByteEval.Flags} {s_img t_img : ByteEval.State} {σ : List Sys},
+    core.readReg .rbp = UInt64.ofNat input.layout.stackTop →
+    core.readReg .rsp = UInt64.ofNat input.layout.shellTop →
+    HeaderEquiv ⟨core, ce.P.addr 12 0, fl⟩ s_img →
+    Cert.RunN img k s_img σ t_img →
+    SafeRunResult ce.bytes img input.layout.segments ⟨core, ce.P.addr 12 0, fl⟩ s_img t_img σ
 
 section Helpers
-variable {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input)
+variable {input : X86.Exe.Input} (ce : BytesShellCtx input)
 
 private abbrev bSegs (input : X86.Exe.Input) : List (Nat × Nat) := input.layout.segments
+private abbrev byteSpec (ce : BytesShellCtx input) : X86.Exe.Bytes.Spec := ce.spec
+private abbrev byteShellOf (ce : BytesShellCtx input) : Shell.Program := X86.Exe.Bytes.shell ce.spec
+private abbrev byteAddr (ce : BytesShellCtx input) (b j : Nat) : Nat :=
+  fileBase + (ce.P.origin + Shell.blockOffset ce.P.prog b + Shell.instrOffset (blockAt ce.P.prog b) j)
+private abbrev baddr (ce : BytesShellCtx input) (b j : Nat) : Word := ce.P.addr b j
+private abbrev byteInitDriver (ce : BytesShellCtx input) := ce.initDriver
+private abbrev byteRootSite (ce : BytesShellCtx input) := ce.rootSite
+private theorem b_offsets_ge64 :
+    64 ≤ ce.plan.placement.textOffset ∧ 64 ≤ ce.plan.placement.dataOffset ∧
+    64 ≤ ce.plan.placement.shellOffset := ce.offsets64
+private theorem byte_file_fit : fileBase + ce.bytes.size < 2 ^ 64 := ce.P.fit
+private abbrev byteLayout_numbers (ce : BytesShellCtx input) := ce.layoutNums
+private abbrev byteBuffer_numbers (ce : BytesShellCtx input) := ce.bufNums
+private abbrev byte_file_text (ce : BytesShellCtx input) := ce.fileText
+private abbrev byteInitDriver_ok (ce : BytesShellCtx input) (s₀ : ByteEval.State) := ce.initDriver_ok s₀
+private abbrev byteRootDriver_ok (ce : BytesShellCtx input) (s₀ : ByteEval.State) (fl : ByteEval.Flags)
+    (xmms : XMMRegisters) := ce.rootDriver_ok s₀ fl xmms
+private abbrev byte_sp_add8 (ce : BytesShellCtx input) (s₀ : ByteEval.State) := ce.sp_add8 s₀
+private abbrev byteInitDriver_ctx_sub48 (ce : BytesShellCtx input) (s₀ : ByteEval.State) := ce.ctx_sub48 s₀
+private abbrev byteDriver_unmapped (ce : BytesShellCtx input) (s₀ : ByteEval.State) {a : Word}
+    (h : a.toNat < dataBase ∨ inputBase input.layout ≤ a.toNat) := ce.driver_unmapped s₀ h
+private theorem byte_entry_addr :
+    UInt64.ofNat (fileBase + ce.plan.placement.shellOffset) = baddr ce 0 0 := by
+  show UInt64.ofNat (fileBase + ce.plan.placement.shellOffset) = ce.P.addr 0 0
+  rw [← ce.originEq, X86.Exe.Cells.ShellAt.addr_zero]
+  simp [Shell.blockOffset]
+private theorem byteAddr_term_in {b : Nat} (hb : b < 49) :
+    byteAddr ce b (blockAt ce.P.prog b).instructions.size < fileBase + ce.bytes.size :=
+  IxCC.Exe.Cells.shell_term_lt (ce.blk_lt hb)
+private theorem bcallsTo {b j : Nat} (hb : b < 49) {sym : String}
+    (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (.callExport sym))
+    {s : ByteEval.State} (hrip : s.rip = baddr ce b j) (h12 : b ≠ 12 := by decide) :
+    ∃ off, ELF.symbol? input.object sym = some off ∧
+      CallsTo ce.bytes s (UInt64.ofNat (fileBase + ce.plan.placement.textOffset) + UInt64.ofNat off) := by
+  have hi' : (blockAt ce.P.prog b).instructions[j]? = some (.callExport sym) := by
+    rw [ce.blockEq hb h12]; exact hi
+  obtain ⟨v, hv, hct⟩ := X86.Exe.Cells.ShellAt.callsTo (ce.blk_lt hb) hi' hrip
+  rw [ce.exEq] at hv
+  unfold exportAt at hv
+  cases hs : ELF.symbol? input.object sym with
+  | none => simp [hs] at hv
+  | some off =>
+    simp only [hs, Option.map_some, Option.some.injEq] at hv
+    exact ⟨off, rfl, by
+      rw [← hv, ← Nat.add_assoc, UInt64.ofNat_add] at hct
+      exact hct⟩
+private theorem bsyscall_at {b j : Nat} (hb : b < 49)
+    (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some .syscall)
+    {s : ByteEval.State} (hrip : s.rip = baddr ce b j) (h12 : b ≠ 12 := by decide) :
+    Decode.decodeAt ce.bytes (s.rip - fetchBase).toNat = none ∧
+    syscallAt ce.bytes s.rip ∧
+    s.rip + 2 = baddr ce b (j + 1) :=
+  X86.Exe.Cells.ShellAt.syscall_at (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) hrip
+private structure CtxFileFacts (ce : BytesShellCtx input) : Prop where
+  size : ce.bytes.size = ce.plan.placement.fileSize
+  dataEnd : ce.plan.placement.dataOffset + ce.plan.placement.dataSize ≤ ce.plan.placement.shellOffset
+  data : (X86.Exe.Bytes.dataBytes (fileBase + ce.plan.placement.dataOffset)).size =
+      ce.plan.placement.dataSize ∧
+    ∀ i < ce.plan.placement.dataSize,
+      ce.bytes[ce.plan.placement.dataOffset + i]? =
+        (X86.Exe.Bytes.dataBytes (fileBase + ce.plan.placement.dataOffset))[i]?
+private theorem byteFileFacts : CtxFileFacts ce := ⟨ce.size, ce.dataEnd, ce.dataSlice⟩
 
-private theorem slink {core : ByteArray} {segs : List (Nat × Nat)}
+private abbrev slink {core : ByteArray} {segs : List (Nat × Nat)}
     {n m : Nat} {s₁ : ByteEval.State} {c₂ : Core} {rip₂ : Word} {fl₂ : ByteEval.Flags} {s₃ : ByteEval.State}
     (h₁ : SafeByteRun core segs n s₁ ⟨c₂.withPerms noHeaderR (inSegsW segs), rip₂, fl₂⟩)
     (h₂ : SafeByteRun core segs m ⟨c₂, rip₂, fl₂⟩ s₃) :
     SafeByteRun core segs (n + m) s₁ s₃ :=
-  h₁.comp (by cases m with | zero => exact h₂ | succ _ => exact h₂)
-
-local infixr:60 " ⟫ " => slink
-
-private theorem b_offsets_ge64 :
-    64 ≤ ce.plan.placement.textOffset ∧
-    64 ≤ ce.plan.placement.dataOffset ∧
-    64 ≤ ce.plan.placement.shellOffset :=
-  checked_offsets_ge64 ce.checked
+  IxCC.Exe.Cells.slink h₁ h₂
 
 private theorem b_addr_ge64 {b j : Nat} (hlt : byteAddr ce b j < fileBase + ce.bytes.size) :
-    64 ≤ (baddr ce b j - fetchBase).toNat := by
-  have hfit := byte_file_fit ce
-  have hsh := (b_offsets_ge64 ce).2.2
-  have heq : baddr ce b j =
-      UInt64.ofNat (fileBase + (ce.plan.placement.shellOffset +
-        Shell.blockOffset (byteShellOf ce) b + Shell.instrOffset (blockAt (byteShellOf ce) b) j)) := rfl
-  rw [heq, fetch_index (by unfold byteAddr at hlt; omega)]
-  omega
+    64 ≤ (baddr ce b j - fetchBase).toNat :=
+  IxCC.Exe.Cells.shell_addr_ge64 ce.origin_ge64 hlt
 
 private theorem b_notHeader_of_ge_dataBase {a : Word} (h : dataBase ≤ a.toNat) : ¬ HeaderAddr a := by
   intro hh
@@ -247,7 +388,7 @@ private theorem b_shellTop_sub8_eq :
   omega
 
 include ce in
-private theorem b_shellTop_sub8_inStack {j : Nat} (hj : j < 8) :
+theorem b_shellTop_sub8_inStack {j : Nat} (hj : j < 8) :
     ¬ OutsideSegments (bSegs input) (UInt64.ofNat input.layout.shellTop - 8 + UInt64.ofNat j) := by
   rw [b_shellTop_sub8_eq ce, UInt64.add_assoc, ← UInt64.ofNat_add]
   exact b_scratch_inStack ce (by omega)
@@ -290,7 +431,8 @@ private theorem b_driver_mapped_safe (s₀ : ByteEval.State)
   have h2 : (UInt64.ofNat (heap input.layout)).toNat = heap input.layout := toNat_small (by omega)
   have h3 : (UInt64.ofNat (input.layout.stackTop - 8)).toNat = input.layout.stackTop - 8 := toNat_small (by omega)
   have h4 : (UInt64.ofNat input.layout.budget).toNat = input.layout.budget := toNat_small (by omega)
-  simp only [Driver.mapped, Driver.inRegion, Driver.inStack, byteInitDriver, bytesDriverAt, Layout.driverAt,
+  rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq s₀] at hm
+  simp only [Driver.mapped, Driver.inRegion, Driver.inStack, bytesDriverAt, Layout.driverAt,
     h1, h2, h3, h4, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hm
   rcases hm with ⟨hlo, hhi⟩ | ⟨hlo, hhi⟩
   · exact ⟨noHeaderR_true_iff.mpr (b_notHeader_of_ge_dataBase (by omega)),
@@ -337,208 +479,133 @@ private theorem b_strict_write? {m : Memory} {w : Width} {a v : Word}
 
 private theorem b_safe_movI {b j : Nat} (hb : b < 49) {r : GPR} {v : Nat}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (SB.mI r v))
-    (core : Core) (fl : ByteEval.Flags) :
+    (core : Core) (fl : ByteEval.Flags) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
-      ⟨(core.setReg r (UInt64.ofNat v)).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hst := bstep_movI ce hb hi (core.withPerms noHeaderR (inSegsW (bSegs input))) fl
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+      ⟨(core.setReg r (UInt64.ofNat v)).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_movI ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl
 
 private theorem b_safe_movW {b j : Nat} (hb : b < 49) {r : GPR} {v : Word}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (mW r v))
-    (core : Core) (fl : ByteEval.Flags) :
+    (core : Core) (fl : ByteEval.Flags) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨(core.setReg r v).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hst := bstep_ok ce hb (i := Instr.mov .w64 r (.imm v)) hi (fun t h => by cases h)
+  have hi' : (blockAt ce.P.prog b).instructions[j]? = some (.instr (Instr.mov .w64 r (.imm v))) := by
+    rw [ce.blockEq hb h12]; exact hi
+  have hlt := (X86.Exe.Cells.ShellAt.addr_in (ce.blk_lt hb) hi' (fun _ h => by cases h)).2
+  have hst := X86.Exe.Cells.ShellAt.step_ok (ce.blk_lt hb) hi' (fun _ h => by cases h)
     (s := ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩) rfl (exec_mov _ _ _ _)
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+  exact SafeByteRun.one ⟨IxCC.Exe.Cells.shell_addr_ge64 ce.origin_ge64 hlt, hst⟩
 
 private theorem b_safe_movR {b j : Nat} (hb : b < 49) {d s : GPR}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (SB.mR d s))
-    (core : Core) (fl : ByteEval.Flags) :
+    (core : Core) (fl : ByteEval.Flags) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
-      ⟨(core.setReg d (core.readReg s)).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hst := bstep_movR ce hb hi (core.withPerms noHeaderR (inSegsW (bSegs input))) fl
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+      ⟨(core.setReg d (core.readReg s)).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_movR ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl
 
 private theorem b_safe_lea {b j : Nat} (hb : b < 49) {r : GPR} {a : MemAddr}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (.instr (Instr.lea r a)))
-    (core : Core) (fl : ByteEval.Flags) :
+    (core : Core) (fl : ByteEval.Flags) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
-      ⟨(core.setReg r (a.eval core)).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hst := bstep_lea ce hb hi (core.withPerms noHeaderR (inSegsW (bSegs input))) fl
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+      ⟨(core.setReg r (a.eval core)).withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_lea ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl
 
 private theorem b_safe_alu {b j : Nat} (hb : b < 49) {op : AluOp} {w : Width} {r : GPR} {src : AluSource}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (.instr (Instr.alu op w r src)))
-    (core : Core) (fl : ByteEval.Flags) :
+    (core : Core) (fl : ByteEval.Flags) (h12 : b ≠ 12 := by decide) :
     ∃ fl', SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨(core.writeReg w r (op.eval (core.readReg r) (src.eval core))).withPerms noHeaderR (inSegsW (bSegs input)),
-       baddr ce b (j + 1), fl'⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases src <;> cases h)
-  obtain ⟨fl', hst⟩ := bstep_alu ce hb hi (core.withPerms noHeaderR (inSegsW (bSegs input))) fl
-  rw [ByteAgree.withPerms_writeReg] at hst
-  exact ⟨fl', SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩⟩
+       baddr ce b (j + 1), fl'⟩ :=
+  IxCC.Exe.Cells.safe_alu ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl
 
 private theorem b_safe_shr {b j : Nat} (hb : b < 49) {r : GPR} {v : Nat}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? =
       some (.instr (.op { mn := .shr, w := .w64, form := .MI } [.reg r, .imm (UInt64.ofNat v)])))
-    (core : Core) (fl : ByteEval.Flags) :
+    (core : Core) (fl : ByteEval.Flags) (h12 : b ≠ 12 := by decide) :
     ∃ fl', SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨(core.setReg r ⟨(ShiftOp.shr.apply .w64 (core.readReg r) (shiftCount .w64 (UInt64.ofNat v))).setWidth 64⟩).withPerms
-        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl'⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  obtain ⟨fl', hst⟩ := bstep_shr ce hb hi (core.withPerms noHeaderR (inSegsW (bSegs input))) fl
-  exact ⟨fl', SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩⟩
+        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl'⟩ :=
+  IxCC.Exe.Cells.safe_shr ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl
 
 private theorem b_safe_div64 {b j : Nat} (hb : b < 49) {r : GPR}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (.instr (.op (Op.divM .w64) [.reg r])))
     (core : Core) (fl : ByteEval.Flags)
-    (hhi : core.readReg .rdx = 0) (hd : 0 < (core.readReg r).toNat) :
+    (hhi : core.readReg .rdx = 0) (hd : 0 < (core.readReg r).toNat) (h12 : b ≠ 12 := by decide) :
     ∃ fl', SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨((core.setReg .rax (UInt64.ofNat ((core.readReg .rax).toNat / (core.readReg r).toNat))).setReg
         .rdx (UInt64.ofNat ((core.readReg .rax).toNat % (core.readReg r).toNat))).withPerms
-        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl'⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  obtain ⟨fl', hst⟩ := bstep_div64 ce hb hi (core.withPerms noHeaderR (inSegsW (bSegs input))) fl hhi hd
-  exact ⟨fl', SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩⟩
+        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl'⟩ :=
+  IxCC.Exe.Cells.safe_div64 ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl hhi hd
 
 private theorem b_safe_load64 {b j : Nat} (hb : b < 49) {r : GPR} {a : MemAddr}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (SB.ld r a))
     (core : Core) (fl : ByteEval.Flags)
-    (hnh : ∀ k < 8, ¬ HeaderAddr (a.eval core + UInt64.ofNat k)) :
+    (hnh : ∀ k < 8, ¬ HeaderAddr (a.eval core + UInt64.ofNat k)) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨(core.setReg r (core.memory.read64 (a.eval core))).withPerms noHeaderR (inSegsW (bSegs input)),
-       baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hr : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).read64? (a.eval core) =
-      .ok (core.memory.read64 (a.eval core)) := b_strict_read? (input := input) hnh
-  have hx := exec_load64 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ r a
-    (Shell.Instr.size (SB.ld r a))
-  dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
-  rw [hev, hr] at hx
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
+       baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_load64 ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl hnh
 
 private theorem b_safe_load8 {b j : Nat} (hb : b < 49) {r : GPR} {a : MemAddr}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (SB.ld8 r a))
     (core : Core) (fl : ByteEval.Flags)
-    (hnh : ¬ HeaderAddr (a.eval core)) :
+    (hnh : ¬ HeaderAddr (a.eval core)) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨(core.setReg r (Width.w8.truncate (core.memory.read .w8 (a.eval core)))).withPerms
-        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hr : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).read? .w8 (a.eval core) =
-      .ok (core.memory.read .w8 (a.eval core)) :=
-    b_strict_read? (input := input) (fun k hk => by
-      have hk0 : k = 0 := by simp [Width.bytes] at hk; omega
-      subst hk0; simpa using hnh)
-  have hx := exec_load8 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ r a
-    (Shell.Instr.size (SB.ld8 r a))
-  dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
-  rw [hev, hr] at hx
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
+        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_load8 ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl hnh
 
 private theorem b_safe_store64 {b j : Nat} (hb : b < 49) {a : MemAddr} {r : GPR}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (SB.st a r))
     (core : Core) (fl : ByteEval.Flags)
-    (hseg : ∀ k < 8, ¬ OutsideSegments (bSegs input) (a.eval core + UInt64.ofNat k)) :
+    (hseg : ∀ k < 8, ¬ OutsideSegments (bSegs input) (a.eval core + UInt64.ofNat k))
+    (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨({ core with memory := core.memory.write .w64 (a.eval core) (core.readReg r) }).withPerms
-        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hw : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).write64? (a.eval core) (core.readReg r) =
-      .ok ((core.memory.write .w64 (a.eval core) (core.readReg r)).withPerms noHeaderR (inSegsW (bSegs input))) :=
-    b_strict_write? (input := input) hseg
-  have hx := exec_store64 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ a r
-    (Shell.Instr.size (SB.st a r))
-  dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
-  rw [hev, hrr, hw] at hx
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
+        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_store64 ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl hseg
 
 private theorem b_safe_store8 {b j : Nat} (hb : b < 49) {a : MemAddr} {r : GPR}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (SB.st8 a r))
     (core : Core) (fl : ByteEval.Flags)
-    (hseg : ¬ OutsideSegments (bSegs input) (a.eval core)) :
+    (hseg : ¬ OutsideSegments (bSegs input) (a.eval core)) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨({ core with memory := core.memory.write .w8 (a.eval core) (core.readReg r) }).withPerms
-        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ := by
-  have hlt := byteAddr_in ce hb hi (fun t h => by cases h)
-  have hw : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).write? .w8 (a.eval core) (core.readReg r) =
-      .ok ((core.memory.write .w8 (a.eval core) (core.readReg r)).withPerms noHeaderR (inSegsW (bSegs input))) :=
-    b_strict_write? (input := input) (fun k hk => by
-      have hk0 : k = 0 := by simp [Width.bytes] at hk; omega
-      subst hk0; simpa using hseg)
-  have hx := exec_store8 ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩ a r
-    (Shell.Instr.size (SB.st8 a r))
-  dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } = a.eval core := rfl
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
-  rw [hev, hrr, hw] at hx
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, bstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
+        noHeaderR (inSegsW (bSegs input)), baddr ce b (j + 1), fl⟩ :=
+  IxCC.Exe.Cells.safe_store8 ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi) core fl hseg
 
 private theorem b_safe_jump {b j : Nat} (hb : b < 49)
     (hsz : (blockAt (byteShellOf ce) b).instructions.size = j)
     {t : Nat} (hterm : (blockAt (byteShellOf ce) b).terminator = SB.jmp t)
-    (core : Core) (fl : ByteEval.Flags) (ht : t < 49 := by decide) :
+    (core : Core) (fl : ByteEval.Flags) (ht : t < 49 := by decide) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
-      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce t 0, fl⟩ := by
-  have hlt : byteAddr ce b j < fileBase + ce.bytes.size := hsz ▸ byteAddr_term_in ce hb
-  have hst := bstep_jump ce hb hterm (s := ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩) (by rw [hsz])
-  rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at hst
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce t 0, fl⟩ :=
+  IxCC.Exe.Cells.safe_jump ce.origin_ge64 (ce.blk_lt hb)
+    (by rw [ce.blockEq hb h12]; exact hsz) (by rw [ce.blockEq hb h12]; exact hterm) core fl
+    (by show t < 4294967296; omega)
 
 private theorem b_safe_call {b j : Nat} (hb : b < 49) {t : Nat}
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some (.instr (.call (UInt32.ofNat t))))
     (core : Core) (fl : ByteEval.Flags)
     (hseg : ∀ k < 8, ¬ OutsideSegments (bSegs input) (core.readReg .rsp - 8 + UInt64.ofNat k))
-    (ht : t < 49 := by decide) :
+    (ht : t < 49 := by decide) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨({ core.setReg .rsp (core.readReg .rsp - 8) with
           memory := core.memory.write .w64 (core.readReg .rsp - 8) (baddr ce b (j + 1)) }).withPerms
-        noHeaderR (inSegsW (bSegs input)), baddr ce t 0, fl⟩ := by
-  have hlt : byteAddr ce b j < fileBase + ce.bytes.size := by
-    have hm := ce.shell.instr b _ (byteShell_get ce hb) j _ hi
-    simp only [Shell.instrMatches, Shell.targets, Bool.and_eq_true] at hm
-    have hd := decodeAt_lt (decodes_some hm.2)
-    have hsz : ce.checked.bytes.size = ce.bytes.size := rfl
-    have hso : ce.checked.plan.placement.shellOffset = ce.plan.placement.shellOffset := rfl
-    have hbo : Shell.blockOffset (byteShellOf ce) b =
-        Shell.blockOffset ((X86.Exe.Bytes.frame input).code (fileBase + ce.checked.plan.placement.dataOffset)) b := rfl
-    unfold byteAddr; omega
-  have hst := bstep_call ce hb hi (s := ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩) rfl
-  have hw : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).write64?
-      (core.readReg .rsp - 8) (baddr ce b (j + 1)) =
-      .ok ((core.memory.write .w64 (core.readReg .rsp - 8) (baddr ce b (j + 1))).withPerms
-        noHeaderR (inSegsW (bSegs input))) := b_strict_write? (input := input) hseg
-  rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at hst
-  dsimp only [Core.withPerms] at hst
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg .rsp = core.readReg .rsp := rfl
-  rw [hrr, hw] at hst
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+        noHeaderR (inSegsW (bSegs input)), baddr ce t 0, fl⟩ :=
+  IxCC.Exe.Cells.safe_call ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi)
+    core fl hseg (by show t < 4294967296; omega)
 
 private theorem b_safe_ret {b j : Nat} (hb : b < 49)
     (hsz : (blockAt (byteShellOf ce) b).instructions.size = j)
     (hterm : (blockAt (byteShellOf ce) b).terminator = .ret)
     (core : Core) (fl : ByteEval.Flags)
-    (hnh : ∀ k < 8, ¬ HeaderAddr (core.readReg .rsp + UInt64.ofNat k)) :
+    (hnh : ∀ k < 8, ¬ HeaderAddr (core.readReg .rsp + UInt64.ofNat k)) (h12 : b ≠ 12 := by decide) :
     SafeByteRun ce.bytes (bSegs input) 1 ⟨core, baddr ce b j, fl⟩
       ⟨(core.setReg .rsp (core.readReg .rsp + 8)).withPerms noHeaderR (inSegsW (bSegs input)),
-       core.memory.read64 (core.readReg .rsp), fl⟩ := by
-  have hlt : byteAddr ce b j < fileBase + ce.bytes.size := hsz ▸ byteAddr_term_in ce hb
-  have hst := bstep_ret ce hb hterm (s := ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce b j, fl⟩) (by rw [hsz])
-  have hr : (core.memory.withPerms noHeaderR (inSegsW (bSegs input))).read64? (core.readReg .rsp) =
-      .ok (core.memory.read64 (core.readReg .rsp)) := b_strict_read? (input := input) hnh
-  dsimp only [Core.withPerms] at hst
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (bSegs input)), xmms := core.xmms } : Core).readReg .rsp = core.readReg .rsp := rfl
-  rw [hrr, hr] at hst
-  exact SafeByteRun.one ⟨b_addr_ge64 ce hlt, hst⟩
+       core.memory.read64 (core.readReg .rsp), fl⟩ :=
+  IxCC.Exe.Cells.safe_ret ce.origin_ge64 (ce.blk_lt hb)
+    (by rw [ce.blockEq hb h12]; exact hsz) (by rw [ce.blockEq hb h12]; exact hterm) core fl hnh
 
 private theorem b_safe_ifNz {b j : Nat} (hb : b < 49)
     (hsz : (blockAt (byteShellOf ce) b).instructions.size = j)
@@ -546,31 +613,12 @@ private theorem b_safe_ifNz {b j : Nat} (hb : b < 49)
     (hterm : (blockAt (byteShellOf ce) b).terminator = SB.ifNz r t f)
     (core : Core) (fl : ByteEval.Flags) {taken : Bool}
     (htk : (core.readReg r != 0) = taken)
-    (ht : t < 49 := by decide) (hf : f < 49 := by decide) :
+    (ht : t < 49 := by decide) (hf : f < 49 := by decide) (h12 : b ≠ 12 := by decide) :
     ∃ fl', SafeByteRun ce.bytes (bSegs input) (if taken then 2 else 3) ⟨core, baddr ce b j, fl⟩
-      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (if taken then t else f) 0, fl'⟩ := by
-  have hex := exec_test ((⟨core, baddr ce b j, fl⟩ : ByteEval.State).withPerms noHeaderR (inSegsW (bSegs input))) r r
-    (Encode.encodeOp { mn := .test, w := .w64, form := .MR } [.reg r, .reg r]).size
-  dsimp only [ByteEval.State.withPerms] at hex
-  have h := safe_run_branch (segs := bSegs input) ce.shell (b_offsets_ge64 ce).2.2 (byte_file_fit ce) (byteShell_get ce hb)
-    hterm (s := ⟨core, baddr ce b j, fl⟩) (by rw [hsz]; rfl) (core := core)
-    (fl := ByteEval.aluFlags .and .w64 (core.readReg r) (core.readReg r))
-    hex (taken := taken) (by rw [test_ne_self, htk])
-  cases taken with
-  | true =>
-    have h' : SafeByteRun ce.bytes (bSegs input) 2 ⟨core, baddr ce b j, fl⟩
-        ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (UInt32.ofNat t).toNat 0,
-         ByteEval.aluFlags .and .w64 (core.readReg r) (core.readReg r)⟩ := by
-      unfold baddr; rw [byteAddr_zero]; exact h
-    rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at h'
-    exact ⟨_, h'⟩
-  | false =>
-    have h' : SafeByteRun ce.bytes (bSegs input) 3 ⟨core, baddr ce b j, fl⟩
-        ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (UInt32.ofNat f).toNat 0,
-         ByteEval.aluFlags .and .w64 (core.readReg r) (core.readReg r)⟩ := by
-      unfold baddr; rw [byteAddr_zero]; exact h
-    rw [UInt32.toNat_ofNat_of_lt' (by show f < 4294967296; omega)] at h'
-    exact ⟨_, h'⟩
+      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (if taken then t else f) 0, fl'⟩ :=
+  IxCC.Exe.Cells.safe_ifNz ce.origin_ge64 (ce.blk_lt hb)
+    (by rw [ce.blockEq hb h12]; exact hsz) (by rw [ce.blockEq hb h12]; exact hterm)
+    core fl htk (by show t < 4294967296; omega) (by show f < 4294967296; omega)
 
 private theorem b_safe_cmpI {b j : Nat} (hb : b < 49)
     (hsz : (blockAt (byteShellOf ce) b).instructions.size = j)
@@ -578,32 +626,12 @@ private theorem b_safe_cmpI {b j : Nat} (hb : b < 49)
     (hterm : (blockAt (byteShellOf ce) b).terminator = SB.cmpI r v c t f)
     (core : Core) (fl : ByteEval.Flags) {taken : Bool}
     (htk : c.holds .w64 (core.readReg r) (signExtend32 (UInt32.ofNat v)) = taken)
-    (ht : t < 49 := by decide) (hf : f < 49 := by decide) :
+    (ht : t < 49 := by decide) (hf : f < 49 := by decide) (h12 : b ≠ 12 := by decide) :
     ∃ fl', SafeByteRun ce.bytes (bSegs input) (if taken then 2 else 3) ⟨core, baddr ce b j, fl⟩
-      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (if taken then t else f) 0, fl'⟩ := by
-  let cmp : Compare := { width := .w64, left := r, right := .imm (UInt32.ofNat v) }
-  have hex := exec_compare cmp
-    ((⟨core, baddr ce b j, fl⟩ : ByteEval.State).withPerms noHeaderR (inSegsW (bSegs input)))
-    (Encode.encodeOp cmp.row.1 cmp.row.2).size
-  dsimp only [ByteEval.State.withPerms] at hex
-  have h := safe_run_branch (segs := bSegs input) ce.shell (b_offsets_ge64 ce).2.2 (byte_file_fit ce) (byteShell_get ce hb)
-    hterm (s := ⟨core, baddr ce b j, fl⟩) (by rw [hsz]; rfl) (core := core)
-    hex (taken := taken) (by rw [compare_test]; exact congrArg some htk)
-  cases taken with
-  | true =>
-    have h' : SafeByteRun ce.bytes (bSegs input) 2 ⟨core, baddr ce b j, fl⟩
-        ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (UInt32.ofNat t).toNat 0,
-         cmp.flags (core.withPerms noHeaderR (inSegsW (bSegs input)))⟩ := by
-      unfold baddr; rw [byteAddr_zero]; exact h
-    rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at h'
-    exact ⟨_, h'⟩
-  | false =>
-    have h' : SafeByteRun ce.bytes (bSegs input) 3 ⟨core, baddr ce b j, fl⟩
-        ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (UInt32.ofNat f).toNat 0,
-         cmp.flags (core.withPerms noHeaderR (inSegsW (bSegs input)))⟩ := by
-      unfold baddr; rw [byteAddr_zero]; exact h
-    rw [UInt32.toNat_ofNat_of_lt' (by show f < 4294967296; omega)] at h'
-    exact ⟨_, h'⟩
+      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (if taken then t else f) 0, fl'⟩ :=
+  IxCC.Exe.Cells.safe_cmpI ce.origin_ge64 (ce.blk_lt hb)
+    (by rw [ce.blockEq hb h12]; exact hsz) (by rw [ce.blockEq hb h12]; exact hterm)
+    core fl htk (by show t < 4294967296; omega) (by show f < 4294967296; omega)
 
 private theorem b_safe_cmpR {b j : Nat} (hb : b < 49)
     (hsz : (blockAt (byteShellOf ce) b).instructions.size = j)
@@ -611,87 +639,56 @@ private theorem b_safe_cmpR {b j : Nat} (hb : b < 49)
     (hterm : (blockAt (byteShellOf ce) b).terminator = SB.cmpR r s c t f)
     (core : Core) (fl : ByteEval.Flags) {taken : Bool}
     (htk : c.holds .w64 (core.readReg r) (core.readReg s) = taken)
-    (ht : t < 49 := by decide) (hf : f < 49 := by decide) :
+    (ht : t < 49 := by decide) (hf : f < 49 := by decide) (h12 : b ≠ 12 := by decide) :
     ∃ fl', SafeByteRun ce.bytes (bSegs input) (if taken then 2 else 3) ⟨core, baddr ce b j, fl⟩
-      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (if taken then t else f) 0, fl'⟩ := by
-  let cmp : Compare := { width := .w64, left := r, right := .reg s }
-  have hex := exec_compare cmp
-    ((⟨core, baddr ce b j, fl⟩ : ByteEval.State).withPerms noHeaderR (inSegsW (bSegs input)))
-    (Encode.encodeOp cmp.row.1 cmp.row.2).size
-  dsimp only [ByteEval.State.withPerms] at hex
-  have h := safe_run_branch (segs := bSegs input) ce.shell (b_offsets_ge64 ce).2.2 (byte_file_fit ce) (byteShell_get ce hb)
-    hterm (s := ⟨core, baddr ce b j, fl⟩) (by rw [hsz]; rfl) (core := core)
-    hex (taken := taken) (by rw [compare_test]; exact congrArg some htk)
-  cases taken with
-  | true =>
-    have h' : SafeByteRun ce.bytes (bSegs input) 2 ⟨core, baddr ce b j, fl⟩
-        ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (UInt32.ofNat t).toNat 0,
-         cmp.flags (core.withPerms noHeaderR (inSegsW (bSegs input)))⟩ := by
-      unfold baddr; rw [byteAddr_zero]; exact h
-    rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at h'
-    exact ⟨_, h'⟩
-  | false =>
-    have h' : SafeByteRun ce.bytes (bSegs input) 3 ⟨core, baddr ce b j, fl⟩
-        ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (UInt32.ofNat f).toNat 0,
-         cmp.flags (core.withPerms noHeaderR (inSegsW (bSegs input)))⟩ := by
-      unfold baddr; rw [byteAddr_zero]; exact h
-    rw [UInt32.toNat_ofNat_of_lt' (by show f < 4294967296; omega)] at h'
-    exact ⟨_, h'⟩
-
-private theorem b_syscall_bounds {b j : Nat} (hb : b < 49)
-    (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some .syscall)
-    {s : ByteEval.State} (hrip : s.rip = baddr ce b j) :
-    64 ≤ (s.rip - fetchBase).toNat ∧
-    (s.rip - fetchBase).toNat + 1 < ce.bytes.size ∧
-    syscallAt ce.bytes s.rip := by
-  obtain ⟨-, hsys, -⟩ := bsyscall_at ce hb hi hrip
-  have hlt1 : (s.rip - fetchBase).toNat + 1 < ce.bytes.size := by
-    by_cases h : (s.rip - fetchBase).toNat + 1 < ce.bytes.size
-    · exact h
-    · exfalso
-      have hnone := getElem?_neg ce.bytes ((s.rip - fetchBase).toNat + 1) h
-      unfold syscallAt at hsys
-      rw [hnone] at hsys
-      cases hsys.2
-  have hlt0 : byteAddr ce b j < fileBase + ce.bytes.size := by
-    have hm := ce.shell.instr b _ (byteShell_get ce hb) j _ hi
-    simp only [Shell.instrMatches, Bool.and_eq_true, beq_iff_eq] at hm
-    let off := ce.plan.placement.shellOffset + Shell.blockOffset (byteShellOf ce) b +
-        Shell.instrOffset (blockAt (byteShellOf ce) b) j
-    have hlt_off : off < ce.bytes.size := by
-      by_cases hlt' : off < ce.bytes.size
-      · exact hlt'
-      · exfalso
-        have hnone := getElem?_neg ce.bytes off hlt'
-        have h1 : ce.bytes[off]? = some 15 := hm.1.2
-        rw [hnone] at h1
-        cases h1
-    unfold byteAddr; omega
-  exact ⟨by rw [hrip]; exact b_addr_ge64 ce hlt0, hlt1, hsys⟩
+      ⟨core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce (if taken then t else f) 0, fl'⟩ :=
+  IxCC.Exe.Cells.safe_cmpR ce.origin_ge64 (ce.blk_lt hb)
+    (by rw [ce.blockEq hb h12]; exact hsz) (by rw [ce.blockEq hb h12]; exact hterm)
+    core fl htk (by show t < 4294967296; omega) (by show f < 4294967296; omega)
 
 private theorem b_safe_sys {b j : Nat} (hb : b < 49)
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some .syscall)
     {s : ByteEval.State} (hrip : s.rip = baddr ce b j)
     (hdoc : Documented s)
     (hbuf : s.core.readReg .rax = 1 →
-      ∀ i < (s.core.readReg .rdx).toNat, ¬ HeaderAddr (s.core.readReg .rsi + UInt64.ofNat i)) :
+      ∀ i < (s.core.readReg .rdx).toNat, ¬ HeaderAddr (s.core.readReg .rsi + UInt64.ofNat i))
+    (h12 : b ≠ 12 := by decide) :
     SafeSysStep ce.bytes s :=
-  let ⟨h1, h2, h3⟩ := b_syscall_bounds ce hb hi hrip
-  ⟨h1, h2, h3, hdoc, hbuf⟩
+  IxCC.Exe.Cells.safe_sys ce.origin_ge64 (ce.blk_lt hb) (by rw [ce.blockEq hb h12]; exact hi)
+    hrip hdoc hbuf
 
 private theorem b_safe_read {b j : Nat} (hb : b < 49)
     (hi : (blockAt (byteShellOf ce) b).instructions[j]? = some .syscall)
     {s : ByteEval.State} (hrip : s.rip = baddr ce b j)
     (hax : s.core.readReg .rax = 0)
     (hbuf : ∀ a : Word, (a - s.core.readReg .rsi).toNat < (s.core.readReg .rdx).toNat →
-      ¬ OutsideSegments (bSegs input) a) :
-    SafeReadStep ce.bytes (bSegs input) s :=
-  let ⟨h1, h2, h3⟩ := b_syscall_bounds ce hb hi hrip
-  ⟨h1, h2, h3, hax, hbuf⟩
+      ¬ OutsideSegments (bSegs input) a)
+    (h12 : b ≠ 12 := by decide) :
+    SafeReadStep ce.bytes (bSegs input) s := by
+  have hi' : (blockAt ce.P.prog b).instructions[j]? = some .syscall := by
+    rw [ce.blockEq hb h12]; exact hi
+  obtain ⟨-, hsys, -⟩ := X86.Exe.Cells.ShellAt.syscall_at (ce.blk_lt hb) hi' hrip
+  have hlt1 : (s.rip - fetchBase).toNat + 1 < ce.bytes.size := by
+    by_cases h : (s.rip - fetchBase).toNat + 1 < ce.bytes.size
+    · exact h
+    · exfalso; have hnone := getElem?_neg ce.bytes ((s.rip - fetchBase).toNat + 1) h
+      unfold syscallAt at hsys; rw [hnone] at hsys; cases hsys.2
+  have hlt0 : byteAddr ce b j < fileBase + ce.bytes.size := by
+    have hm := ce.P.valid.instr b _ (ce.P.get (ce.blk_lt hb)) j _ hi'
+    simp only [Shell.instrMatches, Bool.and_eq_true, beq_iff_eq] at hm
+    let off := ce.P.origin + Shell.blockOffset ce.P.prog b +
+      Shell.instrOffset (blockAt ce.P.prog b) j
+    have hlt_off : off < ce.bytes.size := by
+      by_cases hlt' : off < ce.bytes.size
+      · exact hlt'
+      · exfalso; have hnone := getElem?_neg ce.bytes off hlt'
+        have h1 : ce.bytes[off]? = some 15 := hm.1.2; rw [hnone] at h1; cases h1
+    unfold byteAddr; omega
+  exact ⟨by rw [hrip]; exact b_addr_ge64 ce hlt0, hlt1, hsys, hax, hbuf⟩
 
 /-! ## Section 3: Safe Simulation of Exit, Write Loop, Report, Fail, Render, and Result -/
 
-private theorem b_safe_exit {img : ByteArray} (hag : ExecAgree ce.bytes img)
+theorem b_safe_exit {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {k : Nat} {core : Core} {fl : ByteEval.Flags} {s_img t_img : ByteEval.State} {σ : List Sys}
     (heq : HeaderEquiv ⟨core, baddr ce 17 0, fl⟩ s_img)
     (hr : Cert.RunN img k s_img σ t_img) :
@@ -707,7 +704,7 @@ private theorem b_safe_exit {img : ByteArray} (hag : ExecAgree ce.bytes img)
       exact .inl (safeRun_at_exit hag hsys rfl heq1 hr1)
   exact hres.elim id False.elim
 
-private theorem b_safe_write_loop {img : ByteArray} (hag : ExecAgree ce.bytes img) :
+theorem b_safe_write_loop {img : ByteArray} (hag : ExecAgree ce.bytes img) :
     ∀ (k : Nat) {core : Core} {fl : ByteEval.Flags} {s_img t_img : ByteEval.State} {σ : List Sys}
       {retAddr : Word},
       core.readReg .rsp = UInt64.ofNat input.layout.shellTop - 8 →
@@ -839,21 +836,22 @@ private theorem b_safe_write_loop {img : ByteArray} (hag : ExecAgree ce.bytes im
                           (fun hsp' hr15' hmem' heqR hrR => hcont hsp' hr15' hmem' heqR hrR))
       exact hres.elim id False.elim
 
-private theorem b_safe_report (m : X86.Exe.Bytes.Message) {img : ByteArray} (hag : ExecAgree ce.bytes img)
+theorem b_safe_report (m : X86.Exe.Bytes.Message) {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {k : Nat} {core : Core} {fl : ByteEval.Flags} {s_img t_img : ByteEval.State} {σ : List Sys}
     (heq : HeaderEquiv ⟨core, baddr ce (X86.Exe.Bytes.B.message m) 0, fl⟩ s_img)
     (hr : Cert.RunN img k s_img σ t_img) :
     SafeRunResult ce.bytes img (bSegs input) ⟨core, baddr ce (X86.Exe.Bytes.B.message m) 0, fl⟩ s_img t_img σ := by
   have hb := BBk.message_lt m
+  have h12 : X86.Exe.Bytes.B.message m ≠ 12 := by cases m <;> decide
   have hblk := BBk.block_message (byteSpec ce) m
   let p := X86.Exe.Bytes.messageAt (fileBase + ce.plan.placement.dataOffset) m
-  have e0 := b_safe_movI ce hb (j := 0) (r := .rsi) (v := p.1) (by rw [hblk]; rfl) core fl
+  have e0 := b_safe_movI ce hb (j := 0) (r := .rsi) (v := p.1) (by rw [hblk]; rfl) core fl h12
   let c0 := core.setReg .rsi (UInt64.ofNat p.1)
-  have e1 := b_safe_movI ce hb (j := 1) (r := .rdx) (v := p.2) (by rw [hblk]; rfl) c0 fl
+  have e1 := b_safe_movI ce hb (j := 1) (r := .rdx) (v := p.2) (by rw [hblk]; rfl) c0 fl h12
   let c1 := c0.setReg .rdx (UInt64.ofNat p.2)
-  have e2 := b_safe_movI ce hb (j := 2) (r := .r15) (v := m.status) (by rw [hblk]; rfl) c1 fl
+  have e2 := b_safe_movI ce hb (j := 2) (r := .r15) (v := m.status) (by rw [hblk]; rfl) c1 fl h12
   let c2 := c1.setReg .r15 (UInt64.ofNat m.status)
-  have e3 := b_safe_jump ce hb (j := 3) (by rw [hblk]; rfl) (by rw [hblk]) c2 fl
+  have e3 := b_safe_jump ce hb (j := 3) (by rw [hblk]; rfl) (by rw [hblk]) c2 fl (h12 := h12)
   -- block 37: report
   have e4 := b_safe_movI ce (b := 37) (j := 0) (by decide) (r := .rsp) (v := input.layout.shellTop)
     (by rw [BBk.block_report]; rfl) c2 fl
@@ -1157,7 +1155,7 @@ private theorem b_safe_output {img : ByteArray} (hag : ExecAgree ce.bytes img)
           hrbp hrsp hsi1 (by omega) (by omega) heq1 hr1)
     exact hres.elim id False.elim
 
-private theorem b_safe_render {img : ByteArray} (hag : ExecAgree ce.bytes img)
+theorem b_safe_render {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {k : Nat} {core : Core} {fl : ByteEval.Flags} {s_img t_img : ByteEval.State} {σ : List Sys}
     (hrbp : core.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hrsp : core.readReg .rsp = UInt64.ofNat input.layout.shellTop)
@@ -1188,51 +1186,36 @@ private theorem b_safe_render {img : ByteArray} (hag : ExecAgree ce.bytes img)
       .inl (b_safe_output ce hag hrbpD hrspD hsiD hloD hhiD heq1 hr1)
   exact hres.elim id False.elim
 
-private theorem b_safe_result {img : ByteArray} (hag : ExecAgree ce.bytes img)
+theorem b_safe_tag {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {k : Nat} {core : Core} {fl : ByteEval.Flags} {s_img t_img : ByteEval.State} {σ : List Sys}
     (hrbp : core.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hrsp : core.readReg .rsp = UInt64.ofNat input.layout.shellTop)
-    (heq : HeaderEquiv ⟨core, baddr ce 12 0, fl⟩ s_img)
+    (heq : HeaderEquiv ⟨core, ce.P.addr 13 0, fl⟩ s_img)
     (hr : Cert.RunN img k s_img σ t_img) :
-    SafeRunResult ce.bytes img (bSegs input) ⟨core, baddr ce 12 0, fl⟩ s_img t_img σ := by
-  have e0 := b_safe_movR ce (b := 12) (j := 0) (by decide) (d := .rax) (s := .rdx) (by rw [BBk.block_result]; rfl) core fl
-  let c0 := core.setReg .rax (core.readReg .rdx)
-  have e1 := b_safe_movR ce (b := 12) (j := 1) (by decide) (d := .rcx) (s := .rdx) (by rw [BBk.block_result]; rfl) c0 fl
-  let c1 := c0.setReg .rcx (c0.readReg .rdx)
-  obtain ⟨f2, e2⟩ := b_safe_alu ce (b := 12) (j := 2) (by decide) (by rw [BBk.block_result]; rfl) c1 fl
-  let c2 := c1.writeReg .w32 .rcx (AluOp.and.eval (c1.readReg .rcx) (signExtend32 (UInt32.ofNat 1)))
-  have hres : SafeRunResult ce.bytes img (bSegs input) ⟨core, baddr ce 12 0, fl⟩ s_img t_img σ ∨ False := by
-    cases hcond : Condition.holds .eq .w64 (c2.readReg .rcx) (signExtend32 (UInt32.ofNat 0)) with
-    | true =>
-      obtain ⟨f3, e3⟩ := b_safe_cmpI ce (b := 12) (j := 3) (by decide) (by rw [BBk.block_result]; rfl)
-        (by rw [BBk.block_result]) c2 f2 hcond
-      exact safeRun_through_bytes hag (e0 ⟫ (e1 ⟫ (e2 ⟫ e3))) heq hr fun s1 heq1 _ _ hr1 =>
-        .inl (b_safe_report ce .notValue hag heq1 hr1)
-    | false =>
-      obtain ⟨f3, e3⟩ := b_safe_cmpI ce (b := 12) (j := 3) (by decide) (by rw [BBk.block_result]; rfl)
-        (by rw [BBk.block_result]) c2 f2 hcond
-      cases hkind : input.result with
-      | nat =>
-        obtain ⟨f4, e4⟩ := b_safe_shr ce (b := 13) (j := 0) (by decide) (by rw [BBk.block_tag_nat _ hkind]; rfl) c2 f3
-        let c3 := c2.setReg .rax ⟨(ShiftOp.shr.apply .w64 (c2.readReg .rax) (shiftCount .w64 1)).setWidth 64⟩
-        have e5 := b_safe_jump ce (b := 13) (j := 1) (by decide) (by rw [BBk.block_tag_nat _ hkind]; rfl)
-          (by rw [BBk.block_tag_nat _ hkind]) c3 f4
-        exact safeRun_through_bytes hag (e0 ⟫ (e1 ⟫ (e2 ⟫ (e3 ⟫ (e4 ⟫ e5))))) heq hr
+    SafeRunResult ce.bytes img input.layout.segments ⟨core, ce.P.addr 13 0, fl⟩ s_img t_img σ := by
+  have hres : SafeRunResult ce.bytes img (bSegs input) ⟨core, baddr ce 13 0, fl⟩ s_img t_img σ ∨ False := by
+    cases hkind : input.result with
+    | nat =>
+      obtain ⟨f4, e4⟩ := b_safe_shr ce (b := 13) (j := 0) (by decide) (by rw [BBk.block_tag_nat _ hkind]; rfl) core fl
+      let c3 := core.setReg .rax ⟨(ShiftOp.shr.apply .w64 (core.readReg .rax) (shiftCount .w64 1)).setWidth 64⟩
+      have e5 := b_safe_jump ce (b := 13) (j := 1) (by decide) (by rw [BBk.block_tag_nat _ hkind]; rfl)
+        (by rw [BBk.block_tag_nat _ hkind]) c3 f4
+      exact safeRun_through_bytes hag (e4 ⟫ e5) heq hr
+        fun s1 heq1 _ _ hr1 => .inl (b_safe_render ce hag hrbp hrsp heq1 hr1)
+    | enum n =>
+      obtain ⟨f4, e4⟩ := b_safe_shr ce (b := 13) (j := 0) (by decide) (by rw [BBk.block_tag_enum _ n hkind]; rfl) core fl
+      let c3 := core.setReg .rax ⟨(ShiftOp.shr.apply .w64 (core.readReg .rax) (shiftCount .w64 1)).setWidth 64⟩
+      cases hge : Condition.holds .unsignedGe .w64 (c3.readReg .rax) (signExtend32 (UInt32.ofNat n)) with
+      | true =>
+        obtain ⟨f5, e5⟩ := b_safe_cmpI ce (b := 13) (j := 1) (by decide) (by rw [BBk.block_tag_enum _ n hkind]; rfl)
+          (by rw [BBk.block_tag_enum _ n hkind]) c3 f4 hge
+        exact safeRun_through_bytes hag (e4 ⟫ e5) heq hr
+          fun s1 heq1 _ _ hr1 => .inl (b_safe_report ce .notValue hag heq1 hr1)
+      | false =>
+        obtain ⟨f5, e5⟩ := b_safe_cmpI ce (b := 13) (j := 1) (by decide) (by rw [BBk.block_tag_enum _ n hkind]; rfl)
+          (by rw [BBk.block_tag_enum _ n hkind]) c3 f4 hge
+        exact safeRun_through_bytes hag (e4 ⟫ e5) heq hr
           fun s1 heq1 _ _ hr1 => .inl (b_safe_render ce hag hrbp hrsp heq1 hr1)
-      | enum n =>
-        obtain ⟨f4, e4⟩ := b_safe_shr ce (b := 13) (j := 0) (by decide) (by rw [BBk.block_tag_enum _ n hkind]; rfl) c2 f3
-        let c3 := c2.setReg .rax ⟨(ShiftOp.shr.apply .w64 (c2.readReg .rax) (shiftCount .w64 1)).setWidth 64⟩
-        cases hge : Condition.holds .unsignedGe .w64 (c3.readReg .rax) (signExtend32 (UInt32.ofNat n)) with
-        | true =>
-          obtain ⟨f5, e5⟩ := b_safe_cmpI ce (b := 13) (j := 1) (by decide) (by rw [BBk.block_tag_enum _ n hkind]; rfl)
-            (by rw [BBk.block_tag_enum _ n hkind]) c3 f4 hge
-          exact safeRun_through_bytes hag (e0 ⟫ (e1 ⟫ (e2 ⟫ (e3 ⟫ (e4 ⟫ e5))))) heq hr
-            fun s1 heq1 _ _ hr1 => .inl (b_safe_report ce .notValue hag heq1 hr1)
-        | false =>
-          obtain ⟨f5, e5⟩ := b_safe_cmpI ce (b := 13) (j := 1) (by decide) (by rw [BBk.block_tag_enum _ n hkind]; rfl)
-            (by rw [BBk.block_tag_enum _ n hkind]) c3 f4 hge
-          exact safeRun_through_bytes hag (e0 ⟫ (e1 ⟫ (e2 ⟫ (e3 ⟫ (e4 ⟫ e5))))) heq hr
-            fun s1 heq1 _ _ hr1 => .inl (b_safe_render ce hag hrbp hrsp heq1 hr1)
   exact hres.elim id False.elim
 
 /-! ## Section 4: Safe Cell Builder (`b_safe_build_loop`, `b_safe_build`, Blocks 23–32) -/
@@ -1742,19 +1725,24 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
   let sCall : ByteEval.State := ⟨k9.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce 10 10, fl⟩
   obtain ⟨off, hoff, hcalls⟩ := bcallsTo ce (b := 10) (j := 10) (by decide)
     (by rw [BBk.block_callRoot]; rfl) (s := sCall) rfl
+  have hcalls' : ∃ off, ELF.symbol? input.object input.root = some off ∧
+      CallsTo ce.bytes sCall (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base + UInt64.ofNat off) := by
+    refine ⟨off, hoff, ?_⟩
+    simp only [byteInitDriver, ce.initDriver_eq, Driver.withSite]; exact hcalls
   have h64Call : 64 ≤ (sCall.rip - fetchBase).toNat := by
     have hlt : byteAddr ce 10 10 < fileBase + ce.bytes.size := by
       have hterm := byteAddr_term_in ce (b := 10) (by decide)
       unfold byteAddr at hterm ⊢
-      have hsz10 : (blockAt (byteShellOf ce) 10).instructions.size = 11 := by rw [BBk.block_callRoot]; rfl
-      have hsucc := instrOffset_succ (blk := blockAt (byteShellOf ce) 10) (j := 10)
-        (i := .callExport input.root) (by rw [BBk.block_callRoot]; rfl)
+      have hsz10 : (blockAt ce.P.prog 10).instructions.size = 11 := by
+        rw [ce.blockEq (by decide) (by decide), BBk.block_callRoot]; rfl
+      have hsucc := instrOffset_succ (blk := blockAt ce.P.prog 10) (j := 10)
+        (i := .callExport input.root) (by rw [ce.blockEq (by decide) (by decide), BBk.block_callRoot]; rfl)
       rw [hsz10] at hterm; rw [show (10 + 1 : Nat) = 11 from rfl] at hsucc; omega
     exact b_addr_ge64 ce hlt
   have hret10 : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).ret = sCall.rip + 5 := by
-    show UInt64.ofNat (byteAddr ce 10 11) = baddr ce 10 10 + 5
-    exact (next_addr (p := byteShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 10)
-      (j := 10) (i := .callExport input.root) (by rw [BBk.block_callRoot]; rfl)).symm
+    simp only [Driver.withSite, byteRootSite, ce.rootSite_eq]
+    exact (next_addr (p := ce.P.prog) (origin := ce.P.origin) (b := 10)
+      (j := 10) (i := .callExport input.root) (by rw [ce.blockEq (by decide) (by decide), BBk.block_callRoot]; rfl)).symm
   have hrbx := hsaved .rbx (by simp [SysV.calleeSaved])
   have hrbp' := hsaved .rbp (by simp [SysV.calleeSaved])
   have hr12' := hsaved .r12 (by simp [SysV.calleeSaved])
@@ -1764,11 +1752,12 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
   have hregs10 : ∀ g, g ≠ .rsp → sCall.core.readReg g =
       (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes').readReg g := by
     intro g hg
+    simp only [byteInitDriver, byteRootSite, ce.initDriver_eq, ce.rootSite_eq]
     cases g with
     | rsp => exact absurd rfl hg
     | rdi =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteInitDriver, bytesDriverAt, Layout.driverAt]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs, bytesDriverAt, Layout.driverAt]
       exact hc14
     | rsi =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
@@ -1788,43 +1777,44 @@ private theorem b_safe_root_setup {s₀ : ByteEval.State}
         Registers.set, Driver.withSite, Driver.core, Driver.regs]
     | r10 =>
       simp [sCall, k9, k8, k7, k6, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
     | r11 =>
       simp [sCall, k9, k8, k7, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
     | rax =>
       simp [sCall, k9, k8, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
     | rbx =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
       exact hrbx
     | rbp =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
       exact hrbp'
     | r12 =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
       exact hr12'
     | r13 =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
       exact hr13'
     | r14 =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
       exact hr14'
     | r15 =>
       simp only [sCall, k9, k8, k7, k6, k5, k4, k3, k2, k1, k0, Core.withPerms, Core.readReg, Core.setReg,
-        Registers.set, Driver.withSite, Driver.core, Driver.regs, byteRootSite]
+        Registers.set, Driver.withSite, Driver.core, Driver.regs]
       exact hr15'
   have hrsp10 : sCall.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).sp + 8 := by
     have hsp : sCall.core.readReg .rsp = c.readReg .r13 := rfl
     rw [hsp, hc13]; exact (byte_sp_add8 ce s₀).symm
-  exact ⟨_, sCall, hpre, rfl, rfl, hmem, h64Call, ⟨off, hoff, hcalls⟩, hret10, hregs10, hrsp10, rfl⟩
+  exact ⟨_, sCall, hpre, rfl, rfl, hmem, h64Call, hcalls', hret10, hregs10, hrsp10, rfl⟩
 
 private theorem b_safe_root_ok {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    (hRes : CtxResultHook ce img)
     {s' : ByteEval.State} {k : Nat} {s_img t_img : ByteEval.State} {σ : List Sys}
     (hrip : s'.rip = baddr ce 10 11)
     (hsp : s'.core.readReg .rsp = UInt64.ofNat input.layout.stackTop)
@@ -1850,7 +1840,7 @@ private theorem b_safe_root_ok {img : ByteArray} (hag : ExecAgree ce.bytes img)
     (by rw [BBk.block_rootBack]) c11 f10 hax0
   have hres : SafeRunResult ce.bytes img (bSegs input) s' s_img t_img σ ∨ False :=
     safeRun_through_bytes hag (e10' ⟫ (e11 ⟫ e12)) heq hr fun s2 heq2 _ _ hr2 =>
-      .inl (b_safe_result ce hag hrbp rfl heq2 hr2)
+      .inl (hRes hrbp rfl heq2 hr2)
   exact hres.elim id False.elim
 
 private theorem withSite_base (D : Driver) (s : Driver.Site) : (D.withSite s).base = D.base := rfl
@@ -1861,7 +1851,7 @@ private theorem withSite_flags (D : Driver) (s : Driver.Site) : (D.withSite s).f
 
 private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
-    {img : ByteArray} (hag : ExecAgree ce.bytes img) {bs : List UInt8} {k : Nat}
+    {img : ByteArray} (hag : ExecAgree ce.bytes img) (hRes : CtxResultHook ce img) {bs : List UInt8} {k : Nat}
     {s₀ : ByteEval.State}
     (hrbp : s₀.core.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
@@ -1889,13 +1879,16 @@ private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
   have hMapW : ∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).mapped a = true → inSegsW (bSegs input) a = true :=
     fun a ha => (b_driver_mapped_safe ce s₀ (by rw [Driver.withSite_mapped] at ha; exact ha)).2
   have hbase2 : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base =
-      UInt64.ofNat (fileBase + ce.plan.placement.textOffset) :=
-    (withSite_base _ _).trans rfl
-  have hfl2 : sCall.flags = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags :=
-    hflCall.trans (withSite_flags (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)).symm
+      UInt64.ofNat (fileBase + ce.plan.placement.textOffset) := by
+    rw [withSite_base, show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]; rfl
+  have hfl2 : sCall.flags = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags := by
+    rw [withSite_flags, show byteRootSite ce = ce.rootSite from rfl, ce.rootSite_eq]; exact hflCall
+  have hx2 : sCall.core.xmms = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).otherXmm := by
+    show sCall.core.xmms = (ce.rootSite s₀ fl c.xmms).otherXmm
+    rw [ce.rootSite_eq]; exact hxCall
   have hoffR : ELF.symbol? input.object r.symbol = some off := by rw [hrm.1]; exact hoff
   have hli := call_lifts_safe (segs := bSegs input) (b_offsets_ge64 ce).1 htext htw hfit
-    hoffR hD2 hMapR hMapW hbase2 h64Call hcalls hret10 hregs10 hrsp10 hmemCall hfl2 hxCall k
+    hoffR hD2 hMapR hMapW hbase2 h64Call hcalls hret10 hregs10 hrsp10 hmemCall hfl2 hx2 k
   have hcallEq : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)) r bs k =
       (ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base
         (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes')
@@ -1906,14 +1899,15 @@ private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
       s'.core.readReg g = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).other g →
       s'.core.readReg g = s₀.core.readReg g := by
     intro s' g hg h
-    rw [withSite_other] at h
-    have hoth : (byteRootSite ce s₀ fl c.xmms).other g = s₀.core.registers g := by
+    rw [withSite_other, show byteRootSite ce = ce.rootSite from rfl, ce.rootSite_eq] at h
+    have hoth : (((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0) g = s₀.core.registers g := by
       simp [SysV.calleeSaved] at hg
-      rcases hg with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [byteRootSite, Registers.set]
+      rcases hg with rfl | rfl | rfl | rfl | rfl | rfl <;> simp [Registers.set]
     exact h.trans hoth
   have hripR : ∀ {s' : ByteEval.State},
       s'.rip = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).ret →
-      s'.rip = baddr ce 10 11 := fun h => h.trans (withSite_ret _ _)
+      s'.rip = baddr ce 10 11 := fun h => by
+    rw [withSite_ret, show byteRootSite ce = ce.rootSite from rfl, ce.rootSite_eq] at h; exact h
   have hspR : ∀ {s' : ByteEval.State},
       s'.core.readReg .rsp = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).sp + 8 →
       s'.core.readReg .rsp = UInt64.ofNat input.layout.stackTop := fun h => by
@@ -1963,11 +1957,11 @@ private theorem b_safe_root_call {roots : List Linked.Root} {r : Linked.Root}
     have hr13' : s'.core.readReg .r13 = UInt64.ofNat input.layout.stackTop :=
       (hsavedR (by simp [SysV.calleeSaved]) (hret.saved .r13 (by simp [SysV.calleeSaved]))).trans hr13
     exact safeRun_through_bytes hag hr' heq1 hr1 fun s2 heq2 _ _ hr2 =>
-      .inl (b_safe_root_ok ce hag (hripR hret.rip) (hspR hret.rsp) hr13' hrbp' hret.rax heq2 hr2)
+      .inl (b_safe_root_ok ce hag hRes (hripR hret.rip) (hspR hret.rsp) hr13' hrbp' hret.rax heq2 hr2)
 
 private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
-    {img : ByteArray} (hag : ExecAgree ce.bytes img) {bs : List UInt8}
+    {img : ByteArray} (hag : ExecAgree ce.bytes img) (hRes : CtxResultHook ce img) {bs : List UInt8}
     (hlen : bs.length < inputCap input.layout) {k : Nat} {s₀ : ByteEval.State}
     (hrbp : s₀.core.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hr12 : s₀.core.readReg .r12 = UInt64.ofNat (inputBase input.layout))
@@ -1989,7 +1983,8 @@ private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
     objByteCall (linkedOf input.object roots) ce.plan.placement.textSize input.result bs .stuck := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -⟩ := byteLayout_numbers ce
   obtain ⟨-, -, hB3, -, -, -, -⟩ := byteBuffer_numbers ce
-  have hsaved1 : ∀ g ∈ SysV.calleeSaved, s₁.core.readReg g = s₀.core.registers g := hret.saved
+  have hsaved1 : ∀ g ∈ SysV.calleeSaved, s₁.core.readReg g = s₀.core.registers g := fun g hg => by
+    have h := hret.saved g hg; rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq] at h; exact h
   have hsp1 : s₁.core.readReg .rsp = UInt64.ofNat input.layout.stackTop := hret.rsp.trans (byte_sp_add8 ce s₀)
   have hr13_1 : s₁.core.readReg .r13 = UInt64.ofNat input.layout.stackTop :=
     (hsaved1 .r13 (by simp [SysV.calleeSaved])).trans hr13
@@ -1997,7 +1992,7 @@ private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
     rw [hsp1, hr13_1]; simp [Condition.holds]
   obtain ⟨f1, e1⟩ := b_safe_cmpR ce (b := 8) (j := 10) (by decide) (by rw [BBk.block_callInit]; rfl)
     (by rw [BBk.block_callInit]) s₁.core s₁.flags hc8
-  have hrip1 : s₁.rip = baddr ce 8 10 := hret.rip
+  have hrip1 : s₁.rip = baddr ce 8 10 := by have h := hret.rip; rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq] at h; exact h
   have e1' : SafeByteRun ce.bytes (bSegs input) 3 s₁
       ⟨s₁.core.withPerms noHeaderR (inSegsW (bSegs input)), baddr ce 9 0, f1⟩ := by
     rw [show s₁ = ⟨s₁.core, baddr ce 8 10, s₁.flags⟩ from by rw [← hrip1]]; exact e1
@@ -2025,7 +2020,8 @@ private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
     rw [hret.frame (UInt64.ofNat (inputBase input.layout + j)) (byteDriver_unmapped ce s₀ (.inr (by rw [toNat_small (by omega)]; omega))),
       hinitBytesEq]
     exact hbuf0 j hj
-  have hbuild := b_safe_build ce (D := byteInitDriver ce s₀) rfl rfl hlen (c := c9) (fl := f2)
+  have hbuild := b_safe_build ce (D := byteInitDriver ce s₀)
+    (by rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]; rfl) (by rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]; rfl) hlen (c := c9) (fl := f2)
     hr12' hr14' hr15' hbuf9
   have hc9mem : c9.memory.bytes = mem0 := hbytes
   rw [hc9mem] at hbuild
@@ -2053,12 +2049,12 @@ private theorem b_safe_after_init {roots : List Linked.Root} {r : Linked.Root}
       · exact (hkept .r14 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)).trans hgs
       · exact (hkept .r15 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)).trans hgs
     exact safeRun_through_bytes hag (hpre ⟫ hbr) heq hr fun s2 heq2 _ _ hr2 =>
-      b_safe_root_call ce hroot0 hrm hag hrbp hr13 hr14 hcb' (c := c'.withPerms noHeaderR (inSegsW (bSegs input)))
+      b_safe_root_call ce hroot0 hrm hag hRes hrbp hr13 hr14 hcb' (c := c'.withPerms noHeaderR (inSegsW (bSegs input)))
         hmem' hrdx' hsaved' (by omega) heq2 hr2
 
 private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
-    {img : ByteArray} (hag : ExecAgree ce.bytes img) {bs : List UInt8}
+    {img : ByteArray} (hag : ExecAgree ce.bytes img) (hRes : CtxResultHook ce img) {bs : List UInt8}
     {k : Nat} {core : Core} {fl : ByteEval.Flags}
     (hregs : ReadRegs input core bs.length) (hbuf : BufferHolds input core.memory bs)
     (hlen : bs.length < inputCap input.layout)
@@ -2115,8 +2111,8 @@ private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
     unfold Driver.initBytes
     rw [byteInitDriver_ctx_sub48 ce s₀]
     funext a
-    have hbud : (byteInitDriver ce s₀).budget = UInt64.ofNat input.layout.budget := rfl
-    have hinit : (byteInitDriver ce s₀).init = mem1.bytes := rfl
+    have hbud : (byteInitDriver ce s₀).budget = UInt64.ofNat input.layout.budget := by rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]; rfl
+    have hinit : (byteInitDriver ce s₀).init = mem1.bytes := by rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]; rfl
     change _ = mem1.bytes a
     rw [hbud, hinit]
     exact congrFun (write_twice_bytes core.memory (fun _ => true) (fun _ => true)
@@ -2139,9 +2135,10 @@ private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
     have hlt : byteAddr ce 8 9 < fileBase + ce.bytes.size := by
       have hterm := byteAddr_term_in ce (b := 8) (by decide)
       unfold byteAddr at hterm ⊢
-      have hsz8 : (blockAt (byteShellOf ce) 8).instructions.size = 10 := by rw [BBk.block_callInit]; rfl
-      have hsucc := instrOffset_succ (blk := blockAt (byteShellOf ce) 8) (j := 9)
-        (i := .callExport initSymbol) (by rw [BBk.block_callInit]; rfl)
+      have hsz8 : (blockAt ce.P.prog 8).instructions.size = 10 := by
+        rw [ce.blockEq (by decide) (by decide), BBk.block_callInit]; rfl
+      have hsucc := instrOffset_succ (blk := blockAt ce.P.prog 8) (j := 9)
+        (i := .callExport initSymbol) (by rw [ce.blockEq (by decide) (by decide), BBk.block_callInit]; rfl)
       rw [hsz8] at hterm; rw [show (9 + 1 : Nat) = 10 from rfl] at hsucc; omega
     exact b_addr_ge64 ce hlt
   have hD1 := byteInitDriver_ok ce s₀
@@ -2150,21 +2147,26 @@ private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
   have hMapW : ∀ a, (byteInitDriver ce s₀).mapped a = true → inSegsW (bSegs input) a = true :=
     fun a ha => (b_driver_mapped_safe ce s₀ ha).2
   have hret8 : (byteInitDriver ce s₀).ret = s₀.rip + 5 := by
-    show UInt64.ofNat (byteAddr ce 8 10) = baddr ce 8 9 + 5
-    exact (next_addr (p := byteShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 8)
-      (j := 9) (i := .callExport initSymbol) (by rw [BBk.block_callInit]; rfl)).symm
+    rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]
+    exact (next_addr (p := ce.P.prog) (origin := ce.P.origin) (b := 8)
+      (j := 9) (i := .callExport initSymbol) (by rw [ce.blockEq (by decide) (by decide), BBk.block_callInit]; rfl)).symm
   have hregs8 : ∀ reg, reg ≠ .rsp → s₀.core.readReg reg =
       ((byteInitDriver ce s₀).core [(byteInitDriver ce s₀).size, (byteInitDriver ce s₀).budget]
         (byteInitDriver ce s₀).initBytes).readReg reg := by
     intro reg hreg
-    cases reg <;> simp [Driver.core, Driver.regs, byteInitDriver, bytesDriverAt, Layout.driverAt, s₀,
+    rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]
+    cases reg <;> simp [Driver.core, Driver.regs, bytesDriverAt, Layout.driverAt, s₀,
       c8, c7, c6, c5, c4, c3, c2, c1, c0, Core.withPerms, Core.readReg, Core.setReg, Registers.set] at hreg ⊢
   have hrsp8 : s₀.core.readReg .rsp = (byteInitDriver ce s₀).sp + 8 := by
     show UInt64.ofNat input.layout.stackTop = (byteInitDriver ce s₀).sp + 8
     exact (byte_sp_add8 ce s₀).symm
   let kRem := k - (1 + (1 + (1 + (1 + (1 + (1 + (1 + (1 + 1))))))))
+  have hcallsInit' : CallsTo ce.bytes s₀ ((byteInitDriver ce s₀).base + UInt64.ofNat offInit) := by
+    rw [show byteInitDriver ce = ce.initDriver from rfl, ce.initDriver_eq]; exact hcallsInit
   have hli := call_lifts_safe (segs := bSegs input) (b_offsets_ge64 ce).1 htext htw hfit
-    hoffInit hD1 hMapR hMapW rfl h64Init hcallsInit hret8 hregs8 hrsp8 hinitBytesEq.symm rfl rfl kRem
+    hoffInit hD1 hMapR hMapW (by simp only [ce.initDriver_eq]; rfl) h64Init hcallsInit' hret8 hregs8 hrsp8
+    hinitBytesEq.symm (by simp only [ce.initDriver_eq]; rfl)
+      (by simp only [ce.initDriver_eq]) kRem
   have hcb : ∀ fl' xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl' xmms)) r bs kRem =
       (ObjectEval.call input.object initSymbol (byteInitDriver ce s₀).base
         ((byteInitDriver ce s₀).core [(byteInitDriver ce s₀).size, (byteInitDriver ce s₀).budget]
@@ -2180,41 +2182,47 @@ private theorem b_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
     obtain ⟨s', hr'⟩ := hli
     exact safeRun_through_bytes hag hr' heq1 hr1 fun _ _ _ hle' _ => by omega
   | stuck =>
-    have hcall : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ s₀.flags))
+    have hcall : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ s₀.flags s₀.core.xmms))
         r bs kRem = .stuck := by rw [hcb, hi] <;> rfl
-    exact .inr ⟨byteInitDriver ce s₀, byteRootSite ce s₀ s₀.flags, r, kRem, hroot0, hD1,
-      byteRootDriver_ok ce s₀ s₀.flags, hcall⟩
+    exact .inr ⟨byteInitDriver ce s₀, byteRootSite ce s₀ s₀.flags s₀.core.xmms, r, kRem, hroot0, hD1,
+      byteRootDriver_ok ce s₀ s₀.flags s₀.core.xmms, hcall⟩
   | trap =>
     rw [hi] at hli
     obtain ⟨m', s', -, hr', hret⟩ := hli
     exact safeRun_through_bytes hag hr' heq1 hr1 fun s2 heq2 _ _ hr2 =>
       .inl (b_safe_back_fail ce (.inl ⟨rfl, rfl, rfl⟩) hag (status := 4) (by decide) (by decide)
-        hret.rip (hret.rsp.trans (byte_sp_add8 ce s₀))
-        ((hret.saved .r13 (by simp [SysV.calleeSaved])).trans hregs.r13) hret.rax heq2 hr2)
+        (by have h := hret.rip; simp only [ce.initDriver_eq] at h; exact h)
+        (hret.rsp.trans (byte_sp_add8 ce s₀))
+        (by have h := hret.saved .r13 (by simp [SysV.calleeSaved]); simp only [ce.initDriver_eq] at h; exact h.trans hregs.r13)
+        hret.rax heq2 hr2)
   | resource f =>
     rw [hi] at hli
     obtain ⟨m', s', -, hr', hret⟩ := hli
+    have hrip' : s'.rip = baddr ce 8 10 := by have h := hret.rip; simp only [ce.initDriver_eq] at h; exact h
     have hsp' := hret.rsp.trans (byte_sp_add8 ce s₀)
-    have hr13' := (hret.saved .r13 (by simp [SysV.calleeSaved])).trans hregs.r13
+    have hr13' : s'.core.readReg .r13 = UInt64.ofNat input.layout.stackTop := by
+      have h := hret.saved .r13 (by simp [SysV.calleeSaved])
+      simp only [ce.initDriver_eq] at h
+      exact h.trans hregs.r13
     cases f with
     | heap =>
       exact safeRun_through_bytes hag hr' heq1 hr1 fun s2 heq2 _ _ hr2 =>
         .inl (b_safe_back_fail ce (.inl ⟨rfl, rfl, rfl⟩) hag (status := 1) (by decide) (by decide)
-          hret.rip hsp' hr13' hret.rax heq2 hr2)
+          hrip' hsp' hr13' hret.rax heq2 hr2)
     | stack =>
       exact safeRun_through_bytes hag hr' heq1 hr1 fun s2 heq2 _ _ hr2 =>
         .inl (b_safe_back_fail ce (.inl ⟨rfl, rfl, rfl⟩) hag (status := 2) (by decide) (by decide)
-          hret.rip hsp' hr13' hret.rax heq2 hr2)
+          hrip' hsp' hr13' hret.rax heq2 hr2)
     | natOverflow =>
       exact safeRun_through_bytes hag hr' heq1 hr1 fun s2 heq2 _ _ hr2 =>
         .inl (b_safe_back_fail ce (.inl ⟨rfl, rfl, rfl⟩) hag (status := 3) (by decide) (by decide)
-          hret.rip hsp' hr13' hret.rax heq2 hr2)
+          hrip' hsp' hr13' hret.rax heq2 hr2)
   | ok v =>
     obtain ⟨w0, mem0⟩ := v
     rw [hi] at hli
     obtain ⟨m₁, s₁, -, hr₁, hret₁, -, hb₁, -⟩ := hli
     exact safeRun_through_bytes hag hr₁ heq1 hr1 fun s2 heq2 _ _ hr2 =>
-      b_safe_after_init ce hroot0 hrm hag hlen (k := kRem) hregs.rbp hregs.r12 hregs.r13 hregs.r14 hregs.r15
+      b_safe_after_init ce hroot0 hrm hag hRes hlen (k := kRem) hregs.rbp hregs.r12 hregs.r13 hregs.r14 hregs.r15
         hinitBytesEq hbuf0 (mem0 := mem0.bytes) (fun fl' xmms => by rw [hcb fl' xmms, hi] <;> rfl)
         hret₁ hb₁ (Nat.sub_le _ _) heq2 hr2
 
@@ -2651,12 +2659,12 @@ satisfying `ExecAgree ce.bytes img` (both the core `ce.bytes` and any shipped
 `ArgBlock` disjoint from the 64-byte ELF header, and any finite `Run img s_img σ t_img`,
 either `SafeRunResult` holds (yielding exact `Run ce.bytes` transfer, `¬ Unspecified`,
 and `OutsideSegments` preservation `Kept`) OR the run has passed a `.stuck` `callBytes`. -/
-theorem byte_shell_kept_safe {roots : List Linked.Root} {r : Linked.Root}
+theorem bytes_ctx_kept_safe {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
-    {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img) (hRes : CtxResultHook ce img)
     {args : List (List Nat)}
     {s_core s_img : ByteEval.State}
-    (hload : Loaded ce.checked args s_core)
+    (hrip0 : s_core.rip = UInt64.ofNat (fileBase + ce.plan.placement.shellOffset))
     (habNH : ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
       (fun a => OutsideSegments input.layout.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
     (heq : HeaderEquiv s_core s_img)
@@ -2667,7 +2675,6 @@ theorem byte_shell_kept_safe {roots : List Linked.Root} {r : Linked.Root}
        objByteCall (linkedOf input.object roots) ce.plan.placement.textSize input.result bs .stuck ∧
        startedB (fileBase + ce.plan.placement.dataOffset) ++ ρr <+: σ) := by
   obtain ⟨k, hrN⟩ := Cert.Run.toRunN hr
-  obtain ⟨hrip0, _, _⟩ := hload
   have hrip0' : s_core.rip = baddr ce 0 0 := hrip0.trans (byte_entry_addr ce)
   have hsEq : s_core = ⟨s_core.core, baddr ce 0 0, s_core.flags⟩ := by cases s_core; cases hrip0'; rfl
   rw [hsEq] at heq ⊢
@@ -2718,7 +2725,7 @@ theorem byte_shell_kept_safe {roots : List Linked.Root} {r : Linked.Root}
         (core := a7.withPerms noHeaderR (inSegsW (bSegs input))) (fl := f3)
         ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (fun j hj => absurd hj (by simp)) (Nat.zero_le _) heq3 hr3
         (fun k8 c8 fl8 s8 bs ρr σ8 hσ8 hrd hregs8 hbuf8 hlen8 heq8 _ hr8 => by
-          rcases b_safe_from_callInit ce hroot0 hrm hag hregs8 hbuf8 hlen8 heq8 hr8 with hres | hst
+          rcases b_safe_from_callInit ce hroot0 hrm hag hRes hregs8 hbuf8 hlen8 heq8 hr8 with hres | hst
           · exact .inl hres
           · exact .inr ⟨hargs, bs, ρr, hrd, hst, ⟨σ8, by rw [hσ2, hσ8, List.append_assoc]⟩⟩)
   · have hc : Condition.holds .ne .w64 (a7.readReg .rbx) (signExtend32 (UInt32.ofNat 1)) = true := by
@@ -2735,8 +2742,102 @@ theorem byte_shell_kept_safe {roots : List Linked.Root} {r : Linked.Root}
     exact safeRun_through_bytes hag (hpre2 ⟫ e7) heq2 hr2 fun s3 heq3 _ _ hr3 =>
       .inl (b_safe_report ce .count hag heq3 hr3)
 
+end Helpers
+
+/-- The `ShellAt` view of a plain standard-input `Bytes.Certified` executable. -/
+private def bytesAt {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input) :
+    X86.Exe.Cells.ShellAt where
+  prog := X86.Exe.Bytes.byteShellOf ce
+  image := ce.bytes
+  origin := ce.plan.placement.shellOffset
+  ex := exportAt input.object ce.plan.placement
+  valid := ce.shell
+  fit := X86.Exe.Bytes.byte_file_fit ce
+
+/-- Construct a `BytesShellCtx` for a plain standard-input `Bytes.Certified` executable. -/
+def BytesShellCtx.ofBytes {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input) :
+    BytesShellCtx input where
+  P := bytesAt ce
+  plan := ce.plan
+  originEq := rfl
+  exEq := rfl
+  offsets64 := checked_offsets_ge64 ce.checked
+  size := (X86.Exe.Bytes.byteFileFacts ce).size
+  below := (X86.Exe.Bytes.byteFileFacts ce).below
+  dataEnd := (X86.Exe.Bytes.byteFileFacts ce).dataEnd
+  dataSlice := (X86.Exe.Bytes.byteFileFacts ce).data
+  calls := ce.calls
+  progSize := by
+    change 49 ≤ (X86.Exe.Bytes.shell (X86.Exe.Bytes.byteSpec ce)).blocks.size
+    rw [X86.Exe.Bytes.byteShell_size]; exact Nat.le_refl _
+  blockEq _ _ := rfl
+  layoutNums := X86.Exe.Bytes.byteLayout_numbers ce
+  bufNums := X86.Exe.Bytes.byteBuffer_numbers ce
+  fileText := X86.Exe.Bytes.byte_file_text ce
+  initDriver := X86.Exe.Bytes.byteInitDriver ce
+  rootSite := fun s₀ fl xmms => X86.Exe.Bytes.byteRootSite ce s₀ fl xmms
+  initDriver_eq _ := rfl
+  rootSite_eq _ _ _ := rfl
+  initDriver_ok := X86.Exe.Bytes.byteInitDriver_ok ce
+  rootDriver_ok := fun s₀ fl xmms => X86.Exe.Bytes.byteRootDriver_ok ce s₀ fl xmms
+  sp_add8 := X86.Exe.Bytes.byte_sp_add8 ce
+  ctx_sub48 := X86.Exe.Bytes.byteInitDriver_ctx_sub48 ce
+  driver_unmapped := X86.Exe.Bytes.byteDriver_unmapped ce
+
+private theorem byte_ctx_result {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img) :
+    CtxResultHook (BytesShellCtx.ofBytes ce) img := by
+  intro k core fl s_img t_img σ hrbp hrsp heq hr
+  let ctx := BytesShellCtx.ofBytes ce
+  have h64 := ctx.origin_ge64
+  have hb12 : 12 < ctx.P.prog.blocks.size := ctx.blk_lt (by decide)
+  have hk12 : blockAt ctx.P.prog 12 = blockAt (X86.Exe.Bytes.shell (X86.Exe.Bytes.byteSpec ce)) 12 := rfl
+  have e0 := IxCC.Exe.Cells.safe_movR h64 (segs := input.layout.segments) hb12 (j := 0) (d := .rax)
+    (s := .rdx) (by rw [hk12, BBk.block_result]; rfl) core fl
+  let c0 := core.setReg .rax (core.readReg .rdx)
+  have e1 := IxCC.Exe.Cells.safe_movR h64 (segs := input.layout.segments) hb12 (j := 1) (d := .rcx)
+    (s := .rdx) (by rw [hk12, BBk.block_result]; rfl) c0 fl
+  let c1 := c0.setReg .rcx (c0.readReg .rdx)
+  obtain ⟨f2, e2⟩ := IxCC.Exe.Cells.safe_alu h64 (segs := input.layout.segments) hb12 (j := 2)
+    (by rw [hk12, BBk.block_result]; rfl) c1 fl
+  let c2 := c1.writeReg .w32 .rcx (AluOp.and.eval (c1.readReg .rcx) (signExtend32 (UInt32.ofNat 1)))
+  have hres : SafeRunResult ctx.bytes img input.layout.segments ⟨core, ctx.P.addr 12 0, fl⟩ s_img t_img σ ∨ False := by
+    cases hcond : Condition.holds .eq .w64 (c2.readReg .rcx) (signExtend32 (UInt32.ofNat 0)) with
+    | true =>
+      obtain ⟨f3, e3⟩ := IxCC.Exe.Cells.safe_cmpI h64 (segs := input.layout.segments) hb12 (j := 3)
+        (by rw [hk12, BBk.block_result]; rfl) (by rw [hk12, BBk.block_result]) c2 f2 hcond
+      exact safeRun_through_bytes hag (IxCC.Exe.Cells.slink e0 (IxCC.Exe.Cells.slink e1 (IxCC.Exe.Cells.slink e2 e3)))
+        heq hr fun s1 heq1 _ _ hr1 => .inl (b_safe_report ctx .notValue hag heq1 hr1)
+    | false =>
+      obtain ⟨f3, e3⟩ := IxCC.Exe.Cells.safe_cmpI h64 (segs := input.layout.segments) hb12 (j := 3)
+        (by rw [hk12, BBk.block_result]; rfl) (by rw [hk12, BBk.block_result]) c2 f2 hcond
+      exact safeRun_through_bytes hag (IxCC.Exe.Cells.slink e0 (IxCC.Exe.Cells.slink e1 (IxCC.Exe.Cells.slink e2 e3)))
+        heq hr fun s1 heq1 _ _ hr1 => .inl (b_safe_tag ctx hag hrbp hrsp heq1 hr1)
+  exact hres.elim id False.elim
+
+/-- Master standard-input shell safe-run theorem: for any `ExecAgree` image, `HeaderEquiv` loader
+state, and finite run, either `SafeRunResult` holds or the run has passed a `.stuck` `callBytes`. -/
+theorem byte_shell_kept_safe {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input)
+    {roots : List Linked.Root} {r : Linked.Root}
+    (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
+    {img : ByteArray} (hag : ExecAgree ce.bytes img)
+    {args : List (List Nat)}
+    {s_core s_img : ByteEval.State}
+    (hload : Loaded ce.checked args s_core)
+    (habNH : ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+      (fun a => OutsideSegments input.layout.segments a ∧ CanonicalUser a ∧ ¬ HeaderAddr a))
+    (heq : HeaderEquiv s_core s_img)
+    {σ : List Sys} {t_img : ByteEval.State} (hr : Run img s_img σ t_img) :
+    SafeRunResult ce.bytes img input.layout.segments s_core s_img t_img σ ∨
+    (args = [] ∧
+     ∃ bs ρr, ReadsTo (inputCap input.layout) [] (.eof bs) ρr ∧
+       objByteCall (linkedOf input.object roots) ce.plan.placement.textSize input.result bs .stuck ∧
+       startedB (fileBase + ce.plan.placement.dataOffset) ++ ρr <+: σ) :=
+  bytes_ctx_kept_safe (BytesShellCtx.ofBytes ce) hroot0 hrm hag (byte_ctx_result ce hag) hload.1 habNH heq hr
+
 /-- **Standard-input shell memory-safety (`Kept`) theorem** (works on both core and shipped images). -/
-theorem byte_shell_kept {roots : List Linked.Root} {r : Linked.Root}
+theorem byte_shell_kept {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input)
+    {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
     {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {args : List (List Nat)}
@@ -2754,7 +2855,8 @@ theorem byte_shell_kept {roots : List Linked.Root} {r : Linked.Root}
   (byte_shell_kept_safe ce hroot0 hrm hag hload habNH heq hr).elim (fun h => .inl h.2.2) .inr
 
 /-- **Standard-input shell `Unspecified` exclusion** (works on both core and shipped images). -/
-theorem byte_shell_trailer_unspecified {roots : List Linked.Root} {r : Linked.Root}
+theorem byte_shell_trailer_unspecified {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input)
+    {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
     {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {args : List (List Nat)}
@@ -2774,7 +2876,8 @@ theorem byte_shell_trailer_unspecified {roots : List Linked.Root} {r : Linked.Ro
 /-- **Standard-input shell trailer trace transfer theorem**: every finite trace on an
 `ExecAgree`-equivalent image (such as a shipped `.ix.cert` file) satisfies the exact
 same `ByteShows` specification as the core executable. -/
-theorem byte_shell_trailer_sound {roots : List Linked.Root} {r : Linked.Root}
+theorem byte_shell_trailer_sound {input : X86.Exe.Input} (ce : X86.Exe.Bytes.Certified input)
+    {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : Plain.PlainRootMatches input r)
     {img : ByteArray} (hag : ExecAgree ce.bytes img)
     {args : List (List Nat)}
@@ -2794,8 +2897,6 @@ theorem byte_shell_trailer_sound {roots : List Linked.Root} {r : Linked.Root}
   · exact byte_shell_sound ce hroot0 hrm (Loaded.withPerms hload _ _) hcore
   · exact .inr (.inr ⟨ρr ++ ρ', by rw [← hρ', List.append_assoc],
       .inr ⟨hargs, .inr ⟨.eof bs, ρr, ρ', hrd, rfl, .inr (.inr (.inr (.inr hst)))⟩⟩⟩)
-
-end Helpers
 
 /-! ## Section 6: End-to-End Trailer Soundness, `Kept`, and `¬ Unspecified` (All 4 Replay Paths) -/
 

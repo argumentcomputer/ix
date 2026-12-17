@@ -2,8 +2,8 @@ import IxCC.Exe.Cells.SafeRenderDiv
 
 /-! # Safe Simulation of Big-Cell Digit & Outer Rendering Loops (`IxCC.Exe.Cells.SafeRenderLoops`)
 
-Polymorphic over `(P : ShellAt)` holding `--exe`'s blocks (`hE : ExeAt P s`) and `renderBlocks`
-(`hR : RenderAt P B.render0 cellsTargets s.layout.regionStart (regionEnd s.layout)`):
+Polymorphic over `(P : ShellAt)` holding `renderBlocks` at any base block and writable heap span
+`[R, E)` (`hR : RenderAt P base t R E`, `hReg : RenderRegion segs R E`):
 safe-run invariants for the padded-digit (`padDigit`), last-digit (`lastDigit`), and outer
 chunk-extraction (`divOuter`) loops of `renderBlocks`. -/
 
@@ -19,12 +19,13 @@ open IxCC.X86.Exe.Cert
 open SB CB
 
 section GenericRenderLoops
-variable {P : ShellAt} {s : Spec} (hE : ExeAt P s) (h64 : 64 ≤ P.origin)
-variable (hR : RenderAt P B.render0 cellsTargets s.layout.regionStart (regionEnd s.layout))
+variable {P : ShellAt} {base : Nat} {t : RenderTargets} {segs : List (Nat × Nat)} {R E : Nat}
+variable (h64 : 64 ≤ P.origin) (hbase : base < 2 ^ 31) (hReg : RenderRegion segs R E)
+variable (hR : RenderAt P base t R E)
 
-include hE h64 hR in
+include h64 hbase hReg hR in
 private theorem render_safe_pad_digit (bufEnd need : Nat)
-    (hRB : s.layout.regionStart + need ≤ bufEnd) (hBE : bufEnd ≤ regionEnd s.layout) :
+    (hRB : R + need ≤ bufEnd) (hBE : bufEnd ≤ E) :
     ∀ (cnt : Nat) {pos : Nat} {core : Core} {fl : ByteEval.Flags},
       1 ≤ cnt →
       bufEnd - need + cnt ≤ pos → pos ≤ bufEnd →
@@ -32,10 +33,10 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
       core.readReg .rcx = UInt64.ofNat 10 →
       core.readReg .rsi = UInt64.ofNat pos →
       ∃ (m : Nat) (c' : Core) (fl' : ByteEval.Flags),
-        SafeByteRun P.image s.layout.segments m
-          ⟨core, P.addr (B.render0 + RB.padDigit) 0, fl⟩
-          ⟨c'.withPerms noHeaderR (inSegsW s.layout.segments),
-            P.addr (B.render0 + RB.divOuter) 0, fl'⟩ ∧
+        SafeByteRun P.image segs m
+          ⟨core, P.addr (base + RB.padDigit) 0, fl⟩
+          ⟨c'.withPerms noHeaderR (inSegsW segs),
+            P.addr (base + RB.divOuter) 0, fl'⟩ ∧
         c'.readReg .rsi = UInt64.ofNat (pos - cnt) ∧
         c'.readReg .r8 = core.readReg .r8 ∧
         c'.readReg .r9 = core.readReg .r9 ∧
@@ -44,8 +45,8 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
         c'.readReg .rsp = core.readReg .rsp ∧
         (∀ y : Word, y.toNat < bufEnd - need ∨ bufEnd ≤ y.toNat →
           c'.memory.bytes y = core.memory.bytes y) := by
-  have hL := hE.numbers
-  have hEend : regionEnd s.layout ≤ 2 ^ 47 := by unfold regionEnd; omega
+  have hRle := hReg.leEnd
+  have hEend : E ≤ 2 ^ 47 := hReg.endLe
   have hbP := rb_lt' hR (i := RB.padDigit) (by decide)
   have kP := (hR.2 RB.padDigit (by decide)).trans (render_padDigit _ _ _ _)
   intro cnt
@@ -55,7 +56,7 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
     intro pos core fl _ hlo hhi h11 hcx hsi
     have hcnt64 : cnt + 1 < 2 ^ 64 := by omega
     have hpos64 : pos < 2 ^ 64 := by omega
-    have e0 := safe_movI h64 (segs := s.layout.segments) hbP (j := 0) (by rw [kP]; rfl) core fl
+    have e0 := safe_movI h64 (segs := segs) hbP (j := 0) (by rw [kP]; rfl) core fl
     obtain ⟨c0, hc0⟩ : ∃ x : Core, x = core.setReg .rdx (UInt64.ofNat 0) := ⟨_, rfl⟩
     rw [← hc0] at e0
     have h0reg : ∀ r, r ≠ .rdx → c0.readReg r = core.readReg r := by
@@ -63,7 +64,7 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
     have h0mem : c0.memory = core.memory := by rw [hc0]; rfl
     have hdx0 : c0.readReg .rdx = 0 := by rw [hc0]; rfl
     have hcx0 : c0.readReg .rcx = UInt64.ofNat 10 := (h0reg .rcx (by decide)).trans hcx
-    obtain ⟨f1, e1⟩ := safe_div64 h64 (segs := s.layout.segments) hbP (j := 1) (by rw [kP]; rfl)
+    obtain ⟨f1, e1⟩ := safe_div64 h64 (segs := segs) hbP (j := 1) (by rw [kP]; rfl)
       c0 fl hdx0 (by rw [hcx0]; decide)
     obtain ⟨c1, hc1⟩ : ∃ x : Core, x = (c0.setReg .rax
       (UInt64.ofNat ((c0.readReg .rax).toNat / (c0.readReg .rcx).toNat))).setReg
@@ -72,14 +73,14 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
     have h1reg : ∀ r, r ≠ .rax → r ≠ .rdx → c1.readReg r = c0.readReg r := by
       intro r h1 h2; rw [hc1]; cases r <;> first | exact absurd rfl h1 | exact absurd rfl h2 | rfl
     have h1mem : c1.memory = core.memory := by rw [hc1]; exact h0mem
-    obtain ⟨f2, e2⟩ := safe_alu h64 (segs := s.layout.segments) hbP (j := 2) (by rw [kP]; rfl) c1 f1
+    obtain ⟨f2, e2⟩ := safe_alu h64 (segs := segs) hbP (j := 2) (by rw [kP]; rfl) c1 f1
     obtain ⟨c2, hc2⟩ : ∃ x : Core, x = c1.writeReg .w64 .rdx
       (AluOp.add.eval (c1.readReg .rdx) (signExtend32 (UInt32.ofNat 48))) := ⟨_, rfl⟩
     dsimp only [AluSource.eval] at e2; rw [← hc2] at e2
     have h2reg : ∀ r, r ≠ .rdx → c2.readReg r = c1.readReg r := by
       intro r hr; rw [hc2]; cases r <;> first | exact absurd rfl hr | rfl
     have h2mem : c2.memory = core.memory := by rw [hc2]; exact h1mem
-    obtain ⟨f3, e3⟩ := safe_alu h64 (segs := s.layout.segments) hbP (j := 3) (by rw [kP]; rfl) c2 f2
+    obtain ⟨f3, e3⟩ := safe_alu h64 (segs := segs) hbP (j := 3) (by rw [kP]; rfl) c2 f2
     obtain ⟨c3, hc3⟩ : ∃ x : Core, x = c2.writeReg .w64 .rsi
       (AluOp.sub.eval (c2.readReg .rsi) (signExtend32 (UInt32.ofNat 1))) := ⟨_, rfl⟩
     dsimp only [AluSource.eval] at e3; rw [← hc3] at e3
@@ -97,17 +98,17 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
         toNat_small hpos64, toNat_small (by decide), toNat_small (by omega)]
     have hev3 : (SB.at_ .rsi).eval c3 = UInt64.ofNat (pos - 1) := by
       rw [c_eval_at c3 .rsi (by decide), hsi3, show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero]
-    have e4 := safe_store8 h64 (segs := s.layout.segments) hbP (j := 4) (by rw [kP]; rfl) c3 f3
+    have e4 := safe_store8 h64 (segs := segs) hbP (j := 4) (by rw [kP]; rfl) c3 f3
       (by
         rw [hev3]
-        exact c_region_inRegion (by rw [toNat_small (by omega)]; omega)
+        exact hReg.inSeg (by rw [toNat_small (by omega)]; omega)
           (by rw [toNat_small (by omega)]; omega))
     obtain ⟨c4, hc4⟩ : ∃ x : Core, x =
       { c3 with memory := c3.memory.write .w8 ((SB.at_ .rsi).eval c3) (c3.readReg .rdx) } :=
       ⟨_, rfl⟩
     rw [← hc4] at e4
     have h4reg : ∀ r, c4.readReg r = c3.readReg r := by intro r; rw [hc4]; rfl
-    obtain ⟨f5, e5⟩ := safe_alu h64 (segs := s.layout.segments) hbP (j := 5) (by rw [kP]; rfl) c4 f3
+    obtain ⟨f5, e5⟩ := safe_alu h64 (segs := segs) hbP (j := 5) (by rw [kP]; rfl) c4 f3
     obtain ⟨c5, hc5⟩ : ∃ x : Core, x = c4.writeReg .w64 .r11
       (AluOp.sub.eval (c4.readReg .r11) (signExtend32 (UInt32.ofNat 1))) := ⟨_, rfl⟩
     dsimp only [AluSource.eval] at e5; rw [← hc5] at e5
@@ -145,7 +146,7 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
     have hpre := e0 ⟫ (e1 ⟫ (e2 ⟫ (e3 ⟫ (e4 ⟫ e5))))
     cases cnt with
     | zero =>
-      obtain ⟨f6, e6⟩ := safe_ifNz h64 (segs := s.layout.segments) hbP (j := 6)
+      obtain ⟨f6, e6⟩ := rs_ifNz h64 (segs := segs) hbP (j := 6)
         (by rw [kP]; rfl) (by rw [kP]) c5 f5 (taken := false) (by rw [h11_5]; rfl)
       exact ⟨_, c5, f6, hpre ⟫ e6, hsi5,
         h5keep .r8 (by decide) (by decide) (by decide) (by decide),
@@ -158,7 +159,7 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
         rw [h11_5]; simp only [bne_iff_ne, ne_eq]
         intro h0; have := congrArg UInt64.toNat h0
         rw [toNat_small (by omega), show (0 : Word).toNat = 0 from rfl] at this; omega
-      obtain ⟨f6, e6⟩ := safe_ifNz h64 (segs := s.layout.segments) hbP (j := 6)
+      obtain ⟨f6, e6⟩ := rs_ifNz h64 (segs := segs) hbP (j := 6)
         (by rw [kP]; rfl) (by rw [kP]) c5 f5 (taken := true) hne
       obtain ⟨m', c', fl', hrest, hsi', hr8', hr9', hr10', hbx', hsp', hfr'⟩ :=
         ih (pos := pos - 1) (core := c5) (fl := f6) (by omega) (by omega) (by omega) h11_5
@@ -172,9 +173,9 @@ private theorem render_safe_pad_digit (bufEnd need : Nat)
         fun y hy => (hfr' y hy).trans (hmem5 y hy)⟩
       rw [hsi']; congr 1; omega
 
-include hE h64 hR in
+include h64 hbase hReg hR in
 private theorem render_safe_last_digit (bufEnd need : Nat)
-    (hRB : s.layout.regionStart + need ≤ bufEnd) (hBE : bufEnd ≤ regionEnd s.layout) :
+    (hRB : R + need ≤ bufEnd) (hBE : bufEnd ≤ E) :
     ∀ (d : Nat) {pos : Nat} {core : Core} {fl : ByteEval.Flags},
       bufEnd - need + 1 ≤ pos → pos ≤ bufEnd →
       d = pos - (bufEnd - need) →
@@ -182,16 +183,16 @@ private theorem render_safe_last_digit (bufEnd need : Nat)
       core.readReg .rcx = UInt64.ofNat 10 →
       core.readReg .rsi = UInt64.ofNat pos →
       ∃ (m : Nat) (pos' : Nat) (c' : Core) (fl' : ByteEval.Flags),
-        SafeByteRun P.image s.layout.segments m
-          ⟨core, P.addr (B.render0 + RB.lastDigit) 0, fl⟩
-          ⟨c'.withPerms noHeaderR (inSegsW s.layout.segments),
-            P.addr (B.render0 + RB.output) 0, fl'⟩ ∧
+        SafeByteRun P.image segs m
+          ⟨core, P.addr (base + RB.lastDigit) 0, fl⟩
+          ⟨c'.withPerms noHeaderR (inSegsW segs),
+            P.addr (base + RB.output) 0, fl'⟩ ∧
         bufEnd - need ≤ pos' ∧ pos' ≤ bufEnd ∧
         c'.readReg .rsi = UInt64.ofNat pos' ∧
         c'.readReg .rbx = core.readReg .rbx ∧
         c'.readReg .rsp = core.readReg .rsp := by
-  have hL := hE.numbers
-  have hEend : regionEnd s.layout ≤ 2 ^ 47 := by unfold regionEnd; omega
+  have hRle := hReg.leEnd
+  have hEend : E ≤ 2 ^ 47 := hReg.endLe
   have hbL := rb_lt' hR (i := RB.lastDigit) (by decide)
   have kL := (hR.2 RB.lastDigit (by decide)).trans (render_lastDigit _ _ _ _)
   intro d
@@ -200,14 +201,14 @@ private theorem render_safe_last_digit (bufEnd need : Nat)
   | succ d ih =>
     intro pos core fl hlo hhi hd haxLt hcx hsi
     have hpos64 : pos < 2 ^ 64 := by omega
-    have e0 := safe_movI h64 (segs := s.layout.segments) hbL (j := 0) (by rw [kL]; rfl) core fl
+    have e0 := safe_movI h64 (segs := segs) hbL (j := 0) (by rw [kL]; rfl) core fl
     obtain ⟨c0, hc0⟩ : ∃ x : Core, x = core.setReg .rdx (UInt64.ofNat 0) := ⟨_, rfl⟩
     rw [← hc0] at e0
     have h0reg : ∀ r, r ≠ .rdx → c0.readReg r = core.readReg r := by
       intro r hr; rw [hc0]; cases r <;> first | exact absurd rfl hr | rfl
     have hdx0 : c0.readReg .rdx = 0 := by rw [hc0]; rfl
     have hcx0 : c0.readReg .rcx = UInt64.ofNat 10 := (h0reg .rcx (by decide)).trans hcx
-    obtain ⟨f1, e1⟩ := safe_div64 h64 (segs := s.layout.segments) hbL (j := 1) (by rw [kL]; rfl)
+    obtain ⟨f1, e1⟩ := safe_div64 h64 (segs := segs) hbL (j := 1) (by rw [kL]; rfl)
       c0 fl hdx0 (by rw [hcx0]; decide)
     obtain ⟨c1, hc1⟩ : ∃ x : Core, x = (c0.setReg .rax
       (UInt64.ofNat ((c0.readReg .rax).toNat / (c0.readReg .rcx).toNat))).setReg
@@ -215,13 +216,13 @@ private theorem render_safe_last_digit (bufEnd need : Nat)
     rw [← hc1] at e1
     have h1reg : ∀ r, r ≠ .rax → r ≠ .rdx → c1.readReg r = c0.readReg r := by
       intro r h1 h2; rw [hc1]; cases r <;> first | exact absurd rfl h1 | exact absurd rfl h2 | rfl
-    obtain ⟨f2, e2⟩ := safe_alu h64 (segs := s.layout.segments) hbL (j := 2) (by rw [kL]; rfl) c1 f1
+    obtain ⟨f2, e2⟩ := safe_alu h64 (segs := segs) hbL (j := 2) (by rw [kL]; rfl) c1 f1
     obtain ⟨c2, hc2⟩ : ∃ x : Core, x = c1.writeReg .w64 .rdx
       (AluOp.add.eval (c1.readReg .rdx) (signExtend32 (UInt32.ofNat 48))) := ⟨_, rfl⟩
     dsimp only [AluSource.eval] at e2; rw [← hc2] at e2
     have h2reg : ∀ r, r ≠ .rdx → c2.readReg r = c1.readReg r := by
       intro r hr; rw [hc2]; cases r <;> first | exact absurd rfl hr | rfl
-    obtain ⟨f3, e3⟩ := safe_alu h64 (segs := s.layout.segments) hbL (j := 3) (by rw [kL]; rfl) c2 f2
+    obtain ⟨f3, e3⟩ := safe_alu h64 (segs := segs) hbL (j := 3) (by rw [kL]; rfl) c2 f2
     obtain ⟨c3, hc3⟩ : ∃ x : Core, x = c2.writeReg .w64 .rsi
       (AluOp.sub.eval (c2.readReg .rsi) (signExtend32 (UInt32.ofNat 1))) := ⟨_, rfl⟩
     dsimp only [AluSource.eval] at e3; rw [← hc3] at e3
@@ -238,10 +239,10 @@ private theorem render_safe_last_digit (bufEnd need : Nat)
         toNat_small hpos64, toNat_small (by decide), toNat_small (by omega)]
     have hev3 : (SB.at_ .rsi).eval c3 = UInt64.ofNat (pos - 1) := by
       rw [c_eval_at c3 .rsi (by decide), hsi3, show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero]
-    have e4 := safe_store8 h64 (segs := s.layout.segments) hbL (j := 4) (by rw [kL]; rfl) c3 f3
+    have e4 := safe_store8 h64 (segs := segs) hbL (j := 4) (by rw [kL]; rfl) c3 f3
       (by
         rw [hev3]
-        exact c_region_inRegion (by rw [toNat_small (by omega)]; omega)
+        exact hReg.inSeg (by rw [toNat_small (by omega)]; omega)
           (by rw [toNat_small (by omega)]; omega))
     obtain ⟨c4, hc4⟩ : ∃ x : Core, x =
       { c3 with memory := c3.memory.write .w8 ((SB.at_ .rsi).eval c3) (c3.readReg .rdx) } :=
@@ -261,12 +262,12 @@ private theorem render_safe_last_digit (bufEnd need : Nat)
       rw [h0reg .rax (by decide), hcx10]
       exact toNat_small (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (core.readReg .rax).toBitVec.isLt)
     by_cases hq0 : c4.readReg .rax = 0
-    · obtain ⟨f5, e5⟩ := safe_ifNz h64 (segs := s.layout.segments) hbL (j := 5)
+    · obtain ⟨f5, e5⟩ := rs_ifNz h64 (segs := segs) hbL (j := 5)
         (by rw [kL]; rfl) (by rw [kL]) c4 f3 (taken := false) (by rw [hq0]; rfl)
       exact ⟨_, pos - 1, c4, f5, hpre ⟫ e5, by omega, by omega, hsi4,
         h4keep .rbx (by decide) (by decide) (by decide),
         h4keep .rsp (by decide) (by decide) (by decide)⟩
-    · obtain ⟨f5, e5⟩ := safe_ifNz h64 (segs := s.layout.segments) hbL (j := 5)
+    · obtain ⟨f5, e5⟩ := rs_ifNz h64 (segs := segs) hbL (j := 5)
         (by rw [kL]; rfl) (by rw [kL]) c4 f3 (taken := true) (by simpa using hq0)
       have hqLt : (c4.readReg .rax).toNat < 10 ^ d := by
         rw [hqVal]; rw [Nat.pow_succ] at haxLt
@@ -285,11 +286,11 @@ private theorem render_safe_last_digit (bufEnd need : Nat)
         hbx'.trans (h4keep .rbx (by decide) (by decide) (by decide)),
         hsp'.trans (h4keep .rsp (by decide) (by decide) (by decide))⟩
 
-include hE h64 hR in
-theorem render_safe_div_outer (w : Word) (k0 bufEnd need : Nat)
-    (hlo : s.layout.regionStart + 16 ≤ w.toNat)
-    (hhi : w.toNat + 24 + 8 * k0 ≤ regionEnd s.layout)
-    (hRB : s.layout.regionStart + need ≤ bufEnd) (hBE : bufEnd ≤ regionEnd s.layout)
+include h64 hbase hReg hR in
+theorem render_safe_div_outer (w : Word) (k0 bufEnd need : Nat) {shellTop : Nat}
+    (hlo : R + 16 ≤ w.toNat)
+    (hhi : w.toNat + 24 + 8 * k0 ≤ E)
+    (hRB : R + need ≤ bufEnd) (hBE : bufEnd ≤ E)
     (hdisj : bufEnd ≤ w.toNat + 24 ∨ w.toNat + 24 + 8 * k0 + need ≤ bufEnd) :
     ∀ (V : Nat) {r pos : Nat} {core : Core} {fl : ByteEval.Flags},
       V = limbsNat core.memory w r →
@@ -302,18 +303,18 @@ theorem render_safe_div_outer (w : Word) (k0 bufEnd need : Nat)
       core.readReg .r10 = UInt64.ofNat chunkBase →
       core.readReg .rbx = UInt64.ofNat bufEnd →
       core.readReg .rsi = UInt64.ofNat pos →
-      core.readReg .rsp = UInt64.ofNat s.layout.shellTop →
+      core.readReg .rsp = UInt64.ofNat shellTop →
       ∃ (m : Nat) (pos' : Nat) (c' : Core) (fl' : ByteEval.Flags),
-        SafeByteRun P.image s.layout.segments m
-          ⟨core, P.addr (B.render0 + RB.divOuter) 0, fl⟩
-          ⟨c'.withPerms noHeaderR (inSegsW s.layout.segments),
-            P.addr (B.render0 + RB.output) 0, fl'⟩ ∧
+        SafeByteRun P.image segs m
+          ⟨core, P.addr (base + RB.divOuter) 0, fl⟩
+          ⟨c'.withPerms noHeaderR (inSegsW segs),
+            P.addr (base + RB.output) 0, fl'⟩ ∧
         bufEnd - need ≤ pos' ∧ pos' ≤ bufEnd ∧
         c'.readReg .rsi = UInt64.ofNat pos' ∧
         c'.readReg .rbx = UInt64.ofNat bufEnd ∧
-        c'.readReg .rsp = UInt64.ofNat s.layout.shellTop := by
-  have hL := hE.numbers
-  have hEend : regionEnd s.layout ≤ 2 ^ 47 := by unfold regionEnd; omega
+        c'.readReg .rsp = UInt64.ofNat shellTop := by
+  have hRle := hReg.leEnd
+  have hEend : E ≤ 2 ^ 47 := hReg.endLe
   have hbO := rb_lt' hR (i := RB.divOuter) (by decide)
   have hbPI := rb_lt' hR (i := RB.padInit) (by decide)
   have hbLI := rb_lt' hR (i := RB.lastInit) (by decide)
@@ -324,11 +325,11 @@ theorem render_safe_div_outer (w : Word) (k0 bufEnd need : Nat)
   induction V using Nat.strongRecOn with
   | ind V ih =>
     intro r pos core fl hV hVpos hr1 hrk hposLo hposHi hVlt hr8 hr9 hr10 hbx hsi hsp
-    have e0 := safe_movI h64 (segs := s.layout.segments) hbO (j := 0) (by rw [kO]; rfl) core fl
+    have e0 := safe_movI h64 (segs := segs) hbO (j := 0) (by rw [kO]; rfl) core fl
     let c0 := core.setReg .rdx 0
-    have e1 := safe_movR h64 (segs := s.layout.segments) hbO (j := 1) (by rw [kO]; rfl) c0 fl
+    have e1 := safe_movR h64 (segs := segs) hbO (j := 1) (by rw [kO]; rfl) c0 fl
     let c1 := c0.setReg .rcx (c0.readReg .r9)
-    have e2 := safe_jump h64 (segs := s.layout.segments) hbO (j := 2) (by rw [kO]; rfl)
+    have e2 := rs_jump h64 (segs := segs) hbO (j := 2) (by rw [kO]; rfl)
       (by rw [kO]) c1 fl
     have hpreO := e0 ⟫ (e1 ⟫ e2)
     have hVinit : limbsHi c1.memory w r (r - r) * chunkBase +
@@ -337,22 +338,22 @@ theorem render_safe_div_outer (w : Word) (k0 bufEnd need : Nat)
         show (c1.readReg .rdx).toNat = 0 from rfl, Nat.zero_mul, Nat.zero_add]
       exact hV.symm
     obtain ⟨m1, c2, fl2, hdiv, hr8_2, hr9_2, hr10_2, hbx_2, hsi_2, hsp_2, hrdx_2, hV2, _⟩ :=
-      render_safe_div_inner hE h64 hR w r V hlo (by omega) r (core := c1) (fl := fl)
+      render_safe_div_inner h64 hbase hReg hR w r V hlo (by omega) r (core := c1) (fl := fl)
         (Nat.le_refl _) hr8 hr9 hr9 hr10
         (by show (0 : Word).toNat < chunkBase; unfold chunkBase; decide) hVinit
-    rcases render_safe_strip hE h64 hR w k0 hlo hhi r (core := c2) (fl := fl2) hrk hr8_2 hr9_2 with
+    rcases render_safe_strip h64 hbase hReg hR w k0 hlo hhi r (core := c2) (fl := fl2) hrk hr8_2 hr9_2 with
       ⟨m2, c3, fl3, hstrip, h0, _, hdx3, hbx3, hsi3, hsp3⟩ |
       ⟨m2, r', c3, fl3, hstrip, hr1', hrle', hpos', heq', hm3, hr8_3, hr9_3, hr10_3, hdx3,
         hbx3, hsi3, hsp3⟩
     · rw [h0, Nat.zero_mul, Nat.zero_add] at hV2
-      have g0 := safe_movR h64 (segs := s.layout.segments) hbLI (j := 0) (by rw [kLI]; rfl) c3 fl3
+      have g0 := safe_movR h64 (segs := segs) hbLI (j := 0) (by rw [kLI]; rfl) c3 fl3
       let c4 := c3.setReg .rax (c3.readReg .rdx)
-      have g1 := safe_movI h64 (segs := s.layout.segments) hbLI (j := 1) (by rw [kLI]; rfl) c4 fl3
+      have g1 := safe_movI h64 (segs := segs) hbLI (j := 1) (by rw [kLI]; rfl) c4 fl3
       let c5 := c4.setReg .rcx 10
-      have g2 := safe_jump h64 (segs := s.layout.segments) hbLI (j := 2) (by rw [kLI]; rfl)
+      have g2 := rs_jump h64 (segs := segs) hbLI (j := 2) (by rw [kLI]; rfl)
         (by rw [kLI]) c5 fl3
       obtain ⟨m3, pos', c6, fl6, hlast, h1', h2', hsi', hbx', hsp'⟩ :=
-        render_safe_last_digit hE h64 hR bufEnd need hRB hBE (pos - (bufEnd - need)) (pos := pos)
+        render_safe_last_digit h64 hbase hReg hR bufEnd need hRB hBE (pos - (bufEnd - need)) (pos := pos)
           (core := c5) (fl := fl3) hposLo hposHi rfl
           (by show (c3.readReg .rdx).toNat < _; rw [hdx3, hV2]; exact hVlt)
           rfl (hsi3.trans (hsi_2.trans hsi))
@@ -381,16 +382,16 @@ theorem render_safe_div_outer (w : Word) (k0 bufEnd need : Nat)
           rw [← Nat.pow_add]; congr 1; omega
         rw [hpow] at hVlt
         exact Nat.lt_of_mul_lt_mul_right (Nat.lt_of_le_of_lt hleV hVlt)
-      have g0 := safe_movR h64 (segs := s.layout.segments) hbPI (j := 0) (by rw [kPI]; rfl) c3 fl3
+      have g0 := safe_movR h64 (segs := segs) hbPI (j := 0) (by rw [kPI]; rfl) c3 fl3
       let c4 := c3.setReg .rax (c3.readReg .rdx)
-      have g1 := safe_movI h64 (segs := s.layout.segments) hbPI (j := 1) (by rw [kPI]; rfl) c4 fl3
+      have g1 := safe_movI h64 (segs := segs) hbPI (j := 1) (by rw [kPI]; rfl) c4 fl3
       let c5 := c4.setReg .r11 19
-      have g2 := safe_movI h64 (segs := s.layout.segments) hbPI (j := 2) (by rw [kPI]; rfl) c5 fl3
+      have g2 := safe_movI h64 (segs := segs) hbPI (j := 2) (by rw [kPI]; rfl) c5 fl3
       let c6 := c5.setReg .rcx 10
-      have g3 := safe_jump h64 (segs := s.layout.segments) hbPI (j := 3) (by rw [kPI]; rfl)
+      have g3 := rs_jump h64 (segs := segs) hbPI (j := 3) (by rw [kPI]; rfl)
         (by rw [kPI]) c6 fl3
       obtain ⟨m3, c7, fl7, hpad, hsi7, hr8_7, hr9_7, hr10_7, hbx_7, hsp_7, hfr7⟩ :=
-        render_safe_pad_digit hE h64 hR bufEnd need hRB hBE 19 (pos := pos) (core := c6) (fl := fl3)
+        render_safe_pad_digit h64 hbase hReg hR bufEnd need hRB hBE 19 (pos := pos) (core := c6) (fl := fl3)
           (by decide) (by omega) hposHi rfl rfl (hsi3.trans (hsi_2.trans hsi))
       have hlimbs7 : limbsNat c7.memory w r' = V' := by
         refine limbsNat_congr (by omega) (fun y h1 h2 => ?_)
