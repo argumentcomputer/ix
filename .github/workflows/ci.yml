@@ -723,6 +723,10 @@ jobs:
         run: |
           lean --run Scripts/CheckNoLocalPaths.lean --self-test
           lean --run Scripts/CheckNoLocalPaths.lean
+      # Report-only: prints Lean's verdict on each over-acceptance fixture next to the pinned
+      # one and exits 0 either way.
+      - name: Report Lean's verdicts on the over-acceptance fixtures
+        run: lean --run Tests/Ix/Kernel/LeanDivergence.lean
       - name: Check newly added source lines for private task labels
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
