@@ -282,7 +282,7 @@ def inlineTailSiteChecked (p : Program) (fi : FunId) (tailBlk : Label) : Program
 private def funcStmtCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => acc + b.body.size) 0
 
-private def funcHotBlockCount (F : Func) : Nat :=
+def funcHotBlockCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => if b.cold then acc else acc + 1) 0
 
 /-- Weighted block count: hot blocks at full weight, cold blocks (laid out away from the hot
@@ -498,7 +498,7 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
           if nCalls ≤ 1 then maxBlocks else min maxBlocks 56
         else if nCalls ≤ 1 then 96
         else 64
-      let totalCap := if hasHeapStore then 260 else 200
+      let totalCap := if hasHeapStore then 320 else 280
       let size := weightedBlockCount F.blocks.size hotBlks
       if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
          hotBlks > 48 || hotStmts > 140 || size > totalCap || !funcHasRet F then

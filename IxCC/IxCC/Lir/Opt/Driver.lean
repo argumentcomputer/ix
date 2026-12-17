@@ -330,6 +330,41 @@ def sinkLoadFuel : Nat := 64
 def sinkLoadPassFuel : Nat := 96
 def selfInlineMaxBlocks : Nat := 96
 
+/-- Partition `0 .. funcs.size - 1` into functions reachable via non-cold calls/tail-calls from
+function `0` first, followed by all remaining functions (each in ascending `FunId` order).
+Depends only on `funcs` so structural pickers remain independent of `Program.main`. -/
+def hotFuncOrder (funcs : Array Func) : List FunId :=
+  let n := funcs.size
+  if n == 0 then []
+  else
+    let hotCallees (F : Func) : List FunId :=
+      F.blocks.foldl (init := []) fun acc blk =>
+        if blk.cold then acc
+        else
+          let acc1 := blk.body.foldl (init := acc) fun a s =>
+            match s with
+            | .call _ g _ => g :: a
+            | _ => a
+          match blk.term with
+          | .tail g _ => g :: acc1
+          | _ => acc1
+    let rec bfs : Nat → List FunId → Array Bool → Array Bool
+      | 0, _, seen => seen
+      | _, [], seen => seen
+      | fuel + 1, fi :: rest, seen =>
+          match funcs[fi]? with
+          | none => bfs fuel rest seen
+          | some F =>
+              let (next, seen') := (hotCallees F).foldl (init := (rest, seen)) fun (q, s) g =>
+                if g < n && !s[g]?.getD true then (g :: q, s.set! g true) else (q, s)
+              bfs fuel next seen'
+    let seen0 := (Array.replicate n false).set! 0 true
+    let hot := bfs n [0] seen0
+    let (hs, cs) := (List.range n).foldl (init := (([] : List FunId), ([] : List FunId)))
+      fun (hAcc, cAcc) fi =>
+        if hot[fi]?.getD false then (fi :: hAcc, cAcc) else (hAcc, fi :: cAcc)
+    hs.reverse ++ cs.reverse
+
 /-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
 allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
 duplication since the target block is cleared to a dead stub) to expose cross-block forwarding
@@ -354,7 +389,7 @@ def findMergeJumpSiteDriver (F : Func) : Option (Label × Label) :=
           | _ => none
 
 def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
@@ -362,7 +397,7 @@ def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
         if F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome then some fi else none
 
 def findNextSinkLoadFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
@@ -370,27 +405,27 @@ def findNextSinkLoadFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
         if F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome then some fi else none
 
 def findNextTailHelperSite (p : Program) (deny : CopyDeny := .leaf) : Option (FunId × Label) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     (findTailHelperSite p fi deny).map fun b => (fi, b)
 
 def findNextHelperSite (p : Program) (deny : CopyDeny := .leaf) : Option (FunId × Nat × Nat) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     (findHelperCallSite p fi deny).map fun (b, pos) => (fi, b, pos)
 
 def findNextSelfSite (counts : Src.NatMap Nat) (p : Program) : Option (FunId × Nat × Nat) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     (findSelfCallSite p fi selfInlineMaxBlocks (counts.getD fi 0)).map fun (b, pos) => (fi, b, pos)
 
 def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × Label × List Nat × List Lir.VReg) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
     | some F => (findVersionOddLoopSite F).map fun (h, idxs, outers) => (fi, h, idxs, outers)
 
 def findNextIfConvSite (skipFns : Src.NatSet) (p : Program) : Option (FunId × Label) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     if skipFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
@@ -398,7 +433,7 @@ def findNextIfConvSite (skipFns : Src.NatSet) (p : Program) : Option (FunId × L
 
 def findNextUnrollSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × Label × Nat) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
@@ -545,24 +580,37 @@ def sinkLoadPassLoop : Nat → Src.NatSet → Program → Program
       | none => p
       | some fi => sinkLoadPassLoop fuel (doneFns.insert fi) (sinkLoadAt p fi)
 
+/-- Hot-path cost of function `fi`: each non-cold block contributes its statement count plus 2 for
+a conditional branch or overflow check (1 for other terminators), so folding a hot branch into an
+unconditional jump strictly lowers the cost even when the block itself cannot be merged away. -/
+def hotCostAt (p : Program) (fi : FunId) : Nat :=
+  match p.funcs[fi]? with
+  | none => 0
+  | some F =>
+      F.blocks.toList.foldl (init := 0) fun n b =>
+        if b.cold then n
+        else
+          let termCost := match b.term with | .br .. | .brOvf .. => 2 | _ => 1
+          n + b.body.size + termCost
+
 /-- Whether versioning `fi` on `oddParams` removes anything from its fast copy: after the cleanup
-`versionOddFuncLoop` applies (`runLocalAt`, `mergeJumpAt`), the versioned function is smaller than
-the dispatch plus two copies of the unversioned function after the same cleanup. A version whose
-fast copy simplifies nothing only adds the dispatch to every call. -/
+`versionOddFuncLoop` applies (`runLocalAt`, `mergeJumpAt`), the hot cost of the versioned function
+is smaller than the dispatch (`oddParams.length + 1`) plus the hot cost of the unversioned function
+after the same cleanup (all blocks of the slow copy are cold). -/
 def versionOddFuncSimplifies (funcs : Array Func) (fi : FunId) (oddParams : List VReg) : Bool :=
   let p : Program := { funcs, main := 0 }
   match versionOddFuncSite p fi oddParams with
   | none => false
   | some q =>
-      let size (r : Program) : Nat := ((r.funcs[fi]?).map Func.size).getD 0
-      size (mergeJumpAt (runLocalAt q fi) fi) <
-        2 * size (mergeJumpAt (runLocalAt p fi) fi) + oddParams.length
+      hotCostAt (mergeJumpAt (runLocalAt q fi) fi) fi <
+        hotCostAt (mergeJumpAt (runLocalAt p fi) fi) fi + oddParams.length + 1
 
-/-- The first function outside `doneFns` with an odd-entry versioning site
-(`findVersionOddFuncSiteIn`) whose version simplifies its fast copy (`versionOddFuncSimplifies`). -/
+/-- The first function outside `doneFns` (hot-reachable functions first) with an odd-entry
+versioning site (`findVersionOddFuncSiteIn`) whose version simplifies its fast copy
+(`versionOddFuncSimplifies`). -/
 def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × List Lir.VReg) :=
-  (List.range p.funcs.size).findSome? fun fi =>
+  (hotFuncOrder p.funcs).findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none

@@ -148,30 +148,41 @@ def checkLoopAvail (F : Func) (h : Label) (nodes leafExits : List Label)
               else true
     | _, _ => false
 
-/-- Untrusted helper to compute a valid `availMap` for `(nodes, leafExits)` in one forward pass. -/
+/-- Untrusted helper to compute a valid `availMap` for `(nodes, leafExits)` via bounded fixed-point
+iteration (supporting both forward and backward non-header intra-loop edges). -/
 def computeLoopAvail (F : Func) (h : Label) (nodes leafExits : List Label) : Array Src.NatSet :=
   let n := F.blocks.size
   let init : Array (Option Src.NatSet) := (Array.replicate n none).set! h
     (some (Src.NatSet.ofList ((F.blocks[h]?.map (·.params)).getD [])))
   let meetSet (a b : Src.NatSet) : Src.NatSet :=
     a.toList.foldl (init := .leaf) fun acc (x, _) => if b.contains x then acc.insert x else acc
-  let addEdge (acc : Array (Option Src.NatSet)) (avSrc : Src.NatSet) (tgt : Label) :
-      Array (Option Src.NatSet) :=
+  let addEdge (acc : Array (Option Src.NatSet)) (changed : Bool) (avSrc : Src.NatSet) (tgt : Label) :
+      Array (Option Src.NatSet) × Bool :=
     if tgt < acc.size then
       let params := (F.blocks[tgt]?.map (·.params)).getD []
       let avIn := params.foldl (fun s x => s.insert x) avSrc
       match acc[tgt]! with
-      | none => acc.set! tgt (some avIn)
-      | some old => acc.set! tgt (some (meetSet old avIn))
-    else acc
-  let propagated := nodes.foldl (init := init) fun acc b =>
-    match acc[b]?, F.blocks[b]? with
-    | some (some av0), some blk =>
-        let av1 := blk.body.foldl (init := av0) fun a s => s.defs.foldl (fun m x => m.insert x) a
-        let av2 := blk.term.defs.foldl (fun m x => m.insert x) av1
-        blk.term.edges.foldl (init := acc) fun a e =>
-          if e.target == h then a else addEdge a av2 e.target
-    | _, _ => acc
+      | none => (acc.set! tgt (some avIn), true)
+      | some old =>
+          let m := meetSet old avIn
+          if m.toList == old.toList then (acc, changed)
+          else (acc.set! tgt (some m), true)
+    else (acc, changed)
+  let stepPass (acc0 : Array (Option Src.NatSet)) : Array (Option Src.NatSet) × Bool :=
+    nodes.foldl (init := (acc0, false)) fun (acc, ch) b =>
+      match acc[b]?, F.blocks[b]? with
+      | some (some av0), some blk =>
+          let av1 := blk.body.foldl (init := av0) fun a s => s.defs.foldl (fun m x => m.insert x) a
+          let av2 := blk.term.defs.foldl (fun m x => m.insert x) av1
+          blk.term.edges.foldl (init := (acc, ch)) fun (a, c) e =>
+            if e.target == h then (a, c) else addEdge a c av2 e.target
+      | _, _ => (acc, ch)
+  let rec go : Nat → Array (Option Src.NatSet) → Array (Option Src.NatSet)
+    | 0, acc => acc
+    | fuel + 1, acc =>
+        let (acc', ch) := stepPass acc
+        if ch then go fuel acc' else acc'
+  let propagated := go (nodes.length + 1) init
   let nodeSet := Src.NatSet.ofList nodes
   let outsideTargetsLeaf (b : Label) : Bool :=
     (List.range n).any fun u =>
@@ -213,15 +224,15 @@ def loopCloneOk (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Labe
   -- Every leaf exit truly has no outgoing CFG edges
   leafExits.all (fun b =>
     match F.blocks[b]? with | some blk => blk.term.edges.isEmpty | none => false) &&
-  -- All edges from `nodes` are either back-edges to `h`, strictly forward inside `nodes`,
-  -- to `leafExits`, or to `nonLeafExits`
+  -- All edges from `nodes` are either back-edges to `h`, intra-loop edges within `nodes`,
+  -- strictly forward edges to `leafExits`, or edges to `nonLeafExits`
   nodes.all (fun b =>
     match F.blocks[b]? with
     | none => false
     | some blk =>
         blk.term.edges.all fun e =>
           e.target == h ||
-          (nodeSet.contains e.target && decide (b < e.target)) ||
+          nodeSet.contains e.target ||
           (leafSet.contains e.target && decide (b < e.target)) ||
           nonLeafSet.contains e.target) &&
   -- Outside blocks: only enter `nodes` at `h`, and non-leaf outside blocks never use `clonedDefs`
@@ -624,69 +635,88 @@ def fastBackStaySet (F : Func) (h : Label) (nodes : List Label)
     a.toList.foldl (init := .leaf) fun acc (x, pa) =>
       let p := pa.join (b.getD x .unknown)
       if p == .unknown then acc else acc.insert x p
-  let propEdge (inMaps : Src.NatMap (Src.NatMap LoopParity)) (inSeen : Src.NatSet)
+  let propEdge (inMaps : Src.NatMap (Src.NatMap LoopParity)) (inSeen : Src.NatSet) (changed : Bool)
       (e : Edge) (pmEdge : Src.NatMap LoopParity) :
-      Src.NatMap (Src.NatMap LoopParity) × Src.NatSet :=
+      Src.NatMap (Src.NatMap LoopParity) × Src.NatSet × Bool :=
     if e.target != h && nodeSet.contains e.target then
       match F.blocks[e.target]? with
-      | none => (inMaps, inSeen)
+      | none => (inMaps, inSeen, changed)
       | some tBlk =>
           let pVals := e.args.map (loopArgParity pmEdge)
           let pmTgt := (tBlk.params.zip pVals).foldl (init := pmEdge) fun m (p, pv) =>
             m.insert p pv
           if inSeen.contains e.target then
-            (inMaps.insert e.target (meetMap (inMaps.getD e.target .leaf) pmTgt), inSeen)
+            let old := inMaps.getD e.target .leaf
+            let m := meetMap old pmTgt
+            if m.toList == old.toList then (inMaps, inSeen, changed)
+            else (inMaps.insert e.target m, inSeen, true)
           else
-            (inMaps.insert e.target pmTgt, inSeen.insert e.target)
-    else (inMaps, inSeen)
+            (inMaps.insert e.target pmTgt, inSeen.insert e.target, true)
+    else (inMaps, inSeen, changed)
   let initMaps : Src.NatMap (Src.NatMap LoopParity) := (Src.NatMap.leaf).insert h pmH
   let initSeen : Src.NatSet := Src.NatSet.insert .leaf h
-  let (_, _, stay) := nodes.foldl (init := (initMaps, initSeen, (.leaf : Src.NatSet)))
-    fun (inMaps, inSeen, stay) u =>
-      if !inSeen.contains u then (inMaps, inSeen, stay)
-      else match F.blocks[u]? with
-      | none => (inMaps, inSeen, stay)
-      | some blk =>
-          let pm0 := inMaps.getD u .leaf
-          let (pm1, ap) := blk.body.toList.foldl
-            (init := (pm0, (Src.NatMap.leaf : Src.NatMap (VReg × VReg))))
-            fun (pm, apAcc) s =>
-              let ap' := match s with
-                | .assign x (.bin .and .w64 (.v r1) (.v r2)) => apAcc.insert x (r1, r2)
-                | _ => apAcc
-              (stepLoopStmtParity pm s, ap')
-          match blk.term with
-          | .jump e =>
-              if e.target == h then
-                let allOdd := testParamIdxs.all fun idx =>
-                  match e.args[idx]? with
-                  | some a => loopArgParity pm1 a == .odd
-                  | none => false
-                (inMaps, inSeen, if allOdd then Src.NatSet.insert stay u else stay)
-              else
-                let (m', s') := propEdge inMaps inSeen e pm1
-                (m', s', stay)
-          | .br c w a b t f =>
-              let outs : List (Edge × Src.NatMap LoopParity) :=
-                match loopEvalBrParity pm1 c w a b with
-                | some true => [(t, loopRefineBr pm1 ap c w a b true)]
-                | some false => [(f, loopRefineBr pm1 ap c w a b false)]
-                | none =>
-                    [(t, loopRefineBr pm1 ap c w a b true),
-                     (f, loopRefineBr pm1 ap c w a b false)]
-              let (m', s') := outs.foldl (init := (inMaps, inSeen))
-                fun (mAcc, sAcc) (e, pmE) => propEdge mAcc sAcc e pmE
-              (m', s', stay)
-          | .brOvf o x a b ok ovf =>
-              let px := match o with
-                | .addC | .subB => (loopArgParity pm1 a).xor (loopArgParity pm1 b)
-                | .mulOvf => (loopArgParity pm1 a).mul (loopArgParity pm1 b)
-              let pm2 := pm1.insert x px
-              let (m1, s1) := propEdge inMaps inSeen ok pm2
-              let (m2, s2) := propEdge m1 s1 ovf pm2
-              (m2, s2, stay)
-          | _ => (inMaps, inSeen, stay)
-  stay
+  let stepPass (inMaps0 : Src.NatMap (Src.NatMap LoopParity)) (inSeen0 : Src.NatSet) :
+      Src.NatMap (Src.NatMap LoopParity) × Src.NatSet × Bool :=
+    nodes.foldl (init := (inMaps0, inSeen0, false))
+      fun (inMaps, inSeen, ch) u =>
+        if !inSeen.contains u then (inMaps, inSeen, ch)
+        else match F.blocks[u]? with
+        | none => (inMaps, inSeen, ch)
+        | some blk =>
+            let pm0 := inMaps.getD u .leaf
+            let (pm1, ap) := blk.body.toList.foldl
+              (init := (pm0, (Src.NatMap.leaf : Src.NatMap (VReg × VReg))))
+              fun (pm, apAcc) s =>
+                let ap' := match s with
+                  | .assign x (.bin .and .w64 (.v r1) (.v r2)) => apAcc.insert x (r1, r2)
+                  | _ => apAcc
+                (stepLoopStmtParity pm s, ap')
+            match blk.term with
+            | .jump e =>
+                if e.target == h then (inMaps, inSeen, ch)
+                else propEdge inMaps inSeen ch e pm1
+            | .br c w a b t f =>
+                let outs : List (Edge × Src.NatMap LoopParity) :=
+                  match loopEvalBrParity pm1 c w a b with
+                  | some true => [(t, loopRefineBr pm1 ap c w a b true)]
+                  | some false => [(f, loopRefineBr pm1 ap c w a b false)]
+                  | none =>
+                      [(t, loopRefineBr pm1 ap c w a b true),
+                       (f, loopRefineBr pm1 ap c w a b false)]
+                outs.foldl (init := (inMaps, inSeen, ch))
+                  fun (mAcc, sAcc, cAcc) (e, pmE) => propEdge mAcc sAcc cAcc e pmE
+            | .brOvf o x a b ok ovf =>
+                let px := match o with
+                  | .addC | .subB => (loopArgParity pm1 a).xor (loopArgParity pm1 b)
+                  | .mulOvf => (loopArgParity pm1 a).mul (loopArgParity pm1 b)
+                let pm2 := pm1.insert x px
+                let (m1, s1, c1) := propEdge inMaps inSeen ch ok pm2
+                propEdge m1 s1 c1 ovf pm2
+            | _ => (inMaps, inSeen, ch)
+  let rec fixPass : Nat → Src.NatMap (Src.NatMap LoopParity) → Src.NatSet →
+      Src.NatMap (Src.NatMap LoopParity) × Src.NatSet
+    | 0, m, s => (m, s)
+    | fuel + 1, m, s =>
+        let (m', s', ch) := stepPass m s
+        if ch then fixPass fuel m' s' else (m', s')
+  let (finalMaps, finalSeen) := fixPass (nodes.length + 1) initMaps initSeen
+  nodes.foldl (init := (.leaf : Src.NatSet)) fun stay u =>
+    if !finalSeen.contains u then stay
+    else match F.blocks[u]? with
+    | none => stay
+    | some blk =>
+        match blk.term with
+        | .jump e =>
+            if e.target == h then
+              let pm0 := finalMaps.getD u .leaf
+              let pm1 := blk.body.toList.foldl stepLoopStmtParity pm0
+              let allOdd := testParamIdxs.all fun idx =>
+                match e.args[idx]? with
+                | some a => loopArgParity pm1 a == .odd
+                | none => false
+              if allOdd then Src.NatSet.insert stay u else stay
+            else stay
+        | _ => stay
 
 /-- Build the odd-fixnum versioned function for loop `(h, nodes)`.
 Layout:
@@ -1148,7 +1178,7 @@ private def funcParamNeedsOddVersion (F : Func) (p : VReg) : Bool :=
 /-- Find an eligible function `F` and its odd-scalar parameters for entry-level odd versioning. -/
 def findVersionOddFuncSite (F : Func) : Option (List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 250 || funcWeightedBlockCount F > 100 ||
+  if n ≤ 1 || n > 600 || funcWeightedBlockCount F > 160 || funcHotBlockCount F > 100 ||
      F.params.isEmpty || F.params.length > 6 then none
   else
     let oddParams := (F.params.filter (funcParamNeedsOddVersion F)).eraseDups
@@ -1219,7 +1249,7 @@ Tests ALL header parameters and function parameters involved in scalar tag check
 inside the loop! -/
 def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 360 || funcWeightedBlockCount F > 180 then none
+  if n ≤ 1 || n > 800 || funcWeightedBlockCount F > 240 || funcHotBlockCount F > 180 then none
   else
     -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
@@ -1252,7 +1282,8 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
 (including tight array and limb loops containing `.store`). -/
 def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 400 then none
+  let w := funcWeightedBlockCount F
+  if n ≤ 1 || n > 1200 || w > 400 then none
   else
     -- Prefer innermost hot loops (descending header index)
     (List.range n).reverse.findSome? fun h =>
@@ -1276,17 +1307,24 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
                       | .store _ m _ => m.index.isSome
                       | _ => false
                   | none => false
+                let activeNodes := nodes.foldl (init := 0) fun acc b =>
+                  match F.blocks[b]? with
+                  | some blk =>
+                      if blk.body.isEmpty && (match blk.term with | .jump _ => true | _ => false) then acc
+                      else acc + 1
+                  | none => acc
                 let isTight :=
-                  nodes.length ≤ 3 && (loopStmts ≤ 14 || (hasIndexedStore && loopStmts ≤ 20))
+                  activeNodes ≤ 4 && nodes.length ≤ 12 &&
+                    (loopStmts ≤ 14 || (hasIndexedStore && loopStmts ≤ 20))
                 let maxStmts := if hasIndexedStore then 20 else 18
-                if hasCall || nodes.length > 6 || loopStmts > maxStmts ||
-                   (!isTight && n > 180) then none
+                if hasCall || activeNodes > 6 || nodes.length > 12 || loopStmts > maxStmts ||
+                   (!isTight && w > 180) then none
                 else
-                  let U := if isTight || (nodes.length ≤ 5 && loopStmts ≤ 12) then 4 else 2
+                  let U := if isTight || (activeNodes ≤ 5 && loopStmts ≤ 12) then 4 else 2
                   let extra := nonLeafExits.length +
                     (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
-                  let maxN := if isTight then 450 else 200
-                  if n + extra > maxN then none
+                  let maxW := if isTight then 450 else 200
+                  if w + extra > maxW || n + extra > 1400 then none
                   else
                     let off := nextFreshVReg F
                     let availMap := computeLoopAvail F h nodes leafExits
