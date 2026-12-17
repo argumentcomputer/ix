@@ -286,6 +286,140 @@ theorem checkAxiomClosure_eq_walk (p : Program) (thm : CId) :
   rw [axiomWalkS_eq p _ [thm] [] _ _ (fun _ => rfl)
     (fun x => by rw [addCounts_getD]; exact Nat.zero_add _)]
 
+/-- Per-program cache of `declRefs` results indexed by `CId`: `none` means not yet computed,
+`some r` records `declRefs d = r` for `p.decl? c = some d`. -/
+abbrev RefsCache := Array (Option (Option (List CId)))
+
+namespace RefsCache
+
+/-- Empty `declRefs` cache sized to `p.size`. -/
+def empty (p : Program) : RefsCache :=
+  Array.replicate p.size none
+
+/-- Record `r` at slot `c` of `cache` when `c < cache.size`. -/
+def put (cache : RefsCache) (c : CId) (r : Option (List CId)) : RefsCache :=
+  if h : c < cache.size then cache.set c (some r) h else cache
+
+/-- Look up `declRefs d` for constant `c` in `cache`, computing and storing it on a miss. -/
+def getOrCompute (cache : RefsCache) (c : CId) (d : Decl) :
+    Option (List CId) × RefsCache :=
+  match cache[c]? with
+  | some (some r) => (r, cache)
+  | _ =>
+    let r := declRefs d
+    (r, cache.put c r)
+
+end RefsCache
+
+/-- Invariant of a `RefsCache` for `p`: every populated slot `c` equals `declRefs` of
+`p.decl? c`. -/
+def RefsCacheOk (p : Program) (cache : RefsCache) : Prop :=
+  ∀ c r, cache[c]? = some (some r) → ∃ d, p.decl? c = some d ∧ declRefs d = r
+
+theorem RefsCacheOk.empty (p : Program) : RefsCacheOk p (RefsCache.empty p) := by
+  intro c r h
+  unfold RefsCache.empty at h
+  by_cases hc : c < p.size <;> simp [hc] at h
+
+theorem RefsCacheOk.put {p : Program} {cache : RefsCache} (hok : RefsCacheOk p cache)
+    {c : CId} {d : Decl} (hd : p.decl? c = some d) :
+    RefsCacheOk p (cache.put c (declRefs d)) := by
+  intro k r hk
+  unfold RefsCache.put at hk
+  split at hk
+  · next hlt =>
+    by_cases hck : c = k
+    · subst hck
+      rw [Array.getElem?_set_self hlt] at hk
+      cases hk
+      exact ⟨d, hd, rfl⟩
+    · rw [Array.getElem?_set_ne hlt hck] at hk
+      exact hok k r hk
+  · exact hok k r hk
+
+theorem RefsCache.getOrCompute_spec {p : Program} {cache : RefsCache}
+    (hok : RefsCacheOk p cache) {c : CId} {d : Decl} (hd : p.decl? c = some d) :
+    (cache.getOrCompute c d).1 = declRefs d ∧
+      RefsCacheOk p (cache.getOrCompute c d).2 := by
+  unfold RefsCache.getOrCompute
+  cases hget : cache[c]? with
+  | none => exact ⟨rfl, RefsCacheOk.put hok hd⟩
+  | some slot =>
+    cases slot with
+    | none => exact ⟨rfl, RefsCacheOk.put hok hd⟩
+    | some r =>
+      obtain ⟨d', hd', hr⟩ := hok c r hget
+      rw [hd] at hd'
+      cases hd'
+      exact ⟨hr.symm, hok⟩
+
+/-- `axiomWalkS` threading a per-program `RefsCache` so `declRefs` is computed at most once per
+constant across multiple axiom-closure checks on `p`. Produces the exact result of `axiomWalkS`
+(`axiomWalkC_eq`). -/
+def axiomWalkC (p : Program) :
+    RefsCache → Nat → List CId → NatMap Nat → NatSet → Except (CId × String) Unit × RefsCache
+  | cache, 0, c :: _, _, _ => (.error (c, "beyond the walk's step budget"), cache)
+  | cache, _, [], _, _ => (.ok (), cache)
+  | cache, fuel + 1, c :: todo, T, S =>
+    let T := T.insert c (T.getD c 0 - 1)
+    if S.contains c then
+      axiomWalkC p cache fuel todo T S
+    else
+      match p.decl? c with
+      | none => (.error (c, "not a constant of the program"), cache)
+      | some d =>
+        if !declAxiomOk p c d then (.error (c, declAxiomRefusal p c), cache)
+        else
+          let (refs?, cache) := cache.getOrCompute c d
+          match refs? with
+          | none => (.error (c, declRefsRefusal d), cache)
+          | some refs =>
+            let newRefs := refs.filter (fun r => !S.contains r && T.getD r 0 == 0)
+            axiomWalkC p cache fuel (newRefs ++ todo) (addCounts T newRefs) (S.insert c)
+
+theorem axiomWalkC_eq (p : Program) :
+    ∀ (cache : RefsCache) (fuel : Nat) (todo : List CId) (T : NatMap Nat) (S : NatSet),
+      RefsCacheOk p cache →
+      (axiomWalkC p cache fuel todo T S).1 = axiomWalkS p fuel todo T S ∧
+        RefsCacheOk p (axiomWalkC p cache fuel todo T S).2
+  | cache, 0, [], _, _, hcache => ⟨rfl, hcache⟩
+  | cache, 0, _ :: _, _, _, hcache => ⟨rfl, hcache⟩
+  | cache, _ + 1, [], _, _, hcache => ⟨rfl, hcache⟩
+  | cache, fuel + 1, c :: todo, T, S, hcache => by
+    unfold axiomWalkC axiomWalkS
+    dsimp only
+    split
+    · exact axiomWalkC_eq p cache fuel todo _ S hcache
+    · cases hd : p.decl? c with
+      | none => exact ⟨rfl, hcache⟩
+      | some d =>
+        dsimp only
+        split
+        · exact ⟨rfl, hcache⟩
+        · have hspec := RefsCache.getOrCompute_spec hcache hd
+          generalize hgc : cache.getOrCompute c d = pair at hspec ⊢
+          obtain ⟨refs?, cache'⟩ := pair
+          dsimp only at hspec ⊢
+          rw [hspec.1]
+          cases declRefs d with
+          | none => exact ⟨rfl, hspec.2⟩
+          | some refs =>
+            exact axiomWalkC_eq p cache' fuel _ _ _ hspec.2
+
+/-- Cached `checkAxiomClosure` threading a per-program `RefsCache`. -/
+def checkAxiomClosureC (p : Program) (cache : RefsCache) (thm : CId) :
+    Except String Unit × RefsCache :=
+  let (res, cache') := axiomWalkC p cache (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf
+  (res.mapError (axiomClosureMessage p), cache')
+
+theorem checkAxiomClosureC_eq (p : Program) (cache : RefsCache) (thm : CId)
+    (hcache : RefsCacheOk p cache) :
+    (checkAxiomClosureC p cache thm).1 = checkAxiomClosure p thm ∧
+      RefsCacheOk p (checkAxiomClosureC p cache thm).2 := by
+  unfold checkAxiomClosureC checkAxiomClosure
+  have h := axiomWalkC_eq p cache (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf hcache
+  exact ⟨congrArg (Except.mapError (axiomClosureMessage p)) h.1, h.2⟩
+
 /-- A constant in `p` is within bounds, was not read only by its statement
 (`Program.byStatement`), and, if an axiom, is a standard Lean axiom. -/
 def AxiomDeclOk (p : Program) (c : CId) : Prop :=
@@ -1217,6 +1351,79 @@ def checkEqn (p : Program) (f thm : CId) : Except String Resolve := do
   let body ← equationBody p tf vf rhs fBinders binders
   return .eqn thm body
 
+/-- Cached `checkEqn` threading a per-program `RefsCache` into `checkAxiomClosureC`. -/
+def checkEqnC (p : Program) (cache : RefsCache) (f thm : CId) :
+    Except String Resolve × RefsCache :=
+  match safeDefn? p f with
+  | none => (.error "eqn: the subject is not a safe definition", cache)
+  | some (n, tf, vf) =>
+    match p.decl? thm with
+    | some (.thm .safe n' tθ _vθ) =>
+      if p.byStatement.contains thm then
+        (.error "eqn: the equation was read by its statement; its proof is not in the program", cache)
+      else if !(tf.nodesLe maxTermNodes && vf.nodesLe maxBodyNodes && tθ.nodesLe maxTermNodes) then
+        (.error "eqn: term exceeds node budget", cache)
+      else
+        let (axRes, cache') := checkAxiomClosureC p cache thm
+        let res : Except String Resolve := do
+          axRes
+          unless n == n' do throw "eqn: universe parameter counts differ"
+          let (binders, body) := tθ.pis
+          let some (b, lhs, rhs) := eqApp? p body
+            | throw "eqn: the theorem is not a Π-telescope over Eq"
+          let k := binders.length
+          let expectedLhs := Term.mkApps (.const f (paramUnivs n))
+            ((boundVars k).map (·, Mode.strict, Rel.rel))
+          unless lhs.eqv expectedLhs do
+            throw "eqn: the left-hand side is not f applied to the bound variables in order"
+          if rhs.eqv expectedLhs then
+            throw "eqn: trivial self-cyclic equation (right-hand side equals left-hand side)"
+          if rhs.mentions f && (uncondCalls p k maxTermNodes 0 rhs).contains f then
+            throw "eqn: non-reducing self-cyclic equation (right-hand side unconditionally calls subject)"
+          let some (fBinders, fBody) := peelPis k tf
+            | throw "eqn: the subject's type has fewer binders than the equation"
+          unless (fBinders.zip binders).all (fun ((_, a), (_, a')) => domainEqv p a a') do
+            throw "eqn: binder domains differ from the subject's type"
+          unless domainEqv p fBody b do
+            throw "eqn: the equation's type differs from the subject's result"
+          let body ← equationBody p tf vf rhs fBinders binders
+          return .eqn thm body
+        (res, cache')
+    | _ => (.error "eqn: the equation is not a safe theorem", cache)
+
+theorem checkEqnC_eq (p : Program) (cache : RefsCache) (f thm : CId)
+    (hcache : RefsCacheOk p cache) :
+    (checkEqnC p cache f thm).1 = checkEqn p f thm ∧
+      RefsCacheOk p (checkEqnC p cache f thm).2 := by
+  unfold checkEqnC checkEqn
+  cases safeDefn? p f with
+  | none => exact ⟨rfl, hcache⟩
+  | some s =>
+    obtain ⟨n, tf, vf⟩ := s
+    cases p.decl? thm with
+    | none => exact ⟨rfl, hcache⟩
+    | some d =>
+      cases d with
+      | thm sf n' tθ vθ =>
+        cases sf with
+        | safe =>
+          dsimp only
+          by_cases hbs : p.byStatement.contains thm = true
+          · simp [hbs, hcache, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+          · simp only [hbs, Bool.false_eq_true, ↓reduceIte, pure, Except.pure, bind, Except.bind]
+            by_cases hnd : (tf.nodesLe maxTermNodes && vf.nodesLe maxBodyNodes &&
+                tθ.nodesLe maxTermNodes) = true
+            · simp only [hnd, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+              have hax := checkAxiomClosureC_eq p cache thm hcache
+              generalize hpair : checkAxiomClosureC p cache thm = pair at hax ⊢
+              obtain ⟨axRes, cache'⟩ := pair
+              dsimp only at hax ⊢
+              rw [hax.1]
+              exact ⟨rfl, hax.2⟩
+            · simp [hnd, hcache, throw, throwThe, MonadExceptOf.throw]
+        | unsaf | part => exact ⟨rfl, hcache⟩
+      | _ => exact ⟨rfl, hcache⟩
+
 /-! ## `csimp` -/
 
 /-- Check `csimp f g thm`: `thm : @f = @g` exactly. The target's own
@@ -1242,6 +1449,68 @@ def checkCsimp (p : Program) (f g thm : CId) : Except String Resolve := do
     if g' == g then return .csimp g vs thm
     else throw "csimp: the right side is not @g"
   | _ => throw "csimp: the right side is not a constant"
+
+/-- Cached `checkCsimp` threading a per-program `RefsCache` into `checkAxiomClosureC`. -/
+def checkCsimpC (p : Program) (cache : RefsCache) (f g thm : CId) :
+    Except String Resolve × RefsCache :=
+  match safeDefn? p f with
+  | none => (.error "csimp: the subject is not a safe definition", cache)
+  | some (n, tf, _vf) =>
+    match p.decl? thm with
+    | some (.thm .safe n' tθ _vθ) =>
+      if p.byStatement.contains thm then
+        (.error "csimp: the theorem was read by its statement; its proof is not in the program", cache)
+      else if !(tf.nodesLe maxTermNodes && tθ.nodesLe maxTermNodes) then
+        (.error "csimp: term exceeds node budget", cache)
+      else
+        let (axRes, cache') := checkAxiomClosureC p cache thm
+        let res : Except String Resolve := do
+          axRes
+          unless n == n' do throw "csimp: universe parameter counts differ"
+          unless g != f do throw "csimp: the target is the subject"
+          let some (ty, lhs, rhs) := eqApp? p tθ
+            | throw "csimp: the theorem is not an equation between constants"
+          unless ty.eqv tf do throw "csimp: the equation's type is not the subject's type"
+          unless lhs.eqv (.const f (paramUnivs n)) do throw "csimp: the left side is not @f"
+          match rhs with
+          | .const g' vs =>
+            if g' == g then return .csimp g vs thm
+            else throw "csimp: the right side is not @g"
+          | _ => throw "csimp: the right side is not a constant"
+        (res, cache')
+    | _ => (.error "csimp: the theorem is not a safe theorem", cache)
+
+theorem checkCsimpC_eq (p : Program) (cache : RefsCache) (f g thm : CId)
+    (hcache : RefsCacheOk p cache) :
+    (checkCsimpC p cache f g thm).1 = checkCsimp p f g thm ∧
+      RefsCacheOk p (checkCsimpC p cache f g thm).2 := by
+  unfold checkCsimpC checkCsimp
+  cases safeDefn? p f with
+  | none => exact ⟨rfl, hcache⟩
+  | some s =>
+    obtain ⟨n, tf, vf⟩ := s
+    cases p.decl? thm with
+    | none => exact ⟨rfl, hcache⟩
+    | some d =>
+      cases d with
+      | thm sf n' tθ vθ =>
+        cases sf with
+        | safe =>
+          dsimp only
+          by_cases hbs : p.byStatement.contains thm = true
+          · simp [hbs, hcache, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+          · simp only [hbs, Bool.false_eq_true, ↓reduceIte, pure, Except.pure, bind, Except.bind]
+            by_cases hnd : (tf.nodesLe maxTermNodes && tθ.nodesLe maxTermNodes) = true
+            · simp only [hnd, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+              have hax := checkAxiomClosureC_eq p cache thm hcache
+              generalize hpair : checkAxiomClosureC p cache thm = pair at hax ⊢
+              obtain ⟨axRes, cache'⟩ := pair
+              dsimp only at hax ⊢
+              rw [hax.1]
+              exact ⟨rfl, hax.2⟩
+            · simp [hnd, hcache, throw, throwThe, MonadExceptOf.throw]
+        | unsaf | part => exact ⟨rfl, hcache⟩
+      | _ => exact ⟨rfl, hcache⟩
 
 /-- Follow `csimp` redirects from `cur` for at most `fuel` steps; `false` if
 the chain revisits `start` or runs out (structural on the fuel). -/

@@ -89,14 +89,66 @@ def entryOf (cfg : Config) (p : Program) (f : CId) : Entry → Except String Res
   | .eqn thm => checkEqn p f thm
   | .case => checkCase p f
 
-/-- The `resolve` column (structural on the certificate's list). -/
-def resolveOfCert (cfg : Config) (p : Program) :
+/-- Cached `entryOf` threading a per-program `RefsCache` into `.eqn` and `.csimp` checks. -/
+def entryOfC (cfg : Config) (p : Program) (cache : RefsCache) (f : CId) :
+    Entry → Except String Resolve × RefsCache
+  | .csimp g thm => checkCsimpC p cache f g thm
+  | .eqn thm => checkEqnC p cache f thm
+  | e => (entryOf cfg p f e, cache)
+
+theorem entryOfC_eq (cfg : Config) (p : Program) (cache : RefsCache) (f : CId) (e : Entry)
+    (hcache : RefsCacheOk p cache) :
+    (entryOfC cfg p cache f e).1 = entryOf cfg p f e ∧
+      RefsCacheOk p (entryOfC cfg p cache f e).2 := by
+  cases e with
+  | csimp g thm => exact checkCsimpC_eq p cache f g thm hcache
+  | eqn thm => exact checkEqnC_eq p cache f thm hcache
+  | prim _ | word _ _ _ | array _ _ | limb _ _ | case => exact ⟨rfl, hcache⟩
+
+/-- Reference (uncached) `resolve` column walk (structural on the certificate's list). -/
+def resolveOfCertSpec (cfg : Config) (p : Program) :
     List (CId × Entry) → NatMap Resolve → Except String (NatMap Resolve)
   | [], m => pure m
   | (f, e) :: rest, m =>
     match entryOf cfg p f e with
-    | .ok r => resolveOfCert cfg p rest (m.insert f r)
+    | .ok r => resolveOfCertSpec cfg p rest (m.insert f r)
     | .error msg => .error s!"table entry of constant {f}: {msg}"
+
+/-- Cached `resolve` column walk threading a per-program `RefsCache` (structural on the list). -/
+def resolveOfCertC (cfg : Config) (p : Program) :
+    RefsCache → List (CId × Entry) → NatMap Resolve → Except String (NatMap Resolve)
+  | _, [], m => pure m
+  | cache, (f, e) :: rest, m =>
+    let (res, cache') := entryOfC cfg p cache f e
+    match res with
+    | .ok r => resolveOfCertC cfg p cache' rest (m.insert f r)
+    | .error msg => .error s!"table entry of constant {f}: {msg}"
+
+theorem resolveOfCertC_eq (cfg : Config) (p : Program) :
+    ∀ (cache : RefsCache) (xs : List (CId × Entry)) (m : NatMap Resolve),
+      RefsCacheOk p cache →
+      resolveOfCertC cfg p cache xs m = resolveOfCertSpec cfg p xs m
+  | _, [], _, _ => rfl
+  | cache, (f, e) :: rest, m, hcache => by
+    unfold resolveOfCertC resolveOfCertSpec
+    have he := entryOfC_eq cfg p cache f e hcache
+    generalize hpair : entryOfC cfg p cache f e = pair at he ⊢
+    obtain ⟨res, cache'⟩ := pair
+    dsimp only at he ⊢
+    rw [he.1]
+    cases entryOf cfg p f e with
+    | error _ => rfl
+    | ok r => exact resolveOfCertC_eq cfg p cache' rest (m.insert f r) he.2
+
+/-- The `resolve` column (structural on the certificate's list, with a per-program `RefsCache`). -/
+def resolveOfCert (cfg : Config) (p : Program) (xs : List (CId × Entry))
+    (m : NatMap Resolve) : Except String (NatMap Resolve) :=
+  resolveOfCertC cfg p (RefsCache.empty p) xs m
+
+theorem resolveOfCert_eq_spec (cfg : Config) (p : Program) (xs : List (CId × Entry))
+    (m : NatMap Resolve) :
+    resolveOfCert cfg p xs m = resolveOfCertSpec cfg p xs m :=
+  resolveOfCertC_eq cfg p (RefsCache.empty p) xs m (RefsCacheOk.empty p)
 
 /-- The `recKind` column: each listed recursor's derived kind. -/
 def recKindOfCert (p : Program) : List CId → NatMap RecKind → Except String (NatMap RecKind)
@@ -200,13 +252,13 @@ private theorem natMap_get?_insert_self {α : Type} (m : NatMap α) (k : Nat) (x
     (m.insert k x).get? k = some x := by
   simp [natMap_get?_insert]
 
-theorem resolveOfCert_mem_ok {cfg : Config} {p : Program} :
+private theorem resolveOfCertSpec_mem_ok {cfg : Config} {p : Program} :
     ∀ (entries : List (CId × Entry)) (m res : NatMap Resolve),
-      resolveOfCert cfg p entries m = .ok res →
+      resolveOfCertSpec cfg p entries m = .ok res →
       ∀ f e, (f, e) ∈ entries → ∃ r, entryOf cfg p f e = .ok r
   | [], _, _, _, _, _, hmem => by cases hmem
   | (f₀, e₀) :: rest, m, res, h, f, e, hmem => by
-    unfold resolveOfCert at h
+    unfold resolveOfCertSpec at h
     cases he : entryOf cfg p f₀ e₀ with
     | error _ => rw [he] at h; cases h
     | ok r₀ =>
@@ -215,25 +267,32 @@ theorem resolveOfCert_mem_ok {cfg : Config} {p : Program} :
       rcases List.mem_cons.1 hmem with hhead | htail
       · cases hhead
         exact ⟨r₀, he⟩
-      · exact resolveOfCert_mem_ok rest (m.insert f₀ r₀) res h f e htail
+      · exact resolveOfCertSpec_mem_ok rest (m.insert f₀ r₀) res h f e htail
 
-theorem resolveOfCert_get?_ok {cfg : Config} {p : Program} :
+theorem resolveOfCert_mem_ok {cfg : Config} {p : Program}
+    (entries : List (CId × Entry)) (m res : NatMap Resolve)
+    (h : resolveOfCert cfg p entries m = .ok res) :
+    ∀ f e, (f, e) ∈ entries → ∃ r, entryOf cfg p f e = .ok r := by
+  rw [resolveOfCert_eq_spec] at h
+  exact resolveOfCertSpec_mem_ok entries m res h
+
+private theorem resolveOfCertSpec_get?_ok {cfg : Config} {p : Program} :
     ∀ (entries : List (CId × Entry)) (m res : NatMap Resolve),
-      resolveOfCert cfg p entries m = .ok res →
+      resolveOfCertSpec cfg p entries m = .ok res →
       ∀ c r, res.get? c = some r →
         m.get? c = some r ∨ ∃ e, (c, e) ∈ entries ∧ entryOf cfg p c e = .ok r
   | [], m, res, h, c, r, hget => by
-    unfold resolveOfCert at h
+    unfold resolveOfCertSpec at h
     cases h
     exact Or.inl hget
   | (f₀, e₀) :: rest, m, res, h, c, r, hget => by
-    unfold resolveOfCert at h
+    unfold resolveOfCertSpec at h
     cases he : entryOf cfg p f₀ e₀ with
     | error _ => rw [he] at h; cases h
     | ok r₀ =>
       rw [he] at h
       dsimp only at h
-      rcases resolveOfCert_get?_ok rest (m.insert f₀ r₀) res h c r hget with hm | ⟨e, hmem, he'⟩
+      rcases resolveOfCertSpec_get?_ok rest (m.insert f₀ r₀) res h c r hget with hm | ⟨e, hmem, he'⟩
       · rw [natMap_get?_insert] at hm
         by_cases hc : c = f₀
         · subst hc
@@ -243,6 +302,14 @@ theorem resolveOfCert_get?_ok {cfg : Config} {p : Program} :
         · simp only [hc, ↓reduceIte] at hm
           exact Or.inl hm
       · exact Or.inr ⟨e, List.mem_cons_of_mem _ hmem, he'⟩
+
+theorem resolveOfCert_get?_ok {cfg : Config} {p : Program}
+    (entries : List (CId × Entry)) (m res : NatMap Resolve)
+    (h : resolveOfCert cfg p entries m = .ok res) :
+    ∀ c r, res.get? c = some r →
+      m.get? c = some r ∨ ∃ e, (c, e) ∈ entries ∧ entryOf cfg p c e = .ok r := by
+  rw [resolveOfCert_eq_spec] at h
+  exact resolveOfCertSpec_get?_ok entries m res h
 
 theorem recKindOfCert_preserves {p : Program} :
     ∀ (rs : List CId) (m res : NatMap RecKind) (c : CId) (rk : RecKind),

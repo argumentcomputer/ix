@@ -2020,17 +2020,25 @@ private theorem entryOf_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0
   | eqn thm => exact checkEqn_withTable p t0 f thm
   | case => rfl
 
-private theorem resolveOfCert_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table) :
+private theorem resolveOfCertSpec_withTable (cfg : Src.Table.Config) (p : Src.Program)
+    (t0 : Src.Table) :
     ∀ (xs : List (Src.CId × Src.Table.Entry)) (m : Src.NatMap Src.Resolve),
-      Src.Table.resolveOfCert cfg { p with table := t0 } xs m =
-        Src.Table.resolveOfCert cfg p xs m
+      Src.Table.resolveOfCertSpec cfg { p with table := t0 } xs m =
+        Src.Table.resolveOfCertSpec cfg p xs m
   | [], _ => rfl
   | (f, e) :: rest, m => by
-    unfold Src.Table.resolveOfCert
+    unfold Src.Table.resolveOfCertSpec
     rw [entryOf_withTable]
     cases Src.Table.entryOf cfg p f e with
     | error _ => rfl
-    | ok r => exact resolveOfCert_withTable cfg p t0 rest (m.insert f r)
+    | ok r => exact resolveOfCertSpec_withTable cfg p t0 rest (m.insert f r)
+
+private theorem resolveOfCert_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
+    (xs : List (Src.CId × Src.Table.Entry)) (m : Src.NatMap Src.Resolve) :
+    Src.Table.resolveOfCert cfg { p with table := t0 } xs m =
+      Src.Table.resolveOfCert cfg p xs m := by
+  rw [Src.Table.resolveOfCert_eq_spec, Src.Table.resolveOfCert_eq_spec]
+  exact resolveOfCertSpec_withTable cfg p t0 xs m
 
 private theorem csimpTargetsOk_withTable (p : Src.Program) (t0 : Src.Table)
     (resolve : Src.NatMap Src.Resolve) :
