@@ -78,17 +78,17 @@ arguments; proofs use `divWide64_fst`, `divWide64_snd` and `divWide64_spec`. -/
 Intended x86-64 lowering: `lzcnt` (or `bsr` with zero guard). -/
 @[inline] def clz64 (x : UInt64) : UInt64 := IxMP.Word.clz x
 
-/-- Derived runtime helper: compute `a * b + acc + carry` as `(lo, hi)` using only
-`mulWide64`, `addCarry64 _ _ false`, and raw 64-bit word additions (zero `Nat` arithmetic
-and zero intermediate `Prod` allocations under ANF shrinking). Since
-`(2^64 - 1)^2 + 2*(2^64 - 1) = 2^128 - 1 < 2^128`, the high word never overflows. -/
+/-- Derived runtime helper: compute `a * b + acc + carry` as `(lo, hi)` using raw 64-bit
+word operations (`IxMP.Word.mulWideLo/Hi`, `addCarryLo/Out`) with no `Bool` carry round-trips.
+Since `(2^64 - 1)^2 + 2*(2^64 - 1) = 2^128 - 1 < 2^128`, the high word never overflows. -/
 @[inline] def mulAddCarry64 (a b acc carry : UInt64) : UInt64 × UInt64 :=
-  let p := mulWide64 a b
-  let r1 := addCarry64 p.1 acc false
-  let r2 := addCarry64 r1.1 carry false
-  let c1 : UInt64 := if r1.2 then 1 else 0
-  let c2 : UInt64 := if r2.2 then 1 else 0
-  (r2.1, p.2 + c1 + c2)
+  let pLo := IxMP.Word.mulWideLo a b
+  let pHi := IxMP.Word.mulWideHi a b
+  let s1 := IxMP.Word.addCarryLo pLo acc 0
+  let c1 := IxMP.Word.addCarryOut pLo acc 0
+  let s2 := IxMP.Word.addCarryLo s1 carry 0
+  let c2 := IxMP.Word.addCarryOut s1 carry 0
+  (s2, pHi + c1 + c2)
 
 /-! ### Exact Algebraic Specifications -/
 
@@ -258,26 +258,23 @@ theorem mulAddCarry64_spec (a b acc carry : UInt64) :
     have hprod : a.toNat * b.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
       Nat.mul_le_mul (by omega) (by omega)
     omega
-  have hmul := mulWide64_spec a b
-  have hs1 := addCarry64_spec (mulWide64 a b).1 acc false
-  have hs2 := addCarry64_spec (addCarry64 (mulWide64 a b).1 acc false).1 carry false
-  have hf : false.toNat = 0 := rfl
-  rw [hf, Nat.add_zero] at hs1 hs2
+  have hmul := IxMP.Word.mulWide_spec a b
+  have hs1 := IxMP.Word.addCarry_spec (IxMP.Word.mulWideLo a b) acc 0
+  have hs2 := IxMP.Word.addCarry_spec (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) carry 0
+  have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
+  rw [hz, Nat.add_zero] at hs1 hs2
   have ⟨htot, hlt⟩ := mulAddCarry64_hi_lt hbound hmul hs1 hs2
-  have hc : ∀ x : Bool, (if x then (1 : UInt64) else 0).toNat = x.toNat := by
-    intro x; cases x <;> rfl
-  have hc1 := hc (addCarry64 (mulWide64 a b).1 acc false).2
-  have hc2 := hc (addCarry64 (addCarry64 (mulWide64 a b).1 acc false).1 carry false).2
   have hadd : ∀ (x y : UInt64), x.toNat + y.toNat < 2 ^ 64 → (x + y).toNat = x.toNat + y.toNat := by
     intro x y hxy
     rw [UInt64.toNat_add]
     exact Nat.mod_eq_of_lt hxy
-  have h1 := hadd (mulWide64 a b).2 (if (addCarry64 (mulWide64 a b).1 acc false).2 then 1 else 0)
-    (by rw [hc1]; exact Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hlt)
-  have h2 := hadd ((mulWide64 a b).2 + if (addCarry64 (mulWide64 a b).1 acc false).2 then 1 else 0)
-    (if (addCarry64 (addCarry64 (mulWide64 a b).1 acc false).1 carry false).2 then 1 else 0)
-    (by rw [h1, hc1, hc2]; exact hlt)
-  rw [h2, h1, hc1, hc2]
+  have h1 := hadd (IxMP.Word.mulWideHi a b) (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0)
+    (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hlt)
+  have h2 := hadd
+    (IxMP.Word.mulWideHi a b + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0)
+    (IxMP.Word.addCarryOut (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) carry 0)
+    (by rw [h1]; exact hlt)
+  rw [h2, h1]
   exact htot
 
 /-! ### The primitives as `Nat` formulas -/

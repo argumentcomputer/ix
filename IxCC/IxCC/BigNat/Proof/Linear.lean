@@ -168,7 +168,8 @@ theorem wf_add (a b : Array UInt64) : WF (add a b) :=
 
 theorem toNat_add (a b : Array UInt64) : toNat (add a b) = toNat a + toNat b := by
   unfold add
-  rw [toNat_normalize]
+  dsimp only
+  rw [toNat_normalize, show (0 : UInt64) = carryWord false from rfl, addLoopW_eq]
   let n := if a.size ≤ b.size then b.size else a.size
   have h := toNat_addLoop a b n 0 false (Array.mkEmpty (n + 1)) (Nat.zero_le _) (by simp)
   simp only [toNatPrefix_zero, toNat_mkEmpty, Bool.toNat_false, Nat.zero_mul, Nat.add_zero,
@@ -216,6 +217,7 @@ theorem toNat_subLoop (a b : Array UInt64) (n i : Nat) (borrow : Bool) (acc : Ar
 theorem wf_subRaw (a b : Array UInt64) : WF (subRaw a b) := by
   unfold subRaw
   dsimp only
+  rw [show (0 : UInt64) = carryWord false from rfl, subLoopW_eq]
   cases (subLoop a b (if a.size ≤ b.size then b.size else a.size) 0 false
     (Array.mkEmpty (if a.size ≤ b.size then b.size else a.size))).2
   · exact wf_normalize _
@@ -224,6 +226,7 @@ theorem wf_subRaw (a b : Array UInt64) : WF (subRaw a b) := by
 theorem toNat_subRaw (a b : Array UInt64) : toNat (subRaw a b) = toNat a - toNat b := by
   unfold subRaw
   dsimp only
+  rw [show (0 : UInt64) = carryWord false from rfl, subLoopW_eq]
   let n := if a.size ≤ b.size then b.size else a.size
   have ⟨hsz, heq⟩ := toNat_subLoop a b n 0 false (Array.mkEmpty n) (Nat.zero_le _) (by simp)
   rcases hloop : subLoop a b n 0 false (Array.mkEmpty n) with ⟨acc, borrow⟩
@@ -256,6 +259,7 @@ theorem wf_sub (a b : Array UInt64) : WF (sub a b) := by
 theorem toNat_sub {a b : Array UInt64} (ha : WF a) (hb : WF b) :
     toNat (sub a b) = toNat a - toNat b := by
   unfold sub
+  simp only [show (0 : UInt64) = carryWord false from rfl, subLoopW_eq]
   have hcmp := cmp_spec ha hb
   cases h : cmp a b
   · rw [h] at hcmp
@@ -1247,7 +1251,9 @@ theorem toNat_addAtInPlace (acc b : Array UInt64) (off : Nat) :
     have hz : b.size = 0 := eq_of_beq hb0
     have hto : toNat b = 0 := by rw [toNat, hz]; rfl
     rw [hto, Nat.zero_mul, Nat.add_zero]
-  · have h := toNat_addAtLoop (padZeros acc (off + b.size)) b off 0 b.size false
+  · dsimp only
+    rw [show (0 : UInt64) = carryWord false from rfl, addAtLoopW_eq]
+    have h := toNat_addAtLoop (padZeros acc (off + b.size)) b off 0 b.size false
       (by rw [size_padZeros]; omega)
     simp only [toNatPrefix_zero, Nat.zero_mul, Nat.add_zero, Nat.zero_add,
       Bool.toNat_false, toNat_padZeros] at h
@@ -1383,6 +1389,7 @@ theorem subAtInPlace_spec (acc b : Array UInt64) (off : Nat) :
     have hto : toNat b = 0 := by rw [toNat, hz]; rfl
     simp [hto]
   · dsimp only
+    rw [show (0 : UInt64) = carryWord false from rfl, subAtLoopW_eq]
     have hsz : (subAtLoop (padZeros acc (off + b.size)) b off 0 false b.size).1.size =
         (padZeros acc (off + b.size)).size := size_subAtLoop _ _ _ _ _ _
     have h := toNat_subAtLoop (padZeros acc (off + b.size)) b off 0 b.size false
@@ -1454,33 +1461,30 @@ theorem subMulCarry64_spec (a b q carry : UInt64) :
   have hq : q.toNat < 2 ^ 64 := uint64_toNat_lt q
   have hb : b.toNat < 2 ^ 64 := uint64_toNat_lt b
   have hcar : carry.toNat < 2 ^ 64 := uint64_toNat_lt carry
-  have hdiff : (subBorrow64 a (addCarry64 (mulWide64 q b).1 carry false).1 false).1.toNat < 2 ^ 64 :=
+  have hdiff : (IxMP.Word.subBorrowLo a (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo q b) carry 0) 0).toNat < 2 ^ 64 :=
     uint64_toNat_lt _
-  have hbound : (subBorrow64 a (addCarry64 (mulWide64 q b).1 carry false).1 false).1.toNat +
+  have hbound : (IxMP.Word.subBorrowLo a (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo q b) carry 0) 0).toNat +
       q.toNat * b.toNat + carry.toNat < 2 ^ 64 * 2 ^ 64 := by
     have hprod : q.toNat * b.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
       Nat.mul_le_mul (by omega) (by omega)
     omega
-  have hmul := mulWide64_spec q b
-  have hs1 := addCarry64_spec (mulWide64 q b).1 carry false
-  have hs2 := subBorrow64_spec a (addCarry64 (mulWide64 q b).1 carry false).1 false
-  have hf : false.toNat = 0 := rfl
-  rw [hf, Nat.add_zero] at hs1 hs2
+  have hmul := IxMP.Word.mulWide_spec q b
+  have hs1 := IxMP.Word.addCarry_spec (IxMP.Word.mulWideLo q b) carry 0
+  have hs2 := IxMP.Word.subBorrow_spec a (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo q b) carry 0) 0
+  have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
+  rw [hz, Nat.add_zero] at hs1 hs2
   have ⟨htot, hlt⟩ := subMulCarry64_hi_lt hbound hmul hs1 hs2
-  have hc : ∀ x : Bool, (if x then (1 : UInt64) else 0).toNat = x.toNat := by
-    intro x; cases x <;> rfl
-  have hc1 := hc (addCarry64 (mulWide64 q b).1 carry false).2
-  have hb2 := hc (subBorrow64 a (addCarry64 (mulWide64 q b).1 carry false).1 false).2
   have hadd : ∀ (x y : UInt64), x.toNat + y.toNat < 2 ^ 64 → (x + y).toNat = x.toNat + y.toNat := by
     intro x y hxy
     rw [UInt64.toNat_add]
     exact Nat.mod_eq_of_lt hxy
-  have h1 := hadd (mulWide64 q b).2 (if (addCarry64 (mulWide64 q b).1 carry false).2 then 1 else 0)
-    (by rw [hc1]; exact Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hlt)
-  have h2 := hadd ((mulWide64 q b).2 + if (addCarry64 (mulWide64 q b).1 carry false).2 then 1 else 0)
-    (if (subBorrow64 a (addCarry64 (mulWide64 q b).1 carry false).1 false).2 then 1 else 0)
-    (by rw [h1, hc1, hb2]; exact hlt)
-  rw [h2, h1, hc1, hb2]
+  have h1 := hadd (IxMP.Word.mulWideHi q b) (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo q b) carry 0)
+    (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hlt)
+  have h2 := hadd
+    (IxMP.Word.mulWideHi q b + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo q b) carry 0)
+    (IxMP.Word.subBorrowOut a (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo q b) carry 0) 0)
+    (by rw [h1]; exact hlt)
+  rw [h2, h1]
   exact htot
 
 theorem toNat_addMul1AtLoop (acc b : Array UInt64) (off i rem : Nat) (m carry : UInt64)

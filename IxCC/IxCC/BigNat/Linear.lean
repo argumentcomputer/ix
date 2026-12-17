@@ -79,10 +79,22 @@ def addLoop (a b : Array UInt64) (n i : Nat) (carry : Bool) (acc : Array UInt64)
     if carry then acc.push 1 else acc
 termination_by n - i
 
+/-- Word-carry variant of `addLoop` using raw `UInt64` carry words (`0` or `1`). -/
+def addLoopW (a b : Array UInt64) (n i : Nat) (carry : UInt64) (acc : Array UInt64) : Array UInt64 :=
+  if _h : i < n then
+    let x := getLimb a i
+    let y := getLimb b i
+    let lo := IxMP.Word.addCarryLo x y carry
+    let c' := IxMP.Word.addCarryOut x y carry
+    addLoopW a b n (i + 1) c' (acc.push lo)
+  else
+    if carry == 0 then acc else acc.push 1
+termination_by n - i
+
 /-- Multi-precision addition (`toNat (add a b) = toNat a + toNat b`, always `WF`). -/
 def add (a b : Array UInt64) : Array UInt64 :=
   let n := if a.size ≤ b.size then b.size else a.size
-  normalize (addLoop a b n 0 false (Array.mkEmpty (n + 1)))
+  normalize (addLoopW a b n 0 0 (Array.mkEmpty (n + 1)))
 
 /-! ### Truncating Subtraction (`subRaw`, `sub`) and Predecessor (`pred`) -/
 
@@ -96,10 +108,23 @@ def subLoop (a b : Array UInt64) (n i : Nat) (borrow : Bool) (acc : Array UInt64
     (acc, borrow)
 termination_by n - i
 
+/-- Word-borrow variant of `subLoop` using raw `UInt64` borrow words (`0` or `1`). -/
+def subLoopW (a b : Array UInt64) (n i : Nat) (borrow : UInt64) (acc : Array UInt64) :
+    Array UInt64 × Bool :=
+  if _h : i < n then
+    let x := getLimb a i
+    let y := getLimb b i
+    let lo := IxMP.Word.subBorrowLo x y borrow
+    let b' := IxMP.Word.subBorrowOut x y borrow
+    subLoopW a b n (i + 1) b' (acc.push lo)
+  else
+    (acc, borrow != 0)
+termination_by n - i
+
 /-- Unconditional truncating subtraction valid on arbitrary (even non-`WF`) limb arrays. -/
 def subRaw (a b : Array UInt64) : Array UInt64 :=
   let n := if a.size ≤ b.size then b.size else a.size
-  let (acc, borrow) := subLoop a b n 0 false (Array.mkEmpty n)
+  let (acc, borrow) := subLoopW a b n 0 0 (Array.mkEmpty n)
   if borrow then #[] else normalize acc
 
 /-- Truncating subtraction on canonical (`WF`) `BigNat`s, with zero-allocation fast
@@ -109,7 +134,7 @@ def sub (a b : Array UInt64) : Array UInt64 :=
   | .lt => #[]
   | .eq => #[]
   | .gt =>
-    let (acc, borrow) := subLoop a b a.size 0 false (Array.mkEmpty a.size)
+    let (acc, borrow) := subLoopW a b a.size 0 0 (Array.mkEmpty a.size)
     if borrow then #[] else normalize acc
 
 /-- In-place borrow chain for `pred` from limb `i`, for at most `rem` limbs (`@[unique] a`).
@@ -290,10 +315,54 @@ theorem size_addLoop_le (a b : Array UInt64) (n i : Nat) (carry : Bool) (acc : A
     simp only [Array.size_push] at this
     omega
 
+private theorem carryWord_decide_pos {w : UInt64} (h : w.toNat ≤ 1) :
+    carryWord (decide (0 < w)) = w := by
+  apply UInt64.toNat_inj.mp
+  unfold carryWord
+  have hd := decide_pos_toNat h
+  cases hdec : decide (0 < w)
+  · rw [hdec, Bool.toNat_false] at hd; exact hd
+  · rw [hdec, Bool.toNat_true] at hd; exact hd
+
+theorem addLoopW_eq (a b : Array UInt64) (n i : Nat) (c : Bool) (acc : Array UInt64) :
+    addLoopW a b n i (carryWord c) acc = addLoop a b n i c acc := by
+  induction hd : n - i generalizing i c acc with
+  | zero =>
+    have hge : ¬ i < n := by omega
+    unfold addLoopW addLoop carryWord
+    simp only [hge, ↓reduceDIte]
+    cases c <;> rfl
+  | succ d ih =>
+    have hlt : i < n := by omega
+    unfold addLoopW addLoop addCarry64
+    simp only [hlt, ↓reduceDIte]
+    have hih := ih (i + 1)
+      (decide (0 < IxMP.Word.addCarryOut (getLimb a i) (getLimb b i) (carryWord c)))
+      (acc.push (IxMP.Word.addCarryLo (getLimb a i) (getLimb b i) (carryWord c))) (by omega)
+    rwa [carryWord_decide_pos (IxMP.Word.addCarryOut_le_one _ _ _)] at hih
+
+theorem subLoopW_eq (a b : Array UInt64) (n i : Nat) (c : Bool) (acc : Array UInt64) :
+    subLoopW a b n i (carryWord c) acc = subLoop a b n i c acc := by
+  induction hd : n - i generalizing i c acc with
+  | zero =>
+    have hge : ¬ i < n := by omega
+    unfold subLoopW subLoop carryWord
+    simp only [hge, ↓reduceDIte]
+    cases c <;> rfl
+  | succ d ih =>
+    have hlt : i < n := by omega
+    unfold subLoopW subLoop subBorrow64
+    simp only [hlt, ↓reduceDIte]
+    have hih := ih (i + 1)
+      (decide (0 < IxMP.Word.subBorrowOut (getLimb a i) (getLimb b i) (carryWord c)))
+      (acc.push (IxMP.Word.subBorrowLo (getLimb a i) (getLimb b i) (carryWord c))) (by omega)
+    rwa [carryWord_decide_pos (IxMP.Word.subBorrowOut_le_one _ _ _)] at hih
+
 theorem size_add_le (a b : Array UInt64) :
     (add a b).size ≤ max a.size b.size + 1 := by
   unfold add
   dsimp only
+  rw [show (0 : UInt64) = carryWord false from rfl, addLoopW_eq]
   let n := if a.size ≤ b.size then b.size else a.size
   have h1 := size_normalize_le (addLoop a b n 0 false (Array.mkEmpty (n + 1)))
   have h2 := size_addLoop_le a b n 0 false (Array.mkEmpty (n + 1))
@@ -327,13 +396,36 @@ def addAtLoop (acc b : Array UInt64) (off i : Nat) (carry : Bool) : Nat → Arra
     let (lo, c') := addCarry64 (getLimb acc idx) (getLimb b i) carry
     addAtLoop (setLimb acc idx lo) b off (i + 1) c' rem
 
+/-- Word-carry variant of `addAtLoop` using raw `UInt64` carry words (`0` or `1`). -/
+def addAtLoopW (acc b : Array UInt64) (off i : Nat) (carry : UInt64) : Nat → Array UInt64
+  | 0 => if carry == 0 then acc else addCarryAtLoop acc (off + i) (acc.size - (off + i))
+  | rem + 1 =>
+    let idx := off + i
+    let x := getLimb acc idx
+    let y := getLimb b i
+    let lo := IxMP.Word.addCarryLo x y carry
+    let c' := IxMP.Word.addCarryOut x y carry
+    addAtLoopW (setLimb acc idx lo) b off (i + 1) c' rem
+
+theorem addAtLoopW_eq (acc b : Array UInt64) (off i : Nat) (c : Bool) :
+    ∀ rem, addAtLoopW acc b off i (carryWord c) rem = addAtLoop acc b off i c rem
+  | 0 => by unfold addAtLoopW addAtLoop carryWord; cases c <;> rfl
+  | rem + 1 => by
+    unfold addAtLoopW addAtLoop addCarry64
+    dsimp only
+    have hih := addAtLoopW_eq
+      (setLimb acc (off + i) (IxMP.Word.addCarryLo (getLimb acc (off + i)) (getLimb b i) (carryWord c)))
+      b off (i + 1)
+      (decide (0 < IxMP.Word.addCarryOut (getLimb acc (off + i)) (getLimb b i) (carryWord c))) rem
+    rwa [carryWord_decide_pos (IxMP.Word.addCarryOut_le_one _ _ _)] at hih
+
 /-- In-place shifted addition: computes `acc + b * (2^64)^off`, mutating `@[unique] acc`
 in place (padding only if `acc.size < off + b.size`; caller calls `normalize` once). -/
 def addAtInPlace (acc b : Array UInt64) (off : Nat) : Array UInt64 :=
   if b.size == 0 then acc
   else
     let acc0 := padZeros acc (off + b.size)
-    addAtLoop acc0 b off 0 false b.size
+    addAtLoopW acc0 b off 0 0 b.size
 
 /-- In-place addition `acc + b`, mutating `@[unique] acc` in place (unnormalized). -/
 @[inline] def addInPlace (acc b : Array UInt64) : Array UInt64 :=
@@ -356,13 +448,36 @@ def subAtLoop (acc b : Array UInt64) (off i : Nat) (borrow : Bool) : Nat → Arr
     let (lo, b') := subBorrow64 (getLimb acc idx) (getLimb b i) borrow
     subAtLoop (setLimb acc idx lo) b off (i + 1) b' rem
 
+/-- Word-borrow variant of `subAtLoop` using raw `UInt64` borrow words (`0` or `1`). -/
+def subAtLoopW (acc b : Array UInt64) (off i : Nat) (borrow : UInt64) : Nat → Array UInt64 × Bool
+  | 0 => if borrow == 0 then (acc, false) else subBorrowAtLoop acc (off + i) (acc.size - (off + i))
+  | rem + 1 =>
+    let idx := off + i
+    let x := getLimb acc idx
+    let y := getLimb b i
+    let lo := IxMP.Word.subBorrowLo x y borrow
+    let b' := IxMP.Word.subBorrowOut x y borrow
+    subAtLoopW (setLimb acc idx lo) b off (i + 1) b' rem
+
+theorem subAtLoopW_eq (acc b : Array UInt64) (off i : Nat) (c : Bool) :
+    ∀ rem, subAtLoopW acc b off i (carryWord c) rem = subAtLoop acc b off i c rem
+  | 0 => by unfold subAtLoopW subAtLoop carryWord; cases c <;> rfl
+  | rem + 1 => by
+    unfold subAtLoopW subAtLoop subBorrow64
+    dsimp only
+    have hih := subAtLoopW_eq
+      (setLimb acc (off + i) (IxMP.Word.subBorrowLo (getLimb acc (off + i)) (getLimb b i) (carryWord c)))
+      b off (i + 1)
+      (decide (0 < IxMP.Word.subBorrowOut (getLimb acc (off + i)) (getLimb b i) (carryWord c))) rem
+    rwa [carryWord_decide_pos (IxMP.Word.subBorrowOut_le_one _ _ _)] at hih
+
 /-- In-place shifted subtraction: computes `acc - b * (2^64)^off`, mutating `@[unique] acc`
 in place and returning `(res, borrowOut)`. -/
 def subAtInPlace (acc b : Array UInt64) (off : Nat) : Array UInt64 × Bool :=
   if b.size == 0 then (acc, false)
   else
     let acc0 := padZeros acc (off + b.size)
-    subAtLoop acc0 b off 0 false b.size
+    subAtLoopW acc0 b off 0 0 b.size
 
 /-- In-place truncating subtraction on `@[unique] acc` (`toNat (subInPlace acc b) = toNat acc - toNat b`). -/
 def subInPlace (acc b : Array UInt64) : Array UInt64 :=
@@ -371,14 +486,15 @@ def subInPlace (acc b : Array UInt64) : Array UInt64 :=
 
 /-- Fused 64-bit multiply-subtract with carry: computes `a - b * q - carry` as `(diff, nextCarry)`
 with `diff + b * q + carry = a + nextCarry * 2^64` and `nextCarry < 2^64` (zero overflow since
-`(2^64 - 1) + (2^64 - 1)^2 + (2^64 - 1) = 2^128 - 1 < 2^128`). -/
+`(2^64 - 1) + (2^64 - 1)^2 + (2^64 - 1) = 2^128 - 1 < 2^128`), using raw `IxMP.Word` carry words. -/
 @[inline] def subMulCarry64 (a b q carry : UInt64) : UInt64 × UInt64 :=
-  let p := mulWide64 q b
-  let r1 := addCarry64 p.1 carry false
-  let r2 := subBorrow64 a r1.1 false
-  let c1 : UInt64 := if r1.2 then 1 else 0
-  let b2 : UInt64 := if r2.2 then 1 else 0
-  (r2.1, p.2 + c1 + b2)
+  let pLo := IxMP.Word.mulWideLo q b
+  let pHi := IxMP.Word.mulWideHi q b
+  let r1 := IxMP.Word.addCarryLo pLo carry 0
+  let c1 := IxMP.Word.addCarryOut pLo carry 0
+  let r2 := IxMP.Word.subBorrowLo a r1 0
+  let b2 := IxMP.Word.subBorrowOut a r1 0
+  (r2, pHi + c1 + b2)
 
 /-- Add `m * b[i .. i + rem) * (2^64)^off` into `@[unique] acc` in place. -/
 def addMul1AtLoop (acc b : Array UInt64) (off i : Nat) (m carry : UInt64) : Nat → Array UInt64

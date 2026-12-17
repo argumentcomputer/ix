@@ -465,10 +465,12 @@ private def neededLoop (p : Src.Program) (eqnMap csimpMap guessMap : Src.NatMap 
     neededLoop p eqnMap csimpMap guessMap fuel (new.foldl Src.NatSet.insert seen) new big'
 
 /-- Conservative over-approximation of the `Nat` primitives whose slow entries the user roots of
-`p` can consult after table resolution, erasure, ANF (`natBle` → `natBlt`), and `Box` (big
-literals → `natAdd`, `natSucc` / `Nat` recursors → `natAdd` + `natPred`). Returns `none` if any
-inspected term exceeds its node budget or BFS fuel runs out, signalling the caller to keep all
-discovered `Nat` library entries. -/
+`p` can consult after table resolution, erasure, ANF (`natBle` → `natBlt`), `Own.Plain.NatDemand`
+(dead `natLor x 0` guards on `Nat`- and narrow-word-demanded projections/loads),
+`Own.Plain.LoopUnroll` (array-loop `natBle`/`natSub`/`natBeq` guards), and `Box` (big literals →
+`natAdd`, `natSucc` / `Nat` recursors → `natAdd` + `natPred`). Returns `none` if any inspected
+term exceeds its node budget or BFS fuel runs out, signalling the caller to keep all discovered
+`Nat` library entries. -/
 def neededOps? (p : Src.Program) (props : Array Src.Proposal) : Option (List Lam.Prim) := do
   let index := Src.Table.addrIndex p
   let (eqnMap, csimpMap, guessMap) := props.foldl
@@ -502,11 +504,18 @@ def neededOps? (p : Src.Program) (props : Array Src.Proposal) : Option (List Lam
       ops := Lam.Prim.ofSrc po :: ops
       if po == .ble then
         ops := .natBlt :: ops
+    if let some (w, wo) := Src.Pinned.wordAt? pins (p.addr c) then
+      if w != .w64 && wo != .ofNat then
+        ops := .natLor :: ops
     if p.known.natSucc == some c then
       ops := .natAdd :: .natPred :: ops
     if let some (.recr _ _ _ _ _ _ _ ind _ _) := p.decl? c then
       if p.known.nat == some ind then
         ops := .natPred :: .natAdd :: ops
+  if !ops.isEmpty then
+    ops := .natLor :: ops
+  if ops.contains .natBlt && p.known.arrayMk.isSome then
+    ops := .natBle :: .natSub :: .natBeq :: ops
   pure (Rt.NatCells.natPrims.filter ops.contains)
 
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's

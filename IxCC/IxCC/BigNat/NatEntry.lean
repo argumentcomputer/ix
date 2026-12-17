@@ -118,15 +118,27 @@ def blt (a b : Nat) : Bool :=
 
 /-- Slow path of `Nat.land`. -/
 def land (a b : Nat) : Nat :=
-  ofLimbs (BigNat.land (toLimbs a) (toLimbs b))
+  let al := toLimbs a
+  let bl := toLimbs b
+  if al.size == 0 || bl.size == 0 then 0
+  else ofLimbs (BigNat.land al bl)
 
-/-- Slow path of `Nat.lor`. -/
+/-- Slow path of `Nat.lor`. Short-circuits zero operands in O(1) so dead `natLor x 0` guards
+emitted by `Own.Plain.NatDemand` do not copy a large operand cell. -/
 def lor (a b : Nat) : Nat :=
-  ofLimbs (BigNat.lor (toLimbs a) (toLimbs b))
+  let al := toLimbs a
+  let bl := toLimbs b
+  if bl.size == 0 then a
+  else if al.size == 0 then b
+  else ofLimbs (BigNat.lor al bl)
 
 /-- Slow path of `Nat.xor`. -/
 def xor (a b : Nat) : Nat :=
-  ofLimbs (BigNat.xor (toLimbs a) (toLimbs b))
+  let al := toLimbs a
+  let bl := toLimbs b
+  if bl.size == 0 then a
+  else if al.size == 0 then b
+  else ofLimbs (BigNat.xor al bl)
 
 /-- Slow path of `Nat.shiftLeft`. Needs no clamp of the count: `BigNat.shiftLeft` answers `#[]`
 for a zero operand before it reads the count, and any other operand shifted by `2^63` or more

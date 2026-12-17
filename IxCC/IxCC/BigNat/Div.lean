@@ -1,4 +1,5 @@
 import IxCC.BigNat.InvDiv
+import IxCC.BigNat.Mul
 
 /-! # BigNat Division and Remainder (`IxCC.BigNat.Div`)
 
@@ -171,6 +172,42 @@ def knuthLoop (rem vn q : Array UInt64) (n : Nat) (vn1 vn2 : UInt64) :
     let (q', rem') := knuthStep rem vn q j n vn1 vn2
     knuthLoop rem' vn q' n vn1 vn2 j
 
+/-- Proof-indexed Knuth D4 multiply-and-subtract for `j + n < rem.size` and `n ≤ vn.size`:
+single invariant bound `n`, zero per-limb `getLimb`/`setLimb` branches, raw `IxMP.Word` carries.
+Stores the outgoing carry limb at `rem[j + n]` and returns the updated array without a pair wrapper. -/
+def subMulRowFast (rem vn : Array UInt64) (j n : Nat) (qhat : UInt64)
+    (hr : j + n < rem.size) (hv : n ≤ vn.size) (k : Nat) (carry : UInt64) : Array UInt64 :=
+  if hk : k < n then
+    let idx := j + k
+    let d := rem[idx]'(by omega)
+    let x := vn[k]'(by omega)
+    let hw := IxMP.Word.mulWideHi qhat x
+    let lw := IxMP.Word.mulWideLo qhat x
+    let t := IxMP.Word.addCarryLo lw carry 0
+    let c1 := IxMP.Word.addCarryOut lw carry 0
+    let diff := IxMP.Word.subBorrowLo d t 0
+    let b2 := IxMP.Word.subBorrowOut d t 0
+    let carry' := hw + c1 + b2
+    subMulRowFast (rem.set idx diff (by omega)) vn j n qhat
+      (by rw [Array.size_set]; exact hr) hv (k + 1) carry'
+  else
+    rem.set (j + n) carry hr
+termination_by n - k
+
+/-- Knuth D4 multiply-and-subtract dispatching to proof-indexed `subMulRowFast` when in bounds. -/
+@[inline] def subMulRow (rem vn : Array UInt64) (j n : Nat) (qhat : UInt64) :
+    Array UInt64 × Bool :=
+  if hr : j + n < rem.size then
+    if hv : n ≤ vn.size then
+      let top := rem[j + n]'hr
+      let rem1 := subMulRowFast rem vn j n qhat hr hv 0 0
+      let carry := getLimb rem1 (j + n)
+      let diffTop := IxMP.Word.subBorrowLo top carry 0
+      let fb := IxMP.Word.subBorrowOut top carry 0
+      (setLimb rem1 (j + n) diffTop, decide (0 < fb))
+    else subMulCarryLoop rem vn j 0 qhat 0 n
+  else subMulCarryLoop rem vn j 0 qhat 0 n
+
 /-- One Knuth Algorithm D iteration using Möller–Granlund `divRem21` (`inv = invert21 vn1`). -/
 def knuthStepInv (rem vn q : Array UInt64) (j n : Nat) (vn1 vn2 inv : UInt64) :
     Array UInt64 × Array UInt64 :=
@@ -180,7 +217,7 @@ def knuthStepInv (rem vn q : Array UInt64) (j n : Nat) (vn1 vn2 inv : UInt64) :
   let qhat := trialQhatInv u2 u1 u0 vn1 vn2 inv
   if qhat == 0 then (q, rem)
   else
-    let (rem1, borrow) := subMulCarryLoop rem vn j 0 qhat 0 n
+    let (rem1, borrow) := subMulRow rem vn j n qhat
     if borrow then
       let rem2 := addShiftLoop rem1 vn j n 0 false
       (setLimb q j (qhat - 1), rem2)
@@ -249,6 +286,96 @@ def divQuick1 (u v : Array UInt64) : Array UInt64 :=
           if qh ≤ rh then ofUInt64 qh else #[]
         else #[]
 
+/-! ### Recursive Divide-and-Conquer Division (Burnikel–Ziegler) -/
+
+/-- Monomorphic quotient-remainder pair for recursive Burnikel–Ziegler division so both fields
+retain their packed `UInt64` array layout across recursion. -/
+structure BzQR where
+  /-- Quotient limbs (canonical). -/
+  q : Array UInt64
+  /-- Remainder limbs (canonical). -/
+  r : Array UInt64
+
+/-- Divisor limb threshold from which multi-limb division dispatches to Burnikel–Ziegler. -/
+def bzThreshold : Nat := 192
+
+/-- Minimum quotient limb gap (`u.size - v.size`) required for Burnikel–Ziegler; below `n / 2`
+limbs, Knuth Algorithm D performs `O(q · n)` work and avoids `O(M(n))` recursion and slicing. -/
+def bzQuotThreshold : Nat := bzThreshold / 2
+
+/-- Combine `lo + hi * (2^64)^m` into a canonical limb array. -/
+@[inline] def shiftAddLimbs (hi lo : Array UInt64) (m : Nat) : Array UInt64 :=
+  if hi.size == 0 then normalize lo
+  else normalize (addAtInPlace (copyIntoZeros lo (m + hi.size)) hi m)
+
+/-- Schoolbook Euclidean division on canonical arrays `u`, `v`. -/
+def divModSchool (u v : Array UInt64) : BzQR :=
+  if v.size == 0 then ⟨#[], u⟩
+  else if cmp u v == .lt then ⟨#[], u⟩
+  else if v.size == 1 then
+    let (q, r) := divMod1 u (getLimb v 0)
+    ⟨q, ofUInt64 r⟩
+  else
+    let (q, r) := divModKnuth u v
+    ⟨q, r⟩
+
+/-- Burnikel–Ziegler add-back: maintains `q * y + r = x + d` and returns `(q', r')` with
+`q' * y + r' = x` and `r' < y`, falling back to `divModSchool x y` when `fuel` runs out. -/
+def bzAddBack : Nat → Array UInt64 → Array UInt64 → Array UInt64 → Array UInt64 →
+    Array UInt64 → BzQR
+  | 0, x, y, q, r, d =>
+    if cmp r d == .lt then divModSchool x y
+    else
+      let rem := sub r d
+      if cmp rem y == .lt then ⟨normalize q, rem⟩ else divModSchool x y
+  | fuel + 1, x, y, q, r, d =>
+    if cmp r d == .lt then
+      if q.size == 0 then divModSchool x y
+      else bzAddBack fuel x y (pred q) (add r y) d
+    else
+      let rem := sub r d
+      if cmp rem y == .lt then ⟨normalize q, rem⟩ else divModSchool x y
+
+/-- Generalized Burnikel–Ziegler recursive division on canonical `x`, `y` (structural on `depth`). -/
+def divModBZ : Nat → Array UInt64 → Array UInt64 → BzQR
+  | 0, x, y => divModSchool x y
+  | depth + 1, x, y =>
+    if y.size < bzThreshold || x.size < y.size + bzQuotThreshold || y.size < 4 then
+      divModSchool x y
+    else
+      let k := y.size
+      let m := k / 2
+      if k + m < x.size then
+        let xHi := normalize (slice x m x.size)
+        let xLo := normalize (slice x 0 m)
+        let qr1 := divModBZ depth xHi y
+        let remIn := shiftAddLimbs qr1.r xLo m
+        let qr2 := divModBZ depth remIn y
+        ⟨shiftAddLimbs qr1.q qr2.q m, qr2.r⟩
+      else
+        let y1 := normalize (slice y m k)
+        let y0 := normalize (slice y 0 m)
+        let x1 := normalize (slice x m x.size)
+        let x0 := normalize (slice x 0 m)
+        let qr1 := divModBZ depth x1 y1
+        let r := shiftAddLimbs qr1.r x0 m
+        let d := mul qr1.q y0
+        bzAddBack 6 x y qr1.q r d
+
+/-- Normalized entry to Burnikel–Ziegler for canonical `u`, `v` with `2 ≤ v.size ≤ u.size`. -/
+def divModFast (u v : Array UInt64) : BzQR :=
+  if v.size < bzThreshold || u.size < v.size + bzQuotThreshold || v.size < 4 then
+    divModSchool u v
+  else
+    let s := (clz64 (getLimb v (v.size - 1))).toUInt8.toNat
+    if s == 0 then
+      divModBZ (u.size + v.size) u v
+    else
+      let un := normalize (shiftLeftSmall u s)
+      let vn := normalize (shiftLeftSmall v s)
+      let qr := divModBZ (un.size + vn.size) un vn
+      ⟨qr.q, shiftRightSmall qr.r s⟩
+
 /-- Total multi-precision Euclidean division returning `(u / v, u % v)`.
 Matches Lean's `Nat.div` / `Nat.mod` on zero divisor: `divMod u 0 = (0, normalize u)`.
 (`@[borrowed] u`, `@[borrowed] v`). -/
@@ -262,11 +389,14 @@ def divMod (u v : Array UInt64) : Array UInt64 × Array UInt64 :=
   else if v'.size == 1 then
     let (q, r) := divMod1 u' (getLimb v' 0)
     (q, ofUInt64 r)
+  else if bzThreshold ≤ v'.size && bzQuotThreshold ≤ u'.size - v'.size then
+    let qr := divModFast u' v'
+    (qr.q, qr.r)
   else
     divModKnuth u' v'
 
 /-- Multi-precision quotient matching `Nat.div` (`@[borrowed] u`, `@[borrowed] v`).
-Uses O(1) `divQuick1` fast path and skips unnormalizing the discarded remainder. -/
+Uses O(1) `divQuick1` fast path and Burnikel–Ziegler above `bzThreshold`. -/
 def div (u v : Array UInt64) : Array UInt64 :=
   let u' := normalize u
   let v' := normalize v
@@ -275,7 +405,10 @@ def div (u v : Array UInt64) : Array UInt64 :=
   else if v'.size == 1 then (divMod1 u' (getLimb v' 0)).1
   else
     let q := divQuick1 u' v'
-    if q.size == 0 then normalize (divModKnuthRaw u' v').1 else q
+    if q.size == 0 then
+      if bzThreshold ≤ v'.size && bzQuotThreshold ≤ u'.size - v'.size then (divModFast u' v').q
+      else normalize (divModKnuthRaw u' v').1
+    else q
 
 /-- Multi-precision remainder matching `Nat.mod` (`@[borrowed] u`, `@[borrowed] v`). -/
 @[inline] def mod (u v : Array UInt64) : Array UInt64 :=

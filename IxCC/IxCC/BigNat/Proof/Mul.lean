@@ -114,6 +114,22 @@ private theorem toNat_mulAddRow (a_i : UInt64) (b : Array UInt64) (i j : Nat)
     rw [Nat.add_mul, Nat.add_mul, Nat.add_mul] at hmul
     omega
 
+private theorem mulAddRowFast_eq (a_i : UInt64) (b : Array UInt64) (i : Nat)
+    (j : Nat) (carry : UInt64) (acc : Array UInt64) (ha : i + b.size < acc.size) :
+    mulAddRowFast a_i b i b.size (Nat.le_refl _) j carry acc ha =
+      mulAddRow a_i b i j carry acc := by
+  induction hd : b.size - j generalizing j carry acc with
+  | zero =>
+    have hge : ¬ j < b.size := by omega
+    unfold mulAddRowFast mulAddRow setLimb
+    simp only [hge, ha, ↓reduceDIte]
+  | succ d ih =>
+    have hlt : j < b.size := by omega
+    have hacc : i + j < acc.size := by omega
+    unfold mulAddRowFast mulAddRow mulAddCarry64 getLimb setLimb
+    simp only [hlt, hacc, ↓reduceDIte]
+    exact ih (j + 1) _ _ (by rw [Array.size_set]; exact ha) (by omega)
+
 private theorem toNat_mulOuterLoop (a b : Array UInt64) (i : Nat) (acc : Array UInt64)
     (hi : i ≤ a.size) (hsz : a.size + b.size ≤ acc.size)
     (hzeros : ∀ k, i + b.size ≤ k → getLimb acc k = 0) :
@@ -129,7 +145,7 @@ private theorem toNat_mulOuterLoop (a b : Array UInt64) (i : Nat) (acc : Array U
   | succ d ih =>
     have hlt : i < a.size := by omega
     unfold mulOuterLoop
-    simp only [hlt, ↓reduceDIte]
+    simp only [hlt, ↓reduceDIte, show i + b.size < acc.size by omega, mulAddRowFast_eq]
     have hrow := toNat_mulAddRow a[i] b i 0 0 acc (Nat.zero_le _) (by omega)
       (hzeros (i + b.size) (Nat.le_refl _))
     simp only [toNatPrefix_zero, Nat.mul_zero, Nat.zero_mul, Nat.add_zero] at hrow
@@ -378,6 +394,22 @@ private theorem toNat_sqrOffRow (a : Array UInt64) (a_i : UInt64) (i j : Nat)
     rw [Nat.add_mul, Nat.add_mul, Nat.add_mul] at hmul
     omega
 
+private theorem sqrOffRowFast_eq (a : Array UInt64) (a_i : UInt64) (i : Nat)
+    (j : Nat) (carry : UInt64) (acc : Array UInt64) (ha : i + a.size < acc.size) :
+    sqrOffRowFast a a_i i a.size (Nat.le_refl _) j carry acc ha =
+      sqrOffRow a a_i i j carry acc := by
+  induction hd : a.size - j generalizing j carry acc with
+  | zero =>
+    have hge : ¬ j < a.size := by omega
+    unfold sqrOffRowFast sqrOffRow setLimb
+    simp only [hge, ha, ↓reduceDIte]
+  | succ d ih =>
+    have hlt : j < a.size := by omega
+    have hacc : i + j < acc.size := by omega
+    unfold sqrOffRowFast sqrOffRow mulAddCarry64 getLimb setLimb
+    simp only [hlt, hacc, ↓reduceDIte]
+    exact ih (j + 1) _ _ (by rw [Array.size_set]; exact ha) (by omega)
+
 private theorem size_sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt64) :
     (sqrOffOuter a i acc).size = acc.size := by
   induction hd : a.size - i generalizing i acc with
@@ -389,7 +421,9 @@ private theorem size_sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt6
     unfold sqrOffOuter
     have hlt : i < a.size := by omega
     simp only [hlt, ↓reduceDIte]
-    rw [ih (i + 1) _ (by omega), size_sqrOffRow]
+    split
+    · rw [ih (i + 1) _ (by omega), sqrOffRowFast_eq, size_sqrOffRow]
+    · rw [ih (i + 1) _ (by omega), size_sqrOffRow]
 
 private theorem toNat_sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt64)
     (hi : i ≤ a.size) (hsz : 2 * a.size ≤ acc.size)
@@ -405,7 +439,7 @@ private theorem toNat_sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt
   | succ d ih =>
     have hlt : i < a.size := by omega
     unfold sqrOffOuter
-    simp only [hlt, ↓reduceDIte]
+    simp only [hlt, ↓reduceDIte, show i + a.size < acc.size by omega, sqrOffRowFast_eq]
     have hrow := toNat_sqrOffRow a a[i] i (i + 1) 0 acc (by omega) (by omega)
       (hzeros (i + a.size) (Nat.le_refl _))
     have h0 : (0 : UInt64).toNat = 0 := rfl

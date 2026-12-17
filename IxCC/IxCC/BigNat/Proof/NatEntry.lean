@@ -254,17 +254,44 @@ theorem blt_eq (a b : Nat) : blt a b = decide (a < b) := by
   rw [blt_spec (wf_toLimbs a) (wf_toLimbs b)]
   simp only [toNat_toLimbs]
 
+private theorem eq_zero_of_toLimbs_size_zero {n : Nat} (h : (toLimbs n).size = 0) : n = 0 := by
+  have he : toLimbs n = #[] := Array.eq_empty_of_size_eq_zero h
+  have hn := toNat_toLimbs n
+  rw [he] at hn
+  exact hn.symm
+
 theorem land_eq (a b : Nat) : land a b = a &&& b := by
   unfold land
-  rw [ofLimbs_eq_toNat, toNat_land, toNat_toLimbs, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with ha | hb
+    · rw [eq_zero_of_toLimbs_size_zero ha, Nat.zero_and]
+    · rw [eq_zero_of_toLimbs_size_zero hb, Nat.and_zero]
+  · rw [ofLimbs_eq_toNat, toNat_land, toNat_toLimbs, toNat_toLimbs]
 
 theorem lor_eq (a b : Nat) : lor a b = a ||| b := by
   unfold lor
-  rw [ofLimbs_eq_toNat, toNat_lor, toNat_toLimbs, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i hb
+    rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp hb), Nat.or_zero]
+  · split
+    · rename_i ha
+      rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp ha), Nat.zero_or]
+    · rw [ofLimbs_eq_toNat, toNat_lor, toNat_toLimbs, toNat_toLimbs]
 
 theorem xor_eq (a b : Nat) : xor a b = a ^^^ b := by
   unfold xor
-  rw [ofLimbs_eq_toNat, toNat_xor, toNat_toLimbs, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i hb
+    rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp hb), Nat.xor_zero]
+  · split
+    · rename_i ha
+      rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp ha), Nat.zero_xor]
+    · rw [ofLimbs_eq_toNat, toNat_xor, toNat_toLimbs, toNat_toLimbs]
 
 theorem shiftLeft_eq (a s : Nat) : shiftLeft a s = a <<< s := by
   unfold shiftLeft

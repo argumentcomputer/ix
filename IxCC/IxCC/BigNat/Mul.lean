@@ -64,10 +64,36 @@ def mulAddRow (a_i : UInt64) (b : Array UInt64) (i j : Nat) (carry : UInt64)
     setLimb acc (i + b.size) carry
 termination_by b.size - j
 
+/-- Proof-indexed multiply-accumulate row for `i + n < acc.size` and `n ≤ b.size`:
+single invariant bound `n`, zero per-limb `getLimb`/`setLimb` branches, raw `IxMP.Word` carries. -/
+def mulAddRowFast (a_i : UInt64) (b : Array UInt64) (i n : Nat)
+    (hb : n ≤ b.size) (j : Nat) (carry : UInt64) (acc : Array UInt64)
+    (ha : i + n < acc.size) : Array UInt64 :=
+  if hj : j < n then
+    let idx := i + j
+    let d := acc[idx]'(by omega)
+    let x := b[j]'(by omega)
+    let hw := IxMP.Word.mulWideHi a_i x
+    let lw := IxMP.Word.mulWideLo a_i x
+    let s1 := IxMP.Word.addCarryLo lw d 0
+    let c1 := IxMP.Word.addCarryOut lw d 0
+    let s2 := IxMP.Word.addCarryLo s1 carry 0
+    let c2 := IxMP.Word.addCarryOut s1 carry 0
+    let carry' := hw + c1 + c2
+    mulAddRowFast a_i b i n hb (j + 1) carry' (acc.set idx s2 (by omega))
+      (by rw [Array.size_set]; exact ha)
+  else
+    acc.set (i + n) carry ha
+termination_by n - j
+
 /-- Outer loop of schoolbook multiplication (`@[borrowed] a`, `@[borrowed] b`, `@[unique] acc`). -/
 def mulOuterLoop (a b : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64 :=
   if h : i < a.size then
-    let acc' := mulAddRow a[i] b i 0 0 acc
+    let acc' :=
+      if ha : i + b.size < acc.size then
+        mulAddRowFast a[i] b i b.size (Nat.le_refl _) 0 0 acc ha
+      else
+        mulAddRow a[i] b i 0 0 acc
     mulOuterLoop a b (i + 1) acc'
   else
     acc
@@ -90,10 +116,35 @@ def sqrOffRow (a : Array UInt64) (a_i : UInt64) (i j : Nat) (carry : UInt64)
     setLimb acc (i + a.size) carry
 termination_by a.size - j
 
+/-- Proof-indexed off-diagonal squaring row for `i + n < acc.size` and `n ≤ a.size`. -/
+def sqrOffRowFast (a : Array UInt64) (a_i : UInt64) (i n : Nat)
+    (hn : n ≤ a.size) (j : Nat) (carry : UInt64) (acc : Array UInt64)
+    (ha : i + n < acc.size) : Array UInt64 :=
+  if hj : j < n then
+    let idx := i + j
+    let d := acc[idx]'(by omega)
+    let x := a[j]'(by omega)
+    let hw := IxMP.Word.mulWideHi a_i x
+    let lw := IxMP.Word.mulWideLo a_i x
+    let s1 := IxMP.Word.addCarryLo lw d 0
+    let c1 := IxMP.Word.addCarryOut lw d 0
+    let s2 := IxMP.Word.addCarryLo s1 carry 0
+    let c2 := IxMP.Word.addCarryOut s1 carry 0
+    let carry' := hw + c1 + c2
+    sqrOffRowFast a a_i i n hn (j + 1) carry' (acc.set idx s2 (by omega))
+      (by rw [Array.size_set]; exact ha)
+  else
+    acc.set (i + n) carry ha
+termination_by n - j
+
 /-- Outer loop for off-diagonal terms `∑_{i < j} a[i] * a[j] * B^(i+j)` (`@[borrowed] a`, `@[unique] acc`). -/
 def sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64 :=
   if h : i < a.size then
-    let acc' := sqrOffRow a a[i] i (i + 1) 0 acc
+    let acc' :=
+      if ha : i + a.size < acc.size then
+        sqrOffRowFast a a[i] i a.size (Nat.le_refl _) (i + 1) 0 acc ha
+      else
+        sqrOffRow a a[i] i (i + 1) 0 acc
     sqrOffOuter a (i + 1) acc'
   else
     acc

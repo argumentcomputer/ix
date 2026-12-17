@@ -144,19 +144,25 @@ private theorem linCombSubLoop_spec (x y : Array UInt64) (u v : UInt64) (i rem :
   | succ rem ih =>
     unfold linCombSubLoop at hr
     dsimp only at hr
-    have hmul := mulWide64_spec u (getLimb x i)
-    rcases hm : mulWide64 u (getLimb x i) with ⟨pLo, pHi⟩
-    rw [hm] at hmul
-    have hadd := addCarry64_spec pLo mc false
-    rcases ha : addCarry64 pLo mc false with ⟨sLo, c1⟩
-    rw [ha] at hadd
-    have hsub := subMulCarry64_spec sLo (getLimb y i) v sc
-    rcases hs : subMulCarry64 sLo (getLimb y i) v sc with ⟨diff, sc'⟩
-    rw [hs] at hsub
-    rw [hm, ha, hs] at hr
-    dsimp only at hmul hadd hsub hr
-    have hf : false.toNat = 0 := rfl
-    rw [hf, Nat.add_zero] at hadd
+    let pLo := IxMP.Word.mulWideLo u (getLimb x i)
+    let pHi := IxMP.Word.mulWideHi u (getLimb x i)
+    let sLo := IxMP.Word.addCarryLo pLo mc 0
+    let c1 := IxMP.Word.addCarryOut pLo mc 0
+    have hmul := IxMP.Word.mulWide_spec u (getLimb x i)
+    have hadd := IxMP.Word.addCarry_spec pLo mc 0
+    have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
+    rw [hz, Nat.add_zero] at hadd
+    let qLo := IxMP.Word.mulWideLo v (getLimb y i)
+    let qHi := IxMP.Word.mulWideHi v (getLimb y i)
+    let r1 := IxMP.Word.addCarryLo qLo sc 0
+    let c2 := IxMP.Word.addCarryOut qLo sc 0
+    let diff := IxMP.Word.subBorrowLo sLo r1 0
+    let b2 := IxMP.Word.subBorrowOut sLo r1 0
+    let sc' := qHi + c2 + b2
+    have hsub : diff.toNat + v.toNat * (getLimb y i).toNat + sc.toNat =
+        sLo.toNat + sc'.toNat * 2 ^ 64 := by
+      simpa [subMulCarry64, qLo, qHi, r1, c2, diff, b2, sc'] using
+        subMulCarry64_spec sLo (getLimb y i) v sc
     have hmc'_lt : pHi.toNat + c1.toNat < 2 ^ 64 := by
       have hu_lt : u.toNat < 2 ^ 64 := uint64_toNat_lt u
       have hx_lt : (getLimb x i).toNat < 2 ^ 64 := uint64_toNat_lt _
@@ -178,15 +184,10 @@ private theorem linCombSubLoop_spec (x y : Array UInt64) (u v : UInt64) (i rem :
           Nat.add_le_add hprod (by omega)
         exact Nat.lt_of_le_of_lt (Nat.le_trans h1 h2) hbound
       exact Nat.lt_of_mul_lt_mul_right hlt2
-    let mc' : UInt64 := if c1 then pHi + 1 else pHi
+    let mc' : UInt64 := pHi + c1
     have hmc'_toNat : mc'.toNat = pHi.toNat + c1.toNat := by
       dsimp only [mc']
-      cases c1
-      · simp
-      · simp only [↓reduceIte, Bool.toNat_true]
-        rw [UInt64.toNat_add]
-        have h1 : (1 : UInt64).toNat = 1 := rfl
-        rw [h1, Nat.mod_eq_of_lt (by simpa using hmc'_lt)]
+      rw [UInt64.toNat_add, Nat.mod_eq_of_lt hmc'_lt]
     have hmul_step : sLo.toNat + mc'.toNat * 2 ^ 64 = (getLimb x i).toNat * u.toNat + mc.toNat := by
       calc sLo.toNat + mc'.toNat * 2 ^ 64
           = sLo.toNat + (pHi.toNat + c1.toNat) * 2 ^ 64 := by rw [hmc'_toNat]
@@ -217,7 +218,7 @@ private theorem linCombSubLoop_spec (x y : Array UInt64) (u v : UInt64) (i rem :
     have hr4 : (getLimb y i).toNat * (2 ^ 64) ^ i * v.toNat = (getLimb y i).toNat * v.toNat * (2 ^ 64) ^ i := by
       rw [Nat.mul_assoc, Nat.mul_comm ((2 ^ 64) ^ i) v.toNat, ← Nat.mul_assoc]
     rw [hr1, hr2, hr3, hr4] at hih
-    clear hm ha hs hmul hadd hsub hmc'_lt hmc'_toNat hmul_step hstep1 hr1 hr2 hr3 hr4
+    clear hmul hadd hsub hmc'_lt hmc'_toNat hmul_step hstep1 hr1 hr2 hr3 hr4
     omega
 
 theorem linCombSub_spec {u : UInt64} {x : Array UInt64} {v : UInt64} {y r : Array UInt64}

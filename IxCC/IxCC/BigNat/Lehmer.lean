@@ -84,10 +84,20 @@ def linCombSubLoop (x y : Array UInt64) (u v : UInt64) (i : Nat)
       let final := if top == 0 then acc else acc.push top
       some (normalize final)
   | rem + 1 =>
-    let (pLo, pHi) := mulWide64 u (getLimb x i)
-    let (sLo, c1) := addCarry64 pLo mulCarry false
-    let mulCarry' := if c1 then pHi + 1 else pHi
-    let (diff, subCarry') := subMulCarry64 sLo (getLimb y i) v subCarry
+    let xLimb := getLimb x i
+    let pLo := IxMP.Word.mulWideLo u xLimb
+    let pHi := IxMP.Word.mulWideHi u xLimb
+    let sLo := IxMP.Word.addCarryLo pLo mulCarry 0
+    let c1 := IxMP.Word.addCarryOut pLo mulCarry 0
+    let mulCarry' := pHi + c1
+    let yLimb := getLimb y i
+    let qLo := IxMP.Word.mulWideLo v yLimb
+    let qHi := IxMP.Word.mulWideHi v yLimb
+    let r1 := IxMP.Word.addCarryLo qLo subCarry 0
+    let c2 := IxMP.Word.addCarryOut qLo subCarry 0
+    let diff := IxMP.Word.subBorrowLo sLo r1 0
+    let b2 := IxMP.Word.subBorrowOut sLo r1 0
+    let subCarry' := qHi + c2 + b2
     linCombSubLoop x y u v (i + 1) mulCarry' subCarry' (acc.push diff) rem
 
 /-- Single-pass linear combination `u * x - v * y` (`@[borrowed] x`, `@[borrowed] y`).
@@ -139,6 +149,34 @@ def div128AdjustLoop (ah al bh bl q p2 p1 p0 : UInt64) : Nat → Option (UInt64 
       let (rh, rl, _) := sub128 ah al p1 p0
       some (q, rh, rl)
 
+/-- Fast 2-by-1 quotient estimate `⌊(u1 * 2^64 + u0) / d⌋` for normalized `d ≥ 2^63` and `u1 < d`,
+using two 32-bit-digit `UInt64` divisions instead of the 64-step software bit loop. -/
+@[inline] def divWide21Est (u1 u0 d : UInt64) : UInt64 :=
+  let b : UInt64 := 4294967296
+  let m : UInt64 := 4294967295
+  let vn1 := d >>> 32
+  let vn0 := d &&& m
+  let un1 := u0 >>> 32
+  let un0 := u0 &&& m
+  let q1 := u1 / vn1
+  let r1 := u1 - q1 * vn1
+  let a1 : UInt64 := if b ≤ q1 then 1 else if (r1 <<< 32) + un1 < q1 * vn0 then 1 else 0
+  let q1 := q1 - a1
+  let r1 := r1 + a1 * vn1
+  let a2 : UInt64 :=
+    if r1 < b then (if b ≤ q1 then 1 else if (r1 <<< 32) + un1 < q1 * vn0 then 1 else 0) else 0
+  let q1 := q1 - a2
+  let un21 := (u1 <<< 32) + un1 - q1 * d
+  let q0 := un21 / vn1
+  let r0 := un21 - q0 * vn1
+  let c1 : UInt64 := if b ≤ q0 then 1 else if (r0 <<< 32) + un0 < q0 * vn0 then 1 else 0
+  let q0 := q0 - c1
+  let r0 := r0 + c1 * vn1
+  let c2 : UInt64 :=
+    if r0 < b then (if b ≤ q0 then 1 else if (r0 <<< 32) + un0 < q0 * vn0 then 1 else 0) else 0
+  let q0 := q0 - c2
+  (q1 <<< 32) + q0
+
 /-- Exact 128-by-128 quotient and remainder `(q, rh, rl)` when `bh ≠ 0` and `(ah, al) ≥ 4 * (bh, bl)`.
 Returns `none` if `q ≥ 2^64` (which exceeds 64-bit Lehmer cofactors anyway). -/
 def div128By128 (ah al bh bl : UInt64) : Option (UInt64 × UInt64 × UInt64) :=
@@ -148,9 +186,9 @@ def div128By128 (ah al bh bl : UInt64) : Option (UInt64 × UInt64 × UInt64) :=
     let invS := (64 : UInt64) - s
     let btop := (bh <<< s) ||| (bl >>> invS)
     let a2 := ah >>> invS
-    if hlt : a2 < btop then
+    if a2 < btop then
       let a1 := (ah <<< s) ||| (al >>> invS)
-      let (qh0, _) := divWide64 a2 a1 btop hlt
+      let qh0 := divWide21Est a2 a1 btop
       let (p0, p1a) := mulWide64 qh0 bl
       let (p1b, p2a) := mulWide64 qh0 bh
       let (p1, c1) := addCarry64 p1a p1b false
