@@ -6,6 +6,7 @@ import IxCCAiur.IxVM.Soundness
 import IxCCAiur.IxVM.EvalSound
 import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.WireLift
+import IxCCAiur.IxVM.ConvRefs
 import IxCK.Kernel.Units
 import IxCK.Kernel.Verify.Inductives.StructWF
 
@@ -1511,6 +1512,57 @@ theorem modelKeys_keyOfAddrWith_eq_keyOfAddr {rt : WRoleTable} {mk : AddrModelTr
     have haux : entry.key.isAux = true := hmk a entry hlk
     rw [heq, keyOfAddr_isAux_false] at haux
     exact nomatch haux
+
+/-- With an empty channel-7 table, the override-aware reference key table is the plain one. -/
+theorem buildRefKeysTreeAux_eq_with_empty (rt : WRoleTable) (i : Nat) (acc : IdxKeyTree) :
+    ∀ (rs : List DigestWords),
+      buildRefKeysTreeAux rt i acc rs = buildRefKeysTreeWithAux rt .empty i acc rs
+  | [] => rfl
+  | [_] => rfl
+  | [_, _] => rfl
+  | [_, _, _] => rfl
+  | _ :: _ :: _ :: _ :: rest => by
+    unfold buildRefKeysTreeAux buildRefKeysTreeWithAux keyOfAddrWith
+    dsimp only [addrModelLookup]
+    exact buildRefKeysTreeAux_eq_with_empty rt (Nat.succ i) _ rest
+
+/-- Two channel-7 tables that agree on every reference build the same reference key table. -/
+theorem buildRefKeysTreeWithAux_congr (rt : WRoleTable) (mk₁ mk₂ : AddrModelTrie)
+    (i : Nat) (acc : IdxKeyTree) :
+    ∀ (rs : List DigestWords),
+      (∀ r ∈ rs, addrModelLookup mk₁ r = addrModelLookup mk₂ r) →
+      buildRefKeysTreeWithAux rt mk₁ i acc rs = buildRefKeysTreeWithAux rt mk₂ i acc rs
+  | [], _ => rfl
+  | [a0], hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0]
+  | [a0, a1], hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    have h1 : keyOfAddrWith rt mk₁ a1 = keyOfAddrWith rt mk₂ a1 := by
+      unfold keyOfAddrWith; rw [hR a1 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0, h1]
+  | [a0, a1, a2], hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    have h1 : keyOfAddrWith rt mk₁ a1 = keyOfAddrWith rt mk₂ a1 := by
+      unfold keyOfAddrWith; rw [hR a1 (by simp)]
+    have h2 : keyOfAddrWith rt mk₁ a2 = keyOfAddrWith rt mk₂ a2 := by
+      unfold keyOfAddrWith; rw [hR a2 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0, h1, h2]
+  | a0 :: a1 :: a2 :: a3 :: rest, hR => by
+    have h0 : keyOfAddrWith rt mk₁ a0 = keyOfAddrWith rt mk₂ a0 := by
+      unfold keyOfAddrWith; rw [hR a0 (by simp)]
+    have h1 : keyOfAddrWith rt mk₁ a1 = keyOfAddrWith rt mk₂ a1 := by
+      unfold keyOfAddrWith; rw [hR a1 (by simp)]
+    have h2 : keyOfAddrWith rt mk₁ a2 = keyOfAddrWith rt mk₂ a2 := by
+      unfold keyOfAddrWith; rw [hR a2 (by simp)]
+    have h3 : keyOfAddrWith rt mk₁ a3 = keyOfAddrWith rt mk₂ a3 := by
+      unfold keyOfAddrWith; rw [hR a3 (by simp)]
+    simp only [buildRefKeysTreeWithAux, h0, h1, h2, h3]
+    exact buildRefKeysTreeWithAux_congr rt mk₁ mk₂ (Nat.succ i) _ rest
+      (fun x hx => hR x (by simp [hx]))
 
 /-! ### `DigestWordsOk` for `blake3PureWords` and Role-Table Key Injectivity -/
 
