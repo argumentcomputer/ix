@@ -204,6 +204,42 @@ environment is the one a Lean source meant is the subject of the compiler
 theorem and of the address comparison in section 3. The kernel theorems do not
 state it.
 
+**IxCK accepts declarations that Lean 4.34.1 rejects.** Each case below has a
+fixture in the [Lean-divergence fixtures](../Tests/Ix/Kernel/LeanDivergence.lean),
+which pin Lean's verdict by replaying the fixture into Lean's kernel. The verdicts
+of `ixck check` and of native IxVM-C on the same compiled environment are recorded
+by the [fixture runner](../IxCCAiur/tests/LeanDivergenceVerdicts.lean), which is
+report-only. Each case is sound in IxCK's model; none is in Lean's theory. Accepted
+by `ixck` and IxVM-C:
+
+- a constructor field that mentions the type being defined at other parameters
+  or universe levels under a β-redex or a `let`, which Lean's uniform-occurrence
+  check refuses (`uniform-redex-param`, `uniform-let`, `uniform-redex-level`);
+- structure η on a structure whose field mentions it only under a redex or a
+  definition, which Lean classifies as recursive and gives no η
+  (`eta-isrec-beta`, `eta-isrec-delta`);
+- an inductive type whose type is a definition that unfolds to its parameters'
+  binders (`defhead-params`);
+- in a mutual block, a recursor type that is only definitionally equal to the
+  generated one (`rectype-defeq-mutual`), and recursor rules that reduce to
+  themselves (`selfref-rules-mutual`);
+- the `And` rescue: a stuck proof of a conjunction is η-expanded, so
+  `And.rec` on it reduces (`and-rescue`);
+- a level comparison Lean's kernel does not decide, decided by the complete
+  comparison (`level-complete`);
+- a large eliminator on a one-constructor family in `Sort u` whose field's type
+  is also in `Sort u`, used at `u = 0` (`large-elim-sort-u`).
+
+Accepted by `ixck` with no size bound on `Nat` literals, where Lean refuses a
+numeral over 128 MiB (`nat-size`; not run on IxVM-C). Accepted by `ixck` and
+rejected by IxVM-C: an inductive type with a nested occurrence that a β-redex
+erases, with a recursor that has no motive for Lean's auxiliary type
+(`erased-nest-one-motive`, and its `Prop` variant with a large eliminator,
+`erased-nest-prop-large`). On a single inductive type, the producer refuses a
+recursor that is not the one it generates, so the corresponding forgeries
+(`rectype-defeq-native`, `selfref-rules-native`, `small-for-large`, `k-flag`,
+`minor-count`) never reach a verifier.
+
 **IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
 ([compiled verifier semantics](../IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean)),
