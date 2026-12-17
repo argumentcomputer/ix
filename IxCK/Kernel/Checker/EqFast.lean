@@ -280,7 +280,10 @@ def indCapsEqFO (a b : IndCaps md) : Bool :=
   boolEqFO a.unitlike b.unitlike &&
   Nat.beq a.unitParams b.unitParams &&
   boolEqFO a.ruleK b.ruleK &&
-  pwEqFO a.sortZ b.sortZ
+  pwEqFO a.sortZ b.sortZ &&
+  keyListEqFO a.all b.all &&
+  Nat.beq a.nparams b.nparams &&
+  keyListEqFO a.ctors b.ctors
 
 /-! ## First-order `Literal`, `BinderMeta`, `LetMeta`, and `Expr` operations -/
 

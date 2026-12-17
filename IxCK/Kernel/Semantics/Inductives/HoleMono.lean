@@ -2,7 +2,6 @@ module
 
 public import IxCK.Kernel.Semantics.NoBVar
 public import IxCK.Kernel.Semantics.Tower.TowerKit
-public import IxCK.Kernel.Semantics.LfpBase
 
 @[expose] public section
 

@@ -72,7 +72,7 @@ error cannot survive it.
 namespace Ix.Kernel.Semantics
 
 open Ix.Kernel.Semantics (AnnotTerm)
-open Ix.Kernel.Term (BConst lv)
+open Ix.Kernel.Term (BConst lv tupleIdxSort tupleFamSort)
 
 /-! ## Annotated smart constructors
 
@@ -113,6 +113,51 @@ def relAV (u : Nat) (A : AnnotTerm) : AnnotTerm :=
 /-- `¬ A`, i.e. `A → False`: a proposition, so the codomain slot is
 `0`. -/
 def negTyAV (u : Nat) (A : AnnotTerm) : AnnotTerm := arrowA u 0 A (emptyAV 0)
+
+/-! ## The block carrier's tuple spelling
+
+`lfpTuple k` binds ONE tuple of index sets and ONE operator on the
+tuple of families, so its type mentions two right-nested pair towers —
+`⟨Sort u_0, …, Sort u_{k-1}⟩` and `⟨proj_0 Is → Sort w, …⟩`.  Both are
+NON-dependent: component `m` may mention the ambient tuple variable but
+never an earlier component, so the former takes its components
+**already lifted to their own depth** (component `m` sits under `m` of
+the tower's fibre binders).
+
+`projAV` lives here rather than with the tower kit because a basis
+constant's type needs it: it is ONE definition for every structure and
+every index.  `ndTowerAV r` is `towerBodyAVPos r`'s non-dependent twin —
+the same `.psigma [r, r]` tower with the same `r + 1` fibre annotation
+(the codomain type's sort, never `0`, so the fibre computes by
+`app_lamR_pos` in both regimes), differing only in the terminator's
+level, which no value reads (`bval .punit = unitSet` at every level). -/
+
+/-- The uniform projection spelling: `.fst ∘ .snd^i` — the
+`AnnotTerm` form of the tier's `projS i = sfst ∘ ssnd^i`.  Depends only
+on the index. -/
+def projAV : Nat → AnnotTerm → AnnotTerm
+  | 0, e => .fst e
+  | i + 1, e => projAV i (.snd e)
+
+/-- The non-dependent pair tower at level `r`, `PUnit`-terminated:
+`⟨G s, …, G (s + n - 1)⟩`.  The components are given at the BASE frame
+and lifted to their own depth `d` by the former (component `s + i` sits
+under `i` of the tower's fibre binders). -/
+def ndTowerAV (r : Nat) (G : Nat → AnnotTerm) : Nat → Nat → Nat → AnnotTerm
+  | _, _, 0 => .const .punit [r]
+  | s, d, n + 1 =>
+    .app (.app (.const .psigma [r, r]) ((G s).liftN d 0))
+      (.lam (r + 1) ((G s).liftN d 0) (ndTowerAV r G (s + 1) (d + 1) n))
+
+/-- `⟨Sort u_0, …, Sort u_{k-1}⟩`, the index-set tuple's type. -/
+def tupleSortsAV (k : Nat) (us : List Nat) : AnnotTerm :=
+  ndTowerAV (tupleIdxSort us) (fun m => .sort (lv us m)) 0 0 k
+
+/-- `⟨proj_0 Is → Sort w, …, proj_{k-1} Is → Sort w⟩`, the family
+tuple's type, with `Is` at de Bruijn index `j` of the base frame. -/
+def tupleFamsAV (k : Nat) (us : List Nat) (j : Nat) : AnnotTerm :=
+  ndTowerAV (tupleFamSort k us)
+    (fun m => .pi (lv us m) (lv us k + 1) (projAV m (.bvar j)) (.sort (lv us k))) 0 0 k
 
 /-! ## The annotated type assignment -/
 
@@ -229,6 +274,13 @@ def BConst.typeAV : BConst → List Nat → AnnotTerm
     .pi m m (arrowA m m (arrowA u (w + 1) (.bvar 0) (.sort w)) (arrowA u (w + 1) (.bvar 0) (.sort w))) <|
     .pi u (w + 1) (.bvar 1) (.sort w)
   | .unpackGraph _, us => .sort (lv us 0 + 1)
+  | .lfpTuple k, us =>
+    let R := tupleFamSort k us
+    -- `Π (Is : ⟨Sort u_0, …, Sort u_{k-1}⟩) (F : Fams Is → Fams Is), Fams Is`,
+    -- every binder's result slot the family tuple's own sort `R`
+    .pi (tupleIdxSort us) R (tupleSortsAV k us) <|
+    .pi R R (.pi R R (tupleFamsAV k us 0) (tupleFamsAV k us 1)) <|
+    tupleFamsAV k us 1
 
 /-! ## Faithfulness
 
@@ -236,11 +288,27 @@ The former adds annotations and nothing else — so a *numeral* error is
 the only thing this file can get wrong, and the capstone
 (`bval_mem_type`) is what tests those. -/
 
+theorem projAV_erase : ∀ (i : Nat) (e : AnnotTerm),
+    (projAV i e).erase = Ix.Kernel.Term.projT i e.erase
+  | 0, _ => rfl
+  | i + 1, e => by
+    rw [projAV, projAV_erase i, Ix.Kernel.Term.projT]
+    rfl
+
+theorem ndTowerAV_erase (r : Nat) (G : Nat → AnnotTerm) :
+    ∀ (s d n : Nat), (ndTowerAV r G s d n).erase
+      = Ix.Kernel.Term.ndTowerT r (fun m => (G m).erase) s d n
+  | _, _, 0 => rfl
+  | s, d, n + 1 => by
+    simp only [ndTowerAV, Ix.Kernel.Term.ndTowerT, AnnotTerm.erase_app, AnnotTerm.erase_lam,
+      AnnotTerm.erase_const, AnnotTerm.erase_liftN, ndTowerAV_erase r G (s + 1) (d + 1) n]
+
 /-- **The erasure law**: `typeAV` erases to `BConst.type` on the nose. -/
 theorem typeAV_erase (c : BConst) (us : List Nat) :
     (BConst.typeAV c us).erase = BConst.type c us := by
   cases c <;>
-    simp [BConst.typeAV, Ix.Kernel.Term.BConst.type, natTyAV, natZeroAV,
+    simp [BConst.typeAV, tupleSortsAV, tupleFamsAV, ndTowerAV_erase, projAV_erase,
+      Ix.Kernel.Term.tupleSortsT, Ix.Kernel.Term.tupleFamsT, Ix.Kernel.Term.BConst.type, natTyAV, natZeroAV,
       natSuccAV, punitAV, punitUnitAV, emptyAV, psigmaAV, quotAV,
       quotMkAV, arrowA, relAV, negTyAV, Ix.Kernel.Term.natT,
       Ix.Kernel.Term.natZeroT,

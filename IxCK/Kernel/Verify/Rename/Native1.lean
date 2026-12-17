@@ -162,7 +162,8 @@ theorem nativeCapsAt_good {p : InductiveShape md} (hp : p.Good P) (isRec : Bool)
     (nativeCapsAt p isRec).Good P := by
   unfold nativeCapsAt
   have hcs := hp.ctors
-  rcases hpc : p.ctors with _ | ⟨c, _ | _⟩
+  rcases hpc : p.ctors with _ | ⟨c, _ | _⟩ <;>
+    refine ⟨?_, fun _ hk => (nomatch hk), fun _ hk => (nomatch hk)⟩
   · intro k hk; simp at hk
   · intro k hk
     simp only [Option.mem_def, Option.some.injEq] at hk

@@ -79,6 +79,18 @@ theorem interpC_trans {Δa : List AnnotTerm} {a b c : AnnotTerm}
       interp V ρ a = interp V ρ c :=
   fun ρ hρ => (h1 ρ hρ).trans (h2 ρ hρ)
 
+/-- Dropping entries shifts the valuation. -/
+theorem Sat_drop {Δ : List AnnotTerm} {ρ : Nat → V} (h : Sat V Δ ρ)
+    (m : Nat) : Sat V (Δ.drop m) (fun j => ρ (j + m)) := by
+  intro i Aa hi
+  rw [List.getElem?_drop] at hi
+  have h1 := h (m + i) Aa hi
+  show ρ (i + m) ∈ˢ interp V (fun j => ρ (j + i + 1 + m)) Aa
+  have e : (fun j => ρ (j + i + 1 + m)) = fun j => ρ (j + (m + i) + 1) := by
+    funext j; congr 1; omega
+  rw [e, Nat.add_comm i m]
+  exact h1
+
 end
 
 end Ix.Kernel.Semantics

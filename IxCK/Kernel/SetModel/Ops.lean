@@ -355,4 +355,18 @@ theorem lamR_pos_empty {v : Nat} (hv : v ≠ 0) (F : V → V) :
   obtain ⟨x, hx, -⟩ := mem_graph.mp hz
   exact not_mem_empty x hx
 
+/-- `piR` is monotone in its fibres. -/
+theorem piR_subset_mono {v : Nat} {A : V} {B B' : V → V} (h : ∀ x, x ∈ˢ A → B x ⊆ˢ B' x) :
+    piR v A B ⊆ˢ piR v A B' := by
+  rcases Nat.eq_zero_or_pos v with rfl | hv
+  · rw [piR_zero, piR_zero]
+    intro z hz
+    obtain ⟨hp, rfl⟩ := mem_truthVal.mp hz
+    exact mem_truthVal.mpr ⟨fun x hx => (hp x hx).elim fun y hy => ⟨y, h x hx y hy⟩, rfl⟩
+  · have hv' : v ≠ 0 := Nat.pos_iff_ne_zero.mp hv
+    intro f hf
+    obtain ⟨hg, hB, -, -⟩ := mem_piR_pos hv' hf
+    rw [piR_pos hv', ← hg]
+    exact graph_mem_piSet fun x hx => h x hx _ (hB x hx)
+
 end Ix.Kernel.SetModel

@@ -435,14 +435,16 @@ def RecRule.mapKeys (f : md.Id → md'.Id) (r : RecRule md) : RecRule md' :=
 abbrev RecRule.Good (P : KeyScope md) (r : RecRule md) : Prop :=
   r.ctor.Good P ∧ r.fire.Good P ∧ r.rhs.Good P
 
-/-- Rename an inductive's capabilities (only the η constructor is a key). -/
+/-- Rename an inductive's capabilities (the η constructor, the block's members and the
+constructors are keys). -/
 def IndCaps.mapKeys (f : md.Id → md'.Id) (c : IndCaps md) : IndCaps md' :=
   { eta := c.eta, etaCtor := c.etaCtor.map (Key.map f), etaParams := c.etaParams,
     etaFields := c.etaFields, unitlike := c.unitlike, unitParams := c.unitParams,
-    ruleK := c.ruleK, sortZ := c.sortZ }
+    ruleK := c.ruleK, sortZ := c.sortZ, all := c.all.map (Key.map f),
+    nparams := c.nparams, ctors := c.ctors.map (Key.map f) }
 
 abbrev IndCaps.Good (P : KeyScope md) (c : IndCaps md) : Prop :=
-  ∀ k ∈ c.etaCtor, k.Good P
+  (∀ k ∈ c.etaCtor, k.Good P) ∧ (∀ k ∈ c.all, k.Good P) ∧ (∀ k ∈ c.ctors, k.Good P)
 
 /-- Rename a projection table. -/
 def ProjTable.mapKeys (f : md.Id → md'.Id) (t : ProjTable md) : ProjTable md' :=
@@ -567,14 +569,26 @@ theorem RecRule.mapKeys_list_inj {f : md.Id → md'.Id} {P : KeyScope md} (hf : 
     simp only [List.mem_cons, forall_eq_or_imp] at ha hb
     rw [RecRule.mapKeys_inj hf ha.1 hb.1 h.1, RecRule.mapKeys_list_inj hf ha.2 hb.2 h.2]
 
+/-- Renaming reflects equality of lists of good keys. -/
+theorem Key.map_list_inj {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P) :
+    ∀ {as bs : List (Key md)}, (∀ k ∈ as, k.Good P) → (∀ k ∈ bs, k.Good P) →
+      as.map (Key.map f) = bs.map (Key.map f) → as = bs
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, h => by simp at h
+  | _ :: _, [], _, _, h => by simp at h
+  | a :: as, b :: bs, ha, hb, h => by
+    simp only [List.map_cons, List.cons.injEq] at h
+    simp only [List.mem_cons, forall_eq_or_imp] at ha hb
+    rw [Key.map_inj hf ha.1 hb.1 h.1, Key.map_list_inj hf ha.2 hb.2 h.2]
+
 theorem IndCaps.mapKeys_inj {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P)
     {a b : IndCaps md} (ha : a.Good P) (hb : b.Good P) (h : a.mapKeys f = b.mapKeys f) :
     a = b := by
-  obtain ⟨e, ec, ep, ef, u, up, rk, sz⟩ := a
-  obtain ⟨e', ec', ep', ef', u', up', rk', sz'⟩ := b
+  obtain ⟨e, ec, ep, ef, u, up, rk, sz, al, np, cs⟩ := a
+  obtain ⟨e', ec', ep', ef', u', up', rk', sz', al', np', cs'⟩ := b
   simp only [mapKeys, IndCaps.mk.injEq] at h
   simp only [Good] at ha hb
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := h
   have hec : ec = ec' := by
     cases ec with
     | none => cases ec' <;> simp_all
@@ -583,8 +597,10 @@ theorem IndCaps.mapKeys_inj {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn
       | none => simp at h2
       | some k' =>
         simp only [Option.map_some, Option.some.injEq] at h2
-        exact congrArg some (Key.map_inj hf (ha k rfl) (hb k' rfl) h2)
-  subst h1 h3 h4 h5 h6 h7 h8 hec
+        exact congrArg some (Key.map_inj hf (ha.1 k rfl) (hb.1 k' rfl) h2)
+  have hal : al = al' := Key.map_list_inj hf ha.2.1 hb.2.1 h9
+  have hcs : cs = cs' := Key.map_list_inj hf ha.2.2 hb.2.2 h11
+  subst h1 h3 h4 h5 h6 h7 h8 h10 hec hal hcs
   rfl
 
 theorem ProjTable.mapKeys_inj {f : md.Id → md'.Id} {P : KeyScope md} (hf : InjOn f P)

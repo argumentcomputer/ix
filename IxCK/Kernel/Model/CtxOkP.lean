@@ -2,7 +2,6 @@ module
 
 public import IxCK.Kernel.Model.Currency
 import IxCK.Kernel.Model.CtxOkKit
-import IxCK.Kernel.Semantics.LfpBase
 import IxCK.Kernel.Verify.Leaves
 import IxCK.Kernel.Model.Annot.BitInst
 

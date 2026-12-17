@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Semantics.Tower.TowerIntro
+public import IxCK.Kernel.Semantics.BasisOk
 @[expose] public section
 
 /-!
@@ -81,13 +82,6 @@ theorem towerBodyAV_zero (Fs : List AnnotTerm) :
 
 theorem towerBodyAV_pos {w : Nat} (hw : w ≠ 0) (Fs : List AnnotTerm) :
     towerBodyAV w Fs = towerBodyAVPos w Fs := if_neg hw
-
-/-- The uniform projection spelling: `.fst ∘ .snd^i` — the
-`AnnotTerm` form of the tier's `projS i = sfst ∘ ssnd^i`.  Depends only
-on the index. -/
-def projAV : Nat → AnnotTerm → AnnotTerm
-  | 0, e => .fst e
-  | i + 1, e => projAV i (.snd e)
 
 /-- `FieldsOkB w ρ Fs`: the hereditary grading the body's `WellDenoted`
 consumes — each domain is itself graded and, in the graph regime, its
@@ -225,18 +219,6 @@ theorem towerSet_univ_of_okB {w : Nat} {Fs : List AnnotTerm} {ρ : Nat → V}
     rw [univ_zero]
     exact towerSet_zero_univZero_teleOfFields
   · exact towerSet_univ_teleOfFields (hb hw)
-
-/-- **The uniform projection spelling reads back as `projS`** — the
-definitional commutation, no premises at all (matching the tier's
-unconditional iota discipline). -/
-theorem projAV_interp :
-    ∀ (i : Nat) (e : AnnotTerm) (ρ : Nat → V),
-      interp V ρ (projAV i e) = projS i (interp V ρ e)
-  | 0, _, _ => rfl
-  | i + 1, e, ρ => by
-    show interp V ρ (projAV i (.snd e)) = projS i (ssnd (interp V ρ e))
-    rw [projAV_interp i (.snd e) ρ]
-    rfl
 
 /-- `projAV` commutes with lifting (it introduces no binders). -/
 theorem projAV_liftN :

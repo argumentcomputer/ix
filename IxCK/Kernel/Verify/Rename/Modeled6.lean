@@ -289,7 +289,7 @@ theorem indBlockCaps_map (mode : CheckMode) {env : Env md} {env' : Env md'}
 
 theorem indBlockCaps_good (mode : CheckMode) (env : Env md) {cvT cvC : ConstantVal md}
     (hC : cvC.Good P) (nP nF : Nat) : (indBlockCaps mode env cvT cvC nP nF).Good P := by
-  intro k hk
+  refine ⟨fun k hk => ?_, fun _ hk => (nomatch hk), fun _ hk => (nomatch hk)⟩
   simp only [indBlockCaps, Option.mem_def, Option.some.injEq] at hk
   subst hk
   exact hC.1

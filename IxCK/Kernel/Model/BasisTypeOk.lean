@@ -92,10 +92,83 @@ theorem motive_app_univZero {u : Nat} {A M a : V} (hu : u = 0)
 
 variable (V)
 
+/-! ## `lfpTuple k`'s two towers
+
+The block carrier's constant is the one whose type is a *tower*, so its
+two grading facts are not the `simp` battery's: bit validity is
+hereditary and needs no membership at all (`ndTowerAV_annotValid`),
+while the grading of the family tower needs the ambient variable to be
+an index-set tuple — which is exactly what the outer `Π`'s own clause
+hands it. -/
+
+/-- **The non-dependent tower is bit-valid**: hereditarily from its
+components', with no membership fact anywhere (the `pi` clause's own
+component is discharged by the tower's `r + 1` fibre annotation). -/
+theorem ndTowerAV_annotValid {r : Nat} {G : Nat → AnnotTerm} {ρ : Nat → V} :
+    ∀ (n s d : Nat) (σ : Nat → V), shiftE d 0 σ = ρ →
+      (∀ m, m < s + n → AnnotValid V ρ (G m)) →
+      AnnotValid V σ (ndTowerAV r G s d n)
+  | 0, _, _, _, _, _ => by simp [ndTowerAV]
+  | n + 1, s, d, σ, hσ, hok => by
+    have hCok : AnnotValid V σ ((G s).liftN d 0) := by
+      rw [AnnotValid_liftN, hσ]; exact hok s (by omega)
+    show AnnotValid V σ (.app (.app (.const .psigma [r, r]) ((G s).liftN d 0))
+      (.lam (r + 1) ((G s).liftN d 0) (ndTowerAV r G (s + 1) (d + 1) n)))
+    rw [AnnotValid_app, AnnotValid_app, AnnotValid_lam]
+    exact ⟨⟨trivial, hCok⟩, hCok, fun x _ =>
+      ndTowerAV_annotValid n (s + 1) (d + 1) (cons x σ)
+        (by rw [shiftE_succ_cons]; exact hσ) (fun m hm => hok m (by omega))⟩
+
+theorem tupleSortsAV_annotValid (k : Nat) (us : List Nat) (ρ : Nat → V) :
+    AnnotValid V ρ (tupleSortsAV k us) :=
+  ndTowerAV_annotValid V (ρ := ρ) k 0 0 ρ (shiftE_zero_zero ρ) (fun _ _ => trivial)
+
+theorem tupleFamsAV_annotValid (k : Nat) (us : List Nat) (j : Nat) (ρ : Nat → V) :
+    AnnotValid V ρ (tupleFamsAV k us j) :=
+  ndTowerAV_annotValid V (ρ := ρ) k 0 0 ρ (shiftE_zero_zero ρ) fun m _ => by
+    rw [AnnotValid_pi]
+    exact ⟨projAV_validV (i := m) trivial, fun _ _ => trivial,
+      fun h0 => absurd h0 (Nat.succ_ne_zero _)⟩
+
+/-- **`lfpTuple k`'s type is bit-valid**: every binder's result slot is
+the family tuple's own sort, which is never `0`. -/
+theorem AnnotValid_lfpTuple (k : Nat) (us : List Nat) (ρ : Nat → V) :
+    AnnotValid V ρ (BConst.typeAV (.lfpTuple k) us) := by
+  show AnnotValid V ρ (.pi _ _ (tupleSortsAV k us)
+    (.pi _ _ (.pi _ _ (tupleFamsAV k us 0) (tupleFamsAV k us 1)) (tupleFamsAV k us 1)))
+  have hR : Ix.Kernel.Term.tupleFamSort k us ≠ 0 := tupleFamSort_ne_zero k us
+  rw [AnnotValid_pi]
+  refine ⟨tupleSortsAV_annotValid V k us ρ, fun Is _ => ?_, fun h0 => absurd h0 hR⟩
+  rw [AnnotValid_pi]
+  refine ⟨?_, fun F _ => tupleFamsAV_annotValid V k us 1 _, fun h0 => absurd h0 hR⟩
+  rw [AnnotValid_pi]
+  exact ⟨tupleFamsAV_annotValid V k us 0 _, fun x _ => tupleFamsAV_annotValid V k us 1 _,
+    fun h0 => absurd h0 hR⟩
+
+/-- **`lfpTuple k`'s type is graded**: the family tower's projections
+are graded because the outer `Π`'s clause hands them an index-set
+tuple. -/
+theorem WellDenoted_lfpTuple (k : Nat) (us : List Nat) (ρ : Nat → V) :
+    WellDenoted V ρ (BConst.typeAV (.lfpTuple k) us) := by
+  show WellDenoted V ρ (.pi _ _ (tupleSortsAV k us)
+    (.pi _ _ (.pi _ _ (tupleFamsAV k us 0) (tupleFamsAV k us 1)) (tupleFamsAV k us 1)))
+  rw [WellDenoted_pi]
+  refine ⟨(tupleSortsAV_facts V k us ρ).2, fun Is hIs => ?_⟩
+  rw [(tupleSortsAV_facts V k us ρ).1] at hIs
+  have h0 : WellDenoted V (cons Is ρ) (tupleFamsAV k us 0) :=
+    (tupleFamsAV_facts V (j := 0) (ρ := cons Is ρ) hIs).2
+  have h1 : ∀ x : V, WellDenoted V (cons x (cons Is ρ)) (tupleFamsAV k us 1) :=
+    fun x => (tupleFamsAV_facts V (j := 1) (ρ := cons x (cons Is ρ)) hIs).2
+  rw [WellDenoted_pi]
+  refine ⟨?_, fun F _ => h1 F⟩
+  rw [WellDenoted_pi]
+  exact ⟨h0, fun x _ => h1 x⟩
+
 set_option maxHeartbeats 4000000 in
 theorem AnnotValid_bconst_type (c : BConst) (us : List Nat) (ρ : Nat → V) :
     AnnotValid V ρ (BConst.typeAV c us) := by
   cases c
+  case lfpTuple k => exact AnnotValid_lfpTuple V k us ρ
   all_goals
     simp +contextual +decide only [BConst.typeAV, arrowA, relAV, negTyAV,
       natTyAV, natZeroAV, natSuccAV, punitAV, punitUnitAV, emptyAV,
@@ -330,6 +403,7 @@ set_option maxHeartbeats 4000000 in
 theorem WellDenoted_bconst_type (c : BConst) (us : List Nat) (ρ : Nat → V) :
     WellDenoted V ρ (BConst.typeAV c us) := by
   cases c
+  case lfpTuple k => exact WellDenoted_lfpTuple V k us ρ
   all_goals
     simp +contextual +decide only [BConst.typeAV, arrowA, relAV, negTyAV,
       natTyAV, natZeroAV, natSuccAV, punitAV, punitUnitAV, emptyAV,
