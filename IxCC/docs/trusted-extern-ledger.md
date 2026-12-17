@@ -144,7 +144,7 @@ against:
   reference tools).
 
 Not pinned: the rest of `docs/` (including this ledger, `trusted-externs.json`),
-`README.md`, `AGENTS.md`, `.gitignore`, and the rest of `benchmarks/` (the
+`README.md`, `.gitignore`, and the rest of `benchmarks/` (the
 optional measurement package, its fixtures and records). These describe or
 measure; no required check reads them. Also not pinned: `lib/`, the Lean
 source that programs are compiled *with* (`lib/IxccExe.lean`, the numeric
