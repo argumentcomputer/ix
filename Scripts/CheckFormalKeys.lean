@@ -274,7 +274,8 @@ def scrubbedEnvVars : Array String := #[
   "IX_FRONTEND_ELAB_ARTIFACT",
   "IX_FRONTEND_IXON_LITE_ARTIFACT",
   "IX_AIUR_PIN",
-  "IX_AIUR_ADVICE"
+  "IX_AIUR_ADVICE",
+  "MULTI_STARK_PREPROC_CACHE_DIR"
 ]
 
 private def isLowerHexChar (c : Char) : Bool :=
@@ -1740,7 +1741,7 @@ def selfTest : IO Unit := do
       "IX_IXVM_COMPILED_VK_DIGEST",
       "IX_FRONTEND_PARSE_ARTIFACT", "IX_FRONTEND_ELAB_STX_ARTIFACT",
       "IX_FRONTEND_ELAB_ARTIFACT", "IX_FRONTEND_IXON_LITE_ARTIFACT",
-      "IX_AIUR_PIN", "IX_AIUR_ADVICE"] do
+      "IX_AIUR_PIN", "IX_AIUR_ADVICE", "MULTI_STARK_PREPROC_CACHE_DIR"] do
     ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
   let hexA := String.ofList (List.replicate 64 'a')
   let hexB := String.ofList (List.replicate 64 'b')

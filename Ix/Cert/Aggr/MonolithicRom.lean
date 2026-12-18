@@ -18,7 +18,7 @@ without stating it. The `starkTensor` instance also needs `shards ≤ 2` (at mos
 sponge step). The composition with neither `hExtract` nor a shard limit is
 `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`: CertiFRI's knowledge
 bound for the root and the recursive-composition assumption for the children; see
-`docs/recursion-soundness.md`.
+`docs/security.md`.
 
 ## Content
 

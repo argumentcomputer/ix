@@ -34,10 +34,10 @@ It fails closed: the key must pass `Key.check`, `Key.wireOk`, and, with fixed tr
    (so the Rust key builder stays outside the trust boundary under BLAKE3 collision resistance).
 3. **Runtime check:** `ix verify` requires `BLAKE3(keyBytes) = pin` against `tools/formal-aiur.keys`,
    which pins `ixvm-a`, `ixvm-c`, `ixvm-c-pin`, `verifier`, `aggregation`, `aggregation-c`,
-   six 1-hop `compiled-trace-v1` shrinker keys, and six 5-hop `lean-tiling2-v1` shrinker keys
+   six 1-hop `compiled-trace-v1` shrinker keys, and six 4-hop `lean-tiling2-v1` shrinker keys
    (backed by `tools/ep1-tiling2/` and `OuterTiling2Key`).
 4. **Regenerating pins:** build `lake build formal-keys`, run
-   `lake env lean --run Scripts/CheckFormalKeys.lean --update` (or `--update-tiling2` for 5-hop
+   `lake env lean --run Scripts/CheckFormalKeys.lean --update` (or `--update-tiling2` for 4-hop
    EP1 keys), and review `git diff tools/formal-aiur.keys`.
 -/
 

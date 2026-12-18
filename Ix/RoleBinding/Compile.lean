@@ -699,68 +699,65 @@ initialize cachedNativeCertSource : IO.Ref (Option Lean.Environment) ← IO.mkRe
 def nativeCertSourceText : String :=
   include_str "../../IxCK/Kernel/PinGen/Certs.lean"
 
+end Ix.RoleBinding.Compile
+end
+
+public section
+
+namespace Ix.RoleBinding.Compile
+
 /-- Elaborate the embedded `IxCK/Kernel/PinGen/Certs.lean` source against the
-toolchain's `Init` when the prebuilt `.olean` is not available on disk (for
-example when `ix` runs as a standalone binary outside a built root workspace). -/
-def elaborateNativeCertSource : IO Lean.Environment := do
+toolchain's `Init`, initializing `Lean.searchPathRef` via `Lean.initSearchPath`
+only if `Init.olean` is not yet resolvable. Caller must hold
+`_root_.Ix.withImportLock`. -/
+private def elaborateNativeCertSourceUnlocked : IO Lean.Environment := do
+  if (← (← Lean.searchPathRef.get).findWithExt "olean" `Init).isNone then
+    Lean.initSearchPath (← Lean.findSysroot)
   let opts := Lean.Options.empty.setBool `linter.deprecated false
   let inputCtx := Lean.Parser.mkInputContext nativeCertSourceText "IxCK/Kernel/PinGen/Certs.lean"
   let (header, _, _) ← Lean.Parser.parseHeader inputCtx
-  let (certElabEnv, baseEnv) ← _root_.Ix.withImportLock do
-    unsafe Lean.enableInitializersExecution
-    let some certElabEnv ← Lean.Elab.runFrontend nativeCertSourceText opts
-        "IxCK/Kernel/PinGen/Certs.lean" `IxCK.Kernel.PinGen.Certs
-      | throw (IO.userError "nativeCertSource: failed to elaborate embedded IxCK.Kernel.PinGen.Certs")
-    unsafe Lean.enableInitializersExecution
-    let baseEnv ← Lean.importModules (Lean.Elab.HeaderSyntax.imports header) default (loadExts := false)
-    pure (certElabEnv, baseEnv)
+  unsafe Lean.enableInitializersExecution
+  let some certElabEnv ← Lean.Elab.runFrontend nativeCertSourceText opts
+      "IxCK/Kernel/PinGen/Certs.lean" `IxCK.Kernel.PinGen.Certs
+    | throw (IO.userError "nativeCertSource: failed to elaborate embedded IxCK.Kernel.PinGen.Certs")
+  unsafe Lean.enableInitializersExecution
+  let baseEnv ← Lean.importModules (Lean.Elab.HeaderSyntax.imports header) default (loadExts := false)
   let baseConsts := baseEnv.constants.fold (init := #[]) fun acc n ci => acc.push (n, ci)
   let certConsts := certElabEnv.constants.map₂.foldl (init := #[]) fun acc n ci => acc.push (n, ci)
   Ix.LeanExport.environment (baseConsts ++ certConsts)
 
+/-- Elaborate the embedded `IxCK/Kernel/PinGen/Certs.lean` source against the
+toolchain's `Init` without loading a prebuilt `IxCK.Kernel.PinGen.Certs`
+`.olean` or invoking `lake`. -/
+def elaborateNativeCertSource : IO Lean.Environment :=
+  _root_.Ix.withImportLock elaborateNativeCertSourceUnlocked
+
 /-- The certificate theorems of the toolchain ix runs on: its own
-`IxCK.Kernel.PinGen.Certs`, elaborated against its own `Init`. Uses the
-prebuilt `.olean` when present on the search path or in a local `.lake/kernel`
-build directory, and otherwise elaborates the embedded source against `Init`
-without invoking `lake`. -/
+`IxCK.Kernel.PinGen.Certs`, always elaborated from the embedded
+`nativeCertSourceText` source against the toolchain's `Init` without probing
+CWD-relative directories, loading a prebuilt `IxCK.Kernel.PinGen.Certs`
+`.olean` from the search path, or invoking `lake`. Initializes
+`Lean.searchPathRef` via `Lean.initSearchPath` only if `Init.olean` is not yet
+on the search path, and caches the resulting environment in
+`cachedNativeCertSource` for the lifetime of the process. -/
 def nativeCertSource : IO Lean.Environment := do
   if let some env ← cachedNativeCertSource.get then
     return env
-  let env ← _root_.Ix.withImportLock do
+  _root_.Ix.withImportLock do
     if let some env ← cachedNativeCertSource.get then
       return env
-    if (← (← Lean.searchPathRef.get).findWithExt "olean" `Init).isNone then
-      Lean.initSearchPath (← Lean.findSysroot)
-    if (← (← Lean.searchPathRef.get).findModuleWithExt "olean" `IxCK.Kernel.PinGen.Certs).isNone then
-      let mut localDirs : List System.FilePath := []
-      for dir in ([".lake/kernel/lib/lean", "../.lake/kernel/lib/lean",
-          "../../.lake/kernel/lib/lean"] : List System.FilePath) do
-        if ← dir.pathExists then
-          localDirs := localDirs ++ [dir]
-      unless localDirs.isEmpty do
-        let current ← Lean.searchPathRef.get
-        Lean.searchPathRef.set (localDirs ++ current)
-    let hasOlean ← match ← (← Lean.searchPathRef.get).findModuleWithExt "olean" `IxCK.Kernel.PinGen.Certs with
-      | some path => System.FilePath.pathExists (System.FilePath.mk (path.toString ++ ".private"))
-      | none => pure false
-    let env ← if hasOlean then
-        Lean.importModules #[{ module := `IxCK.Kernel.PinGen.Certs }] default (loadExts := false)
-      else do
-        let opts := Lean.Options.empty.setBool `linter.deprecated false
-        let inputCtx := Lean.Parser.mkInputContext nativeCertSourceText "IxCK/Kernel/PinGen/Certs.lean"
-        let (header, _, _) ← Lean.Parser.parseHeader inputCtx
-        unsafe Lean.enableInitializersExecution
-        let some certElabEnv ← Lean.Elab.runFrontend nativeCertSourceText opts
-            "IxCK/Kernel/PinGen/Certs.lean" `IxCK.Kernel.PinGen.Certs
-          | throw (IO.userError "nativeCertSource: failed to elaborate embedded IxCK.Kernel.PinGen.Certs")
-        unsafe Lean.enableInitializersExecution
-        let baseEnv ← Lean.importModules (Lean.Elab.HeaderSyntax.imports header) default (loadExts := false)
-        let baseConsts := baseEnv.constants.fold (init := #[]) fun acc n ci => acc.push (n, ci)
-        let certConsts := certElabEnv.constants.map₂.foldl (init := #[]) fun acc n ci => acc.push (n, ci)
-        Ix.LeanExport.environment (baseConsts ++ certConsts)
+    let env ← elaborateNativeCertSourceUnlocked
     cachedNativeCertSource.set (some env)
     return env
-  return env
+
+end Ix.RoleBinding.Compile
+end
+
+@[expose] public section
+
+namespace Ix.RoleBinding.Compile
+
+open Ix.Kernel (Role)
 
 /-- Release a `CheckedStore`'s decoded record map on a background task after
 emission has finished reading it. -/

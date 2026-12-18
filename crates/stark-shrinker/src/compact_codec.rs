@@ -2405,4 +2405,235 @@ mod tests {
       "unexpected decode_v6_zk error: {dec_zk_err}"
     );
   }
+
+  /// Both `decode_v6` (shared with `decode_v6_pinned`) and `decode_v6_zk`
+  /// accept the canonical greedy FRI `log_arity` schedule matching CertiFRI's
+  /// `scheduleOfShape` and reject every non-canonical schedule with the same
+  /// total log reduction (both same-length reorderings and longer splits).
+  #[test]
+  fn compact_codec_rejects_noncanonical_fri_log_arities() {
+    const NONCANON_ERR: &str =
+      "compact codec: FRI log_arity schedule is not canonical";
+
+    // Direct unit vectors for `canonical_log_arities`.
+    assert_eq!(canonical_log_arities(vec![9, 8], 2, 3).unwrap(), vec![1, 3, 3]);
+    assert_eq!(
+      canonical_log_arities(vec![8, 9, 9], 2, 3).unwrap(),
+      vec![1, 3, 3]
+    );
+    assert_eq!(canonical_log_arities(vec![9], 2, 3).unwrap(), vec![3, 3, 1]);
+    assert_eq!(
+      canonical_log_arities(vec![9, 7, 5], 2, 3).unwrap(),
+      vec![2, 2, 3]
+    );
+    assert_eq!(
+      canonical_log_arities(vec![10, 9], 3, 3).unwrap(),
+      vec![1, 3, 3]
+    );
+    assert_eq!(canonical_log_arities(vec![2], 2, 3).unwrap(), Vec::<u8>::new());
+    assert_eq!(canonical_log_arities(vec![], 2, 3).unwrap(), Vec::<u8>::new());
+    assert!(
+      canonical_log_arities(vec![1], 2, 3)
+        .unwrap_err()
+        .contains("below FRI final height")
+    );
+    assert!(
+      canonical_log_arities(vec![9], 2, 0)
+        .unwrap_err()
+        .contains("zero canonical FRI log_arity")
+    );
+
+    fn expect_err<T>(res: Result<T, String>, ctx: &str) -> String {
+      match res {
+        Ok(_) => panic!("expected decode error for {ctx}"),
+        Err(e) => e,
+      }
+    }
+
+    // Rewrite `num_rounds` and `log_arities` (and pad extra zero cap roots
+    // when `new_arities.len() > old_len`, valid because `cap_height == 0` uses
+    // one 32-byte root per commit-phase round) so decoding passes arity-bound
+    // and total-reduction checks and reaches the canonicality check.
+    fn rewrite_log_arities(
+      bytes: &[u8],
+      rounds_off: usize,
+      expected_old: &[u8],
+      new_arities: &[u8],
+    ) -> Vec<u8> {
+      let old_len = expected_old.len();
+      assert_eq!(usize::from(bytes[rounds_off]), old_len);
+      assert_eq!(
+        &bytes[rounds_off + 1..rounds_off + 1 + old_len],
+        expected_old
+      );
+      let commits_start = rounds_off + 1 + old_len;
+      let commits_end = commits_start + old_len * 32;
+      let mut out = Vec::with_capacity(bytes.len() + 64);
+      out.extend_from_slice(&bytes[..rounds_off]);
+      out.push(u8::try_from(new_arities.len()).unwrap());
+      out.extend_from_slice(new_arities);
+      if new_arities.len() <= old_len {
+        out.extend_from_slice(
+          &bytes[commits_start..commits_start + new_arities.len() * 32],
+        );
+      } else {
+        out.extend_from_slice(&bytes[commits_start..commits_end]);
+        out.resize(out.len() + (new_arities.len() - old_len) * 32, 0u8);
+      }
+      out.extend_from_slice(&bytes[commits_end..]);
+      out
+    }
+
+    fn pair_traces(log0: usize, log1: usize) -> Vec<RowMajorMatrix<Val>> {
+      let mut t0 = Val::zero_vec(3 << log0);
+      t0[0] = Val::from_u64(5);
+      t0[1] = Val::from_u64(25);
+      t0[2] = Val::ONE;
+      let mut t1 = Val::zero_vec(2 << log1);
+      t1[0] = Val::from_u64(7);
+      t1[1] = Val::from_u64(7);
+      vec![RowMajorMatrix::new(t0, 3), RowMajorMatrix::new(t1, 2)]
+    }
+
+    let c = claim();
+    let two_circuits = test_circuits()[..2].to_vec();
+
+    // Transparent v6: `lb=3, mla=3, lfp=0, cap=0`.
+    // - Heights `[7, 6]` -> LDE `[10, 9] -> 3` -> canonical `[1, 3, 3]`.
+    // - Heights `[7, 7]` -> LDE `[10] -> 3` -> canonical `[3, 3, 1]`.
+    let v6_params = OuterFriParams {
+      log_blowup: 3,
+      num_queries: 4,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 0,
+    };
+    let (sys_v6, pk_v6) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        v6_params.commitment(),
+        v6_params.fri(),
+        FriBatching::Tensor,
+        None,
+      ),
+      two_circuits.clone(),
+    );
+    let schedule_cases: [(usize, usize, &[u8], &[&[u8]]); 2] = [
+      (1, 0, &[1, 3, 3], &[&[3, 3, 1], &[3, 1, 3], &[2, 2, 3], &[1, 1, 2, 3]]),
+      (1, 1, &[3, 3, 1], &[&[1, 3, 3], &[3, 1, 3], &[2, 2, 3], &[3, 1, 1, 2]]),
+    ];
+    for (d0, d1, canonical, noncanon_list) in schedule_cases {
+      let s1 = sys_v6.prove_stage_1_streaming(pair_traces(6 + d0, 6 + d1));
+      let proof = sys_v6.prove_committed(&pk_v6, &[c.as_slice()], s1);
+      let bytes = encode_v6(&sys_v6, &proof).unwrap();
+      let decoded = decode_v6(&sys_v6, &bytes).unwrap();
+      sys_v6.verify(&c, &decoded).expect("canonical v6 proof verifies");
+      let mut hdr = Vec::new();
+      encode_header_and_ood(
+        &mut hdr,
+        &sys_v6,
+        sys_v6.config.cap_height(),
+        sys_v6.config.fri_parameters(),
+        &proof,
+      )
+      .unwrap();
+      let rounds_off = hdr.len();
+      for &bad_sched in noncanon_list {
+        let tampered =
+          rewrite_log_arities(&bytes, rounds_off, canonical, bad_sched);
+        let err = expect_err(
+          decode_v6(&sys_v6, &tampered),
+          &format!("v6 {bad_sched:?} vs canonical {canonical:?}"),
+        );
+        assert_eq!(err, NONCANON_ERR);
+      }
+    }
+
+    // Transparent v6 with a shorter inactive preprocessed table (`fixed_log=6`,
+    // `active_log=7`) also forces `[1, 3, 3]` and rejects `[3, 3, 1]`.
+    {
+      let (sys_prep, pk_prep) = System::new(
+        GoldilocksBlake3V6Config::with_device(
+          v6_params.commitment(),
+          v6_params.fri(),
+          FriBatching::Tensor,
+          None,
+        ),
+        circuits(6),
+      );
+      let s1 = sys_prep.prove_stage_1_streaming(traces(7));
+      let proof = sys_prep.prove_committed(&pk_prep, &[c.as_slice()], s1);
+      let bytes = encode_v6(&sys_prep, &proof).unwrap();
+      let decoded = decode_v6(&sys_prep, &bytes).unwrap();
+      sys_prep.verify(&c, &decoded).expect("canonical v6 prep proof verifies");
+      let mut hdr = Vec::new();
+      encode_header_and_ood(
+        &mut hdr,
+        &sys_prep,
+        sys_prep.config.cap_height(),
+        sys_prep.config.fri_parameters(),
+        &proof,
+      )
+      .unwrap();
+      let tampered =
+        rewrite_log_arities(&bytes, hdr.len(), &[1, 3, 3], &[3, 3, 1]);
+      assert_eq!(
+        expect_err(decode_v6(&sys_prep, &tampered), "v6 prep [3, 3, 1]"),
+        NONCANON_ERR
+      );
+    }
+
+    // Hiding v6-zk (`zk_shift = 1`): pick `lo >= min_log_degree().max(6)`,
+    // `hi = lo + 1`, and `lfp = hi - 6` so total log reduction is 7 and
+    // `[hi, lo]` yields `[1, 3, 3]` while `[hi, hi]` yields `[3, 3, 1]`.
+    let zk_probe = GoldilocksBlake3V6ZkConfig::with_options(
+      v6_params.commitment(),
+      v6_params.fri(),
+      FriBatching::Tensor,
+      ZK_RANDOMIZER_WIDTH,
+      None,
+    );
+    let zk_lo = zk_probe.min_log_degree().max(6);
+    let zk_params =
+      OuterFriParams { log_final_poly_len: zk_lo + 1 - 6, ..v6_params };
+    let (sys_zk, pk_zk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6ZkConfig::with_options(
+        zk_params.commitment(),
+        zk_params.fri(),
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      two_circuits,
+    );
+    assert!(zk_lo >= sys_zk.config.min_log_degree());
+    for (d0, d1, canonical, noncanon_list) in schedule_cases {
+      let s1 =
+        sys_zk.prove_stage_1_streaming(pair_traces(zk_lo + d0, zk_lo + d1));
+      let proof = sys_zk.prove_committed(&pk_zk, &[c.as_slice()], s1);
+      let bytes = encode_v6_zk(&sys_zk, &proof).unwrap();
+      let decoded = decode_v6_zk(&sys_zk, &bytes).unwrap();
+      sys_zk.verify(&c, &decoded).expect("canonical v6-zk proof verifies");
+      let mut hdr = Vec::new();
+      encode_header_and_ood(
+        &mut hdr,
+        &sys_zk,
+        sys_zk.config.cap_height(),
+        sys_zk.config.fri_parameters(),
+        &proof,
+      )
+      .unwrap();
+      let rounds_off = hdr.len();
+      for &bad_sched in noncanon_list {
+        let tampered =
+          rewrite_log_arities(&bytes, rounds_off, canonical, bad_sched);
+        let err = expect_err(
+          decode_v6_zk(&sys_zk, &tampered),
+          &format!("v6-zk {bad_sched:?} vs canonical {canonical:?}"),
+        );
+        assert_eq!(err, NONCANON_ERR);
+      }
+    }
+  }
 }

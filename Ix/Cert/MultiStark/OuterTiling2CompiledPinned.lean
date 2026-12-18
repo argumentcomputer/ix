@@ -21,8 +21,8 @@ The frame is the one `OuterCompiled.decodeEp1Frame` reads,
 ## The two transparent verifiers (`--stark`)
 `verifyEp1Tiling2CompactPinned` and `verifyEp1Tiling2BalancedPinned` are the 1-hop pinned
 verifiers with another pin: they decode the frame, compare `blake3KeyDigest32 vkBytes` with the
-pin, and run the monomorphized strict verifier of the profile (`verifyCompactCompact32Strict`,
-`verifyCompactBalanced32Strict`). Those verifiers read the key from its bytes, so they are the
+pin, and run the monomorphized strict verifier of the profile (`verifyCompactCompactLb532Strict`,
+`verifyCompactBalancedLb532Strict`). Those verifiers read the key from its bytes, so they are the
 verifier of the tiling2 outer keys as much as of the wide ones (`verifyCompact*32Strict_eq` holds
 for every input). No construct is used that the 1-hop verifiers do not use, so IxCC's grounded
 `--stdin --rc on --opt` path has nothing new to refuse (inferred from the source; no IxCC compile
@@ -53,7 +53,7 @@ specifications below fix what that twin has to equal; the soundness theorems in
 
 ## Relationship to the committed keys
 - `tools/ep1-tiling2/manifest.json` records `vk_blake3` of each key file; the pins below are those
-  values (`stark-compact`, `stark-balanced`, `stark-zk-compact`, `stark-zk-balanced`).
+  values (`stark-compact-lb5`, `stark-balanced-lb5`, `stark-zk-compact-lb5`, `stark-zk-balanced-lb5`).
 - `tools/formal-aiur.keys` pins the `shrinker_vk_digest` of the same keys
   (`Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest` / `outerZkTiling2ShrinkerVkDigest` of the
   decoded key, the hop pins and the outer binding of `outer-meta.json`).
@@ -119,7 +119,7 @@ def pinnedTiling2ZkBalancedVkDigest : Digest :=
 /-- **Key-pinning compiled Endpoint 1 transparent `"compact"` verifier for 4-hop
 `lean-tiling2-v1` frames**: decodes the length-prefixed `(vkBytes, claimsBytes, compactBytes)`
 frame, requires `blake3KeyDigest32 vkBytes == pinnedTiling2CompactVkDigest`, and runs
-`verifyCompactCompact32Strict` (`rejectInactivePreprocessed := true`). -/
+`verifyCompactCompactLb532Strict` (`rejectInactivePreprocessed := true`). -/
 def verifyEp1Tiling2CompactPinned (bs : ByteArray) : Bool :=
   match decodeEp1Frame bs with
   | none => false
@@ -130,7 +130,7 @@ def verifyEp1Tiling2CompactPinned (bs : ByteArray) : Bool :=
 /-- **Key-pinning compiled Endpoint 1 transparent `"balanced"` verifier for 4-hop
 `lean-tiling2-v1` frames**: decodes the frame, requires
 `blake3KeyDigest32 vkBytes == pinnedTiling2BalancedVkDigest`, and runs
-`verifyCompactBalanced32Strict` (`rejectInactivePreprocessed := true`). -/
+`verifyCompactBalancedLb532Strict` (`rejectInactivePreprocessed := true`). -/
 def verifyEp1Tiling2BalancedPinned (bs : ByteArray) : Bool :=
   match decodeEp1Frame bs with
   | none => false
