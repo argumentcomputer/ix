@@ -39,7 +39,7 @@ variable {m : Type → Type}
 
 /-- The record of mutually recursive cached entry points. -/
 structure CoreFnsI (md : Mode) where
-  whnfCore : Nat → Expr md → (CheckCM md) (Expr md)
+  whnfCore : Bool → Nat → Expr md → (CheckCM md) (Expr md)
   whnf : Nat → Expr md → (CheckCM md) (Expr md)
   infer : Nat → Expr md → (CheckCM md) (Expr md)
   defeq : Nat → Expr md → Expr md → (CheckCM md) Bool
@@ -846,6 +846,30 @@ would first materialise the argument list. -/
     (c : Key md) (us : List Level) (args : List (Expr md)) : (CheckCM md) Bool :=
   if verified then projCertI r fe depth lic c us args else pure true
 
+/-- Twin of `reduceProjCore`. -/
+@[specialize mode md r] def reduceProjCoreI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (sn : Key md)
+    (i : Nat) (c : Expr md) : (CheckCM md) (Option (Expr md)) := do
+  let e' ← projLitToCtorI r fe depth c
+  let snn ← pure sn
+  match fe.findProj? snn i with
+  | some entry =>
+    match Expr.getAppFn e' with
+    | .const k us => do
+      let args ← pure (Expr.getAppArgsC e')
+      if (← pure (k == entry.ctor)) ∧ i < entry.numFields ∧
+          args.length = entry.numParams + entry.numFields ∧
+          us.length = entry.levelParams.length ∧
+          entry.fireOk us = true then do
+        let bvar0 ← pure (Expr.mkBvar (md := md) 0)
+        let arg := args.getD (entry.numParams + i) bvar0
+        -- see the spec `reduceProjCore`
+        if ← projCertAtI r fe depth mode.verifiedChecks mode.betaGate k us args then
+          pure (some arg)
+        else pure none
+      else pure none
+    | _ => pure none
+  | none => pure none
+
 mutual
 
 /-- Bulk-beta argument loop (task #50): consume the whole application
@@ -933,58 +957,38 @@ decreasing_by
 
 end
 
-/-- Twin of `whnfCoreStep`: one head-normalization step (beta, iota,
+/-- One head-normalization step of `whnfCoreBody` (beta, iota,
 projection) with the loop's continuation `k` abstracted, in the
-open-recursion style of the whole module.  Only the spine head's
+open-recursion style of the whole module; `cheap` is the official
+`cheap_proj` flag (see `whnfCoreBody`).  Only the spine head's
 normalization stays a knot call (genuine nesting, bounded by the
 term's depth); every *reduction* step is iteration, so a chain no
-longer charges the shared recursion-depth budget one unit per step
-(task #106 — that is what made the `Nat.brecOn` grind of
-`Std.Time…toDays._proof_1` exhaust `checkFuel`).  The loop's executed
-form (`whnfCoreLoopFast`, below) also takes no native stack per step. -/
-def whnfCoreStepI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+longer charges the shared recursion-depth budget one unit per step.
+The loop's executed form (`whnfCoreLoopFast`, below) also takes no
+native stack per step. -/
+def whnfCoreStepI (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) : (CheckCM md) (Expr md) := do
     match e with
     | .sort _ | .fvar .. | .forallE ..
     | .lam .. | .const .. | .lit _ => pure e
     | .app _ _ => do
-      -- Bulk beta (task #50): normalize the spine head once and run the
+      -- Bulk beta: normalize the spine head once and run the
       -- argument loop over the whole spine, batching consecutive
       -- lambda binders into one substitution.
       let h ← pure (Expr.getAppFn e)
       let args ← pure (Expr.getAppArgsC e)
-      let v ← r.whnfCore depth h
+      let v ← r.whnfCore cheap depth h
       whnfAppI mode r fe depth k v args
     | .proj sn i pe => do
-      -- stuck: the input itself, scrutinee as it was (see `whnfCoreBody`)
-      let e' ← r.whnf depth pe
-      let e' ← projLitToCtorI r fe depth e'
-      let snn ← pure sn
-      match fe.findProj? snn i with
-      | some entry =>
-        match Expr.getAppFn e' with
-        | .const c us => do
-          let args ← pure (Expr.getAppArgsC e')
-          if (← pure (c == entry.ctor)) ∧ i < entry.numFields ∧
-              args.length = entry.numParams + entry.numFields ∧
-              us.length = entry.levelParams.length ∧
-              entry.fireOk us = true then do
-            let bvar0 ← pure (Expr.mkBvar 0)
-            let arg := args.getD (entry.numParams + i) bvar0
-            -- task #100 de-gating: the certificate runs
-            -- unconditionally at the verified mode (the former
-            -- nonzero-sort gate is unsound-to-model under the
-            -- domain-relative collapse); the spine is certified
-            -- against the constructor's type (see `projCert`); the
-            -- trusted mode runs none (`projCertAt`).
-            if ← projCertAtI r fe depth mode.verifiedChecks mode.betaGate c us args then
-              k arg
-            else pure e
-          else pure e
-        | _ => pure e
+      -- the scrutinee by `whnf`, or by the cheap `whnfCore` in the
+      -- cheap mode; stuck: the input itself, scrutinee as it was (see
+      -- `whnfCoreBody`)
+      let c ← if cheap then r.whnfCore true depth pe else r.whnf depth pe
+      match ← reduceProjCoreI mode r fe depth sn i c with
+      | some m' => k m'
       | none => pure e
     | .letE _ _ _ _ =>
-      -- unreachable by construction, as in the spec body (task #241):
+      -- unreachable by construction, as in the spec body:
       -- the annotate pass returns the ζ reduct, so no `letE` node
       -- survives into the checked world
       throw (.internal "whnfCore: `let` in an annotated expression")
@@ -993,15 +997,15 @@ def whnfCoreStepI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
 
 /-- Twin of `whnfCoreLoop`: iterate `whnfCoreStepI` on its own step
 budget. -/
-def whnfCoreLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+def whnfCoreLoopI (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth : Nat) :
     Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _ => throw (.internal "fuel exhausted: whnfCore loop")
   | n + 1, e =>
-    whnfCoreStepI mode r fe depth (whnfCoreLoopI r fe depth n) e
+    whnfCoreStepI mode r fe cheap depth (whnfCoreLoopI r fe cheap depth n) e
 
 /-! ### The reduction loops' executed forms (native stack)
 
-`whnfCoreLoopI`, `whnfLoopI` and `defeqLoopI` hand the loop to the step
+`whnfCoreLoopI` and `whnfLoopI` hand the loop to the step
 as a continuation `k`, and the step calls `k` from inside its body.  The
 call goes through a closure (`lean_apply` and a boxed wrapper), which the
 C compiler does not turn into a jump, so every reduction step kept two to
@@ -1011,7 +1015,7 @@ iteration and charge no recursion-depth budget.
 
 Each loop's executed form (`…LoopFast`) runs a twin of the step
 (`…StepR`) that *returns* what the step would hand to `k` at a tail call
-(`LoopStep.next`, `DefeqStep.next`) or the step's own answer (`.done`),
+(`LoopStep.next`) or the step's own answer (`.done`),
 and continues by a self tail call, which the compiler emits as a loop.
 The twin is the step's text with each tail call `k x` replaced by
 `pure (.next x)` and each answer `y` by `pure (.done y)`.  `…Step_factor`
@@ -1040,18 +1044,6 @@ inductive LoopStep (α : Type) where
 @[inline] def LoopStep.run {md : Mode} (k : Expr md → (CheckCM md) (Expr md)) :
     LoopStep (Expr md) → (CheckCM md) (Expr md)
   | .next e => k e
-  | .done x => pure x
-
-/-- What one step of `defeqLoopI` decides: continue on the pair `a`, `b`
-(with the proof-irrelevance flag `pi`), or stop with `x`. -/
-inductive DefeqStep (md : Mode) where
-  | next (pi : Bool) (a b : Expr md)
-  | done (x : Bool)
-
-/-- Resume the conversion loop's continuation from a step's decision. -/
-@[inline] def DefeqStep.run {md : Mode} (k : Bool → Expr md → Expr md → (CheckCM md) Bool) :
-    DefeqStep md → (CheckCM md) Bool
-  | .next pi a b => k pi a b
   | .done x => pure x
 
 namespace LoopStep
@@ -1092,7 +1084,7 @@ end LoopStep
 local macro "loop_factor_close" : tactic => `(tactic| first
   | rfl
   | (simp only [pure_bind, bind_assoc, bind_pure, LoopStep.bind_pure_eta, LoopStep.throw_bind,
-      LoopStep.run, DefeqStep.run]; done))
+      LoopStep.run]; done))
 
 /-- One step of a factorisation: close the goal, or match one conditional
 or bind the two sides share. -/
@@ -1251,8 +1243,8 @@ end
 
 /-- `whnfCoreStepI`'s twin for the executed loop: the projection's tail
 call returns `.next`, the application case is `whnfAppR`'s. -/
-@[specialize mode md r] def whnfCoreStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
-    (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) :
+@[specialize mode md r] def whnfCoreStepR (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool)
+    (depth : Nat) (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) :
     (CheckCM md) (LoopStep (Expr md)) := do
     match e with
     | .sort _ | .fvar .. | .forallE ..
@@ -1260,28 +1252,12 @@ call returns `.next`, the application case is `whnfAppR`'s. -/
     | .app _ _ => do
       let h ← pure (Expr.getAppFn e)
       let args ← pure (Expr.getAppArgsC e)
-      let v ← r.whnfCore depth h
+      let v ← r.whnfCore cheap depth h
       whnfAppR mode r fe depth k v args
     | .proj sn i pe => do
-      let e' ← r.whnf depth pe
-      let e' ← projLitToCtorI r fe depth e'
-      let snn ← pure sn
-      match fe.findProj? snn i with
-      | some entry =>
-        match Expr.getAppFn e' with
-        | .const c us => do
-          let args ← pure (Expr.getAppArgsC e')
-          if (← pure (c == entry.ctor)) ∧ i < entry.numFields ∧
-              args.length = entry.numParams + entry.numFields ∧
-              us.length = entry.levelParams.length ∧
-              entry.fireOk us = true then do
-            let bvar0 ← pure (Expr.mkBvar 0)
-            let arg := args.getD (entry.numParams + i) bvar0
-            if ← projCertAtI r fe depth mode.verifiedChecks mode.betaGate c us args then
-              pure (.next arg)
-            else pure (.done e)
-          else pure (.done e)
-        | _ => pure (.done e)
+      let c ← if cheap then r.whnfCore true depth pe else r.whnf depth pe
+      match ← reduceProjCoreI mode r fe depth sn i c with
+      | some m' => pure (.next m')
       | none => pure (.done e)
     | .letE _ _ _ _ =>
       throw (.internal "whnfCore: `let` in an annotated expression")
@@ -1289,44 +1265,39 @@ call returns `.next`, the application case is `whnfAppR`'s. -/
       throw (.notImplemented "whnf beyond the supported fragment")
 
 /-- `whnfCoreStepI` factors through its twin, for every continuation. -/
-theorem whnfCoreStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+theorem whnfCoreStepI_factor (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) :
-    whnfCoreStepI mode r fe depth k e =
-      whnfCoreStepR mode r fe depth k e >>= LoopStep.run k := by
+    whnfCoreStepI mode r fe cheap depth k e =
+      whnfCoreStepR mode r fe cheap depth k e >>= LoopStep.run k := by
   cases e
   case app f a =>
     simp only [whnfCoreStepI, whnfCoreStepR, pure_bind, bind_assoc]
     exact congrArg _ (funext fun v => whnfAppI_factor mode r fe depth k v _)
   case proj sn i pe =>
-    simp only [whnfCoreStepI, whnfCoreStepR, pure_bind, bind_assoc]
-    refine LoopStep.bind_congr _ (fun e₁ => ?_)
-    refine LoopStep.bind_congr _ (fun e₂ => ?_)
-    generalize fe.findProj? sn i = o
-    cases o with
-    | none => loop_factor_close
-    | some entry =>
-      dsimp only
-      generalize e₂.getAppFn = h
-      cases h
-      case const c us =>
-        dsimp only
-        repeat loop_factor_step
-      all_goals loop_factor_close
+    cases cheap
+    · simp only [whnfCoreStepI, whnfCoreStepR, Bool.false_eq_true, ↓reduceIte, bind_assoc]
+      refine LoopStep.bind_congr _ (fun c => ?_)
+      refine LoopStep.bind_congr _ (fun o => ?_)
+      cases o <;> loop_factor_close
+    · simp only [whnfCoreStepI, whnfCoreStepR, ↓reduceIte, bind_assoc]
+      refine LoopStep.bind_congr _ (fun c => ?_)
+      refine LoopStep.bind_congr _ (fun o => ?_)
+      cases o <;> loop_factor_close
   all_goals simp only [whnfCoreStepI, whnfCoreStepR]
   all_goals loop_factor_close
 
 /-- `whnfCoreLoopI`'s executed form: the step's twin, then a self tail
 call (a loop in the emitted C). -/
-@[specialize mode md r] def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
-    Nat → Expr md → (CheckCM md) (Expr md)
+@[specialize mode md r] def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (cheap : Bool)
+    (depth : Nat) : Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _ => throw (.internal "fuel exhausted: whnfCore loop")
   | n + 1, e => do
-    match ← whnfCoreStepR mode r fe depth (whnfCoreLoopFast r fe depth n) e with
-    | .next e' => whnfCoreLoopFast r fe depth n e'
+    match ← whnfCoreStepR mode r fe cheap depth (whnfCoreLoopFast r fe cheap depth n) e with
+    | .next e' => whnfCoreLoopFast r fe cheap depth n e'
     | .done x => pure x
 
 @[csimp] theorem whnfCoreLoopI_eq_whnfCoreLoopFast : @whnfCoreLoopI = @whnfCoreLoopFast := by
-  funext md mode r fe depth n
+  funext md mode r fe cheap depth n
   induction n with
   | zero => funext e; rfl
   | succ n ih =>
@@ -1337,8 +1308,9 @@ call (a loop in the emitted C). -/
 
 /-- Twin of `whnfCoreBody`: the head-normalization loop at its own step
 budget. -/
-@[specialize mode md r] def whnfCoreBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
-  fun depth e => whnfCoreLoopI mode r fe depth whnfCoreLoopFuel e
+@[specialize mode md r] def whnfCoreBodyI (r : CoreFnsI md) (fe : FEnv md) :
+    Bool → Nat → Expr md → (CheckCM md) (Expr md) :=
+  fun cheap depth e => whnfCoreLoopI mode r fe cheap depth whnfCoreLoopFuel e
 
 /-- Application-inference spine loop (task #50): walk the raw
 Π-telescope against the arguments with deferred substitution — each
@@ -1431,7 +1403,7 @@ certificate at an internal inference is a certificate family
 /-- Twin of `whnfStep`. -/
 def whnfStepI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) : (CheckCM md) (Expr md) := do
-  let e₁ ← r.whnfCore depth e
+  let e₁ ← r.whnfCore false depth e
   match ← reduceNatI r fe depth e₁ with
   | some e₂ => k e₂
   | none =>
@@ -1449,7 +1421,7 @@ def whnfLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 calls). -/
 @[specialize md r] def whnfStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (LoopStep (Expr md)) := do
-  let e₁ ← r.whnfCore depth e
+  let e₁ ← r.whnfCore false depth e
   match ← reduceNatI r fe depth e₁ with
   | some e₂ => pure (.next e₂)
   | none =>
@@ -1834,411 +1806,237 @@ the grade propagates exactly as official's `infer_only` does. -/
   let w ← r.whnf depth a
   pure (Expr.isBoolTrue w)
 
-/-- Twin of `defeqStep`. -/
-def defeqStepI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
-    (k : Bool → Expr md → Expr md → (CheckCM md) Bool) (pi : Bool) (a b : Expr md) :
-    (CheckCM md) Bool := do
-    if a == b then pure true else
-    -- the eq-true shortcut (E2), as in the spec
-    let bt ← pure (Expr.isBoolTrue b)
-    let af ← pure (Expr.hasFvar a)
-    if ← (if pi && bt && !af then boolTrueShortcutI r depth a
-        else pure false) then pure true else
-    let a' ← r.whnfCore depth a
-    let b' ← r.whnfCore depth b
-    if a' == b' then pure true else
-    -- proof irrelevance hoisted before lazy delta, as in the spec
-    -- (and the official kernel); the `Prop` branch with the fast arms
-    -- (task #168, Option U) — once per entry (`pi`; the spec's D3 note)
-    let qp ← pure (Expr.quickPair a' b')
-    if ← (if pi && !qp then propIrrelI r fe depth a' b' else pure false) then
-      pure true else
-    -- Literal folding only when both sides are fvar-free, mirroring
-    -- the official kernel (`type_checker.cpp`, `lazy_delta_reduction`)
-    -- and lean4lean (`TypeChecker.lean:782`); see `defeqBody` for the
-    -- full rationale.  `hasFvarI` is an `O(1)` read of the eager
-    -- per-node fvar-range array.
-    let fold ← pure (!Expr.hasFvar a' && !Expr.hasFvar b')
-    match ← (if fold then reduceNatI r fe depth a' else pure none) with
-    | some a₂ => k true a₂ b'
-    | none =>
-    match ← (if fold then reduceNatI r fe depth b' else pure none) with
-    | some b₂ => k true a' b₂
-    | none =>
-    -- lazy delta, decision before materialization; see `defeqBody`
-    match ← pure (unfoldableHeadC fe a'),
-        ← pure (unfoldableHeadC fe b') with
-    | true, false =>
-      match ← unfoldDefinitionI fe a' with
-      | some a₂ => k false a₂ b'
-      | none => pure false
-    | false, true =>
-      match ← unfoldDefinitionI fe b' with
-      | some b₂ => k false a' b₂
-      | none => pure false
-    | true, true => do
-      let ha ← pure (headHintC fe a')
-      let hb ← pure (headHintC fe b')
-      if ReducibilityHint.lt hb ha then
-        match ← unfoldDefinitionI fe a' with
-        | some a₂ => k false a₂ b'
-        | none => pure false
-      else if ReducibilityHint.lt ha hb then
-        match ← unfoldDefinitionI fe b' with
-        | some b₂ => k false a' b₂
-        | none => pure false
-      else if ReducibilityHint.sameRegular ha hb &&
-          (← pure (sameConstHeadsC a' b')) then do
-        if ← defeqSpineI r fe depth a' b' then pure true
-        else
-          match ← unfoldDefinitionI fe a', ← unfoldDefinitionI fe b' with
-          | some a₂, some b₂ => k false a₂ b₂
-          | _, _ => pure false
-      else
-        match ← unfoldDefinitionI fe a', ← unfoldDefinitionI fe b' with
-        | some a₂, some b₂ => k false a₂ b₂
-        | _, _ => pure false
-    | false, false =>
-    match a', b' with
-    | .sort u, .sort v => do
-      liftFueled "level comparison" (← isEquivLM u v)
-    | .lit l₁, .lit l₂ => pure (l₁ == l₂)
-    | .lit (.natVal n), .const c us =>
-      if (← pure (c == natZeroName)) ∧ us = [] then pure (n == 0)
-      else stuckIrrelI mode r fe depth a' b'
-    | .const c us, .lit (.natVal n) =>
-      if (← pure (c == natZeroName)) ∧ us = [] then pure (n == 0)
-      else stuckIrrelI mode r fe depth a' b'
-    | .lit (.natVal nn), .app f x => do
-      match nn, f with
-      | k + 1, .const c [] =>
-        if ← pure (c == natSuccName) then do
-          let kl ← pure (Expr.lit (.natVal k))
-          r.defeq depth kl x
-        else stuckIrrelI mode r fe depth a' b'
-      | _, _ => stuckIrrelI mode r fe depth a' b'
-    | .app f x, .lit (.natVal nn) => do
-      match nn, f with
-      | k + 1, .const c [] =>
-        if ← pure (c == natSuccName) then do
-          let kl ← pure (Expr.lit (.natVal k))
-          r.defeq depth x kl
-        else stuckIrrelI mode r fe depth a' b'
-      | _, _ => stuckIrrelI mode r fe depth a' b'
-    | .lit (.strVal s), .app fO _x => do
-      match fO with
-      | .const cO usO =>
-        if (← pure (cO == stringOfListName)) ∧ usO = [] ∧ strLitSupportedF fe then do
-          let sc ← pure (strLitToConstructor s)
-          r.defeq depth sc b'
-        else stuckIrrelI mode r fe depth a' b'
-      | _ => stuckIrrelI mode r fe depth a' b'
-    | .app fO _x, .lit (.strVal s) => do
-      match fO with
-      | .const cO usO =>
-        if (← pure (cO == stringOfListName)) ∧ usO = [] ∧ strLitSupportedF fe then do
-          let sc ← pure (strLitToConstructor s)
-          r.defeq depth a' sc
-        else stuckIrrelI mode r fe depth a' b'
-      | _ => stuckIrrelI mode r fe depth a' b'
-    | .fvar i _, .fvar j _ =>
-      if i == j then pure true
-      else stuckIrrelI mode r fe depth a' b'
-    | .const n us, .const n' us' =>
-      if n = n' then do
-        if ← liftFueled "level comparison" (← isEquivListLM us us') then
-          pure true
-        else stuckIrrelI mode r fe depth a' b'
-      else stuckIrrelI mode r fe depth a' b'
-    | .forallE ty₁ body₁ m₁, .forallE ty₂ body₂ m₂ => do
-      -- prop-ness agreement
-      -- checked LAST (task #161); see `defeqBody`
-      unless ← r.defeq depth ty₁ ty₂ do return false
-      let fv ← pure (Expr.fvar depth ty₂)
-      let b₁ ← inst1M body₁ fv
-      let b₂ ← inst1M body₂ fv
-      unless ← r.defeq (depth + 1) b₁ b₂ do return false
-      if mode.verifiedChecks && !(m₁.pw == m₂.pw) then
-        throw (.notImplemented "sort-annotation mismatch (defeq-forall)")
-      pure true
-    | .lam ty₁ body₁ m₁, .lam ty₂ body₂ m₂ => do
-      unless ← r.defeq depth ty₁ ty₂ do return false
-      let fv ← pure (Expr.fvar depth ty₂)
-      let b₁ ← inst1M body₁ fv
-      let b₂ ← inst1M body₂ fv
-      unless ← r.defeq (depth + 1) b₁ b₂ do return false
-      if mode.verifiedChecks && !(m₁.pw == m₂.pw) then
-        throw (.notImplemented "sort-annotation mismatch (defeq-lam)")
-      pure true
-    | .app _f₁ _a₁, .app _f₂ _a₂ => do
-      -- spine-wise congruence, as in the spec body `defeqBody`
-      -- (official `is_def_eq_app`)
-      let as₁ ← pure (Expr.getAppArgsC a')
-      let as₂ ← pure (Expr.getAppArgsC b')
-      if as₁.length = as₂.length then do
-        let h₁ ← pure (Expr.getAppFn a')
-        let h₂ ← pure (Expr.getAppFn b')
-        if ← r.defeq depth h₁ h₂ then do
-          if ← defEqListI r fe depth as₁ as₂ then pure true
-          else stuckIrrelI mode r fe depth a' b'
-        else stuckIrrelI mode r fe depth a' b'
-      else stuckIrrelI mode r fe depth a' b'
-    | .proj s₁ i₁ e₁, .proj s₂ i₂ e₂ => do
-      if s₁ == s₂ && i₁ == i₂ then do
-        if ← r.defeq depth e₁ e₂ then pure true
-        else stuckIrrelI mode r fe depth a' b'
-      else stuckIrrelI mode r fe depth a' b'
-    | .lam ty₁ body₁ m₁, _ => do
-      if ← etaCertI mode r fe depth ty₁ body₁ m₁ b' then pure true
-      else stuckIrrelI mode r fe depth a' b'
-    | _, .lam ty₂ body₂ m₂ => do
-      if ← etaCertI mode r fe depth ty₂ body₂ m₂ a' then pure true
-      else stuckIrrelI mode r fe depth a' b'
-    | _, _ => stuckIrrelI mode r fe depth a' b'
+/-- Twin of `quickDefEq`. -/
+@[specialize mode md r] def quickDefEqI (r : CoreFnsI md) (depth : Nat) (a b : Expr md) :
+    (CheckCM md) (Option Bool) :=
+  if a == b then pure (some true) else
+  match a, b with
+  | .sort u, .sort v => do
+    let ok ← liftFueled "level comparison" (← isEquivLM u v)
+    pure (some ok)
+  | .lit l₁, .lit l₂ => pure (some (l₁ == l₂))
+  | .forallE ty₁ body₁ m₁, .forallE ty₂ body₂ m₂ => do
+    unless ← r.defeq depth ty₁ ty₂ do return some false
+    let fv ← pure (Expr.fvar depth ty₂)
+    let b₁ ← inst1M body₁ fv
+    let b₂ ← inst1M body₂ fv
+    unless ← r.defeq (depth + 1) b₁ b₂ do return some false
+    if mode.verifiedChecks && !(m₁.pw == m₂.pw) then
+      throw (.notImplemented "sort-annotation mismatch (defeq-forall)")
+    pure (some true)
+  | .lam ty₁ body₁ m₁, .lam ty₂ body₂ m₂ => do
+    unless ← r.defeq depth ty₁ ty₂ do return some false
+    let fv ← pure (Expr.fvar depth ty₂)
+    let b₁ ← inst1M body₁ fv
+    let b₂ ← inst1M body₂ fv
+    unless ← r.defeq (depth + 1) b₁ b₂ do return some false
+    if mode.verifiedChecks && !(m₁.pw == m₂.pw) then
+      throw (.notImplemented "sort-annotation mismatch (defeq-lam)")
+    pure (some true)
+  | _, _ => pure none
 
-/-- Twin of `defeqLoop`. -/
-def defeqLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
-    Nat → Bool → Expr md → Expr md → (CheckCM md) Bool
-  | 0, _, _, _ => throw (.internal "fuel exhausted: defeq loop")
-  | fl + 1, pi, a, b =>
-    defeqStepI mode r fe depth (defeqLoopI r fe depth fl) pi a b
+/-- Twin of `defeqOffset`. -/
+@[specialize md r] def defeqOffsetI (r : CoreFnsI md) (depth : Nat) (a b : Expr md) :
+    (CheckCM md) (Option Bool) :=
+  if a.isNatZero && b.isNatZero then pure (some true) else
+  if a.isLit && b.isLit then pure none else
+  match a.natPred?, b.natPred? with
+  | some x, some y => do
+    let ok ← r.defeq depth x y
+    pure (some ok)
+  | _, _ => pure none
 
-/-- `defeqStepI`'s twin for the executed loop: every call of `k` is a tail
-call and returns `.next`; every answer returns `.done`.  The structural
-clauses (both sides in weak-head normal form, no unfolding) are
-`defeqStepI`'s text, verbatim, under `.done`. -/
-@[specialize mode md r] def defeqStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (pi : Bool) (a b : Expr md) :
-    (CheckCM md) (DefeqStep md) := do
-    if a == b then pure (.done true) else
-    let bt ← pure (Expr.isBoolTrue b)
-    let af ← pure (Expr.hasFvar a)
-    if ← (if pi && bt && !af then boolTrueShortcutI r depth a
-        else pure false) then pure (.done true) else
-    let a' ← r.whnfCore depth a
-    let b' ← r.whnfCore depth b
-    if a' == b' then pure (.done true) else
-    let qp ← pure (Expr.quickPair a' b')
-    if ← (if pi && !qp then propIrrelI r fe depth a' b' else pure false) then
-      pure (.done true) else
-    let fold ← pure (!Expr.hasFvar a' && !Expr.hasFvar b')
-    match ← (if fold then reduceNatI r fe depth a' else pure none) with
-    | some a₂ => pure (.next true a₂ b')
+/-- Twin of `tryUnfoldProjApp`. -/
+@[specialize md r] def tryUnfoldProjAppI (r : CoreFnsI md) (depth : Nat) (e : Expr md) :
+    (CheckCM md) (Option (Expr md)) :=
+  if Expr.headIsProj e then do
+    let e' ← r.whnfCore false depth e
+    if e' == e then pure none else pure (some e')
+  else pure none
+
+/-- Twin of `deltaQuick`. -/
+@[specialize mode md r] def deltaQuickI (r : CoreFnsI md) (depth : Nat) (a b : Expr md) :
+    (CheckCM md) (DeltaStep md) := do
+  match ← quickDefEqI mode r depth a b with
+  | some true => pure .eq
+  | some false => pure .diff
+  | none => pure (.cont a b)
+
+/-- Twin of `lazyDeltaStep`. -/
+@[specialize mode md r] def lazyDeltaStepI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (a b : Expr md) : (CheckCM md) (DeltaStep md) := do
+  match ← pure (unfoldableHeadC fe a), ← pure (unfoldableHeadC fe b) with
+  | false, false => pure .unknown
+  | true, false =>
+    match ← tryUnfoldProjAppI r depth b with
+    | some b₂ => deltaQuickI mode r depth a b₂
     | none =>
-    match ← (if fold then reduceNatI r fe depth b' else pure none) with
-    | some b₂ => pure (.next true a' b₂)
+      match ← unfoldDefinitionI fe a with
+      | some a₂ => do
+        let a₃ ← r.whnfCore true depth a₂
+        deltaQuickI mode r depth a₃ b
+      | none => pure .unknown
+  | false, true =>
+    match ← tryUnfoldProjAppI r depth a with
+    | some a₂ => deltaQuickI mode r depth a₂ b
     | none =>
-    match ← pure (unfoldableHeadC fe a'),
-        ← pure (unfoldableHeadC fe b') with
-    | true, false =>
-      match ← unfoldDefinitionI fe a' with
-      | some a₂ => pure (.next false a₂ b')
-      | none => pure (.done false)
-    | false, true =>
-      match ← unfoldDefinitionI fe b' with
-      | some b₂ => pure (.next false a' b₂)
-      | none => pure (.done false)
-    | true, true => do
-      let ha ← pure (headHintC fe a')
-      let hb ← pure (headHintC fe b')
-      if ReducibilityHint.lt hb ha then
-        match ← unfoldDefinitionI fe a' with
-        | some a₂ => pure (.next false a₂ b')
-        | none => pure (.done false)
-      else if ReducibilityHint.lt ha hb then
-        match ← unfoldDefinitionI fe b' with
-        | some b₂ => pure (.next false a' b₂)
-        | none => pure (.done false)
-      else if ReducibilityHint.sameRegular ha hb &&
-          (← pure (sameConstHeadsC a' b')) then do
-        if ← defeqSpineI r fe depth a' b' then pure (.done true)
-        else
-          match ← unfoldDefinitionI fe a', ← unfoldDefinitionI fe b' with
-          | some a₂, some b₂ => pure (.next false a₂ b₂)
-          | _, _ => pure (.done false)
-      else
-        match ← unfoldDefinitionI fe a', ← unfoldDefinitionI fe b' with
-        | some a₂, some b₂ => pure (.next false a₂ b₂)
-        | _, _ => pure (.done false)
-    | false, false => do
-    let x ← (do
-      match a', b' with
-      | .sort u, .sort v => do
-        liftFueled "level comparison" (← isEquivLM u v)
-      | .lit l₁, .lit l₂ => pure (l₁ == l₂)
-      | .lit (.natVal n), .const c us =>
-        if (← pure (c == natZeroName)) ∧ us = [] then pure (n == 0)
-        else stuckIrrelI mode r fe depth a' b'
-      | .const c us, .lit (.natVal n) =>
-        if (← pure (c == natZeroName)) ∧ us = [] then pure (n == 0)
-        else stuckIrrelI mode r fe depth a' b'
-      | .lit (.natVal nn), .app f x => do
-        match nn, f with
-        | k + 1, .const c [] =>
-          if ← pure (c == natSuccName) then do
-            let kl ← pure (Expr.lit (.natVal k))
-            r.defeq depth kl x
-          else stuckIrrelI mode r fe depth a' b'
-        | _, _ => stuckIrrelI mode r fe depth a' b'
-      | .app f x, .lit (.natVal nn) => do
-        match nn, f with
-        | k + 1, .const c [] =>
-          if ← pure (c == natSuccName) then do
-            let kl ← pure (Expr.lit (.natVal k))
-            r.defeq depth x kl
-          else stuckIrrelI mode r fe depth a' b'
-        | _, _ => stuckIrrelI mode r fe depth a' b'
-      | .lit (.strVal s), .app fO _x => do
-        match fO with
-        | .const cO usO =>
-          if (← pure (cO == stringOfListName)) ∧ usO = [] ∧ strLitSupportedF fe then do
-            let sc ← pure (strLitToConstructor s)
-            r.defeq depth sc b'
-          else stuckIrrelI mode r fe depth a' b'
-        | _ => stuckIrrelI mode r fe depth a' b'
-      | .app fO _x, .lit (.strVal s) => do
-        match fO with
-        | .const cO usO =>
-          if (← pure (cO == stringOfListName)) ∧ usO = [] ∧ strLitSupportedF fe then do
-            let sc ← pure (strLitToConstructor s)
-            r.defeq depth a' sc
-          else stuckIrrelI mode r fe depth a' b'
-        | _ => stuckIrrelI mode r fe depth a' b'
-      | .fvar i _, .fvar j _ =>
-        if i == j then pure true
-        else stuckIrrelI mode r fe depth a' b'
-      | .const n us, .const n' us' =>
-        if n = n' then do
-          if ← liftFueled "level comparison" (← isEquivListLM us us') then
-            pure true
-          else stuckIrrelI mode r fe depth a' b'
-        else stuckIrrelI mode r fe depth a' b'
-      | .forallE ty₁ body₁ m₁, .forallE ty₂ body₂ m₂ => do
-        -- prop-ness agreement
-        -- checked LAST; see `defeqBody`
-        unless ← r.defeq depth ty₁ ty₂ do return false
-        let fv ← pure (Expr.fvar depth ty₂)
-        let b₁ ← inst1M body₁ fv
-        let b₂ ← inst1M body₂ fv
-        unless ← r.defeq (depth + 1) b₁ b₂ do return false
-        if mode.verifiedChecks && !(m₁.pw == m₂.pw) then
-          throw (.notImplemented "sort-annotation mismatch (defeq-forall)")
+      match ← unfoldDefinitionI fe b with
+      | some b₂ => do
+        let b₃ ← r.whnfCore true depth b₂
+        deltaQuickI mode r depth a b₃
+      | none => pure .unknown
+  | true, true => do
+    let ha ← pure (headHintC fe a)
+    let hb ← pure (headHintC fe b)
+    if ReducibilityHint.lt hb ha then
+      match ← unfoldDefinitionI fe a with
+      | some a₂ => do
+        let a₃ ← r.whnfCore true depth a₂
+        deltaQuickI mode r depth a₃ b
+      | none => pure .unknown
+    else if ReducibilityHint.lt ha hb then
+      match ← unfoldDefinitionI fe b with
+      | some b₂ => do
+        let b₃ ← r.whnfCore true depth b₂
+        deltaQuickI mode r depth a b₃
+      | none => pure .unknown
+    else if ← (if ReducibilityHint.sameRegular ha hb &&
+        (← pure (sameConstHeadsC a b)) then
+        defeqSpineI r fe depth a b else pure false) then pure .eq
+    else
+      match ← unfoldDefinitionI fe a, ← unfoldDefinitionI fe b with
+      | some a₂, some b₂ => do
+        let a₃ ← r.whnfCore true depth a₂
+        let b₃ ← r.whnfCore true depth b₂
+        deltaQuickI mode r depth a₃ b₃
+      | _, _ => pure .unknown
+
+/-- Twin of `lazyDeltaReduction`. -/
+@[specialize mode md r] def lazyDeltaReductionI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+    Nat → Expr md → Expr md → (CheckCM md) (LazyRes md)
+  | 0, _, _ => throw (.internal "fuel exhausted: defeq loop")
+  | n + 1, a, b => do
+    match ← defeqOffsetI r depth a b with
+    | some v => pure (.verdict v)
+    | none =>
+    let fold ← pure (!Expr.hasFvar a && !Expr.hasFvar b)
+    match ← (if fold then reduceNatI r fe depth a else pure none) with
+    | some a₂ => do
+      let v ← r.defeq depth a₂ b
+      pure (.verdict v)
+    | none =>
+    match ← (if fold then reduceNatI r fe depth b else pure none) with
+    | some b₂ => do
+      let v ← r.defeq depth a b₂
+      pure (.verdict v)
+    | none =>
+    match ← lazyDeltaStepI mode r fe depth a b with
+    | .cont a' b' => lazyDeltaReductionI r fe depth n a' b'
+    | .eq => pure (.verdict true)
+    | .diff => pure (.verdict false)
+    | .unknown => pure (.unknown a b)
+
+/-- Twin of `lazyDeltaProjReduction`. -/
+@[specialize mode md r] def lazyDeltaProjReductionI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (sn : Key md) (i : Nat) : Nat → Expr md → Expr md → (CheckCM md) Bool
+  | 0, _, _ => throw (.internal "fuel exhausted: lazy delta projection loop")
+  | n + 1, a, b => do
+    match ← lazyDeltaStepI mode r fe depth a b with
+    | .cont a' b' => lazyDeltaProjReductionI r fe depth sn i n a' b'
+    | .eq => pure true
+    | .diff | .unknown =>
+      match ← reduceProjCoreI mode r fe depth sn i a with
+      | some x =>
+        match ← reduceProjCoreI mode r fe depth sn i b with
+        | some y => r.defeq depth x y
+        | none => r.defeq depth a b
+      | none => r.defeq depth a b
+
+/-- Twin of `defeqProjPair`. -/
+@[specialize mode md r] def defeqProjPairI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (a b : Expr md) : (CheckCM md) Bool :=
+  match a, b with
+  | .proj s₁ i₁ e₁, .proj s₂ i₂ e₂ =>
+    if s₁ == s₂ && i₁ == i₂ then
+      lazyDeltaProjReductionI mode r fe depth s₁ i₁ defeqLoopFuel e₁ e₂
+    else pure false
+  | _, _ => pure false
+
+/-- Twin of `defeqStuck`. -/
+@[specialize mode md r] def defeqStuckI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+    (a b : Expr md) : (CheckCM md) Bool :=
+  match a, b with
+  | .lit l, .app fO _x => do
+    match l, fO with
+    | .strVal s, .const cO usO =>
+      if (← pure (cO == stringOfListName)) ∧ usO = [] ∧ strLitSupportedF fe then do
+        let sc ← pure (strLitToConstructor s)
+        r.defeq depth sc b
+      else stuckIrrelI mode r fe depth a b
+    | _, _ => stuckIrrelI mode r fe depth a b
+  | .app fO _x, .lit l => do
+    match l, fO with
+    | .strVal s, .const cO usO =>
+      if (← pure (cO == stringOfListName)) ∧ usO = [] ∧ strLitSupportedF fe then do
+        let sc ← pure (strLitToConstructor s)
+        r.defeq depth a sc
+      else stuckIrrelI mode r fe depth a b
+    | _, _ => stuckIrrelI mode r fe depth a b
+  | .fvar i _, .fvar j _ =>
+    if i == j then pure true
+    else stuckIrrelI mode r fe depth a b
+  | .const n us, .const n' us' =>
+    if n = n' then do
+      if ← liftFueled "level comparison" (← isEquivListLM us us') then
         pure true
-      | .lam ty₁ body₁ m₁, .lam ty₂ body₂ m₂ => do
-        unless ← r.defeq depth ty₁ ty₂ do return false
-        let fv ← pure (Expr.fvar depth ty₂)
-        let b₁ ← inst1M body₁ fv
-        let b₂ ← inst1M body₂ fv
-        unless ← r.defeq (depth + 1) b₁ b₂ do return false
-        if mode.verifiedChecks && !(m₁.pw == m₂.pw) then
-          throw (.notImplemented "sort-annotation mismatch (defeq-lam)")
-        pure true
-      | .app _f₁ _a₁, .app _f₂ _a₂ => do
-        -- spine-wise congruence, as in the spec body `defeqBody`
-        -- (official `is_def_eq_app`)
-        let as₁ ← pure (Expr.getAppArgsC a')
-        let as₂ ← pure (Expr.getAppArgsC b')
-        if as₁.length = as₂.length then do
-          let h₁ ← pure (Expr.getAppFn a')
-          let h₂ ← pure (Expr.getAppFn b')
-          if ← r.defeq depth h₁ h₂ then do
-            if ← defEqListI r fe depth as₁ as₂ then pure true
-            else stuckIrrelI mode r fe depth a' b'
-          else stuckIrrelI mode r fe depth a' b'
-        else stuckIrrelI mode r fe depth a' b'
-      | .proj s₁ i₁ e₁, .proj s₂ i₂ e₂ => do
-        if s₁ == s₂ && i₁ == i₂ then do
-          if ← r.defeq depth e₁ e₂ then pure true
-          else stuckIrrelI mode r fe depth a' b'
-        else stuckIrrelI mode r fe depth a' b'
-      | .lam ty₁ body₁ m₁, _ => do
-        if ← etaCertI mode r fe depth ty₁ body₁ m₁ b' then pure true
-        else stuckIrrelI mode r fe depth a' b'
-      | _, .lam ty₂ body₂ m₂ => do
-        if ← etaCertI mode r fe depth ty₂ body₂ m₂ a' then pure true
-        else stuckIrrelI mode r fe depth a' b'
-      | _, _ => stuckIrrelI mode r fe depth a' b'
-      )
-    pure (.done x)
-
-/-- `defeqStepI` factors through its twin, for every continuation. -/
-theorem defeqStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
-    (k : Bool → Expr md → Expr md → (CheckCM md) Bool) (pi : Bool) (a b : Expr md) :
-    defeqStepI mode r fe depth k pi a b =
-      defeqStepR mode r fe depth pi a b >>= DefeqStep.run k := by
-  simp only [defeqStepI, defeqStepR, pure_bind]
-  refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-  · loop_factor_close
-  refine LoopStep.bind_factor (fun l₁ => ?_)
-  refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-  · loop_factor_close
-  refine LoopStep.bind_factor (fun a' => ?_)
-  refine LoopStep.bind_factor (fun b' => ?_)
-  refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-  · loop_factor_close
-  refine LoopStep.bind_factor (fun l₂ => ?_)
-  refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-  · loop_factor_close
-  refine LoopStep.bind_factor (fun o₁ => ?_)
-  cases o₁ with
-  | some a₂ => loop_factor_close
-  | none =>
-    dsimp only
-    refine LoopStep.bind_factor (fun o₂ => ?_)
-    cases o₂ with
-    | some b₂ => loop_factor_close
-    | none =>
-      dsimp only
-      generalize unfoldableHeadC fe a' = u₁
-      generalize unfoldableHeadC fe b' = u₂
-      cases u₁ <;> cases u₂
-      -- the structural clauses: the same text under `.done` (the same
-      -- matchers, so `simp` closes it by syntactic equality)
-      case false.false =>
-        simp only [pure_bind, bind_assoc, LoopStep.bind_pure_eta, DefeqStep.run]
-      case true.true =>
-        dsimp only
-        refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-        · refine LoopStep.bind_factor (fun o => ?_); cases o <;> loop_factor_close
-        refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-        · refine LoopStep.bind_factor (fun o => ?_); cases o <;> loop_factor_close
-        refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-        · refine LoopStep.bind_factor (fun s => ?_)
-          refine LoopStep.ite_factor (fun _ => ?_) (fun _ => ?_)
-          · loop_factor_close
-          refine LoopStep.bind_factor (fun o => ?_)
-          refine LoopStep.bind_factor (fun o' => ?_)
-          cases o <;> cases o' <;> loop_factor_close
-        · refine LoopStep.bind_factor (fun o => ?_)
-          refine LoopStep.bind_factor (fun o' => ?_)
-          cases o <;> cases o' <;> loop_factor_close
-      all_goals
-        dsimp only
-        refine LoopStep.bind_factor (fun o => ?_)
-        cases o <;> loop_factor_close
-
-/-- `defeqLoopI`'s executed form: the step's twin, then a self tail call. -/
-@[specialize mode md r] def defeqLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
-    Nat → Bool → Expr md → Expr md → (CheckCM md) Bool
-  | 0, _, _, _ => throw (.internal "fuel exhausted: defeq loop")
-  | fl + 1, pi, a, b => do
-    match ← defeqStepR mode r fe depth pi a b with
-    | .next pi' a' b' => defeqLoopFast r fe depth fl pi' a' b'
-    | .done x => pure x
-
-@[csimp] theorem defeqLoopI_eq_defeqLoopFast : @defeqLoopI = @defeqLoopFast := by
-  funext md mode r fe depth n
-  induction n with
-  | zero => funext pi a b; rfl
-  | succ n ih =>
-    funext pi a b
-    rw [defeqLoopI, defeqLoopFast, defeqStepI_factor, ih]
-    refine congrArg _ (funext fun s => ?_)
-    cases s <;> rfl
-
+      else stuckIrrelI mode r fe depth a b
+    else stuckIrrelI mode r fe depth a b
+  | .app _f₁ _a₁, .app _f₂ _a₂ => do
+    -- spine-wise congruence, as in the spec (official `is_def_eq_app`)
+    let as₁ ← pure (Expr.getAppArgsC a)
+    let as₂ ← pure (Expr.getAppArgsC b)
+    if as₁.length = as₂.length then do
+      let h₁ ← pure (Expr.getAppFn a)
+      let h₂ ← pure (Expr.getAppFn b)
+      if ← r.defeq depth h₁ h₂ then do
+        if ← defEqListI r fe depth as₁ as₂ then pure true
+        else stuckIrrelI mode r fe depth a b
+      else stuckIrrelI mode r fe depth a b
+    else stuckIrrelI mode r fe depth a b
+  | .lam ty₁ body₁ m₁, _ => do
+    if ← etaCertI mode r fe depth ty₁ body₁ m₁ b then pure true
+    else stuckIrrelI mode r fe depth a b
+  | _, .lam ty₂ body₂ m₂ => do
+    if ← etaCertI mode r fe depth ty₂ body₂ m₂ a then pure true
+    else stuckIrrelI mode r fe depth a b
+  | _, _ => stuckIrrelI mode r fe depth a b
 
 /-- Twin of `defeqBody`. -/
-@[specialize mode md r] def defeqBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → Expr md → (CheckCM md) Bool :=
-  fun depth a b => defeqLoopI mode r fe depth defeqLoopFuel true a b
+@[specialize mode md r] def defeqBodyI (r : CoreFnsI md) (fe : FEnv md) :
+    Nat → Expr md → Expr md → (CheckCM md) Bool :=
+  fun depth a b => do
+    if a == b then pure true else
+    -- the eq-true shortcut, as in the spec
+    let bt ← pure (Expr.isBoolTrue b)
+    let af ← pure (Expr.hasFvar a)
+    if ← (if bt && !af then boolTrueShortcutI r depth a
+        else pure false) then pure true else
+    let a' ← r.whnfCore true depth a
+    let b' ← r.whnfCore true depth b
+    match ← quickDefEqI mode r depth a' b' with
+    | some v => pure v
+    | none =>
+    if ← propIrrelI r fe depth a' b' then pure true else
+    match ← lazyDeltaReductionI mode r fe depth defeqLoopFuel a' b' with
+    | .verdict v => pure v
+    | .unknown a₁ b₁ =>
+    if ← defeqProjPairI mode r fe depth a₁ b₁ then pure true else
+    if !(Expr.headIsProj a₁) && !(Expr.headIsProj b₁) then
+      defeqStuckI mode r fe depth a₁ b₁ else
+    let a₂ ← r.whnfCore false depth a₁
+    let b₂ ← r.whnfCore false depth b₁
+    if a₂ == a₁ && b₂ == b₁ then defeqStuckI mode r fe depth a₁ b₁
+    else r.defeq depth a₂ b₂
 
 /-- Twin of `isPropType`. -/
 @[specialize md r] def isPropTypeI (r : CoreFnsI md) (_fe : FEnv md) (depth : Nat) (ty : Expr md) :
@@ -2534,7 +2332,7 @@ function at the other mode.  The mode-parametric simulation tower
 `hμ : mode.verifiedChecks = true`. -/
 @[specialize mode md] def coreKnotI (fe : FEnv md) : Nat → CoreFnsI md
   | 0 =>
-    { whnfCore := fun _ _ => throw (.internal "fuel exhausted: whnfCore")
+    { whnfCore := fun _ _ _ => throw (.internal "fuel exhausted: whnfCore")
       whnf := fun _ _ => throw (.internal "fuel exhausted: whnf")
       infer := fun _ _ => throw (.internal "fuel exhausted: infer")
       defeq := fun _ _ _ => throw (.internal "fuel exhausted: defeq")
@@ -2565,9 +2363,15 @@ function at the other mode.  The mode-parametric simulation tower
     let prev : Unit → CoreFnsI md := fun _ => coreKnotI fe fuel
     -- The template's parameter is the mode, an enum passed down once
     -- per driver — nothing is built per knot level or per call.
-    { whnfCore := memoEI (·.whnfCoreC)
-        (fun st mp => { st with whnfCoreC := mp })
-        (fun d e => whnfCoreBodyI mode (prev ()) fe d e)
+    -- The two modes of `whnfCore` (official `cheap_proj`) under two
+    -- memos: their results differ on a stuck projection.
+    { whnfCore := fun c => if c then
+          memoEI (·.whnfCoreCheapC)
+            (fun st mp => { st with whnfCoreCheapC := mp })
+            (fun d e => whnfCoreBodyI mode (prev ()) fe true d e)
+        else memoEI (·.whnfCoreC)
+          (fun st mp => { st with whnfCoreC := mp })
+          (fun d e => whnfCoreBodyI mode (prev ()) fe false d e)
       whnf := memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
         (fun d e => whnfBodyI (prev ()) fe d e)
       infer := memoEI (·.inferC) (fun st mp => { st with inferC := mp })
@@ -2647,7 +2451,7 @@ definitionally. -/
 /-- **The P core's head-normalization body.**  Flag-free by
 construction; the one surviving branch reads the validated annotation
 datum. -/
-def whnfCoreBodyPC (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+def whnfCoreBodyPC (r : CoreFnsI md) (fe : FEnv md) : Bool → Nat → Expr md → (CheckCM md) (Expr md) :=
   whnfCoreBodyI .verified r fe
 
 /-- **The P core's inference body.**  Flag-free:
@@ -2685,7 +2489,7 @@ certificate, the ι telescope certificates and index comparison, the
 η/unit/K-rescue certificates and the projection certificate family
 are all off (`CheckMode.certs .trusted`, `CheckMode.verifiedChecks
 .trusted`); every guard and comparison official performs runs. -/
-def whnfCoreBodyTC (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+def whnfCoreBodyTC (r : CoreFnsI md) (fe : FEnv md) : Bool → Nat → Expr md → (CheckCM md) (Expr md) :=
   whnfCoreBodyI .trusted r fe
 
 /-- **The trusted core's inference body**: the λ-codomain sort check
@@ -2712,17 +2516,27 @@ into direct static C calls without per-miss closure/record allocation. -/
 
 mutual
 @[specialize mode md] def fastWhnfCore (fe : FEnv md) :
-    Nat → Nat → Expr md → (CheckCM md) (Expr md)
-  | 0, _, _ => throw (.internal "fuel exhausted: whnfCore")
-  | fuel + 1, d, e =>
-    memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
-      (fun d e => whnfCoreBodyI mode
-        { whnfCore := fastWhnfCore fe fuel
-          whnf := fastWhnf fe fuel
-          infer := fastInfer fe fuel
-          defeq := fastDefeq fe fuel
-          annotate := fastAnnotate fe fuel
-          inferIO := fastInferIO fe fuel } fe d e) d e
+    Nat → Bool → Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _, _, _ => throw (.internal "fuel exhausted: whnfCore")
+  | fuel + 1, c, d, e =>
+    if c then
+      memoEI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
+        (fun d e => whnfCoreBodyI mode
+          { whnfCore := fastWhnfCore fe fuel
+            whnf := fastWhnf fe fuel
+            infer := fastInfer fe fuel
+            defeq := fastDefeq fe fuel
+            annotate := fastAnnotate fe fuel
+            inferIO := fastInferIO fe fuel } fe true d e) d e
+    else
+      memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+        (fun d e => whnfCoreBodyI mode
+          { whnfCore := fastWhnfCore fe fuel
+            whnf := fastWhnf fe fuel
+            infer := fastInfer fe fuel
+            defeq := fastDefeq fe fuel
+            annotate := fastAnnotate fe fuel
+            inferIO := fastInferIO fe fuel } fe false d e) d e
 
 @[specialize mode md] def fastWhnf (fe : FEnv md) :
     Nat → Nat → Expr md → (CheckCM md) (Expr md)
@@ -2812,7 +2626,7 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
   | 0 => by
     unfold coreKnotI coreKnotIFast
     congr 1
-    · funext d e; simp only [fastWhnfCore]
+    · funext c d e; simp only [fastWhnfCore]
     · funext d e; simp only [fastWhnf]
     · funext d e; simp only [fastInfer]
     · funext d a b; simp only [fastDefeq]
@@ -2831,7 +2645,7 @@ private theorem coreKnotIFast_eq (fe : FEnv md) :
     unfold coreKnotI coreKnotIFast
     dsimp only
     congr 1
-    · funext d e; simp only [fastWhnfCore, ih]; rfl
+    · funext c d e; cases c <;> (simp only [fastWhnfCore, ih]; rfl)
     · funext d e; simp only [fastWhnf, ih]; rfl
     · funext d e; simp only [fastInfer, ih]; rfl
     · funext d a b; simp only [fastDefeq, ih]; rfl
@@ -2856,7 +2670,7 @@ mutable `FEnv.idx`. -/
 
 @[specialize mode md] def coreKnotIThunk (fe : FEnv md) : Nat → CoreFnsI md
   | 0 =>
-    { whnfCore := fun _ _ => throw (.internal "fuel exhausted: whnfCore")
+    { whnfCore := fun _ _ _ => throw (.internal "fuel exhausted: whnfCore")
       whnf := fun _ _ => throw (.internal "fuel exhausted: whnf")
       infer := fun _ _ => throw (.internal "fuel exhausted: infer")
       defeq := fun _ _ _ => throw (.internal "fuel exhausted: defeq")
@@ -2864,9 +2678,13 @@ mutable `FEnv.idx`. -/
       inferIO := fun _ _ => throw (.internal "fuel exhausted: infer") }
   | fuel + 1 =>
     let prev : Thunk (CoreFnsI md) := Thunk.mk fun _ => coreKnotIThunk fe fuel
-    { whnfCore := memoEI (·.whnfCoreC)
-        (fun st mp => { st with whnfCoreC := mp })
-        (fun d e => whnfCoreBodyI mode prev.get fe d e)
+    { whnfCore := fun c => if c then
+          memoEI (·.whnfCoreCheapC)
+            (fun st mp => { st with whnfCoreCheapC := mp })
+            (fun d e => whnfCoreBodyI mode prev.get fe true d e)
+        else memoEI (·.whnfCoreC)
+          (fun st mp => { st with whnfCoreC := mp })
+          (fun d e => whnfCoreBodyI mode prev.get fe false d e)
       whnf := memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
         (fun d e => whnfBodyI prev.get fe d e)
       infer := memoEI (·.inferC) (fun st mp => { st with inferC := mp })

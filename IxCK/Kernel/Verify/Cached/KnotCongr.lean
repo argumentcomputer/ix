@@ -364,17 +364,22 @@ theorem betaPeelI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md)
     betaPeelI mode r fe₁ depth k = betaPeelI mode r fe₂ depth k := by
   funext t acc args; exact (whnfAppI_betaPeelI_congr hfe r depth k).2 t acc args
 
+/-- `reduceProjCoreI` reads `fe` only through `find?`. -/
+theorem reduceProjCoreI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    reduceProjCoreI mode r fe₁ = reduceProjCoreI mode r fe₂ := by
+  funext depth sn i c; unfold reduceProjCoreI
+  simp only [projLitToCtorI_congr hfe, findProj?_congr hfe, projCertAtI_congr hfe]
+
 /-- `whnfCoreStepI` reads `fe` only through `find?`. -/
 theorem whnfCoreStepI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     whnfCoreStepI mode r fe₁ = whnfCoreStepI mode r fe₂ := by
-  funext depth k e; unfold whnfCoreStepI
-  simp only [whnfAppI_congr hfe, projLitToCtorI_congr hfe,
-    findProj?_congr hfe, projCertAtI_congr hfe]
+  funext cheap depth k e; unfold whnfCoreStepI
+  simp only [whnfAppI_congr hfe, reduceProjCoreI_congr hfe]
 
 /-- `whnfCoreLoopI` reads `fe` only through `find?`. -/
 theorem whnfCoreLoopI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     whnfCoreLoopI mode r fe₁ = whnfCoreLoopI mode r fe₂ := by
-  funext depth n
+  funext cheap depth n
   induction n with
   | zero => rfl
   | succ n ih =>
@@ -383,7 +388,7 @@ theorem whnfCoreLoopI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) 
 /-- `whnfCoreBodyI` reads `fe` only through `find?`. -/
 theorem whnfCoreBodyI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     whnfCoreBodyI mode r fe₁ = whnfCoreBodyI mode r fe₂ := by
-  funext depth e; unfold whnfCoreBodyI; rw [whnfCoreLoopI_congr hfe]
+  funext cheap depth e; unfold whnfCoreBodyI; rw [whnfCoreLoopI_congr hfe]
 
 /-- `inferSpineI` only threads `fe`. -/
 theorem inferSpineI_congr (_hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
@@ -433,28 +438,52 @@ theorem inferBodyIOI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
   funext depth e; unfold inferBodyIOI
   simp only [inferSpineIOI_congr hfe, inferBodyI_congr hfe]
 
-/-- `defeqStepI` reads `fe` only through `find?`. -/
-theorem defeqStepI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
-    defeqStepI mode r fe₁ = defeqStepI mode r fe₂ := by
-  funext depth k pi a b; unfold defeqStepI
-  simp only [propIrrelI_congr hfe, reduceNatI_congr hfe,
-    unfoldableHeadC_congr hfe, unfoldDefinitionI_congr hfe,
-    headHintC_congr hfe, defeqSpineI_congr hfe, stuckIrrelI_congr hfe,
-    strLitSupportedF_congr hfe, defEqListI_congr hfe, etaCertI_congr hfe]
+/-- `lazyDeltaStepI` reads `fe` only through `find?`. -/
+theorem lazyDeltaStepI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    lazyDeltaStepI mode r fe₁ = lazyDeltaStepI mode r fe₂ := by
+  funext depth a b; unfold lazyDeltaStepI
+  simp only [unfoldableHeadC_congr hfe, unfoldDefinitionI_congr hfe,
+    headHintC_congr hfe, defeqSpineI_congr hfe]
 
-/-- `defeqLoopI` reads `fe` only through `find?`. -/
-theorem defeqLoopI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
-    defeqLoopI mode r fe₁ = defeqLoopI mode r fe₂ := by
+/-- `lazyDeltaReductionI` reads `fe` only through `find?`. -/
+theorem lazyDeltaReductionI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    lazyDeltaReductionI mode r fe₁ = lazyDeltaReductionI mode r fe₂ := by
   funext depth n
   induction n with
   | zero => rfl
   | succ n ih =>
-    funext pi a b; unfold defeqLoopI; rw [ih, defeqStepI_congr hfe]
+    funext a b; unfold lazyDeltaReductionI
+    simp only [ih, reduceNatI_congr hfe, lazyDeltaStepI_congr hfe]
+
+/-- `lazyDeltaProjReductionI` reads `fe` only through `find?`. -/
+theorem lazyDeltaProjReductionI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    lazyDeltaProjReductionI mode r fe₁ = lazyDeltaProjReductionI mode r fe₂ := by
+  funext depth sn i n
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    funext a b; unfold lazyDeltaProjReductionI
+    simp only [ih, lazyDeltaStepI_congr hfe, reduceProjCoreI_congr hfe]
+
+/-- `defeqProjPairI` reads `fe` only through `find?`. -/
+theorem defeqProjPairI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    defeqProjPairI mode r fe₁ = defeqProjPairI mode r fe₂ := by
+  funext depth a b; unfold defeqProjPairI
+  simp only [lazyDeltaProjReductionI_congr hfe]
+
+/-- `defeqStuckI` reads `fe` only through `find?`. -/
+theorem defeqStuckI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    defeqStuckI mode r fe₁ = defeqStuckI mode r fe₂ := by
+  funext depth a b; unfold defeqStuckI
+  simp only [stuckIrrelI_congr hfe, strLitSupportedF_congr hfe,
+    defEqListI_congr hfe, etaCertI_congr hfe]
 
 /-- `defeqBodyI` reads `fe` only through `find?`. -/
 theorem defeqBodyI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     defeqBodyI mode r fe₁ = defeqBodyI mode r fe₂ := by
-  funext depth a b; unfold defeqBodyI; rw [defeqLoopI_congr hfe]
+  funext depth a b; unfold defeqBodyI
+  simp only [propIrrelI_congr hfe, lazyDeltaReductionI_congr hfe,
+    defeqProjPairI_congr hfe, defeqStuckI_congr hfe]
 
 /-- `annotPwPiI` reads `fe` only through `find?`. -/
 theorem annotPwPiI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :

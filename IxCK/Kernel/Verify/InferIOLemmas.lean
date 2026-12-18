@@ -265,7 +265,7 @@ theorem pureFnsIO_mono (env : Env md) : ∀ {f f' : Nat}, f ≤ f' →
     FnsRefines (pureFnsIO mode env f) (pureFnsIO mode env f')
   | 0, _, _ => by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-    · intro d e v hv
+    · intro c d e v hv
       simp [pureFnsIO, coreKnotIO, throw, throwThe,
         MonadExceptOf.throw] at hv
     · intro d e v hv
@@ -286,7 +286,7 @@ theorem pureFnsIO_mono (env : Env md) : ∀ {f f' : Nat}, f ≤ f' →
   | f + 1, f' + 1, hle => by
     have ih := pureFnsIO_mono env (Nat.le_of_succ_le_succ hle)
     have ihfull := pureFns_mono (mode := mode) env hle
-    exact ⟨fun d e => ihfull.1 d e, fun d e => ihfull.2.1 d e,
+    exact ⟨fun c d e => ihfull.1 c d e, fun d e => ihfull.2.1 d e,
       fun d e => inferBodyIO_mono ih d e,
       fun d a b => ihfull.2.2.2.1 d a b,
       fun d e => ihfull.2.2.2.2.1 d e,

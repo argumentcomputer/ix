@@ -32,7 +32,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/check-bytes-closure-manife
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXC_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/check-bytes-closure-manifest.txt`. -/
-def pinnedDigest : String := "d2f805ff815219c501fddf4946dcf73be31990f3bce40ffcd950814490c4412c"
+def pinnedDigest : String := "a63258da07b462053e18385c162d21beae194a2e335af938448d850075ed8545"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

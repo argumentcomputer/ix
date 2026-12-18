@@ -173,9 +173,14 @@ from 5962, by the entry's change (38 in: the check, the state's keys and the der
 -- DefAsserts extension byte adds 6 compiled functions (8402 -> 8408); other counts unchanged.
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
+-- Cheap projections (`whnfCore (cheap : Bool)`, `reduceProjCore`, `lazyDeltaProjReduction`),
+-- official `defeqBody` (`quickDefEq`, `defeqOffset`, `tryUnfoldProjApp`, `defeqProjPair`),
+-- `CState.whnfCoreCheapC`, and `2^62` loop budgets retire `defeqLoopI_eq_defeqLoopFast`
+-- (ruled csimp `55 -> 54`) and add 59 compiled functions (`10193 -> 10252`); zero new externs,
+-- unsafe declarations, or unruled findings.
 /-- info: runtime closure of [Ixon.Projection.address,
  Ixon.Projection.reconstruct,
- Ixon.Projection.checkBytes]: 10193 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ixon.Projection.checkBytes]: 10252 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Projection.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 

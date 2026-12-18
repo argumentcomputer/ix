@@ -140,9 +140,12 @@ end Ixon.Authenticated.Audit
 -- DefAsserts extension byte adds 6 compiled functions (8420 -> 8426); other counts unchanged.
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
+-- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
+-- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 59 compiled functions
+-- (`10211 -> 10270`); zero new externs, unsafe declarations, or unruled findings.
 /-- info: runtime closure of [Ixon.Authenticated.checkBytes,
  Ixon.Authenticated.checkBytesProjection,
- Address.admissionHash]: 10211 compiled functions; inherited externs 122, implemented_by 1, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 55 -/
+ Address.admissionHash]: 10270 compiled functions; inherited externs 122, implemented_by 1, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Authenticated.Audit.operations #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 
@@ -331,7 +334,10 @@ and the prelude-copy check (`State.keepsPrelude` in `readStream`) from 6060, lik
 -- DefAsserts extension byte adds 6 compiled functions (8503 -> 8509); other counts unchanged.
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
-/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 10624 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 55 -/
+-- Cheap projections, official `defeqBody`, `CState.whnfCoreCheapC`, and `2^62` loop budgets
+-- retire `defeqLoopI_eq_defeqLoopFast` (ruled csimp `55 -> 54`) and add 68 compiled functions
+-- (`10624 -> 10692`); zero new externs, unsafe declarations, or unruled findings.
+/-- info: runtime closure of [Ixon.Authenticated.checkBytesTiered]: 10692 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ixon.Authenticated.checkBytesTiered] #[`Init, `Std] Ixon.Authenticated.Audit.rulings
 

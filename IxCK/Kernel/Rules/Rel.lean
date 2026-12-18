@@ -61,7 +61,7 @@ the executable checker or Lean's kernel accepts the term:
 the *shape* of the conclusion (the stored data read, the arity tests,
 the level checks).  Pure dispatch guards that only select a branch and
 contribute nothing to the conclusion's shape or to soundness are not
-premises (the `a == b` fast path, `quickPair`, `notProofFast`,
+premises (the `a == b` fast path, `headIsProj`, `notProofFast`,
 `isCtorApp`), so the relation is a superset of the run relation, and
 every rule is sound on its own.  No mode index: the relation describes
 the `.verified` checker (`betaGate = verifiedChecks = true`), so the
@@ -240,8 +240,8 @@ inductive Red (env : Env md) : Nat → Expr md → Expr md → Prop where
   | beta {d : Nat} {ty body a ta : Expr md} {mb : BinderMeta} :
       Infer env .io d a ta → DefEq env d ta ty →
       Red env d (.app (.lam ty body mb) a) (body.instantiate1 a)
-  /-- **δ** (`whnfStep`, `Core.lean:1079-1089`; also every lazy-delta
-  continuation of `defeqStep`, `:1537-1577`): one definition unfolded
+  /-- **δ** (`whnfStep`, `Core.lean`; also every unfolding of
+  `lazyDeltaStep`): one definition unfolded
   at the head.  A theorem never unfolds (`unfoldDefinition`). -/
   | delta {d : Nat} {e e' : Expr md} :
       unfoldDefinition env e = some e' → Red env d e e'
@@ -313,8 +313,8 @@ inductive Red (env : Env md) : Nat → Expr md → Expr md → Prop where
       natLitSupported env = true →
       Red env d (.const natZeroName []) (.lit (.natVal 0))
   /-- A `String` literal expands to its constructor form
-  (`litMajorToCtor`, `Core.lean:736-738`; `projLitToCtor`, `:752-754`;
-  `defeqStep`'s string arms, `:1610-1617` — one rule for the three
+  (`litMajorToCtor`, `Core.lean`; `projLitToCtor`;
+  `defeqStuck`'s string arms — one rule for the three
   sites; the sites that re-reduce chain a `Red` after it). -/
   | strLit {d : Nat} {s : String} :
       strLitSupported env = true →
@@ -535,8 +535,8 @@ proof-engineering convenience but what keeps the relation sound; the
 one chaining that is sound, "reduce, then continue", is `redL`, and
 its right-hand and δ variants are derived in `Derived.lean`. -/
 inductive DefEq (env : Env md) : Nat → Expr md → Expr md → Prop where
-  /-- The syntactic fast paths (`defeqStep`, `Core.lean:1463`, `:1472`),
-  the literal leaf (`:1582`), a same-index `fvar` pair is `fvar`
+  /-- The syntactic fast paths (`defeqBody`, `quickDefEq`),
+  the literal leaf, a same-index `fvar` pair is `fvar`
   below. -/
   | refl {d : Nat} {a : Expr md} : DefEq env d a a
   /-- Symmetry.  Not a checker move: the constructor from which every

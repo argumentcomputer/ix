@@ -140,6 +140,10 @@ structure CState (md : Mode) where
   constValAt : Std.HashMap (Key md × List Level) (Expr md) := {}
   ruleRhsAt : Std.HashMap (Key md × Key md × List Level) (Expr md) := {}
   whnfCoreC : Std.HashMap (Expr md) (Expr md) := {}
+  /-- The cheap-projection head normalization's memo (`whnfCore` at
+  `cheap_proj`, `whnfCoreBody`): a separate map, since the two modes'
+  results differ on a stuck projection. -/
+  whnfCoreCheapC : Std.HashMap (Expr md) (Expr md) := {}
   whnfC : Std.HashMap (Expr md) (Expr md) := {}
   inferC : Std.HashMap (Expr md) (Expr md) := {}
   /-- **The io-grade inference memo**: results of
@@ -468,7 +472,7 @@ level-operation memos, whose entries are exact — survive. -/
 @[inline] def CState.flushed (s : CState md) : CState md :=
   { s with
       constTyAt := {}, constValAt := {}, ruleRhsAt := {},
-      whnfCoreC := {}, whnfC := {}, inferC := {}, inferIOC := {},
+      whnfCoreC := {}, whnfCoreCheapC := {}, whnfC := {}, inferC := {}, inferIOC := {},
       defeqC := {}, annotC := {}, instC := {} }
 
 @[inline] def flushC : (CheckCM md) Unit := modify (·.flushed)

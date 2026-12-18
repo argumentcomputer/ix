@@ -2,7 +2,8 @@ import IxCK.Kernel.Admission.Bytes
 
 /-! # Reduction steps and record counts take no native stack (`lake test -- kernel-depth`)
 
-The kernel's reduction loops (`whnfCoreLoopI`, `whnfLoopI`, `defeqLoopI`)
+The kernel's reduction loops (`whnfCoreLoopI`, `whnfLoopI`, and the
+tail-recursive `lazyDeltaReductionI` / `lazyDeltaProjReductionI`)
 used to keep two to three native frames per step, and the recursions over
 the number of records (the index build `mkFEnvGo`, the certified entry's
 whole-unit check `unitsGo`, the host's record loop `checkLoopWith`) one or two
@@ -15,11 +16,11 @@ the entry points that reach it; before the change each aborted with
 
 * `delta` (records `D0 : Type := Prop`, `Dj : Type := D(j-1)`,
   `X : D_n := ∀ p : Prop, p`: one conversion unfolds `n` one-line
-  definitions) at 90,000, accepted by the certified entry
-  (`Ixon.Authenticated.checkBytes`, what `ix verify-host` runs) and by the
-  tiered entry (`checkBytesTiered`) (aborted at
-  13,000 on 2 MiB, 52,000 on 8 MiB); at 150,000, past the conversion loop's
-  fuel (100,000 steps), declined with the fuel named, not aborted;
+  definitions) at 90,000 and 150,000, accepted by the certified entry
+  (`Ixon.Authenticated.checkBytes`, what `ix verify-host` runs) and at
+  90,000 by the tiered entry (`checkBytesTiered`) (aborted at
+  13,000 on 2 MiB, 52,000 on 8 MiB; 150,000 also passes the former
+  100,000-step cap now that `defeqLoopFuel = 2^62`);
 * `iota` (`X : Prop := Nat.rec (fun _ => Prop) P (fun n ih => ih) n`, a
   literal, and `T : X := fun p h => h`: one head normalisation runs `n` ι
   and `n` β steps) at 100,000, accepted by the certified entry (aborted:
@@ -56,7 +57,7 @@ def cases : List (String × Nat × String) :=
   [("control", 1000000, ""),
    ("delta", 90000, "accepted"),
    ("delta-tiered", 90000, "accepted"),
-   ("delta", 150000, "declined"),
+   ("delta", 150000, "accepted"),
    ("iota", 100000, "accepted"),
    ("wide", 200000, "accepted"),
    ("tagn0-values", 200000, "decoded ok"),
@@ -155,7 +156,6 @@ def run : IO UInt32 := do
     let ok :=
       if want.isEmpty then out.exitCode != 0 && out.stderr.contains "Stack overflow"
       else out.exitCode == 0 && verdict.startsWith want &&
-        (name != "delta" || n < 100000 || verdict.contains "fuel exhausted: defeq loop") &&
         (bound == 0 || (reportedMs verdict).any (· ≤ bound))
     let shown := if want.isEmpty then
         s!"aborted (exit {out.exitCode}){if out.stderr.contains "Stack overflow" then ", stack overflow" else ""}"
