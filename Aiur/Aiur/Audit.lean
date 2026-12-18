@@ -2195,28 +2195,28 @@ info: @Library.Carry.mapEntries_iff : ∀ {F : Type} [inst : Field F] (base coun
 /-- info: Library.U8.nat_xor_and_sum : ∀ (n m : ℕ), n + m = n.xor m + 2 * n.land m -/
 #guard_msgs in
 #check @Aiur.Library.U8.nat_xor_and_sum
-/-- info: 'Aiur.Library.U8.nat_xor_and_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.nat_xor_and_sum' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.nat_xor_and_sum
 
 /-- info: Library.U8.nat_xor_or_sum : ∀ (n m : ℕ), 2 * n.lor m = n + m + n.xor m -/
 #guard_msgs in
 #check @Aiur.Library.U8.nat_xor_or_sum
-/-- info: 'Aiur.Library.U8.nat_xor_or_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.nat_xor_or_sum' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.nat_xor_or_sum
 
 /-- info: Library.U8.xor_and_sum : ∀ (a b : BitVec 8), a.toNat + b.toNat = (a ^^^ b).toNat + 2 * (a &&& b).toNat -/
 #guard_msgs in
 #check @Aiur.Library.U8.xor_and_sum
-/-- info: 'Aiur.Library.U8.xor_and_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.xor_and_sum' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.xor_and_sum
 
 /-- info: Library.U8.xor_or_sum : ∀ (a b : BitVec 8), 2 * (a ||| b).toNat = a.toNat + b.toNat + (a ^^^ b).toNat -/
 #guard_msgs in
 #check @Aiur.Library.U8.xor_or_sum
-/-- info: 'Aiur.Library.U8.xor_or_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.U8.xor_or_sum' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8.xor_or_sum
 
@@ -2250,14 +2250,14 @@ info: @Library.U8.or_field : ∀ {F : Type u_1} [inst : Field F],
 /-- info: Library.U8Facts.xor_and_identity : ∀ (a b : ℕ), a + b = a.xor b + 2 * a.land b -/
 #guard_msgs in
 #check @Aiur.Library.U8Facts.xor_and_identity
-/-- info: 'Aiur.Library.U8Facts.xor_and_identity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.U8Facts.xor_and_identity' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8Facts.xor_and_identity
 
 /-- info: Library.U8Facts.xor_or_identity : ∀ (a b : ℕ), 2 * a.lor b = a + b + a.xor b -/
 #guard_msgs in
 #check @Aiur.Library.U8Facts.xor_or_identity
-/-- info: 'Aiur.Library.U8Facts.xor_or_identity' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.U8Facts.xor_or_identity' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.U8Facts.xor_or_identity
 
@@ -3008,7 +3008,7 @@ info: Library.Blake3.g_spec : ∀ (state : Blake3.Pure.Block) (j : Fin 8) (mx my
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.g_spec
-/-- info: 'Aiur.Library.Blake3.g_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.g_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.g_spec
 
@@ -3028,7 +3028,7 @@ info: Library.Blake3.permute_spec : ∀ (m : Blake3.Pure.Block) (r : Fin 7) (k :
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.permute_spec
-/-- info: 'Aiur.Library.Blake3.permute_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.permute_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.permute_spec
 
@@ -3039,7 +3039,7 @@ info: Library.Blake3.compress_inner_i_spec : ∀ (state m : Blake3.Pure.Block),
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.compress_inner_i_spec
-/-- info: 'Aiur.Library.Blake3.compress_inner_i_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.compress_inner_i_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.compress_inner_i_spec
 
@@ -3065,7 +3065,7 @@ info: Library.Blake3.compress_spec : ∀ (cv : Blake3.Pure.CV) (message : Blake3
 -/
 #guard_msgs in
 #check @Aiur.Library.Blake3.compress_spec
-/-- info: 'Aiur.Library.Blake3.compress_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.Blake3.compress_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Blake3.compress_spec
 
@@ -3656,7 +3656,7 @@ info: @Library.List.allocNil_rep : ∀ {F : Type} {α : Type u_1} (enumName : St
 -/
 #guard_msgs in
 #check @Aiur.Library.List.allocNil_rep
-/-- info: 'Aiur.Library.List.allocNil_rep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.List.allocNil_rep' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.allocNil_rep
 
@@ -3681,7 +3681,7 @@ info: @Library.List.allocCons_rep : ∀ {F : Type} {α : Type u_1} (enumName : S
 -/
 #guard_msgs in
 #check @Aiur.Library.List.allocCons_rep
-/-- info: 'Aiur.Library.List.allocCons_rep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.List.allocCons_rep' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.allocCons_rep
 
@@ -3705,7 +3705,7 @@ info: @Library.List.allocValues_rep : ∀ {F : Type} {α : Type u_1} (enumName :
 -/
 #guard_msgs in
 #check @Aiur.Library.List.allocValues_rep
-/-- info: 'Aiur.Library.List.allocValues_rep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.List.allocValues_rep' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.allocValues_rep
 
@@ -3725,7 +3725,7 @@ info: @Library.List.is_empty_one_iff : ∀ {F : Type} {α : Type u_1} [inst : Fi
 -/
 #guard_msgs in
 #check @Aiur.Library.List.is_empty_one_iff
-/-- info: 'Aiur.Library.List.is_empty_one_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.List.is_empty_one_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.is_empty_one_iff
 
@@ -3735,7 +3735,7 @@ info: @Library.List.is_empty_zero_iff : ∀ {F : Type} {α : Type u_1} [inst : F
 -/
 #guard_msgs in
 #check @Aiur.Library.List.is_empty_zero_iff
-/-- info: 'Aiur.Library.List.is_empty_zero_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.List.is_empty_zero_iff' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.List.is_empty_zero_iff
 
@@ -3983,7 +3983,7 @@ info: @Library.Bytes.alloc_byte_stream_rep : ∀ {F : Type} [inst : NatCast F] (
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.alloc_byte_stream_rep
-/-- info: 'Aiur.Library.Bytes.alloc_byte_stream_rep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.alloc_byte_stream_rep' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.alloc_byte_stream_rep
 
@@ -3996,7 +3996,7 @@ info: @Library.Bytes.read_byte_stream_spec : ∀ {F : Type} [inst : NatCast F] (
 -/
 #guard_msgs in
 #check @Aiur.Library.Bytes.read_byte_stream_spec
-/-- info: 'Aiur.Library.Bytes.read_byte_stream_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.Bytes.read_byte_stream_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.Bytes.read_byte_stream_spec
 
@@ -5561,7 +5561,7 @@ info: @Library.IxVMRep.ingress_verify_stream_sound : ∀ {F : Type} [inst : Fiel
 -/
 #guard_msgs in
 #check @Aiur.Library.IxVMRep.ingress_verify_stream_sound
-/-- info: 'Aiur.Library.IxVMRep.ingress_verify_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Aiur.Library.IxVMRep.ingress_verify_stream_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Aiur.Library.IxVMRep.ingress_verify_stream_sound
 

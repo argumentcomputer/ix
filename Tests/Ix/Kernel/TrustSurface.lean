@@ -79,10 +79,10 @@ list fails just as loudly as one in a bare file.
       inert role constructors `.sorryAx`, `.trustCompiler`, `.ofReduceBool`,
       and `.ofReduceNat`.
 
-  IxCK/Kernel/Binding/Witness.lean ofReduceBool, sorryAx, trustCompiler
-      NAMES ONLY: synthetic 108-role non-vacuity witness constructing inert
-      `Declaration.axiomDecl` entries for `.role .sorryAx`, `.role .trustCompiler`,
-      `.role .ofReduceBool`, and `.role .ofReduceNat`.
+  IxCK/Kernel/Binding/Witness/Defs.lean ofReduceBool, sorryAx, trustCompiler
+      NAMES ONLY: synthetic 108-role non-vacuity witness definitions constructing
+      inert `Declaration.axiomDecl` entries for `.role .sorryAx`,
+      `.role .trustCompiler`, `.role .ofReduceBool`, and `.role .ofReduceNat`.
 
   IxCK/Kernel/Basis/Names.lean  sorryAx
       NAME ONLY: `sorryAxName := roleKey .sorryAx` names the `Role.sorryAx`
@@ -146,9 +146,13 @@ list fails just as loudly as one in a bare file.
       runs Lean's kernel on them (unless `debug.skipKernelTC` is set, which
       the kernel-bypass scan forbids in every certified library).
 
-  IxCK/Kernel/Audit/Axioms.lean sorryAx
-      NAME ONLY: checks whether a declaration's dependency graph contains
-      Lean's `sorryAx` constant in the axiom audit engine.
+  IxCK/Kernel/Audit/Axioms.lean sorryAx, modifyEnv
+      NAME ONLY (`sorryAx`): checks whether a declaration's dependency graph
+      contains Lean's `sorryAx` constant in the axiom audit engine.
+      ELABORATION ONLY (`modifyEnv`): updates the non-persistent in-memory
+      `axiomAuditCacheExt` (`EnvExtension`, never serialized to `.olean` and
+      never adding declarations) across consecutive `#guard_kernel_axioms`
+      commands in the same module.
 
   IxCK/Kernel/Audit/ClosureManifest.lean unsafe
       NAME ONLY: matches `Lean.DefinitionSafety.unsafe` when hashing a
@@ -358,7 +362,7 @@ def allow : List (String × List String) := [
   ("IxCK/Ixon/Codec.lean", ["csimp"]),
   ("IxCK/Kernel/Roles.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Binding/Spec.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
-  ("IxCK/Kernel/Binding/Witness.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
+  ("IxCK/Kernel/Binding/Witness/Defs.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Basis/Names.lean", ["sorryAx"]),
   ("IxCK/Kernel/Cached/ParsedC.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Cached/Policy.lean", ["sorryAx", "trustCompiler"]),
@@ -371,7 +375,7 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Admission.lean", ["sorryAx"]),
   ("IxCK/Kernel/BasisGen.lean", ["unsafe", "implemented_by", "addDecl"]),
   ("IxCK/Kernel/Exclusive.lean", ["unsafe", "implemented_by"]),
-  ("IxCK/Kernel/Audit/Axioms.lean", ["sorryAx"]),
+  ("IxCK/Kernel/Audit/Axioms.lean", ["sorryAx", "modifyEnv"]),
   ("IxCK/Kernel/Audit/ClosureManifest.lean", ["unsafe"]),
   ("IxCK/Kernel/Audit/Roots.lean", ["ptrAddrUnsafe"]),
   ("Ix/HostAdmission/Audit.lean", ["ptrAddrUnsafe"]),

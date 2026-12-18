@@ -285,25 +285,23 @@ private theorem sortedDisjointAux_spec :
   | _ + 1, _ :: _, [], _, _, _, _, _, hy => nomatch hy
   | n + 1, a :: as, b :: bs, hxs, hys, hd, x, hx, hy => by
     simp only [sortedDisjointAux] at hd
-    by_cases hab : a < b
-    · simp only [hab, ↓reduceIte] at hd
+    split at hd
+    · rename_i hab
       rcases List.mem_cons.mp hx with rfl | hx'
       · rcases List.mem_cons.mp hy with rfl | hy'
         · exact Nat.lt_irrefl _ hab
         · have hby := (List.pairwise_cons.mp hys).1 x hy'
-          omega
+          exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hab hby)
       · exact sortedDisjointAux_spec n as (b :: bs) (List.pairwise_cons.mp hxs).2 hys hd x hx' hy
-    · simp only [hab, ↓reduceIte] at hd
-      by_cases hba : b < a
-      · simp only [hba, ↓reduceIte] at hd
+    · split at hd
+      · rename_i hba
         rcases List.mem_cons.mp hy with rfl | hy'
         · rcases List.mem_cons.mp hx with rfl | hx'
           · exact Nat.lt_irrefl _ hba
           · have hax := (List.pairwise_cons.mp hxs).1 x hx'
-            omega
+            exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hba hax)
         · exact sortedDisjointAux_spec n (a :: as) bs hxs (List.pairwise_cons.mp hys).2 hd x hx hy'
-      · simp only [hba, ↓reduceIte] at hd
-        cases hd
+      · cases hd
 
 private theorem sortedDisjoint_spec (xs ys : List Nat)
     (hxs : xs.Pairwise (· ≤ ·)) (hys : ys.Pairwise (· ≤ ·))
@@ -318,10 +316,14 @@ private theorem find?_eq_some_of_nodup {α : Type} {l : List (Nat × α)}
   | cons hd tl ih =>
     simp only [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hmem with rfl | hmem'
-    · simp
+    · have hk : (k == k) = true := decide_eq_true (rfl : k = k)
+      simp only [List.find?, hk]
     · have hne : hd.1 ≠ k := fun heq =>
         hnd.1 (heq ▸ List.mem_map.mpr ⟨(k, v), hmem', rfl⟩)
-      have hbeq : (hd.1 == k) = false := beq_false_of_ne hne
+      have hbeq : (hd.1 == k) = false := by
+        cases h : (hd.1 == k)
+        · rfl
+        · exact absurd (of_decide_eq_true (show decide (hd.1 = k) = true from h)) hne
       simp only [List.find?, hbeq]
       exact ih hnd.2 hmem'
 
@@ -330,7 +332,7 @@ private theorem find?_eq_none_of_not_mem {α : Type} {l : List (Nat × α)} {k :
     l.find? (fun e => e.1 == k) = none := by
   apply List.find?_eq_none.mpr
   intro e he hbeq
-  exact hnot (List.mem_map.mpr ⟨e, he, eq_of_beq hbeq⟩)
+  exact hnot (List.mem_map.mpr ⟨e, he, of_decide_eq_true (show decide (e.1 = k) = true from hbeq)⟩)
 
 private def indexKeys : List Nat :=
   Table.index.map (·.1)
@@ -366,6 +368,9 @@ private theorem groupDigit8_disjoint_index :
 private theorem groupDigitBound_true :
     groupDigitBoundOk = true := by decide +kernel
 
+private theorem op_beq_self_rows :
+    Op.rows.all (fun o => o == o) = true := by decide +kernel
+
 /-- Every row fits the architectural fifteen-byte instruction limit. -/
 theorem table_bounded : Op.rows.all (fun o => decide (Table.maxLength o ≤ 15)) = true := by decide +kernel
 
@@ -399,29 +404,34 @@ theorem table_reachable : Op.rows.all Table.reachable = true := by
     unfold Table.lookup
     rw [find?_eq_some_of_nodup table_injective hmemIdx]
     rfl
+  have hoo : (some o == some o) = true := List.all_eq_true.mp op_beq_self_rows o ho
   cases hm : (desc o).enc.modrm with
   | digit value =>
-    have hlt : value < 8 := by
+    have hlt : decide (value < 8) = true := by
       have h := List.all_eq_true.mp groupDigitBound_true o ho
-      simpa [hm] using h
-    have hdig : (desc o).enc.digit = value := by simp [EncDesc.digit, hm]
+      simp only [hm] at h
+      exact h
+    have hdig : (desc o).enc.digit = value := by simp only [EncDesc.digit, hm]
     have hmem8 : Table.key (desc o).enc.lprefix (desc o).enc.rexW (desc o).enc.map opcode 8 ∈ groupDigit8Keys := by
       unfold groupDigit8Keys
-      exact List.mem_flatMap.mpr ⟨o, ho, by simpa [hm] using List.mem_map.mpr ⟨opcode, hop, rfl⟩⟩
+      refine List.mem_flatMap.mpr ⟨o, ho, ?_⟩
+      simp only [hm]
+      exact List.mem_map.mpr ⟨opcode, hop, rfl⟩
     have hnone8 : Table.lookup (Table.key (desc o).enc.lprefix (desc o).enc.rexW (desc o).enc.map opcode 8) = none := by
       unfold Table.lookup
       rw [find?_eq_none_of_not_mem (hdisj _ hmem8)]
       rfl
     rw [hdig] at hfindOwn
-    simp [hlt, hnone8, hfindOwn]
+    have hnn : ((none : Option Op) == none) = true := rfl
+    simp only [hlt, hnone8, hfindOwn, hnn, hoo, Bool.and_self]
   | none =>
-    have hdig : (desc o).enc.digit = 8 := by simp [EncDesc.digit, hm]
+    have hdig : (desc o).enc.digit = 8 := by simp only [EncDesc.digit, hm]
     rw [hdig] at hfindOwn
-    simp [hfindOwn]
+    simp only [hfindOwn, hoo]
   | reg =>
-    have hdig : (desc o).enc.digit = 8 := by simp [EncDesc.digit, hm]
+    have hdig : (desc o).enc.digit = 8 := by simp only [EncDesc.digit, hm]
     rw [hdig] at hfindOwn
-    simp [hfindOwn]
+    simp only [hfindOwn, hoo]
 
 /-- Every row's slots match its encoding class. -/
 theorem table_shaped : Op.rows.all Table.shaped = true := by decide +kernel
