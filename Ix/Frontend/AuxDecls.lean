@@ -114,6 +114,14 @@ def countForalls : Nat → Ix.Expr → Nat
     | .forallE _ _ body _ _ => 1 + countForalls fuel body
     | _ => 0
 
+/-- `e` under at most `fuel` leading `.forallE` binders, whose variables are left loose. -/
+def dropForalls : Nat → Ix.Expr → Ix.Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    match stripMData e with
+    | .forallE _ _ body _ _ => dropForalls fuel body
+    | e' => e'
+
 def closeForallsRev : List AuxLocalDecl → Ix.Expr → Ix.Expr
   | [], body => body
   | d :: rest, body =>
@@ -451,17 +459,21 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
     let baseLevelParams := firstInd.cnst.levelParams
     let indUnivs : Array Ix.Level := Array.mk (mapNamesToLevels baseLevelParams.toList)
 
-    let (paramFVars, paramDecls, afterParams) :=
+    let (paramFVars, paramDecls, _) :=
       openForallTelescope nParams targetInd.cnst.type (str% "p") 0 #[] #[]
     let paramDeclsImplicit : Array AuxLocalDecl :=
       Array.mk (mapDeclsSetBinderInfo .implicit paramDecls.toList)
     let paramFVarsList := paramFVars.toList
 
-    let (_, _, targetSortExpr) :=
-      openForallTelescope targetInd.numIndices afterParams (str% "i_tmp") 0 #[] #[]
-    let indSortLvl : Ix.Level := match stripMData targetSortExpr with
-      | .sort u _ => u
-      | _         => Level.mkSucc Level.mkZero
+    -- Lean takes the block's result level from its first type; a type that does not end in
+    -- a sort after its parameters and indices gets no recursor
+    let indSortLvl? : Option Ix.Level :=
+      match stripMData (dropForalls (firstInd.numParams + firstInd.numIndices) firstInd.cnst.type) with
+      | .sort u _ => some u
+      | _ => none
+    match indSortLvl? with
+    | none => none
+    | some indSortLvl =>
     let mayBeZero : Bool := !levelIsAlwaysNonZero indSortLvl
 
     let totalCtors := countTotalCtors itemsList 0

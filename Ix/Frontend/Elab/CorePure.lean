@@ -1791,8 +1791,16 @@ def elabInductiveHeaderCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
     | .error e => .error e
     | .ok resultTy st2 =>
       let nIndices := countForalls 64 resultTy
+      -- Lean's kernel reaches the indices and the result sort by whnf; the frontend counts
+      -- indices and reads the result level syntactically, so it accepts only a type whose
+      -- indices and sort are written out, where the two readings agree
+      let resultSortWritten : Bool := match stripMData (dropForalls nIndices resultTy) with
+        | .sort _ _ => true
+        | _ => false
       let fullType := instantiateMVarsPure st2.mctx 32 (mkForallFVarsPure ctx2 paramFVars resultTy)
-      if hasExprLevelMVar fullType then
+      if !resultSortWritten then
+        errPure ctx2 (str% "the type of an inductive declaration must end in a sort written out after its index binders; a sort or an index reached only by unfolding a definition is not supported") (some decl.stx)
+      else if hasExprLevelMVar fullType then
         errPure ctx2 (leftoverLevelMVarMsg (str% "type of the inductive declaration")) (some decl.stx)
       else
       let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ st2.autoBoundUnivs))

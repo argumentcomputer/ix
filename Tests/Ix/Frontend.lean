@@ -2594,6 +2594,40 @@ run_meta do
   unless mismatches.isEmpty do
     throwError s!"frontend recursors disagree with Lean's kernel:\n{"\n".intercalate mismatches.toList}"
 
+/-! Lean's kernel reaches an inductive type's indices and result sort by whnf, so it accepts a
+type written through a definition: with `def MyProp : Type := Prop`, `inductive WT : MyProp`
+gets `k = true`; with `def Pred : Type := Nat → Prop`, `inductive WP : Pred` has one index. The
+frontend counts indices and reads the result level syntactically, so it refuses such a type
+rather than misjudge it; the same declarations with the type written out are accepted and agree
+with Lean (`KTrue`, `KIdx` above). -/
+def kHiddenSortSrcs : List (String × String) := [
+  ("sort behind a definition", "
+def MyProp : Type := Prop
+inductive WT : MyProp
+  | mk : WT
+"),
+  ("index behind a definition", "
+def Pred : Type := Nat → Prop
+inductive WP : Pred
+  | mk : WP 0
+"),
+  ("sort behind a definition after an index", "
+def MyProp : Type := Prop
+inductive WI : Nat → MyProp
+  | mk : WI 0
+")]
+
+run_meta do
+  for (label, src) in kHiddenSortSrcs do
+    let res : Except String IxElabEnv := do
+      let (stx, _) ← parseModuleWithEnv src "<hidden-sort>"
+      elabModuleSyntaxCorePure stx IxElabEnv.empty true
+    match res with
+    | .ok _ => throwError s!"inductive type with a hidden sort or index ({label}): the frontend accepted it"
+    | .error e =>
+      unless (e.splitOn "must end in a sort written out").length > 1 do
+        throwError s!"inductive type with a hidden sort or index ({label}): refused for another reason: {e}"
+
 /-! ## 25. Frontend Output Checked by IxCK (strict record check, with must-reject cases)
 
 These cases need the compiled kernel, so they run in `IxTests` (`frontend-ixck`) and not in the
