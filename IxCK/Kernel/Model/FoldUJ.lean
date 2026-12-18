@@ -5,6 +5,7 @@ public import IxCK.Kernel.Model.JudgeRules
 public import IxCK.Kernel.Semantics.Inductives.DeclBlockJ
 import IxCK.Kernel.Semantics.Inductives.DeclBlockJRoute
 import IxCK.Kernel.Model.Inductives.OpsRules
+import IxCK.Kernel.Model.Inductives.DeclBlockStep
 
 public section
 
@@ -19,14 +20,14 @@ installer's route alone (`BlockRouteJ J`), and the invariant is `EnvModelUT`, a 
 with its stored theorem values read (`ThmValOk`) and its stored inductives covered
 (`LfpCover`), with the η-family closure.  It implies both `EnvModelT` and `EnvModelU`.
 
-* `BlockStepJ V μ J`: the model step of the uniform installer over `J`, taken as a
-  hypothesis; `blockStepJ_rulesJ` reads a step over every package inside the rules at
-  `rulesJ`.
+* `BlockStepJ V μ J`: the model step of the uniform installer over `J`;
+  `blockStepJ_rulesJ` reads a step over every package inside the rules at `rulesJ`, and
+  `blockStepJ_rules` is the step at `rulesJ` (`declBlockJ`).
 * `declStep_preservesUJ`: one step keeps `EnvModelUT`.  The value kinds keep the
   input's recorded blocks (`harvestDefnJC`, `harvestThmJ` with `coverA_cons`,
   `harvestOpaqueJC`, `axiomStdJC`), a pinned basis block records its own
   (`basisStepCover`), and a uniform block is `BlockStepJ`.
-* `foldUJ`: the fold over `J`; `foldRulesU`: the fold at `rulesJ`.
+* `foldUJ`: the fold over `J`, given its block step; `foldRulesU`: the fold at `rulesJ`.
 -/
 
 namespace Ix.Kernel.Model
@@ -82,6 +83,10 @@ theorem blockStepJ_rulesJ
         EtaFamiliesClosed env₂) :
     BlockStepJ V μ (rulesJ (md := md)) :=
   fun mp hE hdp h hcov => hstep judgeInRules_rulesJ mp hE hdp h hcov
+
+/-- **The uniform installer's model step at `rulesJ`.** -/
+theorem blockStepJ_rules : BlockStepJ V μ (rulesJ (md := md)) :=
+  blockStepJ_rulesJ (fun _ => declBlockJ)
 
 /-- **The per-declaration step over a package, uniform route, by dispatch.** -/
 theorem declStep_preservesUJ {J : Judgements md} {env env₂ : Env md} {d : Declaration md}
@@ -162,18 +167,16 @@ theorem foldUJ {J : Judgements md}
     exact ih (declStep_preservesUJ hTV hblock mp hT hcov (hJ mp hT) (hbits _) hE hd)
 
 /-- **The fold at the derivation package, uniform route** (`foldUJ` at `rulesJ`). -/
-theorem foldRulesU (hblock : BlockStepJ V μ (rulesJ (md := md)))
-    {env env' : Env md} {ds : List (Declaration md)} :
+theorem foldRulesU {env env' : Env md} {ds : List (Declaration md)} :
     DeclsRunJ rulesJ (fun e b nP e₂ => BlockRouteJ rulesJ e b nP e₂) env ds env' →
     EnvModelUT V μ env → EnvModelUT V μ env' :=
-  foldUJ rulesJ_thmValue (fun mp _ => judgeSound_rulesJ_of mp) axiomBits_rulesJ hblock
+  foldUJ rulesJ_thmValue (fun mp _ => judgeSound_rulesJ_of mp) axiomBits_rulesJ blockStepJ_rules
 
 /-- **The fold at the derivation package, uniform route, from the empty environment**:
 `EnvModelT` at the result. -/
-theorem foldRulesU_empty (hblock : BlockStepJ V μ (rulesJ (md := md)))
-    {env' : Env md} {ds : List (Declaration md)}
+theorem foldRulesU_empty {env' : Env md} {ds : List (Declaration md)}
     (h : DeclsRunJ rulesJ (fun e b nP e₂ => BlockRouteJ rulesJ e b nP e₂) Env.empty ds env') :
     EnvModelT V μ env' :=
-  (foldRulesU hblock h EnvModelUT.empty).toT
+  (foldRulesU h EnvModelUT.empty).toT
 
 end Ix.Kernel.Model

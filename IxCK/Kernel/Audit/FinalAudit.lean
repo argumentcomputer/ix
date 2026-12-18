@@ -18,46 +18,42 @@ universe w
 
 /-- Every accepting run of `checkDeclsTrieFinal` has a `StrongModel`. -/
 theorem checkDeclsTrieFinal_strongModel (V : Type w) [SetTheory V]
-    (hblock : Model.BlockStepJ V .verified (Model.rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
     Nonempty (StrongModel V env) := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V hblock h
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
   exact ⟨⟨mp⟩⟩
 
 /-- Model existence with `ValueClauses` for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_model_values (V : Type w) [SetTheory V]
-    (hblock : Model.BlockStepJ V .verified (Model.rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
     ∃ M : Ix.Kernel.Model V env, ValueClauses M := by
-  obtain ⟨m⟩ := checkDeclsTrieFinal_strongModel V hblock h
+  obtain ⟨m⟩ := checkDeclsTrieFinal_strongModel V h
   exact ⟨m.model, m.valueClauses⟩
 
 /-- Compositional `StrongModel` preservation for `checkDeclsTrieFinalFrom`. -/
 theorem checkDeclsTrieFinalFrom_strongModel {V : Type w} [SetTheory V]
-    (hblock : Model.BlockStepJ V .verified (Model.rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md × Option (BlockRecords md))}
     (h0 : Model.EnvModelUT V .verified env₀)
     (h : checkDeclsTrieFinalFrom fuel pre ev env₀ plannedNew ds = .ok env') :
     Nonempty (StrongModel V env') := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsTrieFinalFrom_envModelT hblock h0 h
+  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsTrieFinalFrom_envModelT h0 h
   exact ⟨⟨mp⟩⟩
 
 /-- Compositional `ValueClauses` preservation for `checkDeclsTrieFinalFrom`. -/
 theorem checkDeclsTrieFinalFrom_model_values {V : Type w} [SetTheory V]
-    (hblock : Model.BlockStepJ V .verified (Model.rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md × Option (BlockRecords md))}
     (h0 : Model.EnvModelUT V .verified env₀)
     (h : checkDeclsTrieFinalFrom fuel pre ev env₀ plannedNew ds = .ok env') :
     ∃ M : Ix.Kernel.Model V env', ValueClauses M := by
-  obtain ⟨m⟩ := checkDeclsTrieFinalFrom_strongModel hblock h0 h
+  obtain ⟨m⟩ := checkDeclsTrieFinalFrom_strongModel h0 h
   exact ⟨m.model, m.valueClauses⟩
 
 #guard_module_axioms
