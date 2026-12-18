@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Checker.BlockFastGen
+public import IxCK.Kernel.Checker.BlockFastGate
 public import IxCK.Kernel.Checker.Indexed
 
 @[expose] public section
@@ -17,8 +18,8 @@ their first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do t
 context, the classes (`IxCK/Kernel/Checker/BlockFastClasses.lean`), positivity and the seeds
 (`IxCK/Kernel/Checker/BlockFastPos.lean`), the stored recursors, the rule cons, the tables and
 the installed-former check (`IxCK/Kernel/Checker/BlockFastTail.lean`), and the generated recursor
-stage (`IxCK/Kernel/Checker/BlockFastGen.lean`, whose rules still run `classRecsRulesOk`); the
-pass gate runs the monadic code at `blockFastOps natOps`.
+stage (`IxCK/Kernel/Checker/BlockFastGen.lean`, whose rules still run `classRecsRulesOk`), and so
+does the pass gate (`IxCK/Kernel/Checker/BlockFastGate.lean`).
 -/
 
 namespace Ix.Kernel
@@ -100,7 +101,7 @@ def checkBlockFO (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env m
   | .ok st =>
   let q : BlockPass md (Env md) :=
     ⟨env₁, cvTas, pC, ctorsAs, sortsss, kinds, nfs, cf.params, rd, Ms, st.ctorNfs⟩
-  match gatePass recs? (blockFastOps natOps) block q with
+  match gatePassFO recs? natOps trie₁ block q.p q.rd q.sortsss q.nfs with
   | .error _ => .error ()
   | .ok _ =>
   -- the tail

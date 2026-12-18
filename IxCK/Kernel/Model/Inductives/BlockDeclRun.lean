@@ -58,19 +58,16 @@ variable {envC : (Env md)} {p : Ix.Kernel.BlockParts md} {cvTas : List (Constant
 elimination level is zero, every recursor's type reads as a truth
 value — so the recursor's value is the point, and so is every
 application of it. -/
-theorem blockRecTyZ_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
+theorem blockRecTyZ_run_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR) :
     ∀ j, j < rs.length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
       Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
       interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ j) ∈ˢ (univZero : V) := by
   intro j hj ψ ρ hℓ
-  obtain ⟨uOf, hbits, hruns⟩ := blockRecElimLevel_run (V := V) hμ mpC h
-  have hu : (uOf j).eval ψ = 0 := by
-    have := blockRecElimPin_run h hruns ψ hj
-    rw [hℓ] at this
-    exact this
+  obtain ⟨uOf, hbits, hpin⟩ := blockRecElimLevel_run_ops (V := V) mpC h
+  have hu : (uOf j).eval ψ = 0 := by rw [hpin ψ j hj, hℓ]
   obtain ⟨-, -, -, -, heq, hlen, -⟩ :=
-    recStage_tyPis (V := V) hμ mpC h (List.getElem?_eq_getElem hj) ψ
+    recStage_tyPis_ops (V := V) mpC h (List.getElem?_eq_getElem hj) ψ
   rw [heq]
   cases hrds : blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ j with
   | nil => rw [hrds] at hlen; exact absurd hlen (by simp)
@@ -80,6 +77,14 @@ theorem blockRecTyZ_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ e
     show interp V ρ (.pi d.1 d.2.1 d.2.2 _) ∈ˢ _
     rw [interp_pi, hd]
     exact piR_zero_mem_univZero
+
+theorem blockRecTyZ_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
+    ∀ j, j < rs.length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
+      interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ j) ∈ˢ (univZero : V) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecTyZ_run_ops (O := runOps F) mpC h
 
 end TyZero
 
@@ -106,10 +111,10 @@ variable {envC envI : (Env md)} {pp : Ix.Kernel.BlockParts md} {cvTas : List (Co
 
 /-- **`BlockMembersRun` from the constructors' three records**, at the
 run's own block data. -/
-theorem blockMembersRun_seam
+theorem blockMembersRun_seam {J : Ix.Kernel.Semantics.Judgements md}
     (hN : BlockNamesOk (V := V)
       (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) cvTas)
-    (hS : BlockCtorsStage (V := V) (runJ μ F)
+    (hS : BlockCtorsStage (V := V) J
       (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) pp.lps cvTas
       pp.toBlockShape isRec A envI pp.ctorNamesAt)
     (hcore : BlockCtorsCore mpC.base2
@@ -150,12 +155,12 @@ theorem blockMembersRun_seam
 /-- **The block's representation at the seam** — `blockModelAt_of_records`
 with its four identifications `rfl` at the run's own block data, and
 `0 < k` off the counting pass's first clause. -/
-theorem blockModelAt_seam
+theorem blockModelAt_seam {J : Ix.Kernel.Semantics.Judgements md} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC pp cvTas ctorsAs rs memR)
     (hN : BlockNamesOk (V := V)
       (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) cvTas)
-    (hS : BlockCtorsStage (V := V) (runJ μ F)
+    (hS : BlockCtorsStage (V := V) J
       (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) pp.lps cvTas
       pp.toBlockShape isRec A envI pp.ctorNamesAt)
     (hcore : BlockCtorsCore mpC.base2
@@ -193,9 +198,9 @@ theorem fieldsBelow_of_getD :
 /-- **`heqB` from the rows** (any majors): every equation is bound below
 the family once every rule's components are bound by their frames; the
 prefix is the recursor type's (`blockRulePdomsAV_bounded`). -/
-theorem blockRecEqs_below_rows (hμ : μ.verifiedChecks = true)
+theorem blockRecEqs_below_rows_ops {O : RulesOps md}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs rs memR)
     {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
     {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
     (hrow : ∀ (ψ : LevelParam → Nat) (c : Nat)
@@ -233,26 +238,52 @@ theorem blockRecEqs_below_rows (hμ : μ.verifiedChecks = true)
   · -- the prefix
     have hr : rs[c]? = some rs[c] := List.getElem?_eq_getElem hc
     exact fieldsBelow_of_getD fun q hq => by
-      rw [Nat.zero_add]; exact blockRulePdomsAV_bounded hμ mpC h hr ψ q hq
+      rw [Nat.zero_add]; exact blockRulePdomsAV_bounded_ops mpC h hr ψ q hq
   all_goals
     dsimp only
     obtain ⟨r, cA, rhs, hr, hcA, hrhs⟩ := hpair c hc j hj
     obtain ⟨hF, hE, hM, hI, hR⟩ := hrow ψ c r hr j cA rhs hcA hrhs
-    have hpl := blockRulePdomsAV_length hμ mpC h hr ψ
+    have hpl := blockRulePdomsAV_length_ops mpC h hr ψ
   · rw [hpl]; exact hF
   · rw [hpl]; exact hE
   · rw [hpl]; exact hM
   · rw [hpl]; exact hI
   · rw [hpl]; exact hR
 
+theorem blockRecEqs_below_rows (hμ : μ.verifiedChecks = true)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
+    {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
+    (hrow : ∀ (ψ : LevelParam → Nat) (c : Nat)
+      (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[c]? = some r → ∀ (j : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[j]? = some cA → r.2.1[j]? = some rhs →
+        FieldsBelow (pp.toBlockShape.rulePrefixAt c) (fdoms0 ψ c j) ∧
+        (∀ e ∈ es0 ψ c j, Term.bvarsBelow
+          (pp.toBlockShape.rulePrefixAt c + (fdoms0 ψ c j).length) e.erase) ∧
+        Term.bvarsBelow (pp.toBlockShape.rulePrefixAt c + (fdoms0 ψ c j).length)
+          (mk0 ψ c j).erase ∧
+        (∀ v ∈ ihs ψ c j, Term.bvarsBelow
+          (rs.length + pp.toBlockShape.rulePrefixAt c + (fdoms0 ψ c j).length) v.erase) ∧
+        Term.bvarsBelow (pp.toBlockShape.rulePrefixAt c + (fdoms0 ψ c j).length
+          + (ihs ψ c j).length) (Rb0 ψ c j).erase) :
+    ∀ ψ : LevelParam → Nat,
+      ∀ e ∈ blockRecEqs (blockRecNCt rs) rs
+          (fun ψ' => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ')
+          fdoms0 es0 ihs mk0 Rb0 ψ,
+        Term.bvarsBelow rs.length e.erase := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecEqs_below_rows_ops (O := runOps F) h hrow
+
 /-- **`heqP`'s equation half, from the rows** (any majors): the equation
 list reads alike at two level valuations agreeing on ANY recursor's
 parameters (the family shares them, `recStage_lps`) once every rule's
 five components do; the prefix is the recursor type's
 (`blockRulePdomsAV_params`). -/
-theorem blockRecEqs_params_rows (hμ : μ.verifiedChecks = true)
+theorem blockRecEqs_params_rows_ops {O : RulesOps md}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs rs memR)
     {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
     {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
     (hrow : ∀ (c : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
@@ -272,7 +303,7 @@ theorem blockRecEqs_params_rows (hμ : μ.verifiedChecks = true)
   intro i₀ r₀ hr₀ ψ₁ ψ₂ hq₀
   show blockIotaEqsAV rs.length (blockRecNCt rs) _ _ _ _ _ _
     = blockIotaEqsAV rs.length (blockRecNCt rs) _ _ _ _ _ _
-  refine blockIotaEqsAV_congr (fun c hc => blockRulePdomsAV_params hμ mpC h hr₀ hq₀ hc)
+  refine blockIotaEqsAV_congr (fun c hc => blockRulePdomsAV_params_ops mpC h hr₀ hq₀ hc)
     (fun c hc j hj => ?_)
   have hr : rs[c]? = some rs[c] := List.getElem?_eq_getElem hc
   have hjl : j < rs[c].2.2.2.length := by
@@ -283,6 +314,27 @@ theorem blockRecEqs_params_rows (hμ : μ.verifiedChecks = true)
   exact hrow c rs[c] hr j rs[c].2.2.2[j] (rs[c].2.1[j]'(by omega)) (List.getElem?_eq_getElem hjl)
     (List.getElem?_eq_getElem _) ψ₁ ψ₂ hq
 
+theorem blockRecEqs_params_rows (hμ : μ.verifiedChecks = true)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
+    {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
+    (hrow : ∀ (c : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[c]? = some r → ∀ (j : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[j]? = some cA → r.2.1[j]? = some rhs → ∀ ψ₁ ψ₂ : LevelParam → Nat,
+      (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) →
+        fdoms0 ψ₁ c j = fdoms0 ψ₂ c j ∧ es0 ψ₁ c j = es0 ψ₂ c j ∧ ihs ψ₁ c j = ihs ψ₂ c j ∧
+          mk0 ψ₁ c j = mk0 ψ₂ c j ∧ Rb0 ψ₁ c j = Rb0 ψ₂ c j) :
+    ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat, (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) →
+        blockRecEqs (blockRecNCt rs) rs
+            (fun ψ' => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ')
+            fdoms0 es0 ihs mk0 Rb0 ψ₁
+          = blockRecEqs (blockRecNCt rs) rs
+            (fun ψ' => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ')
+            fdoms0 es0 ihs mk0 Rb0 ψ₂ := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecEqs_params_rows_ops (O := runOps F) h hrow
 
 end MembersRun
 

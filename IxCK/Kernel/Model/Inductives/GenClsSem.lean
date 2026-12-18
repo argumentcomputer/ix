@@ -144,10 +144,10 @@ prefix to the index openers `ifs`; the stored binder data are `rP + nIdx
 + 1` entries whose index entries are the readings of the openers' domains
 and whose major entry is the reading of `I lvls (ds ++ ifs)` (the stored
 type IS the generated one). -/
-theorem genRun_binders (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRun_binders_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
+    (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length) :
     ∃ (cls : Nat) (ty : (Expr md)) (ifs : List (Expr md)) (body : (Expr md)),
       genClsOf R.rd c = cls ∧ tgtMajor out c = R.g.cls.getD cls default ∧
@@ -176,7 +176,7 @@ theorem genRun_binders (hμ : μ.verifiedChecks = true)
             (tgtMajor out c).lvls) ((tgtMajor out c).ds ++ ifs), R.g.bm)])[i]?.map (·.1) = some nd →
           Expr.ErasedEq x.fvarTypeD nd) := by
   obtain ⟨cls, gty, S, hgc, hM, hgty, -, hread, hmI, hRP, hst⟩ :=
-    genRun_storedTy hμ R hg h mpC ψ hc
+    genRun_storedTy_ops R hg h mpC ψ hc
   -- the stored constant is the generated type
   have hsty : ((tgtRs out)[c]'hc).1.type = gty := by
     obtain ⟨rc, cls', cvG, rhss, -, -, -, ⟨T⟩, ho, -, hgc'⟩ := genRun_at R hc
@@ -237,14 +237,48 @@ theorem genRun_binders (hμ : μ.verifiedChecks = true)
     · rw [hsty, hmI, ← hn, hnds, hbody]; exact hop0
     · rw [← hnds, hmajE]; exact hnd
 
+theorem genRun_binders (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
+    (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length) :
+    ∃ (cls : Nat) (ty : (Expr md)) (ifs : List (Expr md)) (body : (Expr md)),
+      genClsOf R.rd c = cls ∧ tgtMajor out c = R.g.cls.getD cls default ∧
+      Ix.Kernel.instPisWith (tgtMajor out c).ds (R.g.formerTys.getD cls default) = some ty ∧
+      Ix.Kernel.openPisAtFvars (tgtMajor out c).nIdx ty (p.toBlockShape.rulePrefixAt c)
+        = some (ifs, body) ∧
+      ifs.length = (tgtMajor out c).nIdx ∧
+      p.toBlockShape.rulePrefixAt c = R.g.pre.length ∧
+      p.toBlockShape.majorIdxAt c = p.toBlockShape.rulePrefixAt c + (tgtMajor out c).nIdx ∧
+      ((blockRecRdsAV mpC.base2.acval envC p.toBlockShape (tgtRs out) ψ c).map (·.2.2)).length
+        = p.toBlockShape.rulePrefixAt c + (tgtMajor out c).nIdx + 1 ∧
+      (∀ (k : Nat) (x : (Expr md)), ifs[k]? = some x →
+        denoteMeta mpC.base2.acval envC ψ (p.toBlockShape.rulePrefixAt c + k) x.fvarTypeD
+          = some (((blockRecRdsAV mpC.base2.acval envC p.toBlockShape (tgtRs out) ψ c).map
+              (·.2.2)).getD (p.toBlockShape.rulePrefixAt c + k) default)) ∧
+      denoteMeta mpC.base2.acval envC ψ
+          (p.toBlockShape.rulePrefixAt c + (tgtMajor out c).nIdx)
+          (Expr.mkAppN (.const (tgtMajor out c).ind (tgtMajor out c).lvls)
+            ((tgtMajor out c).ds ++ ifs))
+        = some (((blockRecRdsAV mpC.base2.acval envC p.toBlockShape (tgtRs out) ψ c).map
+            (·.2.2)).getD (p.toBlockShape.rulePrefixAt c + (tgtMajor out c).nIdx) default) ∧
+      (∃ fvs o, Ix.Kernel.openPisAtFvars (p.toBlockShape.majorIdxAt c + 1)
+          ((tgtRs out)[c]'hc).1.type 0 = some (fvs, o) ∧
+        ∀ (i : Nat) (x nd : (Expr md)), fvs[i]? = some x →
+          (R.g.pre ++ ifs.map R.g.binder ++ [(Expr.mkAppN (.const (tgtMajor out c).ind
+            (tgtMajor out c).lvls) ((tgtMajor out c).ds ++ ifs), R.g.bm)])[i]?.map (·.1) = some nd →
+          Expr.ErasedEq x.fvarTypeD nd) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRun_binders_ops (O := runOps F) R hg h mpC ψ hc
+
 set_option maxHeartbeats 2000000 in
 /-- **The class's instantiation `I lvls ds` is graded at every prefix
 spine** — a head of the stored major domain's application spine
 (`storedMajorSub_graded`: the stored type's own inference). -/
-theorem genCls_inst_graded (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genCls_inst_graded_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
+    (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length)
     (hds : ∀ x ∈ (tgtMajor out c).ds, Ix.Kernel.ScB p.nP x)
     (hnP : p.nP ≤ p.toBlockShape.rulePrefixAt c) :
@@ -255,7 +289,7 @@ theorem genCls_inst_graded (hμ : μ.verifiedChecks = true)
         Sat V (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape (tgtRs out) ψ c).reverse σ →
         WellDenotedV V σ w := by
   obtain ⟨cls, ty, ifs, body, -, -, -, -, hifl, hRP, hmI, -, -, -, fvs, o, hop, hE⟩ :=
-    genRun_binders hμ R hg h mpC ψ hc
+    genRun_binders_ops R hg h mpC ψ hc
   have hr : (tgtRs out)[c]? = some ((tgtRs out)[c]'hc) := List.getElem?_eq_getElem hc
   have hlenF : fvs.length = p.toBlockShape.majorIdxAt c + 1 :=
     Ix.Kernel.Verify.openPisAtFvars_length _ hop
@@ -275,10 +309,26 @@ theorem genCls_inst_graded (hμ : μ.verifiedChecks = true)
   have hwsX : Expr.WScoped (p.toBlockShape.rulePrefixAt c) x :=
     WScoped.of_erasedEq x hxE (WScoped.mkAppN_head args hwsM)
       (Expr.WScoped.mkAppN (by simp only [Expr.WScoped]) fun y hy => (hds y hy).1.mono hnP)
-  obtain ⟨w, hw, hgr⟩ := storedMajorSub_graded hμ mpC h hr ψ hop hmaj (.inr ⟨args, hdE⟩)
+  obtain ⟨w, hw, hgr⟩ := storedMajorSub_graded_ops mpC h hr ψ hop hmaj (.inr ⟨args, hdE⟩)
     (fun l hl => Expr.fvarLeaves_lt_of_wscoped hwsX l hl)
   rw [denoteMeta_erasedEq hxE] at hw
   exact ⟨w, hw, hgr⟩
+
+theorem genCls_inst_graded (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
+    (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length)
+    (hds : ∀ x ∈ (tgtMajor out c).ds, Ix.Kernel.ScB p.nP x)
+    (hnP : p.nP ≤ p.toBlockShape.rulePrefixAt c) :
+    ∃ w, denoteMeta mpC.base2.acval envC ψ (p.toBlockShape.rulePrefixAt c)
+        (Expr.mkAppN (.const (tgtMajor out c).ind (tgtMajor out c).lvls) (tgtMajor out c).ds)
+        = some w ∧
+      ∀ σ : Nat → V,
+        Sat V (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape (tgtRs out) ψ c).reverse σ →
+        WellDenotedV V σ w := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genCls_inst_graded_ops (O := runOps F) R hg h mpC ψ hc hds hnP
 
 end Binders
 
@@ -366,10 +416,10 @@ binders exactly when they fit the class's recorded index telescope at the
 key frame, and then the stored major domain reads as the class's carrier
 at their tuple (`instFormer_read` for the index binders, `keyLeaf` for
 the major). -/
-theorem genCls_core (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genCls_core_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {c : Nat} (hc : c < (tgtRs out).length) {cvI : (ConstantVal md)}
     (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
     (hformer : R.g.formerTys.getD (genClsOf R.rd c) default
@@ -400,7 +450,7 @@ theorem genCls_core (hμ : μ.verifiedChecks = true)
           (tupW ((tgtClsD d Dc out c).u (tgtClsM mc pp.toBlockShape out c)
             (tgtClsψ cvc out ψ c)) is)) := by
   obtain ⟨cls, ty, ifs, body, hgc, -, hty, hopI, hifl, -, -, hlenR, hidxR, hmajR, -⟩ :=
-    genRun_binders hμ R hg h mpC ψ hc
+    genRun_binders_ops R hg h mpC ψ hc
   rw [hgc] at hformer
   rw [hformer] at hty
   obtain ⟨hfind, hmemR, hDin, hmmk, -, -, hndI, hulI, hψf, hdsS, hlenPf, hidsLf, -, hdsaf,
@@ -472,7 +522,7 @@ theorem genCls_core (hμ : μ.verifiedChecks = true)
   -- the major: graded along the stored type, then `keyLeaf`
   have hisl : is.length = nI := by rw [hisK.length_eq, hψc, hidsLen]
   obtain ⟨-, -, -, -, hTyE, hlenRds, -, -, -, hwdTy⟩ :=
-    recStage_tyPis (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
+    recStage_tyPis_ops (V := V) mpC h (List.getElem?_eq_getElem hc) ψ
   have hwdR : ∀ ρ' : Nat → V, WellDenotedV V ρ'
       (mkPisAV (blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c)
         (blockRecConclAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c)) :=
@@ -512,6 +562,42 @@ theorem genCls_core (hμ : μ.verifiedChecks = true)
   rw [hdrop, hvals, ← hψc] at hmemE
   exact hmemE
 
+theorem genCls_core (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {c : Nat} (hc : c < (tgtRs out).length) {cvI : (ConstantVal md)}
+    (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
+    (hformer : R.g.formerTys.getD (genClsOf R.rd c) default
+      = cvI.type.instantiateLevelParams cvI.levelParams (tgtMajor out c).lvls)
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V)
+    (xs : List V) (hxl : xs.length = pp.toBlockShape.rulePrefixAt c)
+    (hxfit : SpineFit ρ
+      (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c) xs) :
+    (∀ is : List V,
+      SpineFit (consList xs ρ)
+          ((((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
+            (·.2.2)).drop (pp.toBlockShape.rulePrefixAt c)).take (tgtMajor out c).nIdx) is ↔
+        SpineFit (keyFrame (tgtOutDsa mpC.base2.acval envC pp.toBlockShape out ψ c)
+            (tgtRP pp.toBlockShape c) (consList xs ρ))
+          ((tgtClsD d Dc out c).ids (tgtClsM mc pp.toBlockShape out c) (tgtClsψ cvc out ψ c))
+          is) ∧
+    (∀ is : List V,
+      SpineFit (keyFrame (tgtOutDsa mpC.base2.acval envC pp.toBlockShape out ψ c)
+            (tgtRP pp.toBlockShape c) (consList xs ρ))
+          ((tgtClsD d Dc out c).ids (tgtClsM mc pp.toBlockShape out c) (tgtClsψ cvc out ψ c))
+          is →
+      interp V (consList (xs ++ is) ρ)
+          (((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
+            (·.2.2)).getD (pp.toBlockShape.rulePrefixAt c + (tgtMajor out c).nIdx) default)
+        = app ((tgtClsD d Dc out c).carrier (tgtClsψ cvc out ψ c)
+            (keyFrame (tgtOutDsa mpC.base2.acval envC pp.toBlockShape out ψ c)
+              (tgtRP pp.toBlockShape c) (consList xs ρ)) (tgtClsM mc pp.toBlockShape out c))
+          (tupW ((tgtClsD d Dc out c).u (tgtClsM mc pp.toBlockShape out c)
+            (tgtClsψ cvc out ψ c)) is)) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genCls_core_ops (O := runOps F) R hg h hc Rd hformer hnP ψ ρ xs hxl hxfit
+
 /-- The class's index set at a fitting prefix is its datum's at the key frame. -/
 theorem genCls_Is_eq {c : Nat} {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
     (ψ : LevelParam → Nat) (ρ : Nat → V) {xs : List V}
@@ -548,6 +634,52 @@ theorem genCls_Is_fits {c : Nat} {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d D
 
 set_option maxHeartbeats 2000000 in
 /-- **`GenClsSplit` at one class.** -/
+theorem genCls_split_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
+    {c : Nat} (hc : c < (tgtRs out).length) {cvI : (ConstantVal md)}
+    (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
+    (hformer : R.g.formerTys.getD (genClsOf R.rd c) default
+      = cvI.type.instantiateLevelParams cvI.levelParams (tgtMajor out c).lvls)
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V) :
+    ∀ (xs is : List V) (x : V),
+      xs.length = pp.toBlockShape.rulePrefixAt c → is.length = (tgtMajor out c).nIdx →
+      SpineFit ρ ((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
+          (·.2.2)) (xs ++ (is ++ [x])) →
+      tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c is
+          ∈ˢ tgtClsIs d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c ∧
+        x ∈ˢ app (tgtClsCr d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c)
+          (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c is) ∧
+        isOfW (tgtClsU d Dc mc cvc pp.toBlockShape out ψ c) (tgtClsNIdx d pp.toBlockShape out c)
+          (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c is) = is := by
+  intro xs is x hxl hisl hfit
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlenD, -, -, -⟩ := genRun_binders_ops R hg h mpC ψ hc
+  obtain ⟨xs', is', x', heq, hxl', hisl', h1, h2, h3⟩ := spineFit_split_three hlenD hfit
+  obtain ⟨rfl, heq2⟩ := List.append_inj heq (by rw [hxl, hxl'])
+  obtain ⟨rfl, hxx⟩ := List.append_inj heq2 (by rw [hisl, hisl'])
+  obtain rfl : x = x' := by simpa using hxx
+  have hPd : blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c
+      = ((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map (·.2.2)).take
+          (pp.toBlockShape.rulePrefixAt c) := by
+    rw [blockRulePdomsAV, List.map_take]
+  rw [← hPd] at h1
+  obtain ⟨hI, hM⟩ := genCls_core_ops R hg h hc Rd hformer hnP ψ ρ xs hxl h1
+  have hisK := (hI is).mp h2
+  have hmaj := hM is hisK
+  have hxlR : xs.length = tgtRP pp.toBlockShape c := hxl
+  rw [genCls_Is_eq Rd ψ ρ hxlR h1, genCls_Cr_eq Rd ψ ρ hxlR]
+  refine ⟨tupW_mem hisK, ?_, ?_⟩
+  · rw [List.getD_eq_getElem?_getD, List.getElem?_drop, ← List.getD_eq_getElem?_getD,
+      ← consList_append, hmaj] at h3
+    exact h3
+  · obtain ⟨hC, -, -, -⟩ := mpC.lfp_ok _ Rd.hD
+    have hIk := hC.idxOk _ _ (Rd.hsat ψ ρ xs h1) _ (Nat.lt_of_lt_of_le Rd.hmm hC.kN)
+    have e := isOfW_tupW hIk hisK
+    rw [Rd.hidsLen ψ] at e
+    rw [Rd.hnIdx]
+    exact e
+
 theorem genCls_split (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
@@ -567,39 +699,15 @@ theorem genCls_split (hμ : μ.verifiedChecks = true)
           (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c is) ∧
         isOfW (tgtClsU d Dc mc cvc pp.toBlockShape out ψ c) (tgtClsNIdx d pp.toBlockShape out c)
           (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c is) = is := by
-  intro xs is x hxl hisl hfit
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlenD, -, -, -⟩ := genRun_binders hμ R hg h mpC ψ hc
-  obtain ⟨xs', is', x', heq, hxl', hisl', h1, h2, h3⟩ := spineFit_split_three hlenD hfit
-  obtain ⟨rfl, heq2⟩ := List.append_inj heq (by rw [hxl, hxl'])
-  obtain ⟨rfl, hxx⟩ := List.append_inj heq2 (by rw [hisl, hisl'])
-  obtain rfl : x = x' := by simpa using hxx
-  have hPd : blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c
-      = ((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map (·.2.2)).take
-          (pp.toBlockShape.rulePrefixAt c) := by
-    rw [blockRulePdomsAV, List.map_take]
-  rw [← hPd] at h1
-  obtain ⟨hI, hM⟩ := genCls_core hμ R hg h hc Rd hformer hnP ψ ρ xs hxl h1
-  have hisK := (hI is).mp h2
-  have hmaj := hM is hisK
-  have hxlR : xs.length = tgtRP pp.toBlockShape c := hxl
-  rw [genCls_Is_eq Rd ψ ρ hxlR h1, genCls_Cr_eq Rd ψ ρ hxlR]
-  refine ⟨tupW_mem hisK, ?_, ?_⟩
-  · rw [List.getD_eq_getElem?_getD, List.getElem?_drop, ← List.getD_eq_getElem?_getD,
-      ← consList_append, hmaj] at h3
-    exact h3
-  · obtain ⟨hC, -, -, -⟩ := mpC.lfp_ok _ Rd.hD
-    have hIk := hC.idxOk _ _ (Rd.hsat ψ ρ xs h1) _ (Nat.lt_of_lt_of_le Rd.hmm hC.kN)
-    have e := isOfW_tupW hIk hisK
-    rw [Rd.hidsLen ψ] at e
-    rw [Rd.hnIdx]
-    exact e
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genCls_split_ops (O := runOps F) R hg h hc Rd hformer hnP ψ ρ
 
 set_option maxHeartbeats 2000000 in
 /-- **`GenClsBack` at one class.** -/
-theorem genCls_back (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genCls_back_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {c : Nat} (hc : c < (tgtRs out).length) {cvI : (ConstantVal md)}
     (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
     (hformer : R.g.formerTys.getD (genClsOf R.rd c) default
@@ -614,8 +722,8 @@ theorem genCls_back (hμ : μ.verifiedChecks = true)
           (tgtClsNIdx d pp.toBlockShape out c) i ++ [x])) := by
   intro xs i x hi hx
   have hxfit := genCls_Is_fits Rd hi
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlenD, -, -, -⟩ := genRun_binders hμ R hg h mpC ψ hc
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlenD, -, -, -⟩ := genRun_binders_ops R hg h mpC ψ hc
+  have hlenPd := blockRulePdomsAV_length_ops (V := V) mpC h (List.getElem?_eq_getElem hc) ψ
   have hxl : xs.length = pp.toBlockShape.rulePrefixAt c := by
     rw [hxfit.length_eq, hlenPd]
   have hxlR : xs.length = tgtRP pp.toBlockShape c := hxl
@@ -630,7 +738,7 @@ theorem genCls_back (hμ : μ.verifiedChecks = true)
   show SpineFit ρ _ (xs ++ (isOfW ((tgtClsD d Dc out c).u (tgtClsM mc pp.toBlockShape out c)
     (tgtClsψ cvc out ψ c)) _ _ ++ [x]))
   rw [hret]
-  obtain ⟨hI, hM⟩ := genCls_core hμ R hg h hc Rd hformer hnP ψ ρ xs hxl hxfit
+  obtain ⟨hI, hM⟩ := genCls_core_ops R hg h hc Rd hformer hnP ψ ρ xs hxl hxfit
   generalize hDs : (blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
     (·.2.2) = Ds at hlenD hI hM ⊢
   have hPd : blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c
@@ -649,6 +757,25 @@ theorem genCls_back (hμ : μ.verifiedChecks = true)
     ← consList_append, hM is hisK]
   exact hx
 
+theorem genCls_back (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {c : Nat} (hc : c < (tgtRs out).length) {cvI : (ConstantVal md)}
+    (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
+    (hformer : R.g.formerTys.getD (genClsOf R.rd c) default
+      = cvI.type.instantiateLevelParams cvI.levelParams (tgtMajor out c).lvls)
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V) :
+    ∀ (xs : List V) (i x : V),
+      i ∈ˢ tgtClsIs d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c →
+      x ∈ˢ app (tgtClsCr d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c) i →
+      SpineFit ρ ((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
+          (·.2.2))
+        (xs ++ (isOfW (tgtClsU d Dc mc cvc pp.toBlockShape out ψ c)
+          (tgtClsNIdx d pp.toBlockShape out c) i ++ [x])) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genCls_back_ops (O := runOps F) R hg h hc Rd hformer hnP ψ ρ
+
 /-! ## The rule frame: the declared constructor at the class -/
 
 set_option maxHeartbeats 4000000 in
@@ -659,8 +786,8 @@ levels and parameters (`ClassCtorRun.hD`), so the field domains are the
 datum's recorded fields substituted by `instTau`, the index expressions
 are the recorded result indices substituted (`tgtOutEs`), and the fired
 spine is the constructor at the class's parameters and the fields. -/
-theorem genCls_open
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genCls_open {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC [])
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
     {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
@@ -775,10 +902,10 @@ set_option maxHeartbeats 4000000 in
 /-- **The decoding at the rule frame, at one class** (`GenClsDec`'s body):
 `instCtor_decode` at the class's datum, through the rule frame's reading
 (`genCls_open`). -/
-theorem genCls_dec (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genCls_dec_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
     {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
     (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V) :
@@ -811,7 +938,7 @@ theorem genCls_dec (hμ : μ.verifiedChecks = true)
   obtain ⟨as₁, as₂, heq, hpref, hfF⟩ := spineFit_append_inv hfit
   have hl₁ : as₁.length = xs.length := by rw [hpref.length_eq, hxl]
   obtain ⟨rfl, rfl⟩ := List.append_inj heq.symm hl₁
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
+  have hlenPd := blockRulePdomsAV_length_ops (V := V) mpC h (List.getElem?_eq_getElem hc) ψ
   have hxlR : as₁.length = tgtRP pp.toBlockShape c := by rw [hxl, hlenPd]; rfl
   obtain ⟨cA, ab, Tys, hcA, hctO, hjD, hlT, hTys, hEq, hlab, hfdoms, hes, hB, hmkE, hFvs, hFl⟩ :=
     genCls_open R hg hcov hc hj Rd hnP ψ
@@ -908,15 +1035,50 @@ theorem genCls_dec (hμ : μ.verifiedChecks = true)
       ((hC.fibre _ _ hsat' _ (lfpTuple_mem _ _ _ _) _ hmN _
         (tupW_mem hIdsF) _).mpr ⟨j, as₂, hHF, rfl⟩)
 
+theorem genCls_dec (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
+    {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V) :
+    ∀ xs fs : List V,
+    xs.length = (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).length →
+    SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c
+      ++ tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j) (xs ++ fs) →
+    tgtClsFit d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c
+        (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c
+          ((tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).map
+            (interp V (consList (xs ++ fs) ρ)))) j fs ∧
+      tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c
+          ((tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).map
+            (interp V (consList (xs ++ fs) ρ)))
+        ∈ˢ tgtClsIs d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c ∧
+      isOfW (tgtClsU d Dc mc cvc pp.toBlockShape out ψ c) (tgtClsNIdx d pp.toBlockShape out c)
+          (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c
+            ((tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).map
+              (interp V (consList (xs ++ fs) ρ))))
+        = (tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).map
+            (interp V (consList (xs ++ fs) ρ)) ∧
+      interp V (consList (xs ++ fs) ρ) (tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ c j)
+        = tgtClsInj d Dc mc cvc pp.toBlockShape out ψ c j fs ∧
+      tgtClsInj d Dc mc cvc pp.toBlockShape out ψ c j fs
+        ∈ˢ app (tgtClsCr d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c)
+          (tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c
+            ((tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).map
+              (interp V (consList (xs ++ fs) ρ)))) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genCls_dec_ops (O := runOps F) R hg hcov h hc hj Rd hnP ψ ρ
+
 set_option maxHeartbeats 4000000 in
 /-- **The decoding's inverse, at one class** (`GenClsDecInv`'s body): a
 hole fit at a tuple of the index set fits the rule's declared field
 domains (`instCtor_fit`), and the tuple is the index expressions'
 readings' (the hole fit's result indices ARE the tuple's components). -/
-theorem genCls_decInv (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genCls_decInv_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
     {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
     (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V) :
@@ -929,7 +1091,7 @@ theorem genCls_decInv (hμ : μ.verifiedChecks = true)
         (interp V (consList (xs ++ fs) ρ))) := by
   intro xs i fs hi hf
   have hpref := genCls_Is_fits Rd hi
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
+  have hlenPd := blockRulePdomsAV_length_ops (V := V) mpC h (List.getElem?_eq_getElem hc) ψ
   have hxlR : xs.length = tgtRP pp.toBlockShape c := by rw [hpref.length_eq, hlenPd]; rfl
   rw [genCls_Is_eq Rd ψ ρ hxlR hpref] at hi
   rw [tgtClsFit, Rd.hfr ψ ρ xs hxlR] at hf
@@ -986,6 +1148,23 @@ theorem genCls_decInv (hμ : μ.verifiedChecks = true)
     projS_tupW hIk his0 hl, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h1,
     Option.getD_some]
 
+theorem genCls_decInv (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
+    {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) (ψ : LevelParam → Nat) (ρ : Nat → V) :
+    ∀ (xs : List V) (i : V) (fs : List V),
+    i ∈ˢ tgtClsIs d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c →
+    tgtClsFit d Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c i j fs →
+    SpineFit (consList xs ρ) (tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j) fs ∧
+    i = tgtClsTup d Dc mc cvc pp.toBlockShape out ψ c
+      ((tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).map
+        (interp V (consList (xs ++ fs) ρ))) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genCls_decInv_ops (O := runOps F) R hg hcov h hc hj Rd hnP ψ ρ
+
 end Core
 
 /-! ## The outside classes' reading facts -/
@@ -1000,8 +1179,8 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvc : Nat → (ConstantVal md)}
 
 /-- **A class's former, as the generator read it** (`classFormerTy`). -/
-theorem genRun_former
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genRun_former {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {cls : Nat} (hi : cls < R.Ms.length) :
     Ix.Kernel.classFormerTy (m := Ix.Kernel.CheckM md) (mkFEnv envC) cvTas (R.Ms.getD cls default)
       = .ok (R.g.formerTys.getD cls default) := by
@@ -1017,10 +1196,10 @@ theorem genRun_former
 set_option maxHeartbeats 4000000 in
 /-- **An outside class's reading facts** (`GenClsRd` from the class's
 record `TgtOutCls` and its check as a major), and its former. -/
-theorem genClsRd_out (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genClsRd_out_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {c : Nat} (hc : c < (tgtRs out).length) (hMo : (tgtMajor out c).member = none)
     (hcl : TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
     (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) :
@@ -1060,7 +1239,7 @@ theorem genClsRd_out (hμ : μ.verifiedChecks = true)
     fun x hx => hdsS x hx
   -- the instantiation's reading, graded
   obtain ⟨caps, hfI⟩ := hcl.hfind
-  have hinstG := fun ψ => genCls_inst_graded hμ R hg h mpC ψ hc hdsS hnP
+  have hinstG := fun ψ => genCls_inst_graded_ops R hg h mpC ψ hc hdsS hnP
   have hread : ∀ ψ, ∃ w vs, denoteMeta mpC.base2.acval envC ψ (pp.toBlockShape.rulePrefixAt c)
       (Expr.mkAppN (.const (tgtMajor out c).ind (tgtMajor out c).lvls) (tgtMajor out c).ds)
         = some w ∧
@@ -1080,7 +1259,7 @@ theorem genClsRd_out (hμ : μ.verifiedChecks = true)
     obtain ⟨w, vs, -, hvs, rfl, -⟩ := hread ψ
     exact hvs
   have hlenPd := fun ψ =>
-    blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
+    blockRulePdomsAV_length_ops (V := V) mpC h (List.getElem?_eq_getElem hc) ψ
   refine ⟨{
     hfind := ⟨caps, hfI⟩
     hmem := by rw [hDe, hMe]; exact hcl.hmem
@@ -1138,6 +1317,19 @@ theorem genClsRd_out (hμ : μ.verifiedChecks = true)
     injection hfr0 with hfr1
     rw [← hfr1, hM]
 
+theorem genClsRd_out (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {c : Nat} (hc : c < (tgtRs out).length) (hMo : (tgtMajor out c).member = none)
+    (hcl : TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) :
+    GenClsRd mpC d Dc mc cvc pp out c (cvc c) ∧
+      R.g.formerTys.getD (genClsOf R.rd c) default
+        = (cvc c).type.instantiateLevelParams (cvc c).levelParams (tgtMajor out c).lvls := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genClsRd_out_ops (O := runOps F) R hg hcov h hc hMo hcl hnP
+
 end Out
 
 /-! ## The member classes' reading facts -/
@@ -1154,10 +1346,10 @@ variable {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)} {nestedBit : Bo
 set_option maxHeartbeats 4000000 in
 /-- **A member class's reading facts** (`GenClsRd` at the block's own
 datum `d.toLfp`, the member's stored former), and its former. -/
-theorem genClsRd_mem (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+theorem genClsRd_mem_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC [])
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) (fun _ => False))
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) (fun _ => False))
     {pk : Nat → BlockMemberPick md} {uOfD : Nat → (LevelParam → Nat) → Nat}
     {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)}
     {isRec : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm} {envI' : (Env md)}
@@ -1239,7 +1431,7 @@ theorem genClsRd_mem (hμ : μ.verifiedChecks = true)
     obtain ⟨-, -, -, -, -, hFD0⟩ := hcvF _ _ hcvT0
     rw [BlockData.params, List.length_map, List.length_take, hFD0.len ψ]; omega
   -- the parameters' readings at the rule prefix
-  have hinstG := fun ψ => genCls_inst_graded hμ R hg h mpC ψ hc hdsS hnP
+  have hinstG := fun ψ => genCls_inst_graded_ops R hg h mpC ψ hc hdsS hnP
   have hdsa : ∀ ψ, DenoteMetaSpine mpC.base2.acval envC ψ (tgtRP pp.toBlockShape c)
       (tgtMajor out c).ds (tgtOutDsa mpC.base2.acval envC pp.toBlockShape out ψ c) := by
     intro ψ
@@ -1296,9 +1488,9 @@ theorem genClsRd_mem (hμ : μ.verifiedChecks = true)
     rw [← hd] at hN hS hcore ⊢
     have hmr' : BlockMembersRun mpC.base2 (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf)
         pp.toBlockShape cvTas := blockMembersRun_seam hN hS hcore
-    exact genParams_fit_run hμ mpC R hg h hmr' hS.synT c hc ψ ρ xs hfit
+    exact genParams_fit_run_ops mpC R hg h hmr' hS.synT c hc ψ ρ xs hfit
   have hlenPdA := fun ψ =>
-    blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
+    blockRulePdomsAV_length_ops (V := V) mpC h (List.getElem?_eq_getElem hc) ψ
   refine ⟨{
     hfind := ⟨caps, hfI⟩
     hmem := by rw [hDe, hMe, hind]; rfl
@@ -1367,6 +1559,29 @@ theorem genClsRd_mem (hμ : μ.verifiedChecks = true)
     simp only [pure, Except.pure] at hfr0
     injection hfr0 with hfr1
     rw [hgc, ← hfr1, hgetT, hlv, ← hlpsT, Expr.instantiateLevelParams_self]
+
+theorem genClsRd_mem (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC [])
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) (fun _ => False))
+    {pk : Nat → BlockMemberPick md} {uOfD : Nat → (LevelParam → Nat) → Nat}
+    {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)}
+    {isRec : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm} {envI' : (Env md)}
+    (hN : BlockNamesOk (V := V) (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) cvTas)
+    (hS : BlockCtorsStage (V := V) (runJ μ F) (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf)
+      pp.lps cvTas pp.toBlockShape isRec A envI' pp.ctorNamesAt)
+    (hcore : BlockCtorsCore mpC.base2 (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf)
+      pp.lps cvTas pp.toBlockShape isRec A (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf).k)
+    (hlfp : (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf).toLfp ∈ mpC.lfpBlocks)
+    {c t : Nat} (hc : c < (tgtRs out).length) (hm : (tgtMajor out c).member = some t)
+    (hnP : pp.nP ≤ pp.toBlockShape.rulePrefixAt c) :
+    GenClsRd mpC (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) Dc mc cvc pp out c
+        (cvTas.getD t default) ∧
+      R.g.formerTys.getD (genClsOf R.rd c) default
+        = (cvTas.getD t default).type.instantiateLevelParams (cvTas.getD t default).levelParams
+            (tgtMajor out c).lvls := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genClsRd_mem_ops (O := runOps F) R hg hcov h hN hS hcore hlfp hc hm hnP
 
 end Mem
 

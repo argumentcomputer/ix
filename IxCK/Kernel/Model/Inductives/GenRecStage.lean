@@ -153,6 +153,44 @@ theorem genConclSort_core (hμ : μ.verifiedChecks = true) {envK : (Env md)}
   obtain rfl := ensureSortCore_sort_eq hu
   exact ⟨_, _, hop, hbt, hu⟩
 
+/-- **A telescope over a variable applied, its conclusion's shape**: the
+term `closeTelescope nds 0 (x_k a⃗)` — the head `x_k` one of the telescope's
+own binders, its domain `∀ …, Sort u` with one binder per argument — opens at
+its binder count to an opened variable applied to a spine, the variable's type
+a telescope of the spine's length ending in `Sort u`. -/
+theorem genConcl_shape {nds : List ((Expr md) × BinderMeta)} {k : Nat} {T0 Tm : (Expr md)}
+    {bm : BinderMeta} {as : List (Expr md)} {u : Level}
+    (hcl : ∀ p ∈ nds, p.1.looseBVarsBounded 0 = true)
+    (hbb : (Expr.mkAppN (.fvar k T0) as).looseBVarsBounded 0 = true)
+    (hk : nds[k]? = some (Tm, bm)) (hTm : EndsInSort as.length u Tm)
+    (hfv : (closeTelescope nds 0 (Expr.mkAppN (.fvar k T0) as)).hasFvar = false) :
+    ∃ fvs o, openPisAtFvars nds.length (closeTelescope nds 0 (Expr.mkAppN (.fvar k T0) as)) 0
+        = some (fvs, o) ∧
+      ∃ (j : Nat) (T : (Expr md)) (as' : List (Expr md)) (bs : List ((Expr md) × BinderMeta)),
+        o = Expr.mkAppN (.fvar j T) as' ∧ T.stripPis as'.length = some (bs, .sort u) := by
+  generalize hbody : Expr.mkAppN (.fvar k T0) as = body at hbb hfv ⊢
+  obtain ⟨fvs, o, hop, hrest, hxs⟩ := open_of_erasedEq_closeTelescope nds 0 body
+    (closeTelescope nds 0 body) hcl hbb (Expr.ErasedEq.rfl _)
+  have hoE : Expr.ErasedEq o body := hrest
+  rw [← hbody] at hoE
+  obtain ⟨f', as', rfl, hf', has'⟩ := erasedEq_mkAppN_inv _ hoE
+  obtain ⟨T, rfl⟩ : ∃ T, f' = .fvar k T := by
+    match f', hf' with
+    | .fvar j T, hf' => exact ⟨T, by rw [show j = k from hf']⟩
+  have hleaf : (k, T) ∈ (Expr.mkAppN (.fvar k T) as').fvarLeaves :=
+    fvarLeaves_mkAppN_head as' (by simp [Expr.fvarLeaves])
+  rcases Ix.Kernel.Verify.openPisAtFvars_leaves _ hop _ (Or.inl hleaf) with hl | hl
+  · rw [Expr.fvarLeaves_eq_nil_of_not_hasFvar hfv] at hl; exact nomatch hl
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem hl
+  obtain ⟨ty, hty⟩ := Ix.Kernel.openPisAtFvars_index _ _ _ hop j _ hj
+  simp only [Expr.fvar.injEq, Nat.zero_add] at hty
+  obtain ⟨rfl, rfl⟩ := hty
+  have hTx := hxs k _ Tm hj (by simp [hk])
+  have hTT : EndsInSort as.length u T := EndsInSort.of_erasedEq _ hTx hTm
+  obtain ⟨bsT, hbsT⟩ := EndsInSort.stripPis _ hTT
+  rw [← has'] at hbsT
+  exact ⟨fvs, _, hop, k, T, as', bsT, rfl, hbsT⟩
+
 /-- **The generated type is a telescope over the shared prefix.** -/
 theorem classGenRecTy_prefix_plain {g : (ClassGen md)} (hg : ClassGenScoped g) {c : Nat}
     {gty : (Expr md)} (hgty : classGenRecTy g c = some gty) :
@@ -201,6 +239,41 @@ theorem classGenRecTy_conclSort_plain (hμ : μ.verifiedChecks = true)
     (k := g.nP + s) (T0 := .sort .zero) hcl hbb hndk hTmR hfv hinf
   rw [hn] at hop hbt hu
   exact ⟨fvs, o, hop, hbt, hu⟩
+
+/-- **The generated type opens to the motive variable applied**, the
+variable's type a telescope of the spine's length ending in `Sort elim`
+(`genConcl_shape` at the generated telescope). -/
+theorem classGenRecTy_conclShape_plain {g : (ClassGen md)} (hg : ClassGenScoped g) {c s : Nat}
+    (hm : Ix.Kernel.ClassRead.motiveSlot ⟨g.slots, []⟩ c = some s)
+    {gty : (Expr md)} (hgty : classGenRecTy g c = some gty) (hfv : gty.hasFvar = false) :
+    ∃ fvs o, openPisAtFvars (g.pre.length + (g.cls.getD c default).nIdx + 1) gty 0
+        = some (fvs, o) ∧
+      ∃ (j : Nat) (T : (Expr md)) (as' : List (Expr md)) (bs : List ((Expr md) × BinderMeta)),
+        o = Expr.mkAppN (.fvar j T) as' ∧ T.stripPis as'.length = some (bs, .sort g.elim) := by
+  obtain ⟨ifs, maj, hmaj, hifl, rfl, hcl, hbb⟩ := Ix.Kernel.classGenRecTy_spec hg hgty
+  have hmv := Ix.Kernel.ClassGen.motVar_eq hm
+  rw [hmv] at hbb hfv ⊢
+  obtain ⟨hcount, key, hkey⟩ := motiveSlot_count hm
+  have hpl := (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
+  obtain ⟨Tm, hTm, hpreT⟩ := Ix.Kernel.ClassGen.prefixBinders_motive hg hkey
+  rw [hcount] at hTm
+  have hTmS := ClassGen.motiveTy_endsInSort hTm
+  generalize hnds : g.pre ++ ifs.map g.binder ++ [(maj, g.bm)] = nds
+    at hcl hfv
+  have hslen : s < g.slots.length := Ix.Kernel.ClassRead.motiveSlot_lt hm
+  have hkP : g.nP + s < g.pre.length := by omega
+  have hndk : nds[g.nP + s]? = some (Tm, g.bm) := by
+    rw [← hnds, List.append_assoc, List.getElem?_append_left hkP, hpreT]
+  have hn : nds.length = g.pre.length + (g.cls.getD c default).nIdx + 1 := by
+    rw [← hnds]
+    simp only [List.length_map, List.length_append, List.length_singleton, hifl]
+  have hTmR : EndsInSort (ifs ++ [Expr.fvar (g.pre.length + ifs.length) maj]).length g.elim Tm := by
+    rw [List.length_append, List.length_singleton, hifl]
+    exact hTmS
+  obtain ⟨fvs, o, hop, hsh⟩ := genConcl_shape (nds := nds)
+    (k := g.nP + s) (T0 := .sort .zero) hcl hbb hndk hTmR hfv
+  rw [hn] at hop
+  exact ⟨fvs, o, hop, hsh⟩
 
 /-- **Syntactically equal terms are definitionally equal at any positive
 fuel** (the defeq loop's syntactic fast path). -/
@@ -313,6 +386,8 @@ theorem genRecTy_run (hμ : μ.verifiedChecks = true)
     (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
   obtain ⟨s, hm⟩ := Ix.Kernel.classRead_recCls_motive R.hrd c (List.mem_of_getElem? hc)
   obtain ⟨fvs, o, hop, hbt, hu⟩ := classGenRecTy_conclSort_plain hμ hg hm T.hgty hfv0 hinf
+  obtain ⟨fvs', o', hop', hsh⟩ := classGenRecTy_conclShape_plain hg hm T.hgty hfv0
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hop.symm.trans hop'))
   obtain ⟨-, hM, hR⟩ := Ix.Kernel.recShape_at (q := p.toBlockShape) hrc
   have hrP : rc.rP = R.pre.length := by rw [T.hrP, hpl]; rfl
   have hmI : rc.mI = R.pre.length + (R.Ms.getD c default).nIdx := by rw [T.hmI, hrP]; rfl
@@ -328,6 +403,7 @@ theorem genRecTy_run (hμ : μ.verifiedChecks = true)
     hmaj := (by rw [hM]; exact List.getElem?_eq_getElem _),
     hsty := (by rw [hM, hmI]; exact hbt),
     hu := (by rw [hM, hmI]; exact hu),
+    hconcl := hsh,
     hsmall := ?_ }⟩⟩
   · obtain ⟨Y, B, hY⟩ := classGenRecTy_prefix_plain hg T.hgty
     exact ⟨Y, B, by rw [htype, hY]; rfl⟩

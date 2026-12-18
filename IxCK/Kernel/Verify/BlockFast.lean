@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Verify.BlockFastInds
 public import IxCK.Kernel.Verify.BlockFastTail
 public import IxCK.Kernel.Verify.BlockFastGen
+public import IxCK.Kernel.Verify.BlockFastGate
 
 public section
 
@@ -139,6 +140,8 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
       (classSeeds ctx holes Ms) pos with u | st
     · cases u; rfl
     dsimp only
+    rw [gatePassFO_eq recs? natOps block env₁ cvTas (p₀.complete p₁) ctorsAs sortsss kinds nfs
+      ctx.params rd Ms st.ctorNfs]
     rcases gatePass recs? (fastOpsSilentNat natOps fastCheckFuel false) block
       { env₁ := env₁, cvTas := cvTas, p := p₀.complete p₁, ctorsAs := ctorsAs, sortsss := sortsss,
         kinds := kinds, nfs := nfs, params := ctx.params, rd := rd, cls := Ms,

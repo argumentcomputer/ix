@@ -8,6 +8,7 @@ import IxCK.Kernel.Verify.Subst
 import IxCK.Kernel.Model.Inductives.BlockRecRead
 public import IxCK.Kernel.Model.Inductives.BlockRecData
 
+import IxCK.Kernel.Verify.Rules.InferPeel
 public section
 
 /-!
@@ -1267,6 +1268,105 @@ theorem stripPisAV_denoteMeta_pw {acval : Key md → (LevelParam → Nat) → An
     | .proj _ _ _, hop => nomatch hop
     | .lit _, hop => nomatch hop
 
+/-- **Over the rules, a Π-tower's codomain sort has its conclusion's
+zero-ness**, when every type of the conclusion is one sort: each `∀` inversion
+reduces the node's type to `Sort (imax u v)`, a sort reduces only to itself
+(`Red.rigid`), and `imax`'s zero-ness is its second argument's. -/
+theorem infer_openPis_sortZ_rules {envK : (Env md)} :
+    ∀ (n : Nat) {d : Nat} {e s : (Expr md)} {fvs : List (Expr md)} {o : (Expr md)}
+      {v u : Level},
+      openPisAtFvars n e d = some (fvs, o) →
+      Rules.Infer envK .full d e s → Rules.Red envK d s (.sort v) →
+      (∀ t, Rules.Infer envK .full (d + n) o t → t = .sort u) →
+      Level.zeronessOf v = Level.zeronessOf u
+  | 0, d, e, s, fvs, o, v, u, hop, hinf, hred, hU => by
+    simp only [openPisAtFvars, Option.some.injEq, Prod.mk.injEq] at hop
+    obtain ⟨-, rfl⟩ := hop
+    rw [Nat.add_zero] at hU
+    obtain rfl := hU _ hinf
+    have h := Rules.Red.rigid hred rfl
+    injection h with h
+    rw [h]
+  | n + 1, d, e, s, fvs, o, v, u, hop, hinf, hred, hU => by
+    match e, hop with
+    | .forallE ty bd mb, hop =>
+      simp only [openPisAtFvars] at hop
+      split at hop
+      · next fvs' o' hop' =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at hop
+        obtain ⟨-, rfl⟩ := hop
+        obtain ⟨-, udom, bs, v₁, -, -, hbs, hv₁, -, rfl⟩ := Rules.Infer.forallE_inv hinf
+        have hU' : ∀ t, Rules.Infer envK .full (d + 1 + n) o' t → t = .sort u := by
+          rw [show d + 1 + n = d + (n + 1) from by omega]; exact hU
+        have hz := infer_openPis_sortZ_rules n hop' hbs hv₁ hU'
+        have h := Rules.Red.rigid hred rfl
+        injection h with h
+        rw [h]
+        exact hz
+      · exact nomatch hop
+    | .bvar _, hop => nomatch hop
+    | .fvar _ _, hop => nomatch hop
+    | .sort _, hop => nomatch hop
+    | .const _ _, hop => nomatch hop
+    | .app _ _, hop => nomatch hop
+    | .lam _ _ _, hop => nomatch hop
+    | .letE _ _ _ _, hop => nomatch hop
+    | .proj _ _ _, hop => nomatch hop
+    | .lit _, hop => nomatch hop
+
+/-- **The bits law over the rules.**  Every binder numeral of a derived Π-tower's
+READING is `pwBit φ` of the one sort every type of its conclusion is. -/
+theorem stripPisAV_denoteMeta_pw_rules {acval : Key md → (LevelParam → Nat) → AnnotTerm}
+    {env envK : (Env md)} {φ : LevelParam → Nat} :
+    ∀ (n : Nat) {d : Nat} {e : (Expr md)} {fvs : List (Expr md)} {o s : (Expr md)} {u : Level}
+      {ea : AnnotTerm} {pps : List (Nat × Nat × AnnotTerm)} {b : AnnotTerm},
+      openPisAtFvars n e d = some (fvs, o) →
+      denoteMeta acval env φ d e = some ea →
+      stripPisAV n ea = some (pps, b) →
+      Rules.Infer envK .full d e s →
+      (∀ t, Rules.Infer envK .full (d + n) o t → t = .sort u) →
+      ∀ p ∈ pps, p.2.1 = pwBit φ (Level.zeronessOf u)
+  | 0, _, _, _, _, _, _, _, _, _, _, _, hst, _, _ => by
+    simp only [stripPisAV, Option.some.injEq, Prod.mk.injEq] at hst
+    obtain ⟨rfl, -⟩ := hst
+    exact fun _ h => nomatch h
+  | n + 1, d, e, fvs, o, s, u, ea, pps, b, hop, hr, hst, hinf, hU => by
+    match e, hop with
+    | .forallE ty bd mb, hop =>
+      obtain ⟨ta, ba, -, hba, rfl⟩ := denoteMeta_forallE_inv hr
+      simp only [openPisAtFvars] at hop
+      split at hop
+      · next fvs' o' hop' =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at hop
+        obtain ⟨-, rfl⟩ := hop
+        obtain ⟨-, udom, bs, v, -, -, hbs, hv, hpw, rfl⟩ := Rules.Infer.forallE_inv hinf
+        have hU' : ∀ t, Rules.Infer envK .full (d + 1 + n) o' t → t = .sort u := by
+          rw [show d + 1 + n = d + (n + 1) from by omega]; exact hU
+        have hzv := infer_openPis_sortZ_rules n hop' hbs hv hU'
+        simp only [stripPisAV] at hst
+        cases hst' : stripPisAV n ba with
+        | none => rw [hst'] at hst; exact nomatch hst
+        | some q =>
+          rw [hst'] at hst
+          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hst
+          obtain ⟨rfl, -⟩ := hst
+          intro p hp
+          simp only [List.mem_cons] at hp
+          rcases hp with rfl | hp
+          · show pwBit φ mb.pw = pwBit φ (Level.zeronessOf u)
+            rw [← hpw, hzv]
+          · exact stripPisAV_denoteMeta_pw_rules n hop' hba hst' hbs hU' p hp
+      · exact nomatch hop
+    | .bvar _, hop => nomatch hop
+    | .fvar _ _, hop => nomatch hop
+    | .sort _, hop => nomatch hop
+    | .const _ _, hop => nomatch hop
+    | .app _ _, hop => nomatch hop
+    | .lam _ _ _, hop => nomatch hop
+    | .letE _ _ _ _, hop => nomatch hop
+    | .proj _ _ _, hop => nomatch hop
+    | .lit _, hop => nomatch hop
+
 end BitsLaw
 
 /-! ### 38.1 The run: stage (b)'s two CONCLUSION runs, and `hbits`
@@ -1329,6 +1429,61 @@ theorem blockLargeElim_counting {q : Ix.Kernel.BlockShape md} {nested : Bool}
       · rw [beq_iff_eq] at hc'; omega
 
 end ElimRun
+
+/-- **`hbits` and the level pin, over the rules** — `blockRecElimLevel_run`
+at any judged operations. The level is the record's own (`RecTyGen.u`, the
+stage's list `cvRus`); the binder numerals of the stored type's reading are
+`pwBit ψ` of the one sort every type of the conclusion is (`RecTyGen.hconcl`,
+`Rules.Infer.mkAppN_sort`), read off the stored type's own derivation; and the
+level is the family's elimination level by the pin (`RecFamFacts.pin`). -/
+theorem blockRecElimLevel_run_ops {O : RulesOps md} {envC : (Env md)}
+    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR) :
+    ∃ uOf : Nat → Level,
+      (∀ (ψ : LevelParam → Nat) (c : Nat), c < rs.length →
+        ∀ b ∈ blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ c,
+          (b.2.1 = 0 ↔ (uOf c).eval ψ = 0)) ∧
+      ∀ (ψ : LevelParam → Nat) (c : Nat), c < rs.length →
+        Level.eval ψ (uOf c)
+          = Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) := by
+  obtain ⟨R⟩ := id h
+  have huOf : ∀ {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+      {u : Level}, R.cvRus[c]? = some (r.1, r.2.2.1, u) →
+      ((R.cvRus.map (·.2.2)).getD c .zero) = u := by
+    intro c r u hcu
+    rw [List.getD_eq_getElem?_getD, List.getElem?_map, hcu]; rfl
+  refine ⟨fun c => ((R.cvRus.map (·.2.2)).getD c .zero), ?_, ?_⟩
+  · intro ψ c hc b hb
+    obtain ⟨r, hr⟩ : ∃ r, rs[c]? = some r := ⟨rs[c]'hc, List.getElem?_eq_getElem hc⟩
+    obtain ⟨rc, u, -, hcu, ⟨E⟩⟩ := R.tyGenAt hr
+    obtain ⟨stype, -, hinfTy, -⟩ := E.hcv.sorted
+    obtain ⟨fvs, concl, hop, hta, hmk, hlenRds, -, -, -, -⟩ := recStage_tyPis_ops mpC h hr ψ
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hop.symm.trans E.hopen))
+    have hst : stripPisAV (p.toBlockShape.majorIdxAt c + 1)
+        (blockRecTyAV mpC.base2.acval envC rs ψ c)
+        = some (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ c,
+            blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ c) := by
+      rw [hmk, ← hlenRds]
+      exact stripPisAV_mkPisAV _ _
+    have hinfR := O.judged.infer _ _ _ _ hinfTy
+    have hU : ∀ t, Rules.Infer envC .full (0 + (p.toBlockShape.majorIdxAt c + 1)) E.concl t →
+        t = .sort u := by
+      intro t ht
+      obtain ⟨k, T, as, bs, hcE, hTs⟩ := E.hconcl
+      rw [hcE] at ht
+      exact Rules.Infer.mkAppN_sort as (fun tf htf => Rules.Infer.fvar_inv htf) hTs ht
+    show b.2.1 = 0 ↔ Level.eval ψ ((R.cvRus.map (·.2.2)).getD c .zero) = 0
+    rw [huOf hcu, stripPisAV_denoteMeta_pw_rules _ hop hta hst hinfR hU b hb]
+    exact pwBit_zeronessOf ψ u
+  · intro ψ c hc
+    obtain ⟨r, hr⟩ : ∃ r, rs[c]? = some r := ⟨rs[c]'hc, List.getElem?_eq_getElem hc⟩
+    obtain ⟨rc, u, -, hcu, -⟩ := R.tyGenAt hr
+    have hmem : ((R.cvRus.map (·.2.2)).getD c .zero) ∈ R.cvRus.map (·.2.2) := by
+      rw [huOf hcu]
+      exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hcu, rfl⟩
+    exact Ix.Kernel.Level.isEquiv_sound (R.fam.pin _ hmem) ψ
 
 /-- **`hbits` AND `hmem`, FROM THE RUN** —
 `blockRecOneElimLevel`'s premise, discharged.  The binder numerals of
@@ -1971,6 +2126,111 @@ theorem piConcl_univ {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     hctx hwsC hbC hLC hinf (Ix.Kernel.ensureSortCore_inv hens) hconclRead ρ hρ).2
 
 
+/-- `piConcl_univ` over the rules: the conclusion derived, and its type reduced
+to `Sort u`. -/
+theorem piConcl_univ_rules {envC : (Env md)}
+    (mpC : EnvModelM V μ envC) (ψ : LevelParam → Nat) {n : Nat} {T : (Expr md)}
+    {ea : AnnotTerm} {rds : List (Nat × Nat × AnnotTerm)} {cc : AnnotTerm}
+    {fvs : List (Expr md)} {conclE sty : (Expr md)} {u : Level}
+    (hw₁ : Expr.WScoped 0 T) (hb₁ : T.looseBVarsBounded 0 = true)
+    (hTyE : ea = mkPisAV rds cc) (hlenRds : rds.length = n)
+    (hdomsR : ∀ (j : Nat) (x : (Expr md)), fvs[j]? = some x →
+      ∃ pd, rds[j]? = some pd ∧ pd.1 = 0 ∧
+        denoteMeta mpC.base2.acval envC ψ j x.fvarTypeD = some pd.2.2)
+    (hconclRead : denoteMeta mpC.base2.acval envC ψ n conclE = some cc)
+    (hwdTy : ∀ ρ : Nat → V, WellDenotedV V ρ ea)
+    (hop : Ix.Kernel.openPisAtFvars n T 0 = some (fvs, conclE))
+    (hinf : Rules.Infer envC .full n conclE sty) (hens : Rules.Red envC n sty (.sort u)) :
+    ∀ ρ : Nat → V, Sat V (rds.map (·.2.2)).reverse ρ →
+      interp V ρ cc ∈ˢ (univ (u.eval ψ) : V) := by
+  -- the frame's syntax
+  have hlenFvs : fvs.length = n :=
+    Ix.Kernel.Verify.openPisAtFvars_length _ hop
+  obtain ⟨hbC, hlbF⟩ := openPisAtFvars_bounded _ hop hb₁
+  have hwsC : Expr.WScoped n conclE := by
+    have hq := (openPisAtFvars_WScoped _ T 0 hop hw₁).2
+    rwa [Nat.zero_add] at hq
+  have hnilTy : T.fvarLeaves = [] := fvarLeaves_nil_of_wscoped_zero hw₁
+  have hleaf : ∀ l ∈ conclE.fvarLeaves, Expr.fvar l.1 l.2 ∈ fvs := by
+    intro l hl
+    rcases openPisAtFvars_leaves _ hop l (Or.inl hl) with h' | h'
+    · rw [hnilTy] at h'; exact nomatch h'
+    · exact h'
+  have hLC : Expr.LeavesBounded conclE := leavesBounded_of_openers hlbF hleaf
+  -- the frame's semantics: the binder data reads, and is graded
+  have hdoms : ∀ (j : Nat) (x : (Expr md)), fvs[j]? = some x →
+      denoteMeta mpC.base2.acval envC ψ j (Expr.fvarTypeD x)
+        = some ((rds.map
+            (·.2.2)).getD j default) := by
+    intro j x hx
+    obtain ⟨pd, hpd, -, hrd⟩ := hdomsR j x hx
+    rw [hrd, List.getD_eq_getElem?_getD, List.getElem?_map, hpd]
+    rfl
+  have hokTower : ∀ l, l < n →
+      ∀ (σ : Nat → V) (ys : List V),
+      SpineFit σ ((rds.map
+          (·.2.2)).take l) ys →
+      WellDenotedV V (consList ys σ)
+        ((rds.map
+          (·.2.2)).getD l default) := by
+    intro l hl σ ys hys
+    have hfull : rds.take
+        (n)
+        = rds :=
+      List.take_of_length_le (by omega)
+    rw [← hfull] at hys ⊢
+    exact prefixDoms_graded_of_tower (cc := cc) (by omega) (fun ρ' => by rw [← hTyE]; exact hwdTy ρ')
+      hl hys
+  -- the context IS the type's own binder data, reversed
+  have hlenDoms : (rds.map
+      (·.2.2)).length = n := by
+    rw [List.length_map, hlenRds]
+  have hent : ∀ i, i < n →
+      ((rds.map
+          (·.2.2)).reverse)[n - 1 - i]?
+        = some ((rds.map
+          (·.2.2)).getD i default) := by
+    intro i hi
+    rw [List.getElem?_reverse (by omega), hlenDoms,
+      show n - 1 - (n - 1 - i) = i
+        from by omega,
+      List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem (by rw [hlenDoms]; omega)]
+    rfl
+  have hokΔ : ∀ i, i < n → ∀ ρ : Nat → V,
+      Sat V (rds.map
+        (·.2.2)).reverse ρ →
+      WellDenotedV V (fun j => ρ (j + (n - 1 - i) + 1))
+        ((rds.map
+          (·.2.2)).getD i default) := by
+    have hq := blockRuleHokΔ_of (V := V)
+      (pdoms := rds.map (·.2.2))
+      (fdoms := []) (ihdoms := []) (nF := 0) (nR := 0) hlenDoms rfl rfl
+      (by simpa using hokTower)
+    simp only [List.reverse_nil, List.append_nil, List.nil_append, Nat.add_zero] at hq
+    have hgd : ∀ i, i < n →
+        ((rds.map
+            (·.2.2)).reverse).getD (n - 1 - i) default
+          = (rds.map
+            (·.2.2)).getD i default := by
+      intro i hi
+      rw [List.getD_eq_getElem?_getD, hent i hi]
+      rfl
+    intro i hi ρ hρ
+    have hq' := hq i hi ρ hρ
+    rwa [hgd i hi] at hq'
+  have hctx : CtxOk mpC.base2 ψ (n)
+      (rds.map (·.2.2)).reverse
+      conclE :=
+    ctxOk_of_openers mpC.base2.acval_closed
+      (Aa := fun i => (rds.map
+        (·.2.2)).getD i default)
+      (by rw [List.length_reverse, hlenDoms])
+      (by simpa using Ix.Kernel.openPisAtFvars_index _ T 0 hop)
+      (by simpa using (openPisAtFvars_WScoped _ T 0 hop hw₁).1)
+      hdoms hleaf (fun l hl => Expr.fvarLeaves_lt_of_wscoped hwsC l hl) hent hokΔ
+  exact fun ρ hρ => (sortClaim_rulesJ_of mpC ψ hinf hens hwsC hbC hLC hctx hconclRead ρ hρ).2
+
 /-- **THE `univZero` PRODUCER**, in its general form: the recursor's
 conclusion reads into `univ (u.eval ψ)` at every frame satisfying the
 type's own binder data. -/
@@ -2001,6 +2261,34 @@ theorem blockRecConcl_univ {envC : (Env md)} (hμ : μ.verifiedChecks = true)
   rw [hfe] at hdomsR
   rw [hce] at hconclRead
   exact piConcl_univ hμ mpC ψ hw₁ hb₁ hTyE hlenRds hdomsR hconclRead hwdTy hop hinf hens
+
+/-- `blockRecConcl_univ` over the rules. -/
+theorem blockRecConcl_univ_ops {O : RulesOps md} {envC : (Env md)}
+    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[c]? = some r) (ψ : LevelParam → Nat)
+    {fvs : List (Expr md)} {conclE sty : (Expr md)} {u : Level}
+    (hop : Ix.Kernel.openPisAtFvars (p.toBlockShape.majorIdxAt c + 1) r.1.type 0
+      = some (fvs, conclE))
+    (hinf : Rules.Infer envC .full (p.toBlockShape.majorIdxAt c + 1) conclE sty)
+    (hens : Rules.Red envC (p.toBlockShape.majorIdxAt c + 1) sty (.sort u)) :
+    ∀ ρ : Nat → V,
+      Sat V ((blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ c).map
+          (·.2.2)).reverse ρ →
+      interp V ρ (blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ c)
+        ∈ˢ (univ (u.eval ψ) : V) := by
+  obtain ⟨hw₁, hb₁⟩ := recStage_tyClosed h hr
+  obtain ⟨fvs', concl', hop', -, hTyE, hlenRds, -, hdomsR, hconclRead, hwdTy⟩ :=
+    recStage_tyPis_ops mpC h hr ψ
+  have heqP := Option.some.inj (hop'.symm.trans hop)
+  have hfe : fvs' = fvs := congrArg Prod.fst heqP
+  have hce : concl' = conclE := congrArg Prod.snd heqP
+  rw [hfe] at hdomsR
+  rw [hce] at hconclRead
+  exact piConcl_univ_rules mpC ψ hw₁ hb₁ hTyE hlenRds hdomsR hconclRead hwdTy hop hinf hens
 
 end ConclUniv
 

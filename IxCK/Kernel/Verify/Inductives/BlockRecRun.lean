@@ -140,6 +140,11 @@ structure RecTyGen (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (Bloc
   hmaj : fvs[p.majorIdxAt ri]? = some maj
   hsty : ops.inferType env (p.majorIdxAt ri + 1) concl = .ok sty
   hu : ops.ensureSort env (p.majorIdxAt ri + 1) sty = .ok u
+  /-- the conclusion is a variable applied to a spine, the variable's type a
+  telescope of the spine's length ending in `Sort u`: whatever infers the
+  conclusion, the type is that sort -/
+  hconcl : ∃ (k : Nat) (T : Expr md) (as : List (Expr md)) (bs : List ((Expr md) × BinderMeta)),
+    concl = Expr.mkAppN (.fvar k T) as ∧ T.stripPis as.length = some (bs, .sort u)
   hsmall : blockLargeElimAllowed p nested = true ∨
     ops.isDefEq env (p.majorIdxAt ri + 1) sty (.sort .zero) = .ok true
 

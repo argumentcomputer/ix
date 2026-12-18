@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Rules.Inversion
 public import IxCK.Kernel.CheckerBase
+import IxCK.Kernel.Verify.Subst
 
 public section
 
@@ -10,7 +11,8 @@ public section
 
 Sub-derivations read off an inference over the rules: an application spine's head
 and arguments, a `∀`'s domain, and a telescope's opened body together with its
-sort. They are the rules-tier forms of the fuelled peels
+sort; and the type of a spine whose head's every type is a telescope ending in a sort.
+They are the rules-tier forms of the fuelled peels
 (`inferTypeCore_mkAppN_fn_inv`, `inferTypeCore_mkAppN_args`,
 `inferTypeCore_forallE_dom'`, `inferTypeCore_openPis_body`); unlike those they keep
 no fuel, so there is no monotonicity to thread.
@@ -77,5 +79,42 @@ theorem Infer.openPis_body {g : Grade} :
     | .bvar _, hop | .fvar _ _, hop | .sort _, hop | .const _ _, hop | .app _ _, hop
     | .lam _ _ _, hop | .letE _ _ _ _, hop | .lit _, hop | .proj _ _ _, hop =>
       simp [openPisAtFvars] at hop
+
+/-- **A spine over a head typed at a telescope into a sort infers that sort.** Every
+type of the head is `ty`, whose first `as.length` binders end in `Sort s`; a `∀`
+reduces only to itself (`Red.rigid`), so each partial application's every type is
+`ty`'s body at the arguments so far, and the sort carries no bound variable. -/
+theorem Infer.mkAppN_sort {d : Nat} :
+    ∀ (as : List (Expr md)) {f ty : Expr md} {bs : List (Expr md × BinderMeta)}
+      {s : Level} {t : Expr md},
+      (∀ tf, Infer env .full d f tf → tf = ty) →
+      ty.stripPis as.length = some (bs, .sort s) →
+      Infer env .full d (Expr.mkAppN f as) t → t = .sort s
+  | [], f, ty, bs, s, t, hf, hst, h => by
+    obtain rfl := hf t h
+    simp only [List.length_nil, Expr.stripPis, Option.some.injEq, Prod.mk.injEq] at hst
+    exact hst.2
+  | a :: as, f, ty, bs, s, t, hf, hst, h => by
+    obtain ⟨dom, body, mb, rfl⟩ : ∃ dom body mb, ty = .forallE dom body mb := by
+      cases ty <;> first
+        | exact ⟨_, _, _, rfl⟩
+        | simp [Expr.stripPis] at hst
+    simp only [List.length_cons, Expr.stripPis, Option.map_eq_some_iff] at hst
+    obtain ⟨⟨bs', body₀⟩, hst', heq⟩ := hst
+    simp only [Prod.mk.injEq] at heq
+    obtain ⟨-, rfl⟩ := heq
+    have hfa : ∀ tf, Infer env .full d (.app f a) tf → tf = body.instantiate1 a := by
+      intro tf htf
+      obtain ⟨tf₁, ty₁, body₁, m₁, -, hf₁, hw₁, -, -, rfl⟩ := Infer.app_inv htf
+      obtain rfl := hf _ hf₁
+      obtain ⟨-, hB₁, -⟩ := Expr.forallE.inj (Red.rigid hw₁ rfl)
+      rw [hB₁]
+    have hsome := Expr.stripPis_instantiate1_isSome (v := a) as.length
+      (e := body) 0 (by rw [hst']; rfl)
+    obtain ⟨⟨bs'', body''⟩, hst''⟩ := Option.isSome_iff_exists.mp hsome
+    obtain ⟨hb, -⟩ := Expr.stripPis_instantiate1_eq (v := a) as.length 0 hst' hst''
+    rw [Expr.instantiate1_sort] at hb
+    subst hb
+    exact Infer.mkAppN_sort as hfa hst'' h
 
 end Ix.Kernel.Rules
