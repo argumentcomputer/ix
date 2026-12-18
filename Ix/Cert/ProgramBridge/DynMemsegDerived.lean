@@ -1,0 +1,2114 @@
+import Lean
+import Ix.Cert.ProgramBridge.DynMemsegBase
+
+set_option autoImplicit false
+
+/-! # Derived facts of `BoolAnalysis.build` for dynamic-channel `MEMSEG` certificates
+
+Facts that `AdmissionSpec.BoolAnalysis.build` derives *inside* its fixpoint, proven
+propositionally about the **unmodified** definitions (the kernel cannot evaluate `build`:
+`Hashable Affine` goes through the opaque `mixHash`).
+
+* **Splitting.** `#split_def f as N` lifts every `__do_jp` join point, every `forIn` loop body and
+  every `forIn` continuation of `f` into a closed definition `N.jpK` / `N.bodyK` / `N.contK`.
+  Each applied to its captured variables is syntactically the original subterm, so every piece is
+  verified in its own declaration. The `zjp` tactic spine-reduces a goal (zeta, beta, tuple
+  projections, constructor matches) without entering lambdas or join-point values, so those stay
+  syntactically equal to the lifted definitions.
+* **Step relation.** `SR` relates `buildInnerStep` states `(st, leEdges, zwoCols, changed)`:
+  well-formedness (`BSInv`, well-formed maps, `leEdges` targets `< affs.size`), monotonicity of
+  facts, and an unchanged `changed` flag means no new boolean / product fact (`NoFact`).
+* **One step** (`buildInnerStep_post`): `SR` to the output, plus the firing of the direct and
+  transitive `zwoCols` rules and rule 3 (disjoint boolean sums), and closure of `zwoCols` when
+  `changed = false`.
+* **Fixpoint** (`buildInnerFixpoint_reach`): well-formedness and monotonicity across
+  `buildInnerFixpoint`.
+
+Zero `sorry`, zero `admit`, zero custom axioms, zero `native_decide`, zero `bv_decide`. -/
+
+namespace Ix.Cert.ProgramBridge.DynamicMemsegCert
+
+namespace SplitDef
+
+open Lean Meta Elab Command
+
+structure SSt where
+  counter : Nat := 0
+  names : Array Name := #[]
+
+abbrev SM := StateRefT SSt MetaM
+
+
+def mkAux (base : Name) (kind : String) (v : Expr) : SM Expr := do
+  let fvs := (collectFVars {} v).fvarSet
+  let lctx ← getLCtx
+  let ordered := lctx.foldl (init := (#[] : Array Expr)) fun acc d =>
+    if fvs.contains d.fvarId then acc.push (mkFVar d.fvarId) else acc
+  let val ← mkLambdaFVars ordered v
+  if val.hasFVar || val.hasMVar then throwError "SplitDef: auxiliary term is not closed"
+  let s ← get
+  let name := base ++ Name.mkSimple s!"{kind}{s.counter}"
+  set { s with counter := s.counter + 1, names := s.names.push name }
+  let type ← inferType val
+  let dv : DefinitionVal :=
+    { name := name, levelParams := [], type := type, value := val,
+      hints := ReducibilityHints.abbrev, safety := DefinitionSafety.safe, all := [name] }
+  addDecl (Declaration.defnDecl dv)
+  return mkAppN (mkConst name) ordered
+
+partial def go (base : Name) (e : Expr) : SM Unit := do
+  match e with
+  | .app .. =>
+    let fn := e.getAppFn
+    let args := e.getAppArgs
+    if e.isAppOf ``Bind.bind && args.size ≥ 2 then
+      let k := args[args.size - 1]!
+      if args[args.size - 2]!.isAppOf ``ForIn.forIn && k.isLambda then
+        discard <| mkAux base "cont" k
+    if e.isAppOf ``ForIn.forIn && args.size ≥ 8 then
+      let f := args[args.size - 1]!
+      if f.isLambda then
+        discard <| mkAux base "body" f
+    go base fn
+    for a in args do go base a
+  | .lam n t b bi =>
+    withLocalDecl n bi t fun x => go base (b.instantiate1 x)
+  | .letE n t v b _ =>
+    if n.eraseMacroScopes == `__do_jp then
+      discard <| mkAux base "jp" v
+    go base v
+    withLocalDecl n .default t fun x => go base (b.instantiate1 x)
+  | .mdata _ b => go base b
+  | .proj _ _ b => go base b
+  | _ => return ()
+
+/-- `#split_def f as N` lifts every `__do_jp` join point, every `forIn` loop body and every
+continuation of a `forIn` bind occurring in the body of the definition `f` into its own closed
+definition `N.jpK` / `N.bodyK` / `N.contK` (abstracted over the captured variables, numbered in
+pre-order). The original definition is untouched: each auxiliary definition, applied to the
+captured variables, is syntactically the original subterm after `delta`/`beta`, so proofs can
+`show`/`change` a subterm into it and reason about it in a separate declaration. -/
+elab "#split_def " id:ident " as " nm:ident : command => do
+  let declName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+  liftTermElabM do
+    let info ← getConstInfoDefn declName
+    let base := nm.getId
+    let ((), st) ← (go base info.value).run {}
+    discard <| pure st
+
+/-- Components of a (2- or 3-) tuple `d`, as projections. -/
+def tupleComps? (d : Expr) (n : Nat) : MetaM (Option (Array Expr)) := do
+  if n == 2 then
+    return some #[← mkAppM ``Prod.fst #[d], ← mkAppM ``Prod.snd #[d]]
+  else if n == 3 then
+    let s ← mkAppM ``Prod.snd #[d]
+    return some #[← mkAppM ``Prod.fst #[d], ← mkAppM ``Prod.fst #[s], ← mkAppM ``Prod.snd #[s]]
+  else
+    return none
+
+/-- Values kept as `have`s by `zjpk`: `if`s and `match`es. -/
+def isComplexVal (v : Expr) : MetaM Bool := do
+  if v.isAppOf ``ite || v.isAppOf ``dite then return true
+  if let .const fn _ := v.getAppFn then
+    return (← getMatcherInfo? fn).isSome
+  return false
+
+/-- Spine reduction of a `do`-desugared body, never entering lambdas (loop bodies,
+continuations) or join-point values, so those stay syntactically equal to the lifted
+`#split_def` definitions:
+* zeta-reduce every non-join-point `let`/`have`, beta-reduce head redexes;
+* reduce `Prod.fst`/`Prod.snd`/`.proj` of `Prod.mk`;
+* reduce matchers whose discriminants are constructor applications;
+* rewrite a single-alternative tuple match `match d with | (a, b) => t` to `t[d.1, d.2]`. -/
+partial def spineRed (keep : Bool) (e : Expr) : MetaM Expr := do
+  match e with
+  | .letE n t v b nd =>
+    if n.eraseMacroScopes == `__do_jp then
+      withLetDecl n t v fun x => do
+        let b' ← spineRed keep (b.instantiate1 x)
+        return .letE n t v (b'.abstract #[x]) nd
+    else
+      let v' ← spineRed keep v
+      if keep && (← isComplexVal v') then
+        withLetDecl n t v' fun x => do
+          let b' ← spineRed keep (b.instantiate1 x)
+          return .letE n t v' (b'.abstract #[x]) nd
+      else spineRed keep (b.instantiate1 v')
+  | .mdata d b => return .mdata d (← spineRed keep b)
+  | .proj s i b =>
+    let b' ← spineRed keep b
+    if s == ``Prod && b'.isAppOfArity ``Prod.mk 4 then
+      return b'.getArg! (2 + i)
+    return .proj s i b'
+  | .app .. =>
+    let f := e.getAppFn
+    let args := e.getAppArgs
+    if f.isLambda then return ← spineRed keep e.headBeta
+    let args' ← args.mapM fun a => if a.isLambda then pure a else spineRed keep a
+    let e' := mkAppN f args'
+    if e'.isAppOfArity ``Prod.fst 3 || e'.isAppOfArity ``Prod.snd 3 then
+      let d := e'.appArg!
+      if d.isAppOfArity ``Prod.mk 4 then
+        return (if e'.isAppOf ``Prod.fst then d.getArg! 2 else d.getArg! 3)
+    if let .const fn _ := f then
+      if let some info ← getMatcherInfo? fn then
+        if args'.size == info.arity then
+          let discrs := args'.extract (info.numParams + 1) (info.numParams + 1 + info.numDiscrs)
+          if ← discrs.allM isConstructorApp then
+            match ← reduceMatcher? e' with
+            | ReduceMatcherResult.reduced e'' => return ← spineRed keep e''
+            | _ => pure ()
+          else if info.numDiscrs == 1 && info.altNumParams.size == 1 then
+            let alt := args'[info.numParams + 1 + info.numDiscrs]!
+            if let some comps ← tupleComps? discrs[0]! info.altNumParams[0]! then
+              return ← spineRed keep (alt.beta comps)
+    return e'
+  | _ => return e
+
+/-- `zjp`: spine-reduce the goal (see `spineRed`), keeping join points and lambdas intact. -/
+elab "zjp" : tactic => Lean.Elab.Tactic.withMainContext do
+  let g ← Lean.Elab.Tactic.getMainGoal
+  let t ← instantiateMVars (← g.getType)
+  let t' ← spineRed false t
+  if t' == t then throwError "zjp: no progress"
+  Lean.Elab.Tactic.replaceMainGoal [← g.replaceTargetDefEq t']
+
+/-- `zjpk`: like `zjp`, but keeps `have`s whose value is an `if` or a `match`. -/
+elab "zjpk" : tactic => Lean.Elab.Tactic.withMainContext do
+  let g ← Lean.Elab.Tactic.getMainGoal
+  let t ← instantiateMVars (← g.getType)
+  let t' ← spineRed true t
+  if t' == t then throwError "zjpk: no progress"
+  Lean.Elab.Tactic.replaceMainGoal [← g.replaceTargetDefEq t']
+
+end SplitDef
+
+open Ix.Cert.MultiStark.AdmissionSpec
+open BoolAnalysis
+
+#split_def BoolAnalysis.buildInnerStep as BIS
+#split_def BoolAnalysis.buildInner as BIN
+
+/-! ## Section 1: `HashMap`-of-`HashSet` edge maps (`leEdges`, `zwoCols`) -/
+
+/-- The `leEdges` / `zwoCols` map type of `buildInnerStep`. -/
+abbrev LeMap := Std.HashMap.Raw Nat (Std.HashSet.Raw Nat)
+
+/-- Well-formed map whose every `getD` bucket is a well-formed set. -/
+def MapSetWF (m : LeMap) : Prop := m.WF ∧ ∀ k, (m.getD k rawSetEmpty).WF
+
+/-- `v ∈ m[u]` (through `getD`, exactly as `buildInnerStep` / `buildInner` read it). -/
+def MapHas (m : LeMap) (u v : Nat) : Prop := (m.getD u rawSetEmpty).contains v = true
+
+def MapMono (m m' : LeMap) : Prop := ∀ u v, MapHas m u v → MapHas m' u v
+
+/-- Every edge target is `< n`. -/
+def MapBd (m : LeMap) (n : Nat) : Prop := ∀ u v, MapHas m u v → v < n
+
+theorem MapMono.refl (m : LeMap) : MapMono m m := fun _ _ h => h
+
+theorem MapMono.trans {m1 m2 m3 : LeMap} (h12 : MapMono m1 m2) (h23 : MapMono m2 m3) :
+    MapMono m1 m3 := fun u v h => h23 u v (h12 u v h)
+
+theorem MapBd.mono {m : LeMap} {n n' : Nat} (h : MapBd m n) (hn : n ≤ n') : MapBd m n' :=
+  fun u v huv => Nat.lt_of_lt_of_le (h u v huv) hn
+
+theorem rawMapEmpty_getD {β : Type} (k : Nat) (fallback : β) :
+    (rawMapEmpty : Std.HashMap.Raw Nat β).getD k fallback = fallback :=
+  Std.HashMap.Raw.getD_of_isEmpty rawMapEmpty_wf rfl
+
+theorem mapSetWF_empty : MapSetWF rawMapEmpty :=
+  ⟨rawMapEmpty_wf, fun k => by rw [rawMapEmpty_getD]; exact rawSetEmpty_wf⟩
+
+theorem mapBd_empty (n : Nat) : MapBd rawMapEmpty n := by
+  intro u v h
+  unfold MapHas at h
+  rw [rawMapEmpty_getD, rawSetEmpty_contains] at h
+  cases h
+
+theorem mapInsert_getD {m : LeMap} (hm : MapSetWF m) (u k : Nat) (S : Std.HashSet.Raw Nat) :
+    (m.insert u S).getD k rawSetEmpty = if u = k then S else m.getD k rawSetEmpty := by
+  rw [Std.HashMap.Raw.getD_insert hm.1]
+  by_cases h : u = k
+  · simp [h]
+  · simp [h]
+
+theorem mapInsert_wf {m : LeMap} (hm : MapSetWF m) (u : Nat) {S : Std.HashSet.Raw Nat}
+    (hS : S.WF) : MapSetWF (m.insert u S) := by
+  refine ⟨hm.1.insert, fun k => ?_⟩
+  rw [mapInsert_getD hm]
+  split
+  · exact hS
+  · exact hm.2 k
+
+theorem mapInsert_has {m : LeMap} (hm : MapSetWF m) (u : Nat) (S : Std.HashSet.Raw Nat)
+    (a b : Nat) : MapHas (m.insert u S) a b ↔ (if u = a then S.contains b = true else MapHas m a b) := by
+  unfold MapHas
+  rw [mapInsert_getD hm]
+  split <;> exact Iff.rfl
+
+/-- Inserting a superset bucket is monotone. -/
+theorem mapInsert_mono {m : LeMap} (hm : MapSetWF m) (u : Nat) {S : Std.HashSet.Raw Nat}
+    (hS : ∀ v, MapHas m u v → S.contains v = true) : MapMono m (m.insert u S) := by
+  intro a b h
+  rw [mapInsert_has hm]
+  split
+  · rename_i hua; subst hua; exact hS b h
+  · exact h
+
+/-- `m.insert u ((m.getD u ∅).insert v)`: the single-edge insertion pattern. -/
+def addEdge (m : LeMap) (u v : Nat) : LeMap := m.insert u ((m.getD u rawSetEmpty).insert v)
+
+theorem addEdge_wf {m : LeMap} (hm : MapSetWF m) (u v : Nat) : MapSetWF (addEdge m u v) :=
+  mapInsert_wf hm u (hm.2 u).insert
+
+theorem addEdge_has {m : LeMap} (hm : MapSetWF m) (u v a b : Nat) :
+    MapHas (addEdge m u v) a b ↔ MapHas m a b ∨ (a = u ∧ b = v) := by
+  unfold addEdge
+  rw [mapInsert_has hm]
+  split
+  · rename_i hua; subst hua
+    unfold MapHas
+    rw [Std.HashSet.Raw.contains_insert (hm.2 u), Bool.or_eq_true, beq_iff_eq]
+    constructor
+    · rintro (h | h)
+      · exact Or.inr ⟨rfl, h.symm⟩
+      · exact Or.inl h
+    · rintro (h | ⟨_, h⟩)
+      · exact Or.inr h
+      · exact Or.inl h.symm
+  · rename_i hua
+    constructor
+    · exact Or.inl
+    · rintro (h | ⟨h, _⟩)
+      · exact h
+      · exact absurd h.symm hua
+
+theorem addEdge_mono {m : LeMap} (hm : MapSetWF m) (u v : Nat) : MapMono m (addEdge m u v) :=
+  fun a b h => (addEdge_has hm u v a b).mpr (Or.inl h)
+
+theorem addEdge_self {m : LeMap} (hm : MapSetWF m) (u v : Nat) : MapHas (addEdge m u v) u v :=
+  (addEdge_has hm u v u v).mpr (Or.inr ⟨rfl, rfl⟩)
+
+theorem addEdge_bd {m : LeMap} (hm : MapSetWF m) {n : Nat} (hb : MapBd m n) {u v : Nat}
+    (hv : v < n) : MapBd (addEdge m u v) n := by
+  intro a b h
+  rcases (addEdge_has hm u v a b).mp h with h | ⟨_, rfl⟩
+  · exact hb a b h
+  · exact hv
+
+theorem insertLeEdge_eq (m : LeMap) (u v : Nat) :
+    insertLeEdge m u v =
+      if (m.getD u rawSetEmpty).contains v = true then (false, m) else (true, addEdge m u v) := by
+  unfold insertLeEdge addEdge
+  rfl
+
+theorem insertLeEdge_spec {m : LeMap} (hm : MapSetWF m) (u v : Nat) :
+    MapSetWF (insertLeEdge m u v).2 ∧ MapMono m (insertLeEdge m u v).2 ∧
+      MapHas (insertLeEdge m u v).2 u v ∧
+      (∀ a b, MapHas (insertLeEdge m u v).2 a b → MapHas m a b ∨ (a = u ∧ b = v)) := by
+  rw [insertLeEdge_eq]
+  split
+  · rename_i hc
+    exact ⟨hm, MapMono.refl m, hc, fun a b h => Or.inl h⟩
+  · exact ⟨addEdge_wf hm u v, addEdge_mono hm u v, addEdge_self hm u v,
+      fun a b h => (addEdge_has hm u v a b).mp h⟩
+
+/-! ## Section 2: the step relation `SR` and its primitive updates -/
+
+/-- No new boolean / product facts: `s'` has no `isBool` flag or product pair that `s` lacks. -/
+def NoFact (s s' : BuildState) : Prop :=
+  (∀ a, StHasBool s' a → StHasBool s a) ∧ (∀ i : Nat, s'.isBool[i]! = true → s.isBool[i]! = true) ∧
+    (∀ p ∈ s'.prodPairs.toList, p ∈ s.prodPairs.toList)
+
+theorem NoFact.refl (s : BuildState) : NoFact s s := ⟨fun _ h => h, fun _ h => h, fun _ h => h⟩
+
+theorem NoFact.trans {s1 s2 s3 : BuildState} (h12 : NoFact s1 s2) (h23 : NoFact s2 s3) :
+    NoFact s1 s3 :=
+  ⟨fun a h => h12.1 a (h23.1 a h), fun id h => h12.2.1 id (h23.2.1 id h),
+    fun p h => h12.2.2 p (h23.2.2 p h)⟩
+
+theorem SameFrame.noFact {s s' : BuildState} (h : SameFrame s s') : NoFact s s' := by
+  obtain ⟨hI, _, hB, hP, _⟩ := h
+  refine ⟨fun a ⟨id, hid, hb⟩ => ⟨id, by rw [← hI]; exact hid, by rw [← hB]; exact hb⟩,
+    fun id hb => by rw [← hB]; exact hb, fun p hp => by rw [← hP]; exact hp⟩
+
+/-- Well-formedness of a `buildInnerStep` state triple. -/
+structure Good (st : BuildState) (le zwo : LeMap) : Prop where
+  bs : BSInv st
+  leWF : MapSetWF le
+  leBd : MapBd le st.affs.size
+  zwoWF : MapSetWF zwo
+
+/-- One-way step relation between `buildInnerStep` states `(st, leEdges, zwoCols, changed)`:
+well-formed target, monotone facts, and an unchanged `changed` flag means no new
+boolean / product fact. -/
+structure SR (st : BuildState) (le zwo : LeMap) (ch : Bool)
+    (st' : BuildState) (le' zwo' : LeMap) (ch' : Bool) : Prop where
+  good : Good st' le' zwo'
+  mono : BSMono st st'
+  leM : MapMono le le'
+  zwoM : MapMono zwo zwo'
+  nf : ch' = false → ch = false ∧ NoFact st st'
+
+theorem SR.refl {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo) :
+    SR st le zwo ch st le zwo ch :=
+  ⟨h, BSMono.refl st, MapMono.refl le, MapMono.refl zwo, fun hc => ⟨hc, NoFact.refl st⟩⟩
+
+theorem SR.trans {st1 st2 st3 : BuildState} {le1 le2 le3 zwo1 zwo2 zwo3 : LeMap}
+    {ch1 ch2 ch3 : Bool} (h12 : SR st1 le1 zwo1 ch1 st2 le2 zwo2 ch2)
+    (h23 : SR st2 le2 zwo2 ch2 st3 le3 zwo3 ch3) : SR st1 le1 zwo1 ch1 st3 le3 zwo3 ch3 where
+  good := h23.good
+  mono := h12.mono.trans h23.mono
+  leM := h12.leM.trans h23.leM
+  zwoM := h12.zwoM.trans h23.zwoM
+  nf hc :=
+    let ⟨hc2, hn23⟩ := h23.nf hc
+    let ⟨hc1, hn12⟩ := h12.nf hc2
+    ⟨hc1, hn12.trans hn23⟩
+
+/-- Setting `changed := true` (or anything implied) is always allowed. -/
+theorem SR.toTrue {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo) :
+    SR st le zwo ch st le zwo true :=
+  ⟨h, BSMono.refl st, MapMono.refl le, MapMono.refl zwo, fun hc => by cases hc⟩
+
+theorem Good.of_mono {st st' : BuildState} {le zwo : LeMap} (h : Good st le zwo) (hi : BSInv st')
+    (hm : BSMono st st') : Good st' le zwo :=
+  ⟨hi, h.leWF, h.leBd.mono (by
+    by_cases h0 : st.affs.size = 0
+    · omega
+    · have := (hm.affs (st.affs.size - 1) (by omega)).1; omega), h.zwoWF⟩
+
+theorem internSt_noFact (st : BuildState) (a : Affine) (hi : BSInv st) :
+    NoFact st (internSt st a).2 := by
+  unfold internSt
+  cases hm : st.internMap[a]? with
+  | some id => exact NoFact.refl st
+  | none =>
+    dsimp only
+    have hpushF : ∀ id, (st.isBool.push false)[id]! = true → id < st.isBool.size ∧
+        st.isBool[id]! = true := by
+      intro id hb
+      by_cases hlt : id < st.isBool.size
+      · rw [push_getElem!_lt _ _ hlt] at hb
+        exact ⟨hlt, hb⟩
+      · exfalso
+        by_cases heq : id = st.isBool.size
+        · subst heq
+          rw [push_getElem!_size] at hb
+          cases hb
+        · simp [getElem!_def, Array.getElem?_eq_none (show (st.isBool.push false).size ≤ id by
+            simp; omega)] at hb
+    refine ⟨?_, fun id hb => (hpushF id hb).2, fun p hp => hp⟩
+    rintro x ⟨id, hid, hb⟩
+    rw [Std.HashMap.Raw.getElem?_insert hi.internWF] at hid
+    by_cases hax : a = x
+    · subst hax
+      simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hid
+      subst hid
+      have := (hpushF _ hb).1
+      rw [hi.boolSz] at this
+      exact absurd this (Nat.lt_irrefl _)
+    · simp only [beq_false_of_ne hax, Bool.false_eq_true, ↓reduceIte] at hid
+      exact ⟨id, hid, (hpushF id hb).2⟩
+
+theorem SR.intern {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (a : Affine) : SR st le zwo ch (internSt st a).2 le zwo ch :=
+  let ⟨hi, hm, _, _⟩ := internSt_spec st a h.bs
+  ⟨h.of_mono hi hm, hm, MapMono.refl le, MapMono.refl zwo,
+    fun hc => ⟨hc, internSt_noFact st a h.bs⟩⟩
+
+theorem SR.setBool {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo) (id : Nat) :
+    SR st le zwo ch { st with isBool := st.isBool.set! id true } le zwo true :=
+  let ⟨hi, hm⟩ := setBool_spec st id h.bs
+  ⟨h.of_mono hi hm, hm, MapMono.refl le, MapMono.refl zwo, fun hc => by cases hc⟩
+
+theorem SR.insertProd {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (p : Nat × Nat) :
+    SR st le zwo ch { st with prodSet := st.prodSet.insert p, prodPairs := st.prodPairs.push p }
+      le zwo true :=
+  let ⟨hi, hm, _⟩ := insertProd_spec st p h.bs
+  ⟨h.of_mono hi hm, hm, MapMono.refl le, MapMono.refl zwo, fun hc => by cases hc⟩
+
+theorem SR.sortPairs {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo) :
+    SR st le zwo ch (sortPairs st) le zwo ch := by
+  obtain ⟨hi, hm⟩ := sortPairs_spec st h.bs
+  refine ⟨h.of_mono hi hm, hm, MapMono.refl le, MapMono.refl zwo, fun hc => ⟨hc, ?_⟩⟩
+  refine ⟨fun a hb => hb, fun id hb => hb, fun p hp => ?_⟩
+  unfold BoolAnalysis.sortPairs at hp
+  exact Array.mem_toList_iff.mpr ((Ix.CompileCert.Canon.mem_qsort).mp (Array.mem_toList_iff.mp hp))
+
+theorem SR.frame {st st' : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (hf : SameFrame st st') : SR st le zwo ch st' le zwo ch :=
+  ⟨h.of_mono (hf.bsInv h.bs) hf.bsMono, hf.bsMono, MapMono.refl le, MapMono.refl zwo,
+    fun hc => ⟨hc, hf.noFact⟩⟩
+
+theorem SR.setZeroTrue {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (z : Std.HashSet.Raw Nat) : SR st le zwo ch { st with zeroVars := z } le zwo (ch || true) := by
+  have h1 := SR.frame ch h (SameFrame.setZero st z)
+  simpa using h1.trans (SR.toTrue ch h1.good)
+
+theorem SR.leEdge {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (u v : Nat) (hv : v < st.affs.size) :
+    SR st le zwo ch st (insertLeEdge le u v).2 zwo (ch || (insertLeEdge le u v).1) := by
+  obtain ⟨hw, hmo, _, hback⟩ := insertLeEdge_spec h.leWF u v
+  refine ⟨⟨h.bs, hw, fun a b hab => ?_, h.zwoWF⟩, BSMono.refl st, hmo, MapMono.refl zwo,
+    fun hc => ⟨by simp at hc; exact hc.1, NoFact.refl st⟩⟩
+  rcases hback a b hab with h' | ⟨_, rfl⟩
+  · exact h.leBd a b h'
+  · exact hv
+
+theorem SR.addEdgeLe {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (u v : Nat) (hv : v < st.affs.size) :
+    SR st le zwo ch st (addEdge le u v) zwo true :=
+  ⟨⟨h.bs, addEdge_wf h.leWF u v, addEdge_bd h.leWF h.leBd hv, h.zwoWF⟩, BSMono.refl st,
+    addEdge_mono h.leWF u v, MapMono.refl zwo, fun hc => by cases hc⟩
+
+theorem SR.addEdgeZwo {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (u v : Nat) : SR st le zwo ch st le (addEdge zwo u v) ch :=
+  ⟨⟨h.bs, h.leWF, h.leBd, addEdge_wf h.zwoWF u v⟩, BSMono.refl st, MapMono.refl le,
+    addEdge_mono h.zwoWF u v, fun hc => ⟨hc, NoFact.refl st⟩⟩
+
+/-! ### `markBoolSt` / `recordPairSt`: an unflagged call adds no fact -/
+
+theorem markBoolSt_noFact (st : BuildState) (x : Affine) (hi : BSInv st) :
+    (markBoolSt st x).1 = false → NoFact st (markBoolSt st x).2 := by
+  unfold markBoolSt
+  have hnf := internSt_noFact st x hi
+  generalize internSt st x = r at hnf
+  obtain ⟨id, s1⟩ := r
+  dsimp only at hnf ⊢
+  split
+  · intro _; exact hnf
+  · intro h; cases h
+
+theorem SR.markBool {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (x : Affine) : SR st le zwo ch (markBoolSt st x).2 le zwo (ch || (markBoolSt st x).1) := by
+  obtain ⟨hi, hm, _⟩ := markBoolSt_spec st x h.bs
+  refine ⟨h.of_mono hi hm, hm, MapMono.refl le, MapMono.refl zwo, fun hc => ?_⟩
+  simp only [Bool.or_eq_false_iff] at hc
+  exact ⟨hc.1, markBoolSt_noFact st x h.bs hc.2⟩
+
+theorem SR.markTwo {st s : BuildState} {le zwo : LeMap} {ch ad : Bool}
+    (h : SR st le zwo ch s le zwo (ch || ad)) (x y : Affine) :
+    SR st le zwo ch (markBoolSt (markBoolSt s x).2 y).2 le zwo
+      (ch || (ad || (markBoolSt s x).1 || (markBoolSt (markBoolSt s x).2 y).1)) := by
+  have h1 := SR.markBool (ch || ad) h.good x
+  have h2 := SR.markBool (ch || ad || (markBoolSt s x).1) h1.good y
+  have h3 := (h.trans h1).trans h2
+  simpa [Bool.or_assoc] using h3
+
+theorem SR.recordPair {st : BuildState} {le zwo : LeMap} (ch : Bool) (h : Good st le zwo)
+    (a b : Affine) :
+    SR st le zwo ch (recordPairSt st a b).2 le zwo (ch || (recordPairSt st a b).1) := by
+  unfold recordPairSt
+  extract_lets one st' added jp1 added' jpTail na nb jpMark
+  have hst' : st' = st := rfl
+  have hadded : added = false := rfl
+  have hadded' : added' = true := rfl
+  clear_value added added'
+  subst hadded hadded'
+  have hjp1 : ∀ (r : Unit) (s : BuildState) (ad : Bool), (jp1 r s ad).run = (ad, s) :=
+    fun _ _ _ => rfl
+  clear_value jp1
+  have hjpTail : ∀ (r : Unit) (s : BuildState) (ad : Bool) (c : Bool),
+      SR st le zwo ch s le zwo (c || ad) →
+      SR st le zwo ch (jpTail r s ad).run.2 le zwo (c || (jpTail r s ad).run.1) := by
+    intro r s ad c hs
+    simp only [jpTail]
+    have hA := SR.intern (c || ad) hs.good a
+    generalize internSt s a = pA at hA ⊢
+    obtain ⟨aid, s1⟩ := pA
+    dsimp only at hA ⊢
+    have hB := SR.intern (c || ad) hA.good b
+    generalize internSt s1 b = pB at hB ⊢
+    obtain ⟨bid, s2⟩ := pB
+    dsimp only at hB ⊢
+    have h02 := (hs.trans hA).trans hB
+    split
+    · have h3 := h02.trans (SR.insertProd (c || ad) h02.good (aid, bid))
+      split
+      · have h4 := h3.trans (SR.insertProd true h3.good (bid, aid))
+        rw [hjp1]
+        simpa using h4
+      · rw [hjp1]
+        simpa using h3
+    · split
+      · have h4 := h02.trans (SR.insertProd (c || ad) h02.good (bid, aid))
+        rw [hjp1]
+        simpa using h4
+      · rw [hjp1]
+        simpa using h02
+  clear_value jpTail
+  have hjpMark : ∀ (r : Unit) (s : BuildState) (ad : Bool),
+      SR st le zwo ch s le zwo (ch || ad) →
+      SR st le zwo ch (jpMark r s ad).run.2 le zwo (ch || (jpMark r s ad).run.1) := by
+    intro r s ad hs
+    simp only [jpMark]
+    have hone : one = Affine.constant 1 := rfl
+    have hna : na = a.neg := rfl
+    have hnb : nb = b.neg := rfl
+    clear_value one na nb
+    subst hone hna hnb
+    by_cases c1 : (b == a.sub (Affine.constant 1)) = true
+    · simp only [c1, ↓reduceIte]
+      exact hjpTail _ _ _ ch (SR.markTwo hs _ _)
+    simp only [c1, Bool.false_eq_true, ↓reduceIte]
+    by_cases c2 : (a == b.sub (Affine.constant 1)) = true
+    · simp only [c2, ↓reduceIte]
+      exact hjpTail _ _ _ ch (SR.markTwo hs _ _)
+    simp only [c2, Bool.false_eq_true, ↓reduceIte]
+    by_cases c3 : (a.add b == Affine.constant 1) = true
+    · simp only [c3, ↓reduceIte]
+      exact hjpTail _ _ _ ch (SR.markTwo hs _ _)
+    simp only [c3, Bool.false_eq_true, ↓reduceIte]
+    by_cases c4 : (b == a.add (Affine.constant 1)) = true
+    · simp only [c4, ↓reduceIte]
+      exact hjpTail _ _ _ ch (SR.markTwo hs _ _)
+    simp only [c4, Bool.false_eq_true, ↓reduceIte]
+    by_cases c5 : (a == b.add (Affine.constant 1)) = true
+    · simp only [c5, ↓reduceIte]
+      exact hjpTail _ _ _ ch (SR.markTwo hs _ _)
+    simp only [c5, Bool.false_eq_true, ↓reduceIte]
+    by_cases c6 : (a.add b == (Affine.constant 1).neg) = true
+    · simp only [c6, ↓reduceIte]
+      exact hjpTail _ _ _ ch (SR.markTwo hs _ _)
+    simp only [c6, Bool.false_eq_true, ↓reduceIte]
+    exact hjpTail _ _ _ ch hs
+  clear_value jpMark
+  clear_value st'
+  subst hst'
+  have h0 : SR st' le zwo ch st' le zwo (ch || false) := by simpa using SR.refl ch h
+  split
+  · split
+    · split
+      · exact hjpMark _ _ _ (SR.setZeroTrue ch h _)
+      · exact hjpMark _ _ _ h0
+    · exact hjpMark _ _ _ h0
+  · exact hjpMark _ _ _ h0
+
+/-! ### `forIn` over `HashMap.Raw` / `HashSet.Raw` -/
+
+theorem forIn_hashMap_inv {β σ : Type} (P : σ → Prop) (m : Std.HashMap.Raw Nat β) (hm : m.WF)
+    (init : σ) (f : Nat × β → σ → Id (ForInStep σ)) (hinit : P init)
+    (hstep : ∀ x ∈ m.toList, ∀ s, P s → P (f x s).run.value) :
+    P (forIn (m := Id) m init f).run := by
+  rw [Std.HashMap.Raw.forIn_eq_forIn_toList hm]
+  exact forIn_list_inv P _ init f hinit hstep
+
+theorem forIn_hashSet_inv {σ : Type} (P : σ → Prop) (m : Std.HashSet.Raw Nat) (hm : m.WF)
+    (init : σ) (f : Nat → σ → Id (ForInStep σ)) (hinit : P init)
+    (hstep : ∀ x ∈ m.toList, ∀ s, P s → P (f x s).run.value) :
+    P (forIn (m := Id) m init f).run := by
+  rw [Std.HashSet.Raw.forIn_eq_forIn_toList hm]
+  exact forIn_list_inv P _ init f hinit hstep
+
+/-! ## Section 3: `buildInnerStep`, tail (rule 3b) -/
+
+/-- Loop invariant over `(st, leEdges, changed)` loop states with `zwoCols` fixed. -/
+def LP (st0 : BuildState) (le0 zwo : LeMap) (ch0 : Bool) (s : BuildState × LeMap × Bool) : Prop :=
+  SR st0 le0 zwo ch0 s.1 s.2.1 zwo s.2.2
+
+abbrev StepOut := Bool × Nat × Nat × BuildState × LeMap × LeMap
+
+def OutSR (st : BuildState) (le zwo : LeMap) (ch : Bool) (o : StepOut) : Prop :=
+  SR st le zwo ch o.2.2.2.1 o.2.2.2.2.1 o.2.2.2.2.2 o.1
+
+/-- Post-condition of every segment after the `zwoCols` closure: `SR` to the output, whose
+`zwoCols` is exactly the (captured) closed map. -/
+def PostA (zwo : LeMap) (st : BuildState) (le : LeMap) (ch : Bool) (o : StepOut) : Prop :=
+  OutSR st le zwo ch o ∧ o.2.2.2.2.2 = zwo
+
+theorem jp62_spec {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool} (bid did : Nat) (le : LeMap)
+    (st : BuildState) (ch : Bool) (h : LP st0 le0 zwo ch0 (st, le, ch)) :
+    LP st0 le0 zwo ch0 (BIS.jp62 bid did le () st ch).run.value := by
+  unfold BIS.jp62
+  split
+  · exact SR.trans h (SR.insertProd ch h.good (did, bid))
+  · exact h
+
+theorem jp61_spec {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool} (le : LeMap)
+    (sid bid did : Nat) (st : BuildState) (ch : Bool) (h : LP st0 le0 zwo ch0 (st, le, ch))
+    (hsid : sid < st.affs.size) :
+    LP st0 le0 zwo ch0 (BIS.jp61 le sid bid did () st ch).run.value := by
+  unfold BIS.jp61
+  zjp
+  have h1 := SR.trans h (SR.leEdge ch h.good bid sid hsid)
+  have h2 := SR.trans h1 (SR.leEdge _ h1.good did sid hsid)
+  extract_lets -underBinder +onlyGivenNames jp
+  have hjp : ∀ s c, LP st0 le0 zwo ch0 (s, (insertLeEdge (insertLeEdge le bid sid).2 did sid).2, c) →
+      LP st0 le0 zwo ch0 (jp () s c).run.value :=
+    fun s c hs => jp62_spec bid did _ s c hs
+  clear_value jp
+  split
+  · exact hjp _ _ (SR.trans h2 (SR.insertProd _ h2.good (bid, did)))
+  · exact hjp _ _ h2
+
+theorem body60_spec {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool} (x : Nat × Nat)
+    (s : BuildState × LeMap × Bool) (hs : LP st0 le0 zwo ch0 s) (hx : x.1 < st0.affs.size) :
+    LP st0 le0 zwo ch0 (BIS.body60 x s).run.value := by
+  obtain ⟨sid, bid⟩ := x
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.body60
+  zjp
+  have hsid : sid < st.affs.size := (hs.mono.affs sid hx).1
+  split
+  · have hI := SR.trans hs (SR.intern ch hs.good (st.affs[sid]!.sub st.affs[bid]!))
+    have hspec := internSt_spec st (st.affs[sid]!.sub st.affs[bid]!) hs.good.bs
+    extract_lets -underBinder +onlyGivenNames jp
+    have hsid1 : sid < (internSt st (st.affs[sid]!.sub st.affs[bid]!)).2.affs.size :=
+      (hspec.2.1.affs sid hsid).1
+    have hjp : ∀ s c, LP st0 le0 zwo ch0 (s, le, c) → sid < s.affs.size →
+        LP st0 le0 zwo ch0 (jp () s c).run.value :=
+      fun s c h hb => jp61_spec le sid bid _ s c h hb
+    clear_value jp
+    split
+    · exact hjp _ _ (SR.trans hI (SR.setBool ch hI.good _)) hsid1
+    · exact hjp _ _ hI hsid1
+  · exact hs
+
+theorem cont59_spec {st0 : BuildState} {le0 : LeMap} {ch0 : Bool} (pbc pzl : Nat) (zwo : LeMap)
+    (s : BuildState × LeMap × Bool) (hs : LP st0 le0 zwo ch0 s) :
+    PostA zwo st0 le0 ch0 (BIS.cont59 pbc pzl zwo s).run := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.cont59
+  zjp
+  exact ⟨hs, rfl⟩
+
+theorem cont55_spec (pbc pzl : Nat) (zwo : LeMap) (st : BuildState) (le : LeMap) (ch : Bool)
+    (zwoBools : Array (Nat × Nat)) (h : Good st le zwo)
+    (hzb : ∀ x ∈ zwoBools.toList, x.1 < st.affs.size) :
+    PostA zwo st le ch (BIS.cont55 pbc pzl zwo st le ch zwoBools).run := by
+  unfold BIS.cont55
+  refine id_run_bind_of (R := LP st le zwo ch) (Q := PostA zwo st le ch) ?_ ?_
+  · exact forIn_array_inv (LP st le zwo ch) zwoBools (st, le, ch) BIS.body60 (SR.refl ch h)
+      (fun x hx s hs => body60_spec x s hs (hzb x hx))
+  · intro s hs
+    exact cont59_spec pbc pzl zwo s hs
+
+/-- Every recorded `(sid, bid)` has `sid < n`. -/
+def ZB (n : Nat) (arr : Array (Nat × Nat)) : Prop := ∀ x ∈ arr.toList, x.1 < n
+
+theorem ZB.push {n : Nat} {arr : Array (Nat × Nat)} (h : ZB n arr) {x : Nat × Nat} (hx : x.1 < n) :
+    ZB n (arr.push x) := by
+  intro y hy
+  rw [Array.toList_push, List.mem_append, List.mem_singleton] at hy
+  rcases hy with hy | rfl
+  · exact h y hy
+  · exact hx
+
+theorem body58_spec (st : BuildState) (s : Nat) (zset : Std.HashSet.Raw Nat) (sid : Nat)
+    (hsid : sid < st.affs.size) (bid : Nat) (arr : Array (Nat × Nat)) (h : ZB st.affs.size arr) :
+    ZB st.affs.size (BIS.body58 st s zset sid bid arr).run.value := by
+  unfold BIS.body58
+  zjp
+  repeat' split
+  all_goals first | exact h | exact h.push hsid
+
+theorem body56_spec (st : BuildState) (hi : BSInv st) (curLen : Nat)
+    (x : Nat × Std.HashSet.Raw Nat) (arr : Array (Nat × Nat)) (h : ZB st.affs.size arr) :
+    ZB st.affs.size (BIS.body56 st curLen x arr).run.value := by
+  obtain ⟨s, zset⟩ := x
+  unfold BIS.body56
+  zjp
+  split
+  · rename_i sid hsid
+    have hsidlt : sid < st.affs.size := (hi.intern_sound _ sid hsid).1
+    split
+    · refine id_run_bind_of (R := ZB st.affs.size)
+        (Q := fun r : ForInStep (Array (Nat × Nat)) => ZB st.affs.size r.value) ?_ ?_
+      · exact forIn_range_inv (ZB st.affs.size) curLen arr (BIS.body58 st s zset sid) h
+          (fun bid _ a ha => body58_spec st s zset sid hsidlt bid a ha)
+      · intro r hr
+        exact hr
+    · exact h
+  · exact h
+
+theorem cont38_spec (pbc pzl : Nat) (zwo : LeMap) (s : BuildState × LeMap × Bool)
+    (h : Good s.1 s.2.1 zwo) : PostA zwo s.1 s.2.1 s.2.2 (BIS.cont38 pbc pzl zwo s).run := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.cont38
+  zjp
+  refine id_run_bind_of (R := ZB st.affs.size) (Q := PostA zwo st le ch) ?_ ?_
+  · exact forIn_hashMap_inv (ZB st.affs.size) zwo h.zwoWF.1 #[] (BIS.body56 st st.affs.size)
+      (fun x hx => by simp at hx) (fun x _ arr ha => body56_spec st h.bs _ x arr ha)
+  · intro zb hzb
+    exact cont55_spec pbc pzl zwo st le ch zb h hzb
+
+/-! ## Section 4: `buildInnerStep`, rule 3 (disjoint boolean sums) -/
+
+/-- `prodPairs` only grew by pushes. -/
+def PO (s s' : BuildState) : Prop :=
+  s.prodPairs.size ≤ s'.prodPairs.size ∧ ∀ j, j < s.prodPairs.size → s'.prodPairs[j]! = s.prodPairs[j]!
+
+theorem PO.refl (s : BuildState) : PO s s := ⟨Nat.le_refl _, fun _ _ => rfl⟩
+
+theorem PO.trans {s1 s2 s3 : BuildState} (h12 : PO s1 s2) (h23 : PO s2 s3) : PO s1 s3 :=
+  ⟨Nat.le_trans h12.1 h23.1, fun j hj => (h23.2 j (Nat.lt_of_lt_of_le hj h12.1)).trans (h12.2 j hj)⟩
+
+theorem PO.of_eq {s s' : BuildState} (h : s'.prodPairs = s.prodPairs) : PO s s' :=
+  ⟨by rw [h]; exact Nat.le_refl _, fun j _ => by rw [h]⟩
+
+theorem PO.push (s : BuildState) (p : Nat × Nat) :
+    PO s { s with prodSet := s.prodSet.insert p, prodPairs := s.prodPairs.push p } :=
+  ⟨by simp, fun j hj => push_getElem!_lt s.prodPairs p hj⟩
+
+theorem internSt_pairs (st : BuildState) (a : Affine) : (internSt st a).2.prodPairs = st.prodPairs := by
+  unfold internSt
+  split <;> rfl
+
+theorem internSt_bd {st : BuildState} (hi : BSInv st) (a : Affine) {v : Nat} (hv : v < st.affs.size) :
+    v < (internSt st a).2.affs.size :=
+  ((internSt_spec st a hi).2.1.affs v hv).1
+
+/-- Loop invariant of the rule-3 loop: `SR` from the base plus push-only `prodPairs`. -/
+def L3 (st0 : BuildState) (le0 zwo : LeMap) (ch0 : Bool) (s : BuildState × LeMap × Bool) : Prop :=
+  SR st0 le0 zwo ch0 s.1 s.2.1 zwo s.2.2 ∧ PO st0 s.1
+
+/-- The loop body yielded (did not `break`) a state satisfying `P`. -/
+def YP {σ : Type} (P : σ → Prop) (r : ForInStep σ) : Prop := ∃ s', r = .yield s' ∧ P s'
+
+theorem YP.yield {σ : Type} {P : σ → Prop} {s : σ} (h : P s) : YP P (ForInStep.yield s) := ⟨s, rfl, h⟩
+
+theorem YP.value {σ : Type} {P : σ → Prop} {r : ForInStep σ} (h : YP P r) : P r.value := by
+  obtain ⟨s, rfl, hs⟩ := h
+  exact hs
+
+theorem YP.mono {σ : Type} {P Q : σ → Prop} {r : ForInStep σ} (h : YP P r)
+    (hPQ : ∀ s, P s → Q s) : YP Q r := by
+  obtain ⟨s, rfl, hs⟩ := h
+  exact ⟨s, rfl, hPQ s hs⟩
+
+section L3
+variable {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool}
+
+theorem L3.self {st : BuildState} {le : LeMap} {ch : Bool} (hg : Good st le zwo) :
+    L3 st le zwo ch (st, le, ch) :=
+  ⟨SR.refl ch hg, PO.refl st⟩
+
+theorem L3.trans {s : BuildState × LeMap × Bool} {s' : BuildState × LeMap × Bool}
+    (h1 : L3 st0 le0 zwo ch0 s) (h2 : L3 s.1 s.2.1 zwo s.2.2 s') : L3 st0 le0 zwo ch0 s' :=
+  ⟨SR.trans h1.1 h2.1, h1.2.trans h2.2⟩
+
+theorem L3.bd {st : BuildState} {le : LeMap} {ch : Bool} (h : L3 st0 le0 zwo ch0 (st, le, ch))
+    {v : Nat} (hv : v < st0.affs.size) : v < st.affs.size :=
+  (h.1.mono.affs v hv).1
+
+theorem L3.intern {st : BuildState} {le : LeMap} {ch : Bool} (h : L3 st0 le0 zwo ch0 (st, le, ch))
+    (a : Affine) : L3 st0 le0 zwo ch0 ((internSt st a).2, le, ch) :=
+  ⟨SR.trans h.1 (SR.intern ch h.1.good a), h.2.trans (PO.of_eq (internSt_pairs st a))⟩
+
+theorem L3.setBool {st : BuildState} {le : LeMap} {ch : Bool} (h : L3 st0 le0 zwo ch0 (st, le, ch))
+    (i : Nat) : L3 st0 le0 zwo ch0 ({ st with isBool := st.isBool.set! i true }, le, true) :=
+  ⟨SR.trans h.1 (SR.setBool ch h.1.good i), h.2.trans (PO.of_eq rfl)⟩
+
+theorem L3.insertProd {st : BuildState} {le : LeMap} {ch : Bool}
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (p : Nat × Nat) :
+    L3 st0 le0 zwo ch0
+      ({ st with prodSet := st.prodSet.insert p, prodPairs := st.prodPairs.push p }, le, true) :=
+  ⟨SR.trans h.1 (SR.insertProd ch h.1.good p), h.2.trans (PO.push st p)⟩
+
+theorem L3.leEdge {st : BuildState} {le : LeMap} {ch : Bool} (h : L3 st0 le0 zwo ch0 (st, le, ch))
+    (u v : Nat) (hv : v < st.affs.size) :
+    L3 st0 le0 zwo ch0 (st, (insertLeEdge le u v).2, ch || (insertLeEdge le u v).1) :=
+  ⟨SR.trans h.1 (SR.leEdge ch h.1.good u v hv), h.2⟩
+
+end L3
+
+/-- Continuation hypothesis: a join point taking `(st, leEdges, changed)` yields an `L3` state
+from any base it is started at. -/
+def JK (j : Unit → BuildState → LeMap → Bool →
+    Id (ForInStep (BuildState × LeMap × Bool))) (zwo : LeMap) : Prop :=
+  ∀ (st0 : BuildState) (le0 : LeMap) (ch0 : Bool) (s : BuildState) (l : LeMap) (c : Bool),
+    L3 st0 le0 zwo ch0 (s, l, c) → YP (L3 st0 le0 zwo ch0) (j () s l c).run
+
+section R3jp
+variable {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool}
+
+theorem jp45_spec (qid did : Nat) (le : LeMap) (st : BuildState) (ch : Bool)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp45 qid did le () st ch).run := by
+  unfold BIS.jp45
+  split <;> try zjp
+  · exact YP.yield (h.insertProd _)
+  · exact YP.yield h
+
+theorem jp44_spec (aid : Nat) (le : LeMap) (qid did : Nat) (st : BuildState) (ch : Bool)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (haid : aid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp44 aid le qid did () st ch).run := by
+  unfold BIS.jp44
+  try zjp
+  have h2 := (h.leEdge qid aid haid).leEdge did aid haid
+  extract_lets -underBinder +onlyGivenNames jp
+  have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, (insertLeEdge (insertLeEdge le qid aid).2 did aid).2, c) →
+      YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+    fun s c hs => jp45_spec qid did _ s c hs
+  clear_value jp
+  split <;> try zjp
+  · exact hjp _ _ (h2.insertProd _)
+  · exact hjp _ _ h2
+
+theorem jp43_spec (a : Affine) (aid : Nat) (qCand : Affine) (st : BuildState) (le : LeMap)
+    (ch : Bool) (h : L3 st0 le0 zwo ch0 (st, le, ch)) (haid : aid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp43 a aid qCand () st le ch).run := by
+  unfold BIS.jp43
+  try zjp
+  split <;> try zjp
+  · rename_i qid _
+    split <;> try zjp
+    · split <;> try zjp
+      · have hI := h.intern (a.sub qCand)
+        have haid1 := internSt_bd h.1.good.bs (a.sub qCand) haid
+        extract_lets -underBinder +onlyGivenNames jp
+        have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, le, c) → aid < s.affs.size →
+            YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+          fun s c hs hb => jp44_spec aid le qid _ s c hs hb
+        clear_value jp
+        split <;> try zjp
+        · exact hjp _ _ (hI.setBool _) haid1
+        · exact hjp _ _ hI haid1
+      · exact YP.yield h
+    · exact YP.yield h
+  · exact YP.yield h
+
+theorem jp47_spec (j43 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (bid qid : Nat) (le : LeMap) (st : BuildState) (ch : Bool)
+    (hj : ∀ s l c, L3 st0 le0 zwo ch0 (s, l, c) → YP (L3 st0 le0 zwo ch0) (j43 () s l c).run)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp47 j43 bid qid le () st ch).run := by
+  unfold BIS.jp47
+  split <;> try zjp
+  · exact hj _ _ _ (h.insertProd _)
+  · exact hj _ _ _ h
+
+theorem jp46_spec (aid : Nat) (le : LeMap) (j43 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (bid qid : Nat) (st : BuildState) (ch : Bool)
+    (hj : ∀ s l c, L3 st0 le0 zwo ch0 (s, l, c) → YP (L3 st0 le0 zwo ch0) (j43 () s l c).run)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (haid : aid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp46 aid le j43 bid qid () st ch).run := by
+  unfold BIS.jp46
+  try zjp
+  have h2 := (h.leEdge qid aid haid).leEdge bid aid haid
+  split <;> try zjp
+  · extract_lets -underBinder +onlyGivenNames jp
+    have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, (insertLeEdge (insertLeEdge le qid aid).2 bid aid).2, c) →
+        YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+      fun s c hs => jp47_spec j43 bid qid _ s c hj hs
+    clear_value jp
+    split <;> try zjp
+    · exact hjp _ _ (h2.insertProd _)
+    · exact hjp _ _ h2
+  · exact hj _ _ _ h2
+
+theorem body42_spec (a : Affine) (aid : Nat) (qCand : Affine) (s : BuildState × LeMap × Bool)
+    (h : L3 st0 le0 zwo ch0 s) (haid : aid < st0.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.body42 a aid qCand s).run := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.body42
+  try zjp
+  split <;> try zjp
+  · exact YP.yield h
+  · extract_lets -underBinder +onlyGivenNames jp
+    have hj43 : ∀ s l c, L3 st0 le0 zwo ch0 (s, l, c) → YP (L3 st0 le0 zwo ch0) (jp () s l c).run :=
+      fun s l c hs => jp43_spec a aid qCand s l c hs (hs.bd haid)
+    clear_value jp
+    split <;> try zjp
+    · split <;> try zjp
+      · rename_i bid _
+        split <;> try zjp
+        · have hI := h.intern qCand
+          extract_lets -underBinder +onlyGivenNames jp2
+          have hj46 : ∀ s c, L3 st0 le0 zwo ch0 (s, le, c) → YP (L3 st0 le0 zwo ch0) (jp2 () s c).run :=
+            fun s c hs => jp46_spec aid le jp bid _ s c hj43 hs (hs.bd haid)
+          clear_value jp2
+          split <;> try zjp
+          · exact hj46 _ _ (hI.setBool _)
+          · exact hj46 _ _ hI
+        · exact hj43 _ _ _ h
+      · exact hj43 _ _ _ h
+    · exact hj43 _ _ _ h
+
+theorem jp40_spec (one pAff qAff : Affine) (pc qc : Nat) (st : BuildState) (le : LeMap)
+    (ch : Bool) (h : L3 st0 le0 zwo ch0 (st, le, ch)) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp40 one pAff qAff pc qc () st le ch).run := by
+  unfold BIS.jp40
+  try zjp
+  split <;> try zjp
+  · generalize (if (pc == 1) = true then one.sub pAff else one.add pAff) = a
+    split <;> try zjp
+    · split <;> try zjp
+      · rename_i aid haid
+        split <;> try zjp
+        · have haidlt : aid < st.affs.size := (h.1.good.bs.intern_sound _ aid haid).1
+          refine id_run_bind_of (R := L3 st le zwo ch) (Q := YP (L3 st0 le0 zwo ch0)) ?_ ?_
+          · exact forIn_array_inv (L3 st le zwo ch) _ (st, le, ch) (BIS.body42 _ aid)
+              (L3.self h.1.good) (fun x _ s hs => (body42_spec _ aid x s hs haidlt).value)
+          · intro s hs
+            obtain ⟨st', le', ch'⟩ := s
+            exact YP.yield (L3.trans h hs)
+        · exact YP.yield h
+      · exact YP.yield h
+    · exact YP.yield h
+  · exact YP.yield h
+
+theorem jp40_jk (one pAff qAff : Affine) (pc qc : Nat) (zwo : LeMap) :
+    JK (BIS.jp40 one pAff qAff pc qc) zwo :=
+  fun _ _ _ s l c h => jp40_spec one pAff qAff pc qc s l c h
+
+theorem jp51_spec (pi : Nat) (j40 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (le : LeMap) (sid nqid : Nat) (st : BuildState) (ch : Bool) (hj : JK j40 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp51 pi j40 le sid nqid () st ch).run := by
+  unfold BIS.jp51
+  try zjp
+  exact hj _ _ _ _ _ _ ((h.leEdge pi sid hsid).leEdge nqid sid hsid)
+
+theorem jp50_spec (pi : Nat) (j40 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (le : LeMap) (sid nqid : Nat) (st : BuildState) (ch : Bool) (hj : JK j40 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp50 pi j40 le sid nqid () st ch).run := by
+  unfold BIS.jp50
+  try zjp
+  extract_lets -underBinder +onlyGivenNames jp
+  have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, le, c) → sid < s.affs.size →
+      YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+    fun s c hs hb => jp51_spec pi j40 le sid nqid s c hj hs hb
+  clear_value jp
+  split <;> try zjp
+  · exact hjp _ _ (h.setBool _) hsid
+  · exact hjp _ _ h hsid
+
+theorem jp49_spec (pi : Nat) (pAff qAff : Affine) (j40 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (st : BuildState) (le : LeMap) (ch : Bool) (hj : JK j40 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp49 pi pAff qAff j40 () st le ch).run := by
+  unfold BIS.jp49
+  try zjp
+  split <;> try zjp
+  · split <;> try zjp
+    · rename_i sid hsid
+      split <;> try zjp
+      · have hsidlt : sid < st.affs.size := (h.1.good.bs.intern_sound _ sid hsid).1
+        have hI := h.intern qAff.neg
+        have hsid1 := internSt_bd h.1.good.bs qAff.neg hsidlt
+        extract_lets -underBinder +onlyGivenNames jp
+        have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, le, c) → sid < s.affs.size →
+            YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+          fun s c hs hb => jp50_spec pi j40 le sid _ s c hj hs hb
+        clear_value jp
+        split <;> try zjp
+        · exact hjp _ _ (hI.setBool _) hsid1
+        · exact hjp _ _ hI hsid1
+      · exact hj _ _ _ _ _ _ h
+    · exact hj _ _ _ _ _ _ h
+  · exact hj _ _ _ _ _ _ h
+
+theorem jp49_jk (pi : Nat) (pAff qAff : Affine) (j40 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool))) (hj : JK j40 zwo) :
+    JK (BIS.jp49 pi pAff qAff j40) zwo :=
+  fun _ _ _ s l c h => jp49_spec pi pAff qAff j40 s l c hj h
+
+theorem jp53_spec (pi qi : Nat) (le : LeMap) (j49 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (sid : Nat) (st : BuildState) (ch : Bool) (hj : JK j49 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp53 pi qi le j49 sid () st ch).run := by
+  unfold BIS.jp53
+  try zjp
+  exact hj _ _ _ _ _ _ ((h.leEdge pi sid hsid).leEdge qi sid hsid)
+
+theorem jp52_spec (pi qi : Nat) (le : LeMap) (j49 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (sid : Nat) (st : BuildState) (ch : Bool) (hj : JK j49 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp52 pi qi le j49 sid () st ch).run := by
+  unfold BIS.jp52
+  try zjp
+  extract_lets -underBinder +onlyGivenNames jp
+  have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, le, c) → sid < s.affs.size →
+      YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+    fun s c hs hb => jp53_spec pi qi le j49 sid s c hj hs hb
+  clear_value jp
+  split <;> try zjp
+  · exact hjp _ _ (h.setBool _) hsid
+  · exact hjp _ _ h hsid
+
+theorem jp48_spec (pi qi : Nat) (pAff qAff : Affine) (j40 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (st : BuildState) (le : LeMap) (ch : Bool) (hj : JK j40 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) :
+    YP (L3 st0 le0 zwo ch0) (BIS.jp48 pi qi pAff qAff j40 () st le ch).run := by
+  unfold BIS.jp48
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j49
+  have hj49 : JK j49 zwo := jp49_jk pi pAff qAff j40 hj
+  clear_value j49
+  split <;> try zjp
+  · split <;> try zjp
+    · rename_i sid hsid
+      split <;> try zjp
+      · have hsidlt : sid < st.affs.size := (h.1.good.bs.intern_sound _ sid hsid).1
+        extract_lets -underBinder +onlyGivenNames jp
+        have hjp : ∀ s c, L3 st0 le0 zwo ch0 (s, le, c) → sid < s.affs.size →
+            YP (L3 st0 le0 zwo ch0) (jp () s c).run :=
+          fun s c hs hb => jp52_spec pi qi le j49 sid s c hj49 hs hb
+        clear_value jp
+        split <;> try zjp
+        · exact hjp _ _ (h.setBool _) hsidlt
+        · exact hjp _ _ h hsidlt
+      · exact hj49 _ _ _ _ _ _ h
+    · exact hj49 _ _ _ _ _ _ h
+  · exact hj49 _ _ _ _ _ _ h
+
+theorem jp48_jk (pi qi : Nat) (pAff qAff : Affine) (j40 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool))) (hj : JK j40 zwo) :
+    JK (BIS.jp48 pi qi pAff qAff j40) zwo :=
+  fun _ _ _ s l c h => jp48_spec pi qi pAff qAff j40 s l c hj h
+
+/-- Rule-3 core: the two `leEdges` into the sum, then the rest of the iteration. -/
+theorem jp54_spec (le : LeMap) (j48 : Unit → BuildState → LeMap → Bool →
+      Id (ForInStep (BuildState × LeMap × Bool)))
+    (pai qai sid : Nat) (st : BuildState) (ch : Bool) (hj : JK j48 zwo)
+    (h : L3 st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    YP (fun s' => L3 st0 le0 zwo ch0 s' ∧ MapHas s'.2.1 pai sid ∧ MapHas s'.2.1 qai sid ∧
+      BSMono st s'.1) (BIS.jp54 le j48 pai qai sid () st ch).run := by
+  unfold BIS.jp54
+  try zjp
+  have h2 := (h.leEdge pai sid hsid).leEdge qai sid hsid
+  have e1 := (insertLeEdge_spec h.1.good.leWF pai sid)
+  have e2 := (insertLeEdge_spec e1.1 qai sid)
+  exact (hj _ _ _ _ _ _ (L3.self h2.1.good)).mono fun s' hs' =>
+    ⟨L3.trans h2 hs', hs'.1.leM _ _ (e2.2.1 _ _ e1.2.2.1), hs'.1.leM _ _ e2.2.2.1, hs'.1.mono⟩
+
+end R3jp
+
+/-! ### Rule-3 firing -/
+
+/-- Shape side conditions of rule 3 on a product pair `p * q = 0`. -/
+def R3Shape (p q : Affine) : Prop :=
+  p.c = 0 ∧ q.c = 0 ∧ p.terms ≠ #[] ∧ q.terms ≠ #[] ∧ (p.add q).terms ≠ #[]
+
+/-- At loop index `idx`, the snapshot pair is the (boolean) pair `(id p, id q)`. -/
+def R3At (st : BuildState) (idx : Nat) (p q : Affine) : Prop :=
+  ∃ pi qi, st.prodPairs[idx]! = (pi, qi) ∧ st.internMap[p]? = some pi ∧ st.internMap[q]? = some qi ∧
+    st.isBool[pi]! = true ∧ st.isBool[qi]! = true ∧ R3Shape p q
+
+/-- `leEdges[id a] ∋ id b`. -/
+def LeHas (st : BuildState) (le : LeMap) (a b : Affine) : Prop :=
+  ∃ ai bi, st.internMap[a]? = some ai ∧ st.internMap[b]? = some bi ∧ MapHas le ai bi
+
+/-- Conclusion of rule 3: `p + q` is boolean with `p ≤ p + q`, `q ≤ p + q`. -/
+def R3Concl (st : BuildState) (le : LeMap) (p q : Affine) : Prop :=
+  StHasBool st (p.add q) ∧ LeHas st le p (p.add q) ∧ LeHas st le q (p.add q)
+
+theorem LeHas.mono {st st' : BuildState} {le le' : LeMap} {a b : Affine} (h : LeHas st le a b)
+    (hm : BSMono st st') (hl : MapMono le le') : LeHas st' le' a b :=
+  let ⟨ai, bi, ha, hb, he⟩ := h
+  ⟨ai, bi, hm.intern a ai ha, hm.intern b bi hb, hl ai bi he⟩
+
+theorem R3Concl.mono {st st' : BuildState} {le le' : LeMap} {p q : Affine} (h : R3Concl st le p q)
+    (hm : BSMono st st') (hl : MapMono le le') : R3Concl st' le' p q :=
+  ⟨h.1.mono hm, h.2.1.mono hm hl, h.2.2.mono hm hl⟩
+
+theorem terms_isEmpty_false {a : Affine} (h : a.terms ≠ #[]) : a.terms.isEmpty = false := by
+  rcases a with ⟨c, ⟨l⟩⟩
+  cases l with
+  | nil => exact absurd rfl h
+  | cons x xs => rfl
+
+theorem add_c_zero {p q : Affine} (hp : p.c = 0) (hq : q.c = 0) : (p.add q).c = 0 := by
+  show gfAdd p.c q.c = 0
+  rw [hp, hq]
+  rfl
+
+section R3fire
+variable {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool}
+
+/-- Firing in the sum branch, given the state handed to the `leEdges` join point. -/
+theorem r3_fire_core {st st3 : BuildState} {s' : BuildState × LeMap × Bool} {p q : Affine}
+    {pi qi sid : Nat} (hi : BSInv st) (hp : st.internMap[p]? = some pi)
+    (hq : st.internMap[q]? = some qi) (hap : st.affs[pi]! = p) (haq : st.affs[qi]! = q)
+    (hm23 : BSMono st st3) (hS : st3.internMap[st.affs[pi]!.add st.affs[qi]!]? = some sid)
+    (hb : st3.isBool[sid]! = true) (hm1 : MapHas s'.2.1 pi sid) (hm2 : MapHas s'.2.1 qi sid)
+    (hmono : BSMono st3 s'.1) : R3Concl s'.1 s'.2.1 p q := by
+  have _ := hi
+  rw [hap, haq] at hS
+  refine ⟨⟨sid, hmono.intern _ sid hS, hmono.bools sid hb⟩,
+    ⟨pi, sid, hmono.intern p pi (hm23.intern p pi hp), hmono.intern _ sid hS, hm1⟩,
+    ⟨qi, sid, hmono.intern q qi (hm23.intern q qi hq), hmono.intern _ sid hS, hm2⟩⟩
+
+theorem body39_spec (one : Affine) (idx : Nat) (s : BuildState × LeMap × Bool) (p q : Affine)
+    (h : L3 st0 le0 zwo ch0 s) :
+    YP (fun s' => L3 st0 le0 zwo ch0 s' ∧ (R3At s.1 idx p q → R3Concl s'.1 s'.2.1 p q))
+      (BIS.body39 one idx s).run := by
+  obtain ⟨st, le, ch⟩ := s
+  have hi := h.1.good.bs
+  unfold BIS.body39
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j40
+  have hj40 : JK j40 zwo := jp40_jk one _ _ _ _ zwo
+  clear_value j40
+  split <;> try zjp
+  · rename_i hcond
+    extract_lets -underBinder +onlyGivenNames j48
+    have hj48 : JK j48 zwo := jp48_jk _ _ _ _ j40 hj40
+    clear_value j48
+    split <;> try zjp
+    · rename_i pai qai hpa hqa
+      split <;> try zjp
+      · rename_i hSc
+        have hI := h.intern (st.affs[pai]!.add st.affs[qai]!)
+        have hsp := internSt_spec st (st.affs[pai]!.add st.affs[qai]!) hi
+        extract_lets -underBinder +onlyGivenNames j54
+        have hj54 : ∀ (s : BuildState) (c : Bool), L3 st0 le0 zwo ch0 (s, le, c) →
+            (internSt st (st.affs[pai]!.add st.affs[qai]!)).1 < s.affs.size →
+            YP (fun s' => L3 st0 le0 zwo ch0 s' ∧
+              MapHas s'.2.1 pai (internSt st (st.affs[pai]!.add st.affs[qai]!)).1 ∧
+              MapHas s'.2.1 qai (internSt st (st.affs[pai]!.add st.affs[qai]!)).1 ∧
+              BSMono s s'.1) (j54 () s c).run :=
+          fun s c hs hb => jp54_spec le j48 pai qai _ s c hj48 hs hb
+        clear_value j54
+        have hfire : ∀ (st3 : BuildState) (s' : BuildState × LeMap × Bool),
+            BSMono st st3 →
+            st3.internMap[st.affs[pai]!.add st.affs[qai]!]? =
+              some (internSt st (st.affs[pai]!.add st.affs[qai]!)).1 →
+            st3.isBool[(internSt st (st.affs[pai]!.add st.affs[qai]!)).1]! = true →
+            MapHas s'.2.1 pai (internSt st (st.affs[pai]!.add st.affs[qai]!)).1 →
+            MapHas s'.2.1 qai (internSt st (st.affs[pai]!.add st.affs[qai]!)).1 →
+            BSMono st3 s'.1 → R3At st idx p q → R3Concl s'.1 s'.2.1 p q := by
+          intro st3 s' hm23 hS hb hm1 hm2 hmono hR
+          obtain ⟨pi, qi, hidx, hp, hq, hbp, hbq, _⟩ := hR
+          rw [hidx] at hpa hqa
+          dsimp only at hpa hqa
+          simp only [hbp, hbq, ↓reduceIte] at hpa hqa
+          cases hpa
+          cases hqa
+          exact r3_fire_core hi hp hq (hi.intern_sound p _ hp).2 (hi.intern_sound q _ hq).2
+            hm23 hS hb hm1 hm2 hmono
+        split <;> try zjp
+        · exact (hj54 _ _ (hI.setBool _) hsp.2.2.2).mono fun s' hs' =>
+            ⟨hs'.1, hfire _ s' (hsp.2.1.trans (setBool_spec _ _ hsp.1).2) hsp.2.2.1
+              (setBool_true _ (by rw [hsp.1.boolSz]; exact hsp.2.2.2)) hs'.2.1 hs'.2.2.1 hs'.2.2.2⟩
+        · rename_i hnb
+          have hb : (internSt st (st.affs[pai]!.add st.affs[qai]!)).2.isBool[
+              (internSt st (st.affs[pai]!.add st.affs[qai]!)).1]! = true := by
+            simpa using hnb
+          exact (hj54 _ _ hI hsp.2.2.2).mono fun s' hs' =>
+            ⟨hs'.1, hfire _ s' hsp.2.1 hsp.2.2.1 hb hs'.2.1 hs'.2.2.1 hs'.2.2.2⟩
+      · rename_i hSc
+        refine (hj48 _ _ _ _ _ _ h).mono fun s' hs' => ⟨hs', fun hR => ?_⟩
+        exfalso
+        obtain ⟨pi, qi, hidx, hp, hq, hbp, hbq, hsh⟩ := hR
+        rw [hidx] at hpa hqa
+        dsimp only at hpa hqa
+        simp only [hbp, hbq, ↓reduceIte] at hpa hqa
+        cases hpa
+        cases hqa
+        rw [(hi.intern_sound p _ hp).2, (hi.intern_sound q _ hq).2] at hSc
+        simp [add_c_zero hsh.1 hsh.2.1, terms_isEmpty_false hsh.2.2.2.2] at hSc
+    · rename_i hcase
+      refine (hj48 _ _ _ _ _ _ h).mono fun s' hs' => ⟨hs', fun hR => ?_⟩
+      exfalso
+      obtain ⟨pi, qi, hidx, hp, hq, hbp, hbq, hsh⟩ := hR
+      apply hcase pi qi
+      · simp only [hidx, hbp, ↓reduceIte]
+      · simp only [hidx, hbq, ↓reduceIte]
+  · rename_i hcond
+    refine (hj40 _ _ _ _ _ _ h).mono fun s' hs' => ⟨hs', fun hR => ?_⟩
+    exfalso
+    obtain ⟨pi, qi, hidx, hp, hq, hbp, hbq, hsh⟩ := hR
+    rw [hidx] at hcond
+    dsimp only at hcond
+    rw [(hi.intern_sound p _ hp).2, (hi.intern_sound q _ hq).2] at hcond
+    simp [hsh.1, hsh.2.1, terms_isEmpty_false hsh.2.2.1, terms_isEmpty_false hsh.2.2.2.1] at hcond
+
+end R3fire
+
+/-! ### `jp37`: the rule-3 loop with firing, then the tail -/
+
+theorem forIn_range_witness {σ : Type} (P Q : σ → Prop) (n : Nat) (init : σ)
+    (f : Nat → σ → Id (ForInStep σ)) (hinit : P init)
+    (hpres : ∀ i, i < n → ∀ s, P s → YP P (f i s).run)
+    (hq : ∀ i, i < n → ∀ s s', P s → Q s → (f i s).run = .yield s' → Q s')
+    (i0 : Nat) (hi0 : i0 < n) (hfire : ∀ s s', P s → (f i0 s).run = .yield s' → Q s') :
+    Q (forIn (m := Id) [:n] init f).run := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  have hmem : ∀ i, i ∈ List.range' [:n].start [:n].size [:n].step → i < n := by
+    intro i hi
+    obtain ⟨k, hk, rfl⟩ := List.mem_range'.mp hi
+    simp [Std.Legacy.Range.size] at hk ⊢
+    omega
+  have hi0' : i0 ∈ List.range' [:n].start [:n].size [:n].step :=
+    List.mem_range'.mpr ⟨i0, by simp [Std.Legacy.Range.size]; omega, by simp⟩
+  exact forIn_list_witness P Q _ init f hinit (fun x hx s hs => hpres x (hmem x hx) s hs)
+    (fun x hx => hq x (hmem x hx)) i0 hi0' hfire
+
+/-- Premise of rule 3 on the step input. -/
+def R3Prem (st : BuildState) (p q : Affine) : Prop :=
+  StHasPair st p q ∧ StHasBool st p ∧ StHasBool st q ∧ R3Shape p q
+
+theorem R3Prem.mono {st st' : BuildState} {p q : Affine} (h : R3Prem st p q) (hm : BSMono st st') :
+    R3Prem st' p q :=
+  ⟨h.1.mono hm, h.2.1.mono hm, h.2.2.1.mono hm, h.2.2.2⟩
+
+/-- Post-condition of the segments before (and including) rule 3. -/
+def PostB (zwo : LeMap) (st : BuildState) (le : LeMap) (ch : Bool) (o : StepOut) : Prop :=
+  PostA zwo st le ch o ∧ ∀ p q, R3Prem st p q → R3Concl o.2.2.2.1 o.2.2.2.2.1 p q
+
+theorem PostB.pre {zwo : LeMap} {st st' : BuildState} {le le' : LeMap} {ch ch' : Bool}
+    {o : StepOut} (h : SR st le zwo ch st' le' zwo ch') (hp : PostB zwo st' le' ch' o) :
+    PostB zwo st le ch o :=
+  ⟨⟨SR.trans h hp.1.1, hp.1.2⟩, fun p q hpq => hp.2 p q (hpq.mono h.mono)⟩
+
+theorem getElem!_of_mem_toList {α : Type} [Inhabited α] {a : Array α} {x : α}
+    (h : x ∈ a.toList) : ∃ i, i < a.size ∧ a[i]! = x := by
+  obtain ⟨i, hi, he⟩ := List.getElem_of_mem h
+  have hi' : i < a.size := by simpa using hi
+  refine ⟨i, hi', ?_⟩
+  rw [show a[i]! = a[i]'hi' from by simp [getElem!_def, Array.getElem?_eq_getElem hi']]
+  simpa using he
+
+theorem jp37_spec (one : Affine) (pbc pzl : Nat) (zwo le : LeMap) (st : BuildState) (ch : Bool)
+    (h : Good st le zwo) : PostB zwo st le ch (BIS.jp37 one pbc pzl zwo le () st ch).run := by
+  unfold BIS.jp37
+  try zjp
+  refine id_run_bind_of
+    (R := fun s => L3 st le zwo ch s ∧ ∀ p q, R3Prem st p q → R3Concl s.1 s.2.1 p q)
+    (Q := PostB zwo st le ch) ?_ ?_
+  · refine ⟨forIn_range_inv (L3 st le zwo ch) _ (st, le, ch) (BIS.body39 one) (L3.self h)
+      (fun i _ s hs => (body39_spec one i s one one hs).value.1), fun p q hpq => ?_⟩
+    obtain ⟨⟨ai, bi, hai, hbi, hmem⟩, ⟨pid, hpid, hpb⟩, ⟨qid, hqid, hqb⟩, hsh⟩ := hpq
+    rw [hai] at hpid
+    rw [hbi] at hqid
+    cases hpid
+    cases hqid
+    obtain ⟨i0, hi0, hget⟩ := getElem!_of_mem_toList hmem
+    refine forIn_range_witness (L3 st le zwo ch) (fun s => R3Concl s.1 s.2.1 p q) _ _
+      (BIS.body39 one) (L3.self h)
+      (fun i _ s hs => (body39_spec one i s p q hs).mono fun _ h' => h'.1)
+      (fun i _ s s' hs hQ hrun => ?_) i0 hi0 (fun s s' hs hrun => ?_)
+    · obtain ⟨st', le', ch'⟩ := s
+      obtain ⟨s'', he, hs''⟩ := body39_spec one i (st', le', ch') p q (L3.self hs.1.good)
+      rw [hrun] at he
+      cases he
+      exact hQ.mono hs''.1.1.mono hs''.1.1.leM
+    · obtain ⟨st', le', ch'⟩ := s
+      obtain ⟨s'', he, hs''⟩ := body39_spec one i0 (st', le', ch') p q hs
+      rw [hrun] at he
+      cases he
+      refine hs''.2 ⟨ai, bi, ?_, hs.1.mono.intern p ai hai, hs.1.mono.intern q bi hbi,
+        hs.1.mono.bools ai hpb, hs.1.mono.bools bi hqb, hsh⟩
+      rw [hs.2.2 i0 hi0]
+      exact hget
+  · intro s hs
+    obtain ⟨st', le', ch'⟩ := s
+    have hc := cont38_spec pbc pzl zwo (st', le', ch') hs.1.1.good
+    exact ⟨⟨SR.trans hs.1.1 hc.1, hc.2⟩, fun p q hpq => (hs.2 p q hpq).mono hc.1.mono hc.1.leM⟩
+
+/-! ### `newPairs` recording, `sortPairs`, and rule 2c -/
+
+/-- Invariant of `(st, changed)` loops (fixed `leEdges` / `zwoCols`). -/
+def LP2 (st0 : BuildState) (le zwo : LeMap) (ch0 : Bool) (s : BuildState × Bool) : Prop :=
+  SR st0 le zwo ch0 s.1 le zwo s.2
+
+/-- Invariant of `(leEdges, changed)` loops (fixed state / `zwoCols`). -/
+def LPL (st0 : BuildState) (le0 zwo : LeMap) (ch0 : Bool) (st : BuildState) (s : LeMap × Bool) :
+    Prop :=
+  SR st0 le0 zwo ch0 st s.1 zwo s.2
+
+section Seg2
+variable {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool}
+
+theorem body64_spec {le : LeMap} (x : Affine × Affine) (s : BuildState × Bool)
+    (h : LP2 st0 le zwo ch0 s) : LP2 st0 le zwo ch0 (BIS.body64 x s).run.value := by
+  obtain ⟨a, b⟩ := x
+  obtain ⟨st, ch⟩ := s
+  unfold BIS.body64
+  try zjp
+  exact SR.trans h (SR.recordPair ch h.good a b)
+
+theorem cont63_spec {le : LeMap} (j : Unit → BuildState → Bool → Id StepOut)
+    (hj : ∀ st ch, Good st le zwo → PostB zwo st le ch (j () st ch).run)
+    (s : BuildState × Bool) (h : LP2 st0 le zwo ch0 s) :
+    PostB zwo st0 le ch0 (BIS.cont63 j s).run := by
+  obtain ⟨st, ch⟩ := s
+  unfold BIS.cont63
+  try zjp
+  have h2 := SR.trans h (SR.sortPairs ch h.good)
+  exact PostB.pre h2 (hj _ _ h2.good)
+
+end Seg2
+
+theorem cont32_spec (one : Affine) (pbc pzl : Nat) (zwo : LeMap)
+    (newPairs : Array (Affine × Affine)) (s : BuildState × LeMap × Bool) (h : Good s.1 s.2.1 zwo) :
+    PostB zwo s.1 s.2.1 s.2.2 (BIS.cont32 one pbc pzl zwo newPairs s).run := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.cont32
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j37
+  have hj37 : ∀ st' ch', Good st' le zwo → PostB zwo st' le ch' (j37 () st' ch').run :=
+    fun st' ch' hg => jp37_spec one pbc pzl zwo le st' ch' hg
+  clear_value j37
+  split <;> try zjp
+  · refine id_run_bind_of (R := LP2 st le zwo ch) (Q := PostB zwo st le ch) ?_ ?_
+    · exact forIn_array_inv (LP2 st le zwo ch) newPairs (st, ch) BIS.body64 (SR.refl ch h)
+        (fun x _ s hs => body64_spec x s hs)
+    · intro s hs
+      exact cont63_spec j37 hj37 s hs
+  · exact PostB.pre (SR.refl ch h) (hj37 st ch h)
+
+section Seg2c
+variable {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool}
+
+theorem body36_spec (bid : Nat) (st : BuildState) (hbid : bid < st.affs.size)
+    (x : Nat × Nat) (s : LeMap × Bool) (h : LPL st0 le0 zwo ch0 st s) :
+    LPL st0 le0 zwo ch0 st (BIS.body36 bid st x s).run.value := by
+  obtain ⟨k, v⟩ := x
+  obtain ⟨l, c⟩ := s
+  unfold BIS.body36
+  try zjp
+  split <;> try zjp
+  · exact SR.trans h (SR.leEdge c h.good _ bid hbid)
+  · exact h
+
+theorem jp34_spec (le : LeMap) (bAff : Affine) (bid : Nat) (st : BuildState) (ch : Bool)
+    (h : LP st0 le0 zwo ch0 (st, le, ch)) (hbid : bid < st.affs.size) :
+    LP st0 le0 zwo ch0 (BIS.jp34 le bAff bid () st ch).run.value := by
+  unfold BIS.jp34
+  try zjp
+  refine id_run_bind_of (R := LPL st0 le0 zwo ch0 st)
+    (Q := fun r : ForInStep (BuildState × LeMap × Bool) => LP st0 le0 zwo ch0 r.value) ?_ ?_
+  · exact forIn_array_inv _ _ (le, ch) (BIS.body36 bid st) h
+      (fun x _ s hs => body36_spec bid st hbid x s hs)
+  · intro s hs
+    obtain ⟨l, c⟩ := s
+    exact hs
+
+theorem body33_spec (one : Affine) (qi : Nat) (s : BuildState × LeMap × Bool)
+    (h : LP st0 le0 zwo ch0 s) : LP st0 le0 zwo ch0 (BIS.body33 one qi s).run.value := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.body33
+  try zjp
+  generalize (if (st.affs[qi]!.c == GOLDILOCKS_P_MINUS_1) = true then one.add st.affs[qi]!
+    else one.sub st.affs[qi]!) = bAff
+  have branch : (h' : LP st0 le0 zwo ch0 (st, le, ch)) → LP st0 le0 zwo ch0
+      (have __do_jp := BIS.jp34 le bAff (internSt st bAff).1
+       if (!(internSt st bAff).2.isBool[(internSt st bAff).1]!) = true then
+         __do_jp () { (internSt st bAff).2 with
+           isBool := (internSt st bAff).2.isBool.set! (internSt st bAff).1 true } true
+       else __do_jp () (internSt st bAff).2 ch : Id (ForInStep (BuildState × LeMap × Bool))).run.value := by
+    intro h'
+    have hI := SR.trans h' (SR.intern ch h'.good bAff)
+    have hsp := internSt_spec st bAff h'.good.bs
+    dsimp only
+    split
+    · exact jp34_spec le bAff _ _ _ (SR.trans hI (SR.setBool ch hI.good _)) hsp.2.2.2
+    · exact jp34_spec le bAff _ _ _ hI hsp.2.2.2
+  split <;> try zjp
+  · exact h
+  · split <;> try zjp
+    · split <;> try zjp
+      · exact h
+      · split <;> try zjp
+        · exact branch h
+        · exact h
+    · split <;> try zjp
+      · exact h
+      · split <;> try zjp
+        · exact branch h
+        · exact h
+
+end Seg2c
+
+section Seg2b
+variable {st0 : BuildState} {le0 zwo : LeMap} {ch0 : Bool}
+
+theorem cont30_spec (one : Affine) (pbc pzl : Nat) (zwo : LeMap) (st : BuildState) (le : LeMap)
+    (ch : Bool) (newPairs : Array (Affine × Affine)) (cs : Std.HashSet.Raw Nat) (hcs : cs.WF)
+    (h : Good st le zwo) :
+    PostB zwo st le ch (BIS.cont30 one pbc pzl zwo st le ch newPairs cs).run := by
+  unfold BIS.cont30
+  try zjp
+  refine id_run_bind_of (R := LP st le zwo ch) (Q := PostB zwo st le ch) ?_ ?_
+  · exact forIn_hashSet_inv (LP st le zwo ch) cs hcs (st, le, ch) (BIS.body33 one) (SR.refl ch h)
+      (fun x _ s hs => body33_spec one x s hs)
+  · intro s hs
+    obtain ⟨st', le', ch'⟩ := s
+    exact PostB.pre hs (cont32_spec one pbc pzl zwo newPairs (st', le', ch') hs.good)
+
+theorem body31_spec (st : BuildState) (x : Nat × Nat) (cs : Std.HashSet.Raw Nat) (h : cs.WF) :
+    (BIS.body31 st x cs).run.value.WF := by
+  obtain ⟨pi, qi⟩ := x
+  unfold BIS.body31
+  try zjp
+  split
+  · exact h.insert
+  · exact h
+
+theorem cont28_spec (one : Affine) (pbc pzl : Nat) (zwo : LeMap) (st : BuildState) (le : LeMap)
+    (ch : Bool) (newPairs : Array (Affine × Affine)) (h : Good st le zwo) :
+    PostB zwo st le ch (BIS.cont28 one pbc pzl zwo st le ch newPairs).run := by
+  unfold BIS.cont28
+  try zjp
+  refine id_run_bind_of (R := fun cs : Std.HashSet.Raw Nat => cs.WF) (Q := PostB zwo st le ch) ?_ ?_
+  · exact forIn_array_inv (fun cs : Std.HashSet.Raw Nat => cs.WF) _ _ (BIS.body31 st)
+      rawSetEmpty_wf (fun x _ cs hcs => body31_spec st x cs hcs)
+  · intro cs hcs
+    exact cont30_spec one pbc pzl zwo st le ch newPairs cs hcs h
+
+theorem cont26_spec (one : Affine) (pbc pzl : Nat) (zwo : LeMap) (st : BuildState) (le : LeMap)
+    (ch : Bool) (newPairs : Array (Affine × Affine)) (zwv : LeMap) (h : Good st le zwo) :
+    PostB zwo st le ch (BIS.cont26 one pbc pzl zwo st le ch newPairs zwv).run := by
+  unfold BIS.cont26
+  try zjp
+  exact id_run_bind_of (R := fun _ => True) (Q := PostB zwo st le ch) trivial
+    (fun np _ => cont28_spec one pbc pzl zwo st le ch np h)
+
+theorem cont24_spec (one : Affine) (pbc pzl : Nat) (zwo : LeMap) (st : BuildState) (le : LeMap)
+    (ch : Bool) (newPairs : Array (Affine × Affine)) (h : Good st le zwo) :
+    PostB zwo st le ch (BIS.cont24 one pbc pzl zwo st le ch newPairs).run := by
+  unfold BIS.cont24
+  try zjp
+  exact id_run_bind_of (R := fun _ => True) (Q := PostB zwo st le ch) trivial
+    (fun zwv _ => cont26_spec one pbc pzl zwo st le ch newPairs zwv h)
+
+theorem cont14_spec (one : Affine) (pbc pzl : Nat) (zwo : LeMap)
+    (newPairs : Array (Affine × Affine)) (s : BuildState × LeMap × Bool) (h : Good s.1 s.2.1 zwo) :
+    PostB zwo s.1 s.2.1 s.2.2 (BIS.cont14 one pbc pzl zwo newPairs s).run := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.cont14
+  try zjp
+  exact id_run_bind_of (R := fun _ => True) (Q := PostB zwo st le ch) trivial
+    (fun np _ => cont24_spec one pbc pzl zwo st le ch np h)
+
+theorem body23_spec (sid : Nat) (st : BuildState) (hsid : sid < st.affs.size) (c : Nat)
+    (s : LeMap × Bool) (h : LPL st0 le0 zwo ch0 st s) :
+    LPL st0 le0 zwo ch0 st (BIS.body23 sid st c s).run.value := by
+  obtain ⟨l, ch⟩ := s
+  unfold BIS.body23
+  try zjp
+  split <;> try zjp
+  · rename_i cid _
+    split
+    · exact SR.trans h (SR.addEdgeLe ch h.good cid sid hsid)
+    · exact h
+  · exact h
+
+theorem jp21_spec (negCols : Array Nat) (sid : Nat) (st : BuildState) (le : LeMap) (ch : Bool)
+    (h : LP st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    LP st0 le0 zwo ch0 (BIS.jp21 negCols sid st () le ch).run.value := by
+  unfold BIS.jp21
+  try zjp
+  refine id_run_bind_of (R := LPL st0 le0 zwo ch0 st)
+    (Q := fun r : ForInStep (BuildState × LeMap × Bool) => LP st0 le0 zwo ch0 r.value) ?_ ?_
+  · exact forIn_array_inv _ _ (le, ch) (BIS.body23 sid st) h
+      (fun x _ s hs => body23_spec sid st hsid x s hs)
+  · intro s hs
+    obtain ⟨l, c⟩ := s
+    exact hs
+
+theorem jp20_spec (le : LeMap) (negCols : Array Nat) (sid bid : Nat) (st : BuildState) (ch : Bool)
+    (h : LP st0 le0 zwo ch0 (st, le, ch)) (hsid : sid < st.affs.size) :
+    LP st0 le0 zwo ch0 (BIS.jp20 le negCols sid bid () st ch).run.value := by
+  unfold BIS.jp20
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j21
+  have hj21 : ∀ l c, LP st0 le0 zwo ch0 (st, l, c) → LP st0 le0 zwo ch0 (j21 () l c).run.value :=
+    fun l c hl => jp21_spec negCols sid st l c hl hsid
+  clear_value j21
+  split
+  · exact hj21 _ _ (SR.trans h (SR.addEdgeLe ch h.good bid sid hsid))
+  · exact hj21 _ _ h
+
+theorem cont18_spec (cand : Affine) (st : BuildState) (le : LeMap) (ch : Bool)
+    (ps : Option Nat × Array Nat × Bool) (h : LP st0 le0 zwo ch0 (st, le, ch)) :
+    LP st0 le0 zwo ch0 (BIS.cont18 cand st le ch ps).run.value := by
+  obtain ⟨pos, negCols, ok⟩ := ps
+  unfold BIS.cont18
+  try zjpk
+  split <;> try zjpk
+  · split <;> try zjpk
+    · rename_i s
+      split <;> try zjpk
+      · rename_i sid heq
+        have hso := (Prod.mk.inj heq).1
+        have hsid : sid < st.affs.size := by
+          split at hso
+          · rename_i id hid
+            split at hso
+            · cases hso
+              exact (h.good.bs.intern_sound _ _ hid).1
+            · cases hso
+          · cases hso
+        have hI := SR.trans h (SR.intern ch h.good ((Affine.mainCur s).sub cand))
+        have hsid1 := internSt_bd h.good.bs ((Affine.mainCur s).sub cand) hsid
+        extract_lets -underBinder +onlyGivenNames j20
+        have hj20 : ∀ s' c, LP st0 le0 zwo ch0 (s', le, c) → sid < s'.affs.size →
+            LP st0 le0 zwo ch0 (j20 () s' c).run.value :=
+          fun s' c hs hb => jp20_spec le negCols sid _ s' c hs hb
+        clear_value j20
+        split
+        · exact hj20 _ _ (SR.trans hI (SR.setBool ch hI.good _)) hsid1
+        · exact hj20 _ _ hI hsid1
+      · exact h
+    · exact h
+  · exact h
+
+theorem body17_spec (one : Affine) (cand : Affine) (s : BuildState × LeMap × Bool)
+    (h : LP st0 le0 zwo ch0 s) : LP st0 le0 zwo ch0 (BIS.body17 one cand s).run.value := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.body17
+  try zjp
+  split <;> try zjp
+  · have hI := SR.trans h (SR.intern ch h.good (one.sub cand))
+    split
+    · exact SR.trans hI (SR.setBool ch hI.good _)
+    · exact hI
+  · split <;> try zjp
+    · exact id_run_bind_of (R := fun _ => True)
+        (Q := fun r : ForInStep (BuildState × LeMap × Bool) => LP st0 le0 zwo ch0 r.value) trivial
+        (fun ps _ => cont18_spec cand st le ch ps h)
+    · exact h
+
+theorem body15_spec (one : Affine) (lz : Affine) (s : BuildState × LeMap × Bool)
+    (h : LP st0 le0 zwo ch0 s) : LP st0 le0 zwo ch0 (BIS.body15 one lz s).run.value := by
+  obtain ⟨st, le, ch⟩ := s
+  unfold BIS.body15
+  try zjp
+  refine id_run_bind_of (R := LP st0 le0 zwo ch0)
+    (Q := fun r : ForInStep (BuildState × LeMap × Bool) => LP st0 le0 zwo ch0 r.value) ?_ ?_
+  · exact forIn_array_inv _ _ (st, le, ch) (BIS.body17 one) h
+      (fun x _ s hs => body17_spec one x s hs)
+  · intro s hs
+    obtain ⟨st', le', ch'⟩ := s
+    exact hs
+
+end Seg2b
+
+theorem cont10_spec (linearZeros : Array Affine) (one : Affine) (le : LeMap) (pbc : Nat)
+    (st : BuildState) (pzl : Nat) (zwo : LeMap) (ch : Bool) (newPairs : Array (Affine × Affine))
+    (h : Good st le zwo) :
+    PostB zwo st le ch (BIS.cont10 linearZeros one le pbc st pzl zwo ch newPairs).run := by
+  unfold BIS.cont10
+  try zjp
+  refine id_run_bind_of (R := LP st le zwo ch) (Q := PostB zwo st le ch) ?_ ?_
+  · exact forIn_array_inv _ linearZeros (st, le, ch) (BIS.body15 one) (SR.refl ch h)
+      (fun x _ s hs => body15_spec one x s hs)
+  · intro s hs
+    obtain ⟨st', le', ch'⟩ := s
+    exact PostB.pre hs (cont14_spec one pbc pzl zwo newPairs (st', le', ch') hs.good)
+
+theorem cont4_spec (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine)
+    (one : Affine) (le : LeMap) (pbc : Nat) (st : BuildState) (pzl : Nat)
+    (s : LeMap × Bool) (h : Good st le s.1) :
+    PostB s.1 st le s.2 (BIS.cont4 tripleZeros linearZeros one le pbc st pzl s).run := by
+  obtain ⟨zwo, ch⟩ := s
+  unfold BIS.cont4
+  try zjp
+  exact id_run_bind_of (R := fun _ => True) (Q := PostB zwo st le ch) trivial
+    (fun np _ => cont10_spec linearZeros one le pbc st pzl zwo ch np h)
+
+/-! ## Section 5: `zwoCols` direct loop and transitive closure -/
+
+/-- Transitively closed `zwoCols`. -/
+def ZwoClosed (m : LeMap) : Prop := ∀ s p c, MapHas m s p → MapHas m p c → MapHas m s c
+
+/-- Step relation of the `(entry, updated)` inner closure loops. -/
+def EStep (a b : Std.HashSet.Raw Nat × Bool) : Prop :=
+  b.1.WF ∧ (∀ v, a.1.contains v = true → b.1.contains v = true) ∧
+    (b.2 = false → a.2 = false ∧ ∀ v, b.1.contains v = true → a.1.contains v = true)
+
+theorem EStep.refl {a : Std.HashSet.Raw Nat × Bool} (h : a.1.WF) : EStep a a :=
+  ⟨h, fun _ hv => hv, fun hu => ⟨hu, fun _ hv => hv⟩⟩
+
+theorem EStep.trans {a b c : Std.HashSet.Raw Nat × Bool} (hab : EStep a b) (hbc : EStep b c) :
+    EStep a c :=
+  ⟨hbc.1, fun v hv => hbc.2.1 v (hab.2.1 v hv), fun hu =>
+    let ⟨hb, hcb⟩ := hbc.2.2 hu
+    let ⟨ha, hba⟩ := hab.2.2 hb
+    ⟨ha, fun v hv => hba v (hcb v hv)⟩⟩
+
+theorem getD_of_getElem? {m : LeMap} (hm : MapSetWF m) {s : Nat} {ps : Std.HashSet.Raw Nat}
+    (h : m[s]? = some ps) : m.getD s rawSetEmpty = ps := by
+  rw [Std.HashMap.Raw.getD_eq_getD_getElem? hm.1, h]
+  rfl
+
+theorem mapHas_getElem? {m : LeMap} (hm : MapSetWF m) {s p : Nat} (h : MapHas m s p) :
+    ∃ ps, m[s]? = some ps ∧ ps.contains p = true := by
+  unfold MapHas at h
+  rw [Std.HashMap.Raw.getD_eq_getD_getElem? hm.1] at h
+  cases hs : m[s]? with
+  | none =>
+    rw [hs] at h
+    have h' : (rawSetEmpty : Std.HashSet.Raw Nat).contains p = true := h
+    rw [rawSetEmpty_contains] at h'
+    cases h'
+  | some ps =>
+    rw [hs] at h
+    exact ⟨ps, rfl, h⟩
+
+theorem mapInsert_has_self {m : LeMap} (hm : MapSetWF m) (u : Nat) (S : Std.HashSet.Raw Nat)
+    (b : Nat) : MapHas (m.insert u S) u b ↔ S.contains b = true := by
+  rw [mapInsert_has hm]
+  simp
+
+theorem forIn_list_all {α σ : Type} (P : σ → Prop) (Q : α → σ → Prop) (L : List α) (init : σ)
+    (f : α → σ → Id (ForInStep σ)) (hinit : P init)
+    (hpres : ∀ x ∈ L, ∀ s, P s → YP P (f x s).run)
+    (hq : ∀ x ∈ L, ∀ y ∈ L, ∀ s s', P s → Q y s → (f x s).run = .yield s' → Q y s')
+    (hfire : ∀ x ∈ L, ∀ s s', P s → (f x s).run = .yield s' → Q x s') :
+    P (forIn (m := Id) L init f).run ∧ ∀ x ∈ L, Q x (forIn (m := Id) L init f).run :=
+  ⟨forIn_list_inv P L init f hinit (fun x hx s hs => (hpres x hx s hs).value), fun y hy =>
+    forIn_list_witness P (Q y) L init f hinit (fun x hx s hs => hpres x hx s hs)
+      (fun x hx s s' hs hQ hrun => hq x hx y hy s s' hs hQ hrun) y hy
+      (fun s s' hs hrun => hfire y hy s s' hs hrun)⟩
+
+theorem forIn_array_all {α σ : Type} (P : σ → Prop) (Q : α → σ → Prop) (xs : Array α) (init : σ)
+    (f : α → σ → Id (ForInStep σ)) (hinit : P init)
+    (hpres : ∀ x ∈ xs.toList, ∀ s, P s → YP P (f x s).run)
+    (hq : ∀ x ∈ xs.toList, ∀ y ∈ xs.toList, ∀ s s', P s → Q y s → (f x s).run = .yield s' → Q y s')
+    (hfire : ∀ x ∈ xs.toList, ∀ s s', P s → (f x s).run = .yield s' → Q x s') :
+    P (forIn (m := Id) xs init f).run ∧ ∀ x ∈ xs.toList, Q x (forIn (m := Id) xs init f).run := by
+  rw [← Array.forIn_toList]
+  exact forIn_list_all P Q xs.toList init f hinit hpres hq hfire
+
+theorem forIn_hashSet_all {σ : Type} (P : σ → Prop) (Q : Nat → σ → Prop) (m : Std.HashSet.Raw Nat)
+    (hm : m.WF) (init : σ) (f : Nat → σ → Id (ForInStep σ)) (hinit : P init)
+    (hpres : ∀ x s, P s → YP P (f x s).run)
+    (hq : ∀ x y s s', P s → Q y s → (f x s).run = .yield s' → Q y s')
+    (hfire : ∀ x s s', P s → (f x s).run = .yield s' → Q x s') :
+    P (forIn (m := Id) m init f).run ∧
+      ∀ x, m.contains x = true → Q x (forIn (m := Id) m init f).run := by
+  rw [Std.HashSet.Raw.forIn_eq_forIn_toList hm]
+  have h := forIn_list_all P Q m.toList init f hinit (fun x _ s hs => hpres x s hs)
+    (fun x _ y _ s s' hs hQ hrun => hq x y s s' hs hQ hrun) (fun x _ s s' hs hrun => hfire x s s' hs hrun)
+  refine ⟨h.1, fun x hx => h.2 x ?_⟩
+  exact (Std.HashSet.Raw.mem_toList hm).mpr (Std.HashSet.Raw.contains_iff_mem.mp hx)
+
+theorem body9_spec (gc : Nat) (a : Std.HashSet.Raw Nat × Bool) (ha : a.1.WF) :
+    YP (fun b => EStep a b ∧ b.1.contains gc = true) (BIS.body9 gc a).run := by
+  obtain ⟨e, u⟩ := a
+  unfold BIS.body9
+  try zjp
+  split
+  · refine YP.yield ⟨⟨ha.insert, fun v hv => ?_, fun hu => by cases hu⟩, ?_⟩
+    · rw [Std.HashSet.Raw.contains_insert ha]
+      simp [hv]
+    · rw [Std.HashSet.Raw.contains_insert ha]
+      simp
+  · rename_i hc
+    exact YP.yield ⟨EStep.refl ha, by simpa using hc⟩
+
+theorem body7_spec (Z : LeMap) (hZ : MapSetWF Z) (p : Nat) (a : Std.HashSet.Raw Nat × Bool)
+    (ha : a.1.WF) :
+    YP (fun b => EStep a b ∧ ∀ c, MapHas Z p c → b.1.contains c = true) (BIS.body7 Z p a).run := by
+  obtain ⟨e, u⟩ := a
+  unfold BIS.body7
+  try zjp
+  split <;> try zjp
+  · rename_i gcs hg
+    have hgD := getD_of_getElem? hZ hg
+    have hgw : gcs.WF := hgD ▸ hZ.2 p
+    refine id_run_bind_of
+      (R := fun b => EStep (e, u) b ∧ ∀ c, gcs.contains c = true → b.1.contains c = true)
+      (Q := YP (fun b => EStep (e, u) b ∧ ∀ c, MapHas Z p c → b.1.contains c = true)) ?_ ?_
+    · exact forIn_hashSet_all (EStep (e, u)) (fun c b => b.1.contains c = true) gcs hgw (e, u)
+        BIS.body9 (EStep.refl ha)
+        (fun x s hs => (body9_spec x s hs.1).mono fun b hb => hs.trans hb.1)
+        (fun x y s s' hs hy hrun => by
+          obtain ⟨b, he, hb⟩ := body9_spec x s hs.1
+          rw [hrun] at he
+          cases he
+          exact hb.1.2.1 y hy)
+        (fun x s s' hs hrun => by
+          obtain ⟨b, he, hb⟩ := body9_spec x s hs.1
+          rw [hrun] at he
+          cases he
+          exact hb.2)
+    · intro b hb
+      obtain ⟨e', u'⟩ := b
+      exact YP.yield ⟨hb.1, fun c hc => hb.2 c (by unfold MapHas at hc; rwa [hgD] at hc)⟩
+  · rename_i hn
+    refine YP.yield ⟨EStep.refl ha, fun c hc => ?_⟩
+    exfalso
+    obtain ⟨ps, hps, _⟩ := mapHas_getElem? hZ hc
+    exact hn ps hps
+
+theorem body5_spec (x : Nat × Std.HashSet.Raw Nat) (hx : x.2.WF) (Z : LeMap) (ch : Bool)
+    (hZ : MapSetWF Z) :
+    YP (fun r : LeMap × Bool => MapSetWF r.1 ∧ MapMono Z r.1 ∧ (r.2 = false → ch = false ∧ r.1 = Z) ∧
+      ∀ p c, x.2.contains p = true → MapHas Z p c → MapHas r.1 x.1 c) (BIS.body5 x (Z, ch)).run := by
+  obtain ⟨s, ps⟩ := x
+  unfold BIS.body5
+  try zjp
+  refine id_run_bind_of
+    (R := fun b => EStep (Z.getD s rawSetEmpty, false) b ∧
+      ∀ p, ps.contains p = true → ∀ c, MapHas Z p c → b.1.contains c = true)
+    (Q := YP (fun r : LeMap × Bool => MapSetWF r.1 ∧ MapMono Z r.1 ∧
+      (r.2 = false → ch = false ∧ r.1 = Z) ∧
+      ∀ p c, ps.contains p = true → MapHas Z p c → MapHas r.1 s c)) ?_ ?_
+  · exact forIn_hashSet_all (EStep (Z.getD s rawSetEmpty, false))
+      (fun p b => ∀ c, MapHas Z p c → b.1.contains c = true) ps hx _ (BIS.body7 Z)
+      (EStep.refl (hZ.2 s))
+      (fun x b hb => (body7_spec Z hZ x b hb.1).mono fun b' hb' => hb.trans hb'.1)
+      (fun x y b b' hb hy hrun => by
+        obtain ⟨b'', he, h''⟩ := body7_spec Z hZ x b hb.1
+        rw [hrun] at he
+        cases he
+        exact fun c hc => h''.1.2.1 c (hy c hc))
+      (fun x b b' hb hrun => by
+        obtain ⟨b'', he, h''⟩ := body7_spec Z hZ x b hb.1
+        rw [hrun] at he
+        cases he
+        exact h''.2)
+  · intro b hb
+    obtain ⟨e, u⟩ := b
+    try zjp
+    split
+    · exact YP.yield ⟨mapInsert_wf hZ s hb.1.1, mapInsert_mono hZ s (fun v hv => hb.1.2.1 v hv),
+        fun h => (by cases h), fun p c hp hc => (mapInsert_has_self hZ s e c).mpr (hb.2 p hp c hc)⟩
+    · rename_i hu
+      have hu' : u = false := by simpa using hu
+      exact YP.yield ⟨hZ, MapMono.refl Z, fun hc => ⟨hc, rfl⟩,
+        fun p c hp hc => (hb.1.2.2 hu').2 c (hb.2 p hp c hc)⟩
+
+/-- Post-condition of the closure segment (`cont2`), relative to the post-direct-loop map. -/
+def Post2 (Z1 : LeMap) (st : BuildState) (le : LeMap) (ch : Bool) (o : StepOut) : Prop :=
+  OutSR st le Z1 ch o ∧ (∀ s p c, MapHas Z1 s p → MapHas Z1 p c → MapHas o.2.2.2.2.2 s c) ∧
+    (o.1 = false → ZwoClosed o.2.2.2.2.2) ∧
+    (∀ p q, R3Prem st p q → R3Concl o.2.2.2.1 o.2.2.2.2.1 p q)
+
+theorem mem_toArray_wf {Z : LeMap} (hZ : MapSetWF Z) {x : Nat × Std.HashSet.Raw Nat}
+    (hx : x ∈ Z.toArray.toList) : Z[x.1]? = some x.2 := by
+  obtain ⟨s, ps⟩ := x
+  exact (Std.HashMap.Raw.mem_toArray_iff_getElem?_eq_some hZ.1).mp (Array.mem_toList_iff.mp hx)
+
+theorem cont2_spec (tz : Array (Nat × Nat × Nat)) (lz : Array Affine) (one : Affine) (le : LeMap)
+    (pbc : Nat) (st : BuildState) (pzl : Nat) (ch : Bool) (Z1 : LeMap) (h : Good st le Z1) :
+    Post2 Z1 st le ch (BIS.cont2 tz lz one le pbc st pzl ch Z1).run := by
+  unfold BIS.cont2
+  try zjp
+  refine id_run_bind_of
+    (R := fun r : LeMap × Bool => MapSetWF r.1 ∧ MapMono Z1 r.1 ∧
+      (r.2 = false → ch = false ∧ r.1 = Z1) ∧
+      (∀ s p c, MapHas Z1 s p → MapHas Z1 p c → MapHas r.1 s c) ∧ (r.2 = false → ZwoClosed Z1))
+    (Q := Post2 Z1 st le ch) ?_ ?_
+  · have hall := forIn_array_all
+      (fun r : LeMap × Bool => MapSetWF r.1 ∧ MapMono Z1 r.1 ∧ (r.2 = false → ch = false ∧ r.1 = Z1))
+      (fun x r => (∀ p c, x.2.contains p = true → MapHas Z1 p c → MapHas r.1 x.1 c) ∧
+        (r.2 = false → ∀ p c, x.2.contains p = true → MapHas Z1 p c → MapHas Z1 x.1 c))
+      Z1.toArray (Z1, ch) BIS.body5 ⟨h.zwoWF, MapMono.refl Z1, fun hc => ⟨hc, rfl⟩⟩
+      (fun x hx r hr => by
+        obtain ⟨Z, c⟩ := r
+        have hxw : x.2.WF := getD_of_getElem? h.zwoWF (mem_toArray_wf h.zwoWF hx) ▸ h.zwoWF.2 x.1
+        exact (body5_spec x hxw Z c hr.1).mono fun r' h' =>
+          ⟨h'.1, hr.2.1.trans h'.2.1, fun hc =>
+            let ⟨hc0, hZ⟩ := h'.2.2.1 hc
+            ⟨(hr.2.2 hc0).1, hZ.trans (hr.2.2 hc0).2⟩⟩)
+      (fun x hx y _ r r' hr hy hrun => by
+        obtain ⟨Z, c⟩ := r
+        have hxw : x.2.WF := getD_of_getElem? h.zwoWF (mem_toArray_wf h.zwoWF hx) ▸ h.zwoWF.2 x.1
+        obtain ⟨r'', he, h''⟩ := body5_spec x hxw Z c hr.1
+        rw [hrun] at he
+        cases he
+        exact ⟨fun p c' hp hc => h''.2.1 _ _ (hy.1 p c' hp hc),
+          fun hc => hy.2 (h''.2.2.1 hc).1⟩)
+      (fun x hx r r' hr hrun => by
+        obtain ⟨Z, c⟩ := r
+        have hxw : x.2.WF := getD_of_getElem? h.zwoWF (mem_toArray_wf h.zwoWF hx) ▸ h.zwoWF.2 x.1
+        obtain ⟨r'', he, h''⟩ := body5_spec x hxw Z c hr.1
+        rw [hrun] at he
+        cases he
+        refine ⟨fun p c' hp hc => h''.2.2.2 p c' hp (hr.2.1 p c' hc), fun hc p c' hp hpc => ?_⟩
+        obtain ⟨hc0, hZ⟩ := h''.2.2.1 hc
+        have hZ1 : Z = Z1 := (hr.2.2 hc0).2
+        have := h''.2.2.2 p c' hp (hZ1 ▸ hpc)
+        rw [hZ, hZ1] at this
+        exact this)
+    refine ⟨hall.1.1, hall.1.2.1, hall.1.2.2, fun s p c hsp hpc => ?_, fun hc s p c hsp hpc => ?_⟩
+    · obtain ⟨ps, hps, hpin⟩ := mapHas_getElem? h.zwoWF hsp
+      have hmem : (s, ps) ∈ Z1.toArray.toList :=
+        Array.mem_toList_iff.mpr ((Std.HashMap.Raw.mem_toArray_iff_getElem?_eq_some h.zwoWF.1).mpr hps)
+      exact (hall.2 (s, ps) hmem).1 p c hpin hpc
+    · obtain ⟨ps, hps, hpin⟩ := mapHas_getElem? h.zwoWF hsp
+      have hmem : (s, ps) ∈ Z1.toArray.toList :=
+        Array.mem_toList_iff.mpr ((Std.HashMap.Raw.mem_toArray_iff_getElem?_eq_some h.zwoWF.1).mpr hps)
+      exact (hall.2 (s, ps) hmem).2 hc p c hpin hpc
+  · intro r hr
+    obtain ⟨Z, ch'⟩ := r
+    have hg : Good st le Z := ⟨h.bs, h.leWF, h.leBd, hr.1⟩
+    have hsr : SR st le Z1 ch st le Z ch' :=
+      ⟨hg, BSMono.refl st, MapMono.refl le, hr.2.1, fun hc' => ⟨(hr.2.2.1 hc').1, NoFact.refl st⟩⟩
+    have fin : ∀ o : StepOut, PostB Z st le ch' o → Post2 Z1 st le ch o := by
+      intro o hc
+      refine ⟨SR.trans hsr hc.1.1, fun s p c h1 h2 => ?_, fun ho => ?_, hc.2⟩
+      · rw [hc.1.2]
+        exact hr.2.2.2.1 s p c h1 h2
+      · have hch' : ch' = false := (hc.1.1.nf ho).1
+        have hZ : Z = Z1 := (hr.2.2.1 hch').2
+        rw [hc.1.2, hZ]
+        exact hr.2.2.2.2 hch'
+    exact fin _ (cont4_spec tz lz one le pbc st pzl (Z, ch') hg)
+
+/-- Post-condition of `jp1` (direct loop onward), relative to its input. -/
+def Post1 (st : BuildState) (le zwo : LeMap) (ch : Bool) (o : StepOut) : Prop :=
+  OutSR st le zwo ch o ∧
+    (∀ a b s c, StHasPair st a b → isOneMinusVar? a = some s → isSingleVar? b = some c →
+      MapHas o.2.2.2.2.2 s c) ∧
+    (∀ s p c, MapHas zwo s p → MapHas zwo p c → MapHas o.2.2.2.2.2 s c) ∧
+    (o.1 = false → ZwoClosed o.2.2.2.2.2) ∧
+    (∀ p q, R3Prem st p q → R3Concl o.2.2.2.1 o.2.2.2.2.1 p q)
+
+theorem Post1.pre {st st' : BuildState} {le zwo : LeMap} {ch ch' : Bool} {o : StepOut}
+    (h : SR st le zwo ch st' le zwo ch') (hp : Post1 st' le zwo ch' o) : Post1 st le zwo ch o :=
+  ⟨SR.trans h hp.1, fun a b s c hab => hp.2.1 a b s c (hab.mono h.mono), hp.2.2.1, hp.2.2.2.1,
+    fun p q hpq => hp.2.2.2.2 p q (hpq.mono h.mono)⟩
+
+theorem body3_spec (st : BuildState) (x : Nat × Nat) (Z : LeMap) (hZ : MapSetWF Z) :
+    YP (fun Z' => MapSetWF Z' ∧ MapMono Z Z' ∧ ∀ s c, isOneMinusVar? st.affs[x.1]! = some s →
+      isSingleVar? st.affs[x.2]! = some c → MapHas Z' s c) (BIS.body3 st x Z).run := by
+  obtain ⟨pi, qi⟩ := x
+  unfold BIS.body3
+  try zjp
+  split <;> try zjp
+  · rename_i s col h1 h2
+    split
+    · refine YP.yield ⟨addEdge_wf hZ s col, addEdge_mono hZ s col, fun s' c' h1' h2' => ?_⟩
+      rw [h1] at h1'
+      rw [h2] at h2'
+      cases h1'
+      cases h2'
+      exact addEdge_self hZ s col
+    · rename_i hc
+      refine YP.yield ⟨hZ, MapMono.refl Z, fun s' c' h1' h2' => ?_⟩
+      rw [h1] at h1'
+      rw [h2] at h2'
+      cases h1'
+      cases h2'
+      unfold MapHas
+      simpa using hc
+  · rename_i hn
+    exact YP.yield ⟨hZ, MapMono.refl Z, fun s' c' h1' h2' => absurd (hn s' c' h1' h2') id⟩
+
+theorem jp1_spec (tz : Array (Nat × Nat × Nat)) (lz : Array Affine) (one : Affine) (le zwo : LeMap)
+    (pbc : Nat) (st : BuildState) (pzl : Nat) (ch : Bool) (h : Good st le zwo) :
+    Post1 st le zwo ch (BIS.jp1 tz lz one le zwo pbc () st pzl ch).run := by
+  unfold BIS.jp1
+  try zjp
+  refine id_run_bind_of
+    (R := fun Z => MapSetWF Z ∧ MapMono zwo Z ∧ ∀ a b s c, StHasPair st a b →
+      isOneMinusVar? a = some s → isSingleVar? b = some c → MapHas Z s c)
+    (Q := Post1 st le zwo ch) ?_ ?_
+  · have hall := forIn_array_all (fun Z => MapSetWF Z ∧ MapMono zwo Z)
+      (fun x Z => ∀ s c, isOneMinusVar? st.affs[x.1]! = some s →
+        isSingleVar? st.affs[x.2]! = some c → MapHas Z s c)
+      st.prodPairs zwo (BIS.body3 st) ⟨h.zwoWF, MapMono.refl zwo⟩
+      (fun x _ Z hZ => (body3_spec st x Z hZ.1).mono fun Z' h' => ⟨h'.1, hZ.2.trans h'.2.1⟩)
+      (fun x _ y _ Z Z' hZ hy hrun => by
+        obtain ⟨Z'', he, h''⟩ := body3_spec st x Z hZ.1
+        rw [hrun] at he
+        cases he
+        exact fun s c h1 h2 => h''.2.1 _ _ (hy s c h1 h2))
+      (fun x _ Z Z' hZ hrun => by
+        obtain ⟨Z'', he, h''⟩ := body3_spec st x Z hZ.1
+        rw [hrun] at he
+        cases he
+        exact h''.2.2)
+    refine ⟨hall.1.1, hall.1.2, fun a b s c hab h1 h2 => ?_⟩
+    obtain ⟨ai, bi, hai, hbi, hmem⟩ := hab
+    have hx := hall.2 (ai, bi) hmem s c
+    dsimp only at hx
+    rw [(h.bs.intern_sound a ai hai).2, (h.bs.intern_sound b bi hbi).2] at hx
+    exact hx h1 h2
+  · intro Z hZ
+    have hg : Good st le Z := ⟨h.bs, h.leWF, h.leBd, hZ.1⟩
+    have hc := cont2_spec tz lz one le pbc st pzl ch Z hg
+    have hsr : SR st le zwo ch st le Z ch :=
+      ⟨hg, BSMono.refl st, MapMono.refl le, hZ.2.1, fun hc' => ⟨hc', NoFact.refl st⟩⟩
+    exact ⟨SR.trans hsr hc.1, fun a b s c hab h1 h2 => hc.1.zwoM s c (hZ.2.2 a b s c hab h1 h2),
+      fun s p c h1 h2 => hc.2.1 s p c (hZ.2.1 s p h1) (hZ.2.1 p c h2), hc.2.2.1, hc.2.2.2⟩
+
+/-! ## Section 6: rule 0b, the top level, and the fixpoint -/
+
+section Seg0b
+variable {st0 : BuildState} {le zwo : LeMap} {ch0 : Bool}
+
+theorem body71_spec (da : Affine) (s : BuildState × Bool) (h : LP2 st0 le zwo ch0 s) :
+    LP2 st0 le zwo ch0 (BIS.body71 da s).run.value := by
+  obtain ⟨st, ch⟩ := s
+  unfold BIS.body71
+  try zjp
+  have hI := SR.trans h (SR.intern ch h.good da)
+  split
+  · exact SR.trans hI (SR.setBool ch hI.good _)
+  · exact hI
+
+theorem body73_spec (x : Affine × Affine) (s : BuildState × Bool) (h : LP2 st0 le zwo ch0 s) :
+    LP2 st0 le zwo ch0 (BIS.body73 x s).run.value := by
+  obtain ⟨a, b⟩ := x
+  obtain ⟨st, ch⟩ := s
+  unfold BIS.body73
+  try zjp
+  exact SR.trans h (SR.recordPair ch h.good a b)
+
+theorem cont70_spec (j1 : Unit → BuildState → Nat → Bool → Id StepOut)
+    (hj1 : ∀ st' pzl' ch', Good st' le zwo → Post1 st' le zwo ch' (j1 () st' pzl' ch').run)
+    (pzl : Nat) (s : BuildState × Bool) (h : LP2 st0 le zwo ch0 s) :
+    Post1 st0 le zwo ch0 (BIS.cont70 j1 pzl s).run := by
+  obtain ⟨st, ch⟩ := s
+  unfold BIS.cont70
+  try zjp
+  exact Post1.pre h (hj1 _ _ _ h.good)
+
+theorem cont72_spec (j67 : Unit → BuildState → Bool → Id StepOut)
+    (hj67 : ∀ st' ch', Good st' le zwo → Post1 st' le zwo ch' (j67 () st' ch').run)
+    (s : BuildState × Bool) (h : LP2 st0 le zwo ch0 s) :
+    Post1 st0 le zwo ch0 (BIS.cont72 j67 s).run := by
+  obtain ⟨st, ch⟩ := s
+  unfold BIS.cont72
+  try zjp
+  exact Post1.pre h (hj67 _ _ h.good)
+
+end Seg0b
+
+theorem cont68_spec {le zwo : LeMap} (j1 : Unit → BuildState → Nat → Bool → Id StepOut)
+    (hj1 : ∀ st' pzl' ch', Good st' le zwo → Post1 st' le zwo ch' (j1 () st' pzl' ch').run)
+    (pzl : Nat) (st : BuildState) (ch : Bool) (db : Array Affine) (h : Good st le zwo) :
+    Post1 st le zwo ch (BIS.cont68 j1 pzl st ch db).run := by
+  unfold BIS.cont68
+  try zjp
+  refine id_run_bind_of (R := LP2 st le zwo ch) (Q := Post1 st le zwo ch) ?_ ?_
+  · exact forIn_array_inv _ db (st, ch) BIS.body71 (SR.refl ch h) (fun x _ s hs => body71_spec x s hs)
+  · intro s hs
+    exact cont70_spec j1 hj1 pzl s hs
+
+theorem jp67_spec {le zwo : LeMap} (bal : Nat) (j1 : Unit → BuildState → Nat → Bool → Id StepOut)
+    (hj1 : ∀ st' pzl' ch', Good st' le zwo → Post1 st' le zwo ch' (j1 () st' pzl' ch').run)
+    (pzl : Nat) (st : BuildState) (ch : Bool) (h : Good st le zwo) :
+    Post1 st le zwo ch (BIS.jp67 bal j1 pzl () st ch).run := by
+  unfold BIS.jp67
+  try zjp
+  exact id_run_bind_of (R := fun _ => True) (Q := Post1 st le zwo ch) trivial
+    (fun db _ => cont68_spec j1 hj1 pzl st ch db h)
+
+theorem cont65_spec {le zwo : LeMap} (bal : Nat) (st : BuildState) (ch : Bool)
+    (j1 : Unit → BuildState → Nat → Bool → Id StepOut)
+    (hj1 : ∀ st' pzl' ch', Good st' le zwo → Post1 st' le zwo ch' (j1 () st' pzl' ch').run)
+    (pzl : Nat) (dp : Array (Affine × Affine)) (h : Good st le zwo) :
+    Post1 st le zwo ch (BIS.cont65 bal st ch j1 pzl dp).run := by
+  unfold BIS.cont65
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j67
+  have hj67 : ∀ st' ch', Good st' le zwo → Post1 st' le zwo ch' (j67 () st' ch').run :=
+    fun st' ch' hg => jp67_spec bal j1 hj1 pzl st' ch' hg
+  clear_value j67
+  split <;> try zjp
+  · refine id_run_bind_of (R := LP2 st le zwo ch) (Q := Post1 st le zwo ch) ?_ ?_
+    · exact forIn_array_inv _ dp (st, ch) BIS.body73 (SR.refl ch h)
+        (fun x _ s hs => body73_spec x s hs)
+    · intro s hs
+      exact cont72_spec j67 hj67 s hs
+  · exact hj67 st ch h
+
+theorem jp0_spec (ao : Option Nat) (bpl bal : Nat) (tz : Array (Nat × Nat × Nat))
+    (lz : Array Affine) (one : Affine) (le zwo : LeMap) (pzl : Nat) (st : BuildState) (pbc : Nat)
+    (ch : Bool) (h : Good st le zwo) :
+    Post1 st le zwo ch (BIS.jp0 ao bpl bal tz lz one le zwo pzl () st pbc ch).run := by
+  unfold BIS.jp0
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j1
+  have hj1 : ∀ st' pzl' ch', Good st' le zwo → Post1 st' le zwo ch' (j1 () st' pzl' ch').run :=
+    fun st' pzl' ch' hg => jp1_spec tz lz one le zwo pbc st' pzl' ch' hg
+  clear_value j1
+  split <;> try zjp
+  · exact id_run_bind_of (R := fun _ => True) (Q := Post1 st le zwo ch) trivial
+      (fun dp _ => cont65_spec bal st ch j1 hj1 _ dp h)
+  · exact hj1 st pzl ch h
+
+/-- **One `buildInnerStep`.** `SR` from the input to the output, plus every firing fact. -/
+theorem buildInnerStep_post (ao : Option Nat) (bpl bal zf : Nat) (tz : Array (Nat × Nat × Nat))
+    (lz : Array Affine) (isFirst : Bool) (pzl pbc : Nat) (st : BuildState) (le zwo : LeMap)
+    (h : Good st le zwo) :
+    Post1 st le zwo false (buildInnerStep ao bpl bal zf tz lz isFirst pzl pbc st le zwo) := by
+  unfold buildInnerStep
+  try zjp
+  extract_lets -underBinder +onlyGivenNames j0
+  have hj0 : ∀ st' pbc' ch', Good st' le zwo → Post1 st' le zwo ch' (j0 () st' pbc' ch').run :=
+    fun st' pbc' ch' hg => jp0_spec ao bpl bal tz lz _ le zwo pzl st' pbc' ch' hg
+  clear_value j0
+  split <;> try zjp
+  · have hd := SR.frame false h (discoverZeroVarsFixpoint_frame bpl lz zf st false)
+    split
+    · have hd' := SR.trans hd (SR.toTrue false hd.good)
+      exact Post1.pre hd' (hj0 _ _ _ hd'.good)
+    · exact Post1.pre hd (hj0 _ _ _ hd.good)
+  · exact Post1.pre (SR.refl false h) (hj0 _ _ _ h)
+
+/-- `buildInnerFixpoint` preserves `Good` and is monotone. -/
+theorem buildInnerFixpoint_good (ao : Option Nat) (bpl bal zf : Nat)
+    (tz : Array (Nat × Nat × Nat)) (lz : Array Affine) :
+    ∀ (fuel : Nat) (isFirst : Bool) (pzl pbc : Nat) (st : BuildState) (le zwo : LeMap),
+      Good st le zwo →
+      Good (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).1
+          (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).2.1
+          (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).2.2 ∧
+        BSMono st (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).1 ∧
+        MapMono le (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).2.1 ∧
+        MapMono zwo (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).2.2
+  | 0, _, _, _, st, le, zwo, h => ⟨h, BSMono.refl st, MapMono.refl le, MapMono.refl zwo⟩
+  | fuel + 1, isFirst, pzl, pbc, st, le, zwo, h => by
+    unfold buildInnerFixpoint
+    have hs := (buildInnerStep_post ao bpl bal zf tz lz isFirst pzl pbc st le zwo h).1
+    generalize buildInnerStep ao bpl bal zf tz lz isFirst pzl pbc st le zwo = o at hs ⊢
+    obtain ⟨ch, pzl', pbc', st', le', zwo'⟩ := o
+    dsimp only at hs ⊢
+    split
+    · have ih := buildInnerFixpoint_good ao bpl bal zf tz lz fuel false pzl' pbc' st' le' zwo' hs.good
+      exact ⟨ih.1, hs.mono.trans ih.2.1, hs.leM.trans ih.2.2.1, hs.zwoM.trans ih.2.2.2⟩
+    · exact ⟨hs.good, hs.mono, hs.leM, hs.zwoM⟩
+
+/-- **`buildInnerFixpoint` reach**: well-formedness and monotonicity of the `BuildState`. -/
+theorem buildInnerFixpoint_reach (ao : Option Nat) (bpl bal zf : Nat)
+    (tz : Array (Nat × Nat × Nat)) (lz : Array Affine) (fuel : Nat) (isFirst : Bool)
+    (pzl pbc : Nat) (st : BuildState) (le zwo : LeMap) (hi : BSInv st) (hle : MapSetWF le)
+    (hbd : MapBd le st.affs.size) (hzwo : MapSetWF zwo) :
+    BSInv (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).1 ∧
+      BSMono st (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo).1 :=
+  let h := buildInnerFixpoint_good ao bpl bal zf tz lz fuel isFirst pzl pbc st le zwo
+    ⟨hi, hle, hbd, hzwo⟩
+  ⟨h.1.bs, h.2.1⟩
+
+/-- `buildInnerFixpoint` reach from empty `leEdges` / `zwoCols` (how `buildInner` calls it). -/
+theorem buildInnerFixpoint_reach_empty (ao : Option Nat) (bpl bal zf : Nat)
+    (tz : Array (Nat × Nat × Nat)) (lz : Array Affine) (fuel : Nat) (isFirst : Bool)
+    (pzl pbc : Nat) (st : BuildState) (hi : BSInv st) :
+    BSInv (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st rawMapEmpty rawMapEmpty).1 ∧
+      BSMono st
+        (buildInnerFixpoint ao bpl bal zf tz lz fuel isFirst pzl pbc st rawMapEmpty rawMapEmpty).1 :=
+  buildInnerFixpoint_reach ao bpl bal zf tz lz fuel isFirst pzl pbc st rawMapEmpty rawMapEmpty hi
+    mapSetWF_empty (mapBd_empty _) mapSetWF_empty
+
+/-! ## Axiom fences -/
+
+section DerivedAxiomFences
+
+/-- info: 'Ix.Cert.ProgramBridge.DynamicMemsegCert.buildInnerStep_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms buildInnerStep_post
+
+/-- info: 'Ix.Cert.ProgramBridge.DynamicMemsegCert.buildInnerFixpoint_reach' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms buildInnerFixpoint_reach
+
+/-- info: 'Ix.Cert.ProgramBridge.DynamicMemsegCert.buildInnerFixpoint_reach_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms buildInnerFixpoint_reach_empty
+
+end DerivedAxiomFences
+
+end Ix.Cert.ProgramBridge.DynamicMemsegCert
