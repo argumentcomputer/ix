@@ -1487,6 +1487,7 @@ theorem verifyBytes_immortal_sound {cfg : Recheck.Config} {envBytes : ByteArray}
     have henv : inp.env.root = c.env := eq_of_beq henv_b
     have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rw [Recheck.decodeEnvAt_defaultLimits] at hdec
     rcases verifyProgramRc_immortal_sound hpol hprog with
       ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
         hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ |
@@ -1629,6 +1630,7 @@ theorem verifyBytes_zeroRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
     have henv : inp.env.root = c.env := eq_of_beq henv_b
     have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rw [Recheck.decodeEnvAt_defaultLimits] at hdec
     rcases verifyProgramRc_zeroRc_sound hpol hprog with
       ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrunC, hrun, hfront,
         hrcPol, hcheckMap, hahead, hnatParams, hty, htyOk, hparams, hhash, -, hcov, hsem⟩ |
@@ -1767,6 +1769,7 @@ theorem verifyBytes_plainRc_sound {cfg : Recheck.Config} {envBytes : ByteArray}
     have henv : inp.env.root = c.env := eq_of_beq henv_b
     have hrole : inp.env.bindingAddress = c.roleTable := eq_of_beq hrole_b
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rw [Recheck.decodeEnvAt_defaultLimits] at hdec
     rcases verifyProgramRc_plainRc_sound hpol hprog with
       ⟨cert, a, rootId, root, sig, ty, hwf, hhead, rfl, hrun, hfront, hahead,
         hnatParams, hty, hparams, hhash, -, hcov, hsem⟩ |

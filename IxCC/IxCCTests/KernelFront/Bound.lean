@@ -129,6 +129,35 @@ def run (a : Assert) : IO (List String) := do
       s!"enum: Recheck.run refused the hostile certificate, but not by checkCanonical: {e.render}"
   expect a (!Recheck.checkCanonicalRelevance cfg k hostile.table hostile.relevance)
     "enum: Stage A accepted the hostile annotation"
+  -- the decoder's caps follow the kernel limits (`Recheck.decodeCaps`): the wire defaults at the
+  -- default limits, never lowered, raised with the limits, and bounded by the ceilings
+  let dflt := Src.KernelFront.defaultLimits
+  let mib := 1024 * 1024
+  expect a (Recheck.decodeCaps dflt == (16 * mib, 16384, mib))
+    "decode caps: the default limits do not give the wire decoder's defaults"
+  let lowered := { dflt with maxTotalBytes := 1, maxRecords := 1, maxBlobs := 1, maxRecordBytes := 1 }
+  expect a (Recheck.decodeCaps lowered == Recheck.decodeCaps dflt)
+    "decode caps: lowered limits lowered the decoder's caps"
+  let raised := { dflt with maxTotalBytes := 64 * mib, maxRecords := 65536, maxBlobs := 65536 }
+  expect a (Recheck.decodeCaps raised == (64 * mib, 65536, mib))
+    "decode caps: raised limits did not raise the decoder's caps"
+  let huge := { dflt with maxTotalBytes := 1 <<< 40, maxRecords := 1 <<< 40, maxRecordBytes := 1 <<< 40 }
+  expect a (Recheck.decodeCaps huge ==
+      (Recheck.maxDecodeTotalBytes, Recheck.maxDecodeEntries, Recheck.maxDecodeObjectBytes))
+    "decode caps: limits past the ceilings raised the decoder's caps past them"
+  -- must reject: an envelope over 16 MiB, at limits nobody raised
+  let big := bs ++ ByteArray.mk (Array.replicate (16 * mib) 0)
+  let overBudget : Except String Env → Bool := fun
+    | .error m => (m.splitOn "byte budget").length > 1
+    | .ok _ => false
+  expect a (overBudget (Recheck.decodeEnvAt big dflt))
+    "decode caps: an envelope over 16 MiB passed the byte budget at the default limits"
+  expect a (!overBudget (Recheck.decodeEnvAt big raised))
+    "decode caps: raised limits did not raise the byte budget"
+  expect a (match Recheck.ingress big json with
+      | .error e => e.stage == .ingress && e.code == "decode"
+      | .ok _ => false)
+    "decode caps: ingress at the default limits did not refuse an envelope over 16 MiB at decode"
   -- a two-constructor enumeration is the base's `Bool`
   let (_, two) := addEnum base 2
   expect a two.existing "bool: a two-constructor enumeration is not the base's Bool block"
@@ -175,7 +204,8 @@ def run (a : Assert) : IO (List String) := do
     s!"list: the kernel front end refused a list over the enumeration with its recursor: {errText lk}"
   return [s!"bound builder: the base ({base.consts.size} records) rewritten and accepted; enum-{n} on it \
     accepted ({env.consts.size} records), honest object returns constructor 1, Stage A accepts it; hostile \
-    certificate refused (relevance-S1, Stage A); Bool control; refusals: no recursor (kernel, declined), \
+    certificate refused (relevance-S1, Stage A); decoder caps follow the limits within the ceilings, \
+    an envelope over 16 MiB refused at the default limits; Bool control; refusals: no recursor (kernel, declined), \
     ill-typed (kernel, declined: type mismatch), axiom (kernel, declined); tree and list recursors accepted"]
 
 end IxCCTests.KernelFront.Bound

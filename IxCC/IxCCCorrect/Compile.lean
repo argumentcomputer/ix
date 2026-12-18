@@ -158,7 +158,7 @@ def CompiledAs (claim : Compile.Claim) (envBytes : ByteArray)
     (X : Recheck.Config → Src.Program → Prop) : Prop :=
   ∃ (inp : Recheck.Input) (cfg : Recheck.Config),
     Compile.ingressAs envBytes claim.target claim.options.name claim.options.kernelLimits = .ok inp ∧
-    Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
+    Recheck.decodeEnvAt envBytes claim.options.kernelLimits = .ok inp.env ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = some claim.roleTable ∧
     Src.KernelFront.accept inp.env claim.options.kernelLimits = .ok inp.kernel.acc ∧
@@ -352,9 +352,10 @@ theorem compiledAs_of_stages {envBytes : ByteArray} {target : Ixon.Address}
   obtain ⟨ht, ho, henv, hrt, -, hexe, -, -, x, hx, hbytes, harity, hresult⟩ :=
     Compile.build_spec hbuild
   obtain ⟨hdec, -, haccept, -, -, -⟩ := Compile.ingressAs_parts hing
-  refine ⟨ht, ho, hexe.symm, c.inp, c.cfg, ?_, hdec, henv.symm, ?_, ?_, ?_, hcfg,
+  refine ⟨ht, ho, hexe.symm, c.inp, c.cfg, ?_, ?_, henv.symm, ?_, ?_, ?_, hcfg,
     hX x hacc hx hbytes harity hresult⟩
   · rw [ht, ho]; exact hing
+  · rw [ho]; exact hdec
   · rw [hrt]; exact hrole
   · rw [ho]; exact haccept
   · rw [ht]; exact htarget
@@ -396,7 +397,7 @@ theorem compile_admits {envBytes : ByteArray} {target : Ixon.Address} {opts : Co
     (henv : claim.env = out.claim.env) (hrole : claim.roleTable = out.claim.roleTable)
     (hlimits : claim.kernelLimits = out.claim.options.kernelLimits) :
     ∃ acc : Src.KernelFront.Accepted,
-      (∃ env, Ixon.V3.decodeAnonymousEnv envBytes = .ok env ∧ env.root = claim.env ∧
+      (∃ env, Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env ∧ env.root = claim.env ∧
         env.bindingAddress = some claim.roleTable ∧
         Src.KernelFront.accept env claim.kernelLimits = .ok acc) ∧
       (keyOf acc claim.target ≠ none → Admits claim envBytes acc) := by
@@ -405,8 +406,10 @@ theorem compile_admits {envBytes : ByteArray} {target : Ixon.Address} {opts : Co
   have hbind' : inp.env.bindingAddress = some claim.roleTable := by rw [hrole]; exact hbind
   have hacc' : Src.KernelFront.accept inp.env claim.kernelLimits = .ok inp.kernel.acc := by
     rw [hlimits]; exact hacc
-  exact ⟨inp.kernel.acc, ⟨inp.env, hdec, hroot', hbind', hacc'⟩,
-    fun hkey => admits_of_accept ⟨inp.env, hdec, hroot', hbind', hacc', hkey⟩⟩
+  have hdec' : Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok inp.env := by
+    rw [hlimits]; exact hdec
+  exact ⟨inp.kernel.acc, ⟨inp.env, hdec', hroot', hbind', hacc'⟩,
+    fun hkey => admits_of_accept ⟨inp.env, hdec', hroot', hbind', hacc', hkey⟩⟩
 
 /-- **The digest of the returned file is the digest `Claim.Binds` reads from any
 packaging of it.** If `file` is the returned executable with a trailer attached

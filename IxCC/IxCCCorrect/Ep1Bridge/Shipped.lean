@@ -135,7 +135,7 @@ The type of the theorem argument is linked to the actual ABI by `verify`. -/
 def verifyClosures (pins : Pins) (bin thm : ByteArray)
     (limits theoremLimits : Admission.Limits) : Option Inputs := do
   guard (Ixon.Address.blake3Pure thm = pins.theoremDigest)
-  let env ← (Ixon.V3.decodeAnonymousEnv bin).toOption
+  let env ← (Recheck.decodeEnvAt bin limits).toOption
   guard (env.root = pins.env)
   let r ← (readEnv env limits).toOption
   let envT ← (decodeTheorem theoremLimits thm).toOption
@@ -149,7 +149,7 @@ theorem verifyClosures_sound {pins : Pins} {bin thm : ByteArray}
     {limits theoremLimits : Admission.Limits} {i : Inputs}
     (h : verifyClosures pins bin thm limits theoremLimits = some i) :
     Ixon.Address.blake3Pure thm = pins.theoremDigest ∧
-    (∃ env, Ixon.V3.decodeAnonymousEnv bin = .ok env ∧ env.root = pins.env ∧
+    (∃ env, Recheck.decodeEnvAt bin limits = .ok env ∧ env.root = pins.env ∧
       readEnv env limits = .ok i.r) ∧
     (∃ env acc, decodeTheorem theoremLimits thm = .ok env ∧
       Src.KernelFront.accept env theoremLimits = .ok acc ∧ i.t = EnvReading.ofAccepted acc) ∧

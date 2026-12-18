@@ -88,7 +88,9 @@ instance : Coe Src.KernelFront.Accepted EnvReading := ⟨EnvReading.ofAccepted�
 
 /-- **The committed environment is read, and what is read has a model** (owner-approved: `Admits`
 by reading and model). `envBytes` decodes (every constant and blob under its address, the root the
-canonical Merkle root of the constants: `Ixon.V3.decodeAnonymousEnv`), has the claim's root and role
+canonical Merkle root of the constants: `Ixon.V3.decodeAnonymousEnv`, its caps raised to the claim's
+limits and bounded, `Recheck.decodeEnvAt`; at the default limits the wire decoder's own caps,
+`Recheck.decodeEnvAt_defaultLimits`), has the claim's root and role
 table, and IxCK's reader, without type checking (`readEnv`: the kernel entry's byte admission, role
 table, prelude, decode and reader, and the install half of its fold), reads it at the claim's limits
 to `r`; `r.kenv` has a model in every set theory (`HasModel`). The claim's target resolves: the
@@ -96,7 +98,7 @@ reader keys a constant at it (owner-approved P4). IxCK's acceptance gives it
 (`IxCCCorrect.AdmitsKernel.admits_of_accept`, from the kernel's model-existence theorem); an IxVM
 `checkEnv` certificate of the source is to give it without IxCK in the argument. -/
 def Admits.{u} (claim : Claim) (envBytes : ByteArray) (r : EnvReading) : Prop :=
-  ∃ env, Ixon.V3.decodeAnonymousEnv envBytes = .ok env ∧
+  ∃ env, Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env ∧
     env.root = claim.env ∧
     env.bindingAddress = some claim.roleTable ∧
     readEnv env claim.kernelLimits = .ok r ∧

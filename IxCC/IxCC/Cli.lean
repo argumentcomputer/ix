@@ -1105,13 +1105,10 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool) :
     ExceptT Err IO (Input × Nat × Nat × ByteArray) := do
   let env ← lift fun _ =>
-    -- Raise wire-decoder caps when the caller explicitly raises kernel limits (e.g. >16 MiB
-    -- closures), while keeping at least the wire defaults so lowered limits reach
-    -- `KernelFront.accept` and exit with status 6 (`kernel-limit.*`).
-    (Ixon.V3.decodeAnonymousEnv bytes
-      (max (16 * 1024 * 1024) limits.maxTotalBytes)
-      (max 16384 (max limits.maxRecords limits.maxBlobs))
-      (max (1024 * 1024) limits.maxRecordBytes)).mapError fun m =>
+    -- `Recheck.decodeEnvAt`: the wire decoder's caps raised to explicitly raised kernel limits
+    -- (e.g. >16 MiB closures) and never lowered, so lowered limits reach `KernelFront.accept`
+    -- and exit with status 6 (`kernel-limit.*`).
+    (Recheck.decodeEnvAt bytes limits).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
   let chosen ← lift fun _ =>
     (Src.AutoHints.resolveRoots env roots).mapError fun m =>
@@ -1900,7 +1897,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   let some closure := o.closure | failure .usage (cliErr "cli.args" "no closure")
   let (bytes, tRead) ← phase .usage (timed (readBin closure))
   let env ← phase .declined (lift fun _ =>
-    (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m })
+    (Recheck.decodeEnvAt bytes limits).mapError fun m => { stage := .ingress, code := "decode", message := m })
   let chosen ← phase .usage (lift fun _ =>
     (Src.AutoHints.resolveRoots env o.roots).mapError fun m => cliErr "cli.root" m)
   let #[(target, name)] := chosen | return none

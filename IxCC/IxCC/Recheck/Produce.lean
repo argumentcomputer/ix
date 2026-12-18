@@ -96,7 +96,37 @@ table (`Src.KernelFront.runTableOf`). -/
 def modeCheckEqns (h : Src.Hints) : List (Src.KernelFront.KAddr × Src.KernelFront.KAddr) :=
   h.eqns.map fun (f, t) => (Src.KernelFront.kaddr f, Src.KernelFront.kaddr t)
 
-/-- **Ingress**: decode the envelope, choose the roots, the certified kernel's
+/-- The ceiling on the envelope bytes `decodeEnvAt` admits however far a caller raises
+`maxTotalBytes`, so the decoder's memory stays bounded. -/
+def maxDecodeTotalBytes : Nat := 256 * 1024 * 1024
+
+/-- The ceiling on the envelope's entries (records and blobs) `decodeEnvAt` admits. -/
+def maxDecodeEntries : Nat := 262144
+
+/-- The ceiling on one object's bytes `decodeEnvAt` admits. -/
+def maxDecodeObjectBytes : Nat := 16 * 1024 * 1024
+
+/-- The wire decoder's caps (total bytes, entries, bytes per object) under the kernel limits
+`limits`: the decoder's defaults (16 MiB, 16384 entries, 1 MiB per object) raised to the limits a
+caller raised, never lowered below those defaults, and never raised above the ceilings
+`maxDecodeTotalBytes`, `maxDecodeEntries` and `maxDecodeObjectBytes`. -/
+def decodeCaps (limits : Ix.Kernel.Admission.Limits) : Nat × Nat × Nat :=
+  (min maxDecodeTotalBytes (max (16 * 1024 * 1024) limits.maxTotalBytes),
+   min maxDecodeEntries (max 16384 (max limits.maxRecords limits.maxBlobs)),
+   min maxDecodeObjectBytes (max (1024 * 1024) limits.maxRecordBytes))
+
+/-- The envelope's decode under the kernel limits `limits`: `V3.decodeAnonymousEnv` at
+`decodeCaps limits`. So a closure over 16 MiB decodes when the caller raised `maxTotalBytes`,
+and a lowered limit is still the kernel's decline (`Src.KernelFront.accept`, code
+`kernel.limit.*`) rather than a decode error. At `Src.KernelFront.defaultLimits` this is the wire
+decoder at its defaults (`decodeEnvAt_defaultLimits`). -/
+def decodeEnvAt (bytes : ByteArray) (limits : Ix.Kernel.Admission.Limits) :
+    Except String V3.Env :=
+  V3.decodeAnonymousEnv bytes (decodeCaps limits).1 (decodeCaps limits).2.1
+    (decodeCaps limits).2.2
+
+/-- **Ingress**: decode the envelope (`decodeEnvAt` under `limits`), choose the roots, the
+certified kernel's
 acceptance of the whole environment (refused with the kernel's reason and
 classification, code `kernel`, or `kernelLimitCode` for a decline by a limit; only role-bound environments
 are accepted; the kernel runs under `limits`, IxCC's decoder caps by default), the records the
@@ -112,7 +142,7 @@ def ingressHints (bytes : ByteArray) (sidecar : Src.Hints) (roots : List String 
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
     Except Err Input := do
-  let env ← (V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m }
+  let env ← (decodeEnvAt bytes limits).mapError fun m => { stage := .ingress, code := "decode", message := m }
   let chosen ← selectRoots sidecar.roots roots
   if chosen.isEmpty then
     throw { stage := .ingress, code := "roots", message := "the sidecar names no root" }
@@ -153,7 +183,7 @@ def ingressAuto (bytes : ByteArray) (roots : List String := [])
     (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck)
     (extraProposals : Array Src.Proposal := #[]) :
     Except Err Input := do
-  let env ← (V3.decodeAnonymousEnv bytes).mapError fun m => { stage := .ingress, code := "decode", message := m }
+  let env ← (decodeEnvAt bytes limits).mapError fun m => { stage := .ingress, code := "decode", message := m }
   let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => { stage := .cli, code := "cli.root", message := m }
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }

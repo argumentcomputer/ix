@@ -706,7 +706,7 @@ theorem rc_neverWrong_of_groundShapeR {r : EnvReading} {rc : Recheck.RcReplay.Ar
 an environment with `claim.env` and `claim.roleTable`, and `readEnv` at
 `claim.kernelLimits` produces `r`. -/
 def ReadsClaim (claim : Claim) (envBytes : ByteArray) (r : EnvReading) : Prop :=
-  ∃ env, Ixon.V3.decodeAnonymousEnv envBytes = .ok env ∧
+  ∃ env, Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env ∧
     env.root = claim.env ∧
     env.bindingAddress = some claim.roleTable ∧
     readEnv env claim.kernelLimits = .ok r

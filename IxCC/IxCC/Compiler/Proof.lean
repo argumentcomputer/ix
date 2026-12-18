@@ -758,8 +758,21 @@ end IxCC.Compiler
 
 namespace IxCC.Recheck
 
+/-- At the front end's default limits, ingress decodes with the wire decoder's own default
+caps. -/
+theorem decodeEnvAt_defaultLimits (bytes : ByteArray) :
+    decodeEnvAt bytes Src.KernelFront.defaultLimits = Ixon.V3.decodeAnonymousEnv bytes :=
+  rfl
+
+/-- However far the kernel limits are raised, the decoder's caps stay within the ceilings. -/
+theorem decodeCaps_le (limits : Ix.Kernel.Admission.Limits) :
+    (decodeCaps limits).1 ≤ maxDecodeTotalBytes ∧ (decodeCaps limits).2.1 ≤ maxDecodeEntries ∧
+      (decodeCaps limits).2.2 ≤ maxDecodeObjectBytes :=
+  ⟨Nat.min_le_left _ _, Nat.min_le_left _ _, Nat.min_le_left _ _⟩
+
 /-- **What ingress established** (`Recheck.ingressHints`): the envelope decoded to
-`inp.env`; the certified kernel's tiered entry accepted the whole environment
+`inp.env` (`decodeEnvAt` under `limits`; the wire decoder's defaults at the default limits,
+`decodeEnvAt_defaultLimits`); the certified kernel's tiered entry accepted the whole environment
 (`Src.KernelFront.accept`, at the limits ingress ran with, the front end's batch limits
 `defaultLimits` unless a caller raised or lowered them: it ran on exactly the envelope's
 binding section, records and blobs, `accept_spec`; a limit only turns an acceptance into a
@@ -781,7 +794,7 @@ and the committed prelude. -/
 theorem ingressHints_parts {bytes : ByteArray} {rawHints : Src.Hints}
     {roots : List String} {limits : Ix.Kernel.Admission.Limits} {inp : Input}
     (h : ingressHints bytes rawHints roots limits = .ok inp) :
-    Ixon.V3.decodeAnonymousEnv bytes = .ok inp.env ∧
+    decodeEnvAt bytes limits = .ok inp.env ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
     Src.KernelFront.AcceptedFrom inp.env limits inp.kernel.acc ∧
     Ix.Kernel.Admission.checkBytesTieredUsing (Src.KernelFront.preludeSource inp.kernel.acc.pre)
@@ -799,7 +812,7 @@ theorem ingressHints_parts {bytes : ByteArray} {rawHints : Src.Hints}
         known := Src.Pinned.known
           { rawProg with known := { pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table } } } := by
   unfold ingressHints at h
-  cases henv : Ixon.V3.decodeAnonymousEnv bytes with
+  cases henv : decodeEnvAt bytes limits with
   | error e => simp [henv, bind, Except.bind, Except.mapError] at h
   | ok env =>
     rw [henv] at h
