@@ -59,7 +59,7 @@ theorem holeOwner_kid {ns : List (PosTree md)} {par : Nat → Nat} {b b' : Nat} 
 
 section Kid
 
-variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
+variable {O : RulesOps md} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
   {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 set_option maxHeartbeats 4000000 in
@@ -67,7 +67,7 @@ set_option maxHeartbeats 4000000 in
 any owner function that is the parent's below its stack and the parent on
 its group (`holeOwner_kid`: a kid's `holeOwner`; the parent's own
 constructor stack's owners). -/
-theorem admVal_kid {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) {ψ : LevelParam → Nat} {ρ : Nat → V} {xs : List V}
+theorem admVal_kid {R : NestCtorNf md → Prop} (H : DynCtxAt O mk mpC ctx R d ns) {ψ : LevelParam → Nat} {ρ : Nat → V} {xs : List V}
     {par : Nat → Nat} {b : Nat} (hb0 : 0 < b) (hbl : b ≤ ns.length) {u : (PosTree md)}
     (hub : ns.getD (b - 1) default = u)
     {G : Nat → Nat → V → V → Prop} {σ : Nat → V}

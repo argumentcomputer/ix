@@ -692,7 +692,29 @@ theorem nestCtx_params_scb {p : (BlockShape md)} {T rest : (Expr md)} {fvsP : Li
 
 /-- **The positivity stage's final state is scoped**: every constructor
 normal form the install's positivity check records is scoped over the
-block's parameters. -/
+block's parameters, under any operations whose whnf keeps terms scoped and
+free of loose bound variables. -/
+theorem checkBlockPositivity_nfScopedO {ops : CheckerOps md (CheckM md)} {env₁ : (Env md)}
+    (henv : EnvWF env₁)
+    (hwW : ∀ d e w, ops.whnf env₁ d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env₁ d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true)
+    {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
+    (h : checkBlockPositivity ops env₁ env₁.find? pp cvTas ctorsAs
+      = .ok (kinds, nfs, pos)) :
+    NfStScoped pp.nP pos := by
+  obtain ⟨cvTa0, fvsP, rest, holes, outs, h0, hop, hh, -, hroot, -⟩ := checkBlockPositivity_inv h
+  obtain ⟨hc, hb⟩ := nestCtx_ok_of_envWF henv pp.toBlockShape fvsP
+  exact nestRoot_nfScoped hc hb hwW hwB hh
+    (nestCtx_params_scb (hT cvTa0 (List.mem_of_mem_head? h0)) hop) ctorsAs {} outs pos hroot
+    hct (nfStScoped_empty _)
+
+/-- **The positivity stage's final state is scoped**, at the kernel's
+fueled runs. -/
 theorem checkBlockPositivity_nfScoped {mode : CheckMode} {F : Nat} {env₁ : (Env md)}
     (henv : EnvWF env₁) {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -701,12 +723,8 @@ theorem checkBlockPositivity_nfScoped {mode : CheckMode} {F : Nat} {env₁ : (En
     (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
     (h : checkBlockPositivity (fueledOps mode F) env₁ env₁.find? pp cvTas ctorsAs
       = .ok (kinds, nfs, pos)) :
-    NfStScoped pp.nP pos := by
-  obtain ⟨cvTa0, fvsP, rest, holes, outs, h0, hop, hh, -, hroot, -⟩ := checkBlockPositivity_inv h
-  obtain ⟨hc, hb⟩ := nestCtx_ok_of_envWF henv pp.toBlockShape fvsP
-  exact nestRoot_nfScoped hc hb (fun d e w hw he => whnf_WScoped henv F hw he)
-    (fun d e w hw he => whnf_looseBVars henv F hw he) hh
-    (nestCtx_params_scb (hT cvTa0 (List.mem_of_mem_head? h0)) hop) ctorsAs {} outs pos hroot
-    hct (nfStScoped_empty _)
+    NfStScoped pp.nP pos :=
+  checkBlockPositivity_nfScopedO henv (fun _ _ _ hw he => whnf_WScoped henv F hw he)
+    (fun _ _ _ hw he => whnf_looseBVars henv F hw he) hT hct h
 
 end Ix.Kernel

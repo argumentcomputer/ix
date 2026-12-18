@@ -204,20 +204,35 @@ theorem declBlockRunJ_replay {J : Judgements md} {R : Env md → Env md → Prop
 
 /-- **The uniform installer's route weakens** along an extension, installing the same
 entries, when the block's names, its formers' tables and its structure members'
+projection-function names are absent from the extension (the freshness stated field by
+field, as `IndBlockFresh` states its first two fields). -/
+theorem BlockRouteJ.weaken_of {J : Judgements md} (hJ : JudgementsWeaken J)
+    {env env₂ X : Env md} {block : List (ConstantInfo md)} {nP : Nat}
+    (hx : EnvExt env X)
+    (hmembers : ∀ ci ∈ block, X.find? ci.name = none)
+    (hprojTables : ∀ ci ∈ block, (∃ cv caps, ci = .indInfo cv caps) →
+      X.find? (Ix.Kernel.projTableName ci.name) = none)
+    (hpf : BlockProjFnsFresh X block nP)
+    (h : BlockRouteJ J env block nP env₂) :
+    ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧ BlockRouteJ J X block nP ⟨added ++ X.consts⟩ := by
+  obtain ⟨p₀, hp, hR⟩ := h
+  obtain ⟨added, h1, h2⟩ := declBlockRunJ_replay (R := EnvExt) (fun hr => hJ.move hr)
+    (fun _ ha => EnvExt.append_addedOk hx (fun cv ⟨_, _, hm, hn⟩ => by
+      rw [← hn]; exact hprojTables _ hm ⟨_, _, rfl⟩) ha)
+    (FindSim.of_envExt hx) (fun ci hci _ => hmembers ci hci)
+    (fun _ _ hm _ => hprojTables _ hm ⟨_, _, rfl⟩)
+    (fun ms hms hn c hc j hj _ => hpf p₀ hp ms hms hn c hc j hj) hp hR
+  exact ⟨added, h1, p₀, hp, h2⟩
+
+/-- **The uniform installer's route weakens** along an extension, installing the same
+entries, when the block's names, its formers' tables and its structure members'
 projection-function names are absent from the extension. -/
 theorem BlockRouteJ.weaken {J : Judgements md} (hJ : JudgementsWeaken J)
     {env env₂ X : Env md} {block : List (ConstantInfo md)} {nP : Nat}
     (hx : EnvExt env X)
     (hfresh : IndBlockFresh X block nP) (hpf : BlockProjFnsFresh X block nP)
     (h : BlockRouteJ J env block nP env₂) :
-    ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧ BlockRouteJ J X block nP ⟨added ++ X.consts⟩ := by
-  obtain ⟨p₀, hp, hR⟩ := h
-  obtain ⟨added, h1, h2⟩ := declBlockRunJ_replay (R := EnvExt) (fun hr => hJ.move hr)
-    (fun _ ha => EnvExt.append_addedOk hx (fun cv ⟨_, _, hm, hn⟩ => by
-      rw [← hn]; exact hfresh.projTables _ hm ⟨_, _, rfl⟩) ha)
-    (FindSim.of_envExt hx) (fun ci hci _ => hfresh.members ci hci)
-    (fun _ _ hm _ => hfresh.projTables _ hm ⟨_, _, rfl⟩)
-    (fun ms hms hn c hc j hj _ => hpf p₀ hp ms hms hn c hc j hj) hp hR
-  exact ⟨added, h1, p₀, hp, h2⟩
+    ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧ BlockRouteJ J X block nP ⟨added ++ X.consts⟩ :=
+  BlockRouteJ.weaken_of hJ hx hfresh.members hfresh.projTables hpf h
 
 end Ix.Kernel.Semantics

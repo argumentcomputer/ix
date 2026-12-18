@@ -41,7 +41,7 @@ variable {V : Type w} [SetTheory V] {μ : Ix.Kernel.CheckMode}
 
 section Land
 
-variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
+variable {O : RulesOps md} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
   {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 /-- **A call landing in a member hole of an admissible valuation**: the
@@ -49,7 +49,7 @@ index spine fits the member's telescope at the prefix's parameters and the
 target is an element `G` holds of at node `0` (off the fit the true value,
 the member's former at the block's parameters, is its hole value at the
 carrier, empty there: `former_app_eq`, `holeVal_foldl_mem`). -/
-theorem admVal_memberLand {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) {ψ : LevelParam → Nat} {ρ : Nat → V}
+theorem admVal_memberLand {R : NestCtorNf md → Prop} (H : DynCtxAt O mk mpC ctx R d ns) {ψ : LevelParam → Nat} {ρ : Nat → V}
     {xs : List V} (hparams : SpineFit ρ (d.params ψ) (xs.take d.nP)) (hxs : d.nP ≤ xs.length)
     {own : Nat → Nat} {G : Nat → Nat → V → V → Prop} {prog : List (NestHole md)} {σ : Nat → V}
     (hσ : AdmVal mk mpC ctx d ns ψ ρ xs own G prog σ) {t : Nat} (ht : t < ctx.names.length)
@@ -97,7 +97,7 @@ index spine fits the owner's telescope at its true frame and the target
 is an element `G` holds of at the owner (off the fit the true value, the
 owner's hole value at its true frame and carrier, is empty:
 `trueVal_frameVal`, `holeVal_foldl_mem`). -/
-theorem admVal_frameLand {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) {ψ : LevelParam → Nat} {ρ : Nat → V}
+theorem admVal_frameLand {R : NestCtorNf md → Prop} (H : DynCtxAt O mk mpC ctx R d ns) {ψ : LevelParam → Nat} {ρ : Nat → V}
     {xs : List V} (hparams : SpineFit ρ (d.params ψ) (xs.take d.nP)) (hxs : d.nP ≤ xs.length)
     {own : Nat → Nat} {G : Nat → Nat → V → V → Prop} {prog : List (NestHole md)} {σ : Nat → V}
     (hσ : AdmVal mk mpC ctx d ns ψ ρ xs own G prog σ) {i : Nat} {hk : (NestHole md)}

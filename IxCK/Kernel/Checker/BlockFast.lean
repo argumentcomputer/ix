@@ -16,8 +16,9 @@ every stage sits at its position.  The declaration gates (`gateDeclaredFO`, `gat
 their first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do the walk's
 context, the classes (`IxCK/Kernel/Checker/BlockFastClasses.lean`), positivity and the seeds
 (`IxCK/Kernel/Checker/BlockFastPos.lean`), the stored recursors, the rule cons, the tables and
-the installed-former check (`IxCK/Kernel/Checker/BlockFastTail.lean`); the pass gate and the
-recursor check run the monadic code at `blockFastOps natOps`.
+the installed-former check (`IxCK/Kernel/Checker/BlockFastTail.lean`), and the generated recursor
+stage (`IxCK/Kernel/Checker/BlockFastGen.lean`, whose rules still run `classRecsRulesOk`); the
+pass gate runs the monadic code at `blockFastOps natOps`.
 -/
 
 namespace Ix.Kernel
@@ -108,11 +109,11 @@ def checkBlockFO (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env m
   | .error _ => .error ()
   | .ok _ =>
   let env₂ := consBlockCtors p.nP q.ctorsAs q.env₁
-  match checkBlockRec (blockFastOps natOps) env₂ p (blockNestedBit p.toBlockShape q.kinds)
+  let trie₂ := mkTrieOfEnv env₂
+  match checkBlockRecFO env₂ trie₂ natOps p (blockNestedBit p.toBlockShape q.kinds)
       q.params q.tbl.toList q.rd q.cls block q.cvTas with
   | .error _ => .error ()
   | .ok out =>
-  let trie₂ := mkTrieOfEnv env₂
   match checkStoredRecsFO trie₂ p.toBlockShape q.rd block out with
   | .error _ => .error ()
   | .ok out' =>

@@ -111,6 +111,26 @@ defeq soundness, `params_read_eq`). -/
       = (t.key.ds.map (nodeRb ctx t.occ)).map (fun x => interp V (consList xs ρ)
         ((denoteMeta acval envC ψ (tgtRP p c) x).getD default))
 
+/-- **The class → node relation** at the operations `ops` (`nlRel` at any
+checker operations). -/
+@[expose] def nlRelAt (envC : (Env md)) (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md))
+    (formerTys : List (Expr md)) (c b : Nat) : Prop :=
+  tgtClsG d acval envC p out ψ ρ xs c ∧
+    (((tgtMajor out c).member.isSome = true ∧ b = 0) ∨
+      (0 < b ∧ b ≤ ns.length ∧
+        NodeMajorAt ops envC p formerTys ctx (tgtMajor out c) (ns.getD (b - 1) default)))
+
+/-- **The frame half of the class tie at a node list**, at the operations
+`ops` (`NodeFrameTie` at any checker operations). -/
+@[expose] def NodeFrameTieAt (envC : (Env md)) (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md))
+    (formerTys : List (Expr md)) : Prop :=
+  ∀ c, c < (tgtRs out).length → ∀ t ∈ ns, NodeMajorAt ops envC p formerTys ctx (tgtMajor out c) t →
+    SpineFit ρ (blockRulePdomsAV acval envC p (tgtRs out) ψ c) xs →
+    (tgtMajor out c).ds.map (fun x => interp V (consList xs ρ)
+        ((denoteMeta acval envC ψ (tgtRP p c) x).getD default))
+      = (t.key.ds.map (nodeRb ctx t.occ)).map (fun x => interp V (consList xs ρ)
+        ((denoteMeta acval envC ψ (tgtRP p c) x).getD default))
+
 end Rel
 
 /-! ## The static facts -/
@@ -174,10 +194,22 @@ node's key read back. -/
   ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
     tgtClsG d acval envC p out ψ ρ xs c → ∃ t ∈ ns, NodeMajor F envC p formerTys ctx (tgtMajor out c) t
 
+/-- **Coverage in `NodeMajor` form** at the operations `ops` (`NodeListCover`
+at any checker operations). -/
+@[expose] def NodeListCoverAt (acval : Key md → (LevelParam → Nat) → AnnotTerm) (envC : (Env md))
+    (ctx : (NestCtx md)) (d : BlockData md V) (p : (BlockShape md))
+    (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) (ns : List (PosTree md))
+    (ψ : LevelParam → Nat) (ρ : Nat → V) (xs : List V)
+    (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) (formerTys : List (Expr md)) : Prop :=
+  ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+    tgtClsG d acval envC p out ψ ρ xs c →
+      ∃ t ∈ ns, NodeMajorAt ops envC p formerTys ctx (tgtMajor out c) t
+
 /-- **The presentation's DYNAMIC part over a node list**: the admissible
 frames, their three kit facts, and the calls at the call relation `call` —
-stated at the list's data. -/
-structure TgtNodeDyn (μ : CheckMode) (F : Nat) {envC : (Env md)} (mpC : EnvModelM V μ envC)
+stated at the list's data, its class → node relation at the operations `ops`. -/
+structure TgtNodeDynAt (μ : CheckMode) (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) {envC : (Env md)}
+    (mpC : EnvModelM V μ envC)
     (ctx : (NestCtx md)) (d : BlockData md V) (p : (BlockShape md)) (formerTys : List (Expr md))
     (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) (Dc : Nat → LfpDatum md V)
     (mc : Nat → Nat) (cvc : Nat → (ConstantVal md)) (ns : List (PosTree md)) (ψ : LevelParam → Nat)
@@ -208,7 +240,7 @@ structure TgtNodeDyn (μ : CheckMode) (F : Nat) {envC : (Env md)} (mpC : EnvMode
       (nlDb mpC d ns b).HFits (nlψ envC ns ψ b) (nlFr mpC ctx d ns ψ ρ xs b)
         ((nlDb mpC d ns b).carrier (nlψ envC ns ψ b) (nlFr mpC ctx d ns ψ ρ xs b)) t c j fs
   hcall : ∀ c b, c < (tgtRs out).length →
-    nlRel mpC.base2.acval ctx d p out ns ψ ρ xs envC F formerTys c b → ∀ t j fs,
+    nlRelAt mpC.base2.acval ctx d p out ns ψ ρ xs envC ops formerTys c b → ∀ t j fs,
     t ∈ˢ (nlDb mpC d ns b).idx (nlψ envC ns ψ b) (nlFr mpC ctx d ns ψ ρ xs b)
       (tgtClsM mc p out c) →
     (nlDb mpC d ns b).HFits (nlψ envC ns ψ b) (nlFr mpC ctx d ns ψ ρ xs b)
@@ -218,10 +250,20 @@ structure TgtNodeDyn (μ : CheckMode) (F : Nat) {envC : (Env md)} (mpC : EnvMode
       t' ∈ˢ tgtClsIs d Dc mc cvc mpC.base2.acval envC p out ψ ρ xs c' →
       y ∈ˢ app (tgtClsCr d Dc mc cvc mpC.base2.acval envC p out ψ ρ xs c') t' →
       call xs c j fs (tagged c' t' y) →
-      ∃ b', nlRel mpC.base2.acval ctx d p out ns ψ ρ xs envC F formerTys c' b' ∧
+      ∃ b', nlRelAt mpC.base2.acval ctx d p out ns ψ ρ xs envC ops formerTys c' b' ∧
         NodeLands (ns.length + 1) (nlDb mpC d ns) (nlψ envC ns ψ)
           (nlFr mpC ctx d ns ψ ρ xs) (nlDp ns) Adm b (tgtClsM mc p out c) t j fs b'
           (tgtClsM mc p out c') t' y
+
+
+/-- **The presentation's DYNAMIC part over a node list**, at the kernel's
+fueled runs. -/
+abbrev TgtNodeDyn (μ : CheckMode) (F : Nat) {envC : (Env md)} (mpC : EnvModelM V μ envC)
+    (ctx : (NestCtx md)) (d : BlockData md V) (p : (BlockShape md)) (formerTys : List (Expr md))
+    (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) (Dc : Nat → LfpDatum md V)
+    (mc : Nat → Nat) (cvc : Nat → (ConstantVal md)) (ns : List (PosTree md)) (ψ : LevelParam → Nat)
+    (ρ : Nat → V) (xs : List V) (call : List V → Nat → Nat → List V → V → Prop) :=
+  TgtNodeDynAt μ (Ix.Kernel.fueledOps .verified F) mpC ctx d p formerTys out Dc mc cvc ns ψ ρ xs call
 
 /-! ## A clause's own `trans`, and the fit's dependence on the tuple -/
 
@@ -263,6 +305,7 @@ variable {envC : (Env md)} {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d :
   {p : (BlockShape md)} {formerTys : List (Expr md)} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
   {Dc : Nat → LfpDatum md V} {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)} {ns : List (PosTree md)}
   {ψ : LevelParam → Nat} {ρ : Nat → V} {xs : List V} {F : Nat}
+  {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
 
 theorem getD_mem_of_lt {ns : List (PosTree md)} {b : Nat} (h0 : 0 < b) (hb : b ≤ ns.length) :
     ns.getD (b - 1) default ∈ ns := by
@@ -270,7 +313,7 @@ theorem getD_mem_of_lt {ns : List (PosTree md)} {b : Nat} (h0 : 0 < b) (hb : b �
   exact List.getElem_mem _
 
 /-- **The class tie at a related pair** (outside arm: `tgtNodeTie`). -/
-theorem nlRel_tie (hcov : LfpCover mpC [])
+theorem nlRel_tieO (hcov : LfpCover mpC [])
     (hF : NodeListFacts mpC ctx ns)
     (hcls : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
       TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
@@ -279,9 +322,9 @@ theorem nlRel_tie (hcov : LfpCover mpC [])
     (hnP : ∀ c, c < (tgtRs out).length → ctx.nP ≤ tgtRP p c)
     (hpd : ∀ c, c < (tgtRs out).length →
       (blockRulePdomsAV mpC.base2.acval envC p (tgtRs out) ψ c).length = tgtRP p c)
-    (hfrT : NodeFrameTie mpC.base2.acval ctx p out ns ψ ρ xs envC F formerTys)
+    (hfrT : NodeFrameTieAt mpC.base2.acval ctx p out ns ψ ρ xs envC ops formerTys)
     {c b : Nat} (hc : c < (tgtRs out).length)
-    (hR : nlRel mpC.base2.acval ctx d p out ns ψ ρ xs envC F formerTys c b) :
+    (hR : nlRelAt mpC.base2.acval ctx d p out ns ψ ρ xs envC ops formerTys c b) :
     tgtClsD d Dc out c = nlDb mpC d ns b ∧ tgtClsψ cvc out ψ c = nlψ envC ns ψ b ∧
       tgtClsFr d mpC.base2.acval envC p out ψ ρ xs c = nlFr mpC ctx d ns ψ ρ xs b := by
   obtain ⟨hg, ⟨hm, rfl⟩ | ⟨h0, hbl, hNM⟩⟩ := hR
@@ -299,14 +342,31 @@ theorem nlRel_tie (hcov : LfpCover mpC [])
     obtain ⟨dsa, hsp⟩ := hF.sp _ ht ψ
     obtain ⟨D, hD, h1, h2⟩ := hF.blk _ ht _ hNM.2.1
     have hlps := hF.lps _ ht _ hNM.2.1
-    exact tgtNodeTie hcov (hcls c hc hMo) (hsel c hc hMo) hNM (hfrT c hc _ ht hNM hg')
+    exact tgtNodeTieO hcov (hcls c hc hMo) (hsel c hc hMo) hNM (hfrT c hc _ ht hNM hg')
       ⟨D, hD, h1, h2⟩ hlps
       (hF.read _ ht) (hF.ws _ ht) hsp (hnP c hc) hxs
+
+/-- **The class tie at a related pair**, at the kernel's fueled runs. -/
+theorem nlRel_tie (hcov : LfpCover mpC [])
+    (hF : NodeListFacts mpC ctx ns)
+    (hcls : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+      TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
+    (hsel : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+      Dc c = lfpSel mpC d.toLfp (tgtMajor out c).ind)
+    (hnP : ∀ c, c < (tgtRs out).length → ctx.nP ≤ tgtRP p c)
+    (hpd : ∀ c, c < (tgtRs out).length →
+      (blockRulePdomsAV mpC.base2.acval envC p (tgtRs out) ψ c).length = tgtRP p c)
+    (hfrT : NodeFrameTie mpC.base2.acval ctx p out ns ψ ρ xs envC F formerTys)
+    {c b : Nat} (hc : c < (tgtRs out).length)
+    (hR : nlRel mpC.base2.acval ctx d p out ns ψ ρ xs envC F formerTys c b) :
+    tgtClsD d Dc out c = nlDb mpC d ns b ∧ tgtClsψ cvc out ψ c = nlψ envC ns ψ b ∧
+      tgtClsFr d mpC.base2.acval envC p out ψ ρ xs c = nlFr mpC ctx d ns ψ ρ xs b :=
+  nlRel_tieO (ops := Ix.Kernel.fueledOps .verified F) hcov hF hcls hsel hnP hpd hfrT hc hR
 
 /-- **THE NODE PRESENTATION OVER A NODE LIST**, its static part proved,
 its dynamic part (`Adm`, `hAdm`, `top`, `trans`, `hcall`) the premises;
 it covers every guarded class once `NodeListCover` holds. -/
-theorem tgtNodePres_of_list (hcov : LfpCover mpC []) (hd0 : d.toLfp ∈ mpC.lfpBlocks)
+theorem tgtNodePres_of_listO (hcov : LfpCover mpC []) (hd0 : d.toLfp ∈ mpC.lfpBlocks)
     (hF : NodeListFacts mpC ctx ns)
     (hcls : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
       TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
@@ -320,14 +380,14 @@ theorem tgtNodePres_of_list (hcov : LfpCover mpC []) (hd0 : d.toLfp ∈ mpC.lfpB
     (hnCt : ∀ c, c < (tgtRs out).length →
       blockRecNCt (tgtRs out) c = (tgtClsD d Dc out c).nctors (tgtClsM mc p out c))
     {call : List V → Nat → Nat → List V → V → Prop}
-    (Dy : TgtNodeDyn μ F mpC ctx d p formerTys out Dc mc cvc ns ψ ρ xs call)
-    (hfrT : NodeFrameTie mpC.base2.acval ctx p out ns ψ ρ xs envC F formerTys)
-    (hcover : NodeListCover mpC.base2.acval envC ctx d p out ns ψ ρ xs F formerTys) :
+    (Dy : TgtNodeDynAt μ ops mpC ctx d p formerTys out Dc mc cvc ns ψ ρ xs call)
+    (hfrT : NodeFrameTieAt mpC.base2.acval ctx p out ns ψ ρ xs envC ops formerTys)
+    (hcover : NodeListCoverAt mpC.base2.acval envC ctx d p out ns ψ ρ xs ops formerTys) :
     ∃ P : TgtNodePres envC mpC.base2.acval p out d Dc mc cvc ψ ρ xs call,
       TgtNodeHex P := by
   have htie := fun (c b : Nat) (hc : c < (tgtRs out).length)
-      (hR : nlRel mpC.base2.acval ctx d p out ns ψ ρ xs envC F formerTys c b) =>
-    nlRel_tie (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel hnP hpd hfrT hc hR
+      (hR : nlRelAt mpC.base2.acval ctx d p out ns ψ ρ xs envC ops formerTys c b) =>
+    nlRel_tieO (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel hnP hpd hfrT hc hR
   have hmemB : ∀ b, b < ns.length + 1 → nlDb mpC d ns b ∈ mpC.lfpBlocks := by
     intro b _
     unfold nlDb
@@ -347,7 +407,7 @@ theorem tgtNodePres_of_list (hcov : LfpCover mpC []) (hd0 : d.toLfp ∈ mpC.lfpB
     hAdm := Dy.hAdm
     top := Dy.top
     trans := Dy.trans
-    Rel := nlRel mpC.base2.acval ctx d p out ns ψ ρ xs envC F formerTys
+    Rel := nlRelAt mpC.base2.acval ctx d p out ns ψ ρ xs envC ops formerTys
     mOf := fun c _ => tgtClsM mc p out c
     hb := fun c b _ hR => by
       obtain ⟨-, ⟨-, rfl⟩ | ⟨-, hbl, -⟩⟩ := hR
@@ -386,6 +446,29 @@ theorem tgtNodePres_of_list (hcov : LfpCover mpC []) (hd0 : d.toLfp ∈ mpC.lfpB
     rw [Nat.add_sub_cancel, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
       Option.getD_some]
     exact hNM
+
+/-- **THE NODE PRESENTATION OVER A NODE LIST**, at the kernel's fueled runs. -/
+theorem tgtNodePres_of_list (hcov : LfpCover mpC []) (hd0 : d.toLfp ∈ mpC.lfpBlocks)
+    (hF : NodeListFacts mpC ctx ns)
+    (hcls : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+      TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
+    (hsel : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+      Dc c = lfpSel mpC d.toLfp (tgtMajor out c).ind)
+    (hnP : ∀ c, c < (tgtRs out).length → ctx.nP ≤ tgtRP p c)
+    (hpd : ∀ c, c < (tgtRs out).length →
+      (blockRulePdomsAV mpC.base2.acval envC p (tgtRs out) ψ c).length = tgtRP p c)
+    (hmemk : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member.isSome = true →
+      p.recTgtAt c < d.toLfp.N)
+    (hnCt : ∀ c, c < (tgtRs out).length →
+      blockRecNCt (tgtRs out) c = (tgtClsD d Dc out c).nctors (tgtClsM mc p out c))
+    {call : List V → Nat → Nat → List V → V → Prop}
+    (Dy : TgtNodeDyn μ F mpC ctx d p formerTys out Dc mc cvc ns ψ ρ xs call)
+    (hfrT : NodeFrameTie mpC.base2.acval ctx p out ns ψ ρ xs envC F formerTys)
+    (hcover : NodeListCover mpC.base2.acval envC ctx d p out ns ψ ρ xs F formerTys) :
+    ∃ P : TgtNodePres envC mpC.base2.acval p out d Dc mc cvc ψ ρ xs call,
+      TgtNodeHex P :=
+  tgtNodePres_of_listO (ops := Ix.Kernel.fueledOps .verified F) hcov hd0 hF hcls hsel hnP hpd hmemk
+    hnCt Dy hfrT hcover
 
 end Build
 

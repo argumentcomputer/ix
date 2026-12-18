@@ -43,12 +43,12 @@ variable {V : Type w} [SetTheory V]
 
 section Block
 
-variable {μ : Ix.Kernel.CheckMode} {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI}
+variable {μ : Ix.Kernel.CheckMode} {O : RulesOps md} {envI envC : (Env md)} {mk : EnvModelM V μ envI}
   {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 /-- **The hole frame satisfies the hole context**: each member's hole
 value lies in the member's index family type (`holeVal_mem`). -/
-theorem frame0_sat {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) (ψ : LevelParam → Nat) {ρp : Nat → V}
+theorem frame0_sat {R : NestCtorNf md → Prop} (H : DynCtxAt O mk mpC ctx R d ns) (ψ : LevelParam → Nat) {ρp : Nat → V}
     (hs : Sat V (d.params ψ).reverse ρp)
     {Y : Nat → V} (hY : InTupleSpace (d.toLfp.w ψ) d.toLfp.N (d.toLfp.idx ψ ρp) Y) :
     Sat V (d.holeCtx ψ).reverse (d.toLfp.frame ψ ρp Y) := by
@@ -66,7 +66,7 @@ set_option maxHeartbeats 1000000 in
 /-- **Node `0`'s hole frame is admissible** for the empty stack at the
 visit's hypotheses extended by node `0`'s own tuple `Y` (at any owner
 function: the empty stack has no frame hole). -/
-theorem admVal_frame0 {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) (ψ : LevelParam → Nat) (ρ : Nat → V)
+theorem admVal_frame0 {R : NestCtorNf md → Prop} (H : DynCtxAt O mk mpC ctx R d ns) (ψ : LevelParam → Nat) (ρ : Nat → V)
     (xs : List V) (hparams : SpineFit ρ (d.params ψ) (xs.take d.nP))
     (hids : ∀ t, t < ctx.names.length → (d.toLfp.ids t ψ).length = ctx.nIdxs.getD t 0)
     {Y : Nat → V}

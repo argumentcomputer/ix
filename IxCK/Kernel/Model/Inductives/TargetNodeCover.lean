@@ -342,19 +342,25 @@ theorem grp_find_of {envI envC : (Env md)} {mk : EnvModelM V μ envI}
 
 /-- **The class tie's node facts** (`NodeListFacts`) at any list of owned
 `PosNodeOk` nodes of the walk's context whose keys are read at the
-constructors' model (`hsp`): the group's block (`posNodeOk_blk`), its level
+constructors' model (`hsp`), at any judgements: the group's block (`posNodeOk_blk`), its level
 parameters (`posNodeOk_lps`), the stack's hole constants
 (`nodeHolesRead_of`) and the key's scoping (`posNodeOk_ws`). -/
-theorem nodeListFacts_of {R : NestCtorNf md → Prop} {F : Nat}
+theorem nodeListFacts_ofJ {J J' : Judgements md} {R : NestCtorNf md → Prop}
     {envC envI : (Env md)} {pp : (Ix.Kernel.BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {mpC : EnvModelM V μ envC}
     {dR : BlockData md V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
-    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
-    {posR : (Ix.Kernel.NestState md)}
-    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
+    (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI)
+    (hN : BlockNamesOk (V := V) dR cvTasR)
+    (hS : BlockCtorsStage (V := V) J' dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt)
+    (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k)
+    (hdR : ∃ (pk : Nat → BlockMemberPick md) (uOfD : Nat → (LevelParam → Nat) → Nat)
+      (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)),
+      dR = blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf)
+    (hfm : FormersModelAt (V := V) envI pp.toBlockShape.memberNames mpC dR pp.lps cvTasR
+      pp.toBlockShape isRecR)
     {fvsP : List (Expr md)} {ns : List (PosTree md)}
-    (hok : ∀ t ∈ ns, PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) R t)
+    (hok : ∀ t ∈ ns, PosNodeOk J envI (pp.nestCtx fvsP envI.find?) R t)
     (hpar : ∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids)
     (hparF : fvsP.length = pp.nP ∧ ∀ (i : Nat) (x : (Expr md)), fvsP[i]? = some x →
       ∃ ty, x = .fvar i ty)
@@ -362,7 +368,7 @@ theorem nodeListFacts_of {R : NestCtorNf md → Prop} {F : Nat}
     (hsp : ∀ t ∈ ns, ∀ ψ : LevelParam → Nat, ∃ dsa, DenoteMetaSpine mpC.base2.acval envC ψ
         ((pp.nestCtx fvsP envI.find?).hiAt t.occ.length) t.key.ds dsa) :
     NodeListFacts mpC (pp.nestCtx fvsP envI.find?) ns := by
-  obtain ⟨-, henvC, -, -, hN, hS, hcore, -, hdR, -, -, ⟨mk, hmkC, hmk, -, -, -, -⟩, -⟩ := hctx
+  obtain ⟨mk, hmkC, hmk, -, -, -, -⟩ := hfm
   have hcc : ContCover mk (pp.nestCtx fvsP envI.find?) :=
     contCover_of hmkC (fun _ => rfl)
   -- the members are stored at the block's level parameters
@@ -392,5 +398,27 @@ theorem nodeListFacts_of {R : NestCtorNf md → Prop} {F : Nat}
     fun t ht => posNodeOk_ws (hok t ht), hsp⟩
   obtain ⟨D, hD, h1, h2⟩ := posNodeOk_blk hcc (hok t ht) n hn
   exact ⟨D, hmk D hD, h1, h2⟩
+
+/-- **The class tie's node facts** (`NodeListFacts`), from the recursors'
+stage's context at the kernel's fueled runs. -/
+theorem nodeListFacts_of {R : NestCtorNf md → Prop} {F : Nat}
+    {envC envI : (Env md)} {pp : (Ix.Kernel.BlockParts md)} {cvTasR : List (ConstantVal md)}
+    {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {mpC : EnvModelM V μ envC}
+    {dR : BlockData md V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : (Ix.Kernel.NestState md)}
+    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
+    {fvsP : List (Expr md)} {ns : List (PosTree md)}
+    (hok : ∀ t ∈ ns, PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) R t)
+    (hpar : ∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids)
+    (hparF : fvsP.length = pp.nP ∧ ∀ (i : Nat) (x : (Expr md)), fvsP[i]? = some x →
+      ∃ ty, x = .fvar i ty)
+    (hparS : ∀ x ∈ fvsP, Ix.Kernel.ScB pp.nP x)
+    (hsp : ∀ t ∈ ns, ∀ ψ : LevelParam → Nat, ∃ dsa, DenoteMetaSpine mpC.base2.acval envC ψ
+        ((pp.nestCtx fvsP envI.find?).hiAt t.occ.length) t.key.ds dsa) :
+    NodeListFacts mpC (pp.nestCtx fvsP envI.find?) ns := by
+  obtain ⟨-, henvC, -, -, hN, hS, hcore, -, hdR, -, -, hfm, -⟩ := hctx
+  exact nodeListFacts_ofJ henvC hN hS hcore hdR hfm hok hpar hparF hparS hsp
 
 end Ix.Kernel.Model

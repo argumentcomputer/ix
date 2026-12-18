@@ -192,14 +192,14 @@ matches the node's key read back (`NodeMajor`), its parameters reading
 as the read-back key's at the prefix spine `xs` (`hfr`), with the
 canonically selected block, reads the node's block, levels and true
 frame. -/
-theorem tgtNodeTie {envC : (Env md)} {mpC : EnvModelM V μ envC} {ex : List (Key md)}
+theorem tgtNodeTieO {envC : (Env md)} {mpC : EnvModelM V μ envC} {ex : List (Key md)}
     (hcov : LfpCover mpC ex) {D0 : LfpDatum md V} {d : BlockData md V} {Dc : Nat → LfpDatum md V}
     {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)} {p : (BlockShape md)}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {ψ : LevelParam → Nat} {ρ : Nat → V}
-    {xs : List V} {ctx : (NestCtx md)} {t : (PosTree md)} {c : Nat} {F : Nat} {formerTys : List (Expr md)}
+    {xs : List V} {ctx : (NestCtx md)} {t : (PosTree md)} {c : Nat} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {formerTys : List (Expr md)}
     (hcls : TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
     (hsel : Dc c = lfpSel mpC D0 (tgtMajor out c).ind)
-    (hR : NodeMajor F envC p formerTys ctx (tgtMajor out c) t)
+    (hR : NodeMajorAt ops envC p formerTys ctx (tgtMajor out c) t)
     (hfr : (tgtMajor out c).ds.map (fun x => interp V (consList xs ρ)
         ((denoteMeta mpC.base2.acval envC ψ (tgtRP p c) x).getD default))
       = (t.key.ds.map (nodeRb ctx t.occ)).map (fun x => interp V (consList xs ρ)
@@ -239,5 +239,32 @@ theorem tgtNodeTie {envC : (Env md)} {mpC : EnvModelM V μ envC} {ex : List (Key
     have := keyFrame_readback (V := V) mpC.base2 (hread.hs ψ hnP) hws hsp (erasedEqL_refl _)
       (consList xs ρ)
     rw [this, ← hxs, substE_nodeImgX_trueVal mpC.base2 ψ ρ (by omega)]
+
+/-- **THE CLASS TIE AT A NODE**, at the kernel's fueled runs. -/
+theorem tgtNodeTie {envC : (Env md)} {mpC : EnvModelM V μ envC} {ex : List (Key md)}
+    (hcov : LfpCover mpC ex) {D0 : LfpDatum md V} {d : BlockData md V} {Dc : Nat → LfpDatum md V}
+    {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)} {p : (BlockShape md)}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {ψ : LevelParam → Nat} {ρ : Nat → V}
+    {xs : List V} {ctx : (NestCtx md)} {t : (PosTree md)} {c : Nat} {F : Nat} {formerTys : List (Expr md)}
+    (hcls : TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
+    (hsel : Dc c = lfpSel mpC D0 (tgtMajor out c).ind)
+    (hR : NodeMajor F envC p formerTys ctx (tgtMajor out c) t)
+    (hfr : (tgtMajor out c).ds.map (fun x => interp V (consList xs ρ)
+        ((denoteMeta mpC.base2.acval envC ψ (tgtRP p c) x).getD default))
+      = (t.key.ds.map (nodeRb ctx t.occ)).map (fun x => interp V (consList xs ρ)
+        ((denoteMeta mpC.base2.acval envC ψ (tgtRP p c) x).getD default)))
+    -- the node's facts
+    (hblk : ∃ D ∈ mpC.lfpBlocks, t.key.cname ∈ D.names ∧ (tgtMajor out c).ind ∈ D.names)
+    (hlps : lpsOf envC t.key.cname = lpsOf envC (tgtMajor out c).ind)
+    (hread : NodeHolesRead mpC.base2.acval envC ctx t.occ)
+    (hws : ∀ x ∈ t.key.ds, Expr.WScoped (ctx.hiAt t.occ.length) x)
+    {dsa : List AnnotTerm}
+    (hsp : DenoteMetaSpine mpC.base2.acval envC ψ (ctx.hiAt t.occ.length) t.key.ds dsa)
+    -- the prefix
+    (hnP : ctx.nP ≤ tgtRP p c) (hxs : xs.length = tgtRP p c) :
+    tgtClsD d Dc out c = lfpSel mpC D0 t.key.cname ∧
+    tgtClsψ cvc out ψ c = nodeψ envC ψ t ∧
+    tgtClsFr d mpC.base2.acval envC p out ψ ρ xs c = nodeFr mpC.base2.acval envC ctx ψ ρ xs t :=
+  tgtNodeTieO (ops := Ix.Kernel.fueledOps .verified F) hcov hcls hsel hR hfr hblk hlps hread hws hsp hnP hxs
 
 end Ix.Kernel.Model

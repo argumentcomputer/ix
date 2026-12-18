@@ -2,6 +2,8 @@ module
 
 public import IxCK.Kernel.Model.Inductives.PosDerivNodes
 public import IxCK.Kernel.Model.Inductives.TargetNodeList
+public import IxCK.Kernel.Model.Inductives.OpsRules
+import IxCK.Kernel.Model.Rules.Reads
 import IxCK.Kernel.Model.Rules.Sound
 import IxCK.Kernel.Verify.Rules.Bridge
 import IxCK.Kernel.Verify.InferLeaves
@@ -87,9 +89,10 @@ node's stack context, its key's parameters read in the container's
 parameter telescope — the key instance is typed at the node's depth
 (`posD_frame_kty`), graded there (`infer_sound`), and a graded instance
 reads its parameters in the telescope (`keyParamsFit`). -/
-theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM V μ env) {φ : LevelParam → Nat} {ctx : (NestCtx md)} {F : Nat}
+theorem nodeKeyFitO {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM V μ env) {φ : LevelParam → Nat} {ctx : (NestCtx md)}
+    {O : RulesOps md}
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) {t : (PosTree md)}
-    (hok : PosNodeOk (runJ .verified F) env ctx R t) (hsem : NodeSemAt mk.base2 φ ctx Δ0 t)
+    (hok : PosNodeOk (Ix.Kernel.opsJ O.ops) env ctx R t) (hsem : NodeSemAt mk.base2 φ ctx Δ0 t)
     {D : LfpDatum md V} (hD : D ∈ mk.lfpBlocks) {mm : Nat} (hmm : mm < D.k)
     (hhead : D.member mm = (t.grp.headD default).1)
     {cv : (ConstantVal md)} {caps : (IndCaps md)} (hf : env.find? (D.member mm) = some (.indInfo cv caps))
@@ -101,7 +104,7 @@ theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM
         (keyFrame dsa (ctx.hiAt t.anc.length) σ) := by
   obtain ⟨ty, hty⟩ := posD_frame_kty hok.1
   rw [← hhead] at hty
-  have hty' : Ix.Kernel.inferTypeCore .verified env F (ctx.hiAt t.anc.length)
+  have hty' : O.ops.inferType env (ctx.hiAt t.anc.length)
       (Expr.mkAppN (.const (D.member mm) t.key.lvls) t.key.ds) = .ok ty := hty
   have hws := posNodeOk_dsAnc hok
   obtain ⟨-, hC, hL⟩ := hsem
@@ -115,12 +118,12 @@ theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM
     rcases Ix.Kernel.fvarLeaves_mkAppN hl with h0 | ⟨x, hx, hlx⟩
     · simp [Expr.fvarLeaves] at h0
     · exact hL x hx l hlx
-  obtain ⟨wa, hwa⟩ := acceptedReads_of mk.base2 φ hty' hwsE hbE hLE
+  obtain ⟨wa, hwa⟩ := infer_reads mk.base2 φ (O.judged.infer _ _ _ _ hty') rfl hwsE hbE hLE
   have hCE : CtxOkP mk.base2 φ (ctx.hiAt t.anc.length) (stackCtx mk.base2 φ ctx t.anc Δ0)
       (Expr.mkAppN (.const (D.member mm) t.key.lvls) t.key.ds) :=
     CtxOkP.mkAppN_const (stackCtx_length_hi hΔ0 _) hC
   obtain ⟨-, -, -, -, hgr, -⟩ :=
-    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mk ψ) (Rules.inferTypeCore_bridge hty')
+    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mk ψ) (O.judged.infer _ _ _ _ hty')
       ⟨hwsE, hbE, hLE⟩ hCE.toCtxOk hwa
   intro σ hσ
   have hwa' : denoteMeta mk.base2.acval env φ (ctx.hiAt t.anc.length)
@@ -130,6 +133,21 @@ theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM
     (hgr σ hσ)
   rw [Nat.sub_self] at this
   exact this
+
+/-- **K.52 at a node**, at the kernel's fueled runs. -/
+theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM V μ env) {φ : LevelParam → Nat} {ctx : (NestCtx md)} {F : Nat}
+    {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) {t : (PosTree md)}
+    (hok : PosNodeOk (runJ .verified F) env ctx R t) (hsem : NodeSemAt mk.base2 φ ctx Δ0 t)
+    {D : LfpDatum md V} (hD : D ∈ mk.lfpBlocks) {mm : Nat} (hmm : mm < D.k)
+    (hhead : D.member mm = (t.grp.headD default).1)
+    {cv : (ConstantVal md)} {caps : (IndCaps md)} (hf : env.find? (D.member mm) = some (.indInfo cv caps))
+    (hlenP : t.key.ds.length = (D.params (Level.substFn φ cv.levelParams t.key.lvls)).length)
+    {dsa : List AnnotTerm}
+    (hdsa : DenoteMetaSpine mk.base2.acval env φ (ctx.hiAt t.anc.length) t.key.ds dsa) :
+    ∀ σ : Nat → V, Sat V (stackCtx mk.base2 φ ctx t.anc Δ0) σ →
+      Sat V (D.params (Level.substFn φ cv.levelParams t.key.lvls)).reverse
+        (keyFrame dsa (ctx.hiAt t.anc.length) σ) :=
+  nodeKeyFitO (O := runOps F) mk hΔ0 hok hsem hD hmm hhead hf hlenP hdsa
 
 /-! ## Admissible valuations -/
 

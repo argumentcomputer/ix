@@ -6,6 +6,9 @@ public import IxCK.Kernel.Model.Inductives.BlockRecTyShapeRun
 import IxCK.Kernel.Model.Inductives.ClassGenRead
 import IxCK.Kernel.Model.Annot.BitRename
 import IxCK.Kernel.Verify.Rules.InferBridge
+import IxCK.Kernel.Verify.Rules.InferPeel
+import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Semantics.Tower.IdxEq
 
 public section
 
@@ -112,6 +115,40 @@ theorem inferTypeCore_spine_defeq {envK : (Env md)} {F d : Nat} :
           (SameDoms.instantiate1 m₀ 0 hsd.2) hfa h l (by omega)
         exact ⟨D, b', mb', ta', hi, hta', hde'⟩
 
+/-- **The application rule along a spine, over the rules**: a derivation for
+`f a₀ … aₙ₋₁`, every type of `f` being a telescope `T` with (at least) `m`
+leading `∀`s, compares every argument `aₗ` (`l < m`) with `T`'s `l`-th domain at
+the earlier arguments. A `∀` reduces only to itself (`Red.rigid`), so each
+partial application's type is `T`'s body at the arguments so far. -/
+theorem Rules.Infer.spine_defeq {envK : (Env md)} {d : Nat} :
+    ∀ (as : List (Expr md)) {f T t : (Expr md)} {m : Nat}, m ≤ as.length → SameDoms m T T →
+      (∀ tf, Rules.Infer envK .full d f tf → tf = T) →
+      Rules.Infer envK .full d (Expr.mkAppN f as) t →
+      ∀ l, l < m → ∃ D b mb ta, instPisWith (as.take l) T = some (.forallE D b mb) ∧
+        Rules.Infer envK .full d (as.getD l default) ta ∧ Rules.DefEq envK d ta D
+  | [], _, _, _, m, hm, _, _, _, l, hl => absurd hl (by simp at hm; omega)
+  | a :: as, f, T, t, m, hm, hsd, hfun, h, l, hl => by
+    obtain ⟨tfa, hfa⟩ := Rules.Infer.mkAppN_fn as (f := .app f a) h
+    obtain ⟨tf', ty', body', m', ta, hf', hw, hta, hde, -⟩ := Rules.Infer.app_inv hfa
+    obtain rfl := hfun _ hf'
+    obtain ⟨m₀, rfl⟩ : ∃ m₀, m = m₀ + 1 := ⟨m - 1, by omega⟩
+    match tf', hsd, hw, hfun with
+    | .forallE A b mb, hsd, hw, hfun =>
+      obtain ⟨hA, hB, hM⟩ := Expr.forallE.inj (Rules.Red.rigid hw rfl)
+      cases l with
+      | zero => exact ⟨ty', body', m', ta, by rw [hA, hB, hM]; rfl, hta, hde⟩
+      | succ l =>
+        have hfun' : ∀ tf, Rules.Infer envK .full d (.app f a) tf → tf = b.instantiate1 a := by
+          intro tf htf
+          obtain ⟨tf₁, ty₁, body₁, m₁, -, hf₁, hw₁, -, -, rfl⟩ := Rules.Infer.app_inv htf
+          obtain rfl := hfun _ hf₁
+          obtain ⟨-, hB₁, -⟩ := Expr.forallE.inj (Rules.Red.rigid hw₁ rfl)
+          rw [hB₁]
+        obtain ⟨D, b', mb', ta', hi, hta', hde'⟩ := Rules.Infer.spine_defeq as
+          (f := .app f a) (T := b.instantiate1 a) (m := m₀) (by simp at hm; omega)
+          (SameDoms.instantiate1 m₀ 0 hsd.2) hfun' h l (by omega)
+        exact ⟨D, b', mb', ta', hi, hta', hde'⟩
+
 /-- An application spine erasure-equal to another: heads and arguments
 pairwise. -/
 theorem erasedEq_mkAppN_args :
@@ -165,8 +202,8 @@ variable {F : Nat} {env₁ envC : (Env md)} {p : (BlockParts md)} {nestedBit : B
 
 /-- **A member class, as the run checked it**: the member's own
 inductive, at the block's levels, over the canonical parameters. -/
-theorem genRec_memberClass
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRec_memberClass {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {c t : Nat} (hm : (R.Ms.getD c default).member = some t) :
     p.toBlockShape.memberNames.findIdx? (· == (R.Ms.getD c default).ind) = some t ∧
@@ -394,15 +431,190 @@ theorem genMemberRec_paramDefeq (hμ : μ.verifiedChecks = true) (hwf : Ix.Kerne
     (Expr.WScoped.to_wscopedB (hwD.mono (by omega)))]
   exact hde
 
+set_option maxHeartbeats 1600000 in
+/-- **A member-class recursor's parameter domains were compared with its
+member's**: the stored (generated) type of a recursor whose class is the
+member `T_t` infers its major domain `T_t p⃗ ı⃗` — over the prefix's own
+parameter variables — and the application rule compares each variable's
+type, the stored `l`-th prefix domain, with `T_t`'s `l`-th parameter
+domain at the earlier variables. Over the rules the comparison stays at the
+major domain's depth `dq`, at least the prefix's: its consumer reads it in a
+context padded to that depth (`prefixDoms_agree_inst_ops`). -/
+theorem genMemberRec_paramDefeq_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+      block ctorsAs out)
+    (hg : ClassGenScoped R.g) {i c : Nat} {rc : (RecShape md)} {cvG : (ConstantVal md)}
+    (hc : R.rd.recCls[i]? = some c)
+    (T : ClassRecTyRun O.ops (mkFEnv envC) R.g p.k rc c cvG) (htgt : rc.tgt < p.k) :
+    ∃ I, p.toBlockShape.memberNames.findIdx? (· == I) = some rc.tgt ∧
+      ∀ (cvT : (ConstantVal md)) caps, envC.find? I = some (.indInfo cvT caps) →
+        cvT.levelParams = p.lps → cvT.type.hasFvar = false → SameDoms p.nP cvT.type cvT.type →
+        ∃ (xs : List (Expr md)) (o : (Expr md)) (dq : Nat), p.nP ≤ dq ∧
+          openPisAtFvars p.nP cvG.type 0 = some (xs, o) ∧
+          ∀ l, l < p.nP → ∃ D b mb, instPisWith (xs.take l) cvT.type = some (.forallE D b mb) ∧
+            Rules.DefEq envC dq ((xs.map Expr.fvarTypeD).getD l default) D := by
+  obtain ⟨-, -, -, -, -, hfv0, -, -, stype, u0, hinf, -, hcvEq⟩ :=
+    Ix.Kernel.classConstOk_inv T.hcv
+  generalize htyG : T.gty = type at hfv0 hinf
+  have htype : cvG.type = type := by
+    have := congrArg ConstantVal.type hcvEq
+    simpa [htyG] using this
+  dsimp only at hfv0 hinf
+  have hinfR := O.judged.infer _ _ _ _ hinf
+  obtain ⟨ifs, maj, hmaj, hifl, hgty, hcl, hbb⟩ := Ix.Kernel.classGenRecTy_spec hg T.hgty
+  rw [htyG] at hgty
+  -- the class: a member
+  have hmem : (R.Ms.getD c default).member = some rc.tgt := by
+    have h := T.htgt
+    change rc.tgt = (R.Ms.getD c default).member.getD p.k at h
+    cases hmm : (R.Ms.getD c default).member with
+    | none => rw [hmm] at h; simp at h; omega
+    | some t => rw [hmm] at h; simp at h; rw [h]
+  obtain ⟨hfi, hlv, hds⟩ := genRec_memberClass R hmem
+  obtain ⟨tyI, bodyI, -, -, hmajE⟩ := Ix.Kernel.ClassGen.major_inv hmaj
+  change maj = Expr.mkAppN (.const (R.Ms.getD c default).ind (R.Ms.getD c default).lvls)
+    ((R.Ms.getD c default).ds ++ ifs) at hmajE
+  refine ⟨(R.Ms.getD c default).ind, hfi, ?_⟩
+  intro cvT caps hfind hlps hfvT hsdT
+  generalize hI : (R.Ms.getD c default).ind = I at hfind hmajE
+  rw [hlv, hds] at hmajE
+  -- the canonical parameters
+  have hplen : R.ctx.params.length = p.nP := hg.params_len
+  have hpar : ∀ (j : Nat) (x : (Expr md)), R.ctx.params[j]? = some x →
+      ∃ ty, x = .fvar j ty := fun j x hx => by
+    obtain ⟨ty, h, -⟩ := hg.params j x hx; exact ⟨ty, h⟩
+  rw [List.take_of_length_le (by omega)] at hmajE
+  have hpl : R.pre.length = p.nP + R.rd.slots.length :=
+    (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
+  -- nothing to compare without parameters
+  by_cases hnP : p.nP = 0
+  · refine ⟨[], cvG.type, 0, by omega, by rw [hnP]; rfl, fun l hl => absurd hl (by omega)⟩
+  -- the generated telescope
+  obtain ⟨s, hm⟩ := Ix.Kernel.classRead_recCls_motive R.hrd c (List.mem_of_getElem? hc)
+  have hmv := Ix.Kernel.ClassGen.motVar_eq (g := R.g) hm
+  generalize hnds : R.g.pre ++ ifs.map R.g.binder ++ [(maj, R.g.bm)] = nds
+    at hgty hcl
+  generalize hB : Expr.mkAppN (R.g.motVar c)
+    (ifs ++ [.fvar (R.g.pre.length + ifs.length) maj]) = B at hgty hbb
+  obtain ⟨xs, rest, hop, -, hxs⟩ := open_of_erasedEq_closeTelescope nds 0 B type hcl hbb
+    (by rw [hgty]; exact Expr.ErasedEq.rfl _)
+  -- the major's position
+  generalize hN : R.g.pre.length + ifs.length = N at hB
+  have hndsLen : nds.length = N + 1 := by
+    rw [← hnds, ← hN]; simp; omega
+  have hlxs : xs.length = N + 1 := by
+    rw [Ix.Kernel.Verify.openPisAtFvars_length _ hop, hndsLen]
+  have hNP : p.nP ≤ N := by
+    have : R.g.pre.length = R.pre.length := rfl
+    omega
+  have hndN : nds[N]? = some (maj, R.g.bm) := by
+    rw [← hnds, List.getElem?_append_right (by simp [hN.symm] <;> omega)]
+    simp [← hN]
+  obtain ⟨xN, hxN⟩ : ∃ x, xs[N]? = some x := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  -- the major domain: `I` applied to the prefix's parameter variables
+  have hmajR : maj = Expr.mkAppN (.const I (p.lps.map .param)) (R.ctx.params ++ ifs) := hmajE
+  have hMD : Expr.ErasedEq xN.fvarTypeD maj := hxs N xN maj hxN (by rw [hndN]; rfl)
+  rw [hmajR] at hMD
+  obtain ⟨f', as', hMDe, hf', has'⟩ := erasedEq_mkAppN_inv _ hMD
+  obtain ⟨-, hargs⟩ := Ix.Kernel.erasedEq_mkAppN_args _ has' (hMDe ▸ hMD)
+  obtain rfl : f' = .const I (p.lps.map .param) := by
+    match f', hf' with
+    | .const n us, hf' => obtain ⟨rfl, rfl⟩ := hf'; rfl
+  have hlas : as'.length = p.nP + ifs.length := by
+    rw [has', List.length_append, hplen]
+  -- the openers' shape
+  have hidx := Ix.Kernel.openPisAtFvars_index _ _ _ hop
+  have hxNe : ∃ tN, xN = .fvar N tN := by
+    obtain ⟨tN, h⟩ := hidx N xN hxN; exact ⟨tN, by simpa using h⟩
+  obtain ⟨tN, rfl⟩ := hxNe
+  simp only [Expr.fvarTypeD] at hMDe
+  -- the parameter arguments ARE the openers
+  have hargEq : ∀ j, j < p.nP → as'[j]? = xs[j]? := by
+    intro j hj
+    obtain ⟨x', hx'⟩ : ∃ x', as'[j]? = some x' := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨pj, hpj⟩ : ∃ x, R.ctx.params[j]? = some x :=
+      ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨tyj, rfl⟩ := hpar j _ hpj
+    have he := hargs j _ x' (by rw [List.getElem?_append_left (by omega), hpj]) hx'
+    obtain ⟨T', rfl⟩ : ∃ T', x' = .fvar j T' := by
+      match x', he with
+      | .fvar j' T', he => exact ⟨T', by rw [show j' = j from he]⟩
+    have hleaf : (j, T') ∈ (Expr.fvar N (Expr.mkAppN (.const I (p.lps.map .param)) as')).fvarLeaves := by
+      simp only [Expr.fvarLeaves]
+      exact List.mem_cons_of_mem _ (fvarLeaves_mkAppN_arg as' (List.mem_of_getElem? hx')
+        (by simp [Expr.fvarLeaves]))
+    rw [← hMDe] at hleaf
+    rcases Ix.Kernel.Verify.openPisAtFvars_leaves _ hop _
+        (Or.inr ⟨_, List.mem_of_getElem? hxN, hleaf⟩) with hl | hl
+    · rw [Expr.fvarLeaves_eq_nil_of_not_hasFvar hfv0] at hl; exact nomatch hl
+    obtain ⟨q, hq⟩ := List.getElem?_of_mem hl
+    obtain ⟨ty, hty⟩ := hidx q _ hq
+    simp only [Expr.fvar.injEq, Nat.zero_add] at hty
+    obtain ⟨rfl, rfl⟩ := hty
+    rw [hx', hq]
+  -- the inference, down to the major domain
+  rw [hndsLen] at hop
+  obtain ⟨xsN, xs1, o, hopN, hop1, hxsplit⟩ := openPisAtFvars_split N (m := 1) hop
+  have hlxsN : xsN.length = N := Ix.Kernel.Verify.openPisAtFvars_length _ hopN
+  obtain ⟨dom, bo, mbo, rfl⟩ : ∃ dom bo mbo, o = .forallE dom bo mbo := by
+    cases o <;> first | exact ⟨_, _, _, rfl⟩ | simp [openPisAtFvars] at hop1
+  simp only [openPisAtFvars, Option.some.injEq, Prod.mk.injEq] at hop1
+  obtain ⟨rfl, -⟩ := hop1
+  have hdom : dom = tN := by
+    rw [hxsplit, List.getElem?_append_right (by omega), hlxsN, Nat.sub_self] at hxN
+    simp only [Nat.zero_add, List.getElem?_cons_zero, Option.some.injEq, Expr.fvar.injEq] at hxN
+    exact hxN.2
+  subst hdom
+  obtain ⟨N₁, rfl⟩ : ∃ N₁, N = N₁ + 1 := ⟨N - 1, by omega⟩
+  obtain ⟨bt, u, hbt, -⟩ := Rules.Infer.openPis_body N₁ hopN hinfR
+  rw [Nat.zero_add] at hbt
+  obtain ⟨tty, htty⟩ := Rules.Infer.forallE_dom hbt
+  rw [hMDe] at htty
+  have hfunT : ∀ tf, Rules.Infer envC .full (N₁ + 1) (.const I (p.lps.map .param)) tf →
+      tf = cvT.type := by
+    intro tf hc'
+    obtain ⟨ci, hci, -, -, rfl⟩ := Rules.Infer.const_inv hc'
+    rw [hfind, Option.some.injEq] at hci
+    subst hci
+    change cvT.type.instantiateLevelParams cvT.levelParams (p.lps.map .param) = cvT.type
+    rw [hlps]
+    exact Ix.Kernel.Expr.instantiateLevelParams_self _ _
+  obtain ⟨o', hopP⟩ := Ix.Kernel.openPisAtFvars_prefix p.nP (N₁ + 1 + 1) type 0 (by omega) hop
+  refine ⟨xs.take p.nP, o', N₁ + 1, by omega, by rw [htype]; exact hopP, fun l hl => ?_⟩
+  obtain ⟨D, b, mb, ta, hinst, hta, hde⟩ := Rules.Infer.spine_defeq as'
+    (m := p.nP) (by omega) hsdT hfunT htty l hl
+  -- the argument: the `l`-th opener
+  obtain ⟨xl, hxl⟩ : ∃ x, xs[l]? = some x := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  obtain ⟨Al, hAl⟩ := hidx l xl hxl
+  rw [Nat.zero_add] at hAl
+  subst hAl
+  have hasl : as'.getD l default = .fvar l Al := by
+    rw [List.getD_eq_getElem?_getD, hargEq l hl, hxl, Option.getD_some]
+  rw [hasl] at hta
+  rw [Rules.Infer.fvar_inv hta] at hde
+  have htake : as'.take l = xs.take l := by
+    apply List.ext_getElem?
+    intro j
+    by_cases hj : j < l
+    · rw [List.getElem?_take, List.getElem?_take, if_pos hj, if_pos hj, hargEq j (by omega)]
+    · rw [List.getElem?_take, List.getElem?_take, if_neg hj, if_neg hj]
+  rw [htake] at hinst
+  refine ⟨D, b, mb, by rw [List.take_take, Nat.min_eq_left (by omega)]; exact hinst, ?_⟩
+  have hgetA : ((xs.take p.nP).map Expr.fvarTypeD).getD l default = Al := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_take, if_pos hl, hxl]
+    rfl
+  rw [hgetA]
+  exact hde
+
 /-- **The generated recursors share their parameter openers**: every
 generated type is a telescope over the same prefix (`SameDoms`), so its
 first `nP` opened variables are the same. -/
-theorem genRec_paramOpeners_eq
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRec_paramOpeners_eq {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {c c' : Nat} {rc rc' : (RecShape md)} {cvG cvG' : (ConstantVal md)}
-    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG)
-    (T' : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc' c' cvG')
+    (T : ClassRecTyRun ops (mkFEnv envC) R.g p.k rc c cvG)
+    (T' : ClassRecTyRun ops (mkFEnv envC) R.g p.k rc' c' cvG')
     {xs xs' : List (Expr md)} {o o' : (Expr md)}
     (hop : openPisAtFvars p.nP cvG.type 0 = some (xs, o))
     (hop' : openPisAtFvars p.nP cvG'.type 0 = some (xs', o')) : xs = xs' := by
@@ -416,8 +628,8 @@ theorem genRec_paramOpeners_eq
 
 /-- **A member-targeting recursor exists** (the member recursors' name
 pins, at a block declaring a family). -/
-theorem genRec_memberRec_exists
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRec_memberRec_exists {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) :
     ∃ (i : Nat) (rc : (RecShape md)), p.recs[i]? = some rc ∧ rc.tgt < p.k := by
   have hset := (Ix.Kernel.targetRecPins_inv R.pins).nameSet
@@ -661,6 +873,172 @@ theorem prefixDoms_spineFit_inst {ρ₀ : Nat → V} {xs : List V} (hfit : Spine
 
 end PrefixDomsInst
 
+/-! ## The certified hop over the rules, at a padded depth -/
+
+section PrefixDomsInstOps
+
+universe w
+
+variable {V : Type w} [SetTheory V]
+
+variable {envT : (Env md)} (mp : EnvModelM V μ envT) {ψ : LevelParam → Nat} {rP k : Nat}
+  {tyA : (Expr md)} {fvsA : List (Expr md)} {oA : (Expr md)}
+  (hopA : openPisAtFvars rP tyA 0 = some (fvsA, oA))
+  (hwA : Expr.WScoped 0 tyA) (hbA : tyA.looseBVarsBounded 0 = true)
+  {domsA domsB : List AnnotTerm}
+  (hlenA : domsA.length = rP) (hlenB : domsB.length = rP)
+  (hdA : ∀ (i : Nat) (x : (Expr md)), fvsA[i]? = some x →
+    denoteMeta mp.base2.acval envT ψ i (Expr.fvarTypeD x) = some (domsA.getD i default))
+  {bs : List (Expr md)}
+  (hwbs : ∀ i, i < rP → Expr.WScoped i (bs.getD i default))
+  (hbbs : ∀ i, i < rP → (bs.getD i default).looseBVarsBounded 0 = true)
+  (hleafbs : ∀ i, i < rP → ∀ lf ∈ (bs.getD i default).fvarLeaves, Expr.fvar lf.1 lf.2 ∈ fvsA)
+  (hdB : ∀ i, i < rP →
+    denoteMeta mp.base2.acval envT ψ i (bs.getD i default) = some (domsB.getD i default))
+  (hokA : ∀ i, i < rP → ∀ (ρ : Nat → V) (ys : List V),
+    SpineFit ρ (domsA.take i) ys → WellDenotedV V (consList ys ρ) (domsA.getD i default))
+  (hokB : ∀ i, i < rP → ∀ (ρ : Nat → V) (ys : List V),
+    SpineFit ρ (domsB.take i) ys → WellDenotedV V (consList ys ρ) (domsB.getD i default))
+  (hdeq : ∀ i, i < rP →
+    Rules.DefEq envT (rP + k) ((fvsA.map Expr.fvarTypeD).getD i default) (bs.getD i default))
+
+include mp hopA hwA hbA hlenA hlenB hdA hwbs hbbs hleafbs hdB hokA hokB hdeq in
+/-- **The certified hop's reading half over the rules, with the comparisons
+at a deeper depth** — `prefixDoms_agree_inst` with each comparison derived at
+`rP + k`. The context is the first opening's domains under `k` entries `Sort 0`:
+a spine fitting the domains, followed by `k` truths, satisfies it, and every
+subject reads at `rP + k` as its own reading lifted. -/
+theorem prefixDoms_agree_inst_ops :
+    ∀ l, l < rP → ∀ (ρ₁ : Nat → V) (ys : List V), SpineFit ρ₁ domsA ys →
+      interp V (consList (ys.take l) ρ₁) (domsA.getD l default)
+        = interp V (consList (ys.take l) ρ₁) (domsB.getD l default) := by
+  have hlbA := (Ix.Kernel.Verify.openPisAtFvars_bounded _ hopA hbA).2
+  have hwsP := (Ix.Kernel.openPisAtFvars_WScoped _ _ 0 hopA hwA).1
+  rw [Nat.zero_add] at hwsP
+  -- the padded context
+  let Δa : List AnnotTerm := List.replicate k (.sort 0) ++ domsA.reverse
+  have hΔlen : Δa.length = rP + k := by simp [Δa, hlenA]; omega
+  have hentP : ∀ i, i < rP → Δa[rP + k - 1 - i]? = some (domsA.getD i default) := by
+    intro i hi
+    simp only [Δa]
+    rw [List.getElem?_append_right (by simp; omega), List.length_replicate,
+      show rP + k - 1 - i - k = rP - 1 - i from by omega]
+    exact getElem?_reverse_entry hlenA hi
+  have hdropS : ∀ ρ : Nat → V, Sat V Δa ρ → Sat V domsA.reverse (fun j => ρ (j + k)) := by
+    intro ρ hρ
+    have hs := Sat_drop hρ k
+    have hdrop : Δa.drop k = domsA.reverse := by
+      simp only [Δa]; rw [List.drop_append_of_le_length (by simp), List.drop_replicate]
+      simp
+    rwa [hdrop] at hs
+  have hshift : ∀ i, i < rP → ∀ ρ : Nat → V,
+      shiftE (rP + k - i) 0 ρ = shiftE (rP - i) 0 (fun j => ρ (j + k)) := by
+    intro i hi ρ
+    funext j
+    simp only [shiftE, Nat.not_lt_zero, if_false]
+    congr 1
+    omega
+  have hokAf : ∀ i, i < rP → ∀ ρ : Nat → V, Sat V Δa ρ →
+      WellDenotedV V (shiftE (rP + k - i) 0 ρ) (domsA.getD i default) := by
+    intro i hi ρ hρ
+    obtain ⟨ρ₂, zs, hzlen, hfitZ, hρ₂⟩ := sat_reverse_cases hlenA (hdropS ρ hρ)
+    rw [hshift i hi, hρ₂, shiftE_consList_take i hzlen]
+    exact hokA i hi ρ₂ (zs.take i) (spineFit_take_any hfitZ i)
+  have hrep : ∀ (n : Nat) (σ : Nat → V), SpineFit σ (List.replicate n (.sort 0 : AnnotTerm))
+      (List.replicate n (truthVal True : V)) := by
+    intro n
+    induction n with
+    | zero => intro σ; trivial
+    | succ n ih => intro σ; exact ⟨by simpa using truthVal_mem_univ (V := V) True 0, ih _⟩
+  intro l
+  induction l using Nat.strongRecOn with
+  | _ l IH =>
+    intro hl ρ₁ ys hfitY
+    have hylen : ys.length = rP := by rw [SpineFit.length_eq hfitY, hlenA]
+    -- the two subjects
+    obtain ⟨xA, hxA⟩ : ∃ x, fvsA[l]? = some x :=
+      ⟨fvsA[l]'(by rw [Ix.Kernel.Verify.openPisAtFvars_length _ hopA]; omega),
+        List.getElem?_eq_getElem _⟩
+    have hsubA : (fvsA.map Expr.fvarTypeD).getD l default = Expr.fvarTypeD xA := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_map, hxA]; rfl
+    have hwxA : Expr.WScoped l (Expr.fvarTypeD xA) := by
+      have := openPisAtFvars_typeWScoped rP hopA hwA l xA hxA
+      rwa [Nat.zero_add] at this
+    -- `CtxOk` for both, at the padded context
+    have hctxA : CtxOk mp.base2 ψ (rP + k) Δa (Expr.fvarTypeD xA) :=
+      ctxOk_of_openers_congr mp.base2.acval_closed (Aa := fun i => domsA.getD i default)
+        (Ba := fun i => domsA.getD i default) hΔlen
+        (by simpa using Ix.Kernel.openPisAtFvars_index rP tyA 0 hopA)
+        (fun y hy => (hwsP y hy).mono (by omega))
+        hdA (openerType_leaves hopA hwA hxA) (Expr.fvarLeaves_lt_of_wscoped hwxA)
+        (fun i hi => hentP i (by omega))
+        (fun _ _ _ _ _ => rfl) (fun i hi _ ρ hρ => hokAf i (by omega) ρ hρ)
+    have hctxB : CtxOk mp.base2 ψ (rP + k) Δa (bs.getD l default) :=
+      ctxOk_of_openers_congr mp.base2.acval_closed (Aa := fun i => domsA.getD i default)
+        (Ba := fun i => domsA.getD i default) hΔlen
+        (by simpa using Ix.Kernel.openPisAtFvars_index rP tyA 0 hopA)
+        (fun y hy => (hwsP y hy).mono (by omega))
+        hdA (hleafbs l hl) (Expr.fvarLeaves_lt_of_wscoped (hwbs l hl))
+        (fun i hi => hentP i (by omega))
+        (fun _ _ _ _ _ => rfl) (fun i hi _ ρ hρ => hokAf i (by omega) ρ hρ)
+    -- the readings at the padded depth
+    have hrdA : denoteMeta mp.base2.acval envT ψ (rP + k) (Expr.fvarTypeD xA)
+        = some ((domsA.getD l default).liftN (rP + k - l) 0) := by
+      rw [denoteMeta_lift mp.base2.acval_closed hwxA (rP + k) (by omega), hdA l xA hxA]
+      rfl
+    have hrdB : denoteMeta mp.base2.acval envT ψ (rP + k) (bs.getD l default)
+        = some ((domsB.getD l default).liftN (rP + k - l) 0) := by
+      rw [denoteMeta_lift mp.base2.acval_closed (hwbs l hl) (rP + k) (by omega), hdB l hl]
+      rfl
+    -- the gradings at the padded depth
+    have hokAl : ∀ ρ : Nat → V, Sat V Δa ρ →
+        WellDenotedV V ρ ((domsA.getD l default).liftN (rP + k - l) 0) := fun ρ hρ =>
+      (WellDenotedV_liftN V (rP + k - l) _ 0 ρ).mpr (hokAf l hl ρ hρ)
+    have hokBl : ∀ ρ : Nat → V, Sat V Δa ρ →
+        WellDenotedV V ρ ((domsB.getD l default).liftN (rP + k - l) 0) := by
+      intro ρ hρ
+      refine (WellDenotedV_liftN V (rP + k - l) _ 0 ρ).mpr ?_
+      obtain ⟨ρ₂, zs, hzlen, hfitZ, hρ₂⟩ := sat_reverse_cases hlenA (hdropS ρ hρ)
+      rw [hshift l hl, hρ₂, shiftE_consList_take l hzlen]
+      refine hokB l hl ρ₂ (zs.take l) ?_
+      refine spineFit_congr_walk (by rw [List.length_take, List.length_take, hlenA, hlenB]) ?_
+        (spineFit_take_any hfitZ l)
+      intro j hj
+      rw [List.length_take, hlenA] at hj
+      have hjl : j < l := by omega
+      rw [getD_take_of_lt hjl, getD_take_of_lt hjl, List.take_take,
+        show min j l = j from by omega]
+      exact IH j hjl (by omega) ρ₂ zs hfitZ
+    -- the hop
+    have hlbAx := hlbA xA (List.mem_of_getElem? hxA)
+    have hLA := leavesBounded_of_openers hlbA (openerType_leaves hopA hwA hxA)
+    have hLB := leavesBounded_of_openers hlbA (hleafbs l hl)
+    have hsat : Sat V Δa (consList (ys ++ List.replicate k (truthVal True : V)) ρ₁) := by
+      rw [consList_append]
+      have h1 : Sat V domsA.reverse (consList ys ρ₁) := by
+        simpa using sat_of_spineFit (Sat_nil V ρ₁) hfitY
+      simpa [Δa] using sat_of_spineFit h1 (hrep k (consList ys ρ₁))
+    have hde : Rules.DefEq envT (rP + k) (Expr.fvarTypeD xA) (bs.getD l default) :=
+      hsubA ▸ hdeq l hl
+    have heq := (judgeSound_rulesJ_of mp).defeq ψ hde (hwxA.mono (by omega)) hlbAx hLA ((hwbs l hl).mono (by omega))
+      (hbbs l hl) hLB hctxA hctxB hrdA hrdB hokAl hokBl _ hsat
+    have hlenP : (ys ++ List.replicate k (truthVal True : V)).length = rP + k := by
+      simp [hylen]
+    rw [interp_liftN, interp_liftN, shiftE_consList_take l hlenP,
+      List.take_append_of_le_length (by omega)] at heq
+    exact heq
+
+include mp hopA hwA hbA hlenA hlenB hdA hwbs hbbs hleafbs hdB hokA hokB hdeq in
+/-- **The certified hop over the rules, at a padded depth**: a fitting spine of
+the first opening's domains fits the terms'. -/
+theorem prefixDoms_spineFit_inst_ops {ρ₀ : Nat → V} {xs : List V}
+    (hfit : SpineFit ρ₀ domsA xs) : SpineFit ρ₀ domsB xs :=
+  spineFit_congr_walk (by rw [hlenA, hlenB])
+    (fun l hl => prefixDoms_agree_inst_ops mp hopA hwA hbA hlenA hlenB hdA hwbs hbbs hleafbs hdB
+      hokA hokB hdeq l (by omega) ρ₀ xs hfit) hfit
+
+end PrefixDomsInstOps
+
 /-! ## The parameters' fit -/
 
 section Fit
@@ -674,14 +1052,14 @@ set_option maxHeartbeats 1600000 in
 the members' run facts (`BlockMembersRun`): a spine fitting any stored
 recursor's rule prefix fits the block's parameters on its first `nP`
 values. -/
-theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC : (Env md)}
+theorem genParams_fit_run_ops {O : RulesOps md} {envI envC : (Env md)}
     {pp : (BlockParts md)} {nestedBit : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)}
     {block : List (ConstantInfo md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} (mpC : EnvModelM V μ envC)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g)
-    (h : RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (Ix.Kernel.tgtRs out) (fun _ => False))
+    (h : RecStageG O.ops envC pp cvTas ctorsAs (Ix.Kernel.tgtRs out) (fun _ => False))
     {dR : (BlockData md) V}
     (hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTas)
     (hsynT : ∀ (m : Nat) (cvTb : ConstantVal md), cvTas[m]? = some cvTb →
@@ -704,7 +1082,7 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
   -- a member recursor, and its comparison
   obtain ⟨i0, rc0, hrc0, htgt⟩ := genRec_memberRec_exists R
   obtain ⟨c0, cvG0, -, hc0, -, ⟨T0⟩, -, -, -⟩ := genRecRun_at R hrc0
-  obtain ⟨I, hfi, hall⟩ := genMemberRec_paramDefeq hμ mpC.base2.wf R hg hc0 T0 htgt
+  obtain ⟨I, hfi, hall⟩ := genMemberRec_paramDefeq_ops R hg hc0 T0 htgt
   -- its member's former
   have hkt : rc0.tgt < dR.k := by rw [hkq]; exact htgt
   obtain ⟨cvTP, hcvT⟩ : ∃ cv, cvTas[rc0.tgt]? = some cv :=
@@ -723,9 +1101,9 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
   obtain ⟨bsT, sT, hstrip⟩ := hsynT _ _ hcvT
   have hsdT : SameDoms pp.nP cvTP.type cvTP.type :=
     Ix.Kernel.SameDoms.mono (by rw [← hnPq']; omega) (Ix.Kernel.SameDoms.of_stripPis _ hstrip)
-  obtain ⟨xs0, o0, F', hop0, hdeqs⟩ := hall cvTP caps hfindT hlpsT hfvT hsdT
+  obtain ⟨xs0, o0, dq, hdq, hop0, hdeqs⟩ := hall cvTP caps hfindT hlpsT hfvT hsdT
   -- recursor `c`'s parameter openers are the same
-  obtain ⟨fvsL, conclL, hopL, -, -, hlenRds, -, hbind, -, -⟩ := recStage_tyPis hμ mpC h hr ψ
+  obtain ⟨fvsL, conclL, hopL, -, -, hlenRds, -, hbind, -, -⟩ := recStage_tyPis_ops mpC h hr ψ
   have hle := blockRecHrPle (p := pp) h (List.getElem?_eq_some_iff.mp hr).1
   obtain ⟨hrP, -⟩ := genRecTy_shape R hg T
   obtain ⟨-, -, hRc⟩ := Ix.Kernel.recShape_at (q := pp.toBlockShape) hrc
@@ -738,7 +1116,7 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
   rw [hxs] at hopc
   obtain ⟨hwA, hbA⟩ := recStage_tyClosed h hr
   -- the FIRST telescope: recursor `c`'s parameter domains
-  have hlenPd := blockRulePdomsAV_length hμ mpC h hr ψ
+  have hlenPd := blockRulePdomsAV_length_ops mpC h hr ψ
   generalize hPd : blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (Ix.Kernel.tgtRs out) ψ c
     = pdoms at hfit hlenPd
   have hlenA : (pdoms.take pp.nP).length = pp.nP := by
@@ -756,7 +1134,7 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
     rw [hreadD, getD_take_of_lt hi, ← hPd, blockRulePdomsAV, List.getD_eq_getElem?_getD,
       List.getElem?_map, List.getElem?_take, if_pos (by omega), hpd]
     rfl
-  have hgrA := blockRulePdomsAV_graded hμ mpC h hr ψ
+  have hgrA := blockRulePdomsAV_graded_ops mpC h hr ψ
   rw [hPd] at hgrA
   have hokA : ∀ i, i < pp.nP → ∀ (ρ' : Nat → V) (ys : List V),
       SpineFit ρ' ((pdoms.take pp.nP).take i) ys →
@@ -799,8 +1177,7 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
     | _ => default
   have hDof : ∀ l, l < pp.nP → ∃ b mb, instPisWith (xs0.take l) cvTP.type
       = some (.forallE (Dof l) b mb) ∧
-      Ix.Kernel.isDefEqCore μ envC F' pp.nP ((xs0.map Expr.fvarTypeD).getD l default) (Dof l)
-        = .ok true := by
+      Rules.DefEq envC dq ((xs0.map Expr.fvarTypeD).getD l default) (Dof l) := by
     intro l hl
     obtain ⟨D, b, mb, hinst, hde⟩ := hdeqs l hl
     have hD : Dof l = D := by simp only [Dof, hinst]
@@ -817,7 +1194,7 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
     exact instDom_facts hopc hwA hopT hfvT hbndT hl hinst
   have hfitA : SpineFit ρ (pdoms.take pp.nP) (xs.take pp.nP) :=
     spineFit_take hfit (by rw [hlenPd]; omega)
-  have hfitB := prefixDoms_spineFit_inst (V := V) (fuel := F') hμ mpC hopc hwA hbA hlenA hlenB hdA
+  have hfitB := prefixDoms_spineFit_inst_ops (V := V) (k := dq - pp.nP) mpC hopc hwA hbA hlenA hlenB hdA
     (bs := (List.range pp.nP).map Dof)
     (fun l hl => by rw [hbsget l hl]; exact (hfacts l hl).1)
     (fun l hl => by rw [hbsget l hl]; exact (hfacts l hl).2.1)
@@ -827,7 +1204,7 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
       obtain ⟨x, hx, hE⟩ := (hfacts l hl).2.2.2
       rw [← denoteMeta_erasedEq hE, hdBT l x hx])
     hokA hokB (fun l hl => by
-      rw [hbsget l hl]
+      rw [hbsget l hl, show pp.nP + (dq - pp.nP) = dq from by omega]
       obtain ⟨_, _, -, hde⟩ := hDof l hl
       exact hde) hfitA
   -- the members' parameter agreement
@@ -842,6 +1219,29 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
   rw [hnPq']
   exact spineFit_of_sat_consList (by rw [hfitB.length_eq, hlenB, hlenPD, hnPq'])
     ((hparIff _ hkt ψ _).mp hsat)
+
+/-- **The generated recursors' parameter domains fit the block's**, at
+the members' run facts (`BlockMembersRun`): a spine fitting any stored
+recursor's rule prefix fits the block's parameters on its first `nP`
+values. -/
+theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC : (Env md)}
+    {pp : (BlockParts md)} {nestedBit : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)}
+    {block : List (ConstantInfo md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} (mpC : EnvModelM V μ envC)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    (h : RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (Ix.Kernel.tgtRs out) (fun _ => False))
+    {dR : (BlockData md) V}
+    (hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTas)
+    (hsynT : ∀ (m : Nat) (cvTb : ConstantVal md), cvTas[m]? = some cvTb →
+      ∃ bs s, cvTb.type.stripPis (dR.nP + dR.nIdxAt m) = some (bs, .sort s)) :
+    ∀ c, c < (Ix.Kernel.tgtRs out).length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (xs : List V),
+      SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (Ix.Kernel.tgtRs out) ψ c)
+        xs →
+      SpineFit ρ (dR.params ψ) (xs.take dR.nP) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genParams_fit_run_ops (O := runOps F) mpC R hg h hmr hsynT
 
 end Fit
 

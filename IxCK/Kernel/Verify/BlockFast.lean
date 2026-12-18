@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.BlockFastInds
 public import IxCK.Kernel.Verify.BlockFastTail
-public import IxCK.Kernel.Verify.BlockFastPos
+public import IxCK.Kernel.Verify.BlockFastGen
 
 public section
 
@@ -29,9 +29,6 @@ theorem silentM_bind_assoc {α β γ : Type} (x : SilentM md α) (f : α → Sil
 theorem ite_not_decide_and {α : Sort _} {A B : Prop} [Decidable A] [Decidable B] (x y : α) :
     (if (!(decide A && decide B)) = true then x else y) = (if A ∧ B then y else x) := by
   by_cases hA : A <;> by_cases hB : B <;> simp [hA, hB]
-
-theorem ctorNamesFO_allCtors (p : BlockShape md) :
-    ctorNamesFO p.members = p.allCtors.map (·.1.name) := ctorNamesFO_eq _
 
 theorem gateDeclaredFO_eq (p₀ : BlockParts md) :
     gateDeclaredFO p₀ = gateDeclared (m := SilentM md) p₀ := by
@@ -102,7 +99,7 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
   unfold checkBlockFO checkBlock checkBlockGated checkBlockPass checkBlockTail leanGate
   simp only [keyListNodupFO_eq, ctorNamesFO_allCtors, memberNamesFO_eq, gateDeclaredFO_eq,
     gateRawRecFO_eq, blockRawRecFO_eq, ite_not_decide_and, silentM_bind_assoc,
-    silentM_pure_bind, checkBlockIndsFO_eq, hctors, hclasses, blockNestCtxFO_eq, checkBlockPositivityFO_eq,
+    silentM_pure_bind, checkBlockIndsFO_eq, hctors, hclasses, blockNestCtxFO_eq, checkBlockPositivityFO_eq, checkBlockRecFO_eq natOps,
     checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
     htables]
   simp only [blockFastOps]

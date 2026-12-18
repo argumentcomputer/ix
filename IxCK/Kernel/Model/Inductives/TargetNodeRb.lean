@@ -111,6 +111,26 @@ the node's group and MATCHES the node's key read back, per component
   M.member = none ∧ M.ind ∈ t.grp.map (·.1) ∧
     ClassMatches F envC p formerTys M t.key.lvls (t.key.ds.map (nodeRb ctx t.occ))
 
+/-- **A class matches an instantiation** at the operations `ops`
+(`targetClassMatch` passed): `ClassMatches` at any checker operations. -/
+@[expose] def ClassMatchesAt (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) (envC : (Env md))
+    (p : (Ix.Kernel.BlockShape md)) (formerTys : List (Expr md)) (M : (TargetMajor md))
+    (lvls : List Level) (eds : List (Expr md)) : Prop :=
+  Ix.Kernel.targetClassMatch ops envC p formerTys M.pfvs M.lvls M.ds lvls eds = .ok true
+
+/-- **The class → node relation** at the operations `ops`: `NodeMajor` at any
+checker operations. -/
+@[expose] def NodeMajorAt (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) (envC : (Env md))
+    (p : (Ix.Kernel.BlockShape md)) (formerTys : List (Expr md)) (ctx : (NestCtx md))
+    (M : (TargetMajor md)) (t : (PosTree md)) : Prop :=
+  M.member = none ∧ M.ind ∈ t.grp.map (·.1) ∧
+    ClassMatchesAt ops envC p formerTys M t.key.lvls (t.key.ds.map (nodeRb ctx t.occ))
+
+theorem nodeMajor_iff_at {F : Nat} {envC : (Env md)} {p : (Ix.Kernel.BlockShape md)}
+    {formerTys : List (Expr md)} {ctx : (NestCtx md)} {M : (TargetMajor md)} {t : (PosTree md)} :
+    NodeMajor F envC p formerTys ctx M t ↔
+      NodeMajorAt (Ix.Kernel.fueledOps .verified F) envC p formerTys ctx M t := Iff.rfl
+
 /-! ## The read-back, read -/
 
 section Read

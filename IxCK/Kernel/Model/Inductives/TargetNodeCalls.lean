@@ -296,16 +296,17 @@ major naming a member of the node's group, matching the leaf's levels
 call's arguments at the node's key, read at a stack of which the node's
 frames are a suffix: the match reads its recorded side up to annotations
 (`targetClassMatch_congr`). -/
-theorem nodeMajor_of_call {J : Judgements md} {R : NestCtorNf md → Prop} {env : (Env md)} {ctx : (NestCtx md)}
-    {o : (PosTree md)} (hok : PosNodeOk J env ctx R o) {F : Nat} {envC : (Env md)} {p : (BlockShape md)}
+theorem nodeMajor_of_callO {J : Judgements md} {R : NestCtorNf md → Prop} {env : (Env md)} {ctx : (NestCtx md)}
+    {o : (PosTree md)} (hok : PosNodeOk J env ctx R o) {envC : (Env md)}
+    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {p : (BlockShape md)}
     {formerTys : List (Expr md)} {M : (TargetMajor md)} (hMo : M.member = none)
     (hind : M.ind ∈ o.grp.map (·.1)) {us' : List Level} (hlv : us' = o.key.lvls) {P : List (Expr md)}
-    (hCM : ClassMatches F envC p formerTys M us' P) {args : List (Expr md)} {X prog : List (NestHole md)}
+    (hCM : ClassMatchesAt ops envC p formerTys M us' P) {args : List (Expr md)} {X prog : List (NestHole md)}
     (hprog : prog = X ++ o.anc) {b D : Nat} {fvsF : List (Expr md)} (hb : ctx.hiAt prog.length ≤ b)
     (hPl : P.length = o.key.ds.length) (htake : args.take o.key.ds.length = o.key.ds)
     (hargs : ∀ (q : Nat) (xM xW : (Expr md)), P[q]? = some xM → args[q]? = some xW →
       Expr.ErasedEqM xM (Expr.substFvars b D (callSubst ctx prog fvsF) xW)) :
-    NodeMajor F envC p formerTys ctx M o := by
+    NodeMajorAt ops envC p formerTys ctx M o := by
   refine ⟨hMo, hind, ?_⟩
   have hocc : o.anc = o.occ ∨ o.anc = [] := by
     rcases hok.2.2.2.2.2 with ⟨h, -⟩ | ⟨h, -⟩
@@ -326,15 +327,53 @@ theorem nodeMajor_of_call {J : Judgements md} {R : NestCtorNf md → Prop} {env 
     rw [hprog] at hb h1
     have h2 := nodeRb_erasedEqM_prog (occ := o.occ) (X := X) (fvsF := fvsF) (D := D) hocc hxb hb
     exact Ix.Kernel.Expr.ErasedEqM.trans h1 (Ix.Kernel.Expr.ErasedEqM.symm h2)
-  unfold ClassMatches
+  unfold ClassMatchesAt
   rw [← hlv, ← Ix.Kernel.targetClassMatch_congr hE]
   exact hCM
+
+/-- **The callee's class at a listed node**, at the kernel's fueled runs. -/
+theorem nodeMajor_of_call {J : Judgements md} {R : NestCtorNf md → Prop} {env : (Env md)} {ctx : (NestCtx md)}
+    {o : (PosTree md)} (hok : PosNodeOk J env ctx R o) {F : Nat} {envC : (Env md)} {p : (BlockShape md)}
+    {formerTys : List (Expr md)} {M : (TargetMajor md)} (hMo : M.member = none)
+    (hind : M.ind ∈ o.grp.map (·.1)) {us' : List Level} (hlv : us' = o.key.lvls) {P : List (Expr md)}
+    (hCM : ClassMatches F envC p formerTys M us' P) {args : List (Expr md)} {X prog : List (NestHole md)}
+    (hprog : prog = X ++ o.anc) {b D : Nat} {fvsF : List (Expr md)} (hb : ctx.hiAt prog.length ≤ b)
+    (hPl : P.length = o.key.ds.length) (htake : args.take o.key.ds.length = o.key.ds)
+    (hargs : ∀ (q : Nat) (xM xW : (Expr md)), P[q]? = some xM → args[q]? = some xW →
+      Expr.ErasedEqM xM (Expr.substFvars b D (callSubst ctx prog fvsF) xW)) :
+    NodeMajor F envC p formerTys ctx M o :=
+  nodeMajor_of_callO (ops := Ix.Kernel.fueledOps .verified F) hok hMo hind hlv hCM hprog hb hPl htake hargs
 
 /-- **The callee's class at a listed node, from the leaf's read-back
 prefix** (a frame hole's leaf): the class's parameters `P` are, up to
 annotations, the node's key parameters read back at a stack of which the
 node's frames are a suffix — its own read-back (`nodeRb` at its
 occurrence), below its frames. -/
+theorem nodeMajor_of_preO {J : Judgements md} {R : NestCtorNf md → Prop} {env : (Env md)} {ctx : (NestCtx md)}
+    {o : (PosTree md)} (hok : PosNodeOk J env ctx R o) {envC : (Env md)}
+    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {p : (BlockShape md)}
+    {formerTys : List (Expr md)} {M : (TargetMajor md)} (hMo : M.member = none)
+    (hind : M.ind ∈ o.grp.map (·.1)) {us' : List Level} (hlv : us' = o.key.lvls) {P : List (Expr md)}
+    (hCM : ClassMatchesAt ops envC p formerTys M us' P) {S X : List (NestHole md)} (hS : S = X ++ o.anc)
+    (hPl : P.length = o.key.ds.length)
+    (hE : ∀ (q : Nat) (xM xP : (Expr md)), P[q]? = some xM →
+      (o.key.ds.map (·.replaceFVars (Ix.Kernel.nestHoleImg ctx S)))[q]? = some xP →
+      Expr.ErasedEqM xM xP) :
+    NodeMajorAt ops envC p formerTys ctx M o := by
+  refine ⟨hMo, hind, ?_⟩
+  have hrb : o.key.ds.map (·.replaceFVars (Ix.Kernel.nestHoleImg ctx S))
+      = o.key.ds.map (nodeRb ctx o.occ) := by
+    rw [hS]; exact entryDs_readback hok X
+  have hE' : Ix.Kernel.ErasedEqs P (o.key.ds.map (nodeRb ctx o.occ)) := by
+    refine erasedEqs_of_getElem (by rw [hPl, List.length_map]) fun q a' b' ha hb' => ?_
+    rw [← hrb] at hb'
+    exact hE q a' b' ha hb'
+  unfold ClassMatchesAt
+  rw [← hlv, ← Ix.Kernel.targetClassMatch_congr hE']
+  exact hCM
+
+/-- **The callee's class at a listed node, from the leaf's read-back prefix**, at the
+kernel's fueled runs. -/
 theorem nodeMajor_of_pre {J : Judgements md} {R : NestCtorNf md → Prop} {env : (Env md)} {ctx : (NestCtx md)}
     {o : (PosTree md)} (hok : PosNodeOk J env ctx R o) {F : Nat} {envC : (Env md)} {p : (BlockShape md)}
     {formerTys : List (Expr md)} {M : (TargetMajor md)} (hMo : M.member = none)
@@ -344,18 +383,8 @@ theorem nodeMajor_of_pre {J : Judgements md} {R : NestCtorNf md → Prop} {env :
     (hE : ∀ (q : Nat) (xM xP : (Expr md)), P[q]? = some xM →
       (o.key.ds.map (·.replaceFVars (Ix.Kernel.nestHoleImg ctx S)))[q]? = some xP →
       Expr.ErasedEqM xM xP) :
-    NodeMajor F envC p formerTys ctx M o := by
-  refine ⟨hMo, hind, ?_⟩
-  have hrb : o.key.ds.map (·.replaceFVars (Ix.Kernel.nestHoleImg ctx S))
-      = o.key.ds.map (nodeRb ctx o.occ) := by
-    rw [hS]; exact entryDs_readback hok X
-  have hE' : Ix.Kernel.ErasedEqs P (o.key.ds.map (nodeRb ctx o.occ)) := by
-    refine erasedEqs_of_getElem (by rw [hPl, List.length_map]) fun q a' b' ha hb' => ?_
-    rw [← hrb] at hb'
-    exact hE q a' b' ha hb'
-  unfold ClassMatches
-  rw [← hlv, ← Ix.Kernel.targetClassMatch_congr hE']
-  exact hCM
+    NodeMajor F envC p formerTys ctx M o :=
+  nodeMajor_of_preO (ops := Ix.Kernel.fueledOps .verified F) hok hMo hind hlv hCM hS hPl hE
 
 /-! ## THE CALLS -/
 

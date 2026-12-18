@@ -14,6 +14,8 @@ import IxCK.Kernel.Model.Rules.Sound
 import IxCK.Kernel.Semantics.Tower.TowerKit
 import IxCK.Kernel.Semantics.Tower.SumTower
 import IxCK.Kernel.Verify.Rules.Bridge
+import IxCK.Kernel.Model.Rules.Reads
+public import IxCK.Kernel.Model.Inductives.OpsRules
 import IxCK.Kernel.Verify.Inductives.RecCheckScope
 import IxCK.Kernel.Verify.InferLeaves
 import IxCK.Kernel.Verify.Shift
@@ -301,11 +303,11 @@ set_option maxHeartbeats 4000000 in
 prefix walk context over the openers
 `pfvs`, with the holes valued at the members' own values `hv` (values of
 the formers' types, `hformer`; the abstraction read back, `hnames`), a
-pair the class match passed (`ParamMatch`) has one reading at the
-prefix's valuation. -/
-theorem param_read_eq {μ : CheckMode} (hμ : μ.verifiedChecks = true)
+pair the class match passed (`ParamMatch`) at operations judged by the rules
+has one reading at the prefix's valuation. -/
+theorem param_read_eqO {O : RulesOps md}
     (hacl : ∀ (n : Key md) (ψ : LevelParam → Nat) (m k : Nat), (mT.acval n ψ).liftN m k = mT.acval n ψ)
-    (hin : ∀ ψ, Rules.RulesInputs V mT ψ) {F D : Nat} {pfvs : List (Expr md)}
+    (hin : ∀ ψ, Rules.RulesInputs V mT ψ) {D : Nat} {pfvs : List (Expr md)}
     (hL : FvarList D pfvs.reverse) {σ : Nat → V} {Δ : List AnnotTerm}
     (hW : WalkCtx V mT φ D σ Δ pfvs.reverse)
     {names : List (Key md)} {lvls : List Level} {formerTys : List (Expr md)} {hv : List V}
@@ -322,11 +324,10 @@ theorem param_read_eq {μ : CheckMode} (hμ : μ.verifiedChecks = true)
         ∀ σ : Nat → V, interp V σ (mT.acval n (Level.substFn φ ci.toConstantVal.levelParams lvls))
           = hv.getD t pt)
     {a b : (Expr md)}
-    (hm : Ix.Kernel.ParamMatch (Ix.Kernel.fueledOps μ F) envT (D + formerTys.length)
+    (hm : Ix.Kernel.ParamMatch O.ops envT (D + formerTys.length)
       (Ix.Kernel.targetAbs names lvls (Ix.Kernel.targetHoles formerTys D)) pfvs a b) :
     (denoteMeta mT.acval envT φ D a).map (interp V σ)
       = (denoteMeta mT.acval envT φ D b).map (interp V σ) := by
-  obtain rfl : μ = .verified := CheckMode.eq_verified hμ
   have hacl1 : ∀ (n : Key md) (ψ : LevelParam → Nat) (k : Nat), (mT.acval n ψ).liftN 1 k = mT.acval n ψ :=
     fun n ψ k => hacl n ψ 1 k
   obtain ⟨-, -, haf, hbf, hcase⟩ := hm
@@ -384,22 +385,50 @@ theorem param_read_eq {μ : CheckMode} (hμ : μ.verifiedChecks = true)
   have hAL := habsL a haB
   have hBL := habsL b hbB
   have hWS0 := hW0.2.2.2.2.1
-  have hAb := Ix.Kernel.infer_full_bvarClosed (Rules.inferTypeCore_bridge hta)
-  have hBb := Ix.Kernel.infer_full_bvarClosed (Rules.inferTypeCore_bridge htb)
-  obtain ⟨aa, haa⟩ := acceptedReads_of mT φ hta (wscoped_of_leaves_mem hL0 _ hAL) hAb
+  have hAb := Ix.Kernel.infer_full_bvarClosed (O.judged.infer _ _ _ _ hta)
+  have hBb := Ix.Kernel.infer_full_bvarClosed (O.judged.infer _ _ _ _ htb)
+  obtain ⟨aa, haa⟩ := infer_reads mT φ (O.judged.infer _ _ _ _ hta) rfl (wscoped_of_leaves_mem hL0 _ hAL) hAb
     (fun l hl => hWS0 _ (hAL l hl))
-  obtain ⟨ba, hba⟩ := acceptedReads_of mT φ htb (wscoped_of_leaves_mem hL0 _ hBL) hBb
+  obtain ⟨ba, hba⟩ := infer_reads mT φ (O.judged.infer _ _ _ _ htb) rfl (wscoped_of_leaves_mem hL0 _ hBL) hBb
     (fun l hl => hWS0 _ (hBL l hl))
   obtain ⟨hFrA, hCA, hGA⟩ := WalkCtx.subjOkL hacl1 hin hL0 hW0 hAL hAb haa
-    ⟨_, Rules.inferTypeCore_bridge hta⟩
+    ⟨_, O.judged.infer _ _ _ _ hta⟩
   obtain ⟨hFrB, hCB, hGB⟩ := WalkCtx.subjOkL hacl1 hin hL0 hW0 hBL hBb hba
-    ⟨_, Rules.inferTypeCore_bridge htb⟩
-  have heq := Rules.defeq_sound hin (Rules.isDefEqCore_bridge hd) hFrA hFrB hCA hCB haa hba
+    ⟨_, O.judged.infer _ _ _ _ htb⟩
+  have heq := Rules.defeq_sound hin (O.judged.defeq _ _ _ _ hd) hFrA hFrB hCA hCB haa hba
     hGA hGB _ hW0.2.1
   rw [hA] at haa
   rw [hB] at hba
   rw [haa, hba]
   simp only [Option.map_some, heq]
+
+/-- **One matched parameter pair reads alike at the prefix**, at the kernel's
+fueled runs. -/
+theorem param_read_eq {μ : CheckMode} (hμ : μ.verifiedChecks = true)
+    (hacl : ∀ (n : Key md) (ψ : LevelParam → Nat) (m k : Nat), (mT.acval n ψ).liftN m k = mT.acval n ψ)
+    (hin : ∀ ψ, Rules.RulesInputs V mT ψ) {F D : Nat} {pfvs : List (Expr md)}
+    (hL : FvarList D pfvs.reverse) {σ : Nat → V} {Δ : List AnnotTerm}
+    (hW : WalkCtx V mT φ D σ Δ pfvs.reverse)
+    {names : List (Key md)} {lvls : List Level} {formerTys : List (Expr md)} {hv : List V}
+    (hvl : hv.length = formerTys.length)
+    (hformer : ∀ t, t < formerTys.length →
+      (formerTys.getD t default).hasFvar = false ∧
+      (formerTys.getD t default).looseBVarsBounded 0 = true ∧
+      ConstsBound envT (formerTys.getD t default) ∧
+      ∃ T : AnnotTerm, denoteMeta mT.acval envT φ 0 (formerTys.getD t default) = some T ∧
+        (∀ σ : Nat → V, WellDenotedV V σ T) ∧ ∀ σ : Nat → V, hv.getD t pt ∈ˢ interp V σ T)
+    (hnames : ∀ (n : Key md) (t : Nat), names.findIdx? (· == n) = some t →
+      t < formerTys.length ∧ ∃ ci : (Ix.Kernel.ConstantInfo md), envT.find? n = some ci ∧
+        lvls.length = ci.toConstantVal.levelParams.length ∧
+        ∀ σ : Nat → V, interp V σ (mT.acval n (Level.substFn φ ci.toConstantVal.levelParams lvls))
+          = hv.getD t pt)
+    {a b : (Expr md)}
+    (hm : Ix.Kernel.ParamMatch (Ix.Kernel.fueledOps μ F) envT (D + formerTys.length)
+      (Ix.Kernel.targetAbs names lvls (Ix.Kernel.targetHoles formerTys D)) pfvs a b) :
+    (denoteMeta mT.acval envT φ D a).map (interp V σ)
+      = (denoteMeta mT.acval envT φ D b).map (interp V σ) := by
+  obtain rfl : μ = .verified := CheckMode.eq_verified hμ
+  exact param_read_eqO (O := runOps F) hacl hin hL hW hvl hformer hnames hm
 
 end Walk
 
