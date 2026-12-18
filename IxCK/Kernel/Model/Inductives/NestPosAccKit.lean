@@ -66,7 +66,7 @@ theorem holds_drop {ρ : Nat → V} {n : Nat} {o : Occ V} :
 above every hole: the frame's walk sees the context below `h`. -/
 theorem HoleRelA.drop {ctx : (NestCtx md)} {prog : List (NestHole md)} {d : Nat} {Δa : List AnnotTerm}
     {R : FrameRel V} (hR : HoleRelA m φ w ctx prog d Δa R) {h : Nat}
-    (_hhi : ctx.hiAt prog.length ≤ h) (hle : h ≤ d) :
+    (hle : h ≤ d) :
     HoleRelA m φ w ctx prog h (Δa.drop (d - h)) (R.drop (d - h)) where
   dom := by
     rintro _ _ ⟨ρ, ρ', hr, rfl, rfl⟩

@@ -659,7 +659,7 @@ levels and parameters (`ClassCtorRun.hD`), so the field domains are the
 datum's recorded fields substituted by `instTau`, the index expressions
 are the recorded result indices substituted (`tgtOutEs`), and the fired
 spine is the constructor at the class's parameters and the fields. -/
-theorem genCls_open (hμ : μ.verifiedChecks = true)
+theorem genCls_open
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC [])
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
@@ -693,7 +693,7 @@ theorem genCls_open (hμ : μ.verifiedChecks = true)
         ∃ ty, x = .fvar (tgtRP pp.toBlockShape c + k) ty) ∧
       (tgtFieldFvs pp.toBlockShape out c j).length = cA.2 := by
   obtain ⟨cls, cA, fvs, cb, hgc, hM, hcA, hctO, ⟨CR⟩, hnF, hcrest, htRP, hop, hFF, hCB, -, -⟩ :=
-    genRun_frame hμ R hg hc hj
+    genRun_frame R hg hc hj
   obtain ⟨hjD, hfc, hlpC, hlpsR⟩ := Rd.hctor j cA hcA
   have hcrD := CR.hD
   rw [← hM, Rd.hctorAt cA.1 hlpC] at hcrD
@@ -814,7 +814,7 @@ theorem genCls_dec (hμ : μ.verifiedChecks = true)
   have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc) ψ
   have hxlR : as₁.length = tgtRP pp.toBlockShape c := by rw [hxl, hlenPd]; rfl
   obtain ⟨cA, ab, Tys, hcA, hctO, hjD, hlT, hTys, hEq, hlab, hfdoms, hes, hB, hmkE, hFvs, hFl⟩ :=
-    genCls_open hμ R hg hcov hc hj Rd hnP ψ
+    genCls_open R hg hcov hc hj Rd hnP ψ
   obtain ⟨-, hfc, hlpC, hlpsR⟩ := Rd.hctor j cA hcA
   have hsat := Rd.hsat ψ ρ as₁ hpref
   have hds' : ∀ x ∈ (tgtMajor out c).ds, Expr.WScoped (tgtRP pp.toBlockShape c) x ∧
@@ -934,7 +934,7 @@ theorem genCls_decInv (hμ : μ.verifiedChecks = true)
   rw [genCls_Is_eq Rd ψ ρ hxlR hpref] at hi
   rw [tgtClsFit, Rd.hfr ψ ρ xs hxlR] at hf
   obtain ⟨cA, ab, Tys, hcA, hctO, hjD, hlT, hTys, hEq, hlab, hfdoms, hes, -, -, -, -⟩ :=
-    genCls_open hμ R hg hcov hc hj Rd hnP ψ
+    genCls_open R hg hcov hc hj Rd hnP ψ
   obtain ⟨-, -, -, hlpsR⟩ := Rd.hctor j cA hcA
   have hsat := Rd.hsat ψ ρ xs hpref
   have hds' : ∀ x ∈ (tgtMajor out c).ds, Expr.WScoped (tgtRP pp.toBlockShape c) x ∧
@@ -945,7 +945,7 @@ theorem genCls_decInv (hμ : μ.verifiedChecks = true)
   have hsat' := hsat
   rw [hψc] at hlenP' hsat' hTys hEq
   obtain ⟨hF, hI⟩ := instCtor_fit mpC Rd.hD hlpsR Rd.hul hds' (Rd.hdsa ψ)
-    hlenP' Rd.hmm hjD hlT hTys hEq hlab hsat'
+    hlenP' hlT hTys hEq hlab hsat'
   rw [← hψc] at hF hI
   have hfit : SpineFit (consList xs ρ)
       ((AnnotTerm.substTele (instTau mpC ψ (tgtClsD d Dc out c) (tgtMajor out c).lvls
@@ -1049,7 +1049,7 @@ theorem genClsRd_out (hμ : μ.verifiedChecks = true)
       = some ((tgtMajor out c).nPc, (tgtMajor out c).ctors) := by rw [hM]; exact hct
   have hlenP : ∀ ψ, ((Dc c).params (Level.substFn ψ (cvc c).levelParams
       (tgtMajor out c).lvls)).length = (tgtMajor out c).ds.length :=
-    genOutParamsLen hcov hcl hinst' hct' hdsLen'
+    genOutParamsLen hcov hcl hct' hdsLen'
   -- the parameters, scoped
   have hdsS : ∀ x ∈ (tgtMajor out c).ds, Ix.Kernel.ScB pp.nP x := by
     have hM' : tgtMajor out c = R.g.cls.getD cls default := by rw [hM, ← hget]; rfl

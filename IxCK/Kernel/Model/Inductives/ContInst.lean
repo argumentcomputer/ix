@@ -355,7 +355,7 @@ carrier**: at a valuation whose key frame satisfies the container's
 parameter telescope, a spine fits the instantiated constructor's fields
 as read exactly when it fits the recorded fields at the carrier's hole
 frame; and the recorded result indices read alike at the two. -/
-theorem instCtor_fit {c j : Nat} (_hc : c < D.k) (_hj : j < D.nctors c) {nF : Nat}
+theorem instCtor_fit {c j : Nat} {nF : Nat}
     {ab : List (Nat × Nat × AnnotTerm)} {Tys : List AnnotTerm} (hlT : Tys.length = D.k)
     (hTys : ∀ mm, mm < D.k → ∃ cvm caps ty, env.find? (D.member mm) = some (.indInfo cvm caps) ∧
       Ix.Kernel.instPisWith (canonParams ds.length) cvm.type = some ty ∧
@@ -426,7 +426,7 @@ theorem instCtor_decode {c j : Nat} (hc : c < D.k)
         = D.inj (Level.substFn φ lps us) c j fs := by
   obtain ⟨h, -, -, -⟩ := mp.lfp_ok D hD
   have hcN : c < D.N := Nat.lt_of_lt_of_le hc h.kN
-  obtain ⟨hF, hI⟩ := instCtor_fit mp hD hlps hul hds hdsa hlenP hc hj hlT hTys hEq hlen hs
+  obtain ⟨hF, hI⟩ := instCtor_fit mp hD hlps hul hds hdsa hlenP hlT hTys hEq hlen hs
   have hI' := hI fs hfit
   generalize hψ : Level.substFn φ lps us = ψ at hs hlenP hF hI' ⊢
   have hfC := (hF fs).mp hfit

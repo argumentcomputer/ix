@@ -258,7 +258,7 @@ theorem contNew_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w : N
   obtain ⟨dsa, hdsa, -⟩ := DenoteMetaSpine.unlift (m := mp.base2) (φ := φ) hhid
     (fun x hx => (hdsw x hx).1) hsp₁
   -- the relation at the key's depth
-  have hR₀ := hR.drop (Nat.le_refl _) hhid
+  have hR₀ := hR.drop hhid
   have hΔ : (Δa.drop (dep - ctx.hiAt prog.length)).length = ctx.hiAt prog.length := by
     rw [List.length_drop, hC.1]; omega
   have hCds : ∀ x ∈ ds, CtxOkP mp.base2 φ (ctx.hiAt prog.length)

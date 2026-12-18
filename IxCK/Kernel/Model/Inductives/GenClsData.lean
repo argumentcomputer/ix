@@ -187,7 +187,7 @@ levels, as a closed graded Π-tower whose outer binders are the class's
 parameter count, and at a prefix spine fitting the rule prefix the
 parameters' readings fit it, the residual being the rule frame's
 constructor (`tgtCrest`) as read at the prefix. -/
-theorem genOutCtorFit (hμ : μ.verifiedChecks = true)
+theorem genOutCtorFit
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC [])
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
@@ -272,7 +272,7 @@ theorem genOutCtorFit (hμ : μ.verifiedChecks = true)
     (by rw [hdl, hplen]) hsp
   -- the rule frame's constructor IS the instantiation
   obtain ⟨cls, cA', fvs, cb, -, hMcls, hcA', -, ⟨CR⟩, -, hcrest, -, -, -, -, -, -⟩ :=
-    genRun_frame hμ R hg hc hj
+    genRun_frame R hg hc hj
   have hcc : cA = cA' := Option.some.inj (hcA.symm.trans hcA')
   subst hcc
   have hcr : Ix.Kernel.instPisWith (tgtMajor out c).ds
@@ -623,7 +623,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
 set_option maxHeartbeats 4000000 in
 /-- **The rule frame's constructor reads as a Π-tower over the field
 domains** (`genCls_open`'s field half, with the tower itself). -/
-theorem genCls_openCrest (hμ : μ.verifiedChecks = true)
+theorem genCls_openCrest
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g)
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
@@ -639,7 +639,7 @@ theorem genCls_openCrest (hμ : μ.verifiedChecks = true)
         = some (mkPisAV (AnnotTerm.substTele (instTau mpC ψ (tgtClsD d Dc out c)
             (tgtMajor out c).lvls (tgtRP pp.toBlockShape c) (tgtMajor out c).ds) 0 ab) body) := by
   obtain ⟨cls, cA', fvs, cb, hgc, hM, hcA, hctO, ⟨CR⟩, hnF, hcrest, htRP, hop, hFF, hCB, -, -⟩ :=
-    genRun_frame hμ R hg hc hj
+    genRun_frame R hg hc hj
   have hcc : cA' = cA := Option.some.inj (hcA.symm.trans hcA0)
   subst hcc
   obtain ⟨hjD, hfc, hlpC, hlpsR⟩ := Rd.hctor j cA' hcA
@@ -837,8 +837,8 @@ theorem genRows3_out (hμ : μ.verifiedChecks = true)
   generalize hfV : (ys.drop (tgtMajor out j).nPc).map (interp V ρ) = fsY at hysv ⊢
   -- the instantiated constructor, fitted
   obtain ⟨T0, pps, b0, hcons, hlpsI, hT0, hT0E, hplen, -, hT0cl, hpc, hTFall⟩ :=
-    genOutCtorFit hμ R hg hcov hj hi Rd hMo hnP ψ ρ hpref hcAM
-  obtain ⟨ab, body, hlab, hfdE, hcrR⟩ := genCls_openCrest hμ R hg hj hi Rd hnP ψ hcAM
+    genOutCtorFit R hg hcov hj hi Rd hMo hnP ψ ρ hpref hcAM
+  obtain ⟨ab, body, hlab, hfdE, hcrR⟩ := genCls_openCrest R hg hj hi Rd hnP ψ hcAM
   have hTF := hTFall _ hcrR
   have hwfC := mpC.base2.wf _ hcons
   have hctorTy : blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i

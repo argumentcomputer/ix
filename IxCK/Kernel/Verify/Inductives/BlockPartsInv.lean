@@ -317,10 +317,9 @@ theorem blockParts?_inv {nPd : Nat} {block : List (ConstantInfo md)} {p : (Block
     exact hq
   · exact nomatch h
 
-/-- **The recursor name-set check makes the recursors' names distinct.**
-The members' distinctness is not needed: the check decides it directly. -/
-theorem blockRecNameSetOk_nodup {p : BlockShape md} (h : blockRecNameSetOk p = true)
-    (_hnd : (p.members.map (·.cvT.name)).Nodup) : (p.recs.map (·.cvR.name)).Nodup := by
+/-- **The recursor name-set check makes the recursors' names distinct.** -/
+theorem blockRecNameSetOk_nodup {p : BlockShape md} (h : blockRecNameSetOk p = true) :
+    (p.recs.map (·.cvR.name)).Nodup := by
   unfold blockRecNameSetOk at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.2
