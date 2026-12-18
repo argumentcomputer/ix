@@ -246,12 +246,20 @@ theorem ConstantInfo.substKeys_good {c : Ix.Kernel.ConstantInfo .source} (h : c.
   | defnInfo v e _ => exact ⟨ConstantVal.substKeys_good hK h.1, Expr.substKeys_good hK h.2⟩
   | thmInfo v e => exact ⟨ConstantVal.substKeys_good hK h.1, Expr.substKeys_good hK h.2⟩
   | indInfo v caps =>
-    refine ⟨ConstantVal.substKeys_good hK h.1, ?_⟩
-    intro k hk
-    simp only [IndCaps.substKeys, Option.mem_def, Option.map_eq_some_iff]
-      at hk
-    obtain ⟨k₀, hk₀, rfl⟩ := hk
-    exact hK _ (h.2 k₀ hk₀)
+    refine ⟨ConstantVal.substKeys_good hK h.1, ?_, ?_, ?_⟩
+    · intro k hk
+      simp only [IndCaps.substKeys, Option.mem_def, Option.map_eq_some_iff]
+        at hk
+      obtain ⟨k₀, hk₀, rfl⟩ := hk
+      exact hK _ (h.2.1 k₀ hk₀)
+    · intro k hk
+      simp only [IndCaps.substKeys, List.mem_map] at hk
+      obtain ⟨k₀, hk₀, rfl⟩ := hk
+      exact hK _ (h.2.2.1 k₀ hk₀)
+    · intro k hk
+      simp only [IndCaps.substKeys, List.mem_map] at hk
+      obtain ⟨k₀, hk₀, rfl⟩ := hk
+      exact hK _ (h.2.2.2 k₀ hk₀)
   | ctorInfo v _ _ => exact ConstantVal.substKeys_good hK h
   | recInfo v _ _ rules =>
     refine ⟨ConstantVal.substKeys_good hK h.1, ?_⟩
@@ -900,9 +908,13 @@ theorem ConstantInfo.good_of_parts {P : Ix.Kernel.Name → Prop} {c : Ix.Kernel.
     exact ⟨⟨hk _ (by simp [ConstantInfo.parts]), he _ (by simp [ConstantInfo.parts])⟩,
       he _ (by simp [ConstantInfo.parts])⟩
   | indInfo v caps =>
-    refine ⟨⟨hk _ (by simp [ConstantInfo.parts]), he _ (by simp [ConstantInfo.parts])⟩, ?_⟩
-    intro k hk'
-    exact hk k (by simp [ConstantInfo.parts, Option.mem_toList.mpr hk'])
+    refine ⟨⟨hk _ (by simp [ConstantInfo.parts]), he _ (by simp [ConstantInfo.parts])⟩, ?_, ?_, ?_⟩
+    · intro k hk'
+      exact hk k (by simp [ConstantInfo.parts, Option.mem_toList.mpr hk'])
+    · intro k hk'
+      exact hk k (by simp [ConstantInfo.parts, hk'])
+    · intro k hk'
+      exact hk k (by simp [ConstantInfo.parts, hk'])
   | ctorInfo v _ _ => exact ⟨hk _ (by simp [ConstantInfo.parts]), he _ (by simp [ConstantInfo.parts])⟩
   | recInfo v _ _ rules =>
     refine ⟨⟨hk _ (by simp [ConstantInfo.parts]), he _ (by simp [ConstantInfo.parts])⟩, ?_⟩
