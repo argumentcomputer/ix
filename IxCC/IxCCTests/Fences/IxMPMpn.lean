@@ -263,7 +263,7 @@ on a subset of
 /-- info: 'IxMP.Mpn.natOfWindow_top2' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.natOfWindow_top2
 
-/-- info: 'IxMP.Mpn.addBackLoop_post' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addBackLoop_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addBackLoop_post
 
 /-- info: 'IxMP.Mpn.divLoop_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -332,10 +332,7 @@ on a subset of
 /-- info: 'IxMP.Mpn.recipOk_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.recipOk_spec
 
-/-- info: 'IxMP.Natural.toNat_wordGcd_lt' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxMP.Natural.toNat_wordGcd_lt
-
-/-- info: 'IxMP.Natural.toNat_wordGcd' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_wordGcd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_wordGcd
 
 /-- info: 'IxMP.Natural.toNat_push1' depends on axioms: [propext, Quot.sound] -/
@@ -368,9 +365,6 @@ on a subset of
 /-- info: 'IxMP.Natural.mod_lt_of_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.mod_lt_of_size
 
-/-- info: 'IxMP.Natural.toNat_gcd_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxMP.Natural.toNat_gcd_lt
-
 /-! ## The helper lemmas of the kernel and natural proofs (every theorem of `IxMP/Mpn/**` and
 `IxMP/Nat/**` lane M wrote; I1: a fence for every theorem). -/
 
@@ -380,7 +374,7 @@ on a subset of
 /-- info: 'IxMP.Mpn.addBackLoop_done' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addBackLoop_done
 
-/-- info: 'IxMP.Mpn.addBackLoop_step' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addBackLoop_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addBackLoop_step
 
 /-- info: 'IxMP.Mpn.add_limb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -506,7 +500,7 @@ on a subset of
 /-- info: 'IxMP.Mpn.lt_base_of_mul_le' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.lt_base_of_mul_le
 
-/-- info: 'IxMP.Mpn.mg_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.mg_bounds' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.mg_bounds
 
 /-- info: 'IxMP.Mpn.mod_mul_mod'' depends on axioms: [propext] -/

@@ -55,34 +55,47 @@ def addN (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : 
     (hb : bOff + n ≤ b.size) : Array UInt64 :=
   addNLoop dst dOff a aOff b bOff n hd ha hb 0 (if cin then 1 else 0)
 
+/-- Structural helper for `incLoop` driven by `rem = m - i`. -/
+def incLoopFuel (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.size) (i : Nat) :
+    Nat → Array UInt64
+  | 0 => dst
+  | rem + 1 =>
+    if hi : i < m then
+      let x := dst[dOff + i]'(by omega)
+      if x + 1 < x then
+        incLoopFuel (dst.set (dOff + i) (x + 1) (by omega)) dOff m (by rw [Array.size_set]; exact hd)
+          (i + 1) rem
+      else dst.set (dOff + i) (x + 1) (by omega)
+    else dst
+
 /-- Carry propagation in place: add 1 to the window `dst[dOff + i, m)`, stopping at the first limb
 that does not wrap. -/
 def incLoop (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.size) (i : Nat) :
     Array UInt64 :=
-  if hi : i < m then
-    let x := dst[dOff + i]'(by omega)
-    if x + 1 < x then
-      incLoop (dst.set (dOff + i) (x + 1) (by omega)) dOff m (by rw [Array.size_set]; exact hd)
-        (i + 1)
-    else dst.set (dOff + i) (x + 1) (by omega)
-  else dst
-termination_by m - i
+  incLoopFuel dst dOff m hd i (m - i)
+
+/-- Structural helper for `addNInLoop` driven by `rem = n - i`. -/
+def addNInLoopFuel (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : Nat)
+    (hnm : n ≤ m) (hd : dOff + m ≤ dst.size) (hb : bOff + n ≤ b.size) (i : Nat) (c : UInt64) :
+    Nat → Array UInt64
+  | 0 => if c = 0 then dst else incLoop dst dOff m hd n
+  | rem + 1 =>
+    if hi : i < n then
+      let x := dst[dOff + i]'(by omega)
+      let y := b[bOff + i]'(by omega)
+      let r := IxMP.Word.addCarryLo x y c
+      let c' := IxMP.Word.addCarryOut x y c
+      addNInLoopFuel (dst.set (dOff + i) r (by omega)) dOff b bOff n m hnm
+        (by rw [Array.size_set]; exact hd) hb (i + 1) c' rem
+    else if c = 0 then dst
+    else incLoop dst dOff m hd n
 
 /-- The loop of `addNIn` from limb `i < n`, with carry `c` (0 or 1); from limb `n` on, the carry is
 propagated by `incLoop`. -/
 def addNInLoop (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : Nat)
     (hnm : n ≤ m) (hd : dOff + m ≤ dst.size) (hb : bOff + n ≤ b.size) (i : Nat) (c : UInt64) :
     Array UInt64 :=
-  if hi : i < n then
-    let x := dst[dOff + i]'(by omega)
-    let y := b[bOff + i]'(by omega)
-    let r := IxMP.Word.addCarryLo x y c
-    let c' := IxMP.Word.addCarryOut x y c
-    addNInLoop (dst.set (dOff + i) r (by omega)) dOff b bOff n m hnm
-      (by rw [Array.size_set]; exact hd) hb (i + 1) c'
-  else if c = 0 then dst
-  else incLoop dst dOff m hd n
-termination_by n - i
+  addNInLoopFuel dst dOff b bOff n m hnm hd hb i c (n - i)
 
 /-- **`addNIn`** (in place): `dst[dOff, m) := dst[dOff, m) + b[bOff, n) + cin` modulo `(2^64)^m`, for
 `n ≤ m`. The carry out of the window is dropped (callers size the window so that it is zero). -/

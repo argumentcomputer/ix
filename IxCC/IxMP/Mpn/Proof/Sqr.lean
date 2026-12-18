@@ -42,7 +42,17 @@ theorem sq_decomp (w : Array UInt64) : ∀ (k a : Nat),
     generalize (limbAt w a).toNat = x
     generalize sqOff w (a + 1) k = S' at ih ⊢
     generalize diagSq w (a + 1) k = D' at ih ⊢
-    grind
+    have h1 : (x + 2 ^ 64 * A') * (x + 2 ^ 64 * A') =
+        x * x + 2 * 2 ^ 64 * (x * A') + 2 ^ 64 * 2 ^ 64 * (A' * A') := by
+      simp only [Nat.add_mul, Nat.mul_add]
+      have ha : x * (2 ^ 64 * A') = 2 ^ 64 * (x * A') := by ac_rfl
+      have hb : 2 ^ 64 * A' * x = 2 ^ 64 * (x * A') := by ac_rfl
+      have hc : 2 ^ 64 * A' * (2 ^ 64 * A') = 2 ^ 64 * 2 ^ 64 * (A' * A') := by ac_rfl
+      have hd : 2 * 2 ^ 64 * (x * A') = 2 * (2 ^ 64 * (x * A')) := by ac_rfl
+      rw [ha, hb, hc, hd]; omega
+    rw [h1, ih, Nat.mul_add, Nat.mul_add]
+    have he : 2 * 2 ^ 64 * (2 ^ 64 * 2 ^ 64 * S') = 2 ^ 64 * 2 ^ 64 * (2 * 2 ^ 64 * S') := by ac_rfl
+    rw [he]; omega
 
 theorem sqOff_congr {w v : Array UInt64} : ∀ (k : Nat) {a b : Nat},
     (∀ i, i < k → limbAt w (a + i) = limbAt v (b + i)) → sqOff w a k = sqOff v b k
@@ -386,10 +396,10 @@ theorem addDiagW_spec : ∀ (k : Nat) (w : Array UInt64) (d a e : Nat) (c : UInt
       have e2 : d + 1 + 1 = d + 2 := by omega
       rw [e2]
       have hpow : (2 ^ 64) ^ (2 * k + 1 + 1) = 2 ^ 64 * 2 ^ 64 * (2 ^ 64) ^ (2 * k) := by
-        rw [Nat.pow_succ, Nat.pow_succ]; grind
+        rw [Nat.pow_succ, Nat.pow_succ]; ac_rfl
       rw [hpow]
       have hb : β * (2 ^ 64 * 2 ^ 64 * (2 ^ 64) ^ (2 * k)) =
-          2 ^ 64 * 2 ^ 64 * (β * (2 ^ 64) ^ (2 * k)) := by grind
+          2 ^ 64 * 2 ^ 64 * (β * (2 ^ 64) ^ (2 * k)) := by ac_rfl
       rw [hb]
       have h1 := hl0.1
       have h2 := hl1.1

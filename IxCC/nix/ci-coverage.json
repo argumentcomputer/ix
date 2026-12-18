@@ -2353,5 +2353,5 @@
  "correct_axiom_count": 344,
  "baseline": "nix/ci-coverage.json",
  "axiom_sha256":
- "cfb925eef9582a088b4b3c04a1d6ee9b1e67249d4949aeade9140a911a3d96a9",
- "axiom_count": 9345}
+ "27640fc95aa2188d78bade7438913241efacef3a453ea1d2e39f4c89d94b739f",
+ "axiom_count": 9343}

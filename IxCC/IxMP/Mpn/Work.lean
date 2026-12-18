@@ -105,21 +105,28 @@ def addWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
+/-- Structural helper for `addWFast` driven by `rem = n - i`. -/
+def addWFastFuel (w : Array UInt64) (d a b n : Nat)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
+    (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => w.set (d + n) c hd
+  | rem + 1 =>
+    if hi : i < n then
+      let x := w[a + i]'(by omega)
+      let y := w[b + i]'(by omega)
+      let r := IxMP.Word.addCarryLo x y c
+      let c' := IxMP.Word.addCarryOut x y c
+      addWFastFuel (w.set (d + i) r (by omega)) d a b n
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha)
+        (by rw [Array.size_set]; exact hb) (i + 1) c' rem
+    else w.set (d + n) c hd
+
 /-- Proof-indexed fast loop of `addW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`,
 `b + n ≤ w.size`) and single invariant loop index `i`. -/
 def addWFast (w : Array UInt64) (d a b n : Nat)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
     (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let x := w[a + i]'(by omega)
-    let y := w[b + i]'(by omega)
-    let r := IxMP.Word.addCarryLo x y c
-    let c' := IxMP.Word.addCarryOut x y c
-    addWFast (w.set (d + i) r (by omega)) d a b n
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha)
-      (by rw [Array.size_set]; exact hb) (i + 1) c'
-  else w.set (d + n) c hd
-termination_by n - i
+  addWFastFuel w d a b n hd ha hb i c (n - i)
 
 /-- **`addW w d a b e c`**: `w[d, n) := w[a, e) + w[b, n) + c` (`n = e - a`), the carry out into
 `w[d + n]`. Dispatches to proof-indexed `addWFast` when all window bounds hold. -/
@@ -149,21 +156,28 @@ def subWLoop (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
+/-- Structural helper for `subWFast` driven by `rem = n - i`. -/
+def subWFastFuel (w : Array UInt64) (d a b n : Nat)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
+    (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => w.set (d + n) c hd
+  | rem + 1 =>
+    if hi : i < n then
+      let x := w[a + i]'(by omega)
+      let y := w[b + i]'(by omega)
+      let r := IxMP.Word.subBorrowLo x y c
+      let c' := IxMP.Word.subBorrowOut x y c
+      subWFastFuel (w.set (d + i) r (by omega)) d a b n
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha)
+        (by rw [Array.size_set]; exact hb) (i + 1) c' rem
+    else w.set (d + n) c hd
+
 /-- Proof-indexed fast loop of `subW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`,
 `b + n ≤ w.size`) and single invariant loop index `i`. -/
 def subWFast (w : Array UInt64) (d a b n : Nat)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (hb : b + n ≤ w.size)
     (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let x := w[a + i]'(by omega)
-    let y := w[b + i]'(by omega)
-    let r := IxMP.Word.subBorrowLo x y c
-    let c' := IxMP.Word.subBorrowOut x y c
-    subWFast (w.set (d + i) r (by omega)) d a b n
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha)
-      (by rw [Array.size_set]; exact hb) (i + 1) c'
-  else w.set (d + n) c hd
-termination_by n - i
+  subWFastFuel w d a b n hd ha hb i c (n - i)
 
 /-- **`subW w d a b e c`**: `w[d, n) := w[a, e) - w[b, n) - c` modulo `(2^64)^n` (`n = e - a`), the
 borrow out into `w[d + n]`. Dispatches to proof-indexed `subWFast` when all window bounds hold. -/
@@ -217,19 +231,25 @@ def addInWLoop (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
   else if c = 0 then w else incW w d f
 termination_by e - b
 
+/-- Structural helper for `addInWFast` driven by `rem = n - i`. -/
+def addInWFastFuel (w : Array UInt64) (d b n f : Nat)
+    (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => if c = 0 then w else incW w (d + n) f
+  | rem + 1 =>
+    if hi : i < n then
+      let x := w[d + i]'(by omega)
+      let y := w[b + i]'(by omega)
+      let r := IxMP.Word.addCarryLo x y c
+      let c' := IxMP.Word.addCarryOut x y c
+      addInWFastFuel (w.set (d + i) r (by omega)) d b n f
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact hb) (i + 1) c' rem
+    else if c = 0 then w else incW w (d + n) f
+
 /-- Proof-indexed fast loop of `addInW` with hoisted bounds (`d + n ≤ w.size`, `b + n ≤ w.size`)
 and single invariant loop index `i`. -/
 def addInWFast (w : Array UInt64) (d b n f : Nat)
     (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let x := w[d + i]'(by omega)
-    let y := w[b + i]'(by omega)
-    let r := IxMP.Word.addCarryLo x y c
-    let c' := IxMP.Word.addCarryOut x y c
-    addInWFast (w.set (d + i) r (by omega)) d b n f
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact hb) (i + 1) c'
-  else if c = 0 then w else incW w (d + n) f
-termination_by n - i
+  addInWFastFuel w d b n f hd hb i c (n - i)
 
 /-- **`addInW w d b e f c`**: `w[d, f) := w[d, f) + w[b, e) + c` modulo `(2^64)^(f - d)`, for
 `e - b ≤ f - d`; past the source the carry is run by `incW` and stops when absorbed. -/
@@ -255,19 +275,25 @@ def subInWLoop (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
   else if c = 0 then w else decW w d f
 termination_by e - b
 
+/-- Structural helper for `subInWFast` driven by `rem = n - i`. -/
+def subInWFastFuel (w : Array UInt64) (d b n f : Nat)
+    (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => if c = 0 then w else decW w (d + n) f
+  | rem + 1 =>
+    if hi : i < n then
+      let x := w[d + i]'(by omega)
+      let y := w[b + i]'(by omega)
+      let r := IxMP.Word.subBorrowLo x y c
+      let c' := IxMP.Word.subBorrowOut x y c
+      subInWFastFuel (w.set (d + i) r (by omega)) d b n f
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact hb) (i + 1) c' rem
+    else if c = 0 then w else decW w (d + n) f
+
 /-- Proof-indexed fast loop of `subInW` with hoisted bounds (`d + n ≤ w.size`, `b + n ≤ w.size`)
 and single invariant loop index `i`. -/
 def subInWFast (w : Array UInt64) (d b n f : Nat)
     (hd : d + n ≤ w.size) (hb : b + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let x := w[d + i]'(by omega)
-    let y := w[b + i]'(by omega)
-    let r := IxMP.Word.subBorrowLo x y c
-    let c' := IxMP.Word.subBorrowOut x y c
-    subInWFast (w.set (d + i) r (by omega)) d b n f
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact hb) (i + 1) c'
-  else if c = 0 then w else decW w (d + n) f
-termination_by n - i
+  subInWFastFuel w d b n f hd hb i c (n - i)
 
 /-- **`subInW w d b e f c`**: `w[d, f) := w[d, f) - w[b, e) - c` modulo `(2^64)^(f - d)`, for
 `e - b ≤ f - d`; past the source the borrow is run by `decW` and stops when absorbed. -/
@@ -331,21 +357,27 @@ def mulRowWLoop (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
+/-- Structural helper for `mulRowWFast` driven by `rem = n - i`. -/
+def mulRowWFastFuel (w : Array UInt64) (d a n : Nat) (m : UInt64)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => w.set (d + n) c hd
+  | rem + 1 =>
+    if hi : i < n then
+      let x := w[a + i]'(by omega)
+      let hw := IxMP.Word.mulWideHi x m
+      let lw := IxMP.Word.mulWideLo x m
+      let r := IxMP.Word.addCarryLo lw c 0
+      let k := IxMP.Word.addCarryOut lw c 0
+      let c' := hw + k
+      mulRowWFastFuel (w.set (d + i) r (by omega)) d a n m
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c' rem
+    else w.set (d + n) c hd
+
 /-- Proof-indexed fast loop of `mulRowW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`)
 and single invariant loop index `i`. -/
 def mulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let x := w[a + i]'(by omega)
-    let hw := IxMP.Word.mulWideHi x m
-    let lw := IxMP.Word.mulWideLo x m
-    let r := IxMP.Word.addCarryLo lw c 0
-    let k := IxMP.Word.addCarryOut lw c 0
-    let c' := hw + k
-    mulRowWFast (w.set (d + i) r (by omega)) d a n m
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c'
-  else w.set (d + n) c hd
-termination_by n - i
+  mulRowWFastFuel w d a n m hd ha i c (n - i)
 
 /-- **`mulRowW w d a e m c`**: `w[d, n) := w[a, e) * m + c` (`n = e - a`), the carry limb into
 `w[d + n]`. Dispatches to proof-indexed `mulRowWFast` when window bounds hold. -/
@@ -376,24 +408,30 @@ def addMulRowWLoop (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt6
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
+/-- Structural helper for `addMulRowWFast` driven by `rem = n - i`. -/
+def addMulRowWFastFuel (w : Array UInt64) (d a n : Nat) (m : UInt64)
+    (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => w.set (d + n) c hd
+  | rem + 1 =>
+    if hi : i < n then
+      let t := w[d + i]'(by omega)
+      let x := w[a + i]'(by omega)
+      let hw := IxMP.Word.mulWideHi x m
+      let lw := IxMP.Word.mulWideLo x m
+      let s := IxMP.Word.addCarryLo lw t 0
+      let k1 := IxMP.Word.addCarryOut lw t 0
+      let r := IxMP.Word.addCarryLo s c 0
+      let k2 := IxMP.Word.addCarryOut s c 0
+      let c' := hw + k1 + k2
+      addMulRowWFastFuel (w.set (d + i) r (by omega)) d a n m
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c' rem
+    else w.set (d + n) c hd
+
 /-- Proof-indexed fast loop of `addMulRowW` with hoisted bounds (`d + n < w.size`, `a + n ≤ w.size`)
 and single invariant loop index `i`. -/
 def addMulRowWFast (w : Array UInt64) (d a n : Nat) (m : UInt64)
     (hd : d + n < w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let t := w[d + i]'(by omega)
-    let x := w[a + i]'(by omega)
-    let hw := IxMP.Word.mulWideHi x m
-    let lw := IxMP.Word.mulWideLo x m
-    let s := IxMP.Word.addCarryLo lw t 0
-    let k1 := IxMP.Word.addCarryOut lw t 0
-    let r := IxMP.Word.addCarryLo s c 0
-    let k2 := IxMP.Word.addCarryOut s c 0
-    let c' := hw + k1 + k2
-    addMulRowWFast (w.set (d + i) r (by omega)) d a n m
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c'
-  else w.set (d + n) c hd
-termination_by n - i
+  addMulRowWFastFuel w d a n m hd ha i c (n - i)
 
 /-- **`addMulRowW w d a e m c`**: `w[d, n) := w[d, n) + w[a, e) * m + c` (`n = e - a`), the carry
 limb into `w[d + n]` (the old limb there is overwritten). -/
@@ -443,32 +481,39 @@ def addMul2RowWLoop (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Ar
   else w
 termination_by e - a
 
+/-- Structural helper for `addMul2RowWFast` driven by `rem = n - i`. -/
+def addMul2RowWFastFuel (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
+    (hd : d + n + 1 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 : UInt64) : Nat → Array UInt64
+  | 0 =>
+    (w.set (d + n) c0 (by omega)).set (d + n + 1) c1 (by rw [Array.size_set]; exact hd)
+  | rem + 1 =>
+    if hi : i < n then
+      let t := w[d + i]'(by omega)
+      let x := w[a + i]'(by omega)
+      let h0 := IxMP.Word.mulWideHi x m0
+      let l0 := IxMP.Word.mulWideLo x m0
+      let s0 := IxMP.Word.addCarryLo l0 t 0
+      let k1 := IxMP.Word.addCarryOut l0 t 0
+      let r := IxMP.Word.addCarryLo s0 c0 0
+      let k2 := IxMP.Word.addCarryOut s0 c0 0
+      let mid := h0 + k1 + k2
+      let h1 := IxMP.Word.mulWideHi x m1
+      let l1 := IxMP.Word.mulWideLo x m1
+      let s1 := IxMP.Word.addCarryLo l1 c1 0
+      let k3 := IxMP.Word.addCarryOut l1 c1 0
+      let c0' := IxMP.Word.addCarryLo s1 mid 0
+      let k4 := IxMP.Word.addCarryOut s1 mid 0
+      let c1' := h1 + k3 + k4
+      addMul2RowWFastFuel (w.set (d + i) r (by omega)) d a n m0 m1
+        (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c0' c1' rem
+    else
+      (w.set (d + n) c0 (by omega)).set (d + n + 1) c1 (by rw [Array.size_set]; exact hd)
+
 /-- Proof-indexed fast loop of `addMul2RowW` with hoisted bounds (`d + n + 1 < w.size`,
 `a + n ≤ w.size`) and single invariant loop index `i`. -/
 def addMul2RowWFast (w : Array UInt64) (d a n : Nat) (m0 m1 : UInt64)
     (hd : d + n + 1 < w.size) (ha : a + n ≤ w.size) (i : Nat) (c0 c1 : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let t := w[d + i]'(by omega)
-    let x := w[a + i]'(by omega)
-    let h0 := IxMP.Word.mulWideHi x m0
-    let l0 := IxMP.Word.mulWideLo x m0
-    let s0 := IxMP.Word.addCarryLo l0 t 0
-    let k1 := IxMP.Word.addCarryOut l0 t 0
-    let r := IxMP.Word.addCarryLo s0 c0 0
-    let k2 := IxMP.Word.addCarryOut s0 c0 0
-    let mid := h0 + k1 + k2
-    let h1 := IxMP.Word.mulWideHi x m1
-    let l1 := IxMP.Word.mulWideLo x m1
-    let s1 := IxMP.Word.addCarryLo l1 c1 0
-    let k3 := IxMP.Word.addCarryOut l1 c1 0
-    let c0' := IxMP.Word.addCarryLo s1 mid 0
-    let k4 := IxMP.Word.addCarryOut s1 mid 0
-    let c1' := h1 + k3 + k4
-    addMul2RowWFast (w.set (d + i) r (by omega)) d a n m0 m1
-      (by rw [Array.size_set]; exact hd) (by rw [Array.size_set]; exact ha) (i + 1) c0' c1'
-  else
-    (w.set (d + n) c0 (by omega)).set (d + n + 1) c1 (by rw [Array.size_set]; exact hd)
-termination_by n - i
+  addMul2RowWFastFuel w d a n m0 m1 hd ha i c0 c1 (n - i)
 
 /-- **`addMul2RowW w d a e m0 m1 c0 c1`**: two schoolbook rows in one pass over `w[a, e)`:
 `w[d, n + 2) := w[d, n) + w[a, e) * (m0 + 2^64 * m1) + (c0 + 2^64 * c1)` (`n = e - a`),
@@ -480,22 +525,27 @@ def addMul2RowW (w : Array UInt64) (d a e : Nat) (m0 m1 c0 c1 : UInt64) : Array 
     else addMul2RowWLoop w d a e m0 m1 c0 c1
   else addMul2RowWLoop w d a e m0 m1 c0 c1
 
+/-- Structural helper for `addRows2W` driven by `fuel` (`f - b ≤ fuel` suffices). -/
+def addRows2WFuel (w : Array UInt64) (d a e b f : Nat) : Nat → Array UInt64
+  | 0 => w
+  | fuel + 1 =>
+    if b + 1 < f then
+      if hb1 : b + 1 < w.size then
+        let m0 := w[b]'(by omega)
+        let m1 := w[b + 1]
+        addRows2WFuel (addMul2RowW w d a e m0 m1 0 0) (d + 2) a e (b + 2) f fuel
+      else w
+    else if b < f then
+      if hb : b < w.size then
+        let m := w[b]
+        addMulRowW w d a e m 0
+      else w
+    else w
+
 /-- Rows `b ..< f` of a schoolbook product, two rows per pass (`addMul2RowW`) with a one-row tail
 (`addMulRowW`). -/
 def addRows2W (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
-  if b + 1 < f then
-    if hb1 : b + 1 < w.size then
-      let m0 := w[b]'(by omega)
-      let m1 := w[b + 1]
-      addRows2W (addMul2RowW w d a e m0 m1 0 0) (d + 2) a e (b + 2) f
-    else w
-  else if b < f then
-    if hb : b < w.size then
-      let m := w[b]
-      addMulRowW w d a e m 0
-    else w
-  else w
-termination_by f - b
+  addRows2WFuel w d a e b f (f - b)
 
 /-- **`mulBaseW w d a na b nb`**: `w[d, na + nb) := w[a, na) * w[b, nb)` (schoolbook, two rows per
 pass over `b`), for `0 < nb`. -/

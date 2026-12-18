@@ -45,25 +45,29 @@ def pred (x : Natural) : Natural :=
   else ofLimbs (Mpn.subNIn x.limbs 0 x.limbs 0 0 x.limbs.size true (Nat.zero_le _) (by omega)
     (Nat.zero_le _))
 
+/-- Structural helper for `natLimbsPush` driven by `fuel` (`v ≤ fuel` suffices). -/
+def natLimbsPushFuel (acc : Array UInt64) (v : Nat) : Nat → Array UInt64
+  | 0 => acc
+  | fuel + 1 => if v = 0 then acc else natLimbsPushFuel (acc.push (UInt64.ofNat v)) (v >>> 64) fuel
+
 /-- The limbs of `v`, least significant first, pushed onto `acc` (`v >>> 64` is `v / 2^64`; no `Nat`
-literal at or above `2^63`, which stops with `natOverflow`). The first form again since R1, R12 were
-lifted at `5764864ffb`: 171 against 212 instructions per `ofNat` (`ixmp-nsmall` ops 20, 21, `m18`). -/
+literal at or above `2^63`, which stops with `natOverflow`). -/
 def natLimbsPush (acc : Array UInt64) (v : Nat) : Array UInt64 :=
-  if _h : v = 0 then acc else natLimbsPush (acc.push (UInt64.ofNat v)) (v >>> 64)
-termination_by v
-decreasing_by
-  rw [Nat.shiftRight_eq_div_pow]
-  exact Nat.div_lt_self (Nat.pos_of_ne_zero _h) (by decide)
+  natLimbsPushFuel acc v v
 
 /-- **The natural `v`**. -/
 def ofNat (v : Nat) : Natural := ofLimbs (natLimbsPush #[] v)
 
-/-- **`Nat.log2 x`** (`0` for `0`). The first form again (the top limb loaded first): 296 against 333
-instructions (`ixmp-nsmall` ops 18, 19, `m18`). -/
-def log2 (x : Natural) : Natural :=
+/-- **`Nat.log2 x`** as a `Nat` (`0` for `0`). Narrowing `clz` (`≤ 63`) through `UInt8` keeps
+64-bit word values out of `Nat` addition. -/
+def log2Nat (x : Natural) : Nat :=
   if h : 0 < x.limbs.size then
     let t := x.limbs[x.limbs.size - 1]
-    ofNat (64 * (x.limbs.size - 1) + (63 - (IxMP.Word.clz t).toNat))
-  else x
+    64 * (x.limbs.size - 1) + (63 - (IxMP.Word.clz t).toUInt8.toNat)
+  else 0
+
+/-- **`Nat.log2 x`** (`0` for `0`). -/
+def log2 (x : Natural) : Natural :=
+  if 0 < x.limbs.size then ofNat (log2Nat x) else x
 
 end IxMP.Natural

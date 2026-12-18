@@ -87,12 +87,18 @@ theorem mulRowFast_eq_loop (a : Array UInt64) (m : UInt64) :
       mulRowFast dst a a.size m hd ha i c = mulRowLoop dst a m i c
   | 0, dst, i, c, hd, ha, hk, hi => by
     have hni : ¬ i < a.size := by omega
-    rw [mulRowFast, dite_eq_right hni, mulRowLoop, dite_eq_right hni, dite_eq_left hd]
+    rw [mulRowFast, hk, mulRowFastFuel, mulRowLoop, dite_eq_right hni, dite_eq_left hd]
   | k + 1, dst, i, c, hd, ha, hk, hi => by
     have hin : i < a.size := by omega
     have hdi : i < dst.size := by omega
-    rw [mulRowFast, dite_eq_left hin, mulRowLoop, dite_eq_left hin, dite_eq_left hdi]
-    exact mulRowFast_eq_loop a m k _ (i + 1) _ (by rw [Array.size_set]; exact hd) ha (by omega) hin
+    rw [mulRowFast, hk, mulRowFastFuel, dite_eq_left hin, mulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    have hrec := mulRowFast_eq_loop a m k
+      (dst.set i (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) hdi)
+      (i + 1)
+      (IxMP.Word.mulWideHi (a[i]'hin) m + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i]'hin) m) c 0)
+      (by rw [Array.size_set]; exact hd) ha (by omega) hin
+    rw [mulRowFast, show a.size - (i + 1) = k by omega] at hrec
+    exact hrec
 
 theorem mulRow_eq_loop (dst a : Array UInt64) (m : UInt64) (h : a.size < dst.size) :
     mulRow dst a m = mulRowLoop dst a m 0 0 := by
@@ -188,13 +194,19 @@ theorem addMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
       addMulRowFast dst j a a.size m hd ha i c = addMulRowLoop dst j a m i c
   | 0, dst, i, c, hd, ha, hk, hi => by
     have hni : ¬ i < a.size := by omega
-    rw [addMulRowFast, dite_eq_right hni, addMulRowLoop, dite_eq_right hni, dite_eq_left hd]
+    rw [addMulRowFast, hk, addMulRowFastFuel, addMulRowLoop, dite_eq_right hni, dite_eq_left hd]
   | k + 1, dst, i, c, hd, ha, hk, hi => by
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
-    rw [addMulRowFast, dite_eq_left hin, addMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
-    exact addMulRowFast_eq_loop a j m k _ (i + 1) _ (by rw [Array.size_set]; exact hd) ha
-      (by omega) hin
+    rw [addMulRowFast, hk, addMulRowFastFuel, dite_eq_left hin, addMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    have hrec := addMulRowFast_eq_loop a j m k
+      (dst.set (j + i) (IxMP.Word.addCarryLo (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) (dst[j + i]'hdi) 0) c 0) hdi)
+      (i + 1)
+      (IxMP.Word.mulWideHi (a[i]'hin) m + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i]'hin) m) (dst[j + i]'hdi) 0 +
+        IxMP.Word.addCarryOut (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) (dst[j + i]'hdi) 0) c 0)
+      (by rw [Array.size_set]; exact hd) ha (by omega) hin
+    rw [addMulRowFast, show a.size - (i + 1) = k by omega] at hrec
+    exact hrec
 
 theorem addMulRow_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
     (h : j + a.size < dst.size) :
@@ -320,11 +332,12 @@ theorem addMul2RowFast_eq_loop (a : Array UInt64) (j : Nat) (m0 m1 : UInt64) :
       addMul2RowFast dst j a a.size m0 m1 hd ha i c0 c1 = addMul2RowLoop dst j a m0 m1 i c0 c1
   | 0, dst, i, c0, c1, hd, ha, hk, hi => by
     have hni : ¬ i < a.size := by omega
-    rw [addMul2RowFast, dite_eq_right hni, addMul2RowLoop, dite_eq_right hni, dite_eq_left hd]
+    rw [addMul2RowFast, hk, addMul2RowFastFuel, addMul2RowLoop, dite_eq_right hni, dite_eq_left hd]
   | k + 1, dst, i, c0, c1, hd, ha, hk, hi => by
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
-    rw [addMul2RowFast, dite_eq_left hin, addMul2RowLoop, dite_eq_left hin, dite_eq_left hdi]
+    rw [addMul2RowFast, hk, addMul2RowFastFuel, dite_eq_left hin, addMul2RowLoop, dite_eq_left hin, dite_eq_left hdi]
+    rw [show k = a.size - (i + 1) by omega]
     exact addMul2RowFast_eq_loop a j m0 m1 k _ (i + 1) _ _ (by rw [Array.size_set]; exact hd) ha
       (by omega) hin
 

@@ -24,29 +24,41 @@ def andLoop (dst a b : Array UInt64) (i : Nat) : Array UInt64 :=
   else dst
 termination_by a.size - i
 
+/-- Push `a[i] ||| b[i]` (a missing limb reading as `0`) for `i < n`. -/
+def orLoopN (dst a b : Array UInt64) (i n : Nat) : Array UInt64 :=
+  if _hn : i < n then
+    if hi : i < a.size then
+      if hb : i < b.size then
+        let x := a[i]
+        let y := b[i]
+        orLoopN (dst.push (x ||| y)) a b (i + 1) n
+      else orLoopN (dst.push a[i]) a b (i + 1) n
+    else if hb : i < b.size then orLoopN (dst.push b[i]) a b (i + 1) n
+    else dst
+  else dst
+termination_by n - i
+
 /-- Push `a[i] ||| b[i]` (a missing limb reading as `0`) while either has limb `i`. -/
 def orLoop (dst a b : Array UInt64) (i : Nat) : Array UInt64 :=
-  if hi : i < a.size then
-    if hb : i < b.size then
-      let x := a[i]
-      let y := b[i]
-      orLoop (dst.push (x ||| y)) a b (i + 1)
-    else orLoop (dst.push a[i]) a b (i + 1)
-  else if hb : i < b.size then orLoop (dst.push b[i]) a b (i + 1)
+  orLoopN dst a b i (max a.size b.size)
+
+/-- Push `a[i] ^^^ b[i]` (a missing limb reading as `0`) for `i < n`. -/
+def xorLoopN (dst a b : Array UInt64) (i n : Nat) : Array UInt64 :=
+  if _hn : i < n then
+    if hi : i < a.size then
+      if hb : i < b.size then
+        let x := a[i]
+        let y := b[i]
+        xorLoopN (dst.push (x ^^^ y)) a b (i + 1) n
+      else xorLoopN (dst.push a[i]) a b (i + 1) n
+    else if hb : i < b.size then xorLoopN (dst.push b[i]) a b (i + 1) n
+    else dst
   else dst
-termination_by max a.size b.size - i
+termination_by n - i
 
 /-- Push `a[i] ^^^ b[i]` (a missing limb reading as `0`) while either has limb `i`. -/
 def xorLoop (dst a b : Array UInt64) (i : Nat) : Array UInt64 :=
-  if hi : i < a.size then
-    if hb : i < b.size then
-      let x := a[i]
-      let y := b[i]
-      xorLoop (dst.push (x ^^^ y)) a b (i + 1)
-    else xorLoop (dst.push a[i]) a b (i + 1)
-  else if hb : i < b.size then xorLoop (dst.push b[i]) a b (i + 1)
-  else dst
-termination_by max a.size b.size - i
+  xorLoopN dst a b i (max a.size b.size)
 
 /-- **`Nat.land`**. -/
 def land (x y : Natural) : Natural :=

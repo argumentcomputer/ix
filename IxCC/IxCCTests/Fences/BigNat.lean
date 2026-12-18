@@ -759,7 +759,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.BigNat.NatEntry.sub_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.sub_eq
 
-/-- info: 'IxCC.BigNat.NatEntry.pred_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.pred_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.pred_eq
 
 /-- info: 'IxCC.BigNat.NatEntry.mul_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -780,7 +780,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.BigNat.NatEntry.cmp_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.cmp_eq
 
-/-- info: 'IxCC.BigNat.NatEntry.beq_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.beq_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.beq_eq
 
 /-- info: 'IxCC.BigNat.NatEntry.ble_eq' depends on axioms: [propext, Quot.sound] -/
@@ -798,19 +798,19 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.BigNat.NatEntry.xor_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.xor_eq
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftLeft_eq
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eq_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eq_mul' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftLeft_eq_mul
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftRight_eq
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eq_div' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eq_div' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftRight_eq_div
 
-/-- info: 'IxCC.BigNat.NatEntry.log2_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.log2_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.log2_eq
 
 /-- info: 'IxCC.BigNat.NatEntry.toDecimal_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -833,7 +833,7 @@ Expected messages are preserved verbatim. -/
 /-- info: 'IxCC.BigNat.NatEntry.mod_eq_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.mod_eq_sem
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eq_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eq_sem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftRight_eq_sem
 
 /-- info: 'IxCC.BigNat.NatEntry.primEntry_eq_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/

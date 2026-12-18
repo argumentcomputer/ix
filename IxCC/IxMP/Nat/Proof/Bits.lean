@@ -135,21 +135,28 @@ theorem toNat_limbOf (v : Nat) :
     show (32 : UInt64).toNat = 32 from rfl]
   omega
 
+private theorem natOfLimbs_natLimbsPushFuel : ∀ (f v : Nat) (acc : Array UInt64), v ≤ f →
+    natOfLimbs (natLimbsPushFuel acc v f).toList = natOfLimbs acc.toList + (2 ^ 64) ^ acc.size * v
+  | 0, v, acc, hv => by
+    rw [natLimbsPushFuel, show v = 0 by omega, Nat.mul_zero, Nat.add_zero]
+  | f + 1, v, acc, hv => by
+    rw [natLimbsPushFuel]
+    by_cases h : v = 0
+    · rw [ite_eq_left h, h, Nat.mul_zero, Nat.add_zero]
+    · have hlt : v >>> 64 ≤ f := by
+        rw [Nat.shiftRight_eq_div_pow]
+        have := Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide : 1 < 2 ^ 64)
+        omega
+      rw [ite_eq_right h, natOfLimbs_natLimbsPushFuel f (v >>> 64) _ hlt, Array.toList_push,
+        natOfLimbs_append, Array.size_push, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero,
+        Nat.add_zero, uint64_toNat_ofNat, Nat.shiftRight_eq_div_pow, Array.length_toList,
+        Nat.pow_succ (2 ^ 64) acc.size, Nat.mul_assoc, Nat.add_assoc, ← Nat.mul_add]
+      congr 2
+      omega
+
 theorem natOfLimbs_natLimbsPush (v : Nat) (acc : Array UInt64) :
-    natOfLimbs (natLimbsPush acc v).toList = natOfLimbs acc.toList + (2 ^ 64) ^ acc.size * v := by
-  rw [natLimbsPush]
-  by_cases h : v = 0
-  · rw [dite_eq_left h, h, Nat.mul_zero, Nat.add_zero]
-  · rw [dite_eq_right h, natOfLimbs_natLimbsPush (v >>> 64), Array.toList_push, natOfLimbs_append,
-      Array.size_push, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero, Nat.add_zero,
-      uint64_toNat_ofNat, Nat.shiftRight_eq_div_pow, Array.length_toList,
-      Nat.pow_succ (2 ^ 64) acc.size, Nat.mul_assoc, Nat.add_assoc, ← Nat.mul_add]
-    congr 2
-    omega
-termination_by v
-decreasing_by
-  rw [Nat.shiftRight_eq_div_pow]
-  exact Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)
+    natOfLimbs (natLimbsPush acc v).toList = natOfLimbs acc.toList + (2 ^ 64) ^ acc.size * v :=
+  natOfLimbs_natLimbsPushFuel v v acc (Nat.le_refl v)
 
 /-- **`ofNat v` is `v`.** -/
 theorem toNat_ofNat (v : Nat) : (ofNat v).toNat = v := by
@@ -158,13 +165,12 @@ theorem toNat_ofNat (v : Nat) : (ofNat v).toNat = v := by
   show 0 + 1 * v = v
   omega
 
-/-- **`log2` is `Nat.log2`.** -/
-theorem toNat_log2 (x : Natural) : (log2 x).toNat = Nat.log2 x.toNat := by
-  unfold log2
+/-- **`log2Nat` is `Nat.log2`.** -/
+theorem log2Nat_eq (x : Natural) : log2Nat x = Nat.log2 x.toNat := by
+  unfold log2Nat
   by_cases h : 0 < x.limbs.size
   · rw [dite_eq_left h]
     dsimp only
-    rw [toNat_ofNat]
     have hc := (canonical_toList_iff x.limbs).mp x.canonical
     have ht : limbAt x.limbs (x.limbs.size - 1) ≠ 0 := by
       rcases hc with hc | hc
@@ -182,7 +188,10 @@ theorem toNat_log2 (x : Natural) : (log2 x).toNat = Nat.log2 x.toNat := by
     have hclz := IxMP.Word.clz_toNat (x.limbs[x.limbs.size - 1]'(by omega))
     rw [ite_eq_right htv] at hclz
     have hTl := UInt64.toNat_lt (x.limbs[x.limbs.size - 1]'(by omega))
-    rw [hclz, hA]
+    have hu8 : (IxMP.Word.clz (x.limbs[x.limbs.size - 1]'(by omega))).toUInt8.toNat =
+        (IxMP.Word.clz (x.limbs[x.limbs.size - 1]'(by omega))).toNat := by
+      rw [UInt64.toNat_toUInt8, hclz, Nat.mod_eq_of_lt (by omega)]
+    rw [hu8, hclz, hA]
     generalize (x.limbs[x.limbs.size - 1]'(by omega)).toNat = T at htv hclz hTl ⊢
     generalize natOfWindow x.limbs 0 (x.limbs.size - 1) = low at hlow ⊢
     generalize x.limbs.size - 1 = m at hlow ⊢
@@ -204,6 +213,18 @@ theorem toNat_log2 (x : Natural) : (log2 x).toNat = Nat.log2 x.toNat := by
     rw [Nat.pow_succ, ← Nat.mul_assoc] at hhi
     constructor <;> omega
   · rw [dite_eq_right h]
+    have : x.toNat = 0 := by
+      rw [toNat, natOfLimbs_toList, show x.limbs.size = 0 by omega]
+      rfl
+    rw [this]
+    rfl
+
+/-- **`log2` is `Nat.log2`.** -/
+theorem toNat_log2 (x : Natural) : (log2 x).toNat = Nat.log2 x.toNat := by
+  unfold log2
+  by_cases h : 0 < x.limbs.size
+  · rw [ite_eq_left h, toNat_ofNat, log2Nat_eq]
+  · rw [ite_eq_right h]
     have : x.toNat = 0 := by
       rw [toNat, natOfLimbs_toList, show x.limbs.size = 0 by omega]
       rfl

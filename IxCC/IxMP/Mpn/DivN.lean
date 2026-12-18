@@ -55,24 +55,30 @@ def subMulRowLoop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
   else if h : j + a.size < dst.size then dst.set (j + a.size) c h else dst
 termination_by a.size - i
 
+/-- Structural helper for `subMulRowFast` driven by `rem = n - i`. -/
+def subMulRowFastFuel (dst : Array UInt64) (j : Nat) (a : Array UInt64) (n : Nat) (m : UInt64)
+    (hd : j + n < dst.size) (ha : n ≤ a.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => dst.set (j + n) c hd
+  | rem + 1 =>
+    if hi : i < n then
+      let d := dst[j + i]'(by omega)
+      let x := a[i]'(by omega)
+      let hw := IxMP.Word.mulWideHi x m
+      let lw := IxMP.Word.mulWideLo x m
+      let t := IxMP.Word.addCarryLo lw c 0
+      let k1 := IxMP.Word.addCarryOut lw c 0
+      let r := IxMP.Word.subBorrowLo d t 0
+      let k2 := IxMP.Word.subBorrowOut d t 0
+      let c' := hw + k1 + k2
+      subMulRowFastFuel (dst.set (j + i) r (by omega)) j a n m
+        (by rw [Array.size_set]; exact hd) ha (i + 1) c' rem
+    else dst.set (j + n) c hd
+
 /-- Proof-indexed fast loop of `subMulRow` for `j + n < dst.size` and `n ≤ a.size`:
 single invariant loop bound `n`, zero per-limb `[a+8]` header reload or `j + i < dst.size` exit branch. -/
 def subMulRowFast (dst : Array UInt64) (j : Nat) (a : Array UInt64) (n : Nat) (m : UInt64)
     (hd : j + n < dst.size) (ha : n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let d := dst[j + i]'(by omega)
-    let x := a[i]'(by omega)
-    let hw := IxMP.Word.mulWideHi x m
-    let lw := IxMP.Word.mulWideLo x m
-    let t := IxMP.Word.addCarryLo lw c 0
-    let k1 := IxMP.Word.addCarryOut lw c 0
-    let r := IxMP.Word.subBorrowLo d t 0
-    let k2 := IxMP.Word.subBorrowOut d t 0
-    let c' := hw + k1 + k2
-    subMulRowFast (dst.set (j + i) r (by omega)) j a n m
-      (by rw [Array.size_set]; exact hd) ha (i + 1) c'
-  else dst.set (j + n) c hd
-termination_by n - i
+  subMulRowFastFuel dst j a n m hd ha i c (n - i)
 
 /-- **`subMulRow`**: `dst[j, j + a.size) := dst[j, j + a.size) - a * m` modulo `(2^64)^a.size`, and the
 borrow limb into `dst[j + a.size]` (when `j + a.size < dst.size`). -/
@@ -94,19 +100,25 @@ def addRowLoop (dst : Array UInt64) (j : Nat) (b : Array UInt64) (i : Nat) (c : 
   else if h : j + b.size < dst.size then dst.set (j + b.size) c h else dst
 termination_by b.size - i
 
+/-- Structural helper for `addRowFast` driven by `rem = n - i`. -/
+def addRowFastFuel (dst : Array UInt64) (j : Nat) (b : Array UInt64) (n : Nat)
+    (hd : j + n < dst.size) (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => dst.set (j + n) c hd
+  | rem + 1 =>
+    if hi : i < n then
+      let x := dst[j + i]'(by omega)
+      let y := b[i]'(by omega)
+      let r := IxMP.Word.addCarryLo x y c
+      let c' := IxMP.Word.addCarryOut x y c
+      addRowFastFuel (dst.set (j + i) r (by omega)) j b n
+        (by rw [Array.size_set]; exact hd) hb (i + 1) c' rem
+    else dst.set (j + n) c hd
+
 /-- Proof-indexed fast loop of `addRow` for `j + n < dst.size` and `n ≤ b.size`:
 single invariant loop bound `n`, zero per-limb `[b+8]` reload or `j + i < dst.size` exit branch. -/
 def addRowFast (dst : Array UInt64) (j : Nat) (b : Array UInt64) (n : Nat)
     (hd : j + n < dst.size) (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
-    let x := dst[j + i]'(by omega)
-    let y := b[i]'(by omega)
-    let r := IxMP.Word.addCarryLo x y c
-    let c' := IxMP.Word.addCarryOut x y c
-    addRowFast (dst.set (j + i) r (by omega)) j b n
-      (by rw [Array.size_set]; exact hd) hb (i + 1) c'
-  else dst.set (j + n) c hd
-termination_by n - i
+  addRowFastFuel dst j b n hd hb i c (n - i)
 
 /-- **`addRow`**: `dst[j, j + b.size) := dst[j, j + b.size) + b` modulo `(2^64)^b.size`, and the carry
 (0 or 1) into `dst[j + b.size]` (when `j + b.size < dst.size`). -/
@@ -136,25 +148,43 @@ def qhat (v1 v0 vinv u2 u1 u0 : UInt64) : UInt64 :=
   let lt := IxMP.Word.subBorrowOut u2 v1 0
   qb + (lt - 1) * (qb + 1)
 
+/-- Structural inner loop for `addBackLoop`, counting down `lo` (`< 2^32`) and returning the
+updated `(u, q, dd)` once `lo` hits `0` (or `dd = 0` / `q = 0`). -/
+def addBackStep (u : Array UInt64) (j : Nat) (b : Array UInt64) (q dd : UInt64) :
+    Array UInt64 × UInt64 × UInt64 :=
+  let u' := addRow u j b
+  let k := IxMP.Spec.limbAt u' (j + b.size)
+  (u', q - 1, dd - k)
+
+def addBackInner (j : Nat) (b : Array UInt64) :
+    Nat → Array UInt64 → UInt64 → UInt64 → Array UInt64 × UInt64 × UInt64
+  | 0, u, q, dd => (u, q, dd)
+  | f + 1, u, q, dd =>
+    if dd = 0 || q = 0 then (u, q, dd)
+    else
+      let (u', q', dd') := addBackStep u j b q dd
+      addBackInner j b f u' q' dd'
+
+def addBackOuter (j : Nat) (b : Array UInt64) (chunk : Nat) :
+    Nat → Array UInt64 → UInt64 → UInt64 → Array UInt64
+  | 0, u, q, dd =>
+    if dd = 0 then if h : j + b.size < u.size then u.set (j + b.size) q h else u else u
+  | hi + 1, u, q, dd =>
+    if dd = 0 then if h : j + b.size < u.size then u.set (j + b.size) q h else u
+    else if q = 0 then u
+    else
+      let (u', q', dd') := addBackInner j b chunk u q dd
+      addBackOuter j b chunk hi u' q' dd'
+
 /-- **Add-back** at digit position `j`: while the deficit `dd` is not zero, `u[j, j + b.size) += b`
 and `q -= 1` (the carry out of each addition lowers the deficit); then `u[j + b.size] := q`. -/
 def addBackLoop (u : Array UInt64) (j : Nat) (b : Array UInt64) (q dd : UInt64) : Array UInt64 :=
-  if hd : dd = 0 then
+  if dd = 0 then
     if h : j + b.size < u.size then u.set (j + b.size) q h else u
-  else if hq : q = 0 then u
+  else if q = 0 then u
   else
-    let u' := addRow u j b
-    let k := IxMP.Spec.limbAt u' (j + b.size)
-    let dd' := dd - k
-    let q' := q - 1
-    addBackLoop u' j b q' dd'
-termination_by q.toNat
-decreasing_by
-  have h1 : q.toNat ≠ 0 := fun h => hq (UInt64.toNat_inj.mp (h.trans UInt64.toNat_zero.symm))
-  have h2 : (q - 1).toNat = (2 ^ 64 - 1 + q.toNat) % 2 ^ 64 := UInt64.toNat_sub q 1
-  have h3 := UInt64.toNat_lt q
-  show (q - 1).toNat < q.toNat
-  omega
+    let (u1, q1, dd1) := addBackInner j b q.toUInt32.toNat u q dd
+    addBackOuter j b 4294967296 (q >>> 32).toUInt32.toNat u1 q1 dd1
 
 /-- **The digit loop** of the long division: digits `k - 1` down to `0` of the quotient of `u` by the
 normalized `b` (`2 ≤ b.size`, `vinv = recip` of `b`'s top limb), in place. -/

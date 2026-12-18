@@ -26,31 +26,58 @@ namespace IxMP.Natural
 
 open IxMP.Spec
 
-theorem toNat_wordGcd_lt : ∀ (n : Nat) (a b : UInt64), b.toNat < n →
-    (wordGcd a b).toNat = Nat.gcd a.toNat b.toNat := by
-  intro n
-  induction n with
+private theorem two_mul_mod_lt {a b : Nat} (hle : b ≤ a) (hb : 0 < b) : 2 * (a % b) < a := by
+  have hdm := Nat.div_add_mod a b
+  have hmod : a % b < b := Nat.mod_lt a hb
+  have hq : 1 ≤ a / b := (Nat.le_div_iff_mul_le hb).mpr (by omega)
+  have hbm : b ≤ b * (a / b) := Nat.le_mul_of_pos_right b hq
+  omega
+
+private theorem toNat_wordGcdLoop (a b : UInt64) (f : Nat)
+    (hle : b.toNat ≤ a.toNat) (hf : b.toNat = 0 ∨ a.toNat * b.toNat < 2 ^ f) :
+    (wordGcdLoop a b f).toNat = Nat.gcd a.toNat b.toNat := by
+  induction f generalizing a b with
   | zero =>
-    intro a b h
-    omega
-  | succ n ih =>
-    intro a b hb
-    rw [wordGcd]
+    rw [wordGcdLoop]
+    have hb0 : b.toNat = 0 := by
+      rcases hf with h0 | hlt
+      · exact h0
+      · simp only [Nat.pow_zero] at hlt
+        rcases Nat.mul_eq_zero.mp (show a.toNat * b.toNat = 0 by omega) with ha0 | hb0 <;> omega
+    rw [hb0, Nat.gcd_zero_right]
+  | succ f ih =>
+    rw [wordGcdLoop]
     by_cases h : b = 0
-    · rw [dite_eq_left h, h, UInt64.toNat_zero, Nat.gcd_zero_right]
-    · rw [dite_eq_right h]
+    · rw [ite_eq_left h, h, UInt64.toNat_zero, Nat.gcd_zero_right]
+    · rw [ite_eq_right h]
       have hne : b.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp (e.trans UInt64.toNat_zero.symm))
-      have hm : (a % b).toNat = a.toNat % b.toNat := UInt64.toNat_mod a b
-      have hlt := Nat.mod_lt a.toNat (show 0 < b.toNat by omega)
-      have hn : (a % b).toNat < n := by
-        rw [hm]
-        exact Nat.lt_of_lt_of_le hlt (Nat.le_of_lt_succ hb)
-      rw [ih b (a % b) hn, hm, Nat.gcd_comm a.toNat b.toNat, Nat.gcd_rec b.toNat a.toNat,
-        Nat.gcd_comm (a.toNat % b.toNat) b.toNat]
+      have hbpos : 0 < b.toNat := by omega
+      have hmlt : (a % b).toNat < b.toNat := by rw [UInt64.toNat_mod]; exact Nat.mod_lt _ hbpos
+      have hf' : (a % b).toNat = 0 ∨ b.toNat * (a % b).toNat < 2 ^ f := by
+        rcases hf with h0 | hlt
+        · omega
+        · right
+          rw [UInt64.toNat_mod]
+          have h2 := two_mul_mod_lt hle hbpos
+          have h1 : b.toNat * (2 * (a.toNat % b.toNat)) < b.toNat * a.toNat :=
+            Nat.mul_lt_mul_of_pos_left h2 hbpos
+          have hc1 : 2 * (b.toNat * (a.toNat % b.toNat)) = b.toNat * (2 * (a.toNat % b.toNat)) := by ac_rfl
+          have hc2 : b.toNat * a.toNat = a.toNat * b.toNat := Nat.mul_comm _ _
+          have hpow : 2 ^ (f + 1) = 2 * 2 ^ f := by rw [Nat.pow_succ, Nat.mul_comm]
+          exact Nat.lt_of_mul_lt_mul_left (by omega : 2 * (b.toNat * (a.toNat % b.toNat)) < 2 * 2 ^ f)
+      rw [ih b (a % b) (Nat.le_of_lt hmlt) hf', UInt64.toNat_mod,
+        Nat.gcd_comm a.toNat b.toNat, Nat.gcd_rec b.toNat a.toNat, Nat.gcd_comm]
 
 /-- **`wordGcd` is `Nat.gcd`.** -/
-theorem toNat_wordGcd (a b : UInt64) : (wordGcd a b).toNat = Nat.gcd a.toNat b.toNat :=
-  toNat_wordGcd_lt (b.toNat + 1) a b (Nat.lt_succ_self _)
+theorem toNat_wordGcd (a b : UInt64) : (wordGcd a b).toNat = Nat.gcd a.toNat b.toNat := by
+  have hprod : a.toNat * b.toNat < 2 ^ 130 :=
+    Nat.lt_trans (Nat.mul_lt_mul_of_lt_of_lt a.toNat_lt_size b.toNat_lt_size) (by decide)
+  unfold wordGcd
+  by_cases h : a < b
+  · rw [ite_eq_left h, toNat_wordGcdLoop b a 130 (Nat.le_of_lt (UInt64.lt_iff_toNat_lt.mp h))
+      (.inr (by rw [Nat.mul_comm]; exact hprod)), Nat.gcd_comm]
+  · rw [ite_eq_right h, toNat_wordGcdLoop a b 130
+      (Nat.le_of_not_lt fun hlt => h (UInt64.lt_iff_toNat_lt.mpr hlt)) (.inr hprod)]
 
 /-- A natural below `2^64` has at most one limb. -/
 theorem size_le_one_of_lt (x : Natural) (h : x.toNat < 2 ^ 64) : x.limbs.size ≤ 1 := by

@@ -85,8 +85,7 @@ theorem rshInLoop_step (w : Array UInt64) (d e : Nat) (s x : UInt64) (hde : d + 
     rshInLoop w d e s x =
       rshInLoop (w.set d ((x >>> s) + ((w[d + 1] <<< 1) <<< (63 - s))) (by omega)) (d + 1) e s
         w[d + 1] := by
-  conv => lhs; rw [rshInLoop]
-  rw [ite_eq_left hde, dite_eq_left hd]
+  unfold rshInLoop; rw [rshInLoopN, ite_eq_left (show d < e - 1 by omega), dite_eq_left hd]
 
 /-- The loop of `rshInW` at `d`, holding the old limb `x = w[d]`, shifts `w[d, n)` right in place. -/
 theorem rshInLoop_spec : ∀ (n : Nat) (w : Array UInt64) (d e : Nat) (s x : UInt64), e = d + n →
@@ -102,7 +101,7 @@ theorem rshInLoop_spec : ∀ (n : Nat) (w : Array UInt64) (d e : Nat) (s x : UIn
     by_cases hn : n = 0
     · subst hn
       have hd0 : d < w.size := by omega
-      rw [rshInLoop, ite_eq_right (by omega : ¬ d + 1 < e), dite_eq_left hd0]
+      rw [rshInLoop, rshInLoopN, ite_eq_right (by omega : ¬ d < e - 1), dite_eq_left hd0]
       refine ⟨Array.size_set .., fun j hj => limbAt_set_ne w d _ hd0 j (by omega), ?_⟩
       rw [natOfWindow_succ, natOfWindow_succ w d, natOfWindow_zero, natOfWindow_zero,
         limbAt_set_self, hx, IxMP.Word.toNat_shr x s hs]
