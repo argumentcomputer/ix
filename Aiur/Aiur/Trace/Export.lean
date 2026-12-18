@@ -822,59 +822,6 @@ def exportPlanWide [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat
   exportPreparedPlanWithEncoding .wide modulus encode program artifact
     (← Physical.prepare artifact) exported groups
 
-/-- Parallel trace export from an already-specialized, inlined, and typechecked program. -/
-def exportPlanParallelFromInlinedWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
-    (modulus : Nat) (encode : F → Nat)
-    (program : Program F) (htc : typecheck program = .ok ())
-    (entries : List String) (exported : Execution.Export F)
-    (groups : List (String × List String) := []) (config : Config := {}) :
-    IO (Execution.Export F × ByteArray) := do
-  let replays ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
-    replayFunction program config func (entries.contains func.name)
-  let artifact ← IO.ofExcept (compileParallelChecked program htc entries config)
-  let physical ← IO.ofExcept (Physical.prepare artifact)
-  let replays ← replays.mapM fun replay => do IO.ofExcept (← IO.wait replay)
-  exportPreparedPlanTimedIO encoding modulus encode program artifact physical exported groups
-    (some replays) (quiet := true)
-
-/-- Parallel trace export from an already-inlined program using the default narrow field encoding. -/
-def exportPlanParallelFromInlined [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
-    (program : Program F) (htc : typecheck program = .ok ())
-    (entries : List String) (exported : Execution.Export F)
-    (groups : List (String × List String) := []) (config : Config := {}) :
-    IO (Execution.Export F × ByteArray) :=
-  exportPlanParallelFromInlinedWithEncoding .narrow modulus encode program htc entries exported groups config
-
-/-- `exportPlan` of the generic program `source` with entries `entries`, as
-`Generic.Specialized.compileOptimized` compiles it, using every core: the
-certified layouts come from `compileParallel` (proven equal to
-`Optimized.compile`), and the population replays run alongside it, one task
-per function. -/
-def exportPlanParallelWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
-    (modulus : Nat) (encode : F → Nat)
-    (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
-    (groups : List (String × List String) := []) (config : Config := {}) :
-    IO (Execution.Export F × ByteArray) := do
-  let specialized ← IO.ofExcept (Generic.specializeWithKey encode source entries)
-  let inlined ← IO.ofExcept (Inlining.prepareChecked specialized.program specialized.valid.1
-    specialized.inlineNames entries)
-  exportPlanParallelFromInlinedWithEncoding encoding modulus encode inlined.program inlined.valid.1
-    entries exported groups config
-
-/-- Parallel export with the default version-two field encoding. -/
-def exportPlanParallel [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
-    (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
-    (groups : List (String × List String) := []) (config : Config := {}) :
-    IO (Execution.Export F × ByteArray) :=
-  exportPlanParallelWithEncoding .narrow modulus encode source entries exported groups config
-
-/-- Parallel export for an explicitly selected version-three wide package. -/
-def exportPlanParallelWide [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
-    (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
-    (groups : List (String × List String) := []) (config : Config := {}) :
-    IO (Execution.Export F × ByteArray) :=
-  exportPlanParallelWithEncoding .wide modulus encode source entries exported groups config
-
 private def exprWeight : Expr F → Nat
   | .literal _ | .var _ => 1
   | .tuple xs | .construct _ _ xs | .call _ xs => 1 + (xs.map exprWeight).sum
@@ -1206,6 +1153,57 @@ def compileAndReplayParProgram [Field F] [DecidableEq F]
   let pairs ← parMapMLpt (fun f => exprWeight f.body) program.functions
     (layoutAndReplayOne ctx entries compileCfg config perChipDegreeBudget logBlowup extDegree isZk)
   finishCompiledPar program htc entries config perChipDegreeBudget pairs
+
+/-- Parallel trace export from an already-specialized, inlined, and typechecked program.
+Uses certified single-pass `compileAndReplayParProgram` so each function is laid out
+and replayed once instead of twice. -/
+def exportPlanParallelFromInlinedWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (htc : typecheck program = .ok ())
+    (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) := do
+  let cp ← IO.ofExcept (compileAndReplayParProgram program htc entries config)
+  let physical ← IO.ofExcept (Physical.prepare cp.artifact)
+  exportPreparedPlanTimedIO encoding modulus encode program cp.artifact physical exported groups
+    (some cp.replays) (quiet := true)
+
+/-- Parallel trace export from an already-inlined program using the default narrow field encoding. -/
+def exportPlanParallelFromInlined [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (htc : typecheck program = .ok ())
+    (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) :=
+  exportPlanParallelFromInlinedWithEncoding .narrow modulus encode program htc entries exported groups config
+
+/-- `exportPlan` of the generic program `source` with entries `entries`, as
+`Generic.Specialized.compileOptimized` compiles it, using every core: the
+certified layouts and population replays come from `compileAndReplayParProgram`
+(proven valid by `compileAndReplayParProgram_valid`) in a single parallel pass. -/
+def exportPlanParallelWithEncoding [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) := do
+  let specialized ← IO.ofExcept (Generic.specializeWithKey encode source entries)
+  let inlined ← IO.ofExcept (Inlining.prepareChecked specialized.program specialized.valid.1
+    specialized.inlineNames entries)
+  exportPlanParallelFromInlinedWithEncoding encoding modulus encode inlined.program inlined.valid.1
+    entries exported groups config
+
+/-- Parallel export with the default version-two field encoding. -/
+def exportPlanParallel [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
+    (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) :=
+  exportPlanParallelWithEncoding .narrow modulus encode source entries exported groups config
+
+/-- Parallel export for an explicitly selected version-three wide package. -/
+def exportPlanParallelWide [Field F] [DecidableEq F] (modulus : Nat) (encode : F → Nat)
+    (source : Generic.Source F) (entries : List String) (exported : Execution.Export F)
+    (groups : List (String × List String) := []) (config : Config := {}) :
+    IO (Execution.Export F × ByteArray) :=
+  exportPlanParallelWithEncoding .wide modulus encode source entries exported groups config
 
 /-- Every artifact produced by `compileAndReplayParProgram` satisfies
 `ArtifactValid` (with either uniform `config` or per-chip quotient-aware degree
