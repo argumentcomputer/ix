@@ -371,24 +371,23 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
             [IxVM.Refinement.digestValue run.1] [] v h calls ∧
           Aiur.Generic.SourceSemantics.CallsInROM (run.2.compiled.traceROM run.2.rom) calls)
         shardRuns shardCalls ∧
-      (NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries) →
-        (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-        (∀ x y, S x → sem.Dep x y → S y) ∧
-        t.dynamicLinkDischarges = 0 ∧
-        (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
-            (shardCalls.flatten ++ callsB) ∨
-          ComposedWith.{u}
-            (fun tRole R envT =>
-              (∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
-                LoadedBy shardCalls.flatten E₀ ∧
-                (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
-                (∀ s, S s → ∀ s', SeedConstant E₀ s s' →
-                  ∃ ci, env.find? (keyOf tRole s') = some ci ∧
-                    (PinnedBasis ci ∨ KeptIn tRole (storeOver E₀ R) (blobOver E₀ R) s' ci)) ∧
-                Nonempty (Ix.Kernel.Model W (claimedEnv env))) ∧
-              SeedsNotFalse shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries) ∧
-              SeedsInhabited.{u} shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
-            callsB b)) := by
+      (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+      (∀ x y, S x → sem.Dep x y → S y) ∧
+      t.dynamicLinkDischarges = 0 ∧
+      (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
+          (shardCalls.flatten ++ callsB) ∨
+        ComposedWith.{u}
+          (fun tRole R envT =>
+            (∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
+              LoadedBy shardCalls.flatten E₀ ∧
+              (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
+              (∀ s, S s → ∀ s', SeedConstant E₀ s s' →
+                ∃ ci, env.find? (keyOf tRole s') = some ci ∧
+                  (PinnedBasis ci ∨ KeptIn tRole (storeOver E₀ R) (blobOver E₀ R) s' ci)) ∧
+              Nonempty (Ix.Kernel.Model W (claimedEnv env))) ∧
+            SeedsNotFalse shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries) ∧
+            SeedsInhabited.{u} shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
+          callsB b) := by
   have hUnl : mode.isLinked = false := by
     cases mode <;> simp [_root_.Aggr.ValidatorMode.isBindingDischarged, _root_.Aggr.ValidatorMode.isLinked] at hDis ⊢
   have hBindCond : mode.bindingCond sem.BindingValid := by
@@ -399,10 +398,10 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
       runB.activated runB.valid runB.small dB runB.signed runB.rooted runB.outside runB.bound
       runB.checked runB.arguments runB.decoded
   obtain ⟨shardCalls, hCarShards, hSpec⟩ := hShards shardRuns hSumRom
-  refine ⟨callsB, shardCalls, ⟨vB, hB, hObsB, hCarB⟩, hCarShards, fun hNoBlk => ?_⟩
-  refine ⟨hChk hBindCond, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
+  refine ⟨callsB, shardCalls, ⟨vB, hB, hObsB, hCarB⟩, hCarShards,
+    hChk hBindCond, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
     acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, ?_⟩
-  have hMod := shardedModelConclusion_of_shardedComposedSpec hSpec hdeB hdB hPart hNoBlk
+  have hMod := shardedModelConclusion_of_shardedComposedSpec hSpec hdeB hdB hPart
   rcases shardedKernelModel_of_shardedModelConclusion hMod with hCol | hOk
   · exact Or.inl hCol
   · refine Or.inr (ComposedWith.imp (fun tRole R envT ⟨⟨E₀, env, hE₀, hSub, hCov, hM⟩, hNF, hInh⟩ => ?_) hOk)

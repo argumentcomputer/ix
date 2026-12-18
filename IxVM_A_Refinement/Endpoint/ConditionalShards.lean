@@ -36,7 +36,8 @@ verified `binding spec a` run).
    lexicographic global rank `k * (allCalls.length + 1) + r.depth`. Any assumed dependency
    `x ∈ entries[k].asms` is discharged by an earlier shard `j < k` (`x ∈ entries[j].seeds`),
    yielding strictly smaller rank (`j * M + d_j < k * M + d_k`) for both `closed` and `owner`,
-   `SourceSafe` via shard `j`'s `ClaimableSeed`, and non-block via `NoBlockAssumedRef`.
+   `SourceSafe` via shard `j`'s `ClaimableSeed`, and non-block unconditionally via
+   `KernelClaim::env_walk_refs` invoking `assert_not_block_ref(a)` on every non-covered reference.
 5. **Unconditional Set-Theoretic Model (`sourceShardedComposed`, `circuitShardedComposed`):**
    Restricts to seed-reachable records (`TopWalkCore.restrictReach`, `TopWalkCore.reach_graph`),
    instantiates `Binding.binding_skeleton_overW` and `Typing.familySteps_closedWF` at
@@ -554,7 +555,7 @@ private def CondTopRecsClosed {calls : List (Call F)} {bAddr : _root_.Address}
       Claim.RefAllowedIn calls t bAddr lim b ∧
       ((Claim.NotBlockIn calls b ∧ ∃ r' ∈ recs, r'.addr = b ∧ r'.depth < r.depth) ∨
         Claim.CoveredAt t lim b ∨
-        b ∈ asms))
+        (b ∈ asms ∧ Claim.NotBlockIn calls b)))
 
 private theorem CondTopRecsClosed.mono {cs₁ cs₂ : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {lim : Option Nat} {asms : List _root_.Address}
@@ -569,10 +570,10 @@ private theorem CondTopRecsClosed.mono {cs₁ cs₂ : List (Call F)} {bAddr : _r
     · exact .inr hasm
   · obtain ⟨hal, hrest⟩ := hu i hi b hb
     refine ⟨hal.mono hsub, ?_⟩
-    rcases hrest with ⟨hnb, r', hr', ha', hlt'⟩ | hcov | hasm
+    rcases hrest with ⟨hnb, r', hr', ha', hlt'⟩ | hcov | ⟨hasm, hnb⟩
     · exact .inl ⟨hnb.mono hsub, CondTopRec.mono hsub r', List.mem_map_of_mem hr', ha', hlt'⟩
     · exact .inr (.inl hcov)
-    · exact .inr (.inr hasm)
+    · exact .inr (.inr ⟨hasm, hnb.mono hsub⟩)
 
 private theorem CondTopRecsClosed.sub {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {lim : Option Nat} {asms : List _root_.Address}
@@ -586,7 +587,7 @@ private theorem CondTopRecsClosed.sub {calls : List (Call F)} {bAddr : _root_.Ad
         Claim.RefAllowedIn calls t bAddr lim b ∧
         ((Claim.NotBlockIn calls b ∧ ∃ r' ∈ ys, r'.addr = b ∧ r'.depth < r.depth) ∨
           Claim.CoveredAt t lim b ∨
-          b ∈ asms)) := by
+          (b ∈ asms ∧ Claim.NotBlockIn calls b))) := by
   intro r hr
   obtain ⟨ho, hu⟩ := hcl r hr
   refine ⟨fun hp => ?_, fun i hi b hb => ?_⟩
@@ -595,10 +596,10 @@ private theorem CondTopRecsClosed.sub {calls : List (Call F)} {bAddr : _root_.Ad
     · exact .inr hasm
   · obtain ⟨hal, hrest⟩ := hu i hi b hb
     refine ⟨hal, ?_⟩
-    rcases hrest with ⟨hnb, r', hr', ha', hlt'⟩ | hcov | hasm
+    rcases hrest with ⟨hnb, r', hr', ha', hlt'⟩ | hcov | ⟨hasm, hnb⟩
     · exact .inl ⟨hnb, r', hsub r' hr', ha', hlt'⟩
     · exact .inr (.inl hcov)
-    · exact .inr (.inr hasm)
+    · exact .inr (.inr ⟨hasm, hnb⟩)
 
 private theorem CondTopRecsClosed.append {calls : List (Call F)} {bAddr : _root_.Address}
     {t : Ix.Kernel.RoleTable} {lim : Option Nat} {asms : List _root_.Address}
@@ -621,7 +622,7 @@ private theorem condTopRecsClosed_cons {calls : List (Call F)} {bAddr : _root_.A
       Claim.RefAllowedIn calls t bAddr lim b ∧
       ((Claim.NotBlockIn calls b ∧ ∃ r' ∈ r₀ :: rest, r'.addr = b ∧ r'.depth < r₀.depth) ∨
         Claim.CoveredAt t lim b ∨
-        b ∈ asms)) :
+        (b ∈ asms ∧ Claim.NotBlockIn calls b))) :
     CondTopRecsClosed (r₀ :: rest) := by
   intro r hr
   rcases List.mem_cons.mp hr with rfl | hmem
@@ -989,7 +990,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
              Claim.RefAllowedIn calls t bAddr lim refs[j] ∧
              ((Claim.NotBlockIn calls refs[j] ∧ refs[j] ∈ recs.map (·.addr)) ∨
                Claim.CoveredAt t lim refs[j] ∨
-               refs[j] ∈ asms)) ∧
+               (refs[j] ∈ asms ∧ Claim.NotBlockIn calls refs[j]))) ∧
            CondTopRecsClosed recs ∧
            (∀ r ∈ recs, r.depth ≤ calls.length)) := by
   intro fuel
@@ -1584,14 +1585,14 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
           obtain ⟨hal, hrest⟩ := hmem_r j hj_lt (by simpa using hj)
           rw [hget] at hal hrest
           refine ⟨hal.mono hsub_r, ?_⟩
-          rcases hrest with ⟨hnb, hm⟩ | hcov | hasm_b
+          rcases hrest with ⟨hnb, hm⟩ | hcov | ⟨hasm_b, hnb⟩
           · have hm' : b ∈ (recs_r.map (CondTopRec.mono hsub_r)).map (·.addr) := by
               rwa [map_addr_condTopRec_mono]
             obtain ⟨r', hr', ha'⟩ := List.mem_map.mp hm'
             exact .inl ⟨hnb.mono hsub_r, r',
               List.mem_cons_of_mem _ (List.mem_append_right _ hr'), ha', hdep_r_lt r' hr'⟩
           · exact .inr (.inl hcov)
-          · exact .inr (.inr hasm_b)
+          · exact .inr (.inr ⟨hasm_b, hnb.mono hsub_r⟩)
         · intro r hr
           rcases List.mem_cons.mp hr with rfl | hr_tl
           · exact Nat.le_refl _
@@ -1680,7 +1681,7 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
               (i ∈ idxs → Claim.RefAllowedIn calls t bAddr lim a ∧
                 ((Claim.NotBlockIn calls a ∧ a ∈ recs₁.map (·.addr)) ∨
                   Claim.CoveredAt t lim a ∨
-                  a ∈ asms)) ∧
+                  (a ∈ asms ∧ Claim.NotBlockIn calls a))) ∧
               CondTopRecsClosed recs₁ ∧
               (∀ r ∈ recs₁, r.depth ≤ calls.length) := by
           obtain ⟨_, m_h, bs_h, body_h, _, c_h, d_h, sel_h, d_hb, hseg_cs⟩ := d_seg.matchValue_inv
@@ -1717,8 +1718,8 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
             rcases selectArm_cons_inv sel_cv with ⟨mt_c0, rfl⟩ | ⟨nm_c0, sel_cv1⟩
             · -- `walk_covered = 0`
               obtain ⟨_, rfl⟩ := MatchesConst.some_inv (MatchesConst.literal 0) mt_c0
-              -- `match addr_set_member(a, asm) { 1 => (), _ => assert_not_block_ref(a) };`
-              obtain ⟨_, m_nb, _, c_nb, c_sub, d_nbm, mt_nb, d_sub, hnb_seq_cs⟩ :=
+              -- `assert_not_block_ref(a);`
+              obtain ⟨_, m_nb, _, c_nb, c_sub, d_nb, mt_nb, d_sub, hnb_seq_cs⟩ :=
                 d_cvb.letValue_inv
               obtain rfl := matchPattern_wildcard_inv mt_nb
               -- `env_walk(KernelRoles::walk_ctx(rc, a), a, owned, asm, strict)`
@@ -1741,80 +1742,50 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
               obtain ⟨_, _, _, _, _, rfl, d_s4, a_s5, rfl⟩ := a_s4.cons_inv
               obtain ⟨ls4, rfl, rfl⟩ := d_s4.var_inv; simp at ls4; subst ls4
               obtain ⟨rfl, rfl, rfl⟩ := a_s5.nil_inv
-              -- Invert `match addr_set_member(a, asm)`
-              obtain ⟨v_am, m_am, bs_am, body_am, c_am, c_amb, d_am, sel_am, d_amb, ham_cs⟩ :=
-                d_nbm.matchValue_inv
-              obtain ⟨_, m_amargs, _, cs_am, a_am, ev_am, _⟩ := d_am.call_inv
-              rw [instanceName_plain_some] at ev_am
-              obtain ⟨_, _, m_am0, _, _, rfl, d_am0, a_am1, rfl⟩ := a_am.cons_inv
-              obtain ⟨lam0, hm_am0, rfl⟩ := d_am0.var_inv; simp at lam0; subst lam0; subst m_am0
-              obtain ⟨_, _, m_am1, _, _, rfl, d_am1, a_am2, rfl⟩ := a_am1.cons_inv
-              obtain ⟨lam1, hm_am1, rfl⟩ := d_am1.var_inv; simp at lam1; subst lam1; subst m_am1
-              obtain ⟨rfl, hm_am2, rfl⟩ := a_am2.nil_inv; subst m_amargs
+              -- Invert unconditional `assert_not_block_ref(a)`
+              obtain ⟨_, m_nbargs, _, cs_nb, a_nb, ev_nb, hnb_cs⟩ := d_nb.call_inv
+              rw [instanceName_plain_some] at ev_nb
+              obtain ⟨_, _, m_nb0, _, _, rfl, d_nb0, a_nb1, rfl⟩ := a_nb.cons_inv
+              obtain ⟨lnb0, hm_nb0, rfl⟩ := d_nb0.var_inv; simp at lnb0; subst lnb0; subst m_nb0
+              obtain ⟨rfl, hm_nb1, rfl⟩ := a_nb1.nil_inv; subst m_nbargs
               obtain ⟨aB, ha_ref, ha_ix⟩ := ha_head
               have ext_rcov := ext_ra.trans ext_cov
-              obtain ⟨hv_am, hm_am⟩ := addr_set_member_iff_spec
-                (Bytes.repAddressRef_heapMono₂ addrTy ext_rcov ha_ref)
-                (hasm.mono ext_rcov) ev_am
-              subst m_am
-              rcases selectArm_cons_inv sel_am with ⟨mt_am1, rfl⟩ | ⟨_, sel_am1⟩
-              · -- `a ∈ asms`: skip `assert_not_block_ref`, return `a ∈ asms` directly!
-                obtain ⟨hv1, rfl⟩ := MatchesConst.some_inv (MatchesConst.literal 1) mt_am1
-                have ha_in_asms : a ∈ asms := by
-                  rw [← ha_ix]
-                  by_contra hnot
-                  rw [ite_eq_right hnot] at hv_am
-                  exact zero_ne_one (Value.field.inj (hv_am.symm.trans hv1))
-                obtain ⟨_, a_u, _⟩ := d_amb.tuple_inv
-                obtain ⟨_, rfl, _⟩ := a_u.nil_inv
-                exact ⟨ext_rcov.trans (ev_wc.heap_extends.trans ev_sub.heap_extends), [],
-                  fun _ => ⟨hal, .inr (.inr ha_in_asms)⟩,
-                  by simp [CondTopRecsClosed], by simp⟩
-              · -- `a ∉ asms`: `assert_not_block_ref(a)` then `env_walk(walk_ctx(rc, a), a, ...)`
-                rcases selectArm_cons_inv sel_am1 with ⟨mt_amw, rfl⟩ | ⟨_, sel_am2⟩
-                case inr => exact (selectArm_nil_inv sel_am2).elim
-                obtain rfl := matchPattern_wildcard_inv mt_amw
-                obtain ⟨_, m_nbargs, _, cs_nb, a_nb, ev_nb, hnb_cs⟩ := d_amb.call_inv
-                rw [instanceName_plain_some] at ev_nb
-                obtain ⟨_, _, m_nb0, _, _, rfl, d_nb0, a_nb1, rfl⟩ := a_nb.cons_inv
-                obtain ⟨lnb0, hm_nb0, rfl⟩ := d_nb0.var_inv; simp at lnb0; subst lnb0; subst m_nb0
-                obtain ⟨rfl, hm_nb1, rfl⟩ := a_nb1.nil_inv; subst m_nbargs
-                have ha_rcov : BaseSeams.addr m_cov x_a a :=
-                  ⟨aB, Bytes.repAddressRef_heapMono₂ addrTy ext_rcov ha_ref, ha_ix⟩
-                obtain ⟨ext_nb, hnb⟩ := Claim.assert_not_block_ref_notBlock ha_rcov ev_nb
-                have ext_pre := ext_rcov.trans ext_nb
-                obtain ⟨ext_wc, hwc⟩ :=
-                  Claim.walk_ctx_lim_spec (hrc.mono ext_pre) (BaseSeams.addr_mono ext_nb ha_rcov) ev_wc
-                have hsub_nb : ∀ cl ∈ cs_nb, cl ∈ calls := fun cl hcl => by
+              have ha_rcov : BaseSeams.addr m_cov x_a a :=
+                ⟨aB, Bytes.repAddressRef_heapMono₂ addrTy ext_rcov ha_ref, ha_ix⟩
+              obtain ⟨ext_nb, hnb⟩ := Claim.assert_not_block_ref_notBlock ha_rcov ev_nb
+              have ext_pre := ext_rcov.trans ext_nb
+              obtain ⟨ext_wc, hwc⟩ :=
+                Claim.walk_ctx_lim_spec (hrc.mono ext_pre) (BaseSeams.addr_mono ext_nb ha_rcov) ev_wc
+              have hsub_nb : ∀ cl ∈ cs_nb, cl ∈ calls := fun cl hcl => by
+                rw [hcalls]
+                rw [hseg_cs, h1_cs, hcov_cs, hnb_seq_cs, hnb_cs]; simp [hcl]
+              rcases hwc with rfl | ⟨hcov, -⟩
+              · have hlt_calls : cs_sub.length < calls.length := by
                   rw [hcalls]
-                  rw [hseg_cs, h1_cs, hcov_cs, hnb_seq_cs, ham_cs, hnb_cs]; simp [hcl]
-                rcases hwc with rfl | ⟨hcov, -⟩
-                · have hlt_calls : cs_sub.length < calls.length := by
-                    rw [hcalls]
-                    rw [hseg_cs, h1_cs, hcov_cs, hnb_seq_cs, hsub_cs]
-                    simp only [List.length_cons, List.length_append]
-                    omega
-                  have hlt_sub : cs_sub.length < fuel := Nat.lt_of_lt_of_le hlt_calls hfuel
-                  have ext_pre' := ext_pre.trans ext_wc
-                  obtain ⟨ext_sub, recs_s, hmem_s, hcl_s, hdep_s⟩ :=
-                    (ih cs_sub.length hlt_sub).1 (Nat.le_refl _) (hrc.mono ext_pre')
-                      (BaseSeams.addr_mono (ext_nb.trans ext_wc) ha_rcov) (hasm.mono ext_pre') ev_sub
-                  have hsub_s : ∀ cl ∈ cs_sub, cl ∈ calls := fun cl hcl => by
-                    rw [hcalls]
-                    rw [hseg_cs, h1_cs, hcov_cs, hnb_seq_cs, hsub_cs]; simp [hcl]
-                  refine ⟨ext_pre'.trans ext_sub, recs_s.map (CondTopRec.mono hsub_s), ?_,
-                    hcl_s.mono hsub_s,
-                    condTopRec_mono_depth_le hsub_s hdep_s (Nat.le_of_lt hlt_calls)⟩
-                  intro _
-                  refine ⟨hal, ?_⟩
-                  rcases hmem_s with hm | ⟨hasm_a, _⟩
-                  · refine .inl ⟨hnb.mono hsub_nb, ?_⟩
-                    rw [map_addr_condTopRec_mono]
-                    exact hm
-                  · exact .inr (.inr hasm_a)
-                · exact ⟨ext_pre.trans (ext_wc.trans ev_sub.heap_extends), [],
-                    fun _ => ⟨hal, .inr (.inl hcov)⟩,
-                    by simp [CondTopRecsClosed], by simp⟩
+                  rw [hseg_cs, h1_cs, hcov_cs, hnb_seq_cs, hsub_cs]
+                  simp only [List.length_cons, List.length_append]
+                  omega
+                have hlt_sub : cs_sub.length < fuel := Nat.lt_of_lt_of_le hlt_calls hfuel
+                have ext_pre' := ext_pre.trans ext_wc
+                obtain ⟨ext_sub, recs_s, hmem_s, hcl_s, hdep_s⟩ :=
+                  (ih cs_sub.length hlt_sub).1 (Nat.le_refl _) (hrc.mono ext_pre')
+                    (BaseSeams.addr_mono (ext_nb.trans ext_wc) ha_rcov) (hasm.mono ext_pre') ev_sub
+                have hsub_s : ∀ cl ∈ cs_sub, cl ∈ calls := fun cl hcl => by
+                  rw [hcalls]
+                  rw [hseg_cs, h1_cs, hcov_cs, hnb_seq_cs, hsub_cs]; simp [hcl]
+                refine ⟨ext_pre'.trans ext_sub, recs_s.map (CondTopRec.mono hsub_s), ?_,
+                  hcl_s.mono hsub_s,
+                  condTopRec_mono_depth_le hsub_s hdep_s (Nat.le_of_lt hlt_calls)⟩
+                intro _
+                refine ⟨hal, ?_⟩
+                rcases hmem_s with hm | ⟨hasm_a, _⟩
+                · refine .inl ⟨hnb.mono hsub_nb, ?_⟩
+                  rw [map_addr_condTopRec_mono]
+                  exact hm
+                · exact .inr (.inr ⟨hasm_a, hnb.mono hsub_nb⟩)
+              · exact ⟨ext_pre.trans (ext_wc.trans ev_sub.heap_extends), [],
+                  fun _ => ⟨hal, .inr (.inl hcov)⟩,
+                  by simp [CondTopRecsClosed], by simp⟩
             · -- `walk_covered ≠ 0`
               rcases selectArm_cons_inv sel_cv1 with ⟨mt_cw, rfl⟩ | ⟨_, sel_cv2⟩
               case inr => exact (selectArm_nil_inv sel_cv2).elim
@@ -1873,12 +1844,12 @@ private theorem env_walk_cond_lim_fuel_aux {t : Ix.Kernel.RoleTable} {bAddr : _r
               rwa [heq_idx]
             obtain ⟨hal, hrest⟩ := hmem₂ j' hj' hij'
             refine ⟨hal.mono hsub₂, ?_⟩
-            rcases hrest with ⟨hnb, hm⟩ | hcov | hasm_b
+            rcases hrest with ⟨hnb, hm⟩ | hcov | ⟨hasm_b, hnb⟩
             · refine .inl ⟨hnb.mono hsub₂, ?_⟩
               rw [List.map_append, map_addr_condTopRec_mono]
               exact List.mem_append_right _ hm
             · exact .inr (.inl hcov)
-            · exact .inr (.inr hasm_b)
+            · exact .inr (.inr ⟨hasm_b, hnb.mono hsub₂⟩)
         · intro r hr
           rcases List.mem_append.mp hr with hr1 | hr2
           · exact hdep₁ r hr1
@@ -3036,8 +3007,7 @@ private theorem topWalkCore_of_closedPartition
       CondShardWalk (shardCalls[k]'(hLen ▸ hk)) b.address t lim entries[k].seeds entries[k].asms)
     (hnoColl : ∀ b₁ b₂ : ByteArray,
       Hashed shardCalls.flatten b₁ → Hashed shardCalls.flatten b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
-    (hNoBlk : NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries)) :
+      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂) :
     ∃ (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),
       Claim.TopWalkCore shardCalls.flatten b.address t (ShardClaimEntry.allSeeds entries)
         (Claim.runEnv b (t := t) shardCalls.flatten) lim Top rank := by
@@ -3166,7 +3136,7 @@ private theorem topWalkCore_of_closedPartition
       have : r.c = m.topRec.c := by rw [hm_eq]; rfl
       rwa [this]
     obtain ⟨-, hrest⟩ := ((hRecsSpec m.shardIdx).2.2.1 r hr).2 i hi' x hx'
-    rcases hrest with ⟨-, r', hr', rfl, hlt⟩ | hcov | hasm
+    rcases hrest with ⟨-, r', hr', rfl, hlt⟩ | hcov | ⟨hasm, -⟩
     · let m' : MergedRec allCalls b.address t lim entries :=
         ⟨m.shardIdx, r'.mono (hsub m.shardIdx)⟩
       have hm' : m' ∈ merged := hmem_merged m.shardIdx r' hr'
@@ -3267,7 +3237,7 @@ private theorem topWalkCore_of_closedPartition
       have : r.c = m.topRec.c := by rw [hm_eq]; rfl
       rwa [this]
     obtain ⟨-, hrest⟩ := ((hRecsSpec m.shardIdx).2.2.1 r hr).2 i hi' x hx'
-    rcases hrest with ⟨⟨raw, c', hh, hb, hd, hn⟩, r', hr', rfl, -⟩ | hcov | hasm
+    rcases hrest with ⟨⟨raw, c', hh, hb, hd, hn⟩, r', hr', rfl, -⟩ | hcov | ⟨_, ⟨raw, c', hh, hb, hd, hn⟩⟩
     · have hhAll : Hashed allCalls raw := Core.hashed_mono (hsub m.shardIdx) hh
       have hr'All : Hashed allCalls r'.rawBytes := Core.hashed_mono (hsub m.shardIdx) r'.hhashed
       have hraw : raw = r'.rawBytes := hnoColl raw r'.rawBytes hhAll hr'All (hb.trans r'.hblake.symm)
@@ -3278,9 +3248,7 @@ private theorem topWalkCore_of_closedPartition
       have hcx' : cx = r'.c := huniq m' (hmem_merged m.shardIdx r' hr') cx hcx
       exact hn ms (hc' ▸ hcx' ▸ hms)
     · exact hncov (Claim.covered_of_coveredAt hcov)
-    · have hxAll : x ∈ ShardClaimEntry.allAsms entries :=
-        List.mem_flatMap.mpr ⟨entries[m.shardIdx.val], List.getElem_mem m.shardIdx.isLt, hasm⟩
-      unfold recordOf at hcx
+    · unfold recordOf at hcx
       cases hgetx : E₀.consts.get? x with
       | none => rw [hgetx] at hcx; cases hcx
       | some lcx =>
@@ -3293,8 +3261,11 @@ private theorem topWalkCore_of_closedPartition
           simp only [Except.toOption, Option.some.injEq] at hcx
           subst cx'
           obtain ⟨hhx, hblx⟩ := hload.1 x lcx hgetx
-          exact hNoBlk m.topRec.rawBytes m.topRec.c m.topRec.hhashed m.topRec.hdeExact i hi x hx hxAll
-            lcx.rawBytes cx hhx hblx hdex ms hms
+          have hhAll : Hashed allCalls raw := Core.hashed_mono (hsub m.shardIdx) hh
+          have hraw : raw = lcx.rawBytes := hnoColl raw lcx.rawBytes hhAll hhx (hb.trans hblx.symm)
+          rw [hraw, Ingress.deConstant_of_deConstantExact hdex] at hd
+          have hc' : cx = c' := Except.ok.inj hd
+          exact hn ms (hc' ▸ hms)
   -- 10. safeRefs
   · rintro a x hTa hsafe ⟨c, i, hc, hi, hx⟩ hncov
     obtain ⟨m, hm, rfl, -, rfl⟩ := hmin a c hTa hc
@@ -3409,7 +3380,7 @@ theorem sourceShardedComposed
       ds shardCalls)
     (hbAll : Bounded shardCalls.flatten) :
     ShardedComposedSpec.{u} shardCalls callsB ds dB := by
-  intro bytesB spec a hdeB hdB assumed V entries hPart hNoBlk
+  intro bytesB spec a hdeB hdB assumed V entries hPart
   let allCalls := shardCalls.flatten
   have hcB : ∀ cl ∈ callsB, cl ∈ allCalls ++ callsB :=
     fun cl h => List.mem_append.mpr (Or.inr h)
@@ -3461,7 +3432,7 @@ theorem sourceShardedComposed
         exact hwalk_k
     -- 4. Merge closed shard partition into one TopWalkCore over allCalls
     obtain ⟨Top, rank, hCore⟩ :=
-      topWalkCore_of_closedPartition (b := ⟨a, tb⟩) ht hlim hLen hPart.dagClosed hWalks hnoColl hNoBlk
+      topWalkCore_of_closedPartition (b := ⟨a, tb⟩) ht hlim hLen hPart.dagClosed hWalks hnoColl
     let E₀ := Claim.runEnv (⟨a, tb⟩ : Ix.Kernel.Admission.Binding) (t := t) allCalls
     let allSeeds := ShardClaimEntry.allSeeds entries
     have hWalk : Claim.TopWalk allCalls t allSeeds E₀ lim (Claim.TopReach t E₀ allSeeds) rank :=
@@ -3611,7 +3582,6 @@ theorem circuitShardedComposed_no_False (W : Type u) [Ix.Kernel.SetTheory W] :
             packDigest (Address.blake3Pure bytesB) = dB →
             ∀ (assumed : Bool) (V : View) (entries : List ShardClaimEntry),
               ClosedShardPartition (shardRuns.map (·.1)) a assumed V entries →
-              NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries) →
               SelfHashed V →
               GenuineCollision V (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
                   (shardCalls.flatten ++ callsB) ∨
@@ -3621,8 +3591,8 @@ theorem circuitShardedComposed_no_False (W : Type u) [Ix.Kernel.SetTheory W] :
   refine circuitSound_mono (fun callsB dB hShards => ?_) circuitShardedComposed.{u}
   intro shardRuns hSumRom
   obtain ⟨shardCalls, hCar, hSpec⟩ := hShards shardRuns hSumRom
-  refine ⟨shardCalls, hCar, fun bytesB spec a hdeB hdB assumed V entries hPart hNoBlk hV => ?_⟩
-  rcases shardedModelConclusion_selfHashed hV (hSpec bytesB spec a hdeB hdB assumed V entries hPart hNoBlk) with
+  refine ⟨shardCalls, hCar, fun bytesB spec a hdeB hdB assumed V entries hPart hV => ?_⟩
+  rcases shardedModelConclusion_selfHashed hV (hSpec bytesB spec a hdeB hdB assumed V entries hPart) with
     hCol | hOk
   · exact Or.inl hCol
   · exact Or.inr (ComposedWith.imp (fun _ _ _ hr => ConsistentReadOver.seeds_not_false W hr) hOk)
@@ -3644,7 +3614,6 @@ theorem circuitShardedComposed_seeds_inhabited :
             packDigest (Address.blake3Pure bytesB) = dB →
             ∀ (assumed : Bool) (V : View) (entries : List ShardClaimEntry),
               ClosedShardPartition (shardRuns.map (·.1)) a assumed V entries →
-              NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries) →
               SelfHashed V →
               GenuineCollision V (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
                   (shardCalls.flatten ++ callsB) ∨
@@ -3654,8 +3623,8 @@ theorem circuitShardedComposed_seeds_inhabited :
   refine circuitSound_mono (fun callsB dB hShards => ?_) circuitShardedComposed.{u}
   intro shardRuns hSumRom
   obtain ⟨shardCalls, hCar, hSpec⟩ := hShards shardRuns hSumRom
-  refine ⟨shardCalls, hCar, fun bytesB spec a hdeB hdB assumed V entries hPart hNoBlk hV => ?_⟩
-  rcases shardedModelConclusion_selfHashed hV (hSpec bytesB spec a hdeB hdB assumed V entries hPart hNoBlk) with
+  refine ⟨shardCalls, hCar, fun bytesB spec a hdeB hdB assumed V entries hPart hV => ?_⟩
+  rcases shardedModelConclusion_selfHashed hV (hSpec bytesB spec a hdeB hdB assumed V entries hPart) with
     hCol | hOk
   · exact Or.inl hCol
   · exact Or.inr (ComposedWith.imp (fun _ _ _ hr => ConsistentReadOver.seeds_inhabited hr) hOk)
@@ -3692,26 +3661,25 @@ theorem aggregated_root_sharded_checkEnv_model_unconditional (W : Type u) [Ix.Ke
         ∃ v h, ObsFn IxVM_A.source.world verifyClaim [digestValue run.1] [] v h calls ∧
           CallsInROM (run.2.compiled.traceROM run.2.rom) calls)
         shardRuns shardCalls ∧
-      (NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries) →
-        (∀ x, S x → sem.Checked b (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
-        (∀ x y, S x → sem.Dep x y → S y) ∧
-        (∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries) ∧
-        t.dynamicLinkDischarges = 0 ∧
-        (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
-            (shardCalls.flatten ++ callsB) ∨
-          ComposedWith.{u}
-            (fun tRole R envT =>
-              ConsistentReadOver.{u} shardCalls.flatten tRole R envT
-                (ShardClaimEntry.allSeeds entries) ∧
-              SeedsNotFalse shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
-            callsB b)) := by
+      (∀ x, S x → sem.Checked b (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+      (∀ x y, S x → sem.Dep x y → S y) ∧
+      (∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries) ∧
+      t.dynamicLinkDischarges = 0 ∧
+      (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
+          (shardCalls.flatten ++ callsB) ∨
+        ComposedWith.{u}
+          (fun tRole R envT =>
+            ConsistentReadOver.{u} shardCalls.flatten tRole R envT
+              (ShardClaimEntry.allSeeds entries) ∧
+            SeedsNotFalse shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
+          callsB b) := by
   obtain ⟨vB, hB, callsB, hObsB, hCarB, hShards⟩ :=
     circuitShardedComposed.{u} runB.compiled runB.physical runB.certified runB.bits runB.plan
       runB.activated runB.valid runB.small dB runB.signed runB.rooted runB.outside runB.bound
       runB.checked runB.arguments runB.decoded
   obtain ⟨shardCalls, hCarShards, hSpec⟩ := hShards shardRuns hSumRom
-  exact ⟨callsB, shardCalls, ⟨vB, hB, hObsB, hCarB⟩, hCarShards, fun hNoBlk =>
-    aggregated_root_sharded_checkEnv_no_axioms_model W hSpec hdeB hdB hPart hNoBlk hS t⟩
+  exact ⟨callsB, shardCalls, ⟨vB, hB, hObsB, hCarB⟩, hCarShards,
+    aggregated_root_sharded_checkEnv_no_axioms_model W hSpec hdeB hdB hPart hS t⟩
 
 end IxVM.Refinement.Endpoint
 

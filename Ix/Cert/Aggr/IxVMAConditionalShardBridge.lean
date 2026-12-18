@@ -158,37 +158,6 @@ structure ClosedShardPartition (ds : List Digest) (a : Address) (assumed : Bool)
     ∀ x ∈ entries[k].asms, ∃ (j : Nat) (hj : j < k),
       x ∈ (entries[j]'(Nat.lt_trans hj hk)).seeds
 
-/-- **No assumed mutual block is used as a direct constant reference (`usedRefIdxs`):**
-Because `KernelClaim::env_walk_refs` skips `assert_not_block_ref` on addresses in `asm`, this
-condition records that no hashed record references an assumed `Muts` block at a constant-use
-index (`usedRefIdxs`). Projection `block_addr` owners (`ownerOf`) are not in `usedRefIdxs`, so
-assumed `Muts` blocks remain permitted as projection owners; and when `asms = []` (no assumptions),
-this holds vacuously (`noBlockAssumedRef_nil`). -/
-def NoBlockAssumedRef (calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))
-    (asms : List Address) : Prop :=
-  ∀ (bytes : ByteArray) (c : Ixon.Constant),
-    Hashed calls bytes → Ixon.deConstantExact bytes = .ok c →
-    ∀ i ∈ usedRefIdxs c, ∀ x, c.refs[i]? = some x → x ∈ asms →
-      ∀ (xBytes : ByteArray) (cx : Ixon.Constant),
-        Hashed calls xBytes → Address.blake3Pure xBytes = x →
-        Ixon.deConstantExact xBytes = .ok cx →
-        ∀ ms : Array Ixon.MutConst, cx.info ≠ .muts ms
-
-/-- `NoBlockAssumedRef` holds vacuously when there are no assumed leaves. -/
-theorem noBlockAssumedRef_nil (calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)) :
-    NoBlockAssumedRef calls [] := by
-  intro _ _ _ _ _ _ _ _ hx
-  cases hx
-
-/-- `NoBlockAssumedRef` holds immediately whenever no assumed address decodes to a `Muts` block. -/
-theorem noBlockAssumedRef_of_asms_nonBlock
-    {calls : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {asms : List Address}
-    (h : ∀ x ∈ asms, ∀ (xBytes : ByteArray) (cx : Ixon.Constant),
-      Hashed calls xBytes → Address.blake3Pure xBytes = x →
-      Ixon.deConstantExact xBytes = .ok cx → ∀ ms : Array Ixon.MutConst, cx.info ≠ .muts ms) :
-    NoBlockAssumedRef calls asms :=
-  fun _ _ _ _ _ _ x _ hx xBytes cx hxb hblk hde ms => h x hx xBytes cx hxb hblk hde ms
-
 /-- **Set-theoretic model conclusion for a closed conditional-shard partition:**
 Either a BLAKE3 collision occurred across `allCalls ++ callsB` (against `V`, the shard claim
 bytes, `bytesB`, or `committedFootprint`), OR the binding run hashed table bytes admitting as a
@@ -213,7 +182,6 @@ def ShardedComposedSpec
     packDigest (Address.blake3Pure bytesB) = dB →
     ∀ (assumed : Bool) (V : View) (entries : List ShardClaimEntry),
       ClosedShardPartition ds a assumed V entries →
-      NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries) →
       ShardedModelConclusion.{u} shardCalls.flatten callsB
         (ShardClaimEntry.allBytes entries) bytesB V a (ShardClaimEntry.allSeeds entries)
 
@@ -280,11 +248,10 @@ theorem shardedModelConclusion_of_shardedComposedSpec
     (hdeB : Ix.Claim.de bytesB = .ok (.binding spec a))
     (hdB : packDigest (Address.blake3Pure bytesB) = dB)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
-    (hPart : ClosedShardPartition ds a assumed V entries)
-    (hNoBlk : NoBlockAssumedRef shardCalls.flatten (ShardClaimEntry.allAsms entries)) :
+    (hPart : ClosedShardPartition ds a assumed V entries) :
     ShardedModelConclusion.{u} shardCalls.flatten callsB
       (ShardClaimEntry.allBytes entries) bytesB V a (ShardClaimEntry.allSeeds entries) :=
-  hComp bytesB spec a hdeB hdB assumed V entries hPart hNoBlk
+  hComp bytesB spec a hdeB hdB assumed V entries hPart
 
 /-- **Explicit Set-Theoretic Model Extraction (`shardedModelConclusion_has_model`):**
 In the collision-free branch of `ShardedModelConclusion`, there exist loaded records `E₀` across

@@ -1985,6 +1985,256 @@ private theorem verify_commit_multi_narrow_ok :
       have hleC : ¬ (logCur < st.logArity) := by omega
       simp [verifyCommitMulti, hne0, hleM, hleC, hsibl, okp, hmok, hrec]
 
+private def listToNatList : List Nat → NatList
+  | [] => .nil
+  | x :: xs => .cons x (listToNatList xs)
+
+private theorem natListToL_listToNatList (xs : List Nat) :
+    natListToL (listToNatList xs) = xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [listToNatList, natListToL, ih]
+
+private theorem natListToL_eq_toL (xs : NatList) : natListToL xs = xs.toL := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [natListToL, NatList.toL, ih]
+
+private theorem natList_nil_of_load {h : Heap F} {xs : NatList} {v : SourceValue F}
+    (hxs : RepNatList h xs v)
+    (ld : loadValue h v = .ok (.construct NarrowRec.Obs.Names.«Lists::Node<Field>» "Nil" [])) :
+    xs = .nil := by
+  have hx := repList_nil_of_load hxs ld
+  cases xs with
+  | nil => rfl
+  | cons _ _ => simp [NatList.toL] at hx
+
+private theorem natList_cons_of_load {h : Heap F} {xs : NatList} {v xh xt : SourceValue F}
+    (hxs : RepNatList h xs v)
+    (ld : loadValue h v = .ok (.construct NarrowRec.Obs.Names.«Lists::Node<Field>» "Cons" [xh, xt])) :
+    ∃ x rest, xs = .cons x rest ∧ xh = natV x ∧ Canon x ∧ RepNatList h rest xt := by
+  obtain ⟨x, rest, hx, ⟨rfl, hcx⟩, hrest⟩ := repList_cons_of_load hxs ld
+  cases xs with
+  | nil => simp [NatList.toL] at hx
+  | cons x' r' =>
+    simp only [NatList.toL, List.cons.injEq] at hx
+    obtain ⟨rfl, rfl⟩ := hx
+    exact ⟨x', r', rfl, rfl, hcx, hrest⟩
+
+private theorem min2_narrow_obs {a b : Nat} (ha : Canon a) (hb : Canon b)
+    {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn NarrowRec.W "Pcs::min2" [natV a, natV b] h r h' cs) :
+    r = natV (min a b) ∧ h' = h := by
+  rcases NarrowRec.Obs.«Pcs::min2».obs ev with
+    ⟨m1, cs1, elt, rfl, rfl, -⟩ | ⟨vlt, m1, cs1, elt, hne, rfl, rfl, -⟩
+  · obtain ⟨hlt, -, -, rfl⟩ := lt_one ha hb (transfer_aggr (ob := elt))
+    exact ⟨by simp [Nat.min_eq_left (Nat.le_of_lt hlt)], rfl⟩
+  · obtain ⟨hnlt, -, -, rfl⟩ := lt_ne_one ha hb (transfer_aggr (ob := elt)) hne
+    exact ⟨by simp [Nat.min_eq_right (Nat.le_of_not_lt hnlt)], rfl⟩
+
+private theorem nat_list_eq_narrow_obs : ∀ (xs ys : NatList)
+    {vx vy r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepNatList h xs vx → RepNatList h ys vy →
+    ObsFn NarrowRec.W "Pcs::nat_list_eq" [vx, vy] h r h' cs →
+    r = natV (if xs = ys then 1 else 0) ∧ h' = h
+  | xs, ys, vx, vy, r, h, h', cs, hxs, hys, ev => by
+    rcases NarrowRec.Obs.«Pcs::nat_list_eq».obs ev with
+      ⟨ldx, ldy, rfl, rfl, -⟩ |
+      ⟨vyv, ldx, ldy, hne, rfl, rfl, -⟩ |
+      ⟨xx, xxr, ldx, ldy, rfl, rfl, -⟩ |
+      ⟨xx, xxr, xy, xyr, vz, vrec, m1, cs1, vsub, cs2, ldx, ldy, opsub, ez, erec, opmul, -⟩
+    · have hx := natList_nil_of_load hxs ldx
+      have hy := natList_nil_of_load hys ldy
+      subst hx hy
+      exact ⟨by simp [natV], rfl⟩
+    · have hx := natList_nil_of_load hxs ldx
+      subst hx
+      cases ys with
+      | nil =>
+        rcases Refine.Pcs.repList_load hys ldy with
+          ⟨-, heq⟩ | ⟨_, _, _, _, hne', -, -, -⟩
+        · exact absurd (by simpa [fieldNodeEnum_eq, nName_field] using heq) (hne [] rfl)
+        · simp [NatList.toL] at hne'
+      | cons _ _ => exact ⟨by simp [natV], rfl⟩
+    · obtain ⟨_, _, rfl, -, -, -⟩ := natList_cons_of_load hxs ldx
+      have hy := natList_nil_of_load hys ldy
+      subst hy
+      exact ⟨by simp [natV], rfl⟩
+    · obtain ⟨x, xr, rfl, rfl, hcx, hxr⟩ := natList_cons_of_load hxs ldx
+      obtain ⟨y, yr, rfl, rfl, hcy, hyr⟩ := natList_cons_of_load hys ldy
+      obtain rfl := sub_eval opsub
+      obtain ⟨rfl, rfl⟩ := fields_is_zero (transfer_aggr (ob := ez)).erase
+      obtain ⟨rfl, rfl⟩ := nat_list_eq_narrow_obs xr yr hxr hyr erec
+      obtain rfl := mul_eval opmul
+      by_cases hxy : x = y
+      · subst hxy
+        by_cases hrec : xr = yr <;> simp [hrec, natV]
+      · have hnz : ((x : F) - (y : F)) ≠ 0 := fun hz => hxy ((sub_eq_zero_iff hcx hcy).1 hz)
+        simp [hnz, hxy, natV]
+
+private theorem foldScheduleFromNat_nil_step (lfh mla f cur : Nat) (hlt : lfh < cur) :
+    let la := min (cur - lfh) mla
+    WireBridge.foldScheduleFromNat lfh mla (f + 1) cur [] =
+      la :: WireBridge.foldScheduleFromNat lfh mla f (cur - la) [] := by
+  intro la
+  rw [WireBridge.foldScheduleFromNat]
+  simp only [Nat.not_le.mpr hlt, ↓reduceIte, List.head?, logArityForRoundNat, reduceCtorEq]
+  rfl
+
+private theorem foldScheduleFromNat_cons_step (lfh mla f cur next : Nat) (ptail : NatList)
+    (hlt : lfh < cur) :
+    let la := min (min (cur - next) (cur - lfh)) mla
+    let pending2 : NatList := if next = cur - la then ptail else .cons next ptail
+    WireBridge.foldScheduleFromNat lfh mla (f + 1) cur (next :: ptail.toL) =
+      la :: WireBridge.foldScheduleFromNat lfh mla f (cur - la) pending2.toL := by
+  intro la pending2
+  rw [WireBridge.foldScheduleFromNat]
+  simp only [Nat.not_le.mpr hlt, ↓reduceIte, List.head?_cons, List.tail_cons,
+    Option.some.injEq, logArityForRoundNat]
+  change la :: WireBridge.foldScheduleFromNat lfh mla f (cur - la)
+      (if next = cur - la then ptail.toL else next :: ptail.toL) =
+    la :: WireBridge.foldScheduleFromNat lfh mla f (cur - la) pending2.toL
+  by_cases hnf : next = cur - la
+  · simp only [pending2, hnf, ↓reduceIte]
+  · simp only [pending2, hnf, ↓reduceIte, NatList.toL]
+
+private theorem fold_schedule_from_narrow_obs : ∀ (fuel : Nat) {lfh mla cur : Nat}
+    {pending : NatList} {vp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepNatList h pending vp → Canon cur → Canon lfh → 1 ≤ mla → Canon mla →
+    cur - lfh ≤ fuel →
+    ObsFn NarrowRec.W "Pcs::fold_schedule_from" [natV lfh, natV mla, natV cur, vp] h r h' cs →
+    Heap.Extends h h' ∧
+      RepNatList h' (listToNatList (WireBridge.foldScheduleFromNat lfh mla fuel cur pending.toL)) r
+  | fuel, lfh, mla, cur, pending, vp, r, h, h', cs, hp, hcur, hlfh, hmla1, hmla, hfuel, ev => by
+    rcases NarrowRec.Obs.«Pcs::fold_schedule_from».obs ev with
+      ⟨m1, cs1, elt, hr, hh, -⟩ |
+      ⟨vlt, m1, cs1, vtt, vla, m2, cs2, vrec, m3, cs3, vfold, elt, hne, optt, ld, emin, hr, hh, opfold, erec, -⟩ |
+      ⟨vlt, m1, cs1, vtt, xnext, xptail, vltN, m2, cs2, vla, m3, cs3, vmf, m4, cs4, vdiff, vfold, vp2,
+        m5, cs5, vrec, m6, cs6, elt, hne, optt, ld, eltN, hltN, opdiff, emin1, emin2, opfold, seg, hr, hh, erec, -⟩
+    · obtain ⟨hnlt, -, -, rfl⟩ := lt_zero hlfh hcur (transfer_aggr (ob := elt))
+      subst hr hh
+      refine ⟨Heap.Extends.snoc _ _, ?_⟩
+      have hnil : WireBridge.foldScheduleFromNat lfh mla fuel cur pending.toL = [] := by
+        cases fuel with
+        | zero => rfl
+        | succ f => simp [WireBridge.foldScheduleFromNat, Nat.le_of_not_lt hnlt]
+      rw [hnil]
+      unfold listToNatList RepNatList
+      rw [fieldNodeEnum_eq, nName_field]
+      exact list_nil_snoc _ _ _
+    · obtain ⟨hlt, hlfh32, hcur32, rfl⟩ := lt_ne_zero hlfh hcur (transfer_aggr (ob := elt)) hne
+      have hpnil := natList_nil_of_load hp ld
+      subst hpnil
+      cases fuel with
+      | zero => omega
+      | succ f =>
+        obtain rfl := sub_eval optt
+        have httEq : (Value.field ((cur : F) - (lfh : F)) : SourceValue F) = natV (cur - lfh) := by
+          simp only [natV]; congr 1; exact (Nat.cast_sub (Nat.le_of_lt hlt)).symm
+        rw [httEq] at emin
+        have httC : Canon (cur - lfh) := canon_of_lt32 (by omega)
+        obtain ⟨rfl, rfl⟩ := min2_narrow_obs httC hmla emin
+        let la := min (cur - lfh) mla
+        have hlaLe : la ≤ cur - lfh := Nat.min_le_left _ _
+        have hlaPos : 1 ≤ la := Nat.le_min.mpr ⟨by omega, hmla1⟩
+        have hlaC : Canon la := canon_of_lt32 (by omega)
+        obtain rfl := sub_eval opfold
+        have hfoldEq : (Value.field ((cur : F) - (la : F)) : SourceValue F) = natV (cur - la) := by
+          simp only [natV]; congr 1; exact (Nat.cast_sub (by omega)).symm
+        rw [show (Value.field ((cur : F) - ((min (cur - lfh) mla : Nat) : F)) : SourceValue F) =
+            natV (cur - la) from hfoldEq] at erec
+        obtain ⟨extRec, hrec⟩ := fold_schedule_from_narrow_obs f hp
+          (canon_of_lt32 (by omega)) hlfh hmla1 hmla (by omega) erec
+        subst hr hh
+        refine ⟨extRec.trans (Heap.Extends.snoc _ _), ?_⟩
+        have hstep := foldScheduleFromNat_nil_step lfh mla f cur hlt
+        simp only [NatList.toL] at hrec ⊢
+        rw [hstep, listToNatList]
+        unfold RepNatList at hrec ⊢
+        rw [fieldNodeEnum_eq] at hrec ⊢
+        rw [nName_field]
+        exact list_cons_snoc repNat_mono ⟨rfl, hlaC⟩ hrec
+    · obtain ⟨hlt, hlfh32, hcur32, rfl⟩ := lt_ne_zero hlfh hcur (transfer_aggr (ob := elt)) hne
+      obtain ⟨next, ptail, rfl, rfl, hnextC, hptail⟩ := natList_cons_of_load hp ld
+      subst hltN
+      obtain ⟨hnextLt, hnext32, -, rfl⟩ := lt_one hnextC hcur (transfer_aggr (ob := eltN))
+      cases fuel with
+      | zero => omega
+      | succ f =>
+        obtain rfl := sub_eval optt
+        obtain rfl := sub_eval opdiff
+        have httEq : (Value.field ((cur : F) - (lfh : F)) : SourceValue F) = natV (cur - lfh) := by
+          simp only [natV]; congr 1; exact (Nat.cast_sub (Nat.le_of_lt hlt)).symm
+        have hdiffEq : (Value.field ((cur : F) - (next : F)) : SourceValue F) = natV (cur - next) := by
+          simp only [natV]; congr 1; exact (Nat.cast_sub (Nat.le_of_lt hnextLt)).symm
+        rw [httEq, hdiffEq] at emin1
+        have httC : Canon (cur - lfh) := canon_of_lt32 (by omega)
+        have hdiffC : Canon (cur - next) := canon_of_lt32 (by omega)
+        obtain ⟨rfl, rfl⟩ := min2_narrow_obs hdiffC httC emin1
+        let maxFold := min (cur - next) (cur - lfh)
+        have hmfC : Canon maxFold := canon_of_lt32 (by
+          have := Nat.min_le_right (cur - next) (cur - lfh); omega)
+        obtain ⟨rfl, rfl⟩ := min2_narrow_obs hmfC hmla emin2
+        let la := min maxFold mla
+        have hlaLeMf : la ≤ maxFold := Nat.min_le_left _ _
+        have hlaLeTT : la ≤ cur - lfh := le_trans hlaLeMf (Nat.min_le_right _ _)
+        have hlaLeNext : la ≤ cur - next := le_trans hlaLeMf (Nat.min_le_left _ _)
+        have hlaPos : 1 ≤ la := Nat.le_min.mpr ⟨Nat.le_min.mpr ⟨by omega, by omega⟩, hmla1⟩
+        have hlaC : Canon la := canon_of_lt32 (by omega)
+        obtain rfl := sub_eval opfold
+        have hfoldEq : (Value.field ((cur : F) - (la : F)) : SourceValue F) = natV (cur - la) := by
+          simp only [natV]; congr 1; exact (Nat.cast_sub (by omega)).symm
+        rw [show (Value.field ((cur : F) - ((min maxFold mla : Nat) : F)) : SourceValue F) =
+            natV (cur - la) from hfoldEq] at seg erec
+        have hfoldC : Canon (cur - la) := canon_of_lt32 (by omega)
+        let pending2 : NatList := if next = cur - la then ptail else .cons next ptail
+        have hseg : m5 = m3 ∧ RepNatList m3 pending2 vp2 := by
+          rcases seg with ⟨m_s, cs_s, vsub, ops, ez, rfl, rfl, -⟩ |
+            ⟨vz, m_s, cs_s, vsub, ops, ez, hnez, rfl, rfl, -⟩
+          · obtain rfl := sub_eval ops
+            obtain ⟨heq, rfl⟩ := isZero_sub_one hnextC hfoldC (transfer_aggr (ob := ez))
+            exact ⟨rfl, by simp only [pending2, heq, ↓reduceIte]; exact hptail⟩
+          · obtain rfl := sub_eval ops
+            obtain ⟨hneN, rfl⟩ := isZero_sub_ne hnextC hfoldC (transfer_aggr (ob := ez)) hnez
+            exact ⟨rfl, by simp only [pending2, hneN, ↓reduceIte]; exact hp⟩
+        obtain ⟨rfl, hp2⟩ := hseg
+        obtain ⟨extRec, hrec⟩ := fold_schedule_from_narrow_obs f hp2
+          hfoldC hlfh hmla1 hmla (by omega) erec
+        subst hr hh
+        refine ⟨extRec.trans (Heap.Extends.snoc _ _), ?_⟩
+        have hstep := foldScheduleFromNat_cons_step lfh mla f cur next ptail hlt
+        simp only [NatList.toL] at ⊢
+        rw [hstep, listToNatList]
+        unfold RepNatList at hrec ⊢
+        rw [fieldNodeEnum_eq] at hrec ⊢
+        rw [nName_field]
+        exact list_cons_snoc repNat_mono ⟨rfl, hlaC⟩ hrec
+
+/-- **In-circuit parity refinement of `Pcs::fold_schedule` (`D3` §2):**
+for any heap-represented `NatList` `hs`, final height `lfh < 2^32`, and positive arity cap
+`1 ≤ mla < 2^32`, every observed execution of `Pcs::fold_schedule(hs, lfh, mla)` returns
+a heap-represented `NatList` whose elements coincide identically with
+`WireBridge.foldScheduleNat hs.toL lfh mla` (matching `CertiFri.foldSchedule`). -/
+theorem fold_schedule_refines {hs : NatList} {lfh mla : Nat}
+    {vhs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hhs : RepNatList h hs vhs)
+    (hlfh : lfh < 2 ^ 32) (hmla1 : 1 ≤ mla) (hmla32 : mla < 2 ^ 32)
+    (ev : ObsFn NarrowRec.W "Pcs::fold_schedule" [vhs, natV lfh, natV mla] h r h' cs) :
+    Heap.Extends h h' ∧
+      RepNatList h' (listToNatList (WireBridge.foldScheduleNat hs.toL lfh mla)) r := by
+  rcases NarrowRec.Obs.«Pcs::fold_schedule».obs ev with
+    ⟨ld, rfl, rfl, -⟩ | ⟨xtall, xrest, cs1, ld, efsf, -⟩
+  · have hnil := natList_nil_of_load hhs ld
+    subst hnil
+    refine ⟨Heap.Extends.snoc _ _, ?_⟩
+    simp only [NatList.toL, WireBridge.foldScheduleNat, listToNatList]
+    unfold RepNatList
+    rw [fieldNodeEnum_eq, nName_field]
+    exact list_nil_snoc _ _ h
+  · obtain ⟨tallest, rest, rfl, rfl, hctall, hrest⟩ := natList_cons_of_load hhs ld
+    exact fold_schedule_from_narrow_obs (tallest - lfh) hrest hctall
+      (canon_of_lt32 hlfh) hmla1 (canon_of_lt32 hmla32) (Nat.le_refl _) efsf
+
 /-! ### 4.6 Multi-arity `Pcs::pcs_fri_verify` (`pcs_fri_verify_narrow_refinesF`) -/
 
 private theorem nBytes_nil (m : Heap F) :
@@ -2065,6 +2315,8 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
     Heap.Extends h h' ∧ (pinning = 0 ∨ pinning = 1) ∧
       (pinning = 1 → PinsFit stage1 prepOpt mainPins fixedPins) ∧
       (r = .field 1 →
+        WireBridge.canonicalScheduleOk logDegrees logBlowup logFinalPolyLen maxLogArity
+          (extractStepArities opening.commitPhaseOpenings) = true ∧
         pcsFriVerifyF fuel postZetaInput (pinStage1 pinning stage1 mainPins) stage2 qOpened
           (pinPrep pinning prepOpt fixedPins) opening s1c s2c qc prepCommit prepIndices logDegrees
           zeta logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits pinning
@@ -2079,14 +2331,14 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
     m20, cs20, vmo, m21, cs21, vk1, m22, cs22, vk2, m23, cs23, vklt, m23b, cs23b, vksum, m24, cs24, m25, vcol, vin1, vout1,
     m26, cs26, vopen, vin2, vout2, vcw, m27, cs27, vow, m28, cs28, m29, cs29, vbetas, vin3, vin4,
     m30, cs30, verow, m31, cs31, m32, vola, m33, cs33, m34, cs34, vin5, vout5, vlfh, vgmax, vlt,
-    m35, cs35, vhf, m36, cs36, vidx, m37, cs37, io1, io2, io3, s1rows, s1proof, s2rows, s2proof,
+    m35, cs35, vhf, m36, cs36, vneq, m36b, cs36b, vsched, m36a, cs36a, vidx, m37, cs37, io1, io2, io3, s1rows, s1proof, s2rows, s2proof,
     qrows, qproof, vhall, m38, cs38, vm1, m39, cs39, vm2, m40, cs40, vm3, m41, cs41, vprows, m42,
     cs42, vib, m43, cs43, vhi, m44, cs44, vss, m45, cs45, vfri, m46, cs46, cs47,
     hopeq, seg1, evLenC, evLenPw, opS1, evZ1, hz1, evLenIo, evPC, opA3, hio3, evLenCpo, opS2, evZ2,
     hz2, evLtM1, hltm1, evLtM2, hltm2, evLenFp, evPow2, hfpEq, evELA,
     hm13, evPO, evRO1, evRO2, evRO3, evCat, hm16, evCH, evW0, evW1, evW2, seg2,
     evMO, evK1, evK2, opK, evKLt, hkLt1, hm25, evS1, evS2, evTW1, evTW2, evB, hm32, evER, evCat2, evOLA, evPW,
-    opLfh, opG, evLt, hlt1, evHF, hhf1, evSQ, ldio, ldio1, ldio2, evHA, evM1, hm1, evM2, hm2,
+    opLfh, opG, evLt, hlt1, evHF, hhf1, evFS, evNEQ, hneq1, evSQ, ldio, ldio1, ldio2, evHA, evM1, hm1, evM2, hm2,
     evM3, hm3, seg3, evIB, evHI, evES, evQL, evVC, hcl⟩ :=
     NarrowRec.Obs.«Pcs::pcs_fri_verify».obs ob
   have bnd : ∀ {l : List (Call F)}, (∀ c ∈ l, c ∈ cs) → FieldArgsBounded l callBound :=
@@ -2384,9 +2636,33 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
     exact natCast_inj (by unfold Canon p; show _ < 18446744069414584321; omega)
       (by unfold Canon p; show 1 < 18446744069414584321; omega)
       (by simpa using Value.field.inj hhf1)
-  obtain ⟨x37, hidxR⟩ := L.sampleQueryIndices hin5R hout5R hlen5 hnq (by omega)
+  have y29_34 : Heap.Extends m29 _ :=
+    (Heap.Extends.snoc m29 _).trans x31 |>.trans x30 |>.trans x33 |>.trans x34
+  have y15_34 : Heap.Extends m23 _ :=
+    (Heap.Extends.snoc m23 _).trans x24 |>.trans x26 |>.trans x27 |>.trans x28 |>.trans x29 |>.trans y29_34
+  have y8e_34 : Heap.Extends m8e _ := (y8e.trans y9).trans y15_34
+  obtain ⟨x36a, hschedR⟩ := fold_schedule_refines (repNatList_mono y15_34 hhs)
+    (by omega) (by omega) (by omega) evFS
+  obtain ⟨hneqV, hm36b⟩ := nat_list_eq_narrow_obs
+    (extractStepArities opening.commitPhaseOpenings)
+    (listToNatList (WireBridge.foldScheduleNat (collectHeightsDesc logDegrees logBlowup .nil).toL
+      (logBlowup + logFinalPolyLen) maxLogArity))
+    (repNatList_mono (y8e_34.trans x36a) harR) hschedR evNEQ
+  subst hm36b
+  have harEq : extractStepArities opening.commitPhaseOpenings =
+      listToNatList (WireBridge.foldScheduleNat (collectHeightsDesc logDegrees logBlowup .nil).toL
+        (logBlowup + logFinalPolyLen) maxLogArity) := by
+    by_contra hne
+    simp [hne, natV] at hneqV
+    exact zero_ne_one (Value.field.inj (hneqV.symm.trans hneq1))
+  have hCanonSched : WireBridge.canonicalScheduleOk logDegrees logBlowup logFinalPolyLen maxLogArity
+      (extractStepArities opening.commitPhaseOpenings) = true := by
+    unfold WireBridge.canonicalScheduleOk
+    rw [beq_iff_eq, harEq, natListToL_listToNatList, natListToL_eq_toL]
+  obtain ⟨x37, hidxR⟩ := L.sampleQueryIndices (RepBytes.mono x36a hin5R) (RepBytes.mono x36a hout5R)
+    hlen5 hnq (by omega)
     (transfer_aggr (ob := evSQ)) (bnd fun c hc => by simp [hcl, narrow_to_aggr_obs_subset _ _ hc])
-  have e37 := e34.trans x37
+  have e37 := (e34.trans x36a).trans x37
   rw [nName_bo] at ldio ldio1 ldio2
   obtain ⟨bo1, io1', hioE, hbo1, hio1R⟩ := batchOpenings_cons (repBatchOpeningList_mono e37 hioR) ldio
   obtain ⟨bo2, io2', rfl, hbo2, hio2R⟩ := batchOpenings_cons hio1R ldio1
@@ -2481,8 +2757,7 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
         exact ⟨boP, rfl, rfl, hmmP⟩
   obtain ⟨prowsV, hprowsR, x42, hprepFn⟩ := hprepPre
   have e42 := e41.trans x42
-  have y29 : Heap.Extends m29 m42 := (Heap.Extends.snoc m29 _).trans x31 |>.trans x30
-    |>.trans x33 |>.trans x34 |>.trans x37 |>.trans x3741 |>.trans x42
+  have y29 : Heap.Extends m29 m42 := y29_34.trans x36a |>.trans x37 |>.trans x3741 |>.trans x42
   have y28 : Heap.Extends m28 m42 := x29.trans y29
   have y15 : Heap.Extends m23 m42 := (Heap.Extends.snoc m23 _).trans x24 |>.trans x26 |>.trans x27
     |>.trans x28 |>.trans y28
@@ -2555,7 +2830,8 @@ theorem pcs_fri_verify_narrow_refinesF {fuel : Nat}
     (lt_of_le_of_lt (queryLoop_rows _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).2 hidxLen)
     (fun st hst => (commitStep_lens (hstWf st hst)).2)
     evVC (bnd fun c hc => by simp [hcl, hc]) hr1
-  -- 10. Assemble `pcsFriVerifyF = 1`
+  -- 10. Assemble `canonicalScheduleOk = true ∧ pcsFriVerifyF = 1`
+  refine ⟨hCanonSched, ?_⟩
   have hnR : commitStepListLen opening.commitPhaseOpenings = merkleCapListLen opening.commitPhaseCommits := by
     rw [commitStepListLen_toL, merkleCapListLen_toL, hcpoEq]
   rw [hioE] at hioEq
@@ -2817,19 +3093,31 @@ if any circuit in `circuits` is an unsegmented ROM, the batch must have exactly 
 def outerHopUnsegmentedRomOk (circuits : SysCircuitList) (headers : ShardHeaderList) : Bool :=
   shardHeaderListLen headers == 1 || !sysHasUnsegmentedRom circuits
 
-/-- Strengthened outer-hop batch invariants enforced by `StarkVerifierOuterHop`:
+/-- Pure mirror of `PcsMultiArity::fold_schedule` canonical schedule check across every shard proof
+in a batch (`D3` §2 / M1). -/
+def outerHopCanonicalScheduleOk (p : SysParams) : ShardProofList → Bool
+  | .nil => true
+  | .cons q rest =>
+      WireBridge.canonicalScheduleOk q.logDegrees p.logBlowup p.logFinalPolyLen p.maxLogArity
+        (extractStepArities q.openingProof.commitPhaseOpenings) &&
+      outerHopCanonicalScheduleOk p rest
+
+/-- Strengthened outer-hop batch invariants enforced by `StarkVerifierOuterHop` + `PcsMultiArity`:
 1. Strict pinned presets (`Preset.binary`, `Preset.balanced`, `Preset.ultraZk`; rejects `Preset.fast`),
 2. Exact preset pinned row budget `floor(ROUND_BUDGET / C(L, 2))` for `L ∈ {5, 8, 10}`,
-3. Unified unsegmented-ROM 1-shard gate (`sysHasUnsegmentedRom → shards = 1`). -/
+3. Unified unsegmented-ROM 1-shard gate (`sysHasUnsegmentedRom → shards = 1`),
+4. Canonical Plonky3 / `CertiFri.foldSchedule` per-round FRI fold schedule across every shard. -/
 def OuterHopBatchOk (S : SysKey) (B : BatchProof) : Prop :=
   outerHopPresetOk S.params = true ∧
   outerHopRowBudgetOk S B.headers = 1 ∧
-  outerHopUnsegmentedRomOk S.circuits B.headers = true
+  outerHopUnsegmentedRomOk S.circuits B.headers = true ∧
+  outerHopCanonicalScheduleOk S.params B.proofs = true
 
 /-- Strengthened outer-hop batch verifier mirror (`StarkVerifierOuterHop::verify_batch`). -/
 def verifyBatchOuterHopF (fuel : Nat) (S : SysKey) (B : BatchProof) : VerifyBatchOut :=
   if !outerHopPresetOk S.params || outerHopRowBudgetOk S B.headers == 0 ||
-      !outerHopUnsegmentedRomOk S.circuits B.headers then
+      !outerHopUnsegmentedRomOk S.circuits B.headers ||
+      !outerHopCanonicalScheduleOk S.params B.proofs then
     { ok := 0, claims := .nil }
   else
     verifyBatchWithFloorF fuel 1 S B
@@ -2869,11 +3157,13 @@ theorem verifyBatchOuterHopF_ne_zero {fuel : Nat} {S : SysKey} {B : BatchProof}
       have h01 : outerHopRowBudgetOk S B.headers = 0 ∨ outerHopRowBudgetOk S B.headers = 1 :=
         CompressWrapSpec.rowBudgetOk_zero_or_one S B.headers
       rcases h01 with h0 | h1
-      · exact absurd h0 hc.1.2
+      · exact absurd h0 hc.1.1.2
       · exact h1
     have hur : outerHopUnsegmentedRomOk S.circuits B.headers = true := by
       cases hu : outerHopUnsegmentedRomOk S.circuits B.headers <;> simp [hu] at hc ⊢
-    exact ⟨⟨hpre, hbud, hur⟩, rfl⟩
+    have hcs : outerHopCanonicalScheduleOk S.params B.proofs = true := by
+      cases hsch : outerHopCanonicalScheduleOk S.params B.proofs <;> simp [hsch] at hc ⊢
+    exact ⟨⟨hpre, hbud, hur, hcs⟩, rfl⟩
 
 theorem verifyBatchOuterHopF_implies_withFloorF {fuel : Nat} {S : SysKey} {B : BatchProof}
     (h : (verifyBatchOuterHopF fuel S B).ok = 1) :
@@ -3583,6 +3873,8 @@ theorem verify_shard_narrow_refinesF_outerHop {fuel : Nat}
     (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
     Heap.Extends h h' ∧
       outerHopPresetOk S.params = true ∧
+      WireBridge.canonicalScheduleOk q.logDegrees S.params.logBlowup S.params.logFinalPolyLen S.params.maxLogArity
+        (extractStepArities q.openingProof.commitPhaseOpenings) = true ∧
       (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).ok = 1 ∧
       Refine.RepExt h' (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).lastAcc r := by
   have extAll := ob.heap_extends
@@ -4013,7 +4305,7 @@ theorem verify_shard_narrow_refinesF_outerHop {fuel : Nat}
     (by have := hKf.qp_le; omega) cpin hPcsWf hObsLt
     (hb.mono fun c hc => by simp [hcl, hc]) (hsamp.mono fun c hc => by simp [hcl, hc])
     evPcs
-  have hPcsOk := hPcsOkFn hPcs1
+  obtain ⟨hCanonOk, hPcsOk⟩ := hPcsOkFn hPcs1
   -- 7. last_acc and mirror assembly
   have e40 := e39.trans x40
   obtain ⟨hm41, -, hLastR⟩ := last_acc_refines q.intermediateAccs
@@ -4045,7 +4337,7 @@ theorem verify_shard_narrow_refinesF_outerHop {fuel : Nat}
       bne_self_eq_false, Nat.one_ne_zero, Bool.false_eq_true, Bool.or_self, ↓reduceIte, beq_iff_eq]
     rcases hPrepMatch with ⟨h1, h2⟩ | ⟨_, _, h1, h2⟩ <;> simp [h1, h2, hMlaNe0]
   rw [hShardEq]
-  exact ⟨extAll, hPresetOk', rfl, by rw [hm41]; exact repExt_iff_rep.1 hLastR⟩
+  exact ⟨extAll, hPresetOk', hCanonOk, rfl, by rw [hm41]; exact repExt_iff_rep.1 hLastR⟩
 
 /-- **Lenient, self-contained refinement of `StarkVerifier::verify_shard` in `NarrowRec.W`**
 against `Refine.Lenient.verifyShardWithFloorF fuel 1` (backward-compatible projection of
@@ -4072,7 +4364,7 @@ theorem verify_shard_narrow_refinesF {fuel : Nat}
     Heap.Extends h h' ∧
       (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).ok = 1 ∧
       Refine.RepExt h' (verifyShardWithFloorF fuel 1 S hd shard q inp lch fch z0 pins).lastAcc r := by
-  obtain ⟨hex, -, hok, hrep⟩ := verify_shard_narrow_refinesF_outerHop hS hSok hOod hS2w hHd wfHd
+  obtain ⟨hex, -, -, hok, hrep⟩ := verify_shard_narrow_refinesF_outerHop hS hSok hOod hS2w hHd wfHd
     hShard hQ wfQ hInp hInpLen hLch hFch hZ0 hPins wfPins hPinsSmall ob hb hsamp
   exact ⟨hex, hok, hrep⟩
 
@@ -4092,6 +4384,7 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
     (hb : Bounded cs) (hsamp : SampleBound fuel cs) :
     Heap.Extends h h' ∧
       (H ≠ .nil → outerHopPresetOk S.params = true) ∧
+      outerHopCanonicalScheduleOk S.params P = true ∧
       (verifyShardsWithFloorF fuel 1 S H P N shard inp lch fch z0 acc).ok = 1 ∧
       Refine.StarkVerifier.RepExt h' (verifyShardsWithFloorF fuel 1 S H P N shard inp lch fch z0 acc).lastAcc r := by
   induction hn : cs.length using Nat.strong_induction_on generalizing
@@ -4110,7 +4403,7 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
       have e1 := headers_eq_nil (by rw [headersL_toL]; exact repList_nil ctx.headers ldH)
       have e2 := proofs_eq_nil (by rw [proofsL_toL]; exact repList_nil ctx.proofs ldP)
       subst e1 e2 hr hh
-      exact ⟨Heap.Extends.refl _, fun hne => absurd rfl hne, by simp [verifyShardsWithFloorF], by
+      exact ⟨Heap.Extends.refl _, fun hne => absurd rfl hne, rfl, by simp [verifyShardsWithFloorF], by
         simpa [verifyShardsWithFloorF] using hacc⟩
     · rw [eH] at ldH
       rw [eP] at ldP
@@ -4129,7 +4422,7 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
       have hlenH : (headersL (.cons hd Hr)).length = hds.length + 1 := by
         simp [headersL, headersL_toL, eHr]
       have hShardLt : shard < 2 ^ 32 := by omega
-      obtain ⟨x2, hPreOk, hok, hlast⟩ := verify_shard_narrow_refinesF_outerHop (fuel := fuel)
+      obtain ⟨x2, hPreOk, hCanonOk, hok, hlast⟩ := verify_shard_narrow_refinesF_outerHop (fuel := fuel)
         (Refine.repSys_mono x1 ctx.sys) ctx.sysOk hOod hS2w
         (repShardHeader_mono x1 hhd) (ctx.headersWf hd (by simp [headersL])) hShardLt
         (Refine.repProof_mono x1 hq) (ctx.proofsWf q (by simp [proofsL]))
@@ -4169,11 +4462,12 @@ private theorem verify_shards_narrow_refinesF {fuel : Nat}
         rw [hlenH] at hsh
         rw [headersL_toL, eHr]
         omega
-      obtain ⟨x4, -, hok', hlast'⟩ := ih csRec.length hlen ctx' hOod hS2w hInpLen
+      obtain ⟨x4, -, hCanonRest, hok', hlast'⟩ := ih csRec.length hlen ctx' hOod hS2w hInpLen
         (fun hp1 => nRestPins_small (hPinsAll hp1)) hsh' hsum eRec
         (hb.mono fun c hc => by simp [hcalls, hc])
         (hsamp.mono fun c hc => by simp [hcalls, hc]) rfl
-      refine ⟨x123.trans x4, fun _ => hPreOk, ?_, ?_⟩
+      refine ⟨x123.trans x4, fun _ => hPreOk, ?_, ?_, ?_⟩
+      · simp [outerHopCanonicalScheduleOk, hCanonOk, hCanonRest]
       · simp only [verifyShardsWithFloorF, hok]
         simpa using hok'
       · simp only [verifyShardsWithFloorF, hok]
@@ -4470,7 +4764,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
   have hPinsAll : S.params.pinning = 1 →
       ∀ pins ∈ B.pinned.toL, pins.toL.length < 2 ^ 16 ∧ ∀ row ∈ pins.toL, extGlListLen row < 2 ^ 17 :=
     fun hp1 => (pinsInputOk_of_pinsOk hSok hHlenLe (hPo1 hp1)).2
-  obtain ⟨x12, hPresetFn, hsok, htot⟩ := verify_shards_narrow_refinesF (fuel := fuel) (shard := 0) ctx hOod hS2w
+  obtain ⟨x12, hPresetFn, hohSched, hsok, htot⟩ := verify_shards_narrow_refinesF (fuel := fuel) (shard := 0) ctx hOod hS2w
     (by omega) hPinsAll (by omega) hacc eSh
     (sub fun c hc => by simp [hcalls, hc]) (subS fun c hc => by simp [hcalls, hc])
   have hHneNil : B.headers ≠ .nil := by
@@ -4511,7 +4805,7 @@ private theorem verify_batch_narrow_refinesF {fuel : Nat} {S : SysKey} {B : Batc
     unfold verifyBatchWithFloorF
     have hbud1' : rowBudgetOkWithFloor 1 S B.headers = 1 := hbud1
     simp [hcnt2, hpl', hlk, hcpulls, hrows, hbud1', hpr1, hfm, hcw, hunseg, hch, hmok, hsok, hz1]
-  refine ⟨x211.trans (x12.trans (x13.trans x14)), ⟨hohPreset, hohBud, hohUr⟩,
+  refine ⟨x211.trans (x12.trans (x13.trans x14)), ⟨hohPreset, hohBud, hohUr, hohSched⟩,
     by rw [hmir], by rw [hmir]; exact hcl⟩
 
 private theorem verify_batch_at_narrow_refinesF {fuel : Nat} {S : SysKey} {C : U64ListList} {i : F}
@@ -5141,6 +5435,10 @@ end OuterSourceNarrow
 end NarrowEntry
 
 /-! ## Axiom guards -/
+
+/-- info: 'Refine.Outer.fold_schedule_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fold_schedule_refines
 
 /-- info: 'Refine.Outer.pcs_fri_verify_narrow_refinesF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

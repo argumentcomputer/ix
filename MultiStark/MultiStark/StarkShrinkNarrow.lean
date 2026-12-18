@@ -153,7 +153,8 @@ module FixedHop {
     match count {
       0 => stream,
       _ => {
-        let Lists::Node::Cons(_byte, rest) = *stream;
+        let Lists::Node::Cons(byte, rest) = *stream;
+        assert_eq!(UInt8::to_field(byte), 0, "fixed-hop key pad byte must be zero");
         skip_bytes(rest, count - 1)
       },
     }
@@ -172,10 +173,14 @@ module FixedHop {
     let (cidx, clen) = hint::<(Field, Field)>("stark.io.info", (2, 0));
     let claims_bytes = StarkIO::read_byte_stream(2, cidx, clen);
     let claims_digest = Blake3::hash(claims_bytes);
-    let bytes = CompressWrap::statement_bytes(key_digest(), claims_digest);
+    let key_bytes = skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET);
+    let computed_key_digest = Blake3::hash(key_bytes);
+    assert_eq!(Blake3::pack_digest(computed_key_digest), Blake3::pack_digest(key_digest()),
+      "fixed-hop key_values digest mismatch");
+    let bytes = CompressWrap::statement_bytes(computed_key_digest, claims_digest);
     assert_eq!(Blake3::pack_digest(Blake3::hash(bytes)), statement_digest,
       "fixed-hop wrapper statement digest mismatch");
-    let (sys, srest) = SystemDeserialize::read_system(skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET));
+    let (sys, srest) = SystemDeserialize::read_system(key_bytes);
     let Lists::Node::Nil = (*(srest));
     let (claims, crest) = StarkVerifier::read_claims(claims_bytes);
     let Lists::Node::Nil = (*(crest));
@@ -185,14 +190,19 @@ module FixedHop {
   }
 
   fn verify_pinned(inner_vk_digest: [Field; 8], claims_digest_words: [Field; 8]) -> () {
-    assert_eq!(Blake3::pack_digest(key_digest()), inner_vk_digest,
+    let key_bytes = skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET);
+    let computed_key_digest = Blake3::hash(key_bytes);
+    let packed_key_digest = Blake3::pack_digest(computed_key_digest);
+    assert_eq!(packed_key_digest, Blake3::pack_digest(key_digest()),
+      "fixed-hop key_values digest mismatch");
+    assert_eq!(packed_key_digest, inner_vk_digest,
       "fixed-hop pinned verifying key digest mismatch");
     let (cidx, clen) = hint::<(Field, Field)>("stark.io.info", (2, 0));
     let claims_bytes = StarkIO::read_byte_stream(2, cidx, clen);
     let claims_digest = Blake3::hash(claims_bytes);
     assert_eq!(Blake3::pack_digest(claims_digest), claims_digest_words,
       "fixed-hop claims digest mismatch");
-    let (sys, srest) = SystemDeserialize::read_system(skip_bytes(key_stream(0, KEY_WORDS), KEY_OFFSET));
+    let (sys, srest) = SystemDeserialize::read_system(key_bytes);
     let Lists::Node::Nil = (*(srest));
     let (claims, crest) = StarkVerifier::read_claims(claims_bytes);
     let Lists::Node::Nil = (*(crest));
