@@ -8,6 +8,7 @@ public import IxCK.Kernel.Ref
 public import IxCK.Kernel.Ixon.RoleTable
 public import IxCK.Kernel.Ixon.Shape
 public import IxCK.Kernel.Ingress.Records
+public import IxCK.Kernel.Inductives.Gate.Pins
 
 /-! # Ixon records as kernel declarations
 
@@ -1495,6 +1496,9 @@ structure Read (md : Mode) where
   /-- display (`.meta` only): what the metadata says of the keys the record
   declares -/
   display : md.D (List (CName md × Display)) := Mode.D.none
+  /-- each inductive block's stored records (`storedBlockRecords`), keyed by the
+  block's first member -/
+  records : List (CName md × Ix.Kernel.BlockRecords md) := []
 
 /-- The state after a record (in `ExportC.installIndD`'s order: owners,
 block, generated records, the record's own declarations). -/
@@ -1856,6 +1860,10 @@ def readRecursor (cx : Ctx md) (blockLps : List LevelParam) (ref : ConstRef Addr
   let some (_, r) := (recursorMembers rc).find? (·.1 == j) | malformed "recursor member is missing"
   if r.isUnsafe then declined "unsafe inductive declaration"
   let key ← cx.memberKey ref
+  -- Lean's recursor has the block's level parameters, after one more for a
+  -- large eliminator; `buildIndex` reads any other count as small
+  unless r.lvls.toNat == blockLps.length || r.lvls.toNat == blockLps.length + 1 do
+    declined s!"recursor {key}: {r.lvls.toNat} universe parameters for a block of {blockLps.length}"
   let rself : Nat → Option (ReadM (CName md)) := fun i => match rc.info with
     | .muts rms => if i < rms.size then some (cx.memberKey (.member rOwner i)) else none
     | _ => if i == 0 then some (pure key) else none
@@ -1983,7 +1991,7 @@ def lowerTwins (cx : Ctx md) (twins : Array (ConstRef Address × RecEntry)) : Re
 /-- An inductive block with its recursors, read from its records and lowered
 by `lowerInductive`; a block of one inductive that no recursor of the input
 eliminates, without one (`blockShapeOf`). -/
-def readInductive (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constant)
+def readInductiveDecls (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constant)
     (ms : Array Ixon.MutConst) : ReadM (Read md) := do
   let some shape := blockShapeOf cx.index owner ms
     | declined "inductive block without a recursor in the input"
@@ -2029,6 +2037,85 @@ def readInductive (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Cons
     let some entry := cx.index.recs[ref]? | malformed "unindexed recursor"
     recs := recs.push (← readRecursor cx blockLps ref entry)
   lowerInductive st ⟨nPd, types, ctors, ctorNames, recs⟩
+
+/-! ## The block's stored records
+
+What the record check (G1) compares with Lean's values: every count and flag of
+the block's Ixon `Inductive`, `Constructor` and `Recursor` records, copied from
+the decoded records (never from the lowered declaration), in the declaration's
+order. -/
+
+/-- The content fields of a decoded `Inductive` record. -/
+def indRecordOf (ind : Ixon.Inductive) : Ix.Kernel.Inductives.Gate.IndRecord :=
+  ⟨ind.isUnsafe, ind.lvls.toNat, ind.params.toNat, ind.indices.toNat⟩
+
+/-- The content fields of a decoded `Constructor` record, with its type as read. -/
+def ctorRecordOf (ctor : Ixon.Constructor) (type : CExpr md) :
+    Ix.Kernel.Inductives.Gate.CtorRecord md :=
+  ⟨ctor.isUnsafe, ctor.lvls.toNat, ctor.cidx.toNat, ctor.params.toNat, ctor.fields.toNat, type⟩
+
+/-- The content fields of a decoded `Recursor` record and its rules' field counts. -/
+def recRecordOf (r : Ixon.Recursor) : Ix.Kernel.Inductives.Gate.RecRecord :=
+  ⟨r.isUnsafe, r.k, r.lvls.toNat, r.params.toNat, r.indices.toNat, r.motives.toNat,
+    r.minors.toNat, r.rules.toList.map (·.fields.toNat)⟩
+
+/-- The decoded `Recursor` record at `ref`. -/
+def storedRecursorAt (cx : Ctx md) : ConstRef Address → ReadM Ixon.Recursor
+  | .member rOwner j => do
+    let some rc := cx.store rOwner | malformed "recursor record is missing"
+    let some (_, r) := (recursorMembers rc).find? (·.1 == j) | malformed "recursor member is missing"
+    pure r
+  | .ctor .. => malformed "recursor reference is a constructor"
+
+/-- One inductive record's constructor records, each type read by `mr`. -/
+def ctorRecordsRead (mr : MemberReader md) (ind : Ixon.Inductive) :
+    ReadM (List (Ix.Kernel.Inductives.Gate.CtorRecord md)) :=
+  ind.ctors.toList.mapM fun ctor => do pure (ctorRecordOf ctor (← mr.read ctor.typ))
+
+/-- The inductive members of a block in motive order, with their positions. -/
+def storedIndcs (shape : BlockShape) (ms : Array Ixon.MutConst) : List (Nat × Ixon.Inductive) :=
+  shape.order.toList.filterMap fun i => match (ms[i]? : Option Ixon.MutConst) with
+    | some (.indc ind) => some (i, ind)
+    | _ => none
+
+/-- The member reader of the block at `owner` (its own members resolve to their keys). -/
+def storedReader (cx : Ctx md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
+    MemberReader md :=
+  MemberReader.mk' cx c id fun i =>
+    if i < ms.size then some (cx.memberKey (.member owner i)) else none
+
+/-- **A block's stored records**, keyed by its first member: the inductive
+records in motive order (the order the declaration lists its types), each
+one's constructor records in order, and the recursor records of the family in
+its order (`BlockShape.recs`, the declaration's), all from the decoded records
+of the block at `owner` and of its recursors. -/
+def storedBlockRecords (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) : ReadM (CName md × Ix.Kernel.BlockRecords md) := do
+  let some shape := blockShapeOf cx.index owner ms
+    | declined "inductive block without a recursor in the input"
+  let indcs := storedIndcs shape ms
+  let some (i0, _) := indcs.head? | malformed "empty inductive block"
+  if indcs.length != shape.order.size then malformed "recursor motive is not a member of its block"
+  let key ← cx.memberKey (.member owner i0)
+  let ctors ← indcs.mapM fun x => ctorRecordsRead (storedReader cx owner c ms) x.2
+  let rrs ← shape.recs.toList.mapM (storedRecursorAt cx)
+  pure (key, { inds := indcs.map (indRecordOf ·.2), ctors, recs := rrs.map recRecordOf })
+
+/-- The block's stored records as `Read.records`: none when they do not all
+read (the installer's record check then rejects the block). -/
+def storedRecordsList (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) : List (CName md × Ix.Kernel.BlockRecords md) :=
+  match storedBlockRecords cx owner c ms with
+  | .ok kb => [kb]
+  | .error _ => []
+
+/-- **An inductive block**: its declarations (`readInductiveDecls`) and its
+stored records (`storedRecordsList`).  The records do not change whether the
+block reads. -/
+def readInductive (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) : ReadM (Read md) := do
+  let r ← readInductiveDecls cx st owner c ms
+  pure { r with records := storedRecordsList cx owner c ms }
 
 /-- Indexed twins belonging to actual recursor members of this record. An arbitrary index
 entry at an inductive or definition position does not describe a recursor payload. -/
@@ -2132,7 +2219,7 @@ def readRecord (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constan
     else malformed "a block mixes recursors and definitions"
 
 /-- `readInductive` lowered through `lowerInductiveBare` (no generated models). -/
-def readInductiveBare (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
+def readInductiveBareDecls (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
     (ms : Array Ixon.MutConst) : ReadM (Read md) := do
   let some shape := blockShapeOf cx.index owner ms
     | declined "inductive block without a recursor in the input"
@@ -2175,6 +2262,12 @@ def readInductiveBare (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
     let some entry := cx.index.recs[ref]? | malformed "unindexed recursor"
     recs := recs.push (← readRecursor cx blockLps ref entry)
   lowerInductiveBare ⟨nPd, types, ctors, ctorNames, recs⟩
+
+/-- `readInductive` without running the in-process modeller. -/
+def readInductiveBare (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) : ReadM (Read md) := do
+  let r ← readInductiveBareDecls cx owner c ms
+  pure { r with records := storedRecordsList cx owner c ms }
 
 /-- `readRecord` without running the in-process modeller on inductive blocks. -/
 def readRecordBare (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constant) : ReadM (Read md) := do
@@ -2296,6 +2389,26 @@ def readRecords (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.
       out := out ++ r.decls
     | .error e => throw (e, i)
   return (st, out)
+
+/-- `readRecords`, with every inductive block's stored records (`Read.records`) in
+stream order. -/
+def readRecordsWithStored (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.Constant)) :
+    Except (ReadError × Nat)
+      (State md × Array (CDecl md) × List (CName md × Ix.Kernel.BlockRecords md)) := do
+  let mut seen : Std.HashSet Address := {}
+  let mut st := st
+  let mut out : Array (CDecl md) := #[]
+  let mut stored : Array (CName md × Ix.Kernel.BlockRecords md) := #[]
+  for ((a, c), i) in records.zipIdx do
+    if seen.contains a then throw (.malformed s!"duplicate record address {a}", i)
+    seen := seen.insert a
+    match readRecord cx st a c with
+    | .ok r =>
+      st := st.commit r
+      out := out ++ r.decls
+      stored := stored ++ r.records.toArray
+    | .error e => throw (e, i)
+  return (st, out, stored.toList)
 
 /-- `readRecords` without running the in-process modeller on inductive blocks. -/
 def readRecordsBare (cx : Ctx md) (st : State md) (records : Array (Address × Ixon.Constant)) :
@@ -2920,6 +3033,10 @@ def readRecursorWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache m
   let some (_, r) := (recursorMembers rc).find? (·.1 == j) | malformed "recursor member is missing"
   if r.isUnsafe then declined "unsafe inductive declaration"
   let key ← cx.memberKey ref
+  -- Lean's recursor has the block's level parameters, after one more for a
+  -- large eliminator; `buildIndex` reads any other count as small
+  unless r.lvls.toNat == blockLps.length || r.lvls.toNat == blockLps.length + 1 do
+    declined s!"recursor {key}: {r.lvls.toNat} universe parameters for a block of {blockLps.length}"
   let rself : Nat → Option (ReadM (CName md)) := fun i => match rc.info with
     | .muts rms => if i < rms.size then some (cx.memberKey (.member rOwner i)) else none
     | _ => if i == 0 then some (pure key) else none
@@ -3041,7 +3158,7 @@ private theorem lowerTwinsWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : 
   unfold lowerTwinsWith lowerTwins
   simp only [lowerTwinWith_eq]
 
-def readInductiveWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+def readInductiveDeclsWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (st : State md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
     ReadM (Read md) := do
   let some shape := blockShapeOf cx.index owner ms
@@ -3086,11 +3203,24 @@ def readInductiveWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache 
     recs := recs.push (← readRecursorWith cx lits ic blockLps ref entry)
   lowerInductive st ⟨nPd, types, ctors, ctorNames, recs⟩
 
+private theorem readInductiveDeclsWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
+    (ic : InternCache md) (st : State md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) :
+    readInductiveDeclsWith cx lits ic st owner c ms = readInductiveDecls cx st owner c ms := by
+  unfold readInductiveDeclsWith readInductiveDecls
+  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+
+def readInductiveWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (st : State md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
+    ReadM (Read md) := do
+  let r ← readInductiveDeclsWith cx lits ic st owner c ms
+  pure { r with records := storedRecordsList cx owner c ms }
+
 private theorem readInductiveWith_eq (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (st : State md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
     readInductiveWith cx lits ic st owner c ms = readInductive cx st owner c ms := by
   unfold readInductiveWith readInductive
-  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+  simp only [readInductiveDeclsWith_eq]
 
 def finishInductiveReadWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (owner : Address) (ms : Array Ixon.MutConst) (rInd : Read md) : ReadM (Read md) := do
@@ -3195,7 +3325,7 @@ theorem readRecordWithIntern_eq (cx : Ctx md) (ic : InternCache md) (st : State 
     readRecordWithIntern cx ic st owner c = readRecord cx st owner c :=
   readRecordWith_eq cx _ ic st owner c
 
-def readInductiveBareWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+def readInductiveBareDeclsWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) : ReadM (Read md) := do
   let some shape := blockShapeOf cx.index owner ms
     | declined "inductive block without a recursor in the input"
@@ -3239,11 +3369,22 @@ def readInductiveBareWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCa
     recs := recs.push (← readRecursorWith cx lits ic blockLps ref entry)
   lowerInductiveBare ⟨nPd, types, ctors, ctorNames, recs⟩
 
+private theorem readInductiveBareDeclsWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
+    (ic : InternCache md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
+    readInductiveBareDeclsWith cx lits ic owner c ms = readInductiveBareDecls cx owner c ms := by
+  unfold readInductiveBareDeclsWith readInductiveBareDecls
+  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+
+def readInductiveBareWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
+    (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) : ReadM (Read md) := do
+  let r ← readInductiveBareDeclsWith cx lits ic owner c ms
+  pure { r with records := storedRecordsList cx owner c ms }
+
 private theorem readInductiveBareWith_eq (cx : Ctx md) (lits : LitCache cx.blob)
     (ic : InternCache md) (owner : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst) :
     readInductiveBareWith cx lits ic owner c ms = readInductiveBare cx owner c ms := by
   unfold readInductiveBareWith readInductiveBare
-  simp only [FastMemberReader.mk'_read_eq, readRecursorWith_eq]
+  simp only [readInductiveBareDeclsWith_eq]
 
 def readRecordBareWith (cx : Ctx md) (lits : LitCache cx.blob) (ic : InternCache md)
     (st : State md) (owner : Address) (c : Ixon.Constant) : ReadM (Read md) := do

@@ -205,6 +205,22 @@ def readStream (hash : ByteArray → Address) (t : Ix.Kernel.RoleTable) (pre : P
     if State.keepsPrelude pre.state st then pure (evidenceOf cx st t, decls) else throw .preludeCopy
   | .error (e, i) => throw (.read i e)
 
+/-- `readStream`, with every inductive block's stored records
+(`Reader.storedBlockRecords`: the decoded records' fields, keyed by the
+block's first member), in stream order. -/
+def readStreamWithStored (hash : ByteArray → Address) (t : Ix.Kernel.RoleTable)
+    (pre : Prelude .anon) (constants : List (Address × Ixon.Constant))
+    (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
+    Except Error (Ix.Kernel.Evidences .anon × Array (Ix.Kernel.Declaration .anon) ×
+      List (Ix.Kernel.Key .anon × Ix.Kernel.BlockRecords .anon)) := do
+  let cx := streamContext hash t pre constants blobs hint
+  match readRecordsWithStored cx pre.state constants.toArray with
+  | .ok (st, decls, stored) =>
+    if State.keepsPrelude pre.state st then pure (evidenceOf cx st t, decls, stored)
+    else throw .preludeCopy
+  | .error (e, i) => throw (.read i e)
+
 /-- The evidence and the declarations the fold runs over, from the bytes. -/
 def prepareWith (hash : ByteArray → Address) (binding : Binding) (pre : Prelude .anon)
     (limits : Limits) (records : Records) (blobs : Ix.Kernel.Ingress.Blobs)
