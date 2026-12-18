@@ -319,7 +319,8 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
       Lir.enter lp f argumentWords = some callee ∧
       (Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
         (Fir.evalCall F clock f logical = .timeout ∧
-          clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)) ∧
+          clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes) ∨
+        Fir.evalCall F clock f logical = .stuck) ∧
       ∃ (returned : CellsReturned P pairs lp H addresses memory ext context base limit regionBytes
           (.ctor trueInfo []) F.ctors retU priv ((cellsL F P).retWidth f) ((cellsW F P).ret f)
           ((cellsL F P).cert, ((cellsL F P).cert.fn f).ret)
@@ -336,8 +337,8 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
   have hctorsEq : P.base.ctors = F.ctors := congrArg Own.Tables.ctors htables
   have hknownEq : P.base.known = F.known := congrArg Own.Tables.known htables
   obtain ⟨_, hctorsOk, hfidEq, cand, hcandMem, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
-  obtain ⟨hfid', hpfx', _, hfidLt, _, hretWordFalse, _, fd', pa, pb, d, retInd, retKs, trueInfo,
-      hfdLkp, hlenFd, hdropFd, hwaNone, hwbNone, hwrNone, hvaData, hvbData, hretEnum, hinjData,
+  obtain ⟨hfid', hpfx', _, hfidLt, _, hretWordFalse, _, fd', pa, pb, σaVar, retInd, retKs, trueInfo,
+      hfdLkp, hlenFd, hdropFd, hwaNone, hwbNone, hwrNone, hvaEq, hwordInj, hretEnum, hnoMeas,
       henumSome, hmemKs, htagSome, hciSome, hneArr, hnz, hns, hkeyEq, harity0, hfieldless,
       htagEq, htagLe, hownedIdx⟩ := PtrEq.buildEntry?_spec hbuild
   have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
@@ -424,31 +425,41 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
     have := cells_valsOk_length hvalsOk
     omega
   obtain ⟨σa, σb, _, hσa, hσb⟩ := PtrEq.drop_eq_pair_getElem? hσLen
-  have hσaEq : σa = .data d := by
+  have hvalOkA0 : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc σa lva :=
+    cells_valsOk_getElem? hvalsOk hσa hlva
+  have hvalOkB0 : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc σb lvb :=
+    cells_valsOk_getElem? hvalsOk hσb hlvb
+  have hσaEq : σa = ((cellsL F P).cert.fn cand.fid).var pa := by
     have h1 := cells_paramsOk_getElem? hpsOk hpaIdx hσa
-    rw [← h1, ← hcfEq]; exact hvaData
-  have hσbEq : σb = .data d := by
+    rw [hcfEq]; exact h1.symm
+  have hσbEq : σb = ((cellsL F P).cert.fn cand.fid).var pb := by
     have h1 := cells_paramsOk_getElem? hpsOk hpbIdx hσb
-    rw [← h1, ← hcfEq]; exact hvbData
-  have hvalOkA : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc (.data d) lva :=
-    hσaEq ▸ cells_valsOk_getElem? hvalsOk hσa hlva
-  have hvalOkB : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc (.data d) lvb :=
-    hσbEq ▸ cells_valsOk_getElem? hvalsOk hσb hlvb
+    rw [hcfEq]; exact h1.symm
+  have hwordInjVal :
+      (∃ d, Fir.Shape.ValOk (cellsArrL F).cert Fir.Shape.arrEnc (.data d) lva ∧
+        Fir.Shape.ValOk (cellsArrL F).cert Fir.Shape.arrEnc (.data d) lvb ∧
+        PtrEq.dataWordInj F (cellsArrL F).cert d = true) ∨
+      PtrEq.entryCaseWordInj F calleeSource pa pb = true := by
+    rcases hwordInj with ⟨d, hda, hdb, hinj⟩ | hent
+    · left
+      have hda' : ((cellsL F P).cert.fn cand.fid).var pa = .data d := hvaEq.trans hda
+      have hvalA' : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc (.data d) lva :=
+        (hσaEq.trans hda') ▸ hvalOkA0
+      have hvalB' : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc (.data d) lvb :=
+        (hσbEq.trans hdb) ▸ hvalOkB0
+      exact ⟨d, hcertEq ▸ hvalA', hcertEq ▸ hvalB', hcertEq ▸ hinj⟩
+    · exact .inr hent
   have hctorCompat : ∀ {v : Own.RVal}, ArrValueCtorOk (arrTablesOf P pairs) v →
-      ∀ c, v = .ctor0 c → c.key ≠ .arr → F.ctorInfo? c.key = some c ∧ c.tag ≤ Rt.maxTag := by
+      ∀ c, v = .ctor0 c → c.key ≠ .arr →
+        F.ctorInfo? c.key = some c ∧ c.fieldless = true ∧ c.tag ≤ Rt.maxTag := by
     intro v hv c hvEq hne
     subst hvEq
-    rcases hv with ⟨hcOk, _⟩ | harr
-    · refine ⟨?_, hcOk.tag⟩
+    rcases hv with ⟨hcOk, hfl⟩ | harr
+    · refine ⟨?_, hfl, hcOk.tag⟩
       have h1 := hcOk.1
       rw [arrTablesOf_ctors, hctorsEq] at h1
       exact h1
     · exfalso; rw [harr] at hne; exact hne rfl
-  have hlvEq : lva = lvb :=
-    PtrEq.fir_eq_of_word_eq calleeHeap.arr.ready hinjData hdenA hdenB hvalOkA hvalOkB
-      (hctorCompat (compatible va (List.mem_of_getElem? hvaF)))
-      (hctorCompat (compatible vb (List.mem_of_getElem? hvbF)))
-      hslotA hslotB
   have hheapCtors : ∀ l r m b, H.cell? l = some (.live r m b) →
       ((b.ctor.key = .arr ∨ F.ctorInfo? b.ctor.key = some b.ctor) ∧
         ∀ u ∈ b.fields, ∀ c, u = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c) := by
@@ -474,19 +485,24 @@ theorem cells_ptrEq_fastPath_result {F : Fir.Program} {bodies : Src.NatMap Own.P
     rcases hcm with ⟨hcOk, _⟩ | harr
     · right; have h1 := hcOk.1; rw [arrTablesOf_ctors, hctorsEq] at h1; exact h1
     · left; rw [harr]; rfl
-  have hdepth : PtrEq.ctorDepth lva ≤ 1 + regionBytes / 8 :=
+  have hdepth : PtrEq.ctorDepth lva ≤ 1 + regionBytes :=
     PtrEq.ctorDepth_le_region calleeHeap.arr.ready calleeHeap.arr.ordered calleeHeap.arr.extent hdenA
   have houtcome : Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
       (Fir.evalCall F clock f logical = .timeout ∧
-        clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes) := by
+        clock < PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes) ∨
+      Fir.evalCall F clock f logical = .stuck := by
     rw [← hcfEq]
     have hcandMem' : cand ∈ PtrEq.discoverPtrEqCandsCtorBounded F (cellsArrL F).cert := by
       rwa [← hcertEq]
     have hvalsOk' : Fir.Shape.ValsOk (cellsArrL F).cert Fir.Shape.arrEnc
         ((cellsArrL F).cert.fn cand.fid).params logical := by
       rw [← hcertEq, hcfEq]; exact hvalsOk
-    exact PtrEq.evalCall_refl_or_timeout hparts.checked hcandMem' hctorsOk hfdLkp hlenFd
-      hciSome hneArr hlenLog hvalsOk' hvalsCtors hlva hlvb hlvEq hdepth
+    exact PtrEq.evalCall_refl_or_timeout_of_wordInj calleeHeap.arr.ready
+      hparts.checked hcandMem' hnoMeas hctorsOk hfdLkp hlenFd hdropFd
+      hciSome hneArr hlenLog hvalsOk' hvalsCtors hlva hlvb hdenA hdenB
+      (hctorCompat (compatible va (List.mem_of_getElem? hvaF)))
+      (hctorCompat (compatible vb (List.mem_of_getElem? hvbF)))
+      hslotA hslotB hwordInjVal hdepth
   -- Prepare `ptrEq_fastPath_star` premises
   have hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < origFunc.params.length := by
     intro idx hidx

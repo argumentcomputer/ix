@@ -787,7 +787,7 @@ theorem cells_other_tail {clock : Nat}
         unfold Fir.callFun
         rw [ite_eq_left (den.length.symm.trans arity)]
       rcases hdispatch entered with ⟨hsame, traceT⟩ | ⟨callerFrame, traceT, hpost⟩
-      · rcases houtcome with hok | ⟨hto, hlt⟩
+      · rcases houtcome with hok | ⟨hto, hlt⟩ | hst
         · refine cellsResultAt_of_eq (r' := .ok (.ctor trueInfo [])) (by rw [← hevalCallEq, hok]) ?_
           refine CellsResultAt.prefix traceT (Own.Plain.ReachablePreserved.refl H external)
             Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
@@ -801,13 +801,14 @@ theorem cells_other_tail {clock : Nat}
         · refine cellsResultAt_of_eq (r' := .timeout) (by rw [← hevalCallEq, hto]) ?_
           exact .inl (Sem.Reaches.timeout_of_star traceT (by
             rw [PtrEq.div_scale_eq_zero hlt]; omega))
+        · refine cellsResultAt_of_eq (r' := .stuck) (by rw [← hevalCallEq, hst]) trivial
       · obtain ⟨callee1, trueInfo1, entered1, houtcome1, returned1, _, traceFast1⟩ :=
           cells_ptrEq_fastPath_result (clock := clock) admission prog hptr calleeLookup huser he den
             before.owned.privClosed hprivArgs represented compatible hvalsOk arity heapAfter hwa hwb
             (callerFrame :: callers)
         have hce : callee1 = callee := Option.some.inj (entered1.symm.trans entered)
         subst hce
-        rcases houtcome1 with hok1 | ⟨hto1, hlt1⟩
+        rcases houtcome1 with hok1 | ⟨hto1, hlt1⟩ | hst1
         · refine cellsResultAt_of_eq (r' := .ok (.ctor trueInfo1 [])) (by rw [← hevalCallEq, hok1]) ?_
           refine CellsResultAt.prefix traceT (Own.Plain.ReachablePreserved.refl H external)
             Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
@@ -827,6 +828,7 @@ theorem cells_other_tail {clock : Nat}
         · refine cellsResultAt_of_eq (r' := .timeout) (by rw [← hevalCallEq, hto1]) ?_
           exact .inl (Sem.Reaches.timeout_of_star traceT (by
             rw [PtrEq.div_scale_eq_zero hlt1]; omega))
+        · refine cellsResultAt_of_eq (r' := .stuck) (by rw [← hevalCallEq, hst1]) trivial
     · have hguardSlow : ∀ e, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
           wds[e.prefixLen]? ≠ wds[e.prefixLen + 1]? := by
         intro e he hEq

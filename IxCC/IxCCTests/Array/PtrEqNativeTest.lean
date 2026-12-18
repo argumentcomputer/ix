@@ -521,7 +521,31 @@ def run (logs : System.FilePath) : IO Nat := do
     IO.setAccessRights exeCells { user := { read := true, write := true, execution := true } }
   total := total + (← runCellsTreeSuite exeCells "nat-cells owned")
 
-  IO.println s!"PASS PtrEqNativeTest: {total} native Xeon assertions (plain-RC borrowed/owned + nat-cells owned, depth-45 O(1) shared DAGs)"
+  -- 4. PtrEq-v2 `.any`-shaped `exprEq` via `entryCaseWordInj` (certified `produceArrFir`, depth-45 DAG).
+  let anyWrapFun : Fir.Fun :=
+    { key := .const 8 [], params := [(0, .tobj), (1, .tobj)], vars := 3, joins := 0
+      body := .bind 2 (.call 6 [.var 0, .var 1]) (boolToNat 2) }
+  let anyPtreqProg : Fir.Program :=
+    { ptreqProg with
+      funs := ptreqProg.funs.insert 8 anyWrapFun
+      size := 9
+      exports := [0, 1, 2, 3, 8] }
+  let anyCert := (ArrayNative.verifiedArrLayout anyPtreqProg).cert
+  unless (anyCert.fn 6).var 0 == .any && (anyCert.fn 6).var 1 == .any do
+    throw (IO.userError "FAIL PtrEqNativeTest: expected .any params on fid 6 in anyPtreqProg")
+  let (_, anyArt) ← match Recheck.RcReplay.produceArrFir
+      { names := rootNames ++ ["anyWrap"] } anyPtreqProg with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"FAIL PtrEqNativeTest: produceArrFir(v2 .any): {e.render}")
+  let exeAny := logs / "ptreq-v2-any"
+  match TestShell.writeExe mem (exportSyms ++ ["cx_anyWrap"]) anyArt.backend.object with
+  | .error err => throw (IO.userError s!"FAIL PtrEqNativeTest: writeExe(v2 .any): {err}")
+  | .ok bytes =>
+    IO.FS.writeBinFile exeAny bytes
+    IO.setAccessRights exeAny { user := { read := true, write := true, execution := true } }
+  total := total + (← runNativeSuite exeAny "v2 .any-params (entryCaseWordInj)" (checkRecycle := true))
+
+  IO.println s!"PASS PtrEqNativeTest: {total} native Xeon assertions (plain-RC borrowed/owned + nat-cells owned + v2 .any entryCaseWordInj, depth-45 O(1) shared DAGs)"
   pure total
 
 end IxCCTests.Array.PtrEqNativeTest

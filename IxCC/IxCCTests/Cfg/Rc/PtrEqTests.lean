@@ -343,14 +343,14 @@ private def expect (label : String) (ok : Bool) : IO Unit := do
   IO.println s!"PASS PtrEqTests: {label}"
 
 private def certLower (F : Fir.Program) (natCells : Bool)
-    (forceOwned : Bool := false) :
+    (forceOwned : Bool := false) (ll : Rt.Rc.Array.ListLayout := {}) :
     IO (Own.Plain.BorrowSigs × Rt.Lowered) := do
   let (bodies, borrows, uniqs) :=
     if forceOwned then (Own.Plain.Live.liveMap F natCells, .leaf, .leaf)
     else Own.Plain.Live.liveMapFull F
   let some P := generate F bodies
     | throw (IO.userError "FAIL PtrEqTests: Cfg.Rc.generate failed")
-  match ArrayInline.lowerNative { names := ["main"] } F bodies P borrows uniqs {} natCells {} with
+  match ArrayInline.lowerNative { names := ["main"] } F bodies P borrows uniqs ll natCells {} with
   | .error e => throw (IO.userError s!"FAIL PtrEqTests: lowerNative (natCells={natCells}): {e}")
   | .ok lowered => pure (borrows, lowered)
 
@@ -481,5 +481,204 @@ def tests : IO Unit := do
   let arithL := ArrayNative.verifiedArrLayout arithProg
   expect "control: pure arithmetic program has ptrClockScale == 1"
     (PtrEq.ptrClockScale arithProg arithL.cert 65536 == 1)
+
+  -- 5. PtrEq-v2: shape-independent `.any`-shaped params via `entryCaseWordInj`.
+  let anyMain : Fir.Fun :=
+    let a := 0; let b := 1; let r := 2
+    { key := .const 0 [], params := [(a, .tobj), (b, .tobj)], vars := 3, joins := 0
+      body := .bind r (.call 1 [.var a, .var b]) (.ret (.var r)) }
+  let anyExprProg : Fir.Program :=
+    let funs := [anyMain, exprEqFun 1]
+    { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+      size := funs.length
+      exports := [0]
+      ctors := baseCtors
+      known := baseKnown }
+  let anyArrL := ArrayNative.verifiedArrLayout anyExprProg
+  expect "v2 .any-params: ShapeCert infers `.any` on fid 1 params"
+    ((anyArrL.cert.fn 1).var 0 == .any && (anyArrL.cert.fn 1).var 1 == .any)
+  let anyCands := PtrEq.discoverPtrEqCandsCtorBounded anyExprProg anyArrL.cert
+  expect "v2 .any-params: discover accepts .any-shaped exprEq"
+    (anyCands.any fun c => c.fid == 1 && c.prefixLen == 0 && !c.natMeasure && c.trueCtor == kTrue)
+  let (anyBorrows, anyLowered) ← certLower anyExprProg false (forceOwned := false)
+  let anyPlan := PtrEq.buildPlan anyExprProg anyArrL anyBorrows
+  expect "v2 .any-params: buildPlan accepts .any-shaped exprEq via entryCaseWordInj"
+    (PtrEq.lookupEntry anyPlan 1).isSome
+  let some anyFn1 := anyLowered.program.funcs[1]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 1 (v2 .any-params)")
+  expect "v2 .any-params: lowered block 0 is `br .eq .w64 p0 p1 1 2`"
+    (isPtrEqBranch anyFn1 0 1)
+
+  -- 6. PtrEq-v2: `.prim (.arr .toList)` + `UInt8.toNat` array equality (`arrToListEq`).
+  let kNil : Key.CtorKey := .src 30
+  let kCons : Key.CtorKey := .src 31
+  let kArrBox : Key.CtorKey := .src 32
+  let kNatZero : Key.CtorKey := .src 33
+  let kNatSucc : Key.CtorKey := .src 34
+  let arrV2Ctors : List Lam.CtorInfo :=
+    [{ key := kFalse, tag := 0, arity := 0 },
+     { key := kTrue,  tag := 1, arity := 0 },
+     { key := kNil,   tag := 2, arity := 0 },
+     { key := kCons,  tag := 3, arity := 2 },
+     { key := kArrBox, tag := 4, arity := 1 },
+     { key := kNatZero, tag := 5, arity := 0 },
+     { key := kNatSucc, tag := 6, arity := 1 }]
+  let arrV2Known : Lam.Known :=
+    { boolFalse := some kFalse, boolTrue := some kTrue,
+      listNil := some kNil, listCons := some kCons,
+      natZero := some kNatZero, natSucc := some kNatSucc }
+  -- `byteListEq a b` compares lists of UInt8 via `word .w8 .toNat` + `natBeq`.
+  let byteListEqFun (fid : Nat) : Fir.Fun :=
+    let a := 0; let b := 1
+    let ah := 2; let at_ := 3; let bh := 4; let bt_ := 5
+    let an := 6; let bn := 7; let eqh := 8
+    let r1 := 9; let r2 := 10; let r3 := 11; let r4 := 12
+    { key := .const fid [], params := [(a, .tobj), (b, .tobj)], vars := 13, joins := 0
+      body :=
+        .case a [
+          .mk kNil (.case b [.mk kNil (mkTrueRet r1), .mk kCons (mkFalseRet r2)] none),
+          .mk kCons (.bind ah (.proj a kCons 0) (.bind at_ (.proj a kCons 1) (
+            .case b [
+              .mk kNil (mkFalseRet r3),
+              .mk kCons (.bind bh (.proj b kCons 0) (.bind bt_ (.proj b kCons 1) (
+                .bind an (.prim (.word .w8 .toNat) [.var ah]) (
+                  .bind bn (.prim (.word .w8 .toNat) [.var bh]) (
+                    .bind eqh (.prim .natBeq [.var an, .var bn]) (
+                      .case eqh [
+                        .mk kTrue (.tcall fid [.var at_, .var bt_]),
+                        .mk kFalse (mkFalseRet r4)
+                      ] none))))))
+            ] none)))
+        ] none }
+  let arrToListEqFun (fid listEqId : Nat) : Fir.Fun :=
+    let a := 0; let b := 1; let aa := 2; let ba := 3; let la := 4; let lb := 5
+    { key := .const fid [], params := [(a, .tobj), (b, .tobj)], vars := 6, joins := 0
+      body :=
+        .bind aa (.proj a kArrBox 0) (
+          .bind ba (.proj b kArrBox 0) (
+            .bind la (.prim (.arr .toList) [.var aa]) (
+              .bind lb (.prim (.arr .toList) [.var ba]) (
+                .tcall listEqId [.var la, .var lb])))) }
+  let arrToListMain : Fir.Fun :=
+    let a := 0; let b := 1; let r := 2
+    { key := .const 0 [], params := [(a, .tobj), (b, .tobj)], vars := 3, joins := 0
+      body := .bind r (.call 2 [.var a, .var b]) (.ret (.var r)) }
+  let arrToListProg : Fir.Program :=
+    let funs := [arrToListMain, byteListEqFun 1, arrToListEqFun 2 1]
+    { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+      size := funs.length
+      exports := [0]
+      ctors := arrV2Ctors
+      known := arrV2Known }
+  let arrToListL := ArrayNative.verifiedArrLayout arrToListProg
+  let arrToListCands := PtrEq.discoverPtrEqCandsCtorBounded arrToListProg arrToListL.cert
+  expect "v2 arr.toList: discover accepts byteListEq (fid 1) and arrToListEq (fid 2)"
+    ((arrToListCands.any fun c => c.fid == 1 && !c.natMeasure) &&
+     (arrToListCands.any fun c => c.fid == 2 && !c.natMeasure))
+  let arrV2LL : Rt.Rc.Array.ListLayout := { nilTag := 2, consTag := 3 }
+  let (arrTLBorrows, arrTLLowered) ← certLower arrToListProg false (forceOwned := false) (ll := arrV2LL)
+  let arrTLPlan := PtrEq.buildPlan arrToListProg arrToListL arrTLBorrows
+  expect "v2 arr.toList: buildPlan includes arrToListEq (fid 2) via entryCaseWordInj (.proj)"
+    (PtrEq.lookupEntry arrTLPlan 2).isSome
+  let some arrTLFn2 := arrTLLowered.program.funcs[2]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 2 (v2 arr.toList)")
+  expect "v2 arr.toList: lowered arrToListEq block 0 is `br .eq .w64 p0 p1 1 2`"
+    (isPtrEqBranch arrTLFn2 0 1)
+
+  -- 7. PtrEq-v2: zero-alloc 3-arg `bytesEqRev` (`natMeasure = true`) + `keyEqArr` (`natMeasure = false`),
+  -- plus negative safety control rejecting unguarded `.arr .get`.
+  let bytesEqRevFun (fid : Nat) (guarded : Bool) : Fir.Fun :=
+    let i := 0; let a := 1; let b := 2
+    let j := 3; let sa := 4; let sb := 5; let ina := 6; let xa := 7
+    let inb := 8; let xb := 9; let na := 10; let nb := 11; let eqb := 12
+    let rt := 13; let rf := 14
+    let stepBody : Fir.Code :=
+      if guarded then
+        .bind sa (.prim (.arr .size) [.var a]) (
+          .bind sb (.prim (.arr .size) [.var b]) (
+            .bind ina (.prim .natBlt [.var j, .var sa]) (
+              .jp 0 [xa] false
+                (.bind inb (.prim .natBlt [.var j, .var sb]) (
+                  .jp 1 [xb] false
+                    (.bind na (.prim (.word .w8 .toNat) [.var xa]) (
+                      .bind nb (.prim (.word .w8 .toNat) [.var xb]) (
+                        .bind eqb (.prim .natBeq [.var na, .var nb]) (
+                          .case eqb [
+                            .mk kTrue (.tcall fid [.var j, .var a, .var b]),
+                            .mk kFalse (mkFalseRet rf)
+                          ] none))))
+                    (.case inb [
+                      .mk kTrue (.bind 21 (.prim (.arr .get) [.var b, .var j]) (.jmp 1 [.var 21])),
+                      .mk kFalse (.jmp 1 [.lit (.nat 0)])
+                    ] none)))
+                (.case ina [
+                  .mk kTrue (.bind 20 (.prim (.arr .get) [.var a, .var j]) (.jmp 0 [.var 20])),
+                  .mk kFalse (.jmp 0 [.lit (.nat 0)])
+                ] none))))
+      else
+        .bind xa (.prim (.arr .get) [.var a, .var j]) (
+          .bind xb (.prim (.arr .get) [.var b, .var j]) (
+            .bind na (.prim (.word .w8 .toNat) [.var xa]) (
+              .bind nb (.prim (.word .w8 .toNat) [.var xb]) (
+                .bind eqb (.prim .natBeq [.var na, .var nb]) (
+                  .case eqb [
+                    .mk kTrue (.tcall fid [.var j, .var a, .var b]),
+                    .mk kFalse (mkFalseRet rf)
+                  ] none)))))
+    { key := .const fid [], params := [(i, .tobj), (a, .tobj), (b, .tobj)], vars := 25, joins := 2
+      body :=
+        .case i [
+          .mk kNatZero (mkTrueRet rt),
+          .mk kNatSucc (.bind j (.proj i kNatSucc 0) stepBody)
+        ] none }
+  let keyEqArrFun (fid revId : Nat) : Fir.Fun :=
+    let a := 0; let b := 1; let aa := 2; let ba := 3
+    let sa := 4; let sb := 5; let eqs := 6; let rf := 7
+    { key := .const fid [], params := [(a, .tobj), (b, .tobj)], vars := 8, joins := 0
+      body :=
+        .bind aa (.proj a kArrBox 0) (
+          .bind ba (.proj b kArrBox 0) (
+            .bind sa (.prim (.arr .size) [.var aa]) (
+              .bind sb (.prim (.arr .size) [.var ba]) (
+                .bind eqs (.prim .natBeq [.var sa, .var sb]) (
+                  .case eqs [
+                    .mk kTrue (.tcall revId [.var sa, .var aa, .var ba]),
+                    .mk kFalse (mkFalseRet rf)
+                  ] none))))) }
+  let keyArrMain : Fir.Fun :=
+    let a := 0; let b := 1; let r := 2
+    { key := .const 0 [], params := [(a, .tobj), (b, .tobj)], vars := 3, joins := 0
+      body := .bind r (.call 2 [.var a, .var b]) (.ret (.var r)) }
+  let keyArrProg : Fir.Program :=
+    let funs := [keyArrMain, bytesEqRevFun 1 true, keyEqArrFun 2 1]
+    { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+      size := funs.length
+      exports := [0]
+      ctors := arrV2Ctors
+      known := arrV2Known }
+  let keyArrL := ArrayNative.verifiedArrLayout keyArrProg
+  let keyArrCands := PtrEq.discoverPtrEqCandsCtorBounded keyArrProg keyArrL.cert
+  expect "v2 zero-alloc arr: discover finds bytesEqRev (prefixLen=1, natMeasure=true) & keyEqArr (prefixLen=0, natMeasure=false)"
+    ((keyArrCands.any fun c => c.fid == 1 && c.prefixLen == 1 && c.natMeasure) &&
+     (keyArrCands.any fun c => c.fid == 2 && c.prefixLen == 0 && !c.natMeasure))
+  let (keyArrBorrows, keyArrLowered) ← certLower keyArrProg false (forceOwned := false) (ll := arrV2LL)
+  let keyArrPlan := PtrEq.buildPlan keyArrProg keyArrL keyArrBorrows
+  expect "v2 zero-alloc arr: buildPlan skips natMeasure helper (fid 1) and guards keyEqArr (fid 2)"
+    ((PtrEq.lookupEntry keyArrPlan 1).isNone && (PtrEq.lookupEntry keyArrPlan 2).isSome)
+  let some keyArrFn2 := keyArrLowered.program.funcs[2]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 2 (v2 zero-alloc arr)")
+  expect "v2 zero-alloc arr: lowered keyEqArr block 0 is `br .eq .w64 p0 p1 1 2`"
+    (isPtrEqBranch keyArrFn2 0 1)
+
+  let unguardedArrProg : Fir.Program :=
+    let funs := [keyArrMain, bytesEqRevFun 1 false, keyEqArrFun 2 1]
+    { funs := Src.NatMap.ofList (funs.zipIdx.map fun (fd, i) => (i, fd))
+      size := funs.length
+      exports := [0]
+      ctors := arrV2Ctors
+      known := arrV2Known }
+  let unguardedArrL := ArrayNative.verifiedArrLayout unguardedArrProg
+  expect "v2 negative safety: unguarded `.arr .get` without dominating `natBlt` rejected"
+    (PtrEq.discoverPtrEqCandsCtorBounded unguardedArrProg unguardedArrL.cert).isEmpty
 
 end IxCCTests.Cfg.Rc.PtrEqTests

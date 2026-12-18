@@ -451,7 +451,7 @@ theorem arrResultAt_eval_sim_scaled {P : Program} {pairs : List (Nat × Cfg.Fun)
       ArrResultAt P pairs lp origin addresses external context base limit regionBytes
         (clock / S) initial [] (source (clock + 1))) :
     Sem.Sim (ArrReturnedOutput P pairs lp origin addresses external context base limit regionBytes)
-      (fun k => S * k + 1) source (fun clock => Lir.eval lp clock words memory context) where
+      (fun k => S * (k + 1)) source (fun clock => Lir.eval lp clock words memory context) where
   forward clock regular := by
     cases clock with
     | zero => exact False.elim (regular zero)
@@ -459,16 +459,22 @@ theorem arrResultAt_eval_sim_scaled {P : Program} {pairs : List (Nat × Cfg.Fun)
       obtain ⟨initial, initialized, execution⟩ := physical clock
       exact ArrResultAt.eval_forward initialized execution regular
   timeout clock timedOut := by
-    obtain ⟨initial, initialized, execution⟩ := physical (S * clock)
-    rw [timedOut, PtrEq.mul_scale_div S clock hS] at execution
+    have hmul : S * (clock + 1) = S * clock + S := Nat.mul_succ S clock
+    have hsub : S * clock + (S - 1) + 1 = S * (clock + 1) := by omega
+    have hdiv : (S * clock + (S - 1)) / S = clock := by
+      rw [Nat.mul_add_div (by omega : 0 < S), Nat.div_eq_of_lt (by omega : S - 1 < S), Nat.add_zero]
+    obtain ⟨initial, initialized, execution⟩ := physical (S * clock + (S - 1))
+    rw [hsub, timedOut, hdiv] at execution
     exact ArrResultAt.eval_timeout initialized execution
 
 def arrPtrEqEntryClock (F : Fir.Program) (regionBytes : Nat) (p : Lir.Program) (k : Nat) : Nat :=
-  PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes * ArrayInline.arrLoweredClock p k + 1
+  PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes * (ArrayInline.arrLoweredClock p k + 1)
 
 theorem arrPtrEqEntryClock_pos (F : Fir.Program) (regionBytes : Nat) (p : Lir.Program) (k : Nat) :
     0 < arrPtrEqEntryClock F regionBytes p k := by
-  unfold arrPtrEqEntryClock; omega
+  unfold arrPtrEqEntryClock
+  exact Nat.mul_pos (Nat.lt_of_lt_of_le Nat.zero_lt_one (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes))
+    (Nat.succ_pos _)
 
 theorem arrResultAt_eval_sim_succ {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
     {origin : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
@@ -591,7 +597,7 @@ theorem arr_entry_eval_sim_boxed
       context base bump limit regionBytes slots lists) :
     let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs lp H addresses external context base limit regionBytes)
-      (fun k => PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes * k + 1)
+      (fun k => PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes * (k + 1))
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval lp clock words memory context) := by
   dsimp only
@@ -616,91 +622,145 @@ theorem arr_entry_eval_sim_boxed
   have hrepsOk : Sem.Forall2 (RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory))
       ((arrLayoutOf F).cert.fn root).params values :=
     export_repsOk_of_paramsOk hpsOk hparamsAny (by simpa using arity) allBoxed
-  have hrootNone : PtrEq.lookupEntry (arrPtrEqPlan F borrows) root = none := by
-    cases he : PtrEq.lookupEntry (arrPtrEqPlan F borrows) root with
-    | none => rfl
-    | some e =>
-      exfalso
-      obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
-      obtain ⟨hfid', _, _, _, _, _, _, fd', pa, pb, d, _, _, _, hfdLkp, _, hdropFd, _, _, _, hvaData, _⟩ :=
-        PtrEq.buildEntry?_spec hbuild
-      have hcfEq : cand.fid = root := hfid'.symm.trans hfidEq
-      have hfdEq : fd' = sourceFunction := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
-      subst fd'
-      have hpaMem : pa ∈ sourceFunction.params.map Prod.fst := by
-        have : pa ∈ (sourceFunction.params.map Prod.fst).drop cand.prefixLen := by rw [hdropFd]; exact List.mem_cons_self
-        exact List.mem_of_mem_drop this
-      have hany := hparamsAny pa hpaMem
-      rw [hcfEq] at hvaData
-      rw [hany] at hvaData; cases hvaData
-  apply arrResultAt_eval_sim_scaled (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
-  · have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
-    simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
-    rfl
-  · intro clock
-    have huniq' : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
-        (uniqs.getD root ([], false)).1 values →
-      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD root []) values) v
-        (!Own.Plain.mapHasEnsureUnique bodies) := by
-      intro v hv
-      have hu0 := huniq v hv
-      cases v with
-      | loc _ | lit _ | erased => exact hu0
-      | ctor0 _ => intro _; exact hu0 rfl
-    have hdunRoot : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
-        (Own.Plain.zipAnd (uniqs.getD root ([], false)).1
-          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) values →
-        Own.Plain.DunVal F.ctors H external
-          (Own.Plain.selectOwnedVals (borrows.getD root []) values) v
-          (!Own.Plain.mapHasEnsureUnique bodies) := by
-      intro v hv
-      have hall := Own.Plain.zipAnd_all_false_left _
-        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1 hnoUniq
-      rw [Own.Plain.selectUniqueVals_all_false _ _ _ hall] at hv
-      cases hv
-    obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
-      entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram hparts
-      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq' hdunRoot
-      (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
-      hrepW compatible hvalsOk hrepsOk arity [] context [] ll
-      (fun _ he => by rw [hrootNone] at he; cases he)
-    have body := checked_physical_arr admission root clock [] code H addresses external
-      (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
-      ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD root .leaf)
-      (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) (borrows.getD root [])
-        (uniqs.getD root ([], false)).1)
-      (sourceFunction.params.map Prod.fst)
-      (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD root [])
-        (uniqs.getD root ([], false)).1
-        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) .leaf
-      (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
-      (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values)
-      (Own.Plain.selectOwnedVals (borrows.getD root []) values) [] [] sourceFunction
-      consumedFd
-      { fn := root, blk := 0, rest := block.body,
-        env := Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values }
-      { fn := root, label := offset, pos := 0, env := targetEnv }
-      memory context base bump limit regionBytes slots lists [] sourceLookup activation
-      (by simpa only [List.append_nil] using heap)
-    rw [erased, hretNone] at body
-    have hinit : Lir.State.initial (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
-        words memory context = some { mem := memory, ctx := context, stack := [callee] } := by
-      simp only [Lir.State.initial]
-      rw [show (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll).main = root from rfl, entered]
+  by_cases hfast : ∃ e w, PtrEq.lookupEntry (arrPtrEqPlan F borrows) root = some e ∧
+      words[e.prefixLen]? = some w ∧ words[e.prefixLen + 1]? = some w
+  · obtain ⟨e, w, he, hwa, hwb⟩ := hfast
+    refine { forward := ?_, timeout := ?_ }
+    · intro clock regular
+      obtain ⟨callee, trueInfo, entered, houtcome, returned, cost, traceFast⟩ :=
+        arr_ptrEq_fastPath_result (clock := clock) (main := root)
+          (retU := (uniqs.getD root ([], false)).2)
+          (retD := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2)
+          admission sourceLookup he den (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
+          hrepW compatible hvalsOk arity (by simpa only [List.append_nil] using heap) hwa hwb []
+      have hinit : Lir.State.initial (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
+          words memory context = some { mem := memory, ctx := context, stack := [callee] } := by
+        simp only [Lir.State.initial]
+        rw [show (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll).main = root from rfl, entered]
+        rfl
+      rw [Fir.run_eq] at regular ⊢
+      rcases houtcome with hok | ⟨hto, _⟩ | hst
+      · have hret0 : ArrResultAt P pairs
+            (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll) H addresses external
+            context base limit regionBytes 0
+            { mem := memory, ctx := context, stack := [callee] } [] (Fir.evalCall F clock root logical)
+            F.ctors (uniqs.getD root ([], false)).2 (fun _ => False) none (some memory)
+            (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn root).ret))
+            (!Own.Plain.mapHasEnsureUnique bodies)
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2 := by
+          rw [hok, ← hretNone]
+          exact .inl ⟨returned, cost, traceFast⟩
+        exact ArrResultAt.eval_forward hinit
+          (ArrResultAt.weaken (fun h => by cases h) (fun h => by cases h)
+            (fun _ h => False.elim h) hret0 (.inl rfl) (.inl rfl)) regular
+      · exact False.elim (regular hto)
+      · have hst0 : ArrResultAt P pairs
+            (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll) H addresses external
+            context base limit regionBytes 0
+            { mem := memory, ctx := context, stack := [callee] } [] (Fir.evalCall F clock root logical)
+            F.ctors (uniqs.getD root ([], false)).2 (fun _ => False) none (some memory)
+            (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn root).ret))
+            (!Own.Plain.mapHasEnsureUnique bodies)
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2 := by
+          rw [hst]; trivial
+        exact ArrResultAt.eval_forward hinit
+          (ArrResultAt.weaken (fun h => by cases h) (fun h => by cases h)
+            (fun _ h => False.elim h) hst0 (.inl rfl) (.inl rfl)) regular
+    · intro clock timedOut
+      let S := PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes
+      obtain ⟨_, _, _, houtcome, _, _, _⟩ :=
+        arr_ptrEq_fastPath_result (clock := S * (clock + 1)) (main := root)
+          (retU := (uniqs.getD root ([], false)).2)
+          (retD := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2)
+          admission sourceLookup he den (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
+          hrepW compatible hvalsOk arity (by simpa only [List.append_nil] using heap) hwa hwb []
+      rw [Fir.run_eq] at timedOut
+      rcases houtcome with hok | ⟨_, hlt⟩ | hst
+      · rw [timedOut] at hok; cases hok
+      · have hge : S ≤ S * (clock + 1) := Nat.le_mul_of_pos_right S (Nat.succ_pos clock)
+        omega
+      · rw [timedOut] at hst; cases hst
+  · apply arrResultAt_eval_sim_scaled (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
+    · have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
+      simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
       rfl
-    have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
-    refine ⟨_, hinit, ?_⟩
-    rw [Fir.run_eq, Fir.evalCall_of F (clock + 1) sourceLookup, Fir.callFun, ite_eq_left sourceArity]
-    simp only [Sem.later]
-    exact ArrResultAt.weaken (fun h => by cases h) (fun h => by cases h) (fun _ h => False.elim h)
-      (ArrResultAt.prefix (originMem₀ := some memory) trace
-        (Own.Plain.ReachablePreserved.refl H external)
-        Own.Plain.PrivPreserved.refl
-        (HeapHistory.refl _ _) (LiveBack.refl H)
-        ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) body)
-      (.inl rfl) (.inl rfl)
+    · intro clock
+      have hguardSlow : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) root = some e →
+          words[e.prefixLen]? ≠ words[e.prefixLen + 1]? := by
+        intro e he hEq
+        obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+        obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
+          PtrEq.buildEntry?_spec hbuild
+        have hcfEq : cand.fid = root := hfid'.symm.trans hfidEq
+        have hfdSame : fd' = sourceFunction :=
+          Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
+        subst fd'
+        have hwaLen : words.length = e.prefixLen + 2 := by
+          rw [hrepW.length_eq.symm, arity, hlenFd, hpfx']
+        obtain ⟨wa, _, _, hwa, _⟩ := PtrEq.drop_eq_pair_getElem? hwaLen
+        exact hfast ⟨e, wa, he, hwa, hEq.symm.trans hwa⟩
+      have huniq' : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
+          (uniqs.getD root ([], false)).1 values →
+        Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD root []) values) v
+          (!Own.Plain.mapHasEnsureUnique bodies) := by
+        intro v hv
+        have hu0 := huniq v hv
+        cases v with
+        | loc _ | lit _ | erased => exact hu0
+        | ctor0 _ => intro _; exact hu0 rfl
+      have hdunRoot : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
+          (Own.Plain.zipAnd (uniqs.getD root ([], false)).1
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) values →
+          Own.Plain.DunVal F.ctors H external
+            (Own.Plain.selectOwnedVals (borrows.getD root []) values) v
+            (!Own.Plain.mapHasEnsureUnique bodies) := by
+        intro v hv
+        have hall := Own.Plain.zipAnd_all_false_left _
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1 hnoUniq
+        rw [Own.Plain.selectUniqueVals_all_false _ _ _ hall] at hv
+        cases hv
+      obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
+        entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram hparts
+        admission.consuming admission.lowering root sourceLookup den balance hbrw huniq' hdunRoot
+        (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
+        hrepW compatible hvalsOk hrepsOk arity [] context [] ll hguardSlow
+      have body := checked_physical_arr admission root clock [] code H addresses external
+        (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2
+        ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD root .leaf)
+        (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) (borrows.getD root [])
+          (uniqs.getD root ([], false)).1)
+        (sourceFunction.params.map Prod.fst)
+        (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD root [])
+          (uniqs.getD root ([], false)).1
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) .leaf
+        (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
+        (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values)
+        (Own.Plain.selectOwnedVals (borrows.getD root []) values) [] [] sourceFunction
+        consumedFd
+        { fn := root, blk := 0, rest := block.body,
+          env := Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values }
+        { fn := root, label := offset, pos := 0, env := targetEnv }
+        memory context base bump limit regionBytes slots lists [] sourceLookup activation
+        (by simpa only [List.append_nil] using heap)
+      rw [erased, hretNone] at body
+      have hinit : Lir.State.initial (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
+          words memory context = some { mem := memory, ctx := context, stack := [callee] } := by
+        simp only [Lir.State.initial]
+        rw [show (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll).main = root from rfl, entered]
+        rfl
+      have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
+      refine ⟨_, hinit, ?_⟩
+      rw [Fir.run_eq, Fir.evalCall_of F (clock + 1) sourceLookup, Fir.callFun, ite_eq_left sourceArity]
+      simp only [Sem.later]
+      exact ArrResultAt.weaken (fun h => by cases h) (fun h => by cases h) (fun _ h => False.elim h)
+        (ArrResultAt.prefix (originMem₀ := some memory) trace
+          (Own.Plain.ReachablePreserved.refl H external)
+          Own.Plain.PrivPreserved.refl
+          (HeapHistory.refl _ _) (LiveBack.refl H)
+          ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) body)
+        (.inl rfl) (.inl rfl)
 
 /-- **End-to-end FIR → `ArrayPublic.lower` LIR simulation** at any root with the boxed entry
 interface (`ArrBoxedEntry`; every export has it), retaining the complete physical `ArrReturned`

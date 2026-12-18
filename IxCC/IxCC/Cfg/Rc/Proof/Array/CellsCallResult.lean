@@ -1155,7 +1155,7 @@ theorem cells_call_result
         rw [Fir.evalCall_of F clock calleeLookup logical]
         unfold Fir.callFun
         rw [ite_eq_left arity]
-      rcases houtcome with hok | ⟨hto, hlt⟩
+      rcases houtcome with hok | ⟨hto, hlt⟩ | hst
       · refine cellsResultAt_of_eq
           (r' := Fir.eval F clock (sourceEnv.insert x (.ctor trueInfo [])) sourceJoins
             (Own.Plain.eraseCode k))
@@ -1168,6 +1168,8 @@ theorem cells_call_result
           (by rw [← hevalCallEq, hto]; rfl) ?_
         exact .inl (Sem.Reaches.timeout_of_star trace0 (by
           rw [PtrEq.div_scale_eq_zero hlt]; omega))
+      · refine cellsResultAt_of_eq (r' := .stuck)
+          (by rw [← hevalCallEq, hst]; rfl) trivial
     · have hguardSlow : ∀ e, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
           argumentWords[e.prefixLen]? ≠ argumentWords[e.prefixLen + 1]? := by
         intro e he hEq

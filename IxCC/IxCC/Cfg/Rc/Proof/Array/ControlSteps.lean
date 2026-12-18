@@ -2748,7 +2748,8 @@ theorem arr_ptrEq_fastPath_result
       Lir.enter lp f argumentWords = some callee ∧
       (Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
         (Fir.evalCall F clock f logical = .timeout ∧
-          clock < PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)) ∧
+          clock < PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes) ∨
+        Fir.evalCall F clock f logical = .stuck) ∧
       ∃ (returned : ArrReturned P pairs lp H addresses ext context base limit regionBytes
           (.ctor trueInfo []) F.ctors retU priv ((arrLayoutOf F).retWidth f) (some memory)
           (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn f).ret))
@@ -2764,8 +2765,8 @@ theorem arr_ptrEq_fastPath_result
   have hctorsEq : P.base.ctors = F.ctors := generate_ctors hgen
   have hknownEq : P.base.known = F.known := congrArg Own.Tables.known (generate_tables hgen)
   obtain ⟨_, hctorsOk, hfidEq, cand, hcandMem, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
-  obtain ⟨hfid', hpfx', htrueCtor', hfidLt, _, _, _, fd', pa, pb, d, retInd, retKs, trueInfo,
-      hfdLkp, hlenFd, hdropFd, hwaNone, hwbNone, hwrNone, hvaData, hvbData, hretEnum, hinjData,
+  obtain ⟨hfid', hpfx', htrueCtor', hfidLt, _, _, _, fd', pa, pb, σaVar, retInd, retKs, trueInfo,
+      hfdLkp, hlenFd, hdropFd, hwaNone, hwbNone, hwrNone, hvaEq, hwordInj, hretEnum, hnoMeas,
       henumSome, hmemKs, htagSome, hciSome, hneArr, hnz, hns, hkeyEq, harity0, hfieldless,
       htagEq, htagLe, hownedIdx⟩ := PtrEq.buildEntry?_spec hbuild
   have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
@@ -2843,32 +2844,38 @@ theorem arr_ptrEq_fastPath_result
     have := arr_valsOk_length hvalsOk
     omega
   obtain ⟨σa, σb, _, hσa, hσb⟩ := PtrEq.drop_eq_pair_getElem? hσLen
-  have hσaEq : σa = .data d := by
+  have hvalOkA0 : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc σa lva :=
+    arr_valsOk_getElem? hvalsOk hσa hlva
+  have hvalOkB0 : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc σb lvb :=
+    arr_valsOk_getElem? hvalsOk hσb hlvb
+  have hσaEq : σa = ((arrLayoutOf F).cert.fn cand.fid).var pa := by
     have h1 := arr_paramsOk_getElem? hpsOk hpaIdx hσa
-    rw [← h1, ← hcfEq]; exact hvaData
-  have hσbEq : σb = .data d := by
+    rw [hcfEq]; exact h1.symm
+  have hσbEq : σb = ((arrLayoutOf F).cert.fn cand.fid).var pb := by
     have h1 := arr_paramsOk_getElem? hpsOk hpbIdx hσb
-    rw [← h1, ← hcfEq]; exact hvbData
-  have hvalOkA : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) lva :=
-    hσaEq ▸ arr_valsOk_getElem? hvalsOk hσa hlva
-  have hvalOkB : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) lvb :=
-    hσbEq ▸ arr_valsOk_getElem? hvalsOk hσb hlvb
+    rw [hcfEq]; exact h1.symm
+  have hwordInjVal :
+      (∃ d, Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) lva ∧
+        Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) lvb ∧
+        PtrEq.dataWordInj F (arrLayoutOf F).cert d = true) ∨
+      PtrEq.entryCaseWordInj F calleeSource pa pb = true := by
+    rcases hwordInj with ⟨d, hda, hdb, hinj⟩ | hent
+    · left
+      have hda' : ((arrLayoutOf F).cert.fn cand.fid).var pa = .data d := hvaEq.trans hda
+      exact ⟨d, (hσaEq.trans hda') ▸ hvalOkA0, (hσbEq.trans hdb) ▸ hvalOkB0, hinj⟩
+    · exact .inr hent
   have hctorCompat : ∀ {v : Own.RVal}, ArrValueCtorOk (arrTablesOf P pairs) v →
-      ∀ c, v = .ctor0 c → c.key ≠ .arr → F.ctorInfo? c.key = some c ∧ c.tag ≤ Rt.maxTag := by
+      ∀ c, v = .ctor0 c → c.key ≠ .arr →
+        F.ctorInfo? c.key = some c ∧ c.fieldless = true ∧ c.tag ≤ Rt.maxTag := by
     intro v hv c hvEq hne
     subst hvEq
-    rcases hv with ⟨hcOk, _⟩ | harr
-    · refine ⟨?_, hcOk.tag⟩
+    rcases hv with ⟨hcOk, hfl⟩ | harr
+    · refine ⟨?_, hfl, hcOk.tag⟩
       have h1 := hcOk.1
       rw [arrTablesOf_ctors, hctorsEq] at h1
       exact h1
     · exfalso; rw [harr] at hne; exact hne rfl
-  have hlvEq : lva = lvb :=
-    PtrEq.fir_eq_of_word_eq calleeHeap.ready hinjData hdenA hdenB hvalOkA hvalOkB
-      (hctorCompat (compatible va (List.mem_of_getElem? hvaF)))
-      (hctorCompat (compatible vb (List.mem_of_getElem? hvbF)))
-      hslotA hslotB
-  -- Prove `FirValCtorsOk` for every logical argument and `ctorDepth lva ≤ 1 + regionBytes / 8`
+  -- Prove `FirValCtorsOk` for every logical argument and `ctorDepth lva ≤ 1 + regionBytes`
   have hheapCtors : ∀ l r m b, H.cell? l = some (.live r m b) →
       ((b.ctor.key = .arr ∨ F.ctorInfo? b.ctor.key = some b.ctor) ∧
         ∀ u ∈ b.fields, ∀ c, u = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c) := by
@@ -2894,14 +2901,19 @@ theorem arr_ptrEq_fastPath_result
     rcases hcm with ⟨hcOk, _⟩ | harr
     · right; have h1 := hcOk.1; rw [arrTablesOf_ctors, hctorsEq] at h1; exact h1
     · left; rw [harr]; rfl
-  have hdepth : PtrEq.ctorDepth lva ≤ 1 + regionBytes / 8 :=
+  have hdepth : PtrEq.ctorDepth lva ≤ 1 + regionBytes :=
     PtrEq.ctorDepth_le_region calleeHeap.ready calleeHeap.ordered calleeHeap.extent hdenA
   have houtcome : Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
       (Fir.evalCall F clock f logical = .timeout ∧
-        clock < PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes) := by
+        clock < PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes) ∨
+      Fir.evalCall F clock f logical = .stuck := by
     rw [← hcfEq]
-    exact PtrEq.evalCall_refl_or_timeout hparts.checked hcandMem hctorsOk hfdLkp hlenFd
-      hciSome hneArr hlenLog (hcfEq.symm ▸ hvalsOk) hvalsCtors hlva hlvb hlvEq hdepth
+    exact PtrEq.evalCall_refl_or_timeout_of_wordInj calleeHeap.ready
+      hparts.checked hcandMem hnoMeas hctorsOk hfdLkp hlenFd hdropFd
+      hciSome hneArr hlenLog (hcfEq.symm ▸ hvalsOk) hvalsCtors hlva hlvb hdenA hdenB
+      (hctorCompat (compatible va (List.mem_of_getElem? hvaF)))
+      (hctorCompat (compatible vb (List.mem_of_getElem? hvbF)))
+      hslotA hslotB hwordInjVal hdepth
   -- Prepare `ptrEq_fastPath_star` premises
   have hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < origFunc.params.length := by
     intro idx hidx
@@ -3673,11 +3685,12 @@ theorem arr_call_result
           Fir.evalCall F clock f logical := by
         rw [Fir.evalCall_of F clock calleeLookup logical, Fir.callFun, ite_eq_left arity]
       rw [hevalEq]
-      rcases houtcome with hok | ⟨hto, hlt⟩
+      rcases houtcome with hok | ⟨hto, hlt⟩ | hst
       · rw [hok]; simp only [Sem.Result.bind_ok]
         exact handleOk (.ctor trueInfo []) callee trace0 returned calleeCost calleeTrace
       · rw [hto]; simp only [Sem.Result.bind]
         exact .inl (Sem.Reaches.timeout_of_star trace0 (by rw [PtrEq.div_scale_eq_zero hlt]; omega))
+      · rw [hst]; simp only [Sem.Result.bind]; trivial
     · have hguardSlow : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
           argumentWords[e.prefixLen]? ≠ argumentWords[e.prefixLen + 1]? := by
         intro e he hEq
@@ -3987,7 +4000,7 @@ theorem arr_tail_result
             hvalsOk fieldsArity calleeHeap hwa hwb callers
         rw [hevalEq]
         rcases hdispatch entered with ⟨hsameRaw, traceDirect⟩ | ⟨callerFrame, traceWrap, hwrapPost⟩
-        · rcases houtcome with hok | ⟨hto, hlt⟩
+        · rcases houtcome with hok | ⟨hto, hlt⟩ | hst
           · rw [hok]
             have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
                 ((arrLayoutOf F).cert.fn source.fn).ret (.ctor trueInfo []) :=
@@ -4024,6 +4037,7 @@ theorem arr_tail_result
             exact .inl ⟨retd', _, traceDirect.trans traceC_direct⟩
           · rw [hto]
             exact Sem.Forward.TimeoutOrFail.star traceDirect (by rw [PtrEq.div_scale_eq_zero hlt]; omega)
+          · rw [hst]; trivial
         · obtain ⟨callee', trueInfo', entered', houtcome', retd, costC, traceC⟩ :=
             arr_ptrEq_fastPath_result (clock := clock) (main := main) (retU := retU)
               (retD := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
@@ -4031,7 +4045,7 @@ theorem arr_tail_result
               hvalsOk fieldsArity calleeHeap hwa hwb (callerFrame :: callers)
           have hce : callee' = callee := Option.some.inj (entered'.symm.trans entered)
           subst hce
-          rcases houtcome' with hok | ⟨hto, hlt⟩
+          rcases houtcome' with hok | ⟨hto, hlt⟩ | hst
           · rw [hok]
             have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
                 ((arrLayoutOf F).cert.fn source.fn).ret (.ctor trueInfo' []) :=
@@ -4074,6 +4088,7 @@ theorem arr_tail_result
             · exact .inr (fails_prefix (traceWrap.trans traceC) failPost)
           · rw [hto]
             exact Sem.Forward.TimeoutOrFail.star traceWrap (by rw [PtrEq.div_scale_eq_zero hlt]; omega)
+          · rw [hst]; trivial
       · have hguardSlow : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
             argumentWords[e.prefixLen]? ≠ argumentWords[e.prefixLen + 1]? := by
           intro e he hEq

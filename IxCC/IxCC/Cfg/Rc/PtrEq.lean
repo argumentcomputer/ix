@@ -64,6 +64,7 @@ structure PtrEqCand where
   trueCtor : CtorKey
   sccRank : Nat := 0
   prefixLen : Nat := 0
+  natMeasure : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Find the arm body matching constructor key `k` in `alts` with fallback `d`. -/
@@ -147,15 +148,25 @@ def checkPureUnaryStats (P : Fir.Program) (cert : ShapeCert) (fsh : FunShapes) :
       else none
     | .bind z (.ctor ci as) k =>
       if as.length == ci.arity && as.all (argBoundList bnd) then
+        let step := if ci.key == .arr then as.length + 1 else 1
         (checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z))
-          ((z, ci.key) :: kc.filter (·.1 != z)) k).map fun (clk, gain) => (clk, gain + 1)
+          ((z, ci.key) :: kc.filter (·.1 != z)) k).map fun (clk, gain) => (clk, gain + step)
       else none
     | .bind z (.proj x ck i) k =>
-      if projInBoundsCore P cert fsh bnd kc x ck i then
+      if projInBoundsCore P cert fsh bnd kc x ck i ||
+         (bnd.contains x && P.known.natSucc != some ck && P.known.natZero != some ck) then
         checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
       else none
-    | .bind z (.prim (.word w .toNat) [.var u]) k =>
-      if bnd.contains u && isWordBoundShape w (fsh.var u) then
+    | .bind z (.prim (.word _ .toNat) [.var u]) k =>
+      if bnd.contains u then
+        checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      else none
+    | .bind z (.prim (.arr .toList) [.var u]) k =>
+      if bnd.contains u && (Fir.listCtors P.ctors P.known).isSome then
+        checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      else none
+    | .bind z (.prim (.arr .size) [.var u]) k =>
+      if bnd.contains u then
         checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
       else none
     | .bind z (.call h [.var x]) k =>
@@ -205,7 +216,11 @@ def checkPureUnaryStats (P : Fir.Program) (cert : ShapeCert) (fsh : FunShapes) :
           | some arm => checkPureUnaryStats P cert fsh fuel ujps bnd kc arm
           | none => none
         | none =>
-          match shapeCtorKeys? cert (fsh.var x) with
+          let ksOpt :=
+            match shapeCtorKeys? cert (fsh.var x) with
+            | some ks => some ks
+            | none => if d.isNone then some (alts.map (·.key)) else none
+          match ksOpt with
           | some ks =>
             checkAllBudget (fun ck =>
               match findAlt alts d ck with
@@ -275,6 +290,7 @@ inductive SymVal where
   | erased
   | proj (base : SymVal) (c : CtorKey) (i : Nat)
   | ctor (k : CtorKey) (fs : List SymVal)
+  | prim (op : IxCC.Lam.Prim) (args : List SymVal)
   deriving Inhabited
 
 mutual
@@ -282,6 +298,7 @@ def SymVal.depth : SymVal → Nat
   | .var _ | .lit _ | .erased => 0
   | .proj b _ _ => 1 + b.depth
   | .ctor _ fs => 1 + SymVal.depthList fs
+  | .prim _ as => 1 + SymVal.depthList as
 
 def SymVal.depthList : List SymVal → Nat
   | [] => 0
@@ -294,6 +311,7 @@ def SymVal.usesOnly (keep : Var → Bool) : SymVal → Bool
   | .lit _ | .erased => true
   | .proj b _ _ => b.usesOnly keep
   | .ctor _ fs => SymVal.usesOnlyList keep fs
+  | .prim _ as => SymVal.usesOnlyList keep as
 
 def SymVal.usesOnlyList (keep : Var → Bool) : List SymVal → Bool
   | [] => true
@@ -313,6 +331,8 @@ def SymVal.equiv (bound : List Var) (eqPairs : List (Var × Var)) : SymVal → S
     c₁ == c₂ && i₁ == i₂ && SymVal.equiv bound eqPairs b₁ b₂
   | .ctor k₁ fs₁, .ctor k₂ fs₂ =>
     k₁ == k₂ && SymVal.equivList bound eqPairs fs₁ fs₂
+  | .prim op₁ as₁, .prim op₂ as₂ =>
+    op₁ == op₂ && SymVal.equivList bound eqPairs as₁ as₂
   | _, _ => false
 
 def SymVal.equivList (bound : List Var) (eqPairs : List (Var × Var)) :
@@ -335,6 +355,9 @@ structure ReflEnv where
   syms : List (Var × SymVal) := []
   natVars : List Var := []
   depthOffsets : List (Var × Nat) := []
+  sizeOffsets : List (Var × Nat) := []
+  leMeasure : List Var := []
+  ltMeasure : List Var := []
   deriving Inhabited
 
 def ReflEnv.killVar (env : ReflEnv) (z : Var) : ReflEnv where
@@ -349,9 +372,19 @@ def ReflEnv.killVar (env : ReflEnv) (z : Var) : ReflEnv where
   syms := env.syms.filter fun p => p.1 != z && p.2.usesOnly (· != z)
   natVars := env.natVars.filter (· != z)
   depthOffsets := env.depthOffsets.filter fun p => p.1 != z
+  sizeOffsets := env.sizeOffsets.filter fun p => p.1 != z
+  leMeasure := env.leMeasure.filter (· != z)
+  ltMeasure := env.ltMeasure.filter (· != z)
 
 def ReflEnv.findDepthOffset? (env : ReflEnv) (x : Var) : Option Nat :=
   (env.depthOffsets.find? fun p => p.1 == x).map Prod.snd
+
+def ReflEnv.findSizeOffset? (env : ReflEnv) (x : Var) : Option Nat :=
+  (env.sizeOffsets.find? fun p => p.1 == x).map Prod.snd
+
+def ReflEnv.argSizeOffset? (env : ReflEnv) : Arg → Option Nat
+  | .var u => env.findSizeOffset? u
+  | _ => none
 
 def ReflEnv.argDepthOffset? (env : ReflEnv) : Arg → Option Nat
   | .var u => env.findDepthOffset? u
@@ -429,9 +462,59 @@ def isProjNatVal (P : Fir.Program) (cert : ShapeCert) (fsh : FunShapes)
   | some σ => isNatValShape σ
   | none => false
 
+/-- Pure deterministic primitives tracked symbolically inside `SymVal.prim`. -/
+def isSymPrim : IxCC.Lam.Prim → Bool
+  | .arr .size | .arr .get | .arr .toList | .natBlt | .natBeq | .natBle
+  | .word _ .toNat => true
+  | _ => false
+
+/-- Reflexive boolean comparison primitives (`x == x` is always `true` when well-typed). -/
+def isReflBoolPrim : IxCC.Lam.Prim → Bool
+  | .natBeq | .natBle => true
+  | _ => false
+
+/-- Whether `(a, i)` is proven in-bounds for `.arr .get` by an earlier `natBlt i (arr.size a)`
+check whose result is known to be `P.known.boolTrue` (distinct from `P.known.boolFalse`). -/
+def arrGetInBounds (P : Fir.Program) (env : ReflEnv) (a i : Arg) : Bool :=
+  match P.known.boolTrue with
+  | none => false
+  | some bt =>
+    P.known.boolFalse != some bt &&
+    let sa := env.argSym a
+    let si := env.argSym i
+    env.knownCtor.any fun (b, ck) =>
+      ck == bt &&
+      match env.findSym? b with
+      | some (.prim .natBlt [si', .prim (.arr .size) [sa']]) =>
+        SymVal.equiv env.bound env.eqPairs si si' &&
+        SymVal.equiv env.bound env.eqPairs sa sa'
+      | _ => false
+
+/-- Whether `(.prim op as)` is safe to track symbolically without risking `.trap`:
+all `isSymPrim` ops except `.arr .get` are trap-free; `.arr .get` requires `arrGetInBounds`. -/
+def symPrimSafe (P : Fir.Program) (env : ReflEnv) (op : IxCC.Lam.Prim) (as : List Arg) : Bool :=
+  match op, as with
+  | .arr .get, [a, i] => arrGetInBounds P env a i
+  | .arr .get, _ => false
+  | _, _ => isSymPrim op
+
 def checkReflNatArgPair (fsh : FunShapes) (env : ReflEnv) : Arg → Arg → Bool
   | .var x, .var y =>
     env.isEqPair x y && (env.isKnownNat fsh x || env.isKnownNat fsh y)
+  | .lit (.nat n1), .lit (.nat n2) => n1 == n2
+  | .var x, .lit (.nat n) =>
+    match env.findSym? x with
+    | some (.lit (.nat m)) => m == n
+    | _ => false
+  | .lit (.nat n), .var x =>
+    match env.findSym? x with
+    | some (.lit (.nat m)) => m == n
+    | _ => false
+  | _, _ => false
+
+def checkReflEqArgPair (allowNatRec : Bool) (fsh : FunShapes) (env : ReflEnv) : Arg → Arg → Bool
+  | .var x, .var y =>
+    env.isEqPair x y && (!allowNatRec || env.isKnownNat fsh x || env.isKnownNat fsh y)
   | .lit (.nat n1), .lit (.nat n2) => n1 == n2
   | .var x, .lit (.nat n) =>
     match env.findSym? x with
@@ -451,6 +534,12 @@ def ctorSym? (env : ReflEnv) (z : Var) (k : CtorKey) (as : List Arg) : Option Sy
   let sfs := as.map env.argSym
   if sfs.all (fun s => decide (s.depth < 7) && s.usesOnly (· != z)) then
     some (.ctor k sfs)
+  else none
+
+def primSym? (env : ReflEnv) (z : Var) (op : IxCC.Lam.Prim) (as : List Arg) : Option SymVal :=
+  let sfs := as.map env.argSym
+  if sfs.all (fun s => decide (s.depth < 7) && s.usesOnly (· != z)) then
+    some (.prim op sfs)
   else none
 
 def projSym? (env : ReflEnv) (z x : Var) (c : CtorKey) (i : Nat) : Option SymVal :=
@@ -475,27 +564,44 @@ def findDecideOut? (P : Fir.Program) (fsh : FunShapes) (retTrue : CtorKey) (g : 
       | none => none
   | none => none
 
-def checkCandCallArgsAux (allowNatRec : Bool) (cands : List PtrEqCand) (myRank : Nat)
+def checkCandCallArgsAux (allowNatRec myNatMeasure : Bool) (cands : List PtrEqCand) (myRank : Nat)
     (env : ReflEnv) (g : FunId) (as : List Arg) : Option (CtorKey × Option Nat) :=
   match cands.find? (fun c => c.fid == g) with
   | none => none
   | some cand =>
     if as.length == cand.prefixLen + 2 then
-      let pfx := as.take cand.prefixLen
-      match as.drop cand.prefixLen with
-      | [.var x, .var y] =>
-        if pfx.all (argBound env) && env.isEqPair x y then
-          if cand.sccRank < myRank then
-            if allowNatRec then some (cand.trueCtor, some (env.pairDepthOffset? x y |>.getD 0))
-            else
-              match env.pairDepthOffset? x y with
-              | some δ => some (cand.trueCtor, some δ)
-              | none => none
-          else if cand.sccRank == myRank && (env.ltRoot.contains x || env.ltRoot.contains y) then
-            some (cand.trueCtor, none)
+      if cand.natMeasure then
+        if allowNatRec || cand.prefixLen != 1 then none
+        else
+          match as with
+          | [.var m, .var x, .var y] =>
+            if env.bound.contains m && env.isEqPair x y then
+              if cand.sccRank < myRank && !myNatMeasure then
+                match env.findSizeOffset? m with
+                | some δ => some (cand.trueCtor, some δ)
+                | none => none
+              else if cand.sccRank == myRank && myNatMeasure && env.ltMeasure.contains m then
+                some (cand.trueCtor, none)
+              else none
+            else none
+          | _ => none
+      else if myNatMeasure then none
+      else
+        let pfx := as.take cand.prefixLen
+        match as.drop cand.prefixLen with
+        | [.var x, .var y] =>
+          if pfx.all (argBound env) && env.isEqPair x y then
+            if cand.sccRank < myRank then
+              if allowNatRec then some (cand.trueCtor, some (env.pairDepthOffset? x y |>.getD 0))
+              else
+                match env.pairDepthOffset? x y with
+                | some δ => some (cand.trueCtor, some δ)
+                | none => none
+            else if cand.sccRank == myRank && (env.ltRoot.contains x || env.ltRoot.contains y) then
+              some (cand.trueCtor, none)
+            else none
           else none
-        else none
-      | _ => none
+        | _ => none
     else none
 
 def bindAliasEnv (env : ReflEnv) (z u : Var) (isNat : Bool := false) : ReflEnv :=
@@ -512,6 +618,9 @@ def bindAliasEnv (env : ReflEnv) (z u : Var) (isNat : Bool := false) : ReflEnv :
     else match env.findDepthOffset? u with
       | some d => (z, d) :: env0.depthOffsets
       | none => env0.depthOffsets
+  let sizeOffs' := match env.findSizeOffset? u with
+    | some d => (z, d) :: env0.sizeOffsets
+    | none => env0.sizeOffsets
   { env0 with
     bound := z :: env0.bound
     eqPairs := extraEq ++ env0.eqPairs
@@ -523,7 +632,10 @@ def bindAliasEnv (env : ReflEnv) (z u : Var) (isNat : Bool := false) : ReflEnv :
       (env.ctorConst.filterMap fun p => if p.1 == u then some (z, p.2) else none) ++ env0.ctorConst
     syms := if su.usesOnly (· != z) then (z, su) :: env0.syms else env0.syms
     natVars := if isNat || env.natVars.contains u then z :: env0.natVars else env0.natVars
-    depthOffsets := depthOffs' }
+    depthOffsets := depthOffs'
+    sizeOffsets := sizeOffs'
+    leMeasure := if env.leMeasure.contains u then z :: env0.leMeasure else env0.leMeasure
+    ltMeasure := if env.ltMeasure.contains u then z :: env0.ltMeasure else env0.ltMeasure }
 
 abbrev JpEnv := List (JoinId × List Var × Code × ReflEnv × List Var)
 
@@ -568,9 +680,10 @@ def bindJpArgs (fsh : FunShapes) (callerEnv : ReflEnv) (ps : List Var) (as : Lis
   let newKnownCtor :=
     (pvs.filterMap fun (p, a) =>
       match a with
-      | .var u =>
-        ((callerEnv.knownCtor.find? fun q => q.1 == u).map fun q => (p, q.2))
+      | .var u => (callerEnv.findEqKnownCtor? u).map fun k => (p, k)
       | _ => none) ++
+    ((env0.bound.filter keepOuter).filterMap fun v =>
+      (callerEnv.findEqKnownCtor? v).map fun k => (v, k)) ++
     (callerEnv.knownCtor.filter fun q => keepOuter q.1) ++
     env1.knownCtor
   let newEq :=
@@ -611,6 +724,21 @@ def bindJpArgs (fsh : FunShapes) (callerEnv : ReflEnv) (ps : List Var) (as : Lis
       (callerEnv.argDepthOffset? a).map (p, ·)) ++
     (callerEnv.depthOffsets.filter fun q => keepOuter q.1) ++
     env1.depthOffsets
+  let newSizeOffsets :=
+    (pvs.filterMap fun (p, a) =>
+      (callerEnv.argSizeOffset? a).map (p, ·)) ++
+    (callerEnv.sizeOffsets.filter fun q => keepOuter q.1) ++
+    env1.sizeOffsets
+  let newLeMeasure :=
+    (pvs.filterMap fun (p, a) =>
+      match a with
+      | .var u => if callerEnv.leMeasure.contains u then some p else none
+      | _ => none) ++ env1.leMeasure
+  let newLtMeasure :=
+    (pvs.filterMap fun (p, a) =>
+      match a with
+      | .var u => if callerEnv.ltMeasure.contains u then some p else none
+      | _ => none) ++ env1.ltMeasure
   { env1 with
     bound := newBound
     eqPairs := newEq
@@ -620,9 +748,12 @@ def bindJpArgs (fsh : FunShapes) (callerEnv : ReflEnv) (ps : List Var) (as : Lis
     ctorConst := newCtorConst
     syms := newSyms
     natVars := newNatVars
-    depthOffsets := newDepthOffsets }
+    depthOffsets := newDepthOffsets
+    sizeOffsets := newSizeOffsets
+    leMeasure := newLeMeasure
+    ltMeasure := newLtMeasure }
 
-def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
+def checkReflCodeAux (allowNatRec myNatMeasure : Bool) (P : Fir.Program) (cert : ShapeCert)
     (cands : List PtrEqCand) (myRank : Nat) (fsh : FunShapes) (retTrue : CtorKey) :
     Nat → JpEnv → ReflEnv → Code → Option (Nat × Nat)
   | 0, _, _, _ => none
@@ -632,7 +763,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
     | .ret _ => none
     | .trap => none
     | .tcall g as =>
-      match checkCandCallArgsAux allowNatRec cands myRank env g as with
+      match checkCandCallArgsAux allowNatRec myNatMeasure cands myRank env g as with
       | some (tc, oGain) => if tc == retTrue then some (oGain.getD 0, 0) else none
       | none =>
         match as with
@@ -649,14 +780,14 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
         | _ => none
     | .jp j ps isRec b k =>
       if isRec then none
-      else checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+      else checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel
         ((j, ps, b, env, []) :: jps) env k
     | .jmp j as =>
       match lookupJpEnv j jps with
       | some ((ps, b, env0, sh), rest) =>
         if ps.length == as.length && nodupNat ps && as.all (argBound env) then
           let env' := bindJpArgs fsh env ps as env0 sh
-          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel
             (shadowJpList ps rest) env' b
         else none
       | none => none
@@ -664,7 +795,8 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
       match env.findKnownCtorConst? fsh x with
       | some tc =>
         match findAlt alts d tc with
-        | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env arm
+        | some arm =>
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps env arm
         | none => none
       | none =>
         match env.findEqKnownCtor? x with
@@ -672,29 +804,37 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
           match findAlt alts d k with
           | some arm =>
             let env' := { env with knownCtor := (x, k) :: env.knownCtor }
-            checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env' arm
+            checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps env' arm
           | none => none
         | none =>
           if !env.bound.contains x then none
           else
-            match shapeCtorKeys? cert (fsh.var x) with
+            let ksOpt :=
+              match shapeCtorKeys? cert (fsh.var x) with
+              | some ks => some ks
+              | none =>
+                if !allowNatRec && d.isNone then some (alts.map (·.key)) else none
+            match ksOpt with
             | some ks =>
               checkAllBudget (fun k =>
                 match findAlt alts d k with
                 | some arm =>
                   let env' := { env with knownCtor := (x, k) :: env.knownCtor }
-                  checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env' arm
+                  checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps env' arm
                 | none => none) ks
             | none =>
-              if allowNatRec && env.isKnownNat fsh x then
+              if (allowNatRec && env.isKnownNat fsh x) ||
+                 (myNatMeasure && (env.leMeasure.contains x || env.ltMeasure.contains x)) then
                 match P.known.natZero, P.known.natSucc with
                 | some kz, some ks =>
                   match (match findAlt alts d kz with
-                    | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps
+                    | some arm =>
+                      checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps
                         { env with knownCtor := (x, kz) :: env.knownCtor } arm
                     | none => none),
                     (match findAlt alts d ks with
-                    | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps
+                    | some arm =>
+                      checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps
                         { env with knownCtor := (x, ks) :: env.knownCtor } arm
                     | none => none) with
                   | some bZ, some bS => some (mergeBudget bZ bS)
@@ -707,7 +847,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
       match rhs with
       | .arg (.var u) =>
         if !env.bound.contains u then none
-        else checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps'
+        else checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps'
           (bindAliasEnv env z u (isNatValShape (fsh.var u))) k
       | .arg (.lit l) =>
         let natVars' := match l with | .nat _ => z :: env0.natVars | .str _ => env0.natVars
@@ -718,7 +858,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
           natVars := natVars'
           depthOffsets := (z, 0) :: env0.depthOffsets
         }
-        checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
+        checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
       | .arg .erased =>
         let env' := {
           env0 with
@@ -726,15 +866,16 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
           syms := (z, .erased) :: env0.syms
           depthOffsets := (z, 0) :: env0.depthOffsets
         }
-        checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
+        checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
       | .ctor ci as =>
         if as.length != ci.arity || !as.all (argBound env) then none
         else
           let syms' := match ctorSym? env z ci.key as with
             | some sv => (z, sv) :: env0.syms
             | none => env0.syms
+          let step := if ci.key == .arr then as.length + 1 else 1
           let depthOffs' := match listMaxOpt (as.map env.argDepthOffset?) with
-            | some d => (z, d + 1) :: env0.depthOffsets
+            | some d => (z, d + step) :: env0.depthOffsets
             | none => env0.depthOffsets
           let env' : ReflEnv := {
             env0 with
@@ -744,18 +885,26 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
             syms := syms'
             depthOffsets := depthOffs'
           }
-          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
       | .proj x c i =>
-        if !projInBoundsAux allowNatRec P cert fsh env x c i then none
+        let isMeasSucc := myNatMeasure && !allowNatRec &&
+          P.known.natSucc == some c && P.known.natZero != some c && i == 0 &&
+          (env.leMeasure.contains x || env.ltMeasure.contains x)
+        let projOk := projInBoundsAux allowNatRec P cert fsh env x c i ||
+          (!allowNatRec && env.bound.contains x &&
+            P.known.natSucc != some c && P.known.natZero != some c) ||
+          isMeasSucc
+        if !projOk then none
         else
-          let isLt := env.ltRoot.contains x || env.leRoot.contains x
+          let isLt := !isMeasSucc && (env.ltRoot.contains x || env.leRoot.contains x)
           let extraEq := env0.projs.filterMap fun p =>
             if p.2.2.1 == c && p.2.2.2 == i && env.isEqPair x p.2.1 then some (z, p.1) else none
           let syms' := match projSym? env z x c i with
             | some sv => (z, sv) :: env0.syms
             | none => env0.syms
           let depthOffs' :=
-            if isLt && !allowNatRec then (z, 0) :: env0.depthOffsets
+            if isMeasSucc then (z, 0) :: env0.depthOffsets
+            else if isLt && !allowNatRec then (z, 0) :: env0.depthOffsets
             else match env.findDepthOffset? x with
               | some d => (z, if allowNatRec then d else d - 1) :: env0.depthOffsets
               | none => env0.depthOffsets
@@ -767,33 +916,97 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
             ltRoot := if isLt then z :: env0.ltRoot else env0.ltRoot
             projs := if x != z then (z, x, c, i) :: env0.projs else env0.projs
             syms := syms'
-            natVars := if isProjNatVal P cert fsh x c i then z :: env0.natVars else env0.natVars
+            natVars := if isMeasSucc || isProjNatVal P cert fsh x c i then z :: env0.natVars else env0.natVars
             depthOffsets := depthOffs'
+            leMeasure := if isMeasSucc then z :: env0.leMeasure else env0.leMeasure
+            ltMeasure := if isMeasSucc then z :: env0.ltMeasure else env0.ltMeasure
           }
-          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
       | .prim (.word w .toNat) [.var u] =>
-        if env.bound.contains u && isWordBoundShape w (fsh.var u) then
-          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps'
+        if env.bound.contains u && (!allowNatRec || isWordBoundShape w (fsh.var u)) then
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps'
             (bindAliasEnv env z u true) k
         else none
-      | .prim op [a1, a2] =>
-        if (op == .natBeq || op == .natBle) && checkReflNatArgPair fsh env a1 a2 then
-          match P.known.boolTrue with
-          | some bt =>
-            if (P.ctorInfo? bt).isSome then
-              let env' := {
-                env0 with
-                bound := z :: env0.bound
-                ctorConst := (z, bt) :: env0.ctorConst
-                depthOffsets := (z, 1) :: env0.depthOffsets
-              }
-              checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
-            else none
-          | none => none
+      | .prim (.arr .toList) [.var u] =>
+        if !allowNatRec && env.bound.contains u && (Fir.listCtors P.ctors P.known).isSome then
+          let syms' := match primSym? env z (.arr .toList) [.var u] with
+            | some sv => (z, sv) :: env0.syms
+            | none => env0.syms
+          let depthOffs' := match env.findDepthOffset? u with
+            | some d => (z, d) :: env0.depthOffsets
+            | none => env0.depthOffsets
+          let env' : ReflEnv := {
+            env0 with
+            bound := z :: env0.bound
+            leRoot := if env.leRoot.contains u then z :: env0.leRoot else env0.leRoot
+            ltRoot := if env.ltRoot.contains u then z :: env0.ltRoot else env0.ltRoot
+            syms := syms'
+            depthOffsets := depthOffs'
+          }
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
         else none
-      | .prim _ _ => none
+      | .prim (.arr .size) [.var u] =>
+        if !allowNatRec && env.bound.contains u then
+          let syms' := match primSym? env z (.arr .size) [.var u] with
+            | some sv => (z, sv) :: env0.syms
+            | none => env0.syms
+          let sizeOffs' :=
+            if env.leRoot.contains u || env.ltRoot.contains u then (z, 0) :: env0.sizeOffsets
+            else match env.findDepthOffset? u with
+              | some d => (z, d) :: env0.sizeOffsets
+              | none => env0.sizeOffsets
+          let env' : ReflEnv := {
+            env0 with
+            bound := z :: env0.bound
+            syms := syms'
+            natVars := z :: env0.natVars
+            depthOffsets := (z, 0) :: env0.depthOffsets
+            sizeOffsets := sizeOffs'
+          }
+          checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
+        else none
+      | .prim op as =>
+        match as with
+        | [a1, a2] =>
+          if (if allowNatRec then (op == .natBeq || op == .natBle) else isReflBoolPrim op) &&
+             checkReflEqArgPair allowNatRec fsh env a1 a2 then
+            match P.known.boolTrue with
+            | some bt =>
+              if (P.ctorInfo? bt).isSome then
+                let env' := {
+                  env0 with
+                  bound := z :: env0.bound
+                  ctorConst := (z, bt) :: env0.ctorConst
+                  depthOffsets := (z, 1) :: env0.depthOffsets
+                }
+                checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
+              else none
+            | none => none
+          else if !allowNatRec && symPrimSafe P env op as && as.all (argBound env) then
+            let syms' := match primSym? env z op as with
+              | some sv => (z, sv) :: env0.syms
+              | none => env0.syms
+            let env' := {
+              env0 with
+              bound := z :: env0.bound
+              syms := syms'
+            }
+            checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
+          else none
+        | _ =>
+          if !allowNatRec && symPrimSafe P env op as && as.all (argBound env) then
+            let syms' := match primSym? env z op as with
+              | some sv => (z, sv) :: env0.syms
+              | none => env0.syms
+            let env' := {
+              env0 with
+              bound := z :: env0.bound
+              syms := syms'
+            }
+            checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k
+          else none
       | .call g as =>
-        match checkCandCallArgsAux allowNatRec cands myRank env g as with
+        match checkCandCallArgsAux allowNatRec myNatMeasure cands myRank env g as with
         | some (tc, oGain) =>
           let env' := {
             env0 with
@@ -801,7 +1014,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
             ctorConst := (z, tc) :: env0.ctorConst
             depthOffsets := (z, 1) :: env0.depthOffsets
           }
-          (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+          (checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k).map
             (mergeBudget (oGain.getD 0, 0))
         | none =>
           match as with
@@ -815,7 +1028,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
                   ctorConst := (z, tcx) :: env0.ctorConst
                   depthOffsets := (z, 1) :: env0.depthOffsets
                 }
-                (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+                (checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k).map
                   (mergeBudget (0, 1))
               else none
             | _, _ => none
@@ -828,7 +1041,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
                 ctorConst := (z, outTrue) :: env0.ctorConst
                 depthOffsets := (z, 1) :: env0.depthOffsets
               }
-              (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+              (checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k).map
                 (mergeBudget (0, 1))
             | none =>
               if env.bound.contains x then
@@ -851,7 +1064,7 @@ def checkReflCodeAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
                     natVars := if isNatValShape (cert.fn g).ret then z :: env0.natVars else env0.natVars
                     depthOffsets := depthOffs'
                   }
-                  (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+                  (checkReflCodeAux allowNatRec myNatMeasure P cert cands myRank fsh retTrue fuel jps' env' k).map
                     (mergeBudget (0, uClk))
                 | none => none
               else none
@@ -873,17 +1086,20 @@ def checkReflFunAux (allowNatRec : Bool) (P : Fir.Program) (cert : ShapeCert)
     if cand.fid < P.size &&
        fd.params.length == cand.prefixLen + 2 &&
        nodupNat pvars &&
-       (allowNatRec || decide (cand.sccRank < cands.length)) then
+       (allowNatRec || decide (cand.sccRank < cands.length)) &&
+       (!cand.natMeasure || (!allowNatRec && cand.prefixLen == 1)) then
       match pvars.drop cand.prefixLen with
       | [pa, pb] =>
         let fsh := cert.fn cand.fid
+        let initMeas := if cand.natMeasure then pvars.take 1 else []
         let initEnv : ReflEnv := {
           bound := pvars
           eqPairs := [(pa, pb)]
-          leRoot := [pa, pb]
-          depthOffsets := initDepthOffsets fsh pvars cand.prefixLen pa pb
+          leRoot := if cand.natMeasure then [] else [pa, pb]
+          depthOffsets := if cand.natMeasure then [] else initDepthOffsets fsh pvars cand.prefixLen pa pb
+          leMeasure := initMeas
         }
-        checkReflCodeAux allowNatRec P cert cands cand.sccRank fsh cand.trueCtor
+        checkReflCodeAux allowNatRec cand.natMeasure P cert cands cand.sccRank fsh cand.trueCtor
           (fd.body.size + 32) [] initEnv fd.body
       | _ => none
     else none
@@ -980,8 +1196,20 @@ private def guardReflCandsCtorBounded (P : Fir.Program) (cert : ShapeCert)
     (cands : List PtrEqCand) : List PtrEqCand :=
   if checkReflEqProgramCtorBounded P cert cands then cands else []
 
+/-- Whether a 3-arg function's body matches its first parameter `p0` on `Nat.zero`/`Nat.succ`
+(a bounded `Nat`-countdown loop over equal values, e.g. `bytesEqRev`). -/
+def isNatMeasureBody (P : Fir.Program) (pvars : List Var) (body : Code) : Bool :=
+  match pvars, body with
+  | [p0, _, _], .case x alts d =>
+    x == p0 &&
+    match P.known.natZero, P.known.natSucc with
+    | some kz, some ks => (findAlt alts d kz).isSome && (findAlt alts d ks).isSome
+    | _, _ => false
+  | _, _ => false
+
 /-- Automatic, fail-closed discovery of all ctor-depth-bounded certified reflexive equality
-functions in `(P, cert)` (covering both 2-arg `[a, b]` and 3-arg `[ctx, a, b]` functions). -/
+functions in `(P, cert)` (covering both 2-arg `[a, b]` and 3-arg `[ctx, a, b]` functions,
+plus bounded 3-arg `Nat`-countdown array-equality helpers). -/
 def discoverPtrEqCandsCtorBounded (P : Fir.Program) (cert : ShapeCert) : List PtrEqCand :=
   let seeds : List PtrEqCand :=
     P.funList.flatMap fun (fid, fd) =>
@@ -989,20 +1217,20 @@ def discoverPtrEqCandsCtorBounded (P : Fir.Program) (cert : ShapeCert) : List Pt
       let okArity := fd.params.length == 2 || fd.params.length == 3
       if fid < P.size && okArity && nodupNat pvars then
         let pfxLen := fd.params.length - 2
+        let isNatMeas := pfxLen == 1 && isNatMeasureBody P pvars fd.body
         match pvars.drop pfxLen with
-        | [pa, pb] =>
-          if pfxLen == 0 || (cert.fn fid).var pa == (cert.fn fid).var pb then
-            match (cert.fn fid).ret with
-            | .enum ind =>
-              match cert.enum? ind with
-              | some ks =>
-                let ordered := match P.known.boolTrue with
-                  | some bt => if ks.contains bt then bt :: ks.filter (· != bt) else ks
-                  | none => ks
-                ordered.map fun tc => { fid, trueCtor := tc, sccRank := 0, prefixLen := pfxLen }
-              | none => []
-            | _ => []
-          else []
+        | [_, _] =>
+          match (cert.fn fid).ret with
+          | .enum ind =>
+            match cert.enum? ind with
+            | some ks =>
+              let ordered := match P.known.boolTrue with
+                | some bt => if ks.contains bt then bt :: ks.filter (· != bt) else ks
+                | none => ks
+              ordered.map fun tc =>
+                { fid, trueCtor := tc, sccRank := 0, prefixLen := pfxLen, natMeasure := isNatMeas }
+            | none => []
+          | _ => []
         | _ => []
       else []
   let pruned := pruneCandsCtorBounded P cert (seeds.length + 1) seeds
@@ -1103,6 +1331,53 @@ structure PtrEqEntry where
   ownedTaggedIdx : List Nat
   deriving DecidableEq, Repr, Inhabited
 
+/-- Whether `k` is a non-reserved, non-`Nat` constructor registered in `F.ctorInfo?`. -/
+def ctorKeyValidNonNat (F : Fir.Program) (k : CtorKey) : Bool :=
+  k != .arr && F.known.natZero != some k && F.known.natSucc != some k &&
+  (F.ctorInfo? k).isSome
+
+/-- Shape-independent entry word-injectivity guard: succeeds when `fd.body` immediately
+scrutinizes `pa` via either:
+- an exhaustive `.case pa alts none` (no default!) over valid non-`Nat` constructors `ks` with at
+  least one heap-boxed constructor, pairwise-injective tags across nullary constructors, and an
+  exhaustive inner `.case pb alts₂ none` (with mutually injective nullary tags) on every nullary arm;
+- or a projection `.bind _ (.proj pa ck _) _` on a non-fieldless, non-`Nat` constructor `ck`.
+
+On any even machine word (`w_a = w_b`), `UnifiedAllocatorReady` already gives literal equality; on
+any odd machine word (`w_a = w_b`), either `Fir.evalCall` immediately gets `.stuck` (discharged by
+`Sem.Result.Refines.stuck`) or both inputs are equal nullary constructors. -/
+def entryCaseWordInj (F : Fir.Program) (fd : Fir.Fun) (pa pb : Var) : Bool :=
+  match fd.body with
+  | .case x alts none =>
+    if x != pa || alts.isEmpty then false
+    else
+      let ks := alts.map (·.key)
+      let allValid := ks.all (ctorKeyValidNonNat F)
+      let hasHeap := ks.any fun k =>
+        match F.ctorInfo? k with | some ci => !ci.fieldless | none => false
+      let nullKs := ks.filter fun k =>
+        match F.ctorInfo? k with | some ci => ci.fieldless | none => false
+      let nullArmsOk := alts.all fun alt =>
+        match F.ctorInfo? alt.key with
+        | some ci =>
+          if !ci.fieldless then true
+          else
+            match alt.body with
+            | .case y alts2 none =>
+              y == pb && !alts2.isEmpty &&
+              let ks2 := alts2.map (·.key)
+              ks2.all (ctorKeyValidNonNat F) &&
+              let nullKs2 := ks2.filter fun k =>
+                match F.ctorInfo? k with | some ci2 => ci2.fieldless | none => false
+              nullaryTagsInjective F (nullKs ++ nullKs2)
+            | _ => false
+        | none => false
+      allValid && hasHeap && nullaryTagsInjective F nullKs && nullArmsOk
+  | .bind _ (.proj x ck _) _ =>
+    x == pa && ctorKeyValidNonNat F ck &&
+    match F.ctorInfo? ck with | some ci => !ci.fieldless | none => false
+  | _ => false
+
 /-- Check x86-64 eligibility for one certified reflexivity candidate `cand` and build its
 `PtrEqEntry`. `effL` is the effective array layout (`arrL` for plain-RC,
 `NatCells.cellsLayout W arrL` for counted-cells). -/
@@ -1111,6 +1386,7 @@ def buildEntry? (F : Fir.Program) (effL : Raw.ArrLayout) (borrows : Own.Plain.Bo
     (retWord : FunId → Bool := fun _ => false)
     (cand : PtrEqCand) : Option PtrEqEntry :=
   if !(cand.fid < F.size) then none
+  else if cand.natMeasure then none
   else if isLibrary cand.fid then none
   else if retWord cand.fid then none
   else if F.exports.contains cand.fid then none
@@ -1127,9 +1403,14 @@ def buildEntry? (F : Fir.Program) (effL : Raw.ArrLayout) (borrows : Own.Plain.Bo
           if effL.varWidth cand.fid pa != none || effL.varWidth cand.fid pb != none ||
              effL.retWidth cand.fid != none then none
           else
-            match fsh.var pa, fsh.var pb, fsh.ret with
-            | .data da, .data db, .enum retInd =>
-              if da != db || !dataWordInj F effL.cert da then none
+            match fsh.ret with
+            | .enum retInd =>
+              let wordInjOk : Bool :=
+                match fsh.var pa, fsh.var pb with
+                | .data da, .data db =>
+                  (da == db && dataWordInj F effL.cert da) || entryCaseWordInj F fd pa pb
+                | _, _ => entryCaseWordInj F fd pa pb
+              if !wordInjOk then none
               else
                 match effL.cert.enum? retInd with
                 | none => none
@@ -1152,7 +1433,7 @@ def buildEntry? (F : Fir.Program) (effL : Raw.ArrLayout) (borrows : Own.Plain.Bo
                         trueTag := tag
                         ownedTaggedIdx := ownedIdx
                       }
-            | _, _, _ => none
+            | _ => none
         | _ => none
 
 /-- Build the certified x86-64 `ptrEq` instrumentation plan for `ArrayInline.lowerNative`. -/
@@ -1173,7 +1454,7 @@ Always `≥ 1`, and equals `1` when no reflexivity candidates exist (zero overhe
 def ptrClockScale (F : Fir.Program) (cert : ShapeCert) (regionBytes : Nat) : Nat :=
   let cands := discoverPtrEqCandsCtorBounded F cert
   if cands.isEmpty then 1
-  else ptrSlopeOf F cert cands * (1 + regionBytes / 8) + ptrSlackOf F cert cands + 1
+  else ptrSlopeOf F cert cands * (1 + regionBytes) + ptrSlackOf F cert cands + 1
 
 theorem ptrClockScale_pos (F : Fir.Program) (cert : ShapeCert) (regionBytes : Nat) :
     1 ≤ ptrClockScale F cert regionBytes := by
