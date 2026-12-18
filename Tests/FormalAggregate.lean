@@ -1,5 +1,6 @@
 import Tests.FormalAdvice
 import Ix.Aiur.Invocation
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! Execute every aggregation shape, 0 to 16 (wraps, flat and structural pairs,
 range sums, binding discharge, cross-binding joins and catalog joins), and the
@@ -315,6 +316,8 @@ private def bindingShapeCases (ctx : Keys) (dir : System.FilePath)
   return (tests, streams)
 
 def main (args : List String) : IO Unit := do
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   -- The sibling signals through a promise, not an `IO.Ref`: a `get` on a ref
   -- shared between threads writes back the value it read over a concurrent
   -- `set` (`lean_st_ref_get`), so a polling loop can miss the signal forever.

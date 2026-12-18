@@ -9,6 +9,7 @@ public import Ix.Cli.CompileExportCmd
 public import Ix.Cli.CompressCmd
 public import Ix.Cli.DecompileCmd
 public import Ix.Cli.DiffCmd
+public import Ix.Cli.MarginCmd
 public import Ix.Cli.NetCmd
 public import Ix.Cli.ProveCmd
 public import Ix.Cli.ValidateLeanCmd
@@ -25,8 +26,8 @@ public section
 
 def devCmd : Cli.Cmd :=
   Ix.Cli.Options.mkGroupCmd "dev"
-    "Developer, diagnostic, and non-release bypass subcommands (`verify`, `prove`, `compress`, `aggregate`, `check-vm`, `bench`, `codegen`, `validate-lean`, `diff`, `decompile`, `compile-export`, `net`)."
-    #[devVerifyCmd, devProveCmd, devCompressCmd, devAggregateCmd, devCheckVmCmd,
+    "Developer, diagnostic, and non-release bypass subcommands (`verify`, `prove`, `compress`, `aggregate`, `check-vm`, `margin`, `bench`, `codegen`, `validate-lean`, `diff`, `decompile`, `compile-export`, `net`)."
+    #[devVerifyCmd, devProveCmd, devCompressCmd, devAggregateCmd, devCheckVmCmd, devMarginCmd,
       benchCmd, codegenCmd, validateLeanCmd, diffCmd, decompileCmd, compileExportCmd, netCmd]
 
 end

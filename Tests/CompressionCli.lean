@@ -17,11 +17,37 @@ private def putProof (home : System.FilePath) (bytes : ByteArray) : IO Address :
   IO.FS.writeBinFile file bytes
   return addr
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 private def invoke (home : System.FilePath) (args : Array String) : IO IO.Process.Output := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
-  IO.Process.output { cmd := ix.toString, args, env := #[("HOME", some home.toString),
+  let isVerify := args[0]? == some "verify" ||
+    (args[0]? == some "legacy" && args[1]? == some "verify") ||
+    (args[0]? == some "dev" && args[1]? == some "verify")
+  let baseEnv : Array (String × Option String) := #[("HOME", some home.toString),
     ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
-    ("IX_PARAMS_DIR", some (home / "params").toString)] }
+    ("IX_PARAMS_DIR", some (home / "params").toString)]
+  let env := if isVerify then baseEnv ++ verifyEnvScrub else baseEnv
+  IO.Process.output { cmd := ix.toString, args, env }
 
 private def normalizeWs (s : String) : String :=
   let flat := (((s.replace "\r" " ").replace "\n" " ").replace "\t" " ")

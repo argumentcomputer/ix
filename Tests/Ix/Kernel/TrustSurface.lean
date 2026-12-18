@@ -192,6 +192,10 @@ list fails just as loudly as one in a bare file.
       NAME ONLY: proof referencing the `Role.sorryAx` entry in a table of
       role kinds.
 
+  Ix/Cert/Aggr/CoverageProof.lean sorryAx
+      NAME ONLY: proof case-splitting on `Ix.Kernel.Role.sorryAx` when
+      classifying inert-role exclusions in `Aggr.Coverage`.
+
   Ix/Address/Admission.lean     implemented_by
       The admission hash: `Address.admissionHash` is defined as pure
       BLAKE3 (`Address.blake3Pure`), which every theorem about the
@@ -374,6 +378,7 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Audit/Runtime.lean", ["unsafe", "implemented_by", "computed_field", "extern", "csimp"]),
   ("Ix/Cert/Compile.lean", ["ofReduceBool", "sorryAx", "trustCompiler", "csimp"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),
+  ("Ix/Cert/Aggr/CoverageProof.lean", ["sorryAx"]),
   ("Ix/Address/Admission.lean", ["implemented_by"]),
   ("Ix/Cert/ProgramBridge/DynMemsegSplit.lean", ["addDecl"]),
   ("Ix/Cert/ProgramBridge/DynMemsegDerived.lean", ["addDecl"]),

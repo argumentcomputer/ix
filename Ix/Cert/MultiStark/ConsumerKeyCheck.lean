@@ -46,4 +46,46 @@ theorem consumerKeyCheck_spec {claimLength : Nat} {keyBytes sourceBytes : ByteAr
     rw [hk] at h2
     exact ⟨key, rfl, of_decide_eq_true h2⟩
 
+/-- **Key-only consumer check** for the pure-Lean `--ixvm-vk`, `--frontend-vk`, and `--aggr-vk`
+paths when no `.ixa` program source is loaded: checks per-key tensor bounds
+(`FixedTables.programKeyBoundsOk`), consumer claim length (`KeyBounds.claimLenOk`), absence of
+unsegmented ROM pulls (`!Pinned.keyHasUnsegmentedRom`), and `keyChecksPinnedNoFixed` whenever the
+key carries no preprocessed fixed traces (`Pinned.noFixedOk`). Keys with preprocessed fixed traces
+still require the program's fixed-table source (`consumerKeyCheck`) to recompute the fixed root. -/
+def consumerKeyOnlyCheck (claimLength : Nat) (keyBytes : ByteArray) : Bool :=
+  FixedTables.programKeyBoundsOk keyBytes &&
+    match CertiFri.P3.Wire.decodeKey keyBytes with
+    | some key =>
+      KeyBounds.claimLenOk key claimLength &&
+        !Pinned.keyHasUnsegmentedRom key &&
+        if Pinned.noFixedOk key then
+          (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true
+        else true
+    | none => false
+
+theorem consumerKeyOnlyCheck_spec {claimLength : Nat} {keyBytes : ByteArray}
+    (h : consumerKeyOnlyCheck claimLength keyBytes = true) :
+    FixedTables.programKeyBoundsOk keyBytes = true ∧
+      ∃ key, CertiFri.P3.Wire.decodeKey keyBytes = some key ∧
+        claimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+        Pinned.keyHasUnsegmentedRom key = false ∧
+        (Pinned.noFixedOk key = true →
+          (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) := by
+  unfold consumerKeyOnlyCheck at h
+  rw [Bool.and_eq_true] at h
+  refine ⟨h.1, ?_⟩
+  have h2 := h.2
+  cases hk : CertiFri.P3.Wire.decodeKey keyBytes with
+  | none => simp [hk] at h2
+  | some key =>
+    rw [hk] at h2
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h2
+    refine ⟨key, rfl, of_decide_eq_true h2.1.1, h2.1.2, ?_⟩
+    intro hnf
+    simpa [hnf] using h2.2
+
+/-- info: 'Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck_spec
+
 end Ix.Cert.MultiStark.ConsumerKeyCheck

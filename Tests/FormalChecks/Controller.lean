@@ -28,6 +28,33 @@ namespace Tests.FormalChecks.Controller
 
 open Lean System Tests.FormalChecks
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyForbiddenEnvVars : Array String := #[
+  "IX_IXVM_COMPILED_ARTIFACT",
+  "IX_IXVM_COMPILED_PIN",
+  "IX_IXVM_COMPILED_PIN_DIGEST",
+  "IX_IXVM_COMPILED_DIGEST",
+  "IX_IXVM_COMPILED_VK_DIGEST",
+  "IX_AIUR_ARTIFACT",
+  "IX_AIUR_ARTIFACT_DIGEST",
+  "IX_AGGR_ARTIFACT",
+  "IX_AGGR_ARTIFACT_DIGEST",
+  "IX_AGGR_FIXED_IXVM_VK",
+  "IX_VERIFIER_ARTIFACT",
+  "IX_VERIFIER_ARTIFACT_DIGEST",
+  "IX_FRONTEND_PARSE_ARTIFACT",
+  "IX_FRONTEND_ELAB_STX_ARTIFACT",
+  "IX_FRONTEND_ELAB_ARTIFACT",
+  "IX_FRONTEND_IXON_LITE_ARTIFACT"
+]
+
+/-- Return `env` with every variable in `verifyForbiddenEnvVars` explicitly unset (`none`). -/
+private def scrubVerifyEnv (env : Array (String × Option String)) :
+    Array (String × Option String) :=
+  env.filter (fun (k, _) => !verifyForbiddenEnvVars.contains k) ++
+    verifyForbiddenEnvVars.map (fun k => (k, none))
+
 def usage : String :=
   "usage: formal-checks controller [--devices DEVICES] [--pipeline] [--pipeline-ram-gib N] [--ixvm-a | --pinned-aggregation-c] \
     [--ixvm-artifact A] --recursion-artifact A --aggregate-artifact A fixtures"
@@ -158,6 +185,21 @@ def main (argv : List String) : IO UInt32 := do
   IO.println s!"Controller validation logs: {out}"
   (← IO.getStdout).flush
   let c : Context := { out, report, env }
+  let vc : Context := { c with env := scrubVerifyEnv c.env }
+  let mut aggrDigestFlags : Array String := #[]
+  if let some d ← IO.getEnv "IX_AGGR_ARTIFACT_DIGEST" then
+    if !d.isEmpty then
+      aggrDigestFlags := #["--aggr-artifact-digest", d]
+  let verifyIxvmFlags : Array String :=
+    if ixvmA then #["--aiur-artifact", artifacts[0]!.toString]
+    else #["--ixvm-compiled", artifacts[0]!.toString]
+  let verifyAggrIxvmFlags : Array String := if ixvmA then verifyIxvmFlags else #[]
+  let verifyAggrFlags : Array String :=
+    if pinned then #["--aggr-mode", "fixed"]
+    else aggrFlags ++ #["--aggr-artifact", aggrPathStr] ++ aggrDigestFlags
+  let crossVerifyAggrFlags : Array String :=
+    if pinned then #["--aggr-mode", "dynamic", "--aggr-artifact", aggrPathStr] ++ aggrDigestFlags
+    else verifyAggrFlags
   try
     -- A real dependency-bearing IxVM environment, split into two leaves.
     let tinyPath := fixtures / "claims.ixt.controller.ixe"
@@ -195,15 +237,19 @@ def main (argv : List String) : IO UInt32 := do
     let text ← run c "structural" structural cpuEnv
     let root ← rootOf "structural" text
     unless mentions text "composed verdict OK" do fail "the controller skipped the composed verdict"
-    let _ ← run c "structural-verify" (#[ix, "verify"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--structural-above", "0",
-      "--ixe", tiny, "--ixes", structuralManifest, root])
+    let _ ← run vc "structural-verify" (#[ix, "verify"] ++ backendFlags ++ verifyAggrIxvmFlags ++ verifyAggrFlags ++
+      #["--aggregate", "--structural-above", "0", "--ixe", tiny, "--ixes", structuralManifest, root])
     let legacy := if pinned then
         { c with env := legacyEnv ++ #[("IX_IXVM_COMPILED_ARTIFACT", some artifacts[0]!.toString),
           ("IX_CUDA", some "0"), ("AIUR_TRACE_ONLY_LOOKUPS", some "0")] }
       else c
-    let _ ← run legacy "structural-cross-backend-reject" (#[ix, "verify"] ++ oppositeBackendFlags ++ aggrFlags ++
-      #["--aggregate", "--structural-above", "0", "--ixe", tiny, "--ixes", structuralManifest, root])
+    let crossVerifyCtx : Context := { legacy with env := scrubVerifyEnv legacy.env }
+    let crossLog ← run crossVerifyCtx "structural-cross-backend-reject"
+      (#[ix, "verify"] ++ oppositeBackendFlags ++ crossVerifyAggrFlags ++
+        #["--aggregate", "--structural-above", "0", "--ixe", tiny, "--ixes", structuralManifest, root])
       #[] (succeeds := false)
+    if mentions crossLog "verify refused environment variable" then
+      fail "structural-cross-backend-reject failed on environment-variable check instead of backend mismatch"
     -- Exercise the identity-blob half of `formal-aiur-tests pins ROOT` on the
     -- already-proved `IXAGGR2` aggregate root (zero extra proving time).
     if pinned then
@@ -214,8 +260,10 @@ def main (argv : List String) : IO UInt32 := do
     unless mentions pinsText "the root verifies under the pinned identity blob"
         && mentions pinsText "rejected under a forged aggregation entry index" do
       fail "formal-aiur-tests pins did not complete the aggregate root identity-blob checks"
-    let _ ← run c "reject-root-as-claim" (#[ix, "verify"] ++ backendFlags ++ #["--ixe", tiny, "--ixes",
-      structuralManifest, root]) (succeeds := false)
+    let rootAsClaimLog ← run vc "reject-root-as-claim" (#[ix, "verify"] ++ backendFlags ++ verifyIxvmFlags ++
+      #["--ixe", tiny, "--ixes", structuralManifest, root]) (succeeds := false)
+    if mentions rootAsClaimLog "verify refused environment variable" then
+      fail "reject-root-as-claim failed on environment-variable check instead of rejecting the aggregate root"
     let text ← run c "structural-resume" structural cpuEnv
     unless (← rootOf "structural-resume" text) == root do
       fail "the resumed run proved another root"
@@ -230,8 +278,8 @@ def main (argv : List String) : IO UInt32 := do
     let claims := claimLines text
     unless claims.size == 2 do
       fail s!"claims-only: expected two `shard address` lines, found {claims.size}"
-    let _ ← run c "claims-verify" (#[ix, "verify"] ++ backendFlags ++ #["--ixe", tiny, "--ixes", claimsManifest]
-      ++ claims.map (·.2))
+    let _ ← run vc "claims-verify" (#[ix, "verify"] ++ backendFlags ++ verifyIxvmFlags ++
+      #["--ixe", tiny, "--ixes", claimsManifest] ++ claims.map (·.2))
     report.set "claim_proofs" (toJson (claims.map (·.2)))
 
     if pipeline then
@@ -245,8 +293,8 @@ def main (argv : List String) : IO UInt32 := do
         command := command ++ #["--jobs", "2"]
       let cache := #[("AIUR_LANES_CACHE_DIR", some (out / "pipeline-cache").toString)]
       let address ← rootOf "pipeline" (← run c "pipeline" command cache)
-      let _ ← run c "pipeline-verify" (#[ix, "verify"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--ixe", tiny,
-        "--ixes", finalManifest, address])
+      let _ ← run vc "pipeline-verify" (#[ix, "verify"] ++ backendFlags ++ verifyAggrIxvmFlags ++ verifyAggrFlags ++
+        #["--aggregate", "--ixe", tiny, "--ixes", finalManifest, address])
       let text ← run c "pipeline-resume" command cache
       unless (← rootOf "pipeline-resume" text) == address do
         fail "the resumed pipeline proved another root"

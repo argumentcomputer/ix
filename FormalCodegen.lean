@@ -1,5 +1,6 @@
 import Ix.Prover.Compiler
 import Ix.Cli.FormalAiur
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! `formal-codegen DIR [--cuda] [--ixvm-a]`: the step of `lake build ix`
 that writes the generated native executors of the certified IxVM (defaulting to
@@ -16,6 +17,8 @@ private def envEnabled (name : String) : IO Bool :=
   return (← IO.getEnv name) matches some "1" | some "true" | some "yes"
 
 def main (args : List String) : IO UInt32 := do
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   let mut dir? : Option String := none
   let mut cuda := false
   let mut ixvmA ← envEnabled "IX_CODEGEN_IXVM_A"

@@ -261,6 +261,34 @@ for a Lean key check or bypass the key hypotheses of the soundness theorems. Wit
 single process, `fixedCheckedRef` memoizes `(claimLength, key, source)` triples that
 already passed `checkFixed` in this process. -/
 
+/-- The key-only consumer check (`Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck`) run
+when no `.ixa` program source is loaded (`--ixvm-vk`, `--frontend-vk`, `--aggr-vk`): claim length,
+then key bytes. -/
+abbrev FixedKeyOnlyChecker := Nat → ByteArray → Bool
+
+/-- The key-only consumer check installed at startup (`installFixedKeyOnly`). -/
+initialize fixedKeyOnlyCheckerRef : IO.Ref (Option FixedKeyOnlyChecker) ← IO.mkRef none
+
+/-- The `(claimLength, key)` pairs this process has checked via `checkFixedKeyOnly`. -/
+initialize fixedKeyOnlyCheckedRef : IO.Ref (Array (Nat × ByteArray)) ← IO.mkRef #[]
+
+/-- Install the key-only consumer check. -/
+def installFixedKeyOnly (c : FixedKeyOnlyChecker) : IO Unit := fixedKeyOnlyCheckerRef.set (some c)
+
+/-- **Check key-only consumer invariants** (`consumerKeyOnlyCheck`: tensor bounds, claim length,
+absence of unsegmented ROM pulls, and `keyChecksPinnedNoFixed` when `noFixedOk`). Deduplicated
+in memory only; fails closed if no checker is installed or the check returns `false`. -/
+def checkFixedKeyOnly (label : String) (claimLength : Nat) (key : ByteArray) : IO Unit := do
+  let some check ← fixedKeyOnlyCheckerRef.get
+    | throw (IO.userError s!"{label}: this program has no Lean key-only consumer check \
+        (missing Ix.Cli.BatchVerifierLean.install)")
+  if (← fixedKeyOnlyCheckedRef.get).any (fun (n, k) => n == claimLength && k == key) then
+    return
+  unless ← IO.lazyPure fun _ => check claimLength key do
+    throw (IO.userError s!"{label}: the key fails CertiFRI key-only consumer checks \
+      (tensor bounds, claim length {claimLength}, unsegmented-ROM guard, or no-fixed key check)")
+  fixedKeyOnlyCheckedRef.modify (·.push (claimLength, key))
+
 /-- **Check a key** in `Mode.lean` with CertiFRI's bundled key checker, on the fixed traces of
 its program's fixed tables if it has any, the per-key bounds, and the consumer's claim length
 `claimLength` (`Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck`). A pass is recorded for the
@@ -470,6 +498,43 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
       shrunk STARK proofs (inner/intermediate hop trace log-degree caps are not certified \
       in-circuit yet; --{qrom64Flag} currently supports direct non-recursive IXAIUR2 batches \
       only)")
+
+/-- A claim-binding, key-pinning Endpoint 1 transparent outer verifier: outer FRI profile name,
+raw outer verifying-key bytes, raw `Ix.Claim.ser` bytes, and raw outer compact proof payload. -/
+abbrev Ep1ClaimVerifier := String → ByteArray → ByteArray → ByteArray → Bool
+
+/-- The claim-binding 1-hop `compiled-trace-v1` Endpoint 1 verifier this program runs, installed
+at startup (`installOuterClaim1HopVerifier`). -/
+initialize outerClaim1HopVerifierRef : IO.Ref (Option Ep1ClaimVerifier) ← IO.mkRef none
+
+/-- The claim-binding 4-hop `lean-tiling2-v1` Endpoint 1 verifier this program runs, installed
+at startup (`installOuterClaimTiling2Verifier`). -/
+initialize outerClaimTiling2VerifierRef : IO.Ref (Option Ep1ClaimVerifier) ← IO.mkRef none
+
+/-- Install the claim-binding 1-hop `compiled-trace-v1` Endpoint 1 verifier. -/
+def installOuterClaim1HopVerifier (v : Ep1ClaimVerifier) : IO Unit :=
+  outerClaim1HopVerifierRef.set (some v)
+
+/-- Install the claim-binding 4-hop `lean-tiling2-v1` Endpoint 1 verifier. -/
+def installOuterClaimTiling2Verifier (v : Ep1ClaimVerifier) : IO Unit :=
+  outerClaimTiling2VerifierRef.set (some v)
+
+/-- Run the installed claim-binding, key-pinning Endpoint 1 transparent outer verifier in
+`Mode.lean` on `(profile, vkBytes, rawClaimBytes, proofBytes)`, failing closed if none is
+installed or if it returns `false`. Returns immediately outside `Mode.lean` (diagnostic
+`--rust-verifier` mode already prints `rustOnlyNotice`). -/
+def checkOuterEp1Claim (label : String) (tiling2 : Bool) (profile : String)
+    (vkBytes rawClaimBytes proofBytes : ByteArray) : IO Unit := do
+  if (← modeRef.get) != .lean then
+    return
+  let kind := if tiling2 then "4-hop lean-tiling2-v1" else "1-hop compiled-trace-v1"
+  let ref := if tiling2 then outerClaimTiling2VerifierRef else outerClaim1HopVerifierRef
+  let some verify ← ref.get
+    | throw (IO.userError s!"{label}: this program has no Lean claim-binding {kind} \
+        Endpoint 1 outer verifier; use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
+  unless ← IO.lazyPure fun _ => verify profile vkBytes rawClaimBytes proofBytes do
+    throw (IO.userError s!"{label}: verifier disagreement: the Lean claim-binding {kind} \
+      Endpoint 1 verifier (profile {profile}) rejects the outer key, raw claim, and proof")
 
 end Ix.Cli.BatchVerifier
 

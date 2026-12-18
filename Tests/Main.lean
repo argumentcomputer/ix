@@ -88,11 +88,14 @@ import Tests.Ix.ImportIxe
 import Tests.Ix.TruthMinesRecords
 import Tests.Registry
 import Tests.Ix.LeanBatchVerifier
+import Tests.Ix.ClaimPolicyNegative
 import Tests.Ix.KeyCheckCache
 import Tests.Ix.AcceptLedger
 import Tests.Ix.Frontend
 import Ix.Common
 import Ix.Meta
+import Ix.Cli.FormalAiur
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-!
   Main host test runner and registry for `IxTests`.
@@ -116,6 +119,7 @@ def registry : List Entry := [
   .suite "meta-env" .primary Tests.Ix.MetaEnv.suite,
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
+  .suiteIO "claim-policy-negative" .primary Tests.ClaimPolicyNegative.suite,
   .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
   -- the Lean batch verifier `ix verify` decides with, compiled, on the pinned fixtures
   .runner "lean-batch-verifier" .primary Tests.Ix.LeanBatchVerifier.run,
@@ -344,6 +348,7 @@ def required : List (String × String) := [
   ("compression-cli", "ci:cli"),
   ("cli-surface", "ci:cli"),
   ("claim-policy", "primary"),
+  ("claim-policy-negative", "primary"),
   ("margin", "primary"),
   ("claim-policy-cli", "ci:cli"),
   ("margin-cli", "ci:cli"),
@@ -362,5 +367,7 @@ def required : List (String × String) := [
   ("admission-hash-diff-initstd", "ci:nightly"),
   ("exact-sharing-full", "ci:nightly")]
 
-def main (args : List String) : IO UInt32 :=
+def main (args : List String) : IO UInt32 := do
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   Tests.Registry.runScoped "ixtests-registry" .primary true ownedJobs registry required get_env! args

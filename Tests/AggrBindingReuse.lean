@@ -75,18 +75,78 @@ private def storeFile (home : System.FilePath) (hex : String) : System.FilePath 
   home / ".ix" / "store" / (hex.take 2).toString / ((hex.drop 2).take 2).toString /
     ((hex.drop 4).take 2).toString / (hex.drop 6).toString
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
+/-- Translate inherited artifact/mode environment variables for `ix verify` into explicit CLI
+flags without combining `--ixvm-compiled*` and `--aiur-artifact*` or conflicting with
+`--backend ixvm-a`. -/
+private def verifyEnvFlags (ixvmA aggregate : Bool) : IO (Array String) := do
+  let mut flags : Array String := #[]
+  let pairs : Array (String × String) :=
+    if ixvmA then
+      #[("IX_AIUR_ARTIFACT", "--aiur-artifact"),
+        ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest")]
+    else
+      #[("IX_IXVM_COMPILED_ARTIFACT", "--ixvm-compiled"),
+        ("IX_IXVM_COMPILED_PIN", "--ixvm-compiled-pin"),
+        ("IX_IXVM_COMPILED_PIN_DIGEST", "--ixvm-compiled-pin-digest"),
+        ("IX_IXVM_COMPILED_DIGEST", "--ixvm-compiled-digest"),
+        ("IX_IXVM_COMPILED_VK_DIGEST", "--ixvm-compiled-vk-digest")]
+  for (envVar, flag) in pairs do
+    if let some val ← IO.getEnv envVar then
+      if !val.isEmpty then
+        flags := flags ++ #[flag, val]
+  if aggregate then
+    if let some raw ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" then
+      match raw.trimAscii.toString.toLower with
+      | "0" | "false" | "no" => flags := flags ++ #["--aggr-mode", "dynamic"]
+      | "1" | "true" | "yes" => flags := flags ++ #["--aggr-mode", "fixed"]
+      | _ => pure ()
+    for (envVar, flag) in #[("IX_AGGR_ARTIFACT", "--aggr-artifact"),
+        ("IX_AGGR_ARTIFACT_DIGEST", "--aggr-artifact-digest")] do
+      if let some val ← IO.getEnv envVar then
+        if !val.isEmpty then
+          flags := flags ++ #[flag, val]
+  return flags
+
 /-- Run `ix` with `HOME` set to `home`, logging the command, its exit code
     and time, and on failure the end of its output. -/
-private def ix (exe : String) (home : System.FilePath) (args : Array String) :
+private def ix (exe : String) (home : System.FilePath) (args : Array String)
+    (extraEnv : Array (String × Option String) := #[]) :
     IO IO.Process.Output := do
   IO.eprintln s!"[binding-reuse] ix {" ".intercalate args.toList}"
   let started ← IO.monoMsNow
   let out ← IO.Process.output {
-    cmd := "env", args := #[s!"HOME={home}", exe] ++ args, env := lakeSpawnEnv }
+    cmd := "env", args := #[s!"HOME={home}", exe] ++ args, env := lakeSpawnEnv ++ extraEnv }
   IO.eprintln s!"[binding-reuse]   exit {out.exitCode} in {(← IO.monoMsNow) - started} ms"
   if out.exitCode != 0 then
     IO.eprintln s!"{(out.stdout.takeEnd 1500).toString}\n{(out.stderr.takeEnd 1500).toString}"
   pure out
+
+/-- Run `ix verify` with trust-affecting environment variables unset and forwarded as CLI flags. -/
+private def ixVerify (exe : String) (home : System.FilePath) (args : Array String)
+    (ixvmA : Bool := false) (aggregate : Bool := false) : IO IO.Process.Output := do
+  let envFlags ← verifyEnvFlags ixvmA aggregate
+  ix exe home (#["verify"] ++ envFlags ++ args) verifyEnvScrub
 
 /-- One claim set: shard it, prove its shards assuming the binding (one
     execution each, or with `traceShards` as trace-shard batches proven
@@ -113,19 +173,19 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
   if proved.exitCode != 0 || proofs.isEmpty then
     return #[(s!"{label}: ix prove {" ".intercalate proveFlags.toList}", false)]
   let envArgs := #["--ixe", ixe.toString, "--ixes", ixes.toString]
-  let composed ← ix exe home (#["verify"] ++ envArgs ++ proofs.toArray ++
+  let composed ← ixVerify exe home (envArgs ++ proofs.toArray ++
     #["--binding-proof", bindingProof.toString])
-  let unbound ← ix exe home (#["verify"] ++ envArgs ++ proofs.toArray)
+  let unbound ← ixVerify exe home (envArgs ++ proofs.toArray)
   -- a proof of another claim (the first shard's) in the binding proof's place
   let otherClaim := dir / s!"{label}-shard-claim.proof"
   IO.FS.writeBinFile otherClaim (← IO.FS.readBinFile (storeFile home proofs.head!))
-  let wrongClaim ← ix exe home (#["verify"] ++ envArgs ++ proofs.toArray ++
+  let wrongClaim ← ixVerify exe home (envArgs ++ proofs.toArray ++
     #["--binding-proof", otherClaim.toString])
   -- the binding proof with its last byte, in the STARK proof's bytes, changed
   let good ← IO.FS.readBinFile bindingProof
   let corrupt := dir / s!"{label}-corrupt-binding.proof"
   IO.FS.writeBinFile corrupt (good.set! (good.size - 1) (good.get! (good.size - 1) ^^^ 1))
-  let corrupted ← ix exe home (#["verify"] ++ envArgs ++ proofs.toArray ++
+  let corrupted ← ixVerify exe home (envArgs ++ proofs.toArray ++
     #["--binding-proof", corrupt.toString])
   let aggrEnv? ← IO.getEnv "IX_AGGR_ARTIFACT"
   let aggrModeArgs : Array String := match aggrEnv? with
@@ -138,23 +198,29 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
     | none => #[]
   let refused ← ix exe home (#["aggregate"] ++ aggrModeArgs ++ envArgs ++ proofs.toArray ++ #["--no-write"])
   let proven := if traceShards then "proven as trace-shard batches " else ""
+  let notEnvRefusal (out : IO.Process.Output) : Bool :=
+    !out.stderr.contains "verify refused environment variable"
   let refusals := #[
     (s!"{label}: {proofs.length} shard proofs {proven}that assume the binding compose with the binding proof",
       composed.exitCode == 0),
-    (s!"{label}: without the binding proof they do not compose", unbound.exitCode != 0),
+    (s!"{label}: without the binding proof they do not compose",
+      unbound.exitCode != 0 && notEnvRefusal unbound),
     (s!"{label}: with a shard proof in the binding proof's place they do not compose",
-      wrongClaim.exitCode != 0),
-    (s!"{label}: with the binding proof corrupted they do not compose", corrupted.exitCode != 0),
+      wrongClaim.exitCode != 0 && notEnvRefusal wrongClaim),
+    (s!"{label}: with the binding proof corrupted they do not compose",
+      corrupted.exitCode != 0 && notEnvRefusal corrupted),
     (s!"{label}: without the binding proof the aggregate refuses them", refused.exitCode != 0)]
   unless aggregate do return refusals
   let aggregated ← ix exe home (#["aggregate"] ++ aggrModeArgs ++ envArgs ++ proofs.toArray ++
     #["--binding-proof", bindingProof.toString])
   let root := (lines aggregated.stdout).getLast?.getD ""
   let verified ← if aggregated.exitCode == 0 && isAddressHex root then
-      (·.exitCode == 0) <$> ix exe home (#["verify", "--aggregate"] ++ aggrModeArgs ++ #[root] ++ envArgs)
+      (·.exitCode == 0) <$> ixVerify exe home (#["--aggregate"] ++ aggrModeArgs ++ #[root] ++ envArgs) (aggregate := true)
     else pure false
   let crossBackendRejected ← if aggregated.exitCode == 0 && isAddressHex root then
-      (·.exitCode != 0) <$> ix exe home (#["verify", "--aggregate"] ++ aggrModeArgs ++ #["--backend", "ixvm-a", root] ++ envArgs)
+      (fun out => out.exitCode != 0 && notEnvRefusal out) <$>
+        ixVerify exe home (#["--aggregate", "--backend", "ixvm-a"] ++ aggrModeArgs ++ #[root] ++ envArgs)
+          (ixvmA := true) (aggregate := true)
     else pure false
   return refusals ++ #[
     (s!"{label}: the aggregate with the binding proof file succeeds",

@@ -146,9 +146,16 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- first, then a displayed-form scan so `_private`/numeric components
   -- round-trip. Mutually exclusive with `--module`; `--exclude` doesn't
   -- apply (the seed list is already explicit).
+  let hasConsts := (p.flag? "consts").isSome || (p.flag? "consts-file").isSome
   let constsSeeds ← Ix.Cli.ConstsFile.gather p
-  if !constsSeeds.isEmpty && (p.flag? "module").isSome then
+  if hasConsts && (p.flag? "module").isSome then
     p.printError "error: --consts/--consts-file and --module are mutually exclusive"
+    return exitUsage
+  if p.hasFlag "local" && (hasConsts || (p.flag? "module").isSome || !excludeSet.isEmpty) then
+    p.printError "error: --local excludes --consts/--consts-file, --module and --exclude"
+    return exitUsage
+  if hasConsts && constsSeeds.isEmpty then
+    p.printError "error: --consts/--consts-file specified no constant names"
     return exitUsage
   -- With each list, whether it is the whole import environment (the default
   -- scope, as `compile-lean` without `--local`), whose compile publishes every
@@ -156,9 +163,6 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- constants the compile selected (the roots of the word-equation walk).
   let (constList, wholeEnv, roots) ←
     if p.hasFlag "local" then do
-      if !constsSeeds.isEmpty || (p.flag? "module").isSome || !excludeSet.isEmpty then
-        p.printError "error: --local excludes --consts/--consts-file, --module and --exclude"
-        return exitUsage
       let closed := localConstList fe
       IO.println s!"[compile] local: {closed.length} constants (the file's own and their dependencies)"
       let own := leanEnv.constants.toList.filterMap fun (n, _) =>
@@ -291,10 +295,23 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- atomically below.
   let strip (artifact : Ixon.Env) : Ixon.Env := if strictAnon then { artifact with
     named := {}, names := {}, comms := {}, addrToName := {} } else artifact
+  let hasCircuitAttrs :=
+    (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
+  let buildNameToRawAddr (env : Ixon.Env) : Std.HashMap Lean.Name Address :=
+    env.named.fold (init := {}) fun m k named =>
+      m.insert (Ix.SemanticContract.toLeanName k) named.addr
+  let circuitMetaCb (out : Ix.CompileM.CertifiedOut) (_artifact : Ixon.Env) :
+      Except String (Option Ixon.CircuitMeta) :=
+    if hasCircuitAttrs then
+      match Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv
+          (buildNameToRawAddr out.env) (includeNames := !strictAnon) with
+      | .error e => .error s!"circuit metadata export failed: {e}"
+      | .ok cm? => .ok cm?
+    else .ok none
   let (out, finalization) ← match ← Ix.CompileM.compileAndFinalize leanEnv constList workers
       allowPartial log (strip := strip) (prefetch := wholeEnv)
       (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits unfoldings)
-      (limits := settings.limits) with
+      (limits := settings.limits) (circuitMeta := circuitMetaCb) with
     | .ok r => pure r
     | .error e =>
       match ← decline e with
@@ -310,26 +327,15 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     | .done artifact bytes =>
       if out.annotated then
         IO.println "[compile] mode checking: accepted by IxCK.Resource.check (ModeSafe for the reference evaluator only)"
-      let hasCircuitAttrs :=
-        (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
       let nameToRawAddr : Std.HashMap Lean.Name Address :=
         if hasCircuitAttrs || wantCircuitSchedule || wantCircuitGuesses then
-          out.env.named.fold (init := {}) fun m k named =>
-            m.insert (Ix.SemanticContract.toLeanName k) named.addr
+          buildNameToRawAddr out.env
         else {}
-      let finalBytes ← if hasCircuitAttrs then do
-          match Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv nameToRawAddr
-              (includeNames := !strictAnon) with
-          | .error e => throw (IO.userError s!"circuit metadata export failed: {e}")
-          | .ok none => pure bytes
-          | .ok (some cm) =>
-            let embedded ← match Ixon.appendCircuitMetaSection bytes cm with
-              | .ok b => pure b
-              | .error e => throw (IO.userError s!"circuit metadata serialization failed: {e}")
-            IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es), +{embedded.size - bytes.size} B)"
-            pure embedded
-        else pure bytes
-      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) finalBytes
+      if hasCircuitAttrs then
+        if let .ok (some cm) := Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv
+            nameToRawAddr (includeNames := !strictAnon) then
+          IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es))"
+      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) bytes
       let nameToAddr : Std.HashMap Lean.Name String :=
         if wantCircuitSchedule || wantCircuitGuesses then
           nameToRawAddr.fold (init := {}) fun m k addr =>
@@ -359,7 +365,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
           | .error e => throw (IO.userError s!"circuit-guesses export failed: {e}")
         IO.FS.writeFile guessesPath (guessesJson.pretty ++ "\n")
       pure { status with
-        bytes := finalBytes.size.toUInt64
+        bytes := bytes.size.toUInt64
         named := artifact.named.size.toUInt64
         uniqueAnon := artifact.consts.size.toUInt64
         root := rootOf artifact }

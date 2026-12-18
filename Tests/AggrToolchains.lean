@@ -52,17 +52,78 @@ private def isAddressHex (s : String) : Bool :=
 private def lines (s : String) : List String :=
   (s.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
+/-- Translate inherited artifact/mode environment variables for `ix verify` into explicit CLI
+flags without combining `--ixvm-compiled*` and `--aiur-artifact*` or conflicting with
+`--backend ixvm-a`. -/
+private def verifyEnvFlags (ixvmA aggregate : Bool) : IO (Array String) := do
+  let mut flags : Array String := #[]
+  let pairs : Array (String × String) :=
+    if ixvmA then
+      #[("IX_AIUR_ARTIFACT", "--aiur-artifact"),
+        ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest")]
+    else
+      #[("IX_IXVM_COMPILED_ARTIFACT", "--ixvm-compiled"),
+        ("IX_IXVM_COMPILED_PIN", "--ixvm-compiled-pin"),
+        ("IX_IXVM_COMPILED_PIN_DIGEST", "--ixvm-compiled-pin-digest"),
+        ("IX_IXVM_COMPILED_DIGEST", "--ixvm-compiled-digest"),
+        ("IX_IXVM_COMPILED_VK_DIGEST", "--ixvm-compiled-vk-digest")]
+  for (envVar, flag) in pairs do
+    if let some val ← IO.getEnv envVar then
+      if !val.isEmpty then
+        flags := flags ++ #[flag, val]
+  if aggregate then
+    if let some raw ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" then
+      match raw.trimAscii.toString.toLower with
+      | "0" | "false" | "no" => flags := flags ++ #["--aggr-mode", "dynamic"]
+      | "1" | "true" | "yes" => flags := flags ++ #["--aggr-mode", "fixed"]
+      | _ => pure ()
+    for (envVar, flag) in #[("IX_AGGR_ARTIFACT", "--aggr-artifact"),
+        ("IX_AGGR_ARTIFACT_DIGEST", "--aggr-artifact-digest")] do
+      if let some val ← IO.getEnv envVar then
+        if !val.isEmpty then
+          flags := flags ++ #[flag, val]
+  return flags
+
 /-- Run `ix` with `HOME` set to `home`, logging the command, its exit code
     and time, and on failure the end of its output. -/
-private def ix (exe : String) (home : System.FilePath) (args : Array String) :
+private def ix (exe : String) (home : System.FilePath) (args : Array String)
+    (extraEnv : Array (String × Option String) := #[]) :
     IO IO.Process.Output := do
   IO.eprintln s!"[toolchains] ix {" ".intercalate args.toList}"
   let started ← IO.monoMsNow
-  let out ← IO.Process.output { cmd := "env", args := #[s!"HOME={home}", exe] ++ args }
+  let out ← IO.Process.output {
+    cmd := "env", args := #[s!"HOME={home}", exe] ++ args, env := extraEnv }
   IO.eprintln s!"[toolchains]   exit {out.exitCode} in {(← IO.monoMsNow) - started} ms"
   if out.exitCode != 0 then
     IO.eprintln s!"{(out.stdout.takeEnd 2000).toString}\n{(out.stderr.takeEnd 2000).toString}"
   pure out
+
+/-- Run `ix verify` with trust-affecting environment variables unset and forwarded as CLI flags. -/
+private def ixVerify (exe : String) (home : System.FilePath) (args : Array String)
+    (ixvmA : Bool := false) (aggregate : Bool := false) : IO IO.Process.Output := do
+  let envFlags ← verifyEnvFlags ixvmA aggregate
+  ix exe home (#["verify"] ++ envFlags ++ args) verifyEnvScrub
 
 /-- The fixture toolchains, 4.34.1 (ix's own) first. -/
 def versions : List String := ["4.34.1", "4.33.1", "4.29.0", "4.35.0", "4.36.0"]
@@ -105,7 +166,8 @@ private def member (exe : String) (home dir : System.FilePath) (maxRam : Nat) (v
     #["--binding-proof", bindingProof.toString, "--max-ram", toString maxRam, "--jobs", "1"])
   let some root := (lines aggregated.stdout).getLast? | return .error s!"{v}: no root"
   if aggregated.exitCode != 0 || !isAddressHex root then return .error s!"{v}: ix aggregate"
-  let verified ← ix exe home (#["verify", "--aggregate", root, "--allow-custom-binding"] ++ envArgs)
+  let verified ← ixVerify exe home (#["--aggregate", root, "--allow-custom-binding"] ++ envArgs)
+    (aggregate := true)
   if verified.exitCode != 0 then return .error s!"{v}: ix verify --aggregate"
   return .ok root
 
@@ -202,8 +264,8 @@ def run : IO UInt32 := do
     checks := checks.push ("the member roots join into one root",
       joined.exitCode == 0 && isAddressHex root)
     IO.println s!"{joined.stderr}"
-    let verified ← ix exe home #["verify", "--aggregate", root, "--ixc", ixc.toString,
-      "--allow-custom-binding"]
+    let verified ← ixVerify exe home #["--aggregate", root, "--ixc", ixc.toString,
+      "--allow-custom-binding"] (aggregate := true)
     IO.println verified.stdout
     checks := checks.push ("the root verifies against the catalog", verified.exitCode == 0)
     checks := checks.push ("verification prints every member's context",
@@ -215,10 +277,12 @@ def run : IO UInt32 := do
     let assembledPartial ← ix exe home (#["catalog", "assemble", "--out", partialCatalog.toString] ++
       (partialLabels.map fun l => (dir / s!"{l}.ixe").toString).toArray ++
       #["--labels", ",".intercalate partialLabels])
-    let refusedVerify ← ix exe home
-      #["verify", "--aggregate", root, "--ixc", partialCatalog.toString, "--allow-custom-binding"]
+    let refusedVerify ← ixVerify exe home
+      #["--aggregate", root, "--ixc", partialCatalog.toString, "--allow-custom-binding"]
+      (aggregate := true)
     checks := checks.push ("a catalog without a member does not verify the root",
-      assembledPartial.exitCode == 0 && refusedVerify.exitCode != 0)
+      assembledPartial.exitCode == 0 && refusedVerify.exitCode != 0 &&
+        !refusedVerify.stderr.contains "verify refused environment variable")
     let refusedJoin ← ix exe home (#["aggregate", "--ixc", ixc.toString] ++ roots.pop ++
       #["--max-ram", toString maxRam])
     checks := checks.push ("the join refuses a catalog with a member root missing",

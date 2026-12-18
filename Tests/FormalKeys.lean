@@ -3,6 +3,7 @@ import Ix.Cli.FormalAiur
 import Ix.Cli.FormalKeys
 import Ix.Cli.FormalAggregate
 import Ix.Cli.StarkShrinker
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! `formal-keys`: the pin file (`tools/formal-aiur.keys`) of the checkout's
 certified IxVM-A (`ixvm-a`), recursive verifier (`verifier`), and aggregation
@@ -55,6 +56,8 @@ where
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   if let ["--check-tiling2", outerDir] := args then
     let dir := System.FilePath.mk outerDir
     let manifestPath := dir / "manifest.json"

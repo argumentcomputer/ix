@@ -658,11 +658,17 @@ def runLive : IO UInt32 := do
       IO.FS.createDirAll home
       let ixePath := dir / "tiny.ixe"
       IO.FS.writeBinFile ixePath ixeBytes
+      let verifyEnvScrub : Array (String × Option String) :=
+        FormalAiur.verifyForbiddenEnvVars.map fun (k, _) => (k, (none : Option String))
       let runIx (args : Array String) : IO (UInt32 × String) := do
+        let isVerify := args[0]? == some "verify" ||
+          (args[0]? == some "legacy" && args[1]? == some "verify") ||
+          (args[0]? == some "dev" && args[1]? == some "verify")
+        let baseEnv : Array (String × Option String) := #[("HOME", some home.toString)]
         let out ← IO.Process.output {
           cmd := ix.toString
           args
-          env := #[("HOME", some home.toString)]
+          env := if isVerify then baseEnv ++ verifyEnvScrub else baseEnv
         }
         pure (out.exitCode, out.stdout ++ out.stderr)
       -- 1. Generate a real production Protocol v6 IxVM proof

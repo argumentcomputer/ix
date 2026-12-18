@@ -1736,11 +1736,9 @@ def pinnedLiteralSupportTests : IO Spec := do
     | .error _ => false
   let verifyFlagOk := parseOk verifyCmd ["--allow-custom-literal-support", toString (addr "p")]
   let compressFlagOk := parseOk compressCmd ["--allow-custom-literal-support", toString (addr "p")]
-  -- 6. L1: `--allow-custom-binding` alongside `--binding-proof` bypasses host-side pinned
-  --    literal-support and trust-anchor checks, so `ClaimPolicy.admit` must warn on stderr and
-  --    withhold `bindingEffective` / `--require-theorem` status, while a custom role table that
-  --    keeps all committed pinned roles intact succeeds under `--require-theorem` without
-  --    `--allow-custom-binding`.
+  -- 6. `--allow-custom-binding` never bypasses pinned literal-support / trust-anchor checks
+  --    (`checkPinnedLiteralRolesPure`), while a custom role table that keeps all committed
+  --    pinned roles intact is admitted with `--binding-proof` without `--allow-custom-binding`.
   let parseVerifyL1 (args : List String) : IO Cli.Parsed := do
     match verifyCmd.parse args with
     | .ok (_, p) => pure p
@@ -1748,29 +1746,17 @@ def pinnedLiteralSupportTests : IO Spec := do
   let hasSub (hay needle : String) : Bool := (hay.splitOn needle).length > 1
   let savedMode ← Ix.Cli.BatchVerifier.modeRef.get
   Ix.Cli.BatchVerifier.modeRef.set .lean
-  let (l1ReqRefused, l1Downgraded, l1PositiveOk) ← try
-    let pBypassReq ← parseVerifyL1 ["--allow-custom-binding", "--require-theorem", toString (addr "p")]
-    let (w1, r1) ← IO.FS.withIsolatedStreams
-      (admit pBypassReq movedClaim (bindingProof := some movedAddr) (envs := pure [movedEnv])
-        (route := .direct)).toBaseIO
-    let reqRefused := match r1 with
-      | .error e =>
-        hasSub (toString e) "--require-theorem requires a proved soundness theorem" &&
-        hasSub w1 "--allow-custom-binding bypassed host-side pinned literal-support"
-      | .ok _ => false
+  let (l1MovedRefused, l1ReqRefused, l1PositiveOk) ← try
     let pBypass ← parseVerifyL1 ["--allow-custom-binding", toString (addr "p")]
-    let (w2, r2) ← IO.FS.withIsolatedStreams
+    let (_, rMoved) ← IO.FS.withIsolatedStreams
       (admit pBypass movedClaim (bindingProof := some movedAddr) (envs := pure [movedEnv])
         (route := .direct)).toBaseIO
-    let downgraded := match r2 with
-      | .ok stmt =>
-        hasSub w2 "--allow-custom-binding bypassed host-side pinned literal-support" &&
-        hasSub stmt "theorem: none" &&
-        !hasSub stmt "established by the binding proof verified with it"
-      | .error _ => false
+    let movedBlocked := match rMoved with
+      | .error e => hasSub (toString e) "moves a pinned literal-support role"
+      | .ok _ => false
     -- Positive control: custom role table changing a non-pinned role (`.natAdd`) keeps all
-    -- `Role.pinnedToReference` roles pinned; `--binding-proof` + `--require-theorem` (without
-    -- `--allow-custom-binding`) discharges `bindingEffective` with no bypass warning.
+    -- `Role.pinnedToReference` roles pinned; `--binding-proof` admits it cleanly, while
+    -- `--require-theorem` still refuses `.direct` (circuitComposed does not link STARK acceptance).
     let pinnedOkBound := defaultTbl.bound.map fun (r, a) =>
       if r == .natAdd then (r, addr "custom-nat-add") else (r, a)
     let pinnedOkBytes := ({ defaultTbl with bound := pinnedOkBound } : Ix.Kernel.RoleTable).toBytes
@@ -1778,17 +1764,22 @@ def pinnedLiteralSupportTests : IO Spec := do
     let pinnedOkEnv : Ixon.Env := { roleBinding := some { address := pinnedOkAddr, bytes := pinnedOkBytes } }
     let pinnedOkClaim : Ix.Claim := .checkEnv { spec, binding := pinnedOkAddr, axioms := none } (addr "root") none
     let pCleanReq ← parseVerifyL1 ["--require-theorem", toString (addr "p")]
-    let (w3, r3) ← IO.FS.withIsolatedStreams
+    let (_, rReq) ← IO.FS.withIsolatedStreams
       (admit pCleanReq pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
         (route := .direct)).toBaseIO
-    let positiveOk := match r3 with
+    let reqRefused := match rReq with
+      | .error e => hasSub (toString e) "--require-theorem requires a proved soundness theorem"
+      | .ok _ => false
+    let pClean ← parseVerifyL1 [toString (addr "p")]
+    let (_, rClean) ← IO.FS.withIsolatedStreams
+      (admit pClean pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
+        (route := .direct)).toBaseIO
+    let positiveOk := match rClean with
       | .ok stmt =>
         pinnedOkAddr != defaultTable &&
-        !hasSub w3 "--allow-custom-binding bypassed" &&
-        !hasSub stmt "theorem: none" &&
         hasSub stmt "established by the binding proof verified with it"
       | .error _ => false
-    pure (reqRefused, downgraded, positiveOk)
+    pure (movedBlocked, reqRefused, positiveOk)
   finally
     Ix.Cli.BatchVerifier.modeRef.set savedMode
   return do
@@ -1798,9 +1789,9 @@ def pinnedLiteralSupportTests : IO Spec := do
     itBool "IX-7: moved True trust-anchor role still refused even with --allow-custom-literal-support" trustAnchorRefused
     itBool "IX-7: non-default accept statement names default table and unestablished reason" stmtUnest
     itBool "IX-7: verify and compress accept --allow-custom-literal-support" (verifyFlagOk && compressFlagOk)
-    itBool "L1: --allow-custom-binding with --binding-proof warns and refuses --require-theorem" l1ReqRefused
-    itBool "L1: --allow-custom-binding with --binding-proof warns and withholds theorem attribution" l1Downgraded
-    itBool "L1: custom role table preserving pinned roles with --binding-proof passes --require-theorem without warning" l1PositiveOk
+    itBool "L1: --allow-custom-binding with --binding-proof still refuses moved pinned literal-support role" l1MovedRefused
+    itBool "L1: --require-theorem refuses .direct while STARK acceptance is unlinked to circuitComposed" l1ReqRefused
+    itBool "L1: custom role table preserving pinned roles with --binding-proof admits cleanly" l1PositiveOk
 
 def elabPolicyTests : Spec :=
   let ec : Ixon.ElabClaim := {

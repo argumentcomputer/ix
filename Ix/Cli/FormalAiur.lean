@@ -9,6 +9,7 @@ public import Ix.Cli.ShardProofIndex
 public import Ix.Cli.Compression
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.ClaimPolicy
+public import Ix.Cli.PartitionVerdict
 public import Ix.Aiur.Artifact
 public import Ix.Aiur.Statistics
 public import Ix.Aiur.Invocation
@@ -1006,6 +1007,81 @@ no explicit CLI override flags. -/
 def hasExplicitCustomIxvm (p : Cli.Parsed) : IO Bool :=
   hasExplicitCustomIxvmWith p
 
+/-- Diagnostic error message for a trust-affecting environment variable rejected on a
+release verification path. -/
+private def forbiddenVerifyEnvMessage (name flagHint : String) : String :=
+  s!"verify refused environment variable {name}: trust-affecting environment overrides are \
+    forbidden on release verification paths (pass {flagHint} explicitly instead)"
+
+/-- Fail closed if any `(envVar, flagHint)` pair in `vars` is set to a non-empty value. -/
+private def rejectEnvVarList (vars : Array (String × String)) : IO Unit := do
+  for (name, flagHint) in vars do
+    if ((← IO.getEnv name).filter (!·.isEmpty)).isSome then
+      throw (IO.userError (forbiddenVerifyEnvMessage name flagHint))
+
+/-- Trust-affecting IxVM, aggregation, and verifier environment variables forbidden on
+release verification paths, paired with their explicit CLI flag replacements. -/
+def verifyForbiddenIxvmEnvVars : Array (String × String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", "--ixvm-compiled"),
+  ("IX_IXVM_COMPILED_PIN", "--ixvm-compiled-pin"),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", "--ixvm-compiled-pin-digest"),
+  ("IX_IXVM_COMPILED_DIGEST", "--ixvm-compiled-digest"),
+  ("IX_IXVM_COMPILED_VK_DIGEST", "--ixvm-compiled-vk-digest"),
+  ("IX_AIUR_ARTIFACT", "--aiur-artifact"),
+  ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest"),
+  ("IX_AGGR_ARTIFACT", "--aggr-artifact"),
+  ("IX_AGGR_ARTIFACT_DIGEST", "--aggr-artifact-digest"),
+  ("IX_AGGR_FIXED_IXVM_VK", "--aggr-mode"),
+  ("IX_VERIFIER_ARTIFACT", "--verifier-artifact"),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", "--verifier-artifact-digest")
+]
+
+/-- Trust-affecting frontend circuit environment variables forbidden on release verification
+paths, paired with their explicit CLI flag replacement. -/
+def verifyForbiddenFrontendEnvVars : Array (String × String) := #[
+  ("IX_FRONTEND_PARSE_ARTIFACT", "--frontend-artifact"),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", "--frontend-artifact"),
+  ("IX_FRONTEND_ELAB_ARTIFACT", "--frontend-artifact"),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", "--frontend-artifact")
+]
+
+/-- All trust-affecting environment variables forbidden on release verification paths. -/
+def verifyForbiddenEnvVars : Array (String × String) :=
+  verifyForbiddenIxvmEnvVars ++ verifyForbiddenFrontendEnvVars
+
+/-- Whether an explicit CLI custom IxVM artifact or verifying-key flag was supplied
+(`--ixvm-compiled`, `--aiur-artifact`, or `--ixvm-vk`), ignoring environment variables. -/
+def hasExplicitCliCustomIxvm (p : Cli.Parsed) : Bool :=
+  p.hasFlag "ixvm-compiled" || p.hasFlag "aiur-artifact" || p.hasFlag "ixvm-vk"
+
+/-- Whether an explicit CLI custom frontend artifact or verifying-key flag was supplied
+(`--frontend-artifact` or `--frontend-vk`), ignoring environment variables. -/
+def hasExplicitCliCustomFrontend (p : Cli.Parsed) : Bool :=
+  p.hasFlag "frontend-artifact" || p.hasFlag "frontend-vk"
+
+/-- Whether IxVM/aggregation/verifier environment overrides are permitted during
+verification: only when `--dev-keys` is explicitly paired with a custom CLI IxVM flag
+(`hasExplicitCliCustomIxvm`), and never under `--backend ixvm-a` (which does not support
+`--dev-keys`). Bare `--dev-keys` and release verification paths return `false`. -/
+def verifyAllowsIxvmEnvOverrides (p : Cli.Parsed) : Bool :=
+  p.hasFlag "dev-keys" && !ixvmASelected p && hasExplicitCliCustomIxvm p
+
+/-- Whether frontend artifact environment overrides are permitted during verification: only
+when `--dev-keys` is explicitly paired with a custom CLI frontend flag
+(`hasExplicitCliCustomFrontend`). Bare `--dev-keys` and release verification paths return
+`false`. -/
+def verifyAllowsFrontendEnvOverrides (p : Cli.Parsed) : Bool :=
+  p.hasFlag "dev-keys" && hasExplicitCliCustomFrontend p
+
+/-- Fail closed if any trust-affecting environment variable in `verifyForbiddenEnvVars` is
+set on a release verification path (unless the corresponding scoped `--dev-keys` override is
+active with an explicit custom CLI artifact/key flag). -/
+def rejectVerifyEnvVars (p : Cli.Parsed) : IO Unit := do
+  unless verifyAllowsIxvmEnvOverrides p do
+    rejectEnvVarList verifyForbiddenIxvmEnvVars
+  unless verifyAllowsFrontendEnvOverrides p do
+    rejectEnvVarList verifyForbiddenFrontendEnvVars
+
 /-- Effective `--dev-keys` allowance for IxVM identity pinning: `true` only when
 `--dev-keys` is paired with an explicit custom IxVM artifact or verifying key
 (`hasExplicitCustomIxvm`), so bare `--dev-keys` can never bypass the committed
@@ -1541,7 +1617,16 @@ def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : I
   else
     pure none
 
-/-- The fixed verifier skips the dynamic MEMSEG policy check because its key
+/-- The Lean fixed-IxVM verifying-key admissibility check
+(`Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible`), installed at startup so
+`checkFixedIxvmKeyAdmissible` fails closed when absent. -/
+initialize fixedIxvmKeyAdmissibleRef : IO.Ref (Option (ByteArray → Bool)) ← IO.mkRef none
+
+/-- Install the Lean fixed-IxVM verifying-key admissibility check. -/
+def installFixedIxvmKeyAdmissible (f : ByteArray → Bool) : IO Unit :=
+  fixedIxvmKeyAdmissibleRef.set (some f)
+
+/-- The fixed verifier skips the dynamic MEMSEG and unsegmented-ROM policy checks because its key
 is constant. Apply the same predicate before resolving or exporting that key,
 including the cache-hit path used by `formal-keys --with-aggr-c`. -/
 def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
@@ -1549,13 +1634,27 @@ def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
   if Ix.Cert.MultiStark.StarkKey.systemHasForbiddenMemseg sys then
     throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
 
+/-- Enforce fixed-`kind = 0` `IxVM` verifying-key admissibility before resolving, exporting, or
+loading a fixed-IxVM aggregation artifact: runs `checkFixedIxvmMemseg` and then the installed Lean
+check (`Pinned.keyOk && !Pinned.keyHasUnsegmentedRom`), failing closed if no check is installed or
+if the check returns `false`. -/
+def checkFixedIxvmKeyAdmissible (ixvmKey : ByteArray) : IO Unit := do
+  IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
+  let some check ← fixedIxvmKeyAdmissibleRef.get
+    | throw (IO.userError "the Lean fixed-IxVM key admissibility check is not installed \
+        (call Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible or \
+        Ix.Cli.BatchVerifierLean.install)")
+  unless ← IO.lazyPure fun _ => check ixvmKey do
+    throw (IO.userError "fixed IxVM verifying key failed the Lean admissibility check \
+      (Pinned.keyOk && !Pinned.keyHasUnsegmentedRom)")
+
 /-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
 `ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin, when
 `allowExternalOverride = true`) or compiled and cached under `.lake/aiur` via
 `MultiStark.FixedIxvmKey`. -/
 def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
     (allowExternalOverride : Bool := true) : IO String := do
-  IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
+  checkFixedIxvmKeyAdmissible ixvmKey
   if allowExternalOverride then
     if let some path ← fixedIxvmExternalArtifactPath? p then
       return path
@@ -2029,6 +2128,7 @@ def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.P
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
   unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
     throw (IO.userError "not a formal Aiur proof")
+  BatchVerifier.checkFixedKeyOnly "the verifying key" BatchVerifier.ixvmClaimLength vkBytes
   BatchVerifier.checkProduction s!"IxVM proof of claim {digest}" vkBytes
     (ixvmClaimsBytes entryIndex wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size)
@@ -2691,6 +2791,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     return 1
   let assumeBinding := bindingProof?.isSome
   let mut expected : Array Ix.Claim := #[]
+  let mut entries : Array PartitionVerdict.ShardClaimEntry := #[]
+  let mut expectedEnv? : Option Ixon.Env := none
   let mut envCtx? : Option Ix.ClaimContext := none
   -- the environment whose records the kernel's admission of a claim's table reads
   let mut tableEnvs : List Ixon.Env := []
@@ -2699,19 +2801,28 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile ixe))
     let env ← IO.ofExcept (withDefaultRoleBinding parts.env)
     let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env assumeBinding)
+    expectedEnv? := some env
     envCtx? := some ctx
     tableEnvs := [env]
     let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile manifest))
     if !(← Ix.Shard.shardsCover env view.shards) then return 1
+    let mkEntry (ps : Aggr.Reference.PreparedShard) : PartitionVerdict.ShardClaimEntry := {
+      claim := ps.claim
+      ctx := ps.statement.ctx
+      owned := (Aggr.treeLeaves ps.statement.subjects).toArray
+      asm := ((ps.statement.assumptions.map Aggr.treeLeaves).getD []).toArray
+    }
     match shard with
     | some k =>
       let some blocks := view.shards[k]? | throw (IO.userError "shard index out of range")
       let prepared ← IO.ofExcept (Aggr.Reference.prepareShards env #[blocks] #[] assumeBinding)
       expected := prepared.map (·.claim)
+      entries := prepared.map mkEntry
     | none =>
       let (view, _) ← IO.ofExcept (view.pruneEmpty env)
       let prepared ← IO.ofExcept (Aggr.Reference.prepareShards env view.shards #[] assumeBinding)
       expected := prepared.map (·.claim)
+      entries := prepared.map mkEntry
   | none, none =>
     if shard.isSome || p.hasFlag "record" then
       throw (IO.userError "--shard/--record requires --ixe and --ixes")
@@ -2770,9 +2881,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       return 1
     IO.println s!"ok: binding proof {bPath} verifies claim \
       {Address.blake3 (Ix.Claim.ser bWrapper.claim)}"
-    IO.println (← IO.ofExcept (ClaimPolicy.statement bWrapper.claim (route := directRoute)))
+    let mode ← BatchVerifier.modeRef.get
+    IO.println (← IO.ofExcept (ClaimPolicy.statement bWrapper.claim (route := directRoute)
+      (verifierMode := mode)))
+  let deferOutput := !expected.isEmpty && shard.isNone
   let mut result : UInt32 := 0
   let mut covered : Array Ix.Claim := #[]
+  let mut submitted : Array PartitionVerdict.SubmittedShardProof := #[]
   let mut bufferedOk : Array (String × String × Option (Address × Address)) := #[]
   for hex in proofs do
     try
@@ -2841,14 +2956,30 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
           else
             pure (.compressed (devKeysOuter := false))
         else pure directRoute
-      let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
-        (assumptionsDischarged := !expected.isEmpty && shard.isNone) (envs := pure tableEnvs)
-        (route := effectiveRoute)
+      let admitCtx ← ClaimPolicy.buildAdmitCtx p wrapper.claim
+        (bindingProof := effectiveBindingTable?) (assumptionsDischarged := deferOutput)
+        (envs := pure tableEnvs) (route := effectiveRoute)
+      let adm ← IO.ofExcept (ClaimPolicy.admitPure admitCtx)
+      for w in adm.warnings do
+        IO.eprintln w
+      let statement := adm.statement
       let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
       if StarkShrinker.isShrunk wrapper.proof then
+        if deferOutput && expected.size > 1 then
+          throw (IO.userError "shrunk IXSTARK6 proofs cannot be verified together in a \
+            multi-shard --ixe --ixes partition check; verify shrunk proofs individually \
+            (with --shard) or via --aggregate")
         let rc ← verifyShrunk addr wrapper statement
         if rc != 0 then result := 1
-        else covered := covered.push wrapper.claim
+        else
+          covered := covered.push wrapper.claim
+          submitted := submitted.push {
+            claim := wrapper.claim
+            isShrunk := true
+            isCompressed := false
+            verified := true
+            admitCtx
+          }
       else if Compression.isCompressed wrapper.proof then
         Compression.refuse addr wrapper.proof
       else
@@ -2861,6 +2992,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
             pure (system, key)
         verifyOne system wrapper
         covered := covered.push wrapper.claim
+        submitted := submitted.push {
+          claim := wrapper.claim
+          isShrunk := false
+          isCompressed := false
+          verified := true
+          admitCtx
+        }
         let recEntry? := if p.hasFlag "record" then some (digest, addr) else none
         bufferedOk := bufferedOk.push (s!"ok: proof {addr} verifies claim {digest}", statement, recEntry?)
     catch e => IO.eprintln s!"{hex}: {e}"; result := 1
@@ -2871,6 +3009,25 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   if result != 0 then
     IO.eprintln "FAILED: verification failed; no claim established"
     return result
+  if !expected.isEmpty then
+    if deferOutput then
+      match expectedEnv?, envCtx? with
+      | some env, some ctx =>
+        if let .error msg := PartitionVerdict.checkPartitionCoveragePure env ctx entries submitted
+            bindingTable? then
+          IO.eprintln msg
+          IO.eprintln "FAILED: verification failed; no claim established"
+          return 1
+      | _, _ =>
+        IO.eprintln "internal: missing decoded environment for partition coverage verdict"
+        IO.eprintln "FAILED: verification failed; no claim established"
+        return 1
+    else
+      if let .error msg := PartitionVerdict.checkPartitionProofSetPure expected submitted
+          (isFullPartition := false) (bindingTable? := bindingTable?) then
+        IO.eprintln msg
+        IO.eprintln "FAILED: verification failed; no claim established"
+        return 1
   for (okLine, stmt, recEntry?) in bufferedOk do
     if let some (digest, addr) := recEntry? then
       ShardProofIndex.writeAddress (← shardIndex) digest addr
@@ -3073,6 +3230,7 @@ def verify (p : Cli.Parsed)
     (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none) :
     IO UInt32 := do
   rejectIxvmACompiledConflict p
+  rejectVerifyEnvVars p
   if compiledIxvmSelected p && productionSelected p .ixvm then
     -- pure-Lean production path for default compiled IxVM (`--ixvm-vk`, zero-flag or explicit pin)
     let (key, index, channel, certified, rowCap?) ← loadCompiledIxvmVk p
@@ -3334,6 +3492,7 @@ def selectFrontendKindForElab (p : Cli.Parsed) (ec : Ixon.ElabClaim) :
 circuit (pure-Lean zero-FFI via `--frontend-vk`, or loaded `.ixa` via `--frontend-artifact` /
 `IX_FRONTEND_*_ARTIFACT`). Returns `(programName, certified)`. -/
 def verifyElabProofWrapper (p : Cli.Parsed) (wrapper : Ixon.Proof) : IO (String × Bool) := do
+  rejectVerifyEnvVars p
   let .elab ec := wrapper.claim
     | throw (IO.userError s!"expected an ElabClaim proof, got {wrapper.claim}")
   let kind ← selectFrontendKindForElab p ec

@@ -5,6 +5,7 @@ public import Ix.Cli.StarkShrinker
 public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
 public import Ix.Aggr.Verification
+public import Ix.Aggr.Coverage
 
 /-! The formal recursive verifier's identity, its trusted acceptance check
 (`verify`, `accept`), and the commands that prove on the aggregate
@@ -323,6 +324,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
       let registry ← FormalProver.Registry.new
       if fixed then
+        FormalAiur.checkFixedIxvmKeyAdmissible ixvmKey
         let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
           | some aggrPath => do
             let s ← Selected.load registry aggrPath
@@ -384,6 +386,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       "compiled IxVM aggregate verification requires --ixvm-compiled <ARTIFACT.ixa> \
        (or --ixvm-vk <VK> on the pure-Lean zero-FFI path)" (allowAutoBuild := false)
     if fixed then
+      FormalAiur.checkFixedIxvmKeyAdmissible c.identity.key
       let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
         | some aggrPath => do
           let s ← Selected.load registry aggrPath
@@ -688,7 +691,12 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
         outClaimBytes raw)
     BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
       ctx.aggr.key system.fixedSource
+    if (← BatchVerifier.modeRef.get) == .lean then
+      BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+        ctx.aggr.key
   | none =>
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+      ctx.aggr.key
     BatchVerifier.checkProduction label ctx.aggr.key statement raw
       (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
         outClaimBytes raw)
@@ -1267,6 +1275,7 @@ Lean mode) CertiFRI's strict Lean outer verifier, key checker, and claim binding
 def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     (proofBytes outClaimBytes : ByteArray) (statement : String)
     (vctx? : Option VerifyContext := none) : IO UInt32 := do
+  FormalAiur.rejectVerifyEnvVars p
   match StarkShrinker.envelopeVersion proofBytes with
     | some 3 => pure ()
     | some 2 =>
@@ -1295,11 +1304,11 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
   let devKeys := p.hasFlag "dev-keys"
   let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
   let expectedClaim := (Address.blake3 stmtBytes).hash
-  let (raw, tiling2Meta?, outerVkBytes?) ← match lowering with
+  let (raw, tiling2Meta?, outerVkBytes?, usedBundledTiling2) ← match lowering with
     | .leanTiling2V1 => do
       let outerVkInput? := (p.flag? "outer-vk").map (·.as! String)
       let outerMetaInput? := (p.flag? "outer-meta").map (·.as! String)
-      let (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest) ←
+      let (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest, usedBundled) ←
         match outerVkInput?, outerMetaInput? with
         | some outerVkInput, some outerMetaInput => do
           let (outerVkBytes, storeVkAddr?) ← readOuterInputBytes outerVkInput
@@ -1311,7 +1320,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
             checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
               metaBytes storeMetaAddr? ((p.flag? "outer-meta-digest").map (·.as! String))
               (devKeys && expectedOuterVkDigest.isEmpty)
-          pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest)
+          pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest, false)
         | some _, none =>
           throw (IO.userError s!"shrunk STARK proof {label} uses lean-tiling2-v1 lowering ({hops}-hop); \
             pass --outer-meta <META.json> alongside --outer-vk <VK>")
@@ -1343,7 +1352,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           let expectedOuterMetaDigest ← IO.ofExcept <|
             checkOuterInputPin s!"shrunk STARK proof {label}" "outer-meta" "outer-meta-digest"
               metaBytes none (some (toString bundled.metaDigest)) false
-          pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest)
+          pure (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest, true)
       let some metaJson := String.fromUTF8? metaBytes
         | throw (IO.userError s!"shrunk STARK proof {label}: --outer-meta is not valid UTF-8")
       let tiling2Meta ← IO.ofExcept (StarkShrinker.parseTiling2PinnedMeta metaJson)
@@ -1354,7 +1363,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       let raw ← StarkShrinker.verifyAiurTiling2PinnedInputsRaw outerVkBytes expectedOuterVkDigest
         metaJson expectedOuterMetaDigest proofBytes expectedInnerVk expectedClaim
         StarkShrinker.pinText devKeys
-      pure (raw, some tiling2Meta, some outerVkBytes)
+      pure (raw, some tiling2Meta, some outerVkBytes, usedBundled)
     | .compiledTraceV1 | .leanWideV1 => do
       for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
         if p.hasFlag flag then
@@ -1382,7 +1391,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
             proofBytes expectedInnerVk expectedClaim "" ""
             StarkShrinker.pinText false
-      pure (raw, none, none)
+      pure (raw, none, none, false)
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {label}: malformed outer verifier inputs")
   IO.ofExcept (validateOuterInputs s!"shrunk STARK proof {label}" lowering
@@ -1410,6 +1419,15 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key
     outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta? expectedWideEntry?
+  if !devKeys && !outer.zk && vctx.compiledIxvm && vctx.fixedIxvmVk && !vctx.uncertified then
+    if lowering == .compiledTraceV1 && hops == 1 &&
+        (outer.profile == "compact" || outer.profile == "balanced") then
+      BatchVerifier.checkOuterEp1Claim s!"shrunk STARK proof {label}" false outer.profile
+        outer.key outClaimBytes outer.proof
+    else if usedBundledTiling2 && hops == 4 &&
+        (outer.profile == "compact-lb5" || outer.profile == "balanced-lb5") then
+      BatchVerifier.checkOuterEp1Claim s!"shrunk STARK proof {label}" true outer.profile
+        outer.key outClaimBytes outer.proof
   if outer.zk then
     IO.eprintln BatchVerifier.zkInProgressNotice
   IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
@@ -1430,16 +1448,35 @@ def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (ctx? : Option Context := none) : IO UInt32 :=
   verifyShrunkProofWith p addr wrapper statement (ctx?.map VerifyContext.ofContext)
 
-/-- Recompute the optional expected root claim (and table-admission env list)
-from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification. -/
-private def reportAggregateCoverage (covered total : Nat) : IO Unit := do
-  let excluded := total - covered
-  if excluded == 0 then
-    IO.eprintln s!"note: aggregate root covers all {covered} of {total} environment constants"
-  else
-    IO.eprintln s!"note: aggregate root covers {covered} of {total} environment constants \
-      ({excluded} excluded: unsafe, partial, or using inert axioms/sorryAx)"
+private def formatCoverageError : Aggr.CoverageError → String
+  | .unparsedConst addr => s!"failed to decode environment constant {addr} within load depth"
+  | .emptyCovered => "empty environment"
+  | .manifestShardCountMismatch expected actual =>
+    s!"manifest aggregation tree has {actual} leaf/leaves, expected {expected} shard(s)"
+  | .manifestShardOutOfRange shard numShards =>
+    s!"manifest aggregation tree references shard {shard} (only {numShards} shard(s))"
+  | .manifestDuplicateShard shard =>
+    s!"manifest aggregation tree references shard {shard} more than once"
+  | .manifestMissingShard shard _ =>
+    s!"manifest aggregation tree omits shard {shard}"
+  | .manifestDuplicateBlock block s1 s2 =>
+    s!"manifest lists block {block} in both shard {s1} and shard {s2}"
+  | .manifestUncoveredConst addr block =>
+    s!"manifest does not cover claimable constant {addr} (block {block})"
+  | .manifestEmptyAfterPrune =>
+    "manifest aggregation tree is empty after pruning shards with no claimable constants"
 
+private def printCoverageSummary (s : Aggr.CoverageSummary) : IO Unit :=
+  IO.eprintln s!"note: aggregate root covers {s.coveredCount} of {s.totalConsts} environment \
+    constants ({s.excludedCount} excluded: {s.unsafeCount} unsafe, {s.partialCount} partial, \
+    {s.outsideLogicBlockCount} outside-logic projections, {s.inertSorryAxCount} sorryAx, \
+    {s.compilerTrustRoleCount} compiler-trust, {s.nativeEvalAxiomCount} native-eval, \
+    {s.inertTransitiveCount} transitive inert; {s.userAxiomCount} user axiom(s) in covered)"
+
+/-- Recompute the optional expected root claim (and table-admission env list)
+from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification,
+using the pure total `Aggr.coverage` / `Aggr.coverageWithInert` partitioner
+(`Ix.Cert.Aggr.CoverageProof`). -/
 def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.Env) := do
   match (p.flag? "ixe").map (·.as! String),
       (p.flag? "ixes").map (·.as! String) with
@@ -1448,27 +1485,25 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
   | some path, none => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile path))
     let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify env)
-    let claimable := IxVM.ClaimHarness.claimableConsts env
-    let some subjects := Ix.AssumptionTree.canonical claimable | throw (IO.userError "empty environment")
+    let rep ← IO.ofExcept ((Aggr.coverage env none 0).mapError formatCoverageError)
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
-    let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
-    let covered ← IO.ofExcept (auditAggregateConstantsWith env statement claimable)
-    reportAggregateCoverage covered env.consts.size
-    pure (some statement.claim, [env])
+    printCoverageSummary rep.summary
+    pure (some (.checkEnv envCtx rep.root none), [env])
   | some envPath, some ixesPath => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile envPath))
     let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify env)
     let inert := IxVM.ClaimHarness.inertUsers env
     let (view, _) ← manifestOf env ixesPath (some inert)
     let above := ((p.flag? "structural-above").map (·.as! Nat)).getD defaultStructuralAbove
-    let root ← IO.ofExcept (Reference.expectedFromManifest env view above (inert? := some inert))
-    let claimable := IxVM.ClaimHarness.claimableConstsWithInert env inert
-    let covered ← IO.ofExcept (auditAggregateConstantsWith env root claimable)
-    reportAggregateCoverage covered env.consts.size
-    pure (some root.claim, [env])
+    let rep ← IO.ofExcept
+      ((Aggr.coverageWithInert env inert (some view) above).mapError formatCoverageError)
+    let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
+    printCoverageSummary rep.summary
+    pure (some (.checkEnv envCtx rep.root none), [env])
 
 def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   FormalAiur.rejectIxvmACompiledConflict p
+  FormalAiur.rejectVerifyEnvVars p
   rejectFlags p #["shard", "record"]
   -- Fail closed rather than silently ignoring `--binding-proof`.
   if p.hasFlag "binding-proof" then

@@ -211,7 +211,7 @@ def suite : IO Spec := do
         defaultTable ctx []).toBaseIO with
     | .ok () => pure false
     | .error e => pure (hasSub (toString e) "requires role-table bytes" &&
-        hasSub (toString e) "True / True.intro")
+        hasSub (toString e) "True/True.intro")
 
   -- 8. IXHC v2 default on `ixck check --host-out` / `ixck verify-host`
   let ixhcV2DefaultOk ← do

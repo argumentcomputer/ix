@@ -5,8 +5,12 @@ import Ix.Cert.MultiStark.ConsumerChecks
 import Ix.Cert.MultiStark.ConsumerKeyCheck
 import Ix.Cert.MultiStark.OuterZkCompact
 import Ix.Cert.MultiStark.OuterCompact
+import Ix.Cert.MultiStark.OuterClaimPinned
+import Ix.Cert.MultiStark.OuterClaimTiling2Pinned
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 import Ix.Cli.BatchVerifier
 import Ix.Cli.BatchVerifierOnce
+import Ix.Cli.FormalAiur
 
 /-! # The Lean batch verifier, for the command line
 
@@ -87,6 +91,46 @@ def outerClaimOkWide2HopWithEntry (expectedEntry : Nat)
     | some (hop1Vk, hop1Stmt) =>
       outerClaimOkWideCompatWithEntry expectedEntry claims hop1Vk hop1Stmt
 
+/-- Linear-time length-prefixed frame encoder matching `OuterCompiled.encodeEp1Frame` /
+`OuterCompiled.decodeEp1Frame` (avoiding byte-by-byte copies). -/
+private def fastEp1Frame (vk claim proof : ByteArray) : ByteArray :=
+  let b := Ix.Cert.MultiStark.OuterCompiled.pushU32
+    (ByteArray.emptyWithCapacity (12 + vk.size + claim.size + proof.size)) vk.size ++ vk
+  let b := Ix.Cert.MultiStark.OuterCompiled.pushU32 b claim.size ++ claim
+  Ix.Cert.MultiStark.OuterCompiled.pushU32 b proof.size ++ proof
+
+private def verifyEp1ClaimFrame (verify : ByteArray → Bool)
+    (vkBytes rawClaimBytes proofBytes : ByteArray) : Bool :=
+  vkBytes.size < 0x100000000 && rawClaimBytes.size < 0x100000000 &&
+    proofBytes.size < 0x100000000 &&
+    verify (fastEp1Frame vkBytes rawClaimBytes proofBytes)
+
+/-- Claim-binding, key-pinning 1-hop `compiled-trace-v1` transparent Endpoint 1 verifier
+dispatching `"compact"` and `"balanced"` to `OuterCompiled.verifyEp1Claim*PinnedSpec`. -/
+def verifyEp1Claim1Hop (profile : String) (vkBytes rawClaimBytes proofBytes : ByteArray) : Bool :=
+  match profile with
+  | "compact" =>
+    verifyEp1ClaimFrame Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinnedSpec
+      vkBytes rawClaimBytes proofBytes
+  | "balanced" =>
+    verifyEp1ClaimFrame Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinnedSpec
+      vkBytes rawClaimBytes proofBytes
+  | _ => false
+
+/-- Claim-binding, key-pinning 4-hop `lean-tiling2-v1` transparent Endpoint 1 verifier
+dispatching `"compact-lb5"` and `"balanced-lb5"` to
+`OuterCompiled.verifyEp1ClaimTiling2*PinnedSpec`. -/
+def verifyEp1ClaimTiling2 (profile : String) (vkBytes rawClaimBytes proofBytes : ByteArray) :
+    Bool :=
+  match profile with
+  | "compact-lb5" =>
+    verifyEp1ClaimFrame Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinnedSpec
+      vkBytes rawClaimBytes proofBytes
+  | "balanced-lb5" =>
+    verifyEp1ClaimFrame Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinnedSpec
+      vkBytes rawClaimBytes proofBytes
+  | _ => false
+
 /-- Hand the Lean checks to the command line. -/
 def install : IO Unit := do
   Ix.Cli.StarkShrinker.wideKeyDerivationRef.set (some deriveWideKey)
@@ -95,10 +139,15 @@ def install : IO Unit := do
   Ix.Cli.BatchVerifier.installQrom64
     Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23
   Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck
+  Ix.Cli.BatchVerifier.installFixedKeyOnly Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck
   Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
   Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecks
   Ix.Cli.BatchVerifier.installOuterPinnedKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk
   Ix.Cli.BatchVerifier.installOuterClaimWide outerClaimOkWideCompatWithEntry
   Ix.Cli.BatchVerifier.installOuterClaimTiling2 outerClaimOkTiling2CheckedAdapter
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+  Ix.Cli.BatchVerifier.installOuterClaim1HopVerifier verifyEp1Claim1Hop
+  Ix.Cli.BatchVerifier.installOuterClaimTiling2Verifier verifyEp1ClaimTiling2
 
 end Ix.Cli.BatchVerifierLean

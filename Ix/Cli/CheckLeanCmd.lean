@@ -59,6 +59,9 @@ def DriverError.exitCode : DriverError → UInt32
   | .usage _ => 2 | .infrastructure _ => 1 | .refused .. | .artifact _ => 3
   | .declined _ => Ix.Kernel.Host.exitDeclined
 
+theorem DriverError.exitCode_ne_zero (e : DriverError) : e.exitCode ≠ 0 := by
+  cases e <;> simp only [DriverError.exitCode] <;> decide
+
 def targetError : CheckLeanTargets.Error → DriverError
   | .selector s => .usage s
   | .input n e => .refused n s!"{(readOutcome e).1}: {(readOutcome e).2}"
@@ -444,6 +447,41 @@ while keeping `True` and `True.intro` pinned. -/
 def unpinnedRolesText : String :=
   ", ".intercalate (Role.literalSupportPinned.map roleLabel)
 
+/-- Pure evaluation of `bindingGate`: returns the report/warning lines and the
+gate verdict without performing IO. -/
+def bindingGatePure (c : BindingComparison) (tag : String) (allowCustom : Bool) :
+    Array String × Except DriverError Unit :=
+  let lines := c.lines tag
+  if !c.pinned.isEmpty then
+    if c.literal.isEmpty || allowCustom then
+      (lines, .error (.artifact s!"artifact: refused: the role binding puts pinned trust-anchor \
+roles elsewhere than the default role table: {"; ".intercalate (c.pinned.toList.map (·.describe))}; \
+{trueMeaning}. True and True.intro remain pinned even under --allow-custom-literal-support"))
+    else
+      (lines, .error (.artifact s!"artifact: refused: the role binding puts pinned roles elsewhere \
+than the default role table: {"; ".intercalate ((c.literal ++ c.pinned).toList.map (·.describe))}; \
+{literalMeaning}; {trueMeaning}. Note: --allow-custom-literal-support releases only the \
+literal-support roles ({unpinnedRolesText}) and still refuses moved True or True.intro"))
+  else if allowCustom then
+    let lines := lines.push s!"{tag} WARNING (--allow-custom-literal-support): the kernel's strict admission \
+runs under RolePins.trustAnchors and does not pin the literal-support roles to the default role \
+table's records in this run (checked by type only): {unpinnedRolesText}. True and True.intro \
+remain pinned to the default role table."
+    let lines :=
+      if c.literal.isEmpty then lines
+      else lines.push s!"{tag} WARNING (--allow-custom-literal-support): this binding puts \
+{", ".intercalate (c.literal.toList.map (roleLabel ·.role))} elsewhere than the \
+default role table's records; {literalMeaning}"
+    (lines, .ok ())
+  else if c.literal.isEmpty then
+    (lines, .ok ())
+  else
+    (lines, .error (.artifact s!"artifact: refused: the role binding puts literal-support roles \
+elsewhere than the default role table: {"; ".intercalate (c.literal.toList.map (·.describe))}; \
+{literalMeaning}. Pass --allow-custom-literal-support to check it under this binding (the kernel \
+then runs under RolePins.trustAnchors, leaving {unpinnedRolesText} unpinned while keeping True \
+and True.intro pinned)"))
+
 /-- Print the binding's report lines, and refuse (an `artifact` error, exit 3):
 * unconditionally, a binding that puts `True` or `True.intro` elsewhere than the
   default table's record (even when `allowCustom` is true: `RolePins.trustAnchors`
@@ -455,33 +493,9 @@ the literal-support roles left unpinned and noting that `True` and `True.intro`
 remain pinned. -/
 def bindingGate (c : BindingComparison) (tag : String) (allowCustom : Bool) :
     IO (Except DriverError Unit) := do
-  for line in c.lines tag do IO.println line
-  if !c.pinned.isEmpty then
-    if c.literal.isEmpty || allowCustom then
-      return .error (.artifact s!"artifact: refused: the role binding puts pinned trust-anchor \
-roles elsewhere than the default role table: {"; ".intercalate (c.pinned.toList.map (·.describe))}; \
-{trueMeaning}. True and True.intro remain pinned even under --allow-custom-literal-support")
-    else
-      return .error (.artifact s!"artifact: refused: the role binding puts pinned roles elsewhere \
-than the default role table: {"; ".intercalate ((c.literal ++ c.pinned).toList.map (·.describe))}; \
-{literalMeaning}; {trueMeaning}. Note: --allow-custom-literal-support releases only the \
-literal-support roles ({unpinnedRolesText}) and still refuses moved True or True.intro")
-  if allowCustom then
-    IO.println s!"{tag} WARNING (--allow-custom-literal-support): the kernel's strict admission \
-runs under RolePins.trustAnchors and does not pin the literal-support roles to the default role \
-table's records in this run (checked by type only): {unpinnedRolesText}. True and True.intro \
-remain pinned to the default role table."
-    unless c.literal.isEmpty do
-      IO.println s!"{tag} WARNING (--allow-custom-literal-support): this binding puts \
-{", ".intercalate (c.literal.toList.map (roleLabel ·.role))} elsewhere than the \
-default role table's records; {literalMeaning}"
-    return .ok ()
-  if c.literal.isEmpty then return .ok ()
-  return .error (.artifact s!"artifact: refused: the role binding puts literal-support roles \
-elsewhere than the default role table: {"; ".intercalate (c.literal.toList.map (·.describe))}; \
-{literalMeaning}. Pass --allow-custom-literal-support to check it under this binding (the kernel \
-then runs under RolePins.trustAnchors, leaving {unpinnedRolesText} unpinned while keeping True \
-and True.intro pinned)")
+  let (lines, result) := bindingGatePure c tag allowCustom
+  for line in lines do IO.println line
+  return result
 
 /-- The kernel's pinned-role admission (`Ix.Kernel.Admission.admitPinnedRoles`)
 on a bound input's table under the run's `pins`. The whole-artifact entries run
@@ -735,6 +749,8 @@ def exitUnsupported : UInt32 := 8
 
 /-- A whole admission succeeded with a tier axiom or a main in the tier. -/
 def exitTier : UInt32 := 9
+
+theorem exitTier_ne_zero : exitTier ≠ 0 := by decide
 
 /-- Preserve genuine rejects even when declines were requested. A partial, selected,
 capped, `--allow-declined`, or unbound run cannot exit `0`: exit `0` implies whole-artifact

@@ -234,14 +234,37 @@ public def suite : LSpec.Spec := do
 private def ensure (ok : Bool) (msg : String) : IO Unit :=
   unless ok do throw (IO.userError msg)
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 public def runCli : IO UInt32 := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
   let pid ← IO.Process.getPID
   let dir : System.FilePath := s!"/tmp/ix-margin-cli-{pid}"
   if ← dir.pathExists then IO.FS.removeDirAll dir
   IO.FS.createDirAll dir
-  let env : Array (String × Option String) := #[("HOME", some dir.toString)]
-  let runIx := fun (args : Array String) =>
+  let baseEnv : Array (String × Option String) := #[("HOME", some dir.toString)]
+  let runIx (args : Array String) : IO IO.Process.Output :=
+    let env := if args[0]? == some "margin" ||
+        (args[0]? == some "dev" && args[1]? == some "margin") then baseEnv ++ verifyEnvScrub else baseEnv
     IO.Process.output { cmd := ix.toString, args, env }
   try
     -- 1. Export a 256-constant table via `--leaves`
@@ -265,64 +288,129 @@ public def runCli : IO UInt32 := do
     let raw ← IO.FS.readBinFile proofPath
     ensure (raw.size == 257) s!"expected 257-byte margin proof, got {raw.size} B"
 
-    -- 3. Verify valid binary proof and hex proof against unauthenticated --root / --table (R48/R49):
-    --    inclusion matches, output is relabeled away from `ok:`, and exit code is 6 (exitUnauthenticatedRoot).
+    -- 3. Verify valid binary proof, hex proof, table-only, and --json against unverified root (exit 6)
     let ver ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString target, proofPath.toString]
-    ensure (ver.exitCode == 6 && ver.stdout.contains "inclusion-only (UNAUTHENTICATED ROOT" &&
-        !ver.stdout.contains "ok: verified")
-      s!"margin verify 256 unauthenticated root did not exit 6 / relabel:\n{ver.stdout}\n{ver.stderr}"
+    ensure (ver.exitCode == 6 &&
+        ver.stdout.contains "unauthenticated: margin inclusion matches unverified root" &&
+        !(ver.stdout.contains "ok: verified"))
+      s!"margin verify 256 unexpected result (exit {ver.exitCode}):\n{ver.stdout}\n{ver.stderr}"
     let verHex ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString target, hexOfBytes raw]
-    ensure (verHex.exitCode == 6)
-      s!"margin verify hex unauthenticated root did not exit 6:\n{verHex.stdout}\n{verHex.stderr}"
-    ensure (ver.stderr.contains "UNAUTHENTICATED root") "root-only verification omitted its trust boundary"
+    ensure (verHex.exitCode == 6 &&
+        verHex.stdout.contains "unauthenticated: margin inclusion matches unverified root" &&
+        verHex.stderr.contains "unverified root")
+      s!"margin verify hex unexpected result (exit {verHex.exitCode}):\n{verHex.stdout}\n{verHex.stderr}"
+    ensure (ver.stderr.contains "unverified root") "root-only verification omitted its trust boundary"
     let tableOnly ← runIx #["margin", "verify", "--table", tablePath.toString,
       "--leaf", toString target, proofPath.toString]
-    ensure (tableOnly.exitCode == 6 && tableOnly.stderr.contains "UNAUTHENTICATED root" &&
-        !tableOnly.stdout.contains "ok: verified")
-      "table-only verification omitted its trust boundary or exited 0"
+    ensure (tableOnly.exitCode == 6 &&
+        tableOnly.stdout.contains "unauthenticated: margin inclusion matches unverified root" &&
+        tableOnly.stderr.contains "unverified root")
+      s!"table-only verification unexpected result (exit {tableOnly.exitCode}):\n{tableOnly.stdout}\n{tableOnly.stderr}"
+    let verJson ← runIx #["margin", "verify", "--json", "--root", toString tbl.root,
+      "--leaf", toString target, proofPath.toString]
+    ensure (verJson.exitCode == 6 && verJson.stderr.contains "unverified root")
+      s!"margin verify --json unexpected result (exit {verJson.exitCode}):\n{verJson.stdout}\n{verJson.stderr}"
+    let vj ← IO.ofExcept (Lean.Json.parse verJson.stdout)
+    ensure ((vj.getObjValAs? Bool "ok").toOption == some false &&
+        (vj.getObjValAs? String "status").toOption == some "unauthenticated" &&
+        (vj.getObjValAs? Bool "proofVerified").toOption == some false &&
+        (vj.getObjValAs? Bool "inclusionMatched").toOption == some true)
+      s!"unexpected margin verify --json payload: {verJson.stdout}"
 
     -- The wrapper and inclusion agree on the genuine root. An invalid
-    -- backing proof must still fail on BOTH `margin verify --proof` (R50) AND `margin export --proof` (R51).
+    -- backing proof must still fail (exit 1), even with a matching table or root,
+    -- and `margin export --proof` must exit 1 without creating `--out`.
     let spec ← IO.ofExcept Ix.SpecDigest.specDigest
     let binding ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
     let backing := dir / "backing.bin"
-    let badExportOut := dir / "bad-export.json"
+    let badExportOut := dir / "bad-export-out.json"
+    let leaves256Csv := ",".intercalate leaves256.toList
     let claim : Ix.Claim := .checkEnv { spec, binding, axioms := none } tbl.root none
-    for magic in #["IXAGGR2\x00", "IXSTARK6\x00", "IXAIUR2\x00"] do
+    for (tag, magic) in #[("IXAGGR2", "IXAGGR2\x00"), ("IXSTARK6", "IXSTARK6\x00"), ("IXAIUR2", "IXAIUR2\x00")] do
       let wrapper : Ixon.Proof := { claim, proof := magic.toUTF8 }
       IO.FS.writeBinFile backing (Ixon.Proof.ser wrapper)
-      let badExp ← runIx #["margin", "export", "--leaves", ",".intercalate leaves256.toList,
-        "--proof", backing.toString, "--out", badExportOut.toString]
-      ensure (badExp.exitCode != 0 && !(← badExportOut.pathExists))
-        s!"margin export --proof accepted unverified {magic} backing proof: {badExp.stdout}"
       for extra in #[#[], #["--table", tablePath.toString], #["--root", toString tbl.root]] do
         let bad ← runIx (#["margin", "verify", "--proof", backing.toString] ++ extra ++
           #["--leaf", toString target, proofPath.toString])
-        ensure (bad.exitCode != 0 && !(bad.stdout.contains "ok: verified"))
-          s!"invalid backing proof accepted with {extra}: {bad.stdout}"
+        ensure (bad.exitCode == 1 && !(bad.stdout.contains "ok: verified") &&
+            !bad.stderr.contains "verify refused environment variable")
+          s!"invalid backing proof ({tag}) accepted or wrong exit ({bad.exitCode}) with {extra}: {bad.stdout}\n{bad.stderr}"
+      if ← badExportOut.pathExists then IO.FS.removeFile badExportOut
+      let badExp ← runIx #["margin", "export", "--no-store", "--leaves", leaves256Csv,
+        "--proof", backing.toString, "--out", badExportOut.toString]
+      ensure (badExp.exitCode == 1 && !(← badExportOut.pathExists) &&
+          !badExp.stderr.contains "verify refused environment variable")
+        s!"margin export accepted invalid backing proof ({tag}) or wrote --out (exit {badExp.exitCode}): {badExp.stdout}\n{badExp.stderr}"
+    let malformedWrapper := dir / "malformed-wrapper.bin"
+    IO.FS.writeBinFile malformedWrapper "not-a-wrapper".toUTF8
+    if ← badExportOut.pathExists then IO.FS.removeFile badExportOut
+    let badExpRaw ← runIx #["margin", "export", "--no-store", "--leaves", leaves256Csv,
+      "--proof", malformedWrapper.toString, "--out", badExportOut.toString]
+    ensure (badExpRaw.exitCode == 1 && !(← badExportOut.pathExists) &&
+        !badExpRaw.stderr.contains "verify refused environment variable")
+      s!"margin export accepted malformed wrapper or wrote --out (exit {badExpRaw.exitCode}): {badExpRaw.stdout}\n{badExpRaw.stderr}"
 
-    -- 4. Negative tamper controls through the CLI
+    -- Release `margin verify` and `margin export` reject dev-only flags at parse time (exit 2).
+    for flag in #["rust-verifier", "dev-keys", "allow-uncertified-ixvm"] do
+      let relVer ← runIx #["margin", "verify", "--root", toString tbl.root,
+        "--leaf", toString target, s!"--{flag}", proofPath.toString]
+      ensure (relVer.exitCode == 2)
+        s!"margin verify should reject --{flag} with exit 2 (got {relVer.exitCode}): {relVer.stdout}\n{relVer.stderr}"
+      if ← badExportOut.pathExists then IO.FS.removeFile badExportOut
+      let relExp ← runIx #["margin", "export", "--no-store", "--leaves", leaves256Csv,
+        s!"--{flag}", "--out", badExportOut.toString]
+      ensure (relExp.exitCode == 2 && !(← badExportOut.pathExists))
+        s!"margin export should reject --{flag} with exit 2 (got {relExp.exitCode}): {relExp.stdout}\n{relExp.stderr}"
+
+    -- Backing-proof verification flags require `--proof` on release `margin` (`--qrom64`)
+    -- and on `ix dev margin` (`--rust-verifier`, `--dev-keys`, `--qrom64`).
+    for (prefixArgs, flag) in #[
+        (#["margin"], "qrom64"),
+        (#["dev", "margin"], "rust-verifier"),
+        (#["dev", "margin"], "dev-keys"),
+        (#["dev", "margin"], "qrom64")] do
+      let noProofVer ← runIx (prefixArgs ++ #["verify", "--root", toString tbl.root,
+        "--leaf", toString target, s!"--{flag}", proofPath.toString])
+      ensure (noProofVer.exitCode == 1 && noProofVer.stderr.contains s!"--{flag} requires --proof")
+        s!"margin verify accepted --{flag} without --proof (exit {noProofVer.exitCode}): {noProofVer.stdout}\n{noProofVer.stderr}"
+      if ← badExportOut.pathExists then IO.FS.removeFile badExportOut
+      let noProofExp ← runIx (prefixArgs ++ #["export", "--no-store", "--leaves", leaves256Csv,
+        s!"--{flag}", "--out", badExportOut.toString])
+      ensure (noProofExp.exitCode == 1 &&
+          noProofExp.stderr.contains s!"--{flag} requires --proof" &&
+          !(← badExportOut.pathExists))
+        s!"margin export accepted --{flag} without --proof or wrote --out (exit {noProofExp.exitCode}): {noProofExp.stdout}\n{noProofExp.stderr}"
+
+    -- `ix dev margin verify --proof` forwards dev flags to `devVerifyCmd` (no internal parse error).
+    let devForward ← runIx #["dev", "margin", "verify", "--proof", backing.toString,
+      "--rust-verifier", "--qrom64", "--leaf", toString target, proofPath.toString]
+    ensure (devForward.exitCode == 1 &&
+        !devForward.stderr.contains "internal verify parse error" &&
+        devForward.stderr.contains "cannot be combined")
+      s!"dev margin verify failed to forward dev flags cleanly (exit {devForward.exitCode}): {devForward.stdout}\n{devForward.stderr}"
+
+    -- 4. Negative tamper controls through the CLI (must exit 1, not 6)
     let badIdxPath := dir / "bad-idx.bin"
     IO.FS.writeBinFile badIdxPath (flipByte raw 0)
     let vBadIdx ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString target, badIdxPath.toString]
-    ensure (vBadIdx.exitCode != 0) "margin verify accepted tampered index!"
+    ensure (vBadIdx.exitCode == 1) s!"margin verify tampered index expected exit 1, got {vBadIdx.exitCode}"
 
     let badSibPath := dir / "bad-sib.bin"
     IO.FS.writeBinFile badSibPath (flipByte raw 100)
     let vBadSib ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString target, badSibPath.toString]
-    ensure (vBadSib.exitCode != 0) "margin verify accepted tampered sibling!"
+    ensure (vBadSib.exitCode == 1) s!"margin verify tampered sibling expected exit 1, got {vBadSib.exitCode}"
 
     let vBadRoot ← runIx #["margin", "verify", "--root", toString (mkAddr "wrong-root"),
       "--leaf", toString target, proofPath.toString]
-    ensure (vBadRoot.exitCode != 0) "margin verify accepted wrong root!"
+    ensure (vBadRoot.exitCode == 1) s!"margin verify wrong root expected exit 1, got {vBadRoot.exitCode}"
 
     let vBadLeaf ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString (mkAddr "wrong-leaf"), proofPath.toString]
-    ensure (vBadLeaf.exitCode != 0) "margin verify accepted wrong leaf!"
+    ensure (vBadLeaf.exitCode == 1) s!"margin verify wrong leaf expected exit 1, got {vBadLeaf.exitCode}"
 
     -- 5. 257-entry export refused
     let leaves257 := leaves256.push (toString (mkAddr "cli256:overflow"))
@@ -345,9 +433,11 @@ public def runCli : IO UInt32 := do
     ensure (embRaw.size == 257) s!"expected 257-byte embedded-leaf proof, got {embRaw.size} B"
     let verEmb ← runIx #["margin", "verify", "--embed-leaf", "--root", toString tbl128.root,
       embPath.toString]
-    ensure (verEmb.exitCode == 6 && verEmb.stdout.contains (toString target128) &&
-        verEmb.stdout.contains "inclusion-only (UNAUTHENTICATED ROOT")
-      s!"margin verify --embed-leaf unauthenticated root failed:\n{verEmb.stdout}\n{verEmb.stderr}"
+    ensure (verEmb.exitCode == 6 &&
+        verEmb.stdout.contains "unauthenticated: embedded-leaf margin inclusion matches unverified root" &&
+        verEmb.stdout.contains (toString target128) &&
+        verEmb.stderr.contains "unverified root")
+      s!"margin verify --embed-leaf unexpected result (exit {verEmb.exitCode}):\n{verEmb.stdout}\n{verEmb.stderr}"
 
     -- 7. `ix claim reveal` end-to-end persistence and refusal of malformed JSON
     let comm := mkAddr "cli-reveal-comm"

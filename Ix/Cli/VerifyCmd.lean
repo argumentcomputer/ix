@@ -229,6 +229,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
         return exitUsage
   try
     FormalAiur.rejectIxvmACompiledConflict p
+    FormalAiur.rejectVerifyEnvVars p
   catch err =>
     IO.eprintln s!"verify: {err}"
     return exitUsage

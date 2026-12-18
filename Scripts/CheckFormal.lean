@@ -70,6 +70,52 @@ def setEnv (env : Array (String × Option String)) (key : String) (val : Option 
   | some i => env.set! i (key, val)
   | none => env.push (key, val)
 
+/-- Look up the value recorded for `key` in `env`. -/
+def getEnvVal (env : Array (String × Option String)) (key : String) : Option String :=
+  match env.findIdx? (·.1 == key) with
+  | some i => env[i]!.2
+  | none => none
+
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+def verifyForbiddenEnvVars : Array String := #[
+  "IX_IXVM_COMPILED_ARTIFACT",
+  "IX_IXVM_COMPILED_PIN",
+  "IX_IXVM_COMPILED_PIN_DIGEST",
+  "IX_IXVM_COMPILED_DIGEST",
+  "IX_IXVM_COMPILED_VK_DIGEST",
+  "IX_AIUR_ARTIFACT",
+  "IX_AIUR_ARTIFACT_DIGEST",
+  "IX_AGGR_ARTIFACT",
+  "IX_AGGR_ARTIFACT_DIGEST",
+  "IX_AGGR_FIXED_IXVM_VK",
+  "IX_VERIFIER_ARTIFACT",
+  "IX_VERIFIER_ARTIFACT_DIGEST",
+  "IX_FRONTEND_PARSE_ARTIFACT",
+  "IX_FRONTEND_ELAB_STX_ARTIFACT",
+  "IX_FRONTEND_ELAB_ARTIFACT",
+  "IX_FRONTEND_IXON_LITE_ARTIFACT"
+]
+
+/-- Unset every variable in `verifyForbiddenEnvVars` in place so release `ix verify`
+subprocesses receive artifact paths only via CLI flags. -/
+def scrubVerifyEnv (env : Array (String × Option String)) :
+    Array (String × Option String) :=
+  verifyForbiddenEnvVars.foldl (init := env) fun acc k => setEnv acc k none
+
+/-- Explicit artifact CLI flags for direct `ix verify` derived from `env`
+(`--ixvm-compiled` for default `IxVM-C`, or `--aiur-artifact` when `ixvmA = true`). -/
+def verifyArtifactArgs (env : Array (String × Option String)) (ixvmA : Bool) :
+    Array String :=
+  if ixvmA then
+    match getEnvVal env "IX_AIUR_ARTIFACT" with
+    | some p => #["--aiur-artifact", p]
+    | none => #[]
+  else
+    match getEnvVal env "IX_IXVM_COMPILED_ARTIFACT" with
+    | some p => #["--ixvm-compiled", p]
+    | none => #[]
+
 /-- Extract the last line of stdout, matching `tail -n 1` on a file. -/
 def lastLine (text : String) : String :=
   let stripped := if text.endsWith "\n" then (text.dropEnd 1).toString else text
@@ -969,12 +1015,17 @@ def formatStep : Step → String
     s!"parallel [{"; ".intercalate parts}]"
   | .proveAndVerify log env =>
     let e := formatEnv env
-    let eLookup := formatEnv (setEnv env "AIUR_TRACE_ONLY_LOOKUPS" (some "1"))
+    let verifyEnv := scrubVerifyEnv env
+    let ve := formatEnv verifyEnv
+    let veLookup := formatEnv (setEnv verifyEnv "AIUR_TRACE_ONLY_LOOKUPS" (some "1"))
+    let vcArgs := " ".intercalate ("verify" :: (verifyArtifactArgs env false).toList)
+    let vaArgs := " ".intercalate
+      ("verify" :: "--backend" :: "ixvm-a" :: (verifyArtifactArgs env true).toList)
     s!"{e} .lake/build/bin/ix prove claim Nat.add_comm > {log}; " ++
-    s!"{e} .lake/build/bin/ix verify <last-line>; " ++
-    s!"{eLookup} .lake/build/bin/ix verify <last-line>; " ++
+    s!"{ve} .lake/build/bin/ix {vcArgs} <last-line>; " ++
+    s!"{veLookup} .lake/build/bin/ix {vcArgs} <last-line>; " ++
     s!"{e} .lake/build/bin/ix prove claim --backend ixvm-a Nat.add_comm > {log}.ixvm-a; " ++
-    s!"{e} .lake/build/bin/ix verify --backend ixvm-a <last-line>; " ++
+    s!"{ve} .lake/build/bin/ix {vaArgs} <last-line>; " ++
     s!"{e} lake env .lake/build/bin/formal-aiur-tests pins"
   | .security128Gate env =>
     let e := formatEnv env
@@ -1037,11 +1088,13 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   if formalProof.isEmpty then
     IO.eprintln s!"[check-formal] empty proof path in {proveLog}"
     return 1
+  let verifyEnv := scrubVerifyEnv env
+  let verifyCArgs := #["verify"] ++ verifyArtifactArgs env false ++ #[formalProof]
   let t1 ← IO.asTask (prio := .dedicated)
-    (runExec cwd sysroot ".lake/build/bin/ix" #["verify", formalProof] env)
+    (runExec cwd sysroot ".lake/build/bin/ix" verifyCArgs verifyEnv)
   let t2 ← IO.asTask (prio := .dedicated)
-    (runExec cwd sysroot ".lake/build/bin/ix" #["verify", formalProof]
-      (setEnv env "AIUR_TRACE_ONLY_LOOKUPS" (some "1")))
+    (runExec cwd sysroot ".lake/build/bin/ix" verifyCArgs
+      (setEnv verifyEnv "AIUR_TRACE_ONLY_LOOKUPS" (some "1")))
   let rc1 ← IO.ofExcept (← IO.wait t1)
   let rc2 ← IO.ofExcept (← IO.wait t2)
   if rc1 != 0 then return rc1
@@ -1068,7 +1121,8 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   if ixvmAProof.isEmpty then
     IO.eprintln s!"[check-formal] empty IxVM-A proof path in {ixvmALog}"
     return 1
-  let ixvmARc ← runExec cwd sysroot ".lake/build/bin/ix" #["verify", "--backend", "ixvm-a", ixvmAProof] env
+  let verifyAArgs := #["verify", "--backend", "ixvm-a"] ++ verifyArtifactArgs env true ++ #[ixvmAProof]
+  let ixvmARc ← runExec cwd sysroot ".lake/build/bin/ix" verifyAArgs verifyEnv
   if ixvmARc != 0 then return ixvmARc
   -- Acceptance against the pinned verifying keys and entry indices
   -- (`tools/formal-aiur.keys`): the pins are accepted, and keys other than the pins and
@@ -1180,6 +1234,24 @@ def selfTest : IO Unit := do
   let e0 := setEnv #[("IX_CUDA", some "0"), ("AIUR_TRACE_ONLY_LOOKUPS", some "0")]
     "AIUR_TRACE_ONLY_LOOKUPS" (some "1")
   ensure (e0.size == 2 && e0[1]! == ("AIUR_TRACE_ONLY_LOOKUPS", some "1")) "setEnv replaces in place"
+  let scrubbed := scrubVerifyEnv #[
+    ("IX_CUDA", some "0"),
+    ("IX_IXVM_COMPILED_ARTIFACT", some "/a/ixvm-c.ixa"),
+    ("IX_AIUR_ARTIFACT", some "/a/ixvm.ixa"),
+    ("IX_AGGR_ARTIFACT", some "/a/aggr.ixa")
+  ]
+  ensure (getEnvVal scrubbed "IX_CUDA" == some "0") "scrubVerifyEnv keeps IX_CUDA"
+  ensure (verifyForbiddenEnvVars.size == 16 && verifyForbiddenEnvVars.all fun k =>
+      scrubbed.any fun (ek, ev) => ek == k && ev.isNone)
+    "scrubVerifyEnv unsets all 16 forbidden verification env vars"
+  let sampleArtEnv : Array (String × Option String) := #[
+    ("IX_IXVM_COMPILED_ARTIFACT", some "/a/ixvm-c.ixa"),
+    ("IX_AIUR_ARTIFACT", some "/a/ixvm.ixa")
+  ]
+  ensure (verifyArtifactArgs sampleArtEnv false == #["--ixvm-compiled", "/a/ixvm-c.ixa"])
+    "verifyArtifactArgs emits --ixvm-compiled for default IxVM-C"
+  ensure (verifyArtifactArgs sampleArtEnv true == #["--aiur-artifact", "/a/ixvm.ixa"])
+    "verifyArtifactArgs emits --aiur-artifact for --backend ixvm-a"
   let cpuPlan := buildPlan {} "/tmp/formal"
   let cudaPlan := buildPlan { testCuda := true, cudaDevice := "2" } "/tmp/formal"
   let reusePlan := buildPlan {
