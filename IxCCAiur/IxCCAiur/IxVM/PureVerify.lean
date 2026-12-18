@@ -1138,7 +1138,7 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
               match inOwned with
               | true => false
               | false => inAsm || fromAssumed
-          match isAssumed0 && (s.readAdvice addr).isSome with
+          match isAssumed0 && inAsm && (s.readAdvice addr).isSome with
           | true => none
           | false =>
           match isAssumed0 && s.absent addr with

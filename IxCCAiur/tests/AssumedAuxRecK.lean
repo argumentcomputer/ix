@@ -221,11 +221,7 @@ def diagShard (p : VerifyParams) (d : List Nat) : String :=
           match collectStoreFuel s rt pAsm.hasAddr pAsm.hasAddr asmSet ownedSet claimWalkFuel
               (mkWorkItems pAsm.hasAddr ownedList) .empty stInit with
           | none => "prepare: store walk"
-          | some st1 =>
-            match promoteAssumedModeledLoopStore s rt true origOwnedSet ownedList 8 asmSet ownedSet
-                .empty stPre st1 with
-            | none => "prepare: modeled promotion"
-            | some _ => "prepare: a later step"
+          | some _ => "prepare: a later step"
     | some (.selfContained ..) => "self-contained"
     | some (.compositional rt st seeds) =>
       match runInterleavedWith (validatorAllowsNativePrims hdr.validator) rt blake3PureWords st with
