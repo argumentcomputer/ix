@@ -154,7 +154,7 @@ lifted past the prefix's later slots; every binder numeral is `1`. -/
 theorem genMotRds (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c T t st : Nat} (hc : c < (tgtRs out).length) (hT : T < (tgtRs out).length)
     (hct : genClsOf R.rd T = t)
     (hst : Ix.Kernel.ClassRead.motiveSlot ⟨R.g.slots, []⟩ t = some st) :
@@ -319,7 +319,7 @@ prefix openers are erasure-equal to the one generated prefix. -/
 theorem genPdoms_read (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length) :
     (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).length
         = R.g.pre.length ∧
@@ -336,7 +336,7 @@ theorem genPdoms_read (hμ : μ.verifiedChecks = true)
   have hle := blockRecHrPle (p := pp) h hc
   have hlenF : fvs1.length = pp.toBlockShape.majorIdxAt c + 1 :=
     Ix.Kernel.Verify.openPisAtFvars_length _ hop1
-  refine ⟨by rw [blockRulePdomsAV_length hμ mpC.toEnvModelM h hrc ψ, hRPc], fun i b hb => ?_⟩
+  refine ⟨by rw [blockRulePdomsAV_length hμ mpC h hrc ψ, hRPc], fun i b hb => ?_⟩
   have hi : i < R.g.pre.length := (List.getElem?_eq_some_iff.mp hb).1
   obtain ⟨y, hy⟩ : ∃ y, fvs1[i]? = some y := ⟨_, List.getElem?_eq_getElem (by omega)⟩
   have hyE := hE i y b.1 hy (by rw [List.append_assoc, List.getElem?_append_left hi, hb]; rfl)
@@ -348,7 +348,7 @@ theorem genPdoms_read (hμ : μ.verifiedChecks = true)
 theorem genPdoms_eq (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c T : Nat} (hc : c < (tgtRs out).length) (hT : T < (tgtRs out).length) :
     blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ T
       = blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c := by
@@ -369,7 +369,7 @@ telescope, fit the motive's Π-tower (the motive application is graded,
 theorem genIhMot (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
@@ -444,7 +444,7 @@ type (`genIhMot`). -/
 theorem genCallTy (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))

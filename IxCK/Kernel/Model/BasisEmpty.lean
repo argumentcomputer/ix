@@ -276,9 +276,9 @@ it.  `BasisInstallRun` is a right-nested `∧` chain, so the walk is an
 the carrier keeps the input's recorded blocks through both conses and
 records the block's own clause (`emptyLfp`) at its former's, so coverage
 carries from the input to the result. -/
-theorem declBasisPL_emptyK {env₂ : Env md} (mp : EnvModelL V μ env)
+theorem declBasisPL_emptyK {env₂ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env Ix.Kernel.BasisKind.emptyK.declsA env₂) :
-    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.emptyK.declsA = [emptyA, emptyRecA] from rfl]
     at h
@@ -294,7 +294,7 @@ theorem declBasisPL_emptyK {env₂ : Env md} (mp : EnvModelL V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨_, h1'⟩ := extendEmpty mp.toEnvModelM hf1 hwf1
+  obtain ⟨_, h1'⟩ := extendEmpty mp hf1 hwf1
   obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 h1'
   have hE : (⟨emptyA :: env.consts⟩ : Env md).find? emptyName
       = some emptyA := by
@@ -346,10 +346,10 @@ theorem declBasisPL_emptyK {env₂ : Env md} (mp : EnvModelL V μ env)
       exact hE
     rw [hf]
     simp
-  obtain ⟨_, h2'⟩ := extendEmptyRec mp1'.toEnvModelM hE hf2 hwf2
+  obtain ⟨_, h2'⟩ := extendEmptyRec mp1' hE hf2 hwf2
   obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1') (ex := []) (ex' := []) hf2
     (fun _ h => h) (fun _ _ h => nomatch h) h2'
-  exact ⟨mp2, ((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2,
+  exact ⟨mp2, ((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2,
     hc2 ∘ hc1'⟩
 
 /-- **The `Empty` block, installed at the P tier.**  `BasisStepPB`'s
@@ -357,7 +357,7 @@ theorem declBasisPL_emptyK {env₂ : Env md} (mp : EnvModelL V μ env)
 theorem declBasisPB_emptyK {env₂ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env Ix.Kernel.BasisKind.emptyK.declsA env₂) :
     ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
-  (declBasisPL_emptyK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+  (declBasisPL_emptyK mp h).elim fun mp₂ h' => ⟨mp₂, h'.1⟩
 
 /-! ## STOP-AND-NAME: no basis `rec_rules` row is vacuous by `fire`
 

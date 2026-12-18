@@ -4,7 +4,7 @@ public import IxCK.Kernel.Model.Inductives.BlockStageCtors
 import IxCK.Kernel.Model.Inductives.BlockHoleRead
 import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Verify.EnvWF
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 import IxCK.Kernel.Model.Annot.CanonCrest
 import IxCK.Kernel.Model.Annot.BitRename
 

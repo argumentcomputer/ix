@@ -47,7 +47,7 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 the frame's head is a covered container (not a member, not `Quot`,
 stored), its block's names are `nestBlockOf` of the head, and the rest of
 the group lies there. -/
-theorem posNodeOk_blk {env : (Env md)} {mk : EnvModelL V μ env} {ctx : (NestCtx md)}
+theorem posNodeOk_blk {env : (Env md)} {mk : EnvModelM V μ env} {ctx : (NestCtx md)}
     {J : Judgements md} {R : NestCtorNf md → Prop} (hcov : ContCover mk ctx) {t : (PosTree md)}
     (hok : PosNodeOk J env ctx R t) :
     ∀ n ∈ t.grp.map (·.1), ∃ D ∈ mk.lfpBlocks, t.key.cname ∈ D.names ∧ n ∈ D.names := by
@@ -100,7 +100,7 @@ theorem exists_member_of_mem_names {D : LfpDatum md V} (hkN : D.names.length = D
 environment**: every member is stored there as at `envI` (the
 constructors' conses add constructors only), all at one level-parameter
 list (`contBlock_facts`). -/
-theorem blk_lps_envC {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : EnvModelL V μ envC}
+theorem blk_lps_envC {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
     {ctx : (NestCtx md)} (hcov : ContCover mk ctx) (hsub : ∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks)
     {nP : Nat} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     (henvC : envC = Ix.Kernel.consBlockCtors nP ctorsAs envI) {D : LfpDatum md V}
@@ -125,7 +125,7 @@ theorem blk_lps_envC {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : En
 
 /-- **A node's group shares the container's level parameters** at the
 constructors' environment (`NodeListFacts.lps`). -/
-theorem posNodeOk_lps {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : EnvModelL V μ envC}
+theorem posNodeOk_lps {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
     {ctx : (NestCtx md)} {J : Judgements md} {R : NestCtorNf md → Prop} (hcov : ContCover mk ctx)
     (hsub : ∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks) {nP : Nat}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -148,7 +148,7 @@ theorem posNodeOk_lps {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : E
 
 /-- **The block's own holes are read**: a member hole's read-back is the
 member at the block's levels applied to the canonical parameters. -/
-theorem nodeHolesRead_nil {envC : (Env md)} {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)}
+theorem nodeHolesRead_nil {envC : (Env md)} {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)}
     (hparF : ctx.params.length = ctx.nP ∧ ∀ (i : Nat) (x : (Expr md)), ctx.params[i]? = some x →
       ∃ ty, x = .fvar i ty)
     (hparS : ∀ x ∈ ctx.params, Ix.Kernel.ScB ctx.nP x)
@@ -206,7 +206,7 @@ theorem denoteMetaSpine_lower {acval : Key md → (LevelParam → Nat) → Annot
 read-back is its container applied to the key read back, which reads where
 the key does (`readback_spine`, at the node's own stack, of which the
 frames' `anc` is a suffix). -/
-theorem nodeHolesRead_grp' {envI envC : (Env md)} {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)}
+theorem nodeHolesRead_grp' {envI envC : (Env md)} {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)}
     {J : Judgements md} {R : NestCtorNf md → Prop} {u : (PosTree md)} (hok : PosNodeOk J envI ctx R u)
     (hrdA : NodeHolesRead mpC.base2.acval envC ctx u.anc)
     (hsp : ∀ ψ : LevelParam → Nat, ∃ dsa, DenoteMetaSpine mpC.base2.acval envC ψ
@@ -267,7 +267,7 @@ theorem nodeHolesRead_grp' {envI envC : (Env md)} {mpC : EnvModelL V μ envC} {c
 along the parents, each node's stack is its parent's group on top of the
 parent's frames (`nodeHolesRead_grp'`), the block's own holes at the bottom
 (`nodeHolesRead_nil`). -/
-theorem nodeHolesRead_of {envI envC : (Env md)} {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)}
+theorem nodeHolesRead_of {envI envC : (Env md)} {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)}
     {J : Judgements md} {R : NestCtorNf md → Prop} {ns : List (PosTree md)}
     (hok : ∀ t ∈ ns, PosNodeOk J envI ctx R t)
     (hpar : ∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids)
@@ -317,8 +317,8 @@ theorem nodeHolesRead_of {envI envC : (Env md)} {mpC : EnvModelL V μ envC} {ctx
 /-- **A frame's group is stored at the frame's levels**: a group member is
 a member of the container's block, installed in `envC`, whose level count
 `nestInstType` checked against the key's (official's `infer_constant`). -/
-theorem grp_find_of {envI envC : (Env md)} {mk : EnvModelL V μ envI}
-    {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)} {J : Judgements md} {R : NestCtorNf md → Prop}
+theorem grp_find_of {envI envC : (Env md)} {mk : EnvModelM V μ envI}
+    {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {J : Judgements md} {R : NestCtorNf md → Prop}
     (hcov : ContCover mk ctx) (hsub : ∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks) {nP : Nat}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     (henvC : envC = Ix.Kernel.consBlockCtors nP ctorsAs envI)
@@ -348,7 +348,7 @@ parameters (`posNodeOk_lps`), the stack's hole constants
 theorem nodeListFacts_of {R : NestCtorNf md → Prop} {F : Nat}
     {envC envI : (Env md)} {pp : (Ix.Kernel.BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
-    {mpC : EnvModelL V μ envC}
+    {mpC : EnvModelM V μ envC}
     {dR : BlockData md V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : (Ix.Kernel.NestState md)}

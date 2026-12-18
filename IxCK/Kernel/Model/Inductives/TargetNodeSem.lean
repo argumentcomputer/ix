@@ -103,7 +103,7 @@ theorem blockCtorCrest {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvMod
 /-- **Every node of a member constructor's derivation is read in its stack
 context**, at the formers' model: `posD_nodeSem` from the constructor's
 crest (`blockCtorCrest`). -/
-theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelL V μ env)
+theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelM V μ env)
     {F : Nat} {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec)
@@ -125,12 +125,12 @@ theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMo
     (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
       cA.2 crest ksD tyN ts) (ψ : LevelParam → Nat) :
     NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts := by
-  obtain ⟨ca, hhi, hfr, hCP, hca, hgr⟩ := blockCtorCrest (ψ := ψ) (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) hN hcore
+  obtain ⟨ca, hhi, hfr, hCP, hca, hgr⟩ := blockCtorCrest (ψ := ψ) (fun ψ => Rules.RulesInputs.ofSem mk ψ) hN hcore
     hnames hlps hnP hk hcv0 hop0 hholes hcj hCf hCb hcrest hinf hd
   obtain ⟨nds, cur, hD, -⟩ := hd
   have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
     rw [hhi]; exact hCP.1
-  have h := posD_nodeSem (φ := ψ) mk (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) hcov hΔ0 hD
+  have h := posD_nodeSem (φ := ψ) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hD
   rw [← hhi] at hfr hCP hca
   exact h (by simp) (by rw [Nat.add_zero]; exact hfr) (by rw [Nat.add_zero]; exact hCP)
     (by rw [Nat.add_zero]; exact hca) hgr (by simp [stackCtx_nil])
@@ -139,7 +139,7 @@ theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMo
 /-- **Every node of a seed's derivation is read in its stack context**, at
 the formers' model: `posD_nodeSem` from the seed's parameters, in the hole
 context by their leaves (`blockHoleCtx_canon`). -/
-theorem seed_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelL V μ env)
+theorem seed_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelM V μ env)
     {F : Nat} {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec)
@@ -161,7 +161,7 @@ theorem seed_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {e
   have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
     rw [hhi]; exact (hcanon (.sort .zero) (by simp [Expr.fvarLeaves])).1.1
   have hleaf := Ix.Kernel.posD_seed_leaves hd
-  refine posD_nodeSem mk (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) hcov hΔ0 hd fun x hx => ?_
+  refine posD_nodeSem mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hd fun x hx => ?_
   rw [hhi]
   have h := hcanon x (hleaf x hx holes hholes)
   exact ⟨h.1, h.2.1⟩

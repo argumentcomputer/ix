@@ -14,7 +14,7 @@ import IxCK.Kernel.Model.Rules.InferSoundKit
 import IxCK.Kernel.Verify.Leaves
 import IxCK.Kernel.Verify.Cached.Erase
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -162,7 +162,7 @@ end NodesSem
 
 section Motive
 
-variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) (φ : LevelParam → Nat) (ctx : (NestCtx md))
+variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (ctx : (NestCtx md))
   (F : Nat) (Δ0 : List AnnotTerm)
 
 /-- **A frame's nodes**, read from the key's reading (`FrameMono`'s
@@ -247,7 +247,7 @@ theorem drop_stack {m : EnvModel V env} {ctx : (NestCtx md)} {Δ0 : List AnnotTe
 
 /-- **A container key's frame premises** at a covered container: its
 recorded block, its level parameters and parameter count. -/
-theorem key_block {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem key_block {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {n : Key md} {nPc : Nat} {L : List ((ConstantVal md) × Nat)}
     (hq : Ix.Kernel.nestContainer ctx n = some (nPc, L)) (hnm : ctx.names.contains n = false)
     (hquot : n ≠ Ix.Kernel.quotName) :
@@ -272,7 +272,7 @@ theorem key_block {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (N
 /-- **A frame's nodes from its derivation**: the group well formed, the
 level parameters distinct, every walked constructor read in the stack
 context grown by the frame's holes. -/
-theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} (hcov : ContCover mp ctx) {F : Nat} {Rc : NestCtorNf md → Prop}
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
@@ -352,7 +352,7 @@ theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
 /-- **A derived frame's nodes, from the key's reading alone**: the frame's
 head is a covered container (its recorded block, levels and parameter
 count read off the derivation's own checks). -/
-theorem frameNodes_of {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem frameNodes_of {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {F : Nat} {Rc : NestCtorNf md → Prop} {Δ0 : List AnnotTerm} {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))} {ts : List (PosTree md)}
     (hfrD : PosD (runJ .verified F) env ctx Rc (.frame prog us ds grp) ts)
@@ -379,7 +379,7 @@ theorem frameNodes_of {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx 
 
 /-- **EVERY NODE OF A DERIVATION IS READ IN ITS STACK CONTEXT** (the
 node-semantics induction; see the module docstring). -/
-theorem posD_nodeSem {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem posD_nodeSem {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} (hcov : ContCover mp ctx) {F : Nat} {Rc : NestCtorNf md → Prop}
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) :
     ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (runJ .verified F) env ctx Rc j ts →

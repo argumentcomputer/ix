@@ -100,10 +100,10 @@ place `recSwapStage_of_check` (conjuncts ⑨⑩), and the tables
 `BlockCtorsCore` → (at the recursors) `BlockTablesCore`. -/
 theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env md)}
     {block : List (ConstantInfo md)} {nPd : Nat} {p₀ : BlockParts md}
-    (mp : EnvModelL V μ env)
+    (mp : EnvModelM V μ env)
     (hE : Ix.Kernel.EtaFamiliesClosed env) (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
     (hrun : Ix.Kernel.Semantics.DeclBlockRun μ F env block p₀ env₂) (hcov : LfpCover mp []) :
-    ∃ mp' : EnvModelL V μ env₂, LfpCover mp' [] := by
+    ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] := by
   classical
   obtain ⟨hndC₀, hndM₀, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
     nfs, nodes, st, isorts, outR, outR', hInd, hp, hCtors, hctxR, hcls, hPos, hst, -, hsorts,
@@ -121,7 +121,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
   have hClps : ∀ c ∈ p₁.allCtors, c.1.levelParams = p₁.lps ∧
       Ix.Kernel.reservedBasisNames.contains c.1.name = false := by rw [hq]; exact hClps₀
   -- ## the formers' and the constructors' run, read positionally
-  obtain ⟨ppsOf₀, sOf₀, hF⟩ := blockFormerFacts_of hμ mp.toEnvModelM hInd hlps₀
+  obtain ⟨ppsOf₀, sOf₀, hF⟩ := blockFormerFacts_of hμ mp hInd hlps₀
   obtain ⟨hlenCA, hlenSA, -⟩ := Ix.Kernel.checkBlockCtors_inv hCtors
   have hkm : p₁.k = p₁.members.length := rfl
   have hlenCtorsAs : ctorsAs.length = p₁.k := by
@@ -218,7 +218,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     obtain ⟨m, hm⟩ := List.getElem?_of_mem hcvTb
     exact hF.freshOf m cvTb hm
   -- the formers' model: the input's clauses, the members exempt, `mpI`'s leaves
-  have hformers : ∃ mk : EnvModelL V μ env₁, mk.base2 = mpI.base2 ∧
+  have hformers : ∃ mk : EnvModelM V μ env₁, mk.base2 = mpI.base2 ∧
       mk.lfpBlocks = mp.lfpBlocks ∧ LfpCover mk p₁.memberNames :=
     lfpCover_formers mp hcons mpI hmemCv hagI (names := p₁.memberNames)
       (fun cvTb hcvTb => by
@@ -373,7 +373,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
   -- ## the block's LFP CLAUSE, recorded at the constructors' environment
   -- the representation is built from the stages' three
   -- records (`blockModelAt_of_records`) and its `maps`/`acc`/`fibre`/`leaf`
-  -- enter the invariant (`EnvModelL.addLfp`), so the recursor stage
+  -- enter the invariant (`EnvModelM.addLfp`), so the recursor stage
   -- below — and every later environment — carries it
   have hk0 : 0 < (blockDataOf V p₁ ctorsAs pk uOf ppsOf).k := by
     rw [← hN.2.2, hcvTas]; exact Nat.succ_pos _
@@ -727,7 +727,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
       (blockLeafH (blockDataOf V p₁ ctorsAs pk uOf ppsOf)) kinds nfs nodes :=
     ⟨hPos, rfl, hnames, hndM, hN, hS.toBlockCtorsStage, hcoreC,
       fun c hc => hctorsAs c hc, ⟨pk, uOf, ppsOf, rfl⟩,
-      EnvModelL.mem_addLfp mpC₀ _ hLC hstC hrdC hcrC, hcovMpC, hmkI, hover, hR, hheads⟩
+      EnvModelM.mem_addLfp mpC₀ _ hLC hstC hrdC hcrC, hcovMpC, hmkI, hover, hR, hheads⟩
   have hgen := Ix.Kernel.checkBlockRec_gen hRec
   obtain ⟨mpR₀, hag, hfindMono, hden, hnpMono⟩ :=
     recSwapStage_of_check (genRecStage hμ hctxG (genRuleCtorOk hctxG hRec)) hSt

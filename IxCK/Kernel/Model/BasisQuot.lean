@@ -2289,11 +2289,11 @@ theorem extendQuotLift (mp : EnvModelM V μ env)
 records**: the carrier keeps the input's recorded blocks through the five
 conses. `Quot` records no clause: coverage exempts it (`LfpCover.cover`),
 and `Quot.mk`'s container has no recorded members (`all = []`). -/
-theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelL V μ env)
+theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelM V μ env)
     (hEq : env.find? eqName = some eqA)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.quotK.declsA env₁) :
-    ∃ mp₂ : EnvModelL V μ env₁, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.quotK.declsA
     = [quotA, quotMkA, quotLiftA, quotIndA, quotSoundA] from rfl] at h
@@ -2309,7 +2309,7 @@ theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelL V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨_, h1'⟩ := extendQuot mp.toEnvModelM hf1 hwf1
+  obtain ⟨_, h1'⟩ := extendQuot mp hf1 hwf1
   obtain ⟨mp1, hac1, hc1⟩ := coverA_cons (mp := mp) (ex := []) (ex' := []) hf1
     (fun _ h => h) (fun _ _ _ => Or.inl rfl) h1'
   have hQ1 : (⟨quotA :: env.consts⟩ : Env md).find? quotName
@@ -2344,7 +2344,7 @@ theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelL V μ env)
             { pw := .ifAllZero [uN] })
           { pw := .ifAllZero [uN] } from rfl]
     simp [Expr.constsResolve, hf]
-  obtain ⟨_, h2'⟩ := extendQuotMk mp1.toEnvModelM hQ1 hf2 hwf2
+  obtain ⟨_, h2'⟩ := extendQuotMk mp1 hQ1 hf2 hwf2
   obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1) (ex := []) (ex' := []) hf2
     (fun _ h => h) (fun _ _ h => nomatch h) h2'
     (hhead := hhead_ctor (c₀ := quotMkA) rfl rfl rfl (Or.inr ⟨_, _, hQ1, rfl⟩))
@@ -2420,7 +2420,7 @@ theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelL V μ env)
           simp [Expr.constsResolve, quotLiftRule, hfE], rfl,
           fun lvls pins heqf => nomatch heqf⟩
       · exact nomatch hr'
-  obtain ⟨_, h3'⟩ := extendQuotLift mp2.toEnvModelM hQ2 hM2 hE2 hf3 hwf3
+  obtain ⟨_, h3'⟩ := extendQuotLift mp2 hQ2 hM2 hE2 hf3 hwf3
   obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2) (ex := []) (ex' := []) hf3
     (fun _ h => h) (fun _ _ h => nomatch h) h3'
   have hQ3 : (⟨quotLiftA :: quotMkA :: quotA :: env.consts⟩
@@ -2490,7 +2490,7 @@ theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelL V μ env)
           simp [Expr.constsResolve, quotIndRule, hfQ, hfM], rfl,
           fun lvls pins heqf => nomatch heqf⟩
       · exact nomatch hr'
-  obtain ⟨_, h4'⟩ := extendQuotInd mp3.toEnvModelM hQ3 hM3 hf4 hwf4
+  obtain ⟨_, h4'⟩ := extendQuotInd mp3 hQ3 hM3 hf4 hwf4
   obtain ⟨mp4, hac4, hc4⟩ := coverA_cons (mp := mp3) (ex := []) (ex' := []) hf4
     (fun _ h => h) (fun _ _ h => nomatch h) h4'
   have hQ4 : (⟨quotIndA :: quotLiftA :: quotMkA :: quotA
@@ -2552,10 +2552,10 @@ theorem declBasisPL_quotK {env₁ : Env md} (mp : EnvModelL V μ env)
               { pw := .ifAllZero [] })
             { pw := .ifAllZero [] } from rfl]
     simp [Expr.constsResolve, hfQ, hfM, hfE]
-  obtain ⟨_, h5'⟩ := extendQuotSound mp4.toEnvModelM hQ4 hM4 hE4 hf5 hwf5
+  obtain ⟨_, h5'⟩ := extendQuotSound mp4 hQ4 hM4 hE4 hf5 hwf5
   obtain ⟨mp5, hac5, hc5⟩ := coverA_cons (mp := mp4) (ex := []) (ex' := []) hf5
     (fun _ h => h) (fun _ _ h => nomatch h) h5'
-  exact ⟨mp5, (((((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2
+  exact ⟨mp5, (((((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2
     hf2).plain hac3 hf3).plain hac4 hf4).plain hac5 hf5, hc5 ∘ hc4 ∘ hc3 ∘ hc2 ∘ hc1⟩
 
 /-- **The `Quot` block, installed at the P tier.**  `BasisStepPB`'s
@@ -2567,7 +2567,7 @@ theorem declBasisPB_quotK {env₁ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.quotK.declsA env₁) :
     ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ :=
-  (declBasisPL_quotK (EnvModelL.ofM mp) hEq h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+  (declBasisPL_quotK mp hEq h).elim fun mp₂ h' => ⟨mp₂, h'.1⟩
 
 end Quot
 

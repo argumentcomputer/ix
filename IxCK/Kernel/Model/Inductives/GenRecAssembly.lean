@@ -119,7 +119,7 @@ check's. -/
     (block : List (ConstantInfo md)) (envC envI : (Env md)) (pp : (BlockParts md))
     (cvTasR : List (ConstantVal md)) (ctorsAsR : List (List ((ConstantVal md) × Nat)))
     (out : List ((ConstantVal md) × (Ix.Kernel.TargetMajor md) × List (Expr md)))
-    (mpC : EnvModelL V μ envC) (dR : (BlockData md) V) (isRecR : Bool)
+    (mpC : EnvModelM V μ envC) (dR : (BlockData md) V) (isRecR : Bool)
     (A : Nat → (LevelParam → Nat) → AnnotTerm)
     (kindsR : List (List (List Ix.Kernel.NestFieldKind))) (nfsR : List (List (Expr md)))
     (posR : Ix.Kernel.NestState md) : Prop :=

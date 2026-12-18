@@ -117,7 +117,7 @@ private theorem nestContainer_tele {ctx : NestCtx md} {C : Key md} {nP : Nat}
 parameter count**, each type a telescope of that many parameters and its
 fields before a constant-headed residual: the datum covering the
 inductive owns them (`LfpOwn.ctors`) at the container reading's count. -/
-theorem coveredCtor_ok {env : Env md} {mp : EnvModelL V μ env} (hcov : LfpCover mp [])
+theorem coveredCtor_ok {env : Env md} {mp : EnvModelM V μ env} (hcov : LfpCover mp [])
     {I : Key md} (hq : I ≠ Ix.Kernel.quotName) {nPc : Nat} {L : List ((ConstantVal md) × Nat)}
     (hnc : Ix.Kernel.nestContainer (envCtx env) I = some (nPc, L)) :
     ∀ cA ∈ L, env.find? cA.1.name = some (.ctorInfo cA.1 nPc cA.2) ∧
@@ -159,7 +159,7 @@ theorem genRuleCtorOk {F : Nat} {block : List (ConstantInfo md)} {envC envI : En
     {pp : BlockParts md} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × TargetMajor md × List (Expr md))}
-    {mpC : EnvModelL V μ envC} {dR : BlockData md V} {isRecR : Bool}
+    {mpC : EnvModelM V μ envC} {dR : BlockData md V} {isRecR : Bool}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}

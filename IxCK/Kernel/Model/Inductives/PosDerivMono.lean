@@ -15,7 +15,7 @@ import IxCK.Kernel.Model.IndDomGrade
 import IxCK.Kernel.Verify.Inductives.BlockGuards
 import IxCK.Kernel.Verify.InferLeaves
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -84,7 +84,7 @@ theorem posD_ctors_nodup {J : Judgements md} {Rc : NestCtorNf md → Prop} {ctx 
 
 section Motive
 
-variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) (φ : LevelParam → Nat) (ctx : (NestCtx md)) (F : Nat)
+variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (ctx : (NestCtx md)) (F : Nat)
 
 /-- **A frame's conclusion** (`frameIter`'s, and the group's well
 formedness), at every recorded block holding the frame's head. -/
@@ -168,7 +168,7 @@ theorem nestContainer_of_find {ctx : (NestCtx md)} {C : Key md} {cv : (ConstantV
 one of its members: off the member's first constructor's record, or — a
 member WITHOUT constructors — off the recorded former
 (`ContBlockOk.noCtors`). -/
-theorem contBlock_facts {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem contBlock_facts {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k)
     {cv : (ConstantVal md)} {caps : (IndCaps md)} (hfc : env.find? (D.member mm) = some (.indInfo cv caps))
     {nPc : Nat} {L : List ((ConstantVal md) × Nat)}
@@ -253,7 +253,7 @@ theorem posD_frame_ctors {J : Judgements md} {Rc : NestCtorNf md → Prop} {ctx 
 /-- **The level parameters of a frame's block are distinct**: the head's
 first constructor's check (a derived frame constructor), or — a head
 without constructors — the caller's. -/
-theorem frame_lps_nodup {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem frame_lps_nodup {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat}
     (hmm : mm < D.k) {lps : List LevelParam}
     (hlps : ∀ mm', mm' < D.k → ∃ cv caps, env.find? (D.member mm') = some (.indInfo cv caps) ∧
@@ -287,7 +287,7 @@ theorem frame_lps_nodup {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ct
 `C.{us} ds` is typed at the frame's depth): at every valuation satisfying
 the enclosing context, the key's parameters fit the container's parameter
 telescope at the key frame, and their readings are graded. -/
-theorem frameKey_of_infer {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem frameKey_of_infer {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {F : Nat} {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks)
     {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level}
@@ -332,7 +332,7 @@ theorem frameKey_of_infer {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
 /-- **A derived frame's group is well formed**: the head in the block, the
 rest its recorded block's other members (`hgrp`, N2-eager) — the whole
 recorded block. -/
-theorem frame_grpOk {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem frame_grpOk {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {hi : Nat} {us : List Level} {ds : List (Expr md)}
     {grp : List (Key md × (Expr md))} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
     (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx hi
@@ -384,7 +384,7 @@ theorem frame_grpOk {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : 
 level parameters distinct (the head's first constructor's check, or its
 recorded former), the key graded (K.52, `frameKey_of_infer`), and
 `frameIter` along the walked constructors. -/
-theorem frame_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem frame_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop} {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
@@ -429,7 +429,7 @@ theorem frame_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
 /-- **A container instance whose frame is derived HERE** (`contNew`): the
 frame's conclusion at the enclosing relation seen at the key's depth makes
 the instance grow (its leaf, `monoOn_of_famLe`). -/
-theorem contNew_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem contNew_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     (hcov : ContCover mp ctx) {prog : List (NestHole md)} {dep : Nat}
     (hhid : ctx.hiAt prog.length ≤ dep) {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat}
     (hmm : mm < D.k) {lps : List LevelParam}
@@ -492,7 +492,7 @@ holding the key's container, along every frameless hole relation whose
 pairs satisfy the container's parameter telescope at the key frames, the
 container's carrier grows between them, and every member of the frame's
 group transfers its hole fits to the carrier (`frameIter`). -/
-@[expose] def KeyPos {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) (φ : LevelParam → Nat)
+@[expose] def KeyPos {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat)
     (ctx : (NestCtx md)) (key : (NestKey md)) : Prop :=
   ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = key.cname ∧
     ∀ cv caps, env.find? key.cname = some (.indInfo cv caps) →
@@ -519,7 +519,7 @@ group transfers its hole fits to the carrier (`frameIter`). -/
 member `mm₀` of a recorded block `D`, the key's container is a member
 `mm` of the same block (in the frame's group), and the block's shared
 level parameters are duplicate-free. -/
-theorem frame_keyBlock {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem frame_keyBlock {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     {F : Nat} {Rc : NestCtorNf md → Prop} (hcov : ContCover mp ctx) {key : (NestKey md)} {prog' : List (NestHole md)}
     {grp : List (Key md × (Expr md))} (hmem : key.cname ∈ grp.map (·.1))
     {ts : List (PosTree md)}
@@ -576,7 +576,7 @@ theorem frame_keyBlock {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx
 its frame, derived under a well-scoped frame stack, read along the
 frameless relation extended by EMPTY frames for that stack, and back
 through the empty frames (`keyFrame_lift`). -/
-theorem keyPos_of_frame {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)}
+theorem keyPos_of_frame {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
     {F : Nat} {Rc : NestCtorNf md → Prop} (hcov : ContCover mp ctx) {key : (NestKey md)} {prog' : List (NestHole md)}
     {grp : List (Key md × (Expr md))} (hsc : ProgScoped ctx prog') (hmem : key.cname ∈ grp.map (·.1))
     {ts : List (PosTree md)}
@@ -620,7 +620,7 @@ theorem keyPos_of_frame {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ct
 the key is positive at the block's own depth (`keyPos_of_frame`), read at
 the enclosing relation seen at that depth; its leaf makes the instance
 grow. -/
-theorem contHit_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop}
+theorem contHit_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop}
     (hcov : ContCover mp ctx) {prog prog' : List (NestHole md)} {dep : Nat}
     (hhid : ctx.hiAt prog.length ≤ dep) {n : Key md} {us : List Level} {ds is : List (Expr md)}
     {wa : AnnotTerm}
@@ -675,7 +675,7 @@ theorem contHit_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx :
 /-- **THE DERIVATION IS MONOTONE**: every judgment of
 a positivity derivation reads monotonically in the holes, by induction
 on the derivation (see the module docstring). -/
-theorem posD_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem posD_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop} :
     ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (runJ .verified F) env ctx Rc j ts →
       MonoJ mp φ ctx F j := by

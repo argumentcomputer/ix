@@ -74,7 +74,7 @@ on top of the environment, keeping every lookup, at a carrier that
 keeps every old name's leaf: the carrier rebuilt with the input's
 recorded list (the clauses re-read through the monotone crossing), and
 coverage carried to an exemption list that holds the new inductives. -/
-theorem lfpCover_append {env env' : (Env md)} {new : List (ConstantInfo md)} (mp : EnvModelL V μ env)
+theorem lfpCover_append {env env' : (Env md)} {new : List (ConstantInfo md)} (mp : EnvModelM V μ env)
     (mpX : EnvModelM V μ env') {ex ex' : List (Key md)}
     (henv : env'.consts = new ++ env.consts)
     (hfwd : ∀ n ci, env.find? n = some ci → env'.find? n = some ci)
@@ -86,7 +86,7 @@ theorem lfpCover_append {env env' : (Env md)} {new : List (ConstantInfo md)} (mp
     (hhead : ∀ c ∈ new, ∀ C, (ctorEntry C c).isSome = true →
       C ∈ ex ∨ env.find? C = none ∨
         ∃ cv caps, env.find? C = some (.indInfo cv caps) ∧ caps.all = []) :
-    ∃ mk : EnvModelL V μ env', mk.base2 = mpX.base2 ∧ mk.lfpBlocks = mp.lfpBlocks ∧
+    ∃ mk : EnvModelM V μ env', mk.base2 = mpX.base2 ∧ mk.lfpBlocks = mp.lfpBlocks ∧
       (LfpCover mp ex → LfpCover mk ex') := by
   obtain ⟨cs⟩ := env'
   simp only at henv

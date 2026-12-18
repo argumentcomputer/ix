@@ -43,8 +43,8 @@ variable {V : Type w} [SetTheory V]
 
 section Block
 
-variable {μ : Ix.Kernel.CheckMode} {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI}
-  {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
+variable {μ : Ix.Kernel.CheckMode} {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI}
+  {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 /-- **The hole frame satisfies the hole context**: each member's hole
 value lies in the member's index family type (`holeVal_mem`). -/

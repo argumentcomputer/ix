@@ -14,7 +14,7 @@ import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Semantics.Tower.FixTower
 import IxCK.Kernel.Semantics.Tower.TowerKit
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -57,7 +57,7 @@ theorem spineFit_of_sat_consList {Ds : List AnnotTerm} {as : List V} {ρ : Nat �
 /-- **The key's arguments fit the container's former telescope** (the
 former's reading, M4, at the key's levels), at every valuation where the
 application is graded. -/
-theorem keyFit_of_wd {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem keyFit_of_wd {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level} {dep : Nat}
     {args : List (Expr md)} {wa : AnnotTerm}
@@ -103,7 +103,7 @@ satisfies the container's parameter telescope, the indices fit its index
 telescope there, and the instance is the carrier's component at the
 index tuple.  `ds` are scoped at `b ≤ dep` (the walk's hole bound) and
 read there as `dsa`. -/
-theorem keyLeafW {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem keyLeafW {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level} {dep b : Nat}
     (hbd : b ≤ dep) {ds is : List (Expr md)} {wa : AnnotTerm}
@@ -160,7 +160,7 @@ theorem keyLeafW {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDa
   exact h.leaf mm hmm ψ τ as _ hsa hs₂
 
 /-- **The container instance at its leaf** (`keyLeafW` at a graded instance). -/
-theorem keyLeaf {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem keyLeaf {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level} {dep b : Nat}
     (hbd : b ≤ dep) {ds is : List (Expr md)} {wa : AnnotTerm}
@@ -185,7 +185,7 @@ theorem keyLeaf {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDat
 /-- **A container instance grows along a relation** at whose pairs the
 application is graded and its indices are the same, as soon as the
 carrier grows at the two key frames. -/
-theorem monoOn_of_famLe {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem monoOn_of_famLe {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level} {dep b : Nat}
     (hbd : b ≤ dep) {ds is : List (Expr md)} {wa : AnnotTerm}
@@ -216,7 +216,7 @@ theorem monoOn_of_famLe {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D 
 /-- **The key's parameters fit the container's parameter telescope** at
 every valuation where the instance is graded (the index count not yet
 known: only the parameter prefix of the former's tower is read). -/
-theorem keyParamsFit {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem keyParamsFit {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level} {dep b : Nat}
     (hbd : b ≤ dep) {ds is : List (Expr md)} {wa : AnnotTerm}

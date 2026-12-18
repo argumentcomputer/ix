@@ -44,7 +44,7 @@ universe w
 variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-- **An outside class's clause has the class's parameter count.** -/
-theorem genOutParamsLen {envC : (Env md)} {mpC : EnvModelL V μ envC} (hcov : LfpCover mpC [])
+theorem genOutParamsLen {envC : (Env md)} {mpC : EnvModelM V μ envC} (hcov : LfpCover mpC [])
     {M : (TargetMajor md)} {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)}
     (hcl : TgtOutCls mpC M D mm cvI)
     (hct : Ix.Kernel.targetCtorsOf (mkFEnv envC) M.ind = some (M.nPc, M.ctors))
@@ -68,7 +68,7 @@ theorem genOutParamsLen {envC : (Env md)} {mpC : EnvModelL V μ envC} (hcov : Lf
 
 /-- **An outside class's clause has the class's index count**
 (`tgtOutIdx_len`, from the class's own check). -/
-theorem genOutIdxLen {envC : (Env md)} {mpC : EnvModelL V μ envC}
+theorem genOutIdxLen {envC : (Env md)} {mpC : EnvModelM V μ envC}
     {M : (TargetMajor md)} {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)}
     (hcl : TgtOutCls mpC M D mm cvI) {sI : Level}
     (hinst : Ix.Kernel.targetOutsideInst (m := Ix.Kernel.CheckM md) (mkFEnv envC) M.ind M.lvls M.ds
@@ -95,7 +95,7 @@ theorem genOutIdxLen {envC : (Env md)} {mpC : EnvModelL V μ envC}
 
 /-- **A recorded class's former has a variable-free Π-tail** (its
 reading is a Π-tower ending in a sort, `tailOk_of_read`). -/
-theorem TgtOutCls.tailOk {envC : (Env md)} {mpC : EnvModelL V μ envC}
+theorem TgtOutCls.tailOk {envC : (Env md)} {mpC : EnvModelM V μ envC}
     {M : (TargetMajor md)} {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)}
     (hcl : TgtOutCls mpC M D mm cvI) : TailOk cvI.type := by
   obtain ⟨caps, hfI⟩ := hcl.hfind

@@ -613,7 +613,7 @@ section Rows
 
 variable {F : Nat} {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 variable (mpC d Dc mc cvc pp out) in
@@ -805,7 +805,7 @@ theorem genRec_conclTy (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
   have hsat : Sat V (((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
       (·.2.2)).reverse) (consList ys ρ) := by
     simpa using sat_of_spineFit (Sat_nil V ρ) hfit
-  have hu := blockRecConcl_univ hμ mpC.toEnvModelM h hr ψ hop hinf hens _ hsat
+  have hu := blockRecConcl_univ hμ mpC h hr ψ hop hinf hens _ hsat
   rwa [blockRecElimPin_run h hruns ψ hc] at hu
 
 /-- **Row `hconclTy`**, from the converse split. -/
@@ -850,7 +850,7 @@ theorem genRec_chainBase (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
   have hpK : liftDomsK (tgtRs out).length 0
       (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c)
       = blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c :=
-    blockRecPdomsK_run (V := V) hμ mpC.toEnvModelM h hr ψ _
+    blockRecPdomsK_run (V := V) hμ mpC h hr ψ _
   have hbase := chainFit_base hpK hxl hsp
   have hfl : fs.length = (tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j).length := by
     have := hbase.length_eq
@@ -1187,7 +1187,7 @@ theorem genRow_hstep (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
   have hpdl : ∀ c', c' < (tgtRs out).length →
       (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c').length
         = pp.toBlockShape.rulePrefixAt c' :=
-    fun c' hc' => blockRulePdomsAV_length hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc') ψ
+    fun c' hc' => blockRulePdomsAV_length hμ mpC h (List.getElem?_eq_getElem hc') ψ
   have H := genHstepG (K := (tgtRs out).length) (ρ := ρ) (rP := pp.toBlockShape.rulePrefixAt)
     (nCt := blockRecNCt (tgtRs out))
     (rds := blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
@@ -1296,7 +1296,7 @@ theorem genRecEqs_wd (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
     (genBit pp ψ') ψ') (fun _ => genRbAV g rd) ψ] at he
   refine (hEq_iotaEqsAV_of (fun as hl ht c hc j hj => ?_) tup hlen htyp e he).2
   have hr : (tgtRs out)[c]? = some (tgtRs out)[c] := List.getElem?_eq_getElem hc
-  have hpl := blockRulePdomsAV_length hμ mpC.toEnvModelM h hr ψ
+  have hpl := blockRulePdomsAV_length hμ mpC h hr ψ
   have hfdK : tgtFdomsK (tgtRs out).length mpC.base2.acval envC pp.toBlockShape out ψ c j
       = tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j := by
     rw [tgtFdomsK]
@@ -1414,7 +1414,7 @@ section Assembly
 
 variable {F : Nat} {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)} {g : (ClassGen md)} {rd : (ClassRead md)}
 
 variable (pp out mpC d Dc mc cvc g rd) in

@@ -10,7 +10,7 @@ import IxCK.Kernel.Verify.Inductives.NestScope
 import IxCK.Kernel.Verify.Cached.Erase
 import IxCK.Kernel.Model.Rules.IotaSoundKit
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -138,7 +138,7 @@ parameters are read at `b` (the frame's depth), with hole-free indices,
 is in the type regime and accessible along the enclosing relation with
 the frame's bound read `dep - b` positions down (it reads parameter
 positions only). -/
-theorem accConcl_of_frameAccOut {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem accConcl_of_frameAccOut {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cv : (ConstantVal md)}
     {caps : (IndCaps md)} (hf : env.find? (D.member mm) = some (.indInfo cv caps)) {us : List Level}
     {dep b : Nat} (hbd : b ≤ dep) {ds is : List (Expr md)} {wa : AnnotTerm}
@@ -237,7 +237,7 @@ parameter count, the container's level parameters distinct, its level
 the walk's), along every frameless accessibility hole relation whose
 pairs satisfy the container's parameter telescope at the key frames, the
 container's carrier is accessible (`FrameAccOut`, at its own member). -/
-@[expose] def KeyAcc {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) (φ : LevelParam → Nat)
+@[expose] def KeyAcc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat)
     (w : Nat) (ctx : (NestCtx md)) (key : (NestKey md)) : Prop :=
   ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = key.cname ∧
     ∀ cv caps, env.find? key.cname = some (.indInfo cv caps) →
@@ -255,7 +255,7 @@ container's carrier is accessible (`FrameAccOut`, at its own member). -/
 /-- **A cache hit** (a cached instantiation whose parameters lie below
 every frame hole): the cached accessibility, at the enclosing relation
 seen at the block's own depth, makes the instance accessible. -/
-theorem contHit_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w : Nat}
+theorem contHit_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {w : Nat}
     {ctx : (NestCtx md)} (hfind : ∀ n, ctx.find? n = env.find? n) {prog : List (NestHole md)} {dep : Nat}
     (hhid : ctx.hiAt prog.length ≤ dep) {n : Key md} {us : List Level} {ds is : List (Expr md)}
     {wa : AnnotTerm}

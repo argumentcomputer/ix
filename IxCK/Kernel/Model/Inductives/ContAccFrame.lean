@@ -15,7 +15,7 @@ import IxCK.Kernel.Model.Rules.Inputs
 import IxCK.Kernel.Model.Rules.Sound
 import IxCK.Kernel.Verify.Rules.Bridge
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -443,7 +443,7 @@ relation with admissible enclosing items. -/
 
 section Frame
 
-variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
   (hD : D ∈ mp.lfpBlocks) (hnN : D.names.Nodup) (hkN : D.names.length = D.k) {ctx : (NestCtx md)}
   (hfind : ∀ n, ctx.find? n = env.find? n) {lps : List LevelParam}
   (hlps : ∀ mm, mm < D.k → ∃ cv caps, env.find? (D.member mm) = some (.indInfo cv caps) ∧

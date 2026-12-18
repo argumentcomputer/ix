@@ -154,7 +154,12 @@ theorem EnvModelM.swapWrap {μ : CheckMode} {Eg Ed : Env md} (mp : EnvModelM V �
             eq_law := ?_
             caps_ok := ?_
             rec_rules := ?_
-            tower_ok := ?_ },
+            tower_ok := ?_
+            lfpBlocks := mp.lfpBlocks
+            lfp_ok := mp.lfp_ok_transport (fun n ci hf hnr => (hsame n ci hnr).mpr hf)
+              (fun _ _ _ _ => rfl) (fun _ _ _ _ ψ _ hta => (hde ψ 0 _).symm.trans hta)
+              (fun _ _ _ _ _ ψ _ hta => (hde ψ 0 _).symm.trans hta)
+              (fun _ _ _ _ _ _ ψ d _ hta => (hde ψ d _).symm.trans hta) },
           rfl⟩
   · -- `basis_pinnedL`: a replaced recursor is never at a reserved name
     intro n ci hf hres

@@ -16,7 +16,7 @@ import IxCK.Kernel.Model.Rules.IotaSoundKit
 import IxCK.Kernel.Model.Rules.InferSoundKit
 import IxCK.Kernel.Model.Annot.BitRename
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -71,7 +71,7 @@ variable {V : Type w} [SetTheory V] {env : (Env md)}
 
 section Motive
 
-variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) (φ : LevelParam → Nat) (w : Nat)
+variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (w : Nat)
   (ctx : (NestCtx md)) (F : Nat)
 
 /-- **What the container rules read**: coverage and the walk
@@ -175,7 +175,7 @@ theorem acc_of_whnf {μ : Ix.Kernel.CheckMode} {mp : EnvModelM V μ env}
 the level parameters distinct (`frame_lps_nodup`), the block at the walk
 context's level (`n2_sort` at the head), and `frameIterAcc` along the
 walked constructors. -/
-theorem frame_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem frame_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop}
     {prog : List (NestHole md)} {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
@@ -225,7 +225,7 @@ theorem frame_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
 /-- **A container instance whose frame is derived HERE** (`contNew`): the
 frame's conclusion at the enclosing relation seen at the key's depth makes
 the instance accessible (the leaf, `accConcl_of_frameAccOut`). -/
-theorem contNew_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w : Nat}
+theorem contNew_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {w : Nat}
     {ctx : (NestCtx md)} (hok : ContOk mp φ w ctx) {prog : List (NestHole md)} {dep : Nat}
     (hhid : ctx.hiAt prog.length ≤ dep) {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat}
     (hmm : mm < D.k) {lps : List LevelParam}
@@ -285,7 +285,7 @@ depth** (`KeyAcc`, a cache hit's content): its frame, derived under a
 well-scoped frame stack, read along the frameless relation extended by
 EMPTY frames for that stack, and back through the empty frames
 (`frameAccOut_unextend`). -/
-theorem keyAcc_of_frameD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w : Nat}
+theorem keyAcc_of_frameD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {w : Nat}
     {ctx : (NestCtx md)} (hok : ContOk mp φ w ctx) {F : Nat} {Rc : NestCtorNf md → Prop} {key : (NestKey md)} {prog' : List (NestHole md)}
     {grp : List (Key md × (Expr md))} (hsc : ProgScoped ctx prog') (hmem : key.cname ∈ grp.map (·.1))
     {ts : List (PosTree md)}
@@ -325,7 +325,7 @@ set_option maxHeartbeats 800000 in
 /-- **THE DERIVATION IS ACCESSIBLE**: every judgment of a positivity derivation reads
 accessibly in the holes, at every level, by induction on the
 derivation (see the module docstring). -/
-theorem posD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem posD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop} :
     ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (runJ .verified F) env ctx Rc j ts →
       AccJ mp φ w ctx F j := by
@@ -605,7 +605,7 @@ earlier ones along the accessibility hole relation (the fields' values
 small), each bound reading only its field's output's non-hole positions,
 the result's indices hole-free — coverage needed only when some field's
 kind is not flat. -/
-theorem memberCtorD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem memberCtorD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F nF : Nat} {Rc : NestCtorNf md → Prop}
     {crest cur : (Expr md)} {ks : List NestFieldKind} {nds : List ((Expr md) × Ix.Kernel.BinderMeta)}
     {ts : List (PosTree md)}

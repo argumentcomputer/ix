@@ -41,7 +41,7 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 /-- The generated stage's context holds the shared one. -/
 theorem GenRecCtx.base {F : Nat} {block : List (ConstantInfo md)} {envC envI : (Env md)}
     {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
-    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelL V μ envC}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
@@ -61,7 +61,7 @@ theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    {mpC : EnvModelL V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
@@ -88,7 +88,7 @@ theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat
   have h := recStage_of_gen hμ R hg
   have hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTasR := by
     obtain ⟨pk, uOfD, ppsOf, rfl⟩ := hdR; exact blockMembersRun_seam hN hS hcore
-  have hparG := genParams_fit_run hμ mpC.toEnvModelM R hg h hmr hS.synT
+  have hparG := genParams_fit_run hμ mpC R hg h hmr hS.synT
   -- the node list
   obtain ⟨fvsP, ns, hctxR, hok, hkids, hpar, hsem, hmemF, ⟨par, hPP⟩, hcovN⟩ :=
     genRecCtx_nodes hμ hbase R mk hmkC hcoreK
@@ -139,7 +139,7 @@ theorem genClassNodes {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat
   have hrs : ∀ c (hc : c < (tgtRs out).length),
       (tgtRs out)[c]? = some ((tgtRs out)[c]'hc) := fun c hc => List.getElem?_eq_getElem hc
   refine tgtNodePres_of_list hcov hlfp hF hcls hsel (fun c hc => ?_) (fun c hc =>
-      blockRulePdomsAV_length hμ mpC.toEnvModelM h (hrs c hc) ψ) (fun c hc hm => ?_) (fun c hc => ?_) Dy hfrT
+      blockRulePdomsAV_length hμ mpC h (hrs c hc) ψ) (fun c hc hm => ?_) (fun c hc => ?_) Dy hfrT
     (fun c hc hM _ => hcovN c hc hM)
   · -- the prefix holds the parameters
     obtain ⟨hrP, -, hpl, -⟩ := genRec_at R hg hc
@@ -168,7 +168,7 @@ theorem genClassInd {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    {mpC : EnvModelL V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}

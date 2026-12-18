@@ -61,7 +61,7 @@ variable {V : Type w} [SetTheory V] {μ : Ix.Kernel.CheckMode}
 
 section True
 
-variable {envC : (Env md)} (mpC : EnvModelL V μ envC) (ctx : (NestCtx md)) (ψ : LevelParam → Nat) (ρ : Nat → V)
+variable {envC : (Env md)} (mpC : EnvModelM V μ envC) (ctx : (NestCtx md)) (ψ : LevelParam → Nat) (ρ : Nat → V)
   (xs : List V)
 
 /-- **The true valuation of a stack grown by holes on top**: the new
@@ -98,7 +98,7 @@ the formers' model `mk` covering the walk's context, its blocks among
 `mpC`'s (and `mpC`'s the block's or `mk`'s), its readings `mpC`'s; the
 list's nodes, owned, closed under kids and parents, read in their stack
 contexts; the class tie's node facts; the walk's context the block's. -/
-structure DynCtx (F : Nat) {envI envC : (Env md)} (mk : EnvModelL V μ envI) (mpC : EnvModelL V μ envC)
+structure DynCtx (F : Nat) {envI envC : (Env md)} (mk : EnvModelM V μ envI) (mpC : EnvModelM V μ envC)
     (ctx : (NestCtx md)) (R : NestCtorNf md → Prop) (d : BlockData md V) (ns : List (PosTree md)) : Prop where
   hcovC : LfpCover mpC []
   hd0 : d.toLfp ∈ mpC.lfpBlocks
@@ -152,8 +152,8 @@ theorem posD_frame_full {J : Judgements md} {R : NestCtorNf md → Prop} {env : 
 as its members, every member in the frame's group (N2), the group's
 head one of them, all at the head's level parameters (distinct), the
 key's parameters its parameter count, the group well formed. -/
-theorem dyn_nodeBlock {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI}
-    {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
+theorem dyn_nodeBlock {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI}
+    {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
     (H : DynCtx F mk mpC ctx R d ns) {t : (PosTree md)} (ht : t ∈ ns) :
     lfpSel mpC d.toLfp t.key.cname ∈ mk.lfpBlocks ∧
     (lfpSel mpC d.toLfp t.key.cname).N = (lfpSel mpC d.toLfp t.key.cname).k ∧
@@ -260,7 +260,7 @@ theorem dyn_nodeBlock {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env m
 
 section Pos
 
-variable {envC : (Env md)} (mpC : EnvModelL V μ envC) (ctx : (NestCtx md)) (ψ : LevelParam → Nat) (ρ : Nat → V)
+variable {envC : (Env md)} (mpC : EnvModelM V μ envC) (ctx : (NestCtx md)) (ψ : LevelParam → Nat) (ρ : Nat → V)
   (xs : List V)
 
 theorem trueVal_pos (prog : List (NestHole md)) {k : Nat} (hk : k < ctx.names.length + prog.length)
@@ -341,8 +341,8 @@ end Pos
 
 /-- **Every hole of a listed node's stack has a listed OWNER above it**,
 whose group and frames are a suffix of the stack. -/
-theorem dyn_owner {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI}
-    {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
+theorem dyn_owner {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI}
+    {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
     (H : DynCtx F mk mpC ctx R d ns) :
     ∀ (n : Nat) (t : (PosTree md)), t ∈ ns → nlDd ns - t.height ≤ n → ∀ hk ∈ t.anc,
       ∃ u ∈ ns, t.height < u.height ∧
@@ -376,7 +376,7 @@ theorem dyn_owner {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} 
 
 section Frames
 
-variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : EnvModelL V μ envC}
+variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
   {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 /-- A listed node's key is read where its frame is derived: `nodeDsaI`. -/
@@ -590,7 +590,7 @@ theorem dyn_trueVal_sat {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R 
       rwa [List.append_nil] at this
     have hρp' : Sat V (d.params ψ).reverse (consList (xs.take ctx.nP) ρ) := by
       rw [H.hnP]; exact hρp
-    refine blockHoleCtx_sat mk.toEnvModelM hN hF (fun t' ht' ψ' ρ' h => hC.parsSat t' ht' ψ' ρ' h) ψ _
+    refine blockHoleCtx_sat mk hN hF (fun t' ht' ψ' ρ' h => hC.parsSat t' ht' ψ' ρ' h) ψ _
       hρp' _ ?_ ?_
     · simp only [nodeHv, List.length_map, List.length_range, NestCtx.hiAt, List.length_nil,
         H.hnames]
@@ -1090,7 +1090,7 @@ theorem dyn_trans {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) 
   -- the frame's monotonicity at the node's own derivation
   have hR := dyn_holeRel H ψ ρ xs hparams hxs (holeOwner ns par b) hG' ht
   have hmono : FrameMono mk ψ ctx u.anc u.key.lvls u.key.ds u.grp :=
-    posD_mono mk (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) (H.hok u ht).1
+    posD_mono mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) (H.hok u ht).1
   have hdsa := dyn_dsaI H ht ψ
   obtain ⟨-, -, -, hconcl⟩ := hmono H.hcov hD hmm hmmH hlps hul (posNodeOk_dsAnc (H.hok u ht))
     hdsa (hlenP _) hnL hR (stackCtx_length_hi (H.hΔ0 ψ) _) (H.hsem u ht ψ).2.1 (H.hsem u ht ψ).2.2
@@ -1109,12 +1109,12 @@ end Frames
 node context). -/
 theorem dynCtx_of {F : Nat} {R : NestCtorNf md → Prop}
     {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
-    {ctorsAsR : List (List ((ConstantVal md) × Nat))} {mpC : EnvModelL V μ envC}
+    {ctorsAsR : List (List ((ConstantVal md) × Nat))} {mpC : EnvModelM V μ envC}
     {dR : BlockData md V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : (Ix.Kernel.NestState md)}
     (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
-    {mk : EnvModelL V μ envI} (hmkC : LfpCover mk pp.toBlockShape.memberNames)
+    {mk : EnvModelM V μ envI} (hmkC : LfpCover mk pp.toBlockShape.memberNames)
     (hmk : ∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks)
     (hag : ∀ n, (envI.find? n).isSome = true → mpC.base2.acval n = mk.base2.acval n)
     (hsubC : ∀ D ∈ mpC.lfpBlocks, D = dR.toLfp ∨ D ∈ mk.lfpBlocks)

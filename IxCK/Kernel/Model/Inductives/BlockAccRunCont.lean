@@ -8,7 +8,7 @@ public import IxCK.Kernel.Model.Cover
 import IxCK.Kernel.Verify.Denote.IndFrame
 import IxCK.Kernel.Model.Rules.Inputs
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -51,7 +51,7 @@ likewise, and its result indices alike at any two hole frames — the
 premises `LfpDatum.fitAcc_holeOp` asks of one constructor.  From the
 derivation (`memberCtorD_acc`, the container rules under `hcovk`), its
 U2 typing, the datum's reading facts and grading, and U4. -/
-theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     {ψ : LevelParam → Nat} (hin : ∀ ψ, Rules.RulesInputs V mp.base2 ψ) {F : Nat} {Rc : NestCtorNf md → Prop}
     {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {isRec : Bool}
@@ -248,7 +248,7 @@ theorem nestCtx_sort_eval {d : BlockData md V} {p : BlockParts md} (hR : p.resSo
 /-- **The hole fit of a uniform block is accessible, with one bound
 (of the level at a `Type`-valued block)**, from the positivity stage's derivation of every member
 constructor (the container rules read `hcovk`). -/
-theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelL V .verified env) {F : Nat}
+theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelM V .verified env) {F : Nat}
     {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
@@ -280,7 +280,7 @@ theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelL V .verified env) {
         obtain rfl := Option.some.inj hc
         exact (hclosed c j cA hj).1)
       (hcore.nestArity hN hnames hnP hnIdxs hk) (hcore.ctorLps hlps hlenCA hctorsAs)
-  have hin := fun ψ => Rules.RulesInputs.ofSem mp.toEnvModelM ψ
+  have hin := fun ψ => Rules.RulesInputs.ofSem mp ψ
   have hkN : d.toLfp.k ≤ d.toLfp.N := Nat.le_add_right _ _
   -- every constructor's telescope, accessible
   have hper : ∀ c j, ∃ oa : (Nat → Bool) × (Nat → (Nat → V) → V),
@@ -325,7 +325,7 @@ frame**, with a bound that is a set of the level at a `Type`-valued one
 container rules read at the walk's carrier (coverage) and the walk
 context's sort (the block's level). -/
 theorem blockAcc_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
-    {env : (Env md)} (mp : EnvModelL V μ env) {d : BlockData md V} {lps : List LevelParam}
+    {env : (Env md)} (mp : EnvModelM V μ env) {d : BlockData md V} {lps : List LevelParam}
     {cvTas : List (ConstantVal md)} {p₁ : BlockShape md} {isRec : Bool} {p : BlockParts md}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × (Ix.Kernel.NestState md)}
@@ -341,7 +341,7 @@ theorem blockAcc_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedChecks = tr
     (hnfs : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
       d.nfFF c j = (posKs.2.1.getD c []).getD j default)
     -- coverage at the walk's carrier (the containers' clauses are recorded)
-    (hcov : ∃ mk : EnvModelL V μ env, mk.base2 = mp.base2 ∧ LfpCover mk p.memberNames)
+    (hcov : ∃ mk : EnvModelM V μ env, mk.base2 = mp.base2 ∧ LfpCover mk p.memberNames)
     (ψ : LevelParam → Nat) (ρp : Nat → V) (hs : Sat V (d.params ψ).reverse ρp)
     (hG : ∀ c, c < d.N → ∀ j, j < (d.ctorsM c).length →
       ∀ X, InTupleSpace (d.toLfp.w ψ) d.toLfp.N (d.toLfp.idx ψ ρp) X →

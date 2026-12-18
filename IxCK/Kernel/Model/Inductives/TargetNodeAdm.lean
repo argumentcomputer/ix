@@ -87,7 +87,7 @@ node's stack context, its key's parameters read in the container's
 parameter telescope — the key instance is typed at the node's depth
 (`posD_frame_kty`), graded there (`infer_sound`), and a graded instance
 reads its parameters in the telescope (`keyParamsFit`). -/
-theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelL V μ env) {φ : LevelParam → Nat} {ctx : (NestCtx md)} {F : Nat}
+theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelM V μ env) {φ : LevelParam → Nat} {ctx : (NestCtx md)} {F : Nat}
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) {t : (PosTree md)}
     (hok : PosNodeOk (runJ .verified F) env ctx R t) (hsem : NodeSemAt mk.base2 φ ctx Δ0 t)
     {D : LfpDatum md V} (hD : D ∈ mk.lfpBlocks) {mm : Nat} (hmm : mm < D.k)
@@ -120,7 +120,7 @@ theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelL
       (Expr.mkAppN (.const (D.member mm) t.key.lvls) t.key.ds) :=
     CtxOkP.mkAppN_const (stackCtx_length_hi hΔ0 _) hC
   obtain ⟨-, -, -, -, hgr, -⟩ :=
-    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) (Rules.inferTypeCore_bridge hty')
+    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mk ψ) (Rules.inferTypeCore_bridge hty')
       ⟨hwsE, hbE, hLE⟩ hCE.toCtxOk hwa
   intro σ hσ
   have hwa' : denoteMeta mk.base2.acval env φ (ctx.hiAt t.anc.length)
@@ -135,7 +135,7 @@ theorem nodeKeyFit {R : NestCtorNf md → Prop} {env : (Env md)} (mk : EnvModelL
 
 section Adm
 
-variable {envI envC : (Env md)} (mk : EnvModelL V μ envI) (mpC : EnvModelL V μ envC) (ctx : (NestCtx md))
+variable {envI envC : (Env md)} (mk : EnvModelM V μ envI) (mpC : EnvModelM V μ envC) (ctx : (NestCtx md))
   (d : BlockData md V) (ns : List (PosTree md)) (ψ : LevelParam → Nat) (ρ : Nat → V) (xs : List V)
 
 /-- **The true valuation of a frame stack**: the prefix's parameters, then

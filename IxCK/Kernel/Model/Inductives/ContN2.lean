@@ -1,7 +1,6 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.NestPosMono
-import IxCK.Kernel.Model.Annot.EnvModelM
 import IxCK.Kernel.Semantics.SubstAV
 public import IxCK.Kernel.Model.Annot.BitSubstFvars
 import IxCK.Kernel.Verify.Inductives.NestContInv
@@ -13,7 +12,7 @@ import IxCK.Kernel.Model.Inductives.StructRecKit
 import IxCK.Kernel.Model.Annot.BitRename
 import IxCK.Kernel.Model.Annot.BitLevels
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -309,7 +308,7 @@ theorem stripPis_isSome_of_instPisWith_fvars :
 instantiated at the canonical parameters (`instPisWith (canonParams n)`,
 the hole type `LfpCtorReads` records) reads at depth `n` as the recorded
 index telescope ending in the block's sort. -/
-theorem canonHoleTy_read {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem canonHoleTy_read {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {cvm : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cvm caps)) {ψ : LevelParam → Nat} {n : Nat}
     (hn : (D.pars mm ψ).length = n) {ty : (Expr md)}
@@ -363,7 +362,7 @@ theorem canonHoleTy_read {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D
 member `mm` at the levels `us` with its parameters instantiated at `ds`
 (depth `hi`) reads at `hi` as the recorded index telescope, substituted at
 the parameters' readings, ending in the recorded sort. -/
-theorem instFormer_readB {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem instFormer_readB {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {hi : Nat} {us : List Level}
     {ds : List (Expr md)} {cvC : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cvC caps))
@@ -461,7 +460,7 @@ theorem instFormer_readB {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D
 
 /-- **An instantiated container FORMER, read**: `instFormer_readB`'s
 index telescope. -/
-theorem instFormer_read {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem instFormer_read {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {hi : Nat} {us : List Level}
     {ds : List (Expr md)} {cvC : (ConstantVal md)} {caps : (IndCaps md)}
     (hf : env.find? (D.member mm) = some (.indInfo cvC caps))
@@ -488,7 +487,7 @@ the key's parameter frames of any two walk valuations agreeing off the
 holes (`TeleEq`).  So the container's index sets, the fit of an index
 spine, and a hole value applied to the key's parameters are the same at
 both sides of a hole relation. -/
-theorem n2_link {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem n2_link {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {ctx : (NestCtx md)}
     (hfind : ∀ n, ctx.find? n = env.find? n) {hi : Nat} {us : List Level} {ds : List (Expr md)}
     {nI : Nat} {cty : (Expr md)}
@@ -589,7 +588,7 @@ theorem denoteMeta_piEndsSort {s : Level} :
 container instance checked by `nestInstType` lives at the block's sort —
 the recorded block's level at the key's levels is the value of the walk
 context's sort. -/
-theorem n2_sort {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem n2_sort {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {ctx : (NestCtx md)}
     (hfind : ∀ n, ctx.find? n = env.find? n) {hi : Nat} {us : List Level} {ds : List (Expr md)}
     {nI : Nat} {cty : (Expr md)}

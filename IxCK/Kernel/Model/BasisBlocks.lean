@@ -589,10 +589,10 @@ theorem extendPUnitRec (mp : EnvModelM V μ env)
 the carrier keeps the input's recorded blocks through the three conses
 and records the block's clause (`punitLfp`) at its constructor's cons,
 where the clause reads the constructor's leaf. -/
-theorem declBasisPL_punitK {env₂ : Env md} (mp : EnvModelL V μ env)
+theorem declBasisPL_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.punitK.declsA env₂) :
-    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.punitK.declsA
     = [punitA, punitUnitA, punitRecA] from rfl] at h
@@ -608,7 +608,7 @@ theorem declBasisPL_punitK {env₂ : Env md} (mp : EnvModelL V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨_, h1'⟩ := extendPUnit mp.toEnvModelM hf1 hwf1
+  obtain ⟨_, h1'⟩ := extendPUnit mp hf1 hwf1
   obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 h1'
   have hP1 : (⟨punitA :: env.consts⟩ : Env md).find? punitName
       = some punitA := by
@@ -631,7 +631,7 @@ theorem declBasisPL_punitK {env₂ : Env md} (mp : EnvModelL V μ env)
         = Expr.const punitName [.param uN] from rfl,
       Expr.constsResolve, hf]
     rfl
-  obtain ⟨_, h2'⟩ := extendPUnitUnit mp1.toEnvModelM hP1 hf2 hwf2
+  obtain ⟨_, h2'⟩ := extendPUnitUnit mp1 hP1 hf2 hwf2
   obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1) (ex := [punitName])
     (ex' := [punitName]) hf2 (fun _ h => h) (fun _ _ h => nomatch h) h2'
     (hhead := hhead_ctor (c₀ := punitUnitA) rfl rfl rfl (Or.inl List.mem_cons_self))
@@ -739,10 +739,10 @@ theorem declBasisPL_punitK {env₂ : Env md} (mp : EnvModelL V μ env)
           simp only [Expr.constsResolve, hfP, hfU, Option.isSome_some,
             Bool.and_self]
       · exact nomatch hr'
-  obtain ⟨_, h3'⟩ := extendPUnitRec mp2'.toEnvModelM hP2 hU2 hf3 hwf3
+  obtain ⟨_, h3'⟩ := extendPUnitRec mp2' hP2 hU2 hf3 hwf3
   obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2') (ex := []) (ex' := []) hf3
     (fun _ h => h) (fun _ _ h => nomatch h) h3'
-  exact ⟨mp3, (((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2).plain
+  exact ⟨mp3, (((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2).plain
     hac3 hf3, hc3 ∘ hc2'⟩
 
 /-- **The `PUnit` block, installed at the P tier.**  `BasisStepPB`'s
@@ -751,7 +751,7 @@ theorem declBasisPB_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.punitK.declsA env₂) :
     ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
-  (declBasisPL_punitK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+  (declBasisPL_punitK mp h).elim fun mp₂ h' => ⟨mp₂, h'.1⟩
 
 
 end PUnit
@@ -1973,10 +1973,10 @@ theorem extendNatRec (mp : EnvModelM V μ env)
 the carrier keeps the input's recorded blocks through the four conses
 and records the block's clause (`natLfp`) at its last constructor's cons,
 where the clause reads both constructors' leaves. -/
-theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelL V μ env)
+theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.natK.declsA env₁) :
-    ∃ mp₂ : EnvModelL V μ env₁, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.natK.declsA
     = [natA, natZeroA, natSuccA, natRecA] from rfl] at h
@@ -1994,7 +1994,7 @@ theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelL V μ env)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
   have hf2 : (⟨natA :: env.consts⟩ : Env md).find? natZeroA.name = none :=
     Option.isNone_iff_eq_none.mp h2
-  obtain ⟨_, h1'⟩ := extendNat mp.toEnvModelM hf1
+  obtain ⟨_, h1'⟩ := extendNat mp hf1
     (by simp [Ix.Kernel.natLitSupported, Ix.Kernel.natZeroOk,
       show (⟨natA :: env.consts⟩ : Env md).find? natZeroName = none
         from hf2]) hwf1
@@ -2019,7 +2019,7 @@ theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelL V μ env)
     simp [Expr.constsResolve, hf]
   have hf3 : (⟨natZeroA :: natA :: env.consts⟩ : Env md).find?
       natSuccA.name = none := Option.isNone_iff_eq_none.mp h3
-  obtain ⟨_, h2'⟩ := extendNatZero mp1.toEnvModelM hN1 hf2
+  obtain ⟨_, h2'⟩ := extendNatZero mp1 hN1 hf2
     (by simp [Ix.Kernel.natLitSupported, Ix.Kernel.natSuccOk,
       show (⟨natZeroA :: natA :: env.consts⟩ : Env md).find? natSuccName
         = none from hf3]) hwf2
@@ -2048,7 +2048,7 @@ theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelL V μ env)
       = Expr.forallE (.const natName [])
         (.const natName []) { pw := .never } from rfl]
     simp [Expr.constsResolve, hf]
-  obtain ⟨_, h3'⟩ := extendNatSucc mp2.toEnvModelM hN2 hZ2 hf3 hwf3
+  obtain ⟨_, h3'⟩ := extendNatSucc mp2 hN2 hZ2 hf3 hwf3
   obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2) (ex := [natName])
     (ex' := [natName]) hf3 (fun _ h => h) (fun _ _ h => nomatch h) h3'
     (hhead := hhead_ctor (c₀ := natSuccA) rfl rfl rfl (Or.inl List.mem_cons_self))
@@ -2196,10 +2196,10 @@ theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelL V μ env)
             simp only [natRecSuccRule, Expr.constsResolve, hfN, hfZ,
               hfS, hfR, Option.isSome_some, Bool.and_self]
         · exact nomatch hr''
-  obtain ⟨_, h4'⟩ := extendNatRec mp3'.toEnvModelM hN3 hZ3 hS3 hf4 hwf4
+  obtain ⟨_, h4'⟩ := extendNatRec mp3' hN3 hZ3 hS3 hf4 hwf4
   obtain ⟨mp4, hac4, hc4⟩ := coverA_cons (mp := mp3') (ex := []) (ex' := []) hf4
     (fun _ h => h) (fun _ _ h => nomatch h) h4'
-  exact ⟨mp4, ((((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2).plain
+  exact ⟨mp4, ((((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2).plain
     hac3 hf3).plain hac4 hf4, hc4 ∘ hc3'⟩
 
 /-- **The `Nat` block, installed at the P tier.**  `BasisStepPB`'s
@@ -2208,7 +2208,7 @@ theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.natK.declsA env₁) :
     ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ :=
-  (declBasisPL_natK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+  (declBasisPL_natK mp h).elim fun mp₂ h' => ⟨mp₂, h'.1⟩
 
 
 end Nat

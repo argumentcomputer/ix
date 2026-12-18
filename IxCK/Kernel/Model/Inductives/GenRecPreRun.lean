@@ -275,7 +275,7 @@ theorem genRun_nIdx
     simp [Ix.Kernel.BlockShape.nIdxs, List.getD_eq_getElem?_getD, hms]
 
 /-- **`GenPreHyps.mN`**: a class's component is below its clause's width. -/
-theorem genRun_mN (mpC : EnvModelL V μ envC)
+theorem genRun_mN (mpC : EnvModelM V μ envC)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {pk : Nat → (BlockMemberPick md)} {uOfD : Nat → (LevelParam → Nat) → Nat}
@@ -304,7 +304,7 @@ theorem genRun_mN (mpC : EnvModelL V μ envC)
     omega
 
 /-- **`GenPreHyps.din`**: every class's clause is recorded. -/
-theorem genRun_din (mpC : EnvModelL V μ envC) (hlfp : d.toLfp ∈ mpC.lfpBlocks)
+theorem genRun_din (mpC : EnvModelM V μ envC) (hlfp : d.toLfp ∈ mpC.lfpBlocks)
     (hcls : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
       TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c)) :
     ∀ c, c < (tgtRs out).length → tgtClsD d Dc out c ∈ mpC.lfpBlocks := by
@@ -651,7 +651,7 @@ theorem genRun_cls_lt
 /-- **An outside class's sort is the block's** at every level assignment
 (`TargetMajorRun.outside`'s `isEquiv sI resSort`, read through the
 recorded former). -/
-theorem genRun_outW (mpC : EnvModelL V μ envC)
+theorem genRun_outW (mpC : EnvModelM V μ envC)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {c : Nat} (hc : c < (tgtRs out).length) (hMo : (tgtMajor out c).member = none)
@@ -697,7 +697,7 @@ class of sort zero is the block's one member (the elimination guard,
 `blockLargeElim_counting`: an outside class would force a never-zero sort,
 `genRun_outW`), with at most one constructor of the declared large shape,
 whose fields are a function of the index (`blockStoredFit_srcVals_zero`). -/
-theorem genRun_lic (mpC : EnvModelL V μ envC)
+theorem genRun_lic (mpC : EnvModelM V μ envC)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {memR : Nat → Prop}
     (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs (tgtRs out) memR)
@@ -838,7 +838,7 @@ variable {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)} {nestedBit : Bo
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 variable (pp out mpC d Dc mc cvc) in
@@ -914,14 +914,14 @@ theorem genPreHyps_of_run (hμ : μ.verifiedChecks = true)
   lic := by
     subst hd
     exact genRun_lic mpC R h hN hS hcore hnames hcls ψ ρ
-  gpre := genRun_gpre hμ R hg h mpC.toEnvModelM ψ
+  gpre := genRun_gpre hμ R hg h mpC ψ
   nF := genRun_nF R hg mpC.base2.acval ψ
-  mot := genRun_mot hμ R hg h mpC.toEnvModelM
-  min := genRun_min hμ R hg h mpC.toEnvModelM
+  mot := genRun_mot hμ R hg h mpC
+  min := genRun_min hμ R hg h mpC
   cal := genRun_cal R mpC.base2.acval envC (genBit pp ψ) ψ
-  below := genRun_below hμ R hg h mpC.toEnvModelM (genBit pp ψ) ψ
+  below := genRun_below hμ R hg h mpC (genBit pp ψ) ψ
   callTy := S.callTy
-  conclMot := genRun_conclMot hμ R hg h mpC.toEnvModelM ψ ρ
+  conclMot := genRun_conclMot hμ R hg h mpC ψ ρ
   minor := S.minor
   ind := S.ind
 
@@ -994,7 +994,7 @@ theorem genRecPre_run (hμ : μ.verifiedChecks = true)
         ρ :=
   genRecPre hμ h hTy
     (fun ψ ρ rs hl ht => genRecEqs_wd hμ h ψ ρ (hsem ψ ρ).back (hsem ψ ρ).dec
-      (genRun_fdomsBelow hμ R hg h mpC.toEnvModelM ψ) (hframe ψ) (hargs ψ ρ) (hrhs ψ ρ) rs hl ht)
+      (genRun_fdomsBelow hμ R hg h mpC ψ) (hframe ψ) (hargs ψ ρ) (hrhs ψ ρ) rs hl ht)
     (fun ψ ρ => genPreHyps_of_run hμ R hg h hd hlfp hN hS hcore hnames hcls ψ ρ (hsem ψ ρ))
 
 end Hyps

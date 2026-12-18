@@ -106,7 +106,7 @@ section Ctors
 variable {F : Nat} {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {nested : Bool}
   {block : List (ConstantInfo md)} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {pk : Nat → BlockMemberPick md} {uOfD : Nat → (LevelParam → Nat) → Nat}
+  {mpC : EnvModelM V μ envC} {pk : Nat → BlockMemberPick md} {uOfD : Nat → (LevelParam → Nat) → Nat}
   {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)} {isRec : Bool}
   {A : Nat → (LevelParam → Nat) → AnnotTerm}
 
@@ -114,7 +114,7 @@ variable {F : Nat} {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (Const
 stored at the major's parameter count have their types bound (the
 environment's well-formedness) and read (`EnvModelM.type_reads`).  Any
 recursor stage whose carried constructors are stored has `ctor`. -/
-theorem tgtRecCtor_seam_of_find {envC : (Env md)} {mpC : EnvModelL V μ envC}
+theorem tgtRecCtor_seam_of_find {envC : (Env md)} {mpC : EnvModelM V μ envC}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
     (hfind0 : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →

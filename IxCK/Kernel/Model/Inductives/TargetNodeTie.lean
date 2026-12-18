@@ -192,7 +192,7 @@ matches the node's key read back (`NodeMajor`), its parameters reading
 as the read-back key's at the prefix spine `xs` (`hfr`), with the
 canonically selected block, reads the node's block, levels and true
 frame. -/
-theorem tgtNodeTie {envC : (Env md)} {mpC : EnvModelL V μ envC} {ex : List (Key md)}
+theorem tgtNodeTie {envC : (Env md)} {mpC : EnvModelM V μ envC} {ex : List (Key md)}
     (hcov : LfpCover mpC ex) {D0 : LfpDatum md V} {d : BlockData md V} {Dc : Nat → LfpDatum md V}
     {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)} {p : (BlockShape md)}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {ψ : LevelParam → Nat} {ρ : Nat → V}

@@ -177,7 +177,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 set_option maxHeartbeats 4000000 in
@@ -520,7 +520,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 /-- A non-zero elimination level is a large eliminator. -/
@@ -617,7 +617,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 set_option maxHeartbeats 4000000 in
@@ -665,7 +665,7 @@ end Crest
 section Core
 
 variable {envC : (Env md)} {pp : (BlockParts md)} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 /-- **The rows from the decomposition**: once the major is the injection
@@ -709,7 +709,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 /-- **The recursor fit's values**, split at the rule prefix: the prefix
@@ -736,10 +736,10 @@ theorem genRow3_frame (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
   obtain ⟨t, -, hrt, hMt⟩ := tgtRs_getElem? hr
   have hnI : r.2.2.1 = (tgtMajor out j).nIdx := by
     rw [hrt]; show t.2.1.nIdx = (Ix.Kernel.tgtMajorsOf out j).nIdx; rw [hMt]
-  obtain ⟨-, -, -, hreadT, -⟩ := recStage_tyPis hμ mpC.toEnvModelM h hr ψ
-  have hws := spineFit_blockRecTy hμ mpC.toEnvModelM h hr ψ hreadT
+  obtain ⟨-, -, -, hreadT, -⟩ := recStage_tyPis hμ mpC h hr ψ
+  have hws := spineFit_blockRecTy hμ mpC h hr ψ hreadT
     (by rw [List.length_append, hxl]; rfl) hfitR
-  refine ⟨blockRuleHspPref_run hμ mpC.toEnvModelM h hr ψ hxl hfitR, ?_, ?_, ?_⟩
+  refine ⟨blockRuleHspPref_run hμ mpC h hr ψ hxl hfitR, ?_, ?_, ?_⟩
   · have e : (xs ++ [maj]).map (interp V ρ)
         = (xs.take (pp.toBlockShape.rulePrefixAt j)).map (interp V ρ)
           ++ ((xs.drop (pp.toBlockShape.rulePrefixAt j)).map (interp V ρ) ++ [interp V ρ maj]) := by
@@ -773,7 +773,7 @@ theorem genRows3_out (hμ : μ.verifiedChecks = true)
     (hf : Ix.Kernel.tgtFireOf (·.constsResolve envC) pp.toBlockShape (Ix.Kernel.tgtMajorsOf out) j r
       cA = .nested lvls pins)
     {rl : Ix.Kernel.RecRule md} (hrl : Ix.Kernel.RecRule.fire rl = .nested lvls pins) :
-    BlockRuleRows3 (V := V) mpC.toEnvModelM pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
+    BlockRuleRows3 (V := V) mpC pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
       (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
       (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
       (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
@@ -953,7 +953,7 @@ theorem genRows3_mem (hμ : μ.verifiedChecks = true)
     (hr : (tgtRs out)[j]? = some r) {t : Nat} (hm : (tgtMajor out j).member = some t)
     {i : Nat} {cA : (ConstantVal md) × Nat} (hcA : r.2.2.2[i]? = some cA)
     {rl : Ix.Kernel.RecRule md} (hplain : Ix.Kernel.RecRule.fire rl = .plain) :
-    BlockRuleRows3 (V := V) mpC.toEnvModelM pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
+    BlockRuleRows3 (V := V) mpC pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
       (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
       (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
       (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)

@@ -256,7 +256,7 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
     (hqlps : q.lps = lps) (hqnP : q.nP = d.nP) (hqres : q.resSort = d.resSort)
     {ex : List (Key md)} :
     ∀ (l : List (MemberShape md × List ((ConstantVal md) × Nat) × List (List Level) × Level))
-      (i : Nat) (env env₂ : (Env md)) (mp : EnvModelL V μ env),
+      (i : Nat) (env env₂ : (Env md)) (mp : EnvModelM V μ env),
       (∀ (c : Nat) (e : MemberShape md × List ((ConstantVal md) × Nat) × List (List Level) × Level),
         l[c]? = some e → i + c < d.k ∧ e.1.cvT.name = d.memberName (i + c) ∧
           e.1.nIdx = d.nIdxAt (i + c) ∧ e.2.1 = d.ctorsM (i + c) ∧
@@ -364,7 +364,7 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
       stageFixTableS (pps := d.ppsM i) (ds := d.dsF i 0) (Es := d.esF i 0)
         (L := fun ψ => blockTyG d.k (d.w ψ) (fun c => d.uM c ψ) (fun c => d.IdsM c ψ)
           (d.toLfp.holeChains ψ) (d.ppsM i ψ) i)
-        mp.toEnvModelM hT hsEq hzero hfT
+        mp hT hsEq hzero hfT
         (hS.etaData i cA hik hctorsEq) (hS.lpsT i cvTb hik hcvTb) hfC hlpsC
         (hS.stripC i cA hik hctorsEq)
         (by rw [← hTn']; exact hS.resultC i cA hik hctorsEq hnIdx0)
@@ -415,7 +415,7 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
         mp'.base2 hac
     -- coverage across the table's cons: the funnel's carrier
     -- with the input's recorded list
-    obtain ⟨mk, hb, hL⟩ := EnvModelL.keepLfpOf (mp := mp) hfreshT
+    obtain ⟨mk, hb, hL⟩ := EnvModelM.keepLfpOf (mp := mp) hfreshT
       (fun tbl' heq j => by
         obtain rfl : tbl' = tbl := by injection heq with h'; exact h'.symm
         rw [hstructN]; exact hnpT j) mp' hac

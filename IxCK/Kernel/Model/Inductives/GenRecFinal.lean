@@ -57,7 +57,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    {mpC : EnvModelL V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
@@ -69,7 +69,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
           (Ix.Kernel.tgtMajorsOf out) j r,
         Ix.Kernel.RuleCtorOk envC.find? r.1 (pp.toBlockShape.majorIdxAt j)
           (pp.toBlockShape.rulePrefixAt j) rl) :
-    BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC.toEnvModelM := by
+    BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC := by
   have hctx0 := hctx
   obtain ⟨hPos, henvC, hnames, -, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hmk, hover,
     ⟨R⟩, hheads⟩ := hctx0
@@ -197,7 +197,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
       r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs →
       Ix.Kernel.tgtFireOf (fun x => Expr.constsResolve envC x) pp.toBlockShape
           (Ix.Kernel.tgtMajorsOf out) j r cA ≠ Ix.Kernel.RecRuleFire.inert →
-      BlockRuleRows3 (V := V) mpC.toEnvModelM pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
+      BlockRuleRows3 (V := V) mpC pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
         (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
         (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
         (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
@@ -263,15 +263,15 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
       (genCls_frameV hμ R hg h mpC hfind ψ hc hj l hl σ ys hys).1
   have hpre := genRecPre_run hμ R hg h hTy hdRe hlfp hN hS hcore hnames hcls hsem hframe hargs
     hrhs
-  have heqB := genRecHeqB (mpC := mpC.toEnvModelM) hμ R hg h
+  have heqB := genRecHeqB (mpC := mpC) hμ R hg h
   have heqV := genRecHeqV hμ R hg h hrowV hihV
   have heqP := genRecHeqP hμ R hg h hsP hrowP
   have hdataS := genRecHdataS hμ R hg h heqB heqV heqP hpre hfind
-    (genRulePrefRead hμ mpC.toEnvModelM R hg h) (genRuleFieldRead R hg mpC.base2.acval) hrow3
+    (genRulePrefRead hμ mpC R hg h) (genRuleFieldRead R hg mpC.base2.acval) hrow3
   unfold BlockRecStagedT
   rw [Ix.Kernel.consBlockRecsT_eq_R]
   exact blockRecStaged_dataR (ctorTy := fun j i ψ =>
-      blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i ψ) hμ mpC.toEnvModelM h
+      blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i ψ) hμ mpC h
     (Ix.Kernel.recStageG_nodup h)
     (Ix.Kernel.recRulesShape_tgt envC.find? (·.constsResolve envC) pp.toBlockShape out)
     (fun j r hr cA lvls pins hf => by
@@ -288,9 +288,9 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
     (Rb0 := fun _ => genRbAV R.g R.rd) (s := s) (nCt := blockRecNCt (tgtRs out))
     heqB heqV heqP hpre
     (fun j r hr => blockRecNCt_ge hr)
-    (fun ψ j r hr => blockRulePdomsAV_length hμ mpC.toEnvModelM h hr ψ)
+    (fun ψ j r hr => blockRulePdomsAV_length hμ mpC h hr ψ)
     (genRecCtor_seam R hN hcore hctorsAs ⟨pk, uOfD, ppsOf, hdRe⟩ hcov) (genRecHtower R)
-    (fun m₃ hac φ j r hr _ cA rhs _ _ => recStagePinsOk hμ mpC.toEnvModelM h m₃ hac φ j r hr cA rhs) hdataS
-    (blockRecTyZ_run hμ mpC.toEnvModelM h) (genRecHRaZ R)
+    (fun m₃ hac φ j r hr _ cA rhs _ _ => recStagePinsOk hμ mpC h m₃ hac φ j r hr cA rhs) hdataS
+    (blockRecTyZ_run hμ mpC h) (genRecHRaZ R)
 
 end Ix.Kernel.Model

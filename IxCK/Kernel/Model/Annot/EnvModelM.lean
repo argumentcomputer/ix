@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Annot.Laws
+public import IxCK.Kernel.Model.Annot.EnvModelL
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Model.Annot.BitClosed
 public import IxCK.Kernel.Semantics.EnvFacts
@@ -132,6 +133,16 @@ structure EnvModelM (μ : CheckMode) (env : Env md) where
   install and by nothing else, so the supplier is the direct install
   step.  Consumed by the `.proj` rows' tower branches) -/
   tower_ok : ∀ φ : LevelParam → Nat, TowerOk base2 φ
+  /-- the recorded blocks: the inductive blocks installed by the uniform block
+  install, each recorded at its constructors' environment and copied by every
+  other extension (ghost state, not a function of `env`) -/
+  lfpBlocks : List (LfpDatum md V)
+  /-- **the lfp clause of every recorded block** (`Annot/BlockLfp.lean`): its
+  members' denotations are the least fixed point of its operator, whose fibres
+  are the constructors' injections; its members and constructors are stored,
+  and their types read as the clause's telescopes (`Annot/EnvModelL.lean`) -/
+  lfp_ok : ∀ D ∈ lfpBlocks, LfpClause base2.acval D ∧ LfpStored env D ∧
+    LfpReads base2.acval env D ∧ LfpCtorReads base2.acval env D
 
 namespace EnvModelM
 
@@ -223,7 +234,7 @@ end EnvModelM
 
 /-- The empty environment carries the P invariant (the fold's base
 case): the core is the mode-indexed empty's projection, and every P
-field is vacuous — no constants, guards false, and the empty leaf
+field is vacuous — no constants, no recorded block, guards false, and the empty leaf
 `.const .empty [0]` is bit-valid because a constant leaf carries no
 binder. -/
 @[expose] noncomputable def EnvModelM.empty (V : Type w) [SetTheory V]
@@ -261,6 +272,155 @@ binder. -/
     have : Env.empty.findProj? T i = none := rfl
     rw [this] at hf
     exact nomatch hf
+  lfpBlocks := []
+  lfp_ok := fun _ hD => nomatch hD
+
+/-! ## The recorded blocks -/
+
+namespace EnvModelM
+
+variable {V : Type w} [SetTheory V] {μ : CheckMode} {env : Env md}
+
+/-- **Record a block's lfp clause**: the block install's production step,
+at the constructors' environment.  Everything but the recorded list is
+unchanged, so `(mp.addLfp …).base2 = mp.base2` definitionally. -/
+@[expose] def addLfp (mp : EnvModelM V μ env) (D : LfpDatum md V)
+    (hL : LfpClause mp.base2.acval D) (hst : LfpStored env D)
+    (hrd : LfpReads mp.base2.acval env D) (hrdC : LfpCtorReads mp.base2.acval env D) :
+    EnvModelM V μ env :=
+  { mp with
+    lfpBlocks := D :: mp.lfpBlocks
+    lfp_ok := fun D' hD' => by
+      rcases List.mem_cons.mp hD' with rfl | h
+      · exact ⟨hL, hst, hrd, hrdC⟩
+      · exact mp.lfp_ok D' h }
+
+theorem mem_addLfp (mp : EnvModelM V μ env) (D : LfpDatum md V) (hL) (hst) (hrd) (hrdC) :
+    D ∈ (mp.addLfp D hL hst hrd hrdC).lfpBlocks := List.mem_cons_self
+
+@[simp] theorem addLfp_lfpBlocks (mp : EnvModelM V μ env) (D : LfpDatum md V) (hL) (hst) (hrd)
+    (hrdC) : (mp.addLfp D hL hst hrd hrdC).lfpBlocks = D :: mp.lfpBlocks := rfl
+
+@[simp] theorem addLfp_base2 (mp : EnvModelM V μ env) (D : LfpDatum md V) (hL) (hst)
+    (hrd) (hrdC) : (mp.addLfp D hL hst hrd hrdC).base2 = mp.base2 := rfl
+
+/-- A block recorded before `addLfp` stays recorded. -/
+theorem mem_addLfp_of_mem (mp : EnvModelM V μ env) (D : LfpDatum md V) (hL) (hst) (hrd) (hrdC)
+    {D' : LfpDatum md V} (h : D' ∈ mp.lfpBlocks) :
+    D' ∈ (mp.addLfp D hL hst hrd hrdC).lfpBlocks := List.mem_cons_of_mem _ h
+
+/-- A recorded block's clause, read off the carrier. -/
+theorem lfpClause_of_mem (mp : EnvModelM V μ env) {D : LfpDatum md V}
+    (hD : D ∈ mp.lfpBlocks) : LfpClause mp.base2.acval D :=
+  (mp.lfp_ok D hD).1
+
+/-- **The recorded clauses cross an environment extension** that keeps every
+stored non-recursor constant and its leaf, and every successful reading of a
+stored former's or constructor's type and of a canonical form of a stored
+type: the transport every construction site of the invariant instantiates. -/
+theorem lfp_ok_transport (mp : EnvModelM V μ env) {env' : Env md}
+    {acval' : Key md → (LevelParam → Nat) → AnnotTerm}
+    (hfind : ∀ n ci, env.find? n = some ci → (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
+      env'.find? n = some ci)
+    (hag : ∀ n ci, env.find? n = some ci → (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
+      acval' n = mp.base2.acval n)
+    (hread : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → ∀ (ψ : LevelParam → Nat)
+      (ta : AnnotTerm), denoteMeta mp.base2.acval env ψ 0 cv.type = some ta →
+      denoteMeta acval' env' ψ 0 cv.type = some ta)
+    (hreadT : ∀ n cv nPc nF, env.find? n = some (.ctorInfo cv nPc nF) →
+      ∀ (ψ : LevelParam → Nat) (ta : AnnotTerm),
+      denoteMeta mp.base2.acval env ψ 0 cv.type = some ta →
+      denoteMeta acval' env' ψ 0 cv.type = some ta)
+    (hreadC : ∀ n ci, env.find? n = some ci → (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
+      ∀ A, CanonOf ci.toConstantVal.type A →
+      ∀ (ψ : LevelParam → Nat) (d : Nat) (ta : AnnotTerm),
+      denoteMeta mp.base2.acval env ψ d A = some ta →
+      denoteMeta acval' env' ψ d A = some ta) :
+    ∀ D ∈ mp.lfpBlocks, LfpClause acval' D ∧ LfpStored env' D ∧ LfpReads acval' env' D ∧
+      LfpCtorReads acval' env' D := by
+  intro D hD
+  obtain ⟨hL, ⟨hst, hstC⟩, hrd, hnk, hrdC⟩ := mp.lfp_ok D hD
+  refine ⟨hL.congr (fun mm hmm => ?_) (fun c hc j hj => ?_),
+    ⟨fun mm hmm => ?_, fun c hc j hj => ?_⟩, fun mm hmm => ?_, hnk, fun c hc j hj => ?_⟩
+  · obtain ⟨cv, caps, hf⟩ := hst mm hmm
+    exact hag _ _ hf fun _ _ _ _ h => (nomatch h)
+  · obtain ⟨cv, a, b, hf⟩ := hstC c hc j hj
+    exact hag _ _ hf fun _ _ _ _ h => (nomatch h)
+  · obtain ⟨cv, caps, hf⟩ := hst mm hmm
+    exact ⟨cv, caps, hfind _ _ hf fun _ _ _ _ h => (nomatch h)⟩
+  · obtain ⟨cv, a, b, hf⟩ := hstC c hc j hj
+    exact ⟨cv, a, b, hfind _ _ hf fun _ _ _ _ h => (nomatch h)⟩
+  · obtain ⟨cv, caps, hf, hab⟩ := hrd mm hmm
+    refine ⟨cv, caps, hfind _ _ hf fun _ _ _ _ h => (nomatch h), fun ψ => ?_⟩
+    obtain ⟨ab, hta, h1, h2⟩ := hab ψ
+    exact ⟨ab, hread _ _ _ hf ψ _ hta, h1, h2⟩
+  · obtain ⟨cv, nPc, nF, hf, hcf, hlps, hpars, A, hA, hocc, hrdA⟩ := hrdC c hc j hj
+    refine ⟨cv, nPc, nF, hfind _ _ hf fun _ _ _ _ h => (nomatch h), hcf,
+      fun mm hmm => ?_, fun ψ dsC bodyC hrd' hle => ?_, A, hA, hocc, fun ψ => ?_⟩
+    · obtain ⟨cvm, caps, hfm, hl⟩ := hlps mm hmm
+      exact ⟨cvm, caps, hfind _ _ hfm fun _ _ _ _ h => (nomatch h), hl⟩
+    · -- the new reading is the old one: the old one exists, and crosses
+      obtain ⟨ta, hta⟩ := mp.type_reads _ (List.mem_of_find?_eq_some hf) ψ
+      change denoteMeta mp.base2.acval env ψ 0 cv.type = some ta at hta
+      have hta' := hreadT _ _ _ _ hf ψ _ hta
+      rw [hrd'] at hta'
+      obtain rfl := Option.some.inj hta'
+      exact hpars ψ dsC bodyC hta hle
+    · obtain ⟨h1, h2, ab, Tys, hta, hlab, hlT, hTys, hab⟩ := hrdA ψ
+      refine ⟨h1, h2, ab, Tys, hreadC _ _ hf (fun _ _ _ _ h => (nomatch h)) A
+        (.inl ⟨_, _, _, hA⟩) ψ _ _ hta, hlab, hlT, fun mm hmm => ?_, hab⟩
+      obtain ⟨cvm, caps, ty, hfm, hty, hr⟩ := hTys mm hmm
+      exact ⟨cvm, caps, ty, hfind _ _ hfm fun _ _ _ _ h => (nomatch h), hty,
+        hreadC _ _ hfm (fun _ _ _ _ h => (nomatch h)) ty (.inr ⟨_, hty⟩) ψ _ _ hr⟩
+
+/-- **The recorded list, over a new base**: `mp'` with `mp`'s recorded blocks,
+given their records at `mp'`'s leaf valuation. -/
+@[expose] def withBase (mp : EnvModelM V μ env) {env' : Env md} (mp' : EnvModelM V μ env')
+    (hok : ∀ D ∈ mp.lfpBlocks, LfpClause mp'.base2.acval D ∧ LfpStored env' D ∧
+      LfpReads mp'.base2.acval env' D ∧ LfpCtorReads mp'.base2.acval env' D) :
+    EnvModelM V μ env' :=
+  { mp' with
+    lfpBlocks := mp.lfpBlocks
+    lfp_ok := hok }
+
+@[simp] theorem withBase_base2 (mp : EnvModelM V μ env) {env' : Env md}
+    (mp' : EnvModelM V μ env') (hok) : (mp.withBase mp' hok).base2 = mp'.base2 := rfl
+
+@[simp] theorem withBase_lfpBlocks (mp : EnvModelM V μ env) {env' : Env md}
+    (mp' : EnvModelM V μ env') (hok) : (mp.withBase mp' hok).lfpBlocks = mp.lfpBlocks := rfl
+
+/-- **Transport along an environment extension**: `mp`'s recorded blocks
+over the base `mp'` at the extended environment, under
+`lfp_ok_transport`'s premises at `mp'`'s leaf valuation. -/
+@[expose] def transport (mp : EnvModelM V μ env) {env' : Env md} (mp' : EnvModelM V μ env')
+    (hfind : ∀ n ci, env.find? n = some ci → (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
+      env'.find? n = some ci)
+    (hag : ∀ n ci, env.find? n = some ci → (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
+      mp'.base2.acval n = mp.base2.acval n)
+    (hread : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → ∀ (ψ : LevelParam → Nat)
+      (ta : AnnotTerm), denoteMeta mp.base2.acval env ψ 0 cv.type = some ta →
+      denoteMeta mp'.base2.acval env' ψ 0 cv.type = some ta)
+    (hreadT : ∀ n cv nPc nF, env.find? n = some (.ctorInfo cv nPc nF) →
+      ∀ (ψ : LevelParam → Nat) (ta : AnnotTerm),
+      denoteMeta mp.base2.acval env ψ 0 cv.type = some ta →
+      denoteMeta mp'.base2.acval env' ψ 0 cv.type = some ta)
+    (hreadC : ∀ n ci, env.find? n = some ci → (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
+      ∀ A, CanonOf ci.toConstantVal.type A →
+      ∀ (ψ : LevelParam → Nat) (d : Nat) (ta : AnnotTerm),
+      denoteMeta mp.base2.acval env ψ d A = some ta →
+      denoteMeta mp'.base2.acval env' ψ d A = some ta) :
+    EnvModelM V μ env' :=
+  mp.withBase mp' (mp.lfp_ok_transport hfind hag hread hreadT hreadC)
+
+@[simp] theorem transport_base2 (mp : EnvModelM V μ env) {env' : Env md}
+    (mp' : EnvModelM V μ env') (hfind hag hread hreadT hreadC) :
+    (mp.transport mp' hfind hag hread hreadT hreadC).base2 = mp'.base2 := rfl
+
+@[simp] theorem transport_lfpBlocks (mp : EnvModelM V μ env) {env' : Env md}
+    (mp' : EnvModelM V μ env') (hfind hag hread hreadT hreadC) :
+    (mp.transport mp' hfind hag hread hreadT hreadC).lfpBlocks = mp.lfpBlocks := rfl
+
+end EnvModelM
 
 /-! ## The `Nat`-op guard law -/
 

@@ -14,7 +14,7 @@ import IxCK.Kernel.Model.Annot.BitSubstFvars
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Verify.Inductives.ClassGenScope
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -147,14 +147,14 @@ key's parameters, then each member applied to them. -/
 /-- **The instantiated constructor's substitution**: the parameters at
 their readings, every member its application's reading (the depth-`hi`
 readings of `instS`). -/
-@[expose] noncomputable def instTau {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+@[expose] noncomputable def instTau {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     (φ : LevelParam → Nat) (D : LfpDatum md V) (us : List Level) (hi : Nat) (ds : List (Expr md)) :
     Nat → AnnotTerm :=
   substTau (ds.length + D.k) hi fun q => (denoteMeta mp.base2.acval env φ hi (instS D us ds q)).getD .prf
 
 section Inst
 
-variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
   (hD : D ∈ mp.lfpBlocks) (hnN : D.names.Nodup) (hkN : D.names.length = D.k) {lps : List LevelParam}
   (hlps : ∀ mm, mm < D.k → ∃ cv caps, env.find? (D.member mm) = some (.indInfo cv caps) ∧
       cv.levelParams = lps)

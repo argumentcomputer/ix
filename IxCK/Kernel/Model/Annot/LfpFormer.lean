@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 import IxCK.Kernel.Model.Annot.BlockLfpTup
 import IxCK.Kernel.Model.NatEqs
 import IxCK.Kernel.Model.Annot.Bit
@@ -85,7 +85,7 @@ variable {μ : CheckMode} {env : Env md}
 /-- **A recorded block's former, applied to the block's parameters at a
 satisfying parameter frame, is its hole value at the carrier** (see the
 module docstring). -/
-theorem former_app_eq (mp : EnvModelL V μ env) {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks)
+theorem former_app_eq (mp : EnvModelM V μ env) {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks)
     {mm : Nat} (hmm : mm < D.k) {ψ : LevelParam → Nat} {ρp : Nat → V}
     (hs : Sat V (D.params ψ).reverse ρp) (ρ : Nat → V) :
     (frameIdx (D.params ψ).length ρp).foldl app (interp V ρ (mp.base2.acval (D.member mm) ψ))

@@ -156,7 +156,7 @@ section Ctors
 variable {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {envC : (Env md)} {pp : (BlockParts md)} {nb : Bool}
   {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {dR : (BlockData md) V} {isRec : Bool}
+  {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRec : Bool}
   {A : Nat → (LevelParam → Nat) → AnnotTerm}
 
 /-- The `j`-th stored record, as `out`'s `j`-th entry. -/
@@ -268,7 +268,7 @@ end Ctors
 /-- An outside class's record reads only the major's inductive, its
 constructors and its parameter count: it survives the table entries'
 update. -/
-theorem TgtOutCls.withNfs {env : (Env md)} {mp : EnvModelL V μ env} {M : (TargetMajor md)}
+theorem TgtOutCls.withNfs {env : (Env md)} {mp : EnvModelM V μ env} {M : (TargetMajor md)}
     {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)} (h : TgtOutCls mp M D mm cvI)
     (nfs : List (Ix.Kernel.NestCtorNf md)) : TgtOutCls mp { M with nfs := nfs } D mm cvI :=
   ⟨h.hD, h.hmm, h.hmem, h.hfind, h.hnd, h.hnN, h.hkN, h.hlen, h.hctor⟩
@@ -280,7 +280,7 @@ as `cvc c` (`tgtOutCls_selR` at the class's run as a major). -/
 theorem genOutCls {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {envC : (Env md)} {p : (BlockShape md)} {nb : Bool}
     {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    {mpC : EnvModelL V μ envC}
+    {mpC : EnvModelM V μ envC}
     (R : GenRecRun μ F fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block ctorsAs out)
     (hcov : LfpCover mpC []) (D0 : LfpDatum md V) :
     ∃ (Dc : Nat → LfpDatum md V) (mc : Nat → Nat) (cvc : Nat → (ConstantVal md)),

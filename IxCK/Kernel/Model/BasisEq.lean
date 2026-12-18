@@ -1230,10 +1230,10 @@ the block whose chain reads its own earlier leaves, and so the one that
 consumes the install's exposed `acval`. The carrier keeps the input's
 recorded blocks through the three conses and records the block's hand
 clause (`eqLfp`) at its constructor's cons. -/
-theorem declBasisPL_eqK {env₁ : Env md} (mp : EnvModelL V μ env)
+theorem declBasisPL_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.eqK.declsA env₁) :
-    ∃ mp₂ : EnvModelL V μ env₁, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.eqK.declsA = [eqA, eqReflA, eqRecA]
     from rfl] at h
@@ -1248,7 +1248,7 @@ theorem declBasisPL_eqK {env₁ : Env md} (mp : EnvModelL V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 (extendEq mp.toEnvModelM hf1 hwf1)
+  obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 (extendEq mp hf1 hwf1)
   have hEv1 : ∀ ψ : LevelParam → Nat, mp1.base2.acval eqName ψ
       = eqValAV ψ := by
     intro ψ
@@ -1278,7 +1278,7 @@ theorem declBasisPL_eqK {env₁ : Env md} (mp : EnvModelL V μ env)
             { pw := .ifAllZero [] } from rfl]
     simp [Expr.constsResolve, hf]
   obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1) (ex := [eqName]) (ex' := [eqName]) hf2
-    (fun _ h => h) (fun _ _ h => nomatch h) (extendEqRefl mp1.toEnvModelM hE1 hEv1 hf2 hwf2)
+    (fun _ h => h) (fun _ _ h => nomatch h) (extendEqRefl mp1 hE1 hEv1 hf2 hwf2)
     (hhead := hhead_ctor (c₀ := eqReflA) rfl rfl rfl (Or.inl List.mem_cons_self))
   have hE2 : (⟨eqReflA :: eqA :: env.consts⟩ : Env md).find? eqName
       = some eqA := by
@@ -1431,8 +1431,8 @@ theorem declBasisPL_eqK {env₁ : Env md} (mp : EnvModelL V μ env)
       · exact nomatch hr'
   obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2') (ex := []) (ex' := []) hf3
     (fun _ h => h) (fun _ _ h => nomatch h)
-    (extendEqRec mp2'.toEnvModelM hE2 hR2 hEv2 hRv2 hf3 hwf3)
-  exact ⟨mp3, (((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2).plain
+    (extendEqRec mp2' hE2 hR2 hEv2 hRv2 hf3 hwf3)
+  exact ⟨mp3, (((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2).plain
     hac3 hf3, hc3 ∘ hc2'⟩
 
 /-- **The `Eq` block, installed at the P tier.**  `BasisStepPB`'s
@@ -1441,7 +1441,7 @@ theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.eqK.declsA env₁) :
     ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ :=
-  (declBasisPL_eqK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+  (declBasisPL_eqK mp h).elim fun mp₂ h' => ⟨mp₂, h'.1⟩
 
 end Eq
 

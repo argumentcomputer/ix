@@ -89,7 +89,7 @@ theorem lfpSClause_carrier_of {D : LfpDatum md V} {ψ : LevelParam → Nat} {ρp
 
 section ParTail
 
-variable {μ : CheckMode} {envC : (Env md)} (mpC : EnvModelL V μ envC) (ctx : (NestCtx md)) (ψ : LevelParam → Nat)
+variable {μ : CheckMode} {envC : (Env md)} (mpC : EnvModelM V μ envC) (ctx : (NestCtx md)) (ψ : LevelParam → Nat)
   (ρ : Nat → V) (xs : List V)
 
 /-- The true valuation's parameters are the prefix's. -/

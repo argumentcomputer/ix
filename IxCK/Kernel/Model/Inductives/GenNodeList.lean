@@ -474,14 +474,14 @@ list over the generated run's table `R.st.ctorNfs` (the seeds' walk). -/
 theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List (ConstantInfo md)}
     {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
-    {out : List ((ConstantVal md) × Ix.Kernel.TargetMajor md × List (Expr md))} {mpC : EnvModelL V μ envC}
+    {out : List ((ConstantVal md) × Ix.Kernel.TargetMajor md × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
     (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
     (R : GenRecRun μ F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out)
-    (mk : EnvModelL V μ envI) (hmkC : LfpCover mk pp.toBlockShape.memberNames)
+    (mk : EnvModelM V μ envI) (hmkC : LfpCover mk pp.toBlockShape.memberNames)
     (hcoreK : BlockHoleCtxFacts mk.base2 dR pp.lps cvTasR pp.toBlockShape isRecR) :
     ∃ (fvsP : List (Expr md)) (ns : List (PosTree md)),
       R.ctx = pp.nestCtx fvsP envI.find? ∧

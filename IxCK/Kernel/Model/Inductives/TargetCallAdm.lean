@@ -41,7 +41,7 @@ variable {V : Type w} [SetTheory V] {μ : Ix.Kernel.CheckMode}
 
 section Land
 
-variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : EnvModelL V μ envC}
+variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
   {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 /-- **A call landing in a member hole of an admissible valuation**: the

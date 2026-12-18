@@ -112,7 +112,7 @@ theorem inferTypeCore_openPis_dom (hμ : μ.verifiedChecks = true) {envK : (Env 
 spine fitting the frame**: the openers' types read as the frame's
 domains, which are graded along their fitting spines. -/
 theorem graded_of_infer_openers (hμ : μ.verifiedChecks = true) {envC : (Env md)}
-    (mpC : EnvModelL V μ envC) (ψ : LevelParam → Nat) {F D : Nat} {fr : List (Expr md)}
+    (mpC : EnvModelM V μ envC) (ψ : LevelParam → Nat) {F D : Nat} {fr : List (Expr md)}
     {doms : List AnnotTerm} (hdl : doms.length = D)
     (hshape : ∀ (i : Nat) (x : (Expr md)), fr[i]? = some x → ∃ ty, x = Expr.fvar i ty)
     (hws : ∀ x ∈ fr, Expr.WScoped D x)
@@ -151,7 +151,7 @@ theorem graded_of_infer_openers (hμ : μ.verifiedChecks = true) {envC : (Env md
         exact hw)
   obtain ⟨wa, hwa⟩ := acceptedReads_of mpC.base2 ψ hinf hwsE hbE hLX
   obtain ⟨-, -, -, -, hgr, -⟩ :=
-    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mpC.toEnvModelM ψ) (φ := ψ)
+    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mpC ψ) (φ := ψ)
       (Rules.inferTypeCore_bridge hinf)
       ⟨hwsE, hbE, hLX⟩ hCE hwa
   refine ⟨wa, hwa, fun σ ys hys => hgr _ ?_⟩
@@ -275,7 +275,7 @@ theorem inferTypeCore_mkAppN_endsInSort_len {envK : (Env md)} {F d : Nat} {s : L
 /-- **A graded frame of openers** at depth `D`: positional variables,
 scoped and bounded, their types reading as the frame's domains, which are
 graded along their fitting spines. -/
-structure GradedFrame {envC : (Env md)} (mpC : EnvModelL V μ envC) (ψ : LevelParam → Nat) (D : Nat)
+structure GradedFrame {envC : (Env md)} (mpC : EnvModelM V μ envC) (ψ : LevelParam → Nat) (D : Nat)
     (fr : List (Expr md)) (doms : List AnnotTerm) : Prop where
   len : doms.length = D
   frLen : fr.length = D
@@ -289,7 +289,7 @@ structure GradedFrame {envC : (Env md)} (mpC : EnvModelL V μ envC) (ψ : LevelP
 
 /-- `graded_of_infer_openers` at a graded frame. -/
 theorem GradedFrame.graded (hμ : μ.verifiedChecks = true) {envC : (Env md)}
-    {mpC : EnvModelL V μ envC} {ψ : LevelParam → Nat} {D : Nat} {fr : List (Expr md)}
+    {mpC : EnvModelM V μ envC} {ψ : LevelParam → Nat} {D : Nat} {fr : List (Expr md)}
     {doms : List AnnotTerm} (G : GradedFrame mpC ψ D fr doms) {F : Nat}
     {e t : (Expr md)} (hinf : Ix.Kernel.inferTypeCore μ envC F D e = .ok t)
     (hwsE : Expr.WScoped D e) (hbE : e.looseBVarsBounded 0 = true)
@@ -303,7 +303,7 @@ set_option maxHeartbeats 4000000 in
 it**: their types read (they are inferred), and each is graded along the
 spines fitting the frame and the openers before it. -/
 theorem GradedFrame.extend (hμ : μ.verifiedChecks = true) {envC : (Env md)}
-    {mpC : EnvModelL V μ envC} {ψ : LevelParam → Nat} {D : Nat} {fr : List (Expr md)}
+    {mpC : EnvModelM V μ envC} {ψ : LevelParam → Nat} {D : Nat} {fr : List (Expr md)}
     {doms : List AnnotTerm} (G : GradedFrame mpC ψ D fr doms) {F n : Nat}
     {T body t : (Expr md)} {zs : List (Expr md)} (hop : Ix.Kernel.openPisAtFvars n T D = some (zs, body))
     (hinf : Ix.Kernel.inferTypeCore μ envC F D T = .ok t)
@@ -512,7 +512,7 @@ leaves among the openers. -/
 theorem genMinorOpen (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
@@ -606,7 +606,7 @@ theorem genMinorOpen (hμ : μ.verifiedChecks = true)
     intro i y hy
     obtain ⟨ty, hty⟩ := openPisAtFvars_index _ _ 0 hop1 i y hy
     exact ⟨ty, by simpa using hty⟩
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h hr ψ
+  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h hr ψ
   have hPd : ∀ (i : Nat) (y : (Expr md)), i < R.g.pre.length → fvs1[i]? = some y →
       denoteMeta mpC.base2.acval envC ψ i (Expr.fvarTypeD y)
         = some ((blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).getD i
@@ -779,7 +779,7 @@ prefix openers, then the minor premise's field openers at the rule prefix
 theorem genFieldFrame (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
@@ -818,7 +818,7 @@ theorem genFieldFrame (hμ : μ.verifiedChecks = true)
     at hPd ⊢
   generalize hFd0 : tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j = fdoms
   have hlenPd : pdoms.length = R.g.pre.length := by
-    rw [← hPd0, blockRulePdomsAV_length hμ mpC.toEnvModelM h hr ψ, hrP]
+    rw [← hPd0, blockRulePdomsAV_length hμ mpC h hr ψ, hrP]
   have hfl : (tgtFieldFvs pp.toBlockShape out c j).length = x.nF :=
     Ix.Kernel.Verify.openPisAtFvars_length _ hopR
   have hlenFd : fdoms.length = x.nF := by
@@ -911,7 +911,7 @@ theorem genFieldFrame (hμ : μ.verifiedChecks = true)
       WellDenotedV V (consList zs σ) ((pdoms ++ fdoms).getD l default) := by
     intro l hl σ zs hzs
     have := genCls_frameV hμ R hg h mpC hfind ψ hc hj l (by
-      rw [List.length_append, blockRulePdomsAV_length hμ mpC.toEnvModelM h hr ψ, hrP, tgtFdomsAV,
+      rw [List.length_append, blockRulePdomsAV_length hμ mpC h hr ψ, hrP, tgtFdomsAV,
         readOpenedDoms_length_eq, hfl]; exact hl) σ zs (by rw [hPd0, hFd0]; exact hzs)
     rwa [hPd0, hFd0] at this
   have hDl : (pdoms ++ fdoms).length = R.g.pre.length + x.nF := by
@@ -926,7 +926,7 @@ minor premise's conclusion, which the stored type's inference infers. -/
 theorem genArgs_graded (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
@@ -1059,7 +1059,7 @@ graded — all from the stored type's inference of the `ih` binder. -/
 theorem genIhFrame (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
@@ -1317,7 +1317,7 @@ fitting spines (`genIhFrame`). -/
 theorem genIhValid (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
@@ -1359,7 +1359,7 @@ theorem genIhValid (hμ : μ.verifiedChecks = true)
 theorem genIhPiecesValid_run (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2)) :
@@ -1431,7 +1431,7 @@ name only its own level parameters. -/
 theorem genRowParams (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2)) :

@@ -5,6 +5,7 @@ public import IxCK.Kernel.Model.Annot.BitExtend
 public import IxCK.Kernel.Model.Annot.BitConsCross
 public import IxCK.Kernel.Semantics.ConstsBound
 public import IxCK.Kernel.Verify.Extend.Sibs
+import IxCK.Kernel.Model.Annot.CanonCrest
 
 public section
 
@@ -414,6 +415,21 @@ theorem declStep_preserves_of_cons_guarded (mp : EnvModelM V μ env)
       exact hcompM ψ value ((hbound _ h).2 cv value hint rfl)
         (hh.projTower.defn h)
         (mp.defn_reads ψ cv value ⟨hint, h⟩)
+  -- the recorded blocks cross the cons: their stored pieces' readings survive it
+  have hlfp := mp.lfp_ok_transport (acval' := acvalWith mp.base2.acval c₀.name A)
+    (fun _ _ hf _ => findPreserved_cons hfresh hf)
+    (fun n _ hf _ => acvalWith_ne fun h => by
+      rw [h, hfresh] at hf; exact nomatch hf)
+    (fun _ _ _ hf ψ _ hta =>
+      have hm := Ix.Kernel.Semantics.Env.find?_mem hf
+      hcompM ψ _ (hbound _ hm).1 (hh.projTower.type hm) hta)
+    (fun _ _ _ _ hf ψ _ hta =>
+      have hm := Ix.Kernel.Semantics.Env.find?_mem hf
+      hcompM ψ _ (hbound _ hm).1 (hh.projTower.type hm) hta)
+    (fun _ _ hf _ _ hA ψ d _ hta =>
+      have hm := Ix.Kernel.Semantics.Env.find?_mem hf
+      denoteMeta_cons_mono hfresh (canonOf_consCrossAt (hh.projTower.type hm) hA) ψ d
+        (canonOf_constsBound (hbound _ hm).1 hA) hta)
   exact ⟨{
     base2 := coreCons mp.base2 A hfresh hh hAclosed hAparams hAok
     acval_validV := acvalWith_validV (n := c₀.name)
@@ -428,7 +444,9 @@ theorem declStep_preserves_of_cons_guarded (mp : EnvModelM V μ env)
     eq_law := heq_law
     caps_ok := hcaps_ok
     rec_rules := hrec_rules
-    tower_ok := htower_ok }, rfl⟩
+    tower_ok := htower_ok
+    lfpBlocks := mp.lfpBlocks
+    lfp_ok := hlfp }, rfl⟩
 
 
 /-- **The P step at a cons, at an unconditional membership premise**

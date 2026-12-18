@@ -55,7 +55,7 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 section Data
 
-variable {envC : (Env md)} (mpC : EnvModelL V μ envC) (ctx : (NestCtx md)) (d : BlockData md V)
+variable {envC : (Env md)} (mpC : EnvModelM V μ envC) (ctx : (NestCtx md)) (d : BlockData md V)
   (ns : List (PosTree md)) (ψ : LevelParam → Nat) (ρ : Nat → V) (xs : List V)
 
 /-- Node `b`'s recorded clause: the block at `0`, the selected block of
@@ -139,7 +139,7 @@ theorem nlDp_lt (ns : List (PosTree md)) (b : Nat) (hb : b < ns.length + 1) : nl
     omega
 
 /-- A selected block is recorded, once the default is. -/
-theorem lfpSel_mem_blocks {env : (Env md)} {mp : EnvModelL V μ env} {D0 : LfpDatum md V}
+theorem lfpSel_mem_blocks {env : (Env md)} {mp : EnvModelM V μ env} {D0 : LfpDatum md V}
     (hD0 : D0 ∈ mp.lfpBlocks) (n : Key md) : lfpSel mp D0 n ∈ mp.lfpBlocks := by
   classical
   unfold lfpSel
@@ -149,7 +149,7 @@ theorem lfpSel_mem_blocks {env : (Env md)} {mp : EnvModelL V μ env} {D0 : LfpDa
 
 /-- **The node facts the class tie reads** (`tgtNodeTie`'s node premises),
 at every node of the list. -/
-structure NodeListFacts {envC : (Env md)} (mpC : EnvModelL V μ envC) (ctx : (NestCtx md))
+structure NodeListFacts {envC : (Env md)} (mpC : EnvModelM V μ envC) (ctx : (NestCtx md))
     (ns : List (PosTree md)) : Prop where
   /-- the key's container and every group member lie in one recorded block -/
   blk : ∀ t ∈ ns, ∀ n ∈ t.grp.map (·.1),
@@ -177,7 +177,7 @@ node's key read back. -/
 /-- **The presentation's DYNAMIC part over a node list**: the admissible
 frames, their three kit facts, and the calls at the call relation `call` —
 stated at the list's data. -/
-structure TgtNodeDyn (μ : CheckMode) (F : Nat) {envC : (Env md)} (mpC : EnvModelL V μ envC)
+structure TgtNodeDyn (μ : CheckMode) (F : Nat) {envC : (Env md)} (mpC : EnvModelM V μ envC)
     (ctx : (NestCtx md)) (d : BlockData md V) (p : (BlockShape md)) (formerTys : List (Expr md))
     (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) (Dc : Nat → LfpDatum md V)
     (mc : Nat → Nat) (cvc : Nat → (ConstantVal md)) (ns : List (PosTree md)) (ψ : LevelParam → Nat)
@@ -259,7 +259,7 @@ end Dyn
 
 section Build
 
-variable {envC : (Env md)} {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)} {d : BlockData md V}
+variable {envC : (Env md)} {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d : BlockData md V}
   {p : (BlockShape md)} {formerTys : List (Expr md)} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
   {Dc : Nat → LfpDatum md V} {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)} {ns : List (PosTree md)}
   {ψ : LevelParam → Nat} {ρ : Nat → V} {xs : List V} {F : Nat}

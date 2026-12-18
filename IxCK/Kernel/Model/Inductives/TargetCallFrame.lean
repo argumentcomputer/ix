@@ -212,8 +212,8 @@ stack valuation `σ` satisfying the node's stack context and every tuple
 at `(keyFrame σ, Y)` has each field in the reading of its walked normal
 form, at the walk valuation `σ` extended by the group's hole values of
 `Y` (which satisfies the frame's context). -/
-theorem dyn_ctorFit {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI}
-    {mpC : EnvModelL V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
+theorem dyn_ctorFit {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI}
+    {mpC : EnvModelM V μ envC} {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
     (H : DynCtx F mk mpC ctx R d ns) {u : (PosTree md)} (hu : u ∈ ns) (ψ : LevelParam → Nat)
     {m j : Nat} (hm : m < (lfpSel mpC d.toLfp u.key.cname).k)
     (hj : j < (lfpSel mpC d.toLfp u.key.cname).nctors m) :
@@ -266,7 +266,7 @@ theorem dyn_ctorFit {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)
   have hkfit := fun σ hσ => nodeKeyFit mk (H.hΔ0 ψ) hok hsem hD hmm hmmH hfc0 (hlenP _).symm hdsa σ hσ
   have hΔ := stackCtx_length_hi (m := mk.base2) (φ := ψ) (H.hΔ0 ψ) u.anc
   obtain ⟨-, hCds, hLds⟩ := hsem
-  have hkey := frameKey_of_infer mk (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) hD hmm hfc0 hul
+  have hkey := frameKey_of_infer mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hD hmm hfc0 hul
     (fun x hx => hds x hx) hLds hΔ hCds hdsa (hlenP _)
     (by rw [hmmH]; exact posD_frame_kty hok.1)
   generalize nodeDsaI mk ctx ψ u = dsa at hdsa hkfit hkey ⊢
@@ -305,7 +305,7 @@ theorem dyn_ctorFit {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)
   have hty' : Ix.Kernel.inferTypeCore .verified envI F
       (ctx.hiAt u.anc.length + u.grp.length) crest = .ok ty := hty
   obtain ⟨-, -, -, -, hgr, -, -⟩ :=
-    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) (Ix.Kernel.Rules.inferTypeCore_bridge hty')
+    Rules.infer_sound (fun ψ => Rules.RulesInputs.ofSem mk ψ) (Ix.Kernel.Rules.inferTypeCore_bridge hty')
       hfr hCP.toCtxOk hrd
   -- the walked normal forms: closed and scoped
   have hhiP : ctx.hiAt ((grpNews u.key.lvls u.key.ds (ctx.hiAt u.anc.length) u.grp).reverse
@@ -332,7 +332,7 @@ theorem dyn_ctorFit {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)
       have h := grpVals_fit mk hD hnN hkN H.hcov.find hlps hndl hul hds hdsa (hlenP _) hg
         σ Y (by rw [hρ']; exact hY)
       rwa [hρ'] at h)
-  obtain ⟨hfl, -, hmem⟩ := posD_tele_fieldMem (fun ψ => Rules.RulesInputs.ofSem mk.toEnvModelM ψ) htele
+  obtain ⟨hfl, -, hmem⟩ := posD_tele_fieldMem (fun ψ => Rules.RulesInputs.ofSem mk ψ) htele
     (fun i p hp => (hndC i p hp).1) hresB hfr hCP hrd hgr rfl
     (by rw [substTele_length, hlen]) hsatW hW
   exact ⟨hsatW, hfl, hmem⟩

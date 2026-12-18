@@ -147,7 +147,7 @@ type IS the generated one). -/
 theorem genRun_binders (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length) :
     ∃ (cls : Nat) (ty : (Expr md)) (ifs : List (Expr md)) (body : (Expr md)),
       genClsOf R.rd c = cls ∧ tgtMajor out c = R.g.cls.getD cls default ∧
@@ -176,7 +176,7 @@ theorem genRun_binders (hμ : μ.verifiedChecks = true)
             (tgtMajor out c).lvls) ((tgtMajor out c).ds ++ ifs), R.g.bm)])[i]?.map (·.1) = some nd →
           Expr.ErasedEq x.fvarTypeD nd) := by
   obtain ⟨cls, gty, S, hgc, hM, hgty, -, hread, hmI, hRP, hst⟩ :=
-    genRun_storedTy hμ R hg h mpC.toEnvModelM ψ hc
+    genRun_storedTy hμ R hg h mpC ψ hc
   -- the stored constant is the generated type
   have hsty : ((tgtRs out)[c]'hc).1.type = gty := by
     obtain ⟨rc, cls', cvG, rhss, -, -, -, ⟨T⟩, ho, -, hgc'⟩ := genRun_at R hc
@@ -244,7 +244,7 @@ spine** — a head of the stored major domain's application spine
 theorem genCls_inst_graded (hμ : μ.verifiedChecks = true)
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelL V μ envC)
+    (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (ψ : LevelParam → Nat) {c : Nat} (hc : c < (tgtRs out).length)
     (hds : ∀ x ∈ (tgtMajor out c).ds, Ix.Kernel.ScB p.nP x)
     (hnP : p.nP ≤ p.toBlockShape.rulePrefixAt c) :
@@ -275,7 +275,7 @@ theorem genCls_inst_graded (hμ : μ.verifiedChecks = true)
   have hwsX : Expr.WScoped (p.toBlockShape.rulePrefixAt c) x :=
     WScoped.of_erasedEq x hxE (WScoped.mkAppN_head args hwsM)
       (Expr.WScoped.mkAppN (by simp only [Expr.WScoped]) fun y hy => (hds y hy).1.mono hnP)
-  obtain ⟨w, hw, hgr⟩ := storedMajorSub_graded hμ mpC.toEnvModelM h hr ψ hop hmaj (.inr ⟨args, hdE⟩)
+  obtain ⟨w, hw, hgr⟩ := storedMajorSub_graded hμ mpC h hr ψ hop hmaj (.inr ⟨args, hdE⟩)
     (fun l hl => Expr.fvarLeaves_lt_of_wscoped hwsX l hl)
   rw [denoteMeta_erasedEq hxE] at hw
   exact ⟨w, hw, hgr⟩
@@ -296,7 +296,7 @@ section Record
 
 variable {envC : (Env md)}
 
-variable (mpC : EnvModelL V μ envC) (d : (BlockData md) V) (Dc : Nat → LfpDatum md V) (mc : Nat → Nat)
+variable (mpC : EnvModelM V μ envC) (d : (BlockData md) V) (Dc : Nat → LfpDatum md V) (mc : Nat → Nat)
   (cvc : Nat → (ConstantVal md)) (pp : (BlockParts md))
   (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) in
 /-- **Class `c`'s reading facts** (`cvI` its inductive's stored former). -/
@@ -356,7 +356,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 set_option maxHeartbeats 4000000 in
@@ -615,7 +615,7 @@ theorem genCls_back (hμ : μ.verifiedChecks = true)
   intro xs i x hi hx
   have hxfit := genCls_Is_fits Rd hi
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hlenD, -, -, -⟩ := genRun_binders hμ R hg h mpC ψ hc
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc) ψ
+  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
   have hxl : xs.length = pp.toBlockShape.rulePrefixAt c := by
     rw [hxfit.length_eq, hlenPd]
   have hxlR : xs.length = tgtRP pp.toBlockShape c := hxl
@@ -811,7 +811,7 @@ theorem genCls_dec (hμ : μ.verifiedChecks = true)
   obtain ⟨as₁, as₂, heq, hpref, hfF⟩ := spineFit_append_inv hfit
   have hl₁ : as₁.length = xs.length := by rw [hpref.length_eq, hxl]
   obtain ⟨rfl, rfl⟩ := List.append_inj heq.symm hl₁
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc) ψ
+  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
   have hxlR : as₁.length = tgtRP pp.toBlockShape c := by rw [hxl, hlenPd]; rfl
   obtain ⟨cA, ab, Tys, hcA, hctO, hjD, hlT, hTys, hEq, hlab, hfdoms, hes, hB, hmkE, hFvs, hFl⟩ :=
     genCls_open R hg hcov hc hj Rd hnP ψ
@@ -929,7 +929,7 @@ theorem genCls_decInv (hμ : μ.verifiedChecks = true)
         (interp V (consList (xs ++ fs) ρ))) := by
   intro xs i fs hi hf
   have hpref := genCls_Is_fits Rd hi
-  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc) ψ
+  have hlenPd := blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
   have hxlR : xs.length = tgtRP pp.toBlockShape c := by rw [hpref.length_eq, hlenPd]; rfl
   rw [genCls_Is_eq Rd ψ ρ hxlR hpref] at hi
   rw [tgtClsFit, Rd.hfr ψ ρ xs hxlR] at hf
@@ -996,7 +996,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {d : (BlockData md) V} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 /-- **A class's former, as the generator read it** (`classFormerTy`). -/
@@ -1080,7 +1080,7 @@ theorem genClsRd_out (hμ : μ.verifiedChecks = true)
     obtain ⟨w, vs, -, hvs, rfl, -⟩ := hread ψ
     exact hvs
   have hlenPd := fun ψ =>
-    blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc) ψ
+    blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
   refine ⟨{
     hfind := ⟨caps, hfI⟩
     hmem := by rw [hDe, hMe]; exact hcl.hmem
@@ -1148,7 +1148,7 @@ variable {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)} {nestedBit : Bo
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 set_option maxHeartbeats 4000000 in
@@ -1296,9 +1296,9 @@ theorem genClsRd_mem (hμ : μ.verifiedChecks = true)
     rw [← hd] at hN hS hcore ⊢
     have hmr' : BlockMembersRun mpC.base2 (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf)
         pp.toBlockShape cvTas := blockMembersRun_seam hN hS hcore
-    exact genParams_fit_run hμ mpC.toEnvModelM R hg h hmr' hS.synT c hc ψ ρ xs hfit
+    exact genParams_fit_run hμ mpC R hg h hmr' hS.synT c hc ψ ρ xs hfit
   have hlenPdA := fun ψ =>
-    blockRulePdomsAV_length (V := V) hμ mpC.toEnvModelM h (List.getElem?_eq_getElem hc) ψ
+    blockRulePdomsAV_length (V := V) hμ mpC h (List.getElem?_eq_getElem hc) ψ
   refine ⟨{
     hfind := ⟨caps, hfI⟩
     hmem := by rw [hDe, hMe, hind]; rfl
@@ -1378,7 +1378,7 @@ variable {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)} {nestedBit : Bo
   {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-  {mpC : EnvModelL V μ envC} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
+  {mpC : EnvModelM V μ envC} {Dc : Nat → LfpDatum md V} {mc : Nat → Nat}
   {cvc : Nat → (ConstantVal md)}
 
 variable (hμ : μ.verifiedChecks = true)

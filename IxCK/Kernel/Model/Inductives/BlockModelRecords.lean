@@ -13,7 +13,7 @@ public section
 three records the uniform install's constructors' stage produces
 (`BlockNamesOk`, `BlockCtorsStage`, `BlockCtorsCore`).  The environment
 invariant's lfp clause is recorded by the install itself (`declBlock`,
-`EnvModelL.addLfp`), upstream of the recursor stage.
+`EnvModelM.addLfp`), upstream of the recursor stage.
 -/
 
 namespace Ix.Kernel.Model
@@ -232,7 +232,7 @@ theorem blockModelAt_of_records {envC envI : (Env md)} {mo : EnvModel V envC} {d
 
 /-! ## The block's LFP CLAUSE from the stages' records
 
-The clause the install records (`EnvModelL.addLfp`) is the
+The clause the install records (`EnvModelM.addLfp`) is the
 representation's (`BlockModelAt.toLfp`, `BlockLfpHoles.lean`), whose
 hole form reads the constructors' facts the records carry
 (`BlockHoleFacts`). -/

@@ -163,9 +163,9 @@ environment `envI`) reads, tied to the recursor stage's carrier.  Every
 block `mpC` records is `mk`'s or the block's own `D0` (`FrameMono` asks a container's block in `mk.lfpBlocks`, `lfpSel` selects
 from `mpC.lfpBlocks`). -/
 @[expose] def FormersModelAt (envI : (Env md)) (names : List (Key md)) {envC : (Env md)}
-    (mpC : EnvModelL V μ envC) (d : BlockData md V) (lps : List LevelParam) (cvTas : List (ConstantVal md))
+    (mpC : EnvModelM V μ envC) (d : BlockData md V) (lps : List LevelParam) (cvTas : List (ConstantVal md))
     (p : BlockShape md) (isRec : Bool) : Prop :=
-  ∃ mk : EnvModelL V μ envI, LfpCover mk names ∧ (∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks) ∧
+  ∃ mk : EnvModelM V μ envI, LfpCover mk names ∧ (∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks) ∧
     (∀ n, (envI.find? n).isSome = true → mpC.base2.acval n = mk.base2.acval n) ∧
     (∀ D ∈ mpC.lfpBlocks, D = d.toLfp ∨ D ∈ mk.lfpBlocks) ∧
     -- the member constructors' hole contexts at the formers' model (the
@@ -184,7 +184,7 @@ take this. -/
 @[expose] def RecCtxBase (V : Type w) [SetTheory V] (μ : CheckMode) (F : Nat)
     (envC envI : (Env md)) (pp : BlockParts md)
     (cvTasR : List (ConstantVal md)) (ctorsAsR : List (List ((ConstantVal md) × Nat)))
-    (mpC : EnvModelL V μ envC) (dR : BlockData md V) (isRecR : Bool)
+    (mpC : EnvModelM V μ envC) (dR : BlockData md V) (isRecR : Bool)
     (A : Nat → (LevelParam → Nat) → AnnotTerm)
     (kindsR : List (List (List Ix.Kernel.NestFieldKind))) (nfsR : List (List (Expr md)))
     (posR : Ix.Kernel.NestState md) : Prop :=

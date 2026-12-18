@@ -62,7 +62,7 @@ theorem targetOutsideInst_find {fe : (FEnv md)} {I : Key md} {us : List Level} {
 major `M` is member `mm` of the recorded block `D`, the inductive stored
 as `cvI`; `D`'s member `mm` has the major's constructors, one for one,
 at the major's parameter count. -/
-structure TgtOutCls {env : (Env md)} (mp : EnvModelL V μ env) (M : (TargetMajor md)) (D : LfpDatum md V)
+structure TgtOutCls {env : (Env md)} (mp : EnvModelM V μ env) (M : (TargetMajor md)) (D : LfpDatum md V)
     (mm : Nat) (cvI : (ConstantVal md)) : Prop where
   hD : D ∈ mp.lfpBlocks
   hmm : mm < D.k
@@ -80,7 +80,7 @@ structure TgtOutCls {env : (Env md)} (mp : EnvModelL V μ env) (M : (TargetMajor
 /-- An outside class's `i`-th constructor, read off the lfp clause: below
 `D`'s constructor count, stored at the major's parameter count, at the
 class's level parameters (every member's). -/
-theorem TgtOutCls.ctor_at {env : (Env md)} {mp : EnvModelL V μ env} {M : (TargetMajor md)}
+theorem TgtOutCls.ctor_at {env : (Env md)} {mp : EnvModelM V μ env} {M : (TargetMajor md)}
     {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)} (hcl : TgtOutCls mp M D mm cvI) {i : Nat}
     {cA : (ConstantVal md) × Nat} (hcA : M.ctors[i]? = some cA) :
     i < D.nctors mm ∧ env.find? (D.ctorName mm i) = some (.ctorInfo cA.1 M.nPc cA.2) ∧
@@ -115,7 +115,7 @@ the list of a covered inductive is its stored `IndCaps.all`
 
 section Sel
 
-variable {env : (Env md)} (mp : EnvModelL V μ env)
+variable {env : (Env md)} (mp : EnvModelM V μ env)
 
 /-- The members' list of a recorded block holding `n` (`[]` if none). -/
 @[expose] noncomputable def lfpNamesOf (n : Key md) : List (Key md) :=
@@ -210,7 +210,7 @@ end Sel
 run (`TargetMajorRun.outside`) and coverage: the major's inductive is
 stored and not the block's, and the block owns its constructors — the
 ones `targetMajorOf` read. -/
-theorem tgtOutCls_atR {env : (Env md)} {mp : EnvModelL V μ env} (hcov : LfpCover mp [])
+theorem tgtOutCls_atR {env : (Env md)} {mp : EnvModelM V μ env} (hcov : LfpCover mp [])
     {p : (BlockShape md)} {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs fvs : List (Expr md)}
     {mty : (Expr md)} {M : (TargetMajor md)}
     (Rm : Ix.Kernel.TargetMajorRun (mkFEnv env) p ctorsAs pfvs fvs mty M)
@@ -231,7 +231,7 @@ theorem tgtOutCls_atR {env : (Env md)} {mp : EnvModelL V μ env} (hcov : LfpCove
 /-- **The outside class, from the major's run and coverage**: the
 carrier's coverage records the major's (stored, not the block's)
 inductive as a member of some block, which owns its constructors. -/
-theorem tgtOutCls_ofR {env : (Env md)} {mp : EnvModelL V μ env} (hcov : LfpCover mp [])
+theorem tgtOutCls_ofR {env : (Env md)} {mp : EnvModelM V μ env} (hcov : LfpCover mp [])
     {p : (BlockShape md)} {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs fvs : List (Expr md)}
     {mty : (Expr md)} {M : (TargetMajor md)}
     (Rm : Ix.Kernel.TargetMajorRun (mkFEnv env) p ctorsAs pfvs fvs mty M)
@@ -246,7 +246,7 @@ theorem tgtOutCls_ofR {env : (Env md)} {mp : EnvModelL V μ env} (hcov : LfpCove
 
 /-- **The outside class at the SELECTED block** (`lfpSel`), from the
 major's run. -/
-theorem tgtOutCls_selR {env : (Env md)} {mp : EnvModelL V μ env} (hcov : LfpCover mp [])
+theorem tgtOutCls_selR {env : (Env md)} {mp : EnvModelM V μ env} (hcov : LfpCover mp [])
     (D0 : LfpDatum md V) {p : (BlockShape md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {pfvs fvs : List (Expr md)} {mty : (Expr md)} {M : (TargetMajor md)}
     (Rm : Ix.Kernel.TargetMajorRun (mkFEnv env) p ctorsAs pfvs fvs mty M)

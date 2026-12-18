@@ -82,7 +82,7 @@ theorem tgtRs_ctors {out : List ((ConstantVal md) × (TargetMajor md) × List (E
 the recorded result indices of `D`'s member `mm`'s constructor `i`,
 substituted by the instantiation's `instTau` (below the rule's `nF`
 field binders). -/
-@[expose] noncomputable def tgtOutEs {env : (Env md)} (mp : EnvModelL V μ env) (D : LfpDatum md V)
+@[expose] noncomputable def tgtOutEs {env : (Env md)} (mp : EnvModelM V μ env) (D : LfpDatum md V)
     (mm : Nat) (lps : List LevelParam) (M : (TargetMajor md)) (rP : Nat) (ψ : LevelParam → Nat) (i : Nat) :
     List AnnotTerm :=
   (D.resIdx (Level.substFn ψ lps M.lvls) mm i).map fun e =>

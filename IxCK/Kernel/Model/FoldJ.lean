@@ -61,10 +61,10 @@ theorem basisStepExt {env : Env md} (mp : EnvModelM V μ env)
 /-- **A pinned basis block extends the model and carries coverage**
 (`declBasisPL_*`): `basisStepExt`'s extension, on a carrier that keeps the
 input's lfp records and records the block's own clause. -/
-theorem basisStepCover {env : Env md} (mp : EnvModelL V μ env)
+theorem basisStepCover {env : Env md} (mp : EnvModelM V μ env)
     {kind : Ix.Kernel.BasisKind} {env₂ : Env md}
     (h : DeclBasisRun env kind env₂) :
-    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   obtain ⟨hEq, hchain⟩ := h
   cases kind with

@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 import IxCK.Kernel.SetTheory.Derive.Universe
 public section
 

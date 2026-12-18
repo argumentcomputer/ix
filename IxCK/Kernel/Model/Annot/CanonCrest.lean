@@ -19,7 +19,7 @@ hole types (the formers at the canonical parameters): the terms
 mention only the stored type's constants and projections: they are
 prefix-bound wherever the type is (`canonOf_constsBound`) and cross
 every cons the type crosses (`canonOf_consCrossAt`) — the two facts the
-record's transport (`EnvModelL.lfp_ok_transport`'s `hreadC`) needs at
+record's transport (`EnvModelM.lfp_ok_transport`'s `hreadC`) needs at
 the cons funnel.
 -/
 

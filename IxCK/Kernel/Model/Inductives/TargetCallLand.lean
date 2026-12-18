@@ -9,7 +9,7 @@ import IxCK.Kernel.Model.Annot.BitLemmas
 public import IxCK.Kernel.Model.Annot.BitSubstFvars
 public import IxCK.Kernel.Model.Inductives.NestPosMono
 public import IxCK.Kernel.Model.Annot.BlockLfp
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 public import IxCK.Kernel.Semantics.Tower.FixLeafI
 public import IxCK.Kernel.Semantics.Tower.IdxEq
 
@@ -60,7 +60,7 @@ theorem holeVal_foldl_mem {D : LfpDatum md V} {mm : Nat} {ψ : LevelParam → Na
 /-- **An element of a recorded member's former applied at the block's
 parameters**: the index spine fits and the element is in the carrier's
 component there. -/
-theorem former_foldl_mem {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
+theorem former_foldl_mem {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     {D : LfpDatum md V} (hD : D ∈ mp.lfpBlocks) {mm : Nat} (hmm : mm < D.k) {ψ : LevelParam → Nat}
     {ρp : Nat → V} (hs : Sat V (D.params ψ).reverse ρp) (ρ : Nat → V) {is : List V}
     (his : is.length = (D.ids mm ψ).length) {y : V}

@@ -235,6 +235,16 @@ def memberNamesFO : List (MemberShape md) → List (Key md)
   | [] => []
   | ms :: rest => ms.cvT.name :: memberNamesFO rest
 
+/-- First-order `(cs.head?.map (·.2)).getD 0`. -/
+def headFieldsFO : List (ConstantVal md × Nat) → Nat
+  | [] => 0
+  | c :: _ => c.2
+
+/-- First-order `(cs.head?.map (·.1.type)).getD (.sort .zero)`. -/
+def headTypeFO : List (ConstantVal md × Nat) → Expr md
+  | [] => .sort .zero
+  | c :: _ => c.1.type
+
 /-- The installed-former check of one member list, at the lookup of `trie`. -/
 def gateInstalledMembersFO (trie : FinalTrie md) (isRec kT : Bool) :
     List (MemberShape md) → SilentM md Unit
@@ -245,9 +255,7 @@ def gateInstalledMembersFO (trie : FinalTrie md) (isRec kT : Bool) :
     | some ci =>
       match ci with
       | .indInfo _ caps =>
-        let nF := match ms.ctors with
-          | [] => 0
-          | c :: _ => c.2
+        let nF := headFieldsFO ms.ctors
         if caps.eta && !nonRecStructure isRec ms.ctors.length ms.nIdx then .error ()
         else if caps.unitlike && !unitLike isRec ms.ctors.length ms.nIdx nF then .error ()
         else if caps.ruleK && !kT then .error ()
@@ -261,9 +269,7 @@ def gateInstalledFO (p : BlockShape md) (trie' : FinalTrie md) : SilentM md Unit
   match p.members with
   | [] => .error ()
   | ms0 :: _ =>
-    let ctor0 : Expr md := match ms0.ctors with
-      | [] => .sort .zero
-      | c :: _ => c.1.type
+    let ctor0 := headTypeFO ms0.ctors
     let kT := kTarget p.resSort p.recs.length ms0.ctors.length p.nP ctor0
     gateInstalledMembersFO trie' isRec kT p.members
 

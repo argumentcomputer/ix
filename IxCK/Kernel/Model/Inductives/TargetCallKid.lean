@@ -59,7 +59,7 @@ theorem holeOwner_kid {ns : List (PosTree md)} {par : Nat → Nat} {b b' : Nat} 
 
 section Kid
 
-variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelL V μ envI} {mpC : EnvModelL V μ envC}
+variable {F : Nat} {envI envC : (Env md)} {mk : EnvModelM V μ envI} {mpC : EnvModelM V μ envC}
   {ctx : (NestCtx md)} {d : BlockData md V} {ns : List (PosTree md)}
 
 set_option maxHeartbeats 4000000 in

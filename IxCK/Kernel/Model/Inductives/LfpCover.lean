@@ -29,7 +29,7 @@ premise at a block's positivity walk: the walk's context reads the environment
 exemption list, and coverage carries each recorded block's constructor
 ownership (`LfpOwn`), which `nestContainer` at the walk's
 context reads as at the environment's (`nestContainer_ctx`). -/
-theorem contCover_of {env : (Env md)} {mp : EnvModelL V μ env} {ctx : (NestCtx md)}
+theorem contCover_of {env : (Env md)} {mp : EnvModelM V μ env} {ctx : (NestCtx md)}
     (h : LfpCover mp ctx.names) (hfind : ∀ n, ctx.find? n = env.find? n) :
     ContCover mp ctx where
   find := hfind

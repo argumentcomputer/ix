@@ -11,7 +11,7 @@ import IxCK.Kernel.Verify.Cached.Erase
 import IxCK.Kernel.Verify.Inductives.NestScope
 import IxCK.Kernel.Model.Rules.IotaSoundKit
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -70,7 +70,7 @@ structure ContBlockOk (env : (Env md)) (ctx : (NestCtx md)) (D : LfpDatum md V) 
 environment, every stored inductive but `Quot` that is not a member of
 the block being checked is a member of a recorded block, and every
 recorded block is read as `ContBlockOk` says. -/
-structure ContCover {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) (ctx : (NestCtx md)) : Prop where
+structure ContCover {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (ctx : (NestCtx md)) : Prop where
   find : ∀ n, ctx.find? n = env.find? n
   cover : ∀ n cv caps, env.find? n = some (.indInfo cv caps) → ctx.names.contains n = false →
     n ≠ Ix.Kernel.quotName → ∃ D ∈ mp.lfpBlocks, ∃ mm, mm < D.k ∧ D.member mm = n
@@ -90,7 +90,7 @@ theorem keyFrame_lift (dsa : List AnnotTerm) (h : Nat) (vs : List V) (ρ : Nat �
     rw [show j + (h + vs.length) = (j + h) + vs.length by omega, consList_apply_add]
 
 /-- A recorded block's names and members, from its record. -/
-theorem lfp_namesLen {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+theorem lfp_namesLen {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
     (hD : D ∈ mp.lfpBlocks) : D.names.length = D.k :=
   (mp.lfp_ok D hD).2.2.2.1
 

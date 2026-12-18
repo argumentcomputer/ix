@@ -3,7 +3,7 @@ module
 public import IxCK.Kernel.Model.Inductives.ContInst
 public import IxCK.Kernel.Model.Inductives.BlockRecData
 
-public import IxCK.Kernel.Model.Annot.EnvModelL
+public import IxCK.Kernel.Model.Annot.EnvModelM
 
 public section
 
@@ -37,7 +37,7 @@ variable {V : Type w} [SetTheory V] {env : (Env md)} {φ : LevelParam → Nat}
 
 section Inst
 
-variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {D : LfpDatum md V}
+variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {D : LfpDatum md V}
   (hD : D ∈ mp.lfpBlocks) (hnN : D.names.Nodup) (hkN : D.names.length = D.k) {lps : List LevelParam}
   (hlps : ∀ mm, mm < D.k → ∃ cv caps, env.find? (D.member mm) = some (.indInfo cv caps) ∧
       cv.levelParams = lps)

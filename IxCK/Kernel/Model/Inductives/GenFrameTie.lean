@@ -83,7 +83,7 @@ theorem getD_eq_of_map_eq {α : Type _} {g : AnnotTerm → α} {o₁ o₂ : Opti
 theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List (ConstantInfo md)}
     {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
-    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelL V μ envC}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : (NestState md)} {nested : Bool}
@@ -169,7 +169,7 @@ theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
   -- the spine's length
   have hr : (Ix.Kernel.tgtRs out)[c]? = some (Ix.Kernel.tgtRs out)[c] := List.getElem?_eq_getElem hc
   have hxl : xs.length = tgtRP pp.toBlockShape c := by
-    rw [SpineFit.length_eq hsp, blockRulePdomsAV_length hμ mpC.toEnvModelM h hr ψ]; rfl
+    rw [SpineFit.length_eq hsp, blockRulePdomsAV_length hμ mpC h hr ψ]; rfl
   have hnle : pp.nP ≤ xs.length := by
     have := SpineFit.length_eq hfit
     rw [List.length_take, hpl] at this; omega
@@ -181,7 +181,7 @@ theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
       hv.getD t pt = interp V ρ (mpC.base2.acval (dR.memberName t) ψ) := by
     intro t ht; simp [hv, List.getD_eq_getElem?_getD, List.getElem?_range ht]
   have hnames := memberHoles_names (pp := pp) hN hmr ψ ρ (hvC := fun t => hv.getD t pt) hvget
-  have hformer := memberHoles_formers (mpC := mpC.toEnvModelM) hmr ψ ρ (memberHoles_ty hmr ψ ρ hvget)
+  have hformer := memberHoles_formers (mpC := mpC) hmr ψ ρ (memberHoles_ty hmr ψ ρ hvget)
   have hacl : ∀ (n : Key md) (ψ' : LevelParam → Nat) (m k : Nat),
       (mpC.base2.acval n ψ').liftN m k = mpC.base2.acval n ψ' :=
     fun n ψ' m k => liftN_eq_self_of_closed (mpC.base2.cval_closedL n ψ') k m
@@ -206,7 +206,7 @@ theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
       ⟨_, List.getElem?_eq_getElem (by have := (List.getElem?_eq_some_iff.mp hx).1; omega)⟩
     rw [hb]
     have hm := hall i a b hx hb
-    have hr' := param_read_eq (μ := .verified) rfl hacl (fun ψ' => Rules.RulesInputs.ofSem mpC.toEnvModelM ψ')
+    have hr' := param_read_eq (μ := .verified) rfl hacl (fun ψ' => Rules.RulesInputs.ofSem mpC ψ')
       (pfvs := fvsP) hFr hW' hvl hformer hnames hm
     have hA := readParams_lift (env := envC) (φ := ψ) hacl1 hp hpW hm.2.2.1 xs
       (by omega) ρ

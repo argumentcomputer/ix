@@ -201,9 +201,9 @@ it.  `BasisInstallRun` is a right-nested `∧` chain, so the walk is an
 
 /-- **The `False` block, installed at the P tier, with its lfp record**:
 `declBasisPL_emptyK`'s at level `0`. -/
-theorem declBasisPL_falseK {env₂ : Env md} (mp : EnvModelL V μ env)
+theorem declBasisPL_falseK {env₂ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env Ix.Kernel.BasisKind.falseK.declsA env₂) :
-    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ ∧
       (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.falseK.declsA = [falseA, falseRecA] from rfl]
     at h
@@ -219,7 +219,7 @@ theorem declBasisPL_falseK {env₂ : Env md} (mp : EnvModelL V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨_, h1'⟩ := extendFalse mp.toEnvModelM hf1 hwf1
+  obtain ⟨_, h1'⟩ := extendFalse mp hf1 hwf1
   obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 h1'
   have hE : (⟨falseA :: env.consts⟩ : Env md).find? falseName
       = some falseA := by
@@ -271,10 +271,10 @@ theorem declBasisPL_falseK {env₂ : Env md} (mp : EnvModelL V μ env)
       exact hE
     rw [hf]
     simp
-  obtain ⟨_, h2'⟩ := extendFalseRec mp1'.toEnvModelM hE hf2 hwf2
+  obtain ⟨_, h2'⟩ := extendFalseRec mp1' hE hf2 hwf2
   obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1') (ex := []) (ex' := []) hf2
     (fun _ h => h) (fun _ _ h => nomatch h) h2'
-  exact ⟨mp2, ((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2,
+  exact ⟨mp2, ((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2,
     hc2 ∘ hc1'⟩
 
 /-- **The `False` block, installed at the P tier.**  `BasisStepPB`'s
@@ -282,7 +282,7 @@ theorem declBasisPL_falseK {env₂ : Env md} (mp : EnvModelL V μ env)
 theorem declBasisPB_falseK {env₂ : Env md} (mp : EnvModelM V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env Ix.Kernel.BasisKind.falseK.declsA env₂) :
     ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
-  (declBasisPL_falseK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+  (declBasisPL_falseK mp h).elim fun mp₂ h' => ⟨mp₂, h'.1⟩
 
 
 

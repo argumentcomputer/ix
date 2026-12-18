@@ -342,7 +342,7 @@ environment that keeps every old name's leaf is covered (rebuilt with the
 input's recorded list) with the block's members exempt, where the input
 is covered — what the walk's container case reads (`ContCover`,
 `contCover_of`) at the dummy and the real carrier. -/
-theorem lfpCover_formers (mp : EnvModelL V μ env) {envI : (Env md)} {q : BlockShape md} {isRec : Bool}
+theorem lfpCover_formers (mp : EnvModelM V μ env) {envI : (Env md)} {q : BlockShape md} {isRec : Bool}
     {cvTas : List (ConstantVal md)}
     (hcons : envI = Ix.Kernel.consBlockInds q isRec cvTas 0 env)
     (mpX : EnvModelM V μ envI)
@@ -350,7 +350,7 @@ theorem lfpCover_formers (mp : EnvModelL V μ env) {envI : (Env md)} {q : BlockS
     (hagX : ∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) → mpX.base2.acval n = mp.base2.acval n)
     {names : List (Key md)} (hnames : ∀ cvTb ∈ cvTas, cvTb.name ∈ names)
     (hex : ∀ n ∈ names, env.find? n = none) :
-    LfpCover mp [] → ∃ mk : EnvModelL V μ envI, mk.base2 = mpX.base2 ∧
+    LfpCover mp [] → ∃ mk : EnvModelM V μ envI, mk.base2 = mpX.base2 ∧
       mk.lfpBlocks = mp.lfpBlocks ∧ LfpCover mk names := by
   intro h0
   obtain ⟨newI, hnewI, hnewIall⟩ := consBlockInds_consts (p₁ := q) (isRec := isRec) cvTas 0 env
@@ -395,7 +395,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
     {p₀ : BlockParts md} {isRec : Bool} {cvTas : List (ConstantVal md)} {q : BlockShape md}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {sortsss : List (List (List Level))}
     {isorts : List (List Level)}
-    (mpL : EnvModelL V μ env) (hE : Ix.Kernel.EtaFamiliesClosed env)
+    (mpL : EnvModelM V μ env) (hE : Ix.Kernel.EtaFamiliesClosed env)
     (hlps₀ : ∀ ms ∈ p₀.members, ms.cvT.levelParams = p₀.lps)
     (hndM : q.memberNames.Nodup)
     (hndC : (q.allCtors.map (·.1.name)).Nodup)
@@ -443,7 +443,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       -- every name off the block keeps its leaf
       ∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) → mpI.base2.acval n = mpL.base2.acval n := by
   classical
-  let mp : EnvModelM V μ env := mpL.toEnvModelM
+  let mp : EnvModelM V μ env := mpL
   -- the run's shape: the k formers consed at once
   obtain ⟨ms0, mrest, cvTa0, s0, cvs, hmem0, -, hq, hcons, -, -, -⟩ :=
     Ix.Kernel.checkBlockInds_shape hInd
@@ -525,7 +525,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
     rw [List.getD_eq_getElem?_getD, ht] at hname
     rw [← show cvTb.name = n from hname]
     exact hF.freshOf t cvTb hcv
-  have hcovD : ∃ mk : EnvModelL V μ envI, mk.base2 = mpD.base2 ∧
+  have hcovD : ∃ mk : EnvModelM V μ envI, mk.base2 = mpD.base2 ∧
       LfpCover mk pP.memberNames :=
     (lfpCover_formers mpL hcons mpD hmemFresh hagD hmemNames hnamesFresh hcovIn).imp
       fun _ h => ⟨h.1, h.2.2⟩
