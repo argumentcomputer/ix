@@ -16,7 +16,13 @@ at IC:222-228 and the `whnf` placements of IC:637-717) and installs the generate
 check compares each input recursor with its generated twin.
 
 **What it rejects.** An input recursor whose type, rule count, any rule's field count, or
-any rule's right-hand side differs from the generated one. Equality is Lean's structural
+any rule's right-hand side differs from the generated one. What it accepts is therefore the
+generated recursor up to the equality below: besides Lean's own recursor, the recursors that
+differ from it only in binder metadata or in a level spelled differently but equivalently
+(Lean's replay rejects the latter). A `let` anywhere in an input recursor is compared as a
+`let`, so it is rejected unless the generated recursor has the same one; the installer's gate
+declines a block with a `let` in a declared type before this check, since the generated
+recursors carry none. Equality is Lean's structural
 `is_equal` (binder names and binder info ignored; IxCK's binder metadata likewise), with
 levels compared by equivalence: the Lean-to-Ixon compiler stores every level through
 `canonUniv`, and the generator builds levels by substitution, so the two spellings of a level

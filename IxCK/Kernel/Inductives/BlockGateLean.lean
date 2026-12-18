@@ -39,16 +39,6 @@ open Ix.Kernel.Inductives.Gate
 
 variable {md : Mode}
 
-/-- **A block's stored record fields**, as the front end read them: the
-inductive records in member order, each member's constructor records in
-order, the recursor records in the block's order.  G1 compares each with
-Lean's value. -/
-structure BlockRecords (md : Mode) where
-  inds : List IndRecord
-  ctors : List (List (CtorRecord md))
-  recs : List RecRecord
-  deriving Inhabited
-
 variable {m : Type → Type} [Monad m] [MonadExcept (CheckError md) m]
 
 /-- A gate verdict as the installer's outcome: `reject` is `.invalid`,

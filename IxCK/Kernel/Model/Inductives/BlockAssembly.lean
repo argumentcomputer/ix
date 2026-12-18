@@ -102,6 +102,8 @@ structure BlockFormerFacts {env : (Env md)} (mp : EnvModelM V μ env) (q : Block
   sEval : ∀ (m : Nat) (ψ : LevelParam → Nat), (sOf m).eval ψ = q.resSort.eval ψ
   /-- and that sort is the one the record keeps for the member -/
   sMem : ∀ m, m < q.k → q.memberSorts.getD m .zero = sOf m
+  /-- one recorded sort per member -/
+  lenS : q.memberSorts.length = q.k
   /-- the member's telescope reading -/
   fdOf : ∀ (m : Nat) (cvTa : (ConstantVal md)), cvTas[m]? = some cvTa →
     FormerData mp.base2 cvTa (q.nP + q.nIdxs.getD m 0) q.resSort (ppsOf m)
@@ -278,7 +280,11 @@ theorem blockFormerFacts_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
     rw [hsOfAt m r hr, Ix.Kernel.BlockShape.withSorts_memberSorts]
     have hcv : s0 :: cvs.map (·.2) = cvsAll.map (·.2) := by rw [hcvsAll]; rfl
     rw [hcv, List.getD_eq_getElem?_getD, List.getElem?_map, hr]; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hsEval, hsMem, hfd,
+  have hlenS : (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).memberSorts.length
+      = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).k := by
+    show (s0 :: cvs.map (·.2)).length = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members.length
+    rw [hmembers]; simp only [List.length_cons, List.length_map]; rw [hlenCvs]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hsEval, hsMem, hlenS, hfd,
     fun m hm => (Classical.choose_spec (hfdEx m)).2 hm, ?_⟩
   · -- one former per member
     show cvTas.length = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members.length

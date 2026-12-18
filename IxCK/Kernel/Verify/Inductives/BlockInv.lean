@@ -16,7 +16,7 @@ per-member constructor stage the block's loop calls is `checkDeclCtors`
 (`checkSumCtors` without the field-domain normalisation):
 
 * **the formers** (`checkBlockTele_shape`, `checkBlockTeles_inv`,
-  `checkBlockDomsAt_inv`, `checkBlockAgree_inv`,
+  `checkBlockDomsAt_inv`, `checkBlockAgree_inv`, `checkBlockAgree_zero`,
   `checkBlockInds_shape`): the constant check and official's telescope
   loop per member, then — from member 1 on — official's two agreements
   (the parameter domains definitionally member 0's, the result sorts
@@ -146,15 +146,15 @@ theorem checkBlockDomsAt_inv {env : (Env md)} {off : Nat} {fvs doms : List (Expr
     · obtain rfl : i = j := by omega
       exact ⟨a, b, ha', hb', hbb⟩
 
-/-- **Official's two agreements between the members**, inverted: every
-member from 1 on opens to as many parameter binders as member 0, each
-definitionally member 0's, and carries a result sort `Level.isEquiv` to
-member 0's. -/
-theorem checkBlockAgree_inv {env : (Env md)} {nP : Nat} {cvTa0 : (ConstantVal md)} {s0 : Level}
-    {F : Nat} :
+/-- Every agreement `checkBlockAgree` makes between member 0 and a later
+member: the result sorts `Level.isEquiv`, both or neither decided to be
+`Prop`, as many parameter binders, each domain definitionally member 0's. -/
+private theorem checkBlockAgree_all {env : (Env md)} {nP : Nat} {cvTa0 : (ConstantVal md)}
+    {s0 : Level} {F : Nat} :
     ∀ {cvs : List ((ConstantVal md) × Level)},
       checkBlockAgree (fueledOps mode F) env nP cvTa0 s0 cvs = .ok () →
       ∀ q ∈ cvs, (Level.isEquiv q.2 s0 == some true) = true ∧
+        (Level.isEquiv q.2 .zero == some true) = (Level.isEquiv s0 .zero == some true) ∧
         ∃ tfvs0 trest0 tfvs trest,
           openPisAtFvars nP cvTa0.type 0 = some (tfvs0, trest0) ∧
           openPisAtFvars nP q.1.type 0 = some (tfvs, trest) ∧
@@ -189,12 +189,41 @@ theorem checkBlockAgree_inv {env : (Env md)} {nP : Nat} {cvTa0 : (ConstantVal md
     | true =>
     have hs : (Level.isEquiv s s0 == some true) = true := by simp [ho]
     try simp only [if_true] at h
+    by_cases hz : ((Level.isEquiv s .zero == some true) ==
+        (Level.isEquiv s0 .zero == some true)) = true
+    case neg => rw [if_neg hz] at h; close_throw
+    rw [if_pos hz] at h
     intro q hq
     simp only [List.mem_cons] at hq
     rcases hq with rfl | hq
-    · exact ⟨hs, tfvs0, trest0, tfvs, trest, hq0', hq1', beq_iff_eq.mp hl,
+    · exact ⟨hs, beq_iff_eq.mp hz, tfvs0, trest0, tfvs, trest, hq0', hq1', beq_iff_eq.mp hl,
         by cases u; exact hdoms⟩
-    · exact checkBlockAgree_inv h q hq
+    · exact checkBlockAgree_all h q hq
+
+/-- **Official's two agreements between the members**, inverted: every
+member from 1 on opens to as many parameter binders as member 0, each
+definitionally member 0's, and carries a result sort `Level.isEquiv` to
+member 0's. -/
+theorem checkBlockAgree_inv {env : (Env md)} {nP : Nat} {cvTa0 : (ConstantVal md)} {s0 : Level}
+    {F : Nat} {cvs : List ((ConstantVal md) × Level)}
+    (h : checkBlockAgree (fueledOps mode F) env nP cvTa0 s0 cvs = .ok ()) :
+    ∀ q ∈ cvs, (Level.isEquiv q.2 s0 == some true) = true ∧
+      ∃ tfvs0 trest0 tfvs trest,
+        openPisAtFvars nP cvTa0.type 0 = some (tfvs0, trest0) ∧
+        openPisAtFvars nP q.1.type 0 = some (tfvs, trest) ∧
+        tfvs.length = tfvs0.length ∧
+        checkBlockDomsAt (fueledOps mode F) env 0 tfvs
+          (tfvs0.map Expr.fvarTypeD) nP = .ok () :=
+  fun q hq => ⟨(checkBlockAgree_all h q hq).1, (checkBlockAgree_all h q hq).2.2⟩
+
+/-- **IxCK's zero-test agreement**, inverted: every member from 1 on is
+decided to be `Prop` exactly when member 0 is. -/
+theorem checkBlockAgree_zero {env : (Env md)} {nP : Nat} {cvTa0 : (ConstantVal md)} {s0 : Level}
+    {F : Nat} {cvs : List ((ConstantVal md) × Level)}
+    (h : checkBlockAgree (fueledOps mode F) env nP cvTa0 s0 cvs = .ok ()) :
+    ∀ q ∈ cvs,
+      (Level.isEquiv q.2 .zero == some true) = (Level.isEquiv s0 .zero == some true) :=
+  fun q hq => (checkBlockAgree_all h q hq).2.1
 
 /-- **Stage 1's shape**: member 0's former, the rest of the members'
 formers, official's two agreements against member 0, the record
@@ -532,15 +561,17 @@ theorem checkBlockTail_inv {env₂ : (Env md)} {block : List (ConstantInfo md)} 
 
 /-- **A structure-like member's table sort `s`**, against the member's own
 installed former `cvTa` and the block's result sort `s0`: the former's
-telescope ends syntactically in `.sort s`, and `s` is `Level.isEquiv` to
-`s0`. -/
+telescope ends syntactically in `.sort s`, `s` is `Level.isEquiv` to
+`s0`, and both or neither are decided to be `Prop`. -/
 structure StructTableSort (nP : Nat) (cvTa : ConstantVal md) (s s0 : Level) : Prop where
   ends : ∃ bs, cvTa.type.stripPis nP = some (bs, .sort s)
   equiv : Level.isEquiv s s0 = some true
+  zero : (Level.isEquiv s .zero == some true) = (Level.isEquiv s0 .zero == some true)
 
 /-- **Each member's own sort**: the record the formers' stage returns lists,
 per member, the sort its installed former's telescope ends in, which is
-`Level.isEquiv` to the block's result sort. -/
+`Level.isEquiv` to the block's result sort and decided to be `Prop` exactly
+when it is. -/
 theorem checkBlockInds_memberSorts {env envI : (Env md)} {p : (BlockParts md)} {isRec : Bool}
     {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)} {F : Nat}
     (h : checkBlockInds (fueledOps mode F) env p isRec = .ok (envI, cvTas, p₁)) :
@@ -550,7 +581,8 @@ theorem checkBlockInds_memberSorts {env envI : (Env md)} {p : (BlockParts md)} {
       ∃ s, p₁.memberSorts[i]? = some s ∧
         checkBlockTele (fueledOps mode F) env p.nP ms = .ok (cvTa, s) ∧
         (∃ bs, cvTa.type.stripPis (p.nP + ms.nIdx) = some (bs, .sort s)) ∧
-        Level.isEquiv s p₁.resSort = some true := by
+        Level.isEquiv s p₁.resSort = some true ∧
+        (Level.isEquiv s .zero == some true) = (Level.isEquiv p₁.resSort .zero == some true) := by
   obtain ⟨ms0, rest, cvTa0, s0, cvs, hm, rfl, rfl, -, h0, hcvs, hagree⟩ := checkBlockInds_shape h
   obtain ⟨hlen, hall⟩ := checkBlockTeles_inv hcvs
   refine ⟨by simp [hm, hlen], ?_⟩
@@ -561,7 +593,7 @@ theorem checkBlockInds_memberSorts {env envI : (Env md)} {p : (BlockParts md)} {
     simp only [List.getElem?_cons_zero, Option.some.injEq] at hms hcv
     subst hms; subst hcv
     obtain ⟨-, -, -, -, hbs⟩ := checkBlockTele_shape h0
-    exact ⟨s0, rfl, h0, hbs, Level.isEquiv_of_beq (by simp)⟩
+    exact ⟨s0, rfl, h0, hbs, Level.isEquiv_of_beq (by simp), rfl⟩
   | succ i =>
     simp only [List.getElem?_cons_succ, List.getElem?_map] at hms hcv
     obtain ⟨q, hq, hq'⟩ := hall i ms hms
@@ -572,7 +604,8 @@ theorem checkBlockInds_memberSorts {env envI : (Env md)} {p : (BlockParts md)} {
     obtain ⟨-, -, -, -, hbs⟩ := checkBlockTele_shape hq'
     have hmem : (cvTa', s) ∈ cvs := List.mem_of_getElem? hq
     have heq := (checkBlockAgree_inv hagree _ hmem).1
-    refine ⟨s, ?_, hq', hbs, by simpa using heq⟩
+    have hz := checkBlockAgree_zero hagree _ hmem
+    refine ⟨s, ?_, hq', hbs, by simpa using heq, hz⟩
     simp [BlockShape.withSorts_memberSorts, hq]
 
 /-- **The pass's record carries each member's own sort** (as
@@ -585,7 +618,8 @@ theorem checkBlockPass_memberSorts {env : (Env md)} {p₀ : (BlockParts md)} {is
       q.p.members[i]? = some ms → q.cvTas[i]? = some cvTa →
       ∃ s, q.p.memberSorts[i]? = some s ∧
         (∃ bs, cvTa.type.stripPis (q.p.nP + ms.nIdx) = some (bs, .sort s)) ∧
-        Level.isEquiv s q.p.resSort = some true := by
+        Level.isEquiv s q.p.resSort = some true ∧
+        (Level.isEquiv s .zero == some true) = (Level.isEquiv q.p.resSort .zero == some true) := by
   obtain ⟨p₁, _, _, _, _, hInd, -, -, -, -, -, -, -, hq⟩ := checkBlockPass_inv h
   obtain ⟨hlen, hall⟩ := checkBlockInds_memberSorts hInd
   obtain ⟨-, -, -, s0, cvs, -, -, hp₁, -⟩ := checkBlockInds_shape hInd
@@ -595,8 +629,9 @@ theorem checkBlockPass_memberSorts {env : (Env md)} {p₀ : (BlockParts md)} {is
   have hres : q.p.resSort = p₁.resSort := by rw [hq]; rfl
   refine ⟨by rw [hms, hmem]; exact hlen, fun i ms cvTa hm hc => ?_⟩
   rw [hmem] at hm
-  obtain ⟨s, hs, -, hbs, heq⟩ := hall i ms cvTa hm hc
-  exact ⟨s, by rw [hms]; exact hs, by rw [hnP]; exact hbs, by rw [hres]; exact heq⟩
+  obtain ⟨s, hs, -, hbs, heq, hz⟩ := hall i ms cvTa hm hc
+  exact ⟨s, by rw [hms]; exact hs, by rw [hnP]; exact hbs, by rw [hres]; exact heq,
+    by rw [hres]; exact hz⟩
 
 /-- **The projection tables, inverted**: at every structure-like entry (one
 constructor, one sort list, no index) the table was installed at that entry's
@@ -643,12 +678,12 @@ theorem checkBlockPassTail_tableSort {env env₂ : (Env md)} {p₀ : (BlockParts
           cA.2 s (structProjGuards cA.1.type q.p.nP cA.2 sorts) 1 cA.1 e = .ok e' := by
   intro i ms cvTa cA sorts hm hc hcs hss hn
   obtain ⟨-, hall⟩ := checkBlockPass_memberSorts hp
-  obtain ⟨s, hs, ⟨bs, hbs⟩, heq⟩ := hall i ms cvTa hm hc
+  obtain ⟨s, hs, ⟨bs, hbs⟩, heq, hz⟩ := hall i ms cvTa hm hc
   obtain ⟨_, _, -, -, htab⟩ := checkBlockTail_inv ht
   have hi : (q.p.members.zip (q.ctorsAs.zip (q.sortsss.zip q.p.memberSorts)))[i]?
       = some (ms, [cA], [sorts], s) := by
     simp [List.getElem?_zip_eq_some, hm, hcs, hss, hs]
-  refine ⟨s, hs, ⟨⟨bs, by simpa [hn] using hbs⟩, heq⟩, ?_⟩
+  refine ⟨s, hs, ⟨⟨bs, by simpa [hn] using hbs⟩, heq, hz⟩, ?_⟩
   exact checkBlockTables_inv htab i ms cA sorts s hi hn
 
 end Ix.Kernel

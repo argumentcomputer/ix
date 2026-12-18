@@ -165,6 +165,12 @@ def checkBlockAgree (ops : CheckerOps md m) (env : (Env md)) (nP : Nat)
     checkBlockDomsAt ops env 0 tq.1 (tq0.1.map Expr.fvarTypeD) nP
     unless ← liftFueled "level comparison" (Level.isEquiv s s0) do
       throw (.invalid "mutually inductive types must live in the same universe")
+    -- each member's projection table is installed at its own sort, and the
+    -- kernel branches on whether that sort is `Prop`; `Level.isEquiv` is not
+    -- known to be transitive, so `s`'s verdict is required to be `s0`'s
+    unless (Level.isEquiv s .zero == some true) == (Level.isEquiv s0 .zero == some true) do
+      throw (.notImplemented "block: two equivalent result sorts not both decided to be, \
+        or not to be, `Prop`")
     checkBlockAgree ops env nP cvTa0 s0 rest
 
 /-- The members' formers consed, in block order (member 0 deepest),

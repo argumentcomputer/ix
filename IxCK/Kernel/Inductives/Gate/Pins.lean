@@ -169,3 +169,17 @@ def recordPins (f : BlockFacts) (inds : List IndRecord) (ctors : List (List (Cto
     recPins f shapes.length (totalCtors shapes) recs shapes
 
 end Ix.Kernel.Inductives.Gate
+
+namespace Ix.Kernel
+
+/-- **A block's stored record fields**, as the front end read them: the
+inductive records in member order, each member's constructor records in
+order, the recursor records in the block's order.  G1 compares each with
+Lean's value. -/
+structure BlockRecords (md : Mode) where
+  inds : List Inductives.Gate.IndRecord
+  ctors : List (List (Inductives.Gate.CtorRecord md))
+  recs : List Inductives.Gate.RecRecord
+  deriving Inhabited
+
+end Ix.Kernel
