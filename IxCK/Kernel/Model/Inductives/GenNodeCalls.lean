@@ -87,7 +87,7 @@ strips to `teleR` and a leaf headed by the class `Mt`'s inductive, and the
 node telescope `T`'s field `i` is, up to annotations, that telescope over
 the container at the node leaf's levels `us'` and parameters `Pw` (matching
 `Mt`) and the datum leaf's index arguments. -/
-@[expose] def GenK53At (F : Nat) (envC : (Env md)) (p : (BlockShape md)) (formerTys : List (Expr md))
+@[expose] def GenK53At (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) (envC : (Env md)) (p : (BlockShape md)) (formerTys : List (Expr md))
     (Mt : (TargetMajor md)) (fvsR : List (Expr md)) (T0 : (Expr md)) (i tele : Nat) (T : (Expr md)) : Prop :=
   ∃ (ws : List (Expr md)) (teleR : List ((Expr md) × BinderMeta)) (leafR : (Expr md)) (I : Key md)
     (us us' : List Level) (Pw : List (Expr md)) (fR : (Expr md)),
@@ -98,18 +98,19 @@ the container at the node leaf's levels `us'` and parameters `Pw` (matching
     fR.eraseFVarTys = (Expr.mkPisOf teleR
       (Expr.mkAppN (.const I us') (Pw ++ leafR.getAppArgs.drop Mt.nPc))).eraseFVarTys ∧
     (Expr.mkAppN (.const I us') Pw).nestOcc p.memberNames 0 0 = true ∧
-    Ix.Kernel.targetClassMatch (fueledOps .verified F) envC p formerTys Mt.pfvs Mt.lvls Mt.ds us' Pw
+    Ix.Kernel.targetClassMatch ops envC p formerTys Mt.pfvs Mt.lvls Mt.ds us' Pw
       = .ok true ∧
     (∀ x ∈ Pw, x.looseBVarsBounded 0 = true)
 
 /-- **A class's constructor count is its clause's** at the generated run
 (`tgtCls_hctM` and `TgtOutCls.hlen`). -/
-theorem genNCt {μ : CheckMode} {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)} {nested : Bool}
+theorem genNCt {μ : CheckMode} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {envI envC : (Env md)} {pp : (BlockParts md)} {nested : Bool}
     {posR : Ix.Kernel.NestState md} {cvTasR : List (ConstantVal md)} {block : List (ConstantInfo md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V}
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (R : GenRecRun ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out) (hg : Ix.Kernel.ClassGenScoped R.g)
     (hdR : ∃ (pk : Nat → (BlockMemberPick md)) (uOfD : Nat → (LevelParam → Nat) → Nat)
         (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)),
@@ -141,27 +142,27 @@ theorem genNCt {μ : CheckMode} {F : Nat} {envI envC : (Env md)} {pp : (BlockPar
 at the generated stage): an entry of the constructor `cA` that the class
 matches is among its recorded normal forms, so node agreement ran at it;
 moved to the rule's declared fields it is `GenK53At`. -/
-theorem genK53_entry {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)}
+theorem genK53_entry {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {envI envC : (Env md)} {pp : (BlockParts md)}
     {nested : Bool} {posR : Ix.Kernel.NestState md} {cvTasR : List (ConstantVal md)}
     {block : List (ConstantInfo md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    (R : GenRecRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR
+    (R : GenRecRun ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR
       cvTasR block ctorsAsR out) (hg : Ix.Kernel.ClassGenScoped R.g)
     (hTbl : ∀ e ∈ R.st.ctorNfs.toList, Ix.Kernel.ScB pp.nP e.ty)
     {cls : Nat} {M₀ : (TargetMajor md)} {nfs : List (NestCtorNf md)} {cA : (ConstantVal md) × Nat}
     {x : (ClassCtor md)} {j : Nat}
-    (Rc : ClassCtorRun (Ix.Kernel.fueledOps .verified F) envC pp.toBlockShape (cvTasR.map (·.type)) R.rd R.Ms cls cA x)
+    (Rc : ClassCtorRun ops envC pp.toBlockShape (cvTasR.map (·.type)) R.rd R.Ms cls cA x)
     (hMs : R.Ms[cls]? = some { M₀ with nfs := nfs })
-    (hnfs : targetMajorNfs (fueledOps .verified F) envC pp.toBlockShape (cvTasR.map (·.type))
+    (hnfs : targetMajorNfs ops envC pp.toBlockShape (cvTasR.map (·.type))
       M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs)
     (hcA : M₀.ctors[j]? = some cA) (hxj : (R.ctors.getD cls [])[j]? = some x)
     {i tt tele : Nat} (hk : x.kinds.getD i .ordinary = .recursive tt tele)
     {fvsR : List (Expr md)} {oR : (Expr md)}
     (hopR : openPisAtFvars x.nF x.tyD R.pre.length = some (fvsR, oR))
     {e : (NestCtorNf md)} (he : e ∈ R.st.ctorNfs.toList) (hcn : e.ctor = cA.1.name)
-    (hCM : Ix.Kernel.targetClassMatch (fueledOps .verified F) envC pp.toBlockShape
+    (hCM : Ix.Kernel.targetClassMatch ops envC pp.toBlockShape
       (cvTasR.map (·.type)) M₀.pfvs M₀.lvls M₀.ds e.lvls e.ds = .ok true) :
-    GenK53At F envC pp.toBlockShape (cvTasR.map (·.type)) (R.Ms.getD tt default) fvsR x.tyN i
+    GenK53At ops envC pp.toBlockShape (cvTasR.map (·.type)) (R.Ms.getD tt default) fvsR x.tyN i
       tele e.ty := by
   have hcM : M₀.ctors.any (·.1.name == e.ctor) = true := by
     rw [hcn]; exact List.any_eq_true.mpr ⟨cA, List.mem_of_getElem? hcA, by simp⟩
@@ -233,6 +234,24 @@ theorem tgtOutCls_fieldsLen {μ : CheckMode} {env : (Env md)} {mp : EnvModelM V 
 /-- **The member forests' parameters are the canonical ones**: the
 variables `0 ..< nP`, closed below `nP` (opened off the head former's
 closed type). -/
+theorem canonPars_of_forests_ops {μ : CheckMode} {O : RulesOps md} {envC envI : (Env md)} {pp : (BlockParts md)}
+    {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {nfsR : List (List (Expr md))}
+    (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k)
+    {fvsP : List (Expr md)} {tbl : List (Ix.Kernel.NestCtorNf md)} {ns : List (PosTree md)}
+    (hmemF : MemberForestsAt O envI pp cvTasR ctorsAsR nfsR fvsP tbl ns) :
+    (fvsP.length = pp.nP ∧ ∀ (i : Nat) (x : (Expr md)), fvsP[i]? = some x → ∃ ty, x = .fvar i ty) ∧
+    ∀ x ∈ fvsP, Ix.Kernel.ScB pp.nP x := by
+  obtain ⟨cvTa0, rest0, holes0, hcv0, hop0, -, -⟩ := hmemF
+  have h0' : cvTasR[0]? = some cvTa0 := by rw [List.head?_eq_getElem?] at hcv0; exact hcv0
+  obtain ⟨hf0, -⟩ := hcore.1 0 cvTa0 h0'
+  have hw0 := mpC.base2.wf _ (List.mem_of_find?_eq_some hf0)
+  exact canonPars_of_open hop0 ⟨Expr.WScoped.of_not_hasFvar hw0.1, hw0.2.2.2.1⟩
+
+/-- **The member forests' parameters are the canonical ones**, from the recursors' stage's
+context at the kernel's fueled runs. -/
 theorem canonPars_of_forests {μ : CheckMode} {F : Nat} {envC envI : (Env md)} {pp : (BlockParts md)}
     {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
@@ -243,19 +262,16 @@ theorem canonPars_of_forests {μ : CheckMode} {F : Nat} {envC envI : (Env md)} {
     {fvsP : List (Expr md)} {tbl : List (Ix.Kernel.NestCtorNf md)} {ns : List (PosTree md)}
     (hmemF : MemberForests F envI pp cvTasR ctorsAsR nfsR fvsP tbl ns) :
     (fvsP.length = pp.nP ∧ ∀ (i : Nat) (x : (Expr md)), fvsP[i]? = some x → ∃ ty, x = .fvar i ty) ∧
-    ∀ x ∈ fvsP, Ix.Kernel.ScB pp.nP x := by
-  obtain ⟨cvTa0, rest0, holes0, hcv0, hop0, -, -⟩ := hmemF
+    ∀ x ∈ fvsP, Ix.Kernel.ScB pp.nP x :=
+  by
   obtain ⟨-, -, -, -, -, -, hcore, -⟩ := hctx
-  have h0' : cvTasR[0]? = some cvTa0 := by rw [List.head?_eq_getElem?] at hcv0; exact hcv0
-  obtain ⟨hf0, -⟩ := hcore.1 0 cvTa0 h0'
-  have hw0 := mpC.base2.wf _ (List.mem_of_find?_eq_some hf0)
-  exact canonPars_of_open hop0 ⟨Expr.WScoped.of_not_hasFvar hw0.1, hw0.2.2.2.1⟩
+  exact canonPars_of_forests_ops hcore hmemF
 
 set_option maxHeartbeats 16000000 in
 /-- **THE GENERATED CALLS AT THE ADMISSIBLE FRAMES** (see the module docstring): at the
 generated stage's context, a related (class, node) pair and a true decoding, every generated
 call lands at a node related to its class (`NodeLands`). -/
-theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
+theorem genNodeCalls_ops {μ : CheckMode} {O : RulesOps md} {J : Judgements md}
     {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × Ix.Kernel.TargetMajor md × List (Expr md))}
@@ -263,10 +279,21 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
-    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (hPos : Ix.Kernel.checkBlockPositivity O.ops envI envI.find? pp cvTasR ctorsAsR
+      = .ok (kindsR, nfsR, posR))
+    (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI)
+    (hndM : pp.toBlockShape.memberNames.Nodup)
+    (hN : BlockNamesOk (V := V) dR cvTasR)
+    (hS : BlockCtorsStage (V := V) J dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt)
+    (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k)
+    (hctorsAs : ∀ c, c < ctorsAsR.length → ctorsAsR[c]? = some (dR.ctorsM c))
+    (hdR : ∃ (pk : Nat → BlockMemberPick md) (uOfD : Nat → (LevelParam → Nat) → Nat)
+      (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)),
+      dR = blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf)
+    (hlfp : dR.toLfp ∈ mpC.lfpBlocks) (hcov : LfpCover mpC [])
+    (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out)
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False))
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False))
     (hg : Ix.Kernel.ClassGenScoped R.g)
     (hTbl : ∀ e ∈ R.st.ctorNfs.toList, Ix.Kernel.ScB pp.nP e.ty)
     {mk : EnvModelM V μ envI} (hmkC : LfpCover mk pp.toBlockShape.memberNames)
@@ -278,13 +305,13 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
         denoteMeta mpC.base2.acval envC ψ dd e = some ea)
     (hcoreK : BlockHoleCtxFacts mk.base2 dR pp.lps cvTasR pp.toBlockShape isRecR)
     {fvsP : List (Expr md)} {ns : List (PosTree md)}
-    (hok : ∀ t ∈ ns, PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t)
+    (hok : ∀ t ∈ ns, PosNodeOk (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t)
     (hkids : ∀ t ∈ ns, ∀ k ∈ t.kids, k ∈ ns)
     (hpar : ∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids)
     (hsem : ∀ t ∈ ns, ∀ ψ, NodeSemAt mk.base2 ψ (pp.nestCtx fvsP envI.find?)
       (dR.holeCtx ψ).reverse t)
     (hctxR : R.ctx = pp.nestCtx fvsP envI.find?)
-    (hmemF : MemberForests F envI pp cvTasR ctorsAsR nfsR fvsP R.st.ctorNfs.toList ns)
+    (hmemF : MemberForestsAt O envI pp cvTasR ctorsAsR nfsR fvsP R.st.ctorNfs.toList ns)
     {par : Nat → Nat} (hPP : ParentPtrs ns par)
     (hF : NodeListFacts mpC (pp.nestCtx fvsP envI.find?) ns)
     {Dc : Nat → LfpDatum md V} {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)}
@@ -294,11 +321,11 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       Dc c = lfpSel mpC dR.toLfp (tgtMajor out c).ind)
     {ψ : LevelParam → Nat} {ρ : Nat → V} {xs : List V}
     (hparams : SpineFit ρ (dR.params ψ) (xs.take dR.nP)) (hxs : dR.nP ≤ xs.length)
-    (hfrT : NodeFrameTie mpC.base2.acval (pp.nestCtx fvsP envI.find?) pp.toBlockShape
-      out ns ψ ρ xs envC F (cvTasR.map (·.type))) :
+    (hfrT : NodeFrameTieAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) pp.toBlockShape
+      out ns ψ ρ xs envC O.ops (cvTasR.map (·.type))) :
     ∀ c b, c < (tgtRs out).length →
-      nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape out ns
-        ψ ρ xs envC F (cvTasR.map (·.type)) c b → ∀ t j fs,
+      nlRelAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape out ns
+        ψ ρ xs envC O.ops (cvTasR.map (·.type)) c b → ∀ t j fs,
       t ∈ˢ (nlDb mpC dR ns b).idx (nlψ envC ns ψ b)
         (nlFr mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs b)
         (tgtClsM mc pp.toBlockShape out c) →
@@ -313,19 +340,16 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
         genCallT (tgtClsTup dR Dc mc cvc pp.toBlockShape out ψ) ρ
           (fun c j => genIhdAV mpC.base2.acval envC R.g R.rd (genBit pp ψ) ψ c j) xs c j fs
           (tagged c' t' y) →
-        ∃ b', nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
-            out ns ψ ρ xs envC F (cvTasR.map (·.type)) c' b' ∧
+        ∃ b', nlRelAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
+            out ns ψ ρ xs envC O.ops (cvTasR.map (·.type)) c' b' ∧
           NodeLands (ns.length + 1) (nlDb mpC dR ns) (nlψ envC ns ψ)
             (nlFr mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs) (nlDp ns)
             (nodeAdm mk mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs par) b
             (tgtClsM mc pp.toBlockShape out c) t j fs b' (tgtClsM mc pp.toBlockShape out c') t' y := by
   intro c b hc hR t j fs ht hHF c' t' y hc' ht' hy hcall
-  obtain rfl := CheckMode.eq_verified hμ
-  have hctx' := hctx
-  obtain ⟨hPos, henvC, hnames, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, -, -, -⟩ := hctx'
-  obtain ⟨hparF, hparS⟩ := canonPars_of_forests hctx hmemF
+  obtain ⟨hparF, hparS⟩ := canonPars_of_forests_ops hcore hmemF
   obtain ⟨cvTa0, rest0, holes0, hcv0, hop0, hholes0, hMF⟩ := hmemF
-  have H := dynCtx_of hctx hmkC hmk hag hsubC htr hcoreK hok hkids hpar hsem hF hparF hparS
+  have H := dynCtx_ofO (O := O) hPos henvC hN hS hdR hlfp hcov hmkC hmk hag hsubC htr hcoreK hok hkids hpar hsem hF hparF hparS
   have hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTasR := by
     obtain ⟨pk, uOfD, ppsOf, rfl⟩ := hdR; exact blockMembersRun_seam hN hS hcore
   have hrs : ∀ c (hc : c < (tgtRs out).length),
@@ -338,14 +362,14 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     exact hle
   have hpd : ∀ c, c < (tgtRs out).length →
       (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).length
-        = tgtRP pp.toBlockShape c := fun c hc => blockRulePdomsAV_length hμ mpC h (hrs c hc) ψ
+        = tgtRP pp.toBlockShape c := fun c hc => blockRulePdomsAV_length_ops mpC h (hrs c hc) ψ
   -- the rule side: the class's decoding, fitting the rule
-  obtain ⟨hDeq, hψeq, hFreq⟩ := nlRel_tie (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel
+  obtain ⟨hDeq, hψeq, hFreq⟩ := nlRel_tieO (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel
     hnPc hpd hfrT hc hR
   have hti : t ∈ˢ tgtClsIs dR Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c := by
     unfold tgtClsIs; rw [if_pos hR.1, hDeq, hψeq, hFreq]; exact ht
   have hxl : xs.length = R.pre.length := by
-    rw [(tgtClsIs_pref hti).length_eq, blockRulePdomsAV_length hμ mpC h (hrs c hc) ψ]
+    rw [(tgtClsIs_pref hti).length_eq, blockRulePdomsAV_length_ops mpC h (hrs c hc) ψ]
     exact (genRec_at R hg hc).2.1
   have hjM : j < (tgtMajor out c).ctors.length := by
     have hj0 := hHF.1
@@ -377,9 +401,9 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
   have hnPr : (pp.nestCtx fvsP envI.find?).nP ≤ R.pre.length := by
     show pp.nP ≤ _; omega
   have hxsC : (pp.nestCtx fvsP envI.find?).nP ≤ xs.length := by rw [H.hnP]; exact hxs
-  have hwb : ∀ d e w, (fueledOps .verified F).whnf envI d e = .ok w →
+  have hwb : ∀ d e w, O.ops.whnf envI d e = .ok w →
       e.looseBVarsBounded 0 = true → w.looseBVarsBounded 0 = true :=
-    fun d e w hw hb => Ix.Kernel.whnf_looseBVars mk.base2.wf F hw hb
+    fun _ _ _ hw hb => O.judged.whnf_looseBVars mk.base2.wf hw hb
   -- the callee's class: the family's recursor at the `ih`'s class
   obtain ⟨clsR, M₀R, nfsR', hclR, -, -, hMsR, hMtR, ⟨CMt⟩, -⟩ := genTgtMajor R hcal
   rw [hrr] at hclR
@@ -394,14 +418,14 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     obtain ⟨i, hi, rfl⟩ := exists_member_of_mem_names (lfp_namesLen mk hD) h2
     exact hmkC.fresh D hD i hi hmem
   -- an outside callee landing at a related node: its component and tuple there
-  have htupOut : ∀ {o : Nat}, nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR
-      pp.toBlockShape out ns ψ ρ xs envC F (cvTasR.map (·.type)) r o → (tgtMajor out r).member = none →
+  have htupOut : ∀ {o : Nat}, nlRelAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR
+      pp.toBlockShape out ns ψ ρ xs envC O.ops (cvTasR.map (·.type)) r o → (tgtMajor out r).member = none →
       tgtClsM mc pp.toBlockShape out r = nlComp mpC dR ns o (tgtMajor out r).ind ∧
       tgtClsTup dR Dc mc cvc pp.toBlockShape out ψ r
         = tupW ((nlDb mpC dR ns o).u (nlComp mpC dR ns o (tgtMajor out r).ind)
           (nlψ envC ns ψ o)) := by
     intro o hRo hMo'
-    obtain ⟨hD', hψ', -⟩ := nlRel_tie (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel hnPc
+    obtain ⟨hD', hψ', -⟩ := nlRel_tieO (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel hnPc
       hpd hfrT hcal hRo
     have hTO' := hcls _ hcal hMo'
     have hcomp : nlComp mpC dR ns o (tgtMajor out r).ind = mc r := by
@@ -428,7 +452,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       hvisit, hstk, hkidN⟩ : ∃ (prog : List (NestHole md)) (own : Nat → Nat) (nF : Nat) (crest : (Expr md))
       (ks : List NestFieldKind) (nds : List ((Expr md) × Ix.Kernel.BinderMeta)) (cur : (Expr md))
       (ts : List (PosTree md)),
-      PosD (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
+      PosD (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
         (.tele prog ((pp.nestCtx fvsP envI.find?).hiAt prog.length) nF 0 crest ks
           nds cur) ts ∧
       crest.looseBVarsBounded 0 = true ∧ cur.looseBVarsBounded 0 = true ∧
@@ -437,7 +461,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
           Expr.WScoped ((pp.nestCtx fvsP envI.find?).hiAt prog.length + l) p.1) ∧
       nds.length = nF ∧
       nF = cA.2 ∧
-      GenK53At F envC pp.toBlockShape (cvTasR.map (·.type)) (R.Ms.getD tt default) fvsR x.tyN iF
+      GenK53At O.ops envC pp.toBlockShape (cvTasR.map (·.type)) (R.Ms.getD tt default) fvsR x.tyN iF
         tele ((Ix.Kernel.closeTelescope nds
           ((pp.nestCtx fvsP envI.find?).hiAt prog.length) cur).replaceFVars
             (Ix.Kernel.nestHoleImg (pp.nestCtx fvsP envI.find?) prog)) ∧
@@ -495,7 +519,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       -- the member forest
       obtain ⟨crest, ks, ts, hcrest, hd, ⟨ty, hty⟩, hforest, he⟩ :=
         hMF m _ (by rw [hcsR, ← hctM]) j cA hcj
-      obtain ⟨nds, cur, htele0, htyN, hndC, hnl, hcrC, hcurC, -, hsemB⟩ := blk_ctorFit mk ψ hN
+      obtain ⟨nds, cur, htele0, htyN, hndC, hnl, hcrC, hcurC, -, hsemB⟩ := blk_ctorFit_ops mk ψ hN
         hcoreK hnamesD rfl hnPD hkD hcv0 hop0 hholes0 hcj hw.1 hw.2.2.2.1 hcrest hty hd
       -- the entry: the member constructor's recorded normal form (the root
       -- frame's, `MemberForests`), the class matching it (its parameters the
@@ -510,7 +534,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       have hlvE : M₀.lvls = pp.lps.map .param := by
         have e1 : (tgtMajor out c).lvls = M₀.lvls := by rw [hMeq]
         rw [← e1, hlvM]
-      have hCM : Ix.Kernel.targetClassMatch (fueledOps .verified F) envC pp.toBlockShape
+      have hCM : Ix.Kernel.targetClassMatch O.ops envC pp.toBlockShape
           (cvTasR.map (·.type)) M₀.pfvs M₀.lvls M₀.ds
           ((pp.nestCtx fvsP envI.find?).lps.map .param)
           (pp.nestCtx fvsP envI.find?).params = .ok true := by
@@ -619,7 +643,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       have hjn : j < (lfpSel mpC dR.toLfp u.key.cname).nctors (mc c) := by
         have := hHF.1; rwa [hnlDb, hmc] at this
       obtain ⟨cv, nF, ctors, crest, ks, nds, cur, ts', hcvI, hctors, hxmem, hcr, hd, hts', hndl, hcrC,
-        hcurC, hndC, hsemU⟩ := dyn_ctorFit H hu ψ hm hjn
+        hcurC, hndC, hsemU⟩ := dyn_ctorFit_ops H hu ψ hm hjn
       -- the rule's constructor is the node's
       have hcAM : (tgtMajor out c).ctors[j]? = some cA := by rw [hMeq]; exact hcA
       have hjM' : j < (tgtMajor out c).ctors.length := (List.getElem?_eq_some_iff.mp hcAM).1
@@ -644,7 +668,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
           obtain ⟨ks', nds', cur', ts'', hd', hrec⟩ :=
             Ix.Kernel.posD_frame_entry (H.hok u hu).1 hctors hxmem hcr
           obtain ⟨-, rfl, rfl⟩ := Ix.Kernel.posD_fun
-            (Ix.Kernel.whnfFun_opsJ (fueledOps .verified F)) hd' ks nds cur ts' hd
+            (Ix.Kernel.whnfFun_opsJ O.ops) hd' ks nds cur ts' hd
           exact hrec) hcn (by
           show Ix.Kernel.targetClassMatch _ _ _ _ M₀.pfvs M₀.lvls M₀.ds u.key.lvls
             (u.key.ds.map (·.replaceFVars (Ix.Kernel.nestHoleImg
@@ -654,7 +678,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
                 ++ u.anc)))) = _
           rw [entryDs_readback (H.hok u hu)]
           have hNM2 := hNM.2.2
-          unfold ClassMatches at hNM2
+          unfold ClassMatchesAt at hNM2
           rw [hMeq] at hNM2
           exact hNM2)
       simp only [Ix.Kernel.nestCtorNf] at hK
@@ -764,9 +788,9 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     hcmW, hPwB⟩ := hK
   rw [hws] at hws'
   obtain rfl := Option.some.inj hws'
-  have hcmW' : ClassMatches F envC pp.toBlockShape (cvTasR.map (·.type)) (tgtMajor out r)
+  have hcmW' : ClassMatchesAt O.ops envC pp.toBlockShape (cvTasR.map (·.type)) (tgtMajor out r)
       us' Pw := by
-    unfold ClassMatches; rw [← hMsT]; exact hcmW
+    unfold ClassMatchesAt; rw [← hMsT]; exact hcmW
   obtain ⟨hlvW, hPwM⟩ := Ix.Kernel.targetClassMatch_true hcmW'
   obtain ⟨hPwLen, hPwAll⟩ := Ix.Kernel.targetParamsDefEq_true hPwM
   have hIMt : I = (tgtMajor out r).ind := by rw [hIM, hMsT]
@@ -1105,10 +1129,10 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     have hPl : Pw.length = (ns.getD (o - 1) default).key.ds.length := by
       rw [← hPwLen]
       exact houtLen hoN hMo' (by rw [← hIM]; exact hIo)
-    have hRo : nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
-        out ns ψ ρ xs envC F (cvTasR.map (·.type)) r o := by
+    have hRo : nlRelAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
+        out ns ψ ρ xs envC O.ops (cvTasR.map (·.type)) r o := by
       refine ⟨tgtClsG_of_mem ht', Or.inr ⟨ho0, hol, ?_⟩⟩
-      refine nodeMajor_of_pre (H.hok _ hoN) hMo' (by rw [← hIM]; exact hIo)
+      refine nodeMajor_of_preO (H.hok _ hoN) hMo' (by rw [← hIM]; exact hIo)
         hus hcmW' hYs hPl (fun q xM xP h1 h2 => hpreE q xM xP ?_ (by rw [hpreE']; exact h2))
       rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp h1).1]; exact h1
     obtain ⟨hMc, hTc⟩ := htupOut hRo hMo'
@@ -1162,11 +1186,11 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       rcases hanc'' with h' | h'
       · exact ⟨[], by rw [h', List.nil_append]⟩
       · exact ⟨prog, by rw [h', List.append_nil]⟩
-    have hRb : nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
-        out ns ψ ρ xs envC F (cvTasR.map (·.type)) r b'' := by
+    have hRb : nlRelAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
+        out ns ψ ρ xs envC O.ops (cvTasR.map (·.type)) r b'' := by
       refine ⟨tgtClsG_of_mem ht', Or.inr ⟨hb''0, hb''l, ?_⟩⟩
       rw [hb''u]
-      refine nodeMajor_of_call hok'' hMo' (by rw [← hIM]; exact hIo)
+      refine nodeMajor_of_callO hok'' hMo' (by rw [← hIM]; exact hIo)
         (by rw [hkey]) hcmW' (args := w.getAppArgs) hX'' (Nat.le_add_right _ iF) hPl
         (by rw [hdsl, hdsK]) (fun q xM xW h1 h2 => hargs q xM xW ?_ h2)
       rw [hpre0, List.length_nil, Nat.zero_add,
@@ -1174,7 +1198,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     obtain ⟨hMc, hTc⟩ := htupOut hRb hMo'
     have hargsLen' : w.getAppArgs.length = Pw.length + idxR.length := by
       have := hargsLen; rw [hpre0, List.length_nil, Nat.zero_add] at this; exact this
-    obtain ⟨hDb'', hψb'', -⟩ := nlRel_tie (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel
+    obtain ⟨hDb'', hψb'', -⟩ := nlRel_tieO (Dc := Dc) (mc := mc) (cvc := cvc) hcov hF hcls hsel
       hnPc hpd hfrT hcal hRb
     have hTO' := hcls _ hcal hMo'
     have hDcb : nlDb mpC dR ns b'' = Dc r := by
@@ -1310,6 +1334,75 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     rw [hhead] at hyA
     exact (former_foldl_mem mpC hTO'.hD hTO'.hmm hsat'' _ his hyA).2
 
-
+/-- **THE GENERATED CALLS AT THE ADMISSIBLE FRAMES**, at the kernel's fueled runs. -/
+theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
+    {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
+    {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × Ix.Kernel.TargetMajor md × List (Expr md))}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : Ix.Kernel.NestState md} {nested : Bool}
+    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+      block ctorsAsR out)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False))
+    (hg : Ix.Kernel.ClassGenScoped R.g)
+    (hTbl : ∀ e ∈ R.st.ctorNfs.toList, Ix.Kernel.ScB pp.nP e.ty)
+    {mk : EnvModelM V μ envI} (hmkC : LfpCover mk pp.toBlockShape.memberNames)
+    (hmk : ∀ D ∈ mk.lfpBlocks, D ∈ mpC.lfpBlocks)
+    (hag : ∀ n, (envI.find? n).isSome = true → mpC.base2.acval n = mk.base2.acval n)
+    (hsubC : ∀ D ∈ mpC.lfpBlocks, D = dR.toLfp ∨ D ∈ mk.lfpBlocks)
+    (htr : ∀ (ψ : LevelParam → Nat) (dd : Nat) (e : (Expr md)) {ea : AnnotTerm},
+      denoteMeta mk.base2.acval envI ψ dd e = some ea →
+        denoteMeta mpC.base2.acval envC ψ dd e = some ea)
+    (hcoreK : BlockHoleCtxFacts mk.base2 dR pp.lps cvTasR pp.toBlockShape isRecR)
+    {fvsP : List (Expr md)} {ns : List (PosTree md)}
+    (hok : ∀ t ∈ ns, PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t)
+    (hkids : ∀ t ∈ ns, ∀ k ∈ t.kids, k ∈ ns)
+    (hpar : ∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids)
+    (hsem : ∀ t ∈ ns, ∀ ψ, NodeSemAt mk.base2 ψ (pp.nestCtx fvsP envI.find?)
+      (dR.holeCtx ψ).reverse t)
+    (hctxR : R.ctx = pp.nestCtx fvsP envI.find?)
+    (hmemF : MemberForests F envI pp cvTasR ctorsAsR nfsR fvsP R.st.ctorNfs.toList ns)
+    {par : Nat → Nat} (hPP : ParentPtrs ns par)
+    (hF : NodeListFacts mpC (pp.nestCtx fvsP envI.find?) ns)
+    {Dc : Nat → LfpDatum md V} {mc : Nat → Nat} {cvc : Nat → (ConstantVal md)}
+    (hcls : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+      TgtOutCls mpC (tgtMajor out c) (Dc c) (mc c) (cvc c))
+    (hsel : ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+      Dc c = lfpSel mpC dR.toLfp (tgtMajor out c).ind)
+    {ψ : LevelParam → Nat} {ρ : Nat → V} {xs : List V}
+    (hparams : SpineFit ρ (dR.params ψ) (xs.take dR.nP)) (hxs : dR.nP ≤ xs.length)
+    (hfrT : NodeFrameTie mpC.base2.acval (pp.nestCtx fvsP envI.find?) pp.toBlockShape
+      out ns ψ ρ xs envC F (cvTasR.map (·.type))) :
+    ∀ c b, c < (tgtRs out).length →
+      nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape out ns
+        ψ ρ xs envC F (cvTasR.map (·.type)) c b → ∀ t j fs,
+      t ∈ˢ (nlDb mpC dR ns b).idx (nlψ envC ns ψ b)
+        (nlFr mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs b)
+        (tgtClsM mc pp.toBlockShape out c) →
+      (nlDb mpC dR ns b).HFits (nlψ envC ns ψ b)
+        (nlFr mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs b)
+        ((nlDb mpC dR ns b).carrier (nlψ envC ns ψ b)
+          (nlFr mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs b)) t
+        (tgtClsM mc pp.toBlockShape out c) j fs →
+      ∀ c' t' y, c' < (tgtRs out).length →
+        t' ∈ˢ tgtClsIs dR Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c' →
+        y ∈ˢ app (tgtClsCr dR Dc mc cvc mpC.base2.acval envC pp.toBlockShape out ψ ρ xs c') t' →
+        genCallT (tgtClsTup dR Dc mc cvc pp.toBlockShape out ψ) ρ
+          (fun c j => genIhdAV mpC.base2.acval envC R.g R.rd (genBit pp ψ) ψ c j) xs c j fs
+          (tagged c' t' y) →
+        ∃ b', nlRel mpC.base2.acval (pp.nestCtx fvsP envI.find?) dR pp.toBlockShape
+            out ns ψ ρ xs envC F (cvTasR.map (·.type)) c' b' ∧
+          NodeLands (ns.length + 1) (nlDb mpC dR ns) (nlψ envC ns ψ)
+            (nlFr mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs) (nlDp ns)
+            (nodeAdm mk mpC (pp.nestCtx fvsP envI.find?) dR ns ψ ρ xs par) b
+            (tgtClsM mc pp.toBlockShape out c) t j fs b' (tgtClsM mc pp.toBlockShape out c') t' y :=
+  by
+  obtain rfl := CheckMode.eq_verified hμ
+  obtain ⟨hPos, henvC, -, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, -, -, -⟩ := hctx
+  exact genNodeCalls_ops (O := runOps F) hPos henvC hndM hN hS hcore hctorsAs hdR hlfp hcov R h hg hTbl
+    hmkC hmk hag hsubC htr hcoreK hok hkids hpar hsem hctxR hmemF hPP hF hcls hsel hparams hxs hfrT
 
 end Ix.Kernel.Model

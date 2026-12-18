@@ -284,14 +284,14 @@ open Ix.Kernel (NestKey quotName targetCtorsOf nestSeedOf NestCtxOk NestArityOk 
 the outside classes (`classSeeds`), walked from the positivity run's state;
 every stored recursor's OUTSIDE class is a seed, so its node is reached,
 and it matches the seed's key read back. -/
-theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvWF envI) {F : Nat}
+theorem genOutsideClass_reachedNode_ops {envC envI : (Env md)} (hwf : Ix.Kernel.EnvWF envI) {O : RulesOps md}
     {pp : (BlockParts md)} {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
     {nested : Bool} {block : List (ConstantInfo md)}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    (hpos : Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) (fueledOps .verified F) envI
+    (hpos : Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) O.ops envI
       envI.find? pp cvTas ctorsAs = .ok (kinds, nfs, pos))
-    (R : GenRecRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested pos cvTas
+    (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested pos cvTas
       block ctorsAs out)
     (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAs envI)
     (hheads : ∀ c ∈ ctorsAs.flatten, envI.find? c.1.name = none ∧
@@ -315,16 +315,16 @@ theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvW
             ctorsAs[m]? = some cs ∧ cs[j]? = some cA ∧
             nestCrest (pp.nestCtx fvsP envI.find?).names (pp.lps.map .param) fvsP holes
               cA.1.type = some crest ∧
-            MemberCtorD (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
+            MemberCtorD (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
               cA.2 crest ks ((nfs.getD m []).getD j default) ts) ∨
-           ∃ key, PosD (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
+           ∃ key, PosD (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
              (.seed key) ts) ∧
           ∃ t, PosTree.Reached ts t ∧
-            Ix.Kernel.PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t ∧
-            NodeMajor F envC pp.toBlockShape (cvTas.map (·.type))
+            Ix.Kernel.PosNodeOk (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t ∧
+            NodeMajorAt O.ops envC pp.toBlockShape (cvTas.map (·.type))
               (pp.nestCtx fvsP envI.find?) (tgtMajor out c) t := by
-  have hwsc : ∀ dep e w, (fueledOps .verified F).whnf envI dep e = .ok w → Expr.WScoped dep e →
-      Expr.WScoped dep w := fun dep e w hw hws => Ix.Kernel.whnf_WScoped hwf F hw hws
+  have hwsc : ∀ dep e w, O.ops.whnf envI dep e = .ok w → Expr.WScoped dep e →
+      Expr.WScoped dep w := fun _ _ _ hw hws => O.judged.whnf_wscoped hwf hw hws
   obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, hder⟩ :=
     Ix.Kernel.checkBlockPositivity_deriv hwsc hpos
   have hctx : NestCtxOk (pp.nestCtx fvsP envI.find?) :=
@@ -374,7 +374,7 @@ theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvW
   have hparams : ctx.params = fvsP := by rw [← hctxE]; rfl
   -- the classes as majors
   obtain ⟨hlenM₀, hallM₀⟩ := R.majors
-  have hMR : ∀ M ∈ R.Ms₀, ∃ key, Nonempty (ClassMajorRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envC)
+  have hMR : ∀ M ∈ R.Ms₀, ∃ key, Nonempty (ClassMajorRun O.ops (mkFEnv envC)
       pp.toBlockShape ctorsAs R.ctx.params key M) := by
     intro M hM
     obtain ⟨i, hi⟩ := List.getElem?_of_mem hM
@@ -446,12 +446,53 @@ theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvW
     Ix.Kernel.posD_nodes hD _ hroot, ?_⟩
   rw [hMeq]
   refine ⟨hM₀o, hgrp, ?_⟩
-  unfold ClassMatches
+  unfold ClassMatchesAt
   exact Ix.Kernel.targetClassMatch_self
     (fun a ha => ⟨(hsc a ha).1, by rw [hpl]; exact (hsc a ha).2⟩)
     (seed_readback h3 (fun i hi => by rw [← hctxE]; exact hparIdx i (hnP ▸ hi))
       hlenP hds)
 
+/-- **`outsideClass_reachedNode` at the generated stage**, at the kernel's fueled runs. -/
+theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvWF envI) {F : Nat}
+    {pp : (BlockParts md)} {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))} {pos : (NestState md)}
+    {nested : Bool} {block : List (ConstantInfo md)}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
+    (hpos : Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) (fueledOps .verified F) envI
+      envI.find? pp cvTas ctorsAs = .ok (kinds, nfs, pos))
+    (R : GenRecRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested pos cvTas
+      block ctorsAs out)
+    (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAs envI)
+    (hheads : ∀ c ∈ ctorsAs.flatten, envI.find? c.1.name = none ∧
+      ∀ C, (ctorEntry C (.ctorInfo c.1 pp.nP c.2)).isSome = true →
+        C ∈ pp.toBlockShape.memberNames)
+    (hT0 : ∀ cvTa0, cvTas.head? = some cvTa0 → cvTa0.type.hasFvar = false)
+    (hcl : ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+      ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → cA.1.type.hasFvar = false)
+    (hAr : ∀ fvsP, NestArityOk (pp.nestCtx fvsP envI.find?))
+    (hlpsC : ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
+      ∀ cA ∈ cs, cA.1.levelParams = pp.lps) :
+    ∃ cvTa0 fvsP rest holes, cvTas.head? = some cvTa0 ∧
+      openPisAtFvars pp.nP cvTa0.type 0 = some (fvsP, rest) ∧
+      nestHoles (pp.nestCtx fvsP envI.find?) = some holes ∧
+      R.ctx = pp.nestCtx fvsP envI.find? ∧
+      (∀ e ∈ pos.ctorNfs.toList, e ∈ R.st.ctorNfs.toList) ∧
+      ∀ c, c < out.length → (tgtMajor out c).member = none →
+        ∃ ts : List (PosTree md),
+          ((∃ (m : Nat) (cs : List ((ConstantVal md) × Nat)) (j : Nat) (cA : (ConstantVal md) × Nat)
+            (crest : (Expr md)) (ks : List NestFieldKind),
+            ctorsAs[m]? = some cs ∧ cs[j]? = some cA ∧
+            nestCrest (pp.nestCtx fvsP envI.find?).names (pp.lps.map .param) fvsP holes
+              cA.1.type = some crest ∧
+            MemberCtorD (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
+              cA.2 crest ks ((nfs.getD m []).getD j default) ts) ∨
+           ∃ key, PosD (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList)
+             (.seed key) ts) ∧
+          ∃ t, PosTree.Reached ts t ∧
+            Ix.Kernel.PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t ∧
+            NodeMajor F envC pp.toBlockShape (cvTas.map (·.type))
+              (pp.nestCtx fvsP envI.find?) (tgtMajor out c) t :=
+  genOutsideClass_reachedNode_ops (O := runOps F) hwf hpos R henvC hheads hT0 hcl hAr hlpsC
 
 /-! ## The node list -/
 
@@ -471,33 +512,42 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-- **`nestedRecCtx_nodes` at the generated stage's context**: the node
 list over the generated run's table `R.st.ctorNfs` (the seeds' walk). -/
-theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List (ConstantInfo md)}
+theorem genRecCtx_nodes_ops {O : RulesOps md} {block : List (ConstantInfo md)}
     {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × Ix.Kernel.TargetMajor md × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
-    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (hPos : Ix.Kernel.checkBlockPositivity O.ops envI envI.find? pp cvTasR ctorsAsR
+      = .ok (kindsR, nfsR, posR))
+    (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI)
+    (hN : BlockNamesOk (V := V) dR cvTasR)
+    (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k)
+    (hctorsAs : ∀ c, c < ctorsAsR.length → ctorsAsR[c]? = some (dR.ctorsM c))
+    (hdR : ∃ (pk : Nat → BlockMemberPick md) (uOfD : Nat → (LevelParam → Nat) → Nat)
+      (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)),
+      dR = blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf)
+    (hheads : ∀ c ∈ ctorsAsR.flatten, envI.find? c.1.name = none ∧
+      ∀ C, (ctorEntry C (.ctorInfo c.1 pp.nP c.2)).isSome = true →
+        C ∈ pp.toBlockShape.memberNames)
+    (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out)
     (mk : EnvModelM V μ envI) (hmkC : LfpCover mk pp.toBlockShape.memberNames)
     (hcoreK : BlockHoleCtxFacts mk.base2 dR pp.lps cvTasR pp.toBlockShape isRecR) :
     ∃ (fvsP : List (Expr md)) (ns : List (PosTree md)),
       R.ctx = pp.nestCtx fvsP envI.find? ∧
-      (∀ t ∈ ns, PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t) ∧
+      (∀ t ∈ ns, PosNodeOk (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t) ∧
       (∀ t ∈ ns, ∀ k ∈ t.kids, k ∈ ns) ∧
       (∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids) ∧
       (∀ t ∈ ns, ∀ ψ, NodeSemAt mk.base2 ψ (pp.nestCtx fvsP envI.find?)
         (dR.holeCtx ψ).reverse t) ∧
-      MemberForests F envI pp cvTasR ctorsAsR nfsR fvsP R.st.ctorNfs.toList ns ∧
+      MemberForestsAt O envI pp cvTasR ctorsAsR nfsR fvsP R.st.ctorNfs.toList ns ∧
       (∃ par, ParentPtrs ns par) ∧
       ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
-        ∃ t ∈ ns, NodeMajor F envC pp.toBlockShape (cvTasR.map (·.type))
+        ∃ t ∈ ns, NodeMajorAt O.ops envC pp.toBlockShape (cvTasR.map (·.type))
           (pp.nestCtx fvsP envI.find?) (tgtMajor out c) t := by
   classical
-  obtain ⟨hPos, henvC, -, -, hN, -, hcore, hctorsAs, hdR, -, -, -, -, hheads⟩ := hctx
-  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
   -- the formers' and the constructors' types are closed
   have hT0 : ∀ cvTa0, cvTasR.head? = some cvTa0 → cvTa0.type.hasFvar = false := by
     intro cvTa0 h0
@@ -533,9 +583,9 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
     exact hcoreK.2.2.1 c j cA (hcl2 c cs hcs j cA hj).1
   obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, hctxR, hposT, hall⟩ :=
-    genOutsideClass_reachedNode mk.base2.wf hPos R henvC hheads hT0 hcl hAr hlpsC
+    genOutsideClass_reachedNode_ops mk.base2.wf hPos R henvC hheads hT0 hcl hAr hlpsC
   obtain ⟨cvTa0', fvsP', rest', holes', h1', h2', h3', hder, hrootRec, -⟩ :=
-    checkBlockPositivity_derivM (O := runOps _) mk.base2.wf hPos hT0 hcl hAr hlpsC
+    checkBlockPositivity_derivM (O := O) mk.base2.wf hPos hT0 hcl hAr hlpsC
   rw [h1] at h1'
   obtain rfl := Option.some.inj h1'
   rw [h2] at h2'
@@ -552,7 +602,7 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
       (crest : (Expr md)) (ks : List Ix.Kernel.NestFieldKind) (tyN : (Expr md)) (ts : List (PosTree md)),
       ctorsAsR[m]? = some cs → cs[j]? = some cA →
       Ix.Kernel.nestCrest ctx.names (pp.lps.map .param) fvsP holes cA.1.type = some crest →
-      Ix.Kernel.MemberCtorD (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) cA.2 crest ks tyN ts →
+      Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) cA.2 crest ks tyN ts →
       ∀ ψ, NodesSem mk.base2 ψ ctx
         ((blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf).holeCtx ψ).reverse ts := by
     intro m cs j cA crest ks tyN ts hcs hj hcr hd ψ
@@ -561,7 +611,7 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
     rw [hcr] at hcr'
     obtain rfl := Option.some.inj hcr'
     subst hctxE
-    exact memberCtor_nodesSem mk hN hcoreK rfl rfl rfl
+    exact memberCtor_nodesSem_ops mk hN hcoreK rfl rfl rfl
       (by simp [blockDataOf, blockDataPre, BlockData.withPhi, Ix.Kernel.BlockShape.k,
         Ix.Kernel.BlockShape.memberNames]) h1 h2 h3 hcov hcj hCf hCb hcr hty hd ψ
   -- the chosen forests: one per outside class
@@ -571,10 +621,10 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
         (crest : (Expr md)) (ks : List Ix.Kernel.NestFieldKind),
         ctorsAsR[m]? = some cs ∧ cs[j]? = some cA ∧
         Ix.Kernel.nestCrest ctx.names (pp.lps.map .param) fvsP holes cA.1.type = some crest ∧
-        Ix.Kernel.MemberCtorD (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) cA.2 crest ks
+        Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) cA.2 crest ks
           ((nfsR.getD m []).getD j default) ts) ∨
-       ∃ key, Ix.Kernel.PosD (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) (.seed key) ts) →
-      (∀ r ∈ ts, r.occ = []) ∧ (∀ u ∈ PosTree.forest ts, PosNodeOk (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) u) ∧
+       ∃ key, Ix.Kernel.PosD (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) (.seed key) ts) →
+      (∀ r ∈ ts, r.occ = []) ∧ (∀ u ∈ PosTree.forest ts, PosNodeOk (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) u) ∧
       ∀ ψ, NodesSem mk.base2 ψ ctx
         ((blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf).holeCtx ψ).reverse ts := by
     intro ts hts
@@ -584,7 +634,7 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
     · obtain ⟨hocc0, hfor⟩ := Ix.Kernel.seedD_nodes hd
       refine ⟨hocc0, hfor, fun ψ => ?_⟩
       subst hctxE
-      exact seed_nodesSem mk hN hcoreK rfl rfl
+      exact seed_nodesSem_ops mk hN hcoreK rfl rfl
         (by simp [blockDataOf, blockDataPre, BlockData.withPhi, Ix.Kernel.BlockShape.k,
           Ix.Kernel.BlockShape.memberNames]) h1 h2 h3 hcov hd ψ
   have hex : ∀ c, ∃ ts : List (PosTree md),
@@ -594,11 +644,11 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
           (crest : (Expr md)) (ks : List Ix.Kernel.NestFieldKind),
           ctorsAsR[m]? = some cs ∧ cs[j]? = some cA ∧
           Ix.Kernel.nestCrest ctx.names (pp.lps.map .param) fvsP holes cA.1.type = some crest ∧
-          Ix.Kernel.MemberCtorD (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) cA.2 crest ks
+          Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) cA.2 crest ks
             ((nfsR.getD m []).getD j default) ts) ∨
-         ∃ key, Ix.Kernel.PosD (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) (.seed key) ts) ∧
+         ∃ key, Ix.Kernel.PosD (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) (.seed key) ts) ∧
         ∃ t, PosTree.Reached ts t ∧
-          NodeMajor F envC pp.toBlockShape (cvTasR.map (·.type)) ctx (tgtMajor out c) t) := by
+          NodeMajorAt O.ops envC pp.toBlockShape (cvTasR.map (·.type)) ctx (tgtMajor out c) t) := by
     intro c
     by_cases h : c < out.length ∧ (tgtMajor out c).member = none
     · obtain ⟨ts, hS, t, hR, -, hNM⟩ := hall c h.1 h.2
@@ -610,9 +660,9 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
       ∀ (cs : List ((ConstantVal md) × Nat)) (cA : (ConstantVal md) × Nat), ctorsAsR[q.1]? = some cs →
         cs[q.2]? = some cA → ∃ crest ks,
           Ix.Kernel.nestCrest ctx.names (pp.lps.map .param) fvsP holes cA.1.type = some crest ∧
-          Ix.Kernel.MemberCtorD (runJ .verified F) envI ctx (· ∈ posR.ctorNfs.toList) cA.2 crest ks
+          Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ posR.ctorNfs.toList) cA.2 crest ks
             ((nfsR.getD q.1 []).getD q.2 default) ts ∧
-          (∃ ty, Ix.Kernel.inferTypeCore .verified envI F (ctx.hiAt 0) crest = .ok ty) := by
+          (∃ ty, O.ops.inferType envI (ctx.hiAt 0) crest = .ok ty) := by
     intro q
     by_cases h : ∃ cs cA, ctorsAsR[q.1]? = some cs ∧ cs[q.2]? = some cA
     · obtain ⟨cs, cA, hcs, hj⟩ := h
@@ -651,9 +701,9 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
         hr⟩⟩)
   -- per listed node: its derivation
   have hsrc : ∀ t ∈ ns, ∃ ts : List (PosTree md), t ∈ PosTree.forest ts ∧
-      (∀ r ∈ ts, PosNodeOk (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) r) ∧
+      (∀ r ∈ ts, PosNodeOk (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) r) ∧
       (∀ r ∈ ts, r.occ = []) ∧
-      (∀ u ∈ PosTree.forest ts, PosNodeOk (runJ .verified F) envI ctx (· ∈ R.st.ctorNfs.toList) u) ∧
+      (∀ u ∈ PosTree.forest ts, PosNodeOk (Ix.Kernel.opsJ O.ops) envI ctx (· ∈ R.st.ctorNfs.toList) u) ∧
       (∀ ψ, NodesSem mk.base2 ψ ctx
         ((blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf).holeCtx ψ).reverse ts) ∧
       ∀ u ∈ PosTree.forest ts, u ∈ ns := by
@@ -762,6 +812,36 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
     obtain ⟨-, t, hR, hNM⟩ := (htsOf c).2 hc' hM
     refine ⟨t, hinC c hc' t (PosTree.mem_forest_of_reached hR), ?_⟩
     rw [hctxE]; exact hNM
+
+/-- **`nestedRecCtx_nodes` at the generated stage's context**, at the kernel's fueled runs. -/
+theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List (ConstantInfo md)}
+    {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
+    {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × Ix.Kernel.TargetMajor md × List (Expr md))} {mpC : EnvModelM V μ envC}
+    {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : Ix.Kernel.NestState md} {nested : Bool}
+    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+      block ctorsAsR out)
+    (mk : EnvModelM V μ envI) (hmkC : LfpCover mk pp.toBlockShape.memberNames)
+    (hcoreK : BlockHoleCtxFacts mk.base2 dR pp.lps cvTasR pp.toBlockShape isRecR) :
+    ∃ (fvsP : List (Expr md)) (ns : List (PosTree md)),
+      R.ctx = pp.nestCtx fvsP envI.find? ∧
+      (∀ t ∈ ns, PosNodeOk (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ R.st.ctorNfs.toList) t) ∧
+      (∀ t ∈ ns, ∀ k ∈ t.kids, k ∈ ns) ∧
+      (∀ t ∈ ns, t.occ ≠ [] → ∃ p ∈ ns, t ∈ p.kids) ∧
+      (∀ t ∈ ns, ∀ ψ, NodeSemAt mk.base2 ψ (pp.nestCtx fvsP envI.find?)
+        (dR.holeCtx ψ).reverse t) ∧
+      MemberForests F envI pp cvTasR ctorsAsR nfsR fvsP R.st.ctorNfs.toList ns ∧
+      (∃ par, ParentPtrs ns par) ∧
+      ∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →
+        ∃ t ∈ ns, NodeMajor F envC pp.toBlockShape (cvTasR.map (·.type))
+          (pp.nestCtx fvsP envI.find?) (tgtMajor out c) t :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  obtain ⟨hPos, henvC, -, -, hN, -, hcore, hctorsAs, hdR, -, -, -, -, hheads⟩ := hctx
+  exact genRecCtx_nodes_ops (O := runOps F) hPos henvC hN hcore hctorsAs hdR hheads R mk hmkC hcoreK
 
 end Nodes
 

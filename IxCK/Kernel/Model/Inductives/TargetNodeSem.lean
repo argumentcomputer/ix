@@ -46,8 +46,8 @@ variable {V : Type w} [SetTheory V] {μ : Ix.Kernel.CheckMode}
 
 /-- **A member constructor's crest in its hole context** (`blockCtorHoleCtx`
 without the normal form): framed, in the context, read and graded. -/
-theorem blockCtorCrest {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → Nat}
-    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {F : Nat}
+theorem blockCtorCrest_ops {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → Nat}
+    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {O : RulesOps md}
     {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts m d lps cvTas p₁ isRec)
@@ -62,10 +62,10 @@ theorem blockCtorCrest {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvMod
     {crest : (Expr md)}
     (hcrest : Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
       cA.1.type = some crest)
-    {ty : (Expr md)} (hinf : Ix.Kernel.inferTypeCore .verified env F
+    {ty : (Expr md)} (hinf : O.ops.inferType env
       ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
     {tyN : (Expr md)} {ksD : List Ix.Kernel.NestFieldKind} {ts : List (PosTree md)}
-    (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
+    (hd : Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?) R
       cA.2 crest ksD tyN ts) :
     ∃ ca, (p.nestCtx fvsP env.find?).hiAt 0 = d.nP + d.k ∧
       Rules.Frame (d.nP + d.k) crest ∧
@@ -96,13 +96,76 @@ theorem blockCtorCrest {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvMod
   have hca := hAr
   rw [← denoteMeta_erasedEq herased] at hca
   obtain ⟨-, -, -, hhi, -, -, -, -, -, hfr, hCP, hgr, -⟩ :=
-    blockWalkCtx (O := runOps _) hin hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h) hnames hnP hk hcv0 hop0
+    blockWalkCtx (O := O) hin hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h) hnames hnP hk hcv0 hop0
       hholes hCf hCb hcrest hinf hd hca
   exact ⟨_, hhi, hfr, hCP, hca, hgr⟩
+
+/-- **A member constructor's crest in its hole context**, at the kernel's fueled runs. -/
+theorem blockCtorCrest {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → Nat}
+    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {F : Nat}
+    {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
+    {isRec : Bool}
+    (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts m d lps cvTas p₁ isRec)
+    {p : (BlockParts md)} (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
+    (hnP : p.nP = d.nP) (hk : d.k = d.memberNames.length)
+    {cvTa0 : (ConstantVal md)} {fvsP : List (Expr md)} {rest : (Expr md)} {holes : List (Expr md)}
+    (hcv0 : cvTas.head? = some cvTa0)
+    (hop0 : openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest))
+    (hholes : nestHoles (p.nestCtx fvsP env.find?) = some holes)
+    {c j : Nat} {cA : (ConstantVal md) × Nat} (hcj : (d.ctorsM c)[j]? = some cA)
+    (hCf : cA.1.type.hasFvar = false) (hCb : cA.1.type.looseBVarsBounded 0 = true)
+    {crest : (Expr md)}
+    (hcrest : Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
+      cA.1.type = some crest)
+    {ty : (Expr md)} (hinf : Ix.Kernel.inferTypeCore .verified env F
+      ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
+    {tyN : (Expr md)} {ksD : List Ix.Kernel.NestFieldKind} {ts : List (PosTree md)}
+    (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
+      cA.2 crest ksD tyN ts) :
+    ∃ ca, (p.nestCtx fvsP env.find?).hiAt 0 = d.nP + d.k ∧
+      Rules.Frame (d.nP + d.k) crest ∧
+      CtxOkP m ψ (d.nP + d.k) (d.holeCtx ψ).reverse crest ∧
+      denoteMeta m.acval env ψ (d.nP + d.k) crest = some ca ∧
+      Rules.Graded V (d.holeCtx ψ).reverse ca :=
+  blockCtorCrest_ops (O := runOps F) hin hN hcore hnames hlps hnP hk hcv0 hop0 hholes hcj hCf hCb hcrest hinf hd
 
 /-- **Every node of a member constructor's derivation is read in its stack
 context**, at the formers' model: `posD_nodeSem` from the constructor's
 crest (`blockCtorCrest`). -/
+theorem memberCtor_nodesSem_ops {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelM V μ env)
+    {O : RulesOps md} {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
+    {isRec : Bool}
+    (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec)
+    {p : (BlockParts md)} (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
+    (hnP : p.nP = d.nP) (hk : d.k = d.memberNames.length)
+    {cvTa0 : (ConstantVal md)} {fvsP : List (Expr md)} {rest : (Expr md)} {holes : List (Expr md)}
+    (hcv0 : cvTas.head? = some cvTa0)
+    (hop0 : openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest))
+    (hholes : nestHoles (p.nestCtx fvsP env.find?) = some holes)
+    (hcov : ContCover mk (p.nestCtx fvsP env.find?))
+    {c j : Nat} {cA : (ConstantVal md) × Nat} (hcj : (d.ctorsM c)[j]? = some cA)
+    (hCf : cA.1.type.hasFvar = false) (hCb : cA.1.type.looseBVarsBounded 0 = true)
+    {crest : (Expr md)}
+    (hcrest : Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
+      cA.1.type = some crest)
+    {ty : (Expr md)} (hinf : O.ops.inferType env
+      ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
+    {tyN : (Expr md)} {ksD : List Ix.Kernel.NestFieldKind} {ts : List (PosTree md)}
+    (hd : Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?) R
+      cA.2 crest ksD tyN ts) (ψ : LevelParam → Nat) :
+    NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts := by
+  obtain ⟨ca, hhi, hfr, hCP, hca, hgr⟩ := blockCtorCrest_ops (ψ := ψ) (fun ψ => Rules.RulesInputs.ofSem mk ψ) hN hcore
+    hnames hlps hnP hk hcv0 hop0 hholes hcj hCf hCb hcrest hinf hd
+  obtain ⟨nds, cur, hD, -⟩ := hd
+  have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
+    rw [hhi]; exact hCP.1
+  have h := posD_nodeSem (φ := ψ) (O := O) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hD
+  rw [← hhi] at hfr hCP hca
+  exact h (by simp) (by rw [Nat.add_zero]; exact hfr) (by rw [Nat.add_zero]; exact hCP)
+    (by rw [Nat.add_zero]; exact hca) hgr (by simp [stackCtx_nil])
+
+/-- **Every node of a member constructor's derivation is read in its stack
+context**, at the kernel's fueled runs. -/
 theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelM V μ env)
     {F : Nat} {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
     {isRec : Bool}
@@ -124,21 +187,42 @@ theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMo
     {tyN : (Expr md)} {ksD : List Ix.Kernel.NestFieldKind} {ts : List (PosTree md)}
     (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
       cA.2 crest ksD tyN ts) (ψ : LevelParam → Nat) :
-    NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts := by
-  obtain ⟨ca, hhi, hfr, hCP, hca, hgr⟩ := blockCtorCrest (ψ := ψ) (fun ψ => Rules.RulesInputs.ofSem mk ψ) hN hcore
-    hnames hlps hnP hk hcv0 hop0 hholes hcj hCf hCb hcrest hinf hd
-  obtain ⟨nds, cur, hD, -⟩ := hd
-  have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
-    rw [hhi]; exact hCP.1
-  have h := posD_nodeSem (φ := ψ) (O := runOps _) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hD
-  rw [← hhi] at hfr hCP hca
-  exact h (by simp) (by rw [Nat.add_zero]; exact hfr) (by rw [Nat.add_zero]; exact hCP)
-    (by rw [Nat.add_zero]; exact hca) hgr (by simp [stackCtx_nil])
-
+    NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts :=
+  memberCtor_nodesSem_ops (O := runOps F) mk hN hcore hnames hlps hnP hk hcv0 hop0 hholes hcov hcj hCf hCb hcrest
+    hinf hd ψ
 
 /-- **Every node of a seed's derivation is read in its stack context**, at
 the formers' model: `posD_nodeSem` from the seed's parameters, in the hole
 context by their leaves (`blockHoleCtx_canon`). -/
+theorem seed_nodesSem_ops {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelM V μ env)
+    {O : RulesOps md} {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
+    {isRec : Bool}
+    (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec)
+    {p : (BlockParts md)} (hnames : p.memberNames = d.memberNames)
+    (hnP : p.nP = d.nP) (hk : d.k = d.memberNames.length)
+    {cvTa0 : (ConstantVal md)} {fvsP : List (Expr md)} {rest : (Expr md)} {holes : List (Expr md)}
+    (hcv0 : cvTas.head? = some cvTa0)
+    (hop0 : openPisAtFvars p.nP cvTa0.type 0 = some (fvsP, rest))
+    (hholes : nestHoles (p.nestCtx fvsP env.find?) = some holes)
+    (hcov : ContCover mk (p.nestCtx fvsP env.find?))
+    {key : (Ix.Kernel.NestKey md)} {ts : List (PosTree md)}
+    (hd : Ix.Kernel.PosD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?) R
+      (.seed key) ts) (ψ : LevelParam → Nat) :
+    NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts := by
+  have hcanon := blockHoleCtx_canon (ψ := ψ) hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h)
+    hnames hnP hk hcv0 hop0 hholes
+  have hhi : (p.nestCtx fvsP env.find?).hiAt 0 = d.nP + d.k := by
+    simp only [Ix.Kernel.NestCtx.hiAt, Ix.Kernel.BlockParts.nestCtx, hnames, hnP, hk, Nat.add_zero]
+  have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
+    rw [hhi]; exact (hcanon (.sort .zero) (by simp [Expr.fvarLeaves])).1.1
+  have hleaf := Ix.Kernel.posD_seed_leaves hd
+  refine posD_nodeSem (O := O) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hd fun x hx => ?_
+  rw [hhi]
+  have h := hcanon x (hleaf x hx holes hholes)
+  exact ⟨h.1, h.2.1⟩
+
+/-- **Every node of a seed's derivation is read in its stack context**, at the
+kernel's fueled runs. -/
 theorem seed_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {env : (Env md)} (mk : EnvModelM V μ env)
     {F : Nat} {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
     {isRec : Bool}
@@ -153,18 +237,8 @@ theorem seed_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {e
     {key : (Ix.Kernel.NestKey md)} {ts : List (PosTree md)}
     (hd : Ix.Kernel.PosD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
       (.seed key) ts) (ψ : LevelParam → Nat) :
-    NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts := by
-  have hcanon := blockHoleCtx_canon (ψ := ψ) hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h)
-    hnames hnP hk hcv0 hop0 hholes
-  have hhi : (p.nestCtx fvsP env.find?).hiAt 0 = d.nP + d.k := by
-    simp only [Ix.Kernel.NestCtx.hiAt, Ix.Kernel.BlockParts.nestCtx, hnames, hnP, hk, Nat.add_zero]
-  have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
-    rw [hhi]; exact (hcanon (.sort .zero) (by simp [Expr.fvarLeaves])).1.1
-  have hleaf := Ix.Kernel.posD_seed_leaves hd
-  refine posD_nodeSem (O := runOps _) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hd fun x hx => ?_
-  rw [hhi]
-  have h := hcanon x (hleaf x hx holes hholes)
-  exact ⟨h.1, h.2.1⟩
+    NodesSem mk.base2 ψ (p.nestCtx fvsP env.find?) (d.holeCtx ψ).reverse ts :=
+  seed_nodesSem_ops (O := runOps F) mk hN hcore hnames hnP hk hcv0 hop0 hholes hcov hd ψ
 
 /-! ## Forests: kids and parents -/
 
@@ -226,8 +300,9 @@ context (the first former's parameter openers
 recorded normal form, typed at the hole context, whose forest is among the
 listed nodes `ns` — the calls' landing at node `0` reads a container
 field's node there — and whose entry (the root frame's, at the block's
-own levels and parameters) is recorded in the table `tbl`. -/
-@[expose] def MemberForests (F : Nat) (envI : (Env md)) (pp : (BlockParts md)) (cvTasR : List (ConstantVal md))
+own levels and parameters) is recorded in the table `tbl`; the walks at the
+operations `O`. -/
+@[expose] def MemberForestsAt (O : RulesOps md) (envI : (Env md)) (pp : (BlockParts md)) (cvTasR : List (ConstantVal md))
     (ctorsAsR : List (List ((ConstantVal md) × Nat))) (nfsR : List (List (Expr md))) (fvsP : List (Expr md))
     (tbl : List (Ix.Kernel.NestCtorNf md)) (ns : List (PosTree md)) : Prop :=
   ∃ cvTa0 rest holes, cvTasR.head? = some cvTa0 ∧
@@ -237,9 +312,9 @@ own levels and parameters) is recorded in the table `tbl`. -/
       ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → ∃ crest ks ts,
         Ix.Kernel.nestCrest (pp.nestCtx fvsP envI.find?).names (pp.lps.map .param) fvsP holes
           cA.1.type = some crest ∧
-        Ix.Kernel.MemberCtorD (runJ .verified F) envI (pp.nestCtx fvsP envI.find?) (· ∈ tbl)
+        Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) envI (pp.nestCtx fvsP envI.find?) (· ∈ tbl)
           cA.2 crest ks ((nfsR.getD m []).getD j default) ts ∧
-        (∃ ty, Ix.Kernel.inferTypeCore .verified envI F
+        (∃ ty, O.ops.inferType envI
           ((pp.nestCtx fvsP envI.find?).hiAt 0) crest = .ok ty) ∧
         (∀ u ∈ PosTree.forest ts, u ∈ ns) ∧
         (⟨cA.1.name, (pp.nestCtx fvsP envI.find?).lps.map .param,
@@ -247,6 +322,12 @@ own levels and parameters) is recorded in the table `tbl`. -/
           ((nfsR.getD m []).getD j default).replaceFVars
             (Ix.Kernel.nestHoleImg (pp.nestCtx fvsP envI.find?) [])⟩ :
           (Ix.Kernel.NestCtorNf md)) ∈ tbl
+
+/-- **Every member constructor's walk, its forest listed**, at the kernel's fueled runs. -/
+abbrev MemberForests (F : Nat) (envI : (Env md)) (pp : (BlockParts md)) (cvTasR : List (ConstantVal md))
+    (ctorsAsR : List (List ((ConstantVal md) × Nat))) (nfsR : List (List (Expr md))) (fvsP : List (Expr md))
+    (tbl : List (Ix.Kernel.NestCtorNf md)) (ns : List (PosTree md)) : Prop :=
+  MemberForestsAt (runOps F) envI pp cvTasR ctorsAsR nfsR fvsP tbl ns
 
 /-- **Parent pointers of a node list**: every
 entry occurring at a frame has an earlier parent entry having it as a kid,

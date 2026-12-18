@@ -79,28 +79,32 @@ theorem getD_eq_of_map_eq {α : Type _} {g : AnnotTerm → α} {o₁ o₂ : Opti
     (h : o₁.map g = o₂.map g) : g (o₁.getD default) = g (o₂.getD default) := by
   cases o₁ <;> cases o₂ <;> simp_all
 
-/-- **The frame tie at the generated stage** (see the module docstring). -/
-theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List (ConstantInfo md)}
+/-- **The frame tie at the generated stage** (see the module docstring), at operations
+judged by the rules. -/
+theorem genNodeFrameTie_ops {O : RulesOps md} {J : Judgements md} {block : List (ConstantInfo md)}
     {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
-    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : (NestState md)} {nested : Bool}
-    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (hN : BlockNamesOk (V := V) dR cvTasR)
+    (hS : BlockCtorsStage (V := V) J dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt)
+    (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k)
+    (hdR : ∃ (pk : Nat → BlockMemberPick md) (uOfD : Nat → (LevelParam → Nat) → Nat)
+      (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)),
+      dR = blockDataOf V pp.toBlockShape ctorsAsR pk uOfD ppsOf)
+    (R : GenRecRun O.ops (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out)
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTasR ctorsAsR (Ix.Kernel.tgtRs out) (fun _ => False))
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTasR ctorsAsR (Ix.Kernel.tgtRs out) (fun _ => False))
     (hparG : ∀ c, c < (Ix.Kernel.tgtRs out).length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V)
       (xs : List V),
       SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (Ix.Kernel.tgtRs out) ψ c)
         xs → SpineFit ρ (dR.params ψ) (xs.take dR.nP))
     {fvsP : List (Expr md)} (hctxR : R.ctx = pp.nestCtx fvsP envI.find?)
     (ns : List (Ix.Kernel.PosTree md)) (ψ : LevelParam → Nat) (ρ : Nat → V) (xs : List V) :
-    NodeFrameTie mpC.base2.acval (pp.nestCtx fvsP envI.find?) pp.toBlockShape out ns
-      ψ ρ xs envC F (cvTasR.map (·.type)) := by
+    NodeFrameTieAt mpC.base2.acval (pp.nestCtx fvsP envI.find?) pp.toBlockShape out ns
+      ψ ρ xs envC O.ops (cvTasR.map (·.type)) := by
   intro c hc t _ hNM hsp
-  obtain ⟨-, -, -, -, hN, hS, hcore, -, hdR, -⟩ := hctx
   have hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTasR := by
     obtain ⟨pk, uOfD, ppsOf, rfl⟩ := hdR; exact blockMembersRun_seam hN hS hcore
   have hnPq : dR.nP = pp.nP := hmr.1
@@ -169,7 +173,7 @@ theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
   -- the spine's length
   have hr : (Ix.Kernel.tgtRs out)[c]? = some (Ix.Kernel.tgtRs out)[c] := List.getElem?_eq_getElem hc
   have hxl : xs.length = tgtRP pp.toBlockShape c := by
-    rw [SpineFit.length_eq hsp, blockRulePdomsAV_length hμ mpC h hr ψ]; rfl
+    rw [SpineFit.length_eq hsp, blockRulePdomsAV_length_ops mpC h hr ψ]; rfl
   have hnle : pp.nP ≤ xs.length := by
     have := SpineFit.length_eq hfit
     rw [List.length_take, hpl] at this; omega
@@ -206,7 +210,7 @@ theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
       ⟨_, List.getElem?_eq_getElem (by have := (List.getElem?_eq_some_iff.mp hx).1; omega)⟩
     rw [hb]
     have hm := hall i a b hx hb
-    have hr' := param_read_eq (μ := .verified) rfl hacl (fun ψ' => Rules.RulesInputs.ofSem mpC ψ')
+    have hr' := param_read_eqO (O := O) hacl (fun ψ' => Rules.RulesInputs.ofSem mpC ψ')
       (pfvs := fvsP) hFr hW' hvl hformer hnames hm
     have hA := readParams_lift (env := envC) (φ := ψ) hacl1 hp hpW hm.2.2.1 xs
       (by omega) ρ
@@ -215,5 +219,30 @@ theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
     rw [hlenP] at hA hB hr'
     simp only [Option.map_some, Option.some.injEq]
     exact getD_eq_of_map_eq (hA.trans (hr'.trans hB.symm))
+
+/-- **The frame tie at the generated stage**, at the kernel's fueled runs. -/
+theorem genNodeFrameTie (hμ : μ.verifiedChecks = true) {F : Nat} {block : List (ConstantInfo md)}
+    {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
+    {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
+    {dR : (BlockData md) V} {isRecR : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : (NestState md)} {nested : Bool}
+    (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+      block ctorsAsR out)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTasR ctorsAsR (Ix.Kernel.tgtRs out) (fun _ => False))
+    (hparG : ∀ c, c < (Ix.Kernel.tgtRs out).length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V)
+      (xs : List V),
+      SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (Ix.Kernel.tgtRs out) ψ c)
+        xs → SpineFit ρ (dR.params ψ) (xs.take dR.nP))
+    {fvsP : List (Expr md)} (hctxR : R.ctx = pp.nestCtx fvsP envI.find?)
+    (ns : List (Ix.Kernel.PosTree md)) (ψ : LevelParam → Nat) (ρ : Nat → V) (xs : List V) :
+    NodeFrameTie mpC.base2.acval (pp.nestCtx fvsP envI.find?) pp.toBlockShape out ns
+      ψ ρ xs envC F (cvTasR.map (·.type)) :=
+  by
+  obtain rfl := CheckMode.eq_verified hμ
+  obtain ⟨-, -, -, -, hN, hS, hcore, -, hdR, -⟩ := hctx
+  exact genNodeFrameTie_ops (O := runOps F) hN hS hcore hdR R h hparG hctxR ns ψ ρ xs
 
 end Ix.Kernel.Model
