@@ -91,6 +91,18 @@ each theorem in this table, each CLI theorem citation, and each theorem
 in the compiled IxVM manifest. The inventory includes conditions inside
 quantified results. CI compares the index with the built Lean declarations.
 
+The host kernel's model-existence and no-`False` statements at `checkBytes`
+and `checkBytesWith` are also stated in a
+[specification module](../Tests/Ix/Kernel/StatementSpec.lean) that takes the
+entry as a parameter. The [statement lock](../Tests/Ix/Kernel/StatementLock.lean)
+proves each specification at the shipped entries from the shipped theorems,
+fences the specification's imports, and pins a digest of every definition
+the specification reaches, so a change to what these four statements say is a
+change to a pinned output. The specification's imports still include the
+checker's term language (`Core`, `Env`, `Expr` and 19 more modules) and the
+level semantics of `Verify.Level`; the lock pins that list. No other theorem
+in this table is locked this way yet.
+
 ### Closure manifests
 
 Ten manifests list, for a set of root theorems, every constant in their
