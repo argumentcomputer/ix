@@ -3,6 +3,7 @@ module
 import IxCK.Kernel.Model.Capstone
 public import IxCK.Kernel.Model.JudgeSound
 public import IxCK.Kernel.Model.ThmVal
+public import IxCK.Kernel.Model.Cover
 import IxCK.Kernel.Model.NatEqs
 public import IxCK.Kernel.Model.DivModCert
 public import IxCK.Kernel.Model.NatEqs
@@ -153,13 +154,36 @@ theorem natHeads_cons_fresh (mp : EnvModelM V μ env)
   have := mp.nat_heads φ hgold ρ
   simpa only [e1, e2, e3] using this
 
-/-- **The `defn` harvest** (see the module docstring). -/
-theorem harvestDefnJ {J : Judgements md}
+/-- **A plain cons extends and carries coverage**: the cons lemmas' exposed form,
+at a fresh head that is neither a projection table, a theorem, an inductive former
+nor a constructor, is a one-step extension on a carrier that keeps the input's
+recorded blocks (`coverA_cons`). -/
+theorem plainExtCover {env : Env md} (mp : EnvModelM V μ env) {c₀ : ConstantInfo md}
+    {A : (LevelParam → Nat) → AnnotTerm}
+    (h : ∃ mp' : EnvModelM V μ ⟨c₀ :: env.consts⟩,
+      mp'.base2.acval = acvalWith mp.base2.acval c₀.name A)
+    (hfresh : env.find? c₀.name = none)
+    (hntc : ∀ tbl, c₀ ≠ .projInfo tbl := by intro _ h; exact nomatch h)
+    (hnthm : ∀ (cv : ConstantVal md) (v : Expr md), c₀ ≠ .thmInfo cv v := by
+      intro _ _ h; exact nomatch h)
+    (hni : ∀ cv caps, c₀ ≠ .indInfo cv caps := by intro _ _ h; exact nomatch h)
+    (hnct : ∀ cv nPc nF, c₀ ≠ .ctorInfo cv nPc nF := by intro _ _ _ h; exact nomatch h) :
+    ∃ mp' : EnvModelM V μ ⟨c₀ :: env.consts⟩, ModelExt mp mp' ∧
+      (LfpCover mp [] → LfpCover mp' []) := by
+  obtain ⟨mp', hac, hcov⟩ := coverA_cons (ex := []) (ex' := []) hfresh (fun _ h => h)
+    (fun cv caps h => absurd h (hni cv caps)) h hntc (fun _ h => Or.inl h)
+    (fun cv nPc nF h => absurd h (hnct cv nPc nF))
+  exact ⟨mp', (ModelExt.refl (mp₁ := mp)).plain hac hfresh hntc hnthm, hcov⟩
+
+/-- **The `defn` harvest** (see the module docstring).
+The carrier keeps the input's recorded blocks, and coverage crosses the cons. -/
+theorem harvestDefnJC {J : Judgements md}
     (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2)
     {cv : ConstantVal md} {value : Expr md} {hint : ReducibilityHint}
     {env₂ : Env md}
     (hR : DeclDefnRunJ J env cv value hint env₂) :
-    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ := by
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   obtain ⟨type', value', hcv, hvfr, rfl, hnatc, hdmc⟩ := hR
   obtain ⟨hfind, hnres, hpshape, hnd, hlbt, hitf, hann, htp, htr,
     hrunT⟩ := hcv
@@ -306,7 +330,7 @@ theorem harvestDefnJ {J : Judgements md}
         (A := A) hfresh (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
         ψ 0 e hcb h
   -- assemble
-  refine plainExt mp (declStep_preserves_of_cons mp
+  refine plainExtCover mp (declStep_preserves_of_cons mp
     (c₀ := .defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint)
     (A := A) hfresh
     (ConsHead.ofFresh
@@ -502,6 +526,15 @@ theorem harvestDefnJ {J : Judgements md}
       (c₀ := .defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint)
       (A := A) hfresh (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
       (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h)) _ rfl φ
+
+/-- `harvestDefnJC` without the coverage. -/
+theorem harvestDefnJ {J : Judgements md}
+    (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2)
+    {cv : ConstantVal md} {value : Expr md} {hint : ReducibilityHint}
+    {env₂ : Env md}
+    (hR : DeclDefnRunJ J env cv value hint env₂) :
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
+  (harvestDefnJC mp hJ hR).imp fun _ h => h.1
 
 /-- The kernel's `defn` harvest: `harvestDefnJ` at the fold's runs (the
 certificate run read as `DivModCertsJ`, `declDefnRun_runJ`). -/
@@ -816,7 +849,9 @@ tier works; the wrapper crosses it.
 `DeclAxiomR`'s fourth branch — the tolerated skip — needs none of
 this: it stores nothing (`env₂ = env`), so its P invariant is `mp`
 itself. -/
-theorem harvestAxiomJ {J : Judgements md}
+/-- **The axiom harvest** (see the section docstring).  The carrier keeps the
+input's recorded blocks, and coverage crosses the cons. -/
+theorem harvestAxiomJC {J : Judgements md}
     (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2)
     {cv : ConstantVal md} {type' : Expr md} {A : (LevelParam → Nat) → AnnotTerm}
     (hcv : ConstantValRunJ J env cv type')
@@ -831,7 +866,8 @@ theorem harvestAxiomJ {J : Judgements md}
       denoteMeta mp.base2.acval env ψ 0 type' = some ta →
       ∀ ρ : Nat → V, interp V ρ (A ψ) ∈ˢ interp V ρ ta) :
     ∃ mp₂ : EnvModelM V μ ⟨.axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :: env.consts⟩,
-      ModelExt mp mp₂ := by
+      ModelExt mp mp₂ ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   obtain ⟨hfind, hnres, hpshape, hnd, hlbt, hitf, hann, htp, htr,
     hrunT⟩ := hcv
   obtain ⟨htf', hbt'⟩ := hJ.annot_syntax hann hitf hlbt
@@ -890,7 +926,7 @@ theorem harvestAxiomJ {J : Judgements md}
         (A := A) hfresh (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
         ψ 0 e hcb h
   -- assemble
-  refine plainExt mp (declStep_preserves_of_cons mp
+  refine plainExtCover mp (declStep_preserves_of_cons mp
     (c₀ := .axiomInfo ⟨cv.name, cv.levelParams, type'⟩)
     (A := A) hfresh
     (ConsHead.ofFresh
@@ -974,6 +1010,25 @@ theorem harvestAxiomJ {J : Judgements md}
       (A := A) hfresh (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
       (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h)) _ rfl φ
 
+/-- `harvestAxiomJC` without the coverage. -/
+theorem harvestAxiomJ {J : Judgements md}
+    (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2)
+    {cv : ConstantVal md} {type' : Expr md} {A : (LevelParam → Nat) → AnnotTerm}
+    (hcv : ConstantValRunJ J env cv type')
+    (hAvclosed : ∀ ψ : LevelParam → Nat, Term.Closed ((A ψ).erase))
+    (hAclosed : ∀ (ψ : LevelParam → Nat) (k : Nat), (A ψ).liftN 1 k = A ψ)
+    (hAparams : ∀ ψ₁ ψ₂ : LevelParam → Nat,
+      (∀ p ∈ cv.levelParams, ψ₁ p = ψ₂ p) → A ψ₁ = A ψ₂)
+    (hAok : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V), WellDenoted V ρ (A ψ))
+    (hAvalid : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      AnnotValid V ρ (A ψ))
+    (hmemA : ∀ (ψ : LevelParam → Nat) (ta : AnnotTerm),
+      denoteMeta mp.base2.acval env ψ 0 type' = some ta →
+      ∀ ρ : Nat → V, interp V ρ (A ψ) ∈ˢ interp V ρ ta) :
+    ∃ mp₂ : EnvModelM V μ ⟨.axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :: env.consts⟩,
+      ModelExt mp mp₂ :=
+  (harvestAxiomJC mp hJ hcv hAvclosed hAclosed hAparams hAok hAvalid hmemA).imp
+    fun _ h => h.1
 
 /-- The kernel's axiom harvest: `harvestAxiomJ` at the fold's runs. -/
 theorem harvestAxiom (hμ : μ.verifiedChecks = true)
@@ -1005,12 +1060,14 @@ detour. -/
 
 /-- **The `opaque` harvest over a judgement package**: the proof
 below, with every run read through `JudgeSound`. `harvestOpaque` is its kernel
-instance; the rules tier's derivations give another. -/
-theorem harvestOpaqueJ {J : Judgements md}
+instance; the rules tier's derivations give another.
+The carrier keeps the input's recorded blocks, and coverage crosses the cons. -/
+theorem harvestOpaqueJC {J : Judgements md}
     (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2)
     {cv : ConstantVal md} {value : Expr md} {env₂ : Env md}
     (hR : DeclOpaqueRunJ J env cv value env₂) :
-    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ := by
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   obtain ⟨type', value', hcv, hvfr, rfl⟩ := hR
   obtain ⟨hfind, hnres, hpshape, hnd, hlbt, hitf, hann, htp, htr,
     hrunT⟩ := hcv
@@ -1155,7 +1212,7 @@ theorem harvestOpaqueJ {J : Judgements md}
         (A := A) hfresh (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
         ψ 0 e hcb h
   -- assemble
-  refine plainExt mp (declStep_preserves_of_cons mp
+  refine plainExtCover mp (declStep_preserves_of_cons mp
     (c₀ := .axiomInfo ⟨cv.name, cv.levelParams, type'⟩)
     (A := A) hfresh
     (ConsHead.ofFresh
@@ -1241,6 +1298,14 @@ theorem harvestOpaqueJ {J : Judgements md}
       (c₀ := .axiomInfo ⟨cv.name, cv.levelParams, type'⟩)
       (A := A) hfresh (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
       (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h)) _ rfl φ
+
+/-- `harvestOpaqueJC` without the coverage. -/
+theorem harvestOpaqueJ {J : Judgements md}
+    (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2)
+    {cv : ConstantVal md} {value : Expr md} {env₂ : Env md}
+    (hR : DeclOpaqueRunJ J env cv value env₂) :
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
+  (harvestOpaqueJC mp hJ hR).imp fun _ h => h.1
 
 /-- The kernel's `opaque` harvest: `harvestOpaqueJ` at the fold's runs
 (an inert compiler-trust opaque installs nothing and keeps the model). -/

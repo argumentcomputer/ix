@@ -95,6 +95,15 @@ theorem opsJudged_guardOps {ops : CheckerOps md (SilentM md)} {J : Judgements md
     · simp only [guardOps, if_neg hs] at h; exact nomatch h
   leq l r h := hO.leq l r (fromSilent_eq_ok h)
 
+/-- A guarded annotation succeeds only at a closed store, as the silent one. -/
+theorem guardOps_annotate_ok {ops : CheckerOps md (SilentM md)} {env : Env md} {d : Nat}
+    {e e' : Expr md} (h : (guardOps ops).annotate env d e = .ok e') :
+    StoreClosed env ∧ ops.annotate env d e = .ok e' := by
+  by_cases hs : StoreClosed env
+  · simp only [guardOps, if_pos hs] at h
+    exact ⟨hs, fromSilent_eq_ok h⟩
+  · simp only [guardOps, if_neg hs] at h; exact nomatch h
+
 /-- **Two operation records agree at `env`**: every call of `G` at `env`, its error dropped,
 is `ops`' call; and their level comparisons agree everywhere. -/
 structure OpsAgreeAt (G : CheckerOps md (CheckM md)) (ops : CheckerOps md (SilentM md))

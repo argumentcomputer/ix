@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Verify.BlockFastInds
+public import IxCK.Kernel.Verify.BlockFastTail
 
 public section
 
@@ -39,9 +40,24 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
       checkBlockCtorsFO (mkTrieOfEnv env₁) (mkTrieOfEnv env₁) p natOps xs =
         checkBlockCtors (blockFastOps natOps) env₁ env₁ p xs :=
     fun env₁ p xs => checkBlockCtorsFO_eq natOps (mkTrieOfEnv_agree env₁) env₁ p xs
+  have hstored : ∀ (e : Env md) (p : BlockShape md) rd block out,
+      checkStoredRecsFO (mkTrieOfEnv e) p rd block out = checkStoredRecs e.find? p rd block out :=
+    fun e p rd block out => checkStoredRecsFO_eq (mkTrieOfEnv_agree e) p rd block out
+  have hfire : ∀ (e : Env md) (p : BlockShape md) i out,
+      checkTgtRulesFireFO (mkTrieOfEnv e) p i out =
+        checkTgtRulesFire e.find? (·.constsResolve e) p i out :=
+    fun e p i out => checkTgtRulesFireFO_eq (mkTrieOfEnv_agree e) p i out
+  have hcons : ∀ (e : Env md) (p : BlockShape md) i out e',
+      consBlockRecsTFO (mkTrieOfEnv e) p i out e' =
+        consBlockRecsT e.find? (·.constsResolve e) p i out e' :=
+    fun e p i out e' => consBlockRecsTFO_eq (mkTrieOfEnv_agree e) p i out e'
+  have htables : ∀ (p : BlockShape md) xs e,
+      checkBlockTablesFO (blockLpsFO p.members) p.nP xs e = checkBlockTables p xs e :=
+    fun p xs e => by rw [blockLpsFO_eq]; exact checkBlockTablesFO_eq p xs e
   unfold checkBlockFO checkBlock checkBlockGated checkBlockPass checkBlockTail leanGate
   simp only [keyListNodupFO_eq, ctorNamesFO_allCtors, ite_not_decide_and, silentM_bind_assoc,
-    silentM_pure_bind, checkBlockIndsFO_eq, hctors, checkBlockIdxSortsFO_eq]
+    silentM_pure_bind, checkBlockIndsFO_eq, hctors, checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
+    htables]
   simp only [blockFastOps]
   split
   · simp only [silentM_bind_eq]
@@ -109,6 +125,11 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
       with u | env'
     · cases u; rfl
     dsimp only
+    have hI := gateInstalledFO_eq (mkTrieOfEnv_agree env')
+      (fastOpsSilentNat natOps fastCheckFuel false) block
+      ⟨env₁, cvTas, p₀.complete p₁, ctorsAs, sortsss, kinds, nfs, ctx.params, rd, Ms, st.ctorNfs⟩
+    dsimp only at hI
+    rw [hI]
     rcases gateInstalled (fastOpsSilentNat natOps fastCheckFuel false) block
       { env₁ := env₁, cvTas := cvTas, p := p₀.complete p₁, ctorsAs := ctorsAs, sortsss := sortsss,
         kinds := kinds, nfs := nfs, params := ctx.params, rd := rd, cls := Ms,

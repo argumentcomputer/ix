@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.BlockFastInds
+public import IxCK.Kernel.Checker.BlockFastTail
 public import IxCK.Kernel.Checker.Indexed
 
 @[expose] public section
@@ -12,8 +12,10 @@ public import IxCK.Kernel.Checker.Indexed
 uniform installer, `IxCK/Kernel/Inductives/BlockGateLean.lean`) with `checkBlockGated`,
 `checkBlockPass` and `checkBlockTail` unfolded into one `match` chain over `SilentM md`, so that
 every stage sits at its position.  The formers, constructors and index sorts run their
-first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`); the remaining stages run the
-monadic code at `blockFastOps natOps`.
+first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do the stored
+recursors, the rule cons, the tables and the installed-former check
+(`IxCK/Kernel/Checker/BlockFastTail.lean`); the remaining stages run the monadic code at
+`blockFastOps natOps`.
 -/
 
 namespace Ix.Kernel
@@ -88,19 +90,19 @@ def checkBlockFO (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env m
       q.params q.tbl.toList q.rd q.cls block q.cvTas with
   | .error _ => .error ()
   | .ok out =>
-  match checkStoredRecs (m := SilentM md) env₂.find? p.toBlockShape q.rd block out with
+  let trie₂ := mkTrieOfEnv env₂
+  match checkStoredRecsFO trie₂ p.toBlockShape q.rd block out with
   | .error _ => .error ()
   | .ok out' =>
-  match checkTgtRulesFire (m := SilentM md) env₂.find? (·.constsResolve env₂) p.toBlockShape 0
-      out' with
+  match checkTgtRulesFireFO trie₂ p.toBlockShape 0 out' with
   | .error _ => .error ()
   | .ok _ =>
-  let env₃ := consBlockRecsT env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out' env₂
-  match checkBlockTables (m := SilentM md) p.toBlockShape
+  let env₃ := consBlockRecsTFO trie₂ p.toBlockShape 0 out' env₂
+  match checkBlockTablesFO (blockLpsFO p.members) p.nP
       (p.members.zip (q.ctorsAs.zip (q.sortsss.zip p.memberSorts))) env₃ with
   | .error _ => .error ()
   | .ok env' =>
-  match gateInstalled (blockFastOps natOps) block q env' with
+  match gateInstalledFO p.toBlockShape (mkTrieOfEnv env') with
   | .error _ => .error ()
   | .ok _ => .ok env'
 

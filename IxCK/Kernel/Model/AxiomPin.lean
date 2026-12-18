@@ -124,15 +124,16 @@ one currency too coarse for a P leaf, generalized. -/
 
 /-- **The standard-axiom branch, discharged.**  The leaf is the layer's
 own constant in both halves, so every syntactic obligation is `rfl` or
-a `const` clause, and the whole content is the membership. -/
-theorem axiomStdJ {J : Judgements md}
+a `const` clause, and the whole content is the membership.  The carrier keeps
+the input's recorded blocks, and coverage crosses the cons. -/
+theorem axiomStdJC {J : Judgements md}
     (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2) (hbits : AxiomBitsJ J env)
     {cv : ConstantVal md} {type' : Expr md}
     (hcv : ConstantValRunJ J env cv type')
     (hok : Ix.Kernel.stdAxiomOk env ⟨cv.name, cv.levelParams, type'⟩
       = true) :
     ∃ mp₂ : EnvModelM V μ ⟨.axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :: env.consts⟩,
-      ModelExt mp mp₂ := by
+      ModelExt mp mp₂ ∧ (LfpCover mp [] → LfpCover mp₂ []) := by
   have hcv' := hcv
   obtain ⟨hfind, hnres, hpshape, hnd, hlbt, hitf, hann, htp, htr,
     hrunT⟩ := hcv'
@@ -149,7 +150,7 @@ theorem axiomStdJ {J : Judgements md}
     · intro tbl heq; exact nomatch heq
     · intro cv2 caps heq; exact nomatch heq
   by_cases hn : cv.name = propextName
-  · refine harvestAxiomJ (V := V) mp hJ hcv
+  · refine harvestAxiomJC (V := V) mp hJ hcv
       (A := fun _ => .const .propext []) (fun _ => trivial)
       (fun _ _ => rfl) (fun _ _ _ => rfl) (fun _ _ => by simp)
       (fun _ _ => by simp) ?_
@@ -167,7 +168,7 @@ theorem axiomStdJ {J : Judgements md}
         refine hp uN ?_
         rw [hlpA, show choiceA.levelParams = [uN] from rfl]
         exact List.Mem.head _
-      refine harvestAxiomJ (V := V) mp hJ hcv
+      refine harvestAxiomJC (V := V) mp hJ hcv
         (A := fun ψ => .const .choice [ψ uN])
         (fun _ => trivial)
         (fun _ _ => rfl)
@@ -183,6 +184,17 @@ theorem axiomStdJ {J : Judgements md}
         = cv.name from rfl] at hok
       rw [if_neg hn, if_neg hn2] at hok
       exact nomatch hok
+
+/-- `axiomStdJC` without the coverage. -/
+theorem axiomStdJ {J : Judgements md}
+    (mp : EnvModelM V μ env) (hJ : JudgeSound J mp.base2) (hbits : AxiomBitsJ J env)
+    {cv : ConstantVal md} {type' : Expr md}
+    (hcv : ConstantValRunJ J env cv type')
+    (hok : Ix.Kernel.stdAxiomOk env ⟨cv.name, cv.levelParams, type'⟩
+      = true) :
+    ∃ mp₂ : EnvModelM V μ ⟨.axiomInfo ⟨cv.name, cv.levelParams, type'⟩ :: env.consts⟩,
+      ModelExt mp mp₂ :=
+  (axiomStdJC mp hJ hbits hcv hok).imp fun _ h => h.1
 
 /-- The kernel's standard-axiom branch: `axiomStdJ` at the fold's runs. -/
 theorem axiomStd (hμ : μ.verifiedChecks = true)
