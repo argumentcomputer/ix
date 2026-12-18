@@ -5,8 +5,8 @@ import IxCC.Nat.Rep
 /-!
 # `IxCK-x86` Closure Export Entrypoints (`tools/ixck-x86/ExportEntry.lean`)
 
-Compiled from `IxCC/` via `ix compile --no-build --consts ... --out X.ixe`
-with the 16 canonical `IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn`
+Compiled from `IxCC/` via `ix compile --no-build --consts-file ... --equations -o X.ixe`
+with the 15 canonical `IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn`
 theorems bundled alongside the chosen root(s), then lowered directly via
 `AutoHints` (zero `equations.json` sidecar!):
 
@@ -34,16 +34,16 @@ Placed symbol: `cx_ixck_x86_env_empty.placed`. -/
 def ixck_x86_env_empty (capHint : Nat) : Ix.Kernel.X86.EnvX :=
   Ix.Kernel.X86.x86EnvEmpty capHint
 
-/-- Phase-A root: decode one `IXK1` chunk buffer (`Array UInt32`, `byteLen : Nat`)
-into `EnvX`. Placed symbol: `cx_ixck_x86_env_add_batch.placed`. -/
-def ixck_x86_env_add_batch (env : Ix.Kernel.X86.EnvX) (words : Array UInt32) (byteLen : Nat) :
+/-- Phase-A root: decode one `IXK1` chunk buffer (`Array Nat` carrying 32-bit LE words,
+`byteLen : Nat`) into `EnvX`. Placed symbol: `cx_ixck_x86_env_add_batch.placed`. -/
+def ixck_x86_env_add_batch (env : Ix.Kernel.X86.EnvX) (words : Array Nat) (byteLen : Nat) :
     Ix.Kernel.X86.EnvX :=
   Ix.Kernel.X86.x86EnvAddBatch env words byteLen
 
-/-- Phase-B root: check one `IXK1` chunk buffer against immortalized read-only `EnvX`
-using thread-local `DualArena` + open-addressed `Array` caches.
-Placed symbol: `cx_ixck_x86_check_batch.placed`. -/
-def ixck_x86_check_batch (env : Ix.Kernel.X86.EnvX) (words : Array UInt32) (byteLen : Nat)
+/-- Phase-B root: check one `IXK1` or `IXKR` chunk buffer (`Array Nat` carrying 32-bit LE words)
+against immortalized read-only `EnvX` using thread-local `DualArena` + open-addressed `Array`
+caches. Placed symbol: `cx_ixck_x86_check_batch.placed`. -/
+def ixck_x86_check_batch (env : Ix.Kernel.X86.EnvX) (words : Array Nat) (byteLen : Nat)
     (fuel : Nat) : Nat :=
   Ix.Kernel.X86.x86CheckBatch env words byteLen fuel
 

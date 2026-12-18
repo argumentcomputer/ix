@@ -85,12 +85,17 @@ extern cx_result cx_selftest_placed(void *region, uint64_t case_tagged)
 #define CX_BUDGET_OFFSET (64 - 48)
 #define CX_BUMP_OFFSET   (64 - 40)
 
-/* Immortal boxed RC Array header: scan=0xFF, cls=0, tag=0x7F01, rc=INT32_MIN. */
-#define IXCC_HDR_IMMORTAL_BOXED_ARR 0x800000007F0100FFULL
-#define IXCC_RC_IMMORTAL_MASK       0x8000000000000000ULL
+/* Immortal RC Array headers matching `IxCC.Rt.Rc.Array.Kind.staticHeader`:
+ *   boxed:       scan=0xFF, cls=0, tag=0x7F01, rc=INT32_MIN -> 0x800000007F0100FF
+ *   packed .w32: scan=0x00, cls=0, tag=0x7F04, rc=INT32_MIN -> 0x800000007F040000
+ */
+#define IXCC_HDR_IMMORTAL_BOXED_ARR  0x800000007F0100FFULL
+#define IXCC_HDR_IMMORTAL_U32_ARR    0x800000007F040000ULL
+#define IXCC_RC_IMMORTAL_MASK        0x8000000000000000ULL
 
 /* Wire format magics. */
 #define IXK1_MAGIC 0x314B5849u /* "IXK1" */
+#define IXKR_MAGIC 0x524B5849u /* "IXKR" (compact Phase-B cid-list chunk) */
 #define IXKC_MAGIC 0x434B5849u /* "IXKC" (multi-chunk container) */
 
 /* Safety cap: 64 MiB raw = 128 MiB boxed Array UInt32 cell (< 512 MiB IxCC cell cap). */
@@ -110,15 +115,20 @@ static uint64_t untag_nat_or_die(uint64_t w, const char *ctx) {
   if (w & 1ULL) {
     return w >> 1;
   }
-  /* BigNat 1-limb cell (scan = 0, tag = 0x7F03/0x7F04): check conservatively. */
+  if (w == 0) {
+    fprintf(stderr, "%s: expected immediate or BigNat cell, got NULL word\n", ctx);
+    exit(4);
+  }
+  /* BigNat 1-limb cell (scan = 0, tag = 0x7F03, nlimbs = 1): check conservatively. */
   const uint64_t *cell = (const uint64_t *)(uintptr_t)w;
   uint64_t scan = cell[0] & 0xFFULL;
+  uint64_t tag = (cell[0] >> 16) & 0xFFFFULL;
   uint64_t nlimbs = cell[1];
-  if (scan == 0 && nlimbs == 1) {
+  if (scan == 0 && tag == 0x7F03ULL && nlimbs == 1) {
     return cell[3];
   }
-  fprintf(stderr, "%s: expected immediate Nat, got word %#" PRIx64 " (scan=%" PRIu64 ", nlimbs=%" PRIu64 ")\n",
-          ctx, w, scan, nlimbs);
+  fprintf(stderr, "%s: expected immediate Nat, got word %#" PRIx64 " (scan=%" PRIu64 ", tag=%#" PRIx64 ", nlimbs=%" PRIu64 ")\n",
+          ctx, w, scan, tag, nlimbs);
   exit(4);
 }
 
@@ -162,6 +172,9 @@ static uint8_t *alloc_and_init_region(uint64_t size_bytes, uint64_t stack_budget
     perror("mmap region");
     exit(2);
   }
+#ifdef MADV_HUGEPAGE
+  (void)madvise(region, size_bytes, MADV_HUGEPAGE);
+#endif
   memcpy(region + CX_BUDGET_OFFSET, &stack_budget, 8);
   cx_result r = cx_init(region, size_bytes, stack_budget);
   if (r.status != 0) {
@@ -222,21 +235,20 @@ static size_t ixcc_mark_immortal(uint64_t root, uint8_t *lo, uint8_t *hi) {
       children = cell + 1;
     }
 
-    if (sp + count > cap) {
-      size_t new_cap = cap;
-      while (new_cap < sp + count) new_cap *= 2;
-      uint64_t *next = realloc(stack, new_cap * sizeof(uint64_t));
-      if (!next) {
-        perror("realloc immortalizer worklist");
-        free(stack);
-        exit(2);
-      }
-      stack = next;
-      cap = new_cap;
-    }
     for (uint64_t i = 0; i < count; i++) {
       uint64_t child = children[i];
       if ((child & 1ULL) == 0 && child != 0) {
+        if (sp == cap) {
+          size_t new_cap = cap * 2;
+          uint64_t *next = realloc(stack, new_cap * sizeof(uint64_t));
+          if (!next) {
+            perror("realloc immortalizer worklist");
+            free(stack);
+            exit(2);
+          }
+          stack = next;
+          cap = new_cap;
+        }
         stack[sp++] = child;
       }
     }
@@ -254,6 +266,8 @@ typedef struct {
   uint64_t *cell;
   size_t    byte_len;
   uint32_t  decl_count;
+  uint64_t *ixkr_cell;
+  size_t    ixkr_byte_len;
 } ixk_chunk;
 
 typedef struct {
@@ -268,7 +282,114 @@ static uint32_t load_le32(const uint8_t *p) {
          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static ixk_chunk make_immortal_chunk(const uint8_t *raw, size_t byte_len) {
+static uint16_t load_le16(const uint8_t *p) {
+  return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint64_t *alloc_immortal_u32_cell(const uint8_t *raw, size_t byte_len, int packed_w32) {
+  size_t n_words = (byte_len + 3) / 4;
+  uint64_t *cell = NULL;
+  if (packed_w32) {
+    size_t payload_bytes = n_words * sizeof(uint32_t);
+    size_t total_bytes = (3 * sizeof(uint64_t) + payload_bytes + 63) & ~63ULL;
+    cell = aligned_alloc(64, total_bytes);
+    if (!cell) { perror("aligned_alloc packed chunk cell"); exit(2); }
+    cell[0] = IXCC_HDR_IMMORTAL_U32_ARR;
+    cell[1] = (uint64_t)n_words;
+    cell[2] = (uint64_t)n_words;
+    uint32_t *dst = (uint32_t *)(cell + 3);
+    if (n_words > 0) {
+      dst[n_words - 1] = 0;
+      memcpy(dst, raw, byte_len);
+    }
+  } else {
+    size_t total_bytes = ((3 + n_words) * sizeof(uint64_t) + 63) & ~63ULL;
+    cell = aligned_alloc(64, total_bytes);
+    if (!cell) { perror("aligned_alloc boxed chunk cell"); exit(2); }
+    cell[0] = IXCC_HDR_IMMORTAL_BOXED_ARR;
+    cell[1] = (uint64_t)n_words;
+    cell[2] = (uint64_t)n_words;
+    for (size_t i = 0; i < n_words; i++) {
+      size_t off = i * 4;
+      uint32_t w = 0;
+      if (off + 0 < byte_len) w |= (uint32_t)raw[off + 0];
+      if (off + 1 < byte_len) w |= (uint32_t)raw[off + 1] << 8;
+      if (off + 2 < byte_len) w |= (uint32_t)raw[off + 2] << 16;
+      if (off + 3 < byte_len) w |= (uint32_t)raw[off + 3] << 24;
+      cell[3 + i] = ((uint64_t)w << 1) | 1ULL;
+    }
+  }
+  return cell;
+}
+
+/* Scan an IXK1 chunk once during file load to extract its exact declaration CIDs into a
+ * compact IXKR ("IXKR", count, cid[0..count-1]) buffer so Phase B checks env.consts directly. */
+static uint64_t *build_ixkr_from_ixk1(const uint8_t *raw, size_t len, int packed_w32,
+                                      size_t *out_bytes) {
+  if (len < 8 || load_le32(raw) != IXK1_MAGIC) return NULL;
+  uint32_t ndecls = load_le32(raw + 4);
+  size_t ixkr_len = (2 + (size_t)ndecls) * 4;
+  uint8_t *buf = malloc(ixkr_len);
+  if (!buf) { perror("malloc ixkr"); exit(2); }
+  uint32_t hdr[2] = { IXKR_MAGIC, ndecls };
+  memcpy(buf, hdr, 8);
+  size_t p = 8;
+  for (uint32_t d = 0; d < ndecls; d++) {
+    if (p + 31 > len) { free(buf); return NULL; }
+    uint32_t cid = load_le32(raw + p + 1);
+    memcpy(buf + 8 + (size_t)d * 4, &cid, 4);
+    uint8_t flags = raw[p + 26];
+    uint32_t lvl_cnt = load_le32(raw + p + 27);
+    p += 31;
+    if (p + (size_t)lvl_cnt * 9 > len) { free(buf); return NULL; }
+    p += (size_t)lvl_cnt * 9;
+    if (p + 4 > len) { free(buf); return NULL; }
+    uint32_t expr_cnt = load_le32(raw + p);
+    p += 4;
+    for (uint32_t e = 0; e < expr_cnt; e++) {
+      if (p >= len) { free(buf); return NULL; }
+      uint8_t tag = raw[p++];
+      if (tag == 0 || tag == 2) { p += 4; }
+      else if (tag == 3) {
+        if (p + 5 > len) { free(buf); return NULL; }
+        uint8_t nus = raw[p + 4];
+        p += 5 + (size_t)nus * 4;
+      } else if (tag == 4) { p += 8; }
+      else if (tag == 5 || tag == 6) { p += 10; }
+      else if (tag == 7 || tag == 10) { p += 12; }
+      else if (tag == 8) {
+        if (p + 2 > len) { free(buf); return NULL; }
+        uint16_t k = load_le16(raw + p);
+        p += 2 + (size_t)k * 4;
+      } else if (tag == 9) {
+        if (p + 4 > len) { free(buf); return NULL; }
+        uint32_t sl = load_le32(raw + p);
+        p += 4 + (size_t)sl;
+      } else { free(buf); return NULL; }
+      if (p > len) { free(buf); return NULL; }
+    }
+    if (p + 12 > len) { free(buf); return NULL; }
+    uint32_t rule_cnt = load_le32(raw + p + 8);
+    p += 12 + (size_t)rule_cnt * 17;
+    if (p > len) { free(buf); return NULL; }
+    if (flags & 2u) {
+      if (p + 20 > len) { free(buf); return NULL; }
+      uint32_t nf = load_le32(raw + p + 12);
+      p += 20 + (size_t)nf * 4;
+      if (p > len) { free(buf); return NULL; }
+    }
+    if (flags & 16u) {
+      if (p + 8 > len) { free(buf); return NULL; }
+      p += 8;
+    }
+  }
+  uint64_t *cell = alloc_immortal_u32_cell(buf, ixkr_len, packed_w32);
+  free(buf);
+  *out_bytes = ixkr_len;
+  return cell;
+}
+
+static ixk_chunk make_immortal_chunk(const uint8_t *raw, size_t byte_len, int packed_w32) {
   if (byte_len < 8 || byte_len > MAX_CHUNK_RAW_BYTES) {
     fprintf(stderr, "invalid IXK1 chunk byte_len=%zu (must be 8..%" PRIu64 ")\n",
             byte_len, (uint64_t)MAX_CHUNK_RAW_BYTES);
@@ -280,103 +401,155 @@ static ixk_chunk make_immortal_chunk(const uint8_t *raw, size_t byte_len) {
     exit(2);
   }
   uint32_t decl_count = load_le32(raw + 4);
-  size_t n_words = (byte_len + 3) / 4;
-  uint64_t *cell = aligned_alloc(64, ((3 + n_words) * sizeof(uint64_t) + 63) & ~63ULL);
-  if (!cell) {
-    perror("aligned_alloc chunk cell");
-    exit(2);
-  }
-  cell[0] = IXCC_HDR_IMMORTAL_BOXED_ARR;
-  cell[1] = (uint64_t)n_words;
-  cell[2] = (uint64_t)n_words;
-  for (size_t i = 0; i < n_words; i++) {
-    size_t off = i * 4;
-    uint32_t w = 0;
-    if (off + 0 < byte_len) w |= (uint32_t)raw[off + 0];
-    if (off + 1 < byte_len) w |= (uint32_t)raw[off + 1] << 8;
-    if (off + 2 < byte_len) w |= (uint32_t)raw[off + 2] << 16;
-    if (off + 3 < byte_len) w |= (uint32_t)raw[off + 3] << 24;
-    cell[3 + i] = ((uint64_t)w << 1) | 1ULL;
-  }
-  ixk_chunk out = { cell, byte_len, decl_count };
+  uint64_t *cell = alloc_immortal_u32_cell(raw, byte_len, packed_w32);
+  size_t ixkr_len = 0;
+  uint64_t *ixkr_cell = build_ixkr_from_ixk1(raw, byte_len, packed_w32, &ixkr_len);
+  ixk_chunk out = { cell, byte_len, decl_count, ixkr_cell, ixkr_len };
   return out;
 }
 
-static ixk_chunk_list load_ixk_file(const char *path) {
+static void read_exact_fp(FILE *fp, uint8_t *dst, size_t n, const char *path) {
+  size_t got = fread(dst, 1, n, fp);
+  if (got != n) {
+    fprintf(stderr, "%s: unexpected EOF (wanted %zu, got %zu)\n", path, n, got);
+    exit(2);
+  }
+}
+
+/* Stream an `.ixk1` or `.ixkc` file chunk-by-chunk from disk (never holds whole file buffer). */
+static ixk_chunk_list load_ixk_file(const char *path, int packed_w32) {
   FILE *fp = fopen(path, "rb");
   if (!fp) {
     fprintf(stderr, "cannot open %s: %s\n", path, strerror(errno));
     exit(2);
   }
-  if (fseek(fp, 0, SEEK_END) != 0) {
-    perror("fseek");
-    exit(2);
-  }
-  long fsz = ftell(fp);
-  if (fsz < 8) {
-    fprintf(stderr, "%s: file too small (%ld bytes)\n", path, fsz);
-    exit(2);
-  }
-  rewind(fp);
-  uint8_t *buf = malloc((size_t)fsz);
-  if (!buf) {
-    perror("malloc file buffer");
-    exit(2);
-  }
-  if (fread(buf, 1, (size_t)fsz, fp) != (size_t)fsz) {
-    perror("fread");
-    exit(2);
-  }
-  fclose(fp);
-
+  uint8_t hdr[8];
+  read_exact_fp(fp, hdr, 8, path);
+  uint32_t magic = load_le32(hdr);
   ixk_chunk_list list = { NULL, 0, 0, 0 };
-  uint32_t magic = load_le32(buf);
+
   if (magic == IXK1_MAGIC) {
+    if (fseek(fp, 0, SEEK_END) != 0) {
+      perror("fseek");
+      exit(2);
+    }
+    long fsz = ftell(fp);
+    if (fsz < 8) {
+      fprintf(stderr, "%s: file too small (%ld bytes)\n", path, fsz);
+      exit(2);
+    }
+    rewind(fp);
+    uint8_t *buf = malloc((size_t)fsz);
+    if (!buf) {
+      perror("malloc ixk1 buffer");
+      exit(2);
+    }
+    read_exact_fp(fp, buf, (size_t)fsz, path);
     list.count = 1;
     list.items = calloc(1, sizeof(ixk_chunk));
-    list.items[0] = make_immortal_chunk(buf, (size_t)fsz);
+    if (!list.items) { perror("calloc"); exit(2); }
+    list.items[0] = make_immortal_chunk(buf, (size_t)fsz, packed_w32);
     list.total_bytes = (uint64_t)fsz;
     list.total_decls = list.items[0].decl_count;
+    free(buf);
   } else if (magic == IXKC_MAGIC) {
-    uint32_t n_chunks = load_le32(buf + 4);
+    uint32_t n_chunks = load_le32(hdr + 4);
     list.count = n_chunks;
     list.items = calloc(n_chunks ? n_chunks : 1, sizeof(ixk_chunk));
-    size_t pos = 8;
+    if (!list.items) { perror("calloc chunk items"); exit(2); }
+    size_t cap = 4ULL << 20;
+    uint8_t *scratch = malloc(cap);
+    if (!scratch) { perror("malloc chunk scratch"); exit(2); }
     for (uint32_t i = 0; i < n_chunks; i++) {
-      if (pos + 4 > (size_t)fsz) {
-        fprintf(stderr, "%s: truncated IXKC chunk %u header\n", path, i);
+      uint8_t lb[4];
+      read_exact_fp(fp, lb, 4, path);
+      uint32_t clen = load_le32(lb);
+      if (clen < 8 || clen > MAX_CHUNK_RAW_BYTES) {
+        fprintf(stderr, "%s: chunk %u bad length %u\n", path, i, clen);
         exit(2);
       }
-      uint32_t clen = load_le32(buf + pos);
-      pos += 4;
-      if (pos + clen > (size_t)fsz) {
-        fprintf(stderr, "%s: truncated IXKC chunk %u payload\n", path, i);
-        exit(2);
+      if (clen > cap) {
+        while (cap < clen) cap *= 2;
+        uint8_t *next = realloc(scratch, cap);
+        if (!next) { perror("realloc chunk scratch"); exit(2); }
+        scratch = next;
       }
-      list.items[i] = make_immortal_chunk(buf + pos, clen);
+      read_exact_fp(fp, scratch, clen, path);
+      list.items[i] = make_immortal_chunk(scratch, clen, packed_w32);
       list.total_bytes += clen;
       list.total_decls += list.items[i].decl_count;
-      pos += clen;
     }
+    free(scratch);
   } else {
     fprintf(stderr, "%s: unknown magic %#010x (expected IXK1 or IXKC)\n", path, magic);
     exit(2);
   }
-  free(buf);
+  fclose(fp);
   return list;
 }
 
 static void free_chunk_list(ixk_chunk_list *list) {
   for (size_t i = 0; i < list->count; i++) {
     free(list->items[i].cell);
+    free(list->items[i].ixkr_cell);
   }
   free(list->items);
   list->items = NULL;
   list->count = 0;
 }
 
+/* Coalesce groups of `group_sz` consecutive IXKR chunks into larger warm batches so
+ * each worker retains warm `whnfC`/`inferC`/`defeqC` caches across adjacent declarations. */
+static ixk_chunk_list coalesce_ixkr_chunks(const ixk_chunk_list *src, size_t group_sz,
+                                           int packed_w32) {
+  ixk_chunk_list dst = { NULL, 0, 0, src->total_decls };
+  size_t out_n = (src->count + group_sz - 1) / group_sz;
+  dst.items = calloc(out_n ? out_n : 1, sizeof(ixk_chunk));
+  if (!dst.items) { perror("calloc coalesce ixkr"); exit(2); }
+  dst.count = out_n;
+  for (size_t g = 0; g < out_n; g++) {
+    size_t lo = g * group_sz;
+    size_t hi = lo + group_sz;
+    if (hi > src->count) hi = src->count;
+    uint32_t sum_decls = 0;
+    for (size_t i = lo; i < hi; i++) sum_decls += src->items[i].decl_count;
+    size_t ixkr_len = (2 + (size_t)sum_decls) * 4;
+    uint8_t *buf = malloc(ixkr_len);
+    if (!buf) { perror("malloc coalesced ixkr"); exit(2); }
+    uint32_t hdr[2] = { IXKR_MAGIC, sum_decls };
+    memcpy(buf, hdr, 8);
+    size_t pos = 8;
+    for (size_t i = lo; i < hi; i++) {
+      const ixk_chunk *ch = &src->items[i];
+      if (!ch->ixkr_cell) {
+        fprintf(stderr, "coalesce_ixkr_chunks: missing ixkr_cell on chunk %zu\n", i);
+        exit(2);
+      }
+      if (packed_w32) {
+        const uint32_t *w = (const uint32_t *)(ch->ixkr_cell + 3);
+        memcpy(buf + pos, w + 2, (size_t)ch->decl_count * 4);
+        pos += (size_t)ch->decl_count * 4;
+      } else {
+        for (uint32_t d = 0; d < ch->decl_count; d++) {
+          uint32_t cid = (uint32_t)(ch->ixkr_cell[3 + 2 + d] >> 1);
+          memcpy(buf + pos, &cid, 4);
+          pos += 4;
+        }
+      }
+    }
+    dst.items[g].cell = NULL;
+    dst.items[g].byte_len = ixkr_len;
+    dst.items[g].decl_count = sum_decls;
+    dst.items[g].ixkr_cell = alloc_immortal_u32_cell(buf, ixkr_len, packed_w32);
+    dst.items[g].ixkr_byte_len = ixkr_len;
+    dst.total_bytes += ixkr_len;
+    free(buf);
+  }
+  return dst;
+}
+
 /* Build an in-memory IXK1 chunk encoding `polyId.{u}` for `--verify-mprotect`. */
-static ixk_chunk make_builtin_polyid_chunk(int valid) {
+static ixk_chunk make_builtin_polyid_chunk(int valid, int packed_w32) {
   uint8_t buf[256];
   size_t p = 0;
 #define PUT8(v)  do { buf[p++] = (uint8_t)(v); } while (0)
@@ -409,18 +582,22 @@ static ixk_chunk make_builtin_polyid_chunk(int valid) {
 #undef PUT8
 #undef PUT16
 #undef PUT32
-  return make_immortal_chunk(buf, p);
+  return make_immortal_chunk(buf, p, packed_w32);
 }
 
 /* Phase-B pthread worker pool. */
 typedef struct {
   uint64_t              env_word;
   const ixk_chunk_list *chunks;
+  double               *chunk_cpu_sec;
   uint64_t              total_tasks;
   uint64_t              fuel;
   uint64_t              worker_region_bytes;
   uint64_t              stack_budget;
   uint64_t              next_task;
+  uint64_t              done_tasks;
+  double                phase_b_t0;
+  int                   use_ixkr;
   int                   any_error;
 } pool_shared;
 
@@ -445,10 +622,17 @@ static void *phase_b_worker(void *raw_arg) {
   while (1) {
     uint64_t idx = __atomic_fetch_add(&sh->next_task, 1ULL, __ATOMIC_RELAXED);
     if (idx >= sh->total_tasks) break;
-    const ixk_chunk *ch = &sh->chunks->items[idx % n_chunks];
+    size_t cidx = (size_t)(idx % n_chunks);
+    const ixk_chunk *ch = &sh->chunks->items[cidx];
+    uint64_t *use_cell = (sh->use_ixkr && ch->ixkr_cell) ? ch->ixkr_cell : ch->cell;
+    size_t use_len = (sh->use_ixkr && ch->ixkr_cell) ? ch->ixkr_byte_len : ch->byte_len;
+    double tc0 = sh->chunk_cpu_sec ? now_thread_cpu_sec() : 0.0;
     cx_result r = cx_check_batch_placed(region, sh->env_word,
-                                        (uint64_t)(uintptr_t)ch->cell,
-                                        ARG_NAT(ch->byte_len), fuel_t);
+                                        (uint64_t)(uintptr_t)use_cell,
+                                        ARG_NAT(use_len), fuel_t);
+    if (sh->chunk_cpu_sec && idx < n_chunks) {
+      sh->chunk_cpu_sec[cidx] = now_thread_cpu_sec() - tc0;
+    }
     if (r.status != 0) {
       fprintf(stderr, "[worker %d] cx_check_batch failed: status=%" PRIu64 " (%s)\n",
               wa->tid, r.status, status_name(r.status));
@@ -464,6 +648,11 @@ static void *phase_b_worker(void *raw_arg) {
     }
     wa->checked_decls += ok_cnt;
     wa->tasks_done++;
+    uint64_t done = __atomic_add_fetch(&sh->done_tasks, 1ULL, __ATOMIC_RELAXED);
+    if (sh->total_tasks >= 200 && (done % 200 == 0 || done == sh->total_tasks)) {
+      fprintf(stderr, "  [phase_b] chunks %" PRIu64 "/%" PRIu64 " s=%.2f\n",
+              done, sh->total_tasks, now_mono_sec() - sh->phase_b_t0);
+    }
   }
   double c1 = now_thread_cpu_sec();
   wa->cpu_sec = c1 - c0;
@@ -554,8 +743,10 @@ static void print_usage(const char *prog) {
           "  %s --selftest <caseId>\n"
           "  %s --bench-cases [-t <workers>]\n"
           "  %s --bench-selftest <reps_per_worker> [-t <workers>]\n"
-          "  %s --verify-mprotect [-t <workers>] [--reps <R>]\n"
-          "  %s --env <file.ixk1|ixkc> [--check <file.ixk1|ixkc>] [-t <workers>] [--reps <R>] [--fuel <F>]\n",
+          "  %s --verify-mprotect [-t <workers>] [--reps <R>] [--packed-w32]\n"
+          "  %s --env <file.ixk1|ixkc> [--check <file.ixk1|ixkc>] [-t <workers>] [--reps <R>]\n"
+          "     [--fuel <F>] [--max-chunks <C>] [--ixkr-batch <N>] [--decode-phase-b]\n"
+          "     [--env-region-gib <G>] [--worker-region-gib <G>] [--packed-w32|--boxed-w32]\n",
           prog, prog, prog, prog, prog);
 }
 
@@ -566,14 +757,27 @@ int main(int argc, char **argv) {
   int mode_bench_cases = 0;
   int mode_bench_selftest = 0;
   int mode_verify_mprotect = 0;
+  int packed_w32 =
+#ifdef IXCC_PACKED_W32
+      1;
+#else
+      0;
+#endif
+  int decode_phase_b = 0;
+  uint64_t ixkr_batch = 1;
   uint64_t selftest_arg = 0;
   int workers = 1;
   uint64_t reps = 1;
-  uint64_t fuel = 2048;
-  uint64_t region_gib = 8;
+  uint64_t fuel = 100000;
+  uint64_t max_chunks = 0;
+  uint64_t env_region_gib = 32;
+  uint64_t worker_region_gib = 8;
 
   const char *env_gib = getenv("IXCK_X86_REGION_GIB");
-  if (env_gib && *env_gib) region_gib = strtoull(env_gib, NULL, 10);
+  if (env_gib && *env_gib) {
+    env_region_gib = strtoull(env_gib, NULL, 10);
+    worker_region_gib = env_region_gib;
+  }
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--selftest") == 0 && i + 1 < argc) {
@@ -586,6 +790,15 @@ int main(int argc, char **argv) {
       selftest_arg = strtoull(argv[++i], NULL, 10);
     } else if (strcmp(argv[i], "--verify-mprotect") == 0) {
       mode_verify_mprotect = 1;
+    } else if (strcmp(argv[i], "--packed-w32") == 0) {
+      packed_w32 = 1;
+    } else if (strcmp(argv[i], "--boxed-w32") == 0) {
+      packed_w32 = 0;
+    } else if (strcmp(argv[i], "--decode-phase-b") == 0) {
+      decode_phase_b = 1;
+    } else if (strcmp(argv[i], "--ixkr-batch") == 0 && i + 1 < argc) {
+      ixkr_batch = strtoull(argv[++i], NULL, 10);
+      if (ixkr_batch < 1) ixkr_batch = 1;
     } else if (strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
       env_path = argv[++i];
     } else if (strcmp(argv[i], "--check") == 0 && i + 1 < argc) {
@@ -598,6 +811,14 @@ int main(int argc, char **argv) {
       if (reps < 1) reps = 1;
     } else if (strcmp(argv[i], "--fuel") == 0 && i + 1 < argc) {
       fuel = strtoull(argv[++i], NULL, 10);
+    } else if (strcmp(argv[i], "--max-chunks") == 0 && i + 1 < argc) {
+      max_chunks = strtoull(argv[++i], NULL, 10);
+    } else if (strcmp(argv[i], "--env-region-gib") == 0 && i + 1 < argc) {
+      env_region_gib = strtoull(argv[++i], NULL, 10);
+      if (env_region_gib < 1) env_region_gib = 1;
+    } else if (strcmp(argv[i], "--worker-region-gib") == 0 && i + 1 < argc) {
+      worker_region_gib = strtoull(argv[++i], NULL, 10);
+      if (worker_region_gib < 1) worker_region_gib = 1;
     } else {
       print_usage(argv[0]);
       return 2;
@@ -605,7 +826,8 @@ int main(int argc, char **argv) {
   }
 
   uint64_t stack_budget = query_stack_budget();
-  uint64_t region_bytes = region_gib << 30;
+  uint64_t region_bytes = worker_region_gib << 30;
+  uint64_t env_region_bytes = env_region_gib << 30;
 
   /* Mode 1: Single self-test case */
   if (mode_selftest) {
@@ -728,14 +950,27 @@ int main(int argc, char **argv) {
   if (mode_verify_mprotect) {
     env_chunks.count = 1;
     env_chunks.items = calloc(1, sizeof(ixk_chunk));
-    env_chunks.items[0] = make_builtin_polyid_chunk(1);
+    env_chunks.items[0] = make_builtin_polyid_chunk(1, packed_w32);
     env_chunks.total_bytes = env_chunks.items[0].byte_len;
     env_chunks.total_decls = 1;
     chk_chunks = env_chunks;
   } else if (env_path) {
-    env_chunks = load_ixk_file(env_path);
+    env_chunks = load_ixk_file(env_path, packed_w32);
+    if (max_chunks > 0 && max_chunks < env_chunks.count) {
+      for (size_t i = (size_t)max_chunks; i < env_chunks.count; i++) {
+        free(env_chunks.items[i].cell);
+        free(env_chunks.items[i].ixkr_cell);
+      }
+      env_chunks.count = (size_t)max_chunks;
+      env_chunks.total_bytes = 0;
+      env_chunks.total_decls = 0;
+      for (size_t i = 0; i < env_chunks.count; i++) {
+        env_chunks.total_bytes += env_chunks.items[i].byte_len;
+        env_chunks.total_decls += env_chunks.items[i].decl_count;
+      }
+    }
     if (check_path) {
-      chk_chunks = load_ixk_file(check_path);
+      chk_chunks = load_ixk_file(check_path, packed_w32);
       owns_chk = 1;
     } else {
       chk_chunks = env_chunks;
@@ -747,7 +982,7 @@ int main(int argc, char **argv) {
 
   /* Phase A: serial build of shared EnvX */
   double t_a0 = now_mono_sec();
-  uint8_t *env_region = alloc_and_init_region(region_bytes, stack_budget);
+  uint8_t *env_region = alloc_and_init_region(env_region_bytes, stack_budget);
   uint64_t env_bump0 = read_region_bump(env_region);
   cx_result r_empty = cx_env_empty_placed(env_region, ARG_NAT(env_chunks.total_decls + 128));
   if (r_empty.status != 0) {
@@ -767,25 +1002,46 @@ int main(int argc, char **argv) {
       return 10 + (int)r_add.status;
     }
     env_word = r_add.value;
+    if (env_chunks.count >= 200 && ((i + 1) % 250 == 0 || i + 1 == env_chunks.count)) {
+      fprintf(stderr, "  [phase_a] chunk %zu/%zu s=%.2f bump_mib=%.1f\n",
+              i + 1, env_chunks.count, now_mono_sec() - t_a0,
+              (double)(read_region_bump(env_region) - env_bump0) / (1024.0 * 1024.0));
+    }
   }
   uint64_t env_bump = read_region_bump(env_region) - env_bump0;
 
   /* Immortalize every reachable cell in EnvX and seal env_region PROT_READ! */
-  size_t immortal_cells = ixcc_mark_immortal(env_word, env_region, env_region + region_bytes);
-  if (mprotect(env_region, region_bytes, PROT_READ) != 0) {
+  size_t immortal_cells = ixcc_mark_immortal(env_word, env_region, env_region + env_region_bytes);
+  if (mprotect(env_region, env_region_bytes, PROT_READ) != 0) {
     perror("mprotect(PROT_READ) on env_region");
     return 2;
   }
   double t_a1 = now_mono_sec();
 
+  /* Free raw Phase-A IXK1 chunk cells when Phase B runs zero-decode IXKR over env.consts */
+  int use_ixkr = (!mode_verify_mprotect && !owns_chk && !decode_phase_b);
+  if (use_ixkr) {
+    for (size_t i = 0; i < env_chunks.count; i++) {
+      if (env_chunks.items[i].ixkr_cell) {
+        free(env_chunks.items[i].cell);
+        env_chunks.items[i].cell = NULL;
+      }
+    }
+    if (ixkr_batch > 1 && chk_chunks.count > 1) {
+      chk_chunks = coalesce_ixkr_chunks(&env_chunks, (size_t)ixkr_batch, packed_w32);
+      owns_chk = 1;
+    }
+  }
+
   /* Negative control check in `--verify-mprotect` mode (must reject invalid polyId under PROT_READ) */
   if (mode_verify_mprotect) {
-    ixk_chunk bad = make_builtin_polyid_chunk(0);
+    ixk_chunk bad = make_builtin_polyid_chunk(0, packed_w32);
     uint8_t *neg_region = alloc_and_init_region(region_bytes, stack_budget);
     cx_result r_bad = cx_check_batch_placed(neg_region, env_word,
                                             (uint64_t)(uintptr_t)bad.cell,
                                             ARG_NAT(bad.byte_len), ARG_NAT(fuel));
     free(bad.cell);
+    free(bad.ixkr_cell);
     munmap(neg_region, region_bytes);
     if (r_bad.status != 0 || untag_nat_or_die(r_bad.value, "neg_ctrl") != 0) {
       fprintf(stderr, "verify-mprotect FAILED: negative control was not rejected!\n");
@@ -797,17 +1053,23 @@ int main(int argc, char **argv) {
   pool_shared shared;
   shared.env_word = env_word;
   shared.chunks = &chk_chunks;
+  shared.chunk_cpu_sec = (reps == 1 && chk_chunks.count >= 10)
+                             ? calloc(chk_chunks.count, sizeof(double))
+                             : NULL;
   shared.total_tasks = (uint64_t)chk_chunks.count * reps;
   shared.fuel = fuel;
   shared.worker_region_bytes = region_bytes;
   shared.stack_budget = stack_budget;
   shared.next_task = 0;
+  shared.done_tasks = 0;
+  shared.use_ixkr = use_ixkr;
   shared.any_error = 0;
 
   pthread_t *threads = calloc((size_t)workers, sizeof(pthread_t));
   worker_arg *wargs = calloc((size_t)workers, sizeof(worker_arg));
 
   double t_b0 = now_mono_sec();
+  shared.phase_b_t0 = t_b0;
   for (int t = 0; t < workers; t++) {
     wargs[t].tid = t;
     wargs[t].shared = &shared;
@@ -831,24 +1093,52 @@ int main(int argc, char **argv) {
   getrusage(RUSAGE_SELF, &ru);
   double wall_a = t_a1 - t_a0;
   double wall_b = t_b1 - t_b0;
-  double proc_cpu = (double)ru.ru_utime.tv_sec + (double)ru.ru_utime.tv_usec * 1e-6 +
-                    (double)ru.ru_stime.tv_sec + (double)ru.ru_stime.tv_usec * 1e-6;
+  double user_cpu = (double)ru.ru_utime.tv_sec + (double)ru.ru_utime.tv_usec * 1e-6;
+  double sys_cpu  = (double)ru.ru_stime.tv_sec + (double)ru.ru_stime.tv_usec * 1e-6;
+  double proc_cpu = user_cpu + sys_cpu;
 
   printf("option_a_ok=%d workers=%d env_decls=%" PRIu64 " immortal_cells=%zu env_bump_bytes=%" PRIu64
          " phase_a_s=%.6f checked_decls=%" PRIu64 " phase_b_wall_s=%.6f phase_b_cpu_s=%.6f"
-         " proc_cpu_s=%.6f cpu_us_per_decl=%.3f decls_per_sec=%.1f max_worker_bump=%" PRIu64
-         " peak_rss_mib=%.2f\n",
+         " user_cpu_s=%.6f sys_cpu_s=%.6f proc_cpu_s=%.6f cpu_us_per_decl=%.3f decls_per_sec=%.1f"
+         " max_worker_bump=%" PRIu64 " peak_rss_mib=%.2f\n",
          shared.any_error ? 0 : 1,
          workers, env_chunks.total_decls, immortal_cells, env_bump, wall_a,
-         total_checked, wall_b, sum_worker_cpu, proc_cpu,
+         total_checked, wall_b, sum_worker_cpu, user_cpu, sys_cpu, proc_cpu,
          total_checked ? (sum_worker_cpu * 1e6 / (double)total_checked) : 0.0,
          wall_b > 0.0 ? ((double)total_checked / wall_b) : 0.0,
          max_worker_bump,
          (double)ru.ru_maxrss / 1024.0);
 
+  if (shared.chunk_cpu_sec) {
+    size_t top_n = chk_chunks.count < 20 ? chk_chunks.count : 20;
+    size_t *top_idx = calloc(top_n, sizeof(size_t));
+    int *used = calloc(chk_chunks.count, sizeof(int));
+    if (top_idx && used) {
+      printf("top_%zu_slowest_chunks:\n", top_n);
+      for (size_t k = 0; k < top_n; k++) {
+        size_t best = 0;
+        double best_s = -1.0;
+        for (size_t i = 0; i < chk_chunks.count; i++) {
+          if (!used[i] && shared.chunk_cpu_sec[i] > best_s) {
+            best_s = shared.chunk_cpu_sec[i];
+            best = i;
+          }
+        }
+        used[best] = 1;
+        top_idx[k] = best;
+        uint32_t dc = chk_chunks.items[best].decl_count;
+        printf("  #%02zu chunk=%zu decls=%u cpu_s=%.4f ms_per_decl=%.3f\n",
+               k + 1, best, dc, best_s, dc ? (best_s * 1e3 / (double)dc) : 0.0);
+      }
+    }
+    free(top_idx);
+    free(used);
+    free(shared.chunk_cpu_sec);
+  }
+
   free(threads);
   free(wargs);
-  munmap(env_region, region_bytes);
+  munmap(env_region, env_region_bytes);
   if (owns_chk) free_chunk_list(&chk_chunks);
   free_chunk_list(&env_chunks);
   return shared.any_error ? 1 : 0;
