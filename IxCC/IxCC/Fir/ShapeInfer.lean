@@ -2438,17 +2438,21 @@ def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
       maxDynDatas := max cfg.maxDynDatas 2048
       natPackTags := true }
   let funs := funInfos P
-  let cert0 := settleFlowsCells P funs 256 (inferPreSettle P cellsCfg)
+  -- Straight-line `arrPush` chains (e.g. unrolled byte-array builders across call boundaries)
+  -- demote backward one binding per round of `settleFlowsCells`; early-exit on convergence keeps
+  -- shorter programs at the same round count while accommodating deeper chains.
+  let settleFuel : Nat := 1024
+  let cert0 := settleFlowsCells P funs settleFuel (inferPreSettle P cellsCfg)
   let (cert, ok) :=
     if check P cert0 && flowsOkArr P cert0 then (cert0, true)
     else
-      let cert2 := settleFlowsCells P funs 32 (demoteAllPacked P cert0)
+      let cert2 := settleFlowsCells P funs settleFuel (demoteAllPacked P cert0)
       if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
   let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
     acc ++ cellArraysCode P cert f fd.body
   if !ok || xs.isEmpty then (cert, ok)
   else
-    let cert2 := settleFlowsCells P funs 32 (applyFlowDemote P funs cert { vars := xs })
+    let cert2 := settleFlowsCells P funs settleFuel (applyFlowDemote P funs cert { vars := xs })
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (cert, ok)
 
 /-! ## Reading a refusal -/

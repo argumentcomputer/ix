@@ -1494,7 +1494,57 @@ def run (logs : System.FilePath) : IO Nat := do
   | .ok () => fieldChecks := fieldChecks + 1
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: inlineProgram Lir.Program.check failed: {e}")
   total := total + n12 + fieldChecks
-  IO.println s!"PASS RcLowerTest 12/12: Struct-projected scalar `Fir.Shape` propagation [{n12 + fieldChecks} assertions]"
+  IO.println s!"PASS RcLowerTest 12/13: Struct-projected scalar `Fir.Shape` propagation [{n12 + fieldChecks} assertions]"
+
+  -- 13: Cross-function straight-line `arrPush` chain > 256 steps through `ShapeInfer.runCells`.
+  -- `f1` pushes 120 bytes onto an array passed from `f0`, and `f0` pushes 180 more bytes (300 total)
+  -- before returning the array as `.any` (export result), forcing backward `demoteCodeFlow` across
+  -- all 300 bindings while an unrelated packed `.w8` array in `f0` stays `.packed .w8`.
+  let rec pushChain (startVar : Nat) (n : Nat) (tail : Nat → Fir.Code) : Fir.Code :=
+    match n with
+    | 0 => tail startVar
+    | k + 1 =>
+      let nextVar := startVar + 1
+      .bind nextVar (arr .push [v startVar, lit (nextVar % 256)]) (pushChain nextVar k tail)
+  let f13HelperBody : Fir.Code :=
+    pushChain 0 120 fun last => .ret (v last)
+  let f13DriverBody : Fir.Code :=
+    .bind 1 (arr .replicate [lit 4, lit 7]) <|
+    .bind 2 (arr .get [v 1, lit 0]) <|
+    .bind 3 (arr .empty [lit 0]) <|
+    pushChain 3 180 fun mid =>
+      .bind (mid + 1) (.call 1 [v mid]) <|
+      .bind (mid + 2) (.prim .natBeq [v 0, lit 0]) <|
+      .case (mid + 2)
+        [ .mk kTrue
+            (.bind (mid + 3) (.ctor pairCtor [v (mid + 1), v 2]) <|
+             .ret (v (mid + 3))),
+          .mk kFalse
+            (.bind (mid + 4) (.ctor pairCtor [v 0, v 2]) <|
+             .ret (v (mid + 4))) ]
+        none
+  let progLongChain : Fir.Program :=
+    mkProg
+      [mkFun 0 [0] f13DriverBody,
+       mkFun 1 [0] f13HelperBody]
+      [0]
+  let mut chainChecks := 0
+  let (sc13, ok13) := Fir.ShapeInfer.runCells progLongChain
+  unless ok13 do
+    throw (IO.userError "FAIL RcLowerTest 13: ShapeInfer.runCells failed on 300-push cross-function chain")
+  chainChecks := chainChecks + 1
+  let arrL13 := Cfg.Rc.ArrayNative.verifiedArrLayoutCells progLongChain
+  unless Cfg.Rc.Raw.arrLayoutOk progLongChain arrL13 do
+    throw (IO.userError "FAIL RcLowerTest 13: verifiedArrLayoutCells failed arrLayoutOk")
+  chainChecks := chainChecks + 1
+  unless arrL13.arrKind 0 1 == .packed .w8 do
+    throw (IO.userError s!"FAIL RcLowerTest 13: expected unrelated array v1 to stay packed .w8, got {repr (arrL13.arrKind 0 1)} (shape={Fir.ShapeInfer.render ((sc13.fn 0).var 1)})")
+  chainChecks := chainChecks + 1
+  unless arrL13.arrKind 0 3 == .boxed && arrL13.arrKind 1 120 == .boxed do
+    throw (IO.userError s!"FAIL RcLowerTest 13: expected demoted chain to be boxed, got v3={repr (arrL13.arrKind 0 3)}, f1.v120={repr (arrL13.arrKind 1 120)}")
+  chainChecks := chainChecks + 1
+  total := total + chainChecks
+  IO.println s!"PASS RcLowerTest 13/13: Cross-function 300-push `ShapeInfer.runCells` settling preserves unrelated packed arrays [{chainChecks} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total
