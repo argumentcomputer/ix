@@ -8601,4 +8601,254 @@ def resolveRecurSiblingAddrs (hashWordsFn : ByteList → DigestWords)
   (convertMutsIndBlock default hFn st none blkAddr badDupC badDupMs).isNone &&
   (buildAssumedMutsIndCis default hFn st blkAddr badDupC badDupMs .empty).isNone
 
+/-! ## Section 11: Shared Step Driver (`W1 S8-a`) & Advice-Free Plain Decoder (`D8 §1.1`) -/
+
+/-- Shared step-list execution driver parameterized by an initial `FinalEnv` (`W1 S8-a`).
+Both `runInterleavedWith` (via `mkFinalEnvWithPrim`) and `runCertifiedKernelTrie` (via
+`mkFinalEnv` on `[.owned ds pre]`) factor through this single step executor. -/
+def runStepsFrom (ctx0 : FinalEnv .anon) (ev : Evidences .anon)
+    (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep) :
+    Option (FinalEnv .anon × Env .anon) :=
+  match execInterleavedFinalLoop ev (ctx0, 0, Env.empty) steps with
+  | none => none
+  | some (ctx', limit', env') =>
+    match Nat.beq limit' planned.length with
+    | true => some (ctx', env')
+    | false => none
+
+/-- Unified step-list execution driver (`D8 §1.1`, `W1 S8-a`): instantiates `runStepsFrom`
+at `mkFinalEnvWithPrim prim (mkFinalTrie planned) 0`, matching the exact back half of
+`runInterleavedWith` and (up to `FinalEnvCapsEquiv`, proved in `Soundness.lean`) of
+`runCertifiedKernelTrie`. -/
+def runSteps (prim : PrimEnable) (ev : Evidences .anon)
+    (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep) :
+    Option (FinalEnv .anon × Env .anon) :=
+  runStepsFrom (mkFinalEnvWithPrim prim (mkFinalTrie planned) 0) ev planned steps
+
+/-- Extract the kernel `ConstantInfo` list of a plain decoded singleton `Declaration`.
+Opaque declarations install as `.axiomInfo` (erasing proof/opaque bodies), and quotient
+declarations install `BasisKind.quotK.declsA`, matching `StoredFromDecl`. -/
+def plainDeclConsts : Declaration .anon → List (ConstantInfo .anon)
+  | .defnDecl cv val hint => [.defnInfo cv val hint]
+  | .thmDecl cv val => [.thmInfo cv val]
+  | .opaqueDecl cv _ => [.axiomInfo cv]
+  | .axiomDecl cv => [.axiomInfo cv]
+  | .quotDecl _ _ => BasisKind.quotK.declsA
+  | .basisDecl kind => kind.declsA
+  | .indDecl cis _ => cis
+
+/-- Advice-free plain singleton decoder (`D8 §1.1`): decodes a singleton `WConstant`
+(`.defn`, `.axio`, `.quot`) using `modelKeys = .empty` and a canonical fixed hint
+(`.opaque`; reducibility hints are channel-3 advice erased by `Installs`). -/
+def plainSingleton (rt : WRoleTable) (blobs : BlobTrie) (a : DigestWords) (c : WConstant) :
+    List (ConstantInfo .anon) :=
+  match wSingletonToDeclPreWith rt .empty a c .opaque blobs with
+  | none => []
+  | some res => plainDeclConsts res.1
+
+/-- Advice-free, fallback-free constructor-key lookup for a recursor's major inductive (`D8 §1.1`, `§2.3`).
+Reads strictly from the authenticated `consts` trie with zero fallback and zero advice. -/
+def plainCtorKeysOfRecMajor (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (recC : WConstant) (r : WRec) : Option (List (Key .anon)) :=
+  match wRecMajorIndAddr? recC r with
+  | none => none
+  | some majorIPrjAddr =>
+    match constTrieLookup consts majorIPrjAddr with
+    | none => none
+    | some iPrjLC =>
+      match iPrjLC.c.info with
+      | .iPrj mPos mBlock =>
+        match constTrieLookup consts mBlock with
+        | none => none
+        | some blkLC =>
+          match blkLC.c.info with
+          | .muts mMs =>
+            match nthMutIndc? mPos mMs with
+            | none => none
+            | some mInd => some (wCtorKeys rt hashWordsFn mBlock mPos mInd.ctors)
+          | _ => none
+      | _ => none
+
+/-- Advice-free level-parameter count lookup for a recursor's major inductive (`D8 §1.1`). -/
+def plainIndLvlsOfRecMajor (consts : ConstTrie) (recC : WConstant) (r : WRec) : Option Nat :=
+  match wRecMajorIndAddr? recC r with
+  | none => none
+  | some majorIPrjAddr =>
+    match constTrieLookup consts majorIPrjAddr with
+    | none => none
+    | some iPrjLC =>
+      match iPrjLC.c.info with
+      | .iPrj mPos mBlock =>
+        match constTrieLookup consts mBlock with
+        | none => none
+        | some blkLC =>
+          match blkLC.c.info with
+          | .muts mMs =>
+            match nthMutIndc? mPos mMs with
+            | none => none
+            | some mInd => some mInd.lvls
+          | _ => none
+      | _ => none
+
+/-- Advice-free plain decoder for a standalone `.recr` record (`D8 §1.1`): uses only
+`keyOfAddr rt` and `buildRefKeysTree rt`, reading major inductive metadata from `consts`. -/
+def plainStandaloneRec (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (blobs : BlobTrie) (a : DigestWords) (c : WConstant) :
+    List (ConstantInfo .anon) :=
+  match c.info with
+  | .recr r =>
+    let rKey := keyOfAddr rt a
+    let refsTree := buildIdxDigestTree c.refs
+    let refKeysTree := buildRefKeysTree rt c.refs
+    let recurKeysTree := idxKeyInsert .empty 0 rKey
+    match plainIndLvlsOfRecMajor consts c r, plainCtorKeysOfRecMajor rt hashWordsFn consts c r with
+    | some indLvls, some cKeys =>
+      match convertWRec rKey indLvls cKeys r c.sharing refsTree refKeysTree recurKeysTree c.univs blobs with
+      | some ci => [ci]
+      | none => []
+    | _, _ => []
+  | _ => []
+
+/-- Advice-free plain decoder for the inductive members, constructors, and inline recursors of
+a `.muts` inductive block (`D8 §1.1`): uses `keyOfAddr rt` and `buildRefKeysTree rt`, with
+zero dependence on `modelKeys` or `modelRecBlocks`. -/
+def plainIndMembers (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (_consts : ConstTrie) (blobs : BlobTrie) (a : DigestWords) (c : WConstant)
+    (ms : List WMutConst) : List (ConstantInfo .anon) :=
+  match wMutConstsNoDefn ms with
+  | false => []
+  | true =>
+    let refsTree := buildIdxDigestTree c.refs
+    let refKeysTree := buildRefKeysTree rt c.refs
+    let recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn a 0 ms)
+    let univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+    let ctx : ConvCtx := { refsTree, refKeysTree, recurKeysTree, univsTree, blobs }
+    let shareTree : IdxExprTree :=
+      match c.sharing with
+      | [] => .empty
+      | _ :: _ => buildSharingTreeAux ctx 0 .empty c.sharing
+    let rec collectInds (idx : Nat) : List WMutConst →
+        Option (List (ConstantInfo .anon) × List (ConstantInfo .anon) × List (Key .anon) × Nat)
+      | [] => some ([], [], [], 0)
+      | .indc ind :: rest =>
+        let iAddr := mutMemberProjAddr hashWordsFn a idx (.indc ind)
+        let iKey := keyOfAddr rt iAddr
+        match wExprToKernelExprTreeFuel shareTree ctx wExprDepthFuel ind.typ with
+        | none => none
+        | some kty =>
+          match convertWCtors rt hashWordsFn a idx shareTree ctx ind.ctors with
+          | none => none
+          | some ctorInfos =>
+            match collectInds (Nat.succ idx) rest with
+            | none => none
+            | some (restInds, restCtors, restCKeys, _) =>
+              let cKeys := constantInfoNames ctorInfos
+              some (.indInfo ⟨iKey, levelParamsRange ind.lvls, kty⟩ {} :: restInds,
+                listAppendConstInfo ctorInfos restCtors, listAppendKey cKeys restCKeys, ind.lvls)
+      | .recr _ :: rest => collectInds (Nat.succ idx) rest
+      | .defn _ :: _ => none
+    match collectInds 0 ms with
+    | none => []
+    | some (indInfos, ctorInfos, ctorKeys, indLvls) =>
+      let rec collectInlineRecs (idx : Nat) : List WMutConst → Option (List (ConstantInfo .anon))
+        | [] => some []
+        | .recr r :: rest =>
+          let rAddr := mutMemberProjAddr hashWordsFn a idx (.recr r)
+          let rKey := keyOfAddr rt rAddr
+          match convertWRec rKey indLvls ctorKeys r c.sharing refsTree refKeysTree recurKeysTree c.univs blobs,
+                collectInlineRecs (Nat.succ idx) rest with
+          | some rInfo, some restRs => some (rInfo :: restRs)
+          | _, _ => none
+        | .indc _ :: rest => collectInlineRecs (Nat.succ idx) rest
+        | .defn _ :: _ => none
+      match collectInlineRecs 0 ms with
+      | none => listAppendConstInfo indInfos ctorInfos
+      | some inlineRecs => listAppendConstInfo indInfos (listAppendConstInfo ctorInfos inlineRecs)
+
+/-- Advice-free plain decoder for a `.muts` recursor-family record (`D8 §1.1`): uses
+`keyOfAddr rt` and `buildRefKeysTree rt`, resolving each member's major from `consts`. -/
+def plainRecFamily (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (blobs : BlobTrie) (a : DigestWords) (c : WConstant)
+    (ms : List WMutConst) : List (ConstantInfo .anon) :=
+  let refsTree := buildIdxDigestTree c.refs
+  let refKeysTree := buildRefKeysTree rt c.refs
+  let recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn a 0 ms)
+  let rec go (j : Nat) : List WMutConst → Option (List (ConstantInfo .anon))
+    | [] => some []
+    | .recr r :: rest =>
+      let rAddr := mutMemberProjAddr hashWordsFn a j (.recr r)
+      let rKey := keyOfAddr rt rAddr
+      match plainIndLvlsOfRecMajor consts c r, plainCtorKeysOfRecMajor rt hashWordsFn consts c r with
+      | some indLvls, some cKeys =>
+        match convertWRec rKey indLvls cKeys r c.sharing refsTree refKeysTree recurKeysTree c.univs blobs,
+              go (Nat.succ j) rest with
+        | some rInfo, some restRs => some (rInfo :: restRs)
+        | _, _ => none
+      | _, _ => none
+    | _ :: _ => none
+  match go 0 ms with
+  | none => []
+  | some recs => recs
+
+/-- Advice-free plain decoder for a `.muts` mutual-definition block (`D8 §1.1`): uses
+`keyOfAddr rt` and `buildRefKeysTree rt` with canonical fixed hint `.opaque` (erased by
+`Installs`). -/
+def plainDefnMembers (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (blobs : BlobTrie) (a : DigestWords) (c : WConstant) (ms : List WMutConst) :
+    List (ConstantInfo .anon) :=
+  let conv : ConvCtx :=
+    { refsTree := buildIdxDigestTree c.refs
+      refKeysTree := buildRefKeysTree rt c.refs
+      recurKeysTree := buildIdxKeyTree (mutRecurKeys rt hashWordsFn a 0 ms)
+      univsTree := buildIdxLevelTree (mapWUnivs c.univs)
+      blobs }
+  let rctx := mkRootConvCtx conv c.binders false 0 c.sharing
+  let rec go (idx rootOff : Nat) : List WMutConst → Option (List (ConstantInfo .anon))
+    | [] => some []
+    | .defn d :: rest =>
+      let mAddr := mutMemberProjAddr hashWordsFn a idx (.defn d)
+      let mKey := keyOfAddr rt mAddr
+      let rTyp := convertRootSlotCtx rctx rootOff d.typ
+      let rVal := convertRootSlotCtx rctx (Nat.succ rootOff) d.value
+      let ciOpt : Option (ConstantInfo .anon) :=
+        match rTyp.toExpr?, rVal.toExpr? with
+        | some tyE, some valE =>
+          match d.kind with
+          | .defn =>
+            match d.safety with
+            | .safe => some (.defnInfo ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE .opaque)
+            | .unsaf | .part => none
+          | .thm => some (.thmInfo ⟨mKey, levelParamsRange d.lvls, tyE⟩ valE)
+          | .opaq =>
+            match d.safety with
+            | .unsaf => none
+            | .safe | .part => some (.axiomInfo ⟨mKey, levelParamsRange d.lvls, tyE⟩)
+        | _, _ => none
+      match ciOpt, go (Nat.succ idx) (Nat.add rootOff 2) rest with
+      | some ci, some restCis => some (ci :: restCis)
+      | _, _ => none
+    | _ :: _ => none
+  match go 0 0 ms with
+  | none => []
+  | some cis => cis
+
+/-- **Advice-free plain decoder (`D8 §1.1`):** every public constant the authenticated record
+at `a` defines before kernel checking. Its **type** takes only the role table, hash function,
+and hash-authenticated `consts` / `blobs` tries — no channel-7 `modelKeys`, `adviceSet`,
+`modelRecBlocks`, or channel-3 hints can enter it. -/
+def plainConstsOf (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (consts : ConstTrie) (blobs : BlobTrie) (a : DigestWords) : List (ConstantInfo .anon) :=
+  match constTrieLookup consts a with
+  | none => []
+  | some lc =>
+    match lc.c.info with
+    | .defn _ | .axio _ | .quot _ => plainSingleton rt blobs a lc.c
+    | .recr _ => plainStandaloneRec rt hashWordsFn consts blobs a lc.c
+    | .muts ms =>
+      match mutsHasIndc ms, mutsAllRecr ms with
+      | true, _ => plainIndMembers rt hashWordsFn consts blobs a lc.c ms
+      | false, true => plainRecFamily rt hashWordsFn consts blobs a lc.c ms
+      | false, false => plainDefnMembers rt hashWordsFn blobs a lc.c ms
+    | .iPrj .. | .cPrj .. | .rPrj .. | .dPrj .. => []
+
 end IxCCAiur.IxVM.ClaimVerify

@@ -1680,4 +1680,114 @@ theorem verifyEvalStore_selfContained_groundedEval (V : Type w) [SetTheory V]
 /-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_groundedEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_groundedEval
 
+/-! ## Section 6: Shared Step-Driver `Eval` Equivalence & Soundness (`W1 S8-a`) -/
+
+/-- `ClaimVerify.evalNfFuel` is invariant under `FinalEnvCapsEquiv`. -/
+theorem evalNfFuel_capsEquiv {ctx₁ ctx₂ : FinalEnv .anon}
+    (h : FinalEnvCapsEquiv ctx₁ ctx₂) :
+    ∀ (fuel d : Nat) (e : Expr .anon),
+      ClaimVerify.evalNfFuel ctx₁ fuel d e = ClaimVerify.evalNfFuel ctx₂ fuel d e
+  | 0, _, _ => rfl
+  | fuel + 1, d, e => by
+    unfold ClaimVerify.evalNfFuel
+    rw [whnfFinal_capsEquiv h]
+    cases whnfFinal ClaimVerify.claimKernelFuel ctx₂ d e with
+    | error _ => rfl
+    | ok w =>
+      cases w with
+      | lam t b m =>
+        dsimp only
+        rw [evalNfFuel_capsEquiv h fuel d t,
+          evalNfFuel_capsEquiv h fuel (Nat.succ d) (instantiate1FO b (.fvar d t))]
+      | forallE t b m =>
+        dsimp only
+        rw [evalNfFuel_capsEquiv h fuel d t,
+          evalNfFuel_capsEquiv h fuel (Nat.succ d) (instantiate1FO b (.fvar d t))]
+      | app f a =>
+        dsimp only
+        rw [evalNfFuel_capsEquiv h fuel d f, evalNfFuel_capsEquiv h fuel d a]
+      | proj s i x =>
+        dsimp only
+        rw [evalNfFuel_capsEquiv h fuel d x]
+      | bvar _ | fvar _ _ | sort _ | const _ _ | letE _ _ _ _ | lit _ => rfl
+
+/-- `ClaimVerify.checkEvalEnvPair` is invariant under `FinalEnvCapsEquiv`. -/
+theorem checkEvalEnvPair_capsEquiv {ctx₁ ctx₂ : FinalEnv .anon}
+    (h : FinalEnvCapsEquiv ctx₁ ctx₂) (kIn kOut : Key .anon) :
+    ClaimVerify.checkEvalEnvPair ctx₁ kIn kOut = ClaimVerify.checkEvalEnvPair ctx₂ kIn kOut := by
+  unfold ClaimVerify.checkEvalEnvPair
+  rw [h.trie]
+  cases ClaimVerify.evalInputConst? (finalFind? ctx₂.trie kIn) with
+  | none => rfl
+  | some pIn =>
+    cases ClaimVerify.evalOutputConst? (finalFind? ctx₂.trie kOut) with
+    | none => rfl
+    | some pOut =>
+      dsimp only
+      rw [evalNfFuel_capsEquiv h]
+
+/-- Full `EvalSound` package for a single-step `runSteps PrimEnable.none` run
+(directly mirroring `runCertifiedKernelTrie_full` via `W1 S8-a`). -/
+theorem runSteps_owned_full (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {planned : List (ConstantInfo .anon)}
+    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : ClaimVerify.runSteps PrimEnable.none ev planned [.owned ds pre] = some (ctx, env)) :
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    RecCtorsResolved env ∧
+    PrimEnableValid ctx.prim env ∧
+    EnvModelT V .verified env ∧
+    ThmTyped env := by
+  have hce := runStepsFrom_capsEquiv
+    (FinalEnvCapsEquiv.mkFinalEnv_mkFinalEnvWithPrim_none (mkFinalTrie planned) 0)
+    ev planned [.owned ds pre]
+  unfold ClaimVerify.runSteps at h
+  rw [h] at hce
+  cases h0 : ClaimVerify.runStepsFrom (mkFinalEnv (mkFinalTrie planned) 0) ev planned [.owned ds pre] with
+  | none => rw [h0] at hce; exact False.elim hce
+  | some p0 =>
+    obtain ⟨ctx₀, env₀⟩ := p0
+    rw [h0] at hce
+    obtain ⟨hEq, hEnvEq⟩ := hce
+    subst hEnvEq
+    have hchk : checkDeclsTrieFinalWithFinal ClaimVerify.claimKernelFuel pre ev planned ds =
+        .ok (ctx₀, env₀) := by
+      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal
+      dsimp only
+      have htriEq : mkFinalTrieFrom (md := .anon) Env.empty planned = mkFinalTrie planned := rfl
+      have hlenEmpty : (Env.empty (md := .anon)).consts.length = 0 := rfl
+      have hcEmpty : (Env.empty (md := .anon)).consts = [] := rfl
+      rw [htriEq, hlenEmpty, hcEmpty]
+      simp only [addedRecCtorsOkIdx, listHasNatOpRoleFO, Bool.not_true, Bool.not_false,
+        Bool.false_eq_true, ↓reduceIte, Nat.zero_add]
+      unfold ClaimVerify.runStepsFrom ClaimVerify.execInterleavedFinalLoop at h0
+      dsimp only at h0
+      cases hl : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel pre ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+      | error _ => rw [hl] at h0; exact nomatch h0
+      | ok s1 =>
+        obtain ⟨c1, l1, e1⟩ := s1
+        rw [hl] at h0; dsimp only [ClaimVerify.execInterleavedFinalLoop] at h0
+        have hctxEq : mkFinalEnvWith true (mkFinalTrie planned) 0 = mkFinalEnv (mkFinalTrie planned) 0 := rfl
+        rw [hctxEq, hl]; dsimp only
+        cases hbeq : Nat.beq l1 planned.length with
+        | false => rw [hbeq] at h0; exact nomatch h0
+        | true =>
+          rw [hbeq] at h0; simp only [↓reduceIte]
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h0)
+          rfl
+    obtain ⟨hfa0, hfind0, hrc0, hprim0, hEnv0, hTT0⟩ :=
+      checkDeclsTrieFinalFromWithFinal_full V EnvModelT.empty ThmTyped.empty hchk
+    exact ⟨hEq.finalEnvAgree hfa0, fun k => hEq.trie ▸ hfind0 k, hrc0,
+      hEq.prim ▸ hprim0, hEnv0, hTT0⟩
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.evalNfFuel_capsEquiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms evalNfFuel_capsEquiv
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.checkEvalEnvPair_capsEquiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms checkEvalEnvPair_capsEquiv
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.runSteps_owned_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms runSteps_owned_full
+
 end IxCCAiur.IxVM.EvalSound

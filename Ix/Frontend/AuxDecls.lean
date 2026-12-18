@@ -389,6 +389,17 @@ def levelIsAlwaysNonZero : Ix.Level → Bool
   | .param _ _ => false
   | .mvar _ _ => false
 
+/-- Exact Lean 4 `Level.isZero` / normalizes-to-zero predicate (`inductive.cpp:594-616`):
+    returns `true` iff `u` normalizes to `0` under every universe-parameter assignment
+    (`0`, `max 0 0`, `imax _ 0`). -/
+def levelIsAlwaysZero : Ix.Level → Bool
+  | .zero _ => true
+  | .succ _ _ => false
+  | .max a b _ => levelIsAlwaysZero a && levelIsAlwaysZero b
+  | .imax _ b _ => levelIsAlwaysZero b
+  | .param _ _ => false
+  | .mvar _ _ => false
+
 def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
   | [] => none
   | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
@@ -403,14 +414,14 @@ def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.E
     match env.find? nm with
     | some ci =>
       match stripMData (peelForallsAux 64 ci.getCnst.type) with
-      | .sort (.zero _) _ => true
+      | .sort u _ => levelIsAlwaysZero u
       | _ => false
     | none => false
   | .fvar fvId _ =>
     match lookupAuxDeclDomain fvId localDecls with
     | some dom =>
       match stripMData (peelForallsAux 64 dom) with
-      | .sort (.zero _) _ => true
+      | .sort u _ => levelIsAlwaysZero u
       | _ => false
     | none => false
   | _ => false
@@ -451,14 +462,16 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
     let indSortLvl : Ix.Level := match stripMData targetSortExpr with
       | .sort u _ => u
       | _         => Level.mkSucc Level.mkZero
-    let isPropInd : Bool := match indSortLvl with
-      | .zero _ => true
-      | _       => false
+    let isPropInd : Bool := levelIsAlwaysZero indSortLvl
     let mayBeZero : Bool := !levelIsAlwaysNonZero indSortLvl
 
     let totalCtors := countTotalCtors itemsList 0
+    -- Lean v4.34.1 `inductive.cpp:522-577` (`elim_only_at_universe_zero`, R30 G5):
+    -- any mutual block (`nMotives > 1`) whose sort may instantiate to `Prop` eliminates
+    -- strictly into `Prop` even when `totalCtors == 0`.
     let elimIntoAnySort : Bool :=
       if !mayBeZero then true
+      else if nMotives > 1 then false
       else if totalCtors == 0 then true
       else if totalCtors == 1 then
         match targetCtors.toList with
@@ -507,9 +520,14 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
             paramFVarsList prefixDecls minorByCtor targetCtors.toList [] with
     | none => none
     | some rules =>
+      -- Lean v4.34.1 `inductive.cpp:594-616` (`init_is_k_target`, R30 G1 / K3 step 7):
+      -- single type in the block (`nMotives == 1`), result sort normalizes to `Prop`
+      -- (`isPropInd`), one constructor with zero fields — regardless of `numIndices`
+      -- (so 0-index `True`-like propositions also carry `k = true`).
       let isK : Bool :=
+        nMotives == 1 && isPropInd &&
         match targetCtors.toList with
-        | c0 :: [] => isPropInd && c0.numFields == 0 && targetInd.numIndices > 0
+        | c0 :: [] => c0.numFields == 0
         | _        => false
       let recName := Name.mkStr targetInd.cnst.name (str% "rec")
       some {

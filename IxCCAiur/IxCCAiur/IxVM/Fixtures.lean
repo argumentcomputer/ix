@@ -2682,4 +2682,42 @@ private def c1FalseS : Ixon.Constant :=
   !modeledBlockProjModelsLoop tWrongCtor 0 sBlock sBlock &&
   !modeledBlockProjModelsLoop tWrongDom 0 sBlock sBlock
 
+-- 35d: Advice-free plain decoder (`plainConstsOf`, `D8 §1.1`) & shared step driver (`runSteps`, `W1 S8-a`):
+-- positive controls on real sealed Ixon fixtures (`sealedId`, `sealedSharedId`, `sealedAliasId`,
+-- `sealedFalseBlk`, `sealedSepRec`), confirming all decoded keys are public (`isAux = false`)
+-- and `runSteps PrimEnable.none` produces the exact same `Env .anon` as `runCertifiedKernelTrie`.
+#guard
+  let loadList (cs : List (ByteList × ByteList)) : LoadedEnv :=
+    cs.foldl (fun st sc =>
+      match parseWConstantExact sc.2 with
+      | some c => recordLoadedConst { addr := digestWordsOfByteList sc.1, c, hintTag := 0 } st
+      | none => st) default
+  let stNonInd := loadList [sealedId, sealedSharedId, sealedAliasId]
+  let stFalse := loadList [sealedFalseBlk]
+  let stSep := loadList [sealedFalseFam, sealedSepProj, sealedSepRec]
+  let cId := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (digestWordsOfByteList sealedId.1)
+  let cShared := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (digestWordsOfByteList sealedSharedId.1)
+  let cAlias := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (digestWordsOfByteList sealedAliasId.1)
+  let cFalse := plainConstsOf default realBlake3Words stFalse.consts stFalse.blobs (digestWordsOfByteList sealedFalseBlk.1)
+  let cSep := plainConstsOf default realBlake3Words stSep.consts stSep.blobs (digestWordsOfByteList sealedSepRec.1)
+  let allPublic (cs : List (Ix.Kernel.ConstantInfo .anon)) : Bool :=
+    cs.all (fun ci => !ci.name.isAux)
+  let eqRunSteps (st : LoadedEnv) : Bool :=
+    match buildDeclsFromLoaded default realBlake3Words st with
+    | some (ds, ev, preOk) =>
+      match planDeclsFinalFrom preOk Ix.Kernel.KeyTrie.empty Ix.Kernel.Env.empty ds with
+      | some planned =>
+        match runCertifiedKernelTrie preOk ev ds,
+              runSteps Ix.Kernel.PrimEnable.none ev planned [.owned ds preOk] with
+        | some (_, env1), some (_, env2) => Ix.Kernel.constantInfoListEqFO env1.consts env2.consts
+        | _, _ => false
+      | none => false
+    | none => false
+  cId.length == 1 && allPublic cId &&
+  cShared.length == 1 && allPublic cShared &&
+  cAlias.length == 1 && allPublic cAlias &&
+  cFalse.length == 2 && allPublic cFalse &&
+  cSep.length == 1 && allPublic cSep &&
+  eqRunSteps stNonInd && eqRunSteps stFalse
+
 end IxCCAiur.IxVM.Fixtures
