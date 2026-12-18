@@ -1,0 +1,209 @@
+module
+
+public import IxCK.Kernel.Inductives.GenRec
+
+@[expose] public section
+
+/-!
+# The inductive installer's pass and tail
+
+`checkBlock` (the installer's entry, dispatched from `checkDecl`):
+the pass (the formers and the constructors, `BlockInstall.lean`; the
+classes the stream's recursor family eliminates, `checkBlockClasses`;
+the positivity check walking every class), and the stages after it: the index sorts,
+the constructors consed, the recursor stage —
+the generated recursors (`genRecCheck`, `GenRec.lean`)
+— the recursors consed and the projection tables.  Its own module because the check is
+written over the index (`FEnv`), whose operations sit above the pure
+checker's stages.
+
+## The Lean-faithfulness checks' call points
+
+`checkBlock` takes a `BlockGate`: the checks that tie the installer's
+verdict to Lean's own inductive admission (`inductive.cpp`) beyond what the
+model needs, each called where its inputs are in hand.  They only reject
+(a check returns or throws), so a run that passes a gate is a run of the
+installer, and the model's theorems hold at every gate.
+
+* `BlockGate.declared`, before the formers' stage, on the stream's records
+  as declared: Lean's uniform-occurrence check (`check_uniform_ind_occs`)
+  and the syntactic parameter reading (`get_params`).
+* `BlockGate.rawRec`, where the formers' capability records are set: the
+  installer's syntactic `is_rec` (`blockRawRec`), to be confirmed against
+  Lean's (`is_rec`, `is_non_rec_structure`).
+* `BlockGate.pass`, after the pass (the formers' result sort read through
+  `whnf`, the constructors checked and stored as declared, the classes
+  read, the positivity walk run), before anything else is consed: Lean's
+  auxiliary list (`elim_nested_inductive`), one recursor per class, the
+  recursive-field targets (`replace_all_nested`, `is_valid_ind_app`: the
+  AUXILIARY-REWRITTEN constructors are reduced, with the auxiliary keys as
+  stuck constants, at `BlockPass.env₁` through the operations handed in),
+  the elimination level and rule K (`elim_only_at_universe_zero`,
+  `is_K_target`: the result sort is `BlockPass.p`'s, the fields' sorts
+  `BlockPass.sortsss`), the record pins, and the member-freeness scan of the
+  walk's normal forms (`BlockPass.nfs`, `BlockPass.tbl`).
+* `BlockGate.installed`, after the tail: the installed (generated)
+  recursors, read off the returned environment by key, against the
+  stream's (`declare_recursors`' equality).
+-/
+
+namespace Ix.Kernel
+
+variable {md : Mode}
+
+variable {m : Type -> Type} [Monad m] [MonadExcept (CheckError md) m]
+
+/-- **What one pass over the formers, the constructors and the classes
+yields**. -/
+structure BlockPass (md : Mode) (E : Type) where
+  /-- the environment holding all k formers, at the record the pass ran at -/
+  env₁ : E
+  /-- the annotated formers, in block order -/
+  cvTas : List (ConstantVal md)
+  /-- the completed record: the sort read -/
+  p : (BlockParts md)
+  /-- the annotated constructors, per member, AS DECLARED -/
+  ctorsAs : List (List ((ConstantVal md) × Nat))
+  /-- the fields' sorts, per member, per constructor -/
+  sortsss : List (List (List Level))
+  /-- the positivity function's field kinds, per member, per constructor -/
+  kinds : List (List (List NestFieldKind))
+  /-- the positivity function's normal forms, per member, per constructor
+  (member-abstracted at the walk's context) -/
+  nfs : List (List (Expr md))
+  /-- the block's canonical parameter variables (the walk's, the classes') -/
+  params : List (Expr md)
+  /-- [UNVERIFIED] the pre-pass's reading of the stream's recursor types -/
+  rd : (ClassRead md)
+  /-- the classes the stream's recursor family eliminates, each checked as a
+  major -/
+  cls : List (TargetMajor md)
+  /-- the positivity check's TABLE: every walked node's constructors,
+  normalised and read back (`NestCtorNf`); installer-local, never stored -/
+  tbl : Array (NestCtorNf md)
+
+/-- **One pass over the formers, the constructors and the classes** at
+the block's `is_rec` verdict (`blockRawRec`, known before any constructor
+is looked at, as official's `declare_inductive_types` stores it): the
+formers, the constructors, the classes (`checkBlockClasses`: read off the
+stream's raw recursor types, each checked as a major), and the positivity
+check as ONE walk: every class from the empty frame stack, the members
+first (the ROOT frame, `checkBlockPositivity`, with its own lines), then
+every outside class (`nestSeeds`: a cache hit, or its frame walked). -/
+def checkBlockPass (ops : CheckerOps md m) (env : (Env md)) (p₀ : (BlockParts md)) (isRec : Bool) :
+    m (BlockPass md (Env md)) := do
+  let (env₁, cvTas, p₁) ← checkBlockInds ops env p₀ isRec
+  let pC := p₀.complete p₁
+  let (ctorsAs, sortsss) ← checkBlockCtors ops env₁ env₁ pC.toBlockShape
+    (pC.members.zip cvTas)
+  let (ctx, holes) ← blockNestCtx pC.toBlockShape cvTas env₁.find?
+  -- the classes
+  let (rd, Ms) ← checkBlockClasses ops (mkFEnv env₁) env₁ pC.toBlockShape ctx.params ctorsAs
+  -- positivity: every class from the empty stack, the members (the root frame) first
+  let (kinds, nfs, pos) ← checkBlockPositivity ops env₁ env₁.find? pC cvTas ctorsAs
+  let st ← nestSeeds ops env₁ ctx (classSeeds ctx holes Ms) pos
+  pure ⟨env₁, cvTas, pC, ctorsAs, sortsss, kinds, nfs, ctx.params, rd, Ms, st.ctorNfs⟩
+
+/-- **The installer's recursor stage**: the
+GENERATED recursor stage `genRecCheck` (`GenRec.lean`) at the
+constructors' environment `env`, on the stream's own recursor family
+(the raw `block`: the pins read it), the pass's classes and table, and
+the elimination guard's container bit `nested` (`blockNestedBit`).
+Returns every generated recursor with its class and its generated rules
+(`tgtRs` is the install's recursor-list format of it).  The pure
+operations run it at every index (`ShadowOps.ofOps`). -/
+def checkBlockRec (ops : CheckerOps md m) (env : (Env md)) (p : (BlockParts md)) (nested : Bool)
+    (params : List (Expr md)) (tbl : List (NestCtorNf md)) (rd : (ClassRead md)) (Ms : List (TargetMajor md))
+    (block : List (ConstantInfo md)) (cvTas : List (ConstantVal md)) :
+    m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) :=
+  genRecCheck (ShadowOps.ofOps ops) (mkFEnv env) p.toBlockShape nested params tbl rd Ms
+    cvTas block
+
+/-- **The checked family consed, at its majors**: each
+recursor with its rules at ITS major (`tgtStoredRules`: the major's
+parameter count and constructors; `.nested` at an outside major).  At
+member majors it is `consBlockRecs`.
+`resolves` is the constructors' environment's resolution test (the
+`.nested` pins' guard). -/
+def consBlockRecsT (find? : Key md → Option (ConstantInfo md)) (resolves : (Expr md) → Bool)
+    (p : (BlockShape md)) : Nat → List ((ConstantVal md) × (TargetMajor md) × List (Expr md)) → (Env md) → (Env md)
+  | _, [], env => env
+  | m, (cv, M, rhss) :: rest, env =>
+    consBlockRecsT find? resolves p (m + 1) rest
+      ⟨.recInfo cv (p.majorIdxAt m) (p.rulePrefixAt m)
+        (tgtStoredRules find? resolves cv (p.majorIdxAt m) (p.rulePrefixAt m) M rhss)
+        :: env.consts⟩
+
+/-- **The projection table at every STRUCTURE-LIKE member** (one
+constructor, no index): the member's table at the tagged tower's
+projection offset `1`; nothing at any other member. -/
+def checkBlockTables (p : (BlockShape md)) :
+    List ((MemberShape md) × List ((ConstantVal md) × Nat) × List (List Level)) → (Env md) → m (Env md)
+  | [], env => pure env
+  | (ms, ctorsA, sortss) :: rest, env => do
+    let env' ←
+      (match ctorsA, sortss with
+       | [cA], [sorts] =>
+         if ms.nIdx == 0 then
+           checkStructProjTable ms.cvT.name cA.1.name p.lps p.nP cA.2 p.resSort
+             (structProjGuards cA.1.type p.nP cA.2 sorts) 1 cA.1 env
+         else pure env
+       | _, _ => pure env)
+    checkBlockTables p rest env'
+
+/-- **The install after the pass**: the
+index binders' sorts, the constructors consed,
+the recursor stage, the recursors consed at their majors, and the
+projection tables. -/
+def checkBlockTail (ops : CheckerOps md m) (block : List (ConstantInfo md))
+    (q : BlockPass md (Env md)) : m (Env md) := do
+  let p := q.p
+  let _isorts ← checkBlockIdxSorts ops q.env₁ p.toBlockShape (p.members.zip q.cvTas)
+  let env₂ := consBlockCtors p.nP q.ctorsAs q.env₁
+  let out ← checkBlockRec ops env₂ p (blockNestedBit p.toBlockShape q.kinds) q.params
+    q.tbl.toList q.rd q.cls block q.cvTas
+  let env₃ := consBlockRecsT env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out env₂
+  checkBlockTables p.toBlockShape
+    (p.members.zip (q.ctorsAs.zip q.sortsss)) env₃
+
+/-- **The call points of the Lean-faithfulness checks** (see the module
+docstring): each receives what is in hand where it runs, and either
+returns or throws. -/
+structure BlockGate (md : Mode) (m : Type → Type) where
+  /-- before the formers' stage, on the stream's records as declared -/
+  declared : List (ConstantInfo md) → BlockParts md → m Unit
+  /-- where the formers' capability records are set: the declared records
+  and the installer's `is_rec` verdict (`blockRawRec`) the formers are
+  installed at -/
+  rawRec : List (ConstantInfo md) → BlockParts md → Bool → m Unit
+  /-- after the pass, before the tail: the checker's operations (for the
+  reduction of the auxiliary-rewritten constructors), the stream's records
+  and the pass -/
+  pass : CheckerOps md m → List (ConstantInfo md) → BlockPass md (Env md) → m Unit
+  /-- after the tail: the stream's records, the pass and the environment
+  holding the installed block -/
+  installed : List (ConstantInfo md) → BlockPass md (Env md) → Env md → m Unit
+
+/-- **No Lean-faithfulness check**: every call point returns.  The
+installer's verdict is then the uniform route's alone. -/
+def BlockGate.none [Monad m] : BlockGate md m :=
+  ⟨fun _ _ => pure (), fun _ _ _ => pure (), fun _ _ _ => pure (), fun _ _ _ => pure ()⟩
+
+/-- Check and install an inductive block: the distinct
+names, the pass over the formers, the constructors and the classes at official's
+`is_rec` (`blockRawRec`), and the install after it; the Lean-faithfulness
+checks run at their call points (`BlockGate`). -/
+def checkBlock (gate : BlockGate md m) (ops : CheckerOps md m) (env : (Env md))
+    (block : List (ConstantInfo md)) (p₀ : (BlockParts md)) : m (Env md) := do
+  unless (p₀.allCtors.map (·.1.name)).Nodup ∧ p₀.memberNames.Nodup do
+    throw (.invalid "direct rec: duplicate constructor")
+  gate.declared block p₀
+  let isRec := blockRawRec p₀
+  gate.rawRec block p₀ isRec
+  let q ← checkBlockPass ops env p₀ isRec
+  gate.pass ops block q
+  let env' ← checkBlockTail ops block q
+  gate.installed block q env'
+  pure env'
+
+end Ix.Kernel
