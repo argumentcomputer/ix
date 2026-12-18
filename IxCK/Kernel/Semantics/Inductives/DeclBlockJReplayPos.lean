@@ -186,7 +186,7 @@ theorem nestContainer_found {C : Key md} {q : Nat × List (ConstantVal md × Nat
   · exact nomatch hq
 
 /-- The members' holes, replayed. -/
-theorem nestHoles_sim (hF : FindSim ctx.find? f') {holes : List (Expr md)}
+theorem nestHoles_simPos (hF : FindSim ctx.find? f') {holes : List (Expr md)}
     (h : nestHoles ctx = some holes) : nestHoles { ctx with find? := f' } = some holes := by
   unfold nestHoles at h ⊢
   refine mapM_option_congr h fun mm _ b hb => ?_
@@ -713,7 +713,7 @@ theorem blockNestCtx_found
   exact ⟨rfl, unwrapOr_ok hhs⟩
 
 /-- **The walk's context, replayed**: the same context with the other lookup. -/
-theorem blockNestCtx_replay (hF : FindSim find? f')
+theorem blockNestCtx_replayPos (hF : FindSim find? f')
     (h : blockNestCtx (m := CheckM md) p cvTas find? = .ok (ctx, holes)) :
     blockNestCtx (m := CheckM md) p cvTas f' = .ok ({ ctx with find? := f' }, holes) := by
   simp only [blockNestCtx, bind, Except.bind] at h ⊢
@@ -728,7 +728,7 @@ theorem blockNestCtx_replay (hF : FindSim find? f')
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   have hH : nestHoles (p.nestCtx pq.1 f') = some hs :=
-    nestHoles_sim (ctx := p.nestCtx pq.1 find?) hF (unwrapOr_ok hhs)
+    nestHoles_simPos (ctx := p.nestCtx pq.1 find?) hF (unwrapOr_ok hhs)
   rw [hH]
   rfl
 
@@ -749,7 +749,7 @@ theorem checkBlockPositivity_replay {find? : Key md → Option (ConstantInfo md)
   rename_i v hv
   obtain ⟨ctx, holes⟩ := v
   obtain ⟨hfind, hH⟩ := blockNestCtx_found hv
-  rw [blockNestCtx_replay hF hv]
+  rw [blockNestCtx_replayPos hF hv]
   dsimp only at h ⊢
   have hF' : FindSim ctx.find? f' := hfind ▸ hF
   have hN := nestHoles_found hH
