@@ -877,6 +877,24 @@ pub struct RecursorIndex(FxHashMap<Address, Vec<Address>>);
 
 #[cfg(not(target_arch = "riscv64"))]
 impl RecursorIndex {
+  /// The index of `source`, built on first use and kept in
+  /// `source.recursors` ([`RecursorCache`]) for every later scope
+  /// computation on the same environment. A cached index is rebuilt when
+  /// the number of constants has changed since it was built.
+  pub fn of(source: &IxonEnv) -> std::sync::Arc<Self> {
+    let n = source.consts.len();
+    let mut slot =
+      source.recursors.0.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some((len, index)) = slot.as_ref()
+      && *len == n
+    {
+      return index.clone();
+    }
+    let index = std::sync::Arc::new(Self::new(source));
+    *slot = Some((n, index.clone()));
+    index
+  }
+
   /// Index every safe recursor record of `source`. Decodes each `Recr` and
   /// `Muts` record once.
   pub fn new(source: &IxonEnv) -> Self {
@@ -893,6 +911,29 @@ impl RecursorIndex {
   /// `Recr` or a recursor `Muts` family each. Empty when none is indexed.
   pub fn recursors(&self, block: &Address) -> &[Address] {
     self.0.get(block).map_or(&[], Vec::as_slice)
+  }
+}
+
+/// An environment's [`RecursorIndex`], built once on demand
+/// ([`RecursorIndex::of`]) with the constant count it was built at. A clone
+/// starts empty, so a cloned environment never shares a stale index.
+#[cfg(not(target_arch = "riscv64"))]
+#[derive(Default)]
+pub struct RecursorCache(
+  std::sync::Mutex<Option<(usize, std::sync::Arc<RecursorIndex>)>>,
+);
+
+#[cfg(not(target_arch = "riscv64"))]
+impl Clone for RecursorCache {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
+#[cfg(not(target_arch = "riscv64"))]
+impl std::fmt::Debug for RecursorCache {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("RecursorCache")
   }
 }
 

@@ -221,11 +221,15 @@ fn inductive_with_recursor(
 
 /// `bfs_closure` follows references only, so it never reaches a recursor
 /// nothing names. `witness_scope` carries the recursor of every safe
-/// inductive block it reaches, then everything that recursor references,
-/// including the recursor of a block reached only through it. An unsafe
-/// block gains none.
+/// inductive block the claim installs, then everything that recursor
+/// references, including the recursor of a block reached only through it,
+/// and names each such block's recursor in a channel-7 recursor head. An
+/// unsafe block gains none, and so does a block reached only through an
+/// assumption.
 #[test]
-fn witness_scope_carries_every_safe_blocks_recursor() {
+fn witness_scope_carries_every_installed_blocks_recursor() {
+  use ixon::model_advice::{RECURSOR_HEAD_LEN, recursor_head};
+  use ixon::witness::{MODEL_CHANNEL, Payload, StreamKey, model_streams};
   let env = Env::new();
   let (inner_block, inner_projection, inner_recursor) =
     inductive_with_recursor(&env, false, 1, vec![]);
@@ -247,14 +251,57 @@ fn witness_scope_carries_every_safe_blocks_recursor() {
     assert!(!refs_only.contains(address));
   }
 
-  let scope = ixon::witness::witness_scope(&env, std::slice::from_ref(&main));
-  assert!(refs_only.is_subset(&scope));
+  let none = FxHashSet::default();
+  let scope =
+    ixon::witness::witness_scope(&env, std::slice::from_ref(&main), &none);
+  assert!(refs_only.is_subset(&scope.addrs));
   for address in
     [&recursor, &rec_dep, &inner_projection, &inner_block, &inner_recursor]
   {
-    assert!(scope.contains(address), "{} missing", address.hex());
+    assert!(scope.addrs.contains(address), "{} missing", address.hex());
   }
-  assert!(!scope.contains(&unsafe_recursor));
+  assert!(!scope.addrs.contains(&unsafe_recursor));
+  assert_eq!(scope.heads.get(&block), Some(&recursor));
+  assert_eq!(scope.heads.get(&inner_block), Some(&inner_recursor));
+  assert_eq!(scope.heads.len(), 2);
+
+  let streams = model_streams(&env.models, &scope);
+  assert_eq!(streams.len(), 2);
+  for stream in &streams {
+    assert_eq!(stream.channel, MODEL_CHANNEL);
+    let StreamKey::Address(key) = &stream.key else { panic!("key") };
+    let Payload::Bytes(bytes) = &stream.payload else { panic!("payload") };
+    let bytes = bytes.as_slice();
+    assert_eq!(bytes.len(), RECURSOR_HEAD_LEN);
+    assert_eq!(bytes, recursor_head(&scope.heads[key]).as_slice());
+  }
+
+  let assumed: FxHashSet<Address> = [projection.clone()].into_iter().collect();
+  let scope =
+    ixon::witness::witness_scope(&env, std::slice::from_ref(&main), &assumed);
+  assert!(scope.addrs.contains(&block));
+  for address in [&recursor, &rec_dep, &inner_block, &inner_recursor] {
+    assert!(!scope.addrs.contains(address), "{} present", address.hex());
+  }
+  assert!(scope.heads.is_empty());
+}
+
+/// The recursor index is built once per environment and reused until the
+/// environment gains a constant.
+#[test]
+fn recursor_index_is_cached_per_environment() {
+  use ixon::shard::RecursorIndex;
+  let env = Env::new();
+  let (block, _, recursor) = inductive_with_recursor(&env, false, 0, vec![]);
+  let first = RecursorIndex::of(&env);
+  assert!(std::sync::Arc::ptr_eq(&first, &RecursorIndex::of(&env)));
+  assert_eq!(first.recursors(&block), std::slice::from_ref(&recursor));
+  let (other, _, other_recursor) =
+    inductive_with_recursor(&env, false, 1, vec![]);
+  let rebuilt = RecursorIndex::of(&env);
+  assert!(!std::sync::Arc::ptr_eq(&first, &rebuilt));
+  assert_eq!(rebuilt.recursors(&other), std::slice::from_ref(&other_recursor));
+  assert!(RecursorIndex::of(&env.clone()).recursors(&other).len() == 1);
 }
 
 /// An in-memory prune carries a `Named.original` as provenance, but the

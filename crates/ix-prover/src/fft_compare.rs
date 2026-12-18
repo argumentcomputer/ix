@@ -1140,8 +1140,9 @@ fn build_shard_witness(
     }
     roots.extend(pre.user_axioms.iter().cloned());
   }
-  let scope = witness_scope(env, &roots);
-  streams.extend(scope_streams(env, &scope));
+  let assumed: FxHashSet<Address> = frontier.iter().cloned().collect();
+  let scope = witness_scope(env, &roots, &assumed);
+  streams.extend(scope_streams(env, &scope.addrs));
   streams.push(AdviceStream {
     channel: ROLE_CHANNEL,
     key: StreamKey::Address(binding_addr.clone()),
@@ -1758,8 +1759,12 @@ fn execute_drill_block(
   let block_hex = block.hex();
   let kind = describe_const_kind(env.env(), &raw);
   let label = names.label(&raw).unwrap_or_else(|| short_addr_hex(&raw));
-  let is_modeled =
-    env.env().models.payloads.get(block).is_some_and(|v| !v.is_empty());
+  let is_modeled = env
+    .env()
+    .models
+    .payloads
+    .get(block)
+    .is_some_and(|v| ixon::model_advice::carries_model(v));
   eprintln!(
     "[fft-compare] [drill s{shard_id}] START {label} ({}, {kind}, modeled={is_modeled}, owned={})",
     short_hex(&block_hex),

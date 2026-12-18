@@ -40,6 +40,7 @@ use ixon::{
   },
   expr::Expr,
   lazy::LazyConstant,
+  model_advice::carries_model,
   role_table::{Evidence, Role, RoleTable},
   shard_claim::check_block,
   univ::Univ,
@@ -2933,7 +2934,7 @@ impl FinalTrieLocator {
         let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
           let addr_modeled = |a: &Address| {
             env.models.records.contains_key(a)
-              || env.models.payloads.get(a).is_some_and(|v| !v.is_empty())
+              || env.models.payloads.get(a).is_some_and(|v| carries_model(v))
               || env.models.deps.get(a).is_some_and(|v| !v.is_empty())
           };
           if addr_modeled(&addr) {
@@ -3469,7 +3470,7 @@ fn proj_defn_target_of_def(
   };
   let blk = &ip.block;
   let is_modeled = env.models.deps.get(blk).is_some_and(|v| !v.is_empty())
-    || env.models.payloads.get(blk).is_some_and(|v| !v.is_empty());
+    || env.models.payloads.get(blk).is_some_and(|v| carries_model(v));
   if !is_modeled {
     return None;
   }
@@ -3808,7 +3809,7 @@ fn lookup_meta(
   want_full_edges: bool,
 ) -> Option<ClosureMeta> {
   let is_modeled_indc =
-    env.models.payloads.get(addr).is_some_and(|v| !v.is_empty())
+    env.models.payloads.get(addr).is_some_and(|v| carries_model(v))
       || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
   if let Some(lazy) = env.consts.get(addr) {
     return Some(extract_meta(
@@ -4059,7 +4060,7 @@ fn close_compiled_demanded_with_overlay(
               .models
               .payloads
               .get(&major_blk)
-              .is_some_and(|v| !v.is_empty());
+              .is_some_and(|v| carries_model(v));
           let target_set = if is_major_modeled {
             &mut model_roots
           } else {
@@ -4738,7 +4739,7 @@ pub fn expand_params_filter_with_roles(
       }
     }
     if let Some(payload) = env.models.payloads.get(&addr)
-      && !payload.is_empty()
+      && carries_model(payload)
     {
       is_modeled_blk = true;
       wit_buf.clear();
@@ -4889,7 +4890,7 @@ pub fn pure_verify_static_scope(
   let mut edges: Vec<Address> = Vec::new();
   let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   let mut ind_blocks: Vec<Address> = Vec::new();
-  let mut recursors: Option<ixon::shard::RecursorIndex> = None;
+  let mut recursors: Option<std::sync::Arc<ixon::shard::RecursorIndex>> = None;
   loop {
     while let Some(addr) = queue.pop() {
       let raw = *addr.as_bytes();
@@ -4901,7 +4902,7 @@ pub fn pure_verify_static_scope(
         }
       }
       if let Some(payload) = env.models.payloads.get(&addr)
-        && !payload.is_empty()
+        && carries_model(payload)
       {
         wit_buf.clear();
         collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
@@ -4973,7 +4974,7 @@ pub fn pure_verify_static_scope(
       break;
     }
     let index =
-      recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::new(env));
+      recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::of(env));
     for block in ind_blocks.drain(..) {
       for r in index.recursors(&block) {
         if consts.insert(*r.as_bytes()) {
@@ -5059,9 +5060,10 @@ fn collect_expr_used_refs_and_lits(
 /// `env.models` advice/witness targets are still walked in full (`closure_edges`),
 /// giving a sound upper bound on every constant/blob `PureVerify` can read while
 /// preventing assumed theorem proof-term cones from bloating `VerifyParams`,
-/// `p.index`, and `effective_scope` on deep shards. Every safe inductive block
-/// reached also brings its recursor records ([`ixon::shard::RecursorIndex`]),
-/// walked in the block's mode.
+/// `p.index`, and `effective_scope` on deep shards. Every owned safe inductive
+/// block also brings its recursor records ([`ixon::shard::RecursorIndex`]),
+/// walked in full: the shard's checker installs an owned block with them,
+/// while an assumed block is not installed here and gains none.
 pub fn pure_verify_shard_static_scope(
   env: &ixon::Env,
   roles: &RoleMaps,
@@ -5114,8 +5116,10 @@ pub fn pure_verify_shard_static_scope(
   let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   let mut ref_idxs: Vec<usize> = Vec::new();
   let mut rec_idxs: Vec<u64> = Vec::new();
-  let mut ind_blocks: Vec<(Address, bool)> = Vec::new();
-  let mut recursors: Option<ixon::shard::RecursorIndex> = None;
+  let owned_set: FxHashSet<[u8; 32]> =
+    owned.iter().map(|a| *a.as_bytes()).collect();
+  let mut ind_blocks: Vec<Address> = Vec::new();
+  let mut recursors: Option<std::sync::Arc<ixon::shard::RecursorIndex>> = None;
   loop {
     while let Some((addr, mut is_full)) = queue.pop() {
       let raw = *addr.as_bytes();
@@ -5142,7 +5146,7 @@ pub fn pure_verify_shard_static_scope(
         }
       }
       if let Some(payload) = env.models.payloads.get(&addr)
-        && !payload.is_empty()
+        && carries_model(payload)
       {
         if !is_full {
           full_walk.insert(raw);
@@ -5209,8 +5213,8 @@ pub fn pure_verify_shard_static_scope(
       let Some(c) = constant else {
         continue;
       };
-      if ixon::shard::is_safe_inductive_block(&c) {
-        ind_blocks.push((addr.clone(), is_full));
+      if owned_set.contains(&raw) && ixon::shard::is_safe_inductive_block(&c) {
+        ind_blocks.push(addr.clone());
       }
 
       if is_full {
@@ -5299,7 +5303,7 @@ pub fn pure_verify_shard_static_scope(
           let block_raw = *dp.block.as_bytes();
           consts.insert(block_raw);
           let block_modeled =
-            env.models.payloads.get(&dp.block).is_some_and(|p| !p.is_empty())
+            env.models.payloads.get(&dp.block).is_some_and(|p| carries_model(p))
               || env.models.deps.get(&dp.block).is_some_and(|d| !d.is_empty());
           if block_modeled {
             enqueue(
@@ -5494,12 +5498,12 @@ pub fn pure_verify_shard_static_scope(
       break;
     }
     let index =
-      recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::new(env));
-    for (block, block_full) in ind_blocks.drain(..) {
+      recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::of(env));
+    for block in ind_blocks.drain(..) {
       for r in index.recursors(&block) {
         enqueue(
           r.clone(),
-          block_full,
+          true,
           &mut consts,
           &mut visited_assumed,
           &mut full_walk,
@@ -8002,8 +8006,10 @@ mod tests {
   }
 
   /// Both static scopes carry the recursor of every safe inductive block
-  /// they reach, which nothing references, and what that recursor
-  /// references; an unsafe block's recursor stays out.
+  /// the claim installs, which nothing references, and what that recursor
+  /// references; an unsafe block's recursor stays out. The shard scope
+  /// installs only owned blocks: a block it reaches without owning it is
+  /// assumed and gains no recursor.
   #[test]
   fn pure_verify_static_scopes_carry_safe_block_recursors() {
     use ixon::constant::{Axiom, indc_proj_constant};
@@ -8031,7 +8037,7 @@ mod tests {
         })]));
       ind.univs.push(Univ::zero());
       let block = store(ind);
-      let projection = store(indc_proj_constant(0, block));
+      let projection = store(indc_proj_constant(0, block.clone()));
       let mut rec = Constant::new(ConstantInfo::Recr(Recursor {
         k: false,
         is_unsafe,
@@ -8049,11 +8055,11 @@ mod tests {
       rec.refs.push(projection.clone());
       rec.refs.extend(extra);
       rec.univs.push(Univ::zero());
-      (projection, store(rec))
+      (block, projection, store(rec))
     };
-    let (projection, recursor) =
+    let (block, projection, recursor) =
       block_with_recursor(false, vec![rec_dep.clone()]);
-    let (unsafe_projection, unsafe_recursor) =
+    let (unsafe_block, unsafe_projection, unsafe_recursor) =
       block_with_recursor(true, vec![]);
     let root = store(Constant::with_tables(
       ConstantInfo::Axio(Axiom {
@@ -8065,20 +8071,25 @@ mod tests {
         )),
       }),
       vec![],
-      vec![projection, unsafe_projection],
+      vec![projection.clone(), unsafe_projection.clone()],
       vec![Univ::zero()],
     ));
 
     let roles = RoleMaps::default();
     let (full, _) =
       pure_verify_static_scope(&env, &roles, std::slice::from_ref(&root));
-    let (shard, _) =
-      pure_verify_shard_static_scope(&env, &roles, std::slice::from_ref(&root));
+    let owned =
+      [root.clone(), block, projection, unsafe_block, unsafe_projection];
+    let (shard, _) = pure_verify_shard_static_scope(&env, &roles, &owned);
     for consts in [&full, &shard] {
       assert!(consts.contains(recursor.as_bytes()));
       assert!(consts.contains(rec_dep.as_bytes()));
       assert!(!consts.contains(unsafe_recursor.as_bytes()));
     }
+    let (assumed_block, _) =
+      pure_verify_shard_static_scope(&env, &roles, std::slice::from_ref(&root));
+    assert!(!assumed_block.contains(recursor.as_bytes()));
+    assert!(!assumed_block.contains(rec_dep.as_bytes()));
   }
 
   #[test]

@@ -76,7 +76,7 @@ use std::fmt;
 use ix_common::address::Address;
 use ix_common::env::ReducibilityHints;
 use ix_common::prim_addrs::PrimAddrs;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::assumption_tree::AssumptionTree;
 use crate::env::Env;
@@ -297,6 +297,8 @@ struct Statement<'a> {
   claim: Claim,
   roots: Cow<'a, [Address]>,
   trees: Vec<AssumptionTree>,
+  /// The claim's assumption leaves.
+  assumed: FxHashSet<Address>,
 }
 
 impl<'a> Statement<'a> {
@@ -321,6 +323,7 @@ impl<'a> Statement<'a> {
       },
       roots: Cow::Borrowed(std::slice::from_ref(target)),
       trees: Vec::new(),
+      assumed: FxHashSet::default(),
     }
   }
 
@@ -333,6 +336,7 @@ impl<'a> Statement<'a> {
       claim: Claim::Binding { spec: spec_digest(), binding },
       roots: Cow::Borrowed(&[]),
       trees: Vec::new(),
+      assumed: FxHashSet::default(),
     })
   }
 
@@ -368,7 +372,8 @@ impl<'a> Statement<'a> {
     }
     let mut trees = vec![subject];
     trees.extend(assumptions);
-    Ok(Self { claim, roots: Cow::Owned(claimable), trees })
+    let assumed = frontier.into_iter().collect();
+    Ok(Self { claim, roots: Cow::Owned(claimable), trees, assumed })
   }
 
   fn into_witness(self, env: &Env) -> Result<ClaimWitness, WitnessError> {
@@ -401,8 +406,8 @@ impl<'a> Statement<'a> {
       }
       roots.extend(ClaimContext::user_axioms(env));
     }
-    let scope = witness_scope(env, &roots);
-    streams.extend(scope_streams(env, &scope));
+    let scope = witness_scope(env, &roots, &self.assumed);
+    streams.extend(scope_streams(env, &scope.addrs));
     streams.push(AdviceStream {
       channel: ROLE_CHANNEL,
       key: StreamKey::Address(binding.address.clone()),
@@ -474,52 +479,113 @@ pub fn binding_roots(env: &Env) -> Vec<Address> {
 /// literal constructors, ...), and definitional equality may unfold their
 /// bodies, whose references are reachable from nowhere else.
 ///
-/// Every safe inductive block in the scope brings its recursor records and
-/// their closure ([`add_recursors`]): IxVM installs an inductive block only
-/// with its recursors, and no edge leads from a block to them.
-pub fn witness_scope(env: &Env, roots: &[Address]) -> FxHashSet<Address> {
+/// Every inductive block the claim's checker installs brings its recursor
+/// records and their closure, and names its recursor block on channel 7
+/// ([`add_recursors`]): IxVM installs an inductive block only with its
+/// recursors, and no edge leads from a block to them. `assumed` holds the
+/// claim's assumption leaves; a block reached only through them is not
+/// installed and gains nothing.
+pub fn witness_scope(
+  env: &Env,
+  roots: &[Address],
+  assumed: &FxHashSet<Address>,
+) -> WitnessScope {
   let mut all_roots = roots.to_vec();
   all_roots.extend(
     primitive_addresses().into_iter().filter(|a| env.consts.contains_key(a)),
   );
   all_roots.extend(binding_roots(env));
-  #[cfg_attr(target_arch = "riscv64", allow(unused_mut))]
-  let mut scope = if env.models.is_empty() {
+  let addrs = if env.models.is_empty() {
     env.bfs_closure(&all_roots)
   } else {
     model_closure(env, &all_roots)
   };
+  #[cfg_attr(target_arch = "riscv64", allow(unused_mut))]
+  let mut scope = WitnessScope { addrs, heads: FxHashMap::default() };
   #[cfg(not(target_arch = "riscv64"))]
-  add_recursors(env, &mut scope);
+  add_recursors(env, &mut scope, all_roots, assumed);
+  #[cfg(target_arch = "riscv64")]
+  let _ = assumed;
   scope
 }
 
-/// Extend `scope` with the recursor records of every safe inductive block it
-/// holds ([`crate::shard::RecursorIndex`]), closed again under the edges of
-/// [`model_closure`], until every block reached that way carries its
-/// recursors too. Unsafe blocks gain none: IxVM refuses them. The index is
-/// built only when the scope holds a safe inductive block.
+/// A witness's byte scope ([`witness_scope`]) with the recursor block each
+/// installed inductive block names on channel 7.
+#[derive(Debug, Default, Clone)]
+pub struct WitnessScope {
+  /// Every address whose constant, hint, blob or model payload ships.
+  pub addrs: FxHashSet<Address>,
+  /// Per installed inductive block without a model payload
+  /// ([`crate::model_advice::carries_model`]), the recursor record its
+  /// channel-7 recursor head names ([`crate::model_advice::recursor_head`]).
+  pub heads: FxHashMap<Address, Address>,
+}
+
+/// Extend `scope` for the blocks the claim's checker installs: the safe
+/// inductive blocks reached from `roots` without passing through an address
+/// of `assumed` ([`installed_walk`]). Each brings every recursor record of
+/// [`crate::shard::RecursorIndex`] that eliminates it, walked into
+/// `scope.addrs` with the edges of [`model_closure`]; what a recursor reaches
+/// outside `assumed` is installed in turn, to a fixed point. Each such block
+/// without a model payload also gets a recursor head naming its first
+/// recursor record. Unsafe blocks gain none: IxVM refuses them.
 #[cfg(not(target_arch = "riscv64"))]
-fn add_recursors(env: &Env, scope: &mut FxHashSet<Address>) {
+fn add_recursors(
+  env: &Env,
+  scope: &mut WitnessScope,
+  roots: Vec<Address>,
+  assumed: &FxHashSet<Address>,
+) {
+  use crate::model_advice::carries_model;
   use crate::shard::{RecursorIndex, is_safe_inductive_block_at};
-  let mut index: Option<RecursorIndex> = None;
-  let mut fresh: Vec<Address> = scope.iter().cloned().collect();
+  let mut index: Option<std::sync::Arc<RecursorIndex>> = None;
+  // With no assumption every address of the scope is installed, and the
+  // scope walk itself reports what each round adds.
+  let mut installed: Option<FxHashSet<Address>> = None;
+  let mut fresh: Vec<Address> = if assumed.is_empty() {
+    scope.addrs.iter().cloned().collect()
+  } else {
+    let set = installed.insert(FxHashSet::default());
+    installed_walk(env, set, roots, assumed)
+  };
   loop {
-    let mut queue: Vec<Address> = Vec::new();
+    let mut recursors: Vec<Address> = Vec::new();
     for addr in &fresh {
       if !is_safe_inductive_block_at(env, addr) {
         continue;
       }
-      let index = index.get_or_insert_with(|| RecursorIndex::new(env));
-      queue.extend(
-        index.recursors(addr).iter().filter(|r| !scope.contains(*r)).cloned(),
-      );
+      let index = index.get_or_insert_with(|| RecursorIndex::of(env));
+      let owners = index.recursors(addr);
+      if let Some(first) = owners.first()
+        && !env.models.payloads.get(addr).is_some_and(|p| carries_model(p))
+      {
+        scope.heads.insert(addr.clone(), first.clone());
+      }
+      recursors.extend(owners.iter().cloned());
     }
-    if queue.is_empty() {
+    if recursors.is_empty() {
       return;
     }
-    fresh = model_walk(env, scope, queue);
+    let unseen: Vec<Address> =
+      recursors.iter().filter(|r| !scope.addrs.contains(*r)).cloned().collect();
+    let added = model_walk(env, &mut scope.addrs, unseen);
+    fresh = match installed.as_mut() {
+      None => added,
+      Some(set) => installed_walk(env, set, recursors, assumed),
+    };
   }
+}
+
+/// [`model_walk`] that neither enters nor expands an address of `assumed`:
+/// what the claim's checker installs rather than takes as an assumption.
+#[cfg(not(target_arch = "riscv64"))]
+fn installed_walk(
+  env: &Env,
+  installed: &mut FxHashSet<Address>,
+  queue: Vec<Address>,
+  assumed: &FxHashSet<Address>,
+) -> Vec<Address> {
+  walk(env, installed, queue, Some(assumed))
 }
 
 /// [`Env::bfs_closure`] that also follows each modeled block's advice
@@ -536,12 +602,23 @@ fn model_closure(env: &Env, roots: &[Address]) -> FxHashSet<Address> {
 fn model_walk(
   env: &Env,
   closure: &mut FxHashSet<Address>,
+  queue: Vec<Address>,
+) -> Vec<Address> {
+  walk(env, closure, queue, None)
+}
+
+/// [`model_walk`], never entering an address of `skip`.
+fn walk(
+  env: &Env,
+  closure: &mut FxHashSet<Address>,
   mut queue: Vec<Address>,
+  skip: Option<&FxHashSet<Address>>,
 ) -> Vec<Address> {
   let models = &env.models;
   let mut added: Vec<Address> = Vec::new();
   while let Some(addr) = queue.pop() {
-    if !closure.insert(addr.clone()) {
+    if skip.is_some_and(|s| s.contains(&addr)) || !closure.insert(addr.clone())
+    {
       continue;
     }
     added.push(addr.clone());
@@ -610,21 +687,34 @@ pub fn scope_streams(
   streams
 }
 
-/// Channel 7 streams: the payload of every inductive block in `scope`
-/// that has one, in address order.
+/// Channel 7 streams, in address order: every model payload of a block in
+/// `scope.addrs`, and a recursor head ([`crate::model_advice::recursor_head`])
+/// for every block of `scope.heads`, which takes the place of the block's
+/// empty payload.
 pub fn model_streams(
   models: &ModelAdvice,
-  scope: &FxHashSet<Address>,
+  scope: &WitnessScope,
 ) -> Vec<AdviceStream> {
-  let mut blocks: Vec<&Address> =
-    scope.iter().filter(|a| models.payloads.contains_key(*a)).collect();
+  let mut blocks: Vec<&Address> = scope
+    .addrs
+    .iter()
+    .filter(|a| {
+      models.payloads.contains_key(*a) || scope.heads.contains_key(*a)
+    })
+    .collect();
   blocks.sort_unstable();
   blocks
     .into_iter()
-    .map(|addr| AdviceStream {
-      channel: MODEL_CHANNEL,
-      key: StreamKey::Address(addr.clone()),
-      payload: Payload::Bytes(BytesSource::from(models.payloads[addr].clone())),
+    .map(|addr| {
+      let payload = match scope.heads.get(addr) {
+        Some(rec_block) => crate::model_advice::recursor_head(rec_block),
+        None => models.payloads[addr].clone(),
+      };
+      AdviceStream {
+        channel: MODEL_CHANNEL,
+        key: StreamKey::Address(addr.clone()),
+        payload: Payload::Bytes(BytesSource::from(payload)),
+      }
     })
     .collect()
 }
@@ -966,5 +1056,49 @@ mod tests {
     .unwrap();
     assert!(w.streams.iter().any(|s| s.channel == CONSTANT_CHANNEL
       && s.key == StreamKey::Address(wrapper.clone())));
+  }
+
+  /// A block of `scope.heads` streams its recursor head in place of an empty
+  /// payload; a model payload streams unchanged, and only the shape of a
+  /// head reads as carrying no model.
+  #[test]
+  fn model_streams_carry_heads_and_model_payloads() {
+    use crate::model_advice::{carries_model, is_recursor_head, recursor_head};
+    let modeled = Address::hash(b"modeled");
+    let headed = Address::hash(b"headed");
+    let bare = Address::hash(b"bare");
+    let rec_block = Address::hash(b"rec-block");
+    let model = [recursor_head(&rec_block), vec![1, 0xaa]].concat();
+    let models = ModelAdvice {
+      payloads: [
+        (modeled.clone(), model.clone()),
+        (headed.clone(), Vec::new()),
+        (bare.clone(), Vec::new()),
+      ]
+      .into_iter()
+      .collect(),
+      ..ModelAdvice::default()
+    };
+    let scope = WitnessScope {
+      addrs: [modeled.clone(), headed.clone(), bare.clone()]
+        .into_iter()
+        .collect(),
+      heads: [(headed.clone(), rec_block.clone())].into_iter().collect(),
+    };
+    let streams = model_streams(&models, &scope);
+    let payload = |addr: &Address| {
+      streams.iter().find_map(|s| match (&s.key, &s.payload) {
+        (StreamKey::Address(k), Payload::Bytes(b)) if k == addr => {
+          Some(b.as_slice().to_vec())
+        },
+        _ => None,
+      })
+    };
+    assert_eq!(payload(&modeled), Some(model.clone()));
+    assert_eq!(payload(&headed), Some(recursor_head(&rec_block)));
+    assert_eq!(payload(&bare), Some(Vec::new()));
+    assert!(carries_model(&model) && !is_recursor_head(&model));
+    assert!(!carries_model(&recursor_head(&rec_block)));
+    assert!(!carries_model(&[]));
   }
 }
