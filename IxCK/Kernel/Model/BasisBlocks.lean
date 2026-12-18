@@ -2,6 +2,8 @@ module
 
 public import IxCK.Kernel.Model.Levels
 public import IxCK.Kernel.Semantics.BasisRules
+public import IxCK.Kernel.Model.BasisLfp
+public import IxCK.Kernel.Model.Cover
 /- `Ix.Kernel.PropWhen` seals its representation on purpose (the
 `Std.HashMap` pattern, task #194): the datum's module is `public` but not
 `@[expose]`d, so a `cases`-then-`rfl` proof cannot see the reduct.
@@ -583,13 +585,15 @@ theorem extendPUnitRec (mp : EnvModelM V μ env)
     · exact punitRecLaw (m := mp.base2) m₂ hP hU hac φ
     · exact nomatch hr'
 
-/-- **The `PUnit` block, installed at the P tier.**  `BasisStepPB`'s
-`punitK` branch — the two lanes in lockstep, exactly as
-`declBasisPB_emptyK`. -/
-theorem declBasisPB_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
+/-- **The `PUnit` block, installed at the P tier, with its lfp record**:
+the carrier keeps the input's recorded blocks through the three conses
+and records the block's clause (`punitLfp`) at its constructor's cons,
+where the clause reads the constructor's leaf. -/
+theorem declBasisPL_punitK {env₂ : Env md} (mp : EnvModelL V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.punitK.declsA env₂) :
-    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ := by
+    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.punitK.declsA
     = [punitA, punitUnitA, punitRecA] from rfl] at h
   obtain ⟨h1, h2, h3, hnil⟩ := h
@@ -604,7 +608,8 @@ theorem declBasisPB_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨_, mp1, hac1⟩ := extendPUnit mp hf1  hwf1
+  obtain ⟨_, h1'⟩ := extendPUnit mp.toEnvModelM hf1 hwf1
+  obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 h1'
   have hP1 : (⟨punitA :: env.consts⟩ : Env md).find? punitName
       = some punitA := by
     rw [Ix.Kernel.Env.find?_cons]; exact if_pos rfl
@@ -626,13 +631,61 @@ theorem declBasisPB_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
         = Expr.const punitName [.param uN] from rfl,
       Expr.constsResolve, hf]
     rfl
-  obtain ⟨_, mp2, hac2⟩ := extendPUnitUnit mp1 hP1 hf2  hwf2
+  obtain ⟨_, h2'⟩ := extendPUnitUnit mp1.toEnvModelM hP1 hf2 hwf2
+  obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1) (ex := [punitName])
+    (ex' := [punitName]) hf2 (fun _ h => h) (fun _ _ h => nomatch h) h2'
+    (hhead := hhead_ctor (c₀ := punitUnitA) rfl rfl rfl (Or.inl List.mem_cons_self))
   have hP2 : (⟨punitUnitA :: punitA :: env.consts⟩ : Env md).find?
       punitName = some punitA := by
     rw [Ix.Kernel.Env.find?_cons, if_neg (by (cases md <;> decide))]; exact hP1
   have hU2 : (⟨punitUnitA :: punitA :: env.consts⟩ : Env md).find?
       punitUnitName = some punitUnitA := by
     rw [Ix.Kernel.Env.find?_cons]; exact if_pos rfl
+  have hPl : ∀ ψ, mp2.base2.acval punitName ψ = .const .punit [ψ uN] := fun _ =>
+    acval_basis_pinned (m := mp2.base2) hP2 (by (cases md <;> decide)) rfl
+  have hUl : ∀ ψ, mp2.base2.acval punitUnitName ψ = .const .punitUnit [ψ uN] := fun _ =>
+    acval_basis_pinned (m := mp2.base2) hU2 (by (cases md <;> decide)) rfl
+  -- the block's clause, recorded at its constructor's cons (the clause's
+  -- `ctor` field reads the constructor's leaf)
+  let mp2' := mp2.addLfp (punitLfp punitName punitUnitName uN)
+    (punitLfp_clause (fun ψ _ => by rw [hPl ψ]; rfl) (fun ψ _ => by rw [hUl ψ]; rfl))
+    (lfp0_stored_of ⟨_, _, hP2⟩ fun j hj => by
+      obtain rfl : j = 0 := by omega
+      exact ⟨_, _, _, hU2⟩)
+    (lfp0_reads hP2 fun _ => by
+      show denoteMeta _ _ _ 0 (.sort _) = _; rw [denoteMeta_sort]; rfl)
+    (lfp0_ctorReads hP2 (fun _ => ⟨_, by
+      show denoteMeta _ _ _ 0 (.sort _) = _; rw [denoteMeta_sort]⟩) fun j hj => by
+      obtain rfl : j = 0 := by omega
+      refine ⟨punitUnitA.toConstantVal, 0, by rw [hU2]; rfl, rfl,
+        ⟨punitA.toConstantVal, _, hP2, rfl⟩, .fvar 0 (.sort .zero),
+        by (cases md <;> decide), by (cases md <;> decide),
+        fun ψ => ⟨rfl, [], ?_, rfl⟩⟩
+      show denoteMeta _ _ _ 1 (.fvar 0 (.sort .zero)) = _
+      rw [denoteMeta_fvar]; rfl)
+  have hc2' : LfpCover mp [] → LfpCover mp2' [] := fun h0 =>
+    (hc2 (hc1 h0)).addLfp_to _ _ _ _ _ (nodup_one _) rfl
+      (lfpAll_one (n := punitName) (c := punitA) rfl rfl hP2
+        (fun _ _ h => by injection h with _ h; subst h; rfl))
+      (lfpOwn_one (T := punitName) (cs := [(punitUnitA.toConstantVal, 0, 0)]) rfl rfl hP2
+        (by
+          show List.filterMap (ctorLook (Ix.Kernel.Env.find?
+            ⟨punitUnitA :: punitA :: env.consts⟩) punitName) [punitUnitA.name] = _
+          simp only [List.filterMap_cons, List.filterMap_nil, ctorLook]
+          rw [show (⟨punitUnitA :: punitA :: env.consts⟩ : Env md).find? punitUnitA.name
+            = some punitUnitA from hU2, Option.bind_some,
+            ctorEntry_self (c₀ := punitUnitA) (T := punitName) rfl rfl rfl]
+          rfl)
+        ⟨0, [(punitUnitA.toConstantVal, 0)], rfl, rfl, fun j hj => by
+          obtain rfl : j = 0 := by simp at hj; omega
+          exact Ix.Kernel.Env.find?_cons_self punitUnitA _⟩
+        (fun _ h => by simp [nestPick] at h) (by (cases md <;> decide))
+        (fun nP' L h j hj => by
+          simp only [nestPick, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain rfl : j = 0 := by simp at hj; omega
+          exact ⟨_, [], rfl, fun _ => rfl⟩))
+      (filter_not_mem_self _)
   have hf3 : (⟨punitUnitA :: punitA :: env.consts⟩ : Env md).find?
       punitRecA.name = none := Option.isNone_iff_eq_none.mp h3
   have hfP : (⟨punitRecA :: punitUnitA :: punitA :: env.consts⟩
@@ -686,8 +739,20 @@ theorem declBasisPB_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
           simp only [Expr.constsResolve, hfP, hfU, Option.isSome_some,
             Bool.and_self]
       · exact nomatch hr'
-  obtain ⟨_, mp3, hac3⟩ := extendPUnitRec mp2 hP2 hU2 hf3  hwf3
-  exact ⟨mp3, ((((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2).plain hac3 hf3)⟩
+  obtain ⟨_, h3'⟩ := extendPUnitRec mp2'.toEnvModelM hP2 hU2 hf3 hwf3
+  obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2') (ex := []) (ex' := []) hf3
+    (fun _ h => h) (fun _ _ h => nomatch h) h3'
+  exact ⟨mp3, (((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2).plain
+    hac3 hf3, hc3 ∘ hc2'⟩
+
+/-- **The `PUnit` block, installed at the P tier.**  `BasisStepPB`'s
+`punitK` branch. -/
+theorem declBasisPB_punitK {env₂ : Env md} (mp : EnvModelM V μ env)
+    (h : Ix.Kernel.Semantics.BasisInstallRun env
+      Ix.Kernel.BasisKind.punitK.declsA env₂) :
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
+  (declBasisPL_punitK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+
 
 end PUnit
 
@@ -1904,12 +1969,15 @@ theorem extendNatRec (mp : EnvModelM V μ env)
       · exact natRecSuccLaw (m := mp.base2) m₂ hN hZ hS hac φ
       · exact nomatch hr''
 
-/-- **The `Nat` block, installed at the P tier.**  `BasisStepPB`'s
-`natK` branch. -/
-theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
+/-- **The `Nat` block, installed at the P tier, with its lfp record**:
+the carrier keeps the input's recorded blocks through the four conses
+and records the block's clause (`natLfp`) at its last constructor's cons,
+where the clause reads both constructors' leaves. -/
+theorem declBasisPL_natK {env₁ : Env md} (mp : EnvModelL V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.natK.declsA env₁) :
-    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ := by
+    ∃ mp₂ : EnvModelL V μ env₁, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.natK.declsA
     = [natA, natZeroA, natSuccA, natRecA] from rfl] at h
   obtain ⟨h1, h2, h3, h4, hnil⟩ := h
@@ -1926,10 +1994,11 @@ theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
   have hf2 : (⟨natA :: env.consts⟩ : Env md).find? natZeroA.name = none :=
     Option.isNone_iff_eq_none.mp h2
-  obtain ⟨_, mp1, hac1⟩ := extendNat mp hf1
+  obtain ⟨_, h1'⟩ := extendNat mp.toEnvModelM hf1
     (by simp [Ix.Kernel.natLitSupported, Ix.Kernel.natZeroOk,
       show (⟨natA :: env.consts⟩ : Env md).find? natZeroName = none
         from hf2]) hwf1
+  obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 h1'
   have hN1 : (⟨natA :: env.consts⟩ : Env md).find? natName
       = some natA := by
     rw [Ix.Kernel.Env.find?_cons]; exact if_pos rfl
@@ -1950,10 +2019,13 @@ theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
     simp [Expr.constsResolve, hf]
   have hf3 : (⟨natZeroA :: natA :: env.consts⟩ : Env md).find?
       natSuccA.name = none := Option.isNone_iff_eq_none.mp h3
-  obtain ⟨_, mp2, hac2⟩ := extendNatZero mp1 hN1 hf2
+  obtain ⟨_, h2'⟩ := extendNatZero mp1.toEnvModelM hN1 hf2
     (by simp [Ix.Kernel.natLitSupported, Ix.Kernel.natSuccOk,
       show (⟨natZeroA :: natA :: env.consts⟩ : Env md).find? natSuccName
         = none from hf3]) hwf2
+  obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1) (ex := [natName])
+    (ex' := [natName]) hf2 (fun _ h => h) (fun _ _ h => nomatch h) h2'
+    (hhead := hhead_ctor (c₀ := natZeroA) rfl rfl rfl (Or.inl List.mem_cons_self))
   have hN2 : (⟨natZeroA :: natA :: env.consts⟩ : Env md).find? natName
       = some natA := by
     rw [Ix.Kernel.Env.find?_cons, if_neg (by (cases md <;> decide))]; exact hN1
@@ -1976,7 +2048,10 @@ theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
       = Expr.forallE (.const natName [])
         (.const natName []) { pw := .never } from rfl]
     simp [Expr.constsResolve, hf]
-  obtain ⟨_, mp3, hac3⟩ := extendNatSucc mp2 hN2 hZ2 hf3  hwf3
+  obtain ⟨_, h3'⟩ := extendNatSucc mp2.toEnvModelM hN2 hZ2 hf3 hwf3
+  obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2) (ex := [natName])
+    (ex' := [natName]) hf3 (fun _ h => h) (fun _ _ h => nomatch h) h3'
+    (hhead := hhead_ctor (c₀ := natSuccA) rfl rfl rfl (Or.inl List.mem_cons_self))
   have hN3 : (⟨natSuccA :: natZeroA :: natA :: env.consts⟩
       : Env md).find? natName = some natA := by
     rw [Ix.Kernel.Env.find?_cons, if_neg (by (cases md <;> decide))]; exact hN2
@@ -1986,6 +2061,73 @@ theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
   have hS3 : (⟨natSuccA :: natZeroA :: natA :: env.consts⟩
       : Env md).find? natSuccName = some natSuccA := by
     rw [Ix.Kernel.Env.find?_cons]; exact if_pos rfl
+  have hNl : ∀ ψ, mp3.base2.acval natName ψ = .const .nat [] := fun _ =>
+    acval_basis_pinned (m := mp3.base2) hN3 (by (cases md <;> decide)) rfl
+  have hZl : ∀ ψ, mp3.base2.acval natZeroName ψ = .const .natZero [] := fun _ =>
+    acval_basis_pinned (m := mp3.base2) hZ3 (by (cases md <;> decide)) rfl
+  have hSl : ∀ ψ, mp3.base2.acval natSuccName ψ = .const .natSucc [] := fun _ =>
+    acval_basis_pinned (m := mp3.base2) hS3 (by (cases md <;> decide)) rfl
+  -- the block's clause, recorded at its last constructor's cons (the
+  -- clause's `ctor` field reads both constructors' leaves)
+  let mp3' := mp3.addLfp (natLfp natName natZeroName natSuccName)
+    (natLfp_clause (fun ψ _ => by rw [hNl ψ]; rfl)
+      (fun ψ _ => by rw [hZl ψ]; simp [interp_const, bval, natzero])
+      (fun ψ _ => by rw [hSl ψ]; rfl))
+    (lfp0_stored_of ⟨_, _, hN3⟩ fun j hj => by
+      rcases (show j = 0 ∨ j = 1 by omega) with rfl | rfl
+      · exact ⟨_, _, _, hZ3⟩
+      · exact ⟨_, _, _, hS3⟩)
+    (lfp0_reads hN3 fun _ => by
+      show denoteMeta _ _ _ 0 (.sort _) = _; rw [denoteMeta_sort]; rfl)
+    (lfp0_ctorReads hN3 (fun _ => ⟨_, by
+      show denoteMeta _ _ _ 0 (.sort _) = _; rw [denoteMeta_sort]⟩) fun j hj => by
+      rcases (show j = 0 ∨ j = 1 by omega) with rfl | rfl
+      · refine ⟨natZeroA.toConstantVal, 0, hZ3, rfl,
+          ⟨natA.toConstantVal, _, hN3, rfl⟩, .fvar 0 (.sort .zero),
+          by (cases md <;> decide), by (cases md <;> decide),
+          fun ψ => ⟨rfl, [], ?_, rfl⟩⟩
+        show denoteMeta _ _ _ 1 (.fvar 0 (.sort .zero)) = _
+        rw [denoteMeta_fvar]; rfl
+      · refine ⟨natSuccA.toConstantVal, 1, hS3, rfl,
+          ⟨natA.toConstantVal, _, hN3, rfl⟩,
+          .forallE (.fvar 0 (.sort .zero)) (.fvar 0 (.sort .zero)) { pw := .never },
+          by (cases md <;> decide), by (cases md <;> decide),
+          fun ψ => ⟨rfl, [(0, pwBit ψ .never, .bvar 0)], ?_, rfl⟩⟩
+        show denoteMeta _ _ _ 1 (.forallE (.fvar 0 (.sort .zero)) (.fvar 0 (.sort .zero))
+          { pw := .never }) = _
+        simp [denoteMeta_forallE, Ix.Kernel.Expr.instantiate1, denoteMeta_fvar, mkPisAV])
+  have hc3' : LfpCover mp [] → LfpCover mp3' [] := fun h0 =>
+    (hc3 (hc2 (hc1 h0))).addLfp_to (natLfp natName natZeroName natSuccName) _ _ _ _
+      (nodup_one _) rfl
+      (lfpAll_one (n := natName) (c := natA) rfl rfl hN3
+        (fun _ _ h => by injection h with _ h; subst h; rfl))
+      (lfpOwn_one (T := natName)
+        (cs := [(natZeroA.toConstantVal, 0, 0), (natSuccA.toConstantVal, 0, 1)]) rfl rfl hN3
+        (by
+          show List.filterMap (ctorLook (Ix.Kernel.Env.find?
+            ⟨natSuccA :: natZeroA :: natA :: env.consts⟩) natName)
+            [natZeroA.name, natSuccA.name] = _
+          simp only [List.filterMap_cons, List.filterMap_nil, ctorLook]
+          rw [show (⟨natSuccA :: natZeroA :: natA :: env.consts⟩ : Env md).find?
+              natZeroA.name = some natZeroA from hZ3,
+            show (⟨natSuccA :: natZeroA :: natA :: env.consts⟩ : Env md).find?
+              natSuccA.name = some natSuccA from hS3, Option.bind_some, Option.bind_some,
+            ctorEntry_self (c₀ := natZeroA) (T := natName) rfl rfl rfl,
+            ctorEntry_self (c₀ := natSuccA) (T := natName) rfl rfl rfl]
+          rfl)
+        ⟨0, [(natZeroA.toConstantVal, 0), (natSuccA.toConstantVal, 1)], rfl, rfl,
+          fun j hj => by
+            rcases (show j = 0 ∨ j = 1 by simp at hj; omega) with rfl | rfl
+            · exact hZ3
+            · exact hS3⟩
+        (fun _ h => by simp [nestPick] at h) (by (cases md <;> decide))
+        (fun nP' L h j hj => by
+          simp only [nestPick, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          rcases (show j = 0 ∨ j = 1 by simp at hj; omega) with rfl | rfl
+          · exact ⟨_, [], rfl, fun _ => rfl⟩
+          · exact ⟨_, [], rfl, fun _ => rfl⟩))
+      (filter_not_mem_self _)
   have hf4 : (⟨natSuccA :: natZeroA :: natA :: env.consts⟩
       : Env md).find? natRecA.name = none :=
     Option.isNone_iff_eq_none.mp h4
@@ -2054,8 +2196,20 @@ theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
             simp only [natRecSuccRule, Expr.constsResolve, hfN, hfZ,
               hfS, hfR, Option.isSome_some, Bool.and_self]
         · exact nomatch hr''
-  obtain ⟨_, mp4, hac4⟩ := extendNatRec mp3 hN3 hZ3 hS3 hf4  hwf4
-  exact ⟨mp4, (((((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2).plain hac3 hf3).plain hac4 hf4)⟩
+  obtain ⟨_, h4'⟩ := extendNatRec mp3'.toEnvModelM hN3 hZ3 hS3 hf4 hwf4
+  obtain ⟨mp4, hac4, hc4⟩ := coverA_cons (mp := mp3') (ex := []) (ex' := []) hf4
+    (fun _ h => h) (fun _ _ h => nomatch h) h4'
+  exact ⟨mp4, ((((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2).plain
+    hac3 hf3).plain hac4 hf4, hc4 ∘ hc3'⟩
+
+/-- **The `Nat` block, installed at the P tier.**  `BasisStepPB`'s
+`natK` branch. -/
+theorem declBasisPB_natK {env₁ : Env md} (mp : EnvModelM V μ env)
+    (h : Ix.Kernel.Semantics.BasisInstallRun env
+      Ix.Kernel.BasisKind.natK.declsA env₁) :
+    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ :=
+  (declBasisPL_natK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+
 
 end Nat
 

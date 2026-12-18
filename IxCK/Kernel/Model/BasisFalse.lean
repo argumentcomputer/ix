@@ -199,11 +199,12 @@ two lanes in lockstep: each cons runs the v1 install first (for the
 it.  `BasisInstallRun` is a right-nested `∧` chain, so the walk is an
 `obtain` and two steps — there is no fold to invert. -/
 
-/-- **The `False` block, installed at the P tier.**  `BasisStepPB`'s
-`falseK` branch. -/
-theorem declBasisPB_falseK {env₂ : Env md} (mp : EnvModelM V μ env)
+/-- **The `False` block, installed at the P tier, with its lfp record**:
+`declBasisPL_emptyK`'s at level `0`. -/
+theorem declBasisPL_falseK {env₂ : Env md} (mp : EnvModelL V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env Ix.Kernel.BasisKind.falseK.declsA env₂) :
-    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ := by
+    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.falseK.declsA = [falseA, falseRecA] from rfl]
     at h
   obtain ⟨h1, h2, hnil⟩ := h
@@ -218,10 +219,28 @@ theorem declBasisPB_falseK {env₂ : Env md} (mp : EnvModelM V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨_, mp1, hac1⟩ := extendFalse mp hf1 hwf1
+  obtain ⟨_, h1'⟩ := extendFalse mp.toEnvModelM hf1 hwf1
+  obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 h1'
   have hE : (⟨falseA :: env.consts⟩ : Env md).find? falseName
       = some falseA := by
     rw [Ix.Kernel.Env.find?_cons]; exact if_pos rfl
+  have hEl : ∀ ψ, mp1.base2.acval falseName ψ = .const .empty [0] := fun _ =>
+    acval_basis_pinned (m := mp1.base2) hE (by (cases md <;> decide)) rfl
+  -- the block's clause, recorded at its former's cons
+  let mp1' := mp1.addLfp (emptyLfp falseName 0)
+    (emptyLfp_clause 0 fun ψ _ => by rw [hEl ψ]; rfl) lfp0_stored
+    (lfp0_reads hE fun _ => by
+      show denoteMeta _ _ _ 0 (.sort _) = _; rw [denoteMeta_sort]; rfl)
+    (lfp0_ctorReads hE (fun _ => ⟨_, by
+      show denoteMeta _ _ _ 0 (.sort _) = _; rw [denoteMeta_sort]⟩)
+      fun j hj => absurd hj (Nat.not_lt_zero j))
+  have hc1' : LfpCover mp [] → LfpCover mp1' [] := fun h0 =>
+    (hc1 h0).addLfp_to _ _ _ _ _ (nodup_one _) rfl
+      (lfpAll_one (n := falseName) (c := falseA) rfl rfl hE
+        (fun _ _ h => by injection h with _ h; subst h; rfl))
+      (lfpOwn_former0 (c₀ := falseA) rfl rfl rfl rfl rfl (by (cases md <;> decide))
+        fun _ => rfl)
+      (filter_not_mem_self _)
   have hf2 : (⟨falseA :: env.consts⟩ : Env md).find? falseRecA.name
       = none := Option.isNone_iff_eq_none.mp h2
   have hwf2 : EnvWF ⟨falseRecA :: falseA :: env.consts⟩ := by
@@ -252,7 +271,19 @@ theorem declBasisPB_falseK {env₂ : Env md} (mp : EnvModelM V μ env)
       exact hE
     rw [hf]
     simp
-  obtain ⟨_, mp2, hac2⟩ := extendFalseRec mp1 hE hf2 hwf2
-  exact ⟨mp2, (((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2)⟩
+  obtain ⟨_, h2'⟩ := extendFalseRec mp1'.toEnvModelM hE hf2 hwf2
+  obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1') (ex := []) (ex' := []) hf2
+    (fun _ h => h) (fun _ _ h => nomatch h) h2'
+  exact ⟨mp2, ((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2,
+    hc2 ∘ hc1'⟩
+
+/-- **The `False` block, installed at the P tier.**  `BasisStepPB`'s
+`falseK` branch. -/
+theorem declBasisPB_falseK {env₂ : Env md} (mp : EnvModelM V μ env)
+    (h : Ix.Kernel.Semantics.BasisInstallRun env Ix.Kernel.BasisKind.falseK.declsA env₂) :
+    ∃ mp₂ : EnvModelM V μ env₂, ModelExt mp mp₂ :=
+  (declBasisPL_falseK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
+
+
 
 end Ix.Kernel.Model

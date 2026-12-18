@@ -1225,13 +1225,16 @@ theorem extendEqRec (mp : EnvModelM V μ env)
     · exact eqRecLaw (m := mp.base2) m₂ hE hR hEv hRv hac φ
     · exact nomatch hr'
 
-/-- **The `Eq` block, installed at the P tier.**  `BasisStepPB`'s
-`eqK` branch — the block whose chain reads its own earlier leaves, and
-so the one that consumes the install's exposed `acval`. -/
-theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
+/-- **The `Eq` block, installed at the P tier, with its lfp record** —
+the block whose chain reads its own earlier leaves, and so the one that
+consumes the install's exposed `acval`. The carrier keeps the input's
+recorded blocks through the three conses and records the block's hand
+clause (`eqLfp`) at its constructor's cons. -/
+theorem declBasisPL_eqK {env₁ : Env md} (mp : EnvModelL V μ env)
     (h : Ix.Kernel.Semantics.BasisInstallRun env
       Ix.Kernel.BasisKind.eqK.declsA env₁) :
-    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ := by
+    ∃ mp₂ : EnvModelL V μ env₁, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
   rw [show Ix.Kernel.BasisKind.eqK.declsA = [eqA, eqReflA, eqRecA]
     from rfl] at h
   obtain ⟨h1, h2, h3, hnil⟩ := h
@@ -1245,7 +1248,7 @@ theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
         | (refine Ix.Kernel.IndCapsWF.of_caps ?_ ?_ <;> intro h <;>
             first | exact absurd h (by decide) | rfl)
         | exact fun _ _ heq => ConstantInfo.noConfusion rfl (heq_of_eq heq))⟩
-  obtain ⟨mp1, hac1⟩ := extendEq mp hf1 hwf1
+  obtain ⟨mp1, hac1, hc1⟩ := coverA_pend (ex := []) hf1 (extendEq mp.toEnvModelM hf1 hwf1)
   have hEv1 : ∀ ψ : LevelParam → Nat, mp1.base2.acval eqName ψ
       = eqValAV ψ := by
     intro ψ
@@ -1274,7 +1277,9 @@ theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
               { pw := .ifAllZero [] })
             { pw := .ifAllZero [] } from rfl]
     simp [Expr.constsResolve, hf]
-  obtain ⟨mp2, hac2⟩ := extendEqRefl mp1 hE1 hEv1 hf2 hwf2
+  obtain ⟨mp2, hac2, hc2⟩ := coverA_cons (mp := mp1) (ex := [eqName]) (ex' := [eqName]) hf2
+    (fun _ h => h) (fun _ _ h => nomatch h) (extendEqRefl mp1.toEnvModelM hE1 hEv1 hf2 hwf2)
+    (hhead := hhead_ctor (c₀ := eqReflA) rfl rfl rfl (Or.inl List.mem_cons_self))
   have hE2 : (⟨eqReflA :: eqA :: env.consts⟩ : Env md).find? eqName
       = some eqA := by
     rw [Ix.Kernel.Env.find?_cons, if_neg (by (cases md <;> decide))]; exact hE1
@@ -1290,6 +1295,86 @@ theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
       = eqReflValAV ψ := by
     intro ψ
     rw [hac2, show eqReflName = eqReflA.name from rfl, acvalWith_self]
+  -- the block's clause, recorded at its constructor's cons (the hand
+  -- clause `eqLfp`)
+  let mp2' := mp2.addLfp (eqLfp eqName eqReflName fun ψ => ψ uN)
+    (eqLfp_clause
+      (fun ψ ρ A a b hA ha hb => by
+        rw [hEv2]; exact eqValAV_app₃ ψ ρ A a b hA ha hb)
+      (fun ψ ρ => by rw [hRv2]; exact eqReflValAV_interp ψ ρ))
+    (eqLfp_stored ⟨_, _, hE2⟩ ⟨_, _, _, hR2⟩)
+    (eqLfp_reads hE2 fun ψ => by
+      simp [eqA, denoteMeta_forallE, denoteMeta_sort,
+        denoteMeta_fvar, Expr.instantiate1, pwBit_never, Level.eval, uN])
+    ⟨rfl, fun c hc j hj => by
+      obtain rfl : c = 0 := Nat.lt_one_iff.mp hc
+      obtain rfl : j = 0 := Nat.lt_one_iff.mp hj
+      refine ⟨eqReflA.toConstantVal, 2, 0, hR2, rfl,
+        fun mm hmm => ⟨eqA.toConstantVal, _, by
+          obtain rfl : mm = 0 := Nat.lt_one_iff.mp hmm
+          exact hE2, rfl⟩,
+        -- `Eq.refl`'s parameter binders read as `Eq`'s parameters
+        (fun ψ dsC bodyC hrd hle ρ hsat => by
+          match dsC, hle with
+          | d0 :: d1 :: rest, _ =>
+            rw [show (eqReflA (md := md)).toConstantVal.type
+                = Expr.forallE (.sort (.param uN))
+                    (Expr.forallE (.bvar 0)
+                      (.app (.app (.app (.const eqName [.param uN]) (.bvar 1))
+                        (.bvar 0)) (.bvar 0))
+                      { pw := .ifAllZero [] })
+                    { pw := .ifAllZero [] } from rfl] at hrd
+            obtain ⟨ta, ba, hta, hba, he⟩ := denoteMeta_forallE_inv hrd
+            obtain ⟨tb, bb, htb, -, he'⟩ := denoteMeta_forallE_inv hba
+            simp only [mkPisAV] at he
+            injection he with _ _ h0 h1
+            rw [← h1] at he'
+            injection he' with _ _ h2 _
+            rw [denoteMeta_sort] at hta
+            simp only [Ix.Kernel.Expr.instantiate1, if_true] at htb
+            rw [denoteMeta_fvar] at htb
+            obtain rfl := Option.some.inj hta
+            obtain rfl := Option.some.inj htb
+            simp only [List.take_succ_cons, List.take_zero, List.map_cons, List.map_nil, h0, h2]
+            exact hsat),
+        .app (.fvar 2 (.sort .zero)) (.fvar 1 (.sort .zero)),
+        (by (cases md <;> decide) : Ix.Kernel.nestCanonCrest [eqName] [.param uN] 2
+          (eqReflA (md := md)).toConstantVal.type
+          = some (.app (.fvar 2 (.sort .zero)) (.fvar 1 (.sort .zero)))),
+        (by (cases md <;> decide) : Expr.nestOcc [eqName] 0 0
+          (.app (.fvar 2 (.sort .zero)) (.fvar 1 (.sort .zero)) : Expr md) = false),
+        fun ψ => ⟨rfl, rfl, [], [.pi 0 (pwBit ψ .never) (.bvar 1) (.sort 0)], ?_, rfl, rfl,
+          fun mm hmm => by
+            obtain rfl : mm = 0 := Nat.lt_one_iff.mp hmm
+            refine ⟨eqA.toConstantVal, _, .forallE (.fvar 0 (.sort .zero)) (.sort .zero)
+              { pw := .never }, hE2, rfl, ?_⟩
+            simp [denoteMeta_forallE, denoteMeta_sort, denoteMeta_fvar, Expr.instantiate1,
+              Level.eval],
+          trivial⟩⟩
+      simp [denoteMeta_app, denoteMeta_fvar, mkPisAV, eqLfp]⟩
+  have hc2' : LfpCover mp [] → LfpCover mp2' [] := fun h0 =>
+    (hc2 (hc1 h0)).addLfp_to (eqLfp eqName eqReflName fun ψ => ψ uN) _ _ _ _ (nodup_one _) rfl
+      (lfpAll_one (n := eqName) (c := eqA) rfl rfl hE2
+        (fun _ _ h => by injection h with _ h; subst h; rfl))
+      (lfpOwn_one (T := eqName) (cs := [(eqReflA.toConstantVal, 2, 0)]) rfl rfl hE2
+        (by
+          show List.filterMap (ctorLook (Ix.Kernel.Env.find?
+            ⟨eqReflA :: eqA :: env.consts⟩) eqName) [eqReflA.name] = _
+          simp only [List.filterMap_cons, List.filterMap_nil, ctorLook]
+          rw [show (⟨eqReflA :: eqA :: env.consts⟩ : Env md).find? eqReflA.name
+            = some eqReflA from hR2, Option.bind_some,
+            ctorEntry_self (c₀ := eqReflA) (T := eqName) rfl rfl rfl]
+          rfl)
+        ⟨2, [(eqReflA.toConstantVal, 0)], rfl, rfl, fun j hj => by
+          obtain rfl : j = 0 := by simp at hj; omega
+          exact hR2⟩
+        (fun _ h => by simp [nestPick] at h) (by (cases md <;> decide))
+        (fun nP' L h j hj => by
+          simp only [nestPick, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain rfl : j = 0 := by simp at hj; omega
+          exact ⟨_, [.bvar 1, .bvar 0, .bvar 0], rfl, fun _ => rfl⟩))
+      (filter_not_mem_self _)
   have hf3 : (⟨eqReflA :: eqA :: env.consts⟩ : Env md).find?
       eqRecA.name = none := Option.isNone_iff_eq_none.mp h3
   have hwf3 : EnvWF ⟨eqRecA :: eqReflA :: eqA :: env.consts⟩ := by
@@ -1344,8 +1429,19 @@ theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
           simp [Expr.constsResolve, eqRecRule, hfE, hfR], rfl,
           fun lvls pins heqf => nomatch heqf⟩
       · exact nomatch hr'
-  obtain ⟨mp3, hac3⟩ := extendEqRec mp2 hE2 hR2 hEv2 hRv2 hf3 hwf3
-  exact ⟨mp3, ((((ModelExt.refl (mp₁ := mp)).plain hac1 hf1).plain hac2 hf2).plain hac3 hf3)⟩
+  obtain ⟨mp3, hac3, hc3⟩ := coverA_cons (mp := mp2') (ex := []) (ex' := []) hf3
+    (fun _ h => h) (fun _ _ h => nomatch h)
+    (extendEqRec mp2'.toEnvModelM hE2 hR2 hEv2 hRv2 hf3 hwf3)
+  exact ⟨mp3, (((ModelExt.refl (mp₁ := mp.toEnvModelM)).plain hac1 hf1).plain hac2 hf2).plain
+    hac3 hf3, hc3 ∘ hc2'⟩
+
+/-- **The `Eq` block, installed at the P tier.**  `BasisStepPB`'s
+`eqK` branch. -/
+theorem declBasisPB_eqK {env₁ : Env md} (mp : EnvModelM V μ env)
+    (h : Ix.Kernel.Semantics.BasisInstallRun env
+      Ix.Kernel.BasisKind.eqK.declsA env₁) :
+    ∃ mp₂ : EnvModelM V μ env₁, ModelExt mp mp₂ :=
+  (declBasisPL_eqK (EnvModelL.ofM mp) h).elim fun mp₂ h' => ⟨mp₂.toEnvModelM, h'.1⟩
 
 end Eq
 

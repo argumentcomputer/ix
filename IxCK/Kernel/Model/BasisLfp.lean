@@ -18,8 +18,9 @@ clause for them by hand, once, at their pinned leaves:
 | `Empty` | `1` | `bval .empty = ∅` | `∅` (no constructor) | `∅` |
 | `False` | `0` | `bval .empty = ∅` | `∅` | `∅` |
 | `Nat` | `1` | `bval .nat = ω` | `{∅} ∪ {vsucc m ∣ m ∈ S}` (inside `ω`) | `ω` |
+| `PUnit.{u}` | `u` | `bval .punit = {pt}` | `{pt}` (one field-less constructor) | `{pt}` |
 
-All three are one component, unparameterized and unindexed, so they
+All four are one component, unparameterized and unindexed, so they
 share one datum shape (`lfp0`) and one clause theorem (`lfp0_clause`);
 each type contributes its fibre function `F`, the carrier `C`, and
 `C`'s LEASTNESS among the `F`-closed sets (for `Nat` that is `ω`'s own
@@ -33,8 +34,13 @@ its clause is `eqLfp_clause`, stated at the environment holding
 recursor check (official installs it as a builtin; no recursor is
 checked against it and no nested occurrence goes through it).
 
-The clauses read nothing of the formers' `IndCaps`: `LfpReads`,
-`LfpStored` and `LfpCtorReads` quantify over the stored `caps`.
+Each basis install records its block's clause on the carrier it
+builds (`declBasisPL_*`, `Model/Basis{Empty,False,Blocks,Eq}.lean`): a
+block without constructors at its former's cons, any other block at its
+last constructor's cons, where the clause's `ctor` field reads the
+constructors' leaves. The record's coverage premise (`LfpCover.addLfp`)
+needs the former's stored `all` to be the block's one name, which the
+basis pins (`Basis/*.lean`) store as Lean's `InductiveVal` does.
 -/
 
 namespace Ix.Kernel.Model
@@ -392,6 +398,42 @@ theorem natLfp_clause {acval : Key md → (LevelParam → Nat) → AnnotTerm} {n
           fun _ _ => Or.inl h⟩
       · exact ⟨unitSet, fun _ => m, Subset.refl _, fun _ _ => hm,
           fun _ h' => Or.inr ⟨hj, m, hfs, h' pt pt_mem_unitSet⟩⟩)
+
+/-! ## `PUnit`: one field-less constructor, at every level -/
+
+/-- The pinned `PUnit.{lv}`'s datum (sort level `lv`), its constructor
+`cn`: the fibre is the unit set whatever the family's fibre, and the
+constructor injects to the point. -/
+@[expose] noncomputable def punitLfp (nm cn : Key md) (lv : LevelParam) : LfpDatum md V :=
+  lfp0 nm (fun ψ => ψ lv) (fun _ => unitSet) (fun _ _ => pt) 1 (fun _ => cn) (fun _ => [])
+
+/-- **The pinned `PUnit`'s clause**: the unit set is the least fixed
+point of the constant operator, at every level (`Prop` included, where
+it is the true truth value), and the constructor's leaf is the point. -/
+theorem punitLfp_clause {acval : Key md → (LevelParam → Nat) → AnnotTerm} {nm cn : Key md}
+    {lv : LevelParam}
+    (hleaf : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V), interp V ρ (acval nm ψ) = unitSet)
+    (hunit : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V), interp V ρ (acval cn ψ) = pt) :
+    LfpClause acval (punitLfp (V := V) nm cn lv) :=
+  lfp0_clause (C := fun _ => unitSet) (fits := fun _ j fs => j = 0 ∧ fs = [])
+    (fun _ _ _ => Subset.refl _)
+    (fun ψ _ _ => unitSet_mem_univ (ψ lv))
+    (fun _ x => ⟨fun h => ⟨0, [], ⟨rfl, rfl⟩, mem_unitSet_iff.mp h⟩,
+      fun ⟨_, _, _, h⟩ => mem_unitSet_iff.mpr h⟩)
+    (fun ψ => unitSet_mem_univ (ψ lv)) (fun _ => Subset.refl _)
+    (fun _ _ _ hS => hS) hleaf
+    (fun _ _ j fs => ⟨fun ⟨hj, hfs⟩ => ⟨by omega, spineFit_nil_iff.mpr hfs⟩,
+      fun ⟨hj, hsp⟩ => ⟨by omega, spineFit_nil_iff.mp hsp⟩⟩)
+    (fun _ _ _ _ => rfl)
+    (fun _ _ _ _ _ _ _ _ hl hl' _ => ⟨by omega, by
+      rw [List.eq_nil_of_length_eq_zero hl, List.eq_nil_of_length_eq_zero hl']⟩)
+    (fun _ _ ψ ρ fs hsp => by
+      rw [spineFit_nil_iff.mp hsp]
+      exact hunit ψ ρ)
+    (fun _ _ _ _ _ _ _ => trivial)
+    (fun ψ => ⟨empty, fun _ => empty_mem_univ (ψ lv), fun _ _ _ h =>
+      ⟨empty, fun _ => empty, empty_subset _, fun b hb => absurd hb (not_mem_empty b),
+        fun _ _ => h⟩⟩)
 
 /-! ## `Eq`: two parameters, one index, one field-less constructor
 
