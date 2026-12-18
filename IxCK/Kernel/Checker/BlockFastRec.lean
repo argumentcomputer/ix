@@ -21,15 +21,27 @@ variable {md : Mode}
 
 /-! ## Telescopes -/
 
+/-- The Π-telescope over `body` from the binder at variable `i + j` on: that binder's domain with
+the variables `i, …, i+j-1` closed, and the body with all the telescope's variables closed, each
+in one `abstractRangeFO` pass. -/
+def closePisFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
+  | j, [], body => abstractRangeFO body i j 0
+  | j, (dom, bm) :: bs, body =>
+    .forallE (abstractRangeFO dom i j 0) (closePisFromFO i (j + 1) bs body) bm
+
 /-- First-order `closeTelescope`. -/
-def closeTelescopeFO : List (Expr md × BinderMeta) → Nat → Expr md → Expr md
-  | [], _, body => body
-  | (dom, bm) :: bs, i, body => .forallE dom (abstract1FO (closeTelescopeFO bs (i + 1) body) i 0) bm
+def closeTelescopeFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
+  closePisFromFO i 0 bs body
+
+/-- `closePisFromFO` with λ binders. -/
+def closeLamsFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
+  | j, [], body => abstractRangeFO body i j 0
+  | j, (dom, bm) :: bs, body =>
+    .lam (abstractRangeFO dom i j 0) (closeLamsFromFO i (j + 1) bs body) bm
 
 /-- First-order `closeLams`. -/
-def closeLamsFO : List (Expr md × BinderMeta) → Nat → Expr md → Expr md
-  | [], _, body => body
-  | (dom, bm) :: bs, i, body => .lam dom (abstract1FO (closeLamsFO bs (i + 1) body) i 0) bm
+def closeLamsFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
+  closeLamsFromFO i 0 bs body
 
 /-- First-order `targetPiDomsWith`. -/
 def targetPiDomsWithFO : List (Expr md) → Expr md → Option (List (Expr md))

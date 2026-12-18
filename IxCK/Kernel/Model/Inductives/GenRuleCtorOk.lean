@@ -155,7 +155,7 @@ stores for a generated recursor (`tgtRulesR` at the constructors'
 environment `envC`) satisfies `RuleCtorOk` there, given the generated
 stage's context and the installer's recursor stage (whose guard makes
 every stored rule fire). -/
-theorem genRuleCtorOk {F : Nat} {block : List (ConstantInfo md)} {envC envI : Env md}
+theorem genRuleCtorOk {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {block : List (ConstantInfo md)} {envC envI : Env md}
     {pp : BlockParts md} {cvTasR : List (ConstantVal md)}
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × TargetMajor md × List (Expr md))}
@@ -163,11 +163,11 @@ theorem genRuleCtorOk {F : Nat} {block : List (ConstantInfo md)} {envC envI : En
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     {nested : Bool} {params : List (Expr md)} {tbl : List (NestCtorNf md)} {rd : ClassRead md}
     {Ms : List (TargetMajor md)}
-    (hRec : Ix.Kernel.checkBlockRec (Ix.Kernel.fueledOps μ F) envC pp nested params tbl rd Ms
+    (hRec : Ix.Kernel.checkBlockRec ops envC pp nested params tbl rd Ms
       block cvTasR = .ok out) :
     ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (Ix.Kernel.tgtRs out)[j]? = some r →

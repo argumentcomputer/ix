@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.BlockFastPos
 public import IxCK.Kernel.Checker.BlockFastRec
+public import IxCK.Kernel.Verify.AbstractRange
 
 public section
 
@@ -30,19 +31,88 @@ local macro "osplit" : tactic =>
 
 /-! ## Telescopes -/
 
+/-- Peeling the bottom variable off a bulk abstraction: the range from one variable higher, then
+`abstract1` of the bottom variable at the cursor past the range. -/
+theorem abstract1_abstractRange_bot :
+    ∀ (e : Expr md) (i k c : Nat),
+      (e.abstractRange (i + 1) k c).abstract1 i (c + k) = e.abstractRange i (k + 1) c := by
+  intro e
+  induction e with
+  | fvar idx ty _ih =>
+    intro i k c
+    by_cases hin : i + 1 ≤ idx ∧ idx < i + 1 + k
+    · have hin1 : i ≤ idx ∧ idx < i + (k + 1) := by omega
+      simp only [Expr.abstractRange, if_pos hin, if_pos hin1, Expr.abstract1]
+      congr 1
+      omega
+    · by_cases hbot : idx = i
+      · subst hbot
+        have hout : ¬ (idx + 1 ≤ idx ∧ idx < idx + 1 + k) := by omega
+        have hin1 : idx ≤ idx ∧ idx < idx + (k + 1) := by omega
+        simp only [Expr.abstractRange, if_neg hout, if_pos hin1, Expr.abstract1, if_true]
+        congr 1
+        omega
+      · have hout1 : ¬ (i ≤ idx ∧ idx < i + (k + 1)) := by omega
+        simp only [Expr.abstractRange, if_neg hin, if_neg hout1, Expr.abstract1, if_neg hbot]
+  | lam ty body m iht ihb =>
+    intro i k c
+    simp only [Expr.abstractRange, Expr.abstract1, iht, ← ihb, Nat.add_right_comm c 1 k]
+  | forallE ty body m iht ihb =>
+    intro i k c
+    simp only [Expr.abstractRange, Expr.abstract1, iht, ← ihb, Nat.add_right_comm c 1 k]
+  | letE ty v body m iht ihv ihb =>
+    intro i k c
+    simp only [Expr.abstractRange, Expr.abstract1, iht, ihv, ← ihb, Nat.add_right_comm c 1 k]
+  | _ =>
+    intro i k c
+    simp_all [Expr.abstractRange, Expr.abstract1]
+
+theorem abstract1_closePisFromFO (i : Nat) :
+    ∀ (bs : List (Expr md × BinderMeta)) (j : Nat) (B : Expr md),
+      (closePisFromFO (i + 1) j bs B).abstract1 i j = closePisFromFO i (j + 1) bs B
+  | [], j, B => by
+    have := abstract1_abstractRange_bot B i j 0
+    simp only [Nat.zero_add] at this
+    simp only [closePisFromFO, abstractRangeFO_eq, this]
+  | (dom, bm) :: bs, j, B => by
+    have := abstract1_abstractRange_bot dom i j 0
+    simp only [Nat.zero_add] at this
+    simp only [closePisFromFO, Expr.abstract1, abstractRangeFO_eq, this,
+      abstract1_closePisFromFO i bs (j + 1) B]
+
+theorem abstract1_closeLamsFromFO (i : Nat) :
+    ∀ (bs : List (Expr md × BinderMeta)) (j : Nat) (B : Expr md),
+      (closeLamsFromFO (i + 1) j bs B).abstract1 i j = closeLamsFromFO i (j + 1) bs B
+  | [], j, B => by
+    have := abstract1_abstractRange_bot B i j 0
+    simp only [Nat.zero_add] at this
+    simp only [closeLamsFromFO, abstractRangeFO_eq, this]
+  | (dom, bm) :: bs, j, B => by
+    have := abstract1_abstractRange_bot dom i j 0
+    simp only [Nat.zero_add] at this
+    simp only [closeLamsFromFO, Expr.abstract1, abstractRangeFO_eq, this,
+      abstract1_closeLamsFromFO i bs (j + 1) B]
+
 theorem closeTelescopeFO_eq :
     ∀ (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md),
       closeTelescopeFO bs i body = closeTelescope bs i body
-  | [], _, _ => rfl
+  | [], i, body => by
+    simp only [closeTelescopeFO, closePisFromFO, abstractRangeFO_eq, abstractRange_zero,
+      closeTelescope]
   | (dom, bm) :: bs, i, body => by
-    rw [closeTelescopeFO, closeTelescope, closeTelescopeFO_eq bs (i + 1) body, abstract1FO_eq]
+    rw [closeTelescope, ← closeTelescopeFO_eq bs (i + 1) body]
+    simp only [closeTelescopeFO, closePisFromFO, abstractRangeFO_eq, abstractRange_zero,
+      abstract1_closePisFromFO]
 
 theorem closeLamsFO_eq :
     ∀ (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md),
       closeLamsFO bs i body = closeLams bs i body
-  | [], _, _ => rfl
+  | [], i, body => by
+    simp only [closeLamsFO, closeLamsFromFO, abstractRangeFO_eq, abstractRange_zero, closeLams]
   | (dom, bm) :: bs, i, body => by
-    rw [closeLamsFO, closeLams, closeLamsFO_eq bs (i + 1) body, abstract1FO_eq]
+    rw [closeLams, ← closeLamsFO_eq bs (i + 1) body]
+    simp only [closeLamsFO, closeLamsFromFO, abstractRangeFO_eq, abstractRange_zero,
+      abstract1_closeLamsFromFO]
 
 theorem targetPiDomsWithFO_eq :
     ∀ (xs : List (Expr md)) (e : Expr md), targetPiDomsWithFO xs e = targetPiDomsWith xs e
