@@ -423,12 +423,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       (q.members.getD m default).nIdx = 0 →
       envI.find? (projTableName (q.memberNames.getD m default)) = none)
     -- the input's coverage (the walk's container case reads the containers' clauses)
-    (hcovIn : LfpCover mpL [])
-    -- a structure-like member's recorded sort has the block's zero test
-    (hsortZ : ∀ (m : Nat) (cA : ConstantVal md × Nat), m < q.k →
-      ctorsAs.getD m [] = [cA] → q.nIdxs.getD m 0 = 0 →
-      (Level.isEquiv (q.memberSorts.getD m .zero) .zero == some true)
-        = (Level.isEquiv q.resSort .zero == some true)) :
+    (hcovIn : LfpCover mpL []) :
     ∃ (pk : Nat → BlockMemberPick md) (uOf : Nat → (LevelParam → Nat) → Nat)
       (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm))
       (mpI : EnvModelM V μ envI),
@@ -1686,7 +1681,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       have hnI' : q.nIdxs.getD m 0 = 0 := hnI
       obtain ⟨bs, hst⟩ := hF.stripOf m cvTb hcv
       rw [hnI', Nat.add_zero] at hst
-      refine ⟨⟨bs, ?_⟩, fun φ => ?_, hsortZ m cA hm hcs hnI'⟩
+      refine ⟨⟨bs, ?_⟩, fun φ => ?_, by rw [hF.sMem m hm]; exact hF.sZero m⟩
       · show cvTb.type.stripPis q.nP = some (bs, .sort (q.memberSorts.getD m .zero))
         rw [hF.sMem m hm]; exact hst
       · show (q.memberSorts.getD m .zero).eval φ = q.resSort.eval φ
