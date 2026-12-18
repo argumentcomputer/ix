@@ -713,6 +713,9 @@ is 8). A claim's scope is two bytes: the object format's version
 | 0xE | 15–18 (`E8 07`–`E8 0A`) | reserved: frontend `.ixc`, `.ixes`, `.ixprof` and host-admission tags (this tree's files of those kinds use ASCII magic) |
 | 0xE | 19 (`E8 0B`) | frontend elaboration claim (Lean-only; refused by Rust `crates/ixon`) |
 | 0xE | 20 (`E8 0C`) | reserved: frontend `.ixs` header |
+| 0xE | 21 (`E8 0D`) | `DynamicLinkStatement` (Tier 1 Shape 17 output; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
+| 0xE | 22 (`E8 0E`) | `EvalAssumption` leaf preimage (Tier 2 Merkle leaf; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
+| 0xE | 23 (`E8 0F`) | `LinkedCircuitEntry` leaf preimage (Mode 3a Merkle leaf; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
 | 0xF | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
 | 0xF | 6 (`F6`) | **retired** (resource proof): refused |
 | 0xF | 8 (`F8 00`) | IxCC compile proof (Lean-only; refused by Rust `crates/ixon`) |
@@ -725,6 +728,7 @@ is 8). A claim's scope is two bytes: the object format's version
 | validator | 7 | IxCC compile-v2 (`compile` claim, Lean-only; reserved/refused by Rust) |
 | validator | 8 | reserved: erased-lean-v2-modes (claims about modes): refused until a validator for it exists |
 | validator | 9 | reserved: IxCC compile-v3 (future compile-claim version): refused |
+| validator | 10–17 | dynamic circuit linking validators (`erased-lean-v2-{,binding-}{eval-assumed,linked,eval-discharged,eval-mode2-partial}`; see `Ix/DynamicLink/Codec.lean:12-23`, strictly refused by `Ix.Claim.de`) |
 
 `E9` is not a tag value: under TagN `E9` opens a two-byte header. -/
 

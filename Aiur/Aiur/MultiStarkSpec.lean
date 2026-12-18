@@ -7,17 +7,20 @@ import Mathlib.Tactic.Ring
 /-!
 # Formal Multi-STARK Lowering Specification & `lookup_groups::retune` LogUp Equivalence
 
-This module formalizes the Rust `.ixa` → `multi-stark` lowering layer
+This module defines a Lean specification modeled on the Rust `.ixa` → `multi-stark` lowering layer
 (`crates/aiur/src/trace/stark.rs`, `grouping.rs`, `tables.rs`, `rom.rs`, and
-`lookup_groups.rs`) and proves:
+`lookup_groups.rs`) — tied to Rust lowering (`crates/aiur/src/trace/stark/*`) only by
+summary/shape parity tests (`crates/aiur/src/trace/stark/tests/spec_parity.rs`), not a formal
+proof (off the soundness path for Lean-derived pinned keys) — and proves:
 
 1. **Executable Reference Lowerer (`lowerSingleChip`, `lowerGroupLayout`,
    `lowerFixedTables`, `lowerRomCircuits`, `lowerPlanFunctions`):**
-   Matches `crates/aiur/src/trace/stark/`'s exact channel tags (`CALL = 1`,
+   Modeled on `crates/aiur/src/trace/stark/`'s channel tags (`CALL = 1`,
    `ROM = 2`, `MEMSEG = 16`), main/preprocessed/stage-2 widths, constraint
    polynomials (including `(1 - activation) * mult = 0`), fixed-table
    grouping and `pair_lookups` heuristic, ROM prefix/segment circuits, and
-   `lookup_groups::retune` (`balanced_lookup_order` + `FftCost` dominance).
+   `lookup_groups::retune` (`balanced_lookup_order` + `FftCost` dominance); parity with the
+   Rust implementation is tested rather than proved.
 
 2. **Algebraic LogUp Equivalence of `lookup_groups::retune`:**
    - `balancedLookupOrder_perm`: mixed-degree bucket packing is a genuine
@@ -46,10 +49,12 @@ This module formalizes the Rust `.ixa` → `multi-stark` lowering layer
      .ok inspected`) and a per-claim field balance over model messages (`hbal`, with an arbitrary
      `provWeight`; `rows.length ≤ 2^39`, demand `< Goldilocks.order`), reach
      `Grouping.Plan.checkMemo` and `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks`.
-     No lowered circuit, constraint polynomial or LogUp sum occurs in their statements: the steps
-     from lowered-AIR satisfaction and one batch-wide LogUp equation to `hinsp` and `hbal` are
-     assumed, not proved (formerly named `lowered_trace_checkMemo_sound` and
-     `lowered_trace_depth_sound_goldilocks`).
+     No lowered circuit, constraint polynomial or LogUp sum occurs in `checkMemo_of_inspected_field_balance`'s
+     statement itself (formerly named `lowered_trace_checkMemo_sound` and
+     `lowered_trace_depth_sound_goldilocks`); the step from lowered-AIR satisfaction and the
+     batch-wide LogUp equation to `checkMemo` is instead proved in
+     `Aiur.MultiStarkBridge.lowerFullSystem_satisfied_implies_checkMemo`
+     (`Aiur/Aiur/MultiStarkBridge.lean`).
 
 Zero `sorry`, zero `native_decide`, standard axioms `[propext, Classical.choice, Quot.sound]` only.
 -/
@@ -907,7 +912,7 @@ private def retuneSortedCandidates (numLookups userMax blowup extDegree : Nat)
       (addBalancedCandidate numLookups userMax blowup extDegree degs) byQ1
   byQ2.mergeSort (fun a b => a.1 ≤ b.1)
 
-/-- Exact Lean mirror of `crates/aiur/src/trace/stark/lookup_groups.rs:167-273`. -/
+/-- Lean specification modeled on `crates/aiur/src/trace/stark/lookup_groups.rs:167-273`. -/
 def retune [Ring F] [DecidableEq F] (c : CompiledCircuit F) (blowup : Nat)
     (extDegree : Nat := goldilocksExtDegree) : CompiledCircuit F :=
   match FftCost.make c.stage2Width c.quotientDegree blowup extDegree with
