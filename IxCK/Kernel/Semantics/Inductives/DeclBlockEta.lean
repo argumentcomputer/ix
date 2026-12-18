@@ -34,7 +34,7 @@ open Ix.Kernel (Env Expr Key Level CheckMode ConstantVal ConstantInfo LevelParam
 
 /-- The table stage's run: the tower table consed at a fresh table
 name. -/
-theorem checkStructProjTable_shape {T C : Key md}
+private theorem checkStructProjTable_shape {T C : Key md}
     {lps : List LevelParam} {nP nF : Nat} {resSort : Level}
     {guards : List Level} {off : Nat} {cvCa : ConstantVal md} {env env' : Env md}
     (h : checkStructProjTable (m := Ix.Kernel.CheckM md) T C lps nP nF
@@ -48,7 +48,7 @@ theorem checkStructProjTable_shape {T C : Key md}
 
 /-- The table stage keeps the η-families closed: a fresh cons of a
 table. -/
-theorem checkStructProjTable_etaClosed {T C : Key md}
+private theorem checkStructProjTable_etaClosed {T C : Key md}
     {lps : List LevelParam} {nP nF : Nat} {resSort : Level}
     {guards : List Level} {off : Nat} {cvCa : ConstantVal md} {env env₂ : Env md}
     (h : checkStructProjTable (m := Ix.Kernel.CheckM md) T C lps nP nF
@@ -69,7 +69,7 @@ open Ix.Kernel (Env Expr Key Level CheckMode ConstantVal ConstantInfo
 
 /-- A name none of the consed constructors carries looks up below the
 conses. -/
-theorem consSumCtors_find?_of_not_mem {nP : Nat} {n : Key md} :
+private theorem consSumCtors_find?_of_not_mem {nP : Nat} {n : Key md} :
     ∀ {ctorsA : List ((ConstantVal md) × Nat)} {env : Env md},
       n ∉ ctorsA.map (·.1.name) → (consSumCtors nP ctorsA env).find? n = env.find? n
   | [], _, _ => rfl
