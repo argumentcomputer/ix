@@ -99,7 +99,19 @@ def nestCtorEntry (C : Key md) : ConstantInfo md → Option (ConstantVal md × N
     | none => none
   | _ => none
 
-/-- The constructors of the inductive `C` and its parameter count. -/
+/-- The constructors of the inductive `C` and its parameter count, read from `C`'s stored
+record. `caps.ctors` is taken as `C`'s complete constructor list (each name resolved to its
+stored constructor by `nestCtorEntry`), and `caps.nparams` is the parameter count when that list
+is empty. Nothing here checks that the list is complete; a record listing fewer constructors than
+the type has would hide its nested occurrences from the walk.
+
+It is complete because of how records get into the environment. Every `.indInfo` is stored
+either by `consBlockInds`, with `blockCapsAt` of its own checked block (so `ctors` is that
+member's constructors in order, `nparams` the block's parameter count and `all` its formers), or
+by `installBasisDecl` from a basis pin. A pinned former lists its own constructors, except
+`Quot`, which lists none and which the walk refuses by name. No later install changes a stored
+constant: every installer checks that its names are fresh and conses the new constants in
+front. -/
 def nestContainer (ctx : NestCtx md) (C : Key md) :
     Option (Nat × List (ConstantVal md × Nat)) :=
   match ctx.find? C with
