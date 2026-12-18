@@ -180,25 +180,26 @@ from `mpC.lfpBlocks`). -/
 
 /-- **The recursors' stage's context, without the stage's own run**: the
 positivity run, the constructors' cons, the block's representation and
-model records (the constructors' stage over the kernel's own runs,
-`runJ`, with the run's normal-form table), and the block over the input
-environment.  The facts of the recursors' stage that read no recursor run
-take this. -/
-@[expose] def RecCtxBase (V : Type w) [SetTheory V] (μ : CheckMode) (F : Nat)
+model records (the constructors' stage over the judgements `J`, with the
+positivity run's normal-form table at the operations `ops`), and the block
+over the input environment.  The facts of the recursors' stage that read no
+recursor run take this. -/
+@[expose] def RecCtxBaseAt (V : Type w) [SetTheory V] (μ : CheckMode)
+    (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) (J : Judgements md)
     (envC envI : (Env md)) (pp : BlockParts md)
     (cvTasR : List (ConstantVal md)) (ctorsAsR : List (List ((ConstantVal md) × Nat)))
     (mpC : EnvModelM V μ envC) (dR : BlockData md V) (isRecR : Bool)
     (A : Nat → (LevelParam → Nat) → AnnotTerm)
     (kindsR : List (List (List Ix.Kernel.NestFieldKind))) (nfsR : List (List (Expr md)))
     (posR : Ix.Kernel.NestState md) : Prop :=
-  Ix.Kernel.checkBlockPositivity (Ix.Kernel.fueledOps μ F) envI
+  Ix.Kernel.checkBlockPositivity ops envI
       envI.find? pp cvTasR ctorsAsR = .ok (kindsR, nfsR, posR) ∧
   envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI ∧
   ctorsAsR.map (·.map (fun cA => (cA.1.name, cA.2)))
     = pp.members.map (fun ms => ms.ctors.map (fun c => (c.1.name, c.2))) ∧
   pp.toBlockShape.memberNames.Nodup ∧
   BlockNamesOk (V := V) dR cvTasR ∧
-  BlockCtorsStage (V := V) (runJ μ F) dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt ∧
+  BlockCtorsStage (V := V) J dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt ∧
   BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k ∧
   (∀ c, c < ctorsAsR.length → ctorsAsR[c]? = some (dR.ctorsM c)) ∧
   (∃ (pk : Nat → BlockMemberPick md) (uOfD : Nat → (LevelParam → Nat) → Nat)
@@ -212,5 +213,17 @@ take this. -/
   (∀ c ∈ ctorsAsR.flatten, envI.find? c.1.name = none ∧
     ∀ C, (ctorEntry C (.ctorInfo c.1 pp.nP c.2)).isSome = true →
       C ∈ pp.toBlockShape.memberNames)
+
+/-- **The recursors' stage's context, without the stage's own run**, at the kernel's
+fueled runs. -/
+abbrev RecCtxBase (V : Type w) [SetTheory V] (μ : CheckMode) (F : Nat)
+    (envC envI : (Env md)) (pp : BlockParts md)
+    (cvTasR : List (ConstantVal md)) (ctorsAsR : List (List ((ConstantVal md) × Nat)))
+    (mpC : EnvModelM V μ envC) (dR : BlockData md V) (isRecR : Bool)
+    (A : Nat → (LevelParam → Nat) → AnnotTerm)
+    (kindsR : List (List (List Ix.Kernel.NestFieldKind))) (nfsR : List (List (Expr md)))
+    (posR : Ix.Kernel.NestState md) : Prop :=
+  RecCtxBaseAt V μ (Ix.Kernel.fueledOps μ F) (runJ μ F) envC envI pp cvTasR ctorsAsR mpC dR isRecR A
+    kindsR nfsR posR
 
 end Ix.Kernel.Model

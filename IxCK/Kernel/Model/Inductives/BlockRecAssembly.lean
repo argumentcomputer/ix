@@ -317,12 +317,10 @@ facts (`hnest`), the stage's record at any majors (`RecStageG`), the
 stored names distinct (`hnd`), the LEAF's facts with the family premise
 (`BlockRecLeafOk`) and the rule seam (`hnew`, at every non-`.inert`
 firing). -/
-theorem blockRecStaged_runR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
-    (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+theorem blockRecStaged_runR_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     (hnd : (rs.map (·.1.name)).Nodup)
     {R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
     {nPc : Nat → Nat}
@@ -352,8 +350,8 @@ theorem blockRecStaged_runR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       (hfacts r hr).2.2.2.1⟩)
     hag (fun r hr => (hL r hr).1) (fun r hr => (hL r hr).2.1) (fun r hr => (hL r hr).2.2.1)
     (fun r hr => (hL r hr).2.2.2.1) (fun r hr => (hL r hr).2.2.2.2)
-    (hrd_of_pre hμ mpC h rfl
-      (fun i r hr ψ => by obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis hμ mpC h hr ψ; exact hread)
+    (hrd_of_pre_ops mpC h rfl
+      (fun i r hr ψ => by obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis_ops mpC h hr ψ; exact hread)
       (fun i r hr ψ => blockRecAcv_at hnd hr ψ) hleaf.pre)
     (fun r hr rhs hrhs => (hfacts r hr).2.2.2.2 rhs hrhs)
     hruleOk hshape hnest
@@ -362,5 +360,31 @@ theorem blockRecStaged_runR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (fun r hr T i hslot => (hcv r hr).2.2.2 T i hslot)
     (fun r hr rhs hrhs T i hslot => recStage_rhsNoProj h r hr rhs hrhs T i hslot)
 
+theorem blockRecStaged_runR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
+    (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
+    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    (hnd : (rs.map (·.1.name)).Nodup)
+    {R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
+    {nPc : Nat → Nat}
+    {fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
+      (ConstantVal md) × Nat → (Ix.Kernel.RecRuleFire md)}
+    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    (hnest : NestedFiresOk envC p rs fireOf)
+    (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
+        List ((ConstantVal md) × Nat)), rs[j]? = some r → ∀ rl ∈ R j r,
+      Ix.Kernel.RuleCtorOk envC.find? r.1 (p.toBlockShape.majorIdxAt j) (p.toBlockShape.rulePrefixAt j) rl)
+    (hleaf : BlockRecLeafOk mpC rs s eqs)
+    (hnew : AtStoredRules mpC R p rs s eqs nPc fireOf fun m₃ φ j r _ cA _ rl =>
+      fireOf j r cA ≠ .inert →
+        RecRuleLaw m₃ φ r.1.name r.1 (p.toBlockShape.majorIdxAt j)
+          (p.toBlockShape.rulePrefixAt j) rl) :
+    BlockRecStagedAt (V := V) μ envC (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)
+      mpC :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecStaged_runR_ops (O := runOps F) mpC h hnd hshape hnest hruleOk hleaf hnew
 
 end Ix.Kernel.Model

@@ -146,7 +146,7 @@ end Open
 
 section Run
 
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -228,7 +228,7 @@ end Run
 section Tower
 
 variable {V : Type w} [SetTheory V]
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -243,7 +243,7 @@ theorem genRule_slots_pos {g : (ClassGen md)} {recOf : Nat → Option (Key md)} 
 /-- **`htower`, at any reading**: a stored rule reads as a λ-tower of
 length `rP + nF` — the run strips exactly that many λs
 (`ClassRuleRun.hstrip`). -/
-theorem genRuleTower (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+theorem genRuleTower (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
     (hcA : r.2.2.2[i]? = some cA) {rhs : (Expr md)} (hrhs : r.2.1[i]? = some rhs)
@@ -262,7 +262,7 @@ theorem genRuleTower (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe
 /-- **`hRaZ`, at any reading**: at `ℓ = 0` a stored rule reads as the
 point — its head λ carries the elimination level's datum
 (`ClassRuleRun.hpw`), whose bit is `0` there. -/
-theorem genRuleRaZ (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+theorem genRuleRaZ (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
     (hcA : r.2.2.2[i]? = some cA) {rhs : (Expr md)} (hrhs : r.2.1[i]? = some rhs)
@@ -486,7 +486,7 @@ end Below
 
 section Frame
 
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -564,7 +564,7 @@ end Frame
 section EqsB
 
 variable {V : Type w} [SetTheory V] {env : (Env md)}
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -609,7 +609,7 @@ constructor's declared type at the class's parameters, scoped), the
 `ih` terms (read off the closed stored rule) and the residue are bound
 by their frames. -/
 theorem genRowB (m : EnvModel V env)
-    (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+    (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     (hg : ClassGenScoped R.g) :
     ∀ (ψ : LevelParam → Nat) (c : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[c]? = some r → ∀ (j : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
@@ -991,7 +991,7 @@ end Residue
 section ResidueRun
 
 variable {V : Type w} [SetTheory V]
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -1006,7 +1006,7 @@ constant reads as a closed term of its chain component's value
 (`hcallee`), the readings of the constructors' environment cross to the
 reading's (`hcross`) and the `ih` pieces name no recursor (`hfree`). -/
 theorem genRule_residue {envC : (Env md)} (m : EnvModel V envC)
-    (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+    (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     (hg : ClassGenScoped R.g)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
@@ -1230,10 +1230,10 @@ variable {μ : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {envC 
 constant a generated rule calls at class `t` (`classRecOf`) is the
 family's recursor at position `genRecIdx rd t`, stored at the cons, read
 by the family's valuation as that position's leaf. -/
-theorem genHcallee
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block ctorsAs
+theorem genHcallee {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block ctorsAs
       out)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC pp cvTas ctorsAs (tgtRs out) memR)
     (hnd : ((tgtRs out).map (·.1.name)).Nodup)
     {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
     {Rr : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
@@ -1450,7 +1450,7 @@ end Valid
 
 section IhEq
 
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -1477,7 +1477,7 @@ stored rule's** (`genIhdR`): the rule is stored as generated (kernel
 D1), its `ih` λs open to the generator's pieces up to the annotations of
 free variables, and the λ binders carry the family's elimination
 datum. -/
-theorem genIhdAV_eq_R (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+theorem genIhdAV_eq_R (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     (hg : ClassGenScoped R.g)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
@@ -1531,7 +1531,7 @@ theorem genIhdAV_eq_R (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ f
       (by rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl)
     rw [hlast, denoteMeta_erasedEq hz]
 
-theorem genIhsAV_eq_R (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+theorem genIhsAV_eq_R (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     (hg : ClassGenScoped R.g)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
@@ -1595,8 +1595,8 @@ theorem readOpenedDoms_getElem {acval : Key md → (LevelParam → Nat) → Anno
 
 /-- **The field bridge, under D1**: the stored rule's field λ-domains
 read as the target frame's field domains. -/
-theorem genRuleFieldRead
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+theorem genRuleFieldRead {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hg : ClassGenScoped R.g) (acval : Key md → (LevelParam → Nat) → AnnotTerm) :
     GenRuleFieldRead acval envC pp.toBlockShape out := by
@@ -1638,11 +1638,11 @@ theorem genRuleFieldRead
 /-- **The prefix bridge, under D1**: the stored rule's prefix λ-domains
 read as the stored recursor type's prefix domains — both are the
 generated prefix `g.pre`, stored as generated. -/
-theorem genRulePrefRead (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+theorem genRulePrefRead_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hg : ClassGenScoped R.g)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR) :
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR) :
     GenRulePrefRead mpC.base2.acval envC pp.toBlockShape out := by
   intro j r hr i cA rhs hcA hrhs ψ bs body hop
   obtain ⟨cls, x, fvs0, res0, hc, hrP, -, -, -, -, hop0, -, -, -, hcx, hnF, hxmem, -, -, -,
@@ -1676,12 +1676,12 @@ theorem genRulePrefRead (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ e
   obtain ⟨xsT, restT, hopT, -, hdomsT⟩ := open_of_erasedEq_closeTelescope R.g.pre 0 _ r.1.type
     hpreB (Ix.Kernel.closeTelescope_bounded _ _ _ hrestB hbody) hEq0
   have hrP' : pp.toBlockShape.rulePrefixAt j = R.g.pre.length := hrP
-  have hreads := blockRulePdomsAV_reads hμ mpC h hr ψ (by rw [hrP']; exact hopT)
+  have hreads := blockRulePdomsAV_reads_ops mpC h hr ψ (by rw [hrP']; exact hopT)
   have hxT : xsT.length = R.g.pre.length := Ix.Kernel.Verify.openPisAtFvars_length _ hopT
   have hbl : bs.length = R.g.pre.length + x.nF := openLamsM_length _ hop'
   rw [hrP']
   refine List.ext_getElem (by
-    rw [List.length_take, List.length_map, readLamBs_length, blockRulePdomsAV_length hμ mpC h hr,
+    rw [List.length_take, List.length_map, readLamBs_length, blockRulePdomsAV_length_ops mpC h hr,
       hrP', hbl]; omega) fun k hk hk' => ?_
   have hkP : k < R.g.pre.length := by simp at hk; omega
   rw [List.getElem_take, readLamBs_getElem 0 bs k (by omega), Nat.zero_add]
@@ -1695,13 +1695,23 @@ theorem genRulePrefRead (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ e
     List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk']
   rfl
 
+theorem genRulePrefRead (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR) :
+    GenRulePrefRead mpC.base2.acval envC pp.toBlockShape out :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRulePrefRead_ops (O := runOps F) mpC R hg h
+
 end Bridges
 
 /-! ## 14. `GenIhFree`, from the stored recursor TYPE -/
 
 section Free
 
-variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {envC : (Env md)} {p : (BlockShape md)}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {fe₁ : FEnv md} {env₁ : (Env md)} {envC : (Env md)} {p : (BlockShape md)}
   {nb : Bool} {pos : Ix.Kernel.NestState md} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
@@ -1737,7 +1747,7 @@ constants resolve at the constructors' environment (`classConstOk`).
 `hfind`: the class's constructors are stored under their names
 (`genRecCtor_find`), which pins the minor premise's constructor. -/
 theorem genIhFree_run
-    (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block ctorsAs out)
+    (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block ctorsAs out)
     (hg : ClassGenScoped R.g)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
@@ -1929,6 +1939,21 @@ open Ix.Kernel (ScB ClassGenScoped)
 
 /-- **`heqB`** (the skeleton's goal): every equation of the generated
 family is bound below the family. -/
+theorem genRecHeqB_R_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR) :
+    ∀ (ψ : LevelParam → Nat) (e : AnnotTerm),
+      e ∈ blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsR mpC.base2.acval envC (tgtRs out).length out R.g R.rd ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd) ψ →
+        Term.bvarsBelow (tgtRs out).length e.erase :=
+  fun ψ e he => blockRecEqs_below_rows_ops h (genRowB mpC.base2 R hg) ψ e he
+
 theorem genRecHeqB_R (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
@@ -1943,11 +1968,13 @@ theorem genRecHeqB_R (hμ : μ.verifiedChecks = true)
           (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
           (fun _ => genRbAV R.g R.rd) ψ →
         Term.bvarsBelow (tgtRs out).length e.erase :=
-  fun ψ e he => blockRecEqs_below_rows hμ h (genRowB mpC.base2 R hg) ψ e he
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHeqB_R_ops (O := runOps F) R hg h
 
 /-- **`htower`** (the skeleton's goal, at any environment's reading). -/
-theorem genRecHtower
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+theorem genRecHtower {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out) {env₃ : (Env md)} :
     ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r →
@@ -1961,8 +1988,8 @@ theorem genRecHtower
   fun _ _ hr _ _ _ hcA hrhs _ _ _ _ hRa => genRuleTower R hr hcA hrhs hRa
 
 /-- **`hRaZ`** (the skeleton's goal, at any environment's reading). -/
-theorem genRecHRaZ
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+theorem genRecHRaZ {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out) {env₃ : (Env md)} {acv : Key md → (LevelParam → Nat) → AnnotTerm} :
     ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r →
@@ -1984,6 +2011,60 @@ generated run: the constructor's declared type at the class's
 instantiation names only the recursor's level parameters).  The `ih`
 terms are parametric at the stored rule's footprint
 (`genIhsAV_params`, `ClassRuleRun.hlp`), the residue is ψ-free. -/
+theorem genRecHeqP_R_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
+    {s : (LevelParam → Nat) → Nat}
+    (hsP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[i]? = some r → ∀ (ψ₁ ψ₂ : LevelParam → Nat),
+        (∀ (q : LevelParam), q ∈ r.1.levelParams → ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂)
+    (hrowP : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs → ∀ (ψ₁ ψ₂ : LevelParam → Nat),
+      (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) →
+        tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ₁ j i
+            = tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ₂ j i ∧
+          tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ₁ j i
+            = tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ₂ j i ∧
+          tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ₁ j i
+            = tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ₂ j i) :
+    ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[i]? = some r →
+        ∀ (ψ₁ ψ₂ : LevelParam → Nat), (∀ (q : LevelParam), q ∈ r.1.levelParams → ψ₁ q = ψ₂ q) →
+          s ψ₁ = s ψ₂ ∧
+            blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+                (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+                (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+                (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+                (fun ψ => genIhsR mpC.base2.acval envC (tgtRs out).length out R.g R.rd ψ)
+                (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+                (fun _ => genRbAV R.g R.rd) ψ₁ =
+              blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+                (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+                (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+                (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+                (fun ψ => genIhsR mpC.base2.acval envC (tgtRs out).length out R.g R.rd ψ)
+                (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+                (fun _ => genRbAV R.g R.rd) ψ₂ := by
+  intro i₀ r₀ hr₀ ψ₁₀ ψ₂₀ hq₀
+  refine ⟨hsP i₀ r₀ hr₀ ψ₁₀ ψ₂₀ hq₀, blockRecEqs_params_rows_ops h ?_ i₀ r₀ hr₀ ψ₁₀ ψ₂₀ hq₀⟩
+  intro c r hr j cA rhs hcA hrhs ψ₁ ψ₂ hq
+  obtain ⟨e1, e2, e3⟩ := hrowP c r hr j cA rhs hcA hrhs ψ₁ ψ₂ hq
+  obtain ⟨_rc, _cls, _x, _gen, -, -, -, -, -, -, -, -, -, -, -, -, ⟨RR⟩⟩ :=
+    genRuleAt R hr hcA hrhs
+  have hRlp := RR.hlp
+  have hrhsE : tgtRhsOf out c j = rhs := by
+    obtain ⟨t, ho, rfl⟩ : ∃ t, out[c]? = some t ∧ r = (t.1, t.2.2, t.2.1.nIdx, t.2.1.ctors) := by
+      simp only [tgtRs, List.getElem?_map] at hr
+      cases ho : out[c]? with
+      | none => rw [ho] at hr; exact nomatch hr
+      | some t => rw [ho] at hr; exact ⟨t, rfl, (Option.some.inj hr).symm⟩
+    simp only at hrhs
+    simp only [tgtRhsOf, List.getD_eq_getElem?_getD, ho, Option.getD_some, hrhs]
+  have hlp : lpDefF r.1.levelParams (tgtRhsOf out c j) = true := by
+    rw [hrhsE]; exact lpDefF_of_allLevelParamsDefined _ hRlp
+  exact ⟨e1, e2, genIhsAV_params mpC.base2 hq hlp, e3, rfl⟩
+
 theorem genRecHeqP_R (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
@@ -2019,36 +2100,20 @@ theorem genRecHeqP_R (hμ : μ.verifiedChecks = true)
                 (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
                 (fun ψ => genIhsR mpC.base2.acval envC (tgtRs out).length out R.g R.rd ψ)
                 (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
-                (fun _ => genRbAV R.g R.rd) ψ₂ := by
-  intro i₀ r₀ hr₀ ψ₁₀ ψ₂₀ hq₀
-  refine ⟨hsP i₀ r₀ hr₀ ψ₁₀ ψ₂₀ hq₀, blockRecEqs_params_rows hμ h ?_ i₀ r₀ hr₀ ψ₁₀ ψ₂₀ hq₀⟩
-  intro c r hr j cA rhs hcA hrhs ψ₁ ψ₂ hq
-  obtain ⟨e1, e2, e3⟩ := hrowP c r hr j cA rhs hcA hrhs ψ₁ ψ₂ hq
-  obtain ⟨_rc, _cls, _x, _gen, -, -, -, -, -, -, -, -, -, -, -, -, ⟨RR⟩⟩ :=
-    genRuleAt R hr hcA hrhs
-  have hRlp := RR.hlp
-  have hrhsE : tgtRhsOf out c j = rhs := by
-    obtain ⟨t, ho, rfl⟩ : ∃ t, out[c]? = some t ∧ r = (t.1, t.2.2, t.2.1.nIdx, t.2.1.ctors) := by
-      simp only [tgtRs, List.getElem?_map] at hr
-      cases ho : out[c]? with
-      | none => rw [ho] at hr; exact nomatch hr
-      | some t => rw [ho] at hr; exact ⟨t, rfl, (Option.some.inj hr).symm⟩
-    simp only at hrhs
-    simp only [tgtRhsOf, List.getD_eq_getElem?_getD, ho, Option.getD_some, hrhs]
-  have hlp : lpDefF r.1.levelParams (tgtRhsOf out c j) = true := by
-    rw [hrhsE]; exact lpDefF_of_allLevelParamsDefined _ hRlp
-  exact ⟨e1, e2, genIhsAV_params mpC.base2 hq hlp, e3, rfl⟩
-
+                (fun _ => genRbAV R.g R.rd) ψ₂ :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHeqP_R_ops (O := runOps F) R h hsP hrowP
 
 /-- **The environment crossing at `CBNF`**: a term whose constants
 (free variables forgotten) are the constructors' environment's reads
 alike there and at the recursors' cons. -/
-theorem blockRecDenote_cross_CBNF {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
-    {ctorsAs : List (List ((ConstantVal md) × Nat))} {F : Nat}
+theorem blockRecDenote_cross_CBNF {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
     {mpC : EnvModelM V μ envC} {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
     {R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC pp cvTas ctorsAs rs memR)
     (ψ : LevelParam → Nat) (d : Nat) (e : (Expr md)) (hcb : CBNF envC e) :
     denoteMeta mpC.base2.acval envC ψ d e
       = denoteMeta (blockRecAcv mpC.base2.acval envC rs s eqs)
@@ -2069,11 +2134,10 @@ which, its callee's recursor constant read as the callee's leaf
 leaves' values; `hfind`: the stored constructors are installed (the `ih` pieces then name no recursor, `genIhFree_run`).  The family's
 leaf facts come from the equations' `heqB`/`heqV`/`heqP` and the family
 premise `hpre` (as at the target check, `tgtRecDataB`). -/
-theorem genRecHdataS (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+theorem genRecHdataS_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hg : ClassGenScoped R.g)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {s : (LevelParam → Nat) → Nat}
     (heqB : ∀ (ψ : LevelParam → Nat), ∀ e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
           (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
@@ -2165,8 +2229,8 @@ theorem genRecHdataS (hμ : μ.verifiedChecks = true)
             (fun ψ => blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i ψ) φ j i r cA rl rhs := by
   intro m₃ hac φ j r hr i cA rhs hcA hrhs hfire
   have hnd := Ix.Kernel.recStageG_nodup h
-  have hleaf := blockRecLeafOk_of hμ mpC h heqB heqV heqP hpre
-  obtain ⟨hreadR, hokR⟩ := blockRuleRhs_read_run hμ mpC h hnd hleaf m₃ hac r
+  have hleaf := blockRecLeafOk_of_ops mpC h heqB heqV heqP hpre
+  obtain ⟨hreadR, hokR⟩ := blockRuleRhs_read_run_ops mpC h hnd hleaf m₃ hac r
     (List.mem_of_getElem? hr) rhs (List.mem_of_getElem? hrhs)
   intro us hus hℓ usj ρ xs ys restR restC hxl hyl husjl hψ hnest hidx hfitR hfitC
   obtain ⟨h1, h2, h3⟩ := hrow3 φ j r hr i cA rhs hcA hrhs hfire us hus hℓ usj ρ xs ys restR restC
@@ -2277,13 +2341,111 @@ theorem genRecHdataS (hμ : μ.verifiedChecks = true)
     (genIhFree_run R hg hfind hr hcA hrhs)
     (genHcallee R h hnd hr hleaf.closed hleafA) hread' hlam' hlen hpl hfl
 
-/-- The equations at the skeleton's `ih` terms ARE the equations at the
-stored rule's (`genIhsAV_eq_R` at every stored pair). -/
-theorem genEqs_eq_R
+theorem genRecHdataS (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hg : ClassGenScoped R.g)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {s : (LevelParam → Nat) → Nat}
+    (heqB : ∀ (ψ : LevelParam → Nat), ∀ e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ, Term.bvarsBelow (tgtRs out).length e.erase)
+    (heqV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V), tup.length = (tgtRs out).length →
+      (∀ mm, mm < (tgtRs out).length →
+        tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC (tgtRs out) ψ mm)) →
+      ∀ e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ, AnnotValid V (consList tup ρ) e)
+    (heqP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,
+        (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂ ∧ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ₁ = (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ₂)
+    (hpre : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Ix.Kernel.Semantics.BlockRecPre V (s ψ) (tgtRs out).length
+        (blockRecTyAV mpC.base2.acval envC (tgtRs out) ψ) ((blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ) ρ)
+    (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
+        envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2))
+    (hpref : GenRulePrefRead mpC.base2.acval envC pp.toBlockShape out)
+    (hfield : GenRuleFieldRead mpC.base2.acval envC pp.toBlockShape out)
+    (hrow3 : ∀ (φ : LevelParam → Nat) (j : Nat)
+      (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs →
+      Ix.Kernel.tgtFireOf (fun x => Expr.constsResolve envC x) pp.toBlockShape
+          (Ix.Kernel.tgtMajorsOf out) j r cA ≠ Ix.Kernel.RecRuleFire.inert →
+      BlockRuleRows3 (V := V) mpC pp (Ix.Kernel.tgtMajorsOf out j).nPc (tgtRs out)
+        (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+        (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+        (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+        (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+        (fun ψ => blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i ψ) φ j i r cA
+        (Ix.Kernel.recRuleBits envC.find? r.1.name
+          { ctor := cA.1.name, nfields := cA.2, ctorParams := (Ix.Kernel.tgtMajorsOf out j).nPc,
+            fire := Ix.Kernel.tgtFireOf (fun x => Expr.constsResolve envC x) pp.toBlockShape
+              (Ix.Kernel.tgtMajorsOf out) j r cA, rhs := rhs, paramsBlind := true })) :
+    AtStoredRules mpC (Ix.Kernel.tgtRulesR envC.find? (fun x => Expr.constsResolve envC x)
+        pp.toBlockShape (Ix.Kernel.tgtMajorsOf out)) pp (tgtRs out) s (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd))
+      (fun j => (Ix.Kernel.tgtMajorsOf out j).nPc)
+      (Ix.Kernel.tgtFireOf (fun x => Expr.constsResolve envC x) pp.toBlockShape
+        (Ix.Kernel.tgtMajorsOf out))
+      fun _ φ j r i cA rhs rl =>
+        Ix.Kernel.tgtFireOf (fun x => Expr.constsResolve envC x) pp.toBlockShape
+            (Ix.Kernel.tgtMajorsOf out) j r cA ≠ Ix.Kernel.RecRuleFire.inert →
+          BlockRuleDataB mpC pp (Ix.Kernel.tgtMajorsOf out j).nPc
+            (Ix.Kernel.consBlockRecsR (Ix.Kernel.tgtRulesR envC.find?
+              (fun x => Expr.constsResolve envC x) pp.toBlockShape (Ix.Kernel.tgtMajorsOf out))
+              pp.toBlockShape 0 (tgtRs out) envC)
+            (tgtRs out) s (blockRecNCt (tgtRs out))
+            (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+            (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+            (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+            (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+            (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+            (fun _ => genRbAV R.g R.rd)
+            (fun ψ => blockRecCtorTy mpC.base2.acval envC (tgtRs out) j i ψ) φ j i r cA rl rhs :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHdataS_ops (O := runOps F) R hg h heqB heqV heqP hpre hfind hpref hfield hrow3
+
+/-- The equations at the skeleton's `ih` terms ARE the equations at the
+stored rule's (`genIhsAV_eq_R` at every stored pair). -/
+theorem genEqs_eq_R {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC pp cvTas ctorsAs (tgtRs out) memR)
     (ψ : LevelParam → Nat) :
     (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
           (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
@@ -2304,6 +2466,20 @@ theorem genEqs_eq_R
   exact ⟨rfl, rfl, genIhsAV_eq_R R hg (List.getElem?_eq_getElem hc) hcA hrhs _ _ _ ψ, rfl, rfl⟩
 
 /-- **`heqB`** (the skeleton's goal, at its `ih` terms). -/
+theorem genRecHeqB_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR) :
+    ∀ (ψ : LevelParam → Nat) (e : AnnotTerm), e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ →
+        Term.bvarsBelow (tgtRs out).length e.erase := fun ψ e he =>
+  genRecHeqB_R_ops (mpC := mpC) R hg h ψ e (by rw [← genEqs_eq_R (mpC := mpC) R hg h ψ]; exact he)
+
 theorem genRecHeqB (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
@@ -2316,8 +2492,10 @@ theorem genRecHeqB (hμ : μ.verifiedChecks = true)
           (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
           (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
           (fun _ => genRbAV R.g R.rd)) ψ →
-        Term.bvarsBelow (tgtRs out).length e.erase := fun ψ e he =>
-  genRecHeqB_R (mpC := mpC) hμ R hg h ψ e (by rw [← genEqs_eq_R (mpC := mpC) R hg h ψ]; exact he)
+        Term.bvarsBelow (tgtRs out).length e.erase :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHeqB_ops (O := runOps F) R hg h
 
 /-- **`heqV`** (the skeleton's goal): the equations are bit-valid at every
 tuple (the typing of the tuple is not needed).  The frame, index
@@ -2326,11 +2504,10 @@ frame's grading); the `ih` terms are valid from their pieces'
 validity at the base frame (`GenIhPiecesValid`) — the chain frame agrees
 below the rule frame, the head is a variable; the residue is variables
 only. -/
-theorem genRecHeqV_R (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+theorem genRecHeqV_R_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hg : ClassGenScoped R.g)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     (hrowV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (c : Nat)
       (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[c]? = some r → ∀ (j : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
@@ -2373,7 +2550,7 @@ theorem genRecHeqV_R (hμ : μ.verifiedChecks = true)
     have hfl : fvs.length = cA.2 := Ix.Kernel.Verify.openPisAtFvars_length _ hop
     have hys' : ys.length = R.g.pre.length + x.nF := by
       have := hys.length_eq
-      rw [List.length_append, blockRulePdomsAV_length hμ mpC h hr ψ, tgtFdomsAV,
+      rw [List.length_append, blockRulePdomsAV_length_ops mpC h hr ψ, tgtFdomsAV,
         readOpenedDoms_length_eq, hFld, hfl] at this
       rw [this, hrP, hnF]
     rw [genIhsR, List.mem_map] at hv
@@ -2398,7 +2575,81 @@ theorem genRecHeqV_R (hμ : μ.verifiedChecks = true)
         simp
       · exact hA bs hbs e he
 
+theorem genRecHeqV_R (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (hrowV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (c : Nat)
+      (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[c]? = some r → ∀ (j : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[j]? = some cA → r.2.1[j]? = some rhs →
+        FieldsValid ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c
+          ++ tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j) ∧
+        ∀ ys : List V, SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape
+            (tgtRs out) ψ c ++ tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j) ys →
+          (∀ e ∈ tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j,
+            AnnotValid V (consList ys ρ) e) ∧
+          AnnotValid V (consList ys ρ) (tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ c j))
+    (hihV : GenIhPiecesValid (V := V) (envC := envC) mpC.base2.acval out R.g R.rd
+      (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+      (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)) :
+    ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V),
+      tup.length = (tgtRs out).length →
+        (∀ (mm : Nat), mm < (tgtRs out).length →
+          tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC (tgtRs out) ψ mm)) →
+          ∀ (e : AnnotTerm), e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsR mpC.base2.acval envC (tgtRs out).length out R.g R.rd ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ → AnnotValid V (consList tup ρ) e :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHeqV_R_ops (O := runOps F) R hg h hrowV hihV
+
 /-- **`heqP`** (the skeleton's goal, at its `ih` terms). -/
+theorem genRecHeqP_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
+    {s : (LevelParam → Nat) → Nat}
+    (hsP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[i]? = some r → ∀ (ψ₁ ψ₂ : LevelParam → Nat),
+        (∀ (q : LevelParam), q ∈ r.1.levelParams → ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂)
+    (hrowP : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs → ∀ (ψ₁ ψ₂ : LevelParam → Nat),
+      (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) →
+        tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ₁ j i
+            = tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ₂ j i ∧
+          tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ₁ j i
+            = tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ₂ j i ∧
+          tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ₁ j i
+            = tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ₂ j i) :
+    ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[i]? = some r →
+        ∀ (ψ₁ ψ₂ : LevelParam → Nat), (∀ (q : LevelParam), q ∈ r.1.levelParams → ψ₁ q = ψ₂ q) →
+          s ψ₁ = s ψ₂ ∧ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ₁ = (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ₂ := by
+  intro i r hr ψ₁ ψ₂ hq
+  obtain ⟨h1, h2⟩ := genRecHeqP_R_ops (mpC := mpC) R h hsP hrowP i r hr ψ₁ ψ₂ hq
+  refine ⟨h1, ?_⟩
+  rw [genEqs_eq_R (mpC := mpC) R hg h ψ₁, genEqs_eq_R (mpC := mpC) R hg h ψ₂]
+  exact h2
+
 theorem genRecHeqP (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
@@ -2433,14 +2684,45 @@ theorem genRecHeqP (hμ : μ.verifiedChecks = true)
           (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
           (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
           (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
-          (fun _ => genRbAV R.g R.rd)) ψ₂ := by
-  intro i r hr ψ₁ ψ₂ hq
-  obtain ⟨h1, h2⟩ := genRecHeqP_R (mpC := mpC) hμ R h hsP hrowP i r hr ψ₁ ψ₂ hq
-  refine ⟨h1, ?_⟩
-  rw [genEqs_eq_R (mpC := mpC) R hg h ψ₁, genEqs_eq_R (mpC := mpC) R hg h ψ₂]
-  exact h2
+          (fun _ => genRbAV R.g R.rd)) ψ₂ :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHeqP_ops (O := runOps F) R hg h hsP hrowP
 
 /-- **`heqV`** (the skeleton's goal, at its `ih` terms). -/
+theorem genRecHeqV_ops {O : RulesOps md} (R : GenRecRun O.ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+      ctorsAs out)
+    (hg : ClassGenScoped R.g)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
+    (hrowV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (c : Nat)
+      (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[c]? = some r → ∀ (j : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[j]? = some cA → r.2.1[j]? = some rhs →
+        FieldsValid ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c
+          ++ tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j) ∧
+        ∀ ys : List V, SpineFit ρ (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape
+            (tgtRs out) ψ c ++ tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ c j) ys →
+          (∀ e ∈ tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ c j,
+            AnnotValid V (consList ys ρ) e) ∧
+          AnnotValid V (consList ys ρ) (tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ c j))
+    (hihV : GenIhPiecesValid (V := V) (envC := envC) mpC.base2.acval out R.g R.rd
+      (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+      (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)) :
+    ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V),
+      tup.length = (tgtRs out).length →
+        (∀ (mm : Nat), mm < (tgtRs out).length →
+          tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC (tgtRs out) ψ mm)) →
+          ∀ (e : AnnotTerm), e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
+          (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+          (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
+          (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
+          (fun _ => genRbAV R.g R.rd)) ψ → AnnotValid V (consList tup ρ) e := by
+  intro ψ ρ tup hl ht e he
+  rw [genEqs_eq_R (mpC := mpC) R hg h ψ] at he
+  exact genRecHeqV_R_ops R hg h hrowV hihV ψ ρ tup hl ht e he
+
 theorem genRecHeqV (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
@@ -2470,10 +2752,10 @@ theorem genRecHeqV (hμ : μ.verifiedChecks = true)
           (fun ψ => tgtEsAV pp.toBlockShape out mpC.base2.acval envC ψ)
           (fun ψ => genIhsAV mpC.base2.acval envC (tgtRs out).length R.g R.rd (genBit pp ψ) ψ)
           (fun ψ => tgtMkAV pp.toBlockShape out mpC.base2.acval envC ψ)
-          (fun _ => genRbAV R.g R.rd)) ψ → AnnotValid V (consList tup ρ) e := by
-  intro ψ ρ tup hl ht e he
-  rw [genEqs_eq_R (mpC := mpC) R hg h ψ] at he
-  exact genRecHeqV_R hμ R hg h hrowV hihV ψ ρ tup hl ht e he
+          (fun _ => genRbAV R.g R.rd)) ψ → AnnotValid V (consList tup ρ) e :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecHeqV_ops (O := runOps F) R hg h hrowV hihV
 
 end Obligations
 

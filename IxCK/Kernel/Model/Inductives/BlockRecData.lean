@@ -458,6 +458,16 @@ a named premise here. -/
 /-- The `i`-th stored recursor type's READING is closed — the stored
 type has no free variable and no loose bvar, and `denoteMeta` at depth
 `0` preserves that. -/
+theorem closed_blockRecTyAV_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
+    Term.Closed ((blockRecTyAV mpC.base2.acval envC rs ψ i).erase) := by
+  obtain ⟨hfv, -, -, hb, -⟩ := Ix.Kernel.recStage_facts h r (List.mem_of_getElem? hr)
+  obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis_ops mpC h hr ψ
+  exact bvarsBelow_of_reading (m := mpC.base2) (Expr.WScoped.of_not_hasFvar hfv) hb hread
+
 theorem closed_blockRecTyAV {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -465,10 +475,10 @@ theorem closed_blockRecTyAV {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
-    Term.Closed ((blockRecTyAV mpC.base2.acval envC rs ψ i).erase) := by
-  obtain ⟨hfv, -, -, hb, -⟩ := Ix.Kernel.recStage_facts h r (List.mem_of_getElem? hr)
-  obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis hμ mpC h hr ψ
-  exact bvarsBelow_of_reading (m := mpC.base2) (Expr.WScoped.of_not_hasFvar hfv) hb hread
+    Term.Closed ((blockRecTyAV mpC.base2.acval envC rs ψ i).erase) :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact closed_blockRecTyAV_ops (O := runOps F) mpC h hr ψ
 
 section RunLeaf
 
@@ -478,23 +488,42 @@ variable {envC : (Env md)} {p : Ix.Kernel.BlockParts md} {cvTas : List (Constant
   {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
 
 /-- **C-1 at the run**: the stage's leaf is closed. -/
+theorem blockRecLeafAV_closed_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (heqB : ∀ ψ : LevelParam → Nat, ∀ e ∈ eqs ψ, Term.bvarsBelow rs.length e.erase)
+    (ψ : LevelParam → Nat) (i : Nat) :
+    Term.Closed ((blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i).erase) :=
+  closed_blockRecAV
+    (fun _c' hc' => closed_blockRecTyAV_ops mpC h (List.getElem?_eq_getElem hc') ψ)
+    (heqB ψ)
+
 theorem blockRecLeafAV_closed (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (heqB : ∀ ψ : LevelParam → Nat, ∀ e ∈ eqs ψ, Term.bvarsBelow rs.length e.erase)
     (ψ : LevelParam → Nat) (i : Nat) :
     Term.Closed ((blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i).erase) :=
-  closed_blockRecAV
-    (fun _c' hc' => closed_blockRecTyAV hμ mpC h (List.getElem?_eq_getElem hc') ψ)
-    (heqB ψ)
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecLeafAV_closed_ops (O := runOps F) mpC h heqB ψ i
 
 /-- **C-2 at the run**: lifting the stage's leaf is a no-op. -/
+theorem blockRecLeafAV_liftN_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (heqB : ∀ ψ : LevelParam → Nat, ∀ e ∈ eqs ψ, Term.bvarsBelow rs.length e.erase)
+    (ψ : LevelParam → Nat) (i k : Nat) :
+    (blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i).liftN 1 k
+      = blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i :=
+  liftN_eq_self_of_closed (blockRecLeafAV_closed_ops mpC h heqB ψ i) k 1
+
 theorem blockRecLeafAV_liftN (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (heqB : ∀ ψ : LevelParam → Nat, ∀ e ∈ eqs ψ, Term.bvarsBelow rs.length e.erase)
     (ψ : LevelParam → Nat) (i k : Nat) :
     (blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i).liftN 1 k
       = blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i :=
-  liftN_eq_self_of_closed (blockRecLeafAV_closed hμ mpC h heqB ψ i) k 1
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecLeafAV_liftN_ops (O := runOps F) mpC h heqB ψ i k
 
 /-- **C-4 at the run**: the stage's leaf is graded — `blockRecAV_facts`
 at the family premise, one line.  **The block position is needed**:
@@ -509,8 +538,8 @@ theorem blockRecLeafAV_wd {mpC : EnvModelM V μ envC}
   ((blockRecAV_facts (hpre ψ ρ)).choose_spec.1 i hi).2.2
 
 /-- **C-5 at the run**: the stage's leaf is bit-valid. -/
-theorem blockRecLeafAV_valid (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRecLeafAV_valid_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     (heqV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V), tup.length = rs.length →
       (∀ mm, mm < rs.length →
         tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ mm)) →
@@ -520,9 +549,21 @@ theorem blockRecLeafAV_valid (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V
   annotValid_blockRecAV
     (fun c' hc' => by
       obtain ⟨-, -, -, -, -, -, -, -, -, hwd⟩ :=
-        recStage_tyPis hμ mpC h (List.getElem?_eq_getElem hc') ψ
+        recStage_tyPis_ops mpC h (List.getElem?_eq_getElem hc') ψ
       exact (hwd ρ).2)
     (heqV ψ ρ)
+
+theorem blockRecLeafAV_valid (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    (heqV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V), tup.length = rs.length →
+      (∀ mm, mm < rs.length →
+        tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ mm)) →
+      ∀ e ∈ eqs ψ, AnnotValid V (consList tup ρ) e)
+    (ψ : LevelParam → Nat) (i : Nat) (ρ : Nat → V) :
+    AnnotValid V ρ (blockRecLeafAV mpC.base2.acval envC rs s eqs ψ i) :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecLeafAV_valid_ops (O := runOps F) mpC h heqV ψ i ρ
 
 /-! ## C.8 `par`'s recursor-type half, DISCHARGED
 
@@ -602,6 +643,19 @@ theorem blockRecTyAV_params_ext {envC : (Env md)} (hμ : μ.verifiedChecks = tru
 
 /-- **C-3 at the run, with the types' half discharged**: what is left
 of `BlockRecLeafOk.par` is the EQUATION LIST's own ψ-dependence. -/
+theorem blockRecLeafAV_par_run_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (heqP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,
+        (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂ ∧ eqs ψ₁ = eqs ψ₂)
+    (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))
+    (hr : rs[i]? = some r) (ψ₁ ψ₂ : LevelParam → Nat)
+    (hq : ∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) :
+    blockRecLeafAV mpC.base2.acval envC rs s eqs ψ₁ i
+      = blockRecLeafAV mpC.base2.acval envC rs s eqs ψ₂ i :=
+  blockRecAV_congr (heqP i r hr ψ₁ ψ₂ hq).1
+    (fun _ hc' => blockRecTyAV_params_ext_ops mpC h hr hq hc') (heqP i r hr ψ₁ ψ₂ hq).2
+
 theorem blockRecLeafAV_par_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (heqP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
@@ -612,11 +666,30 @@ theorem blockRecLeafAV_par_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM
     (hq : ∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) :
     blockRecLeafAV mpC.base2.acval envC rs s eqs ψ₁ i
       = blockRecLeafAV mpC.base2.acval envC rs s eqs ψ₂ i :=
-  blockRecAV_congr (heqP i r hr ψ₁ ψ₂ hq).1
-    (fun _ hc' => blockRecTyAV_params_ext hμ mpC h hr hq hc') (heqP i r hr ψ₁ ψ₂ hq).2
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecLeafAV_par_run_ops (O := runOps F) mpC h heqP i r hr ψ₁ ψ₂ hq
 
 /-- **The leaf facts at the run**, from the equation list's three
 facts and the family premise (C-1 … C-5). -/
+theorem blockRecLeafOk_of_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (heqB : ∀ ψ : LevelParam → Nat, ∀ e ∈ eqs ψ, Term.bvarsBelow rs.length e.erase)
+    (heqV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V), tup.length = rs.length →
+      (∀ mm, mm < rs.length →
+        tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ mm)) →
+      ∀ e ∈ eqs ψ, AnnotValid V (consList tup ρ) e)
+    (heqP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,
+        (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂ ∧ eqs ψ₁ = eqs ψ₂)
+    (hpre : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Ix.Kernel.Semantics.BlockRecPre V (s ψ) rs.length
+        (blockRecTyAV mpC.base2.acval envC rs ψ) (eqs ψ) ρ) :
+    BlockRecLeafOk mpC rs s eqs :=
+  ⟨blockRecLeafAV_closed_ops mpC h heqB, blockRecLeafAV_liftN_ops mpC h heqB,
+    blockRecLeafAV_par_run_ops mpC h heqP, fun ψ _ hi ρ => blockRecLeafAV_wd hpre ψ hi ρ,
+    blockRecLeafAV_valid_ops mpC h heqV, hpre⟩
+
 theorem blockRecLeafOk_of (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (heqB : ∀ ψ : LevelParam → Nat, ∀ e ∈ eqs ψ, Term.bvarsBelow rs.length e.erase)
@@ -631,9 +704,9 @@ theorem blockRecLeafOk_of (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ
       Ix.Kernel.Semantics.BlockRecPre V (s ψ) rs.length
         (blockRecTyAV mpC.base2.acval envC rs ψ) (eqs ψ) ρ) :
     BlockRecLeafOk mpC rs s eqs :=
-  ⟨blockRecLeafAV_closed hμ mpC h heqB, blockRecLeafAV_liftN hμ mpC h heqB,
-    blockRecLeafAV_par_run hμ mpC h heqP, fun ψ _ hi ρ => blockRecLeafAV_wd hpre ψ hi ρ,
-    blockRecLeafAV_valid hμ mpC h heqV, hpre⟩
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecLeafOk_of_ops (O := runOps F) mpC h heqB heqV heqP hpre
 
 end RunLeaf
 
@@ -1749,12 +1822,10 @@ accepted-reads recipe applies at that environment and nowhere below it
 is a MODEL of that environment, and it is `envModelM_consBlockRecsBare`
 at exactly the facts `blockRecStaged_runR` already assembles. -/
 
-theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
-    (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+theorem blockRecBareModel_run_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     (hnd : (rs.map (·.1.name)).Nodup)
     (hleaf : BlockRecLeafOk mpC rs s eqs)
     :
@@ -1762,8 +1833,8 @@ theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       mpR.base2.acval = blockRecAcv mpC.base2.acval envC rs s eqs := by
   have hfacts := Ix.Kernel.recStage_facts h
   have hcv := recStage_cvFacts h
-  have hrd := hrd_of_pre hμ mpC h rfl
-    (fun i r hr ψ => by obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis hμ mpC h hr ψ; exact hread)
+  have hrd := hrd_of_pre_ops mpC h rfl
+    (fun i r hr ψ => by obtain ⟨-, -, -, hread, -⟩ := recStage_tyPis_ops mpC h hr ψ; exact hread)
     (fun i r hr ψ => blockRecAcv_at hnd hr ψ) hleaf.pre
   -- every constant of the bare cons is a stored recursor's
   have hB : ∀ {P : (ConstantVal md) × Nat → Prop}, (∀ r ∈ rs, P (r.1, r.2.2.1)) →
@@ -1781,6 +1852,21 @@ theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (hB fun r hr => (hL r hr).1) (hB fun r hr => (hL r hr).2.1)
     (hB fun r hr => (hL r hr).2.2.1) (hB fun r hr => (hL r hr).2.2.2.1)
     (hB fun r hr => (hL r hr).2.2.2.2) (hB fun r hr => hrd r hr)).imp fun _ h => h.1
+
+theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
+    (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
+    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    (hnd : (rs.map (·.1.name)).Nodup)
+    (hleaf : BlockRecLeafOk mpC rs s eqs)
+    :
+    ∃ mpR : EnvModelM V μ (consBlockRecsBare p.toBlockShape 0 (bareOf rs) envC),
+      mpR.base2.acval = blockRecAcv mpC.base2.acval envC rs s eqs :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecBareModel_run_ops (O := runOps F) mpC h hnd hleaf
 
 /-- **A checked right-hand side READS, and its reading is graded.**
 The accepted-reads recipe at the stage's OWN typing of the stored rule
@@ -1822,12 +1908,10 @@ through the stored level parameters, and the two conses differ in the
 `rules` field alone).  The level instantiation is
 `denoteMeta_instLevels`, which is why the reading is a FUNCTION of the
 valuation. -/
-theorem blockRuleRhs_read_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
-    (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+theorem blockRuleRhs_read_run_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     (hnd : (rs.map (·.1.name)).Nodup)
     (hleaf : BlockRecLeafOk mpC rs s eqs) :
     ∀ m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC),
@@ -1844,7 +1928,7 @@ theorem blockRuleRhs_read_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
               (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhsA ψ) := by
   intro m₃ hac r hr rhsA hrhsA
   obtain ⟨mpR, hacR⟩ :=
-    blockRecBareModel_run hμ mpC h hnd hleaf
+    blockRecBareModel_run_ops mpC h hnd hleaf
   have hfacts := Ix.Kernel.recStage_facts h
   obtain ⟨hfv, -, -, hb⟩ := (hfacts r hr).2.2.2.2 rhsA hrhsA
   obtain ⟨tyR, hinf⟩ := recStage_rhsInfer h r hr rhsA hrhsA
@@ -1872,6 +1956,30 @@ theorem blockRuleRhs_read_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
   · obtain ⟨Ra, hRa, hok⟩ := hone ψ
     rw [blockRuleRaOf, hRa]
     exact hok ρ
+
+theorem blockRuleRhs_read_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
+    (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
+    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    (hnd : (rs.map (·.1.name)).Nodup)
+    (hleaf : BlockRecLeafOk mpC rs s eqs) :
+    ∀ m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC),
+      m₃.acval = blockRecAcv mpC.base2.acval envC rs s eqs →
+      ∀ r ∈ rs, ∀ rhsA ∈ r.2.1,
+        (∀ (φ : LevelParam → Nat) (us : List Level),
+            denoteMeta m₃.acval (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) φ 0
+                (rhsA.instantiateLevelParams r.1.levelParams us)
+              = some (blockRuleRaOf m₃.acval
+                  (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhsA
+                  (Level.substFn φ r.1.levelParams us))) ∧
+          ∀ (ψ : LevelParam → Nat) (ρ : Nat → V), WellDenotedV V ρ
+            (blockRuleRaOf m₃.acval
+              (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhsA ψ) :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRuleRhs_read_run_ops (O := runOps F) mpC h hnd hleaf
 
 /-! ## A.19b The SEAM's shape — ONE environment, ONE valuation
 
@@ -2196,6 +2304,147 @@ reading (`blockRecTyAV`) and the constructors' stage's (`ctorTy`) ARE
 them.  And `hdataB` has no `∀ m₃`: with `hac` used to spell the
 valuation, it mentions `blockRecAcv mpC.base2.acval envC rs s eqs` and
 the two environments and no model of the consed environment at all. -/
+theorem blockRuleRhsOk_base_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {s : (LevelParam → Nat) → Nat} {nCt : Nat → Nat}
+    {pdoms0 : (LevelParam → Nat) → Nat → List AnnotTerm}
+    {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
+    {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (hnd : (rs.map (·.1.name)).Nodup)
+    (hleaf : BlockRecLeafOk mpC rs s (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0))
+    {m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)}
+    (hac : m₃.acval = blockRecAcv mpC.base2.acval envC rs s
+      (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0))
+    {φ : LevelParam → Nat} {j i : Nat}
+    {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)} (hrj : rs[j]? = some r)
+    {rhs : (Expr md)} (hrhs : r.2.1[i]? = some rhs)
+    {cA : (ConstantVal md) × Nat}
+    {rl : Ix.Kernel.RecRule md}
+    (hrl : Ix.Kernel.RecRule.rhs rl = rhs)
+    (hct : Ix.Kernel.RecRule.ctor rl = cA.1.name)
+    {nP : Nat} (hnp : Ix.Kernel.RecRule.ctorParams rl = nP)
+    (hnf : Ix.Kernel.RecRule.nfields rl = cA.2)
+    (hcfind : envC.find? cA.1.name = some (.ctorInfo cA.1 nP cA.2))
+    (hpinsCB : ∀ lvls pins, Ix.Kernel.RecRule.fire rl = .nested lvls pins →
+      ∀ pin ∈ pins, pin.constsResolve envC = true)
+    (hctorCB : ConstsBound envC cA.1.type)
+    {ctorTy : (LevelParam → Nat) → AnnotTerm}
+    (hctorRead : ∀ ψ : LevelParam → Nat,
+      denoteMeta mpC.base2.acval envC ψ 0 cA.1.type = some (ctorTy ψ))
+    (hpl : ∀ ψ : LevelParam → Nat, (pdoms0 ψ j).length = p.toBlockShape.rulePrefixAt j)
+    -- the stored rule reads as a λ-tower over the prefix and the fields
+    (htower : ∀ (acv : Key md → (LevelParam → Nat) → AnnotTerm) (ψ : LevelParam → Nat) (Ra : AnnotTerm),
+      denoteMeta acv (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) ψ 0 rhs = some Ra →
+      ∃ (lds : List (Nat × AnnotTerm)) (A : AnnotTerm), Ra = mkLamsAV lds A ∧
+        lds.length = p.toBlockShape.rulePrefixAt j + cA.2)
+    (hdataB : BlockRuleDataB (V := V) mpC p nP (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rs s nCt pdoms0 fdoms0 es0 ihs mk0 Rb0
+      ctorTy φ j i r cA rl rhs)
+    -- the `ℓ = 0` arm: the recursor's type is a truth value, and the
+    -- stored rule reads as the point there (`tgtRuleRaZ_seam`: by its
+    -- head binder's elimination datum, or by the ι law when it binds
+    -- no variable)
+    (hTyZ : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
+      interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ j) ∈ˢ (univZero : V))
+    (hRaZ : ∀ (ψ : LevelParam → Nat) (Ra : AnnotTerm),
+      denoteMeta (blockRecAcv mpC.base2.acval envC rs s
+          (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0))
+        (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) ψ 0 rhs = some Ra →
+      Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
+      ∀ ρ : Nat → V, interp V ρ Ra = pt) :
+    BlockRuleRhsOk (V := V) (pdoms0 := pdoms0) (fdoms0 := fdoms0) (es0 := es0)
+      (ihs := ihs) (mk0 := mk0) (Rb0 := Rb0)
+      (blockRecLeafAV mpC.base2.acval envC rs s
+        (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0)) m₃ φ j i r rl := by
+  have hrmem : r ∈ rs := List.mem_of_getElem? hrj
+  have hrhsmem : rhs ∈ r.2.1 := List.mem_of_getElem? hrhs
+  obtain ⟨hreadR, hokR⟩ :=
+    blockRuleRhs_read_run_ops mpC h hnd hleaf
+      m₃ hac r hrmem rhs hrhsmem
+  have hstored : m₃.acval (Ix.Kernel.RecRule.ctor rl) = mpC.base2.acval cA.1.name := by
+    rw [hct]
+    exact blockRecAcv_stored h hac (by rw [hcfind]; rfl)
+  refine blockRuleRhsOk_of
+    (RaOf := blockRuleRaOf m₃.acval (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhs)
+    (fun us _ => by rw [hrl]; exact hreadR φ us) (fun ψ ρ => hokR ψ ρ) hpl ?_
+  intro us hus cvj cnP cnF hfind usj ρ xs ys TVa TVja restR restC hxl hyl husjl hψ hN hidx
+    hTVa hTVja hfitR hfitC
+  -- the `.nested` comparison, read at the constructors' environment
+  have hN' : ∀ lvls pins, Ix.Kernel.RecRule.fire rl = .nested lvls pins →
+      ∀ q, q < nP → ∀ vpa : AnnotTerm,
+        denoteMeta mpC.base2.acval envC φ (p.toBlockShape.rulePrefixAt j)
+          (openRev 0 (p.toBlockShape.rulePrefixAt j)
+            ((pins.getD q default).instantiateLevelParams r.1.levelParams us)) = some vpa →
+        interp V ρ (ys.getD q default)
+          = interp V ρ (AnnotTerm.instRevChain
+              (xs.take (p.toBlockShape.rulePrefixAt j)) vpa) := by
+    intro lvls pins hf q hq vpa hvpa
+    refine hN lvls pins hf q (by rw [hnp]; exact hq) vpa ?_
+    refine blockRecDenote_cross h hac φ _ _ ?_ hvpa
+    refine constsBound_openRev (constsBound_of_constsResolve _ ?_) 0 _
+    rw [Ix.Kernel.Expr.constsResolve_instantiateLevelParams]
+    by_cases hilt : q < pins.length
+    · exact hpinsCB lvls pins hf _ (Ix.Kernel.getD_mem hilt)
+    · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
+      rfl
+  -- the rule's constructor is `cA`, stored below the recursors
+  have hkeep := find?_consBlockRecsR_keep
+    (R := R) (q := p.toBlockShape)
+    (fun r' hr' => (recStage_cvFacts h r' hr').1) cA.1.name _ hcfind
+  have hfind' : (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC).find?
+      (Ix.Kernel.RecRule.ctor rl) = some (.ctorInfo cA.1 nP cA.2) := by
+    rw [hct]; exact hkeep
+  obtain ⟨rfl, rfl, rfl⟩ : cvj = cA.1 ∧ cnP = nP ∧ cnF = cA.2 := by
+    have he := hfind'.symm.trans hfind
+    injection he with he'
+    injection he' with h1 h2 h3
+    exact ⟨h1.symm, h2.symm, h3.symm⟩
+  -- the two reading binders, eliminated
+  obtain rfl := blockRuleTVa_run_ops mpC h hac hrj φ us hTVa
+  have hcross := blockRecDenote_cross h hac (Level.substFn φ cA.1.levelParams usj) 0
+    cA.1.type hctorCB (hctorRead (Level.substFn φ cA.1.levelParams usj))
+  rw [denoteMeta_instLevels (acvalParamsAt_of_core m₃) φ, hcross] at hTVja
+  obtain rfl : ctorTy (Level.substFn φ cA.1.levelParams usj) = TVja := Option.some.inj hTVja
+  -- the rule's own reading, as a function of the valuation
+  have hreadRa : denoteMeta m₃.acval
+      (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)
+      (Level.substFn φ r.1.levelParams us) 0 rhs
+      = some (blockRuleRaOf m₃.acval
+          (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhs
+          (Level.substFn φ r.1.levelParams us)) := by
+    rw [← denoteMeta_instLevels (acvalParamsAt_of_core m₃) (ks := r.1.levelParams) (us := us) φ]
+    exact hreadR φ us
+  unfold BlockRuleBase
+  rw [hstored] at hfitR ⊢
+  rw [hnp] at hyl hidx ⊢
+  rw [hnf] at hyl
+  rw [hac] at hreadRa hokR ⊢
+  by_cases hℓ : Level.eval (Level.substFn φ r.1.levelParams us)
+      (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0
+  · -- THE `ℓ = 0` ARM: both sides are the point
+    have hRa := hRaZ _ _ hreadRa hℓ ρ
+    have hL : interp V ρ (blockRecLeafAV mpC.base2.acval envC rs s
+        (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0)
+        (Level.substFn φ r.1.levelParams us) j) = pt := by
+      obtain ⟨a, ha, -⟩ := blockRecAV_facts (hleaf.pre (Level.substFn φ r.1.levelParams us) ρ)
+      have hj : j < rs.length := (List.getElem?_eq_some_iff.mp hrj).1
+      obtain ⟨hmem, heq, -⟩ := ha j hj
+      show interp V ρ (Ix.Kernel.Semantics.blockRecAV _ _ _ _ j) = pt
+      rw [heq]
+      exact eq_pt_of_mem_univZero (hTyZ (Level.substFn φ r.1.levelParams us) ρ hℓ) hmem
+    refine ⟨Or.inr ⟨Rules.interp_mkAppN_pt hL _, Rules.interp_mkAppN_pt hRa _⟩, fun hxsW hysW => ?_⟩
+    refine mkAppN_wellDenotedV_of_pt (hokR (Level.substFn φ r.1.levelParams us) ρ) hRa ?_
+    intro x hx
+    rcases List.mem_append.mp hx with h' | h'
+    · exact hxsW x (List.mem_of_mem_take h')
+    · exact hysW x (List.mem_of_mem_drop h')
+  obtain ⟨h1, h2, h3, h4, htow⟩ := hdataB us hus hℓ usj ρ xs ys restR restC hxl hyl husjl hψ
+    hN' hidx hfitR hfitC
+  refine ⟨Or.inl ⟨h1, h2, h3, h4⟩, fun hxsW hysW => ?_⟩
+  exact blockRuleHapp_run (htower _ _ _ hreadRa)
+    (hokR (Level.substFn φ r.1.levelParams us) ρ) htow hxsW hysW
+
 theorem blockRuleRhsOk_base {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -2250,94 +2499,10 @@ theorem blockRuleRhsOk_base {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     BlockRuleRhsOk (V := V) (pdoms0 := pdoms0) (fdoms0 := fdoms0) (es0 := es0)
       (ihs := ihs) (mk0 := mk0) (Rb0 := Rb0)
       (blockRecLeafAV mpC.base2.acval envC rs s
-        (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0)) m₃ φ j i r rl := by
-  have hrmem : r ∈ rs := List.mem_of_getElem? hrj
-  have hrhsmem : rhs ∈ r.2.1 := List.mem_of_getElem? hrhs
-  obtain ⟨hreadR, hokR⟩ :=
-    blockRuleRhs_read_run hμ mpC h hnd hleaf
-      m₃ hac r hrmem rhs hrhsmem
-  have hstored : m₃.acval (Ix.Kernel.RecRule.ctor rl) = mpC.base2.acval cA.1.name := by
-    rw [hct]
-    exact blockRecAcv_stored h hac (by rw [hcfind]; rfl)
-  refine blockRuleRhsOk_of
-    (RaOf := blockRuleRaOf m₃.acval (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhs)
-    (fun us _ => by rw [hrl]; exact hreadR φ us) (fun ψ ρ => hokR ψ ρ) hpl ?_
-  intro us hus cvj cnP cnF hfind usj ρ xs ys TVa TVja restR restC hxl hyl husjl hψ hN hidx
-    hTVa hTVja hfitR hfitC
-  -- the `.nested` comparison, read at the constructors' environment
-  have hN' : ∀ lvls pins, Ix.Kernel.RecRule.fire rl = .nested lvls pins →
-      ∀ q, q < nP → ∀ vpa : AnnotTerm,
-        denoteMeta mpC.base2.acval envC φ (p.toBlockShape.rulePrefixAt j)
-          (openRev 0 (p.toBlockShape.rulePrefixAt j)
-            ((pins.getD q default).instantiateLevelParams r.1.levelParams us)) = some vpa →
-        interp V ρ (ys.getD q default)
-          = interp V ρ (AnnotTerm.instRevChain
-              (xs.take (p.toBlockShape.rulePrefixAt j)) vpa) := by
-    intro lvls pins hf q hq vpa hvpa
-    refine hN lvls pins hf q (by rw [hnp]; exact hq) vpa ?_
-    refine blockRecDenote_cross h hac φ _ _ ?_ hvpa
-    refine constsBound_openRev (constsBound_of_constsResolve _ ?_) 0 _
-    rw [Ix.Kernel.Expr.constsResolve_instantiateLevelParams]
-    by_cases hilt : q < pins.length
-    · exact hpinsCB lvls pins hf _ (Ix.Kernel.getD_mem hilt)
-    · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
-      rfl
-  -- the rule's constructor is `cA`, stored below the recursors
-  have hkeep := find?_consBlockRecsR_keep
-    (R := R) (q := p.toBlockShape)
-    (fun r' hr' => (recStage_cvFacts h r' hr').1) cA.1.name _ hcfind
-  have hfind' : (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC).find?
-      (Ix.Kernel.RecRule.ctor rl) = some (.ctorInfo cA.1 nP cA.2) := by
-    rw [hct]; exact hkeep
-  obtain ⟨rfl, rfl, rfl⟩ : cvj = cA.1 ∧ cnP = nP ∧ cnF = cA.2 := by
-    have he := hfind'.symm.trans hfind
-    injection he with he'
-    injection he' with h1 h2 h3
-    exact ⟨h1.symm, h2.symm, h3.symm⟩
-  -- the two reading binders, eliminated
-  obtain rfl := blockRuleTVa_run hμ mpC h hac hrj φ us hTVa
-  have hcross := blockRecDenote_cross h hac (Level.substFn φ cA.1.levelParams usj) 0
-    cA.1.type hctorCB (hctorRead (Level.substFn φ cA.1.levelParams usj))
-  rw [denoteMeta_instLevels (acvalParamsAt_of_core m₃) φ, hcross] at hTVja
-  obtain rfl : ctorTy (Level.substFn φ cA.1.levelParams usj) = TVja := Option.some.inj hTVja
-  -- the rule's own reading, as a function of the valuation
-  have hreadRa : denoteMeta m₃.acval
-      (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)
-      (Level.substFn φ r.1.levelParams us) 0 rhs
-      = some (blockRuleRaOf m₃.acval
-          (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rhs
-          (Level.substFn φ r.1.levelParams us)) := by
-    rw [← denoteMeta_instLevels (acvalParamsAt_of_core m₃) (ks := r.1.levelParams) (us := us) φ]
-    exact hreadR φ us
-  unfold BlockRuleBase
-  rw [hstored] at hfitR ⊢
-  rw [hnp] at hyl hidx ⊢
-  rw [hnf] at hyl
-  rw [hac] at hreadRa hokR ⊢
-  by_cases hℓ : Level.eval (Level.substFn φ r.1.levelParams us)
-      (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0
-  · -- THE `ℓ = 0` ARM: both sides are the point
-    have hRa := hRaZ _ _ hreadRa hℓ ρ
-    have hL : interp V ρ (blockRecLeafAV mpC.base2.acval envC rs s
-        (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0)
-        (Level.substFn φ r.1.levelParams us) j) = pt := by
-      obtain ⟨a, ha, -⟩ := blockRecAV_facts (hleaf.pre (Level.substFn φ r.1.levelParams us) ρ)
-      have hj : j < rs.length := (List.getElem?_eq_some_iff.mp hrj).1
-      obtain ⟨hmem, heq, -⟩ := ha j hj
-      show interp V ρ (Ix.Kernel.Semantics.blockRecAV _ _ _ _ j) = pt
-      rw [heq]
-      exact eq_pt_of_mem_univZero (hTyZ (Level.substFn φ r.1.levelParams us) ρ hℓ) hmem
-    refine ⟨Or.inr ⟨Rules.interp_mkAppN_pt hL _, Rules.interp_mkAppN_pt hRa _⟩, fun hxsW hysW => ?_⟩
-    refine mkAppN_wellDenotedV_of_pt (hokR (Level.substFn φ r.1.levelParams us) ρ) hRa ?_
-    intro x hx
-    rcases List.mem_append.mp hx with h' | h'
-    · exact hxsW x (List.mem_of_mem_take h')
-    · exact hysW x (List.mem_of_mem_drop h')
-  obtain ⟨h1, h2, h3, h4, htow⟩ := hdataB us hus hℓ usj ρ xs ys restR restC hxl hyl husjl hψ
-    hN' hidx hfitR hfitC
-  refine ⟨Or.inl ⟨h1, h2, h3, h4⟩, fun hxsW hysW => ?_⟩
-  exact blockRuleHapp_run (htower _ _ _ hreadRa)
-    (hokR (Level.substFn φ r.1.levelParams us) ρ) htow hxsW hysW
+        (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0)) m₃ φ j i r rl :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRuleRhsOk_base_ops (O := runOps F) mpC h hnd hleaf hac hrj hrhs hrl hct hnp hnf hcfind hpinsCB hctorCB hctorRead hpl htower hdataB hTyZ hRaZ
 
 /-- **The recursor stage at the seam's shape** — `blockRecStaged_runR`
 with `eqs` fixed to `blockRecEqs`, the leaf's facts discharged from the
@@ -2352,6 +2517,98 @@ the pair — the stored `ctorInfo`, the type's `ConstsBound` and its
 reading `ctorTy` — which is what the eliminations are paid for with,
 and which the constructors' stage owns (`BlockCtorFacts`'s first field
 and `CtorDataI.read`). -/
+theorem blockRecStaged_dataR_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvModelM V μ envC) {p : (BlockParts md)}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {s : (LevelParam → Nat) → Nat} {nCt : Nat → Nat}
+    {pdoms0 : (LevelParam → Nat) → Nat → List AnnotTerm}
+    {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
+    {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (hnd : (rs.map (·.1.name)).Nodup)
+    {nPc : Nat → Nat}
+    {fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
+      (ConstantVal md) × Nat → (Ix.Kernel.RecRuleFire md)}
+    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    (hnest : NestedFiresOk envC p rs fireOf)
+    (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
+        List ((ConstantVal md) × Nat)), rs[j]? = some r → ∀ rl ∈ R j r,
+      Ix.Kernel.RuleCtorOk envC.find? r.1 (p.toBlockShape.majorIdxAt j) (p.toBlockShape.rulePrefixAt j) rl)
+    (heqB : ∀ ψ : LevelParam → Nat,
+      ∀ e ∈ blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0 ψ,
+        Term.bvarsBelow rs.length e.erase)
+    (heqV : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (tup : List V), tup.length = rs.length →
+      (∀ mm, mm < rs.length →
+        tup.getD mm pt ∈ˢ interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ mm)) →
+      ∀ e ∈ blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0 ψ,
+        AnnotValid V (consList tup ρ) e)
+    (heqP : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,
+        (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂ ∧
+          blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0 ψ₁
+            = blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0 ψ₂)
+    (hpre : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Ix.Kernel.Semantics.BlockRecPre V (s ψ) rs.length
+        (blockRecTyAV mpC.base2.acval envC rs ψ)
+        (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0 ψ) ρ)
+    (hnCt : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[j]? = some r → r.2.2.2.length ≤ nCt j)
+    (hpl : ∀ (ψ : LevelParam → Nat) (j : Nat)
+      (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)), rs[j]? = some r →
+      (pdoms0 ψ j).length = p.toBlockShape.rulePrefixAt j)
+    {ctorTy : Nat → Nat → (LevelParam → Nat) → AnnotTerm}
+    (hctor : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
+        envC.find? cA.1.name = some (.ctorInfo cA.1 (nPc j) cA.2) ∧
+        ConstsBound envC cA.1.type ∧
+        ∀ ψ : LevelParam → Nat,
+          denoteMeta mpC.base2.acval envC ψ 0 cA.1.type = some (ctorTy j i ψ))
+    -- every fired stored rule reads as a λ-tower over the prefix and the
+    -- fields
+    (htower : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs → fireOf j r cA ≠ .inert →
+      ∀ (acv : Key md → (LevelParam → Nat) → AnnotTerm) (ψ : LevelParam → Nat) (Ra : AnnotTerm),
+        denoteMeta acv (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) ψ 0 rhs = some Ra →
+        ∃ (lds : List (Nat × AnnotTerm)) (A : AnnotTerm), Ra = mkLamsAV lds A ∧
+          lds.length = p.toBlockShape.rulePrefixAt j + cA.2)
+    -- the `.nested` pins' law (vacuous at `.plain`)
+    (hpins : AtStoredRules mpC R p rs s (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0) nPc
+      fireOf fun m₃ φ j r _ _ _ rl =>
+        RecRulePinsOk m₃ φ r.1 (p.toBlockShape.rulePrefixAt j) rl)
+    (hdataS : AtStoredRules mpC R p rs s (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0) nPc
+      fireOf fun _ φ j r i cA rhs rl => fireOf j r cA ≠ .inert →
+        BlockRuleDataB (V := V) mpC p (nPc j)
+          (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) rs s nCt pdoms0 fdoms0 es0
+          ihs mk0 Rb0 (ctorTy j i) φ j i r cA rl rhs)
+    -- the `ℓ = 0` arm: every recursor's type is a truth value there, and
+    -- every fired stored rule reads as the point there
+    (hTyZ : ∀ j, j < rs.length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
+      interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ j) ∈ˢ (univZero : V))
+    (hRaZ : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)),
+      r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs → fireOf j r cA ≠ .inert →
+      ∀ (ψ : LevelParam → Nat) (Ra : AnnotTerm),
+        denoteMeta (blockRecAcv mpC.base2.acval envC rs s
+            (blockRecEqs nCt rs pdoms0 fdoms0 es0 ihs mk0 Rb0))
+          (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) ψ 0 rhs = some Ra →
+        Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
+        ∀ ρ : Nat → V, interp V ρ Ra = pt) :
+    BlockRecStagedAt (V := V) μ envC (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) mpC := by
+  have hleaf := blockRecLeafOk_of_ops mpC h heqB heqV heqP hpre
+  refine blockRecStaged_runR_ops mpC h hnd hshape hnest hruleOk hleaf
+    (blockRecHnew_of h hnd hpre hnCt hpins ?_)
+  intro m₃ hac φ j r hr i cA rhs hcA hrhs hfire
+  obtain ⟨hcfind, hcb, hread⟩ := hctor j r hr i cA hcA
+  exact blockRuleRhsOk_base_ops mpC h hnd hleaf hac hr hrhs rfl rfl rfl rfl hcfind
+    (fun lvls pins hf pin hpin => by
+      rw [Ix.Kernel.recRuleBits_fire] at hf
+      exact ((hnest j r hr cA lvls pins hf).2.2.1 pin hpin).2.2.1)
+    hcb hread (fun ψ => hpl ψ j r hr)
+    (htower j r hr i cA rhs hcA hrhs hfire)
+    (hdataS m₃ hac φ j r hr i cA rhs hcA hrhs hfire)
+    (hTyZ j (List.getElem?_eq_some_iff.mp hr).1) (hRaZ j r hr i cA rhs hcA hrhs hfire)
+
 theorem blockRecStaged_dataR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : (BlockParts md)}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -2431,21 +2688,10 @@ theorem blockRecStaged_dataR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
           (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) ψ 0 rhs = some Ra →
         Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
         ∀ ρ : Nat → V, interp V ρ Ra = pt) :
-    BlockRecStagedAt (V := V) μ envC (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) mpC := by
-  have hleaf := blockRecLeafOk_of hμ mpC h heqB heqV heqP hpre
-  refine blockRecStaged_runR hμ mpC h hnd hshape hnest hruleOk hleaf
-    (blockRecHnew_of h hnd hpre hnCt hpins ?_)
-  intro m₃ hac φ j r hr i cA rhs hcA hrhs hfire
-  obtain ⟨hcfind, hcb, hread⟩ := hctor j r hr i cA hcA
-  exact blockRuleRhsOk_base hμ mpC h hnd hleaf hac hr hrhs rfl rfl rfl rfl hcfind
-    (fun lvls pins hf pin hpin => by
-      rw [Ix.Kernel.recRuleBits_fire] at hf
-      exact ((hnest j r hr cA lvls pins hf).2.2.1 pin hpin).2.2.1)
-    hcb hread (fun ψ => hpl ψ j r hr)
-    (htower j r hr i cA rhs hcA hrhs hfire)
-    (hdataS m₃ hac φ j r hr i cA rhs hcA hrhs hfire)
-    (hTyZ j (List.getElem?_eq_some_iff.mp hr).1) (hRaZ j r hr i cA rhs hcA hrhs hfire)
-
+    BlockRecStagedAt (V := V) μ envC (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) mpC :=
+  by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecStaged_dataR_ops (O := runOps F) mpC h hnd hshape hnest hruleOk heqB heqV heqP hpre hnCt hpl hctor htower hpins hdataS hTyZ hRaZ
 
 end SeamShape
 
