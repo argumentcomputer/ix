@@ -1807,6 +1807,29 @@ def encodeSelfVkAdm (adm : VkAdmissionRes) : Except String ByteArray := do
     buf := pushU16LE buf rw
   pure buf
 
+private def formatUnsegCircuits (circuits : SysCircuitList) : String := Id.run do
+  let mut parts : Array String := #[]
+  let mut cur := circuits
+  let mut idx := 0
+  while true do
+    match cur with
+    | .nil => break
+    | .cons c rest =>
+      cur := rest
+      let r := analyzeOneVkCircuitArr c true
+      if r.hasUnseg then
+        let nodesArr := arrayOfSysNodeList c.nodes
+        let prepMain :=
+          if c.prepHeight == 0 then false
+          else lookupsRefMainArgArr (buildRefsMainArr nodesArr) c.lookups
+        let reason :=
+          if prepMain then "prepMain"
+          else if r.forbidDyn then "forbidDyn"
+          else "unsegRomLks"
+        parts := parts.push s!"#{idx}({reason},mainW={c.mainWidth},prepW={c.prepWidth},prepH={c.prepHeight},nodes={c.nodeCount},lks={sysLookupListLen c.lookups},wt={r.weight})"
+      idx := idx + 1
+  return ", ".intercalate parts.toList
+
 /-- Compute, cross-check, and encode the `5 + 2*N + 2*M` `self_vk_adm` trailer for a Protocol `v6`
 verifying key binary. -/
 def buildSelfVkAdmBytes (vkBytes : ByteArray) : Except String ByteArray := do
@@ -1821,6 +1844,8 @@ def buildSelfVkAdmBytes (vkBytes : ByteArray) : Except String ByteArray := do
     .error "fixed-ixvm-export: verifying key rejected by lookup/call-pull admission"
   unless !(if admMulti.hasCanon then admMulti.forbidDyn else admMulti.forbidStatic) do
     .error "fixed-ixvm-export: verifying key rejected by forbidden-memseg admission"
+  unless !admMulti.hasUnseg do
+    .error s!"fixed-ixvm-export: verifying key has unsegmented ROM circuits (hasUnsegMulti=1, unsafe for multi-shard batches): {formatUnsegCircuits sys.circuits}"
   encodeSelfVkAdm admMulti
 
 def main (args : List String) : IO Unit := do
