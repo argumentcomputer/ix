@@ -358,4 +358,182 @@ theorem not_inCircuitHashesAreOracleQueries {δ : ℕ → ℝ}
 
 end Controls
 
+/-! ## The relativized-oracle recursion model (R24)
+
+In the idealized recursive model where the in-circuit child verifier queries the same random oracle
+`G` as the root verifier rather than a fixed hash function, every child carried by an accepted
+parent with a valid extracted witness has its verification hash table logged in the experiment's
+log (`Relativized.logged`) and replays to acceptance from that log without any fresh oracle query
+(`Relativized.stays`). Both clauses are guarded by `Accepts R.verifier l n ∧ R.Good l n`, which is
+essential when `R.Good` is vacuous on unaccepted nodes (e.g., `twoKeyGood` on nodes outside the
+dispatched key families) and still suffices for straight-line log extraction
+(`Valid := Accepts ∧ Good`, `children := R.children`). -/
+
+section RelativizedModel
+
+/-- **The relativized-oracle recursion model.** Every child of an accepted node with a valid
+extracted witness has all its in-circuit hash calls recorded in the final log (`logged`) and
+replays to acceptance under `R.verifier` from that log without any fresh query (`stays`). -/
+structure Relativized (R : RecSystem Y Node) : Prop where
+  /-- Every hash evaluation the parent's circuit used to verify a child is in the log `l`. -/
+  logged : ∀ l n, Accepts R.verifier l n → R.Good l n →
+    ∀ c ∈ R.children l n, CallsLogged (R.calls l n c) l
+  /-- Every child of an accepted valid parent replays to acceptance from `l` with no fresh
+  oracle query. -/
+  stays : ∀ l n, Accepts R.verifier l n → R.Good l n →
+    ∀ c ∈ R.children l n, Outcome (R.verifier.verifyM c) l true l
+
+omit [∀ x, Fintype (Y x)] in
+/-- In a relativized system, every child of an accepted valid node is accepted against an oracle
+agreeing with the log. -/
+theorem Relativized.accepts_child {R : RecSystem Y Node}
+    (hRel : Relativized R) {l : Log Y} {n c : Node}
+    (hAcc : Accepts R.verifier l n) (hG : R.Good l n) (hc : c ∈ R.children l n) :
+    Accepts R.verifier l c :=
+  accepts_of_outcome (hRel.stays l n hAcc hG c hc)
+
+omit [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- Path concatenation for `nodeAt`. -/
+theorem nodeAt_append {children : Log Y → Node → List Node} {l : Log Y} :
+    ∀ (p q : List ℕ) {n₀ : Node},
+      nodeAt children l n₀ (p ++ q) =
+        match nodeAt children l n₀ p with
+        | some m => nodeAt children l m q
+        | none => none
+  | [], _, _ => rfl
+  | i :: p, q, n₀ => by
+    simp only [List.cons_append, nodeAt]
+    cases (children l n₀)[i]? with
+    | none => rfl
+    | some c => exact nodeAt_append p q
+
+omit [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- Splitting a snoc path `q ++ [i]` under `nodeAt`. -/
+theorem nodeAt_snoc_mem {children : Log Y → Node → List Node} {l : Log Y}
+    {n₀ m : Node} {q : List ℕ} {i : ℕ}
+    (h : nodeAt children l n₀ (q ++ [i]) = some m) :
+    ∃ m', nodeAt children l n₀ q = some m' ∧ m ∈ children l m' := by
+  rw [nodeAt_append] at h
+  cases hq : nodeAt children l n₀ q with
+  | none => rw [hq] at h; cases h
+  | some m' =>
+    rw [hq] at h
+    simp only [nodeAt] at h
+    cases hi : (children l m')[i]? with
+    | none => rw [hi] at h; cases h
+    | some c =>
+      rw [hi] at h
+      cases h
+      exact ⟨m', rfl, List.mem_of_getElem? hi⟩
+
+/-- Every nonempty list splits as `q ++ [i]`. -/
+theorem list_exists_snoc {α : Type} :
+    ∀ {p : List α}, p ≠ [] → ∃ (q : List α) (i : α), p = q ++ [i]
+  | [], h => absurd rfl h
+  | [x], _ => ⟨[], x, rfl⟩
+  | x :: y :: rest, _ => by
+    obtain ⟨q, i, hq⟩ := list_exists_snoc (p := y :: rest) (by simp)
+    exact ⟨x :: q, i, by simp [hq]⟩
+
+/-- All paths of exact length `d` with every child index in `{0, ..., B - 1}`. -/
+def allPaths (B : ℕ) : ℕ → List (List ℕ)
+  | 0 => [[]]
+  | d + 1 => (List.range B).flatMap fun i => (allPaths B d).map (i :: ·)
+
+/-- `allPaths B d` has exact length `B ^ d`. -/
+theorem length_allPaths (B : ℕ) : ∀ d : ℕ, (allPaths B d).length = B ^ d
+  | 0 => rfl
+  | d + 1 => by
+    simp only [allPaths, List.length_flatMap, List.length_map, length_allPaths B d,
+      List.map_const', List.sum_replicate, List.length_range, smul_eq_mul, Nat.pow_succ,
+      Nat.mul_comm]
+
+/-- Membership in `allPaths B d`: paths of length `d` whose entries are strictly below `B`. -/
+theorem mem_allPaths_iff {B : ℕ} :
+    ∀ {d : ℕ} {p : List ℕ}, p ∈ allPaths B d ↔ p.length = d ∧ ∀ i ∈ p, i < B
+  | 0, p => by
+    cases p with
+    | nil => simp [allPaths]
+    | cons _ _ => simp [allPaths]
+  | d + 1, p => by
+    cases p with
+    | nil => simp [allPaths]
+    | cons i q =>
+      simp only [allPaths, List.mem_flatMap, List.mem_range, List.mem_map, List.cons.injEq,
+        List.length_cons, Nat.add_right_cancel_iff, List.mem_cons, forall_eq_or_imp]
+      constructor
+      · rintro ⟨j, hj, r, hr, rfl, rfl⟩
+        exact ⟨(mem_allPaths_iff.mp hr).1, hj, (mem_allPaths_iff.mp hr).2⟩
+      · rintro ⟨hlen, hi, hq⟩
+        exact ⟨i, hi, q, mem_allPaths_iff.mpr ⟨hlen, hq⟩, rfl, rfl⟩
+
+omit [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- If every node has at most `B` children, every reachable path has all indices strictly below `B`. -/
+theorem forall_lt_of_nodeAt_some {children : Log Y → Node → List Node} {B : ℕ}
+    (hB : ∀ l n, (children l n).length ≤ B) {l : Log Y} :
+    ∀ {p : List ℕ} {n₀ m : Node}, nodeAt children l n₀ p = some m → ∀ i ∈ p, i < B
+  | [], _, _, _, _, hi => by simp at hi
+  | i :: q, n₀, m, hm, j, hj => by
+    simp only [nodeAt] at hm
+    cases hi : (children l n₀)[i]? with
+    | none => rw [hi] at hm; cases hm
+    | some c =>
+      rw [hi] at hm
+      rcases List.mem_cons.mp hj with rfl | hj'
+      · have hlt : j < (children l n₀).length := (List.getElem?_eq_some_iff.mp hi).1
+        exact Nat.lt_of_lt_of_le hlt (hB l n₀)
+      · exact forall_lt_of_nodeAt_some hB hm j hj'
+
+/-- **Negative control (unlogged circuit call refutes `Relativized`).**
+`unloggedCall` accepts `()` with `Good [] () = True`, yet its circuit hash table for child `()`
+contains `() ↦ true` which is absent from the empty log. -/
+theorem not_relativized_unloggedCall : ¬ Relativized unloggedCall := by
+  intro hRel
+  have hAcc : Accepts unloggedCall.verifier [] () :=
+    ⟨fun _ => true, fun _ _ hxy => by simp at hxy, rfl⟩
+  have hLog := hRel.logged [] () hAcc trivial () (by simp [unloggedCall])
+  have := hLog () true (by simp [unloggedCall])
+  simp at this
+
+/-- A system whose verifier accepts only `true`, with empty circuit hash tables (`logged` holds
+vacuously), whose accepted valid node `true` carries the unaccepted child `false`. -/
+def unverifiedChildSystem : RecSystem BitAns Bool where
+  verifier := {
+    verdict := fun _ b => b
+    verifyM := fun b => .pure b
+    queries := 0
+    run_eq := fun _ _ => rfl
+    queryBound := fun _ => trivial
+  }
+  Good _ _ := True
+  children _ b := bif b then [false] else []
+  calls _ _ _ := []
+
+/-- **Negative control (`stays` is not redundant with `logged`).**
+In `unverifiedChildSystem`, `logged` holds vacuously (empty hash tables), yet `stays` fails because
+the accepted parent `true` carries child `false` which the verifier rejects. -/
+theorem not_relativized_unverifiedChildSystem : ¬ Relativized unverifiedChildSystem := by
+  intro hRel
+  have hAcc : Accepts unverifiedChildSystem.verifier [] true :=
+    ⟨fun _ => true, fun _ _ hxy => by simp at hxy, rfl⟩
+  have hStays := hRel.stays [] true hAcc trivial false (by simp [unverifiedChildSystem])
+  have hEq : (true : Bool) = false := hStays.1
+  cases hEq
+
+end RelativizedModel
+
 end Ix.Cert.Aggr.Recursion
+
+/-! ## Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.Recursion.Relativized.accepts_child' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.Relativized.accepts_child
+
+/-- info: 'Ix.Cert.Aggr.Recursion.not_relativized_unloggedCall' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.not_relativized_unloggedCall
+
+/-- info: 'Ix.Cert.Aggr.Recursion.not_relativized_unverifiedChildSystem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.not_relativized_unverifiedChildSystem

@@ -931,4 +931,194 @@ theorem acceptedAggrTree_refines_derivation19
   | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hR hRec hMerge ihC ihDL =>
       exact .dischargeEvalViaDynamicLink hToLnk ihC ihDL hR hRec hMerge
 
+/-! ## 6. Structural Merkle Discharge (Shapes `6–9`), Shape `16` Catalog, & Validator `10–11` Boundaries
+
+Models the exact Merkle-path discharge checks enforced by `Aggregation::aggr_fold_path` and
+`Aggregation::aggr_discharge_choice` (`MultiStark/Modules/Aggregation.lean:431-480`), pins
+`Aggregation::aggr_discharge_binding`'s validator `4 → 3` restriction (excluding validator `11 → 10`),
+and establishes zero external dynamic-link discharges for Shape `16` `Catalog` trees. -/
+
+/-- One step in a structural subject-tree Merkle inclusion path (`Aggregation::aggr_fold_path`):
+- `side = 0`: `nodeHash sibling cur` (current digest is the right child);
+- `side = 1`: `nodeHash cur sibling` (current digest is the left child). -/
+structure MerkleStep where
+  side : UInt8
+  sibling : Address
+  deriving BEq, DecidableEq, Repr
+
+/-- Fold a structural Merkle path from a leaf hash (`Aggregation::aggr_fold_path`). -/
+def foldMerklePath (nodeHash : Address → Address → Address) :
+    Address → List MerkleStep → Address
+  | cur, [] => cur
+  | cur, step :: rest =>
+      let parent := if step.side == 0 then nodeHash step.sibling cur else nodeHash cur step.sibling
+      foldMerklePath nodeHash parent rest
+
+/-- Exact Merkle discharge witness checked by `Aggregation::aggr_discharge_choice`
+(`MultiStark/Modules/Aggregation.lean:448-480`) for Shapes `6–9`:
+- `source = 2` (right-only assumption; `source = 0` both and `source = 1` left-only are rejected);
+- `lastSide = 1` and `lastSibling = rightRoot` (the final step joins `leftRoot` on the left with
+  `rightRoot` on the right, so `candidate` MUST belong to the left child's subject tree);
+- `steps.length ≤ 63` (total path depth `count = steps.length + 1 ∈ [1, 64]`);
+- every step side is `0` or `1`;
+- `foldMerklePath nodeHash (leafHash candidate) steps = leftRoot`. -/
+structure StructuralDischargeWitness
+    (leafHash : Address → Address) (nodeHash : Address → Address → Address)
+    (candidate : Address) (source : Nat) (leftRoot rightRoot : Address) where
+  steps : List MerkleStep
+  lastSide : UInt8
+  lastSibling : Address
+  len_le : steps.length ≤ 63
+  sides_ok : ∀ s ∈ steps, s.side = 0 ∨ s.side = 1
+  source_right_only : source = 2
+  lastSide_left_child : lastSide = 1
+  lastSibling_eq : lastSibling = rightRoot
+  reaches_left : foldMerklePath nodeHash (leafHash candidate) steps = leftRoot
+
+/-- **Shapes `6–9` Merkle discharge refines `StructuralJoinRel`:**
+Whenever `foldMerklePath` soundness certifies membership in `SL` (up to collision on the left
+subject tree rooted at `leftRoot`), any structural pair step whose discharged right assumptions
+carry valid `StructuralDischargeWitness`es satisfies `Aggr.StructuralJoinRel SL AL SR AR Sout Aout`
+— regardless of whether `SL` and `SR` overlap (duplicate ownership is harmless). -/
+theorem structuralJoinRel_of_merkleDischarge
+    {leafHash : Address → Address} {nodeHash : Address → Address → Address}
+    {leftRoot rightRoot : Address} {SL AL SR AR Sout Aout : Address → Prop}
+    (hMerkleSound : ∀ cand steps,
+      foldMerklePath nodeHash (leafHash cand) steps = leftRoot → SL cand)
+    (hSubj : ∀ x, Sout x ↔ SL x ∨ SR x)
+    (hLeftPres : ∀ x, AL x → Aout x)
+    (hAsmSub : ∀ x, Aout x → AL x ∨ AR x)
+    (hDischarge : ∀ x, AR x → ¬ Aout x →
+      Nonempty (StructuralDischargeWitness leafHash nodeHash x 2 leftRoot rightRoot)) :
+    StructuralJoinRel SL AL SR AR Sout Aout where
+  subjects_iff := hSubj
+  left_preserved := hLeftPres
+  discharge_right := fun x hAR hNotOut => by
+    obtain ⟨w⟩ := hDischarge x hAR hNotOut
+    exact hMerkleSound x w.steps w.reaches_left
+  assumptions_sub := hAsmSub
+
+/-- **Shapes `6–9` duplicate-ownership harmlessness:**
+Even when left and right children share an overlapping subject `x₀ ∈ SL ∧ SR`, the canonical
+unidirectional difference `Aout := AL ∪ (AR \ SL)` satisfies `StructuralJoinRel`. -/
+theorem structuralJoinRel_duplicate_ownership_ok
+    (SL AL SR AR : Address → Prop) :
+    StructuralJoinRel SL AL SR AR
+      (fun x => SL x ∨ SR x)
+      (fun x => AL x ∨ (AR x ∧ ¬ SL x)) where
+  subjects_iff _ := Iff.rfl
+  left_preserved _ h := Or.inl h
+  discharge_right x hAR hNotOut := by
+    by_contra hNotSL
+    exact hNotOut (Or.inr ⟨hAR, hNotSL⟩)
+  assumptions_sub _ h := h.elim Or.inl (fun hR => Or.inr hR.1)
+
+/-- **Negative Control (Shapes `6–9`, `source = 0`):** an assumption present in BOTH children
+(`source = 0`) can never satisfy `StructuralDischargeWitness` (`source = 2` required). -/
+theorem negControl_structuralDischarge_rejects_source0
+    (leafHash : Address → Address) (nodeHash : Address → Address → Address)
+    (cand leftRoot rightRoot : Address) :
+    IsEmpty (StructuralDischargeWitness leafHash nodeHash cand 0 leftRoot rightRoot) :=
+  ⟨fun w => by cases w.source_right_only⟩
+
+/-- **Negative Control (Shapes `6–9`, `source = 1`):** a left-only assumption (`source = 1`)
+can never satisfy `StructuralDischargeWitness` (`source = 2` required). -/
+theorem negControl_structuralDischarge_rejects_source1
+    (leafHash : Address → Address) (nodeHash : Address → Address → Address)
+    (cand leftRoot rightRoot : Address) :
+    IsEmpty (StructuralDischargeWitness leafHash nodeHash cand 1 leftRoot rightRoot) :=
+  ⟨fun w => by cases w.source_right_only⟩
+
+/-- **Negative Control (Shapes `6–9`, right-subtree discharge forbidden):** a Merkle proof whose
+final step places the candidate in the RIGHT subtree (`lastSide = 0`) is rejected by
+`StructuralDischargeWitness` (`lastSide = 1` required). -/
+theorem negControl_structuralDischarge_rejects_rightSubtree
+    {leafHash : Address → Address} {nodeHash : Address → Address → Address}
+    {cand leftRoot rightRoot : Address} {source : Nat}
+    (w : StructuralDischargeWitness leafHash nodeHash cand source leftRoot rightRoot) :
+    w.lastSide ≠ 0 := by
+  rw [w.lastSide_left_child]
+  decide
+
+/-- **Shape `16` `Catalog` zero external-circuit guarantee:**
+Every accepted `Catalog` aggregation tree performed **zero** Shape `18` Mode 3a external
+dynamic-circuit discharges (`t.dynamicLinkDischarges = 0`). -/
+theorem acceptedAggrTree_catalog_zero_dynamicLinkDischarges
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
+    (t : AcceptedAggrTree sem batchClaim (.catalogStmt members)) :
+    t.dynamicLinkDischarges = 0 :=
+  acceptedAggrTree_stmtIsUnlinked_zero t trivial
+
+/-- **Kernel-checked AST pin (Shapes `13–14` vs Validator `11`):**
+`Aggregation::aggr_discharge_binding` hardcodes validator literals `4` and `3` and does NOT
+contain validator literals `10` or `11` — confirming that validator `11` (`bindingEvalAssumed`)
+cannot be directly binding-discharged to validator `10` via Shapes `13–14`. -/
+theorem aggregateSource_discharge_binding_literal_4_3 :
+    (match findModuleFunction? MultiStark.aggregateSource "Aggregation" "aggr_discharge_binding" with
+     | some fdecl =>
+         let lits := exprLiterals fdecl.body
+         lits.contains 4 && lits.contains 3 && !lits.contains 10 && !lits.contains 11
+     | none => false) = true := by
+  decide
+
+/-- **Negative Control (Validator `11` excluded from `aggr_discharge_binding` / Shapes `15–16`):**
+`ValidatorMode.bindingEvalAssumed b` (`validatorCode = 11`) has `validatorCode ≠ 4`,
+`isBindingDischarged = false`, and `isLinked = false`; it cannot enter Shapes `13–14`, `15`, or
+`16` directly and can only discharge its eval assumptions via Shape `18` Mode 2 (`11 → 17 → 15`)
+or Mode 3a (`11 → 13`). -/
+theorem negControl_dischargeBinding_validator11_excluded (b : Address) :
+    (ValidatorMode.bindingEvalAssumed b).validatorCode = 11 ∧
+    (ValidatorMode.bindingEvalAssumed b).validatorCode ≠ 4 ∧
+    (ValidatorMode.bindingEvalAssumed b).isBindingDischarged = false ∧
+    (ValidatorMode.bindingEvalAssumed b).isLinked = false ∧
+    (ValidatorMode.bindingEvalAssumed b).toMode2Partial = some (.bindingEvalMode2Partial b) ∧
+    (ValidatorMode.bindingEvalAssumed b).dischargeAllEvals = some (.bindingEvalDischarged b) ∧
+    (ValidatorMode.bindingEvalAssumed b).toLinkedMode = some (.bindingLinked b) := by
+  refine ⟨rfl, by simp [ValidatorMode.validatorCode], rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **Negative Control (Shapes `15` & `16` admit ONLY validators `3` and `5`):**
+Every other validator mode (`4, 10, 11, 12, 13, 14, 15, 16, 17`) fails `isBindingDischarged = true`
+and is rejected as a child of Shape `15` (`crossBinding`) or Shape `16` (`catalogJoin`). -/
+theorem negControl_shape15_16_only_validators_3_5 (mode : ValidatorMode Address) :
+    mode.isBindingDischarged = true ↔
+      (∃ b, mode = .validated b) ∨ (∃ k, mode = .literalClass k) := by
+  cases mode <;> simp [ValidatorMode.isBindingDischarged]
+
+/-! ## 7. Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.structuralJoinRel_of_merkleDischarge' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms structuralJoinRel_of_merkleDischarge
+
+/-- info: 'Ix.Cert.Aggr.structuralJoinRel_duplicate_ownership_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms structuralJoinRel_duplicate_ownership_ok
+
+/-- info: 'Ix.Cert.Aggr.negControl_structuralDischarge_rejects_source0' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms negControl_structuralDischarge_rejects_source0
+
+/-- info: 'Ix.Cert.Aggr.negControl_structuralDischarge_rejects_rightSubtree' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms negControl_structuralDischarge_rejects_rightSubtree
+
+/-- info: 'Ix.Cert.Aggr.acceptedAggrTree_catalog_zero_dynamicLinkDischarges' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms acceptedAggrTree_catalog_zero_dynamicLinkDischarges
+
+/-- info: 'Ix.Cert.Aggr.aggregateSource_discharge_binding_literal_4_3' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregateSource_discharge_binding_literal_4_3
+
+/-- info: 'Ix.Cert.Aggr.negControl_dischargeBinding_validator11_excluded' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms negControl_dischargeBinding_validator11_excluded
+
+/-- info: 'Ix.Cert.Aggr.negControl_shape15_16_only_validators_3_5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms negControl_shape15_16_only_validators_3_5
+
 end Ix.Cert.Aggr

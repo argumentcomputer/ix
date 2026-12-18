@@ -599,4 +599,383 @@ theorem not_acceptedSound_acceptAll_badLeaf :
   have hH : false = true := h.leaf [] false hAcc trivial trivial
   cases hH
 
+/-! ## Relativized-oracle recursion soundness (R24)
+
+In the idealized relativized model (`Relativized R`), where in-circuit child checks query the same
+random oracle as the outer verifier, `ChildExtractionAfter` is a **theorem** for `allAdversaries`
+with the explicit straight-line log-reading extractor `Valid := Accepts ∧ Good`,
+`children := R.children` (`childExtraction_relativized`), and combined with `AcceptedSound` yields
+end-to-end recursion soundness with zero `ChildKnowledgeAfter` assumption:
+
+* `prob_path_stays_not_good_le`: single-path straight-line reduction via
+  `prob_le_experiment_after` (`κ₁ (NS + (Q + R.verifier.queries))`, no path-count blowup in the
+  query argument);
+* `childExtraction_relativized`: derives `ChildExtractionAfter` for `allAdversaries` at error
+  `(B ^ (k + 1) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))`;
+* `prob_nodes_invalid_relativized_le` and `prob_leaves_not_holds_relativized_le`: direct
+  explicit-extractor theorems over any prefix-closed finite path set `P` of size `≤ N`, with error
+  `((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))`;
+* `prob_all_nodes_valid_relativized_of_logBad_le`: simultaneous-log theorem bounding **all** nodes
+  at **any** depth in one shot by a single log-level invalid-acceptance bound (used by CertiFRI's
+  tight simultaneous theorems);
+* `Blake3InstantiationHeuristic`: the single named concrete-hash instantiation heuristic separating
+  the proved relativized ROM theorems from concrete keyed BLAKE3. -/
+
+section RelativizedPcd
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- Replaying a gated verifier from a log that replays the underlying verifier and passes `g`. -/
+theorem outcome_gate_of_stays {V : RomVerifier Y Node} {g : Node → Bool} {l : Log Y} {n : Node}
+    (h : Outcome (V.verifyM n) l true l) (hg : g n = true) :
+    Outcome ((V.gate g).verifyM n) l true l := by
+  show Outcome ((V.verifyM n).bind fun b => .pure (b && g n)) l true l
+  refine outcome_bind.mpr ⟨true, l, h, ?_⟩
+  simp [hg]
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- Gating a relativized system by a check `g` that is preserved on children of accepted valid
+nodes yields a relativized system. -/
+theorem Relativized.gate {R : RecSystem Y Node} {g : Node → Bool} (hRel : Relativized R)
+    (hg : ∀ l n, Accepts R.verifier l n → g n = true → R.Good l n →
+      ∀ c ∈ R.children l n, g c = true) :
+    Relativized (R.gate g) where
+  logged l n hAcc hG c hc :=
+    hRel.logged l n (accepts_recSystem_gate.mp hAcc).1 hG c hc
+  stays l n hAcc hG c hc := by
+    have ⟨hAccR, hgn⟩ := accepts_recSystem_gate.mp hAcc
+    exact outcome_gate_of_stays (hRel.stays l n hAccR hG c hc) (hg l n hAccR hgn hG c hc)
+
+/-- **Single-path straight-line reduction after a setup.** For any fixed path `p`, the probability
+that `nodeAt R.children l (root r.1) p` exists, replays to acceptance from the final log `l`
+without a fresh query, and fails `R.Good` is at most `κ₁ (NS + (Q + R.verifier.queries))`.
+The reduction runs `setup` and the root experiment once via `rerun` (`prob_le_experiment_after`),
+so there is no branching-factor blowup inside `κ₁`. -/
+theorem prob_path_stays_not_good_le {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ₁ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ₁)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) (p : List ℕ) :
+    prob (fun r l => ∃ m, nodeAt R.children l (root r.1) p = some m ∧
+        Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      κ₁ (NS + (Q + R.verifier.queries)) := by
+  let E₁ : K → OracleComp Y ((K × A) × Bool) := fun k =>
+    experiment R.verifier ((adv k).bind fun a => .pure (k, a)) root
+  have hE : experiment R.verifier (afterSetup setup adv) root = setup.bind E₁ :=
+    experiment_afterSetup _ _ _ _
+  have hL : (rerun setup E₁).QueryBound (NS + (Q + R.verifier.queries)) :=
+    queryBound_rerun hS fun k => queryBound_experiment _ (queryBound_bind_pure (hQ k) _) root
+  let pick : K → ((K × A) × Bool) × Log Y → Node :=
+    fun _ bl => (nodeAt R.children bl.2 (root bl.1.1) p).getD (root bl.1.1)
+  rw [hE]
+  have hred := prob_le_experiment_after R.verifier setup E₁ pick
+    (fun k bl l => ¬ R.Good l (pick k bl))
+    (fun r l => ∃ m, nodeAt R.children l (root r.1) p = some m ∧
+      Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+    (fun k _ r l _ _ ⟨m, hm, hst, hng⟩ => by
+      have hp : pick k (r, l) = m := by simp [pick, hm]
+      simpa [hp] using And.intro hst hng)
+  exact hred.trans (hKS _ (rerun setup E₁) _ hL fun q => pick q.1 q.2)
+
+private theorem list_map_const_sum {α : Type} (L : List α) (c : ℝ) :
+    (L.map fun _ => c).sum = (L.length : ℝ) * c := by
+  induction L with
+  | nil => simp
+  | cons _ t ih =>
+    simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.cast_add, Nat.cast_one, ih]
+    ring
+
+/-- **Relativized child extraction (R24).** If `R` is `Relativized`, its verifier is
+knowledge-sound after `setup` (`KnowledgeSoundAfter setup R.verifier R.Good κ₁`), and every node
+has at most `B` children, then `ChildExtractionAfter` holds as a **theorem** for `allAdversaries`
+with the explicit straight-line log-reading extractor (`Valid := Accepts ∧ Good`,
+`children := R.children`) and explicit per-level error
+`fun k Q => (B ^ (k + 1) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))`. -/
+theorem childExtraction_relativized {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ₁ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ₁)
+    (hRel : Relativized R) {B : ℕ} (hB : ∀ l n, (R.children l n).length ≤ B)
+    (Leaf Holds : Node → Prop) (Witnessed : Node → List Node → Prop) :
+    ChildExtractionAfter setup R (allAdversaries K Node) Leaf Holds Witnessed
+      (fun k Q => (B ^ (k + 1) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))) := by
+  intro A adv Q hQ root _
+  refine ⟨fun l n => Accepts R.verifier l n ∧ R.Good l n, R.children,
+    fun _ _ hV hn _ => absurd hV hn,
+    fun _ _ hV hn _ => absurd hV hn,
+    fun _ _ hA hG => ⟨⟨hA, hG⟩, rfl⟩, fun k => ?_⟩
+  have hmono :
+      prob (fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+          (∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt R.children l (root r.1) p = some m →
+            Accepts R.verifier l m ∧ R.Good l m) ∧
+          ∃ p : List ℕ, p.length = k + 1 ∧ ∃ m, nodeAt R.children l (root r.1) p = some m ∧
+            ¬ (Accepts R.verifier l m ∧ R.Good l m))
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      prob (fun r l => ∃ p ∈ allPaths B (k + 1), ∃ m,
+          nodeAt R.children l (root r.1) p = some m ∧
+            Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+        (experiment R.verifier (afterSetup setup adv) root) [] := by
+    refine prob_mono (fun r l ⟨_, _, hall, p, hp, m, hm, hbad⟩ => ?_) _ _
+    have hne : p ≠ [] := by rintro rfl; simp at hp
+    obtain ⟨q, i, rfl⟩ := list_exists_snoc hne
+    obtain ⟨parent, hparent, hmem⟩ := nodeAt_snoc_mem hm
+    have hqlen : q.length ≤ k := by simp at hp; omega
+    have ⟨hAp, hGp⟩ := hall q hqlen parent hparent
+    have hStays : Outcome (R.verifier.verifyM m) l true l := hRel.stays l parent hAp hGp m hmem
+    have hAm : Accepts R.verifier l m := accepts_of_outcome hStays
+    have hpmem : q ++ [i] ∈ allPaths B (k + 1) :=
+      mem_allPaths_iff.mpr ⟨hp, forall_lt_of_nodeAt_some hB hm⟩
+    exact ⟨q ++ [i], hpmem, m, hm, hStays, fun hGm => hbad ⟨hAm, hGm⟩⟩
+  refine hmono.trans ?_
+  calc prob (fun r l => ∃ p ∈ allPaths B (k + 1), ∃ m,
+          nodeAt R.children l (root r.1) p = some m ∧
+            Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+        (experiment R.verifier (afterSetup setup adv) root) []
+      ≤ ((allPaths B (k + 1)).map fun p =>
+          prob (fun r l => ∃ m, nodeAt R.children l (root r.1) p = some m ∧
+              Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+            (experiment R.verifier (afterSetup setup adv) root) []).sum :=
+        prob_exists_mem_le _ _ _ _
+    _ ≤ ((allPaths B (k + 1)).map fun _ => κ₁ (NS + (Q + R.verifier.queries))).sum :=
+        List.sum_le_sum fun p _ => prob_path_stays_not_good_le hS hKS adv hQ root p
+    _ = ((allPaths B (k + 1)).length : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) :=
+        list_map_const_sum _ _
+    _ = (B ^ (k + 1) : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) := by
+        rw [length_allPaths]; norm_cast
+
+/-- **Relativized child knowledge (R24).** Combining `childExtraction_relativized` with
+`AcceptedSound` yields `ChildKnowledgeAfter` as a theorem for `allAdversaries` with explicit
+log-reading extraction (`Valid := Accepts ∧ Good`, `children := R.children`). -/
+theorem childKnowledge_relativized {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ₁ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ₁)
+    (hRel : Relativized R) {B : ℕ} (hB : ∀ l n, (R.children l n).length ≤ B)
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    (hSound : AcceptedSound R Leaf Holds Witnessed) :
+    ChildKnowledgeAfter setup R (allAdversaries K Node) Leaf Holds Witnessed
+      (fun k Q => (B ^ (k + 1) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))) :=
+  childKnowledge_of_extraction
+    (childExtraction_relativized hS hKS hRel hB Leaf Holds Witnessed) hSound
+
+omit [∀ x, Fintype (Y x)] in
+/-- **Shortest-failing-prefix extraction in a relativized system.** If the root replays to
+acceptance from `l` and some node at path `p` below the root fails `Accepts ∧ Good`, then some
+prefix `p'` of `p` reaches a node `m'` that replays to acceptance from `l` without a fresh query
+while failing `R.Good`. -/
+theorem exists_prefix_stays_not_good_of_relativized {R : RecSystem Y Node}
+    (hRel : Relativized R) {l : Log Y} {n₀ : Node}
+    (hRoot : Outcome (R.verifier.verifyM n₀) l true l) :
+    ∀ (p : List ℕ) (m : Node), nodeAt R.children l n₀ p = some m →
+      ¬ (Accepts R.verifier l m ∧ R.Good l m) →
+      ∃ (p' : List ℕ) (m' : Node), p' <+: p ∧ nodeAt R.children l n₀ p' = some m' ∧
+        Outcome (R.verifier.verifyM m') l true l ∧ ¬ R.Good l m' := by
+  intro p
+  induction hlen : p.length using Nat.strong_induction_on generalizing p with
+  | h k ih =>
+    intro m hm hbad
+    by_cases hp : p = []
+    · subst hp
+      simp only [nodeAt, Option.some.injEq] at hm
+      subst hm
+      have hAcc : Accepts R.verifier l n₀ := accepts_of_outcome hRoot
+      exact ⟨[], n₀, List.prefix_refl _, rfl, hRoot, fun hG => hbad ⟨hAcc, hG⟩⟩
+    · obtain ⟨q, i, rfl⟩ := list_exists_snoc hp
+      obtain ⟨parent, hparent, hmem⟩ := nodeAt_snoc_mem hm
+      by_cases hpValid : Accepts R.verifier l parent ∧ R.Good l parent
+      · have hStays : Outcome (R.verifier.verifyM m) l true l :=
+          hRel.stays l parent hpValid.1 hpValid.2 m hmem
+        have hAcc : Accepts R.verifier l m := accepts_of_outcome hStays
+        exact ⟨q ++ [i], m, List.prefix_refl _, hm, hStays, fun hG => hbad ⟨hAcc, hG⟩⟩
+      · have hqlt : q.length < k := by simp at hlen; omega
+        obtain ⟨p', m', hpre, hm', hst', hng'⟩ :=
+          ih q.length hqlt q rfl parent hparent hpValid
+        exact ⟨p', m', hpre.trans (List.prefix_append q [i]), hm', hst', hng'⟩
+
+/-- **Direct explicit-extractor relativized node-validity bound (`(N + 1) * κ₁`).**
+For any prefix-closed finite list `P` of at most `N` non-root paths, the probability that the root
+is accepted while ANY node along `[] :: P` fails `Accepts ∧ Good` (the explicit log-reading
+extractor `R.children`, with NO existential quantifier over extractors) is at most
+`((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))`. -/
+theorem prob_nodes_invalid_relativized_le {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ₁ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ₁)
+    (hRel : Relativized R)
+    {P : List (List ℕ)} {N : ℕ}
+    (hPpre : ∀ p' p, p' <+: p → p ∈ P → p' = [] ∨ p' ∈ P)
+    (hPlen : P.length ≤ N)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) :
+    prob (fun r l => r.2 = true ∧ ∃ p ∈ [] :: P, ∃ m,
+        nodeAt R.children l (root r.1) p = some m ∧ ¬ (Accepts R.verifier l m ∧ R.Good l m))
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      ((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) := by
+  have hκ0 : 0 ≤ κ₁ (NS + (Q + R.verifier.queries)) :=
+    (prob_nonneg _ _ _).trans (prob_path_stays_not_good_le hS hKS adv hQ root [])
+  have hmono :
+      prob (fun r l => r.2 = true ∧ ∃ p ∈ [] :: P, ∃ m,
+          nodeAt R.children l (root r.1) p = some m ∧ ¬ (Accepts R.verifier l m ∧ R.Good l m))
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      prob (fun r l => ∃ p ∈ [] :: P, ∃ m,
+          nodeAt R.children l (root r.1) p = some m ∧
+            Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+        (experiment R.verifier (afterSetup setup adv) root) [] := by
+    refine prob_mono_of_outcome fun r l hr ⟨hacc, p, hp, m, hm, hbad⟩ => ?_
+    obtain ⟨p', m', hpre, hm', hst', hng'⟩ :=
+      exists_prefix_stays_not_good_of_relativized hRel (root_stays_after hr hacc) p m hm hbad
+    have hp' : p' ∈ [] :: P := by
+      rcases List.mem_cons.mp hp with rfl | hpP
+      · cases List.prefix_nil.mp hpre
+        exact List.mem_cons_self
+      · rcases hPpre p' p hpre hpP with rfl | hp'P
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ hp'P
+    exact ⟨p', hp', m', hm', hst', hng'⟩
+  refine hmono.trans ?_
+  calc prob (fun r l => ∃ p ∈ [] :: P, ∃ m,
+          nodeAt R.children l (root r.1) p = some m ∧
+            Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+        (experiment R.verifier (afterSetup setup adv) root) []
+      ≤ (([] :: P).map fun p =>
+          prob (fun r l => ∃ m, nodeAt R.children l (root r.1) p = some m ∧
+              Outcome (R.verifier.verifyM m) l true l ∧ ¬ R.Good l m)
+            (experiment R.verifier (afterSetup setup adv) root) []).sum :=
+        prob_exists_mem_le _ _ _ _
+    _ ≤ (([] :: P).map fun _ => κ₁ (NS + (Q + R.verifier.queries))).sum :=
+        List.sum_le_sum fun p _ => prob_path_stays_not_good_le hS hKS adv hQ root p
+    _ = ((([] :: P).length : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) :=
+        list_map_const_sum _ _
+    _ ≤ ((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) := by
+        apply mul_le_mul_of_nonneg_right _ hκ0
+        simp only [List.length_cons]
+        exact_mod_cast Nat.succ_le_succ hPlen
+
+/-- **Direct explicit-extractor relativized leaf soundness (`(N + 1) * κ₁`).**
+For any relativized system `R` satisfying `AcceptedSound R Leaf Holds Witnessed` and any
+prefix-closed list `P` of at most `N` non-root paths, the probability (over `allAdversaries`,
+using `R.children` directly without an existential extractor) that the root is accepted while any
+leaf along `[] :: P` fails `Holds` or any inner node along `[] :: P` fails `Witnessed` is at most
+`((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))`. -/
+theorem prob_leaves_not_holds_relativized_le {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ₁ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ₁)
+    (hRel : Relativized R)
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    (hSound : AcceptedSound R Leaf Holds Witnessed)
+    {P : List (List ℕ)} {N : ℕ}
+    (hPpre : ∀ p' p, p' <+: p → p ∈ P → p' = [] ∨ p' ∈ P)
+    (hPlen : P.length ≤ N)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) :
+    prob (fun r l => r.2 = true ∧ ∃ p ∈ [] :: P, ∃ m,
+        nodeAt R.children l (root r.1) p = some m ∧
+          ((Leaf m ∧ ¬ Holds m) ∨ (¬ Leaf m ∧ ¬ Witnessed m (R.children l m))))
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      ((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) := by
+  refine (prob_mono (fun r l ⟨hacc, p, hp, m, hm, hfail⟩ => ?_) _ _).trans
+    (prob_nodes_invalid_relativized_le hS hKS hRel hPpre hPlen adv hQ root)
+  refine ⟨hacc, p, hp, m, hm, fun ⟨hAm, hGm⟩ => ?_⟩
+  rcases hfail with ⟨hL, hnH⟩ | ⟨hnL, hnW⟩
+  · exact hnH (hSound.leaf l m hAm hGm hL)
+  · exact hnW (hSound.inner l m hAm hGm hnL)
+
+/-- **Simultaneous-log relativized all-depth soundness (zero node-count penalty).**
+When a single log-level predicate `LogBad l` is implied by every log-replaying invalid node
+(`Outcome (R.verifier.verifyM m) l true l → ¬ R.Good l m → LogBad l`) — as in CertiFRI's
+simultaneous tight theorems (`LogInvalidAccepted`) — then in a relativized system, **every** node
+at **any** depth in `R.children` satisfies `Accepts ∧ Good` (hence `Holds` on leaves and
+`Witnessed` on inner nodes via `AcceptedSound`) except with probability `≤ prob LogBad`. -/
+theorem prob_all_nodes_valid_relativized_of_logBad_le {K : Type} {setup : OracleComp Y K}
+    {R : RecSystem Y Node} (hRel : Relativized R)
+    {LogBad : Log Y → Prop}
+    (hBad : ∀ l m, Outcome (R.verifier.verifyM m) l true l → ¬ R.Good l m → LogBad l)
+    {A : Type} (adv : K → OracleComp Y A) (root : K × A → Node) :
+    prob (fun r l => r.2 = true ∧ ∃ (p : List ℕ) (m : Node),
+        nodeAt R.children l (root r.1) p = some m ∧ ¬ (Accepts R.verifier l m ∧ R.Good l m))
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      prob (fun _ l => LogBad l)
+        (experiment R.verifier (afterSetup setup adv) root) [] := by
+  refine prob_mono_of_outcome fun r l hr ⟨hacc, p, m, hm, hbad⟩ => ?_
+  obtain ⟨_, m', -, -, hst', hng'⟩ :=
+    exists_prefix_stays_not_good_of_relativized hRel (root_stays_after hr hacc) p m hm hbad
+  exact hBad l m' hst' hng'
+
+/-- **Named heuristic: instantiating the in-circuit random oracle with concrete keyed BLAKE3 (R24).**
+In the idealized relativized-oracle model (`Relativized R_rel`), every in-circuit child check
+queries the same random oracle as the outer verifier, and recursive soundness is a theorem for
+`allAdversaries` with explicit log-reading extraction (`childExtraction_relativized`,
+`prob_leaves_not_holds_relativized_le`, `prob_all_nodes_valid_relativized_of_logBad_le`).
+
+Replacing the in-circuit random oracle by concrete keyed BLAKE3 produces the deployed concrete-hash
+system `R_concrete`. Transferring a relativized soundness bound `ε` from `R_rel` to a class
+`Class` of concrete-hash adversaries is a single, explicit, **non-falsifiable Fiat–Shamir
+instantiation heuristic** (not provable in the ROM, and subject to the theoretical caveat of
+Khovratovich–Rothblum–Soukhanov 2025 for contrived GKR/FRI circuits). Naming it explicitly
+separates the proved relativized ROM theorems from the concrete-hash instantiation step. -/
+def Blake3InstantiationHeuristic {K : Type} (setup : OracleComp Y K)
+    (R_rel R_concrete : RecSystem Y Node) (Class : AdversaryClass Y K Node)
+    (Bad : (Log Y → Node → List Node) → Node → Log Y → Prop) (ε : ℕ → ℝ) : Prop :=
+  (∀ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ), (∀ k, (adv k).QueryBound Q) →
+      ∀ root : K × A → Node,
+        prob (fun r l => r.2 = true ∧ Bad R_rel.children (root r.1) l)
+          (experiment R_rel.verifier (afterSetup setup adv) root) [] ≤ ε Q) →
+  ∀ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ), (∀ k, (adv k).QueryBound Q) →
+    ∀ root : K × A → Node, Class A adv root →
+      prob (fun r l => r.2 = true ∧ Bad R_concrete.children (root r.1) l)
+        (experiment R_concrete.verifier (afterSetup setup adv) root) [] ≤ ε Q
+
+/-- **Positive control:** `soundBoolSystem` satisfies `Relativized`. -/
+theorem soundBoolSystem_relativized : Relativized soundBoolSystem where
+  logged _ _ _ _ _ _ _ _ h := by simp [soundBoolSystem] at h
+  stays l n hAcc _ c hc := by
+    obtain ⟨_, _, hv⟩ := hAcc
+    have hn : n = true := hv
+    subst hn
+    simp only [soundBoolSystem, Bool.cond_true, List.mem_singleton] at hc
+    subst hc
+    exact ⟨rfl, rfl⟩
+
+/-- **Negative control (R24):** `leafChild` fails `KnowledgeSoundAfter` at any error `< 1`,
+confirming that the `leafChild` refutation does not apply to `childExtraction_relativized`. -/
+theorem not_knowledgeSoundAfter_acceptAll_falseGood {κ : ℕ → ℝ} (hκ : κ 0 < 1) :
+    ¬ KnowledgeSoundAfter (.pure () : OracleComp BitAns Unit) (acceptAll Bool)
+        (fun _ b => b = true) κ := by
+  intro h
+  have hb := h Unit (.pure ()) 0 trivial (fun _ => false)
+  rw [prob_eq_one_of_outcome] at hb
+  · linarith
+  · intro r l hr
+    obtain ⟨rfl, rfl⟩ := hr
+    exact ⟨⟨fun _ => false, fun _ _ hl => by simp at hl, rfl⟩, by decide⟩
+
+end RelativizedPcd
+
 end Ix.Cert.Aggr.Recursion
+
+/-! ## Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.Recursion.childExtraction_relativized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.childExtraction_relativized
+
+/-- info: 'Ix.Cert.Aggr.Recursion.childKnowledge_relativized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.childKnowledge_relativized
+
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_nodes_invalid_relativized_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.prob_nodes_invalid_relativized_le
+
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_leaves_not_holds_relativized_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.prob_leaves_not_holds_relativized_le
+
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_all_nodes_valid_relativized_of_logBad_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.prob_all_nodes_valid_relativized_of_logBad_le
+
+/-- info: 'Ix.Cert.Aggr.Recursion.soundBoolSystem_relativized' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.soundBoolSystem_relativized
+
+/-- info: 'Ix.Cert.Aggr.Recursion.not_knowledgeSoundAfter_acceptAll_falseGood' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Recursion.not_knowledgeSoundAfter_acceptAll_falseGood

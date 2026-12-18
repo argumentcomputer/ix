@@ -106,7 +106,7 @@ theorem nodeAt_pruneLeaves {Leaf : Node → Prop} {children : Log Y → Node →
 
 omit [DecidableEq X] in
 /-- Paths of length at most one depend only on the children of the root. -/
-theorem nodeAt_congr_one {c₁ c₂ : Log Y → Node → List Node} {l : Log Y} {n : Node}
+private theorem nodeAt_congr_one {c₁ c₂ : Log Y → Node → List Node} {l : Log Y} {n : Node}
     (h : c₁ l n = c₂ l n) {p : List ℕ} (hp : p.length ≤ 1) :
     nodeAt c₁ l n p = nodeAt c₂ l n p := by
   match p, hp with
@@ -316,62 +316,10 @@ theorem ixChildKnowledge_of_closed {PA : Profile} {kA kV : Key}
     exact Or.inl ⟨hA, value, heap, cs, hobs, hch.symm⟩
   · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
 
-/-- **Non-vacuity for `twoKeyRecSystem` deriving `VmChildStatement` from acceptance and batch
-policy (IX-2 + IX-79).** On the deployed IxVM key (`hdecV`, `hchkV`, `hsV`), `VmChildStatement`
-(all seven conjuncts of `LeafFacts`) is derived from `Accepts`, `twoKeyGood` (`leafHolds_of_good`),
-and `batchPolicyOk` via `leafFacts_of_accepted` — without quantifying unconditionally over all
-`Good` nodes and without assuming the claim/policy conjuncts independently of acceptance. -/
-theorem ixChildKnowledge_of_accepted_policy {PA : Profile} {vkV : ByteArray} {kA kV : Key}
-    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
-    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
-    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
-    {hvV : ComputesByteVerifier
-      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
-    {children : Log ByteAns → ByteNode → List ByteNode}
-    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
-    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
-    {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
-    {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-      List ByteNode}
-    {K : Type} (setup : OracleComp ByteAns K) (Class : AdversaryClass ByteAns K ByteNode)
-    (hdecV : decodeKey vkV = some kV)
-    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
-    (hsV : kV.toPinnedSystem = some sysV)
-    (hAgg : ∀ l n,
-      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
-      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
-        l n → ¬ IsVmNode kA kV n →
-        AggrWitnessed preparedA argsOf childrenOf kA kV n (children l n))
-    (hpol : ∀ l n,
-      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
-      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
-        l n → IsVmNode kA kV n → batchPolicyOk kV (proofMessagesBytes n.2.2) n.2.2 = true)
-    (hclosed : ∀ l n,
-      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
-      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
-        l n → ∀ c ∈ children l n,
-      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
-      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
-        l c) :
-    ChildKnowledgeAfter setup
-      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
-      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
-      (AggrWitnessed preparedA argsOf childrenOf kA kV) fun _ _ => 0 := by
-  obtain ⟨hrootV, hdecK, hfixed⟩ := vm_key_facts hdecV hchkV hsV
-  refine childKnowledge_of_forall setup _ Class _ _ _ (fun l n hAcc hG hV _ d hcl => ?_) hAgg
-    hclosed
-  have hp := hpol l n hAcc hG hV
-  obtain ⟨G, -, hv⟩ := hAcc
-  have hV' : familyIdx kA kV n = some false := hV
-  simp only [twoKeyRecSystem, twoKeyVerifier, RomVerifier.dispatch, hV', Option.elim,
-    twoKeyVerifiers, Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate,
-    decide_eq_true_eq] at hv
-  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2.1 hp hcl (leafHolds_of_good hV hG)
-
 /-- **The closed-tree instance with the batch policy proved (IX-2).**
-`ixChildKnowledge_of_accepted_policy` without its hypothesis `hpol`: the tree's verifier checks
-Ix's batch policy in its gate (`batchPolicyOk_of_twoKey_accepts`), so an accepted IxVM node
-passes it. -/
+On a deployed IxVM key (`hdecV`, `hchkV`, `hsV`), the tree's verifier checks Ix's batch policy in
+its gate (`batchPolicyOk_of_twoKey_accepts`), so an accepted IxVM node with a valid extracted
+witness satisfies `VmChildStatement` without an external policy hypothesis. -/
 theorem ixChildKnowledge_of_accepted {PA : Profile} {vkV : ByteArray} {kA kV : Key}
     {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
     {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
@@ -404,8 +352,8 @@ theorem ixChildKnowledge_of_accepted {PA : Profile} {vkV : ByteArray} {kA kV : K
       (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
       (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
       (AggrWitnessed preparedA argsOf childrenOf kA kV) fun _ _ => 0 :=
-  ixChildKnowledge_of_accepted_policy setup Class hdecV hchkV hsV hAgg
-    (fun _ _ hAcc _ hV => (batchPolicyOk_of_twoKey_accepts hAcc).2 hV) hclosed
+  childKnowledge_of_forall setup _ Class _ _ _
+    (fun _ _ hAcc hG _ => vmChildStatement_of_accepted_good hdecV hchkV hsV hAcc hG) hAgg hclosed
 
 /-! ## The deterministic part of the Ix instance
 
@@ -1126,4 +1074,153 @@ theorem ix_entry_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA 
       (R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
         hvA hvV children calls) hS H).gate (aggrEntryGate kA kV idxA)) hK adv hQ root hcl d
 
+/-! ## Decoding `entryClaimOk` into two 8-word digests and direct relativized depth soundness (R24) -/
+
+/-- Split a 16-word list of field elements into two 8-word digests `(a, b)`. -/
+def splitDigestPair (ws : List Ix.Cert.MultiStark.Fp) : Digest8 × Digest8 :=
+  (fun i : Fin 8 => ws.getD i.1 0, fun i : Fin 8 => ws.getD (8 + i.1) 0)
+
+theorem splitDigestPair_ofFn {ws : List Ix.Cert.MultiStark.Fp} (hlen : ws.length = 16) :
+    List.ofFn (splitDigestPair ws).1 ++ List.ofFn (splitDigestPair ws).2 = ws := by
+  refine List.ext_getElem (by simp [hlen]) fun i hi _ => ?_
+  by_cases h8 : i < 8
+  · rw [List.getElem_append_left (by simp [h8])]
+    simp only [List.getElem_ofFn, splitDigestPair, List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem (by omega : i < ws.length), Option.getD_some]
+  · rw [List.getElem_append_right (by simp; omega)]
+    simp only [List.length_ofFn, List.getElem_ofFn, splitDigestPair, List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem (by omega : 8 + (i - 8) < ws.length), Option.getD_some]
+    congr 1
+    omega
+
+/-- **`entryClaimOk idxA n = true` iff `n`'s decoded preamble carries the single 18-word pair claim
+`1 :: idxA :: (List.ofFn a ++ List.ofFn b)`.** -/
+theorem entryClaimOk_iff_exists_pair {idxA : ℕ} {n : ByteNode} :
+    entryClaimOk idxA n = true ↔
+      ∃ a b : Digest8,
+        Ix.Cert.IxVMBridge.batchClaimsFp (pinnedBatchOf n.2.2).batch.preamble =
+          [(1 : Ix.Cert.MultiStark.Fp) :: (idxA : Ix.Cert.MultiStark.Fp) ::
+            (List.ofFn a ++ List.ofFn b)] := by
+  constructor
+  · intro h
+    unfold entryClaimOk at h
+    cases hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pinnedBatchOf n.2.2).batch.preamble with
+    | nil => rw [hcl] at h; cases h
+    | cons c cs =>
+      cases cs with
+      | cons _ _ => rw [hcl] at h; simp at h
+      | nil =>
+        cases c with
+        | nil => rw [hcl] at h; cases h
+        | cons tag rest =>
+          cases rest with
+          | nil => rw [hcl] at h; cases h
+          | cons idxW ws =>
+            rw [hcl] at h
+            simp only [Bool.and_eq_true, beq_iff_eq] at h
+            obtain ⟨⟨rfl, rfl⟩, hlen⟩ := h
+            exact ⟨(splitDigestPair ws).1, (splitDigestPair ws).2, by
+              rw [splitDigestPair_ofFn hlen]⟩
+  · rintro ⟨a, b, hcl⟩
+    simp [entryClaimOk, hcl]
+
+/-- Decode the two 8-word digest arguments from a node's preamble when it passes `entryClaimOk`. -/
+def aggrClaimPairOf (idxA : ℕ) (n : ByteNode) : Option (Digest8 × Digest8) :=
+  match Ix.Cert.IxVMBridge.batchClaimsFp (pinnedBatchOf n.2.2).batch.preamble with
+  | [tag :: i :: ws] =>
+    if tag == 1 && i == (idxA : Ix.Cert.MultiStark.Fp) && ws.length == 16 then
+      some (splitDigestPair ws)
+    else none
+  | _ => none
+
+/-- Source arguments `[digestValue a, digestValue b]` decoded from a node's entry-claim preamble. -/
+def aggrArgsOfPreamble (idxA : ℕ) (n : ByteNode) : List (Aiur.SourceValue Ix.Cert.MultiStark.Fp) :=
+  match aggrClaimPairOf idxA n with
+  | some (a, b) => [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b]
+  | none => []
+
+theorem aggrClaimPairOf_of_entryClaimOk {idxA : ℕ} {n : ByteNode} (h : entryClaimOk idxA n = true) :
+    ∃ a b : Digest8,
+      aggrClaimPairOf idxA n = some (a, b) ∧
+      Ix.Cert.IxVMBridge.batchClaimsFp (pinnedBatchOf n.2.2).batch.preamble =
+        [(1 : Ix.Cert.MultiStark.Fp) :: (idxA : Ix.Cert.MultiStark.Fp) ::
+          (List.ofFn a ++ List.ofFn b)] ∧
+      aggrArgsOfPreamble idxA n =
+        [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] := by
+  obtain ⟨a, b, hcl⟩ := entryClaimOk_iff_exists_pair.mp h
+  have hlen : (List.ofFn a ++ List.ofFn b).length = 16 := by simp
+  have h1 : splitDigestPair (List.ofFn a ++ List.ofFn b) = (a, b) := by
+    ext i
+    · change (List.ofFn a ++ List.ofFn b).getD i.1 0 = a i
+      rw [List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem (by rw [hlen]; omega), Option.getD_some,
+        List.getElem_append_left (by simp [i.isLt]), List.getElem_ofFn]
+    · change (List.ofFn a ++ List.ofFn b).getD (8 + i.1) 0 = b i
+      rw [List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem (by rw [hlen]; omega), Option.getD_some,
+        List.getElem_append_right (by simp)]
+      simp only [List.length_ofFn, Nat.add_sub_cancel_left, List.getElem_ofFn]
+  have hpair : aggrClaimPairOf idxA n = some (a, b) := by
+    unfold aggrClaimPairOf
+    rw [hcl]
+    simp only [beq_self_eq_true, Bool.true_and, hlen, ↓reduceIte, h1]
+  exact ⟨a, b, hpair, hcl, by simp only [aggrArgsOfPreamble, hpair]⟩
+
+/-- **Direct explicit-extractor relativized IxVM consumer soundness (R24, zero `ChildKnowledgeAfter`).**
+For any relativized system `R` with knowledge error `κ₁` after `setup` (`NS` queries), whose
+accepted valid IxVM leaves satisfy `VmChildStatement`, and any prefix-closed finite list `P` of at
+most `N` non-root paths covering all paths of depth `1 … d` reachable from the root: for
+`allAdversaries` (no adversary-class restriction and no existential extractor), the probability that
+the root is accepted while `ConsumerFails` holds over `R.children` at depth `≤ d` is at most
+`((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries))`. -/
+theorem ix_consumer_depth_relativized_le {K : Type} {setup : OracleComp ByteAns K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem ByteAns ByteNode} {κ₁ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ₁)
+    (hRel : Relativized R)
+    {kA kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
+    (L : IxVMLink kV sysV TV idx)
+    (hLeafSound : ∀ l n, Accepts R.verifier l n → R.Good l n → IsVmNode kA kV n →
+      VmChildStatement kA kV sysV TV idx n)
+    {P : List (List ℕ)} {N d : ℕ}
+    (hPpre : ∀ p' p, p' <+: p → p ∈ P → p' = [] ∨ p' ∈ P)
+    (hPlen : P.length ≤ N)
+    (hPcov : ∀ l n₀ p m, p ≠ [] → p.length ≤ d → nodeAt R.children l n₀ p = some m → p ∈ P)
+    {A : Type} (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → ByteNode) :
+    prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idx R.children (root r.1) d l)
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤
+      ((N + 1 : ℕ) : ℝ) * κ₁ (NS + (Q + R.verifier.queries)) := by
+  refine (prob_mono (fun r l ⟨hacc, hF⟩ => ?_) _ _).trans
+    (prob_nodes_invalid_relativized_le hS hKS hRel hPpre hPlen adv hQ root)
+  refine ⟨hacc, ?_⟩
+  by_contra hAllValid
+  push Not at hAllValid
+  have hFacts : ∀ p n dd, p ≠ [] → p.length ≤ d → nodeAt R.children l (root r.1) p = some n →
+      IsVmNode kA kV n → ClaimsFor idx dd n.2.1 →
+      LeafFacts kV sysV TV idx dd (pinnedBatchOf n.2.2).batch.preamble := by
+    intro p n dd hne hp hn hV hcl
+    have hpMem : p ∈ [] :: P := List.mem_cons_of_mem _ (hPcov l (root r.1) p n hne hp hn)
+    have ⟨hAcc, hG⟩ := hAllValid p hpMem n hn
+    exact hLeafSound l n hAcc hG hV hV dd hcl
+  rcases hF with ⟨p, n, dd, hne, hp, hn, hV, hcl, hnot⟩ |
+    ⟨pB, pA, nB, nA, dB, dA, hneB, hpB, hnB, hVB, hclB, hneA, hpA, hnA, hVA, hclA, hnot⟩
+  · exact hnot (consumerHolds_of_leafFacts L (hFacts p n dd hne hp hn hV hcl))
+  · exact hnot (consumer2_of_leafFacts L
+      (hFacts pB nB dB hneB hpB hnB hVB hclB)
+      (hFacts pA nA dA hneA hpA hnA hVA hclA))
+
 end Ix.Cert.Aggr.RecursionPcdDepth
+
+/-! ## Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk_iff_exists_pair' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk_iff_exists_pair
+
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.aggrClaimPairOf_of_entryClaimOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RecursionPcdDepth.aggrClaimPairOf_of_entryClaimOk
+
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_relativized_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_relativized_le

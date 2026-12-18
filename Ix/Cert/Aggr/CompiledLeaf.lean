@@ -1,4 +1,5 @@
 import Ix.Cert.Aggr.EndToEnd
+import Ix.Cert.Aggr.HashAcyclicity
 import Ix.Cert.Aggr.Security128Audit
 import Ix.Cert.Aggr.MonolithicRom
 import Ix.Cert.MultiStark.VerifierRefinement.Batch
@@ -36,11 +37,11 @@ aggregator (`MultiStark::ix_aggr`):
      `_root_.Aggr.AggrSemantics` across all 19 aggregation shapes (`0..18`), `A7` axiom sets,
      Shape 17 `DynamicLinkStatement`, Shape 18 Mode 2 (`@Eq` `Claim.check`) & Mode 3a
      (`LinkedCircuitEntry`), and `kResidualMonoid` range-sum batch balance;
-   - Instantiations of `aggregated_root_sound`, `aggregated_root_sound_of_lowered`,
-     `aggregated_root_sound_of_certifri`, `aggregated_root_checkEnv_sound`,
-     `aggregated_root_linked_checkEnv_sound`, `aggregated_root_catalog_sound`,
-     `aggregated_root_dynamicLink_sound`, `compiledLeaf_aggregated_root_sharded_model`, and
-     `compiledLeaf_monolithic_sponge_aggrTree_rom_sound` (`c = 3 / 2`, zero `-log₂ M` penalty).
+   - Instantiations `compiledLeaf_aggregated_root_sharded_model` and
+     `compiledLeaf_aggregated_root_sharded_model_of_stepGlue`, plus derived tree-order
+     conditional (`ConditionalKernelModel`) and mixed `IxVM-A`/`IxVM-C` (`MixedLeafEntry`,
+     `MixedLeafSound`, `mixedIxvmAC_treeOrder_conditional_sound`,
+     `mixedIxvmAC_treeOrder_unconditional_sound`) kernel-model aggregates.
 
 4. **Compiled-Leaf 128-Bit Profile & Static VK Tensor-Cap Discharge:**
    - Static VK upper bounds (`compiledLeafStaticMaxWidth`, `compiledLeafStaticMaxOpenings`,
@@ -204,99 +205,6 @@ def leafChildProofs
   | .dischargeEvalStep _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
   | .dischargeEvalAll _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
   | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ => leafChildProofs tC ++ leafChildProofs tDL
-
-/-- Every kind-0 leaf child proof collected by `leafChildProofs` is contained in `t.childProofs`. -/
-theorem leafChildProofs_subset_childProofs
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim stmt) :
-    ∀ {vp}, vp ∈ leafChildProofs t → vp ∈ t.childProofs := by
-  induction t with
-  | leaf vp _ => intro _ h; exact h
-  | bindingLeaf vp _ => intro _ h; exact h
-  | evalDischargerLeaf vp _ => intro _ h; exact h
-  | wrap isAggr vp t ih =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    cases isAggr
-    · simp only [Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hx
-      rcases hx with rfl | ht
-      · exact Or.inl rfl
-      · exact Or.inr (ih ht)
-    · simp only [↓reduceIte, List.not_mem_nil, false_or] at hx
-      exact Or.inr (ih hx)
-  | pairFlat lAggr rAggr _ vpL vpR tL tR _ _ ihL ihR =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with ((hL | hR) | htL) | htR
-    · cases lAggr <;> simp at hL
-      simp [hL]
-    · cases rAggr <;> simp at hR
-      simp [hR]
-    · simp [ihL htL]
-    · simp [ihR htR]
-  | pairStructural lAggr rAggr _ vpL vpR tL tR _ _ ihL ihR =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with ((hL | hR) | htL) | htR
-    · cases lAggr <;> simp at hL
-      simp [hL]
-    · cases rAggr <;> simp at hR
-      simp [hR]
-    · simp [ihL htL]
-    · simp [ihR htR]
-  | rangeLeaf shardProofs _ _ => intro _ h; exact h
-  | rangeJoin _ _ tL tR ihL ihR =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hL | hR
-    · simp [ihL hL]
-    · simp [ihR hR]
-  | rangeRoot _ _ t _ _ ih =>
-    intro x hx
-    exact List.mem_cons_of_mem _ (ih hx)
-  | dischargeBinding isAggr vpC _ tC tB ihC ihB =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with (hC | htC) | htB
-    · cases isAggr <;> simp at hC
-      simp [hC]
-    · simp [ihC htC]
-    · simp [ihB htB]
-  | crossBinding _ _ tL tR _ _ _ _ _ _ ihL ihR =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hL | hR
-    · simp [ihL hL]
-    · simp [ihR hR]
-  | catalogJoin _ _ tL tR _ _ _ ihL ihR =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hL | hR
-    · simp [ihL hL]
-    · simp [ihR hR]
-  | dynamicLink _ _ _ _ _ _ _ _ =>
-    intro _ hx; nomatch hx
-  | dischargeEvalStep _ _ _ tC tD _ _ ihC ihD =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hC | hD
-    · simp [ihC hC]
-    · simp [ihD hD]
-  | dischargeEvalAll _ _ _ tC tD _ _ ihC ihD =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hC | hD
-    · simp [ihC hC]
-    · simp [ihD hD]
-  | dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ ihC ihDL =>
-    intro x hx
-    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
-    rcases hx with hC | hDL
-    · simp [ihC hC]
-    · simp [ihDL hDL]
 
 /-- Every kind-0 leaf child proof in `t` is pinned to the compiled leaf VK digest `cfg.vkDigest`
 (covering both dynamic allowed-blob pinning and compiled fixed-leaf-VK pinning). -/
@@ -936,261 +844,7 @@ def compiledLeafShardedAggrSemantics
     hLinkSound hClassAx hClassEval hClassLink (fun _ h => h)
     shardCount shardResidual messagesAccFn hBatchSound
 
-/-! ## 4. Compiled-Leaf `EndToEnd` & `MonolithicRom` Bridge Theorems -/
-
-/-- **Compiled-Leaf Stage-Isolated Aggregated Root Soundness (`compiledLeaf_aggregated_root_sound`):**
-Instantiates `Ix.Cert.Aggr.aggregated_root_sound` for an `AcceptedAggrTree` whose kind-0 leaves
-are pinned to `cfg : CompiledLeafConfig` (`CompiledLeafVkPinned cfg t`), establishing pinned
-aggregator programs, observed `MultiStark::ix_aggr` execution, and 19-shape root validity.
-(The leaf pinning `CompiledLeafVkPinned cfg t` no longer contributes a conclusion: the per-leaf
-`CompiledLeafAccepted` was derived only from the existential child acceptance removed under S6.) -/
-theorem compiledLeaf_aggregated_root_sound
-    {cfg : CompiledLeafConfig}
-    (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-    (compiled : Aiur.Optimized.ModulesArtifact prepared)
-    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
-    {dcfg : Aiur.Optimized.Depth.Config}
-    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
-    (bits : dcfg.bits ≤ 24)
-    {id : String → Except String ℕ}
-    (plan : Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
-    (activated : plan.WellFormedActivation)
-    {entry : Aiur.Modules.Selection MultiStark.aggregateProgram
-      prepared.environment.assembly.instances}
-    (selected : prepared.find? ixAggrEntry = some entry)
-    {rom : Aiur.WidthROM Fp}
-    (ivlsOf : ℕ → List (ℕ × ℕ))
-    (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
-    (hrom_lt : ∀ w,
-      (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
-    (hmemseg : ∀ (w : ℕ) (x : Fp),
-      (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
-        ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
-        memsegBoundary (ivlsOf w) x = 0)
-    (allowedDig outClaimDig : Fin 8 → Fp)
-    {result : Aiur.Value Fp}
-    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message Fp}
-    (rooted : Aiur.Optimized.Depth.erase dcfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ dcfg.names)
-    (rows : List (Row Fp)) (hrows_len : rows.length ≤ 2 ^ 39)
-    (inspected : List (Option (RuleClaims (Message Fp))))
-    (hctx : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
-      (Erasure.rawROM rom) root = .ok ())
-    (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
-    (hdem_lt : (Balance.required
-        (fun c => decide ((Aiur.Optimized.Depth.system dcfg physical.system).MapClaim c))
-        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
-    (provWeight : RuleClaims (Message Fp) → Fp)
-    (hbal : ∀ claim ∈ Balance.required
-          (fun c => decide ((Aiur.Optimized.Depth.system dcfg physical.system).MapClaim c))
-          root (activeRules inspected),
-        (((activeRules inspected).filter fun r => decide (r.1 = claim)).map provWeight).sum =
-          ((((Balance.required
-            (fun c => decide ((Aiur.Optimized.Depth.system dcfg physical.system).MapClaim c))
-            root (activeRules inspected)).countP fun x => decide (x = claim)) : ℕ) : Fp))
-    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
-    (decoded : output.decode compiled.specialized.program.enums = some result)
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
-    AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
-    (∃ value heap calls,
-      prepared.ObsFn ixAggrEntry
-        [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
-      Aiur.Represents (compiled.traceROM rom) heap value result ∧
-      Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    AggrNodeHolds sem rootStmt := by
-  exact aggregated_root_sound prepared compiled physical certified bits plan activated selected
-      ivlsOf hdisj hrom_lt hmemseg allowedDig outClaimDig signed rooted outside rows hrows_len
-      inspected hctx hinsp hdem_lt provWeight hbal arguments decoded t
-
-/-- **Compiled-Leaf Lowered-AIR Aggregated Root Soundness
-(`compiledLeaf_aggregated_root_sound_of_lowered`):**
-Specializes `Ix.Cert.Aggr.aggregated_root_sound_of_lowered` with compiled-leaf VK pinning. -/
-theorem compiledLeaf_aggregated_root_sound_of_lowered
-    {cfg : CompiledLeafConfig}
-    (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-    (compiled : Aiur.Optimized.ModulesArtifact prepared)
-    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
-    {dcfg : Aiur.Optimized.Depth.Config} {id : String → Except String ℕ}
-    (plan : Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
-    {measures : Aiur.Optimized.Depth.Structural.Plan}
-    (certOK : physical.checkDepthPlan compiled.circuit.inlined.program dcfg measures plan = true)
-    {entry : Aiur.Modules.Selection MultiStark.aggregateProgram
-      prepared.environment.assembly.instances}
-    (selected : prepared.find? ixAggrEntry = some entry)
-    (allowedDig outClaimDig : Fin 8 → Fp)
-    {result : Aiur.Value Fp}
-    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message Fp}
-    (rooted : Aiur.Optimized.Depth.erase dcfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ dcfg.names)
-    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
-    (decoded : output.decode compiled.specialized.program.enums = some result)
-    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
-    (names : (Aiur.Tiling.Grouped.circuitNames plan).Nodup)
-    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta) (romWidths : List Nat)
-    (hndRom : romWidths.Nodup)
-    (logBlowup extDegree : Nat) (romLayout : Aiur.MultiStarkSpec.RomLayout)
-    (ivlsOf : Nat → List (Nat × Nat))
-    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP
-      Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
-    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
-    (hsat : Aiur.MultiStarkBridge.LoweredSystemSatisfied callableId plan fixedMaps romWidths
-      logBlowup true extDegree romLayout root
-      (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces)
-    (hrowsBound : Aiur.MultiStarkBridge.totalRows
-      (Aiur.MultiStarkBridge.fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
-    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
-      (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
-        extDegree romLayout)
-      traces < 2 ^ 63)
-    (hromCnt : List.Forall₂ (fun w tr =>
-        (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 <
-          Aiur.Library.U32.Goldilocks.modulus)
-      romWidths (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces))
-    (hromWidths : ∀ w ∈ romWidths, w < 2 ^ 63)
-    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan,
-      ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63)
-    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system dcfg physical.system)
-      (Aiur.Tiling.Grouped.allChips plan) callableId root (2 ^ 63) = true)
-    (hctxEmpty : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
-      (Erasure.rawROM ⟨[]⟩) root = .ok ())
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
-      (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
-    RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
-    AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
-    rom.Valid ∧
-    (∃ value heap calls,
-      prepared.ObsFn ixAggrEntry
-        [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
-      Aiur.Represents (compiled.traceROM rom) heap value result ∧
-      Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    AggrNodeHolds sem rootStmt := by
-  exact aggregated_root_sound_of_lowered prepared compiled physical plan certOK selected
-      allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
-      fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj traces hsat
-      hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty t
-
-/-- **Compiled-Leaf CertiFRI STARK → Aggregated Root Soundness
-(`compiledLeaf_aggregated_root_sound_of_certifri`):**
-Specializes `Ix.Cert.Aggr.aggregated_root_sound_of_certifri` with compiled-leaf VK pinning. -/
-theorem compiledLeaf_aggregated_root_sound_of_certifri
-    {cfg : CompiledLeafConfig}
-    {F' EF' D' L : Type} [FieldOps F'] [FieldOps EF'] [TwoAdicOps F'] [ExtensionOps F' EF']
-    [Field L] [DecidableEq L] [Inhabited D'] [DecidableEq D']
-    (M : CertiFri.Exec.Stark.StarkModel F' EF' L) (ofBase : Fp → F') (embed : Fp →+* L)
-    (hι : ∀ x : Fp, M.base.toModel (ofBase x) = embed x)
-    (h2ne : (2 : L) ≠ 0)
-    (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-    (compiled : Aiur.Optimized.ModulesArtifact prepared)
-    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
-    {dcfg : Aiur.Optimized.Depth.Config} {id : String → Except String ℕ}
-    (plan : Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
-    {measures : Aiur.Optimized.Depth.Structural.Plan}
-    (certOK : physical.checkDepthPlan compiled.circuit.inlined.program dcfg measures plan = true)
-    {entry : Aiur.Modules.Selection MultiStark.aggregateProgram
-      prepared.environment.assembly.instances}
-    (selected : prepared.find? ixAggrEntry = some entry)
-    (allowedDig outClaimDig : Fin 8 → Fp)
-    {result : Aiur.Value Fp}
-    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
-    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    {root : Message Fp}
-    (rooted : Aiur.Optimized.Depth.erase dcfg root =
-      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ dcfg.names)
-    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
-      (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
-    (decoded : output.decode compiled.specialized.program.enums = some result)
-    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
-    (names : (Aiur.Tiling.Grouped.circuitNames plan).Nodup)
-    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta) (romWidths : List Nat)
-    (hndRom : romWidths.Nodup)
-    (logBlowup extDegree : Nat) (romLayout : Aiur.MultiStarkSpec.RomLayout)
-    (ivlsOf : Nat → List (Nat × Nat))
-    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP
-      Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
-    (sys : CertiFri.Stark.System F' D') (θ : ℝ) (com : CertiFri.Compiled.Committed L D')
-    (pre : CertiFri.Stark.BatchPreamble F' D') (hdr : CertiFri.Stark.ShardHeader F' D')
-    {stage2 quot : D'} {β γ acc0 : L} {accs : Array L}
-    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
-    (hsys : sys.circuits = ((Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths
-      logBlowup true extDegree romLayout).map (compileToCertiFriCircuit ofBase)).toArray)
-    (hpreHdr : pre.headers = #[hdr])
-    (hclaims : hdr.claims = #[((Aiur.Tiling.Bridge.encode callableId root).map ofBase).toArray])
-    (hmsgs : ∃ baseMsgs : List (Fp × List Fp),
-      pre.messages.toList.map (fun m => (M.base.toModel m.multiplicity, m.args.toList.map M.base.toModel)) =
-        baseMsgs.map (fun p => (embed p.1, p.2.map embed)) ∧
-      itemsLedger baseMsgs = Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf)
-    (hext : ExtractedCircuitTraces M sys θ com embed hdr.active hdr.logDegrees hdr.stage1Commit
-      (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
-        extDegree romLayout)
-      traces)
-    (hnoFail : ¬ CertiFri.Exec.Stark.ConstraintFail M sys θ com hdr.active hdr.logDegrees
-      hdr.stage1Commit stage2 quot β γ acc0 accs)
-    (hbal : CertiFri.Stark.Model.Balanced (CertiFri.Exec.Stark.allItems M sys θ com pre))
-    (hfixed : Aiur.MultiStarkBridge.FixedTablesValid (Aiur.Optimized.Depth.system dcfg physical.system)
-      callableId (Aiur.MultiStarkSpec.lowerFixedTables (F := Fp) fixedMaps logBlowup)
-      (Aiur.MultiStarkBridge.tblTracesOf callableId plan fixedMaps logBlowup traces))
-    (henables : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan, Aiur.Tiling.Bridge.checkChipEnables c = true)
-    (hrowsBound : Aiur.MultiStarkBridge.totalRows
-      (Aiur.MultiStarkBridge.fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
-    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
-      (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
-        extDegree romLayout)
-      traces < 2 ^ 63)
-    (hromCnt : List.Forall₂ (fun w tr =>
-        (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 <
-          Aiur.Library.U32.Goldilocks.modulus)
-      romWidths (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces))
-    (hromWidths : ∀ w ∈ romWidths, w < 2 ^ 63)
-    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan,
-      ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63)
-    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system dcfg physical.system)
-      (Aiur.Tiling.Grouped.allChips plan) callableId root (2 ^ 63) = true)
-    (hctxEmpty : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
-      (Erasure.rawROM ⟨[]⟩) root = .ok ())
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
-      (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
-    RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
-    AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
-    rom.Valid ∧
-    (∃ value heap calls,
-      prepared.ObsFn ixAggrEntry
-        [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
-      Aiur.Represents (compiled.traceROM rom) heap value result ∧
-      Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    AggrNodeHolds sem rootStmt := by
-  exact aggregated_root_sound_of_certifri M ofBase embed hι h2ne prepared compiled physical plan certOK
-      selected allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
-      fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj sys θ com pre hdr traces
-      hsys hpreHdr hclaims hmsgs hext hnoFail hbal hfixed henables hrowsBound hbudget hromCnt
-      hromWidths hmemWidth hshaped hctxEmpty t
+/-! ## 4. Compiled-Leaf Sharded-Model, Conditional, & Mixed `IxVM-A`/`IxVM-C` Aggregates -/
 
 /-- **Compiled-Leaf Sharded Aggregated Root → Set-Theoretic `Ix.Kernel.Model` & No-`False` Theorem
 (`compiledLeaf_aggregated_root_sharded_model`):**
@@ -1308,128 +962,399 @@ theorem compiledLeaf_aggregated_root_sharded_model_of_stepGlue (W : Type u) [Ix.
   compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart
     (CompiledPartitionCoherence.ofStepGlue hStep) hS t
 
-/-- **Compiled-Leaf Unlinked `CheckEnv` Root Soundness (`compiledLeaf_aggregated_root_checkEnv_sound`):**
-Specializes `aggregated_root_checkEnv_sound` with compiled-leaf VK pinning. -/
-theorem compiledLeaf_aggregated_root_checkEnv_sound
-    {cfg : CompiledLeafConfig}
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {Valid : Address → (Address → Prop) → Address → Prop}
-    (hWf : WellFounded (fun y x => sem.Dep x y))
-    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
-      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
-    {mode : ValidatorMode Address} {S Ax : Address → Prop}
-    (hDis : mode.isBindingDischarged = true)
-    (t : AcceptedAggrTree sem batchClaim
-      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False)))
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    (∀ x, S x → Valid mode.bindingOf Ax x) ∧
-    t.dynamicLinkDischarges = 0 := by
-  exact aggregated_root_checkEnv_sound hWf hStep hDis t
+/-! ### Derived Tree-Order Acyclicity, Conditional Kernel-Model Aggregates, & Mixed `IxVM-A`/`IxVM-C` -/
 
-/-- **Compiled-Leaf Mode 3a Linked `CheckEnv` Root Soundness
-(`compiledLeaf_aggregated_root_linked_checkEnv_sound`):**
-Specializes `aggregated_root_linked_checkEnv_sound` with compiled-leaf VK pinning. -/
-theorem compiledLeaf_aggregated_root_linked_checkEnv_sound
-    {cfg : CompiledLeafConfig}
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {Valid : Address → (Address → Prop) → (LinkedCircuitEntry → Prop) → Address → Prop}
-    (hWf : WellFounded (fun y x => sem.Dep x y))
-    (hStep : ∀ b Ax Linked x, sem.Checked b Ax (fun _ => False) Linked x →
-      (∀ y, sem.Dep x y → Valid b Ax Linked y) → Valid b Ax Linked x)
-    {b : Address} {S Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
-    (t : AcceptedAggrTree sem batchClaim
-      (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked))
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    (∀ x, S x → Valid b Ax Linked x) := by
-  exact aggregated_root_linked_checkEnv_sound hWf hStep t
+/-- **Derived `dag_closed` from `TreeOrderDischarged` (`compiledClosedPartition_dagClosed_of_treeOrder`):**
+Derives the strict left-to-right `dag_closed` field of `CompiledClosedPartition` directly from
+`HashAcyclicity.TreeOrderDischarged` at empty root assumptions (`Aroot = ∅`), eliminating assumed
+topological order. -/
+theorem compiledClosedPartition_dagClosed_of_treeOrder
+    (entries : List CompiledShardEntry) {Sroot : Address → Prop}
+    (hOrd : HashAcyclicity.TreeOrderDischarged
+      (entries.map fun e => ⟨fun x => x ∈ e.seeds, fun x => x ∈ e.asms⟩)
+      Sroot (fun _ => False)) :
+    ∀ (k : Nat) (hk : k < entries.length),
+      ∀ x ∈ entries[k].asms,
+        ∃ (j : Nat) (hj : j < entries.length), j < k ∧ x ∈ entries[j].seeds :=
+  HashAcyclicity.dagClosed_list_of_treeOrderDischarged entries (·.seeds) (·.asms) hOrd
 
-/-- **Compiled-Leaf `Catalog` Root Soundness (`compiledLeaf_aggregated_root_catalog_sound`, Shape 16):**
-Specializes `aggregated_root_catalog_sound` with compiled-leaf VK pinning. -/
-theorem compiledLeaf_aggregated_root_catalog_sound
-    {cfg : CompiledLeafConfig}
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {Valid : Address → (Address → Prop) → Address → Prop}
-    (hWf : WellFounded (fun y x => sem.Dep x y))
-    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
-      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
-    {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
-    (t : AcceptedAggrTree sem batchClaim (.catalogStmt members))
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) := by
-  exact aggregated_root_catalog_sound hWf hStep t
+/-- **Conditional Kernel-Model Conclusion (`ConditionalKernelModel`):**
+Semantic meaning of an open (conditional) aggregate root with root subjects `rootSeeds` and open
+root assumptions `rootAsms`: the hashed blobs contain an admitted, fully-bound `RoleTable` `t` at
+`b`, and for EVERY base environment `env₀` satisfying `Inv t env₀` and covering every open root
+assumption `a ∈ rootAsms`, there exists a lookup-preserving extension `env` of `env₀` satisfying
+`Inv t env`, storing every root subject `s ∈ rootSeeds` via concrete `SeedStoredAt`, admitting
+`Ix.Kernel.Model W env` in every `Ix.Kernel.SetTheory W`, and hence `Ix.Kernel.Consistent env`. -/
+def ConditionalKernelModel (b : Address) (hashedBlobs : List ByteArray)
+    (rootSeeds rootAsms : List Address)
+    (Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop) : Prop :=
+  ∃ (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable) (envBase : Ix.Kernel.Env .anon),
+    tblBytes ∈ hashedBlobs ∧
+    Address.blake3Pure tblBytes = b ∧
+    Ix.Kernel.RoleTable.ofBytes tblBytes = some t ∧
+    t.check = .ok () ∧
+    IxVM.Consistency.AllBound t ∧
+    Inv t envBase ∧
+    ∀ (env₀ : Ix.Kernel.Env .anon),
+      Inv t env₀ →
+      (∀ a ∈ rootAsms, SeedStoredAt t hashedBlobs env₀ a) →
+      ∃ (env : Ix.Kernel.Env .anon),
+        Inv t env ∧
+        (∀ key ci, env₀.find? key = some ci → ∃ ci', env.find? key = some ci') ∧
+        (∀ s ∈ rootSeeds, SeedStoredAt t hashedBlobs env s) ∧
+        (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env))
 
-/-- **Compiled-Leaf Tier 1 `DynamicLink` Root Soundness
-(`compiledLeaf_aggregated_root_dynamicLink_sound`, Shape 17):**
-Specializes `aggregated_root_dynamicLink_sound` with compiled-leaf VK pinning. -/
-theorem compiledLeaf_aggregated_root_dynamicLink_sound
-    {cfg : CompiledLeafConfig}
-    {α β : Type} {accepts : TraceRelation}
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {s : DynamicLinkStatement}
-    (hDLTrace : sem.DynamicLinkValid s →
-      accepts s.circuit.vkDigest s.circuit.entryIdx s.expectedMultiStarkClaim)
-    {encode : α → β → Array UInt64} {R : α → β → Prop} {x : α} {y : β}
-    (hEnc : encode x y = s.expectedMultiStarkClaim)
-    (hBridge : EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R)
-    (t : AcceptedAggrTree sem batchClaim (.dynamicLinkStmt s))
-    (_hPin : CompiledLeafVkPinned cfg t) :
-    R x y := by
-  exact aggregated_root_dynamicLink_sound hDLTrace hEnc hBridge t
+/-- An unconditional (`rootAsms = []`) `ConditionalKernelModel` specializes directly to
+unconditional `CompiledLeafKernelModel.{u}` with zero extra hypotheses. -/
+theorem conditionalKernelModel_unconditional
+    {b : Address} {hashedBlobs : List ByteArray} {rootSeeds : List Address}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hCond : ConditionalKernelModel.{u} b hashedBlobs rootSeeds [] Inv) :
+    CompiledLeafKernelModel.{u} b hashedBlobs rootSeeds := by
+  obtain ⟨tblBytes, t, envBase, hmem, hhash, hof, hchk, hall, hInvB, hExt⟩ := hCond
+  obtain ⟨env, _, _, hSeeds, hMod⟩ := hExt envBase hInvB (fun _ ha => by cases ha)
+  exact ⟨tblBytes, t, env, hmem, hhash, hof, hchk, hall, hSeeds, hMod⟩
 
-/-- **Compiled-Leaf Monolithic Incremental-Sponge ROM Soundness (`c = 3 / 2`):**
-Composes `MonolithicRom.monolithic_sponge_aggrTree_rom_sound` (zero `-log₂ M` penalty across all
-`M = t.verificationCount` verification nodes) with compiled-leaf VK pinning. -/
-theorem compiledLeaf_monolithic_sponge_aggrTree_rom_sound
-    {cfg : CompiledLeafConfig}
-    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (EvalAssumption → Prop) → Prop}
-    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (_hPin : CompiledLeafVkPinned cfg t)
-    {Inst Msg Msg₂ : Type} {Chal : ℕ → Type} {D' T : Type}
-    [DecidableEq (SpongeQuery (Inst × Msg) D' (HashQuery T D'))]
-    [Fintype D'] [Nonempty D'] [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
-    {s₀ : D'} {r : Inst → ℕ} {rMax : ℕ} (hrMax : ∀ inst, r inst ≤ rMax)
-    {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
-    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
-    (hsound : MultiRbrSound r doomed ε)
-    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
-    {stepDigestsOf : ℕ → Inst × Msg → List D'} {M_dig : ℕ} (hM3 : M_dig ≤ 3)
-    (hM : ∀ i < rMax, ∀ im, (stepDigestsOf i im).length ≤ M_dig)
-    {read : ℕ → Inst × Msg → (D' → Array CertiFri.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
-    (hread : ∀ j im c c', (∀ root ∈ stepDigestsOf j im, c root = c' root) →
-      read j im c = read j im c')
-    {A B : Type}
-    (adv : OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D') A)
-    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
-    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D') B)
-    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
-    (NodeForges : B → Fin t.verificationCount →
-      Log (SpongeMerkleAnswer (Inst × Msg) Chal T D') → Prop)
-    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
-      (∃ k : Fin t.verificationCount, NodeForges b k l') →
-      ¬ HasBad (JointHit s₀ stepDigestsOf rMax) l' →
-      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)) (s : D'),
-        doomed inst 0 .nil ∧
-        SpongeSupports s₀ l' (tr.mapIdx fun _ m => (inst, m)) s ∧
-        ¬ doomed inst (r inst)
-            (tr.mapIdx fun j m => read j (inst, m) (spongeCommittedRow l'))) :
-    prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l')
-        (adv.bind verifyAll) [] ≤
-      ((Q + M_verif : ℕ) : ℝ) * εmax +
-        3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D' : ℝ)) ∧
-    AggrNodeHolds sem rootStmt := by
-  exact monolithic_sponge_aggrTree_rom_sound t hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
-      hver NodeForges hExtract
+/-- Leaf prover backend tag for mixed `IxVM-A`/`IxVM-C` aggregation trees. -/
+inductive LeafBackend where
+  | ixvmA
+  | ixvmC
+  deriving DecidableEq, Repr
+
+/-- A backend-tagged conditional shard entry in a mixed `IxVM-A`/`IxVM-C` aggregation tree. -/
+structure MixedLeafEntry where
+  backend : LeafBackend
+  entry : CompiledShardEntry
+
+/-- Select the `CompiledLeafConfig` for a backend-tagged entry (`ixvmA` vs `ixvmC`). -/
+def MixedLeafEntry.cfgOf (cfgA cfgC : CompiledLeafConfig) (m : MixedLeafEntry) :
+    CompiledLeafConfig :=
+  match m.backend with
+  | .ixvmA => cfgA
+  | .ixvmC => cfgC
+
+/-- Per-backend leaf soundness pair for mixed `IxVM-A`/`IxVM-C` aggregation trees. -/
+structure MixedLeafSound (cfgA cfgC : CompiledLeafConfig)
+    (RunOk : LeafBackend → Address → List ByteArray → Prop)
+    (Verdict : LeafBackend → Address → ByteArray → Ix.Claim → List ByteArray → Prop) : Prop where
+  soundA : CompiledLeafSound cfgA (RunOk .ixvmA) (Verdict .ixvmA)
+  soundC : CompiledLeafSound cfgC (RunOk .ixvmC) (Verdict .ixvmC)
+
+/-- **Mixed `IxVM-A`/`IxVM-C` Tree-Order Partition (`MixedTreeOrderPartition`):**
+Supports arbitrary interleaving of `IxVM-A` and `IxVM-C` leaves, arbitrary open root assumptions
+`rootAsms` (or empty `rootAsms = []`), and duplicate subject ownership (Shapes `6–9`), with
+acyclicity derived purely from `HashAcyclicity.TreeOrderDischarged`. -/
+structure MixedTreeOrderPartition (cfgA cfgC : CompiledLeafConfig) (b : Address) (assumed : Bool)
+    (V : IxVM.Refinement.View) (entries : List MixedLeafEntry)
+    (rootSeeds rootAsms : List Address) : Prop where
+  binding_exists : ∃ (bindBackend : LeafBackend) (bindingBytes : ByteArray) (bindingSpec : Address),
+    Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) ∧
+    CompiledLeafAccepted (match bindBackend with | .ixvmA => cfgA | .ixvmC => cfgC)
+      (Address.blake3Pure bindingBytes)
+  entries_valid : ∀ m ∈ entries,
+    Ix.Claim.de m.entry.claimBytes = .ok m.entry.claim ∧
+    InScopeConditionalTyping assumed m.entry.claim ∧
+    (∃ ctx, m.entry.claim.context? = some ctx ∧ ctx.binding = b) ∧
+    ShardClaimSeeds m.entry.claim V m.entry.seeds ∧
+    ShardClaimAssumptions m.entry.claim V m.entry.asms ∧
+    CompiledLeafAccepted (m.cfgOf cfgA cfgC) m.entry.claimDigest
+  tree_order : HashAcyclicity.TreeOrderDischarged
+    (entries.map fun m => ⟨fun x => x ∈ m.entry.seeds, fun x => x ∈ m.entry.asms⟩)
+    (fun x => x ∈ rootSeeds) (fun x => x ∈ rootAsms)
+
+/-- **Constructive Step-by-Step Gluing for Mixed `IxVM-A`/`IxVM-C` Conditional/Unconditional Trees
+(`MixedPartitionStepGlue`):**
+Each leaf `k` may originate from either `IxVM-A` or `IxVM-C`; step gluing preserves `Inv t env`
+and lookup-monotonicity (making duplicate subject ownership in Shapes `6–9` idempotent). -/
+structure MixedPartitionStepGlue
+    (Verdict : LeafBackend → Address → ByteArray → Ix.Claim → List ByteArray → Prop)
+    (b : Address) (assumed : Bool) (V : IxVM.Refinement.View)
+    (entries : List MixedLeafEntry)
+    (Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop) : Prop where
+  inv_model : ∀ t env, Inv t env →
+    ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env)
+  bindingStep :
+    ∀ (bindBackend : LeafBackend) (bindingBytes : ByteArray) (bindingSpec : Address)
+      (bindBlobs : List ByteArray) (entryBlobs : List (List ByteArray)),
+      Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) →
+      Verdict bindBackend (Address.blake3Pure bindingBytes) bindingBytes
+        (.binding bindingSpec b) bindBlobs →
+      RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: (entries.map fun m => m.entry.claimBytes)) ∨
+        ∃ (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable) (envBase : Ix.Kernel.Env .anon),
+          tblBytes ∈ bindBlobs ∧
+          Address.blake3Pure tblBytes = b ∧
+          Ix.Kernel.RoleTable.ofBytes tblBytes = some t ∧
+          t.check = .ok () ∧
+          IxVM.Consistency.AllBound t ∧
+          Inv t envBase
+  shardStep :
+    ∀ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray))
+      (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable),
+      tblBytes ∈ bindBlobs →
+      Address.blake3Pure tblBytes = b →
+      Ix.Kernel.RoleTable.ofBytes tblBytes = some t →
+      t.check = .ok () →
+      IxVM.Consistency.AllBound t →
+      List.Forall₂
+        (fun m blobs =>
+          Ix.Claim.de m.entry.claimBytes = .ok m.entry.claim ∧
+          InScopeConditionalTyping assumed m.entry.claim ∧
+          (∃ ctx, m.entry.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          ShardClaimSeeds m.entry.claim V m.entry.seeds ∧
+          ShardClaimAssumptions m.entry.claim V m.entry.asms ∧
+          Verdict m.backend m.entry.claimDigest m.entry.claimBytes m.entry.claim blobs)
+        entries entryBlobs →
+      ∀ (k : Nat) (hk : k < entries.length) (env_k : Ix.Kernel.Env .anon),
+        Inv t env_k →
+        (∀ x ∈ entries[k].entry.asms,
+          SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k x) →
+        RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+            (bindingBytes :: (entries.map fun m => m.entry.claimBytes)) ∨
+          ∃ (env_next : Ix.Kernel.Env .anon),
+            Inv t env_next ∧
+            (∀ key ci, env_k.find? key = some ci → ∃ ci', env_next.find? key = some ci') ∧
+            (∀ s ∈ entries[k].entry.seeds,
+              SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_next s)
+
+private theorem forall₂_mixed_collision_or_verdict
+    {Verdict : LeafBackend → Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {assumed : Bool} {b : Address} {V : IxVM.Refinement.View}
+    {entries : List MixedLeafEntry} {entryBlobs : List (List ByteArray)}
+    (h : List.Forall₂
+      (fun m blobs =>
+        Ix.Claim.de m.entry.claimBytes = .ok m.entry.claim ∧
+        InScopeConditionalTyping assumed m.entry.claim ∧
+        (∃ ctx, m.entry.claim.context? = some ctx ∧ ctx.binding = b) ∧
+        ShardClaimSeeds m.entry.claim V m.entry.seeds ∧
+        ShardClaimAssumptions m.entry.claim V m.entry.asms ∧
+        (RunHashedCollision blobs [m.entry.claimBytes] ∨
+          Verdict m.backend m.entry.claimDigest m.entry.claimBytes m.entry.claim blobs))
+      entries entryBlobs) :
+    RunHashedCollision entryBlobs.flatten (entries.map fun m => m.entry.claimBytes) ∨
+      List.Forall₂
+        (fun m blobs =>
+          Ix.Claim.de m.entry.claimBytes = .ok m.entry.claim ∧
+          InScopeConditionalTyping assumed m.entry.claim ∧
+          (∃ ctx, m.entry.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          ShardClaimSeeds m.entry.claim V m.entry.seeds ∧
+          ShardClaimAssumptions m.entry.claim V m.entry.asms ∧
+          Verdict m.backend m.entry.claimDigest m.entry.claimBytes m.entry.claim blobs)
+        entries entryBlobs := by
+  induction h with
+  | nil => exact Or.inr List.Forall₂.nil
+  | @cons m blobs rest restBlobs hhead _ ih =>
+    obtain ⟨hde, hsc, hctx, hseeds, hasms, hcv⟩ := hhead
+    rcases hcv with hcol | hv
+    · refine Or.inl (hcol.mono ?_ ?_)
+      · intro x hx; exact List.mem_append_left restBlobs.flatten hx
+      · intro y hy
+        simp only [List.mem_singleton] at hy
+        subst hy
+        exact List.mem_cons_self
+    · rcases ih with hrestCol | hrestV
+      · refine Or.inl (hrestCol.mono ?_ ?_)
+        · intro x hx; exact List.mem_append_right blobs hx
+        · intro y hy; exact List.mem_cons_of_mem m.entry.claimBytes hy
+      · exact Or.inr (List.Forall₂.cons ⟨hde, hsc, hctx, hseeds, hasms, hv⟩ hrestV)
+
+/-- **Mixed `IxVM-A`/`IxVM-C` Conditional Tree-Order Soundness (`mixedIxvmAC_treeOrder_conditional_sound`):**
+Composes mixed `IxVM-A` and `IxVM-C` leaves in positional tree order (covering flat joins Shapes `2–5`,
+structural joins Shapes `6–9` with duplicate ownership, open conditional roots `rootAsms ≠ []`,
+and closed roots `rootAsms = []`) with ZERO `WellFounded` assumption:
+either a run/view-scoped collision occurred on the concrete hashed blobs, OR
+`ConditionalKernelModel.{u}` holds (yielding a lookup-preserving model-admitting extension of EVERY
+base environment covering `rootAsms`)! -/
+theorem mixedIxvmAC_treeOrder_conditional_sound
+    {cfgA cfgC : CompiledLeafConfig}
+    {RunOk : LeafBackend → Address → List ByteArray → Prop}
+    {Verdict : LeafBackend → Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List MixedLeafEntry} {rootSeeds rootAsms : List Address}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hSound : MixedLeafSound cfgA cfgC RunOk Verdict)
+    (hPart : MixedTreeOrderPartition cfgA cfgC b assumed V entries rootSeeds rootAsms)
+    (hStep : MixedPartitionStepGlue.{u} Verdict b assumed V entries Inv) :
+    ∃ (bindBackend : LeafBackend) (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray)),
+      (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
+      RunOk bindBackend (Address.blake3Pure bindingBytes) bindBlobs ∧
+      List.Forall₂ (fun m blobs => RunOk m.backend m.entry.claimDigest blobs) entries entryBlobs ∧
+      (RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: (entries.map fun m => m.entry.claimBytes)) ∨
+        ConditionalKernelModel.{u} b (bindBlobs ++ entryBlobs.flatten) rootSeeds rootAsms Inv) := by
+  obtain ⟨bindBackend, bindingBytes, bindingSpec, hBindDe, hBindAcc⟩ := hPart.binding_exists
+  have hBindSound : ∃ bindBlobs, RunOk bindBackend (Address.blake3Pure bindingBytes) bindBlobs ∧
+      (RunHashedCollision bindBlobs [bindingBytes] ∨
+        Verdict bindBackend (Address.blake3Pure bindingBytes) bindingBytes
+          (.binding bindingSpec b) bindBlobs) := by
+    cases bindBackend with
+    | ixvmA => exact hSound.soundA.sound _ bindingBytes _ hBindAcc rfl hBindDe
+    | ixvmC => exact hSound.soundC.sound _ bindingBytes _ hBindAcc rfl hBindDe
+  obtain ⟨bindBlobs, hBindRun, hBindRes⟩ := hBindSound
+  have hEntriesEx : ∀ m ∈ entries, ∃ blobs : List ByteArray,
+      RunOk m.backend m.entry.claimDigest blobs ∧
+      Ix.Claim.de m.entry.claimBytes = .ok m.entry.claim ∧
+      InScopeConditionalTyping assumed m.entry.claim ∧
+      (∃ ctx, m.entry.claim.context? = some ctx ∧ ctx.binding = b) ∧
+      ShardClaimSeeds m.entry.claim V m.entry.seeds ∧
+      ShardClaimAssumptions m.entry.claim V m.entry.asms ∧
+      (RunHashedCollision blobs [m.entry.claimBytes] ∨
+        Verdict m.backend m.entry.claimDigest m.entry.claimBytes m.entry.claim blobs) := by
+    intro m hm
+    obtain ⟨hde, hsc, hctx, hseeds, hasms, hacc⟩ := hPart.entries_valid m hm
+    have hs : ∃ blobs, RunOk m.backend m.entry.claimDigest blobs ∧
+        (RunHashedCollision blobs [m.entry.claimBytes] ∨
+          Verdict m.backend m.entry.claimDigest m.entry.claimBytes m.entry.claim blobs) := by
+      cases hb : m.backend with
+      | ixvmA =>
+        simp only [MixedLeafEntry.cfgOf, hb] at hacc
+        exact hSound.soundA.sound m.entry.claimDigest m.entry.claimBytes m.entry.claim hacc rfl hde
+      | ixvmC =>
+        simp only [MixedLeafEntry.cfgOf, hb] at hacc
+        exact hSound.soundC.sound m.entry.claimDigest m.entry.claimBytes m.entry.claim hacc rfl hde
+    obtain ⟨blobs, hrun, hres⟩ := hs
+    exact ⟨blobs, hrun, hde, hsc, hctx, hseeds, hasms, hres⟩
+  obtain ⟨entryBlobs, hAll⟩ := exists_forall₂_of_forall_mem entries hEntriesEx
+  have hEntryRuns := forall₂_imp (fun _ _ h => h.1) hAll
+  have hEntryBody := forall₂_imp (fun _ _ h => h.2) hAll
+  refine ⟨bindBackend, bindingBytes, bindBlobs, entryBlobs,
+    ⟨bindingSpec, hBindDe⟩, hBindRun, hEntryRuns, ?_⟩
+  rcases hBindRes with hBindCol | hBindV
+  · refine Or.inl (RunOrViewCollision.of_runHashed (hBindCol.mono ?_ ?_))
+    · intro x hx; exact List.mem_append_left entryBlobs.flatten hx
+    · intro y hy; simp only [List.mem_singleton] at hy; subst hy; exact List.mem_cons_self
+  · rcases forall₂_mixed_collision_or_verdict hEntryBody with hEntryCol | hAllV
+    · refine Or.inl (RunOrViewCollision.of_runHashed (hEntryCol.mono ?_ ?_))
+      · intro x hx; exact List.mem_append_right bindBlobs hx
+      · intro y hy; exact List.mem_cons_of_mem bindingBytes hy
+    · rcases hStep.bindingStep bindBackend bindingBytes bindingSpec bindBlobs entryBlobs
+          hBindDe hBindV with hCol | ⟨tblBytes, t, envBase, htblMem, htblHash, hof, hchk, hall, hInvB⟩
+      · exact Or.inl hCol
+      · by_cases hColAny : RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+            (bindingBytes :: (entries.map fun m => m.entry.claimBytes))
+        · exact Or.inl hColAny
+        · refine Or.inr ⟨tblBytes, t, envBase, List.mem_append_left _ htblMem, htblHash, hof,
+              hchk, hall, hInvB, fun env₀ hInv0 hRootAsms => ?_⟩
+          have hFold :
+              ∀ (n : Nat) (hn : n ≤ entries.length),
+                ∃ env : Ix.Kernel.Env .anon,
+                  Inv t env ∧
+                  (∀ key ci, env₀.find? key = some ci → ∃ ci', env.find? key = some ci') ∧
+                  (∀ (j : Nat) (hj : j < n),
+                    ∀ s ∈ (entries[j]'(Nat.lt_of_lt_of_le hj hn)).entry.seeds,
+                      SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env s) := by
+            intro n
+            induction n with
+            | zero =>
+              intro _
+              exact ⟨env₀, hInv0, fun _ ci hf => ⟨ci, hf⟩,
+                fun _ hj => absurd hj (Nat.not_lt_zero _)⟩
+            | succ k ih =>
+              intro hle
+              have hk : k < entries.length := Nat.lt_of_succ_le hle
+              obtain ⟨envK, hInvK, hMono0K, hPrevK⟩ := ih (Nat.le_of_lt hk)
+              have hAsmsK : ∀ x ∈ entries[k].entry.asms,
+                  SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) envK x := by
+                intro x hx
+                have hkMap : k < (entries.map fun m =>
+                    (⟨fun z => z ∈ m.entry.seeds, fun z => z ∈ m.entry.asms⟩ :
+                      HashAcyclicity.OrderedLeaf Address)).length := by simpa using hk
+                have hxMap : (entries.map fun m =>
+                    (⟨fun z => z ∈ m.entry.seeds, fun z => z ∈ m.entry.asms⟩ :
+                      HashAcyclicity.OrderedLeaf Address))[k].A x := by simpa using hx
+                rcases hPart.tree_order.discharged k hkMap x hxMap with hOpen | ⟨j, hj, hSj⟩
+                · exact (hRootAsms x hOpen).mono_env hMono0K
+                · have hSj' : x ∈ (entries[j]'(Nat.lt_trans hj hk)).entry.seeds := by
+                    simpa using hSj
+                  exact hPrevK j hj x hSj'
+              rcases hStep.shardStep bindingBytes bindBlobs entryBlobs tblBytes t
+                  htblMem htblHash hof hchk hall hAllV k hk envK hInvK hAsmsK with
+                hCol | ⟨envNext, hInvNext, hMonoKNext, hSeedsK⟩
+              · exact absurd hCol hColAny
+              · refine ⟨envNext, hInvNext,
+                  fun key ci hf => let ⟨ci1, h1⟩ := hMono0K key ci hf; hMonoKNext key ci1 h1,
+                  fun j hj s hs => ?_⟩
+                by_cases hjk : j < k
+                · exact (hPrevK j hjk s hs).mono_env hMonoKNext
+                · have heq : j = k := by omega
+                  subst heq
+                  exact hSeedsK s hs
+          obtain ⟨envFin, hInvFin, hMono0Fin, hAllSeeds⟩ := hFold entries.length (Nat.le_refl _)
+          refine ⟨envFin, hInvFin, hMono0Fin, fun s hs => ?_, hStep.inv_model t envFin hInvFin⟩
+          obtain ⟨k, hkMap, hSk⟩ := (hPart.tree_order.subjects_iff s).mp hs
+          have hk : k < entries.length := by simpa using hkMap
+          have hSk' : s ∈ entries[k].entry.seeds := by simpa using hSk
+          exact hAllSeeds k hk s hSk'
+
+/-- **Mixed `IxVM-A`/`IxVM-C` Unconditional Tree-Order Soundness
+(`mixedIxvmAC_treeOrder_unconditional_sound`):**
+Specializes `mixedIxvmAC_treeOrder_conditional_sound` to closed roots (`rootAsms = []`, covering
+Shapes `2–9`, Shape `15` cross-binding, and Shape `16` catalog members) to yield concrete
+`CompiledLeafKernelModel.{u}`, `Nonempty (Ix.Kernel.Model W env)`, and `Ix.Kernel.Consistent env`
+with ZERO `WellFounded` assumption! -/
+theorem mixedIxvmAC_treeOrder_unconditional_sound (W : Type u) [Ix.Kernel.SetTheory W]
+    {cfgA cfgC : CompiledLeafConfig}
+    {RunOk : LeafBackend → Address → List ByteArray → Prop}
+    {Verdict : LeafBackend → Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List MixedLeafEntry} {rootSeeds : List Address}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hSound : MixedLeafSound cfgA cfgC RunOk Verdict)
+    (hPart : MixedTreeOrderPartition cfgA cfgC b assumed V entries rootSeeds [])
+    (hStep : MixedPartitionStepGlue.{u} Verdict b assumed V entries Inv) :
+    ∃ (bindBackend : LeafBackend) (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray)),
+      (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
+      RunOk bindBackend (Address.blake3Pure bindingBytes) bindBlobs ∧
+      List.Forall₂ (fun m blobs => RunOk m.backend m.entry.claimDigest blobs) entries entryBlobs ∧
+      (RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: (entries.map fun m => m.entry.claimBytes)) ∨
+        ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+          tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+          Address.blake3Pure tblBytes = b ∧
+          Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+          tRole.check = .ok () ∧
+          IxVM.Consistency.AllBound tRole ∧
+          (∀ s ∈ rootSeeds, SeedStoredAt tRole (bindBlobs ++ entryBlobs.flatten) env s) ∧
+          Nonempty (Ix.Kernel.Model W env) ∧
+          Ix.Kernel.Consistent env) := by
+  obtain ⟨bindBackend, bindingBytes, bindBlobs, entryBlobs, hDe, hRunB, hRunE, hRes⟩ :=
+    mixedIxvmAC_treeOrder_conditional_sound hSound hPart hStep
+  refine ⟨bindBackend, bindingBytes, bindBlobs, entryBlobs, hDe, hRunB, hRunE, ?_⟩
+  rcases hRes with hCol | hCond
+  · exact Or.inl hCol
+  · exact Or.inr (compiledLeafKernelModel_consistent W (conditionalKernelModel_unconditional hCond))
+
+/-- **Positive Control (Mixed `IxVM-A`/`IxVM-C` 2-Leaf Cross-Backend Discharge):**
+Constructively inhabits `MixedPartitionStepGlue` and `TreeOrderDischarged` on a 2-leaf chain
+`[⟨.ixvmA, e₀⟩, ⟨.ixvmC, e₁⟩]` where leaf 0 (`IxVM-A`) proves `s₀` with no assumptions and leaf 1
+(`IxVM-C`) assumes `s₀` and proves `s₁`, confirming genuine cross-backend discharge in positional
+tree order without `WellFounded`. -/
+theorem posControl_mixedIxvmAC_twoLeaf_treeOrder
+    (s₀ s₁ : Address) (e₀ e₁ : CompiledShardEntry)
+    (hS0 : e₀.seeds = [s₀]) (hA0 : e₀.asms = [])
+    (hS1 : e₁.seeds = [s₁]) (hA1 : e₁.asms = [s₀]) :
+    HashAcyclicity.TreeOrderDischarged
+      (([⟨.ixvmA, e₀⟩, ⟨.ixvmC, e₁⟩] : List MixedLeafEntry).map fun m =>
+        ⟨fun x => x ∈ m.entry.seeds, fun x => x ∈ m.entry.asms⟩)
+      (fun x => x ∈ [s₀, s₁]) (fun x => x ∈ ([] : List Address)) := by
+  have hL := HashAcyclicity.treeOrderDischarged_singleton (fun x => x = s₀) (fun _ => False)
+  have hR := HashAcyclicity.treeOrderDischarged_singleton (fun x => x = s₁) (fun x => x = s₀)
+  have hJoin : JoinRel (fun x => x = s₀) (fun _ => False) (fun x => x = s₁) (fun x => x = s₀)
+      (fun x => x ∈ [s₀, s₁]) (fun x => x ∈ ([] : List Address)) :=
+    { subjects_iff := fun x => by simp
+      left_preserved := fun _ h => False.elim h
+      discharge_right := fun _ h _ => h
+      assumptions_sub := fun _ h => by simp at h }
+  have hT := HashAcyclicity.treeOrderDischarged_join hL hR hJoin
+  have hEq : (([⟨.ixvmA, e₀⟩, ⟨.ixvmC, e₁⟩] : List MixedLeafEntry).map fun m =>
+      (⟨fun x => x ∈ m.entry.seeds, fun x => x ∈ m.entry.asms⟩ : HashAcyclicity.OrderedLeaf Address)) =
+      [⟨fun x => x = s₀, fun _ => False⟩, ⟨fun x => x = s₁, fun x => x = s₀⟩] := by
+    simp only [List.map_cons, List.map_nil, hS0, hA0, hS1, hA1, List.mem_singleton,
+      List.not_mem_nil]
+  rwa [hEq]
 
 /-! ## 5. Compiled-Leaf 128-Bit Profile & Static VK Tensor-Cap Discharge -/
 
@@ -2224,6 +2149,14 @@ theorem negControl_seedStoredAt_empty_false (t : Ix.Kernel.RoleTable)
     obtain ⟨⟨ci, hfind⟩, _⟩ := hmem 0 (ms[0]'hpos) h0
     simp [Ix.Kernel.Env.empty, Ix.Kernel.Env.find?] at hfind
 
+/-- **Negative Control (Non-Vacuity of `ConditionalKernelModel`):**
+No non-empty `rootSeeds` can ever be satisfied by `Ix.Kernel.Env.empty`, even when `rootAsms = []`. -/
+theorem negControl_conditionalKernelModel_emptyEnv_false
+    (t : Ix.Kernel.RoleTable) (hashedBlobs : List ByteArray) (s : Address)
+    (rest : List Address) :
+    ¬ (∀ x ∈ (s :: rest), SeedStoredAt t hashedBlobs Ix.Kernel.Env.empty x) :=
+  fun h => negControl_seedStoredAt_empty_false t hashedBlobs s (h s List.mem_cons_self)
+
 /-- **Positive Control (`A5`):** `CompiledPartitionCoherence.ofStepGlue` constructively inhabits
 `CompiledPartitionCoherence.{u}` on a non-empty 1-shard partition whenever the binding verdict
 delivers an admitted `AllBound` `RoleTable` and the shard verdict delivers a model-admitting
@@ -2286,18 +2219,6 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound
-
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_lowered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_lowered
-
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_certifri' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_certifri
-
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model
@@ -2306,25 +2227,29 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model_of_stepGlue
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_checkEnv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledClosedPartition_dagClosed_of_treeOrder' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_checkEnv_sound
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledClosedPartition_dagClosed_of_treeOrder
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_linked_checkEnv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.conditionalKernelModel_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_linked_checkEnv_sound
+#print axioms Ix.Cert.Aggr.CompiledLeaf.conditionalKernelModel_unconditional
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_catalog_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.mixedIxvmAC_treeOrder_conditional_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_catalog_sound
+#print axioms Ix.Cert.Aggr.CompiledLeaf.mixedIxvmAC_treeOrder_conditional_sound
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_dynamicLink_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.mixedIxvmAC_treeOrder_unconditional_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_dynamicLink_sound
+#print axioms Ix.Cert.Aggr.CompiledLeaf.mixedIxvmAC_treeOrder_unconditional_sound
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_monolithic_sponge_aggrTree_rom_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_mixedIxvmAC_twoLeaf_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_monolithic_sponge_aggrTree_rom_sound
+#print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_mixedIxvmAC_twoLeaf_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_conditionalKernelModel_emptyEnv_false' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_conditionalKernelModel_emptyEnv_false
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.shardTensorChallengeCapOk_of_staticTensorCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -1,706 +1,793 @@
 import Ix.Aggr.Verification
-import Ix.Cert.Aggr.IxVMAConditionalShardBridge
-import Ix.Shard.Manifest
-import CertiFriProofs.Theory.Oracle.BadEvent
-import CertiFriProofs.P3.DigestCard
+import Ix.Cert.Aggr.Shapes
 
-/-! # Deterministic DAG Acyclicity, BLAKE3 Log Acyclicity & Shard Topological Ordering (`Ix.Cert.Aggr.HashAcyclicity`)
+/-! # Derived Tree-Order Acyclicity & Positional Discharge (`Ix.Cert.Aggr.HashAcyclicity`)
 
-Reduces aggregate well-foundedness to local hypotheses and relates shard ordering to
-`ClosedShardPartition.dagClosed`.
+Derives aggregation DAG acyclicity **purely from the positional left-to-right discharge discipline**
+enforced by `Aggr.JoinRel` (flat joins Shapes `2–5`) and `Aggr.StructuralJoinRel` (structural
+Merkle joins Shapes `6–9`), together with closed cross-binding joins (Shape `15`) and catalog
+unions (Shape `16`) — with **zero** global `WellFounded sem.Dep`, **zero** leaf-local
+well-foundedness hypotheses (`hLeafWf` / `hBatchWf`), and **zero** hash-oracle log assumptions.
 
-1. **Deterministic DAG acyclicity (`aggrDerivation19_wellFounded_of_leafAcyclic`,
-   `aggrDerivation19_checkEnv_sound_deterministic`):**
-   Because `aggr_pair`, `aggr_pair_structural` (F52), and `aggr_cross_binding` (F55/F57) enforce
-   unidirectional left-to-right assumption discharge (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`, and closed
-   cross-binding assumptions `AL = AR = Aout = ∅`), structural induction on `AggrDerivation19`
-   proves that every derived `.checkEnv` node satisfies well-foundedness of `Dep` on its proved
-   subjects under leaf-local well-foundedness for individual and batch claims
-   (`hLeafWf`, `hBatchWf`). The semantic conclusion also needs the kernel induction step
-   (`hStep`). Under those hypotheses the bound of zero in
-   `prob_aggrDerivation19_checkEnv_unsound_le` is a deterministic consequence.
-2. **Deterministic log acyclicity & ROM 256-bit security bound (`wellFounded_logDep_of_not_hasBad`,
-   `prob_not_wellFounded_logDep_digest_le`):**
-   Over any hash-oracle query log `l`, if no fresh query outputs a digest already referenced by
-   itself or by an earlier query in `l` (`¬ HasBad (HitsPriorRef refs) l`), then the induced
-   content-addressed dependency relation `LogDep refs l` is strictly well-founded (with failure
-   probability at most `(R * Q * (Q + 1)) / (2 * 2^256)` in the 256-bit ROM).
-3. **Constructive shard topological sort (`closedShardPartition_of_acyclic_shards`):**
-   Any finite family of valid conditional shard entries whose shard-level dependency relation is
-   acyclic and whose assumptions are covered by the family admits a permutation satisfying
-   `ClosedShardPartition` (including `dagClosed`).
+## Main results
+
+1. **Positional tree-order invariant (`OrderedLeaf`, `TreeOrderDischarged`):**
+   Every leaf `k` in the in-order traversal `leaves` of a `.checkEnv` aggregation tree has all of
+   its discharged assumptions satisfied by strictly earlier leaves `j < k`:
+   `∀ k < leaves.length, ∀ a, leaves[k].A a → Aroot a ∨ ∃ j < k, leaves[j].S a`.
+   - `treeOrderDischarged_join` / `treeOrderDischarged_structuralJoin` / `treeOrderDischarged_closedUnion`:
+     compositional closure across flat joins, structural joins, and closed cross-binding joins.
+   - `treeOrderDischarged_antiCycle` & `treeOrderDischarged_twoShard_cycle_impossible`:
+     arbitrary-depth anti-cycle impossibility — no mutual cycle (such as `A = ({X}, {Y})`,
+     `B = ({Y}, {X})`) can ever produce an unconditional root `Aroot = ∅` under any tree topology
+     of any depth.
+   - `treeOrderDischarged_firstOwner`: canonical minimal-index owner witness showing duplicate
+     subject ownership across Shapes `6–9` is harmless and deduplicates cleanly.
+2. **Derived induction & stateful environment gluing (`Nat` induction, zero `WellFounded`):**
+   - `treeOrderDischarged_conditional_sound` & `treeOrderDischarged_unconditional_sound`:
+     composes per-leaf conditional validity across any tree in positional order.
+   - `treeOrderDischarged_stateful_glue`: stateful environment-extension fold supporting both
+     open root assumptions (`Aroot ≠ ∅`) and idempotent duplicate ownership in Shapes `6–9`.
+   - `dagClosed_list_of_treeOrderDischarged`: derives positional `dag_closed` directly from
+     `TreeOrderDischarged` when `Aroot = ∅`.
+3. **19-shape tree-order extraction & soundness (including Shape 15 & Shape 16 `Catalog`):**
+   - `AcceptedAggrTree.inOrderCheckEnvLeaves` & `acceptedAggrTree_checkEnv_treeOrder`: computable
+     in-order leaf extraction for `AcceptedAggrTree`.
+   - `aggrDerivation19_checkEnv_treeOrder` & `aggrDerivation19_catalog_treeOrder`: positional
+     tree-order extraction across all 19 shapes including Shape `16` `Catalog` (closing the prior
+     `| catalogJoin => trivial` gap).
+   - `aggrDerivation19_checkEnv_conditional_sound_treeOrder`,
+     `aggrDerivation19_checkEnv_unconditional_sound_treeOrder`, and
+     `aggrDerivation19_catalog_sound_treeOrder`: end-to-end soundness across all 11 validator
+     modes and catalogs with **zero** `WellFounded` hypothesis.
+
+Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/
 
 set_option autoImplicit false
 
 namespace Ix.Cert.Aggr.HashAcyclicity
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.P3 (Digest card_digest)
-open IxVM.Refinement (View)
+open _root_.Aggr
+open Ix.Cert.Aggr
+open Ix.Cert.MultiStark (K)
+open Ix.DynamicLink (EvalAssumption DynamicLinkStatement LinkedCircuitEntry)
 
-/-! ## Section 1: Deterministic Well-Foundedness of Log-Induced Content-Addressed Dependencies -/
+/-! ## Section 1: Positional Tree-Order Invariant & Anti-Cycle Impossibility -/
 
-/-- Content-addressed dependency relation induced by a hash-oracle query log `l`:
-digest `x` depends on digest `y` if `l` contains a logged query `⟨preimage, x⟩` whose extracted
-references `refs preimage` include `y`. -/
-def LogDep {X D : Type*} (refs : X → List D) (l : Log (fun _ : X => D)) (x y : D) : Prop :=
-  ∃ e ∈ l, e.2 = x ∧ y ∈ refs e.1
+/-- A single leaf's `(subjects, assumptions)` pair in the in-order traversal of an aggregation
+tree. -/
+structure OrderedLeaf (α : Type) where
+  S : α → Prop
+  A : α → Prop
 
-/-- Bad event on a fresh hash-oracle query `x` returning digest `d` against prior log `l`:
-the freshly sampled digest `d` collides with a reference inside `refs x` (a self-loop) or inside
-`refs e.1` for some earlier query `e ∈ l` (a back-reference enabling a hash cycle). -/
-def HitsPriorRef {X D : Type*} (refs : X → List D)
-    (l : Log (fun _ : X => D)) (x : X) (d : D) : Prop :=
-  d ∈ refs x ∨ ∃ e ∈ l, d ∈ refs e.1
+/-- **Positional left-to-right discharge invariant (`TreeOrderDischarged`).**
+An ordered list `leaves` of base `(S, A)` shards accounts for `(Sroot, Aroot)` iff:
+1. `subjects_iff`: `Sroot` is the exact union of all leaves' subject sets; and
+2. `discharged`: every assumption `a` of leaf `k` is either still open in `Aroot` or already
+   proved as a subject of some strictly earlier leaf `j < k`.
 
-/-- Auxiliary last-occurrence rank (`1`-based index, or `0` if absent) of digest `d` among
-outputs of a query log suffix starting at position `idx`. -/
-def maxPosAux {X D : Type*} [DecidableEq D] (d : D) :
-    Nat → Log (fun _ : X => D) → Nat
-  | _, [] => 0
-  | idx, e :: rest =>
-      max (if e.2 = d then idx + 1 else 0) (maxPosAux d (idx + 1) rest)
+Because `j < k` is strict on `Nat`, cross-shard dependency order is inherently acyclic with zero
+`WellFounded` assumption. -/
+structure TreeOrderDischarged {α : Type} (leaves : List (OrderedLeaf α))
+    (Sroot Aroot : α → Prop) : Prop where
+  subjects_iff : ∀ x, Sroot x ↔ ∃ (k : Nat) (hk : k < leaves.length), leaves[k].S x
+  discharged : ∀ (k : Nat) (hk : k < leaves.length) (a : α),
+    leaves[k].A a → Aroot a ∨ ∃ (j : Nat) (hj : j < k), (leaves[j]'(Nat.lt_trans hj hk)).S a
 
-/-- Last-occurrence rank (`1`-based index, or `0` if never returned as a query output) of digest
-`d` in query log `l`. -/
-def maxPos {X D : Type*} [DecidableEq D] (l : Log (fun _ : X => D)) (d : D) : Nat :=
-  maxPosAux d 0 l
-
-private theorem le_maxPosAux_of_getElem {X D : Type*} [DecidableEq D] {d : D} :
-    ∀ (idx : Nat) (l : Log (fun _ : X => D)) (i : Nat) (hi : i < l.length),
-      l[i].2 = d → idx + i + 1 ≤ maxPosAux d idx l
-  | _, [], _, hi, _ => nomatch hi
-  | idx, e :: rest, 0, _, h => by
-    simp only [List.getElem_cons_zero] at h
-    simp only [maxPosAux, h, ↓reduceIte, Nat.add_zero]
-    exact Nat.le_max_left _ _
-  | idx, e :: rest, i + 1, hi, h => by
-    simp only [List.getElem_cons_succ] at h
-    have ih := le_maxPosAux_of_getElem (idx + 1) rest i (Nat.lt_of_succ_lt_succ hi) h
-    simp only [maxPosAux]
-    exact le_trans (by omega) (Nat.le_max_right _ _)
-
-private theorem le_maxPos_of_getElem {X D : Type*} [DecidableEq D]
-    {l : Log (fun _ : X => D)} {i : Nat} (hi : i < l.length) {d : D} (h : l[i].2 = d) :
-    i + 1 ≤ maxPos l d := by
-  simpa only [maxPos, Nat.zero_add] using le_maxPosAux_of_getElem 0 l i hi h
-
-private theorem maxPosAux_lt_of_forall {X D : Type*} [DecidableEq D] {d : D} {k : Nat}
-    (hk : 0 < k) :
-    ∀ (idx : Nat) (l : Log (fun _ : X => D)),
-      (∀ (i : Nat) (hi : i < l.length), l[i].2 = d → idx + i + 1 < k) →
-      maxPosAux d idx l < k
-  | _, [], _ => hk
-  | idx, e :: rest, hall => by
-    simp only [maxPosAux, Nat.max_lt]
+/-- A single leaf `(S, A)` trivially satisfies `TreeOrderDischarged [⟨S, A⟩] S A`. -/
+theorem treeOrderDischarged_singleton {α : Type} (S A : α → Prop) :
+    TreeOrderDischarged [⟨S, A⟩] S A where
+  subjects_iff x := by
     constructor
-    · by_cases h : e.2 = d
-      · simp only [h, ↓reduceIte]
-        simpa only [Nat.add_zero] using hall 0 (Nat.zero_lt_succ _) h
-      · simp only [h, ↓reduceIte]
-        exact hk
-    · refine maxPosAux_lt_of_forall hk (idx + 1) rest fun i hi hd => ?_
-      have h' := hall (i + 1) (Nat.succ_lt_succ hi) hd
-      omega
+    · intro hx
+      exact ⟨0, Nat.zero_lt_one, hx⟩
+    · rintro ⟨k, hk, hxk⟩
+      have hk0 : k = 0 := by simp at hk; omega
+      subst hk0
+      exact hxk
+  discharged k hk a ha := by
+    have hk0 : k = 0 := by simp at hk; omega
+    subst hk0
+    exact Or.inl ha
 
-private theorem maxPos_lt_of_forall {X D : Type*} [DecidableEq D]
-    {l : Log (fun _ : X => D)} {d : D} {k : Nat} (hk : 0 < k)
-    (hall : ∀ (i : Nat) (hi : i < l.length), l[i].2 = d → i + 1 < k) :
-    maxPos l d < k :=
-  maxPosAux_lt_of_forall hk 0 l (by simpa only [Nat.zero_add] using hall)
+/-- **Binary unidirectional join preserves `TreeOrderDischarged` (Shapes `2–5`).**
+Concatenating `leavesL ++ leavesR` under any `JoinRel SL AL SR AR Sout Aout` discharges every
+removed right assumption against some strictly earlier leaf in `leavesL` (`j < leavesL.length ≤ k`)
+while preserving every left assumption in `Aout`. -/
+theorem treeOrderDischarged_join {α : Type}
+    {leavesL leavesR : List (OrderedLeaf α)} {SL AL SR AR Sout Aout : α → Prop}
+    (hL : TreeOrderDischarged leavesL SL AL)
+    (hR : TreeOrderDischarged leavesR SR AR)
+    (hJoin : JoinRel SL AL SR AR Sout Aout) :
+    TreeOrderDischarged (leavesL ++ leavesR) Sout Aout where
+  subjects_iff x := by
+    rw [hJoin.subjects_iff, hL.subjects_iff, hR.subjects_iff]
+    constructor
+    · rintro (⟨k, hk, hxk⟩ | ⟨k, hk, hxk⟩)
+      · refine ⟨k, by rw [List.length_append]; omega, ?_⟩
+        rw [List.getElem_append_left hk]
+        exact hxk
+      · refine ⟨leavesL.length + k, by rw [List.length_append]; omega, ?_⟩
+        rw [List.getElem_append_right (Nat.le_add_right _ _)]
+        simpa only [Nat.add_sub_cancel_left] using hxk
+    · rintro ⟨k, hk, hxk⟩
+      by_cases hlt : k < leavesL.length
+      · rw [List.getElem_append_left hlt] at hxk
+        exact Or.inl ⟨k, hlt, hxk⟩
+      · have hle : leavesL.length ≤ k := Nat.le_of_not_lt hlt
+        have hk' : k - leavesL.length < leavesR.length := by
+          rw [List.length_append] at hk; omega
+        rw [List.getElem_append_right hle] at hxk
+        exact Or.inr ⟨k - leavesL.length, hk', hxk⟩
+  discharged k hk a ha := by
+    by_cases hlt : k < leavesL.length
+    · rw [List.getElem_append_left hlt] at ha
+      rcases hL.discharged k hlt a ha with hAL | ⟨j, hj, hSj⟩
+      · exact Or.inl (hJoin.left_preserved a hAL)
+      · refine Or.inr ⟨j, hj, ?_⟩
+        rw [List.getElem_append_left (Nat.lt_trans hj hlt)]
+        exact hSj
+    · have hle : leavesL.length ≤ k := Nat.le_of_not_lt hlt
+      have hk' : k - leavesL.length < leavesR.length := by
+        rw [List.length_append] at hk; omega
+      rw [List.getElem_append_right hle] at ha
+      rcases hR.discharged (k - leavesL.length) hk' a ha with hAR | ⟨j', hj', hSj'⟩
+      · by_cases hAout : Aout a
+        · exact Or.inl hAout
+        · have hSL : SL a := hJoin.discharge_right a hAR hAout
+          obtain ⟨j, hjL, hSj⟩ := (hL.subjects_iff a).mp hSL
+          refine Or.inr ⟨j, Nat.lt_of_lt_of_le hjL hle, ?_⟩
+          rw [List.getElem_append_left hjL]
+          exact hSj
+      · refine Or.inr ⟨leavesL.length + j', by omega, ?_⟩
+        rw [List.getElem_append_right (Nat.le_add_right _ _)]
+        simpa only [Nat.add_sub_cancel_left] using hSj'
 
-/-- In any log free of `HitsPriorRef`, every content-addressed edge `LogDep refs l x y`
-strictly decreases the last-occurrence rank `maxPos l`. -/
-theorem maxPos_lt_of_logDep {X D : Type*} [DecidableEq D]
-    {refs : X → List D} {l : Log (fun _ : X => D)}
-    (hGood : ¬ HasBad (HitsPriorRef refs) l) {x y : D} (hDep : LogDep refs l x y) :
-    maxPos l y < maxPos l x := by
-  obtain ⟨e, he, rfl, hy⟩ := hDep
-  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp he
-  have hx : i + 1 ≤ maxPos l l[i].2 := le_maxPos_of_getElem hi rfl
-  have hyLt : maxPos l y < i + 1 := by
-    refine maxPos_lt_of_forall (Nat.succ_pos i) fun j hj hlj => ?_
-    by_contra hge
-    have hij : i ≤ j := by omega
-    rcases Nat.eq_or_lt_of_le hij with rfl | hlt
-    · apply hGood
-      rw [HasBad, hasBadFrom_iff_getElem]
-      refine ⟨i, hi, Nat.zero_le _, Or.inl ?_⟩
-      simpa only [hlj] using hy
-    · apply hGood
-      rw [HasBad, hasBadFrom_iff_getElem]
-      refine ⟨j, hj, Nat.zero_le _, Or.inr ⟨l[i], ?_, ?_⟩⟩
-      · have hiTake : i < (l.take j).length := by
-          rw [List.length_take]
-          exact Nat.lt_min.mpr ⟨hlt, hi⟩
-        have hget : (l.take j)[i]'hiTake = l[i] := List.getElem_take
-        rw [← hget]
-        exact List.getElem_mem hiTake
-      · simpa only [hlj] using hy
-  exact Nat.lt_of_lt_of_le hyLt hx
+/-- **Structural Merkle join preserves `TreeOrderDischarged` (Shapes `6–9`).** -/
+theorem treeOrderDischarged_structuralJoin {α : Type}
+    {leavesL leavesR : List (OrderedLeaf α)} {SL AL SR AR Sout Aout : α → Prop}
+    (hL : TreeOrderDischarged leavesL SL AL)
+    (hR : TreeOrderDischarged leavesR SR AR)
+    (hJoin : StructuralJoinRel SL AL SR AR Sout Aout) :
+    TreeOrderDischarged (leavesL ++ leavesR) Sout Aout :=
+  treeOrderDischarged_join hL hR hJoin.toJoinRel
 
-/-- **Deterministic acyclicity from absence of back-references (`wellFounded_logDep_of_not_hasBad`):**
-Whenever a hash-oracle log `l` has no `HitsPriorRef` bad entry, the induced content-addressed
-dependency relation `fun y x => LogDep refs l x y` is well-founded — directly discharging the
-`hWf` hypothesis of `Aggr.aggrDerivation_sound` and `Aggr.aggrDerivation19_*_sound`. -/
-theorem wellFounded_logDep_of_not_hasBad {X D : Type*} [DecidableEq D]
-    {refs : X → List D} {l : Log (fun _ : X => D)}
-    (hGood : ¬ HasBad (HitsPriorRef refs) l) :
-    WellFounded (fun y x => LogDep refs l x y) :=
-  Subrelation.wf (fun h => maxPos_lt_of_logDep hGood h) (InvImage.wf (maxPos l) Nat.lt_wfRel.wf)
+/-- **Closed union preserves `TreeOrderDischarged` (Shape `15` cross-binding).** -/
+theorem treeOrderDischarged_closedUnion {α : Type}
+    {leavesL leavesR : List (OrderedLeaf α)} {SL SR Sout : α → Prop}
+    (hL : TreeOrderDischarged leavesL SL (fun _ => False))
+    (hR : TreeOrderDischarged leavesR SR (fun _ => False))
+    (hSubj : ∀ x, Sout x ↔ SL x ∨ SR x) :
+    TreeOrderDischarged (leavesL ++ leavesR) Sout (fun _ => False) :=
+  treeOrderDischarged_join hL hR
+    { subjects_iff := hSubj
+      left_preserved := fun _ h => h
+      discharge_right := fun _ h _ => False.elim h
+      assumptions_sub := fun _ h => False.elim h }
 
-/-! ## Section 2: ROM Probability Bounds for Content-Addressed Acyclicity -/
+/-- Every assumption of the leftmost leaf `leaves[0]` must remain open in `Aroot` (since no
+strictly earlier leaf `j < 0` exists). -/
+theorem treeOrderDischarged_first_asm_in_root {α : Type}
+    {leaves : List (OrderedLeaf α)} {Sroot Aroot : α → Prop}
+    (h : TreeOrderDischarged leaves Sroot Aroot) (hne : 0 < leaves.length)
+    {a : α} (ha : leaves[0].A a) : Aroot a := by
+  rcases h.discharged 0 hne a ha with hA | ⟨j, hj, _⟩
+  · exact hA
+  · exact absurd hj (Nat.not_lt_zero j)
 
-private theorem fractionLE_mem_list {D : Type*} [DecidableEq D] [Fintype D] [Nonempty D]
-    (ds : List D) :
-    FractionLE (fun d : D => d ∈ ds) ((ds.length : ℝ) / Fintype.card D) := by
-  refine ⟨ds.toFinset, ?_, fun d hd => List.mem_toFinset.mpr hd⟩
-  have hcard : (0 : ℝ) < Fintype.card D := Nat.cast_pos.mpr Fintype.card_pos
-  rw [div_mul_cancel₀ _ (ne_of_gt hcard)]
-  exact_mod_cast List.toFinset_card_le ds
+/-- **Arbitrary-depth anti-cycle impossibility theorem.**
+Whenever every base leaf in a non-empty tree carries at least one assumption (as in ANY mutual
+dependency cycle of any length `m ≥ 1`), the tree can NEVER close to an unconditional root
+`∀ a, ¬ Aroot a`, regardless of tree depth, duplication, or flat/structural join ordering. -/
+theorem treeOrderDischarged_antiCycle {α : Type}
+    {leaves : List (OrderedLeaf α)} {Sroot Aroot : α → Prop}
+    (h : TreeOrderDischarged leaves Sroot Aroot)
+    (hne : leaves ≠ [])
+    (hAllNeed : ∀ leaf ∈ leaves, ∃ a, leaf.A a) :
+    ∃ a, Aroot a := by
+  have hpos : 0 < leaves.length := List.length_pos_of_ne_nil hne
+  obtain ⟨a, ha⟩ := hAllNeed leaves[0] (List.getElem_mem hpos)
+  exact ⟨a, treeOrderDischarged_first_asm_in_root h hpos ha⟩
 
-/-- Fraction bound for `HitsPriorRef` on a single fresh query when each preimage references at
-most `R` digests: at most `(R / |D|) * (l.length + 1)` of all digests hit a prior reference. -/
-theorem fractionLE_hitsPriorRef {X D : Type*} [DecidableEq D] [Fintype D] [Nonempty D]
-    {refs : X → List D} {R : Nat} (hR : ∀ x, (refs x).length ≤ R)
-    (l : Log (fun _ : X => D)) (x : X) :
-    FractionLE (HitsPriorRef refs l x) (((R : ℝ) / Fintype.card D) * (l.length + 1)) := by
-  have hsingle : ∀ z : X, FractionLE (fun d : D => d ∈ refs z) ((R : ℝ) / Fintype.card D) := by
-    intro z
-    refine (fractionLE_mem_list (refs z)).mono_right ?_
-    exact div_le_div_of_nonneg_right (by exact_mod_cast hR z) (Nat.cast_nonneg _)
-  have hprior : FractionLE (fun d : D => ∃ e ∈ l, d ∈ refs e.1)
-      (l.length * ((R : ℝ) / Fintype.card D)) :=
-    FractionLE.exists_mem_list l fun e _ => hsingle e.1
-  have hor := (hsingle x).or hprior
-  exact hor.mono_right (le_of_eq (by ring))
+/-- **Concrete 2-shard mutual-cycle impossibility (`A = ({X}, {Y})`, `B = ({Y}, {X})`).**
+No non-empty aggregation tree built from a cyclic pair `A = ({X}, {Y})` and `B = ({Y}, {X})`
+(in either order, with arbitrary nesting or duplication, via flat or structural joins) can yield
+an unconditional root `Aroot = fun _ => False`. -/
+theorem treeOrderDischarged_twoShard_cycle_impossible {α : Type} (x y : α)
+    {leaves : List (OrderedLeaf α)} {Sroot : α → Prop}
+    (hne : leaves ≠ [])
+    (hCycle : ∀ leaf ∈ leaves,
+      (leaf.S = (fun z => z = x) ∧ leaf.A = (fun z => z = y)) ∨
+      (leaf.S = (fun z => z = y) ∧ leaf.A = (fun z => z = x))) :
+    ¬ TreeOrderDischarged leaves Sroot (fun _ => False) := by
+  intro h
+  obtain ⟨_, hFalse⟩ := treeOrderDischarged_antiCycle h hne fun leaf hmem => by
+    rcases hCycle leaf hmem with ⟨_, hA⟩ | ⟨_, hA⟩
+    · exact ⟨y, hA ▸ rfl⟩
+    · exact ⟨x, hA ▸ rfl⟩
+  exact hFalse
 
-private theorem sum_range_succ_mul (c : ℝ) (Q : Nat) :
-    ∑ i ∈ Finset.range Q, c * ((i : ℝ) + 1) = c * Q * (Q + 1) / 2 := by
-  induction Q with
-  | zero => simp
-  | succ Q ih =>
-    rw [Finset.sum_range_succ, ih]
-    push_cast
-    ring
+/-- **Canonical first-owner deduplication (Shapes `6–9` duplicate ownership).**
+Every subject `x ∈ Sroot` has a unique minimal index `k < leaves.length` such that `leaves[k].S x`
+and no strictly earlier leaf `j < k` claims `x`. -/
+theorem treeOrderDischarged_firstOwner {α : Type}
+    {leaves : List (OrderedLeaf α)} {Sroot Aroot : α → Prop}
+    (h : TreeOrderDischarged leaves Sroot Aroot) {x : α} (hx : Sroot x) :
+    ∃ (k : Nat) (hk : k < leaves.length),
+      leaves[k].S x ∧ ∀ (j : Nat) (hj : j < k), ¬ (leaves[j]'(Nat.lt_trans hj hk)).S x := by
+  classical
+  have hex : ∃ k : Nat, ∃ hk : k < leaves.length, leaves[k].S x := (h.subjects_iff x).mp hx
+  let k := Nat.find hex
+  obtain ⟨hk, hSk⟩ := Nat.find_spec hex
+  refine ⟨k, hk, hSk, fun j hj hSj => Nat.find_min hex hj ⟨Nat.lt_trans hj hk, hSj⟩⟩
 
-/-- **ROM back-reference bound (`prob_hasBad_hitsPriorRef_le`):**
-Any `Q`-query computation against a random oracle into finite digest type `D`, whose queries
-reference at most `R` digests each, produces a log with a back-reference (`HitsPriorRef`) with
-probability at most `R * Q * (Q + 1) / (2 * |D|)`. -/
-theorem prob_hasBad_hitsPriorRef_le {X D α : Type*}
-    [DecidableEq X] [DecidableEq D] [Fintype D] [Nonempty D]
-    {refs : X → List D} {R Q : Nat} (hR : ∀ x, (refs x).length ≤ R)
-    {c : OracleComp (fun _ : X => D) α} (hc : c.QueryBound Q) :
-    prob (fun _ l => HasBad (HitsPriorRef refs) l) c [] ≤
-      ((R : ℝ) * Q * (Q + 1)) / (2 * Fintype.card D) := by
-  have hbound := prob_hasBadFrom_le (bad := HitsPriorRef refs)
-    (ε := fun n => ((R : ℝ) / Fintype.card D) * ((n : ℝ) + 1))
-    (fun n => mul_nonneg (div_nonneg (Nat.cast_nonneg R) (Nat.cast_nonneg _)) (by positivity))
-    (fun l x _ => fractionLE_hitsPriorRef hR l x) hc []
-  refine hbound.trans (le_of_eq ?_)
-  simp only [List.length_nil, Nat.zero_add]
-  rw [sum_range_succ_mul]
-  ring
+/-! ## Section 2: Positional Induction & Stateful Environment Gluing (Zero `WellFounded`) -/
 
-/-- **ROM acyclicity bound (`prob_not_wellFounded_logDep_le`):**
-A `Q`-query adversary fails to induce a well-founded content-addressed dependency relation
-`LogDep refs l` with probability at most `R * Q * (Q + 1) / (2 * |D|)`. -/
-theorem prob_not_wellFounded_logDep_le {X D α : Type*}
-    [DecidableEq X] [DecidableEq D] [Fintype D] [Nonempty D]
-    {refs : X → List D} {R Q : Nat} (hR : ∀ x, (refs x).length ≤ R)
-    {c : OracleComp (fun _ : X => D) α} (hc : c.QueryBound Q) :
-    prob (fun _ l => ¬ WellFounded (fun y x => LogDep refs l x y)) c [] ≤
-      ((R : ℝ) * Q * (Q + 1)) / (2 * Fintype.card D) := by
-  refine (prob_mono (fun _ l hnot => ?_) c []).trans (prob_hasBad_hitsPriorRef_le hR hc)
-  by_contra hgood
-  exact hnot (wellFounded_logDep_of_not_hasBad hgood)
+/-- **Conditional tree-order soundness by `Nat` induction (zero `WellFounded`).**
+Given `TreeOrderDischarged leaves Sroot Aroot`, if every root assumption satisfies `Valid`
+(`hRootAsms`) and each leaf `k` preserves `Valid` from its assumptions to its subjects
+(`hLeafStep`), then EVERY root subject `x ∈ Sroot` satisfies `Valid x`. -/
+theorem treeOrderDischarged_conditional_sound {α : Type}
+    {leaves : List (OrderedLeaf α)} {Sroot Aroot : α → Prop}
+    (h : TreeOrderDischarged leaves Sroot Aroot)
+    {Valid : α → Prop}
+    (hRootAsms : ∀ a, Aroot a → Valid a)
+    (hLeafStep : ∀ (k : Nat) (hk : k < leaves.length),
+      (∀ a, leaves[k].A a → Valid a) → ∀ s, leaves[k].S s → Valid s) :
+    ∀ x, Sroot x → Valid x := by
+  have hPrefix : ∀ (n : Nat) (hn : n ≤ leaves.length),
+      ∀ (j : Nat) (hj : j < n), ∀ s, (leaves[j]'(Nat.lt_of_lt_of_le hj hn)).S s →
+        Valid s := by
+    intro n
+    induction n with
+    | zero => intro _ j hj; exact absurd hj (Nat.not_lt_zero j)
+    | succ m ih =>
+      intro hle j hj s hs
+      have hm : m < leaves.length := Nat.lt_of_succ_le hle
+      by_cases hjm : j < m
+      · exact ih (Nat.le_of_lt hm) j hjm s hs
+      · have hjeq : j = m := by omega
+        subst hjeq
+        refine hLeafStep j hm (fun a ha => ?_) s hs
+        rcases h.discharged j hm a ha with hAroot | ⟨i, hi, hSi⟩
+        · exact hRootAsms a hAroot
+        · exact ih (Nat.le_of_lt hm) i hi a hSi
+  intro x hx
+  obtain ⟨k, hk, hSk⟩ := (h.subjects_iff x).mp hx
+  exact hPrefix leaves.length (Nat.le_refl _) k hk x hSk
 
-/-- **256-bit ROM acyclicity bound over `CertiFri.P3.Digest` (`|Digest| = 2^256`):**
-Discharges `WellFounded (fun y x => LogDep refs l x y)` unconditionally in the 256-bit ROM
-with failure probability at most `R * Q * (Q + 1) / (2 * 2^256)`. -/
-theorem prob_not_wellFounded_logDep_digest_le {X α : Type*} [DecidableEq X]
-    {refs : X → List Digest} {R Q : Nat} (hR : ∀ x, (refs x).length ≤ R)
-    {c : OracleComp (fun _ : X => Digest) α} (hc : c.QueryBound Q) :
-    prob (fun _ l => ¬ WellFounded (fun y x => LogDep refs l x y)) c [] ≤
-      ((R : ℝ) * Q * (Q + 1)) / (2 * (2 : ℝ) ^ 256) := by
-  have h := prob_not_wellFounded_logDep_le (D := Digest) hR hc
-  rwa [card_digest, Nat.cast_pow, Nat.cast_ofNat] at h
+/-- **Unconditional tree-order soundness (`Aroot = ∅`, zero `WellFounded`).** -/
+theorem treeOrderDischarged_unconditional_sound {α : Type}
+    {leaves : List (OrderedLeaf α)} {Sroot : α → Prop}
+    (h : TreeOrderDischarged leaves Sroot (fun _ => False))
+    {Valid : α → Prop}
+    (hLeafStep : ∀ (k : Nat) (hk : k < leaves.length),
+      (∀ a, leaves[k].A a → Valid a) → ∀ s, leaves[k].S s → Valid s) :
+    ∀ x, Sroot x → Valid x :=
+  treeOrderDischarged_conditional_sound h (fun _ hF => False.elim hF) hLeafStep
 
-/-! ## Section 2b: Deterministic DAG Acyclicity via Unidirectional Discharge (F52) -/
+/-- **Conditional & idempotent stateful environment gluing (Shapes `2–9`, `15`, `16`).**
+Starting from any base environment `env₀` satisfying `Inv env₀` and covering every open root
+assumption `a ∈ Aroot`, folds leaf-by-leaf in positional tree order into a single final
+environment `envFin` extending `env₀`, satisfying `Inv envFin`, and storing every root subject
+`x ∈ Sroot`. Duplicate ownership across leaves (permitted by Shapes `6–9`) is completely harmless
+because storage is monotone (`Stored env y → Stored env' y`) and idempotent. -/
+theorem treeOrderDischarged_stateful_glue {α Env : Type}
+    {leaves : List (OrderedLeaf α)} {Sroot Aroot : α → Prop}
+    (h : TreeOrderDischarged leaves Sroot Aroot)
+    {Inv : Env → Prop} {Stored : Env → α → Prop}
+    (env₀ : Env) (hInv₀ : Inv env₀) (hRootAsms : ∀ a, Aroot a → Stored env₀ a)
+    (hStep : ∀ (k : Nat) (hk : k < leaves.length) (env : Env),
+      Inv env →
+      (∀ a, leaves[k].A a → Stored env a) →
+      ∃ env', Inv env' ∧
+        (∀ y, Stored env y → Stored env' y) ∧
+        (∀ s, leaves[k].S s → Stored env' s)) :
+    ∃ envFin : Env, Inv envFin ∧
+      (∀ y, Stored env₀ y → Stored envFin y) ∧
+      (∀ x, Sroot x → Stored envFin x) := by
+  have hPrefix : ∀ (n : Nat) (hn : n ≤ leaves.length),
+      ∃ env : Env, Inv env ∧
+        (∀ y, Stored env₀ y → Stored env y) ∧
+        (∀ (j : Nat) (hj : j < n),
+          ∀ s, (leaves[j]'(Nat.lt_of_lt_of_le hj hn)).S s → Stored env s) := by
+    intro n
+    induction n with
+    | zero =>
+      intro _
+      exact ⟨env₀, hInv₀, fun _ hy => hy, fun _ hj => absurd hj (Nat.not_lt_zero _)⟩
+    | succ m ih =>
+      intro hle
+      have hm : m < leaves.length := Nat.lt_of_succ_le hle
+      obtain ⟨envM, hInvM, hMono0M, hPrevM⟩ := ih (Nat.le_of_lt hm)
+      have hAsmsM : ∀ a, leaves[m].A a → Stored envM a := by
+        intro a ha
+        rcases h.discharged m hm a ha with hAroot | ⟨j, hj, hSj⟩
+        · exact hMono0M a (hRootAsms a hAroot)
+        · exact hPrevM j hj a hSj
+      obtain ⟨envNext, hInvNext, hMonoMNext, hSeedsM⟩ := hStep m hm envM hInvM hAsmsM
+      refine ⟨envNext, hInvNext, fun y hy => hMonoMNext y (hMono0M y hy), fun j hj s hs => ?_⟩
+      by_cases hjm : j < m
+      · exact hMonoMNext s (hPrevM j hjm s hs)
+      · have hjeq : j = m := by omega
+        subst hjeq
+        exact hSeedsM s hs
+  obtain ⟨envFin, hInvFin, hMono0Fin, hAllFin⟩ := hPrefix leaves.length (Nat.le_refl _)
+  refine ⟨envFin, hInvFin, hMono0Fin, fun x hx => ?_⟩
+  obtain ⟨k, hk, hSk⟩ := (h.subjects_iff x).mp hx
+  exact hAllFin k hk x hSk
 
-/-- Node-level acyclicity invariant carried across all 19 aggregation shapes:
-at every `.checkEnv _ S A _ _ _` node, the dependency relation restricted to proved subjects
-`S` whose targets are not left open in `A` is well-founded. -/
-def CheckEnvAcyclic {α β γ δ ε κ ι : Type} (sem : Aggr.AggrSemantics α β γ δ ε κ ι) :
-    Aggr.AggrNodeStmt α β γ δ ε κ ι → Prop
-  | .checkEnv _ S A _ _ _ => WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y)
-  | _ => True
+/-- **Deriving positional `dag_closed` directly from `TreeOrderDischarged` at `Aroot = ∅`.**
+Any list `entries` whose `(seeds, asms)` pairs match a `TreeOrderDischarged` list with empty root
+assumptions automatically satisfies strict left-to-right `dag_closed` — retiring assumed
+topological-sort / Kahn-order preconditions. -/
+theorem dagClosed_list_of_treeOrderDischarged {α E : Type}
+    (entries : List E) (seedsOf asmsOf : E → List α)
+    {Sroot : α → Prop}
+    (h : TreeOrderDischarged
+      (entries.map fun e => ⟨fun x => x ∈ seedsOf e, fun x => x ∈ asmsOf e⟩)
+      Sroot (fun _ => False)) :
+    ∀ (k : Nat) (hk : k < entries.length),
+      ∀ x ∈ asmsOf entries[k],
+        ∃ (j : Nat) (hj : j < entries.length), j < k ∧ x ∈ seedsOf entries[j] := by
+  intro k hk x hx
+  have hkMap : k < (entries.map fun e =>
+      (⟨fun z => z ∈ seedsOf e, fun z => z ∈ asmsOf e⟩ : OrderedLeaf α)).length := by
+    simpa using hk
+  have hxMap : (entries.map fun e =>
+      (⟨fun z => z ∈ seedsOf e, fun z => z ∈ asmsOf e⟩ : OrderedLeaf α))[k].A x := by
+    simpa using hx
+  rcases h.discharged k hkMap x hxMap with hFalse | ⟨j, hj, hSj⟩
+  · exact False.elim hFalse
+  · have hjE : j < entries.length := Nat.lt_trans hj hk
+    refine ⟨j, hjE, hj, ?_⟩
+    simpa using hSj
 
-private theorem wellFounded_of_unidirectional_join {α : Type} {Dep : α → α → Prop}
-    {SL AL SR AR Sout Aout : α → Prop}
-    (hClL : ∀ x y, SL x → Dep x y → SL y ∨ AL y)
-    (hClR : ∀ x y, SR x → Dep x y → SR y ∨ AR y)
-    (hJoin : Aggr.JoinRel SL AL SR AR Sout Aout)
-    (hWfL : WellFounded (fun y x => SL x ∧ SL y ∧ ¬ AL y ∧ Dep x y))
-    (hWfR : WellFounded (fun y x => SR x ∧ SR y ∧ ¬ AR y ∧ Dep x y)) :
-    WellFounded (fun y x => Sout x ∧ Sout y ∧ ¬ Aout y ∧ Dep x y) := by
-  let Rout : α → α → Prop := fun y x => Sout x ∧ Sout y ∧ ¬ Aout y ∧ Dep x y
-  have hAccL : ∀ x, SL x → Acc Rout x := by
-    intro x
-    induction x using hWfL.induction with
-    | h x ih =>
-      intro hxL
-      refine Acc.intro x fun y hy => ?_
-      obtain ⟨_, _, hNotAout, hDep⟩ := hy
-      have hNotAL : ¬ AL y := fun hAL => hNotAout (hJoin.left_preserved y hAL)
-      have hyL : SL y := (hClL x y hxL hDep).elim id (fun hAL => absurd hAL hNotAL)
-      exact ih y ⟨hxL, hyL, hNotAL, hDep⟩ hyL
-  have hAccR : ∀ x, SR x → Acc Rout x := by
-    intro x
-    induction x using hWfR.induction with
-    | h x ih =>
-      intro hxR
-      refine Acc.intro x fun y hy => ?_
-      obtain ⟨_, _, hNotAout, hDep⟩ := hy
-      by_cases hAR : AR y
-      · exact hAccL y (hJoin.discharge_right y hAR hNotAout)
-      · have hyR : SR y := (hClR x y hxR hDep).elim id (fun h => absurd h hAR)
-        exact ih y ⟨hxR, hyR, hAR, hDep⟩ hyR
-  refine WellFounded.intro fun x => Acc.intro x fun y hy => ?_
-  rcases (hJoin.subjects_iff y).mp hy.2.1 with hyL | hyR
-  · exact hAccL y hyL
-  · exact hAccR y hyR
+/-! ## Section 3: 19-Shape Tree-Order Extraction (Including Shapes 6–9, 15, and 16 `Catalog`) -/
 
-private theorem wellFounded_of_closed_union {α : Type} {Dep : α → α → Prop}
-    {SL SR Sout : α → Prop}
-    (hClL : ∀ x y, SL x → Dep x y → SL y ∨ False)
-    (hClR : ∀ x y, SR x → Dep x y → SR y ∨ False)
-    (hSubj : ∀ x, Sout x ↔ SL x ∨ SR x)
-    (hWfL : WellFounded (fun y x => SL x ∧ SL y ∧ ¬ False ∧ Dep x y))
-    (hWfR : WellFounded (fun y x => SR x ∧ SR y ∧ ¬ False ∧ Dep x y)) :
-    WellFounded (fun y x => Sout x ∧ Sout y ∧ ¬ False ∧ Dep x y) := by
-  let Rout : α → α → Prop := fun y x => Sout x ∧ Sout y ∧ ¬ False ∧ Dep x y
-  have hAccL : ∀ x, SL x → Acc Rout x := by
-    intro x
-    induction x using hWfL.induction with
-    | h x ih =>
-      intro hxL
-      refine Acc.intro x fun y hy => ?_
-      have hyL : SL y := (hClL x y hxL hy.2.2.2).elim id False.elim
-      exact ih y ⟨hxL, hyL, not_false, hy.2.2.2⟩ hyL
-  have hAccR : ∀ x, SR x → Acc Rout x := by
-    intro x
-    induction x using hWfR.induction with
-    | h x ih =>
-      intro hxR
-      refine Acc.intro x fun y hy => ?_
-      have hyR : SR y := (hClR x y hxR hy.2.2.2).elim id False.elim
-      exact ih y ⟨hxR, hyR, not_false, hy.2.2.2⟩ hyR
-  refine WellFounded.intro fun x => Acc.intro x fun y hy => ?_
-  rcases (hSubj y).mp hy.2.1 with hyL | hyR
-  · exact hAccL y hyL
-  · exact hAccR y hyR
+/-- Leaf-level validity predicate carried by every leaf extracted from a `.checkEnv` derivation. -/
+def CheckEnvLeafOk {α β γ δ ε κ ι : Type} (sem : AggrSemantics α β γ δ ε κ ι)
+    (mode : ValidatorMode δ) (Ax : β → Prop) (EvalA : γ → Prop) (Linked : ι → Prop)
+    (leaf : OrderedLeaf α) : Prop :=
+  (mode.bindingCond sem.BindingValid →
+    ∀ x, leaf.S x → sem.Checked mode.bindingOf Ax EvalA Linked x) ∧
+  (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y)
 
-/-- **Deterministic DAG acyclicity by structural induction on `AggrDerivation19` (F52):**
-Given ONLY leaf-local acyclicity (`hLeafWf` for single shards and `hBatchWf` for range-root
-batches), EVERY node in an `AggrDerivation19` tree satisfies `CheckEnvAcyclic`: unidirectional
-right-from-left discharge (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`) and closed cross-binding joins
-(`AL = AR = Aout = ∅`) deterministically rule out inter-shard dependency cycles with ZERO
-global `WellFounded sem.Dep` hypothesis and ZERO oracle-log assumption. -/
-theorem aggrDerivation19_wellFounded_of_leafAcyclic
-    {α β γ δ ε κ ι : Type}
-    {sem : Aggr.AggrSemantics α β γ δ ε κ ι}
-    {batchClaim : Nat → Aggr.ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
-    (hLeafWf : ∀ mode S A Ax EvalA, Aggr.LeafValid19 sem mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
-    (hBatchWf : ∀ batchId mode S A Ax EvalA, batchClaim batchId mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
-    {stmt : Aggr.AggrNodeStmt α β γ δ ε κ ι}
-    (hDeriv : Aggr.AggrDerivation19 sem batchClaim stmt) :
-    CheckEnvAcyclic sem stmt := by
-  induction hDeriv with
-  | leaf hLeaf => exact hLeafWf _ _ _ _ _ hLeaf
-  | bindingLeaf _ => trivial
-  | evalDischargerLeaf _ => trivial
+private theorem checkEnvLeafOk_mono_ax {α β γ δ ε κ ι : Type}
+    {sem : AggrSemantics α β γ δ ε κ ι} {mode : ValidatorMode δ}
+    {Ax₁ Ax₂ : β → Prop} {EvalA : γ → Prop} {Linked : ι → Prop} {leaf : OrderedLeaf α}
+    (hSub : ∀ a, Ax₁ a → Ax₂ a)
+    (h : CheckEnvLeafOk sem mode Ax₁ EvalA Linked leaf) :
+    CheckEnvLeafOk sem mode Ax₂ EvalA Linked leaf :=
+  ⟨fun hCond x hx => sem.checked_mono_ax hSub (h.1 hCond x hx), h.2⟩
+
+/-- Node-level tree-order invariant across all 6 `AggrNodeStmt` variants — including **Shape 16
+`Catalog`**, where EVERY catalog member `(b, S, Ax)` carries its own ordered leaf list satisfying
+`TreeOrderDischarged leaves S (fun _ => False)`! -/
+def AggrNodeTreeOrder {α β γ δ ε κ ι : Type} (sem : AggrSemantics α β γ δ ε κ ι) :
+    AggrNodeStmt α β γ δ ε κ ι → Prop
+  | .checkEnv mode S A Ax EvalA Linked =>
+      ∃ leaves : List (OrderedLeaf α),
+        TreeOrderDischarged leaves S A ∧
+        ∀ leaf ∈ leaves, CheckEnvLeafOk sem mode Ax EvalA Linked leaf
+  | .rangeStmt batchId lo hi r =>
+      lo ≤ hi ∧ r = rangeSum sem.residualMonoid (sem.shardResidual batchId) lo hi
+  | .bindingStmt b => sem.BindingValid b
+  | .catalogStmt members =>
+      ∀ b S Ax, members (b, S, Ax) →
+        ∃ leaves : List (OrderedLeaf α),
+          TreeOrderDischarged leaves S (fun _ => False) ∧
+          ∀ leaf ∈ leaves,
+            (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) (fun _ => False) x) ∧
+            (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y)
+  | .dynamicLinkStmt stmt => sem.DynamicLinkValid stmt
+  | .evalDischargerStmt b Ax e => sem.EvalValid b Ax e
+
+private theorem validatorMode_bindingCond_of_discharged' {δ : Type}
+    {BindingValid : δ → Prop} {mode : ValidatorMode δ}
+    (h : mode.isBindingDischarged = true) : mode.bindingCond BindingValid := by
+  cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.bindingCond] at h ⊢
+
+private theorem validatorMode_dischargeAllEvals_props' {δ : Type}
+    {mode outMode : ValidatorMode δ} (h : mode.dischargeAllEvals = some outMode) :
+    outMode.bindingOf = mode.bindingOf ∧
+    ∀ (BindingValid : δ → Prop), outMode.bindingCond BindingValid → mode.bindingCond BindingValid := by
+  cases mode <;> simp [ValidatorMode.dischargeAllEvals] at h
+  · subst h; exact ⟨rfl, fun _ _ => trivial⟩
+  · subst h; exact ⟨rfl, fun _ hb => hb⟩
+  · subst h; exact ⟨rfl, fun _ _ => trivial⟩
+  · subst h; exact ⟨rfl, fun _ hb => hb⟩
+
+/-- **Derived Tree-Order Acyclicity Across All 19 Shapes (`aggrDerivation19_treeOrder`).**
+Every node derived by `AggrDerivation19` (including Shapes `6–9` structural joins, Shape `15`
+cross-binding joins, and Shape `16` `Catalog` unions) satisfies `AggrNodeTreeOrder`, with ZERO
+`WellFounded sem.Dep` and ZERO leaf-local well-foundedness hypotheses. -/
+theorem aggrDerivation19_treeOrder {α β γ δ ε κ ι : Type}
+    {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {stmt : AggrNodeStmt α β γ δ ε κ ι}
+    (h : AggrDerivation19 sem batchClaim stmt) :
+    AggrNodeTreeOrder sem stmt := by
+  induction h with
+  | leaf hLeaf =>
+    exact ⟨[⟨_, _⟩], treeOrderDischarged_singleton _ _, fun leaf hmem => by
+      simp only [List.mem_singleton] at hmem; subst hmem
+      exact ⟨hLeaf.checked_under_cond, hLeaf.closed⟩⟩
+  | bindingLeaf hb => exact hb
+  | evalDischargerLeaf he => exact he
   | wrap _ ih => exact ih
-  | pairFlat _ hL hR hJoin _ ihL ihR =>
-    exact wellFounded_of_unidirectional_join
-      (Aggr.aggrDerivation19_invariant hL).2.1
-      (Aggr.aggrDerivation19_invariant hR).2.1
-      hJoin ihL ihR
-  | pairStructural _ hL hR hJoin _ ihL ihR =>
-    exact wellFounded_of_unidirectional_join
-      (Aggr.aggrDerivation19_invariant hL).2.1
-      (Aggr.aggrDerivation19_invariant hR).2.1
-      hJoin.toJoinRel ihL ihR
-  | rangeLeaf _ => trivial
-  | rangeJoin _ _ _ _ => trivial
-  | rangeRoot _ _ _ hClaim _ => exact hBatchWf _ _ _ _ _ _ hClaim
-  | dischargeBinding _ _ ihC _ => exact ihC
-  | crossBinding hL hR _ _ _ _ hSubj _ ihL ihR =>
-    exact wellFounded_of_closed_union
-      (Aggr.aggrDerivation19_invariant hL).2.1
-      (Aggr.aggrDerivation19_invariant hR).2.1
-      hSubj ihL ihR
-  | catalogJoin _ _ _ _ _ _ _ => trivial
-  | dynamicLink _ => trivial
-  | dischargeEvalStep _ _ _ _ _ ihC _ => exact ihC
-  | dischargeEvalAll _ _ _ _ _ ihC _ => exact ihC
-  | dischargeEvalViaDynamicLink _ _ _ _ _ _ ihC _ => exact ihC
+  | pairFlat _ _ _ hJoin hAx ihL ihR =>
+    obtain ⟨leavesL, hOrdL, hOkL⟩ := ihL
+    obtain ⟨leavesR, hOrdR, hOkR⟩ := ihR
+    refine ⟨leavesL ++ leavesR, treeOrderDischarged_join hOrdL hOrdR hJoin, fun leaf hmem => ?_⟩
+    rcases List.mem_append.mp hmem with hL | hR
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.left_sub ha) (hOkL leaf hL)
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.right_sub ha) (hOkR leaf hR)
+  | pairStructural _ _ _ hJoin hAx ihL ihR =>
+    obtain ⟨leavesL, hOrdL, hOkL⟩ := ihL
+    obtain ⟨leavesR, hOrdR, hOkR⟩ := ihR
+    refine ⟨leavesL ++ leavesR, treeOrderDischarged_structuralJoin hOrdL hOrdR hJoin,
+      fun leaf hmem => ?_⟩
+    rcases List.mem_append.mp hmem with hL | hR
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.left_sub ha) (hOkL leaf hL)
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.right_sub ha) (hOkR leaf hR)
+  | rangeLeaf hle => exact ⟨hle, rfl⟩
+  | rangeJoin _ _ ihL ihR =>
+    obtain ⟨h1, hrL⟩ := ihL
+    obtain ⟨h2, hrR⟩ := ihR
+    exact ⟨Nat.le_trans h1 h2, by rw [hrL, hrR, rangeSum_append sem.residualMonoid _ h1 h2]⟩
+  | rangeRoot _ _ hZero hClaim ih =>
+    obtain ⟨_, hr⟩ := ih
+    rw [hr] at hZero
+    obtain ⟨hChk, hCl⟩ := sem.batch_balance_sound _ _ _ _ _ _ hZero batchClaim hClaim
+    exact ⟨[⟨_, _⟩], treeOrderDischarged_singleton _ _, fun leaf hmem => by
+      simp only [List.mem_singleton] at hmem; subst hmem
+      exact ⟨hChk, hCl⟩⟩
+  | dischargeBinding _ _ ihC ihB =>
+    obtain ⟨leaves, hOrd, hOk⟩ := ihC
+    exact ⟨leaves, hOrd, fun leaf hmem =>
+      ⟨fun _ => (hOk leaf hmem).1 ihB, (hOk leaf hmem).2⟩⟩
+  | crossBinding _ _ hDisL hDisR hClsL hClsR hSubj hAx ihL ihR =>
+    obtain ⟨leavesL, hOrdL, hOkL⟩ := ihL
+    obtain ⟨leavesR, hOrdR, hOkR⟩ := ihR
+    refine ⟨leavesL ++ leavesR, treeOrderDischarged_closedUnion hOrdL hOrdR hSubj,
+      fun leaf hmem => ?_⟩
+    rcases List.mem_append.mp hmem with hL | hR
+    · refine ⟨fun _ x hx => ?_, (hOkL leaf hL).2⟩
+      have hC := (hOkL leaf hL).1 (validatorMode_bindingCond_of_discharged' hDisL) x hx
+      rcases hClsL with hEq | hlc
+      · subst hEq
+        exact sem.checked_mono_ax (fun _ ha => hAx.left_sub ha) hC
+      · exact sem.checked_mono_ax (fun _ ha => hAx.left_sub ha) (sem.checked_to_class hlc hC)
+    · refine ⟨fun _ x hx => ?_, (hOkR leaf hR).2⟩
+      have hC := (hOkR leaf hR).1 (validatorMode_bindingCond_of_discharged' hDisR) x hx
+      rcases hClsR with hEq | hlc
+      · subst hEq
+        exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) hC
+      · exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) (sem.checked_to_class hlc hC)
+  | catalogJoin _ _ hSideL hSideR hUnion ihL ihR =>
+    intro b S Ax hMem
+    rcases (hUnion (b, S, Ax)).mp hMem with hL | hR
+    · rcases hSideL with ⟨mode, SL, AxL, rfl, hDis, hIff⟩ | rfl
+      · have heq := (hIff (b, S, Ax)).mp hL
+        cases heq
+        obtain ⟨leaves, hOrd, hOk⟩ := ihL
+        exact ⟨leaves, hOrd, fun leaf hmem =>
+          ⟨(hOk leaf hmem).1 (validatorMode_bindingCond_of_discharged' hDis), (hOk leaf hmem).2⟩⟩
+      · exact ihL b S Ax hL
+    · rcases hSideR with ⟨mode, SR, AxR, rfl, hDis, hIff⟩ | rfl
+      · have heq := (hIff (b, S, Ax)).mp hR
+        cases heq
+        obtain ⟨leaves, hOrd, hOk⟩ := ihR
+        exact ⟨leaves, hOrd, fun leaf hmem =>
+          ⟨(hOk leaf hmem).1 (validatorMode_bindingCond_of_discharged' hDis), (hOk leaf hmem).2⟩⟩
+      · exact ihR b S Ax hR
+  | dynamicLink hDL => exact hDL
+  | dischargeEvalStep hStep _ _ hRem hAx ihC ihE =>
+    obtain ⟨leaves, hOrd, hOk⟩ := ihC
+    obtain ⟨_, _, _, _, hBindEq, hCondImp⟩ := validatorMode_toMode2Partial_props hStep
+    refine ⟨leaves, hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
+    rw [hBindEq]
+    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
+      ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
+    have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
+    exact sem.checked_discharge_eval hRem hE1 hC1
+  | dischargeEvalAll hTrans _ _ hRem hAx ihC ihE =>
+    obtain ⟨leaves, hOrd, hOk⟩ := ihC
+    obtain ⟨hBindEq, hCondImp⟩ := validatorMode_dischargeAllEvals_props' hTrans
+    refine ⟨leaves, hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
+    rw [hBindEq]
+    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
+      ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
+    have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
+    exact sem.checked_discharge_eval hRem hE1 hC1
+  | dischargeEvalViaDynamicLink hToLnk _ _ hRem hRec hMerge ihC ihDL =>
+    obtain ⟨leaves, hOrd, hOk⟩ := ihC
+    obtain ⟨_, _, _, hBindEq, hCondImp⟩ := validatorMode_toLinkedMode_props hToLnk
+    refine ⟨leaves, hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
+    rw [hBindEq]
+    exact sem.checked_discharge_eval_via_link hRem ihDL hRec hMerge
+      ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
 
-/-- **Deterministic End-to-End 19-Shape Unlinked `CheckEnv` Soundness (F52):**
-For any closed, unlinked `CheckEnv` root (`validator ∈ {3, 5}`, `A = ∅`, `EvalA = ∅`,
-`Linked = ∅`) derived by `AggrDerivation19`, every subject `x ∈ S` satisfies
-`Valid mode.bindingOf Ax x` assuming ONLY leaf-local acyclicity (`hLeafWf`, `hBatchWf`)
-and the single-constant induction step `hStep` — with NO global `WellFounded sem.Dep`
-and NO `hDepEq` oracle-log coupling hypothesis. -/
-theorem aggrDerivation19_checkEnv_sound_deterministic
+/-- **Computable in-order leaf list of an `AcceptedAggrTree`.** -/
+def inOrderCheckEnvLeaves
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry} :
+    AcceptedAggrTree sem batchClaim stmt → List (OrderedLeaf Address)
+  | @AcceptedAggrTree.leaf _ _ _ S A _ _ _ _ => [⟨S, A⟩]
+  | .bindingLeaf _ _ => []
+  | .evalDischargerLeaf _ _ => []
+  | .wrap _ _ t => inOrderCheckEnvLeaves t
+  | .pairFlat _ _ _ _ _ tL tR _ _ => inOrderCheckEnvLeaves tL ++ inOrderCheckEnvLeaves tR
+  | .pairStructural _ _ _ _ _ tL tR _ _ => inOrderCheckEnvLeaves tL ++ inOrderCheckEnvLeaves tR
+  | .rangeLeaf _ _ _ => []
+  | .rangeJoin _ _ _ _ => []
+  | @AcceptedAggrTree.rangeRoot _ _ _ _ _ S A _ _ _ _ _ _ _ => [⟨S, A⟩]
+  | .dischargeBinding _ _ _ tC _ => inOrderCheckEnvLeaves tC
+  | .crossBinding _ _ tL tR _ _ _ _ _ _ => inOrderCheckEnvLeaves tL ++ inOrderCheckEnvLeaves tR
+  | .catalogJoin _ _ _ _ _ _ _ => []
+  | .dynamicLink _ _ _ _ _ _ _ _ => []
+  | .dischargeEvalStep _ _ _ tC _ _ _ => inOrderCheckEnvLeaves tC
+  | .dischargeEvalAll _ _ _ tC _ _ _ => inOrderCheckEnvLeaves tC
+  | .dischargeEvalViaDynamicLink _ _ _ tC _ _ _ _ => inOrderCheckEnvLeaves tC
+
+/-- Every `.checkEnv` `AcceptedAggrTree` satisfies `TreeOrderDischarged` on its computable
+in-order leaf list `inOrderCheckEnvLeaves t`, and every leaf in that list satisfies
+`CheckEnvLeafOk` — proved directly by structural recursion on `t` with ZERO `WellFounded`. -/
+theorem acceptedAggrTree_checkEnv_treeOrder
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim stmt) :
+    match stmt with
+    | .checkEnv mode S A Ax EvalA Linked =>
+        TreeOrderDischarged (inOrderCheckEnvLeaves t) S A ∧
+        ∀ leaf ∈ inOrderCheckEnvLeaves t, CheckEnvLeafOk sem mode Ax EvalA Linked leaf
+    | .rangeStmt batchId lo hi r =>
+        lo ≤ hi ∧ r = rangeSum sem.residualMonoid (sem.shardResidual batchId) lo hi
+    | .bindingStmt b => sem.BindingValid b
+    | .catalogStmt members =>
+        ∀ b S Ax, members (b, S, Ax) →
+          ∃ leaves : List (OrderedLeaf Address),
+            TreeOrderDischarged leaves S (fun _ => False) ∧
+            ∀ leaf ∈ leaves,
+              (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) (fun _ => False) x) ∧
+              (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y)
+    | .dynamicLinkStmt s => sem.DynamicLinkValid s
+    | .evalDischargerStmt b Ax e => sem.EvalValid b Ax e := by
+  induction t with
+  | leaf _ hLeaf =>
+    exact ⟨treeOrderDischarged_singleton _ _, fun leaf hmem => by
+      simp only [inOrderCheckEnvLeaves, List.mem_singleton] at hmem
+      subst hmem
+      exact ⟨hLeaf.checked_under_cond, hLeaf.closed⟩⟩
+  | bindingLeaf _ hb => exact hb
+  | evalDischargerLeaf _ he => exact he
+  | @wrap stmt' _ _ _ ih => cases stmt' <;> exact ih
+  | pairFlat _ _ _ _ _ _ _ hJoin hAx ihL ihR =>
+    obtain ⟨hOrdL, hOkL⟩ := ihL
+    obtain ⟨hOrdR, hOkR⟩ := ihR
+    refine ⟨treeOrderDischarged_join hOrdL hOrdR hJoin, fun leaf hmem => ?_⟩
+    rcases List.mem_append.mp hmem with hL | hR
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.left_sub ha) (hOkL leaf hL)
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.right_sub ha) (hOkR leaf hR)
+  | pairStructural _ _ _ _ _ _ _ hJoin hAx ihL ihR =>
+    obtain ⟨hOrdL, hOkL⟩ := ihL
+    obtain ⟨hOrdR, hOkR⟩ := ihR
+    refine ⟨treeOrderDischarged_structuralJoin hOrdL hOrdR hJoin, fun leaf hmem => ?_⟩
+    rcases List.mem_append.mp hmem with hL | hR
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.left_sub ha) (hOkL leaf hL)
+    · exact checkEnvLeafOk_mono_ax (fun _ ha => hAx.right_sub ha) (hOkR leaf hR)
+  | rangeLeaf _ hle _ => exact ⟨hle, rfl⟩
+  | rangeJoin _ _ _ _ ihL ihR =>
+    obtain ⟨h1, hrL⟩ := ihL
+    obtain ⟨h2, hrR⟩ := ihR
+    exact ⟨Nat.le_trans h1 h2, by rw [hrL, hrR, rangeSum_append sem.residualMonoid _ h1 h2]⟩
+  | rangeRoot _ _ _ hZero hClaim ih =>
+    obtain ⟨_, hr⟩ := ih
+    rw [hr] at hZero
+    obtain ⟨hChk, hCl⟩ := sem.batch_balance_sound _ _ _ _ _ _ hZero batchClaim hClaim
+    exact ⟨treeOrderDischarged_singleton _ _, fun leaf hmem => by
+      simp only [inOrderCheckEnvLeaves, List.mem_singleton] at hmem
+      subst hmem
+      exact ⟨hChk, hCl⟩⟩
+  | dischargeBinding _ _ _ _ _ ihC ihB =>
+    obtain ⟨hOrd, hOk⟩ := ihC
+    exact ⟨hOrd, fun leaf hmem => ⟨fun _ => (hOk leaf hmem).1 ihB, (hOk leaf hmem).2⟩⟩
+  | crossBinding _ _ _ _ hDisL hDisR hClsL hClsR hSubj hAx ihL ihR =>
+    obtain ⟨hOrdL, hOkL⟩ := ihL
+    obtain ⟨hOrdR, hOkR⟩ := ihR
+    refine ⟨treeOrderDischarged_closedUnion hOrdL hOrdR hSubj, fun leaf hmem => ?_⟩
+    rcases List.mem_append.mp hmem with hL | hR
+    · refine ⟨fun _ x hx => ?_, (hOkL leaf hL).2⟩
+      have hC := (hOkL leaf hL).1 (validatorMode_bindingCond_of_discharged' hDisL) x hx
+      rcases hClsL with hEq | hlc
+      · subst hEq
+        exact sem.checked_mono_ax (fun _ ha => hAx.left_sub ha) hC
+      · exact sem.checked_mono_ax (fun _ ha => hAx.left_sub ha) (sem.checked_to_class hlc hC)
+    · refine ⟨fun _ x hx => ?_, (hOkR leaf hR).2⟩
+      have hC := (hOkR leaf hR).1 (validatorMode_bindingCond_of_discharged' hDisR) x hx
+      rcases hClsR with hEq | hlc
+      · subst hEq
+        exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) hC
+      · exact sem.checked_mono_ax (fun _ ha => hAx.right_sub ha) (sem.checked_to_class hlc hC)
+  | catalogJoin _ _ tL tR hSideL hSideR hUnion ihL ihR =>
+    intro b S Ax hMem
+    rcases (hUnion (b, S, Ax)).mp hMem with hL | hR
+    · rcases hSideL with ⟨mode, SL, AxL, hEq, hDis, hIff⟩ | hEq
+      · subst hEq
+        have heq := (hIff (b, S, Ax)).mp hL
+        cases heq
+        obtain ⟨hOrd, hOk⟩ := ihL
+        exact ⟨inOrderCheckEnvLeaves tL, hOrd, fun leaf hmem =>
+          ⟨(hOk leaf hmem).1 (validatorMode_bindingCond_of_discharged' hDis), (hOk leaf hmem).2⟩⟩
+      · subst hEq
+        exact ihL b S Ax hL
+    · rcases hSideR with ⟨mode, SR, AxR, hEq, hDis, hIff⟩ | hEq
+      · subst hEq
+        have heq := (hIff (b, S, Ax)).mp hR
+        cases heq
+        obtain ⟨hOrd, hOk⟩ := ihR
+        exact ⟨inOrderCheckEnvLeaves tR, hOrd, fun leaf hmem =>
+          ⟨(hOk leaf hmem).1 (validatorMode_bindingCond_of_discharged' hDis), (hOk leaf hmem).2⟩⟩
+      · subst hEq
+        exact ihR b S Ax hR
+  | dynamicLink _ _ _ _ _ _ _ hDL => exact hDL
+  | dischargeEvalStep _ _ hStep _ _ hRem hAx ihC ihE =>
+    obtain ⟨hOrd, hOk⟩ := ihC
+    obtain ⟨_, _, _, _, hBindEq, hCondImp⟩ := validatorMode_toMode2Partial_props hStep
+    refine ⟨hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
+    rw [hBindEq]
+    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
+      ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
+    have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
+    exact sem.checked_discharge_eval hRem hE1 hC1
+  | dischargeEvalAll _ _ hTrans _ _ hRem hAx ihC ihE =>
+    obtain ⟨hOrd, hOk⟩ := ihC
+    obtain ⟨hBindEq, hCondImp⟩ := validatorMode_dischargeAllEvals_props' hTrans
+    refine ⟨hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
+    rw [hBindEq]
+    have hC1 := sem.checked_mono_ax (fun _ ha => hAx.left_sub ha)
+      ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
+    have hE1 := sem.evalValid_mono_ax (fun _ ha => hAx.right_sub ha) ihE
+    exact sem.checked_discharge_eval hRem hE1 hC1
+  | dischargeEvalViaDynamicLink _ _ hToLnk _ _ hRem hRec hMerge ihC ihDL =>
+    obtain ⟨hOrd, hOk⟩ := ihC
+    obtain ⟨_, _, _, hBindEq, hCondImp⟩ := validatorMode_toLinkedMode_props hToLnk
+    refine ⟨hOrd, fun leaf hmem => ⟨fun hCond x hx => ?_, (hOk leaf hmem).2⟩⟩
+    rw [hBindEq]
+    exact sem.checked_discharge_eval_via_link hRem ihDL hRec hMerge
+      ((hOk leaf hmem).1 (hCondImp sem.BindingValid hCond) x hx)
+
+/-! ## Section 4: End-to-End Tree-Order Soundness (Zero `WellFounded sem.Dep`) -/
+
+/-- **Conditional 19-Shape Soundness Across ALL 11 Validator Modes (Zero `WellFounded`).**
+Given ANY `.checkEnv mode S A Ax EvalA Linked` derivation (open assumptions `A`, open `Ax`,
+open `EvalA`, open `Linked`, any of the 11 validator modes), if:
+1. `hCond : mode.bindingCond sem.BindingValid` holds,
+2. every open root assumption satisfies `Valid` (`hRootAsms : ∀ a, A a → Valid a`), and
+3. each checked leaf transfers `Valid` from its assumptions to its subjects (`hLeafStep`),
+then EVERY root subject `x ∈ S` satisfies `Valid x` — with ZERO `WellFounded sem.Dep`. -/
+theorem aggrDerivation19_checkEnv_conditional_sound_treeOrder
     {α β γ δ ε κ ι : Type}
-    {sem : Aggr.AggrSemantics α β γ δ ε κ ι}
-    {batchClaim : Nat → Aggr.ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {mode : ValidatorMode δ} {S A : α → Prop} {Ax : β → Prop}
+    {EvalA : γ → Prop} {Linked : ι → Prop}
+    {Valid : α → Prop}
+    (hCond : mode.bindingCond sem.BindingValid)
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : OrderedLeaf α),
+      (∀ x, leaf.S x → sem.Checked mode.bindingOf Ax EvalA Linked x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (hDeriv : AggrDerivation19 sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
+    ∀ x, S x → Valid x := by
+  obtain ⟨leaves, hOrd, hOk⟩ := aggrDerivation19_treeOrder hDeriv
+  exact treeOrderDischarged_conditional_sound hOrd hRootAsms fun k hk hAsms =>
+    let hLeaf := hOk leaves[k] (List.getElem_mem hk)
+    hLeafStep leaves[k] (hLeaf.1 hCond) hLeaf.2 hAsms
+
+/-- **Unconditional 19-Shape `CheckEnv` Soundness by Tree Order (Zero `WellFounded`).**
+Specializes to closed roots (`A = ∅`, `EvalA = ∅`, `Linked = ∅`) with `mode.isBindingDischarged = true`
+(validators `3` and `5`). -/
+theorem aggrDerivation19_checkEnv_unconditional_sound_treeOrder
+    {α β γ δ ε κ ι : Type}
+    {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
     {Valid : δ → (β → Prop) → α → Prop}
-    (hLeafWf : ∀ mode S A Ax EvalA, Aggr.LeafValid19 sem mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
-    (hBatchWf : ∀ batchId mode S A Ax EvalA, batchClaim batchId mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
-    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
-      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
-    {mode : Aggr.ValidatorMode δ} {S : α → Prop} {Ax : β → Prop}
+    (hLeafStep : ∀ b Ax (leaf : OrderedLeaf α),
+      (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid b Ax a) →
+      ∀ s, leaf.S s → Valid b Ax s)
+    {mode : ValidatorMode δ} {S : α → Prop} {Ax : β → Prop}
     (hDis : mode.isBindingDischarged = true)
-    (hDeriv : Aggr.AggrDerivation19 sem batchClaim
+    (hDeriv : AggrDerivation19 sem batchClaim
       (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
-    ∀ x, S x → Valid mode.bindingOf Ax x := by
-  have hWf : WellFounded (fun y x => S x ∧ S y ∧ ¬ False ∧ sem.Dep x y) :=
-    aggrDerivation19_wellFounded_of_leafAcyclic hLeafWf hBatchWf hDeriv
-  obtain ⟨hChk, hCl, _⟩ := Aggr.aggrDerivation19_invariant hDeriv
-  have hCond : mode.bindingCond sem.BindingValid := by
-    cases mode <;> simp [Aggr.ValidatorMode.isBindingDischarged, Aggr.ValidatorMode.bindingCond] at hDis ⊢
-  have hChecked := hChk hCond
-  have hClosed : ∀ x y, S x → sem.Dep x y → S y := fun x y hx hDep =>
-    (hCl x y hx hDep).elim id False.elim
-  intro x
-  induction x using hWf.induction with
-  | h x ih =>
-    intro hx
-    exact hStep _ _ x (hChecked x hx) fun y hDep =>
-      ih y ⟨hx, hClosed x y hx hDep, not_false, hDep⟩ (hClosed x y hx hDep)
+    ∀ x, S x → Valid mode.bindingOf Ax x :=
+  aggrDerivation19_checkEnv_conditional_sound_treeOrder
+    (validatorMode_bindingCond_of_discharged' hDis)
+    (fun _ hF => False.elim hF)
+    (fun leaf hC hCl hA => hLeafStep mode.bindingOf Ax leaf hC hCl hA)
+    hDeriv
 
-/-- **Deterministic End-to-End 19-Shape Linked `CheckEnv` Soundness (F52 + F46):**
-For any closed Mode-3a validator `12` (`linked b`) root with `A = ∅`, `EvalA = ∅`, and
-explicit `Linked` accumulator, every subject `x ∈ S` satisfies `Valid b Ax Linked x`
-assuming ONLY leaf-local acyclicity (`hLeafWf`, `hBatchWf`) and `hStep`. -/
-theorem aggrDerivation19_linked_checkEnv_sound_deterministic
+/-- **Shape 16 `Catalog` Soundness by Derived Tree Order (Zero `WellFounded`).**
+Every member `(b, S, Ax)` of a derived `.catalogStmt members` root satisfies `Valid b Ax x` for
+all `x ∈ S`, derived purely from positional tree order inside each catalog member. -/
+theorem aggrDerivation19_catalog_sound_treeOrder
     {α β γ δ ε κ ι : Type}
-    {sem : Aggr.AggrSemantics α β γ δ ε κ ι}
-    {batchClaim : Nat → Aggr.ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
-    {Valid : δ → (β → Prop) → (ι → Prop) → α → Prop}
-    (hLeafWf : ∀ mode S A Ax EvalA, Aggr.LeafValid19 sem mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
-    (hBatchWf : ∀ batchId mode S A Ax EvalA, batchClaim batchId mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
-    (hStep : ∀ b Ax Linked x, sem.Checked b Ax (fun _ => False) Linked x →
-      (∀ y, sem.Dep x y → Valid b Ax Linked y) → Valid b Ax Linked x)
-    {b : δ} {S : α → Prop} {Ax : β → Prop} {Linked : ι → Prop}
-    (hDeriv : Aggr.AggrDerivation19 sem batchClaim
-      (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked)) :
-    ∀ x, S x → Valid b Ax Linked x := by
-  have hWf : WellFounded (fun y x => S x ∧ S y ∧ ¬ False ∧ sem.Dep x y) :=
-    aggrDerivation19_wellFounded_of_leafAcyclic hLeafWf hBatchWf hDeriv
-  obtain ⟨hChk, hCl, _⟩ := Aggr.aggrDerivation19_invariant hDeriv
-  have hChecked := hChk trivial
-  have hClosed : ∀ x y, S x → sem.Dep x y → S y := fun x y hx hDep =>
-    (hCl x y hx hDep).elim id False.elim
-  intro x
-  induction x using hWf.induction with
-  | h x ih =>
-    intro hx
-    exact hStep _ _ _ x (hChecked x hx) fun y hDep =>
-      ih y ⟨hx, hClosed x y hx hDep, not_false, hDep⟩ (hClosed x y hx hDep)
+    {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {Valid : δ → (β → Prop) → α → Prop}
+    (hLeafStep : ∀ b Ax (leaf : OrderedLeaf α),
+      (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid b Ax a) →
+      ∀ s, leaf.S s → Valid b Ax s)
+    {members : (δ × (α → Prop) × (β → Prop)) → Prop}
+    (hDeriv : AggrDerivation19 sem batchClaim (.catalogStmt members)) :
+    ∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x := by
+  have hCat := aggrDerivation19_treeOrder hDeriv
+  intro b S Ax hMem
+  obtain ⟨leaves, hOrd, hOk⟩ := hCat b S Ax hMem
+  exact treeOrderDischarged_unconditional_sound hOrd fun k hk hAsms =>
+    let hLeaf := hOk leaves[k] (List.getElem_mem hk)
+    hLeafStep b Ax leaves[k] hLeaf.1 hLeaf.2 hAsms
 
-/-- **Zero-Probability Unsoundness of `AggrDerivation19` Without `hDepEq` (F52):**
-Because unidirectional DAG-ordered discharge guarantees acyclicity deterministically from
-leaf-local acyclicity (`hLeafWf`, `hBatchWf`), the probability that ANY oracle adversary
-produces a closed unlinked `AggrDerivation19` root with an invalid subject `x ∈ S` is
-identically `0` — completely retiring the prior `hDepEq` oracle-log coupling hypothesis. -/
-theorem prob_aggrDerivation19_checkEnv_unsound_le
-    {X β γ δ ε κ ι α : Type} [DecidableEq X]
-    (semOf : Log (fun _ : X => Digest) → Aggr.AggrSemantics Digest β γ δ ε κ ι)
-    (batchClaim : Log (fun _ : X => Digest) → Nat → Aggr.ValidatorMode δ →
-      (Digest → Prop) → (Digest → Prop) → (β → Prop) → (γ → Prop) → Prop)
-    (Valid : Log (fun _ : X => Digest) → δ → (β → Prop) → Digest → Prop)
-    (hLeafWf : ∀ l mode S A Ax EvalA, Aggr.LeafValid19 (semOf l) mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ (semOf l).Dep x y))
-    (hBatchWf : ∀ l batchId mode S A Ax EvalA, batchClaim l batchId mode S A Ax EvalA →
-      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ (semOf l).Dep x y))
-    (hStep : ∀ l b Ax x, (semOf l).Checked b Ax (fun _ => False) (fun _ => False) x →
-      (∀ y, (semOf l).Dep x y → Valid l b Ax y) → Valid l b Ax x)
-    (c : OracleComp (fun _ : X => Digest) α)
-    (modeOf : α → Aggr.ValidatorMode δ)
-    (SOf : α → Digest → Prop)
-    (AxOf : α → β → Prop) :
-    prob (fun a l =>
-        (modeOf a).isBindingDischarged = true ∧
-        Aggr.AggrDerivation19 (semOf l) (batchClaim l)
-          (.checkEnv (modeOf a) (SOf a) (fun _ => False) (AxOf a) (fun _ => False) (fun _ => False)) ∧
-        ∃ x, SOf a x ∧ ¬ Valid l (modeOf a).bindingOf (AxOf a) x) c [] ≤ 0 := by
-  refine (prob_mono (fun a l hbad => ?_) c []).trans (le_of_eq (prob_false c []))
-  obtain ⟨hDis, hDeriv, x, hxS, hxNotValid⟩ := hbad
-  exact hxNotValid (aggrDerivation19_checkEnv_sound_deterministic
-    (hLeafWf l) (hBatchWf l) (hStep l) hDis hDeriv x hxS)
+/-! ## Section 5: Mechanical `#guard_msgs` Axiom Fences -/
 
-/-! ## Section 3: Constructive Topological Sort for `ClosedShardPartition.dagClosed` -/
-
-/-- Shard-level dependency relation: shard `e₁` depends on shard `e₂` when `e₁` assumes an
-address that `e₂` proves as one of its claimed seeds. -/
-def ShardPairDep (e₁ e₂ : ShardClaimEntry) : Prop :=
-  ∃ x ∈ e₁.asms, x ∈ e₂.seeds
-
-private theorem closedShardPartition_topo_aux
-    {a : Address} {assumed : Bool} {V : View} :
-    ∀ (n : Nat) (placed remaining : List (IxVM.Refinement.Digest × ShardClaimEntry)),
-      remaining.length = n →
-      (∀ p ∈ placed ++ remaining, ShardEntryValid p.1 a assumed V p.2) →
-      (∀ (k : Nat) (hk : k < placed.length),
-        ∀ x ∈ placed[k].2.asms, ∃ (j : Nat) (hj : j < k),
-          x ∈ (placed[j]'(Nat.lt_trans hj hk)).2.seeds) →
-      (∀ p ∈ remaining, ∀ x ∈ p.2.asms, ∃ q ∈ placed ++ remaining, x ∈ q.2.seeds) →
-      (∀ p ∈ remaining, ¬ Aggr.DepPath
-        (fun p₁ p₂ => p₁ ∈ remaining ∧ p₂ ∈ remaining ∧ ShardPairDep p₁.2 p₂.2) p p) →
-      ∃ ext : List (IxVM.Refinement.Digest × ShardClaimEntry),
-        ext.Perm remaining ∧
-        ClosedShardPartition ((placed ++ ext).map Prod.fst) a assumed V
-          ((placed ++ ext).map Prod.snd)
-  | 0, placed, remaining, hlen, hValid, hDag, _, _ => by
-    cases remaining with
-    | cons _ _ => simp at hlen
-    | nil =>
-      refine ⟨[], List.Perm.refl [], ?_⟩
-      simp only [List.append_nil] at hValid ⊢
-      refine ⟨by simp, ?_, ?_⟩
-      · intro k hk
-        have hk' : k < placed.length := by simpa using hk
-        simpa using hValid placed[k] (List.getElem_mem hk')
-      · intro k hk x hx
-        have hk' : k < placed.length := by simpa using hk
-        have hx' : x ∈ placed[k].2.asms := by simpa using hx
-        obtain ⟨j, hj, hseed⟩ := hDag k hk' x hx'
-        exact ⟨j, hj, by simpa using hseed⟩
-  | n + 1, placed, remaining, hlen, hValid, hDag, hCov, hAcyc => by
-    have hwf := Aggr.wellFounded_of_finite_acyclic
-      (S := fun p => p ∈ remaining)
-      (Dep := fun p₁ p₂ => ShardPairDep p₁.2 p₂.2)
-      remaining (fun _ h => h) hAcyc
-    have hne : ∃ p, p ∈ remaining := by
-      cases remaining with
-      | nil => simp at hlen
-      | cons hd _ => exact ⟨hd, List.mem_cons_self⟩
-    let p₀ := hwf.min {p | p ∈ remaining} hne
-    have hp₀Mem : p₀ ∈ remaining := hwf.min_mem {p | p ∈ remaining} hne
-    have hp₀Min : ∀ q ∈ remaining, ¬ ShardPairDep p₀.2 q.2 := by
-      intro q hq hdep
-      exact hwf.not_lt_min {p | p ∈ remaining} hq ⟨hp₀Mem, hq, hdep⟩
-    obtain ⟨l₁, l₂, hremEq⟩ := List.append_of_mem hp₀Mem
-    let remaining' := l₁ ++ l₂
-    have hpermStep : (p₀ :: remaining').Perm remaining := by
-      rw [hremEq]
-      exact List.perm_middle.symm
-    have hlen' : remaining'.length = n := by
-      have h1 := hpermStep.length_eq
-      simp only [List.length_cons] at h1
-      omega
-    have hsubRem : ∀ q ∈ remaining', q ∈ remaining := fun q hq =>
-      hpermStep.subset (List.mem_cons_of_mem p₀ hq)
-    let placed' := placed ++ [p₀]
-    have hmemEq : ∀ q, q ∈ placed' ++ remaining' ↔ q ∈ placed ++ remaining := by
-      intro q
-      simp only [placed', List.append_assoc, List.mem_append, List.mem_cons, List.not_mem_nil,
-        or_false]
-      constructor
-      · rintro (h | rfl | h)
-        · exact Or.inl h
-        · exact Or.inr hp₀Mem
-        · exact Or.inr (hsubRem q h)
-      · rintro (h | h)
-        · exact Or.inl h
-        · rcases List.mem_cons.mp (hpermStep.symm.subset h) with rfl | h'
-          · exact Or.inr (Or.inl rfl)
-          · exact Or.inr (Or.inr h')
-    have hValid' : ∀ p ∈ placed' ++ remaining', ShardEntryValid p.1 a assumed V p.2 :=
-      fun p hp => hValid p ((hmemEq p).mp hp)
-    have hDag' : ∀ (k : Nat) (hk : k < placed'.length),
-        ∀ x ∈ placed'[k].2.asms, ∃ (j : Nat) (hj : j < k),
-          x ∈ (placed'[j]'(Nat.lt_trans hj hk)).2.seeds := by
-      intro k hk x hx
-      have hplen : placed'.length = placed.length + 1 := by simp [placed']
-      by_cases hlt : k < placed.length
-      · have hget : placed'[k] = placed[k] := List.getElem_append_left hlt
-        rw [hget] at hx
-        obtain ⟨j, hj, hseed⟩ := hDag k hlt x hx
-        refine ⟨j, hj, ?_⟩
-        have hgetj : placed'[j]'(Nat.lt_trans hj hk) = placed[j]'(Nat.lt_trans hj hlt) :=
-          List.getElem_append_left (Nat.lt_trans hj hlt)
-        rw [hgetj]
-        exact hseed
-      · have hkeq : k = placed.length := by omega
-        subst hkeq
-        have hget : placed'[placed.length] = p₀ := by simp [placed']
-        rw [hget] at hx
-        obtain ⟨q, hqMem, hqSeed⟩ := hCov p₀ hp₀Mem x hx
-        rcases List.mem_append.mp hqMem with hqPl | hqRem
-        · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hqPl
-          refine ⟨j, hj, ?_⟩
-          have hgetj : placed'[j]'(Nat.lt_trans hj hk) = placed[j] :=
-            List.getElem_append_left hj
-          rw [hgetj]
-          exact hqSeed
-        · exact False.elim (hp₀Min q hqRem ⟨x, hx, hqSeed⟩)
-    have hCov' : ∀ p ∈ remaining', ∀ x ∈ p.2.asms, ∃ q ∈ placed' ++ remaining', x ∈ q.2.seeds := by
-      intro p hp x hx
-      obtain ⟨q, hq, hseed⟩ := hCov p (hsubRem p hp) x hx
-      exact ⟨q, (hmemEq q).mpr hq, hseed⟩
-    have hAcyc' : ∀ p ∈ remaining', ¬ Aggr.DepPath
-        (fun p₁ p₂ => p₁ ∈ remaining' ∧ p₂ ∈ remaining' ∧ ShardPairDep p₁.2 p₂.2) p p := by
-      intro p hp hpath
-      have hLift : ∀ {u v},
-          Aggr.DepPath (fun p₁ p₂ => p₁ ∈ remaining' ∧ p₂ ∈ remaining' ∧ ShardPairDep p₁.2 p₂.2) u v →
-          Aggr.DepPath (fun p₁ p₂ => p₁ ∈ remaining ∧ p₂ ∈ remaining ∧ ShardPairDep p₁.2 p₂.2) u v := by
-        intro u v h
-        induction h with
-        | single h1 => exact .single ⟨hsubRem _ h1.1, hsubRem _ h1.2.1, h1.2.2⟩
-        | step h1 _ ih => exact .step ⟨hsubRem _ h1.1, hsubRem _ h1.2.1, h1.2.2⟩ ih
-      exact hAcyc p (hsubRem p hp) (hLift hpath)
-    obtain ⟨ext', hpermExt', hPart⟩ :=
-      closedShardPartition_topo_aux n placed' remaining' hlen' hValid' hDag' hCov' hAcyc'
-    refine ⟨p₀ :: ext', (hpermExt'.cons p₀).trans hpermStep, ?_⟩
-    simpa only [placed', List.append_assoc, List.singleton_append] using hPart
-
-/-- **Constructive topological sort for `ClosedShardPartition` (`closedShardPartition_of_acyclic_shards`):**
-Given any finite list of valid `(digest, ShardClaimEntry)` pairs whose assumptions are all covered
-by seeds within the list and whose shard-level dependency graph (`ShardPairDep`) has no cycles,
-there exists a permutation `perm` of `pairs` satisfying `ClosedShardPartition` (including
-`dagClosed`). -/
-theorem closedShardPartition_of_acyclic_shards
-    {a : Address} {assumed : Bool} {V : View}
-    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
-    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
-    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
-    (hAcyc : ∀ p ∈ pairs, ¬ Aggr.DepPath
-      (fun p₁ p₂ => p₁ ∈ pairs ∧ p₂ ∈ pairs ∧ ShardPairDep p₁.2 p₂.2) p p) :
-    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
-      perm.Perm pairs ∧
-      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) := by
-  obtain ⟨ext, hperm, hPart⟩ := closedShardPartition_topo_aux pairs.length [] pairs rfl
-    (by simpa using hValid) (fun _ hk => nomatch hk) (by simpa using hCovered) hAcyc
-  exact ⟨ext, hperm, by simpa using hPart⟩
-
-/-! ## Section 4: Axiom Audit Fences -/
-
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.wellFounded_logDep_of_not_hasBad' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_join' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms wellFounded_logDep_of_not_hasBad
+#print axioms treeOrderDischarged_join
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.prob_not_wellFounded_logDep_digest_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_antiCycle' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in
-#print axioms prob_not_wellFounded_logDep_digest_le
+#print axioms treeOrderDischarged_antiCycle
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.aggrDerivation19_wellFounded_of_leafAcyclic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_twoShard_cycle_impossible' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in
-#print axioms aggrDerivation19_wellFounded_of_leafAcyclic
+#print axioms treeOrderDischarged_twoShard_cycle_impossible
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.aggrDerivation19_checkEnv_sound_deterministic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_firstOwner' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms aggrDerivation19_checkEnv_sound_deterministic
+#print axioms treeOrderDischarged_firstOwner
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.prob_aggrDerivation19_checkEnv_unsound_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_conditional_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms prob_aggrDerivation19_checkEnv_unsound_le
+#print axioms treeOrderDischarged_conditional_sound
 
-/-- **DAG-closed shard partition from a certified executable shard rank (`IX-18`):**
-Whenever the executable rank certificate `Ix.Shard.isValidShardRank deps rank = true`
-holds and every shard-level assumption dependency (`ShardPairDep`) between entries in
-`pairs` is recorded in `Ix.Shard.ShardDepRel deps`, `pairs` admits a permutation
-satisfying `ClosedShardPartition` (including `dagClosed`). -/
-theorem closedShardPartition_of_validShardRank
-    {a : Address} {assumed : Bool} {V : View}
-    {deps : Array (Array Nat)} {rank : Array Nat}
-    (hRank : Ix.Shard.isValidShardRank deps rank = true)
-    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
-    (idxOf : (IxVM.Refinement.Digest × ShardClaimEntry) → Nat)
-    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
-    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
-    (hEdge : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, ShardPairDep p₁.2 p₂.2 →
-      Ix.Shard.ShardDepRel deps (idxOf p₁) (idxOf p₂)) :
-    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
-      perm.Perm pairs ∧
-      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) := by
-  refine closedShardPartition_of_acyclic_shards pairs hValid hCovered fun p _ hpath => ?_
-  have hShardPath : ∀ {u v},
-      Aggr.DepPath (fun p₁ p₂ => p₁ ∈ pairs ∧ p₂ ∈ pairs ∧ ShardPairDep p₁.2 p₂.2) u v →
-      Ix.Shard.ShardDepPath deps (idxOf u) (idxOf v) := by
-    intro u v hp
-    induction hp with
-    | single h1 => exact .single (hEdge _ h1.1 _ h1.2.1 h1.2.2)
-    | step h1 _ ih => exact .step (hEdge _ h1.1 _ h1.2.1 h1.2.2) ih
-  exact Ix.Shard.shardDepRel_acyclic_of_validRank hRank (idxOf p) (hShardPath hpath)
-
-/-- **DAG-closed shard partition from Kahn topological sort (`IX-18`):**
-Acceptance by `Ix.Shard.findShardTopoOrder` implies a `ClosedShardPartition` permutation
-satisfying `dagClosed`. -/
-theorem closedShardPartition_of_findShardTopoOrder
-    {a : Address} {assumed : Bool} {V : View}
-    {deps : Array (Array Nat)} {order : Array Nat}
-    (hTopo : Ix.Shard.findShardTopoOrder deps = some order)
-    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
-    (idxOf : (IxVM.Refinement.Digest × ShardClaimEntry) → Nat)
-    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
-    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
-    (hEdge : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, ShardPairDep p₁.2 p₂.2 →
-      Ix.Shard.ShardDepRel deps (idxOf p₁) (idxOf p₂)) :
-    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
-      perm.Perm pairs ∧
-      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) :=
-  closedShardPartition_of_validShardRank
-    (Ix.Shard.isValidShardTopoOrder_validRank (Ix.Shard.findShardTopoOrder_valid hTopo))
-    pairs idxOf hValid hCovered hEdge
-
-/-- **DAG-closed shard partition from the executable partition gate (`IX-18`):**
-Acceptance by `Ix.Shard.shardPartitionDagOk` implies a `ClosedShardPartition` permutation
-satisfying `dagClosed`. -/
-theorem closedShardPartition_of_shardPartitionDagOk
-    {a : Address} {assumed : Bool} {V : View}
-    {numShards : Nat} {owned : Array (Array Address)}
-    {edges : Std.HashMap Address (Array Address)}
-    (hDag : Ix.Shard.shardPartitionDagOk numShards owned edges = true)
-    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
-    (idxOf : (IxVM.Refinement.Digest × ShardClaimEntry) → Nat)
-    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
-    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
-    (hEdge : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, ShardPairDep p₁.2 p₂.2 →
-      Ix.Shard.ShardDepRel (Ix.Shard.shardDepsOf numShards owned edges) (idxOf p₁) (idxOf p₂)) :
-    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
-      perm.Perm pairs ∧
-      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) := by
-  unfold Ix.Shard.shardPartitionDagOk at hDag
-  cases hf : Ix.Shard.findShardTopoOrder (Ix.Shard.shardDepsOf numShards owned edges) with
-  | none => rw [hf] at hDag; cases hDag
-  | some order => exact closedShardPartition_of_findShardTopoOrder hf pairs idxOf hValid hCovered hEdge
-
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_acyclic_shards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.treeOrderDischarged_stateful_glue' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms closedShardPartition_of_acyclic_shards
+#print axioms treeOrderDischarged_stateful_glue
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_validShardRank' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.dagClosed_list_of_treeOrderDischarged' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
-#print axioms closedShardPartition_of_validShardRank
+#print axioms dagClosed_list_of_treeOrderDischarged
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_findShardTopoOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.aggrDerivation19_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms closedShardPartition_of_findShardTopoOrder
+#print axioms aggrDerivation19_treeOrder
 
-/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_shardPartitionDagOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.acceptedAggrTree_checkEnv_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms closedShardPartition_of_shardPartitionDagOk
+#print axioms acceptedAggrTree_checkEnv_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.aggrDerivation19_checkEnv_conditional_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDerivation19_checkEnv_conditional_sound_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.aggrDerivation19_checkEnv_unconditional_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDerivation19_checkEnv_unconditional_sound_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.aggrDerivation19_catalog_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDerivation19_catalog_sound_treeOrder
 
 end Ix.Cert.Aggr.HashAcyclicity

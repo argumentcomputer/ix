@@ -1,5 +1,6 @@
 import Ix.Cert.Aggr.ConditionalShard
 import Ix.Cert.Aggr.Shapes
+import Ix.Cert.Aggr.HashAcyclicity
 import Ix.Cert.MultiStarkRefinement.EndToEnd
 import Ix.Cert.MultiStark.EndToEnd
 import Ix.Cert.MultiStark.GraphAirBridge
@@ -505,5 +506,325 @@ theorem negative_control_f46_mode2_mode3a_segregation (b : Address) :
     (ValidatorMode.evalMode2Partial b).toLinkedMode = none ∧
     (ValidatorMode.bindingEvalMode2Partial b).toLinkedMode = none := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-! ## 4. Conditional Aggregates, Validators `10–17`, Shapes `15–16`, & Derived Tree-Order Capstones
+
+Eliminates the global `WellFounded (fun y x => sem.Dep x y)` hypothesis across ALL `.checkEnv`
+validator modes (`3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17`), open conditional roots (`A ≠ ∅`,
+`Ax ≠ ∅`, `EvalA ≠ ∅`, `Linked ≠ ∅`), Shape `15` cross-binding joins, and Shape `16` `Catalog`
+roots using `Ix.Cert.Aggr.HashAcyclicity`'s derived positional tree-order acyclicity. -/
+
+/-- **Unified semantic meaning of any conditional `.checkEnv` aggregate root** across all 11
+`ValidatorMode`s (open `A`, open `Ax`, open `EvalA`, open `Linked`):
+1. Under `mode.bindingCond sem.BindingValid`, every root subject `x ∈ S` is `sem.Checked` relative
+   to `(mode.bindingOf, Ax, EvalA, Linked)`;
+2. Every direct dependency of `x ∈ S` lies in `S ∪ A`;
+3. The computable in-order leaf list `HashAcyclicity.inOrderCheckEnvLeaves t` satisfies
+   `TreeOrderDischarged` (derived positional acyclicity, zero `WellFounded`);
+4. Whenever `mode.isLinked = false` (validators `3, 4, 5, 10, 11, 14, 15, 16, 17`), zero Mode 3a
+   external-circuit discharges occurred (`t.dynamicLinkDischarges = 0`). -/
+structure ConditionalAggrMeaning
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} {S A Ax : Address → Prop}
+    {EvalA : EvalAssumption → Prop} {Linked : LinkedCircuitEntry → Prop}
+    (t : AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) : Prop where
+  checked : mode.bindingCond sem.BindingValid →
+    ∀ x, S x → sem.Checked mode.bindingOf Ax EvalA Linked x
+  dep_closed : ∀ x y, S x → sem.Dep x y → S y ∨ A y
+  tree_order : HashAcyclicity.TreeOrderDischarged (HashAcyclicity.inOrderCheckEnvLeaves t) S A
+  leaves_ok : ∀ leaf ∈ HashAcyclicity.inOrderCheckEnvLeaves t,
+    HashAcyclicity.CheckEnvLeafOk sem mode Ax EvalA Linked leaf
+  unlinked_zero_dynamicLink : mode.isLinked = false → t.dynamicLinkDischarges = 0
+
+/-- **Unified Conditional Aggregate Meaning Theorem (`aggregated_root_conditional_meaning`):**
+Holds unconditionally for EVERY `.checkEnv` `AcceptedAggrTree` across ALL 11 validator modes
+(`3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17`), with ZERO `WellFounded` hypothesis. -/
+theorem aggregated_root_conditional_meaning
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} {S A Ax : Address → Prop}
+    {EvalA : EvalAssumption → Prop} {Linked : LinkedCircuitEntry → Prop}
+    (t : AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
+    ConditionalAggrMeaning t := by
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
+  obtain ⟨hOrd, hOk⟩ := HashAcyclicity.acceptedAggrTree_checkEnv_treeOrder t
+  exact
+    { checked := hChk
+      dep_closed := hCl
+      tree_order := hOrd
+      leaves_ok := hOk
+      unlinked_zero_dynamicLink := fun hUnl =>
+        acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t }
+
+/-- **Conditional 19-Shape Soundness by Derived Tree Order (`aggregated_root_conditional_sound_treeOrder`):**
+Covers ALL 11 validator modes (`3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17`) with arbitrary open
+assumptions `A`, axioms `Ax`, eval assumptions `EvalA`, and linked circuits `Linked` — with
+**zero** `WellFounded sem.Dep` hypothesis. -/
+theorem aggregated_root_conditional_sound_treeOrder
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} {S A Ax : Address → Prop}
+    {EvalA : EvalAssumption → Prop} {Linked : LinkedCircuitEntry → Prop}
+    {Valid : Address → Prop}
+    (hCond : mode.bindingCond sem.BindingValid)
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked mode.bindingOf Ax EvalA Linked x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (t : AcceptedAggrTree sem batchClaim (.checkEnv mode S A Ax EvalA Linked)) :
+    ∀ x, S x → Valid x :=
+  HashAcyclicity.aggrDerivation19_checkEnv_conditional_sound_treeOrder
+    hCond hRootAsms hLeafStep (acceptedAggrTree_refines_derivation19 t)
+
+/-- **Unconditional Unlinked `CheckEnv` Soundness by Derived Tree Order (Zero `WellFounded`):**
+Upgrades `aggregated_root_checkEnv_sound` by eliminating `hWf : WellFounded (fun y x => sem.Dep x y)`
+for validators `3` and `5`, while preserving `t.dynamicLinkDischarges = 0`. -/
+theorem aggregated_root_checkEnv_sound_treeOrder
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → Address → Prop}
+    (hLeafStep : ∀ b Ax (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid b Ax a) →
+      ∀ s, leaf.S s → Valid b Ax s)
+    {mode : ValidatorMode Address} {S Ax : Address → Prop}
+    (hDis : mode.isBindingDischarged = true)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → Valid mode.bindingOf Ax x) ∧ t.dynamicLinkDischarges = 0 := by
+  have hUnl : mode.isLinked = false := by
+    cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.isLinked] at hDis ⊢
+  exact ⟨HashAcyclicity.aggrDerivation19_checkEnv_unconditional_sound_treeOrder
+      hLeafStep hDis (acceptedAggrTree_refines_derivation19 t),
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t⟩
+
+/-- **Mode 3a Linked `CheckEnv` Soundness by Derived Tree Order (Validator `12`, Zero `WellFounded`).** -/
+theorem aggregated_root_linked_checkEnv_sound_treeOrder
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → (LinkedCircuitEntry → Prop) → Address → Prop}
+    (hLeafStep : ∀ b Ax Linked (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) Linked x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid b Ax Linked a) →
+      ∀ s, leaf.S s → Valid b Ax Linked s)
+    {b : Address} {S A Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
+    (hRootAsms : ∀ a, A a → Valid b Ax Linked a)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv (.linked b) S A Ax (fun _ => False) Linked)) :
+    ∀ x, S x → Valid b Ax Linked x :=
+  aggregated_root_conditional_sound_treeOrder (mode := .linked b) trivial hRootAsms
+    (fun leaf hC hCl hA => hLeafStep b Ax Linked leaf hC hCl hA) t
+
+/-- **Validator `13` (`bindingLinked`) Soundness by Derived Tree Order (Zero `WellFounded`).**
+Conditional on `sem.BindingValid b` and any open assumptions `A` / eval assumptions `EvalA`,
+with explicit `Linked` circuits. -/
+theorem aggregated_root_bindingLinked_sound
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {b : Address} {S A Ax : Address → Prop}
+    {EvalA : EvalAssumption → Prop} {Linked : LinkedCircuitEntry → Prop}
+    {Valid : Address → Prop}
+    (hBind : sem.BindingValid b)
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked b Ax EvalA Linked x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (t : AcceptedAggrTree sem batchClaim (.checkEnv (.bindingLinked b) S A Ax EvalA Linked)) :
+    ∀ x, S x → Valid x :=
+  aggregated_root_conditional_sound_treeOrder (mode := .bindingLinked b) hBind hRootAsms hLeafStep t
+
+/-- **Shape `15` Cross-Binding Soundness (`aggregated_root_crossBinding_sound`, Validator `5`,
+Zero `WellFounded`):** for an accepted `.literalClass k` root (`A = ∅`, `EvalA = ∅`, `Linked = ∅`,
+explicit `A7` axioms `Ax`), every subject `x ∈ S` satisfies `Valid k Ax x` and zero Mode 3a
+dynamic-link discharges occurred (`t.dynamicLinkDischarges = 0`). -/
+theorem aggregated_root_crossBinding_sound
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → Address → Prop}
+    (hLeafStep : ∀ k Ax (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked k Ax (fun _ => False) (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid k Ax a) →
+      ∀ s, leaf.S s → Valid k Ax s)
+    {k : Address} {S Ax : Address → Prop}
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv (.literalClass k) S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → Valid k Ax x) ∧ t.dynamicLinkDischarges = 0 :=
+  aggregated_root_checkEnv_sound_treeOrder hLeafStep rfl t
+
+/-- **Shape `16` `Catalog` Soundness by Derived Tree Order (`aggregated_root_catalog_sound_treeOrder`,
+Zero `WellFounded`):** every member `(b, S, Ax)` of an accepted `Catalog` root satisfies
+`Valid b Ax x` for all `x ∈ S`, with ZERO `WellFounded` hypothesis and `t.dynamicLinkDischarges = 0`. -/
+theorem aggregated_root_catalog_sound_treeOrder
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → Address → Prop}
+    (hLeafStep : ∀ b Ax (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked b Ax (fun _ => False) (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid b Ax a) →
+      ∀ s, leaf.S s → Valid b Ax s)
+    {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
+    (t : AcceptedAggrTree sem batchClaim (.catalogStmt members)) :
+    (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) ∧
+    t.dynamicLinkDischarges = 0 :=
+  ⟨HashAcyclicity.aggrDerivation19_catalog_sound_treeOrder
+      hLeafStep (acceptedAggrTree_refines_derivation19 t),
+    acceptedAggrTree_catalog_zero_dynamicLinkDischarges t⟩
+
+/-- **Validator `10` (`evalAssumed`) Soundness by Derived Tree Order (Zero `WellFounded`).**
+Carries explicit `EvalA` (and optional open `A`, `Ax`), with `Linked = ∅` and
+`t.dynamicLinkDischarges = 0`. -/
+theorem aggregated_root_evalAssumed_sound
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {b : Address} {S A Ax : Address → Prop} {EvalA : EvalAssumption → Prop}
+    {Valid : Address → Prop}
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked b Ax EvalA (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv (.evalAssumed b) S A Ax EvalA (fun _ => False))) :
+    (∀ x, S x → Valid x) ∧ t.dynamicLinkDischarges = 0 :=
+  ⟨aggregated_root_conditional_sound_treeOrder (mode := .evalAssumed b) trivial hRootAsms hLeafStep t,
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t⟩
+
+/-- **Validator `11` (`bindingEvalAssumed`) Soundness by Derived Tree Order (Zero `WellFounded`).**
+Explicitly requires `sem.BindingValid b` (matching the circuit's validator `11` semantics:
+`aggr_discharge_binding` does NOT discharge validator `11 → 10`) together with `EvalA`, with
+`Linked = ∅` and `t.dynamicLinkDischarges = 0`. -/
+theorem aggregated_root_bindingEvalAssumed_sound
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {b : Address} {S A Ax : Address → Prop} {EvalA : EvalAssumption → Prop}
+    {Valid : Address → Prop}
+    (hBind : sem.BindingValid b)
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked b Ax EvalA (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv (.bindingEvalAssumed b) S A Ax EvalA (fun _ => False))) :
+    (∀ x, S x → Valid x) ∧ t.dynamicLinkDischarges = 0 :=
+  ⟨aggregated_root_conditional_sound_treeOrder (mode := .bindingEvalAssumed b) hBind hRootAsms hLeafStep t,
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t⟩
+
+/-- **Validators `14` (`evalDischarged`) & `15` (`bindingEvalDischarged`) Mode 2 Soundness
+(Zero `WellFounded`):** full Mode 2 eval discharge (`EvalA = ∅`, `Linked = ∅`,
+`t.dynamicLinkDischarges = 0`). -/
+theorem aggregated_root_evalDischarged_sound
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} {S A Ax : Address → Prop}
+    {Valid : Address → Prop}
+    (hMode : (∃ b, mode = .evalDischarged b) ∨ (∃ b, mode = .bindingEvalDischarged b))
+    (hCond : mode.bindingCond sem.BindingValid)
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked mode.bindingOf Ax (fun _ => False) (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S A Ax (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → Valid x) ∧ t.dynamicLinkDischarges = 0 := by
+  have hUnl : mode.isLinked = false := by
+    rcases hMode with ⟨b, rfl⟩ | ⟨b, rfl⟩ <;> rfl
+  exact ⟨aggregated_root_conditional_sound_treeOrder hCond hRootAsms hLeafStep t,
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t⟩
+
+/-- **Validators `16` (`evalMode2Partial`) & `17` (`bindingEvalMode2Partial`) Mode 2 Partial
+Soundness (Zero `WellFounded`):** F46 pure Mode 2 partial discharge (`Linked = ∅`,
+`t.dynamicLinkDischarges = 0`). -/
+theorem aggregated_root_evalMode2Partial_sound
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} {S A Ax : Address → Prop} {EvalA : EvalAssumption → Prop}
+    {Valid : Address → Prop}
+    (hMode : (∃ b, mode = .evalMode2Partial b) ∨ (∃ b, mode = .bindingEvalMode2Partial b))
+    (hCond : mode.bindingCond sem.BindingValid)
+    (hRootAsms : ∀ a, A a → Valid a)
+    (hLeafStep : ∀ (leaf : HashAcyclicity.OrderedLeaf Address),
+      (∀ x, leaf.S x → sem.Checked mode.bindingOf Ax EvalA (fun _ => False) x) →
+      (∀ x y, leaf.S x → sem.Dep x y → leaf.S y ∨ leaf.A y) →
+      (∀ a, leaf.A a → Valid a) →
+      ∀ s, leaf.S s → Valid s)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S A Ax EvalA (fun _ => False))) :
+    (∀ x, S x → Valid x) ∧ t.dynamicLinkDischarges = 0 := by
+  have hUnl : mode.isLinked = false := by
+    rcases hMode with ⟨b, rfl⟩ | ⟨b, rfl⟩ <;> rfl
+  exact ⟨aggregated_root_conditional_sound_treeOrder hCond hRootAsms hLeafStep t,
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t⟩
+
+/-! ## 5. Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_conditional_meaning' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_conditional_meaning
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_conditional_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_conditional_sound_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_checkEnv_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_checkEnv_sound_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_linked_checkEnv_sound_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_bindingLinked_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_bindingLinked_sound
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_crossBinding_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_crossBinding_sound
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_catalog_sound_treeOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_catalog_sound_treeOrder
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_evalAssumed_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_evalAssumed_sound
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_bindingEvalAssumed_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_bindingEvalAssumed_sound
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_evalDischarged_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_evalDischarged_sound
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_evalMode2Partial_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_evalMode2Partial_sound
 
 end Ix.Cert.Aggr

@@ -420,4 +420,203 @@ theorem ix_knowledgeSoundAfter {kA kV : Key} {sysA sysV : System Goldilocks Dige
     hmainOkA hplainCA s₀ hwV hckV hksV (vmKeyedBound_v6_569 sysA TA hwV hckV hksV hTV hmaV hblV
       hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV s₀)
 
+/-! ## Three keys: mixed `IxVM-A` and `IxVM-C` aggregation trees
+
+An aggregation tree that mixes handwritten `IxVM-A` leaves and compiled `IxVM-C` leaves under a
+single aggregation circuit key `kA` dispatches over three verifying-key families: `aggr` (`kA`),
+`ixvmA` (`kVA`), and `ixvmC` (`kVC`). The three-key setup generates all three fixed-trace roots
+sequentially (`threeKeySetup`), and CertiFRI's simultaneous tight theorem bounds all three key
+families at once (in `Ix.Cert.Aggr.MultiStarkAggrPcd`). -/
+
+/-- The three verifying-key families of a mixed `IxVM-A`/`IxVM-C` aggregation tree. -/
+inductive MixedKeyId : Type
+  | aggr
+  | ixvmA
+  | ixvmC
+  deriving DecidableEq, Repr
+
+instance : Fintype MixedKeyId where
+  elems := {.aggr, .ixvmA, .ixvmC}
+  complete x := by cases x <;> simp
+
+/-- Three-key setup: generate the fixed-trace root of the aggregation key `kA`, then `IxVM-A`
+`kVA`, then `IxVM-C` `kVC`. -/
+noncomputable def threeKeySetup
+    (sysA : System Goldilocks Digest) (TA : FixedTrace Goldilocks)
+    (sysVA : System Goldilocks Digest) (TVA : FixedTrace Goldilocks)
+    (sysVC : System Goldilocks Digest) (TVC : FixedTrace Goldilocks) :
+    OracleComp ByteAns ((Digest × Digest) × Digest) :=
+  pairSetup (twoKeySetup sysA TA sysVA TVA) (keygenRoot sysVC TVC)
+
+/-- Key-family dispatcher for a mixed `IxVM-A`/`IxVM-C` tree: `aggr` (`kA`), `ixvmA` (`kVA`),
+`ixvmC` (`kVC`), or `none`. -/
+noncomputable def threeKeyFamilyIdx (kA kVA kVC : Key) (n : ByteNode) : Option MixedKeyId :=
+  @ite _ (∃ d, n.1 = encodeKey (keyWith kA d)) (Classical.propDecidable _) (some .aggr)
+    (@ite _ (∃ d, n.1 = encodeKey (keyWith kVA d)) (Classical.propDecidable _) (some .ixvmA)
+      (@ite _ (∃ d, n.1 = encodeKey (keyWith kVC d)) (Classical.propDecidable _) (some .ixvmC)
+        none))
+
+/-- The node belongs to the aggregation key family in a mixed tree. -/
+def IsThreeKeyAggrNode (kA kVA kVC : Key) (n : ByteNode) : Prop :=
+  threeKeyFamilyIdx kA kVA kVC n = some .aggr
+
+/-- The node belongs to the handwritten `IxVM-A` leaf family in a mixed tree. -/
+def IsThreeKeyVmANode (kA kVA kVC : Key) (n : ByteNode) : Prop :=
+  threeKeyFamilyIdx kA kVA kVC n = some .ixvmA
+
+/-- The node belongs to the compiled `IxVM-C` leaf family in a mixed tree. -/
+def IsThreeKeyVmCNode (kA kVA kVC : Key) (n : ByteNode) : Prop :=
+  threeKeyFamilyIdx kA kVA kVC n = some .ixvmC
+
+/-- The node is a leaf (either `IxVM-A` or `IxVM-C`) in a mixed tree. -/
+def IsThreeKeyLeafNode (kA kVA kVC : Key) (n : ByteNode) : Prop :=
+  IsThreeKeyVmANode kA kVA kVC n ∨ IsThreeKeyVmCNode kA kVA kVC n
+
+/-- The per-family node verifiers for a mixed `IxVM-A`/`IxVM-C` tree. -/
+noncomputable def threeKeyVerifiers (PA PVA PVC : Profile) (kA kVA kVC : Key)
+    (msgsOf : ByteArray → ByteArray)
+    {sysA sysVA sysVC : System Goldilocks Digest} {TA TVA TVC : FixedTrace Goldilocks}
+    {NA NVA NVC : ℕ}
+    {vA vVA vVC : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA)
+    (hvVA : ComputesByteVerifier (fixedCheckOf PVA kVA sysVA TVA) NVA vVA)
+    (hvVC : ComputesByteVerifier (fixedCheckOf PVC kVC sysVC TVC) NVC vVC) :
+    MixedKeyId → RomVerifier ByteAns ByteNode
+  | .aggr => fixedNodeVerifier PA kA msgsOf hvA
+  | .ixvmA => fixedNodeVerifier PVA kVA msgsOf hvVA
+  | .ixvmC => fixedNodeVerifier PVC kVC msgsOf hvVC
+
+/-- The per-family validity predicates for a mixed `IxVM-A`/`IxVM-C` tree. -/
+def threeKeyGoods (PA PVA PVC : Profile) (kA kVA kVC : Key)
+    (sysA sysVA sysVC : System Goldilocks Digest) (TA TVA TVC : FixedTrace Goldilocks) :
+    MixedKeyId → Log ByteAns → ByteNode → Prop
+  | .aggr => keyGood PA kA sysA TA
+  | .ixvmA => keyGood PVA kVA sysVA TVA
+  | .ixvmC => keyGood PVC kVC sysVC TVC
+
+/-- **The three-key verifier** for mixed `IxVM-A`/`IxVM-C` aggregation trees. -/
+noncomputable def threeKeyVerifier (PA PVA PVC : Profile) (kA kVA kVC : Key)
+    (msgsOf : ByteArray → ByteArray)
+    {sysA sysVA sysVC : System Goldilocks Digest} {TA TVA TVC : FixedTrace Goldilocks}
+    {NA NVA NVC : ℕ}
+    {vA vVA vVC : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA)
+    (hvVA : ComputesByteVerifier (fixedCheckOf PVA kVA sysVA TVA) NVA vVA)
+    (hvVC : ComputesByteVerifier (fixedCheckOf PVC kVC sysVC TVC) NVC vVC) :
+    RomVerifier ByteAns ByteNode :=
+  RomVerifier.dispatch (threeKeyFamilyIdx kA kVA kVC)
+    (threeKeyVerifiers PA PVA PVC kA kVA kVC msgsOf hvA hvVA hvVC)
+
+/-- The validity predicate for a mixed `IxVM-A`/`IxVM-C` tree. -/
+def threeKeyGood (PA PVA PVC : Profile) (kA kVA kVC : Key)
+    (sysA sysVA sysVC : System Goldilocks Digest) (TA TVA TVC : FixedTrace Goldilocks) :
+    Log ByteAns → ByteNode → Prop :=
+  dispatchGood (threeKeyFamilyIdx kA kVA kVC)
+    (threeKeyGoods PA PVA PVC kA kVA kVC sysA sysVA sysVC TA TVA TVC)
+
+/-- **The three-key recursive system** for mixed `IxVM-A`/`IxVM-C` trees. -/
+noncomputable def threeKeyRecSystem (PA PVA PVC : Profile) (kA kVA kVC : Key)
+    (msgsOf : ByteArray → ByteArray)
+    {sysA sysVA sysVC : System Goldilocks Digest} {TA TVA TVC : FixedTrace Goldilocks}
+    {NA NVA NVC : ℕ}
+    {vA vVA vVC : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA)
+    (hvVA : ComputesByteVerifier (fixedCheckOf PVA kVA sysVA TVA) NVA vVA)
+    (hvVC : ComputesByteVerifier (fixedCheckOf PVC kVC sysVC TVC) NVC vVC)
+    (children : Log ByteAns → ByteNode → List ByteNode)
+    (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) :
+    RecSystem ByteAns ByteNode where
+  verifier := threeKeyVerifier PA PVA PVC kA kVA kVC msgsOf hvA hvVA hvVC
+  Good := threeKeyGood PA PVA PVC kA kVA kVC sysA sysVA sysVC TA TVA TVC
+  children := children
+  calls := calls
+
+/-- Every node accepted by `threeKeyVerifier` belongs to one of the three families; outside
+`IsThreeKeyLeafNode` it is an aggregation node. -/
+theorem isThreeKeyAggrNode_of_accepts_of_not_leaf {PA PVA PVC : Profile} {kA kVA kVC : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sysA sysVA sysVC : System Goldilocks Digest} {TA TVA TVC : FixedTrace Goldilocks}
+    {NA NVA NVC : ℕ}
+    {vA vVA vVC : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvVA : ComputesByteVerifier (fixedCheckOf PVA kVA sysVA TVA) NVA vVA}
+    {hvVC : ComputesByteVerifier (fixedCheckOf PVC kVC sysVC TVC) NVC vVC}
+    {l : Log ByteAns} {n : ByteNode}
+    (hAcc : Accepts (threeKeyVerifier PA PVA PVC kA kVA kVC msgsOf hvA hvVA hvVC) l n)
+    (hNL : ¬ IsThreeKeyLeafNode kA kVA kVC n) :
+    IsThreeKeyAggrNode kA kVA kVC n := by
+  obtain ⟨G, -, hv⟩ := hAcc
+  unfold IsThreeKeyAggrNode
+  cases hi : threeKeyFamilyIdx kA kVA kVC n with
+  | none => exact absurd hv (by simp [threeKeyVerifier, RomVerifier.dispatch, hi])
+  | some id =>
+    cases id with
+    | aggr => rfl
+    | ixvmA => exact absurd (Or.inl hi) hNL
+    | ixvmC => exact absurd (Or.inr hi) hNL
+
+/-- Every node accepted by `threeKeyVerifier` passes Ix's batch policy for its matched family. -/
+theorem batchPolicyOk_of_threeKey_accepts {PA PVA PVC : Profile} {kA kVA kVC : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sysA sysVA sysVC : System Goldilocks Digest} {TA TVA TVC : FixedTrace Goldilocks}
+    {NA NVA NVC : ℕ}
+    {vA vVA vVC : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvVA : ComputesByteVerifier (fixedCheckOf PVA kVA sysVA TVA) NVA vVA}
+    {hvVC : ComputesByteVerifier (fixedCheckOf PVC kVC sysVC TVC) NVC vVC}
+    {l : Log ByteAns} {n : ByteNode}
+    (h : Accepts (threeKeyVerifier PA PVA PVC kA kVA kVC msgsOf hvA hvVA hvVC) l n) :
+    (IsThreeKeyAggrNode kA kVA kVC n →
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk kA (msgsOf n.2.2) n.2.2 = true) ∧
+    (IsThreeKeyVmANode kA kVA kVC n →
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk kVA (msgsOf n.2.2) n.2.2 = true) ∧
+    (IsThreeKeyVmCNode kA kVA kVC n →
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk kVC (msgsOf n.2.2) n.2.2 = true) := by
+  obtain ⟨G, -, hv⟩ := h
+  refine ⟨fun hi => ?_, fun hi => ?_, fun hi => ?_⟩
+  · simp only [threeKeyVerifier, RomVerifier.dispatch, IsThreeKeyAggrNode] at hv hi
+    rw [hi] at hv
+    simp only [Option.elim, threeKeyVerifiers, fixedNodeVerifier, Bool.and_eq_true,
+      familyGate, decide_eq_true_eq] at hv
+    exact hv.2.2.2
+  · simp only [threeKeyVerifier, RomVerifier.dispatch, IsThreeKeyVmANode] at hv hi
+    rw [hi] at hv
+    simp only [Option.elim, threeKeyVerifiers, fixedNodeVerifier, Bool.and_eq_true,
+      familyGate, decide_eq_true_eq] at hv
+    exact hv.2.2.2
+  · simp only [threeKeyVerifier, RomVerifier.dispatch, IsThreeKeyVmCNode] at hv hi
+    rw [hi] at hv
+    simp only [Option.elim, threeKeyVerifiers, fixedNodeVerifier, Bool.and_eq_true,
+      familyGate, decide_eq_true_eq] at hv
+    exact hv.2.2.2
+
+/-- **Negative control:** `threeKeyVerifier` rejects any `IxVM-C` node failing `batchPolicyOk`. -/
+theorem not_accepts_threeKey_of_policy {PA PVA PVC : Profile} {kA kVA kVC : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sysA sysVA sysVC : System Goldilocks Digest} {TA TVA TVC : FixedTrace Goldilocks}
+    {NA NVA NVC : ℕ}
+    {vA vVA vVC : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvVA : ComputesByteVerifier (fixedCheckOf PVA kVA sysVA TVA) NVA vVA}
+    {hvVC : ComputesByteVerifier (fixedCheckOf PVC kVC sysVC TVC) NVC vVC}
+    {l : Log ByteAns} {n : ByteNode} (hi : IsThreeKeyVmCNode kA kVA kVC n)
+    (hpol : Ix.Cert.MultiStark.Pinned.batchPolicyOk kVC (msgsOf n.2.2) n.2.2 = false) :
+    ¬ Accepts (threeKeyVerifier PA PVA PVC kA kVA kVC msgsOf hvA hvVA hvVC) l n := fun h => by
+  rw [(batchPolicyOk_of_threeKey_accepts h).2.2 hi] at hpol
+  cases hpol
+
 end Ix.Cert.Aggr.RecursionPinned
+
+/-! ## Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.isThreeKeyAggrNode_of_accepts_of_not_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RecursionPinned.isThreeKeyAggrNode_of_accepts_of_not_leaf
+
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.batchPolicyOk_of_threeKey_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RecursionPinned.batchPolicyOk_of_threeKey_accepts
+
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.not_accepts_threeKey_of_policy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.RecursionPinned.not_accepts_threeKey_of_policy
