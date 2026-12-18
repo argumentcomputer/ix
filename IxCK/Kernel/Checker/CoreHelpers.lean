@@ -1024,6 +1024,41 @@ def sameHeadMatchFO (a' b' : Expr md) : SameHeadAction md :=
   | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
   | .lit _ => .none | .proj _ _ _ => .none
 
+/-- Pure 1-argument test for whether the application spine head of `e` is `.proj`
+(zero allocation, explicit 10-constructor match, pointer-memoized in Aiur). -/
+def headIsProjFO : Expr md → Bool
+  | .proj _ _ _ => true
+  | .app f _ => headIsProjFO f
+  | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .const _ _ => false
+  | .lam _ _ _ => false | .forallE _ _ _ => false | .letE _ _ _ _ => false | .lit _ => false
+
+/-- Non-mutual classification of one lazy-δ decision over `(unfoldInfo a, unfoldInfo b)`,
+shared by `defeqCore` and `lazyDeltaProj` (`D15 §3` item 4). -/
+inductive LazyDeltaAction (md : Mode) where
+  | neither
+  | onlyLeft (infoA : UnfoldInfo md)
+  | onlyRight (infoB : UnfoldInfo md)
+  | unfoldLeft (infoA : UnfoldInfo md)
+  | unfoldRight (infoB : UnfoldInfo md)
+  | sameRegular (infoA infoB : UnfoldInfo md)
+  | unfoldBoth (infoA infoB : UnfoldInfo md)
+
+/-- Shared single-scrutinee lazy-δ decision (zero closures, zero 2-tuple match). -/
+def classifyLazyDeltaFO (optA optB : Option (UnfoldInfo md)) : LazyDeltaAction md :=
+  match optA with
+  | some infoA =>
+    match optB with
+    | some infoB =>
+      if reducibilityHintLtFO infoB.hint infoA.hint then .unfoldLeft infoA
+      else if reducibilityHintLtFO infoA.hint infoB.hint then .unfoldRight infoB
+      else if reducibilityHintSameRegularFO infoA.hint infoB.hint then .sameRegular infoA infoB
+      else .unfoldBoth infoA infoB
+    | none => .onlyLeft infoA
+  | none =>
+    match optB with
+    | some infoB => .onlyRight infoB
+    | none => .neither
+
 /-- Non-mutual classification of a stuck `(a', b')` pair for `defeqStuckFast`,
 keeping the 10×10 `Expr` dispatch outside `reduceNatFast._mutual`. -/
 inductive StuckAction (md : Mode) where
