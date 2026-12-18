@@ -1,4 +1,5 @@
 import IxMP.Nat.Basic
+import IxMP.Nat.Add
 import IxMP.Nat.Div
 import IxMP.Nat.MulFast
 import IxMP.Mpn.Proof.Div
@@ -843,5 +844,35 @@ theorem toDecimalBytes_valid (x : Natural) : (toDecimalBytes x).IsValidUTF8 :=
 into a single pre-sized `ByteArray` without `List Char` heap allocation. -/
 def toDecimal (x : Natural) : String :=
   String.ofByteArray (toDecimalBytes x) (toDecimalBytes_valid x)
+
+/-- Chunked 19-digit ASCII decimal parser accumulating `UInt64` blocks before multiplying and adding. -/
+def ofDecimalLoop (cs : List Char) (chunkVal chunkPow : UInt64) (cnt : Nat)
+    (acc : Natural) : Option Natural :=
+  match cs with
+  | [] =>
+    if cnt = 0 then some acc
+    else
+      let p := ofLimbs ((Array.emptyWithCapacity 1).push chunkPow)
+      let v := ofLimbs ((Array.emptyWithCapacity 1).push chunkVal)
+      some (add (mul acc p) v)
+  | c :: rest =>
+    let n := c.toNat
+    if 48 ≤ n && n ≤ 57 then
+      let v := chunkVal * 10 + UInt64.ofNat (n - 48)
+      let p := chunkPow * 10
+      if cnt + 1 = 19 then
+        let pn := ofLimbs ((Array.emptyWithCapacity 1).push p)
+        let vn := ofLimbs ((Array.emptyWithCapacity 1).push v)
+        ofDecimalLoop rest 0 1 0 (add (mul acc pn) vn)
+      else
+        ofDecimalLoop rest v p (cnt + 1) acc
+    else none
+
+/-- **Decimal parsing**: parse a non-empty string of ASCII digits `'0'..'9'` in 19-digit chunks;
+`none` on empty input or any non-digit. -/
+def ofDecimal (s : String) : Option Natural :=
+  match s.toList with
+  | [] => none
+  | cs => ofDecimalLoop cs 0 1 0 zero
 
 end IxMP.Natural

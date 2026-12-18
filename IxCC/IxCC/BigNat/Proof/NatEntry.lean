@@ -1,5 +1,5 @@
 import IxCC.BigNat.NatEntry
-import IxCC.BigNat.Proof
+import IxCC.BigNat.Proof.Basic
 import IxMP.Nat
 
 /-! # The entries over `Nat` are the `Nat` operations (`IxCC.BigNat.Proof.NatEntry`)
@@ -364,16 +364,16 @@ theorem ofDecimal_eq (s : String) :
         some (Nat.ofDigitChars 10 s.toList 0)
       else none := by
   unfold ofDecimal
-  rw [show ofLimbs = toNat from funext ofLimbs_eq_toNat]
-  exact IxCC.BigNat.toNat_ofDecimal s
+  have hfn : (fun n : IxMP.Natural => ofLimbs n.limbs) = IxMP.Natural.toNat :=
+    funext fun n => (ofLimbs_ixmp_limbs n)
+  rw [hfn]
+  exact IxMP.Natural.toNat_ofDecimal s
 
 /-- Parsing the digits of a natural gives the natural back. -/
 theorem ofDecimal_toDecimal (a : Nat) : ofDecimal (toDecimal a) = some a := by
-  rw [toDecimal_eq, show toString a = IxCC.BigNat.toDecimal (toLimbs a) from
-    ((IxCC.BigNat.toDecimal_eq_repr (toLimbs a)).trans (congrArg Nat.repr (toNat_toLimbs a))).symm]
-  unfold ofDecimal
-  rw [IxCC.BigNat.ofDecimal_toDecimal (wf_toLimbs a), Option.map_some,
-    IxCC.NatRep.ofLimbs_toLimbs]
+  unfold ofDecimal toDecimal
+  rw [IxMP.Natural.ofDecimal_toDecimal, Option.map_some, ofLimbs_ixmp_limbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 /-! ## The equations, collected -/
 

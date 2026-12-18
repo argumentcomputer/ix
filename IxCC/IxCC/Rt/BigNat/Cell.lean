@@ -2,7 +2,7 @@ import IxCC.Rt.Layout
 import IxCC.Rt.Rc.Array.Invariant
 import IxCC.Rt.Readback.Array
 import IxCC.X86.ELFRodata
-import IxCC.BigNat.Proof
+import IxCC.BigNat.Proof.Basic
 import IxCC.Rt.Proof.Words
 
 /-! # Phase 4 Arbitrary-Precision `Nat` Runtime Representation (`IxCC.Rt.BigNat.Cell`)

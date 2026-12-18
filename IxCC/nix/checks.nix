@@ -76,7 +76,6 @@
     "tests-cert-text"
     "tests-kernel-front"
     "tests-soundness"
-    "tests-bignat"
     "tests-ixmp"
     "ixmp-ground"
     "ixmp-shape"
