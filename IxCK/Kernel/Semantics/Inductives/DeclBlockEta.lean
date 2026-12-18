@@ -435,7 +435,7 @@ theorem declBlockRun_etaClosed {μ : CheckMode} {F : Nat} {env env₂ : Env md}
         rw [hn, hf₁C] at this
         exact nomatch this
   -- ## the recursors (at their majors), then the tables
-  have hfresh := Ix.Kernel.genRecCheck_out_fresh hRec
+  have hfresh := Ix.Kernel.genRecCheck_out_fresh (Ix.Kernel.checkBlockRec_gen hRec).1
   refine checkBlockTables_etaClosed ?_ hTbl
   refine EtaFamiliesClosed.keep hEC (consBlockRecsT_extEta (ExtEta.refl _) fun r hr => ?_)
   obtain ⟨o, ho, rfl⟩ := List.mem_map.mp hr

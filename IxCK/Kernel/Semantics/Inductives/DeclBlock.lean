@@ -24,7 +24,9 @@ structure-like member).
 
 **The recursor stage is one opaque conjunct** — `checkBlockRec … =
 .ok rs`, the generated recursor stage (`genRecCheck`, on the raw
-`block`: its pins read the stream's recursor records).
+`block`: its pins read the stream's recursor records) and its guard that
+every generated rule, as the install stores it, fires
+(`checkTgtRulesFire`).
 -/
 
 namespace Ix.Kernel.Semantics
@@ -80,7 +82,7 @@ def DeclBlockRun (μ : CheckMode) (F : Nat) (env : Env md) (block : List (Consta
       (p.members.zip cvTas) = .ok isorts ∧
     -- 7  the recursor stage: the GENERATED recursors, one per record of the
     --    stream's family, on the classes and the walk's table (the block's
-    --    container bit)
+    --    container bit), every generated rule firing
     checkBlockRec (m := Ix.Kernel.CheckM md) (fueledOps μ F)
       (consBlockCtors p.nP ctorsAs env₁) p (blockNestedBit p.toBlockShape kinds)
       ctx.params st.ctorNfs.toList rd Ms block cvTas = .ok out ∧

@@ -13,7 +13,8 @@ the pass (the formers and the constructors, `BlockInstall.lean`; the
 classes the stream's recursor family eliminates, `checkBlockClasses`;
 the positivity check walking every class), and the stages after it: the index sorts,
 the constructors consed, the recursor stage —
-the generated recursors (`genRecCheck`, `GenRec.lean`)
+the generated recursors (`genRecCheck`, `GenRec.lean`), every generated
+rule required to fire (`checkTgtRulesFire`)
 — the recursors consed and the projection tables.  Its own module because the check is
 written over the index (`FEnv`), whose operations sit above the pure
 checker's stages.
@@ -112,20 +113,41 @@ def checkBlockPass (ops : CheckerOps md m) (env : (Env md)) (p₀ : (BlockParts 
   let st ← nestSeeds ops env₁ ctx (classSeeds ctx holes Ms) pos
   pure ⟨env₁, cvTas, pC, ctorsAs, sortsss, kinds, nfs, ctx.params, rd, Ms, st.ctorNfs⟩
 
+/-- **Every generated rule fires**: each recursor's rules, built at its
+position `i` as the install conses them (`tgtStoredRules` at `find?` and
+`resolves`, the recursor's major index and rule prefix), have a firing
+mode other than `.inert`.  An inert rule never reduces, so a recursor
+holding one would not compute on that constructor; the check declines
+the block instead. -/
+def checkTgtRulesFire (find? : Key md → Option (ConstantInfo md)) (resolves : (Expr md) → Bool)
+    (p : (BlockShape md)) : Nat → List ((ConstantVal md) × (TargetMajor md) × List (Expr md)) →
+      m Unit
+  | _, [] => pure ()
+  | i, (cv, M, rhss) :: rest => do
+    unless (tgtStoredRules find? resolves cv (p.majorIdxAt i) (p.rulePrefixAt i) M rhss).all
+        (·.fire != .inert) do
+      throw (.notImplemented msg!"generated recursor {cv.name}: a generated recursor rule \
+        does not fire")
+    checkTgtRulesFire find? resolves p (i + 1) rest
+
 /-- **The installer's recursor stage**: the
 GENERATED recursor stage `genRecCheck` (`GenRec.lean`) at the
 constructors' environment `env`, on the stream's own recursor family
 (the raw `block`: the pins read it), the pass's classes and table, and
-the elimination guard's container bit `nested` (`blockNestedBit`).
+the elimination guard's container bit `nested` (`blockNestedBit`), then
+the guard that every generated rule, as the install stores it
+(`consBlockRecsT` at `env`), fires (`checkTgtRulesFire`).
 Returns every generated recursor with its class and its generated rules
 (`tgtRs` is the install's recursor-list format of it).  The pure
 operations run it at every index (`ShadowOps.ofOps`). -/
 def checkBlockRec (ops : CheckerOps md m) (env : (Env md)) (p : (BlockParts md)) (nested : Bool)
     (params : List (Expr md)) (tbl : List (NestCtorNf md)) (rd : (ClassRead md)) (Ms : List (TargetMajor md))
     (block : List (ConstantInfo md)) (cvTas : List (ConstantVal md)) :
-    m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) :=
-  genRecCheck (ShadowOps.ofOps ops) (mkFEnv env) p.toBlockShape nested params tbl rd Ms
+    m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) := do
+  let out ← genRecCheck (ShadowOps.ofOps ops) (mkFEnv env) p.toBlockShape nested params tbl rd Ms
     cvTas block
+  checkTgtRulesFire env.find? (·.constsResolve env) p.toBlockShape 0 out
+  pure out
 
 /-- **The checked family consed, at its majors**: each
 recursor with its rules at ITS major (`tgtStoredRules`: the major's

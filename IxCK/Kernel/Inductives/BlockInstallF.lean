@@ -229,7 +229,8 @@ def consBlockRecsBareF (p : (BlockShape md)) : Nat → List ((ConstantVal md) ×
 
 /-!
 The recursor stage has NO `F` twin here: it is written once over the
-index (`genRecCheck`, `GenRec.lean`, run by `checkBlockRec`);
+index (`genRecCheck`, `GenRec.lean`, run by `checkBlockRec` with its rule
+guard `checkTgtRulesFire`);
 `consBlockRecsBareF` is the environment
 holding the rule-less recursors its rules are inferred at.
 -/

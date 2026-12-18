@@ -777,8 +777,60 @@ theorem genRecCheck_run {fe : FEnv md} {p : (BlockShape md)} {nestedBit : Bool} 
     hminors := by simpa using hminors, hformer := hformer,
     hpre := unwrapOr_ok hpre, hcvGs := hcvGs, hrules := hout }⟩
 
+/-- **The rule guard, inverted**: every rule of every recursor, at its
+position, fires. -/
+theorem checkTgtRulesFire_ok {find? : Key md → Option (ConstantInfo md)} {resolves : (Expr md) → Bool}
+    {p : (BlockShape md)} :
+    ∀ {i : Nat} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))},
+      checkTgtRulesFire (m := CheckM md) find? resolves p i out = .ok () →
+      ∀ (j : Nat) (t : (ConstantVal md) × (TargetMajor md) × List (Expr md)), out[j]? = some t →
+        ∀ rl ∈ tgtStoredRules find? resolves t.1 (p.majorIdxAt (i + j)) (p.rulePrefixAt (i + j))
+            t.2.1 t.2.2, rl.fire ≠ .inert
+  | _, [], _, j, t, ht => nomatch ht
+  | i, (cv, M, rhss) :: rest, h, j, t, ht => by
+    unfold checkTgtRulesFire at h
+    dsimp only at h
+    split at h
+    rotate_left
+    · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
+    rename_i hall
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at ht
+      subst ht
+      intro rl hrl
+      have := List.all_eq_true.mp hall rl hrl
+      simpa using this
+    | succ j =>
+      have := checkTgtRulesFire_ok h j t (by simpa using ht)
+      simpa [Nat.add_assoc, Nat.add_comm 1 j] using this
+
+/-- **The install's recursor stage, inverted, with its guard**: the
+generated stage at `ShadowOps.fueled`, and every generated rule, as the
+install conses it at `env`, fires. -/
+theorem checkBlockRec_gen {env : (Env md)} {p : (BlockParts md)} {nested : Bool} {params : List (Expr md)}
+    {tbl : List (NestCtorNf md)} {rd : (ClassRead md)} {Ms₀ : List (TargetMajor md)}
+    {block : List (ConstantInfo md)} {cvTas : List (ConstantVal md)}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {F : Nat}
+    (h : checkBlockRec (fueledOps mode F) env p nested params tbl rd Ms₀ block cvTas
+      = .ok out) :
+    genRecCheck (ShadowOps.fueled mode F) (mkFEnv env) p.toBlockShape nested params tbl rd Ms₀
+        cvTas block = .ok out ∧
+      ∀ (j : Nat) (t : (ConstantVal md) × (TargetMajor md) × List (Expr md)), out[j]? = some t →
+        ∀ rl ∈ tgtStoredRules env.find? (·.constsResolve env) t.1
+            (p.toBlockShape.majorIdxAt j) (p.toBlockShape.rulePrefixAt j) t.2.1 t.2.2,
+          rl.fire ≠ .inert := by
+  unfold checkBlockRec at h
+  obtain ⟨out', hg, h⟩ := exceptBind_ok h
+  obtain ⟨u, hf, h⟩ := exceptBind_ok h
+  simp only [pure, Except.pure, Except.ok.injEq] at h
+  subst h
+  refine ⟨hg, fun j t ht => ?_⟩
+  have := checkTgtRulesFire_ok hf j t ht
+  simpa using this
+
 /-- **The install's recursor stage, inverted**: `checkBlockRec` at the
-fueled operations IS the generated stage at `ShadowOps.fueled`. -/
+fueled operations runs the generated stage at `ShadowOps.fueled`. -/
 theorem checkBlockRec_run {env : (Env md)} {p : (BlockParts md)} {nested : Bool} {params : List (Expr md)}
     {tbl : List (NestCtorNf md)} {rd : (ClassRead md)} {Ms₀ : List (TargetMajor md)}
     {block : List (ConstantInfo md)} {cvTas : List (ConstantVal md)}
@@ -787,7 +839,7 @@ theorem checkBlockRec_run {env : (Env md)} {p : (BlockParts md)} {nested : Bool}
       = .ok out) :
     Nonempty (GenStageRun mode F (mkFEnv env) p.toBlockShape nested params tbl rd Ms₀ cvTas
       block out) :=
-  genRecCheck_run h
+  genRecCheck_run (checkBlockRec_gen h).1
 
 /-- **The generated recursor stage with the pass's classes and walk** —
 the record every proof about the family reads: the pass's context
