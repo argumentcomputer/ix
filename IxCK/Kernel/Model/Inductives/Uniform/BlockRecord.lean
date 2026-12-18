@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Model.Inductives.Uniform.PosTeleAcc
+public import IxCK.Kernel.Model.Inductives.Uniform.PosDerivJ
 public import IxCK.Kernel.Model.Inductives.Uniform.Tower
 public import IxCK.Kernel.Model.Inductives.NativeJudge
 import IxCK.Kernel.Semantics.DeclWeaken
@@ -60,6 +60,7 @@ structure UniformCtorSpec (md : Mode) where
   /-- Opened constructor telescope at depth `ctx.hi = nP + k` (with params `0..nP-1`
   and member holes `nP..nP+k-1`). -/
   openedCur : Expr md
+  deriving Inhabited
 
 /-- Specification of one member inductive of a uniform block. -/
 structure UniformMemberSpec (md : Mode) where
@@ -75,6 +76,7 @@ structure UniformMemberSpec (md : Mode) where
   idxSort : Level
   /-- Constructors belonging to this member. -/
   ctors : List (UniformCtorSpec md)
+  deriving Inhabited
 
 /-- Specification of one recursor (member or auxiliary/nested class) of a uniform block. -/
 structure UniformRecSpec (md : Mode) where
@@ -88,6 +90,7 @@ structure UniformRecSpec (md : Mode) where
   numRecParams : Nat
   /-- Stored ι-rules. -/
   rules : List (RecRule md)
+  deriving Inhabited
 
 /-- Complete syntactic specification of a `k`-member uniform inductive block. -/
 structure UniformBlockSpec (md : Mode) where
@@ -121,11 +124,20 @@ def memberNames (spec : UniformBlockSpec md) : List (Key md) :=
 def memberNIdxs (spec : UniformBlockSpec md) : List Nat :=
   spec.members.map (·.nIdx)
 
-/-- Positivity context `PosCtx` derived from the block specification. -/
+/-- Positivity context `PosCtx` derived from the block specification (root holes only). -/
 def posCtx (spec : UniformBlockSpec md) : PosCtx md where
   names := spec.memberNames
   nP := spec.nP
   nIdxs := spec.memberNIdxs
+  sort := some spec.resSort
+
+/-- Positivity context `PosCtx` extended with flattened auxiliary container index arities. -/
+def posCtxWith (spec : UniformBlockSpec md) (auxNIdxs : List Nat) : PosCtx md where
+  names := spec.memberNames
+  nP := spec.nP
+  nIdxs := spec.memberNIdxs
+  extraArs := auxNIdxs
+  sort := some spec.resSort
 
 /-- Flattened list of `(memberIndex, ctorIndex, ctorSpec)` entries in cons order. -/
 def flatCtors (spec : UniformBlockSpec md) : List (Nat × Nat × UniformCtorSpec md) :=
@@ -142,6 +154,11 @@ def ctorInfo (nP : Nat) (c : UniformCtorSpec md) : ConstantInfo md :=
 /-- Convert a recursor spec to its `.recInfo` `ConstantInfo`. -/
 def recInfo (r : UniformRecSpec md) : ConstantInfo md :=
   .recInfo r.cv r.majorIdx r.numRecParams r.rules
+
+/-- Convert a recursor spec to its bare (rule-less) `.recInfo` `ConstantInfo`
+(for bare-recursor sibling resolution and rule checking). -/
+def recInfoBare (r : UniformRecSpec md) : ConstantInfo md :=
+  .recInfo r.cv r.majorIdx r.numRecParams []
 
 end UniformBlockSpec
 
@@ -163,6 +180,14 @@ theorem consInfos_append (env : Env md) (cs₁ cs₂ : List (ConstantInfo md)) :
   | nil => rfl
   | cons c cs₁ ih => exact ih ⟨c :: env.consts⟩
 
+/-- Cons bare (rule-less) recursors onto an arbitrary `env`. -/
+def consRecsBare (recs : List (UniformRecSpec md)) (env : Env md) : Env md :=
+  consInfos env (recs.map UniformBlockSpec.recInfoBare)
+
+/-- Cons full recursors (with rules) onto an arbitrary `env`. -/
+def consRecs (recs : List (UniformRecSpec md)) (env : Env md) : Env md :=
+  consInfos env (recs.map UniformBlockSpec.recInfo)
+
 /-- Stage 1 environment: all `k` member formers consed onto `env`. -/
 def envAfterFormers (spec : UniformBlockSpec md) (env : Env md) : Env md :=
   consInfos env (spec.members.map UniformBlockSpec.memberInfo)
@@ -172,9 +197,13 @@ def envAfterCtors (spec : UniformBlockSpec md) (env : Env md) : Env md :=
   consInfos (envAfterFormers spec env)
     (spec.flatCtors.map fun e => UniformBlockSpec.ctorInfo spec.nP e.2.2)
 
+/-- Stage 3a (bare) environment: all recursors consed with `rules := []` onto `envAfterCtors`. -/
+def envAfterRecsBare (spec : UniformBlockSpec md) (env : Env md) : Env md :=
+  consRecsBare spec.recs (envAfterCtors spec env)
+
 /-- Stage 3 environment: all recursors consed onto `envAfterCtors`. -/
 def envAfterRecs (spec : UniformBlockSpec md) (env : Env md) : Env md :=
-  consInfos (envAfterCtors spec env) (spec.recs.map UniformBlockSpec.recInfo)
+  consRecs spec.recs (envAfterCtors spec env)
 
 /-- Stage 4 environment (final): all projection tables consed onto `envAfterRecs`. -/
 def envAfterTables (spec : UniformBlockSpec md) (env : Env md) : Env md :=
@@ -189,7 +218,7 @@ def blockInfos (spec : UniformBlockSpec md) : List (ConstantInfo md) :=
 
 theorem envAfterTables_eq_consInfos (spec : UniformBlockSpec md) (env : Env md) :
     envAfterTables spec env = consInfos env (blockInfos spec) := by
-  unfold envAfterTables envAfterRecs envAfterCtors envAfterFormers blockInfos
+  unfold envAfterTables envAfterRecs consRecs envAfterCtors envAfterFormers blockInfos
   simp [consInfos_append]
 
 theorem consInfos_eq_append (env : Env md) (cs : List (ConstantInfo md)) :
@@ -290,11 +319,12 @@ structure UniformBlockRecord (J : JudgementsW md) (env : Env md)
   recs_check : ∀ r ∈ spec.recs,
     ConstantValRunJ J.toJudgements (envAfterCtors spec env)
       ⟨r.cv.name, r.cv.levelParams, r.rawType⟩ r.cv.type
-  /-- Stage 3 (recursor syntactic rule well-formedness at `envAfterCtors`). -/
+  /-- Stage 3 (recursor syntactic rule well-formedness: RHS resolves in `envAfterRecs`
+  so sibling recursors can refer to each other; nested pins resolve in `envAfterCtors`). -/
   recs_wf : ∀ r ∈ spec.recs, ∀ rl ∈ r.rules,
     (Ix.Kernel.RecRule.rhs rl).hasFvar = false ∧
     (Ix.Kernel.RecRule.rhs rl).allLevelParamsDefined r.cv.levelParams = true ∧
-    (Ix.Kernel.RecRule.rhs rl).constsResolve (envAfterCtors spec env) = true ∧
+    (Ix.Kernel.RecRule.rhs rl).constsResolve (envAfterRecs spec env) = true ∧
     (Ix.Kernel.RecRule.rhs rl).looseBVarsBounded 0 = true ∧
     ∀ lvls pins, Ix.Kernel.RecRule.fire rl = .nested lvls pins →
       r.numRecParams ≤ r.majorIdx ∧

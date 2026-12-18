@@ -156,19 +156,32 @@ theorem nativeCapsAt_map (p : InductiveShape md) (isRec : Bool) :
     nativeCapsAt (p.mapKeys f) isRec = (nativeCapsAt p isRec).mapKeys f := by
   unfold nativeCapsAt
   simp only [InductiveShape.mapKeys]
-  rcases p.ctors with _ | ⟨c, _ | _⟩ <;> rfl
+  rcases p.ctors with _ | ⟨c, _ | ⟨c₂, rest⟩⟩
+  · simp [IndCaps.mapKeys, ConstantVal.mapKeys]
+  · simp [IndCaps.mapKeys, ConstantVal.mapKeys]
+  · simp [IndCaps.mapKeys, ConstantVal.mapKeys, List.map_map, Function.comp_def]
 
 theorem nativeCapsAt_good {p : InductiveShape md} (hp : p.Good P) (isRec : Bool) :
     (nativeCapsAt p isRec).Good P := by
   unfold nativeCapsAt
+  have hT := hp.cvT.1
   have hcs := hp.ctors
-  rcases hpc : p.ctors with _ | ⟨c, _ | _⟩
-  · intro k hk; simp at hk
-  · intro k hk
-    simp only [Option.mem_def, Option.some.injEq] at hk
-    rw [← hk]
-    exact (hcs c (by rw [hpc]; exact List.mem_cons_self)).1
-  · intro k hk; simp at hk
+  rcases hpc : p.ctors with _ | ⟨c, _ | ⟨c₂, rest⟩⟩
+  · refine ⟨?_, ?_, ?_⟩
+    · intro _ hk; simp at hk
+    · intro k hk; simp only [List.mem_singleton] at hk; exact hk ▸ hT
+    · intro _ hk; simp at hk
+  · have hc1 : c.1.name.Good P := (hcs c (by rw [hpc]; exact List.mem_cons_self)).1
+    refine ⟨?_, ?_, ?_⟩
+    · intro k hk; simp only [Option.mem_def, Option.some.injEq] at hk; exact hk ▸ hc1
+    · intro k hk; simp only [List.mem_singleton] at hk; exact hk ▸ hT
+    · intro k hk; simp only [List.mem_singleton] at hk; exact hk ▸ hc1
+  · refine ⟨?_, ?_, ?_⟩
+    · intro _ hk; simp at hk
+    · intro k hk; simp only [List.mem_singleton] at hk; exact hk ▸ hT
+    · intro k hk
+      obtain ⟨c', hc', rfl⟩ := List.mem_map.mp hk
+      exact (hcs c' (hpc ▸ hc')).1
 
 theorem nativeCaps_map (p : NativeParts md) :
     nativeCaps (p.mapKeys f) = (nativeCaps p).mapKeys f :=

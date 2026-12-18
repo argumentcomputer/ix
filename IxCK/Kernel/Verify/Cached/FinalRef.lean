@@ -28,18 +28,19 @@ open Ix.Kernel.Semantics Ix.Kernel.Model
 
 universe w
 
-/-! ## Single-declaration and loop preservation into `EnvModelT` -/
+/-! ## Single-declaration and loop preservation into `EnvModelTU` -/
 
-/-- Single-declaration preservation of `EnvAgree ∧ FinalCapsMatch ∧ RecCtorsResolved ∧ PrimEnableValid ∧ EnvModelT`
-for `checkDeclTrieFinal`. -/
-theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
+/-- Single-declaration preservation of `EnvAgree ∧ FinalCapsMatch ∧ RecCtorsResolved ∧ PrimEnableValid ∧ EnvModelTU`
+for `checkDeclTrieFinal`, parameterized by the uniform block step. -/
+theorem checkDeclTrieFinal_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hrc : RecCtorsResolved env)
     (hprim : PrimEnableValid ctx.prim env)
-    (h0 : EnvModelT V .verified env)
+    (h0 : EnvModelTU V .verified env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
@@ -48,36 +49,27 @@ theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
     FinalCapsMatch ctx' env' ∧
     RecCtorsResolved env' ∧
     PrimEnableValid ctx'.prim env' ∧
-    EnvModelT V .verified env' := by
-  obtain ⟨⟨mp, hT⟩, hE⟩ := h0
-  have hwf : EnvWF env := mp.base2.wf
-  have hnop : NatOpGuardInv env := mp.toEnvFacts.nat_op_guard
+    EnvModelTU V .verified env' := by
+  obtain ⟨⟨u, hT⟩, hE⟩ := h0
+  have hwf : EnvWF env := u.mp.base2.wf
+  have hnop : NatOpGuardInv env := u.mp.toEnvFacts.nat_op_guard
   obtain ⟨htrie', hprim', hle', hag', hcaps', hrc', hpres', hstep⟩ :=
     checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps hwf hrc hnop hprim h
   rcases hstep with rfl | hrun
-  · exact ⟨htrie', hprim', hle', hag', hcaps', hrc', hprim'.symm ▸ hprim, ⟨⟨mp, hT⟩, hE⟩⟩
+  · exact ⟨htrie', hprim', hle', hag', hcaps', hrc', hprim'.symm ▸ hprim, ⟨⟨u, hT⟩, hE⟩⟩
   · have hext : EnvExt env env' :=
-      declRunJ_envExt (fun hb => basisRun_envExt hb)
-        (fun hI => by
-          rcases hI with ⟨_, _, hN⟩ | hM
-          · exact declNativeRunJ_envExt hN
-          · exact declIndRunJ_envExt hM)
-        hrun
+      declRunJ_envExt (fun hb => basisRun_envExt hb) (fun hI => hI.envExt) hrun
     have hprimNext : PrimEnableValid ctx'.prim env' :=
       hprim'.symm ▸ hprim.weaken hext hpres'.1 hpres'.2.1 hpres'.2.2
     refine ⟨htrie', hprim', hle', hag', hcaps', hrc', hprimNext, ?_⟩
-    exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
-      (axiomBits_rulesJ env) hE
-      (fun hI => by
-        rcases hI with ⟨p₀, hdp, hN⟩ | hM
-        · exact nativeStep_rulesJ mp hT hE hdp hN
-        · exact modeledStep_rulesJ mp hE hM)
-      hrun
+    exact declStep_preservesTU rulesJ_thmValue u hT (judgeSound_rulesJ_of u.mp)
+      (axiomBits_rulesJ env) hE (fun hI => hU u hT hE hI) hrun
 
-/-- Fold preservation of `EnvModelT`, `FinalEnvAgree`, and `PrimEnableValid` for
+/-- Fold preservation of `EnvModelTU`, `FinalEnvAgree`, and `PrimEnableValid` for
 `checkDeclsTrieFinalLoop`, requiring `NoLateAux` ONLY at the ending ceiling `limit'`
 (propagated backwards along `ds` via `checkDeclsTrieFinalLoop_noLateAux`). -/
-theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsTrieFinalLoop_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
       {env env' : Env md},
@@ -87,7 +79,7 @@ theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
       PrimEnableValid ctx.prim env →
-      EnvModelT V .verified env →
+      EnvModelTU V .verified env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
       ctx'.prim = ctx.prim ∧
@@ -97,7 +89,7 @@ theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
       RecCtorsResolved env' ∧
       FinalEnvAgree env' ctx' ∧
       PrimEnableValid ctx'.prim env' ∧
-      EnvModelT V .verified env'
+      EnvModelTU V .verified env'
   | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, h => by
     have ht := SilentM.ok.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
@@ -120,21 +112,22 @@ theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
       have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
       have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
       obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, hprim1, hm1⟩ :=
-        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc hprim h0 hd
+        checkDeclTrieFinal_envModelTU_of hU hinv hag hnlaLim0 hcaps hrc hprim h0 hd
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
       obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩ :=
-        checkDeclsTrieFinalLoop_envModelT hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 h
+        checkDeclsTrieFinalLoop_envModelTU_of hU hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 h
       exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩
 
 /-- Zero-rebuild compositional frontier preservation for `checkDeclsTrieFinalFromFinal`. -/
-theorem checkDeclsTrieFinalFromFinal_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsTrieFinalFromFinal_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env₀ env' : Env md} {ds : List (Declaration md)}
     (hag : EnvAgree ctx.trie limit env₀) (hnlaEnd : NoLateAux ctx.trie limit')
     (hcaps : FinalCapsMatch ctx env₀) (hrc : RecCtorsResolved env₀)
     (hprim : PrimEnableValid ctx.prim env₀)
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFinalFromFinal fuel pre ev ctx limit env₀ ds = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
@@ -144,25 +137,26 @@ theorem checkDeclsTrieFinalFromFinal_envModelT {V : Type w} [SetTheory V]
     RecCtorsResolved env' ∧
     FinalEnvAgree env' ctx' ∧
     PrimEnableValid ctx'.prim env' ∧
-    EnvModelT V .verified env' :=
-  checkDeclsTrieFinalLoop_envModelT hinv hag hnlaEnd hcaps hrc hprim h0 h
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalLoop_envModelTU_of hU hinv hag hnlaEnd hcaps hrc hprim h0 h
 
 /-! ## Compositional frontier and full-proof capstones -/
 
 /-- Compositional assumption-frontier preservation returning `(ctx', env')`:
-given any authenticated frontier `env₀` with `EnvModelT V .verified env₀`,
+given any authenticated frontier `env₀` with `EnvModelTU V .verified env₀`,
 `checkDeclsTrieFinalFromWithFinal` yields `FinalTrieInv`, `FinalEnvAgree`,
-`RecCtorsResolved`, and `EnvModelT V .verified env'`. -/
-theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
+`RecCtorsResolved`, and `EnvModelTU V .verified env'`. -/
+theorem checkDeclsTrieFinalFromWithFinal_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)} {ctx' : FinalEnv md}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx', env')) :
     FinalTrieInv ctx'.trie ∧
     FinalEnvAgree env' ctx' ∧
     RecCtorsResolved env' ∧
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsTrieFinalFromWithFinal at h
   dsimp only at h
   by_cases hrcOk : addedRecCtorsOkIdx (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length env₀.consts = true
@@ -190,18 +184,19 @@ theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
       obtain ⟨htrie', _, _, _, _, hrc', hfa', _, hm'⟩ :=
-        checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0 hrc0 (PrimEnableValid.none env₀) h0 hl
+        checkDeclsTrieFinalLoop_envModelTU_of hU hinv hag0 hnlaEnd hcaps0 hrc0 (PrimEnableValid.none env₀) h0 hl
       exact ⟨htrie'.symm ▸ hinv, hfa', hrc', hm'⟩
     · rw [if_neg hlim] at h; exact nomatch h
 
 /-- Compositional assumption-frontier preservation for `checkDeclsTrieFinalFrom`. -/
-theorem checkDeclsTrieFinalFrom_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsTrieFinalFrom_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFinalFrom fuel pre ev env₀ plannedNew ds = .ok env') :
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsTrieFinalFrom at h
   cases hl : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds with
   | error _ => simp only [hl] at h; exact nomatch h
@@ -209,10 +204,24 @@ theorem checkDeclsTrieFinalFrom_envModelT {V : Type w} [SetTheory V]
     obtain ⟨ctx', envOut⟩ := res
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    exact (checkDeclsTrieFinalFromWithFinal_envModelT h0 hl).2.2.2
+    exact (checkDeclsTrieFinalFromWithFinal_envModelTU_of hU h0 hl).2.2.2
 
 /-- Full-proof preservation for `checkDeclsTrieFinalWithFinal` from `Env.empty`. -/
-theorem checkDeclsTrieFinalWithFinal_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsTrieFinalWithFinal_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)}
+    {ctx' : FinalEnv md} {env' : Env md}
+    (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx', env')) :
+    FinalTrieInv ctx'.trie ∧
+    FinalEnvAgree env' ctx' ∧
+    RecCtorsResolved env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalFromWithFinal_envModelTU_of hU EnvModelTU.empty h
+
+/-- Full-proof preservation for `checkDeclsTrieFinalWithFinal` projected to `EnvModelT`. -/
+theorem checkDeclsTrieFinalWithFinal_envModelT_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)}
     {ctx' : FinalEnv md} {env' : Env md}
@@ -221,34 +230,37 @@ theorem checkDeclsTrieFinalWithFinal_envModelT {V : Type w} [SetTheory V]
     FinalEnvAgree env' ctx' ∧
     RecCtorsResolved env' ∧
     EnvModelT V .verified env' :=
-  checkDeclsTrieFinalFromWithFinal_envModelT EnvModelT.empty h
+  let ⟨h1, h2, h3, h4⟩ := checkDeclsTrieFinalWithFinal_envModelTU_of hU h
+  ⟨h1, h2, h3, h4.toT⟩
 
 /-- Policy-parameterized frontier preservation when `ds` carries no user-declared constants. -/
-theorem checkDeclsTrieFinalUnderFromWithFinal_envModelT_of_nil {V : Type w} [SetTheory V]
+theorem checkDeclsTrieFinalUnderFromWithFinal_envModelTU_of_nil_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)} {ctx' : FinalEnv md}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (hnil : userAxiomsOfDecls ds = [])
     (h : checkDeclsTrieFinalUnderFromWithFinal policy fuel pre ev env₀ plannedNew ds = .ok (ctx', env')) :
     FinalTrieInv ctx'.trie ∧
     FinalEnvAgree env' ctx' ∧
     RecCtorsResolved env' ∧
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsTrieFinalUnderFromWithFinal at h
   dsimp only at h
   rw [checkDeclsTrieFinalUnderLoop_of_nil policy fuel pre ev _ hnil] at h
-  exact checkDeclsTrieFinalFromWithFinal_envModelT h0 h
+  exact checkDeclsTrieFinalFromWithFinal_envModelTU_of hU h0 h
 
 /-- Policy-parameterized frontier preservation for `checkDeclsTrieFinalUnderFrom`. -/
-theorem checkDeclsTrieFinalUnderFrom_envModelT_of_nil {V : Type w} [SetTheory V]
+theorem checkDeclsTrieFinalUnderFrom_envModelTU_of_nil_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (hnil : userAxiomsOfDecls ds = [])
     (h : checkDeclsTrieFinalUnderFrom policy fuel pre ev env₀ plannedNew ds = .ok env') :
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsTrieFinalUnderFrom at h
   cases hl : checkDeclsTrieFinalUnderFromWithFinal policy fuel pre ev env₀ plannedNew ds with
   | error _ => simp only [hl] at h; exact nomatch h
@@ -256,10 +268,11 @@ theorem checkDeclsTrieFinalUnderFrom_envModelT_of_nil {V : Type w} [SetTheory V]
     obtain ⟨_, envOut⟩ := res
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    exact (checkDeclsTrieFinalUnderFromWithFinal_envModelT_of_nil h0 hnil hl).2.2.2
+    exact (checkDeclsTrieFinalUnderFromWithFinal_envModelTU_of_nil_of hU h0 hnil hl).2.2.2
 
-/-- Model existence (`EnvModelM`) for `checkDeclsTrieFinal`. -/
-theorem checkDeclsTrieFinal_sound (V : Type w) [SetTheory V]
+/-- Model existence (`EnvModelM`) for `checkDeclsTrieFinal` (parameterized by `hU`). -/
+theorem checkDeclsTrieFinal_sound_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
@@ -271,34 +284,206 @@ theorem checkDeclsTrieFinal_sound (V : Type w) [SetTheory V]
     obtain ⟨_, envOut⟩ := res
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    obtain ⟨_, _, _, ⟨⟨mp, _⟩, _⟩⟩ := checkDeclsTrieFinalWithFinal_envModelT (V := V) hl
-    exact ⟨mp⟩
+    obtain ⟨_, _, _, ⟨⟨u, _⟩, _⟩⟩ := checkDeclsTrieFinalWithFinal_envModelTU_of (V := V) hU hl
+    exact ⟨u.mp⟩
+
+/-- Public `Ix.Kernel.Model` existence for `checkDeclsTrieFinal` (parameterized by `hU`). -/
+theorem checkDeclsTrieFinal_model_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
+    Nonempty (Ix.Kernel.Model V env) := by
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound_of V hU h
+  exact ⟨Model.Model.ofEnvModelM mp⟩
+
+/-- Consistency (`False`) for `checkDeclsTrieFinal` (parameterized by `hU`). -/
+theorem checkDeclsTrieFinal_no_proof_of_False_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False := by
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound_of V hU h
+  exact fun c hc hty => no_constant_of_False mp c hc hty
+
+/-- Consistency (`Empty`) for `checkDeclsTrieFinal` (parameterized by `hU`). -/
+theorem checkDeclsTrieFinal_no_proof_of_Empty_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False := by
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound_of V hU h
+  exact fun c hc hty => no_constant_of_Empty mp c hc hty
+
+/-- Single-declaration preservation of `EnvAgree ∧ FinalCapsMatch ∧ RecCtorsResolved ∧ PrimEnableValid ∧ EnvModelTU`. -/
+theorem checkDeclTrieFinal_envModelTU {V : Type w} [SetTheory V]
+    {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx env) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
+    (h0 : EnvModelTU V .verified env)
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' env' ∧
+    FinalCapsMatch ctx' env' ∧
+    RecCtorsResolved env' ∧
+    PrimEnableValid ctx'.prim env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclTrieFinal_envModelTU_of (uniformStepOk V md) hinv hag hnla hcaps hrc hprim h0 h
+
+/-- Fold preservation of `EnvModelTU`, `FinalEnvAgree`, and `PrimEnableValid` for `checkDeclsTrieFinalLoop`. -/
+theorem checkDeclsTrieFinalLoop_envModelTU {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
+    {env env' : Env md}
+    (hinv : FinalTrieInv ctx.trie)
+    (hag : EnvAgree ctx.trie limit env)
+    (hnlaEnd : NoLateAux ctx.trie limit')
+    (hcaps : FinalCapsMatch ctx env)
+    (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
+    (h0 : EnvModelTU V .verified env)
+    (h : checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' env' ∧
+    FinalCapsMatch ctx' env' ∧
+    RecCtorsResolved env' ∧
+    FinalEnvAgree env' ctx' ∧
+    PrimEnableValid ctx'.prim env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalLoop_envModelTU_of (uniformStepOk V md) hinv hag hnlaEnd hcaps hrc hprim h0 h
+
+/-- Zero-rebuild compositional frontier preservation for `checkDeclsTrieFinalFromFinal`. -/
+theorem checkDeclsTrieFinalFromFinal_envModelTU {V : Type w} [SetTheory V]
+    {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {limit limit' : Nat} {env₀ env' : Env md} {ds : List (Declaration md)}
+    (hag : EnvAgree ctx.trie limit env₀) (hnlaEnd : NoLateAux ctx.trie limit')
+    (hcaps : FinalCapsMatch ctx env₀) (hrc : RecCtorsResolved env₀)
+    (hprim : PrimEnableValid ctx.prim env₀)
+    (h0 : EnvModelTU V .verified env₀)
+    (h : checkDeclsTrieFinalFromFinal fuel pre ev ctx limit env₀ ds = .ok (ctx', limit', env')) :
+    ctx'.trie = ctx.trie ∧
+    ctx'.prim = ctx.prim ∧
+    limit ≤ limit' ∧
+    EnvAgree ctx.trie limit' env' ∧
+    FinalCapsMatch ctx' env' ∧
+    RecCtorsResolved env' ∧
+    FinalEnvAgree env' ctx' ∧
+    PrimEnableValid ctx'.prim env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalFromFinal_envModelTU_of (uniformStepOk V md) hinv hag hnlaEnd hcaps hrc hprim h0 h
+
+/-- Compositional assumption-frontier preservation returning `(ctx', env')`. -/
+theorem checkDeclsTrieFinalFromWithFinal_envModelTU {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)} {ctx' : FinalEnv md}
+    (h0 : EnvModelTU V .verified env₀)
+    (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx', env')) :
+    FinalTrieInv ctx'.trie ∧
+    FinalEnvAgree env' ctx' ∧
+    RecCtorsResolved env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalFromWithFinal_envModelTU_of (uniformStepOk V md) h0 h
+
+/-- Compositional assumption-frontier preservation for `checkDeclsTrieFinalFrom`. -/
+theorem checkDeclsTrieFinalFrom_envModelTU {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)}
+    (h0 : EnvModelTU V .verified env₀)
+    (h : checkDeclsTrieFinalFrom fuel pre ev env₀ plannedNew ds = .ok env') :
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalFrom_envModelTU_of (uniformStepOk V md) h0 h
+
+/-- Full-proof preservation for `checkDeclsTrieFinalWithFinal` from `Env.empty` (`EnvModelTU`). -/
+theorem checkDeclsTrieFinalWithFinal_envModelTU {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)}
+    {ctx' : FinalEnv md} {env' : Env md}
+    (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx', env')) :
+    FinalTrieInv ctx'.trie ∧
+    FinalEnvAgree env' ctx' ∧
+    RecCtorsResolved env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalWithFinal_envModelTU_of (uniformStepOk V md) h
+
+/-- Full-proof preservation for `checkDeclsTrieFinalWithFinal` from `Env.empty` (`EnvModelT`). -/
+theorem checkDeclsTrieFinalWithFinal_envModelT {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)}
+    {ctx' : FinalEnv md} {env' : Env md}
+    (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx', env')) :
+    FinalTrieInv ctx'.trie ∧
+    FinalEnvAgree env' ctx' ∧
+    RecCtorsResolved env' ∧
+    EnvModelT V .verified env' :=
+  checkDeclsTrieFinalWithFinal_envModelT_of (uniformStepOk V md) h
+
+/-- Policy-parameterized frontier preservation when `ds` carries no user axioms. -/
+theorem checkDeclsTrieFinalUnderFromWithFinal_envModelTU_of_nil {V : Type w} [SetTheory V]
+    {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)} {ctx' : FinalEnv md}
+    (h0 : EnvModelTU V .verified env₀)
+    (hnil : userAxiomsOfDecls ds = [])
+    (h : checkDeclsTrieFinalUnderFromWithFinal policy fuel pre ev env₀ plannedNew ds = .ok (ctx', env')) :
+    FinalTrieInv ctx'.trie ∧
+    FinalEnvAgree env' ctx' ∧
+    RecCtorsResolved env' ∧
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalUnderFromWithFinal_envModelTU_of_nil_of (uniformStepOk V md) h0 hnil h
+
+/-- Policy-parameterized frontier preservation for `checkDeclsTrieFinalUnderFrom`. -/
+theorem checkDeclsTrieFinalUnderFrom_envModelTU_of_nil {V : Type w} [SetTheory V]
+    {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)}
+    (h0 : EnvModelTU V .verified env₀)
+    (hnil : userAxiomsOfDecls ds = [])
+    (h : checkDeclsTrieFinalUnderFrom policy fuel pre ev env₀ plannedNew ds = .ok env') :
+    EnvModelTU V .verified env' :=
+  checkDeclsTrieFinalUnderFrom_envModelTU_of_nil_of (uniformStepOk V md) h0 hnil h
+
+/-- Model existence (`EnvModelM`) for `checkDeclsTrieFinal`. -/
+theorem checkDeclsTrieFinal_sound (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
+    Nonempty (EnvModelM V .verified env) :=
+  checkDeclsTrieFinal_sound_of V (uniformStepOk V md) h
 
 /-- Public `Ix.Kernel.Model` existence for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_model (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
-    Nonempty (Ix.Kernel.Model V env) := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
-  exact ⟨Model.Model.ofEnvModelM mp⟩
+    Nonempty (Ix.Kernel.Model V env) :=
+  checkDeclsTrieFinal_model_of V (uniformStepOk V md) h
 
 /-- Consistency (`False`) for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_no_proof_of_False (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
-    ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
-  exact fun c hc hty => no_constant_of_False mp c hc hty
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False :=
+  checkDeclsTrieFinal_no_proof_of_False_of V (uniformStepOk V md) h
 
 /-- Consistency (`Empty`) for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_no_proof_of_Empty (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
-    ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
-  exact fun c hc hty => no_constant_of_Empty mp c hc hty
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False :=
+  checkDeclsTrieFinal_no_proof_of_Empty_of V (uniformStepOk V md) h
 
 end Ix.Kernel

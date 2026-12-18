@@ -997,7 +997,7 @@ theorem projLaw_of_envModelM {μ : Ix.Kernel.CheckMode} {env : Env md} (m : EnvM
   intro T i entry cvT capsT hfP hfT
   have hcl := m.base2.cval_closedL
   obtain ⟨hsn, -, hi, -, -, cvC, hfC, hlpsC, -, -⟩ := m.tower_ok (fun _ => 0) T i entry hfP
-  obtain ⟨-, -, -, ⟨cvT', capsT', hfT', hlpsT, -, -⟩, ⟨cvC', hfC', -, bsC, hresC⟩, -⟩ :=
+  obtain ⟨-, -, -, ⟨cvT', capsT', hfT', hlpsT, -⟩, ⟨cvC', hfC', -, bsC, hresC⟩, -⟩ :=
     m.base2.proj_ok.towerHead hfP
   rw [hsn, hfT] at hfT'
   obtain ⟨rfl, rfl⟩ := ConstantInfo.indInfo.inj (Option.some.inj hfT')

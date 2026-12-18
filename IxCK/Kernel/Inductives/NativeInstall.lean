@@ -95,8 +95,11 @@ def nativeCapsAt (p : InductiveShape md) (isRec : Bool) : IndCaps md :=
       unitlike := p.nIdx == 0 && c.2 == 0
       unitParams := p.nP
       ruleK := c.2 == 0 && p.isProp
-      sortZ := Level.zeronessOf p.resSort }
-  | _ => {}
+      sortZ := Level.zeronessOf p.resSort
+      all := [p.cvT.name]
+      nparams := p.nP
+      ctors := [c.1.name] }
+  | cs => { all := [p.cvT.name], nparams := p.nP, ctors := cs.map (·.1.name) }
 
 /-- Official's `is_rec` off the classified kinds: some field is
 recursive or reflexive. -/

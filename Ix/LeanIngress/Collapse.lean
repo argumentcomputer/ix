@@ -242,7 +242,9 @@ def RecRule.substKeys (ρ : FiberMap) (r : Ix.Kernel.RecRule .source) : Ix.Kerne
            rhs := Expr.substKeys ρ r.rhs }
 
 def IndCaps.substKeys (ρ : FiberMap) (c : Ix.Kernel.IndCaps .source) : Ix.Kernel.IndCaps .source :=
-  { c with etaCtor := c.etaCtor.map (Key.subst ρ) }
+  { c with etaCtor := c.etaCtor.map (Key.subst ρ),
+           all := c.all.map (Key.subst ρ),
+           ctors := c.ctors.map (Key.subst ρ) }
 
 def ProjTable.substKeys (ρ : FiberMap) (t : Ix.Kernel.ProjTable .source) : Ix.Kernel.ProjTable .source :=
   { t with structName := Key.subst ρ t.structName, ctor := Key.subst ρ t.ctor,
@@ -1141,7 +1143,7 @@ def ConstantInfo.parts : Ix.Kernel.ConstantInfo .source →
   | .axiomInfo v => ([v.name], [v.type])
   | .defnInfo v e _ => ([v.name], [v.type, e])
   | .thmInfo v e => ([v.name], [v.type, e])
-  | .indInfo v caps => (v.name :: caps.etaCtor.toList, [v.type])
+  | .indInfo v caps => (v.name :: caps.etaCtor.toList ++ caps.all ++ caps.ctors, [v.type])
   | .ctorInfo v _ _ => ([v.name], [v.type])
   | .recInfo v _ _ rules =>
     (v.name :: rules.map (·.ctor), v.type :: rules.flatMap fun r => r.rhs :: match r.fire with

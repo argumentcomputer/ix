@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.Uniform.BlockRecord
+public import IxCK.Kernel.Model.Inductives.Uniform.PosTeleAcc
 public import IxCK.Kernel.Model.Inductives.Uniform.RecLeaf
 public import IxCK.Kernel.Model.Inductives.Uniform.Recursor
 public import IxCK.Kernel.Model.Inductives.Uniform.SubstAV
@@ -8,8 +9,10 @@ public import IxCK.Kernel.Model.Inductives.TowerCons
 public import IxCK.Kernel.Model.Inductives.DeclRecTwin
 public import IxCK.Kernel.Model.Inductives.SumIntro
 public import IxCK.Kernel.Model.Inductives.FixLeafOk
+public import IxCK.Kernel.Model.Swap
 public import IxCK.Kernel.Model.ThmVal
 public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Semantics.DenoteClosed
 
 @[expose] public section
@@ -353,25 +356,41 @@ theorem acvalWithList_ne (base : Key md → (LevelParam → Nat) → AnnotTerm) 
       acvalWithList_ne (acvalWith base k A) rest (fun p hp => hne p (.tail _ hp)),
       acvalWith_ne (hne (k, A) (.head _)).symm]
 
-/-- Transport `EnvModelU` across a single fresh cons step `c₀` whose crossing
-condition holds on every stored inductive type in `env`. -/
+/-- Transport `EnvModelUEx` across a single fresh cons step `c₀` whose crossing
+condition holds on `env`. -/
+def transportEnvModelUEx_cons {env : Env md} {ex ex' : List (Key md)}
+    (u : EnvModelUEx V μ env ex)
+    {c₀ : ConstantInfo md} {A : (LevelParam → Nat) → AnnotTerm}
+    (mp' : EnvModelM V μ ⟨c₀ :: env.consts⟩)
+    (hfresh : env.find? c₀.name = none)
+    (hcross : ConsCrossEnv env c₀)
+    (hac : mp'.base2.acval = acvalWith u.mp.base2.acval c₀.name A)
+    (hex : ∀ n ∈ ex, n ∈ ex')
+    (hni : ∀ cv caps, c₀ = .indInfo cv caps → c₀.name = Ix.Kernel.quotName ∨ c₀.name ∈ ex')
+    (hex' : ∀ n ∈ ex', n ∈ ex ∨ n = c₀.name)
+    (hhead : ∀ D ∈ u.lfpBlocks, ∀ c, c < D.k → uCtorEntry (D.member c) c₀ = none) :
+    EnvModelUEx V μ ⟨c₀ :: env.consts⟩ ex' :=
+  u.transportCons mp' hfresh hcross hac hex hni hex' hhead
+
+/-- Transport `EnvModelU` across a single fresh non-inductive, non-constructor cons step `c₀`
+(`.recInfo` or `.projInfo`) whose crossing condition holds on `env`. -/
 def transportEnvModelU_cons {env : Env md} (u : EnvModelU V μ env)
     {c₀ : ConstantInfo md} {A : (LevelParam → Nat) → AnnotTerm}
     (mp' : EnvModelM V μ ⟨c₀ :: env.consts⟩)
     (hfresh : env.find? c₀.name = none)
     (hcross : ConsCrossEnv env c₀)
-    (hac : mp'.base2.acval = acvalWith u.mp.base2.acval c₀.name A) :
+    (hac : mp'.base2.acval = acvalWith u.mp.base2.acval c₀.name A)
+    (hni : ∀ cv caps, c₀ ≠ .indInfo cv caps := by intro _ _ h; exact nomatch h)
+    (hnc : ∀ cv nP nF, c₀ ≠ .ctorInfo cv nP nF := by intro _ _ _ h; exact nomatch h) :
     EnvModelU V μ ⟨c₀ :: env.consts⟩ :=
-  u.transport mp'
-    (fun _ _ hf _ => Ix.Kernel.Env.find?_cons_of_fresh hfresh hf)
-    (fun n ci hf _ => by
-      have hne : n ≠ c₀.name := fun heq => by subst heq; rw [hf] at hfresh; exact nomatch hfresh
-      rw [hac, acvalWith_ne hne])
-    (fun _ cv _ hf ψ _ hta => by
-      rw [hac]
-      exact denoteMeta_cons_mono hfresh (hcross.typeOf hf) ψ 0
-        (constsBound_of_constsResolve _ (u.mp.base2.wf _ (Ix.Kernel.Semantics.Env.find?_mem hf)).2.2.1)
-        hta)
+  transportEnvModelUEx_cons u mp' hfresh hcross hac
+    (fun _ h => nomatch h)
+    (fun cv caps h => absurd h (hni cv caps))
+    (fun _ h => nomatch h)
+    (fun _ _ _ _ => by
+      cases c₀ with
+      | ctorInfo cv nP nF => exact absurd rfl (hnc cv nP nF)
+      | _ => rfl)
 
 /-- Monotonicity of `recRuleKOf` under fresh lookups. -/
 theorem recRuleKOf_mono {f g : Key md → Option (ConstantInfo md)}
@@ -568,8 +587,9 @@ theorem consHead_of_rec {env : Env md} {cvR : ConstantVal md} {mI rP : Nat}
     obtain ⟨rfl, rfl, rfl, rfl⟩ := ConstantInfo.recInfo.inj heq
     exact hctors
 
-/-- Single member-cons step (`.indInfo` or `.ctorInfo`) advancing `EnvModelU` + `ModelExt`. -/
-theorem stepUniformMember {env : Env md} (u : EnvModelU V μ env)
+/-- Single member-cons step (`.indInfo` or `.ctorInfo`) advancing `EnvModelUEx` + `ModelExt`. -/
+theorem stepUniformMemberEx {env : Env md} {ex ex' : List (Key md)}
+    (u : EnvModelUEx V μ env ex)
     {c₀ : ConstantInfo md} {A : (LevelParam → Nat) → AnnotTerm}
     (hfresh : env.find? c₀.name = none)
     (hnres : Ix.Kernel.reservedBasisNames.contains c₀.name = false)
@@ -586,8 +606,12 @@ theorem stepUniformMember {env : Env md} (u : EnvModelU V μ env)
         (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
         (∀ ρ : Nat → V, interp V ρ (A ψ) ∈ˢ interp V ρ ta))
     (hcaps : ∀ m₂ : EnvModel V ⟨c₀ :: env.consts⟩,
-      m₂.acval = acvalWith u.mp.base2.acval c₀.name A → CapsOk m₂) :
-    ∃ u' : EnvModelU V μ ⟨c₀ :: env.consts⟩,
+      m₂.acval = acvalWith u.mp.base2.acval c₀.name A → CapsOk m₂)
+    (hex : ∀ n ∈ ex, n ∈ ex')
+    (hni : ∀ cv caps, c₀ = .indInfo cv caps → c₀.name = Ix.Kernel.quotName ∨ c₀.name ∈ ex')
+    (hex' : ∀ n ∈ ex', n ∈ ex ∨ n = c₀.name)
+    (hhead : ∀ D ∈ u.lfpBlocks, ∀ c, c < D.k → uCtorEntry (D.member c) c₀ = none) :
+    ∃ u' : EnvModelUEx V μ ⟨c₀ :: env.consts⟩ ex',
       u'.mp.base2.acval = acvalWith u.mp.base2.acval c₀.name A ∧
       ModelExt u.mp u'.mp ∧
       u'.lfpBlocks = u.lfpBlocks := by
@@ -611,7 +635,8 @@ theorem stepUniformMember {env : Env md} (u : EnvModelU V μ env)
     ModelExt.plain ModelExt.refl hac' hfresh
       (fun _ h => by rcases hknd with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact nomatch h)
       (fun _ _ h => by rcases hknd with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact nomatch h)
-  exact ⟨transportEnvModelU_cons u mp' hfresh hh.projTower hac', hac', hext, rfl⟩
+  exact ⟨transportEnvModelUEx_cons u mp' hfresh hh.projTower hac' hex hni hex' hhead,
+    hac', hext, rfl⟩
 
 /-- Single recursor-cons step (`.recInfo`) advancing `EnvModelU` + `ModelExt`,
 with `CapsOk` discharged automatically by `capsOk_cons_rec_nonproj` and prefix
@@ -699,12 +724,38 @@ theorem stepUniformTable {env : Env md} (u : EnvModelU V μ env)
       (fun _ _ h => nomatch h) hac'
   exact ⟨transportEnvModelU_cons u mp' hfresh hcross hac', hac', hext, rfl⟩
 
+/-- Single tower-table cons step (`.projInfo tbl`) advancing `EnvModelU` without
+requiring theorem-value projection checks (`ThmValOk`-free host fold variant). -/
+theorem stepUniformTableNoExt {env : Env md} (u : EnvModelU V μ env)
+    {tbl : ProjTable md}
+    (hfresh : env.find? (ConstantInfo.projInfo tbl).name = none)
+    (hnres : Ix.Kernel.reservedBasisNames.contains (ConstantInfo.projInfo tbl).name = false)
+    (hwf : Ix.Kernel.EnvWF ⟨.projInfo tbl :: env.consts⟩)
+    (hnp : ∀ i, NoProjEnv env tbl.structName i)
+    (hhead : ∀ i, i < tbl.numFields →
+      Ix.Kernel.TowerHead ⟨.projInfo tbl :: env.consts⟩ (tbl.entry i))
+    (hlaw : ∀ m₂ : EnvModel V ⟨.projInfo tbl :: env.consts⟩,
+      m₂.acval = acvalWith u.mp.base2.acval
+        (ConstantInfo.projInfo tbl).name (fun _ => .sort 0) →
+      ∀ (φ : LevelParam → Nat) (i : Nat), i < tbl.numFields →
+        TowerEntryLaw m₂ φ tbl.structName i (tbl.entry i)) :
+    ∃ u' : EnvModelU V μ ⟨.projInfo tbl :: env.consts⟩,
+      u'.mp.base2.acval = acvalWith u.mp.base2.acval
+        (ConstantInfo.projInfo tbl).name (fun _ => .sort 0) ∧
+      u'.lfpBlocks = u.lfpBlocks := by
+  obtain ⟨mp', hac'⟩ := declStep_preserves_of_tower_cons u.mp hfresh hnres hwf hnp hhead hlaw
+  have hcross : ConsCrossEnv env (.projInfo tbl) := fun tbl' heq => by
+    obtain rfl := ConstantInfo.projInfo.inj heq
+    exact hnp
+  exact ⟨transportEnvModelU_cons u mp' hfresh hcross hac', hac', rfl⟩
+
 /-! ### Stage folds across arbitrary lists of formers, constructors, recursors, and tables -/
 
-/-- **Stage 1 (`stageUniformFormers`)**: folds `stepUniformMember` + `capsOk_cons_uniform`
-across any list of member formers, advancing `EnvModelU` and chaining `ModelExt`. -/
-theorem stageUniformFormers :
-    ∀ {env : Env md} (u : EnvModelU V μ env)
+/-- **Stage 1 (`stageUniformFormersEx`)**: folds `stepUniformMemberEx` + `capsOk_cons_uniform`
+across any list of member formers, advancing `EnvModelUEx` (adding the member names to the
+pending-exemption list `ex`) and chaining `ModelExt`. -/
+theorem stageUniformFormersEx :
+    ∀ {env : Env md} {ex : List (Key md)} (u : EnvModelUEx V μ env ex)
       (inBlock : Key md → Prop)
       (members : List (UniformMemberSpec md))
       (leaves : UniformMemberSpec md → (LevelParam → Nat) → AnnotTerm),
@@ -746,13 +797,14 @@ theorem stageUniformFormers :
             (⟨.indInfo mem.cv mem.caps :: env₁.consts⟩ : Env md).find? T = some (.indInfo cvT caps) →
             Ix.Kernel.reservedBasisNames.contains T = false →
             CapsLawsAt m₂ T cvT caps)) →
-      ∃ u₁ : EnvModelU V μ (consInfos env (members.map UniformBlockSpec.memberInfo)),
+      ∃ u₁ : EnvModelUEx V μ (consInfos env (members.map UniformBlockSpec.memberInfo))
+          ((members.map fun mem => mem.cv.name).reverse ++ ex),
         u₁.mp.base2.acval =
           acvalWithList u.mp.base2.acval (members.map fun m' => (m'.cv.name, leaves m')) ∧
         ModelExt u.mp u₁.mp ∧
         u₁.lfpBlocks = u.lfpBlocks
-  | _, u, _, [], _, _, _, _, _, _, _, _, _, _ => ⟨u, rfl, ModelExt.refl, rfl⟩
-  | env, u, inBlock, mem :: rest, leaves, hin, hfr, hnd, hnres, hps, hother, hwfM, hleaf, hstep => by
+  | _, _, u, _, [], _, _, _, _, _, _, _, _, _, _ => ⟨u, rfl, ModelExt.refl, rfl⟩
+  | env, ex, u, inBlock, mem :: rest, leaves, hin, hfr, hnd, hnres, hps, hother, hwfM, hleaf, hstep => by
     simp only [List.map_cons, List.nodup_cons] at hnd
     have hfr0 : env.find? mem.cv.name = none := hfr mem (.head _)
     obtain ⟨hfv, hlps, hres, hlb, hcapsWF⟩ := hwfM mem (.head _)
@@ -768,26 +820,33 @@ theorem stageUniformFormers :
       fun m₂ hm₂ => capsOk_cons_uniform u.mp (c₀ := .indInfo mem.cv mem.caps) (A := leaves mem)
         (inBlock := inBlock) hfr0 (fun _ h => nomatch h) (hps mem (.head _))
         (Or.inl ⟨mem.cv, mem.caps, rfl, hin mem (.head _)⟩) hother m₂ hm₂ (hbl0 m₂ hm₂)
-    obtain ⟨u0, hac0, hext0, hlfp0⟩ := stepUniformMember u
+    obtain ⟨u0, hac0, hext0, hlfp0⟩ := stepUniformMemberEx (ex' := mem.cv.name :: ex) u
       (c₀ := .indInfo mem.cv mem.caps) (A := leaves mem)
       hfr0 (hnres mem (.head _)) (Or.inl ⟨mem.cv, mem.caps, rfl⟩)
       hwf0 hvcl hpar hwdV hty0 hcaps0
-    obtain ⟨u1, hac1, hext1, hlfp1⟩ := stageUniformFormers u0 inBlock rest leaves
+      (fun _ hn => List.mem_cons_of_mem _ hn)
+      (fun _ _ _ => Or.inr List.mem_cons_self)
+      (fun _ hn => (List.mem_cons.mp hn).elim Or.inr Or.inl)
+      (fun _ _ _ _ => rfl)
+    obtain ⟨u1, hac1, hext1, hlfp1⟩ := stageUniformFormersEx u0 inBlock rest leaves
       (fun m' hm' => hin m' (.tail _ hm'))
       (fun m' hm' => by
-        rw [Ix.Kernel.Env.find?_cons, if_neg (fun heq => hnd.1 (by
-          change mem.cv.name = m'.cv.name at heq
-          rw [heq]; exact List.mem_map_of_mem hm'))]
-        exact hfr m' (.tail _ hm'))
+        rw [Ix.Kernel.Env.find?_cons]
+        split
+        · next heq =>
+          exact absurd (by change mem.cv.name = m'.cv.name at heq; rw [heq]; exact List.mem_map_of_mem hm') hnd.1
+        · exact hfr m' (.tail _ hm'))
       hnd.2
       (fun m' hm' => hnres m' (.tail _ hm'))
       (fun m' hm' => hps m' (.tail _ hm'))
       (fun T' cvT' caps' hf hnb hres' heta => by
         have hne : (ConstantInfo.indInfo mem.cv mem.caps).name ≠ T' :=
           fun heq => hnb (heq ▸ hin mem (.head _))
-        rw [Ix.Kernel.Env.find?_cons, if_neg hne] at hf
-        obtain ⟨C, cvC', hC, hfC⟩ := hother T' cvT' caps' hf hnb hres' heta
-        exact ⟨C, cvC', hC, Ix.Kernel.Env.find?_cons_of_fresh hfr0 hfC⟩)
+        rw [Ix.Kernel.Env.find?_cons] at hf
+        split at hf
+        · next heq => exact absurd heq hne
+        · obtain ⟨C, cvC', hC, hfC⟩ := hother T' cvT' caps' hf hnb hres' heta
+          exact ⟨C, cvC', hC, Ix.Kernel.Env.find?_cons_of_fresh hfr0 hfC⟩)
       (fun m' hm' => by
         obtain ⟨a, b, c, d, e⟩ := hwfM m' (.tail _ hm')
         exact ⟨a, b, Ix.Kernel.Expr.constsResolve_mono c, d, e⟩)
@@ -796,14 +855,27 @@ theorem stageUniformFormers :
         have h := hstep (mem :: pre) m' suf (by rw [heq]; rfl)
         dsimp only [List.map_cons, UniformBlockSpec.memberInfo, consInfos, acvalWithList] at h
         rwa [hac0])
-    refine ⟨u1, ?_, hext0.trans hext1, hlfp1.trans hlfp0⟩
-    rw [hac1, hac0]; rfl
+    have hexEq : (rest.map fun mem => mem.cv.name).reverse ++ mem.cv.name :: ex =
+        ((mem :: rest).map fun mem => mem.cv.name).reverse ++ ex := by
+      simp [List.reverse_cons, List.append_assoc]
+    have castEx : ∀ {ex₁ ex₂ : List (Key md)} (h : ex₁ = ex₂)
+        (u' : EnvModelUEx V μ (consInfos env ((mem :: rest).map UniformBlockSpec.memberInfo)) ex₁),
+        (h ▸ u' : EnvModelUEx V μ _ ex₂).mp = u'.mp ∧
+        (h ▸ u' : EnvModelUEx V μ _ ex₂).lfpBlocks = u'.lfpBlocks := by
+      intro ex₁ ex₂ h u'
+      cases h
+      exact ⟨rfl, rfl⟩
+    have ⟨hmpC, hlfpC⟩ := castEx hexEq u1
+    refine ⟨hexEq ▸ u1, ?_, ?_, ?_⟩
+    · rw [hmpC, hac1, hac0]; rfl
+    · rw [hmpC]; exact hext0.trans hext1
+    · rw [hlfpC]; exact hlfp1.trans hlfp0
 
-/-- **Stage 2 (`stageUniformCtorsLoop`)**: folds `stepUniformMember` + `capsOk_cons_uniform`
-across all block constructors (`envAfterFormers → envAfterCtors`), preserving `EnvModelU`
-and chaining `ModelExt`. -/
-theorem stageUniformCtorsLoop :
-    ∀ {env : Env md} (u : EnvModelU V μ env)
+/-- **Stage 2 (`stageUniformCtorsLoopEx`)**: folds `stepUniformMemberEx` + `capsOk_cons_uniform`
+across all block constructors (`envAfterFormers → envAfterCtors`), preserving `EnvModelUEx`
+at the same pending-exemption list `ex` and chaining `ModelExt`. -/
+theorem stageUniformCtorsLoopEx :
+    ∀ {env : Env md} {ex : List (Key md)} (u : EnvModelUEx V μ env ex)
       (inBlock : Key md → Prop)
       (ctors : List (Nat × Nat × UniformCtorSpec md))
       (nP : Nat)
@@ -812,6 +884,8 @@ theorem stageUniformCtorsLoop :
       ((ctors.map fun e => e.2.2.cv.name).Nodup) →
       (∀ e ∈ ctors, Ix.Kernel.reservedBasisNames.contains e.2.2.cv.name = false) →
       (∀ e ∈ ctors, e.2.2.cv.name.isProjFnShape = false) →
+      (∀ e ∈ ctors, ∀ T : Key md, T ∉ ex →
+        uCtorEntry T (UniformBlockSpec.ctorInfo nP e.2.2) = none) →
       (∀ (T' : Key md) (cvT' : ConstantVal md) (caps' : IndCaps md),
         env.find? T' = some (.indInfo cvT' caps') → ¬ inBlock T' →
         Ix.Kernel.reservedBasisNames.contains T' = false →
@@ -844,13 +918,13 @@ theorem stageUniformCtorsLoop :
             (⟨.ctorInfo e.2.2.cv nP e.2.2.nF :: env₁.consts⟩ : Env md).find? T = some (.indInfo cvT caps) →
             Ix.Kernel.reservedBasisNames.contains T = false →
             CapsLawsAt m₂ T cvT caps)) →
-      ∃ u₂ : EnvModelU V μ (consInfos env (ctors.map fun e => UniformBlockSpec.ctorInfo nP e.2.2)),
+      ∃ u₂ : EnvModelUEx V μ (consInfos env (ctors.map fun e => UniformBlockSpec.ctorInfo nP e.2.2)) ex,
         u₂.mp.base2.acval =
           acvalWithList u.mp.base2.acval (ctors.map fun e => (e.2.2.cv.name, leaves e)) ∧
         ModelExt u.mp u₂.mp ∧
         u₂.lfpBlocks = u.lfpBlocks
-  | _, u, _, [], _, _, _, _, _, _, _, _, _, _ => ⟨u, rfl, ModelExt.refl, rfl⟩
-  | env, u, inBlock, e :: rest, nP, leaves, hfr, hnd, hnres, hps, hother, hwfC, hleaf, hstep => by
+  | _, _, u, _, [], _, _, _, _, _, _, _, _, _, _, _ => ⟨u, rfl, ModelExt.refl, rfl⟩
+  | env, ex, u, inBlock, e :: rest, nP, leaves, hfr, hnd, hnres, hps, hhead, hother, hwfC, hleaf, hstep => by
     simp only [List.map_cons, List.nodup_cons] at hnd
     have hfr0 : env.find? e.2.2.cv.name = none := hfr e (.head _)
     obtain ⟨hfv, hlps, hres, hlb⟩ := hwfC e (.head _)
@@ -867,19 +941,25 @@ theorem stageUniformCtorsLoop :
       fun m₂ hm₂ => capsOk_cons_uniform u.mp (c₀ := .ctorInfo e.2.2.cv nP e.2.2.nF) (A := leaves e)
         (inBlock := inBlock) hfr0 (fun _ h => nomatch h) (hps e (.head _))
         (Or.inr fun _ _ h => nomatch h) hother m₂ hm₂ (hbl0 m₂ hm₂)
-    obtain ⟨u0, hac0, hext0, hlfp0⟩ := stepUniformMember u
+    obtain ⟨u0, hac0, hext0, hlfp0⟩ := stepUniformMemberEx (ex' := ex) u
       (c₀ := .ctorInfo e.2.2.cv nP e.2.2.nF) (A := leaves e)
       hfr0 (hnres e (.head _)) (Or.inr ⟨e.2.2.cv, nP, e.2.2.nF, rfl⟩)
       hwf0 hvcl hpar hwdV hty0 hcaps0
-    obtain ⟨u1, hac1, hext1, hlfp1⟩ := stageUniformCtorsLoop u0 inBlock rest nP leaves
+      (fun _ hn => hn)
+      (fun _ _ h => nomatch h)
+      (fun _ hn => Or.inl hn)
+      (fun D hD c hc => hhead e (.head _) (D.member c) (u.lfpCover.fresh D hD c hc))
+    obtain ⟨u1, hac1, hext1, hlfp1⟩ := stageUniformCtorsLoopEx u0 inBlock rest nP leaves
       (fun e' he' => by
-        rw [Ix.Kernel.Env.find?_cons, if_neg (fun heq => hnd.1 (by
-          change e.2.2.cv.name = e'.2.2.cv.name at heq
-          rw [heq]; exact List.mem_map_of_mem he'))]
-        exact hfr e' (.tail _ he'))
+        rw [Ix.Kernel.Env.find?_cons]
+        split
+        · next heq =>
+          exact absurd (by change e.2.2.cv.name = e'.2.2.cv.name at heq; rw [heq]; exact List.mem_map_of_mem he') hnd.1
+        · exact hfr e' (.tail _ he'))
       hnd.2
       (fun e' he' => hnres e' (.tail _ he'))
       (fun e' he' => hps e' (.tail _ he'))
+      (fun e' he' => hhead e' (.tail _ he'))
       (fun T' cvT' caps' hf hnb hres' heta => by
         rw [Ix.Kernel.Env.find?_cons] at hf
         split at hf
@@ -1018,6 +1098,304 @@ theorem stageUniformRecs :
     refine ⟨u1, ?_, hext0.trans hext1, hbl1.trans hbl0⟩
     rw [hac1, hac0]; rfl
 
+private theorem swapShList_consInfos_recs :
+    ∀ (recs : List (UniformRecSpec md)) (env₀ env₃ : Env md),
+      Ix.Kernel.SwapShList env₀.consts env₃.consts →
+      Ix.Kernel.SwapShList
+        (consInfos env₀ (recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })).consts
+        (consInfos env₃ (recs.map UniformBlockSpec.recInfo)).consts
+  | [], _, _, hsw => hsw
+  | r :: rest, env₀, env₃, hsw =>
+    swapShList_consInfos_recs rest
+      ⟨UniformBlockSpec.recInfo { r with rules := [] } :: env₀.consts⟩
+      ⟨UniformBlockSpec.recInfo r :: env₃.consts⟩
+      (Ix.Kernel.SwapShList.cons (Or.inr ⟨r.cv, r.majorIdx, r.numRecParams, r.rules, rfl, rfl⟩) hsw)
+
+private theorem find?_consInfos_not_mem {env : Env md} :
+    ∀ {cs : List (ConstantInfo md)} {n : Key md},
+      (∀ c ∈ cs, c.name ≠ n) → (consInfos env cs).find? n = env.find? n
+  | [], _, _ => rfl
+  | c :: rest, n, hne => by
+    simp only [consInfos]
+    rw [find?_consInfos_not_mem (fun c' hc' => hne c' (.tail _ hc')), Ix.Kernel.Env.find?_cons]
+    split
+    · next heq => exact absurd heq (hne c (.head _))
+    · rfl
+
+private theorem find?_consInfos_mem_of_nodup {env : Env md} :
+    ∀ {cs : List (ConstantInfo md)} {c : ConstantInfo md},
+      (cs.map ConstantInfo.name).Nodup → c ∈ cs → (consInfos env cs).find? c.name = some c
+  | [], _, _, hc => nomatch hc
+  | c₀ :: rest, c, hnd, hc => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [consInfos]
+    rcases List.mem_cons.mp hc with rfl | hrest
+    · rw [find?_consInfos_not_mem (fun c' hc' heq => hnd.1 (by rw [← heq]; exact List.mem_map_of_mem hc')),
+        Ix.Kernel.Env.find?_cons_self]
+    · exact find?_consInfos_mem_of_nodup hnd.2 hrest
+
+/-- **Stage 3a (`stageUniformRecsBare`)**: provisions every recursor in `recs` with empty rule
+lists (`rules := []`), keeping `leaves : UniformRecSpec md → ...` untouched. -/
+theorem stageUniformRecsBare :
+    ∀ {env : Env md} (u : EnvModelU V μ env)
+      (recs : List (UniformRecSpec md))
+      (leaves : UniformRecSpec md → (LevelParam → Nat) → AnnotTerm),
+      (∀ r ∈ recs, env.find? r.cv.name = none) →
+      ((recs.map fun r => r.cv.name).Nodup) →
+      (∀ r ∈ recs, Ix.Kernel.reservedBasisNames.contains r.cv.name = false) →
+      (∀ r ∈ recs, r.cv.name.isProjFnShape = false) →
+      (∀ r ∈ recs,
+        r.cv.type.hasFvar = false ∧
+        r.cv.type.allLevelParamsDefined r.cv.levelParams = true ∧
+        r.cv.type.constsResolve env = true ∧
+        r.cv.type.looseBVarsBounded 0 = true) →
+      (∀ r ∈ recs,
+        (∀ ψ, Term.Closed (leaves r ψ).erase) ∧
+        (∀ ψ₁ ψ₂, (∀ p ∈ r.cv.levelParams, ψ₁ p = ψ₂ p) → leaves r ψ₁ = leaves r ψ₂) ∧
+        (∀ ψ ρ, WellDenotedV V ρ (leaves r ψ))) →
+      (∀ (pre : List (UniformRecSpec md)) (r : UniformRecSpec md)
+        (suf : List (UniformRecSpec md)),
+        recs = pre ++ r :: suf →
+        let env₁ := consInfos env (pre.map fun r' => UniformBlockSpec.recInfo { r' with rules := [] })
+        let ac₁ := acvalWithList u.mp.base2.acval (pre.map fun r' => (r'.cv.name, leaves r'))
+        ∀ ψ, ∃ ta,
+          denoteMeta (acvalWith ac₁ r.cv.name (leaves r))
+            ⟨.recInfo r.cv r.majorIdx r.numRecParams [] :: env₁.consts⟩ ψ 0 r.cv.type = some ta ∧
+          (∀ ρ, WellDenotedV V ρ ta) ∧
+          (∀ ρ, interp V ρ (leaves r ψ) ∈ˢ interp V ρ ta)) →
+      ∃ uBare : EnvModelU V μ
+          (consInfos env (recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })),
+        uBare.mp.base2.acval =
+          acvalWithList u.mp.base2.acval (recs.map fun r' => (r'.cv.name, leaves r')) ∧
+        ModelExt u.mp uBare.mp ∧
+        uBare.lfpBlocks = u.lfpBlocks
+  | _, u, [], _, _, _, _, _, _, _, _ => ⟨u, rfl, ModelExt.refl, rfl⟩
+  | env, u, r :: rest, leaves, hfr, hnd, hnres, hpshape, hwfR, hleaf, hstep => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    have hfr0 : env.find? r.cv.name = none := hfr r (.head _)
+    obtain ⟨hfv, hlps, hres, hlb⟩ := hwfR r (.head _)
+    have hwf0 : Ix.Kernel.EnvWF ⟨.recInfo r.cv r.majorIdx r.numRecParams [] :: env.consts⟩ :=
+      Ix.Kernel.EnvWF.cons u.mp.base2.wf
+        (Ix.Kernel.structConstWF hfv hlps (Ix.Kernel.Expr.constsResolve_mono hres) hlb
+          (fun _ _ _ h => nomatch h)
+          (fun _ _ _ _ heq rl hrl => by
+            obtain ⟨_, _, _, rfl⟩ := ConstantInfo.recInfo.inj heq
+            exact nomatch hrl)
+          (fun _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))
+          (fun _ _ h => nomatch h))
+    obtain ⟨hvcl, hpar, hwdV⟩ := hleaf r (.head _)
+    have hty0 := hstep [] r rest rfl
+    obtain ⟨u0, hac0, hext0, hbl0⟩ := stepUniformRec u
+      (cvR := r.cv) (mI := r.majorIdx) (rP := r.numRecParams) (rules := [])
+      (A := leaves r) hfr0 (hnres r (.head _)) (hpshape r (.head _))
+      hwf0 (fun _ h => nomatch h) hvcl hpar hwdV hty0
+      (fun _ _ _ _ h => nomatch h)
+    obtain ⟨u1, hac1, hext1, hbl1⟩ := stageUniformRecsBare u0 rest leaves
+      (fun r' hr' => by
+        rw [Ix.Kernel.Env.find?_cons]
+        split
+        · next heq =>
+          exact absurd (by change r.cv.name = r'.cv.name at heq; rw [heq]; exact List.mem_map_of_mem hr') hnd.1
+        · exact hfr r' (.tail _ hr'))
+      hnd.2
+      (fun r' hr' => hnres r' (.tail _ hr'))
+      (fun r' hr' => hpshape r' (.tail _ hr'))
+      (fun r' hr' => by
+        obtain ⟨a, b, c, d⟩ := hwfR r' (.tail _ hr')
+        exact ⟨a, b, Ix.Kernel.Expr.constsResolve_mono c, d⟩)
+      (fun r' hr' => hleaf r' (.tail _ hr'))
+      (fun pre r' suf heq => by
+        have h := hstep (r :: pre) r' suf (by rw [heq]; rfl)
+        dsimp only [List.map_cons, UniformBlockSpec.recInfo, consInfos, acvalWithList] at h
+        rwa [hac0])
+    refine ⟨u1, ?_, hext0.trans hext1, hbl1.trans hbl0⟩
+    rw [hac1, hac0]; rfl
+
+/-- **Stage 3 atomic bare-provision + rule-list swap (`stageUniformRecsBareSwap`)**:
+provisions all block recursors with `rules := []` first (`envBare`), then attaches all rule
+lists simultaneously via `swapEnvFacts` + `EnvModelM.swapP` + `ModelExt.swap` +
+`EnvModelUEx.transportSwap`. Supports mutual and nested recursor RHSs referencing sibling
+recursor names in the same block, and handles `recs = []` trivially. -/
+theorem stageUniformRecsBareSwap {env : Env md} (u : EnvModelU V μ env)
+    (recs : List (UniformRecSpec md))
+    (leaves : UniformRecSpec md → (LevelParam → Nat) → AnnotTerm)
+    (hfr : ∀ r ∈ recs, env.find? r.cv.name = none)
+    (hnd : (recs.map fun r => r.cv.name).Nodup)
+    (hnres : ∀ r ∈ recs, Ix.Kernel.reservedBasisNames.contains r.cv.name = false)
+    (hpshape : ∀ r ∈ recs, r.cv.name.isProjFnShape = false)
+    (hwfTy : ∀ r ∈ recs,
+      r.cv.type.hasFvar = false ∧
+      r.cv.type.allLevelParamsDefined r.cv.levelParams = true ∧
+      r.cv.type.constsResolve env = true ∧
+      r.cv.type.looseBVarsBounded 0 = true)
+    (hleaf : ∀ r ∈ recs,
+      (∀ ψ, Term.Closed (leaves r ψ).erase) ∧
+      (∀ ψ₁ ψ₂, (∀ p ∈ r.cv.levelParams, ψ₁ p = ψ₂ p) → leaves r ψ₁ = leaves r ψ₂) ∧
+      (∀ ψ ρ, WellDenotedV V ρ (leaves r ψ)))
+    (htyStep : ∀ (pre : List (UniformRecSpec md)) (r : UniformRecSpec md)
+      (suf : List (UniformRecSpec md)),
+      recs = pre ++ r :: suf →
+      let env₁ := consInfos env (pre.map fun r' => UniformBlockSpec.recInfo { r' with rules := [] })
+      let ac₁ := acvalWithList u.mp.base2.acval (pre.map fun r' => (r'.cv.name, leaves r'))
+      ∀ ψ, ∃ ta,
+        denoteMeta (acvalWith ac₁ r.cv.name (leaves r))
+          ⟨.recInfo r.cv r.majorIdx r.numRecParams [] :: env₁.consts⟩ ψ 0 r.cv.type = some ta ∧
+        (∀ ρ, WellDenotedV V ρ ta) ∧
+        (∀ ρ, interp V ρ (leaves r ψ) ∈ˢ interp V ρ ta))
+    (hwfRules :
+      let envBare := consInfos env (recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })
+      ∀ r ∈ recs, ∀ rl ∈ r.rules,
+        (Ix.Kernel.RecRule.rhs rl).hasFvar = false ∧
+        (Ix.Kernel.RecRule.rhs rl).allLevelParamsDefined r.cv.levelParams = true ∧
+        (Ix.Kernel.RecRule.rhs rl).constsResolve envBare = true ∧
+        (Ix.Kernel.RecRule.rhs rl).looseBVarsBounded 0 = true ∧
+        ∀ lvls pins, Ix.Kernel.RecRule.fire rl = .nested lvls pins →
+          r.numRecParams ≤ r.majorIdx ∧
+          (∀ l ∈ lvls, l.allParamsDefined r.cv.levelParams = true) ∧
+          (∀ pin ∈ pins, pin.hasFvar = false ∧
+            pin.allLevelParamsDefined r.cv.levelParams = true ∧
+            pin.constsResolve envBare = true ∧
+            pin.looseBVarsBounded r.numRecParams = true) ∧
+          ∃ pre dom body bm D,
+            r.cv.type.stripPis r.majorIdx = some (pre, .forallE dom body bm) ∧
+            dom.getAppFn = .const D lvls ∧
+            dom.getAppArgs =
+              pins.map (Expr.liftLooseBVars (r.majorIdx - r.numRecParams) 0) ++
+                (List.range (r.majorIdx - r.numRecParams)).map
+                  (fun i => Expr.bvar (r.majorIdx - r.numRecParams - 1 - i)))
+    (hctors :
+      let envBare := consInfos env (recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })
+      ∀ r ∈ recs, ∀ rl ∈ r.rules,
+        Ix.Kernel.RuleCtorOk envBare.find? r.cv r.majorIdx r.numRecParams rl ∧
+        (rl.k = true → Ix.Kernel.recRuleKOf envBare.find? rl.ctor = true) ∧
+        (rl.eta = true → Ix.Kernel.recRuleEtaOf envBare.find? r.cv.name rl.ctor = true))
+    (hrecLaws :
+      let envBare := consInfos env (recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })
+      let acR := acvalWithList u.mp.base2.acval (recs.map fun r' => (r'.cv.name, leaves r'))
+      ∀ mBare : EnvModel V envBare, mBare.acval = acR →
+        ∀ r ∈ recs, ∀ rl ∈ r.rules, Ix.Kernel.RecRule.fire rl ≠ .inert →
+          ∀ φ : LevelParam → Nat, RecRuleLaw mBare φ r.cv.name r.cv r.majorIdx r.numRecParams rl) :
+    ∃ u₃ : EnvModelU V μ (consInfos env (recs.map UniformBlockSpec.recInfo)),
+      u₃.mp.base2.acval =
+        acvalWithList u.mp.base2.acval (recs.map fun r' => (r'.cv.name, leaves r')) ∧
+      ModelExt u.mp u₃.mp ∧
+      u₃.lfpBlocks = u.lfpBlocks := by
+  let bareInfos := recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] }
+  let fullInfos := recs.map UniformBlockSpec.recInfo
+  let envBare := consInfos env bareInfos
+  let envFull := consInfos env fullInfos
+  obtain ⟨uBare, hacBare, hextBare, hlfpBare⟩ :=
+    stageUniformRecsBare u recs leaves hfr hnd hnres hpshape hwfTy hleaf htyStep
+  have hsw : Ix.Kernel.SwapShList envBare.consts envFull.consts :=
+    swapShList_consInfos_recs recs env env (Ix.Kernel.SwapShList.of_eq env.consts)
+  have hcg : Ix.Kernel.SwapCongr envBare envFull := Ix.Kernel.SwapShList.congr hsw
+  have hndFull : (fullInfos.map ConstantInfo.name).Nodup := by
+    simpa only [fullInfos, List.map_map, Function.comp_def, UniformBlockSpec.recInfo,
+      ConstantInfo.name, ConstantInfo.toConstantVal] using hnd
+  have hruleFacts : ∀ r ∈ recs, ∀ rl ∈ r.rules,
+      RuleFacts envBare uBare.mp.base2.cvalE r.cv r.majorIdx r.numRecParams rl := by
+    intro r hr rl hrl
+    obtain ⟨h1, h2, h3, h4, hnest⟩ := hwfRules r hr rl hrl
+    obtain ⟨hct, hk, heta⟩ := hctors r hr rl hrl
+    refine ⟨h1, h2, h3, h4, hnest, hct, fun hfire => ?_, hk, heta⟩
+    have hL0 := hrecLaws uBare.mp.base2 hacBare r hr rl hrl hfire (fun _ => 0)
+    refine ⟨hL0.1, fun φ => ?_⟩
+    obtain ⟨_, hLφ⟩ := hrecLaws uBare.mp.base2 hacBare r hr rl hrl hfire φ
+    obtain ⟨Ra, hRa, -⟩ := hLφ (r.cv.levelParams.map Level.param) (by simp)
+    rw [denotePInstLevels uBare.mp.base2, Ix.Kernel.Level.substFn_param_self] at hRa
+    exact ⟨Ra.erase, denoteMeta_erase uBare.mp.base2.acval_erase 0 rl.rhs hRa⟩
+  have hnresR : SwapNResS envBare envFull := by
+    intro n cv mI rP rules hf₀ hf₃
+    by_cases hm : n ∈ recs.map fun r => r.cv.name
+    · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hm
+      exact Or.inr (hnres r hr)
+    · have hnb : ∀ c ∈ bareInfos, c.name ≠ n := by
+        intro c hc heq
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hc
+        change r.cv.name = n at heq
+        exact hm (by rw [← heq]; exact List.mem_map_of_mem (f := fun r : UniformRecSpec md => r.cv.name) hr)
+      have hnf : ∀ c ∈ fullInfos, c.name ≠ n := by
+        intro c hc heq
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hc
+        change r.cv.name = n at heq
+        exact hm (by rw [← heq]; exact List.mem_map_of_mem (f := fun r : UniformRecSpec md => r.cv.name) hr)
+      rw [find?_consInfos_not_mem hnb] at hf₀
+      rw [find?_consInfos_not_mem hnf, hf₀] at hf₃
+      obtain ⟨-, -, -, rfl⟩ := ConstantInfo.recInfo.inj (Option.some.inj hf₃)
+      exact Or.inl rfl
+  have hentR : ∀ c ∈ envFull.consts, c ∈ envBare.consts ∨
+      ∃ (cv : ConstantVal md) (mI rP : Nat) (rules : List (RecRule md)),
+        c = .recInfo cv mI rP rules ∧
+        ∀ rl ∈ rules, RuleFacts envBare uBare.mp.base2.cvalE cv mI rP rl := by
+    intro c hc
+    have hc' : c ∈ fullInfos.reverse ++ env.consts := by
+      dsimp only [envFull] at hc
+      rw [consInfos_eq_append] at hc
+      exact hc
+    rcases List.mem_append.mp hc' with hnew | hold
+    · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp hnew)
+      exact Or.inr ⟨r.cv, r.majorIdx, r.numRecParams, r.rules, rfl, hruleFacts r hr⟩
+    · left
+      dsimp only [envBare]
+      rw [consInfos_eq_append]
+      exact List.mem_append_right _ hold
+  have hentF : ∀ (n : Key md) (cv : ConstantVal md) (mI rP : Nat) (rules : List (RecRule md)),
+      envFull.find? n = some (.recInfo cv mI rP rules) →
+      envBare.find? n = some (.recInfo cv mI rP rules) ∨
+      (∀ rl ∈ rules,
+        (Ix.Kernel.RecRule.fire rl ≠ .inert →
+          ∀ φ : LevelParam → Nat, RecRuleLaw uBare.mp.base2 φ cv.name cv mI rP rl) ∧
+        RuleFacts envBare uBare.mp.base2.cvalE cv mI rP rl) := by
+    intro n cv mI rP rules hf₃
+    by_cases hm : n ∈ recs.map fun r => r.cv.name
+    · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hm
+      have hfind := find?_consInfos_mem_of_nodup (env := env) hndFull
+        (List.mem_map_of_mem (f := UniformBlockSpec.recInfo) hr)
+      change envFull.find? r.cv.name = some (.recInfo r.cv r.majorIdx r.numRecParams r.rules) at hfind
+      rw [hfind] at hf₃
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := ConstantInfo.recInfo.inj (Option.some.inj hf₃)
+      exact Or.inr fun rl hrl =>
+        ⟨fun hfire φ => hrecLaws uBare.mp.base2 hacBare r hr rl hrl hfire φ, hruleFacts r hr rl hrl⟩
+    · have hnb : ∀ c ∈ bareInfos, c.name ≠ n := by
+        intro c hc heq
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hc
+        change r.cv.name = n at heq
+        exact hm (by rw [← heq]; exact List.mem_map_of_mem (f := fun r : UniformRecSpec md => r.cv.name) hr)
+      have hnf : ∀ c ∈ fullInfos, c.name ≠ n := by
+        intro c hc heq
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hc
+        change r.cv.name = n at heq
+        exact hm (by rw [← heq]; exact List.mem_map_of_mem (f := fun r : UniformRecSpec md => r.cv.name) hr)
+      rw [find?_consInfos_not_mem hnf] at hf₃
+      rw [find?_consInfos_not_mem hnb]
+      exact Or.inl hf₃
+  obtain ⟨hwf₃, hctors₃, hbp₃, hproj₃⟩ :=
+    swapEnvFacts uBare.mp.base2.wf uBare.mp.base2.rec_ctors uBare.mp.base2.basis_pinned
+      uBare.mp.base2.proj_ok hsw hnresR hentR
+      (fun n cv mI rP rules hf₃ => (hentF n cv mI rP rules hf₃).imp id (fun h rl hrl => (h rl hrl).2))
+  have hrecP : ∀ m₃ : EnvModel V envFull, m₃.acval = uBare.mp.base2.acval →
+      ∀ φ : LevelParam → Nat, RecRules m₃ φ := by
+    intro m₃ hac φ n cv mI rP rules hf₃ rl hrl hfire
+    rcases hentF n cv mI rP rules hf₃ with hfS | hlaws
+    · exact RecRuleLaw.swapP hcg hac (uBare.mp.rec_rules φ n cv mI rP rules hfS rl hrl hfire)
+    · rw [← Ix.Kernel.Semantics.Env.find?_name hf₃]
+      exact RecRuleLaw.swapP hcg hac ((hlaws rl hrl).1 hfire φ)
+  obtain ⟨mp₃, hacc, -⟩ := EnvModelM.swapP uBare.mp hsw hwf₃ hctors₃ hbp₃ hproj₃ hrecP
+  have hextSwap : ModelExt uBare.mp mp₃ :=
+    ModelExt.swap ModelExt.refl
+      (fun n hn => by rw [← hcg.isSomeEq n]; exact hn)
+      (fun cv v hmem => by
+        rcases hentR _ hmem with h | ⟨_, _, _, _, heq, -⟩
+        · exact h
+        · exact nomatch heq)
+      (fun ψ d e => denoteMeta_swap hcg ψ d e) hacc
+  let u₃ : EnvModelU V μ envFull :=
+    uBare.transportSwap mp₃
+      (fun n ci hf hnr => hcg.findUp n ci hf hnr)
+      (fun n ci hf hnr => hcg.findDown n ci hf hnr)
+      (fun ψ d e => denoteMeta_swap hcg ψ d e) hacc
+  exact ⟨u₃, hacc.trans hacBare, hextBare.trans hextSwap, hlfpBare⟩
+
 /-- **Stage 4 (`stageUniformTables`)**: folds `stepUniformTable` across all optional
 projection tables (`envAfterRecs → envAfterTables`), preserving `EnvModelU` and `ModelExt`. -/
 theorem stageUniformTables :
@@ -1111,6 +1489,94 @@ theorem stageUniformTables :
     refine ⟨u1, ?_, hext0.trans hext1, hbl1.trans hbl0⟩
     rw [hac1, hac0]; rfl
 
+/-- **Stage 4 (`stageUniformTablesNoExt`)**: folds `stepUniformTableNoExt` across all
+optional projection tables (`envAfterRecs → envAfterTables`) without requiring `ThmValOk`
+(`ThmValOk`-free host fold variant). -/
+theorem stageUniformTablesNoExt :
+    ∀ {env : Env md} (u : EnvModelU V μ env)
+      (tables : List (ProjTable md)),
+      (∀ tbl ∈ tables, env.find? (ConstantInfo.projInfo tbl).name = none) →
+      ((tables.map fun tbl => (ConstantInfo.projInfo tbl).name).Nodup) →
+      (∀ tbl ∈ tables, Ix.Kernel.reservedBasisNames.contains (ConstantInfo.projInfo tbl).name = false) →
+      (∀ tbl ∈ tables,
+        tbl.bodies.size = tbl.numFields ∧
+        (∀ (i : Nat) (b : Expr md), tbl.bodies[i]? = some b →
+          b.hasFvar = false ∧
+          b.allLevelParamsDefined tbl.levelParams = true ∧
+          b.constsResolve env = true ∧
+          b.looseBVarsBounded (tbl.numParams + 1) = true) ∧
+        (∀ i, i < tbl.numFields → Ix.Kernel.TowerHead env (tbl.entry i))) →
+      (∀ tbl ∈ tables, ∀ i, NoProjEnv env tbl.structName i) →
+      (∀ tbl ∈ tables, ∀ tbl' ∈ tables, tbl ≠ tbl' →
+        ∀ j, j < tbl'.numFields → ∀ i, Expr.NoProjAt tbl.structName i (tbl'.bodies.getD j default)) →
+      (∀ (pre : List (ProjTable md)) (tbl : ProjTable md) (suf : List (ProjTable md)),
+        tables = pre ++ tbl :: suf →
+        let env₁ := consInfos env (pre.map ConstantInfo.projInfo)
+        let ac₁ := acvalWithList u.mp.base2.acval
+          (pre.map fun t => ((ConstantInfo.projInfo t).name, fun _ => .sort 0))
+        ∀ m₂ : EnvModel V ⟨.projInfo tbl :: env₁.consts⟩,
+          m₂.acval = acvalWith ac₁ (ConstantInfo.projInfo tbl).name (fun _ => .sort 0) →
+          ∀ (φ : LevelParam → Nat) (i : Nat), i < tbl.numFields →
+            TowerEntryLaw m₂ φ tbl.structName i (tbl.entry i)) →
+      ∃ u₄ : EnvModelU V μ (consInfos env (tables.map ConstantInfo.projInfo)),
+        u₄.mp.base2.acval =
+          acvalWithList u.mp.base2.acval
+            (tables.map fun t => ((ConstantInfo.projInfo t).name, fun _ => .sort 0)) ∧
+        u₄.lfpBlocks = u.lfpBlocks
+  | _, u, [], _, _, _, _, _, _, _ => ⟨u, rfl, rfl⟩
+  | env, u, tbl :: rest, hfr, hnd, hnres, hwfT, hnp, hcrossT, hlaw => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    have hfr0 : env.find? (ConstantInfo.projInfo tbl).name = none := hfr tbl (.head _)
+    obtain ⟨hsz, hbodies, hhead0⟩ := hwfT tbl (.head _)
+    have hwf0 : Ix.Kernel.EnvWF ⟨.projInfo tbl :: env.consts⟩ :=
+      Ix.Kernel.EnvWF.cons u.mp.base2.wf
+        (Ix.Kernel.structConstWF rfl rfl rfl rfl
+          (fun _ _ _ h => nomatch h) (fun _ _ _ _ h => nomatch h)
+          (fun tbl' heq => by
+            obtain rfl := ConstantInfo.projInfo.inj heq
+            exact ⟨hsz, fun i b hb =>
+              let ⟨b1, b2, b3, b4⟩ := hbodies i b hb
+              ⟨b1, b2, Ix.Kernel.Expr.constsResolve_mono b3, b4⟩⟩)
+          (fun _ _ h => nomatch h))
+    have hkeep : ∀ n ci, env.find? n = some ci →
+        (⟨.projInfo tbl :: env.consts⟩ : Env md).find? n = some ci :=
+      fun _ _ hf => Ix.Kernel.Env.find?_cons_of_fresh hfr0 hf
+    obtain ⟨u0, hac0, hbl0⟩ := stepUniformTableNoExt u
+      hfr0 (hnres tbl (.head _)) hwf0 (hnp tbl (.head _))
+      (fun i hi => towerHead_mono hkeep (hhead0 i hi))
+      (hlaw [] tbl rest rfl)
+    obtain ⟨u1, hac1, hbl1⟩ := stageUniformTablesNoExt u0 rest
+      (fun t ht => by
+        rw [Ix.Kernel.Env.find?_cons]
+        split
+        · next heq =>
+          exact absurd (by show (ConstantInfo.projInfo tbl).name ∈ _; rw [heq]; exact List.mem_map_of_mem ht) hnd.1
+        · exact hfr t (.tail _ ht))
+      hnd.2
+      (fun t ht => hnres t (.tail _ ht))
+      (fun t ht => by
+        obtain ⟨s1, b1, hd1⟩ := hwfT t (.tail _ ht)
+        exact ⟨s1, fun i b hb =>
+          let ⟨x1, x2, x3, x4⟩ := b1 i b hb
+          ⟨x1, x2, Ix.Kernel.Expr.constsResolve_mono x3, x4⟩,
+          fun i hi => towerHead_mono hkeep (hd1 i hi)⟩)
+      (fun t ht i =>
+        NoProjEnv.cons (hnp t (.tail _ ht) i)
+          ⟨(by show Expr.NoProjAt t.structName i (.sort (.succ .zero)); simp),
+            (fun _ _ _ h => nomatch h), (fun _ _ _ _ h => nomatch h),
+            (fun tbl' heq j hj => by
+              obtain rfl := ConstantInfo.projInfo.inj heq
+              have hne : t ≠ tbl := fun he =>
+                hnd.1 (by subst he; exact List.mem_map_of_mem ht)
+              exact hcrossT t (.tail _ ht) tbl (.head _) hne j hj i)⟩)
+      (fun t ht t' ht' hne => hcrossT t (.tail _ ht) t' (.tail _ ht') hne)
+      (fun pre t suf heq => by
+        have h := hlaw (tbl :: pre) t suf (by rw [heq]; rfl)
+        dsimp only [List.map_cons, consInfos, acvalWithList] at h
+        rwa [hac0])
+    refine ⟨u1, ?_, hbl1.trans hbl0⟩
+    rw [hac1, hac0]; rfl
+
 end Stages
 
 /-! ## Section 4: Unified block semantic bundle & top-level ZFC model-extension theorems -/
@@ -1190,6 +1656,9 @@ structure UniformBlockSemantics (V : Type w) [SetTheory V] (μ : CheckMode)
           (⟨.ctorInfo e.2.2.cv spec.nP e.2.2.nF :: env₁.consts⟩ : Env md).find? T = some (.indInfo cvT caps) →
           Ix.Kernel.reservedBasisNames.contains T = false →
           CapsLawsAt m₂ T cvT caps)
+  /-- Every block constructor only targets members of `spec.memberNames` (never a prior block). -/
+  ctorTargets_ok : ∀ e ∈ spec.flatCtors, ∀ T : Key md, T ∉ spec.memberNames →
+    uCtorEntry T (UniformBlockSpec.ctorInfo spec.nP e.2.2) = none
   /-- Stage 2 fixed-point accessibility & `LfpClause` witness (discharged directly
   by `PosTeleAcc.fitAcc_lfpTuple_fixed` from `hrec.ctors_pos` + `fitAcc_of_per_ctor`). -/
   lfp_ok :
@@ -1197,30 +1666,40 @@ structure UniformBlockSemantics (V : Type w) [SetTheory V] (μ : CheckMode)
     let acC := acvalWithList acF (spec.flatCtors.map fun x => (x.2.2.cv.name, ctorLeaves x))
     LfpClause acC datum ∧
     LfpStored (envAfterCtors spec env) datum ∧
-    LfpReads acC (envAfterCtors spec env) datum
+    LfpReads acC (envAfterCtors spec env) datum ∧
+    LfpCtorReads acC (envAfterCtors spec env) datum ∧
+    datum.names.Nodup ∧
+    datum.names.length = datum.k ∧
+    (∀ mm, mm < datum.k → ∀ cv caps,
+      (envAfterCtors spec env).find? (datum.member mm) = some (.indInfo cv caps) →
+      caps.all = datum.names) ∧
+    LfpOwn (envAfterCtors spec env) datum ∧
+    datum.N = datum.k ∧
+    (∀ n ∈ spec.memberNames, n ∈ datum.names)
   /-- Recursor leaf closedness, level-parameter extensionality, and `WellDenotedV`. -/
   recLeaf_ok : ∀ r ∈ spec.recs,
     (∀ ψ, Term.Closed (recLeaves r ψ).erase) ∧
     (∀ ψ₁ ψ₂, (∀ p ∈ r.cv.levelParams, ψ₁ p = ψ₂ p) → recLeaves r ψ₁ = recLeaves r ψ₂) ∧
     (∀ ψ ρ, WellDenotedV V ρ (recLeaves r ψ))
-  /-- Stage 3 per-recursor type membership and ι-rule laws (`RecRuleLaw`). -/
+  /-- Stage 3 bare-provision type membership and atomic bare-env ι-rule laws (`RecRuleLaw`). -/
   recStep_ok :
     let envC := envAfterCtors spec env
     let acF := acvalWithList u.mp.base2.acval (spec.members.map fun m' => (m'.cv.name, formerLeaves m'))
     let acC := acvalWithList acF (spec.flatCtors.map fun x => (x.2.2.cv.name, ctorLeaves x))
-    ∀ (pre : List (UniformRecSpec md)) (r : UniformRecSpec md) (suf : List (UniformRecSpec md)),
+    let envBare := consInfos envC (spec.recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })
+    let acR := acvalWithList acC (spec.recs.map fun r' => (r'.cv.name, recLeaves r'))
+    (∀ (pre : List (UniformRecSpec md)) (r : UniformRecSpec md) (suf : List (UniformRecSpec md)),
       spec.recs = pre ++ r :: suf →
-      let env₁ := consInfos envC (pre.map UniformBlockSpec.recInfo)
+      let env₁ := consInfos envC (pre.map fun r' => UniformBlockSpec.recInfo { r' with rules := [] })
       let ac₁ := acvalWithList acC (pre.map fun r' => (r'.cv.name, recLeaves r'))
-      (∀ ψ, ∃ ta,
+      ∀ ψ, ∃ ta,
         denoteMeta (acvalWith ac₁ r.cv.name (recLeaves r))
-          ⟨.recInfo r.cv r.majorIdx r.numRecParams r.rules :: env₁.consts⟩ ψ 0 r.cv.type = some ta ∧
+          ⟨.recInfo r.cv r.majorIdx r.numRecParams [] :: env₁.consts⟩ ψ 0 r.cv.type = some ta ∧
         (∀ ρ, WellDenotedV V ρ ta) ∧
         (∀ ρ, interp V ρ (recLeaves r ψ) ∈ˢ interp V ρ ta)) ∧
-      (∀ m₂ : EnvModel V ⟨.recInfo r.cv r.majorIdx r.numRecParams r.rules :: env₁.consts⟩,
-        m₂.acval = acvalWith ac₁ r.cv.name (recLeaves r) →
-        ∀ φ : LevelParam → Nat, ∀ rl ∈ r.rules, Ix.Kernel.RecRule.fire rl ≠ .inert →
-          RecRuleLaw m₂ φ r.cv.name r.cv r.majorIdx r.numRecParams rl)
+    (∀ mBare : EnvModel V envBare, mBare.acval = acR →
+      ∀ r ∈ spec.recs, ∀ rl ∈ r.rules, Ix.Kernel.RecRule.fire rl ≠ .inert →
+        ∀ φ : LevelParam → Nat, RecRuleLaw mBare φ r.cv.name r.cv r.majorIdx r.numRecParams rl)
   /-- Stage 4 optional projection-table crossing (`NoProjEnv`) and `TowerEntryLaw`
   (all vacuously satisfied whenever `spec.tables = []`). -/
   tableStep_ok :
@@ -1371,7 +1850,7 @@ theorem declUniformBlockJ {J : JudgementsW md}
   have hndF' : (spec.members.map fun mem => mem.cv.name).Nodup := by
     simpa only [List.map_map, Function.comp_def, UniformBlockSpec.memberInfo,
       ConstantInfo.name, ConstantInfo.toConstantVal] using hndF
-  obtain ⟨u1, hac1, hext1, -⟩ := stageUniformFormers u (· ∈ spec.memberNames)
+  obtain ⟨u1, hac1, hext1, -⟩ := stageUniformFormersEx u (· ∈ spec.memberNames)
     spec.members hsem.formerLeaves
     (fun mem hmem => List.mem_map_of_mem hmem)
     (fun mem hmem => hrec.names_fresh _ (hmemInfo mem hmem))
@@ -1397,7 +1876,7 @@ theorem declUniformBlockJ {J : JudgementsW md}
     intro c hc _ _ _
     obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hc
     exact List.mem_map_of_mem hm'
-  obtain ⟨u2Raw, hac2, hext2, -⟩ := stageUniformCtorsLoop (env := envAfterFormers spec env)
+  obtain ⟨u2Raw, hac2, hext2, -⟩ := stageUniformCtorsLoopEx (env := envAfterFormers spec env)
     u1 (· ∈ spec.memberNames) spec.flatCtors spec.nP hsem.ctorLeaves
     (fun e he => consInfos_find?_fresh env _ _ (hrec.names_fresh _ (hctorInfo e he)) fun c hc heq =>
       hdisjF_C c.name (List.mem_map_of_mem hc)
@@ -1406,6 +1885,8 @@ theorem declUniformBlockJ {J : JudgementsW md}
     hndC'
     (fun e he => hrec.names_notReserved _ (hctorInfo e he))
     (fun e he => (hrec.ctors_check e he).2.2.1)
+    (fun e he T hT => hsem.ctorTargets_ok e he T (fun hm =>
+      hT (by simp only [List.append_nil, List.mem_reverse]; exact hm)))
     (hotherAt hmemFrList hmemIndList)
     (fun e he =>
       let ⟨a, b, c, d⟩ := constantValRunJ_typeWF (hfr (envAfterFormers spec env)) (hrec.ctors_check e he)
@@ -1414,15 +1895,25 @@ theorem declUniformBlockJ {J : JudgementsW md}
     (fun pre e suf heq => by
       have h := hsem.ctorStep_ok pre e suf heq
       simpa only [hac1] using h)
-  -- Record the block's `LfpDatum` / `LfpClause` in `EnvModelU` via `EnvModelU.addLfp`.
-  obtain ⟨hLfpC, hLfpSt, hLfpRd⟩ := hsem.lfp_ok
+  -- Record the block's `LfpDatum` / `LfpClause` in `EnvModelU` via `EnvModelUEx.addLfpEx`.
+  obtain ⟨hLfpC, hLfpSt, hLfpRd, hLfpRdC, hDnd, hDlen, hDall, hDown, hDwid, hDsub⟩ := hsem.lfp_ok
   have hLfpC' : LfpClause u2Raw.mp.base2.acval hsem.datum := by
     rwa [hac2, hac1]
   have hLfpRd' : LfpReads u2Raw.mp.base2.acval (envAfterCtors spec env) hsem.datum := by
     rwa [hac2, hac1]
-  let u2 : EnvModelU V μ (envAfterCtors spec env) := u2Raw.addLfp hsem.datum hLfpC' hLfpSt hLfpRd'
-  have hmemD2 : hsem.datum ∈ u2.lfpBlocks := EnvModelU.mem_addLfp u2Raw hsem.datum hLfpC' hLfpSt hLfpRd'
-  -- STAGE 3: recursors (`envAfterCtors → envAfterRecs`)
+  have hLfpRdC' : LfpCtorReads u2Raw.mp.base2.acval (envAfterCtors spec env) hsem.datum := by
+    rwa [hac2, hac1]
+  have hexClear : ((spec.members.map fun mem : UniformMemberSpec md => mem.cv.name).reverse ++ []).filter
+      (fun n => !hsem.datum.names.contains n) = [] := by
+    rw [List.filter_eq_nil_iff]
+    intro n hn
+    simp only [List.append_nil, List.mem_reverse] at hn
+    have hmem : n ∈ hsem.datum.names := hDsub n hn
+    simp [hmem]
+  let u2 : EnvModelU V μ (envAfterCtors spec env) :=
+    u2Raw.addLfpEx hsem.datum hLfpC' hLfpSt hLfpRd' hLfpRdC' hDnd hDlen hDall hDown hDwid hexClear
+  have hmemD2 : hsem.datum ∈ u2.lfpBlocks := List.mem_cons_self
+  -- STAGE 3: recursors (`envAfterCtors → envAfterRecs`) via atomic bare-provision + swap
   have hndR' : (spec.recs.map fun r => r.cv.name).Nodup := by
     simpa only [List.map_map, Function.comp_def, UniformBlockSpec.recInfo,
       ConstantInfo.name, ConstantInfo.toConstantVal] using hndR
@@ -1431,40 +1922,72 @@ theorem declUniformBlockJ {J : JudgementsW md}
         spec.flatCtors.map fun e => UniformBlockSpec.ctorInfo spec.nP e.2.2) := by
     unfold envAfterCtors envAfterFormers
     rw [consInfos_append]
-  obtain ⟨u3, hac3, hext3, hlfp3⟩ := stageUniformRecs (env := envAfterCtors spec env)
+  have hrecsFreshC : ∀ r ∈ spec.recs, (envAfterCtors spec env).find? r.cv.name = none := by
+    intro r hr
+    rw [hfcInfos]
+    refine consInfos_find?_fresh env _ _ (hrec.names_fresh _ (hrecInfo r hr)) fun c hc heq => ?_
+    have hcMem : c.name ∈
+        (spec.members.map UniformBlockSpec.memberInfo).map ConstantInfo.name ++
+        (spec.flatCtors.map fun e => UniformBlockSpec.ctorInfo spec.nP e.2.2).map ConstantInfo.name := by
+      rw [← List.map_append]; exact List.mem_map_of_mem hc
+    exact hdisjFC_R c.name hcMem
+      (heq ▸ List.mem_map_of_mem (f := ConstantInfo.name)
+        (List.mem_map_of_mem (f := UniformBlockSpec.recInfo) hr))
+  have hkeepBare : ∀ n ci, (envAfterCtors spec env).find? n = some ci →
+      (consInfos (envAfterCtors spec env)
+        (spec.recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })).find? n = some ci := by
+    intro n ci hf
+    refine find?_consInfos_fresh_of ?_ hf
+    intro c hc
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hc
+    exact hrecsFreshC r hr
+  have hswBareFull : Ix.Kernel.SwapShList
+      (consInfos (envAfterCtors spec env)
+        (spec.recs.map fun r => UniformBlockSpec.recInfo { r with rules := [] })).consts
+      (envAfterRecs spec env).consts :=
+    swapShList_consInfos_recs spec.recs _ _ (Ix.Kernel.SwapShList.of_eq _)
+  have hcgBareFull := Ix.Kernel.SwapShList.congr hswBareFull
+  have hu2ac : u2.mp.base2.acval =
+      acvalWithList (acvalWithList u.mp.base2.acval
+        (spec.members.map fun m' => (m'.cv.name, hsem.formerLeaves m')))
+        (spec.flatCtors.map fun x => (x.2.2.cv.name, hsem.ctorLeaves x)) := by
+    show u2Raw.mp.base2.acval = _; rw [hac2, hac1]
+  obtain ⟨u3, hac3, hext3, hlfp3⟩ := stageUniformRecsBareSwap (env := envAfterCtors spec env)
     u2 spec.recs hsem.recLeaves
-    (fun r hr => by
-      rw [hfcInfos]
-      refine consInfos_find?_fresh env _ _ (hrec.names_fresh _ (hrecInfo r hr)) fun c hc heq => ?_
-      have hcMem : c.name ∈
-          (spec.members.map UniformBlockSpec.memberInfo).map ConstantInfo.name ++
-          (spec.flatCtors.map fun e => UniformBlockSpec.ctorInfo spec.nP e.2.2).map ConstantInfo.name := by
-        rw [← List.map_append]; exact List.mem_map_of_mem hc
-      exact hdisjFC_R c.name hcMem
-        (heq ▸ List.mem_map_of_mem (f := ConstantInfo.name)
-          (List.mem_map_of_mem (f := UniformBlockSpec.recInfo) hr)))
-    hndR'
+    hrecsFreshC hndR'
     (fun r hr => hrec.names_notReserved _ (hrecInfo r hr))
     (fun r hr => (hrec.recs_check r hr).2.2.1)
     (fun r hr =>
       let ⟨a, b, c, d⟩ := constantValRunJ_typeWF (hfr (envAfterCtors spec env)) (hrec.recs_check r hr)
-      ⟨a, b, c, d, hrec.recs_wf r hr⟩)
-    hrec.recs_rules_ok
+      ⟨a, b, c, d⟩)
     hsem.recLeaf_ok
     (fun pre r suf heq => by
-      have h := hsem.recStep_ok pre r suf heq
-      have hu2ac : u2.mp.base2.acval =
-          acvalWithList (acvalWithList u.mp.base2.acval
-            (spec.members.map fun m' => (m'.cv.name, hsem.formerLeaves m')))
-            (spec.flatCtors.map fun x => (x.2.2.cv.name, hsem.ctorLeaves x)) := by
-        show u2Raw.mp.base2.acval = _; rw [hac2, hac1]
+      have h := hsem.recStep_ok.1 pre r suf heq
       simpa only [hu2ac] using h)
+    (fun r hr rl hrl => by
+      obtain ⟨h1, h2, h3, h4, hnest⟩ := hrec.recs_wf r hr rl hrl
+      refine ⟨h1, h2, (Ix.Kernel.Expr.constsResolve_congr hcgBareFull.isSomeEq rl.rhs).trans h3, h4,
+        fun lvls pins hfire => ?_⟩
+      obtain ⟨y1, y2, y3, y4⟩ := hnest lvls pins hfire
+      exact ⟨y1, y2, fun pin hp =>
+        let ⟨p1, p2, p3, p4⟩ := y3 pin hp
+        ⟨p1, p2, Ix.Kernel.Expr.constsResolve_of_find
+          (fun n hn => by
+            cases hf : (envAfterCtors spec env).find? n with
+            | none => rw [hf] at hn; exact nomatch hn
+            | some ci => rw [hkeepBare n ci hf]; rfl) p3, p4⟩, y4⟩)
+    (fun r hr rl hrl => by
+      obtain ⟨hc1, hc2, hc3⟩ := hrec.recs_rules_ok r hr rl hrl
+      exact ⟨hc1.mono (fun _ _ _ hf => hkeepBare _ _ hf),
+        fun hk => recRuleKOf_mono hkeepBare (hc2 hk),
+        fun he => recRuleEtaOf_mono hkeepBare (hc3 he)⟩)
+    (fun mBare hmBare => hsem.recStep_ok.2 mBare (by simpa only [hu2ac] using hmBare))
   -- STAGE 4: optional projection tables (`envAfterRecs → envAfterTables = env₂`)
   have hfcrInfos : envAfterRecs spec env =
       consInfos env (spec.members.map UniformBlockSpec.memberInfo ++
         spec.flatCtors.map (fun e => UniformBlockSpec.ctorInfo spec.nP e.2.2) ++
         spec.recs.map UniformBlockSpec.recInfo) := by
-    unfold envAfterRecs envAfterCtors envAfterFormers
+    unfold envAfterRecs consRecs envAfterCtors envAfterFormers
     simp [consInfos_append]
   have hfcrNonThm : ∀ c ∈
       spec.members.map UniformBlockSpec.memberInfo ++

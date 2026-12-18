@@ -5,10 +5,12 @@ public import IxCK.Kernel.Verify.Cached.SilentRef
 public import IxCK.Kernel.Verify.Cached.ReferenceUnder
 public import IxCK.Kernel.Model.JudgeRules
 public import IxCK.Kernel.Model.Fold
+public import IxCK.Kernel.Model.FoldU
 public import IxCK.Kernel.MainTheorem
 import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Model.Denotes
 import IxCK.Kernel.Model.Iota
+import IxCK.Kernel.Model.Inductives.Uniform.BlockSound
 
 public section
 
@@ -31,42 +33,52 @@ open Ix.Kernel.Semantics Ix.Kernel.Model
 
 universe w
 
-/-! ## Single-`FinalTrie` indexed checker (`3.2`, `3.3`, `3.6`) → `EnvModelT` -/
+/-! ## Single-`FinalTrie` indexed checker (`3.2`, `3.3`, `3.6`) → `EnvModelTU` -/
 
-/-- Single-declaration preservation of `EnvAgree ∧ EnvModelT` for `checkDeclIndexed`
-(at any `fuel : Nat` and any `pre : Bool`). -/
-theorem checkDeclIndexed_envModelT {V : Type w} [SetTheory V]
+/-- Rules-tier ZFC model-extension obligation for an accepted uniform inductive block
+(discharged by `Model.Uniform.declUniformRunJ_rulesJ`). -/
+abbrev UniformStepOk (V : Type w) [SetTheory V] (md : Mode) : Prop :=
+  ∀ {env env₂ : Env md} {block : List (ConstantInfo md)} {nP : Nat}
+    (u : Uniform.EnvModelU V .verified env),
+    ThmValOk u.mp → EtaFamiliesClosed env →
+    DeclUniformRunJ (rulesJ (md := md)) Rules.Red env block nP env₂ →
+    EtaFamiliesClosed env₂ ∧ ∃ u₂ : Uniform.EnvModelU V .verified env₂, ModelExt u.mp u₂.mp
+
+/-- Concrete `UniformStepOk` discharged by `Model.Uniform.declUniformRunJ_rulesJ`. -/
+theorem uniformStepOk (V : Type w) [SetTheory V] (md : Mode) : UniformStepOk V md :=
+  fun u hT hE h => Uniform.declUniformRunJ_rulesJ u hT hE h
+
+/-- Single-declaration preservation of `EnvAgree ∧ EnvModelTU` for `checkDeclIndexed`
+(at any `fuel : Nat` and any `pre : Bool`), parameterized by the uniform block step. -/
+theorem checkDeclIndexed_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {final : FinalTrie md} (hinv : FinalTrieInv final)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
     (hag : EnvAgree final limit env)
-    (h0 : EnvModelT V .verified env)
+    (h0 : EnvModelTU V .verified env)
     (h : checkDeclIndexed fuel pre ev final (limit, env) d = .ok (limit', env')) :
-    EnvAgree final limit' env' ∧ EnvModelT V .verified env' := by
-  obtain ⟨⟨mp, hT⟩, hE⟩ := h0
-  have hSC : StoreClosed env := StoreClosed.of_envWF mp.base2.wf
+    EnvAgree final limit' env' ∧ EnvModelTU V .verified env' := by
+  obtain ⟨⟨u, hT⟩, hE⟩ := h0
+  have hSC : StoreClosed env := StoreClosed.of_envWF u.mp.base2.wf
   obtain ⟨hag', hstep⟩ := checkDeclIndexed_step rulesPack_rulesJ hinv hag hSC h
   refine ⟨hag', ?_⟩
   rcases hstep with rfl | hrun
-  · exact ⟨⟨mp, hT⟩, hE⟩
-  · exact declStep_preservesT rulesJ_thmValue mp hT (judgeSound_rulesJ_of mp)
-      (axiomBits_rulesJ env) hE
-      (fun hI => by
-        rcases hI with ⟨p₀, hdp, hN⟩ | hM
-        · exact nativeStep_rulesJ mp hT hE hdp hN
-        · exact modeledStep_rulesJ mp hE hM)
-      hrun
+  · exact ⟨⟨u, hT⟩, hE⟩
+  · exact declStep_preservesTU rulesJ_thmValue u hT (judgeSound_rulesJ_of u.mp)
+      (axiomBits_rulesJ env) hE (fun hI => hU u hT hE hI) hrun
 
-/-- Fold preservation of `EnvAgree ∧ EnvModelT` for `checkDeclsIndexedLoop`
+/-- Fold preservation of `EnvAgree ∧ EnvModelTU` for `checkDeclsIndexedLoop`
 over ONE immutable `final` trie. -/
-theorem checkDeclsIndexedLoop_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsIndexedLoop_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {final : FinalTrie md} (hinv : FinalTrieInv final)
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {limit limit' : Nat} {env env' : Env md},
       EnvAgree final limit env →
-      EnvModelT V .verified env →
+      EnvModelTU V .verified env →
       checkDeclsIndexedLoop fuel pre ev final (limit, env) ds = .ok (limit', env') →
-      EnvAgree final limit' env' ∧ EnvModelT V .verified env'
+      EnvAgree final limit' env' ∧ EnvModelTU V .verified env'
   | [], _, _, _, _, hag, h0, h => by
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
     exact ⟨hag, h0⟩
@@ -77,31 +89,33 @@ theorem checkDeclsIndexedLoop_envModelT {V : Type w} [SetTheory V]
     | ok st1 =>
       obtain ⟨limit1, env1⟩ := st1
       simp only [hd] at h
-      obtain ⟨hag1, h1⟩ := checkDeclIndexed_envModelT hinv hag h0 hd
-      exact checkDeclsIndexedLoop_envModelT hinv hag1 h1 h
+      obtain ⟨hag1, h1⟩ := checkDeclIndexed_envModelTU_of hU hinv hag h0 hd
+      exact checkDeclsIndexedLoop_envModelTU_of hU hinv hag1 h1 h
 
 /-- Zero-rebuild compositional frontier preservation for `checkDeclsIndexedFromFinal`. -/
-theorem checkDeclsIndexedFromFinal_envModelT {V : Type w} [SetTheory V]
+theorem checkDeclsIndexedFromFinal_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {final : FinalTrie md} (hinv : FinalTrieInv final)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env₀ env' : Env md} {ds : List (Declaration md)}
     (hag : EnvAgree final limit env₀)
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsIndexedFromFinal fuel pre ev final limit env₀ ds = .ok (limit', env')) :
-    EnvAgree final limit' env' ∧ EnvModelT V .verified env' :=
-  checkDeclsIndexedLoop_envModelT hinv hag h0 h
+    EnvAgree final limit' env' ∧ EnvModelTU V .verified env' :=
+  checkDeclsIndexedLoop_envModelTU_of hU hinv hag h0 h
 
 /-- **Compositional assumption-frontier preservation (`3.2` + `3.6`)**:
-given ANY authenticated frontier environment `env₀` with `EnvModelT V .verified env₀`,
+given ANY authenticated frontier environment `env₀` with `EnvModelTU V .verified env₀`,
 `checkDeclsIndexedFrom` installs `env₀` into slots `1 .. env₀.consts.length` without
-re-checking assumed bodies and produces `EnvModelT V .verified env'`. -/
-theorem checkDeclsIndexedFrom_envModelT {V : Type w} [SetTheory V]
+re-checking assumed bodies and produces `EnvModelTU V .verified env'`. -/
+theorem checkDeclsIndexedFrom_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (h : checkDeclsIndexedFrom fuel pre ev env₀ plannedNew ds = .ok env') :
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsIndexedFrom at h
   dsimp only at h
   cases hl : checkDeclsIndexedLoop fuel pre ev (mkFinalTrieFrom env₀ plannedNew)
@@ -111,58 +125,149 @@ theorem checkDeclsIndexedFrom_envModelT {V : Type w} [SetTheory V]
     obtain ⟨limit', envOut⟩ := st
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    exact (checkDeclsIndexedLoop_envModelT (mkFinalTrieFrom_inv env₀ plannedNew)
+    exact (checkDeclsIndexedLoop_envModelTU_of hU (mkFinalTrieFrom_inv env₀ plannedNew)
       (mkFinalTrieFrom_agree env₀ plannedNew) h0 hl).2
 
 /-- Policy-parameterized frontier preservation when `ds` carries no user-declared constants. -/
-theorem checkDeclsIndexedUnderFrom_envModelT_of_nil {V : Type w} [SetTheory V]
+theorem checkDeclsIndexedUnderFrom_envModelTU_of_nil_of {V : Type w} [SetTheory V]
+    (hU : UniformStepOk V md)
     {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : EnvModelT V .verified env₀)
+    (h0 : EnvModelTU V .verified env₀)
     (hnil : userAxiomsOfDecls ds = [])
     (h : checkDeclsIndexedUnderFrom policy fuel pre ev env₀ plannedNew ds = .ok env') :
-    EnvModelT V .verified env' := by
+    EnvModelTU V .verified env' := by
   unfold checkDeclsIndexedUnderFrom at h
   dsimp only at h
   rw [checkDeclsIndexedUnderLoop_of_nil policy fuel pre ev _ _ hnil] at h
-  exact checkDeclsIndexedFrom_envModelT h0 h
+  exact checkDeclsIndexedFrom_envModelTU_of hU h0 h
 
-/-- Model existence (`EnvModelM`) for `checkDeclsIndexed` (at any `fuel` and `preAnnotated`). -/
-theorem checkDeclsIndexed_sound (V : Type w) [SetTheory V]
+/-- Model existence (`EnvModelM`) for `checkDeclsIndexed` (parameterized by `hU`). -/
+theorem checkDeclsIndexed_sound_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
     Nonempty (EnvModelM V .verified env) := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsIndexedFrom_envModelT (V := V) EnvModelT.empty h
-  exact ⟨mp⟩
+  obtain ⟨⟨u, _⟩, _⟩ := checkDeclsIndexedFrom_envModelTU_of (V := V) hU EnvModelTU.empty h
+  exact ⟨u.mp⟩
+
+/-- Public `Ix.Kernel.Model` existence for `checkDeclsIndexed` (parameterized by `hU`). -/
+theorem checkDeclsIndexed_model_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
+    Nonempty (Ix.Kernel.Model V env) := by
+  obtain ⟨mp⟩ := checkDeclsIndexed_sound_of V hU h
+  exact ⟨Model.Model.ofEnvModelM mp⟩
+
+/-- Consistency (`False`) for `checkDeclsIndexed` (parameterized by `hU`). -/
+theorem checkDeclsIndexed_no_proof_of_False_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False := by
+  obtain ⟨mp⟩ := checkDeclsIndexed_sound_of V hU h
+  exact fun c hc hty => no_constant_of_False mp c hc hty
+
+/-- Consistency (`Empty`) for `checkDeclsIndexed` (parameterized by `hU`). -/
+theorem checkDeclsIndexed_no_proof_of_Empty_of (V : Type w) [SetTheory V]
+    (hU : UniformStepOk V md)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False := by
+  obtain ⟨mp⟩ := checkDeclsIndexed_sound_of V hU h
+  exact fun c hc hty => no_constant_of_Empty mp c hc hty
+
+/-- Single-declaration preservation of `EnvAgree ∧ EnvModelTU` for `checkDeclIndexed`. -/
+theorem checkDeclIndexed_envModelTU {V : Type w} [SetTheory V]
+    {final : FinalTrie md} (hinv : FinalTrieInv final)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    (hag : EnvAgree final limit env)
+    (h0 : EnvModelTU V .verified env)
+    (h : checkDeclIndexed fuel pre ev final (limit, env) d = .ok (limit', env')) :
+    EnvAgree final limit' env' ∧ EnvModelTU V .verified env' :=
+  checkDeclIndexed_envModelTU_of (uniformStepOk V md) hinv hag h0 h
+
+/-- Fold preservation of `EnvAgree ∧ EnvModelTU` for `checkDeclsIndexedLoop`. -/
+theorem checkDeclsIndexedLoop_envModelTU {V : Type w} [SetTheory V]
+    {final : FinalTrie md} (hinv : FinalTrieInv final)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ds : List (Declaration md)} {limit limit' : Nat} {env env' : Env md}
+    (hag : EnvAgree final limit env)
+    (h0 : EnvModelTU V .verified env)
+    (h : checkDeclsIndexedLoop fuel pre ev final (limit, env) ds = .ok (limit', env')) :
+    EnvAgree final limit' env' ∧ EnvModelTU V .verified env' :=
+  checkDeclsIndexedLoop_envModelTU_of (uniformStepOk V md) hinv hag h0 h
+
+/-- Zero-rebuild compositional frontier preservation for `checkDeclsIndexedFromFinal`. -/
+theorem checkDeclsIndexedFromFinal_envModelTU {V : Type w} [SetTheory V]
+    {final : FinalTrie md} (hinv : FinalTrieInv final)
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {limit limit' : Nat} {env₀ env' : Env md} {ds : List (Declaration md)}
+    (hag : EnvAgree final limit env₀)
+    (h0 : EnvModelTU V .verified env₀)
+    (h : checkDeclsIndexedFromFinal fuel pre ev final limit env₀ ds = .ok (limit', env')) :
+    EnvAgree final limit' env' ∧ EnvModelTU V .verified env' :=
+  checkDeclsIndexedFromFinal_envModelTU_of (uniformStepOk V md) hinv hag h0 h
+
+/-- Compositional assumption-frontier preservation for `checkDeclsIndexedFrom`. -/
+theorem checkDeclsIndexedFrom_envModelTU {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)}
+    (h0 : EnvModelTU V .verified env₀)
+    (h : checkDeclsIndexedFrom fuel pre ev env₀ plannedNew ds = .ok env') :
+    EnvModelTU V .verified env' :=
+  checkDeclsIndexedFrom_envModelTU_of (uniformStepOk V md) h0 h
+
+/-- Policy-parameterized frontier preservation when `ds` carries no user-declared constants. -/
+theorem checkDeclsIndexedUnderFrom_envModelTU_of_nil {V : Type w} [SetTheory V]
+    {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)}
+    (h0 : EnvModelTU V .verified env₀)
+    (hnil : userAxiomsOfDecls ds = [])
+    (h : checkDeclsIndexedUnderFrom policy fuel pre ev env₀ plannedNew ds = .ok env') :
+    EnvModelTU V .verified env' :=
+  checkDeclsIndexedUnderFrom_envModelTU_of_nil_of (uniformStepOk V md) h0 hnil h
+
+/-- Model existence (`EnvModelM`) for `checkDeclsIndexed`. -/
+theorem checkDeclsIndexed_sound (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
+    Nonempty (EnvModelM V .verified env) :=
+  checkDeclsIndexed_sound_of V (uniformStepOk V md) h
 
 /-- Public `Ix.Kernel.Model` existence for `checkDeclsIndexed`. -/
 theorem checkDeclsIndexed_model (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
-    Nonempty (Ix.Kernel.Model V env) := by
-  obtain ⟨mp⟩ := checkDeclsIndexed_sound V h
-  exact ⟨Model.Model.ofEnvModelM mp⟩
+    Nonempty (Ix.Kernel.Model V env) :=
+  checkDeclsIndexed_model_of V (uniformStepOk V md) h
 
 /-- Consistency (`False`) for `checkDeclsIndexed`. -/
 theorem checkDeclsIndexed_no_proof_of_False (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
-    ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False := by
-  obtain ⟨mp⟩ := checkDeclsIndexed_sound V h
-  exact fun c hc hty => no_constant_of_False mp c hc hty
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False :=
+  checkDeclsIndexed_no_proof_of_False_of V (uniformStepOk V md) h
 
 /-- Consistency (`Empty`) for `checkDeclsIndexed`. -/
 theorem checkDeclsIndexed_no_proof_of_Empty (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
     (h : checkDeclsIndexed fuel pre ev planned ds = .ok env) :
-    ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False := by
-  obtain ⟨mp⟩ := checkDeclsIndexed_sound V h
-  exact fun c hc hty => no_constant_of_Empty mp c hc hty
+    ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False :=
+  checkDeclsIndexed_no_proof_of_Empty_of V (uniformStepOk V md) h
 
 /-! ## Pure compositional assumption-frontier entrypoints (`3.6`) -/
 

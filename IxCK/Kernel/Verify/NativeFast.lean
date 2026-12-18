@@ -350,6 +350,11 @@ private theorem nativeRecLpsOkFO_eq (p : InductiveShape md) :
   unfold nativeRecLpsOkFO nativeRecLpsOk
   cases p.large <;> simp only [natListEqFO_eq]
 
+private theorem ctorNamesFO_eq :
+    ∀ cs : List (ConstantVal md × Nat), ctorNamesFO cs = cs.map (·.1.name)
+  | [] => rfl
+  | _ :: rest => by simp only [ctorNamesFO, List.map_cons, ctorNamesFO_eq rest]
+
 private theorem nativeCapsAtFO_eq (p : InductiveShape md) (isRec : Bool) :
     nativeCapsAtFO p isRec = nativeCapsAt p isRec := by
   unfold nativeCapsAtFO nativeCapsAt
@@ -358,7 +363,7 @@ private theorem nativeCapsAtFO_eq (p : InductiveShape md) (isRec : Bool) :
   | cons c rest =>
     cases rest with
     | nil => simp only [natBeq_eq_beq]
-    | cons _ _ => rfl
+    | cons c₂ rest₂ => simp only [ctorNamesFO_eq]
 
 private theorem allFvarTypeDResolveIdx_eq {trie : FinalTrie md} {env : Env md}
     (hag : EnvAgree trie 0 env) :

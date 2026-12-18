@@ -26,7 +26,8 @@ def punitRaw : ConstantInfo md :=
   .indInfo ⟨punitName, [uN], srt u⟩
     { eta := true, etaCtor := some punitUnitName,
       etaParams := 0, etaFields := 0, unitlike := true,
-      sortZ := .ifAllZero [uN] }
+      sortZ := .ifAllZero [uN],
+      all := [punitName], nparams := 0, ctors := [punitUnitName] }
 
 /-- `PUnit.unit.{u} : PUnit.{u}`. -/
 def punitUnitRaw : ConstantInfo md :=

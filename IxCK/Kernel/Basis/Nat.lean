@@ -23,7 +23,8 @@ def natT : Expr md := cnst natName
 
 /-- `Nat : Type`. -/
 def natRaw : ConstantInfo md :=
-  .indInfo ⟨natName, [], type1⟩ {}
+  .indInfo ⟨natName, [], type1⟩
+    { all := [natName], nparams := 0, ctors := [natZeroName, natSuccName] }
 
 /-- `Nat.zero : Nat`. -/
 def natZeroRaw : ConstantInfo md :=

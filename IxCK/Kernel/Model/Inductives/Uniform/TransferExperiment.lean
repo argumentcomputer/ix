@@ -111,7 +111,8 @@ def ezeroEntry (env : Env md) :
   ords := []
   domNfs := []
   resArgs := []
-  posD := .nil Rules.Red.refl (by simp [evenOddCtx, PosCtx.k]) rfl (fun _ ha => nomatch ha)
+  posD := .nil (ctx := evenOddCtx kEven kOdd) (m := 0) (hty := sortU uParam) (resArgs := [])
+    (by simp [evenOddCtx, PosCtx.totalHoles, PosCtx.k]) rfl (fun _ ha => nomatch ha)
   memberFree_ok := rfl
 
 /-- `PosTeleD rulesJW` derivation for `esucc : ((fun X => X) Odd) → Even`,
@@ -124,13 +125,14 @@ def esuccEntry (env : Env md) :
   domNfs := [fvOdd uParam]
   resArgs := []
   posD :=
-    .cons Rules.Red.refl
+    .cons
       (.hole (m := 1) (hty := sortU uParam) (args := [])
         (Rules.Red.betaGate (Ix.Kernel.PropWhen.isNever_never))
-        (by simp [evenOddCtx, PosCtx.k]) rfl (fun _ ha => nomatch ha))
+        (by simp [evenOddCtx, PosCtx.totalHoles, PosCtx.k]) rfl (fun _ ha => nomatch ha))
       (fun h => absurd h (by decide))
-      (fun _ => ⟨rfl, fun _ h => nomatch h⟩)
-      (.nil Rules.Red.refl (by simp [evenOddCtx, PosCtx.k]) rfl (fun _ ha => nomatch ha))
+      (fun _ _ h => nomatch h)
+      (.nil (ctx := evenOddCtx kEven kOdd) (m := 0) (hty := sortU uParam) (resArgs := [])
+        (by simp [evenOddCtx, PosCtx.totalHoles, PosCtx.k]) rfl (fun _ ha => nomatch ha))
   memberFree_ok := rfl
 
 /-- `PosTeleD rulesJW` derivation for `osucc : Even → Odd`. -/
@@ -142,13 +144,14 @@ def osuccEntry (env : Env md) :
   domNfs := [fvEven uParam]
   resArgs := []
   posD :=
-    .cons Rules.Red.refl
+    .cons
       (.hole (m := 0) (hty := sortU uParam) (args := [])
         Rules.Red.refl
-        (by simp [evenOddCtx, PosCtx.k]) rfl (fun _ ha => nomatch ha))
+        (by simp [evenOddCtx, PosCtx.totalHoles, PosCtx.k]) rfl (fun _ ha => nomatch ha))
       (fun h => absurd h (by decide))
-      (fun _ => ⟨rfl, fun _ h => nomatch h⟩)
-      (.nil Rules.Red.refl (by simp [evenOddCtx, PosCtx.k]) rfl (fun _ ha => nomatch ha))
+      (fun _ _ h => nomatch h)
+      (.nil (ctx := evenOddCtx kEven kOdd) (m := 1) (hty := sortU uParam) (resArgs := [])
+        (by simp [evenOddCtx, PosCtx.totalHoles, PosCtx.k]) rfl (fun _ ha => nomatch ha))
   memberFree_ok := rfl
 
 end Syntax
@@ -477,6 +480,7 @@ theorem evenOdd_rulesJW_model (mp : EnvModelM V μ env) (ψ : LevelParam → Nat
         (by simp [ezeroEntry, ezeroCur, fvEven]; rw [denoteMeta_fvar])
         (fun _ _ => ⟨by simp [WellDenoted], by simp [AnnotValid]⟩)
         hdomH (fun _ hi => by simp [ezeroEntry] at hi) rfl trivial .nil (fun _ ha => nomatch ha)
+        (hcov := ContCoverAt.none rfl) (hCP := fun h => by simp [ctx, evenOddCtx] at h)
     | 0, _, 1, _ =>
       -- `esucc : ((fun X => X) Odd) → Even` (exercises `Rules.Red.betaGate`!)
       have hfrCur : Rules.Frame 2 (esuccCur uParam (md := md)) := by
@@ -514,6 +518,7 @@ theorem evenOdd_rulesJW_model (mp : EnvModelM V μ env) (ψ : LevelParam → Nat
           exact ⟨fvOdd uParam, .bvar 0, rfl, rfl,
             by simp [fvOdd, denoteMeta_fvar, hctxHi], hfrFv 1 (by omega)⟩)
         rfl hsmall .nil (fun _ ha => nomatch ha)
+        (hcov := ContCoverAt.none rfl) (hCP := fun h => by simp [ctx, evenOddCtx] at h)
     | 1, _, 0, _ =>
       -- `osucc : Even → Odd`
       have hfrCur : Rules.Frame 2 (osuccCur uParam (md := md)) := by
@@ -551,6 +556,7 @@ theorem evenOdd_rulesJW_model (mp : EnvModelM V μ env) (ψ : LevelParam → Nat
           exact ⟨fvEven uParam, .bvar 1, rfl, rfl,
             by simp [fvEven, denoteMeta_fvar, hctxHi], hfrFv 0 (by omega)⟩)
         rfl hsmall .nil (fun _ ha => nomatch ha)
+        (hcov := ContCoverAt.none rfl) (hCP := fun h => by simp [ctx, evenOddCtx] at h)
   -- Step 2: glue per-constructor bounds → `D.FitAcc ψ ρp A` → Brouwer-tree `closed_of_acc`!
   obtain ⟨A, hAsmall, hFit⟩ := fitAcc_of_per_ctor hper
   have hAmem : A ∈ˢ (univ (D.w ψ) : V) := hAsmall (Nat.succ_ne_zero _)

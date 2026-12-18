@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Checker.CoreFast
 public import IxCK.Kernel.Checker.NativeFast
+public import IxCK.Kernel.Checker.UniformFast
 public import IxCK.Kernel.Checker.EvidencePure
 public import IxCK.Kernel.Cached.Policy
 
@@ -489,13 +490,9 @@ def checkDeclIndexed (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
       | none =>
         if indParamsOkFO nP block then
           let res : SilentM md (Env md) :=
-            match nativeParts?FO nP block with
-            | some p =>
-              if (indexedFind? final limit (auxKey p.cvT.name .model)).isSome then
-                checkModeledFO env block
-              else
-                checkNativeFast env p
-            | none => checkModeledFO env block
+            match blockParts?FO nP block with
+            | some p => checkBlockFast env block p
+            | none => .error ()
           match res with
           | .error _ => .error ()
           | .ok env' =>

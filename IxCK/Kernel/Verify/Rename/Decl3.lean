@@ -183,7 +183,7 @@ theorem ConstantInfo.refKeys_good {c : ConstantInfo md} (hc : c.Good P) :
   | indInfo v caps =>
     intro k hk
     simp only [ConstantInfo.refKeys] at hk
-    exact hc.2 k (Option.mem_toList.1 hk)
+    exact hc.2.1 k (Option.mem_toList.1 hk)
   | recInfo v a b rules =>
     intro k hk
     simp only [ConstantInfo.refKeys, List.mem_map] at hk

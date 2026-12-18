@@ -44,7 +44,7 @@ open Ix.Kernel.SetTheory.Tower
 open Ix.Kernel.Term Ix.Kernel.Verify SetTheory
 open Ix.Kernel.Semantics (AnnotTerm)
 open Ix.Kernel (Mode CheckMode Env Expr Key Level LevelParam ConstantInfo ConstantVal
-  BinderMeta)
+  BinderMeta IndCaps)
 
 universe w
 
@@ -481,32 +481,293 @@ decreasing_by
 
 end ScanSem
 
+/-! ## `noFvarLeaf`: hereditary absence of an fvar index across `fvarLeaves` -/
+
+/-- Free variable index `p` never appears in `e.fvarLeaves` (including fvar type annotations). -/
+def noFvarLeaf (p : Nat) (e : Expr md) : Prop :=
+  ∀ ty, (p, ty) ∉ e.fvarLeaves
+
+theorem exprNoFvarIn_of_noFvarLeaf {p : Nat} {e : Expr md} :
+    noFvarLeaf p e → exprNoFvarIn p (p + 1) e = true := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ => intro _; rfl
+  | fvar idx ty _ =>
+    intro h
+    have hne : idx ≠ p := fun heq => h ty (by subst heq; simp [Expr.fvarLeaves])
+    simp only [exprNoFvarIn, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    omega
+  | app f a ihf iha =>
+    intro h
+    simp only [exprNoFvarIn, Bool.and_eq_true]
+    exact ⟨ihf fun ty ht => h ty (by simp [Expr.fvarLeaves, ht]),
+      iha fun ty ht => h ty (by simp [Expr.fvarLeaves, ht])⟩
+  | lam ty b _ iht ihb | forallE ty b _ iht ihb =>
+    intro h
+    simp only [exprNoFvarIn, Bool.and_eq_true]
+    exact ⟨iht fun t ht => h t (by simp [Expr.fvarLeaves, ht]),
+      ihb fun t ht => h t (by simp [Expr.fvarLeaves, ht])⟩
+  | letE ty v b _ iht ihv ihb =>
+    intro h
+    simp only [exprNoFvarIn, Bool.and_eq_true]
+    exact ⟨⟨iht fun t ht => h t (by simp [Expr.fvarLeaves, ht]),
+      ihv fun t ht => h t (by simp [Expr.fvarLeaves, ht])⟩,
+      ihb fun t ht => h t (by simp [Expr.fvarLeaves, ht])⟩
+  | proj _ _ e ihe =>
+    intro h
+    exact ihe fun t ht => h t (by simpa [Expr.fvarLeaves] using ht)
+
+theorem noFvarLeaf_of_leavesSub {p : Nat} {w e : Expr md}
+    (hsub : Rules.LeavesSub w e) (h : noFvarLeaf p e) : noFvarLeaf p w :=
+  fun ty hmem => h ty (hsub (p, ty) hmem)
+
+theorem noFvarLeaf_instantiate1 {p : Nat} {e v : Expr md} {k : Nat}
+    (he : noFvarLeaf p e) (hv : noFvarLeaf p v) : noFvarLeaf p (e.instantiate1 v k) := by
+  intro ty hmem
+  rcases Expr.fvarLeaves_instantiate1 e k hmem with h1 | h1
+  · exact he ty h1
+  · exact hv ty h1
+
+theorem noFvarLeaf_of_wscoped_le {d p : Nat} {e : Expr md}
+    (hws : Expr.WScoped d e) (hle : d ≤ p) : noFvarLeaf p e := by
+  intro ty hmem
+  have := Expr.fvarLeaves_lt_of_wscoped hws (p, ty) hmem
+  omega
+
+theorem fvarLeaves_eq_nil_of_not_hasFvar {e : Expr md} :
+    e.hasFvar = false → e.fvarLeaves = [] := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ => intro _; simp [Expr.fvarLeaves]
+  | fvar _ _ _ => intro h; simp [Expr.hasFvar] at h
+  | app f a ihf iha =>
+    intro h
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarLeaves, ihf h.1, iha h.2]
+  | lam t b _ iht ihb | forallE t b _ iht ihb =>
+    intro h
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarLeaves, iht h.1, ihb h.2]
+  | letE t v b _ iht ihv ihb =>
+    intro h
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarLeaves, iht h.1.1, ihv h.1.2, ihb h.2]
+  | proj _ _ e ihe =>
+    intro h
+    simp only [Expr.hasFvar] at h
+    simp [Expr.fvarLeaves, ihe h]
+
+theorem noFvarLeaf_of_not_hasFvar {p : Nat} {e : Expr md} (h : e.hasFvar = false) :
+    noFvarLeaf p e := by
+  intro ty hmem
+  rw [fvarLeaves_eq_nil_of_not_hasFvar h] at hmem
+  exact nomatch hmem
+
+theorem noFvarLeaf_instantiateLevelParams {p : Nat} {lps : List LevelParam} {us : List Level}
+    {e : Expr md} : noFvarLeaf p e → noFvarLeaf p (e.instantiateLevelParams lps us) := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ =>
+    intro _ t ht; simp [Expr.instantiateLevelParams, Expr.fvarLeaves] at ht
+  | fvar idx ty ihty =>
+    intro h t ht
+    simp only [Expr.instantiateLevelParams, Expr.fvarLeaves, List.mem_cons] at ht
+    rcases ht with ht | ht
+    · obtain ⟨rfl, _⟩ := Prod.mk.inj ht
+      exact h ty (by simp [Expr.fvarLeaves])
+    · exact ihty (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+  | app f a ihf iha =>
+    intro h t ht
+    simp only [Expr.instantiateLevelParams, Expr.fvarLeaves, List.mem_append] at ht
+    rcases ht with ht | ht
+    · exact ihf (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+    · exact iha (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+  | lam ty b _ iht ihb | forallE ty b _ iht ihb =>
+    intro h t ht
+    simp only [Expr.instantiateLevelParams, Expr.fvarLeaves, List.mem_append] at ht
+    rcases ht with ht | ht
+    · exact iht (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+    · exact ihb (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+  | letE ty v b _ iht ihv ihb =>
+    intro h t ht
+    simp only [Expr.instantiateLevelParams, Expr.fvarLeaves, List.mem_append] at ht
+    rcases ht with (ht | ht) | ht
+    · exact iht (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+    · exact ihv (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+    · exact ihb (fun t' ht' => h t' (by simp [Expr.fvarLeaves, ht'])) t ht
+  | proj _ _ e ihe =>
+    intro h t ht
+    simp only [Expr.instantiateLevelParams, Expr.fvarLeaves] at ht
+    exact ihe (fun t' ht' => h t' (by simpa [Expr.fvarLeaves] using ht')) t ht
+
+theorem noFvarLeaf_uInstPisWith {p : Nat} :
+    ∀ {args : List (Expr md)} {e res : Expr md},
+      (∀ a ∈ args, noFvarLeaf p a) → noFvarLeaf p e →
+      uInstPisWith args e = some res → noFvarLeaf p res
+  | [], _, _, _, he, h => by cases h; exact he
+  | a :: as, .forallE _ body _, _, ha, he, h =>
+    noFvarLeaf_uInstPisWith (fun x hx => ha x (.tail _ hx))
+      (noFvarLeaf_instantiate1 (fun t ht => he t (by simp [Expr.fvarLeaves, ht])) (ha a (.head _))) h
+  | _ :: _, .bvar _, _, _, _, h | _ :: _, .fvar _ _, _, _, _, h
+  | _ :: _, .sort _, _, _, _, h | _ :: _, .const _ _, _, _, _, h
+  | _ :: _, .app _ _, _, _, _, h | _ :: _, .lam _ _ _, _, _, _, h
+  | _ :: _, .letE _ _ _ _, _, _, _, h | _ :: _, .lit _, _, _, _, h
+  | _ :: _, .proj _ _ _, _, _, _, h => by simp [uInstPisWith] at h
+
+theorem noFvarLeaf_uReplaceFVars {p : Nat} {f : Nat → Option (Expr md)}
+    (hf : ∀ i r, f i = some r → noFvarLeaf p r) {e : Expr md} :
+    (∀ i ty, (i, ty) ∈ e.fvarLeaves → f i = none → i ≠ p ∧ noFvarLeaf p ty) →
+      noFvarLeaf p (uReplaceFVars f e) := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ =>
+    intro _ t ht; simp [uReplaceFVars, Expr.fvarLeaves] at ht
+  | fvar i ty _ =>
+    intro h
+    simp only [uReplaceFVars]
+    cases hfi : f i with
+    | some r => exact hf i r hfi
+    | none =>
+      obtain ⟨hne, hty⟩ := h i ty (by simp [Expr.fvarLeaves]) hfi
+      intro t ht
+      simp only [Option.getD_none, Expr.fvarLeaves, List.mem_cons] at ht
+      rcases ht with ht | ht
+      · exact hne (Prod.mk.inj ht).1.symm
+      · exact hty t ht
+  | app a b iha ihb =>
+    intro h t ht
+    simp only [uReplaceFVars, Expr.fvarLeaves, List.mem_append] at ht
+    rcases ht with ht | ht
+    · exact iha (fun i ty hm => h i ty (by simp [Expr.fvarLeaves, hm])) t ht
+    · exact ihb (fun i ty hm => h i ty (by simp [Expr.fvarLeaves, hm])) t ht
+  | lam ty b _ iht ihb | forallE ty b _ iht ihb =>
+    intro h t ht
+    simp only [uReplaceFVars, Expr.fvarLeaves, List.mem_append] at ht
+    rcases ht with ht | ht
+    · exact iht (fun i ty' hm => h i ty' (by simp [Expr.fvarLeaves, hm])) t ht
+    · exact ihb (fun i ty' hm => h i ty' (by simp [Expr.fvarLeaves, hm])) t ht
+  | letE ty v b _ iht ihv ihb =>
+    intro h t ht
+    simp only [uReplaceFVars, Expr.fvarLeaves, List.mem_append] at ht
+    rcases ht with (ht | ht) | ht
+    · exact iht (fun i ty' hm => h i ty' (by simp [Expr.fvarLeaves, hm])) t ht
+    · exact ihv (fun i ty' hm => h i ty' (by simp [Expr.fvarLeaves, hm])) t ht
+    · exact ihb (fun i ty' hm => h i ty' (by simp [Expr.fvarLeaves, hm])) t ht
+  | proj _ _ e ihe =>
+    intro h t ht
+    simp only [uReplaceFVars, Expr.fvarLeaves] at ht
+    exact ihe (fun i ty' hm => h i ty' (by simpa [Expr.fvarLeaves] using hm)) t ht
+
+theorem noFvarLeaf_mkAppN_args {p : Nat} :
+    ∀ {f : Expr md} {args : List (Expr md)},
+      noFvarLeaf p (Expr.mkAppN f args) → ∀ a ∈ args, noFvarLeaf p a
+  | _, [], _, _, ha => nomatch ha
+  | f, a :: as, h, x, hx => by
+    dsimp only [Expr.mkAppN] at h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · have hfa : noFvarLeaf p (.app f x) := by
+        have go : ∀ {g : Expr md} {ys : List (Expr md)},
+            noFvarLeaf p (Expr.mkAppN g ys) → noFvarLeaf p g := by
+          intro g ys
+          induction ys generalizing g with
+          | nil => exact id
+          | cons y ys ih =>
+            intro hg
+            dsimp only [Expr.mkAppN] at hg
+            exact fun t ht => ih hg t (by simp [Expr.fvarLeaves, ht])
+        exact go h
+      exact fun t ht => hfa t (by simp [Expr.fvarLeaves, ht])
+    · exact noFvarLeaf_mkAppN_args h x hx
+
 /-! ## Rules-tier positivity derivations over `JudgementsW` (`PosFieldD`, `PosTeleD`) -/
 
-/-- Context for a rules-tier positivity derivation of a `k`-member block. -/
+/-- Context for a rules-tier positivity derivation of a `k`-member block, optionally
+extended with contiguous nested container frame hole arities (`extraArs`) and the
+block's sort level (`sort`, required only when entering `.cont`).
+
+All active holes occupy the single contiguous fvar range `[nP, hi)`, where
+`hi = nP + names.length + extraArs.length` (matching `Positivity.lean`'s
+`ctx.hiAt prog.length`). When `extraArs = []`, every field reduces definitionally
+to the flat `PosCtx`. -/
 structure PosCtx (md : Mode) where
   names : List (Key md)
   nP : Nat
   nIdxs : List Nat
+  extraArs : List Nat := []
+  sort : Option Level := none
 
 namespace PosCtx
 
 def k (ctx : PosCtx md) : Nat := ctx.names.length
-def hi (ctx : PosCtx md) : Nat := ctx.nP + ctx.k
+def rootHi (ctx : PosCtx md) : Nat := ctx.nP + ctx.k
+def totalHoles (ctx : PosCtx md) : Nat := ctx.k + ctx.extraArs.length
+def hi (ctx : PosCtx md) : Nat := ctx.nP + ctx.totalHoles
 
-/-- Hole de Bruijn positions at depth `dep ≥ ctx.hi`. -/
+/-- Arity of active hole `m < ctx.totalHoles` (root members `0..<k`, then container holes). -/
+def holeAr (ctx : PosCtx md) (m : Nat) : Nat :=
+  if m < ctx.k then ctx.nIdxs.getD m 0 else ctx.extraArs.getD (m - ctx.k) 0
+
+/-- Push `cIdxs.length` fresh inner container holes contiguously above `ctx.hi`. -/
+def pushCont (ctx : PosCtx md) (cIdxs : List Nat) : PosCtx md :=
+  { ctx with extraArs := ctx.extraArs ++ cIdxs }
+
+/-- Reset active container holes back to the root block (for `nestWalkStack` when `pArgs`
+mention only root parameters and root holes). -/
+def resetCont (ctx : PosCtx md) : PosCtx md :=
+  { ctx with extraArs := [] }
+
+/-- Hole de Bruijn positions at depth `dep`: all active holes in `[nP, hi)`. -/
 def isHolePos (ctx : PosCtx md) (dep b : Nat) : Prop :=
   dep - ctx.hi ≤ b ∧ b < dep - ctx.nP
 
-/-- Admissible occurrence positions `(b, arity)` at depth `dep ≥ ctx.hi`:
-`b` is member `m`'s hole de Bruijn index and `arity = ctx.nIdxs.getD m 0`. -/
+/-- Admissible occurrence positions `(b, arity)` at depth `dep`. -/
 def holeQ (ctx : PosCtx md) (dep b ar : Nat) : Prop :=
-  ∃ m, m < ctx.k ∧ b = dep - 1 - (ctx.nP + m) ∧ ar = ctx.nIdxs.getD m 0
+  ∃ m, m < ctx.totalHoles ∧ b = dep - 1 - (ctx.nP + m) ∧ ar = ctx.holeAr m
+
+theorem hi_eq_rootHi {ctx : PosCtx md} (hne : ctx.extraArs = []) :
+    ctx.hi = ctx.rootHi := by
+  simp [hi, totalHoles, rootHi, hne]
+
+theorem totalHoles_eq_k {ctx : PosCtx md} (hne : ctx.extraArs = []) :
+    ctx.totalHoles = ctx.k := by
+  simp [totalHoles, hne]
+
+theorem holeAr_lt_k {ctx : PosCtx md} {m : Nat} (hm : m < ctx.k) :
+    ctx.holeAr m = ctx.nIdxs.getD m 0 := by
+  simp [holeAr, hm]
+
+theorem hi_pushCont (ctx : PosCtx md) (cIdxs : List Nat) :
+    (ctx.pushCont cIdxs).hi = ctx.hi + cIdxs.length := by
+  simp only [pushCont, hi, totalHoles, k, List.length_append]
+  omega
+
+theorem totalHoles_pushCont (ctx : PosCtx md) (cIdxs : List Nat) :
+    (ctx.pushCont cIdxs).totalHoles = ctx.totalHoles + cIdxs.length := by
+  simp only [pushCont, totalHoles, k, List.length_append]
+  omega
+
+theorem holeAr_pushCont_lt (ctx : PosCtx md) (cIdxs : List Nat) {m : Nat} (hm : m < ctx.totalHoles) :
+    (ctx.pushCont cIdxs).holeAr m = ctx.holeAr m := by
+  have hkEq : (ctx.pushCont cIdxs).k = ctx.k := rfl
+  unfold holeAr
+  by_cases hmk : m < ctx.k
+  · rw [if_pos (hkEq ▸ hmk), if_pos hmk]; rfl
+  · have hlt : m - ctx.k < ctx.extraArs.length := by
+      unfold totalHoles at hm; omega
+    rw [if_neg (hkEq ▸ hmk), if_neg hmk]
+    dsimp only [pushCont, k] at hlt ⊢
+    simp [List.getD_eq_getElem?_getD, List.getElem?_append_left hlt]
+
+theorem holeAr_pushCont_add (ctx : PosCtx md) (cIdxs : List Nat) {c : Nat} :
+    (ctx.pushCont cIdxs).holeAr (ctx.totalHoles + c) = cIdxs.getD c 0 := by
+  have hnot : ¬ (ctx.totalHoles + c < (ctx.pushCont cIdxs).k) := by
+    simp only [pushCont, totalHoles, k]; omega
+  unfold holeAr
+  rw [if_neg hnot]
+  have hsub : ctx.totalHoles + c - (ctx.pushCont cIdxs).k = ctx.extraArs.length + c := by
+    simp only [pushCont, totalHoles, k]; omega
+  rw [hsub]
+  simp [pushCont, List.getD_eq_getElem?_getD, List.getElem?_append_right (Nat.le_add_right _ _)]
 
 theorem isHolePos_iff_exists {ctx : PosCtx md} {dep b : Nat} (hdep : ctx.hi ≤ dep) :
-    ctx.isHolePos dep b ↔ ∃ m, m < ctx.k ∧ b = dep - 1 - (ctx.nP + m) := by
-  dsimp only [hi, k] at hdep
-  dsimp only [isHolePos, hi, k]
+    ctx.isHolePos dep b ↔ ∃ m, m < ctx.totalHoles ∧ b = dep - 1 - (ctx.nP + m) := by
+  dsimp only [isHolePos, hi, totalHoles] at hdep ⊢
   constructor
   · rintro ⟨h1, h2⟩
     refine ⟨dep - 1 - b - ctx.nP, by omega, by omega⟩
@@ -517,14 +778,14 @@ theorem shiftQ_holeQ {ctx : PosCtx md} {dep : Nat} (hdep : ctx.hi ≤ dep) :
     shiftQ (ctx.holeQ dep) = ctx.holeQ (dep + 1) := by
   funext b ar
   apply propext
-  dsimp only [hi, k] at hdep
+  dsimp only [hi, totalHoles] at hdep
   cases b with
   | zero =>
-    simp only [shiftQ, holeQ, k, false_iff, not_exists]
+    simp only [shiftQ, holeQ, totalHoles, false_iff, not_exists]
     intro m ⟨hm, heq, _⟩
     omega
   | succ b =>
-    simp only [shiftQ, holeQ, k]
+    simp only [shiftQ, holeQ, totalHoles]
     refine exists_congr fun m => and_congr_right fun hm => and_congr_left fun _ => ?_
     omega
 
@@ -532,66 +793,244 @@ theorem shiftP_isHolePos {ctx : PosCtx md} {dep : Nat} (hdep : ctx.hi ≤ dep) :
     shiftP (ctx.isHolePos dep) = ctx.isHolePos (dep + 1) := by
   funext b
   apply propext
-  dsimp only [hi, k] at hdep
+  dsimp only [hi, totalHoles] at hdep
   cases b with
   | zero =>
-    simp only [shiftP, isHolePos, hi, k, false_iff]
+    simp only [shiftP, isHolePos, hi, totalHoles, false_iff, not_and]
+    intro _
     omega
   | succ b =>
-    simp only [shiftP, isHolePos, hi, k]
-    omega
+    simp only [shiftP, isHolePos, hi, totalHoles]
+    constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨by omega, by omega⟩
 
 end PosCtx
+
+mutual
 
 /-- **Rules-tier positivity derivation for a single field** over ANY `J : JudgementsW md`.
 Carries the exact normal form `nf` together with its `J.whnf` witness and executed
 member-freeness / hole-freeness scans (`D13 §1.3`).
 
 Supports:
-* `const`: whnf reduct mentions no member and no hole;
+* `constSelf`: `e` itself mentions no member and no active hole (`nf = e`, matching
+  `Positivity.lean`'s fast path);
+* `const`: whnf reduct `w` mentions no member and no active hole;
 * `pi`: whnf reduct is a `∀` with member-free, hole-free domain and positive body;
-* `hole`: whnf reduct is member `m`'s hole applied to `nIdxs[m]` member-free,
-  hole-free index arguments;
-* `cont`: whnf reduct is a covered previously installed container `C.{us} (ds ++ is)`
-  whose concrete instantiation is jointly accessible in the outer holes (abstracted
-  cleanly as a pluggable container-accessibility witness `ContAccWitness`). -/
-inductive PosFieldD (J : JudgementsW md) (env : Env md) (ctx : PosCtx md) :
-    Nat → Expr md → Expr md → Prop where
-  | const {dep : Nat} {e w : Expr md} :
+* `hole`: whnf reduct is active hole `m < ctx.totalHoles` (root member or nested
+  container hole) applied to `ctx.holeAr m` member-free, hole-free index arguments;
+* `cont`: whnf reduct is a covered previously installed container `C.{us} (pArgs ++ iArgs)`
+  (`C ≠ quotName`, N2 hole-free index telescopes, N3 sort match) with `PosTeleD`
+  derivations for every container constructor in `grpNames` (`ctxBase` either `ctx`
+  or `ctx.resetCont`, matching `nestWalkStack`). -/
+inductive PosFieldD (J : JudgementsW md) (env : Env md) :
+    PosCtx md → Nat → Expr md → Expr md → Prop where
+  | constSelf {ctx : PosCtx md} {dep : Nat} {e : Expr md} :
+      exprMemberFree ctx.names e = true →
+      exprNoFvarIn ctx.nP ctx.hi e = true →
+      PosFieldD J env ctx dep e e
+  | const {ctx : PosCtx md} {dep : Nat} {e w : Expr md} :
       J.whnf env dep e w →
       exprMemberFree ctx.names w = true →
       exprNoFvarIn ctx.nP ctx.hi w = true →
       PosFieldD J env ctx dep e w
-  | pi {dep : Nat} {e dom body bodyNf : Expr md} {mb : BinderMeta} :
+  | pi {ctx : PosCtx md} {dep : Nat} {e dom body bodyNf : Expr md} {mb : BinderMeta} :
       J.whnf env dep e (.forallE dom body mb) →
       exprMemberFree ctx.names dom = true →
       exprNoFvarIn ctx.nP ctx.hi dom = true →
       PosFieldD J env ctx (dep + 1) (body.instantiate1 (.fvar dep dom)) bodyNf →
       PosFieldD J env ctx dep e (.forallE dom (bodyNf.abstract1 dep) mb)
-  | hole {dep m : Nat} {e hty : Expr md} {args : List (Expr md)} :
+  | hole {ctx : PosCtx md} {dep m : Nat} {e hty : Expr md} {args : List (Expr md)} :
       J.whnf env dep e (Expr.mkAppN (.fvar (ctx.nP + m) hty) args) →
-      m < ctx.k →
-      args.length = ctx.nIdxs.getD m 0 →
+      m < ctx.totalHoles →
+      args.length = ctx.holeAr m →
       (∀ a ∈ args, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
       PosFieldD J env ctx dep e (Expr.mkAppN (.fvar (ctx.nP + m) hty) args)
+  | cont {ctx ctxBase : PosCtx md} {dep : Nat} {e : Expr md} {C : Key md}
+      {cvC : ConstantVal md} {capsC : IndCaps md}
+      {us : List Level} {pArgs iArgs : List (Expr md)}
+      {bs : Level} {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)} :
+      (ctxBase = ctx ∨ ctxBase = ctx.resetCont) →
+      J.whnf env dep e (Expr.mkAppN (.const C us) (pArgs ++ iArgs)) →
+      env.find? C = some (.indInfo cvC capsC) →
+      C ≠ Ix.Kernel.quotName →
+      ctx.names.contains C = false →
+      capsC.all ≠ [] →
+      us.length = cvC.levelParams.length →
+      pArgs.length = capsC.nparams →
+      (∀ d ∈ pArgs, d.looseBVarsBounded 0 = true ∧ d.fvarsBelow ctxBase.hi ∧
+        exprMemberFree ctx.names d = true) →
+      (∀ a ∈ iArgs, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
+      ctx.sort = some bs →
+      grpNames.Nodup →
+      (∀ x, x ∈ grpNames ↔ x ∈ capsC.all) →
+      cIdxs.length = grpNames.length →
+      instTys.length = grpNames.length →
+      (∃ cC, cC < grpNames.length ∧ grpNames.getD cC default = C ∧ iArgs.length = cIdxs.getD cC 0) →
+      (∃ tyF, J.infer env ctxBase.hi (Expr.mkAppN (.const (grpNames.getD 0 default) us) pArgs) tyF) →
+      (∀ c, c < grpNames.length →
+        PosContMem J env ctx ctxBase cvC.levelParams capsC.nparams us pArgs bs grpNames cIdxs instTys c) →
+      PosFieldD J env ctx dep e (Expr.mkAppN (.const C us) (pArgs ++ iArgs))
+
+/-- Per-member container witness inside `PosFieldD.cont`. -/
+inductive PosContMem (J : JudgementsW md) (env : Env md) :
+    PosCtx md → PosCtx md → List LevelParam → Nat → List Level → List (Expr md) →
+    Level → List (Key md) → List Nat → List (Expr md) → Nat → Prop where
+  | mk {ctx ctxBase : PosCtx md} {lpsC : List LevelParam} {nPc : Nat}
+      {us : List Level} {pArgs : List (Expr md)} {bs sM : Level}
+      {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)}
+      {c : Nat} {cvCm : ConstantVal md} {capsCm : IndCaps md}
+      {ibs : List (Expr md × BinderMeta)} {ctors : List (ConstantVal md × Nat)} :
+      env.find? (grpNames.getD c default) = some (.indInfo cvCm capsCm) →
+      cvCm.levelParams = lpsC →
+      uInstPisWith pArgs (cvCm.type.instantiateLevelParams lpsC us) = some (instTys.getD c default) →
+      (instTys.getD c default).stripPis (cIdxs.getD c 0) = some (ibs, .sort sM) →
+      (∀ φ : LevelParam → Nat, Level.eval φ sM = Level.eval φ bs) →
+      (∀ b ∈ ibs, exprNoFvarIn ctx.nP ctxBase.hi b.1 = true) →
+      ctors.length = capsCm.ctors.length →
+      (∀ j (hj : j < ctors.length),
+        PosContCtor J env ctxBase nPc us pArgs grpNames cIdxs instTys c
+          (capsCm.ctors.getD j default) ctors[j].1 ctors[j].2) →
+      PosContMem J env ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c
+
+/-- Per-constructor container witness inside `PosContMem`. -/
+inductive PosContCtor (J : JudgementsW md) (env : Env md) :
+    PosCtx md → Nat → List Level → List (Expr md) →
+    List (Key md) → List Nat → List (Expr md) →
+    Nat → Key md → ConstantVal md → Nat → Prop where
+  | mk {ctxBase : PosCtx md} {nPc : Nat} {us : List Level} {pArgs : List (Expr md)}
+      {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)}
+      {c : Nat} {ctorKey : Key md} {cvCj : ConstantVal md} {nFj : Nat}
+      {instCur ty_cj : Expr md} {s_cj : Level}
+      {ords : List Bool} {nfs resArgs : List (Expr md)} :
+      env.find? ctorKey = some (.ctorInfo cvCj nPc nFj) →
+      uNestCrest grpNames us pArgs
+        ((List.range grpNames.length).map fun c' =>
+          .fvar (ctxBase.hi + c') (instTys.getD c' default))
+        (cvCj.type.instantiateLevelParams cvCj.levelParams us) = some instCur →
+      J.infer env (ctxBase.hi + grpNames.length) instCur ty_cj →
+      J.sort env (ctxBase.hi + grpNames.length) ty_cj s_cj →
+      PosTeleD J env (ctxBase.pushCont cIdxs) (ctxBase.hi + grpNames.length) nFj 0
+        instCur ords nfs (ctxBase.totalHoles + c) resArgs →
+      PosContCtor J env ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj
+
+/-- **Rules-tier positivity derivation for a constructor's field telescope**:
+walks `nF` fields starting at `base + j`, producing carried normal-form field domains
+`domNfs`, ordinary flags `ords` (with U4 non-use of non-ordinary fields on carried
+normal forms `restNfs`), and the final result head (active hole `m < ctx.totalHoles`)
+applied to `ctx.holeAr m` member-free, hole-free index arguments `resArgs`. -/
+inductive PosTeleD (J : JudgementsW md) (env : Env md) :
+    PosCtx md → Nat → Nat → Nat → Expr md → List Bool → List (Expr md) → Nat → List (Expr md) → Prop where
+  | nil {ctx : PosCtx md} {base j m : Nat} {hty : Expr md} {resArgs : List (Expr md)} :
+      m < ctx.totalHoles →
+      resArgs.length = ctx.holeAr m →
+      (∀ a ∈ resArgs, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
+      PosTeleD J env ctx base 0 j (Expr.mkAppN (.fvar (ctx.nP + m) hty) resArgs) [] [] m resArgs
+  | cons {ctx : PosCtx md} {base nF j m : Nat} {dom body domNf : Expr md} {mb : BinderMeta}
+      {ord : Bool} {ords : List Bool} {restNfs resArgs : List (Expr md)} :
+      PosFieldD J env ctx (base + j) dom domNf →
+      (ord = true → exprNoFvarIn ctx.nP ctx.hi domNf = true) →
+      (ord = false → ∀ nf ∈ restNfs, exprNoFvarIn (base + j) (base + j + 1) nf = true) →
+      PosTeleD J env ctx base nF (j + 1) (body.instantiate1 (.fvar (base + j) dom))
+        ords restNfs m resArgs →
+      PosTeleD J env ctx base (nF + 1) j (.forallE dom body mb) (ord :: ords) (domNf :: restNfs) m resArgs
+
+end
+
+mutual
 
 /-- Covariant transport of `PosFieldD` along any `JudgementsWHom`. -/
 theorem PosFieldD.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
     {env : Env md} {ctx : PosCtx md} {dep : Nat} {e nf : Expr md}
-    (h : PosFieldD J₁ env ctx dep e nf) : PosFieldD J₂ env ctx dep e nf := by
-  induction h with
-  | const hw hmf hnf => exact .const (hH.whnf hw) hmf hnf
-  | pi hw hmf hnf _ ih => exact .pi (hH.whnf hw) hmf hnf ih
-  | hole hw hm hlen hargs => exact .hole (hH.whnf hw) hm hlen hargs
+    (h : PosFieldD J₁ env ctx dep e nf) : PosFieldD J₂ env ctx dep e nf :=
+  match h with
+  | .constSelf hmf hnf => .constSelf hmf hnf
+  | .const hw hmf hnf => .const (hH.whnf hw) hmf hnf
+  | .pi hw hmf hnf hb => .pi (hH.whnf hw) hmf hnf (hb.mapJ hH)
+  | .hole hw hm hlen hargs => .hole (hH.whnf hw) hm hlen hargs
+  | .cont hbase hw hf hnq hnm hall hlu hlp hp hi hsort hnd hiff hcl hil hiAr hinfF hrec =>
+    .cont hbase (hH.whnf hw) hf hnq hnm hall hlu hlp hp hi hsort hnd hiff hcl hil hiAr
+      (let ⟨tyF, h⟩ := hinfF; ⟨tyF, hH.infer h⟩)
+      fun c hc => (hrec c hc).mapJ hH
+
+theorem PosContMem.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
+    {env : Env md} {ctx ctxBase : PosCtx md} {lpsC : List LevelParam} {nPc : Nat}
+    {us : List Level} {pArgs : List (Expr md)} {bs : Level}
+    {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)} {c : Nat}
+    (h : PosContMem J₁ env ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c) :
+    PosContMem J₂ env ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c :=
+  match h with
+  | .mk hfm hlps hinst hst hsM hibs hclen hctors =>
+    .mk hfm hlps hinst hst hsM hibs hclen fun j hj => (hctors j hj).mapJ hH
+
+theorem PosContCtor.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
+    {env : Env md} {ctxBase : PosCtx md} {nPc : Nat} {us : List Level} {pArgs : List (Expr md)}
+    {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)}
+    {c : Nat} {ctorKey : Key md} {cvCj : ConstantVal md} {nFj : Nat}
+    (h : PosContCtor J₁ env ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj) :
+    PosContCtor J₂ env ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj :=
+  match h with
+  | .mk hfj hA hinf hso hpt => .mk hfj hA (hH.infer hinf) (hH.sort hso) (hpt.mapJ hH)
+
+/-- Covariant transport of `PosTeleD` along any `JudgementsWHom`. -/
+theorem PosTeleD.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
+    {env : Env md} {ctx : PosCtx md} {base nF j m : Nat} {cur : Expr md}
+    {ords : List Bool} {nfs resArgs : List (Expr md)}
+    (h : PosTeleD J₁ env ctx base nF j cur ords nfs m resArgs) :
+    PosTeleD J₂ env ctx base nF j cur ords nfs m resArgs :=
+  match h with
+  | .nil hm hl ha => .nil hm hl ha
+  | .cons hf ho hu hrest => .cons (hf.mapJ hH) ho hu (hrest.mapJ hH)
+
+end
+
+mutual
 
 /-- Environment weakening of `PosFieldD` along any `JudgementsWWeaken`. -/
 theorem PosFieldD.weaken {J : JudgementsW md} (hW : JudgementsWWeaken J)
     {E X : Env md} (hx : EnvExt E X) {ctx : PosCtx md} {dep : Nat} {e nf : Expr md}
-    (h : PosFieldD J E ctx dep e nf) : PosFieldD J X ctx dep e nf := by
-  induction h with
-  | const hw hmf hnf => exact .const (hW.whnf hx hw) hmf hnf
-  | pi hw hmf hnf _ ih => exact .pi (hW.whnf hx hw) hmf hnf ih
-  | hole hw hm hlen hargs => exact .hole (hW.whnf hx hw) hm hlen hargs
+    (h : PosFieldD J E ctx dep e nf) : PosFieldD J X ctx dep e nf :=
+  match h with
+  | .constSelf hmf hnf => .constSelf hmf hnf
+  | .const hw hmf hnf => .const (hW.whnf hx hw) hmf hnf
+  | .pi hw hmf hnf hb => .pi (hW.whnf hx hw) hmf hnf (hb.weaken hW hx)
+  | .hole hw hm hlen hargs => .hole (hW.whnf hx hw) hm hlen hargs
+  | .cont hbase hw hf hnq hnm hall hlu hlp hp hi hsort hnd hiff hcl hil hiAr hinfF hrec =>
+    .cont hbase (hW.whnf hx hw) (hx.find hf) hnq hnm hall hlu hlp hp hi hsort hnd hiff hcl hil hiAr
+      (let ⟨tyF, h⟩ := hinfF; ⟨tyF, hW.infer hx h⟩)
+      fun c hc => (hrec c hc).weaken hW hx
+
+theorem PosContMem.weaken {J : JudgementsW md} (hW : JudgementsWWeaken J)
+    {E X : Env md} (hx : EnvExt E X) {ctx ctxBase : PosCtx md} {lpsC : List LevelParam} {nPc : Nat}
+    {us : List Level} {pArgs : List (Expr md)} {bs : Level}
+    {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)} {c : Nat}
+    (h : PosContMem J E ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c) :
+    PosContMem J X ctx ctxBase lpsC nPc us pArgs bs grpNames cIdxs instTys c :=
+  match h with
+  | .mk hfm hlps hinst hst hsM hibs hclen hctors =>
+    .mk (hx.find hfm) hlps hinst hst hsM hibs hclen fun j hj => (hctors j hj).weaken hW hx
+
+theorem PosContCtor.weaken {J : JudgementsW md} (hW : JudgementsWWeaken J)
+    {E X : Env md} (hx : EnvExt E X) {ctxBase : PosCtx md} {nPc : Nat}
+    {us : List Level} {pArgs : List (Expr md)}
+    {grpNames : List (Key md)} {cIdxs : List Nat} {instTys : List (Expr md)}
+    {c : Nat} {ctorKey : Key md} {cvCj : ConstantVal md} {nFj : Nat}
+    (h : PosContCtor J E ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj) :
+    PosContCtor J X ctxBase nPc us pArgs grpNames cIdxs instTys c ctorKey cvCj nFj :=
+  match h with
+  | .mk hfj hA hinf hso hpt =>
+    .mk (hx.find hfj) hA (hW.infer hx hinf) (hW.sort hx hso) (hpt.weaken hW hx)
+
+/-- Environment weakening of `PosTeleD` along any `JudgementsWWeaken`. -/
+theorem PosTeleD.weaken {J : JudgementsW md} (hW : JudgementsWWeaken J)
+    {E X : Env md} (hx : EnvExt E X) {ctx : PosCtx md} {base nF j m : Nat} {cur : Expr md}
+    {ords : List Bool} {nfs resArgs : List (Expr md)}
+    (h : PosTeleD J E ctx base nF j cur ords nfs m resArgs) :
+    PosTeleD J X ctx base nF j cur ords nfs m resArgs :=
+  match h with
+  | .nil hm hl ha => .nil hm hl ha
+  | .cons hf ho hu hrest => .cons (hf.weaken hW hx) ho hu (hrest.weaken hW hx)
+
+end
 
 theorem exprMemberFree_abstract1 {names : List (Key md)} (idx : Nat) :
     ∀ (x : Expr md) (k : Nat),
@@ -622,30 +1061,60 @@ theorem exprMemberFree_abstract1 {names : List (Key md)} (idx : Nat) :
     simp only [Expr.abstract1, exprMemberFree, Bool.and_eq_true] at hx ⊢
     exact ⟨hx.1, exprMemberFree_abstract1 idx e0 k hx.2⟩
 
+private theorem exprMemberFree_mkAppN {names : List (Key md)} :
+    ∀ (f : Expr md) (as : List (Expr md)),
+      exprMemberFree names f = true →
+      (∀ a ∈ as, exprMemberFree names a = true) →
+      exprMemberFree names (Expr.mkAppN f as) = true
+  | f, [], hf, _ => hf
+  | f, a :: as, hf, has => by
+    dsimp only [Expr.mkAppN]
+    refine exprMemberFree_mkAppN (.app f a) as ?_ fun x hx => has x (.tail _ hx)
+    simp only [exprMemberFree, Bool.and_eq_true]
+    exact ⟨hf, has a (.head _)⟩
+
 /-- Every carried normal form produced by `PosFieldD` is member-free. -/
 theorem PosFieldD.memberFree {J : JudgementsW md} {env : Env md} {ctx : PosCtx md}
     {dep : Nat} {e nf : Expr md} (h : PosFieldD J env ctx dep e nf) :
-    exprMemberFree ctx.names nf = true := by
-  induction h with
-  | const _ hmf _ => exact hmf
-  | pi _ hmf _ _ ih =>
+    exprMemberFree ctx.names nf = true :=
+  match h with
+  | .constSelf hmf _ => hmf
+  | .const _ hmf _ => hmf
+  | .pi _ hmf _ hb => by
     simp only [exprMemberFree, Bool.and_eq_true]
-    exact ⟨hmf, exprMemberFree_abstract1 _ _ 0 ih⟩
-  | @hole dep m e hty args _ _ _ hargs =>
-    have go : ∀ (f : Expr md) (as : List (Expr md)),
-        exprMemberFree ctx.names f = true →
-        (∀ a ∈ as, exprMemberFree ctx.names a = true) →
-        exprMemberFree ctx.names (Expr.mkAppN f as) = true := by
-      intro f as
-      induction as generalizing f with
-      | nil => intro hf _; exact hf
-      | cons a as ih =>
-        intro hf has
-        dsimp only [Expr.mkAppN]
-        refine ih (.app f a) ?_ fun x hx => has x (.tail _ hx)
-        simp only [exprMemberFree, Bool.and_eq_true]
-        exact ⟨hf, has a (.head _)⟩
-    exact go (.fvar (ctx.nP + m) hty) args rfl fun a ha => (hargs a ha).1
+    exact ⟨hmf, exprMemberFree_abstract1 _ _ 0 hb.memberFree⟩
+  | .hole _ _ _ hargs => exprMemberFree_mkAppN _ _ rfl fun a ha => (hargs a ha).1
+  | .cont _ _ _ _ hnm _ _ _ hp hi _ _ _ _ _ _ _ _ =>
+    exprMemberFree_mkAppN _ _ (by unfold exprMemberFree; rw [hnm]; rfl) fun a ha => by
+      rcases List.mem_append.mp ha with h1 | h2
+      · exact (hp a h1).2.2
+      · exact (hi a h2).1
+
+theorem PosTeleD.length_eq {J : JudgementsW md} {env : Env md} {ctx : PosCtx md}
+    {base nF j m : Nat} {cur : Expr md} {ords : List Bool} {nfs resArgs : List (Expr md)}
+    (h : PosTeleD J env ctx base nF j cur ords nfs m resArgs) :
+    ords.length = nF ∧ nfs.length = nF :=
+  match h with
+  | .nil .. => ⟨rfl, rfl⟩
+  | .cons _ _ _ hrest =>
+    let ⟨h1, h2⟩ := hrest.length_eq
+    ⟨by simp [h1], by simp [h2]⟩
+
+/-- Every carried normal-form domain and every carried result index argument in a
+`PosTeleD` derivation is member-free. -/
+theorem PosTeleD.memberFree {J : JudgementsW md} {env : Env md} {ctx : PosCtx md}
+    {base nF j m : Nat} {cur : Expr md} {ords : List Bool} {nfs resArgs : List (Expr md)}
+    (h : PosTeleD J env ctx base nF j cur ords nfs m resArgs) :
+    (∀ nf ∈ nfs, exprMemberFree ctx.names nf = true) ∧
+    (∀ a ∈ resArgs, exprMemberFree ctx.names a = true) :=
+  match h with
+  | .nil _ _ hargs => ⟨(fun _ hx => nomatch hx), fun a ha => (hargs a ha).1⟩
+  | .cons hfd _ _ hrest =>
+    let ⟨ih1, ih2⟩ := hrest.memberFree
+    ⟨fun nf hnf => by
+      rcases List.mem_cons.mp hnf with rfl | hnf
+      · exact hfd.memberFree
+      · exact ih1 nf hnf, ih2⟩
 
 /-! ## Core rules-tier theorems: `posFieldD_redJ` and `posFieldD_accJ` (D13 §7.3) -/
 
@@ -741,17 +1210,17 @@ theorem posFieldD_redJ (hJ : JudgeSoundW J m) {ctx : PosCtx md} :
         Rules.Frame dep nf ∧ Rules.LeavesSub nf e ∧
           ∃ nfa, denoteMeta m.acval env φ dep nf = some nfa ∧
             Rules.Graded V Δa nfa ∧
-            ∀ ρ : Nat → V, Sat V Δa ρ → interp V ρ ea = interp V ρ nfa := by
-  intro dep e nf hp
-  induction hp with
-  | const hw _ _ =>
-    intro hfr Δa ea hC hea hg
-    exact hJ.whnf φ hw hfr hC hea hg
-  | hole hw _ _ _ =>
-    intro hfr Δa ea hC hea hg
-    exact hJ.whnf φ hw hfr hC hea hg
-  | @pi dep e dom body bodyNf mb hw _ _ hbody ih =>
-    intro hfr Δa ea hC hea hg
+            ∀ ρ : Nat → V, Sat V Δa ρ → interp V ρ ea = interp V ρ nfa
+  | _, _, _, .constSelf _ _, hfr, _, ea, _, hea, hg =>
+    ⟨hfr, fun _ hl => hl, ea, hea, hg, fun _ _ => rfl⟩
+  | _, _, _, .const hw _ _, hfr, _, _, hC, hea, hg =>
+    hJ.whnf φ hw hfr hC hea hg
+  | _, _, _, .hole hw _ _ _, hfr, _, _, hC, hea, hg =>
+    hJ.whnf φ hw hfr hC hea hg
+  | _, _, _, .cont _ hw .., hfr, _, _, hC, hea, hg =>
+    hJ.whnf φ hw hfr hC hea hg
+  | dep, e, _, .pi (dom := dom) (body := body) (bodyNf := bodyNf) (mb := mb) hw _ _ hbody,
+      hfr, Δa, ea, hC, hea, hg => by
     -- Step 1: reduce `e` to `.forallE dom body mb` via `hJ.whnf` (= `RedSem`)
     obtain ⟨hfrP, hsubP, pa, hpa, hgP, heqP⟩ := hJ.whnf φ hw hfr hC hea hg
     obtain ⟨da, ba, hda, hba, rfl⟩ := denoteMeta_forallE_inv hpa
@@ -788,7 +1257,7 @@ theorem posFieldD_redJ (hJ : JudgeSoundW J m) {ctx : PosCtx md} :
     have hCOpen : CtxOk m φ (dep + 1) (da :: Δa) (body.instantiate1 (.fvar dep dom)) :=
       CtxOk.open hCBody hCDom hda hgDom
     -- Step 2: induction hypothesis on the opened body
-    obtain ⟨hfrNf, hsubNf, nfa, hnfa, hgNf, heqNf⟩ := ih hfrOpen hCOpen hba hgBody
+    obtain ⟨hfrNf, hsubNf, nfa, hnfa, hgNf, heqNf⟩ := posFieldD_redJ hJ hbody hfrOpen hCOpen hba hgBody
     -- Step 3: abstract back to `.forallE dom (bodyNf.abstract1 dep) mb`
     have hinstAbs : (bodyNf.abstract1 dep).instantiate1 (.fvar dep dom) = bodyNf := by
       have hty_eq : ∀ ty', (dep, ty') ∈ bodyNf.fvarLeaves → ty' = dom := by
@@ -833,279 +1302,6 @@ theorem posFieldD_redJ (hJ : JudgeSoundW J m) {ctx : PosCtx md} :
       rw [heqP ρ hρ, interp_pi, interp_pi]
       exact piR_congr fun x hx => heqNf (cons x ρ) (Sat_cons V hρ hx)
 
-/-- **Theorem 2 (`posFieldD_accJ`)**: every positive field derivation yields an
-accessible reading with a level-sized bound `A`, uniform on any mask `M` that
-includes every non-hole position occurring in `nf`, and in the type regime at
-`w ≠ 0` — proved over ANY `JudgeSoundW J m` (`rulesJW`, `rulesJNDW`, `runJW`)! -/
-theorem posFieldD_accJ (hJ : JudgeSoundW J m) {ctx : PosCtx md} {w : Nat} :
-    ∀ {dep : Nat} {e nf : Expr md}, PosFieldD J env ctx dep e nf →
-      ctx.hi ≤ dep →
-      Rules.Frame dep e →
-      ∀ {Δa : List AnnotTerm} {ea : AnnotTerm} {R : FrameRel V} {M : Nat → Prop},
-        CtxOk m φ dep Δa e →
-        denoteMeta m.acval env φ dep e = some ea →
-        Rules.Graded V Δa ea →
-        R.AgreesOff (ctx.isHolePos dep) →
-        R.Symm →
-        (∀ ρ ρ', R ρ ρ' → Sat V Δa ρ ∧ Sat V Δa ρ') →
-        (w ≠ 0 → RichOn (ctx.holeQ dep) R) →
-        (∀ i, ¬ M i → ctx.isHolePos dep i ∨
-          (i < dep ∧ exprNoFvarIn (dep - 1 - i) (dep - 1 - i + 1) nf = true)) →
-        ∃ (nfa : AnnotTerm) (A : (Nat → V) → V),
-          denoteMeta m.acval env φ dep nf = some nfa ∧
-          (∀ ρ, Sat V Δa ρ → interp V ρ ea = interp V ρ nfa) ∧
-          AccOn w (ctx.holeQ dep) R A nfa ∧
-          AccOn w (ctx.holeQ dep) R A ea ∧
-          SizeOn w R A ∧
-          InvOn M A ∧
-          (w ≠ 0 → TypeReg R nfa) := by
-  intro dep e nf hp
-  induction hp with
-  | @const dep e wE hw _ hno =>
-    intro hdep hfr Δa ea R M hC hea hg hAg _ hdom _ _
-    obtain ⟨hfrW, _, wa, hwa, _, heq⟩ := hJ.whnf φ hw hfr hC hea hg
-    have hnb : NoBVar (ctx.isHolePos dep) wa :=
-      denoteMeta_noBVar_of_noFvarIn m.cval_closed hdep hwa hfrW.1 hno
-    have hconst : ConstOn R wa := ConstOn.of_noBVar hAg hnb
-    refine ⟨wa, fun _ => empty, hwa, heq, hconst.accOn,
-      AccOn.of_eqOn hdom heq hconst.accOn,
-      SizeOn.const (empty_mem_univ w), InvOn.const _ _, fun _ => hconst.typeReg⟩
-  | @hole dep mm e hty args hw hmm hlen hargs =>
-    intro hdep hfr Δa ea R M hC hea hg hAg hSymm hdom hrich _
-    obtain ⟨hfrW, _, wa, hwa, _, heq⟩ := hJ.whnf φ hw hfr hC hea hg
-    obtain ⟨fa, as, hfa, has, rfl⟩ := denoteMeta_mkAppN_inv hwa
-    rw [denoteMeta_fvar] at hfa
-    cases hfa
-    have hQ : ctx.holeQ dep (dep - 1 - (ctx.nP + mm)) as.length := by
-      refine ⟨mm, hmm, rfl, ?_⟩
-      rw [← denoteMetaSpine_length has, hlen]
-    have hws_args : ∀ a ∈ args, Expr.WScoped dep a :=
-      wscoped_mkAppN_args hfrW.1
-    have hconst_as : ∀ a ∈ as, ConstOn R a := by
-      have go : ∀ {xs : List (Expr md)} {ys : List AnnotTerm},
-          DenoteMetaSpine m.acval env φ dep xs ys →
-          (∀ x ∈ xs, Expr.WScoped dep x) →
-          (∀ x ∈ xs, exprNoFvarIn ctx.nP ctx.hi x = true) →
-          ∀ y ∈ ys, ConstOn R y := by
-        intro xs ys hsp
-        induction hsp with
-        | nil => intro _ _ _ hy; exact nomatch hy
-        | cons hx hrest ih =>
-          intro hws hno y hy
-          rcases List.mem_cons.mp hy with rfl | hy
-          · exact ConstOn.of_noBVar hAg
-              (denoteMeta_noBVar_of_noFvarIn m.cval_closed hdep hx
-                (hws _ (.head _)) (hno _ (.head _)))
-          · exact ih (fun x hx' => hws x (.tail _ hx'))
-              (fun x hx' => hno x (.tail _ hx')) y hy
-      exact go has hws_args fun a ha => (hargs a ha).2
-    have hacc : AccOn w (ctx.holeQ dep) R (fun _ => unitSet)
-        (AnnotTerm.mkAppN (.bvar (dep - 1 - (ctx.nP + mm))) as) :=
-      AccOn.holeApp hQ hconst_as
-    refine ⟨AnnotTerm.mkAppN (.bvar (dep - 1 - (ctx.nP + mm))) as,
-      fun _ => unitSet, hwa, heq, hacc, AccOn.of_eqOn hdom heq hacc,
-      SizeOn.const (unitSet_mem_univ w), InvOn.const _ _,
-      fun hw0 => TypeReg.holeApp (hrich hw0) hSymm hQ hconst_as⟩
-  | @pi dep e dom body bodyNf mb hw hmf hno hbody ih =>
-    intro hdep hfr Δa ea R M hC hea hg hAg hSymm hdom hrich hM
-    -- Step 1: reduce `e` to `.forallE dom body mb`
-    obtain ⟨hfrP, hsubP, pa, hpa, hgP, heqP⟩ := hJ.whnf φ hw hfr hC hea hg
-    obtain ⟨da, ba, hda, hba, rfl⟩ := denoteMeta_forallE_inv hpa
-    have hCP : CtxOk m φ dep Δa (.forallE dom body mb) := hC.of_subset hsubP
-    have hCDom : CtxOk m φ dep Δa dom := hCP.of_subset fun l hl => by simp [Expr.fvarLeaves, hl]
-    have hCBody : CtxOk m φ dep Δa body := hCP.of_subset fun l hl => by simp [Expr.fvarLeaves, hl]
-    have hwsP : Expr.WScoped dep dom ∧ Expr.WScoped dep body := by
-      simpa only [Expr.WScoped] using hfrP.1
-    have hfrDom : Rules.Frame dep dom :=
-      ⟨hwsP.1, (Bool.and_eq_true _ _ ▸ hfrP.2.1).1,
-       fun l hl => hfrP.2.2 l (by simp [Expr.fvarLeaves, hl])⟩
-    have hgDom : Rules.Graded V Δa da := fun ρ hρ =>
-      ⟨(WellDenoted_pi V ρ _ _ da ba ▸ (hgP ρ hρ).1).1,
-       (AnnotValid_pi V ρ _ _ da ba ▸ (hgP ρ hρ).2).1⟩
-    have hgBody : Rules.Graded V (da :: Δa) ba := fun ρ hρ => by
-      have h0 : ρ 0 ∈ˢ interp V (fun j => ρ (j + 1)) da := by
-        have := hρ 0 da rfl; simpa using this
-      have htl : Sat V Δa (fun j => ρ (j + 1)) := Sat_tail hρ
-      have hcons : cons (ρ 0) (fun j => ρ (j + 1)) = ρ := by
-        funext i; cases i <;> rfl
-      have h1 := (WellDenoted_pi V _ _ _ da ba ▸ (hgP _ htl).1).2 (ρ 0) h0
-      have h2 := (AnnotValid_pi V _ _ _ da ba ▸ (hgP _ htl).2).2.1 (ρ 0) h0
-      rw [hcons] at h1 h2
-      exact ⟨h1, h2⟩
-    have hfrOpen : Rules.Frame (dep + 1) (body.instantiate1 (.fvar dep dom)) := by
-      refine ⟨hwsP.1.instantiate1 0 hwsP.2,
-        Ix.Kernel.looseBVarsBounded_instantiate1 _ 0 (Bool.and_eq_true _ _ ▸ hfrP.2.1).2, ?_⟩
-      intro l hl
-      rcases Expr.fvarLeaves_instantiate1 body 0 hl with hl' | hl'
-      · exact hfrP.2.2 l (by simp [Expr.fvarLeaves, hl'])
-      · simp only [Expr.fvarLeaves, List.mem_cons] at hl'
-        rcases hl' with rfl | hl'
-        · exact hfrDom.2.1
-        · exact hfrP.2.2 l (by simp [Expr.fvarLeaves, hl'])
-    have hCOpen : CtxOk m φ (dep + 1) (da :: Δa) (body.instantiate1 (.fvar dep dom)) :=
-      CtxOk.open hCBody hCDom hda hgDom
-    -- Domain is hole-free!
-    have hnbD : NoBVar (ctx.isHolePos dep) da :=
-      denoteMeta_noBVar_of_noFvarIn m.cval_closed hdep hda hfrDom.1 hno
-    have hconstD : ConstOn R da := ConstOn.of_noBVar hAg hnbD
-    -- Step 2: apply IH under `R.underBoth da` and `liftM M`
-    have hAg' : (R.underBoth da).AgreesOff (ctx.isHolePos (dep + 1)) := by
-      rw [← PosCtx.shiftP_isHolePos hdep]; exact hAg.underBoth da
-    have hrich' : w ≠ 0 → RichOn (ctx.holeQ (dep + 1)) (R.underBoth da) := by
-      intro hw0
-      rw [← PosCtx.shiftQ_holeQ hdep]
-      exact (hrich hw0).underBoth fun ρ _ ρ'' _ hR'' _ x hx _ => hconstD ρ ρ'' hR'' ▸ hx
-    have hM' : ∀ i, ¬ liftM M i → ctx.isHolePos (dep + 1) i ∨
-        (i < dep + 1 ∧ exprNoFvarIn (dep + 1 - 1 - i) (dep + 1 - 1 - i + 1) bodyNf = true) := by
-      intro i hi
-      cases i with
-      | zero => exact absurd trivial hi
-      | succ i =>
-        rcases hM i hi with hh | ⟨hlt, hnf⟩
-        · left
-          rw [← PosCtx.shiftP_isHolePos hdep]; exact hh
-        · right
-          simp only [exprNoFvarIn, Bool.and_eq_true] at hnf
-          refine ⟨by omega, ?_⟩
-          rw [show dep + 1 - 1 - (i + 1) = dep - 1 - i by omega]
-          exact exprNoFvarIn_of_abstract1_lt (by omega) bodyNf 0 hnf.2
-    obtain ⟨bnfa, Bb, hbnfa, heqB, haccB, _, hszB, hinvB, htrB⟩ :=
-      ih (by omega) hfrOpen hCOpen hba hgBody hAg' (hSymm.underBoth da) (underBoth_dom hdom) hrich' hM'
-    -- Re-abstract body normal form back to `.forallE dom (bodyNf.abstract1 dep) mb`
-    obtain ⟨hfrNf, hsubNf, _, _, _, _⟩ := posFieldD_redJ hJ hbody hfrOpen hCOpen hba hgBody
-    have hinstAbs : (bodyNf.abstract1 dep).instantiate1 (.fvar dep dom) = bodyNf := by
-      have hty_eq : ∀ ty', (dep, ty') ∈ bodyNf.fvarLeaves → ty' = dom := by
-        intro ty' hl
-        have hl' := hsubNf (dep, ty') hl
-        rcases Expr.fvarLeaves_instantiate1 body 0 hl' with h1 | h1
-        · have := Expr.fvarLeaves_lt_of_wscoped hwsP.2 (dep, ty') h1; omega
-        · simp only [Expr.fvarLeaves, List.mem_cons] at h1
-          rcases h1 with h2 | h2
-          · exact (Prod.mk.inj h2).2
-          · have := Expr.fvarLeaves_lt_of_wscoped hwsP.1 (dep, ty') h2; omega
-      exact Ix.Kernel.abstract1_instantiate1 bodyNf 0 (fvarConsistent_of_leaves bodyNf hty_eq) hfrNf.2.1
-    have hdenPi : denoteMeta m.acval env φ dep (.forallE dom (bodyNf.abstract1 dep) mb) =
-        some (.pi 0 (pwBit φ mb.pw) da bnfa) := by
-      rw [denoteMeta_forallE, hda, hinstAbs, hbnfa]; rfl
-    have heqPi : ∀ ρ : Nat → V, Sat V Δa ρ →
-        interp V ρ ea = interp V ρ (.pi 0 (pwBit φ mb.pw) da bnfa) := by
-      intro ρ hρ
-      rw [heqP ρ hρ, interp_pi, interp_pi]
-      exact piR_congr fun x hx => heqB (cons x ρ) (Sat_cons V hρ hx)
-    have hB0 : pwBit φ mb.pw = 0 → ∀ σ σ', R.underBoth da σ σ' →
-        interp V σ bnfa ∈ˢ (univZero : V) ∧ interp V σ' bnfa ∈ˢ (univZero : V) := by
-      rintro hv _ _ ⟨x, ρ, ρ', rfl, rfl, hR, hx, hx'⟩
-      have h1 := (AnnotValid_pi V ρ _ _ da ba ▸ (hgP ρ (hdom ρ ρ' hR).1).2).2.2 hv x hx
-      have h2 := (AnnotValid_pi V ρ' _ _ da ba ▸ (hgP ρ' (hdom ρ ρ' hR).2).2).2.2 hv x hx'
-      rw [heqB (cons x ρ) (Sat_cons V (hdom ρ ρ' hR).1 hx)] at h1
-      rw [heqB (cons x ρ') (Sat_cons V (hdom ρ ρ' hR).2 hx')] at h2
-      exact ⟨h1, h2⟩
-    have htrPi : w ≠ 0 → TypeReg R (.pi 0 (pwBit φ mb.pw) da bnfa) :=
-      fun hw0 => TypeReg.pi 0 (pwBit φ mb.pw) hconstD (htrB hw0) hB0
-    have haccB' : AccOn w (shiftQ (ctx.holeQ dep)) (R.underBoth da) Bb bnfa := by
-      rwa [PosCtx.shiftQ_holeQ hdep]
-    have hnbD' : NoBVar (fun i => ¬ M i) da := by
-      refine noBVar_of_pointwise fun b hb => ?_
-      rcases hM b hb with hh | ⟨hlt, hnf⟩
-      · exact NoBVar.mono (fun j hj => by subst hj; exact hh) hnbD
-      · simp only [exprNoFvarIn, Bool.and_eq_true] at hnf
-        have h1 := denoteMeta_noBVar_of_noFvarIn m.cval_closed
-          (lo := dep - 1 - b) (hi := dep - 1 - b + 1) (by omega) hda hfrDom.1 hnf.1
-        exact NoBVar.mono (fun j hj => by subst hj; omega) h1
-    -- Split by codomain sort bit and level `w` (exact `HoleAcc` table!)
-    by_cases hv : pwBit φ mb.pw = 0
-    · by_cases hw0 : w = 0
-      · subst hw0
-        have haccPi : AccOn 0 (ctx.holeQ dep) R (piBound 0 da Bb)
-            (.pi 0 (pwBit φ mb.pw) da bnfa) := by
-          rw [hv]; exact AccOn.pi0 0 hconstD haccB'
-        exact ⟨.pi 0 (pwBit φ mb.pw) da bnfa, piBound 0 da Bb, hdenPi, heqPi,
-          haccPi, AccOn.of_eqOn hdom heqPi haccPi,
-          SizeOn.pi hconstD hszB, InvOn.pi hnbD' hinvB,
-          fun h0 => absurd rfl h0⟩
-      · -- `v = 0, w ≠ 0`: TypeReg makes the Prop-codomain Π hole-free (bound = ∅)!
-        have hconstB : ConstOn (R.underBoth da) bnfa := htrB hw0 (hB0 hv)
-        have hconstPi : ConstOn R (.pi 0 (pwBit φ mb.pw) da bnfa) :=
-          ConstOn.pi 0 (pwBit φ mb.pw) hconstD hconstB
-        exact ⟨.pi 0 (pwBit φ mb.pw) da bnfa, fun _ => empty, hdenPi, heqPi,
-          hconstPi.accOn, AccOn.of_eqOn hdom heqPi hconstPi.accOn,
-          SizeOn.const (empty_mem_univ w), InvOn.const _ _, htrPi⟩
-    · -- `v ≠ 0`: graph-regime Π with `piBound w da Bb`
-      have haccPi : AccOn w (ctx.holeQ dep) R (piBound w da Bb)
-          (.pi 0 (pwBit φ mb.pw) da bnfa) :=
-        AccOn.pi 0 hv hconstD haccB'
-      exact ⟨.pi 0 (pwBit φ mb.pw) da bnfa, piBound w da Bb, hdenPi, heqPi,
-        haccPi, AccOn.of_eqOn hdom heqPi haccPi,
-        SizeOn.pi hconstD hszB, InvOn.pi hnbD' hinvB, htrPi⟩
-
 end FieldSem
-
-/-! ## Rules-tier constructor telescope derivation (`PosTeleD`) & `FitAcc` -/
-
-/-- **Rules-tier positivity derivation for a constructor's field telescope**:
-walks `nF` fields starting at `base + j`, producing the list of carried normal-form
-field domains `domNfs`, ordinary flags `ords` (with U4: non-ordinary fields are
-never referenced by later fields), and the final result head applied to member-free,
-hole-free index arguments `resArgs`. -/
-inductive PosTeleD (J : JudgementsW md) (env : Env md) (ctx : PosCtx md) (base : Nat) :
-    Nat → Nat → Expr md → List Bool → List (Expr md) → Nat → List (Expr md) → Prop where
-  | nil {j m : Nat} {cur hty : Expr md} {resArgs : List (Expr md)} :
-      J.whnf env (base + j) cur (Expr.mkAppN (.fvar (ctx.nP + m) hty) resArgs) →
-      m < ctx.k →
-      resArgs.length = ctx.nIdxs.getD m 0 →
-      (∀ a ∈ resArgs, exprMemberFree ctx.names a = true ∧ exprNoFvarIn ctx.nP ctx.hi a = true) →
-      PosTeleD J env ctx base 0 j cur [] [] m resArgs
-  | cons {nF j m : Nat} {cur dom body domNf : Expr md} {mb : BinderMeta}
-      {ord : Bool} {ords : List Bool} {restNfs resArgs : List (Expr md)} :
-      J.whnf env (base + j) cur (.forallE dom body mb) →
-      PosFieldD J env ctx (base + j) dom domNf →
-      -- Ordinary fields must be hole-free; non-ordinary fields satisfy U4 (never used later)
-      (ord = true → exprNoFvarIn ctx.nP ctx.hi domNf = true) →
-      (ord = false → body.looseBVarsBounded 0 = true ∧
-        ∀ nf ∈ restNfs, exprNoFvarIn (base + j) (base + j + 1) nf = true) →
-      PosTeleD J env ctx base nF (j + 1) (body.instantiate1 (.fvar (base + j) dom))
-        ords restNfs m resArgs →
-      PosTeleD J env ctx base (nF + 1) j cur (ord :: ords) (domNf :: restNfs) m resArgs
-
-theorem PosTeleD.mapJ {J₁ J₂ : JudgementsW md} (hH : JudgementsWHom J₁ J₂)
-    {env : Env md} {ctx : PosCtx md} {base nF j m : Nat} {cur : Expr md}
-    {ords : List Bool} {nfs resArgs : List (Expr md)}
-    (h : PosTeleD J₁ env ctx base nF j cur ords nfs m resArgs) :
-    PosTeleD J₂ env ctx base nF j cur ords nfs m resArgs := by
-  induction h with
-  | nil hw hm hl ha => exact .nil (hH.whnf hw) hm hl ha
-  | cons hw hf ho hu _ ih => exact .cons (hH.whnf hw) (hf.mapJ hH) ho hu ih
-
-theorem PosTeleD.weaken {J : JudgementsW md} (hW : JudgementsWWeaken J)
-    {E X : Env md} (hx : EnvExt E X) {ctx : PosCtx md} {base nF j m : Nat} {cur : Expr md}
-    {ords : List Bool} {nfs resArgs : List (Expr md)}
-    (h : PosTeleD J E ctx base nF j cur ords nfs m resArgs) :
-    PosTeleD J X ctx base nF j cur ords nfs m resArgs := by
-  induction h with
-  | nil hw hm hl ha => exact .nil (hW.whnf hx hw) hm hl ha
-  | cons hw hf ho hu _ ih => exact .cons (hW.whnf hx hw) (hf.weaken hW hx) ho hu ih
-
-theorem PosTeleD.length_eq {J : JudgementsW md} {env : Env md} {ctx : PosCtx md}
-    {base nF j m : Nat} {cur : Expr md} {ords : List Bool} {nfs resArgs : List (Expr md)}
-    (h : PosTeleD J env ctx base nF j cur ords nfs m resArgs) :
-    ords.length = nF ∧ nfs.length = nF := by
-  induction h with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons _ _ _ _ _ ih => exact ⟨by simp [ih.1], by simp [ih.2]⟩
-
-/-- Every carried normal-form domain and every carried result index argument in a
-`PosTeleD` derivation is member-free. -/
-theorem PosTeleD.memberFree {J : JudgementsW md} {env : Env md} {ctx : PosCtx md}
-    {base nF j m : Nat} {cur : Expr md} {ords : List Bool} {nfs resArgs : List (Expr md)}
-    (h : PosTeleD J env ctx base nF j cur ords nfs m resArgs) :
-    (∀ nf ∈ nfs, exprMemberFree ctx.names nf = true) ∧
-    (∀ a ∈ resArgs, exprMemberFree ctx.names a = true) := by
-  induction h with
-  | nil _ _ _ hargs => exact ⟨(fun _ hx => nomatch hx), fun a ha => (hargs a ha).1⟩
-  | cons _ hfd _ _ _ ih =>
-    refine ⟨fun nf hnf => ?_, ih.2⟩
-    rcases List.mem_cons.mp hnf with rfl | hnf
-    · exact hfd.memberFree
-    · exact ih.1 nf hnf
 
 end Ix.Kernel.Model.Uniform

@@ -1092,7 +1092,8 @@ theorem storeInv_nativeTable {p : NativeParts md} {ctorsA : List (ConstantVal md
         (fun _ _ _ _ heq => nomatch heq), Ix.Kernel.Verify.ProjOkT.cons h.proj_ok hfresh ?_⟩
       intro tbl heq i hi
       obtain rfl := ConstantInfo.projInfo.inj heq
-      exact ⟨hrT, hrC, hi, ⟨cvT, caps, Ix.Kernel.Env.find?_cons_of_fresh hfresh hfT, hlT, hsT⟩,
+      exact ⟨hrT, hrC, hi, ⟨cvT, caps, Ix.Kernel.Env.find?_cons_of_fresh hfresh hfT, hlT,
+          hsT.imp fun _ h => ⟨_, h, fun _ => rfl⟩⟩,
         ⟨cA.1, Ix.Kernel.Env.find?_cons_of_fresh hfresh hfC, hlC, hsC⟩, Or.inl (Nat.le_refl 1)⟩
     · obtain rfl := Except.ok.inj hTbl
       exact h

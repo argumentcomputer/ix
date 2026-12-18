@@ -4,7 +4,6 @@ public import IxCK.Kernel.Semantics.DeclJ
 public import IxCK.Kernel.Model.JudgeRules
 public import IxCK.Kernel.Model.JudgeSound
 public import IxCK.Kernel.Model.DeclWeakenRules
-public import IxCK.Kernel.Model.PartitionCoherence
 public import IxCK.Kernel.Verify.CoreFastThmBlind
 public import IxCK.Kernel.Verify.Rules.Bridge
 public import IxCK.Kernel.Verify.Silent
@@ -86,21 +85,14 @@ structure JudgementsWHom (J₁ J₂ : JudgementsW md) : Prop where
   isZero : ∀ {u}, J₁.isZero u → J₂.isZero u
   whnf : ∀ {env d e w}, J₁.whnf env d e w → J₂.whnf env d e w
 
-/-- Build a `JudgementsWHom` from a `JudgementsHom` plus a `whnf` map. -/
-theorem JudgementsWHom.ofHom {J₁ J₂ : JudgementsW md}
-    (h : JudgementsHom J₁.toJudgements J₂.toJudgements)
-    (hw : ∀ {env d e w}, J₁.whnf env d e w → J₂.whnf env d e w) :
-    JudgementsWHom J₁ J₂ where
-  annot := h.annot
-  infer := h.infer
-  defeq := h.defeq
-  sort := h.sort
-  isZero := h.isZero
-  whnf := hw
-
 /-- Every theorem-blind derivation in `rulesJNDW` embeds into `rulesJW`. -/
-theorem rulesJNDW_to_rulesJW : JudgementsWHom (rulesJNDW (md := md)) (rulesJW (md := md)) :=
-  JudgementsWHom.ofHom rulesJND_to_rulesJ (fun h => Ix.Kernel.Rules.redND_self h)
+theorem rulesJNDW_to_rulesJW : JudgementsWHom (rulesJNDW (md := md)) (rulesJW (md := md)) where
+  annot := fun h => h
+  infer := fun h => Ix.Kernel.Rules.inferND_self h
+  defeq := fun h => Ix.Kernel.Rules.defEqND_self h
+  sort := fun h => Ix.Kernel.Rules.redND_self h
+  isZero := fun h => h
+  whnf := fun h => Ix.Kernel.Rules.redND_self h
 
 /-- Every `.verified` fueled run in `runJW .verified F` embeds into `rulesJW`. -/
 theorem runJW_to_rulesJW (F : Nat) :
