@@ -254,7 +254,7 @@ recursor that is not the one it generates, so the corresponding forgeries
 
 The [conformance battery](../Tests/Ix/Kernel/LeanConformance.lean) runs
 con-leche's end-to-end fixtures through Lean 4.34.1's kernel and, with `--ix`,
-through ix's compiler and `ixck check`; the
+through ix's compiler, the export's role binding and `ixck check`; the
 [pinned table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv) records both
 verdicts and is report-only. Of the 19 fixtures there that `ixck` accepts and
 Lean rejects, 10 are cases of the list above. The other 9 are further cases,
@@ -276,6 +276,37 @@ accepted by `ixck` (IxVM-C not run):
 - a definitional equality where proof irrelevance fails and argument
   congruence succeeds (`irrel_commit`); Lean's kernel stops at the failed
   proof-irrelevance test.
+
+The same table records fixtures that Lean accepts and ix refuses. Some of these
+refusals are restrictions by design:
+
+- names the checker reserves: `Eq` declared in a mutual block other than the
+  pinned basis block, which Lean accepts in a `prelude` file
+  (`basis_eq_mixed_block`), and a definition or theorem at a compiler-trust
+  name (`reduce_name_def`, `reduce_name_thm`);
+- a bound role whose declaration is not the one its specification or pin
+  fixes, though Lean accepts it: `Nat.mod` with `Nat.modCore`'s body
+  (`nat_mod_perturbed`), `Nat.mul` over a `Nat.add` the input does not
+  declare (`natop_dep_absent`), a `sorryAx` of another shape
+  (`sorry_unused`), and a prelude `Eq` whose stored index count differs
+  from the pinned record (`ind_numparams_indices`);
+- an inductive block without every recursor Lean generates for it: no
+  recursor (`block_no_rec`), or a nested block without one of its auxiliary
+  recursors (`corner_recpos_missing_rec_1`, `corner_recpos_missing_rec_2`,
+  `corner_recpos_missing_unreached`,
+  `corner_recpos_mutual_missing_unreached`). Lean's kernel always declares
+  them, so only an edited export lacks one;
+- a nested occurrence whose container argument names one of the block's own
+  constructors (`ind_nest_key_own_ctor`), which Lean's kernel accepts and
+  Lean's elaborator does not produce.
+
+String literals and the `Nat` fast paths need the export's `String`, `Char`
+and `Nat` operations bound as roles. The binding of an export from another
+toolchain needs that toolchain's certificate theorems
+(`ix compile-export --certificates`). Without the binding, `ixck` declines a
+string literal and evaluates a `Nat` operation by its definition
+(`oflist_lits` and the `cmp_*_c` fixtures, exported by Lean 4.35.0 and
+4.36.0).
 
 **IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`

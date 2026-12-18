@@ -2,6 +2,7 @@ import Lean
 import Std
 import Ix.LeanExport
 import Ix.CompileCertified
+import Ix.ModeCheck
 
 /-!
 # Lean's own kernel on con-leche's end-to-end fixtures (report-only)
@@ -76,13 +77,14 @@ lake env lean --run Tests/Ix/Kernel/LeanConformance.lean <dir>/tests/e2e \
 ## ix's verdict beside Lean's
 
 With `--ix` the runner measures ix's verdict instead, on every fixture the
-Lean table records as loading: the certified compiler, then the shipped
-`ixck check` (see the section *ix's verdict* below). It prints the cross-tab
-of Lean's pinned verdict against ix's, the fixtures Lean rejects and ix
+Lean table records as loading: the certified compiler and the role binding,
+then the shipped `ixck check` (see the section *ix's verdict* below). It
+prints the cross-tab of Lean's pinned verdict against ix's, the fixtures Lean rejects and ix
 accepts, and the fixtures Lean accepts and ix does not, and compares with
 `Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv`, report-only. It needs `ixck`,
 the compiler's modules and the Blake3 libraries built
-(`lake build ixck Ix.CompileCertified Ix.LeanExport Blake3`). The pinned table
+(`lake build ixck Ix.CompileCertified Ix.ModeCheck Ix.LeanExport
+IxCK.Kernel.PinGen.Certs Blake3`). The pinned table
 is regenerated with
 
 ```
@@ -90,14 +92,17 @@ lake env lean --run Tests/Ix/Kernel/LeanConformance.lean <dir>/tests/e2e --ix \
   --write Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv
 ```
 
-Options of `--ix`, besides `--out`, `--write`, `--jobs` and `--timeout`:
+Options of `--ix`, besides `--out`, `--write`, `--jobs` and `--timeout` (here
+the limit of one `ixck check`; a child has `ixCompileLimitS` more for its
+compile):
 - `--pins <tsv>`: the ix table (default: the path above);
 - `--lean-pins <tsv>`: the Lean table whose `load` rows select the fixtures
   (default: the Lean table above);
 - `--ixck <path>`: the checker (default `.lake/build/bin/ixck`);
 - `--blake3-lib <dir>`: the Blake3 shared libraries an interpreted child loads
   (default `.lake/packages/Blake3/.lake/build/lib`);
-- `--ix-child <file> <ixck>`: measure one fixture and print one line
+- `--ix-child <file> <ixck> <ms>`: measure one fixture, its check limited to
+  `<ms>`, and print one line
   `IXCONFORMANCE<TAB>stage<TAB>verdict<TAB>message<TAB>detail`.
 -/
 
@@ -614,15 +619,29 @@ def driver (o : Options) (dir : System.FilePath) : IO UInt32 := do
 
 The `--ix` mode measures ix's verdict on every fixture the pinned Lean table
 records as loading, and sets it beside Lean's. A child (`--ix-child`) compiles
-the fixture with the certified compiler (`Ix.CompileM.compileCertified`, with no
-default role table, since a fixture declares its own prelude); a refusal by
-the compiler is the verdict, at stage `compile`. Otherwise it writes the
-compiled environment to a temporary `.ixe` and runs the shipped
-`ixck check` on it. A fixture carries none of the declarations a role binding
-needs (`Bool`, the certificate theorems), so the artifact is unbound and
-`ixck` runs its per-declaration checks only: exit 4 when every declaration
-passes (`accept`, as is exit 0), 3 when one is rejected (`reject`), 6 at a kernel limit
-(`limit`), 8 for a declaration outside the supported fragment (`decline`). -/
+the fixture and binds its roles the way `ix compile-export` does
+(`Ix.CompileM.compileAndFinalize`, no default role table). A fixture's export
+carries only its own closure, which rarely holds the whole prelude (`Bool`,
+`Quot`, the axiom roles) or the certificate theorems a binding needs, so the
+source the binding reads is the export joined with this toolchain's
+`IxCK.Kernel.PinGen.Certs` environment (`Ix.RoleBinding.Compile.nativeCertSource`)
+for the names the export does not declare: the export's own declarations,
+`Nat` and `String` among them, stay the export's, and the binding names them as
+their roles, so the kernel's literal and `Nat` fast paths apply to them. A
+refusal by the compiler is the verdict, at stage `compile`. The bound artifact
+is checked by the shipped `ixck check --allow-custom-literal-support`
+(stage `check`): an export of another toolchain binds its own `String` and
+`Char`, which the default role table does not pin, while `True` and
+`True.intro` stay pinned. The check selects the export's own declarations
+(`--consts-file`; their dependencies and the prelude are checked with them):
+a support declaration of this toolchain that the export's differing
+declarations make ill-typed is not the fixture's. A fixture with a name the
+names file cannot carry (`#`, a line break) is checked whole. When the
+binding fails, the fixture alone is compiled unbound and checked declaration
+by declaration (stage `unbound`). `ixck`'s exit is the verdict: 0 or 4
+`accept`, 3 `reject`, 6 `limit`, 8 `decline`. A child killed by a signal is
+run once more, since an interpreted child can segfault under load and pass on
+a rerun; a second signal is the verdict. -/
 
 def ixResultTag : String := "IXCONFORMANCE"
 
@@ -651,38 +670,77 @@ def ixVerdictOfExit : UInt32 → String
   | 8 => "decline"
   | _ => "crash"
 
-/-- Compile one fixture, check it with `ixck`, and print the result line
+/-- The compile and binding of one fixture: the time a child has for them,
+beyond the check's own limit. -/
+def ixCompileLimitS : Nat := 300
+
+/-- Compile one fixture, bind its roles, check it with `ixck` within `checkMs`,
+and print the result line
 `IXCONFORMANCE<TAB>stage<TAB>verdict<TAB>message<TAB>detail`. -/
-def ixChild (path : System.FilePath) (ixck : String) : IO UInt32 := do
+def ixChild (path : System.FilePath) (ixck : String) (checkMs : Nat) : IO UInt32 := do
   let out ← IO.getStdout
   let emit (stage verdict message detail : String) : IO UInt32 := do
     out.putStrLn s!"{ixResultTag}\t{stage}\t{verdict}\t{cell message}\t{cell detail 300}"
     out.flush
     return 0
-  let imported ← Ix.LeanExport.importFile path
-  let env ← Ix.LeanExport.environment imported.constants
-  match ← Ix.CompileM.compileCertified env env.constants.toList (defaultRoles := false) with
-  | .error e => emit "compile" "reject" (ixClass e) e
-  | .ok compiled =>
-    let failures := compiled.failures.toMap.toArray.qsort (·.1.pretty < ·.1.pretty)
-    if let some (n, m) := failures[0]? then
-      return ← emit "compile" "reject" (ixClass m) s!"{n.pretty}: {m}"
+  let check (stage : String) (flags : Array String) (bytes : ByteArray) (note : String)
+      (subjects : Option (Array String) := none) : IO UInt32 := do
     let dir ← IO.FS.createTempDir
     let ixe := dir / "fixture.ixe"
     try
-      IO.FS.writeBinFile ixe (← IO.ofExcept (Ixon.serEnv compiled.env))
-      let r ← IO.Process.output { cmd := ixck, args := #["check", ixe.toString] }
-      let lines := (r.stdout ++ "\n" ++ r.stderr).splitOn "\n"
+      IO.FS.writeBinFile ixe bytes
+      let flags ← match subjects with
+        | some names => do
+          let file := dir / "subjects"
+          IO.FS.writeFile file ("\n".intercalate names.toList ++ "\n")
+          pure (flags ++ #["--consts-file", file.toString])
+        | none => pure flags
+      let r := (← runChildrenWith ixck (fun f => #["check"] ++ flags ++ #[f.toString])
+        #[ixe] 1 checkMs)[0]!
+      if r.timedOut then return ← emit stage "timeout" "-" s!"{note}ixck over {checkMs} ms"
+      let text := r.stdout ++ "\n" ++ r.stderr
+      let lines := text.splitOn "\n"
       let verdict := ixVerdictOfExit r.exitCode
       let message := match verdict with
         | "accept" => "-"
-        | "reject" | "decline" =>
-          (checkVerdictClass verdict (r.stdout ++ "\n" ++ r.stderr)).getD "-"
+        | "reject" | "decline" => (checkVerdictClass verdict text).getD
+          (ixClass ((lines.find? (·.startsWith "[check] artifact")).getD "-"))
         | _ => ixClass ((lines.filter (!·.trimAscii.isEmpty)).getLast?.getD "")
       let summary := (lines.find? fun l => (l.splitOn "subjects passed").length > 1).getD "-"
-      emit "check" verdict message s!"exit {r.exitCode}: {summary}"
+      emit stage verdict message s!"{note}exit {r.exitCode}: {summary}"
     finally
       try IO.FS.removeDirAll dir catch _ => pure ()
+  let refused (failures : Std.HashMap Ix.Name String) : Option (Ix.Name × String) :=
+    (failures.toArray.qsort (·.1.pretty < ·.1.pretty))[0]?
+  let imported ← Ix.LeanExport.importFile path
+  let env ← Ix.LeanExport.environment imported.constants
+  let constants := env.constants.toList
+  let certEnv ← Ix.RoleBinding.Compile.nativeCertSource
+  let support := certEnv.constants.fold (init := #[]) fun acc n ci =>
+    if env.contains n then acc else acc.push (n, ci)
+  let source ← Ix.LeanExport.environment (imported.constants ++ support)
+  let bindError ← match ← Ix.CompileM.compileAndFinalize source constants 32
+      (allowPartial := false) (certSource := pure source) (defaultRoles := false)
+      (modeCheck := Ix.ModeCheck.checkArtifact) with
+    | .error e => return ← emit "compile" "reject" (ixClass e) e
+    | .ok (compiled, .refused) =>
+      match refused compiled.failures.toMap with
+      | some (n, m) => return ← emit "compile" "reject" (ixClass m) s!"{n.pretty}: {m}"
+      | none => return ← emit "compile" "crash" "refused with no failure" "-"
+    | .ok (_, .done _ bytes) =>
+      let names := imported.constants.map fun (n, _) => toString n
+      let subjects := if names.all fun n => !n.any fun c => c == '#' || c == '\n' || c == '\r'
+        then some names else none
+      return ← check "check" #["--allow-custom-literal-support"] bytes
+        (if subjects.isSome then "" else "whole artifact; ") subjects
+    | .ok (_, .failed e) => pure e
+  match ← Ix.CompileM.compileCertified env constants (defaultRoles := false) with
+  | .error e => emit "compile" "reject" (ixClass e) e
+  | .ok compiled =>
+    if let some (n, m) := refused compiled.failures.toMap then
+      return ← emit "compile" "reject" (ixClass m) s!"{n.pretty}: {m}"
+    check "unbound" #[] (← IO.ofExcept (Ixon.serEnv compiled.env))
+      s!"unbound ({ixClass bindError}); "
 
 /-- One fixture's row in the ix table: Lean's pinned verdict and ix's. -/
 structure IxRow where
@@ -724,7 +782,7 @@ def ixRowOf (pinned : Row) (blob : String) (o : Outcome) : IxRow :=
   let base : IxRow :=
     { name := pinned.name, blob, leanVerdict := pinned.verdict, leanMessage := pinned.message,
       stage := "-", verdict := "crash", message := "-", ms := o.ms }
-  if o.timedOut then { base with verdict := "timeout" } else
+  if o.timedOut then { base with stage := "compile", verdict := "timeout" } else
   match (o.stdout.splitOn "\n").find? (·.startsWith (ixResultTag ++ "\t")) with
   | some line =>
     match line.splitOn "\t" with
@@ -791,8 +849,19 @@ def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
   let pre := if pre.isEmpty then pre else
     o.dynlibs.map (s!"--load-dynlib={·}") ++ pre
   let start ← IO.monoMsNow
-  let outcomes ← runChildrenWith cmd (fun f => pre ++ #["--ix-child", f.toString, ixck.toString])
-    files o.jobs (o.timeoutS * 1000)
+  let argsOf := fun (f : System.FilePath) =>
+    pre ++ #["--ix-child", f.toString, ixck.toString, toString (o.timeoutS * 1000)]
+  let limitMs := (o.timeoutS + ixCompileLimitS) * 1000
+  let mut outcomes ← runChildrenWith cmd argsOf files o.jobs limitMs
+  let signalled := (List.range files.size).filter fun i =>
+    let oc := outcomes[i]!
+    !oc.timedOut && oc.exitCode ≥ 128
+  unless signalled.isEmpty do
+    IO.println s!"rerunning {signalled.length} children killed by a signal: \
+      {", ".intercalate (signalled.map fun i => files[i]!.fileName.getD "?")}"
+    let again ← runChildrenWith cmd argsOf (signalled.map (files[·]!)).toArray o.jobs limitMs
+    for (i, oc) in signalled.zip again.toList do
+      outcomes := outcomes.set! i oc
   let wall := (← IO.monoMsNow) - start
   let rows := (loaded.zip (hashes.zip outcomes)).map fun (r, h, oc) => ixRowOf r h oc
   let outPath ← match o.out with
@@ -814,9 +883,12 @@ def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
         the Lean table records as loading.",
       s!"# upstream: con-leche {upstreamCommit} tests/e2e/*.ndjson",
       s!"# lean, lean_message: {o.leanPins}",
-      s!"# ix: Ix.CompileM.compileCertified without default roles (stage compile), then \
-        `ixck check` on the unbound .ixe, per-declaration checks (stage check); limit \
-        {o.timeoutS} s per fixture",
+      s!"# ix: Ix.CompileM.compileAndFinalize without default roles, the export joined with \
+        IxCK.Kernel.PinGen.Certs for the names it lacks (stage compile; {ixCompileLimitS} s), \
+        then `ixck check --allow-custom-literal-support --consts-file <the export's names>` on \
+        the bound .ixe (stage check), or, \
+        when the binding fails, `ixck check` on the fixture compiled unbound (stage unbound); \
+        limit {o.timeoutS} s per check",
       "# verdict: accept (ixck exit 4 or 0), reject (exit 3, or refused by the compiler), \
         limit (6), decline (8), timeout, crash",
       s!"# regenerate: {ixRegenerate}",
@@ -831,7 +903,7 @@ def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["--child", f] => child f
-  | ["--ix-child", f, ixck] => ixChild f ixck
+  | ["--ix-child", f, ixck, ms] => ixChild f ixck ms.toNat!
   | _ =>
     let o ← parseArgs args {}
     let dir : Option System.FilePath ← match o.dir with

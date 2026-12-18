@@ -1,7 +1,7 @@
 # ix's verdict on con-leche's end-to-end fixtures, beside Lean's, for the fixtures the Lean table records as loading.
 # upstream: con-leche e3f386afa3429c9cae6e8f1280710eb23a120683 tests/e2e/*.ndjson
 # lean, lean_message: Tests/Fixtures/con-leche-e2e/lean-v4.34.1-verdicts.tsv
-# ix: Ix.CompileM.compileCertified without default roles (stage compile), then `ixck check` on the unbound .ixe, per-declaration checks (stage check); limit 60 s per fixture
+# ix: Ix.CompileM.compileAndFinalize without default roles, the export joined with IxCK.Kernel.PinGen.Certs for the names it lacks (stage compile; 300 s), then `ixck check --allow-custom-literal-support --consts-file <the export's names>` on the bound .ixe (stage check), or, when the binding fails, `ixck check` on the fixture compiled unbound (stage unbound); limit 60 s per check
 # verdict: accept (ixck exit 4 or 0), reject (exit 3, or refused by the compiler), limit (6), decline (8), timeout, crash
 # regenerate: lake env lean --run Tests/Ix/Kernel/LeanConformance.lean <con-leche>/tests/e2e --ix --write Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv
 # name	blob	lean	lean_message	stage	verdict	message
@@ -21,31 +21,31 @@ block_ctor_params.ndjson	20f403b1d321f7183b0aebcc5079a27ead168c07	reject	Invalid
 block_no_rec.ndjson	fbc60be8ebb9b9fefe01cb2c53ab0ad4183ac98f	accept	-	check	decline	no install route for inductive block W@########: no direct route recognises it and no model for W@##
 block_no_type.ndjson	5f3933b2ffd8365c5e4e259fe9f316ff7e74c6d7	reject	No such constructor	compile	reject	binder data: IxCKs block), W.rec (declined: recursor whose inductive block is not in the input)]
 block_params_exceed.ndjson	d412b8cf739bfee6bb9cdce5926cad90d4e536ab	reject	invalid occurrence of datatype being declared: it must be applied to the parameters and universe lev	compile	reject	binder data: IxCK
-bool_ctor_name_former.ndjson	d467f8ba364269f8e5d719822be5e731b1294719	accept	-	check	accept	-
-cmp_attack_c.ndjson	d09d58467815e2e1bf589b23538c9b2ac6ec3571	accept	-	check	decline	string literals before the String support declarations
+bool_ctor_name_former.ndjson	d467f8ba364269f8e5d719822be5e731b1294719	accept	-	unbound	accept	-
+cmp_attack_c.ndjson	d09d58467815e2e1bf589b23538c9b2ac6ec3571	accept	-	unbound	decline	string literals before the String support declarations
 cmp_attack_s.ndjson	1db34db6194348019459b54d83a101ea1b5f572a	accept	-	check	accept	-
 cmp_ax_s.ndjson	72c3cbd9b89d213b42060b7802583cafd86a695a	accept	-	check	decline	non-standard axiom (cheat@c#######)
-cmp_def_c.ndjson	447d338dd64b9966ffb96008d0ef97d021bed409	accept	-	check	decline	string literals before the String support declarations
+cmp_def_c.ndjson	447d338dd64b9966ffb96008d0ef97d021bed409	accept	-	unbound	decline	string literals before the String support declarations
 cmp_def_s.ndjson	4df72120cfa751522e8e0da2415b7af6d0fa4366	accept	-	check	accept	-
 cmp_false_ax_s.ndjson	dd9e8bcdcc2f026bf441754ccc75993a5b70e393	accept	-	check	decline	non-standard axiom (x@e#####fe)
 cmp_false_c.ndjson	dd9e8bcdcc2f026bf441754ccc75993a5b70e393	accept	-	check	decline	non-standard axiom (x@e#####fe)
 cmp_false_other_s.ndjson	e563b3eeee9db556f307c31e16f240f5925a7023	accept	-	check	accept	-
-cmp_hole_c.ndjson	9b3a4816012a392a4f93940404a21b212e45c25c	accept	-	check	decline	non-standard axiom (ax@#d##c#ee)
+cmp_hole_c.ndjson	9b3a4816012a392a4f93940404a21b212e45c25c	accept	-	unbound	decline	non-standard axiom (ax@#d##c#ee)
 cmp_hole_s.ndjson	dad2e5a5283820f8616bb623a3cbe70e169cc458	accept	-	check	accept	-
-cmp_ind_c.ndjson	c1f014bdfeeff091ff4a9c4477562230e8414f9d	accept	-	check	decline	string literals before the String support declarations
+cmp_ind_c.ndjson	c1f014bdfeeff091ff4a9c4477562230e8414f9d	accept	-	unbound	decline	string literals before the String support declarations
 cmp_ind_s.ndjson	4ba8c98353b7dfdc8bfe2e14d61ceca5a08870cb	accept	-	check	accept	-
 cmp_kind_bad_s.ndjson	7b6c8b983ce2bfb14683e2b420283f7a412ab5b6	accept	-	check	accept	-
-cmp_kind_c.ndjson	5d14e8fa312592c352e0edff5b7ee5bbda6facc1	accept	-	check	decline	string literals before the String support declarations
+cmp_kind_c.ndjson	5d14e8fa312592c352e0edff5b7ee5bbda6facc1	accept	-	unbound	decline	string literals before the String support declarations
 cmp_kind_s.ndjson	2ff1c9d7511acb20c77122f26dd63f8e46b7436d	accept	-	check	accept	-
-cmp_lv_c.ndjson	cc3c4e7ec0b18848fb175247659ec17a6b032324	accept	-	check	decline	string literals before the String support declarations
+cmp_lv_c.ndjson	cc3c4e7ec0b18848fb175247659ec17a6b032324	accept	-	unbound	decline	string literals before the String support declarations
 cmp_lv_s.ndjson	f096668c23942836a6c944f618ddf204f845bdd1	accept	-	check	accept	-
-cmp_lvind_c.ndjson	777667414d94830ab38a1fc5b8d7f60a54e67d3e	accept	-	check	decline	string literals before the String support declarations
+cmp_lvind_c.ndjson	777667414d94830ab38a1fc5b8d7f60a54e67d3e	accept	-	unbound	decline	string literals before the String support declarations
 cmp_lvind_s.ndjson	8b17c201a04503268ec9cc27456409863095aa4b	accept	-	check	accept	-
-cmp_missing_c.ndjson	a9ce376142db0583a35cfc3c9eb358728a8f57d9	accept	-	check	decline	string literals before the String support declarations
+cmp_missing_c.ndjson	a9ce376142db0583a35cfc3c9eb358728a8f57d9	accept	-	unbound	decline	string literals before the String support declarations
 cmp_missing_s.ndjson	87e59657d4d80ee11fa96d15da281a0b9ce89c85	accept	-	check	accept	-
-cmp_redecl_c.ndjson	f9a67870262fb0f8c8ea98adcd567cfb72cc3878	accept	-	check	decline	string literals before the String support declarations
+cmp_redecl_c.ndjson	f9a67870262fb0f8c8ea98adcd567cfb72cc3878	accept	-	unbound	decline	string literals before the String support declarations
 cmp_redecl_s.ndjson	adf4ac1f149d07948415b7e526c9ef1d7140d050	accept	-	check	accept	-
-cmp_stmt_c.ndjson	b15cd0de41a19be21010e45213e5eb6e49e8c01a	accept	-	check	decline	string literals before the String support declarations
+cmp_stmt_c.ndjson	b15cd0de41a19be21010e45213e5eb6e49e8c01a	accept	-	unbound	decline	string literals before the String support declarations
 cmp_stmt_s.ndjson	2fbc063c379af1b652a33f5a238178abb8b1d754	accept	-	check	accept	-
 complete_c02_self_delta_sort.ndjson	21276ac29f7f808bf892b7c42481eae26083a446	accept	-	check	accept	-
 complete_c10_idx_delta_recfield.ndjson	44a1736662b2a90ca6aaed48167851cd316d6d85	accept	-	check	accept	-
@@ -126,11 +126,11 @@ corner_posderiv_mention_delta.ndjson	a80746bd6e5efab8cc3a08ad58246d36e7f00b95	ac
 corner_posderiv_mention_mutual.ndjson	8255bb7d5420026cd12bcf1f43432da253f74d45	accept	-	check	accept	-
 corner_prop_mutual_small.ndjson	f4bd49d58f178a279af8f1be82237df67a9b70ee	accept	-	check	accept	-
 corner_prop_refl_large.ndjson	c019e1fc1bb675a71510d0c6547ad1aa4f1dc04c	accept	-	check	accept	-
-corner_punit_own.ndjson	ea179ca4a00562cadfac1d1c12e3eb04ac4820a2	accept	-	check	accept	-
+corner_punit_own.ndjson	ea179ca4a00562cadfac1d1c12e3eb04ac4820a2	accept	-	unbound	accept	-
 corner_punit_unit_eta.ndjson	c3b4437fa5fad6078e6e764aed105727dbc732fc	accept	-	check	accept	-
 corner_rec_empty_prefix.ndjson	7c662f51c8956419301bbe6b9e77a0b9cd82648e	reject	Invalid recursor	compile	reject	compileReport: recursor check failed: the recursor at member # of the record b##e#####b#e###e##d##ec
 corner_rec_rule_missing.ndjson	6b61bf5344e934dc8bf65eec9785de0e147e049c	reject	Invalid recursor	compile	reject	compileReport: inductive input check failed: the major premise of the input recursor Nat constructor
-corner_rec_rule_nfields.ndjson	51b54f08858350b76a18aa38345dc18fbab666e0	reject	Invalid recursor	check	reject	reserved basis name Nat
+corner_rec_rule_nfields.ndjson	51b54f08858350b76a18aa38345dc18fbab666e0	reject	Invalid recursor	unbound	reject	reserved basis name Nat
 corner_rec_rules_swapped.ndjson	af8bfd82d7d2404f5001258148144a6d3c6cbb29	reject	Invalid recursor	compile	reject	compileReport: inductive input check failed: the major premise of the input recursor Nat constructor
 corner_recpos_merge_defeq.ndjson	d8e09a0cafbff5d5547b14849b3258f5623fcc1f	reject	Invalid recursor	compile	reject	Circular dependency detected: # blocks remaining but none ready
 corner_recpos_missing_rec_1.ndjson	0809ef1e64ad29f6cc2f8ba6cdfc510a415a1f92	accept	-	compile	reject	UNGROUNDED-INPUT: references TL.rec_#, which is not in the input
@@ -157,7 +157,7 @@ ctor_sc_decide.ndjson	bfad12410ed51f3acf13521e1c9e8c0cd6139e28	accept	-	check	ac
 ctor_sc_decide_bad.ndjson	a62345642e2c38b7d64360b045170f1abc972056	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem t@ed##a##b
 ctor_sc_diff_ctor_bad.ndjson	305f8ef4c7e68250545d2a259398ebeb7dd4b212	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem t@####e#f#
 ctor_sc_eager.ndjson	b8e9e6f26408c1f25d81b7620645a7d51d9b929c	accept	-	check	accept	-
-ctor_sc_nat.ndjson	ba6dbe57886550e124616585e00e899e2668feca	accept	-	check	decline	internal: fuel exhausted: whnfCore
+ctor_sc_nat.ndjson	ba6dbe57886550e124616585e00e899e2668feca	accept	-	check	accept	-
 ctor_sc_partial_eta.ndjson	555b5c60f4f46b8d7ee08ee7821f7011b4375b0f	accept	-	check	accept	-
 ctor_sc_prop.ndjson	c5a7005bab283eda05d81f93ebe7816957010c1d	accept	-	check	accept	-
 ctor_sc_same_ctor.ndjson	409d3beefb03e8ee119aac057046dcd861b2160b	accept	-	check	accept	-
@@ -197,11 +197,11 @@ direct_struct_raw.ndjson	87b3d3b85e18f0eb5338a4894b31e55e04818b2c	accept	-	check
 direct_sum_enum.ndjson	faa1a15e131f4b25e5d5ee4cd369b6531056cc95	accept	-	check	accept	-
 direct_sum_option.ndjson	dfe03a9daefd9948104c8e9eb7b97497f91ca7bc	accept	-	check	accept	-
 direct_sum_or.ndjson	9bc453c9466cf12b09f03c77027e22bae93f35c0	accept	-	check	accept	-
-eager_memo_shared.ndjson	fb5239bcfde058298319bc6e46c3f776d557ee01	accept	-	check	decline	internal: fuel exhausted: whnfCore
-eager_open_nat.ndjson	d8971cefdae8fdd6f686160ef80f2a828ba4754f	accept	-	check	decline	internal: fuel exhausted: whnfCore
-eager_open_nat_control.ndjson	5cd9209c854ff07ec0f3d0526b53f3b495e9151a	accept	-	check	decline	internal: fuel exhausted: whnfCore
-empty_redefined.ndjson	7241534c1acaeb95e6751ed6adb23a72a867b6e3	accept	-	check	accept	-
-eta_partial_ctor.ndjson	9c19ab8c5f6cb018a9c18d1eeb914d2eecabb704	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem pc_unit@#ca#ce##
+eager_memo_shared.ndjson	fb5239bcfde058298319bc6e46c3f776d557ee01	accept	-	check	decline	internal: fuel exhausted: defeq loop
+eager_open_nat.ndjson	d8971cefdae8fdd6f686160ef80f2a828ba4754f	accept	-	check	decline	internal: fuel exhausted: defeq loop
+eager_open_nat_control.ndjson	5cd9209c854ff07ec0f3d0526b53f3b495e9151a	accept	-	check	decline	internal: fuel exhausted: defeq loop
+empty_redefined.ndjson	7241534c1acaeb95e6751ed6adb23a72a867b6e3	accept	-	unbound	accept	-
+eta_partial_ctor.ndjson	9c19ab8c5f6cb018a9c18d1eeb914d2eecabb704	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem pc_val@##e##f#f
 eta_partial_ctor_alias_bad.ndjson	983ffb07f0c12412e04f695a39ec18ff80b69421	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem etaAliasMustReject@####d###
 eta_partial_ctor_bad.ndjson	af23ef5ba1910051375bfd495a3462ee5bf11a20	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem etaExplicitMustReject@a#e#####
 eta_prop_struct.ndjson	4a87d8b9ab0a432699b88f8aabdf0a150ee6d4ad	accept	-	check	accept	-
@@ -209,9 +209,9 @@ eta_struct_major_and_no_whnf.ndjson	008ef3fd032f51e84111da4a6a986238411e0b51	tim
 eta_struct_major_no_whnf.ndjson	19f98af895748142175becf6277458e34e87ea51	timeout	-	check	decline	internal: fuel exhausted: whnf loop
 false_rec_bad.ndjson	cfeab9238cfe158ee6471752963658c63e384806	reject	Invalid recursor	compile	reject	compileReport: inductive input check failed: the recursor at member # of the record ##bf###d##a####c
 final_line_no_newline.ndjson	013592feca2a24e9ed3d30f5d54e4228570010f7	accept	-	check	accept	-
-genrec_rules_garbage.ndjson	6b35ba9fa9352d1c4a24db742b6c70baccfaa456	reject	Invalid recursor	check	reject	reserved basis name Nat
+genrec_rules_garbage.ndjson	6b35ba9fa9352d1c4a24db742b6c70baccfaa456	reject	Invalid recursor	unbound	reject	reserved basis name Nat
 genrec_rules_garbage_nested.ndjson	38760e3f6c5f65f8c77d121606ad60705e6415e5	reject	Invalid recursor	check	decline	projection on a non-structure-like type
-grind_field_cancel_inv.ndjson	e653ad416d251de5f7f7205875ce1542d35f0ac9	accept	-	check	accept	-
+grind_field_cancel_inv.ndjson	e653ad416d251de5f7f7205875ce1542d35f0ac9	accept	-	unbound	accept	-
 iff_rec_opaque.ndjson	161b2b1a63f55ce2be9170521b71b6cd19932cca	accept	-	check	reject	type mismatch in theorem Iff.opq_use@#e#c####
 ind_ctor_cidx_bad.ndjson	ccd627c54fc619138da24b066d86e6d2f0ec7a2f	reject	Invalid constructor	compile	reject	compileReport: inductive input check failed: the constructor TwoBool.mk of an input inductive declar
 ind_ctor_induct_bad.ndjson	aa11bef890a5eb12313df89742b4b634f60708b4	reject	Invalid constructor	compile	reject	compileReport: constructor check failed: the name TwoBool.mk, a constructor of an input inductive, i
@@ -224,7 +224,7 @@ ind_defhead_chain.ndjson	11e9d21fbff2032977b3c50203c58ef4afd0d3a8	accept	-	check
 ind_defhead_fix.ndjson	e9e5bb3cc269ce568dcd9a5eed43c808c2f1712a	accept	-	check	accept	-
 ind_defhead_k.ndjson	820b78844ce76b2e786126384ed1ca9a38e5e3fe	accept	-	check	accept	-
 ind_defhead_lit_char.ndjson	2d882a5e58a6e4bddc776d14f4d5b472ae1572ab	accept	-	check	accept	-
-ind_defhead_lit_family.ndjson	e959016c54b7ffb1a614e9d185ba9eacbb556205	accept	-	check	accept	-
+ind_defhead_lit_family.ndjson	e959016c54b7ffb1a614e9d185ba9eacbb556205	accept	-	unbound	accept	-
 ind_defhead_mutual.ndjson	843448e3691524d244858acf3d4359ec1faf26bb	accept	-	check	accept	-
 ind_defhead_nested.ndjson	6a155039550ab5366a53d8763594c599447a3fbf	accept	-	check	accept	-
 ind_defhead_opaque_bad.ndjson	b59026ddc57f625ce026aa86b4ca72927ecef557	reject	type expected	compile	reject	binderData: a safe record with an undecided binder
@@ -253,7 +253,7 @@ ind_nest_prop.ndjson	adbbd9fc823b6e6b56081207580b0af11459a54f	accept	-	check	acc
 ind_nest_two_pins.ndjson	62a485de74e6c4d1d7b13985d046513a375ec1fe	accept	-	check	accept	-
 ind_nest_via_refl.ndjson	ab2d552d90c43af5a7a2c2cff43ca101deb7ce2e	accept	-	check	accept	-
 ind_numparams_bad.ndjson	223a8d557d8edee4bca6bb0391d609f8d6161a52	reject	invalid occurrence of datatype	check	reject	reader: constructor #c##a#######b declares # fields at # parameters; its type has # binders
-ind_numparams_indices.ndjson	0913272c741c74d15c1f204b13d06fc41ed942b5	accept	-	check	accept	-
+ind_numparams_indices.ndjson	0913272c741c74d15c1f204b13d06fc41ed942b5	accept	-	check	reject	[check] artifact prelude: prelude role Ix.Kernel.Role.eq is not pinned to the committed default tabl
 ind_pos_whnf_fn.ndjson	6bb4022329038bb69a1bb59ccca2068207ea527b	accept	-	check	accept	-
 ind_pos_whnf_id.ndjson	b7ee018382c77395097a0fdf35b9d34a0374100e	accept	-	check	accept	-
 ind_proj_mutual_nested.ndjson	3849f9e8808969451edf5fd6fb943f70f90bcb9e	accept	-	check	decline	projection on a non-structure-like type
@@ -279,11 +279,11 @@ irrel_commit.ndjson	6a7f3c2ece46e6fb7190a88e883d1573f7458e28	reject	declaration 
 json_escaped_key.ndjson	1e4bbb18f3f3928f31234921c687cb2921478d8e	accept	-	check	accept	-
 json_escaped_spelling.ndjson	4a4bbfea056892e746124b45df97bc68baceaa55	accept	-	check	accept	-
 json_neg_zero.ndjson	faeaa835aaa24480b79bf7b8c3ff8ca176571c7c	accept	-	check	accept	-
-k_major_raw.ndjson	3664cb96a1e2f4215ef074b8fb1d19185d5d2d1c	accept	-	check	decline	internal: fuel exhausted: defeq loop
-k_rescue_stuck.ndjson	e3b0e4bf527ca4b1cc430f207ac88cfd07b3581f	limit	deep recursion detected, use to increase the limit	check	decline	internal: fuel exhausted: whnf loop
+k_major_raw.ndjson	3664cb96a1e2f4215ef074b8fb1d19185d5d2d1c	accept	-	check	accept	-
+k_rescue_stuck.ndjson	e3b0e4bf527ca4b1cc430f207ac88cfd07b3581f	limit	deep recursion detected, use to increase the limit	check	decline	internal: fuel exhausted: whnfCore loop
 k_skip_closed_eta.ndjson	01edad30950a4b90ed498216be2617960d2d8334	accept	-	check	accept	-
 k_skip_funext_rfl.ndjson	8f48cc1ce454cbe7f3f6e7e72da088cf620ae5af	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem k_skip_funext_rfl@###cd#b#
-k_skip_omega_closed.ndjson	65e187f06aa7a86ed962653e3c937c8c7ae3b2c9	reject	declaration type mismatch, has type	-	timeout	-
+k_skip_omega_closed.ndjson	65e187f06aa7a86ed962653e3c937c8c7ae3b2c9	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem k_skip_omega_closed@######d#
 k_skip_omega_open.ndjson	ddf4b143f60991d1e1afd624d7218cf95ce9e076	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem k_skip_omega_open@########
 k_skip_open_cast_lit.ndjson	703df7190f408ac347b0d7bfafb87525f78f5a25	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem k_skip_open_cast_lit@#d#f#c##
 k_skip_open_contra.ndjson	52f4238136e25d4a8d17f5a559baf65cc8d2100a	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem k_skip_open_contra@##a#####
@@ -300,7 +300,7 @@ letfold_pair_let.ndjson	a9c5019eafb56b584fb27f67bf28e64b05a2c637	accept	-	check	
 level_complete_equiv.ndjson	545d06be9142840690826e81a61c05bcc8f818c6	reject	declaration type mismatch, has type	check	accept	-
 level_complete_leq.ndjson	0a188fb3ea1d6b76ecdb114a30b07ae078ce7253	reject	universe level of type_of(arg ##) of is too big for the corresponding inductive datatype	check	accept	-
 level_dag_tower.ndjson	0a45634ea6c09714726c2a0b3e9f2c042902d87a	accept	-	check	accept	-
-lit_hash_low_bits.ndjson	65cb94d5e1bee4d4bb8b9ca5a26dbe79e7fd70cd	timeout	-	check	decline	internal: fuel exhausted: whnfCore
+lit_hash_low_bits.ndjson	65cb94d5e1bee4d4bb8b9ca5a26dbe79e7fd70cd	timeout	-	check	timeout	-
 model_name_plain.ndjson	2aa418db2dcc2c282f87f732554d9dba92390219	accept	-	check	accept	-
 mutual_rec_missing_rule.ndjson	6cb2bf3f3370c2ff2e48bfc13f05e045b60b103d	reject	Invalid recursor	compile	reject	compileReport: inductive input check failed: the major premise of the input recursor InModelMutual.E
 mutual_rec_nonfield.ndjson	087208814642e7e5c95a89fdf34073b1cfc5b056	reject	Invalid recursor	check	reject	application type mismatch
@@ -313,36 +313,36 @@ name_lone_surrogate.ndjson	b2b21ffd5ca0739485b21eda7062420ac13536ac	accept	-	che
 name_surrogate_pair.ndjson	bf74ea5aefb60fc1c88a55945a72a809a08248e0	accept	-	check	accept	-
 nat_beq_bad_base.ndjson	f68e04ddc3598ce1053d3ac511262e1a5a6edf04	accept	-	check	accept	-
 nat_ble_bad_base.ndjson	f5cf7f16b0af7c56c849ed4f0b2946031417deb8	accept	-	check	accept	-
-nat_div_declined.ndjson	300b595ce268973a31199feef703b8ccee5a223c	accept	-	-	timeout	-
+nat_div_declined.ndjson	300b595ce268973a31199feef703b8ccee5a223c	accept	-	check	accept	-
 nat_divmod_ok.ndjson	4752bb0bda48f021db38d5ebbf1bf243531869b6	accept	-	check	accept	-
-nat_mod_perturbed.ndjson	02742e5f96b23e26a7135f570ce02ab15810a3a6	accept	-	check	accept	-
-nat_ops.ndjson	5c5cabbe47778f9cdc2b53d7012a52b919456fd0	accept	-	check	decline	internal: fuel exhausted: whnfCore
+nat_mod_perturbed.ndjson	02742e5f96b23e26a7135f570ce02ab15810a3a6	accept	-	check	decline	unsupported Nat.div/mod evidence (Nat.mod | Nat.modCore@#ae#c#d#: invalid: application type mismatch
+nat_ops.ndjson	5c5cabbe47778f9cdc2b53d7012a52b919456fd0	accept	-	check	accept	-
 nat_ops_bad_base.ndjson	e14a5245881f274a266f9b309176591ccbb43fb3	accept	-	check	accept	-
 nat_ops_edge.ndjson	43f92819c6e2169a41da5e55ab73f24ff151569e	accept	-	check	accept	-
 nat_pow_exp_32bit.ndjson	297b3e9559f7f224070a70db34b351ff8c049de9	reject	the kernel refused to evaluate because its second argument does not fit in a ##-bit unsigned integer	check	decline	internal: fuel exhausted: whnfCore
 nat_pow_over_max_size.ndjson	1947638717753b45357807ca26bd2c37d32e3a7a	reject	the kernel refused to evaluate because the result would exceed the maximum numeral size; increase th	check	decline	internal: fuel exhausted: whnfCore
-nat_shift_exp_32bit.ndjson	0042a503965eabd12ee7298a249032e8f83e106f	reject	the kernel refused to evaluate because its second argument does not fit in a ##-bit unsigned integer	check	decline	internal: fuel exhausted: whnfCore
-nat_shift_over_max_size.ndjson	74cb5eade9968407ded94e28f6d84db2f69e9fa7	reject	the kernel refused a numeral because its size exceeds the maximum; increase the LEAN_NAT_MAX_SIZE en	check	decline	internal: fuel exhausted: whnfCore
-nat_size.ndjson	25508e76c9d19911bf1ba5ef0d3b2b8b4fafb92e	accept	-	check	decline	internal: fuel exhausted: whnfCore
+nat_shift_exp_32bit.ndjson	0042a503965eabd12ee7298a249032e8f83e106f	reject	the kernel refused to evaluate because its second argument does not fit in a ##-bit unsigned integer	check	decline	internal: fuel exhausted: whnf loop
+nat_shift_over_max_size.ndjson	74cb5eade9968407ded94e28f6d84db2f69e9fa7	reject	the kernel refused a numeral because its size exceeds the maximum; increase the LEAN_NAT_MAX_SIZE en	check	decline	internal: fuel exhausted: whnf loop
+nat_size.ndjson	25508e76c9d19911bf1ba5ef0d3b2b8b4fafb92e	accept	-	check	accept	-
 nat_size_limit_big_lit.ndjson	e4fd41f10fa78aee3f9882dcc357a73920808f96	accept	-	check	accept	-
-nat_size_limit_mul_big.ndjson	e36d152435152bb63c2ccbfaf04522d86c2333a1	accept	-	check	decline	internal: fuel exhausted: whnfCore
-nat_size_limit_mul_ok.ndjson	54c576bb8320388fb10e99ce1d4ab3dc5c7ae397	accept	-	check	decline	internal: fuel exhausted: whnfCore
+nat_size_limit_mul_big.ndjson	e36d152435152bb63c2ccbfaf04522d86c2333a1	accept	-	check	accept	-
+nat_size_limit_mul_ok.ndjson	54c576bb8320388fb10e99ce1d4ab3dc5c7ae397	accept	-	check	accept	-
 nat_size_limit_pow_32bit.ndjson	7fed71f59d58df5f835e726faf208cef63d0d15f	reject	the kernel refused to evaluate because its second argument does not fit in a ##-bit unsigned integer	check	decline	internal: fuel exhausted: whnfCore
-nat_size_limit_pow_big.ndjson	a3ac3fcb1a90150ccda889445e7c3f40319bda83	accept	-	check	decline	internal: fuel exhausted: whnfCore
-nat_size_limit_pow_huge_exp.ndjson	3d33a020b7339f45c49688ffb88d00622dda797c	accept	-	check	decline	internal: fuel exhausted: whnfCore
-nat_size_limit_shift_big.ndjson	23764239d6d14cae108ed4ae6db22ddab5827b71	accept	-	check	decline	internal: fuel exhausted: whnfCore
+nat_size_limit_pow_big.ndjson	a3ac3fcb1a90150ccda889445e7c3f40319bda83	accept	-	check	accept	-
+nat_size_limit_pow_huge_exp.ndjson	3d33a020b7339f45c49688ffb88d00622dda797c	accept	-	check	accept	-
+nat_size_limit_shift_big.ndjson	23764239d6d14cae108ed4ae6db22ddab5827b71	accept	-	check	accept	-
 nat_size_ok.ndjson	8886f8928dd88754b82a8748d4469b286d3fcd04	accept	-	check	decline	internal: fuel exhausted: whnfCore
 native_decide_axiom.ndjson	17e655abebe9f3717ad9e6dee920781f6a338f1e	accept	-	check	decline	non-standard axiom (nd._native.native_decide.ax_#_#@##b#c#d#)
-natmul_deep_major.ndjson	ef3a49d6a80c399bed56c6b350881fafdffd1ab8	accept	-	check	accept	-
+natmul_deep_major.ndjson	ef3a49d6a80c399bed56c6b350881fafdffd1ab8	accept	-	check	decline	internal: fuel exhausted: whnfCore
 natop_arg_order.ndjson	45624f5dc8636beadb1191104f89d7e39ed0388a	accept	-	check	accept	-
 natop_before_ble.ndjson	77e091637752d27da6991b02e7794ff057d1a50c	accept	-	check	accept	-
 natop_before_eq.ndjson	acd7f02963c6d8094e4ad76789748368f3664bd7	accept	-	check	accept	-
-natop_dep_absent.ndjson	8dedf9e776f459cbfd8d0259aba1e377416682fd	accept	-	check	accept	-
-natop_dep_axiom.ndjson	b54b5519ea7800ba49181a74131dc9c65c92988c	accept	-	check	decline	non-standard axiom (Nat.add@###f#bda)
-natop_dep_opaque.ndjson	595f000b3bd3af062e5e12786eb3cf007579f595	accept	-	check	accept	-
-natop_dep_thm.ndjson	2c88f7f43f8c96b3f0915b2f67820a7f917ce9d0	accept	-	check	accept	-
-natop_foreign_former.ndjson	30c8653f8bdfdeb690db3acf8b9032df07cdfdb4	accept	-	check	accept	-
-natop_foreign_thm.ndjson	a3691c1bccf1374d7639aa03e07551ac7957966d	accept	-	check	accept	-
+natop_dep_absent.ndjson	8dedf9e776f459cbfd8d0259aba1e377416682fd	accept	-	check	decline	nonstandard structural Nat operation (Nat.mul@f#ec#ef#)
+natop_dep_axiom.ndjson	b54b5519ea7800ba49181a74131dc9c65c92988c	accept	-	unbound	decline	non-standard axiom (Nat.add@###f#bda)
+natop_dep_opaque.ndjson	595f000b3bd3af062e5e12786eb3cf007579f595	accept	-	unbound	accept	-
+natop_dep_thm.ndjson	2c88f7f43f8c96b3f0915b2f67820a7f917ce9d0	accept	-	unbound	accept	-
+natop_foreign_former.ndjson	30c8653f8bdfdeb690db3acf8b9032df07cdfdb4	accept	-	unbound	accept	-
+natop_foreign_thm.ndjson	a3691c1bccf1374d7639aa03e07551ac7957966d	accept	-	unbound	accept	-
 natop_order.ndjson	cf94f97ce8be00432c1ebcccee3293abfa41c9ba	accept	-	check	accept	-
 natop_typepin_foreign.ndjson	ebadbd688b2dfd7d4489903624ec099e6039962c	reject	unknown constant	compile	reject	binder data: IxCK
 nest_rose_prop.ndjson	ae13d1759d20e1ee3c175428e79088a5a5c34e73	accept	-	check	accept	-
@@ -386,12 +386,12 @@ nested_redex_tower.ndjson	484dd378f189b6bd46c078c38127fc086ecdd6c9	accept	-	chec
 nested_refl_pin.ndjson	57b7afcc60944a99da7d636454525d321806c87a	accept	-	check	accept	-
 nested_struct_proj.ndjson	c2640142ea4d2f9db8ab30266fe23b6851fefa8f	accept	-	check	accept	-
 nested_unused_param.ndjson	5a2264f142ac442795c409ca9941742e3875fb92	reject	invalid projection	compile	reject	UNGROUNDED-INPUT: references a constant that is itself ungrounded
-oflist_lits.ndjson	4bdb6699c48ea377ac0bdc8a30601967e31c543c	accept	-	check	decline	string literals before the String support declarations
+oflist_lits.ndjson	4bdb6699c48ea377ac0bdc8a30601967e31c543c	accept	-	unbound	decline	string literals before the String support declarations
 omega_demo2.ndjson	1b2d094d9363945daced69c8f725efd8ac6ff920	limit	deep recursion detected, use to increase the limit	check	decline	internal: fuel exhausted: whnfCore loop
 omega_kloop.ndjson	d48edb9b2a7eeeb606131071151ebfceb5f94b08	accept	-	check	decline	internal: fuel exhausted: whnfCore loop
 opaque_decl.ndjson	df0e3bbbb499b9d94bdef5a893896efd4ef73968	accept	-	check	accept	-
 pre_decline_imax_field.ndjson	36b3e33a45bef34382a55bbef9636e9ea6e6f1d8	accept	-	check	accept	-
-proj_cheap_struct.ndjson	719fcb6a4077c504a02e60e7079be3904e94a7bc	accept	-	check	decline	internal: fuel exhausted: whnfCore
+proj_cheap_struct.ndjson	719fcb6a4077c504a02e60e7079be3904e94a7bc	accept	-	check	decline	internal: fuel exhausted: whnf loop
 proj_guard_data_bad.ndjson	17b4b3dab7288a60c6dd5452f1ce4d05a6c17a7e	reject	invalid projection	check	reject	projection from a propositional structure must be a proposition
 proj_guard_past_used_data_bad.ndjson	401f60f71ed2fe826eda604d9651610c8f252a6e	reject	invalid projection	check	reject	projection from a propositional structure must be a proposition
 proj_guard_prop_after_data.ndjson	2d69a5a2067972b2c59902a1df0cc4013f55ba74	accept	-	check	accept	-
@@ -405,7 +405,7 @@ proj_share.ndjson	a2a7b2d51d763f844776a37afbf1a258d5a2a053	accept	-	check	accept
 proj_stuck_struct.ndjson	5f9475925092f1460bd17ea699b84d52fcf6b701	accept	-	check	accept	-
 proj_typename_bad.ndjson	94816bf4e82c3e69f19874c15fa074b8439e2ba6	reject	invalid projection	check	reject	invalid projection: the node names another structure
 proj_zero_field.ndjson	6edf0ecd8cc724a1edde111d4aecb8f37e6896a9	reject	invalid projection	check	decline	projection on a non-structure-like type
-proof_major_stuck.ndjson	513e9a8a09c84328753d5d56abab6daa29f3df89	limit	deep recursion detected, use to increase the limit	check	decline	internal: fuel exhausted: whnf loop
+proof_major_stuck.ndjson	513e9a8a09c84328753d5d56abab6daa29f3df89	limit	deep recursion detected, use to increase the limit	check	decline	internal: fuel exhausted: whnfCore loop
 prop_eta_rec_opaque.ndjson	82d25616c78450a9f0c1fc51b51c6b0491a7fa18	accept	-	check	reject	type mismatch in theorem PropBox.opq_use@eb##d##f
 prop_proj.ndjson	bfe14968965cf0300bf9bd824fcdd74666439689	accept	-	check	accept	-
 prop_proj_raw.ndjson	59b4c936ad7f919edb364c83703c5e9bae7362c6	accept	-	check	accept	-
@@ -426,11 +426,11 @@ rec_eta_noeta_bad.ndjson	92f750ad5f74ec7d5e7a26e31e87b56d0db58eb0	reject	declara
 rec_eta_struct_bad.ndjson	c127a62210696aef7a050ce6c9b14dd0dbf994f5	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem reProdSwapMustReject@####c#a#
 rec_nested_container_params.ndjson	4ab6d35b8ba8af5ebea12134b363e8bc57e5f2cd	accept	-	check	accept	-
 rec_record_ctor_numparams_bad.ndjson	9fba0228eb82a235cdad1292e0c0a138c86690ad	reject	Invalid constructor	check	reject	number of parameters mismatch
-rec_record_k_off_bad.ndjson	3226d5fffb6f364cbdc911147292bcc74041240d	reject	Invalid recursor	check	reject	reader: recursor ###fd####eac# declares k:= false; the generated recursor is K-like
+rec_record_k_off_bad.ndjson	3226d5fffb6f364cbdc911147292bcc74041240d	reject	Invalid recursor	unbound	reject	reader: recursor ###fd####eac# declares k:= false; the generated recursor is K-like
 rec_record_k_on_nested_bad.ndjson	462405e9a1d2027cbe42e65d93c099fcdc8874fe	reject	Invalid recursor	check	reject	reader: recursor #a########### of a nested block declares k:= true
 rec_record_nfields_bad.ndjson	dc2410e3630925067cde3914c09157e494532e9b	reject	Invalid recursor	check	decline	reader: in-process model of #da#d##bffeed: minor # (#f#d#f#d###a#): # inductive hypotheses for # rec
-reduce_name_def.ndjson	93e232a5b0a02665ccdcbfbac57cd96fd293f786	accept	-	check	accept	-
-reduce_name_thm.ndjson	4843fbcbd61a4da9a51ebdbf4a231386d99db8b7	accept	-	check	accept	-
+reduce_name_def.ndjson	93e232a5b0a02665ccdcbfbac57cd96fd293f786	accept	-	check	decline	role specification mismatch (Lean.reduceBool@c####a##)
+reduce_name_thm.ndjson	4843fbcbd61a4da9a51ebdbf4a231386d99db8b7	accept	-	check	decline	role specification mismatch (Lean.reduceNat@aa##f###)
 reducenat_guard.ndjson	bd344de0a69664a1f905f639330f99b0a9aa6773	accept	-	check	accept	-
 render_name_axiom.ndjson	2b1773cbb256e72d670e1abfe095e4302ad529c2	accept	-	check	decline	-
 render_name_progress.ndjson	f09275650c60bcaaf9fecc1c49c3f2e0f37ef9fc	accept	-	check	accept	-
@@ -478,17 +478,17 @@ restrict_l9c2_nest_phantom_illtyped.ndjson	c669acf3b5dc12d5981ebdb99d9c85ea9b141
 restrict_m2_defeq_levels.ndjson	82189b7fe7aa840b050681f461f8a394db1e6f05	reject	invalid occurrence of datatype being declared: it must be applied to the parameters and universe lev	check	accept	-
 restrict_m2_mutual_mate.ndjson	7fcfb5f8f7ab6acbd13f417b158e8ae619da2e0e	reject	invalid occurrence of datatype being declared: it must be applied to the parameters and universe lev	check	decline	reader: in-process model of #dc#abeb#f##a: field # of ##d###bb##af# mentions the block other than as
 restrict_m2_own_levels_ok.ndjson	9ae1e06c3b4510232887011ecc3c207159ca8f25	accept	-	check	accept	-
-sorry_name_def.ndjson	a2526182ef04a422e142cc075b5e9212ed3f49c7	accept	-	check	accept	-
-sorry_unused.ndjson	a748e6a7095e0d0f5c049f6b089eb90970cbcda5	accept	-	check	decline	non-standard axiom (sorryAx@d#####dd)
-sorry_use.ndjson	a19626290d69e0341ac178241689f4f5c67cf450	accept	-	check	decline	internal: fuel exhausted: whnf loop
+sorry_name_def.ndjson	a2526182ef04a422e142cc075b5e9212ed3f49c7	accept	-	unbound	accept	-
+sorry_unused.ndjson	a748e6a7095e0d0f5c049f6b089eb90970cbcda5	accept	-	check	decline	role specification mismatch (sorryAx@d#####dd)
+sorry_use.ndjson	a19626290d69e0341ac178241689f4f5c67cf450	accept	-	check	decline	use of the sorryAx axiom in value of usesSorry@##f#####
 spine_arg_order.ndjson	9a1b494f9de0e2c46de1a6c0e11338ea7db10b3f	accept	-	check	decline	internal: fuel exhausted: whnfCore
 std_axioms.ndjson	b4eb08fcd933c3bbe92bc6d7f8db83c1b91ca6a6	accept	-	check	accept	-
-stored_rec_outparam.ndjson	5d7cc7283200f4a4a273b5de535cb7bb2b3c0ecb	accept	-	check	decline	internal: fuel exhausted: whnf loop
-str_lit.ndjson	d228bcb2da12775b4d98d7e00c46636c4d531e7f	accept	-	check	decline	internal: fuel exhausted: whnf loop
+stored_rec_outparam.ndjson	5d7cc7283200f4a4a273b5de535cb7bb2b3c0ecb	accept	-	check	accept	-
+str_lit.ndjson	d228bcb2da12775b4d98d7e00c46636c4d531e7f	accept	-	check	accept	-
 str_lit_declined.ndjson	87e329f05d956e392194a58ef4fa2f88cc97c17d	reject	unknown constant	check	decline	string literals before the String support declarations
-str_proj.ndjson	cb8b4045575426d5a01a9d038f2f75c005cdb58d	reject	unknown constant	-	timeout	-
-str_proj_declined.ndjson	8a05b6cba29498c2c5f3a375090de3e91ec90f5e	reject	unknown constant	-	timeout	-
-strict_succ_counter.ndjson	fb01a9deb665cefb0e7995f2adb717df52422994	accept	-	-	timeout	-
+str_proj.ndjson	cb8b4045575426d5a01a9d038f2f75c005cdb58d	reject	unknown constant	unbound	decline	internal: fuel exhausted: whnf loop
+str_proj_declined.ndjson	8a05b6cba29498c2c5f3a375090de3e91ec90f5e	reject	unknown constant	unbound	decline	internal: fuel exhausted: whnf loop
+strict_succ_counter.ndjson	fb01a9deb665cefb0e7995f2adb717df52422994	accept	-	check	decline	internal: fuel exhausted: defeq loop
 subject_reduction_redex.ndjson	4ddc7905e722a7ebf03f259160d2bb7654ea24ec	accept	-	check	reject	application type mismatch
 uh_let_erase_type.ndjson	b7c5d62100916b6f5c7619536817e545a30c166b	reject	invalid occurrence of datatype being declared: it must be applied to the parameters and universe lev	check	accept	-
 uh_let_erase_value.ndjson	3be6c751732ecdb847f2cc652d992251d689b4d9	reject	invalid occurrence of datatype being declared: it must be applied to the parameters and universe lev	check	accept	-
@@ -500,10 +500,10 @@ uh_root_beta_param.ndjson	a78db17afd47a80049a215235792ef2e4e99942b	reject	invali
 uh_root_erase_nonunif.ndjson	745c1bd6df260860729da2aa655fa5d37658b20b	reject	invalid occurrence of datatype being declared: it must be applied to the parameters and universe lev	check	accept	-
 uh_root_erase_unif.ndjson	e6de80f98490182d69d3b3139984602042f4cc1b	accept	-	check	accept	-
 unit_sizeof_rescue.ndjson	a68a3d1b86b462fa09e8fb30dd5045337cd96649	accept	-	check	accept	-
-unitlike_fieldless.ndjson	c0953e7d151eab0191092409b313cf4a51ed0238	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem nest_par_unit@fa#d###e
+unitlike_fieldless.ndjson	c0953e7d151eab0191092409b313cf4a51ed0238	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem par_unit_pi@########
 unitlike_lean4_13371.ndjson	6de5ebefd77e9604c6059f3a36c0a5e5f9341075	reject	application type mismatch	check	reject	application type mismatch
 unitlike_lean4_match4.ndjson	d647adc80041d62a765aeb329633472444003c31	reject	application type mismatch	check	reject	application type mismatch
-unitlike_wide.ndjson	cd4bce3023adb265a57cafcebccdfe572569534c	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem bar_true@####a#fc
+unitlike_wide.ndjson	cd4bce3023adb265a57cafcebccdfe572569534c	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem foo_unit@f#######
 unitlike_wide_boolwrap_bad.ndjson	e2878155606a0b5235d8189b966dc3c10c9e8aff	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem boolwrap@##ec##f#
 unitlike_wide_foo_nat_bad.ndjson	fdf6b5bacadc6de40ac555172e52a45a0635b281	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem foo_nat@####b#ee
 unitlike_wide_pi_bad.ndjson	5341391e07ece20a4f3c35a6ee40ce14b9f42d83	reject	declaration type mismatch, has type	check	reject	type mismatch in theorem pi_bool@##ba##ea
