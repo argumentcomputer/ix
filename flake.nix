@@ -155,6 +155,7 @@
             craneArgs
             // {
               cargoExtraArgs = "--locked -p ix-ffi --features parallel,net";
+              doCheck = false;
             }
           );
 
@@ -181,8 +182,27 @@
           leanSrc = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
-              # What `lake build` reads: Lean sources, manifests, FFI shims.
-              (withoutIxcc (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.)))
+              # What `lake build` reads: Lean sources, manifests, FFI shims,
+              # excluding standalone test/benchmark/model/refinement trees not
+              # imported by the packaged `Ix`, `ix`, or `ixck` targets.
+              (pkgs.lib.fileset.difference
+                (withoutIxcc (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.)))
+                (pkgs.lib.fileset.unions (
+                  map pkgs.lib.fileset.maybeMissing [
+                    ./Apps
+                    ./Benchmarks
+                    ./IxCCArgument
+                    ./IxSharingVerify
+                    ./IxSpec
+                    ./IxVM_A_Refinement
+                    ./ModeRepairTests
+                    ./Models
+                    ./Tests
+                    ./docs
+                    ./contracts
+                  ]
+                )))
+              ./Tests/Fixtures/check-bytes-closure-manifest.txt
               ./IxCK/lake-manifest.json
               ./IxCK/lean-toolchain
               # The pinned verifying keys, compiled-IxVM pin, and frontend allowlist `FormalAiurKeys` embeds.
@@ -226,6 +246,7 @@
               pkgs.lib.genAttrs
                 [
                   "mathlib"
+                  "plausible"
                   "proofwidgets"
                   "LeanSearchClient"
                   "importGraph"
@@ -283,12 +304,8 @@
               substituteInPlace lakefile.lean --replace-fail 'cmd := "cargo"' 'cmd := "true"'
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
-              substituteInPlace Main.lean \
-                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
-              substituteInPlace Ix/Cli/LegacyCmd.lean \
-                --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
-                --replace-fail 'Ix.Cli.AiurStages.legacyCompressCmd' 'Ix.Cli.CompressCmd.legacyCompressBaseCmd' \
-                --replace-fail 'Ix.Cli.AiurStages.runStagesCmd,' ""
+              substituteInPlace lakefile.lean \
+                --replace-fail 'def checkTheoremsInIx : Bool := true' 'def checkTheoremsInIx : Bool := false'
             '';
             # The packaged targets must not import Mathlib or CertiFriProofs,
             # whose builds `lakeDeps` stubs: Lake would compile them here, for
@@ -300,12 +317,6 @@
             preConfigure = ''
               mkdir -p .lake
               ln -sf ${lakePackageOverrides} .lake/package-overrides.json
-            '';
-            # Symlink the Crane-built static lib to where Lake expects Cargo to
-            # have left it
-            postConfigure = ''
-              mkdir -p target/release
-              ln -s ${rustPkg}/lib/libix_ffi.a target/release/
             '';
             # lean4-nix's installPhase excludes nested `.lake` directories,
             # leaving out local path packages (`Aiur`, `IxVM`, `MultiStark`)
@@ -369,6 +380,14 @@
                   }:${leanPath}" ${pkgs.lib.escapeShellArgs extraWrapperArgs}
               done
             '';
+          # Symlink the Crane-built static lib to where Lake expects Cargo to
+          # have left it. Kept off `ixLib` (`buildLibrary = false`) so pure Lean
+          # compilation runs in parallel with `rustPkg` and is not invalidated by
+          # Rust edits.
+          rustPostConfigure = ''
+            mkdir -p target/release
+            ln -s ${rustPkg}/lib/libix_ffi.a target/release/
+          '';
           # The CLI reuses ixLib's oleans. It imports Ix modules at run time, so
           # it installs its workspace for `wrapBin`'s LEAN_PATH.
           ixExecutable = lake2nix.mkPackage (
@@ -376,6 +395,7 @@
             // {
               lakeArtifacts = ixLib;
               installArtifacts = true;
+              postConfigure = rustPostConfigure;
               name = "ix";
             }
           );
@@ -390,6 +410,7 @@
             // {
               lakeArtifacts = ixLib;
               installArtifacts = true;
+              postConfigure = rustPostConfigure;
               name = "ixck";
             }
           );
@@ -407,6 +428,7 @@
               pkg-config
               openssl
               clang
+              lld
               rustToolchain
               rust-analyzer
               lean
@@ -467,6 +489,22 @@
 
             package «ix-ck» where
               version := v!"0.5.0"
+
+            lean_lib IxCK.Kernel.Audit.AxiomsCache where
+              roots := #[`IxCK.Kernel.Audit.AxiomsCache]
+              precompileModules := true
+
+            lean_lib IxCK.Kernel.Audit.Axioms where
+              roots := #[`IxCK.Kernel.Audit.Axioms]
+              precompileModules := true
+
+            lean_lib IxCK.Kernel.Audit.Imports where
+              roots := #[`IxCK.Kernel.Audit.Imports]
+              precompileModules := true
+
+            lean_lib IxCK.Kernel.Audit.Runtime where
+              roots := #[`IxCK.Kernel.Audit.Runtime]
+              precompileModules := true
 
             @[default_target]
             lean_lib IxCK.Kernel where

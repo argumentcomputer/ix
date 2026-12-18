@@ -1243,18 +1243,15 @@ jobs:
           lake -d IxCK env lean --run ModeRepairTests/Main.lean
           ModeRepairTests/.lake/build/bin/difftest --seed 1 --n 2000
       # Also on pushes to `main`: the merged tree's kernel closure re-checked by
-      # IxCK's own certified checker.
-      - name: Ensure certified IxVM-C artifact
-        uses: $/.github/actions/ensure-ixvm-c
-        with:
-          key: ${{ needs.changes.outputs.ixvmc_key }}
+      # IxCK's own certified checker (`ix-compile` avoids building `formal-codegen`
+      # and `ix_rs_net` when only `compile` is needed).
       - name: Bootstrap IxCK certified kernel check
         run: |
-          lake build --wfail ix kernel-check-ixe
+          lake build --wfail ix-compile kernel-check-ixe
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           public_roots="Ix.Kernel.Admission.checkBytes_has_model,Ix.Kernel.Admission.checkBytesWith_has_model,Ix.Kernel.Admission.checkConstants_has_model,Ix.Kernel.Admission.checkConstantsWith_has_model,Ix.Kernel.Admission.checkBytes_has_model_values,Ix.Kernel.Admission.checkBytesWith_has_model_values,Ix.Kernel.Admission.checkBytes_no_proof_of_False,Ix.Kernel.Admission.checkBytesWith_no_proof_of_False,Ix.Kernel.Admission.checkBytes_no_False_theorem,Ix.Kernel.Admission.checkBytesWith_no_False_theorem,Ix.Kernel.Admission.checkBytesWith_no_False_reference,Ix.Kernel.Admission.checkBytes_authentic,Ix.Kernel.Admission.checkBytesWith_authentic,Ix.Kernel.Admission.checkBytes_binding,Ix.Kernel.Admission.checkBytesWith_binding,Ix.Kernel.Admission.checkConstantsAt_has_model,Ix.Kernel.Admission.checkBytes_resources,Ix.Kernel.Admission.checkBytesWith_resources,Ix.Kernel.model_exists,Ix.Kernel.no_False_theorem_accepted"
-          lake env .lake/build/bin/ix compile --no-build --workers 8 --consts "$public_roots" IxCK/Kernel/Audit/Roots.lean --out "$tmp/roots.ixe"
+          lake env .lake/build/bin/ix-compile --no-build --workers 8 --consts "$public_roots" IxCK/Kernel/Audit/Roots.lean --out "$tmp/roots.ixe"
           lake env .lake/build/bin/kernel-check-ixe --strict --jobs 8 "$tmp/roots.ixe" "$tmp/roots.jsonl"
           lake env .lake/build/bin/kernel-check-ixe --entry --allow-dropped --require-roots "$public_roots" authenticated "$tmp/roots.ixe"
 
@@ -2041,7 +2038,7 @@ jobs:
     if: needs.changes.outputs.run_kernel_bridge == 'true'
     permissions:
       contents: read
-    runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-replay-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2049,15 +2046,8 @@ jobs:
           persist-credentials: false
       - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
         with:
-          sccache: s3
           sticky_cache: |
-            rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target,path=IxCC/.lake,path=Models/KernelBridge/.lake
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: $/.github/actions/setup-rust-toolchain
-        with:
-          codegen: portable
-          use-github-cache: "false"
+            custom,path=.lake/kernel,path=.lake/build,path=IxCC/.lake,path=Models/KernelBridge/.lake
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
           auto-config: false

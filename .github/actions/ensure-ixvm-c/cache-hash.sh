@@ -3,8 +3,10 @@
 set -euo pipefail
 inputs=(
   lean-toolchain lake-manifest.json lakefile.lean
-  Ix IxCK IxCC IxCCAiur Aiur MultiStark IxVM_A
-  crates Cargo.toml Cargo.lock .cargo rust-toolchain.toml
+  Ix IxCK IxCC/IxCC IxCC/IxMP IxCC/lakefile.lean IxCC/lake-manifest.json
+  IxCCAiur Aiur
+  crates/ixon crates/ffi crates/common crates/aiur crates/ix-prover
+  Cargo.toml Cargo.lock .cargo rust-toolchain.toml
   .github/actions/ensure-ixvm-c
   tools/formal-aiur.keys tools/ixvm-c.pin.json tools/ixvm-c.certified-bindings.json
 )
