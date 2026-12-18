@@ -1,0 +1,182 @@
+{
+ "format": "ix/compile-equations/2",
+ "equations": [
+  {
+   "definition": "AggrSplit.verifySameVk",
+   "equation": "AggrSplit.verifySameVk_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.sysNodeLookup",
+   "equation": "CompressionFastLookup.sysNodeLookup_eq_trie"
+  },
+  {
+   "definition": "StarkWire.vkGet",
+   "equation": "CompressionFastLookup.vkGet_eq_trie"
+  },
+  {
+   "definition": "CompressWrapPure.extGlListLookup",
+   "equation": "CompressionFastLookup.extGlListLookup_eq_trie"
+  },
+  {
+   "definition": "StarkWire.v6MerkleLeafHashChecked",
+   "equation": "CompressionFastLookupExtra.v6MerkleLeafHashChecked_eq_fused"
+  },
+  {
+   "definition": "CompressWrapPure.optAffListLookup",
+   "equation": "CompressionFastLookupExtra.optAffListLookup_eq_trie"
+  },
+  {
+   "definition": "CompressWrapPure.pairInList",
+   "equation": "CompressionFastLookupExtra.pairInList_eq_trie"
+  },
+  {
+   "definition": "CompressWrapPure.natInList",
+   "equation": "CompressionFastLookupExtra.natInList_eq_trie"
+  },
+  {
+   "definition": "CompressWrapPure.bucketUpdate1pt",
+   "equation": "CompressionFastTiling2.bucketUpdate1pt_eq_via_2pt"
+  },
+  {
+   "definition": "CompressWrapPure.bucketUpdate2pt",
+   "equation": "CompressionFastLookupExtra.bucketUpdate2pt_eq_fused"
+  },
+  {
+   "definition": "CompressWrapPure.bucketUpdate3pt",
+   "equation": "CompressionFastLookupExtra.bucketUpdate3pt_eq_fused"
+  },
+  {
+   "definition": "StarkWire.readU64LE",
+   "equation": "CompressionFastLookupExtra.readU64LE_eq_fast"
+  },
+  {
+   "definition": "StarkWire.readU64VecN",
+   "equation": "CompressionFastLookupExtra.readU64VecN_eq_unroll4"
+  },
+  {
+   "definition": "StarkWire.extScale",
+   "equation": "CompressionFastTiling2.extScale_eq_extMul"
+  },
+  {
+   "definition": "CompressWrapPure.mmcsVerifyMulti",
+   "equation": "CompressionFastTiling2.mmcsVerifyMulti_eq_digest32"
+  },
+  {
+   "definition": "CompressionFastLookupExtra.blake3U64RowLoop",
+   "equation": "CompressionFastTiling2.blake3U64RowLoop_eq_flat"
+  },
+  {
+   "definition": "CompressionFastLookupExtra.takeU64BlockChecked",
+   "equation": "CompressionFastTiling2.takeU64BlockChecked_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.oodComposition",
+   "equation": "CompressionFastTiling2.oodComposition_eq_memo"
+  },
+  {
+   "definition": "CompressWrapPure.verifyBatchWithFloor",
+   "equation": "FastBoolFacts.verifyBatchWithFloor_eq_fused_v2"
+  },
+  {
+   "definition": "AggregatePure.verifyChildBatchWithFloor",
+   "equation": "FastBoolFacts.verifyChildBatchWithFloor_eq_fast"
+  },
+  {
+   "definition": "AggregatePure.verifyShapePairStructural",
+   "equation": "FastBoolFacts.verifyShapePairStructural_eq_shared_vk"
+  },
+  {
+   "definition": "CompressWrapPure.zwoClose",
+   "equation": "FastBoolFacts.zwoClose_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.liftTags",
+   "equation": "FastBoolFacts.liftTags_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.liftLeSums",
+   "equation": "FastBoolFacts.liftLeSums_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.addPairsWith",
+   "equation": "FastBoolFacts.addPairsWith_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.addCliquePairs",
+   "equation": "FastBoolFacts.addCliquePairs_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.addCrossPairs",
+   "equation": "FastBoolFacts.addCrossPairs_eq_fast"
+  },
+  {
+   "definition": "CompressWrapPure.addZwoList",
+   "equation": "FastBoolFacts.addZwoList_eq_fast"
+  },
+  {
+   "definition": "StarkWire.blake3HashBlocksFuel",
+   "equation": "Blake3BlocksBlk.blake3HashBlocksFuel_eq_blk"
+  },
+  {
+   "definition": "VerifierEntries.streamFits",
+   "equation": "AggrEnvelope.streamFits_eq_blk"
+  },
+  {
+   "definition": "AggrEnvelope.takePayload",
+   "equation": "AggrEnvelope.takePayload_eq_blk"
+  },
+  {
+   "definition": "StarkWire.byteListLen",
+   "equation": "AggrEnvelope.byteListLen_eq_blk"
+  },
+  {
+   "definition": "AggregatePure.pathTableLookup",
+   "equation": "AggrEnvelope.pathTableLookup_eq_trie"
+  },
+  {
+   "definition": "StarkWire.sysNodeHasS2",
+   "equation": "VerifierNodeShapes.sysNodeHasS2_eq_stage2Flag"
+  },
+  {
+   "definition": "CompressWrapPure.buildAffs",
+   "equation": "VerifierNodeShapes.buildAffs_eq_step"
+  },
+  {
+   "definition": "AggregatePure.aggrAssertAxiomsMerge",
+   "equation": "AggrAxiomMerge.aggrAssertAxiomsMerge_eq_verify"
+  },
+  {
+   "definition": "StarkWire.takeBlock64",
+   "equation": "StarkWire.takeBlock64_eq_takeBlock64'"
+  },
+  {
+   "definition": "StarkWire.takeU32Word",
+   "equation": "StarkWire.takeU32Word_eq_takeU32Word'"
+  },
+  {
+   "definition": "StarkWire.glNeg",
+   "equation": "CompressionGoldilocksEquations.glNeg_eq_mul"
+  },
+  {
+   "definition": "StarkWire.glIsZero",
+   "equation": "CompressionGoldilocksEquations.glIsZero_eq_add"
+  },
+  {
+   "definition": "StarkWire.glEq",
+   "equation": "CompressionGoldilocksEquations.glEq_eq_add"
+  },
+  {
+   "definition": "StarkWire.glInv",
+   "equation": "CompressionGoldilocksEquations.glInv_eq_fermat"
+  },
+  {
+   "definition": "StarkWire.u32OfNatMod",
+   "equation": "StarkWire.u32OfNatMod_eq"
+  },
+  {
+   "definition": "StarkWire.u32OfBytes",
+   "equation": "CompressionGoldilocksEquations.u32OfBytes_eq_fast"
+  }
+ ],
+ "theorems": []
+}

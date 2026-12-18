@@ -124,3 +124,79 @@ Before cutting a production/certified release (do these once `< 60m` `Mathlib` i
 2. **Rebuild `ixvm-c` and `aggr` with PR #713 C1 (`11de3a351`):** `ixvm-c-v13.ixa` predates C1; rebuild both artifacts from current HEAD before claiming certified soundness.
 3. **Upstream `CertiFRI` changes & rotate pins:** Push/merge `CertiFRI` `perf/compiled-e2e-gpu` (plus the Priority 2 `s2` fix), remove the local Cargo `[patch]` in `Cargo.toml`, update `Cargo.lock` / `lakefile.lean` / all 4 `lake-manifest.json`s, and rotate `tools/formal-aiur.keys` + `tools/ep1-tiling2/` so production runs drop `--dev-keys` and `--allow-uncertified-ixvm`.
 4. **Run full verification gates:** `CheckDocs.lean --check-claim-policy`, `SourceHygiene.lean`, `CheckSharedLakePins.lean`, `CheckTcbDisjointness.lean`, `CheckNonVacuityWitnesses.lean --check`, `CheckClaimTheorems.lean`, and `CertiFRI` `cargo test`.
+
+## 7. Cold-Start Artifact Reconstruction & Profiling Guide
+
+The minimal reproducible build recipes, equation overrides, and PGO profiles are checked into [Scripts/compiled-e2e/](../Scripts/compiled-e2e/) (`~380 KB` total, zero binaries) so a fresh GPU host can reconstruct every artifact from git and immediately resume profiling.
+
+### 7.1 Fresh GPU Host Setup
+1. Clone both branches side by side (matching the local `[patch]` in `Cargo.toml`):
+   - `/home/sam/repos/ix` on `perf/compiled-e2e-sync`
+   - `/home/sam/repos/CertiFRI` on `perf/compiled-e2e-gpu`
+2. Put scratch/regenerable caches on instance NVMe (`/opt/dlami/nvme/ix-bench/e2e-compiled/`) and create `qjit-cache/` (`MULTI_STARK_QUOTIENT_JIT_CACHE_DIR`) plus a symlink directory for the host CUDA driver libs (`cuda-driver-libs/` containing `libcuda.so.1`, `libnvidia-ptxjitcompiler.so.*`) if `nix develop` hides `/usr/lib/x86_64-linux-gnu`.
+3. Build host binaries inside `nix develop`:
+   ```bash
+   nix develop --command lake build ix-compile
+   nix develop --command env RUSTFLAGS="-Ctarget-cpu=native" \
+     cargo build --release -p ix-prover --features cuda
+   nix develop --command lake -d IxCCAiur build ixcc-aiur fixed-ixvm-export
+   ```
+4. Always wrap heavy runs in a `MemoryMax` cgroup with swap disabled (`systemd-run --user --scope -p MemoryMax=220G -p MemorySwapMax=0 -- ...` for `Mathlib`/`Init`, `MemoryMax=48G` for `ixcc-aiur`) and keep `IX_SHRINK_SPILL_DIR=none` and `IX_SHRINK_PROVER_CACHE=none`.
+
+### 7.2 Rebuilding `.ixe` Environments & `.ixes` Shard Manifests
+Export `Init` and `Mathlib` closures and generate balanced static shard manifests (`ix shard`, ~6s for `Init`, ~30s for `Mathlib`):
+```bash
+# Export .ixe closures (see docs/cli.md for `ix compile` / `ix-compile` flags)
+# Partition into static DAG-closed shards:
+ix shard /opt/dlami/nvme/ix-bench/init.ixe --shards 4 -o $E2E/shards/init-f52-s4-v12.ixes
+ix shard /opt/dlami/nvme/ix-bench/mathlib.ixe --shards 20 -o $E2E/shards/mathlib-f52-s20-v12.ixes
+```
+*(When testing `k=4`-ary joins, also generate `s28` / `s32` manifests via `--shards 28` / `--shards 32`.)*
+
+### 7.3 Rebuilding All 3 Compiled Stages & Relinking `ix`
+All scripts live in `Scripts/compiled-e2e/` (seed `overrides.json` and `pgo/*.json` into `$E2E/` or override env vars):
+1. **Stage 1 (`ixvm-c`, ~15–20 min):**
+   - Run [build-ixvm-c-317.sh](../Scripts/compiled-e2e/build-ixvm-c-317.sh) to export `pureVerify-317.ixe` (note: update `EXPECTED_ROOT_ADDRESS` after PR #713 C1 rebuilds).
+   - Run [build-ixvm-c-v13.sh](../Scripts/compiled-e2e/build-ixvm-c-v13.sh) using [pgo-ixvm-v13.json](../Scripts/compiled-e2e/pgo/pgo-ixvm-v13.json) to emit `ixvm-c-v13.ixa`, `.pin.json`, `.demand.json`, and `ixvm-c-v13.vk`.
+   - Export `ixvm-tables.json` for Stage 2 fixed-key linking via `IxCCAiur/.lake/build/bin/fixed-ixvm-export`.
+2. **Stage 2 (`aggr`, ~6 min per compile):**
+   - **Certified `ByteList` (`aggr-v13`):** [build-aggr-v13.sh](../Scripts/compiled-e2e/build-aggr-v13.sh) with [overrides.json](../Scripts/compiled-e2e/overrides.json) and [pgo-v13-exact.json](../Scripts/compiled-e2e/pgo/pgo-v13-exact.json).
+   - **`Stream8` (`aggr-v15c`):** [build-aggr-v15.sh](../Scripts/compiled-e2e/build-aggr-v15.sh) with [overrides.json](../Scripts/compiled-e2e/overrides.json) and [pgo-v15c.json](../Scripts/compiled-e2e/pgo/pgo-v15c.json).
+   - **Important PGO remapping rule:** When Lean edits shift `Prog::f<id>` numbers, run pass 1 (`PGO_JSON=/nonexistent`, `~6m`) to write `envelope.ixa.names.json`, then remap **both** `Prog::f<id>` AND suffixed loop chips `Prog::f<id>_rofold_loop` (`roFold3ptChecked` / `roFold2ptChecked`) by base Lean name before pass 2. Dropping `*_rofold_loop` packs `roFold` into giant `27K`-node cold groups (`+8B` cells / `+32s` per join).
+   - Both scripts automatically dump `aggr.vk` and the `<artifact>.self-adm.bin` sidecar (`fixed-ixvm-export --self-adm`).
+3. **Stage 3 (7-hop `optb-u5` universal shrinker, ~45–60 min cold):**
+   - Export Hop 1 closure with [build-hop1-v5.sh](../Scripts/compiled-e2e/build-hop1-v5.sh), then compile vectorized Hop 1 (`hop1-v5-vec2/hop.ixa`) with [build-hop1-v5-vec2.sh](../Scripts/compiled-e2e/build-hop1-v5-vec2.sh) + [pgo-hop1-tight.json](../Scripts/compiled-e2e/pgo/pgo-hop1-tight.json).
+   - Run [build-optb-bundle.sh](../Scripts/compiled-e2e/build-optb-bundle.sh) (`HOP1_IXA=$E2E/hop1-v5-vec2/hop.ixa MAX_HOPS=7`) to generate Hops 2–7 and assemble `bundle-u5/bundle.json` + `outer-keys-u5/`. Because Hop 1 is universal over Stage 2's VK, Stage 3 does **not** need rebuilding when iterating on Stage 2 (`aggr`).
+4. **Relink `ix` (~7 min) & Run E2E:**
+   - Run `ART_PATH=... AGGR_PATH=... bash Scripts/compiled-e2e/relink-ix-v12.sh` (exports `RUSTFLAGS=-Ctarget-cpu=native`, links `libix_ffi_net.a` and `.lake/build/bin/ix`, and generates `.lake/build/formal-generated/`).
+   - Run [run-init-v15c.sh](../Scripts/compiled-e2e/run-init-v15c.sh) (~24 min) or [run-mathlib-v15c.sh](../Scripts/compiled-e2e/run-mathlib-v15c.sh) via [run-e2e-v4.sh](../Scripts/compiled-e2e/run-e2e-v4.sh) inside `nix develop` + `MemoryMax=220G`.
+
+### 7.4 Fast Profiling & Diagnostic Machinery (No Full E2E Needed)
+- **Dump real aggregation `.ixi` inputs (`~3 min` via `Init`):**
+  Set `IX_AGGR_DUMP_DIR=$E2E/aggr-dumps` during an `Init` run (or partial `Mathlib` run) to save every join/discharge/wrap invocation as `aggr-<pid>-<idx>.ixi` (`~170 MB` each).
+- **1-minute `aggr` chip-row & cell-plan profiling (`stark-verifier-native plan-native`):**
+  After `lake build ix` updates `.lake/build/formal-generated/`, build and run:
+  ```bash
+  nix develop --command env RUSTFLAGS="-Ctarget-cpu=native" \
+    cargo build --release --features aggregation-compiled -p stark-verifier-native
+  AIUR_TRACE_SHARD_MAX_CELLS=2000000000 \
+  STARK_VERIFIER_PROFILE=$OUT/prof-join5.json \
+    target/release/stark-verifier-native plan-native \
+      $OUT/envelope.ixa $E2E/aggr-dumps/aggr-*-0.ixi $OUT/plan-join5.json
+  ```
+  - `prof-join5.json` (`{"functions": [{"name", "rows"}, ...]}`) gives exact per-chip logical rows (resolve `Prog::f<id>` via `envelope.ixa.names.json`).
+  - `plan-join5.json` gives exact `stage1_cells`, `shards`, and `layout.memory_intervals` (`[width, start, end]` per ROM table).
+- **Single-claim CUDA phase & VRAM-spike diagnostics (`~4–5 min`):**
+  Run `ix prove env mathlib.ixe --ixes mathlib-f52-s20-v12.ixes --shards 2 --assume-binding --fresh --max-ram 210 --dev-keys --allow-uncertified-ixvm` with `MULTI_STARK_PHASE_TIMERS=1` and `MULTI_STARK_CUDA_MEMORY_LOG=1` (and a fresh `HOME` so cached shard proofs aren't reused).
+  - Grep `lookup job\|lookup device path\|recompute-tier\|stage1_commit\|shard: active\|quotient single` to inspect exact GPU/CPU dispatch and VRAM headroom.
+  - Note: unpipelined `--shards K` reproduces the `active=228` `build_recomputable_ldes` host-trace bug, whereas the `active=6` tall-shard `free < 24.7 GB` cooperative fallback only fires under pipelined `--aggregate --lanes 1`.
+- **Fast `CertiFRI` CUDA unit tests (`~30s`):**
+  ```bash
+  nix develop --command cargo test --manifest-path /home/sam/repos/CertiFRI/Cargo.toml \
+    -p multi-stark --features cuda --lib cuda::tests::recompute
+  ```
+- **Fast `QueryTable` unit tests (`~10s`):**
+  ```bash
+  nix develop --command cargo test -p aiur --features native --lib query::tests
+  ```
+
