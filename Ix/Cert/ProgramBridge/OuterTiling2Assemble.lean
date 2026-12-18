@@ -233,6 +233,43 @@ def Tiling2MixedLinkChecks.link {sys : System Goldilocks Digest} {T : FixedTrace
     {T : FixedTrace Goldilocks} (c : Tiling2MixedLinkChecks sys T) : c.link.base = c.base :=
   rfl
 
+@[simp] theorem OuterTiling2SingleLink.ofChecks_base {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (base : Tiling2ExportBase)
+    (capacity) (lookups) (parts) (H HT : Nat → Nat) (rows : Nat)
+    (hB) (packedSem) (packedFixed) :
+    (OuterTiling2SingleLink.ofChecks (sys := sys) (T := T) base capacity lookups parts
+      H HT rows hB packedSem packedFixed).base = base :=
+  rfl
+
+/-! ## The parts of a Single link as one record -/
+
+/-- **What a run establishes about a Single (`SingleCircuit`, Option C) link for `(sys, T)`**:
+the key-independent export base, key-side packing bounds, packed circuit semantics, and fixed-trace
+match. `link` is the `OuterTiling2SingleLink`. -/
+structure Tiling2SingleLinkChecks (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) where
+  base : Tiling2ExportBase
+  capacity : Aiur.Tiling.Bridge.capacityRowsU base.units base.S.system ≤ 2 ^ 39
+  lookups : Aiur.Tiling.Bridge.capacityLookupsU base.units base.S.system < base.bound
+  parts : (base.S.system.enumerate base.S.system.lookupCount).length + 1 +
+    (base.tables.map (·.parts.length)).sum < base.bound
+  H : Nat → Nat
+  HT : Nat → Nat
+  rows : Nat
+  bounds : tiling2SingleBoundsB sys base H HT rows = true
+  packedSem : TilingCircuitSem (sys.circuits.getD 0 default)
+    (pack (compactSystemAirs base.S H base.tables HT) rows).circuit
+  packedFixed : TilingFixedMatch sys T 0 rows
+    (pack (compactSystemAirs base.S H base.tables HT) rows).fixed
+
+/-- The Single link of a record of checks. -/
+def Tiling2SingleLinkChecks.link {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (c : Tiling2SingleLinkChecks sys T) : OuterTiling2SingleLink sys T :=
+  .ofChecks c.base c.capacity c.lookups c.parts c.H c.HT c.rows c.bounds c.packedSem c.packedFixed
+
+@[simp] theorem Tiling2SingleLinkChecks.link_base {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (c : Tiling2SingleLinkChecks sys T) : c.link.base = c.base :=
+  rfl
+
 /-! ## Axiom fences -/
 
 /-- info: 'Ix.Cert.ProgramBridge.OuterTiling2MixedLink.ofChecks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -242,5 +279,9 @@ def Tiling2MixedLinkChecks.link {sys : System Goldilocks Digest} {T : FixedTrace
 /-- info: 'Ix.Cert.ProgramBridge.OuterTiling2SingleLink.ofChecks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms OuterTiling2SingleLink.ofChecks
+
+/-- info: 'Ix.Cert.ProgramBridge.Tiling2SingleLinkChecks.link' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Tiling2SingleLinkChecks.link
 
 end Ix.Cert.ProgramBridge

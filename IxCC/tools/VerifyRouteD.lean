@@ -1,7 +1,13 @@
 import IxCCCorrect.Ep1Bridge.Shipped
 
 /-! Independent consumer of the grounded stdin verifier. Run with `lake env lean --run`
-in IxCC. Keep the proof library outside the production compiler's import closure. -/
+in IxCC. Keep the proof library outside the production compiler's import closure.
+
+Exit codes:
+- `0`: ELF, ABI, pins, and theorem closure all verified.
+- `2`: usage error.
+- `3`: Route D rejected the artifact, pins, or theorem closure.
+- `5`: `--closures-only` passed (partial check — no executable or ABI verified; intentionally non-zero). -/
 
 open IxCC IxCC.Correct.Ep1Bridge
 
@@ -26,7 +32,11 @@ def main (args : List String) : IO UInt32 := do
       | IO.eprintln "Route D rejected the pins or theorem closure"
         return 3
     IO.println "Closures only. IxCK accepted the theorem environment and sub-reading passed."
-    IO.println "No executable or ABI was checked."
+    IO.println "No executable or ABI was checked (exiting 5; non-zero partial check)."
+    IO.println s!"binary closure BLAKE3 {Ixon.Address.blake3Pure binBytes}"
+    IO.println s!"target {pins.target} in environment {pins.env}"
+    IO.println s!"theorem {pins.spec} in closure BLAKE3 {pins.theoremDigest}"
+    return 5
   else
     let exeBytes ← IO.FS.readBinFile elf
     let some _ := verify pins exeBytes binBytes thmBytes none Src.KernelFront.defaultLimits theoremLimits
@@ -34,7 +44,7 @@ def main (args : List String) : IO UInt32 := do
         return 3
     IO.println s!"ELF BLAKE3 {Ixon.Address.blake3Pure exeBytes}"
     IO.println "For every modeled exit 0 printing #1, the stored theorem's conclusion holds on stdin."
-  IO.println s!"binary closure BLAKE3 {Ixon.Address.blake3Pure binBytes}"
-  IO.println s!"target {pins.target} in environment {pins.env}"
-  IO.println s!"theorem {pins.spec} in closure BLAKE3 {pins.theoremDigest}"
-  return 0
+    IO.println s!"binary closure BLAKE3 {Ixon.Address.blake3Pure binBytes}"
+    IO.println s!"target {pins.target} in environment {pins.env}"
+    IO.println s!"theorem {pins.spec} in closure BLAKE3 {pins.theoremDigest}"
+    return 0

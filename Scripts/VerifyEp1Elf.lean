@@ -2,33 +2,175 @@ import Lean
 
 /-! # EP1 verifier ELF build and Route D verification (`Scripts/VerifyEp1Elf.lean`)
 
-Rebuild both EP1 closures, compile the grounded stdin ELF of a key-pinning EP1
-verifier, keep it, and apply the pinned theorem to it with the Route D checker
-(`IxCC/tools/VerifyRouteD.lean`).
+Rebuild both EP1 closures, compile the grounded stdin ELF of a key-pinning or
+claim-binding EP1 verifier, keep it, and apply the pinned theorem to it with the
+Route D checker (`IxCC/tools/VerifyRouteD.lean`).
 
 Prerequisites at the repository root:
   `lake build ix Ix.Cert.MultiStark.OuterCompiledPinnedSound`
-  (for a `tiling2-*` profile: `Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound`)
+  (for `tiling2-*`: `Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound`;
+   for `claim-*`: `Ix.Cert.MultiStark.OuterClaimPinnedSound` or
+   `Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound`)
 
-Pure Lean 4 replacement for `Scripts/VerifyEp1Elf.sh`.
+Hardened trust boundaries:
+- Never reads `IX` or `B3SUM` from the environment: always invokes
+  `<repo>/.lake/build/bin/ix` directly and hashes closures/ELFs in-process via
+  pure-Lean BLAKE3.
+- Never scrapes Route D stdout as the source of truth for the ELF digest: hashes
+  the ELF bytes directly from disk and cross-checks Route D's reported digest.
+- `--closures-only` returns exit code `5` (non-zero partial check, never `0`)
+  because neither the ELF binary nor its ABI was verified.
 
 Usage:
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --closures-only`
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --derive-pins`
+  `lean --run Scripts/VerifyEp1Elf.lean --self-test`
 
-Exit status: `0` on success, `2` on a usage error, `3` when Route D rejects,
-`4` when `--check-digest` fails.
--/
+Exit status: `0` on full ELF + Route D success (or `--derive-pins` / `--self-test`),
+`2` on a usage error or missing pins, `3` when Route D rejects or digest cross-check fails,
+`4` when `--check-digest` fails, `5` when `--closures-only` passes (partial check). -/
 
 namespace VerifyEp1Elf
 
 open System (FilePath)
 
 private def usage : String :=
-  "usage: Scripts/VerifyEp1Elf.lean [--profile compact|balanced|tiling2-compact|tiling2-balanced] " ++
+  "usage: Scripts/VerifyEp1Elf.lean [--profile compact|balanced|tiling2-compact|tiling2-balanced|" ++
+  "claim-compact|claim-balanced|claim-tiling2-compact|claim-tiling2-balanced] " ++
   "[--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] " ++
-  "[existing-ELF|--closures-only|--derive-pins]"
+  "[existing-ELF|--closures-only|--derive-pins|--self-test]"
+
+/-! ## In-Process Pure-Lean BLAKE3 (eliminates `B3SUM` env var & stdout scraping) -/
+
+private def blake3Iv : Array UInt32 := #[
+  0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+  0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19
+]
+
+private def blake3Perm : Array Nat := #[
+  2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8
+]
+
+private def blake3ChunkStart : UInt32 := 1
+private def blake3ChunkEnd   : UInt32 := 2
+private def blake3Parent     : UInt32 := 4
+private def blake3Root       : UInt32 := 8
+
+@[inline] private def rotr32 (x n : UInt32) : UInt32 :=
+  (x >>> n) ||| (x <<< (32 - n))
+
+@[inline] private def blake3G (s : Array UInt32) (a b c d : Nat) (mx my : UInt32) : Array UInt32 :=
+  let sa := s[a]! + s[b]! + mx
+  let sd := rotr32 (s[d]! ^^^ sa) 16
+  let sc := s[c]! + sd
+  let sb := rotr32 (s[b]! ^^^ sc) 12
+  let sa := sa + sb + my
+  let sd := rotr32 (sd ^^^ sa) 8
+  let sc := sc + sd
+  let sb := rotr32 (sb ^^^ sc) 7
+  (((s.set! a sa).set! b sb).set! c sc).set! d sd
+
+private def blake3Round (s m : Array UInt32) : Array UInt32 :=
+  let s := blake3G s 0 4 8  12 m[0]!  m[1]!
+  let s := blake3G s 1 5 9  13 m[2]!  m[3]!
+  let s := blake3G s 2 6 10 14 m[4]!  m[5]!
+  let s := blake3G s 3 7 11 15 m[6]!  m[7]!
+  let s := blake3G s 0 5 10 15 m[8]!  m[9]!
+  let s := blake3G s 1 6 11 12 m[10]! m[11]!
+  let s := blake3G s 2 7 8  13 m[12]! m[13]!
+  blake3G s 3 4 9 14 m[14]! m[15]!
+
+private def blake3Permute (m : Array UInt32) : Array UInt32 :=
+  blake3Perm.map fun idx => m[idx]!
+
+private def blake3Compress (cv block : Array UInt32) (counter : UInt64)
+    (blockLen flags : UInt32) : Array UInt32 := Id.run do
+  let mut s : Array UInt32 := #[
+    cv[0]!, cv[1]!, cv[2]!, cv[3]!, cv[4]!, cv[5]!, cv[6]!, cv[7]!,
+    blake3Iv[0]!, blake3Iv[1]!, blake3Iv[2]!, blake3Iv[3]!,
+    counter.toUInt32, (counter >>> 32).toUInt32, blockLen, flags
+  ]
+  let mut m := block
+  for r in [0:7] do
+    s := blake3Round s m
+    if r < 6 then
+      m := blake3Permute m
+  let mut out := Array.mkEmpty 8
+  for i in [0:8] do
+    out := out.push (s[i]! ^^^ s[i + 8]!)
+  return out
+
+private def loadBlockWords (bs : ByteArray) (offset len : Nat) : Array UInt32 := Id.run do
+  let mut words := Array.mkEmpty 16
+  for w in [0:16] do
+    let base := w * 4
+    let b0 : UInt32 := if base < len then (bs[offset + base]!).toUInt32 else 0
+    let b1 : UInt32 := if base + 1 < len then (bs[offset + base + 1]!).toUInt32 else 0
+    let b2 : UInt32 := if base + 2 < len then (bs[offset + base + 2]!).toUInt32 else 0
+    let b3 : UInt32 := if base + 3 < len then (bs[offset + base + 3]!).toUInt32 else 0
+    words := words.push (b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24))
+  return words
+
+private def chunkCv (bs : ByteArray) (chunkStart chunkLen : Nat) (chunkCounter : UInt64)
+    (isRoot : Bool) : Array UInt32 := Id.run do
+  let mut cv := blake3Iv
+  if chunkLen == 0 then
+    let block := Array.replicate 16 (0 : UInt32)
+    let flags := blake3ChunkStart ||| blake3ChunkEnd ||| (if isRoot then blake3Root else 0)
+    return blake3Compress cv block chunkCounter 0 flags
+  let numBlocks := (chunkLen + 63) / 64
+  for bi in [0:numBlocks] do
+    let bOff := bi * 64
+    let bLen := min 64 (chunkLen - bOff)
+    let block := loadBlockWords bs (chunkStart + bOff) bLen
+    let mut flags : UInt32 := 0
+    if bi == 0 then flags := flags ||| blake3ChunkStart
+    if bi + 1 == numBlocks then
+      flags := flags ||| blake3ChunkEnd
+      if isRoot then flags := flags ||| blake3Root
+    cv := blake3Compress cv block chunkCounter bLen.toUInt32 flags
+  return cv
+
+private def parentCv (left right : Array UInt32) (isRoot : Bool) : Array UInt32 :=
+  let block := left ++ right
+  let flags := blake3Parent ||| (if isRoot then blake3Root else 0)
+  blake3Compress blake3Iv block 0 64 flags
+
+private def wordsToHex (ws : Array UInt32) : String := Id.run do
+  let mut chars : Array Char := Array.mkEmpty 64
+  for w in ws do
+    for shift in #[0, 8, 16, 24] do
+      let byte := ((w >>> shift.toUInt32) &&& 0xFF).toNat
+      chars := chars.push (Nat.digitChar (byte / 16))
+      chars := chars.push (Nat.digitChar (byte % 16))
+  return String.ofList chars.toList
+
+private def blake3Hex (bs : ByteArray) : String := Id.run do
+  if bs.size ≤ 1024 then
+    return wordsToHex (chunkCv bs 0 bs.size 0 true)
+  let numChunks := (bs.size + 1023) / 1024
+  let mut stack : Array (Array UInt32) := #[]
+  for ci in [0:numChunks - 1] do
+    let off := ci * 1024
+    let mut cv := chunkCv bs off 1024 ci.toUInt64 false
+    let mut totalChunks := ci + 1
+    while (totalChunks &&& 1) == 0 do
+      let left := stack.back!
+      stack := stack.pop
+      cv := parentCv left cv false
+      totalChunks := totalChunks >>> 1
+    stack := stack.push cv
+  let lastIdx := numChunks - 1
+  let lastOff := lastIdx * 1024
+  let lastLen := bs.size - lastOff
+  let mut cv := chunkCv bs lastOff lastLen lastIdx.toUInt64 false
+  while stack.size > 1 do
+    let left := stack.back!
+    stack := stack.pop
+    cv := parentCv left cv false
+  let left := stack.back!
+  return wordsToHex (parentCv left cv true)
 
 private structure ProfileSpec where
   name : String
@@ -41,15 +183,13 @@ private structure ProfileSpec where
   theoremSrc : String
   defaultRegion : String
   isTiling2 : Bool
+  bindsClaim : Bool
 
--- Consumer pins for the strict key-pinning EP1 verifier theorem (`OuterCompiledPinnedSound`).
--- Both profiles pin, inside the compiled binary, BLAKE3 of the 1-hop `compiled-trace-v1` outer
--- key bytes whose `shrinker_vk_digest` `tools/formal-aiur.keys` pins (`OuterCompiledPinned`);
--- `lake exe ep1-pinned-keys` ties the two and evaluates the theorem's `outerKeyCheck` hypothesis
--- on those keys. The ELF does NOT bind the inner aggregation verifying key, the Ix statement
--- digest, or `ClaimPolicy` — use `Scripts/Ep1/MakeEp1Frame.lean` (or `MakeEp1Tiling2Frame.lean`
--- for 4-hop) to enforce the pinned inner key and `--expected-claim-digest`, or run `ix verify`.
--- The four Route D pins of each profile are the output of `--derive-pins` for these Lean pins.
+-- Consumer pins for the strict key-pinning EP1 verifier theorem (`OuterCompiledPinnedSound`),
+-- the 4-hop key-pinning theorem (`OuterTiling2CompiledPinnedSound`), and the Phase D1/D2
+-- claim-binding verifiers (`OuterClaimPinnedSound`, `OuterClaimTiling2PinnedSound`).
+-- Legacy `compact`/`balanced`/`tiling2-*` pins are preserved byte-for-byte in Phase D1.
+-- Claim-binding `claim-*` profiles are left unpinned until the coordinated Phase D2 ELF rebuild.
 private def lookupProfile? : String → Option ProfileSpec
   | "compact" => some {
       name := "compact"
@@ -64,6 +204,7 @@ private def lookupProfile? : String → Option ProfileSpec
       theoremSrc := "Scripts/Ep1/Ep1Theorem.lean"
       defaultRegion := "1073741824"
       isTiling2 := false
+      bindsClaim := false
     }
   | "balanced" => some {
       name := "balanced"
@@ -78,6 +219,7 @@ private def lookupProfile? : String → Option ProfileSpec
       theoremSrc := "Scripts/Ep1/Ep1Theorem.lean"
       defaultRegion := "1073741824"
       isTiling2 := false
+      bindsClaim := false
     }
   | "tiling2-compact" => some {
       name := "tiling2-compact"
@@ -92,6 +234,7 @@ private def lookupProfile? : String → Option ProfileSpec
       theoremSrc := "Scripts/Ep1/Ep1Tiling2Theorem.lean"
       defaultRegion := "default"
       isTiling2 := true
+      bindsClaim := false
     }
   | "tiling2-balanced" => some {
       name := "tiling2-balanced"
@@ -106,6 +249,63 @@ private def lookupProfile? : String → Option ProfileSpec
       theoremSrc := "Scripts/Ep1/Ep1Tiling2Theorem.lean"
       defaultRegion := "default"
       isTiling2 := true
+      bindsClaim := false
+    }
+  | "claim-compact" => some {
+      name := "claim-compact"
+      -- Phase D2 claim-binding 1-hop compact ELF (pins outer VK + ixvm-c + aggregation-c + Ix.Claim.ser).
+      target := ""
+      envRoot := ""
+      thmDigest := ""
+      spec := ""
+      verifier := "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned"
+      helpers := "Scripts/Ep1/Ep1ClaimHelpers.lean"
+      theoremSrc := "Scripts/Ep1/Ep1ClaimTheorem.lean"
+      defaultRegion := "1073741824"
+      isTiling2 := false
+      bindsClaim := true
+    }
+  | "claim-balanced" => some {
+      name := "claim-balanced"
+      -- Phase D2 claim-binding 1-hop balanced ELF (pins outer VK + ixvm-c + aggregation-c + Ix.Claim.ser).
+      target := ""
+      envRoot := ""
+      thmDigest := ""
+      spec := ""
+      verifier := "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned"
+      helpers := "Scripts/Ep1/Ep1ClaimHelpers.lean"
+      theoremSrc := "Scripts/Ep1/Ep1ClaimTheorem.lean"
+      defaultRegion := "1073741824"
+      isTiling2 := false
+      bindsClaim := true
+    }
+  | "claim-tiling2-compact" => some {
+      name := "claim-tiling2-compact"
+      -- Phase D2 claim-binding 4-hop compact-lb5 ELF (pins terminal VK + 3 hop pins + ixvm-c + aggregation-c + Ix.Claim.ser).
+      target := ""
+      envRoot := ""
+      thmDigest := ""
+      spec := ""
+      verifier := "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned"
+      helpers := "Scripts/Ep1/Ep1ClaimTiling2Helpers.lean"
+      theoremSrc := "Scripts/Ep1/Ep1ClaimTiling2Theorem.lean"
+      defaultRegion := "default"
+      isTiling2 := true
+      bindsClaim := true
+    }
+  | "claim-tiling2-balanced" => some {
+      name := "claim-tiling2-balanced"
+      -- Phase D2 claim-binding 4-hop balanced-lb5 ELF (pins terminal VK + 3 hop pins + ixvm-c + aggregation-c + Ix.Claim.ser).
+      target := ""
+      envRoot := ""
+      thmDigest := ""
+      spec := ""
+      verifier := "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned"
+      helpers := "Scripts/Ep1/Ep1ClaimTiling2Helpers.lean"
+      theoremSrc := "Scripts/Ep1/Ep1ClaimTiling2Theorem.lean"
+      defaultRegion := "default"
+      isTiling2 := true
+      bindsClaim := true
     }
   | _ => none
 
@@ -114,6 +314,7 @@ private inductive RunMode where
   | check (elfPath : String)
   | closures
   | derive
+  | selfTest
   deriving BEq
 
 private structure Opts where
@@ -150,6 +351,7 @@ private def parseOpts : List String → Opts → Except String Opts
       if !rest.isEmpty then .error usage
       else if arg == "--closures-only" then .ok { o with mode := .closures }
       else if arg == "--derive-pins" then .ok { o with mode := .derive }
+      else if arg == "--self-test" then .ok { o with mode := .selfTest }
       else .ok { o with mode := .check arg }
 
 private def isPositiveDecimal (s : String) : Bool :=
@@ -257,6 +459,32 @@ private def parseSetupJson (setupPath : FilePath) : IO (Array String × Array St
     | _ => throw <| IO.userError s!"{setupPath}: non-array importArts[{modName}]"
   return (mods, objs)
 
+private def runSelfTest : IO Unit := do
+  unless blake3Hex ByteArray.empty ==
+      "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" do
+    throw <| IO.userError "VerifyEp1Elf BLAKE3 empty mismatch"
+  let v1025 := ByteArray.mk ((Array.range 1025).map fun i => UInt8.ofNat (i % 251))
+  unless blake3Hex v1025 ==
+      "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444" do
+    throw <| IO.userError "VerifyEp1Elf BLAKE3 1025-byte mismatch"
+  let v5000 := ByteArray.mk ((Array.range 5000).map fun i => UInt8.ofNat (i % 251))
+  unless blake3Hex v5000 ==
+      "ee78d92070de3df1c57c37002abf0a6b1a6589acdeef4d8ffac7cf3d9e8f2836" do
+    throw <| IO.userError "VerifyEp1Elf BLAKE3 5000-byte mismatch"
+  for p in ["compact", "balanced", "tiling2-compact", "tiling2-balanced"] do
+    match lookupProfile? p with
+    | some spec =>
+      unless isLowerHex64 spec.target && isLowerHex64 spec.envRoot &&
+          isLowerHex64 spec.thmDigest && isLowerHex64 spec.spec && !spec.bindsClaim do
+        throw <| IO.userError s!"VerifyEp1Elf legacy profile {p} pin check failed"
+    | none => throw <| IO.userError s!"VerifyEp1Elf missing legacy profile {p}"
+  for p in ["claim-compact", "claim-balanced", "claim-tiling2-compact", "claim-tiling2-balanced"] do
+    match lookupProfile? p with
+    | some spec =>
+      unless spec.bindsClaim && spec.target.isEmpty do
+        throw <| IO.userError s!"VerifyEp1Elf Phase D1 claim profile {p} must be unpinned"
+    | none => throw <| IO.userError s!"VerifyEp1Elf missing claim profile {p}"
+
 def run (args : List String) : IO UInt32 := do
   let opts ← match parseOpts args {} with
     | .ok o => pure o
@@ -265,6 +493,10 @@ def run (args : List String) : IO UInt32 := do
       return 2
   if opts.help then
     IO.eprintln usage
+    return 0
+  if opts.mode == .selfTest then
+    runSelfTest
+    IO.println "[verify-ep1-elf] self-test passed."
     return 0
   if opts.mode != .build && opts.out?.isSome then
     IO.eprintln "--out applies only when the script compiles the ELF"
@@ -275,7 +507,7 @@ def run (args : List String) : IO UInt32 := do
     return 2
   let some prof := lookupProfile? opts.profile
     | do
-      IO.eprintln s!"unknown profile '{opts.profile}' (expected compact, balanced, tiling2-compact or tiling2-balanced)"
+      IO.eprintln s!"unknown profile '{opts.profile}' (expected compact, balanced, tiling2-compact, tiling2-balanced, claim-compact, claim-balanced, claim-tiling2-compact or claim-tiling2-balanced)"
       return 2
   let theoremName := s!"{prof.verifier}_sound_bits_124_ep1"
   let regionVal := opts.region?.getD prof.defaultRegion
@@ -309,11 +541,16 @@ def run (args : List String) : IO UInt32 := do
       pure resolved.toString
     | .closures => pure "--closures-only"
     | .derive => pure ""
+    | .selfTest => pure ""
 
   let work ← IO.FS.createTempDir
   try
-    let ixRaw := (← IO.getEnv "IX").getD ".lake/build/bin/ix"
-    let ixPath ← IO.FS.realPath (FilePath.mk ixRaw)
+    -- Always resolve the repository-local built `ix` binary; never trust an `IX` env var.
+    let ixCandidate := root / ".lake/build/bin/ix"
+    unless (← ixCandidate.pathExists) do
+      IO.eprintln s!"missing repository-local binary {ixCandidate}; run `lake build ix` first"
+      return 2
+    let ixPath ← IO.FS.realPath ixCandidate
     let helperStem := (FilePath.mk prof.helpers).fileStem.getD "Ep1Helpers"
     let helperOlean := work / s!"{helperStem}.olean"
     runChecked "lake" #["env", "lean", "-R", "Scripts/Ep1", "-o", helperOlean.toString, prof.helpers]
@@ -345,18 +582,13 @@ def run (args : List String) : IO UInt32 := do
         "--consts", thmConsts, "--equations",
         "--out", thmNamedIxe.toString, prof.theoremSrc
       ]
-      let b3Cmd ← match ← IO.getEnv "B3SUM" with
-        | some cmd => pure cmd
-        | none =>
-          runChecked "lake" #["build", "--wfail", "b3sum"]
-          pure (root / ".lake/build/bin/b3sum").toString
       let dTarget := (← runCapture "lake" #[
         "env", ixPath.toString, "env", "addr", prof.verifier, "--ixe", binIxe.toString
       ]).trimAscii.toString
       let reportJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile binReport))
       let dEnvRoot ← IO.ofExcept (reportJson.getObjValAs? String "root")
-      let b3Out := (← runCapture b3Cmd #[thmIxe.toString]).trimAscii.toString
-      let dThmDigest := (b3Out.splitOn " ").headD ""
+      -- Hash the anonymous theorem closure in-process via pure BLAKE3 (no `B3SUM` env var).
+      let dThmDigest := blake3Hex (← IO.FS.readBinFile thmIxe)
       let dSpec := (← runCapture "lake" #[
         "env", ixPath.toString, "env", "addr", theoremName, "--ixe", thmNamedIxe.toString
       ]).trimAscii.toString
@@ -399,14 +631,31 @@ def run (args : List String) : IO UInt32 := do
       elfArg, binIxe.toString, thmIxe.toString,
       prof.target, prof.envRoot, prof.thmDigest, prof.spec
     ] (cwd := some ixccDir)
+    if opts.mode == .closures then
+      -- `VerifyRouteD.lean --closures-only` exits 5 on pass (non-zero partial check).
+      unless routeRc == 5 do
+        return 3
+      IO.eprintln "Closures-only check passed; no executable or ABI was verified (exiting 5)."
+      return 5
     unless routeRc == 0 do
       return 3
-    if opts.mode == .closures then
-      return 0
 
-    let digest := (parseElfDigestFromRouteOut routeOut).getD ""
-    let elfSize := (← (FilePath.mk elfArg).metadata).byteSize
-    let shortProfile := ((prof.name.dropPrefix? "tiling2-").map (·.toString)).getD prof.name
+    -- Hash the ELF directly from disk in-process (never trust scraped stdout as source of truth),
+    -- and cross-check that Route D's reported digest agrees.
+    let elfBytes ← IO.FS.readBinFile (FilePath.mk elfArg)
+    let digest := blake3Hex elfBytes
+    match parseElfDigestFromRouteOut routeOut with
+    | some routeDigest =>
+      unless routeDigest == digest do
+        IO.eprintln s!"ELF BLAKE3 cross-check failed: disk={digest}, routeD={routeDigest}"
+        return 3
+    | none =>
+      IO.eprintln "Route D did not report an ELF BLAKE3 digest"
+      return 3
+    let elfSize := elfBytes.size
+    let shortProfile :=
+      let s := ((prof.name.dropPrefix? "claim-").map (·.toString)).getD prof.name
+      ((s.dropPrefix? "tiling2-").map (·.toString)).getD s
     IO.println s!"ELF {elfArg}: {elfSize} bytes, BLAKE3 {digest}"
     IO.println s!"Applied {theoremName} to the stdin bytes in every model of the pinned theorem environment."
     IO.println s!"A modeled exit 0 printing #1 implies strict {shortProfile} acceptance under the pinned outer key."
@@ -415,7 +664,10 @@ def run (args : List String) : IO UInt32 := do
       IO.println "OuterCompact.outerKeyChecksPinnedVk runs in ix verify; the fixed-root hypothesis is evaluated by no run."
     else
       IO.println "The 124-bit ROM conclusion also needs outerKeyCheck of that key, which lake exe ep1-pinned-keys evaluates."
-    IO.println "The ELF binds only the outer verifying key; bind the inner aggregation key digest, expected claim digest, and ClaimPolicy independently (e.g. via Scripts/Ep1/MakeEp1Frame.lean / MakeEp1Tiling2Frame.lean or ix verify)."
+    if prof.bindsClaim then
+      IO.println "The claim-binding ELF pins the outer verifying key, ixvm-c, aggregation-c, and recomputes outer claims from Ix.Claim.ser in-binary; apply ClaimPolicy on the frame's Ix.Claim independently."
+    else
+      IO.println "The legacy ELF binds only the outer verifying key; bind the inner aggregation key digest, expected claim digest, and ClaimPolicy independently (e.g. via Scripts/Ep1/MakeEp1Frame.lean / MakeEp1Tiling2Frame.lean or ix verify)."
     if opts.checkDigest then
       let digestsText ← IO.FS.readFile (root / "Scripts/Ep1/elf-digests.txt")
       let want? := lookupExpectedDigest digestsText digestKey

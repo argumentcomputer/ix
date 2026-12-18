@@ -1,5 +1,6 @@
 import Ix.Cert.ProgramBridge.OuterTiling2FixedRoot
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedRoot
+import Ix.Cert.MultiStark.OuterClaimTiling2PinnedRoot
 
 /-! # The fixed-root hypothesis of the 4-hop key-pinning verifiers, from one root run (`Ix.Cert.ProgramBridge.OuterTiling2PinnedRootRun`)
 
@@ -51,6 +52,7 @@ namespace Ix.Cert.ProgramBridge
 open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact Ix.Cert.MultiStark.OuterCompiled
+open Ix.Cert.MultiStark.Ep1Claim
 open Aiur.Tiling hiding Circuit Lookup System
 
 /-- The columns read from `specs` as defined are the columns of `specs`: the hypothesis `hcol` of
@@ -181,7 +183,103 @@ theorem verifyEp1Tiling2BalancedPinned_sound_of_rootRun_specColumns (bs : ByteAr
   verifyEp1Tiling2BalancedPinned_sound_of_rootRun bs h hpin hk hdec hsys
     (fun ci hci c _ => tilingFixedColumn_getD specs ci hci c) hrun
 
+/-! ## Claim-binding 4-hop EP1 verifiers (`verifyEp1ClaimTiling2*Pinned`) from one root run -/
+
+/-- **`verifyEp1ClaimTiling2CompactPinned`, with the fixed-root hypothesis from one root run.**
+Composes `verifyEp1ClaimTiling2CompactPinned_sound_of_committedKey` with
+`tiling2FixedRootB_fixedTraceOk` and `tiling2FixedRootB_root`. -/
+theorem verifyEp1ClaimTiling2CompactPinned_sound_of_rootRun (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2CompactPinned bs = true)
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar} {specs : List TilingFixedSpec}
+    {col : ℕ → ℕ → Array Goldilocks}
+    (hpin : Blake3.hash key₀ = pinnedTiling2CompactVkDigest)
+    (hk : outerKeyCheckPinnedVk "compact-lb5" key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hcol : ∀ ci (hci : ci < specs.length), ∀ c < (specs[ci]'hci).width,
+      col ci c = tilingFixedColumn (specs[ci]'hci) c)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit specs col = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "compact-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀ (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀ k sys (tiling2FixedTraceOfSpecs specs)) ∨
+        (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) :=
+  verifyEp1ClaimTiling2CompactPinned_sound_of_committedKey bs h hpin hk hdec hsys
+    (tiling2FixedRootB_fixedTraceOk hrun) (tiling2FixedRootB_root hcol hrun)
+
+/-- **`verifyEp1ClaimTiling2BalancedPinned`, with the fixed-root hypothesis from one root run.** -/
+theorem verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2BalancedPinned bs = true)
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar} {specs : List TilingFixedSpec}
+    {col : ℕ → ℕ → Array Goldilocks}
+    (hpin : Blake3.hash key₀ = pinnedTiling2BalancedVkDigest)
+    (hk : outerKeyCheckPinnedVk "balanced-lb5" key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hcol : ∀ ci (hci : ci < specs.length), ∀ c < (specs[ci]'hci).width,
+      col ci c = tilingFixedColumn (specs[ci]'hci) c)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit specs col = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "balanced-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀ (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀ k sys (tiling2FixedTraceOfSpecs specs)) ∨
+        (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) :=
+  verifyEp1ClaimTiling2BalancedPinned_sound_of_committedKey bs h hpin hk hdec hsys
+    (tiling2FixedRootB_fixedTraceOk hrun) (tiling2FixedRootB_root hcol hrun)
+
+/-- **`verifyEp1ClaimTiling2CompactPinned`, every key hypothesis an evaluation.** -/
+theorem verifyEp1ClaimTiling2CompactPinned_sound_of_rootRun_specColumns (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2CompactPinned bs = true)
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar} {specs : List TilingFixedSpec}
+    (hpin : Blake3.hash key₀ = pinnedTiling2CompactVkDigest)
+    (hk : outerKeyCheckPinnedVk "compact-lb5" key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit specs
+      (fun ci c => tilingFixedColumn (specs.getD ci default) c) = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "compact-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀ (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀ k sys (tiling2FixedTraceOfSpecs specs)) ∨
+        (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) :=
+  verifyEp1ClaimTiling2CompactPinned_sound_of_rootRun bs h hpin hk hdec hsys
+    (fun ci hci c _ => tilingFixedColumn_getD specs ci hci c) hrun
+
+/-- **`verifyEp1ClaimTiling2BalancedPinned`, every key hypothesis an evaluation.** -/
+theorem verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun_specColumns (bs : ByteArray)
+    (h : verifyEp1ClaimTiling2BalancedPinned bs = true)
+    {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest}
+    {p : FixedRootStream.StreamPar} {specs : List TilingFixedSpec}
+    (hpin : Blake3.hash key₀ = pinnedTiling2BalancedVkDigest)
+    (hk : outerKeyCheckPinnedVk "balanced-lb5" key₀ = true)
+    (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
+    (hrun : tiling2FixedRootB p sys k.preprocessedCommit specs
+      (fun ci c => tilingFixedColumn (specs.getD ci default) c) = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims claimBytes) ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "balanced-lb5" = some P ∧
+          P.verifyCompactSingleBytes key₀ (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
+          OuterSoundImportedBits124 P key₀ k sys (tiling2FixedTraceOfSpecs specs)) ∨
+        (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) :=
+  verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun bs h hpin hk hdec hsys
+    (fun ci hci c _ => tilingFixedColumn_getD specs ci hci c) hrun
+
 /-! ## Axiom fences -/
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1ClaimTiling2CompactPinned_sound_of_rootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2CompactPinned_sound_of_rootRun
+
+/-- info: 'Ix.Cert.ProgramBridge.verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyEp1ClaimTiling2BalancedPinned_sound_of_rootRun
 
 /-- info: 'Ix.Cert.ProgramBridge.terminalOuterSoundBits124_of_rootRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
