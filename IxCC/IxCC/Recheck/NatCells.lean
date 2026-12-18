@@ -71,10 +71,12 @@ def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
 (`--nat-cells`). The cells producers (`cellsFront`, `RcReplay.cellsBytesFront`) and the cells
 replay (`RcReplay.runCellsFront`) both run the middle end at this cap. The route compiles the
 program with the `Nat` library's entries as extra roots, and the producer has to keep the two
-apart (`Cfg.Rc.NatCells.librarySharing`), which needs more room than the other routes'
-`Anf.maxBackWork`. The cap only changes which programs the route accepts, because the
-end-to-end theorems hold at every cap (`Recheck.anfOf_refines_coveredAt`). -/
-def cellsMaxBackWork : Nat := 1 <<< 29
+apart (`Cfg.Rc.NatCells.librarySharing`); large multi-root closures such as the full 4-root
+CachedFinal kernel checker together with all 16 `Nat` library entries start near `4 × 10^8` at P0
+and need headroom for specialization, defunctionalization, and post-P8 separation. The cap only
+changes which programs the route accepts, because the end-to-end theorems hold at every cap
+(`Recheck.anfOf_refines_coveredAt`). -/
+def cellsMaxBackWork : Nat := 1 <<< 31
 
 /-- The cells route's configuration for `inp`: `Config.forInput` at `cellsMaxBackWork`. -/
 def cellsConfig (cfg : Config) (inp : Recheck.Input) : Config :=

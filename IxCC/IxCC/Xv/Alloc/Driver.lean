@@ -113,10 +113,12 @@ and `Validate.run` checks exactly those again before it applies them, so the
 program is `applyProgram`'s; `tests-recheck --producer` compares the two.
 `run` keeps the closing check, which `Backend.alloc_validated` reads. -/
 def runProducer (env : Xl.Env) (p : VProgram) (chaos : Chaos := {}) : Except String Result := do
-  let mut outs := #[]
-  let mut outcomes := #[]
-  for h : fi in [:p.funcs.size] do
-    let (o, why) ← allocFunc env fi p.funcs[fi] chaos
+  let tasks : Array (Task (Except String (Output × Outcome))) :=
+    p.funcs.mapIdx fun fi f => Task.spawn fun _ => allocFunc env fi f chaos
+  let mut outs := Array.mkEmpty p.funcs.size
+  let mut outcomes := Array.mkEmpty p.funcs.size
+  for t in tasks do
+    let (o, why) ← t.get
     outs := outs.push o
     outcomes := outcomes.push why
   let program ← applyProgram p outs.toList
