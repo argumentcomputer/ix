@@ -3531,9 +3531,9 @@ def indBlockHasPriorModelsInSeen (modeledTypes seenDefns : KeyTrie .anon Bool) :
       indBlockHasPriorModelsInSeen modeledTypes seenDefns rest
 
 def declsHavePriorModelsLoop (modeledTypes seenDefns : KeyTrie .anon Bool) :
-    List (Declaration .anon) → Bool
+    List (Declaration .anon × Option (BlockRecords .anon)) → Bool
   | [] => true
-  | d :: rest =>
+  | (d, _) :: rest =>
     match d with
     | .defnDecl cv _ _ =>
       declsHavePriorModelsLoop modeledTypes (seenDefns.insert cv.name true) rest
@@ -3621,12 +3621,26 @@ def listAppendKey : List (Key .anon) → List (Key .anon) → List (Key .anon)
   | [], ys => ys
   | x :: xs, ys => x :: listAppendKey xs ys
 
-def listRevPrependDecl : List (Declaration .anon) → List (Declaration .anon) → List (Declaration .anon)
-  | [], acc => acc
-  | d :: rest, acc => listRevPrependDecl rest (d :: acc)
+/-- A declaration with the block's stored record fields (`some` only for an inductive block whose
+records were read from the input). -/
+abbrev DeclRec := Declaration .anon × Option (BlockRecords .anon)
 
-def listReverseDecl (ds : List (Declaration .anon)) : List (Declaration .anon) :=
-  listRevPrependDecl ds []
+def listRevPrependDeclR : List DeclRec → List DeclRec → List DeclRec
+  | [], acc => acc
+  | p :: rest, acc => listRevPrependDeclR rest (p :: acc)
+
+def listReverseDecl (ds : List DeclRec) : List DeclRec :=
+  listRevPrependDeclR ds []
+
+/-- Prepend the declarations of `ds` in reverse, each without stored records. -/
+def listRevPrependDeclNone : List (Declaration .anon) → List DeclRec → List DeclRec
+  | [], acc => acc
+  | d :: rest, acc => listRevPrependDeclNone rest ((d, none) :: acc)
+
+/-- The declarations of `ds`, each without stored records. -/
+def declsWithNoRecs : List (Declaration .anon) → List DeclRec
+  | [] => []
+  | d :: rest => (d, none) :: declsWithNoRecs rest
 
 /-- True iff every owned standalone recursor in `lcs` matches `expected` (`recBlock`). -/
 def ownedStandaloneRecsMatchBlock (assumedSet : AddrNatTrie) (expected : DigestWords) :
@@ -3736,6 +3750,166 @@ def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
               | none => none
             | _ :: _ =>
               some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos allRecs)) numParams)
+
+def wIndRecord (ind : WInd) : Inductives.Gate.IndRecord :=
+  ⟨ind.isUnsafe, ind.lvls, ind.params, ind.indices⟩
+
+def wRuleFields : List WRecRule → List Nat
+  | [] => []
+  | r :: rest => r.fields :: wRuleFields rest
+
+def wRecRecord (r : WRec) : Inductives.Gate.RecRecord :=
+  ⟨r.isUnsafe, r.k, r.lvls, r.params, r.indices, r.motives, r.minors, wRuleFields r.rules⟩
+
+def wRecRecords : List WRec → List Inductives.Gate.RecRecord
+  | [] => []
+  | r :: rest => wRecRecord r :: wRecRecords rest
+
+def listAppendWRec : List WRec → List WRec → List WRec
+  | [], ys => ys
+  | x :: xs, ys => x :: listAppendWRec xs ys
+
+/-- The constructor infos of a block, in block order. -/
+def blockCtorInfos : List (ConstantInfo .anon) → List (ConstantInfo .anon)
+  | [] => []
+  | ci :: rest =>
+    match ci with
+    | .ctorInfo _ _ _ => ci :: blockCtorInfos rest
+    | .axiomInfo _ | .defnInfo _ _ _ | .thmInfo _ _ | .indInfo _ _ | .recInfo _ _ _ _
+    | .projInfo _ => blockCtorInfos rest
+
+/-- One former's constructor records, each with the declaration's own constructor type,
+consuming that many constructor infos. -/
+def wCtorRecordsTake : List WCtor → List (ConstantInfo .anon) →
+    Option (List (Inductives.Gate.CtorRecord .anon) × List (ConstantInfo .anon))
+  | [], cis => some ([], cis)
+  | _ :: _, [] => none
+  | wc :: wcs, ci :: cis =>
+    match ci with
+    | .ctorInfo cv _ _ =>
+      match wCtorRecordsTake wcs cis with
+      | some (rs, rest) =>
+        some (⟨wc.isUnsafe, wc.lvls, wc.cidx, wc.params, wc.fields, cv.type⟩ :: rs, rest)
+      | none => none
+    | .axiomInfo _ | .defnInfo _ _ _ | .thmInfo _ _ | .indInfo _ _ | .recInfo _ _ _ _
+    | .projInfo _ => none
+
+/-- Inductive and constructor records of the formers of `ms`, in member order, with the
+constructor infos left over. -/
+def wIndCtorRecords : List WMutConst → List (ConstantInfo .anon) →
+    Option (List Inductives.Gate.IndRecord × List (List (Inductives.Gate.CtorRecord .anon)) ×
+      List (ConstantInfo .anon))
+  | [], cis => some ([], [], cis)
+  | .indc ind :: rest, cis =>
+    match wCtorRecordsTake ind.ctors cis with
+    | none => none
+    | some (crs, cis') =>
+      match wIndCtorRecords rest cis' with
+      | none => none
+      | some (irs, crss, cis'') => some (wIndRecord ind :: irs, crs :: crss, cis'')
+  | .recr _ :: rest, cis => wIndCtorRecords rest cis
+  | .defn _ :: _, _ => none
+
+/-- The `.recr` members of `ms`, in order. -/
+def wRecsOfMuts : List WMutConst → List WRec
+  | [] => []
+  | .recr r :: rest => r :: wRecsOfMuts rest
+  | .indc _ :: rest => wRecsOfMuts rest
+  | .defn _ :: rest => wRecsOfMuts rest
+
+/-- `ms` read as a recursor family: every member a `.recr`. -/
+def wRecsOfAllRecr : List WMutConst → Option (List WRec)
+  | [] => some []
+  | .recr r :: rest =>
+    match wRecsOfAllRecr rest with
+    | some rs => some (r :: rs)
+    | none => none
+  | .indc _ :: _ => none
+  | .defn _ :: _ => none
+
+/-- The recursor records of standalone recursors, in the order `collectStandaloneRecs`
+converts them. -/
+def wRecsOfStandalone : List LoadedConst → Option (List WRec)
+  | [] => some []
+  | lc :: rest =>
+    match lc.c.info with
+    | .recr r =>
+      match wRecsOfStandalone rest with
+      | some rs => some (r :: rs)
+      | none => none
+    | .muts [.recr r] =>
+      match wRecsOfStandalone rest with
+      | some rs => some (r :: rs)
+      | none => none
+    | _ => none
+
+/-- The recursor records of the recursor block `recBlock`, in the order `convertModelRecBlock`
+converts them. -/
+def wRecsOfRecBlock (st : LoadedEnv) (recBlock : DigestWords) : Option (List WRec) :=
+  match constTrieLookup st.consts recBlock with
+  | none => none
+  | some recLC =>
+    match recLC.c.info with
+    | .recr r => some [r]
+    | .muts rms => wRecsOfAllRecr rms
+    | _ => none
+
+def wIndsCtorCount : List WMutConst → Nat
+  | [] => 0
+  | .indc ind :: rest => ind.ctors.length + wIndsCtorCount rest
+  | .recr _ :: rest => wIndsCtorCount rest
+  | .defn _ :: rest => wIndsCtorCount rest
+
+/-- The stored recursor records of the block, from the same source and in the same order as
+the recursors `convertMutsIndBlock` puts in the declaration. `none` when the input holds no
+recursor for the block (`convertMutsIndBlock` then synthesizes it). -/
+def mutsIndBlockWRecs (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (blockAddr : DigestWords) (ms : List WMutConst) : Option (List WRec) :=
+  match addrDigestLookup st.modelRecBlocks blockAddr with
+  | some recBlock => wRecsOfRecBlock st recBlock
+  | none =>
+    match findFirstIndc 0 ms with
+    | none => none
+    | some (idx, ind) =>
+      let firstIndAddr := mutMemberProjAddr hashWordsFn blockAddr idx (.indc ind)
+      let blockRecs := wRecsOfMuts ms
+      let hasBlockRecs := match blockRecs with | [] => false | _ :: _ => true
+      let lcs := selectStandaloneRecsForInd st.assumedSet hasBlockRecs ind.lvls ind.params
+        ind.indices (wIndsCtorCount ms) (recsTrieLookup st.recsByMajor firstIndAddr)
+      match wRecsOfStandalone lcs with
+      | none => none
+      | some ext =>
+        match listAppendWRec blockRecs ext with
+        | [] => none
+        | r :: rs => some (r :: rs)
+
+/-- The stored records of the converted inductive declaration `d`; `none` if any field fails
+to line up. -/
+def mutsIndBlockRecords (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
+    (blockAddr : DigestWords) (ms : List WMutConst) (d : Declaration .anon) :
+    Option (BlockRecords .anon) :=
+  match d with
+  | .indDecl block _ =>
+    match wIndCtorRecords ms (blockCtorInfos block) with
+    | some (irs, crss, rest) =>
+      match rest with
+      | [] =>
+        match mutsIndBlockWRecs hashWordsFn st blockAddr ms with
+        | some wrs => some ⟨irs, crss, wRecRecords wrs⟩
+        | none => none
+      | _ :: _ => none
+    | none => none
+  | .axiomDecl _ | .defnDecl _ _ _ | .thmDecl _ _ | .opaqueDecl _ _ | .basisDecl _
+  | .quotDecl _ _ => none
+
+/-- `convertMutsIndBlock` with the block's stored records beside the declaration. -/
+def convertMutsIndBlockWithRecs (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (trieOpt : Option (FinalTrie .anon)) (blockAddr : DigestWords)
+    (c : WConstant) (ms : List WMutConst) (natOps : Bool := true) :
+    Option (Declaration .anon × Option (BlockRecords .anon)) :=
+  match convertMutsIndBlock rt hashWordsFn st trieOpt blockAddr c ms natOps with
+  | none => none
+  | some d => some (d, mutsIndBlockRecords hashWordsFn st blockAddr ms d)
 
 /-- Whether a `.muts` block is the canonical `PUnit` basis block. -/
 def isCanonicalPUnitMutsBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -3887,9 +4061,9 @@ def resolveEvEntries (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) 
 
 /-- True iff `ds` contains any `Nat` div/mod/pow/shift role definition (`natDivModNames`)
 that calls `checkDivModEvidenceFinal` and therefore inspects evidence proof `BinderMeta`. -/
-def declsNeedEvPreOk : List (Declaration .anon) → Bool
+def declsNeedEvPreOk : List DeclRec → Bool
   | [] => false
-  | d :: rest =>
+  | (d, _) :: rest =>
     match d with
     | .defnDecl cv _ _ =>
       match keyListContainsFO natDivModNames cv.name with
@@ -3900,7 +4074,7 @@ def declsNeedEvPreOk : List (Declaration .anon) → Bool
 /-- Effective `preAnnotated` flag for owned declaration batch `ds`: only gates on `evPreOk`
 when `ds` contains a `natDivModNames` definition, preventing a missing evidence `BinderBlock`
 from tainting every other declaration in the shard. -/
-def effPreForDecls (preOk evPreOk : Bool) (ds : List (Declaration .anon)) : Bool :=
+def effPreForDecls (preOk evPreOk : Bool) (ds : List DeclRec) : Bool :=
   match preOk with
   | false => false
   | true =>
@@ -4519,6 +4693,16 @@ structure PreparedAssumedInd where
   cvT : ConstantVal .anon
   ctorsRootOff : Nat
   resSort : Ix.Kernel.Level := .zero
+
+/-- The block's member keys, in block order (Lean's `inductive_val.all`). -/
+def preparedIndKeys : List PreparedAssumedInd → List (Key .anon)
+  | [] => []
+  | p :: rest => p.iKey :: preparedIndKeys rest
+
+/-- The constructor keys of one member, in order (Lean's `inductive_val.cnstrs`). -/
+def assumedCtorKeys : List (ConstantVal .anon × Nat × Nat) → List (Key .anon)
+  | [] => []
+  | (cvC, _, _) :: rest => cvC.name :: assumedCtorKeys rest
 
 def pushAssumedCtorsLocal (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
     List (ConstantVal .anon × Nat × Nat) → FinalTrie .anon × List (ConstantInfo .anon)
@@ -5179,7 +5363,7 @@ def basisBlockMatchesKind (rt : WRoleTable) (hashWordsFn : ByteList → DigestWo
 /-- One pre-planned execution step for shard-immutable `execInterleavedFinalLoop`. -/
 inductive InterleavedStep where
   | assumed (cis : List (ConstantInfo .anon))
-  | owned (ds : List (Declaration .anon)) (preAnnotated : Bool)
+  | owned (ds : List DeclRec) (preAnnotated : Bool)
 
 def listReverseInterleavedStepAux :
     List InterleavedStep → List InterleavedStep → List InterleavedStep
@@ -5191,7 +5375,7 @@ def listReverseInterleavedStep (xs : List InterleavedStep) : List InterleavedSte
 
 /-- Phase-1 planning accumulator for shard-immutable `FinalEnv` checking:
 - `trie`: counter-`0` overlay trie representing the exact prefix environment so far;
-- `env`: matching `Env .anon` (used by `.indDecl` calls to `checkNativeFast`/`checkModeledFO`);
+- `env`: matching `Env .anon` (used by `.indDecl` calls to `checkBlockFO`);
 - `revPlanned`: reversed chronological list of newly planned constants. -/
 structure PlanAcc where
   trie : FinalTrie .anon
@@ -5244,11 +5428,11 @@ def planPushCisStrict (acc : PlanAcc) : List (ConstantInfo .anon) → Option Pla
           revPlanned := ci :: acc.revPlanned } rest
 
 /-- Plan the exact chronological constants that `checkDeclTrieFinal` will install for `d`,
-advancing `acc : PlanAcc`. For non-basis `.indDecl`, invokes `checkNativeFast`/`checkModeledFO`
-on `acc.env` so Phase 2 hits the exact same `(env, p)` / `(env, block)` call via Aiur memoization
+advancing `acc : PlanAcc`. For non-basis `.indDecl`, invokes `checkBlockFO recs?` on `acc.env`
+so Phase 2 hits the exact same `(recs?, natOps, env, block, p₀)` call via Aiur memoization
 while keeping the entire shard on ONE immutable `FinalEnv`. -/
-def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .anon) :
-    Option PlanAcc :=
+def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .anon)
+    (recs? : Option (BlockRecords .anon)) : Option PlanAcc :=
   match declAnchorOkFO d with
   | false => none
   | true =>
@@ -5322,12 +5506,9 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
         | false => none
         | true =>
           let res : SilentM .anon (Env .anon) :=
-            match nativeParts?FO nP block with
-            | some p =>
-              match (indexedFind? acc.trie 0 (auxKey p.cvT.name .model)).isSome with
-              | true => checkModeledFO acc.env block acc.natOps
-              | false => checkNativeFast acc.env p acc.natOps
-            | none => checkModeledFO acc.env block acc.natOps
+            match blockParts?FO nP block with
+            | some p₀ => checkBlockFO recs? acc.natOps acc.env block p₀
+            | none => .error ()
           match res with
           | .error _ => none
           | .ok env' =>
@@ -5347,16 +5528,16 @@ def planDeclCisFinal (preAnnotated : Bool) (acc : PlanAcc) (d : Declaration .ano
 
 /-- Fold `planDeclCisFinal` over a declaration list `ds`. -/
 def planDeclsFinalLoop (preAnnotated : Bool) (acc : PlanAcc) :
-    List (Declaration .anon) → Option PlanAcc
+    List DeclRec → Option PlanAcc
   | [] => some acc
-  | d :: rest =>
-    match planDeclCisFinal preAnnotated acc d with
+  | (d, recs?) :: rest =>
+    match planDeclCisFinal preAnnotated acc d recs? with
     | none => none
     | some acc' => planDeclsFinalLoop preAnnotated acc' rest
 
 /-- Plan chronological new constants for `ds` starting from `(trie₀, env₀)`. -/
 def planDeclsFinalFrom (preAnnotated : Bool) (trie₀ : FinalTrie .anon) (env₀ : Env .anon)
-    (ds : List (Declaration .anon)) : Option (List (ConstantInfo .anon)) :=
+    (ds : List DeclRec) : Option (List (ConstantInfo .anon)) :=
   match planDeclsFinalLoop preAnnotated { trie := trie₀, env := env₀, revPlanned := [] } ds with
   | none => none
   | some acc => some (listReverseConstInfo acc.revPlanned)
@@ -5518,7 +5699,7 @@ def collectModeledTypeKeysLoop (rt : WRoleTable) (hashWordsFn : ByteList → Dig
           collectModeledTypeKeysLoop rt hashWordsFn st acc rest
 
 def allModeledBlocksHavePriorModels (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (ds : List (Declaration .anon)) : Bool :=
+    (st : LoadedEnv) (ds : List DeclRec) : Bool :=
   match addrDigestTrieIsEmpty st.modelRecBlocks with
   | true => true
   | false =>
@@ -5527,9 +5708,9 @@ def allModeledBlocksHavePriorModels (rt : WRoleTable) (hashWordsFn : ByteList �
 
 /-- Build the self-contained declaration list and evidences from a loaded environment. -/
 def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) : Option (List (Declaration .anon) × Evidences .anon × Bool) :=
-  let rec buildList (emittedBlocks : AddrNatTrie) (revDs : List (Declaration .anon))
-      (preOk punitAuto : Bool) : List DigestWords → Option (List (Declaration .anon) × Bool)
+    (st : LoadedEnv) : Option (List DeclRec × Evidences .anon × Bool) :=
+  let rec buildList (emittedBlocks : AddrNatTrie) (revDs : List DeclRec)
+      (preOk punitAuto : Bool) : List DigestWords → Option (List DeclRec × Bool)
     | [] => some (listReverseDecl revDs, preOk)
     | addr :: rest =>
       match addrSetContains st.assumedSet addr with
@@ -5546,7 +5727,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
               let d := res.1
               let p1 := res.2
               match isModeledProjDefn st lc.c wd with
-              | false => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+              | false => buildList emittedBlocks ((d, none) :: revDs) (preOk && p1) punitAuto rest
               | true =>
                 match d with
                 | .defnDecl cv valE hint =>
@@ -5559,17 +5740,19 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                     | some valR =>
                       match (indexedFind? acc.trie 0 punitName).isNone with
                       | true =>
-                        buildList emittedBlocks (.defnDecl cv valR hint :: .basisDecl .punitK :: revDs)
+                        buildList emittedBlocks
+                          ((.defnDecl cv valR hint, none) :: (.basisDecl .punitK, none) :: revDs)
                           false true rest
                       | false =>
-                        buildList emittedBlocks (.defnDecl cv valR hint :: revDs) false punitAuto rest
-                    | none => buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+                        buildList emittedBlocks ((.defnDecl cv valR hint, none) :: revDs) false
+                          punitAuto rest
+                    | none => buildList emittedBlocks ((d, none) :: revDs) (preOk && p1) punitAuto rest
                 | .axiomDecl _ | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .indDecl .. | .quotDecl .. =>
-                  buildList emittedBlocks (d :: revDs) (preOk && p1) punitAuto rest
+                  buildList emittedBlocks ((d, none) :: revDs) (preOk && p1) punitAuto rest
           | .axio _ | .quot _ =>
             match wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
             | none => none
-            | some res => buildList emittedBlocks (res.1 :: revDs) (preOk && res.2) punitAuto rest
+            | some res => buildList emittedBlocks ((res.1, none) :: revDs) (preOk && res.2) punitAuto rest
           | .recr r =>
             match majorIndInfo rt hashWordsFn st lc.c r with
             | some _ => buildList emittedBlocks revDs preOk punitAuto rest
@@ -5598,15 +5781,16 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                     buildList emitted' revDs preOk punitAuto rest
                   else none
                 | false =>
-                  let dOpt : Option (Declaration .anon) :=
-                    match convertMutsIndBlock rt hashWordsFn st none addr lc.c ms with
+                  let dOpt : Option DeclRec :=
+                    match convertMutsIndBlockWithRecs rt hashWordsFn st none addr lc.c ms with
                     | some d => some d
                     | none =>
                       match planDeclsFinalLoop false
                               { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
                               (listReverseDecl revDs) with
                       | none => none
-                      | some acc => convertMutsIndBlock rt hashWordsFn st (some acc.trie) addr lc.c ms
+                      | some acc =>
+                        convertMutsIndBlockWithRecs rt hashWordsFn st (some acc.trie) addr lc.c ms
                   match dOpt with
                   | none => none
                   | some d => buildList emitted' (d :: revDs) preOk punitAuto rest
@@ -5623,7 +5807,8 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                     let ds1 := res.1
                     let p1 := res.2
                     match mutsHasModeledProjDefn st lc.c ms with
-                    | false => buildList emitted' (listRevPrependDecl ds1 revDs) (preOk && p1) punitAuto rest
+                    | false =>
+                      buildList emitted' (listRevPrependDeclNone ds1 revDs) (preOk && p1) punitAuto rest
                     | true =>
                       match planDeclsFinalLoop false
                               { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
@@ -5633,10 +5818,10 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
                         let rw := rewriteMutsDefnDecls rt hashWordsFn st acc.trie lc.c ms ds1 p1 false
                         match rw.2.2 with
                         | true =>
-                          buildList emitted' (listRevPrependDecl rw.1 (.basisDecl .punitK :: revDs))
+                          buildList emitted' (listRevPrependDeclNone rw.1 ((.basisDecl .punitK, none) :: revDs))
                             (preOk && rw.2.1) true rest
                         | false =>
-                          buildList emitted' (listRevPrependDecl rw.1 revDs) (preOk && rw.2.1) punitAuto rest
+                          buildList emitted' (listRevPrependDeclNone rw.1 revDs) (preOk && rw.2.1) punitAuto rest
   match buildList .empty [] true false st.order with
   | none => none
   | some (ds, preOk) =>
@@ -5732,9 +5917,9 @@ def primDisableByDecl (p : PrimEnable) : Declaration .anon → PrimEnable
   | .quotDecl _ cv => primDisableByKey p cv.name
 
 /-- Fold `primDisableByDecl` across an owned declaration list. -/
-def primDisableByDecls (p : PrimEnable) : List (Declaration .anon) → PrimEnable
+def primDisableByDecls (p : PrimEnable) : List DeclRec → PrimEnable
   | [] => p
-  | d :: rest => primDisableByDecls (primDisableByDecl p d) rest
+  | (d, _) :: rest => primDisableByDecls (primDisableByDecl p d) rest
 
 /-- Fold `primDisableByDecls` across `.owned` steps of an interleaved plan. -/
 def primDisableBySteps (p : PrimEnable) : List InterleavedStep → PrimEnable
@@ -6038,15 +6223,19 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
                 | some ctorList =>
                   let resSort := p.resSort
                   let isProp := levelIsZeroFO resSort
+                  let allKeys := preparedIndKeys indPreps
+                  let ctorKeys := assumedCtorKeys ctorList
+                  let bare : IndCaps .anon :=
+                    { all := allKeys, nparams := p.ind.params, ctors := ctorKeys }
                   let caps : IndCaps .anon :=
                     match ctorList with
-                    | [] => {}
+                    | [] => bare
                     | (cvCa, _, nF) :: moreCs =>
                       match moreCs with
-                      | _ :: _ => {}
+                      | _ :: _ => bare
                       | [] =>
                         match isNativeSingle with
-                        | false => {}
+                        | false => bare
                         | true =>
                           let isRec := ctorFieldMentionsConst p.iKey p.ind.params nF cvCa.type
                           { eta := Nat.beq p.ind.indices 0 && !isProp && !isRec
@@ -6056,7 +6245,10 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
                             unitlike := Nat.beq p.ind.indices 0 && Nat.beq nF 0
                             unitParams := p.ind.params
                             ruleK := Nat.beq nF 0 && isProp
-                            sortZ := Level.zeronessOf resSort }
+                            sortZ := Level.zeronessOf resSort
+                            all := allKeys
+                            nparams := p.ind.params
+                            ctors := ctorKeys }
                   let indCi : ConstantInfo .anon := .indInfo p.cvT caps
                   let t1 := tCur.overlay indCi
                   let r1 := indCi :: revAcc
@@ -6563,7 +6755,7 @@ def allMutsRecsMajorOk (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords
 def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (st : LoadedEnv) (emitted : AddrNatTrie) (addr : DigestWords) (planTrie : FinalTrie .anon)
     (natOps : Bool := true) :
-    Option (AddrNatTrie × List (Declaration .anon) × Bool) :=
+    Option (AddrNatTrie × List DeclRec × Bool) :=
   match constTrieLookup st.consts addr with
   | none => none
   | some lc =>
@@ -6579,14 +6771,14 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
           match tryProjRewriteDefn rt hashWordsFn st planTrie lc.c wd cv valE natOps with
           | some valR =>
             match (indexedFind? planTrie 0 punitName).isNone with
-            | true => some (emitted, [.basisDecl .punitK, .defnDecl cv valR hint], false)
-            | false => some (emitted, [.defnDecl cv valR hint], false)
-          | none => some (emitted, [.defnDecl cv valE hint], pre)
+            | true => some (emitted, [(.basisDecl .punitK, none), (.defnDecl cv valR hint, none)], false)
+            | false => some (emitted, [(.defnDecl cv valR hint, none)], false)
+          | none => some (emitted, [(.defnDecl cv valE hint, none)], pre)
         | .axiomDecl _ | .thmDecl .. | .opaqueDecl .. | .basisDecl _ | .indDecl .. | .quotDecl .. =>
-          some (emitted, [d], pre)
+          some (emitted, [(d, none)], pre)
     | .axio _ | .quot _ =>
       match wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
-      | some res => some (emitted, [res.1], res.2)
+      | some res => some (emitted, [(res.1, none)], res.2)
       | none => none
     | .recr r =>
       match majorIndInfo rt hashWordsFn st lc.c r with
@@ -6634,13 +6826,13 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
                 some (emitted', [], true)
               else none
             | false =>
-              match convertMutsIndBlock rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
-              | some d =>
+              match convertMutsIndBlockWithRecs rt hashWordsFn st (some planTrie) addr lc.c ms natOps with
+              | some (d, recs?) =>
                 match addrDigestLookup st.modelRecBlocks addr with
-                | none => some (emitted', [d], false)
+                | none => some (emitted', [(d, recs?)], false)
                 | some _ =>
                   match indDeclHasPriorModelsInTrie planTrie d with
-                  | true => some (emitted', [d], false)
+                  | true => some (emitted', [(d, recs?)], false)
                   | false => none
               | none => none
         | false =>
@@ -6654,8 +6846,8 @@ def buildOwnedDeclsAt (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
             | some res =>
               let rw := rewriteMutsDefnDecls rt hashWordsFn st planTrie lc.c ms res.1 res.2 false natOps
               match rw.2.2 with
-              | true => some (emitted', .basisDecl .punitK :: rw.1, rw.2.1)
-              | false => some (emitted', rw.1, rw.2.1)
+              | true => some (emitted', (.basisDecl .punitK, none) :: declsWithNoRecs rw.1, rw.2.1)
+              | false => some (emitted', declsWithNoRecs rw.1, rw.2.1)
             | none => none
 
 def planInterleavedLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -6898,7 +7090,7 @@ inside `CoreFinal`, FuelErase-ready `CoreFinal` & `LevelFast`, closed-subterm `d
 rebasing, `SilentM` error erasure, `evidenceLocalIdx`, and optional `preAnnotated` Ixon v5
 `BinderBlock` skip). -/
 def runCertifiedKernelTrie (preAnnotated : Bool) (ev : Evidences .anon)
-    (ds : List (Declaration .anon)) : Option (FinalEnv .anon × Env .anon) :=
+    (ds : List DeclRec) : Option (FinalEnv .anon × Env .anon) :=
   match planDeclsFinalFrom preAnnotated KeyTrie.empty Env.empty ds with
   | none => none
   | some planned =>
@@ -7730,7 +7922,7 @@ and their deterministic frontier extractors.
   single persistent `(trie, env)` (supports arbitrary non-convex shards `C → B → A`). -/
 inductive PreparedKernelClaim where
   | selfContained (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
-      (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
+      (ds : List DeclRec) (ev : Evidences .anon) (preOk : Bool)
   | compositional (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
 
 /-- Extract `(cv, val)` from an `Eval` input constant (defn or thm), pure 1-arg `match`. -/
@@ -7813,10 +8005,10 @@ def resolveRecurSiblingAddrs (hashWordsFn : ByteList → DigestWords)
     .defnDecl { name := natAddName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
   let dDiv : Declaration .anon :=
     .defnDecl { name := natDivName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
-  effPreForDecls true false [dOther] == true &&
-  effPreForDecls true false [dDiv] == false &&
-  effPreForDecls true true [dDiv] == true &&
-  effPreForDecls false true [dOther] == false
+  effPreForDecls true false [(dOther, none)] == true &&
+  effPreForDecls true false [(dDiv, none)] == false &&
+  effPreForDecls true true [(dDiv, none)] == true &&
+  effPreForDecls false true [(dOther, none)] == false
 
 -- V1: only assumed-binding validators 4 and 11 permit native Int/BitVec/String ops
 #guard
