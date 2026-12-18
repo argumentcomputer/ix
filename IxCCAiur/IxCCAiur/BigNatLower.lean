@@ -845,6 +845,25 @@ private def paramsBoundedDataIds (P : Program) (cert : ShapeCert) (env : FastRep
           env.repOf shTail == .data d
         | _ => false)
     | none => false
+  let isBytes8Data (d : Nat) : Bool :=
+    match env.datasArr[d]? with
+    | some D =>
+      D.ctors.length == 3 &&
+      (D.ctors.any fun (_, fl) => fl.isEmpty) &&
+      (D.ctors.any fun (_, fl) =>
+        match fl with
+        | [shHead, shTail] =>
+          (match env.repOf shHead with | .nat _ | .w8 => true | _ => false) &&
+          env.repOf shTail == .data d
+        | _ => false) &&
+      (D.ctors.any fun (_, fl) =>
+        match fl with
+        | [b0, b1, b2, b3, b4, b5, b6, b7, shTail] =>
+          [b0, b1, b2, b3, b4, b5, b6, b7].all
+            (fun sh => match env.repOf sh with | .nat _ | .w8 => true | _ => false) &&
+          env.repOf shTail == .data d
+        | _ => false)
+    | none => false
   let isDigestData (d : Nat) : Bool :=
     match env.datasArr[d]? with
     | some D =>
@@ -893,11 +912,11 @@ private def paramsBoundedDataIds (P : Program) (cert : ShapeCert) (env : FastRep
     for (p, _) in fd.params do
       if let .data d := env.repOf (fs.var p) then
         if isDigestData d then digs := d :: digs
-        else if isByteListData d then bytes := d :: bytes
+        else if isByteListData d || isBytes8Data d then bytes := d :: bytes
     let hasLeadingData : Bool := match fd.params with
       | (p0, _) :: _ =>
         match env.repOf (fs.var p0) with
-        | .data d0 => !isDigestData d0 && !isByteListData d0
+        | .data d0 => !isDigestData d0 && !isByteListData d0 && !isBytes8Data d0
         | _ => false
       | [] => false
     if digs.length == 2 && !bytes.isEmpty &&

@@ -312,6 +312,7 @@ fn prove(
   let is_split = program.program().functions.iter().any(|f| {
     f.name.ends_with("_aggregation_envelope_split_input")
       || f.name.ends_with("_aggregation_envelope_split_fixed_input")
+      || f.name.ends_with("_aggregation_envelope_split_fixed8_input")
   });
   let is_env = program
     .program()

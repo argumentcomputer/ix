@@ -2016,13 +2016,14 @@ pub fn is_compiled_aggregation(aggr: &System) -> bool {
     .any(|f| f.name.ends_with("_aggregation_envelope_input"))
 }
 
-/// Whether `aggr` is a compiled aggregation with the split entry (`--aggr-split-entry`
-/// or `--aggr-split-fixed-entry`), reading the emptied envelope on `(0, 0)` and the six
-/// child sections on `(0, 1..=6)`.
+/// Whether `aggr` is a compiled aggregation with the split entry (`--aggr-split-entry`,
+/// `--aggr-split-fixed-entry`, or `--aggr-split-fixed8-entry`), reading the emptied
+/// envelope on `(0, 0)` and the six child sections on `(0, 1..=6)`.
 pub fn is_split_aggregation(aggr: &System) -> bool {
   aggr.program().checked().program().functions.iter().any(|f| {
     f.name.ends_with("_aggregation_envelope_split_input")
       || f.name.ends_with("_aggregation_envelope_split_fixed_input")
+      || f.name.ends_with("_aggregation_envelope_split_fixed8_input")
   })
 }
 

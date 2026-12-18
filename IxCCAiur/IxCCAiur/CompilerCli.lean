@@ -405,6 +405,9 @@ def parse : List String → Options → Except String Options
   | "--aggr-split-fixed-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
     parse rest { o with aggrEntry? := some .envelopeSplitFixed, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--aggr-split-fixed8-entry" :: rest, o => do
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some .envelopeSplitFixed8, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--ixvm-tables" :: path :: rest, o =>
     parse rest { o with ixvmTables? := some path }
   | "--equation-overrides" :: path :: rest, o =>
@@ -699,7 +702,7 @@ def withBlake3GCall (l : Driver.TypedLinked) : Except String Driver.TypedLinked 
 
 def Options.isCertifiedAggr (o : Options) : Bool :=
   o.aggrEntry? == some .envelope || o.aggrEntry? == some .envelopeSplit ||
-    o.aggrEntry? == some .envelopeSplitFixed
+    o.aggrEntry? == some .envelopeSplitFixed || o.aggrEntry? == some .envelopeSplitFixed8
 
 def Options.certifiedGuardedLimbs (o : Options) : Bool :=
   o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) &&
@@ -904,7 +907,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pin := match aggrEntry? with
     | some .envelope => pin.setObjVal! "aggregation_envelope_version" 1
     | some .envelopeSplit => pin.setObjVal! "aggregation_split_envelope_version" 1
-    | some .envelopeSplitFixed =>
+    | some .envelopeSplitFixed | some .envelopeSplitFixed8 =>
       (pin.setObjVal! "aggregation_split_envelope_version" 1).setObjVal! "fixed_ixvm_key" true
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
     | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
@@ -1546,7 +1549,7 @@ def certifiedFieldKeepForOptions (o : Options) : List String :=
       if o.fastGoldilocksLimbs then certifiedFieldKeepPrefixes
       else ["field.", "blake3.compress", "blake3.mmcs_compress"]
     else []
-  if o.certifiedBuild && o.aggrEntry? == some .envelopeSplitFixed then
+  if o.certifiedBuild && (o.aggrEntry? == some .envelopeSplitFixed || o.aggrEntry? == some .envelopeSplitFixed8) then
     base ++ ["fixed_ixvm."]
   else base
 
@@ -1605,7 +1608,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     return 2
   let aggregation := o.aggrEntry?.isSome
   let structured := o.recursiveEntry || aggregation
-  if o.aggrEntry? == some .envelopeSplitFixed && o.ixvmTables?.isNone then
+  if (o.aggrEntry? == some .envelopeSplitFixed || o.aggrEntry? == some .envelopeSplitFixed8) && o.ixvmTables?.isNone then
     IO.eprintln "ixcc-aiur: --aggr-split-fixed-entry requires --ixvm-tables FILE.json"
     return 2
   if let some code ← checkCertifiedPolicy o then
