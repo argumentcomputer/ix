@@ -192,12 +192,25 @@ theorem ConstantValCheckJ.inv {J : Judgements md} {env : Env md} {cv cv' : Const
     htp, htr, hst, hsort, rfl⟩
 
 
+/-- **`checkConstantVal` at operations whose annotations, inferred types and sorts are
+judgements of `J`** gives the package's record. -/
+theorem constantValCheckJ_of_ops {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {J : Judgements md}
+    (hannot : ∀ env d e e', ops.annotate env d e = .ok e' → J.annot env d e e')
+    (hinfer : ∀ env d e t, ops.inferType env d e = .ok t → J.infer env d e t)
+    (hsort : ∀ env d t u, ops.ensureSort env d t = .ok u → J.sort env d t u)
+    {env : Env md} {cv cv' : ConstantVal md}
+    (h : Ix.Kernel.checkConstantVal ops env cv = .ok cv') :
+    ConstantValCheckJ J env cv cv' := by
+  obtain ⟨hfind, hres, hpsh, hnd, hlbt, hitf, type, stype, u, hann, htp,
+    htr, hst, hsort', rfl⟩ := Ix.Kernel.checkConstantVal_invAt h
+  exact ⟨type, ⟨Option.isNone_iff_eq_none.mpr hfind, hres, hpsh, hnd, hlbt, hitf,
+    hannot _ _ _ _ hann, htp, htr, ⟨stype, u, hinfer _ _ _ _ hst, hsort _ _ _ _ hsort'⟩⟩,
+    rfl⟩
+
 theorem constantValCheckJ_of_run {μ : CheckMode} {F : Nat} {env : Env md} {cv cv' : ConstantVal md}
     (h : Ix.Kernel.checkConstantVal (fueledOps μ F) env cv = .ok cv') :
-    ConstantValCheckJ (runJ μ F) env cv cv' := by
-  obtain ⟨hfind, hres, hpsh, hnd, hlbt, hitf, type, stype, u, hann, htp,
-    htr, hst, hsort, rfl⟩ := Ix.Kernel.checkConstantVal_inv h
-  exact ⟨type, ⟨Option.isNone_iff_eq_none.mpr hfind, hres, hpsh, hnd, hlbt, hitf,
-    hann, htp, htr, ⟨stype, u, hst, hsort⟩⟩, rfl⟩
+    ConstantValCheckJ (runJ μ F) env cv cv' :=
+  constantValCheckJ_of_ops (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) h
 
 end Ix.Kernel.Semantics

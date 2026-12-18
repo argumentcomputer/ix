@@ -5,6 +5,8 @@ public import IxCK.Kernel.Model.ThmVal
 import IxCK.Kernel.Model.Inductives.FixKit
 import IxCK.Kernel.Verify.Inductives.BlockInv
 import IxCK.Kernel.Verify.Inductives.BlockWF
+import IxCK.Kernel.Verify.Inductives.BlockInvAt
+public import IxCK.Kernel.Model.Inductives.OpsRules
 public import IxCK.Kernel.Inductives.BlockParts
 public import IxCK.Kernel.Inductives.BlockInstall
 public import IxCK.Kernel.Verify.Inductives.BlockGuards
@@ -172,10 +174,10 @@ section Agree
 block's parameter count, with the context the former's data read
 (`ctorFramesGen`'s opening of the former, at a TELESCOPE longer than the
 opening — a member's type has its own indices after the parameters). -/
-private theorem openedParams (mp : EnvModelM V μ env) {F : Nat}
+private theorem openedParams (mp : EnvModelM V μ env) {O : RulesOps md}
     {cvT cvTa : (ConstantVal md)} {nP nFull : Nat} {resSort : Level}
     {pps : (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)}
-    (hccv : Ix.Kernel.checkConstantVal (Ix.Kernel.fueledOps μ F) env cvT = .ok cvTa)
+    (hccv : Ix.Kernel.checkConstantVal O.ops env cvT = .ok cvTa)
     (hFD : FormerData mp.base2 cvTa nFull resSort pps) (hle : nP ≤ nFull)
     {tfvs : List (Expr md)} {trest : (Expr md)}
     (hop : Ix.Kernel.openPisAtFvars nP cvTa.type 0 = some (tfvs, trest))
@@ -183,8 +185,9 @@ private theorem openedParams (mp : EnvModelM V μ env) {F : Nat}
     ∃ R, Opened mp.base2 ψ nP cvTa.type tfvs trest
       ((((pps ψ).take nP).map (·.2.2)).reverse) R := by
   obtain ⟨-, -, -, -, hlbt, hitf, type', -, -, hann', -, -, -, -, rfl⟩ :=
-    Ix.Kernel.checkConstantVal_inv hccv
-  obtain ⟨htf', hbt'⟩ := annotate_syntax hann' hitf hlbt
+    Ix.Kernel.checkConstantVal_invAt hccv
+  obtain ⟨htf', hbt'⟩ :=
+    (judgeFrames_rulesJ env).annot_syntax (O.judged.annot _ _ _ _ hann') hitf hlbt
   simp only at htf' hbt' hop
   obtain ⟨Γ, R, htele, hO⟩ := opened_of hop htf' hbt' (hFD.read ψ) (hFD.okTy ψ)
   obtain ⟨pps', hst', hΓ⟩ := stripPisAV_of_piTeleAV htele
@@ -202,10 +205,10 @@ needs that a single family never did: `blockLeafWalks`'s `hIdx`/`hX`/
 telescope, while `Idss c` for `c ≠ mm` is read off member `c`'s own
 type.  The producer is defeq soundness at the opened fvar frame
 (`paramFrames` at `nF = 0`, between two `nP`-binder openings). -/
-theorem blockParamsIff (hμ : μ.verifiedChecks = true) (mp : EnvModelM V μ env) {F : Nat}
+theorem blockParamsIffO (mp : EnvModelM V μ env) {O : RulesOps md}
     {p : Ix.Kernel.BlockParts md} {isRec : Bool} {envI : (Env md)} {cvTas : List (ConstantVal md)}
     {p₁ : Ix.Kernel.BlockShape md}
-    (h : Ix.Kernel.checkBlockInds (Ix.Kernel.fueledOps μ F) env p isRec
+    (h : Ix.Kernel.checkBlockInds O.ops env p isRec
       = .ok (envI, cvTas, p₁))
     {nPOf : Nat → Nat} {resSort : Level}
     {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)}
@@ -216,9 +219,9 @@ theorem blockParamsIff (hμ : μ.verifiedChecks = true) (mp : EnvModelM V μ env
       Sat V (((ppsOf m₁ ψ).take p.nP).map (·.2.2)).reverse ρ ↔
         Sat V (((ppsOf m₂ ψ).take p.nP).map (·.2.2)).reverse ρ := by
   obtain ⟨ms0, rest, cvTa0, s0, cvs, -, rfl, -, -, htele0, hteles, hagree⟩ :=
-    Ix.Kernel.checkBlockInds_shape h
-  obtain ⟨cvT0, -, -, hccv0, -⟩ := Ix.Kernel.checkBlockTele_shape htele0
-  obtain ⟨hlencvs, hteleAt⟩ := Ix.Kernel.checkBlockTeles_inv hteles
+    Ix.Kernel.checkBlockInds_shapeAt h
+  obtain ⟨cvT0, -, -, hccv0, -⟩ := Ix.Kernel.checkBlockTele_shapeAt htele0
+  obtain ⟨hlencvs, hteleAt⟩ := Ix.Kernel.checkBlockTeles_invAt hteles
   -- every member's frame is member 0's
   have hkey : ∀ m, m < (cvTa0 :: cvs.map (·.1)).length →
       ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
@@ -235,24 +238,41 @@ theorem blockParamsIff (hμ : μ.verifiedChecks = true) (mp : EnvModelM V μ env
       -- member `j + 1`'s own `checkConstantVal` run
       obtain ⟨q, hq, hteleq⟩ := hteleAt j rest[j] (List.getElem?_eq_getElem (by omega))
       obtain rfl : q = cvs[j] := Option.some.inj (hq.symm.trans hjq)
-      obtain ⟨cvTq, -, -, hccvq, -⟩ := Ix.Kernel.checkBlockTele_shape hteleq
+      obtain ⟨cvTq, -, -, hccvq, -⟩ := Ix.Kernel.checkBlockTele_shapeAt hteleq
       -- the agreement's two openings and its per-binder pins
       obtain ⟨-, tfvs0, trest0, tfvs, trest, hop0, hopq, -, hdoms⟩ :=
-        Ix.Kernel.checkBlockAgree_inv hagree cvs[j] (List.getElem_mem hjlen)
+        Ix.Kernel.checkBlockAgree_invAt hagree cvs[j] (List.getElem_mem hjlen)
       obtain ⟨R0, hO0⟩ := openedParams mp hccv0 (hFD 0 cvTa0 (by simp)) (hle 0) hop0 ψ
       obtain ⟨Rq, hOq⟩ := openedParams mp hccvq (hFD (j + 1) _ hjc) (hle (j + 1)) hopq ψ
       have hpin : ∀ i, i < p.nP → ∃ a b, tfvs[i]? = some a ∧ tfvs0[i]? = some b ∧
-          Ix.Kernel.isDefEqCore μ env F i (Expr.fvarTypeD a) (Expr.fvarTypeD b) = .ok true := by
+          rulesJ.defeq env i (Expr.fvarTypeD a) (Expr.fvarTypeD b) := by
         intro i hi
-        obtain ⟨a, b, ha, hb, hdeq⟩ := Ix.Kernel.checkBlockDomsAt_inv hdoms i hi
+        obtain ⟨a, b, ha, hb, hdeq⟩ := Ix.Kernel.checkBlockDomsAt_invAt hdoms i hi
         rw [List.getElem?_map] at hb
         obtain ⟨b', hb', rfl⟩ := Option.map_eq_some_iff.mp hb
-        exact ⟨a, b', ha, hb', by rw [Nat.zero_add] at hdeq; exact hdeq⟩
-      have hpf := paramFrames (nF := 0) (judgeSound_runJ hμ mp F) hO0 hOq hpin
+        exact ⟨a, b', ha, hb', O.judged.defeq _ _ _ _ (by rw [Nat.zero_add] at hdeq; exact hdeq)⟩
+      have hpf := paramFrames (nF := 0) (judgeSound_rulesJ_of mp) hO0 hOq hpin
         p.nP (Nat.le_refl _)
       simpa using (hpf).1 ρ
   intro m₁ m₂ h₁ h₂ ψ ρ
   exact (hkey m₁ h₁ ψ ρ).trans (hkey m₂ h₂ ψ ρ).symm
+
+/-- `blockParamsIffO` at the kernel's verified runs. -/
+theorem blockParamsIff (hμ : μ.verifiedChecks = true) (mp : EnvModelM V μ env) {F : Nat}
+    {p : Ix.Kernel.BlockParts md} {isRec : Bool} {envI : (Env md)} {cvTas : List (ConstantVal md)}
+    {p₁ : Ix.Kernel.BlockShape md}
+    (h : Ix.Kernel.checkBlockInds (Ix.Kernel.fueledOps μ F) env p isRec
+      = .ok (envI, cvTas, p₁))
+    {nPOf : Nat → Nat} {resSort : Level}
+    {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)}
+    (hle : ∀ j, p.nP ≤ nPOf j)
+    (hFD : ∀ (j : Nat) (cvTa : (ConstantVal md)), cvTas[j]? = some cvTa →
+      FormerData mp.base2 cvTa (nPOf j) resSort (ppsOf j)) :
+    ∀ m₁ m₂, m₁ < cvTas.length → m₂ < cvTas.length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Sat V (((ppsOf m₁ ψ).take p.nP).map (·.2.2)).reverse ρ ↔
+        Sat V (((ppsOf m₂ ψ).take p.nP).map (·.2.2)).reverse ρ := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockParamsIffO (O := runOps F) mp h hle hFD
 
 end Agree
 

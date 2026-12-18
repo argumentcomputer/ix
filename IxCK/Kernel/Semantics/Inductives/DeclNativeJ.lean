@@ -757,10 +757,16 @@ local macro_rules
             (by simpa [bind, Except.bind] using ‹_›)))
 
 
-theorem sumIndRunJ_of_run {env envI : Env md} {p p' : InductiveShape md}
+/-! ### At operations judged by a package -/
+
+theorem sumIndRunJ_of_ops {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
+    (hannot : ∀ env d e e', ops.annotate env d e = .ok e' → J.annot env d e e')
+    (hinfer : ∀ env d e t, ops.inferType env d e = .ok t → J.infer env d e t)
+    (hsort : ∀ env d t u, ops.ensureSort env d t = .ok u → J.sort env d t u)
+    {env envI : Env md} {p p' : InductiveShape md}
     {cvTa : ConstantVal md} {capsOf : InductiveShape md → IndCaps md}
-    (h : checkSumInd (fueledOps μ F) env p capsOf = .ok (envI, cvTa, p')) :
-    SumIndRunJ (runJ μ F) env p capsOf envI cvTa p' := by
+    (h : checkSumInd ops env p capsOf = .ok (envI, cvTa, p')) :
+    SumIndRunJ J env p capsOf envI cvTa p' := by
   unfold Ix.Kernel.checkSumInd at h
   obtain ⟨cvTa₀, hccv₀, h⟩ := Ix.Kernel.exceptBind_ok h
   obtain ⟨q, htele, h⟩ := Ix.Kernel.exceptBind_ok h
@@ -776,45 +782,62 @@ theorem sumIndRunJ_of_run {env envI : Env md} {p p' : InductiveShape md}
     obtain ⟨rfl, rfl, rfl⟩ := h
     have hstrip : cvTa'.type.stripPis (p.nP + p.nIdx) = some (bs, .sort s) := by
       rw [hq', beq_iff_eq.mp hc]
-    refine ⟨cvTa₀, s, bs, cvTa', constantValCheckJ_of_run hccv₀, ?_, hstrip, Or.inl rfl, rfl, rfl⟩
-    rcases Ix.Kernel.checkSumTele_shape htele with ⟨rfl, -⟩ | ⟨ty, hccv⟩
+    refine ⟨cvTa₀, s, bs, cvTa', (constantValCheckJ_of_ops hannot hinfer hsort hccv₀), ?_, hstrip, Or.inl rfl, rfl,
+      rfl⟩
+    rcases Ix.Kernel.checkSumTele_shapeAt htele with ⟨rfl, -⟩ | ⟨ty, hccv⟩
     · exact Or.inl rfl
-    · exact Or.inr ⟨ty, constantValCheckJ_of_run hccv⟩
+    · exact Or.inr ⟨ty, (constantValCheckJ_of_ops hannot hinfer hsort hccv)⟩
   · rw [if_neg hc] at h
     close_throw
 
-theorem fieldSortsJ_of_run {env : Env md} {isProp large : Bool} {s : Level} {nP : Nat}
+theorem fieldSortsJ_of_ops {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
+    (hinfer : ∀ env d e t, ops.inferType env d e = .ok t → J.infer env d e t)
+    (hsort : ∀ env d t u, ops.ensureSort env d t = .ok u → J.sort env d t u)
+    (hleq : ∀ l r, ops.leqLevel l r = .ok true → ∀ φ : LevelParam → Nat,
+      Level.eval φ l ≤ Level.eval φ r)
+    {env : Env md} {isProp large : Bool} {s : Level} {nP : Nat}
     {fvs idxArgs : List (Expr md)} {n : Nat} {sorts : List Level}
-    (h : Ix.Kernel.checkStructFieldSortsI (fueledOps μ F) env isProp large s nP fvs idxArgs n
+    (h : Ix.Kernel.checkStructFieldSortsI ops env isProp large s nP fvs idxArgs n
       = .ok sorts) :
-    FieldSortsJ (runJ μ F) env isProp large s nP fvs idxArgs n sorts := by
-  obtain ⟨hlen, hall⟩ := Ix.Kernel.checkStructFieldSortsI_inv h
+    FieldSortsJ J env isProp large s nP fvs idxArgs n sorts := by
+  obtain ⟨hlen, hall⟩ := Ix.Kernel.checkStructFieldSortsI_invAt h
   refine ⟨hlen, fun i hi => ?_⟩
-  obtain ⟨fv, ty, u, hfv, hu, hty, hen, hleq, hz⟩ := hall i hi
-  refine ⟨fv, ty, u, hfv, hu, hty, hen, fun hp => Level.leq_sound (hleq hp),
-    fun hp hl => ?_⟩
+  obtain ⟨fv, ty, u, hfv, hu, hty, hen, hl, hz⟩ := hall i hi
+  refine ⟨fv, ty, u, hfv, hu, hinfer _ _ _ _ hty, hsort _ _ _ _ hen,
+    fun hp => hleq _ _ (hl hp), fun hp hl => ?_⟩
   rcases hz hp hl with h0 | hc
   · refine Or.inl fun φ => ?_
     have := Level.isEquiv_sound (beq_iff_eq.mp h0) φ
     simpa [Level.eval] using this
   · exact Or.inr hc
 
-theorem structDomsJ_of_run {env : Env md} {off : Nat} {fvs doms : List (Expr md)} {n : Nat}
-    (h : Ix.Kernel.checkStructDomsAt (fueledOps μ F) env off fvs doms n = .ok ()) :
-    StructDomsJ (runJ μ F) env off fvs doms n :=
-  Ix.Kernel.checkStructDomsAt_inv h
+theorem structDomsJ_of_ops {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
+    (hdefeq : ∀ env d a b, ops.isDefEq env d a b = .ok true → J.defeq env d a b)
+    {env : Env md} {off : Nat} {fvs doms : List (Expr md)} {n : Nat}
+    (h : Ix.Kernel.checkStructDomsAt ops env off fvs doms n = .ok ()) :
+    StructDomsJ J env off fvs doms n := by
+  intro i hi
+  obtain ⟨a, b, ha, hb, hd⟩ := Ix.Kernel.checkStructDomsAt_invAt h i hi
+  exact ⟨a, b, ha, hb, hdefeq _ _ _ _ hd⟩
 
-theorem sumCtorRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+theorem sumCtorRunJ_of_ops {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
+    (hannot : ∀ env d e e', ops.annotate env d e = .ok e' → J.annot env d e e')
+    (hinfer : ∀ env d e t, ops.inferType env d e = .ok t → J.infer env d e t)
+    (hdefeq : ∀ env d a b, ops.isDefEq env d a b = .ok true → J.defeq env d a b)
+    (hsort : ∀ env d t u, ops.ensureSort env d t = .ok u → J.sort env d t u)
+    (hleq : ∀ l r, ops.leqLevel l r = .ok true → ∀ φ : LevelParam → Nat,
+      Level.eval φ l ≤ Level.eval φ r)
+    {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
     {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}
     {nF : Nat} {sorts : List Level}
-    (h : checkSumCtor (fueledOps μ F) env₀ env T lps nP nIdx resSort isProp large
+    (h : checkSumCtor ops env₀ env T lps nP nIdx resSort isProp large
       cvC nF cvTa = .ok (cvCa, sorts)) :
-    SumCtorRunJ (runJ μ F) env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa
+    SumCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa
       sorts := by
   obtain ⟨-, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2, hdoms, h3, h4, h5, h6,
-    hsorts⟩ := Ix.Kernel.checkSumCtor_shape h
+    hsorts⟩ := Ix.Kernel.checkSumCtor_shapeAt h
   refine ⟨?_, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2,
-    Or.inl (structDomsJ_of_run hdoms), h3, h4, h5, h6, fieldSortsJ_of_run hsorts⟩
+    Or.inl (structDomsJ_of_ops hdefeq hdoms), h3, h4, h5, h6, fieldSortsJ_of_ops hinfer hsort hleq hsorts⟩
   -- the stage stores the normalised constant: the declared one checked, or the
   -- rebuilt one checked from scratch
   unfold Ix.Kernel.checkSumCtor at h
@@ -822,7 +845,7 @@ theorem sumCtorRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelP
   obtain ⟨cvCa', hnorm, h⟩ := Ix.Kernel.exceptBind_ok h
   suffices hout : cvCa' = cvCa by
     subst hout
-    refine ⟨cvCa₀, constantValCheckJ_of_run hccv₀, ?_⟩
+    refine ⟨cvCa₀, (constantValCheckJ_of_ops hannot hinfer hsort hccv₀), ?_⟩
     unfold Ix.Kernel.normCtorVal at hnorm
     obtain ⟨q, -, hnorm⟩ := Ix.Kernel.exceptBind_ok hnorm
     obtain ⟨cbs, _⟩ := q
@@ -836,7 +859,7 @@ theorem sumCtorRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelP
     split at hnorm
     · simp only [pure, Except.pure, Except.ok.injEq] at hnorm
       exact Or.inl hnorm.symm
-    · exact Or.inr ⟨_, constantValCheckJ_of_run hnorm⟩
+    · exact Or.inr ⟨_, (constantValCheckJ_of_ops hannot hinfer hsort hnorm)⟩
   -- the rest of the stage returns the normalised constant unchanged
   obtain ⟨q, -, h⟩ := Ix.Kernel.exceptBind_ok h
   obtain ⟨cbs, cbody⟩ := q
@@ -867,17 +890,70 @@ theorem sumCtorRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelP
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact h.1
 
+theorem sumCtorsRunJ_of_ops {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
+    (hannot : ∀ env d e e', ops.annotate env d e = .ok e' → J.annot env d e e')
+    (hinfer : ∀ env d e t, ops.inferType env d e = .ok t → J.infer env d e t)
+    (hdefeq : ∀ env d a b, ops.isDefEq env d a b = .ok true → J.defeq env d a b)
+    (hsort : ∀ env d t u, ops.ensureSort env d t = .ok u → J.sort env d t u)
+    (hleq : ∀ l r, ops.leqLevel l r = .ok true → ∀ φ : LevelParam → Nat,
+      Level.eval φ l ≤ Level.eval φ r)
+    {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md}
+    {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (h : checkSumCtors ops env₀ env T lps nP nIdx resSort isProp large
+      cvTa cs = .ok (ctorsA, sortss)) :
+    SumCtorsRunJ J env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA
+      sortss := by
+  obtain ⟨hlen, hlenS, hall⟩ := Ix.Kernel.checkSumCtors_invAt h
+  refine ⟨hlen, hlenS, fun j c cA hc hcA => ?_⟩
+  obtain ⟨hnF, sorts, hs, hrun⟩ := hall j c cA hc hcA
+  exact ⟨hnF, sorts, hs, sumCtorRunJ_of_ops hannot hinfer hdefeq hsort hleq hrun⟩
+
+/-! ### At the kernel's runs -/
+
+/-- The kernel's level comparison is sound at every assignment. -/
+theorem fueledOps_leq_sound (l r : Level)
+    (h : (fueledOps (md := md) μ F).leqLevel l r = .ok true) (φ : LevelParam → Nat) :
+    Level.eval φ l ≤ Level.eval φ r :=
+  Level.leq_sound (Ix.Kernel.fueledOps_leqLevel_ok h) φ
+
+theorem sumIndRunJ_of_run {env envI : Env md} {p p' : InductiveShape md}
+    {cvTa : ConstantVal md} {capsOf : InductiveShape md → IndCaps md}
+    (h : checkSumInd (fueledOps μ F) env p capsOf = .ok (envI, cvTa, p')) :
+    SumIndRunJ (runJ μ F) env p capsOf envI cvTa p' :=
+  sumIndRunJ_of_ops (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) h
+
+theorem fieldSortsJ_of_run {env : Env md} {isProp large : Bool} {s : Level} {nP : Nat}
+    {fvs idxArgs : List (Expr md)} {n : Nat} {sorts : List Level}
+    (h : Ix.Kernel.checkStructFieldSortsI (fueledOps μ F) env isProp large s nP fvs idxArgs n
+      = .ok sorts) :
+    FieldSortsJ (runJ μ F) env isProp large s nP fvs idxArgs n sorts :=
+  fieldSortsJ_of_ops (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) fueledOps_leq_sound h
+
+theorem structDomsJ_of_run {env : Env md} {off : Nat} {fvs doms : List (Expr md)} {n : Nat}
+    (h : Ix.Kernel.checkStructDomsAt (fueledOps μ F) env off fvs doms n = .ok ()) :
+    StructDomsJ (runJ μ F) env off fvs doms n :=
+  Ix.Kernel.checkStructDomsAt_inv h
+
+theorem sumCtorRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}
+    {nF : Nat} {sorts : List Level}
+    (h : checkSumCtor (fueledOps μ F) env₀ env T lps nP nIdx resSort isProp large
+      cvC nF cvTa = .ok (cvCa, sorts)) :
+    SumCtorRunJ (runJ μ F) env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa
+      sorts :=
+  sumCtorRunJ_of_ops (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) (fun _ _ _ _ h => h)
+    (fun _ _ _ _ h => h) fueledOps_leq_sound h
+
 theorem sumCtorsRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
     {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md}
     {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
     (h : checkSumCtors (fueledOps μ F) env₀ env T lps nP nIdx resSort isProp large
       cvTa cs = .ok (ctorsA, sortss)) :
     SumCtorsRunJ (runJ μ F) env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA
-      sortss := by
-  obtain ⟨hlen, hlenS, hall⟩ := Ix.Kernel.checkSumCtors_inv h
-  refine ⟨hlen, hlenS, fun j c cA hc hcA => ?_⟩
-  obtain ⟨hnF, sorts, hs, hrun⟩ := hall j c cA hc hcA
-  exact ⟨hnF, sorts, hs, sumCtorRunJ_of_run hrun⟩
+      sortss :=
+  sumCtorsRunJ_of_ops (fun _ _ _ _ h => h) (fun _ _ _ _ h => h) (fun _ _ _ _ h => h)
+    (fun _ _ _ _ h => h) fueledOps_leq_sound h
 
 theorem nativeRecRunJ_of_run {env : Env md} {p : NativeParts md} {cvTa cvRa : ConstantVal md}
     {ctorsA : List (ConstantVal md × Nat)} {rhss : List (Expr md)}

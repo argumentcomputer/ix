@@ -52,7 +52,8 @@ premises `LfpDatum.fitAcc_holeOp` asks of one constructor.  From the
 derivation (`memberCtorD_acc`, the container rules under `hcovk`), its
 U2 typing, the datum's reading facts and grading, and U4. -/
 theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
-    {ψ : LevelParam → Nat} (hin : ∀ ψ, Rules.RulesInputs V mp.base2 ψ) {F : Nat} {Rc : NestCtorNf md → Prop}
+    {ψ : LevelParam → Nat} (hin : ∀ ψ, Rules.RulesInputs V mp.base2 ψ) {O : RulesOps md}
+    {Rc : NestCtorNf md → Prop}
     {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
@@ -69,11 +70,11 @@ theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
       cA.1.type = some crest)
     {tyN : (Expr md)}
     {ksD : List NestFieldKind} {ts : List (PosTree md)}
-    (hd : MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) Rc cA.2 crest
+    (hd : MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?) Rc cA.2 crest
       ksD tyN ts)
     (hcovk : (∃ k ∈ ksD, k.flat = false) →
       ContOk mp ψ (d.w ψ) (p.nestCtx fvsP env.find?))
-    {ty : (Expr md)} (hinf : Ix.Kernel.inferTypeCore .verified env F
+    {ty : (Expr md)} (hinf : O.ops.inferType env
       ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
     (hnf : d.nfFF c j = tyN)
     {ρp : Nat → V} (hs : Sat V (d.params ψ).reverse ρp)
@@ -91,7 +92,7 @@ theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
           ∀ e ∈ d.absE ψ c j, interp V (consList fs (d.toLfp.frame ψ ρp X)) e
             = interp V (consList fs (d.toLfp.frame ψ ρp X')) e) := by
   obtain ⟨ab, abN, hhi, hca, hNr, hab, habLen, hlabN, hfr, hCP, hgr, hfrN, -, -, hEq,
-    hsatFrame⟩ := blockCtorHoleCtx (O := runOps _) hin hN hcore hnames hlps hnP hk hcv0 hop0 hholes hcj
+    hsatFrame⟩ := blockCtorHoleCtx (O := O) hin hN hcore hnames hlps hnP hk hcv0 hop0 hholes hcj
       hCf hCb hcrest hinf hd hnf
   generalize hL : d.holeCtx ψ = L at hCP hgr hEq hsatFrame
   have hcN : (p.nestCtx fvsP env.find?).names = d.memberNames := hnames
@@ -124,14 +125,14 @@ theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
   rw [habLen] at hsm
   -- the derivation
   obtain ⟨nds, cur, hteleD, htyN, hU4, hhead, hok⟩ := hd
-  have hPi := memberCtorD_acc (O := runOps _) mp hin hteleD hhead hok hcovk hfr hCP hca hgr hR hsm
+  have hPi := memberCtorD_acc (O := O) mp hin hteleD hhead hok hcovk hfr hCP hca hgr hR hsm
   rw [← habLen] at hPi
   obtain ⟨Af, htele, hinv, hQf⟩ := teleAccP_of_piAccThen ab abN _ (ctx.hiAt 0) 0
     (nds.map (·.1)) L.reverse _ (d.toLfp.MemberQ ψ) hEq hR.dom
     (fun ρ ρ₀ h hw => (hG' ρ ρ₀ h).toBound hw)
     (holeQ_top_iff hhi hcNl hcP har) (Nat.le_refl _) hPi
   -- the syntax: the opened normal form, U4
-  obtain ⟨xs, rest', hopN, hkl, hnl, hxs⟩ := memberCtorD_open (O := runOps _) mp.base2.wf hfr.2.1 hteleD htyN
+  obtain ⟨xs, rest', hopN, hkl, hnl, hxs⟩ := memberCtorD_open (O := O) mp.base2.wf hfr.2.1 hteleD htyN
   have hU4' : ∀ i, i < cA.2 → (ksD.getD i .ordinary != .ordinary) = true →
       Ix.Kernel.structUsedLater tyN 0 i = false := by
     intro i hi hg
@@ -248,14 +249,16 @@ theorem nestCtx_sort_eval {d : BlockData md V} {p : BlockParts md} (hR : p.resSo
 /-- **The hole fit of a uniform block is accessible, with one bound
 (of the level at a `Type`-valued block)**, from the positivity stage's derivation of every member
 constructor (the container rules read `hcovk`). -/
-theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelM V .verified env) {F : Nat}
+theorem blockAccTuple_of_run {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
+    {O : RulesOps md}
     {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
     {p : BlockParts md} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))}
     {nodes : (Ix.Kernel.NestState md)}
-    (hrun : Ix.Kernel.checkBlockPositivity (m := CheckM md) (fueledOps .verified F) env env.find? p cvTas ctorsAs = .ok (kinds, nfs, nodes))
+    (hrun : Ix.Kernel.checkBlockPositivity (m := CheckM md) O.ops env env.find? p cvTas ctorsAs
+      = .ok (kinds, nfs, nodes))
     (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps)
     (hnP : p.nP = d.nP) (hnIdxs : p.nIdxs = d.nIdxs) (hk : d.k = d.memberNames.length)
     (hinst : d.nInst = 0) (hlenCA : ctorsAs.length = d.k)
@@ -271,7 +274,7 @@ theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelM V .verified env) {
       FieldsOkB (d.w ψ) (d.toLfp.frame ψ ρp X) (d.absF ψ c j)) :
     ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM (O := runOps _) mp.base2.wf hrun
+    checkBlockPositivity_derivM (O := O) mp.base2.wf hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hcore.1 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by
@@ -305,7 +308,7 @@ theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelM V .verified env) {
       obtain ⟨crest, ksr, tsr, hcrest, hd, -, ⟨ty, hty⟩, -⟩ :=
         hder c (d.ctorsM c) (hctorsAs c hck) j _ hcj
       obtain ⟨hCf, hCb⟩ := hclosed c j _ hcj
-      obtain ⟨ord, Af, h1, h2, h3, h4⟩ := blockCtorAcc_of_walk mp hin hN hcore hnames hlps hnP
+      obtain ⟨ord, Af, h1, h2, h3, h4⟩ := blockCtorAcc_of_walk (O := O) mp hin hN hcore hnames hlps hnP
         hnIdxs hk hcv0 hop0 hholes hcj hCf hCb hcrest hd (fun _ => hcovk fvsP) hty
         (hnfs c j _ hcj) hs (hG c hc j hj)
       exact ⟨(ord, Af), fun _ _ => ⟨h1, h2, h3, h4⟩⟩
@@ -324,6 +327,36 @@ frame**, with a bound that is a set of the level at a `Type`-valued one
 — whence the operator's accessibility, (W) and monotonicity: the block theorem with the
 container rules read at the walk's carrier (coverage) and the walk
 context's sort (the block's level). -/
+theorem blockAccO {μ : Ix.Kernel.CheckMode} {O : RulesOps md}
+    {env : (Env md)} (mp : EnvModelM V μ env) {d : BlockData md V} {lps : List LevelParam}
+    {cvTas : List (ConstantVal md)} {p₁ : BlockShape md} {isRec : Bool} {p : BlockParts md}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {posKs : List (List (List Ix.Kernel.NestFieldKind)) × List (List (Expr md)) × (Ix.Kernel.NestState md)}
+    (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts mp.base2 d lps cvTas p₁ isRec)
+    (hrun : Ix.Kernel.checkBlockPositivity (m := CheckM md) O.ops env env.find?
+      p cvTas ctorsAs = .ok posKs)
+    (hnames : p.memberNames = d.memberNames) (hlps : p.lps = lps) (hnP : p.nP = d.nP)
+    (hnIdxs : p.nIdxs = d.nIdxs) (hresS : p.resSort = d.resSort)
+    (hk : d.k = d.memberNames.length) (hinst : d.nInst = 0) (hlenCA : ctorsAs.length = d.k)
+    (hctorsAs : ∀ c, c < d.k → ctorsAs[c]? = some (d.ctorsM c))
+    (hclosed : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
+      cA.1.type.hasFvar = false ∧ cA.1.type.looseBVarsBounded 0 = true)
+    (hnfs : ∀ (c j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
+      d.nfFF c j = (posKs.2.1.getD c []).getD j default)
+    -- coverage at the walk's carrier (the containers' clauses are recorded)
+    (hcov : ∃ mk : EnvModelM V μ env, mk.base2 = mp.base2 ∧ LfpCover mk p.memberNames)
+    (ψ : LevelParam → Nat) (ρp : Nat → V) (hs : Sat V (d.params ψ).reverse ρp)
+    (hG : ∀ c, c < d.N → ∀ j, j < (d.ctorsM c).length →
+      ∀ X, InTupleSpace (d.toLfp.w ψ) d.toLfp.N (d.toLfp.idx ψ ρp) X →
+      FieldsOkB (d.w ψ) (d.toLfp.frame ψ ρp X) (d.absF ψ c j)) :
+    ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
+  obtain ⟨mk, hbk, hcovk⟩ := hcov
+  have hcore' : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec := by rw [hbk]; exact hcore
+  exact blockAccTuple_of_run (O := O) mk hN hcore' hrun hnames hlps hnP hnIdxs hk hinst hlenCA hctorsAs
+    hclosed hnfs ψ ρp hs (fun fvsP => ⟨contCover_of hcovk (fun _ => rfl),
+      nestCtx_sort_eval hresS fvsP env.find? ψ⟩) hG
+
+/-- `blockAccO` at the kernel's verified runs. -/
 theorem blockAcc_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     {env : (Env md)} (mp : EnvModelM V μ env) {d : BlockData md V} {lps : List LevelParam}
     {cvTas : List (ConstantVal md)} {p₁ : BlockShape md} {isRec : Bool} {p : BlockParts md}
@@ -348,10 +381,7 @@ theorem blockAcc_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedChecks = tr
       FieldsOkB (d.w ψ) (d.toLfp.frame ψ ρp X) (d.absF ψ c j)) :
     ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  obtain ⟨mk, hbk, hcovk⟩ := hcov
-  have hcore' : BlockHoleCtxFacts mk.base2 d lps cvTas p₁ isRec := by rw [hbk]; exact hcore
-  exact blockAccTuple_of_run mk hN hcore' hrun hnames hlps hnP hnIdxs hk hinst hlenCA hctorsAs
-    hclosed hnfs ψ ρp hs (fun fvsP => ⟨contCover_of hcovk (fun _ => rfl),
-      nestCtx_sort_eval hresS fvsP env.find? ψ⟩) hG
+  exact blockAccO (O := runOps F) mp hN hcore hrun hnames hlps hnP hnIdxs hresS hk hinst hlenCA
+    hctorsAs hclosed hnfs hcov ψ ρp hs hG
 
 end Ix.Kernel.Model

@@ -42,13 +42,14 @@ local macro_rules
 
 /-! ## The frame walks: binder-domain pins and field sorts -/
 
-/-- `checkStructDomsAt`, inverted: every position below the walk's
-bound carries a successful `isDefEqCore` at its own frame. -/
-theorem checkStructDomsAt_inv {env : Env md} {F off : Nat} {fvs doms : List (Expr md)} :
+/-- `checkStructDomsAt`, inverted at any operations: every position below the
+walk's bound carries a successful `isDefEq` at its own frame. -/
+theorem checkStructDomsAt_invAt {ops : CheckerOps md (CheckM md)} {env : Env md} {off : Nat}
+    {fvs doms : List (Expr md)} :
     ∀ {j : Nat},
-      checkStructDomsAt (fueledOps mode F) env off fvs doms j = .ok () →
+      checkStructDomsAt ops env off fvs doms j = .ok () →
       ∀ i, i < j → ∃ a b, fvs[i]? = some a ∧ doms[i]? = some b ∧
-        isDefEqCore mode env F (off + i) (Expr.fvarTypeD a) b = .ok true
+        ops.isDefEq env (off + i) (Expr.fvarTypeD a) b = .ok true
   | 0, _, i, hi => absurd hi (Nat.not_lt_zero _)
   | j + 1, h, i, hi => by
     unfold checkStructDomsAt at h
@@ -58,7 +59,6 @@ theorem checkStructDomsAt_inv {env : Env md} {F off : Nat} {fvs doms : List (Exp
     have hb' := unwrapOr_ok hb
     try simp only at h
     obtain ⟨c, hc, h⟩ := exceptBind_ok h
-    have hc' : isDefEqCore mode env F (off + j) (Expr.fvarTypeD a) b = .ok c := hc
     cases c with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -67,8 +67,16 @@ theorem checkStructDomsAt_inv {env : Env md} {F off : Nat} {fvs doms : List (Exp
     rw [if_pos rfl] at h
     try simp only at h
     rcases Nat.lt_or_ge i j with hij | hij
-    · exact checkStructDomsAt_inv h i hij
+    · exact checkStructDomsAt_invAt h i hij
     · obtain rfl : i = j := by omega
-      exact ⟨a, b, ha', hb', hc'⟩
+      exact ⟨a, b, ha', hb', hc⟩
+
+/-- `checkStructDomsAt`, inverted: every position below the walk's
+bound carries a successful `isDefEqCore` at its own frame. -/
+theorem checkStructDomsAt_inv {env : Env md} {F off : Nat} {fvs doms : List (Expr md)}
+    {j : Nat} (h : checkStructDomsAt (fueledOps mode F) env off fvs doms j = .ok ()) :
+    ∀ i, i < j → ∃ a b, fvs[i]? = some a ∧ doms[i]? = some b ∧
+      isDefEqCore mode env F (off + i) (Expr.fvarTypeD a) b = .ok true :=
+  checkStructDomsAt_invAt h
 
 end Ix.Kernel

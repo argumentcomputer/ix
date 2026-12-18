@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.SumData
+public import IxCK.Kernel.Model.Inductives.BlockData
 import IxCK.Kernel.Model.Inductives.StructBodyFrames
 public import IxCK.Kernel.Verify.Inductives.FixWF
 public section
@@ -134,50 +135,6 @@ theorem fixOpened_of {env₀ : Env md} {T : Key md} {lps : List LevelParam} {nP 
 
 /-! ## The constructor's data -/
 
-/-- The leading Π-entries of a Π-telescope's reading carry the reading's
-bits: domain bit `0`, codomain bit a `pwBit` (so at most `1`). -/
-theorem stripPisAV_denoteMeta_bits {acval : Key md → (LevelParam → Nat) → AnnotTerm} {env : Env md}
-    {φ : LevelParam → Nat} :
-    ∀ (n : Nat) {d : Nat} {e : Expr md} {fvs : List (Expr md)} {o : Expr md} {ea : AnnotTerm}
-      {pps : List (Nat × Nat × AnnotTerm)} {b : AnnotTerm},
-      openPisAtFvars n e d = some (fvs, o) → denoteMeta acval env φ d e = some ea →
-      stripPisAV n ea = some (pps, b) → ∀ p ∈ pps, p.1 = 0 ∧ p.2.1 ≤ 1
-  | 0, _, _, _, _, _, _, _, _, _, hst => by
-    simp only [stripPisAV, Option.some.injEq, Prod.mk.injEq] at hst
-    obtain ⟨rfl, -⟩ := hst
-    exact fun _ h => nomatch h
-  | n + 1, d, e, fvs, o, ea, pps, b, hop, hr, hst => by
-    match e, hop with
-    | .forallE ty bd mb, hop =>
-      obtain ⟨ta, ba, -, hba, rfl⟩ := denoteMeta_forallE_inv hr
-      simp only [openPisAtFvars] at hop
-      split at hop
-      · next fvs' o' hop' =>
-        simp only [stripPisAV] at hst
-        cases hst' : stripPisAV n ba with
-        | none => rw [hst'] at hst; exact nomatch hst
-        | some q =>
-          rw [hst'] at hst
-          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hst
-          obtain ⟨rfl, -⟩ := hst
-          intro p hp
-          simp only [List.mem_cons] at hp
-          rcases hp with rfl | hp
-          · refine ⟨rfl, ?_⟩
-            show pwBit φ mb.pw ≤ 1
-            unfold pwBit; split <;> omega
-          · exact stripPisAV_denoteMeta_bits n hop' hba hst' p hp
-      · exact nomatch hop
-    | .bvar _, hop => nomatch hop
-    | .fvar _ _, hop => nomatch hop
-    | .sort _, hop => nomatch hop
-    | .const _ _, hop => nomatch hop
-    | .app _ _, hop => nomatch hop
-    | .lam _ _ _, hop => nomatch hop
-    | .letE _ _ _ _, hop => nomatch hop
-    | .proj _ _ _, hop => nomatch hop
-    | .lit _, hop => nomatch hop
-
 /-- **A recursive constructor's data** at a carrier storing the former
 (see the module docstring). -/
 structure FixCtorDataI {env : Env md} (m : EnvModel V env) (env₀ : Env md) (T : Key md)
@@ -258,35 +215,6 @@ open Ix.Kernel (Env Expr Key Level ConstantInfo ConstantVal RecFieldKind IndCaps
 universe w'
 
 variable {V : Type w'} [SetTheory V] {μ : CheckMode} {env : Env md}
-
-/-- The parameter variables read to the parameter spine at depth `D`. -/
-theorem denoteMetaSpine_params {acval : Key md → (LevelParam → Nat) → AnnotTerm} {φ : LevelParam → Nat}
-    (D : Nat) {fvsP : List (Expr md)} {nP : Nat} (hlen : fvsP.length = nP)
-    (hidx : ∀ k x, fvsP[k]? = some x → ∃ ty, x = Expr.fvar k ty) :
-    DenoteMetaSpine acval env φ D fvsP (paramBvarsAt nP D) := by
-  have := denoteMetaSpine_fvars (acval := acval) (env := env) (φ := φ) D fvsP 0
-    (fun k x hx => by
-      obtain ⟨ty, h⟩ := hidx k x hx
-      exact ⟨ty, by rw [h, Nat.zero_add]⟩)
-  rw [hlen] at this
-  have he : ((List.range nP).map fun k => AnnotTerm.bvar (D - 1 - (0 + k))) = paramBvarsAt nP D := by
-    unfold paramBvarsAt
-    apply List.map_congr_left
-    intro k _
-    rw [Nat.zero_add]
-  rwa [he] at this
-
-/-- The Π-tower's closedness, inverted: the domains under the earlier
-ones, the body under all. -/
-theorem bvarsBelow_mkPisAV_inv {k : Nat} :
-    ∀ {ds : List (Nat × Nat × AnnotTerm)} {b : AnnotTerm}, Term.bvarsBelow k (mkPisAV ds b).erase →
-      DomsBelow k ds ∧ Term.bvarsBelow (k + ds.length) b.erase
-  | [], _, h => ⟨trivial, by simpa [mkPisAV] using h⟩
-  | d :: ds, b, h => by
-    simp only [mkPisAV, AnnotTerm.erase_pi] at h
-    obtain ⟨hd, hb⟩ := h
-    obtain ⟨h1, h2⟩ := bvarsBelow_mkPisAV_inv (k := k + 1) (ds := ds) hb
-    exact ⟨⟨hd, h1⟩, by simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h2⟩
 
 /-- **The recursive constructor's data**, from its stage run at the
 environment holding the former and the opened-form guard. -/

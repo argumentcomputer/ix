@@ -7,6 +7,7 @@ import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Verify.ExceptBind
 import IxCK.Kernel.Inductives.FieldTele
 import IxCK.Kernel.Verify.Inductives.BlockWF
+import IxCK.Kernel.Verify.Inductives.BlockInvAt
 import IxCK.Kernel.Verify.Inductives.GenRecRun
 import IxCK.Kernel.Verify.Inductives.StoredRecsInv
 
@@ -197,24 +198,25 @@ theorem consBlockCtors_find?_mem {nP : Nat} :
 /-- **One member's constructor loop, read at the names**: the stored
 constructors carry the member's constructor names and field counts, in
 order, each fresh at the environment the loop checks at. -/
-theorem checkDeclCtors_names {mode : CheckMode} {env₀ env : Env md} {T : Key md}
+theorem checkDeclCtors_names {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {env₀ env : Env md} {T : Key md}
     {lps : List LevelParam} {nP nIdx : Nat} {resSort : Level} {isProp large : Bool}
-    {cvTa : ConstantVal md} {F : Nat}
+    {cvTa : ConstantVal md}
     {cs ctorsA : List ((ConstantVal md) × Nat)} {sortss : List (List Level)}
-    (h : Ix.Kernel.checkDeclCtors (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+    (h : Ix.Kernel.checkDeclCtors ops env₀ env T lps nP nIdx resSort isProp large
       cvTa cs = .ok (ctorsA, sortss)) :
     ctorsA.map (fun cA => (cA.1.name, cA.2)) = cs.map (fun c => (c.1.name, c.2)) ∧
     ∀ cA ∈ ctorsA, env.find? cA.1.name = none := by
-  obtain ⟨hlen, -, hall⟩ := Ix.Kernel.checkDeclCtors_inv h
+  obtain ⟨hlen, -, hall⟩ := Ix.Kernel.checkDeclCtors_invAt h
   have hpos : ∀ (j : Nat) (hj : j < ctorsA.length),
       ctorsA[j].1.name = (cs[j]'(hlen ▸ hj)).1.name ∧ ctorsA[j].2 = (cs[j]'(hlen ▸ hj)).2 ∧
       env.find? ctorsA[j].1.name = none := by
     intro j hj
     obtain ⟨hnF, _, -, hrun⟩ := hall j (cs[j]'(hlen ▸ hj)) (ctorsA[j])
       (List.getElem?_eq_getElem _) (List.getElem?_eq_getElem hj)
-    obtain ⟨⟨_, hccv⟩, -, -⟩ := Ix.Kernel.checkDeclCtor_shape hrun
+    obtain ⟨⟨_, hccv⟩, -, -⟩ := Ix.Kernel.checkDeclCtor_shapeAt hrun
     obtain ⟨hfC, -, -, -, -, -, _, _, _, -, -, -, -, -, hCeq⟩ :=
-      Ix.Kernel.checkConstantVal_inv hccv
+      Ix.Kernel.checkConstantVal_invAt hccv
     have hn : ctorsA[j].1.name = (cs[j]'(hlen ▸ hj)).1.name := by rw [hCeq]
     exact ⟨hn, hnF, by rw [hn]; exact hfC⟩
   refine ⟨?_, fun cA hcA => ?_⟩
@@ -230,10 +232,11 @@ theorem checkDeclCtors_names {mode : CheckMode} {env₀ env : Env md} {T : Key m
 /-- **The members' constructor loops, read at the names**: member by
 member, the stored constructors carry the members' constructor names
 and field counts, each fresh at the environment the loops check at. -/
-theorem checkBlockCtors_names {mode : CheckMode} {env₀ env : Env md} {q : BlockShape md} {F : Nat} :
+theorem checkBlockCtors_names {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {env₀ env : Env md} {q : BlockShape md} :
     ∀ {l : List (MemberShape md × (ConstantVal md))} {ctorsAs : List (List ((ConstantVal md) × Nat))}
       {sortsss : List (List (List Level))},
-      checkBlockCtors (fueledOps mode F) env₀ env q l = .ok (ctorsAs, sortsss) →
+      checkBlockCtors ops env₀ env q l = .ok (ctorsAs, sortsss) →
       ctorsAs.map (·.map (fun cA => (cA.1.name, cA.2)))
         = l.map (fun mc => mc.1.ctors.map (fun c => (c.1.name, c.2))) ∧
       ∀ ctorsA ∈ ctorsAs, ∀ cA ∈ ctorsA, env.find? cA.1.name = none
@@ -261,24 +264,25 @@ theorem checkBlockCtors_names {mode : CheckMode} {env₀ env : Env md} {q : Bloc
 /-! ## The formers' stage: freshness -/
 
 /-- **The k formers are consed at names fresh before the block.** -/
-theorem checkBlockInds_fresh {mode : CheckMode} {env envI : Env md} {p : BlockParts md} {isRec : Bool}
-    {cvTas : List (ConstantVal md)} {p₁ : BlockShape md} {F : Nat}
-    (h : Ix.Kernel.checkBlockInds (fueledOps mode F) env p isRec = .ok (envI, cvTas, p₁)) :
+theorem checkBlockInds_fresh {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {env envI : Env md} {p : BlockParts md} {isRec : Bool}
+    {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
+    (h : Ix.Kernel.checkBlockInds ops env p isRec = .ok (envI, cvTas, p₁)) :
     ∀ cv ∈ cvTas, env.find? cv.name = none := by
-  obtain ⟨ms0, rest, cvTa0, s0, cvs, -, rfl, -, -, h0, hcvs, -⟩ := Ix.Kernel.checkBlockInds_shape h
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, -, rfl, -, -, h0, hcvs, -⟩ := Ix.Kernel.checkBlockInds_shapeAt h
   have hone : ∀ {ms : MemberShape md} {cv : ConstantVal md} {s : Level},
-      Ix.Kernel.checkBlockTele (fueledOps mode F) env p.nP ms = .ok (cv, s) →
+      Ix.Kernel.checkBlockTele ops env p.nP ms = .ok (cv, s) →
       env.find? cv.name = none := by
     intro ms cv s hh
-    obtain ⟨cvT, -, -, hcv, -⟩ := Ix.Kernel.checkBlockTele_shape hh
-    obtain ⟨hf, -, -, -, -, -, _, _, _, -, -, -, -, -, heq⟩ := Ix.Kernel.checkConstantVal_inv hcv
+    obtain ⟨cvT, -, -, hcv, -⟩ := Ix.Kernel.checkBlockTele_shapeAt hh
+    obtain ⟨hf, -, -, -, -, -, _, _, _, -, -, -, -, -, heq⟩ := Ix.Kernel.checkConstantVal_invAt hcv
     rw [heq]; exact hf
   intro cv hcv
   rcases List.mem_cons.mp hcv with rfl | hcv'
   · exact hone h0
   · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hcv'
     obtain ⟨i, hi⟩ := List.getElem?_of_mem hq
-    obtain ⟨hlen, hall⟩ := Ix.Kernel.checkBlockTeles_inv hcvs
+    obtain ⟨hlen, hall⟩ := Ix.Kernel.checkBlockTeles_invAt hcvs
     have hil : i < rest.length := by
       rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
     obtain ⟨q', hq', hrun⟩ := hall i (rest[i]) (List.getElem?_eq_getElem hil)

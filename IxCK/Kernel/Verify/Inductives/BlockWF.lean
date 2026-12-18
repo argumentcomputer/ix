@@ -5,6 +5,7 @@ public import IxCK.Kernel.Inductives.FieldTele
 public import IxCK.Kernel.Inductives.BlockInstall
 public import IxCK.Kernel.Inductives.BlockParts
 public import IxCK.Kernel.Verify.Inductives.BlockInv
+public import IxCK.Kernel.Verify.Inductives.BlockInvAt
 import IxCK.Kernel.Verify.Shift
 
 public section
@@ -106,14 +107,15 @@ theorem envWF_consBlockInds {p₁ : (BlockShape md)} {isRec : Bool} :
       obtain ⟨h1, h2, h3, h4, h5⟩ := hall cvTa' (List.mem_cons_of_mem _ hc')
       exact ⟨h1, h2, Expr.constsResolve_mono h3, h4, h5⟩
 
-/-- **Stage 1 at the run level**: the environment holding the k formers
+/-- **Stage 1 at any operations**: the environment holding the k formers
 is well-formed, and every annotated former's type is closed. -/
-theorem direct_block_inds_wf {env envI : (Env md)} (henv : EnvWF env)
-    {p : (BlockParts md)} {isRec : Bool} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)} {F : Nat}
-    (h : checkBlockInds (fueledOps mode F) env p isRec = .ok (envI, cvTas, p₁)) :
+theorem direct_block_inds_wfAt {ops : CheckerOps md (CheckM md)} (hA : AnnotScopedOps ops)
+    {env envI : (Env md)} (henv : EnvWF env)
+    {p : (BlockParts md)} {isRec : Bool} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)}
+    (h : checkBlockInds ops env p isRec = .ok (envI, cvTas, p₁)) :
     EnvWF envI ∧ ∀ cvTa ∈ cvTas, cvTa.type.hasFvar = false := by
   obtain ⟨ms0, rest, cvTa0, s0, cvs, hm, rfl, rfl, rfl, hq, hcvs, -⟩ :=
-    checkBlockInds_shape h
+    checkBlockInds_shapeAt h
   have key : ∀ cvTa ∈ cvTa0 :: cvs.map (·.1),
       cvTa.type.hasFvar = false ∧
       cvTa.type.allLevelParamsDefined cvTa.levelParams = true ∧
@@ -122,15 +124,15 @@ theorem direct_block_inds_wf {env envI : (Env md)} (henv : EnvWF env)
       (cvTa.type.stripPis (p.toBlockShape.withSort s0).nP).isSome = true := by
     intro cvTa hcv
     have step : ∀ (ms : (MemberShape md)) (s : Level),
-        checkBlockTele (fueledOps mode F) env p.nP ms = .ok (cvTa, s) →
+        checkBlockTele ops env p.nP ms = .ok (cvTa, s) →
         cvTa.type.hasFvar = false ∧
         cvTa.type.allLevelParamsDefined cvTa.levelParams = true ∧
         cvTa.type.constsResolve env = true ∧
         cvTa.type.looseBVarsBounded 0 = true ∧
         (cvTa.type.stripPis (p.toBlockShape.withSort s0).nP).isSome = true := by
       intro ms s hte
-      obtain ⟨cvT, -, -, hccv, bs, hstrip⟩ := checkBlockTele_shape hte
-      obtain ⟨g1, g2, g3, g4⟩ := checkConstantVal_typeWF hccv
+      obtain ⟨cvT, -, -, hccv, bs, hstrip⟩ := checkBlockTele_shapeAt hte
+      obtain ⟨g1, g2, g3, g4⟩ := checkConstantVal_typeWFAt hA hccv
       refine ⟨g1, g2, g3, g4, ?_⟩
       refine stripPis_isSome_of_le (n := p.nP + ms.nIdx) (Nat.le_add_right _ _) ?_
       rw [hstrip]; rfl
@@ -139,13 +141,21 @@ theorem direct_block_inds_wf {env envI : (Env md)} (henv : EnvWF env)
     · exact step ms0 s0 hq
     · obtain ⟨q, hq', rfl⟩ := List.mem_map.mp hcv
       obtain ⟨i, hi⟩ := List.getElem?_of_mem hq'
-      obtain ⟨hlen, hall⟩ := checkBlockTeles_inv hcvs
+      obtain ⟨hlen, hall⟩ := checkBlockTeles_invAt hcvs
       have hil : i < rest.length := by
         rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
       obtain ⟨q', hq'', hte⟩ := hall i rest[i] (List.getElem?_eq_getElem hil)
       obtain rfl := Option.some.inj (hi.symm.trans hq'')
       exact step rest[i] q.2 hte
   exact ⟨envWF_consBlockInds henv key, fun cvTa hcv => (key cvTa hcv).1⟩
+
+/-- **Stage 1 at the run level**: the environment holding the k formers
+is well-formed, and every annotated former's type is closed. -/
+theorem direct_block_inds_wf {env envI : (Env md)} (henv : EnvWF env)
+    {p : (BlockParts md)} {isRec : Bool} {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)} {F : Nat}
+    (h : checkBlockInds (fueledOps mode F) env p isRec = .ok (envI, cvTas, p₁)) :
+    EnvWF envI ∧ ∀ cvTa ∈ cvTas, cvTa.type.hasFvar = false :=
+  direct_block_inds_wfAt (annotScopedOps_fueledOps mode F) henv h
 
 /-! ## Stage 1b: the constructors consed, member by member -/
 
@@ -176,15 +186,16 @@ theorem envWF_consBlockCtors {nP : Nat} :
     obtain ⟨h1, h2, h3, h4⟩ := hall ctorsA' (List.mem_cons_of_mem _ hc') c hc
     exact ⟨h1, h2, constsResolve_consSumCtors h3, h4⟩
 
-/-- **Stage 1b at the run level**: the environment holding the k
+/-- **Stage 1b at any operations**: the environment holding the k
 formers and all the constructors is well-formed. -/
-theorem direct_block_ctors_wf {env₀ env₁ : (Env md)} (henv : EnvWF env₁)
+theorem direct_block_ctors_wfAt {ops : CheckerOps md (CheckM md)} (hA : AnnotScopedOps ops)
+    {env₀ env₁ : (Env md)} (henv : EnvWF env₁)
     {q : (BlockShape md)} {l : List ((MemberShape md) × (ConstantVal md))}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {sortsss : List (List (List Level))}
-    {nP F : Nat}
-    (h : checkBlockCtors (fueledOps mode F) env₀ env₁ q l = .ok (ctorsAs, sortsss)) :
+    {nP : Nat}
+    (h : checkBlockCtors ops env₀ env₁ q l = .ok (ctorsAs, sortsss)) :
     EnvWF (consBlockCtors nP ctorsAs env₁) := by
-  obtain ⟨hlen, -, hall⟩ := checkBlockCtors_inv h
+  obtain ⟨hlen, -, hall⟩ := checkBlockCtors_invAt h
   refine envWF_consBlockCtors henv ?_
   intro ctorsA hcA c hc
   obtain ⟨i, hi⟩ := List.getElem?_of_mem hcA
@@ -192,15 +203,25 @@ theorem direct_block_ctors_wf {env₀ env₁ : (Env md)} (henv : EnvWF env₁)
     rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
   obtain ⟨ctorsA', sortss, hcA', -, hcs⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
   obtain rfl := Option.some.inj (hi.symm.trans hcA')
-  obtain ⟨-, -, hallc⟩ := checkDeclCtors_inv hcs
+  obtain ⟨-, -, hallc⟩ := checkDeclCtors_invAt hcs
   obtain ⟨j, hj⟩ := List.getElem?_of_mem hc
   have hjl : j < ctorsA.length := (List.getElem?_eq_some_iff.mp hj).1
   have hjl' : j < l[i].1.ctors.length := by
-    obtain ⟨hlc, -, -⟩ := checkDeclCtors_inv hcs
+    obtain ⟨hlc, -, -⟩ := checkDeclCtors_invAt hcs
     omega
   obtain ⟨-, sorts, -, hctor⟩ :=
     hallc j l[i].1.ctors[j] c (List.getElem?_eq_getElem hjl') hj
-  exact direct_decl_ctor_typeWF hctor
+  exact direct_decl_ctor_typeWFAt hA hctor
+
+/-- **Stage 1b at the run level**: the environment holding the k
+formers and all the constructors is well-formed. -/
+theorem direct_block_ctors_wf {env₀ env₁ : (Env md)} (henv : EnvWF env₁)
+    {q : (BlockShape md)} {l : List ((MemberShape md) × (ConstantVal md))}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))} {sortsss : List (List (List Level))}
+    {nP F : Nat}
+    (h : checkBlockCtors (fueledOps mode F) env₀ env₁ q l = .ok (ctorsAs, sortsss)) :
+    EnvWF (consBlockCtors nP ctorsAs env₁) :=
+  direct_block_ctors_wfAt (annotScopedOps_fueledOps mode F) henv h
 
 /-! ## The CHECK, inverted -/
 
@@ -217,8 +238,8 @@ local macro_rules
 
 /-- A checked constant keeps the record's name and level parameters:
 only its type is replaced, by the annotated one. -/
-theorem checkConstantVal_lps {env : (Env md)} {cv cvA : (ConstantVal md)} {F : Nat}
-    (h : checkConstantVal (fueledOps mode F) env cv = .ok cvA) :
+theorem checkConstantVal_lpsAt {ops : CheckerOps md (CheckM md)} {env : (Env md)}
+    {cv cvA : (ConstantVal md)} (h : checkConstantVal ops env cv = .ok cvA) :
     cvA.name = cv.name ∧ cvA.levelParams = cv.levelParams := by
   unfold checkConstantVal at h
   by_cases h1 : (env.find? cv.name).isSome = true
@@ -252,6 +273,12 @@ theorem checkConstantVal_lps {env : (Env md)} {cv cvA : (ConstantVal md)} {F : N
   simp only [pure, Except.pure, Except.ok.injEq] at h
   subst h
   exact ⟨rfl, rfl⟩
+
+/-- A checked constant keeps the record's name and level parameters. -/
+theorem checkConstantVal_lps {env : (Env md)} {cv cvA : (ConstantVal md)} {F : Nat}
+    (h : checkConstantVal (fueledOps mode F) env cv = .ok cvA) :
+    cvA.name = cv.name ∧ cvA.levelParams = cv.levelParams :=
+  checkConstantVal_lpsAt h
 
 /-! ## The k recursors consed with their rules, SIMULTANEOUSLY -/
 

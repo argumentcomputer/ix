@@ -62,11 +62,12 @@ strips to the sort), or the whnf'd telescope was checked from scratch
 as the former's type at the block's name and level parameters — the
 run of `checkConstantVal` is all the later stages consume, whichever
 branch produced it. -/
-theorem checkSumTele_shape {env : Env md} {cv : ConstantVal md} {n : Nat}
-    {cvTa₀ cvTa : ConstantVal md} {s : Level} {F : Nat}
-    (h : checkSumTele (fueledOps mode F) env cv n cvTa₀ = .ok (cvTa, s)) :
+theorem checkSumTele_shapeAt {ops : CheckerOps md (CheckM md)}
+    {env : Env md} {cv : ConstantVal md} {n : Nat}
+    {cvTa₀ cvTa : ConstantVal md} {s : Level}
+    (h : checkSumTele ops env cv n cvTa₀ = .ok (cvTa, s)) :
     (cvTa = cvTa₀ ∧ ∃ bs, cvTa₀.type.stripPis n = some (bs, .sort s)) ∨
-    ∃ ty, checkConstantVal (fueledOps mode F) env { cv with type := ty } = .ok cvTa := by
+    ∃ ty, checkConstantVal ops env { cv with type := ty } = .ok cvTa := by
   unfold checkSumTele at h
   split at h
   · next bs s' hst =>
@@ -81,12 +82,13 @@ theorem checkSumTele_shape {env : Env md} {cv : ConstantVal md} {n : Nat}
     obtain ⟨rfl, rfl⟩ := h
     exact Or.inr ⟨_, hccv⟩
 
-theorem checkSumInd_shape {env envI : Env md} {p p' : InductiveShape md}
-    {cvTa : ConstantVal md} {F : Nat} {capsOf : InductiveShape md → IndCaps md}
-    (h : checkSumInd (fueledOps mode F) env p capsOf = .ok (envI, cvTa, p')) :
+theorem checkSumInd_shapeAt {ops : CheckerOps md (CheckM md)}
+    {env envI : Env md} {p p' : InductiveShape md}
+    {cvTa : ConstantVal md} {capsOf : InductiveShape md → IndCaps md}
+    (h : checkSumInd ops env p capsOf = .ok (envI, cvTa, p')) :
     ∃ (cvT : ConstantVal md) (s : Level),
       cvT.name = p.cvT.name ∧ cvT.levelParams = p.cvT.levelParams ∧
-      checkConstantVal (fueledOps mode F) env cvT = .ok cvTa ∧
+      checkConstantVal ops env cvT = .ok cvTa ∧
       p' = p.withSort s ∧
       envI = ⟨.indInfo cvTa (capsOf p') :: env.consts⟩ ∧
       ∃ bs, cvTa.type.stripPis (p.nP + p.nIdx) = some (bs, .sort s) := by
@@ -105,7 +107,7 @@ theorem checkSumInd_shape {env envI : Env md} {p p' : InductiveShape md}
     obtain ⟨rfl, rfl, rfl⟩ := h
     have hstrip : cvTa'.type.stripPis (p.nP + p.nIdx) = some (bs, .sort s) := by
       rw [hq', beq_iff_eq.mp hc]
-    rcases checkSumTele_shape htele with ⟨rfl, -⟩ | ⟨ty, hccv⟩
+    rcases checkSumTele_shapeAt htele with ⟨rfl, -⟩ | ⟨ty, hccv⟩
     · exact ⟨p.cvT, s, rfl, rfl, hccv₀, rfl, rfl, bs, hstrip⟩
     · exact ⟨{ p.cvT with type := ty }, s, rfl, rfl, hccv, rfl, rfl, bs, hstrip⟩
   · rw [if_neg hc] at h
@@ -120,16 +122,17 @@ the official universe bound (`isProp = false`) or — at a large
 eliminator on a `Prop` family — the subsingleton-elimination criterion:
 the field is a proposition OR one of the residual's index expressions
 (`checkStructFieldSorts_inv` widened). -/
-theorem checkStructFieldSortsI_inv {env : Env md} {isProp large : Bool}
-    {s : Level} {nP F : Nat} {fvs idxArgs : List (Expr md)} :
+theorem checkStructFieldSortsI_invAt {ops : CheckerOps md (CheckM md)}
+    {env : Env md} {isProp large : Bool}
+    {s : Level} {nP : Nat} {fvs idxArgs : List (Expr md)} :
     ∀ {j : Nat} {sorts : List Level},
-      checkStructFieldSortsI (fueledOps mode F) env isProp large s nP fvs idxArgs j
+      checkStructFieldSortsI ops env isProp large s nP fvs idxArgs j
         = .ok sorts →
       sorts.length = j ∧
       ∀ i, i < j → ∃ fv ty u, fvs[i]? = some fv ∧ sorts[i]? = some u ∧
-        inferTypeCore mode env F (nP + i) (Expr.fvarTypeD fv) = .ok ty ∧
-        ensureSortCore mode env F (nP + i) ty = .ok u ∧
-        (isProp = false → Level.leq u s = some true) ∧
+        ops.inferType env (nP + i) (Expr.fvarTypeD fv) = .ok ty ∧
+        ops.ensureSort env (nP + i) ty = .ok u ∧
+        (isProp = false → ops.leqLevel u s = .ok true) ∧
         (isProp = true → large = true →
           (Level.isEquiv u .zero == some true) = true ∨ idxArgs.contains fv = true)
   | 0, sorts, h => by
@@ -142,19 +145,19 @@ theorem checkStructFieldSortsI_inv {env : Env md} {isProp large : Bool}
     have hfv' := unwrapOr_ok hfv
     try simp only at h
     obtain ⟨ty, hty₀, h⟩ := exceptBind_ok h
-    have hty : inferTypeCore mode env F (nP + j) (Expr.fvarTypeD fv) = .ok ty := hty₀
+    have hty : ops.inferType env (nP + j) (Expr.fvarTypeD fv) = .ok ty := hty₀
     obtain ⟨u, hu₀, h⟩ := exceptBind_ok h
-    have hu : ensureSortCore mode env F (nP + j) ty = .ok u := hu₀
+    have hu : ops.ensureSort env (nP + j) ty = .ok u := hu₀
     try simp only at h
     -- the guard, as one fact per branch
     suffices hs : ∃ rest,
-        checkStructFieldSortsI (fueledOps mode F) env isProp large s nP fvs idxArgs j
+        checkStructFieldSortsI ops env isProp large s nP fvs idxArgs j
           = .ok rest ∧ sorts = rest ++ [u] ∧
-        (isProp = false → Level.leq u s = some true) ∧
+        (isProp = false → ops.leqLevel u s = .ok true) ∧
         (isProp = true → large = true →
           (Level.isEquiv u .zero == some true) = true ∨ idxArgs.contains fv = true) by
       obtain ⟨rest, hrest, rfl, hleq, hz⟩ := hs
-      obtain ⟨hlen, hall⟩ := checkStructFieldSortsI_inv hrest
+      obtain ⟨hlen, hall⟩ := checkStructFieldSortsI_invAt hrest
       refine ⟨by simp [hlen], ?_⟩
       intro i hi
       rcases Nat.lt_or_ge i j with hij | hij
@@ -170,16 +173,6 @@ theorem checkStructFieldSortsI_inv {env : Env md} {isProp large : Bool}
     by_cases hnp : (!isProp) = true
     · rw [if_pos hnp] at h
       obtain ⟨b, hb, h⟩ := exceptBind_ok h
-      have hb' : Level.leq u s = some b := by
-        dsimp only [fueledOps] at hb
-        cases hl : Level.leq u s with
-        | none =>
-          rw [hl] at hb
-          exact absurd hb (by simp [liftFueled, throw, throwThe, MonadExceptOf.throw])
-        | some b' =>
-          rw [hl] at hb
-          simp only [liftFueled, pure, Except.pure, Except.ok.injEq] at hb
-          rw [hb]
       cases b with
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -189,7 +182,7 @@ theorem checkStructFieldSortsI_inv {env : Env md} {isProp large : Bool}
       simp only [pure, Except.pure, bind, Except.bind] at h
       obtain ⟨rest, hrest, h⟩ := exceptBind_ok h
       simp only [Except.ok.injEq] at h
-      refine ⟨rest, hrest, h.symm, fun _ => hb', fun hp => ?_⟩
+      refine ⟨rest, hrest, h.symm, fun _ => hb, fun hp => ?_⟩
       simp [hp] at hnp
     · rw [if_neg hnp] at h
       have hp : isProp = true := by simpa using hnp
@@ -219,10 +212,11 @@ theorem checkStructFieldSortsI_inv {env : Env md} {isProp large : Bool}
 or a from-scratch check of the rebuilt constant — in both cases some
 constant with the declared name and level parameters (task #210 Part
 D). -/
-theorem normCtorVal_inv {env : Env md} {T : Key md} {nP nF : Nat} {cvC cvCa₀ cvCa : ConstantVal md}
-    {F : Nat} (h₀ : checkConstantVal (fueledOps mode F) env cvC = .ok cvCa₀)
-    (h : normCtorVal (fueledOps mode F) env T nP nF cvC cvCa₀ = .ok cvCa) :
-    ∃ ty', checkConstantVal (fueledOps mode F) env { cvC with type := ty' } = .ok cvCa := by
+theorem normCtorVal_invAt {ops : CheckerOps md (CheckM md)}
+    {env : Env md} {T : Key md} {nP nF : Nat} {cvC cvCa₀ cvCa : ConstantVal md}
+    (h₀ : checkConstantVal ops env cvC = .ok cvCa₀)
+    (h : normCtorVal ops env T nP nF cvC cvCa₀ = .ok cvCa) :
+    ∃ ty', checkConstantVal ops env { cvC with type := ty' } = .ok cvCa := by
   unfold normCtorVal at h
   obtain ⟨q, hq, h⟩ := exceptBind_ok h
   obtain ⟨cbs, _⟩ := q
@@ -239,12 +233,13 @@ theorem normCtorVal_inv {env : Env md} {T : Key md} {nP nF : Nat} {cvC cvCa₀ c
     exact ⟨cvC.type, h₀⟩
   · exact ⟨_, h⟩
 
-theorem checkSumCtor_shape {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+theorem checkSumCtor_shapeAt {ops : CheckerOps md (CheckM md)}
+    {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
     {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}
-    {nF : Nat} {F : Nat} {sorts : List Level}
-    (h : checkSumCtor (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+    {nF : Nat} {sorts : List Level}
+    (h : checkSumCtor ops env₀ env T lps nP nIdx resSort isProp large
       cvC nF cvTa = .ok (cvCa, sorts)) :
-    (∃ ty', checkConstantVal (fueledOps mode F) env { cvC with type := ty' } = .ok cvCa) ∧
+    (∃ ty', checkConstantVal ops env { cvC with type := ty' } = .ok cvCa) ∧
     (∃ cbs es, cvCa.type.stripPis (nP + nF)
       = some (cbs, Expr.mkAppN (.const T (lps.map .param)) (structPsAt nF nP ++ es)) ∧
       es.length = nIdx) ∧
@@ -252,19 +247,19 @@ theorem checkSumCtor_shape {env₀ env : Env md} {T : Key md} {lps : List LevelP
       (xFvs : List (Expr md)) (idxArgs : List (Expr md)),
       openPisAtFvars nP cvCa.type 0 = some (fvsP, crest) ∧
       openPisAtFvars nP cvTa.type 0 = some (tfvs, trest) ∧
-      checkStructDomsAt (fueledOps mode F) env 0 fvsP
+      checkStructDomsAt ops env 0 fvsP
         (tfvs.map Expr.fvarTypeD) nP = .ok () ∧
       openPisAtFvars nF crest nP
         = some (xFvs, Expr.mkAppN (.const T (lps.map .param)) (fvsP ++ idxArgs)) ∧
       idxArgs.length = nIdx ∧
       (∀ x ∈ xFvs, x.fvarTypeD.constsResolve env₀ = true) ∧
       (∀ e ∈ idxArgs, e.constsResolve env₀ = true) ∧
-      checkStructFieldSortsI (fueledOps mode F) env isProp large resSort
+      checkStructFieldSortsI ops env isProp large resSort
         nP xFvs idxArgs nF = .ok sorts := by
   unfold checkSumCtor at h
   obtain ⟨cvCa₀, hccv₀, h⟩ := exceptBind_ok h
   obtain ⟨cvCa', hnorm, h⟩ := exceptBind_ok h
-  have hccv := normCtorVal_inv hccv₀ hnorm
+  have hccv := normCtorVal_invAt hccv₀ hnorm
   obtain ⟨q, hq, h⟩ := exceptBind_ok h
   obtain ⟨cbs, cbody⟩ := q
   have hq' := unwrapOr_ok hq
@@ -315,16 +310,17 @@ theorem checkSumCtor_shape {env₀ env : Env md} {T : Key md} {lps : List LevelP
 
 /-- All constructors, positionally: the annotated list is as long as
 the input and every entry is its constructor's run. -/
-theorem checkSumCtors_inv {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
-    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md} {F : Nat} :
+theorem checkSumCtors_invAt {ops : CheckerOps md (CheckM md)}
+    {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md} :
     ∀ {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)},
-      checkSumCtors (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+      checkSumCtors ops env₀ env T lps nP nIdx resSort isProp large
         cvTa cs = .ok (ctorsA, sortss) →
       ctorsA.length = cs.length ∧ sortss.length = cs.length ∧
       ∀ (j : Nat) (c cA : ConstantVal md × Nat), cs[j]? = some c → ctorsA[j]? = some cA →
         cA.2 = c.2 ∧
         ∃ sorts, sortss[j]? = some sorts ∧
-        checkSumCtor (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+        checkSumCtor ops env₀ env T lps nP nIdx resSort isProp large
           c.1 c.2 cvTa = .ok (cA.1, sorts)
   | [], ctorsA, sortss, h => by
     simp only [checkSumCtors, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -339,7 +335,7 @@ theorem checkSumCtors_inv {env₀ env : Env md} {T : Key md} {lps : List LevelPa
     obtain ⟨rest, srest⟩ := q'
     simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨hlen, hlenS, hall⟩ := checkSumCtors_inv hrest
+    obtain ⟨hlen, hlenS, hall⟩ := checkSumCtors_invAt hrest
     refine ⟨by simp [hlen], by simp [hlenS], ?_⟩
     intro j c' cA hc' hcA
     cases j with
@@ -350,6 +346,99 @@ theorem checkSumCtors_inv {env₀ env : Env md} {T : Key md} {lps : List LevelPa
     | succ j =>
       simp only [List.getElem?_cons_succ] at hc' hcA
       exact hall j c' cA hc' hcA
+
+/-! ## The kernel's operations -/
+
+theorem checkSumTele_shape {env : Env md} {cv : ConstantVal md} {n : Nat}
+    {cvTa₀ cvTa : ConstantVal md} {s : Level} {F : Nat}
+    (h : checkSumTele (fueledOps mode F) env cv n cvTa₀ = .ok (cvTa, s)) :
+    (cvTa = cvTa₀ ∧ ∃ bs, cvTa₀.type.stripPis n = some (bs, .sort s)) ∨
+    ∃ ty, checkConstantVal (fueledOps mode F) env { cv with type := ty } = .ok cvTa :=
+  checkSumTele_shapeAt h
+
+theorem checkSumInd_shape {env envI : Env md} {p p' : InductiveShape md}
+    {cvTa : ConstantVal md} {F : Nat} {capsOf : InductiveShape md → IndCaps md}
+    (h : checkSumInd (fueledOps mode F) env p capsOf = .ok (envI, cvTa, p')) :
+    ∃ (cvT : ConstantVal md) (s : Level),
+      cvT.name = p.cvT.name ∧ cvT.levelParams = p.cvT.levelParams ∧
+      checkConstantVal (fueledOps mode F) env cvT = .ok cvTa ∧
+      p' = p.withSort s ∧
+      envI = ⟨.indInfo cvTa (capsOf p') :: env.consts⟩ ∧
+      ∃ bs, cvTa.type.stripPis (p.nP + p.nIdx) = some (bs, .sort s) :=
+  checkSumInd_shapeAt h
+
+/-- The kernel's level comparison succeeds exactly with `Level.leq`'s verdict. -/
+theorem fueledOps_leqLevel_ok {F : Nat} {u s : Level} {b : Bool}
+    (h : (fueledOps (md := md) mode F).leqLevel u s = .ok b) : Level.leq u s = some b := by
+  dsimp only [fueledOps] at h
+  cases hl : Level.leq u s with
+  | none =>
+    rw [hl] at h
+    exact absurd h (by simp [liftFueled, throw, throwThe, MonadExceptOf.throw])
+  | some b' =>
+    rw [hl] at h
+    simp only [liftFueled, pure, Except.pure, Except.ok.injEq] at h
+    rw [h]
+
+/-- `checkStructFieldSortsI`, inverted at the kernel's operations. -/
+theorem checkStructFieldSortsI_inv {env : Env md} {isProp large : Bool}
+    {s : Level} {nP F : Nat} {fvs idxArgs : List (Expr md)} {j : Nat} {sorts : List Level}
+    (h : checkStructFieldSortsI (fueledOps mode F) env isProp large s nP fvs idxArgs j
+        = .ok sorts) :
+    sorts.length = j ∧
+    ∀ i, i < j → ∃ fv ty u, fvs[i]? = some fv ∧ sorts[i]? = some u ∧
+      inferTypeCore mode env F (nP + i) (Expr.fvarTypeD fv) = .ok ty ∧
+      ensureSortCore mode env F (nP + i) ty = .ok u ∧
+      (isProp = false → Level.leq u s = some true) ∧
+      (isProp = true → large = true →
+        (Level.isEquiv u .zero == some true) = true ∨ idxArgs.contains fv = true) := by
+  obtain ⟨hlen, hall⟩ := checkStructFieldSortsI_invAt h
+  refine ⟨hlen, fun i hi => ?_⟩
+  obtain ⟨fv, ty, u, h1, h2, h3, h4, h5, h6⟩ := hall i hi
+  exact ⟨fv, ty, u, h1, h2, h3, h4, fun hp => fueledOps_leqLevel_ok (h5 hp), h6⟩
+
+theorem normCtorVal_inv {env : Env md} {T : Key md} {nP nF : Nat} {cvC cvCa₀ cvCa : ConstantVal md}
+    {F : Nat} (h₀ : checkConstantVal (fueledOps mode F) env cvC = .ok cvCa₀)
+    (h : normCtorVal (fueledOps mode F) env T nP nF cvC cvCa₀ = .ok cvCa) :
+    ∃ ty', checkConstantVal (fueledOps mode F) env { cvC with type := ty' } = .ok cvCa :=
+  normCtorVal_invAt h₀ h
+
+theorem checkSumCtor_shape {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}
+    {nF : Nat} {F : Nat} {sorts : List Level}
+    (h : checkSumCtor (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+      cvC nF cvTa = .ok (cvCa, sorts)) :
+    (∃ ty', checkConstantVal (fueledOps mode F) env { cvC with type := ty' } = .ok cvCa) ∧
+    (∃ cbs es, cvCa.type.stripPis (nP + nF)
+      = some (cbs, Expr.mkAppN (.const T (lps.map .param)) (structPsAt nF nP ++ es)) ∧
+      es.length = nIdx) ∧
+    ∃ (fvsP : List (Expr md)) (crest : Expr md) (tfvs : List (Expr md)) (trest : Expr md)
+      (xFvs : List (Expr md)) (idxArgs : List (Expr md)),
+      openPisAtFvars nP cvCa.type 0 = some (fvsP, crest) ∧
+      openPisAtFvars nP cvTa.type 0 = some (tfvs, trest) ∧
+      checkStructDomsAt (fueledOps mode F) env 0 fvsP
+        (tfvs.map Expr.fvarTypeD) nP = .ok () ∧
+      openPisAtFvars nF crest nP
+        = some (xFvs, Expr.mkAppN (.const T (lps.map .param)) (fvsP ++ idxArgs)) ∧
+      idxArgs.length = nIdx ∧
+      (∀ x ∈ xFvs, x.fvarTypeD.constsResolve env₀ = true) ∧
+      (∀ e ∈ idxArgs, e.constsResolve env₀ = true) ∧
+      checkStructFieldSortsI (fueledOps mode F) env isProp large resSort
+        nP xFvs idxArgs nF = .ok sorts :=
+  checkSumCtor_shapeAt h
+
+theorem checkSumCtors_inv {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md} {F : Nat}
+    {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (h : checkSumCtors (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+        cvTa cs = .ok (ctorsA, sortss)) :
+    ctorsA.length = cs.length ∧ sortss.length = cs.length ∧
+    ∀ (j : Nat) (c cA : ConstantVal md × Nat), cs[j]? = some c → ctorsA[j]? = some cA →
+      cA.2 = c.2 ∧
+      ∃ sorts, sortss[j]? = some sorts ∧
+      checkSumCtor (fueledOps mode F) env₀ env T lps nP nIdx resSort isProp large
+        c.1 c.2 cvTa = .ok (cA.1, sorts) :=
+  checkSumCtors_invAt h
 
 /-! ## Stage 3: the recursor -/
 

@@ -234,13 +234,13 @@ theorem getAppFn_mkAppN_const (n : Key md) (us : List Level) (args : List (Expr 
   rw [Ix.Kernel.Expr.getAppFn_mkAppN]; rfl
 
 /-- A former's check leaves its level parameters distinct. -/
-theorem checkBlockTele_nodup {env : (Env md)} {nP : Nat} {ms : Ix.Kernel.MemberShape md} {F : Nat}
-    {r : (ConstantVal md) × Level}
-    (h : Ix.Kernel.checkBlockTele (Ix.Kernel.fueledOps μ F) env nP ms = .ok r) :
+theorem checkBlockTele_nodup {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {env : (Env md)} {nP : Nat} {ms : Ix.Kernel.MemberShape md} {r : (ConstantVal md) × Level}
+    (h : Ix.Kernel.checkBlockTele ops env nP ms = .ok r) :
     ms.cvT.levelParams.Nodup := by
   unfold Ix.Kernel.checkBlockTele at h
   obtain ⟨cv, hcv, -⟩ := exceptBind_ok h
-  exact Ix.Kernel.nodup_of_levelParamNodup (Ix.Kernel.checkConstantVal_inv hcv).2.2.2.1
+  exact Ix.Kernel.nodup_of_levelParamNodup (Ix.Kernel.checkConstantVal_invAt hcv).2.2.2.1
 
 theorem blockCapsAt_all (p : BlockShape md) (mi : Nat) (isRec : Bool) :
     (Ix.Kernel.blockCapsAt p mi isRec).all = p.memberNames := by

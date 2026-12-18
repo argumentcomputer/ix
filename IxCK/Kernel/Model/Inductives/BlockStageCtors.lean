@@ -13,6 +13,8 @@ public import IxCK.Kernel.Verify.Inductives.BlockGuards
 public import IxCK.Kernel.Semantics.Inductives.DeclNativeJ
 public import IxCK.Kernel.Inductives.BlockInstall
 import IxCK.Kernel.Verify.Inductives.BlockInv
+import IxCK.Kernel.Verify.Inductives.BlockInvAt
+public import IxCK.Kernel.Semantics.Inductives.DeclBlockJ
 public section
 
 /-!
@@ -52,6 +54,43 @@ The block route checks its constructors with `checkDeclCtor`, which
 stores the constructor as declared; its run is the `SumCtorRunJ` record
 at the run instance, as `checkSumCtor`'s is. -/
 
+section OpsInstance
+
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {J : Judgements md}
+
+theorem declCtorRunJ_of_ops (hO : OpsJudged ops J) {env₀ env : Env md} {T : Key md}
+    {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvC cvTa cvCa : ConstantVal md}
+    {nF : Nat} {sorts : List Level}
+    (h : Ix.Kernel.checkDeclCtor ops env₀ env T lps nP nIdx resSort
+      isProp large cvC nF cvTa = .ok (cvCa, sorts)) :
+    SumCtorRunJ J env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa
+      sorts := by
+  obtain ⟨⟨ty', hccv⟩, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2, hdoms, h3, h4, h5,
+    h6, hsorts⟩ := Ix.Kernel.checkDeclCtor_shapeAt h
+  refine ⟨?_, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2,
+    Or.inl (structDomsJ_of_ops hO.defeq hdoms), h3, h4, h5, h6,
+    fieldSortsJ_of_ops hO.infer hO.sort hO.leq hsorts⟩
+  unfold Ix.Kernel.checkDeclCtor at h
+  obtain ⟨cvCa₀, hccv₀, -⟩ := Ix.Kernel.exceptBind_ok h
+  exact ⟨cvCa₀, constantValCheckJ_of_ops hO.annot hO.infer hO.sort hccv₀,
+    Or.inr ⟨ty', constantValCheckJ_of_ops hO.annot hO.infer hO.sort hccv⟩⟩
+
+theorem declCtorsRunJ_of_ops (hO : OpsJudged ops J) {env₀ env : Env md} {T : Key md}
+    {lps : List LevelParam}
+    {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md}
+    {cs ctorsA : List (ConstantVal md × Nat)} {sortss : List (List Level)}
+    (h : Ix.Kernel.checkDeclCtors ops env₀ env T lps nP nIdx resSort
+      isProp large cvTa cs = .ok (ctorsA, sortss)) :
+    SumCtorsRunJ J env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA
+      sortss := by
+  obtain ⟨hlen, hlenS, hall⟩ := Ix.Kernel.checkDeclCtors_invAt h
+  refine ⟨hlen, hlenS, fun j c cA hc hcA => ?_⟩
+  obtain ⟨hnF, sorts, hs, hrun⟩ := hall j c cA hc hcA
+  exact ⟨hnF, sorts, hs, declCtorRunJ_of_ops hO hrun⟩
+
+end OpsInstance
+
 section RunInstance
 
 variable {F : Nat}
@@ -62,14 +101,8 @@ theorem declCtorRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List Level
     (h : Ix.Kernel.checkDeclCtor (Ix.Kernel.fueledOps μ F) env₀ env T lps nP nIdx resSort
       isProp large cvC nF cvTa = .ok (cvCa, sorts)) :
     SumCtorRunJ (runJ μ F) env₀ env T lps nP nIdx resSort isProp large cvC nF cvTa cvCa
-      sorts := by
-  obtain ⟨⟨ty', hccv⟩, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2, hdoms, h3, h4, h5,
-    h6, hsorts⟩ := Ix.Kernel.checkDeclCtor_shape h
-  refine ⟨?_, hres, fvsP, crest, tfvs, trest, xFvs, idxArgs, h1, h2,
-    Or.inl (structDomsJ_of_run hdoms), h3, h4, h5, h6, fieldSortsJ_of_run hsorts⟩
-  unfold Ix.Kernel.checkDeclCtor at h
-  obtain ⟨cvCa₀, hccv₀, -⟩ := Ix.Kernel.exceptBind_ok h
-  exact ⟨cvCa₀, constantValCheckJ_of_run hccv₀, Or.inr ⟨ty', constantValCheckJ_of_run hccv⟩⟩
+      sorts :=
+  declCtorRunJ_of_ops (opsJudged_fueledOps μ F) h
 
 theorem declCtorsRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List LevelParam}
     {nP nIdx : Nat} {resSort : Level} {isProp large : Bool} {cvTa : ConstantVal md}
@@ -77,11 +110,8 @@ theorem declCtorsRunJ_of_run {env₀ env : Env md} {T : Key md} {lps : List Leve
     (h : Ix.Kernel.checkDeclCtors (Ix.Kernel.fueledOps μ F) env₀ env T lps nP nIdx resSort
       isProp large cvTa cs = .ok (ctorsA, sortss)) :
     SumCtorsRunJ (runJ μ F) env₀ env T lps nP nIdx resSort isProp large cvTa cs ctorsA
-      sortss := by
-  obtain ⟨hlen, hlenS, hall⟩ := Ix.Kernel.checkDeclCtors_inv h
-  refine ⟨hlen, hlenS, fun j c cA hc hcA => ?_⟩
-  obtain ⟨hnF, sorts, hs, hrun⟩ := hall j c cA hc hcA
-  exact ⟨hnF, sorts, hs, declCtorRunJ_of_run hrun⟩
+      sortss :=
+  declCtorsRunJ_of_ops (opsJudged_fueledOps μ F) h
 
 end RunInstance
 
