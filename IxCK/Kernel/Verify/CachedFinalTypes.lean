@@ -51,20 +51,41 @@ theorem bytesEqRev_sound (a b : Array UInt8) :
   | 0, _, j, hj => by omega
   | n + 1, h, j, hj => by
     unfold bytesEqRev at h
-    simp only [Bool.and_eq_true] at h
-    by_cases hjn : j = n
-    · subst hjn
-      have hnat : (a.getD j 0).toNat = (b.getD j 0).toNat := Nat.eq_of_beq_eq_true h.1
-      exact UInt8.toNat_inj.mp hnat
-    · exact bytesEqRev_sound a b n h.2 j (by omega)
+    by_cases h1 : Nat.blt n a.size = true
+    · rw [dif_pos h1] at h
+      by_cases h2 : Nat.blt n b.size = true
+      · rw [dif_pos h2] at h
+        simp only [Bool.and_eq_true] at h
+        by_cases hjn : j = n
+        · subst hjn
+          have hlt1 : j < a.size := Nat.le_of_ble_eq_true h1
+          have hlt2 : j < b.size := Nat.le_of_ble_eq_true h2
+          rw [array_getD_eq_getElem a hlt1, array_getD_eq_getElem b hlt2]
+          exact UInt8.toNat_inj.mp (Nat.eq_of_beq_eq_true h.1)
+        · exact bytesEqRev_sound a b n h.2 j (by omega)
+      · rw [dif_neg h2] at h; exact nomatch h
+    · rw [dif_neg h1] at h
+      by_cases h2 : Nat.blt n b.size = true
+      · rw [ite_eq_left h2] at h; exact nomatch h
+      · rw [ite_eq_right h2] at h
+        by_cases hjn : j = n
+        · subst hjn
+          have hge1 : a.size ≤ j := Nat.le_of_not_lt fun hlt => h1 (Nat.ble_eq_true_of_le hlt)
+          have hge2 : b.size ≤ j := Nat.le_of_not_lt fun hlt => h2 (Nat.ble_eq_true_of_le hlt)
+          rw [array_getD_of_ge a hge1, array_getD_of_ge b hge2]
+        · exact bytesEqRev_sound a b n h j (by omega)
 
 theorem bytesEqRev_refl (a : Array UInt8) :
     ∀ (n : Nat), bytesEqRev n a a = true
   | 0 => rfl
   | n + 1 => by
     unfold bytesEqRev
-    simp only [Nat.beq_refl, Bool.true_and]
-    exact bytesEqRev_refl a n
+    by_cases h1 : Nat.blt n a.size = true
+    · rw [dif_pos h1, dif_pos h1]
+      simp only [Nat.beq_refl, Bool.true_and]
+      exact bytesEqRev_refl a n
+    · rw [dif_neg h1, ite_eq_right h1]
+      exact bytesEqRev_refl a n
 
 theorem addressEqArr_sound {a b : Address} (h : addressEqArr a b = true) : a = b := by
   unfold addressEqArr at h
@@ -212,7 +233,7 @@ theorem hexprEqFO_toExpr {md : Mode} :
     simp only [hexprEqFO, Bool.and_eq_true, levelEqFO_eq, beq_iff_eq] at h
     exact congrArg Expr.sort h.2
   | .const _ _ n₁ us₁, .const _ _ n₂ us₂, h => by
-    simp only [hexprEqFO, Bool.and_eq_true, keyEqFO_eq, levelListEqFO_eq, beq_iff_eq] at h
+    simp only [hexprEqFO, Bool.and_eq_true, keyEqArr_eq, levelListEqFO_eq, beq_iff_eq] at h
     simp only [HExpr.toExpr]
     rw [h.1.2, h.2]
   | .app _ _ f₁ a₁, .app _ _ f₂ a₂, h => by
@@ -232,10 +253,10 @@ theorem hexprEqFO_toExpr {md : Mode} :
     simp only [HExpr.toExpr]
     rw [hexprEqFO_toExpr h.1.1.2, hexprEqFO_toExpr h.1.2, hexprEqFO_toExpr h.2, h.1.1.1.2]
   | .lit _ _ l₁, .lit _ _ l₂, h => by
-    simp only [hexprEqFO, Bool.and_eq_true, litEqFO_eq, beq_iff_eq] at h
+    simp only [hexprEqFO, Bool.and_eq_true, litEqArr_eq, beq_iff_eq] at h
     exact congrArg Expr.lit h.2
   | .proj _ _ s₁ i₁ e₁, .proj _ _ s₂ i₂ e₂, h => by
-    simp only [hexprEqFO, Bool.and_eq_true, keyEqFO_eq, beq_iff_eq] at h
+    simp only [hexprEqFO, Bool.and_eq_true, keyEqArr_eq, beq_iff_eq] at h
     simp only [HExpr.toExpr]
     rw [h.1.2, Nat.eq_of_beq_eq_true h.1.1.2, hexprEqFO_toExpr h.2]
   | .bvar _ _ _, .fvar _ _ _ _, h | .bvar _ _ _, .sort _ _ _, h | .bvar _ _ _, .const _ _ _ _, h
@@ -1358,52 +1379,43 @@ theorem ExprCache.Sound.mono {md : Mode} {P Q : HExpr md → HExpr md → Prop} 
     let ⟨hk, hv, hp⟩ := hc.2.2 i hne
     ⟨hk, hv, himp _ _ hk hv hp⟩⟩
 
-theorem ExprCache.bump_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c : ExprCache md}
-    (hc : c.Sound P) : c.bump.Sound P := by
-  rcases c with ⟨eps, hs, ks, vs, ep, m, clk⟩
-  unfold ExprCache.bump
-  dsimp only
-  split <;> exact hc
-
 theorem ExprCache.get?_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c : ExprCache md}
     (hc : c.Sound P) {e v : HExpr md} (he : e.Wf) (hget : c.get? e = some v) :
     v.Wf ∧ P e v := by
   have hnz := hNonZeroHash32_ne_zero (e.hash ||| (0 : UInt64))
-  have hway : ∀ (idx : Nat) (wantEp : UInt32),
-      (c.epochs.getD idx (0 : UInt32) == wantEp &&
-        c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
+  have hway : ∀ (idx : Nat),
+      (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
         hexprEqFO (c.keys.getD idx HExpr.dummy) e) = true →
       some (c.vals.getD idx HExpr.dummy) = some v → v.Wf ∧ P e v := by
-    intro idx wantEp hcond hEq
+    intro idx hcond hEq
     simp only [Bool.and_eq_true, beq_iff_eq] at hcond
     obtain rfl := Option.some.inj hEq
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.2]; exact hnz
+    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1]; exact hnz
     obtain ⟨hk, hv, hp⟩ := hc.2.2 idx hne
     have heq : c.keys.getD idx HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
     rw [heq] at hp
     exact ⟨hv, hp⟩
   unfold ExprCache.get? at hget; dsimp only at hget
-  generalize hwe : (if hIsSmallMeta e.metaW then (1 : UInt32) else c.curEpoch) = wantEp at hget
   split at hget; · exact nomatch hget
-  split at hget; · exact hway _ wantEp ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
   split at hget; · exact nomatch hget
-  split at hget; · exact hway _ wantEp ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
   split at hget; · exact nomatch hget
-  split at hget; · exact hway _ wantEp ‹_› hget
-  split at hget; · exact hway _ wantEp ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
   exact nomatch hget
 
 theorem ExprCache.set_sound {md : Mode} {P : HExpr md → HExpr md → Prop} {c : ExprCache md}
     (hc : c.Sound P) {e v : HExpr md} (he : e.Wf) (hv : v.Wf) (hp : P e v) :
     (c.set e v).Sound P := by
-  rcases c with ⟨eps, hs, ks, vs, ep, m, clk⟩
+  rcases c with ⟨hs, ks, vs, m, clk⟩
   obtain ⟨hsz1, hsz2, hall⟩ := hc
   unfold ExprCache.set
   dsimp only
   refine ⟨by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz1,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           fun i hne => ?_⟩
-  generalize hidx : (if (eps.getD _ 0 != 1 && eps.getD _ 0 != ep) || _ then _ else _) = idx at hne ⊢
+  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
@@ -1446,13 +1458,6 @@ theorem AnnotCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
           by rw [cfMkFillHExprA_size, cfMkFillHExprB_size],
           by rw [cfMkFillHExprB_size, cfMkFillU8_size],
           fun i hne => absurd (cfMkFillU32B_getD _ (0 : UInt32) i) hne⟩
-
-theorem AnnotCache.bump_sound {md : Mode} {env : Env md} {c : AnnotCache md}
-    (hc : c.Sound env) : c.bump.Sound env := by
-  rcases c with ⟨eps, hs, ks, vs, fs, ep, m, clk⟩
-  unfold AnnotCache.bump
-  dsimp only
-  split <;> exact hc
 
 private theorem expr_constsResolve_mono {md : Mode} {env env' : Env md} (hext : EnvExt env env')
     {e : Expr md} (h : e.constsResolve env = true) : e.constsResolve env' = true := by
@@ -1506,32 +1511,30 @@ theorem AnnotCache.getHit_sound {md : Mode} {env : Env md} {c : AnnotCache md}
     v.toExpr.constsResolve env = true ∧
     (ch = false → v = e) := by
   have hnz := hNonZeroHash32_ne_zero (e.hash ||| (0 : UInt64))
-  have hway : ∀ (idx : Nat) (wantEp : UInt32),
-      (c.epochs.getD idx (0 : UInt32) == wantEp &&
-        c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
+  have hway : ∀ (idx : Nat),
+      (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 (e.hash ||| (0 : UInt64)) &&
         hexprEqFO (c.keys.getD idx HExpr.dummy) e) = true →
       HSubstHit.hit (c.vals.getD idx HExpr.dummy) (c.flags.getD idx (0 : UInt8) != (0 : UInt8)) =
         .hit v ch →
       v.Wf ∧ Rules.Annot (fvarBoundDeep e.toExpr) e.toExpr v.toExpr ∧
       fvarBoundDeep v.toExpr ≤ fvarBoundDeep e.toExpr ∧
       v.toExpr.constsResolve env = true ∧ (ch = false → v = e) := by
-    intro idx wantEp hcond hEq
+    intro idx hcond hEq
     simp only [Bool.and_eq_true, beq_iff_eq] at hcond
     obtain ⟨rfl, rfl⟩ := HSubstHit.hit.inj hEq
-    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.2]; exact hnz
+    have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1]; exact hnz
     obtain ⟨hk, hv, han, hfv, hcr, hch⟩ := hc.2.2.2 idx hne
     have heq : c.keys.getD idx HExpr.dummy = e := hk.eq_of_hexprEqFO he hcond.2
     rw [heq] at han hfv hch
     exact ⟨hv, han, hfv, hcr, hch⟩
   unfold AnnotCache.getHit at hget; dsimp only at hget
-  generalize hwe : (if hIsSmallMeta e.metaW then (1 : UInt32) else c.curEpoch) = wantEp at hget
   split at hget; · exact nomatch hget
-  split at hget; · exact hway _ wantEp ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
   split at hget; · exact nomatch hget
-  split at hget; · exact hway _ wantEp ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
   split at hget; · exact nomatch hget
-  split at hget; · exact hway _ wantEp ‹_› hget
-  split at hget; · exact hway _ wantEp ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
+  split at hget; · exact hway _ ‹_› hget
   exact nomatch hget
 
 theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
@@ -1542,7 +1545,7 @@ theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
     (hcr : v.toExpr.constsResolve env = true)
     (hch : ch = false → v = e) :
     (c.set e v ch).Sound env := by
-  rcases c with ⟨eps, hs, ks, vs, fs, ep, m, clk⟩
+  rcases c with ⟨hs, ks, vs, fs, m, clk⟩
   obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
   unfold AnnotCache.set
   dsimp only
@@ -1550,7 +1553,7 @@ theorem AnnotCache.set_sound {md : Mode} {env : Env md} {c : AnnotCache md}
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
           fun i hne => ?_⟩
-  generalize hidx : (if (eps.getD _ 0 != 1 && eps.getD _ 0 != ep) || _ then _ else _) = idx at hne ⊢
+  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
@@ -1597,13 +1600,6 @@ theorem DefEqCache.empty_sound {md : Mode} (env : Env md) (cap : Nat) :
           by rw [cfMkFillHExprB_size, cfMkFillU8_size],
           fun i hne _ => absurd (cfMkFillU32B_getD _ (0 : UInt32) i) hne⟩
 
-theorem DefEqCache.bump_sound {md : Mode} {env : Env md} {c : DefEqCache md}
-    (hc : c.Sound env) : c.bump.Sound env := by
-  rcases c with ⟨eps, hs, ka, kb, vs, ep, m, clk⟩
-  unfold DefEqCache.bump
-  dsimp only
-  split <;> exact hc
-
 theorem DefEqCache.Sound.weaken {md : Mode} {env env' : Env md} {c : DefEqCache md}
     (hext : EnvExt env env') (hc : c.Sound env) : c.Sound env' := by
   refine ⟨hc.1, hc.2.1, hc.2.2.1, fun i hne hv => ?_⟩
@@ -1616,32 +1612,31 @@ theorem DefEqCache.getRaw_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     Rules.DefEq env (max (fvarBoundDeep a.toExpr) (fvarBoundDeep b.toExpr)) a.toExpr b.toExpr := by
   unfold DefEqCache.getRaw at hget
   dsimp only at hget
-  have hcheck : ∀ (qa qb : HExpr md) (h : UInt64) (wantEp : UInt32), qa.Wf → qb.Wf →
+  have hcheck : ∀ (qa qb : HExpr md) (h : UInt64), qa.Wf → qb.Wf →
       (let h32 := hNonZeroHash32 h
        let base := ((h32 &&& c.mask) &&& (0xfffffffc : UInt32)).toNat
-       if c.epochs.getD base (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
-       else if c.epochs.getD base (0 : UInt32) == wantEp && c.hashes.getD base (0 : UInt32) == h32 &&
+       if c.hashes.getD base (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
+       else if c.hashes.getD base (0 : UInt32) == h32 &&
            hexprEqFO (c.keysA.getD base HExpr.dummy) qa && hexprEqFO (c.keysB.getD base HExpr.dummy) qb then
          c.vals.getD base (0 : UInt8)
-       else if c.epochs.getD (base + 1) (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
-       else if c.epochs.getD (base + 1) (0 : UInt32) == wantEp && c.hashes.getD (base + 1) (0 : UInt32) == h32 &&
+       else if c.hashes.getD (base + 1) (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
+       else if c.hashes.getD (base + 1) (0 : UInt32) == h32 &&
            hexprEqFO (c.keysA.getD (base + 1) HExpr.dummy) qa && hexprEqFO (c.keysB.getD (base + 1) HExpr.dummy) qb then
          c.vals.getD (base + 1) (0 : UInt8)
-       else if c.epochs.getD (base + 2) (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
-       else if c.epochs.getD (base + 2) (0 : UInt32) == wantEp && c.hashes.getD (base + 2) (0 : UInt32) == h32 &&
+       else if c.hashes.getD (base + 2) (0 : UInt32) == (0 : UInt32) then (0 : UInt8)
+       else if c.hashes.getD (base + 2) (0 : UInt32) == h32 &&
            hexprEqFO (c.keysA.getD (base + 2) HExpr.dummy) qa && hexprEqFO (c.keysB.getD (base + 2) HExpr.dummy) qb then
          c.vals.getD (base + 2) (0 : UInt8)
-       else if c.epochs.getD (base + 3) (0 : UInt32) == wantEp && c.hashes.getD (base + 3) (0 : UInt32) == h32 &&
+       else if c.hashes.getD (base + 3) (0 : UInt32) == h32 &&
            hexprEqFO (c.keysA.getD (base + 3) HExpr.dummy) qa && hexprEqFO (c.keysB.getD (base + 3) HExpr.dummy) qb then
          c.vals.getD (base + 3) (0 : UInt8)
        else (0 : UInt8)) = (2 : UInt8) →
       Rules.DefEq env (max (fvarBoundDeep qa.toExpr) (fvarBoundDeep qb.toExpr)) qa.toExpr qb.toExpr := by
-    intro qa qb h wantEp hqaWf hqbWf hg
+    intro qa qb h hqaWf hqbWf hg
     dsimp only at hg
     have hnz := hNonZeroHash32_ne_zero h
     have hway : ∀ idx : Nat,
-        (c.epochs.getD idx (0 : UInt32) == wantEp &&
-          c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 h &&
+        (c.hashes.getD idx (0 : UInt32) == hNonZeroHash32 h &&
           hexprEqFO (c.keysA.getD idx HExpr.dummy) qa &&
           hexprEqFO (c.keysB.getD idx HExpr.dummy) qb) = true →
         c.vals.getD idx (0 : UInt8) = (2 : UInt8) →
@@ -1649,7 +1644,7 @@ theorem DefEqCache.getRaw_sound {md : Mode} {env : Env md} {c : DefEqCache md}
           qa.toExpr qb.toExpr := by
       intro idx hcond hv
       simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.1.2]; exact hnz
+      have hne : c.hashes.getD idx (0 : UInt32) ≠ (0 : UInt32) := by rw [hcond.1.1]; exact hnz
       obtain ⟨hka, hkb, hde⟩ := hc.2.2.2 idx hne hv
       have heqa : c.keysA.getD idx HExpr.dummy = qa := hka.eq_of_hexprEqFO hqaWf hcond.1.2
       have heqb : c.keysB.getD idx HExpr.dummy = qb := hkb.eq_of_hexprEqFO hqbWf hcond.2
@@ -1667,10 +1662,10 @@ theorem DefEqCache.getRaw_sound {md : Mode} {env : Env md} {c : DefEqCache md}
       (hNonZeroHash32 (a.hash ||| (0 : UInt64))).toNat with
   | false =>
     simp only [hsw, Bool.false_eq_true, ↓reduceIte] at hget
-    exact hcheck a b _ _ ha hb hget
+    exact hcheck a b _ ha hb hget
   | true =>
     simp only [hsw, ↓reduceIte] at hget
-    have hq := hcheck b a _ _ hb ha hget
+    have hq := hcheck b a _ hb ha hget
     rw [Nat.max_comm] at hq
     exact hq.symm
 
@@ -1680,7 +1675,7 @@ theorem DefEqCache.set_sound {md : Mode} {env : Env md} {c : DefEqCache md}
     (hde : res = true →
       Rules.DefEq env (max (fvarBoundDeep a.toExpr) (fvarBoundDeep b.toExpr)) a.toExpr b.toExpr) :
     (c.set a b res).Sound env := by
-  rcases c with ⟨eps, hs, ka, kb, vs, ep, m, clk⟩
+  rcases c with ⟨hs, ka, kb, vs, m, clk⟩
   obtain ⟨hsz1, hsz2, hsz3, hall⟩ := hc
   unfold DefEqCache.set
   dsimp only
@@ -1688,7 +1683,7 @@ theorem DefEqCache.set_sound {md : Mode} {env : Env md} {c : DefEqCache md}
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz2,
           by rw [Array.size_setIfInBounds, Array.size_setIfInBounds]; exact hsz3,
           fun i hne hv => ?_⟩
-  generalize hidx : (if (eps.getD _ 0 != 1 && eps.getD _ 0 != ep) || _ then _ else _) = idx at hne hv ⊢
+  generalize hidx : (if hs.getD _ 0 == 0 || _ then _ else _) = idx at hne hv ⊢
   by_cases hlt : idx < hs.size
   · by_cases hi : i = idx
     · subst hi
@@ -2737,9 +2732,7 @@ theorem CheckCache.Ok.weaken {md : Mode} {env env' : Env md} {c : CheckCache md}
 theorem CheckCache.Ok.bumpIntern {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) : c.bumpIntern.Ok env := by
   rcases c with ⟨wc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨ExprCache.bump_sound hc.whnfCoreOk, ExprCache.bump_sound hc.whnfOk,
-    ExprCache.bump_sound hc.inferOk, ExprCache.bump_sound hc.inferIOOk,
-    AnnotCache.bump_sound hc.annotOk, DefEqCache.bump_sound hc.defeqOk,
+  exact ⟨hc.whnfCoreOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk, hc.defeqOk,
     hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
     InternCache.bump_wf hc.internOk⟩
 
@@ -6683,5 +6676,31 @@ theorem FinalHCapsMatch.refresh {md : Mode} {ctx : FinalHEnv md} {limit limit' :
       exact ⟨hsame.1.1.symm.trans hn, hsame.1.2.symm.trans hs, hsame.2.symm.trans hp⟩
     · rw [ite_eq_right hsame]
       exact ⟨hn, hs, hp⟩
+
+theorem KeyTable.probeInternLoop_eq {md : Mode} (hashes : Array UInt32) (keys : Array (Key md))
+    (mask h : UInt32) (k : Key md) :
+    ∀ (fuel : Nat) (idx : UInt32), KeyTable.probeInternLoop hashes keys mask h k fuel idx = k
+  | 0, _ => rfl
+  | fuel + 1, idx => by
+    unfold KeyTable.probeInternLoop
+    dsimp only
+    split
+    · rfl
+    · split
+      · rename_i _ hcond
+        simp only [Bool.and_eq_true] at hcond
+        exact keyEqArr_sound hcond.2
+      · exact KeyTable.probeInternLoop_eq hashes keys mask h k fuel _
+
+theorem KeyTable.internKey_eq {md : Mode} (t : KeyTable md) (k : Key md) :
+    t.internKey k = k :=
+  KeyTable.probeInternLoop_eq _ _ _ _ _ _ _
+
+theorem FinalHEnv.internKey_eq {md : Mode} (ctx : FinalHEnv md) (k : Key md) :
+    ctx.internKey k = k := by
+  cases k with
+  | role _ => rfl
+  | id _ => exact KeyTable.internKey_eq _ _
+  | aux _ _ => exact KeyTable.internKey_eq _ _
 
 end Ix.Kernel
