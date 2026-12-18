@@ -1497,12 +1497,10 @@ theorem blockRecElimLevel_run_ops {O : RulesOps md} {envC : (Env md)}
       exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hcu, rfl⟩
     exact Ix.Kernel.Level.isEquiv_sound (R.fam.pin _ hmem) ψ
 
-/-- **`hbits` AND `hmem`, FROM THE RUN** —
-`blockRecOneElimLevel`'s premise, discharged.  The binder numerals of
-recursor `c`'s binder data are `pwBit ψ` of the `PropWhen` the ∀
-clause validated at every binder of its stored type, and that datum is
-`zeronessOf` the level stage (b) read off the CONCLUSION — the
-recursor's elimination level. -/
+/-- **`hbits` and the level pin, from the kernel's verified run** —
+`blockRecElimLevel_run_ops` at the fuelled operations: the binder numerals of
+recursor `c`'s binder data are `pwBit ψ` of the record's own level `uOf c`, and
+that level is the family's elimination level. -/
 theorem blockRecElimLevel_run (hμ : μ.verifiedChecks = true) {envC : (Env md)}
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -1512,64 +1510,27 @@ theorem blockRecElimLevel_run (hμ : μ.verifiedChecks = true) {envC : (Env md)}
       (∀ (ψ : LevelParam → Nat) (c : Nat), c < rs.length →
         ∀ b ∈ blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ c,
           (b.2.1 = 0 ↔ (uOf c).eval ψ = 0)) ∧
-      ∀ c, c < rs.length → ∃ (fvs : List (Expr md)) (conclE sty : (Expr md)),
-        Ix.Kernel.openPisAtFvars (p.toBlockShape.majorIdxAt c + 1)
-            (rs.getD c default).1.type 0 = some (fvs, conclE) ∧
-        Ix.Kernel.inferTypeCore μ envC F (p.toBlockShape.majorIdxAt c + 1) conclE = .ok sty ∧
-        Ix.Kernel.ensureSortCore μ envC F (p.toBlockShape.majorIdxAt c + 1) sty
-          = .ok (uOf c) := by
-  obtain ⟨R⟩ := id h
-  have huOf : ∀ {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
-      {u : Level}, R.cvRus[c]? = some (r.1, r.2.2.1, u) →
-      ((R.cvRus.map (·.2.2)).getD c .zero) = u := by
-    intro c r u hcu
-    rw [List.getD_eq_getElem?_getD, List.getElem?_map, hcu]; rfl
-  refine ⟨fun c => ((R.cvRus.map (·.2.2)).getD c .zero), ?_, ?_⟩
-  · intro ψ c hc b hb
-    obtain ⟨r, hr⟩ : ∃ r, rs[c]? = some r := ⟨rs[c]'hc, List.getElem?_eq_getElem hc⟩
-    obtain ⟨rc, u, -, hcu, ⟨E⟩⟩ := R.tyGenAt hr
-    -- the type's own inference (the check's inference of the stored type)
-    obtain ⟨stype, -, hinfTy, -⟩ := E.hcv.sorted
-    -- the reading, and its Π-peel
-    obtain ⟨fvs, concl, hop, hta, hmk, hlenRds, -, -, -, -⟩ := recStage_tyPis hμ mpC h hr ψ
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hop.symm.trans E.hopen))
-    -- the reading's Π-peel IS the run's own binder data (the reading's identification)
-    have hst : stripPisAV (p.toBlockShape.majorIdxAt c + 1)
-        (blockRecTyAV mpC.base2.acval envC rs ψ c)
-        = some (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ c,
-            blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ c) := by
-      rw [hmk, ← hlenRds]
-      exact stripPisAV_mkPisAV _ _
-    have hinfTy' : Ix.Kernel.inferTypeCore μ envC F 0 r.1.type = .ok stype := hinfTy
-    show b.2.1 = 0 ↔ Level.eval ψ ((R.cvRus.map (·.2.2)).getD c .zero) = 0
-    rw [huOf hcu, stripPisAV_denoteMeta_pw (envK := envC) hμ _ (Nat.le_refl F) hop hta hst
-      hinfTy' (by rw [Nat.zero_add]; exact E.hsty) (by rw [Nat.zero_add]; exact E.hu) b hb]
-    exact pwBit_zeronessOf ψ u
-  · -- **the conclusion's two runs**, at the SAME level the bits law reads
-    intro c hc
-    obtain ⟨r, hr⟩ : ∃ r, rs[c]? = some r := ⟨rs[c]'hc, List.getElem?_eq_getElem hc⟩
-    obtain ⟨rc, u, -, hcu, ⟨E⟩⟩ := R.tyGenAt hr
-    have hrd : rs.getD c default = r := by rw [List.getD_eq_getElem?_getD, hr]; rfl
-    refine ⟨E.fvs, E.concl, E.sty, by rw [hrd]; exact E.hopen, E.hsty, ?_⟩
-    show Ix.Kernel.ensureSortCore μ envC F (p.toBlockShape.majorIdxAt c + 1) E.sty
-      = .ok ((R.cvRus.map (·.2.2)).getD c .zero)
-    rw [huOf hcu]
-    exact E.hu
+      ∀ (ψ : LevelParam → Nat) (c : Nat), c < rs.length →
+        Level.eval ψ (uOf c)
+          = Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecElimLevel_run_ops (O := runOps F) mpC h
 
-/-- **The package's `uOf c` IS stage (b)'s own level**, for every
-recursor of the list: `blockRecElimLevel_run` hands the level back
-existentially, but its runs pin it — `inferTypeCore`/`ensureSortCore`
-are functions — so a fact about the KERNEL's level list is read at
-`uOf`. -/
-theorem blockRecUOf_run {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {envC : (Env md)} {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+/-- **A level the operations give the conclusion IS stage (b)'s own level**, for
+every recursor of the list: the operations' inference and sort check of the
+conclusion are derivations, every type the conclusion derives is the record's
+`Sort u` (`RecTyGen.hconcl`, `Rules.Infer.mkAppN_sort`), and a sort reduces only
+to itself (`Rules.Red.rigid`). -/
+theorem blockRecUOf_run {O : RulesOps md} {envC : (Env md)} {p : Ix.Kernel.BlockParts md}
+    {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {uOf : Nat → Level} {memR : Nat → Prop} (R : Ix.Kernel.RecStage ops envC p cvTas ctorsAs rs memR)
+    {uOf : Nat → Level} {memR : Nat → Prop} (R : Ix.Kernel.RecStage O.ops envC p cvTas ctorsAs rs memR)
     (hruns : ∀ c, c < rs.length → ∃ (fvs : List (Expr md)) (conclE sty : (Expr md)),
       Ix.Kernel.openPisAtFvars (p.toBlockShape.majorIdxAt c + 1)
           (rs.getD c default).1.type 0 = some (fvs, conclE) ∧
-        ops.inferType envC (p.toBlockShape.majorIdxAt c + 1) conclE = .ok sty ∧
-        ops.ensureSort envC (p.toBlockShape.majorIdxAt c + 1) sty = .ok (uOf c))
+        O.ops.inferType envC (p.toBlockShape.majorIdxAt c + 1) conclE = .ok sty ∧
+        O.ops.ensureSort envC (p.toBlockShape.majorIdxAt c + 1) sty = .ok (uOf c))
     {c : Nat} (hc : c < rs.length) : uOf c ∈ R.cvRus.map (·.2.2) := by
   obtain ⟨r0, hr0⟩ : ∃ r, rs[c]? = some r := ⟨rs[c]'hc, List.getElem?_eq_getElem hc⟩
   obtain ⟨rc, u, -, hcu, ⟨E⟩⟩ := R.tyGenAt hr0
@@ -1577,8 +1538,15 @@ theorem blockRecUOf_run {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {e
   have hrd : rs.getD c default = r0 := by rw [List.getD_eq_getElem?_getD, hr0]; rfl
   rw [hrd] at hop'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hop'.symm.trans E.hopen))
-  obtain rfl : sty' = E.sty := Except.ok.inj (hsty'.symm.trans E.hsty)
-  have huu : uOf c = u := Except.ok.inj (hu'.symm.trans E.hu)
+  have hinf : Rules.Infer envC .full (p.toBlockShape.majorIdxAt c + 1) E.concl sty' :=
+    O.judged.infer _ _ _ _ hsty'
+  obtain ⟨k, T, as, bs, hcE, hTs⟩ := E.hconcl
+  rw [hcE] at hinf
+  obtain rfl := Rules.Infer.mkAppN_sort as (fun tf htf => Rules.Infer.fvar_inv htf) hTs hinf
+  have hred : Rules.Red envC (p.toBlockShape.majorIdxAt c + 1) (.sort u) (.sort (uOf c)) :=
+    O.judged.sort _ _ _ _ hu'
+  have h := Rules.Red.rigid hred rfl
+  injection h with huu
   have hg : (R.cvRus.map (·.2.2))[c]? = some u := by rw [List.getElem?_map, hcu]; rfl
   obtain ⟨hlt, hEq⟩ := List.getElem?_eq_some_iff.mp hg
   rw [huu]
@@ -1586,18 +1554,19 @@ theorem blockRecUOf_run {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {e
 
 /-- **THE LEVEL CURRENCY**: every recursor of the family eliminates at
 the CHECKED elimination level `structElimLevel p.elim p.large`, at
-every `ψ` — the elimination-level pin (`RecFamFacts.pin`) read at the
-package's `uOf`. -/
-theorem blockRecElimPin_run {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {envC : (Env md)} {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+every `ψ` — the elimination-level pin (`RecFamFacts.pin`) read at a
+level the judged operations give each conclusion (`blockRecUOf_run`). -/
+theorem blockRecElimPin_run {O : RulesOps md} {envC : (Env md)} {p : Ix.Kernel.BlockParts md}
+    {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
     {uOf : Nat → Level}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     (hruns : ∀ c, c < rs.length → ∃ (fvs : List (Expr md)) (conclE sty : (Expr md)),
       Ix.Kernel.openPisAtFvars (p.toBlockShape.majorIdxAt c + 1)
           (rs.getD c default).1.type 0 = some (fvs, conclE) ∧
-        ops.inferType envC (p.toBlockShape.majorIdxAt c + 1) conclE = .ok sty ∧
-        ops.ensureSort envC (p.toBlockShape.majorIdxAt c + 1) sty = .ok (uOf c))
+        O.ops.inferType envC (p.toBlockShape.majorIdxAt c + 1) conclE = .ok sty ∧
+        O.ops.ensureSort envC (p.toBlockShape.majorIdxAt c + 1) sty = .ok (uOf c))
     (ψ : LevelParam → Nat) {c : Nat} (hc : c < rs.length) :
     Level.eval ψ (uOf c)
       = Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) := by

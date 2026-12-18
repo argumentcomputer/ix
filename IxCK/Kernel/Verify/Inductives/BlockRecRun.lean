@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.ProjSlots
 public import IxCK.Kernel.Inductives.BlockInstall
+public import IxCK.Kernel.Rules.Rel
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.ExceptBind
 import IxCK.Kernel.Verify.Extend.Inversions
@@ -138,15 +139,17 @@ structure RecTyGen (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (Bloc
   hmI' : p.majorIdxAt ri = p.rulePrefixAt ri + nIdx
   hopen : openPisAtFvars (p.majorIdxAt ri + 1) cvRi.type 0 = some (fvs, concl)
   hmaj : fvs[p.majorIdxAt ri]? = some maj
-  hsty : ops.inferType env (p.majorIdxAt ri + 1) concl = .ok sty
-  hu : ops.ensureSort env (p.majorIdxAt ri + 1) sty = .ok u
+  /-- the conclusion's type, derived: the generated run infers only the whole
+  type, at depth `0`, so the opened conclusion's typing is the derivation's -/
+  hsty : Rules.Infer env .full (p.majorIdxAt ri + 1) concl sty
+  hu : Rules.Red env (p.majorIdxAt ri + 1) sty (.sort u)
   /-- the conclusion is a variable applied to a spine, the variable's type a
   telescope of the spine's length ending in `Sort u`: whatever infers the
   conclusion, the type is that sort -/
   hconcl : ∃ (k : Nat) (T : Expr md) (as : List (Expr md)) (bs : List ((Expr md) × BinderMeta)),
     concl = Expr.mkAppN (.fvar k T) as ∧ T.stripPis as.length = some (bs, .sort u)
   hsmall : blockLargeElimAllowed p nested = true ∨
-    ops.isDefEq env (p.majorIdxAt ri + 1) sty (.sort .zero) = .ok true
+    Rules.DefEq env (p.majorIdxAt ri + 1) sty (.sort .zero)
 
 namespace RecTyGen
 

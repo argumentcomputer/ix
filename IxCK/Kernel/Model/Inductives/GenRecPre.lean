@@ -1022,8 +1022,7 @@ theorem genRec_conclTy_ops {O : RulesOps md} {memR : Nat → Prop}
   have hsat : Sat V (((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ c).map
       (·.2.2)).reverse) (consList ys ρ) := by
     simpa using sat_of_spineFit (Sat_nil V ρ) hfit
-  have hu := blockRecConcl_univ_ops mpC h hr ψ E.hopen (O.judged.infer _ _ _ _ E.hsty)
-    (O.judged.sort _ _ _ _ E.hu) _ hsat
+  have hu := blockRecConcl_univ_ops mpC h hr ψ E.hopen E.hsty E.hu _ hsat
   rwa [hpin] at hu
 
 theorem genRec_conclTy (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}

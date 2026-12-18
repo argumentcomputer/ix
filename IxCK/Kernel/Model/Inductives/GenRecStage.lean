@@ -19,6 +19,7 @@ import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Verify.Level
 import IxCK.Kernel.Verify.InferProjSlots
 import IxCK.Kernel.Verify.Inductives.GenRuleOpen
+import IxCK.Kernel.Verify.Rules.InferPeel
 public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
@@ -277,6 +278,93 @@ theorem classGenRecTy_conclShape_plain {g : (ClassGen md)} (hg : ClassGenScoped 
   rw [hn] at hop
   exact ⟨fvs, o, hop, hsh⟩
 
+/-- **A telescope over a variable applied, its conclusion sorted, over the rules**:
+`genConclSort_core` for a derivation — the term opens at its binder count and every
+type its conclusion infers is `Sort u`, one of them derived. -/
+theorem genConclSort_rules {envK : (Env md)}
+    {nds : List ((Expr md) × BinderMeta)} {k : Nat} {T0 Tm : (Expr md)} {bm : BinderMeta}
+    {as : List (Expr md)} {u : Level} {S : (Expr md)}
+    (hcl : ∀ p ∈ nds, p.1.looseBVarsBounded 0 = true)
+    (hbb : (Expr.mkAppN (.fvar k T0) as).looseBVarsBounded 0 = true)
+    (hk : nds[k]? = some (Tm, bm)) (hTm : EndsInSort as.length u Tm)
+    (hfv : (closeTelescope nds 0 (Expr.mkAppN (.fvar k T0) as)).hasFvar = false)
+    (hinf : Ix.Kernel.Rules.Infer envK .full 0
+      (closeTelescope nds 0 (Expr.mkAppN (.fvar k T0) as)) S) :
+    ∃ fvs o, openPisAtFvars nds.length (closeTelescope nds 0 (Expr.mkAppN (.fvar k T0) as)) 0
+        = some (fvs, o) ∧
+      Ix.Kernel.Rules.Infer envK .full nds.length o (.sort u) ∧
+      ∀ t, Ix.Kernel.Rules.Infer envK .full nds.length o t → t = .sort u := by
+  have hklt : k < nds.length := (List.getElem?_eq_some_iff.mp hk).1
+  generalize hbody : Expr.mkAppN (.fvar k T0) as = body at hbb hfv hinf ⊢
+  obtain ⟨fvs, o, hop, hrest, hxs⟩ := open_of_erasedEq_closeTelescope nds 0 body
+    (closeTelescope nds 0 body) hcl hbb (Expr.ErasedEq.rfl _)
+  obtain ⟨n', hn'⟩ : ∃ n', nds.length = n' + 1 := ⟨nds.length - 1, by omega⟩
+  rw [hn'] at hop
+  obtain ⟨bt, -, hbt, -⟩ := Ix.Kernel.Rules.Infer.openPis_body n' hop hinf
+  rw [← hn', Nat.zero_add] at hbt
+  rw [← hn'] at hop
+  have hoE : Expr.ErasedEq o body := hrest
+  rw [← hbody] at hoE
+  obtain ⟨f', as', rfl, hf', has'⟩ := erasedEq_mkAppN_inv _ hoE
+  obtain ⟨T, rfl⟩ : ∃ T, f' = .fvar k T := by
+    match f', hf' with
+    | .fvar j T, hf' => exact ⟨T, by rw [show j = k from hf']⟩
+  have hleaf : (k, T) ∈ (Expr.mkAppN (.fvar k T) as').fvarLeaves :=
+    fvarLeaves_mkAppN_head as' (by simp [Expr.fvarLeaves])
+  rcases Ix.Kernel.Verify.openPisAtFvars_leaves _ hop _ (Or.inl hleaf) with hl | hl
+  · rw [Expr.fvarLeaves_eq_nil_of_not_hasFvar hfv] at hl; exact nomatch hl
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem hl
+  obtain ⟨ty, hty⟩ := Ix.Kernel.openPisAtFvars_index _ _ _ hop j _ hj
+  simp only [Expr.fvar.injEq, Nat.zero_add] at hty
+  obtain ⟨rfl, rfl⟩ := hty
+  have hTx := hxs k _ Tm hj (by simp [hk])
+  have hTT : EndsInSort as.length u T := EndsInSort.of_erasedEq _ hTx hTm
+  obtain ⟨bsT, hbsT⟩ := EndsInSort.stripPis _ hTT
+  rw [← has'] at hbsT
+  have huniq : ∀ t, Ix.Kernel.Rules.Infer envK .full nds.length (Expr.mkAppN (.fvar k T) as') t →
+      t = .sort u := fun t ht =>
+    Ix.Kernel.Rules.Infer.mkAppN_sort as' (fun tf h => Ix.Kernel.Rules.Infer.fvar_inv h) hbsT ht
+  obtain rfl := huniq _ hbt
+  exact ⟨_, _, hop, hbt, huniq⟩
+
+set_option maxHeartbeats 800000 in
+/-- **The generated type opens and its conclusion is sorted at `Sort elim`, over the
+rules** (`genConclSort_rules` at the generated telescope). -/
+theorem classGenRecTy_conclSort_rules
+    {envK : (Env md)} {g : (ClassGen md)} (hg : ClassGenScoped g) {c s : Nat}
+    (hm : Ix.Kernel.ClassRead.motiveSlot ⟨g.slots, []⟩ c = some s)
+    {gty S : (Expr md)}
+    (hgty : classGenRecTy g c = some gty) (hfv : gty.hasFvar = false)
+    (hinf : Ix.Kernel.Rules.Infer envK .full 0 gty S) :
+    ∃ fvs o, openPisAtFvars (g.pre.length + (g.cls.getD c default).nIdx + 1) gty 0
+        = some (fvs, o) ∧
+      Ix.Kernel.Rules.Infer envK .full (g.pre.length + (g.cls.getD c default).nIdx + 1) o
+        (.sort g.elim) := by
+  obtain ⟨ifs, maj, hmaj, hifl, rfl, hcl, hbb⟩ := Ix.Kernel.classGenRecTy_spec hg hgty
+  have hmv := Ix.Kernel.ClassGen.motVar_eq hm
+  rw [hmv] at hbb hinf hfv ⊢
+  obtain ⟨hcount, key, hkey⟩ := motiveSlot_count hm
+  have hpl := (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
+  obtain ⟨Tm, hTm, hpreT⟩ := Ix.Kernel.ClassGen.prefixBinders_motive hg hkey
+  rw [hcount] at hTm
+  have hTmS := ClassGen.motiveTy_endsInSort hTm
+  generalize hnds : g.pre ++ ifs.map g.binder ++ [(maj, g.bm)] = nds
+    at hinf hcl hfv
+  have hslen : s < g.slots.length := Ix.Kernel.ClassRead.motiveSlot_lt hm
+  have hkP : g.nP + s < g.pre.length := by omega
+  have hndk : nds[g.nP + s]? = some (Tm, g.bm) := by
+    rw [← hnds, List.append_assoc, List.getElem?_append_left hkP, hpreT]
+  have hn : nds.length = g.pre.length + (g.cls.getD c default).nIdx + 1 := by
+    rw [← hnds]
+    simp only [List.length_map, List.length_append, List.length_singleton, hifl]
+  have hTmR : EndsInSort (ifs ++ [Expr.fvar (g.pre.length + ifs.length) maj]).length g.elim Tm := by
+    rw [List.length_append, List.length_singleton, hifl]
+    exact hTmS
+  obtain ⟨fvs, o, hop, hbt, -⟩ := genConclSort_rules (nds := nds)
+    (k := g.nP + s) (T0 := .sort .zero) hcl hbb hndk hTmR hfv hinf
+  rw [hn] at hop hbt
+  exact ⟨fvs, o, hop, hbt⟩
+
 /-- **Syntactically equal terms are definitionally equal at any positive
 fuel** (the defeq loop's syntactic fast path). -/
 theorem isDefEqCore_self {envK : (Env md)} {F d : Nat} (a : (Expr md)) :
@@ -384,18 +472,18 @@ the checked constant is the generated one (`cv0`, under the record's name
 and level parameters), stored as generated (`classConstOk`); it opens
 `mI + 1` binders, its conclusion is sorted at the family's elimination
 level, and it is a telescope over the shared prefix. -/
-theorem genRecTy_run (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRecTy_run_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {i c : Nat} {rc : (RecShape md)}
     {cvG : (ConstantVal md)}
     (hrc : p.recs[i]? = some rc) (hc : R.rd.recCls[i]? = some c)
-    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) :
+    (T : ClassRecTyRun O.ops (mkFEnv envC) R.g p.k rc c cvG) :
     rc.rP = R.pre.length ∧
     (∃ Y B, cvG.type = closeTelescope (R.pre ++ Y) 0 B) ∧
-    Nonempty (RecTyGen (Ix.Kernel.fueledOps μ F) envC p.toBlockShape false i rc cvG (R.Ms.getD c default).nIdx
+    Nonempty (RecTyGen O.ops envC p.toBlockShape false i rc cvG (R.Ms.getD c default).nIdx
       (structElimLevel p.elim p.large)) := by
-  have hcv := Ix.Kernel.classConstOk_checked T.hcv
+  have hcv := classConstOk_checked_ops T.hcv
   obtain ⟨-, -, -, -, -, hfv0, -, -, stype, u0, hinf, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
   have htype : cvG.type = T.gty := by
     have := congrArg ConstantVal.type hcvEq
@@ -404,7 +492,8 @@ theorem genRecTy_run (hμ : μ.verifiedChecks = true)
   have hpl : R.pre.length = p.nP + R.rd.slots.length :=
     (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
   obtain ⟨s, hm⟩ := Ix.Kernel.classRead_recCls_motive R.hrd c (List.mem_of_getElem? hc)
-  obtain ⟨fvs, o, hop, hbt, hu⟩ := classGenRecTy_conclSort_plain hμ hg hm T.hgty hfv0 hinf
+  obtain ⟨fvs, o, hop, hbt⟩ :=
+    classGenRecTy_conclSort_rules hg hm T.hgty hfv0 (O.judged.infer _ _ _ _ hinf)
   obtain ⟨fvs', o', hop', hsh⟩ := classGenRecTy_conclShape_plain hg hm T.hgty hfv0
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (hop.symm.trans hop'))
   obtain ⟨-, hM, hR⟩ := Ix.Kernel.recShape_at (q := p.toBlockShape) hrc
@@ -421,18 +510,29 @@ theorem genRecTy_run (hμ : μ.verifiedChecks = true)
     hopen := (by rw [hM, hmI, htype]; exact hop),
     hmaj := (by rw [hM]; exact List.getElem?_eq_getElem _),
     hsty := (by rw [hM, hmI]; exact hbt),
-    hu := (by rw [hM, hmI]; exact hu),
+    hu := Ix.Kernel.Rules.Red.refl,
     hconcl := hsh,
     hsmall := ?_ }⟩⟩
   · obtain ⟨Y, B, hY⟩ := classGenRecTy_prefix_plain hg T.hgty
     exact ⟨Y, B, by rw [htype, hY]; rfl⟩
   · cases hL : p.large
-    · right
-      have hF : 1 ≤ F := inferTypeCore_pos hbt
-      obtain ⟨F₀, rfl⟩ : ∃ F₀, F = F₀ + 1 := ⟨F - 1, by omega⟩
-      simp only [Ix.Kernel.fueledOps]
-      exact isDefEqCore_self _
+    · exact .inr Ix.Kernel.Rules.DefEq.refl
     · exact .inl (genRecRun_small R hL)
+
+/-- `genRecTy_run_ops` at the kernel's verified runs. -/
+theorem genRecTy_run (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+      block ctorsAs out)
+    (hg : ClassGenScoped R.g) {i c : Nat} {rc : (RecShape md)}
+    {cvG : (ConstantVal md)}
+    (hrc : p.recs[i]? = some rc) (hc : R.rd.recCls[i]? = some c)
+    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) :
+    rc.rP = R.pre.length ∧
+    (∃ Y B, cvG.type = closeTelescope (R.pre ++ Y) 0 B) ∧
+    Nonempty (RecTyGen (Ix.Kernel.fueledOps μ F) envC p.toBlockShape false i rc cvG (R.Ms.getD c default).nIdx
+      (structElimLevel p.elim p.large)) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genRecTy_run_ops (O := runOps F) R hg hrc hc T
 
 set_option maxHeartbeats 1600000 in
 /-- **The recursor stage's record, from the GENERATED stage's run**, at no
@@ -442,9 +542,8 @@ record's name and level parameters, the elimination level
 `structElimLevel p.elim p.large` throughout, the rule prefix shared
 syntactically, every rule the generated one, stored as generated.
 
-* `hμ`: the verified modes — the conclusion's sort is read off the
-  inference of the generated type through its ∀ clauses
-  (`inferTypeCore_openPis_body`), which validates binder data there only;
+* the conclusion's sort is read off the derivation of the generated type
+  through its ∀ clauses (`Rules.Infer.openPis_body`);
 * `hg`: the generator's inputs scoped (`ClassGenScoped`: canonical
   parameters, class parameters over the block's, closed former types,
   constructor telescopes over the parameters, minors after their
@@ -453,14 +552,13 @@ syntactically, every rule the generated one, stored as generated.
   motive entry), a fact of the run's earlier binds (`genScoped_of_run`);
 the stage record's `.proj`-freedom of every stored term
 (`ConstChecked.noProj`, `RuleOutOk.hnoProj`) is the stored term's own
-full inference
-(`inferTypeCore_noProjAt`: a successful inference names only occupied
+derivation (`infer_projSlots`: a derived inference names only occupied
 slots). -/
-theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem recStage_of_gen_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) :
-    RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
+    RecStageG O.ops envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
   have hcvGs := R.hcvGs
   have hrules := R.hrules
   obtain ⟨hlenG, hallG⟩ := Ix.Kernel.classRecTysOk_run hcvGs
@@ -481,9 +579,9 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
   -- the run at a stored index
   have hat : ∀ i, i < p.recs.length → ∃ rc c cvG rhss, p.recs[i]? = some rc ∧
       R.rd.recCls[i]? = some c ∧ R.cvGs[i]? = some cvG ∧
-      Nonempty (ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) ∧
+      Nonempty (ClassRecTyRun O.ops (mkFEnv envC) R.g p.k rc c cvG) ∧
       out[i]? = some (cvG, R.Ms.getD c default, rhss) ∧
-      classRulesOk (fueledOps μ F) .plain (mkFEnv envC)
+      classRulesOk O.ops .plain (mkFEnv envC)
         (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)) R.g
         (classRecOf R.rd.recCls R.cvGs) cvG
         (Level.zeronessOf elimL) c (R.ctors.getD c []) = .ok rhss ∧
@@ -528,7 +626,7 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
     obtain ⟨rc, c, cvG, rhss, hrc, hc, hG, ⟨T⟩, -, -, hcu, -⟩ := hat i hi
     rw [List.getElem?_map, hcu] at hcv
     obtain rfl : cvG = cv := Option.some.inj hcv
-    obtain ⟨hrP, hY, -⟩ := genRecTy_run hμ R hg hrc hc T
+    obtain ⟨hrP, hY, -⟩ := genRecTy_run_ops R hg hrc hc T
     exact ⟨rc, hrc, hrP, hY⟩
   have hself : ∀ (Y : List ((Expr md) × BinderMeta)) (B : (Expr md)),
       SameDoms R.pre.length (closeTelescope (R.pre ++ Y) 0 B)
@@ -600,7 +698,7 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
   · -- stage (b) at every recursor
     intro i hi
     obtain ⟨rc, c, cvG, rhss, hrc, hc, -, ⟨T⟩, -, -, hcu, -⟩ := hat i hi
-    obtain ⟨-, -, E⟩ := genRecTy_run hμ R hg hrc hc T
+    obtain ⟨-, -, E⟩ := genRecTy_run_ops R hg hrc hc T
     rw [hEl] at E
     exact ⟨rc, cvG, _, _, hrc, hcu, E⟩
   · -- one stored rule per constructor
@@ -630,7 +728,7 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
     rw [ht] at hr
     obtain rfl := Option.some.inj hr
     simp only at hrhs
-    obtain ⟨-, hY, ⟨E⟩⟩ := genRecTy_run hμ R hg hrc hc T
+    obtain ⟨-, hY, ⟨E⟩⟩ := genRecTy_run_ops R hg hrc hc T
     obtain ⟨hl, hall⟩ := Ix.Kernel.classRulesOk_run hrl
     have hiX : i < (R.ctors.getD cc []).length := by
       rw [← hl]; exact (List.getElem?_eq_some_iff.mp hrhs).1
@@ -657,15 +755,24 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
         (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)).env .full 0 cvG.type
           stype := by
       rw [hfeR, Ix.Kernel.mkFEnv_env, htype]
-      exact Ix.Kernel.Rules.Infer.weaken hext (Ix.Kernel.infer_of_fueled hμ hinfG)
+      exact Ix.Kernel.Rules.Infer.weaken hext (O.judged.infer _ _ _ _ hinfG)
     obtain ⟨tyR, htyR⟩ := Ix.Kernel.ClassRuleRun.infer_closed
-      (fun _ _ _ _ h => Ix.Kernel.infer_of_fueled hμ h)
-      (fun _ _ _ _ h => Ix.Kernel.sort_of_fueled hμ h) Q hdoms hP (Nat.le_add_right _ _)
+      (fun _ _ _ _ h => O.judged.infer _ _ _ _ h)
+      (fun _ _ _ _ h => O.judged.sort _ _ _ _ h) Q hdoms hP (Nat.le_add_right _ _)
     rw [hfeR] at hres
     simp only [StructWalkers.plain, Ix.Kernel.constsResolveF_eq] at hres
     rw [hfeR, Ix.Kernel.mkFEnv_env] at htyR
     exact ⟨rc, hrc, ⟨Q.hbv, Q.hfv, by rw [← E.lps_eq]; exact Q.hlp, hres, ⟨_, htyR⟩,
       fun _ _ hslot => Ix.Kernel.Rules.Infer.noProjAt htyR Q.hfv hslot⟩⟩
+
+/-- `recStage_of_gen_ops` at the kernel's verified runs. -/
+theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+      block ctorsAs out)
+    (hg : ClassGenScoped R.g) :
+    RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact recStage_of_gen_ops (O := runOps F) R hg
 
 end Stage
 
