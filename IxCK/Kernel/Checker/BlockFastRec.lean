@@ -68,21 +68,21 @@ def majorFO (g : ClassGen md) (c d : Nat) : Option (List (Expr md) × Expr md) :
   | some ty =>
     match openPisAtFvarsFO ci.nIdx ty d with
     | none => none
-    | some (ifs, _) => some (ifs, Expr.mkAppN (.const ci.ind ci.lvls) (ci.ds ++ ifs))
+    | some q => some (q.1, Expr.mkAppN (.const ci.ind ci.lvls) (ci.ds ++ q.1))
 
 /-- First-order `g.motiveTy c d`. -/
 def motiveTyFO (g : ClassGen md) (c d : Nat) : Option (Expr md) :=
   match majorFO g c d with
   | none => none
-  | some (ifs, maj) =>
-    some (closeTelescopeFO (classBindersFO ifs) d (.forallE maj (.sort g.elim) default))
+  | some q =>
+    some (closeTelescopeFO (classBindersFO q.1) d (.forallE q.2 (.sort g.elim) default))
 
 /-- First-order `g.ihParts t tele w d`. -/
 def ihPartsFO (g : ClassGen md) (t tele : Nat) (w : Expr md) (d : Nat) :
     Option (List (Expr md) × List (Expr md)) :=
   match openPisAtFvarsFO tele w d with
   | none => none
-  | some (xs, leaf) => some (xs, leaf.getAppArgs.drop (g.cls.getD t default).nPc)
+  | some q => some (q.1, q.2.getAppArgs.drop (g.cls.getD t default).nPc)
 
 /-- First-order `(List.range' i n).filterMap` of a constructor's recursive fields. -/
 def minorRecsFO (kinds : List ClassField) : Nat → Nat → List (Nat × Nat × Nat)
@@ -97,33 +97,34 @@ def minorIhsFO (g : ClassGen md) (d nF : Nat) (fvs ws : List (Expr md))
     (recs : List (Nat × Nat × Nat)) : Nat → Nat → Option (List (Expr md × BinderMeta))
   | _, 0 => some []
   | l, n + 1 =>
-    let (i, t, tele) := recs.getD l default
+    let r := recs.getD l default
     let e := d + nF + l
-    match ihPartsFO g t tele (ws.getD i default) e with
+    match ihPartsFO g r.2.1 r.2.2 (ws.getD r.1 default) e with
     | none => none
-    | some (xs, idx) =>
+    | some q =>
       match minorIhsFO g d nF fvs ws recs (l + 1) n with
       | none => none
       | some rest =>
-        some ((closeTelescopeFO (genBindersFO g xs) e
-          (Expr.mkAppN (motVarFO g t) (idx ++ [Expr.mkAppN (fvs.getD i default) xs])), g.bm) :: rest)
+        some ((closeTelescopeFO (genBindersFO g q.1) e
+          (Expr.mkAppN (motVarFO g r.2.1) (q.2 ++ [Expr.mkAppN (fvs.getD r.1 default) q.1])), g.bm)
+          :: rest)
 
 /-- First-order `g.minorTy c x d`. -/
 def minorTyFO (g : ClassGen md) (c : Nat) (x : ClassCtor md) (d : Nat) : Option (Expr md) :=
   let ci := g.cls.getD c default
   match openPisAtFvarsFO x.nF x.tyD d with
   | none => none
-  | some (fvs, res) =>
-    match targetPiDomsWithFO fvs x.tyN with
+  | some q =>
+    match targetPiDomsWithFO q.1 x.tyN with
     | none => none
     | some ws =>
       let recs := minorRecsFO x.kinds 0 x.nF
-      match minorIhsFO g d x.nF fvs ws recs 0 recs.length with
+      match minorIhsFO g d x.nF q.1 ws recs 0 recs.length with
       | none => none
       | some ihs =>
         let concl := Expr.mkAppN (motVarFO g c)
-          (res.getAppArgs.drop ci.nPc ++ [Expr.mkAppN (.const x.cv.name ci.lvls) (ci.ds ++ fvs)])
-        some (closeTelescopeFO (genBindersFO g fvs ++ ihs) d concl)
+          (q.2.getAppArgs.drop ci.nPc ++ [Expr.mkAppN (.const x.cv.name ci.lvls) (ci.ds ++ q.1)])
+        some (closeTelescopeFO (genBindersFO g q.1 ++ ihs) d concl)
 
 /-! ## The prefix, the recursor type and the rules -/
 
@@ -169,10 +170,10 @@ def classGenRecTyFO (g : ClassGen md) (c : Nat) : Option (Expr md) :=
   let rP := pre.length
   match majorFO g c rP with
   | none => none
-  | some (ifs, maj) =>
-    let t : Expr md := .fvar (rP + ifs.length) maj
-    some (closeTelescopeFO (pre ++ genBindersFO g ifs ++ [(maj, g.bm)]) 0
-      (Expr.mkAppN (motVarFO g c) (ifs ++ [t])))
+  | some q =>
+    let t : Expr md := .fvar (rP + q.1.length) q.2
+    some (closeTelescopeFO (pre ++ genBindersFO g q.1 ++ [(q.2, g.bm)]) 0
+      (Expr.mkAppN (motVarFO g c) (q.1 ++ [t])))
 
 /-- First-order `(List.range' s n).zip slots |>.find?` of the minor premise slot of class `c`'s
 constructor `C`. -/
@@ -212,12 +213,12 @@ def ruleIhsFO (g : ClassGen md) (recCls : List Nat) (cvGs : List (ConstantVal md
         let f := fvs.getD i default
         match ihPartsFO g t tele (ws.getD i default) (rP + x.nF) with
         | none => none
-        | some (xs, idx) =>
+        | some q =>
           match classRecOfFO recCls cvGs t 0 cvGs.length with
           | none => none
           | some r =>
-            some (some (closeLamsFO (genBindersFO g xs) (rP + x.nF)
-              (Expr.mkAppN (.const r rlvls) (pvars ++ idx ++ [Expr.mkAppN f xs]))))
+            some (some (closeLamsFO (genBindersFO g q.1) (rP + x.nF)
+              (Expr.mkAppN (.const r rlvls) (pvars ++ q.2 ++ [Expr.mkAppN f q.1]))))
     match hd with
     | none => none
     | some o =>
@@ -235,18 +236,19 @@ def classGenRuleFO (g : ClassGen md) (recCls : List Nat) (cvGs : List (ConstantV
   let rP := pre.length
   match ruleSlotFO c x.cv.name 0 g.slots with
   | none => none
-  | some (s, _) =>
+  | some sq =>
     match openPisAtFvarsFO x.nF x.tyD rP with
     | none => none
-    | some (fvs, _) =>
-      match targetPiDomsWithFO fvs x.tyN with
+    | some q =>
+      match targetPiDomsWithFO q.1 x.tyN with
       | none => none
       | some ws =>
         let pvars := rulePvarsFO g 0 rP
-        match ruleIhsFO g recCls cvGs rlvls x rP fvs ws pvars 0 x.nF with
+        match ruleIhsFO g recCls cvGs rlvls x rP q.1 ws pvars 0 x.nF with
         | none => none
         | some ihs =>
-          some (closeLamsFO (pre ++ genBindersFO g fvs) 0 (Expr.mkAppN (g.slotVar s) (fvs ++ ihs)))
+          some (closeLamsFO (pre ++ genBindersFO g q.1) 0
+            (Expr.mkAppN (g.slotVar sq.1) (q.1 ++ ihs)))
 
 /-! ## Class data -/
 
