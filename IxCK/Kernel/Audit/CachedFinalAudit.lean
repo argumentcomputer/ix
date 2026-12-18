@@ -1,6 +1,8 @@
 import IxCK.Kernel.Admission.Theorems
 import IxCK.Kernel.Audit.FinalAudit
 import IxCK.Kernel.Model.Capstone
+import IxCK.Kernel.Verify.Cached.CachedFinalRef
+import IxCK.Kernel.Checker.CachedFinalABI
 
 /-! # Raw-Ixon-bytes ZFC capstone for the shard-immutable `FinalEnv` kernel
 
@@ -645,5 +647,266 @@ theorem checkBytesFinal_resources
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytesSilent_has_model_of [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytesSilent_no_proof_of_False_of [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Admission.checkBytesSilent_no_proof_of_Empty_of [propext, Classical.choice, Quot.sound]
+
+end Ix.Kernel.Admission
+
+/-! ## Pure-`Array` cached `CachedFinal` `StrongModel` & raw-Ixon-bytes ZFC capstones -/
+
+namespace Ix.Kernel.Cached
+
+open Ix.Kernel
+
+universe w
+
+/-- Every accepting run of Mode-1 `checkDeclsCachedFinal` has a `StrongModel`. -/
+theorem checkDeclsCachedFinal_strongModel (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsCachedFinal fuel pre ev planned ds = .ok env) :
+    Nonempty (StrongModel V env) := by
+  obtain ⟨mp⟩ := checkDeclsCachedFinal_sound V h
+  exact ⟨⟨mp⟩⟩
+
+/-- Model existence with `ValueClauses` for Mode-1 `checkDeclsCachedFinal`. -/
+theorem checkDeclsCachedFinal_model_values (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {planned : List (ConstantInfo md)} {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsCachedFinal fuel pre ev planned ds = .ok env) :
+    ∃ M : Ix.Kernel.Model V env, ValueClauses M := by
+  obtain ⟨m⟩ := checkDeclsCachedFinal_strongModel V h
+  exact ⟨m.model, m.valueClauses⟩
+
+/-- Compositional `StrongModel` preservation for Mode-1 `checkDeclsCachedFinalFrom`. -/
+theorem checkDeclsCachedFinalFrom_strongModel {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)}
+    (h0 : Model.EnvModelT V .verified env₀)
+    (h : checkDeclsCachedFinalFrom fuel pre ev env₀ plannedNew ds = .ok env') :
+    Nonempty (StrongModel V env') := by
+  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsCachedFinalFrom_envModelT h0 h
+  exact ⟨⟨mp⟩⟩
+
+/-- Compositional `ValueClauses` preservation for Mode-1 `checkDeclsCachedFinalFrom`. -/
+theorem checkDeclsCachedFinalFrom_model_values {V : Type w} [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
+    {ds : List (Declaration md)}
+    (h0 : Model.EnvModelT V .verified env₀)
+    (h : checkDeclsCachedFinalFrom fuel pre ev env₀ plannedNew ds = .ok env') :
+    ∃ M : Ix.Kernel.Model V env', ValueClauses M := by
+  obtain ⟨m⟩ := checkDeclsCachedFinalFrom_strongModel h0 h
+  exact ⟨m.model, m.valueClauses⟩
+
+/-- Every accepting run of Mode-2 sequential `checkDeclsCachedFinalSeq` has a `StrongModel`. -/
+theorem checkDeclsCachedFinalSeq_strongModel (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsCachedFinalSeq fuel pre ev ds = .ok env) :
+    Nonempty (StrongModel V env) := by
+  obtain ⟨mp⟩ := checkDeclsCachedFinalSeq_sound V h
+  exact ⟨⟨mp⟩⟩
+
+/-- Model existence with `ValueClauses` for Mode-2 sequential `checkDeclsCachedFinalSeq`. -/
+theorem checkDeclsCachedFinalSeq_model_values (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {ds : List (Declaration md)} {env : Env md}
+    (h : checkDeclsCachedFinalSeq fuel pre ev ds = .ok env) :
+    ∃ M : Ix.Kernel.Model V env, ValueClauses M := by
+  obtain ⟨m⟩ := checkDeclsCachedFinalSeq_strongModel V h
+  exact ⟨m.model, m.valueClauses⟩
+
+#guard_module_axioms
+  IxCK.Kernel.Checker.CachedFinalTypes
+  IxCK.Kernel.Checker.CachedFinal
+  IxCK.Kernel.Checker.CachedFinalABI
+  IxCK.Kernel.Verify.CachedFinalTypes
+  IxCK.Kernel.Verify.CachedFinalCore
+  IxCK.Kernel.Verify.CachedFinal
+  IxCK.Kernel.Verify.Cached.CachedFinalRef
+
+#guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinal_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinal_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinalSeq_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinalSeq_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Cached.checkDeclsCachedFinal_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Cached.checkDeclsCachedFinal_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Cached.checkDeclsCachedFinalFrom_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Cached.checkDeclsCachedFinalFrom_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Cached.checkDeclsCachedFinalSeq_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Cached.checkDeclsCachedFinalSeq_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclCachedFinal_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinalBatch_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclCachedFinalSeq_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsCachedFinalSeqLoop_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkHDeclPairCached_sound [propext, Classical.choice, Quot.sound]
+
+end Ix.Kernel.Cached
+
+namespace Ix.Kernel.Admission
+
+open Ix.Kernel (ConstRef)
+open Ix.Kernel.Reader
+
+universe u
+
+/-- Raw-Ixon-bytes entry backed by Mode-1 pure-`Array` cached `CachedFinal`
+(`Ix.Kernel.checkDeclsCachedFinal`), behind the committed prelude (`preludeFor`). -/
+def checkBytesCachedFinal (fuel : Nat) (preAnnotated : Bool)
+    (hash : ByteArray → Address) (binding : Binding) (limits : Limits)
+    (records : Records) (blobs : Ix.Kernel.Ingress.Blobs)
+    (planned : List (Ix.Kernel.ConstantInfo .anon))
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
+    Except FinalBytesError (Ix.Kernel.Env .anon) :=
+  checkBytesSilent (fun ev ds => Ix.Kernel.checkDeclsCachedFinal fuel preAnnotated ev planned ds)
+    hash binding limits records blobs hint
+
+/-- Raw-Ixon-bytes entry backed by Mode-2 sequential pure-`Array` cached `CachedFinalSeq`
+(`Ix.Kernel.checkDeclsCachedFinalSeq` — no upfront `planned` list required!), behind `preludeFor`. -/
+def checkBytesCachedFinalSeq (fuel : Nat) (preAnnotated : Bool)
+    (hash : ByteArray → Address) (binding : Binding) (limits : Limits)
+    (records : Records) (blobs : Ix.Kernel.Ingress.Blobs)
+    (hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint := fun _ => none) :
+    Except FinalBytesError (Ix.Kernel.Env .anon) :=
+  checkBytesSilent (fun ev ds => Ix.Kernel.checkDeclsCachedFinalSeq fuel preAnnotated ev ds)
+    hash binding limits records blobs hint
+
+/-- **End-to-end raw-Ixon-bytes `StrongModel` for Mode-1 `checkBytesCachedFinal`**. -/
+theorem checkBytesCachedFinal_strongModel (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {planned : List (Ix.Kernel.ConstantInfo .anon)}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env) :
+    Nonempty (Ix.Kernel.Cached.StrongModel V env) :=
+  checkBytesSilent_strongModel_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinal_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes ZFC model existence for Mode-1 `checkBytesCachedFinal`**. -/
+theorem checkBytesCachedFinal_has_model (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {planned : List (Ix.Kernel.ConstantInfo .anon)}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env) :
+    Nonempty (Ix.Kernel.Model V env) :=
+  checkBytesSilent_has_model_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinal_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes `ValueClauses` for Mode-1 `checkBytesCachedFinal`**. -/
+theorem checkBytesCachedFinal_model_values (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {planned : List (Ix.Kernel.ConstantInfo .anon)}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env) :
+    ∃ M : Ix.Kernel.Model V env, Ix.Kernel.Cached.ValueClauses M := by
+  obtain ⟨m⟩ := checkBytesCachedFinal_strongModel V h
+  exact ⟨m.model, m.valueClauses⟩
+
+/-- **End-to-end raw-Ixon-bytes consistency (`False`) for Mode-1 `checkBytesCachedFinal`**. -/
+theorem checkBytesCachedFinal_no_proof_of_False (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {planned : List (Ix.Kernel.ConstantInfo .anon)}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .false) [] → False :=
+  checkBytesSilent_no_proof_of_False_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinal_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes consistency (`Empty`) for Mode-1 `checkBytesCachedFinal`**. -/
+theorem checkBytesCachedFinal_no_proof_of_Empty (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {planned : List (Ix.Kernel.ConstantInfo .anon)}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinal fuel preAnnotated hash binding limits records blobs planned hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .empty) [] → False :=
+  checkBytesSilent_no_proof_of_Empty_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinal_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes `StrongModel` for Mode-2 sequential `checkBytesCachedFinalSeq`**. -/
+theorem checkBytesCachedFinalSeq_strongModel (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env) :
+    Nonempty (Ix.Kernel.Cached.StrongModel V env) :=
+  checkBytesSilent_strongModel_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinalSeq_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes ZFC model existence for Mode-2 sequential `checkBytesCachedFinalSeq`**. -/
+theorem checkBytesCachedFinalSeq_has_model (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env) :
+    Nonempty (Ix.Kernel.Model V env) :=
+  checkBytesSilent_has_model_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinalSeq_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes `ValueClauses` for Mode-2 sequential `checkBytesCachedFinalSeq`**. -/
+theorem checkBytesCachedFinalSeq_model_values (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env) :
+    ∃ M : Ix.Kernel.Model V env, Ix.Kernel.Cached.ValueClauses M := by
+  obtain ⟨m⟩ := checkBytesCachedFinalSeq_strongModel V h
+  exact ⟨m.model, m.valueClauses⟩
+
+/-- **End-to-end raw-Ixon-bytes consistency (`False`) for Mode-2 sequential `checkBytesCachedFinalSeq`**. -/
+theorem checkBytesCachedFinalSeq_no_proof_of_False (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .false) [] → False :=
+  checkBytesSilent_no_proof_of_False_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinalSeq_strongModel V hc) h
+
+/-- **End-to-end raw-Ixon-bytes consistency (`Empty`) for Mode-2 sequential `checkBytesCachedFinalSeq`**. -/
+theorem checkBytesCachedFinalSeq_no_proof_of_Empty (V : Type u) [Ix.Kernel.SetTheory V]
+    {fuel : Nat} {preAnnotated : Bool}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon}
+    (h : checkBytesCachedFinalSeq fuel preAnnotated hash binding limits records blobs hint = .ok env) :
+    ∀ ci ∈ env.consts, ci.toConstantVal.type = .const (Ix.Kernel.roleKey .empty) [] → False :=
+  checkBytesSilent_no_proof_of_Empty_of V
+    (fun hc => Ix.Kernel.Cached.checkDeclsCachedFinalSeq_strongModel V hc) h
+
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinal [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinal_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinal_has_model [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinal_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinal_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinal_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinalSeq [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinalSeq_strongModel [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinalSeq_has_model [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinalSeq_model_values [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinalSeq_no_proof_of_False [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Admission.checkBytesCachedFinalSeq_no_proof_of_Empty [propext, Classical.choice, Quot.sound]
 
 end Ix.Kernel.Admission

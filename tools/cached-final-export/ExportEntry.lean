@@ -1,0 +1,324 @@
+import IxCK.Kernel.Checker.CachedFinalABI
+import IxCC.BigNat.Proof.NatLibEqns
+import IxCC.Nat.Rep
+
+/-!
+# `CachedFinal` 4-Root Closure Export Entrypoints (`tools/cached-final-export/ExportEntry.lean`)
+
+Compiled via `ix compile --no-build --consts ... --out cached_final_4roots.ixe`
+bundling the 4 placed ABI roots alongside the 16 canonical
+`IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn` theorems, then lowered
+and self-certified directly via `AutoHints` (zero `equations.json` sidecar):
+
+* Multi-root certified Option-A `.o` for `tools/ixck-cached-final`:
+    `ixcc compile cached_final_4roots.ixe \
+       --root cached_final_env_empty \
+       --root cached_final_env_add_batch \
+       --root cached_final_check_batch \
+       --root cached_final_selftest \
+       --nat-cells --replay-only --opt \
+       --emit-cert ixck_cached_final.cert -o ixck_cached_final.o`
+    `ixcc check-cert cached_final_4roots.ixe \
+       --root cached_final_env_empty \
+       --root cached_final_env_add_batch \
+       --root cached_final_check_batch \
+       --root cached_final_selftest \
+       --nat-cells --opt --cert ixck_cached_final.cert`
+-/
+
+set_option autoImplicit false
+
+/-- Phase-A root 1: allocate an empty `PhaseAEnv` sized for `capHint` constants.
+Placed symbol: `cx_cached_final_env_empty.placed`. -/
+def cached_final_env_empty (capHint : Nat) : Ix.Kernel.PhaseAEnv :=
+  Ix.Kernel.cachedFinalEnvEmpty capHint
+
+/-- Phase-A root 2: decode one `CFK1` `Array UInt32` chunk (`byteLen` valid bytes)
+into `PhaseAEnv`, synchronously checking all non-parallel declarations and queueing
+verified-hint parallel Phase-B tasks.
+Placed symbol: `cx_cached_final_env_add_batch.placed`. -/
+def cached_final_env_add_batch (env : Ix.Kernel.PhaseAEnv) (words : Array UInt32) (byteLen : Nat) :
+    Ix.Kernel.PhaseAEnv :=
+  Ix.Kernel.cachedFinalEnvAddBatch env words byteLen
+
+/-- Phase-B root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `PhaseAEnv`
+using one warm thread-local `CheckCache`. Returns `hi - lo` on 100% accept, or
+`0x80000000 + failedIdx` on first rejection/error.
+Placed symbol: `cx_cached_final_check_batch.placed`. -/
+def cached_final_check_batch (env : Ix.Kernel.PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
+  Ix.Kernel.cachedFinalCheckBatch env lo hi fuel
+
+/-- Root 4: standalone grounded `Nat → Nat` self-test (`0 → 1`, `1 → 0`, `2 → 1`).
+Placed symbol: `cx_cached_final_selftest.placed`. -/
+def cached_final_selftest (caseId : Nat) : Nat :=
+  Ix.Kernel.cachedFinalSelfTest caseId
+
+namespace Ix.Kernel
+
+/-- Hand-written unfolding equation for `majorToCtorCached` so `AutoHints` does not fall back
+to `Nat.brecOn` (Lean's auto `.eq_def` generator hits deep recursion on this large `match`). -/
+theorem majorToCtorCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth : Nat)
+    (rules : List (HRecRule md)) (major : HExpr md) (cache : CheckCache md) :
+    majorToCtorCached fuel ctx depth rules major cache =
+      match fuel with
+      | 0 => .err
+      | fuel + 1 =>
+        match hRescuePlan ctx rules major with
+        | .none => .ok major cache
+        | .k rl cvj cnP T =>
+          match inferIOCached fuel ctx depth major cache with
+          | .err => .err
+          | .ok tm c1 =>
+            match whnfCached fuel ctx depth tm c1 with
+            | .err => .err
+            | .ok tmaj c2 =>
+              let sp := hCollectAppSpineAcc tmaj []
+              match hExprAsConst? sp.fn with
+              | none => .ok major c2
+              | some hd =>
+                if keyEqArr hd.name T && Nat.beq cvj.levelParams.length hd.levels.length &&
+                    Nat.ble cnP sp.args.length then
+                  let kArgs := sp.args.take cnP
+                  let fab := hMkAppN (HExpr.mkConst rl.ctor hd.levels) kArgs
+                  if !HExpr.looseBVarsBounded 0 fab then .ok major c2
+                  else
+                    let ⟨wsOk, c2w⟩ := hExprListWscopedC depth kArgs c2
+                    if !wsOk then .ok major c2w
+                    else
+                      let ⟨subOk, c2s⟩ := hExprListFvarLeavesSubC major kArgs c2w
+                      if !subOk then .ok major c2s
+                      else
+                        let (ctorTy, c2a) := constTyAtH cvj hd.levels c2s
+                        match iotaCertsSpineCached fuel ctx depth false ctorTy [] kArgs c2a with
+                        | .err => .err
+                        | .ok false c3 => .ok major c3
+                        | .ok true c3 =>
+                          match inferIOCached fuel ctx depth fab c3 with
+                          | .err => .err
+                          | .ok tf c4 =>
+                            match defeqCached fuel ctx depth true tmaj tf c4 with
+                            | .err => .err
+                            | .ok false c5 => .ok major c5
+                            | .ok true c5 =>
+                              match proofIrrelCached fuel ctx depth fab major c5 with
+                              | .err => .err
+                              | .ok true c6 => .ok fab c6
+                              | .ok false c6 => .ok major c6
+                else .ok major c2
+        | .eta rl cvj T cvT caps =>
+          match inferIOCached fuel ctx depth major cache with
+          | .err => .err
+          | .ok tm c1 =>
+            match whnfCached fuel ctx depth tm c1 with
+            | .err => .err
+            | .ok tmaj c2 =>
+              let sp := hCollectAppSpineAcc tmaj []
+              match hExprAsConst? sp.fn with
+              | none => .ok major c2
+              | some hd =>
+                if keyEqArr hd.name T && Nat.beq sp.args.length caps.etaParams &&
+                    Nat.beq hd.levels.length cvT.levelParams.length &&
+                    capsNeverZeroFO cvT.levelParams hd.levels caps &&
+                    (hTowerSlotsAll ctx T caps.etaFields || hRecSlotsAll ctx T caps.etaFields) then
+                  let fabArgs := hEtaFabArgsE ctx T hd.levels sp.args major caps.etaFields
+                  let fab := hMkAppN (HExpr.mkConst rl.ctor hd.levels) fabArgs
+                  if !HExpr.looseBVarsBounded 0 fab then .ok major c2
+                  else
+                    let ⟨majOk, c2m⟩ :=
+                      if Nat.beq caps.etaFields 0 then ⟨true, c2⟩ else hWscopedC depth major c2
+                    if !majOk then .ok major c2m
+                    else
+                      let ⟨wsOk, c2w⟩ := hExprListWscopedC depth sp.args c2m
+                      if !wsOk then .ok major c2w
+                      else
+                        let ⟨subOk, c2s⟩ := hExprListFvarLeavesSubC major sp.args c2w
+                        if !subOk then .ok major c2s
+                        else
+                          let (ctorTy, c2a) := constTyAtH cvj hd.levels c2s
+                          match iotaCertsSpineCached fuel ctx depth false ctorTy [] fabArgs c2a with
+                          | .err => .err
+                          | .ok false c3 => .ok major c3
+                          | .ok true c3 =>
+                            match structEtaCertWithCached fuel ctx depth fab major tmaj c3 with
+                            | .err => .err
+                            | .ok true c4 => .ok fab c4
+                            | .ok false c4 =>
+                              if Nat.beq caps.etaFields 0 then
+                                match proofIrrelCached fuel ctx depth fab major c4 with
+                                | .err => .err
+                                | .ok true c5 => .ok fab c5
+                                | .ok false c5 => .ok major c5
+                              else .ok major c4
+                else .ok major c2
+        | .andR rl cvj cnP =>
+          match inferIOCached fuel ctx depth major cache with
+          | .err => .err
+          | .ok tm c1 =>
+            match whnfCached fuel ctx depth tm c1 with
+            | .err => .err
+            | .ok tmaj c2 =>
+              let sp := hCollectAppSpineAcc tmaj []
+              match hExprAsConst? sp.fn with
+              | none => .ok major c2
+              | some hd =>
+                if keyEqArr hd.name andName && Nat.beq sp.args.length cnP &&
+                    Nat.beq cvj.levelParams.length hd.levels.length &&
+                    hAndRescueSlots ctx rl.ctor cnP hd.levels then
+                  let fabArgs := sp.args ++ [HExpr.mkProj andName 0 major, HExpr.mkProj andName 1 major]
+                  let fab := hMkAppN (HExpr.mkConst rl.ctor hd.levels) fabArgs
+                  if !HExpr.looseBVarsBounded 0 fab then .ok major c2
+                  else
+                    let ⟨majOk, c2m⟩ := hWscopedC depth major c2
+                    if !majOk then .ok major c2m
+                    else
+                      let ⟨wsOk, c2w⟩ := hExprListWscopedC depth sp.args c2m
+                      if !wsOk then .ok major c2w
+                      else
+                        let ⟨subOk, c2s⟩ := hExprListFvarLeavesSubC major sp.args c2w
+                        if !subOk then .ok major c2s
+                        else
+                          let (ctorTy, c2a) := constTyAtH cvj hd.levels c2s
+                          match iotaCertsSpineCached fuel ctx depth false ctorTy [] fabArgs c2a with
+                          | .err => .err
+                          | .ok false c3 => .ok major c3
+                          | .ok true c3 =>
+                            match inferIOCached fuel ctx depth fab c3 with
+                            | .err => .err
+                            | .ok tf c4 =>
+                              match defeqCached fuel ctx depth true tmaj tf c4 with
+                              | .err => .err
+                              | .ok false c5 => .ok major c5
+                              | .ok true c5 =>
+                                match proofIrrelCached fuel ctx depth fab major c5 with
+                                | .err => .err
+                                | .ok true c6 => .ok fab c6
+                                | .ok false c6 => .ok major c6
+                else .ok major c2 := by
+  cases fuel <;> rfl
+
+/-- Hand-written unfolding equation for `defeqCoreCached` so `AutoHints` does not fall back
+to `Nat.brecOn` (Lean's auto `.eq_def` generator hits deep recursion on this large `match`). -/
+theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth : Nat)
+    (pi : Bool) (a' b' : HExpr md) (cache : CheckCache md) :
+    defeqCoreCached fuel ctx depth pi a' b' cache =
+      match fuel with
+      | 0 => .err
+      | fuel + 1 =>
+        if hexprEqFO a' b' then .ok true cache
+        else
+          let k := HExpr.clampDepthPair depth a' b'
+          if Nat.blt k depth then defeqCoreCached fuel ctx k pi a' b' cache
+          else if pi && !hExprQuickPair a' b' &&
+              proofFastIsYesFO (hProofFastPair ctx a' b') then
+            .ok true cache
+          else
+            let propStep : CacheBoolRes md :=
+              if pi && !hExprQuickPair a' b' then propIrrelCached fuel ctx depth a' b' cache
+              else .ok false cache
+            match propStep with
+            | .err => .err
+            | .ok true c1 => .ok true c1
+            | .ok false c1 =>
+              let redL : CacheOptRes md :=
+                if hIsNatRedCandidate a' && Nat.beq (HExpr.fvarBound a') 0 then
+                  reduceNatCached fuel ctx 0 a' c1
+                else .ok none c1
+              match redL with
+              | .err => .err
+              | .ok (some a₂) c2 =>
+                if hExprIsLit a₂ then defeqCoreCached fuel ctx depth true a₂ b' c2
+                else
+                  match whnfCoreCached fuel ctx depth a₂ c2 with
+                  | .err => .err
+                  | .ok a₂' c3 => defeqCoreCached fuel ctx depth true a₂' b' c3
+              | .ok none c2 =>
+                let redR : CacheOptRes md :=
+                  if hIsNatRedCandidate b' && Nat.beq (HExpr.fvarBound b') 0 then
+                    reduceNatCached fuel ctx 0 b' c2
+                  else .ok none c2
+                match redR with
+                | .err => .err
+                | .ok (some b₂) c3 =>
+                  if hExprIsLit b₂ then defeqCoreCached fuel ctx depth true a' b₂ c3
+                  else
+                    match whnfCoreCached fuel ctx depth b₂ c3 with
+                    | .err => .err
+                    | .ok b₂' c4 => defeqCoreCached fuel ctx depth true a' b₂' c4
+                | .ok none c3 =>
+                  let offStep : CacheBoolRes md :=
+                    match hMatchNatOffsetPair a' b' with
+                    | .none => .ok false c3
+                    | .eq ba bb needsAdd =>
+                      if ctx.hasNat && (!needsAdd || hNatAddTyOk ctx) then
+                        defeqCached fuel ctx depth true ba bb c3
+                      else .ok false c3
+                    | .zeroL ba =>
+                      if ctx.hasNat && hNatAddTyOk ctx then defeqCached fuel ctx depth true ba b' c3
+                      else .ok false c3
+                    | .zeroR bb =>
+                      if ctx.hasNat && hNatAddTyOk ctx then defeqCached fuel ctx depth true a' bb c3
+                      else .ok false c3
+                  match offStep with
+                  | .err => .err
+                  | .ok true c4 => .ok true c4
+                  | .ok false c4 =>
+                    match hUnfoldInfo ctx a' with
+                    | some infoA =>
+                      match hUnfoldInfo ctx b' with
+                      | some infoB =>
+                        if reducibilityHintLtFO infoB.hint infoA.hint then
+                          let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
+                          if hExprNeedsWhnfCore ua then
+                            match whnfCoreCached fuel ctx depth ua c4a with
+                            | .err => .err
+                            | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
+                          else defeqCoreCached fuel ctx depth false ua b' c4a
+                        else if reducibilityHintLtFO infoA.hint infoB.hint then
+                          let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
+                          if hExprNeedsWhnfCore ub then
+                            match whnfCoreCached fuel ctx depth ub c4a with
+                            | .err => .err
+                            | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
+                          else defeqCoreCached fuel ctx depth false a' ub c4a
+                        else if reducibilityHintSameRegularFO infoA.hint infoB.hint &&
+                            keyEqArr infoA.key infoB.key then
+                          let sameHeadStep : CacheBoolRes md :=
+                            match hSameHeadMatch a' b' with
+                            | .constEq us us' as bs =>
+                              match isEquivLvlListCached fuel us us' c4 with
+                              | .err => .ok false c4
+                              | .ok true c4a => defEqListCached fuel ctx depth as bs c4a
+                              | .ok false c4a => .ok false c4a
+                            | .fvarEq _ _ => .ok false c4
+                            | .none => .ok false c4
+                          match sameHeadStep with
+                          | .err => .err
+                          | .ok true c5 => .ok true c5
+                          | .ok false c5 =>
+                            let (ua, c5a) := hApplyUnfoldInfo infoA a' c5
+                            let (ub, c5b) := hApplyUnfoldInfo infoB b' c5a
+                            defeqCached fuel ctx depth false ua ub c5b
+                        else
+                          let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
+                          let (ub, c4b) := hApplyUnfoldInfo infoB b' c4a
+                          defeqCached fuel ctx depth false ua ub c4b
+                      | none =>
+                        let (ua, c4a) := hApplyUnfoldInfo infoA a' c4
+                        if hExprNeedsWhnfCore ua then
+                          match whnfCoreCached fuel ctx depth ua c4a with
+                          | .err => .err
+                          | .ok a₂' c5 => defeqCoreCached fuel ctx depth false a₂' b' c5
+                        else defeqCoreCached fuel ctx depth false ua b' c4a
+                    | none =>
+                      match hUnfoldInfo ctx b' with
+                      | some infoB =>
+                        let (ub, c4a) := hApplyUnfoldInfo infoB b' c4
+                        if hExprNeedsWhnfCore ub then
+                          match whnfCoreCached fuel ctx depth ub c4a with
+                          | .err => .err
+                          | .ok b₂' c5 => defeqCoreCached fuel ctx depth false a' b₂' c5
+                        else defeqCoreCached fuel ctx depth false a' ub c4a
+                      | none => defeqStuckCached fuel ctx depth a' b' c4 := by
+  cases fuel <;> rfl
+
+end Ix.Kernel
