@@ -545,27 +545,31 @@ end Rec
 onto. -/
 theorem consBlockRecsBare_append (p : BlockShape md) :
     ∀ (m : Nat) (l : List (ConstantVal md × Nat)),
-      ∃ added : List (ConstantInfo md), ∀ E : Env md,
-        consBlockRecsBare p m l E = ⟨added ++ E.consts⟩
-  | _, [] => ⟨[], fun _ => rfl⟩
+      ∃ added : List (ConstantInfo md), (∀ c ∈ added, ∀ cv caps, c ≠ .indInfo cv caps) ∧
+        ∀ E : Env md, consBlockRecsBare p m l E = ⟨added ++ E.consts⟩
+  | _, [] => ⟨[], ⟨fun _ hc => (by cases hc), fun _ => rfl⟩⟩
   | m, (cv, _) :: rest => by
-    obtain ⟨a, ha⟩ := consBlockRecsBare_append p (m + 1) rest
-    refine ⟨a ++ [.recInfo cv (p.majorIdxAt m) (p.rulePrefixAt m) []], fun E => ?_⟩
-    simp only [consBlockRecsBare, ha, List.append_assoc, List.singleton_append]
+    obtain ⟨a, hni, ha⟩ := consBlockRecsBare_append p (m + 1) rest
+    refine ⟨a ++ [.recInfo cv (p.majorIdxAt m) (p.rulePrefixAt m) []], fun c hc cv' caps => ?_,
+      fun E => ?_⟩
+    · rcases List.mem_append.mp hc with hc | hc
+      · exact hni c hc cv' caps
+      · rw [List.mem_singleton.mp hc]; exact fun h => nomatch h
+    · simp only [consBlockRecsBare, ha, List.append_assoc, List.singleton_append]
 
 theorem consBlockRecsBareF_env_append (p : BlockShape md) (m : Nat)
     (l : List (ConstantVal md × Nat)) :
-    ∃ added : List (ConstantInfo md), ∀ fe : FEnv md,
-      (consBlockRecsBareF p m l fe).env = ⟨added ++ fe.env.consts⟩ := by
-  obtain ⟨a, ha⟩ := consBlockRecsBare_append p m l
-  exact ⟨a, fun fe => by rw [consBlockRecsBareF_env, ha]⟩
+    ∃ added : List (ConstantInfo md), (∀ c ∈ added, ∀ cv caps, c ≠ .indInfo cv caps) ∧
+      ∀ fe : FEnv md, (consBlockRecsBareF p m l fe).env = ⟨added ++ fe.env.consts⟩ := by
+  obtain ⟨a, hni, ha⟩ := consBlockRecsBare_append p m l
+  exact ⟨a, hni, fun fe => by rw [consBlockRecsBareF_env, ha]⟩
 
 /-- The rule-less recursors' index of `mkFEnv E` simulates that of `mkFEnv E'`. -/
 theorem consBlockRecsBareF_mkFEnv_sim {E E' : Env md} (hF : FindSim E.find? E'.find?)
     (p : BlockShape md) (m : Nat) (l : List (ConstantVal md × Nat)) :
     FindSim (consBlockRecsBareF p m l (mkFEnv E)).find?
       (consBlockRecsBareF p m l (mkFEnv E')).find? := by
-  obtain ⟨a, ha⟩ := consBlockRecsBare_append p m l
+  obtain ⟨a, -, ha⟩ := consBlockRecsBare_append p m l
   rw [consBlockRecsBareF_mkFEnv, consBlockRecsBareF_mkFEnv, mkFEnv_find?_fun,
     mkFEnv_find?_fun, ha, ha]
   exact hF.append a
@@ -577,11 +581,12 @@ section Stage
 variable {ops ops' : CheckerOps md (CheckM md)}
 
 /-- **The generated recursor stage replayed**, over indices: the operations agree at every
-environment with the same entries in front of the two indices' environments; the lookups
+pair of environments with the same non-inductive entries in front of the two indices'
+environments (the stage prepends only rule-less recursors); the lookups
 simulate, at the index and at its rule-less recursors' index; the stream's recursor names,
 absent at the first index (`checkConstantValF`, `classConstOk`), are absent at the second. -/
 theorem genRecCheck_replay {fe fe' : FEnv md}
-    (hA : ∀ added : List (ConstantInfo md),
+    (hA : ∀ added : List (ConstantInfo md), (∀ c ∈ added, ∀ cv caps, c ≠ .indInfo cv caps) →
       OpsEq ops ops' ⟨added ++ fe.env.consts⟩ ⟨added ++ fe'.env.consts⟩)
     (hF : FindSim fe.find? fe'.find?) {p : BlockShape md}
     (hFR : ∀ l : List (ConstantVal md × Nat),
@@ -592,7 +597,7 @@ theorem genRecCheck_replay {fe fe' : FEnv md}
     {block : List (ConstantInfo md)} {out : List (ConstantVal md × TargetMajor md × List (Expr md))}
     (h : genRecCheck (ShadowOps.ofOps ops) fe p nestedBit params tbl rd Ms cvTas block = .ok out) :
     genRecCheck (ShadowOps.ofOps ops') fe' p nestedBit params tbl rd Ms cvTas block = .ok out := by
-  have hA0 : OpsEq ops ops' fe.env fe'.env := hA []
+  have hA0 : OpsEq ops ops' fe.env fe'.env := hA [] (fun _ hc => by cases hc)
   unfold genRecCheck at h ⊢
   simp only [ShadowOps.ofOps] at h ⊢
   obtain ⟨u, hu, h⟩ := exceptBind_ok h
@@ -627,10 +632,10 @@ theorem genRecCheck_replay {fe fe' : FEnv md}
   have hAR : OpsEq ops ops' (classFeR p Ms' cvGs rd.recCls fe).env
       (classFeR p Ms' cvGs rd.recCls fe').env := by
     unfold classFeR
-    obtain ⟨a, ha⟩ := consBlockRecsBareF_env_append p 0
+    obtain ⟨a, hni, ha⟩ := consBlockRecsBareF_env_append p 0
       ((cvGs.zip rd.recCls).map fun (cv, c) => (cv, (Ms'.getD c default).nIdx))
     rw [ha, ha]
-    exact hA a
+    exact hA a hni
   rw [classRecsRulesOk_replay hAR (fun e he => constsResolveF_sim (hFR _) he)
     (fun e he => constsResolveF_sim hF he) hout, except_ok_bind]
   exact h
@@ -755,10 +760,10 @@ variable {ops ops' : CheckerOps md (CheckM md)}
 
 /-- **The generated recursor stage replayed** (`DeclBlockRunJ`'s conjunct 7, at
 `E = consBlockCtors p.nP ctorsAs env₁`): operations agreeing at every pair of environments
-with the same entries in front of `E` and `E'`, lookups simulating, and the stream's
+with the same non-inductive entries in front of `E` and `E'`, lookups simulating, and the stream's
 recursor names absent at `E'` wherever they are absent at `E`. -/
 theorem checkBlockRec_replay {E E' : Env md}
-    (hA : ∀ added : List (ConstantInfo md),
+    (hA : ∀ added : List (ConstantInfo md), (∀ c ∈ added, ∀ cv caps, c ≠ .indInfo cv caps) →
       OpsEq ops ops' ⟨added ++ E.consts⟩ ⟨added ++ E'.consts⟩)
     (hF : FindSim E.find? E'.find?) {p : BlockParts md}
     (hfr : ∀ rc ∈ p.recs, E.find? rc.cvR.name = none → E'.find? rc.cvR.name = none)
