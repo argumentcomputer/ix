@@ -1212,6 +1212,14 @@ def respell : Level → Level
   | .imax a b => .imax (respell a) (respell b)
   | l => l
 
+/-- `respell` on the domains of the binders at positions `pos` of a `∀`-telescope, counted
+from `i`. -/
+def respellAt (pos : List Nat) (i : Nat) : Expr → Expr
+  | .forallE n t b bi =>
+    .forallE n (if pos.contains i then t.replaceLevel fun l => some (respell l) else t)
+      (respellAt pos (i + 1) b) bi
+  | e => e
+
 /-- G6 on a block Lean accepts, with two constructors: Lean's recursors; the first with its
 first binder's domain wrapped in a β-redex (definitionally equal), its rules swapped, its rules' field counts raised, and (with a
 level parameter) a level raised, or every level respelt equivalently. -/
@@ -1584,10 +1592,10 @@ reason. -/
 def installerDiffers : List (String × String) :=
   [("G2/uniform_let_value", letReason), ("raw_rec/let_value_domain/", letReason),
    ("let_occ/head_let", letReason), ("let_occ/codomain_let", letReason),
-   ("let/nested", "a nested block with a `let`: G3 reads the auxiliary types off the declared \
-     terms and the generator off the ζ-reduced ones, so the block is declined")]
-where letReason := "a constructor with a `let` and a field domain naming a member: G4 reduces \
-  that domain, which takes let-free terms, so the block is declined"
+   ("let/nested", letReason)]
+where letReason := "G6: a `let` whose recursor counterpart is not compared with Lean's (in a \
+  nested block, an auxiliary type, a former outside the first former's parameter domains, a \
+  constructor's result type, or a constructor whose fields name a member)"
 
 def installerDiffersFor (id : String) : Option String :=
   (installerDiffers.find? fun (pre, _) => id.startsWith pre).map (·.2)
@@ -1794,6 +1802,27 @@ def installCases : List InstallCase :=
         discard <| leanReplayThen before [`IG7.O] (mapRec `IG7.O.rec
           (fun r => { r with rules := r.rules.map fun rl =>
             { rl with rhs := rl.rhs.replaceLevel fun l => some (respell l) } }) cs) },
+    { id := "recursor/level_respelled_in_param", summary := "O.{u} (α : Sort u)'s recursor with the level of its parameter's domain respelt equivalently (u ↦ max u u): accepted, a documented difference (G6 compares levels up to equivalence and installs the stored spelling)",
+      leanAccepts := false, refuse := false,
+      run := do
+        let (before, after) ← admit! optO
+        let cs ← blockConsts after [`IG7.O]
+        discard <| leanReplayThen before [`IG7.O] (mapRec `IG7.O.rec
+          (fun r => { r with type := respellAt [0] 0 r.type }) cs) },
+    { id := "recursor/level_respelled_in_minors", summary := "O.{u} (α : Sort u)'s recursor with the levels of its minor premises' domains respelt equivalently (u ↦ max u u): accepted, a documented difference (G6 compares levels up to equivalence and installs the stored spelling)",
+      leanAccepts := false, refuse := false,
+      run := do
+        let (before, after) ← admit! optO
+        let cs ← blockConsts after [`IG7.O]
+        discard <| leanReplayThen before [`IG7.O] (mapRec `IG7.O.rec
+          (fun r => { r with type := respellAt [2, 3] 0 r.type }) cs) },
+    { id := "recursor/level_respelled_in_motive", summary := "O.{u} (α : Sort u)'s recursor with the levels of its motive's domain respelt equivalently (u ↦ max u u): Lean rejects; refused at the recursor stage",
+      leanAccepts := false, refuse := true, msg := "target rec",
+      run := do
+        let (before, after) ← admit! optO
+        let cs ← blockConsts after [`IG7.O]
+        discard <| leanReplayThen before [`IG7.O] (mapRec `IG7.O.rec
+          (fun r => { r with type := respellAt [1] 0 r.type }) cs) },
     { id := "tables/member_own_sort", summary := "mutual A : Type (max u v) | a, B : Type (max v u) | mk : Nat → B: accepted, and B's projection table carries B's own sort, not A's",
       leanAccepts := true, refuse := false,
       post := some ("B's table at B's sort", tableAtOwnSort `IG8.B `IG8.A 0),

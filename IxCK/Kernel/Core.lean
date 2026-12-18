@@ -819,13 +819,16 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
             let tmaj ← r.whnf depth (← r.inferIO depth major)
             match tmaj.getAppFn with
             | .const T' ust =>
-              -- The official kernel does not eta-rescue propositional
-              -- structures (`to_cnstr_when_structure` requires the
-              -- structure's result sort to be provably nonzero).  The
-              -- test is the *instantiated* one: a static
-              -- `piResultIsProp cvT.type = false` passes a parametric
-              -- `Sort u` that a `Prop` instantiation collapses, which
-              -- is exactly the case the guard exists for.
+              -- The rescue needs the major's sort, at the major type's
+              -- levels, to be never zero (`capsNeverZero`).  Lean's
+              -- `to_cnstr_when_structure` skips only a sort that
+              -- normalizes to zero, so at a parametric `Sort u` Lean
+              -- rescues and this branch leaves the major stuck: the
+              -- reduction does not fire, and the host declines where
+              -- Lean accepts.  The test is the *instantiated* one: a
+              -- static `piResultIsProp cvT.type = false` passes a
+              -- parametric `Sort u` that a `Prop` instantiation
+              -- collapses, and Lean rescues no proposition.
               if T' = T ∧ tmaj.getAppArgs.length = caps.etaParams ∧
                   ust.length = cvT.levelParams.length ∧
                   capsNeverZero cvT.levelParams ust caps = true then
@@ -879,7 +882,8 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
             -- fabrication's type against the major's, and proof
             -- irrelevance — sound because in the model every proof is
             -- the point.  Official does not η-rescue a proposition
-            -- (`to_cnstr_when_structure` requires a never-zero sort),
+            -- (`to_cnstr_when_structure` skips a sort that normalizes
+            -- to zero),
             -- so this is an accept-superset there, reported per the
             -- `proofIrrel` ruling; it WORKS AROUND the absence of
             -- https://github.com/leanprover/lean4/pull/14925 (upstream

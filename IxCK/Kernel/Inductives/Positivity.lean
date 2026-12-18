@@ -834,10 +834,12 @@ def nestCtors (ctx : (NestCtx md)) (ops : CheckerOps md m) (env : (Env md))
         structUsedLater (closeTelescope nds hi cur) 0 i) then
       throw (.invalid "nested positivity: non valid occurrence of the datatypes being \
         declared (a later field or the result depends on a recursive or nested field)")
-    -- Lean's "invalid return type" on the instantiated constructor; its
-    -- result is headed by its hole, applied to its indices alone (never
-    -- fires: a stored constructor's result is its inductive applied to
-    -- the parameters, which `nestCrest` abstracts)
+    -- Lean's "invalid return type" on the instantiated constructor: its
+    -- result is headed by its hole and no index mentions the block.  An
+    -- index of a stored constructor's result may be one of the
+    -- container's parameters (`Eq.refl : Eq a a`), so a container
+    -- argument that mentions the block puts the block in an index
+    -- (`PEqA` in `Tests/Ix/Kernel/NestedThroughBasis.lean`)
     unless nestResHead cur && cur.getAppArgs.all
         (fun x => !x.nestOcc ctx.names ctx.nP hi) do
       throw (.invalid "nested positivity: invalid return type — a constructor's result \

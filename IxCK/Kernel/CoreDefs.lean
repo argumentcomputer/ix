@@ -82,10 +82,15 @@ def piResultNeverZero (lps : List LevelParam) (us : List Level) (e : Expr md) :
 
 /-- Is a stored inductive's result sort, at the given level
 instantiation, provably nonzero (official `is_never_zero`)?  The
-official kernel's structure rescue (`to_cnstr_when_structure`)
-requires this of the major's type; the basis `PUnit` rescue mirrors
-it (`Sort u` at a concrete level such as `Unit`'s `1` passes, the
-parameter `u` itself does not).  Read off the stored datum: the
+structure-η rescue of a recursor's major premise (`majorToCtor`) and
+the basis `PUnit` rescue require this of the major's type (`Sort u`
+at a concrete level such as `Unit`'s `1` passes, the parameter `u`
+itself does not).  Lean's rescue (`to_cnstr_when_structure`,
+`inductive.h`) asks less: it skips only a type whose sort normalizes
+to zero (`is_prop`).  At a structure in `Sort u`, with `u` a level
+parameter, Lean rescues and this test fails, so the major stays
+stuck and the host declines what Lean accepts (`wRescue` in
+`Tests/Ix/Kernel/InstallerDivergence.lean`).  Read off the stored datum: the
 instantiated datum is unsatisfiable exactly where the instantiated
 sort is never zero (`capsNeverZero_eq`,
 `IxCK/Kernel/Verify/InferLemmas.lean`). -/
