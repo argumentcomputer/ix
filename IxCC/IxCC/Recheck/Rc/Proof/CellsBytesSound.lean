@@ -653,7 +653,8 @@ structure CellsOptBytesParts (cfg : Config) (P : Src.Program) (c : CellsOptCert)
   frontOk : runCellsFront cfg P c.cells E nUser diags ll = .ok a.front
   frontParts : CellsFrontParts cfg P c.cells E nUser diags ll a.front
   wrap : wrapCellsBytesProgram a.front = some (prog', entryFn, entrySym)
-  optStage : OptReplay.optStage (OptReplay.optDeny cfg a.cfg.base prog') prog' c.trace = .ok a.optLir
+  optStage : OptReplay.optStage (OptReplay.optDeny cfg a.cfg.base (stubCellsProgram prog'))
+    (stubCellsProgram prog') c.trace = .ok a.optLir
   compactEq : Lir.Gc.compactExports a.optLir = (a.compactLir, a.gcMap)
   select : Xv.Select.selectFor cfg.isa a.compactLir = .ok a.xv
   validate : Xv.Validate.run (cellsOptBackendConfigBytes cfg a.front entryFn c.cells.base a.gcMap).env
@@ -682,7 +683,9 @@ theorem runOptCellsBytes_parts {cfg : Config} {P : Src.Program} {c : CellsOptCer
     | some triple =>
       obtain ⟨prog', entryFn, entrySym⟩ := triple
       simp only [hw] at h
-      cases ho : OptReplay.optStage (OptReplay.optDeny cfg f.cfg.base prog') prog' c.trace with
+      cases ho : OptReplay.optStage
+          (OptReplay.optDeny cfg f.cfg.base (stubCellsProgram prog'))
+          (stubCellsProgram prog') c.trace with
       | error e => simp [ho] at h
       | ok optLir =>
         simp only [ho] at h
@@ -1395,8 +1398,16 @@ theorem soundOptCellsBytes_at {cfg : Config} {P : Src.Program} {c : CellsOptCert
   rw [hlr0] at hlr0W'; simp only [Option.some.injEq, Prod.mk.injEq] at hlr0W'
   obtain ⟨-, rfl⟩ := hlr0W'
   have hrSymEq : rL.symbol = entrySym := by rw [hrSym, hsym, hEntrySymEq]
-  obtain ⟨Gi, hGi, hGiconv, -⟩ := OptReplay.optStage_func hp.optStage hinitF
-  obtain ⟨Ge, hGe, hGeconv, -⟩ := OptReplay.optStage_func hp.optStage hEntryF
+  have hinitF' := stubCellsProgram_get_sysvExport hinitF rfl
+  have hEntryF' := stubCellsProgram_get_sysvExport hEntryF hEntryC
+  have hinitLt' : a.front.lowered.runtime.init < (stubCellsProgram prog').funcs.size := by
+    rw [stubCellsProgram, NatCells.stubCellsProgram, Lir.Gc.stubUnreachable_size]
+    exact hinitLt
+  have hEntryLt' : entryFn < (stubCellsProgram prog').funcs.size := by
+    rw [stubCellsProgram, NatCells.stubCellsProgram, Lir.Gc.stubUnreachable_size]
+    exact hEntryLt
+  obtain ⟨Gi, hGi, hGiconv, -⟩ := OptReplay.optStage_func hp.optStage hinitF'
+  obtain ⟨Ge, hGe, hGeconv, -⟩ := OptReplay.optStage_func hp.optStage hEntryF'
   obtain ⟨init', Gi', hmapInit, hGi', hGi'conv, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hGi (hGiconv.trans rfl)
   obtain ⟨entry', Ge', hmapEntry, hGe', hGe'conv, -⟩ :=
@@ -1437,12 +1448,18 @@ theorem soundOptCellsBytes_at {cfg : Config} {P : Src.Program} {c : CellsOptCert
           show ArgsFit (mainReps { a.xl with main := init' } bcfg.reps) _
           simp only [mainReps, hxi, Xv.Stacking.exportReps, hrepsInit, Option.getD_some]
           exact X86.Driver.argsFit_words _ }
-    have h0 := OptReplay.call_sim_export_optStage_gc hp.optStage hinitLt hGi (hGiconv.trans rfl)
+    have h0 := OptReplay.call_sim_export_optStage_gc hp.optStage hinitLt' hGi (hGiconv.trans rfl)
       hmapInit hsel' hp.validate hp.emit hp.apart hxi (hxic.trans hGi'conv)
       [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.lirMem L.linked.driver.ctx
       _ L.linked.driver.base L.linked.driver.ret L.linked.driver.flags hinv₀ hD.retOut
+    have hev : ∀ clock,
+        Lir.eval { stubCellsProgram prog' with main := a.front.lowered.runtime.init } clock
+          [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.lirMem L.linked.driver.ctx =
+        Lir.eval { prog' with main := a.front.lowered.runtime.init } clock
+          [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.lirMem L.linked.driver.ctx :=
+      fun clock => stubCellsProgram_eval_sysvExport hinitF rfl clock _ _ _
     show Sim _ _ _ (fun k => L.linked.initCall k)
-    simpa only [X86.Linked.initCall, hobj, hinitSym] using h0
+    simpa only [X86.Linked.initCall, hobj, hinitSym, hev] using h0
   have hsimEntry : ∀ (w : Word) (mem'' : Memory) (bytes' : Word → UInt8),
       EntryBase (L.rootDriver.core [w] bytes') L.rootDriver.ret mem'' L.rootDriver.ctx →
       Sim (Lifted Backend.StackFinal)
@@ -1460,13 +1477,17 @@ theorem soundOptCellsBytes_at {cfg : Config} {P : Src.Program} {c : CellsOptCert
           show ArgsFit (mainReps { a.xl with main := entry' } bcfg.reps) _
           simp only [mainReps, hxf, Xv.Stacking.exportReps, hrepsEntry, Option.getD_some]
           exact argsFit_words_replicate 1 _ }
-    have h1 := OptReplay.call_sim_export_optStage_gc hp.optStage hEntryLt hGe (hGeconv.trans hEntryC)
+    have h1 := OptReplay.call_sim_export_optStage_gc hp.optStage hEntryLt' hGe (hGeconv.trans hEntryC)
       hmapEntry hsel' hp.validate hp.emit hp.apart hxf (hxfc.trans hGe'conv)
       [w] mem'' L.rootDriver.ctx _ L.rootDriver.base L.rootDriver.ret L.rootDriver.flags
       hinv hsite.retOut
+    have hev : ∀ clock,
+        Lir.eval { stubCellsProgram prog' with main := entryFn } clock [w] mem'' L.rootDriver.ctx =
+        Lir.eval { prog' with main := entryFn } clock [w] mem'' L.rootDriver.ctx :=
+      fun clock => stubCellsProgram_eval_sysvExport hEntryF hEntryC clock _ _ _
     show Sim _ _ (fun k => Lir.eval _ k [w] mem'' L.rootDriver.ctx)
       (fun k => rootCallWords L rL [w] bytes' k)
-    simpa only [rootCallWords, X86.LinkedAt.rootCallWords, hobj, hrSymEq] using h1
+    simpa only [rootCallWords, X86.LinkedAt.rootCallWords, hobj, hrSymEq, hev] using h1
   obtain ⟨rootFn, vBa, firArg, hsrc0, hvBa, hSrcFir, hEntry⟩ :=
     entry_sim_of_layout hp.frontOk hcov hp.wrap hp.rootsEq hhead hids hlay pArr pList bs adm hD
   obtain ⟨cm, hFirTgt⟩ := cells_callBytes_sim_of_eval adm hp.frontParts.lowerPublic hp.wrap

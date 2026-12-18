@@ -131,10 +131,11 @@ def runCellsBytes (cfg : Config) (P : Src.Program) (c : CellsCert)
       natLibEntries := f.natLibEntries, nUser := f.nUser }
 
 /-- **Certified optimized counted-cells `--stdin` replay**: replays `runCellsFront`, wraps root 0
-with `wrapCellsBytesProgram`, validates the shipped LIR optimization trace (`OptReplay.optStage`),
-compacts unreachable functions (`Lir.Gc.compactExports`), validates and applies the post-opt
-allocation certificate under `cellsOptBackendConfigBytes`, checks distinct export symbols, and emits
-the checked ELF64 object exporting `bytesSymbol root.symbol`. -/
+with `wrapCellsBytesProgram`, stubs unreachable functions (`stubCellsProgram`), validates the
+shipped LIR optimization trace (`OptReplay.optStage`), compacts unreachable functions
+(`Lir.Gc.compactExports`), validates and applies the post-opt allocation certificate under
+`cellsOptBackendConfigBytes`, checks distinct export symbols, and emits the checked ELF64 object
+exporting `bytesSymbol root.symbol`. -/
 def runOptCellsBytes (cfg : Config) (P : Src.Program) (c : CellsOptCert)
     (natLibEntries : List NatLib.Entry) (nUser : Nat)
     (diags : List (Option Lam.Prim × String) := [])
@@ -143,9 +144,10 @@ def runOptCellsBytes (cfg : Config) (P : Src.Program) (c : CellsOptCert)
   let some (prog', entryFn, _) := wrapCellsBytesProgram f |
     throw { stage := .rt, code := "cells.stdin",
             message := "counted-cells stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
+  let preLir := stubCellsProgram prog'
   let optLir ← OptReplay.optStage
-    (OptReplay.optDeny cfg f.cfg.base prog')
-    prog' c.trace
+    (OptReplay.optDeny cfg f.cfg.base preLir)
+    preLir c.trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := cellsOptBackendConfigBytes cfg f entryFn c.cells.base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
@@ -326,8 +328,9 @@ def finishOptCellsBytesWith (cfg : Config) (P : Src.Program) (front : ProducedFi
   let some (prog', entryFn, _) := wrapCellsBytesProgram f |
     throw { stage := .rt, code := "cells.stdin",
             message := "counted-cells stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let (optLir, optTrace) := Lir.Opt.runTraced prog'
-    (OptReplay.optDeny cfg pl.cfg.base prog')
+  let preLir := stubCellsProgram prog'
+  let (optLir, optTrace) := Lir.Opt.runTraced preLir
+    (OptReplay.optDeny cfg pl.cfg.base preLir)
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let reps := Lir.Gc.remapReps gcMap (f.repsBytes entryFn)
   let layout : Cfg.Rc.Native.Layout :=
