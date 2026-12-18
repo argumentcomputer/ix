@@ -64,15 +64,18 @@ second `@[csimp]` for the same source in a downstream module overwrites the
 first in `map`; reading `getModuleEntries` keeps every entry. -/
 def allCSimpEntries (env : Environment) : Array Compiler.CSimp.Entry := Id.run do
   let mut entries : Array Compiler.CSimp.Entry := #[]
+  let mut seen : NameSet := {}
   for idx in [0:env.header.moduleNames.size] do
     for s in Compiler.CSimp.ext.ext.getModuleEntries env (idx : ModuleIdx) do
       let e := match s with
         | .global e => e
         | .scoped _ e => e
-      unless entries.any (·.thmName == e.thmName) do
+      unless seen.contains e.thmName do
+        seen := seen.insert e.thmName
         entries := entries.push e
   for (_, e) in (Compiler.CSimp.ext.getState env).map do
-    unless entries.any (·.thmName == e.thmName) do
+    unless seen.contains e.thmName do
+      seen := seen.insert e.thmName
       entries := entries.push e
   return entries
 
