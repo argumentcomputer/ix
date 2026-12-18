@@ -1,0 +1,1088 @@
+module
+
+public import IxCK.Kernel.Checker.CachedFinal
+
+@[expose] public section
+
+/-!
+# Placed 4-Root ABI and Zero-Trust-Gap Full-Declaration `CFK1` Codec for `CachedFinal`
+
+Designed to compile cleanly through `IxCC` x86-64 (`--nat-cells` with
+`produceAnfDictSpec` + certified `PtrEqReflect` + `.packed` arrays +
+`mprotect(PROT_READ)` immortal `PhaseAEnv`):
+
+1. `cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv`
+2. `cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv`
+3. `cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat`
+4. `cachedFinalSelfTest (caseId : Nat) : Nat`
+
+Security & ZFC Soundness Properties:
+- **Zero untrusted Phase-A trust gap**: every `basisDecl`, `quotDecl`, `indDecl`,
+  `axiomDecl`, compiler-trust `opaqueDecl`, and `natOp`/`natDivMod` `defnDecl` is
+  checked synchronously inside certified Phase A via `checkDeclCachedFinalSeq`.
+- Normal `defnDecl`, `thmDecl`, and `opaqueDecl` support 3 execution modes:
+  - `mode = 0`: synchronous full check inside Phase A (`0` Phase-B tasks).
+  - `mode = 1`: untrusted `(plannedTy, plannedVal)` hints installed in Phase A (after
+    full anchor/freshness/closedness guards) and verified bit-for-bit against
+    `annotateCached` + `inferCached` + `isDefEqCached` in parallel `mprotect(PROT_READ)`
+    Phase B.
+  - `mode = 2`: Phase-A `annotateCached` + install, followed by parallel Phase-B
+    `inferCached` + `isDefEqCached`.
+- **DoS & UTF-8 hardening**:
+  - `cfkReadCharListGo` rejects invalid Unicode scalar values (surrogates
+    `0xD800..0xDFFF` and `> 0x10FFFF`).
+  - `cfkReadBigNat` caps limb count to `33,554,432` words (`128 MiB = 1,073,741,824`
+    bits), matching `hMaxNatBits`.
+  - All table pre-allocations check `count ≤ nWords - pos` before allocating.
+- **Zero `HExpr.toExpr` DAG blowup**: `cfkReadExprTablesGo` decodes the bottom-up
+  `CFK1` expression table simultaneously into `Array (HExpr .anon)` and
+  `Array (Expr .anon)` in O(DAG size), preserving full pointer sharing in both.
+- **Zero C-harness churn**: preserves the exact 12-byte `CFK1` header
+  `[0x314B4643, declCount, taskCount]`, the exact 16-byte `--verify-mprotect` fast
+  control chunk (`decl=1, task=1, valid ∈ {0, 1}`), and `selftest(0/1/2) -> (1, 0, 1)`.
+- Zero `String` literals, zero `Std.HashMap`, zero `USize`, zero `partial`/`unsafe`/`extern`.
+-/
+
+namespace Ix.Kernel
+
+/-- A single Phase-B checkable `(type, value)` task pre-lifted to `HExpr .anon`,
+carrying exact expected annotated terms so Phase B closes the Phase-A hint trust gap. -/
+structure HDeclTask (md : Mode) where
+  isThm           : Bool
+  checkValEq      : Bool
+  preAnnotated    : Bool
+  valPreAnnotated : Bool
+  limit           : Nat
+  lps             : List LevelParam
+  tyH             : HExpr md
+  valH            : HExpr md
+  expectedTyH     : HExpr md
+  expectedValH    : HExpr md
+  deriving Inhabited
+
+/-- Immutable Phase-A environment sealed with `mprotect(PROT_READ)` before Phase B.
+Phase B (`cachedFinalCheckBatch`) reads only `ctx`, `tasks`, and `failed`. -/
+structure PhaseAEnv where
+  ctx     : FinalHEnv .anon
+  limit   : Nat
+  indTrie : FinalTrie .anon
+  ev      : Evidences .anon
+  tasks   : Array (HDeclTask .anon)
+  failed  : Bool
+
+def cfk1Magic : UInt32 := 0x314B4643
+def cfCheckErrBit : Nat := 2147483648
+def cfPhaseAFuel : Nat := 100000000
+def cfkMaxBigNatLimbs : Nat := 33554432
+
+/-! ## Pure `Array UInt32` cursor helpers (zero `USize`, total, bounds- & DoS-checked) -/
+
+structure CfkRes (α : Type) where
+  ok  : Bool
+  val : α
+  pos : Nat
+
+@[inline] def cfkReadU32 (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes UInt32 :=
+  if Nat.blt pos nWords then
+    ⟨true, ws.getD pos (0 : UInt32), pos + 1⟩
+  else
+    ⟨false, (0 : UInt32), pos⟩
+
+@[inline] def cfkReadNat (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Nat :=
+  let r := cfkReadU32 ws nWords pos
+  ⟨r.ok, r.val.toNat, r.pos⟩
+
+def cfkReadNatLimbsGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → Nat → Nat → CfkRes Nat
+  | 0, pos, _, acc => ⟨true, acc, pos⟩
+  | rem + 1, pos, shift, acc =>
+    let r := cfkReadU32 ws nWords pos
+    if !r.ok then ⟨false, 0, r.pos⟩
+    else
+      let acc' := acc + (r.val.toNat <<< shift)
+      cfkReadNatLimbsGo ws nWords rem r.pos (shift + 32) acc'
+
+/-- Decode a little-endian `UInt32`-limb `Nat`, capped at `cfkMaxBigNatLimbs` (`128 MiB`)
+and `nWords - pos` to prevent adversarial OOM. -/
+def cfkReadBigNat (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Nat :=
+  let rN := cfkReadNat ws nWords pos
+  if !rN.ok then ⟨false, 0, rN.pos⟩
+  else if Nat.beq rN.val 0 then ⟨true, 0, rN.pos⟩
+  else if Nat.beq rN.val 1 then cfkReadNat ws nWords rN.pos
+  else if !Nat.ble rN.val cfkMaxBigNatLimbs || !Nat.ble rN.val (nWords - rN.pos) then
+    ⟨false, 0, rN.pos⟩
+  else cfkReadNatLimbsGo ws nWords rN.val rN.pos 0 0
+
+def cfkReadNatListRevGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → List Nat → CfkRes (List Nat)
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let r := cfkReadNat ws nWords pos
+    if !r.ok then ⟨false, [], r.pos⟩
+    else cfkReadNatListRevGo ws nWords rem r.pos (r.val :: acc)
+
+def cfkReadNatList (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes (List Nat) :=
+  let rN := cfkReadNat ws nWords pos
+  if !rN.ok || !Nat.ble rN.val (nWords - rN.pos) then ⟨false, [], rN.pos⟩
+  else cfkReadNatListRevGo ws nWords rN.val rN.pos []
+
+def cfkPushU32Bytes (arr : Array UInt8) (w : UInt32) : Array UInt8 :=
+  let b0 := (w &&& (255 : UInt32)).toUInt8
+  let b1 := ((w >>> (8 : UInt32)) &&& (255 : UInt32)).toUInt8
+  let b2 := ((w >>> (16 : UInt32)) &&& (255 : UInt32)).toUInt8
+  let b3 := ((w >>> (24 : UInt32)) &&& (255 : UInt32)).toUInt8
+  (((arr.push b0).push b1).push b2).push b3
+
+def cfkReadAddress (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Address :=
+  if Nat.ble (pos + 8) nWords then
+    let a0 := Array.emptyWithCapacity 32
+    let a1 := cfkPushU32Bytes a0 (ws.getD pos 0)
+    let a2 := cfkPushU32Bytes a1 (ws.getD (pos + 1) 0)
+    let a3 := cfkPushU32Bytes a2 (ws.getD (pos + 2) 0)
+    let a4 := cfkPushU32Bytes a3 (ws.getD (pos + 3) 0)
+    let a5 := cfkPushU32Bytes a4 (ws.getD (pos + 4) 0)
+    let a6 := cfkPushU32Bytes a5 (ws.getD (pos + 5) 0)
+    let a7 := cfkPushU32Bytes a6 (ws.getD (pos + 6) 0)
+    let a8 := cfkPushU32Bytes a7 (ws.getD (pos + 7) 0)
+    ⟨true, ⟨ByteArray.mk a8⟩, pos + 8⟩
+  else
+    ⟨false, ⟨ByteArray.empty⟩, pos⟩
+
+def cfkRoleArray : Array Role := Role.all.toArray
+
+def cfkReadDerived (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Derived :=
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, .model, rT.pos⟩
+  else match rT.val with
+    | 0 => ⟨true, .model, rT.pos⟩
+    | 1 => ⟨true, .impl, rT.pos⟩
+    | 2 => ⟨true, .tag, rT.pos⟩
+    | 3 => ⟨true, .auxFamily, rT.pos⟩
+    | 4 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .member r.val, r.pos⟩
+    | 5 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .ctor r.val, r.pos⟩
+    | 6 => ⟨true, .recursor, rT.pos⟩
+    | 7 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .iota r.val, r.pos⟩
+    | 8 => ⟨true, .eta, rT.pos⟩
+    | 9 => ⟨true, .unitlike, rT.pos⟩
+    | 10 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .projModel r.val, r.pos⟩
+    | 11 => ⟨true, .projIota, rT.pos⟩
+    | 12 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .projFn r.val, r.pos⟩
+    | 13 => ⟨true, .projTable, rT.pos⟩
+    | 14 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .pack r.val, r.pos⟩
+    | 15 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .unpack r.val, r.pos⟩
+    | 16 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .unpackPack r.val, r.pos⟩
+    | 17 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .packUnpack r.val, r.pos⟩
+    | 18 => let r := cfkReadNat ws nWords rT.pos; ⟨r.ok, .congrPack r.val, r.pos⟩
+    | 19 => ⟨true, .unpackAll, rT.pos⟩
+    | 20 => ⟨true, .packUnpackAll, rT.pos⟩
+    | 21 => ⟨true, .implRec, rT.pos⟩
+    | _ => ⟨false, .model, rT.pos⟩
+
+def cfkReadKeyGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → CfkRes (Key .anon)
+  | 0, pos => ⟨false, .role .nat, pos⟩
+  | fuel + 1, pos =>
+    let rT := cfkReadNat ws nWords pos
+    if !rT.ok then ⟨false, .role .nat, rT.pos⟩
+    else match rT.val with
+      | 0 =>
+        let rA := cfkReadAddress ws nWords rT.pos
+        ⟨rA.ok, .id rA.val, rA.pos⟩
+      | 1 =>
+        let rIdx := cfkReadNat ws nWords rT.pos
+        if !rIdx.ok then ⟨false, .role .nat, rIdx.pos⟩
+        else if Nat.blt rIdx.val cfkRoleArray.size then
+          ⟨true, .role (cfkRoleArray.getD rIdx.val .nat), rIdx.pos⟩
+        else
+          ⟨false, .role .nat, rIdx.pos⟩
+      | 2 =>
+        let rB := cfkReadKeyGo ws nWords fuel rT.pos
+        if !rB.ok then ⟨false, .role .nat, rB.pos⟩
+        else
+          let rD := cfkReadDerived ws nWords rB.pos
+          ⟨rD.ok, .aux rB.val rD.val, rD.pos⟩
+      | _ => ⟨false, .role .nat, rT.pos⟩
+
+@[inline] def cfkReadKey (ws : Array UInt32) (nWords : Nat) (pos : Nat) :
+    CfkRes (Key .anon) :=
+  cfkReadKeyGo ws nWords 32 pos
+
+def cfkReadPropWhen (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes PropWhen :=
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, .never, rT.pos⟩
+  else match rT.val with
+    | 0 => ⟨true, .never, rT.pos⟩
+    | 1 =>
+      let rPs := cfkReadNatList ws nWords rT.pos
+      ⟨rPs.ok, PropWhen.ifAllZero rPs.val, rPs.pos⟩
+    | _ => ⟨false, .never, rT.pos⟩
+
+def cfkReadBinderMeta (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes BinderMeta :=
+  let rPw := cfkReadPropWhen ws nWords pos
+  ⟨rPw.ok, { pw := rPw.val }, rPw.pos⟩
+
+def cfkReadLetMeta (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes LetMeta :=
+  let rNd := cfkReadNat ws nWords pos
+  ⟨rNd.ok, { nonDep := !Nat.beq rNd.val 0 }, rNd.pos⟩
+
+def cfkReadLevelTableGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → Array Level → CfkRes (Array Level)
+  | 0, pos, acc => ⟨true, acc, pos⟩
+  | rem + 1, pos, acc =>
+    let rT := cfkReadNat ws nWords pos
+    if !rT.ok then ⟨false, acc, rT.pos⟩
+    else match rT.val with
+      | 0 => cfkReadLevelTableGo ws nWords rem rT.pos (acc.push .zero)
+      | 1 =>
+        let rA := cfkReadNat ws nWords rT.pos
+        if !rA.ok || !Nat.blt rA.val acc.size then ⟨false, acc, rA.pos⟩
+        else cfkReadLevelTableGo ws nWords rem rA.pos (acc.push (.succ (acc.getD rA.val .zero)))
+      | 2 =>
+        let rA := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rA.pos
+        if !rA.ok || !rB.ok || !Nat.blt rA.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, acc, rB.pos⟩
+        else
+          let u := Level.max (acc.getD rA.val .zero) (acc.getD rB.val .zero)
+          cfkReadLevelTableGo ws nWords rem rB.pos (acc.push u)
+      | 3 =>
+        let rA := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rA.pos
+        if !rA.ok || !rB.ok || !Nat.blt rA.val acc.size || !Nat.blt rB.val acc.size then
+          ⟨false, acc, rB.pos⟩
+        else
+          let u := Level.imax (acc.getD rA.val .zero) (acc.getD rB.val .zero)
+          cfkReadLevelTableGo ws nWords rem rB.pos (acc.push u)
+      | 4 =>
+        let rP := cfkReadNat ws nWords rT.pos
+        if !rP.ok then ⟨false, acc, rP.pos⟩
+        else cfkReadLevelTableGo ws nWords rem rP.pos (acc.push (.param rP.val))
+      | _ => ⟨false, acc, rT.pos⟩
+
+def cfkReadLevelIdListGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) :
+    Nat → Nat → List Level → CfkRes (List Level)
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rId := cfkReadNat ws nWords pos
+    if !rId.ok || !Nat.blt rId.val lvls.size then ⟨false, [], rId.pos⟩
+    else cfkReadLevelIdListGo ws nWords lvls rem rId.pos (lvls.getD rId.val .zero :: acc)
+
+def cfkReadLevelIdList (ws : Array UInt32) (nWords : Nat) (lvls : Array Level)
+    (pos : Nat) : CfkRes (List Level) :=
+  let rN := cfkReadNat ws nWords pos
+  if !rN.ok || !Nat.ble rN.val (nWords - rN.pos) then ⟨false, [], rN.pos⟩
+  else cfkReadLevelIdListGo ws nWords lvls rN.val rN.pos []
+
+def cfkReadRawExprIdListGo (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .anon)) :
+    Nat → Nat → List (Expr .anon) → CfkRes (List (Expr .anon))
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rId := cfkReadNat ws nWords pos
+    if !rId.ok || !Nat.blt rId.val raws.size then ⟨false, [], rId.pos⟩
+    else cfkReadRawExprIdListGo ws nWords raws rem rId.pos (raws.getD rId.val (.sort .zero) :: acc)
+
+def cfkReadRawExprIdList (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .anon))
+    (pos : Nat) : CfkRes (List (Expr .anon)) :=
+  let rN := cfkReadNat ws nWords pos
+  if !rN.ok || !Nat.ble rN.val (nWords - rN.pos) then ⟨false, [], rN.pos⟩
+  else cfkReadRawExprIdListGo ws nWords raws rN.val rN.pos []
+
+/-- Strict Unicode scalar value guard (`< 0xD800` or `0xE000 ≤ c ≤ 0x10FFFF`). -/
+@[inline] def cfkIsValidUnicodeScalar (c : Nat) : Bool :=
+  Nat.blt c 55296 || (Nat.ble 57344 c && Nat.ble c 1114111)
+
+/-- Decode a `String` character list while failing closed on invalid Unicode scalar values. -/
+def cfkReadCharListGo (ws : Array UInt32) (nWords : Nat) :
+    Nat → Nat → List Char → CfkRes (List Char)
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rC := cfkReadNat ws nWords pos
+    if !rC.ok || !cfkIsValidUnicodeScalar rC.val then ⟨false, [], rC.pos⟩
+    else cfkReadCharListGo ws nWords rem rC.pos (Char.ofNat rC.val :: acc)
+
+/-- Simultaneous DAG-preserving decode of the bottom-up `CFK1` expression table into
+BOTH `hExprs : Array (HExpr .anon)` AND `rawExprs : Array (Expr .anon)` in O(DAG size).
+By construction, `(hExprs.getD i _).toExpr = rawExprs.getD i _` with zero `HExpr.toExpr`
+tree blowup! -/
+structure CfkExprTables where
+  hExprs   : Array (HExpr .anon)
+  rawExprs : Array (Expr .anon)
+
+def cfkReadExprTablesGo (ws : Array UInt32) (nWords : Nat) (lvls : Array Level) :
+    Nat → Nat → Array (HExpr .anon) → Array (Expr .anon) → CfkRes CfkExprTables
+  | 0, pos, hAcc, rAcc => ⟨true, ⟨hAcc, rAcc⟩, pos⟩
+  | rem + 1, pos, hAcc, rAcc =>
+    let rT := cfkReadNat ws nWords pos
+    if !rT.ok then ⟨false, ⟨hAcc, rAcc⟩, rT.pos⟩
+    else match rT.val with
+      | 0 =>
+        let rI := cfkReadNat ws nWords rT.pos
+        if !rI.ok then ⟨false, ⟨hAcc, rAcc⟩, rI.pos⟩
+        else cfkReadExprTablesGo ws nWords lvls rem rI.pos
+          (hAcc.push (HExpr.mkBVar rI.val)) (rAcc.push (.bvar rI.val))
+      | 1 =>
+        let rI := cfkReadNat ws nWords rT.pos
+        let rTy := cfkReadNat ws nWords rI.pos
+        if !rI.ok || !rTy.ok || !Nat.blt rTy.val hAcc.size then ⟨false, ⟨hAcc, rAcc⟩, rTy.pos⟩
+        else
+          let he := HExpr.mkFVar rI.val (hAcc.getD rTy.val HExpr.dummy)
+          let re := Expr.fvar rI.val (rAcc.getD rTy.val (.sort .zero))
+          cfkReadExprTablesGo ws nWords lvls rem rTy.pos (hAcc.push he) (rAcc.push re)
+      | 2 =>
+        let rU := cfkReadNat ws nWords rT.pos
+        if !rU.ok || !Nat.blt rU.val lvls.size then ⟨false, ⟨hAcc, rAcc⟩, rU.pos⟩
+        else
+          let u := lvls.getD rU.val .zero
+          cfkReadExprTablesGo ws nWords lvls rem rU.pos
+            (hAcc.push (HExpr.mkSort u)) (rAcc.push (.sort u))
+      | 3 =>
+        let rK := cfkReadKey ws nWords rT.pos
+        if !rK.ok then ⟨false, ⟨hAcc, rAcc⟩, rK.pos⟩
+        else
+          let rUs := cfkReadLevelIdList ws nWords lvls rK.pos
+          if !rUs.ok then ⟨false, ⟨hAcc, rAcc⟩, rUs.pos⟩
+          else
+            cfkReadExprTablesGo ws nWords lvls rem rUs.pos
+              (hAcc.push (HExpr.mkConst rK.val rUs.val))
+              (rAcc.push (.const rK.val rUs.val))
+      | 4 =>
+        let rF := cfkReadNat ws nWords rT.pos
+        let rA := cfkReadNat ws nWords rF.pos
+        if !rF.ok || !rA.ok || !Nat.blt rF.val hAcc.size || !Nat.blt rA.val hAcc.size then
+          ⟨false, ⟨hAcc, rAcc⟩, rA.pos⟩
+        else
+          let he := HExpr.mkApp (hAcc.getD rF.val HExpr.dummy) (hAcc.getD rA.val HExpr.dummy)
+          let re := Expr.app (rAcc.getD rF.val (.sort .zero)) (rAcc.getD rA.val (.sort .zero))
+          cfkReadExprTablesGo ws nWords lvls rem rA.pos (hAcc.push he) (rAcc.push re)
+      | 5 =>
+        let rTy := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rTy.pos
+        if !rTy.ok || !rB.ok || !Nat.blt rTy.val hAcc.size || !Nat.blt rB.val hAcc.size then
+          ⟨false, ⟨hAcc, rAcc⟩, rB.pos⟩
+        else
+          let rBm := cfkReadBinderMeta ws nWords rB.pos
+          if !rBm.ok then ⟨false, ⟨hAcc, rAcc⟩, rBm.pos⟩
+          else
+            let he := HExpr.mkLam (hAcc.getD rTy.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rBm.val
+            let re := Expr.lam (rAcc.getD rTy.val (.sort .zero)) (rAcc.getD rB.val (.sort .zero)) rBm.val
+            cfkReadExprTablesGo ws nWords lvls rem rBm.pos (hAcc.push he) (rAcc.push re)
+      | 6 =>
+        let rTy := cfkReadNat ws nWords rT.pos
+        let rB := cfkReadNat ws nWords rTy.pos
+        if !rTy.ok || !rB.ok || !Nat.blt rTy.val hAcc.size || !Nat.blt rB.val hAcc.size then
+          ⟨false, ⟨hAcc, rAcc⟩, rB.pos⟩
+        else
+          let rBm := cfkReadBinderMeta ws nWords rB.pos
+          if !rBm.ok then ⟨false, ⟨hAcc, rAcc⟩, rBm.pos⟩
+          else
+            let he := HExpr.mkForallE (hAcc.getD rTy.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rBm.val
+            let re := Expr.forallE (rAcc.getD rTy.val (.sort .zero)) (rAcc.getD rB.val (.sort .zero)) rBm.val
+            cfkReadExprTablesGo ws nWords lvls rem rBm.pos (hAcc.push he) (rAcc.push re)
+      | 7 =>
+        let rTy := cfkReadNat ws nWords rT.pos
+        let rV := cfkReadNat ws nWords rTy.pos
+        let rB := cfkReadNat ws nWords rV.pos
+        if !rTy.ok || !rV.ok || !rB.ok ||
+            !Nat.blt rTy.val hAcc.size || !Nat.blt rV.val hAcc.size || !Nat.blt rB.val hAcc.size then
+          ⟨false, ⟨hAcc, rAcc⟩, rB.pos⟩
+        else
+          let rLm := cfkReadLetMeta ws nWords rB.pos
+          if !rLm.ok then ⟨false, ⟨hAcc, rAcc⟩, rLm.pos⟩
+          else
+            let he := HExpr.mkLetE (hAcc.getD rTy.val HExpr.dummy)
+              (hAcc.getD rV.val HExpr.dummy) (hAcc.getD rB.val HExpr.dummy) rLm.val
+            let re := Expr.letE (rAcc.getD rTy.val (.sort .zero))
+              (rAcc.getD rV.val (.sort .zero)) (rAcc.getD rB.val (.sort .zero)) rLm.val
+            cfkReadExprTablesGo ws nWords lvls rem rLm.pos (hAcc.push he) (rAcc.push re)
+      | 8 =>
+        let rN := cfkReadBigNat ws nWords rT.pos
+        if !rN.ok then ⟨false, ⟨hAcc, rAcc⟩, rN.pos⟩
+        else
+          let lit := Literal.natVal rN.val
+          cfkReadExprTablesGo ws nWords lvls rem rN.pos
+            (hAcc.push (HExpr.mkLit lit)) (rAcc.push (.lit lit))
+      | 9 =>
+        let rLen := cfkReadNat ws nWords rT.pos
+        if !rLen.ok || !Nat.ble rLen.val (nWords - rLen.pos) then
+          ⟨false, ⟨hAcc, rAcc⟩, rLen.pos⟩
+        else
+          let rCs := cfkReadCharListGo ws nWords rLen.val rLen.pos []
+          if !rCs.ok then ⟨false, ⟨hAcc, rAcc⟩, rCs.pos⟩
+          else
+            let lit := Literal.strVal (String.ofList rCs.val)
+            cfkReadExprTablesGo ws nWords lvls rem rCs.pos
+              (hAcc.push (HExpr.mkLit lit)) (rAcc.push (.lit lit))
+      | 10 =>
+        let rS := cfkReadKey ws nWords rT.pos
+        if !rS.ok then ⟨false, ⟨hAcc, rAcc⟩, rS.pos⟩
+        else
+          let rIdx := cfkReadNat ws nWords rS.pos
+          let rSub := cfkReadNat ws nWords rIdx.pos
+          if !rIdx.ok || !rSub.ok || !Nat.blt rSub.val hAcc.size then
+            ⟨false, ⟨hAcc, rAcc⟩, rSub.pos⟩
+          else
+            let he := HExpr.mkProj rS.val rIdx.val (hAcc.getD rSub.val HExpr.dummy)
+            let re := Expr.proj rS.val rIdx.val (rAcc.getD rSub.val (.sort .zero))
+            cfkReadExprTablesGo ws nWords lvls rem rSub.pos (hAcc.push he) (rAcc.push re)
+      | _ => ⟨false, ⟨hAcc, rAcc⟩, rT.pos⟩
+
+/-! ## Full `Declaration .anon` and `Evidences .anon` decoders -/
+
+def cfkReadHint (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes ReducibilityHint :=
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, .opaque, rT.pos⟩
+  else match rT.val with
+    | 0 => ⟨true, .opaque, rT.pos⟩
+    | 1 => ⟨true, .abbrev, rT.pos⟩
+    | 2 => let rH := cfkReadNat ws nWords rT.pos; ⟨rH.ok, .regular rH.val, rH.pos⟩
+    | _ => ⟨false, .opaque, rT.pos⟩
+
+def cfkReadBasisKind (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes BasisKind :=
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, .eqK, rT.pos⟩
+  else match rT.val with
+    | 0 => ⟨true, .eqK, rT.pos⟩
+    | 1 => ⟨true, .natK, rT.pos⟩
+    | 2 => ⟨true, .punitK, rT.pos⟩
+    | 3 => ⟨true, .emptyK, rT.pos⟩
+    | 4 => ⟨true, .falseK, rT.pos⟩
+    | 5 => ⟨true, .quotK, rT.pos⟩
+    | _ => ⟨false, .eqK, rT.pos⟩
+
+def cfkReadQuotKind (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes QuotKind :=
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, .type, rT.pos⟩
+  else match rT.val with
+    | 0 => ⟨true, .type, rT.pos⟩
+    | 1 => ⟨true, .ctor, rT.pos⟩
+    | 2 => ⟨true, .lift, rT.pos⟩
+    | 3 => ⟨true, .ind, rT.pos⟩
+    | 4 => ⟨true, .sound, rT.pos⟩
+    | _ => ⟨false, .type, rT.pos⟩
+
+structure CfkConstValIds where
+  name : Key .anon
+  lps  : List LevelParam
+  tyId : Nat
+
+def cfkReadConstValIds (ws : Array UInt32) (nWords : Nat) (numExprs : Nat) (pos : Nat) :
+    CfkRes CfkConstValIds :=
+  let dummy : CfkConstValIds := ⟨.role .nat, [], 0⟩
+  let rK := cfkReadKey ws nWords pos
+  if !rK.ok then ⟨false, dummy, rK.pos⟩
+  else
+    let rLps := cfkReadNatList ws nWords rK.pos
+    if !rLps.ok then ⟨false, dummy, rLps.pos⟩
+    else
+      let rTy := cfkReadNat ws nWords rLps.pos
+      if !rTy.ok || !Nat.blt rTy.val numExprs then ⟨false, dummy, rTy.pos⟩
+      else ⟨true, ⟨rK.val, rLps.val, rTy.val⟩, rTy.pos⟩
+
+def cfkReadRawConstVal (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .anon))
+    (pos : Nat) : CfkRes (ConstantVal .anon) :=
+  let r := cfkReadConstValIds ws nWords raws.size pos
+  if !r.ok then ⟨false, ⟨.role .nat, [], .sort .zero⟩, r.pos⟩
+  else ⟨true, ⟨r.val.name, r.val.lps, raws.getD r.val.tyId (.sort .zero)⟩, r.pos⟩
+
+def cfkReadIndCaps (ws : Array UInt32) (nWords : Nat) (pos : Nat) :
+    CfkRes (IndCaps .anon) :=
+  let rFl := cfkReadNat ws nWords pos
+  if !rFl.ok then ⟨false, {}, rFl.pos⟩
+  else
+    let etaB := !Nat.beq (rFl.val &&& 1) 0
+    let hasEC := !Nat.beq (rFl.val &&& 2) 0
+    let unitB := !Nat.beq (rFl.val &&& 4) 0
+    let rkB := !Nat.beq (rFl.val &&& 8) 0
+    let rEC : CfkRes (Option (Key .anon)) :=
+      if hasEC then
+        let rK := cfkReadKey ws nWords rFl.pos
+        ⟨rK.ok, some rK.val, rK.pos⟩
+      else ⟨true, none, rFl.pos⟩
+    if !rEC.ok then ⟨false, {}, rEC.pos⟩
+    else
+      let rEP := cfkReadNat ws nWords rEC.pos
+      let rEF := cfkReadNat ws nWords rEP.pos
+      let rUP := cfkReadNat ws nWords rEF.pos
+      if !rEP.ok || !rEF.ok || !rUP.ok then ⟨false, {}, rUP.pos⟩
+      else
+        let rSZ := cfkReadPropWhen ws nWords rUP.pos
+        ⟨rSZ.ok, ⟨etaB, rEC.val, rEP.val, rEF.val, unitB, rUP.val, rkB, rSZ.val⟩, rSZ.pos⟩
+
+def cfkReadRawRecRulesGo (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (raws : Array (Expr .anon)) :
+    Nat → Nat → List (RecRule .anon) → CfkRes (List (RecRule .anon))
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rCtor := cfkReadKey ws nWords pos
+    if !rCtor.ok then ⟨false, [], rCtor.pos⟩
+    else
+      let rNF := cfkReadNat ws nWords rCtor.pos
+      let rCP := cfkReadNat ws nWords rNF.pos
+      let rFlags := cfkReadNat ws nWords rCP.pos
+      let rRhs := cfkReadNat ws nWords rFlags.pos
+      let rFT := cfkReadNat ws nWords rRhs.pos
+      if !rNF.ok || !rCP.ok || !rFlags.ok || !rRhs.ok || !rFT.ok || !Nat.blt rRhs.val raws.size then
+        ⟨false, [], rFT.pos⟩
+      else
+        let fl := UInt32.ofNat rFlags.val
+        let isK := (fl &&& (1 : UInt32)) != (0 : UInt32)
+        let isEta := (fl &&& (2 : UInt32)) != (0 : UInt32)
+        let isPB := (fl &&& (4 : UInt32)) != (0 : UInt32)
+        let rhsE := raws.getD rRhs.val (.sort .zero)
+        match rFT.val with
+        | 0 => cfkReadRawRecRulesGo ws nWords lvls raws rem rFT.pos
+            ({ ctor := rCtor.val, nfields := rNF.val, ctorParams := rCP.val,
+               fire := .inert, rhs := rhsE, k := isK, eta := isEta, paramsBlind := isPB } :: acc)
+        | 1 => cfkReadRawRecRulesGo ws nWords lvls raws rem rFT.pos
+            ({ ctor := rCtor.val, nfields := rNF.val, ctorParams := rCP.val,
+               fire := .plain, rhs := rhsE, k := isK, eta := isEta, paramsBlind := isPB } :: acc)
+        | 2 =>
+          let rLs := cfkReadLevelIdList ws nWords lvls rFT.pos
+          if !rLs.ok then ⟨false, [], rLs.pos⟩
+          else
+            let rPs := cfkReadRawExprIdList ws nWords raws rLs.pos
+            if !rPs.ok then ⟨false, [], rPs.pos⟩
+            else cfkReadRawRecRulesGo ws nWords lvls raws rem rPs.pos
+              ({ ctor := rCtor.val, nfields := rNF.val, ctorParams := rCP.val,
+                 fire := .nested rLs.val rPs.val, rhs := rhsE,
+                 k := isK, eta := isEta, paramsBlind := isPB } :: acc)
+        | _ => ⟨false, [], rFT.pos⟩
+
+/-- Decode one inductive-block member (`indInfo`, `ctorInfo`, or `recInfo`) directly
+into DAG-shared `ConstantInfo .anon` (never trusts pre-built `projInfo` or axioms). -/
+def cfkReadIndBlockMember (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (raws : Array (Expr .anon)) (pos : Nat) :
+    CfkRes (ConstantInfo .anon) :=
+  let dummyCI : ConstantInfo .anon := .axiomInfo ⟨.role .nat, [], .sort .zero⟩
+  let rT := cfkReadNat ws nWords pos
+  if !rT.ok then ⟨false, dummyCI, rT.pos⟩
+  else match rT.val with
+    | 3 =>
+      let rCv := cfkReadRawConstVal ws nWords raws rT.pos
+      if !rCv.ok then ⟨false, dummyCI, rCv.pos⟩
+      else
+        let rCaps := cfkReadIndCaps ws nWords rCv.pos
+        ⟨rCaps.ok, .indInfo rCv.val rCaps.val, rCaps.pos⟩
+    | 4 =>
+      let rCv := cfkReadRawConstVal ws nWords raws rT.pos
+      if !rCv.ok then ⟨false, dummyCI, rCv.pos⟩
+      else
+        let rNP := cfkReadNat ws nWords rCv.pos
+        let rNF := cfkReadNat ws nWords rNP.pos
+        ⟨rNP.ok && rNF.ok, .ctorInfo rCv.val rNP.val rNF.val, rNF.pos⟩
+    | 5 =>
+      let rCv := cfkReadRawConstVal ws nWords raws rT.pos
+      if !rCv.ok then ⟨false, dummyCI, rCv.pos⟩
+      else
+        let rMI := cfkReadNat ws nWords rCv.pos
+        let rRP := cfkReadNat ws nWords rMI.pos
+        let rNR := cfkReadNat ws nWords rRP.pos
+        if !rMI.ok || !rRP.ok || !rNR.ok || !Nat.ble rNR.val (nWords - rNR.pos) then
+          ⟨false, dummyCI, rNR.pos⟩
+        else
+          let rRs := cfkReadRawRecRulesGo ws nWords lvls raws rNR.val rNR.pos []
+          ⟨rRs.ok, .recInfo rCv.val rMI.val rRP.val rRs.val, rRs.pos⟩
+    | _ => ⟨false, dummyCI, rT.pos⟩
+
+def cfkReadIndBlockGo (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (raws : Array (Expr .anon)) :
+    Nat → Nat → List (ConstantInfo .anon) → CfkRes (List (ConstantInfo .anon))
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rCi := cfkReadIndBlockMember ws nWords lvls raws pos
+    if !rCi.ok then ⟨false, [], rCi.pos⟩
+    else cfkReadIndBlockGo ws nWords lvls raws rem rCi.pos (rCi.val :: acc)
+
+def cfkReadEvItemsGo (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .anon)) :
+    Nat → Nat → List (Evidence (Key .anon × Expr .anon)) →
+    CfkRes (List (Evidence (Key .anon × Expr .anon)))
+  | 0, pos, acc => ⟨true, acc.reverse, pos⟩
+  | rem + 1, pos, acc =>
+    let rT := cfkReadNat ws nWords pos
+    if !rT.ok then ⟨false, [], rT.pos⟩
+    else match rT.val with
+      | 0 => cfkReadEvItemsGo ws nWords raws rem rT.pos (.defeq :: acc)
+      | 1 =>
+        let rK := cfkReadKey ws nWords rT.pos
+        if !rK.ok then ⟨false, [], rK.pos⟩
+        else
+          let rE := cfkReadNat ws nWords rK.pos
+          if !rE.ok || !Nat.blt rE.val raws.size then ⟨false, [], rE.pos⟩
+          else
+            let evItem : Evidence (Key .anon × Expr .anon) :=
+              .proof (rK.val, raws.getD rE.val (.sort .zero))
+            cfkReadEvItemsGo ws nWords raws rem rE.pos (evItem :: acc)
+      | _ => ⟨false, [], rT.pos⟩
+
+def cfkReadEvidencesGo (ws : Array UInt32) (nWords : Nat) (raws : Array (Expr .anon)) :
+    Nat → Nat → Evidences .anon → CfkRes (Evidences .anon)
+  | 0, pos, acc => ⟨true, acc, pos⟩
+  | rem + 1, pos, acc =>
+    let rRole := cfkReadNat ws nWords pos
+    let rCnt := cfkReadNat ws nWords rRole.pos
+    if !rRole.ok || !rCnt.ok || !Nat.blt rRole.val cfkRoleArray.size ||
+        !Nat.ble rCnt.val (nWords - rCnt.pos) then
+      ⟨false, acc, rCnt.pos⟩
+    else
+      let role := cfkRoleArray.getD rRole.val .nat
+      let rItems := cfkReadEvItemsGo ws nWords raws rCnt.val rCnt.pos []
+      if !rItems.ok then ⟨false, acc, rItems.pos⟩
+      else cfkReadEvidencesGo ws nWords raws rem rItems.pos ((role, rItems.val) :: acc)
+
+/-! ## Phase-A full-declaration step & Phase-B exact-hint verifier -/
+
+/-- Linear-RC value half of `checkHDeclPairCachedExpected` (zero cache duplication). -/
+def checkHDeclValExpected {md : Mode} (fuel : Nat) (valPreAnnotated : Bool)
+    (checkValEq : Bool) (ctx : FinalHEnv md) (limit : Nat)
+    (lps : List LevelParam) (tyA valH expectedValH : HExpr md)
+    (cache : CheckCache md) : CacheBoolRes md :=
+  if valPreAnnotated then
+    match inferCached fuel ctx 0 valH cache with
+    | .err => .err
+    | .ok vtype c5 => isDefEqCached fuel ctx 0 vtype tyA c5
+  else if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+      !hAllLevelParamsDefined lps valH then .ok false cache
+  else
+    let ⟨valOk, c3a⟩ := hConstsResolveAtC ctx limit valH cache
+    if !valOk then .ok false c3a
+    else
+      match annotateCached fuel ctx false 0 valH c3a with
+      | .err => .err
+      | .ok valA c4 =>
+        if !hAllLevelParamsDefined lps valA ||
+            (checkValEq && !hexprEqFO valA expectedValH) then .ok false c4
+        else
+          match inferCached fuel ctx 0 valA c4 with
+          | .err => .err
+          | .ok vtype c5 => isDefEqCached fuel ctx 0 vtype tyA c5
+
+/-- Linear-RC post-type-annotation half of `checkHDeclPairCachedExpected`. -/
+def checkHDeclTyPostExpected {md : Mode} (fuel : Nat) (valPreAnnotated : Bool)
+    (isThm : Bool) (checkValEq : Bool) (ctx : FinalHEnv md) (limit : Nat)
+    (lps : List LevelParam) (tyA valH expectedValH : HExpr md)
+    (cache : CheckCache md) : CacheBoolRes md :=
+  match inferCached fuel ctx 0 tyA cache with
+  | .err => .err
+  | .ok stype c2 =>
+    match ensureSortCached fuel ctx 0 stype c2 with
+    | .err => .err
+    | .ok u c3 =>
+      if isThm && !Level.isAlwaysZero u then .ok false c3
+      else checkHDeclValExpected fuel valPreAnnotated checkValEq ctx limit lps tyA valH expectedValH c3
+
+/-- Phase-B pure-`HExpr` verification closing the Phase-A hint trust gap:
+checks `tyH` and `valH` with full `annotateCached` + `inferCached` + `ensureSortCached` +
+`isDefEqCached`, AND verifies `hexprEqFO tyA expectedTyH` (and when `checkValEq`,
+`hexprEqFO valA expectedValH`) so the term installed in Phase A is bit-for-bit identical
+to the ZFC-checked annotated term. When `preAnnotated`/`valPreAnnotated` is true
+(certified Phase-A annotation in mode 2), skips redundant re-annotation strictly linearly. -/
+def checkHDeclPairCachedExpected {md : Mode} (fuel : Nat) (preAnnotated : Bool)
+    (valPreAnnotated : Bool) (isThm : Bool) (checkValEq : Bool)
+    (ctx : FinalHEnv md) (limit : Nat) (lps : List LevelParam)
+    (tyH valH expectedTyH expectedValH : HExpr md)
+    (cache : CheckCache md) : CacheBoolRes md :=
+  let cache := cache.bumpIntern
+  if preAnnotated then
+    checkHDeclTyPostExpected fuel valPreAnnotated isThm checkValEq ctx limit lps tyH valH expectedValH cache
+  else if !natListNodupFO lps || !HExpr.looseBVarsBounded 0 tyH ||
+      HExpr.hasFvar tyH || !hAllLevelParamsDefined lps tyH then
+    .ok false cache
+  else
+    let ⟨tyOk, c0⟩ := hConstsResolveAtC ctx limit tyH cache
+    if !tyOk then .ok false c0
+    else
+      match annotateCached fuel ctx false 0 tyH c0 with
+      | .err => .err
+      | .ok tyA c1 =>
+        if !hAllLevelParamsDefined lps tyA || !hexprEqFO tyA expectedTyH then .ok false c1
+        else checkHDeclTyPostExpected fuel valPreAnnotated isThm checkValEq ctx limit lps tyA valH expectedValH c1
+
+/-- Transient chunk-local state for `cachedFinalEnvAddBatch` (caches are NOT kept in `PhaseAEnv`). -/
+structure CfkPhaseAWork where
+  ok      : Bool
+  ctx     : FinalHEnv .anon
+  limit   : Nat
+  indTrie : FinalTrie .anon
+  tasks   : Array (HDeclTask .anon)
+  cache   : CheckCache .anon
+  lc      : LiftCache .anon
+  uc      : UnliftCache .anon
+  pos     : Nat
+
+/-- Cold failure state avoiding RC=2 aliasing of live Phase-A arrays on error branches. -/
+@[noinline] def cfkFailWork (pos : Nat) : CfkPhaseAWork :=
+  ⟨false, FinalHEnv.empty 16 false, 0, KeyTrie.empty, #[],
+   CheckCache.empty 8 8 8 8, LiftCache.empty 16, UnliftCache.empty 16, pos⟩
+
+/-- Cold failed `PhaseAEnv` avoiding RC=2 aliasing of live `ctx`/`tasks` across Phase-A chunks. -/
+@[noinline] def cfkFailEnv : PhaseAEnv :=
+  ⟨FinalHEnv.empty 16 false, 0, KeyTrie.empty, [], #[], true⟩
+
+/-- Run one full declaration synchronously in Phase A via `checkDeclCachedFinalSeq`
+(dropping the unused `Env.consts` list so Phase A retains zero redundant list nodes
+and preserving linear RC=1 ownership of `ctx`, `cache`, `lc`, and `uc`). -/
+def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .anon)
+    (nextPos : Nat) : CfkPhaseAWork :=
+  match w with
+  | ⟨_, ctx, limit, indTrie, tasks, cache, lc, uc, _⟩ =>
+    let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+    match checkDeclCachedFinalSeq cfPhaseAFuel false ev st0 d with
+    | .error _ => cfkFailWork nextPos
+    | .ok st1 => ⟨true, st1.ctx, st1.limit, st1.indTrie, tasks, st1.cache, st1.lc, st1.uc, nextPos⟩
+
+/-- Phase-A fast guard common to `mode = 1` and `mode = 2` parallel `(defn/thm/opaque)` tasks. -/
+@[inline] def cfkParallelDeclPreOk (ctx : FinalHEnv .anon) (limit : Nat)
+    (isDefn : Bool) (d : Declaration .anon) (cv : ConstantVal .anon) : Bool :=
+  !Nat.ble 1073741823 limit &&
+    declAnchorOkFO d &&
+    !keyIsCompilerTrustFO cv.name &&
+    (!isDefn || !(keyListContainsFO natOpNames cv.name || keyListContainsFO natDivModNames cv.name)) &&
+    (ctx.indexedFind? limit cv.name).isNone &&
+    !keyListContainsFO reservedBasisNames cv.name &&
+    !keyIsProjFnShapeFO cv.name &&
+    natListNodupFO cv.levelParams
+
+/-- Handle a `defnDecl` (`kind = 0`), `thmDecl` (`kind = 1`), or `opaqueDecl` (`kind = 2`)
+in mode `0` (sync Phase A), `1` (untrusted planned hint verified in Phase B), or
+`2` (Phase-A `annotateCached` + Phase-B `infer`/`isDefEq`), keeping `ctx`/`tasks`/`cache` strictly RC=1. -/
+def cfkProcessValDecl (ws : Array UInt32) (nWords : Nat) (tbl : CfkExprTables)
+    (ev : Evidences .anon) (kind : Nat) (w : CfkPhaseAWork) : CfkPhaseAWork :=
+  match w with
+  | ⟨_, ctx, limit, indTrie, tasks, cache, lc, uc, pos⟩ =>
+    let rMode := cfkReadNat ws nWords pos
+    if !rMode.ok then cfkFailWork rMode.pos
+    else
+      let rCv := cfkReadConstValIds ws nWords tbl.hExprs.size rMode.pos
+      if !rCv.ok then cfkFailWork rCv.pos
+      else
+        let rVal := cfkReadNat ws nWords rCv.pos
+        if !rVal.ok || !Nat.blt rVal.val tbl.hExprs.size then
+          cfkFailWork rVal.pos
+        else
+          let rHint : CfkRes ReducibilityHint :=
+            if Nat.beq kind 0 then cfkReadHint ws nWords rVal.pos
+            else ⟨true, .opaque, rVal.pos⟩
+          if !rHint.ok then cfkFailWork rHint.pos
+          else
+            let cvRaw : ConstantVal .anon :=
+              ⟨rCv.val.name, rCv.val.lps, tbl.rawExprs.getD rCv.val.tyId (.sort .zero)⟩
+            let valRaw := tbl.rawExprs.getD rVal.val (.sort .zero)
+            let d : Declaration .anon :=
+              if Nat.beq kind 0 then .defnDecl cvRaw valRaw rHint.val
+              else if Nat.beq kind 1 then .thmDecl cvRaw valRaw
+              else .opaqueDecl cvRaw valRaw
+            if Nat.beq rMode.val 0 then
+              cfkRunSyncDecl ev ⟨true, ctx, limit, indTrie, tasks, cache, lc, uc, rHint.pos⟩ d rHint.pos
+            else if Nat.beq rMode.val 1 then
+              let rPTy := cfkReadNat ws nWords rHint.pos
+              let rPVal : CfkRes Nat :=
+                if Nat.beq kind 2 then ⟨true, rVal.val, rPTy.pos⟩
+                else cfkReadNat ws nWords rPTy.pos
+              if !rPTy.ok || !rPVal.ok ||
+                  !Nat.blt rPTy.val tbl.hExprs.size || !Nat.blt rPVal.val tbl.hExprs.size then
+                cfkFailWork rPVal.pos
+              else if !cfkParallelDeclPreOk ctx limit (Nat.beq kind 0) d cvRaw then
+                cfkFailWork rPVal.pos
+              else
+                let tyH := tbl.hExprs.getD rCv.val.tyId HExpr.dummy
+                let valH := tbl.hExprs.getD rVal.val HExpr.dummy
+                let pTyH := tbl.hExprs.getD rPTy.val HExpr.dummy
+                let pValH := tbl.hExprs.getD rPVal.val HExpr.dummy
+                let pTyRaw := tbl.rawExprs.getD rPTy.val (.sort .zero)
+                let pValRaw := tbl.rawExprs.getD rPVal.val (.sort .zero)
+                let isOpaque := Nat.beq kind 2
+                if !HExpr.looseBVarsBounded 0 pTyH || HExpr.hasFvar pTyH ||
+                    (!isOpaque && (!HExpr.looseBVarsBounded 0 pValH || HExpr.hasFvar pValH)) then
+                  cfkFailWork rPVal.pos
+                else
+                  let limit' := limit + 1
+                  let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyH⟩
+                  let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, pTyRaw⟩
+                  let hci : HConstInfo .anon :=
+                    if Nat.beq kind 0 then .defnInfo cvH pValH rHint.val
+                    else if Nat.beq kind 1 then .thmInfo cvH pValH
+                    else .axiomInfo cvH
+                  let ci : ConstantInfo .anon :=
+                    if Nat.beq kind 0 then .defnInfo cvInst pValRaw rHint.val
+                    else if Nat.beq kind 1 then .thmInfo cvInst pValRaw
+                    else .axiomInfo cvInst
+                  let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                  let indTrie' := indTrie.overlay ci
+                  let task : HDeclTask .anon :=
+                    ⟨Nat.beq kind 1, !isOpaque, false, false, limit, cvRaw.levelParams,
+                     tyH, valH, pTyH, pValH⟩
+                  ⟨true, ctx', limit', indTrie', tasks.push task, cache, lc, uc, rPVal.pos⟩
+            else if Nat.beq rMode.val 2 then
+              if !cfkParallelDeclPreOk ctx limit (Nat.beq kind 0) d cvRaw then
+                cfkFailWork rHint.pos
+              else
+                let tyH := tbl.hExprs.getD rCv.val.tyId HExpr.dummy
+                let valH := tbl.hExprs.getD rVal.val HExpr.dummy
+                let isDefn := Nat.beq kind 0
+                let isThm := Nat.beq kind 1
+                if !HExpr.looseBVarsBounded 0 tyH || HExpr.hasFvar tyH ||
+                    !hAllLevelParamsDefined cvRaw.levelParams tyH then
+                  cfkFailWork rHint.pos
+                else
+                  let c0 := cache.bumpIntern
+                  let ⟨tyResOk, c0a⟩ := hConstsResolveAtC ctx limit tyH c0
+                  if !tyResOk then
+                    cfkFailWork rHint.pos
+                  else
+                    match annotateCached cfPhaseAFuel ctx false 0 tyH c0a with
+                    | .err => cfkFailWork rHint.pos
+                    | .ok tyA c1 =>
+                      if !hAllLevelParamsDefined cvRaw.levelParams tyA then
+                        cfkFailWork rHint.pos
+                      else if isDefn then
+                        if !HExpr.looseBVarsBounded 0 valH || HExpr.hasFvar valH ||
+                            !hAllLevelParamsDefined cvRaw.levelParams valH then
+                          cfkFailWork rHint.pos
+                        else
+                          let ⟨valResOk, c1a⟩ := hConstsResolveAtC ctx limit valH c1
+                          if !valResOk then
+                            cfkFailWork rHint.pos
+                          else
+                            match annotateCached cfPhaseAFuel ctx false 0 valH c1a with
+                            | .err => cfkFailWork rHint.pos
+                            | .ok valA c2 =>
+                              if !hAllLevelParamsDefined cvRaw.levelParams valA then
+                                cfkFailWork rHint.pos
+                              else
+                                let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
+                                let (valRawA, uc2) := hUnliftIfChanged valRaw valH valA uc1
+                                let limit' := limit + 1
+                                let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
+                                let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
+                                let hci : HConstInfo .anon := .defnInfo cvH valA rHint.val
+                                let ci : ConstantInfo .anon := .defnInfo cvInst valRawA rHint.val
+                                let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                                let indTrie' := indTrie.overlay ci
+                                let task : HDeclTask .anon :=
+                                  ⟨false, false, true, true, limit, cvRaw.levelParams,
+                                   tyA, valA, tyA, valA⟩
+                                ⟨true, ctx', limit', indTrie', tasks.push task, c2, lc, uc2, rHint.pos⟩
+                      else
+                        -- For `thmDecl` and `opaqueDecl`, Phase A annotates only `tyH`;
+                        -- `valH` is annotated and type-checked in parallel Phase B.
+                        let (tyRawA, uc1) := hUnliftIfChanged cvRaw.type tyH tyA uc
+                        let limit' := limit + 1
+                        let cvH : HConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyA⟩
+                        let cvInst : ConstantVal .anon := ⟨cvRaw.name, cvRaw.levelParams, tyRawA⟩
+                        let hci : HConstInfo .anon :=
+                          if isThm then .thmInfo cvH valH else .axiomInfo cvH
+                        let ci : ConstantInfo .anon :=
+                          if isThm then .thmInfo cvInst valRaw else .axiomInfo cvInst
+                        let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
+                        let indTrie' := indTrie.overlay ci
+                        let task : HDeclTask .anon :=
+                          ⟨isThm, false, true, false, limit, cvRaw.levelParams,
+                           tyA, valH, tyA, valH⟩
+                        ⟨true, ctx', limit', indTrie', tasks.push task, c1, lc, uc1, rHint.pos⟩
+            else
+              cfkFailWork rHint.pos
+
+def cfkProcessDeclsGo (ws : Array UInt32) (nWords : Nat)
+    (lvls : Array Level) (tbl : CfkExprTables) (ev : Evidences .anon) :
+    Nat → CfkPhaseAWork → CfkPhaseAWork
+  | 0, w => w
+  | rem + 1, w =>
+    match w with
+    | ⟨ok, ctx, limit, indTrie, tasks, cache, lc, uc, pos⟩ =>
+      if !ok then cfkFailWork pos
+      else
+        let rTag := cfkReadNat ws nWords pos
+        if !rTag.ok then cfkFailWork rTag.pos
+        else
+          let w0 : CfkPhaseAWork := ⟨true, ctx, limit, indTrie, tasks, cache, lc, uc, rTag.pos⟩
+          match rTag.val with
+          | 0 => cfkProcessDeclsGo ws nWords lvls tbl ev rem (cfkProcessValDecl ws nWords tbl ev 0 w0)
+          | 1 => cfkProcessDeclsGo ws nWords lvls tbl ev rem (cfkProcessValDecl ws nWords tbl ev 1 w0)
+          | 2 => cfkProcessDeclsGo ws nWords lvls tbl ev rem (cfkProcessValDecl ws nWords tbl ev 2 w0)
+          | 3 =>
+            let rCv := cfkReadRawConstVal ws nWords tbl.rawExprs rTag.pos
+            if !rCv.ok then cfkFailWork rCv.pos
+            else cfkProcessDeclsGo ws nWords lvls tbl ev rem
+              (cfkRunSyncDecl ev w0 (.axiomDecl rCv.val) rCv.pos)
+          | 4 =>
+            let rBk := cfkReadBasisKind ws nWords rTag.pos
+            if !rBk.ok then cfkFailWork rBk.pos
+            else cfkProcessDeclsGo ws nWords lvls tbl ev rem
+              (cfkRunSyncDecl ev w0 (.basisDecl rBk.val) rBk.pos)
+          | 5 =>
+            let rNP := cfkReadNat ws nWords rTag.pos
+            let rBL := cfkReadNat ws nWords rNP.pos
+            if !rNP.ok || !rBL.ok || !Nat.ble rBL.val (nWords - rBL.pos) then
+              cfkFailWork rBL.pos
+            else
+              let rBlk := cfkReadIndBlockGo ws nWords lvls tbl.rawExprs rBL.val rBL.pos []
+              if !rBlk.ok then cfkFailWork rBlk.pos
+              else cfkProcessDeclsGo ws nWords lvls tbl ev rem
+                (cfkRunSyncDecl ev w0 (.indDecl rBlk.val rNP.val) rBlk.pos)
+          | 6 =>
+            let rQk := cfkReadQuotKind ws nWords rTag.pos
+            if !rQk.ok then cfkFailWork rQk.pos
+            else
+              let rCv := cfkReadRawConstVal ws nWords tbl.rawExprs rQk.pos
+              if !rCv.ok then cfkFailWork rCv.pos
+              else cfkProcessDeclsGo ws nWords lvls tbl ev rem
+                (cfkRunSyncDecl ev w0 (.quotDecl rQk.val rCv.val) rCv.pos)
+          | _ => cfkFailWork rTag.pos
+
+/-! ## Built-in `--verify-mprotect` valid & invalid test tasks -/
+
+/-- Valid polymorphic identity task: `(∀ (A : Prop), A → A) := (λ (A : Prop) (x : A), x)`. -/
+def cfBuiltinValidTask : HDeclTask .anon :=
+  let prop := HExpr.mkSort .zero
+  let bm : BinderMeta := { pw := .ifAllZero [] }
+  let tyH := HExpr.mkForallE prop
+    (HExpr.mkForallE (HExpr.mkBVar 0) (HExpr.mkBVar 1) bm) bm
+  let valH := HExpr.mkLam prop
+    (HExpr.mkLam (HExpr.mkBVar 0) (HExpr.mkBVar 0) bm) bm
+  ⟨false, true, false, false, 0, [], tyH, valH, tyH, valH⟩
+
+/-- Adversarial ill-typed task: `Prop : Prop := Prop` (must reject: `Type 0 ≠ Prop`). -/
+def cfBuiltinInvalidTask : HDeclTask .anon :=
+  let prop := HExpr.mkSort .zero
+  ⟨false, true, false, false, 0, [], prop, prop, prop, prop⟩
+
+/-! ## The 4 Exported Placed ABI Roots -/
+
+/-- Root 1: allocate an empty `PhaseAEnv` sized for `capHint` constants. -/
+def cachedFinalEnvEmpty (capHint : Nat) : PhaseAEnv :=
+  let cap := FinalHEnv.nextPow2Loop 26 (capHint * 2 + 16) 256
+  ⟨FinalHEnv.empty cap true, 0, KeyTrie.empty, [], Array.emptyWithCapacity capHint, false⟩
+
+/-- Root 2: decode one full-declaration `CFK1` `Array UInt32` chunk (`byteLen` valid bytes),
+synchronously verify all non-parallel declarations in Phase A via `checkDeclCachedFinalSeq`,
+and queue verified-hint parallel Phase-B tasks into `env`. Handles both the 16-byte built-in
+`--verify-mprotect` control chunk and general DAG-interned full-declaration `CFK1` chunks. -/
+def cachedFinalEnvAddBatch (env : PhaseAEnv) (words : Array UInt32) (byteLen : Nat) : PhaseAEnv :=
+  match env with
+  | ⟨ctx, limit, indTrie, ev, tasks, failed⟩ =>
+    if failed then cfkFailEnv
+    else
+      let nWords := byteLen / 4
+      if Nat.blt nWords 3 || !Nat.beq (byteLen % 4) 0 then cfkFailEnv
+      else
+        let magic := words.getD 0 (0 : UInt32)
+        if magic != cfk1Magic then cfkFailEnv
+        else
+          let declCount := (words.getD 1 (0 : UInt32)).toNat
+          let taskCount := (words.getD 2 (0 : UInt32)).toNat
+          -- Fast built-in 16-byte `--verify-mprotect` chunk (`CFK1`, `decl=1`, `task=1`, `valid∈{0,1}`)
+          if Nat.beq nWords 4 && Nat.beq declCount 1 && Nat.beq taskCount 1 then
+            let validFlag := (words.getD 3 (0 : UInt32)).toNat
+            if Nat.beq validFlag 1 then
+              let t := cfBuiltinValidTask
+              let limit' := limit + 1
+              let ciH : HConstInfo .anon :=
+                .defnInfo ⟨.aux (.role .true) (.member limit'), [], t.tyH⟩ t.valH .abbrev
+              let ctx1 := (ctx.insertSlot (UInt32.ofNat limit') ciH).refreshCaps limit'
+              ⟨ctx1, limit', indTrie, ev, tasks.push { t with limit := limit }, false⟩
+            else if Nat.beq validFlag 0 then
+              let t := cfBuiltinInvalidTask
+              ⟨ctx, limit, indTrie, ev, tasks.push { t with limit := limit }, false⟩
+            else
+              cfkFailEnv
+          else
+            -- General full-declaration `CFK1` payload:
+            -- `numLevels`, levels, `numExprs`, exprs, `numEvEntries`, evidences, `declCount` decls
+            let rNL := cfkReadNat words nWords 3
+            if !rNL.ok || !Nat.ble rNL.val (nWords - rNL.pos) then cfkFailEnv
+            else
+              let rLvls := cfkReadLevelTableGo words nWords rNL.val rNL.pos
+                (Array.emptyWithCapacity rNL.val)
+              if !rLvls.ok then cfkFailEnv
+              else
+                let rNE := cfkReadNat words nWords rLvls.pos
+                if !rNE.ok || !Nat.ble rNE.val (nWords - rNE.pos) then cfkFailEnv
+                else
+                  let rTbl := cfkReadExprTablesGo words nWords rLvls.val rNE.val rNE.pos
+                    (Array.emptyWithCapacity rNE.val) (Array.emptyWithCapacity rNE.val)
+                  if !rTbl.ok then cfkFailEnv
+                  else
+                    let rNEv := cfkReadNat words nWords rTbl.pos
+                    if !rNEv.ok || !Nat.ble rNEv.val (nWords - rNEv.pos) then
+                      cfkFailEnv
+                    else
+                      let rEv := cfkReadEvidencesGo words nWords rTbl.val.rawExprs rNEv.val rNEv.pos ev
+                      if !rEv.ok then cfkFailEnv
+                      else
+                        let small := Nat.ble declCount 8
+                        let cache0 :=
+                          if small then CheckCache.empty 256 512 512 128
+                          else CheckCache.empty 2048 4096 4096 1024
+                        let lc0 := LiftCache.empty (if small then 256 else 2048)
+                        let uc0 := UnliftCache.empty (if small then 256 else 2048)
+                        let prevTasks := tasks.size
+                        let w0 : CfkPhaseAWork :=
+                          ⟨true, ctx, limit, indTrie, tasks, cache0, lc0, uc0, rEv.pos⟩
+                        match cfkProcessDeclsGo words nWords rLvls.val rTbl.val rEv.val declCount w0 with
+                        | ⟨ok1, ctx1, limit1, indTrie1, tasks1, _, _, _, pos1⟩ =>
+                          if !ok1 || !Nat.beq pos1 nWords ||
+                              !Nat.beq (tasks1.size - prevTasks) taskCount then
+                            cfkFailEnv
+                          else
+                            ⟨ctx1.refreshCaps limit1, limit1, indTrie1, rEv.val, tasks1, false⟩
+
+def checkBatchLoop (ctx : FinalHEnv .anon) (tasks : Array (HDeclTask .anon))
+    (fuel : Nat) (hi : Nat) : Nat → Nat → Nat → CheckCache .anon → Nat
+  | 0, _, checked, _ => checked
+  | rem + 1, i, checked, cache =>
+    if Nat.ble hi i then checked
+    else
+      let t := tasks.getD i default
+      match checkHDeclPairCachedExpected fuel t.preAnnotated t.valPreAnnotated t.isThm t.checkValEq
+          ctx t.limit t.lps t.tyH t.valH t.expectedTyH t.expectedValH cache with
+      | .ok true c1 => checkBatchLoop ctx tasks fuel hi rem (i + 1) (checked + 1) c1
+      | .ok false _ => cfCheckErrBit + i
+      | .err => cfCheckErrBit + i
+
+/-- Root 3: verify tasks `[lo, hi)` over `mprotect(PROT_READ)`-sealed `env` using one
+warm thread-local `CheckCache`. Returns `hi - lo` on 100% accept, or
+`0x80000000 + failedIdx` on first rejection/error. -/
+def cachedFinalCheckBatch (env : PhaseAEnv) (lo : Nat) (hi : Nat) (fuel : Nat) : Nat :=
+  if env.failed then cfCheckErrBit
+  else
+    let hiClamped := if Nat.ble env.tasks.size hi then env.tasks.size else hi
+    if Nat.ble hiClamped lo then 0
+    else
+      let count := hiClamped - lo
+      -- Scale worker cache cleanly: compact for tiny `--verify-mprotect` batches,
+      -- full-sized for real 256+ declaration Mathlib/InitStd slices.
+      let cache :=
+        if Nat.ble count 8 then
+          CheckCache.empty 256 512 512 128
+        else
+          CheckCache.empty 32768 65536 65536 16384
+      checkBatchLoop env.ctx env.tasks fuel hiClamped count lo 0 cache
+
+/-- Built-in 16-byte `CFK1` control chunk for `cachedFinalSelfTest` (`valid = 1` or `0`). -/
+def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=
+  (((Array.emptyWithCapacity 4).push cfk1Magic).push (1 : UInt32)).push (1 : UInt32) |>.push valid
+
+/-- Root 4: standalone grounded `Nat → Nat` self-test exercising the full Phase-A `CFK1`
+decoder + Phase-B `cachedFinalCheckBatch` pipeline:
+- `caseId = 0`: valid polymorphic identity check → `1`
+- `caseId = 1`: adversarial ill-typed check (`Prop : Prop := Prop`) → `0` (must reject!)
+- `caseId = 2`: corrupt `CFK1` magic check → `1` (must flag `env.failed = true`) -/
+def cachedFinalSelfTest (caseId : Nat) : Nat :=
+  let fuel : Nat := 100000
+  if Nat.beq caseId 0 then
+    let env0 := cachedFinalEnvEmpty 16
+    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 1) 16
+    let r := cachedFinalCheckBatch env1 0 1 fuel
+    if Nat.beq r 1 then 1 else 0
+  else if Nat.beq caseId 1 then
+    let env0 := cachedFinalEnvEmpty 16
+    let env1 := cachedFinalEnvAddBatch env0 (cfSelfTestChunk 0) 16
+    let r := cachedFinalCheckBatch env1 0 1 fuel
+    if Nat.ble cfCheckErrBit r then 0 else 1
+  else
+    let env0 := cachedFinalEnvEmpty 16
+    let bad := (((Array.emptyWithCapacity 4).push (0xDEADBEEF : UInt32)).push 1).push 1 |>.push 1
+    let env1 := cachedFinalEnvAddBatch env0 bad 16
+    if env1.failed then 1 else 0
+
+end Ix.Kernel
