@@ -1191,4 +1191,90 @@ def separateRootGroups (B0 : Anf.Pipeline.Budgets) (tr : Anf.Pipeline.Trace) (nU
       steps := steps.push .prune; stages := stages.push ("prune", P)
   return { tr with cert := { tr.cert with steps := steps.toList }, stages := stages.toList, fires }
 
+/-- `separateRootGroups` for a trace whose middle end ends in closure conversion
+(`cert.post = some pc` with the producer's post-P8 program `postOut = some Q`), where
+`separateRootGroups` itself does nothing: helpers shared between the program roots
+(`Q.roots.take nUser`) and the library roots (`Q.roots.drop nUser`) are separated on the
+post-P8 program, where defunctionalization has turned dictionary and closure arguments into
+direct calls. Each round inlines the smallest shared non-recursive helper into the callers of
+one side (the side with fewer callers first), shrinks, and prunes, appending standard
+`PostStep.inline` / `PostStep.shrink` / `PostStep.prune` steps to `pc` (replayed by
+`Anf.Pipeline.runPost`). Untrusted: `tr` comes back unchanged unless the extended certificate
+passes `checkPostCert` and its program is first-order and within `checkGlobalNodes`. -/
+def separateRootGroupsPost (B0 : Anf.Pipeline.Budgets) (tr : Anf.Pipeline.Trace) (nUser : Nat)
+    (backCap : Nat := Anf.maxBackWork) : Anf.Pipeline.Trace := Id.run do
+  let some pc := tr.cert.post | return tr
+  let some Q0 := tr.postOut | return tr
+  if nUser == 0 || nUser ≥ Q0.roots.length then return tr
+  let p := pc.shrink
+  let shrinkB : Anf.Shrink.Budgets := { B0.shrink with params := p }
+  let noInline := Anf.Inline.expandNoInline B0.inline Q0
+  let inlineB : Anf.Inline.Budgets := { B0.inline with noInline }
+  let mut Q := Q0
+  let mut steps := pc.steps.toArray
+  let mut anyChange := false
+  for _ in [0:16] do
+    if steps.size + 3 > Anf.Pipeline.maxPostSteps then break
+    let userReach := reachFrom Q (Q.roots.take nUser)
+    let libReach := reachFrom Q (Q.roots.drop nUser)
+    let recs := Anf.Inline.recursive Q
+    let sharedCands : List (Anf.GlobalId × Nat) :=
+      Q.globalList.filterMap fun (g, gd) =>
+        if userReach.contains g && libReach.contains g && !recs.contains g &&
+            !Q.roots.contains g && !Anf.Walk.isDispatchKey gd.key &&
+            !Anf.Inline.isNoInlineKey noInline gd.key &&
+            !Anf.Inline.hasDirectWrittenContract gd && gd.body.nodesLe 1024 then
+          some (g, gd.body.nodesUpTo 1025)
+        else none
+    if sharedCands.isEmpty then break
+    let ordered := (sharedCands.toArray.qsort fun a b =>
+      if a.2 != b.2 then a.2 < b.2 else a.1 < b.1).toList
+    let mkRound (pickCaller : Anf.GlobalId → Bool) (g : Anf.GlobalId) : Anf.Inline.Round :=
+      match Q.global? g with
+      | none => []
+      | some gdG =>
+        Q.globalList.filterMap fun (f, gd) =>
+          if pickCaller f && f != g && !Anf.Walk.isDispatchKey gd.key &&
+              gd.body.sites.contains g && Anf.Inline.inlineAllowedFor inlineB gd.key gdG.key then
+            some (f, [g])
+          else none
+    let tryRound (r : Anf.Inline.Round) : Option Anf.Program :=
+      if r.isEmpty || !Anf.Inline.checkCert r then none
+      else (Anf.Pipeline.PostStep.run p (.inline r) Q backCap).toOption
+    let mut picked : Option (Anf.Inline.Round × Anf.Program) := none
+    for (g, _) in ordered do
+      let rLib := mkRound (fun f => libReach.contains f && !userReach.contains f) g
+      let rUser := mkRound (fun f => userReach.contains f && !libReach.contains f) g
+      let (r1, r2) := if rLib.length ≤ rUser.length then (rLib, rUser) else (rUser, rLib)
+      match tryRound r1 with
+      | some Q3 => picked := some (r1, Q3)
+      | none =>
+        match tryRound r2 with
+        | some Q3 => picked := some (r2, Q3)
+        | none => pure ()
+      if picked.isSome then break
+    let some (r, Q3) := picked | break
+    anyChange := true
+    steps := steps.push (.inline r)
+    Q := Q3
+    match produceShrinkAll shrinkB Q with
+    | .ok (c, _) =>
+      if c.any (· > 0) && c.length ≤ Q.size && Anf.Shrink.checkCert c then
+        match Anf.Pipeline.PostStep.run p (.shrink c) Q backCap with
+        | .ok Q' =>
+          Q := Q'
+          steps := steps.push (.shrink c)
+        | .error _ => pure ()
+    | .error _ => pure ()
+    let Qp := Anf.Prune.run Q
+    if Qp.size < Q.size then
+      Q := Qp
+      steps := steps.push .prune
+  if !anyChange then return tr
+  let pc' : Anf.Pipeline.PostCert := { pc with steps := steps.toList }
+  if !Anf.Pipeline.checkPostCert pc' || !Anf.firstOrder Q then return tr
+  match Anf.Pipeline.checkGlobalNodes Q backCap with
+  | .ok Q' => return { tr with cert := { tr.cert with post := some pc' }, postOut := some Q' }
+  | .error _ => return tr
+
 end IxCC.Anf.DictSpec

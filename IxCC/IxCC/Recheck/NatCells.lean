@@ -67,14 +67,27 @@ def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
     lowered.runtime.program.funcs[f]?.map fun fn => fn.params.map fun _ => .word
   else lowered.reps f
 
+/-- The cap on the middle end's back-end work (`Anf.backWork`) for the cells route
+(`--nat-cells`). The cells producers (`cellsFront`, `RcReplay.cellsBytesFront`) and the cells
+replay (`RcReplay.runCellsFront`) both run the middle end at this cap. The route compiles the
+program with the `Nat` library's entries as extra roots, and the producer has to keep the two
+apart (`Cfg.Rc.NatCells.librarySharing`), which needs more room than the other routes'
+`Anf.maxBackWork`. The cap only changes which programs the route accepts, because the
+end-to-end theorems hold at every cap (`Recheck.anfOf_refines_coveredAt`). -/
+def cellsMaxBackWork : Nat := 1 <<< 29
+
+/-- The cells route's configuration for `inp`: `Config.forInput` at `cellsMaxBackWork`. -/
+def cellsConfig (cfg : Config) (inp : Recheck.Input) : Config :=
+  { cfg.forInput inp with maxBackWork := cellsMaxBackWork }
+
 /-- The front of the cells route: the `Nat` library joined to `inp` (`NatLib.prepare`), the
-configuration for that input, and its `Fir` (`RcReplay.produceFir` with native arrays), refused
-(`NatLib.repChecked`) when the built table binds a representation primitive without its
-equations. -/
+configuration for that input (`cellsConfig`), and its `Fir` (`RcReplay.produceFir` with native
+arrays), refused (`NatLib.repChecked`) when the built table binds a representation primitive
+without its equations. -/
 def cellsFront (cfg : Config) (inp : Recheck.Input) :
     Except Err (NatLib.Prepared × Config × RcReplay.ProducedFir) := do
   let lib ← NatLib.prepare inp
-  let cfg := cfg.forInput lib.input
+  let cfg := cellsConfig cfg lib.input
   let front ← RcReplay.produceFir cfg lib.input (nativeArrays := true) (splitUserRoots? := some lib.nUser)
   NatLib.repChecked lib.input lib.entries front.src
   pure (lib, cfg, front)

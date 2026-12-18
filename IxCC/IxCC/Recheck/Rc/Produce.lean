@@ -258,7 +258,9 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
   let finishTrace (trace0 : Anf.Pipeline.Trace) :
       Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) := do
     let trace := match splitUserRoots? with
-      | some nUser => Anf.DictSpec.separateRootGroups budgets trace0 nUser cap
+      | some nUser =>
+        Anf.DictSpec.separateRootGroupsPost budgets
+          (Anf.DictSpec.separateRootGroups budgets trace0 nUser cap) nUser cap
       | none => trace0
     let (anf, stages) ← Recheck.produceClosures src trace cap
     pure (trace, anf, stages)

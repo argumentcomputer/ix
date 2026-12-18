@@ -172,7 +172,7 @@ def runCellsFront (cfg : Config) (P : Src.Program) (c : CellsCert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err CellsFront := do
   let (src, checked) ← Recheck.front cfg P c.base
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let anf ← Recheck.anfOf c.base src lam
+  let anf ← Recheck.anfOf c.base src lam Recheck.NatCells.cellsMaxBackWork
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
   let optFir := Own.Plain.FirOpt.runRaw cfg.copyGate rawFir
   let boxedFir := Cfg.Rc.NatCells.Box.run optFir
