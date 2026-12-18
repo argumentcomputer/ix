@@ -27,6 +27,12 @@ namespace Ix.Cert.MultiStark.OuterCompiled
 open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 open Ix.Cert.MultiStark.Ep1Claim
 
+export Ix.Cert.MultiStark.Ep1Claim
+  (ep1Tiling2Hop1VkDigest ep1Tiling2Hop2VkDigest ep1Tiling2Hop3VkDigest
+   ep1Tiling2Chunk0Channel ep1Tiling2Chunk1Channel ep1Tiling2IntermediateSpec
+   ep1Tiling2HopPins ep1Tiling2TerminalSpec ep1Tiling2OuterClaims?
+   ep1Tiling2OuterClaims ep1Tiling2OuterClaims32 ep1Tiling2OuterClaims_spec)
+
 /-! ## Section 1: Transparent Claim-Pinning 4-Hop Entry Points (IxCC-Compilable) -/
 
 /-- **Claim- and key-pinning compiled Endpoint 1 transparent `"compact-lb5"` verifier for 4-hop

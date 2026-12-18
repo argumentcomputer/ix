@@ -64,6 +64,12 @@ def pinnedAggrCEntry : Nat := 0
 (`Ix.Cert.ProgramBridge.recursionEntryIndex`). -/
 def pinnedRecursionEntry : Nat := 0
 
+/-- Alias for `pinnedRecursionEntry` (0) used by EP1 wire/extraction bridges. -/
+abbrev ep1RecursionEntryIndex : Nat := pinnedRecursionEntry
+
+/-- Canonical 32-byte little-endian serialization of a CertiFRI `Digest`. -/
+abbrev digestBytes (d : Digest) : ByteArray := d.toBytes
+
 /-- Pinned 32-byte plain BLAKE3 digest of hop 1 (`hop_pins[0].vk_digest` in
 `tools/ep1-tiling2/outer-meta.json`: wide segmented `CompressWrap::verify_root`, 562,219 bytes).
 Hex: `836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1`. -/
@@ -84,6 +90,13 @@ Hex: `7e092b272b9838cdccd149047859534b0b76714d570d735ee8b4b0f7e57787fe`. -/
 def pinnedTiling2Hop3VkDigest : Digest :=
   ⟨0x272b097e, 0xcd38982b, 0x0449d1cc, 0x4b535978,
    0x4d71760b, 0x5e730d57, 0xf7b0b4e8, 0xfe8777e5⟩
+
+/-- Compatibility aliases for 4-hop `lean-tiling2-v1` hop VK digests and channel constants. -/
+abbrev ep1Tiling2Hop1VkDigest : Digest := pinnedTiling2Hop1VkDigest
+abbrev ep1Tiling2Hop2VkDigest : Digest := pinnedTiling2Hop2VkDigest
+abbrev ep1Tiling2Hop3VkDigest : Digest := pinnedTiling2Hop3VkDigest
+def ep1Tiling2Chunk0Channel : Nat := 17179869185
+def ep1Tiling2Chunk1Channel : Nat := 34359738369
 
 #guard pinnedIxvmCVkDigest.toHex == "3b62190a4a5914f7f7228944d1b03f15d00931c3e294998c7f5cf382bcc74569"
 #guard pinnedAggrCVkDigest.toHex == "6dde85318eba354ee11eb3d3937b70329fca650d681441ed9eec345f56478953"
@@ -137,6 +150,9 @@ def ep1Tiling2ChunkedSpec : Tiling2ClaimSpec where
   requestTemplate := #[
     #[17179869185, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     #[34359738369, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+
+/-- Compatibility alias for `ep1Tiling2ChunkedSpec`. -/
+abbrev ep1Tiling2IntermediateSpec : Tiling2ClaimSpec := ep1Tiling2ChunkedSpec
 
 /-- The three predecessor hop pins of `tools/ep1-tiling2/outer-meta.json`. -/
 def ep1Tiling2HopPins : List OuterHopPin :=
@@ -746,6 +762,90 @@ theorem ep1Tiling2OuterClaims32_eq (claimBytes : ByteArray) :
   unfold ep1Tiling2OuterClaims
   rw [ep1Tiling2OuterClaims?_eq_some]
   simp only [Option.getD_some]
+
+/-- `digestBytes d` is always exactly 32 bytes. -/
+theorem digestBytes_size (d : Digest) : (digestBytes d).size = 32 := by
+  change (d.toBytes).data.toList.length = 32
+  rw [digest_toBytes_toList]; rfl
+
+/-- The pinned `ixvm-c` verifying-key digest serializes to exactly 32 bytes. -/
+theorem pinnedIxvmCVkDigest_size : pinnedIxvmCVkDigest.toBytes.size = 32 :=
+  digestBytes_size pinnedIxvmCVkDigest
+
+/-- The pinned `aggregation-c` verifying-key digest serializes to exactly 32 bytes. -/
+theorem pinnedAggrCVkDigest_size : pinnedAggrCVkDigest.toBytes.size = 32 :=
+  digestBytes_size pinnedAggrCVkDigest
+
+/-- The pinned `ixvm-c` and `aggregation-c` verifying-key digests are distinct. -/
+theorem pinnedIxvmCVkDigest_ne_pinnedAggrCVkDigest :
+    pinnedIxvmCVkDigest ≠ pinnedAggrCVkDigest := by
+  decide
+
+/-- `u64leBytes n` is always exactly 8 bytes. -/
+theorem u64leBytes_size (n : Nat) : (u64leBytes n).size = 8 := by
+  change (u64leBytes n).data.toList.length = 8
+  simp [u64leBytes]
+
+/-- `ep1Allowed` is always exactly 80 bytes. -/
+theorem ep1Allowed_size : ep1Allowed.size = 80 := by
+  unfold ep1Allowed ep1AllowedOf
+  simp only [ByteArray.size_append, digestBytes_size, u64leBytes_size]
+
+private theorem foldl_append_u64le_size (init : ByteArray) (ws : List Nat) :
+    (ws.foldl (fun acc w => acc ++ u64leBytes w) init).size = init.size + 8 * ws.length := by
+  induction ws generalizing init with
+  | nil => simp
+  | cons w ws ih =>
+    rw [List.foldl_cons, ih, ByteArray.size_append, u64leBytes_size, List.length_cons]
+    omega
+
+/-- `ep1StatementWith` always emits exactly `160` bytes (`20` little-endian `u64` words). -/
+theorem ep1StatementWith_size (h : ByteArray → ByteArray) (allowed : ByteArray) (aggrIdx : Nat)
+    (claimBytes : ByteArray) :
+    (ep1StatementWith h allowed aggrIdx claimBytes).size = 160 := by
+  unfold ep1StatementWith
+  rw [serializeSingleClaimWords_eq_foldl, foldl_append_u64le_size,
+    ByteArray.size_append, u64leBytes_size, u64leBytes_size]
+  have hlen : ([1, aggrIdx] ++ digestWords (h allowed) ++ digestWords (h claimBytes)).length = 18 := by
+    simp [digestWords]
+  rw [hlen]
+
+/-- `ep1Statement` always emits exactly `160` bytes. -/
+theorem ep1Statement_size (claimBytes : ByteArray) : (ep1Statement claimBytes).size = 160 :=
+  ep1StatementWith_size CertiFri.P3.blake3 ep1Allowed pinnedAggrCEntry claimBytes
+
+/-- `ep1OuterClaims` always emits exactly `160` bytes. -/
+theorem ep1OuterClaims_size (claimBytes : ByteArray) : (ep1OuterClaims claimBytes).size = 160 := by
+  unfold ep1OuterClaims
+  rw [serializeSingleClaimWords_eq_foldl, foldl_append_u64le_size,
+    ByteArray.size_append, u64leBytes_size, u64leBytes_size]
+  have hlen : ([1, pinnedRecursionEntry] ++ digestWords pinnedAggrCVkDigest.toBytes ++
+      digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes))).length = 18 := by
+    simp [digestWords]
+  rw [hlen]
+
+/-- Existential unpacking of `ep1Tiling2OuterClaims` into `tiling2ExpectedArgs` and
+`tiling2EncodeClaims`. -/
+theorem ep1Tiling2OuterClaims_spec (claimBytes : ByteArray) :
+    ∃ args rows,
+      tiling2ExpectedArgs true ep1Tiling2HopPins
+        (digestBytes pinnedAggrCVkDigest)
+        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = some args ∧
+      tiling2EncodeClaims ep1Tiling2TerminalSpec args = some rows ∧
+      ep1Tiling2OuterClaims claimBytes = serializeMultiClaimWords rows := by
+  have h := ep1Tiling2OuterClaims?_eq_some claimBytes
+  rw [ep1Tiling2OuterClaims32_eq] at h
+  change Option.bind
+      (tiling2ExpectedArgs true ep1Tiling2HopPins (digestBytes pinnedAggrCVkDigest)
+        (CertiFri.P3.blake3 (ep1Statement claimBytes)))
+      (fun args => Option.bind (tiling2EncodeClaims ep1Tiling2TerminalSpec args)
+        (fun rows => some (serializeMultiClaimWords rows))) =
+      some (ep1Tiling2OuterClaims claimBytes) at h
+  rw [Option.bind_eq_some_iff] at h
+  obtain ⟨args, hargs, h2⟩ := h
+  rw [Option.bind_eq_some_iff] at h2
+  obtain ⟨rows, henc, h3⟩ := h2
+  exact ⟨args, rows, hargs, henc, (Option.some.inj h3).symm⟩
 
 end Proofs
 

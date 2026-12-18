@@ -289,6 +289,26 @@ theorem verifyEp1ClaimCompactPinned_sound_bits_124_ep1
   exact ⟨vkBytes, claimBytes, compactBytes, hdec, hpure, hdig, hacc, rfl,
     fun _ hk => (verifyEp1ClaimCompactPinned_sound_bits_124 h hdec hk).2⟩
 
+/-- Compatibility alias for `verifyEp1ClaimBalancedPinned_frame_accepts`. -/
+theorem verifyEp1ClaimBalancedPinned_frame_accepts_pure {bs : ByteArray}
+    (h : verifyEp1ClaimBalancedPinned bs = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      Blake3.Pure.hash vkBytes = pinnedBalancedVkHash ∧
+      Blake3.hash vkBytes = pinnedBalancedVkDigest ∧
+      outerAcceptsStrict false "balanced" vkBytes (ep1OuterClaims claimBytes) compactBytes = true :=
+  verifyEp1ClaimBalancedPinned_frame_accepts h
+
+/-- Compatibility alias for `verifyEp1ClaimCompactPinned_frame_accepts`. -/
+theorem verifyEp1ClaimCompactPinned_frame_accepts_pure {bs : ByteArray}
+    (h : verifyEp1ClaimCompactPinned bs = true) :
+    ∃ vkBytes claimBytes compactBytes,
+      decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
+      Blake3.Pure.hash vkBytes = pinnedCompactVkHash ∧
+      Blake3.hash vkBytes = pinnedCompactVkDigest ∧
+      outerAcceptsStrict false "compact" vkBytes (ep1OuterClaims claimBytes) compactBytes = true :=
+  verifyEp1ClaimCompactPinned_frame_accepts h
+
 /-! ## Axiom Guards -/
 
 /-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_rejects_wrong_vk_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -1,3 +1,4 @@
+import Ix.Aggr.TreeOrder
 import Ix.Cert.Aggr.ConditionalShard
 import Ix.Cert.Aggr.Shapes
 import Ix.Cert.Aggr.HashAcyclicity
@@ -781,6 +782,64 @@ theorem aggregated_root_evalMode2Partial_sound
   exact ⟨aggregated_root_conditional_sound_treeOrder hCond hRootAsms hLeafStep t,
     acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t⟩
 
+/-- **Leaf-Acyclic Unlinked `CheckEnv` Root Soundness (`aggregated_root_checkEnv_sound_of_leafAcyclic`):**
+Replaces the global `WellFounded (fun y x => sem.Dep x y)` hypothesis of
+`aggregated_root_checkEnv_sound` with leaf-local acyclicity on single leaves (`hLeafWf`) and
+range-root batches (`hBatchWf`), backed by `Aggr.aggrDerivation19_checkEnv_sound_deterministic`
+(in `Ix.Aggr.TreeOrder`, without importing `Ix.Cert.Aggr.IxVMAConditionalShardBridge`). For any
+accepted 19-shape aggregation tree whose root is an assumption-free, eval-free, unlinked,
+binding-discharged `CheckEnv` (`validator ∈ {3, 5}`, `A = ∅`, `EvalA = ∅`, `Linked = ∅`,
+explicit axioms `Ax`):
+1. every subject `x ∈ S` satisfies `Valid mode.bindingOf Ax x`, and
+2. zero Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`). -/
+theorem aggregated_root_checkEnv_sound_of_leafAcyclic
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → Address → Prop}
+    (hLeafWf : ∀ mode S A Ax EvalA, LeafValid19 sem mode S A Ax EvalA →
+      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
+    (hBatchWf : ∀ batchId mode S A Ax EvalA, batchClaim batchId mode S A Ax EvalA →
+      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
+    {mode : ValidatorMode Address} {S Ax : Address → Prop}
+    (hDis : mode.isBindingDischarged = true)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → Valid mode.bindingOf Ax x) ∧
+    t.dynamicLinkDischarges = 0 := by
+  have hUnl : mode.isLinked = false := by
+    cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.isLinked] at hDis ⊢
+  exact ⟨aggrDerivation19_checkEnv_sound_deterministic hLeafWf hBatchWf hStep hDis
+      (acceptedAggrTree_refines_derivation19 t),
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t⟩
+
+/-- **Leaf-Acyclic Mode 3a Linked `CheckEnv` Root Soundness (`aggregated_root_linked_checkEnv_sound_of_leafAcyclic`):**
+Replaces the global `WellFounded (fun y x => sem.Dep x y)` hypothesis of
+`aggregated_root_linked_checkEnv_sound` with leaf-local acyclicity (`hLeafWf`, `hBatchWf`),
+backed by `Aggr.aggrDerivation19_linked_checkEnv_sound_deterministic` (in `Ix.Aggr.TreeOrder`,
+without importing `Ix.Cert.Aggr.IxVMAConditionalShardBridge`). For an accepted 19-shape aggregation
+tree closing to validator `12` (`.linked b`) with `A = ∅`, `EvalA = ∅`, explicit axioms `Ax`, and
+explicit `Linked` circuit set, every subject `x ∈ S` satisfies `Valid b Ax Linked x`. -/
+theorem aggregated_root_linked_checkEnv_sound_of_leafAcyclic
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → (LinkedCircuitEntry → Prop) → Address → Prop}
+    (hLeafWf : ∀ mode S A Ax EvalA, LeafValid19 sem mode S A Ax EvalA →
+      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
+    (hBatchWf : ∀ batchId mode S A Ax EvalA, batchClaim batchId mode S A Ax EvalA →
+      WellFounded (fun y x => S x ∧ S y ∧ ¬ A y ∧ sem.Dep x y))
+    (hStep : ∀ b Ax Linked x, sem.Checked b Ax (fun _ => False) Linked x →
+      (∀ y, sem.Dep x y → Valid b Ax Linked y) → Valid b Ax Linked x)
+    {b : Address} {S Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked)) :
+    ∀ x, S x → Valid b Ax Linked x :=
+  aggrDerivation19_linked_checkEnv_sound_deterministic hLeafWf hBatchWf hStep
+    (acceptedAggrTree_refines_derivation19 t)
+
 /-! ## 5. Mechanical `#guard_msgs` Axiom Fences -/
 
 /-- info: 'Ix.Cert.Aggr.aggregated_root_conditional_meaning' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -826,5 +885,13 @@ theorem aggregated_root_evalMode2Partial_sound
 /-- info: 'Ix.Cert.Aggr.aggregated_root_evalMode2Partial_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms aggregated_root_evalMode2Partial_sound
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_checkEnv_sound_of_leafAcyclic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_checkEnv_sound_of_leafAcyclic
+
+/-- info: 'Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound_of_leafAcyclic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregated_root_linked_checkEnv_sound_of_leafAcyclic
 
 end Ix.Cert.Aggr
