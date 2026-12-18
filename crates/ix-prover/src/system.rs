@@ -62,7 +62,7 @@ pub(crate) type Prover = Backend<'static, 'static, Field>;
 struct ProgramInner {
   checked: Arc<CheckedProgram>,
   trace: TraceArtifact,
-  plan: Mutex<Option<Arc<Plan>>>,
+  plan: Arc<Mutex<Option<Arc<Plan>>>>,
   executor: Executor,
   deferred_checks: Option<usize>,
   identity: [u8; 32],
@@ -115,8 +115,6 @@ impl Program {
       checked.record_refs(|_| true, &aiur::trace::lookup_aliases(&trace));
     }
     let checked = Arc::new(checked);
-    let plan = Arc::new(TracePlan::new(Arc::clone(&checked), trace.clone())?);
-    PLANS.fetch_add(1, Ordering::Relaxed);
     let executor =
       if enforce { Executor::Interpreter } else { Executor::select(&checked)? };
     let final_trie_locator =
@@ -127,7 +125,7 @@ impl Program {
     Ok(Self(Arc::new(ProgramInner {
       checked,
       trace,
-      plan: Mutex::new(Some(plan)),
+      plan: Arc::new(Mutex::new(None)),
       executor,
       deferred_checks,
       identity,
@@ -187,11 +185,10 @@ impl Program {
         ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
       ));
     }
-    let plan = self.plan()?;
     Ok(Self(Arc::new(ProgramInner {
       checked: Arc::clone(&self.0.checked),
       trace: self.0.trace.clone(),
-      plan: Mutex::new(Some(plan)),
+      plan: Arc::clone(&self.0.plan),
       executor: self.0.executor,
       deferred_checks: self.0.deferred_checks,
       identity: self.0.identity,
@@ -237,11 +234,10 @@ impl Program {
       )?);
     let mut probe = aiur::hints::HintChannels::new();
     prepared_advice.register_into(&mut probe, None)?;
-    let plan = self.plan()?;
     Ok(Self(Arc::new(ProgramInner {
       checked: Arc::clone(&self.0.checked),
       trace: self.0.trace.clone(),
-      plan: Mutex::new(Some(plan)),
+      plan: Arc::clone(&self.0.plan),
       executor: self.0.executor,
       deferred_checks: self.0.deferred_checks,
       identity: self.0.identity,

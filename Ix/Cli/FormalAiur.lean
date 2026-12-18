@@ -152,6 +152,17 @@ def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver
     if !path.isEmpty then
       let _ ← AiurArtifact.admit name path expected; return path
   let cache ← artifactCacheDir
+  if !(p.hasFlag "dev-keys") then
+    let pinProgram := match target with
+      | .ixvm => FormalKeys.ixvmAProgram
+      | .verifier => "verifier"
+      | .aggregation => "aggregation"
+    if let some pin ← FormalKeys.pinned? pinProgram then
+      if expected.isNone || expected == some pin.identity then
+        let pinnedPath := cache / s!"{name}-{pin.identity}.{AiurArtifact.extension}"
+        if ← pinnedPath.pathExists then
+          let _ ← AiurArtifact.admit name pinnedPath.toString (some pin.identity)
+          return pinnedPath.toString
   if let some compiler ← FormalProver.compiler? then
     let identity := s!"ix-formal-compiler/{compiler.identity}".toUTF8
     let key := Address.blake3 ((Address.blake3 identity).hash ++ (compiler.digest target).toUTF8)
@@ -1773,12 +1784,20 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
     | throw (IO.userError "missing selected programs")
   let ixvmSelected := { ← Selected.load registry ixvmPath with compiledPin? := ixvmPin? }
   checkCompiledProvingIdentity p ixvmSelected
-  let ixvmKey ← (← ixvmSelected.system).key
-  let fixedAggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
-    (allowExternalOverride := (Ix.Cli.Options.parseAggrMode p).toOption == some (some .fixed))
+  let fixedAggrPath ← do
+    let cached? ← if !(p.hasFlag "dev-keys") then
+        if forceIxvmA then cachedPinnedIxvmAFixedAggrPath? p
+        else cachedPinnedFixedIxvmAggrPath? p
+      else pure none
+    match cached? with
+    | some path => pure path
+    | none =>
+      let ixvmKey ← (← ixvmSelected.system).key
+      fixedIxvmAggregationArtifactPath p ixvmKey
+        (allowExternalOverride := (Ix.Cli.Options.parseAggrMode p).toOption == some (some .fixed))
   let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
-    ("verifier", verifierPath, none, cuda),
+    ("verifier", verifierPath, none, false),
     ("aggregation", dynAggrPath, none, cuda),
     ("aggregation_fixed", fixedAggrPath, none, cuda)
   ]

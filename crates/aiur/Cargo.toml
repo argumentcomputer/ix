@@ -28,7 +28,7 @@ libc = { workspace = true }
 workspace = true
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [features]
 default = []

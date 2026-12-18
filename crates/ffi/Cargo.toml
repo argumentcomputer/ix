@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
-crate-type = ["lib", "staticlib"]
+crate-type = ["staticlib"]
 
 [dependencies]
 aggregate-controller = { workspace = true }
@@ -27,9 +27,21 @@ stark-key = { workspace = true }
 stark-shrinker = { workspace = true }
 stark-verifier = { path = "../stark-verifier" }
 tiny-keccak = { workspace = true }
-tracing = { workspace = true }
+tracing = { workspace = true, features = ["log"] }
 tracing-subscriber = { workspace = true }
 tracing-texray = { workspace = true }
+
+# Unify leaf-crate features activated by the optional `net` stack so switching
+# between `ix_rs` (`parallel`), `ix_rs_test` (`parallel,test-ffi`), and
+# `ix_rs_net` (`parallel,net`) reuses all already-compiled prover crates
+# instead of triggering an ~89-crate full recompile.
+memchr = "2"
+rand = "0.10"
+smallvec = { version = "1", features = ["const_generics", "const_new"] }
+thiserror = "2"
+typenum = { version = "1", features = ["const-generics"] }
+zerocopy = { version = "0.8", features = ["derive"] }
+zeroize = { version = "1", features = ["derive"] }
 
 # Iroh dependencies
 tokio = { version = "1.44.1", optional = true, features = ["rt-multi-thread", "time"] }
@@ -37,7 +49,10 @@ iroh = { version = "1.4", optional = true }
 n0-error = { version = "1", optional = true }
 getrandom = { version = "0.3", optional = true }
 bincode = { version = "2.0.1", optional = true }
-serde = { version = "1.0.219", features = ["derive"] }
+serde = { version = "1.0.219", features = ["derive", "rc"] }
+
+[build-dependencies]
+syn = { version = "2", features = ["fold"] }
 
 [features]
 default = []

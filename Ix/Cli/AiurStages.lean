@@ -2,8 +2,6 @@ import Cli
 import Lean
 import Ix.Cli.CompressCmd
 import Ix.Cli.Options
-import MultiStark.Export.WideExport
-import MultiStark.Export.TilingExport2
 
 /-!
 # Compression stages in one process
@@ -19,27 +17,28 @@ writing into the cache entry the request names. Rust never calls Lean.
 
 namespace Ix.Cli.AiurStages
 
-open Lean Elab Term in
-/-- The `depHash` of the Lake build trace of module `mod`, read while this
-file is compiled, or `""` when there is none (a build without Lake's traces).
-The hash covers the module's source, its transitive imports and the
-toolchain, so it identifies the exporter code linked into `ix`; this file
-is recompiled whenever it changes, since it imports the module. -/
-elab "lake_dep_hash% " mod:ident : term => do
-  let hash ← (do
-      let olean ← findOLean mod.getId
-      let trace ← IO.FS.readFile (olean.withExtension "trace")
-      let json ← IO.ofExcept (Json.parse trace)
-      IO.ofExcept (json.getObjValAs? String "depHash")
-    : IO String).toBaseIO
-  return mkStrLit (match hash with | .ok h => h | .error _ => "")
+private def exporterSpec : String → Option (String × String)
+  | "wide" => some ("MultiStark/.lake/build/bin/wide_export", "multiStark/wide_export")
+  | "tiling2" => some ("MultiStark/.lake/build/bin/tiling_export2", "multiStark/tiling_export2")
+  | _ => none
 
-/-- The exporters' identities for the export cache: the Lake trace hashes of
-the modules that hold them. An `ix` rebuild that leaves them unchanged keeps
-its cached exports. -/
-def exporterTrace : List (String × String) :=
-  [("wide", lake_dep_hash% MultiStark.Export.WideExport),
-   ("tiling2", lake_dep_hash% MultiStark.Export.TilingExport2)]
+private def ensureExporter (root : System.FilePath) (kind : String) : IO System.FilePath := do
+  let some (relPath, buildTarget) := exporterSpec kind
+    | throw (IO.userError s!"unknown exporter {kind}")
+  let binary := root / relPath
+  unless ← binary.pathExists do
+    Ix.Cli.FormalAiur.command "lake" #["-q", "build", buildTarget] root
+  return binary
+
+/-- The exporters' identities for the export cache: the BLAKE3 digests of the
+standalone exporter binaries (`multiStark/wide_export`, `multiStark/tiling_export2`). -/
+def exporterTrace (root : System.FilePath) : IO (List (String × String)) := do
+  let mut out : List (String × String) := []
+  for kind in ["wide", "tiling2"] do
+    let bin ← ensureExporter root kind
+    let bytes ← IO.FS.readBinFile bin
+    out := out ++ [(kind, toString (Address.blake3 bytes))]
+  return out
 
 private opaque StagesNonempty : NonemptyType
 /-- A Rust-owned compression run: the pinned manifest, the root and the
@@ -72,24 +71,29 @@ opaque Stages.completeExport (stages : @& Stages) (id : UInt64) (error : @& Stri
 @[extern "rs_stages_run"]
 opaque Stages.run (stages : @& Stages) : IO String
 
-/-- Runs the exporter `kind` on `dir/input.json`, writing `layout.json`,
+/-- Runs the standalone exporter `kind` (`multiStark/wide_export` or
+`multiStark/tiling_export2`) on `dir/input.json`, writing `layout.json`,
 `fixed.bin` (and `tables.bin`) beside it, with its diagnostics in
 `dir/export.log`. -/
-def runExport (kind : String) (dir : System.FilePath) : IO Unit := do
+def runExport (root : System.FilePath) (kind : String) (dir : System.FilePath) : IO Unit := do
   let file (name : String) := (dir / name).toString
-  let log ← IO.FS.Handle.mk (dir / "export.log") .write
-  let code ← IO.withStderr (IO.FS.Stream.ofHandle log) do
-    match kind with
-    | "wide" => Aiur.Tiling.WideExport.main [file "input.json", file "layout.json", file "fixed.bin"]
-    | "tiling2" =>
-        Aiur.Tiling.TilingExport2.main
-          [file "input.json", file "layout.json", file "fixed.bin", file "tables.bin"]
-    | other => throw (IO.userError s!"unknown exporter {other}")
-  unless code == 0 do
-    throw (IO.userError s!"{kind} export failed ({code}); see {dir / "export.log"}")
+  let binary ← ensureExporter root kind
+  let exportArgs := match kind with
+    | "wide" => #[file "input.json", file "layout.json", file "fixed.bin"]
+    | "tiling2" => #[file "input.json", file "layout.json", file "fixed.bin", file "tables.bin"]
+    | other => #[other]
+  let out ← IO.Process.output {
+    cmd := "lake"
+    args := #["env", binary.toString] ++ exportArgs
+    cwd := root
+    env := #[("LD_LIBRARY_PATH", none)]
+  }
+  IO.FS.writeFile (dir / "export.log") out.stderr
+  unless out.exitCode == 0 do
+    throw (IO.userError s!"{kind} export failed ({out.exitCode}); see {dir / "export.log"}")
 
 /-- Serves export requests until the run ends. -/
-partial def serve (stages : Stages) : IO Unit := do
+partial def serve (root : System.FilePath) (stages : Stages) : IO Unit := do
   let request ← stages.nextExport
   if request.isEmpty then return
   let [id, kind, dir] := request.splitOn "\t"
@@ -97,11 +101,11 @@ partial def serve (stages : Stages) : IO Unit := do
   let id := id.toNat!.toUInt64
   let _ ← IO.asTask (prio := .dedicated) do
     try
-      runExport kind dir
+      runExport root kind dir
       stages.completeExport id ""
     catch e =>
       stages.completeExport id (toString e)
-  serve stages
+  serve root stages
 
 /-- Notice printed to stderr before running Aiur compression stages: there is no
 bundled release L3 verifying key yet, so verification requires an independently
@@ -123,11 +127,13 @@ def runStages (manifest pin rootDir out : String)
     options := options ++ [("memory_gb", .num gb)]
   if let some cache := cache? then
     options := options ++ [("cache", .str cache)]
-  if exporterTrace.all (!·.2.isEmpty) then
+  let root ← Ix.Cli.FormalAiur.repoRoot
+  let trace ← exporterTrace root
+  if trace.all (!·.2.isEmpty) then
     options := options ++
-      [("exporter_trace", Lean.Json.mkObj (exporterTrace.map fun (k, h) => (k, .str h)))]
+      [("exporter_trace", Lean.Json.mkObj (trace.map fun (k, h) => (k, .str h)))]
   let stages ← Stages.open manifest pin (Lean.Json.mkObj options).compress
-  let server ← IO.asTask (prio := .dedicated) (serve stages)
+  let server ← IO.asTask (prio := .dedicated) (serve root stages)
   let result ← stages.run.toBaseIO
   match ← IO.wait server with
   | .error e => IO.eprintln s!"compress run-stages: export server: {e}"

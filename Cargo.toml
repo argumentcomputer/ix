@@ -4,6 +4,7 @@ members = [
   "crates/ix-prover",
   "crates/record-pool",
   "crates/aiur",
+  "crates/aiur-ffi",
   "crates/aiur-codegen",
   "crates/aiur-codegen-tests",
   "crates/aiur-tracegen",
@@ -25,6 +26,7 @@ default-members = [
   "crates/ix-prover",
   "crates/record-pool",
   "crates/aiur",
+  "crates/aiur-ffi",
   "crates/aiur-codegen",
   "crates/aiur-codegen-tests",
   "crates/aiur-tracegen",
@@ -46,10 +48,19 @@ panic = "abort"
 
 [profile.release]
 panic = "abort"
-# Cross-crate inlining across the ixon/ffi boundary — the hot
-# loops (blake3 digests, subterm sharing, serialization) span crates.
-# "thin" keeps build times tolerable vs "fat" for near-equal wins.
-lto = "thin"
+# Local ThinLTO only (`lto = false` = thin-local, no `.llvmbc` bitcode):
+# cross-crate ThinLTO on `ix-ffi`'s `staticlib` dead-strips `alloc`/`std`
+# symbols needed when linking alongside `Blake3.lean`'s `libblake3_rs.a`,
+# while `crate-type = ["lib", "staticlib"]` previously disabled cross-crate
+# LTO silently and bloated `libix_ffi_*.a` with ~250–320 MiB of dead bitcode.
+lto = false
+
+[profile.release-fast]
+# Faster local/CI iteration profile (`IX_CARGO_PROFILE=release-fast`):
+# disables LTO and uses 64 codegen units (~25% faster cold, ~35% faster incr).
+inherits = "release"
+lto = "off"
+codegen-units = 64
 
 [profile.release.package.formal-generated]
 # Generated native executors have thousands of state-machine functions

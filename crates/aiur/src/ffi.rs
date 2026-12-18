@@ -173,10 +173,8 @@ fn run_request<B: FieldBackend<Word = u64>>(
 /// Each pointer must address its length in readable bytes for the duration of
 /// this call (a null pointer only with length zero), and `response_length`
 /// must be writable. The returned buffer of `*response_length` bytes must be
-/// released exactly once with `aiur_free_bytes`.
-#[unsafe(no_mangle)]
-#[allow(unreachable_pub)] // Exported through the C ABI, not Rust paths.
-pub unsafe extern "C" fn aiur_execute(
+/// released exactly once with `free_bytes_raw`.
+pub unsafe fn execute_raw(
   package: *const u8,
   package_length: usize,
   hints: *const u8,
@@ -233,10 +231,8 @@ pub unsafe extern "C" fn aiur_execute(
 
 /// # Safety
 /// `bytes` must be a live buffer of `length` bytes returned by
-/// `aiur_execute`.
-#[unsafe(no_mangle)]
-#[allow(unreachable_pub)] // Exported through the C ABI, not Rust paths.
-pub unsafe extern "C" fn aiur_free_bytes(bytes: *mut u8, length: usize) {
+/// `execute_raw`.
+pub unsafe fn free_bytes_raw(bytes: *mut u8, length: usize) {
   // SAFETY: ownership of precisely this boxed slice is returned.
   drop(unsafe {
     Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes, length))
@@ -261,7 +257,7 @@ mod tests {
     // SAFETY: the input buffers outlive the call. The returned buffer is
     // read before it is released once with its length.
     let response = unsafe {
-      let bytes = aiur_execute(
+      let bytes = execute_raw(
         package.as_ptr(),
         package.len(),
         hints.as_ptr(),
@@ -271,7 +267,7 @@ mod tests {
         &raw mut length,
       );
       let response = std::slice::from_raw_parts(bytes, length).to_vec();
-      aiur_free_bytes(bytes, length);
+      free_bytes_raw(bytes, length);
       response
     };
     let mut r = Reader::new(&response);

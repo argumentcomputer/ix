@@ -31,7 +31,7 @@ private def edges (env : Environment) (c : ConstantInfo) : Array Name := Id.run 
   let mut out := c.type.getUsedConstants
   match c with
   | .defnInfo v => out := out ++ v.value.getUsedConstants
-  | .thmInfo v => out := out ++ v.value.getUsedConstants
+  | .thmInfo _ => pure ()
   | .opaqueInfo v => out := out ++ v.value.getUsedConstants
   | .inductInfo v => out := out ++ v.all.toArray ++ v.ctors.toArray
   | .ctorInfo v => out := out.push v.induct
@@ -59,10 +59,11 @@ private def pushWord (b : ByteArray) (w : UInt64) : ByteArray := Id.run do
 def identity (env : Environment) (roots : Array Name) (prefixes : Array Name) : String := Id.run do
   let mut seen : NameSet := {}
   let mut stack := roots
-  for (n, _) in env.constants.toList do
-    if let some idx := env.getModuleIdxFor? n then
-      let m := env.header.moduleNames[idx.toNat]!
-      if prefixes.any (·.isPrefixOf m) then stack := stack.push n
+  if !prefixes.isEmpty then
+    for (n, _) in env.constants.toList do
+      if let some idx := env.getModuleIdxFor? n then
+        let m := env.header.moduleNames[idx.toNat]!
+        if prefixes.any (·.isPrefixOf m) then stack := stack.push n
   let mut found : Array ConstantInfo := #[]
   while !stack.isEmpty do
     let n := stack.back!

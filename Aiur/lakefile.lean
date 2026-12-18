@@ -29,17 +29,20 @@ require Blake3 from git
 /-- Keep ordinary Cargo builds independent of Lean. Only the Lean executable
 link step needs this archive and the small C object-ABI adapter. -/
 target aiur_rs pkg : FilePath := do
-  let sources ← inputDir (pkg.dir / ".." / "crates" / "aiur" / "src") true (fun path => path.extension == some "rs")
+  let aiurSources ← inputDir (pkg.dir / ".." / "crates" / "aiur" / "src") true (fun path => path.extension == some "rs")
+  let ffiSources ← inputDir (pkg.dir / ".." / "crates" / "aiur-ffi" / "src") true (fun path => path.extension == some "rs")
+  let sources := aiurSources.zipWith (fun a b => (a, b)) ffiSources
   let manifests := Job.collectArray #[
     ← inputTextFile (pkg.dir / ".." / "crates" / "aiur" / "Cargo.toml"),
+    ← inputTextFile (pkg.dir / ".." / "crates" / "aiur-ffi" / "Cargo.toml"),
     ← inputTextFile (pkg.dir / ".." / "Cargo.toml"),
     ← inputTextFile (pkg.dir / ".." / "Cargo.lock"),
     ← inputTextFile (pkg.dir / ".." / "rust-toolchain.toml")]
   let deps := sources.zipWith (fun a b => (a,b)) manifests
   let output := pkg.staticLibDir / nameToStaticLib "aiur_rs"
   buildFileAfterDep output deps fun _ => do
-    proc { cmd := "cargo", args := #["build", "--release", "-p", "aiur", "--lib", "--locked"], cwd := pkg.dir / ".." } (quiet := true)
-    copyFile (pkg.dir / ".." / "target" / "release" / nameToStaticLib "aiur") output
+    proc { cmd := "cargo", args := #["build", "--release", "-p", "aiur-ffi", "--lib", "--locked"], cwd := pkg.dir / ".." } (quiet := true)
+    copyFile (pkg.dir / ".." / "target" / "release" / nameToStaticLib "aiur_ffi") output
 
 target execution_o pkg : FilePath := do
   let source ← inputTextFile (pkg.dir / "c" / "execution.c")

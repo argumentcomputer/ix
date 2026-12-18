@@ -1,4 +1,3 @@
-import Ix.Prover.Compiler
 import Ix.Cli.Options
 import Ix.Cli.CompileCmd
 import Ix.Cli.ElabCmd

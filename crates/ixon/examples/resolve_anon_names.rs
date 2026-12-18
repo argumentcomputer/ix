@@ -1,5 +1,5 @@
 //! Diagnostic name lookup without decoding expression metadata or checking.
-//! cargo run --release -p ix-ffi --example resolve_anon_names -- FILE.ixe PREFIX...
+//! cargo run --release -p ixon --example resolve_anon_names -- FILE.ixe PREFIX...
 
 use std::process::ExitCode;
 

@@ -86,8 +86,10 @@ The Rust static libraries use `target` + `moreLinkObjs` instead of `extern_lib` 
 
 - `ix` uses `ix_rs_net` (`parallel,net`) for networking support (iroh).
 - `IxTests` uses `ix_rs_test` (`parallel,test-ffi`) for test-only FFI code.
-- Other application targets inherit `ix_rs` (`parallel`, plus opt-in `cuda`)
-  from the `Ix` `lean_lib`.
+- Other FFI-using executables explicitly list `moreLinkObjs := #[ix_rs]`
+  (`parallel`, plus opt-in `cuda`), keeping pure-Lean targets Rust-free and
+  avoiding double-linking `libix_ffi_default.a` alongside `libix_ffi_net.a`
+  or `libix_ffi_test.a`.
 
 Compression runs inside `ix`. With `cuda`, the native libraries (multi-stark's
 and the KZG/PLONK CUDA libraries) are copied to `.lake/build/lib` and found
@@ -177,13 +179,23 @@ def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool
   if testFfi then features := features.push "test-ffi"
   return features
 
-/-- Build args for `cargo build --release` with opt-in feature overrides.
+/-- Cargo build profile for `ix-ffi` (`IX_CARGO_PROFILE`, default `"release"`).
+Set `IX_CARGO_PROFILE=release-fast` for faster local iteration (`lto = "off"`,
+`codegen-units = 64`). -/
+def cargoProfile : IO String := do
+  match ← IO.getEnv "IX_CARGO_PROFILE" with
+  | some p => if p.isEmpty then return "release" else return p
+  | none => return "release"
+
+/-- Build args for `cargo build` with opt-in profile and feature overrides.
 Cargo output is visible with `lake -v build`. -/
 def cargoArgs (testFfi : Bool := false) (net : Bool := false) (native : Bool := false) :
     IO (Array String) := do
   let features ← cargoFeatures testFfi net native
-  IO.println s!"Ix Rust features: {if features.isEmpty then "none" else ",".intercalate features.toList}"
-  let buildArgs := #["build", "--locked", "--release", "-p", "ix-ffi"]
+  let profile ← cargoProfile
+  IO.println s!"Ix Rust profile: {profile}; features: {if features.isEmpty then "none" else ",".intercalate features.toList}"
+  let profileArgs := if profile == "release" then #["--release"] else #["--profile", profile]
+  let buildArgs := #["build", "--locked"] ++ profileArgs ++ #["-p", "ix-ffi"]
   if features.isEmpty then return buildArgs
   else return buildArgs ++ #["--features", ",".intercalate features.toList]
 
@@ -237,44 +249,58 @@ def cargoOutputDir (tag : String) : FilePath :=
 
 /-- The `ix-ffi` archive of the feature selection `tag`, where Cargo or Nix
 leaves it. -/
-def cargoArchive (pkg : Package) (tag : String) : BaseIO FilePath := do
+def cargoArchive (pkg : Package) (tag : String) (profile : String) : BaseIO FilePath := do
   let name := nameToStaticLib "ix_ffi"
   if ← rustArchivePrebuilt pkg then
     return pkg.dir / "target" / "release" / name
-  return pkg.dir / cargoOutputDir tag / "release" / name
+  return pkg.dir / cargoOutputDir tag / profile / name
 
 /-- Whether a file under `crates/` can affect the `ix-ffi` static library. -/
-def isRustBuildInput (path : FilePath) : Bool :=
+def isRustBuildInput (cuda : Bool) (path : FilePath) : Bool :=
   let comps := path.components
-  !comps.contains "target" &&
+  let excludedDir :=
+    comps.contains "target" || comps.contains "tests" || comps.contains "examples" ||
+    comps.contains "benches" || comps.contains "fixtures" ||
+    comps.contains "aiur-codegen-tests" || comps.contains "aiur-tracegen-tests" ||
+    comps.contains "aiur-ffi" || comps.contains "ixvm-native" ||
+    comps.contains "stark-verifier-native"
+  !excludedDir &&
     (path.fileName == some "Cargo.toml" ||
      match path.extension with
-     | some "rs" | some "cu" | some "cuh" | some "c" | some "cpp" | some "h" | some "json" | some "bin" | some "ixl" => true
+     | some "rs" | some "c" | some "cpp" | some "h" | some "json" | some "bin" | some "ixl" => true
+     | some "cu" | some "cuh" => cuda
      | _ => false)
 
 /-- Input trace for `buildRustStatic`: Rust sources, manifests, CUDA/C sources,
 embedded fixtures, and build-affecting environment variables. When none of these
 change, Lake skips invoking Cargo altogether. -/
-def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) := do
+def rustInputDeps (pkg : Package) (features : Array String) (profile : String)
+    (includeNativeEnv : Bool := false) : FetchM (Job Unit) := do
   -- A prebuilt archive has no sources here to trace; trace the archive itself.
   if ← rustArchivePrebuilt pkg then
     let prebuilt ← inputBinFile (pkg.dir / "target" / "release" / nameToStaticLib "ix_ffi")
     return prebuilt.map fun _ => ()
-  let crates ← inputDir (pkg.dir / "crates") false isRustBuildInput
+  let cuda ← cudaEnabled
+  let crates ← inputDir (pkg.dir / "crates") false (isRustBuildInput cuda)
   let mut manifestJobs : Array (Job FilePath) := #[
     ← inputTextFile (pkg.dir / "Cargo.toml"),
     ← inputTextFile (pkg.dir / "Cargo.lock"),
-    ← inputTextFile (pkg.dir / "rust-toolchain.toml")
+    ← inputTextFile (pkg.dir / "rust-toolchain.toml"),
+    ← inputTextFile (pkg.dir / "tools" / "ixvm-c.pin.json"),
+    ← inputTextFile (pkg.dir / "tools" / "frontend.certified-bindings.json")
   ]
   if ← (pkg.dir / ".cargo" / "config.toml").pathExists then
     manifestJobs := manifestJobs.push (← inputTextFile (pkg.dir / ".cargo" / "config.toml"))
   let manifests := Job.collectArray manifestJobs
   let deps := crates.zipWith (fun _ _ => ()) manifests
-  let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
+  let baseEnvVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
+    "IX_CARGO_PROFILE"]
+  let envVars := if includeNativeEnv then
+      baseEnvVars ++ #["IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
+    else baseEnvVars
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
-  let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
+  let envKey := s!"profile={profile};features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
   deps.mapM fun _ => do
     addTrace (BuildTrace.ofHash (Hash.ofString envKey))
@@ -291,14 +317,16 @@ A static archive does not carry its shared-library dependencies to Lean's
 linker, so with CUDA this is an `ld` script naming the archive together with
 the libraries the build scripts report. -/
 def buildRustStatic (pkg : Package) (features : Array String) (args : Array String)
-    (tag : String) (extraDep : Option (Job FilePath) := none) : FetchM (Job FilePath) := do
+    (tag : String) (extraDep : Option (Job FilePath) := none)
+    (includeNativeEnv : Bool := false) : FetchM (Job FilePath) := do
   let lib := pkg.buildDir / "lib"
   let archive := lib / s!"libix_ffi_{tag}.a"
-  let deps ← rustInputDeps pkg features
+  let profile ← cargoProfile
+  let deps ← rustInputDeps pkg features profile includeNativeEnv
   let deps := match extraDep with
     | some dep => deps.zipWith (fun _ _ => ()) dep
     | none => deps
-  let cargoArchive ← cargoArchive pkg tag
+  let cargoArchive ← cargoArchive pkg tag profile
   let archiveJob ← buildFileAfterDep archive deps fun _ => do
     let result ← captureProc' {
       cmd := "cargo"
@@ -344,10 +372,18 @@ target ix_rs_test pkg : FilePath := do
   let features ← cargoFeatures (testFfi := true)
   buildRustStatic pkg features (← cargoArgs (testFfi := true)) "test"
 
+/-- Dead-code stripping for standalone native executables without interpreter
+export (`-rdynamic` on `supportInterpreter := true` prevents GC of exported
+symbols). Strips unreachable Rust prover/codegen sections from checker binaries. -/
+def gcSectionsLinkArgs : Array String :=
+  if System.Platform.isLinux then #["-Wl,--gc-sections"] else #[]
+
 /-- Writes the generated sources of the certified programs for
 `formal_generated`. It links `ix_rs`, which has no generated code. -/
 lean_exe «formal-codegen» where
   root := `FormalCodegen
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The generated sources of the certified programs in
 `.lake/build/formal-generated`: the native executors, and when both CUDA and
@@ -447,6 +483,7 @@ target ix_rs_net pkg : FilePath := do
     else pure none
   let features ← cargoFeatures (net := true) (native := useNative)
   buildRustStatic pkg features (← cargoArgs (net := true) (native := useNative)) "net" generated?
+    (includeNativeEnv := true)
 
 end FFI
 
@@ -492,13 +529,27 @@ names are not), so this library never shadows them. Keep new modules of theirs
 under their roots. -/
 @[default_target]
 lean_lib Ix where
-  moreLinkObjs := #[ix_rs]
-  -- disabled because it breaks the binary
+  -- Rust static archives are linked per executable (`ix_rs`, `ix_rs_net`, or
+  -- `ix_rs_test`) so executables never build or link two Rust archives and
+  -- pure-Lean targets stay Rust-free.
   --precompileModules := true
+
+/-- Whether `lake build ix` elaborates and kernel-checks `IxTheorems`
+(`.olean` / `:leanArts` only — zero C compilation or linking into `ix`).
+Sandboxed Nix builds stub Mathlib and `CertiFriProofs` and set this to `false`. -/
+def checkTheoremsInIx : Bool := true
+
+/-- Root-workspace theorem and audit closure checked on `lake build ix`
+(`defaultFacets := #[LeanLib.leanArtsFacet]`): elaborates and kernel-checks
+every imported theorem `.olean` without compiling proof or Mathlib `.c` files
+to `.o` or linking them into the `ix` executable. -/
+lean_lib IxTheorems where
+  roots := #[`Ix.Theorems]
 
 lean_exe ix where
   root := `Main
   supportInterpreter := true
+  needs := (if checkTheoremsInIx then #[`@/IxTheorems] else #[]) ++ #[`@/ix_rs_net]
   moreLinkObjs := #[ix_rs_net]
 
 /-- Standalone IxCK certified kernel checker and host admission verifier
@@ -506,6 +557,7 @@ lean_exe ix where
 lean_exe ixck where
   root := `Ix.Cli.IxckMain
   moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Standalone certified Lean-to-Ixon compiler (`ix compile`), linked against
 `ix_rs` without `formal_generated` so compiled-IxVM artifact builds have no
@@ -528,12 +580,21 @@ lean_exe «verify-multistark» where
 (`Scripts/GenPaperFixtures.lean`). -/
 lean_exe «gen-paper-fixtures» where
   root := `Scripts.GenPaperFixtures
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Standalone unkeyed BLAKE3 checksum tool (`Scripts/Blake3Sum.lean`), zero
 external dependencies. Used by `.github/actions/ensure-ixvm-c` and EP1 pin
 derivation. -/
 lean_exe «b3sum» where
   root := `Scripts.Blake3Sum
+
+/-- Native compiled full-closure kernel replay runner (`Scripts/KernelReplay.lean`):
+worker processes invoke the compiled binary directly (`--worker`) instead of
+re-elaborating `Scripts/KernelReplay.lean` via `lean --run` on every batch. -/
+lean_exe «kernel-replay» where
+  root := `Scripts.KernelReplay
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.lean`). A separate executable
 because `ix`'s link closure does not contain `Ix.Cert.MultiStark.BatchLogDeg23`
@@ -561,20 +622,25 @@ the pinned verifying keys. -/
 lean_exe «formal-aiur-tests» where
   root := `Tests.FormalAiur
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 lean_exe «formal-aggregate-tests» where
   root := `Tests.FormalAggregate
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 /-- The formal backend's check drivers (`controller`, `cuda`, `ranges`), run by
 `Scripts/CheckFormal.lean`. -/
 lean_exe «formal-checks» where
   root := `Tests.FormalChecks
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 /-- The pin file of the checkout's certified programs;
 `Scripts/CheckFormalKeys.lean` compares it with `tools/formal-aiur.keys`. -/
 lean_exe «formal-keys» where
   root := `Tests.FormalKeys
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 /-- The Lean key calculation and its root-checking modules. Keeping these
 modules in their own Lake library leaves `ix_rs` out of both audit executables.
@@ -612,6 +678,7 @@ hypothesis of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`. -/
 lean_exe «root-checks» where
   root := `Tests.Ix.RootChecks
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 /-- The runnable hypotheses of the wide first hop of the shipped `lean-tiling2-v1` ladder
 (`Scripts/CheckWideHopPins.lean`): the Lean-derived pinned compact key of the wide
@@ -619,6 +686,7 @@ lean_exe «root-checks» where
 lean_exe «wide-hop-pins» where
   root := `Scripts.CheckWideHopPins
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 /-- The pins of the key-pinning EP1 verifiers (`Scripts/CheckEp1PinnedKeys.lean`): BLAKE3 of the
 1-hop outer keys `tools/formal-aiur.keys` pins, and `outerKeyCheck` evaluated on them. -/
@@ -639,6 +707,7 @@ lean_exe «ep1-tiling2-pinned-keys» where
 lean_exe «check-tiling2-sem» where
   root := `Ix.Cert.ProgramBridge.Tiling2Check.Run
   moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The root Boolean of a tiling2 hop on its committed key (`Scripts/CheckTiling2FixedRoot.lean`).
 Its imports reach `Blake3.Rust` (through `MultiStark.Program`) before any module of `Ix`, so it
@@ -646,6 +715,7 @@ names `ix_rs` itself to link that archive before Blake3's (see the FFI section).
 lean_exe «tiling2-fixed-root-check» where
   root := `Scripts.CheckTiling2FixedRoot
   moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Sharded per-circuit closed-link certificate emitter (`Scripts/EmitClosedLinkCerts.lean`)
 for the tree-constant Multi-STARK packages (`recursion`, `aggregation`, `aggregation-c`,
@@ -696,6 +766,7 @@ so that each case starts in milliseconds. -/
 lean_exe «kernel-depth-case» where
   root := `Tests.Ix.Kernel.DepthCaseMain
   moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The FFI suite (`IxTests ffi`) on its own, linked like `IxTests` with the
 test-only FFI code, for the Valgrind job: its import closure is
@@ -703,15 +774,18 @@ the host library's, without the test binary's proofs. -/
 lean_exe «ffi-tests» where
   root := `Tests.FFIMain
   moreLinkObjs := #[ix_rs_test]
+  moreLinkArgs := gcSectionsLinkArgs
 
 lean_exe «arena-exclude» where
   root := `Tests.Ix.Kernel.ArenaExclude
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 /-- Focused source-contract checks, including fresh-module registration export. -/
 lean_exe «source-contract-tests» where
   root := `Tests.SourceContractMain
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 
 /-- Focused Ixon codec, locality, and cross-language transport checks;
 `--export-fixtures` regenerates the generated text fixtures.
@@ -734,18 +808,26 @@ section Benchmarks
 
 lean_exe «uniform-hard» where
   root := `Benchmarks.UniformHard
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Offline component-family traces; no production artifacts are emitted. -/
 lean_exe «sharing-family-trace» where
   root := `Benchmarks.SharingFamilyTrace
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Offline captured-input normalization, using the proved production evaluator. -/
 lean_exe «sharing-family-normalize» where
   root := `Benchmarks.SharingFamilyNormalize
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Fixed component work with independently scaled full-DAG scratch buffers. -/
 lean_exe «sharing-scratch» where
   root := `Benchmarks.SharingScratch
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- One constant's IxVM benchmark row: execution and, with `--mode prove`, its
 aggregate proof and root verification, measured in one process
@@ -760,16 +842,22 @@ lean_exe «bench-compile-init» where
 
 lean_exe «lean-sharing-prof» where
   root := `Benchmarks.LeanSharingProf
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Corpus measurement for canonical sharing (`docs/sharing-minimum.md`):
 expands every stored sharing table in an `.ixe`, checks the production
 rebuild and reports subterm, candidate and MSS statistics. -/
 lean_exe «sharing-study» where
   root := `Benchmarks.SharingStudy
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The binder-data sections of compiled environments: sizes, and two compiles compared. -/
 lean_exe «binder-data-stats» where
   root := `Benchmarks.BinderDataStats
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The Lean names whose address differs between two compiled environments,
 grouped by block with a one-word cause (packaging, nested order, cascade,
@@ -778,6 +866,7 @@ content): `ixe-diff <old.ixe> <new.ixe> [--names] [--tsv <rows.tsv>]`
 lean_exe «ixe-diff» where
   root := `Benchmarks.Canon.IxeDiff
   moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /- Typed TruthMines corpus records: the package catalog, the frozen admission
 spec, fail-closed validation (elaboration-time `run_cmd` gate), and workspace
@@ -795,6 +884,8 @@ process each) and assembles + verifies the `truthmines.ixc` catalog
 manifest. Needs `lake build ix` first for the `build` verb. -/
 lean_exe truthmines where
   root := `Benchmarks.TruthMinesSpec.Main
+  moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- Typed manifest for the focused anonymous FLT regression suite
 (`Benchmarks/Kernel/AnthropicFLT/Cases.lean`). -/
@@ -814,6 +905,7 @@ lean_lib Apps
 
 lean_exe Apps.ZKVoting.Prover where
   supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
 lean_exe Apps.ZKVoting.Verifier
 
 end IxApplications
@@ -927,6 +1019,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   s.startsWith "Ix.Cert.AiurCompression." ||
   s.startsWith "Ix.Cert.Security." ||
   m == `Ix.Cert.ProgramBridge.ClosedLinkCerts ||
+  m == `Ix.Theorems ||
   m == `Ix.Cert.Security128ClosureManifest ||
   m == `Ix.Cert.StatementClosureManifest ||
   m == `Ix.Cert.AiurCompressionClosureManifest ||
@@ -1035,13 +1128,17 @@ script "get-exe-targets" := do
 /-- Libraries `build-all` leaves to their own step (see each library's comment). -/
 def separateLibs : List String := ["IxVM_A_Refinement", "IxClosedLinks"]
 
+/-- Libraries that import formal/Mathlib theorem closures and are built in the
+formal job (`check-formal-modules`) rather than `build-all --host-only`. -/
+def formalOnlyLibs : List String := ["IxTheorems"]
+
 @[lint_driver]
 script "build-all" (args) := do
   let hostOnly := args.contains "--host-only"
   let buildArgs := args.filter (· != "--host-only")
   let pkg ← getRootPackage
   let libNames := pkg.configTargets LeanLib.configKind |>.map (·.name.toString)
-    |>.filter (!separateLibs.contains ·)
+    |>.filter fun n => !separateLibs.contains n && (!hostOnly || !formalOnlyLibs.contains n)
   let exeNames := pkg.configTargets LeanExe.configKind |>.map (·.name.toString)
     |>.filter fun n => !hostOnly || !formalOnlyExes.contains n
   let allNames := libNames ++ exeNames
@@ -1245,6 +1342,7 @@ with `--jobs <n>` the checks on a pool of `n` workers. -/
 lean_exe «kernel-check-ixe» where
   root := `Benchmarks.Kernel.CheckIxeMain
   moreLinkObjs := #[ix_rs]
+  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The role-table generator: regenerates `IxCK/Kernel/Ixon/RoleData.lean` (the
 default role table, its evidence records and the Ixon prelude) from a compiled
@@ -1299,13 +1397,13 @@ def kernelReplayTrees : Array String := #[
 model, the set-theory model's) with Lean's kernel (`Scripts/KernelReplay.lean`). -/
 def kernelReplay (withModel : Bool) : IO Unit := do
   runChecked "lake" #["-d", "IxCK", "build", "--wfail"]
-  runChecked "lake" (#["build", "--wfail"] ++ kernelReplayRoots)
-  runChecked "lake" (#["env", "lean", "--run", "Scripts/KernelReplay.lean", "--jobs", "8"] ++
+  runChecked "lake" (#["build", "--wfail", "kernel-replay"] ++ kernelReplayRoots)
+  let replayBin := (← IO.currentDir) / ".lake" / "build" / "bin" / "kernel-replay"
+  runChecked "lake" (#["env", replayBin.toString, "--jobs", "8"] ++
     (kernelReplayTrees.flatMap fun t => #["--tree", t]) ++ kernelReplayRoots)
   if withModel then
     runChecked "lake" #["-d", "Models/SetTheory", "build", "--wfail"]
-    runChecked "lake" #["-d", "Models/SetTheory", "env", "lean", "--run",
-      "Scripts/KernelReplay.lean", "--jobs", "4",
+    runChecked "lake" #["-d", "Models/SetTheory", "env", replayBin.toString, "--jobs", "4",
       "--tree", "Models/SetTheory/IxSetTheoryModel:IxSetTheoryModel",
       "IxSetTheoryModel", "IxSetTheoryModel.Audit"]
 
@@ -1436,8 +1534,9 @@ script "check-kernel-bridge" (args) := do
       fenced.eraseDups.length == fenced.length do
     IO.eprintln s!"kernel-bridge fence inventory changed: missing {missing}, unlisted {extra}, unguarded {unguarded}, {fenced.length - fenced.eraseDups.length} duplicates"
     return 1
-  runChecked "lake" #["-d", "Models/KernelBridge", "env", "lean", "--run",
-    "Scripts/KernelReplay.lean", "--jobs", "8",
+  runChecked "lake" #["build", "--wfail", "kernel-replay"]
+  let replayBin := (← IO.currentDir) / ".lake" / "build" / "bin" / "kernel-replay"
+  runChecked "lake" #["-d", "Models/KernelBridge", "env", replayBin.toString, "--jobs", "8",
     "--tree", "Models/KernelBridge/IxKernelBridge:IxKernelBridge",
     "IxKernelBridge", "IxKernelBridge.Audit"]
   IO.println s!"Kernel bridge checks passed: {fenced.length} exact axiom fences and full-closure kernel replay."
