@@ -406,7 +406,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.parseModelPayloadTail
   IxCCAiur.IxVM.ClaimVerify.parseTagN0SmallList
   IxCCAiur.IxVM.ClaimVerify.parseModelWitnessList
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadWitnessHead
   IxCCAiur.IxVM.ClaimVerify.wExprProjQuickCheck
   IxCCAiur.IxVM.ClaimVerify.peelLamsWExprNoShare
   IxCCAiur.IxVM.ClaimVerify.peelLamsWExprFuel
@@ -1280,7 +1279,6 @@ attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.parseModelPayloadTail
   IxCCAiur.IxVM.ClaimVerify.parseTagN0SmallList
   IxCCAiur.IxVM.ClaimVerify.parseModelWitnessList
-  IxCCAiur.IxVM.ClaimVerify.parseModelPayloadWitnessHead
   IxCCAiur.IxVM.ClaimVerify.wExprProjQuickCheck
   IxCCAiur.IxVM.ClaimVerify.peelLamsWExprNoShare
   IxCCAiur.IxVM.ClaimVerify.peelLamsWExprFuel

@@ -19,8 +19,9 @@ checking every accepted stream through the **unmodified** certified kernel
 2. `IxonFixtures.sharedIdentity` (chained sharing table `.share 2 -> .share 1`) — accepted.
 3. `IxonFixtures.aliasIdentity` (cross-constant reference to `identity`) — accepted.
 4. `IxonFixtures.falseBlock` + `iPrj` + `rPrj` (0-constructor inductive + large eliminator
-   in one `muts` block) — accepted.
-5. `IxonFixtures.separatedFalse` (separate `falseFamily` `muts` + standalone `recr`) — accepted.
+   in one `muts` block) — rejected (a recursor inside an inductive block has no route).
+5. `IxonFixtures.separatedFalse` (separate `falseFamily` `muts` + standalone `recr`, named by the
+   block's channel-7 head) — accepted; without the head — rejected.
 6. **Negative control — forged proof of `False`** (authentic BLAKE3 + valid Ixon v5,
    ill-typed theorem claiming `False`) — **rejected** (`none`).
 7. **Negative control — tampered constant bytes** (BLAKE3 authentication mismatch) — **rejected** (`none`).
@@ -84,6 +85,11 @@ def Frames.params (f : Frames) (claim : ByteList) : IxCCAiur.IxVM.VerifyParams :
 /-- The indexed `Store` of `f` with an empty claim, for the loader-level `*Store` functions. -/
 def Frames.store (f : Frames) : IxCCAiur.IxVM.Store :=
   (f.params .nil).index
+
+/-- The channel-7 recursor head of the owned inductive block `blk`: the address of its recursor
+record `recC` followed by `0x00 0x00`. -/
+def headEntry (blk recC : ByteList × ByteList) : ByteList × ByteList :=
+  (blk.1, byteListAppend recC.1 (.cons 0 (.cons 0 .nil)))
 
 /-- Build `Frames` containing the empty v4 `RoleTable` and the given sealed constants. -/
 def mkStore (consts : List (ByteList × ByteList)) : Frames :=
@@ -194,12 +200,16 @@ private def tamperedIdEntry : ByteList × ByteList :=
 -- 3. `IxonFixtures.aliasIdentity` (transitively referencing `identity`) accepted
 #guard acceptsCheck (mkStore [sealedId, sealedAliasId]) emptyRoleAddr sealedAliasId.1
 
--- 4. `IxonFixtures.falseBlock` + `iPrj` + `rPrj` accepted
-#guard acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedFalseProj.1
-#guard acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedRecProj.1
+-- 4. `IxonFixtures.falseBlock` + `iPrj` + `rPrj` refused: a recursor inside an inductive block
+--    has no route (the compiler stores a block's recursors in a record of their own)
+#guard !acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedFalseProj.1
+#guard !acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedRecProj.1
 
--- 5. `IxonFixtures.separatedFalse` (separate `muts` + standalone `recr`) accepted
-#guard acceptsCheck (mkStore [sealedFalseFam, sealedSepProj, sealedSepRec]) emptyRoleAddr sealedSepRec.1
+-- 5. `IxonFixtures.separatedFalse` (separate `muts` + standalone `recr`, named by the block's
+--    channel-7 head) accepted; without the head refused
+#guard acceptsCheck { mkStore [sealedFalseFam, sealedSepProj, sealedSepRec] with
+    models := [headEntry sealedFalseFam sealedSepRec] } emptyRoleAddr sealedSepRec.1
+#guard !acceptsCheck (mkStore [sealedFalseFam, sealedSepProj, sealedSepRec]) emptyRoleAddr sealedSepRec.1
 
 -- 6. Negative control: forged proof of `False` MUST be rejected
 #guard !acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj, sealedForgedFalse]) emptyRoleAddr sealedForgedFalse.1
@@ -292,8 +302,7 @@ private def badRoleAddr : ByteList := realBlake3 badRoleBytes
 #guard hintOfTag 2 == .regular 1
 #guard hintOfTag 4294967295 == .abbrev
 
--- 15. Recursor-less 1-ctor structure `Box.{u}` + `.proj` (`unbox`) accepted by
---     unmodified `Ix.Kernel.checkDeclsPure` via `synthRecIfMissing` + `checkNativeTable`
+-- 15. 1-ctor structure `Box.{u}` with its recursor record `Box.rec` + `.proj` (`unbox`) accepted
 private def boxBlock : Ixon.Constant :=
   let boxTyp : Ixon.Expr := .leanAll (.sort 1) (.sort 1)
   let mkTyp : Ixon.Expr := .leanAll (.sort 1) (.leanAll (.var 0) (.app (.recur 0 #[0]) (.var 1)))
@@ -304,13 +313,33 @@ private def unboxDef : Ixon.Constant :=
   let ty : Ixon.Expr := .leanAll (.sort 1) (.leanAll (.app (.ref 0 #[0]) (.var 0)) (.var 1))
   let vl : Ixon.Expr := .leanLam (.sort 1) (.leanLam (.app (.ref 0 #[0]) (.var 0)) (.prj 0 0 (.var 0)))
   ⟨.defn ⟨.defn, .safe, {}, 1, ty, vl⟩, #[], #[realConstAddr boxIPrj], #[.var 0, .succ (.var 0)], #[]⟩
+private def boxCPrj : Ixon.Constant := ⟨.cPrj ⟨0, 0, realConstAddr boxBlock⟩, #[], #[], #[], #[]⟩
+/-- `Box.rec.{w, u} : {α : Sort (u+1)} → {motive : Box α → Sort w} →
+((val : α) → motive (Box.mk val)) → (t : Box α) → motive t`. -/
+private def boxRec : Ixon.Constant :=
+  let motiveTy : Ixon.Expr := .leanAll (.app (.ref 0 #[0]) (.var 0)) (.sort 2)
+  let mkTy : Ixon.Expr :=
+    .leanAll (.var 1) (.app (.var 1) (.app (.app (.ref 1 #[0]) (.var 2)) (.var 0)))
+  let typ : Ixon.Expr :=
+    .leanAll (.sort 1) (.leanAll motiveTy (.leanAll mkTy
+      (.leanAll (.app (.ref 0 #[0]) (.var 2)) (.app (.var 2) (.var 0)))))
+  let rhs : Ixon.Expr :=
+    .leanLam (.sort 1) (.leanLam motiveTy (.leanLam mkTy (.leanLam (.var 2) (.app (.var 1) (.var 0)))))
+  ⟨.recr ⟨false, false, 2, 1, 0, 1, 1, typ, #[⟨1, rhs⟩]⟩, #[],
+    #[realConstAddr boxIPrj, realConstAddr boxCPrj], #[.var 1, .succ (.var 1), .var 0], #[]⟩
 private def sealedBoxBlk := sealConst boxBlock
 private def sealedBoxProj := sealConst boxIPrj
+private def sealedBoxCPrj := sealConst boxCPrj
+private def sealedBoxRec := sealConst boxRec
 private def sealedUnbox := sealConst unboxDef
+/-- The `Box` block with its recursor record and head, as a producer stores them. -/
+private def boxFrames (extra : List (ByteList × ByteList)) : Frames :=
+  { mkStore ([sealedBoxBlk, sealedBoxProj, sealedBoxCPrj, sealedBoxRec] ++ extra) with
+    models := [headEntry sealedBoxBlk sealedBoxRec] }
 
-#guard acceptsCheck (mkStore [sealedBoxBlk, sealedBoxProj, sealedUnbox]) emptyRoleAddr sealedUnbox.1
+#guard acceptsCheck (boxFrames [sealedUnbox]) emptyRoleAddr sealedUnbox.1
 
--- 16. Recursor-less `PUnit` basis block (roles 11/12/13 bound, `PUnit.rec` absent from store)
+-- 16. `PUnit` basis block (roles 11/12/13 bound) with its recursor record `PUnit.rec`
 private def punitBlock : Ixon.Constant :=
   ⟨.muts #[.indc ⟨false, 1, 0, 0, .sort 0, #[⟨false, 1, 0, 0, 0, .inherited, .recur 0 #[0]⟩]⟩],
     #[], #[], #[.var 0], #[]⟩
@@ -319,18 +348,29 @@ private def punitCPrj : Ixon.Constant := ⟨.cPrj ⟨0, 0, realConstAddr punitBl
 private def sealedPUnitBlk := sealConst punitBlock
 private def sealedPUnitIPrj := sealConst punitIPrj
 private def sealedPUnitCPrj := sealConst punitCPrj
+/-- `PUnit.rec.{w, u} : {motive : PUnit.{u} → Sort w} → motive PUnit.unit → (t : PUnit) → motive t`. -/
+private def punitRec : Ixon.Constant :=
+  let motiveTy : Ixon.Expr := .leanAll (.ref 0 #[0]) (.sort 1)
+  let minorTy : Ixon.Expr := .app (.var 0) (.ref 1 #[0])
+  let typ : Ixon.Expr :=
+    .leanAll motiveTy (.leanAll minorTy (.leanAll (.ref 0 #[0]) (.app (.var 2) (.var 0))))
+  let rhs : Ixon.Expr := .leanLam motiveTy (.leanLam minorTy (.var 0))
+  ⟨.recr ⟨false, false, 2, 0, 0, 1, 1, typ, #[⟨0, rhs⟩]⟩, #[],
+    #[realConstAddr punitIPrj, realConstAddr punitCPrj], #[.var 1, .var 0], #[]⟩
+private def sealedPUnitRec := sealConst punitRec
 private def punitRoleBytes : ByteList :=
-  -- v4 RoleTable binding PUnit(11), PUnit.unit(12), PUnit.rec(13, unreferenced dummy addr), 0 evidence
+  -- v4 RoleTable binding PUnit(11), PUnit.unit(12), PUnit.rec(13), 0 evidence
   byteListAppend (byteListOfNatList [0xE8, 0x03, 4, 3, 11]) <|
   byteListAppend sealedPUnitIPrj.1 <|
   .cons 12 <|
   byteListAppend sealedPUnitCPrj.1 <|
   .cons 13 <|
-  byteListAppend sealedId.1 (.cons 0 .nil)
+  byteListAppend sealedPUnitRec.1 (.cons 0 .nil)
 private def punitRoleAddr : ByteList := realBlake3 punitRoleBytes
 private def punitStore : Frames :=
   { roles := [(punitRoleAddr, punitRoleBytes)]
-    consts := [sealedPUnitBlk, sealedPUnitIPrj, sealedPUnitCPrj] }
+    consts := [sealedPUnitBlk, sealedPUnitIPrj, sealedPUnitCPrj, sealedPUnitRec]
+    models := [headEntry sealedPUnitBlk sealedPUnitRec] }
 
 #guard acceptsCheck punitStore punitRoleAddr sealedPUnitCPrj.1
 
@@ -506,7 +546,7 @@ private def preIdTypeUWConst : WConstant :=
 #guard match wSingletonToDeclPre default specDigestWords preIdSortUWConst (.regular 1) .empty,
              wSingletonToDeclPre default specDigestWords preIdTypeUWConst (.regular 1) .empty with
   | some (d1, p1), some (d2, p2) =>
-    p1 && p2 && (runCertifiedKernelTrie true [] [d1]).isSome && (runCertifiedKernelTrie true [] [d2]).isSome
+    p1 && p2 && (runCertifiedKernelTrie true [] [(d1, none)]).isSome && (runCertifiedKernelTrie true [] [(d2, none)]).isSome
   | _, _ => false
 
 private def preFalseImpOkConst : WConstant :=
@@ -540,8 +580,8 @@ private def preFalseImpBadConst : WConstant :=
              wSingletonToDeclPre rt specDigestWords preFalseImpBadConst (.regular 1) .empty with
        | some (dOk, pOk), some (dBad, pBad) =>
          pOk && pBad &&
-         (runCertifiedKernelTrie true [] [.basisDecl .falseK, dOk]).isSome &&
-         (runCertifiedKernelTrie true [] [.basisDecl .falseK, dBad]).isNone
+         (runCertifiedKernelTrie true [] [(.basisDecl .falseK, none), (dOk, none)]).isSome &&
+         (runCertifiedKernelTrie true [] [(.basisDecl .falseK, none), (dBad, none)]).isNone
        | _, _ => false
 
 -- Suite 27: C3b pure-recursor `muts` detection + C2 channel-7 model payload parser
@@ -829,9 +869,9 @@ private def eqnListEqTest : List (Ix.Kernel.Equation .anon) → List (Ix.Kernel.
 
 -- Suite 30: Stage 1 soundness controls (`D2′`, `D2`, `V1–V4`, `D5`, `D6`, `K2`)
 
--- 30a (`D2′`): owned standalone `.recr` over an assumed major inductive block is NEVER installed
--- unchecked: the major block is promoted to owned and kernel-checked together with the recursor
--- by `IxCK.checkNativeFast` — honest `sepFalseRec` is ACCEPTED, forged `forgedSepFalseRec` is REJECTED!
+-- 30a (`D2′`): an owned standalone `.recr` over an assumed major inductive block has no route (a
+-- recursor is installed only with its own block, from the record the block's head names): honest
+-- `sepFalseRec` and forged `forgedSepFalseRec` are both REJECTED.
 private def forgedSepFalseRec : Ixon.Constant :=
   let falseType := Ixon.Expr.ref 0 #[]
   let motive := Ixon.Expr.leanAll falseType (.sort 1)
@@ -852,11 +892,12 @@ private def sealedForgedSepRec := sealConst forgedSepFalseRec
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedBadT, asmT]
            consts := [sealedFalseFam, sealedSepProj, sealedForgedSepRec] }
-       acceptsCheckEnv storeOk emptyRoleAddr ownedOkT.1 (some asmT.1) &&
+       !acceptsCheckEnv storeOk emptyRoleAddr ownedOkT.1 (some asmT.1) &&
        !acceptsCheckEnv storeBad emptyRoleAddr ownedBadT.1 (some asmT.1)
 
 -- 30b (`D2`): unattached standalone `.recr` (no inductive block picks it up) as `Check` seed
--- MUST be rejected, while non-empty `.muts` blocks (`falseBlock`, `boxBlock`) as seeds are accepted!
+-- MUST be rejected; `boxBlock` with its head as a seed is accepted, `falseBlock` (recursor inside the
+-- inductive block, which has no route) is rejected.
 private def unattachedRec : Ixon.Constant :=
   let r : Ixon.Recursor :=
     ⟨false, false, 1, 0, 0, 1, 0, .sort 1, #[]⟩
@@ -864,8 +905,8 @@ private def unattachedRec : Ixon.Constant :=
 private def sealedUnattachedRec := sealConst unattachedRec
 
 #guard !acceptsCheck (mkStore [sealedId, sealedUnattachedRec]) emptyRoleAddr sealedUnattachedRec.1
-#guard acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedFalseBlk.1
-#guard acceptsCheck (mkStore [sealedBoxBlk, sealedBoxProj]) emptyRoleAddr sealedBoxBlk.1
+#guard !acceptsCheck (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj]) emptyRoleAddr sealedFalseBlk.1
+#guard acceptsCheck (boxFrames []) emptyRoleAddr sealedBoxBlk.1
 
 -- 30c (`V1` & `V2–V4`): Property-P `fromAssumed` enforcement — an owned-class edge (`fromAssumed = false`)
 -- targeting a constant outside `ownedSet ∪ adviceSet ∪ asmSet` is NEVER classified assumed!
@@ -943,8 +984,8 @@ private def sealedUsesNatLit := sealConst usesNatLitConst
        checkEvalEnvPair ctx kIn kOut == 0 &&
        checkEvalEnvPair ctx kIn kIn == 1
 
--- 30f (`K2`): assumed 0-ctor `Type 0` (`Sort 1`) inductive block stores default `{}` caps
--- (`sortZ = .ifAllZero []`, NOT `.never`), matching `nativeCapsAtFO` & `k2_nativeCaps_multiCtor_default`!
+-- 30f (`K2`): assumed 0-ctor `Type 0` (`Sort 1`) inductive block stores the installer's caps: the
+-- defaults (`sortZ = .ifAllZero []`, NOT `.never`) with `all` listing the block's one former.
 private def emptyTypeBlk : Ixon.Constant :=
   ⟨.muts #[.indc ⟨false, 0, 0, 0, .sort 0, #[]⟩], #[], #[], #[.succ .zero], #[]⟩
 private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
@@ -956,7 +997,11 @@ private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
            let blkW := digestWordsOfByteList sealedEmptyTypeBlk.1
            let st : LoadedEnv := recordLoadedConst { addr := blkW, c := wc, hintTag := 0 } default
            match buildAssumedMutsIndCis default realBlake3Words st blkW wc ms .empty with
-           | some (.indInfo _ caps :: _) => Ix.Kernel.indCapsEqFO caps {}
+           | some (.indInfo _ caps :: _) =>
+             match ms with
+             | [m] => Ix.Kernel.indCapsEqFO caps
+                 { all := [keyOfAddr default (mutMemberProjAddr realBlake3Words blkW 0 m)] }
+             | _ => false
            | _ => false
          | _ => false
        | none => false
@@ -1048,7 +1093,7 @@ private def sealedLitOnly := sealConst litOnlyConst
        runVerifyOn { base with claim := mkCheckClaim sealedUnattachedRec.1 } == 0
 
 -- 31d. `CheckEnv` (Variant 5, validator 4): self-contained, compositional with `Store.absent`,
--- and `D2′` standalone `.recr` over assumed block (honest accepted via `IxCK`, forged rejected!)
+-- and `D2′` standalone `.recr` over assumed block (no route: honest and forged both rejected)
 #guard let mkCheckEnvClaim (ownedR : ByteList) (asmR? : Option ByteList) : ByteList :=
          let asmTail := match asmR? with
            | none => .cons 0 .nil
@@ -1083,7 +1128,7 @@ private def sealedLitOnly := sealConst litOnlyConst
            consts := [wordEntry sealedFalseFam, wordEntry sealedSepProj, wordEntry sealedForgedSepRec] }
        runVerifyOn pSelf == 1 &&
        runVerifyOn pComp == 1 &&
-       runVerifyOn pRecOk == 1 &&
+       runVerifyOn pRecOk == 0 &&
        runVerifyOn pRecBad == 0
 
 -- 31e. `Eval` (Variant 3, validator 3): positive (`evalInConst ↦ evalOutConst`) & negative
@@ -1113,7 +1158,7 @@ private def sealedLitOnly := sealConst litOnlyConst
 -- and `normCtorValFast`, `selectStandaloneRecsForInd`, and multi-type `insertProjModelsIfPresent`)
 
 -- 32a: `def`-hidden inductive return type (`ObjectProperty`-style `ObjProp D := D → Prop`),
--- with NO recursor in the witness — positive accepted in self-contained, compositional, AND
+-- with its recursor record named by the block's head — positive accepted in self-contained, compositional, AND
 -- pure `IxCCAiur.IxVM.verify`, negative (ill-typed ctor return) rejected!
 private def objPropDef : Ixon.Constant :=
   ⟨.defn ⟨.defn, .safe, {}, 0,
@@ -1135,6 +1180,21 @@ private def strictMapCPrj : Ixon.Constant := ⟨.cPrj ⟨0, 0, realConstAddr str
 private def sealedStrictMapBlk := sealConst strictMapBlk
 private def sealedStrictMapIPrj := sealConst strictMapIPrj
 private def sealedStrictMapCPrj := sealConst strictMapCPrj
+/-- `StrictMap.rec.{w} : {D : Type} → {motive : (a : D) → StrictMap D a → Sort w} →
+((x : D) → motive x (StrictMap.mk D x)) → {a : D} → (t : StrictMap D a) → motive a t`. -/
+private def strictMapRec : Ixon.Constant :=
+  let motiveTy : Ixon.Expr :=
+    .leanAll (.var 0) (.leanAll (.app (.app (.ref 0 #[]) (.var 1)) (.var 0)) (.sort 2))
+  let mkTy : Ixon.Expr :=
+    .leanAll (.var 1) (.app (.app (.var 1) (.var 0)) (.app (.app (.ref 1 #[]) (.var 2)) (.var 0)))
+  let typ : Ixon.Expr :=
+    .leanAll (.sort 1) (.leanAll motiveTy (.leanAll mkTy (.leanAll (.var 2)
+      (.leanAll (.app (.app (.ref 0 #[]) (.var 3)) (.var 0)) (.app (.app (.var 3) (.var 1)) (.var 0))))))
+  let rhs : Ixon.Expr :=
+    .leanLam (.sort 1) (.leanLam motiveTy (.leanLam mkTy (.leanLam (.var 2) (.app (.var 1) (.var 0)))))
+  ⟨.recr ⟨false, false, 1, 1, 1, 1, 1, typ, #[⟨1, rhs⟩]⟩, #[],
+    #[realConstAddr strictMapIPrj, realConstAddr strictMapCPrj], #[.zero, .succ .zero, .var 0], #[]⟩
+private def sealedStrictMapRec := sealConst strictMapRec
 
 private def strictMapBadBlk : Ixon.Constant :=
   let badCtor : Ixon.Constructor :=
@@ -1149,7 +1209,8 @@ private def sealedStrictMapBadBlk := sealConst strictMapBadBlk
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            tags := [(sealedObjProp.1, 2)]
            consts := [sealedObjProp, sealedStrictMapBlk, sealedStrictMapIPrj,
-                      sealedStrictMapCPrj, sealedStrictMapBadBlk] }
+                      sealedStrictMapCPrj, sealedStrictMapRec, sealedStrictMapBadBlk]
+           models := [headEntry sealedStrictMapBlk sealedStrictMapRec] }
        let ownedOkT := mkTwoLeafTree sealedStrictMapBlk.1 sealedStrictMapIPrj.1
        let ownedBadT := mkSingleLeafTree sealedStrictMapBadBlk.1
        let asmT := mkSingleLeafTree sealedObjProp.1
@@ -1165,7 +1226,9 @@ private def sealedStrictMapBadBlk := sealConst strictMapBadBlk
            trees := [wordEntry ownedOkT, wordEntry asmT]
            hints := [(digestWordsOfByteList sealedObjProp.1, 2)]
            consts := [wordEntry sealedObjProp, wordEntry sealedStrictMapBlk,
-                      wordEntry sealedStrictMapIPrj, wordEntry sealedStrictMapCPrj] }
+                      wordEntry sealedStrictMapIPrj, wordEntry sealedStrictMapCPrj,
+                      wordEntry sealedStrictMapRec]
+           advice := [wordEntry (headEntry sealedStrictMapBlk sealedStrictMapRec)] }
        let pBad : IxCCAiur.IxVM.VerifyParams :=
          { pOk with
            claim := mkCheckEnvClaim ownedBadT.1 asmT.1
@@ -1179,7 +1242,7 @@ private def sealedStrictMapBadBlk := sealConst strictMapBadBlk
        runVerifyOn pBad == 0
 
 -- 32b: `def`-hidden recursive constructor field domain (`WrapFn X := Prop → X`),
--- with NO recursor in witness — normalized via `normCtorValFast` in `synthRecIfMissingFallback`!
+-- with its recursor record `WrapTree.rec` named by the block's head.
 private def wrapFnDef : Ixon.Constant :=
   ⟨.defn ⟨.defn, .safe, {}, 0,
     .leanAll (.sort 1) (.sort 1),
@@ -1195,6 +1258,31 @@ private def wrapTreeBlk : Ixon.Constant :=
   ⟨.muts #[.indc ⟨false, 0, 0, 0, .sort 1, #[leafCtor, nodeCtor]⟩],
    #[], #[realConstAddr wrapFnDef], #[.zero, .succ .zero], #[]⟩
 private def sealedWrapTreeBlk := sealConst wrapTreeBlk
+private def wrapTreeIPrj : Ixon.Constant := ⟨.iPrj ⟨0, realConstAddr wrapTreeBlk⟩, #[], #[], #[], #[]⟩
+private def wrapTreeLeaf : Ixon.Constant := ⟨.cPrj ⟨0, 0, realConstAddr wrapTreeBlk⟩, #[], #[], #[], #[]⟩
+private def wrapTreeNode : Ixon.Constant := ⟨.cPrj ⟨0, 1, realConstAddr wrapTreeBlk⟩, #[], #[], #[], #[]⟩
+/-- `WrapTree.rec.{w} : {motive : WrapTree → Sort w} → motive leaf →
+((a : WrapFn WrapTree) → ((b : Prop) → motive (a b)) → motive (node a)) → (t : WrapTree) → motive t`. -/
+private def wrapTreeRec : Ixon.Constant :=
+  let tRef : Ixon.Expr := .ref 0 #[]
+  let motiveTy : Ixon.Expr := .leanAll tRef (.sort 2)
+  let leafTy : Ixon.Expr := .app (.var 0) (.ref 1 #[])
+  let nodeTy : Ixon.Expr :=
+    .leanAll (.app (.ref 3 #[]) tRef)
+      (.leanAll (.leanAll (.sort 0) (.app (.var 3) (.app (.var 1) (.var 0))))
+        (.app (.var 3) (.app (.ref 2 #[]) (.var 1))))
+  let typ : Ixon.Expr :=
+    .leanAll motiveTy (.leanAll leafTy (.leanAll nodeTy (.leanAll tRef (.app (.var 3) (.var 0)))))
+  let leafRhs : Ixon.Expr := .leanLam motiveTy (.leanLam leafTy (.leanLam nodeTy (.var 1)))
+  let nodeRhs : Ixon.Expr :=
+    .leanLam motiveTy (.leanLam leafTy (.leanLam nodeTy (.leanLam (.app (.ref 3 #[]) tRef)
+      (.app (.app (.var 1) (.var 0))
+        (.leanLam (.sort 0)
+          (.app (.app (.app (.app (.recur 0 #[2]) (.var 4)) (.var 3)) (.var 2)) (.app (.var 1) (.var 0))))))))
+  ⟨.recr ⟨false, false, 1, 0, 0, 1, 2, typ, #[⟨0, leafRhs⟩, ⟨1, nodeRhs⟩]⟩, #[],
+    #[realConstAddr wrapTreeIPrj, realConstAddr wrapTreeLeaf, realConstAddr wrapTreeNode,
+      realConstAddr wrapFnDef], #[.zero, .succ .zero, .var 0], #[]⟩
+private def sealedWrapTreeRec := sealConst wrapTreeRec
 
 #guard let ownedT := mkSingleLeafTree sealedWrapTreeBlk.1
        let asmT := mkSingleLeafTree sealedWrapFn.1
@@ -1202,7 +1290,9 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
          { roles := [(emptyRoleAddr, emptyRoleBytes)]
            trees := [ownedT, asmT]
            tags := [(sealedWrapFn.1, 2)]
-           consts := [sealedWrapFn, sealedWrapTreeBlk] }
+           consts := [sealedWrapFn, sealedWrapTreeBlk, sealConst wrapTreeIPrj, sealConst wrapTreeLeaf,
+                      sealConst wrapTreeNode, sealedWrapTreeRec]
+           models := [headEntry sealedWrapTreeBlk sealedWrapTreeRec] }
        acceptsCheck store emptyRoleAddr sealedWrapTreeBlk.1 &&
        acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
@@ -1356,61 +1446,6 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let rwBadBody := projRecValueFO kA [] 0 kCtorA 2 kRecA [l0] recTy 2 2 (.succ .zero) tyF0 (.lam tA (.bvar 0) default) 0
        okTargets && rw0.isSome && rw1.isSome && rwBadIdx.isNone && rwBadBody.isNone
 
--- 33c: Channel-7 `W[nW]` witness parser round-trip + positive/negative verification controls.
-#guard let wBlk := digestWordsOfByteList sealedStrictMapBlk.1
-       let wObj := digestWordsOfByteList sealedObjProp.1
-       let wIPrj := digestWordsOfByteList sealedStrictMapIPrj.1
-       let wFake := mkTestAddr 450
-       let storeW : Frames :=
-         { roles := [(emptyRoleAddr, emptyRoleBytes)]
-           consts := [sealedObjProp, sealedStrictMapBlk, sealedStrictMapIPrj, sealedStrictMapCPrj] }
-       let rtW : WRoleTable :=
-         { version := 1, bound := [{ roleIdx := 0, addr := wObj }, { roleIdx := 42, addr := wFake }]
-           evidence := []
-           byAddr := addrNatInsert (addrNatInsert .empty wObj 1) wFake 43 }
-       let payloadHeadBytes : ByteList :=
-         prependDigestWords wFake
-           (.cons 0                                             -- nA = 0
-             (.cons 3                                           -- nW = 3
-               (prependDigestWords wObj
-                 (.cons 0                                       -- kind = 0 (basisRole)
-                   (prependDigestWords wObj
-                     (.cons 1 (.cons 1 (.cons 1                 -- kind = 1 (depPath [1])
-                       (prependDigestWords wIPrj
-                         (.cons 3 (.cons 1 (.cons 0             -- kind = 3 (memberProj [0] 0 0)
-                           (.cons 0 (.cons 0 .nil))))))))))))))
-       let pH := parseModelPayloadWitnessHead payloadHeadBytes
-       let okParse := pH.ok && pH.witnesses.length == 3
-       let okDepPos :=
-         match IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
-                 (.depPath wObj [1]) with
-         | some (asm', _) => addrSetContains asm' wObj
-         | none => false
-       let okDepNegTarget :=
-         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
-           (.depPath wFake [1])).isNone
-       let okDepNegEmpty :=
-         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
-           (.depPath wObj [])).isNone
-       let okBasisPos :=
-         match IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
-                 (.basisRole wObj) with
-         | some (asm', _) => addrSetContains asm' wObj
-         | none => false
-       let okBasisNegNonBasis :=
-         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wBlk .empty .empty
-           (.basisRole wFake)).isNone
-       let okMemPos :=
-         match IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wIPrj .empty .empty
-                 (.memberProj wIPrj [0] 0 0) with
-         | some (asm', _) => addrSetContains asm' wIPrj && addrSetContains asm' wBlk
-         | none => false
-       let okMemNegForged :=
-         (IxCCAiur.IxVM.verifyOneModelWitnessStore storeW.store rtW wIPrj .empty .empty
-           (.memberProj wFake [0] 0 0)).isNone
-       okParse && okDepPos && okDepNegTarget && okDepNegEmpty &&
-       okBasisPos && okBasisNegNonBasis && okMemPos && okMemNegForged
-
 /-! ## 34. Wave 18 Positive Witnesses (F44) & Negative Controls (F42, F43-Binding, F51, F57) -/
 
 -- 34a (F44 Gap 1 — Positive witness): Real non-`Prop` structure `Prod.{u, v}` where the owning leaf's
@@ -1438,11 +1473,39 @@ private def wProdAddr : DigestWords := mkTestAddr 501
 private def wProdKey : Ix.Kernel.Key .anon :=
   keyOfAddr default (mutMemberProjAddr realBlake3Words wProdAddr 0
     (.indc { isUnsafe := false, lvls := 2, params := 2, indices := 0, typ := .sort 0, ctors := [] }))
+private def wProdRecAddr : DigestWords := mkTestAddr 502
+/-- `Prod.rec.{w, u, v} : {α : Type u} → {β : Type v} → {motive : α × β → Sort w} →
+((fst : α) → (snd : β) → motive (fst, snd)) → (t : α × β) → motive t`. -/
+private def wProdRecConst : WConstant :=
+  -- univs: 0 = u, 1 = v, 2 = u+1, 3 = v+1, 4 = w
+  let uv : NatList := .cons 0 (.cons 1 .nil)
+  let prodAt (a b : WExpr) : WExpr := .app (.app (.ref 0 uv) a) b
+  let motiveTy : WExpr := .all (prodAt (.var 1) (.var 0)) (.sort 4)
+  let mkTy : WExpr :=
+    .all (.var 2) (.all (.var 2)
+      (.app (.var 2) (.app (.app (.app (.app (.ref 1 uv) (.var 4)) (.var 3)) (.var 1)) (.var 0))))
+  let typ : WExpr :=
+    .all (.sort 2) (.all (.sort 3) (.all motiveTy (.all mkTy
+      (.all (prodAt (.var 3) (.var 2)) (.app (.var 2) (.var 0))))))
+  let rhs : WExpr :=
+    .lam (.sort 2) (.lam (.sort 3) (.lam motiveTy (.lam mkTy
+      (.lam (.var 3) (.lam (.var 3) (.app (.app (.var 2) (.var 1)) (.var 0)))))))
+  { info := .recr { k := false, isUnsafe := false, lvls := 3, params := 2, indices := 0,
+                    motives := 1, minors := 1, typ, rules := [{ fields := 2, rhs }] }
+    sharing := []
+    refs := [mutMemberProjAddr realBlake3Words wProdAddr 0
+               (.indc { isUnsafe := false, lvls := 2, params := 2, indices := 0, typ := .sort 0, ctors := [] }),
+             mutCtorProjAddr realBlake3Words wProdAddr 0 0]
+    univs := [.var 1, .var 2, .succ (.var 1), .succ (.var 2), .var 0]
+    binders := [] }
+/-- The `Prod` block loaded with its recursor record, as the channel-7 loader leaves it. -/
 private def wProdLoaded : LoadedEnv :=
-  recordLoadedConst { addr := wProdAddr, c := wProdBlock, hintTag := 0 } default
+  let st := recordLoadedConst { addr := wProdRecAddr, c := wProdRecConst, hintTag := 0 } <|
+    recordLoadedConst { addr := wProdAddr, c := wProdBlock, hintTag := 0 } default
+  { st with modelRecBlocks := addrDigestInsert .empty wProdAddr wProdRecAddr }
 
 private def wProdOwnedProj? : Option (Ix.Kernel.ProjTable .anon) :=
-  match convertMutsIndBlock default realBlake3Words wProdLoaded none wProdAddr wProdBlock
+  match convertMutsIndBlockWithRecs default realBlake3Words wProdLoaded none wProdAddr wProdBlock
           (match wProdBlock.info with | .muts ms => ms | _ => []) with
   | some d =>
     match runCertifiedKernelTrie false [] [d] with
@@ -1561,13 +1624,14 @@ private def wAliasedRecConst : WConstant :=
   let st0 : LoadedEnv :=
     { stBase with
       recsByMajor := recsTrieCons .empty wAliasedIPrjAddr
-        { addr := wAliasedRecAddr, c := wAliasedRecConst, hintTag := 0 } }
+        { addr := wAliasedRecAddr, c := wAliasedRecConst, hintTag := 0 }
+      modelRecBlocks := addrDigestInsert .empty wAliasedIndAddr wAliasedRecAddr }
   let mySortDecl? := wSingletonToDeclPreWith default .empty wMySortAddr wMySortConst (.regular 0) .empty
   let indMs := match wAliasedIndBlock.info with | .muts ms => ms | _ => []
   match mySortDecl? with
   | none => false
   | some (dSort, _) =>
-    match runCertifiedKernelTrie false [] [dSort] with
+    match runCertifiedKernelTrie false [] [(dSort, none)] with
     | none => false
     | some (_, envSort) =>
       let mySortKey := keyOfAddr default wMySortAddr
@@ -1575,10 +1639,10 @@ private def wAliasedRecConst : WConstant :=
       | none => false
       | some ciSort =>
         let t0 : Ix.Kernel.FinalTrie .anon := Ix.Kernel.FinalTrie.overlay Ix.Kernel.KeyTrie.empty ciSort
-        match convertMutsIndBlock default realBlake3Words st0 (some t0) wAliasedIndAddr wAliasedIndBlock indMs with
+        match convertMutsIndBlockWithRecs default realBlake3Words st0 (some t0) wAliasedIndAddr wAliasedIndBlock indMs with
         | none => false
         | some dInd =>
-          match runCertifiedKernelTrie false [] [dSort, dInd] with
+          match runCertifiedKernelTrie false [] [(dSort, none), dInd] with
           | none => false
           | some (_, envOwned) =>
             match buildAssumedMutsIndCis default realBlake3Words st0 wAliasedIndAddr wAliasedIndBlock indMs t0 with
@@ -1640,9 +1704,9 @@ private def mkF42Const (b1 : WBinderNode) : WConstant :=
 -- (`56`), forged `True` (`18`), and forged standalone basis recursor `Nat.rec` (`3`).
 #guard
   let initAcc : PlanAcc := { trie := Ix.Kernel.KeyTrie.empty, env := Ix.Kernel.Env.empty, revPlanned := [] }
-  let rejCT := (planDeclCisFinal false initAcc (.axiomDecl ⟨.role .trustCompiler, [], .sort .zero⟩)).isNone
-  let rejSorryDef := (planDeclCisFinal false initAcc (.defnDecl ⟨.role .sorryAx, [], .sort .zero⟩ (.sort .zero) .opaque)).isNone
-  let rejForgedTrue := (planDeclCisFinal false initAcc (.defnDecl ⟨.role .and, [], .sort .zero⟩ (.sort .zero) .opaque)).isNone
+  let rejCT := (planDeclCisFinal false initAcc (.axiomDecl ⟨.role .trustCompiler, [], .sort .zero⟩) none).isNone
+  let rejSorryDef := (planDeclCisFinal false initAcc (.defnDecl ⟨.role .sorryAx, [], .sort .zero⟩ (.sort .zero) .opaque) none).isNone
+  let rejForgedTrue := (planDeclCisFinal false initAcc (.defnDecl ⟨.role .and, [], .sort .zero⟩ (.sort .zero) .opaque) none).isNone
   let ctxEmpty := Ix.Kernel.mkFinalEnv Ix.Kernel.KeyTrie.empty 0
   let rejEmpty := !checkBindingAnchorsFinalFO ctxEmpty
   let ctxSorry := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [.axiomInfo ⟨Ix.Kernel.sorryAxName, [0], .sort .zero⟩]) 1
@@ -1695,8 +1759,7 @@ private def mkF42Const (b1 : WBinderNode) : WConstant :=
 
 -- 34e (F51 — Negative controls): Modeled 2-inductive `.muts` block carrying an inline `.recr` is
 -- rejected by `convertMutsIndBlock`, `loadModelAdviceStore`,
--- `buildAssumedInlineRecCis`, `collectAssumedNodeStore`, AND
--- `verifyOneModelWitnessStore` (`.containerRec` smuggling).
+-- `buildAssumedInlineRecCis`, AND `collectAssumedNodeStore`.
 private def emptyStoreForCtrl : IxCCAiur.IxVM.Store :=
   { claim := .nil, consts := .empty, blobs := .empty, roles := .empty,
     trees := .empty, advice := .empty, hints := .empty }
@@ -1728,10 +1791,7 @@ private def wF51ParentConst : WConstant :=
   let rejInlineRec := (buildAssumedInlineRecCis default realBlake3Words stF51Base wF51RecPrjAddr 2 wF51BlkAddr Ix.Kernel.KeyTrie.empty).isNone
   let rPrjPC : ParsedWConst := { c := wF51RPrjConst, usedRefs := emptyWConstRefs, refsExact := true }
   let rejCollStore := !(IxCCAiur.IxVM.collectAssumedNodeStore emptyStoreForCtrl default .empty wF51RecPrjAddr rPrjPC true stF51Base []).ok
-  let rejWitStore :=
-    (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wF51ParentAddr .empty stF51Base.consts
-      (.containerRec wF51RecPrjAddr [1])).isNone
-  rejConv && rejAdvStore && rejInlineRec && rejCollStore && rejWitStore
+  rejConv && rejAdvStore && rejInlineRec && rejCollStore
 
 -- 34f (F57 — Negative controls): Non-canonical assumed basis `.muts` (`FakeEq` bound to `Role.eq`),
 -- forged `.quot`, forged `Quot.sound`, and forged standalone basis `.recr` (`Nat.rec`) are ALL
@@ -1792,122 +1852,34 @@ private def wFakeNatRecConst : WConstant :=
   rejPinQuot && rejBuildQuot && rejPinQS && rejBuildQS &&
   rejPinNatRec && rejBuildNatRec
 
--- 34g (P0-1 / F52-Ch7 — Negative & positive controls):
--- 1) 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`) is REJECTED by
---    `loadModelAdviceStore` and `checkAdviceAddrsClosureStore`.
--- 2) Direct `asmSet` smuggling (`evil ∈ asmSet` placed into `pHead.advice`, OR `recBlock ∈ asmSet`)
---    is REJECTED by `loadModelAdviceStore` and `addrListDisjointFrom`.
--- 3) Honest advice (`advGood` with no external deps) is ACCEPTED by `loadModelAdviceStore`.
-private def wF52BlkAddr : DigestWords := mkTestAddr 560
-private def wF52RecAddr : DigestWords := mkTestAddr 561
-private def wF52EvilAddr : DigestWords := mkTestAddr 562
-private def wF52HelperAddr : DigestWords := mkTestAddr 563
-private def wF52AdvTrampAddr : DigestWords := mkTestAddr 564
-private def wF52AdvGoodAddr : DigestWords := mkTestAddr 565
-private def wF52T0Addr : DigestWords := mkTestAddr 566
-private def wF52T1Addr : DigestWords := mkTestAddr 567
-private def wF52R0Addr : DigestWords := mkTestAddr 568
-private def wF52R1Addr : DigestWords := mkTestAddr 569
-
-private def wF52BlkConst : WConstant :=
-  let ind0 : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
-  { info := .muts [.indc ind0, .indc ind0], sharing := [], refs := [], univs := [.zero], binders := [] }
-
-private def wF52RecConst : WConstant :=
-  let r0 : WRec :=
-    { k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0,
-      motives := 1, minors := 0, typ := .sort 0, rules := [] }
-  { info := .muts [.recr r0, .recr r0], sharing := [], refs := [], univs := [.zero], binders := [] }
-
-private def wF52EvilConst : WConstant :=
-  { info := .axio { isUnsafe := false, lvls := 0, typ := .sort 0 },
-    sharing := [], refs := [], univs := [.zero], binders := [] }
-
-private def wF52HelperConst : WConstant :=
-  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-                    typ := .ref 0 .nil, value := .ref 0 .nil },
-    sharing := [], refs := [wF52EvilAddr], univs := [], binders := [] }
-
-private def wF52AdvTrampConst : WConstant :=
-  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-                    typ := .ref 0 .nil, value := .ref 0 .nil },
-    sharing := [], refs := [wF52HelperAddr], univs := [], binders := [] }
-
-private def wF52AdvGoodConst : WConstant :=
-  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-                    typ := .sort 0, value := .sort 0 },
-    sharing := [], refs := [], univs := [.zero], binders := [] }
-
-private def mkF52Payload (recB : DigestWords) (advList : List DigestWords)
-    (t0 t1 r0 r1 : DigestWords) : ByteList :=
-  let rec appendAddrs : List DigestWords → ByteList → ByteList
-    | [], acc => acc
-    | a :: rest, acc => prependDigestWords a (appendAddrs rest acc)
-  let tail := appendAddrs [t0, t1, r0, r1] .nil
-  let withW := ByteList.cons 0 tail
-  let withAdv := ByteList.cons advList.length (appendAddrs advList withW)
-  prependDigestWords recB withAdv
+-- 34g: channel-7 recursor heads. An owned inductive block's head is exactly 34 bytes: the address
+-- of its recursor record followed by `0x00 0x00`. That head is accepted; a head of another length,
+-- with a non-zero tail, or in the payload form (record, advice list, witnesses) is refused, and so
+-- is a missing head for an owned block. The block assumed by a `CheckEnv` claim needs no head.
+private def sepFalseId : Ixon.Constant :=
+  ⟨.defn ⟨.defn, .safe, {}, 0, .leanAll (.ref 0 #[]) (.ref 0 #[]), .leanLam (.ref 0 #[]) (.var 0)⟩,
+    #[], #[realConstAddr sepFalseProj], #[], #[]⟩
 
 #guard
-  let stF52 : LoadedEnv :=
-    recordLoadedConst { addr := wF52R1Addr, c := wF52AdvGoodConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52R0Addr, c := wF52AdvGoodConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52T1Addr, c := wF52AdvGoodConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52T0Addr, c := wF52AdvGoodConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52AdvGoodAddr, c := wF52AdvGoodConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52AdvGoodConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52AdvTrampAddr, c := wF52AdvTrampConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52AdvTrampConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52HelperAddr, c := wF52HelperConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52HelperConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52EvilAddr, c := wF52EvilConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52EvilConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52RecAddr, c := wF52RecConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52RecConst, refsExact := true } <|
-    recordLoadedConst { addr := wF52BlkAddr, c := wF52BlkConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF52BlkConst, refsExact := true } default
-  let asmEvil : AddrNatTrie := addrSetInsert .empty wF52EvilAddr
-  let asmRec : AddrNatTrie := addrSetInsert .empty wF52RecAddr
-  let mkStore (payload : ByteList) : IxCCAiur.IxVM.Store :=
-    { emptyStoreForCtrl with advice := blobTrieInsert .empty wF52BlkAddr payload }
-  let goodAdvList := [wF52AdvGoodAddr, wF52T0Addr, wF52T1Addr, wF52R0Addr, wF52R1Addr]
-  -- Positive baseline: honest advice with distinct model slots and `asmSet = {evil}`
-  let payGood := mkF52Payload wF52RecAddr goodAdvList
-    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let okGoodStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmEvil).ok
-  -- Exploit 1: 2-hop non-`asmSet` trampoline (`advTramp → helper ∉ asmSet → evil ∈ asmSet`)
-  let payTramp := mkF52Payload wF52RecAddr [wF52AdvTrampAddr, wF52T0Addr, wF52T1Addr, wF52R0Addr, wF52R1Addr]
-    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let rejTrampStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payTramp) default wF52BlkAddr stF52 asmEvil).ok
-  -- Exploit 2a: direct `asmSet` smuggling via `pHead.advice` (`evil ∈ asmSet` in `advice`)
-  let paySmugAdv := mkF52Payload wF52RecAddr (wF52EvilAddr :: goodAdvList)
-    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let rejSmugAdvStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore paySmugAdv) default wF52BlkAddr stF52 asmEvil).ok
-  -- Exploit 2b: direct `asmSet` smuggling via `recBlock ∈ asmSet`
-  let rejSmugRecStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmRec).ok
-  -- Positive control 4: pure closed auxiliary advice record colliding by content hash with `asmSet`
-  -- (e.g. a modeled inductive's 2-ctor tag enum hashing identically to `Bool ∈ asmSet`) is ACCEPTED
-  let asmGood : AddrNatTrie := addrSetInsert .empty wF52AdvGoodAddr
-  let okPureCollisionStore := (IxCCAiur.IxVM.loadModelAdviceStore (mkStore payGood) default wF52BlkAddr stF52 asmGood).ok
-  -- Negative control 5: duplicate model slot address is REJECTED
-  let payDupSlot := mkF52Payload wF52RecAddr goodAdvList
-    wF52T0Addr wF52T0Addr wF52R0Addr wF52R1Addr
-  let rejDupStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payDupSlot) default wF52BlkAddr stF52 asmEvil).ok
-  -- Negative control 6: model slot outside `pHead.advice` is REJECTED
-  let payMissingSlot := mkF52Payload wF52RecAddr [wF52T0Addr, wF52T1Addr, wF52R0Addr]
-    wF52T0Addr wF52T1Addr wF52R0Addr wF52R1Addr
-  let rejMissingStore := !(IxCCAiur.IxVM.loadModelAdviceStore (mkStore payMissingSlot) default wF52BlkAddr stF52 asmEvil).ok
-  -- Direct disjointness helper check
-  let okDisj := addrListDisjointFrom asmEvil [wF52RecAddr, wF52AdvGoodAddr] &&
-    !addrListDisjointFrom asmEvil [wF52RecAddr, wF52EvilAddr] &&
-    !addrListDisjointFrom asmRec [wF52RecAddr, wF52AdvGoodAddr]
-  okGoodStore && rejTrampStore && rejSmugAdvStore && rejSmugRecStore &&
-  okPureCollisionStore && rejDupStore && rejMissingStore &&
-  okDisj
+  let sId := sealConst sepFalseId
+  let consts := [sealedFalseFam, sealedSepProj, sealedSepRec, sId]
+  let recA := sealedSepRec.1
+  let good := byteListAppend recA (.cons 0 (.cons 0 .nil))
+  let short := byteListAppend recA (.cons 0 .nil)
+  let long := byteListAppend recA (.cons 0 (.cons 0 (.cons 0 .nil)))
+  let tailLo := byteListAppend recA (.cons 0 (.cons 1 .nil))
+  let tailHi := byteListAppend recA (.cons 1 (.cons 0 .nil))
+  let payloadForm := byteListAppend recA (.cons 1 (byteListAppend sId.1 (.cons 0 .nil)))
+  let checkWith (head : ByteList) : Bool :=
+    acceptsCheck { mkStore consts with models := [(sealedFalseFam.1, head)] } emptyRoleAddr sId.1
+  let ownedT := mkSingleLeafTree sId.1
+  let asmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
+  let envFrames (models : List (ByteList × ByteList)) : Frames :=
+    { roles := [(emptyRoleAddr, emptyRoleBytes)], trees := [ownedT, asmT], consts, models }
+  checkWith good && !checkWith short && !checkWith long && !checkWith tailLo &&
+  !checkWith tailHi && !checkWith payloadForm &&
+  !acceptsCheck (mkStore consts) emptyRoleAddr sId.1 &&
+  acceptsCheckEnv (envFrames []) emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 34h (P1-1 & P1-2 / F44 Gap 4 — Negative & positive controls):
 -- 1) Forged large-eliminating recursor (`r.lvls = 1` on 0-level 2-ctor `Prop` inductive `MyOr`)
@@ -2014,7 +1986,7 @@ private def wAliasedMutsRecConst : WConstant :=
       match wSingletonToDeclPreWith default .empty wMySortAddr wMySortConst (.regular 0) .empty with
       | none => false
       | some (dSort, _) =>
-        match runCertifiedKernelTrie false [] [dSort] with
+        match runCertifiedKernelTrie false [] [(dSort, none)] with
         | none => false
         | some (_, envSort) =>
           match envSort.find? (keyOfAddr default wMySortAddr) with
@@ -2035,167 +2007,6 @@ private def wAliasedMutsRecConst : WConstant :=
               | some [ciM], some [ciN] => Ix.Kernel.constantInfoEqFO ciM ciN
               | _, _ => false
     rejNativeLarge && rejStandLarge && rejMutsLarge && rejMuts2Large && okSmall && okAliasedMutsRec
-
--- 34i (Positive & negative controls — separate pure-recursor `.rPrj` on modeled `iblock`):
--- 1) Modeled 2-inductive `iblock` with `hasRecr = false` paired with a separate pure-recursor
---    `.muts [.recr r]` block (`rBlk != iblock`) is ACCEPTED by
---    `verifyOneModelWitnessStore` (both `includeContainerRec = false` and `true`).
--- 2) A separate pure-recursor `.rPrj` targeting `wF51BlkAddr` (`hasRecr = true`) is still REJECTED,
---    preserving F51 alongside `34e`'s inline `.rPrj` rejection.
-private def wModSepIBlkAddr : DigestWords := mkTestAddr 580
-private def wModSepIPrjAddr : DigestWords := mkTestAddr 581
-private def wModSepRBlkAddr : DigestWords := mkTestAddr 582
-private def wModSepRPrjAddr : DigestWords := mkTestAddr 583
-private def wModSepParentAddr : DigestWords := mkTestAddr 584
-private def wModSepBadIPrjAddr : DigestWords := mkTestAddr 585
-private def wModSepBadRBlkAddr : DigestWords := mkTestAddr 586
-private def wModSepBadRPrjAddr : DigestWords := mkTestAddr 587
-
-private def wModSepIBlkConst : WConstant :=
-  let indA : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
-  let indB : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
-  { info := .muts [.indc indA, .indc indB], sharing := [], refs := [], univs := [.zero], binders := [] }
-private def wModSepIPrjConst : WConstant :=
-  { info := .iPrj 0 wModSepIBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wModSepRecInfo : WRec :=
-  let motiveTy : WExpr := .all (.ref 0 .nil) (.sort 0)
-  { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
-    motives := 1, minors := 0,
-    typ := .all motiveTy (.all (.ref 0 .nil) (.app (.var 1) (.var 0))),
-    rules := [] }
-private def wModSepRBlkConst : WConstant :=
-  { info := .muts [.recr wModSepRecInfo], sharing := [], refs := [wModSepIPrjAddr],
-    univs := [.zero], binders := [] }
-private def wModSepRPrjConst : WConstant :=
-  { info := .rPrj 0 wModSepRBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wModSepParentConst : WConstant :=
-  { info := .muts [.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0,
-                           typ := .all (.ref 0 .nil) (.sort 0), ctors := [] }],
-    sharing := [], refs := [wModSepIBlkAddr], univs := [.zero], binders := [] }
-private def wModSepBadParentAddr : DigestWords := mkTestAddr 588
-private def wModSepBadParentConst : WConstant :=
-  { info := .muts [.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0,
-                           typ := .all (.ref 0 .nil) (.sort 0), ctors := [] }],
-    sharing := [], refs := [wF51BlkAddr], univs := [.zero], binders := [] }
-private def wModSepBadIPrjConst : WConstant :=
-  { info := .iPrj 0 wF51BlkAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wModSepBadRBlkConst : WConstant :=
-  { info := .muts [.recr wModSepRecInfo], sharing := [], refs := [wModSepBadIPrjAddr],
-    univs := [.zero], binders := [] }
-private def wModSepBadRPrjConst : WConstant :=
-  { info := .rPrj 0 wModSepBadRBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
-
-#guard
-  let stSep : LoadedEnv :=
-    recordLoadedConst { addr := wModSepBadRPrjAddr, c := wModSepBadRPrjConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepBadRPrjConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepBadRBlkAddr, c := wModSepBadRBlkConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepBadRBlkConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepBadIPrjAddr, c := wModSepBadIPrjConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepBadIPrjConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepBadParentAddr, c := wModSepBadParentConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepBadParentConst, refsExact := true } <|
-    recordLoadedConst { addr := wF51BlkAddr, c := wF51BlkConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wF51BlkConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepParentAddr, c := wModSepParentConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepParentConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepRPrjAddr, c := wModSepRPrjConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepRPrjConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepRBlkAddr, c := wModSepRBlkConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepRBlkConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepIPrjAddr, c := wModSepIPrjConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepIPrjConst, refsExact := true } <|
-    recordLoadedConst { addr := wModSepIBlkAddr, c := wModSepIBlkConst, hintTag := 0,
-                        usedRefs := usedRefIdxsOfWConst wModSepIBlkConst, refsExact := true } default
-  let okStoreNoInc :=
-    match IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepParentAddr .empty stSep.consts
-            (.containerRec wModSepRPrjAddr [1]) false with
-    | some (asmOut, _) =>
-      addrSetContains asmOut wModSepIBlkAddr && !addrSetContains asmOut wModSepRPrjAddr
-    | none => false
-  let okStoreInc :=
-    match IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepParentAddr .empty stSep.consts
-            (.containerRec wModSepRPrjAddr [1]) true with
-    | some (asmOut, _) =>
-      addrSetContains asmOut wModSepIBlkAddr &&
-      addrSetContains asmOut wModSepRPrjAddr &&
-      addrSetContains asmOut wModSepRBlkAddr
-    | none => false
-  let rejHasRecrStore :=
-    (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepBadParentAddr .empty stSep.consts
-      (.containerRec wModSepBadRPrjAddr [1]) true).isNone
-  let rejInlineF51Store :=
-    (IxCCAiur.IxVM.verifyOneModelWitnessStore emptyStoreForCtrl default wModSepBadParentAddr .empty
-      (recordLoadedConst { addr := wF51RecPrjAddr, c := wF51RPrjConst, hintTag := 0,
-                           usedRefs := usedRefIdxsOfWConst wF51RPrjConst, refsExact := true } stSep).consts
-      (.containerRec wF51RecPrjAddr [1]) true).isNone
-  okStoreNoInc && okStoreInc && rejHasRecrStore && rejInlineF51Store
-
--- 34j (Positive & negative controls — assumed projection defn promotes assumed modeled structure):
--- 1) Assumed `.defn`, assumed `.dPrj`, and assumed non-inductive `.muts` projection definitions
---    targeting an assumed modeled 1-ctor zero-index structure block promote that block in both
---    `findAssumedModeledMajorsStore`.
--- 2) An assumed standalone `.recr` targeting the same assumed modeled block is NOT promoted.
-private def wModProjBlkAddr : DigestWords := mkTestAddr 590
-private def wModProjIPrjAddr : DigestWords := mkTestAddr 591
-private def wModProjDefAddr : DigestWords := mkTestAddr 592
-private def wModProjMutsAddr : DigestWords := mkTestAddr 593
-private def wModProjDPrjAddr : DigestWords := mkTestAddr 594
-private def wModProjRecAddr : DigestWords := mkTestAddr 595
-
-private def wModProjBlkConst : WConstant :=
-  let ctor0 : WCtor :=
-    { isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 1,
-      listedModes := false, fieldModes := .nil, typ := .all (.sort 0) (.recur 0 .nil) }
-  let indStruct : WInd :=
-    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 1, ctors := [ctor0] }
-  let indSib : WInd :=
-    { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
-  { info := .muts [.indc indStruct, .indc indSib], sharing := [], refs := [],
-    univs := [.zero, .succ .zero], binders := [] }
-private def wModProjIPrjConst : WConstant :=
-  { info := .iPrj 0 wModProjBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wModProjWDef : WDef :=
-  { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-    typ := .all (.ref 0 .nil) (.sort 0),
-    value := .lam (.ref 0 .nil) (.prj 0 (.prjTail 0 (.var 0))) }
-private def wModProjDefConst : WConstant :=
-  { info := .defn wModProjWDef, sharing := [], refs := [wModProjIPrjAddr],
-    univs := [.zero], binders := [] }
-private def wModProjMutsConst : WConstant :=
-  { info := .muts [.defn wModProjWDef], sharing := [], refs := [wModProjIPrjAddr],
-    univs := [.zero], binders := [] }
-private def wModProjDPrjConst : WConstant :=
-  { info := .dPrj 0 wModProjMutsAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wModProjRecConst : WConstant :=
-  { info := .recr wModSepRecInfo, sharing := [], refs := [wModProjIPrjAddr],
-    univs := [.zero], binders := [] }
-
-#guard
-  let stProj0 : LoadedEnv :=
-    recordLoadedConst { addr := wModProjRecAddr, c := wModProjRecConst, hintTag := 0 } <|
-    recordLoadedConst { addr := wModProjDPrjAddr, c := wModProjDPrjConst, hintTag := 0 } <|
-    recordLoadedConst { addr := wModProjMutsAddr, c := wModProjMutsConst, hintTag := 0 } <|
-    recordLoadedConst { addr := wModProjDefAddr, c := wModProjDefConst, hintTag := 0 } <|
-    recordLoadedConst { addr := wModProjIPrjAddr, c := wModProjIPrjConst, hintTag := 0 } <|
-    recordLoadedConst { addr := wModProjBlkAddr, c := wModProjBlkConst, hintTag := 0 } default
-  let asmAll : AddrNatTrie :=
-    addrSetInsert (addrSetInsert (addrSetInsert (addrSetInsert (addrSetInsert (addrSetInsert .empty
-      wModProjBlkAddr) wModProjIPrjAddr) wModProjDefAddr) wModProjMutsAddr) wModProjDPrjAddr) wModProjRecAddr
-  let stProj : LoadedEnv := { stProj0 with assumedSet := asmAll }
-  let checkPromoted := fun (res : Option (AddrNatTrie × List DigestWords × Bool)) =>
-    match res with
-    | some (acc, [blk], true) => digestWordsEq blk wModProjBlkAddr && addrSetContains acc wModProjBlkAddr
-    | _ => false
-  let checkNoPromo := fun (res : Option (AddrNatTrie × List DigestWords × Bool)) =>
-    match res with
-    | some (_, [], false) => true
-    | _ => false
-  let okDefStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjDefAddr] .empty [] false)
-  let okDPrjStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjDPrjAddr] .empty [] false)
-  let okMutsStore := checkPromoted (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjMutsAddr] .empty [] false)
-  let okRecNotPromoStore := checkNoPromo (IxCCAiur.IxVM.findAssumedModeledMajorsStore emptyStoreForCtrl default stProj [wModProjRecAddr] .empty [] false)
-  okDefStore && okDPrjStore && okMutsStore && okRecNotPromoStore
 
 -- Negative control: channel-7 `modelKeys` universe-parameter collapse & native-route bypass
 -- 1) `wSingletonToDeclPreWith` rejects `remapLarge = true` when `d.lvls ≠ indLvls + 1`,
@@ -2231,6 +2042,19 @@ private def c1EqBlk : Ixon.Constant :=
   ⟨.muts #[.indc ⟨false, 1, 2, 1, eqTyp, #[⟨false, 1, 0, 2, 0, .inherited, reflTyp⟩]⟩],
     #[], #[], #[.zero, .var 0], #[]⟩
 private def c1EqIPrj : Ixon.Constant := ⟨.iPrj ⟨0, realConstAddr c1EqBlk⟩, #[], #[], #[], #[]⟩
+private def c1EqCPrj : Ixon.Constant := ⟨.cPrj ⟨0, 0, realConstAddr c1EqBlk⟩, #[], #[], #[], #[]⟩
+/-- The `Eq`-shaped block's recursor `{α : Sort u} → {a : α} → {motive : (b : α) → a = b → Sort w} →
+motive a (refl a) → {b : α} → (t : a = b) → motive b t` (K). -/
+private def c1EqRec : Ixon.Constant :=
+  let eqAt (t a b : Ixon.Expr) : Ixon.Expr := .app (.app (.app (.ref 0 #[1]) t) a) b
+  let motiveTy : Ixon.Expr := .leanAll (.var 1) (.leanAll (eqAt (.var 2) (.var 1) (.var 0)) (.sort 2))
+  let reflTy : Ixon.Expr := .app (.app (.var 0) (.var 1)) (.app (.app (.ref 1 #[1]) (.var 2)) (.var 1))
+  let typ : Ixon.Expr :=
+    .leanAll (.sort 1) (.leanAll (.var 0) (.leanAll motiveTy (.leanAll reflTy (.leanAll (.var 3)
+      (.leanAll (eqAt (.var 4) (.var 3) (.var 0)) (.app (.app (.var 3) (.var 1)) (.var 0)))))))
+  let rhs : Ixon.Expr := .leanLam (.sort 1) (.leanLam (.var 0) (.leanLam motiveTy (.leanLam reflTy (.var 0))))
+  ⟨.recr ⟨true, false, 2, 2, 1, 1, 1, typ, #[⟨0, rhs⟩]⟩, #[],
+    #[realConstAddr c1EqIPrj, realConstAddr c1EqCPrj], #[.zero, .var 1, .var 0], #[]⟩
 private def c1DefD : Ixon.Constant :=
   let eqU : Ixon.Expr := .ref 0 #[1]
   let eqV : Ixon.Expr := .ref 0 #[2]
@@ -2320,7 +2144,10 @@ private def c1FalseS : Ixon.Constant :=
   runV { claim := claimS, roles, consts } == 0 &&
   runV { claim := claimS, roles, consts, advice := [(blkW, payA)] } == 0 &&
   runV { claim := claimS, roles, consts, advice := [(blkW, payB)] } == 0 &&
-  runV { claim := mkChk sD.1, roles, consts } == 1
+  let sEqCPrj := sealConst c1EqCPrj
+  let sEqRec := sealConst c1EqRec
+  runV { claim := mkChk sD.1, roles, consts := consts ++ [mkWord sEqCPrj, mkWord sEqRec],
+         advice := [mkWord (headEntry sEqBlk sEqRec)] } == 1
 
 -- Finding 39 store-loader controls: a nested 1-inductive block `B_FAKE` whose constructor mentions
 -- `listAddr` MUST fail closed in `preloadBlockRefsStore` and `blockIsModeledWithPreloadStore`

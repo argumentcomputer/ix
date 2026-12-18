@@ -3189,37 +3189,6 @@ def parseModelPayloadHead (bs : ByteList) : ParseModelPayloadHead :=
           | some (ws, rem) =>
             { ok := true, recBlock := pRec.addr, advice := pAdv.vals, witnesses := ws, tail := rem }
 
-structure ParseModelPayloadWitnessHead where
-  ok : Bool
-  recBlock : DigestWords
-  advice : List DigestWords
-  witnesses : List ModelWitness
-  deriving BEq, DecidableEq
-
-def parseModelPayloadWitnessHead (bs : ByteList) : ParseModelPayloadWitnessHead :=
-  let fail : ParseModelPayloadWitnessHead :=
-    { ok := false, recBlock := zeroDigestWords, advice := [], witnesses := [] }
-  let pRec := parseAddrWords bs
-  match pRec.ok with
-  | false => fail
-  | true =>
-    let pNA := parseTagN0Small pRec.rest
-    match pNA.ok with
-    | false => fail
-    | true =>
-      let pAdv := parseAddrWordsList pNA.val pNA.rest
-      match pAdv.ok with
-      | false => fail
-      | true =>
-        let pNW := parseTagN0Small pAdv.rest
-        match pNW.ok with
-        | false => fail
-        | true =>
-          match parseModelWitnessList pNW.val pNW.rest with
-          | none => fail
-          | some (ws, _) =>
-            { ok := true, recBlock := pRec.addr, advice := pAdv.vals, witnesses := ws }
-
 /-- Parsed model-address tail of a channel-7 payload (`typeModels`, `ctorModels`, `recModels`, `iotas`, `tail`). -/
 structure ParseModelPayloadTail where
   ok : Bool
@@ -3432,10 +3401,6 @@ def insertProjModelsIfPresent (c : WConstant) (acc : AddrModelTrie)
     (typeKeys : List (Key .anon)) (ms : List WMutConst) (tail : ByteList) :
     Option AddrModelTrie :=
   insertProjModelsLoop c acc typeKeys ms tail
-
-def addrSetInsertList (acc : AddrNatTrie) : List DigestWords → AddrNatTrie
-  | [] => acc
-  | d :: rest => addrSetInsertList (addrSetInsert acc d) rest
 
 def keyTrieInsertListBool (t : KeyTrie .anon Bool) : List (Key .anon) → KeyTrie .anon Bool
   | [] => t
