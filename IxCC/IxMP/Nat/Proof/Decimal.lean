@@ -1,5 +1,6 @@
 import IxMP.Nat.Decimal
 import IxMP.Nat.Gcd
+import IxMP.Nat.Proof.Add
 import IxMP.Nat.Proof.Div
 import IxMP.Nat.Proof.MulFast
 
@@ -2107,9 +2108,155 @@ theorem toDecimal_eq_repr (x : Natural) : toDecimal x = Nat.repr x.toNat := by
     String.ofByteArray (Nat.toDigits 10 x.toNat).utf8Encode (.intro (Nat.toDigits 10 x.toNat) rfl)
   simp only [toDecimalBytes_eq_utf8Encode]
 
+private theorem toNat_ofLimbs_single (w : UInt64) :
+    (ofLimbs ((Array.emptyWithCapacity 1).push w)).toNat = w.toNat := by
+  rw [toNat_ofLimbs]
+  show IxMP.Spec.natOfLimbs [w] = w.toNat
+  simp [IxMP.Spec.natOfLimbs_cons, IxMP.Spec.natOfLimbs_nil]
 
+private theorem isDigit_iff_ascii (c : Char) :
+    c.isDigit = (decide (48 ≤ c.toNat) && decide (c.toNat ≤ 57)) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [Char.isDigit_iff_toNat, Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq]
+  rfl
 
+private theorem ofDecimalLoop_spec (cs : List Char) :
+    ∀ (cv cp : UInt64) (cnt : Nat) (acc : Natural),
+      cnt < 19 → cp.toNat = 10 ^ cnt → cv.toNat < 10 ^ cnt →
+      (ofDecimalLoop cs cv cp cnt acc).map Natural.toNat =
+        if cs.all Char.isDigit then
+          some (Nat.ofDigitChars 10 cs (acc.toNat * 10 ^ cnt + cv.toNat))
+        else none := by
+  induction cs with
+  | nil =>
+    intro cv cp cnt acc hcnt hcp hcv
+    simp only [ofDecimalLoop, List.all_nil, ↓reduceIte]
+    by_cases h0 : cnt = 0
+    · subst h0
+      simp only [Nat.pow_zero, Nat.mul_one] at hcv ⊢
+      have hv0 : cv.toNat = 0 := by omega
+      simp [hv0, Nat.ofDigitChars_nil]
+    · simp only [h0, ↓reduceIte, Option.map_some, toNat_add, toNat_mul, toNat_ofLimbs_single,
+        hcp, Nat.ofDigitChars_nil]
+  | cons c rest ih =>
+    intro cv cp cnt acc hcnt hcp hcv
+    simp only [ofDecimalLoop, List.all_cons]
+    have h19 : 10 ^ (cnt + 1) ≤ 10 ^ 19 := Nat.pow_le_pow_right (by decide) (by omega)
+    have hpow2 : 10 ^ 19 < 2 ^ 64 := by decide
+    have hstepPow : 10 ^ cnt * 10 = 10 ^ (cnt + 1) := (Nat.pow_succ 10 cnt).symm
+    simp only [isDigit_iff_ascii c]
+    cases hd : decide (48 ≤ c.toNat) && decide (c.toNat ≤ 57)
+    · simp
+    · simp only [↓reduceIte, Bool.true_and]
+      have hbd : 48 ≤ c.toNat ∧ c.toNat ≤ 57 := by
+        simpa [Bool.and_eq_true, decide_eq_true_eq] using hd
+      have hu : (UInt64.ofNat (c.toNat - 48)).toNat = c.toNat - 48 := by
+        rw [UInt64.toNat_ofNat']
+        exact Nat.mod_eq_of_lt (by omega)
+      have hvN : (cv * 10 + UInt64.ofNat (c.toNat - 48)).toNat = cv.toNat * 10 + (c.toNat - 48) := by
+        rw [UInt64.toNat_add, UInt64.toNat_mul, hu]
+        have h10 : (10 : UInt64).toNat = 10 := rfl
+        have hm1 : cv.toNat * 10 < 2 ^ 64 := by omega
+        rw [h10, Nat.mod_eq_of_lt hm1, Nat.mod_eq_of_lt (by omega)]
+      have hpN : (cp * 10).toNat = 10 ^ (cnt + 1) := by
+        rw [UInt64.toNat_mul, hcp]
+        have h10 : (10 : UInt64).toNat = 10 := rfl
+        rw [h10, hstepPow, Nat.mod_eq_of_lt (by omega)]
+      have hzero : '0'.toNat = 48 := rfl
+      have haccEq : (acc.toNat * 10 ^ (cnt + 1) + (cv.toNat * 10 + (c.toNat - 48))) =
+          10 * (acc.toNat * 10 ^ cnt + cv.toNat) + (c.toNat - '0'.toNat) := by
+        rw [hzero, Nat.mul_add, Nat.mul_comm 10 (acc.toNat * 10 ^ cnt), Nat.mul_assoc, hstepPow,
+          Nat.mul_comm 10 cv.toNat, Nat.add_assoc]
+      by_cases h19eq : cnt + 1 = 19
+      · simp only [h19eq, ↓reduceIte]
+        rw [ih 0 1 0 _ (by decide) (by decide) (by decide)]
+        simp only [toNat_add, toNat_mul, toNat_ofLimbs_single, hpN, hvN, Nat.pow_zero, Nat.mul_one,
+          UInt64.toNat_zero, Nat.add_zero, Nat.ofDigitChars_cons, ← haccEq]
+      · simp only [h19eq, ↓reduceIte]
+        rw [ih _ _ (cnt + 1) acc (by omega) hpN (by omega), hvN, Nat.ofDigitChars_cons, ← haccEq]
 
+/-- **`ofDecimal` is `Nat.ofDigitChars` on a non-empty string of ASCII digits**, and `none`
+otherwise. -/
+theorem toNat_ofDecimal (s : String) :
+    (ofDecimal s).map Natural.toNat =
+      if (s.toList.all Char.isDigit && !s.toList.isEmpty) then
+        some (Nat.ofDigitChars 10 s.toList 0)
+      else none := by
+  unfold ofDecimal
+  cases hs : s.toList with
+  | nil => rfl
+  | cons c cs =>
+    simp only [List.isEmpty_cons, Bool.not_false, Bool.and_true]
+    have h := ofDecimalLoop_spec (c :: cs) 0 1 0 zero (by decide) (by decide) (by decide)
+    simpa [toNat_zero] using h
 
+private theorem toDigits_all_isDigit (n : Nat) : (Nat.toDigits 10 n).all Char.isDigit = true := by
+  rw [List.all_eq_true]
+  by_cases h : n < 10
+  · rw [Nat.toDigits_of_lt_base h]
+    intro c hc
+    simp only [List.mem_singleton] at hc
+    subst hc
+    match n with
+    | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => decide
+  · rw [Nat.toDigits_of_base_le (by decide) (by omega)]
+    intro c hc
+    rcases List.mem_append.mp hc with h1 | h2
+    · exact List.all_eq_true.mp (toDigits_all_isDigit (n / 10)) c h1
+    · simp only [List.mem_singleton] at h2
+      subst h2
+      have hm : n % 10 < 10 := Nat.mod_lt n (by decide)
+      generalize n % 10 = d at hm
+      match d with
+      | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => decide
+termination_by n
+
+private theorem toDigits_ne_nil (n : Nat) : (!(Nat.toDigits 10 n).isEmpty) = true := by
+  by_cases h : n < 10
+  · rw [Nat.toDigits_of_lt_base h]; rfl
+  · rw [Nat.toDigits_of_base_le (by decide) (by omega)]
+    cases Nat.toDigits 10 (n / 10) <;> rfl
+
+private theorem ofDigitChars_toDigits (n : Nat) :
+    ∀ acc, Nat.ofDigitChars 10 (Nat.toDigits 10 n) acc =
+      acc * 10 ^ (Nat.toDigits 10 n).length + n := by
+  intro acc
+  by_cases h : n < 10
+  · rw [Nat.toDigits_of_lt_base h]
+    simp only [Nat.ofDigitChars_cons, Nat.ofDigitChars_nil, List.length_singleton, Nat.pow_one]
+    have hd : (Nat.digitChar n).toNat - '0'.toNat = n := by
+      match n with
+      | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => rfl
+    rw [hd, Nat.mul_comm]
+  · rw [Nat.toDigits_of_base_le (by decide) (by omega), Nat.ofDigitChars_append,
+      ofDigitChars_toDigits (n / 10) acc, List.length_append, List.length_singleton, Nat.pow_succ]
+    simp only [Nat.ofDigitChars_cons, Nat.ofDigitChars_nil]
+    have hd : (Nat.digitChar (n % 10)).toNat - '0'.toNat = n % 10 := by
+      have hm : n % 10 < 10 := Nat.mod_lt n (by decide)
+      generalize n % 10 = d at hm
+      match d with
+      | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => rfl
+    rw [hd, Nat.mul_add, Nat.mul_comm 10 (acc * _), Nat.mul_assoc]
+    have hdm := Nat.div_add_mod n 10
+    omega
+termination_by n
+
+/-- Parsing `toDecimal x` recovers `x`. -/
+theorem ofDecimal_toDecimal (x : Natural) : ofDecimal (toDecimal x) = some x := by
+  have hm := toNat_ofDecimal (toDecimal x)
+  rw [toDecimal_eq_repr, Nat.repr, String.toList_ofList, toDigits_all_isDigit, toDigits_ne_nil] at hm
+  simp only [Bool.and_self, ↓reduceIte, ofDigitChars_toDigits, Nat.zero_mul, Nat.zero_add] at hm
+  rw [toDecimal_eq_repr, Nat.repr]
+  cases hr : ofDecimal (String.ofList (Nat.toDigits 10 x.toNat)) with
+  | none => rw [hr] at hm; simp at hm
+  | some y =>
+    rw [hr, Option.map_some, Option.some.injEq] at hm
+    cases y with | mk yl yc =>
+    cases x with | mk xl xc =>
+    have hl : yl = xl := by
+      cases yl; cases xl
+      exact congrArg Array.mk (natOfLimbs_inj yc xc hm)
+    subst hl
+    rfl
 
 end IxMP.Natural

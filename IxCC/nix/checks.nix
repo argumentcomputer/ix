@@ -74,7 +74,6 @@
     "tests-recheck-readback"
     "tests-kernel-front"
     "tests-soundness"
-    "tests-bignat"
     "tests-ixmp"
     "ixmp-shape"
     "tests-array"

@@ -1,4 +1,4 @@
-import IxCC.BigNat.Proof
+import IxCC.BigNat.Proof.Basic
 import IxCC.Src.Load
 import IxCC.Src.Table.Word
 import IxCC.Lam.Syntax
@@ -284,70 +284,6 @@ theorem array_set_eqn.{u} (α : Type u) (a : Array α) (i : Nat) (v : α)
     @Eq (List α) (@Array.toList α (@Array.set α a i v h))
       (@List.set α (@Array.toList α a) i v) := by
   cases a; rfl
-
-theorem bignat_add_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.add a b))
-      (Nat.add (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_add a b
-
-theorem bignat_mul_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.mul a b))
-      (Nat.mul (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_mul a b
-
-theorem bignat_div_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.div a b))
-      (Nat.div (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_div a b
-
-theorem bignat_mod_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.mod a b))
-      (Nat.mod (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_mod a b
-
-theorem bignat_sub_spec (a b : Array UInt64) (ha : IxCC.BigNat.WF a) (hb : IxCC.BigNat.WF b) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.sub a b))
-      (Nat.sub (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_sub ha hb
-
-theorem bignat_land_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.land a b))
-      (Nat.land (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_land a b
-
-theorem bignat_lor_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.lor a b))
-      (Nat.lor (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_lor a b
-
-theorem bignat_xor_spec (a b : Array UInt64) :
-    @Eq Nat (IxCC.BigNat.toNat (IxCC.BigNat.xor a b))
-      (Nat.xor (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) :=
-  IxCC.BigNat.toNat_xor a b
-
-/-- Normalized `BigNat` equality wrapper (unconditional for `BigNatCmpThmStored`). -/
-def bignatBeqNorm (a b : Array UInt64) : Bool :=
-  IxCC.BigNat.beq (IxCC.BigNat.normalize a) (IxCC.BigNat.normalize b)
-
-/-- Normalized `BigNat` `≤` wrapper (unconditional for `BigNatCmpThmStored`). -/
-def bignatBleNorm (a b : Array UInt64) : Bool :=
-  IxCC.BigNat.ble (IxCC.BigNat.normalize a) (IxCC.BigNat.normalize b)
-
-theorem bignat_beq_spec (a b : Array UInt64) :
-    @Eq Bool (bignatBeqNorm a b)
-      (Nat.beq (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) := by
-  unfold bignatBeqNorm
-  rw [IxCC.BigNat.beq_spec (IxCC.BigNat.wf_normalize a) (IxCC.BigNat.wf_normalize b),
-    IxCC.BigNat.toNat_normalize, IxCC.BigNat.toNat_normalize]
-  exact Bool.eq_iff_iff.mpr (by simp [Nat.beq_eq])
-
-theorem bignat_ble_spec (a b : Array UInt64) :
-    @Eq Bool (bignatBleNorm a b)
-      (Nat.ble (IxCC.BigNat.toNat a) (IxCC.BigNat.toNat b)) := by
-  unfold bignatBleNorm
-  rw [IxCC.BigNat.ble_spec (IxCC.BigNat.wf_normalize a) (IxCC.BigNat.wf_normalize b),
-    IxCC.BigNat.toNat_normalize, IxCC.BigNat.toNat_normalize]
-  exact Bool.eq_iff_iff.mpr (by simp [Nat.ble_eq])
 
 /-- All pure-Lean grounding seed theorem names. -/
 def groundingSeedNames : List String :=

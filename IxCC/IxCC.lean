@@ -538,8 +538,8 @@ import IxCC.Exe
 import IxCC.Src.KernelFront.Annotate
 import IxCC.Src.KernelFront.Proof
 import IxCC.Recheck.DefAsserts
-import IxCC.BigNat
-import IxCC.BigNat.Proof
+import IxCC.BigNat.Basic
+import IxCC.BigNat.Proof.Basic
 import IxCC.Lam.Erase.Limb
 import IxCC.Fir.Rep
 import IxCC.Fir.Proof.Rep

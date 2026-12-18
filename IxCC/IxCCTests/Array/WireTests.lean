@@ -7,9 +7,9 @@ import IxCC.X86.ELFWriteK
 import IxCC.X86.ELFValidate
 import IxCC.X86.ELFCheckK
 import IxCC.BigNat.Basic
-import IxCC.BigNat.Linear
-import IxCC.BigNat.Mul
-import IxCC.BigNat.Div
+import IxMP.Nat.Add
+import IxMP.Nat.MulFast
+import IxMP.Nat.Div
 import IxCCTests.Exe.Session
 import IxCCTests.Src.Support
 
@@ -676,18 +676,19 @@ private def testK4Blake3 (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat) :
   IO.println "PASS WireTests: K4 blake3 official vectors (0, 64, 1024, 1025, 8193) natively on Xeon"
 
 private def bigNatSmokeSource : String :=
-"import IxCC.BigNat.Linear
-import IxCC.BigNat.Mul
-import IxCC.BigNat.Div
+"import IxMP.Nat.Add
+import IxMP.Nat.MulFast
+import IxMP.Nat.Div
 
-def aLimbs : Array UInt64 := #[0xFFFFFFFFFFFFFFFE, 0x8000000000000001, 0x0000000000000003]
-def bLimbs : Array UInt64 := #[0x0000000000000005, 0x9000000000000002]
+def aLimbs : IxMP.Natural := IxMP.Natural.ofLimbs #[0xFFFFFFFFFFFFFFFE, 0x8000000000000001, 0x0000000000000003]
+def bLimbs : IxMP.Natural := IxMP.Natural.ofLimbs #[0x0000000000000005, 0x9000000000000002]
+def cLimbs : IxMP.Natural := IxMP.Natural.ofLimbs #[42]
 
 def entry (mode : Nat) : Array UInt64 :=
-  if mode == 0 then IxCC.BigNat.add aLimbs bLimbs
-  else if mode == 1 then IxCC.BigNat.mul aLimbs bLimbs
-  else if mode == 2 then (IxCC.BigNat.divMod (IxCC.BigNat.mul aLimbs bLimbs) bLimbs).1
-  else (IxCC.BigNat.divMod (IxCC.BigNat.add (IxCC.BigNat.mul aLimbs bLimbs) #[42]) bLimbs).2
+  if mode == 0 then (IxMP.Natural.add aLimbs bLimbs).limbs
+  else if mode == 1 then (IxMP.Natural.mul aLimbs bLimbs).limbs
+  else if mode == 2 then (IxMP.Natural.div (IxMP.Natural.mul aLimbs bLimbs) bLimbs).limbs
+  else (IxMP.Natural.mod (IxMP.Natural.add (IxMP.Natural.mul aLimbs bLimbs) cLimbs) bLimbs).limbs
 "
 
 private def testBigNatLimbArray (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit := do
@@ -718,13 +719,14 @@ private def testBigNatLimbArray (ixBin : String) (logs : FilePath) (cnt : IO.Ref
   let cw ← IO.ofExcept (compileWireFromInput inp limbPins prodKey (kindOverride := none) (useRep := true))
   require cnt (cw.info.arrayKind == .limbs) "BigNat smoke auto-detected ArrayRepKind.limbs"
   require cnt cw.cert.hasArrays "BigNat smoke cert has native arrays enabled"
-  let aL : Array UInt64 := #[0xFFFFFFFFFFFFFFFE, 0x8000000000000001, 0x0000000000000003]
-  let bL : Array UInt64 := #[0x0000000000000005, 0x9000000000000002]
+  let aL : IxMP.Natural := IxMP.Natural.ofLimbs #[0xFFFFFFFFFFFFFFFE, 0x8000000000000001, 0x0000000000000003]
+  let bL : IxMP.Natural := IxMP.Natural.ofLimbs #[0x0000000000000005, 0x9000000000000002]
+  let cL : IxMP.Natural := IxMP.Natural.ofLimbs #[42]
   let expected : List (Nat × Array UInt64) := [
-    (0, IxCC.BigNat.add aL bL),
-    (1, IxCC.BigNat.mul aL bL),
-    (2, (IxCC.BigNat.divMod (IxCC.BigNat.mul aL bL) bL).1),
-    (3, (IxCC.BigNat.divMod (IxCC.BigNat.add (IxCC.BigNat.mul aL bL) #[42]) bL).2)
+    (0, (IxMP.Natural.add aL bL).limbs),
+    (1, (IxMP.Natural.mul aL bL).limbs),
+    (2, (IxMP.Natural.div (IxMP.Natural.mul aL bL) bL).limbs),
+    (3, (IxMP.Natural.mod (IxMP.Natural.add (IxMP.Natural.mul aL bL) cL) bL).limbs)
   ]
   let mem : TestShell.Mem := { stack := 262144, region := 32 * 1024 * 1024 }
   let exe ← writeWireExe logs "bignat-limb-smoke" cw mem

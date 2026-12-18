@@ -1,4 +1,4 @@
-import IxCC.BigNat
+import IxCC.BigNat.Basic
 import IxCC.Nat.Rep
 import IxMP.Nat.Add
 import IxMP.Nat.Sub
@@ -180,7 +180,7 @@ def toDecimal (a : Nat) : String :=
 
 /-- Parse a non-empty string of ASCII decimal digits; `none` on anything else. -/
 def ofDecimal (s : String) : Option Nat :=
-  (BigNat.ofDecimal s).map ofLimbs
+  (IxMP.Natural.ofDecimal s).map fun n => ofLimbs n.limbs
 
 /-! ## Manifest -/
 
