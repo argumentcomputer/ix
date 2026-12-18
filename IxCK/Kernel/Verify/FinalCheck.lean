@@ -3,6 +3,9 @@ module
 public import IxCK.Kernel.Checker.FinalCheck
 public import IxCK.Kernel.Verify.CoreFinal
 public import IxCK.Kernel.Verify.Indexed
+public import IxCK.Kernel.Verify.BlockFast
+public import IxCK.Kernel.Verify.BlockFastParts
+public import IxCK.Kernel.Verify.Inductives.BlockFastRulesJRun
 
 set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 3200000
@@ -622,8 +625,8 @@ private theorem defnTail_eq {α : Type} (natOk divOk : SilentM md Unit) (cond : 
 (depends ONLY on `FinalTrieInv ctx.trie`). -/
 theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
     (hinv : FinalTrieInv ctx.trie) {fuel : Nat} {pre : Bool} {ev : Evidences md}
-    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md} {recs? : Option (BlockRecords md)}
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧ limit ≤ limit' ∧
     (NoLateAux ctx.trie limit' → NoLateAux ctx.trie limit) := by
   unfold checkDeclTrieFinal at h
@@ -964,7 +967,7 @@ theorem checkDeclTrieFinal_noLateAux {ctx ctx' : FinalEnv md}
 
 /-- Backward `NoLateAux` preservation across `checkDeclsTrieFinalLoop`. -/
 theorem checkDeclsTrieFinalLoop_noLateAux {fuel : Nat} {pre : Bool} {ev : Evidences md} :
-    ∀ {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
+    ∀ {ds : List (Declaration md × Option (BlockRecords md))} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
       {env env' : Env md},
       FinalTrieInv ctx.trie →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
@@ -976,9 +979,9 @@ theorem checkDeclsTrieFinalLoop_noLateAux {fuel : Nat} {pre : Bool} {ev : Eviden
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     subst hcEq; subst hlEq
     exact ⟨rfl, Nat.le_refl _, id⟩
-  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, h => by
+  | (d, recs?) :: ds, ctx, ctx', limit, limit', env, env', hinv, h => by
     simp only [checkDeclsTrieFinalLoop] at h
-    cases hd : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
+    cases hd : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? with
     | error _ => simp only [hd] at h; exact nomatch h
     | ok st1 =>
       obtain ⟨ctx1, limit1, env1⟩ := st1
@@ -1268,12 +1271,12 @@ theorem checkDivModCertsFinal_rulesJ {J : Judgements md} (hJ : RulesPack J)
 theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
-    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md} {recs? : Option (BlockRecords md)}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -1283,9 +1286,7 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
     PrimOpsPreserved ctx.prim env env' ∧
     (env' = env ∨
      DeclRunJ J
-       (fun b nP e₂ =>
-         (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-         DeclIndRunJ J env b e₂)
+       (BlockRouteJ J env)
        env d env') := by
   have hfa : FinalEnvAgree env ctx := FinalEnvAgree.of_caps hinv hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
@@ -1823,8 +1824,7 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
       case neg => rw [if_neg hnp] at h; exact nomatch h
       rw [if_pos hnp] at h
       have hfinish : ∀ e2,
-          ((∃ p₀, nativeParts? nP block = some p₀ ∧ DeclNativeRunJ J env p₀ e2) ∨
-            DeclIndRunJ J env block e2) →
+          BlockRouteJ J env block nP e2 →
           ((let k := e2.consts.length - env.consts.length
            let added := e2.consts.take k
            if e2.consts.drop k == env.consts then
@@ -1847,9 +1847,7 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
           PrimOpsPreserved ctx.prim env env' ∧
           (env' = env ∨
            DeclRunJ J
-             (fun b nP e₂ =>
-               (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-               DeclIndRunJ J env b e₂)
+             (BlockRouteJ J env)
              env (.indDecl block nP) env') := by
         intro e2 hind hfin
         dsimp only at hfin
@@ -1894,43 +1892,23 @@ theorem checkDeclTrieFinal_step_natOpt {J : Judgements md} (hJ : RulesPack J)
               refine ⟨htrie', refreshFinalEnvCaps_prim ctx lim', hle', hag', hcaps', hrc', hpres', Or.inr ?_⟩
               show (match basisPinHit block with
                 | some kind => DeclBasisRun env kind e2
-                | none =>
-                  (∃ p₀, nativeParts? nP block = some p₀ ∧ DeclNativeRunJ J env p₀ e2) ∨
-                  DeclIndRunJ J env block e2)
+                | none => BlockRouteJ J env block nP e2)
               rw [hpin]
               exact hind
             · rw [if_neg hrcOk] at hfin; exact nomatch hfin
         · rw [if_neg hdrop] at hfin; exact nomatch hfin
-      rw [nativeParts?FO_eq] at h
-      cases hnat : nativeParts? nP block with
-      | some p =>
-        simp only [hnat] at h
-        by_cases hmod : (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome = true
-        · rw [if_pos hmod] at h
-          cases hres : checkModeledFO env block ctx.natOps with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkModeledFO_eq_nat ctx.natOps] at hres
-            exact hfinish e2
-              (Or.inr (checkModeledFast_rulesJ (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres)) h
-        · rw [if_neg hmod] at h
-          cases hres : checkNativeFast env p ctx.natOps with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkNativeFast_eq_nat ctx.natOps] at hres
-            exact hfinish e2
-              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres⟩) h
-      | none =>
-        simp only [hnat] at h
-        cases hres : checkModeledFO env block ctx.natOps with
+      rw [BlockFast.blockParts?FO_eq] at h
+      cases hbp : blockParts? nP block with
+      | none => simp only [hbp] at h; exact nomatch h
+      | some p₀ =>
+        simp only [hbp] at h
+        cases hres : checkBlockFO recs? ctx.natOps env block p₀ with
         | error _ => simp only [hres] at h; exact nomatch h
         | ok e2 =>
           simp only [hres] at h
-          rw [checkModeledFO_eq_nat ctx.natOps] at hres
-          exact hfinish e2
-            (Or.inr (checkModeledFast_rulesJ (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres)) h
+          rw [BlockFast.checkBlockFO_eq] at hres
+          exact hfinish e2 ⟨p₀, hbp, checkBlock_fast_rulesJ
+            (fastOpsPackNat_of_rulesPack ctx.natOps hJ fastCheckFuel false) hSC hres⟩ h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true
@@ -1961,12 +1939,12 @@ every accepted declaration against shard-immutable `(ctx, limit, env)` (with
 theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
-    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md} {recs? : Option (BlockRecords md)}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
     (hprim : PrimEnableValid ctx.prim env)
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -1976,25 +1954,24 @@ theorem checkDeclTrieFinal_step {J : Judgements md} (hJ : RulesPack J)
     PrimOpsPreserved ctx.prim env env' ∧
     (env' = env ∨
      DeclRunJ J
-       (fun b nP e₂ =>
-         (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-         DeclIndRunJ J env b e₂)
+       (BlockRouteJ J env)
        env d env') :=
   checkDeclTrieFinal_step_natOpt hJ hinv hag hnla hcaps hwf hrc (fun _ => hnop) hprim h
 
 /-! ## Policy collapse and compositional append theorems -/
 
 theorem checkDeclTrieFinalUnder_strict (fuel : Nat) (pre : Bool) (ev : Evidences md)
-    (st : FinalEnv md × Nat × Env md) (d : Declaration md) :
-    checkDeclTrieFinalUnder .strict fuel pre ev st d =
-      checkDeclTrieFinal fuel pre ev st d := by
+    (st : FinalEnv md × Nat × Env md) (d : Declaration md) (recs? : Option (BlockRecords md)) :
+    checkDeclTrieFinalUnder .strict fuel pre ev st d recs? =
+      checkDeclTrieFinal fuel pre ev st d recs? := by
   cases d <;> rfl
 
 theorem checkDeclTrieFinalUnder_of_userAxiom?_none (policy : Cached.AxiomPolicy)
     (fuel : Nat) (pre : Bool) (ev : Evidences md)
-    (st : FinalEnv md × Nat × Env md) {d : Declaration md} (h : d.userAxiom? = none) :
-    checkDeclTrieFinalUnder policy fuel pre ev st d =
-      checkDeclTrieFinal fuel pre ev st d := by
+    (st : FinalEnv md × Nat × Env md) {d : Declaration md} (recs? : Option (BlockRecords md))
+    (h : d.userAxiom? = none) :
+    checkDeclTrieFinalUnder policy fuel pre ev st d recs? =
+      checkDeclTrieFinal fuel pre ev st d recs? := by
   cases d with
   | axiomDecl cv =>
     have he : cv.name.isCustomAxiomEligible = false := by
@@ -2008,43 +1985,43 @@ theorem checkDeclTrieFinalUnder_of_userAxiom?_none (policy : Cached.AxiomPolicy)
 
 theorem checkDeclsTrieFinalUnderLoop_of_nil (policy : Cached.AxiomPolicy)
     (fuel : Nat) (pre : Bool) (ev : Evidences md) :
-    ∀ (st : FinalEnv md × Nat × Env md) {ds : List (Declaration md)},
-      userAxiomsOfDecls ds = [] →
+    ∀ (st : FinalEnv md × Nat × Env md) {ds : List (Declaration md × Option (BlockRecords md))},
+      userAxiomsOfDecls (ds.map Prod.fst) = [] →
       checkDeclsTrieFinalUnderLoop policy fuel pre ev st ds =
         checkDeclsTrieFinalLoop fuel pre ev st ds
   | _, [], _ => rfl
-  | st, d :: ds, hnil => by
+  | st, (d, recs?) :: ds, hnil => by
     unfold userAxiomsOfDecls at hnil
-    simp only [List.filterMap_cons] at hnil
+    simp only [List.map_cons, List.filterMap_cons] at hnil
     cases hd : d.userAxiom? with
     | some _ => simp only [hd] at hnil; exact nomatch hnil
     | none =>
       simp only [hd] at hnil
       simp only [checkDeclsTrieFinalUnderLoop, checkDeclsTrieFinalLoop,
-        checkDeclTrieFinalUnder_of_userAxiom?_none policy fuel pre ev st hd]
-      cases checkDeclTrieFinal fuel pre ev st d with
+        checkDeclTrieFinalUnder_of_userAxiom?_none policy fuel pre ev st recs? hd]
+      cases checkDeclTrieFinal fuel pre ev st d recs? with
       | error _ => rfl
       | ok st' => exact checkDeclsTrieFinalUnderLoop_of_nil policy fuel pre ev st' hnil
 
 theorem checkDeclsTrieFinalLoop_append (fuel : Nat) (pre : Bool) (ev : Evidences md) :
-    ∀ (ds₁ ds₂ : List (Declaration md)) (st₀ st₂ : FinalEnv md × Nat × Env md),
+    ∀ (ds₁ ds₂ : List (Declaration md × Option (BlockRecords md))) (st₀ st₂ : FinalEnv md × Nat × Env md),
       checkDeclsTrieFinalLoop fuel pre ev st₀ (ds₁ ++ ds₂) = .ok st₂ ↔
         ∃ st₁, checkDeclsTrieFinalLoop fuel pre ev st₀ ds₁ = .ok st₁ ∧
           checkDeclsTrieFinalLoop fuel pre ev st₁ ds₂ = .ok st₂
   | [], ds₂, st₀, st₂ => by
     simp only [List.nil_append, checkDeclsTrieFinalLoop, SilentM.ok.injEq]
     exact ⟨fun h => ⟨st₀, rfl, h⟩, fun ⟨_, h1, h2⟩ => h1 ▸ h2⟩
-  | d :: ds₁, ds₂, st₀, st₂ => by
+  | (d, recs?) :: ds₁, ds₂, st₀, st₂ => by
     simp only [List.cons_append, checkDeclsTrieFinalLoop]
-    cases checkDeclTrieFinal fuel pre ev st₀ d with
+    cases checkDeclTrieFinal fuel pre ev st₀ d recs? with
     | error _ => exact ⟨(fun h => nomatch h), (fun ⟨_, h1, _⟩ => nomatch h1)⟩
     | ok st' => exact checkDeclsTrieFinalLoop_append fuel pre ev ds₁ ds₂ st' st₂
 
 /-- Every declaration accepted by `checkDeclTrieFinal` passes `declAnchorOkFO` and
 `Declaration.anchorMismatch? = none`. -/
 theorem checkDeclTrieFinal_declAnchorOk {fuel : Nat} {pre : Bool} {ev : Evidences md}
-    {st st' : FinalEnv md × Nat × Env md} {d : Declaration md}
-    (h : checkDeclTrieFinal fuel pre ev st d = .ok st') :
+    {st st' : FinalEnv md × Nat × Env md} {d : Declaration md} {recs? : Option (BlockRecords md)}
+    (h : checkDeclTrieFinal fuel pre ev st d recs? = .ok st') :
     declAnchorOkFO d = true ∧ d.anchorMismatch? = none := by
   unfold checkDeclTrieFinal at h
   cases hanc : declAnchorOkFO d with
@@ -2066,28 +2043,28 @@ section Finding43Controls
   .indDecl [.indInfo ⟨.role .trustCompiler, [], .sort (.succ .zero)⟩ {}] 0
 
 theorem negControl_f43_finalCheck_rejects_indTrust :
-    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndTrust = .error () := rfl
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndTrust none = .error () := rfl
 
 -- (a2) `.indDecl` binding `sorryAx` (`58`, `Role.sorryAx`) rejected
 @[expose] def f43EvilIndSorry : Declaration .anon :=
   .indDecl [.indInfo ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ {}] 0
 
 theorem negControl_f43_finalCheck_rejects_indSorry :
-    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndSorry = .error () := rfl
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndSorry none = .error () := rfl
 
 -- (a3) `.indDecl` binding corrupted `And` anchor (`And : Type 0`) rejected
 @[expose] def f43EvilIndAnd : Declaration .anon :=
   .indDecl [.indInfo ⟨.role .and, [], .sort (.succ .zero)⟩ {}] 0
 
 theorem negControl_f43_finalCheck_rejects_indAndMismatch :
-    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndAnd = .error () := rfl
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilIndAnd none = .error () := rfl
 
 -- (b1) `.defnDecl` binding `sorryAx` (`58`) rejected
 @[expose] def f43EvilDefnSorry : Declaration .anon :=
   .defnDecl ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ (.sort .zero) .abbrev
 
 theorem negControl_f43_finalCheck_rejects_defnSorry :
-    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilDefnSorry = .error () := rfl
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilDefnSorry none = .error () := rfl
 
 -- (b2) `.thmDecl` and non-trust `.opaqueDecl` binding `sorryAx` (`58`) rejected
 @[expose] def f43EvilThmSorry : Declaration .anon :=
@@ -2097,10 +2074,10 @@ theorem negControl_f43_finalCheck_rejects_defnSorry :
   .opaqueDecl ⟨.role .sorryAx, [], .sort (.succ .zero)⟩ (.sort .zero)
 
 theorem negControl_f43_finalCheck_rejects_thmSorry :
-    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilThmSorry = .error () := rfl
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilThmSorry none = .error () := rfl
 
 theorem negControl_f43_finalCheck_rejects_opaqueSorry :
-    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilOpaqueSorry = .error () := rfl
+    checkDeclTrieFinal 1000 false [] (f43EmptyCtx, 0, Env.empty) f43EvilOpaqueSorry none = .error () := rfl
 
 -- (c) `.axiomDecl` binding `axiom evil : False` to `Role.sorryAx` rejected even with `False` in env
 @[expose] def f43EvilAxiomSorry : Declaration .anon :=
@@ -2108,7 +2085,7 @@ theorem negControl_f43_finalCheck_rejects_opaqueSorry :
 
 theorem negControl_f43_finalCheck_rejects_axiomEvilSorry :
     checkDeclTrieFinal 1000 false []
-      (f43FalseCtx, f43FalseDecls.length, f43FalseEnv) f43EvilAxiomSorry = .error () := rfl
+      (f43FalseCtx, f43FalseDecls.length, f43FalseEnv) f43EvilAxiomSorry none = .error () := rfl
 
 -- (d) `checkDeclIndexed` also rejects all Finding 43 vectors
 theorem negControl_f43_indexed_rejects_indTrust :

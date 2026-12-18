@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Semantics.Inductives.DeclBlockJReplay
-public import IxCK.Kernel.Model.PartitionCoherence
+public import IxCK.Kernel.Model.PartitionCoherenceBase
 
 @[expose] public section
 

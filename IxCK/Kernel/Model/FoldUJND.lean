@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.FoldUJ
-public import IxCK.Kernel.Model.PartitionCoherence
+public import IxCK.Kernel.Model.PartitionCoherenceBase
 public import IxCK.Kernel.Semantics.Inductives.DeclBlockJMap
 
 public section

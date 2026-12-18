@@ -4,6 +4,9 @@ public import IxCK.Kernel.Checker.CoreFinal
 public import IxCK.Kernel.Checker.NativeFast
 public import IxCK.Kernel.Checker.EvidencePure
 public import IxCK.Kernel.Cached.Policy
+public import IxCK.Kernel.Inductives.Gate.Pins
+public import IxCK.Kernel.Checker.BlockFast
+public import IxCK.Kernel.Checker.BlockFastParts
 
 @[expose] public section
 
@@ -400,9 +403,13 @@ def checkDivModEvidenceFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences 
 /-- Check one declaration against shard-immutable `(ctx, limit, env)` using
 limit-free `CoreFinal` and advancing `limit` via `slotAdvance?`/`slotAdvanceRev?`.
 Enforces `declAnchorOkFO` (`Declaration.anchorMismatch?` + never-installed role
-guards for `sorryAx` and compiler-trust roles `103..107`) before dispatch. -/
+guards for `sorryAx` and compiler-trust roles `103..107`) before dispatch.
+The block's stored record fields `recs?` come beside the declaration, as in
+`checkDeclU`. An inductive block that is not a pinned basis block goes to the uniform
+installer `checkBlockFO`, which reads `recs?` (gate G1). -/
 def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
-    (st : FinalEnv md × Nat × Env md) (d : Declaration md) :
+    (st : FinalEnv md × Nat × Env md) (d : Declaration md)
+    (recs? : Option (BlockRecords md)) :
     SilentM md (FinalEnv md × Nat × Env md) :=
   if !declAnchorOkFO d then .error ()
   else
@@ -507,13 +514,9 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
       | none =>
         if indParamsOkFO nP block then
           let res : SilentM md (Env md) :=
-            match nativeParts?FO nP block with
-            | some p =>
-              if (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome then
-                checkModeledFO env block ctx.natOps
-              else
-                checkNativeFast env p ctx.natOps
-            | none => checkModeledFO env block ctx.natOps
+            match blockParts?FO nP block with
+            | some p₀ => checkBlockFO recs? ctx.natOps env block p₀
+            | none => .error ()
           match res with
           | .error _ => .error ()
           | .ok env' =>
@@ -545,7 +548,8 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
 `Declaration` dispatch, zero wildcard join points). -/
 def checkDeclTrieFinalUnder (policy : Cached.AxiomPolicy) (fuel : Nat)
     (preAnnotated : Bool) (ev : Evidences md)
-    (st : FinalEnv md × Nat × Env md) (d : Declaration md) :
+    (st : FinalEnv md × Nat × Env md) (d : Declaration md)
+    (recs? : Option (BlockRecords md)) :
     SilentM md (FinalEnv md × Nat × Env md) :=
   match d with
   | .axiomDecl cv =>
@@ -559,32 +563,32 @@ def checkDeclTrieFinalUnder (policy : Cached.AxiomPolicy) (fuel : Nat)
         | some limit' =>
           .ok (refreshFinalEnvCaps ctx limit', limit', ⟨ci :: env.consts⟩)
         | none => .error ()
-    else checkDeclTrieFinal fuel preAnnotated ev st d
-  | .defnDecl _ _ _ => checkDeclTrieFinal fuel preAnnotated ev st d
-  | .thmDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d
-  | .opaqueDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d
-  | .basisDecl _ => checkDeclTrieFinal fuel preAnnotated ev st d
-  | .indDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d
-  | .quotDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d
+    else checkDeclTrieFinal fuel preAnnotated ev st d recs?
+  | .defnDecl _ _ _ => checkDeclTrieFinal fuel preAnnotated ev st d recs?
+  | .thmDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d recs?
+  | .opaqueDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d recs?
+  | .basisDecl _ => checkDeclTrieFinal fuel preAnnotated ev st d recs?
+  | .indDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d recs?
+  | .quotDecl _ _ => checkDeclTrieFinal fuel preAnnotated ev st d recs?
 
 /-- Fold `checkDeclTrieFinal` over `ds` against shard-immutable `(ctx, limit, env)`. -/
 def checkDeclsTrieFinalLoop (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md) :
-    FinalEnv md × Nat × Env md → List (Declaration md) →
+    FinalEnv md × Nat × Env md → List (Declaration md × Option (BlockRecords md)) →
     SilentM md (FinalEnv md × Nat × Env md)
   | st, [] => .ok st
-  | st, d :: ds =>
-    match checkDeclTrieFinal fuel preAnnotated ev st d with
+  | st, (d, recs?) :: ds =>
+    match checkDeclTrieFinal fuel preAnnotated ev st d recs? with
     | .error _ => .error ()
     | .ok st' => checkDeclsTrieFinalLoop fuel preAnnotated ev st' ds
 
 /-- Fold `checkDeclTrieFinalUnder` over `ds` against shard-immutable `(ctx, limit, env)`. -/
 def checkDeclsTrieFinalUnderLoop (policy : Cached.AxiomPolicy) (fuel : Nat)
     (preAnnotated : Bool) (ev : Evidences md) :
-    FinalEnv md × Nat × Env md → List (Declaration md) →
+    FinalEnv md × Nat × Env md → List (Declaration md × Option (BlockRecords md)) →
     SilentM md (FinalEnv md × Nat × Env md)
   | st, [] => .ok st
-  | st, d :: ds =>
-    match checkDeclTrieFinalUnder policy fuel preAnnotated ev st d with
+  | st, (d, recs?) :: ds =>
+    match checkDeclTrieFinalUnder policy fuel preAnnotated ev st d recs? with
     | .error _ => .error ()
     | .ok st' => checkDeclsTrieFinalUnderLoop policy fuel preAnnotated ev st' ds
 
@@ -592,7 +596,8 @@ def checkDeclsTrieFinalUnderLoop (policy : Cached.AxiomPolicy) (fuel : Nat)
 already-constructed `(ctx, limit, env₀)`. -/
 def checkDeclsTrieFinalFromFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (ctx : FinalEnv md) (limit : Nat) (env₀ : Env md)
-    (ds : List (Declaration md)) : SilentM md (FinalEnv md × Nat × Env md) :=
+    (ds : List (Declaration md × Option (BlockRecords md))) :
+    SilentM md (FinalEnv md × Nat × Env md) :=
   checkDeclsTrieFinalLoop fuel preAnnotated ev (ctx, limit, env₀) ds
 
 /-- Compositional assumption-frontier shard-immutable checker returning
@@ -602,7 +607,8 @@ checks `ds`, verifies the final slot ceiling equals `env₀.consts.length + plan
 `CoreFinal` queries (`Eval`/`Binding`). -/
 def checkDeclsTrieFinalFromWithFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (env₀ : Env md) (plannedNew : List (ConstantInfo md))
-    (ds : List (Declaration md)) : SilentM md (FinalEnv md × Env md) :=
+    (ds : List (Declaration md × Option (BlockRecords md))) :
+    SilentM md (FinalEnv md × Env md) :=
   let final := mkFinalTrieFrom env₀ plannedNew
   let lim0 := env₀.consts.length
   if !addedRecCtorsOkIdx final lim0 env₀.consts then .error ()
@@ -617,20 +623,23 @@ def checkDeclsTrieFinalFromWithFinal (fuel : Nat) (preAnnotated : Bool) (ev : Ev
 /-- Compositional assumption-frontier shard-immutable checker returning `env'`. -/
 def checkDeclsTrieFinalFrom (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (env₀ : Env md) (plannedNew : List (ConstantInfo md))
-    (ds : List (Declaration md)) : SilentM md (Env md) :=
+    (ds : List (Declaration md × Option (BlockRecords md))) :
+    SilentM md (Env md) :=
   match checkDeclsTrieFinalFromWithFinal fuel preAnnotated ev env₀ plannedNew ds with
   | .ok (_, env') => .ok env'
   | .error _ => .error ()
 
 /-- Full-proof shard-immutable checker from `Env.empty`, returning `(ctx', env')`. -/
 def checkDeclsTrieFinalWithFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
-    (planned : List (ConstantInfo md)) (ds : List (Declaration md)) :
+    (planned : List (ConstantInfo md))
+    (ds : List (Declaration md × Option (BlockRecords md))) :
     SilentM md (FinalEnv md × Env md) :=
   checkDeclsTrieFinalFromWithFinal fuel preAnnotated ev Env.empty planned ds
 
 /-- Full-proof shard-immutable checker from `Env.empty`, returning `env'`. -/
 def checkDeclsTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
-    (planned : List (ConstantInfo md)) (ds : List (Declaration md)) :
+    (planned : List (ConstantInfo md))
+    (ds : List (Declaration md × Option (BlockRecords md))) :
     SilentM md (Env md) :=
   match checkDeclsTrieFinalWithFinal fuel preAnnotated ev planned ds with
   | .ok (_, env') => .ok env'
@@ -639,7 +648,8 @@ def checkDeclsTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
 /-- Policy-parameterized shard-immutable checker from `env₀`, returning `(ctx', env')`. -/
 def checkDeclsTrieFinalUnderFromWithFinal (policy : Cached.AxiomPolicy) (fuel : Nat)
     (preAnnotated : Bool) (ev : Evidences md) (env₀ : Env md)
-    (plannedNew : List (ConstantInfo md)) (ds : List (Declaration md)) :
+    (plannedNew : List (ConstantInfo md))
+    (ds : List (Declaration md × Option (BlockRecords md))) :
     SilentM md (FinalEnv md × Env md) :=
   let final := mkFinalTrieFrom env₀ plannedNew
   let lim0 := env₀.consts.length
@@ -655,7 +665,8 @@ def checkDeclsTrieFinalUnderFromWithFinal (policy : Cached.AxiomPolicy) (fuel : 
 /-- Policy-parameterized shard-immutable checker from `env₀`, returning `env'`. -/
 def checkDeclsTrieFinalUnderFrom (policy : Cached.AxiomPolicy) (fuel : Nat)
     (preAnnotated : Bool) (ev : Evidences md) (env₀ : Env md)
-    (plannedNew : List (ConstantInfo md)) (ds : List (Declaration md)) :
+    (plannedNew : List (ConstantInfo md))
+    (ds : List (Declaration md × Option (BlockRecords md))) :
     SilentM md (Env md) :=
   match checkDeclsTrieFinalUnderFromWithFinal policy fuel preAnnotated ev env₀ plannedNew ds with
   | .ok (_, env') => .ok env'

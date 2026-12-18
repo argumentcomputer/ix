@@ -14,7 +14,11 @@ import IxCK.Kernel.Model.Inductives.BlockStageRec
 import IxCK.Kernel.Verify.Inductives.BlockPartsInv
 import IxCK.Kernel.Semantics.Inductives.DeclBlockEta
 import IxCK.Kernel.Model.Inductives.BlockRecData
-import IxCK.Kernel.Verify.Inductives.RecStage
+public import IxCK.Kernel.Verify.Inductives.RecStage
+public import IxCK.Kernel.Model.Inductives.GenRecAssembly
+public import IxCK.Kernel.Semantics.Inductives.DeclBlockJ
+public import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Semantics.Inductives.DeclBlockJRoute
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Model.Annot.BitExtendOk
@@ -35,19 +39,23 @@ carrier at the installed environment.  It is the fold's block step
 (`declStep_preserves`, `Model/Fold.lean`).  One straight path, each stage
 read off its own run:
 
-* the formers' and the constructors' stage (`blockTablesStage_of`, the
-  hole fit's accessibility at every level, `blockAcc_of_run`) and
-  the fields' grading (`blockHoleGrade_of_run`), under coverage at the
-  formers' carrier (`lfpCover_formers`);
+* the formers' and the constructors' stage (`blockTablesStageO`, the
+  hole fit's accessibility at every level) and the fields' grading
+  (`blockHoleGradeO`), under coverage at the formers' carrier
+  (`lfpCover_formers`);
 * the constructors consed (`stageBlockCtors`), the block's lfp clause
   recorded, coverage across the conses;
-* the recursors' stage (`genRecStage`, `GenRecAssembly.lean`, the four
-  cons-monotonicities `BlockRecStagedT`): the generic stage at the
-  generated family's equation components (`blockRecStaged_dataR`);
-* the stored family in the generated one's place (`recSwapStage_of_check`,
+* the recursors' stage (`GenRecStageAt`, the four cons-monotonicities
+  `BlockRecStagedT` at the generated family);
+* the stored family in the generated one's place (`recSwapStage_of_rec`,
   `RecSwap.lean`): the same four facts at the family `checkStoredRecs`
   returns, every rule of it firing;
 * the tables (`stageBlockTables`).
+
+The path is stated once, at any operations whose every success is a derivation
+(`declBlockO`): the stages' judgement package is the operations' own (`opsJ`), and the
+walk's normal forms are member-free by the run's scan or by the kernel's own reduction.
+`declBlock` is it at the kernel's runs, `declBlockJ_of` at a record over the derivations.
 -/
 
 namespace Ix.Kernel.Model
@@ -66,60 +74,151 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-! ## The block step -/
 
+/-- **The generated recursors' stage at operations `ops`**: from the generated stage's
+context and every stored rule's constructor record, the four cons-monotonicities at the
+generated family (`genRecStage` at the kernel's runs). -/
+@[expose] def GenRecStageAt (V : Type w) [SetTheory V] (μ : CheckMode)
+    (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) : Prop :=
+  ∀ {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)}
+    {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : Ix.Kernel.NestState md},
+    GenRecCtx V μ ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+      posR →
+    (∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
+        List ((ConstantVal md) × Nat)), (Ix.Kernel.tgtRs out)[j]? = some r →
+      ∀ rl ∈ Ix.Kernel.tgtRulesR envC.find? (·.constsResolve envC) pp.toBlockShape
+          (Ix.Kernel.tgtMajorsOf out) j r,
+        Ix.Kernel.RuleCtorOk envC.find? r.1 (pp.toBlockShape.majorIdxAt j)
+          (pp.toBlockShape.rulePrefixAt j) rl) →
+    BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC
+
+/-- **The generated rules' constructor records at operations `ops`**: every rule the
+installer stores for a generated recursor satisfies `RuleCtorOk`, given the generated
+stage's context and the recursor stage's run (`genRuleCtorOk` at the kernel's runs). -/
+@[expose] def GenRuleCtorOkAt (V : Type w) [SetTheory V] (μ : CheckMode)
+    (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)) : Prop :=
+  ∀ {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)}
+    {cvTasR : List (ConstantVal md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : Ix.Kernel.NestState md},
+    GenRecCtx V μ ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+      posR →
+    ∀ {nested : Bool} {params : List (Expr md)} {tbl : List (Ix.Kernel.NestCtorNf md)}
+      {rd : Ix.Kernel.ClassRead md} {Ms : List (TargetMajor md)},
+    Ix.Kernel.checkBlockRec ops envC pp nested params tbl rd Ms block cvTasR = .ok out →
+    ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (Ix.Kernel.tgtRs out)[j]? = some r →
+      ∀ rl ∈ Ix.Kernel.tgtRulesR envC.find? (·.constsResolve envC) pp.toBlockShape
+          (Ix.Kernel.tgtMajorsOf out) j r,
+        Ix.Kernel.RuleCtorOk envC.find? r.1 (pp.toBlockShape.majorIdxAt j)
+          (pp.toBlockShape.rulePrefixAt j) rl
+
 /-- The constructors the per-member check returns are fresh in the
-environment it ran at. -/
-private theorem checkBlockCtors_fresh {mode : CheckMode} {env₀ env : Env md} {q : BlockShape md}
-    {F : Nat} {l : List (MemberShape md × ConstantVal md)}
+environment it ran at, at any operations. -/
+private theorem checkBlockCtors_freshAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {env₀ env : Env md} {q : BlockShape md}
+    {l : List (MemberShape md × ConstantVal md)}
     {ctorsAs : List (List (ConstantVal md × Nat))} {sortsss : List (List (List Level))}
-    (h : Ix.Kernel.checkBlockCtors (fueledOps mode F) env₀ env q l = .ok (ctorsAs, sortsss)) :
+    (h : Ix.Kernel.checkBlockCtors ops env₀ env q l = .ok (ctorsAs, sortsss)) :
     ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, env.find? c.1.name = none := by
-  obtain ⟨hlen, -, hall⟩ := Ix.Kernel.checkBlockCtors_inv h
+  obtain ⟨hlen, -, hall⟩ := Ix.Kernel.checkBlockCtors_invAt h
   intro ctorsA hcA c hc
   obtain ⟨i, hi⟩ := List.getElem?_of_mem hcA
   have hil : i < l.length := by
     rw [← hlen]; exact (List.getElem?_eq_some_iff.mp hi).1
   obtain ⟨ctorsA', sortss, hcA', -, hcs⟩ := hall i l[i] (List.getElem?_eq_getElem hil)
   obtain rfl := Option.some.inj (hi.symm.trans hcA')
-  obtain ⟨hlenC, -, hallc⟩ := Ix.Kernel.checkDeclCtors_inv hcs
+  obtain ⟨hlenC, -, hallc⟩ := Ix.Kernel.checkDeclCtors_invAt hcs
   obtain ⟨j, hj⟩ := List.getElem?_of_mem hc
   have hjl : j < l[i].1.ctors.length := by
     rw [← hlenC]; exact (List.getElem?_eq_some_iff.mp hj).1
   obtain ⟨-, sorts, -, hrun⟩ := hallc j (l[i].1.ctors[j]) c (List.getElem?_eq_getElem hjl) hj
-  obtain ⟨⟨ty', hccv⟩, -, -⟩ := Ix.Kernel.checkDeclCtor_shape hrun
-  rw [(Ix.Kernel.checkConstantVal_lps hccv).1]
-  exact (Ix.Kernel.checkConstantVal_inv hccv).1
+  obtain ⟨⟨ty', hccv⟩, -, -⟩ := Ix.Kernel.checkDeclCtor_shapeAt hrun
+  rw [(Ix.Kernel.checkConstantVal_lpsAt hccv).1]
+  exact (Ix.Kernel.checkConstantVal_invAt hccv).1
 
-/-- **THE UNIFORM BLOCK STEP**: the
-install's run from a covered carrier leaves a covered carrier that extends the
-input's (`ModelExt`, when every stored theorem value reads to its leaf, as a
-table's cons needs), at an environment whose η families are closed
-(`declBlockRun_etaClosed`).  The run's
-eleven conjuncts, one stage at a time: the formers' and the constructors'
-stages (conjuncts ①②③⑥⑦, with the two freshness facts of conjunct ⑪
-supplied here) with the operator's monotonicity and the fields' grading,
-the constructors consed by `stageBlockCtors` (conjunct ②'s install half),
-the recursors' stage `genRecStage` (conjunct ⑧), the stored family in its
-place `recSwapStage_of_check` (conjuncts ⑨⑩), and the tables
-`stageBlockTables` (conjunct ⑪).  The invariant that crosses all of it is
-`BlockCtorsCore` → (at the recursors) `BlockTablesCore`. -/
-theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env md)}
+/-- Judged operations are judged by their own run package. -/
+private theorem opsJudged_opsJ (O : RulesOps md) : OpsJudged O.ops (Ix.Kernel.opsJ O.ops) where
+  annot _ _ _ _ h := h
+  infer _ _ _ _ h := h
+  defeq _ _ _ _ h := h
+  sort _ _ _ _ h := h
+  whnf _ _ _ _ h := h
+  leq := O.judged.leq
+
+/-- A judged record's annotations are derivations, so they keep scoping. -/
+private theorem judgeFrames_opsJ (O : RulesOps md) {env : Env md} :
+    JudgeFrames (Ix.Kernel.opsJ O.ops) env where
+  annot_syntax := fun h => (judgeFrames_rulesJ env).annot_syntax (O.judged.annot _ _ _ _ h)
+  annot_wscoped := fun h => (judgeFrames_rulesJ env).annot_wscoped (O.judged.annot _ _ _ _ h)
+  annot_bounded := fun h => (judgeFrames_rulesJ env).annot_bounded (O.judged.annot _ _ _ _ h)
+  annot_leaves := fun h => (judgeFrames_rulesJ env).annot_leaves (O.judged.annot _ _ _ _ h)
+
+/-- **THE UNIFORM BLOCK STEP at judged operations**: `declBlock`'s stages at any operations
+whose every success is a derivation, the walk's normal forms member-free (scanned, or the
+kernel's own reduction), the generated recursors' stage and its rules' constructor records
+taken as `hgen` and `hctor`. -/
+theorem declBlockO {O : RulesOps md} {env env₂ : (Env md)}
     {block : List (ConstantInfo md)} {nPd : Nat} {p₀ : BlockParts md}
+    {isRec : Bool} {env₁ : Env md} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
+    {p : BlockParts md} {ctorsAs : List (List (ConstantVal md × Nat))}
+    {sortsss : List (List (List Level))} {ctx : NestCtx md} {holes : List (Expr md)}
+    {rd : Ix.Kernel.ClassRead md} {Ms : List (TargetMajor md)}
+    {kinds : List (List (List Ix.Kernel.NestFieldKind))} {nfs : List (List (Expr md))}
+    {nodes st : Ix.Kernel.NestState md} {isorts : List (List Level)}
+    {outR outR' : List (ConstantVal md × TargetMajor md × List (Expr md))}
     (mp : EnvModelM V μ env)
     (hE : Ix.Kernel.EtaFamiliesClosed env) (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
-    (hrun : Ix.Kernel.Semantics.DeclBlockRun μ F env block p₀ env₂) (hcov : LfpCover mp []) :
+    (hEta₂ : Ix.Kernel.EtaFamiliesClosed env₂)
+    (hndC₀ : (p₀.allCtors.map (·.1.name)).Nodup) (hndM₀ : p₀.memberNames.Nodup)
+    (hInd : Ix.Kernel.checkBlockInds O.ops env p₀ isRec = .ok (env₁, cvTas, p₁))
+    (hp : p = p₀.complete p₁)
+    (hCtors : Ix.Kernel.checkBlockCtors O.ops env₁ env₁ p.toBlockShape (p.members.zip cvTas)
+      = .ok (ctorsAs, sortsss))
+    (hctxR : Ix.Kernel.blockNestCtx (m := Ix.Kernel.CheckM md) p.toBlockShape cvTas env₁.find?
+      = .ok (ctx, holes))
+    (hcls : Ix.Kernel.checkBlockClasses O.ops (Ix.Kernel.mkFEnv env₁) env₁ p.toBlockShape
+      ctx.params ctorsAs = .ok (rd, Ms))
+    (hPos : Ix.Kernel.checkBlockPositivity O.ops env₁ env₁.find? p cvTas ctorsAs
+      = .ok (kinds, nfs, nodes))
+    (hst : Ix.Kernel.nestSeeds O.ops env₁ ctx (Ix.Kernel.classSeeds ctx holes Ms) nodes = .ok st)
+    (hsorts : Ix.Kernel.checkBlockIdxSorts O.ops env₁ p.toBlockShape (p.members.zip cvTas)
+      = .ok isorts)
+    (hRec : Ix.Kernel.checkBlockRec O.ops (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁) p
+      (Ix.Kernel.blockNestedBit p.toBlockShape kinds) ctx.params st.ctorNfs.toList rd Ms block
+      cvTas = .ok outR)
+    (hSt : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md)
+      (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁).find? p.toBlockShape rd block outR = .ok outR')
+    (hFire : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)), outR'[j]? = some t →
+      ∀ rl ∈ Ix.Kernel.tgtStoredRules (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁).find?
+          (·.constsResolve (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁)) t.1
+          (p.toBlockShape.majorIdxAt j) (p.toBlockShape.rulePrefixAt j) t.2.1 t.2.2,
+        rl.fire ≠ .inert)
+    (hTbl : Ix.Kernel.checkBlockTables (m := Ix.Kernel.CheckM md) p.toBlockShape
+      (p.members.zip (ctorsAs.zip (sortsss.zip p.memberSorts)))
+      (Ix.Kernel.consBlockRecsT (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁).find?
+        (·.constsResolve (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁)) p.toBlockShape 0 outR'
+        (Ix.Kernel.consBlockCtors p.nP ctorsAs env₁)) = .ok env₂)
+    (hfree : Ix.Kernel.Inductives.Gate.memberFree p.memberNames nfs.flatten = .ok ∨
+      ∃ F, μ = .verified ∧ O = runOps F)
+    (hgen : GenRecStageAt V μ O.ops) (hctor : GenRuleCtorOkAt V μ O.ops)
+    (hcov : LfpCover mp []) :
     ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] ∧ (ThmValOk mp → ModelExt mp mp') ∧
       Ix.Kernel.EtaFamiliesClosed env₂ := by
   classical
-  have hEta₂ := Ix.Kernel.Semantics.declBlockRun_etaClosed hE hrun
-  obtain ⟨hndC₀, hndM₀, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
-    nfs, nodes, st, isorts, outR, outR', hInd, hp, hCtors, hctxR, hcls, hPos, hst, -, hsorts,
-    hRec, hSt, hFire, hTbl⟩ := hrun
   subst hp
   -- ## the recogniser's facts, moved to the shape the formers' stage completed
   have hshape := Ix.Kernel.blockParts?_inv hdp
   obtain ⟨-, -, -, hmembersOk, -, hClps₀, -, -, -⟩ := Ix.Kernel.blockShape?_inv hshape
   obtain ⟨ms0, mrest, cvTa0, s0, cvs, hmem0, hcvTas, hq, hcons, htele0, -, -⟩ :=
-    Ix.Kernel.checkBlockInds_shape hInd
+    Ix.Kernel.checkBlockInds_shapeAt hInd
   have hlps₀ : ∀ ms ∈ p₀.members, ms.cvT.levelParams = p₀.lps :=
     fun ms hms => (hmembersOk ms hms).1
   have hndM : p₁.memberNames.Nodup := by rw [hq]; exact hndM₀
@@ -127,8 +226,8 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
   have hClps : ∀ c ∈ p₁.allCtors, c.1.levelParams = p₁.lps ∧
       Ix.Kernel.reservedBasisNames.contains c.1.name = false := by rw [hq]; exact hClps₀
   -- ## the formers' and the constructors' run, read positionally
-  obtain ⟨ppsOf₀, sOf₀, hF⟩ := blockFormerFacts_of hμ mp hInd hlps₀
-  obtain ⟨hlenCA, hlenSA, -⟩ := Ix.Kernel.checkBlockCtors_inv hCtors
+  obtain ⟨ppsOf₀, sOf₀, hF⟩ := blockFormerFactsO (O := O) mp hInd hlps₀
+  obtain ⟨hlenCA, hlenSA, -⟩ := Ix.Kernel.checkBlockCtors_invAt hCtors
   have hkm : p₁.k = p₁.members.length := rfl
   have hlenCtorsAs : ctorsAs.length = p₁.k := by
     rw [hlenCA, List.length_zip, hF.lenCv, hkm]
@@ -213,8 +312,8 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
       hTbl m _ (hzipEntry m hm) cA sorts hcA hs hn0)
   -- ## the formers' and the constructors' stage
   obtain ⟨pk, uOf, ppsOf, mpI, hN, hS, hcore, hEtaI, hfreshC, hnfs, hagI, hextI⟩ :=
-    blockTablesStage_of hμ mp hE hlps₀ hndM hndC hClps hInd hCtors hsorts
-      hPos rfl rfl rfl rfl rfl hfamFree hprojTbl hcov
+    blockTablesStageO (opsJudged_opsJ O) mp hE hlps₀ hndM hndC hClps hInd hCtors hsorts
+      hPos rfl rfl rfl rfl rfl hfree hfamFree hprojTbl hcov
   have hlenN : p₁.memberNames.length = p₁.k := by
     show (p₁.members.map _).length = _; simp; rfl
   have hcvOfK : ∀ m, m < p₁.k → ∃ cvTb, cvTas[m]? = some cvTb :=
@@ -272,7 +371,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hc]
     rfl
   obtain ⟨mpC₀', hEtaC, hcoreC', hagC, hextC'⟩ :=
-    stageBlockCtors (judgeFrames_runJ F) hN hN.2.2 hS.toBlockCtorsStage hlenCtorsAs hctorsAs ctorsAs 0 env₁ mpI
+    stageBlockCtors (judgeFrames_opsJ O) hN hN.2.2 hS.toBlockCtorsStage hlenCtorsAs hctorsAs ctorsAs 0 env₁ mpI
       (fun c => by rw [Nat.zero_add]) (Nat.zero_add _) hEtaI hcore
       (fun c _ j cA hj => hfreshC c j cA hj)
   -- ## coverage across the formers' and the constructors' conses:
@@ -286,7 +385,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     obtain ⟨cvTa, hcv⟩ := hcvOfK m hm
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
     obtain ⟨c, sorts, -, -, -, -, -, -, -, -, -, -, -, hCtor⟩ := (hfacts m cvTa hm hcv).2 j cA hj
-    obtain ⟨-, ⟨cbs, es, hs, -⟩, -⟩ := Ix.Kernel.checkDeclCtor_shape hCtor
+    obtain ⟨-, ⟨cbs, es, hs, -⟩, -⟩ := Ix.Kernel.checkDeclCtor_shapeAt hCtor
     exact ⟨cbs, _, List.map Level.param (p₀.complete p₁).lps, hs, by
       rw [getAppFn_mkAppN_const, hN.1 m cvTa hcv]⟩
   -- every constructor concludes in its member at `nP + nIdx` arguments
@@ -301,7 +400,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     obtain ⟨j, hj⟩ := List.getElem?_of_mem hcA
     obtain ⟨c, sorts, -, -, -, hlpsA, -, -, -, -, -, -, -, hCtor⟩ :=
       (hfacts m cvTa hm hcv).2 j cA hj
-    obtain ⟨-, ⟨cbs, es, hs, hes⟩, -⟩ := Ix.Kernel.checkDeclCtor_shape hCtor
+    obtain ⟨-, ⟨cbs, es, hs, hes⟩, -⟩ := Ix.Kernel.checkDeclCtor_shapeAt hCtor
     refine ⟨cbs, Ix.Kernel.structPsAt cA.2 p₁.nP ++ es, ?_, fun ψ => ?_⟩
     · rw [hN.1 m cvTa hcv, hlpsA]; exact hs
     · have hlen := (hcoreC'.1 m cvTa hcv).2.2.2.len ψ
@@ -399,7 +498,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     (fun _ _ => rfl) (fun _ _ _ _ => rfl)
     -- the fields with holes are small at a `Type`-valued block (the grading)
     (fun ψ ρp hs _ X hX c hc j hj =>
-      ((blockHoleGrade_of_run hμ mpI hN (hcore.holeCtx hlpsA hparsT hsynT) hPos rfl rfl rfl rfl rfl hkD rfl hctorsAt
+      ((blockHoleGradeO mpI (O := O) hN (hcore.holeCtx hlpsA hparsT hsynT) hPos rfl rfl rfl rfl rfl hkD rfl hctorsAt
         hlenCtorsAs hclosedC hnfs ψ hc hj).2 ρp hs X hX).1)
   have hstC : LfpStored (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)
       (blockDataOf V p₁ ctorsAs pk uOf ppsOf).toLfp := by
@@ -561,13 +660,13 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     -- the member's sorts list is a singleton, because it is as long as
     -- its constructor list (`checkSumCtors_inv`)
     obtain ⟨sorts, hs⟩ : ∃ sorts, sortsss.getD c [] = [sorts] := by
-      obtain ⟨-, -, hall⟩ := Ix.Kernel.checkBlockCtors_inv hCtors
+      obtain ⟨-, -, hall⟩ := Ix.Kernel.checkBlockCtors_invAt hCtors
       obtain ⟨mc, hmc⟩ : ∃ mc, (p₁.members.zip cvTas)[c]? = some mc := by
         refine ⟨_, List.getElem?_eq_getElem ?_⟩
         rw [List.length_zip, hF.lenCv, hkm, Nat.min_self]
         exact Nat.lt_of_lt_of_eq hck hkm
       obtain ⟨ctorsA, sortss, hcs, hss, hsum⟩ := hall c mc hmc
-      obtain ⟨hlc, hls, -⟩ := Ix.Kernel.checkDeclCtors_inv hsum
+      obtain ⟨hlc, hls, -⟩ := Ix.Kernel.checkDeclCtors_invAt hsum
       have hlen1 : sortss.length = 1 := by
         rw [hls, ← hlc]
         have : ctorsA = ctorsAs.getD c [] := by
@@ -718,7 +817,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     have hne : ∀ ctorsA ∈ ctorsAs, I ∉ ctorsA.map (·.1.name) := by
       intro ctorsA hcA hmem
       obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hmem
-      have := checkBlockCtors_fresh hCtors ctorsA hcA c hc
+      have := checkBlockCtors_freshAt hCtors ctorsA hcA c hc
       rw [hf] at this
       exact nomatch this
     have hfC : (Ix.Kernel.consBlockCtors (p₀.complete p₁).nP ctorsAs env₁).find? I
@@ -730,16 +829,14 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
   have hR := Ix.Kernel.genRecRun_of hagC
     (by rw [show (mkFEnv env₁).find? = env₁.find? from funext (Ix.Kernel.mkFEnv_find? env₁)]
         exact hctxR) hcls hst (Ix.Kernel.checkBlockRec_gen hRec).1
-  have hctxG : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block (Ix.Kernel.consBlockCtors (p₀.complete p₁).nP ctorsAs env₁)
+  have hctxG : GenRecCtx V μ O.ops block (Ix.Kernel.consBlockCtors (p₀.complete p₁).nP ctorsAs env₁)
       env₁ (p₀.complete p₁) cvTas ctorsAs outR mpC (blockDataOf V p₁ ctorsAs pk uOf ppsOf) isRec
       (blockLeafH (blockDataOf V p₁ ctorsAs pk uOf ppsOf)) kinds nfs nodes :=
     ⟨hPos, rfl, hnames, hndM, hN, hS.toBlockCtorsStage, hcoreC,
       fun c hc => hctorsAs c hc, ⟨pk, uOf, ppsOf, rfl⟩,
       EnvModelM.mem_addLfp mpC₀ _ hLC hstC hrdC hcrC, hcovMpC, hmkI, hover, hR, hheads⟩
-  have hgen := Ix.Kernel.checkBlockRec_gen hRec
   obtain ⟨mpR₀, hag, hfindMono, hden, hnpMono, hextR₀⟩ :=
-    recSwapStage_of_check (genRecStage hμ hctxG (genRuleCtorOk hctxG hRec)) hSt
-      (Ix.Kernel.genRecCheck_out_fresh hgen.1) (genRecCheck_out_unreserved hgen.1) hgen.2 hFire
+    recSwapStage_of_rec (hgen hctxG (hctor hctxG hRec)) hRec hSt hFire
   have hcoreT :=
     (blockTablesCore_of hN hcoreC hnpEnvC).consRecs hag hfindMono hden hnpMono hslotC
   -- ## coverage across the recursors' conses: only recursors
@@ -820,5 +917,53 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     have hss' : sortsss.getD c [] = [sorts] := hss
     rw [hss']
     rfl
+
+/-- **THE UNIFORM BLOCK STEP**: the
+install's run from a covered carrier leaves a covered carrier that extends the
+input's (`ModelExt`, when every stored theorem value reads to its leaf, as a
+table's cons needs), at an environment whose η families are closed
+(`declBlockRun_etaClosed`).  The run's
+eleven conjuncts, one stage at a time: the formers' and the constructors'
+stages (conjuncts ①②③⑥⑦, with the two freshness facts of conjunct ⑪
+supplied here) with the operator's monotonicity and the fields' grading,
+the constructors consed by `stageBlockCtors` (conjunct ②'s install half),
+the recursors' stage `genRecStage` (conjunct ⑧), the stored family in its
+place `recSwapStage_of_rec` (conjuncts ⑨⑩), and the tables
+`stageBlockTables` (conjunct ⑪).  The invariant that crosses all of it is
+`BlockCtorsCore` → (at the recursors) `BlockTablesCore`. -/
+theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env md)}
+    {block : List (ConstantInfo md)} {nPd : Nat} {p₀ : BlockParts md}
+    (mp : EnvModelM V μ env)
+    (hE : Ix.Kernel.EtaFamiliesClosed env) (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
+    (hrun : Ix.Kernel.Semantics.DeclBlockRun μ F env block p₀ env₂) (hcov : LfpCover mp []) :
+    ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] ∧ (ThmValOk mp → ModelExt mp mp') ∧
+      Ix.Kernel.EtaFamiliesClosed env₂ := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  have hEta₂ := Ix.Kernel.Semantics.declBlockRun_etaClosed hE hrun
+  obtain ⟨hndC₀, hndM₀, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
+    nfs, nodes, st, isorts, outR, outR', hInd, hp, hCtors, hctxR, hcls, hPos, hst, -, hsorts,
+    hRec, hSt, hFire, hTbl⟩ := hrun
+  exact declBlockO (O := runOps F) mp hE hdp hEta₂ hndC₀ hndM₀ hInd hp hCtors hctxR hcls hPos
+    hst hsorts hRec hSt hFire hTbl (.inr ⟨F, rfl, rfl⟩)
+    (fun hctx hok => genRecStage rfl hctx hok) (fun hctx => genRuleCtorOk hctx) hcov
+
+/-- **THE UNIFORM BLOCK STEP over the derivations**, given the generated recursors' stage
+and its rules' constructor records at every judged record: the record's operations are
+judged by the rules (`O := ⟨ops, hO⟩`) and its conjunct 11 is the walk's member-freeness. -/
+theorem declBlockJ_of
+    (hgen : ∀ O : RulesOps md, GenRecStageAt V μ O.ops)
+    (hctor : ∀ O : RulesOps md, GenRuleCtorOkAt V μ O.ops)
+    {env env₂ : Env md} {block : List (ConstantInfo md)} {nPd : Nat} {p₀ : BlockParts md}
+    (mp : EnvModelM V μ env) (hE : Ix.Kernel.EtaFamiliesClosed env)
+    (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
+    (hrun : DeclBlockRunJ rulesJ env block p₀ env₂) (hcov : LfpCover mp []) :
+    ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] ∧ (ThmValOk mp → ModelExt mp mp') ∧
+      Ix.Kernel.EtaFamiliesClosed env₂ := by
+  have hEta₂ := declBlockRunJ_etaClosed hE hrun
+  obtain ⟨hndC₀, hndM₀, ops, hO, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms,
+    kinds, nfs, nodes, st, isorts, outR, outR', hInd, hp, hCtors, hctxR, hcls, hPos, hst, -,
+    hsorts, hRec, hSt, hFire, hTbl, hmf⟩ := hrun
+  exact declBlockO (O := ⟨ops, hO⟩) mp hE hdp hEta₂ hndC₀ hndM₀ hInd hp hCtors hctxR hcls hPos
+    hst hsorts hRec hSt hFire hTbl (.inl hmf) (hgen _) (hctor _) hcov
 
 end Ix.Kernel.Model
