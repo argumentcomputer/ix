@@ -21,11 +21,13 @@ Hardened trust boundaries:
 - `--closures-only` returns exit code `5` (non-zero partial check, never `0`)
   because neither the ELF binary nor its ABI was verified.
 
-Unified Mode `0x03` (`--nat-cells`, opt-in, Phase D2 prep): seeds the checked `Nat` library
-entries (`IxCC.BigNat.NatEntry.*_eqn`) and the four `IxCC.NatRep` representation equations into
-both closures, and compiles with `ixcc compile --nat-cells --stdin`. Mode `0x03` Route D pins are
-not committed yet (Wave R3): until they are, `--nat-cells` builds the ELF (which `ixcc`
-self-verifies at the grounded level) and exits `5` without applying Route D, and
+Unified Mode `0x03` (`--nat-cells`, opt-in, Phase D2 prep): seeds each profile's exact reached
+`Nat` library definitions and canonical equation theorems (`IxCC.BigNat.NatEntry.{op,op_eqn}`)
+plus the four `IxCC.NatRep` representation equations into both closures, compiles with
+`ixcc compile --nat-cells --max-total-bytes 67108864 --max-records 65536 --stdin --rc on --opt --embed-cert`,
+and runs `ixcc check-cert --nat-cells --stdin` and `ixcc verify-exe`. Mode `0x03` Route D pins are
+not committed yet (Wave R3): until they are, `--nat-cells` builds and self-verifies the ELF
+through `ixcc` (`check-cert` + `verify-exe`) and exits `5` without applying Route D, and
 `--nat-cells --derive-pins` prints the Mode `0x03` pins.
 
 Usage:
@@ -180,6 +182,29 @@ private def blake3Hex (bs : ByteArray) : String := Id.run do
   let left := stack.back!
   return wordsToHex (parentCv left cv true)
 
+/-- The 13 `Nat` primitives reached by all 8 EP1 verifiers (probed across `compact`, `balanced`,
+`tiling2-{compact,balanced}`, `claim-{compact,balanced}`, `claim-tiling2-{compact,balanced}`).
+Seeding ONLY the reached primitives avoids unreached `gcd`/`xor`/`shiftLeft` entries polluting
+shared limb-helper shapes; seeding BOTH `NatEntry.<op>` (definition) and `NatEntry.<op>_eqn`
+(theorem) ensures `ix compile --equations` emits both word equations and `IxArrayEquations`
+(`Array_set`, `Array_pop`) for the library entries. -/
+private def defaultEp1NatPrims : List String :=
+  ["add", "sub", "mul", "div", "mod", "pow", "beq", "ble", "land", "lor", "shiftRight",
+   "pred", "blt"]
+
+/-- The checked `Nat` library seeds (`IxCC.BigNat.NatEntry.{op,op_eqn}` for each reached primitive)
+plus the four `IxCC.NatRep` representation equations (`toLimbs`/`ofLimbs`). -/
+private def natCellsSeedsOf (prims : List String) : List String :=
+  (prims.flatMap fun s => [s!"IxCC.BigNat.NatEntry.{s}", s!"IxCC.BigNat.NatEntry.{s}_eqn"]) ++
+  (["toLimbs_zero", "toLimbs_succ", "ofLimbs_nil", "ofLimbs_cons"].map fun s =>
+    s!"IxCC.NatRep.{s}_eqn")
+
+/-- The `ixcc` environment decode caps for Mode `0x03` closures (matching `VerifyRouteD`'s
+`binaryLimits`): seeding the `Nat` library takes an EP1 binary closure past the 16 MiB default
+(about 21 MiB measured). -/
+private def natCellsMaxTotalBytes : String := "67108864"
+private def natCellsMaxRecords : String := "65536"
+
 private structure ProfileSpec where
   name : String
   target : String
@@ -192,6 +217,8 @@ private structure ProfileSpec where
   defaultRegion : String
   isTiling2 : Bool
   bindsClaim : Bool
+  /-- Exact `Nat` primitives reached by this profile under Mode `0x03` (`--nat-cells`). -/
+  natCellsPrims : List String := defaultEp1NatPrims
   /-- Route D pins of the unified Mode `0x03` (`--nat-cells`) closures; empty until Wave R3. -/
   m03Target : String := ""
   m03EnvRoot : String := ""
@@ -321,20 +348,6 @@ private def lookupProfile? : String → Option ProfileSpec
       bindsClaim := true
     }
   | _ => none
-
-/-- The checked `Nat` library entries (`IxCC.BigNat.Proof.NatLibEqns`, one per slow primitive) and
-the `Nat` representation equations (`IxCC.NatRep`) a Mode `0x03` closure carries: `NatLib.prepare`
-selects the entries the verifier reaches (`natlib.missing` otherwise), and `NatLib.repChecked`
-requires all four representation equations once an entry binds `toLimbs`/`ofLimbs` (`natlib.rep`). -/
-private def natCellsSeeds : List String :=
-  (["add", "sub", "mul", "div", "mod", "pow", "gcd", "land", "lor", "xor", "shiftLeft",
-    "shiftRight", "pred", "beq", "ble", "blt"].map fun s => s!"IxCC.BigNat.NatEntry.{s}_eqn") ++
-  (["toLimbs_zero", "toLimbs_succ", "ofLimbs_nil", "ofLimbs_cons"].map fun s =>
-    s!"IxCC.NatRep.{s}_eqn")
-
-/-- The `ixcc` environment byte budget for Mode `0x03` closures: seeding the `Nat` library takes
-a 1-hop or 4-hop EP1 binary closure past the 16 MiB default (about 21 MiB measured). -/
-private def natCellsMaxTotalBytes : String := "33554432"
 
 private inductive RunMode where
   | build
@@ -513,14 +526,20 @@ private def runSelfTest : IO Unit := do
       unless spec.bindsClaim && spec.target.isEmpty do
         throw <| IO.userError s!"VerifyEp1Elf Phase D1 claim profile {p} must be unpinned"
     | none => throw <| IO.userError s!"VerifyEp1Elf missing claim profile {p}"
-  -- Mode `0x03` (`--nat-cells`): 16 checked `Nat` entries + 4 representation equations, and no
-  -- Mode `0x03` Route D pin committed before Wave R3.
-  unless natCellsSeeds.length == 20 && natCellsSeeds.eraseDups.length == 20 do
-    throw <| IO.userError "VerifyEp1Elf --nat-cells seed list must hold 20 distinct constants"
+  -- Mode `0x03` (`--nat-cells`): exact 13 reached `Nat` primitives (def + `_eqn` each = 26) +
+  -- 4 `NatRep` representation equations = 30 distinct seeds, and no Mode `0x03` Route D pin
+  -- committed before Wave R3.
+  let defaultSeeds := natCellsSeedsOf defaultEp1NatPrims
+  unless defaultSeeds.length == 30 && defaultSeeds.eraseDups.length == 30 do
+    throw <| IO.userError "VerifyEp1Elf --nat-cells default seed list must hold 30 distinct constants"
   for p in ["compact", "balanced", "tiling2-compact", "tiling2-balanced",
       "claim-compact", "claim-balanced", "claim-tiling2-compact", "claim-tiling2-balanced"] do
     match lookupProfile? p with
     | some spec =>
+      let pSeeds := natCellsSeedsOf spec.natCellsPrims
+      unless pSeeds.length == spec.natCellsPrims.length * 2 + 4 &&
+          pSeeds.eraseDups.length == pSeeds.length do
+        throw <| IO.userError s!"VerifyEp1Elf profile {p} --nat-cells seeds must be distinct"
       unless spec.m03Target.isEmpty && spec.m03EnvRoot.isEmpty &&
           spec.m03ThmDigest.isEmpty && spec.m03Spec.isEmpty do
         throw <| IO.userError s!"VerifyEp1Elf profile {p} must not carry Mode 0x03 pins before Wave R3"
@@ -623,7 +642,7 @@ def run (args : List String) : IO UInt32 := do
         let src := work / s!"{helperStem}.lean"
         IO.FS.writeFile src
           ("import IxCC.BigNat.Proof.NatLibEqns\n" ++ (← IO.FS.readFile (FilePath.mk prof.helpers)))
-        pure (src.toString, ixccLeanPath, natCellsSeeds)
+        pure (src.toString, ixccLeanPath, natCellsSeedsOf prof.natCellsPrims)
       else pure (prof.helpers, "", [])
     let mergedLeanPath :=
       ":".intercalate ([work.toString, extraLeanPath, baseLeanPath].filter (!·.isEmpty))
@@ -686,8 +705,13 @@ def run (args : List String) : IO UInt32 := do
 
     if opts.mode == .build then
       runChecked "lake" #["build", "ixcc"] (cwd := some ixccDir)
+      let certPath := work / "ep1.cert"
+      let cellsLimitArgs : Array String :=
+        #["--max-total-bytes", natCellsMaxTotalBytes, "--max-records", natCellsMaxRecords]
       let cellsArgs : Array String :=
-        if opts.natCells then #["--nat-cells", "--max-total-bytes", natCellsMaxTotalBytes] else #[]
+        if opts.natCells then
+          #["--nat-cells"] ++ cellsLimitArgs ++ #["--emit-cert", certPath.toString]
+        else #[]
       let compileArgs :=
         #["compile", binIxe.toString,
           "--root", prof.verifier] ++ cellsArgs ++
@@ -697,6 +721,19 @@ def run (args : List String) : IO UInt32 := do
       let rc ← runWithLargeStack ".lake/build/bin/ixcc" compileArgs (cwd := some ixccDir)
       unless rc == 0 do
         throw <| IO.userError s!"ixcc compile failed with exit code {rc}"
+      if opts.natCells then
+        let ccArgs :=
+          #["check-cert", binIxe.toString, "--root", prof.verifier,
+            "--nat-cells", "--stdin"] ++ cellsLimitArgs ++ #["--cert", certPath.toString]
+        let ccRc ← runWithLargeStack ".lake/build/bin/ixcc" ccArgs (cwd := some ixccDir)
+        unless ccRc == 0 do
+          throw <| IO.userError s!"ixcc check-cert failed with exit code {ccRc}"
+        let expectArgs : Array String :=
+          if routePinned then #["--expect-target", pTarget, "--expect-env", pEnvRoot] else #[]
+        let veArgs := #["verify-exe", elfArg] ++ cellsLimitArgs ++ expectArgs
+        let veRc ← runWithLargeStack ".lake/build/bin/ixcc" veArgs (cwd := some ixccDir)
+        unless veRc == 0 do
+          throw <| IO.userError s!"ixcc verify-exe failed with exit code {veRc}"
 
     if partialBuild then
       -- `ixcc compile --embed-cert` writes the ELF only after its grounded Mode `0x03` verifier

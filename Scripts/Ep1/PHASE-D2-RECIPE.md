@@ -14,10 +14,11 @@ recipe in a single coordinated rotation wave (Wave R3).
 
 Before running this recipe, ensure all three upstream dependencies are merged onto the base branch:
 
-1. **Unified certificate Mode `0x03` (`sb/ixcc-unify`, landed as `jcb/ixcc-unify` `5bc1964f80`):**
+1. **Unified certificate Mode `0x03` (`sb/ixcc-unify`, landed on `origin/jcb/ixcc` as `42cba59b8f` / `jcb/ixcc-unify` `5bc1964f80`):**
    grounded `--nat-cells --stdin` ELF compilation and Route D verification
    (`IxCC/tools/VerifyRouteD.lean` → `IxCCCorrect.Ep1Bridge.Shipped.verifyUnified`), **plus the EP1
-   follow-ups on `jcb/ixcc-ep1-cells`** (see §1.1).
+   follow-ups on `jcb/ixcc-ep1-cells`** (`7228a2d64b`..`783d70e1bc` and the `settleFlowsCells`
+   fuel bump for `claim-tiling2-*`; see §1.1).
 2. **Wave R1 (Inner circuit keys):** final `ixvm-c` and `aggregation-c` verifying-key digests and
    entry indices committed in `tools/formal-aiur.keys`.
 3. **Wave R2 (4-hop `lean-tiling2-v1` bundle):** final `tools/ep1-tiling2/{manifest.json,outer-meta.json,outer-stark-*.vk}`,
@@ -33,34 +34,67 @@ All Phase D1 entrypoints are already wired and ready:
 | `claim-tiling2-compact` | `Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned` | `OuterClaimTiling2PinnedSound` | `Scripts/Ep1/Ep1ClaimTiling2{Helpers,Theorem}.lean` |
 | `claim-tiling2-balanced` | `Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned` | `OuterClaimTiling2PinnedSound` | `Scripts/Ep1/Ep1ClaimTiling2{Helpers,Theorem}.lean` |
 
-### 1.1 Mode `0x03` (`--nat-cells`) requirements found by the live dry-run
+### 1.1 Mode `0x03` (`--nat-cells`) requirements verified by live dry-runs
 
-A live dry-run of `tiling2-compact` (`verifyEp1Tiling2CompactPinned`) through `5bc1964f80`'s
-`ixcc compile --nat-cells --stdin` established three requirements:
+Live end-to-end dry-runs of both `tiling2-compact` (`verifyEp1Tiling2CompactPinned`) and
+`claim-tiling2-compact` (`verifyEp1ClaimTiling2CompactPinned`) through grounded Mode `0x03`
+`ixcc --nat-cells --stdin` established and verified four requirements:
 
-1. **The closures must carry the checked `Nat` library.** The verifier reaches 13 `Nat` primitives
-   (`add sub mul div mod pow land lor shiftRight pred beq ble blt`). Without library entries
-   `ixcc` declines with `natlib.missing`; with entries but without the representation equations it
-   declines with `natlib.rep`. `Scripts/VerifyEp1Elf.lean --nat-cells` therefore imports
-   `IxCC.BigNat.Proof.NatLibEqns` into the helper module and seeds all 16
-   `IxCC.BigNat.NatEntry.*_eqn` theorems and the four `IxCC.NatRep.{toLimbs_zero,toLimbs_succ,
-   ofLimbs_nil,ofLimbs_cons}_eqn` theorems into **both** closures (the theorem closure must contain
-   the binary closure for Route D's sub-reading check). With these, `NatLib.prepare`,
-   `NatLib.repChecked` and `NatLib.slowChecked` pass (`nUser = 1`, 16 entries).
-2. **The binary closure exceeds the 16 MiB default environment budget.** Seeding the library
-   takes the 4-hop binary closure from 9.75 MB to about 21.4 MB. `ixcc` needs
-   `--max-total-bytes 33554432` (passed by `--nat-cells`), and `IxCC/tools/VerifyRouteD.lean` must
-   read the binary closure under the same budget (follow-up on `jcb/ixcc-ep1-cells`).
-3. **The untrusted cells shape producer must keep the library's limb arrays packed.**
-   `Fir.ShapeInfer.runCells` currently falls back to `demoteAllPacked` (five verifier functions fail
-   `funOk` in `inferPreSettle`, and `arrEmpty` join widening boxes some library joins), boxing every
-   `natToLimbs`/`natOfLimbs` array, so `Raw.arrLayoutOk` declines
-   (`rc.lower: the natRep binding x2 := natToLimbs of f16 is not a packed 64-bit limb array`). The
-   fix is in the untrusted producer only (no checker or proof change) and is tracked on
-   `jcb/ixcc-ep1-cells`.
+1. **Exact reached `Nat` primitives seeded as `(def, _eqn)` pairs plus the four `NatRep` equations.**
+   Probing all eight EP1 profiles (`compact`, `balanced`, `tiling2-{compact,balanced}`,
+   `claim-{compact,balanced}`, `claim-tiling2-{compact,balanced}`) showed that every profile reaches
+   the exact same 13 `Nat` primitives:
+   `add sub mul div mod pow beq ble land lor shiftRight pred blt` (never `gcd`, `xor`, or
+   `shiftLeft`).
+   - Seeding unreached `gcd`/`xor`/`shiftLeft` entries pollutes shared limb-helper shapes; therefore
+     `Scripts/VerifyEp1Elf.lean --nat-cells` seeds ONLY the 13 reached primitives.
+   - Seeding ONLY `IxCC.BigNat.NatEntry.<op>_eqn` theorems causes `ix compile --equations` to omit
+     word equations (`UInt64.div`/`mod`) and `IxArrayEquations.{Array_set,Array_pop}` for library
+     helpers, causing `ground.natlib: arrayB` refusals. `Scripts/VerifyEp1Elf.lean --nat-cells`
+     therefore imports `IxCC.BigNat.Proof.NatLibEqns` into the helper module and seeds **both**
+     `IxCC.BigNat.NatEntry.<op>` (definition) and `IxCC.BigNat.NatEntry.<op>_eqn` (theorem) for
+     all 13 reached primitives plus the four `IxCC.NatRep.{toLimbs_zero,toLimbs_succ,ofLimbs_nil,
+     ofLimbs_cons}_eqn` theorems (**30 distinct seeds**) into **both** closures (so Route D's
+     sub-reading check holds).
+2. **Raised environment decode limits (`64 MiB` / `65,536` records).**
+   Seeding the checked `Nat` library takes an EP1 4-hop binary closure from 9.75 MB to ~21.5 MB
+   (`9,396`–`9,418` constants; theorem closure ~86.3–86.9 MB, `62,184`–`62,440` constants), past
+   the 16 MiB default decoder cap. `Scripts/VerifyEp1Elf.lean --nat-cells` passes
+   `--max-total-bytes 67108864 --max-records 65536` to `ixcc compile`, `ixcc check-cert`, and
+   `ixcc verify-exe`, matching `IxCC/tools/VerifyRouteD.lean`'s `binaryLimits` (`jcb/ixcc-ep1-cells`
+   `2445f0b923`). Note that `verify-exe` at default limits still fails closed (`rc=3`).
+3. **Cells-route producer and `Ep1Bridge.SubReading` updates (`jcb/ixcc-ep1-cells`).**
+   - `7228a2d64b`: `Recheck.NatCells.cellsMaxBackWork := 2^29` and post-P8
+     `Anf.DictSpec.separateRootGroupsPost` separate user and library helpers so `NatLib` limb
+     arrays stay packed (`w64`).
+   - `783d70e1bc`: `IxCCCorrect.Ep1Bridge.SubReading` compares stored constants modulo
+     `ReducibilityHint` (`stripHint`), preventing false sub-reading failures when `bin.ixe` and
+     `thm.ixe` share an anonymous constant whose `def` and `abbrev` definitions collide (observed
+     on `32 : Nat` at `f1f7fbc78ec7...`: `IxCC.BigNat.karatsubaThreshold` `def` vs
+     `Blake3.BLAKE3_OUT_LEN` `abbrev`).
+   - `IxCC/Fir/ShapeInfer.lean` (`settleFlowsCells` fuel `256 → ≥ 1024`, untrusted producer only):
+     `claim-tiling2-*`'s `Ep1Claim.ep1Tiling2OuterClaims32` chains > 256 straight-line `ByteArray`
+     `arrPush` steps across `pushDigestAsU64Words`/`pushTiling2*Claims32`, exhausting the fixed
+     `256` fuel and falling back to `demoteAllPacked` (boxing `NatLib` limb arrays). Raising the
+     fuel to `1024` resolves this immediately (`packed = 1,150`, `arrLayoutOk = true`).
+4. **Live dry-run verification summary (Linux x86-64 host):**
+   - `tiling2-compact`: grounded Mode `0x03` `ixcc compile --nat-cells --stdin` **exit `0`**
+     (`15m08s`, `3.33 GiB` max RSS, `50 MiB` ELF, reproducible bit-for-bit across independent runs);
+     `ixcc check-cert` **exit `0`** (`1m36s`, `2.25 GiB` RSS); `ixcc verify-exe` **exit `0`**
+     (`2m59s`, `2.81 GiB` RSS); `VerifyRouteD` (`verifyUnified` → `verifyCells`, with `783d70e1bc`)
+     **exit `0`** (`5m03s`); live 4-hop execution via `Scripts/Ep1/Accept.lean` accepted real
+     InitStd (`2.93s` raw ELF, `22.5 MiB` RSS) and Mathlib (`3.45s`) 4-hop proofs (`#1`, exit `0`)
+     and rejected all 5 adversarial mutations (`bad_vk`, `bad_claim`, `bad_proof`, `bad_trailing`,
+     wrong `--expected-claim-digest`) with exit `1`.
+   - `claim-tiling2-compact` (with `settleFlowsCells` fuel `1024`): grounded Mode `0x03`
+     `ixcc compile --nat-cells --stdin` **exit `0`** (`15m00s`, `3.61 GiB` max RSS, `52 MiB` ELF);
+     `ixcc check-cert` **exit `0`** (`1m32s`, `2.62 GiB` RSS); `ixcc verify-exe` **exit `0`**
+     (`3m08s`, `2.97 GiB` RSS); live execution via `Accept.lean` on a framed `vk ‖ Ix.Claim.ser ‖ proof`
+     envelope with mismatched inner key cleanly returned `#0` and exited `1`.
 
-Until all three land, `--nat-cells` builds are dry-runs: without committed Mode `0x03` Route D
-pins, `Scripts/VerifyEp1Elf.lean --nat-cells` builds and self-verifies the ELF and exits `5`.
+Until Wave R3 commits Mode `0x03` Route D pins, `Scripts/VerifyEp1Elf.lean --nat-cells` builds and
+self-verifies the ELF through `ixcc` (`compile --embed-cert`, `check-cert`, `verify-exe`) and exits
+`5` (partial check) without applying Route D.
 
 ---
 
@@ -140,13 +174,17 @@ done
 Each invocation:
 1. Rebuilds `bin.ixe` and anonymous `thm.ixe` from the pinned Lean sources, with the `Nat` library
    seeded into both (§1.1).
-2. Compiles `.lake/ep1/ep1-<profile>.elf` via `IxCC` (`--nat-cells --max-total-bytes 33554432
-   --stdin --rc on --opt --embed-cert`, with `--region 1073741824` for 1-hop
-   `claim-{compact,balanced}` and default region for 4-hop `claim-tiling2-{compact,balanced}`);
-   `ixcc` writes the ELF only after its grounded Mode `0x03` verifier accepts the bytes.
-3. Runs `IxCC/tools/VerifyRouteD.lean` (`verifyUnified` → `verifyCells` for Mode `0x03`: full
+2. Compiles `.lake/ep1/ep1-<profile>.elf` via `IxCC` (`--nat-cells --max-total-bytes 67108864
+   --max-records 65536 --emit-cert <tmp>/ep1.cert --stdin --rc on --opt --embed-cert`, with
+   `--region 1073741824` for 1-hop `claim-{compact,balanced}` and default region for 4-hop
+   `claim-tiling2-{compact,balanced}`); `ixcc` writes the ELF only after its grounded Mode `0x03`
+   verifier accepts the bytes.
+3. Independently replays the emitted certificate with `ixcc check-cert --nat-cells --stdin` and
+   verifies the self-contained executable with `ixcc verify-exe` (binding `--expect-target` and
+   `--expect-env` when Route D pins are committed).
+4. Runs `IxCC/tools/VerifyRouteD.lean` (`verifyUnified` → `verifyCells` for Mode `0x03`: full
    ELF + ABI + certificate + IxCK theorem-closure check; exit `0` only on full verification).
-4. Hashes the resulting ELF bytes from disk in-process via pure BLAKE3 and cross-checks that the
+5. Hashes the resulting ELF bytes from disk in-process via pure BLAKE3 and cross-checks that the
    digest matches Route D's output.
 
 Record the resulting deterministic ELF BLAKE3 digests in `Scripts/Ep1/elf-digests.txt` under keys:
