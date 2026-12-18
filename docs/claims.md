@@ -256,11 +256,9 @@ report-only. Each case is sound in IxCK's model; none is in Lean's theory.
 
 These fixtures were run at `71c04a35` through the host's installer entry
 (`Ix.Kernel.checkDeclU`), on each fixture's Lean constants, with every inductive block
-they reach installed by that entry. The host accepted three of them:
+they reach installed by that entry and every `let` stored as declared. The host accepted
+two of them:
 
-- a constructor field that mentions the type being defined at other parameters
-  inside a `let`'s type, which Lean's uniform-occurrence check refuses
-  (`uniform-let`);
 - the `And` rescue: a stuck proof of a conjunction is η-expanded, so
   `And.rec` on it reduces (`and-rescue`);
 - a level comparison Lean's kernel does not decide, decided by the complete
@@ -268,7 +266,7 @@ they reach installed by that entry. The host accepted three of them:
 
 In the same run, the host refused every other fixture that Lean rejects (`nat-size` was not
 run):
-- `uniform-redex-param`, `uniform-redex-level`;
+- `uniform-redex-param`, `uniform-let`, `uniform-redex-level`;
 - `eta-isrec-beta`, `eta-isrec-delta`;
 - `defhead-params`;
 - `rectype-defeq-mutual`, `selfref-rules-mutual`;
