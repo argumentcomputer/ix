@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import Ix.Claim
 import Ix.AssumptionTree
 import IxCK.Ixon.Verify.Basic
@@ -5658,5 +5659,425 @@ theorem parseATree_refines_assumptionTreeDe {fuel : Nat} {body : ByteList} {res 
 /-- info: 'IxCCAiur.IxVM.WireLift.parseATree_refines_assumptionTreeDe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms parseATree_refines_assumptionTreeDe
+
+end IxCCAiur.IxVM.WireLift
+
+/-! ## Section 6: Shipped Pure `AssumptionTree` Refinement (`PureVerify.parseATreeBodyPure`)
+
+Self-contained refinement connecting the shipped `PureVerify.parseATreeBodyPure` and
+`PureVerify.loadAssumptionTreeStore` decoders to `Ix.AssumptionTree.getBody` and
+`Ix.AssumptionTree.de` (closing the `R13` gap left after deleting `*Circuit` twins). -/
+
+namespace IxCCAiur.IxVM.WireLift
+
+open Ix
+open IxCCAiur.IxVM
+open IxCCAiur.IxVM.Wire
+open IxCCAiur.IxVM.IxonWire
+open IxCCAiur.IxVM.ClaimVerify
+open Ixon.Verify.Codec
+
+/-- Structural node depth of an `Ix.AssumptionTree` (`0` for leaves and padding). -/
+def assumptionTreeDepth : AssumptionTree → Nat
+  | .leaf _ => 0
+  | .padding => 0
+  | .node l r => max (assumptionTreeDepth l) (assumptionTreeDepth r) + 1
+
+/-- Total in-order leaf list of an `Ix.AssumptionTree` (skipping `padding`). -/
+def assumptionTreeLeaves : AssumptionTree → List Address
+  | .leaf a => [a]
+  | .padding => []
+  | .node l r => assumptionTreeLeaves l ++ assumptionTreeLeaves r
+
+/-- Pure-`blake3PureWords` root digest computation structurally lifted to `Ix.AssumptionTree`. -/
+def atreeRootPure : AssumptionTree → DigestWords
+  | .leaf a => hashLeaf33Pure (digestWordsOfAddress a)
+  | .padding => zeroDigestWords
+  | .node l r => hashNode65Pure (atreeRootPure l) (atreeRootPure r)
+
+/-- Pure-BLAKE3 `Address` root hash of an `Ix.AssumptionTree` (total pure twin of
+`Ix.AssumptionTree.root` using `_root_.Address.blake3Pure`). -/
+def atreeRootPureAddr : AssumptionTree → Address
+  | .leaf a => _root_.Address.blake3Pure (⟨#[Ix.Merkle.LEAF_DOMAIN]⟩ ++ a.hash)
+  | .padding => Ix.Merkle.zeroAddress
+  | .node l r =>
+    _root_.Address.blake3Pure
+      (⟨#[Ix.Merkle.NODE_DOMAIN]⟩ ++ (atreeRootPureAddr l).hash ++ (atreeRootPureAddr r).hash)
+
+private theorem digestWordsListToList_append_pure : ∀ xs ys : DigestWordsList,
+    digestWordsListToList (digestWordsListAppend xs ys) =
+      digestWordsListToList xs ++ digestWordsListToList ys
+  | .nil, _ => rfl
+  | .cons h t, ys => congrArg (h :: ·) (digestWordsListToList_append_pure t ys)
+
+private theorem blake3PureWords_eq_digestWordsOfAddr (bs : ByteList) :
+    blake3PureWords bs =
+      digestWordsOfAddress (_root_.Address.blake3Pure (byteArrayOfByteList bs)) := by
+  rw [blake3PureWords_eq_ixcc]
+  rfl
+
+private theorem addressOfDigestWords_blake3PureWords (bs : ByteList) :
+    addressOfDigestWords (blake3PureWords bs) =
+      _root_.Address.blake3Pure (byteArrayOfByteList bs) := by
+  rw [blake3PureWords_eq_digestWordsOfAddr]
+  exact addressOfDigestWords_ofAddress (Blake3.Pure.hash (byteArrayOfByteList bs)).property
+
+private theorem addressOfDigestWords_zero :
+    addressOfDigestWords zeroDigestWords = Ix.Merkle.zeroAddress := by
+  apply congrArg Address.mk
+  apply ByteArray.ext
+  decide
+
+private theorem byteArrayOfByteList_cons_eq (b : Nat) (rest : ByteList) :
+    byteArrayOfByteList (.cons b rest) =
+      ⟨#[UInt8.ofNat b]⟩ ++ byteArrayOfByteList rest := by
+  change byteArrayOfByteList (byteListAppend (.cons b .nil) rest) = _
+  rw [byteArrayOfByteList_append, byteArrayOfByteList_singleton]
+  rfl
+
+/-- `atreeRootPure` agrees with `atreeRootPureAddr` under `addressOfDigestWords` on every
+`AssumptionTree` whose leaf addresses are 32 bytes. -/
+theorem addressOfDigestWords_atreeRootPure : ∀ (t : AssumptionTree),
+    (∀ a ∈ assumptionTreeLeaves t, a.hash.size = 32) →
+    addressOfDigestWords (atreeRootPure t) = atreeRootPureAddr t
+  | .leaf a, hsz => by
+    have ha : a.hash.size = 32 := hsz a (List.Mem.head _)
+    unfold atreeRootPure hashLeaf33Pure atreeRootPureAddr
+    rw [addressOfDigestWords_blake3PureWords, byteArrayOfByteList_cons_eq]
+    have hdig : byteArrayOfByteList (digestWordsToByteList (digestWordsOfAddress a)) = a.hash := by
+      change (addressOfDigestWords (digestWordsOfAddress a)).hash = a.hash
+      rw [addressOfDigestWords_ofAddress ha]
+    rw [hdig]
+    rfl
+  | .padding, _ => addressOfDigestWords_zero
+  | .node l r, hsz => by
+    have hL : addressOfDigestWords (atreeRootPure l) = atreeRootPureAddr l :=
+      addressOfDigestWords_atreeRootPure l fun a ha =>
+        hsz a (List.mem_append.mpr (Or.inl ha))
+    have hR : addressOfDigestWords (atreeRootPure r) = atreeRootPureAddr r :=
+      addressOfDigestWords_atreeRootPure r fun a ha =>
+        hsz a (List.mem_append.mpr (Or.inr ha))
+    unfold atreeRootPure hashNode65Pure atreeRootPureAddr
+    rw [addressOfDigestWords_blake3PureWords, byteArrayOfByteList_cons_eq]
+    have happ : prependDigestWords (atreeRootPure l) (digestWordsToByteList (atreeRootPure r)) =
+        byteListAppend (digestWordsToByteList (atreeRootPure l))
+          (digestWordsToByteList (atreeRootPure r)) := rfl
+    rw [happ, byteArrayOfByteList_append]
+    have hLs : byteArrayOfByteList (digestWordsToByteList (atreeRootPure l)) =
+        (atreeRootPureAddr l).hash := by
+      change (addressOfDigestWords (atreeRootPure l)).hash = _
+      rw [hL]
+    have hRs : byteArrayOfByteList (digestWordsToByteList (atreeRootPure r)) =
+        (atreeRootPureAddr r).hash := by
+      change (addressOfDigestWords (atreeRootPure r)).hash = _
+      rw [hR]
+    rw [hLs, hRs]
+    have hassoc : (⟨#[UInt8.ofNat 1]⟩ : ByteArray) ++ ((atreeRootPureAddr l).hash ++ (atreeRootPureAddr r).hash) =
+        ⟨#[Ix.Merkle.NODE_DOMAIN]⟩ ++ (atreeRootPureAddr l).hash ++ (atreeRootPureAddr r).hash := by
+      apply ByteArray.ext
+      simp only [byteArray_data_append, Array.append_assoc]
+      rfl
+    rw [hassoc]
+
+/-- Any byte stream accepted by the shipped `IxCCAiur.IxVM.parseATreeBodyPure` decodes identically
+under `Ix.AssumptionTree.getBody depth` for every `depth ≥ assumptionTreeDepth t`, preserving
+both the in-order leaf list and the pure-BLAKE3 Merkle root (`atreeRootPure` / `atreeRootPureAddr`),
+with exact consumed-length depth bound `assumptionTreeDepth t + byteListLen res.rest < byteListLen s`. -/
+theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
+    {res : ParseATreeWords},
+    ByteListOk s → parseATreeBodyPure fuel s = res → res.ok = true →
+    ∃ t : AssumptionTree,
+      assumptionTreeDepth t < fuel ∧
+      assumptionTreeDepth t + byteListLen res.rest < byteListLen s ∧
+      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      (∀ d ∈ digestWordsListToList res.leaves, DigestWordsOk d) ∧
+      res.rootHash = atreeRootPure t ∧
+      addressOfDigestWords res.rootHash = atreeRootPureAddr t ∧
+      ByteListOk res.rest ∧
+      ∀ depth, assumptionTreeDepth t ≤ depth →
+        PrefixReadsN (AssumptionTree.getBody depth) 1 s res.rest t
+  | 0, s, res, _, h, ht => by
+    simp only [parseATreeBodyPure] at h; subst h; cases ht
+  | fuel + 1, s, res, hok, h, ht => by
+    cases s with
+    | nil => simp [parseATreeBodyPure] at h; subst h; cases ht
+    | cons tag rest =>
+      unfold parseATreeBodyPure at h
+      dsimp only at h
+      cases h0 : Nat.beq tag 0 with
+      | true =>
+        simp only [h0] at h
+        have htag : tag = 0 := Nat.eq_of_beq_eq_true h0; subst htag
+        generalize hpADef : parseAddrWords rest = pA at h
+        cases hpAOk : pA.ok with
+        | false => simp only [hpAOk] at h; subst h; cases ht
+        | true =>
+          simp only [hpAOk] at h; subst h
+          obtain ⟨hdA, hARest, hRestEq, _, hDigLen, hrA⟩ := parseAddrWords_reads hok.2 hpADef hpAOk
+          have hLen : byteListLen (.cons 0 rest) = 33 + byteListLen pA.rest := by
+            have hsp : rest = byteListAppend (digestWordsToByteList pA.addr) pA.rest := hRestEq
+            simp only [byteListLen, hsp, byteListLen_append, hDigLen]
+            omega
+          have hRootEq : hashLeaf33Pure pA.addr = atreeRootPure (.leaf (addressOfDigestWords pA.addr)) := by
+            simp only [atreeRootPure, digestWordsOfAddress_ofDigestWords hdA]
+          have hRootAddr : addressOfDigestWords (hashLeaf33Pure pA.addr) =
+              atreeRootPureAddr (.leaf (addressOfDigestWords pA.addr)) := by
+            rw [hRootEq]
+            apply addressOfDigestWords_atreeRootPure
+            intro a ha
+            simp only [assumptionTreeLeaves, List.mem_singleton] at ha
+            rw [ha]
+            exact addressOfDigestWords_size pA.addr
+          refine ⟨.leaf (addressOfDigestWords pA.addr), Nat.zero_lt_succ _, ?_, rfl, ?_,
+            hRootEq, hRootAddr, hARest, ?_⟩
+          · dsimp only [assumptionTreeDepth]; omega
+          · intro d hd
+            simp only [digestWordsListToList, List.mem_singleton] at hd
+            exact hd ▸ hdA
+          · intro depth _
+            have htagR : PrefixReadsN Ixon.getU8 1 (.cons 0 rest) rest (0 : UInt8) :=
+              getU8_reads_byteList 0 (by decide) rest
+            cases depth with
+            | zero =>
+              unfold AssumptionTree.getBody
+              refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
+              simp only [AssumptionTree.BODY_LEAF, beq_self_eq_true, ↓reduceIte]
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrA ?_
+              exact PrefixReadsN.pure _
+            | succ _ =>
+              unfold AssumptionTree.getBody
+              refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
+              simp only [AssumptionTree.BODY_LEAF, beq_self_eq_true, ↓reduceIte]
+              refine PrefixReadsN.bind_ge (Nat.zero_le _) hrA ?_
+              exact PrefixReadsN.pure _
+      | false =>
+        simp only [h0] at h
+        cases h1 : Nat.beq tag 1 with
+        | true =>
+          simp only [h1] at h; subst h
+          have htag : tag = 1 := Nat.eq_of_beq_eq_true h1; subst htag
+          refine ⟨.padding, Nat.zero_lt_succ _, ?_, rfl, (fun _ hd => nomatch hd), rfl,
+            addressOfDigestWords_zero, hok.2, ?_⟩
+          · simp only [assumptionTreeDepth, byteListLen]; omega
+          · intro depth _
+            have htagR : PrefixReadsN Ixon.getU8 1 (.cons 1 rest) rest (1 : UInt8) :=
+              getU8_reads_byteList 1 (by decide) rest
+            cases depth with
+            | zero =>
+              unfold AssumptionTree.getBody
+              refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
+              simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
+                show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
+                Bool.false_eq_true, ↓reduceIte]
+              exact PrefixReadsN.pure AssumptionTree.padding
+            | succ _ =>
+              unfold AssumptionTree.getBody
+              refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
+              simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
+                show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
+                Bool.false_eq_true, ↓reduceIte]
+              exact PrefixReadsN.pure AssumptionTree.padding
+        | false =>
+          simp only [h1] at h
+          cases h2 : Nat.beq tag 2 with
+          | false => simp only [h2] at h; subst h; cases ht
+          | true =>
+            simp only [h2] at h
+            have htag : tag = 2 := Nat.eq_of_beq_eq_true h2; subst htag
+            generalize hpLDef : parseATreeBodyPure fuel rest = pL at h
+            cases hpLOk : pL.ok with
+            | false => simp only [hpLOk] at h; subst h; cases ht
+            | true =>
+              simp only [hpLOk] at h
+              generalize hpRDef : parseATreeBodyPure fuel pL.rest = pR at h
+              cases hpROk : pR.ok with
+              | false => simp only [hpROk] at h; subst h; cases ht
+              | true =>
+                simp only [hpROk] at h; subst h
+                obtain ⟨tL, hdL, hlenL, hlL, hokL, hrtL, _, hLRest, hrL⟩ :=
+                  parseATreeBodyPure_refines_getBody fuel hok.2 hpLDef hpLOk
+                obtain ⟨tR, hdR, hlenR, hlR, hokR, hrtR, _, hRRest, hrR⟩ :=
+                  parseATreeBodyPure_refines_getBody fuel hLRest hpRDef hpROk
+                have hRootEq : hashNode65Pure pL.rootHash pR.rootHash = atreeRootPure (.node tL tR) := by
+                  simp only [atreeRootPure, hrtL, hrtR]
+                have hLeavesEq : (digestWordsListToList (digestWordsListAppend pL.leaves pR.leaves)).map
+                    addressOfDigestWords = assumptionTreeLeaves (.node tL tR) := by
+                  simp only [digestWordsListToList_append_pure, List.map_append, hlL, hlR,
+                    assumptionTreeLeaves]
+                have hRootAddr : addressOfDigestWords (hashNode65Pure pL.rootHash pR.rootHash) =
+                    atreeRootPureAddr (.node tL tR) := by
+                  rw [hRootEq]
+                  apply addressOfDigestWords_atreeRootPure
+                  intro a ha
+                  rw [← hLeavesEq] at ha
+                  obtain ⟨d, _, rfl⟩ := List.mem_map.mp ha
+                  exact addressOfDigestWords_size d
+                refine ⟨.node tL tR, ?_, ?_, hLeavesEq, ?_, hRootEq, hRootAddr, hRRest, ?_⟩
+                · simp only [assumptionTreeDepth]; omega
+                · simp only [assumptionTreeDepth, byteListLen]; omega
+                · intro d hd
+                  rw [digestWordsListToList_append_pure, List.mem_append] at hd
+                  rcases hd with hdl | hdr
+                  · exact hokL d hdl
+                  · exact hokR d hdr
+                · intro depth hdepth
+                  cases depth with
+                  | zero => simp only [assumptionTreeDepth] at hdepth; omega
+                  | succ d =>
+                    simp only [assumptionTreeDepth] at hdepth
+                    have htagR : PrefixReadsN Ixon.getU8 1 (.cons 2 rest) rest (2 : UInt8) :=
+                      getU8_reads_byteList 2 (by decide) rest
+                    unfold AssumptionTree.getBody
+                    refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
+                    simp only [AssumptionTree.BODY_LEAF, AssumptionTree.BODY_PADDING,
+                      AssumptionTree.BODY_NODE,
+                      show ((2 : UInt8) == 0) = false by decide,
+                      show ((2 : UInt8) == 1) = false by decide,
+                      beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
+                    refine PrefixReadsN.bind_ge (Nat.zero_le _) (hrL d (by omega)) ?_
+                    refine PrefixReadsN.bind_ge (Nat.zero_le _) (hrR d (by omega)) ?_
+                    exact PrefixReadsN.pure _
+
+private theorem prefixReadsN_atreeTag (body : ByteList) :
+    PrefixReadsN (Ixon.getTagN 4) 1 (.cons 226 body) body ⟨0xE, 2⟩ := by
+  unfold Ixon.getTagN
+  refine PrefixReadsN.bind_ge (Nat.le_refl 1) (getU8_reads_byteList 226 (by decide) body) ?_
+  rw [show (UInt8.ofNat 226).toNat = 226 by decide,
+    show 2 ^ (8 - 4) = 16 by decide,
+    show 2 ^ (8 - 4 - 1) = 8 by decide,
+    ite_eq_left (by decide : 226 % 16 < 8)]
+  exact PrefixReadsN.pure (⟨0xE, 2⟩ : Ixon.TagN)
+
+private theorem assumptionTreeDe_of_bodyReads {body : ByteList} {t : AssumptionTree}
+    (hrMax : PrefixReadsN (AssumptionTree.getBody AssumptionTree.maxDepth) 1 body .nil t) :
+    AssumptionTree.de (byteArrayOfByteList (.cons 226 body)) = .ok t := by
+  have hrFull : PrefixReadsN AssumptionTree.get 1 (.cons 226 body) .nil t := by
+    unfold AssumptionTree.get
+    refine PrefixReadsN.bind_ge (Nat.le_refl 1) (prefixReadsN_atreeTag body) ?_
+    simp only [AssumptionTree.FLAG, AssumptionTree.VARIANT, bne_self_eq_false,
+      Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    try rw [pure_bind]
+    try rw [getm_pure_seqRight]
+    exact hrMax.toZero
+  exact hrFull.runGetExact_byteList
+
+/-- Full `AssumptionTree` refinement for the shipped `parseATreeBodyPure`: a `0xE2`-framed buffer
+whose body is accepted by `parseATreeBodyPure` (with EOF and `fuel ≤ AssumptionTree.maxDepth + 1`)
+decodes identically under `Ix.AssumptionTree.de`. -/
+theorem parseATreePure_refines_assumptionTreeDe {fuel : Nat} {body : ByteList}
+    {res : ParseATreeWords}
+    (hok : ByteListOk body) (h : parseATreeBodyPure fuel body = res) (ht : res.ok = true)
+    (hEnd : res.rest = .nil) (hFuel : fuel ≤ AssumptionTree.maxDepth + 1) :
+    ∃ t : AssumptionTree,
+      AssumptionTree.de (byteArrayOfByteList (.cons 226 body)) = .ok t ∧
+      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      res.rootHash = atreeRootPure t ∧
+      addressOfDigestWords res.rootHash = atreeRootPureAddr t := by
+  obtain ⟨t, hdepth, _, hleaves, _, hroot, hrootAddr, _, hrBody⟩ :=
+    parseATreeBodyPure_refines_getBody fuel hok h ht
+  have hrMax := hrBody AssumptionTree.maxDepth (by omega)
+  rw [hEnd] at hrMax
+  exact ⟨t, assumptionTreeDe_of_bodyReads hrMax, hleaves, hroot, hrootAddr⟩
+
+/-- Full `AssumptionTree` refinement for the shipped `parseATreeBodyPure` at ANY fuel
+(including `wireParseFuel`), discharged purely from the byte-length bound
+`byteListLen body ≤ AssumptionTree.maxDepth + 1`. -/
+theorem parseATreePure_refines_assumptionTreeDe_of_len {fuel : Nat} {body : ByteList}
+    {res : ParseATreeWords}
+    (hok : ByteListOk body) (h : parseATreeBodyPure fuel body = res) (ht : res.ok = true)
+    (hEnd : res.rest = .nil) (hLen : byteListLen body ≤ AssumptionTree.maxDepth + 1) :
+    ∃ t : AssumptionTree,
+      AssumptionTree.de (byteArrayOfByteList (.cons 226 body)) = .ok t ∧
+      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      res.rootHash = atreeRootPure t ∧
+      addressOfDigestWords res.rootHash = atreeRootPureAddr t := by
+  obtain ⟨t, _, hlenT, hleaves, _, hroot, hrootAddr, _, hrBody⟩ :=
+    parseATreeBodyPure_refines_getBody fuel hok h ht
+  rw [hEnd] at hlenT
+  have hrMax := hrBody AssumptionTree.maxDepth (by simp [byteListLen] at hlenT; omega)
+  rw [hEnd] at hrMax
+  exact ⟨t, assumptionTreeDe_of_bodyReads hrMax, hleaves, hroot, hrootAddr⟩
+
+/-- Direct refinement of the shipped `PureVerify.loadAssumptionTreeStore`: when
+`loadAssumptionTreeStore s rootAddr` succeeds on a `ByteListOk` tree buffer stored at `rootAddr`,
+that buffer is `0xE2`-framed and decodes under `Ix.AssumptionTree.getBody depth` (and under
+`Ix.AssumptionTree.de` whenever its byte length is at most `AssumptionTree.maxDepth + 2`),
+matching both the in-order leaf list and the Merkle root hash. -/
+theorem loadAssumptionTreeStore_refines_assumptionTreeDe {s : Store} {rootAddr : DigestWords}
+    {res : ParseATreeLoad}
+    (hLoad : loadAssumptionTreeStore s rootAddr = res) (hOk : res.ok = true)
+    (hBytesOk : ∀ raw, s.readTree rootAddr = some raw → ByteListOk raw) :
+    ∃ (rawBytes body : ByteList) (t : AssumptionTree),
+      s.readTree rootAddr = some rawBytes ∧
+      rawBytes = .cons 226 body ∧
+      assumptionTreeDepth t < byteListLen body ∧
+      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      atreeRootPure t = rootAddr ∧
+      addressOfDigestWords rootAddr = atreeRootPureAddr t ∧
+      (∀ depth, assumptionTreeDepth t ≤ depth →
+        PrefixReadsN (AssumptionTree.getBody depth) 1 body .nil t) ∧
+      (byteListLen rawBytes ≤ AssumptionTree.maxDepth + 2 →
+        AssumptionTree.de (byteArrayOfByteList rawBytes) = .ok t) := by
+  unfold loadAssumptionTreeStore at hLoad
+  cases hrt : s.readTree rootAddr with
+  | none => rw [hrt] at hLoad; subst hLoad; cases hOk
+  | some rawBytes =>
+    rw [hrt] at hLoad
+    cases rawBytes with
+    | nil => simp at hLoad; subst hLoad; cases hOk
+    | cons tag body =>
+      dsimp only at hLoad
+      cases htag : Nat.beq tag 226 with
+      | false => rw [htag] at hLoad; subst hLoad; cases hOk
+      | true =>
+        rw [htag] at hLoad
+        have htagEq : tag = 226 := Nat.eq_of_beq_eq_true htag
+        subst htagEq
+        generalize hpDef : parseATreeBodyPure wireParseFuel body = p at hLoad
+        cases hpOk : p.ok with
+        | false => rw [hpOk] at hLoad; subst hLoad; cases hOk
+        | true =>
+          rw [hpOk] at hLoad
+          cases hpRest : p.rest with
+          | cons _ _ => rw [hpRest] at hLoad; subst hLoad; cases hOk
+          | nil =>
+            rw [hpRest] at hLoad
+            cases hEq : digestWordsEq p.rootHash rootAddr with
+            | false => rw [hEq] at hLoad; subst hLoad; cases hOk
+            | true =>
+              rw [hEq] at hLoad
+              subst hLoad
+              have hRootMatch : p.rootHash = rootAddr := (digestWordsEq_iff _ _).mp hEq
+              have hRawOk : ByteListOk (.cons 226 body) := hBytesOk (.cons 226 body) hrt
+              obtain ⟨t, _, hlenT, hleaves, _, hroot, hrootAddr, _, hrBody⟩ :=
+                parseATreeBodyPure_refines_getBody wireParseFuel hRawOk.2 hpDef hpOk
+              rw [hpRest] at hlenT hrBody
+              simp only [byteListLen, Nat.add_zero] at hlenT
+              refine ⟨.cons 226 body, body, t, rfl, rfl, hlenT, hleaves,
+                hroot.symm.trans hRootMatch, hRootMatch ▸ hrootAddr, hrBody, ?_⟩
+              intro hRawLen
+              have hBodyLen : byteListLen body ≤ AssumptionTree.maxDepth + 1 := by
+                simp only [byteListLen] at hRawLen; omega
+              exact assumptionTreeDe_of_bodyReads (hrBody AssumptionTree.maxDepth (by omega))
+
+/-- info: 'IxCCAiur.IxVM.WireLift.addressOfDigestWords_atreeRootPure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms addressOfDigestWords_atreeRootPure
+
+/-- info: 'IxCCAiur.IxVM.WireLift.parseATreeBodyPure_refines_getBody' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parseATreeBodyPure_refines_getBody
+
+/-- info: 'IxCCAiur.IxVM.WireLift.parseATreePure_refines_assumptionTreeDe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parseATreePure_refines_assumptionTreeDe
+
+/-- info: 'IxCCAiur.IxVM.WireLift.parseATreePure_refines_assumptionTreeDe_of_len' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parseATreePure_refines_assumptionTreeDe_of_len
+
+/-- info: 'IxCCAiur.IxVM.WireLift.loadAssumptionTreeStore_refines_assumptionTreeDe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms loadAssumptionTreeStore_refines_assumptionTreeDe
 
 end IxCCAiur.IxVM.WireLift
