@@ -14,7 +14,8 @@ What `leanRecEq` (`IxCK/Kernel/Inductives/LeanRecEq.lean`) returns is built from
 recursor (`LeanBuilt`): the same node kinds, bound variables, keys and literals; stored levels
 equivalent to the generated ones and defined at the recursor's level parameters; every binder's
 datum the generated one; at a binder domain, the generated domain after zero or more wrapper
-consumptions (`ConsumesTo`). Hence:
+consumptions (`ConsumesTo`). A stored `let` the walk meets is compared by its ζ-reduct
+(`leanPlainZ`), so what is built from it is built from the generated term too. Hence:
 
 * `leanRecEq_sound`: the generated type and right-hand sides are `WrapRel`-related to the built
   ones;
@@ -184,6 +185,105 @@ theorem leanPlain_built {find? : Key md → Option (ConstantInfo md)} {lps : Lis
       exact .proj (ih hx)
     · exact nomatch h
 
+/-- At a stored `let`, `leanPlainZ` is the ζ-reduct's `leanPlain` or a difference. -/
+theorem leanPlainZ_letE_eq {lps : List LevelParam} {z : Bool} {g t v b : Expr md}
+    {m : Ix.Kernel.LetMeta} :
+    leanPlainZ lps z g (.letE t v b m) =
+      if z then leanPlain lps g (zetaLets (.letE t v b m)) else .error .differ := by
+  cases g <;> rfl
+
+theorem leanPlainZ_letE {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
+    {z : Bool} {g t v b x : Expr md} {m : Ix.Kernel.LetMeta}
+    (h : leanPlainZ lps z g (.letE t v b m) = .ok x) : LeanBuilt find? lps g x := by
+  rw [leanPlainZ_letE_eq] at h
+  split at h
+  · exact leanPlain_built h
+  · exact nomatch h
+
+theorem leanPlainZ_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
+    {z : Bool} : ∀ {g d x : Expr md}, leanPlainZ lps z g d = .ok x → LeanBuilt find? lps g x := by
+  intro g
+  induction g with
+  | bvar i =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    split at h
+    · rename_i hij; cases h; rw [eq_of_beq hij]; exact .bvar _
+    · exact nomatch h
+  | fvar i t _ =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals exact nomatch h
+  | sort u =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    obtain ⟨w, hw, rfl⟩ := except_map_ok h
+    obtain ⟨rfl, hl⟩ := leanLevel_ok hw
+    exact .sort hl
+  | const n us =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    split at h
+    · rename_i hn
+      obtain ⟨ws, hws, rfl⟩ := except_map_ok h
+      obtain ⟨rfl, hl⟩ := leanLevels_ok hws
+      rw [eq_of_beq hn]
+      exact .const hl
+    · exact nomatch h
+  | app f a ihf iha =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    obtain ⟨x1, x2, h1, h2, rfl⟩ := leanBoth_map_ok h
+    exact .app (ihf h1) (iha h2)
+  | lam t b m iht ihb =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    obtain ⟨x1, x2, h1, h2, rfl⟩ := leanBoth_map_ok h
+    exact .lam rfl (.refl _) (iht h1) (ihb h2)
+  | forallE t b m iht ihb =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    obtain ⟨x1, x2, h1, h2, rfl⟩ := leanBoth_map_ok h
+    exact .forallE rfl (.refl _) (iht h1) (ihb h2)
+  | letE t v b l _ _ _ =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals exact nomatch h
+  | lit l =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    split at h
+    · rename_i hl; cases h; rw [eq_of_beq hl]; exact .lit _
+    · exact nomatch h
+  | proj s i e ih =>
+    intro d x h
+    cases d
+    case letE => exact leanPlainZ_letE h
+    all_goals (try simp only [leanPlainZ] at h) <;> (try (cases h; done))
+    split at h
+    · rename_i hsi
+      simp only [Bool.and_eq_true, beq_iff_eq] at hsi
+      obtain ⟨rfl, rfl⟩ := hsi
+      obtain ⟨x', hx, rfl⟩ := except_map_ok h
+      exact .proj (ih hx)
+    · exact nomatch h
+
 theorem consumeLeanOnce_wrapper {find? : Key md → Option (ConstantInfo md)} {t a : Expr md}
     (h : consumeLeanOnce find? t = some a) : consumeWrapper find? t = some a := by
   unfold consumeLeanOnce at h
@@ -218,16 +318,17 @@ theorem consumeLeanAllF_consumes {find? : Key md → Option (ConstantInfo md)} :
       · exact nomatch h
     · cases h; exact .refl _
 
-theorem leanDomAddr_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam} :
+theorem leanDomAddr_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
+    {z : Bool} :
     ∀ {fuel k : Nat} {g d x : Expr md} {k' : Nat},
-      leanDomAddr find? lps fuel k g d = .ok (x, k') → LeanBuiltDom find? lps g x
+      leanDomAddr find? lps z fuel k g d = .ok (x, k') → LeanBuiltDom find? lps g x
   | 0, _, _, _, _, _, h => nomatch h
   | fuel + 1, k, g, d, x, k', h => by
     simp only [leanDomAddr] at h
     split at h
     · rename_i x' hx'
       cases h
-      exact ⟨g, .refl _, leanPlain_built hx'⟩
+      exact ⟨g, .refl _, leanPlainZ_built hx'⟩
     · split at h
       · split at h
         · rename_i a ha
@@ -238,30 +339,33 @@ theorem leanDomAddr_built {find? : Key md → Option (ConstantInfo md)} {lps : L
     · exact nomatch h
 
 theorem leanDom_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
-    {g d x : Expr md} {k : Nat} (h : leanDom find? lps g d = .ok (x, k)) :
+    {z : Bool} {g d x : Expr md} {k : Nat} (h : leanDom find? lps z g d = .ok (x, k)) :
     LeanBuiltDom find? lps g x := by
   unfold leanDom at h
   split at h
   · split at h
-    · rename_i a k₀ ha
-      obtain ⟨x', hx', hxe⟩ := except_map_ok h
-      cases hxe
-      exact ⟨a, consumeLeanAllF_consumes ha, leanPlain_built hx'⟩
-    · exact nomatch h
+    · exact leanDomAddr_built h
+    · split at h
+      · rename_i a k₀ ha
+        obtain ⟨x', hx', hxe⟩ := except_map_ok h
+        cases hxe
+        exact ⟨a, consumeLeanAllF_consumes ha, leanPlainZ_built hx'⟩
+      · exact nomatch h
   · exact leanDomAddr_built h
   · exact leanDomAddr_built h
 
 mutual
 
-theorem leanBinders_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam} :
+theorem leanBinders_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
+    {z : Bool} :
     ∀ {fuel : Nat} {ps : List LeanPos} {e : LeanEnd} {g d x : Expr md} {c : List (List Nat)},
-      leanBinders find? lps fuel ps e g d = .ok (x, c) → LeanBuilt find? lps g x
+      leanBinders find? lps z fuel ps e g d = .ok (x, c) → LeanBuilt find? lps g x
   | 0, _, _, _, _, _, _, h => nomatch h
   | fuel + 1, [], .plain, g, d, x, c, h => by
     simp only [leanBinders] at h
     obtain ⟨x', hx', hxe⟩ := except_map_ok h
     cases hxe
-    exact leanPlain_built hx'
+    exact leanPlainZ_built hx'
   | fuel + 1, [], .spine n, g, d, x, c, h => by
     simp only [leanBinders] at h
     exact leanSpine_built h
@@ -276,9 +380,10 @@ theorem leanBinders_built {find? : Key md → Option (ConstantInfo md)} {lps : L
       obtain ⟨a, ha, hax⟩ := leanAt_built h1
       exact .forallE rfl ha hax (leanBinders_built h2)
 
-theorem leanAt_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam} :
+theorem leanAt_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
+    {z : Bool} :
     ∀ {fuel : Nat} {p : LeanPos} {t t' x : Expr md} {c : List Nat},
-      leanAt find? lps fuel p t t' = .ok (x, c) → LeanBuiltDom find? lps t x
+      leanAt find? lps z fuel p t t' = .ok (x, c) → LeanBuiltDom find? lps t x
   | 0, _, _, _, _, _, h => nomatch h
   | fuel + 1, .lean, t, t', x, c, h => by
     simp only [leanAt] at h
@@ -289,7 +394,7 @@ theorem leanAt_built {find? : Key md → Option (ConstantInfo md)} {lps : List L
     simp only [leanAt] at h
     obtain ⟨x', hx', hxe⟩ := except_map_ok h
     cases hxe
-    exact ⟨t, .refl _, leanPlain_built hx'⟩
+    exact ⟨t, .refl _, leanPlainZ_built hx'⟩
   | fuel + 1, .motive, t, t', x, c, h => by
     simp only [leanAt] at h
     obtain ⟨⟨x', cs⟩, hx', hxe⟩ := except_map_ok h
@@ -306,15 +411,16 @@ theorem leanAt_built {find? : Key md → Option (ConstantInfo md)} {lps : List L
     cases hxe
     exact ⟨t, .refl _, leanBinders_built hx'⟩
 
-theorem leanSpine_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam} :
+theorem leanSpine_built {find? : Key md → Option (ConstantInfo md)} {lps : List LevelParam}
+    {z : Bool} :
     ∀ {fuel n : Nat} {g d x : Expr md} {c : List (List Nat)},
-      leanSpine find? lps fuel n g d = .ok (x, c) → LeanBuilt find? lps g x
+      leanSpine find? lps z fuel n g d = .ok (x, c) → LeanBuilt find? lps g x
   | 0, _, _, _, _, _, h => nomatch h
   | fuel + 1, 0, g, d, x, c, h => by
     simp only [leanSpine] at h
     obtain ⟨x', hx', hxe⟩ := except_map_ok h
     cases hxe
-    exact leanPlain_built hx'
+    exact leanPlainZ_built hx'
   | fuel + 1, n + 1, g, d, x, c, h => by
     cases g <;> cases d <;> (try simp only [leanSpine] at h) <;> (try (cases h; done))
     obtain ⟨⟨x1, c1⟩, ⟨x2, c2⟩, h1, h2, hxe⟩ := leanBoth_map_ok h

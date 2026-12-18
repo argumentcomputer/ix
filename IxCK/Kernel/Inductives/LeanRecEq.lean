@@ -33,7 +33,14 @@ right-hand sides, as stored) with the generated one and builds the terms the ins
   hypotheses' binders the depths of its minor premise in the type.
 * **Elsewhere** levels are compared by `Level.isEquiv` and must mention only the recursor's level
   parameters; bound variables, constants, literals and projections are compared as they are;
-  binder names and binder info are free. A free variable or a `let` on either side differs.
+  binder names and binder info are free. A free variable on either side differs.
+* **`let`s.** Lean's recursors keep the `let`s of the declared terms they are built from, while
+  the generated ones, built from annotated terms, are let-free. When the block's declared terms
+  carry a `let` (`LeanRecShape.lets`), a stored `let` met during the walk is compared by its
+  ζ-reduct (`zetaLets`), node by node; at a consumption position a stored domain that is a `let`
+  may match after any number of consumed layers, in Source mode too, since Lean's consumption
+  stops at the `let`. Whether each stored `let` is the declared one is checked separately, against
+  the declared terms (`checkStoredLets`, `BlockTail.lean`). Otherwise a stored `let` differs.
 * **What is built**: the stored term, with every binder's zero-ness datum (`BinderMeta.pw`) the
   generated binder's at the same position (the stored terms carry the reader's placeholder). At
   a consumed domain the binder keeps the generated datum: a wrapper is the identity on types.
@@ -185,35 +192,73 @@ def leanPlain (lps : List LevelParam) : Expr md → Expr md → Except LeanRecFa
     if s == s' && i == i' then (leanPlain lps e e').map (.proj s' i') else .error .differ
   | _, _ => .error .differ
 
+/-- **The ζ-reduct** of a term: every `let x := v; b` replaced by `b` with `v` substituted. -/
+def zetaLets : Expr md → Expr md
+  | .letE _ v b _ => (zetaLets b).instantiate1Lift (zetaLets v)
+  | .app f a => .app (zetaLets f) (zetaLets a)
+  | .lam t b m => .lam (zetaLets t) (zetaLets b) m
+  | .forallE t b m => .forallE (zetaLets t) (zetaLets b) m
+  | .proj s i e => .proj s i (zetaLets e)
+  | e => e
+
+/-- `leanPlain`, where a stored `let` is compared by its ζ-reduct when `z` is set and differs
+otherwise. -/
+def leanPlainZ (lps : List LevelParam) (z : Bool) : Expr md → Expr md → Except LeanRecFail (Expr md)
+  | g, .letE t v b m => if z then leanPlain lps g (zetaLets (.letE t v b m)) else .error .differ
+  | .bvar i, .bvar j => if i == j then .ok (.bvar j) else .error .differ
+  | .sort u, .sort v => (leanLevel lps u v).map .sort
+  | .const n us, .const n' vs =>
+    if n == n' then (leanLevels lps us vs).map (.const n') else .error .differ
+  | .app f a, .app f' a' =>
+    (leanBoth (leanPlainZ lps z f f') (leanPlainZ lps z a a')).map fun (x, y) => .app x y
+  | .lam t b m, .lam t' b' m' =>
+    (leanBoth (leanPlainZ lps z t t') (leanPlainZ lps z b b')).map fun (x, y) =>
+      .lam x y { m' with pw := m.pw }
+  | .forallE t b m, .forallE t' b' m' =>
+    (leanBoth (leanPlainZ lps z t t') (leanPlainZ lps z b b')).map fun (x, y) =>
+      .forallE x y { m' with pw := m.pw }
+  | .lit l, .lit l' => if l == l' then .ok (.lit l') else .error .differ
+  | .proj s i e, .proj s' i' e' =>
+    if s == s' && i == i' then (leanPlainZ lps z e e').map (.proj s' i') else .error .differ
+  | _, _ => .error .differ
+
+/-- Is the term a `let`? -/
+def isLetE : Expr md → Bool
+  | .letE .. => true
+  | _ => false
+
 /-- The address modes' domain at a budget of layers: the first depth `k` at which the generated
 domain, with `k` wrapper layers consumed, matches the stored one. A depth whose comparison
 differs moves one layer down; at most one depth can match, since each layer is a proper subterm
 of the one above. -/
-def leanDomAddr (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) :
+def leanDomAddr (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (z : Bool) :
     Nat → Nat → Expr md → Expr md → Except LeanRecFail (Expr md × Nat)
   | 0, _, _, _ => .error .undecided
   | fuel + 1, k, g, d =>
-    match leanPlain lps g d with
+    match leanPlainZ lps z g d with
     | .ok x => .ok (x, k)
     | .error .differ =>
       if leanWrapperHead g then
         match consumeLeanOnce find? g with
-        | some a => leanDomAddr find? lps fuel (k + 1) a d
+        | some a => leanDomAddr find? lps z fuel (k + 1) a d
         | none => .error .shape
       else .error .differ
     | .error e => .error e
 
 /-- **A consumption position**: the generated domain `g` against the stored domain `d`. Source
-mode: Lean's full consumption, mandatory. Address modes: any number of layers. Returns the built
-domain and the number of layers consumed. -/
-def leanDom (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (g d : Expr md) :
-    Except LeanRecFail (Expr md × Nat) :=
+mode: Lean's full consumption, mandatory, unless `z` is set and the stored domain is a `let`.
+Address modes: any number of layers. Returns the built domain and the number of layers
+consumed. -/
+def leanDom (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (z : Bool)
+    (g d : Expr md) : Except LeanRecFail (Expr md × Nat) :=
   match md with
   | .source =>
-    match consumeLeanAll find? g with
-    | some (a, k) => (leanPlain lps a d).map fun x => (x, k)
-    | none => .error .shape
-  | .anon | .meta => leanDomAddr find? lps (exprSize g + 1) 0 g d
+    if z && isLetE d then leanDomAddr find? lps z (exprSize g + 1) 0 g d
+    else
+      match consumeLeanAll find? g with
+      | some (a, k) => (leanPlainZ lps z a d).map fun x => (x, k)
+      | none => .error .shape
+  | .anon | .meta => leanDomAddr find? lps z (exprSize g + 1) 0 g d
 
 /-- What a binder's domain is, in the recursor's shape. -/
 inductive LeanPos where
@@ -267,43 +312,43 @@ mutual
 both sides), then the end `e`. Returns the built term and, per binder, the depths consumed at
 the consumption positions its domain holds, in walk order; a rule's body adds one list per
 inductive hypothesis. -/
-def leanBinders (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) :
+def leanBinders (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (z : Bool) :
     Nat → List LeanPos → LeanEnd → Expr md → Expr md →
       Except LeanRecFail (Expr md × List (List Nat))
   | 0, _, _, _, _ => .error .undecided
-  | _ + 1, [], .plain, g, d => (leanPlain lps g d).map fun x => (x, [])
-  | fuel + 1, [], .spine n, g, d => leanSpine find? lps fuel n g d
+  | _ + 1, [], .plain, g, d => (leanPlainZ lps z g d).map fun x => (x, [])
+  | fuel + 1, [], .spine n, g, d => leanSpine find? lps z fuel n g d
   | fuel + 1, p :: ps, e, .forallE t b m, .forallE t' b' m' =>
-    (leanBoth (leanAt find? lps fuel p t t') (leanBinders find? lps fuel ps e b b')).map
+    (leanBoth (leanAt find? lps z fuel p t t') (leanBinders find? lps z fuel ps e b b')).map
       fun ((x, cx), (y, cy)) => (.forallE x y { m' with pw := m.pw }, cx :: cy)
   | fuel + 1, p :: ps, e, .lam t b m, .lam t' b' m' =>
-    (leanBoth (leanAt find? lps fuel p t t') (leanBinders find? lps fuel ps e b b')).map
+    (leanBoth (leanAt find? lps z fuel p t t') (leanBinders find? lps z fuel ps e b b')).map
       fun ((x, cx), (y, cy)) => (.lam x y { m' with pw := m.pw }, cx :: cy)
   | _ + 1, _ :: _, _, _, _ => .error .differ
 
 /-- **One binder's domain** at position `p`: the built domain and its depths, in walk order. -/
-def leanAt (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) :
+def leanAt (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (z : Bool) :
     Nat → LeanPos → Expr md → Expr md → Except LeanRecFail (Expr md × List Nat)
   | 0, _, _, _ => .error .undecided
-  | _ + 1, .lean, t, t' => (leanDom find? lps t t').map fun (x, k) => (x, [k])
-  | _ + 1, .plain, t, t' => (leanPlain lps t t').map fun x => (x, [])
+  | _ + 1, .lean, t, t' => (leanDom find? lps z t t').map fun (x, k) => (x, [k])
+  | _ + 1, .plain, t, t' => (leanPlainZ lps z t t').map fun x => (x, [])
   | fuel + 1, .motive, t, t' =>
-    (leanBinders find? lps fuel (motivePos t) .plain t t').map fun (x, cs) => (x, cs.flatten)
+    (leanBinders find? lps z fuel (motivePos t) .plain t t').map fun (x, cs) => (x, cs.flatten)
   | fuel + 1, .minor n, t, t' =>
-    (leanBinders find? lps fuel (minorPos n t) .plain t t').map fun (x, cs) => (x, cs.flatten)
+    (leanBinders find? lps z fuel (minorPos n t) .plain t t').map fun (x, cs) => (x, cs.flatten)
   | fuel + 1, .ih, t, t' =>
-    (leanBinders find? lps fuel (ihPos t) .plain t t').map fun (x, cs) => (x, cs.flatten)
+    (leanBinders find? lps z fuel (ihPos t) .plain t t').map fun (x, cs) => (x, cs.flatten)
 
 /-- **A rule's body** `minor b⃗ v⃗`, its last `n` arguments the inductive hypotheses
 `λ a⃗, rec …`, whose `λ`s are consumption positions. Returns the built body and each
 hypothesis's depths, left to right. -/
-def leanSpine (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) :
+def leanSpine (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam) (z : Bool) :
     Nat → Nat → Expr md → Expr md → Except LeanRecFail (Expr md × List (List Nat))
   | 0, _, _, _ => .error .undecided
-  | _ + 1, 0, g, d => (leanPlain lps g d).map fun x => (x, [])
+  | _ + 1, 0, g, d => (leanPlainZ lps z g d).map fun x => (x, [])
   | fuel + 1, n + 1, .app f a, .app f' a' =>
-    (leanBoth (leanSpine find? lps fuel n f f')
-        (leanBinders find? lps fuel (List.replicate (leadingLams a) .lean) .plain a a')).map
+    (leanBoth (leanSpine find? lps z fuel n f f')
+        (leanBinders find? lps z fuel (List.replicate (leadingLams a) .lean) .plain a a')).map
       fun ((x, cs), (y, cy)) => (.app x y, cs ++ [cy.flatten])
   | _ + 1, _ + 1, _, _ => .error .differ
 
@@ -312,11 +357,13 @@ end
 /-- **What the walk reads of a recursor**: the parameter count; per prefix slot after the
 parameters, `none` for a motive or `some nIh` for a minor premise with `nIh` inductive
 hypotheses; per rule, in constructor order, the slot of its minor premise and its field
-count. -/
+count; whether stored `let`s are compared by their ζ-reducts. -/
 structure LeanRecShape where
   nP : Nat
   slots : List (Option Nat)
   rules : List (Nat × Nat)
+  /-- the block's declared terms carry a `let`: stored `let`s are compared by their ζ-reducts -/
+  lets : Bool := false
   deriving Repr, Inhabited
 
 /-- The positions of a prefix slot's binder. -/
@@ -346,7 +393,7 @@ def leanRule (find? : Key md → Option (ConstantInfo md)) (lps : List LevelPara
   match sh.slots[s]? with
   | some (some nIh) =>
     let rP := sh.nP + sh.slots.length
-    match leanBinders find? lps (leanFuel g) (sh.prefixPos ++ List.replicate nF .lean)
+    match leanBinders find? lps sh.lets (leanFuel g) (sh.prefixPos ++ List.replicate nF .lean)
         (.spine nIh) g d with
     | .ok (x, cr) =>
       if cr.take rP == ct.take rP && (cr.drop rP).flatten == ct.getD (sh.nP + s) [] then .ok x
@@ -371,7 +418,7 @@ the stored terms with the generated binders' zero-ness data. -/
 def leanRecEq (find? : Key md → Option (ConstantInfo md)) (lps : List LevelParam)
     (sh : LeanRecShape) (gTy : Expr md) (gRhss : List (Expr md)) (dTy : Expr md)
     (dRhss : List (Expr md)) : Except LeanRecFail (Expr md × List (Expr md)) :=
-  match leanBinders find? lps (leanFuel gTy) (sh.typePos gTy) .plain gTy dTy with
+  match leanBinders find? lps sh.lets (leanFuel gTy) (sh.typePos gTy) .plain gTy dTy with
   | .ok (ty, ct) => (leanRules find? lps sh ct sh.rules gRhss dRhss).map fun rhss => (ty, rhss)
   | .error e => .error e
 

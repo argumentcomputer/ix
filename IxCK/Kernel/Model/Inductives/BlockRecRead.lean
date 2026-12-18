@@ -7,6 +7,8 @@ import IxCK.Kernel.Verify.Shift
 import IxCK.Kernel.Model.BasisEmpty
 import IxCK.Kernel.Model.Annot.Laws
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.Inductives.OpsRules
+import IxCK.Kernel.Model.JudgeRules
 import IxCK.Kernel.Model.Capstone
 
 public section
@@ -57,16 +59,15 @@ variable {acval : Key md → (LevelParam → Nat) → AnnotTerm} {env : (Env md)
 `blockRecStaged_of`'s `hrd` has three components: the recursor's
 stored type reads, its reading is graded, and the leaf inhabits it.
 The first two are **run facts** — the type's check ran `inferType`
-on the STORED type at the constructors' environment, which is
-exactly the hypothesis `acceptedReads_of` and the infer claim want —
-and this is them.  The third is the recursion theorem and belongs to
+on the STORED type at the constructors' environment, and the
+operations' judgements are sound for the rules (`RulesOps`) — and this
+is them.  The third is the recursion theorem and belongs to
 the recursor model (`graphRecPre_core`).
 
-The recipe is the one every harvest uses (`harvestDefn`,
-`Model/Harvest.lean`): the stored type's own scoping, `acceptedReads_of`
-for the reading, and `checkSoundAt`'s
-infer claim (through `inferReads_of` for the inferred type's own
-reading) for the grading. -/
+The recipe: the stored type's own scoping, the rules package's
+`JudgeSound.accepted` for the reading (`judgeSound_rulesJ_of`), and its
+sort claim (`sortClaim_rulesJ_of`) for the grading. The run-tier forms
+(`hμ`, fuel `F`) are the instances at `runOps F`. -/
 
 universe w
 
@@ -77,10 +78,9 @@ lands in the universe the check's own `ensureSort` named.**
 
 The sort component is one step further into the pair the grading
 already runs: the check infers the stored type and `ensureSort`s the
-result, and `ensureSortCore_inv` turns that into the `whnf`-to-a-sort
-`SortSemAt` asks for — so the same claims (`WhnfClaim` + `InferClaim` +
-`InferReads`) that grade the reading also place it in
-`univ (u.eval ψ)`.  What it reads of the check (`ConstChecked`) is the
+result, and the operations' judgements turn those into an inference
+and a reduction to a sort, whose sort claim (`SortClaimJ rulesJ`) grades
+the reading and places it in `univ (u.eval ψ)`.  What it reads of the check (`ConstChecked`) is the
 stored type closed and inferred; annotation plays no part, so the
 generated stage's `classConstOk` (the type stored as generated) supplies
 it as the stream's `checkConstantVal` does.
@@ -88,9 +88,8 @@ it as the stream's `checkConstantVal` does.
 **This is the `hlvl` route**: the level a recursor's type lives at is
 the check's INFERRED one, and it already accounts for the binders'
 levels, so nothing has to pin the reading's binder numerals. -/
-theorem constChecked_reads {env : (Env md)} (hμ : μ.verifiedChecks = true)
-    (mp : EnvModelM V μ env) {F : Nat} {cv cvA : (ConstantVal md)}
-    (h : Ix.Kernel.ConstChecked (Ix.Kernel.fueledOps μ F) env cv cvA) :
+theorem constChecked_reads_ops {env : (Env md)} (mp : EnvModelM V μ env) {O : RulesOps md}
+    {cv cvA : (ConstantVal md)} (h : Ix.Kernel.ConstChecked O.ops env cv cvA) :
     ∃ u : Level, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
       denoteMeta mp.base2.acval env ψ 0 cvA.type = some ta ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
@@ -104,19 +103,43 @@ theorem constChecked_reads {env : (Env md)} (hμ : μ.verifiedChecks = true)
   have hLt : Expr.LeavesBounded cvA.type := fun l hl => by
     rw [hnlt] at hl
     exact absurd hl (List.not_mem_nil)
-  obtain ⟨ta, hta⟩ := acceptedReads_of mp.base2 ψ hrun hwt hbt' hLt
-  obtain ⟨-, ihw, -, ihi⟩ := checkSoundAt (V := V) hμ (fun ψ => Rules.RulesInputs.ofSem mp ψ) F
-  have hsem := sortSemAt_of_claims ihw ihi
-    (inferReads_of hμ (fun ψ => Rules.RulesInputs.ofSem mp ψ))
-    (CtxOk.nil hnlt) hwt hbt' hLt hrun (Ix.Kernel.ensureSortCore_inv hsort) hta
+  have hi := O.judged.infer _ _ _ _ hrun
+  have hs := O.judged.sort _ _ _ _ hsort
+  obtain ⟨ta, hta⟩ := (judgeSound_rulesJ_of mp).accepted ψ hi hwt hbt' hLt
+  have hsem := sortClaim_rulesJ_of mp ψ hi hs hwt hbt' hLt (CtxOk.nil hnlt) hta
   exact ⟨ta, hta, fun ρ => (hsem ρ (Ix.Kernel.Semantics.Sat_nil V ρ)).1,
     fun ρ => (hsem ρ (Ix.Kernel.Semantics.Sat_nil V ρ)).2⟩
+
+theorem constChecked_reads {env : (Env md)} (hμ : μ.verifiedChecks = true)
+    (mp : EnvModelM V μ env) {F : Nat} {cv cvA : (ConstantVal md)}
+    (h : Ix.Kernel.ConstChecked (Ix.Kernel.fueledOps μ F) env cv cvA) :
+    ∃ u : Level, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
+      denoteMeta mp.base2.acval env ψ 0 cvA.type = some ta ∧
+      (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
+      ∀ ρ : Nat → V, interp V ρ ta ∈ˢ (univ (u.eval ψ) : V) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact constChecked_reads_ops mp (O := runOps F) h
 
 /-- **`hrd`'s first two components, at the whole recursor stage.**
 Every stored recursor's type reads at the constructors' environment
 and its reading is graded — from the stage's own
 type checks (`ConstChecked`), at the type record of each stored recursor
 (`RecStage.tyGenAt`, `Verify/Inductives/RecStage.lean`). -/
+theorem recStage_tyReads_ops {envC : (Env md)}
+    (mpC : EnvModelM V μ envC) {O : RulesOps md} {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR) :
+    ∀ r ∈ rs, ∃ u : Level, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
+      denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
+      (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
+      ∀ ρ : Nat → V, interp V ρ ta ∈ˢ (univ (u.eval ψ) : V) := by
+  obtain ⟨R⟩ := id h
+  intro r hr
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hr
+  obtain ⟨rc, u, -, -, ⟨E⟩⟩ := R.tyGenAt hi
+  exact constChecked_reads_ops mpC E.hcv
+
 theorem recStage_tyReads {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -126,16 +149,31 @@ theorem recStage_tyReads {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
       ∀ ρ : Nat → V, interp V ρ ta ∈ˢ (univ (u.eval ψ) : V) := by
-  obtain ⟨R⟩ := id h
-  intro r hr
-  obtain ⟨i, hi⟩ := List.getElem?_of_mem hr
-  obtain ⟨rc, u, -, -, ⟨E⟩⟩ := R.tyGenAt hi
-  exact constChecked_reads hμ mpC E.hcv
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact recStage_tyReads_ops mpC (O := runOps F) h
 
 /-- **`blockRecStaged_of`'s `hrd`, reduced to the MEMBERSHIP.**  The
 reading and its grading are the run's (`recStage_tyReads`); what
 is left is that the leaf inhabits the reading — the recursion theorem,
 which the recursor model delivers as `hmem` in this shape. -/
+theorem hrd_of_mem_ops {envC : (Env md)}
+    (mpC : EnvModelM V μ envC) {O : RulesOps md} {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {acv : Key md → (LevelParam → Nat) → AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (hmem : ∀ r ∈ rs, ∀ (ψ : LevelParam → Nat) (ta : AnnotTerm),
+      denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta →
+      ∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) :
+    ∀ r ∈ rs, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
+      denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
+      (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
+      (∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) := by
+  intro r hr ψ
+  obtain ⟨_, hru⟩ := recStage_tyReads_ops (V := V) mpC h r hr
+  obtain ⟨ta, hta, hok, -⟩ := hru ψ
+  exact ⟨ta, hta, hok, hmem r hr ψ ta hta⟩
+
 theorem hrd_of_mem {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -149,9 +187,7 @@ theorem hrd_of_mem {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
       (∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) := by
-  intro r hr ψ
-  obtain ⟨_, hru⟩ := recStage_tyReads (V := V) hμ mpC h r hr
-  obtain ⟨ta, hta, hok, -⟩ := hru ψ
-  exact ⟨ta, hta, hok, hmem r hr ψ ta hta⟩
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact hrd_of_mem_ops mpC (O := runOps F) h hmem
 
 end Ix.Kernel.Model

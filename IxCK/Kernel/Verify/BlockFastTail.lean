@@ -293,10 +293,10 @@ theorem resolveFun_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 
     constsResolveIdx trie 0 = (·.constsResolve env) := funext (constsResolveIdx_eq hag)
 
 theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
-    (p : BlockShape md) (rd : ClassRead md) (i : Nat)
+    (p : BlockShape md) (rd : ClassRead md) (lets : Bool) (i : Nat)
     (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen : ConstantVal md × TargetMajor md × List (Expr md)) :
-    checkStoredRecFO trie p rd i stored gen = checkStoredRec env.find? p rd i stored gen := by
+    checkStoredRecFO trie p rd lets i stored gen = checkStoredRec env.find? p rd lets i stored gen := by
   rcases stored with ⟨cvS, _, _, rulesS⟩
   rcases gen with ⟨cvG, M, rhssG⟩
   unfold checkStoredRecFO checkStoredRec
@@ -311,33 +311,39 @@ theorem checkStoredRecFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree
     | false => rfl
     | true =>
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-      cases M.member with
-      | none =>
-        simp only [silentM_pure_eq, silentM_throw_eq]
-        split <;> split <;> simp_all
-      | some _ =>
+      cases storedRecShape p rd i M with
+      | none => rfl
+      | some sh =>
         dsimp only
-        cases storedRecShape p rd i M with
-        | none => rfl
-        | some sh =>
-          simp only [silentM_pure_eq, silentM_throw_eq]
-          split <;> split <;> simp_all <;> subst_vars <;> simp
+        generalize Semantics.leanRecEq env.find? cvG.levelParams { sh with lets } cvG.type rhssG
+          cvS.type (rulesS.map (·.rhs)) = res
+        rcases res with (_ | _ | _) | ⟨ty, rhss⟩
+        · rfl
+        · rfl
+        · rfl
+        · dsimp only
+          cases M.member.isNone <;>
+          cases (auxMajorRead p i M.nPc cvG.levelParams ty ==
+              auxMajorRead p i M.nPc cvG.levelParams cvG.type) <;>
+          cases lets <;>
+          cases (M.member.isSome && checkStoredLets env.find? p rd M.ctors cvS.type
+              (rulesS.map (·.rhs))) <;> rfl
 
 theorem checkStoredRecsFromFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree trie 0 env)
-    (p : BlockShape md) (rd : ClassRead md) :
+    (p : BlockShape md) (rd : ClassRead md) (lets : Bool) :
     ∀ (i : Nat) (ss : List (ConstantVal md × Nat × Nat × List (RecRule md)))
       (gs : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))),
-      checkStoredRecsFromFO trie p rd i ss gs = checkStoredRecsFrom env.find? p rd i ss gs
+      checkStoredRecsFromFO trie p rd lets i ss gs = checkStoredRecsFrom env.find? p rd lets i ss gs
   | _, [], [] => rfl
   | i, s :: ss, g :: gs => by
     unfold checkStoredRecsFromFO checkStoredRecsFrom
     rw [silentM_bind_eq, checkStoredRecFO_eq hag]
-    cases checkStoredRec (m := SilentM md) env.find? p rd i s g with
+    cases checkStoredRec (m := SilentM md) env.find? p rd lets i s g with
     | error u => cases u; rfl
     | ok x =>
       dsimp only
-      rw [silentM_bind_eq, checkStoredRecsFromFO_eq hag p rd (i + 1) ss gs]
-      cases checkStoredRecsFrom (m := SilentM md) env.find? p rd (i + 1) ss gs with
+      rw [silentM_bind_eq, checkStoredRecsFromFO_eq hag p rd lets (i + 1) ss gs]
+      cases checkStoredRecsFrom (m := SilentM md) env.find? p rd lets (i + 1) ss gs with
       | error u => cases u; rfl
       | ok _ => rfl
   | _, [], _ :: _ => rfl
@@ -351,7 +357,7 @@ theorem checkStoredRecsFO_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgre
   rw [blockSplitFO_eq]
   rcases blockSplit block with _ | ⟨_, _, rs⟩
   · rfl
-  · exact checkStoredRecsFromFO_eq hag p rd 0 rs out
+  · exact checkStoredRecsFromFO_eq hag p rd (blockHasLet p) 0 rs out
 
 /-! ## The generated rules -/
 

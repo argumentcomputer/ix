@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.WrapModel
+import IxCK.Kernel.Model.Annot.BitLevels
 
 public section
 
@@ -14,7 +15,7 @@ replaced in place instead. `EnvModelM.swapWrap` moves a model of a store to the 
 some recursors carry a declared type and declared right-hand sides (`RecWrapPair`), with the same
 leaves. It is `EnvModelM.swapP` with each replaced type read through `AW`, the capability laws
 across the replaced types (`CapsOk.swapRec`), and each replaced recursor's rules through
-`RecRuleLaw.wrap`; the store's two syntactic facts that mention the replaced terms, `EnvWF` and
+`RecRuleLaw.wrapFire`; the store's two syntactic facts that mention the replaced terms, `EnvWF` and
 `RecCtorsStored`, are premises.
 -/
 
@@ -24,7 +25,7 @@ open Ix.Kernel.SetModel
 open Ix.Kernel.Term Ix.Kernel.Verify SetTheory
 open Ix.Kernel.Semantics (AnnotTerm)
 open Ix.Kernel (CheckMode Env Expr Key Level ConstantInfo ConstantVal RecRule IndCaps)
-open Ix.Kernel.Model.Rules (PiChain)
+open Ix.Kernel.Model.Rules (PiChain teleFit_of_teleFitPA)
 
 universe w
 
@@ -33,8 +34,8 @@ variable {V : Type w} [SetTheory V]
 /-- **A stored constant and its counterpart**: the same constant, or a recursor at a name that is
 not reserved, stored again under the same name, level parameters, major index and rule prefix,
 whose declared type reads to an `AW`-relative of the generated type's reading, and each of whose
-firing rules is a plain-firing generated rule with its right-hand side replaced by one reading to
-an `AW`-relative. -/
+firing rules is a generated rule, at the same firing, with its right-hand side replaced by one
+reading to an `AW`-relative. -/
 @[expose] def RecWrapPair (acval : Key md → (LevelParam → Nat) → AnnotTerm) (Eg : Env md)
     (c₀ c : ConstantInfo md) : Prop :=
   c = c₀ ∨ ∃ (cvg cvd : ConstantVal md) (mI rP : Nat) (rg rd : List (RecRule md)),
@@ -44,7 +45,7 @@ an `AW`-relative. -/
     (∀ ψ ta, denoteMeta acval Eg ψ 0 cvg.type = some ta →
       ∃ td, denoteMeta acval Eg ψ 0 cvd.type = some td ∧ AW ta td) ∧
     ∀ rl ∈ rd, rl.fire ≠ .inert → ∃ (r : RecRule md) (rhsG : Expr md),
-      rl = { r with rhs := rl.rhs } ∧ { r with rhs := rhsG } ∈ rg ∧ r.fire = .plain ∧
+      rl = { r with rhs := rl.rhs } ∧ { r with rhs := rhsG } ∈ rg ∧
       (∀ ψ ta, denoteMeta acval Eg ψ 0 cvg.type = some ta → PiChain (mI + 1) ta) ∧
       ∀ ψ ra, denoteMeta acval Eg ψ 0 rhsG = some ra →
         ∃ rd', denoteMeta acval Eg ψ 0 rl.rhs = some rd' ∧ AW ra rd'
@@ -90,6 +91,83 @@ theorem mem_forall₂ {α β : Type} {R : α → β → Prop} :
     · exact ⟨a, List.mem_cons_self, hab⟩
     · obtain ⟨a', ha', h'⟩ := mem_forall₂ h b hb
       exact ⟨a', List.mem_cons_of_mem _ ha', h'⟩
+
+/-- **A fired rule at the generated type and rule is one at the declared type and rule, at any
+firing**: `RecRuleLaw.wrap` with the rule's firing kept, plain or nested. A nested rule's pins are
+the generated rule's, so their readings are unchanged; a fit at the declared type is one at the
+generated type (`AW.teleFit`). -/
+theorem RecRuleLaw.wrapFire {Eg Ed : Env md} (hcg : Ix.Kernel.SwapCongr Eg Ed)
+    {mg : EnvModel V Eg} {mdl : EnvModel V Ed} (hac : mdl.acval = mg.acval)
+    {φ : LevelParam → Nat} {n : Key md} {cvg cvd : ConstantVal md} {mI rP : Nat}
+    {r : RecRule md} {rhsG rhsD : Expr md}
+    (hlps : cvd.levelParams = cvg.levelParams)
+    (htyG : ∀ ψ, ∃ ta, denoteMeta mg.acval Eg ψ 0 cvg.type = some ta)
+    (htyOk : ∀ ψ ta, denoteMeta mg.acval Eg ψ 0 cvg.type = some ta →
+      (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧ PiChain (mI + 1) ta)
+    (hty : ∀ ψ ta, denoteMeta mg.acval Eg ψ 0 cvg.type = some ta →
+      ∃ td, denoteMeta mg.acval Eg ψ 0 cvd.type = some td ∧ AW ta td)
+    (hrhs : ∀ ψ ra, denoteMeta mg.acval Eg ψ 0 rhsG = some ra →
+      ∃ rd, denoteMeta mg.acval Eg ψ 0 rhsD = some rd ∧ AW ra rd)
+    (h : RecRuleLaw mg φ n cvg mI rP { r with rhs := rhsG }) :
+    RecRuleLaw mdl φ n cvd mI rP { r with rhs := rhsD } := by
+  have hde : ∀ (ψ : LevelParam → Nat) (d : Nat) (e : Expr md),
+      denoteMeta mg.acval Eg ψ d e = denoteMeta mg.acval Ed ψ d e :=
+    fun ψ d e => denoteMeta_swap hcg ψ d e
+  have hcmp : ∀ (x : Expr md), Ix.Kernel.recFireComparands { r with rhs := x }
+      = Ix.Kernel.recFireComparands { r with rhs := rhsG } := by
+    intro x; funext lps us cvjLps args rP'; unfold Ix.Kernel.recFireComparands; rfl
+  unfold RecRuleLaw at h ⊢
+  obtain ⟨hle, h⟩ := h
+  refine ⟨hle, fun us hus => ?_⟩
+  have husg : us.length = cvg.levelParams.length := by rw [← hlps]; exact hus
+  obtain ⟨Ra, hRa, hokRa, hnestG, hlaw⟩ := h us husg
+  rw [denotePInstLevels mg] at hRa
+  obtain ⟨Rd, hRd, hAWR⟩ := hrhs _ Ra hRa
+  have hsemR : ∀ ρ : Nat → V, WellDenotedV V ρ Rd ∧ interp V ρ Ra = interp V ρ Rd :=
+    fun ρ => hAWR.sem ρ (hokRa ρ)
+  refine ⟨Rd, ?_, fun ρ => (hsemR ρ).1, ?_, ?_⟩
+  · rw [denotePInstLevels mdl, hac, ← hde, hlps]; exact hRd
+  · intro lvls pins hf i hi
+    obtain ⟨vpa, hvpa, hwd⟩ := hnestG lvls pins hf i hi
+    refine ⟨vpa, by rw [hac, ← hde, hlps]; exact hvpa, ?_⟩
+    intro ρ zs TVa restR hzl hzwd hTVa hfit
+    rw [denotePInstLevels mdl, hac, ← hde, hlps] at hTVa
+    obtain ⟨TVg, hTVg⟩ := htyG (Level.substFn φ cvg.levelParams us)
+    obtain ⟨hokG, hpcG⟩ := htyOk _ TVg hTVg
+    obtain ⟨Td, hTd, hAWT⟩ := hty _ TVg hTVg
+    obtain rfl : TVa = Td := Option.some.inj (hTVa.symm.trans hTd)
+    have hzle : zs.length ≤ mI + 1 := by omega
+    have hpcD : PiChain zs.length TVa := piChain_of_le hzle (hAWT.piChain (mI + 1) hpcG)
+    obtain ⟨r', hfitG⟩ := AW.teleFit _ hAWT (hokG ρ) (teleFit_of_teleFitPA hpcD hfit)
+    obtain ⟨restG, hfitPA⟩ := teleFitPA_of_teleFit (piChain_of_le hzle hpcG) hfitG
+    exact hwd ρ zs TVg restG hzl hzwd (by rw [denotePInstLevels mg]; exact hTVg) hfitPA
+  · intro cvj cnP cnF hfc usj ρ xs ys TVa TVja restR restC hxl hyl hujl hlev hplain hnest hidx
+      hTVa hTVja hfitR hfitC
+    rw [denotePInstLevels mdl, hac, ← hde, hlps] at hTVa
+    obtain ⟨TVg, hTVg⟩ := htyG (Level.substFn φ cvg.levelParams us)
+    obtain ⟨hokG, hpcG⟩ := htyOk _ TVg hTVg
+    obtain ⟨Td, hTd, hAWT⟩ := hty _ TVg hTVg
+    obtain rfl : TVa = Td := Option.some.inj (hTVa.symm.trans hTd)
+    have hlen : (xs ++ [AnnotTerm.mkAppN (mdl.acval (RecRule.ctor { r with rhs := rhsD })
+        (Level.substFn φ cvj.levelParams usj)) ys]).length = mI + 1 := by simp [hxl]
+    have hpcD : PiChain (xs ++ [AnnotTerm.mkAppN (mdl.acval (RecRule.ctor { r with rhs := rhsD })
+        (Level.substFn φ cvj.levelParams usj)) ys]).length TVa := by
+      rw [hlen]; exact hAWT.piChain (mI + 1) hpcG
+    have hfitV := teleFit_of_teleFitPA hpcD hfitR
+    obtain ⟨r', hfitG⟩ := AW.teleFit _ hAWT (hokG ρ) hfitV
+    obtain ⟨restG, hfitPA⟩ := teleFitPA_of_teleFit (by rw [hlen]; exact hpcG) hfitG
+    rw [hac] at hfitPA hTVja
+    rw [← hde] at hTVja
+    rw [hlps, hcmp] at hlev
+    obtain ⟨heq, hwd⟩ := hlaw cvj cnP cnF (hcg.findDown _ _ hfc (fun _ _ _ _ hcon => nomatch hcon))
+      usj ρ xs ys TVg TVja restG restC hxl hyl hujl hlev hplain
+      (fun lvls pins hf i hi vpa hv => hnest lvls pins hf i hi vpa
+        (by rw [hac, ← hde, hlps]; exact hv)) hidx
+      (by rw [denotePInstLevels mg]; exact hTVg) hTVja hfitPA hfitC
+    rw [hac, hlps]
+    refine ⟨heq.trans ?_, fun hxs hys => ?_⟩
+    · rw [interp_mkAppN, interp_mkAppN, (hsemR ρ).2]
+    · exact wellDenotedV_mkAppN_congr _ (hsemR ρ).1 (hsemR ρ).2 (hwd hxs hys)
 
 set_option maxHeartbeats 3200000 in
 /-- **Recursors replaced by declared ones, in place**: a model of `Eg` gives a model of `Ed`, with
@@ -237,7 +315,7 @@ theorem EnvModelM.swapWrap {μ : CheckMode} {Eg Ed : Env md} (mp : EnvModelM V �
         (fun _ _ _ _ h => ConstantInfo.noConfusion rfl (heq_of_eq h))).mp hf)
   · -- `caps_ok`
     exact CapsOk.swapRec hcg hcorr rfl mp.caps_ok
-  · -- `rec_rules`: a replaced recursor's rules by `RecRuleLaw.wrap`, every other one's as stored
+  · -- `rec_rules`: a replaced recursor's rules by `RecRuleLaw.wrapFire`, every other one's as stored
     intro φ n cv mI' rP' rules hf rl hrl hfire
     rcases hfind n with ⟨-, h3⟩ | ⟨c₀, c, h0, h3, hp⟩
     · rw [h3] at hf; exact nomatch hf
@@ -248,12 +326,12 @@ theorem EnvModelM.swapWrap {μ : CheckMode} {Eg Ed : Env md} (mp : EnvModelM V �
         exact RecRuleLaw.swapP hcg rfl (mp.rec_rules φ n cv mI' rP' rules h0 rl hrl hfire)
       · simp only [ConstantInfo.recInfo.injEq] at hc
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hc
-        obtain ⟨r, rhsG, hrl', hmemR, hplain, hpc, hrhs⟩ := hrules rl hrl hfire
+        obtain ⟨r, rhsG, hrl', hmemR, hpc, hrhs⟩ := hrules rl hrl hfire
         have hmemG := Ix.Kernel.Semantics.Env.find?_mem h0
         have hlawG := mp.rec_rules φ n cvg mI' rP' rg h0 _ hmemR
-          (by show r.fire ≠ .inert; rw [hplain]; exact fun h => nomatch h)
+          (by show r.fire ≠ .inert; rw [hrl'] at hfire; exact hfire)
         rw [hrl']
-        exact RecRuleLaw.wrap hcg rfl hlps hplain
+        exact RecRuleLaw.wrapFire hcg rfl hlps
           (fun ψ => mp.type_reads _ hmemG ψ)
           (fun ψ ta hta => ⟨mp.type_wellDenotedV _ hmemG ψ ta hta, hpc ψ ta hta⟩)
           hty hrhs hlawG

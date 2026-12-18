@@ -24,7 +24,7 @@ verdict other than `ok` refuses the block.
 | G1 `recordPins` | `pass` | the block's stored records (`BlockRecords`), tied to the declaration (`gateRecordsTied`), with Lean's facts: index counts (members: the former stage's; auxiliary types: a `whnf` telescope), G3, G5, K |
 | G4 `auxRewrite`, `validIndApp` | `pass` | the AUXILIARY-REWRITTEN constructors, members' and auxiliary types', reduced with `ops.whnf` at the formers' environment extended by the auxiliary keys as axioms (`gateCtorIHs`); compared with the inductive hypotheses the recursors' minor premises carry |
 | member-freeness `memberFree` | `pass` | the member constructors' walked normal forms (`BlockPass.nfs`, member-abstracted); not the table (`BlockPass.tbl`), whose entries carry the members by construction (`nestCtorNf` moves the holes back to their instantiations) |
-| G6 `checkStoredRecs` | the tail (`checkBlockTail`, every gate) | each stored recursor, as stored, against the generated one: name, level parameters, rule count, rules' field counts, type and right-hand sides, up to level equivalence and, at a member major, Lean's type-annotation consumption (`leanRecEq`: by name and mandatory in Source mode, by pinned address and per layer in the address modes); the stored recursor is installed. A block with a `let` in a former, constructor or auxiliary type is declined at `pass` |
+| G6 `checkStoredRecs` | the tail (`checkBlockTail`, every gate) | each stored recursor, as stored, against the generated one: name, level parameters, rule count, rules' field counts, type and right-hand sides, up to level equivalence and Lean's type-annotation consumption (`leanRecEq`: by name and mandatory in Source mode, by pinned address and per layer in the address modes), at member and outside majors alike; in a block whose declared terms carry a `let`, stored `let`s compared by their ζ-reducts and each the declared one (`checkStoredLets`); the stored recursor, let-free, is installed. A block with a `let` elsewhere than `gateLetsPlaced` allows, a nested block with a `let`, or a block whose auxiliary types carry one, is declined at `pass` |
 | eta, unit-likeness, K | `installed` | the installed formers' capabilities, against `nonRecStructure`, `unitLike`, `kTarget` |
 
 G1 reads the stored record fields a declaration does not carry (each
@@ -136,8 +136,9 @@ def gatePositive (ops : CheckerOps md m) (env : Env md) (classes : List (Key md)
 auxiliary declaration: `(field, class)` for each field (binders after the
 `nP` parameters, syntactic, IC:506-511) whose domain is a valid application
 of a class.  `ty` is the constructor's auxiliary-rewritten type, as stored;
-it has no `let` (`gatePass` declines a block with one before G4), so
-`ops.whnf` can reduce its domains as they are. -/
+a domain it reduces has no `let` (`gatePass` declines a block with one, before G4, unless no
+field domain of a constructor with a `let` names a member, `gateLetsPlaced`), so `ops.whnf` can
+reduce those domains as they are. -/
 def gateCtorIHs (ops : CheckerOps md m) (env : Env md) (classes : List (Key md))
     (nLvls nP : Nat) (classIdx : List Nat) (ty : Expr md) : m (List (Nat × Nat)) := do
   let some (fvs, _) := openPisAtFvars (piCount ty) ty 0
@@ -195,14 +196,36 @@ def gateRawRec (p₀ : BlockParts md) (isRec : Bool) : m Unit :=
   unless isRec == rawIsRec p₀.memberNames (p₀.allCtors.map (·.1.type)) do
     throw (.invalid "raw is_rec: the installer's verdict is not Lean's")
 
-/-- Does `e` contain a `let`? -/
-def gateHasLet : Expr md → Bool
-  | .letE .. => true
-  | .app f a => gateHasLet f || gateHasLet a
-  | .lam t b _ | .forallE t b _ => gateHasLet t || gateHasLet b
-  | .proj _ _ e => gateHasLet e
-  | .fvar _ t => gateHasLet t
-  | .bvar _ | .sort _ | .const _ _ | .lit _ => false
+/-- **Where a block's declared `let`s may sit**: in the first former's parameter domains, and
+in a constructor's parameter and field domains, provided that no field domain of a constructor
+with a `let` names a member (G4 reduces such domains with `ops.whnf`, which takes let-free
+terms). Lean's recursors keep the `let`s of exactly these domains (the first former's
+parameters, `check_inductive_types`, IC:253-285; the fields, `mk_rec_infos`, IC:661-676; a
+constructor's parameter domains are only compared with the former's, IC:470-476), and
+`checkStoredLets` compares them with the stored recursors. -/
+def gateLetsPlaced (names : List (Key md)) (p : BlockParts md) : Bool :=
+  (match p.members with
+   | ms0 :: rest =>
+     (match ms0.cvT.type.stripPis p.nP with
+      | some (_, body) => !gateHasLet body
+      | none => false) &&
+     rest.all (fun ms => !gateHasLet ms.cvT.type)
+   | [] => false) &&
+  p.allCtors.all fun (cv, nF) =>
+    if gateHasLet cv.type then
+      match cv.type.stripPis (p.nP + nF) with
+      | some (bs, res) => !gateHasLet res && (bs.drop p.nP).all (fun (d, _) => !occConst names d)
+      | none => false
+    else true
+
+/-- **The `let`s G6 does not compare**: with a `let` in a declared former or constructor
+(`memberCtors`, the declared constructor types), a block with auxiliary types `aux` or a `let`
+outside `gateLetsPlaced`; otherwise a `let` in an auxiliary type. -/
+def gateLetsDecline (names : List (Key md)) (p : BlockParts md) (memberCtors : List (Expr md))
+    (aux : List (AuxType md)) : Bool :=
+  if (p.members.any fun ms => gateHasLet ms.cvT.type) || memberCtors.any gateHasLet then
+    !(aux.isEmpty && gateLetsPlaced names p)
+  else aux.any (fun a => gateHasLet a.type || a.ctorBodies.any gateHasLet)
 
 /-- **`BlockGate.pass`**: G3, G7, G5 and K, G1, G4 and the member-freeness
 scan, in that order. -/
@@ -224,15 +247,16 @@ def gatePass (recs? : Option (BlockRecords md)) (ops : CheckerOps md m)
     (auxClasses names nP memberCtors lookup q.rd.classes.length rc0.cvR.type)
   let nClasses := k + aux.length
   let nMinors := p.numCtors + (aux.map (·.ctorBodies.length)).sum
-  -- G6's precondition: Lean builds its recursors from these terms, keeping
-  -- their `let`s; the generated recursors are built from annotated, let-free
-  -- terms, so with a `let` here no stored recursor can be compared
-  -- syntactically with Lean's
-  if (p.members.any fun ms => gateHasLet ms.cvT.type) || memberCtors.any gateHasLet ||
-      aux.any (fun a => gateHasLet a.type || a.ctorBodies.any gateHasLet) then
-    throw (.notImplemented "G6: a former, constructor or auxiliary type with a `let`: the \
-      generated recursors are let-free and Lean's are not, so the stored ones cannot be \
-      compared with Lean's")
+  -- G6's precondition: Lean builds its recursors from the declared terms,
+  -- keeping their `let`s, and the generated recursors from annotated, let-free
+  -- terms. The stored `let`s are compared with the declared ones where
+  -- `gateLetsPlaced` allows them; G3 reads the auxiliary types off the declared
+  -- terms, `let`s included, and the generator off the ζ-reduced ones, so a
+  -- nested block with a `let` is declined
+  if gateLetsDecline names p memberCtors aux then
+    throw (.notImplemented "G6: a `let` whose recursor counterpart is not compared with Lean's \
+      (in a nested block, an auxiliary type, a former outside the first former's parameter \
+      domains, a constructor's result type, or a constructor whose fields name a member)")
   -- G7
   gateVerdict "G7"
     (oneRecPerClass names nP (nP + nClasses + nMinors) aux lookup (p.recs.map (·.cvR.type)))

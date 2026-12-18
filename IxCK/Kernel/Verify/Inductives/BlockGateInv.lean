@@ -20,7 +20,8 @@ accepted `checkBlock` run is one at which every admission check of
 - G2 (`uniformOccs`) and the syntactic parameter reading (`paramsSyntactic`)
   on the declared constructors (`gateDeclared_inv`);
 - the installer's `is_rec` is Lean's (`gateRawRec_inv`);
-- G3 (`auxClasses`), no `let` in the declared or auxiliary types (`gateHasLet`),
+- G3 (`auxClasses`), the declared `let`s only where G6 compares them
+  (`gateLetsDecline`),
   G7 (`oneRecPerClass`), G5 (`elimLevel`), G1
   (`recordPins`, with the stored records present and tied to the
   declaration), G4 (the auxiliary rewrite, and the inductive hypotheses
@@ -128,8 +129,8 @@ theorem gateRawRec_inv {p₀ : BlockParts md} {isRec : Bool} {u : Unit}
   · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
 
-/-- **`BlockGate.pass` of `leanGate`, inverted**: G3, no `let` in a former,
-constructor or auxiliary type, G7, G5, G1 (the stored
+/-- **`BlockGate.pass` of `leanGate`, inverted**: G3, the declared `let`s only
+where G6 compares them, G7, G5, G1 (the stored
 records present and tied to the declaration), G4 and the member-freeness scan
 each returned `ok`, at the values the pass hands the gate. -/
 theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (CheckM md)}
@@ -145,10 +146,9 @@ theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (Ch
       auxClasses q.p.memberNames q.p.nP (q.p.allCtors.map (·.1.type))
         (gateContainerView q.env₁.find? q.p.memberNames) q.rd.classes.length rc0.cvR.type
         = .ok aux ∧
-      -- no `let` in a former, constructor or auxiliary type
-      ((q.p.members.any fun ms => gateHasLet ms.cvT.type) ||
-        (q.p.allCtors.map (·.1.type)).any gateHasLet ||
-        aux.any (fun a => gateHasLet a.type || a.ctorBodies.any gateHasLet)) = false ∧
+      -- the declared `let`s only where `gateLetsPlaced` allows them, in a block without
+      -- auxiliary types; otherwise no `let` in an auxiliary type
+      gateLetsDecline q.p.memberNames q.p (q.p.allCtors.map (·.1.type)) aux = false ∧
       -- G7
       oneRecPerClass q.p.memberNames q.p.nP
         (q.p.nP + (q.p.memberNames.length + aux.length)

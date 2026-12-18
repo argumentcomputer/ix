@@ -14,13 +14,11 @@ returns, position by position, an entry for each generated recursor
 (`checkStoredRecs_inv`):
 
 * with the generated recursor's name, level parameters and class major;
-* at a member major, the generated `ConstantVal` with the type `leanRecEq` built from the
-  stored type, and the right-hand sides it built from the stored ones (`LeanBuilt` of the
-  generated terms, `leanRecEq_built`);
-* at an outside major, the generated entry itself, after the stored recursor was found equal
-  to it up to equivalent levels;
-* in both cases `WrapRel`-related to the generated type and right-hand sides
-  (`leanRecEq_sound`, or reflexivity).
+* at a member major and at an outside major alike, the generated `ConstantVal` with the type
+  `leanRecEq` built from the stored type, and the right-hand sides it built from the stored ones
+  (`LeanBuilt` of the generated terms, `leanRecEq_built`), at the walk's shape with the block's
+  `let` flag;
+* `WrapRel`-related to the generated type and right-hand sides (`leanRecEq_sound`).
 -/
 
 namespace Ix.Kernel
@@ -31,27 +29,27 @@ variable {md : Mode}
 
 /-- **One stored recursor's check, as accepted**: the stored recursor `stored` and the
 generated one `gen = (cvG, M, rhssG)` agree in name and level parameters, and the entry
-returned is the generated one at an outside major (after `eqUpToLevels` accepted the stored
-one), or, at a member major, the generated `ConstantVal` with the type and right-hand sides
-`leanRecEq` built. -/
+returned is the generated `ConstantVal` with the type and right-hand sides `leanRecEq` built,
+at the recursor's shape (`storedRecShape`) with some `let` flag; at an outside major the built
+type reads as the generated one at the major premise (`auxMajorRead`). -/
 @[expose] def StoredRecAccepted (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
     (rd : ClassRead md) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen x : ConstantVal md × TargetMajor md × List (Expr md)) : Prop :=
   stored.1.name = gen.1.name ∧ stored.1.levelParams = gen.1.levelParams ∧
   x.2.1 = gen.2.1 ∧
-  ((gen.2.1.member = none ∧ x = gen ∧
-      Inductives.Gate.optAnd (Inductives.Gate.eqUpToLevels stored.1.type gen.1.type)
-        (Inductives.Gate.eqListUpToLevels (stored.2.2.2.map (·.rhs)) gen.2.2) = some true) ∨
-    (∃ (j : Nat) (sh : LeanRecShape), gen.2.1.member = some j ∧
-      storedRecShape p rd i gen.2.1 = some sh ∧
-      x.1 = { gen.1 with type := x.1.type } ∧
-      leanRecEq find? gen.1.levelParams sh gen.1.type gen.2.2 stored.1.type
-        (stored.2.2.2.map (·.rhs)) = .ok (x.1.type, x.2.2)))
+  ∃ (sh : LeanRecShape) (l : Bool), storedRecShape p rd i gen.2.1 = some sh ∧
+    x.1 = { gen.1 with type := x.1.type } ∧
+    leanRecEq find? gen.1.levelParams { sh with lets := l } gen.1.type gen.2.2 stored.1.type
+      (stored.2.2.2.map (·.rhs)) = .ok (x.1.type, x.2.2) ∧
+    (gen.2.1.member = none →
+      auxMajorRead p i gen.2.1.nPc gen.1.levelParams x.1.type =
+        auxMajorRead p i gen.2.1.nPc gen.1.levelParams gen.1.type)
 
 theorem checkStoredRec_inv {find? : Key md → Option (ConstantInfo md)} {p : BlockShape md}
-    {rd : ClassRead md} {i : Nat} {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
+    {rd : ClassRead md} {lets : Bool} {i : Nat}
+    {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
     {gen x : ConstantVal md × TargetMajor md × List (Expr md)}
-    (h : checkStoredRec (m := CheckM md) find? p rd i stored gen = .ok x) :
+    (h : checkStoredRec (m := CheckM md) find? p rd lets i stored gen = .ok x) :
     StoredRecAccepted find? p rd i stored gen x := by
   obtain ⟨cvS, mI, rP, rulesS⟩ := stored
   obtain ⟨cvG, M, rhssG⟩ := gen
@@ -70,27 +68,47 @@ theorem checkStoredRec_inv {find? : Key md → Option (ConstantInfo md)} {p : Bl
     exact nomatch h
   simp only [hc, ↓reduceIte] at h
   refine ⟨hn.1, hn.2, ?_⟩
-  cases hM : M.member with
-  | none =>
-    simp only [hM] at h
+  cases hsh : storedRecShape p rd i M with
+  | none => simp only [hsh] at h; exact nomatch h
+  | some sh =>
+    simp only [hsh] at h
     split at h
-    · rename_i heq
-      cases h
-      exact ⟨rfl, .inl ⟨rfl, rfl, heq⟩⟩
-    all_goals (repeat' split at h) <;> exact nomatch h
-  | some j =>
-    simp only [hM] at h
-    cases hsh : storedRecShape p rd i M with
-    | none => simp only [hsh] at h; exact nomatch h
-    | some sh =>
-      simp only [hsh] at h
-      split at h
-      · rename_i ty rhss heq
-        cases h
-        exact ⟨rfl, .inr ⟨j, sh, rfl, rfl, rfl, heq⟩⟩
-      · exact nomatch h
-      · exact nomatch h
-      · exact nomatch h
+    · rename_i ty rhss heq
+      have hx : x = ({ cvG with type := ty }, M, rhss) ∧ (M.member = none →
+          auxMajorRead p i M.nPc cvG.levelParams ty =
+            auxMajorRead p i M.nPc cvG.levelParams cvG.type) := by
+        have hlet : ∀ {y : ConstantVal md × TargetMajor md × List (Expr md)},
+            (if lets = true then
+              if (M.member.isSome && checkStoredLets find? p rd M.ctors cvS.type
+                  (rulesS.map (·.rhs))) = true then
+                (pure ({ cvG with type := ty }, M, rhss) : CheckM md _)
+              else do
+                throw (CheckError.notImplemented
+                  [MsgPart.text "recursor: a stored `let` is not shown to be the declared one"])
+                pure ({ cvG with type := ty }, M, rhss)
+            else pure ({ cvG with type := ty }, M, rhss)) = .ok y →
+            y = ({ cvG with type := ty }, M, rhss) := by
+          intro y h
+          split at h
+          · split at h
+            · cases h; rfl
+            · obtain ⟨_, h', -⟩ := exceptBind_ok h
+              exact nomatch h'
+          · cases h; rfl
+        split at h
+        · split at h
+          · rename_i hc
+            exact ⟨hlet h, fun _ => eq_of_beq hc⟩
+          · obtain ⟨_, h', -⟩ := exceptBind_ok h
+            exact nomatch h'
+        · rename_i hn
+          refine ⟨hlet h, fun hmn => ?_⟩
+          simp only [hmn, Option.isNone_none, not_true_eq_false] at hn
+      obtain ⟨rfl, haux⟩ := hx
+      exact ⟨rfl, sh, lets, rfl, rfl, heq, haux⟩
+    · exact nomatch h
+    · exact nomatch h
+    · exact nomatch h
 
 /-- The entry an accepted check returns is `WrapRel`-related to the generated one, with the
 generated name and level parameters. -/
@@ -100,19 +118,17 @@ theorem StoredRecAccepted.wrap {find? : Key md → Option (ConstantInfo md)} {p 
     (h : StoredRecAccepted find? p rd i stored gen x) :
     x.1.name = gen.1.name ∧ x.1.levelParams = gen.1.levelParams ∧ x.2.1 = gen.2.1 ∧
       WrapRel find? gen.1.type x.1.type ∧ Forall₂ (WrapRel find?) gen.2.2 x.2.2 := by
-  obtain ⟨-, -, hM, hcase⟩ := h
-  rcases hcase with ⟨-, rfl, -⟩ | ⟨j, sh, -, -, hx, hl⟩
-  · exact ⟨rfl, rfl, rfl, WrapRel.refl find? _, Forall₂.refl (WrapRel.refl find?) _⟩
-  · obtain ⟨hty, hr⟩ := Ix.Kernel.Semantics.leanRecEq_sound hl
-    refine ⟨?_, ?_, hM, hty, hr⟩
-    · rw [hx]
-    · rw [hx]
+  obtain ⟨-, -, hM, sh, l, -, hx, hl, -⟩ := h
+  obtain ⟨hty, hr⟩ := Ix.Kernel.Semantics.leanRecEq_sound hl
+  refine ⟨?_, ?_, hM, hty, hr⟩
+  · rw [hx]
+  · rw [hx]
 
 theorem checkStoredRecsFrom_inv {find? : Key md → Option (ConstantInfo md)}
-    {p : BlockShape md} {rd : ClassRead md} :
+    {p : BlockShape md} {rd : ClassRead md} {lets : Bool} :
     ∀ {i : Nat} {rs : List (ConstantVal md × Nat × Nat × List (RecRule md))}
       {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))},
-      checkStoredRecsFrom (m := CheckM md) find? p rd i rs out = .ok out' →
+      checkStoredRecsFrom (m := CheckM md) find? p rd lets i rs out = .ok out' →
       rs.length = out.length ∧ out'.length = out.length ∧
       ∀ (j : Nat) (s : ConstantVal md × Nat × Nat × List (RecRule md))
         (g x : ConstantVal md × TargetMajor md × List (Expr md)),

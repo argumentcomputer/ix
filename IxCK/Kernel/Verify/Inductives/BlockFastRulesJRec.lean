@@ -118,28 +118,53 @@ theorem toSilent_checkTgtRulesFire (find? : Key md → Option (ConstantInfo md))
       toSilent_checkTgtRulesFire find? resolves p (i + 1) rest]
 
 theorem toSilent_checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
-    (rd : ClassRead md) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
+    (rd : ClassRead md) (lets : Bool) (i : Nat)
+    (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen : ConstantVal md × TargetMajor md × List (Expr md)) :
-    toSilent (checkStoredRec (m := CheckM md) find? p rd i stored gen) =
-      checkStoredRec (m := SilentM md) find? p rd i stored gen := by
+    toSilent (checkStoredRec (m := CheckM md) find? p rd lets i stored gen) =
+      checkStoredRec (m := SilentM md) find? p rd lets i stored gen := by
+  rcases stored with ⟨cvS, _, _, rulesS⟩
+  rcases gen with ⟨cvG, M, rhssG⟩
   unfold checkStoredRec
   dsimp only
-  repeat' split
-  all_goals rfl
+  cases (cvS.name == cvG.name && cvS.levelParams == cvG.levelParams) with
+  | false => rfl
+  | true =>
+    cases (rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
+        (rulesS.zip M.ctors).all fun x => x.fst.nfields == x.snd.snd) with
+    | false => rfl
+    | true =>
+      cases storedRecShape p rd i M with
+      | none => rfl
+      | some sh =>
+        dsimp only
+        generalize Semantics.leanRecEq find? cvG.levelParams { sh with lets } cvG.type rhssG
+          cvS.type (rulesS.map (·.rhs)) = res
+        rcases res with (_ | _ | _) | ⟨ty, rhss⟩
+        · rfl
+        · rfl
+        · rfl
+        · dsimp only
+          cases M.member.isNone <;>
+          cases (auxMajorRead p i M.nPc cvG.levelParams ty ==
+              auxMajorRead p i M.nPc cvG.levelParams cvG.type) <;>
+          cases lets <;>
+          cases (M.member.isSome && checkStoredLets find? p rd M.ctors cvS.type
+              (rulesS.map (·.rhs))) <;> rfl
 
 theorem toSilent_checkStoredRecsFrom (find? : Key md → Option (ConstantInfo md))
-    (p : BlockShape md) (rd : ClassRead md) :
+    (p : BlockShape md) (rd : ClassRead md) (lets : Bool) :
     ∀ (i : Nat) (ss : List (ConstantVal md × Nat × Nat × List (RecRule md)))
       (gs : List (ConstantVal md × TargetMajor md × List (Expr md))),
-      toSilent (checkStoredRecsFrom (m := CheckM md) find? p rd i ss gs) =
-        checkStoredRecsFrom (m := SilentM md) find? p rd i ss gs
+      toSilent (checkStoredRecsFrom (m := CheckM md) find? p rd lets i ss gs) =
+        checkStoredRecsFrom (m := SilentM md) find? p rd lets i ss gs
   | _, [], [] => rfl
   | _, [], _ :: _ => rfl
   | _, _ :: _, [] => rfl
   | i, s :: ss, g :: gs => by
     unfold checkStoredRecsFrom
     simp only [toSilent_bind, toSilent_pure, toSilent_checkStoredRec,
-      toSilent_checkStoredRecsFrom find? p rd (i + 1) ss gs]
+      toSilent_checkStoredRecsFrom find? p rd lets (i + 1) ss gs]
 
 theorem toSilent_checkStoredRecs (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
     (rd : ClassRead md) (block : List (ConstantInfo md))
@@ -148,7 +173,7 @@ theorem toSilent_checkStoredRecs (find? : Key md → Option (ConstantInfo md)) (
       checkStoredRecs (m := SilentM md) find? p rd block out := by
   unfold checkStoredRecs
   split
-  · exact toSilent_checkStoredRecsFrom find? p rd 0 _ out
+  · exact toSilent_checkStoredRecsFrom find? p rd _ 0 _ out
   · rfl
 
 theorem toSilent_checkBlockTables (p : BlockShape md) :

@@ -440,9 +440,9 @@ theorem consumeLeanAllF_sim (hm : WrapSim f f') :
     · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h ⊢
       exact h
 
-theorem leanDomAddr_sim (hm : WrapSim f f') {lps : List LevelParam} :
+theorem leanDomAddr_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} :
     ∀ {fuel k : Nat} {g d : Expr md} {r : Expr md × Nat},
-      leanDomAddr f lps fuel k g d = .ok r → leanDomAddr f' lps fuel k g d = .ok r
+      leanDomAddr f lps z fuel k g d = .ok r → leanDomAddr f' lps z fuel k g d = .ok r
   | 0, _, _, _, _, h => nomatch h
   | fuel + 1, k, g, d, r, h => by
     simp only [leanDomAddr] at h ⊢
@@ -459,11 +459,17 @@ theorem leanDomAddr_sim (hm : WrapSim f f') {lps : List LevelParam} :
       · rw [if_neg hw] at h; exact nomatch h
     · exact nomatch h
 
-theorem leanDom_sim (hm : WrapSim f f') {lps : List LevelParam} {g d : Expr md}
-    {r : Expr md × Nat} (h : leanDom f lps g d = .ok r) : leanDom f' lps g d = .ok r := by
+theorem leanDom_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} {g d : Expr md}
+    {r : Expr md × Nat} (h : leanDom f lps z g d = .ok r) : leanDom f' lps z g d = .ok r := by
   unfold leanDom at h ⊢
   split at h
   · split at h
+    · rename_i hzl
+      rw [if_pos hzl]
+      exact leanDomAddr_sim hm h
+    rename_i hzl
+    rw [if_neg hzl]
+    split at h
     · rename_i a k ha
       unfold consumeLeanAll at ha ⊢
       rw [consumeLeanAllF_sim hm ha]
@@ -474,10 +480,10 @@ theorem leanDom_sim (hm : WrapSim f f') {lps : List LevelParam} {g d : Expr md}
 
 mutual
 
-theorem leanBinders_sim (hm : WrapSim f f') {lps : List LevelParam} :
+theorem leanBinders_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} :
     ∀ {fuel : Nat} {ps : List LeanPos} {e : LeanEnd} {g d : Expr md}
       {r : Expr md × List (List Nat)},
-      leanBinders f lps fuel ps e g d = .ok r → leanBinders f' lps fuel ps e g d = .ok r
+      leanBinders f lps z fuel ps e g d = .ok r → leanBinders f' lps z fuel ps e g d = .ok r
   | 0, _, _, _, _, _, h => nomatch h
   | fuel + 1, [], .plain, g, d, r, h => by
     simp only [leanBinders] at h ⊢
@@ -494,9 +500,9 @@ theorem leanBinders_sim (hm : WrapSim f f') {lps : List LevelParam} :
       rw [leanAt_sim hm h1, leanBinders_sim hm h2]
       exact congrArg Except.ok hab
 
-theorem leanAt_sim (hm : WrapSim f f') {lps : List LevelParam} :
+theorem leanAt_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} :
     ∀ {fuel : Nat} {p : LeanPos} {t t' : Expr md} {r : Expr md × List Nat},
-      leanAt f lps fuel p t t' = .ok r → leanAt f' lps fuel p t t' = .ok r
+      leanAt f lps z fuel p t t' = .ok r → leanAt f' lps z fuel p t t' = .ok r
   | 0, _, _, _, _, h => nomatch h
   | fuel + 1, .lean, t, t', r, h => by
     simp only [leanAt] at h ⊢
@@ -522,9 +528,9 @@ theorem leanAt_sim (hm : WrapSim f f') {lps : List LevelParam} :
     rw [leanBinders_sim hm ha]
     exact congrArg Except.ok har
 
-theorem leanSpine_sim (hm : WrapSim f f') {lps : List LevelParam} :
+theorem leanSpine_sim (hm : WrapSim f f') {lps : List LevelParam} {z : Bool} :
     ∀ {fuel n : Nat} {g d : Expr md} {r : Expr md × List (List Nat)},
-      leanSpine f lps fuel n g d = .ok r → leanSpine f' lps fuel n g d = .ok r
+      leanSpine f lps z fuel n g d = .ok r → leanSpine f' lps z fuel n g d = .ok r
   | 0, _, _, _, _, h => nomatch h
   | fuel + 1, 0, g, d, r, h => by
     simp only [leanSpine] at h ⊢
@@ -578,11 +584,120 @@ theorem leanRecEq_sim (hm : WrapSim f f') {lps : List LevelParam} {sh : LeanRecS
     exact congrArg Except.ok har
   · exact nomatch h
 
+theorem storedLetDomAddr_sim (hm : WrapSim f f') {amount c : Nat} {d : Expr md} :
+    ∀ {fuel : Nat} {t : Expr md}, Ix.Kernel.storedLetDomAddr f amount c d fuel t = true →
+      Ix.Kernel.storedLetDomAddr f' amount c d fuel t = true
+  | 0, _, h => h
+  | fuel + 1, t, h => by
+    simp only [Ix.Kernel.storedLetDomAddr] at h ⊢
+    split at h
+    · rename_i he
+      rw [if_pos he]
+    · rename_i he
+      rw [if_neg he]
+      split at h
+      · rename_i hw
+        rw [if_pos hw]
+        split at h
+        · rename_i a ha
+          rw [consumeLeanOnce_sim hm ha]
+          exact storedLetDomAddr_sim hm h
+        · exact nomatch h
+      · exact nomatch h
+
+theorem storedLetDomOk_sim (hm : WrapSim f f') {amount c : Nat} {D d : Expr md}
+    (h : Ix.Kernel.storedLetDomOk f amount c D d = true) :
+    Ix.Kernel.storedLetDomOk f' amount c D d = true := by
+  unfold Ix.Kernel.storedLetDomOk at h ⊢
+  split at h
+  · split at h
+    · rename_i a k ha
+      unfold consumeLeanAll at ha ⊢
+      rw [consumeLeanAllF_sim hm ha]
+      exact h
+    · exact nomatch h
+  · exact storedLetDomAddr_sim hm h
+  · exact storedLetDomAddr_sim hm h
+
+theorem storedLetDom_sim (hm : WrapSim f f') {amount c : Nat} {D d : Expr md}
+    (h : Ix.Kernel.storedLetDom f amount c D d = true) :
+    Ix.Kernel.storedLetDom f' amount c D d = true := by
+  unfold Ix.Kernel.storedLetDom at h ⊢
+  split at h
+  · rename_i hl
+    rw [if_pos hl]
+    exact storedLetDomOk_sim hm h
+  · rename_i hl
+    rw [if_neg hl]
+
+theorem storedLetMinor_sim (hm : WrapSim f f') {p : BlockShape md} {s : Nat} {C : Key md}
+    {nIh : Nat} {d : Expr md} (h : Ix.Kernel.storedLetMinor f p s C nIh d = true) :
+    Ix.Kernel.storedLetMinor f' p s C nIh d = true := by
+  unfold Ix.Kernel.storedLetMinor at h ⊢
+  cases hD : Ix.Kernel.declaredFields p C with
+  | none => rw [hD] at h; exact nomatch h
+  | some Ds =>
+    simp only [hD] at h ⊢
+    cases ht : Ix.Kernel.teleDoms (Ds.length + nIh) d with
+    | none => rw [ht] at h; exact nomatch h
+    | some r =>
+      obtain ⟨ds, concl⟩ := r
+      simp only [ht] at h ⊢
+      simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
+      obtain ⟨⟨h1, h2⟩, h3⟩ := h
+      exact ⟨⟨fun x hx => storedLetDom_sim hm (h1 x hx), h2⟩, h3⟩
+
+theorem storedLetPrefix_sim (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
+    {ds : List (Expr md)} (h : Ix.Kernel.storedLetPrefix f p rd ds = true) :
+    Ix.Kernel.storedLetPrefix f' p rd ds = true := by
+  unfold Ix.Kernel.storedLetPrefix at h ⊢
+  cases hP : p.members.head?.bind (fun ms => ms.cvT.type.stripPis p.nP) with
+  | none => rw [hP] at h; exact nomatch h
+  | some r =>
+    obtain ⟨Ps, _⟩ := r
+    simp only [hP] at h ⊢
+    simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
+    refine ⟨fun x hx => storedLetDom_sim hm (h.1 x hx), fun s hs => ?_⟩
+    have h2 := h.2 s hs
+    revert h2
+    generalize (rd.slots[s]? : Option (ClassSlot md)) = o
+    rcases o with _ | ⟨_ | ⟨_, C, ihs⟩⟩
+    · exact id
+    · exact id
+    · exact storedLetMinor_sim hm
+
+/-- The stored `let`s' check, at any lookup reading the wrapper definitions the same. -/
+theorem checkStoredLets_sim (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
+    {ctors : List (ConstantVal md × Nat)} {ty : Expr md} {rhss : List (Expr md)}
+    (h : Ix.Kernel.checkStoredLets f p rd ctors ty rhss = true) :
+    Ix.Kernel.checkStoredLets f' p rd ctors ty rhss = true := by
+  unfold Ix.Kernel.checkStoredLets at h ⊢
+  dsimp only at h ⊢
+  simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨?_, fun q hq => ?_⟩
+  · revert h1
+    split
+    · intro h1
+      simp only [Bool.and_eq_true] at h1 ⊢
+      exact ⟨storedLetPrefix_sim hm h1.1, h1.2⟩
+    · exact id
+  · have h3 := h2 q hq
+    revert h3
+    obtain ⟨⟨cv, nF⟩, rhs⟩ := q
+    dsimp only
+    split
+    · intro h3
+      simp only [Bool.and_eq_true, List.all_eq_true] at h3 ⊢
+      obtain ⟨⟨⟨h4, h5⟩, h6⟩, h7⟩ := h3
+      exact ⟨⟨⟨h4, storedLetPrefix_sim hm h5⟩, fun x hx => storedLetDom_sim hm (h6 x hx)⟩, h7⟩
+    · exact id
+
 theorem checkStoredRec_replay (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
-    {i : Nat} {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
+    {lets : Bool} {i : Nat} {stored : ConstantVal md × Nat × Nat × List (RecRule md)}
     {gen x : ConstantVal md × TargetMajor md × List (Expr md)}
-    (h : Ix.Kernel.checkStoredRec (m := CheckM md) f p rd i stored gen = .ok x) :
-    Ix.Kernel.checkStoredRec (m := CheckM md) f' p rd i stored gen = .ok x := by
+    (h : Ix.Kernel.checkStoredRec (m := CheckM md) f p rd lets i stored gen = .ok x) :
+    Ix.Kernel.checkStoredRec (m := CheckM md) f' p rd lets i stored gen = .ok x := by
   obtain ⟨cvS, mI, rP, rulesS⟩ := stored
   obtain ⟨cvG, M, rhssG⟩ := gen
   unfold Ix.Kernel.checkStoredRec at h ⊢
@@ -598,29 +713,60 @@ theorem checkStoredRec_replay (hm : WrapSim f f') {p : BlockShape md} {rd : Clas
     simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
   simp only [hc, ↓reduceIte] at h ⊢
-  cases hM : M.member with
-  | none =>
-    simp only [hM] at h ⊢
-    exact h
-  | some j =>
-    simp only [hM] at h ⊢
-    cases hsh : Ix.Kernel.storedRecShape p rd i M with
-    | none => simp only [hsh] at h; exact nomatch h
-    | some sh =>
-      simp only [hsh] at h ⊢
+  cases hsh : Ix.Kernel.storedRecShape p rd i M with
+  | none => simp only [hsh] at h; exact nomatch h
+  | some sh =>
+    simp only [hsh] at h ⊢
+    split at h
+    · rename_i ty rhss heq
+      rw [leanRecEq_sim hm heq]
+      dsimp only at h ⊢
       split at h
-      · rename_i ty rhss heq
-        rw [leanRecEq_sim hm heq]
-        exact h
-      · exact nomatch h
-      · exact nomatch h
-      · exact nomatch h
+      · rename_i ha
+        rw [if_pos ha]
+        split at h
+        · rename_i hb
+          rw [if_pos hb]
+          split at h
+          · rename_i hl
+            rw [if_pos hl]
+            split at h
+            · rename_i hc
+              simp only [Bool.and_eq_true] at hc
+              rw [if_pos (by simp only [Bool.and_eq_true]; exact ⟨hc.1, checkStoredLets_sim hm hc.2⟩)]
+              exact h
+            · obtain ⟨_, h', -⟩ := exceptBind_ok h
+              exact nomatch h'
+          · rename_i hl
+            rw [if_neg hl]
+            exact h
+        · obtain ⟨_, h', -⟩ := exceptBind_ok h
+          exact nomatch h'
+      · rename_i ha
+        rw [if_neg ha]
+        split at h
+        · rename_i hl
+          rw [if_pos hl]
+          split at h
+          · rename_i hc
+            simp only [Bool.and_eq_true] at hc
+            rw [if_pos (by simp only [Bool.and_eq_true]; exact ⟨hc.1, checkStoredLets_sim hm hc.2⟩)]
+            exact h
+          · obtain ⟨_, h', -⟩ := exceptBind_ok h
+            exact nomatch h'
+        · rename_i hl
+          rw [if_neg hl]
+          exact h
+    · exact nomatch h
+    · exact nomatch h
+    · exact nomatch h
 
-theorem checkStoredRecsFrom_replay (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md} :
+theorem checkStoredRecsFrom_replay (hm : WrapSim f f') {p : BlockShape md} {rd : ClassRead md}
+    {lets : Bool} :
     ∀ {i : Nat} {rs : List (ConstantVal md × Nat × Nat × List (RecRule md))}
       {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))},
-      Ix.Kernel.checkStoredRecsFrom (m := CheckM md) f p rd i rs out = .ok out' →
-      Ix.Kernel.checkStoredRecsFrom (m := CheckM md) f' p rd i rs out = .ok out'
+      Ix.Kernel.checkStoredRecsFrom (m := CheckM md) f p rd lets i rs out = .ok out' →
+      Ix.Kernel.checkStoredRecsFrom (m := CheckM md) f' p rd lets i rs out = .ok out'
   | _, [], [], _, h => h
   | i, s :: ss, g :: gs, out', h => by
     unfold Ix.Kernel.checkStoredRecsFrom at h ⊢

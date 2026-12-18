@@ -1583,9 +1583,11 @@ def installRow (base : Environment) (p : Presented) (differs : Bool) (eta : Opti
 reason. -/
 def installerDiffers : List (String × String) :=
   [("G2/uniform_let_value", letReason), ("raw_rec/let_value_domain/", letReason),
-   ("let_occ/head_let", letReason), ("let_occ/codomain_let", letReason)]
-where letReason := "a constructor type with a `let`: Lean's recursor keeps it, the generated \
-  recursor is let-free, so the stored recursor is not compared and the block is declined"
+   ("let_occ/head_let", letReason), ("let_occ/codomain_let", letReason),
+   ("let/nested", "a nested block with a `let`: G3 reads the auxiliary types off the declared \
+     terms and the generator off the ζ-reduced ones, so the block is declined")]
+where letReason := "a constructor with a `let` and a field domain naming a member: G4 reduces \
+  that domain, which takes let-free terms, so the block is declined"
 
 def installerDiffersFor (id : String) : Option String :=
   (installerDiffers.find? fun (pre, _) => id.startsWith pre).map (·.2)
@@ -1676,6 +1678,14 @@ def setLamDom (d : Expr) : Nat → Expr → Expr
   | k + 1, .lam n t b bi => .lam n t (setLamDom d k b) bi
   | _, e => e
 
+/-- `f` applied below the `k` leading `λ`s. -/
+def underLams (k : Nat) (f : Expr → Expr) : Expr → Expr :=
+  match k with
+  | 0 => f
+  | k + 1 => fun
+    | .lam n t b bi => .lam n t (underLams k f b) bi
+    | e => e
+
 /-- Every occurrence of `a` replaced by `b`. -/
 def replaceE (a b : Expr) (e : Expr) : Expr := e.replace fun x => if x == a then some b else none
 
@@ -1716,6 +1726,8 @@ def installCases : List InstallCase :=
     discard <| leanReplayThen before names
       (mapConst c (fun | .ctorInfo cv => .ctorInfo { cv with type := t } | ci => ci) cs)
   let deadLet := fun (e : Expr) => Expr.letE `x nat (mkConst ``Nat.zero) e false
+  let letF := indDecl [] 0 [ity `LT1.S ty0 [(`LT1.S.mk, pi (.letE `y ty0 nat (.bvar 0) false) (cst `LT1.S))]]
+  let letD := fun (n : Name) => indDecl [] 0 [ity n ty0 [(n ++ `mk, pi (.letE `y ty0 nat nat false) (cst n))]]
   let mutualAB := indDecl [] 0 [ity `IG4.A ty0 [(`IG4.A.a, cst `IG4.A)], ity `IG4.B ty0 [(`IG4.B.b, cst `IG4.B)]]
   [ { id := "gate/large_elim_always_checked", summary := "Foo (α : Sort u) : Sort u | mk : α → Foo α with a large recursor: refused by G5, which every entry runs",
       leanAccepts := false, refuse := true, msg := "G5",
@@ -1808,7 +1820,7 @@ def installCases : List InstallCase :=
     { id := "let_occ/result_index/zeta", summary := "T : Nat → Type | z : T 0 | mk : T 1: accepted",
       leanAccepts := true, refuse := false,
       run := discard <| admit! (r1 `GL3z.T (mkNatLit 1)) },
-    { id := "let_occ/head_let", summary := "T | mk : (let y : Type := T; Nat) → T (a `let` at the head of a field domain): Lean accepts; declined, a listed difference (`installerDiffers`)",
+    { id := "let_occ/head_let", summary := "T | mk : (let y : Type := T; Nat) → T (a `let` naming the member at the head of a field domain): Lean accepts; declined, a listed difference (`installerDiffers`)",
       leanAccepts := true, refuse := true, msg := "`let`",
       run := discard <| admit! (indDecl [] 0 [ity `GL4.T ty0 [(`GL4.T.mk, pi (.letE `y ty1 (cst `GL4.T) nat false) (cst `GL4.T))]]) },
     { id := "let_occ/codomain_let", summary := "T | mk : (Nat → let y : Type := T; T) → T: Lean accepts; declined, a listed difference (`installerDiffers`)",
@@ -1891,16 +1903,66 @@ def installCases : List InstallCase :=
       leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
       run := withRec (indDecl [] 0 [ity `WR13.S ty0 [(`WR13.S.mk, pi (optP nat (mkNatLit 0) l1) (cst `WR13.S))]])
         [`WR13.S] `WR13.S.rec (mapRecRules (setLamDom (optP nat (mkNatLit 0) l1) 2)) },
-    { id := "wrap/nested_aux", summary := "T | mk : List (optParam Nat 0 × T) → T: Lean accepts, its auxiliary recursors consuming the wrapper at Prod.mk's field; declined (an auxiliary recursor is compared with the generated one as it is, and the generated one carries a wrapper)",
-      leanAccepts := true, refuse := true, msg := "which carries a type annotation Lean may consume",
+    { id := "wrap/nested_aux", summary := "T | mk : List (optParam Nat 0 × T) → T: Lean accepts, its auxiliary recursors consuming the wrapper at Prod.mk's field; accepted",
+      leanAccepts := true, refuse := false,
       run := discard <| admit! (indDecl [] 0 [ity `WR14.T ty0
         [(`WR14.T.mk, pi (.app (cst ``List [.zero]) (mkApp2 (cst ``Prod [.zero, .zero]) (optP nat (mkNatLit 0) l1) (cst `WR14.T))) (cst `WR14.T))]]) },
-    { id := "wrap/nested_aux_control", summary := "T | mk : List (Nat × T) → T with its auxiliary recursor T.rec_1's rules wrapped in a dead `let`: Lean rejects; refused (no wrapper in the generated auxiliary recursor)",
-      leanAccepts := false, refuse := true, msg := "a stored auxiliary recursor is not the generated one",
+    { id := "wrap/nested_aux_control", summary := "T | mk : List (Nat × T) → T with its auxiliary recursor T.rec_1's rules wrapped in a dead `let`: Lean rejects; rejected",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
       run := withRec (indDecl [] 0 [ity `WR15.T ty0
           [(`WR15.T.mk, pi (.app (cst ``List [.zero]) (mkApp2 (cst ``Prod [.zero, .zero]) nat (cst `WR15.T))) (cst `WR15.T))]])
         [`WR15.T] `WR15.T.rec_1
         (mapRecRules fun rhs => .letE `_x nat (mkNatLit 0) rhs false) },
+    { id := "wrap/aux_auto_nested", summary := "T | mk (n : Nat) (h : autoParam (n = n) _) (xs : List T): Lean accepts, every recursor's minor premise for mk taking h : n = n; accepted (T.rec_1's major premise List.{0} T read as the generated one's)",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR17.T ty0 [(`WR17.T.mk, pi nat (pi (autoP (eq1 nat (.bvar 0) (.bvar 0)) .zero)
+        (pi (.app (cst ``List [.zero]) (cst `WR17.T)) (cst `WR17.T))))]]) },
+    { id := "wrap/aux_kept_where_consumed", summary := "the same, its auxiliary recursor T.rec_1 keeping autoParam at h: Lean rejects (its auxiliary recursors share the minor premises, wrapper consumed); rejected",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
+      run := withRec (indDecl [] 0 [ity `WR18.T ty0 [(`WR18.T.mk, pi nat (pi (autoP (eq1 nat (.bvar 0) (.bvar 0)) .zero)
+          (pi (.app (cst ``List [.zero]) (cst `WR18.T)) (cst `WR18.T))))]])
+        [`WR18.T] `WR18.T.rec_1 (mapRecTerms (replaceE (eq1 nat (.bvar 0) (.bvar 0)) (autoP (eq1 nat (.bvar 0) (.bvar 0)) .zero))) },
+    { id := "wrap/aux_below_head", summary := "T | mk (f : Nat → optParam Nat 0) (xs : List T), its auxiliary recursor T.rec_1 with the inner optParam consumed: Lean rejects (head only); rejected",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
+      run := withRec (indDecl [] 0 [ity `WR19.T ty0 [(`WR19.T.mk, pi (pi nat (optP nat (mkNatLit 0) l1))
+          (pi (.app (cst ``List [.zero]) (cst `WR19.T)) (cst `WR19.T)))]])
+        [`WR19.T] `WR19.T.rec_1 (mapRecTerms (replaceE (optP nat (mkNatLit 0) l1) nat)) },
+    { id := "wrap/aux_major_level_respelled", summary := "T | mk : List (Nat × T) → T, its auxiliary recursor T.rec_1's type with List.{0} respelt List.{max 0 0}: Lean rejects; declined (the stored type is Lean's up to equivalent levels, its major premise not read as the generated one's)",
+      leanAccepts := false, refuse := true, msg := "major premise is not read as the generated one's",
+      run := withRec (indDecl [] 0 [ity `WR20.T ty0
+          [(`WR20.T.mk, pi (.app (cst ``List [.zero]) (mkApp2 (cst ``Prod [.zero, .zero]) nat (cst `WR20.T))) (cst `WR20.T))]])
+        [`WR20.T] `WR20.T.rec_1 (fun r => { r with type := replaceE (cst ``List [.zero]) (cst ``List [.max .zero .zero]) r.type }) },
+    { id := "let/field", summary := "S | mk : (let y : Type := Nat; y) → S: Lean accepts, its recursor keeping the `let` at the field; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! letF },
+    { id := "let/param", summary := "T (α : let k : Type 1 := Type; k) | mk : α → T α: Lean accepts, its recursor keeping the `let` at the parameter; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 1 [ity `LT2.T (pi (.letE `k (.sort l2) ty0 (.bvar 0) false) ty0)
+        [(`LT2.T.mk, pi (.letE `k (.sort l2) ty0 (.bvar 0) false) (pi (.bvar 0) (.app (cst `LT2.T) (.bvar 1))))]]) },
+    { id := "let/auto_field", summary := "S | mk (n : Nat) (h : autoParam (let m := n; m = m) _): Lean accepts, the wrapper consumed down to the `let`, kept; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `LT3.S ty0 [(`LT3.S.mk, pi nat
+        (pi (autoP (.letE `m nat (.bvar 0) (eq1 nat (.bvar 0) (.bvar 0)) false) .zero) (cst `LT3.S)))]]) },
+    { id := "let/value_differs", summary := "S | mk : (let y : Type := Nat; Nat) → S, its recursor's `let` value Bool (the ζ-reduct unchanged): Lean rejects; declined",
+      leanAccepts := false, refuse := true, msg := "a stored `let` is not shown to be the declared one",
+      run := withRec (letD `LT4.S) [`LT4.S] `LT4.S.rec (mapRecTerms (replaceE (.letE `y ty0 nat nat false) (.letE `y ty0 (cst ``Bool) nat false))) },
+    { id := "let/type_differs", summary := "the same block, its recursor's `let` typed (fun _ : Nat => Type) 0 (Lean's is typed Type; the ζ-reduct unchanged): Lean rejects; declined",
+      leanAccepts := false, refuse := true, msg := "a stored `let` is not shown to be the declared one",
+      run := withRec (letD `LT5.S) [`LT5.S] `LT5.S.rec (mapRecTerms (replaceE (.letE `y ty0 nat nat false) (.letE `y (.app (lam nat ty0) (mkNatLit 0)) nat nat false))) },
+    { id := "let/substituted", summary := "S | mk : (let y : Type := Nat; y) → S, its recursor ζ-reduced (Lean's keeps the `let`): Lean rejects; declined",
+      leanAccepts := false, refuse := true, msg := "a stored `let` is not shown to be the declared one",
+      run := withRec letF [`LT1.S] `LT1.S.rec (mapRecTerms zetaAll) },
+    { id := "let/added", summary := "S | mk : (let y : Type := Nat; y) → S, its recursor's rule body wrapped in a dead `let` (Lean's body has none): Lean rejects; declined",
+      leanAccepts := false, refuse := true, msg := "a stored `let` is not shown to be the declared one",
+      run := withRec letF [`LT1.S] `LT1.S.rec (mapRecRules (underLams 3 fun b => deadLet (b.liftLooseBVars 0 1))) },
+    { id := "let/added_no_let_block", summary := "S | mk : Nat → S, its recursor's field domain a `let` whose ζ-reduct is Nat: Lean rejects; rejected (no `let` in the declared terms)",
+      leanAccepts := false, refuse := true,
+      run := withRec (indDecl [] 0 [ity `LT6.S ty0 [(`LT6.S.mk, pi nat (cst `LT6.S))]]) [`LT6.S] `LT6.S.rec
+        (mapRecRules (setLamDom (.letE `y ty0 nat (.bvar 0) false) 2)) },
+    { id := "let/nested", summary := "T | mk : (let y : Type := Nat; y) → List T → T: Lean accepts; declined (a nested block with a `let`), a listed difference (`installerDiffers`)",
+      leanAccepts := true, refuse := true, msg := "`let`",
+      run := discard <| admit! (indDecl [] 0 [ity `LT7.T ty0 [(`LT7.T.mk, pi (.letE `y ty0 nat (.bvar 0) false)
+        (pi (.app (cst ``List [.zero]) (cst `LT7.T)) (cst `LT7.T)))]]) },
     { id := "wrap/ih_whnf", summary := "T | mk : (Nat → outParam (Nat → T)) → T: Lean accepts, its hypothesis's telescope taken after whnf ((a_1 a_2 : Nat) → motive (a a_1 a_2)), the field kept",
       leanAccepts := true, refuse := false,
       run := discard <| admit! (indDecl [] 0 [ity `WR16.T ty0

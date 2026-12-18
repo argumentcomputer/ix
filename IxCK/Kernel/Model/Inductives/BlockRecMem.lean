@@ -5,6 +5,7 @@ import IxCK.Kernel.Verify.Inductives.BlockRecRun
 import IxCK.Kernel.Model.Inductives.BlockRecRead
 import IxCK.Kernel.Model.Inductives.BlockData
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.Inductives.OpsRules
 public import IxCK.Kernel.Semantics.Tower.BlockRecTower
 
 public section
@@ -107,6 +108,49 @@ readings, the bits (`0` and at most `1`) and the conclusion's reading
 at the full depth.  This is what the recursor model consumes: `hTyE` at
 `RecTy ψ c := blockRecTyAV …`, `rds`/`concl` at the two named
 spellings. -/
+theorem recStage_tyPis_ops {envC : (Env md)} (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {O : RulesOps md}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
+    ∃ (fvs : List (Expr md)) (concl : (Expr md)),
+      Ix.Kernel.openPisAtFvars (p.toBlockShape.majorIdxAt i + 1) r.1.type 0
+          = some (fvs, concl) ∧
+      denoteMeta mpC.base2.acval envC ψ 0 r.1.type
+          = some (blockRecTyAV mpC.base2.acval envC rs ψ i) ∧
+      blockRecTyAV mpC.base2.acval envC rs ψ i
+          = mkPisAV (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i)
+              (blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ i) ∧
+      (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length
+          = p.toBlockShape.majorIdxAt i + 1 ∧
+      (∀ pd ∈ blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i,
+          pd.1 = 0 ∧ pd.2.1 ≤ 1) ∧
+      (∀ (j : Nat) (x : (Expr md)), fvs[j]? = some x →
+        ∃ pd, (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i)[j]? = some pd ∧
+          pd.1 = 0 ∧ denoteMeta mpC.base2.acval envC ψ j x.fvarTypeD = some pd.2.2) ∧
+      denoteMeta mpC.base2.acval envC ψ (p.toBlockShape.majorIdxAt i + 1) concl
+          = some (blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ i) ∧
+      (∀ ρ : Nat → V, WellDenotedV V ρ (blockRecTyAV mpC.base2.acval envC rs ψ i)) := by
+  obtain ⟨R⟩ := h
+  obtain ⟨_, _, -, -, ⟨TE⟩⟩ := R.tyGenAt hr
+  have hop := TE.hopen
+  have hcv := TE.hcv
+  obtain ⟨_, hru⟩ := constChecked_reads_ops (V := V) mpC hcv
+  obtain ⟨ta, hta, hwd, -⟩ := hru ψ
+  obtain rfl : blockRecTyAV mpC.base2.acval envC rs ψ i = ta := blockRecTyAV_eq hr hta
+  obtain ⟨pps, b, hst, hb, hlen, hbind⟩ := denoteMeta_openPis _ hop hta
+  have hrds : blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i = pps := by
+    rw [blockRecRdsAV, blockRecTyAV_eq hr hta, hst]; rfl
+  have hcon : blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ i = b := by
+    rw [blockRecConclAV, blockRecTyAV_eq hr hta, hst]; rfl
+  refine ⟨TE.fvs, TE.concl, hop, hta, ?_, ?_, ?_, ?_, ?_, hwd⟩
+  · rw [hrds, hcon]; exact (stripPisAV_eq_mkPis hst).1
+  · rw [hrds]; exact hlen
+  · rw [hrds]; exact fun pd hpd => stripPisAV_denoteMeta_bits _ hop hta hst pd hpd
+  · rw [hrds]; exact fun j x hx => by simpa using hbind j x hx
+  · rw [hcon]; simpa using hb
+
 theorem recStage_tyPis {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -132,24 +176,8 @@ theorem recStage_tyPis {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       denoteMeta mpC.base2.acval envC ψ (p.toBlockShape.majorIdxAt i + 1) concl
           = some (blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ i) ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ (blockRecTyAV mpC.base2.acval envC rs ψ i)) := by
-  obtain ⟨R⟩ := h
-  obtain ⟨_, _, -, -, ⟨TE⟩⟩ := R.tyGenAt hr
-  have hop := TE.hopen
-  have hcv := TE.hcv
-  obtain ⟨_, hru⟩ := constChecked_reads (V := V) hμ mpC hcv
-  obtain ⟨ta, hta, hwd, -⟩ := hru ψ
-  obtain rfl : blockRecTyAV mpC.base2.acval envC rs ψ i = ta := blockRecTyAV_eq hr hta
-  obtain ⟨pps, b, hst, hb, hlen, hbind⟩ := denoteMeta_openPis _ hop hta
-  have hrds : blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i = pps := by
-    rw [blockRecRdsAV, blockRecTyAV_eq hr hta, hst]; rfl
-  have hcon : blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ i = b := by
-    rw [blockRecConclAV, blockRecTyAV_eq hr hta, hst]; rfl
-  refine ⟨TE.fvs, TE.concl, hop, hta, ?_, ?_, ?_, ?_, ?_, hwd⟩
-  · rw [hrds, hcon]; exact (stripPisAV_eq_mkPis hst).1
-  · rw [hrds]; exact hlen
-  · rw [hrds]; exact fun pd hpd => stripPisAV_denoteMeta_bits _ hop hta hst pd hpd
-  · rw [hrds]; exact fun j x hx => by simpa using hbind j x hx
-  · rw [hcon]; simpa using hb
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact recStage_tyPis_ops (O := runOps F) mpC h hr ψ
 
 /-- **The recursor type's readings are BOUNDED at their own depths** —
 binder `l`'s domain below `l`, the conclusion below the binder count.
@@ -166,11 +194,10 @@ own per-index scoping facts hold
 (`openPisAtFvars_typeWScoped`/`openPisAtFvars_bounded`), and
 `bvarsBelow_of_reading` turns a reading at depth `l` into
 `bvarsBelow l`. -/
-theorem recStage_tyBounds {envC : (Env md)} (hμ : μ.verifiedChecks = true)
-    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
+theorem recStage_tyBounds_ops {envC : (Env md)} (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {O : RulesOps md}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
     (∀ l, l < (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length →
@@ -182,7 +209,7 @@ theorem recStage_tyBounds {envC : (Env md)} (hμ : μ.verifiedChecks = true)
   obtain ⟨_, _, -, ⟨TE⟩⟩ := Ix.Kernel.recStageG_tyGen h hr
   have hop := TE.hopen
   have hcv := TE.hcv
-  obtain ⟨_, hru⟩ := constChecked_reads (V := V) hμ mpC hcv
+  obtain ⟨_, hru⟩ := constChecked_reads_ops (V := V) mpC hcv
   obtain ⟨ta, hta, -, -⟩ := hru ψ
   obtain rfl : blockRecTyAV mpC.base2.acval envC rs ψ i = ta := blockRecTyAV_eq hr hta
   obtain ⟨pps, b, hst, hb, hlen, hbind⟩ := denoteMeta_openPis _ hop hta
@@ -211,6 +238,22 @@ theorem recStage_tyBounds {envC : (Env md)} (hμ : μ.verifiedChecks = true)
   · rw [hrds, hcon, hlen]
     refine bvarsBelow_of_reading (m := mpC.base2) ?_ hconclB (by simpa using hb)
     rwa [Nat.zero_add] at hbodyW
+
+theorem recStage_tyBounds {envC : (Env md)} (hμ : μ.verifiedChecks = true)
+    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
+    (∀ l, l < (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length →
+      Ix.Kernel.Term.Term.bvarsBelow l
+        (((blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).getD l
+          default).2.2).erase) ∧
+    Ix.Kernel.Term.Term.bvarsBelow (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length
+      (blockRecConclAV mpC.base2.acval envC p.toBlockShape rs ψ i).erase := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact recStage_tyBounds_ops (O := runOps F) mpC h hr ψ
 
 /-! ## The seam: `hmem`
 
@@ -264,6 +307,27 @@ theorem hmem_of_pre {acval : Key md → (LevelParam → Nat) → AnnotTerm} {env
 /-- **`blockRecStaged_of`'s `hrd`, end to end**: the reading and the
 grading are the run's (`recStage_tyReads`), the membership is
 the family premise's (`hmem_of_pre`). -/
+theorem hrd_of_pre_ops {envC : (Env md)} (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
+    {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {O : RulesOps md}
+    {acv : Key md → (LevelParam → Nat) → AnnotTerm} {K : Nat} {s : (LevelParam → Nat) → Nat}
+    {RecTy : (LevelParam → Nat) → Nat → AnnotTerm} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    (hK : rs.length = K)
+    (hty : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[i]? = some r → ∀ ψ : LevelParam → Nat,
+        denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some (RecTy ψ i))
+    (hacv : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      rs[i]? = some r → ∀ ψ : LevelParam → Nat,
+        acv r.1.name ψ = Ix.Kernel.Semantics.blockRecAV (s ψ) K (RecTy ψ) (eqs ψ) i)
+    (hpre : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Ix.Kernel.Semantics.BlockRecPre V (s ψ) K (RecTy ψ) (eqs ψ) ρ) :
+    ∀ r ∈ rs, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
+      denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
+      (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
+      (∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) :=
+  hrd_of_mem_ops mpC h (hmem_of_pre hK hty hacv hpre)
+
 theorem hrd_of_pre {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -283,7 +347,8 @@ theorem hrd_of_pre {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     ∀ r ∈ rs, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
       denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
-      (∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) :=
-  hrd_of_mem hμ mpC h (hmem_of_pre hK hty hacv hpre)
+      (∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact hrd_of_pre_ops (O := runOps F) mpC h hK hty hacv hpre
 
 end Ix.Kernel.Model

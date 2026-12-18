@@ -110,7 +110,8 @@ def ruleRhssFO : List (RecRule md) → List (Expr md)
   | r :: rs => r.rhs :: ruleRhssFO rs
 
 /-- First-order `checkStoredRec` at the lookup of `trie`. -/
-def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead md) (i : Nat)
+def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead md) (lets : Bool)
+    (i : Nat)
     (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen : ConstantVal md × TargetMajor md × List (Expr md)) :
     SilentM md (ConstantVal md × TargetMajor md × List (Expr md)) :=
@@ -124,31 +125,33 @@ def checkStoredRecFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead m
           ruleFieldsMatchFO rulesS M.ctors) then .error ()
       else
         let dRhss := ruleRhssFO rulesS
-        match M.member with
-        | none =>
-          match optAnd (eqUpToLevels cvS.type cvG.type) (eqListUpToLevels dRhss rhssG) with
-          | some b => if b then .ok (cvG, M, rhssG) else .error ()
-          | none => .error ()
-        | some _ =>
-          match storedRecShape p rd i M with
-          | none => .error ()
-          | some sh =>
-            match Semantics.leanRecEq (indexedFind? trie 0) cvG.levelParams sh cvG.type rhssG
-                cvS.type dRhss with
-            | .ok r => .ok ({ cvG with type := r.1 }, M, r.2)
-            | .error _ => .error ()
+        match storedRecShape p rd i M with
+        | none => .error ()
+        | some sh =>
+          match Semantics.leanRecEq (indexedFind? trie 0) cvG.levelParams { sh with lets }
+              cvG.type rhssG cvS.type dRhss with
+          | .ok r =>
+            if M.member.isNone && !(auxMajorRead p i M.nPc cvG.levelParams r.1 ==
+                auxMajorRead p i M.nPc cvG.levelParams cvG.type) then .error ()
+            else if lets then
+              if M.member.isSome && checkStoredLets (indexedFind? trie 0) p rd M.ctors cvS.type
+                  dRhss then .ok ({ cvG with type := r.1 }, M, r.2)
+              else .error ()
+            else .ok ({ cvG with type := r.1 }, M, r.2)
+          | .error _ => .error ()
 
 /-- First-order `checkStoredRecsFrom`. -/
-def checkStoredRecsFromFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead md) :
+def checkStoredRecsFromFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead md)
+    (lets : Bool) :
     Nat → List (ConstantVal md × Nat × Nat × List (RecRule md)) →
       List ((ConstantVal md) × (TargetMajor md) × List (Expr md)) →
       SilentM md (List ((ConstantVal md) × (TargetMajor md) × List (Expr md)))
   | _, [], [] => .ok []
   | i, s :: ss, g :: gs =>
-    match checkStoredRecFO trie p rd i s g with
+    match checkStoredRecFO trie p rd lets i s g with
     | .error _ => .error ()
     | .ok x =>
-      match checkStoredRecsFromFO trie p rd (i + 1) ss gs with
+      match checkStoredRecsFromFO trie p rd lets (i + 1) ss gs with
       | .error _ => .error ()
       | .ok xs => .ok (x :: xs)
   | _, [], _ :: _ => .error ()
@@ -161,7 +164,7 @@ def checkStoredRecsFO (trie : FinalTrie md) (p : BlockShape md) (rd : ClassRead 
     SilentM md (List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) :=
   match blockSplitFO block with
   | none => .error ()
-  | some q => checkStoredRecsFromFO trie p rd 0 q.2.2 out
+  | some q => checkStoredRecsFromFO trie p rd (blockHasLet p) 0 q.2.2 out
 
 /-! ## The generated rules -/
 

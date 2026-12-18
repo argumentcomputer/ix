@@ -10,6 +10,7 @@ import IxCK.Kernel.Verify.Inductives.RecStage
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Inductives.SumRec
 import IxCK.Kernel.Verify.InstSpine
+import IxCK.Kernel.Verify.Inductives.NestedRuleSyn
 
 public section
 
@@ -18,14 +19,14 @@ public section
 
 The recursors' stage (`BlockRecStagedT`) gives a model of the environment holding the block's
 generated recursor family. The installer conses, at each position, the stored recursor checked
-against the generated one (`checkStoredRecs`): at an outside major the generated recursor itself;
-at a member major a recursor at the same name and level parameters whose type and right-hand
-sides `leanRecEq` built from the generated ones (`LeanBuilt`), with the generated rules'
-constructors and counts, every rule firing. `recSwapStage` gives the same four facts at the
+against the generated one (`checkStoredRecs`): a recursor at the same name and level parameters
+whose type and right-hand sides `leanRecEq` built from the generated ones (`LeanBuilt`), with the
+generated rules' constructors and counts; at a member major every rule fires plain, at an outside
+major every rule fires as the built type reads, which is as the generated type reads. `recSwapStage` gives the same four facts at the
 environment holding that family, with the same leaves:
 
-* position by position the two environments' constants are equal or a replaced member-major
-  recursor (`RecSwapPos`, `forall₂_consBlockRecsT`);
+* position by position the two environments' constants are equal or a replaced recursor
+  (`RecSwapPos`, `forall₂_consBlockRecsT`);
 * the replaced types and right-hand sides read to `AW`-relatives of the generated readings
   (`wrapRel_read`), so the model crosses by `EnvModelM.swapWrap`;
 * the replaced recursors are well formed where the generated ones are (`envWF_of_swapPos`), their
@@ -99,15 +100,115 @@ theorem recRulePlain_lps_eq {recTy : Expr md} {mI rP cnP : Nat} {l₁ l₂ : Lis
   injection hd' with _ hl
   exact (List.map_inj_right (fun _ _ h => Level.param.inj h)).mp hl
 
+/-! ## The rules of an outside-major recursor -/
+
+/-- An outside major's rules never fire plain. -/
+theorem auxRuleFireR_ne_plain {res : Expr md → Bool} {cv : ConstantVal md} {mI rP nPc : Nat} :
+    Ix.Kernel.auxRuleFireR res cv mI rP nPc ≠ .plain := by
+  unfold Ix.Kernel.auxRuleFireR
+  split <;> exact fun h => nomatch h
+
+/-- A nested firing is the type's reading. -/
+theorem auxRuleFireR_nested {res : Expr md → Bool} {cv : ConstantVal md} {mI rP nPc : Nat}
+    {lvls : List Level} {pins : List (Expr md)}
+    (h : Ix.Kernel.auxRuleFireR res cv mI rP nPc = .nested lvls pins) :
+    Expr.nestedRuleSyn res cv.levelParams cv.type mI rP nPc = some (lvls, pins) := by
+  unfold Ix.Kernel.auxRuleFireR at h
+  split at h
+  · rename_i lvls' pins' hs
+    cases h
+    exact hs
+  · exact nomatch h
+
+/-- A firing outside-major rule's recursor type has its major premise. -/
+theorem auxRuleFireR_stripPis {res : Expr md → Bool} {cv : ConstantVal md} {mI rP nPc : Nat}
+    (h : Ix.Kernel.auxRuleFireR res cv mI rP nPc ≠ .inert) :
+    (cv.type.stripPis (mI + 1)).isSome = true := by
+  unfold Ix.Kernel.auxRuleFireR at h
+  split at h
+  · rename_i lvls pins hs
+    obtain ⟨-, -, -, pre, dom, body, bm, D, hstrip, -⟩ := Ix.Kernel.nestedRuleSyn_inv hs
+    rw [Ix.Kernel.stripPis_append _ hstrip
+      (show (Expr.forallE dom body bm).stripPis 1 = some ([(dom, bm)], body) from rfl)]
+    rfl
+  · exact absurd rfl h
+
+theorem ite_some_filter {α : Type} {P Q : Prop} [Decidable P] [Decidable Q] {x : α}
+    {g : α → Bool} (h : P ↔ Q ∧ g x = true) :
+    (if P then some x else none) = (if Q then some x else none).filter g := by
+  by_cases hq : Q <;> by_cases hg : g x = true <;> simp [hq, hg, h, Option.filter]
+
+/-- `nestedRuleSyn` is its reading with every constant accepted, kept when the instantiations'
+constants resolve. -/
+theorem nestedRuleSyn_eq_filter (res : Expr md → Bool) (lps : List LevelParam) (ty : Expr md)
+    (mI rP cnP : Nat) :
+    Expr.nestedRuleSyn res lps ty mI rP cnP =
+      (Expr.nestedRuleSyn (fun _ => true) lps ty mI rP cnP).filter (fun q => q.2.all res) := by
+  unfold Expr.nestedRuleSyn
+  split
+  · split
+    · split
+      · apply ite_some_filter
+        simp only [List.all_eq_true, Bool.and_eq_true, Bool.and_true]
+        constructor
+        · rintro ⟨hA, hB, hC, hD, hE⟩
+          exact ⟨⟨hA, hB, hC, fun x hx => ⟨(hD x hx).1.1, (hD x hx).2⟩, hE⟩,
+            fun x hx => (hD x hx).1.2⟩
+        · rintro ⟨⟨hA, hB, hC, hD, hE⟩, hr⟩
+          exact ⟨hA, hB, hC, fun x hx => ⟨⟨(hD x hx).1, hr x hx⟩, (hD x hx).2⟩, hE⟩
+      · rfl
+    · rfl
+  · rfl
+
+/-- Two types reading alike with every constant accepted fire alike at an outside major. -/
+theorem auxRuleFireR_congr {res : Expr md → Bool} {cv cv' : ConstantVal md} {mI rP nPc : Nat}
+    (hl : cv'.levelParams = cv.levelParams)
+    (h : Expr.nestedRuleSyn (fun _ => true) cv.levelParams cv'.type mI rP nPc =
+      Expr.nestedRuleSyn (fun _ => true) cv.levelParams cv.type mI rP nPc) :
+    Ix.Kernel.auxRuleFireR res cv' mI rP nPc = Ix.Kernel.auxRuleFireR res cv mI rP nPc := by
+  unfold Ix.Kernel.auxRuleFireR
+  rw [hl, nestedRuleSyn_eq_filter res, nestedRuleSyn_eq_filter res cv.levelParams cv.type, h]
+
+/-- An outside major's rules fire as the type reads. -/
+theorem tgtAux_fire {f : Key md → Option (ConstantInfo md)} {res : Expr md → Bool}
+    {cv : ConstantVal md} {mI rP : Nat} {M : TargetMajor md} {rhss : List (Expr md)}
+    {rl : RecRule md} (hM : M.member = none)
+    (hrl : rl ∈ Ix.Kernel.tgtStoredRules f res cv mI rP M rhss) :
+    rl.fire = Ix.Kernel.auxRuleFireR res cv mI rP M.nPc := by
+  simp only [Ix.Kernel.tgtStoredRules, hM] at hrl
+  obtain ⟨r0, -, rfl⟩ := List.mem_map.mp hrl
+  rfl
+
+/-- **A rule of a replaced outside-major recursor, against the generated family**: at the same
+position the generated rule is the stored one with the generated right-hand side, when the two
+recursors share their name and firing. -/
+theorem tgtAux_pair {f : Key md → Option (ConstantInfo md)} {res : Expr md → Bool}
+    {cv cv' : ConstantVal md} {mI rP : Nat} {M : TargetMajor md} {rhss rhss' : List (Expr md)}
+    {R : Expr md → Expr md → Prop} {rl : RecRule md} (hM : M.member = none)
+    (hname : cv'.name = cv.name)
+    (hF : Ix.Kernel.auxRuleFireR res cv' mI rP M.nPc = Ix.Kernel.auxRuleFireR res cv mI rP M.nPc)
+    (hR : Forall₂ R rhss rhss')
+    (hrl : rl ∈ Ix.Kernel.tgtStoredRules f res cv' mI rP M rhss') :
+    ∃ rhsG, R rhsG rl.rhs ∧
+      { rl with rhs := rhsG } ∈ Ix.Kernel.tgtStoredRules f res cv mI rP M rhss := by
+  simp only [Ix.Kernel.tgtStoredRules, hM] at hrl ⊢
+  obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hrl
+  obtain ⟨j, cA, rhsD, hj, hrj, rfl⟩ := Ix.Kernel.sumRules_getElem? hr0
+  obtain ⟨rhsG, hgj, hBj⟩ := forall₂_getElem? hR hrj
+  refine ⟨rhsG, hBj, List.mem_map.mpr ⟨_, sumRules_mem_of_getElem? (find? := f)
+    (recName := cv.name) (nP := M.nPc) (mI := mI) (rP := rP) (recTy := cv.type) hj hgj, ?_⟩⟩
+  simp only [Ix.Kernel.recRuleBits, hname, hF]
+
 /-! ## The two families, position by position -/
 
-/-- **A generated constant and the one stored in its place**: the same, or a member-major
-recursor at a name fresh below the family and not reserved, stored at the same level
-parameters with the type and right-hand sides `leanRecEq` built from the generated ones, every
-rule of both firing. -/
-@[expose] def RecSwapPos (f : Key md → Option (ConstantInfo md)) (c₀ c : ConstantInfo md) :
-    Prop :=
-  c = c₀ ∨ ∃ (cv cv' : ConstantVal md) (mI rP nPc : Nat) (ctors : List (ConstantVal md × Nat))
+/-- **A generated constant and the one stored in its place**: the same, or a recursor at a name
+fresh below the family and not reserved, stored at the same level parameters with the type and
+right-hand sides `leanRecEq` built from the generated ones: at a member major every rule of both
+firing, at an outside major (its rules firing as `res` reads the recursor type,
+`tgtStoredRules`) the built type firing as the generated one. -/
+@[expose] def RecSwapPos (f : Key md → Option (ConstantInfo md)) (res : Expr md → Bool)
+    (c₀ c : ConstantInfo md) : Prop :=
+  c = c₀ ∨ (∃ (cv cv' : ConstantVal md) (mI rP nPc : Nat) (ctors : List (ConstantVal md × Nat))
       (rhss rhss' : List (Expr md)),
     c₀ = .recInfo cv mI rP (Ix.Kernel.sumRules f cv.name nPc mI rP cv.type ctors rhss) ∧
     c = .recInfo cv' mI rP (Ix.Kernel.sumRules f cv'.name nPc mI rP cv'.type ctors rhss') ∧
@@ -115,12 +216,22 @@ rule of both firing. -/
     f cv.name = none ∧ Ix.Kernel.reservedBasisNames.contains cv.name = false ∧
     LeanBuilt f cv.levelParams cv.type cv'.type ∧ Forall₂ (LeanBuilt f cv.levelParams) rhss rhss' ∧
     (∀ rl ∈ Ix.Kernel.sumRules f cv.name nPc mI rP cv.type ctors rhss, rl.fire ≠ .inert) ∧
-    (∀ rl ∈ Ix.Kernel.sumRules f cv'.name nPc mI rP cv'.type ctors rhss', rl.fire ≠ .inert)
+    (∀ rl ∈ Ix.Kernel.sumRules f cv'.name nPc mI rP cv'.type ctors rhss', rl.fire ≠ .inert)) ∨
+  ∃ (cv cv' : ConstantVal md) (mI rP : Nat) (M : TargetMajor md) (rhss rhss' : List (Expr md)),
+    M.member = none ∧
+    c₀ = .recInfo cv mI rP (Ix.Kernel.tgtStoredRules f res cv mI rP M rhss) ∧
+    c = .recInfo cv' mI rP (Ix.Kernel.tgtStoredRules f res cv' mI rP M rhss') ∧
+    cv'.name = cv.name ∧ cv'.levelParams = cv.levelParams ∧
+    f cv.name = none ∧ Ix.Kernel.reservedBasisNames.contains cv.name = false ∧
+    LeanBuilt f cv.levelParams cv.type cv'.type ∧ Forall₂ (LeanBuilt f cv.levelParams) rhss rhss' ∧
+    Ix.Kernel.auxRuleFireR res cv' mI rP M.nPc = Ix.Kernel.auxRuleFireR res cv mI rP M.nPc
 
-theorem RecSwapPos.name {f : Key md → Option (ConstantInfo md)} {c₀ c : ConstantInfo md}
-    (h : RecSwapPos f c₀ c) : c.name = c₀.name := by
-  rcases h with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, hn, -⟩
+theorem RecSwapPos.name {f : Key md → Option (ConstantInfo md)} {res : Expr md → Bool}
+    {c₀ c : ConstantInfo md} (h : RecSwapPos f res c₀ c) : c.name = c₀.name := by
+  rcases h with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, hn, -⟩ |
+    ⟨cv, cv', mI, rP, M, rhss, rhss', -, rfl, rfl, hn, -⟩
   · rfl
+  · exact hn
   · exact hn
 
 theorem forall₂_imp {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b → S a b) :
@@ -135,21 +246,32 @@ theorem forall₂_refl {α : Type} {R : α → α → Prop} (h : ∀ a, R a a) :
 
 section Pos
 
-variable {f : Key md → Option (ConstantInfo md)} {Eg Ed : Env md}
+variable {f : Key md → Option (ConstantInfo md)} {res : Expr md → Bool} {Eg Ed : Env md}
 
-theorem find?_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts) (n : Key md) :
+theorem find?_swapPos (hcs : Forall₂ (RecSwapPos f res) Eg.consts Ed.consts) (n : Key md) :
     (Eg.find? n = none ∧ Ed.find? n = none) ∨
-      ∃ c₀ c, Eg.find? n = some c₀ ∧ Ed.find? n = some c ∧ RecSwapPos f c₀ c :=
+      ∃ c₀ c, Eg.find? n = some c₀ ∧ Ed.find? n = some c ∧ RecSwapPos f res c₀ c :=
   find?_forall₂ (fun _ _ h => h.name) n hcs
 
 /-- A replaced recursor's readings: its type and its firing rules' right-hand sides read to
 `AW`-relatives of the generated ones. -/
 theorem RecSwapPos.wrapPair {μ : CheckMode} (mp : EnvModelM V μ Eg)
     (hfind : ∀ w ci, f w = some ci → Eg.find? w = some ci) {c₀ c : ConstantInfo md}
-    (h : RecSwapPos f c₀ c) : RecWrapPair mp.base2.acval Eg c₀ c := by
+    (h : RecSwapPos f res c₀ c) : RecWrapPair mp.base2.acval Eg c₀ c := by
   rcases h with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, hname, hlps, _, hnres,
-    hB, hBr, hfG, _⟩
+    hB, hBr, hfG, _⟩ | ⟨cv, cv', mI, rP, M, rhss, rhss', hM, rfl, rfl, hname, hlps, _, hnres, hB,
+    hBr, hF⟩
   · exact Or.inl rfl
+  rotate_left
+  · refine Or.inr ⟨cv, cv', mI, rP, _, _, rfl, rfl, hname, hlps, hnres,
+      fun ψ ta hta => wrapRel_read hfind mp.defn_reads hB.wrapRel hB.letFree_true hta, ?_⟩
+    intro rl hrl hfire
+    obtain ⟨rhsG, hBj, hmemG⟩ := tgtAux_pair hM hname hF hBr hrl
+    refine ⟨rl, rhsG, rfl, hmemG, fun ψ ta hta => ?_, fun ψ ra hra => ?_⟩
+    · have hfG : Ix.Kernel.auxRuleFireR res cv mI rP M.nPc ≠ .inert := by
+        rw [← hF, ← tgtAux_fire hM hrl]; exact hfire
+      exact Rules.piChain_of_stripPis (mI + 1) (auxRuleFireR_stripPis hfG) hta
+    · exact wrapRel_read hfind mp.defn_reads hBj.wrapRel hBj.letFree_true hra
   refine Or.inr ⟨cv, cv', mI, rP, _, _, rfl, rfl, hname, hlps, hnres,
     fun ψ ta hta => wrapRel_read hfind mp.defn_reads hB.wrapRel hB.letFree_true hta, ?_⟩
   intro rl hrl hfire
@@ -158,7 +280,7 @@ theorem RecSwapPos.wrapPair {μ : CheckMode} (mp : EnvModelM V μ Eg)
   obtain ⟨hplg, hmemG⟩ := sumRules_at_plain hfG hj hgj
   refine ⟨Ix.Kernel.recRuleBits f cv.name
       { ctor := cA.1.name, nfields := cA.2, ctorParams := nPc, fire := .plain, rhs := rhsG,
-        paramsBlind := true }, rhsG, ?_, hmemG, rfl, ?_, ?_⟩
+        paramsBlind := true }, rhsG, ?_, hmemG, ?_, ?_⟩
   · rw [hname]
     rfl
   · intro ψ ta hta
@@ -172,7 +294,7 @@ theorem RecSwapPos.wrapPair {μ : CheckMode} (mp : EnvModelM V μ Eg)
     exact wrapRel_read hfind mp.defn_reads hBj.wrapRel hBj.letFree_true hra
 
 /-- The stored environment is well formed where the generated one is. -/
-theorem envWF_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts) (hwf : EnvWF Eg) :
+theorem envWF_of_swapPos (hcs : Forall₂ (RecSwapPos f res) Eg.consts Ed.consts) (hwf : EnvWF Eg) :
     EnvWF Ed := by
   have hsome : ∀ n, (Eg.find? n).isSome = true → (Ed.find? n).isSome = true := by
     intro n hn
@@ -183,8 +305,37 @@ theorem envWF_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts) (h
   obtain ⟨c₀, hc₀, hp⟩ := mem_forall₂ hcs c hc
   have hwd := Ix.Kernel.ConstWF.mono hsome (hwf _ hc₀)
   rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, _, hlps, _, _, hB, hBr,
-    _, _⟩
+    _, _⟩ | ⟨cv, cv', mI, rP, M, rhss, rhss', hM, rfl, rfl, hname, hlps, _, _, hB, hBr, hF⟩
   · exact hwd
+  rotate_left
+  · obtain ⟨hw1, hw2, hw3, hw4, -, hw6, -, -⟩ := hwd
+    refine ⟨hB.hasFvar_false, ?_, hB.constsResolve_of Ed hw3, hB.looseBVarsBounded_of 0 hw4, ?_,
+      ?_, ?_, ?_⟩
+    · show cv'.type.allLevelParamsDefined cv'.levelParams = true
+      rw [hlps]
+      exact hB.allLevelParamsDefined_of hw2
+    · intro _ _ _ h
+      cases h
+    · intro cv'' mI' rP' rules heq r hr
+      cases heq
+      obtain ⟨rhsG, hBj, hmemG⟩ := tgtAux_pair hM hname hF hBr hr
+      obtain ⟨g1, g2, g3, g4, g5⟩ := hw6 cv mI rP _ rfl _ hmemG
+      refine ⟨hBj.hasFvar_false, ?_, hBj.constsResolve_of Ed g3, hBj.looseBVarsBounded_of 0 g4, ?_⟩
+      · show r.rhs.allLevelParamsDefined cv'.levelParams = true
+        rw [hlps]
+        exact hBj.allLevelParamsDefined_of g2
+      · intro lvls pins hn
+        obtain ⟨-, -, hpins, -⟩ := g5 lvls pins hn
+        have hs := auxRuleFireR_nested ((tgtAux_fire hM hr).symm.trans hn)
+        obtain ⟨hle, hlv, -, pre, dom, body, bm, D, hstrip, hhd, hargs, -⟩ :=
+          Ix.Kernel.nestedRuleSyn_inv hs
+        exact ⟨hle, hlv, fun pin hpin => by
+          obtain ⟨a1, a2, a3, a4⟩ := hpins pin hpin
+          exact ⟨a1, by rw [hlps]; exact a2, a3, a4⟩, pre, dom, body, bm, D, hstrip, hhd, hargs⟩
+    · intro _ h
+      cases h
+    · intro _ _ h
+      cases h
   obtain ⟨hw1, hw2, hw3, hw4, -, hw6, -, -⟩ := hwd
   refine ⟨hB.hasFvar_false, ?_, hB.constsResolve_of Ed hw3, hB.looseBVarsBounded_of 0 hw4, ?_, ?_,
     ?_, ?_⟩
@@ -214,7 +365,7 @@ theorem envWF_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts) (h
     cases h
 
 /-- The stored rules' constructors are stored as the generated rules' are. -/
-theorem recCtorsStored_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts)
+theorem recCtorsStored_of_swapPos (hcs : Forall₂ (RecSwapPos f res) Eg.consts Ed.consts)
     (hct : Ix.Kernel.RecCtorsStored Eg) : Ix.Kernel.RecCtorsStored Ed := by
   have hkeep : ∀ (m : Key md) (ci : ConstantInfo md),
       (∀ cv mI rP rules, ci ≠ .recInfo cv mI rP rules) →
@@ -224,8 +375,10 @@ theorem recCtorsStored_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.c
     · rw [h0] at hf; exact nomatch hf
     · rw [h0] at hf
       cases hf
-      rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', heq, -⟩
+      rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', heq, -⟩ |
+        ⟨cv, cv', mI, rP, M, rhss, rhss', -, heq, -⟩
       · exact h3
+      · exact absurd heq (hnr _ _ _ _)
       · exact absurd heq (hnr _ _ _ _)
   intro n cv mI rP rules hf r hr
   rcases find?_swapPos hcs n with ⟨-, h3⟩ | ⟨c₀, c, h0, h3, hp⟩
@@ -233,12 +386,20 @@ theorem recCtorsStored_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.c
   rw [h3] at hf
   cases hf
   rcases hp with heq | ⟨cvg, cv', mI', rP', nPc, ctors, rhss, rhss', rfl, hc, hname, _, _, _, _,
-    hBr, hfG, hfD⟩
+    hBr, hfG, hfD⟩ | ⟨cvg, cv', mI', rP', M, rhss, rhss', hM, rfl, hc, hname, _, _, _, _, hBr, hF⟩
   · subst heq
     obtain ⟨hok, hk, he⟩ := hct n cv mI rP rules h0 r hr
     exact ⟨Ix.Kernel.RuleCtorOk.mono hkeep hok,
       fun hb => Ix.Kernel.recRuleKOf_mono hkeep (hk hb),
       fun hb => Ix.Kernel.recRuleEtaOf_mono hkeep (he hb)⟩
+  rotate_left
+  · cases hc
+    obtain ⟨rhsG, -, hmemG⟩ := tgtAux_pair hM hname hF hBr hr
+    obtain ⟨⟨cvj, hfj, -, hpins, hne, htele⟩, hk, he⟩ := hct n cvg mI rP _ h0 _ hmemG
+    refine ⟨⟨cvj, hkeep _ _ (fun _ _ _ _ h => by cases h) hfj, fun hp => ?_, hpins, hne, htele⟩,
+      fun hb => Ix.Kernel.recRuleKOf_mono hkeep (hk hb),
+      fun hb => Ix.Kernel.recRuleEtaOf_mono hkeep (he hb)⟩
+    exact absurd ((tgtAux_fire hM hr).symm.trans hp) auxRuleFireR_ne_plain
   cases hc
   obtain ⟨j, cA, rhsD, hj, hrj, hpl, rfl⟩ := sumRules_plain_of_fire hr (hfD _ hr)
   obtain ⟨rhsG, hgj, -⟩ := forall₂_getElem? hBr hrj
@@ -259,28 +420,37 @@ theorem recCtorsStored_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.c
     exact hb
 
 /-- The stored environment mentions no projection slot the generated one does not. -/
-theorem noProjEnv_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts)
+theorem noProjEnv_of_swapPos (hcs : Forall₂ (RecSwapPos f res) Eg.consts Ed.consts)
     (hwf : EnvWF Eg) {T : Key md} {i : Nat} (h : NoProjEnv Eg T i) : NoProjEnv Ed T i where
   type := by
     intro c hc
     obtain ⟨c₀, hc₀, hp⟩ := mem_forall₂ hcs c hc
-    rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, _, _, _, _, hB, _⟩
+    rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, _, _, _, _, hB, _⟩ |
+      ⟨cv, cv', mI, rP, M, rhss, rhss', -, rfl, rfl, _, _, _, _, hB, _⟩
     · exact h.type c hc₀
+    · exact (hB.wrapRel.toWrapT hB.letFree_true).noProjAt T i (hwf _ hc₀).1 (h.type _ hc₀)
     · exact (hB.wrapRel.toWrapT hB.letFree_true).noProjAt T i (hwf _ hc₀).1 (h.type _ hc₀)
   defn := by
     intro cv v hint hc
     obtain ⟨c₀, hc₀, hp⟩ := mem_forall₂ hcs _ hc
-    rcases hp with heq | ⟨_, _, _, _, _, _, _, _, _, heq, _⟩
+    rcases hp with heq | ⟨_, _, _, _, _, _, _, _, _, heq, _⟩ | ⟨_, _, _, _, _, _, _, -, _, heq, _⟩
     · rw [← heq] at hc₀
       exact h.defn cv v hint hc₀
+    · cases heq
     · cases heq
   rule := by
     intro cv mI rP rules hc r hr
     obtain ⟨c₀, hc₀, hp⟩ := mem_forall₂ hcs _ hc
     rcases hp with heq | ⟨cvg, cv', mI', rP', nPc, ctors, rhss, rhss', rfl, hc', _, _, _, _, _,
-      hBr, hfG, hfD⟩
+      hBr, hfG, hfD⟩ | ⟨cvg, cv', mI', rP', M, rhss, rhss', hM, rfl, hc', hname, _, _, _, _, hBr, hF⟩
     · rw [← heq] at hc₀
       exact h.rule cv mI rP rules hc₀ r hr
+    rotate_left
+    · cases hc'
+      obtain ⟨rhsG, hBj, hmemG⟩ := tgtAux_pair hM hname hF hBr hr
+      have hG := h.rule _ _ _ _ hc₀ _ hmemG
+      have hfvG := ((hwf _ hc₀).2.2.2.2.2.1 _ _ _ _ rfl _ hmemG).1
+      exact ⟨(hBj.wrapRel.toWrapT hBj.letFree_true).noProjAt T i hfvG hG.1, hG.2⟩
     · cases hc'
       obtain ⟨j, cA, rhsD, hj, hrj, -, rfl⟩ := sumRules_plain_of_fire hr (hfD _ hr)
       obtain ⟨rhsG, hgj, hBj⟩ := forall₂_getElem? hBr hrj
@@ -292,32 +462,37 @@ theorem noProjEnv_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts
   table := by
     intro tbl hc
     obtain ⟨c₀, hc₀, hp⟩ := mem_forall₂ hcs _ hc
-    rcases hp with heq | ⟨_, _, _, _, _, _, _, _, _, heq, _⟩
+    rcases hp with heq | ⟨_, _, _, _, _, _, _, _, _, heq, _⟩ | ⟨_, _, _, _, _, _, _, -, _, heq, _⟩
     · rw [← heq] at hc₀
       exact h.table tbl hc₀
     · cases heq
+    · cases heq
 
 /-- A theorem stored after the swap was stored before it: the swap replaces recursors only. -/
-theorem thm_mem_of_swapPos : ∀ {l₀ l : List (ConstantInfo md)}, Forall₂ (RecSwapPos f) l₀ l →
+theorem thm_mem_of_swapPos : ∀ {l₀ l : List (ConstantInfo md)}, Forall₂ (RecSwapPos f res) l₀ l →
     ∀ {cv : ConstantVal md} {v : Expr md}, ConstantInfo.thmInfo cv v ∈ l →
       ConstantInfo.thmInfo cv v ∈ l₀
   | _, _, .nil, _, _, h => nomatch h
   | _, _, .cons hp hr, _, _, h => by
     rcases List.mem_cons.mp h with heq | hm
-    · rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', -, hc, -⟩
+    · rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', -, hc, -⟩ |
+        ⟨cv, cv', mI, rP, M, rhss, rhss', -, -, hc, -⟩
       · rw [heq]; exact List.mem_cons_self
+      · rw [hc] at heq; exact nomatch heq
       · rw [hc] at heq; exact nomatch heq
     · exact List.mem_cons_of_mem _ (thm_mem_of_swapPos hr hm)
 
 /-- The two environments' lookups agree off recursors whose level parameters agree. -/
-theorem swapCongr_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts)
+theorem swapCongr_of_swapPos (hcs : Forall₂ (RecSwapPos f res) Eg.consts Ed.consts)
     (hstr : Ix.Kernel.strLitSupported Eg = Ix.Kernel.strLitSupported Ed) :
     Ix.Kernel.SwapCongr Eg Ed :=
   swapCongr_ofCorr (fun n => by
     rcases find?_swapPos hcs n with ⟨h0, h3⟩ | ⟨c₀, c, h0, h3, hp⟩
     · exact Or.inl (h3.trans h0.symm)
-    · rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, _, hl, _⟩
+    · rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, rfl, _, hl, _⟩ |
+        ⟨cv, cv', mI, rP, M, rhss, rhss', -, rfl, rfl, _, hl, _⟩
       · exact Or.inl (h3.trans h0.symm)
+      · exact Or.inr ⟨cv, cv', mI, rP, _, _, hl, h0, h3⟩
       · exact Or.inr ⟨cv, cv', mI, rP, _, _, hl, h0, h3⟩) hstr
 
 end Pos
@@ -398,8 +573,9 @@ theorem genRecCheck_out_unreserved {mode : CheckMode} {env : Env md} {p : BlockS
 set_option maxHeartbeats 1000000 in
 /-- **The stored family's stage**: the recursors' stage's four facts at the environment holding,
 at each position, the recursor the installer conses in place of the generated one: the generated
-recursor itself, or (at a member major) one at the same name and level parameters with the type
-and right-hand sides `leanRecEq` built from the generated ones, every rule firing. -/
+recursor itself, or one at the same name and level parameters with the type and right-hand sides
+`leanRecEq` built from the generated ones, every rule firing, at an outside major the built type
+firing as the generated one. -/
 theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
     {mpC : EnvModelM V μ envC}
@@ -418,18 +594,22 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     (hpos : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
       out[j]? = some t → ∃ x, out'[j]? = some x ∧
         x.2.1 = t.2.1 ∧ x.1.name = t.1.name ∧ x.1.levelParams = t.1.levelParams ∧
-        (x = t ∨ (t.2.1.member.isSome = true ∧
-          LeanBuilt envC.find? t.1.levelParams t.1.type x.1.type ∧
-          Forall₂ (LeanBuilt envC.find? t.1.levelParams) t.2.2 x.2.2))) :
+        (x = t ∨ (LeanBuilt envC.find? t.1.levelParams t.1.type x.1.type ∧
+          Forall₂ (LeanBuilt envC.find? t.1.levelParams) t.2.2 x.2.2 ∧
+          (t.2.1.member = none →
+            Ix.Kernel.auxRuleFireR (·.constsResolve envC) x.1 (p.majorIdxAt j) (p.rulePrefixAt j)
+                t.2.1.nPc =
+              Ix.Kernel.auxRuleFireR (·.constsResolve envC) t.1 (p.majorIdxAt j)
+                (p.rulePrefixAt j) t.2.1.nPc)))) :
     BlockRecStagedAt μ envC
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC) mpC := by
   unfold BlockRecStagedT at hst
   obtain ⟨mpg, hag, hfind, hden, hnp, hextg⟩ := hst
-  have hcs : Forall₂ (RecSwapPos envC.find?)
+  have hcs : Forall₂ (RecSwapPos envC.find? (·.constsResolve envC))
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out envC).consts
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC).consts := by
     refine forall₂_consBlockRecsT 0 out out' envC envC hlen
-      (forall₂_refl (R := RecSwapPos envC.find?) (fun _ => Or.inl rfl) _) (fun j t t' ht ht' => ?_)
+      (forall₂_refl (R := RecSwapPos envC.find? (·.constsResolve envC)) (fun _ => Or.inl rfl) _) (fun j t t' ht ht' => ?_)
     obtain ⟨x, hx, hM, hname, hlps, hcase⟩ := hpos j t ht
     rw [ht'] at hx
     obtain rfl := Option.some.inj hx
@@ -437,20 +617,24 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     obtain ⟨cv', M', rhss'⟩ := t'
     simp only at hM hname hlps hcase ⊢
     rw [Nat.zero_add, hM]
-    rcases hcase with heq | ⟨hmb, hB, hBr⟩
+    rcases hcase with heq | ⟨hB, hBr, hF⟩
     · simp only [Prod.mk.injEq] at heq
       obtain ⟨rfl, -, rfl⟩ := heq
       exact Or.inl rfl
-    obtain ⟨t0, hmb'⟩ := Option.isSome_iff_exists.mp hmb
     have hmemx : (cv, M, rhss) ∈ out := List.mem_of_getElem? ht
     have hnres : Ix.Kernel.reservedBasisNames.contains cv.name = false := by
       have h := hres _ hmemx
       simp only [Ix.Kernel.reservedRecName, Bool.or_eq_false_iff] at h
       exact h.1.1.1
+    cases hmb' : M.member with
+    | none =>
+      exact Or.inr (Or.inr ⟨cv, cv', p.majorIdxAt j, p.rulePrefixAt j, M, rhss, rhss', hmb', rfl,
+        rfl, hname, hlps, hfreshR _ hmemx, hnres, hB, hBr, hF hmb'⟩)
+    | some t0 =>
     have hfD := hfireD j _ ht'
     rw [hM] at hfD
-    refine Or.inr ⟨cv, cv', p.majorIdxAt j, p.rulePrefixAt j, M.nPc, M.ctors, rhss, rhss', ?_, ?_,
-      hname, hlps, hfreshR _ hmemx, hnres, hB, hBr, ?_, ?_⟩
+    refine Or.inr (Or.inl ⟨cv, cv', p.majorIdxAt j, p.rulePrefixAt j, M.nPc, M.ctors, rhss, rhss', ?_, ?_,
+      hname, hlps, hfreshR _ hmemx, hnres, hB, hBr, ?_, ?_⟩)
     · simp only [Ix.Kernel.tgtStoredRules, hmb']
     · simp only [Ix.Kernel.tgtStoredRules, hmb']
     · intro rl hrl
@@ -493,8 +677,12 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     · rw [h0] at h0'; exact nomatch h0'
     · rw [h0] at h0'
       cases h0'
-      rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, _, _, _, hfr, _⟩
+      rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', rfl, _, _, _, hfr, _⟩ |
+        ⟨cv, cv', mI, rP, M, rhss, rhss', -, rfl, _, _, _, hfr, _⟩
       · exact h3
+      · have hn : cv.name = n := Ix.Kernel.Semantics.Env.find?_name h0
+        rw [hn, hc] at hfr
+        exact nomatch hfr
       · have hn : cv.name = n := Ix.Kernel.Semantics.Env.find?_name h0
         rw [hn, hc] at hfr
         exact nomatch hfr
@@ -505,7 +693,8 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     exact noProjEnv_of_swapPos hcs mpg.base2.wf (hnp T i hslot hnpC)
 
 /-- **The stored family's stage, off the check**: `recSwapStage` at the family `checkStoredRecs`
-returns, its positions read off `checkStoredRecs_inv` and, at a member major, `leanRecEq_built`. -/
+returns, its positions read off `checkStoredRecs_inv` and `leanRecEq_built`, and at an outside
+major the built type's reading (`auxMajorRead`, `auxRuleFireR_congr`). -/
 theorem recSwapStage_of_check {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     {rd : Ix.Kernel.ClassRead md} {block : List (ConstantInfo md)}
     {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
@@ -530,9 +719,10 @@ theorem recSwapStage_of_check {μ : CheckMode} {envC : Env md} {p : BlockShape m
   obtain ⟨_, x, -, hx, hacc, hn, hl, hM, -, -⟩ := hall j t ht
   refine ⟨x, hx, hM, hn, hl, ?_⟩
   unfold Ix.Kernel.StoredRecAccepted at hacc
-  obtain ⟨-, -, -, hcase⟩ := hacc
-  rcases hcase with ⟨-, hxt, -⟩ | ⟨_, _, hmj, -, -, hle⟩
-  · exact Or.inl hxt
-  · exact Or.inr ⟨by rw [hmj]; rfl, leanRecEq_built hle⟩
+  obtain ⟨-, -, -, sh, l, -, hx1, hle, haux⟩ := hacc
+  obtain ⟨hB, hBr⟩ := leanRecEq_built hle
+  refine Or.inr ⟨hB, hBr, fun hmn => ?_⟩
+  have hl' : x.1.levelParams = t.1.levelParams := by rw [hx1]
+  exact auxRuleFireR_congr hl' (haux hmn)
 
 end Ix.Kernel.Model

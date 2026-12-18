@@ -18,8 +18,9 @@ the constructors consed, the recursor stage —
 the generated recursors (`genRecCheck`, `GenRec.lean`), every generated
 rule required to fire (`checkTgtRulesFire`)
 — the stored recursors checked against the generated ones (`checkStoredRecs`: up to
-Lean's type-annotation consumption at a member major, `LeanRecEq.lean`; as generated at an
-outside major), every rule of the family to be consed required to fire, that family consed,
+Lean's type-annotation consumption, `LeanRecEq.lean`, and, in a block whose declared terms carry
+a `let`, with every stored `let` the declared one, `checkStoredLets`), every rule of the family
+to be consed required to fire, that family consed,
 and the projection tables.  Its own module because the check is
 written over the index (`FEnv`), whose operations sit above the pure
 checker's stages.
@@ -155,6 +156,120 @@ def checkBlockRec (ops : CheckerOps md m) (env : (Env md)) (p : (BlockParts md))
   checkTgtRulesFire env.find? (·.constsResolve env) p.toBlockShape 0 out
   pure out
 
+/-- Does `e` contain a `let`? -/
+def gateHasLet : Expr md → Bool
+  | .letE .. => true
+  | .app f a => gateHasLet f || gateHasLet a
+  | .lam t b _ | .forallE t b _ => gateHasLet t || gateHasLet b
+  | .proj _ _ e => gateHasLet e
+  | .fvar _ t => gateHasLet t
+  | .bvar _ | .sort _ | .const _ _ | .lit _ => false
+
+/-- The block's declared formers or constructors carry a `let` (the scan `gatePass` makes). -/
+def blockHasLet (p : BlockShape md) : Bool :=
+  p.members.any (fun ms => gateHasLet ms.cvT.type) || p.allCtors.any (fun c => gateHasLet c.1.type)
+
+/-- The domains of the first `n` binders of a syntactic telescope of `∀`s or `λ`s, and what
+follows them. -/
+def teleDoms : Nat → Expr md → Option (List (Expr md) × Expr md)
+  | 0, e => some ([], e)
+  | n + 1, .forallE t b _ => (teleDoms n b).map fun (ts, e) => (t :: ts, e)
+  | n + 1, .lam t b _ => (teleDoms n b).map fun (ts, e) => (t :: ts, e)
+  | _ + 1, _ => none
+
+/-- Some number of consumed layers of the declared domain `t`, its loose bound variables from
+`c` on lifted by `amount`, is the stored domain `d` (`eqUpToLevels`), at a budget of layers. -/
+def storedLetDomAddr (find? : Key md → Option (ConstantInfo md)) (amount c : Nat) (d : Expr md) :
+    Nat → Expr md → Bool
+  | 0, _ => false
+  | fuel + 1, t =>
+    if Inductives.Gate.eqUpToLevels (t.liftLooseBVars amount c) d == some true then true
+    else if Semantics.leanWrapperHead t then
+      match Semantics.consumeLeanOnce find? t with
+      | some a => storedLetDomAddr find? amount c d fuel a
+      | none => false
+    else false
+
+/-- Some consumption of the declared domain `D` (Lean's full one in Source mode; any number of
+layers in the address modes, as `leanDom`), its loose bound variables from `c` on lifted by
+`amount`, is the stored domain `d` (`eqUpToLevels`). `false` when undecided. -/
+def storedLetDomOk (find? : Key md → Option (ConstantInfo md)) (amount c : Nat) (D d : Expr md) :
+    Bool :=
+  match md with
+  | .source =>
+    match Semantics.consumeLeanAll find? D with
+    | some (a, _) => Inductives.Gate.eqUpToLevels (a.liftLooseBVars amount c) d == some true
+    | none => false
+  | .anon | .meta => storedLetDomAddr find? amount c d (Semantics.exprSize D + 1) D
+
+/-- A stored domain where Lean's recursor holds a parameter's or a field's domain: when it or
+the declared domain `D` carries a `let`, it is `D` as Lean consumes it (`storedLetDomOk`). -/
+def storedLetDom (find? : Key md → Option (ConstantInfo md)) (amount c : Nat) (D d : Expr md) :
+    Bool :=
+  if gateHasLet d || gateHasLet D then storedLetDomOk find? amount c D d else true
+
+/-- The field domains of declared constructor `C` (after the block's `nP` parameters). -/
+def declaredFields (p : BlockShape md) (C : Key md) : Option (List (Expr md)) := do
+  let (cv, nF) ← p.allCtors.find? (·.1.name == C)
+  let (_, body) ← cv.type.stripPis p.nP
+  let (ds, _) ← teleDoms nF body
+  pure ds
+
+/-- A stored minor premise's type at prefix slot `s`, for constructor `C` with inductive
+hypotheses `ihs`: its fields' domains are Lean's (`storedLetDom`, lifted past the `s` slots
+before it); its hypotheses and its conclusion carry no `let`. -/
+def storedLetMinor (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md) (s : Nat)
+    (C : Key md) (nIh : Nat) (d : Expr md) : Bool :=
+  match declaredFields p C with
+  | none => false
+  | some Ds =>
+    match teleDoms (Ds.length + nIh) d with
+    | none => false
+    | some (ds, concl) =>
+      (List.range Ds.length).all (fun f =>
+        storedLetDom find? s f (Ds.getD f (.sort .zero)) (ds.getD f (.sort .zero))) &&
+      !((ds.drop Ds.length).any gateHasLet) && !gateHasLet concl
+
+/-- The stored domains of a recursor's prefix (its type's or a rule's): the parameters' are
+Lean's, read off the first former's type; a minor premise's is checked by `storedLetMinor`; a
+motive's carries no `let`. -/
+def storedLetPrefix (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+    (rd : ClassRead md) (ds : List (Expr md)) : Bool :=
+  match p.members.head?.bind (fun ms => ms.cvT.type.stripPis p.nP) with
+  | none => false
+  | some (Ps, _) =>
+    (List.range p.nP).all (fun j =>
+      storedLetDom find? 0 0 ((Ps.getD j (.sort .zero, default)).1) (ds.getD j (.sort .zero))) &&
+    (List.range rd.slots.length).all fun s =>
+      let d := ds.getD (p.nP + s) (.sort .zero)
+      match (rd.slots[s]? : Option (ClassSlot md)) with
+      | some (.minor _ C ihs) => storedLetMinor find? p s C ihs.length d
+      | _ => !gateHasLet d
+
+/-- **Every stored `let` is the declared one**, in a block whose declared terms carry a `let`:
+Lean's recursors keep the `let`s of the declared parameter domains (the first former's) and
+field domains (the constructors'), consumed at the head as Lean consumes them. The stored
+recursor's parameter and field domains, in its type and in its rules (`rulesS`, in the order of
+the class's constructors `ctors`), are those domains when either side carries a `let`; nowhere
+else does a stored `let` occur. `false` when this fails or is undecided. -/
+def checkStoredLets (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+    (rd : ClassRead md) (ctors : List (ConstantVal md × Nat))
+    (ty : Expr md) (rhss : List (Expr md)) : Bool :=
+  let rP := p.nP + rd.slots.length
+  (match teleDoms rP ty with
+   | some (ds, rest) => storedLetPrefix find? p rd ds && !gateHasLet rest
+   | none => false) &&
+  (ctors.zip rhss).all fun ((cv, nF), rhs) =>
+    match teleDoms (rP + nF) rhs, declaredFields p cv.name with
+    | some (ds, body), some Ds =>
+      Ds.length == nF &&
+      storedLetPrefix find? p rd (ds.take rP) &&
+      (List.range nF).all (fun f =>
+        storedLetDom find? rd.slots.length f (Ds.getD f (.sort .zero))
+          (ds.getD (rP + f) (.sort .zero))) &&
+      !gateHasLet body
+    | _, _ => false
+
 /-- **The walk's shape of recursor `i`** (`LeanRecShape`), whose class major is `M`: the block's
 parameter count; per prefix slot, a motive or a minor premise with its inductive hypotheses
 (the pre-pass's reading `rd`); per rule, in `M`'s constructor order, the slot of the minor
@@ -174,20 +289,27 @@ def storedRecShape (p : BlockShape md) (rd : ClassRead md) (i : Nat) (M : Target
     pure (s, nF)
   pure ({ nP := p.nP, slots, rules } : Semantics.LeanRecShape)
 
+/-- **An auxiliary recursor's nested reading**, constants unchecked: `nestedRuleSyn` of the type
+`ty` at recursor `i`'s major index and rule prefix, the major's parameter count `nPc` and level
+parameters `lps`. The installed rules of an auxiliary recursor fire as its type reads
+(`auxRuleFireR`); two types reading alike here read alike under every constant test. -/
+def auxMajorRead (p : BlockShape md) (i nPc : Nat) (lps : List LevelParam) (ty : Expr md) :
+    Option (List Level × List (Expr md)) :=
+  Expr.nestedRuleSyn (fun _ => true) lps ty (p.majorIdxAt i) (p.rulePrefixAt i) nPc
+
 /-- **One stored recursor against the generated one**: `stored` is recursor `i` as the block
-carries it, `gen` the generated recursor at the same position with its class major `M`. The
-name, the level parameters, the rule count and every rule's field count must be the generated
-ones.
-* At a member major: `leanRecEq`, the stored recursor up to Lean's annotation consumption. The
-  result is the generated entry with the built type and right-hand sides (the stored terms with
-  the generated binders' zero-ness data).
-* At an outside major (an auxiliary recursor of a nested block): the stored recursor must equal
-  the generated one up to equivalent levels, binder data not compared (`eqUpToLevels`); the
-  result is the generated entry. A difference declines when the generated recursor mentions a
-  wrapper constant, since Lean's auxiliary recursors consume wrappers at the nesting
-  inductive's instantiated fields, and is refused otherwise. -/
+carries it, `gen` the generated recursor at the same position with its class major `M`, `lets`
+whether the block's declared terms carry a `let`. The name, the level parameters, the rule
+count and every rule's field count must be the generated ones; then `leanRecEq`, the stored
+recursor up to Lean's annotation consumption, at a member major and at an outside major alike
+(the minor premises are shared by every recursor of the block, and Lean builds all of them from
+the same consumed locals). At an outside major the built type must read as the generated one at
+the major premise (`auxMajorRead`), so the installed rules fire as the generated ones. With `lets`, stored `let`s are compared by their ζ-reducts, and each
+must be the declared one (`checkStoredLets`). The result is the generated entry with the built
+type and right-hand sides (the stored terms, let-free, with the generated binders' zero-ness
+data). -/
 def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
-    (rd : ClassRead md) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
+    (rd : ClassRead md) (lets : Bool) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen : ConstantVal md × TargetMajor md × List (Expr md)) :
     m (ConstantVal md × TargetMajor md × List (Expr md)) := do
   let (cvS, _, _, rulesS) := stored
@@ -200,53 +322,50 @@ def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape
     throw (.invalid "recursor: the stored recursor's rule count or a rule's field count is not \
       the generated one")
   let dRhss := rulesS.map (·.rhs)
-  match M.member with
-  | none =>
-    match Inductives.Gate.optAnd (Inductives.Gate.eqUpToLevels cvS.type cvG.type)
-        (Inductives.Gate.eqListUpToLevels dRhss rhssG) with
-    | some true => pure gen
-    | some false =>
-      if Semantics.hasPinnedWrapper cvG.type || rhssG.any Semantics.hasPinnedWrapper then
-        throw (.notImplemented "recursor: a stored auxiliary recursor differs from the generated \
-          one, which carries a type annotation Lean may consume")
-      else throw (.invalid "recursor: a stored auxiliary recursor is not the generated one")
-    | none => throw (.notImplemented "recursor: level comparison undecided while comparing an \
-        auxiliary recursor")
-  | some _ =>
-    let some sh := storedRecShape p rd i M
-      | throw (.notImplemented "recursor: a rule's constructor has no minor premise")
-    match Semantics.leanRecEq find? cvG.levelParams sh cvG.type rhssG cvS.type dRhss with
-    | .ok (ty, rhss) => pure ({ cvG with type := ty }, M, rhss)
-    | .error .differ => throw (.invalid "recursor: the stored recursor is not Lean's for the \
-        generated one")
-    | .error .undecided => throw (.notImplemented "recursor: comparison of the stored recursor \
-        undecided (a level comparison, a level parameter, or the budget)")
-    | .error .shape => throw (.notImplemented "recursor: a type-annotation wrapper Lean consumes \
-        is not stored as the identity")
+  let some sh := storedRecShape p rd i M
+    | throw (.notImplemented "recursor: a rule's constructor has no minor premise")
+  match Semantics.leanRecEq find? cvG.levelParams { sh with lets } cvG.type rhssG cvS.type dRhss with
+  | .ok (ty, rhss) =>
+    if M.member.isNone then
+      unless auxMajorRead p i M.nPc cvG.levelParams ty ==
+          auxMajorRead p i M.nPc cvG.levelParams cvG.type do
+        throw (.notImplemented "recursor: an auxiliary recursor's major premise is not read as \
+          the generated one's")
+    if lets then
+      unless M.member.isSome && checkStoredLets find? p rd M.ctors cvS.type dRhss do
+        throw (.notImplemented "recursor: a stored `let` is not shown to be the declared one")
+    pure ({ cvG with type := ty }, M, rhss)
+  | .error .differ => throw (.invalid "recursor: the stored recursor is not Lean's for the \
+      generated one")
+  | .error .undecided => throw (.notImplemented "recursor: comparison of the stored recursor \
+      undecided (a level comparison, a level parameter, or the budget)")
+  | .error .shape => throw (.notImplemented "recursor: a type-annotation wrapper Lean consumes \
+      is not stored as the identity")
 
 /-- `checkStoredRec` at every position, from position `i`. -/
 def checkStoredRecsFrom (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
-    (rd : ClassRead md) : Nat → List (ConstantVal md × Nat × Nat × List (RecRule md)) →
+    (rd : ClassRead md) (lets : Bool) : Nat → List (ConstantVal md × Nat × Nat × List (RecRule md)) →
       List ((ConstantVal md) × (TargetMajor md) × List (Expr md)) →
       m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md)))
   | _, [], [] => pure []
   | i, s :: ss, g :: gs => do
-    let x ← checkStoredRec find? p rd i s g
-    let xs ← checkStoredRecsFrom find? p rd (i + 1) ss gs
+    let x ← checkStoredRec find? p rd lets i s g
+    let xs ← checkStoredRecsFrom find? p rd lets (i + 1) ss gs
     pure (x :: xs)
   | _, _, _ => throw (.invalid "recursor: the block does not carry the generated number of \
       recursors")
 
 /-- **The stored recursors, checked against the generated family `out`**, position by position
 (`checkStoredRec`): `blockSplit block`'s recursors, at the walk's environment lookup `find?`, the
-block's shape `p` and the pre-pass's reading `rd`.  Returns the family the install conses. -/
+block's shape `p` and the pre-pass's reading `rd`, with the block's `let` scan (`blockHasLet`)
+made once.  Returns the family the install conses. -/
 def checkStoredRecs (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
     (rd : ClassRead md) (block : List (ConstantInfo md))
     (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) :
     m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) := do
   let some (_, _, rs) := blockSplit block
     | throw (.invalid "recursor: the block does not split")
-  checkStoredRecsFrom find? p rd 0 rs out
+  checkStoredRecsFrom find? p rd (blockHasLet p) 0 rs out
 
 /-- **The checked family consed, at its majors**: each
 recursor with its rules at ITS major (`tgtStoredRules`: the major's
