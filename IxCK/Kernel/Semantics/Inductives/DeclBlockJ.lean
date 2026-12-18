@@ -236,6 +236,12 @@ theorem declBlockRunJ_of_checkBlock {ops : CheckerOps md (CheckM md)} {J : Judge
     hp ▸ hCtors, hp ▸ hctx, hp ▸ hcls, hp ▸ hK, hst, rfl, hp ▸ hsorts, hp ▸ hRec, hp ▸ hSt,
     hp ▸ hFire, hp ▸ hTbl, hp ▸ hmf⟩
 
+/-- **The uniform installer's route** for an inductive declaration: the block's recognised
+record and the installer's run over it at a package. -/
+def BlockRouteJ (J : Judgements md) (env : Env md) (block : List (ConstantInfo md)) (nP : Nat)
+    (env₂ : Env md) : Prop :=
+  ∃ p₀, Ix.Kernel.blockParts? nP block = some p₀ ∧ DeclBlockRunJ J env block p₀ env₂
+
 /-- **The kernel's run of the executed entry**, as the record over its run package. -/
 theorem declBlockRunJ_runJ {μ : CheckMode} {F : Nat} {recs? : Option (Ix.Kernel.BlockRecords md)}
     {env env₂ : Env md} {block : List (ConstantInfo md)} {p₀ : BlockParts md}

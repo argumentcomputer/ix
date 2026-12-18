@@ -134,33 +134,46 @@ def classReadSlotsFO (trie : FinalTrie md) (names : List (Key md)) (nP np : Nat)
     | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
     | .proj _ _ _ => none
 
-/-- First-order `(List.range' s n).filter fun s => slots[s]? is a motive`. -/
+/-- Is the prefix slot `s` a motive? -/
+def classIsMotiveAtFO (slots : List (ClassSlot md)) (s : Nat) : Bool :=
+  match slots[s]? with
+  | some (.motive _) => true
+  | some (.minor _ _ _) => false
+  | none => false
+
+/-- First-order `(List.range' s n).filter (classIsMotiveAtFO slots)`. -/
 def classMotivePosFO (slots : List (ClassSlot md)) : Nat → Nat → List Nat
   | _, 0 => []
   | s, n + 1 =>
-    match slots[s]? with
-    | some (.motive _) => s :: classMotivePosFO slots (s + 1) n
-    | some (.minor _ _ _) => classMotivePosFO slots (s + 1) n
-    | none => classMotivePosFO slots (s + 1) n
+    if classIsMotiveAtFO slots s then s :: classMotivePosFO slots (s + 1) n
+    else classMotivePosFO slots (s + 1) n
 
-/-- First-order `recs.mapM` of the pre-pass's per-recursor class reading. -/
+/-- The class a recursor's conclusion `motive_c ı⃗ t` eliminates, per the pre-pass. -/
+def classRecClsOfFO (nP : Nat) (motPos : List Nat) (rc : RecShape md) : Option Nat :=
+  match openPisAtFvarsFO (rc.mI + 1) rc.cvR.type 0 with
+  | none => none
+  | some q =>
+    match q.2.getAppFn with
+    | .fvar p _ => classOfMotiveVarFO nP motPos p
+    | .bvar _ => none | .sort _ => none | .const _ _ => none | .app _ _ => none
+    | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
+    | .proj _ _ _ => none
+
+/-- First-order `recs.mapM (classRecClsOfFO nP motPos)`. -/
 def classRecClsFO (nP : Nat) (motPos : List Nat) : List (RecShape md) → Option (List Nat)
   | [] => some []
   | rc :: rest =>
-    match openPisAtFvarsFO (rc.mI + 1) rc.cvR.type 0 with
+    match classRecClsOfFO nP motPos rc with
     | none => none
-    | some q =>
-      match q.2.getAppFn with
-      | .fvar p _ =>
-        match classOfMotiveVarFO nP motPos p with
-        | none => none
-        | some c =>
-          match classRecClsFO nP motPos rest with
-          | none => none
-          | some cs => some (c :: cs)
-      | .bvar _ => none | .sort _ => none | .const _ _ => none | .app _ _ => none
-      | .lam _ _ _ => none | .forallE _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
-      | .proj _ _ _ => none
+    | some c =>
+      match classRecClsFO nP motPos rest with
+      | none => none
+      | some cs => some (c :: cs)
+
+/-- The pre-pass's reading from its slots and its per-recursor classes. -/
+def classReadMkFO (slots : List (ClassSlot md)) : Option (List Nat) → Option (ClassRead md)
+  | none => none
+  | some recCls => some ⟨slots, recCls⟩
 
 /-- First-order `classRead p.nP (classNPcOf p fe) p.recs`, `fe` indexed by `trie`. -/
 def classReadFO (trie : FinalTrie md) (names : List (Key md)) (nP : Nat)
@@ -174,10 +187,7 @@ def classReadFO (trie : FinalTrie md) (names : List (Key md)) (nP : Nat)
       match classReadSlotsFO trie names nP nP (rc0.rP - nP) [] nP q.2 with
       | none => none
       | some slots =>
-        let motPos := classMotivePosFO slots 0 slots.length
-        match classRecClsFO nP motPos recs with
-        | none => none
-        | some recCls => some ⟨slots, recCls⟩
+        classReadMkFO slots (classRecClsFO nP (classMotivePosFO slots 0 slots.length) recs)
 
 /-! ## The class keys -/
 
