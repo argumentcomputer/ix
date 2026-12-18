@@ -34,7 +34,7 @@ generated one `gen = (cvG, M, rhssG)` agree in name and level parameters, and th
 returned is the generated one at an outside major (after `eqUpToLevels` accepted the stored
 one), or, at a member major, the generated `ConstantVal` with the type and right-hand sides
 `leanRecEq` built. -/
-def StoredRecAccepted (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+@[expose] def StoredRecAccepted (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
     (rd : ClassRead md) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen x : ConstantVal md × TargetMajor md × List (Expr md)) : Prop :=
   stored.1.name = gen.1.name ∧ stored.1.levelParams = gen.1.levelParams ∧
