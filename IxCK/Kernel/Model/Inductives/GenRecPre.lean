@@ -24,7 +24,7 @@ components (`blockRulePdomsAV`, `tgtFdomsAV`, `tgtEsAV`, `genIhsAV`,
 * `hEq` — the equations are truth values (by their shape,
   `iotaEqAV_univZero`) and graded at every typed tuple (a row);
 * `hCand` — the candidate, through the graph producer over a step
-  premise (`graphRecPre_coreR`, `ClassRecKit.lean`) at the OLD class data
+  premise (`graphRecPre_coreR`, `ClassRecKit.lean`) at the target class data
   (`tgtClsIs`/`tgtClsCr`/`tgtClsInj`/`tgtClsU`/`tgtClsNIdx`/`tgtClsTup`/
   `tgtClsFit`, `TargetClasses.lean`), the generated calls (`genCallT`) and
   the class induction in the interface form `GenClassInd`.
@@ -127,7 +127,7 @@ end Eqs
 
 /-! ## 3. The candidate, from the rows
 
-`graphRecPre_coreR` at the old class data, the generated calls and the
+`graphRecPre_coreR` at the target class data, the generated calls and the
 graph's `ih` values `genIhvT`.  The type half of the producer
 (`hTyP`), the family's one elimination level (`hbits`) and the prefix
 lengths (`hpl`) are the stage record's; every other row is a premise,
@@ -142,7 +142,7 @@ variable {F : Nat} {envC : (Env md)} {pp : (BlockParts md)} {cvTas : List (Const
 
 set_option maxHeartbeats 4000000 in
 /-- **The candidate of the generated family** — `BlockRecPre.hCand` at the
-generated components, from the producer's rows at the old class data. -/
+generated components, from the producer's rows at the target class data. -/
 theorem genRecPre_hCand (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
     (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
     (ψ : LevelParam → Nat) (ρ : Nat → V)
@@ -592,7 +592,7 @@ end Generic
 
 /-! ## 4. The rows, from the class facts
 
-The producer's rows at the old class data follow from four facts about
+The producer's rows at the target class data follow from four facts about
 the classes and the stored types (stated at one level assignment and
 base frame):
 
@@ -1241,8 +1241,8 @@ theorem genRow_hstep (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
 end RowsIh
 
 set_option maxHeartbeats 4000000 in
-/-- **`hEq`'s grading half at the generated components** (the old
-`tgtRecEqs_hEqAny`'s argument): the frame from its grading (`hframe`,
+/-- **`hEq`'s grading half at the generated components**: the frame
+from its grading (`hframe`,
 the declared field domains bounded, `hfdB`), the left-hand side an
 application chain along the recursor's stored type (the rule's spine
 fits it, `genRow_hrule`, its arguments graded, `hargs`), the right-hand

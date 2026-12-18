@@ -18,7 +18,7 @@ public section
 /-!
 # The class induction at the GENERATED calls
 
-`genClassInd` — `GenClassInd` (`GenRecAssembly.lean`) over the old node
+`genClassInd` — `GenClassInd` (`GenRecAssembly.lean`) over the node
 route: the node presentation over the positivity derivation's node list
 (`TgtNodePres`, generic over the call relation), its calls re-proved for
 the generated calls (`genCallT`).

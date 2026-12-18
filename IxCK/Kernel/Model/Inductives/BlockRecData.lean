@@ -28,7 +28,7 @@ Two things live here, entangled through the equation list `eqs`:
   two obligations about the family's inputs: the `K` recursor types,
   and every ι equation AT THE CHAIN FRAME (under the `K` Σ'
   binders).  The equations' half is then discharged, once, at the
-  shape the design uses — `iotaEqAV`.
+  shape `iotaEqAV`.
 
 * **A** — `BlockRuleDataAt` (`Model/Inductives/BlockRecLaw.lean`)
   at a stored rule, narrowed to the seam's one-environment form
@@ -249,7 +249,7 @@ theorem annotValid_blockRecAV {s K : Nat} {RecTy : Nat → AnnotTerm} {eqs : Lis
   rw [AnnotValid_app, AnnotValid_app]
   exact ⟨⟨trivial, hchain⟩, trivial⟩
 
-/-! ## C.6 The two obligations, DISCHARGED at the design's equation
+/-! ## C.6 The two obligations, DISCHARGED at `iotaEqsAV`
 
 C-1 and C-5 each reduce to the same pair of facts about the family's
 inputs — the `K` recursor types, and every ι equation AT THE CHAIN
@@ -859,7 +859,7 @@ to this. -/
       ((pdoms0 c).length + (fdoms0 c j).length + (ihs c j).length))
 
 omit [SetTheory V] in
-/-- **`heqB` at the design's equation list** — every base-frame
+/-- **`heqB` at `blockIotaEqsAV`** — every base-frame
 component bounded at its own depth. -/
 theorem bvarsBelow_blockIotaEqsAV {K : Nat} {nCt : Nat → Nat}
     {pdoms0 : Nat → List AnnotTerm} {fdoms0 es0 ihs : Nat → Nat → List AnnotTerm}
@@ -893,7 +893,7 @@ theorem bvarsBelow_blockIotaEqsAV {K : Nat} {nCt : Nat → Nat}
     exact Term.bvarsBelow.mono (by omega) (hih c hc j hj v hv)
   · exact bvarsBelow_liftN_add (hRb c hc j hj) (by omega) _
 
-/-- **`heqV` at the design's equation list** — the base-frame twin of
+/-- **`heqV` at `blockIotaEqsAV`** — the base-frame twin of
 `BlockRecPre.hEq`'s grading. -/
 theorem annotValid_blockIotaEqsAV {K : Nat} {nCt : Nat → Nat}
     {pdoms0 : Nat → List AnnotTerm} {fdoms0 es0 ihs : Nat → Nat → List AnnotTerm}
@@ -1617,7 +1617,7 @@ end StoredRule
 
 The guarded call's `hcallee` is the one premise no amount of
 substitution algebra produces: a guarded call's head is the CONSTANT
-`rec_{c'}`, while the design's ih tower reads its head off the chain
+`rec_{c'}`, while the ih tower (`BlockRecTower.lean`) reads its head off the chain
 frame, and what ties the two is the LEAF's value.  Its three conjuncts
 are
 

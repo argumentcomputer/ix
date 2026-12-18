@@ -352,12 +352,12 @@ syntactically, every rule the generated one, stored as generated.
 * `hg`: the generator's inputs scoped (`ClassGenScoped`: canonical
   parameters, class parameters over the block's, closed former types,
   constructor telescopes over the parameters, minors after their
-  motives, the stored prefix the generator's own) — what the ported
+  motives, the stored prefix the generator's own) — what the
   generator lemmas take throughout (`classGenRecTy_spec`, the prefix's
   motive entry), a fact of the run's earlier binds (`genScoped_of_run`);
 the stage record's `.proj`-freedom of every stored term
-(`ConstChecked.noProj`, `RuleOutOk.hnoProj`), which annotation used to
-supply, is the stored term's own full inference
+(`ConstChecked.noProj`, `RuleOutOk.hnoProj`) is the stored term's own
+full inference
 (`inferTypeCore_noProjAt`: a successful inference names only occupied
 slots). -/
 theorem recStage_of_gen (hμ : μ.verifiedChecks = true)

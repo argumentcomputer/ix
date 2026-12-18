@@ -258,7 +258,7 @@ theorem contNew_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w : N
   obtain ⟨dsa, hdsa, -⟩ := DenoteMetaSpine.unlift (m := mp.base2) (φ := φ) hhid
     (fun x hx => (hdsw x hx).1) hsp₁
   -- the relation at the key's depth
-  have hR₀ := hR.drop (Nat.le_refl _) hhid
+  have hR₀ := hR.drop hhid
   have hΔ : (Δa.drop (dep - ctx.hiAt prog.length)).length = ctx.hiAt prog.length := by
     rw [List.length_drop, hC.1]; omega
   have hCds : ∀ x ∈ ds, CtxOkP mp.base2 φ (ctx.hiAt prog.length)
@@ -322,8 +322,8 @@ theorem keyAcc_of_frameD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w
 /-! ## THE INDUCTION -/
 
 set_option maxHeartbeats 800000 in
-/-- **THE DERIVATION IS ACCESSIBLE** (charter items 2–4): every judgment of a positivity derivation reads
-accessibly in the holes, at every level (task #327), by induction on the
+/-- **THE DERIVATION IS ACCESSIBLE**: every judgment of a positivity derivation reads
+accessibly in the holes, at every level, by induction on the
 derivation (see the module docstring). -/
 theorem posD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop} :

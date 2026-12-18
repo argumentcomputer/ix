@@ -7,7 +7,7 @@ public import IxCK.Kernel.Semantics.Tower.BlockRecTower
 public section
 
 /-!
-# The graph route at the GENERATED recursor family (G1)
+# The graph route at the GENERATED recursor family
 
 The generated recursor stage (`Kernel/Inductives/GenRec.lean`) GENERATES
 the recursor family: per recursor `c` a type
@@ -40,7 +40,7 @@ most rows hold BY CONSTRUCTION — this file chooses the classes so:
 
 What is left as premises is what no construction gives:
 * the CONSTRUCTOR's typing at the class (`hctorTy`: the rule's own
-  spine fits the recursor type — the class side's T3′) and its
+  spine fits the recursor type) and its
   parameter-blind reading (`hmk`: the model's constructor value);
 * the rows' independence of the chain frame (`hchI`: the prefix and
   field domains, index expressions and fired spine name no recursor —
@@ -72,7 +72,7 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 /-! ## 0. The graph producer over a STEP premise
 
 `graphRecPre_core` (`BlockRecGraph.lean`) types the kit's step through
-`BlockRuleCerts` — the per-part typing run of the OLD rule stage, which
+`BlockRuleCerts` — a per-part typing run of the rule, which
 the generated stage does not run (it infers the generated rule WHOLE,
 `classRuleOk`).  At the generated family
 the step's typing is the minor premise's own type (a minor applied to

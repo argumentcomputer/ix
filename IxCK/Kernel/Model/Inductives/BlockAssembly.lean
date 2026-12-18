@@ -905,7 +905,7 @@ theorem blockRealPass (mp : EnvModelM V μ env) {F : Nat} {p₀ : BlockParts md}
     (hZparams : ∀ ψ₁ ψ₂ : LevelParam → Nat, (∀ n ∈ q.lps, ψ₁ n = ψ₂ n) →
       (∀ c, uOf c ψ₁ = uOf c ψ₂) ∧ Chs ψ₁ = Chs ψ₂)
     -- the block operator's premise bundle, at every MEMBER's frame
-    -- (D-M41: off the block a position has no parameter telescope, so
+    -- (off the block a position has no parameter telescope, so
     -- its `Sat` says nothing and the bundle is not a fact there)
     (hIdxAll : ∀ (j : Nat), j < q.k → ∀ (ψ : LevelParam → Nat) (ρp : Nat → V),
       Sat V (((ppsOf j ψ).take q.nP).map (·.2.2)).reverse ρp →

@@ -27,7 +27,7 @@ stored recursors eliminate, for the stage's assembly (`genRecStage`,
   core record, an outside class's by the carrier's coverage,
   `tgtOutCls_ofR`);
 * `genOutCls` — the outside classes' recorded blocks, canonically selected
-  (`tgtOutCls_selR`), the data both B-lanes take.
+  (`tgtOutCls_selR`).
 -/
 
 namespace Ix.Kernel

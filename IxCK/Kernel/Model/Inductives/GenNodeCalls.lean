@@ -918,7 +918,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
       (tgtMajor out r).ds.length = o.key.ds.length := by
     intro o ho hMo' hind
     obtain ⟨sI, -, hct, hdsLen, hinst⟩ := hOutR hMo'
-    have hlenP := genOutParamsLen hcov (hcls r hcal hMo') hinst hct hdsLen ψ
+    have hlenP := genOutParamsLen hcov (hcls r hcal hMo') hct hdsLen ψ
     rw [hsel r hcal hMo'] at hlenP
     obtain ⟨D, hD, h1, h2⟩ := posNodeOk_blk H.hcov (H.hok o ho) _ hind
     rw [lfpSel_eq_of_mem H.hcovC dR.toLfp (H.hsub D hD) h1 h2] at hlenP
@@ -1270,7 +1270,7 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     rw [hmapK] at hyA
     -- the container's clause
     obtain ⟨sI', -, hct', hdsLen', hinst'⟩ := hOutR hMo'
-    have hlenP := genOutParamsLen hcov hTO' hinst' hct' hdsLen' ψ
+    have hlenP := genOutParamsLen hcov hTO' hct' hdsLen' ψ
     have hψc : tgtClsψ cvc out ψ r
         = Level.substFn ψ (cvc r).levelParams (tgtMajor out r).lvls := by
       simp [tgtClsψ, hMo']

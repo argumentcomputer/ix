@@ -5,7 +5,7 @@ public import IxCK.Kernel.Model.Inductives.ClassRecKit
 public section
 
 /-!
-# The step's typing at the generated family (`hstep`, G1-syn)
+# The step's typing at the generated family (`hstep`)
 
 The graph route's producer at the generated family (`graphRecPre_gen`,
 `ClassRecKit.lean`) asks for the STEP's typing, `hstep`: the rule's

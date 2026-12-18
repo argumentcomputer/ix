@@ -10,9 +10,9 @@ public section
 
 The recursor model at a nested block (`graphRecPre_core`,
 `BlockRecGraph.lean`) is over the recursor's CLASSES: a member of the
-block, or a container at an instantiation (an outside major).  Charter
-item 5: "the model uses nothing from an inductive but its lfp clause" —
-so every class is presented by ONE recorded clause (`LfpClause`,
+block, or a container at an instantiation (an outside major).  The
+model uses nothing from an inductive but its lfp clause, so every class
+is presented by ONE recorded clause (`LfpClause`,
 `Model/Annot/BlockLfp.lean`) at a level assignment and a parameter
 frame, and this module turns clauses into the set-level kit
 `NestKit` (`SetModel/NestRec.lean`) whose induction the recursor's

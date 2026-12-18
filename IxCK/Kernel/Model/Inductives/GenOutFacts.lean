@@ -46,9 +46,7 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 /-- **An outside class's clause has the class's parameter count.** -/
 theorem genOutParamsLen {envC : (Env md)} {mpC : EnvModelL V μ envC} (hcov : LfpCover mpC [])
     {M : (TargetMajor md)} {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)}
-    (hcl : TgtOutCls mpC M D mm cvI) {sI : Level}
-    (_hinst : Ix.Kernel.targetOutsideInst (m := Ix.Kernel.CheckM md) (mkFEnv envC) M.ind M.lvls M.ds
-      = .ok (M.nIdx, sI))
+    (hcl : TgtOutCls mpC M D mm cvI)
     (hct : Ix.Kernel.targetCtorsOf (mkFEnv envC) M.ind = some (M.nPc, M.ctors))
     (hdsLen : M.ds.length = M.nPc) (ψ : LevelParam → Nat) :
     (D.params (Level.substFn ψ cvI.levelParams M.lvls)).length = M.ds.length := by

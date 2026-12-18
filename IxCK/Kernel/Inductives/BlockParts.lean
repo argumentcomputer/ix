@@ -103,7 +103,7 @@ members, the recursors, the SHARED parameter count, elimination level
 parameter and result sort (official requires the parameters to agree
 definitionally and the result sorts to be equivalent —
 `check_inductive_types`, and one elimination level for all the
-recursors, which is D-d). -/
+recursors). -/
 structure BlockShape (md : Mode) where
   /-- the members in block order -/
   members : List (MemberShape md)
@@ -171,9 +171,9 @@ RECORD's (`RecShape.mI`). -/
 def majorIdxAt (p : BlockShape md) (r : Nat) : Nat :=
   (p.recs.getD r default).mI
 
-/-- The record completed with the former stage's result sort (task
-#195 at k members: the sort is read off member 0's checked telescope,
-the other members' being `Level.isEquiv` to it). -/
+/-- The record completed with the former stage's result sort (at k
+members the sort is read off member 0's checked telescope, the other
+members' being `Level.isEquiv` to it). -/
 def withSort (p : BlockShape md) (s : Level) : BlockShape md :=
   { p with resSort := s, isProp := Level.isEquiv s .zero == some true }
 
@@ -419,8 +419,8 @@ def blockRecNamesUnreserved (p : BlockShape md) : Bool :=
   p.recs.all fun rc => reservedRecName rc.cvR.name == false
 
 /-- **The members' index counts**, one `blockCounts?` per member off
-the member's OWN former telescope — and, at a def-headed former (task
-#195) where there is no telescope to read, off the argument sums of a
+the member's OWN former telescope — and, at a def-headed former where
+there is no telescope to read, off the argument sums of a
 recursor whose MAJOR names that member. -/
 def blockMemberCounts? (nPd k nC : Nat) (names : List (Key md))
     (rs : List ((ConstantVal md) × Nat × Nat × List (RecRule md))) :

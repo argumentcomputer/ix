@@ -19,7 +19,7 @@ public import IxCK.Kernel.Model.Annot.BitInst
 public section
 
 /-!
-# The minor premise's own typing, from the generator (`hminor`, G1-syn)
+# The minor premise's own typing, from the generator (`hminor`)
 
 `genHstep` (`ClassGenStep.lean`) proves the step's typing at the
 generated family from the MINOR PREMISE's typing, stated semantically
@@ -29,8 +29,7 @@ domains and to `ih` values of the `ih` binders' types
 statement is DERIVED from the generator, and so are the rule frame's
 components themselves — the field domains, the `ih` data, the
 conclusion's index spine and constructor term — as the pieces of the
-minor premise's domain in the generated type's reading (finding 3 of
-CLASSCHECK / G1-SYN).
+minor premise's domain in the generated type's reading.
 
 The minor sits in the shared prefix at position `mp = nP + s`, so its
 domain is read at depth `mp`; the rule frame is at depth `rP` (the whole

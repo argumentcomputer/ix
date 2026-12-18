@@ -694,7 +694,7 @@ theorem blockCtorNames_out {p₁ : (BlockShape md)}
     (hnd : (p₁.allCtors.map (·.1.name)).Nodup)
     {m : Nat} {msm : (MemberShape md)} (hm : p₁.members[m]? = some msm)
     {n : Key md} (hn : n ∈ msm.ctors.map (·.1.name))
-    (T'' : Key md) (_hT : T'' ∈ p₁.memberNames) (hne : T'' ≠ msm.cvT.name) :
+    (T'' : Key md) (hne : T'' ≠ msm.cvT.name) :
     n ∉ p₁.ctorNamesAt T'' := by
   intro hmem
   obtain ⟨ms, hms, hmsn, c, hc, hcn⟩ := BlockShape.ctorNamesAt_mem hmem

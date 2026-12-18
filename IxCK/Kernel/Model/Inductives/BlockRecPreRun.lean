@@ -203,7 +203,7 @@ end ClassData
 
 /-! ## 4. `OneElimLevel` from the check
 
-D-d — one elimination level per family — follows from the
+One elimination level per family follows from the
 elimination-level PIN (`checkBlockRecElimPin`: every conclusion sort is
 equivalent to the generated `structElimLevel p.elim p.large`), and
 `blockRecElimPin_run` (§38.1) turns it into equalities of
@@ -213,7 +213,7 @@ of every class's binder data, and that is the same bit once each
 class's binder numerals follow its own conclusion's sort — the
 reading's fact, taken here as `hbits`. -/
 
-/-- **D-d, in the shape the candidate consumes**: at the family's
+/-- **One elimination level, in the shape the candidate consumes**: at the family's
 single level `ℓ` — every recursor's own level evaluates to it (the
 pin, `blockRecElimPin_run`) — every binder numeral of every class's
 binder data is zero exactly when `ℓ` is. -/
@@ -1758,8 +1758,7 @@ consumer.
 
 Which currency each half speaks is forced by the CHECK, not chosen
 here: `checkBlockDefEqList` compares at ONE fixed depth (`nP`), which
-is `prefixDoms_spineFit`'s shape — the certified hop was written for a
-stage of exactly this form — while `checkStructDomsAt` compares at
+is `prefixDoms_spineFit`'s shape, while `checkStructDomsAt` compares at
 each binder's own depth, which is `paramFrames`' shape and yields a
 `Sat`-iff.  So the recursor hop is a `SpineFit` transfer and the
 constructor hop a satisfaction transfer, and `spineFit_iff_sat` is the
@@ -1800,7 +1799,7 @@ it, and STORES that `u` as `cvRus`' third component, which is exactly
 `blockRecElimLevel_run`'s `uOf c`.  So the family's elimination level
 IS the level of the sort the check inferred for the conclusion, and
 the `blockLargeElimAllowed` guard plays no part: `ensureSort` alone
-plus D-d's agreement gives it.
+plus the one-elimination-level agreement gives it.
 
 The model step is `SortSemAt` (`Model/Tiers.lean`), the same claim
 `checkConstantVal_reads` uses one level up — at the recursor's OWN

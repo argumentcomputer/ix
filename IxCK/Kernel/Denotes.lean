@@ -58,7 +58,10 @@ The two clauses that carry the type theory:
   is the set of truth values), or, at a `λ`, its values are the proof
   point — so a term whose annotation is wrong has no denotation, and
   `Model.mem` below, by demanding one for every stored type, certifies
-  every such annotation the checker stored.  The bodies are read on
+  every such annotation in a stored type (`defn_value` does the same for
+  a stored definition's value).  A theorem's value is stored as the input
+  spelled it, unannotated, and nothing reads it (`checkThmVal`), so its
+  binder data are not certified.  The bodies are read on
   the domain only: `piR`/`lamR` look at nothing else.
 * **Projections read a pair chain.**  A structure value is a
   right-nested pair chain; `field i p` is its `i`-th component

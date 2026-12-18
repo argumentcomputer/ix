@@ -22,7 +22,7 @@ public section
 /-!
 # The positivity derivation is monotone in the holes
 
-Charter items 2–4: the operator's monotonicity
+The operator's monotonicity
 is proved by INDUCTION ON THE DERIVATION `PosD`
 (`Verify/Inductives/PosDeriv.lean`), never on the run.  The run is read
 once, by `nestPos_deriv`.
@@ -672,7 +672,7 @@ theorem contHit_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {ctx :
 
 /-! ## THE INDUCTION -/
 
-/-- **THE DERIVATION IS MONOTONE** (charter items 2–4): every judgment of
+/-- **THE DERIVATION IS MONOTONE**: every judgment of
 a positivity derivation reads monotonically in the holes, by induction
 on the derivation (see the module docstring). -/
 theorem posD_mono {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)

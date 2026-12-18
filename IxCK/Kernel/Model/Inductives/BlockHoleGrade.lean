@@ -16,7 +16,7 @@ public section
 /-!
 # The fields with holes are GRADED at the hole frame
 
-Charter item 2: the block's operator is the interpretation of its
+The block's operator is the interpretation of its
 constructors' fields with holes.  For that operator to be a term the
 members' formers can be built over (`LfpDatum.holeChains`, the leaf
 `blockTyG` at them), the fields with holes must be graded at the

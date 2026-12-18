@@ -326,7 +326,7 @@ and constructor `j`, the class's constructor `cA`, the generator's
 constructor `x` (`genCtorAt`), its run (`ClassCtorRun`), the declared
 type at the class (`tgtCrest`) is `x.tyD`, and it opens at the rule
 prefix to the rule's field openers (the rule was generated). -/
-theorem genRun_frame (_hμ : μ.verifiedChecks = true)
+theorem genRun_frame
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g)
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c) :
@@ -394,14 +394,14 @@ theorem genRun_frame (_hμ : μ.verifiedChecks = true)
 
 /-- **`GenPreHyps.nF`**: the generator's constructor has the declared
 field count. -/
-theorem genRun_nF (hμ : μ.verifiedChecks = true)
+theorem genRun_nF
     (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (acval : Key md → (LevelParam → Nat) → AnnotTerm)
     (ψ : LevelParam → Nat) :
     ∀ c, c < (tgtRs out).length → ∀ j, j < blockRecNCt (tgtRs out) c →
       (genCtorAt R.g R.rd c j).nF = (tgtFdomsAV p.toBlockShape out acval envC ψ c j).length := by
   intro c hc j hj
-  obtain ⟨cls, cA, fvs, cb, -, -, -, -, -, hnF, -, -, hop, hfv, -, -, -⟩ := genRun_frame hμ R hg hc hj
+  obtain ⟨cls, cA, fvs, cb, -, -, -, -, -, hnF, -, -, hop, hfv, -, -, -⟩ := genRun_frame R hg hc hj
   rw [hnF, tgtFdomsAV, readOpenedDoms_length_eq, hfv, Ix.Kernel.Verify.openPisAtFvars_length _ hop]
 
 /-- A reading of a scoped term (or the default reading, where the
@@ -443,8 +443,8 @@ theorem genRun_below (hμ : μ.verifiedChecks = true)
           + (tgtFdomsAV p.toBlockShape out mpC.base2.acval envC ψ c j).length) q := by
   intro c hc j hj q hq
   obtain ⟨cls, cA, fvs, cb, -, -, -, -, -, hnF, -, -, hop, -, -, ⟨ws, hws⟩, hxmem⟩ :=
-    genRun_frame hμ R hg hc hj
-  rw [genRun_gpre hμ R hg h mpC ψ c hc |>.symm, ← genRun_nF hμ R hg mpC.base2.acval ψ c hc j hj]
+    genRun_frame R hg hc hj
+  rw [genRun_gpre hμ R hg h mpC ψ c hc |>.symm, ← genRun_nF R hg mpC.base2.acval ψ c hc j hj]
   generalize hx : genCtorAt R.g R.rd c j = x at hnF hop hws hxmem
   have hpl := genRun_pre_length R hg
   obtain ⟨s, -, hsl⟩ := genRun_motive R hc
@@ -518,7 +518,7 @@ theorem genRun_fdomsBelow (hμ : μ.verifiedChecks = true)
         (tgtFdomsAV p.toBlockShape out mpC.base2.acval envC ψ c j) := by
   intro c hc j hj
   obtain ⟨cls, cA, fvs, cb, -, -, -, -, -, -, -, hRP, hop, hfv, -, -, hxmem⟩ :=
-    genRun_frame hμ R hg hc hj
+    genRun_frame R hg hc hj
   rw [← genRun_gpre hμ R hg h mpC ψ c hc, tgtFdomsAV, hRP, hfv]
   obtain ⟨s, -, hsl⟩ := genRun_motive R hc
   have hpl := genRun_pre_length R hg
@@ -915,7 +915,7 @@ theorem genPreHyps_of_run (hμ : μ.verifiedChecks = true)
     subst hd
     exact genRun_lic mpC R h hN hS hcore hnames hcls ψ ρ
   gpre := genRun_gpre hμ R hg h mpC.toEnvModelM ψ
-  nF := genRun_nF hμ R hg mpC.base2.acval ψ
+  nF := genRun_nF R hg mpC.base2.acval ψ
   mot := genRun_mot hμ R hg h mpC.toEnvModelM
   min := genRun_min hμ R hg h mpC.toEnvModelM
   cal := genRun_cal R mpC.base2.acval envC (genBit pp ψ) ψ

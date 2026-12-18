@@ -71,7 +71,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
           (pp.toBlockShape.rulePrefixAt j) rl) :
     BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC.toEnvModelM := by
   have hctx0 := hctx
-  obtain ⟨hPos, henvC, hnames, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hmk, hover,
+  obtain ⟨hPos, henvC, hnames, -, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hmk, hover,
     ⟨R⟩, hheads⟩ := hctx0
   obtain ⟨pk, uOfD, ppsOf, hdRe⟩ := hdR
   -- the environments are well formed; the formers' and constructors' types closed
@@ -266,7 +266,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
   have heqB := genRecHeqB (mpC := mpC.toEnvModelM) hμ R hg h
   have heqV := genRecHeqV hμ R hg h hrowV hihV
   have heqP := genRecHeqP hμ R hg h hsP hrowP
-  have hdataS := genRecHdataS hμ R hg h hndM heqB heqV heqP hpre hfind
+  have hdataS := genRecHdataS hμ R hg h heqB heqV heqP hpre hfind
     (genRulePrefRead hμ mpC.toEnvModelM R hg h) (genRuleFieldRead R hg mpC.base2.acval) hrow3
   unfold BlockRecStagedT
   rw [Ix.Kernel.consBlockRecsT_eq_R]

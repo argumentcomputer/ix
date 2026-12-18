@@ -96,8 +96,8 @@ injections**, at a chosen per-member constructor pick. -/
   inj := fun _ _ _ _ => SetTheory.pt
 
 /-- **The tuple operator and the injections, over the record's own
-derived fields**: the hole operator of the record's fields with holes
-(charter item 2), and the tagged-union injections, the point at a
+derived fields**: the hole operator of the record's fields with holes,
+and the tagged-union injections, the point at a
 `Prop`-valued block. -/
 @[expose] noncomputable def BlockData.withPhi (d : BlockData md V) : BlockData md V :=
   { d with
@@ -112,7 +112,7 @@ derived fields**: the hole operator of the record's fields with holes
     (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)) : BlockData md V :=
   (blockDataPre V q ctorsAs pk uOf ppsOf).withPhi
 
-/-- **A member's former leaf on the HOLE chains** (charter item 2): the block operator at the constructors' fields with
+/-- **A member's former leaf on the HOLE chains**: the block operator at the constructors' fields with
 holes, the operator the datum's `Φ` IS (`BlockData.withPhi`).  It
 reads no field classification and no member: the formers are consed
 with it. -/
@@ -1211,11 +1211,6 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       rfl
     rw [hm', hc'] at h
     exact h
-  have hmemNames : ∀ (m : Nat), m < q.k →
-      (q.members.getD m default).cvT.name ∈ q.memberNames := by
-    intro m hm
-    show _ ∈ q.members.map _
-    exact List.mem_map.mpr ⟨_, getD_mem default hm, rfl⟩
   -- ## the table stage's two freshness facts, at the capability record
   -- and at the guarded members (the run supplies them in the CHECKED
   -- lists' form; the capability reading is this proof's)
@@ -1369,11 +1364,11 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       rw [hnamesEq m hm]
       exact hndM' m hm
     · -- out
-      intro m cvTa hm hcv cA hcA T'' hT'' hne
+      intro m cvTa hm hcv cA hcA T'' _ hne
       have hn : cA.1.name ∈ (q.members.getD m default).ctors.map (·.1.name) := by
         rw [← hnamesEq m hm]
         exact List.mem_map.mpr ⟨cA, hcA, rfl⟩
-      exact Ix.Kernel.blockCtorNames_out hndC (hmembersGetD m hm) hn T'' hT''
+      exact Ix.Kernel.blockCtorNames_out hndC (hmembersGetD m hm) hn T''
         (by rw [hmnameEq m cvTa hm hcv]; exact hne)
     · -- lpsA
       intro m hm cA hcA
@@ -1394,7 +1389,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
         rw [← hnamesEq c hck]
         exact List.mem_map.mpr ⟨cB, List.mem_of_getElem? hj, rfl⟩
       have hout := Ix.Kernel.blockCtorNames_out hndC (hmembersGetD c hck) hnc
-        ((q.members.getD m default).cvT.name) (hmemNames m hm) (hmnameNe c m hck hm hcm)
+        ((q.members.getD m default).cvT.name) (hmnameNe c m hck hm hcm)
       refine hout ?_
       have hmm : cB.1.name ∈ (q.members.getD m default).ctors.map (·.1.name) := by
         rw [← hnamesEq m hm]; exact hmem

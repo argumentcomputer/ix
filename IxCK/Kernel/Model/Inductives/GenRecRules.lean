@@ -2072,7 +2072,6 @@ theorem genRecHdataS (hμ : μ.verifiedChecks = true)
       ctorsAs out)
     (hg : ClassGenScoped R.g)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
-    (_hndM : pp.toBlockShape.memberNames.Nodup)
     {s : (LevelParam → Nat) → Nat}
     (heqB : ∀ (ψ : LevelParam → Nat), ∀ e ∈ (blockRecEqs (blockRecNCt (tgtRs out)) (tgtRs out)
           (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)

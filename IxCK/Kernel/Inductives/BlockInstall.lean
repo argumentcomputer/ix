@@ -91,7 +91,7 @@ def Expr.piDomsMentionAny (names : List (Key md)) : (Expr md) → Bool
   | .forallE ty b _ => ty.mentionsAnyConst names || b.piDomsMentionAny names
   | _ => false
 
-/-- **Official's `is_rec`** (`inductive.cpp:308`, v4.34.0, stored by
+/-- **Official's `is_rec`** (`inductive.cpp:308`, v4.34.1, stored by
 `declare_inductive_types` into every member's `inductive_val`): does
 SOME member of the block occur in SOME binder domain of the syntactic
 `∀`-telescope of SOME DECLARED constructor type of SOME member?  A

@@ -309,8 +309,14 @@ instance : Inhabited (Squash Name) := ⟨LetDisplay.anon⟩
 /-- Metadata carried by a binder (`forallE`, `lam`): the codomain
 prop-ness annotation `pw` (the validated-annotation design;
 one datum per binder, written by the untrusted annotate pass or the
-input stream and *validated* by the checker; the reduction rules never
-read it).  Unannotated input defaults to `.never` at the parser — a
+input stream and *validated* by the checker).  At the verified modes the
+checker reads it to skip certificates: the β gate skips a redex's argument
+certificate at a `.never` λ (`CheckMode.betaSkip`), application inference
+skips the argument certificate at a `.never` ∀ (`CheckMode.ioSkip`), a
+licensed ι walk skips the slot certificate of a `.never` binder
+(`iotaCerts`), and the proof-irrelevance fast path reads it off a term's
+head (`isProofFast`/`notProofFast`, `PropRead.lean`).  Unannotated input
+defaults to `.never` at the parser — a
 definite, validatable claim.  The display `BinderInfo` that used to
 sit beside it is gone: the official kernel's equality and
 hash ignore it, so it was never data the checker held — the frontend

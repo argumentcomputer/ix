@@ -15,9 +15,8 @@ public section
 `genParams_fit`: every generated (stored) recursor type's first `nP`
 prefix domains read as the block's parameters — a spine fitting the
 recursor's rule prefix fits `dR.params` on its first `nP` values.  The
-old target check had this from its K6 `isDefEqCore` run (the stream's
-parameter domains against the major's former, `tgtGuard_params`); the
-generated stage runs no such comparison, and none is needed:
+generated stage runs no `isDefEqCore` comparison of the parameter domains
+against the major's former, and none is needed:
 
 * the generated prefix is SHARED (every generated type is the shared
   prefix's telescope: `SameDoms`), so it suffices to look at
