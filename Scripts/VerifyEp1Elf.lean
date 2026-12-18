@@ -21,15 +21,23 @@ Hardened trust boundaries:
 - `--closures-only` returns exit code `5` (non-zero partial check, never `0`)
   because neither the ELF binary nor its ABI was verified.
 
+Unified Mode `0x03` (`--nat-cells`, opt-in, Phase D2 prep): seeds the checked `Nat` library
+entries (`IxCC.BigNat.NatEntry.*_eqn`) and the four `IxCC.NatRep` representation equations into
+both closures, and compiles with `ixcc compile --nat-cells --stdin`. Mode `0x03` Route D pins are
+not committed yet (Wave R3): until they are, `--nat-cells` builds the ELF (which `ixcc`
+self-verifies at the grounded level) and exits `5` without applying Route D, and
+`--nat-cells --derive-pins` prints the Mode `0x03` pins.
+
 Usage:
-  `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
+  `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--nat-cells] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --closures-only`
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --derive-pins`
   `lean --run Scripts/VerifyEp1Elf.lean --self-test`
 
 Exit status: `0` on full ELF + Route D success (or `--derive-pins` / `--self-test`),
 `2` on a usage error or missing pins, `3` when Route D rejects or digest cross-check fails,
-`4` when `--check-digest` fails, `5` when `--closures-only` passes (partial check). -/
+`4` when `--check-digest` fails, `5` when `--closures-only` passes or a `--nat-cells` ELF was built
+without committed Mode `0x03` Route D pins (partial check). -/
 
 namespace VerifyEp1Elf
 
@@ -38,7 +46,7 @@ open System (FilePath)
 private def usage : String :=
   "usage: Scripts/VerifyEp1Elf.lean [--profile compact|balanced|tiling2-compact|tiling2-balanced|" ++
   "claim-compact|claim-balanced|claim-tiling2-compact|claim-tiling2-balanced] " ++
-  "[--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] " ++
+  "[--nat-cells] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] " ++
   "[existing-ELF|--closures-only|--derive-pins|--self-test]"
 
 /-! ## In-Process Pure-Lean BLAKE3 (eliminates `B3SUM` env var & stdout scraping) -/
@@ -184,6 +192,11 @@ private structure ProfileSpec where
   defaultRegion : String
   isTiling2 : Bool
   bindsClaim : Bool
+  /-- Route D pins of the unified Mode `0x03` (`--nat-cells`) closures; empty until Wave R3. -/
+  m03Target : String := ""
+  m03EnvRoot : String := ""
+  m03ThmDigest : String := ""
+  m03Spec : String := ""
 
 -- Consumer pins for the strict key-pinning EP1 verifier theorem (`OuterCompiledPinnedSound`),
 -- the 4-hop key-pinning theorem (`OuterTiling2CompiledPinnedSound`), and the Phase D1/D2
@@ -309,6 +322,20 @@ private def lookupProfile? : String → Option ProfileSpec
     }
   | _ => none
 
+/-- The checked `Nat` library entries (`IxCC.BigNat.Proof.NatLibEqns`, one per slow primitive) and
+the `Nat` representation equations (`IxCC.NatRep`) a Mode `0x03` closure carries: `NatLib.prepare`
+selects the entries the verifier reaches (`natlib.missing` otherwise), and `NatLib.repChecked`
+requires all four representation equations once an entry binds `toLimbs`/`ofLimbs` (`natlib.rep`). -/
+private def natCellsSeeds : List String :=
+  (["add", "sub", "mul", "div", "mod", "pow", "gcd", "land", "lor", "xor", "shiftLeft",
+    "shiftRight", "pred", "beq", "ble", "blt"].map fun s => s!"IxCC.BigNat.NatEntry.{s}_eqn") ++
+  (["toLimbs_zero", "toLimbs_succ", "ofLimbs_nil", "ofLimbs_cons"].map fun s =>
+    s!"IxCC.NatRep.{s}_eqn")
+
+/-- The `ixcc` environment byte budget for Mode `0x03` closures: seeding the `Nat` library takes
+a 1-hop or 4-hop EP1 binary closure past the 16 MiB default (about 21 MiB measured). -/
+private def natCellsMaxTotalBytes : String := "33554432"
+
 private inductive RunMode where
   | build
   | check (elfPath : String)
@@ -325,6 +352,7 @@ private structure Opts where
   stack? : Option String := none
   mode : RunMode := .build
   help : Bool := false
+  natCells : Bool := false
 
 private def parseOpts : List String → Opts → Except String Opts
   | [], o => .ok o
@@ -337,6 +365,7 @@ private def parseOpts : List String → Opts → Except String Opts
   | "--out" :: v :: rest, o => parseOpts rest { o with out? := some v }
   | ["--out"], _ => .error usage
   | "--check-digest" :: rest, o => parseOpts rest { o with checkDigest := true }
+  | "--nat-cells" :: rest, o => parseOpts rest { o with natCells := true }
   | "-h" :: _, o | "--help" :: _, o => .ok { o with help := true }
   | arg :: rest, o =>
     if let some v := (arg.dropPrefix? "--region=").map (·.toString) then
@@ -484,6 +513,23 @@ private def runSelfTest : IO Unit := do
       unless spec.bindsClaim && spec.target.isEmpty do
         throw <| IO.userError s!"VerifyEp1Elf Phase D1 claim profile {p} must be unpinned"
     | none => throw <| IO.userError s!"VerifyEp1Elf missing claim profile {p}"
+  -- Mode `0x03` (`--nat-cells`): 16 checked `Nat` entries + 4 representation equations, and no
+  -- Mode `0x03` Route D pin committed before Wave R3.
+  unless natCellsSeeds.length == 20 && natCellsSeeds.eraseDups.length == 20 do
+    throw <| IO.userError "VerifyEp1Elf --nat-cells seed list must hold 20 distinct constants"
+  for p in ["compact", "balanced", "tiling2-compact", "tiling2-balanced",
+      "claim-compact", "claim-balanced", "claim-tiling2-compact", "claim-tiling2-balanced"] do
+    match lookupProfile? p with
+    | some spec =>
+      unless spec.m03Target.isEmpty && spec.m03EnvRoot.isEmpty &&
+          spec.m03ThmDigest.isEmpty && spec.m03Spec.isEmpty do
+        throw <| IO.userError s!"VerifyEp1Elf profile {p} must not carry Mode 0x03 pins before Wave R3"
+    | none => throw <| IO.userError s!"VerifyEp1Elf missing profile {p}"
+  match parseOpts ["--nat-cells", "--profile", "tiling2-compact"] {} with
+  | .ok o =>
+    unless o.natCells && o.profile == "tiling2-compact" && o.mode == .build do
+      throw <| IO.userError "VerifyEp1Elf --nat-cells option parse mismatch"
+  | .error e => throw <| IO.userError s!"VerifyEp1Elf --nat-cells option parse failed: {e}"
 
 def run (args : List String) : IO UInt32 := do
   let opts ← match parseOpts args {} with
@@ -526,8 +572,21 @@ def run (args : List String) : IO UInt32 := do
         return 2
       layout := layout ++ #["--stack", stackVal]
       digestKey := digestKey ++ s!":stack={stackVal}"
-  if opts.mode != .derive && prof.target.isEmpty then
-    IO.eprintln s!"profile {prof.name} has no Route D pins yet: run --derive-pins, review the theorem, commit the pins"
+  if opts.natCells then
+    digestKey := digestKey ++ ":nat-cells"
+  -- Route D pins of the selected certificate mode (legacy Modes `0x01`/`0x02`, or unified `0x03`).
+  let (pTarget, pEnvRoot, pThmDigest, pSpec) :=
+    if opts.natCells then (prof.m03Target, prof.m03EnvRoot, prof.m03ThmDigest, prof.m03Spec)
+    else (prof.target, prof.envRoot, prof.thmDigest, prof.spec)
+  let routePinned := !pTarget.isEmpty
+  -- A `--nat-cells` build without committed Mode `0x03` pins is a partial check (exit 5); every
+  -- other mode except `--derive-pins` needs the pins.
+  let partialBuild := opts.natCells && opts.mode == .build && !routePinned
+  if opts.mode != .derive && !routePinned && !partialBuild then
+    IO.eprintln s!"profile {prof.name}{if opts.natCells then " (--nat-cells)" else ""} has no Route D pins yet: run --derive-pins, review the theorem, commit the pins"
+    return 2
+  if partialBuild && opts.checkDigest then
+    IO.eprintln "--check-digest needs committed Route D pins; --nat-cells Mode 0x03 pins are not committed yet"
     return 2
 
   let root ← IO.FS.realPath (FilePath.mk ".")
@@ -551,21 +610,46 @@ def run (args : List String) : IO UInt32 := do
       IO.eprintln s!"missing repository-local binary {ixCandidate}; run `lake build ix` first"
       return 2
     let ixPath ← IO.FS.realPath ixCandidate
+    let ixccDir := root / "IxCC"
     let helperStem := (FilePath.mk prof.helpers).fileStem.getD "Ep1Helpers"
     let helperOlean := work / s!"{helperStem}.olean"
-    runChecked "lake" #["env", "lean", "-R", "Scripts/Ep1", "-o", helperOlean.toString, prof.helpers]
+    let baseLeanPath := (← runCapture "lake" #["env", "printenv", "LEAN_PATH"]).trimAscii.toString
+    -- Mode `0x03`: the helper module (same name, so the theorem source's `import` resolves to it)
+    -- also imports the checked `Nat` library, so both closures carry it.
+    let (helperSrc, extraLeanPath, extraSeeds) ← if opts.natCells then do
+        runChecked "lake" #["build", "IxCC.BigNat.Proof.NatLibEqns"] (cwd := some ixccDir)
+        let ixccLeanPath :=
+          (← runCapture "lake" #["env", "printenv", "LEAN_PATH"] (cwd := some ixccDir)).trimAscii.toString
+        let src := work / s!"{helperStem}.lean"
+        IO.FS.writeFile src
+          ("import IxCC.BigNat.Proof.NatLibEqns\n" ++ (← IO.FS.readFile (FilePath.mk prof.helpers)))
+        pure (src.toString, ixccLeanPath, natCellsSeeds)
+      else pure (prof.helpers, "", [])
+    let mergedLeanPath :=
+      ":".intercalate ([work.toString, extraLeanPath, baseLeanPath].filter (!·.isEmpty))
     let binIxe := work / "bin.ixe"
     let binReport := work / "bin.report.json"
-    runChecked "lake" #[
-      "env", ixPath.toString, "compile", "--no-build",
-      "--consts", prof.verifier, "--equations",
-      "--report", binReport.toString,
-      "--out", binIxe.toString, prof.helpers
-    ]
-    let thmConsts := s!"{prof.verifier},{theoremName},ep1GetDNil,ep1GetDZero"
-    let baseLeanPath := (← runCapture "lake" #["env", "printenv", "LEAN_PATH"]).trimAscii.toString
-    let mergedLeanPath :=
-      if baseLeanPath.isEmpty then work.toString else s!"{work}:{baseLeanPath}"
+    if opts.natCells then
+      runChecked "lake" #["env", "env", s!"LEAN_PATH={mergedLeanPath}",
+        "lean", "-R", work.toString, "-o", helperOlean.toString, helperSrc]
+      runChecked "lake" #[
+        "env", "env", s!"LEAN_PATH={mergedLeanPath}",
+        ixPath.toString, "compile", "--no-build",
+        "--consts", ",".intercalate (prof.verifier :: extraSeeds), "--equations",
+        "--report", binReport.toString,
+        "--out", binIxe.toString, helperSrc
+      ]
+    else
+      -- Legacy Modes `0x01`/`0x02`: unchanged commands, so the committed closures do not move.
+      runChecked "lake" #["env", "lean", "-R", "Scripts/Ep1", "-o", helperOlean.toString, prof.helpers]
+      runChecked "lake" #[
+        "env", ixPath.toString, "compile", "--no-build",
+        "--consts", prof.verifier, "--equations",
+        "--report", binReport.toString,
+        "--out", binIxe.toString, prof.helpers
+      ]
+    let thmConsts := ",".intercalate
+      ([prof.verifier, theoremName, "ep1GetDNil", "ep1GetDZero"] ++ extraSeeds)
     let thmIxe := work / "thm.ixe"
     runChecked "lake" #[
       "env", "env", s!"LEAN_PATH={mergedLeanPath}",
@@ -592,7 +676,7 @@ def run (args : List String) : IO UInt32 := do
       let dSpec := (← runCapture "lake" #[
         "env", ixPath.toString, "env", "addr", theoremName, "--ixe", thmNamedIxe.toString
       ]).trimAscii.toString
-      IO.println s!"Route D pins of the current sources ({prof.name}):"
+      IO.println s!"Route D pins of the current sources ({prof.name}{if opts.natCells then ", Mode 0x03 --nat-cells" else ""}):"
       IO.println s!"    target={dTarget}"
       IO.println s!"    env_root={dEnvRoot}"
       IO.println s!"    thm_digest={dThmDigest}"
@@ -600,7 +684,28 @@ def run (args : List String) : IO UInt32 := do
       IO.println "Review the theorem at spec, commit these four values above, then run without --derive-pins."
       return 0
 
-    let ixccDir := root / "IxCC"
+    if opts.mode == .build then
+      runChecked "lake" #["build", "ixcc"] (cwd := some ixccDir)
+      let cellsArgs : Array String :=
+        if opts.natCells then #["--nat-cells", "--max-total-bytes", natCellsMaxTotalBytes] else #[]
+      let compileArgs :=
+        #["compile", binIxe.toString,
+          "--root", prof.verifier] ++ cellsArgs ++
+        #["-o", (work / "ep1.o").toString,
+          "--exe", elfArg, "--stdin", "--rc", "on", "--opt", "--embed-cert"
+        ] ++ layout
+      let rc ← runWithLargeStack ".lake/build/bin/ixcc" compileArgs (cwd := some ixccDir)
+      unless rc == 0 do
+        throw <| IO.userError s!"ixcc compile failed with exit code {rc}"
+
+    if partialBuild then
+      -- `ixcc compile --embed-cert` writes the ELF only after its grounded Mode `0x03` verifier
+      -- accepted the bytes; Route D waits for the committed Mode `0x03` pins.
+      let elfBytes ← IO.FS.readBinFile (FilePath.mk elfArg)
+      IO.println s!"ELF {elfArg}: {elfBytes.size} bytes, BLAKE3 {blake3Hex elfBytes} (Mode 0x03, --nat-cells)"
+      IO.eprintln "No Mode 0x03 Route D pins are committed: Route D was not applied (exiting 5; partial check)."
+      return 5
+
     let modName := "IxCCCorrect.Ep1Bridge.Shipped"
     let irBase := ".lake/build/ir/IxCCCorrect/Ep1Bridge/Shipped"
     runChecked "lake" #["build", "ixcc", "IxCCCorrect"] (cwd := some ixccDir)
@@ -616,20 +721,9 @@ def run (args : List String) : IO UInt32 := do
     runChecked "lake" #["env", "leanc", "-O2", "-o", routeBin.toString, routeC.toString, s!"@{objectsRsp}"]
       (cwd := some ixccDir)
 
-    if opts.mode == .build then
-      let compileArgs :=
-        #["compile", binIxe.toString,
-          "--root", prof.verifier,
-          "-o", (work / "ep1.o").toString,
-          "--exe", elfArg, "--stdin", "--rc", "on", "--opt", "--embed-cert"
-        ] ++ layout
-      let rc ← runWithLargeStack ".lake/build/bin/ixcc" compileArgs (cwd := some ixccDir)
-      unless rc == 0 do
-        throw <| IO.userError s!"ixcc compile failed with exit code {rc}"
-
     let (routeRc, routeOut) ← runWithLargeStackTee routeBin.toString #[
       elfArg, binIxe.toString, thmIxe.toString,
-      prof.target, prof.envRoot, prof.thmDigest, prof.spec
+      pTarget, pEnvRoot, pThmDigest, pSpec
     ] (cwd := some ixccDir)
     if opts.mode == .closures then
       -- `VerifyRouteD.lean --closures-only` exits 5 on pass (non-zero partial check).
