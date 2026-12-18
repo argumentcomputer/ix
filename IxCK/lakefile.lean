@@ -84,6 +84,36 @@ lean_lib IxCK.Kernel.Audit.ClosureManifest where
   roots := #[`IxCK.Kernel.Audit.ClosureManifest]
   precompileModules := true
 
+/-- Precompile the kernel axiom, import, and runtime audit engines as native
+Lake plugins so `#guard_kernel_axioms`, `#guard_module_axioms`, `checkImportsWith`,
+and `checkRuntimeWith` execute natively across `IxCK.Kernel.Audit.*`, `Ix.Cert.*`,
+and downstream audit modules instead of running in the bytecode interpreter.
+All three import `Lean`/`Std` only and stay strictly outside the certified
+checker's import closure. -/
+@[default_target]
+lean_lib IxCK.Kernel.Audit.AxiomsCache where
+  srcDir := ".."
+  roots := #[`IxCK.Kernel.Audit.AxiomsCache]
+  precompileModules := true
+
+@[default_target]
+lean_lib IxCK.Kernel.Audit.Axioms where
+  srcDir := ".."
+  roots := #[`IxCK.Kernel.Audit.Axioms]
+  precompileModules := true
+
+@[default_target]
+lean_lib IxCK.Kernel.Audit.Imports where
+  srcDir := ".."
+  roots := #[`IxCK.Kernel.Audit.Imports]
+  precompileModules := true
+
+@[default_target]
+lean_lib IxCK.Kernel.Audit.Runtime where
+  srcDir := ".."
+  roots := #[`IxCK.Kernel.Audit.Runtime]
+  precompileModules := true
+
 /-- The pure Ixon types, codecs and their proofs, which the certified entry
 decodes with, and the address key. A separate library so the kernel's
 `linter.deprecated` option does not reach the codec. -/

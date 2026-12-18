@@ -774,88 +774,117 @@ theorem mem_gctors {cs : List (ACtor md)} {tags : List Nat} {c : ACtor md}
       · exact Or.inr (List.mem_filter.mp h).1
     · exact Or.inr h
 
+theorem dispatch_RG {e : Expr md} {e' : Expr md'} (h : RG P f e e') : RG P f e e' := h
+theorem dispatch_RGL {l : List (Expr md)} {l' : List (Expr md')} (h : RGL P f l l') : RGL P f l l' := h
+theorem dispatch_ORG {o : Option (Expr md)} {o' : Option (Expr md')} (h : ORG P f o o') : ORG P f o o' := h
+theorem dispatch_MRel {m : List (Nat × Expr md × Expr md × Level)} {m' : List (Nat × Expr md' × Expr md' × Level)}
+    (h : MRel P f m m') : MRel P f m m' := h
+theorem dispatch_OMRel {o : Option (Nat × Expr md × Expr md × Level)}
+    {o' : Option (Nat × Expr md' × Expr md' × Level)} (h : OMRel P f o o') : OMRel P f o o' := h
+theorem dispatch_KeyGood {k : Key md} (h : k.Good P) : k.Good P := h
+theorem eq_of_RG {e : Expr md} {e' : Expr md'} (h : RG P f e e') : e' = e.mapKeys f := h.1
+theorem eq_of_RGL {l : List (Expr md)} {l' : List (Expr md')} (h : RGL P f l l') :
+    l' = l.map (Expr.mapKeys f) := h.1
+
 /-- **Descend through the generated code**: one builder per step, both
 sides at once; what it cannot take apart (a `match`, a list over the
-renamed members) is left as a goal. -/
+renamed members) is left as a goal. Dispatches by outer goal predicate
+so each builder only runs on matching goals without eager context scans. -/
 macro "rg" : tactic => `(tactic| repeat' (first
-  | (with_reducible exact RG.bvar _)
-  | (with_reducible exact RG.sort _)
-  | (with_reducible exact RGL.vars _ _)
-  | (with_reducible exact RGL.nil)
-  | (with_reducible exact RGL.of_good ‹_›)
-  | (with_reducible exact RG.of_good ‹_›)
-  | (with_reducible exact RG.idxB ‹_› _)
-  | (with_reducible exact RG.idxBD ‹_› _ _)
-  | (with_reducible exact RG.dom ‹_› _)
-  | (with_reducible exact RG.idxBm ‹_› ‹_› _)
-  | (with_reducible exact RG.domm ‹_› ‹_› _)
-  | (with_reducible exact RG.tbody ‹_› _)
-  | (with_reducible exact RG.tbodym ‹_› ‹_› _)
-  | (with_reducible exact RGL.tele ‹_› _)
-  | (with_reducible exact RGL.telem ‹_› ‹_› _)
-  | (with_reducible exact RGL.idx ‹_›)
-  | (with_reducible exact RGL.pins ‹_›)
-  | (with_reducible exact RGL.pinsD ‹_› _)
-  | (with_reducible exact RGL.idxBs ‹_›)
-  | (with_reducible exact RGL.doms ‹_›)
-  | (with_reducible refine RG.appN ?_ ?_)
-  | (with_reducible refine RG.pis ?_ ?_)
-  | (with_reducible refine RG.lams ?_ ?_)
-  | (with_reducible refine RG.lift ?_ _ _)
-  | (with_reducible exact RG.constRecD ‹_› _ _)
-  | (with_reducible refine RG.cP ?_ ?_ _)
-  | (with_reducible refine RG.const ?_ ?_ ?_)
-  | (with_reducible refine RG.spec ‹_› ‹_› _ ?_)
-  | (with_reducible refine RG.aux ‹_› _ _ ?_)
-  | (with_reducible refine RG.carr ‹_› ‹_› ‹_› _ ?_ _)
-  | (with_reducible refine RG.carrD ‹_› ‹_› ‹_› _ _ ?_ _)
-  | (with_reducible refine RG.rn ‹_› ‹_› ?_)
-  | (with_reducible refine RG.eq ‹_› ?_ ?_ ?_)
-  | (with_reducible refine RG.refl ‹_› ?_ ?_)
-  | (with_reducible refine RG.eqRec ‹_› ?_ ?_ ?_ ?_ ?_ ?_)
-  | (with_reducible refine RG.funextTele ‹_› _ ?_ _ ?_ ?_ ?_ ?_)
-  | (with_reducible refine RG.congrFunTele ‹_› _ ?_ ?_ ?_ ?_ ?_)
-  | (with_reducible refine RG.congrPackFun ‹_› ?_ ?_ ?_ ?_ ?_ ?_; rotate_left; intro _ _ _ _)
-  | (with_reducible refine RG.rhsPacked ‹_› _ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_)
-  | (with_reducible refine RGL.fieldIdxAt ‹_› ‹_› _ _ _ _ _ ?_)
-  | (with_reducible refine RGL.fieldIdx ‹_› ‹_› _ _ _ ?_)
-  | (with_reducible refine RGL.mc ‹_› ‹_› _ ?_)
-  | (with_reducible refine RGL.cons ?_ ?_)
-  | (with_reducible refine RGL.append ?_ ?_)
-  | (with_reducible refine RGL.take ?_ _)
-  | (with_reducible refine RGL.args ?_)
-  | (with_reducible refine RGL.liftAll ?_ _)
-  | (with_reducible refine RGL.lifts ?_ _ _)
-  | (with_reducible refine RGL.liftT ?_ _ _ _)
-  | (with_reducible refine RGL.set ?_ _ ?_)
-  | (with_reducible refine RGL.mapG ‹_› ?_; intro _ _)
-  | (with_reducible refine RGL.mapR ?_ ?_; rotate_left; intro _ _ _)
-  | (with_reducible refine RGL.map ?_ ?_; rotate_left; intro _ _)
-  | (with_reducible refine RGL.filterMap ?_ ?_; rotate_left; intro _ _)
-  | (with_reducible refine rel_cond ?_ ?_ <;> intro _)
-  | (with_reducible refine rel_ite ?_ ?_ <;> intro _)
-  | (with_reducible refine RG.congr ‹_› ?_ ?_ ?_ ?_ ?_; rotate_left; intro _ _ _ _)
-  | (with_reducible refine MRel.filterMap ?_ ?_; rotate_left; intro _ _)
-  | (with_reducible exact OMRel.none)
-  | (with_reducible refine OMRel.some _ ?_ ?_ _)
-  | (with_reducible refine RG.go ‹_› ?_ ?_ ?_ ?_ ?_ _ _ ?_)
-  | (with_reducible refine RG.goT ‹_› ?_ ‹_› ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ ?_)
-  | (with_reducible refine RG.nest ‹_› ?_ ?_ ?_ ?_ ?_ _ _ ?_ ?_)
-  | (with_reducible exact FORG.none)
-  | (with_reducible refine RG.getDz ‹_› _ ?_)
-  | (with_reducible refine MRel.map ?_; intro _ _)
-  | intro _
-  | (with_reducible refine ⟨?_, ?_⟩)
-  | (with_reducible refine RG.app ?_ ?_)
-  | (with_reducible refine RG.lam ?_ ?_ _)
-  | (with_reducible refine RG.pi ?_ ?_ _)
-  | (with_reducible exact ORG.none)
-  | (with_reducible refine ORG.some ?_)
   | rfl
   | assumption
-  | exact And.left ‹_›
-  | (with_reducible exact goodRecD ‹_› _)
-  | exact ‹KeyScope.Pre _› _ (by decide)
+  | intro _
+  | (with_reducible apply dispatch_RG; first
+      | (with_reducible apply RG.bvar)
+      | (with_reducible apply RG.sort)
+      | (with_reducible apply RG.appN)
+      | (with_reducible apply RG.cP)
+      | (with_reducible apply RG.const)
+      | (with_reducible apply RG.pis)
+      | (with_reducible apply RG.lams)
+      | (with_reducible apply RG.lift)
+      | (with_reducible apply RG.app)
+      | (with_reducible apply RG.lam)
+      | (with_reducible apply RG.pi)
+      | (with_reducible apply RG.aux)
+      | (with_reducible apply RG.carrD)
+      | (with_reducible apply RG.carr)
+      | (with_reducible apply RG.spec)
+      | (with_reducible apply RG.rn)
+      | (with_reducible apply RG.eq)
+      | (with_reducible apply RG.refl)
+      | (with_reducible apply RG.eqRec)
+      | (with_reducible apply RG.getDz)
+      | (with_reducible apply RG.constRecD)
+      | (with_reducible apply RG.idxBD)
+      | (with_reducible apply RG.idxB; assumption)
+      | (with_reducible apply RG.idxBm)
+      | (with_reducible apply RG.dom; assumption)
+      | (with_reducible apply RG.domm)
+      | (with_reducible apply RG.tbody; assumption)
+      | (with_reducible apply RG.tbodym)
+      | (with_reducible apply RG.funextTele)
+      | (with_reducible apply RG.congrFunTele)
+      | (with_reducible apply RG.congrPackFun)
+      | (with_reducible apply RG.rhsPacked)
+      | (with_reducible apply RG.congr)
+      | (with_reducible apply RG.go)
+      | (with_reducible apply RG.goT)
+      | (with_reducible apply RG.nest)
+      | (with_reducible apply rel_cond)
+      | (with_reducible apply rel_ite)
+      | (with_reducible apply RG.of_good; assumption))
+  | (with_reducible apply dispatch_RGL; first
+      | (with_reducible apply RGL.vars)
+      | (with_reducible apply RGL.nil)
+      | (with_reducible apply RGL.cons)
+      | (with_reducible apply RGL.append)
+      | (with_reducible apply RGL.take)
+      | (with_reducible apply RGL.args)
+      | (with_reducible apply RGL.liftAll)
+      | (with_reducible apply RGL.lifts)
+      | (with_reducible apply RGL.liftT)
+      | (with_reducible apply RGL.set)
+      | (with_reducible apply RGL.fieldIdxAt)
+      | (with_reducible apply RGL.fieldIdx)
+      | (with_reducible apply RGL.mc)
+      | (with_reducible apply RGL.tele; assumption)
+      | (with_reducible apply RGL.telem)
+      | (with_reducible apply RGL.idx)
+      | (with_reducible apply RGL.pinsD)
+      | (with_reducible apply RGL.pins)
+      | (with_reducible apply RGL.idxBs)
+      | (with_reducible apply RGL.doms)
+      | (with_reducible apply RGL.mapG; assumption)
+      | (with_reducible refine RGL.mapR ?_ ?_; rotate_left; intro _ _ _)
+      | (with_reducible refine RGL.map ?_ ?_; rotate_left; intro _ _)
+      | (with_reducible refine RGL.filterMap ?_ ?_; rotate_left; intro _ _)
+      | (with_reducible apply rel_cond)
+      | (with_reducible apply rel_ite)
+      | (with_reducible apply RGL.of_good; assumption))
+  | (with_reducible apply dispatch_ORG; first
+      | (with_reducible apply ORG.none)
+      | (with_reducible apply ORG.some)
+      | (with_reducible apply rel_cond)
+      | (with_reducible apply rel_ite))
+  | (with_reducible apply dispatch_MRel; first
+      | (with_reducible refine MRel.filterMap ?_ ?_; rotate_left; intro _ _)
+      | (with_reducible apply MRel.map))
+  | (with_reducible apply dispatch_OMRel; first
+      | (with_reducible apply OMRel.none)
+      | (with_reducible apply OMRel.some)
+      | (with_reducible apply rel_cond)
+      | (with_reducible apply rel_ite))
+  | ((with_reducible apply dispatch_KeyGood); first
+      | (with_reducible apply goodRecD; assumption)
+      | exact ‹KeyScope.Pre _› _ (by decide)
+      | exact And.left ‹_›)
+  | (with_reducible apply FORG.none)
+  | (with_reducible apply rel_cond)
+  | (with_reducible apply rel_ite)
+  | (with_reducible refine ⟨?_, ?_⟩)
+  | (with_reducible apply eq_of_RG; assumption)
+  | (with_reducible apply eq_of_RGL; assumption)
   | (simp only [Mem.mapKeys_tag, Mem.mapKeys_real?, Mem.mapKeys_j, Mem.mapKeys_nIdx, Mem.mapKeys_lv,
       Mem.mapKeys_pins_length, ACtor.mapKeys_mem, ACtor.mapKeys_kinds, ACtor.mapKeys_teles, ACtor.mapKeys_nF,
       ACtor.mapKeys_clv, ACtor.mapKeys_J, ACtor.mapKeys_jIn, ACtor.mapKeys_cname, Group.mapKeys_tags,
@@ -967,7 +996,7 @@ theorem genNested_mapKeys (hP : P.Pre) (hf : InjOn f P) {ctx : Ctx md} {ctx' : C
   obtain ⟨types, ctors, recs⟩ := b
   obtain ⟨hty, hct, hrc⟩ := hb
   unfold genNested
-  simp (config := { maxSteps := 2000000, zeta := false }) only [← Bool.cond_eq_ite, except_throw_bind]
+  simp (config := { maxSteps := 2000000, zeta := false, zetaHave := false }) only [← Bool.cond_eq_ite, except_throw_bind]
   simp (config := { maxSteps := 2000000 }) only [BlockRec.mapKeys_types, BlockRec.mapKeys_ctors,
     BlockRec.mapKeys_recs, List.length_map]
   cases types with

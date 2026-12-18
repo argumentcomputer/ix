@@ -1,5 +1,6 @@
 import Lean.Elab.Command
 import Lean.Util.FoldConsts
+import IxCK.Kernel.Audit.AxiomsCache
 
 /-! # Exact axiom checks for the kernel's public roots
 
@@ -35,19 +36,11 @@ def directConstants : ConstantInfo → Array Name
   | .inductInfo v => v.type.getUsedConstants ++ v.all.toArray ++ v.ctors.toArray
 
 structure State where
-  visited : NameSet := {}
+  visited : Std.HashSet Name := {}
   names : Array Name := #[]
   /-- Declarations that reference `sorryAx` directly. -/
   origins : Array Name := #[]
   axioms : Array Name := #[]
-
-structure Node where
-  isAxiom : Bool := false
-  dependencies : Array Name := #[]
-
-/-- Direct dependencies may be reused across roots in one fixed environment.
-Reachability and axiom sets are computed afresh for each root. -/
-abbrev Cache := NameMap Node
 
 abbrev M := ReaderT Environment (StateT (State × Cache) (Except String))
 
@@ -55,7 +48,7 @@ partial def visit (name : Name) : M Unit := do
   let (state, cache) ← get
   unless state.visited.contains name do
     let env ← read
-    let (node, cache) ← match cache.find? name with
+    let (node, cache) ← match cache[name]? with
       | some node => pure (node, cache)
       | none =>
         match env.checked.get.find? name with
@@ -80,16 +73,17 @@ def collectCached (env : Environment) (root : Name) (cache : Cache) :
 
 /-- The transitive closure of `root` with its axioms and direct `sorryAx` users. -/
 def collect (env : Environment) (root : Name) : Except String State :=
-  (collectCached env root {}).map Prod.fst
+  (collectCached env root (axiomAuditCacheExt.getState env)).map Prod.fst
 
 /-- Fail unless `root` exists and its axiom set is exactly `expected`. -/
 def checkAxioms (root : Name) (expected : Array Name) : CommandElabM Unit := do
   let env ← getEnv
   unless env.contains root do
     throwError m!"required root is missing: {root}"
-  let actual ← match collect env root with
-    | .ok state => pure state.axioms
+  let (actual, cache') ← match collectCached env root (axiomAuditCacheExt.getState env) with
+    | .ok (state, cache') => pure (state.axioms, cache')
     | .error e => throwError m!"{e}"
+  modifyEnv fun env => axiomAuditCacheExt.setState env cache'
   unless actual.qsort Name.lt == expected.qsort Name.lt do
     let missing := expected.filter (!actual.contains ·)
     let additional := actual.filter (!expected.contains ·)
@@ -127,7 +121,7 @@ def logicalAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound]
 
 /-- The axioms that the closures of `decls` reach, together. -/
 def axiomsOf (env : Environment) (decls : Array Name) : Except String (Array Name) :=
-  (((decls.forM visit).run env).run ({}, {})).map fun (_, (state, _)) => state.axioms
+  (((decls.forM visit).run env).run ({}, axiomAuditCacheExt.getState env)).map fun (_, (state, _)) => state.axioms
 
 /-- The safe declarations of an imported module. -/
 def moduleDecls (env : Environment) (module : Name) : Option (Array Name) := do

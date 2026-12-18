@@ -25,6 +25,22 @@ Verifies that:
   IxCK.Kernel.Binding.IntEqns
   IxCK.Kernel.Binding.StrEqns
   IxCK.Kernel.Binding.BitVecEqns
+  IxCK.Kernel.Binding.Witness.Defs
+  IxCK.Kernel.Binding.Witness.Chunks1a
+  IxCK.Kernel.Binding.Witness.Chunks1b
+  IxCK.Kernel.Binding.Witness.Chunks2a
+  IxCK.Kernel.Binding.Witness.Chunks2b
+  IxCK.Kernel.Binding.Witness.Chunks2c
+  IxCK.Kernel.Binding.Witness.Chunks2d
+  IxCK.Kernel.Binding.Witness.Chunks3
+  IxCK.Kernel.Binding.Witness.Chunks4a
+  IxCK.Kernel.Binding.Witness.Chunks4b
+  IxCK.Kernel.Binding.Witness.Chunks5
+  IxCK.Kernel.Binding.Witness.Chunks6
+  IxCK.Kernel.Binding.Witness.PostChecks
+  IxCK.Kernel.Binding.Witness.Eqns1
+  IxCK.Kernel.Binding.Witness.Eqns2
+  IxCK.Kernel.Binding.Witness.Eqns3
   IxCK.Kernel.Binding.Witness
 
 #guard_kernel_axioms Ix.Kernel.Binding.binding_108_witness [propext, Classical.choice, Quot.sound]
