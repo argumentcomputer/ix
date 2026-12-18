@@ -1876,9 +1876,9 @@ info: 'IxCCAiur.IxVM.Soundness.entryCheckSlice_no_proof_of_Empty' depends on axi
 #guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.entryCheckSlice_no_proof_of_Empty
 
 /--
-info: 'IxCCAiur.IxVM.Soundness.verifyClaim_kernel_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCCAiur.IxVM.Soundness.verify_selfContained_kernel_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.verifyClaim_kernel_sound
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.verify_selfContained_kernel_sound
 
 /--
 info: 'IxCCAiur.IxVM.Soundness.typedCert_ixvm_general_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
