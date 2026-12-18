@@ -186,7 +186,7 @@ def checkBlockInds (ops : CheckerOps md m) (env : (Env md)) (p : (BlockParts md)
     let (cvTa0, s0) ← checkBlockTele ops env p.nP ms0
     let cvs ← checkBlockTeles ops env p.nP rest
     checkBlockAgree ops env p.nP cvTa0 s0 cvs
-    let p₁ := p.toBlockShape.withSort s0
+    let p₁ := p.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))
     let cvTas := cvTa0 :: cvs.map (·.1)
     pure (consBlockInds p₁ isRec cvTas 0 env, cvTas, p₁)
 

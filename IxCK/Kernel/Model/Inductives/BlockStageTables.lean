@@ -77,10 +77,15 @@ structure BlockTablesStage (J : Judgements md) (d : BlockData md V) (lps : List 
     d.nIdxAt m = 0 → ∃ bs, cA.1.type.stripPis (d.nP + cA.2) = some (bs,
       Expr.mkAppN (.const (d.memberName m) (lps.map .param))
         ((List.range d.nP).map fun k => .bvar (cA.2 + d.nP - 1 - k)))
-  /-- a structure-like member's type ends in the block's sort, as written -/
+  /-- a structure-like member's type ends in its own recorded sort, as
+  written, which agrees with the block's at every valuation and in its zero
+  test -/
   sortT : ∀ (m : Nat) (cvTb : ConstantVal md), m < d.k → cvTasAll[m]? = some cvTb →
     (∃ cA, d.ctorsM m = [cA]) → d.nIdxAt m = 0 →
-    ∃ bs, cvTb.type.stripPis d.nP = some (bs, .sort d.resSort)
+    (∃ bs, cvTb.type.stripPis d.nP = some (bs, .sort (p₁.memberSorts.getD m .zero))) ∧
+    (∀ φ : LevelParam → Nat, (p₁.memberSorts.getD m .zero).eval φ = d.resSort.eval φ) ∧
+    (Level.isEquiv (p₁.memberSorts.getD m .zero) .zero == some true)
+      = (Level.isEquiv d.resSort .zero == some true)
   /-- the fields are bounded at a non-`Prop` block, and each inhabits its sort -/
   boundF : ∀ (m : Nat) (cA : (ConstantVal md) × Nat), m < d.k → d.ctorsM m = [cA] →
     ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
@@ -250,12 +255,13 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
     (hS : BlockTablesStage (V := V) J d lps cvTasAll p₁ isRec A envI ctorsOf sortsOf)
     (hqlps : q.lps = lps) (hqnP : q.nP = d.nP) (hqres : q.resSort = d.resSort)
     {ex : List (Key md)} :
-    ∀ (l : List (MemberShape md × List ((ConstantVal md) × Nat) × List (List Level))) (i : Nat)
-      (env env₂ : (Env md)) (mp : EnvModelL V μ env),
-      (∀ (c : Nat) (e : MemberShape md × List ((ConstantVal md) × Nat) × List (List Level)),
+    ∀ (l : List (MemberShape md × List ((ConstantVal md) × Nat) × List (List Level) × Level))
+      (i : Nat) (env env₂ : (Env md)) (mp : EnvModelL V μ env),
+      (∀ (c : Nat) (e : MemberShape md × List ((ConstantVal md) × Nat) × List (List Level) × Level),
         l[c]? = some e → i + c < d.k ∧ e.1.cvT.name = d.memberName (i + c) ∧
           e.1.nIdx = d.nIdxAt (i + c) ∧ e.2.1 = d.ctorsM (i + c) ∧
-          ∀ sorts, e.2.2 = [sorts] → sorts = sortsOf (i + c)) →
+          (∀ sorts, e.2.2.1 = [sorts] → sorts = sortsOf (i + c)) ∧
+          e.2.2.2 = p₁.memberSorts.getD (i + c) .zero) →
       Ix.Kernel.checkBlockTables (m := Ix.Kernel.CheckM md) q l env = .ok env₂ →
       BlockTablesCore mp.base2 d lps cvTasAll p₁ isRec A i →
       CoverTo mp ex env₂ ex
@@ -265,12 +271,14 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
   | e :: rest, i, env, env₂, mp, hl, h, hcore => by
     have hnameOf := hN.1
     have hlenCv := hN.2.2
-    obtain ⟨hik, hname, hnIdx, hctors, hsorts⟩ := hl 0 e rfl
-    rw [Nat.add_zero] at hik hname hnIdx hctors hsorts
-    have hl' : ∀ (c : Nat) (e' : MemberShape md × List ((ConstantVal md) × Nat) × List (List Level)),
+    obtain ⟨hik, hname, hnIdx, hctors, hsorts, hsM⟩ := hl 0 e rfl
+    rw [Nat.add_zero] at hik hname hnIdx hctors hsorts hsM
+    have hl' : ∀ (c : Nat)
+        (e' : MemberShape md × List ((ConstantVal md) × Nat) × List (List Level) × Level),
         rest[c]? = some e' → i + 1 + c < d.k ∧ e'.1.cvT.name = d.memberName (i + 1 + c) ∧
           e'.1.nIdx = d.nIdxAt (i + 1 + c) ∧ e'.2.1 = d.ctorsM (i + 1 + c) ∧
-          ∀ sorts, e'.2.2 = [sorts] → sorts = sortsOf (i + 1 + c) := by
+          (∀ sorts, e'.2.2.1 = [sorts] → sorts = sortsOf (i + 1 + c)) ∧
+          e'.2.2.2 = p₁.memberSorts.getD (i + 1 + c) .zero := by
       intro c e' hc
       have := hl (c + 1) e' (by simpa using hc)
       rwa [show i + (c + 1) = i + 1 + c from by omega] at this
@@ -278,8 +286,8 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
     -- touch its own slots
     have hcoreW : BlockTablesCore mp.base2 d lps cvTasAll p₁ isRec A (i + 1) :=
       ⟨hcore.1, hcore.2.1, fun c hc hck h1 h2 j => hcore.2.2 c (by omega) hck h1 h2 j⟩
-    obtain ⟨ms, ctorsA, sortss⟩ := e
-    simp only at hname hnIdx hctors hsorts
+    obtain ⟨ms, ctorsA, sortss, sM⟩ := e
+    simp only at hname hnIdx hctors hsorts hsM
     -- a table is consed only at a member with ONE constructor and no index
     cases ctorsA with
     | nil =>
@@ -342,24 +350,25 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
       rw [h0]
     -- the table's cons
     cases hT : Ix.Kernel.checkStructProjTable (m := Ix.Kernel.CheckM md) ms.cvT.name cA.1.name
-        q.lps q.nP cA.2 q.resSort (Ix.Kernel.structProjGuards cA.1.type q.nP cA.2 (sortsOf i))
+        q.lps q.nP cA.2 sM (Ix.Kernel.structProjGuards cA.1.type q.nP cA.2 (sortsOf i))
         1 cA.1 env with
     | error er => rw [hT] at h; exact nomatch h
     | ok env' =>
     rw [hT] at h
-    rw [hqlps, hqnP, hqres, hTn] at hT
+    rw [hqlps, hqnP, hTn, hsM] at hT
+    obtain ⟨hsortT, hsEq, hzero⟩ := hS.sortT i cvTb hik hcvTb ⟨cA, hctorsEq⟩ hnIdx0
     obtain ⟨bodies, hbodies, -, -, hfreshTbl, henvOut⟩ := Ix.Kernel.checkStructProjTable_inv hT
     have hnpT : ∀ j, NoProjEnv env cvTb.name j := by
       rw [← hTn']; exact hcore.2.2 i (Nat.le_refl _) hik ⟨cA, hctorsEq⟩ hnIdx0
     obtain ⟨tbl, mp', henv, hstructN, hfreshT, hac, -⟩ :=
-      stageFixTableL (pps := d.ppsM i) (ds := d.dsF i 0) (Es := d.esF i 0)
+      stageFixTableS (pps := d.ppsM i) (ds := d.dsF i 0) (Es := d.esF i 0)
         (L := fun ψ => blockTyG d.k (d.w ψ) (fun c => d.uM c ψ) (fun c => d.IdsM c ψ)
           (d.toLfp.holeChains ψ) (d.ppsM i ψ) i)
-        mp.toEnvModelM hT hfT
+        mp.toEnvModelM hT hsEq hzero hfT
         (hS.etaData i cA hik hctorsEq) (hS.lpsT i cvTb hik hcvTb) hfC hlpsC
         (hS.stripC i cA hik hctorsEq)
         (by rw [← hTn']; exact hS.resultC i cA hik hctorsEq hnIdx0)
-        (hS.sortT i cvTb hik hcvTb ⟨cA, hctorsEq⟩ hnIdx0) hS.propFlag
+        hsortT hS.propFlag
         (by rw [← hTn']; exact hS.shapeT i hik)
         (hS.pshape i hik cA (by rw [hctorsEq]; exact List.mem_singleton_self _))
         (by rw [← hTn']; exact hS.resT i hik)

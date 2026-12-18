@@ -87,7 +87,7 @@ def DeclBlockRun (μ : CheckMode) (F : Nat) (env : Env md) (block : List (Consta
     -- 8  the install spine: the recursors with their rules at their majors,
     --    then the tables
     checkBlockTables (m := Ix.Kernel.CheckM md) p.toBlockShape
-      (p.members.zip (ctorsAs.zip sortsss))
+      (p.members.zip (ctorsAs.zip (sortsss.zip p.memberSorts)))
       (consBlockRecsT (consBlockCtors p.nP ctorsAs env₁).find?
         (·.constsResolve (consBlockCtors p.nP ctorsAs env₁)) p.toBlockShape 0 out
         (consBlockCtors p.nP ctorsAs env₁)) = .ok env₂

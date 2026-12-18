@@ -33,7 +33,7 @@ Two things follow, and they are the whole content of this module.
   supply them for the fixpoint leaf.  The one structural novelty at `k`
   is the η invariant: between the formers' conses and the last member's
   constructors up to `k` families are η-pending, so the loop threads
-  `EtaFamiliesClosedExceptL env names` (`ConLeche/Verify/EnvGuards.lean`).
+  `EtaFamiliesClosedExceptL env names` (`Verify/Inductives/BlockGuards.lean`).
 -/
 
 namespace Ix.Kernel.Model

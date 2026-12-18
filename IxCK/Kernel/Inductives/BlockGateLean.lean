@@ -24,7 +24,7 @@ verdict other than `ok` refuses the block.
 | G1 `recordPins` | `pass` | the block's stored records (`BlockRecords`), tied to the declaration (`gateRecordsTied`), with Lean's facts: index counts (members: the former stage's; auxiliary types: a `whnf` telescope), G3, G5, K |
 | G4 `auxRewrite`, `validIndApp` | `pass` | the AUXILIARY-REWRITTEN constructors, members' and auxiliary types', reduced with `ops.whnf` at the formers' environment extended by the auxiliary keys as axioms (`gateCtorIHs`); compared with the inductive hypotheses the recursors' minor premises carry |
 | member-freeness `memberFree` | `pass` | the member constructors' walked normal forms (`BlockPass.nfs`, member-abstracted); not the table (`BlockPass.tbl`), whose entries carry the members by construction (`nestCtorNf` moves the holes back to their instantiations) |
-| G6 `recursorsEq` | `installed` | each stored recursor, annotated (`ops.annotate`) at the environment holding the installed block, against the generated one installed under its key: type, rule count, rules' field counts and right-hand sides |
+| G6 `recursorsEq` | `installed` | each stored recursor, as stored, against the generated one installed under its key: type, rule count, rules' field counts and right-hand sides, syntactically up to level equivalence (binder annotations not compared: the generated recursor is installed); a block with a `let` in a former, constructor or auxiliary type is declined at `pass` |
 | eta, unit-likeness, K | `installed` | the installed formers' capabilities, against `nonRecStructure`, `unitLike`, `kTarget` |
 
 G1 reads the stored record fields a declaration does not carry (each
@@ -145,10 +145,9 @@ def gatePositive (ops : CheckerOps md m) (env : Env md) (classes : List (Key md)
 /-- **The inductive hypotheses Lean's recursor gives one constructor** of the
 auxiliary declaration: `(field, class)` for each field (binders after the
 `nP` parameters, syntactic, IC:506-511) whose domain is a valid application
-of a class.  `ty` is the constructor's auxiliary-rewritten type, as stored:
-each domain that mentions a class is annotated (`ops.annotate`, which also
-ζ-reduces its `let`s) before it is reduced, since reduction runs on
-annotated terms only. -/
+of a class.  `ty` is the constructor's auxiliary-rewritten type, as stored;
+it has no `let` (`gatePass` declines a block with one before G4), so
+`ops.whnf` can reduce its domains as they are. -/
 def gateCtorIHs (ops : CheckerOps md m) (env : Env md) (classes : List (Key md))
     (nLvls nP : Nat) (classIdx : List Nat) (ty : Expr md) : m (List (Nat × Nat)) := do
   let some (fvs, _) := openPisAtFvars (piCount ty) ty 0
@@ -157,8 +156,7 @@ def gateCtorIHs (ops : CheckerOps md m) (env : Env md) (classes : List (Key md))
   fields.foldlM (init := []) fun acc (fv, i) => do
     let dom := fv.fvarTypeD
     if occConst classes dom then
-      let domA ← ops.annotate env (nP + i) dom
-      match ← gatePositive ops env classes nLvls nP classIdx gateFuel (nP + i) domA with
+      match ← gatePositive ops env classes nLvls nP classIdx gateFuel (nP + i) dom with
       | some c => pure (acc ++ [(i, c)])
       | none => pure acc
     else pure acc
@@ -207,6 +205,15 @@ def gateRawRec (p₀ : BlockParts md) (isRec : Bool) : m Unit :=
   unless isRec == rawIsRec p₀.memberNames (p₀.allCtors.map (·.1.type)) do
     throw (.invalid "raw is_rec: the installer's verdict is not Lean's")
 
+/-- Does `e` contain a `let`? -/
+def gateHasLet : Expr md → Bool
+  | .letE .. => true
+  | .app f a => gateHasLet f || gateHasLet a
+  | .lam t b _ | .forallE t b _ => gateHasLet t || gateHasLet b
+  | .proj _ _ e => gateHasLet e
+  | .fvar _ t => gateHasLet t
+  | .bvar _ | .sort _ | .const _ _ | .lit _ => false
+
 /-- **`BlockGate.pass`**: G3, G7, G5 and K, G1, G4 and the member-freeness
 scan, in that order. -/
 def gatePass (recs? : Option (BlockRecords md)) (ops : CheckerOps md m)
@@ -227,6 +234,15 @@ def gatePass (recs? : Option (BlockRecords md)) (ops : CheckerOps md m)
     (auxClasses names nP memberCtors lookup q.rd.classes.length rc0.cvR.type)
   let nClasses := k + aux.length
   let nMinors := p.numCtors + (aux.map (·.ctorBodies.length)).sum
+  -- G6's precondition: Lean builds its recursors from these terms, keeping
+  -- their `let`s; the generated recursors are built from annotated, let-free
+  -- terms, so with a `let` here no stored recursor can be compared
+  -- syntactically with Lean's
+  if (p.members.any fun ms => gateHasLet ms.cvT.type) || memberCtors.any gateHasLet ||
+      aux.any (fun a => gateHasLet a.type || a.ctorBodies.any gateHasLet) then
+    throw (.notImplemented "G6: a former, constructor or auxiliary type with a `let`: the \
+      generated recursors are let-free and Lean's are not, so the stored ones cannot be \
+      compared with Lean's")
   -- G7
   gateVerdict "G7"
     (oneRecPerClass names nP (nP + nClasses + nMinors) aux lookup (p.recs.map (·.cvR.type)))
@@ -277,19 +293,19 @@ def gatePass (recs? : Option (BlockRecords md)) (ops : CheckerOps md m)
 /-- **`BlockGate.installed`**: G6, then the installed formers' capabilities
 against Lean's (eta, unit-likeness and K only where Lean has them).
 
-The generated recursors are built from the annotated constructors, in which
-annotation has ζ-reduced every `let`; Lean's are built from the declared
-ones and keep them.  So each stored recursor's type and right-hand sides are
-annotated (`ops.annotate`, which ζ-reduces the same way) before the
-comparison. -/
-def gateInstalled (ops : CheckerOps md m) (block : List (ConstantInfo md))
+G6 compares each stored recursor as stored: `recursorsEq` (syntactic up to
+level equivalence; binder annotations (`BinderMeta.pw`) are IxCK's, not
+Lean's, and are not compared: the installed recursor is the generated one,
+so the stored annotations reach nothing).  It is reached only for a
+block whose formers, constructors and auxiliary types have no `let`
+(`gatePass` declines the others), where Lean's recursors are let-free like
+the generated ones. -/
+def gateInstalled (_ops : CheckerOps md m) (block : List (ConstantInfo md))
     (q : BlockPass md (Env md)) (env' : Env md) : m Unit := do
   let p := q.p
   let some (_, _, rs) := blockSplit block | throw (.invalid "gate: the block does not split")
-  let input ← rs.mapM fun (cv, _, _, rules) => do
-    let ty ← ops.annotate env' 0 cv.type
-    let rhss ← rules.mapM fun r => do pure (r.nfields, ← ops.annotate env' 0 r.rhs)
-    pure ({ type := ty, rules := rhss } : RecTerms md)
+  let input := rs.map fun (cv, _, _, rules) =>
+    ({ type := cv.type, rules := rules.map fun r => (r.nfields, r.rhs) } : RecTerms md)
   let gen ← rs.mapM fun (cv, _, _, _) =>
     match env'.find? cv.name with
     | some (.recInfo cvG _ _ rulesG) =>

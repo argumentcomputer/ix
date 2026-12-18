@@ -321,14 +321,14 @@ theorem consBlockRecsT_extEta {find? : Key md → Option (ConstantInfo md)} {res
 /-- **The tables' phase keeps the η-families closed**: at every
 structure-like member one fresh table cons, nothing at any other. -/
 theorem checkBlockTables_etaClosed {q : BlockShape md} :
-    ∀ {l : List (MemberShape md × List ((ConstantVal md) × Nat) × List (List Level))}
+    ∀ {l : List (MemberShape md × List ((ConstantVal md) × Nat) × List (List Level) × Level)}
       {env env₂ : Env md},
       EtaFamiliesClosed env → checkBlockTables (m := Ix.Kernel.CheckM md) q l env = .ok env₂ →
       EtaFamiliesClosed env₂
   | [], env, env₂, hE, h => by
     simp only [checkBlockTables, pure, Except.pure, Except.ok.injEq] at h
     exact h ▸ hE
-  | (ms, ctorsA, sortss) :: rest, env, env₂, hE, h => by
+  | (ms, ctorsA, sortss, s) :: rest, env, env₂, hE, h => by
     unfold checkBlockTables at h
     obtain ⟨env', henv', h⟩ := exceptBind_ok h
     refine checkBlockTables_etaClosed ?_ h

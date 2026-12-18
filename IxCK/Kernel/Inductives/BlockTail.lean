@@ -52,8 +52,7 @@ belongs at `BlockGate.pass`, on `BlockPass.p`.
   member constructors' walked normal forms (`BlockPass.nfs`).
 * `BlockGate.installed`, after the tail: the installed (generated)
   recursors, read off the returned environment by key, against the
-  stream's (`declare_recursors`' equality), the stream's annotated through
-  the operations handed in.
+  stream's (`declare_recursors`' equality).
 -/
 
 namespace Ix.Kernel
@@ -145,16 +144,19 @@ def consBlockRecsT (find? : Key md → Option (ConstantInfo md)) (resolves : (Ex
 
 /-- **The projection table at every STRUCTURE-LIKE member** (one
 constructor, no index): the member's table at the tagged tower's
-projection offset `1`; nothing at any other member. -/
+projection offset `1`, at the member's OWN result sort `s` (the sort its
+installed former's telescope ends in, which may differ from member 0's up to
+`Level.isEquiv`); nothing at any other member. -/
 def checkBlockTables (p : (BlockShape md)) :
-    List ((MemberShape md) × List ((ConstantVal md) × Nat) × List (List Level)) → (Env md) → m (Env md)
+    List ((MemberShape md) × List ((ConstantVal md) × Nat) × List (List Level) × Level) →
+      (Env md) → m (Env md)
   | [], env => pure env
-  | (ms, ctorsA, sortss) :: rest, env => do
+  | (ms, ctorsA, sortss, s) :: rest, env => do
     let env' ←
       (match ctorsA, sortss with
        | [cA], [sorts] =>
          if ms.nIdx == 0 then
-           checkStructProjTable ms.cvT.name cA.1.name p.lps p.nP cA.2 p.resSort
+           checkStructProjTable ms.cvT.name cA.1.name p.lps p.nP cA.2 s
              (structProjGuards cA.1.type p.nP cA.2 sorts) 1 cA.1 env
          else pure env
        | _, _ => pure env)
@@ -173,7 +175,7 @@ def checkBlockTail (ops : CheckerOps md m) (block : List (ConstantInfo md))
     q.tbl.toList q.rd q.cls block q.cvTas
   let env₃ := consBlockRecsT env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out env₂
   checkBlockTables p.toBlockShape
-    (p.members.zip (q.ctorsAs.zip q.sortsss)) env₃
+    (p.members.zip (q.ctorsAs.zip (q.sortsss.zip p.memberSorts))) env₃
 
 /-- **The call points of the Lean-faithfulness checks** (see the module
 docstring): each receives what is in hand where it runs, and either
@@ -190,9 +192,8 @@ structure BlockGate (md : Mode) (m : Type → Type) where
   reduction of the auxiliary-rewritten constructors), the stream's records
   and the pass -/
   pass : CheckerOps md m → List (ConstantInfo md) → BlockPass md (Env md) → m Unit
-  /-- after the tail: the checker's operations (for the annotation of the
-  stream's recursors), the stream's records, the pass and the environment
-  holding the installed block -/
+  /-- after the tail: the checker's operations, the stream's records, the
+  pass and the environment holding the installed block -/
   installed : CheckerOps md m → List (ConstantInfo md) → BlockPass md (Env md) → Env md → m Unit
 
 /-- Check and install an inductive block at the call points `gate`: the

@@ -121,6 +121,10 @@ structure BlockShape (md : Mode) where
   large : Bool
   /-- the result sort is provably `Prop` -/
   isProp : Bool
+  /-- each member's result sort as its checked telescope ends, in block order
+  (`resSort` is member 0's; the others are only `Level.isEquiv` to it); empty
+  until the formers' stage -/
+  memberSorts : List Level := []
   deriving Repr, Inhabited
 
 /-- The constructors of a list of members, counted (a recursion, not a
@@ -172,6 +176,28 @@ def majorIdxAt (p : BlockShape md) (r : Nat) : Nat :=
 the other members' being `Level.isEquiv` to it). -/
 def withSort (p : BlockShape md) (s : Level) : BlockShape md :=
   { p with resSort := s, isProp := Level.isEquiv s .zero == some true }
+
+/-- The record completed with the formers' stage's sorts: member 0's as the
+block's, and every member's own. -/
+def withSorts (p : BlockShape md) (s : Level) (ss : List Level) : BlockShape md :=
+  { p.withSort s with memberSorts := ss }
+
+@[simp] theorem withSorts_memberSorts (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).memberSorts = ss := rfl
+@[simp] theorem withSorts_members (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).members = p.members := rfl
+@[simp] theorem withSorts_recs (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).recs = p.recs := rfl
+@[simp] theorem withSorts_nP (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).nP = p.nP := rfl
+@[simp] theorem withSorts_elim (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).elim = p.elim := rfl
+@[simp] theorem withSorts_resSort (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).resSort = s := rfl
+@[simp] theorem withSorts_large (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).large = p.large := rfl
+@[simp] theorem withSorts_isProp (p : BlockShape md) (s : Level) (ss : List Level) :
+    (p.withSorts s ss).isProp = (Level.isEquiv s .zero == some true) := rfl
 
 @[simp] theorem withSort_members (p : BlockShape md) (s : Level) :
     (p.withSort s).members = p.members := rfl
@@ -459,8 +485,8 @@ def blockShape? (nPd : Nat) (block : List (ConstantInfo md)) : Option (BlockShap
             | elim :: relps => if relps == lps && !lps.contains elim then some elim else none
             | [] => none
           match large? with
-          | some elim => some ⟨members, recsL, nP, elim, s, true, isProp⟩
-          | none => some ⟨members, recsL, nP, 0, s, false, isProp⟩
+          | some elim => some ⟨members, recsL, nP, elim, s, true, isProp, []⟩
+          | none => some ⟨members, recsL, nP, 0, s, false, isProp, []⟩
         else none
     | _, _ => none
   | none => none

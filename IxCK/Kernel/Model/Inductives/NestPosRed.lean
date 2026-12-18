@@ -1,6 +1,7 @@
 module
 
 import IxCK.Kernel.Model.Inductives.NestPosOut
+import IxCK.Kernel.Model.Inductives.TargetIhSlot
 public import IxCK.Kernel.Verify.Inductives.PosDeriv
 public import IxCK.Kernel.Semantics.Inductives.FieldsEqOn
 public import IxCK.Kernel.Model.Rules.Inputs
@@ -83,33 +84,6 @@ theorem graded_cons_congr {Δ : List AnnotTerm} {A B e : AnnotTerm}
   fun ρ hρ => hg ρ (sat_cons_congr (fun σ hσ => (h σ hσ).symm) hρ)
 
 /-! ## A reading names only stored constants -/
-
-/-- Instantiating a bound variable only adds constants. -/
-private theorem constsBound_of_instantiate1 {env₀ : Env md} {v : Expr md} :
-    ∀ (e : Expr md) (k : Nat), ConstsBound env₀ (e.instantiate1 v k) → ConstsBound env₀ e := by
-  intro e
-  induction e with
-  | bvar i => intro _ _; simp
-  | fvar i ty _ => intro k h; simpa [Expr.instantiate1] using h
-  | sort u => intro _ _; simp
-  | lit l => intro _ _; simp
-  | const n us => intro k h; simpa [Expr.instantiate1] using h
-  | app f a ihf iha =>
-    intro k h; simp only [Expr.instantiate1, constsBound_app] at h ⊢
-    exact ⟨ihf k h.1, iha k h.2⟩
-  | lam ty b m iht ihb =>
-    intro k h; simp only [Expr.instantiate1, constsBound_lam] at h ⊢
-    exact ⟨iht k h.1, ihb (k + 1) h.2⟩
-  | forallE ty b m iht ihb =>
-    intro k h; simp only [Expr.instantiate1, constsBound_forallE] at h ⊢
-    exact ⟨iht k h.1, ihb (k + 1) h.2⟩
-  | letE ty v' b _ iht ihv ihb =>
-    intro k h; simp only [Expr.instantiate1, constsBound_letE] at h ⊢
-    exact ⟨iht k h.1, ihv k h.2.1, ihb (k + 1) h.2.2⟩
-  | proj s i x ih =>
-    intro k h; simp only [Expr.instantiate1, constsBound_proj] at h ⊢
-    exact ih k h
-
 
 omit [SetTheory V] in
 /-- **A term that reads names only stored constants**, once its free

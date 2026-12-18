@@ -1100,6 +1100,98 @@ theorem stageFixTableL (mp : EnvModelM V μ env)
       show x = (ts ++ (List.range nF).map fun j => projS (j + 1) x).foldl SetTheory.app _
       exact fixEntryEtaCoreL (hCDlen _) (hFD.len _) (hiff _) (hokB _) (hfold _) ts x hlents hsp hmem
 
+/-- **The P step at a block member's projection table at the member's own
+sort**: the table records the sort `s` the member's former is written at,
+which agrees with the block's sort `resSort` at every valuation and in its
+zero test; the family is read at `resSort`. -/
+theorem stageFixTableS (mp : EnvModelM V μ env)
+    {T : Key md} {lps : List LevelParam} {nP : Nat} {s resSort : Level} {isProp : Bool}
+    {cvTa cvCa : ConstantVal md} {nF : Nat} {sorts : List Level}
+    {envOut : Env md} {caps : IndCaps md}
+    (hTbl : Ix.Kernel.checkStructProjTable (m := Ix.Kernel.CheckM md) T cvCa.name
+      lps nP nF s
+      (Ix.Kernel.structProjGuards cvCa.type nP nF sorts) 1 cvCa env = .ok envOut)
+    (hsEq : ∀ φ : LevelParam → Nat, s.eval φ = resSort.eval φ)
+    (hzero : (Level.isEquiv s .zero == some true) = (Level.isEquiv resSort .zero == some true))
+    (hfT : env.find? T = some (.indInfo cvTa caps))
+    (hcaps : caps.eta = true → (Level.isEquiv resSort .zero == some true) = false ∧
+      caps.etaCtor = some cvCa.name ∧ caps.etaParams = nP ∧ caps.etaFields = nF)
+    (hlpsT : cvTa.levelParams = lps)
+    (hfC : env.find? cvCa.name = some (.ctorInfo cvCa nP nF))
+    (hlpsC : cvCa.levelParams = lps)
+    (hstripC : (cvCa.type.stripPis (nP + nF)).isSome = true)
+    (hresultC : ∃ bs, cvCa.type.stripPis (nP + nF) = some (bs,
+      Expr.mkAppN (.const T (lps.map .param))
+        ((List.range nP).map fun k => .bvar (nF + nP - 1 - k))))
+    (hsortT : ∃ bs, cvTa.type.stripPis nP = some (bs, .sort s))
+    (hProp : isProp = (Level.isEquiv resSort .zero == some true))
+    (hTshape : T.isProjFnShape = false)
+    (hCshape : cvCa.name.isProjFnShape = false)
+    (hresT : Ix.Kernel.reservedBasisNames.contains T = false)
+    (hresC : Ix.Kernel.reservedBasisNames.contains cvCa.name = false)
+    (hnp : ∀ j, NoProjEnv env T j)
+    {pps ds : (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)} {Es : (LevelParam → Nat) → List AnnotTerm}
+    (hFD : FormerData mp.base2 cvTa nP resSort pps)
+    (hCDread : ∀ ψ, denoteMeta mp.base2.acval env ψ 0 cvCa.type
+      = some (mkPisAV (ds ψ) (ctorBodyAVI mp.base2 T nP nF ψ (Es ψ))))
+    (hCDlen : ∀ ψ, (ds ψ).length = nP + nF)
+    (hCDbelow : ∀ ψ, DomsBelow 0 (ds ψ))
+    (hleq : ∀ k, k < nF → isProp = false → ∀ φ : LevelParam → Nat,
+        Level.eval φ (sorts.getD k .zero) ≤ Level.eval φ resSort)
+    {L : (LevelParam → Nat) → AnnotTerm}
+    (hleafT : ∀ ψ, mp.base2.acval T ψ = L ψ)
+    (hleafC : ∀ ψ, mp.base2.acval cvCa.name ψ
+      = sumMkAV (resSort.eval ψ) 0 (ds ψ) (((ds ψ).drop nP).map (·.2.2))
+          (uChains [((ds ψ).drop nP).map (·.2.2)]))
+    (hlam : ∀ ψ, ∃ B, L ψ = mkLamsAV ((pps ψ).map fun d => (resSort.eval ψ + 1, d.2.2)) B)
+    (hfold : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V) (ts : List V),
+      SpineFit ρ ((pps ψ).map (·.2.2)) ts →
+      ts.foldl SetTheory.app (interp V ρ (L ψ))
+        = sumSet (resSort.eval ψ) (sumFibre (resSort.eval ψ) (consList ts ρ)
+            [((ds ψ).drop nP).map (·.2.2) ++ [idxEqAV []]]))
+    (hiff : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Sat V ((pps ψ).map (·.2.2)).reverse ρ ↔
+        Sat V (((ds ψ).take nP).map (·.2.2)).reverse ρ)
+    (hfields : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Sat V (((ds ψ).take nP).map (·.2.2)).reverse ρ →
+        FieldsOkB (resSort.eval ψ) ρ (((ds ψ).drop nP).map (·.2.2)) ∧
+        FieldsValid ρ (((ds ψ).drop nP).map (·.2.2)))
+    (hboundP : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Sat V (((ds ψ).take nP).map (·.2.2)).reverse ρ →
+        isProp = false → FieldsBound (resSort.eval ψ) ρ (((ds ψ).drop nP).map (·.2.2)))
+    (hsortsF : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      Sat V (((ds ψ).take nP).map (·.2.2)).reverse ρ →
+        ∀ j, j < nF → ∀ as : List V,
+          SpineFit ρ ((((ds ψ).drop nP).map (·.2.2)).take j) as →
+          interp V (consList as ρ) ((((ds ψ).drop nP).map (·.2.2)).getD j default)
+            ∈ˢ (univ ((sorts.getD j .zero).eval ψ) : V)) :
+    ∃ (tbl : ProjTable md) (mp' : EnvModelM V μ envOut),
+      envOut = ⟨.projInfo tbl :: env.consts⟩ ∧ tbl.structName = T ∧
+      env.find? (ConstantInfo.projInfo tbl).name = none ∧
+      mp'.base2.acval = acvalWith mp.base2.acval (ConstantInfo.projInfo tbl).name
+        (fun _ => .sort 0) ∧
+      ((∀ (cv : ConstantVal md) (v : Expr md), ConstantInfo.thmInfo cv v ∈ env.consts →
+        ∀ i, Expr.NoProjAt T i v) → ModelExt mp mp') := by
+  have hFD' : FormerData mp.base2 cvTa nP s pps :=
+    { read := fun ψ => by rw [hsEq ψ]; exact hFD.read ψ
+      len := hFD.len
+      bits := hFD.bits
+      okTy := fun ψ ρ => by rw [hsEq ψ]; exact hFD.okTy ψ ρ
+      below := hFD.below
+      params := fun ψ₁ ψ₂ hφ => ⟨(hFD.params ψ₁ ψ₂ hφ).1, by
+        rw [hsEq ψ₁, hsEq ψ₂]; exact (hFD.params ψ₁ ψ₂ hφ).2⟩
+      tf := hFD.tf
+      tb := hFD.tb
+      cr := hFD.cr }
+  exact stageFixTableL (isProp := isProp) mp hTbl hfT (fun h => by rw [hzero]; exact hcaps h)
+    hlpsT hfC hlpsC
+    hstripC hresultC hsortT (by rw [hzero]; exact hProp) hTshape hCshape hresT hresC hnp hFD'
+    hCDread hCDlen hCDbelow (fun k hk hp φ => by rw [hsEq φ]; exact hleq k hk hp φ) hleafT
+    (fun ψ => by rw [hsEq ψ]; exact hleafC ψ) (fun ψ => by rw [hsEq ψ]; exact hlam ψ)
+    (fun ψ ρ ts h => by rw [hsEq ψ]; exact hfold ψ ρ ts h) hiff
+    (fun ψ ρ h => by rw [hsEq ψ]; exact hfields ψ ρ h)
+    (fun ψ ρ h hp => by rw [hsEq ψ]; exact hboundP ψ ρ h hp) hsortsF
+
 /-! ## The fieldless laws over any leaf -/
 
 /-- Unit-likeness at a fieldless one-constructor leaf `L`, read off its fold. -/

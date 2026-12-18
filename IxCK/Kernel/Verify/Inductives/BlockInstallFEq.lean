@@ -191,12 +191,12 @@ theorem checkStructProjTableF_mkFEnv (hth : ∀ {α β : Type} (e : CheckError m
 /-- **The projection tables through the index**, at the plain walkers,
 return `mkFEnv` of `checkBlockTables`' environment. -/
 theorem checkBlockTablesF_eq (hth : ∀ {α β : Type} (e : CheckError md) (k : α → m β), (throw e : m α) >>= k = throw e) (p : BlockShape md) :
-    ∀ (xs : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level)))
+    ∀ (xs : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level) × Level))
       (env : Env md),
       checkBlockTablesF (m := m) .plain p xs (mkFEnv env)
         = checkBlockTables (m := m) p xs env >>= fun e => pure (mkFEnv e)
   | [], _ => by simp only [checkBlockTablesF, checkBlockTables, pure_bind]
-  | (ms, ctorsA, sortss) :: rest, env => by
+  | (ms, ctorsA, sortss, _) :: rest, env => by
     simp only [checkBlockTablesF, checkBlockTables, bind_assoc]
     split
     · split

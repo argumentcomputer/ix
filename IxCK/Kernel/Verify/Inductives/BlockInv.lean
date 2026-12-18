@@ -27,7 +27,10 @@ per-member constructor stage the block's loop calls is `checkDeclCtors`
   every member, at that environment;
 * **the pass** (`checkBlockPass_inv`), whose last stage is the
   positivity function's run (inverted in `PositivityInv.lean`);
-* **the tail** (`checkBlockIdxSorts_inv`, `checkBlockTail_inv`).
+* **the tail** (`checkBlockIdxSorts_inv`, `checkBlockTail_inv`), with each
+  member's own sort (`checkBlockInds_memberSorts`, `checkBlockPass_memberSorts`)
+  and the projection tables installed at it (`checkBlockTables_inv`,
+  `checkBlockPassTail_tableSort`).
 
 The recursor stage stays OPAQUE here — `checkBlockTail_inv` exposes it
 as `checkBlockRec … = .ok rs`; its run is read in `RecCheckRun.lean`.
@@ -204,7 +207,7 @@ theorem checkBlockInds_shape {env envI : (Env md)} {p : (BlockParts md)} {isRec 
       (cvs : List ((ConstantVal md) × Level)),
       p.members = ms0 :: rest ∧
       cvTas = cvTa0 :: cvs.map (·.1) ∧
-      p₁ = p.toBlockShape.withSort s0 ∧
+      p₁ = p.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2)) ∧
       envI = consBlockInds p₁ isRec cvTas 0 env ∧
       checkBlockTele (fueledOps mode F) env p.nP ms0 = .ok (cvTa0, s0) ∧
       checkBlockTeles (fueledOps mode F) env p.nP rest = .ok cvs ∧
@@ -502,7 +505,7 @@ theorem checkBlockTail_inv {env₂ : (Env md)} {block : List (ConstantInfo md)} 
         q.p (blockNestedBit q.p.toBlockShape q.kinds) q.params q.tbl.toList q.rd q.cls block
           q.cvTas = .ok out ∧
       checkBlockTables (m := CheckM md) q.p.toBlockShape
-        (q.p.members.zip (q.ctorsAs.zip q.sortsss))
+        (q.p.members.zip (q.ctorsAs.zip (q.sortsss.zip q.p.memberSorts)))
         (consBlockRecsT (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
           (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape 0 out
           (consBlockCtors q.p.nP q.ctorsAs q.env₁)) = .ok env₂ := by
@@ -524,5 +527,128 @@ theorem checkBlockTail_inv {env₂ : (Env md)} {block : List (ConstantInfo md)} 
   rw [hRec] at h
   dsimp only at h
   exact ⟨isorts, out, rfl, rfl, h⟩
+
+/-! ## Each member's own sort, and the projection tables -/
+
+/-- **A structure-like member's table sort `s`**, against the member's own
+installed former `cvTa` and the block's result sort `s0`: the former's
+telescope ends syntactically in `.sort s`, and `s` is `Level.isEquiv` to
+`s0`. -/
+structure StructTableSort (nP : Nat) (cvTa : ConstantVal md) (s s0 : Level) : Prop where
+  ends : ∃ bs, cvTa.type.stripPis nP = some (bs, .sort s)
+  equiv : Level.isEquiv s s0 = some true
+
+/-- **Each member's own sort**: the record the formers' stage returns lists,
+per member, the sort its installed former's telescope ends in, which is
+`Level.isEquiv` to the block's result sort. -/
+theorem checkBlockInds_memberSorts {env envI : (Env md)} {p : (BlockParts md)} {isRec : Bool}
+    {cvTas : List (ConstantVal md)} {p₁ : (BlockShape md)} {F : Nat}
+    (h : checkBlockInds (fueledOps mode F) env p isRec = .ok (envI, cvTas, p₁)) :
+    p₁.memberSorts.length = p.members.length ∧
+    ∀ (i : Nat) (ms : MemberShape md) (cvTa : ConstantVal md),
+      p.members[i]? = some ms → cvTas[i]? = some cvTa →
+      ∃ s, p₁.memberSorts[i]? = some s ∧
+        checkBlockTele (fueledOps mode F) env p.nP ms = .ok (cvTa, s) ∧
+        (∃ bs, cvTa.type.stripPis (p.nP + ms.nIdx) = some (bs, .sort s)) ∧
+        Level.isEquiv s p₁.resSort = some true := by
+  obtain ⟨ms0, rest, cvTa0, s0, cvs, hm, rfl, rfl, -, h0, hcvs, hagree⟩ := checkBlockInds_shape h
+  obtain ⟨hlen, hall⟩ := checkBlockTeles_inv hcvs
+  refine ⟨by simp [hm, hlen], ?_⟩
+  intro i ms cvTa hms hcv
+  rw [hm] at hms
+  cases i with
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hms hcv
+    subst hms; subst hcv
+    obtain ⟨-, -, -, -, hbs⟩ := checkBlockTele_shape h0
+    exact ⟨s0, rfl, h0, hbs, Level.isEquiv_of_beq (by simp)⟩
+  | succ i =>
+    simp only [List.getElem?_cons_succ, List.getElem?_map] at hms hcv
+    obtain ⟨q, hq, hq'⟩ := hall i ms hms
+    rw [hq] at hcv
+    obtain ⟨cvTa', s⟩ := q
+    simp only [Option.map_some, Option.some.injEq] at hcv
+    subst hcv
+    obtain ⟨-, -, -, -, hbs⟩ := checkBlockTele_shape hq'
+    have hmem : (cvTa', s) ∈ cvs := List.mem_of_getElem? hq
+    have heq := (checkBlockAgree_inv hagree _ hmem).1
+    refine ⟨s, ?_, hq', hbs, by simpa using heq⟩
+    simp [BlockShape.withSorts_memberSorts, hq]
+
+/-- **The pass's record carries each member's own sort** (as
+`checkBlockInds_memberSorts`, read through the pass). -/
+theorem checkBlockPass_memberSorts {env : (Env md)} {p₀ : (BlockParts md)} {isRec : Bool}
+    {q : BlockPass md (Env md)} {F : Nat}
+    (h : checkBlockPass (fueledOps mode F) env p₀ isRec = .ok q) :
+    q.p.memberSorts.length = q.p.members.length ∧
+    ∀ (i : Nat) (ms : MemberShape md) (cvTa : ConstantVal md),
+      q.p.members[i]? = some ms → q.cvTas[i]? = some cvTa →
+      ∃ s, q.p.memberSorts[i]? = some s ∧
+        (∃ bs, cvTa.type.stripPis (q.p.nP + ms.nIdx) = some (bs, .sort s)) ∧
+        Level.isEquiv s q.p.resSort = some true := by
+  obtain ⟨p₁, _, _, _, _, hInd, -, -, -, -, -, -, -, hq⟩ := checkBlockPass_inv h
+  obtain ⟨hlen, hall⟩ := checkBlockInds_memberSorts hInd
+  obtain ⟨-, -, -, s0, cvs, -, -, hp₁, -⟩ := checkBlockInds_shape hInd
+  have hmem : q.p.members = p₀.members := by rw [hq, hp₁]; rfl
+  have hnP : q.p.nP = p₀.nP := by rw [hq, hp₁]; rfl
+  have hms : q.p.memberSorts = p₁.memberSorts := by rw [hq]; rfl
+  have hres : q.p.resSort = p₁.resSort := by rw [hq]; rfl
+  refine ⟨by rw [hms, hmem]; exact hlen, fun i ms cvTa hm hc => ?_⟩
+  rw [hmem] at hm
+  obtain ⟨s, hs, -, hbs, heq⟩ := hall i ms cvTa hm hc
+  exact ⟨s, by rw [hms]; exact hs, by rw [hnP]; exact hbs, by rw [hres]; exact heq⟩
+
+/-- **The projection tables, inverted**: at every structure-like entry (one
+constructor, one sort list, no index) the table was installed at that entry's
+own sort `s`. -/
+theorem checkBlockTables_inv {p : BlockShape md} :
+    ∀ {xs : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level) × Level)}
+      {env env' : Env md},
+      checkBlockTables (m := CheckM md) p xs env = .ok env' →
+      ∀ (i : Nat) (ms : MemberShape md) (cA : ConstantVal md × Nat) (sorts : List Level)
+        (s : Level),
+        xs[i]? = some (ms, [cA], [sorts], s) → ms.nIdx = 0 →
+        ∃ e e', checkStructProjTable (m := CheckM md) ms.cvT.name cA.1.name p.lps p.nP cA.2 s
+          (structProjGuards cA.1.type p.nP cA.2 sorts) 1 cA.1 e = .ok e'
+  | [], _, _, _, i, _, _, _, _, hi, _ => by simp at hi
+  | (ms, ctorsA, sortss, s) :: rest, env, env', h, i, ms', cA, sorts, s', hi, hn => by
+    unfold checkBlockTables at h
+    obtain ⟨e₁, h₁, h⟩ := exceptBind_ok h
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hi
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hi
+      have hn' : (ms.nIdx == 0) = true := by simp [hn]
+      simp only [hn', if_true] at h₁
+      exact ⟨env, e₁, h₁⟩
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at hi
+      exact checkBlockTables_inv h i ms' cA sorts s' hi hn
+
+/-- **A structure-like member's table, at its own sort**: after an accepted
+pass and tail, every member with one constructor and no index had its
+projection table installed at its own sort `s` (`q.p.memberSorts`), which
+`StructTableSort` relates to its installed former and the block's result
+sort. -/
+theorem checkBlockPassTail_tableSort {env env₂ : (Env md)} {p₀ : (BlockParts md)}
+    {isRec : Bool} {q : BlockPass md (Env md)} {block : List (ConstantInfo md)} {F : Nat}
+    (hp : checkBlockPass (fueledOps mode F) env p₀ isRec = .ok q)
+    (ht : checkBlockTail (m := CheckM md) (fueledOps mode F) block q = .ok env₂) :
+    ∀ (i : Nat) (ms : MemberShape md) (cvTa : ConstantVal md) (cA : ConstantVal md × Nat)
+      (sorts : List Level),
+      q.p.members[i]? = some ms → q.cvTas[i]? = some cvTa → q.ctorsAs[i]? = some [cA] →
+      q.sortsss[i]? = some [sorts] → ms.nIdx = 0 →
+      ∃ s, q.p.memberSorts[i]? = some s ∧ StructTableSort q.p.nP cvTa s q.p.resSort ∧
+        ∃ e e', checkStructProjTable (m := CheckM md) ms.cvT.name cA.1.name q.p.lps q.p.nP
+          cA.2 s (structProjGuards cA.1.type q.p.nP cA.2 sorts) 1 cA.1 e = .ok e' := by
+  intro i ms cvTa cA sorts hm hc hcs hss hn
+  obtain ⟨-, hall⟩ := checkBlockPass_memberSorts hp
+  obtain ⟨s, hs, ⟨bs, hbs⟩, heq⟩ := hall i ms cvTa hm hc
+  obtain ⟨_, _, -, -, htab⟩ := checkBlockTail_inv ht
+  have hi : (q.p.members.zip (q.ctorsAs.zip (q.sortsss.zip q.p.memberSorts)))[i]?
+      = some (ms, [cA], [sorts], s) := by
+    simp [List.getElem?_zip_eq_some, hm, hcs, hss, hs]
+  refine ⟨s, hs, ⟨⟨bs, by simpa [hn] using hbs⟩, heq⟩, ?_⟩
+  exact checkBlockTables_inv htab i ms cA sorts s hi hn
 
 end Ix.Kernel

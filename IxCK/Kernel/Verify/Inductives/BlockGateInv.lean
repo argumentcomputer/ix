@@ -20,13 +20,13 @@ accepted `checkBlock` run is one at which every admission check of
 - G2 (`uniformOccs`) and the syntactic parameter reading (`paramsSyntactic`)
   on the declared constructors (`gateDeclared_inv`);
 - the installer's `is_rec` is Lean's (`gateRawRec_inv`);
-- G3 (`auxClasses`), G7 (`oneRecPerClass`), G5 (`elimLevel`), G1
+- G3 (`auxClasses`), no `let` in the declared or auxiliary types (`gateHasLet`),
+  G7 (`oneRecPerClass`), G5 (`elimLevel`), G1
   (`recordPins`, with the stored records present and tied to the
   declaration), G4 (the auxiliary rewrite, and the inductive hypotheses
   Lean's recursive fields name equal to the ones the recursors' minors carry)
   and the member-freeness scan (`memberFree`) (`gatePass_inv`);
-- G6 (`recursorsEq`, the stream's recursors annotated at the installed
-  block's environment) and, at every member, the installed former's eta,
+- G6 on the stream's recursors as stored (`recursorsEq`) and, at every member, the installed former's eta,
   unit-likeness and K flags each implying Lean's (`gateInstalled_inv`).
 -/
 
@@ -127,7 +127,8 @@ theorem gateRawRec_inv {p₀ : BlockParts md} {isRec : Bool} {u : Unit}
   · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
     exact nomatch h
 
-/-- **`BlockGate.pass` of `leanGate`, inverted**: G3, G7, G5, G1 (the stored
+/-- **`BlockGate.pass` of `leanGate`, inverted**: G3, no `let` in a former,
+constructor or auxiliary type, G7, G5, G1 (the stored
 records present and tied to the declaration), G4 and the member-freeness scan
 each returned `ok`, at the values the pass hands the gate. -/
 theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (CheckM md)}
@@ -143,6 +144,10 @@ theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (Ch
       auxClasses q.p.memberNames q.p.nP (q.p.allCtors.map (·.1.type))
         (gateContainerView q.env₁.find? q.p.memberNames) q.rd.classes.length rc0.cvR.type
         = .ok aux ∧
+      -- no `let` in a former, constructor or auxiliary type
+      ((q.p.members.any fun ms => gateHasLet ms.cvT.type) ||
+        (q.p.allCtors.map (·.1.type)).any gateHasLet ||
+        aux.any (fun a => gateHasLet a.type || a.ctorBodies.any gateHasLet)) = false ∧
       -- G7
       oneRecPerClass q.p.memberNames q.p.nP
         (q.p.nP + (q.p.memberNames.length + aux.length)
@@ -209,6 +214,9 @@ theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (Ch
   | some rc0 =>
   simp only [hrc] at h
   obtain ⟨aux, hG3, h⟩ := exceptBind_ok h
+  split at h
+  · exact nomatch h
+  rename_i hlet
   obtain ⟨_, hG7, h⟩ := exceptBind_ok h
   obtain ⟨_, hG5, h⟩ := exceptBind_ok h
   cases hps : openPisAtFvars q.p.nP ms0.cvT.type 0 with
@@ -236,7 +244,8 @@ theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (Ch
       (gateMinorIHs q.rd)) = true
   case neg => simp only [hih, Bool.false_eq_true, ↓reduceIte] at h; exact nomatch h
   simp only [hih, ↓reduceIte] at h
-  refine ⟨ms0, cvTs, cs, rs, rc0, aux, rfl, rfl, rfl, gateExcept_ok hG3, gateVerdict_ok hG7,
+  refine ⟨ms0, cvTs, cs, rs, rc0, aux, rfl, rfl, rfl, gateExcept_ok hG3,
+    Bool.eq_false_iff.mpr hlet, gateVerdict_ok hG7,
     gateVerdict_ok hG5, ps, tb, auxIdx, recs, hps, hIdx, rfl, htied, gateVerdict_ok hG1, hkeys,
     ⟨memberRw, auxRw, ihss, hmRw, ?_, haRw, hihss, eq_of_beq hih⟩, gateVerdict_ok h⟩
   · intro ms hms c hc
@@ -255,13 +264,9 @@ theorem gateInstalled_inv {ops : CheckerOps md (CheckM md)} {block : List (Const
       (rs : List (ConstantVal md × Nat × Nat × List (RecRule md)))
       (input gen : List (RecTerms md)) (ms0 : MemberShape md),
       blockSplit block = some (cvTs, cs, rs) ∧
-      -- the stream's recursors, annotated at the installed block's environment
-      input.length = rs.length ∧
-      (∀ (i : Nat) (r : ConstantVal md × Nat × Nat × List (RecRule md)), rs[i]? = some r →
-        ∃ ty rhss, ops.annotate env' 0 r.1.type = .ok ty ∧ rhss.length = r.2.2.2.length ∧
-          (∀ (j : Nat) (x : RecRule md), r.2.2.2[j]? = some x →
-            ∃ a, ops.annotate env' 0 x.rhs = .ok a ∧ rhss[j]? = some (x.nfields, a)) ∧
-          input[i]? = some { type := ty, rules := rhss }) ∧
+      -- the stream's recursors, as stored
+      input = rs.map (fun r => ({ type := r.1.type, rules := r.2.2.2.map fun x => (x.nfields, x.rhs) } :
+        RecTerms md)) ∧
       -- G6
       recursorsEq input gen = .ok ∧
       gen.length = rs.length ∧
@@ -284,29 +289,14 @@ theorem gateInstalled_inv {ops : CheckerOps md (CheckM md)} {block : List (Const
   | some sp =>
   obtain ⟨cvTs, cs, rs⟩ := sp
   simp only [hsp] at h
-  obtain ⟨input, hinput, h⟩ := exceptBind_ok h
   obtain ⟨gen, hgen, h⟩ := exceptBind_ok h
   obtain ⟨_, hG6, h⟩ := exceptBind_ok h
   cases hms : q.p.members.head? with
   | none => simp only [hms] at h; exact nomatch h
   | some ms0 =>
   simp only [hms] at h
-  obtain ⟨hlenI, hallI⟩ := exceptMapM_ok hinput
   obtain ⟨hlen, hall⟩ := exceptMapM_ok hgen
-  refine ⟨cvTs, cs, rs, input, gen, ms0, rfl, hlenI, ?_, gateVerdict_ok hG6, hlen, ?_, rfl, ?_⟩
-  · intro i r hi
-    obtain ⟨t, ht, hf⟩ := hallI i r hi
-    obtain ⟨cv, a, b, rules⟩ := r
-    dsimp only at hf
-    obtain ⟨ty, hty, hf⟩ := exceptBind_ok hf
-    obtain ⟨rhss, hrhss, hf⟩ := exceptBind_ok hf
-    cases hf
-    obtain ⟨hlenR, hallR⟩ := exceptMapM_ok hrhss
-    refine ⟨ty, rhss, hty, hlenR, fun j x hj => ?_, ht⟩
-    obtain ⟨y, hy, hx⟩ := hallR j x hj
-    obtain ⟨a', ha', hx⟩ := exceptBind_ok hx
-    cases hx
-    exact ⟨a', ha', hy⟩
+  refine ⟨cvTs, cs, rs, _, gen, ms0, rfl, rfl, gateVerdict_ok hG6, hlen, ?_, rfl, ?_⟩
   · intro i r hi
     obtain ⟨g, hg, hf⟩ := hall i r hi
     obtain ⟨cv, a, b, c⟩ := r

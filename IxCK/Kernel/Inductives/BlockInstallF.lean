@@ -91,7 +91,7 @@ def checkBlockIndsF (ops : CheckerOps md m) (fe : (FEnv md)) (p : (BlockParts md
     let (cvTa0, s0) ← checkBlockTeleF ops fe p.nP ms0
     let cvs ← checkBlockTelesF ops fe p.nP rest
     checkBlockAgreeF ops fe p.nP cvTa0 s0 cvs
-    let p₁ := p.toBlockShape.withSort s0
+    let p₁ := p.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))
     let cvTas := cvTa0 :: cvs.map (·.1)
     pure (consBlockIndsF p₁ isRec cvTas 0 fe, cvTas, p₁)
 
@@ -232,14 +232,15 @@ holding the rule-less recursors its rules are inferred at.
 
 /-- `checkBlockTables` through the index. -/
 def checkBlockTablesF (w : (StructWalkers md)) (p : (BlockShape md)) :
-    List ((MemberShape md) × List ((ConstantVal md) × Nat) × List (List Level)) → (FEnv md) → m (FEnv md)
+    List ((MemberShape md) × List ((ConstantVal md) × Nat) × List (List Level) × Level) →
+      (FEnv md) → m (FEnv md)
   | [], fe => pure fe
-  | (ms, ctorsA, sortss) :: rest, fe => do
+  | (ms, ctorsA, sortss, s) :: rest, fe => do
     let fe' ←
       (match ctorsA, sortss with
        | [cA], [sorts] =>
          if ms.nIdx == 0 then
-           checkStructProjTableF w ms.cvT.name cA.1.name p.lps p.nP cA.2 p.resSort
+           checkStructProjTableF w ms.cvT.name cA.1.name p.lps p.nP cA.2 s
              (structProjGuards cA.1.type p.nP cA.2 sorts) 1 cA.1 fe
          else pure fe
        | _, _ => pure fe)
