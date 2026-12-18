@@ -53,15 +53,58 @@ theorem closeLamsFO_eq :
     simp only [closeLamsFO, closeLamsFromFO, abstractRangeFO_eq, abstractRange_zero,
       abstract1_closeLamsFromFO]
 
-theorem targetPiDomsWithFO_eq :
-    ∀ (xs : List (Expr md)) (e : Expr md), targetPiDomsWithFO xs e = targetPiDomsWith xs e
+theorem targetPiDomsWithStepFO_eq :
+    ∀ (xs : List (Expr md)) (e : Expr md), targetPiDomsWithStepFO xs e = targetPiDomsWith xs e
   | [], _ => rfl
   | x :: xs, e => by
     cases e with
     | forallE d b _ =>
-      rw [targetPiDomsWithFO, targetPiDomsWith, instantiate1FO_eq, targetPiDomsWithFO_eq xs]
+      rw [targetPiDomsWithStepFO, targetPiDomsWith, instantiate1FO_eq, targetPiDomsWithStepFO_eq xs]
       cases targetPiDomsWith xs (b.instantiate1 x 0) <;> rfl
     | _ => rfl
+
+theorem targetPiDomsWith_of_peelFO :
+    ∀ (xs acc : List (Expr md)) (X : Expr md) (ds : List (Expr md)),
+      allBVarClosedFO acc = true → allBVarClosedFO xs = true →
+      targetPiDomsPeelFO acc xs X = some ds →
+      targetPiDomsWith xs (X.instantiateList acc 0) = some ds
+  | [], _, _, ds, _, _, h => by
+    simp only [targetPiDomsPeelFO, Option.some.injEq] at h
+    subst h
+    rfl
+  | x :: xs, acc, X, ds, hacc, hxs, h => by
+    simp only [allBVarClosedFO, Bool.and_eq_true] at hxs
+    cases X with
+    | forallE d b m =>
+      simp only [targetPiDomsPeelFO] at h
+      cases hp : targetPiDomsPeelFO (x :: acc) xs b with
+      | none => rw [hp] at h; cases h
+      | some ds' =>
+        rw [hp] at h
+        simp only [Option.some.injEq] at h
+        subst h
+        have hacc' : allBVarClosedFO (x :: acc) = true := by
+          simp only [allBVarClosedFO, Bool.and_eq_true]; exact ⟨hxs.1, hacc⟩
+        have ih := targetPiDomsWith_of_peelFO xs (x :: acc) b ds' hacc' hxs.2 hp
+        rw [Expr.instantiateList_cons] at ih
+        simp only [Expr.instantiateList, targetPiDomsWith, ih, instantiateListClosedFO_eq d acc hacc,
+          Option.map_some, Functor.map]
+    | _ => simp [targetPiDomsPeelFO] at h
+
+theorem targetPiDomsWithFO_eq (xs : List (Expr md)) (e : Expr md) :
+    targetPiDomsWithFO xs e = targetPiDomsWith xs e := by
+  unfold targetPiDomsWithFO
+  by_cases hc : allBVarClosedFO xs = true
+  · rw [if_pos hc]
+    cases hp : targetPiDomsPeelFO [] xs e with
+    | none => exact targetPiDomsWithStepFO_eq xs e
+    | some ds =>
+      dsimp only
+      have h := targetPiDomsWith_of_peelFO xs [] e ds rfl hc hp
+      rw [Expr.instantiateList_nil] at h
+      exact h.symm
+  · rw [if_neg hc]
+    exact targetPiDomsWithStepFO_eq xs e
 
 theorem classBindersFO_eq :
     ∀ xs : List (Expr md), classBindersFO xs = xs.map classBinder
