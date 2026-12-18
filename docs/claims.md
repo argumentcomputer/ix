@@ -210,18 +210,28 @@ which `ix check kernel`, the certified entry and the binder annotator run)
 follows Lean's `is_def_eq_core`: head normalisation leaves a projection of an
 unreduced structure stuck (Lean's `cheap_proj`), two projections at the same
 index compare their structures by lazy delta before either is normalised, and
-its three loop budgets are `2^62 - 1`, effectively unbounded as Lean's loops
-are. IxVM-C's cores ([`CoreFast.lean`](../IxCK/Kernel/Checker/CoreFast.lean),
+when both sides are proofs the comparison of their propositions is the final
+answer (Lean's `is_def_eq_proof_irrel`). Its loop budgets are finite (100,000
+lazy-delta and `whnf` steps, 1,000,000 `whnfCore` steps), where Lean's loops
+have none and IxVM-C's are `2^62 - 1`. A computation the host cannot
+accelerate, such as a literal power past the acceleration's size cap
+evaluated by its definition, is declined within a minute instead of running
+without end; a chain longer than a budget is declined where Lean accepts it.
+So is a proof with no weak-head normal form that Lean never has to compare:
+the host head-normalises it before the proof-irrelevance test, as Lean's
+order does, and declines on the `whnfCore` budget (upstream's `omega_kloop`,
+the entry case `proof-irrelevance-unreduced`). IxVM-C's cores ([`CoreFast.lean`](../IxCK/Kernel/Checker/CoreFast.lean),
 [`CoreFinal.lean`](../IxCK/Kernel/Checker/CoreFinal.lean)) normalise a
-projection's structure fully. Each is sound against the same rules, and no
+projection's structure fully, and a failed comparison of two proofs'
+propositions falls through to their later checks. Each is sound against the same rules, and no
 theorem relates their verdicts, so an input one accepts the other may decline
 on resources. The strategies differ in cost, not in the rules. Content
 addressing can also make the host decline what Lean accepts: two α-equivalent
 definitions share one address, so where Lean compares two constants by
 unfolding them, IxCK sees one constant and first compares its arguments, as
 Lean does for a constant against itself. Upstream's `proj_lazy_struct` is such
-a case: the argument comparison exhausts the knot's recursion budget
-(`checkFuel`), which Lean does not have, and the host declines it
+a case: the argument comparison exhausts the lazy-delta budget, which Lean
+does not have, and the host declines it
 (`projection-lazy-struct-same-address` in the
 [entry cases](../Tests/Ix/Kernel/EntryCases.lean)).
 
