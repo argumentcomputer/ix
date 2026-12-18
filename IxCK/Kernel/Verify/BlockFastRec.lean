@@ -288,23 +288,32 @@ theorem classGenRuleFO_eq (g : ClassGen md) (recCls : List Nat) (cvGs : List (Co
 
 /-! ## Class data -/
 
-theorem classMinorHitsFO_gen (slots : List (ClassSlot md)) (c : Nat) (C : Key md)
+theorem classMinorWalkFO_gen (slots : List (ClassSlot md)) (c : Nat) (C : Key md)
     (f : Nat → Option (Nat × List (Nat × Nat))) (hf : ∀ s, f s = classMinorHitFO slots c C s) :
-    ∀ s n, classMinorHitsFO slots c C s n = (List.range' s n).filterMap f
-  | _, 0 => rfl
-  | s, n + 1 => by
-    rw [classMinorHitsFO, List.range'_succ, List.filterMap_cons, hf,
-      classMinorHitsFO_gen slots c C f hf (s + 1) n]
-    cases classMinorHitFO slots c C s <;> rfl
+    ∀ (rest : List (ClassSlot md)) (s : Nat), slots.drop s = rest →
+      classMinorWalkFO c C s rest = (List.range' s rest.length).filterMap f
+  | [], _, _ => rfl
+  | x :: rest, s, h => by
+    have hx : slots[s]? = some x := by
+      rw [← Nat.add_zero s, ← List.getElem?_drop, h]; rfl
+    have hd : slots.drop (s + 1) = rest := by
+      rw [← List.drop_drop, h]; rfl
+    rw [List.length_cons, List.range'_succ, List.filterMap_cons, hf, classMinorHitFO, hx,
+      ← classMinorWalkFO_gen slots c C f hf rest (s + 1) hd]
+    cases x with
+    | motive _ => rfl
+    | minor c' C' ihs =>
+      simp only [classMinorWalkFO]
+      split <;> rfl
 
 theorem classMinorSlotFO_eq (rd : ClassRead md) (c : Nat) (C : Key md) :
     classMinorSlotFO rd c C = classMinorSlot (m := SilentM md) rd c C := by
   unfold classMinorSlotFO classMinorSlot
   dsimp only
   simp only [List.range_eq_range']
-  rw [← classMinorHitsFO_gen rd.slots c C _ ?hf 0]
+  rw [← classMinorWalkFO_gen rd.slots c C _ ?hf rd.slots 0 (List.drop_zero)]
   case hf => intro s; simp only [classMinorHitFO]; rcases rd.slots[s]? with _ | (_ | _) <;> rfl
-  rcases classMinorHitsFO rd.slots c C 0 rd.slots.length with _ | ⟨q, _ | _⟩ <;> rfl
+  rcases classMinorWalkFO c C 0 rd.slots with _ | ⟨q, _ | _⟩ <;> rfl
 
 theorem ihsAtFO_eq (i : Nat) : ∀ ihs : List (Nat × Nat), ihsAtFO i ihs = ihs.filter (·.1 == i)
   | [] => rfl

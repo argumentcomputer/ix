@@ -2437,11 +2437,11 @@ theorem genIhValid (hμ : μ.verifiedChecks = true)
 
 /-- **The stored rule's `ih` pieces are valid** (`GenIhPiecesValid`, the
 `hihV` premise): the `ih` data are the generated ones (`genIhdAV_eq_R`),
-`genIhValid`. -/
-theorem genIhPiecesValid_run (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+`genIhValid_ops`. -/
+theorem genIhPiecesValid_run_ops {O : RulesOps md}
+    (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
     (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
         envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2)) :
@@ -2453,7 +2453,21 @@ theorem genIhPiecesValid_run (hμ : μ.verifiedChecks = true)
   have hj : j < blockRecNCt (tgtRs out) c :=
     Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hcA).1 (blockRecNCt_ge hr)
   rw [← genIhdAV_eq_R R hg hr hcA hrhs] at hq
-  exact genIhValid hμ R hg h mpC hfind ψ ρ hc hj hys hq
+  exact genIhValid_ops R hg h mpC hfind ψ ρ hc hj hys hq
+
+/-- `genIhPiecesValid_run_ops` at the verified runs. -/
+theorem genIhPiecesValid_run (hμ : μ.verifiedChecks = true)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+      block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR) (mpC : EnvModelM V μ envC)
+    (hfind : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+      (tgtRs out)[j]? = some r → ∀ (i : Nat) (cA : (ConstantVal md) × Nat), r.2.2.2[i]? = some cA →
+        envC.find? cA.1.name = some (.ctorInfo cA.1 (Ix.Kernel.tgtMajorsOf out j).nPc cA.2)) :
+    GenIhPiecesValid (V := V) (envC := envC) mpC.base2.acval out R.g R.rd
+      (fun ψ => blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ)
+      (fun ψ => tgtFdomsAV pp.toBlockShape out mpC.base2.acval envC ψ) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact genIhPiecesValid_run_ops (O := runOps F) R hg h mpC hfind
 
 omit [SetTheory V] in
 /-- The level footprint does not see the variables' annotations. -/
