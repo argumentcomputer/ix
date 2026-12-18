@@ -288,7 +288,7 @@ theorem closedTuple_zero {k : Nat} {Is : Nat → V} {Φ : (Nat → V) → Nat �
 level**: the operator is `A`-accessible, and at `w ≠ 0` the bound `A` is a
 member of `univ w`.  At `w = 0` the bound is any set: (W) does not need it
 there (the top tuple is closed, `closedTuple_zero`), monotonicity never
-does (task #327). -/
+does. -/
 def AccW (w k : Nat) (Is : Nat → V) (Φ : (Nat → V) → Nat → V) : Prop :=
   ∃ A, (w ≠ 0 → A ∈ˢ (univ w : V)) ∧ AccTuple w k Is k Is Φ A
 

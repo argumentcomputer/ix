@@ -4,7 +4,7 @@ public import IxCK.Kernel.SetModel.TaggedSum
 @[expose] public section
 
 /-!
-# The disjoint union of a block's values (task #315)
+# The disjoint union of a block's values
 
 A block of `k` families has ONE recursion: its recursors are the
 components of a single function on the **disjoint union of the

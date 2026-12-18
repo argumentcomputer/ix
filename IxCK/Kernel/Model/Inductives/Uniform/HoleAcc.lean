@@ -36,7 +36,7 @@ the relation: a frame holding `pt` at the hole has a related, larger
 frame holding a non-`pt` element there), so it is never truth-valued at
 every related frame.  The Π is then hole-free, its bound `∅`.
 
-**At `w = 0`** (a `Prop`-valued block, task #327) nothing is sized: the
+**At `w = 0`** (a `Prop`-valued block) nothing is sized: the
 guard `SmallAt 0` is vacuous, every element has a support, and a Π at a
 `Prop` codomain glues one witness's support per domain value over a
 domain of any size (`AccOn.pi0`).  Holes are not rich there (every fibre
@@ -82,7 +82,7 @@ def Adm (Q : Nat → Nat → Prop) (o : Occ V) : Prop := Q o.1 o.2.1.length
 
 /-- **Small at the level**: a member of `univ w` at a `Type`-valued
 level; at `w = 0` nothing is asked (a `Prop`-valued block's fields range
-over any universe, and no bound is sized there — task #327). -/
+over any universe, and no bound is sized there). -/
 def SmallAt (w : Nat) (x : V) : Prop := w ≠ 0 → x ∈ˢ (univ w : V)
 
 theorem SmallAt.of_mem {w : Nat} {x : V} (h : x ∈ˢ (univ w : V)) : SmallAt w x := fun _ => h
