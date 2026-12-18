@@ -461,8 +461,10 @@ def rawLower (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Cfg.Rc.
     Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
   let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL uniqSets
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
-  let funcs ← (Rt.LowerRaw.functions (Cfg.Rc.ArrayNative.rawTables l arrL consumed) consumed roots
+  let rawFuncs ← (Rt.LowerRaw.functions (Cfg.Rc.ArrayNative.rawTables l arrL consumed) consumed roots
     (List.range P.base.size)).mapError Rt.Error.render
+  let ptrPlan := Cfg.Rc.PtrEq.buildPlan F arrL borrows
+  let funcs := Cfg.Rc.PtrEq.instrumentFuncs l ptrPlan rawFuncs
   pure (Cfg.Rc.ArrayNative.rawProgram l funcs main ll)
 
 /-- The raw program the certified plain-RC lowering builds under `natCells := true` before
@@ -482,7 +484,10 @@ def rawLowerCells (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Cf
   let pairs ← Cfg.Rc.ArrayNative.consumeAll P (Cfg.Rc.NatCells.cellsLayout W arrL) uniqSets
     true true
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
-  let funcs ← Cfg.Rc.NatCells.lowerFunctions F l arrL W consumed slow P.base.size
+  let rawFuncs ← Cfg.Rc.NatCells.lowerFunctions F l arrL W consumed slow P.base.size
+  let isLib := (Cfg.Rc.NatCells.reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
+  let ptrPlan := Cfg.Rc.PtrEq.buildPlan F (Cfg.Rc.NatCells.cellsLayout W arrL) borrows isLib W.ret
+  let funcs := Cfg.Rc.PtrEq.instrumentFuncs l ptrPlan rawFuncs
   pure (Cfg.Rc.ArrayNative.rawProgram l funcs main ll)
 
 /-- A raw program with the layout, list layout and array layout it was built with. -/

@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 import IxCC.Cfg.Rc.Proof.Array.CellsLowered
+import IxCC.Cfg.Rc.Proof.PtrEq
 
 /-! # The cells program before inlining (`cellsSourceStage`)
 
@@ -159,6 +160,110 @@ def cellsPrunedSource (R : Rt.NatCells.CellTables) (C : Cfg.Program) (f : Nat) :
 abbrev cellsStage (R : Rt.NatCells.CellTables) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (rs : List (Fir.FunId × String)) (main : Nat) (ll : ListLayout := {}) : Lir.Program :=
   cellsSourceStage P pairs rs (cellsRawSource R (consumed P pairs)) main ll
+
+/-- Fresh register base chosen for `PtrEq` instrumentation of cells source function `f`,
+using the pruned+split function so it matches `PtrEq.instrumentFuncs` verbatim. -/
+def cellsPtrEqBase (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (slow : Rt.NatCells.NatSlow) (f : Nat) : Lir.VReg :=
+  Inline.freshBase ((cellsPrunedSource (cellsTablesOf F P pairs slow) (consumed P pairs) f).splitCriticalEdges)
+
+/-- Unpruned cells source function `f` with the `PtrEq` entry guard prepended when `f` is in
+`cellsPtrEqPlan F P borrows slow`. -/
+def cellsPtrEqSource (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow) (f : Nat) : Lir.Func :=
+  PtrEq.instrumentAtBase (layoutOf P) (cellsPtrEqPlan F P borrows slow)
+    (cellsPtrEqBase F P pairs slow f) f
+    (cellsRawSource (cellsTablesOf F P pairs slow) (consumed P pairs) f)
+
+/-- Pruned cells source function `f` with the `PtrEq` entry guard prepended (before edge splitting). -/
+def cellsPtrEqPrunedSource (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow) (f : Nat) : Lir.Func :=
+  PtrEq.instrumentAtBase (layoutOf P) (cellsPtrEqPlan F P borrows slow)
+    (cellsPtrEqBase F P pairs slow f) f
+    (cellsPrunedSource (cellsTablesOf F P pairs slow) (consumed P pairs) f)
+
+/-- The `PtrEq`-instrumented stage of a cells compile. -/
+abbrev cellsPtrEqStage (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow)
+    (rs : List (Fir.FunId × String)) (main : Nat) (ll : ListLayout := {}) : Lir.Program :=
+  cellsSourceStage P pairs rs (cellsPtrEqSource F P pairs borrows slow) main ll
+
+/-- Every library function is excluded from `cellsPtrEqPlan`. -/
+theorem cellsPtrEqPlan_library_none {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow}
+    {f : Nat} (hlib : (cellsTablesOf F P pairs slow).slow.library f = true) :
+    PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = none := by
+  cases he : PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f with
+  | none => rfl
+  | some e =>
+    exfalso
+    obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+    obtain ⟨hfid', _, _, _, hisLib, _⟩ := PtrEq.buildEntry?_spec hbuild
+    have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+    rw [hcfEq] at hisLib
+    exact absurd (hisLib.symm.trans hlib) (by decide)
+
+/-- On any library function, `cellsPtrEqSource` agrees identically with `cellsRawSource`. -/
+theorem cellsPtrEqSource_of_library {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {borrows : Own.Plain.BorrowSigs} {slow : Rt.NatCells.NatSlow} {f : Nat}
+    (hlib : (cellsTablesOf F P pairs slow).slow.library f = true) :
+    cellsPtrEqSource F P pairs borrows slow f =
+      cellsRawSource (cellsTablesOf F P pairs slow) (consumed P pairs) f := by
+  simp [cellsPtrEqSource, PtrEq.instrumentAtBase, cellsPtrEqPlan_library_none hlib]
+
+/-- Prepending the 2-block `PtrEq` guard to a `LoweredCells` function preserves `LoweredCells`
+with every block start shifted by `+ 2`. -/
+theorem loweredCells_instrumentFuncAtBase {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.Fun}
+    {orig : Lir.Func} {starts : Src.NatMap Nat} {l : Layout} {e : PtrEq.PtrEqEntry}
+    {baseReg pa pb : Lir.VReg}
+    (hL : LoweredCells R f fd orig starts)
+    (hung : LoweredCells.Unguarded orig starts)
+    (hne : orig.blocks.isEmpty = false)
+    (hdrop : orig.params.drop e.prefixLen = [pa, pb]) :
+    LoweredCells R f fd (PtrEq.instrumentFuncAtBase l e baseReg orig) (starts.map (· + 2)) := by
+  obtain ⟨h0, _, hk⟩ := PtrEq.instrumentFuncAtBase_blocks_getElem? l e baseReg orig hne hdrop
+  refine ⟨hL.edges, ?_, ?_, ?_, ?_⟩
+  · intro i b hb
+    obtain ⟨off, C, fr, stF, hoff, hH, hfr, hrun, hext, hno⟩ := hL.chunk hb
+    refine ⟨off + 2, C, fr, stF, ?_, PtrEq.holds_instrumentFuncAtBase hne hdrop hH, hfr, hrun, hext, hno⟩
+    rw [PtrEq.natMap_get?_map, hoff]; rfl
+  · intro i j oi oj hi hj hij
+    rw [PtrEq.natMap_get?_map] at hi hj
+    cases h1 : starts.get? i with
+    | none => simp [h1] at hi
+    | some vi =>
+      cases h2 : starts.get? j with
+      | none => simp [h2] at hj
+      | some vj =>
+        simp only [h1, Option.map_some, Option.some.injEq] at hi
+        simp only [h2, Option.map_some, Option.some.injEq] at hj
+        have hle := hL.mono h1 h2 hij
+        omega
+  · intro i b oi hb hoi
+    rw [PtrEq.natMap_get?_map] at hoi
+    cases hs : starts.get? i with
+    | none => simp [hs] at hoi
+    | some vi =>
+      simp only [hs, Option.map_some, Option.some.injEq] at hoi
+      subst hoi
+      obtain ⟨tb, htb, htp⟩ := hL.head hb hs
+      refine ⟨PtrEq.shiftBlock tb, ?_, htp⟩
+      rw [hk vi, htb]; rfl
+  · intro b0 hb0
+    obtain ⟨o0, ho0, hent⟩ := hL.entry hb0
+    refine ⟨o0 + 2, by rw [PtrEq.natMap_get?_map, ho0]; rfl, .inr (.inr ⟨pa, pb, h0, ?_⟩)⟩
+    rcases hent with ⟨hm, rfl, hp⟩ | ⟨hm, hjb, hpos, hnd, hsup, hlen⟩ | ⟨pa', pb', hbr', h3⟩
+    · exact .inl ⟨hm, rfl, by simpa [PtrEq.instrumentFuncAtBase_params] using hp⟩
+    · refine .inr ⟨hm, ?_, by omega, by simpa [PtrEq.instrumentFuncAtBase_params] using hnd,
+        by simpa [PtrEq.instrumentFuncAtBase_params] using hsup,
+        by simpa [PtrEq.instrumentFuncAtBase_params] using hlen⟩
+      rw [hk 0, hjb]
+      simp [PtrEq.shiftBlock, Inline.relabelTerm, Inline.relabelEdge, PtrEq.instrumentFuncAtBase_params]
+    · exfalso
+      have hne0 : starts.get? 0 ≠ some 0 := by
+        rw [ho0]; intro h; cases h
+        rcases h3 with ⟨_, h2, _⟩ | ⟨_, _, h2, _, _, _⟩ <;> omega
+      exact hung pa' pb' hne0 hbr'
 
 /-! ## The source functions of the stage -/
 
@@ -344,9 +449,10 @@ theorem cells_lowerPublic_stage {config : Rt.Config} {F : Fir.Program}
     ∃ main pairs functions rs,
       CellsAdmission F bodies P borrows uniqs ll slow main pairs functions ∧
       rs.Sublist (rootsOf config P) ∧
-      lowered.runtime.program.funcs = (cellsBase P functions main ll).funcs ++
-        (cellsRootFuncs (layoutOf P) (consumed P pairs) rs ++
-          [Public.dropWrapper (layoutOf P).decProc]).toArray ∧
+      lowered.runtime.program.funcs =
+        (cellsBase P (cellsInstFuncs F P borrows slow functions) main ll).funcs ++
+          (cellsRootFuncs (layoutOf P) (consumed P pairs) rs ++
+            [Public.dropWrapper (layoutOf P).decProc]).toArray ∧
       lowered.runtime.program.main = (cellsBase P functions main ll).funcs.size ∧
       lowered.runtime.roots = NatCells.wrappedRoots (cellsBase P functions main ll).funcs.size rs ∧
       lowered.runtime.init = (layoutOf P).init ∧
@@ -354,15 +460,16 @@ theorem cells_lowerPublic_stage {config : Rt.Config} {F : Fir.Program}
   obtain ⟨original, native, rfl, _⟩ := cells_lowerPublic_parts accepted
   obtain ⟨main, pairs, functions, rs, adm, sub, hprog, hroots, hinit, -⟩ :=
     cells_lowerNative_parts native
+  have hsz := cellsBase_inst_size F P borrows slow functions main ll
   refine ⟨main, pairs, functions, rs, adm, sub, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [Public.Spec.assemble, hprog, wrapRoots_funcs]
     rw [← Array.toList_inj]
     simp
-  · simp only [Public.Spec.assemble, hprog, wrapRoots_main]
+  · simp only [Public.Spec.assemble, hprog, wrapRoots_main, hsz]
   · simpa only [Public.Spec.assemble] using hroots
   · simpa only [Public.Spec.assemble] using hinit
   · simp only [Public.Spec.assemble, hprog, wrapRoots_funcs, Array.size_append,
-      List.size_toArray, cellsRootFuncs_length]
+      List.size_toArray, cellsRootFuncs_length, hsz]
 
 section
 variable {prog : Lir.Program} {B : Lir.Program} {T : List Lir.Func}

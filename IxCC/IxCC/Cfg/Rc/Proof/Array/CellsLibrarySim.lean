@@ -138,6 +138,21 @@ theorem checked_physical_lib
     exact eval_physical_lib adm.funFacts adm (adm.libProgramOk rs entry) clock smaller
       sourceJoins code
 
+/-- **Whole-code simulation of every library function at every clock** on `cellsPtrEqStage`. -/
+theorem checked_physical_lib_ptrEq
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (rs : List (Fir.FunId × String)) (entry : Nat) :
+    ∀ clock, LibPhysicalAtClock F P pairs slow
+      (cellsPtrEqStageRaw F P pairs borrows slow rs entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll)
+      clock borrows bodies uniqs (Own.Plain.ownSigs F bodies borrows uniqs true).duns := by
+  intro clock
+  induction clock using Nat.strongRecOn with
+  | ind clock smaller =>
+    intro sourceJoins code
+    exact eval_physical_lib adm.funFacts adm (adm.libProgramOk_ptrEq rs entry) clock smaller
+      sourceJoins code
+
 end Induction
 
 /-! ## Export-entry helpers for `libEntrySim_of_admission` -/
@@ -325,9 +340,9 @@ theorem libEntrySim_of_admission (rs : List (Fir.FunId × String)) (entry : Nat)
   intro adm op hop g hg hexp sourceG hfd H1 addresses mem ext ctx base bump limit regionBytes
     slots lists vs ws ns hws hns hnsLen hslow1
   dsimp only
-  let lp' := cellsStageRaw (cellsTablesOf F P pairs slow) P pairs rs entry ll
-  let lp := cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll
-  have prog : LibProgramOk F P pairs slow lp' lp := adm.libProgramOk rs entry
+  let lp' := cellsPtrEqStageRaw F P pairs borrows slow rs entry ll
+  let lp := cellsPtrEqStage F P pairs borrows slow rs entry ll
+  have prog : LibProgramOk F P pairs slow lp' lp := adm.libProgramOk_ptrEq rs entry
   have hlib : (NatCells.libSet F slow).contains g = true :=
     NatCells.reachFrom_roots (List.mem_filterMap.mpr ⟨op, hop, hg⟩)
   have hden : Sem.Forall2 (Own.Proof.Den H1) vs (Fir.Descent.lits ns) := den_of_natArgsIn hns
@@ -425,7 +440,7 @@ theorem libEntrySim_of_admission (rs : List (Fir.FunId × String)) (entry : Nat)
     | some env =>
       simp only [hbind, Option.some.injEq] at enteredLp
       refine ⟨gF, env, rfl, hbind, fun clock => ?_⟩
-      have hbody := checked_physical_lib adm rs entry clock [] body H1 addresses ext
+      have hbody := checked_physical_lib_ptrEq adm rs entry clock [] body H1 addresses ext
         (uniqs.getD g ([], false)).2 (fun _ => False) .leaf []
         ((Own.Plain.ownSigs F bodies borrows uniqs true).jUniqs.getD g .leaf)
         ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD g ([], false)).2
@@ -468,7 +483,7 @@ theorem cellsEntriesCover_of_admission
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (heq : NatLibEqns F slow) (rs : List (Fir.FunId × String)) (entry : Nat) :
     EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll)
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll)
       (ownTables (cellsTablesOf F P pairs slow).base)
       (ArrBodyCtorOk (arrTablesOf P pairs)) :=
   cellsEntriesCover_of_librarySim adm heq (libEntrySim_of_admission rs entry)
@@ -479,7 +494,7 @@ theorem checked_physical_cells_of_natLib
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (heq : NatLibEqns F slow) (rs : List (Fir.FunId × String)) (entry : Nat) :
     ∀ clock, CellsPhysicalAtClock F P pairs slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs rs entry ll) clock borrows bodies uniqs
+      (cellsPtrEqStage F P pairs borrows slow rs entry ll) clock borrows bodies uniqs
       (Own.Plain.ownSigs F bodies borrows uniqs true).duns :=
   checked_physical_cells_of_entries adm rs entry (cellsEntriesCover_of_admission adm heq rs entry)
 

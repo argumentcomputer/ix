@@ -697,14 +697,14 @@ theorem arr_physical_return
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   rcases before.return_value admission.scopedProgram admission.arrLayoutParts admission.consuming
-      (arrRawSource config F P pairs) main sourceLookup heap callers with success | failure
+      (arrPtrEqSource config F P borrows pairs) main sourceLookup heap callers with success | failure
   · obtain ⟨value, logical, after, word, _, sourceValue, den, balance, afterState, trace, ret,
       represented, bounded, compatible, retNoPriv, uniqRet, dunRet, hretValOk, hretRepOk⟩ := success
     show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.ret arg))
       F.ctors retUniq priv _ _ _ _ _
     simp only [Fir.eval_ret, sourceValue, Sem.Result.ofOption]
     let returned : ArrReturned P pairs
-        (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses
+        (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses
         external context base limit regionBytes logical F.ctors retUniq priv
         ((arrLayoutOf F).retWidth source.fn) (some memory)
         (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
@@ -862,8 +862,10 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
       ((arrLayoutOf F).cert.fn f).params values)
     (arity : values.length = source.params.length)
     (sourceCallers : List (Cfg.Frame × Fir.Var)) (context : Lir.Word)
-    (callers : List Lir.Frame) (ll : ListLayout := {}) :
-    let lp := arrSourceStage P (arrRawSource config F P pairs) main ll
+    (callers : List Lir.Frame) (ll : ListLayout := {})
+    (hguard : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+      words[e.prefixLen]? ≠ words[e.prefixLen + 1]?) :
+    let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
     let params := source.params.map Prod.fst
     let bs := borrows.getD f []
     let us := (uniqs.getD f ([], false)).1
@@ -902,16 +904,71 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
   obtain ⟨fd, block, lookup, blockLookup, params, length, _, bounds⟩ :=
     checked_entry_block checked range sourceLookup bodyLookup
   have real := functionBounds_params bounds blockLookup
-  obtain ⟨original, consumedFd, starts, origLookup, receipt, consumedLookup, targetLookup, layout⟩ :=
-    arrSource_raw_layout consuming lowered main rangeP ll
+  obtain ⟨original, consumedFd, starts, origLookup, receipt, consumedLookup, targetLookup, layout, hung, hrawNe, _⟩ :=
+    arrSource_ptrEq_layout (borrows := borrows) consuming lowered main rangeP ll
   have sameOrig : original = fd := Option.some.inj (origLookup.symm.trans lookup)
   subst original
   obtain ⟨body', bodyRun, entryBlock⟩ := (arrConsume_function_parts receipt).2.2.2.2.2 blockLookup
   have wordArity : words.length = block.params.length :=
     represented.length_eq.symm.trans (arity.trans length.symm)
+  have hcursorGuard : ∀ pa pb env,
+      starts.get? 0 ≠ some 0 →
+      (arrPtrEqSource config F P borrows pairs f).blocks[0]? =
+        some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ } →
+      Lir.bindParams {} (arrPtrEqSource config F P borrows pairs f).params words = some env →
+      ∃ wa wb, env[pa]? = some wa ∧ env[pb]? = some wb ∧ wa ≠ wb := by
+    intro pa pb env hne0 hbr0 hbind
+    cases he : PtrEq.lookupEntry (arrPtrEqPlan F borrows) f with
+    | none => exact False.elim (hung he pa pb hne0 hbr0)
+    | some e =>
+      obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+      obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
+        PtrEq.buildEntry?_spec hbuild
+      have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+      have hfdSame : fd' = source := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
+      subst fd'
+      have hparamsLen : (arrPtrEqSource config F P borrows pairs f).params.length = e.prefixLen + 2 := by
+        obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
+        · rw [h1.2.2, List.length_map, length, hlenFd, hpfx']
+        · rw [h2.2.2.2.2.2, length, hlenFd, hpfx']
+        · rw [h3.2.2, List.length_map, length, hlenFd, hpfx']
+        · rw [h4.2.2.2.2.2, length, hlenFd, hpfx']
+      have hparamsNd : (arrPtrEqSource config F P borrows pairs f).params.Nodup := by
+        obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
+        · rw [h1.2.2, params]; exact Own.Plain.fresh_nodup_append List.nodup_nil fresh
+        · exact h2.2.2.2.1
+        · rw [h3.2.2, params]; exact Own.Plain.fresh_nodup_append List.nodup_nil fresh
+        · exact h4.2.2.2.1
+      have hrawLen : (arrRawSource config F P pairs f).params.length = e.prefixLen + 2 := by
+        have hpEq : (arrPtrEqSource config F P borrows pairs f).params =
+            (arrRawSource config F P pairs f).params := by
+          simp [arrPtrEqSource, PtrEq.instrumentAtBase, he, PtrEq.instrumentFuncAtBase_params]
+        rw [← hpEq]; exact hparamsLen
+      obtain ⟨pa', pb', hdropRaw, hpaRaw, hpbRaw⟩ := PtrEq.drop_eq_pair_getElem? hrawLen
+      have hinstEq : arrPtrEqSource config F P borrows pairs f =
+          PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f)
+            (arrRawSource config F P pairs f) := by
+        simp [arrPtrEqSource, PtrEq.instrumentAtBase, he]
+      obtain ⟨hblk0, _, _⟩ := PtrEq.instrumentFuncAtBase_blocks_getElem? (layoutOf P) e
+        (arrPtrEqBase config F P pairs f) (arrRawSource config F P pairs f) hrawNe hdropRaw
+      rw [hinstEq] at hbr0
+      rw [hblk0, Option.some.injEq] at hbr0
+      have hpaEq : pa' = pa := by cases hbr0; rfl
+      have hpbEq : pb' = pb := by cases hbr0; rfl
+      subst hpaEq hpbEq
+      have hwordsLen : words.length = e.prefixLen + 2 := by rw [wordArity, length, hlenFd, hpfx']
+      obtain ⟨wa, wb, _, hwa, hwb⟩ := PtrEq.drop_eq_pair_getElem? hwordsLen
+      have hpaP : (arrPtrEqSource config F P borrows pairs f).params[e.prefixLen]? = some pa' := by
+        rw [hinstEq, PtrEq.instrumentFuncAtBase_params]; exact hpaRaw
+      have hpbP : (arrPtrEqSource config F P borrows pairs f).params[e.prefixLen + 1]? = some pb' := by
+        rw [hinstEq, PtrEq.instrumentFuncAtBase_params]; exact hpbRaw
+      refine ⟨wa, wb, PtrEq.bindParams_getElem?_of_nodup hparamsNd hbind hpaP hwa,
+        PtrEq.bindParams_getElem?_of_nodup hparamsNd hbind hpbP hwb, ?_⟩
+      intro heq
+      exact hguard e he (by rw [hwa, hwb, heq])
   obtain ⟨callee, prior, targetEnv, offset, entered, binding, trace, rawCursor⟩ :=
     CursorRaw.enter consumedLookup targetLookup layout entryBlock
-      (Own.bindAll .leaf (block.params.map Prod.fst) values) words wordArity mem context callers
+      (Own.bindAll .leaf (block.params.map Prod.fst) values) words wordArity mem context callers hcursorGuard
   have hrepBlock : RawW.SlotsRelW addresses ((block.params.map Prod.fst).map ((arrLayoutOf F).varWidth f))
       values words := by
     simpa only [params] using represented
@@ -921,7 +978,7 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
       FusedWords.empty RawW.RawWordsW.empty hrepBlock (by simpa using length.trans arity.symm) real
   have hEnvEq : afterEnv = targetEnv := Option.some.inj (hbindAfter.symm.trans binding)
   subst afterEnv
-  have cursor : ArrConsumedCursor F P pairs (arrSourceStage P (arrRawSource config F P pairs) main ll)
+  have cursor : ArrConsumedCursor F P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
       { fn := f, blk := 0, rest := block.body,
         env := Own.bindAll .leaf (block.params.map Prod.fst) values }
       { fn := f, label := offset, pos := 0, env := targetEnv }
@@ -1888,7 +1945,7 @@ theorem arr_case_result
               joinsOk := before.shape.joinsOk
               joinsImmRepOk := before.shape.joinsImmRepOk }
           have activation : ArrActivation F P pairs
-              (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory
+              (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses memory
               external live Γb Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins body
               (funcFirst bodies after.fn sourceFunction) function after final
               borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs)
@@ -2272,7 +2329,7 @@ theorem arr_jump_result
           · exact before.joinsDecsOk je hmem
           · exact before.joinsDecsOk eo hmemO.1
         have activation : ArrActivation F P pairs
-            (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory
+            (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses memory
             external (lexd ++ entry.params) Γb Δb (Fir.bindAll entry.env entry.params ws)
             (Own.bindAll eo.env eo.params vs) owned' lexb (entry.after rest) (eo.after resto)
             eo.body (funcFirst bodies after.fn sourceFunction) function after final
@@ -2314,7 +2371,7 @@ theorem arr_jump_result
           have hcost1 : 1 ≤ cost := by simpa only [charged, isCharged, Bool.toNat_true] using costBound
           cases clock with
           | zero =>
-            simp only [Sem.later_zero]
+            simp only [Sem.later_zero, Nat.zero_div]
             exact Sem.Forward.TimeoutOrFail.star trace (fun h => by omega)
           | succ k =>
             simp only [Sem.later_succ]
@@ -2324,6 +2381,8 @@ theorem arr_jump_result
               after final memory context base bump limit regionBytes slots lists callers
               lookupAfter activation heap'
             rw [sameFn] at hnext
+            have hdiv := PtrEq.div_scale_succ_le k (PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
+              (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
             exact ArrResultAt.prefix trace hreach hpriv history (LiveBack.refl H)
               ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) hnext
       · exact ArrResultAt.of_fails failure
@@ -2600,6 +2659,456 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
   {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
+private theorem arr_forall2_getElem? {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, Sem.Forall2 R xs ys →
+      ∀ {i : Nat} {x : α} {y : β}, xs[i]? = some x → ys[i]? = some y → R x y
+  | _, _, .nil, _, _, _, hx, _ => by simp at hx
+  | _, _, .cons hxy hrest, 0, _, _, hx, hy => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hx hy
+    subst hx hy; exact hxy
+  | _, _, .cons _ hrest, i + 1, _, _, hx, hy =>
+    arr_forall2_getElem? hrest hx hy
+
+private theorem arr_slotsRelW_getElem? {addresses : AddressMap} :
+    ∀ {ws : List (Option Src.Width)} {vs : List Own.RVal} {wds : List Lir.Word},
+      RawW.SlotsRelW addresses ws vs wds →
+      ∀ {i : Nat} {v : Own.RVal} {u : Lir.Word},
+        vs[i]? = some v → wds[i]? = some u → RawW.SlotValW addresses (ws.getD i none) v u
+  | _, _, _, .nil _, _, _, _, hv, _ => by simp at hv
+  | ws, _, _, .cons h0 hrest, 0, _, _, hv, hw => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hv hw
+    subst hv hw
+    cases ws <;> simpa using h0
+  | ws, _, _, .cons _ hrest, i + 1, _, _, hv, hw => by
+    have ih := arr_slotsRelW_getElem? hrest hv hw
+    cases ws with
+    | nil => simpa using ih
+    | cons _ ws' => simpa using ih
+
+private theorem arr_paramsOk_getElem? {fs : Fir.Shape.FunShapes} :
+    ∀ {ps : List Fir.Var} {σs : List Shape.Shape},
+      Fir.Shape.ParamsOk fs ps σs →
+      ∀ {i : Nat} {p : Fir.Var} {σ : Shape.Shape},
+        ps[i]? = some p → σs[i]? = some σ → fs.var p = σ
+  | _, _, .nil, _, _, _, hp, _ => by simp at hp
+  | _, _, .cons hrest, 0, _, _, hp, hσ => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hp hσ
+    subst hp hσ; rfl
+  | _, _, .cons hrest, i + 1, _, _, hp, hσ =>
+    arr_paramsOk_getElem? hrest hp hσ
+
+private theorem arr_valsOk_getElem? {cert : Fir.Shape.ShapeCert} :
+    ∀ {σs : List Shape.Shape} {vs : List Fir.Val},
+      Fir.Shape.ValsOk cert Fir.Shape.arrEnc σs vs →
+      ∀ {i : Nat} {σ : Shape.Shape} {v : Fir.Val},
+        σs[i]? = some σ → vs[i]? = some v → Fir.Shape.ValOk cert Fir.Shape.arrEnc σ v
+  | _, _, .nil, _, _, _, hσ, _ => by simp at hσ
+  | _, _, .cons hv _, 0, _, _, hσ, hvi => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hσ hvi
+    subst hσ hvi; exact hv
+  | _, _, .cons _ hrest, i + 1, _, _, hσ, hvi =>
+    arr_valsOk_getElem? hrest hσ hvi
+
+private theorem arr_valsOk_length {cert : Fir.Shape.ShapeCert} :
+    ∀ {σs : List Shape.Shape} {vs : List Fir.Val},
+      Fir.Shape.ValsOk cert Fir.Shape.arrEnc σs vs → σs.length = vs.length
+  | _, _, .nil => rfl
+  | _, _, .cons _ hrest => congrArg Nat.succ (arr_valsOk_length hrest)
+
+/-- Fast-path execution of a certified `PtrEq`-guarded function on identical words (`w_a = w_b`):
+proves `Fir.evalCall` either returns `.ok (.ctor trueInfo [])` or times out below `ptrClockScale`,
+and runs Block `0 → 1 → decStmts → ret` to build a complete `ArrReturned` witness directly. -/
+theorem arr_ptrEq_fastPath_result
+    (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
+    {f : Nat} {calleeSource : Fir.Fun} {e : PtrEq.PtrEqEntry}
+    (calleeLookup : F.fun? f = some calleeSource)
+    (he : PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e)
+    {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory} {ext : Nat → Nat}
+    {priv : Nat → Prop} {retU retD : Bool}
+    {fields : List Own.RVal} {logical : List Fir.Val} {argumentWords : List Lir.Word} {w : Lir.Word}
+    {context base bump limit : Lir.Word} {regionBytes : Nat}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
+    (den : Sem.Forall2 (Own.Proof.Den H) fields logical)
+    (hprivClosed : Own.Plain.IsoClosed H priv)
+    (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
+    (represented : RawW.SlotsRelW addresses
+      ((calleeSource.params.map Prod.fst).map ((arrLayoutOf F).varWidth f)) fields argumentWords)
+    (compatible : ∀ value ∈ fields, ArrValueCtorOk (arrTablesOf P pairs) value)
+    (hvalsOk : Fir.Shape.ValsOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+      ((arrLayoutOf F).cert.fn f).params logical)
+    (fieldsArity : fields.length = calleeSource.params.length)
+    (calleeHeap : ArrHeapState P pairs H addresses memory ext
+      (Own.Plain.selectOwnedVals (borrows.getD f []) fields ++ [])
+      context base bump limit regionBytes slots lists)
+    (hwa : argumentWords[e.prefixLen]? = some w)
+    (hwb : argumentWords[e.prefixLen + 1]? = some w)
+    (callers' : List Lir.Frame) :
+    let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
+    ∃ callee trueInfo,
+      Lir.enter lp f argumentWords = some callee ∧
+      (Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
+        (Fir.evalCall F clock f logical = .timeout ∧
+          clock < PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)) ∧
+      ∃ (returned : ArrReturned P pairs lp H addresses ext context base limit regionBytes
+          (.ctor trueInfo []) F.ctors retU priv ((arrLayoutOf F).retWidth f) (some memory)
+          (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn f).ret))
+          (!Own.Plain.mapHasEnsureUnique bodies) retD)
+        (cost : Nat),
+        Sem.Star (Lir.semStep lp)
+          { mem := memory, ctx := context, stack := callee :: callers' } cost
+          { mem := returned.memory, ctx := context, stack := returned.frame :: callers' } := by
+  dsimp only
+  let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
+  have hparts := admission.arrLayoutParts
+  have hgen := (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2
+  have hctorsEq : P.base.ctors = F.ctors := generate_ctors hgen
+  have hknownEq : P.base.known = F.known := congrArg Own.Tables.known (generate_tables hgen)
+  obtain ⟨_, hctorsOk, hfidEq, cand, hcandMem, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+  obtain ⟨hfid', hpfx', htrueCtor', hfidLt, _, _, _, fd', pa, pb, d, retInd, retKs, trueInfo,
+      hfdLkp, hlenFd, hdropFd, hwaNone, hwbNone, hwrNone, hvaData, hvbData, hretEnum, hinjData,
+      henumSome, hmemKs, htagSome, hciSome, hneArr, hnz, hns, hkeyEq, harity0, hfieldless,
+      htagEq, htagLe, hownedIdx⟩ := PtrEq.buildEntry?_spec hbuild
+  have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+  have hfdSame : fd' = calleeSource := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans calleeLookup)
+  subst fd'
+  have hrangeP : f < P.base.size := by rw [generate_size hgen]; exact hcfEq ▸ hfidLt
+  obtain ⟨bodyCallee, rangeF, bodyCalleeLkp, _, _, freshCallee, _⟩ :=
+    arr_checked_owned_body admission.scopedProgram calleeLookup
+  obtain ⟨fdC, blkC, lkpC, blkCLkp, paramsEqC, lenEqC, _, _⟩ :=
+    checked_entry_block admission.scopedProgram rangeF calleeLookup bodyCalleeLkp
+  obtain ⟨origC, consumedFd, starts, origCLkp, rcptC, _, targetLkp, layout, _, hrawNe, hbaseGt⟩ :=
+    arrSource_ptrEq_layout (borrows := borrows) admission.consuming admission.lowering main hrangeP ll
+  have horigSame : origC = fdC := Option.some.inj (origCLkp.symm.trans lkpC)
+  subst horigSame
+  obtain ⟨_, _, entryBlock⟩ := (arrConsume_function_parts rcptC).2.2.2.2.2 blkCLkp
+  let origFunc := arrRawSource config F P pairs f
+  have hinstFunc : arrPtrEqSource config F P borrows pairs f =
+      PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f) origFunc := by
+    simp [arrPtrEqSource, PtrEq.instrumentAtBase, he, origFunc]
+  have hfnLkp : lp.funcs[f]? =
+      some (PtrEq.instrumentFuncAtBase (layoutOf P) e (arrPtrEqBase config F P pairs f) origFunc) := by
+    rw [← hinstFunc]; exact targetLkp
+  have horigParamsLen : origFunc.params.length = e.prefixLen + 2 := by
+    have hpe : (arrPtrEqSource config F P borrows pairs f).params = origFunc.params := by
+      rw [hinstFunc, PtrEq.instrumentFuncAtBase_params]
+    rw [← hpe]
+    obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
+    · rw [h1.2.2, List.length_map, lenEqC, hlenFd, hpfx']
+    · rw [h2.2.2.2.2.2, lenEqC, hlenFd, hpfx']
+    · rw [h3.2.2, List.length_map, lenEqC, hlenFd, hpfx']
+    · rw [h4.2.2.2.2.2, lenEqC, hlenFd, hpfx']
+  have horigParamsNd : origFunc.params.Nodup := by
+    have hpe : (arrPtrEqSource config F P borrows pairs f).params = origFunc.params := by
+      rw [hinstFunc, PtrEq.instrumentFuncAtBase_params]
+    rw [← hpe]
+    obtain ⟨_, _, h1 | h2 | ⟨_, _, _, h3 | h4⟩⟩ := layout.entry entryBlock
+    · rw [h1.2.2, paramsEqC]; exact Own.Plain.fresh_nodup_append List.nodup_nil freshCallee
+    · exact h2.2.2.2.1
+    · rw [h3.2.2, paramsEqC]; exact Own.Plain.fresh_nodup_append List.nodup_nil freshCallee
+    · exact h4.2.2.2.1
+  have hlenFields : fields.length = origFunc.params.length := by
+    rw [fieldsArity, hlenFd, ← hpfx', horigParamsLen]
+  have hlenWords : argumentWords.length = origFunc.params.length :=
+    represented.length_eq.symm.trans hlenFields
+  have hlenLog : logical.length = calleeSource.params.length :=
+    den.length.symm.trans fieldsArity
+  obtain ⟨initEnv, hbindInit⟩ := Rt.Proof.bindParams_some ({} : Lir.Env)
+    (ps := origFunc.params) (ws := argumentWords) hlenWords.symm
+  have henter : Lir.enter lp f argumentWords = some { fn := f, label := 0, pos := 0, env := initEnv } := by
+    simp [Lir.enter, hfnLkp, PtrEq.instrumentFuncAtBase_params, hbindInit]
+  -- Extract parameter shapes, values, and logical values at `e.prefixLen` and `e.prefixLen + 1`
+  obtain ⟨hpsOk, _⟩ := hparts.checked.funs f calleeSource calleeLookup
+  have hlenMap : (calleeSource.params.map Prod.fst).length = cand.prefixLen + 2 := by
+    rw [List.length_map, hlenFd]
+  obtain ⟨pa', pb', hdropFd', hpaIdx, hpbIdx⟩ := PtrEq.drop_eq_pair_getElem? hlenMap
+  rw [hdropFd, List.cons.injEq, List.cons.injEq] at hdropFd'
+  obtain ⟨rfl, rfl, _⟩ := hdropFd'
+  have hfieldsPfx : fields.length = cand.prefixLen + 2 := fieldsArity.trans hlenFd
+  have hlogPfx : logical.length = cand.prefixLen + 2 := hlenLog.trans hlenFd
+  obtain ⟨va, vb, _, hvaF, hvbF⟩ := PtrEq.drop_eq_pair_getElem? hfieldsPfx
+  obtain ⟨lva, lvb, _, hlva, hlvb⟩ := PtrEq.drop_eq_pair_getElem? hlogPfx
+  have hdenA : Own.Proof.Den H va lva := arr_forall2_getElem? den hvaF hlva
+  have hdenB : Own.Proof.Den H vb lvb := arr_forall2_getElem? den hvbF hlvb
+  have hslotA := arr_slotsRelW_getElem? represented hvaF (hpfx' ▸ hwa)
+  have hslotB := arr_slotsRelW_getElem? represented hvbF (hpfx' ▸ hwb)
+  have hgetWa : ((calleeSource.params.map Prod.fst).map ((arrLayoutOf F).varWidth f)).getD cand.prefixLen none = none := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_map, hpaIdx]
+    simpa [hcfEq] using hwaNone
+  have hgetWb : ((calleeSource.params.map Prod.fst).map ((arrLayoutOf F).varWidth f)).getD (cand.prefixLen + 1) none = none := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_map, hpbIdx]
+    simpa [hcfEq] using hwbNone
+  rw [hgetWa] at hslotA
+  rw [hgetWb] at hslotB
+  have hσLen : ((arrLayoutOf F).cert.fn f).params.length = cand.prefixLen + 2 := by
+    have := arr_valsOk_length hvalsOk
+    omega
+  obtain ⟨σa, σb, _, hσa, hσb⟩ := PtrEq.drop_eq_pair_getElem? hσLen
+  have hσaEq : σa = .data d := by
+    have h1 := arr_paramsOk_getElem? hpsOk hpaIdx hσa
+    rw [← h1, ← hcfEq]; exact hvaData
+  have hσbEq : σb = .data d := by
+    have h1 := arr_paramsOk_getElem? hpsOk hpbIdx hσb
+    rw [← h1, ← hcfEq]; exact hvbData
+  have hvalOkA : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) lva :=
+    hσaEq ▸ arr_valsOk_getElem? hvalsOk hσa hlva
+  have hvalOkB : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) lvb :=
+    hσbEq ▸ arr_valsOk_getElem? hvalsOk hσb hlvb
+  have hctorCompat : ∀ {v : Own.RVal}, ArrValueCtorOk (arrTablesOf P pairs) v →
+      ∀ c, v = .ctor0 c → c.key ≠ .arr → F.ctorInfo? c.key = some c ∧ c.tag ≤ Rt.maxTag := by
+    intro v hv c hvEq hne
+    subst hvEq
+    rcases hv with ⟨hcOk, _⟩ | harr
+    · refine ⟨?_, hcOk.tag⟩
+      have h1 := hcOk.1
+      rw [arrTablesOf_ctors, hctorsEq] at h1
+      exact h1
+    · exfalso; rw [harr] at hne; exact hne rfl
+  have hlvEq : lva = lvb :=
+    PtrEq.fir_eq_of_word_eq calleeHeap.ready hinjData hdenA hdenB hvalOkA hvalOkB
+      (hctorCompat (compatible va (List.mem_of_getElem? hvaF)))
+      (hctorCompat (compatible vb (List.mem_of_getElem? hvbF)))
+      hslotA hslotB
+  -- Prove `FirValCtorsOk` for every logical argument and `ctorDepth lva ≤ 1 + regionBytes / 8`
+  have hheapCtors : ∀ l r m b, H.cell? l = some (.live r m b) →
+      ((b.ctor.key = .arr ∨ F.ctorInfo? b.ctor.key = some b.ctor) ∧
+        ∀ u ∈ b.fields, ∀ c, u = .ctor0 c → c.key = .arr ∨ F.ctorInfo? c.key = some c) := by
+    intro l r m b hc
+    obtain ⟨hb1, hb2⟩ := calleeHeap.compatible l r m b hc
+    refine ⟨?_, fun u hu c huEq => ?_⟩
+    · rcases hb1 with ⟨hcOk, _⟩ | ⟨harr, _⟩ | ⟨n, hnat, _⟩
+      · right; have h1 := hcOk.1; rw [arrTablesOf_ctors, hctorsEq] at h1; exact h1
+      · left; rw [harr]; rfl
+      · left; rw [hnat]; rfl
+    · subst huEq
+      rcases hb2 (.ctor0 c) hu with ⟨hcOk, _⟩ | harr
+      · right; have h1 := hcOk.1; rw [arrTablesOf_ctors, hctorsEq] at h1; exact h1
+      · left; rw [harr]; rfl
+  have hvalsCtors : ∀ lv ∈ logical, PtrEq.FirValCtorsOk F lv := by
+    intro lv hlv
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hlv
+    have hiF : i < fields.length := by omega
+    have hdenI := arr_forall2_getElem? den (List.getElem?_eq_getElem hiF) (List.getElem?_eq_getElem hi)
+    refine PtrEq.firValCtorsOk_of_den hheapCtors (fun c hcEq => ?_) hdenI
+    have hcm := compatible fields[i] (List.getElem_mem hiF)
+    rw [hcEq] at hcm
+    rcases hcm with ⟨hcOk, _⟩ | harr
+    · right; have h1 := hcOk.1; rw [arrTablesOf_ctors, hctorsEq] at h1; exact h1
+    · left; rw [harr]; rfl
+  have hdepth : PtrEq.ctorDepth lva ≤ 1 + regionBytes / 8 :=
+    PtrEq.ctorDepth_le_region calleeHeap.ready calleeHeap.ordered calleeHeap.extent hdenA
+  have houtcome : Fir.evalCall F clock f logical = .ok (.ctor trueInfo []) ∨
+      (Fir.evalCall F clock f logical = .timeout ∧
+        clock < PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes) := by
+    rw [← hcfEq]
+    exact PtrEq.evalCall_refl_or_timeout hparts.checked hcandMem hctorsOk hfdLkp hlenFd
+      hciSome hneArr hlenLog (hcfEq.symm ▸ hvalsOk) hvalsCtors hlva hlvb hlvEq hdepth
+  -- Prepare `ptrEq_fastPath_star` premises
+  have hidxBound : ∀ idx ∈ e.ownedTaggedIdx, idx < origFunc.params.length := by
+    intro idx hidx
+    rw [hownedIdx] at hidx
+    obtain ⟨⟨pv, idx'⟩, hmz, hsome⟩ := List.mem_filterMap.mp hidx
+    have hlt : idx' < (calleeSource.params.map Prod.fst).length := by
+      obtain ⟨j, hj, hpair⟩ := List.mem_iff_getElem.mp hmz
+      simp only [List.getElem_zipIdx, Prod.mk.injEq] at hpair
+      simp only [List.length_zipIdx] at hj
+      omega
+    have hidxEq : idx' = idx := by
+      dsimp only at hsome
+      split at hsome
+      · cases hsome
+      · split at hsome
+        · cases hsome
+        · split at hsome
+          · cases hsome
+          · exact Option.some.inj hsome
+    rw [← hidxEq]
+    rw [List.length_map, hlenFd, ← hpfx'] at hlt
+    omega
+  have htagged : ∀ idx ∈ e.ownedTaggedIdx, ∀ v u,
+      fields[idx]? = some v → argumentWords[idx]? = some u → valueWord addresses v = some u := by
+    intro idx hidx v u hv hu
+    rw [hownedIdx] at hidx
+    obtain ⟨⟨pv, idx'⟩, hmz, hsome⟩ := List.mem_filterMap.mp hidx
+    have hidxEq : idx' = idx := by
+      dsimp only at hsome
+      split at hsome
+      · cases hsome
+      · split at hsome
+        · cases hsome
+        · split at hsome
+          · cases hsome
+          · exact Option.some.inj hsome
+    subst hidxEq
+    have hvwNone : (arrLayoutOf F).varWidth f pv = none := by
+      dsimp only at hsome
+      split at hsome
+      · cases hsome
+      · split at hsome
+        · cases hsome
+        · rename_i hwF
+          cases hw : (arrLayoutOf F).varWidth cand.fid pv with
+          | none => rw [← hcfEq]; exact hw
+          | some _ => simp [hw] at hwF
+    obtain ⟨j, hj, hpair⟩ := List.mem_iff_getElem.mp hmz
+    simp only [List.getElem_zipIdx, Prod.mk.injEq] at hpair
+    obtain ⟨rfl, hji⟩ := hpair
+    simp only [Nat.zero_add] at hji; subst hji
+    simp only [List.length_zipIdx] at hj
+    have hpvGet : (calleeSource.params.map Prod.fst)[j]? = some (calleeSource.params.map Prod.fst)[j] :=
+      List.getElem?_eq_getElem hj
+    have hslot := arr_slotsRelW_getElem? represented hv hu
+    have hgetW : ((calleeSource.params.map Prod.fst).map ((arrLayoutOf F).varWidth f)).getD j none = none := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_map, hpvGet]
+      simpa using hvwNone
+    rw [hgetW] at hslot
+    exact hslot
+  have hheapShape : ∀ l r m b, H.cell? l = some (.live r m b) →
+      (F.ctorInfo? b.ctor.key = some b.ctor ∧ b.ctor.fieldless = false) ∨
+      (b.ctor = Fir.arrInfo b.fields.length ∧ 0 < b.fields.length) ∨
+      (∃ n, b = Own.natBody n) := by
+    intro l r m b hc
+    obtain ⟨hb1, _⟩ := calleeHeap.compatible l r m b hc
+    rcases hb1 with ⟨hcOk, hfl⟩ | harr | ⟨n, hnat, _⟩
+    · left; refine ⟨?_, hfl⟩; have h1 := hcOk.1; rw [arrTablesOf_ctors, hctorsEq] at h1; exact h1
+    · right; left; exact harr
+    · right; right; exact ⟨n, hnat⟩
+  have hrefs : ∀ loc, refsIn loc (Own.Plain.selectOwnedVals (borrows.getD f []) fields) =
+      refsIn loc (e.ownedTaggedIdx.filterMap fun idx => fields[idx]?) := by
+    have hkeepEq : e.ownedTaggedIdx = ((calleeSource.params.map Prod.fst).zipIdx).filterMap
+        (fun (pv, idx) =>
+          if (borrows.getD f []).getD idx false then none
+          else if (!((arrLayoutOf F).varWidth f pv).isSome &&
+            !PtrEq.isGuaranteedImmShape F (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn f).var pv)) then some idx
+          else none) := by
+      rw [hownedIdx, hcfEq]
+      congr 1; funext ⟨pv, idx⟩; dsimp only
+      cases (borrows.getD f []).getD idx false <;>
+        cases ((arrLayoutOf F).varWidth f pv).isSome <;>
+        cases PtrEq.isGuaranteedImmShape F (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn f).var pv) <;> rfl
+    rw [hkeepEq]
+    refine PtrEq.refsIn_filterIdx_eq
+      (keep := fun pv _ => !((arrLayoutOf F).varWidth f pv).isSome &&
+        !PtrEq.isGuaranteedImmShape F (arrLayoutOf F).cert (((arrLayoutOf F).cert.fn f).var pv))
+      (by rw [List.length_map, fieldsArity]) (fun idx pv v hpv hv _ hskip loc => ?_)
+    simp only [Bool.and_eq_false_iff, Bool.not_eq_false'] at hskip
+    rcases hskip with hraw | himm
+    · cases hw : (arrLayoutOf F).varWidth f pv with
+      | none => simp [hw] at hraw
+      | some sw =>
+        have hltW : idx < argumentWords.length := by
+          have := (List.getElem?_eq_some_iff.mp hv).1; omega
+        have hslot := arr_slotsRelW_getElem? represented hv (List.getElem?_eq_getElem hltW)
+        have hgetW : ((calleeSource.params.map Prod.fst).map ((arrLayoutOf F).varWidth f)).getD idx none = some sw := by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_map, hpv]; simp [hw]
+        rw [hgetW] at hslot
+        obtain ⟨n, hvEq, _⟩ := hslot.lit
+        rw [hvEq]; intro h; cases h
+    · have hltL : idx < logical.length := by
+        have := (List.getElem?_eq_some_iff.mp hv).1; omega
+      have hltS : idx < ((arrLayoutOf F).cert.fn f).params.length := by
+        have := (List.getElem?_eq_some_iff.mp hv).1; omega
+      have hdenI := arr_forall2_getElem? den hv (List.getElem?_eq_getElem hltL)
+      have hσEq := arr_paramsOk_getElem? hpsOk hpv (List.getElem?_eq_getElem hltS)
+      have hvalI := arr_valsOk_getElem? hvalsOk (List.getElem?_eq_getElem hltS) (List.getElem?_eq_getElem hltL)
+      rw [← hσEq] at hvalI
+      exact PtrEq.isGuaranteedImmShape_no_loc himm hdenI hvalI hheapShape loc
+  have hlenStage : ((List.range P.base.size).map (arrPtrEqSource config F P borrows pairs)).length =
+      (layoutOf P).sourceCount := by simp [layoutOf]
+  have hwrap : lp.funcs[(layoutOf P).decWrapper]? =
+      some (decrementWrapper (layoutOf P).decProc) :=
+    arrRaw_dec_wrapper hlenStage main ll
+  have hproc : lp.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr :=
+    arrRaw_dec_proc hlenStage main ll
+  have hready0 : UnifiedAllocatorReady H addresses memory
+      (fun loc => ext loc + refsIn loc (Own.Plain.selectOwnedVals (borrows.getD f []) fields))
+      context base bump limit slots lists := by
+    have hr := calleeHeap.ready
+    simp only [List.append_nil] at hr
+    exact hr
+  obtain ⟨H', mem', slots', lists', cost, retFrame, _, hsz', ready', hok', hreach', hpriv',
+      hak', hback', hstar, hretAt⟩ :=
+    PtrEq.ptrEq_fastPath_star (callers := callers') hfnLkp hwrap hproc hrawNe horigParamsLen horigParamsNd hbaseGt
+      hlenFields hlenWords hidxBound henter hwa hwb htagged hrefs
+      (fun v hv loc hpl => hprivArgs loc hpl v hv) hready0 calleeHeap.ordered hprivClosed
+  -- Build `ArrReturned` for `.ctor0 trueInfo`
+  have hbalRet : Own.Rc.Balance H' ext [.ctor0 trueInfo] := by
+    have hb := ready'.idle.balance
+    simp only [Rt.Rc.Array.unifiedCursorTokens, Option.toList_none, List.map_nil,
+      List.flatten_nil, List.append_nil] at hb
+    intro loc
+    have := hb loc
+    simp only [refsIn] at this ⊢
+    exact this
+  have hstateRet : ArrHeapState P pairs H' addresses mem' ext [.ctor0 trueInfo]
+      context base bump limit regionBytes slots' lists' := by
+    refine ⟨ready'.congr_external (funext fun loc => by simp [holdRoots, refsIn]), hok', ?_, calleeHeap.extent⟩
+    intro loc r m b hc
+    obtain ⟨r0, hc0⟩ := hback' loc r m b hc
+    exact calleeHeap.compatible loc r0 m b hc0
+  have hrepRet : RawW.SlotValW addresses ((arrLayoutOf F).retWidth f) (.ctor0 trueInfo)
+      (Rt.ctor0Word e.trueTag) := by
+    have hrw : (arrLayoutOf F).retWidth f = none := hcfEq ▸ hwrNone
+    rw [hrw]
+    simp [RawW.SlotValW, Rt.Rc.Procs.valueWord, htagEq, harity0]
+    exact htagEq ▸ htagLe
+  have hcompatRet : ArrValueCtorOk (arrTablesOf P pairs) (.ctor0 trueInfo) := by
+    left
+    refine ⟨⟨?_, ?_, htagLe⟩, hfieldless⟩
+    · rw [arrTablesOf_ctors, hctorsEq, hkeyEq]; exact hciSome
+    · simp [Rt.Lower.isNatKey, arrTablesOf_known, hknownEq, hkeyEq,
+        beq_false_of_ne hnz, beq_false_of_ne hns]
+  have huniqRet : retU = true → Own.Plain.UniqVal F.ctors H' ext [.ctor0 trueInfo]
+      (.ctor0 trueInfo) (!Own.Plain.mapHasEnsureUnique bodies) := by
+    intro _ _ info hinfo
+    rw [hkeyEq] at hinfo
+    have hci' : Fir.CtorInfo.ofKey F.ctors cand.trueCtor = some trueInfo := hciSome
+    rw [hci', Option.some.injEq] at hinfo
+    subst hinfo; exact harity0
+  have hdunRet : retD = true → Own.Plain.DeepUniqVal F.ctors H' ext [.ctor0 trueInfo]
+      (.ctor0 trueInfo) (!Own.Plain.mapHasEnsureUnique bodies) := by
+    intro _
+    refine ⟨fun _ info hinfo => ?_, fun k hr => False.elim <| by
+      have hne : ∀ m, Own.Plain.ReachFromVal H' (.ctor0 trueInfo) m → False := by
+        intro m hm; induction hm with
+        | root h => cases h
+        | step _ _ _ ih => exact ih
+      exact hne k hr⟩
+    rw [hkeyEq] at hinfo
+    have hci' : Fir.CtorInfo.ofKey F.ctors cand.trueCtor = some trueInfo := hciSome
+    rw [hci', Option.some.injEq] at hinfo
+    subst hinfo; exact harity0
+  have hretValOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+      ((arrLayoutOf F).cert.fn f).ret (.ctor trueInfo []) := by
+    rw [← hcfEq, hretEnum]
+    exact .enum henumSome (hkeyEq.symm ▸ hmemKs)
+  have hretRepOk : RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H' addresses mem')
+      ((arrLayoutOf F).cert.fn f).ret (.ctor0 trueInfo) := by
+    rw [← hcfEq, hretEnum]
+    have hneArrInfo : trueInfo ≠ Fir.arrInfo 0 := by
+      intro h; have := congrArg Fir.CtorInfo.key h; rw [hkeyEq] at this; exact hneArr this
+    have hbeq : (trueInfo == Fir.arrInfo 0) = false := beq_false_of_ne hneArrInfo
+    exact .enum (.ctor (c := trueInfo.key) (fs := [])
+      (by simp only [arrRepModel, hbeq, Bool.false_eq_true, ↓reduceIte])
+      (by simp only [arrRepModel, hbeq, Bool.false_eq_true, ↓reduceIte])
+      (fun _ h => by cases h))
+  let returned : ArrReturned P pairs lp H addresses ext context base limit regionBytes
+      (.ctor trueInfo []) F.ctors retU priv ((arrLayoutOf F).retWidth f) (some memory)
+      (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn f).ret))
+      (!Own.Plain.mapHasEnsureUnique bodies) retD := {
+    heap := H', addresses := addresses, memory := mem', bump := bump
+    slots := slots', lists := lists', frame := retFrame
+    value := .ctor0 trueInfo, word := Rt.ctor0Word e.trueTag
+    den := by simp [Own.Proof.Den, Own.Heap.value?, Own.toFir]
+    balance := hbalRet, state := hstateRet, terminator := hretAt
+    represented := hrepRet, bounded := trivial, compatible := hcompatRet
+    preserved := Own.Plain.ReachablePreserved.externalPreserved hreach', reachable := hreach'
+    history := ⟨Nat.le_of_eq hsz'.symm, fun _ _ => rfl⟩
+    privPreserved := hpriv', retNoPriv := fun _ _ h => by cases h
+    uniqRet := huniqRet, dunRet := hdunRet
+    liveBack := ⟨Nat.le_of_eq hsz'.symm, fun loc r m b _ hc => hback' loc r m b hc⟩
+    arrKinds := hak', retValOk := hretValOk, retRepOk := hretRepOk }
+  exact ⟨_, trueInfo, henter, houtcome, returned, cost, hstar⟩
+
 set_option maxHeartbeats 800000 in
 /-- **`.bind x (.call f args) k`** on the certified RC array route (via `CursorRaw.step_call`). -/
 theorem arr_call_result
@@ -2842,27 +3351,6 @@ theorem arr_call_result
       (Own.evalArgs_length ownedEnv ownArgs).trans calleeArity.symm
     let saved : Lir.Frame := { fn := target.fn, label := lbl, pos := pos + 1, env := ρl₁, dsts := [dst] }
     rw [hpwCallee] at represented
-    obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
-      entered, traceEntry, _, activation⟩ :=
-      arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
-        calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq hdunCall
-        pre₂.localPriv_closed
-        hprivArgs represented compatible hvalsOk hrepsOk fieldsArity
-        (({ source with rest := sourceTail }, x) :: []) context (saved :: callers) ll
-    have calledStep : Lir.step (arrSourceStage P (arrRawSource config F P pairs) main ll)
-        (Lir.atState memory context target.fn lbl pos ρl₁ callers) =
-        .next { mem := memory, ctx := context, stack := callee :: saved :: callers } true := by
-      simpa [Lir.atState, saved] using Lir.step_call
-        (fr := { fn := target.fn, label := lbl, pos := pos, env := ρl₁ })
-        (mem := memory) (ctx := context) (rest := callers)
-        functionLookup outputLookup hpos statement evaluated entered
-    have trace0 : Sem.Star (Lir.semStep (arrSourceStage P (arrRawSource config F P pairs) main ll))
-        { mem := memory, ctx := context, stack := target :: callers } 1
-        { mem := memory, ctx := context, stack := callee :: saved :: callers } := by
-      rw [hsame]
-      simpa using traceCo.trans (Lir.star_of_step calledStep)
-    have trace := trace0.trans traceEntry
-    simp only [Nat.add_zero] at trace
     have fused : ∀ value block, function.blocks[source.blk]? = some block →
         Rt.Proof.FusedDone (arrTablesOf P pairs) function block
           { source with rest := sourceTail, env := source.env.insert x value } :=
@@ -2878,313 +3366,405 @@ theorem arr_call_result
     have calleeHeap : ArrHeapState P pairs H addresses memory (holdRoots external (owned₁ ++ slotVals))
         (Own.Plain.selectOwnedVals bs fields ++ []) context base bump limit regionBytes slots lists :=
       ⟨by rw [← nested]; exact heap.ready, heap.ordered, heap.compatible, heap.extent⟩
-    cases clock with
-    | zero =>
-      simp only [Sem.later_zero, Sem.Result.bind]
-      exact .inl (Sem.Reaches.timeout_of_star trace (by omega))
-    | succ smallerClock =>
-      simp only [Sem.later_succ]
-      let calleeCfg : Cfg.Frame := {
-        fn := f
-        blk := 0
-        rest := block.body
-        env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
-      let calleeNative : Lir.Frame := { fn := f, label := offset, pos := 0, env := targetEnv }
-      have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
-        (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
-        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
-        ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
-        (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
-        (calleeSource.params.map Prod.fst)
-        (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
-          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
-        (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
-        (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
-        (Own.Plain.selectOwnedVals bs fields) [] []
-        calleeSource consumedFd calleeCfg calleeNative memory context base bump limit regionBytes
-        slots lists (saved :: callers) calleeLookup activation calleeHeap
-      rw [erased] at execution
-      cases result : Fir.eval F smallerClock
-          (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body with
-      | ok value =>
-        rw [result] at execution
-        simp only [Sem.Result.bind]
-        rcases execution with ⟨returned, calleeCost, calleeTrace⟩ | failed
-        · have reachCallee : Own.Plain.ReachablePreserved H returned.heap
-              (holdRoots external (owned₁ ++ slotVals)) := returned.reachable
-          have pre₃ := pre₂.call (Own.Plain.release_borrowed pre₁.epochs) reachCallee
-            returned.privPreserved
-          have hbalAfter : Balance returned.heap external ((returned.value :: owned₁) ++ slotVals) := by
-            have hr' := Own.Plain.balance_resume returned.balance
-            refine Own.Plain.SameRefs.balance ?_ hr'
-            intro l; simp only [List.cons_append, refsIn_append, refsIn]; omega
-          have hvalOkXFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-              (fs.var x) value :=
-            hretValFn value returned.retValOk
-          have hvalOkX : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-              (((arrLayoutOf F).cert.fn source.fn).var x) value :=
-            Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ value
-              (href.var_le x) hvalOkXFs
-          have hrepOkX : RawW.ValRepOk (arrLayoutOf F).cert
-              (arrRepModel returned.heap returned.addresses returned.memory)
-              (((arrLayoutOf F).cert.fn source.fn).var x) returned.value :=
-            flowOkRep_sound_rep hparts.allBoxedOk
-              (ShapeLeRep.trans hretLeRep (ShapeLeRep.of_le (href.var_le x)))
-              hflows.1.2 returned.retRepOk
-          have hfitX : WantFit ((arrLayoutOf F).varWidth source.fn x) returned.value :=
-            arrShape_wantFit_var hparts sourceLookup returned.den hvalOkX
-          have returnStep : Lir.step (arrSourceStage P (arrRawSource config F P pairs) main ll)
-              { mem := returned.memory, ctx := context, stack := returned.frame :: saved :: callers } =
-              .next (Lir.atState returned.memory context target.fn lbl (pos + 1)
-                (ρl₁.insert dst returned.word) callers) false := by
-            obtain ⟨hretRun, fnR, blkR, opR, hfnR, hblkR, hposR, htermR, hevalR⟩ := returned.terminator
-            have hevalArgsR : Lir.evalArgs returned.frame.env [opR] = some [returned.word] := by
-              simp [Lir.evalArgs, hevalR]
-            have hbindR : Lir.bindParams saved.env saved.dsts [returned.word] =
-                some (saved.env.insert dst returned.word) := by
-              simp [saved, Lir.bindParams]
-            exact Lir.step_ret_caller hfnR hblkR hposR htermR hevalArgsR hbindR
-          have hwords1 : FusedWords returned.addresses
-              (RawW.OmitW ((arrRawTablesOf F P pairs).varWidth source.fn)
-                (Rt.Proof.Fused (arrTablesOf P pairs) function))
-              (funcFirst bodies source.fn sourceFunction) source.env ρl₁ :=
-            (returned.history.words before.frame.words before.frame.bounded).agree fun hlkp _ =>
-              hkeep1 _ (before.frame.words.dom hlkp)
-          have hraws1 : RawW.RawWordsW ((arrRawTablesOf F P pairs).varWidth source.fn) source.env ρl₁ :=
-            before.frame.raws.agree fun hlkp _ => hkeep1 _ (before.frame.words.dom hlkp)
-          have hretEqF : (arrRawTablesOf F P pairs).retWidth f = (arrLayoutOf F).retWidth f :=
-            arrRawTablesOf_retWidth_lt F P pairs range
-          have hrepF : RawW.SlotValW returned.addresses ((arrRawTablesOf F P pairs).retWidth f)
-              returned.value returned.word := by
-            rw [hretEqF]; exact returned.represented
-          rcases hcont hrepF hfitX hwords1 hraws1 with
-            ⟨finalTarget, hfinalRun, tracePost, nextCursor, nextWords, nextRaws⟩ | failPost
-          · let finalSource : Cfg.Frame :=
-              { source with rest := sourceTail, env := source.env.insert x returned.value }
-            have resumedFrame : ArrFrameState F P pairs
-                (arrSourceStage P (arrRawSource config F P pairs) main ll)
-                returned.addresses returned.heap.size (funcFirst bodies source.fn sourceFunction)
-                function finalSource finalTarget (arrUniqSetsOf F bodies borrows uniqs) :=
-              ⟨before.frame.lookup, ⟨restTail, hrestTail, nextCursor⟩, nextWords, nextRaws,
-                (before.frame.bounded.mono returned.history.growth).insert x returned.bounded,
-                before.frame.compatible.bind x returned.compatible⟩
-            have rootEq : holdRoots (holdRoots external (owned₁ ++ slotVals)) [returned.value] =
-                holdRoots external ((returned.value :: owned₁) ++ slotVals) := by
-              funext location
-              simp only [holdRoots, List.cons_append, refsIn_append, refsIn]
-              omega
-            have resumedHeap : ArrHeapState P pairs returned.heap returned.addresses returned.memory
-                external ((returned.value :: owned₁) ++ slotVals) context base returned.bump limit
-                regionBytes returned.slots returned.lists :=
-              ⟨by rw [← rootEq]; exact returned.state.ready, returned.state.ordered,
-                returned.state.compatible, returned.state.extent⟩
-            have hreach : Own.Plain.ReachablePreserved H returned.heap external :=
-              reachCallee.of_holdRoots
-            have hpriv' : Own.Plain.PrivPreserved H returned.heap priv :=
-              returned.privPreserved.mono (fun _ h => Or.inl h)
-            have hfinalState : Lir.atState returned.memory context finalTarget.fn finalTarget.label
-                finalTarget.pos finalTarget.env callers =
-                { mem := returned.memory, ctx := context, stack := finalTarget :: callers } :=
-              (arr_state_eq hfinalRun).symm
-            rw [hfinalState] at tracePost
-            have allTrace := trace.trans (calleeTrace.trans ((Lir.star_of_step returnStep).trans tracePost))
-            have hrelAvail : ∀ z, ((Γ₁.clearBorrowedUniq bs args).release).avail z = true →
-                Γ.avail z = true := fun z hz => by
-              apply (hwkClr.trans weaker).avail
-              simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.release, Own.Plain.Ctx.tokens_eq,
-                Own.Plain.Ctx.borrowed_eq, Bool.or_eq_true] at hz ⊢
-              rcases hz with ((h1 | h2) | h3) | h4
-              · exact .inl (.inl (.inl h1))
-              · exact .inl (.inl (.inr h2))
-              · exfalso
-                have hlt := pre₁.epochs z _ (by simpa using h3)
-                omega
-              · exact .inr h4
-            have huokAll : ArrayUniq.UOk
-                (if (uniqs.getD f ([], false)).2 then (Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x
-                 else (Γ₁.clearBorrowedUniq bs args).release.addOwn x 1)
-                (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors) :=
-              before.uok.bindStep hbindOrig (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
-            cases hru : (uniqs.getD f ([], false)).2 with
-            | true =>
-              simp only [hru, ↓reduceIte, Bool.and_true] at typed huokAll
-              have hvU : Own.Plain.UniqVal F.ctors returned.heap external
-                  ((returned.value :: owned₁) ++ slotVals) returned.value
-                  (!Own.Plain.mapHasEnsureUnique bodies) := by
-                have hvU0 := returned.uniqRet hru
-                cases hvEq : returned.value with
-                | lit _ | erased => trivial
-                | ctor0 c => simpa [hvEq, Own.Plain.UniqVal] using hvU0
-                | loc l =>
-                  rw [hvEq] at hvU0
-                  obtain ⟨b, hc, hextH, hedge, _⟩ := hvU0
-                  simp only [holdRoots, refsIn_append] at hextH
-                  exact ⟨b, hc, by omega, hedge,
-                    by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-              have state := (pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
-                (fun l hl => returned.retNoPriv l
-                  (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))).markDun
-                (d := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) (fun hd =>
-                  ⟨by simp [Own.Plain.Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
-                    Own.Plain.DunVal.of_balance hbalAfter ⟨hvU, fun q hq => by
-                      obtain ⟨b, hc, he, hl⟩ := (returned.dunRet hd).2 q hq
-                      exact ⟨b, hc, by simp only [holdRoots] at he; omega, hl⟩⟩⟩)
-              have hshape' := arrShape_bind_update
-                (Γ' := ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
-                  ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
-                before.shape heap.ready heap.ordered
-                returned.arrKinds returned.liveBack before.lexical.2.2.2.1
-                ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
-                hvalOkX hrepOkX
-                (fun z hne hz => by
-                  have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
-                    simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.markDun, Own.Plain.Ctx.addUniqOwn,
-                      Own.Plain.Ctx.addOwn, Own.Plain.Ctx.tokens_eq, Own.Plain.Ctx.borrowed_eq,
-                      Src.NatMap.get?_insert, hne, ↓reduceIte] at hz ⊢
-                    exact hz
-                  exact hrelAvail z hz')
-                (fun z v hne hz hv => by
-                  obtain ⟨v', w', hv', _, hden'⟩ := state.den z hz
-                  rw [Src.NatMap.get?_insert, ite_eq_right hne] at hv'
-                  have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
-                  exact ⟨w', hden'⟩)
-              have resumed : ArrActivation F P pairs
-                  (arrSourceStage P (arrRawSource config F P pairs) main ll) returned.heap
-                  returned.addresses returned.memory external (live ++ [x])
-                  (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
-                    ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) Δ
-                  (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
-                  (returned.value :: owned₁) lex sourceJoins ownedJoins k
-                  (funcFirst bodies source.fn sourceFunction) function
-                  finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
-                  jUniqs (arrUniqSetsOf F bodies borrows uniqs)
-                  (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
-                  retDun jDuns :=
-                ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
-                  fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-                  before.projNotIn.of_insert
-                    (projOf_clearBorrowedUniq.trans (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf)
-                    (projOf_none_of_fresh before.owned fresh).1 (fun _ hz => ProjNotIn.stepUniqBind_sub hz),
-                  before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
-                    have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
-                        (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
-                      induction bs' generalizing Γc as' with
-                      | nil => cases as' <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
-                      | cons b bs'' ih =>
-                        cases as' with
-                        | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
-                        | cons a as'' =>
-                          cases b with
-                          | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
-                          | true =>
-                            cases a with
-                            | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
-                            | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
-                    have hr : (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
-                        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2).rset = Γ.rset := by
-                      simpa [Own.Plain.Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
-                        (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
-                    rw [hr] at hs; exact hs)⟩
-              exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
-                ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
-                (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
-                  (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (live ++ [x]) (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
-                    ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) Δ
-                  (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
-                  (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource
-                  finalTarget returned.memory context base returned.bump limit regionBytes
-                  returned.slots returned.lists callers sourceLookup resumed resumedHeap)
-            | false =>
-              simp only [hru, Bool.false_eq_true, ↓reduceIte, Bool.and_false, Own.Plain.Ctx.markDun_false] at typed huokAll
-              have state := pre₃.bindOwned fresh returned.den hbalAfter
-                (fun l hl => returned.retNoPriv l
-                  (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
-              have hshape' := arrShape_bind_update
-                (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addOwn x 1)
-                before.shape heap.ready heap.ordered
-                returned.arrKinds returned.liveBack before.lexical.2.2.2.1
-                ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
-                hvalOkX hrepOkX
-                (fun z hne hz => by
-                  have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
-                    simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.addOwn,
-                      Own.Plain.Ctx.tokens_eq, Own.Plain.Ctx.borrowed_eq,
-                      Src.NatMap.get?_insert, hne, ↓reduceIte] at hz ⊢
-                    exact hz
-                  exact hrelAvail z hz')
-                (fun z v hne hz hv => by
-                  obtain ⟨v', w', hv', _, hden'⟩ := state.den z hz
-                  rw [Src.NatMap.get?_insert, ite_eq_right hne] at hv'
-                  have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
-                  exact ⟨w', hden'⟩)
-              have resumed : ArrActivation F P pairs
-                  (arrSourceStage P (arrRawSource config F P pairs) main ll) returned.heap
-                  returned.addresses returned.memory external (live ++ [x])
-                  ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
-                  (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
-                  (returned.value :: owned₁) lex sourceJoins ownedJoins k
-                  (funcFirst bodies source.fn sourceFunction) function
-                  finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
-                  jUniqs (arrUniqSetsOf F bodies borrows uniqs)
-                  (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
-                  retDun jDuns :=
-                ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
-                  fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
-                  before.projNotIn.of_insert
-                    (projOf_clearBorrowedUniq.trans (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf)
-                    (projOf_none_of_fresh before.owned fresh).1 (fun _ hz => ProjNotIn.stepUniqBind_sub hz),
-                  before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
-                    have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
-                        (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
-                      induction bs' generalizing Γc as' with
-                      | nil => cases as' <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
-                      | cons b bs'' ih =>
-                        cases as' with
-                        | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
-                        | cons a as'' =>
-                          cases b with
-                          | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
-                          | true =>
-                            cases a with
-                            | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
-                            | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
-                    have hr : ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1).rset = Γ.rset := by
-                      simpa [Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
-                        (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
-                    rw [hr] at hs; exact hs)⟩
-              exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
-                ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
-                (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
-                  (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
-                  (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
-                  (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
-                  (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource
-                  finalTarget returned.memory context base returned.bump limit regionBytes
-                  returned.slots returned.lists callers sourceLookup resumed resumedHeap)
-          · exact ArrResultAt.of_fails
-              (fails_prefix (trace.trans (calleeTrace.trans (Lir.star_of_step returnStep))) failPost)
-        · exact ArrResultAt.of_fails (fails_prefix trace failed)
-      | timeout =>
-        rw [result] at execution
-        simp only [Sem.Result.bind]
-        exact Sem.Forward.TimeoutOrFail.star trace fun enough => execution.down (by omega)
-      | resource resource =>
-        rw [result] at execution
-        simp only [Sem.Result.bind]
-        exact fails_prefix trace execution
-      | trap =>
-        rw [result] at execution
-        simp only [Sem.Result.bind]
-        rcases execution with ⟨cost, terminal, calleeTrace, trapped⟩ | failed
-        · exact .inl ⟨_, terminal, trace.trans calleeTrace, trapped⟩
-        · exact .inr (fails_prefix trace failed)
-      | stuck => trivial
+    have handleOk : ∀ (value : Fir.Val) (callee : Lir.Frame)
+        (traceCall : Sem.Star (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
+          { mem := memory, ctx := context, stack := target :: callers } 1
+          { mem := memory, ctx := context, stack := callee :: saved :: callers })
+        (returned : ArrReturned P pairs
+          (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses
+          (holdRoots external (owned₁ ++ slotVals)) context base limit regionBytes value F.ctors
+          retU pre₂.localPriv ((arrLayoutOf F).retWidth f) (some memory)
+          (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn f).ret))
+          (!Own.Plain.mapHasEnsureUnique bodies)
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
+        (calleeCost : Nat)
+        (calleeTrace : Sem.Star (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
+          { mem := memory, ctx := context, stack := callee :: saved :: callers } calleeCost
+          { mem := returned.memory, ctx := context, stack := returned.frame :: saved :: callers }),
+        ArrResultAt P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
+          H addresses external context base limit regionBytes
+          (clock / PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
+          { mem := memory, ctx := context, stack := target :: callers } callers
+          (Fir.eval F clock (sourceEnv.insert x value) sourceJoins (Own.Plain.eraseCode k))
+          F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
+          (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
+          (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
+      intro value callee traceCall returned calleeCost calleeTrace
+      have reachCallee : Own.Plain.ReachablePreserved H returned.heap
+          (holdRoots external (owned₁ ++ slotVals)) := returned.reachable
+      have pre₃ := pre₂.call (Own.Plain.release_borrowed pre₁.epochs) reachCallee
+        returned.privPreserved
+      have hbalAfter : Balance returned.heap external ((returned.value :: owned₁) ++ slotVals) := by
+        have hr' := Own.Plain.balance_resume returned.balance
+        refine Own.Plain.SameRefs.balance ?_ hr'
+        intro l; simp only [List.cons_append, refsIn_append, refsIn]; omega
+      have hvalOkXFs : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+          (fs.var x) value :=
+        hretValFn value returned.retValOk
+      have hvalOkX : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+          (((arrLayoutOf F).cert.fn source.fn).var x) value :=
+        Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ value
+          (href.var_le x) hvalOkXFs
+      have hrepOkX : RawW.ValRepOk (arrLayoutOf F).cert
+          (arrRepModel returned.heap returned.addresses returned.memory)
+          (((arrLayoutOf F).cert.fn source.fn).var x) returned.value :=
+        flowOkRep_sound_rep hparts.allBoxedOk
+          (ShapeLeRep.trans hretLeRep (ShapeLeRep.of_le (href.var_le x)))
+          hflows.1.2 returned.retRepOk
+      have hfitX : WantFit ((arrLayoutOf F).varWidth source.fn x) returned.value :=
+        arrShape_wantFit_var hparts sourceLookup returned.den hvalOkX
+      have returnStep : Lir.step (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
+          { mem := returned.memory, ctx := context, stack := returned.frame :: saved :: callers } =
+          .next (Lir.atState returned.memory context target.fn lbl (pos + 1)
+            (ρl₁.insert dst returned.word) callers) false := by
+        obtain ⟨hretRun, fnR, blkR, opR, hfnR, hblkR, hposR, htermR, hevalR⟩ := returned.terminator
+        have hevalArgsR : Lir.evalArgs returned.frame.env [opR] = some [returned.word] := by
+          simp [Lir.evalArgs, hevalR]
+        have hbindR : Lir.bindParams saved.env saved.dsts [returned.word] =
+            some (saved.env.insert dst returned.word) := by
+          simp [saved, Lir.bindParams]
+        exact Lir.step_ret_caller hfnR hblkR hposR htermR hevalArgsR hbindR
+      have hwords1 : FusedWords returned.addresses
+          (RawW.OmitW ((arrRawTablesOf F P pairs).varWidth source.fn)
+            (Rt.Proof.Fused (arrTablesOf P pairs) function))
+          (funcFirst bodies source.fn sourceFunction) source.env ρl₁ :=
+        (returned.history.words before.frame.words before.frame.bounded).agree fun hlkp _ =>
+          hkeep1 _ (before.frame.words.dom hlkp)
+      have hraws1 : RawW.RawWordsW ((arrRawTablesOf F P pairs).varWidth source.fn) source.env ρl₁ :=
+        before.frame.raws.agree fun hlkp _ => hkeep1 _ (before.frame.words.dom hlkp)
+      have hretEqF : (arrRawTablesOf F P pairs).retWidth f = (arrLayoutOf F).retWidth f :=
+        arrRawTablesOf_retWidth_lt F P pairs range
+      have hrepF : RawW.SlotValW returned.addresses ((arrRawTablesOf F P pairs).retWidth f)
+          returned.value returned.word := by
+        rw [hretEqF]; exact returned.represented
+      rcases hcont hrepF hfitX hwords1 hraws1 with
+        ⟨finalTarget, hfinalRun, tracePost, nextCursor, nextWords, nextRaws⟩ | failPost
+      · let finalSource : Cfg.Frame :=
+          { source with rest := sourceTail, env := source.env.insert x returned.value }
+        have resumedFrame : ArrFrameState F P pairs
+            (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
+            returned.addresses returned.heap.size (funcFirst bodies source.fn sourceFunction)
+            function finalSource finalTarget (arrUniqSetsOf F bodies borrows uniqs) :=
+          ⟨before.frame.lookup, ⟨restTail, hrestTail, nextCursor⟩, nextWords, nextRaws,
+            (before.frame.bounded.mono returned.history.growth).insert x returned.bounded,
+            before.frame.compatible.bind x returned.compatible⟩
+        have rootEq : holdRoots (holdRoots external (owned₁ ++ slotVals)) [returned.value] =
+            holdRoots external ((returned.value :: owned₁) ++ slotVals) := by
+          funext location
+          simp only [holdRoots, List.cons_append, refsIn_append, refsIn]
+          omega
+        have resumedHeap : ArrHeapState P pairs returned.heap returned.addresses returned.memory
+            external ((returned.value :: owned₁) ++ slotVals) context base returned.bump limit
+            regionBytes returned.slots returned.lists :=
+          ⟨by rw [← rootEq]; exact returned.state.ready, returned.state.ordered,
+            returned.state.compatible, returned.state.extent⟩
+        have hreach : Own.Plain.ReachablePreserved H returned.heap external :=
+          reachCallee.of_holdRoots
+        have hpriv' : Own.Plain.PrivPreserved H returned.heap priv :=
+          returned.privPreserved.mono (fun _ h => Or.inl h)
+        have hfinalState : Lir.atState returned.memory context finalTarget.fn finalTarget.label
+            finalTarget.pos finalTarget.env callers =
+            { mem := returned.memory, ctx := context, stack := finalTarget :: callers } :=
+          (arr_state_eq hfinalRun).symm
+        rw [hfinalState] at tracePost
+        have allTrace := traceCall.trans (calleeTrace.trans ((Lir.star_of_step returnStep).trans tracePost))
+        have hrelAvail : ∀ z, ((Γ₁.clearBorrowedUniq bs args).release).avail z = true →
+            Γ.avail z = true := fun z hz => by
+          apply (hwkClr.trans weaker).avail
+          simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.release, Own.Plain.Ctx.tokens_eq,
+            Own.Plain.Ctx.borrowed_eq, Bool.or_eq_true] at hz ⊢
+          rcases hz with ((h1 | h2) | h3) | h4
+          · exact .inl (.inl (.inl h1))
+          · exact .inl (.inl (.inr h2))
+          · exfalso
+            have hlt := pre₁.epochs z _ (by simpa using h3)
+            omega
+          · exact .inr h4
+        have huokAll : ArrayUniq.UOk
+            (if (uniqs.getD f ([], false)).2 then (Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x
+             else (Γ₁.clearBorrowedUniq bs args).release.addOwn x 1)
+            (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors) :=
+          before.uok.bindStep hbindOrig (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
+        cases hru : (uniqs.getD f ([], false)).2 with
+        | true =>
+          simp only [hru, ↓reduceIte, Bool.and_true] at typed huokAll
+          have hvU : Own.Plain.UniqVal F.ctors returned.heap external
+              ((returned.value :: owned₁) ++ slotVals) returned.value
+              (!Own.Plain.mapHasEnsureUnique bodies) := by
+            have hvU0 := returned.uniqRet hru
+            cases hvEq : returned.value with
+            | lit _ | erased => trivial
+            | ctor0 c => simpa [hvEq, Own.Plain.UniqVal] using hvU0
+            | loc l =>
+              rw [hvEq] at hvU0
+              obtain ⟨b, hc, hextH, hedge, _⟩ := hvU0
+              simp only [holdRoots, refsIn_append] at hextH
+              exact ⟨b, hc, by omega, hedge,
+                by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
+          have state := (pre₃.bindUniqOwned fresh returned.den hbalAfter hvU
+            (fun l hl => returned.retNoPriv l
+              (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))).markDun
+            (d := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) (fun hd =>
+              ⟨by simp [Own.Plain.Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
+                Own.Plain.DunVal.of_balance hbalAfter ⟨hvU, fun q hq => by
+                  obtain ⟨b, hc, he, hl⟩ := (returned.dunRet hd).2 q hq
+                  exact ⟨b, hc, by simp only [holdRoots] at he; omega, hl⟩⟩⟩)
+          have hshape' := arrShape_bind_update
+            (Γ' := ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
+            before.shape heap.ready heap.ordered
+            returned.arrKinds returned.liveBack before.lexical.2.2.2.1
+            ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
+            hvalOkX hrepOkX
+            (fun z hne hz => by
+              have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
+                simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.markDun, Own.Plain.Ctx.addUniqOwn,
+                  Own.Plain.Ctx.addOwn, Own.Plain.Ctx.tokens_eq, Own.Plain.Ctx.borrowed_eq,
+                  Src.NatMap.get?_insert, hne, ↓reduceIte] at hz ⊢
+                exact hz
+              exact hrelAvail z hz')
+            (fun z v hne hz hv => by
+              obtain ⟨v', w', hv', _, hden'⟩ := state.den z hz
+              rw [Src.NatMap.get?_insert, ite_eq_right hne] at hv'
+              have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
+              exact ⟨w', hden'⟩)
+          have resumed : ArrActivation F P pairs
+              (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) returned.heap
+              returned.addresses returned.memory external (live ++ [x])
+              (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) Δ
+              (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
+              (returned.value :: owned₁) lex sourceJoins ownedJoins k
+              (funcFirst bodies source.fn sourceFunction) function
+              finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
+              jUniqs (arrUniqSetsOf F bodies borrows uniqs)
+              (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
+              (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
+              retDun jDuns :=
+            ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
+              fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
+              before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+              before.projNotIn.of_insert
+                (projOf_clearBorrowedUniq.trans (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf)
+                (projOf_none_of_fresh before.owned fresh).1 (fun _ hz => ProjNotIn.stepUniqBind_sub hz),
+              before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
+                have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
+                    (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
+                  induction bs' generalizing Γc as' with
+                  | nil => cases as' <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                  | cons b bs'' ih =>
+                    cases as' with
+                    | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                    | cons a as'' =>
+                      cases b with
+                      | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                      | true =>
+                        cases a with
+                        | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
+                        | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                have hr : (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                    ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2).rset = Γ.rset := by
+                  simpa [Own.Plain.Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
+                    (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
+                rw [hr] at hs; exact hs)⟩
+          exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
+            ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
+            (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
+              (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
+              (live ++ [x]) (((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x).markDun x
+                ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2) Δ
+              (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
+              (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource
+              finalTarget returned.memory context base returned.bump limit regionBytes
+              returned.slots returned.lists callers sourceLookup resumed resumedHeap)
+        | false =>
+          simp only [hru, Bool.false_eq_true, ↓reduceIte, Bool.and_false, Own.Plain.Ctx.markDun_false] at typed huokAll
+          have state := pre₃.bindOwned fresh returned.den hbalAfter
+            (fun l hl => returned.retNoPriv l
+              (pre₂.localPrivK_of_privPreserved pre₃ returned.privPreserved hl))
+          have hshape' := arrShape_bind_update
+            (Γ' := (Γ₁.clearBorrowedUniq bs args).release.addOwn x 1)
+            before.shape heap.ready heap.ordered
+            returned.arrKinds returned.liveBack before.lexical.2.2.2.1
+            ⟨fs, href, .inl hkOk, Fir.Proof.Shape.envOk_insert henvFs hvalOkXFs⟩
+            hvalOkX hrepOkX
+            (fun z hne hz => by
+              have hz' : ((Γ₁.clearBorrowedUniq bs args).release).avail z = true := by
+                simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.addOwn,
+                  Own.Plain.Ctx.tokens_eq, Own.Plain.Ctx.borrowed_eq,
+                  Src.NatMap.get?_insert, hne, ↓reduceIte] at hz ⊢
+                exact hz
+              exact hrelAvail z hz')
+            (fun z v hne hz hv => by
+              obtain ⟨v', w', hv', _, hden'⟩ := state.den z hz
+              rw [Src.NatMap.get?_insert, ite_eq_right hne] at hv'
+              have : v' = v := Option.some.inj (hv'.symm.trans hv); subst this
+              exact ⟨w', hden'⟩)
+          have resumed : ArrActivation F P pairs
+              (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) returned.heap
+              returned.addresses returned.memory external (live ++ [x])
+              ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
+              (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
+              (returned.value :: owned₁) lex sourceJoins ownedJoins k
+              (funcFirst bodies source.fn sourceFunction) function
+              finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
+              jUniqs (arrUniqSetsOf F bodies borrows uniqs)
+              (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
+              (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
+              retDun jDuns :=
+            ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
+              fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
+              before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk,
+              before.projNotIn.of_insert
+                (projOf_clearBorrowedUniq.trans (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).projOf)
+                (projOf_none_of_fresh before.owned fresh).1 (fun _ hz => ProjNotIn.stepUniqBind_sub hz),
+              before.slotsNonArr.of_liveBack_owned before.owned returned.liveBack (fun s hs => by
+                have hcb : ∀ (Γc : Ctx) (bs' : List Bool) (as' : List Fir.Arg),
+                    (Γc.clearBorrowedUniq bs' as').rset = Γc.rset := fun Γc bs' as' => by
+                  induction bs' generalizing Γc as' with
+                  | nil => cases as' <;> simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                  | cons b bs'' ih =>
+                    cases as' with
+                    | nil => simp only [Own.Plain.Ctx.clearBorrowedUniq]
+                    | cons a as'' =>
+                      cases b with
+                      | false => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                      | true =>
+                        cases a with
+                        | var _ => simp only [Own.Plain.Ctx.clearBorrowedUniq]; split <;> exact ih _ _
+                        | lit _ | erased => simp only [Own.Plain.Ctx.clearBorrowedUniq]; exact ih _ _
+                have hr : ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1).rset = Γ.rset := by
+                  simpa [Ctx.addOwn, Ctx.release, hcb Γ₁ bs args] using
+                    (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker taken).rset
+                rw [hr] at hs; exact hs)⟩
+          exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
+            ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
+            (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
+              (ArrayUniq.stepUniqBind uniqVars x (.call f args) uniqs F.ctors)
+              (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
+              (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
+              (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource
+              finalTarget returned.memory context base returned.bump limit regionBytes
+              returned.slots returned.lists callers sourceLookup resumed resumedHeap)
+      · exact ArrResultAt.of_fails
+          (fails_prefix (traceCall.trans (calleeTrace.trans (Lir.star_of_step returnStep))) failPost)
+    by_cases hfast : ∃ e w, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e ∧
+        argumentWords[e.prefixLen]? = some w ∧ argumentWords[e.prefixLen + 1]? = some w
+    · obtain ⟨e, w, he, hwa, hwb⟩ := hfast
+      obtain ⟨callee, trueInfo, entered, houtcome, returned, calleeCost, calleeTrace⟩ :=
+        arr_ptrEq_fastPath_result (clock := clock) (main := main) (retU := retU)
+          (retD := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
+          admission calleeLookup he den pre₂.localPriv_closed hprivArgs represented compatible
+          hvalsOk fieldsArity calleeHeap hwa hwb (saved :: callers)
+      have calledStep : Lir.step (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
+          (Lir.atState memory context target.fn lbl pos ρl₁ callers) =
+          .next { mem := memory, ctx := context, stack := callee :: saved :: callers } true := by
+        simpa [Lir.atState, saved] using Lir.step_call
+          (fr := { fn := target.fn, label := lbl, pos := pos, env := ρl₁ })
+          (mem := memory) (ctx := context) (rest := callers)
+          functionLookup outputLookup hpos statement evaluated entered
+      have trace0 : Sem.Star (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
+          { mem := memory, ctx := context, stack := target :: callers } 1
+          { mem := memory, ctx := context, stack := callee :: saved :: callers } := by
+        rw [hsame]
+        simpa using traceCo.trans (Lir.star_of_step calledStep)
+      have hevalEq : Sem.later clock
+          (Fir.eval F · (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body) =
+          Fir.evalCall F clock f logical := by
+        rw [Fir.evalCall_of F clock calleeLookup logical, Fir.callFun, ite_eq_left arity]
+      rw [hevalEq]
+      rcases houtcome with hok | ⟨hto, hlt⟩
+      · rw [hok]; simp only [Sem.Result.bind_ok]
+        exact handleOk (.ctor trueInfo []) callee trace0 returned calleeCost calleeTrace
+      · rw [hto]; simp only [Sem.Result.bind]
+        exact .inl (Sem.Reaches.timeout_of_star trace0 (by rw [PtrEq.div_scale_eq_zero hlt]; omega))
+    · have hguardSlow : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+          argumentWords[e.prefixLen]? ≠ argumentWords[e.prefixLen + 1]? := by
+        intro e he hEq
+        obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+        obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
+          PtrEq.buildEntry?_spec hbuild
+        have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+        have hfdSame : fd' = calleeSource := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans calleeLookup)
+        subst fd'
+        have hwaLen : argumentWords.length = e.prefixLen + 2 := by
+          rw [represented.length_eq.symm, fieldsArity, hlenFd, hpfx']
+        obtain ⟨wa, _, _, hwa, _⟩ := PtrEq.drop_eq_pair_getElem? hwaLen
+        exact hfast ⟨e, wa, he, hwa, hEq.symm.trans hwa⟩
+      obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, body, lookup, blockLookup, erased,
+        entered, traceEntry, _, activation⟩ :=
+        arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
+          calleeLookup (priv := pre₂.localPriv) den balance hbrw huniq hdunCall
+          pre₂.localPriv_closed
+          hprivArgs represented compatible hvalsOk hrepsOk fieldsArity
+          (({ source with rest := sourceTail }, x) :: []) context (saved :: callers) ll hguardSlow
+      have calledStep : Lir.step (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
+          (Lir.atState memory context target.fn lbl pos ρl₁ callers) =
+          .next { mem := memory, ctx := context, stack := callee :: saved :: callers } true := by
+        simpa [Lir.atState, saved] using Lir.step_call
+          (fr := { fn := target.fn, label := lbl, pos := pos, env := ρl₁ })
+          (mem := memory) (ctx := context) (rest := callers)
+          functionLookup outputLookup hpos statement evaluated entered
+      have trace0 : Sem.Star (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
+          { mem := memory, ctx := context, stack := target :: callers } 1
+          { mem := memory, ctx := context, stack := callee :: saved :: callers } := by
+        rw [hsame]
+        simpa using traceCo.trans (Lir.star_of_step calledStep)
+      have trace := trace0.trans traceEntry
+      simp only [Nat.add_zero] at trace
+      cases clock with
+      | zero =>
+        simp only [Sem.later_zero, Sem.Result.bind, Nat.zero_div]
+        exact .inl (Sem.Reaches.timeout_of_star trace (by omega))
+      | succ smallerClock =>
+        simp only [Sem.later_succ]
+        let calleeCfg : Cfg.Frame := {
+          fn := f
+          blk := 0
+          rest := block.body
+          env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
+        let calleeNative : Lir.Frame := { fn := f, label := offset, pos := 0, env := targetEnv }
+        have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
+          (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
+          ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+          ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
+          (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
+          (calleeSource.params.map Prod.fst)
+          (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
+            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
+          (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
+          (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
+          (Own.Plain.selectOwnedVals bs fields) [] []
+          calleeSource consumedFd calleeCfg calleeNative memory context base bump limit regionBytes
+          slots lists (saved :: callers) calleeLookup activation calleeHeap
+        rw [erased] at execution
+        cases result : Fir.eval F smallerClock
+            (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body with
+        | ok value =>
+          rw [result] at execution
+          simp only [Sem.Result.bind]
+          rcases execution with ⟨returned, calleeCost, calleeTrace⟩ | failed
+          · exact handleOk value callee trace0 returned (0 + calleeCost) (traceEntry.trans calleeTrace)
+          · exact ArrResultAt.of_fails (fails_prefix trace failed)
+        | timeout =>
+          rw [result] at execution
+          simp only [Sem.Result.bind]
+          have hdiv := PtrEq.div_scale_succ_le smallerClock
+            (PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
+            (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
+          exact Sem.Forward.TimeoutOrFail.star trace fun enough => execution.down (by omega)
+        | resource resource =>
+          rw [result] at execution
+          simp only [Sem.Result.bind]
+          exact fails_prefix trace execution
+        | trap =>
+          rw [result] at execution
+          simp only [Sem.Result.bind]
+          rcases execution with ⟨cost, terminal, calleeTrace, trapped⟩ | failed
+          · exact .inl ⟨_, terminal, trace.trans calleeTrace, trapped⟩
+          · exact .inr (fails_prefix trace failed)
+        | stuck => trivial
   · exact ArrResultAt.of_fails (by rw [hsame]; exact failure)
 
 private theorem slotValW_same_rawness {F : Fir.Program} {srcFn calleeFn : Nat} {srcFd : Fir.Fun}
@@ -3316,7 +3896,7 @@ theorem arr_tail_result
     · obtain ⟨after, final, cost, body, erased, activation, sameFn, trace, charged⟩ := entered
       cases clock with
       | zero =>
-        simp only [Sem.later_zero]
+        simp only [Sem.later_zero, Nat.zero_div]
         exact Sem.Forward.TimeoutOrFail.star trace (fun h => by omega)
       | succ next' =>
         simp only [Sem.later_succ]
@@ -3334,6 +3914,9 @@ theorem arr_tail_result
           function after final memory context base bump limit regionBytes slots lists callers
           (by rw [sameFn]; exact sourceLookup) (by simpa only [sameFn] using activation) calleeHeap
         rw [erased, sameFn] at execution
+        have hdiv := PtrEq.div_scale_succ_le next'
+          (PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
+          (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
         exact ArrResultAt.prefix trace hreach hpriv history (LiveBack.refl H)
           ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega)
           (ArrResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩)
@@ -3390,69 +3973,95 @@ theorem arr_tail_result
         arrRawTablesOf_retWidth_lt F P pairs nativeRange
       have hretEqF : (arrRawTablesOf F P pairs).retWidth f = (arrLayoutOf F).retWidth f :=
         arrRawTablesOf_retWidth_lt F P pairs rangeF
-      obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
-        calleeBlockLookup, erased, entered, traceEntryDirect, _, activationDirect⟩ :=
-        arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
-          calleeLookup (priv := priv) den balance hbrw huniq hdunCall
-          before.owned.privClosed hprivArgs represented compatible
-          hvalsOk hrepsOk fieldsArity [] context callers ll
-      rcases hdispatch entered with ⟨hsameRaw, traceDirect⟩ | ⟨callerFrame, traceWrap, hwrapPost⟩
-      · -- Case 1: Direct tail call (same raw-ness of return widths)
-        have trace := traceDirect.trans traceEntryDirect
-        simp only [Nat.add_zero] at trace
-        cases clock with
-        | zero =>
-          simp only [Sem.later_zero]
-          exact Sem.Forward.TimeoutOrFail.star trace (fun h => by omega)
-        | succ next' =>
-          simp only [Sem.later_succ]
-          have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
-            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
-            (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
-            (calleeSource.params.map Prod.fst)
-            (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
-              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
-            (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
-            (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
-            (Own.Plain.selectOwnedVals bs fields) [] [] calleeSource
-            consumedFd
-            { fn := f, blk := 0, rest := block.body,
-              env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
-            { fn := f, label := offset, pos := 0, env := targetEnv }
-            memory context base bump limit regionBytes slots lists callers
-            calleeLookup activationDirect calleeHeap
-          rw [erased] at execution
-          cases hres : Fir.eval F next'
-              (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body with
-          | ok outVal =>
-            rw [hres] at execution
-            rcases execution with ⟨retd, costC, traceC⟩ | failed
-            · have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-                  ((arrLayoutOf F).cert.fn source.fn).ret outVal :=
-                Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
-                  ((arrLayoutOf F).cert.fn f).ret ((arrLayoutOf F).cert.fn source.fn).ret
-                  outVal hretLe retd.retValOk
-              have hretRepOk' : RawW.ValRepOk (arrLayoutOf F).cert
-                  (arrRepModel retd.heap retd.addresses retd.memory)
-                  ((arrLayoutOf F).cert.fn source.fn).ret retd.value :=
-                flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le hretLe) hflows.2 retd.retRepOk
-              have hslot' : RawW.SlotValW retd.addresses ((arrLayoutOf F).retWidth source.fn)
-                  retd.value retd.word :=
-                slotValW_same_rawness hparts sourceLookup retd.den hretValOk'
-                  (by rw [← hretEqSrc, ← hretEqF]; exact hsameRaw) retd.represented
+      by_cases hfast : ∃ e w, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e ∧
+          argumentWords[e.prefixLen]? = some w ∧ argumentWords[e.prefixLen + 1]? = some w
+      · obtain ⟨e, w, he, hwa, hwb⟩ := hfast
+        have hevalEq : Sem.later clock
+            (Fir.eval F · (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body) =
+            Fir.evalCall F clock f logical := by
+          rw [Fir.evalCall_of F clock calleeLookup logical, Fir.callFun, ite_eq_left arity]
+        obtain ⟨callee, trueInfo, entered, houtcome, retdDirect, costDirect, traceC_direct⟩ :=
+          arr_ptrEq_fastPath_result (clock := clock) (main := main) (retU := retU)
+            (retD := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
+            admission calleeLookup he den before.owned.privClosed hprivArgs represented compatible
+            hvalsOk fieldsArity calleeHeap hwa hwb callers
+        rw [hevalEq]
+        rcases hdispatch entered with ⟨hsameRaw, traceDirect⟩ | ⟨callerFrame, traceWrap, hwrapPost⟩
+        · rcases houtcome with hok | ⟨hto, hlt⟩
+          · rw [hok]
+            have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+                ((arrLayoutOf F).cert.fn source.fn).ret (.ctor trueInfo []) :=
+              Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
+                ((arrLayoutOf F).cert.fn f).ret ((arrLayoutOf F).cert.fn source.fn).ret
+                (.ctor trueInfo []) hretLe retdDirect.retValOk
+            have hretRepOk' : RawW.ValRepOk (arrLayoutOf F).cert
+                (arrRepModel retdDirect.heap retdDirect.addresses retdDirect.memory)
+                ((arrLayoutOf F).cert.fn source.fn).ret retdDirect.value :=
+              flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le hretLe) hflows.2 retdDirect.retRepOk
+            have hslot' : RawW.SlotValW retdDirect.addresses ((arrLayoutOf F).retWidth source.fn)
+                retdDirect.value retdDirect.word :=
+              slotValW_same_rawness hparts sourceLookup retdDirect.den hretValOk'
+                (by rw [← hretEqSrc, ← hretEqF]; exact hsameRaw) retdDirect.represented
+            let retd' : ArrReturned P pairs
+                (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses external
+                context base limit regionBytes (.ctor trueInfo []) F.ctors retUniq priv
+                ((arrLayoutOf F).retWidth source.fn) (some memory)
+                (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
+                (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
+              heap := retdDirect.heap, addresses := retdDirect.addresses, memory := retdDirect.memory
+              bump := retdDirect.bump, slots := retdDirect.slots, lists := retdDirect.lists
+              frame := retdDirect.frame, value := retdDirect.value, word := retdDirect.word
+              den := retdDirect.den, balance := retdDirect.balance, state := retdDirect.state
+              terminator := retdDirect.terminator, represented := hslot'
+              bounded := retdDirect.bounded, compatible := retdDirect.compatible
+              preserved := retdDirect.preserved, reachable := retdDirect.reachable
+              history := retdDirect.history, privPreserved := retdDirect.privPreserved
+              retNoPriv := retdDirect.retNoPriv
+              uniqRet := fun hr => retdDirect.uniqRet (hretU hr)
+              dunRet := fun hr => retdDirect.dunRet (hretD hr)
+              liveBack := retdDirect.liveBack, arrKinds := retdDirect.arrKinds
+              retValOk := hretValOk', retRepOk := hretRepOk' }
+            exact .inl ⟨retd', _, traceDirect.trans traceC_direct⟩
+          · rw [hto]
+            exact Sem.Forward.TimeoutOrFail.star traceDirect (by rw [PtrEq.div_scale_eq_zero hlt]; omega)
+        · obtain ⟨callee', trueInfo', entered', houtcome', retd, costC, traceC⟩ :=
+            arr_ptrEq_fastPath_result (clock := clock) (main := main) (retU := retU)
+              (retD := ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2)
+              admission calleeLookup he den before.owned.privClosed hprivArgs represented compatible
+              hvalsOk fieldsArity calleeHeap hwa hwb (callerFrame :: callers)
+          have hce : callee' = callee := Option.some.inj (entered'.symm.trans entered)
+          subst hce
+          rcases houtcome' with hok | ⟨hto, hlt⟩
+          · rw [hok]
+            have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+                ((arrLayoutOf F).cert.fn source.fn).ret (.ctor trueInfo' []) :=
+              Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
+                ((arrLayoutOf F).cert.fn f).ret ((arrLayoutOf F).cert.fn source.fn).ret
+                (.ctor trueInfo' []) hretLe retd.retValOk
+            have hretRepOk' : RawW.ValRepOk (arrLayoutOf F).cert
+                (arrRepModel retd.heap retd.addresses retd.memory)
+                ((arrLayoutOf F).cert.fn source.fn).ret retd.value :=
+              flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le hretLe) hflows.2 retd.retRepOk
+            have hfitRet : WantFit ((arrRawTablesOf F P pairs).retWidth source.fn) retd.value := by
+              rw [hretEqSrc]
+              exact arrShape_wantFit_ret hparts sourceLookup retd.den hretValOk'
+            have hrepF : RawW.SlotValW retd.addresses ((arrRawTablesOf F P pairs).retWidth f)
+                retd.value retd.word := by
+              rw [hretEqF]; exact retd.represented
+            rcases hwrapPost retd.terminator hrepF hfitRet with
+              ⟨finalFrame, finalW, tracePost, retAtPost, hslotPost⟩ | failPost
+            · rw [hretEqSrc] at hslotPost
               let retd' : ArrReturned P pairs
-                  (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses external
-                  context base limit regionBytes outVal F.ctors retUniq priv
+                  (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses external
+                  context base limit regionBytes (.ctor trueInfo' []) F.ctors retUniq priv
                   ((arrLayoutOf F).retWidth source.fn) (some memory)
                   (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
                   (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
                 heap := retd.heap, addresses := retd.addresses, memory := retd.memory
                 bump := retd.bump, slots := retd.slots, lists := retd.lists
-                frame := retd.frame, value := retd.value, word := retd.word
+                frame := finalFrame, value := retd.value, word := finalW
                 den := retd.den, balance := retd.balance, state := retd.state
-                terminator := retd.terminator, represented := hslot'
+                terminator := retAtPost, represented := hslotPost
                 bounded := retd.bounded, compatible := retd.compatible
                 preserved := retd.preserved, reachable := retd.reachable
                 history := retd.history, privPreserved := retd.privPreserved
@@ -3461,89 +4070,86 @@ theorem arr_tail_result
                 dunRet := fun hr => retd.dunRet (hretD hr)
                 liveBack := retd.liveBack, arrKinds := retd.arrKinds
                 retValOk := hretValOk', retRepOk := hretRepOk' }
-              exact .inl ⟨retd', _, trace.trans traceC⟩
-            · exact .inr (fails_prefix trace failed)
-          | trap =>
-            rw [hres] at execution
-            rcases execution with ⟨costC, finalSt, traceC, htr⟩ | failed
-            · exact .inl ⟨_, finalSt, trace.trans traceC, htr⟩
-            · exact .inr (fails_prefix trace failed)
-          | timeout =>
-            rw [hres] at execution
-            exact Sem.Forward.TimeoutOrFail.star trace fun enough => execution.down (by omega)
-          | resource _ =>
-            rw [hres] at execution
-            exact fails_prefix trace execution
-          | stuck => trivial
-      · -- Case 2: Coercion-wrapped tail call (`.call [t] f las` + coerce + `.ret`)
-        obtain ⟨_, block', consumedFd', callee', targetEnv', offset', body', _, _, erased',
-          entered', traceEntry, _, activation⟩ :=
+              exact .inl ⟨retd', _, (traceWrap.trans traceC).trans tracePost⟩
+            · exact .inr (fails_prefix (traceWrap.trans traceC) failPost)
+          · rw [hto]
+            exact Sem.Forward.TimeoutOrFail.star traceWrap (by rw [PtrEq.div_scale_eq_zero hlt]; omega)
+      · have hguardSlow : ∀ e, PtrEq.lookupEntry (arrPtrEqPlan F borrows) f = some e →
+            argumentWords[e.prefixLen]? ≠ argumentWords[e.prefixLen + 1]? := by
+          intro e he hEq
+          obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+          obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
+            PtrEq.buildEntry?_spec hbuild
+          have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+          have hfdSame : fd' = calleeSource := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans calleeLookup)
+          subst fd'
+          have hwaLen : argumentWords.length = e.prefixLen + 2 := by
+            rw [represented.length_eq.symm, fieldsArity, hlenFd, hpfx']
+          obtain ⟨wa, _, _, hwa, _⟩ := PtrEq.drop_eq_pair_getElem? hwaLen
+          exact hfast ⟨e, wa, he, hwa, hEq.symm.trans hwa⟩
+        obtain ⟨originalFd, block, consumedFd, callee, targetEnv, offset, body, calleeCfgLookup,
+          calleeBlockLookup, erased, entered, traceEntryDirect, _, activationDirect⟩ :=
           arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
             calleeLookup (priv := priv) den balance hbrw huniq hdunCall
             before.owned.privClosed hprivArgs represented compatible
-            hvalsOk hrepsOk fieldsArity [] context (callerFrame :: callers) ll
-        have hce : callee' = callee := Option.some.inj (entered'.symm.trans entered)
-        subst hce
-        have trace := traceWrap.trans traceEntry
-        simp only [Nat.add_zero] at trace
-        cases clock with
-        | zero =>
-          simp only [Sem.later_zero]
-          exact Sem.Forward.TimeoutOrFail.star trace (fun h => by omega)
-        | succ next' =>
-          simp only [Sem.later_succ]
-          have execution := smaller next' (Nat.lt_succ_self _) [] body' H addresses external retU priv .leaf []
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
-            ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
-            ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
-            (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
-            (calleeSource.params.map Prod.fst)
-            (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
-              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
-            (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
-            (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
-            (Own.Plain.selectOwnedVals bs fields) [] [] calleeSource
-            consumedFd'
-            { fn := f, blk := 0, rest := block'.body,
-              env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
-            { fn := f, label := offset', pos := 0, env := targetEnv' }
-            memory context base bump limit regionBytes slots lists (callerFrame :: callers)
-            calleeLookup activation calleeHeap
-          rw [erased'] at execution
-          cases hres : Fir.eval F next'
-              (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body with
-          | ok outVal =>
-            rw [hres] at execution
-            rcases execution with ⟨retd, costC, traceC⟩ | failed
-            · have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-                  ((arrLayoutOf F).cert.fn source.fn).ret outVal :=
-                Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
-                  ((arrLayoutOf F).cert.fn f).ret ((arrLayoutOf F).cert.fn source.fn).ret
-                  outVal hretLe retd.retValOk
-              have hretRepOk' : RawW.ValRepOk (arrLayoutOf F).cert
-                  (arrRepModel retd.heap retd.addresses retd.memory)
-                  ((arrLayoutOf F).cert.fn source.fn).ret retd.value :=
-                flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le hretLe) hflows.2 retd.retRepOk
-              have hfitRet : WantFit ((arrRawTablesOf F P pairs).retWidth source.fn) retd.value := by
-                rw [hretEqSrc]
-                exact arrShape_wantFit_ret hparts sourceLookup retd.den hretValOk'
-              have hrepF : RawW.SlotValW retd.addresses ((arrRawTablesOf F P pairs).retWidth f)
-                  retd.value retd.word := by
-                rw [hretEqF]; exact retd.represented
-              rcases hwrapPost retd.terminator hrepF hfitRet with
-                ⟨finalFrame, finalW, tracePost, retAtPost, hslotPost⟩ | failPost
-              · rw [hretEqSrc] at hslotPost
+            hvalsOk hrepsOk fieldsArity [] context callers ll hguardSlow
+        rcases hdispatch entered with ⟨hsameRaw, traceDirect⟩ | ⟨callerFrame, traceWrap, hwrapPost⟩
+        · -- Case 1: Direct tail call (same raw-ness of return widths)
+          have trace := traceDirect.trans traceEntryDirect
+          simp only [Nat.add_zero] at trace
+          cases clock with
+          | zero =>
+            simp only [Sem.later_zero, Nat.zero_div]
+            exact Sem.Forward.TimeoutOrFail.star trace (fun h => by omega)
+          | succ next' =>
+            simp only [Sem.later_succ]
+            have execution := smaller next' (Nat.lt_succ_self _) [] body H addresses external retU priv .leaf []
+              ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+              ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
+              (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
+              (calleeSource.params.map Prod.fst)
+              (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
+                ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
+              (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
+              (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
+              (Own.Plain.selectOwnedVals bs fields) [] [] calleeSource
+              consumedFd
+              { fn := f, blk := 0, rest := block.body,
+                env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
+              { fn := f, label := offset, pos := 0, env := targetEnv }
+              memory context base bump limit regionBytes slots lists callers
+              calleeLookup activationDirect calleeHeap
+            rw [erased] at execution
+            cases hres : Fir.eval F next'
+                (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body with
+            | ok outVal =>
+              rw [hres] at execution
+              rcases execution with ⟨retd, costC, traceC⟩ | failed
+              · have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+                    ((arrLayoutOf F).cert.fn source.fn).ret outVal :=
+                  Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
+                    ((arrLayoutOf F).cert.fn f).ret ((arrLayoutOf F).cert.fn source.fn).ret
+                    outVal hretLe retd.retValOk
+                have hretRepOk' : RawW.ValRepOk (arrLayoutOf F).cert
+                    (arrRepModel retd.heap retd.addresses retd.memory)
+                    ((arrLayoutOf F).cert.fn source.fn).ret retd.value :=
+                  flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le hretLe) hflows.2 retd.retRepOk
+                have hslot' : RawW.SlotValW retd.addresses ((arrLayoutOf F).retWidth source.fn)
+                    retd.value retd.word :=
+                  slotValW_same_rawness hparts sourceLookup retd.den hretValOk'
+                    (by rw [← hretEqSrc, ← hretEqF]; exact hsameRaw) retd.represented
                 let retd' : ArrReturned P pairs
-                    (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses external
+                    (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses external
                     context base limit regionBytes outVal F.ctors retUniq priv
                     ((arrLayoutOf F).retWidth source.fn) (some memory)
                     (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
                     (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
                   heap := retd.heap, addresses := retd.addresses, memory := retd.memory
                   bump := retd.bump, slots := retd.slots, lists := retd.lists
-                  frame := finalFrame, value := retd.value, word := finalW
+                  frame := retd.frame, value := retd.value, word := retd.word
                   den := retd.den, balance := retd.balance, state := retd.state
-                  terminator := retAtPost, represented := hslotPost
+                  terminator := retd.terminator, represented := hslot'
                   bounded := retd.bounded, compatible := retd.compatible
                   preserved := retd.preserved, reachable := retd.reachable
                   history := retd.history, privPreserved := retd.privPreserved
@@ -3552,21 +4158,118 @@ theorem arr_tail_result
                   dunRet := fun hr => retd.dunRet (hretD hr)
                   liveBack := retd.liveBack, arrKinds := retd.arrKinds
                   retValOk := hretValOk', retRepOk := hretRepOk' }
-                exact .inl ⟨retd', _, (trace.trans traceC).trans tracePost⟩
-              · exact .inr (fails_prefix (trace.trans traceC) failPost)
-            · exact .inr (fails_prefix trace failed)
-          | trap =>
-            rw [hres] at execution
-            rcases execution with ⟨costC, finalSt, traceC, htr⟩ | failed
-            · exact .inl ⟨_, finalSt, trace.trans traceC, htr⟩
-            · exact .inr (fails_prefix trace failed)
-          | timeout =>
-            rw [hres] at execution
-            exact Sem.Forward.TimeoutOrFail.star trace fun enough => execution.down (by omega)
-          | resource _ =>
-            rw [hres] at execution
-            exact fails_prefix trace execution
-          | stuck => trivial
+                exact .inl ⟨retd', _, trace.trans traceC⟩
+              · exact .inr (fails_prefix trace failed)
+            | trap =>
+              rw [hres] at execution
+              rcases execution with ⟨costC, finalSt, traceC, htr⟩ | failed
+              · exact .inl ⟨_, finalSt, trace.trans traceC, htr⟩
+              · exact .inr (fails_prefix trace failed)
+            | timeout =>
+              rw [hres] at execution
+              have hdiv := PtrEq.div_scale_succ_le next'
+                (PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
+                (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
+              exact Sem.Forward.TimeoutOrFail.star trace fun enough => execution.down (by omega)
+            | resource _ =>
+              rw [hres] at execution
+              exact fails_prefix trace execution
+            | stuck => trivial
+        · -- Case 2: Coercion-wrapped tail call (`.call [t] f las` + coerce + `.ret`)
+          obtain ⟨_, block', consumedFd', callee', targetEnv', offset', body', _, _, erased',
+            entered', traceEntry, _, activation⟩ :=
+            arr_entry_activation admission.scopedProgram hparts admission.consuming admission.lowering main
+              calleeLookup (priv := priv) den balance hbrw huniq hdunCall
+              before.owned.privClosed hprivArgs represented compatible
+              hvalsOk hrepsOk fieldsArity [] context (callerFrame :: callers) ll hguardSlow
+          have hce : callee' = callee := Option.some.inj (entered'.symm.trans entered)
+          subst hce
+          have trace := traceWrap.trans traceEntry
+          simp only [Nat.add_zero] at trace
+          cases clock with
+          | zero =>
+            simp only [Sem.later_zero, Nat.zero_div]
+            exact Sem.Forward.TimeoutOrFail.star trace (fun h => by omega)
+          | succ next' =>
+            simp only [Sem.later_succ]
+            have execution := smaller next' (Nat.lt_succ_self _) [] body' H addresses external retU priv .leaf []
+              ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+              ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
+              ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
+              (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) bs us)
+              (calleeSource.params.map Prod.fst)
+              (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us
+                ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
+              (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
+              (Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields)
+              (Own.Plain.selectOwnedVals bs fields) [] [] calleeSource
+              consumedFd'
+              { fn := f, blk := 0, rest := block'.body,
+                env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
+              { fn := f, label := offset', pos := 0, env := targetEnv' }
+              memory context base bump limit regionBytes slots lists (callerFrame :: callers)
+              calleeLookup activation calleeHeap
+            rw [erased'] at execution
+            cases hres : Fir.eval F next'
+                (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body with
+            | ok outVal =>
+              rw [hres] at execution
+              rcases execution with ⟨retd, costC, traceC⟩ | failed
+              · have hretValOk' : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
+                    ((arrLayoutOf F).cert.fn source.fn).ret outVal :=
+                  Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert
+                    ((arrLayoutOf F).cert.fn f).ret ((arrLayoutOf F).cert.fn source.fn).ret
+                    outVal hretLe retd.retValOk
+                have hretRepOk' : RawW.ValRepOk (arrLayoutOf F).cert
+                    (arrRepModel retd.heap retd.addresses retd.memory)
+                    ((arrLayoutOf F).cert.fn source.fn).ret retd.value :=
+                  flowOkRep_sound_rep hparts.allBoxedOk (ShapeLeRep.of_le hretLe) hflows.2 retd.retRepOk
+                have hfitRet : WantFit ((arrRawTablesOf F P pairs).retWidth source.fn) retd.value := by
+                  rw [hretEqSrc]
+                  exact arrShape_wantFit_ret hparts sourceLookup retd.den hretValOk'
+                have hrepF : RawW.SlotValW retd.addresses ((arrRawTablesOf F P pairs).retWidth f)
+                    retd.value retd.word := by
+                  rw [hretEqF]; exact retd.represented
+                rcases hwrapPost retd.terminator hrepF hfitRet with
+                  ⟨finalFrame, finalW, tracePost, retAtPost, hslotPost⟩ | failPost
+                · rw [hretEqSrc] at hslotPost
+                  let retd' : ArrReturned P pairs
+                      (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses external
+                      context base limit regionBytes outVal F.ctors retUniq priv
+                      ((arrLayoutOf F).retWidth source.fn) (some memory)
+                      (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
+                      (!Own.Plain.mapHasEnsureUnique bodies) retDun := {
+                    heap := retd.heap, addresses := retd.addresses, memory := retd.memory
+                    bump := retd.bump, slots := retd.slots, lists := retd.lists
+                    frame := finalFrame, value := retd.value, word := finalW
+                    den := retd.den, balance := retd.balance, state := retd.state
+                    terminator := retAtPost, represented := hslotPost
+                    bounded := retd.bounded, compatible := retd.compatible
+                    preserved := retd.preserved, reachable := retd.reachable
+                    history := retd.history, privPreserved := retd.privPreserved
+                    retNoPriv := retd.retNoPriv
+                    uniqRet := fun hr => retd.uniqRet (hretU hr)
+                    dunRet := fun hr => retd.dunRet (hretD hr)
+                    liveBack := retd.liveBack, arrKinds := retd.arrKinds
+                    retValOk := hretValOk', retRepOk := hretRepOk' }
+                  exact .inl ⟨retd', _, (trace.trans traceC).trans tracePost⟩
+                · exact .inr (fails_prefix (trace.trans traceC) failPost)
+              · exact .inr (fails_prefix trace failed)
+            | trap =>
+              rw [hres] at execution
+              rcases execution with ⟨costC, finalSt, traceC, htr⟩ | failed
+              · exact .inl ⟨_, finalSt, trace.trans traceC, htr⟩
+              · exact .inr (fails_prefix trace failed)
+            | timeout =>
+              rw [hres] at execution
+              have hdiv := PtrEq.div_scale_succ_le next'
+                (PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes)
+                (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
+              exact Sem.Forward.TimeoutOrFail.star trace fun enough => execution.down (by omega)
+            | resource _ =>
+              rw [hres] at execution
+              exact fails_prefix trace execution
+            | stuck => trivial
     · exact ArrResultAt.of_fails failure
 
 end CallSteps

@@ -246,6 +246,22 @@ structure CellsProgramOk (F : Fir.Program) (P : Program) (pairs : List (Nat × C
     some (Rt.Rc.Array.wrapOfLimbs ((ArrayNative.staticFns (layoutOf P)).forKind (.packed .w64)))
   freeLeaf : lp.funcs[ArrayNative.freeLeafId (layoutOf P)]? = some Rt.Rc.Gen.freeLeaf
 
+/-- **`PtrEq` instrumentation facts of a cells program**: every user function is laid out by
+`LoweredCells`, unguarded when absent from `cellsPtrEqPlan`, and equal to
+`PtrEq.instrumentFuncAtBase` of a non-empty original function with fresh base when present. -/
+structure CellsPtrEqOk (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (borrows : Own.Plain.BorrowSigs) (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) : Prop where
+  userLayout : ∀ f, f < P.base.size → (cellsTablesOf F P pairs slow).slow.library f = false →
+    ∃ fd function starts, (consumed P pairs).fun? f = some fd ∧ lp.funcs[f]? = some function ∧
+      LoweredCells (cellsTablesOf F P pairs slow) f fd function starts ∧
+      (PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = none →
+        LoweredCells.Unguarded function starts) ∧
+      (∀ e, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
+        ∃ orig base,
+          orig.blocks.isEmpty = false ∧
+          (∀ p ∈ orig.params, p < base) ∧
+          function = PtrEq.instrumentFuncAtBase (layoutOf P) e base orig)
+
 /-! ## The shape state -/
 
 /-- `ArrCodeOk` at the layout `L`. -/
@@ -441,7 +457,8 @@ def CellsPhysicalAtClock (F : Fir.Program) (P : Program) (pairs : List (Nat × C
       duns retDun jDuns →
     CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
-    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes
+      (clock / PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
       F.ctors retUniq priv ((cellsL F P).retWidth source.fn) ((cellsW F P).ret source.fn)
@@ -472,7 +489,8 @@ def CellsPhysicalCode (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.
       duns retDun jDuns →
     CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
-    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes
+      (clock / PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
       F.ctors retUniq priv ((cellsL F P).retWidth source.fn) ((cellsW F P).ret source.fn)
@@ -518,6 +536,8 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
   Sem.Forall2 (RawW.ValRepOk (cellsL F P).cert (arrRepModel H addresses mem))
     ((cellsL F P).cert.fn f).params values →
   values.length = source.params.length →
+  (∀ e, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
+    words[e.prefixLen]? ≠ words[e.prefixLen + 1]?) →
   ∀ (sourceCallers : List (Cfg.Frame × Fir.Var)) (context : Lir.Word) (callers : List Lir.Frame),
   ∃ fd block consumedFd callee targetEnv offset body,
     P.base.fun? f = some fd ∧ fd.blocks[0]? = some block ∧

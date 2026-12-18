@@ -429,6 +429,7 @@ theorem cells_lowerPublic_placedExport
     pfn < lowered.runtime.program.funcs.size := by
   dsimp only
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm accepted
+  have hszInst := cellsBase_inst_size F P borrows slow functions main ll
   obtain ⟨cfd, _, hcfd, -, -, hparamsEq, -⟩ := adm.consumed_source sourceLookup
   have harityEq : rootArity (consumed P pairs) root = sourceFunction.params.length := by
     simp [rootArity, hcfd, hparamsEq]
@@ -437,7 +438,7 @@ theorem cells_lowerPublic_placedExport
   have hget : lowered.runtime.program.funcs[(cellsBase P functions main ll).funcs.size +
       (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i]? =
       some (Cfg.Rc.NatCells.placedExport root sourceFunction.params.length sym) := by
-    rw [hprog, Array.getElem?_append_right (by omega), List.getElem?_toArray]
+    rw [hprog, Array.getElem?_append_right (by rw [hszInst]; omega), hszInst, List.getElem?_toArray]
     have hidx :
         (cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i -
@@ -583,7 +584,7 @@ theorem cells_linkedAt_callBig_sim_of_eval
     (hi : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i) ll)
@@ -611,7 +612,8 @@ theorem cells_linkedAt_callBig_sim_of_eval
           clock ws mem' L.linked.driver.ctx)
         (L.rootCallWords r ws mBytes)) :
     Sim (CellsBigObsRel r.ty)
-      (fun k => Cfg.Rc.ArrayInline.arrInlineEntryClock lowered.runtime.program (backClock k))
+      (fun k => cellsPtrEqEntryClock F L.linked.driver.size.toNat lowered.runtime.program
+        (backClock k))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (L.callBig r ns) := by
   let D := L.linked.driver
@@ -709,7 +711,7 @@ theorem cells_linkedAt_callBig_sim
     (hi : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i) ll)
@@ -732,7 +734,7 @@ theorem cells_linkedAt_callBig_sim
     (hsite : L.rootDriver.Ok art.encoded.text.size)
     {ns : List Nat} (arity : ns.length = sourceFunction.params.length) :
     Sim (CellsBigObsRel r.ty)
-      (fun k => Cfg.Rc.ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F L.linked.driver.size.toNat lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (L.callBig r ns) := by
@@ -798,7 +800,7 @@ theorem cells_linkedAt_callBig_refines
     (hi : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i) ll)
@@ -838,7 +840,7 @@ theorem cells_opt_linkedAt_callBig_sim
     (hi : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i) ll)
@@ -864,7 +866,7 @@ theorem cells_opt_linkedAt_callBig_sim
     (hsite : L.rootDriver.Ok art.encoded.text.size)
     {ns : List Nat} (arity : ns.length = sourceFunction.params.length) :
     Sim (CellsBigObsRel r.ty)
-      (fun k => Cfg.Rc.ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F L.linked.driver.size.toNat lowered.runtime.program
         (Lir.Opt.traceClock trace ((art.stacked.program.blocks.size + 1) * (2 * k + 1))))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (L.callBig r ns) := by
@@ -943,7 +945,7 @@ theorem cells_opt_linkedAt_callBig_refines
     (hi : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[i]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + i) ll)
@@ -1002,7 +1004,7 @@ theorem cells_linkedAt_callBig_sim_of_none
     (hsite : L.rootDriver.Ok art.encoded.text.size)
     {ns : List Nat} (arity : ns.length = sourceFunction.params.length) :
     Sim (CellsBigObsRel r.ty)
-      (fun k => Cfg.Rc.ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F L.linked.driver.size.toNat lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (L.callBig r ns) :=
@@ -1069,7 +1071,7 @@ theorem cells_opt_linkedAt_callBig_sim_of_none
     (hsite : L.rootDriver.Ok art.encoded.text.size)
     {ns : List Nat} (arity : ns.length = sourceFunction.params.length) :
     Sim (CellsBigObsRel r.ty)
-      (fun k => Cfg.Rc.ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => cellsPtrEqEntryClock F L.linked.driver.size.toNat lowered.runtime.program
         (Lir.Opt.traceClock trace ((art.stacked.program.blocks.size + 1) * (2 * k + 1))))
       (fun clock => Fir.run F clock root (Fir.litArgs ns))
       (L.callBig r ns) :=

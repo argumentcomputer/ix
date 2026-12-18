@@ -2100,7 +2100,7 @@ theorem arr_physical_inc
   obtain ⟨_, _, _, _, _, _, _, _, _, range, _⟩ := before.layout
   have supply := arrChecked_sup_of_lookup admission.scopedProgram admission.consuming range
     sourceLookup before.frame.lookup
-  rcases arr_inc_marker_step (arrRawSource config F P pairs) main before.frame.cursor head'
+  rcases arr_inc_marker_step (arrPtrEqSource config F P borrows pairs) main before.frame.cursor head'
       before.frame.lookup frameLookup permission heap.ready heap.ordered supply
       before.frame.words before.frame.raws (absent first (Nat.le_refl _)) before.running callers with
     stepped | failed
@@ -2132,7 +2132,7 @@ theorem arr_physical_inc
             have : v' = v := Option.some.inj (hv'.symm.trans hz); subst this
             exact ⟨w', hdw⟩)) rfl
     have activation : ArrActivation F P pairs
-        (arrSourceStage P (arrRawSource config F P pairs) main ll) H' addresses mem' external
+        (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H' addresses mem' external
         live Γ' Δ sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
         (funcFirst bodies source.fn sourceFunction) function
         { source with rest := tail } afterF borrows uniqs retUniq priv rslots slotVals
@@ -2210,7 +2210,7 @@ theorem arr_physical_dec
           simpa [Raw.ArrLayout.arrKind, Raw.ArrLayout.shapeArrKind, hs] using hnb
         exact ValRepOk_packed_noRefs heap.ready heap.ordered hrep hpk l 1 b rfl hcb
       | _ => simp [ArrayUniq.isArrVar, ArrayUniq.isArrShape, hs] at harr
-  rcases arr_release_marker_step (arrRawSource config F P pairs) main before.frame.cursor head'
+  rcases arr_release_marker_step (arrPtrEqSource config F P borrows pairs) main before.frame.cursor head'
       before.frame.lookup frameLookup hleafIf hreadySplit supply before.frame.words before.frame.raws
       (absent first (Nat.le_refl _)) before.running callers with stepped | failed
   · obtain ⟨H₂, mem', slots', lists', cost, afterF, hafterRun, hdrop, ready', hak, hlb, trace,
@@ -2235,7 +2235,7 @@ theorem arr_physical_dec
             have : v' = v := Option.some.inj (hv'.symm.trans hz); subst this
             exact ⟨w', hdw⟩)) rfl
     have activation : ArrActivation F P pairs
-        (arrSourceStage P (arrRawSource config F P pairs) main ll) H' addresses mem' external
+        (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H' addresses mem' external
         live Γ' Δ sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
         (funcFirst bodies source.fn sourceFunction) function
         { source with rest := tail } afterF borrows uniqs retUniq priv rslots slotVals
@@ -2329,7 +2329,7 @@ theorem arr_physical_dropSlot
     · cases hbad
     · cases hll
       exact ⟨b, hcb, fun k => by rw [hfields]; exact refsIn_replicate_erased k _⟩
-  rcases arr_release_marker_step (arrRawSource config F P pairs) main before.frame.cursor head
+  rcases arr_release_marker_step (arrPtrEqSource config F P borrows pairs) main before.frame.cursor head
       before.frame.lookup frameLookup hleafIf hreadySplit supply before.frame.words before.frame.raws
       (before.frame.words.reserved_absent markerBound) before.running callers with stepped | failed
   · obtain ⟨H₂, mem', slots', lists', cost, afterF, hafterRun, hdrop2, ready', hak, hlb, trace,
@@ -2359,7 +2359,7 @@ theorem arr_physical_dropSlot
             have : v' = v := Option.some.inj (hv'.symm.trans hz); subst this
             exact ⟨w', hdw⟩)) rfl
     have activation : ArrActivation F P pairs
-        (arrSourceStage P (arrRawSource config F P pairs) main ll) H' addresses mem' external
+        (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H' addresses mem' external
         live Γ' Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins k
         (funcFirst bodies source.fn sourceFunction) function
         { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
@@ -2569,7 +2569,7 @@ theorem arr_argument_result
             exact Rt.Proof.instr_live hblk' hbody y (by simp [Cfg.Check.rhsVars, Cfg.Check.argVars])
           exact before.frame.compatible y value fullArg hlive
         | lit _ | erased => cases fullArg; trivial
-      have frame : ArrFrameState F P pairs (arrSourceStage P (arrRawSource config F P pairs) main ll)
+      have frame : ArrFrameState F P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
           addresses H.size (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert x value } after
           (arrUniqSetsOf F bodies borrows uniqs) :=
@@ -2583,7 +2583,7 @@ theorem arr_argument_result
           (ArrayUniq.stepUniqBind uniqVars x (.arg arg) uniqs F.ctors) :=
         before.uok.bindStep hbind (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
       have activation : ArrActivation F P pairs
-          (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory
+          (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses memory
           external (live ++ [x]) Γ' Δ (sourceEnv.insert x logical) (ownedEnv.insert x value) owned'
           lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert x value } after
@@ -2714,7 +2714,7 @@ theorem arr_fieldless_result
           by_cases hzx : z = x
           · subst hzx; rw [Src.NatMap.get?_insert_self] at hz; cases hz; trivial
           · rw [Src.NatMap.get?_insert_ne _ _ hzx] at hz; exact before.frame.bounded z v hz
-        have frame : ArrFrameState F P pairs (arrSourceStage P (arrRawSource config F P pairs) main ll)
+        have frame : ArrFrameState F P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
             addresses H.size (funcFirst bodies source.fn sourceFunction) function
             { source with rest := tail, env := source.env.insert x (.ctor0 ctor) } after
             (arrUniqSetsOf F bodies borrows uniqs) :=
@@ -2735,7 +2735,7 @@ theorem arr_fieldless_result
             (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor []) uniqs F.ctors) :=
           before.uok.bindStep (borrows := borrows) hbind (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
         have activation : ArrActivation F P pairs
-            (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory
+            (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses memory
             external (live ++ [x])
             (if Own.Plain.ctor0Valid F.ctors ctor then Γ.setImmUniq x else Γ.setImm x) Δ
             (sourceEnv.insert x (.ctor ctor []))
@@ -2987,7 +2987,7 @@ theorem arr_scalar_prim_result
           Own.Plain.Bounded H.size value ∧
           RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
             (((arrLayoutOf F).cert.fn source.fn).var x) value) ∨
-        Sem.Fails (Lir.semStep (arrSourceStage P (arrRawSource config F P pairs) main ll))
+        Sem.Fails (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
           { mem := memory, ctx := context, stack := target :: callers } := by
       have hresP := result
       unfold Own.primResult at hresP
@@ -3129,11 +3129,11 @@ theorem arr_scalar_prim_result
     rcases hvalCtorAndRep with ⟨hvalCtor, hvalBnd, hresRep⟩ | failed
     · have hstepRes :
           (∃ charge after, after.dsts = [] ∧
-            Sem.Star (Lir.semStep (arrSourceStage P (arrRawSource config F P pairs) main ll))
+            Sem.Star (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
               { mem := memory, ctx := context, stack := target :: callers } charge
               { mem := memory, ctx := context, stack := after :: callers } ∧
             CursorRaw (arrRawTablesOf F P pairs) (consumed P pairs)
-              (arrSourceStage P (arrRawSource config F P pairs) main ll)
+              (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
               { source with rest := rest, env := source.env.insert x value } after ∧
             FusedWords addresses
               (OmitW ((arrLayoutOf F).varWidth source.fn) (Rt.Proof.Fused (arrTablesOf P pairs) function))
@@ -3142,7 +3142,7 @@ theorem arr_scalar_prim_result
             ∀ block, function.blocks[source.blk]? = some block →
               Rt.Proof.FusedDone (arrTablesOf P pairs) function block
                 { source with rest := tail, env := source.env.insert x value }) ∨
-          Sem.Fails (Lir.semStep (arrSourceStage P (arrRawSource config F P pairs) main ll))
+          Sem.Fails (Lir.semStep (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll))
             { mem := memory, ctx := context, stack := target :: callers } := by
         by_cases hword : ∃ w wop, op = .word w wop
         · obtain ⟨w, wop, rfl⟩ := hword
@@ -3156,10 +3156,10 @@ theorem arr_scalar_prim_result
               arrConsumed_nonCmp_done before.frame.lookup before.frame.cursor head (by simpa [Own.immRhs] using hcons)
                 (fun op' _ h => by cases h; rfl) (source.env.insert x value)⟩
           · exact .inr (by rw [hinit]; exact failed)
-        · have hlen := arr_source_stage_len P (arrRawSource config F P pairs)
-          have hpow : (arrSourceStage P (arrRawSource config F P pairs) main ll).funcs[(arrTablesOf P pairs).natPow]? =
+        · have hlen := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
+          have hpow : (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll).funcs[(arrTablesOf P pairs).natPow]? =
               some Rt.Procs.natPow := arrRaw_natPow hlen main ll
-          have hgcd : (arrSourceStage P (arrRawSource config F P pairs) main ll).funcs[(arrTablesOf P pairs).natGcd]? =
+          have hgcd : (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll).funcs[(arrTablesOf P pairs).natGcd]? =
               some Rt.Procs.natGcd := arrRaw_natGcd hlen main ll
           have hcmpTagged : ∀ c, compareOf op = some c → (arrLayoutOf F).varWidth source.fn x = none := by
             intro c hc
@@ -3225,7 +3225,7 @@ theorem arr_scalar_prim_result
           by_cases hzx : z = x
           · subst hzx; rw [Src.NatMap.get?_insert_self] at hz; cases hz; exact hvalCtor hnf
           · rw [Src.NatMap.get?_insert_ne _ _ hzx] at hz; exact before.frame.compatible z v hz hnf
-        have frame : ArrFrameState F P pairs (arrSourceStage P (arrRawSource config F P pairs) main ll)
+        have frame : ArrFrameState F P pairs (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll)
             addresses H.size (funcFirst bodies source.fn sourceFunction) function
             { source with rest := tail, env := source.env.insert x value } after
             (arrUniqSetsOf F bodies borrows uniqs) :=
@@ -3241,7 +3241,7 @@ theorem arr_scalar_prim_result
             (ArrayUniq.stepUniqBind uniqVars x (.prim op args) uniqs F.ctors) :=
           before.uok.bindStep hbindS (fun y hu hi => (before.owned.uniqOk y hu).1 hi)
         have activation : ArrActivation F P pairs
-            (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory
+            (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses memory
             external (live ++ [x])
             ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x) Δ
             (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex sourceJoins ownedJoins k
@@ -3918,7 +3918,7 @@ theorem arr_allocation_result
     cases hf : P.base.ctors.find? (·.key == ctor.key) with
     | none => simp [hf] at hof
     | some c' => simp only [hf, Option.map_some, Option.some.injEq] at hof; rw [← hof]
-  let lp := arrSourceStage P (arrRawSource config F P pairs) main ll
+  let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
   have habi := arrRawTablesOf_alloc_abi F P pairs hidxLt
   have hfits : WantsFit ((arrRawTablesOf F P pairs).paramWidths ((layoutOf P).allocWrapper idx) 0) fields := by
     rw [habi.1]; exact WantsFit.of_tagged (fun _ h => nomatch h)
@@ -3932,7 +3932,7 @@ theorem arr_allocation_result
   · have hrelWords : ListRel (fun v w => valueWord addresses v = some w) fields argWords :=
       SlotsRelW.to_tagged (by rw [habi.1]; intro _ h; cases h) hslots
     have hlenWords : argWords.length = ctor.arity := hrelWords.length_eq.symm.trans arity
-    have hlenSpan := arr_source_stage_len P (arrRawSource config F P pairs)
+    have hlenSpan := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
     have hwrap : lp.funcs[(layoutOf P).allocWrapper idx]? =
         some (allocationWrapper ((layoutOf P).allocProc idx) ctor.arity) := by
       simpa [lp, arrSourceStage, hlamAr] using arrRaw_alloc_wrapper hlenSpan main idx hlamC ll
@@ -4715,7 +4715,7 @@ theorem arr_projection_result
             · subst hzx; rw [Src.NatMap.get?_insert_self] at hz; cases hz; exact hvalBnd
             · rw [Src.NatMap.get?_insert_ne _ _ hzx] at hz; exact before.frame.bounded z v hz
           have frame' : ArrFrameState F P pairs
-              (arrSourceStage P (arrRawSource config F P pairs) main ll) addresses H.size
+              (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) addresses H.size
               (funcFirst bodies source.fn sourceFunction) function
               { source with rest := tail, env := source.env.insert x value } after
               (arrUniqSetsOf F bodies borrows uniqs) :=
@@ -4740,7 +4740,7 @@ theorem arr_projection_result
               (ArrayUniq.stepUniqBind uniqVars x (.proj y key' i) uniqs F.ctors) :=
             before.uok.bindStep hbindOrig (fun z hu hi => (before.owned.uniqOk z hu).1 hi)
           have activation : ArrActivation F P pairs
-              (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory external
+              (arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll) H addresses memory external
               (live ++ [x]) Γnext Δ (sourceEnv.insert x logical) (ownedEnv.insert x value) roots
               lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
               { source with rest := tail, env := source.env.insert x value } after
@@ -7637,8 +7637,8 @@ theorem arr_prim_result
   obtain ⟨_, _, _, _, _, _, _, _, _, range, _⟩ := before.layout
   have supply := arrChecked_sup_of_lookup admission.scopedProgram admission.consuming range
     sourceLookup before.frame.lookup
-  let lp := arrSourceStage P (arrRawSource config F P pairs) main ll
-  have hlen := arr_source_stage_len P (arrRawSource config F P pairs)
+  let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
+  have hlen := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
   have hwrapOk := arrRaw_wrapperOk hlen main ll
   have hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0 := by
     intro v hv c hvc hck
@@ -8296,8 +8296,8 @@ theorem arr_ensureUnique_result
   obtain ⟨_, _, _, _, _, _, _, _, _, range, _⟩ := before.layout
   have supply := arrChecked_sup_of_lookup admission.scopedProgram admission.consuming range
     sourceLookup before.frame.lookup
-  let lp := arrSourceStage P (arrRawSource config F P pairs) main ll
-  have hlen := arr_source_stage_len P (arrRawSource config F P pairs)
+  let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) main ll
+  have hlen := arr_source_stage_len P (arrPtrEqSource config F P borrows pairs)
   have hwrapOk := arrRaw_wrapperOk hlen main ll
   have habi := arrEnsureUniq_abi_match F P pairs kKind
   have hfitArgs : ∀ i sw v, ((arrRawTablesOf F P pairs).paramWidths callee 0).getD i none = some sw →

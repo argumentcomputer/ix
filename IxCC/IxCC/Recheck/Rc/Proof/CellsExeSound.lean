@@ -244,7 +244,7 @@ theorem cells_exe_showsBig
     (h0 : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[0]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + 0) ll)
@@ -304,7 +304,7 @@ theorem cells_opt_exe_showsBig
     (h0 : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[0]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + 0) ll)
@@ -651,7 +651,7 @@ theorem cells_src_exe_showsBig
     (h0 : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[0]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + 0) ll)
@@ -728,7 +728,7 @@ theorem cells_src_opt_exe_showsBig
     (h0 : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[0]? = some (root, sym))
     {sourceFunction : Fir.Fun}
     (entries : EntriesCover (cellsTablesOf F P pairs slow).slow
-      (cellsStage (cellsTablesOf F P pairs slow) P pairs
+      (cellsPtrEqStage F P pairs borrows slow
         (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))
         ((cellsBase P functions main ll).funcs.size +
           (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P)).length + 0) ll)

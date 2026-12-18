@@ -37,7 +37,20 @@ structure LoweredCells (R : Rt.NatCells.CellTables) (f : Fir.FunId) (fd : Cfg.Fu
      (mergedOf fd = false ∧
       F.blocks[0]? = some { term := .jump { target := o0, args := F.params.map .v } } ∧
       0 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧
-      F.params.length = b0.params.length))
+      F.params.length = b0.params.length) ∨
+     (∃ pa pb,
+      F.blocks[0]? = some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ } ∧
+      ((mergedOf fd = true ∧ o0 = 2 ∧ F.params = b0.params.map (·.1)) ∨
+       (mergedOf fd = false ∧
+        F.blocks[2]? = some { term := .jump { target := o0, args := F.params.map .v } } ∧
+        2 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧
+        F.params.length = b0.params.length))))
+
+/-- A lowered cells function has no `PtrEq` entry guard (blocks[0] is not a pointer-equality
+branch when block 0 is shifted away from 0). -/
+def LoweredCells.Unguarded (F : Lir.Func) (starts : NatMap Nat) : Prop :=
+  ∀ pa pb, starts.get? 0 ≠ some 0 →
+    F.blocks[0]? ≠ some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ }
 
 theorem blockCells_run (f : Fir.FunId) (R : Rt.NatCells.CellTables) (uses : NatMap Nat)
     (i : Nat) (e : Bool) (b : Cfg.Block) (fr : Nat) :
@@ -150,14 +163,15 @@ theorem loweredCells_of {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.Fun} {F
     refine ⟨first, by simpa [chunkOff] using hst 0 h0, ?_⟩
     rcases hentry hb0 with ⟨h1, h2, h3⟩ | h
     · exact .inl ⟨h1, h2, h3⟩
-    · exact .inr h
+    · exact .inr (.inl h)
 
-/-- **`Rt.NatCells.functionRaw'` lays its function out as `LoweredCells` says.** -/
-theorem functionCells'_lowered {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.Fun}
+/-- **`Rt.NatCells.functionRaw'` lays its function out as `LoweredCells` and `Unguarded`.** -/
+theorem functionCells'_lowered_unguarded {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.Fun}
     {params : List Nat} {raw : List Lir.Block}
     (h : Rt.NatCells.functionRaw' R f fd = .ok (params, raw)) (name : String) (conv : Lir.Conv) :
     ∃ starts,
-      LoweredCells R f fd { name, params, results := 1, blocks := raw.toArray, conv } starts := by
+      LoweredCells R f fd { name, params, results := 1, blocks := raw.toArray, conv } starts ∧
+      LoweredCells.Unguarded { name, params, results := 1, blocks := raw.toArray, conv } starts := by
   unfold Rt.NatCells.functionRaw' at h
   cases hb : fd.blocks.head? with
   | none => simp [hb, throw, throwThe, MonadExceptOf.throw] at h
@@ -188,12 +202,17 @@ theorem functionCells'_lowered {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.
           | ok body =>
             simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl⟩ := h
-            refine ⟨_, (loweredCells_of (entry := []) (first := 0) hm (by rw [hmerged]; exact hc)
-              hr (Nat.le_of_eq hsupOf) rfl rfl ?_).1⟩
-            intro b0' hb0'
-            rw [hb0] at hb0'
-            cases hb0'
-            exact .inl ⟨hmerged, rfl, rfl⟩
+            have hlow := loweredCells_of
+              (F := { name, params := b0.params.map Prod.fst, results := 1, blocks := body.toArray, conv })
+              (entry := []) (first := 0) hm (by rw [hmerged]; exact hc)
+              hr (Nat.le_of_eq hsupOf) rfl rfl (by
+                intro b0' hb0'
+                rw [hb0] at hb0'
+                cases hb0'
+                exact .inl ⟨hmerged, rfl, rfl⟩)
+            refine ⟨_, hlow.1, fun pa pb hne0 _ => ?_⟩
+            have h0 : 0 < cs.length := by rw [hlow.2.1]; exact (List.getElem?_eq_some_iff.1 hb0).1
+            exact hne0 (by simpa [chunkOff] using hlow.2.2 0 h0)
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         cases hc : Rt.NatCells.chunksRaw f R (useCounts fd) false fd.blocks.zipIdx
@@ -211,18 +230,33 @@ theorem functionCells'_lowered {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.
             have h0 : 0 < cs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.1 hb0).1
             have hs0 : (chunkStarts 1 cs).1.getD 0 1 = 1 := by
               simp [NatMap.getD, chunkStarts_get, h0, chunkOff]
-            refine ⟨_, (loweredCells_of (first := 1) hm (by rw [hmerged]; exact hc) hr
-              (by rw [hsupOf]; omega) rfl rfl ?_).1⟩
-            intro b0' hb0'
-            rw [hb0] at hb0'
-            cases hb0'
-            refine .inr ⟨hmerged, by simp [hs0], by omega, ?_, ?_, by simp⟩
-            · exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range
-            · intro p hp
-              simp only [List.mem_map, List.mem_range] at hp
-              obtain ⟨a, -, rfl⟩ := hp
-              rw [hsupOf]
-              omega
+            let ps' := (List.range b0.params.length).map (sup + ·)
+            let e0 : Lir.Block := { term := .jump { target := (chunkStarts 1 cs).1.getD 0 1, args := ps'.map .v } }
+            have hlow := loweredCells_of
+              (F := { name, params := ps', results := 1, blocks := (e0 :: body).toArray, conv })
+              (entry := [e0])
+              (first := 1) hm (by rw [hmerged]; exact hc) hr
+              (by rw [hsupOf]; omega) rfl rfl (by
+                intro b0' hb0'
+                rw [hb0] at hb0'
+                cases hb0'
+                refine .inr ⟨hmerged, by simp [e0, hs0], by omega, ?_, ?_, by simp [ps']⟩
+                · exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range
+                · intro p hp
+                  simp only [ps', List.mem_map, List.mem_range] at hp
+                  obtain ⟨a, -, rfl⟩ := hp
+                  rw [hsupOf]
+                  omega)
+            refine ⟨_, hlow.1, fun pa pb _ hbr0 => by simp at hbr0⟩
+
+/-- **`Rt.NatCells.functionRaw'` lays its function out as `LoweredCells` says.** -/
+theorem functionCells'_lowered {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.Fun}
+    {params : List Nat} {raw : List Lir.Block}
+    (h : Rt.NatCells.functionRaw' R f fd = .ok (params, raw)) (name : String) (conv : Lir.Conv) :
+    ∃ starts,
+      LoweredCells R f fd { name, params, results := 1, blocks := raw.toArray, conv } starts :=
+  let ⟨starts, hL, _⟩ := functionCells'_lowered_unguarded h name conv
+  ⟨starts, hL⟩
 
 /-- The tables `Rt.NatCells.function` lowers `f` with: `libraryTables R` (no slow entries) for a
 library function, `R` otherwise. -/
@@ -300,7 +334,11 @@ theorem functionCells_params {R : Rt.NatCells.CellTables} {f : Nat} {fd : Cfg.Fu
     unfold Lir.Func.splitCriticalEdges; dsimp only; split <;> rfl
   refine ⟨?_, hspC⟩
   rw [hspP]
-  obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩ := hL.entry h0
+  obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩⟩ := hL.entry h0
+  · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
+    exact congrArg List.length hp
+  · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
+    exact hp
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
     exact congrArg List.length hp
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]

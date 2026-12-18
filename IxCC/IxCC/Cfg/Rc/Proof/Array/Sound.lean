@@ -158,19 +158,22 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, funcs, _, _, _, _, _, _, _, _, _, _, _, _, hlen, hprog, hinit, _⟩ :=
     arrayInline_lowerNative_parts native
+  have hinstLen : (PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs).length = P.base.size := by
+    rw [PtrEq.instrumentFuncs_length, hlen]
+  generalize PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs = instFuncs at hprog hinstLen
   have lookup : original.program.funcs[original.init]? = some Rt.Procs.cxInit := by
     rw [hprog, hinit]
     have hge : (layoutOf P).sourceCount ≤ (layoutOf P).init := by
       simp only [Layout.init, Layout.incProc]; omega
-    have hraw : (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs[(layoutOf P).init]? =
+    have hraw : (ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
-      have h1 := arrRaw_init (l := layoutOf P) (funcs := funcs) hlen main ll
-      have hlt : (layoutOf P).init < (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs.size := by
+      have h1 := arrRaw_init (l := layoutOf P) (funcs := instFuncs) hinstLen main ll
+      have hlt : (layoutOf P).init < (ArrayNative.rawProgram (layoutOf P) instFuncs main ll).funcs.size := by
         simp only [ArrayNative.rawProgram, ArrayNative.wrappers, ArrayNative.procedures,
           ArrayNative.arrayProcs, Layout.init, Layout.incProc, List.size_toArray,
           List.length_append, List.length_cons, List.length_nil, List.length_map,
           List.length_zipIdx]
-        have hlen' : funcs.length = (layoutOf P).sourceCount := hlen
+        have hlen' : instFuncs.length = (layoutOf P).sourceCount := hinstLen
         omega
       rw [rawPublicArrProgram, Array.getElem?_push_lt hlt] at h1
       rw [Array.getElem?_eq_getElem hlt]
@@ -178,7 +181,7 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
     have hneInit : (layoutOf P).init ≠ (layoutOf P).decProc := by
       simp only [Layout.init, Layout.decProc, Layout.incProc]; omega
     have hinl : (ArrayInline.finishProgram (layoutOf P)
-        (ArrayNative.rawProgram (layoutOf P) funcs main ll)).funcs[(layoutOf P).init]? =
+        (ArrayNative.rawProgram (layoutOf P) instFuncs main ll)).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
       rw [ArrayInline.finishProgram_get_ne (layoutOf P) _ hneInit,
         ArrayInline.inlineProgram_get_ge (layoutOf P) _ hge]
@@ -241,21 +244,29 @@ theorem arr_public_drop_protected {config : Rt.Config} {F : Fir.Program}
     arrayInline_lowerNative_parts native
   rw [hca] at hca'; cases hca'
   rw [hfn] at hfn'; cases hfn'
-  have hdropIdx : lowered.drop = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by
+  have hsplit : { lowered.runtime.program with main := lowered.drop } =
+      (ArrayInline.finishProgram (layoutOf P)
+        (rawPublicArrProgram (layoutOf P)
+          (PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs) lowered.drop ll)).splitCriticalEdges :=
+    ArrayInline.arr_inlined_program_eq accepted hca hfn lowered.drop
+  have hinstLen : (PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs).length = P.base.size := by
+    rw [PtrEq.instrumentFuncs_length, hlen]
+  generalize PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs = instFuncs at hprog hsplit hinstLen
+  have hdropIdx : lowered.drop = (ArrayNative.rawProgram (layoutOf P) instFuncs main' ll).funcs.size := by
     rw [hlowEq]
     simp [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq]
-  let rawDrop := rawPublicArrProgram (layoutOf P) funcs lowered.drop ll
+  let rawDrop := rawPublicArrProgram (layoutOf P) instFuncs lowered.drop ll
   let inlDrop := ArrayInline.inlineProgram (layoutOf P) rawDrop
   have hdropGe : (layoutOf P).sourceCount ≤ lowered.drop := by
-    rw [hdropIdx]; simp only [layoutOf, ArrayNative.rawProgram, List.size_toArray, List.length_append]; omega
+    rw [hdropIdx]; simp only [layoutOf, ArrayNative.rawProgram, List.size_toArray, List.length_append, hinstLen]; omega
   have hdecGe : (layoutOf P).sourceCount ≤ (layoutOf P).decProc := by
     simp only [Layout.decProc, Layout.incProc]; omega
   have hdropRaw : inlDrop.funcs[lowered.drop]? = some (Public.dropWrapper (layoutOf P).decProc) := by
     rw [ArrayInline.inlineProgram_get_ge (layoutOf P) rawDrop hdropGe, hdropIdx]
-    exact arrRaw_drop hlen lowered.drop ll
+    exact arrRaw_drop hinstLen lowered.drop ll
   have hprocRaw : inlDrop.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr := by
     rw [ArrayInline.inlineProgram_get_ge (layoutOf P) rawDrop hdecGe]
-    exact arrRaw_dec_proc hlen lowered.drop ll
+    exact arrRaw_dec_proc hinstLen lowered.drop ll
   have hreadySplit : UnifiedAllocatorReady H addresses memory
       (fun k => external k + refsIn k [value]) context base bump limit slots lists := by
     refine heap.ready.congr_external ?_
@@ -324,8 +335,6 @@ theorem arr_public_drop_protected {config : Rt.Config} {F : Fir.Program}
         (show Lir.eval instDrop clock' [word] memory context ≠ _ by
           rw [hinstEval]; intro h; cases h)
     exact hmono.trans hinstEval
-  have hsplit : { lowered.runtime.program with main := lowered.drop } = instDrop.splitCriticalEdges :=
-    ArrayInline.arr_inlined_program_eq accepted hca hfn lowered.drop
   have htr := program_eval_transfer (hsplit ▸ Public.Spec.program_split instDrop)
     clock [word] memory context (by rw [hinstClock]; intro h; cases h)
   exact htr.trans hinstClock
@@ -431,6 +440,35 @@ theorem ArrResultAt.eval_timeout {P : Program} {pairs : List (Nat × Cfg.Fun)} {
   rcases execution with timeout | ⟨resource, failure⟩
   · exact .inl ((Lir.runs_eval initialized).eq timeout)
   · exact .inr ⟨resource, (Lir.runs_eval initialized).eq failure⟩
+
+theorem arrResultAt_eval_sim_scaled {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
+    {origin : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
+    {context base limit : Lir.Word} {regionBytes S : Nat}
+    {words : List Lir.Word} {memory : X86.Memory}
+    {source : Nat → Sem.Result Fir.Val} (hS : 1 ≤ S) (zero : source 0 = .timeout)
+    (physical : ∀ clock, ∃ initial,
+      Lir.State.initial lp words memory context = some initial ∧
+      ArrResultAt P pairs lp origin addresses external context base limit regionBytes
+        (clock / S) initial [] (source (clock + 1))) :
+    Sem.Sim (ArrReturnedOutput P pairs lp origin addresses external context base limit regionBytes)
+      (fun k => S * k + 1) source (fun clock => Lir.eval lp clock words memory context) where
+  forward clock regular := by
+    cases clock with
+    | zero => exact False.elim (regular zero)
+    | succ clock =>
+      obtain ⟨initial, initialized, execution⟩ := physical clock
+      exact ArrResultAt.eval_forward initialized execution regular
+  timeout clock timedOut := by
+    obtain ⟨initial, initialized, execution⟩ := physical (S * clock)
+    rw [timedOut, PtrEq.mul_scale_div S clock hS] at execution
+    exact ArrResultAt.eval_timeout initialized execution
+
+def arrPtrEqEntryClock (F : Fir.Program) (regionBytes : Nat) (p : Lir.Program) (k : Nat) : Nat :=
+  PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes * ArrayInline.arrLoweredClock p k + 1
+
+theorem arrPtrEqEntryClock_pos (F : Fir.Program) (regionBytes : Nat) (p : Lir.Program) (k : Nat) :
+    0 < arrPtrEqEntryClock F regionBytes p k := by
+  unfold arrPtrEqEntryClock; omega
 
 theorem arrResultAt_eval_sim_succ {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
     {origin : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
@@ -551,9 +589,10 @@ theorem arr_entry_eval_sim_boxed
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let lp := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let lp := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs lp H addresses external context base limit regionBytes)
-      Nat.succ (fun clock => Fir.run F clock root logical)
+      (fun k => PtrEq.ptrClockScale F (arrLayoutOf F).cert regionBytes * k + 1)
+      (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval lp clock words memory context) := by
   dsimp only
   have hparts := admission.arrLayoutParts
@@ -577,7 +616,24 @@ theorem arr_entry_eval_sim_boxed
   have hrepsOk : Sem.Forall2 (RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory))
       ((arrLayoutOf F).cert.fn root).params values :=
     export_repsOk_of_paramsOk hpsOk hparamsAny (by simpa using arity) allBoxed
-  apply arrResultAt_eval_sim_succ
+  have hrootNone : PtrEq.lookupEntry (arrPtrEqPlan F borrows) root = none := by
+    cases he : PtrEq.lookupEntry (arrPtrEqPlan F borrows) root with
+    | none => rfl
+    | some e =>
+      exfalso
+      obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+      obtain ⟨hfid', _, _, _, _, _, _, fd', pa, pb, d, _, _, _, hfdLkp, _, hdropFd, _, _, _, hvaData, _⟩ :=
+        PtrEq.buildEntry?_spec hbuild
+      have hcfEq : cand.fid = root := hfid'.symm.trans hfidEq
+      have hfdEq : fd' = sourceFunction := Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans sourceLookup)
+      subst fd'
+      have hpaMem : pa ∈ sourceFunction.params.map Prod.fst := by
+        have : pa ∈ (sourceFunction.params.map Prod.fst).drop cand.prefixLen := by rw [hdropFd]; exact List.mem_cons_self
+        exact List.mem_of_mem_drop this
+      have hany := hparamsAny pa hpaMem
+      rw [hcfEq] at hvaData
+      rw [hany] at hvaData; cases hvaData
+  apply arrResultAt_eval_sim_scaled (PtrEq.ptrClockScale_pos F (arrLayoutOf F).cert regionBytes)
   · have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
     simp only [Fir.run_eq, Fir.evalCall_of F 0 sourceLookup, Fir.callFun, sourceArity, ↓reduceIte]
     rfl
@@ -607,6 +663,7 @@ theorem arr_entry_eval_sim_boxed
       admission.consuming admission.lowering root sourceLookup den balance hbrw huniq' hdunRoot
       (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       hrepW compatible hvalsOk hrepsOk arity [] context [] ll
+      (fun _ he => by rw [hrootNone] at he; cases he)
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
       ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
@@ -628,10 +685,10 @@ theorem arr_entry_eval_sim_boxed
       memory context base bump limit regionBytes slots lists [] sourceLookup activation
       (by simpa only [List.append_nil] using heap)
     rw [erased, hretNone] at body
-    have hinit : Lir.State.initial (arrSourceStage P (arrRawSource config F P pairs) root ll)
+    have hinit : Lir.State.initial (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll)
         words memory context = some { mem := memory, ctx := context, stack := [callee] } := by
       simp only [Lir.State.initial]
-      rw [show (arrSourceStage P (arrRawSource config F P pairs) root ll).main = root from rfl, entered]
+      rw [show (arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll).main = root from rfl, entered]
       rfl
     have sourceArity : logical.length = sourceFunction.params.length := den.length.symm.trans arity
     refine ⟨_, hinit, ?_⟩
@@ -668,9 +725,9 @@ theorem arr_public_entry_eval_sim_boxed
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (arrPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
   (Sem.Sim.comp (Lir.eval_mono _ words memory context)
@@ -700,9 +757,9 @@ theorem arr_public_entry_eval_sim
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
-      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (arrPtrEqEntryClock F regionBytes lowered.runtime.program)
       (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
   arr_public_entry_eval_sim_boxed admission accepted
@@ -729,7 +786,7 @@ theorem arr_public_entry_eval_refines
     (heap : ArrHeapState P pairs H addresses memory external
       (Own.Plain.selectOwnedVals (borrows.getD root []) values)
       context base bump limit regionBytes slots lists) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Behaviour.Refines
       (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
       (Sem.behaviour (fun clock => Fir.run F clock root logical))
@@ -769,12 +826,12 @@ theorem arr_object_call_sound
     {core₀ : X86.Core} {baseAddr retAddr : Lir.Word} {flags : X86.ByteEval.Flags}
     (inv : Xv.Stacking.Proof.EntryInv { l with main := root } bcfg.reps core₀ retAddr words memory context)
     (hout : art.encoded.text.size ≤ (retAddr - baseAddr).toNat) :
-    let raw := arrSourceStage P (arrRawSource config F P pairs) root ll
+    let raw := arrSourceStage P (arrPtrEqSource config F P borrows pairs) root ll
     Sem.Sim
       (fun lv objOut => ∃ lirOut,
         ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+      (fun k => arrPtrEqEntryClock F regionBytes lowered.runtime.program
         ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root logical)
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) := by

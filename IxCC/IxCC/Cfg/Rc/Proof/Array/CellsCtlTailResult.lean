@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlJumpResult
 import IxCC.Cfg.Rc.Proof.Array.CellsRawResult
 import IxCC.Cfg.Rc.Proof.Array.CellsResultMap
+import IxCC.Cfg.Rc.Proof.Array.CellsEntryResult
 
 /-! # The tail call of the cells induction (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -325,7 +326,8 @@ theorem cells_self_tail {clock : Nat}
     (hretD : retDun = true →
       ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD source.fn ([], false)).2 = true)
     (callers : List Lir.Frame) :
-    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes
+      (clock / PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Sem.later clock fun k => Fir.eval F k
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical) [] sourceFunction.body)
@@ -341,7 +343,7 @@ theorem cells_self_tail {clock : Nat}
     cases clock with
     | zero =>
       simp only [Sem.later_zero]
-      exact CellsTimeoutOrHeap.star trace (fun h => by omega)
+      exact CellsTimeoutOrHeap.star trace (fun h => by simp only [Nat.zero_div] at h; omega)
     | succ k =>
       simp only [Sem.later_succ]
       have heapAfter : CellsHeapState P pairs H addresses mem' external
@@ -361,7 +363,11 @@ theorem cells_self_tail {clock : Nat}
       rw [erased] at hnext
       exact CellsResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
         Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
-        step.kinds (by omega)
+        step.kinds (by
+          have := PtrEq.div_scale_succ_le k
+            (PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
+            (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
+          omega)
         (CellsResultAt.retMap hnext fun _ r => .inl ⟨{ r with
           uniqRet := fun hr => r.uniqRet (hretU hr)
           dunRet := fun hr => r.dunRet (hretD hr) }, 0, .refl _⟩)
@@ -635,6 +641,7 @@ theorem cells_other_tail {clock : Nat}
     {retDun : Bool} {jDuns : Own.Plain.JDun}
     (admission : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
+    (hptr : CellsPtrEqOk F P pairs borrows slow lp)
     (facts : CellsFunFacts F bodies P pairs slow)
     (sourceLookup : F.fun? source.fn = some sourceFunction)
     (before : CellsActivation F P pairs slow lp H addresses memory external live Γ Δ sourceEnv
@@ -685,7 +692,8 @@ theorem cells_other_tail {clock : Nat}
     (hretD : retDun = true →
       ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).2 = true)
     (callers : List Lir.Frame) :
-    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes
+      (clock / PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Sem.later clock fun k => Fir.eval F k
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body)
@@ -765,79 +773,156 @@ theorem cells_other_tail {clock : Nat}
     have hbox := facts.boxTerm source.fn function sourceFunction nativeRange before.frame.lookup
       sourceLookup _ blockMem
     rw [terminal] at hbox
-    obtain ⟨-, block0, consumedFd, callee, targetEnv, offset, body, -, -, erased, entered,
-      traceE, -, activation⟩ := entry admission prog calleeLookup huser den balance hbrw huniq
-        hdun before.owned.privClosed hprivArgs represented hword compatible hvalsOk hrepsOk'
-        arity [] context callers
-    rcases hdispatch entered with ⟨hsame, traceT⟩ | ⟨callerFrame, traceT, hpost⟩
-    · have trace := traceT.trans traceE
-      cases clock with
-      | zero =>
-        simp only [Sem.later_zero]
-        exact CellsTimeoutOrHeap.star trace (fun h => by omega)
-      | succ k =>
-        simp only [Sem.later_succ]
-        have hnext := smaller k (Nat.lt_succ_self _) [] body H addresses external
-          (uniqs.getD f ([], false)).2 priv .leaf []
-          ((Own.Plain.ownSigs F bodies borrows uniqs true).jUniqs.getD f .leaf)
-          ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).2
-          ((Own.Plain.ownSigs F bodies borrows uniqs true).jDuns.getD f .leaf)
-          (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) (borrows.getD f [])
-            (uniqs.getD f ([], false)).1)
-          (calleeSource.params.map Prod.fst) _ .leaf _ _ _ [] [] calleeSource consumedFd
-          { fn := f, blk := 0, rest := block0.body,
-            env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
-          { fn := f, label := offset, pos := 0, env := targetEnv }
-          mem' context base bump' limit regionBytes slots' lists' callers calleeLookup
-          activation heapAfter
-        rw [erased] at hnext
-        exact CellsResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-          Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
-          step.kinds (by omega)
-          (CellsResultAt.retMap hnext fun _ r => cells_tail_ret_direct hsame
-            (fun _ hs _ _ d hv hw => (cells_ret_fitRaw facts hs d hv hw).imp
-              fun _ h => ⟨h.1, h.2.1⟩)
-            hretLe hrep hwordRet hretU hretD r)
-    · obtain ⟨-, block1, consumedFd1, callee1, targetEnv1, offset1, body1, -, -, erased1,
-        entered1, traceE1, -, activation1⟩ := entry admission prog calleeLookup huser den
-          balance hbrw huniq hdun before.owned.privClosed hprivArgs represented hword compatible
-          hvalsOk hrepsOk' arity [] context (callerFrame :: callers)
-      have hce : callee1 = callee := Option.some.inj (entered1.symm.trans entered)
-      subst hce
-      have trace := traceT.trans traceE1
-      cases clock with
-      | zero =>
-        simp only [Sem.later_zero]
-        exact CellsTimeoutOrHeap.star trace (fun h => by omega)
-      | succ k =>
-        simp only [Sem.later_succ]
-        have hnext := smaller k (Nat.lt_succ_self _) [] body1 H addresses external
-          (uniqs.getD f ([], false)).2 priv .leaf []
-          ((Own.Plain.ownSigs F bodies borrows uniqs true).jUniqs.getD f .leaf)
-          ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).2
-          ((Own.Plain.ownSigs F bodies borrows uniqs true).jDuns.getD f .leaf)
-          (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) (borrows.getD f [])
-            (uniqs.getD f ([], false)).1)
-          (calleeSource.params.map Prod.fst) _ .leaf _ _ _ [] [] calleeSource consumedFd1
-          { fn := f, blk := 0, rest := block1.body,
-            env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
-          { fn := f, label := offset1, pos := 0, env := targetEnv1 }
-          mem' context base bump' limit regionBytes slots' lists' (callerFrame :: callers)
-          calleeLookup activation1 heapAfter
-        rw [erased1] at hnext
-        exact CellsResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
-          Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
-          step.kinds (by omega)
-          (CellsResultAt.retMap hnext fun _ r => cells_tail_ret_wrapped hpost
-            (fun _ hs _ _ d hv hw => (cells_ret_fitRaw facts hs d hv hw).imp
-              fun _ h => ⟨h.1, h.2.1⟩)
-            (fun hs hf _ v d hv hw n hn => by
-              obtain ⟨m, hm, -, hsmall⟩ := cells_ret_fitRaw facts hf d hv hw
-              rw [hn] at hm
-              simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hm
-              subst hm
-              exact hsmall (hbox.2.2 ((facts.retWidth source.fn nativeRange).trans hs)))
-            hretLe hrep hwordRet hretU hretD r)
+    by_cases hfast : ∃ e w, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e ∧
+        wds[e.prefixLen]? = some w ∧ wds[e.prefixLen + 1]? = some w
+    · obtain ⟨e, w, he, hwa, hwb⟩ := hfast
+      obtain ⟨callee, trueInfo, entered, houtcome, returned, _, traceFast⟩ :=
+        cells_ptrEq_fastPath_result (clock := clock) admission prog hptr calleeLookup huser he den
+          before.owned.privClosed hprivArgs represented compatible hvalsOk arity heapAfter hwa hwb
+          callers
+      have hevalCallEq : Fir.evalCall F clock f logical =
+          Sem.later clock fun k => Fir.eval F k
+            (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical) [] calleeSource.body := by
+        rw [Fir.evalCall_of F clock calleeLookup logical]
+        unfold Fir.callFun
+        rw [ite_eq_left (den.length.symm.trans arity)]
+      rcases hdispatch entered with ⟨hsame, traceT⟩ | ⟨callerFrame, traceT, hpost⟩
+      · rcases houtcome with hok | ⟨hto, hlt⟩
+        · refine cellsResultAt_of_eq (r' := .ok (.ctor trueInfo [])) (by rw [← hevalCallEq, hok]) ?_
+          refine CellsResultAt.prefix traceT (Own.Plain.ReachablePreserved.refl H external)
+            Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
+            step.kinds (Nat.le_add_right _ _) ?_
+          rcases cells_tail_ret_direct hsame
+              (fun _ hs _ _ d hv hw => (cells_ret_fitRaw facts hs d hv hw).imp
+                fun _ h => ⟨h.1, h.2.1⟩)
+              hretLe hrep hwordRet hretU hretD returned with ⟨r', _, traceR⟩ | hfh
+          · exact .inl ⟨r', _, traceFast.trans traceR⟩
+          · exact .inr (FailsHeap.prefix traceFast hfh)
+        · refine cellsResultAt_of_eq (r' := .timeout) (by rw [← hevalCallEq, hto]) ?_
+          exact .inl (Sem.Reaches.timeout_of_star traceT (by
+            rw [PtrEq.div_scale_eq_zero hlt]; omega))
+      · obtain ⟨callee1, trueInfo1, entered1, houtcome1, returned1, _, traceFast1⟩ :=
+          cells_ptrEq_fastPath_result (clock := clock) admission prog hptr calleeLookup huser he den
+            before.owned.privClosed hprivArgs represented compatible hvalsOk arity heapAfter hwa hwb
+            (callerFrame :: callers)
+        have hce : callee1 = callee := Option.some.inj (entered1.symm.trans entered)
+        subst hce
+        rcases houtcome1 with hok1 | ⟨hto1, hlt1⟩
+        · refine cellsResultAt_of_eq (r' := .ok (.ctor trueInfo1 [])) (by rw [← hevalCallEq, hok1]) ?_
+          refine CellsResultAt.prefix traceT (Own.Plain.ReachablePreserved.refl H external)
+            Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
+            step.kinds (Nat.le_add_right _ _) ?_
+          rcases cells_tail_ret_wrapped hpost
+              (fun _ hs _ _ d hv hw => (cells_ret_fitRaw facts hs d hv hw).imp
+                fun _ h => ⟨h.1, h.2.1⟩)
+              (fun hs hf _ v d hv hw n hn => by
+                obtain ⟨m, hm, -, hsmall⟩ := cells_ret_fitRaw facts hf d hv hw
+                rw [hn] at hm
+                simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hm
+                subst hm
+                exact hsmall (hbox.2.2 ((facts.retWidth source.fn nativeRange).trans hs)))
+              hretLe hrep hwordRet hretU hretD returned1 with ⟨r', _, traceR⟩ | hfh
+          · exact .inl ⟨r', _, traceFast1.trans traceR⟩
+          · exact .inr (FailsHeap.prefix traceFast1 hfh)
+        · refine cellsResultAt_of_eq (r' := .timeout) (by rw [← hevalCallEq, hto1]) ?_
+          exact .inl (Sem.Reaches.timeout_of_star traceT (by
+            rw [PtrEq.div_scale_eq_zero hlt1]; omega))
+    · have hguardSlow : ∀ e, PtrEq.lookupEntry (cellsPtrEqPlan F P borrows slow) f = some e →
+          wds[e.prefixLen]? ≠ wds[e.prefixLen + 1]? := by
+        intro e he hEq
+        obtain ⟨_, _, hfidEq, cand, _, hbuild⟩ := PtrEq.lookupEntry_buildPlan_spec he
+        obtain ⟨hfid', hpfx', _, _, _, _, _, fd', _, _, _, _, _, _, hfdLkp, hlenFd, _⟩ :=
+          PtrEq.buildEntry?_spec hbuild
+        have hcfEq : cand.fid = f := hfid'.symm.trans hfidEq
+        have hfdSame : fd' = calleeSource :=
+          Option.some.inj ((hcfEq ▸ hfdLkp).symm.trans calleeLookup)
+        subst fd'
+        have hltA : e.prefixLen < wds.length := by
+          have := represented.length_eq
+          omega
+        exact hfast ⟨e, wds[e.prefixLen]'hltA, he,
+          List.getElem?_eq_getElem hltA, hEq.symm.trans (List.getElem?_eq_getElem hltA)⟩
+      obtain ⟨-, block0, consumedFd, callee, targetEnv, offset, body, -, -, erased, entered,
+        traceE, -, activation⟩ := entry admission prog calleeLookup huser den balance hbrw huniq
+          hdun before.owned.privClosed hprivArgs represented hword compatible hvalsOk hrepsOk'
+          arity hguardSlow [] context callers
+      rcases hdispatch entered with ⟨hsame, traceT⟩ | ⟨callerFrame, traceT, hpost⟩
+      · have trace := traceT.trans traceE
+        cases clock with
+        | zero =>
+          simp only [Sem.later_zero]
+          exact CellsTimeoutOrHeap.star trace (fun h => by simp only [Nat.zero_div] at h; omega)
+        | succ k =>
+          simp only [Sem.later_succ]
+          have hnext := smaller k (Nat.lt_succ_self _) [] body H addresses external
+            (uniqs.getD f ([], false)).2 priv .leaf []
+            ((Own.Plain.ownSigs F bodies borrows uniqs true).jUniqs.getD f .leaf)
+            ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).2
+            ((Own.Plain.ownSigs F bodies borrows uniqs true).jDuns.getD f .leaf)
+            (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) (borrows.getD f [])
+              (uniqs.getD f ([], false)).1)
+            (calleeSource.params.map Prod.fst) _ .leaf _ _ _ [] [] calleeSource consumedFd
+            { fn := f, blk := 0, rest := block0.body,
+              env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
+            { fn := f, label := offset, pos := 0, env := targetEnv }
+            mem' context base bump' limit regionBytes slots' lists' callers calleeLookup
+            activation heapAfter
+          rw [erased] at hnext
+          exact CellsResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
+            Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
+            step.kinds (by
+              have := PtrEq.div_scale_succ_le k
+                (PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
+                (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
+              omega)
+            (CellsResultAt.retMap hnext fun _ r => cells_tail_ret_direct hsame
+              (fun _ hs _ _ d hv hw => (cells_ret_fitRaw facts hs d hv hw).imp
+                fun _ h => ⟨h.1, h.2.1⟩)
+              hretLe hrep hwordRet hretU hretD r)
+      · obtain ⟨-, block1, consumedFd1, callee1, targetEnv1, offset1, body1, -, -, erased1,
+          entered1, traceE1, -, activation1⟩ := entry admission prog calleeLookup huser den
+            balance hbrw huniq hdun before.owned.privClosed hprivArgs represented hword compatible
+            hvalsOk hrepsOk' arity hguardSlow [] context (callerFrame :: callers)
+        have hce : callee1 = callee := Option.some.inj (entered1.symm.trans entered)
+        subst hce
+        have trace := traceT.trans traceE1
+        cases clock with
+        | zero =>
+          simp only [Sem.later_zero]
+          exact CellsTimeoutOrHeap.star trace (fun h => by simp only [Nat.zero_div] at h; omega)
+        | succ k =>
+          simp only [Sem.later_succ]
+          have hnext := smaller k (Nat.lt_succ_self _) [] body1 H addresses external
+            (uniqs.getD f ([], false)).2 priv .leaf []
+            ((Own.Plain.ownSigs F bodies borrows uniqs true).jUniqs.getD f .leaf)
+            ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).2
+            ((Own.Plain.ownSigs F bodies borrows uniqs true).jDuns.getD f .leaf)
+            (ArrayUniq.funEntryUniq (calleeSource.params.map Prod.fst) (borrows.getD f [])
+              (uniqs.getD f ([], false)).1)
+            (calleeSource.params.map Prod.fst) _ .leaf _ _ _ [] [] calleeSource consumedFd1
+            { fn := f, blk := 0, rest := block1.body,
+              env := Own.bindAll .leaf (calleeSource.params.map Prod.fst) fields }
+            { fn := f, label := offset1, pos := 0, env := targetEnv1 }
+            mem' context base bump' limit regionBytes slots' lists' (callerFrame :: callers)
+            calleeLookup activation1 heapAfter
+          rw [erased1] at hnext
+          exact CellsResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
+            Own.Plain.PrivPreserved.refl ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H)
+            step.kinds (by
+              have := PtrEq.div_scale_succ_le k
+                (PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
+                (PtrEq.ptrClockScale_pos F (cellsArrL F).cert regionBytes)
+              omega)
+            (CellsResultAt.retMap hnext fun _ r => cells_tail_ret_wrapped hpost
+              (fun _ hs _ _ d hv hw => (cells_ret_fitRaw facts hs d hv hw).imp
+                fun _ h => ⟨h.1, h.2.1⟩)
+              (fun hs hf _ v d hv hw n hn => by
+                obtain ⟨m, hm, -, hsmall⟩ := cells_ret_fitRaw facts hf d hv hw
+                rw [hn] at hm
+                simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hm
+                subst hm
+                exact hsmall (hbox.2.2 ((facts.retWidth source.fn nativeRange).trans hs)))
+              hretLe hrep hwordRet hretU hretD r)
   · exact CellsResultAt.of_failsHeap failure
 
 end
@@ -860,7 +945,8 @@ theorem cells_tail_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
     {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
     (facts : CellsFunFacts F bodies P pairs slow)
-    (entry : EntryActivationSpec F bodies P borrows uniqs ll slow main pairs functions lp) :
+    (entry : EntryActivationSpec F bodies P borrows uniqs ll slow main pairs functions lp)
+    (hptr : CellsPtrEqOk F P pairs borrows slow lp) :
     TailResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock := by
   intro admission prog smaller sourceJoins f args H addresses external retUniq priv rslots
     slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv roots lex ownedJoins
@@ -952,7 +1038,7 @@ theorem cells_tail_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     subst sameCallee
     exact cells_self_tail smaller admission facts sourceLookup before ownArgs sourceArgs den
       balance hbrw huniq hdunCall hprivArgs hvalsOk hrepsOk fieldsArity heap' hretU hretD callers
-  · exact cells_other_tail entry smaller admission prog facts sourceLookup before ownArgs
+  · exact cells_other_tail entry smaller admission prog hptr facts sourceLookup before ownArgs
       sourceArgs den balance hbrw huniq hdunCall hprivArgs hvalsOk hrepsOk fieldsArity heap' self
       calleeLookup hretLe hrep hretU hretD callers
 

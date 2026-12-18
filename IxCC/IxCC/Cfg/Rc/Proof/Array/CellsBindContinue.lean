@@ -120,7 +120,8 @@ theorem cells_bind_continue
     (tested' : ∀ block, function.blocks[source.blk]? = some block →
       TestedWord (cellsTablesOf F P pairs slow) function block addresses'
         { source with rest := sourceTail, env := source.env.insert x v' } after.env) :
-    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes
+      (clock / PtrEq.ptrClockScale F (cellsArrL F).cert regionBytes)
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock (sourceEnv.insert x value) sourceJoins (Own.Plain.eraseCode k))
       F.ctors retUniq priv ((cellsL F P).retWidth source.fn) ((cellsW F P).ret source.fn)

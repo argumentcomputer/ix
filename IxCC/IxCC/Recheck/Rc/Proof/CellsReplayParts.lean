@@ -153,7 +153,10 @@ theorem runCellsFront_lowerPublic_exact {cfg : Config} {P : Src.Program} {c : Ce
         ll f.slow main pairs functions ∧
       let rs := Cfg.Rc.ArrayInline.cellsUserRoots f.slow
         (Cfg.Rc.Native.Spec.rootsOf { names := cfg.names } f.cfg)
-      f.lowered.runtime.program.funcs = (cellsBase f.cfg functions main ll).funcs ++
+      f.lowered.runtime.program.funcs =
+        (cellsBase f.cfg
+          (Cfg.Rc.Proof.Array.Cells.cellsInstFuncs f.fir f.cfg f.admittedOwn.borrows f.slow
+            functions) main ll).funcs ++
         (Cfg.Rc.Proof.Array.Cells.cellsRootFuncs (layoutOf f.cfg) (consumed f.cfg pairs) rs ++
           [Cfg.Rc.Public.dropWrapper (layoutOf f.cfg).decProc]).toArray ∧
       f.lowered.runtime.program.main = (cellsBase f.cfg functions main ll).funcs.size ∧
@@ -523,6 +526,7 @@ theorem runCells_rootWrapper_func {cfg : Config} {P : Src.Program} {c : CellsCer
   have hp := runCells_parts h
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_rootWrapper hprog hi
+  rw [Cfg.Rc.Proof.Array.Cells.cellsBase_inst_size] at hfn
   obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hp.select hp.validate hfn
   have hne : Cfg.Rc.ArrayInline.cellsUserRoots a.slow
       (Cfg.Rc.Native.Spec.rootsOf { names := cfg.names } a.cfg) ≠ [] := by
@@ -558,6 +562,7 @@ theorem runCells_placedExport_func {cfg : Config} {P : Src.Program} {c : CellsCe
   have hp := runCells_parts h
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_placed hprog hi
+  rw [Cfg.Rc.Proof.Array.Cells.cellsBase_inst_size] at hfn
   obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hp.select hp.validate hfn
   have hne : Cfg.Rc.ArrayInline.cellsUserRoots a.slow
       (Cfg.Rc.Native.Spec.rootsOf { names := cfg.names } a.cfg) ≠ [] := by
@@ -628,6 +633,7 @@ theorem runOptCells_rootWrapper_func {cfg : Config} {P : Src.Program} {c : Cells
   have hp := runOptCells_parts h
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_rootWrapper hprog hi
+  rw [Cfg.Rc.Proof.Array.Cells.cellsBase_inst_size] at hfn
   obtain ⟨G, hG, hGconv, hGpar, -⟩ := OptReplay.optStage_func hp.optStage hfn
   have hGconv' : G.conv = .sysvExport sym := by simpa [Rt.NatCells.rootWrapper] using hGconv
   obtain ⟨fn', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
@@ -678,6 +684,7 @@ theorem runOptCells_placedExport_func {cfg : Config} {P : Src.Program} {c : Cell
   have hp := runOptCells_parts h
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_placed hprog hi
+  rw [Cfg.Rc.Proof.Array.Cells.cellsBase_inst_size] at hfn
   obtain ⟨G, hG, hGconv, hGpar, -⟩ := OptReplay.optStage_func hp.optStage hfn
   have hGconv' : G.conv = .sysvExport (Cfg.Rc.NatCells.placedSymbol sym) := by
     simpa [Cfg.Rc.NatCells.placedExport] using hGconv

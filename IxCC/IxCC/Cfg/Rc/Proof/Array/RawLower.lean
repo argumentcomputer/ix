@@ -1112,7 +1112,12 @@ structure LoweredRaw (R : LowerRaw.RawTables) (f : Fir.FunId) (fd : Cfg.Fun) (F 
   entry : ∀ {b0 : Cfg.Block}, fd.blocks[0]? = some b0 → ∃ o0, starts.get? 0 = some o0 ∧
     ((mergedOf fd = true ∧ o0 = 0 ∧ F.params = b0.params.map (·.1)) ∨
      (mergedOf fd = false ∧ F.blocks[0]? = some { term := .jump { target := o0, args := F.params.map .v } } ∧
-      0 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧ F.params.length = b0.params.length))
+      0 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧ F.params.length = b0.params.length) ∨
+     (∃ pa pb,
+       F.blocks[0]? = some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ } ∧
+       ((mergedOf fd = true ∧ o0 = 2 ∧ F.params = b0.params.map (·.1)) ∨
+        (mergedOf fd = false ∧ F.blocks[2]? = some { term := .jump { target := o0, args := F.params.map .v } } ∧
+         2 < o0 ∧ F.params.Nodup ∧ (∀ p ∈ F.params, supOf fd ≤ p) ∧ F.params.length = b0.params.length))))
 
 private theorem blockRaw_run (f : Fir.FunId) (R : LowerRaw.RawTables) (uses : NatMap Nat)
     (i : Nat) (e : Bool) (b : Cfg.Block) (fr : Nat) :
@@ -1219,13 +1224,19 @@ private theorem loweredRaw_of {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} 
     refine ⟨first, by simpa [chunkOff] using hst 0 h0, ?_⟩
     rcases hentry hb0 with ⟨h1, h2, h3⟩ | h
     · exact .inl ⟨h1, h2, h3⟩
-    · exact .inr h
+    · exact .inr (.inl h)
 
-/-- **`LowerRaw.functionRaw'` lays its function out as `LoweredRaw` says.** -/
-theorem functionRaw'_lowered {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
+/-- A lowered function has no prepended `ptrEq` guard at Block `0`. -/
+def LoweredRaw.Unguarded (F : Lir.Func) (starts : NatMap Nat) : Prop :=
+  ∀ pa pb, starts.get? 0 ≠ some 0 →
+    F.blocks[0]? ≠ some { term := .br .eq .w64 (.v pa) (.v pb) ⟨1, []⟩ ⟨2, []⟩ }
+
+/-- **`LowerRaw.functionRaw'` lays its function out as `LoweredRaw` says, without a `ptrEq` guard.** -/
+theorem functionRaw'_lowered_unguarded {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
     {params : List Nat} {raw : List Lir.Block}
     (h : LowerRaw.functionRaw' R f fd = .ok (params, raw)) (name : String) (conv : Lir.Conv) :
-    ∃ starts, LoweredRaw R f fd { name, params, results := 1, blocks := raw.toArray, conv } starts := by
+    ∃ starts, LoweredRaw R f fd { name, params, results := 1, blocks := raw.toArray, conv } starts ∧
+      LoweredRaw.Unguarded { name, params, results := 1, blocks := raw.toArray, conv } starts := by
   unfold LowerRaw.functionRaw' at h
   cases hb : fd.blocks.head? with
   | none => simp [hb, throw, throwThe, MonadExceptOf.throw] at h
@@ -1256,12 +1267,14 @@ theorem functionRaw'_lowered {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
           | ok body =>
             simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl⟩ := h
-            refine ⟨_, (loweredRaw_of (entry := []) (first := 0) hm (by rw [hmerged]; exact hc) hr
-              (Nat.le_of_eq hsupOf) rfl rfl ?_).1⟩
-            intro b0' hb0'
-            rw [hb0] at hb0'
-            cases hb0'
-            exact .inl ⟨hmerged, rfl, rfl⟩
+            have hres := loweredRaw_of
+              (F := { name, params := b0.params.map (·.1), results := 1, blocks := body.toArray, conv })
+              (entry := []) (first := 0) hm (by rw [hmerged]; exact hc) hr
+              (Nat.le_of_eq hsupOf) rfl rfl (fun {b0'} hb0' => by
+                rw [hb0] at hb0'; cases hb0'; exact .inl ⟨hmerged, rfl, rfl⟩)
+            refine ⟨_, hres.1, fun pa pb hne _ => ?_⟩
+            have h0 : 0 < cs.length := by rw [hres.2.1]; exact (List.getElem?_eq_some_iff.1 hb0).1
+            exact hne (by simpa [chunkOff] using hres.2.2 0 h0)
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         cases hc : LowerRaw.chunksRaw f R (useCounts fd) false fd.blocks.zipIdx (sup + b0.params.length) with
@@ -1278,18 +1291,30 @@ theorem functionRaw'_lowered {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
             have h0 : 0 < cs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.1 hb0).1
             have hs0 : (chunkStarts 1 cs).1.getD 0 1 = 1 := by
               simp [NatMap.getD, chunkStarts_get, h0, chunkOff]
-            refine ⟨_, (loweredRaw_of (first := 1) hm (by rw [hmerged]; exact hc) hr
-              (by rw [hsupOf]; omega) rfl rfl ?_).1⟩
-            intro b0' hb0'
-            rw [hb0] at hb0'
-            cases hb0'
-            refine .inr ⟨hmerged, by simp [hs0], by omega, ?_, ?_, by simp⟩
-            · exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range
-            · intro p hp
-              simp only [List.mem_map, List.mem_range] at hp
-              obtain ⟨a, -, rfl⟩ := hp
-              rw [hsupOf]
-              omega
+            let params' := (List.range b0.params.length).map (sup + ·)
+            let entryBlk : Lir.Block := { term := .jump { target := (chunkStarts 1 cs).1.getD 0 1, args := params'.map .v } }
+            have hres := loweredRaw_of
+              (F := { name, params := params', results := 1, blocks := (entryBlk :: body).toArray, conv })
+              (entry := [entryBlk]) (first := 1) hm (by rw [hmerged]; exact hc) hr
+              (by rw [hsupOf]; omega) rfl rfl (fun {b0'} hb0' => by
+                rw [hb0] at hb0'; cases hb0'
+                refine .inr ⟨hmerged, by simp [entryBlk, hs0], by omega, ?_, ?_, by simp [params']⟩
+                · exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range
+                · intro p hp
+                  simp only [params', List.mem_map, List.mem_range] at hp
+                  obtain ⟨a, -, rfl⟩ := hp
+                  rw [hsupOf]
+                  omega)
+            refine ⟨_, hres.1, fun pa pb _ hbr => ?_⟩
+            simp at hbr
+
+/-- **`LowerRaw.functionRaw'` lays its function out as `LoweredRaw` says.** -/
+theorem functionRaw'_lowered {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun}
+    {params : List Nat} {raw : List Lir.Block}
+    (h : LowerRaw.functionRaw' R f fd = .ok (params, raw)) (name : String) (conv : Lir.Conv) :
+    ∃ starts, LoweredRaw R f fd { name, params, results := 1, blocks := raw.toArray, conv } starts :=
+  let ⟨starts, hL, _⟩ := functionRaw'_lowered_unguarded h name conv
+  ⟨starts, hL⟩
 
 /-- Unpack `LowerRaw.function`. -/
 theorem functionRaw_spec {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} {conv : Lir.Conv}
@@ -1372,7 +1397,11 @@ theorem functionRaw_params {R : LowerRaw.RawTables} {f : Nat} {fd : Cfg.Fun} {co
     unfold Lir.Func.splitCriticalEdges; dsimp only; split <;> rfl
   refine ⟨?_, hspC⟩
   rw [hspP]
-  obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩ := hL.entry h0
+  obtain ⟨_, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩ | ⟨_, _, _, ⟨_, _, hp⟩ | ⟨_, _, _, _, _, hp⟩⟩⟩ := hL.entry h0
+  · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
+    exact congrArg List.length hp
+  · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]
+    exact hp
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some]
     exact congrArg List.length hp
   · simp only [F0, Cfg.Fun.params, hhead, Option.map_some, Option.getD_some, List.length_map]

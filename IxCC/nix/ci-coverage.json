@@ -416,6 +416,8 @@
   "IxCC.Cfg.Rc.Proof.Physical.TailResult",
   "IxCC.Cfg.Rc.Proof.Prefix",
   "IxCC.Cfg.Rc.Proof.ProgramSound",
+  "IxCC.Cfg.Rc.Proof.PtrEq",
+  "IxCC.Cfg.Rc.Proof.PtrEqReflect",
   "IxCC.Cfg.Rc.Proof.Reach",
   "IxCC.Cfg.Rc.Proof.Retained",
   "IxCC.Cfg.Rc.Proof.Scoped",
@@ -424,6 +426,7 @@
   "IxCC.Cfg.Rc.Proof.Step",
   "IxCC.Cfg.Rc.Proof.TailSelf",
   "IxCC.Cfg.Rc.Proof.Terminals",
+  "IxCC.Cfg.Rc.PtrEq",
   "IxCC.Cfg.Rc.Public",
   "IxCC.Cfg.Rc.Raw",
   "IxCC.Cfg.Rc.RawGate",
@@ -1738,6 +1741,7 @@
   "IxCCTests.Fences.OwnReuse",
   "IxCCTests.Fences.P1",
   "IxCCTests.Fences.PolyShapeAbi",
+  "IxCCTests.Fences.PtrEq",
   "IxCCTests.Fences.PureCompile",
   "IxCCTests.Fences.RcPolicy",
   "IxCCTests.Fences.RcPromotion",
@@ -2383,7 +2387,7 @@
  "37964d5ac789b24ac1b2c692c0410c2358c59c39dae6de0055b711005373540c",
  "correct_axiom_count": 458,
  "baseline":
- "post-sb/ixcc merge: refresh coverage after retired BigNat.Entry and ISA/trailer proofs",
+ "certified x86-64 ptrEq entry guard: add Cfg.Rc.PtrEq proofs and Fences/PtrEq",
  "axiom_sha256":
- "612e6ea0b3f56622405232a62a2aba3e1890d1760dcc165fc90afa63cfcc236c",
- "axiom_count": 9562}
+ "3d59a5f4a86e8dd8b8006c25cd306ce62f0b900d7655d692049da163852eb5b9",
+ "axiom_count": 9577}

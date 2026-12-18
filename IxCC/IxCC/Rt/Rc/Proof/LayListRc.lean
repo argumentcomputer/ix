@@ -1172,13 +1172,17 @@ private theorem raw_to_arrLowered_eval_sim {config : Rt.Config} {F : Fir.Program
       (List.range P.base.size) = .ok funcs)
     (target : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word) :
     Sem.Sim Eq (Cfg.Rc.ArrayInline.arrLoweredClock lowered.runtime.program)
-      (fun clock => Lir.eval (rawPublicArrProgram (layoutOf P) funcs target ll)
+      (fun clock => Lir.eval (rawPublicArrProgram (layoutOf P)
+          (Cfg.Rc.PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs) target ll)
         clock words memory context)
       (fun clock => Lir.eval { lowered.runtime.program with main := target }
         clock words memory context) := by
-  have hlen : funcs.length = (layoutOf P).sourceCount := by
+  have hlen : (Cfg.Rc.PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs).length =
+      (layoutOf P).sourceCount := by
+    rw [Cfg.Rc.PtrEq.instrumentFuncs_length]
     simpa [layoutOf] using (functionsRaw_spec hfn).1
-  let raw := rawPublicArrProgram (layoutOf P) funcs target ll
+  let raw := rawPublicArrProgram (layoutOf P)
+    (Cfg.Rc.PtrEq.instrumentFuncs (layoutOf P) (arrPtrEqPlan F borrows) funcs) target ll
   let inl := Cfg.Rc.ArrayInline.inlineProgram (layoutOf P) raw
   let inst := Cfg.Rc.ArrayInline.finishProgram (layoutOf P) raw
   have hrt : Cfg.Rc.ArrayInline.ArrRuntimeFuncs (layoutOf P) raw :=
@@ -1428,8 +1432,11 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
   let wrapFn := Cfg.Rc.ArrayNative.arrOpWrapperId (layoutOf f.cfg) 10
   have hLayoutEq : f.layout = layoutOf f.cfg := rfl
   rw [hLayoutEq] at hEntryFunc
-  let raw := rawPublicArrProgram (layoutOf f.cfg) funcs wrapFn ll
-  have hWrapOk := arrRaw_wrapperOk (l := layoutOf f.cfg) (funcs := funcs) hlen wrapFn ll
+  let instFuncs := Cfg.Rc.PtrEq.instrumentFuncs (layoutOf f.cfg) (arrPtrEqPlan f.fir f.own.borrows) funcs
+  have hinstLen : instFuncs.length = (layoutOf f.cfg).sourceCount := by
+    rw [Cfg.Rc.PtrEq.instrumentFuncs_length]; exact hlen
+  let raw := rawPublicArrProgram (layoutOf f.cfg) instFuncs wrapFn ll
+  have hWrapOk := arrRaw_wrapperOk (l := layoutOf f.cfg) (funcs := instFuncs) hinstLen wrapFn ll
   obtain ⟨wrapFn', wf', hEqId, hEqWf, hRawWrap⟩ := hWrapOk.wrapperBoxed .ofList (by decide)
   have hWrapIdEq : wrapFn' = wrapFn := by
     simp only [Cfg.Rc.ArrayNative.arrStaticOpId, arrOpIndex, Option.map_some, Option.some.injEq] at hEqId
