@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.BlockFastClasses
+public import IxCK.Kernel.Checker.BlockFastPos
 public import IxCK.Kernel.Checker.Indexed
 
 @[expose] public section
@@ -12,8 +12,9 @@ public import IxCK.Kernel.Checker.Indexed
 uniform installer, `IxCK/Kernel/Inductives/BlockGateLean.lean`) with `checkBlockGated`,
 `checkBlockPass` and `checkBlockTail` unfolded into one `match` chain over `SilentM md`, so that
 every stage sits at its position.  The formers, constructors and index sorts run their
-first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do the classes
-(`IxCK/Kernel/Checker/BlockFastClasses.lean`), the stored recursors, the rule cons, the tables and the installed-former check
+first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do the walk's context,
+the classes (`IxCK/Kernel/Checker/BlockFastClasses.lean`), positivity and the seeds
+(`IxCK/Kernel/Checker/BlockFastPos.lean`), the stored recursors, the rule cons, the tables and the installed-former check
 (`IxCK/Kernel/Checker/BlockFastTail.lean`); the remaining stages run the monadic code at
 `blockFastOps natOps`.
 -/
@@ -62,20 +63,20 @@ def checkBlockFO (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env m
   match checkBlockCtorsFO trie₁ trie₁ pC.toBlockShape natOps (pC.members.zip cvTas) with
   | .error _ => .error ()
   | .ok (ctorsAs, sortsss) =>
-  match blockNestCtx (m := SilentM md) pC.toBlockShape cvTas env₁.find? with
+  match blockNestCtxFO trie₁ pC.toBlockShape cvTas with
   | .error _ => .error ()
-  | .ok (ctx, holes) =>
-  match checkBlockClassesFO trie₁ pC.toBlockShape ctx.params ctorsAs natOps with
+  | .ok (cf, holes) =>
+  match checkBlockClassesFO trie₁ pC.toBlockShape cf.params ctorsAs natOps with
   | .error _ => .error ()
   | .ok (rd, Ms) =>
-  match checkBlockPositivity (blockFastOps natOps) env₁ env₁.find? pC cvTas ctorsAs with
+  match checkBlockPositivityFO trie₁ natOps pC cvTas ctorsAs with
   | .error _ => .error ()
   | .ok (kinds, nfs, pos) =>
-  match nestSeeds (blockFastOps natOps) env₁ ctx (classSeeds ctx holes Ms) pos with
+  match nestSeedsFO cf natOps (classSeedsFO cf holes Ms) pos with
   | .error _ => .error ()
   | .ok st =>
   let q : BlockPass md (Env md) :=
-    ⟨env₁, cvTas, pC, ctorsAs, sortsss, kinds, nfs, ctx.params, rd, Ms, st.ctorNfs⟩
+    ⟨env₁, cvTas, pC, ctorsAs, sortsss, kinds, nfs, cf.params, rd, Ms, st.ctorNfs⟩
   match gatePass recs? (blockFastOps natOps) block q with
   | .error _ => .error ()
   | .ok _ =>

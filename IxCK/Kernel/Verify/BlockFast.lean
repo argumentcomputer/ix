@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.BlockFastInds
 public import IxCK.Kernel.Verify.BlockFastTail
-public import IxCK.Kernel.Verify.BlockFastClasses
+public import IxCK.Kernel.Verify.BlockFastPos
 
 public section
 
@@ -61,7 +61,8 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
     fun env₁ p params ctorsAs => checkBlockClassesFO_eq natOps env₁ p params ctorsAs
   unfold checkBlockFO checkBlock checkBlockGated checkBlockPass checkBlockTail leanGate
   simp only [keyListNodupFO_eq, ctorNamesFO_allCtors, ite_not_decide_and, silentM_bind_assoc,
-    silentM_pure_bind, checkBlockIndsFO_eq, hctors, hclasses, checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
+    silentM_pure_bind, checkBlockIndsFO_eq, hctors, hclasses, blockNestCtxFO_eq, checkBlockPositivityFO_eq,
+    checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
     htables]
   simp only [blockFastOps]
   split
@@ -80,10 +81,14 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
       (p₀.complete p₁).toBlockShape ((p₀.complete p₁).members.zip cvTas) with u | ⟨ctorsAs, sortsss⟩
     · cases u; rfl
     dsimp only
-    rcases blockNestCtx (m := SilentM md) (p₀.complete p₁).toBlockShape cvTas env₁.find?
+    rcases hb : blockNestCtx (m := SilentM md) (p₀.complete p₁).toBlockShape cvTas env₁.find?
       with u | ⟨ctx, holes⟩
     · cases u; rfl
+    have hf : ∀ k, indexedFind? (mkTrieOfEnv env₁) 0 k = ctx.find? k := by
+      rw [blockNestCtx_find _ _ _ hb]
+      exact mkTrieOfEnv_agree env₁
     dsimp only
+    simp only [ofCtx_params, classSeedsFO_eq, nestSeedsFO_eq natOps hf]
     rcases checkBlockClasses (fastOpsSilentNat natOps fastCheckFuel false) (mkFEnv env₁) env₁
       (p₀.complete p₁).toBlockShape ctx.params ctorsAs with u | ⟨rd, Ms⟩
     · cases u; rfl
