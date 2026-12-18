@@ -755,7 +755,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.UserAxioms.Mod
 -- with zero unruled findings.
 -- The cached core's lazy-delta loops (`lazyDeltaReductionI`, `lazyDeltaProjReductionI`) are
 -- self tail calls, which the compiler emits as loops: no `@[csimp]` replaces them.
-/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 5751 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 10; ruled computed_field 31, implemented_by 1, csimp 43 -/
+/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 5752 compiled functions; inherited externs 74, implemented_by 0, unsafe 40, csimp 10; ruled computed_field 31, implemented_by 1, csimp 43 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -866,7 +866,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 10230 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.Kernel.Admission.checkConstants]: 10232 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -942,7 +942,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 10680 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 10682 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -993,7 +993,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 9694 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 12; ruled computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 9695 compiled functions; inherited externs 116, implemented_by 0, unsafe 43, csimp 12; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 

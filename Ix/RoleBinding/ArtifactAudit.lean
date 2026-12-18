@@ -84,7 +84,7 @@ replace only their entry/preparation wrappers. No runtime ruling changes. -/
 -- Parallel artifact preparation (`prepareForWithEvidence`, `checkFromInput`), mode specialization,
 -- fast `Address`/`Key` equality, stream-reader interning, and proved `CoreC`/`Installed` `@[csimp]`
 -- fast paths update counts with zero unruled findings.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 10365 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 10367 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`Init, `Std] rulings
 
@@ -107,7 +107,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`I
 -- Strict admission (`Prepared.admitPins`: `admitPinnedRoles` over the committed default table,
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 63 compiled functions and one inherited extern.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 10840 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 10842 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered] #[`Init, `Std] rulings
 
@@ -130,7 +130,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered
 -- Strict admission (`Prepared.admitPins`: `admitPinnedRoles` over the committed default table,
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 63 compiled functions and one inherited extern.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 10364 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 10366 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[`Init, `Std] rulings
 
@@ -153,7 +153,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[
 -- Strict admission (`Prepared.admitPins`: `admitPinnedRoles` over the committed default table,
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 63 compiled functions and one inherited extern.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 10837 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 10839 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 15; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTieredAt] #[`Init, `Std] rulings
 
@@ -187,7 +187,7 @@ ruling are those of `check` and `checkTiered`. Their kernel entries (`Admission.
 -- decoded and checked; `admitLevels`), divide-and-conquer literal reading, and saturating Géran
 -- bounds add 62 compiled functions and one inherited extern.
 /-- info: runtime closure of [Ix.RoleBinding.Artifact.checkConditional,
- Ix.RoleBinding.Artifact.checkTieredConditional]: 10198 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 13; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.RoleBinding.Artifact.checkTieredConditional]: 10199 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 13; ruled assumed 6, computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith
