@@ -494,7 +494,7 @@ that same environment, which `recRuleKOf_mono`/`recRuleEtaOf_mono`
 carry up. -/
 theorem recCtorsHead_consBlockRecsR {R : Nat → RecDatum md → List (RecRule md)} {q : BlockShape md} {rs : List (RecDatum md)}
     {envC : (Env md)} {nPc : Nat → Nat} {fireOf : Nat → RecDatum md → (ConstantVal md) × Nat → Ix.Kernel.RecRuleFire md}
-    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    {kOff : Nat → Bool} (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf kOff)
     (hfr : ∀ r ∈ rs, envC.find? r.1.name = none)
     (hruleOk : ∀ (j : Nat) (r : RecDatum md), rs[j]? = some r → ∀ rl ∈ R j r,
       Ix.Kernel.RuleCtorOk envC.find? r.1 (q.majorIdxAt j) (q.rulePrefixAt j) rl) :
@@ -530,7 +530,9 @@ theorem recCtorsHead_consBlockRecsR {R : Nat → RecDatum md → List (RecRule m
     obtain ⟨i, cA, rhs, hi, -, rfl⟩ := hshape j r0 hr0 rl hrl
     refine ⟨Ix.Kernel.RuleCtorOk.mono hkeepB' hok, ?_, ?_⟩
     · intro hb
-      exact Ix.Kernel.recRuleKOf_mono hkeepB' hb
+      have hb' : (!kOff j && Ix.Kernel.recRuleKOf envC.find? cA.1.name) = true := hb
+      rw [Bool.and_eq_true] at hb'
+      exact Ix.Kernel.recRuleKOf_mono hkeepB' hb'.2
     · intro hb
       exact Ix.Kernel.recRuleEtaOf_mono hkeepB' hb
 
@@ -665,7 +667,7 @@ theorem blockRecStaged_of
     (hruleOk : ∀ (j : Nat) (r : RecDatum md), rs[j]? = some r → ∀ rl ∈ R j r,
       Ix.Kernel.RuleCtorOk envC.find? r.1 (q.majorIdxAt j) (q.rulePrefixAt j) rl)
     {nPc : Nat → Nat} {fireOf : Nat → RecDatum md → (ConstantVal md) × Nat → Ix.Kernel.RecRuleFire md}
-    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    {kOff : Nat → Bool} (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf kOff)
     -- a `.nested` firing's pins: `EnvWF`'s clause, and no projection at an
     -- empty slot (vacuous at member majors, whose rules never fire `.nested`)
     (hnest : ∀ (j : Nat) (r : RecDatum md), rs[j]? = some r → ∀ cA lvls pins,

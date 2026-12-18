@@ -17,9 +17,10 @@ public import IxCK.Kernel.Verify.EnvPreds
 The recursors the uniform inductive route stores (`BlockRouteJ`) are the checked family consed
 at their majors (`consBlockRecsT`, rules `tgtStoredRules`). This file reads off them:
 
-* every rule's K bit is the store's verdict `recRuleKOf` at the route's end
+* a rule's K bit, when set, is the store's verdict `recRuleKOf` at the route's end
   (`blockRoute_recK_exact`): the bit is stamped at the constructors' environment, and the
-  recursor and table stages after it store no constructor and no inductive;
+  recursor and table stages after it store no constructor and no inductive; a rule at an
+  auxiliary (outside) major carries no K bit;
 * a rule with the K bit is its recursor's only rule (`blockRoute_recK_new`), when every stored
   inductive with the K capability lists at most one constructor (`KCapCtors`). At a member
   major the K family is the member itself, whose capability record (`blockCapsAt`) grants K at a
@@ -141,12 +142,12 @@ theorem blockSumRules_length_le {find? : Key md → Option (ConstantInfo md)} {r
       (rP := rP) (recTy := recTy) (ctorsA := cs) (rhss := rhss)
     omega
 
-/-- A stored rule at a major: its K bit is the verdict at the stamping lookup, and its
-constructor is one the major lists. -/
+/-- A stored rule at a major: its K bit, when set, is the verdict at the stamping lookup, and
+its constructor is one the major lists. -/
 theorem tgtStoredRules_mem {f : Key md → Option (ConstantInfo md)} {res : Expr md → Bool}
     {cv : ConstantVal md} {mI rP : Nat} {M : TargetMajor md} {rhss : List (Expr md)}
     {r : RecRule md} (hr : r ∈ tgtStoredRules f res cv mI rP M rhss) :
-    r.k = recRuleKOf f r.ctor ∧ ∃ c ∈ M.ctors, r.ctor = c.1.name := by
+    (r.k = true → r.k = recRuleKOf f r.ctor) ∧ ∃ c ∈ M.ctors, r.ctor = c.1.name := by
   have key : ∀ r' ∈ sumRules f cv.name M.nPc mI rP cv.type M.ctors rhss,
       r'.k = recRuleKOf f r'.ctor ∧ ∃ c ∈ M.ctors, r'.ctor = c.1.name := by
     intro r' hr'
@@ -155,8 +156,8 @@ theorem tgtStoredRules_mem {f : Key md → Option (ConstantInfo md)} {res : Expr
   unfold Ix.Kernel.tgtStoredRules at hr
   split at hr
   · obtain ⟨r', hr', rfl⟩ := List.mem_map.mp hr
-    exact key r' hr'
-  · exact key r hr
+    exact ⟨fun h => absurd h Bool.false_ne_true, (key r' hr').2⟩
+  · exact ⟨fun _ => (key r hr).1, (key r hr).2⟩
 
 theorem tgtStoredRules_length_le {f : Key md → Option (ConstantInfo md)} {res : Expr md → Bool}
     {cv : ConstantVal md} {mI rP : Nat} {M : TargetMajor md} {rhss : List (Expr md)} :
@@ -568,35 +569,35 @@ theorem blockRoute_newRec {J : Judgements md} {env env₂ : Env md}
         · exact hKC I cvI capsI h0 hK
       omega
 
-/-- **Every rule the uniform route stores carries the store's K verdict** at the route's
+/-- **A set K bit of a rule the uniform route stores is the store's K verdict** at the route's
 end. -/
 theorem blockRoute_recK_exact {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {nP : Nat} (hB : BlockRouteJ J env block nP env₂) :
     ∀ n cv mI rP rules, env₂.find? n = some (.recInfo cv mI rP rules) → env.find? n = none →
-      ∀ r ∈ rules, r.k = recRuleKOf env₂.find? r.ctor := by
+      ∀ r ∈ rules, r.k = true → r.k = recRuleKOf env₂.find? r.ctor := by
   obtain ⟨envC, -, hext, hnew, hrec⟩ := blockRoute_newRec hB
-  intro n cv mI rP rules hf hn r hr
+  intro n cv mI rP rules hf hn r hr hk
   obtain ⟨res, M, rhss, rfl, -⟩ := hrec n cv mI rP rules hf hn
-  rw [(tgtStoredRules_mem hr).1]
+  rw [(tgtStoredRules_mem hr).1 hk]
   exact recRuleKOf_eq_of_newEntries hext hnew r.ctor
 
-/-- **The uniform route's recursors keep the K facts**: every rule's K bit is the verdict at
+/-- **The uniform route's recursors keep the K facts**: every set K bit is the verdict at
 the route's end, and a rule with the K bit is its recursor's only rule, when every stored
 inductive with the K capability lists at most one constructor. -/
 theorem blockRoute_recK_new {J : Judgements md} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {nP : Nat} (hKC : KCapCtors env)
     (hB : BlockRouteJ J env block nP env₂) :
     ∀ n cv mI rP rules, env₂.find? n = some (.recInfo cv mI rP rules) → env.find? n = none →
-      (∀ r ∈ rules, r.k = recRuleKOf env₂.find? r.ctor) ∧
+      (∀ r ∈ rules, r.k = true → r.k = recRuleKOf env₂.find? r.ctor) ∧
       (¬ HasModel env₂ n → ∀ r ∈ rules, r.k = true → rules = [r]) := by
   obtain ⟨envC, -, hext, hnew, hrec⟩ := blockRoute_newRec hB
   intro n cv mI rP rules hf hn
   obtain ⟨res, M, rhss, rfl, hone⟩ := hrec n cv mI rP rules hf hn
-  refine ⟨fun r hr => ?_, fun _ r hr hk => ?_⟩
-  · rw [(tgtStoredRules_mem hr).1]
+  refine ⟨fun r hr hk => ?_, fun _ r hr hk => ?_⟩
+  · rw [(tgtStoredRules_mem hr).1 hk]
     exact recRuleKOf_eq_of_newEntries hext hnew r.ctor
   · obtain ⟨hkr, c, hc, hrc⟩ := tgtStoredRules_mem hr
-    have h1 := hone hKC c hc (by rw [← hrc, ← hkr]; exact hk)
+    have h1 := hone hKC c hc (by rw [← hrc, ← hkr hk]; exact hk)
     exact blockList_eq_singleton (Nat.le_trans tgtStoredRules_length_le h1) hr
 
 /-- **The uniform route keeps `KCapCtors`.** -/

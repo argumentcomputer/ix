@@ -61,6 +61,24 @@ def StoredRecsKShape (md : Ix.Kernel.Mode) : Prop :=
       t.2.1.member.isSome = true → ∀ c ∈ t.2.1.ctors, recRuleKOf find? c.1.name = true →
         p.rulePrefixAt j = t.2.1.nPc + 2
 
+/-- **The install stores an auxiliary recursor's rules without K** (`tgtStoredRules`). -/
+theorem auxRulesNoK : AuxRulesNoK md :=
+  fun _ _ _ _ _ _ _ _ hM hrl => Ix.Kernel.tgtStoredRules_k_of_outside hM hrl
+
+/-- **The stored recursors' check passes only at the K shape**: it runs `kShapeOk` at every
+position (`checkStoredRecs_kShape`). -/
+theorem storedRecsKShape : StoredRecsKShape md := by
+  intro find? p rd block out out' h j t hj hm c hc hk
+  have hs := Ix.Kernel.checkStoredRecs_kShape h j t hj
+  simp only [Ix.Kernel.kShapeOk, Bool.or_eq_true, List.all_eq_true, Bool.not_eq_true',
+    beq_iff_eq] at hs
+  rcases hs with hn | hall
+  · cases hx : t.2.1.member <;> simp [hx] at hn hm
+  · rcases hall c hc with h1 | h2
+    · rw [hk] at h1
+      exact nomatch h1
+    · exact h2
+
 /-! ## The stored rules -/
 
 /-- A stored rule's parameter count is its major's, and its η bit is the verdict at the stamping
@@ -96,7 +114,7 @@ theorem tgtStoredRules_kParams (hL1 : AuxRulesNoK md) {f : Key md → Option (Co
     exact nomatch hk
   | some _ =>
     obtain ⟨hkr, c, hc, hrc⟩ := tgtStoredRules_mem hr
-    exact (hK (by rw [hM]; rfl) c hc (by rw [← hrc, ← hkr]; exact hk)).symm
+    exact (hK (by rw [hM]; rfl) c hc (by rw [← hrc, ← hkr hk]; exact hk)).symm
 
 /-- The η verdict is kept by an extension whose new entries are neither inductives nor
 constructors. -/

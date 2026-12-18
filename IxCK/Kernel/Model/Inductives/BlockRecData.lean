@@ -2528,7 +2528,7 @@ theorem blockRecStaged_dataR_ops {envC : (Env md)} {O : RulesOps md} (mpC : EnvM
     {nPc : Nat → Nat}
     {fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
       (ConstantVal md) × Nat → (Ix.Kernel.RecRuleFire md)}
-    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    {kOff : Nat → Bool} (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf kOff)
     (hnest : NestedFiresOk envC p rs fireOf)
     (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
         List ((ConstantVal md) × Nat)), rs[j]? = some r → ∀ rl ∈ R j r,
@@ -2622,7 +2622,7 @@ theorem blockRecStaged_dataR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     {nPc : Nat → Nat}
     {fireOf : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) →
       (ConstantVal md) × Nat → (Ix.Kernel.RecRuleFire md)}
-    (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf)
+    {kOff : Nat → Bool} (hshape : Ix.Kernel.RecRulesShape envC.find? R rs nPc fireOf kOff)
     (hnest : NestedFiresOk envC p rs fireOf)
     (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
         List ((ConstantVal md) × Nat)), rs[j]? = some r → ∀ rl ∈ R j r,
