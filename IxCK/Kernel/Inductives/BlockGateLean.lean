@@ -62,7 +62,13 @@ installed formers' records (`IndCaps.all`, `nparams`, `ctors`).  `none` for a
 member of the block being checked, for anything that is not an installed
 inductive, and for an inductive installed without its block's record
 (`all = []`): a nested occurrence through it is then not in G3's list, and
-G3 refuses the block. -/
+G3 refuses the block.
+
+The records are trusted, not checked: `all` is taken as the block's complete former list,
+`nparams` as its parameter count and each member's `ctors` as its complete constructor list.
+That is sound because every stored `.indInfo` with `all ≠ []` was stored by `consBlockInds`
+with `blockCapsAt` of its own checked block, or is a basis pin whose record lists its own block
+and constructors. Installs never change a stored constant (see `nestContainer`). -/
 def gateContainerView (find? : Key md → Option (ConstantInfo md)) (names : List (Key md))
     (I : Key md) : Option (ContainerView md) :=
   if memKey names I then none

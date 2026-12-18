@@ -590,19 +590,22 @@ structure ClassRuleRun (ops : CheckerOps md (CheckM md)) (w : (StructWalkers md)
   hopen : openLamsAtFvars rP out 0 = some (pfx, rest)
   htyR : ops.inferType feR.env rP rest = .ok tyR
   hdatum : rP = 0 ∨ rest.lamPw = some pw ∨
-    (rest.lamPw = none ∧ ∃ tt v, ops.inferType feR.env rP tyR = .ok tt ∧
-      ops.ensureSort feR.env rP tt = .ok v ∧ Level.zeronessOf v = pw)
+    (rest.lamPw = none ∧ (typeSortPW (fun _ => none) tyR = some pw ∨
+      ∃ tt v, ops.inferType feR.env rP tyR = .ok tt ∧
+        ops.ensureSort feR.env rP tt = .ok v ∧ Level.zeronessOf v = pw))
   hstrip : out.stripLams n = some (rbs, body)
   hdoms : ∀ b ∈ rbs, w.resolve feT b.1 = true
   hpw : ∀ b ∈ rbs, b.2.pw = pw
 
-/-- **`classRuleDatumOk`, inverted**: no prefix, or the opened body is a
-λ carrying the datum, or its type's sort has the datum's zero-ness. -/
+/-- **`classRuleDatumOk`, inverted**: no λ opened, or the opened body is
+a λ carrying the datum, or its type's head reads the datum without the
+environment, or its type's sort has the datum's zero-ness. -/
 theorem classRuleDatumOk_run {ops : CheckerOps md (CheckM md)} {env : (Env md)} {pw : PropWhen}
     {rP : Nat} {rest ty : (Expr md)} (h : classRuleDatumOk ops env pw rP rest ty = .ok ()) :
     rP = 0 ∨ rest.lamPw = some pw ∨
-      (rest.lamPw = none ∧ ∃ tt v, ops.inferType env rP ty = .ok tt ∧
-        ops.ensureSort env rP tt = .ok v ∧ Level.zeronessOf v = pw) := by
+      (rest.lamPw = none ∧ (typeSortPW (fun _ => none) ty = some pw ∨
+        ∃ tt v, ops.inferType env rP ty = .ok tt ∧
+          ops.ensureSort env rP tt = .ok v ∧ Level.zeronessOf v = pw)) := by
   unfold classRuleDatumOk at h
   by_cases h0 : (rP == 0) = true
   · exact .inl (by simpa using h0)
@@ -618,10 +621,13 @@ theorem classRuleDatumOk_run {ops : CheckerOps md (CheckM md)} {env : (Env md)} 
   | none =>
     rw [hl] at h
     simp only at h
+    by_cases hT : (typeSortPW (fun _ => none) ty == some pw) = true
+    · exact .inr ⟨rfl, .inl (by simpa using hT)⟩
+    rw [if_neg hT] at h
     obtain ⟨tt, htt, h⟩ := exceptBind_ok h
     obtain ⟨v, hv, h⟩ := exceptBind_ok h
     by_cases he : (Level.zeronessOf v == pw) = true
-    · exact .inr ⟨rfl, tt, v, htt, hv, by simpa using he⟩
+    · exact .inr ⟨rfl, .inr ⟨tt, v, htt, hv, by simpa using he⟩⟩
     · rw [if_neg he] at h; close_throw h
 
 /-- **`classRuleOk`, inverted.** -/
@@ -672,7 +678,7 @@ theorem classRulesOk_run {w : (StructWalkers md)} {feT feR : FEnv md} {g : (Clas
       ∀ (j : Nat) (x : (ClassCtor md)), xs[j]? = some x →
         ∃ gen rhs, rhss[j]? = some rhs ∧
           classGenRule g recOf (cvR.levelParams.map .param) c x = some gen ∧
-          Nonempty (ClassRuleRun ops w feT feR cvR pw (g.nP + g.slots.length)
+          Nonempty (ClassRuleRun ops w feT feR cvR pw (g.nP + g.slots.length + x.nF)
             (g.nP + g.slots.length + x.nF) gen rhs)
   | [], rhss, h => by
     simp only [classRulesOk, pure, Except.pure, Except.ok.injEq] at h

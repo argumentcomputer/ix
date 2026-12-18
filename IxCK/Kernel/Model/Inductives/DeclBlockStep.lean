@@ -55,7 +55,7 @@ read off its own run:
 The path is stated once, at any operations whose every success is a derivation
 (`declBlockO`): the stages' judgement package is the operations' own (`opsJ`), and the
 walk's normal forms are member-free by the run's scan or by the kernel's own reduction.
-`declBlock` is it at the kernel's runs, `declBlockJ_of` at a record over the derivations.
+`declBlock` is it at the kernel's runs, `declBlockJ` at a record over the derivations.
 -/
 
 namespace Ix.Kernel.Model
@@ -965,5 +965,18 @@ theorem declBlockJ_of
     hsorts, hRec, hSt, hFire, hTbl, hmf⟩ := hrun
   exact declBlockO (O := ⟨ops, hO⟩) mp hE hdp hEta₂ hndC₀ hndM₀ hInd hp hCtors hctxR hcls hPos
     hst hsorts hRec hSt hFire hTbl (.inl hmf) (hgen _) (hctor _) hcov
+
+/-- **THE UNIFORM BLOCK STEP over the derivations**: the uniform installer's record at
+operations judged by the rules, from a covered model at an η-closed environment, gives a
+covered model at the result, extending the input's when its theorem values are read, and the
+η closure there. -/
+theorem declBlockJ {env env₂ : Env md} {block : List (ConstantInfo md)} {nPd : Nat}
+    {p₀ : BlockParts md} (mp : EnvModelM V μ env) (hE : Ix.Kernel.EtaFamiliesClosed env)
+    (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
+    (hrun : DeclBlockRunJ rulesJ env block p₀ env₂) (hcov : LfpCover mp []) :
+    ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] ∧ (ThmValOk mp → ModelExt mp mp') ∧
+      Ix.Kernel.EtaFamiliesClosed env₂ :=
+  declBlockJ_of (fun O => genRecStage_ops (O := O)) (fun O => genRuleCtorOk (ops := O.ops))
+    mp hE hdp hrun hcov
 
 end Ix.Kernel.Model

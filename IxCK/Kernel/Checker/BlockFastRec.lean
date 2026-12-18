@@ -31,18 +31,40 @@ def closeLamsFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md
 def closeLamsFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
   closeLamsFromFO i 0 bs body
 
-/-- First-order `targetPiDomsWith`. -/
-def targetPiDomsWithFO : List (Expr md) → Expr md → Option (List (Expr md))
+/-- `targetPiDomsWith` one binder at a time, each argument instantiated into the rest in its own
+pass. -/
+def targetPiDomsWithStepFO : List (Expr md) → Expr md → Option (List (Expr md))
   | [], _ => some []
   | x :: xs, e =>
     match e with
     | .forallE d b _ =>
-      match targetPiDomsWithFO xs (instantiate1FO b x 0) with
+      match targetPiDomsWithStepFO xs (instantiate1FO b x 0) with
       | some ds => some (d :: ds)
       | none => none
     | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
     | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
     | .proj _ _ _ => none
+
+/-- The domains of one syntactic Π per argument, each instantiated in one pass with the
+arguments before it (`acc`, innermost first). -/
+def targetPiDomsPeelFO : List (Expr md) → List (Expr md) → Expr md → Option (List (Expr md))
+  | _, [], _ => some []
+  | acc, x :: xs, e =>
+    match e with
+    | .forallE d b _ =>
+      match targetPiDomsPeelFO (x :: acc) xs b with
+      | some ds => some (instantiateListClosedFO d acc 0 :: ds)
+      | none => none
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
+    | .proj _ _ _ => none
+
+/-- First-order `targetPiDomsWith`: when the arguments are closed and the term has a syntactic Π
+per argument, each domain instantiated in one pass; otherwise one binder at a time. -/
+def targetPiDomsWithFO (xs : List (Expr md)) (e : Expr md) : Option (List (Expr md)) :=
+  match (if allBVarClosedFO xs then targetPiDomsPeelFO [] xs e else none) with
+  | some ds => some ds
+  | none => targetPiDomsWithStepFO xs e
 
 /-- First-order `xs.map classBinder`. -/
 def classBindersFO : List (Expr md) → List (Expr md × BinderMeta)

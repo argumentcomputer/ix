@@ -12,6 +12,7 @@ import IxCK.Kernel.Model.Inductives.TargetNodeCover
 import IxCK.Kernel.Model.Inductives.TargetClassRows
 import IxCK.Kernel.Model.Inductives.BlockDeclRun
 import IxCK.Kernel.Model.Inductives.BlockRecPreRun
+import IxCK.Kernel.Verify.Rules.StoreClosed
 
 public section
 
@@ -96,7 +97,7 @@ theorem genClassNodes_ops {μ : CheckMode} {O : RulesOps md}
         (fun c j => genIhdAV mpC.base2.acval envC R.g R.rd (genBit pp ψ) ψ c j)),
       TgtNodeHex P := by
   obtain ⟨hPos, henvC, -, hndM, hN, hS, hcore, hctorsAs, hdR, hlfp, hcov, hfm, -, -, hheads⟩ := hctx
-  have h := recStage_of_gen_ops R hg
+  have h := recStage_of_gen_ops R hg (Ix.Kernel.StoreClosed.of_envWF mpC.base2.wf)
   have hfm' := hfm
   obtain ⟨mk, hmkC, hmk, hag, hsubC, hcoreK, htr⟩ := hfm'
   have hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTasR := by

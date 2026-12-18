@@ -32,6 +32,23 @@ def consBareRecsTrieFO (p : BlockShape md) :
   | m, (cvRa, _) :: rest, t =>
     consBareRecsTrieFO p (m + 1) rest (t.overlay (.recInfo cvRa (p.majorIdxAt m) (p.rulePrefixAt m) []))
 
+/-- `headTypePW` with no constant found: an fvar head's declared type, its `n` syntactic Πs peeled,
+read by `residualPW`. -/
+def headTypePWLocalFO : Expr md → Nat → Option PropWhen
+  | .fvar _ ty, n => residualPW (ty.peelNeverPis n)
+  | .bvar _, _ => none | .sort _, _ => none | .const _ _, _ => none | .app _ _, _ => none
+  | .lam _ _ _, _ => none | .forallE _ _ _, _ => none | .letE _ _ _ _, _ => none
+  | .lit _, _ => none | .proj _ _ _, _ => none
+
+/-- First-order `typeSortPW (fun _ => none)`: the datum of the sort of `T` read off `T` alone. -/
+def typeSortPWLocalFO : Expr md → Option PropWhen
+  | .forallE _ _ m => some m.pw
+  | .sort _ => some .never
+  | .fvar i ty => headTypePWLocalFO (.fvar i ty) 0
+  | .app f _ => headTypePWLocalFO f.getAppFn (f.numArgs + 1)
+  | .bvar _ => none | .const _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none
+  | .lit _ => none | .proj _ _ _ => none
+
 /-- First-order `classRuleDatumOk` at the rule-less recursors' trie `trieR`. -/
 def classRuleDatumOkFO (natOps : Bool) (trieR : FinalTrie md) (pw : PropWhen) (rP : Nat)
     (rest ty : Expr md) : SilentM md Unit :=
@@ -40,12 +57,14 @@ def classRuleDatumOkFO (natOps : Bool) (trieR : FinalTrie md) (pw : PropWhen) (r
     match rest.lamPw with
     | some pwI => if pw == pwI then .ok () else .error ()
     | none =>
-      match inferFinal fastCheckFuel (mkFinalEnvAt0With natOps trieR) rP ty with
-      | .error _ => .error ()
-      | .ok tt =>
-        match ensureSortFinal fastCheckFuel (mkFinalEnvAt0With natOps trieR) rP tt with
+      if typeSortPWLocalFO ty == some pw then .ok ()
+      else
+        match inferFinal fastCheckFuel (mkFinalEnvAt0With natOps trieR) rP ty with
         | .error _ => .error ()
-        | .ok v => if Level.zeronessOf v == pw then .ok () else .error ()
+        | .ok tt =>
+          match ensureSortFinal fastCheckFuel (mkFinalEnvAt0With natOps trieR) rP tt with
+          | .error _ => .error ()
+          | .ok v => if Level.zeronessOf v == pw then .ok () else .error ()
 
 /-- First-order `rbs.all fun b => b.1.constsResolve env`, at the lookup of `trie`. -/
 def ruleDomsResolveFO (trie : FinalTrie md) : List (Expr md × BinderMeta) → Bool
@@ -90,7 +109,7 @@ def classRulesOkFO (natOps : Bool) (trieT trieR : FinalTrie md) (g : ClassGen md
     match classGenRuleFO g recCls cvGs (levelParamsToLevels cvR.levelParams) c x with
     | none => .error ()
     | some gen =>
-      match classRuleOkFO natOps trieT trieR cvR pw (g.nP + g.slots.length)
+      match classRuleOkFO natOps trieT trieR cvR pw (g.nP + g.slots.length + x.nF)
           (g.nP + g.slots.length + x.nF) gen with
       | .error _ => .error ()
       | .ok r =>

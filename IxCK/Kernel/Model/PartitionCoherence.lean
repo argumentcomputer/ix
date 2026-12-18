@@ -15,8 +15,8 @@ set_option maxHeartbeats 2400000
 Every leaf runs `checkDeclTrieFinal` using only syntactic leaf invariants (no model and no
 `ThmValOk` on individual leaves). Its non-basis inductive blocks go to the uniform
 installer, so an owned step is a `DeclRunJ rulesJND (BlockRouteJ rulesJND env)` run.
-The model lives on the glued environment `X` as `EnvModelUT`, and every theorem that
-extends it takes the uniform installer's model step `BlockStepJ V .verified rulesJ`.
+The model lives on the glued environment `X` as `EnvModelUT`, extended by the uniform
+installer's model step at `rulesJ` (`blockStepJ_rules`).
 
 1. **Owned-step gluing**: `partition_owned_step_envModelT` weakens the leaf's run to `X`
    (`DeclRunJ.weaken_coherent_indRoutesU`) and steps the model there
@@ -58,7 +58,6 @@ a leaf running `checkDeclTrieFinal` with ONLY syntactic invariants (`FinalTrieIn
 `PrimEnableValidND`) — no model and no `ThmValOk` on the leaf — extends the glued global
 environment `X` preserving `EnvModelUT V .verified`, `EnvExt X X'`, and `EnvExtCoherent envLeaf' X'`. -/
 theorem partition_owned_step_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {envLeaf envLeaf' X : Env md} {d : Declaration md}
     (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
@@ -92,7 +91,7 @@ theorem partition_owned_step_envModelT {V : Type w} [SetTheory V]
     · exact ⟨X, EnvExt.refl X, hx, hM, Or.inl ⟨rfl, rfl⟩⟩
     · refine ⟨⟨added ++ X.consts⟩, declRunJ_envExt_routesU hXrun,
         hx.append_same (hfreshPt added rfl),
-        declStep_preservesUT_rulesJND hblock hXrun hM,
+        declStep_preservesUT_rulesJND hXrun hM,
         Or.inr ⟨added, rfl, rfl⟩⟩
 
 /-! ## Part 3: Explicit `K1–K5` coherence laws and `C1–C6` assumed-step preservation -/
@@ -1092,7 +1091,7 @@ inductive PartitionSchedule (n : Nat) : (Fin n → Env md) → Env md → Prop w
 /-- **Single-step preservation of the multi-leaf gluing invariant**:
 `EnvModelUT V .verified X ∧ ∀ j, EnvExtCoherent (leafEnvs j) X`. -/
 theorem partition_step_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs leafEnvs' : Fin n → Env md} {X X' : Env md}
     (hstep : PartitionStep n leafEnvs X leafEnvs' X')
     (hM : EnvModelUT V .verified X)
@@ -1110,7 +1109,7 @@ theorem partition_step_envModelT {V : Type w} [SetTheory V]
   | owned k hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck _ hfresh hfreshInd hprojFns
       hfreshPt hXeq =>
     obtain ⟨X₁, hXX₁, hx₁, hM₁, hrel₁⟩ :=
-      partition_owned_step_envModelT hblock hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+      partition_owned_step_envModelT hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
         (hExt k) hfresh hfreshInd hprojFns hfreshPt hM
     have hEqX : X' = X₁ := by
       rcases hXeq with ⟨heL, rfl⟩ | ⟨a1, h1, rfl⟩
@@ -1150,53 +1149,53 @@ every completed `PartitionSchedule` yields a full verified model `EnvModelUT V .
 (with `ThmValOk`, `LfpCover` and `EtaFamiliesClosed`) on the glued union `X`, and every leaf's
 environment embeds into `X` via `EnvExtCoherent`. -/
 theorem partition_fold_envModelT (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
     EnvModelUT V .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
   induction hsched with
   | empty => exact ⟨EnvModelUT.empty, fun _ => EnvExtCoherent.refl Env.empty⟩
-  | step _ hstep ih => exact partition_step_envModelT hblock hstep ih.1 ih.2
+  | step _ hstep ih => exact partition_step_envModelT hstep ih.1 ih.2
 
 /-- **Public `Ix.Kernel.Model` soundness for a glued multi-leaf partition**. -/
 theorem partition_glued_model_sound (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
     Nonempty (Ix.Kernel.Model V X) := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hblock hsched
+  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hsched
   exact ⟨Ix.Kernel.Model.Model.ofEnvModelM mp⟩
 
 /-- **Consistency (`False`) for the glued union of a multi-leaf partition**:
 no constant in `X` has type `False`. -/
 theorem partition_no_proof_of_False (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
     ∀ c ∈ X.consts, c.toConstantVal.type = .const falseName [] → False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hblock hsched
+  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hsched
   exact fun c hc hty => no_constant_of_False mp c hc hty
 
 /-- **Consistency (`Empty`) for the glued union of a multi-leaf partition**:
 no constant in `X` has type `Empty`. -/
 theorem partition_no_proof_of_Empty (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
     ∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hblock hsched
+  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hsched
   exact fun c hc hty => no_constant_of_Empty mp c hc hty
 
 /-- **Per-leaf consistency (`False`)**: no constant looked up on ANY leaf `k` of a
 partition schedule can have type `False`. -/
 theorem partition_leaf_no_proof_of_False (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) (k : Fin n)
     {name : Key md} {c : ConstantInfo md}
     (hf : (leafEnvs k).find? name = some c)
     (hty : c.toConstantVal.type = .const falseName []) : False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT V hblock hsched
+  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT V hsched
   obtain ⟨cX, hcX, hcc⟩ := (hExt k).find hf
   have hcv : cX.toConstantVal = c.toConstantVal := (k5_coherent_toConstantVal_eq hcc).symm
   exact no_constant_of_False mp cX (List.mem_of_find?_eq_some hcX) (by rw [hcv, hty])
@@ -1204,13 +1203,13 @@ theorem partition_leaf_no_proof_of_False (V : Type w) [SetTheory V]
 /-- **Per-leaf consistency (`Empty`)**: no constant looked up on ANY leaf `k` of a
 partition schedule can have type `Empty`. -/
 theorem partition_leaf_no_proof_of_Empty (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md))) {n : Nat}
+    {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) (k : Fin n)
     {name : Key md} {c : ConstantInfo md}
     (hf : (leafEnvs k).find? name = some c)
     (hty : c.toConstantVal.type = .const emptyName []) : False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT V hblock hsched
+  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT V hsched
   obtain ⟨cX, hcX, hcc⟩ := (hExt k).find hf
   have hcv : cX.toConstantVal = c.toConstantVal := (k5_coherent_toConstantVal_eq hcc).symm
   exact no_constant_of_Empty mp cX (List.mem_of_find?_eq_some hcX) (by rw [hcv, hty])
@@ -1293,7 +1292,6 @@ theorem LeafScheduleFrom.trans {e0 X0 e1 X1 e2 X2 : Env md}
 /-- Single-leaf step preserves `EnvExt X X'`, `EnvModelUT V .verified X'`, and
 `EnvExtCoherent envLeaf' X'`. -/
 theorem leafStep_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {envLeaf envLeaf' X X' : Env md}
     (hstep : LeafStep envLeaf X envLeaf' X')
     (hM : EnvModelUT V .verified X)
@@ -1307,7 +1305,7 @@ theorem leafStep_envModelT {V : Type w} [SetTheory V]
   | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck _ hfresh hfreshInd hprojFns
       hfreshPt hXeq =>
     obtain ⟨X₁, hXX₁, hx₁, hM₁, hrel₁⟩ :=
-      partition_owned_step_envModelT hblock hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+      partition_owned_step_envModelT hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
         hx hfresh hfreshInd hprojFns hfreshPt hM
     have hEqX : X' = X₁ := by
       rcases hXeq with ⟨heL, rfl⟩ | ⟨a1, h1, rfl⟩
@@ -1337,7 +1335,6 @@ theorem leafStep_envModelT {V : Type w} [SetTheory V]
 /-- Multi-step single-leaf schedule preserves `EnvExt X₀ X'`, `EnvModelUT V .verified X'`,
 and `EnvExtCoherent envLeaf' X'`. -/
 theorem leafScheduleFrom_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {envLeaf₀ envLeaf' X₀ X' : Env md}
     (hsched : LeafScheduleFrom envLeaf₀ X₀ envLeaf' X')
     (hM : EnvModelUT V .verified X₀)
@@ -1347,7 +1344,7 @@ theorem leafScheduleFrom_envModelT {V : Type w} [SetTheory V]
   | refl => exact ⟨EnvExt.refl X₀, hM, hx⟩
   | step _ hstep ih =>
     obtain ⟨hExt1, hM1, hx1⟩ := ih
-    obtain ⟨hExt2, hM2, hx2⟩ := leafStep_envModelT hblock hstep hM1 hx1
+    obtain ⟨hExt2, hM2, hx2⟩ := leafStep_envModelT hstep hM1 hx1
     exact ⟨hExt1.trans hExt2, hM2, hx2⟩
 
 /-- Embed a single-leaf step at slot `k : Fin n` into a multi-leaf `PartitionStep n`. -/

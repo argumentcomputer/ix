@@ -23,6 +23,7 @@ import IxCK.Kernel.Verify.Inductives.GenRecScoped
 import IxCK.Kernel.Verify.Inductives.NestNfScope
 import IxCK.Kernel.Verify.Rules.RedScoped
 import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Verify.Rules.StoreClosed
 
 public section
 
@@ -33,10 +34,11 @@ public section
 from the GENERATED stage's run, through the generic stage
 (`blockRecStaged_dataR`) at the generated family's equation components
 (`GenRecAssembly.lean`), its obligations discharged by:
-the stage record (`recStage_of_gen`), the rule side (`GenRecRules.lean`),
-the family premise (`genRecPre_run`) with its class side
-(`genClsSem_run`, `genCls_minor`, `genClassInd`) and the rule frame's
-grading (`genCls_frameV`).
+the stage record (`recStage_of_gen_ops`), the rule side (`GenRecRules.lean`),
+the family premise (`genRecPre_run_ops`) with its class side
+(`genClsSem_run_ops`, `genCls_minor_ops`, `genClassInd_ops`) and the rule frame's
+grading (`genCls_frameV_ops`). The stage is stated at any operations whose every success is
+a derivation (`genRecStage_ops`); `genRecStage` is it at the kernel's runs.
 -/
 
 namespace Ix.Kernel.Model
@@ -224,7 +226,7 @@ theorem genRecStage_core {O : RulesOps md}
     Ix.Kernel.genScoped_of_run_of R hwfI hwfC hT hTlen hct hpos hwW hwB haW
   have hTbl := Ix.Kernel.genRun_tbl_scoped_of R hwfI hwfC hT hct hpos hwW hwB haW
   have h : Ix.Kernel.RecStageG O.ops envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False) :=
-    recStage_of_gen_ops R hg
+    recStage_of_gen_ops R hg (Ix.Kernel.StoreClosed.of_envWF hwfC)
   have hfind := genRecCtor_find (mpC := mpC) R hN hcore hctorsAs ⟨pk, uOfD, ppsOf, hdRe⟩ hcov
   obtain ⟨s, hsP, hTy⟩ := blockRecLevel_run_ops (V := V) (mpC := mpC) h
   -- the open class-side rows
@@ -406,6 +408,46 @@ theorem genRecStage_core {O : RulesOps md}
     (fun m₃ hac φ j r hr _ cA rhs _ _ => recStagePinsOk_ops mpC h m₃ hac φ j r hr cA rhs) hdataS
     (blockRecTyZ_run_ops mpC h) (genRecHRaZ R)
 
+/-- **THE GENERATED RECURSORS' STAGE at judged operations**: the four cons-monotonicities at
+the cons at the classes (`BlockRecStagedT`), from the generated stage's context at any
+operations whose every success is a derivation. -/
+theorem genRecStage_ops {O : RulesOps md}
+    {block : List (ConstantInfo md)} {envC envI : (Env md)} {pp : (BlockParts md)} {cvTasR : List (ConstantVal md)}
+    {ctorsAsR : List (List ((ConstantVal md) × Nat))}
+    {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
+    {mpC : EnvModelM V μ envC} {dR : (BlockData md) V} {isRecR : Bool}
+    {A : Nat → (LevelParam → Nat) → AnnotTerm}
+    {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
+    {posR : Ix.Kernel.NestState md}
+    (hctx : GenRecCtx V μ O.ops block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+      posR)
+    (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
+        List ((ConstantVal md) × Nat)), (tgtRs out)[j]? = some r →
+      ∀ rl ∈ Ix.Kernel.tgtRulesR envC.find? (·.constsResolve envC) pp.toBlockShape
+          (Ix.Kernel.tgtMajorsOf out) j r,
+        Ix.Kernel.RuleCtorOk envC.find? r.1 (pp.toBlockShape.majorIdxAt j)
+          (pp.toBlockShape.rulePrefixAt j) rl) :
+    BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC := by
+  have hctx0 := hctx
+  obtain ⟨-, -, hnames, -, hN, hS, hcore, -, hdR, hlfp, hcov, -, -, ⟨R⟩, -⟩ := hctx0
+  obtain ⟨pk, uOfD, ppsOf, hdRe⟩ := hdR
+  obtain ⟨Dc, mc, cvc, hcls, hsel⟩ := genOutCls (mpC := mpC) R hcov dR.toLfp
+  refine genRecStage_core hctx R hcls hsel hruleOk
+    (fun hg h hfind ψ ρ => genCallTy_ops R hg h mpC hfind (genBit pp ψ) ψ ρ)
+    (fun hg h hfind ψ ρ c hc j hj ys hys => genArgs_graded_ops R hg h mpC hfind ψ ρ hc hj ys hys)
+    (fun hg h hfind ψ ρ rs hrl hty => genRhs_ops R hg h mpC hfind ψ ρ rs hrl hty)
+    (fun hg h hfind => genIhPiecesValid_run_ops R hg h mpC hfind)
+    (fun hg h hfind => genRowParams_ops R hg h mpC hfind)
+    (fun hg h ψ ρ => by
+      subst hdRe
+      exact genClsSem_run_ops R hg hcov h hN hS hcore hlfp hcls ψ ρ)
+    (fun hg h c hc => by
+      subst hdRe
+      obtain ⟨hnP, cvI, Rd, -⟩ := genClsRd_all_ops R hg hcov h hN hS hcore hlfp hcls c hc
+      exact ⟨hnP, cvI, Rd⟩)
+    (fun hg h hS3 hD hDI => genRows3_out_ops R hg hcov h hS3 hD hDI)
+    (fun _ h hS3 hD hDI => genRows3_mem_ops R h hdRe hN hS hcore hlfp hnames hS3 hD hDI)
+
 set_option maxHeartbeats 4000000 in
 /-- **THE GENERATED RECURSORS' STAGE**: the four cons-monotonicities at
 the cons at the classes (`BlockRecStagedT`). -/
@@ -427,24 +469,6 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
           (pp.toBlockShape.rulePrefixAt j) rl) :
     BlockRecStagedT (V := V) μ envC pp.toBlockShape out mpC := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  have hctx0 := hctx
-  obtain ⟨-, -, hnames, -, hN, hS, hcore, -, hdR, hlfp, hcov, -, -, ⟨R⟩, -⟩ := hctx0
-  obtain ⟨pk, uOfD, ppsOf, hdRe⟩ := hdR
-  obtain ⟨Dc, mc, cvc, hcls, hsel⟩ := genOutCls (mpC := mpC) R hcov dR.toLfp
-  refine genRecStage_core (O := runOps F) hctx R hcls hsel hruleOk
-    (fun hg h hfind ψ ρ => genCallTy rfl R hg h mpC hfind (genBit pp ψ) ψ ρ)
-    (fun hg h hfind ψ ρ c hc j hj ys hys => genArgs_graded rfl R hg h mpC hfind ψ ρ hc hj ys hys)
-    (fun hg h hfind ψ ρ rs hrl hty => genRhs rfl R hg h mpC hfind ψ ρ rs hrl hty)
-    (fun hg h hfind => genIhPiecesValid_run rfl R hg h mpC hfind)
-    (fun hg h hfind => genRowParams rfl R hg h mpC hfind)
-    (fun hg h ψ ρ => by
-      subst hdRe
-      exact genClsSem_run rfl R hg hcov h hN hS hcore hlfp hcls ψ ρ)
-    (fun hg h c hc => by
-      subst hdRe
-      obtain ⟨hnP, cvI, Rd, -⟩ := genClsRd_all rfl R hg hcov h hN hS hcore hlfp hcls c hc
-      exact ⟨hnP, cvI, Rd⟩)
-    (fun hg h hS3 hD hDI => genRows3_out rfl R hg hcov h hS3 hD hDI)
-    (fun _ h hS3 hD hDI => genRows3_mem rfl R h hdRe hN hS hcore hlfp hnames hS3 hD hDI)
+  exact genRecStage_ops (O := runOps F) hctx hruleOk
 
 end Ix.Kernel.Model

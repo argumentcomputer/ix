@@ -11,8 +11,7 @@ public section
 
 A stream of records over `rulesJND` whose inductive kind is the uniform installer's
 route maps covariantly into one over `rulesJ` (`rulesJND_to_rulesJ`), so it keeps
-`EnvModelUT` by `foldRulesU`: the uniform installer's model step is needed at `rulesJ`
-only.
+`EnvModelUT` by `foldRulesU`.
 -/
 
 namespace Ix.Kernel.Semantics
@@ -59,17 +58,15 @@ variable {md : Mode} {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-- **The uniform-route fold over `rulesJND`**: `foldRulesU` after the covariant map
 into `rulesJ`. -/
-theorem foldRulesUND (hblock : BlockStepJ V μ (rulesJ (md := md)))
-    {env env' : Env md} {ds : List (Declaration md)}
+theorem foldRulesUND {env env' : Env md} {ds : List (Declaration md)}
     (h : DeclsRunJ rulesJND (BlockRouteJ rulesJND) env ds env')
     (h0 : EnvModelUT V μ env) : EnvModelUT V μ env' :=
-  foldRulesU hblock (h.mapJ_blockRoute rulesJND_to_rulesJ) h0
+  foldRulesU (h.mapJ_blockRoute rulesJND_to_rulesJ) h0
 
 /-- **The uniform-route step over `rulesJND`.** -/
-theorem declStep_preservesUT_rulesJND (hblock : BlockStepJ V μ (rulesJ (md := md)))
-    {env env₂ : Env md} {d : Declaration md}
+theorem declStep_preservesUT_rulesJND {env env₂ : Env md} {d : Declaration md}
     (h : DeclRunJ rulesJND (BlockRouteJ rulesJND env) env d env₂)
     (h0 : EnvModelUT V μ env) : EnvModelUT V μ env₂ :=
-  foldRulesUND hblock (.cons h .nil) h0
+  foldRulesUND (.cons h .nil) h0
 
 end Ix.Kernel.Model

@@ -19,6 +19,7 @@ import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Verify.Level
 import IxCK.Kernel.Verify.InferProjSlots
 import IxCK.Kernel.Verify.Inductives.GenRuleOpen
+import IxCK.Kernel.Model.Inductives.GenRuleFields
 import IxCK.Kernel.Verify.Rules.InferPeel
 public import IxCK.Kernel.Model.Inductives.OpsRules
 
@@ -557,7 +558,7 @@ slots). -/
 theorem recStage_of_gen_ops {O : RulesOps md}
     (R : GenRecRun O.ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
-    (hg : ClassGenScoped R.g) :
+    (hg : ClassGenScoped R.g) (hSC : Ix.Kernel.StoreClosed envC) :
     RecStageG O.ops envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
   have hcvGs := R.hcvGs
   have hrules := R.hrules
@@ -737,28 +738,22 @@ theorem recStage_of_gen_ops {O : RulesOps md}
     have hout := Q.hout
     subst hout
     have hres := Q.hres
-    -- the rule's prefix domains are the generated type's, derived at the rule-less recursors
+    -- every λ of the rule opens a derived domain, at the constructors' environment
     obtain ⟨-, -, -, -, -, -, -, -, stype, -, hinfG, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
     have htype : cvG.type = T.gty := by
       have := congrArg ConstantVal.type hcvEq
       simpa using this
     obtain ⟨Y, B, hYB⟩ := hY
-    obtain ⟨Z, b, hZb⟩ := Ix.Kernel.classGenRule_prefix hgen
-    have hpl : R.pre.length = p.nP + R.rd.slots.length :=
+    have hpl : R.g.pre.length = R.g.nP + R.g.slots.length :=
       (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
-    have hdoms : Ix.Kernel.LamPiDoms (R.g.nP + R.g.slots.length) rhs' cvG.type := by
-      rw [hZb, hYB]
-      have h := Ix.Kernel.LamPiDoms.close_append R.pre Z Y 0 b B
-      rw [hpl] at h
-      exact h
-    have hP : Ix.Kernel.Rules.Infer
-        (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)).env .full 0 cvG.type
-          stype := by
-      rw [hfeR, Ix.Kernel.mkFEnv_env, htype]
-      exact Ix.Kernel.Rules.Infer.weaken hext (O.judged.infer _ _ _ _ hinfG)
-    obtain ⟨tyR, htyR⟩ := Ix.Kernel.ClassRuleRun.infer_closed
+    have hdomsC := genRule_lamDomsOk R hg hSC (List.getElem_mem hiX) hgen
+      (by rw [← htype]; exact hYB) (O.judged.infer _ _ _ _ hinfG)
+    rw [hpl] at hdomsC
+    have hdoms := Ix.Kernel.LamDomsOk.weaken hext _ _ hdomsC
+    rw [← Ix.Kernel.mkFEnv_env (consBlockRecsBare _ _ _ envC), ← hfeR] at hdoms
+    obtain ⟨tyR, htyR⟩ := Ix.Kernel.ClassRuleRun.infer_closed_of_doms
       (fun _ _ _ _ h => O.judged.infer _ _ _ _ h)
-      (fun _ _ _ _ h => O.judged.sort _ _ _ _ h) Q hdoms hP (Nat.le_add_right _ _)
+      (fun _ _ _ _ h => O.judged.sort _ _ _ _ h) Q hdoms (Nat.le_refl _)
     rw [hfeR] at hres
     simp only [StructWalkers.plain, Ix.Kernel.constsResolveF_eq] at hres
     rw [hfeR, Ix.Kernel.mkFEnv_env] at htyR
@@ -769,10 +764,10 @@ theorem recStage_of_gen_ops {O : RulesOps md}
 theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
     (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
-    (hg : ClassGenScoped R.g) :
+    (hg : ClassGenScoped R.g) (hSC : Ix.Kernel.StoreClosed envC) :
     RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
-  exact recStage_of_gen_ops (O := runOps F) R hg
+  exact recStage_of_gen_ops (O := runOps F) R hg hSC
 
 end Stage
 

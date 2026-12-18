@@ -24,8 +24,8 @@ Connects `IxCK/Kernel/Checker/FinalCheck.lean` directly to:
 * `Ix.Kernel.Model`, `no_proof_of_False`, and `no_proof_of_Empty`.
 
 Every non-basis inductive block goes to the uniform installer, so the invariant is
-`EnvModelUT` (a model with its stored inductives covered), and each theorem takes the
-uniform installer's model step `BlockStepJ V .verified rulesJ` as a hypothesis.
+`EnvModelUT` (a model with its stored inductives covered), and its step is the uniform
+installer's model step at `rulesJ` (`blockStepJ_rules`).
 -/
 
 namespace Ix.Kernel
@@ -39,7 +39,6 @@ universe w
 /-- Single-declaration preservation of `EnvAgree ∧ FinalCapsMatch ∧ RecCtorsResolved ∧ PrimEnableValid ∧ EnvModelUT`
 for `checkDeclTrieFinal`. -/
 theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md} {recs? : Option (BlockRecords md)}
@@ -68,14 +67,13 @@ theorem checkDeclTrieFinal_envModelT {V : Type w} [SetTheory V]
     have hprimNext : PrimEnableValid ctx'.prim env' :=
       hprim'.symm ▸ hprim.weaken hext hpres'.1 hpres'.2.1 hpres'.2.2
     refine ⟨htrie', hprim', hle', hag', hcaps', hrc', hprimNext, ?_⟩
-    exact declStep_preservesUJ rulesJ_thmValue hblock mp hT hcov (judgeSound_rulesJ_of mp)
+    exact declStep_preservesUJ rulesJ_thmValue blockStepJ_rules mp hT hcov (judgeSound_rulesJ_of mp)
       (axiomBits_rulesJ env) hE hrun
 
 /-- Fold preservation of `EnvModelUT`, `FinalEnvAgree`, and `PrimEnableValid` for
 `checkDeclsTrieFinalLoop`, requiring `NoLateAux` ONLY at the ending ceiling `limit'`
 (propagated backwards along `ds` via `checkDeclsTrieFinalLoop_noLateAux`). -/
 theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md × Option (BlockRecords md))} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
       {env env' : Env md},
@@ -119,15 +117,14 @@ theorem checkDeclsTrieFinalLoop_envModelT {V : Type w} [SetTheory V]
       have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
       have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
       obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, hprim1, hm1⟩ :=
-        checkDeclTrieFinal_envModelT hblock hinv hag hnlaLim0 hcaps hrc hprim h0 hd
+        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc hprim h0 hd
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
       obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩ :=
-        checkDeclsTrieFinalLoop_envModelT hblock hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 h
+        checkDeclsTrieFinalLoop_envModelT hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 h
       exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hprim2, hm2⟩
 
 /-- Zero-rebuild compositional frontier preservation for `checkDeclsTrieFinalFromFinal`. -/
 theorem checkDeclsTrieFinalFromFinal_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {limit limit' : Nat} {env₀ env' : Env md} {ds : List (Declaration md × Option (BlockRecords md))}
@@ -145,7 +142,7 @@ theorem checkDeclsTrieFinalFromFinal_envModelT {V : Type w} [SetTheory V]
     FinalEnvAgree env' ctx' ∧
     PrimEnableValid ctx'.prim env' ∧
     EnvModelUT V .verified env' :=
-  checkDeclsTrieFinalLoop_envModelT hblock hinv hag hnlaEnd hcaps hrc hprim h0 h
+  checkDeclsTrieFinalLoop_envModelT hinv hag hnlaEnd hcaps hrc hprim h0 h
 
 /-! ## Compositional frontier and full-proof capstones -/
 
@@ -154,7 +151,6 @@ given any authenticated frontier `env₀` with `EnvModelUT V .verified env₀`,
 `checkDeclsTrieFinalFromWithFinal` yields `FinalTrieInv`, `FinalEnvAgree`,
 `RecCtorsResolved`, and `EnvModelUT V .verified env'`. -/
 theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md × Option (BlockRecords md))} {ctx' : FinalEnv md}
@@ -191,13 +187,12 @@ theorem checkDeclsTrieFinalFromWithFinal_envModelT {V : Type w} [SetTheory V]
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
       obtain ⟨htrie', _, _, _, _, hrc', hfa', _, hm'⟩ :=
-        checkDeclsTrieFinalLoop_envModelT hblock hinv hag0 hnlaEnd hcaps0 hrc0 (PrimEnableValid.none env₀) h0 hl
+        checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0 hrc0 (PrimEnableValid.none env₀) h0 hl
       exact ⟨htrie'.symm ▸ hinv, hfa', hrc', hm'⟩
     · rw [if_neg hlim] at h; exact nomatch h
 
 /-- Compositional assumption-frontier preservation for `checkDeclsTrieFinalFrom`. -/
 theorem checkDeclsTrieFinalFrom_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md × Option (BlockRecords md))}
@@ -211,11 +206,10 @@ theorem checkDeclsTrieFinalFrom_envModelT {V : Type w} [SetTheory V]
     obtain ⟨ctx', envOut⟩ := res
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    exact (checkDeclsTrieFinalFromWithFinal_envModelT hblock h0 hl).2.2.2
+    exact (checkDeclsTrieFinalFromWithFinal_envModelT h0 hl).2.2.2
 
 /-- Full-proof preservation for `checkDeclsTrieFinalWithFinal` from `Env.empty`. -/
 theorem checkDeclsTrieFinalWithFinal_envModelT {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))}
     {ctx' : FinalEnv md} {env' : Env md}
@@ -224,11 +218,10 @@ theorem checkDeclsTrieFinalWithFinal_envModelT {V : Type w} [SetTheory V]
     FinalEnvAgree env' ctx' ∧
     RecCtorsResolved env' ∧
     EnvModelUT V .verified env' :=
-  checkDeclsTrieFinalFromWithFinal_envModelT hblock EnvModelUT.empty h
+  checkDeclsTrieFinalFromWithFinal_envModelT EnvModelUT.empty h
 
 /-- Policy-parameterized frontier preservation when `ds` carries no user-declared constants. -/
 theorem checkDeclsTrieFinalUnderFromWithFinal_envModelT_of_nil {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md × Option (BlockRecords md))} {ctx' : FinalEnv md}
@@ -242,11 +235,10 @@ theorem checkDeclsTrieFinalUnderFromWithFinal_envModelT_of_nil {V : Type w} [Set
   unfold checkDeclsTrieFinalUnderFromWithFinal at h
   dsimp only at h
   rw [checkDeclsTrieFinalUnderLoop_of_nil policy fuel pre ev _ hnil] at h
-  exact checkDeclsTrieFinalFromWithFinal_envModelT hblock h0 h
+  exact checkDeclsTrieFinalFromWithFinal_envModelT h0 h
 
 /-- Policy-parameterized frontier preservation for `checkDeclsTrieFinalUnderFrom`. -/
 theorem checkDeclsTrieFinalUnderFrom_envModelT_of_nil {V : Type w} [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {policy : Cached.AxiomPolicy} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md × Option (BlockRecords md))}
@@ -261,11 +253,10 @@ theorem checkDeclsTrieFinalUnderFrom_envModelT_of_nil {V : Type w} [SetTheory V]
     obtain ⟨_, envOut⟩ := res
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    exact (checkDeclsTrieFinalUnderFromWithFinal_envModelT_of_nil hblock h0 hnil hl).2.2.2
+    exact (checkDeclsTrieFinalUnderFromWithFinal_envModelT_of_nil h0 hnil hl).2.2.2
 
 /-- Model existence (`EnvModelM`) for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_sound (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
@@ -277,37 +268,34 @@ theorem checkDeclsTrieFinal_sound (V : Type w) [SetTheory V]
     obtain ⟨_, envOut⟩ := res
     simp only [hl] at h
     obtain rfl := SilentM.ok.inj h
-    obtain ⟨_, _, _, ⟨⟨mp, _⟩, _⟩⟩ := checkDeclsTrieFinalWithFinal_envModelT (V := V) hblock hl
+    obtain ⟨_, _, _, ⟨⟨mp, _⟩, _⟩⟩ := checkDeclsTrieFinalWithFinal_envModelT (V := V) hl
     exact ⟨mp⟩
 
 /-- Public `Ix.Kernel.Model` existence for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_model (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
     Nonempty (Ix.Kernel.Model V env) := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V hblock h
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
   exact ⟨Model.Model.ofEnvModelM mp⟩
 
 /-- Consistency (`False`) for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_no_proof_of_False (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
     ∀ c ∈ env.consts, c.toConstantVal.type = .const falseName [] → False := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V hblock h
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
   exact fun c hc hty => no_constant_of_False mp c hc hty
 
 /-- Consistency (`Empty`) for `checkDeclsTrieFinal`. -/
 theorem checkDeclsTrieFinal_no_proof_of_Empty (V : Type w) [SetTheory V]
-    (hblock : BlockStepJ V .verified (rulesJ (md := md)))
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {planned : List (ConstantInfo md)} {ds : List (Declaration md × Option (BlockRecords md))} {env : Env md}
     (h : checkDeclsTrieFinal fuel pre ev planned ds = .ok env) :
     ∀ c ∈ env.consts, c.toConstantVal.type = .const emptyName [] → False := by
-  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V hblock h
+  obtain ⟨mp⟩ := checkDeclsTrieFinal_sound V h
   exact fun c hc hty => no_constant_of_Empty mp c hc hty
 
 end Ix.Kernel

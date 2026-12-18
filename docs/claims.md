@@ -252,44 +252,45 @@ fixture in the [Lean-divergence fixtures](../Tests/Ix/Kernel/LeanDivergence.lean
 which pin Lean's verdict by replaying the fixture into Lean's kernel. The verdicts
 of `ixck check` and of native IxVM-C on the same compiled environment are recorded
 by the [fixture runner](../IxCCAiur/tests/LeanDivergenceVerdicts.lean), which is
-report-only. Each case is sound in IxCK's model; none is in Lean's theory. Accepted
-by `ixck` and IxVM-C:
+report-only. Each case is sound in IxCK's model; none is in Lean's theory.
 
-- a constructor field that mentions the type being defined at other parameters
-  or universe levels under a β-redex or a `let`, which Lean's uniform-occurrence
-  check refuses (`uniform-redex-param`, `uniform-let`, `uniform-redex-level`);
-- structure η on a structure whose field mentions it only under a redex or a
-  definition, which Lean classifies as recursive and gives no η
-  (`eta-isrec-beta`, `eta-isrec-delta`);
-- an inductive type whose type is a definition that unfolds to its parameters'
-  binders (`defhead-params`);
-- in a mutual block, a recursor type that is only definitionally equal to the
-  generated one (`rectype-defeq-mutual`), and recursor rules that reduce to
-  themselves (`selfref-rules-mutual`);
+These fixtures were run at `71c04a35` through the host's installer entry
+(`Ix.Kernel.checkDeclU`), on each fixture's Lean constants, with every inductive block
+they reach installed by that entry and every `let` stored as declared. The host accepted
+two of them:
+
 - the `And` rescue: a stuck proof of a conjunction is η-expanded, so
   `And.rec` on it reduces (`and-rescue`);
 - a level comparison Lean's kernel does not decide, decided by the complete
-  comparison (`level-complete`);
-- a large eliminator on a one-constructor family in `Sort u` whose field's type
-  is also in `Sort u`, used at `u = 0` (`large-elim-sort-u`).
+  comparison (`level-complete`).
+
+In the same run, the host refused every other fixture that Lean rejects (`nat-size` was not
+run):
+- `uniform-redex-param`, `uniform-let`, `uniform-redex-level`;
+- `eta-isrec-beta`, `eta-isrec-delta`;
+- `defhead-params`;
+- `rectype-defeq-mutual`, `selfref-rules-mutual`;
+- `large-elim-sort-u`;
+- `erased-nest-one-motive`, `erased-nest-prop-large`, `nest-after-delta`;
+- `extra-aux-recursor`, `phantom-nest`, `prop-nest-type-aux-large`;
+- the forgeries below.
+
+It accepted every control that Lean accepts. `ixck check` and IxVM-C were not part of that
+run.
 
 Accepted by `ixck` with no size bound on `Nat` literals, where Lean refuses a
-numeral over 128 MiB (`nat-size`; not run on IxVM-C). Accepted by `ixck` and
-rejected by IxVM-C: an inductive type with a nested occurrence that a β-redex
-erases, with a recursor that has no motive for Lean's auxiliary type
-(`erased-nest-one-motive`, and its `Prop` variant with a large eliminator,
-`erased-nest-prop-large`). On a single inductive type, the producer refuses a
-recursor that is not the one it generates, so the corresponding forgeries
+numeral over 128 MiB (`nat-size`; not run on IxVM-C). On a single inductive type,
+the producer refuses a recursor that is not the one it generates, so the corresponding forgeries
 (`rectype-defeq-native`, `selfref-rules-native`, `small-for-large`, `k-flag`,
-`minor-count`) never reach a verifier.
+`minor-count`) never reach a verifier. The host refused each of them in the run at `71c04a35`.
 
 The [conformance battery](../Tests/Ix/Kernel/LeanConformance.lean) runs
 con-leche's end-to-end fixtures through Lean 4.34.1's kernel and, with `--ix`,
 through ix's compiler, the export's role binding and `ixck check`; the
 [pinned table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv) records both
-verdicts and is report-only. Of the 19 fixtures there that `ixck` accepts and
-Lean rejects, 10 are cases of the list above. The other 9 are further cases,
-accepted by `ixck` (IxVM-C not run):
+verdicts and is report-only. Of the 19 fixtures the table records as accepted by
+`ixck` and rejected by Lean, 10 are cases of the Lean-divergence fixtures above. The
+other 9 are further cases, recorded as accepted by `ixck` (IxVM-C not run):
 
 - a constructor whose parameter's domain mentions the type being defined
   (`uh_param_domain`);
@@ -305,8 +306,12 @@ accepted by `ixck` (IxVM-C not run):
 - a declaration named like the auxiliary type Lean generates for a nested
   block (`nested_aux_clash`), which Lean refuses as already declared;
 - a definitional equality where proof irrelevance fails and argument
-  congruence succeeds (`irrel_commit`); Lean's kernel stops at the failed
-  proof-irrelevance test.
+  congruence succeeds (`irrel_commit`). Lean's kernel stops at the failed
+  proof-irrelevance test, and so does the host. Run at `71c04a35` on the same
+  statement (`irrelCommit` in the
+  [installer-divergence fixture](../Tests/Ix/Kernel/InstallerDivergence.lean)), the host
+  refuses it and IxVM-C's first-order checker accepts it. The table records the host's
+  verdict from before its current proof-irrelevance rule.
 
 The same table records fixtures that Lean accepts and ix refuses. Some of these
 refusals are restrictions by design:
@@ -338,6 +343,225 @@ toolchain needs that toolchain's certificate theorems
 string literal and evaluates a `Nat` operation by its definition
 (`oflist_lits` and the `cmp_*_c` fixtures, exported by Lean 4.35.0 and
 4.36.0).
+
+**The host kernel judges stored structure data differently from Lean in four places.**
+The host's inductive installer ([`Ix.Kernel.checkDeclU`](../IxCK/Kernel/CheckDecl.lean)) and
+its reduction ([`Core.lean`](../IxCK/Kernel/Core.lean)) depart from Lean 4.34.1 in four places.
+The first three are declines or agreements. The fourth accepts stored bytes that Lean's
+`replay` refuses. The
+[installer-divergence fixture](../Tests/Ix/Kernel/InstallerDivergence.lean) runs each of the
+first three cases through Lean's kernel and the host, and pins both verdicts. The
+[installer cases](../Tests/Ix/Kernel/InductiveGateInstall.lean) cover the fourth. Both files
+are run by hand and are not in CI.
+
+- *Structure-η rescue of a stuck major premise.* In ι-reduction, Lean η-expands the major
+  premise of a non-recursive structure's recursor. It skips the expansion only when the major
+  premise's type is a proposition, that is, when its sort normalizes to zero
+  (`to_cnstr_when_structure`, `src/kernel/inductive.h:63-74`). The host expands only when that
+  sort, at the major premise's levels, is never zero (`capsNeverZero`). Take
+  `W.{u} : Sort u | mk : True → W` with `u` a level parameter: Lean reduces `W.rec` on a
+  variable and the host does not. The host therefore declines an equation that Lean accepts
+  (`wRescue`). At `W.{u+1}` both accept (`wRescue1`). A reduction left stuck can only make the
+  host decline.
+- *Projections out of indexed families.* Lean types a projection out of any inductive type
+  with one constructor, indices included (`infer_proj`, `src/kernel/type_checker.cpp:247-275`).
+  The host installs a projection table only for a one-constructor type with no indices
+  (`checkBlockTables`, [`BlockTail.lean`](../IxCK/Kernel/Inductives/BlockTail.lean)). It
+  declines a projection out of `IX : Nat → Type` (`projIX`).
+- *No η for propositional structures.* Lean's structure η in conversion also applies to
+  propositions (`try_eta_struct_core`, `type_checker.cpp:889-903`). The host gives no η
+  capability to a structure whose sort is `Prop` (`blockCapsAt`,
+  [`BlockInstall.lean`](../IxCK/Kernel/Inductives/BlockInstall.lean)). This changes no verdict:
+  every equation such η would prove relates two proofs of one proposition, and proof
+  irrelevance proves it. The fixture pins this with `∀ x : PE, x = PE.mk x.1` at `PE : Prop`:
+  both kernels accept it, the host through proof irrelevance (`etaPE`).
+- *Stored recursors compared up to level equivalence.* Lean's kernel never reads a stored
+  recursor: it generates its own. `Lean.Environment.replay` (`src/Lean/Replay.lean:156-164`)
+  compares a stored recursor with the generated one structurally, universe levels included.
+  The host compares the two node by node, levels by `Level.isEquiv`
+  ([`leanRecEq`](../IxCK/Kernel/Inductives/LeanRecEq.lean)). It cannot demand Lean's exact
+  spelling: the Lean-to-Ixon compiler stores every level through `canonUniv`, the generator
+  builds levels by substitution, and two spellings of one level can differ.
+
+  The host installs the stored terms, so the stored spelling is the one installed. A stored
+  recursor whose levels are respelt equivalently (`u` written `max u u`) therefore passes the
+  host and fails `replay` in three places:
+  - its rules (`recursor/level_respelled_in_rules`);
+  - its parameter's domain (`recursor/level_respelled_in_param`);
+  - its minor premises' domains (`recursor/level_respelled_in_minors`).
+
+  All three use `O.{u} (α : Sort u) | none | some : α → O α` and are in the installer cases.
+  The same respelling in the motive's domain (`recursor/level_respelled_in_motive`) or in the
+  whole type (`G6/polymorphic/level_respelled`) is refused at the recursor stage, as `replay`
+  refuses it.
+
+  No accepted theorem changes:
+  - the two spellings have the same value at every instantiation;
+  - the model interprets a level by its value;
+  - conversion compares levels up to this equivalence, in Lean and in the host.
+
+**Auxiliary recursors carry no K, as in Lean.** Lean gives a recursor K only when its block has
+exactly one inductive type after nested inductives are translated to mutual ones
+(`init_K_target`, `src/kernel/inductive.cpp:594`). So no recursor of a nested block has K,
+auxiliary recursors included. The host stores every rule of a recursor whose major premise is
+an outside inductive without the K bit (`tgtStoredRules`,
+[`RecCheck.lean`](../IxCK/Kernel/Inductives/RecCheck.lean)). It refuses a stored recursor that
+has a rule stored with K that is not under exactly one motive and one minor premise
+(`kShapeOk`, [`BlockTail.lean`](../IxCK/Kernel/Inductives/BlockTail.lean)).
+
+In the [auxiliary-K fixture](../Tests/Ix/Kernel/AuxRecK.lean), `T : Prop | mk : Foo T → T`
+nests `T` in the K-like `Foo`. With K at `T.rec_1`, a large eliminator would fire on a
+variable. Both kernels reject that equation and accept its control. The installed K bits are
+`Foo.rec` with K, `T.rec` and `T.rec_1` without. The fixture is run by hand and is not in CI.
+
+**The installer refuses an inductive block that arrives without its stored records.** Gate G1
+([`BlockGateLean.lean`](../IxCK/Kernel/Inductives/BlockGateLean.lean)) ties the stored
+inductive, constructor and recursor record fields to the values Lean computes:
+- with no records, it refuses (`invalid`);
+- with no recursor at all, the installer declines (`notImplemented`).
+
+Lean's kernel always declares a block's recursors, so it accepts these blocks. Fixtures:
+- `records/missing` in the installer cases: `B | t | f : Nat → B`, records withheld;
+- refused by G1 when a record is forged: `records/rec_level_count` (two extra recursor level
+  parameters) and [`RecursorLevelCount.lean`](../Tests/Ix/Kernel/RecursorLevelCount.lean) (a
+  forged index count).
+
+For inputs, this means a claim's input must carry every recursor of every safe inductive block
+it reaches, including recursors that no constant names. That cost was measured on the 106
+fixture environments under `IxCC/fixtures` and `crates/ixon/tests/fixtures` (1,206 claims). With
+the recursors added, the scopes grow by:
+- 20,278 constants on 812,862 (2.49%);
+- 6.26 MB on 492.4 MB (1.27%);
+- 3.08% per environment at the median, 12.24% at most;
+- 43.4% for the largest single claim (a 132 KB scope);
+- about 17.1 KB per claim in the largest environments (1.1%), mostly the recursors of the
+  prelude inductives every scope holds.
+
+**A stored former's constructor list is read as authoritative.** Each stored inductive type
+carries Lean's `all`, `nparams` and constructor list (`IndCaps.all`, `nparams`, `ctors`).
+Positivity, gate G3 and the class pre-pass of a later block read them when that block nests
+through the type. The fields are vouched for by construction, not checked at the read:
+- the installer writes them (`blockCapsAt`);
+- the model's cover invariant (`LfpCover`,
+  [`Model/Cover.lean`](../IxCK/Kernel/Model/Cover.lean)) carries them from the empty
+  environment (`model_existsU`).
+
+The [record fixture](../Tests/Ix/Kernel/CapsTrust.lean) (run by hand, not in CI) hands the
+installer a non-positive block that nests through a container whose stored record has been
+edited. Lean rejects the block.
+- A constructor name that does not resolve, or that belongs to another type, is refused. So is
+  a wrong `nparams` or `all`, and so is the empty record.
+- An empty constructor list alone is accepted: the container is then read as having no
+  constructors.
+
+An environment must therefore be built by the installer.
+
+The reference closure that role evidence uses (`ConstantInfo.refKeys`,
+[`Roles.lean`](../IxCK/Kernel/Roles.lean)) does not follow `all` or the constructor list. Its
+users only decline on a miss.
+
+**The remaining installer declines.** On the [installer cases](../Tests/Ix/Kernel/InductiveGateInstall.lean)
+(262 fixtures and 56 further cases, run by hand), the installer declines these blocks, which
+Lean accepts:
+- *a `let` whose recursor counterpart is not compared with Lean's.* This is a `let` in a nested
+  block, in an auxiliary type, in a former outside the first former's parameter domains, in a
+  constructor's result type, or in a constructor whose field domains name a member.
+  Fixtures: `G2/uniform_let_value`, `raw_rec/let_value_domain/*`, `let_occ/head_let`,
+  `let_occ/codomain_let`, `let/nested`. These are listed in `installerDiffers`. A `let` in the
+  first former's parameter domains or in a constructor's parameter and field domains is
+  accepted (`gateLetsPlaced`).
+- *two nested occurrences that agree only up to level equivalence* (`G3/level_spelling_keys`).
+  The stored levels do not determine whether Lean identifies the two auxiliary types.
+- *two equivalent member sorts* that `Level.isEquiv` does not decide alike for `Prop` (the
+  check in `checkBlockAgree`). No fixture triggers it.
+
+On Mathlib's 6,128 inductive blocks, the installer accepted all of them, with no rejects or
+declines. This was measured at commit `cda414c1`, before the auxiliary-K check and the current
+rule check, and has not been re-measured since.
+
+The host's budgets also decline what Lean accepts:
+- upstream's `omega_kloop`: `fuel exhausted: whnfCore loop`;
+- `strict_succ_counter`: `fuel exhausted: defeq loop`.
+
+Both are in the conformance table.
+
+**Lean's type-annotation wrappers in stored recursors.** Lean's recursor construction removes
+`optParam`, `outParam`, `semiOutParam` and `autoParam`. It removes them repeatedly from the
+head of the domain of each parameter, index, constructor field and inductive-hypothesis binder,
+in the recursor's type and in every rule (`consume_type_annotations`,
+`src/kernel/inductive.cpp:222-227`). The host's generated recursors keep the wrappers. At those
+positions, [`leanRecEq`](../IxCK/Kernel/Inductives/LeanRecEq.lean) lets the stored recursor
+consume them. It requires each position to be decided the same way in the type and in every
+rule, and it does this at member and auxiliary recursors alike.
+
+- *Source mode* recognizes a wrapper by name and requires Lean's full consumption, so it
+  accepts exactly Lean's recursor.
+- *The address modes* recognize a wrapper by one of three pinned content addresses (`outParam`
+  and `semiOutParam` share one). They accept each layer kept or consumed. This is wider than
+  Lean: content addressing cannot tell a wrapper from a constant with the same content.
+  `Lean.Order.FlatOrder` has `optParam`'s address, Lean keeps it, and the address modes accept
+  it kept and consumed. Either recursor has the same type up to δ-unfolding of the identity.
+- A consumption is decided only at a key stored as the identity of its arity. Otherwise the
+  installer declines.
+
+Fixtures, in the installer cases and the [unit cases](../Tests/Ix/Kernel/LeanRecEq.lean):
+- refused, as Lean refuses them: `wrap/below_head`, `wrap/user_identity_consumed`,
+  `wrap/rule_mismatch`, `wrap/kept_where_consumed`, `wrap/aux_kept_where_consumed`,
+  `wrap/aux_below_head`, `wrap/nested_aux_control`;
+- accepted, as Lean accepts them: `wrap/param_out`, `wrap/param_semiout`, `wrap/index_opt`,
+  `wrap/field_opt`, `wrap/field_auto`, `wrap/reflexive_binder`, `wrap/nested_layers`,
+  `wrap/mutual_params`, `wrap/flatorder_kept`, `wrap/nested_aux`, `wrap/aux_auto_nested`,
+  `wrap/ih_whnf`;
+- declined, where Lean rejects: `wrap/aux_major_level_respelled`.
+
+**Proof irrelevance: IxVM-C's checker accepts what Lean and the host refuse.** When both sides
+are proofs, the host ends a comparison with the comparison of their propositions
+(`propIrrelCommit`, [`Core.lean`](../IxCK/Kernel/Core.lean)), as Lean does
+(`is_def_eq_proof_irrel`, `type_checker.cpp:932-939, 1202`). The first-order checker that
+IxVM-C's verifier runs ([`CoreFinal.lean`](../IxCK/Kernel/Checker/CoreFinal.lean)) goes on to
+argument congruence after a failed test. On `irrelCommit` in the
+[installer-divergence fixture](../Tests/Ix/Kernel/InstallerDivergence.lean) (upstream's
+`irrel_commit`), Lean and the host refuse and that checker accepts. The circuit itself was not
+run on it. The accept is sound under `DefEq.proofIrrel` and is not in Lean's theory. The entry
+case `proof-irrelevance-commit` ([entry cases](../Tests/Ix/Kernel/EntryCases.lean), in CI)
+pins the host's refusal.
+
+One difference remains in the host. Lean applies the test whenever the left side is a proof,
+while the host needs both sides to be proofs. A proof compared with a non-proof goes on to the
+later checks, which never equate them, so no fixture separates the two.
+
+**The single installer route costs more in the circuit.** On 855 inductive blocks of `Init` and
+`Std`, the first-order checker's kernel-call rows (one per distinct call of a counted
+function) are:
+- 339,226 with per-shape installer routes;
+- 441,572 with the single route in this tree (1.30×);
+- 390,377 with a rule check that opens every λ of each rule, which is not in this tree (1.15×).
+
+The sizes of term walks are not included.
+
+**Composing shards rests on an unproved hypothesis (open, in progress).** A shard checks its own
+constants and assumes constants that other shards own and install. The theorems that compose
+shards take as a hypothesis that every constant a shard assumes is coherent with the constant
+the owning shard installed: equal once theorem values and vacuous guards are erased
+(`CoherentAssumed`, [`PartitionCoherence.lean`](../IxCK/Kernel/Model/PartitionCoherence.lean)).
+No theorem proves it, and nothing checks it at run time.
+
+The circuit's builder for assumed inductive blocks does not produce the installer's records:
+- the capability records of mutual members;
+- projection tables;
+- recursor rule bits;
+- stored sorts.
+
+Until this is closed, composition across shards is certified only under that hypothesis. The
+builder's K bit on a nested block's auxiliary recursor is being tested at circuit level; it has
+been read, not run.
+
+**Pinned data that predates these changes and must be regenerated.**
+- The [conformance table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv). It predates the
+  host's proof-irrelevance rule and the single installer route. Its `irrel_commit` row still
+  records an accept.
+- The same table's `block_no_rec` message ("no install route … no model"), which names
+  routes that no longer exist.
 
 **IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
