@@ -58,6 +58,23 @@ theorem basisStepExt {env : Env md} (mp : EnvModelM V μ env)
   | falseK => exact declBasisPB_falseK mp hchain
   | quotK => exact declBasisPB_quotK mp (hEq rfl) hchain
 
+/-- **A pinned basis block extends the model and carries coverage**
+(`declBasisPL_*`): `basisStepExt`'s extension, on a carrier that keeps the
+input's lfp records and records the block's own clause. -/
+theorem basisStepCover {env : Env md} (mp : EnvModelL V μ env)
+    {kind : Ix.Kernel.BasisKind} {env₂ : Env md}
+    (h : DeclBasisRun env kind env₂) :
+    ∃ mp₂ : EnvModelL V μ env₂, ModelExt mp.toEnvModelM mp₂.toEnvModelM ∧
+      (LfpCover mp [] → LfpCover mp₂ []) := by
+  obtain ⟨hEq, hchain⟩ := h
+  cases kind with
+  | eqK => exact declBasisPL_eqK mp hchain
+  | natK => exact declBasisPL_natK mp hchain
+  | punitK => exact declBasisPL_punitK mp hchain
+  | emptyK => exact declBasisPL_emptyK mp hchain
+  | falseK => exact declBasisPL_falseK mp hchain
+  | quotK => exact declBasisPL_quotK mp (hEq rfl) hchain
+
 /-- **The per-declaration step over a package, by dispatch**: the η half and a
 model extension. -/
 theorem declStep_preservesJ {J : Judgements md}

@@ -224,11 +224,4 @@ theorem spineFit_prefix_next {Fs : List AnnotTerm} {ρ : Nat → V} {as : List V
     rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi]
     exact h2.1
 
-/-! ## Application values -/
-
-theorem interp_mkAppN_foldl (ρ : Nat → V) (as : List AnnotTerm) (f : AnnotTerm) :
-    interp V ρ (AnnotTerm.mkAppN f as)
-      = (as.map (interp V ρ)).foldl SetTheory.app (interp V ρ f) := by
-  rw [interp_mkAppN, List.foldl_map]
-
 end Ix.Kernel.Model

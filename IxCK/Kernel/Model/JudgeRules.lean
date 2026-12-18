@@ -70,6 +70,7 @@ variable {μ : CheckMode}
   sort env d t u := Red env d t (.sort u)
   isZero u := ∀ φ : LevelParam → Nat, Level.eval φ u = 0
   thmValue _ v' := v'
+  whnf env d e w := Red env d e w
 
 /-- A theorem is stored with its annotated value. -/
 theorem rulesJ_thmValue : ∀ v v' : Expr md, (rulesJ (md := md)).thmValue v v' = v' :=

@@ -1,7 +1,9 @@
 module
 
 public import IxCK.Kernel.SetTheory.Derive.LfpFam
+public import IxCK.Kernel.SetModel.GraphRec
 import IxCK.Kernel.SetTheory.Derive.Pt
+
 @[expose] public section
 
 /-!
@@ -198,16 +200,6 @@ theorem recGraph_singleton_of_preds (hB : ∀ i, i ∈ˢ I → B i ∈ˢ (univ �
     fun v v' hv hv' => by rw [key v hv, key v' hv']⟩
   rw [app_recGraph_eq hB hpred hi]
   exact mem_recGraphFibre.mpr ⟨hst _ hg, _, hg, rfl⟩
-
-/-- The graph's selector: the fibre's element (the point off the graph). -/
-noncomputable def recSel (G : V) (i : V) : V :=
-  open Classical in
-  if h : ∃ v, v ∈ˢ app G i then Classical.choose h else pt
-
-theorem recSel_mem {G i : V} (h : ∃ v, v ∈ˢ app G i) : recSel G i ∈ˢ app G i := by
-  unfold recSel
-  rw [dif_pos h]
-  exact Classical.choose_spec h
 
 /-- **The recursion equation** at an index whose fibre and whose
 predecessors' fibres are singletons: the selector's value is the step

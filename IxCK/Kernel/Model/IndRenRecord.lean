@@ -48,6 +48,7 @@ def renameJ (f : Key md → Key md) (J : Judgements md) : Judgements md where
   sort := J.sort
   isZero := J.isZero
   thmValue := J.thmValue
+  whnf := J.whnf
 
 /-- **The shape package**: `J`'s typing of a subject or of its renaming, and every conversion.
 The records' stored-data facts are read over it. -/
@@ -58,6 +59,7 @@ def shapeJ (f : Key md → Key md) (J : Judgements md) : Judgements md where
   sort := J.sort
   isZero := J.isZero
   thmValue := J.thmValue
+  whnf := J.whnf
 
 /-! ## The record -/
 

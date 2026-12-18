@@ -257,7 +257,8 @@ private def qIndCaps (mdE : Lean.Expr) (c : Ix.Kernel.IndCaps .anon) : Lean.Expr
   mkAppN (mkConst ``Ix.Kernel.IndCaps.mk)
     #[mdE, qBool c.eta, qOptionKey mdE c.etaCtor, mkRawNatLit c.etaParams,
       mkRawNatLit c.etaFields, qBool c.unitlike, mkRawNatLit c.unitParams,
-      qBool c.ruleK, qPropWhen c.sortZ]
+      qBool c.ruleK, qPropWhen c.sortZ, qList (keyTy mdE) (c.all.map (qKey mdE)),
+      mkRawNatLit c.nparams, qList (keyTy mdE) (c.ctors.map (qKey mdE))]
 
 private def qReducibilityHint : Ix.Kernel.ReducibilityHint → Lean.Expr
   | .«opaque» => mkConst ``Ix.Kernel.ReducibilityHint.«opaque»

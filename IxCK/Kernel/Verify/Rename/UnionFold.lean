@@ -218,7 +218,9 @@ theorem ConstantInfo.Good.mono {P Q : KeyScope md} (h : P.Le Q) :
     exact ⟨ConstantVal.Good.mono h hc.1, Expr.Good.mono h.1 h.2 hc.2⟩
   | .indInfo _ _, hc => by
     simp only [ConstantInfo.Good] at hc ⊢
-    exact ⟨ConstantVal.Good.mono h hc.1, fun k hk => Key.Good.mono h.1 h.2 (hc.2 k hk)⟩
+    exact ⟨ConstantVal.Good.mono h hc.1, ⟨fun k hk => Key.Good.mono h.1 h.2 (hc.2.1 k hk),
+      fun k hk => Key.Good.mono h.1 h.2 (hc.2.2.1 k hk),
+      fun k hk => Key.Good.mono h.1 h.2 (hc.2.2.2 k hk)⟩⟩
   | .ctorInfo _ _ _, hc => by
     simp only [ConstantInfo.Good] at hc ⊢; exact ConstantVal.Good.mono h hc
   | .recInfo _ _ _ _, hc => by

@@ -150,7 +150,7 @@ theorem checkModeled_sim (mode : CheckMode) (hops : OpsSim P f L ops ops') {env 
     · simp only [blockNames_map]
       have hstep := fun (a : Env md) (a' : Env md') (b : ConstantInfo md) (ha : EnvRelG P f L a a')
         (hb' : b.Good P) => checkIndMember_sim (ops := ops) (ops' := ops') (caps := {}) hops hbn
-          (by intro k hk; cases hk) ha hb'
+          ⟨fun _ hk => (nomatch hk), fun _ hk => (nomatch hk), fun _ hk => (nomatch hk)⟩ ha hb'
       have hfold := SimR.foldlM_map hstep _ hN hE
       refine SimR.bind hfold (fun env₂ env₂' hE₂ => ?_)
       exact checkIndRecs_sim mode hops hbn hE₂ hR

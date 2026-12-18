@@ -309,7 +309,7 @@ theorem holds_substPWListFO (φ : LevelParam → Nat) (ks : List LevelParam) (vs
 
 @[simp] theorem indCapsEqFO_eq (a b : IndCaps md) : indCapsEqFO a b = (a == b) := by
   cases a; cases b
-  simp only [indCapsEqFO, boolEqFO_eq, optKeyEqFO_eq, pwEqFO_eq]
+  simp only [indCapsEqFO, boolEqFO_eq, optKeyEqFO_eq, pwEqFO_eq, keyListEqFO_eq]
   rw [Bool.eq_iff_iff]
   simp only [Bool.and_eq_true, natBeq_eq_true, beq_iff_eq, IndCaps.mk.injEq, and_assoc]
 

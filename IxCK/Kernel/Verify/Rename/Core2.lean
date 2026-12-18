@@ -125,7 +125,7 @@ theorem structEtaCertWith_sim (mode : CheckMode) (hE : EnvRelG P f L env env')
                 reservedBasisNames_contains_map, towerSlotsAll_ren hE hgw,
                 recSlotsAll_ren hE hgw]
               refine SimE.ite ?_ (fun _ => ?_) (fun _ => SimV.pureT false)
-              · rw [Option.map_keyMap_eq_some_iff hE.inj hgT.2 hga]
+              · rw [Option.map_keyMap_eq_some_iff hE.inj hgT.2.1 hga]
               refine SimE.bind (SimE.liftFueled _ _) (fun okL _ => ?_)
               refine SimE.ite Iff.rfl (fun _ => ?_) (fun _ => SimV.pureT false)
               refine SimE.bind (iotaCerts_sim' hr d false

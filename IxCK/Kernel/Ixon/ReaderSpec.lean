@@ -23,6 +23,11 @@ declarations the fold checks are the ones the records describe.
   theorem the reading of its value, or that value's projection rewrite
   (`projRewrite`, upstream con-leche's `ExportC.projRewriteD`) where it applies
   (`SingletonRead`).
+* `readInductive_eq`, `storedRecordsList_spec`, `storedBlockRecords_spec`,
+  `ctorRecordsRead_spec`, `storedRecursorAt_spec`: an inductive block's stored
+  records (what the installer's record check compares with Lean's values) are
+  its decoded records' fields, in the declaration's order, keyed by its first
+  member, or none at all; they do not change what the block declares.
 * `Ctx.keyAt_eq_ok`, `Ctx.memberKey_of_role`, `Ctx.memberKey_of_unbound`: the
   key a reference and a member are read under: its role's where the table
   binds it, otherwise the input key of the address it is keyed by.
@@ -102,6 +107,179 @@ private theorem bind_ok_pure {ε α β : Type _} {x : Except ε α} {g : α → 
   cases x with
   | error e => simp [bind, Except.bind] at h
   | ok a => exact ⟨a, rfl, by simpa [bind, Except.bind, pure, Except.pure] using h⟩
+
+/-! ## The block's stored records
+
+What the record check compares with Lean's values comes from the decoded
+records, not from the lowered declaration: `readInductive` is the lowering
+(`readInductiveDecls`) with `storedRecordsList` beside it, and those are,
+field by field, the block's decoded `Inductive`, `Constructor` and `Recursor`
+records, in the declaration's order, keyed by its first member. A block whose
+records do not all read has none (never part of them), and the record check
+rejects it. -/
+
+private theorem except_bind_ok {ε α β : Type _} {x : Except ε α} {f : α → Except ε β} {v : β}
+    (h : (x >>= f) = .ok v) : ∃ a, x = .ok a ∧ f a = .ok v := by
+  cases x with
+  | error e => simp [bind, Except.bind] at h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem except_mapM_ok {ε α β : Type _} {f : α → Except ε β} :
+    ∀ {l : List α} {out : List β}, l.mapM f = .ok out →
+      out.length = l.length ∧ ∀ (j : Nat) (a : α), l[j]? = some a → ∃ b, f a = .ok b ∧ out[j]? = some b
+  | [], out, h => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+    subst h; exact ⟨rfl, fun j a hj => by simp at hj⟩
+  | a :: l, out, h => by
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, hb, h⟩ := except_bind_ok h
+    obtain ⟨bs, hbs, h⟩ := except_bind_ok h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    obtain ⟨hlen, hall⟩ := except_mapM_ok hbs
+    refine ⟨by simp [hlen], fun j x hj => ?_⟩
+    cases j with
+    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hj; subst hj; exact ⟨b, hb, rfl⟩
+    | succ j => simpa using hall j x (by simpa using hj)
+
+/-- **An inductive block's read** is its declarations' read, with its stored
+records beside them: whether it reads, and what it declares, are
+`readInductiveDecls`'. -/
+theorem readInductive_eq (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) :
+    readInductive cx st owner c ms = (readInductiveDecls cx st owner c ms).map
+      fun r => { r with records := storedRecordsList cx owner c ms } := by
+  unfold readInductive
+  cases readInductiveDecls cx st owner c ms <;> rfl
+
+/-- `readInductiveBare`, the same. -/
+theorem readInductiveBare_eq (cx : Ctx md) (owner : Address) (c : Ixon.Constant)
+    (ms : Array Ixon.MutConst) :
+    readInductiveBare cx owner c ms = (readInductiveBareDecls cx owner c ms).map
+      fun r => { r with records := storedRecordsList cx owner c ms } := by
+  unfold readInductiveBare
+  cases readInductiveBareDecls cx owner c ms <;> rfl
+
+/-- A successful `readInductive` is a successful `readInductiveDecls` with the records set. -/
+theorem readInductive_ok {cx : Ctx md} {st : State md} {owner : Address} {c : Ixon.Constant}
+    {ms : Array Ixon.MutConst} {r : Read md} (h : readInductive cx st owner c ms = .ok r) :
+    ∃ r0, readInductiveDecls cx st owner c ms = .ok r0 ∧
+      r = { r0 with records := storedRecordsList cx owner c ms } := by
+  rw [readInductive_eq] at h
+  cases h0 : readInductiveDecls cx st owner c ms with
+  | error e => rw [h0] at h; exact nomatch h
+  | ok r0 =>
+    rw [h0] at h
+    cases h
+    exact ⟨r0, rfl, rfl⟩
+
+/-- `readInductiveBare`, the same. -/
+theorem readInductiveBare_ok {cx : Ctx md} {owner : Address} {c : Ixon.Constant}
+    {ms : Array Ixon.MutConst} {r : Read md} (h : readInductiveBare cx owner c ms = .ok r) :
+    ∃ r0, readInductiveBareDecls cx owner c ms = .ok r0 ∧
+      r = { r0 with records := storedRecordsList cx owner c ms } := by
+  rw [readInductiveBare_eq] at h
+  cases h0 : readInductiveBareDecls cx owner c ms with
+  | error e => rw [h0] at h; exact nomatch h
+  | ok r0 =>
+    rw [h0] at h
+    cases h
+    exact ⟨r0, rfl, rfl⟩
+
+/-- A block's records, where it has any, are `storedBlockRecords`'. -/
+theorem storedRecordsList_spec {cx : Ctx md} {owner : Address} {c : Ixon.Constant}
+    {ms : Array Ixon.MutConst} {kb : CName md × Ix.Kernel.BlockRecords md}
+    (h : kb ∈ storedRecordsList cx owner c ms) : storedBlockRecords cx owner c ms = .ok kb := by
+  unfold storedRecordsList at h
+  split at h
+  · rename_i kb' hkb
+    simp only [List.mem_singleton] at h
+    exact h ▸ hkb
+  · simp at h
+
+/-- **The stored records are the decoded records' fields**: the key is the
+first member's; the inductive records are the decoded `Inductive` records'
+fields in motive order; each member's constructor records are read from its
+decoded `Inductive` record's constructors (`ctorRecordsRead_spec`); the
+recursor records are the fields of the decoded `Recursor` records at the
+family's references (`storedRecursorAt_spec`), in the family's order. -/
+theorem storedBlockRecords_spec {cx : Ctx md} {owner : Address} {c : Ixon.Constant}
+    {ms : Array Ixon.MutConst} {k : CName md} {b : Ix.Kernel.BlockRecords md}
+    (h : storedBlockRecords cx owner c ms = .ok (k, b)) :
+    ∃ (shape : BlockShape) (i0 : Nat) (ind0 : Ixon.Inductive) (rrs : List Ixon.Recursor),
+      blockShapeOf cx.index owner ms = some shape ∧
+      (storedIndcs shape ms).head? = some (i0, ind0) ∧
+      (storedIndcs shape ms).length = shape.order.size ∧
+      cx.memberKey (.member owner i0) = .ok k ∧
+      b.inds = (storedIndcs shape ms).map (indRecordOf ·.2) ∧
+      (storedIndcs shape ms).mapM (fun x => ctorRecordsRead (storedReader cx owner c ms) x.2)
+        = .ok b.ctors ∧
+      shape.recs.toList.mapM (storedRecursorAt cx) = .ok rrs ∧
+      b.recs = rrs.map recRecordOf := by
+  unfold storedBlockRecords at h
+  cases hshape : blockShapeOf cx.index owner ms with
+  | none => rw [hshape] at h; simp [declined, throw, throwThe, MonadExceptOf.throw] at h
+  | some shape =>
+  rw [hshape] at h
+  dsimp only at h
+  generalize hI : storedIndcs shape ms = indcs at h
+  cases hhead : indcs.head? with
+  | none => rw [hhead] at h; simp [malformed, throw, throwThe, MonadExceptOf.throw] at h
+  | some p =>
+  obtain ⟨i0, ind0⟩ := p
+  rw [hhead] at h
+  dsimp only at h
+  by_cases hlen : (indcs.length != shape.order.size) = true
+  · rw [if_pos hlen] at h
+    simp [malformed, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  rw [if_neg hlen] at h
+  obtain ⟨key, hkey, h⟩ := except_bind_ok h
+  obtain ⟨ctors, hctors, h⟩ := except_bind_ok h
+  obtain ⟨rrs, hrrs, h⟩ := bind_ok_pure h
+  simp only [Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  subst hI
+  refine ⟨shape, i0, ind0, rrs, rfl, hhead, ?_, hkey, rfl, hctors, hrrs, rfl⟩
+  simpa using hlen
+
+/-- **One member's constructor records**: one per decoded constructor, in
+order, each with that constructor's flag and counts and its type read by `mr`. -/
+theorem ctorRecordsRead_spec {mr : MemberReader md} {ind : Ixon.Inductive}
+    {cs : List (Ix.Kernel.Inductives.Gate.CtorRecord md)}
+    (h : ctorRecordsRead mr ind = .ok cs) :
+    cs.length = ind.ctors.size ∧
+      ∀ (j : Nat) (ctor : Ixon.Constructor), ind.ctors.toList[j]? = some ctor →
+        ∃ type, mr.read ctor.typ = .ok type ∧ cs[j]? = some (ctorRecordOf ctor type) := by
+  unfold ctorRecordsRead at h
+  obtain ⟨hlen, hall⟩ := except_mapM_ok h
+  refine ⟨by simpa using hlen, fun j ctor hj => ?_⟩
+  obtain ⟨cr, hcr, hj'⟩ := hall j ctor hj
+  obtain ⟨type, htype, hcr⟩ := bind_ok_pure hcr
+  exact ⟨type, htype, hcr ▸ hj'⟩
+
+/-- **A recursor record** is the one decoded at its reference, found as
+`readRecursor` finds the recursor it reads. -/
+theorem storedRecursorAt_spec {cx : Ctx md} {ref : ConstRef Address} {r : Ixon.Recursor}
+    (h : storedRecursorAt cx ref = .ok r) :
+    ∃ rOwner j rc j', ref = .member rOwner j ∧ cx.store rOwner = some rc ∧
+      (recursorMembers rc).find? (·.1 == j) = some (j', r) := by
+  cases ref with
+  | ctor b i c =>
+    simp only [storedRecursorAt, malformed] at h
+    exact nomatch h
+  | member rOwner j =>
+    simp only [storedRecursorAt] at h
+    cases hrc : cx.store rOwner with
+    | none => simp [hrc, malformed, throw, throwThe, MonadExceptOf.throw] at h
+    | some rc =>
+      simp only [hrc] at h
+      cases hf : (recursorMembers rc).find? (·.1 == j) with
+      | none => simp [hf, malformed, throw, throwThe, MonadExceptOf.throw] at h
+      | some p =>
+        obtain ⟨j', r'⟩ := p
+        simp only [hf, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        exact ⟨rOwner, j, rc, j', rfl, hrc, hf⟩
 
 /-! ## Same-record twin payloads -/
 
