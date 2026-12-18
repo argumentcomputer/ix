@@ -100,6 +100,9 @@ structure BlockFormerFacts {env : (Env md)} (mp : EnvModelM V μ env) (q : Block
       cvTa.type.stripPis (q.nP + q.nIdxs.getD m 0) = some (bs, .sort (sOf m))
   /-- and that sort's VALUE is the block's (official's `Level.isEquiv`) -/
   sEval : ∀ (m : Nat) (ψ : LevelParam → Nat), (sOf m).eval ψ = q.resSort.eval ψ
+  /-- and it has the block's zero test (official's agreement, executed) -/
+  sZero : ∀ m : Nat,
+    (Level.isEquiv (sOf m) .zero == some true) = (Level.isEquiv q.resSort .zero == some true)
   /-- and that sort is the one the record keeps for the member -/
   sMem : ∀ m, m < q.k → q.memberSorts.getD m .zero = sOf m
   /-- one recorded sort per member -/
@@ -186,6 +189,22 @@ theorem blockFormerFacts_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
         simp only [List.getElem?_cons_succ] at hm
         obtain ⟨hiso, -⟩ := Ix.Kernel.checkBlockAgree_inv hagree r (List.mem_of_getElem? hm)
         exact Level.isEquiv_sound (beq_iff_eq.mp hiso) ψ
+  have hsZero : ∀ m : Nat, (Level.isEquiv (sOf m) .zero == some true)
+      = (Level.isEquiv (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).resSort .zero
+          == some true) := by
+    intro m
+    show _ = (Level.isEquiv s0 .zero == some true)
+    cases hm : cvsAll[m]? with
+    | none => rw [hsOfNone m hm]
+    | some r =>
+      rw [hsOfAt m r hm]
+      rcases m with _ | j
+      · rw [hcvsAll] at hm
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hm
+        rw [← hm]
+      · rw [hcvsAll] at hm
+        simp only [List.getElem?_cons_succ] at hm
+        exact Ix.Kernel.checkBlockAgree_zero hagree r (List.mem_of_getElem? hm)
   -- the members' names and index counts, read off the record
   have hnIdxAt : ∀ (m : Nat) (ms : MemberShape md),
       (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members[m]? = some ms →
@@ -284,7 +303,7 @@ theorem blockFormerFacts_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).k := by
     show (s0 :: cvs.map (·.2)).length = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members.length
     rw [hmembers]; simp only [List.length_cons, List.length_map]; rw [hlenCvs]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hsEval, hsMem, hlenS, hfd,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hsEval, hsZero, hsMem, hlenS, hfd,
     fun m hm => (Classical.choose_spec (hfdEx m)).2 hm, ?_⟩
   · -- one former per member
     show cvTas.length = (p₀.toBlockShape.withSorts s0 (s0 :: cvs.map (·.2))).members.length
