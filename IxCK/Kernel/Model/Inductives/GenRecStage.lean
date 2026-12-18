@@ -18,6 +18,7 @@ import IxCK.Kernel.Verify.CheckerF
 import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Verify.Level
 import IxCK.Kernel.Verify.InferProjSlots
+import IxCK.Kernel.Verify.Inductives.GenRuleOpen
 public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
@@ -535,6 +536,24 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
     intro Y B
     have := Ix.Kernel.SameDoms.closeTelescope_append (R.pre) Y Y 0 B B
     exact this
+  -- the rule-less recursors' environment extends the constructors'
+  have hext : Ix.Kernel.EnvExt envC
+      (consBlockRecsBare p.toBlockShape 0 ((tgtRs out).map fun r => (r.1, r.2.2.1)) envC) := by
+    refine Ix.Kernel.envExt_consBlockRecsBare _ 0 _ (Ix.Kernel.EnvExt.refl envC) ?_
+    intro q hq
+    obtain ⟨j, hj⟩ := List.getElem?_of_mem hq
+    rw [List.getElem?_map] at hj
+    have hjl : j < p.recs.length := by
+      cases htj : (tgtRs out)[j]? with
+      | none => rw [htj] at hj; exact nomatch hj
+      | some _ => have := (List.getElem?_eq_some_iff.mp htj).1; omega
+    obtain ⟨rc, c, cvG, rhss, -, -, -, ⟨T⟩, -, -, -, ht⟩ := hat j hjl
+    rw [ht] at hj
+    simp only [Option.map_some, Option.some.injEq] at hj
+    subst hj
+    obtain ⟨hf, -, hsh, -, -, -, -, -, -, -, -, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
+    rw [hcvEq]
+    exact ⟨hf, hsh⟩
   refine ⟨{
     cvRus := genCvRus R.cvGs R.rd.recCls R.Ms elimL,
     pins := Ix.Kernel.targetRecPins_inv R.pins,
@@ -611,7 +630,7 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
     rw [ht] at hr
     obtain rfl := Option.some.inj hr
     simp only at hrhs
-    obtain ⟨-, -, ⟨E⟩⟩ := genRecTy_run hμ R hg hrc hc T
+    obtain ⟨-, hY, ⟨E⟩⟩ := genRecTy_run hμ R hg hrc hc T
     obtain ⟨hl, hall⟩ := Ix.Kernel.classRulesOk_run hrl
     have hiX : i < (R.ctors.getD cc []).length := by
       rw [← hl]; exact (List.getElem?_eq_some_iff.mp hrhs).1
@@ -620,14 +639,33 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
     have hout := Q.hout
     subst hout
     have hres := Q.hres
-    obtain ⟨tyR, htyR⟩ : ∃ t, (fueledOps μ F).inferType
-        (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)).env 0 rhs' = .ok t :=
-      ⟨_, Q.htyR⟩
+    -- the rule's prefix domains are the generated type's, derived at the rule-less recursors
+    obtain ⟨-, -, -, -, -, -, -, -, stype, -, hinfG, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
+    have htype : cvG.type = T.gty := by
+      have := congrArg ConstantVal.type hcvEq
+      simpa using this
+    obtain ⟨Y, B, hYB⟩ := hY
+    obtain ⟨Z, b, hZb⟩ := Ix.Kernel.classGenRule_prefix hgen
+    have hpl : R.pre.length = p.nP + R.rd.slots.length :=
+      (Ix.Kernel.ClassGen.prefixBinders_scoped hg hg.pre).1
+    have hdoms : Ix.Kernel.LamPiDoms (R.g.nP + R.g.slots.length) rhs' cvG.type := by
+      rw [hZb, hYB]
+      have h := Ix.Kernel.LamPiDoms.close_append R.pre Z Y 0 b B
+      rw [hpl] at h
+      exact h
+    have hP : Ix.Kernel.Rules.Infer
+        (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)).env .full 0 cvG.type
+          stype := by
+      rw [hfeR, Ix.Kernel.mkFEnv_env, htype]
+      exact Ix.Kernel.Rules.Infer.weaken hext (Ix.Kernel.infer_of_fueled hμ hinfG)
+    obtain ⟨tyR, htyR⟩ := Ix.Kernel.ClassRuleRun.infer_closed
+      (fun _ _ _ _ h => Ix.Kernel.infer_of_fueled hμ h)
+      (fun _ _ _ _ h => Ix.Kernel.sort_of_fueled hμ h) Q hdoms hP (Nat.le_add_right _ _)
     rw [hfeR] at hres
     simp only [StructWalkers.plain, Ix.Kernel.constsResolveF_eq] at hres
-    rw [hfeR, Ix.Kernel.mkFEnv_env, Ix.Kernel.fueledOps_inferType] at htyR
+    rw [hfeR, Ix.Kernel.mkFEnv_env] at htyR
     exact ⟨rc, hrc, ⟨Q.hbv, Q.hfv, by rw [← E.lps_eq]; exact Q.hlp, hres, ⟨_, htyR⟩,
-      fun _ _ hslot => inferTypeCore_noProjAt htyR Q.hfv hslot⟩⟩
+      fun _ _ hslot => Ix.Kernel.Rules.Infer.noProjAt htyR Q.hfv hslot⟩⟩
 
 end Stage
 

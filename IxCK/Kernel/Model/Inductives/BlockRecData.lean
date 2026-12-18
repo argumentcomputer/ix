@@ -1783,15 +1783,15 @@ theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (hB fun r hr => (hL r hr).2.2.2.2) (hB fun r hr => hrd r hr)).imp fun _ h => h.1
 
 /-- **A checked right-hand side READS, and its reading is graded.**
-The accepted-reads recipe (`constChecked_reads`) at the stage's
-OWN inference run — the rule check's `inferType` on the stored
-rule at the rule-less recursor environment.  The subject is not a
-type, so the grading is the INFER claim's first component rather than
-the sort's. -/
-theorem blockRuleRhs_reads {envR : (Env md)} (hμ : μ.verifiedChecks = true)
-    (mpR : EnvModelM V μ envR) {F : Nat} {out tyR : (Expr md)}
+The accepted-reads recipe at the stage's OWN typing of the stored rule
+at the rule-less recursor environment, a full-grade derivation (the
+rule record's `htyR`), read through the derivation package's soundness
+(`judgeSound_rulesJ_of`).  The subject is not a type, so the grading is
+the INFER claim's first component rather than the sort's. -/
+theorem blockRuleRhs_reads {envR : (Env md)}
+    (mpR : EnvModelM V μ envR) {out tyR : (Expr md)}
     (hfv : out.hasFvar = false) (hb : out.looseBVarsBounded 0 = true)
-    (hinf : Ix.Kernel.inferTypeCore μ envR F 0 out = .ok tyR) (ψ : LevelParam → Nat) :
+    (hinf : Ix.Kernel.Rules.Infer envR .full 0 out tyR) (ψ : LevelParam → Nat) :
     ∃ Ra : AnnotTerm, denoteMeta mpR.base2.acval envR ψ 0 out = some Ra ∧
       ∀ ρ : Nat → V, WellDenotedV V ρ Ra := by
   have hw : Expr.WScoped 0 out := Expr.WScoped.of_not_hasFvar hfv
@@ -1799,11 +1799,10 @@ theorem blockRuleRhs_reads {envR : (Env md)} (hμ : μ.verifiedChecks = true)
   have hL : Expr.LeavesBounded out := fun l hl => by
     rw [hnl] at hl
     exact absurd hl (List.not_mem_nil)
-  obtain ⟨Ra, hRa⟩ := acceptedReads_of mpR.base2 ψ hinf hw hb hL
-  obtain ⟨-, -, -, ihi⟩ := checkSoundAt (V := V) (φ := ψ) hμ (fun ψ' => Rules.RulesInputs.ofSem mpR ψ') F
-  obtain ⟨tya, htya⟩ := inferReads_of (φ := ψ) hμ (fun ψ' => Rules.RulesInputs.ofSem mpR ψ') hinf hw hb hL
-    (CtxOk.nil hnl) hRa
-  obtain ⟨hok, -, -⟩ := ihi hinf hw hb hL (CtxOk.nil hnl) hRa htya
+  have hJ := judgeSound_rulesJ_of mpR
+  obtain ⟨Ra, hRa⟩ := hJ.accepted ψ hinf hw hb hL
+  obtain ⟨tya, htya⟩ := hJ.reads ψ hinf hw hb hL (CtxOk.nil hnl) hRa
+  obtain ⟨hok, -, -⟩ := hJ.infer ψ hinf hw hb hL (CtxOk.nil hnl) hRa htya
   exact ⟨Ra, hRa, fun ρ => hok ρ (Ix.Kernel.Semantics.Sat_nil V ρ)⟩
 
 /-- **The rule's reading, named.**  `blockRuleRhsOk_of` takes the
@@ -1862,7 +1861,7 @@ theorem blockRuleRhs_read_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       denoteMeta m₃.acval (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC) ψ 0 rhsA
           = some Ra ∧ ∀ ρ : Nat → V, WellDenotedV V ρ Ra := by
     intro ψ
-    obtain ⟨Ra, hRa, hok⟩ := blockRuleRhs_reads hμ mpR hfv hb hinf ψ
+    obtain ⟨Ra, hRa, hok⟩ := blockRuleRhs_reads mpR hfv hb hinf ψ
     rw [hacR, ← hac] at hRa
     exact ⟨Ra, by rw [← hcross]; exact hRa, hok⟩
   refine ⟨fun φ us => ?_, fun ψ ρ => ?_⟩

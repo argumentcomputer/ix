@@ -87,6 +87,18 @@ def closeLams : List ((Expr md) × BinderMeta) → Nat → (Expr md) → (Expr m
   | [], _, body => body
   | (dom, bm) :: bs, i, body => .lam dom ((closeLams bs (i + 1) body).abstract1 i 0) bm
 
+/-- Open `n` leading `λ`s at the variables `i, i+1, …` (`openPisAtFvars`'s
+twin): each variable annotated with its domain instantiated at the earlier
+ones; the variables and the opened body. -/
+def openLamsAtFvars : Nat → (Expr md) → Nat → Option (List (Expr md) × (Expr md))
+  | 0, e, _ => some ([], e)
+  | n + 1, .lam dom body _, i =>
+    let fv : (Expr md) := .fvar i dom
+    match openLamsAtFvars n (body.instantiate1 fv) (i + 1) with
+    | some (fvs, e) => some (fv :: fvs, e)
+    | none => none
+  | _ + 1, _, _ => none
+
 /-- What generation reads: the block, the classes, the layout, the
 constructors, the elimination level. -/
 structure ClassGen (md : Mode) where
@@ -419,15 +431,39 @@ def classRecTysOk (ops : CheckerOps md m) (fe : (FEnv md)) (g : (ClassGen md)) (
   | [], [], [] => pure []
   | _, _, _ => throw (.internal "generated recursor: recursor list")
 
+/-- **The innermost prefix λ's datum**, validated as the core validates a
+λ's (`Core.lean`): when the opened body `rest` is itself a λ, the datum is
+the body's (lam-cod-chain); otherwise it is the zero-ness of the sort of
+the body's type `ty` (lam-cod-leaf).  Nothing to check with no prefix. -/
+def classRuleDatumOk (ops : CheckerOps md m) (env : (Env md)) (pw : PropWhen) (rP : Nat)
+    (rest ty : (Expr md)) : m Unit :=
+  if rP == 0 then pure () else
+    match rest.lamPw with
+    | some pwI => do
+      unless pw == pwI do
+        throw (.notImplemented "sort-annotation mismatch (lam-cod-chain)")
+    | none => do
+      let tt ← ops.inferType env rP ty
+      let v ← ops.ensureSort env rP tt
+      unless Level.zeronessOf v == pw do
+        throw (.notImplemented "sort-annotation mismatch (lam-cod-leaf)")
+
 /-- **One generated rule, installed** (as generated: its binder data are
 written): resolved and typed at the
 rule-less recursors' environment `feR` (its level parameters the
 recursor's), its λ-telescope over the prefix and the fields `n` long,
 its λ-domains resolving at the constructors' environment `feT` and
 annotated with the family's elimination datum `pw`.  Returns the
-annotated rule (stored). -/
+annotated rule (stored).
+
+The rule's first `rP` λs are the recursor's prefix, whose domains are
+the generated recursor type's first `rP` Π-domains (both close the
+generator's `ClassGen.pre`), checked when that type is (`classConstOk`).
+So the rule is typed OPENED at the prefix: the body after the prefix
+λs is inferred at depth `rP`, and the innermost prefix λ's datum is
+validated as the core validates a λ's (`classRuleDatumOk`). -/
 def classRuleOk (ops : CheckerOps md m) (w : (StructWalkers md)) (feT feR : (FEnv md)) (cvR : (ConstantVal md))
-    (pw : PropWhen) (n : Nat) (gen : (Expr md)) : m (Expr md) := do
+    (pw : PropWhen) (rP n : Nat) (gen : (Expr md)) : m (Expr md) := do
   unless gen.looseBVarsBounded 0 && !gen.hasFvar do
     throw (.internal msg!"generated recursor: a rule of {cvR.name} is not closed")
   let genA := gen
@@ -436,7 +472,10 @@ def classRuleOk (ops : CheckerOps md m) (w : (StructWalkers md)) (feT feR : (FEn
       parameter")
   unless w.resolve feR genA do
     throw (unresolvedConstsError msg!"generated rule of {cvR.name}" genA)
-  let _ ← ops.inferType feR.env 0 genA
+  let (_, rest) ← unwrapOr (openLamsAtFvars rP genA 0)
+    (.internal msg!"generated recursor: a rule of {cvR.name} does not bind the recursor's prefix")
+  let ty ← ops.inferType feR.env rP rest
+  classRuleDatumOk ops feR.env pw rP rest ty
   let (rbs, _) ← unwrapOr (genA.stripLams n)
     (.internal msg!"generated recursor: a rule of {cvR.name} is not a λ-telescope over the \
       recursor's prefix and the constructor's fields")
@@ -456,7 +495,8 @@ def classRulesOk (ops : CheckerOps md m) (w : (StructWalkers md)) (feT feR : (FE
     let gen ← unwrapOr (classGenRule g recOf (cvR.levelParams.map .param) c x)
       (.invalid msg!"generated recursor: the rule of {x.cv.name} calls a class whose recursor the \
         stream omits (official: unknown constant)")
-    let r ← classRuleOk ops w feT feR cvR pw (g.nP + g.slots.length + x.nF) gen
+    let r ← classRuleOk ops w feT feR cvR pw (g.nP + g.slots.length)
+      (g.nP + g.slots.length + x.nF) gen
     let rs ← classRulesOk ops w feT feR g recOf cvR pw c xs
     pure (r :: rs)
 

@@ -406,13 +406,24 @@ theorem toSilent_classRecTysOkAt {fe : FEnv md} (hA : OpsAgreeAt G ops fe.env) (
   | _ :: _, [], _ => rfl
   | _ :: _, _ :: _, [] => rfl
 
+theorem toSilent_classRuleDatumOkAt {E : Env md} (hA : OpsAgreeAt G ops E) (pw : PropWhen)
+    (rP : Nat) (rest ty : Expr md) :
+    toSilent (classRuleDatumOk G E pw rP rest ty) = classRuleDatumOk ops E pw rP rest ty := by
+  unfold classRuleDatumOk
+  split
+  · exact toSilent_pure _
+  · cases rest.lamPw <;>
+      simp only [toSilent_bind, toSilent_pure, toSilent_throw, toSilent_ite, hA.inferType,
+        hA.ensureSort]
+
 theorem toSilent_classRuleOkAt {feR : FEnv md} (hA : OpsAgreeAt G ops feR.env)
-    (w : StructWalkers md) (feT : FEnv md) (cvR : ConstantVal md) (pw : PropWhen) (n : Nat)
+    (w : StructWalkers md) (feT : FEnv md) (cvR : ConstantVal md) (pw : PropWhen) (rP n : Nat)
     (gen : Expr md) :
-    toSilent (classRuleOk G w feT feR cvR pw n gen) = classRuleOk ops w feT feR cvR pw n gen := by
+    toSilent (classRuleOk G w feT feR cvR pw rP n gen) =
+      classRuleOk ops w feT feR cvR pw rP n gen := by
   unfold classRuleOk
   simp only [toSilent_bind, toSilent_pure, toSilent_throw, toSilent_ite, toSilent_unwrapOr,
-    hA.inferType]
+    hA.inferType, toSilent_classRuleDatumOkAt hA]
 
 theorem toSilent_classRulesOkAt {feR : FEnv md} (hA : OpsAgreeAt G ops feR.env)
     (w : StructWalkers md) (feT : FEnv md) (g : ClassGen md) (recOf : Nat → Option (Key md))

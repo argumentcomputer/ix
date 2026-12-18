@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Verify.Inductives.BlockRecRun
 import IxCK.Kernel.Verify.ProjSlots
 import IxCK.Kernel.Verify.CheckerF
+public import IxCK.Kernel.Rules.Rel
 public import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Inductives.NestedRuleSyn
 import IxCK.Kernel.Verify.Inductives.DirectGen
@@ -102,8 +103,9 @@ structure RuleTower (ops : CheckerOps md (CheckM md)) (envR envT : (Env md)) (p 
 
 /-- **One rule's stored right-hand side, at ANY major**: `out`, stored
 at the rule-less recursors' environment `envR` — closed, its level
-parameters the recursor's, its constants resolved and its type inferred
-there, and no `.proj` node at an empty table slot.  The stream's rule
+parameters the recursor's, its constants resolved and its type derived
+there (`Rules.Infer` at the full grade), and no `.proj` node at an empty
+table slot.  The stream's rule
 annotated (`RuleOutOk.of_annotate`) or a generated rule stored as
 generated. -/
 structure RuleOutOk (ops : CheckerOps md (CheckM md)) (envR : (Env md)) (cvR : (ConstantVal md))
@@ -112,7 +114,7 @@ structure RuleOutOk (ops : CheckerOps md (CheckM md)) (envR : (Env md)) (cvR : (
   hfv : out.hasFvar = false
   hlp : out.allLevelParamsDefined cvR.levelParams = true
   hres : out.constsResolve envR = true
-  htyR : ∃ tyR, ops.inferType envR 0 out = .ok tyR
+  htyR : ∃ tyR, Rules.Infer envR .full 0 out tyR
   hnoProj : ∀ (T : Key md) (i : Nat), envR.findProj? T i = none → Expr.NoProjAt T i out
 
 namespace RuleOutOk

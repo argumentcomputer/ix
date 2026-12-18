@@ -85,18 +85,19 @@ theorem recStage_rhsNoProj {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
   rw [findProj?_consBlockRecsBare hpsh]
   exact hslot
 
-/-- **The rule's own typing run, at the stage's own bare-`k`
+/-- **The rule's own typing derivation, at the stage's own bare-`k`
 environment**, stated at the list the model's bare cons is built over
 (`bareOf rs`, spelled out — `BlockStageRec`'s abbreviation is not in
 this file's public view): the rule record's `htyR`. -/
 theorem recStage_rhsInfer {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR) :
     ∀ r ∈ rs, ∀ rhsA ∈ r.2.1, ∃ tyR : (Expr md),
-      Ix.Kernel.inferTypeCore μ
-          (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) envC) F 0 rhsA
-        = .ok tyR := by
+      Ix.Kernel.Rules.Infer
+          (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) envC) .full 0 rhsA
+          tyR := by
   obtain ⟨R⟩ := id h
   intro r hr rhsA hrhsA
   obtain ⟨c, hc⟩ := List.getElem?_of_mem hr

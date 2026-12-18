@@ -467,13 +467,19 @@ theorem classFormerTy_replay {fe fe' : FEnv md} (hF : FindSim fe.find? fe'.find?
     next cv caps hf => rw [hF.indInfo hf]; exact h
     next => exact nomatch h
 
+theorem classRuleDatumOk_replay {E E' : Env md} (hA : OpsEq ops ops' E E') {pw : PropWhen}
+    {rP : Nat} {rest ty : Expr md} (h : classRuleDatumOk ops E pw rP rest ty = .ok ()) :
+    classRuleDatumOk ops' E' pw rP rest ty = .ok () := by
+  simp only [classRuleDatumOk, hA.inferType, hA.ensureSort] at h ⊢
+  exact h
+
 theorem classRuleOk_replay {w : StructWalkers md} {feT feT' feR feR' : FEnv md}
     (hA : OpsEq ops ops' feR.env feR'.env)
     (hwR : ∀ e, w.resolve feR e = true → w.resolve feR' e = true)
     (hwT : ∀ e, w.resolve feT e = true → w.resolve feT' e = true)
-    {cvR : ConstantVal md} {pw : PropWhen} {n : Nat} {gen r : Expr md}
-    (h : classRuleOk ops w feT feR cvR pw n gen = .ok r) :
-    classRuleOk ops' w feT' feR' cvR pw n gen = .ok r := by
+    {cvR : ConstantVal md} {pw : PropWhen} {rP n : Nat} {gen r : Expr md}
+    (h : classRuleOk ops w feT feR cvR pw rP n gen = .ok r) :
+    classRuleOk ops' w feT' feR' cvR pw rP n gen = .ok r := by
   unfold classRuleOk at h ⊢
   by_cases h1 : (gen.looseBVarsBounded 0 && !gen.hasFvar) = true
   case neg => rw [if_neg h1] at h; exact nomatch h
@@ -484,8 +490,13 @@ theorem classRuleOk_replay {w : StructWalkers md} {feT feT' feR feR' : FEnv md}
   by_cases h3 : w.resolve feR gen = true
   case neg => rw [if_neg h3] at h; exact nomatch h
   simp only [if_pos h3, if_pos (hwR _ h3), pure_bind] at h ⊢
+  obtain ⟨⟨pfx, rest⟩, ho, h⟩ := exceptBind_ok h
+  rw [ho, except_ok_bind]
+  simp only at h ⊢
   obtain ⟨t, ht, h⟩ := exceptBind_ok h
   rw [hA.inferType, ht, except_ok_bind]
+  obtain ⟨⟨⟩, hd, h⟩ := exceptBind_ok h
+  rw [classRuleDatumOk_replay hA hd, except_ok_bind]
   obtain ⟨⟨rbs, body⟩, hs, h⟩ := exceptBind_ok h
   rw [hs, except_ok_bind]
   simp only at h ⊢

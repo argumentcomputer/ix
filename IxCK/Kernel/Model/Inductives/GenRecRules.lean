@@ -155,7 +155,8 @@ the `j`-th recursor's record `rc`, class `c` and generated type run; the
 class's `i`-th constructor `x` as the generator read it (declared fields
 `cA.2`); the generated rule `gen` and its annotation run, whose output is
 the stored rule. -/
-theorem genRuleAt (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+theorem genRuleAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
     (hcA : r.2.2.2[i]? = some cA) {rhs : (Expr md)} (hrhs : r.2.1[i]? = some rhs) :
@@ -165,14 +166,14 @@ theorem genRuleAt (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p 
       r.2.2.2 = (R.g.cls.getD c default).ctors ∧
       c < R.Ms.length ∧
       (R.g.ctors.getD c [])[i]? = some x ∧
-      Nonempty (ClassCtorRun (Ix.Kernel.fueledOps mode F) fe.env p (cvTas.map (·.type)) R.rd R.Ms c cA x) ∧
-      Nonempty (ClassRecTyRun (Ix.Kernel.fueledOps mode F) fe R.g p.k rc c r.1) ∧
+      Nonempty (ClassCtorRun ops fe.env p (cvTas.map (·.type)) R.rd R.Ms c cA x) ∧
+      Nonempty (ClassRecTyRun ops fe R.g p.k rc c r.1) ∧
       x.nF = cA.2 ∧ x.cv = cA.1 ∧
       Ix.Kernel.classGenRule R.g (Ix.Kernel.classRecOf R.rd.recCls R.cvGs)
         (r.1.levelParams.map .param) c x = some gen ∧
-      Nonempty (ClassRuleRun (Ix.Kernel.fueledOps mode F) .plain fe (Ix.Kernel.classFeR p R.Ms R.cvGs R.rd.recCls fe)
+      Nonempty (ClassRuleRun ops .plain fe (Ix.Kernel.classFeR p R.Ms R.cvGs R.rd.recCls fe)
         r.1 (Level.zeronessOf (Ix.Kernel.structElimLevel p.elim p.large))
-        (R.g.nP + R.g.slots.length + x.nF) gen rhs) := by
+        (R.g.nP + R.g.slots.length) (R.g.nP + R.g.slots.length + x.nF) gen rhs) := by
   obtain ⟨t, ho, rfl⟩ : ∃ t, out[j]? = some t ∧ r = (t.1, t.2.2, t.2.1.nIdx, t.2.1.ctors) := by
     simp only [tgtRs, List.getElem?_map] at hr
     cases ho : out[j]? with
@@ -505,7 +506,8 @@ theorem classGenRule_open {g : (ClassGen md)} {recOf : Nat → Option (Key md)} 
 `tgtFieldFvs`, `tgtCbody` — official's `mk_rec_rules` binds the
 declared fields at the class's instantiation), and the prefix is the
 generator's. -/
-theorem genFrameAt (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+theorem genFrameAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     (hg : ClassGenScoped R.g)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) {i : Nat} {cA : (ConstantVal md) × Nat}
