@@ -27,7 +27,7 @@ def arg (fns : List Fn) (g : FunId) (i : Nat) : String :=
   let f := fns.find? (fun f => qualified f.name == qualified (funName g))
   ((f.bind fun ff => ff.params[i]?).map Prod.fst).getD ""
 
-def quad := ctor 9314 0 4
+def quad := ctor 9425 0 4
 
 def checkQuad (P : Program) (cert : ShapeCert) (d : Nat) : Bool :=
   match cert.data? d with
@@ -66,8 +66,8 @@ def compareExpr (P : Program) (a b : String) : Expr :=
     unpack P "b" b fun eb =>
     .call "BytesPrim::digest_words_eq" (some []) [ea, eb]
   .matchValue e
-    [(.literal 0, .construct (enumName 9369) (some []) (ctorName P cf) []),
-     (.wildcard, .construct (enumName 9369) (some []) (ctorName P ct) [])]
+    [(.literal 0, .construct (enumName 9477) (some []) (ctorName P cf) []),
+     (.wildcard, .construct (enumName 9477) (some []) (ctorName P ct) [])]
 
 def checkCompare (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) : Bool :=
   match P.fun? 12 with
@@ -81,7 +81,7 @@ def checkCompare (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : Lis
     fd.params.map Prod.fst == [0, 1] &&
     Driver.firCodeEq fd.body (StreamBytes.compareCode cd.key cf ct 8) &&
     checkBigSlotBridge P cert plan [0] 12 &&
-    funParamReps P cert 12 fd == [.data 0, .data 0] && funRetRep P cert 12 == .enum 9369
+    funParamReps P cert 12 fd == [.data 0, .data 0] && funRetRep P cert 12 == .enum 9477
 
 def check (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fns : List Fn) (g : FunId) : Bool :=
   (g == 12 && checkCompare P cert plan fns) || (g == 217 && checkCrumbs P cert plan fns)

@@ -24,14 +24,14 @@ variable {skip : List String} {base : World F} {fns : List Fn}
 
 private theorem layout_of_check (h : checkLayout P cert plan = true) :
     FirBoolPins P cf ct ∧ ∃ m f t, Nonempty
-      (SignedNatDataLayout P cert plan 193 cm 533 m 9369 cf ct 6 7 f t) := by
+      (SignedNatDataLayout P cert plan 193 cm 533 m 9477 cf ct 6 7 f t) := by
   unfold checkLayout at h
   dsimp only at h
   split at h
   · rename_i D m f t hd hm hf ht
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, and_assoc] at h
     obtain ⟨hp, hk, hptr, hc, hmk, har, hn, hnp, hmag, he, hfk, htk, haf, hat⟩ := h
-    refine ⟨pins_of_check hp, m, f, t, ⟨⟨D, [cf.key, ct.key], .enum 9369, .nat, hd,
+    refine ⟨pins_of_check hp, m, f, t, ⟨⟨D, [cf.key, ct.key], .enum 9477, .nat, hd,
       hptr, by rw [hc]; rfl, ?_, hm, hmk, har, hn, hnp, hmag, he, by simp, by simp,
       ?_, by simp [ctorNameOf, cf, ct, ScalarEncoder.pinned, Lower.natDigits]; decide, hf, ht, hfk, htk, haf, hat, ctor_inj hk⟩⟩⟩
     · rintro (_ | i) k l hkl <;> simp [hc] at hkl
@@ -63,7 +63,7 @@ private theorem dataName : TypedRep.dataQName 193 = qualified "D193" := by
   simp [TypedRep.dataQName, TypedRep.dataName, Lower.natDigits]
   rfl
 
-private theorem signName : TypedRep.enumQName 9369 = qualified "E9369" := by
+private theorem signName : TypedRep.enumQName 9477 = qualified "E9477" := by
   simp [TypedRep.enumQName, TypedRep.enumName, Lower.natDigits]
   rfl
 
@@ -96,7 +96,7 @@ set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1600000 in
 theorem of_check (hash : StreamHashCalls.Hash P)
     (h : check P cert plan fns = true) :
-    ∀ g ∈ [852, 853, 856, 857, 858, 859, 860, 861, 862, 863],
+    ∀ g ∈ [871, 872, 875, 876, 877, 878, 879, 880, 881, 882],
       Core P cert plan hash (unfusedWorldExcept skip base fns) g := by
   simp only [check, Bool.and_eq_true, and_assoc] at h
   obtain ⟨hl, h849, h850, h853, h854, h855, h856, h857, h858, h859, h860⟩ := h
@@ -125,58 +125,58 @@ theorem of_check (hash : StreamHashCalls.Hash P)
   intro g hg
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
   rcases hg with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · refine .intNeg (aNm := "l102700") hp rfl hf849 hp849
+  · refine .intNeg (aNm := "l105189") hp rfl hf849 hp849
       hb849
       (.ofDataDecl layout) hmatch
       ?_ ha849 hr849
     closeWrapper hw849
-  · refine .intNatAbs (aNm := "l102717") hf850 hp850
+  · refine .intNatAbs (aNm := "l105206") hf850 hp850
       hb850
       (.ofDataDecl layout) hmatch .ofBigNat
       ?_ ha850 hr850
     closeWrapper hw850
-  · refine .intAdd (aNm := "l102727") (bNm := "l102728") hp rfl hf853 hp853
+  · refine .intAdd (aNm := "l105216") (bNm := "l105217") hp rfl hf853 hp853
       hb853
       (.ofDataDecl layout) hmatch (by decide)
       (by freshLocal) (by freshLocal) (by freshLocal)
       ?_ ha853 hr853
     closeWrapper hw853
-  · refine .intSub (aNm := "l102815") (bNm := "l102816") hp rfl hf854 hp854
-      ⟨852, 856, _, _, _, _, _, hb854, hf849, hp849, hb849, hf853, hp853, hb853⟩
+  · refine .intSub (aNm := "l105304") (bNm := "l105305") hp rfl hf854 hp854
+      ⟨871, 875, _, _, _, _, _, hb854, hf849, hp849, hb849, hf853, hp853, hb853⟩
       (.ofDataDecl layout) hmatch (by decide)
       (by freshLocal) (by freshLocal) (by freshLocal)
       ?_ ha854 hr854
     closeWrapper hw854
-  · refine .intMul (aNm := "l102818") (bNm := "l102819") hp rfl hf855 hp855
+  · refine .intMul (aNm := "l105307") (bNm := "l105308") hp rfl hf855 hp855
       hb855
       (.ofDataDecl layout) hmatch (by decide)
       (by freshLocal) (by freshLocal) (by freshLocal)
       ?_ ha855 hr855
     closeWrapper hw855
-  · refine .intEdiv (aNm := "l102855") (bNm := "l102856") hp rfl hf856 hp856
+  · refine .intEdiv (aNm := "l105344") (bNm := "l105345") hp rfl hf856 hp856
       hb856
       (.ofDataDecl layout) hmatch (by decide)
       (by freshLocal) (by freshLocal) (by freshLocal)
       ?_ ha856 hr856
     closeWrapper hw856
-  · refine .intEmod (aNm := "l102926") (bNm := "l102927") hp rfl hf857 hp857
+  · refine .intEmod (aNm := "l105415") (bNm := "l105416") hp rfl hf857 hp857
       hb857
       (.ofDataDecl layout) hmatch (by decide)
       (by freshLocal) (by freshLocal) (by freshLocal)
       ?_ ha857 hr857
     closeWrapper hw857
-  · refine .intPow (aNm := "l102966") (eNm := "l102967") hp rfl hf858 hp858
+  · refine .intPow (aNm := "l105455") (eNm := "l105456") hp rfl hf858 hp858
       hb858
       (.ofDataDecl layout) hmatch .ofBigNat (by decide) (by freshLocal)
       ?_ ha858 hr858
     closeWrapper hw858
-  · refine .intBmod (aNm := "l102989") (mNm := "l102990") hp rfl hf859 hp859
+  · refine .intBmod (aNm := "l105478") (mNm := "l105479") hp rfl hf859 hp859
       hb859
       (.ofDataDecl layout) hmatch .ofBigNat (by decide) (by freshLocal)
       ?_ ha859 hr859
     closeWrapper hw859
-  · refine .intBdiv (aNm := "l103034") (mNm := "l103035") hp rfl hf860 hp860
-      ⟨856, _, _, _, hb860, hf853, hp853, hb853⟩
+  · refine .intBdiv (aNm := "l105523") (mNm := "l105524") hp rfl hf860 hp860
+      ⟨875, _, _, _, hb860, hf853, hp853, hb853⟩
       (.ofDataDecl layout) hmatch .ofBigNat (by decide) (by freshLocal)
       ?_ ha860 hr860
     closeWrapper hw860

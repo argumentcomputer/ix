@@ -131,10 +131,10 @@ private def ctor (id tag arity : Nat) : CtorInfo :=
 untrusted arguments. `check` re-reads the constructors, calls and layouts
 from the given program and shape certificate. -/
 def pinned : Candidate :=
-  { layout := ⟨ctor 2686 0 0, ctor 2687 1 2, ctor 9370 0 0, ctor 9371 1 0,
-      ctor 459 0 0, ctor 460 1 2, ctor 5125 0 8, ctor 8436 0 16,
-      ctor 8542 0 3, .src 3061, .src 3062, 13, 76, 608, 220, 221, 401, 219⟩
-    round := 402, dByte := 4, dOut := 0, idxNil := 14, idxCons := 21,
+  { layout := ⟨ctor 2725 0 0, ctor 2726 1 2, ctor 9478 0 0, ctor 9479 1 0,
+      ctor 468 0 0, ctor 469 1 2, ctor 5191 0 8, ctor 8531 0 16,
+      ctor 8639 0 3, .src 3103, .src 3104, 13, 76, 616, 220, 221, 403, 219⟩
+    round := 404, dByte := 4, dOut := 0, idxNil := 14, idxCons := 21,
     idxOut := 0, bound := Lower.natLimit }
 
 def byteDesc (c : Candidate) : WitnessIO.DataByteListDesc :=

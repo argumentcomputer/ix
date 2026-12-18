@@ -136,7 +136,7 @@ def main (args : List String) : IO UInt32 := do
       ("bound definitions", linked.boundFunIds.all fun g =>
          orig.program.functions.any (fun f => f.name == Lower.funName g)),
       ("bytes library", BytesPrimLink.usesBytesPrimLibrary linked.lowered.program.functions),
-      ("Unicode caller guard", ScalarGuard.checkProgram fir 913 (.src 9371)),
+      ("Unicode caller guard", ScalarGuard.checkProgram fir 937 (.src 9479)),
       ("string implementations", StreamBindings.StringCheck.checkSource source [linked.entry] fir cert plan fns),
       ("Stage A BLAKE3", linked.boundFunIds.contains 13 &&
          (checkHash?.map (· candidate)).getD false),

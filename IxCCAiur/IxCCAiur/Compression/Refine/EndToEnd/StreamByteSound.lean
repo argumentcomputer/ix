@@ -83,7 +83,7 @@ theorem compare_of_check (h : checkCompare P cert plan fns = true) :
   obtain ⟨hp, hf, ht, hem⟩ := hb
   obtain ⟨ef, hef, hkf, haf⟩ := ctor_of_check hf
   obtain ⟨et, het, hkt, hat⟩ := ctor_of_check ht
-  let L : BoolOutLayout P cert (.enum 9369) :=
+  let L : BoolOutLayout P cert (.enum 9477) :=
     .ofEnum cf ct (index P cf) (index P ct) ef et hem (by simp) (by simp)
       hef het hkf hkt haf hat
   obtain ⟨r, s, hps⟩ := pairParams (fd := fd) hps

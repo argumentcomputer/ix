@@ -18,8 +18,8 @@ open WitnessIO (DataByteListDesc)
 
 def specs (P : Program) : List StageBSpec :=
   [addrSpec P "l3162", tag4Spec P "l5941", tag0Spec P "l15747",
-   sliceSpec P "l17572" "l17573", skipSpec P "l36967" "l36968",
-   streamSpec P, prependSpec P, tag2Spec P "l64442", wordSpec]
+   sliceSpec P "l17572" "l17573", skipSpec P "l36952" "l36953",
+   streamSpec P, prependSpec P, tag2Spec P "l64487", wordSpec]
 
 def checkAll (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
     (d : DataByteListDesc) (codecs : List StageBSpec) : Bool :=
@@ -49,10 +49,10 @@ theorem all_of_check {codecs : List StageBSpec} (ids : List FunId)
   · exact atName (tag4_of_check "l5941" tag4) rfl eq
   · exact atName (tag0_of_check "l15747" tag0) rfl eq
   · exact atName (slice_of_check (nNm := "l17572") (sNm := "l17573") (by decide) slice) rfl eq
-  · exact atName (skip_of_check (nNm := "l36967") (sNm := "l36968") (by decide) skip) rfl eq
+  · exact atName (skip_of_check (nNm := "l36952") (sNm := "l36953") (by decide) skip) rfl eq
   · exact atName stream rfl eq
   · exact atName prepend rfl eq
-  · exact atName (tag2_of_check "l64442" tag2) rfl eq
+  · exact atName (tag2_of_check "l64487" tag2) rfl eq
   · exact atName word rfl eq
 
 /-- info: 'IxCC.AiurBackend.StreamBindings.CodecCheck.all_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
