@@ -494,10 +494,10 @@ def knownOk (p : Program) : Bool :=
   knownAt p (pins.wordTypes.lookup .w8) k.uint8 &&
   k.wordCtors.all (fun (w, c) => knownAt p (pins.wordCtors.lookup w) (some c))
 
-/-! ## Hardware 64-bit limb primitive pins (`IxCC.BigNat.LimbOps`)
+/-! ## Hardware 64-bit limb primitive pins (`IxCC.Nat.LimbOps`)
 
 Project-local pins for the five 64-bit hardware limb primitives (`addCarry64`, `subBorrow64`,
-`mulWide64`, `divWide64`, `clz64`) and `Prod.mk`. Because `IxCC.BigNat.LimbOps` is outside Lean's
+`mulWide64`, `divWide64`, `clz64`) and `Prod.mk`. Because `IxCC.Nat.LimbOps` is outside Lean's
 frozen `Init` `src-tables.tsv`, its content addresses are supplied per environment (e.g. from
 `ix compile` sidecar metadata) and validated syntactically against their stored equations by
 `Src.Table.checkLimb`. -/
@@ -506,7 +506,7 @@ frozen `Init` `src-tables.tsv`, its content addresses are supplied per environme
 def limbOpNames : List (LimbOp × String) :=
   LimbOp.all.map fun op => (op, op.leanName)
 
-/-- Optional pinned addresses (as 256-bit `Nat`s) for `IxCC.BigNat.LimbOps` and `Prod`. -/
+/-- Optional pinned addresses (as 256-bit `Nat`s) for `IxCC.Nat.LimbOps` and `Prod`. -/
 structure LimbPins where
   ops : List (LimbOp × Nat) := []
   prodType : Option Nat := none

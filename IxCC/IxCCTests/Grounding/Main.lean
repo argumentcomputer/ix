@@ -7,7 +7,7 @@ import IxCCTests.Grounding.LetClo
 import IxCCTests.Grounding.LetWit
 import IxCCTests.Grounding.Words
 import IxCCTests.Grounding.Pc
-import IxCCTests.Grounding.BigNat
+import IxCCTests.Grounding.NatLib
 import IxCCTests.Grounding.Pipeline
 import IxCCTests.Grounding.StatementWords
 import IxCCTests.Grounding.LetTyped
@@ -45,8 +45,8 @@ def main (args : List String) : IO UInt32 := do
   if args == ["pipeline"] then
     let _ ← IxCCTests.Grounding.Pipeline.run
     return 0
-  if args == ["bignat"] then
-    let ok ← IxCCTests.Grounding.BigNat.run
+  if args == ["natlib"] then
+    let ok ← IxCCTests.Grounding.NatLib.run
     return if ok then 0 else 1
   if args == ["word-params"] then
     let ok ← IxCCTests.Grounding.WordParams.run
@@ -75,7 +75,7 @@ def main (args : List String) : IO UInt32 := do
   let ok7 ← IxCCTests.Grounding.LetWit.run
   let ok8 ← IxCCTests.Grounding.Words.run
   let ok9 ← IxCCTests.Grounding.Pc.run
-  let ok10 ← IxCCTests.Grounding.BigNat.run
+  let ok10 ← IxCCTests.Grounding.NatLib.run
   let ok11 ← IxCCTests.Grounding.StatementWords.run
   let ok12 ← IxCCTests.Grounding.LetTyped.run
   let ok13 ← IxCCTests.Grounding.WordParams.run

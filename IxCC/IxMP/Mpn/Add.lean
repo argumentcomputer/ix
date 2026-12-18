@@ -19,7 +19,7 @@ stage W-b: one `addCarry64`, an `adc`, on the certified route; `addHi` below is 
 replaced, kept for `IxMP.Mpn.Proof.WordCarry`); no function returns a pair, and no limb array is
 ever placed in a constructor field (a carry out is written into the destination instead); every
 helper inside a loop returns one value. The kernels use Lean's own `UInt64` operations and
-`IxMP.Word` (no limb primitive of `IxCC.BigNat.LimbOps`).
+`IxMP.Word` (no limb primitive of `IxCC.Nat.LimbOps`).
 -/
 
 set_option autoImplicit false

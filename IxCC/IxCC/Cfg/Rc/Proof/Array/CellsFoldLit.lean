@@ -231,7 +231,7 @@ theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.pack
           ((ElemKind.packed .w64).capOfClass (allocClass (.packed .w64) (litLimbs n).length))
           (.packed .w64) (litLimbs n) :=
         arrCell_of_sizeStore hs2 he2' hcapc (elemsFit_w64 _)
-      have hleaf : BigNat.NatLeafCell m3 u 1 (allocClass (.packed .w64) (litLimbs n).length)
+      have hleaf : NatCells.NatLeafCell m3 u 1 (allocClass (.packed .w64) (litLimbs n).length)
           ((ElemKind.packed .w64).capOfClass (allocClass (.packed .w64) (litLimbs n).length))
           (litLimbs n) n :=
         ⟨hcell3, litLimbs_wf n, litLimbs_val n, by unfold Own.natCellMin; omega⟩

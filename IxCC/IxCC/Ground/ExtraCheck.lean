@@ -521,7 +521,7 @@ def quotInstUniformB (p : Program) (Inst : List (CId × Levels)) : Bool :=
 
 /-! ## Production `Denotes`-free `StrLit` and `BigNat` core checks (`S1-07`)
 
-Mirrors the pure Boolean checks of `IxCCGrounding.StrLit` and `IxCCGrounding.BigNatRoot` in
+Mirrors the pure Boolean checks of `IxCCGrounding.StrLit` and `IxCCGrounding.NatLibRoot` in
 production `IxCC` (zero imports of `IxCCGrounding` / `IxCCCorrect` / `IxCK.Kernel.Denotes`),
 with distinct names (`*PB` / `*CoreB`) so downstream `IxCCGrounding` modules have
 zero name collisions; exact equivalence is proved in `IxCCCorrect.GroundExt`. -/
@@ -558,7 +558,7 @@ def optOkInPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × 
 
 /-- Production check for `OkIn` on `Array.mk`, `List.nil`, `List.cons` (at `[0]`) and `Prod.mk`
 (at `[0, 0]`). -/
-def bigNatOkPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
+def natLibOkPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
   optOkInPB p ann Inst p.known.arrayMk [0] &&
   optOkInPB p ann Inst p.known.listNil [0] &&
   optOkInPB p ann Inst p.known.listCons [0] &&

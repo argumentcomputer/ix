@@ -50,7 +50,7 @@ structure Config where
   arrayHints : Bool := false
   /-- Node cap for `inline` entries. -/
   inlineCap : Nat := 256
-  /-- Optional project-local pins for `IxCC.BigNat.LimbOps` (F6l). -/
+  /-- Optional project-local pins for `IxCC.Nat.LimbOps` (F6l). -/
   limbPins : Pinned.LimbPins := {}
   deriving Inhabited
 

@@ -47,7 +47,7 @@ theorem uok_prim_true {Γ Γ' : Ctx} {U : Src.NatSet} {x : Fir.Var} {op : Lam.Pr
     simp only [ArrayUniq.stepUniqBind, hsig, Own.Plain.PrimSig.scalar, eraseConsumed_imm]
   rw [hU]
   obtain ⟨Γ₁, -, htake, -, rfl⟩ := Own.Plain.primStep_ok hc
-  simp only [Own.Plain.lamSig, Own.Plain.PrimSig.bigNat] at htake ⊢
+  simp only [Own.Plain.lamSig, Own.Plain.PrimSig.natCell] at htake ⊢
   rw [Own.Plain.takeConsumed_noConsume Γ args (fun u hu => by
     rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
   cases htake
@@ -137,7 +137,7 @@ theorem primStep_lamSig_avail_sub {Γ Γ' : Ctx} {x : Fir.Var} {op : Lam.Prim}
     (hc : Own.Plain.primStep Γ (Own.Plain.lamSig op args.length true) x args = .ok Γ') :
     ∀ z, z ≠ x → Γ'.avail z = true → Γ.avail z = true := by
   obtain ⟨Γ₁, -, htake, -, rfl⟩ := Own.Plain.primStep_ok hc
-  simp only [Own.Plain.lamSig, Own.Plain.PrimSig.bigNat] at htake ⊢
+  simp only [Own.Plain.lamSig, Own.Plain.PrimSig.natCell] at htake ⊢
   rw [Own.Plain.takeConsumed_noConsume Γ args (fun u hu => by
     rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
   cases htake

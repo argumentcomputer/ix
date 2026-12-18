@@ -1,5 +1,5 @@
 import IxCK.Kernel.Admission.TierTheorems
-import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatLibBridge
 import IxCCCorrect.Tiers
 
 /-!
@@ -21,7 +21,7 @@ agrees_unique : (∃ V : Type u, Nonempty (SetTheory V)) → numeralBasisB acc.e
   (`Ix.Kernel.Admission.checkConstantsWith_has_model`, here as `accepted_has_model`), in any set
   theory; that some set theory with the kernel's universes exists is the hypothesis.
 * Numerals are separated in it: the grounding library proves `litSet_inj`
-  (`IxCCGrounding.BigNatBridge`) from the model's numeral law at `Nat.beq` (`lit_ops`) once
+  (`IxCCGrounding.NatLibBridge`) from the model's numeral law at `Nat.beq` (`lit_ops`) once
   `Bool.true ≠ Bool.false`, and proves that (`bool_true_ne_false`) from `eq_equality` and
   `false_empty` **given a stored theorem `Bool.true = Bool.false → False`**.
 

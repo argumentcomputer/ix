@@ -1,14 +1,14 @@
-import IxCC.BigNat.NatEntry
-import IxCC.BigNat.Proof.Basic
+import IxCC.Nat.Entry
+import IxCC.Nat.Proof.Basic
 import IxMP.Nat
 
-/-! # The entries over `Nat` are the `Nat` operations (`IxCC.BigNat.Proof.NatEntry`)
+/-! # The entries over `Nat` are the `Nat` operations (`IxCC.Nat.Proof.Entry`)
 
 Design note: `plans/ONE-PIPELINE.md`, sections 4.3 and 4.6.
 
 1. **The adapter layer.** The two representation primitives of `IxCC.Nat.Rep` against the
-   library's own reading of a limb array: `ofLimbs a = BigNat.toNat a` for every array,
-   `BigNat.toNat (toLimbs n) = n`, `BigNat.WF (toLimbs n)`, and the library's normal form `WF`
+   library's own reading of a limb array: `ofLimbs a = NatLib.toNat a` for every array,
+   `NatLib.toNat (toLimbs n) = n`, `NatLib.WF (toLimbs n)`, and the library's normal form `WF`
    is the specification's `CanonicalLimbs`.
 2. **One equation per entry**: the entry is the `Nat` operation, for all arguments, with no
    side condition (`add_eq`, ..., `log2_eq`, `toDecimal_eq` with `toString`). Each is a
@@ -20,17 +20,17 @@ Design note: `plans/ONE-PIPELINE.md`, sections 4.3 and 4.6.
    proposition about Lean functions over `Nat`. The design's `NatLib.Spec` is this contract
    about the compiled image of these same functions at `Fir`'s evaluator; it stays a named
    hypothesis until grounding and progress cover the library (decision D6). The form indexed by
-   the evaluators' primitive type is `IxCC.BigNat.Proof.NatPrim`.
+   the evaluators' primitive type is `IxCC.Nat.Proof.Prim`.
 
 Every theorem depends on a subset of `[propext, Classical.choice, Quot.sound]`
-(`IxCCTests.Fences.BigNat`).
+(`IxCCTests.Fences.NatLib`).
 -/
 
 set_option autoImplicit false
 
-namespace IxCC.BigNat.NatEntry
+namespace IxCC.NatEntry
 
-open IxCC.BigNat
+open IxCC.NatLib
 open IxCC.NatRep (toLimbs ofLimbs limbBase CanonicalLimbs)
 
 /-! ## The adapter layer: limb arrays of the library and the representation primitives -/
@@ -430,4 +430,4 @@ theorem spec : Spec where
   ofDecimal := ofDecimal_eq
   decimal := ofDecimal_toDecimal
 
-end IxCC.BigNat.NatEntry
+end IxCC.NatEntry

@@ -1,6 +1,6 @@
 import IxCC.Rt.Readback
 import IxCC.Rt.Rc.Array.Invariant
-import IxCC.BigNat.Proof.Basic
+import IxCC.Nat.Proof.Basic
 
 /-! # Readback for Contiguous Arrays, ByteArrays, UTF-8 Strings, and BigNat Limb Cells
 
@@ -14,7 +14,7 @@ Extends `IxCC.Rt.Readback` to read back all three native contiguous array kinds
   `String.fromUTF8?` (DR4).
 * `readbackLimbArray`: reads an unboxed `Array UInt64` limb cell
   (`scan = 0`, `tag = 0x7F03`) into `Array UInt64`.
-* `readbackBigNat`: unified `Nat` readback supporting BOTH small immediate odd
+* `readbackNatCell`: unified `Nat` readback supporting BOTH small immediate odd
   words (`n < 2^63`, matching `Rt.readback`) AND canonical `BigNat` limb cells
   (`n ≥ 2^63`, dynamic or static `.rodata`), proving exact threshold separation
   and value agreement.
@@ -83,28 +83,28 @@ def readbackLimbArray (m : Memory) (addr : Word) : Option (Array UInt64) :=
     | _, _, _ => none
 
 /-- Decidable canonical check for a non-empty `BigNat` (`WF` and `≥ 2^63`). -/
-def isCanonicalBigNat (limbs : Array UInt64) : Bool :=
+def isCanonicalNatCell (limbs : Array UInt64) : Bool :=
   if h : 0 < limbs.size then
     decide (limbs[limbs.size - 1]'(Nat.sub_lt h Nat.one_pos) ≠ 0) &&
-      (BigNat.toSmall? limbs).isNone
+      (NatLib.toSmall? limbs).isNone
   else false
 
 /-- Unified `Nat` readback:
 * odd word `2n + 1`: small `Nat` `n < 2^63` (exact match to `Rt.readback`);
 * even pointer: canonical `BigNat` limb cell (`WF`, `toNat ≥ 2^63`) in dynamic
   heap or static `.rodata`. -/
-def readbackBigNat (m : Memory) (w : Word) : Option Nat :=
+def readbackNatCell (m : Memory) (w : Word) : Option Nat :=
   if w &&& 1 == 1 then
     some (w >>> 1).toNat
   else
     match readbackLimbArray m w with
     | some limbs =>
-        if isCanonicalBigNat limbs then some (BigNat.toNat limbs) else none
+        if isCanonicalNatCell limbs then some (NatLib.toNat limbs) else none
     | none => none
 
 /-- Unified `Nat` readback into `Sem.Obs.nat`. -/
-def readbackBigNatObs (m : Memory) (w : Word) : Option Obs :=
-  (readbackBigNat m w).map .nat
+def readbackNatCellObs (m : Memory) (w : Word) : Option Obs :=
+  (readbackNatCell m w).map .nat
 
 /-- Read back a boxed `Array α` cell element-by-element via `Rt.readback`. -/
 def readbackBoxedArray (sig : Sig) (fuel : Nat) (m : Memory) (elemTy : FoTy) (addr : Word) :
@@ -299,21 +299,21 @@ theorem readbackLimbArray_static {m : Memory} {addr : Word} {cap : Nat} {limbs :
   simp only [hf.1, hf.2.2.1, hsz_nat, hcap_nat, beq_self_eq_true, Bool.true_and,
     decide_eq_true hsz_le, ↓reduceIte, readWordsRange_of_limbs h.payload, Option.map_some]
 
-theorem isCanonicalBigNat_iff (limbs : Array UInt64) :
-    isCanonicalBigNat limbs = true ↔ BigNat.WF limbs ∧ 2 ^ 63 ≤ BigNat.toNat limbs := by
-  unfold isCanonicalBigNat
+theorem isCanonicalNatCell_iff (limbs : Array UInt64) :
+    isCanonicalNatCell limbs = true ↔ NatLib.WF limbs ∧ 2 ^ 63 ≤ NatLib.toNat limbs := by
+  unfold isCanonicalNatCell
   constructor
   · intro h
     split at h
     · rename_i hpos
       simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at h
-      have hwf : BigNat.WF limbs := by
+      have hwf : NatLib.WF limbs := by
         right
-        rw [BigNat.getLimb_lt (Nat.sub_lt hpos Nat.one_pos)]
+        rw [NatLib.getLimb_lt (Nat.sub_lt hpos Nat.one_pos)]
         exact h.1
-      have hsm := BigNat.toSmall?_spec limbs hwf
+      have hsm := NatLib.toSmall?_spec limbs hwf
       rw [h.2] at hsm
-      by_cases hlt : BigNat.toNat limbs < 2 ^ 63
+      by_cases hlt : NatLib.toNat limbs < 2 ^ 63
       · simp [hlt] at hsm
       · exact ⟨hwf, by omega⟩
     · cases h
@@ -321,7 +321,7 @@ theorem isCanonicalBigNat_iff (limbs : Array UInt64) :
     have hpos : 0 < limbs.size := by
       cases hsz : limbs.size with
       | zero =>
-        have : BigNat.toNat limbs = 0 := by simp [BigNat.toNat, hsz]
+        have : NatLib.toNat limbs = 0 := by simp [NatLib.toNat, hsz]
         omega
       | succ _ => exact Nat.succ_pos _
     rw [dite_eq_left hpos]
@@ -329,50 +329,50 @@ theorem isCanonicalBigNat_iff (limbs : Array UInt64) :
     refine ⟨?_, ?_⟩
     · rcases hwf with h0 | htop
       · omega
-      · rwa [BigNat.getLimb_lt (Nat.sub_lt hpos Nat.one_pos)] at htop
-    · rw [BigNat.toSmall?_spec limbs hwf]
-      have hnot : ¬ BigNat.toNat limbs < 2 ^ 63 := by omega
+      · rwa [NatLib.getLimb_lt (Nat.sub_lt hpos Nat.one_pos)] at htop
+    · rw [NatLib.toSmall?_spec limbs hwf]
+      have hnot : ¬ NatLib.toNat limbs < 2 ^ 63 := by omega
       simp [hnot]
 
-/-- Small odd `Nat` words (`n < 2^63`) read back via `readbackBigNat` identically to `Rt.readback`. -/
-theorem readbackBigNat_small {m : Memory} {n : Nat} {w : Word} (h : natWord n = some w) :
-    readbackBigNat m w = some n := by
+/-- Small odd `Nat` words (`n < 2^63`) read back via `readbackNatCell` identically to `Rt.readback`. -/
+theorem readbackNatCell_small {m : Memory} {n : Nat} {w : Word} (h : natWord n = some w) :
+    readbackNatCell m w = some n := by
   obtain ⟨h1, h2⟩ := Rt.odd_word (Rt.natWord_toNat h)
-  unfold readbackBigNat
+  unfold readbackNatCell
   simp [h1, h2]
 
 /-- A live dynamic `LimbArray` cell holding a canonical `BigNat` (`≥ 2^63`)
 reads back to its exact mathematical `Nat` value. -/
-theorem readbackBigNat_big_live {m : Memory} {addr : Word} {refs cls cap : Nat}
+theorem readbackNatCell_big_live {m : Memory} {addr : Word} {refs cls cap : Nat}
     {limbs : List Word} (h : LiveArrayCell m addr refs cls cap (.limbs limbs))
-    (hwf : BigNat.WF limbs.toArray) (hge : 2 ^ 63 ≤ BigNat.toNat limbs.toArray) :
-    readbackBigNat m addr = some (BigNat.toNat limbs.toArray) := by
+    (hwf : NatLib.WF limbs.toArray) (hge : 2 ^ 63 ≤ NatLib.toNat limbs.toArray) :
+    readbackNatCell m addr = some (NatLib.toNat limbs.toArray) := by
   have hev := even_word_tag_false h.aligned
-  unfold readbackBigNat
+  unfold readbackNatCell
   rw [hev, ite_eq_right (fun h => absurd h Bool.false_ne_true), readbackLimbArray_live h]
-  have hcan := (isCanonicalBigNat_iff limbs.toArray).mpr ⟨hwf, hge⟩
+  have hcan := (isCanonicalNatCell_iff limbs.toArray).mpr ⟨hwf, hge⟩
   simp [hcan]
 
 /-- An immortal static `.rodata` `LimbArray` cell holding a canonical `BigNat`
 (`≥ 2^63`) reads back to its exact mathematical `Nat` value. -/
-theorem readbackBigNat_big_static {m : Memory} {addr : Word} {cap : Nat}
+theorem readbackNatCell_big_static {m : Memory} {addr : Word} {cap : Nat}
     {limbs : List Word} (h : StaticArrayCell m addr cap (.limbs limbs))
-    (hwf : BigNat.WF limbs.toArray) (hge : 2 ^ 63 ≤ BigNat.toNat limbs.toArray) :
-    readbackBigNat m addr = some (BigNat.toNat limbs.toArray) := by
+    (hwf : NatLib.WF limbs.toArray) (hge : 2 ^ 63 ≤ NatLib.toNat limbs.toArray) :
+    readbackNatCell m addr = some (NatLib.toNat limbs.toArray) := by
   have hev := even_word_tag_false h.aligned
-  unfold readbackBigNat
+  unfold readbackNatCell
   rw [hev, ite_eq_right (fun h => absurd h Bool.false_ne_true), readbackLimbArray_static h]
-  have hcan := (isCanonicalBigNat_iff limbs.toArray).mpr ⟨hwf, hge⟩
+  have hcan := (isCanonicalNatCell_iff limbs.toArray).mpr ⟨hwf, hge⟩
   simp [hcan]
 
 /-- Exact threshold separation: odd words always denote `< 2^63`, while even
-pointers read back by `readbackBigNat` always denote `≥ 2^63` with canonical
-`limbs = BigNat.ofNat n`. -/
-theorem readbackBigNat_threshold {m : Memory} {w : Word} {n : Nat}
-    (h : readbackBigNat m w = some n) :
+pointers read back by `readbackNatCell` always denote `≥ 2^63` with canonical
+`limbs = NatLib.ofNat n`. -/
+theorem readbackNatCell_threshold {m : Memory} {w : Word} {n : Nat}
+    (h : readbackNatCell m w = some n) :
     (w &&& 1 = 1 ∧ n < 2 ^ 63) ∨
-      (w &&& 1 = 0 ∧ 2 ^ 63 ≤ n ∧ readbackLimbArray m w = some (BigNat.ofNat n)) := by
-  unfold readbackBigNat at h
+      (w &&& 1 = 0 ∧ 2 ^ 63 ≤ n ∧ readbackLimbArray m w = some (NatLib.ofNat n)) := by
+  unfold readbackNatCell at h
   by_cases hodd : (w &&& 1 == 1) = true
   · simp only [hodd, ↓reduceIte] at h
     have hn : (w >>> 1).toNat = n := Option.some.inj h
@@ -400,15 +400,15 @@ theorem readbackBigNat_threshold {m : Memory} {w : Word} {n : Nat}
     | none => rw [hl] at h; cases h
     | some limbs =>
       rw [hl] at h
-      cases hcan : isCanonicalBigNat limbs with
+      cases hcan : isCanonicalNatCell limbs with
       | false => simp only [hcan, Bool.false_eq_true, ↓reduceIte] at h; cases h
       | true =>
         simp only [hcan, ↓reduceIte] at h
-        obtain ⟨hwf, hge⟩ := (isCanonicalBigNat_iff limbs).mp hcan
-        have hn : BigNat.toNat limbs = n := Option.some.inj h
-        have hlimbs_eq : limbs = BigNat.ofNat n := by
-          apply BigNat.toNat_inj hwf (BigNat.wf_ofNat n)
-          rw [hn, BigNat.toNat_ofNat]
+        obtain ⟨hwf, hge⟩ := (isCanonicalNatCell_iff limbs).mp hcan
+        have hn : NatLib.toNat limbs = n := Option.some.inj h
+        have hlimbs_eq : limbs = NatLib.ofNat n := by
+          apply NatLib.toNat_inj hwf (NatLib.wf_ofNat n)
+          rw [hn, NatLib.toNat_ofNat]
         right
         exact ⟨heven, by omega, by rw [hlimbs_eq]⟩
 

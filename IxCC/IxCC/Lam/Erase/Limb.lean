@@ -3,7 +3,7 @@ import IxCC.Lam.WordSem
 
 /-! # Pinning and Erasing the Five 64-bit Hardware Limb Primitives
 
-Rewrites the five pinned `IxCC.BigNat.LimbOps` globals (`addCarry64`, `subBorrow64`, `mulWide64`,
+Rewrites the five pinned `IxCC.Nat.LimbOps` globals (`addCarry64`, `subBorrow64`, `mulWide64`,
 `divWide64`, `clz64`) in a `Lam.Program` into closed λ-bodies built from the 9 scalar `WordOp`
 limb-component primitives (`Lam.Prim.word .w64 ...`).
 
@@ -17,7 +17,7 @@ Why this gives zero-alloc GMP-speed inner loops:
 4. `Rt.lowerRep` fuses adjacent `(loOp, hiOp)` pairs on identical operands into a single
    `Lir.Stmt.limb r1 r2 op` (one x86-64 `mul` / `div` / `adc` / `sbb` sequence).
 
-All five bodies are proved exact against `IxCC.BigNat.LimbOps` (`limbBody_*_correct`). -/
+All five bodies are proved exact against `IxCC.Nat.LimbOps` (`limbBody_*_correct`). -/
 
 set_option autoImplicit false
 
@@ -88,12 +88,12 @@ def rewriteProgram (pins : List (CId × LimbOp)) (prodKey : Key.CtorKey) (P : Pr
     { P with globals, ctors }
   | _, _ => P
 
-/-! ## Exact Semantic Agreement with `IxCC.BigNat.LimbOps` -/
+/-! ## Exact Semantic Agreement with `IxCC.Nat.LimbOps` -/
 
 theorem primResult_clz64 (K : Known) (x : UInt64) :
     primResult K (.word .w64 .clz64) [.lit (.nat x.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.clz64 x).toNat)) := by
-  have hx : x.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt x
+      .ok (.lit (.nat (IxCC.NatLib.clz64 x).toNat)) := by
+  have hx : x.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt x
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, hx, decide_true,
     Bool.or_true, Option.map_some]
@@ -101,9 +101,9 @@ theorem primResult_clz64 (K : Known) (x : UInt64) :
 
 theorem primResult_mulWideLo (K : Known) (a b : UInt64) :
     primResult K (.word .w64 .mulWideLo) [.lit (.nat a.toNat), .lit (.nat b.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.mulWide64 a b).1.toNat)) := by
-  have ha : a.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt a
-  have hb : b.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt b
+      .ok (.lit (.nat (IxCC.NatLib.mulWide64 a b).1.toNat)) := by
+  have ha : a.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt a
+  have hb : b.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt b
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, ha, hb, decide_true,
     Bool.and_self, Option.map_some]
@@ -111,9 +111,9 @@ theorem primResult_mulWideLo (K : Known) (a b : UInt64) :
 
 theorem primResult_mulWideHi (K : Known) (a b : UInt64) :
     primResult K (.word .w64 .mulWideHi) [.lit (.nat a.toNat), .lit (.nat b.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.mulWide64 a b).2.toNat)) := by
-  have ha : a.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt a
-  have hb : b.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt b
+      .ok (.lit (.nat (IxCC.NatLib.mulWide64 a b).2.toNat)) := by
+  have ha : a.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt a
+  have hb : b.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt b
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, ha, hb, decide_true,
     Bool.and_self, Option.map_some]
@@ -121,29 +121,29 @@ theorem primResult_mulWideHi (K : Known) (a b : UInt64) :
 
 theorem primResult_divWideQ (K : Known) (hi lo d : UInt64) (h : hi < d) :
     primResult K (.word .w64 .divWideQ) [.lit (.nat hi.toNat), .lit (.nat lo.toNat), .lit (.nat d.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.divWide64 hi lo d h).1.toNat)) := by
-  have hhi : hi.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt hi
-  have hlo : lo.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt lo
-  have hd : d.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt d
+      .ok (.lit (.nat (IxCC.NatLib.divWide64 hi lo d h).1.toNat)) := by
+  have hhi : hi.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt hi
+  have hlo : lo.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt lo
+  have hd : d.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt d
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, hhi, hlo, hd, decide_true,
     Bool.and_self, Option.map_some, LimbOp.divWide64_q_conservative hi lo d h, Src.WordResult.val]
 
 theorem primResult_divWideR (K : Known) (hi lo d : UInt64) (h : hi < d) :
     primResult K (.word .w64 .divWideR) [.lit (.nat hi.toNat), .lit (.nat lo.toNat), .lit (.nat d.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.divWide64 hi lo d h).2.toNat)) := by
-  have hhi : hi.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt hi
-  have hlo : lo.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt lo
-  have hd : d.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt d
+      .ok (.lit (.nat (IxCC.NatLib.divWide64 hi lo d h).2.toNat)) := by
+  have hhi : hi.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt hi
+  have hlo : lo.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt lo
+  have hd : d.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt d
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, hhi, hlo, hd, decide_true,
     Bool.and_self, Option.map_some, LimbOp.divWide64_r_conservative hi lo d h, Src.WordResult.val]
 
 theorem primResult_addCarryLo (K : Known) (a b : UInt64) (c : Bool) :
     primResult K (.word .w64 .addCarryLo) [.lit (.nat a.toNat), .lit (.nat b.toNat), .lit (.nat c.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.addCarry64 a b c).1.toNat)) := by
-  have ha : a.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt a
-  have hb : b.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt b
+      .ok (.lit (.nat (IxCC.NatLib.addCarry64 a b c).1.toNat)) := by
+  have ha : a.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt a
+  have hb : b.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt b
   have hc : c.toNat < Src.Width.size .w64 := by cases c <;> decide
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, ha, hb, hc, decide_true,
@@ -151,9 +151,9 @@ theorem primResult_addCarryLo (K : Known) (a b : UInt64) (c : Bool) :
 
 theorem primResult_addCarryOut (K : Known) (a b : UInt64) (c : Bool) :
     primResult K (.word .w64 .addCarryOut) [.lit (.nat a.toNat), .lit (.nat b.toNat), .lit (.nat c.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.addCarry64 a b c).2.toNat)) := by
-  have ha : a.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt a
-  have hb : b.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt b
+      .ok (.lit (.nat (IxCC.NatLib.addCarry64 a b c).2.toNat)) := by
+  have ha : a.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt a
+  have hb : b.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt b
   have hc : c.toNat < Src.Width.size .w64 := by cases c <;> decide
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, ha, hb, hc, decide_true,
@@ -161,9 +161,9 @@ theorem primResult_addCarryOut (K : Known) (a b : UInt64) (c : Bool) :
 
 theorem primResult_subBorrowLo (K : Known) (a b : UInt64) (bIn : Bool) :
     primResult K (.word .w64 .subBorrowLo) [.lit (.nat a.toNat), .lit (.nat b.toNat), .lit (.nat bIn.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.subBorrow64 a b bIn).1.toNat)) := by
-  have ha : a.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt a
-  have hb : b.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt b
+      .ok (.lit (.nat (IxCC.NatLib.subBorrow64 a b bIn).1.toNat)) := by
+  have ha : a.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt a
+  have hb : b.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt b
   have hbi : bIn.toNat < Src.Width.size .w64 := by cases bIn <;> decide
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, ha, hb, hbi, decide_true,
@@ -171,9 +171,9 @@ theorem primResult_subBorrowLo (K : Known) (a b : UInt64) (bIn : Bool) :
 
 theorem primResult_subBorrowOut (K : Known) (a b : UInt64) (bIn : Bool) :
     primResult K (.word .w64 .subBorrowOut) [.lit (.nat a.toNat), .lit (.nat b.toNat), .lit (.nat bIn.toNat)] =
-      .ok (.lit (.nat (IxCC.BigNat.subBorrow64 a b bIn).2.toNat)) := by
-  have ha : a.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt a
-  have hb : b.toNat < Src.Width.size .w64 := IxCC.BigNat.uint64_toNat_lt b
+      .ok (.lit (.nat (IxCC.NatLib.subBorrow64 a b bIn).2.toNat)) := by
+  have ha : a.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt a
+  have hb : b.toNat < Src.Width.size .w64 := IxCC.NatLib.uint64_toNat_lt b
   have hbi : bIn.toNat < Src.Width.size .w64 := by cases bIn <;> decide
   simp only [primResult, natArgs, Prim.sem, wordSem, WordOp.arity, WordOp.isDecision,
     bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte, ha, hb, hbi, decide_true,

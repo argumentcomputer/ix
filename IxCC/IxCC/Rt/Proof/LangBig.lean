@@ -1,5 +1,5 @@
 import IxCC.Rt.Proof.Lang
-import IxCC.Rt.BigNat.LeafCell
+import IxCC.Rt.NatCells.LeafCell
 import IxCC.Rt.PlaceNat
 
 /-!
@@ -7,7 +7,7 @@ import IxCC.Rt.PlaceNat
 
 `Loaded.call` answers `natOverflow` when an input is at or above `2^63`: such a natural has no
 tagged word. In the big-`Nat` mode such a natural is a counted leaf cell on the region's heap
-(`BigNat.NatLeafCell`: a `.packed .w64` array cell of its canonical limbs), so the root ABI places
+(`NatCells.NatLeafCell`: a `.packed .w64` array cell of its canonical limbs), so the root ABI places
 those inputs before the entry runs:
 
 * `cx_init` runs as in `Loaded.call`;

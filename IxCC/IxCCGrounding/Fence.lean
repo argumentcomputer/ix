@@ -13,8 +13,8 @@ import IxCCGrounding.PcRoot
 import IxCCGrounding.LimbWord
 import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
-import IxCCGrounding.BigNatBridge
-import IxCCGrounding.BigNatRoot
+import IxCCGrounding.NatLibBridge
+import IxCCGrounding.NatLibRoot
 import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
 import IxCCGrounding.ArrayLt
@@ -22,7 +22,7 @@ import IxCCGrounding.EmptyRec
 import IxCCGrounding.NoTrap
 import IxCCGrounding.StrictRuns
 import IxCCGrounding.NoTrapL
-import IxCCGrounding.BigNatL
+import IxCCGrounding.NatLibL
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -1915,7 +1915,7 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.headRegimeS_of_sansKS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.headRegimeS_of_sansKS
 
-/-! ### `LimbWord`: `Ix.Kernel.Model` adequacy for all 5 `IxCC.BigNat.LimbOps` word equations -/
+/-! ### `LimbWord`: `Ix.Kernel.Model` adequacy for all 5 `IxCC.Nat.LimbOps` word equations -/
 
 /-- info: 'IxCC.Grounding.bool_den' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bool_den
@@ -1947,32 +1947,32 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.clz64_accel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.clz64_accel
 
-/-- info: 'IxCC.Grounding.clz64_accel_bignat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.clz64_accel_bignat
+/-- info: 'IxCC.Grounding.clz64_accel_natlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.clz64_accel_natlib
 
 /-- info: 'IxCC.Grounding.mulWide64_accel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.mulWide64_accel
 
-/-- info: 'IxCC.Grounding.mulWide64_accel_bignat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.mulWide64_accel_bignat
+/-- info: 'IxCC.Grounding.mulWide64_accel_natlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.mulWide64_accel_natlib
 
 /-- info: 'IxCC.Grounding.divWide64_accel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.divWide64_accel
 
-/-- info: 'IxCC.Grounding.divWide64_accel_bignat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.divWide64_accel_bignat
+/-- info: 'IxCC.Grounding.divWide64_accel_natlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.divWide64_accel_natlib
 
 /-- info: 'IxCC.Grounding.addCarry64_accel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.addCarry64_accel
 
-/-- info: 'IxCC.Grounding.addCarry64_accel_bignat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.addCarry64_accel_bignat
+/-- info: 'IxCC.Grounding.addCarry64_accel_natlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.addCarry64_accel_natlib
 
 /-- info: 'IxCC.Grounding.subBorrow64_accel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.subBorrow64_accel
 
-/-- info: 'IxCC.Grounding.subBorrow64_accel_bignat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.subBorrow64_accel_bignat
+/-- info: 'IxCC.Grounding.subBorrow64_accel_natlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.subBorrow64_accel_natlib
 
 /-- info: 'IxCC.Grounding.proj_prod_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.proj_prod_fst
@@ -2036,7 +2036,7 @@ end ConclusionsAGpWP
 #guard_msgs in #print axioms IxCC.Grounding.strList_mem
 
 
-/-! ### `BigNatBridge`: `ArraySpec` / `Array` η-extensionality, `litSet_inj`, and Layer-1 × Layer-3 `BigNat` adequacy -/
+/-! ### `NatLibBridge`: `ArraySpec` / `Array` η-extensionality, `litSet_inj`, and Layer-1 × Layer-3 `BigNat` adequacy -/
 
 /-- info: 'IxCC.Grounding.falseBasis_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.falseBasis_of_check
@@ -2146,29 +2146,29 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.toNat_limbArraySet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.toNat_limbArraySet
 
-/-- info: 'IxCC.Grounding.bigNatBinThm_of_check' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNatBinThm_of_check
+/-- info: 'IxCC.Grounding.natLibBinThm_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLibBinThm_of_check
 
-/-- info: 'IxCC.Grounding.bigNatBinThm_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNatBinThm_eval
+/-- info: 'IxCC.Grounding.natLibBinThm_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLibBinThm_eval
 
-/-- info: 'IxCC.Grounding.bigNat_binop_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_layer3_sound
+/-- info: 'IxCC.Grounding.natLib_binop_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_binop_layer3_sound
 
-/-- info: 'IxCC.Grounding.bigNatBinWFThm_of_check' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNatBinWFThm_of_check
+/-- info: 'IxCC.Grounding.natLibBinWFThm_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLibBinWFThm_of_check
 
-/-- info: 'IxCC.Grounding.bigNat_binop_layer3_wf_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_layer3_wf_sound
+/-- info: 'IxCC.Grounding.natLib_binop_layer3_wf_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_binop_layer3_wf_sound
 
-/-- info: 'IxCC.Grounding.bigNatCmpThm_of_check' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNatCmpThm_of_check
+/-- info: 'IxCC.Grounding.natLibCmpThm_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLibCmpThm_of_check
 
-/-- info: 'IxCC.Grounding.bigNat_cmp_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_layer3_sound
+/-- info: 'IxCC.Grounding.natLib_cmp_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_cmp_layer3_sound
 
-/-- info: 'IxCC.Grounding.bigNat_unop_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_unop_layer3_sound
+/-- info: 'IxCC.Grounding.natLib_unop_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_unop_layer3_sound
 
 /-! ## Phase 2.2 Tier-2 `guess f c θ [θc]` verification, zero-TCB grounding, and `SrcG` (`S2`) -/
 
@@ -2229,7 +2229,7 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.Guess.evalG_guess_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.Guess.evalG_guess_eq
 
-/-! ## BigNat Layer-3 `Array` (F6a) & `LimbOps` (F6l) firing (`ArrayFire`, `LimbFire`, `BigNatRoot`) -/
+/-! ## BigNat Layer-3 `Array` (F6a) & `LimbOps` (F6l) firing (`ArrayFire`, `LimbFire`, `NatLibRoot`) -/
 
 /-- info: 'IxCC.Grounding.limbFacts_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.limbFacts_of_check
@@ -2303,17 +2303,17 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.limbArraySet_of_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.limbArraySet_of_relV
 
-/-- info: 'IxCC.Grounding.bigNat_binop_src_sound_of_allP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_src_sound_of_allP
+/-- info: 'IxCC.Grounding.natLib_binop_src_sound_of_allP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_binop_src_sound_of_allP
 
-/-- info: 'IxCC.Grounding.bigNat_cmp_src_sound_of_allP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound_of_allP
+/-- info: 'IxCC.Grounding.natLib_cmp_src_sound_of_allP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_cmp_src_sound_of_allP
 
-/-- info: 'IxCC.Grounding.bigNat_binop_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_src_sound
+/-- info: 'IxCC.Grounding.natLib_binop_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_binop_src_sound
 
-/-- info: 'IxCC.Grounding.bigNat_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound
+/-- info: 'IxCC.Grounding.natLib_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natLib_cmp_src_sound
 
 /-! ## Theorem-free array entries never fire in the grounding (array-entry review + E1)
 

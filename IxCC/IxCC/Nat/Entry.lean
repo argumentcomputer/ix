@@ -1,4 +1,4 @@
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 import IxCC.Nat.Rep
 import IxMP.Nat.Add
 import IxMP.Nat.Sub
@@ -11,16 +11,16 @@ import IxMP.Nat.Logic
 import IxMP.Nat.Bits
 import IxMP.Nat.Decimal
 
-/-! # The library's entries over `Nat` (`IxCC.BigNat.NatEntry`)
+/-! # The library's entries over `Nat` (`IxCC.NatEntry`)
 
 Design note: `plans/ONE-PIPELINE.md`, section 4.3 (decision D4).
 
 Each entry is a plain function over `Nat`: it reaches limbs through the two representation
 primitives of `IxCC.Nat.Rep` (`toLimbs`, `ofLimbs`) and otherwise only calls the limb-level
-algorithm of `IxCC.BigNat`. Nothing here mentions a cell, a tag or a small/big case split: an
+algorithm of `IxCC.NatLib`. Nothing here mentions a cell, a tag or a small/big case split: an
 entry is the slow path of one `Nat` primitive, called natively when an operand is a limb cell or
 a result leaves the tagged range, and its contract is the equation with the `Nat` operation
-(`IxCC.BigNat.Proof.NatEntry`: `add a b = a + b`, and so on, without side condition).
+(`IxCC.Nat.Proof.Entry`: `add a b = a + b`, and so on, without side condition).
 
 An entry applies no `Nat` operation to an operand except through `toLimbs`; the exponent of
 `pow` and the count of the shifts are passed to the limb-level algorithm as the naturals they
@@ -34,7 +34,7 @@ slow-path call: each `Nat` primitive inside them has its fast path and, when a v
 tagged range, the resource stop `.heap` (`IxCC.Rt.NatCells.NatSlow.library`), never a call back
 into an entry. What keeps that stop to operands that cannot be in memory is enforced as follows.
 
-* Limb arithmetic is word arithmetic: `IxCC.BigNat.LimbOps` is defined over `IxMP.Word`, so no
+* Limb arithmetic is word arithmetic: `IxCC.Nat.LimbOps` is defined over `IxMP.Word`, so no
   limb, carry, product or quotient passes through a `Nat` operation.
 * No limb read as a natural feeds growing arithmetic: the native lowering refuses a program in
   which a library function applies `Nat` addition, multiplication, power or left shift to a value
@@ -56,9 +56,10 @@ overflow inside the library.
 
 set_option autoImplicit false
 
-namespace IxCC.BigNat.NatEntry
+namespace IxCC.NatEntry
 
 open IxCC.NatRep (toLimbs ofLimbs)
+open IxCC.NatLib (getLimb)
 
 /-! ## Counts -/
 
@@ -187,30 +188,30 @@ def ofDecimal (s : String) : Option Nat :=
 /-- The Lean constant names of the entries over `Nat`, and of the two representation
 primitives they are written over. -/
 def entryConstNames : List String :=
-  [ "IxCC.BigNat.NatEntry.add"
-  , "IxCC.BigNat.NatEntry.sub"
-  , "IxCC.BigNat.NatEntry.pred"
-  , "IxCC.BigNat.NatEntry.mul"
-  , "IxCC.BigNat.NatEntry.div"
-  , "IxCC.BigNat.NatEntry.mod"
-  , "IxCC.BigNat.NatEntry.pow"
-  , "IxCC.BigNat.NatEntry.gcd"
-  , "IxCC.BigNat.NatEntry.cmp"
-  , "IxCC.BigNat.NatEntry.beq"
-  , "IxCC.BigNat.NatEntry.ble"
-  , "IxCC.BigNat.NatEntry.blt"
-  , "IxCC.BigNat.NatEntry.land"
-  , "IxCC.BigNat.NatEntry.lor"
-  , "IxCC.BigNat.NatEntry.xor"
-  , "IxCC.BigNat.NatEntry.shiftLeft"
-  , "IxCC.BigNat.NatEntry.shiftRight"
-  , "IxCC.BigNat.NatEntry.log2"
-  , "IxCC.BigNat.NatEntry.toDecimal"
-  , "IxCC.BigNat.NatEntry.ofDecimal"
+  [ "IxCC.NatEntry.add"
+  , "IxCC.NatEntry.sub"
+  , "IxCC.NatEntry.pred"
+  , "IxCC.NatEntry.mul"
+  , "IxCC.NatEntry.div"
+  , "IxCC.NatEntry.mod"
+  , "IxCC.NatEntry.pow"
+  , "IxCC.NatEntry.gcd"
+  , "IxCC.NatEntry.cmp"
+  , "IxCC.NatEntry.beq"
+  , "IxCC.NatEntry.ble"
+  , "IxCC.NatEntry.blt"
+  , "IxCC.NatEntry.land"
+  , "IxCC.NatEntry.lor"
+  , "IxCC.NatEntry.xor"
+  , "IxCC.NatEntry.shiftLeft"
+  , "IxCC.NatEntry.shiftRight"
+  , "IxCC.NatEntry.log2"
+  , "IxCC.NatEntry.toDecimal"
+  , "IxCC.NatEntry.ofDecimal"
   ]
 
 /-- The two representation primitives (`IxCC.Nat.Rep`). -/
 def repConstNames : List String :=
   [ "IxCC.NatRep.toLimbs", "IxCC.NatRep.ofLimbs" ]
 
-end IxCC.BigNat.NatEntry
+end IxCC.NatEntry

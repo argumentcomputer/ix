@@ -206,7 +206,7 @@ theorem entryResult_unique {P : Lir.Program} {t : ArrStaticFns}
       (∀ l, l < H0.size → addresses'' l = addresses' l) ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n) ∧
+        ∃ cls cap limbs, NatCells.NatLeafCell mem'' uw 1 cls cap limbs n) ∧
       ArrKindsPreserved H' H'' addresses' addresses'' mem' mem'') ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
       (Lir.State.mk mem' ctx ({ fn, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 rw } ::
@@ -401,7 +401,7 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
       valueWord addresses'' r = some uw ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n)) ∨
+        ∃ cls cap limbs, NatCells.NatLeafCell mem'' uw 1 cls cap limbs n)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest)
       (clock + c) (.resource .heap) := by
   rw [slowBlock_run Sl op as join hg hi hu st] at hrun

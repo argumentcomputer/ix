@@ -365,7 +365,7 @@ private structure PinIndex where
   natDiv? : Option Ixon.Address
   natMod? : Option Ixon.Address
   natSub? : Option Ixon.Address
-  /-- Optional project-local `IxCC.BigNat.LimbOps` pins (`discoverWithLimbs`). -/
+  /-- Optional project-local `IxCC.Nat.LimbOps` pins (`discoverWithLimbs`). -/
   limbOps : AddrMap LimbOp
   /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
   the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/

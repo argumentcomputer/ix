@@ -187,9 +187,9 @@ theorem store_back (base : Word) : ∀ (m : Memory) (k : Nat) (ws : List Word),
     simpa using this
 
 theorem natLimbs_value (n : Nat) : Rt.limbsToNatList (Rt.natLimbs n) = n := by
-  rw [IxCC.Rt.BigNat.limbsToNatList_eq_toNat]
+  rw [IxCC.Rt.NatCells.limbsToNatList_eq_toNat]
   unfold Rt.natLimbs
-  rw [Array.toArray_toList, IxCC.BigNat.toNat_ofNat]
+  rw [Array.toArray_toList, IxCC.NatLib.toNat_ofNat]
 
 theorem setStep {P : ShellAt} {c : Core} {a a' : Word} {r : GPR} {v : Word}
     (g : Goes P c a (c.setReg r v) a') :

@@ -1,5 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCoerce
-import IxCC.BigNat.Proof.Basic
+import IxCC.Nat.Proof.Basic
 
 /-! # Comparisons of naturals in the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -7,7 +7,7 @@ A comparison `natBeq`/`natBle`/`natBlt` lowered to a machine compare (`Rt.Lower.
 the raw words of its operands decides as the model does when both naturals are below `2^64`.
 What a word `NatRep` relates to a natural gives for such a compare: an immediate's shifted word
 is the natural, a cell of one limb holds the natural as its limb, and a cell of two or more limbs
-holds a natural from `2^64` on (cells are canonical: `BigNat.WF`), against which a comparison
+holds a natural from `2^64` on (cells are canonical: `NatLib.WF`), against which a comparison
 with a raw word is a constant of the operation and of the side the cell is on. -/
 
 set_option autoImplicit false
@@ -25,7 +25,7 @@ theorem NatCellView.length_pos {mem : Memory} {w : Word} {limbs : List Word} {n 
   | nil =>
     have hv := h.val
     have hge := h.ge
-    simp [BigNat.toNat] at hv
+    simp [NatLib.toNat] at hv
     unfold Own.natCellMin at hge
     omega
   | cons _ _ => simp
@@ -33,7 +33,7 @@ theorem NatCellView.length_pos {mem : Memory} {w : Word} {limbs : List Word} {n 
 /-- A natural's cell of two or more limbs holds a natural from `2^64` on. -/
 theorem NatCellView.big {mem : Memory} {w : Word} {limbs : List Word} {n : Nat}
     (h : NatCellView mem w limbs n) (hl : 2 ≤ limbs.length) : 2 ^ 64 ≤ n := by
-  have htop := BigNat.toNat_ge_top limbs.toArray h.wf (by simp; omega)
+  have htop := NatLib.toNat_ge_top limbs.toArray h.wf (by simp; omega)
   rw [h.val, List.size_toArray] at htop
   have hpow : 2 ^ 64 ≤ (2 ^ 64) ^ (limbs.length - 1) := by
     calc 2 ^ 64 = (2 ^ 64) ^ 1 := (Nat.pow_one _).symm

@@ -1,7 +1,7 @@
 import IxCCTests.Exe.Session
 import IxCCTests.Array.Emit
 import IxCC.Rt.Rc.Array.Layout
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 
 /-! # Native Xeon x86-64 Controls for Contiguous Arrays, ByteArrays, and LimbArrays
 
@@ -325,7 +325,7 @@ def testByteArraysAndStrings (e : Env) : IO Unit := do
   emit e "PASS native ByteArray & UTF-8 String (packed .w8, growth, COW, extract, copySlice)"
 
 /-- 5. Unboxed `Array UInt64` / `BigNat` limb buffer round-trips natively on Xeon. -/
-def testLimbArraysAndBigNat (e : Env) : IO Unit := do
+def testLimbArraysAndNatCell (e : Env) : IO Unit := do
   let _ ← fresh e
   let cases : List Nat := [
     2 ^ 63,
@@ -334,17 +334,17 @@ def testLimbArraysAndBigNat (e : Env) : IO Unit := do
     (0xfedcba9876543210 <<< 192) + (0x0000000000000000 <<< 128) + (0x8000000000000000 <<< 64) + 2
   ]
   for n in cases do
-    let bn := BigNat.ofNat n
+    let bn := NatLib.ofNat n
     let mut la ← ok e fnEmptyLimbs [1]
     for limb in bn.toList do
       la ← ok e fnPushLimbs [la, limb.toNat]
     require e ((← ok e fnSize [la]) == bn.size) "LimbArray size matches BigNat limb count"
-    -- Read back raw 64-bit limbs and reconstruct Nat via BigNat.toNat
+    -- Read back raw 64-bit limbs and reconstruct Nat via NatLib.toNat
     let mut back : Array UInt64 := #[]
     for j in List.range bn.size do
       let w ← ok e fnGet [la, j]
       back := back.push (UInt64.ofNat w)
-    require e (BigNat.toNat back == n) "LimbArray -> BigNat.toNat exact round-trip"
+    require e (NatLib.toNat back == n) "LimbArray -> NatLib.toNat exact round-trip"
     -- Shared COW set on limb 0 + unique in-place set + pop + extract + copySlice
     discard <| ok e fnInc [la]
     let laCow ← ok e fnSetLimbs [la, 0, 0x1122334455667788]
@@ -385,7 +385,7 @@ def run (logs : System.FilePath) : IO Nat := do
     testBoxedArrays e
     testIterativeRelease e
     testByteArraysAndStrings e
-    testLimbArraysAndBigNat e
+    testLimbArraysAndNatCell e
     let n ← e.assertions.get
     emit e s!"PASS NativeControls (host x86-64 Xeon): {n} native assertions"
     return ((← e.out.get).toList, n)

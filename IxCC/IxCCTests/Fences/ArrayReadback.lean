@@ -30,20 +30,20 @@ cells). Every theorem depends strictly on subsets of
 /-- info: 'IxCC.Rt.Readback.readbackLimbArray_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Readback.readbackLimbArray_static
 
-/-- info: 'IxCC.Rt.Readback.isCanonicalBigNat_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Rt.Readback.isCanonicalBigNat_iff
+/-- info: 'IxCC.Rt.Readback.isCanonicalNatCell_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Readback.isCanonicalNatCell_iff
 
-/-- info: 'IxCC.Rt.Readback.readbackBigNat_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Rt.Readback.readbackBigNat_small
+/-- info: 'IxCC.Rt.Readback.readbackNatCell_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Readback.readbackNatCell_small
 
-/-- info: 'IxCC.Rt.Readback.readbackBigNat_big_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Rt.Readback.readbackBigNat_big_live
+/-- info: 'IxCC.Rt.Readback.readbackNatCell_big_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Readback.readbackNatCell_big_live
 
-/-- info: 'IxCC.Rt.Readback.readbackBigNat_big_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Rt.Readback.readbackBigNat_big_static
+/-- info: 'IxCC.Rt.Readback.readbackNatCell_big_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Readback.readbackNatCell_big_static
 
-/-- info: 'IxCC.Rt.Readback.readbackBigNat_threshold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Rt.Readback.readbackBigNat_threshold
+/-- info: 'IxCC.Rt.Readback.readbackNatCell_threshold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Readback.readbackNatCell_threshold
 
 /-- info: 'IxCC.Rt.Readback.readbackBoxedArray_live' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Readback.readbackBoxedArray_live

@@ -1,7 +1,7 @@
 import IxCC.Rt.NatCells.LowerRaw
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawSlots
 import IxCC.Rt.Rc.Array.Proof.UnifiedHeap
-import IxCC.Rt.BigNat.LeafCell
+import IxCC.Rt.NatCells.LeafCell
 import IxCC.Own.Proof.Heap
 import IxCC.Fir.Proof.Shape
 import IxCC.Own.Plain.Semantics
@@ -12,7 +12,7 @@ Under `Own.Heap true` a natural has two machine forms in the cell layout
 (`Rt.NatCells.LowerRaw`):
 
 * the immediate `2n + 1` of a literal `.lit (.nat n)` below `2^63`;
-* the address of a counted leaf cell (`BigNat.NatLeafCell`) of a `.loc` holding `natBody n`, a
+* the address of a counted leaf cell (`NatCells.NatLeafCell`) of a `.loc` holding `natBody n`, a
   live cell of the owned heap (`UnifiedReleaseInvariant`).
 
 `CellWord` relates a value to its word, `valueWord`. `NatCellView` is what code reads of a leaf
@@ -47,8 +47,8 @@ structure NatCellView (mem : Memory) (addr : Word) (limbs : List Word) (n : Nat)
   elems : ∀ (j : Nat) (hj : j < limbs.length),
     Lir.loadWord mem .w64 .zero (elemAddr addr (.packed .w64) j) = some limbs[j]
   small : limbs.length < 2 ^ 63
-  wf : IxCC.BigNat.WF limbs.toArray
-  val : IxCC.BigNat.toNat limbs.toArray = n
+  wf : IxCC.NatLib.WF limbs.toArray
+  val : IxCC.NatLib.toNat limbs.toArray = n
   ge : Own.natCellMin ≤ n
 
 /-- **The word `w` of the natural `n`**, as code sees it: the immediate below `2^63`, the address
@@ -63,7 +63,7 @@ theorem even_of_aligned {a : Word} (h : a.toNat % 8 = 0) : a &&& 1 = 0 := by
   omega
 
 theorem NatLeafCell.view {mem : Memory} {addr : Word} {refs cls cap n : Nat} {limbs : List Word}
-    (h : IxCC.Rt.BigNat.NatLeafCell mem addr refs cls cap limbs n) :
+    (h : IxCC.Rt.NatCells.NatLeafCell mem addr refs cls cap limbs n) :
     NatCellView mem addr limbs n where
   even := h.even
   size := h.cell.shell.size_load
@@ -124,7 +124,7 @@ theorem natWord_cells {H : Own.Heap true} {addresses : AddressMap} {mem : Memory
     (hn : v.natIn H = some n) (hw : CellWord addresses v w) :
     (n < 2 ^ 63 ∧ v = .lit (.nat n) ∧ w = UInt64.ofNat (2 * n + 1)) ∨
     (2 ^ 63 ≤ n ∧ ∃ l, v = .loc l ∧
-      ∃ refs cls cap limbs, IxCC.Rt.BigNat.NatLeafCell mem w refs cls cap limbs n) := by
+      ∃ refs cls cap limbs, IxCC.Rt.NatCells.NatLeafCell mem w refs cls cap limbs n) := by
   cases v with
   | lit l =>
     cases l with
@@ -174,14 +174,14 @@ theorem natWord_cells_rep {H : Own.Heap true} {addresses : AddressMap} {mem : Me
 theorem NatRep.odd_iff {mem : Memory} {n : Nat} {w : Word} (h : NatRep mem n w) :
     w &&& 1 = 1 ↔ n < 2 ^ 63 := by
   rcases h with ⟨hlt, rfl⟩ | ⟨hge, limbs, hv⟩
-  · exact ⟨fun _ => hlt, fun _ => IxCC.Rt.BigNat.natWord_low_bit (natWord_of_lt hlt)⟩
+  · exact ⟨fun _ => hlt, fun _ => IxCC.Rt.NatCells.natWord_low_bit (natWord_of_lt hlt)⟩
   · rw [hv.even]
     exact ⟨fun h => absurd h (by decide), fun h => absurd h (by omega)⟩
 
 theorem NatRep.even_iff {mem : Memory} {n : Nat} {w : Word} (h : NatRep mem n w) :
     w &&& 1 = 0 ↔ 2 ^ 63 ≤ n := by
   rcases h with ⟨hlt, rfl⟩ | ⟨hge, limbs, hv⟩
-  · rw [IxCC.Rt.BigNat.natWord_low_bit (natWord_of_lt hlt)]
+  · rw [IxCC.Rt.NatCells.natWord_low_bit (natWord_of_lt hlt)]
     exact ⟨fun h => absurd h (by decide), fun h => absurd h (by omega)⟩
   · exact ⟨fun _ => hge, fun _ => hv.even⟩
 

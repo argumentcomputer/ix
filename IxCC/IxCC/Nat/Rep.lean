@@ -10,8 +10,8 @@ ever see a natural as limbs:
   zero limb, `#[]` for `0`);
 * `ofLimbs a`: the natural an array of 64-bit limbs denotes, canonical or not.
 
-The arithmetic library (`IxCC.BigNat`) is written over `Array UInt64`; its entries
-(`IxCC.BigNat.NatEntry`) are plain functions over `Nat` of the form
+The arithmetic library (`IxCC.NatLib`) is written over `Array UInt64`; its entries
+(`IxCC.NatEntry`) are plain functions over `Nat` of the form
 `ofLimbs (op (toLimbs a) (toLimbs b))`. So the contract of an entry is an equation between `Nat`
 functions, and no limb, cell or tag occurs in it.
 
@@ -25,7 +25,7 @@ This module has no import and names nothing of the library. It gives:
 3. the **canonical equations** a source-level binding needs (`toLimbs_eqn`, `ofLimbs_nil_eqn`,
    `ofLimbs_cons_eqn`): kernel-checked theorems whose statements are written term for term over
    applied `Nat.*` constants, raw literals and constructors, in the shape
-   `IxCC.Src.Table.checkWord` and `checkLimb` accept (compare `IxCC.BigNat.Bootstrap.clz64_eqn`).
+   `IxCC.Src.Table.checkWord` and `checkLimb` accept (compare `IxCC.NatLib.Bootstrap.clz64_eqn`).
    Every symbol of them is the primitive itself, a constructor (`Array.mk`, `List.nil`,
    `List.cons`), the projection `Array.toList`, a variable, a literal, `cond`, a `Nat`
    operation the kernel's model gives natively, or `UInt64.ofNat`, which the word table binds.

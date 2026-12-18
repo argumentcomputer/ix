@@ -1,5 +1,5 @@
 import IxMP.Word
-import IxCC.BigNat.LimbOps
+import IxCC.Nat.LimbOps
 import IxCC.Src.Word
 
 /-!
@@ -7,7 +7,7 @@ import IxCC.Src.Word
 
 Two facts about each function of `IxMP.Word`:
 
-1. **It computes what the corresponding `IxCC.BigNat.LimbOps` primitive computes**
+1. **It computes what the corresponding `IxCC.Nat.LimbOps` primitive computes**
    (`addCarryLo_eq_limbOps`, …), with IxMP's carry word `c` as the `Bool` `c != 0`. So every proof
    about the library that uses the `LimbOps` specifications carries over.
 2. **It computes the compiler's meaning of the corresponding limb-component operation**
@@ -42,82 +42,82 @@ theorem carryOf_eq_beq (c : Nat) : carryOf c = if c == 0 then 0 else 1 := by
   · rw [ite_eq_left h, ite_eq_left (beq_iff_eq.mpr h)]
   · rw [ite_eq_right h, ite_eq_right (fun hc => h (beq_iff_eq.mp hc))]
 
-/-! ## Against `IxCC.BigNat.LimbOps` -/
+/-! ## Against `IxCC.Nat.LimbOps` -/
 
 theorem addCarryLo_eq_limbOps (a b c : UInt64) :
-    addCarryLo a b c = (IxCC.BigNat.addCarry64 a b (c != 0)).1 := by
+    addCarryLo a b c = (IxCC.NatLib.addCarry64 a b (c != 0)).1 := by
   apply UInt64.toNat_inj.mp
-  have h := IxCC.BigNat.addCarry64_spec a b (c != 0)
-  have hl := UInt64.toNat_lt (IxCC.BigNat.addCarry64 a b (c != 0)).1
+  have h := IxCC.NatLib.addCarry64_spec a b (c != 0)
+  have hl := UInt64.toNat_lt (IxCC.NatLib.addCarry64 a b (c != 0)).1
   rw [carryOf_toNat_bne] at h
   rw [addCarryLo_toNat]
   omega
 
 theorem addCarryOut_eq_limbOps (a b c : UInt64) :
-    (addCarryOut a b c).toNat = (IxCC.BigNat.addCarry64 a b (c != 0)).2.toNat := by
-  have h := IxCC.BigNat.addCarry64_spec a b (c != 0)
-  have hl := UInt64.toNat_lt (IxCC.BigNat.addCarry64 a b (c != 0)).1
+    (addCarryOut a b c).toNat = (IxCC.NatLib.addCarry64 a b (c != 0)).2.toNat := by
+  have h := IxCC.NatLib.addCarry64_spec a b (c != 0)
+  have hl := UInt64.toNat_lt (IxCC.NatLib.addCarry64 a b (c != 0)).1
   rw [carryOf_toNat_bne] at h
   rw [addCarryOut_toNat]
   omega
 
 theorem subBorrowLo_eq_limbOps (a b c : UInt64) :
-    subBorrowLo a b c = (IxCC.BigNat.subBorrow64 a b (c != 0)).1 := by
+    subBorrowLo a b c = (IxCC.NatLib.subBorrow64 a b (c != 0)).1 := by
   apply UInt64.toNat_inj.mp
-  have h := IxCC.BigNat.subBorrow64_spec a b (c != 0)
-  have hl := UInt64.toNat_lt (IxCC.BigNat.subBorrow64 a b (c != 0)).1
+  have h := IxCC.NatLib.subBorrow64_spec a b (c != 0)
+  have hl := UInt64.toNat_lt (IxCC.NatLib.subBorrow64 a b (c != 0)).1
   have hb := UInt64.toNat_lt b
   have hk1 := carryOf_le_one c.toNat
-  have ho : (IxCC.BigNat.subBorrow64 a b (c != 0)).2.toNat ≤ 1 := by
-    cases (IxCC.BigNat.subBorrow64 a b (c != 0)).2 <;> decide
+  have ho : (IxCC.NatLib.subBorrow64 a b (c != 0)).2.toNat ≤ 1 := by
+    cases (IxCC.NatLib.subBorrow64 a b (c != 0)).2 <;> decide
   rw [carryOf_toNat_bne] at h
   rw [subBorrowLo_toNat]
   omega
 
 theorem subBorrowOut_eq_limbOps (a b c : UInt64) :
-    (subBorrowOut a b c).toNat = (IxCC.BigNat.subBorrow64 a b (c != 0)).2.toNat := by
-  have h := IxCC.BigNat.subBorrow64_spec a b (c != 0)
-  have hl := UInt64.toNat_lt (IxCC.BigNat.subBorrow64 a b (c != 0)).1
+    (subBorrowOut a b c).toNat = (IxCC.NatLib.subBorrow64 a b (c != 0)).2.toNat := by
+  have h := IxCC.NatLib.subBorrow64_spec a b (c != 0)
+  have hl := UInt64.toNat_lt (IxCC.NatLib.subBorrow64 a b (c != 0)).1
   have hb := UInt64.toNat_lt b
   have hk1 := carryOf_le_one c.toNat
-  have ho : (IxCC.BigNat.subBorrow64 a b (c != 0)).2.toNat ≤ 1 := by
-    cases (IxCC.BigNat.subBorrow64 a b (c != 0)).2 <;> decide
+  have ho : (IxCC.NatLib.subBorrow64 a b (c != 0)).2.toNat ≤ 1 := by
+    cases (IxCC.NatLib.subBorrow64 a b (c != 0)).2 <;> decide
   rw [carryOf_toNat_bne] at h
   rw [subBorrowOut_toNat]
   split <;> omega
 
-theorem mulWideLo_eq_limbOps (a b : UInt64) : mulWideLo a b = (IxCC.BigNat.mulWide64 a b).1 := by
+theorem mulWideLo_eq_limbOps (a b : UInt64) : mulWideLo a b = (IxCC.NatLib.mulWide64 a b).1 := by
   apply UInt64.toNat_inj.mp
-  have h := IxCC.BigNat.mulWide64_spec a b
-  have hl := UInt64.toNat_lt (IxCC.BigNat.mulWide64 a b).1
+  have h := IxCC.NatLib.mulWide64_spec a b
+  have hl := UInt64.toNat_lt (IxCC.NatLib.mulWide64 a b).1
   rw [mulWideLo_toNat]
   omega
 
-theorem mulWideHi_eq_limbOps (a b : UInt64) : mulWideHi a b = (IxCC.BigNat.mulWide64 a b).2 := by
+theorem mulWideHi_eq_limbOps (a b : UInt64) : mulWideHi a b = (IxCC.NatLib.mulWide64 a b).2 := by
   apply UInt64.toNat_inj.mp
-  have h := IxCC.BigNat.mulWide64_spec a b
-  have hl := UInt64.toNat_lt (IxCC.BigNat.mulWide64 a b).1
+  have h := IxCC.NatLib.mulWide64_spec a b
+  have hl := UInt64.toNat_lt (IxCC.NatLib.mulWide64 a b).1
   rw [mulWideHi_toNat]
   omega
 
 theorem divWideQ_eq_limbOps (hi lo d : UInt64) (h : hi < d) :
-    divWideQ hi lo d h = (IxCC.BigNat.divWide64 hi lo d h).1 := by
+    divWideQ hi lo d h = (IxCC.NatLib.divWide64 hi lo d h).1 := by
   apply UInt64.toNat_inj.mp
-  rw [divWideQ_toNat, IxCC.BigNat.divWide64_fst]
+  rw [divWideQ_toNat, IxCC.NatLib.divWide64_fst]
 
 theorem divWideR_eq_limbOps (hi lo d : UInt64) (h : hi < d) :
-    divWideR hi lo d h = (IxCC.BigNat.divWide64 hi lo d h).2 := by
+    divWideR hi lo d h = (IxCC.NatLib.divWide64 hi lo d h).2 := by
   apply UInt64.toNat_inj.mp
-  rw [divWideR_toNat, IxCC.BigNat.divWide64_snd]
+  rw [divWideR_toNat, IxCC.NatLib.divWide64_snd]
 
-theorem clz_eq_limbOps (x : UInt64) : clz x = IxCC.BigNat.clz64 x := by
+theorem clz_eq_limbOps (x : UInt64) : clz x = IxCC.NatLib.clz64 x := by
   apply UInt64.toNat_inj.mp
   rw [clz_toNat]
   by_cases hx : x = 0
-  · rw [hx, IxCC.BigNat.clz64_zero]
+  · rw [hx, IxCC.NatLib.clz64_zero]
     rfl
   · have hx' : x.toNat ≠ 0 := fun h0 => hx (UInt64.toNat_inj.mp (h0.trans UInt64.toNat_zero.symm))
-    rw [ite_eq_right hx', IxCC.BigNat.clz64_toNat_of_ne_zero x hx]
+    rw [ite_eq_right hx', IxCC.NatLib.clz64_toNat_of_ne_zero x hx]
 
 /-! ## Against the compiler's limb-component operations -/
 

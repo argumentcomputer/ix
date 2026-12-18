@@ -686,7 +686,7 @@ def wrapCopySliceRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
 
 /-- `natToLimbs(n) -> a`, with `t` the `.packed .w64` table: the limbs of a natural as a fresh
 `.packed .w64` array. The argument is a tagged immediate `2m + 1` or the address of the
-natural's leaf cell (`BigNat.NatLeafCell`, an even word), which is read, not released:
+natural's leaf cell (`NatCells.NatLeafCell`, an even word), which is read, not released:
 * `m = 0` has no limb: the empty array immediate `1`;
 * `0 < m < 2^63` is one limb: a fresh cell holding `m`;
 * a leaf cell's limbs are copied by `extract` into a fresh array cell. A leaf cell and an array

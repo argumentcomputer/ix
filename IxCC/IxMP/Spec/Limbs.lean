@@ -2,7 +2,7 @@
 # Limb readings (`IxMP.Spec.Limbs`)
 
 What a sequence of 64-bit limbs means. Every backend of IxMP states its representation of a
-natural through these definitions: the x86 library's arrays (`IxCC.BigNat`), the two
+natural through these definitions: the x86 library's arrays (`IxCC.NatLib`), the two
 representation primitives of the compiler (`IxCC.NatRep`), and, later, the circuit libraries.
 This module imports nothing beyond Lean's prelude `Init`
 (`IxCCTests.Fences.IxMPSpecClosed` checks the import closure of `IxMP.Spec`).

@@ -131,7 +131,7 @@ def arrayProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
   checkArrayThm ArrayPins.fixed p f op thm
   return (f, .array op thm)
 
-/-- A `limb` proposal: its subject is a pinned `IxCC.BigNat.LimbOps` primitive, its theorem
+/-- A `limb` proposal: its subject is a pinned `IxCC.Nat.LimbOps` primitive, its theorem
 the operation's stored equation (`checkLimb`). -/
 def limbProposal (cfg : Config) (p : Program) (index : AddrMap CId)
     (prop : Proposal) : Except String (CId × Resolve) := do
@@ -234,7 +234,7 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
             resolve := resolve.insert cMk (.array .mk cMk)
             stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
           | .error _ => pure ()
-  -- limb: pinned `IxCC.BigNat.LimbOps` proposals (`checkLimb`).
+  -- limb: pinned `IxCC.Nat.LimbOps` proposals (`checkLimb`).
   if cfg.words then
     for prop in hints do
       if prop.kind != .limb then continue

@@ -1,6 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsRoot
 import IxCC.Cfg.Rc.Proof.Array.CellsUniq
-import IxCC.BigNat.Proof.NatEntry
+import IxCC.Nat.Proof.Entry
 
 /-! # The limbs of a counted leaf cell (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -59,13 +59,13 @@ theorem limbImms_self (n : Nat) : Rt.NatCells.limbImms n n = (litLimbs n).map .i
   rw [limbImms_eq, litLimbs, NatRep.toList_toLimbs, List.map_map]
   rfl
 
-theorem litLimbs_wf (n : Nat) : IxCC.BigNat.WF (litLimbs n).toArray := by
+theorem litLimbs_wf (n : Nat) : IxCC.NatLib.WF (litLimbs n).toArray := by
   rw [litLimbs, Array.toArray_toList]
-  exact IxCC.BigNat.NatEntry.wf_toLimbs n
+  exact IxCC.NatEntry.wf_toLimbs n
 
-theorem litLimbs_val (n : Nat) : IxCC.BigNat.toNat (litLimbs n).toArray = n := by
+theorem litLimbs_val (n : Nat) : IxCC.NatLib.toNat (litLimbs n).toArray = n := by
   rw [litLimbs, Array.toArray_toList]
-  exact IxCC.BigNat.NatEntry.toNat_toLimbs n
+  exact IxCC.NatEntry.toNat_toLimbs n
 
 theorem litLimbs_length (n : Nat) : (litLimbs n).length = (NatRep.limbsOf n).length := by
   rw [litLimbs, NatRep.toList_toLimbs, List.length_map]

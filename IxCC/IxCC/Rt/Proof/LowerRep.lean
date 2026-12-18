@@ -11,7 +11,7 @@ Proves the Stage W2 runtime lowering (`Rt.LowerRep`):
   `natOverflow` (no failure branch!) and memory unchanged.
 * `limbPairRaw_mulWide`, `limbPairRaw_divWide`, `limbPairRaw_addCarry`, `limbPairRaw_subBorrow`:
   a single fused `Lir.Stmt.limb r1 r2 op` binds BOTH raw 64-bit results agreeing exactly with
-  `IxCC.BigNat.{mulWide64, divWide64, addCarry64, subBorrow64}` with zero heap allocation.
+  `IxCC.NatLib.{mulWide64, divWide64, addCarry64, subBorrow64}` with zero heap allocation.
 * `box64_sound` & `unbox64_sound` & `box64_readback`: `box64` allocates a 1-scalar-word cell
   `⟨nobj = 0, nscalar = 1, tag = 0⟩` (`BoxedAt m' addr n`, never failing with `natOverflow`),
   preserves memory below `bump`, reads back via `Rt.readbackWord .boxedWord64`, and `unbox64`
@@ -668,15 +668,15 @@ theorem limbPairRaw_mulWide {ρl : Lir.Env} {mem : X86.Memory} {ctx : Word} {r1 
     {la lb : Lir.Arg} {a b : UInt64} (hne : r1 ≠ r2)
     (ha : la.eval ρl = some a) (hb : lb.eval ρl = some b) :
     ∃ ρl', Lir.Stmt.exec ρl mem ctx (.limb r1 r2 (.mulWide64 la lb)) = some (ρl', mem) ∧
-      ρl'[r1]? = some (IxCC.BigNat.mulWide64 a b).1 ∧
-      ρl'[r2]? = some (IxCC.BigNat.mulWide64 a b).2 ∧
+      ρl'[r1]? = some (IxCC.NatLib.mulWide64 a b).1 ∧
+      ρl'[r2]? = some (IxCC.NatLib.mulWide64 a b).2 ∧
       ∀ y, y ≠ r1 → y ≠ r2 → ρl'[y]? = ρl[y]? := by
   let lo : Word := a * b
   let hi : Word := UInt64.ofNat (a.toNat * b.toNat / 2 ^ 64)
-  have hlo : lo = (IxCC.BigNat.mulWide64 a b).1 :=
+  have hlo : lo = (IxCC.NatLib.mulWide64 a b).1 :=
     UInt64.toNat_inj.mp ((rawMulWideLo_toNat (p := a.toNat) (q := b.toNat) rfl rfl).trans
       (LimbOp.mulWide64_lo_conservative a b))
-  have hhi : hi = (IxCC.BigNat.mulWide64 a b).2 :=
+  have hhi : hi = (IxCC.NatLib.mulWide64 a b).2 :=
     UInt64.toNat_inj.mp ((rawMulWideHi_toNat (p := a.toNat) (q := b.toNat) rfl rfl).trans
       (LimbOp.mulWide64_hi_conservative a b))
   refine ⟨(ρl.insert r1 lo).insert r2 hi, ?_, ?_, ?_, ?_⟩
@@ -689,18 +689,18 @@ theorem limbPairRaw_divWide {ρl : Lir.Env} {mem : X86.Memory} {ctx : Word} {r1 
     {lhi llo ld : Lir.Arg} {hi lo d : UInt64} (hne : r1 ≠ r2) (hlt : hi < d)
     (hhi : lhi.eval ρl = some hi) (hlo : llo.eval ρl = some lo) (hd : ld.eval ρl = some d) :
     ∃ ρl', Lir.Stmt.exec ρl mem ctx (.limb r1 r2 (.divWide64 lhi llo ld)) = some (ρl', mem) ∧
-      ρl'[r1]? = some (IxCC.BigNat.divWide64 hi lo d hlt).1 ∧
-      ρl'[r2]? = some (IxCC.BigNat.divWide64 hi lo d hlt).2 ∧
+      ρl'[r1]? = some (IxCC.NatLib.divWide64 hi lo d hlt).1 ∧
+      ρl'[r2]? = some (IxCC.NatLib.divWide64 hi lo d hlt).2 ∧
       ∀ y, y ≠ r1 → y ≠ r2 → ρl'[y]? = ρl[y]? := by
   have hltNat : hi.toNat < d.toNat := UInt64.lt_iff_toNat_lt.mp hlt
   have hcond : (d.toNat == 0 || decide (d.toNat ≤ hi.toNat)) = false := by
     simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, decide_eq_false_iff_not]; omega
   let qv : Word := UInt64.ofNat ((hi.toNat * 2 ^ 64 + lo.toNat) / d.toNat)
   let rv : Word := UInt64.ofNat ((hi.toNat * 2 ^ 64 + lo.toNat) % d.toNat)
-  have hq : qv = (IxCC.BigNat.divWide64 hi lo d hlt).1 :=
-    UInt64.toNat_inj.mp (by rw [rawDivWideQ_toNat rfl rfl rfl hltNat, IxCC.BigNat.divWide64_fst]; rfl)
-  have hr : rv = (IxCC.BigNat.divWide64 hi lo d hlt).2 :=
-    UInt64.toNat_inj.mp (by rw [rawDivWideR_toNat rfl rfl rfl hltNat, IxCC.BigNat.divWide64_snd]; rfl)
+  have hq : qv = (IxCC.NatLib.divWide64 hi lo d hlt).1 :=
+    UInt64.toNat_inj.mp (by rw [rawDivWideQ_toNat rfl rfl rfl hltNat, IxCC.NatLib.divWide64_fst]; rfl)
+  have hr : rv = (IxCC.NatLib.divWide64 hi lo d hlt).2 :=
+    UInt64.toNat_inj.mp (by rw [rawDivWideR_toNat rfl rfl rfl hltNat, IxCC.NatLib.divWide64_snd]; rfl)
   refine ⟨(ρl.insert r1 qv).insert r2 rv, ?_, ?_, ?_, ?_⟩
   · simp only [Lir.Stmt.exec, Lir.LimbOp.eval, hhi, hlo, hd, Option.bind_eq_bind, Option.bind_some,
       hcond, Bool.false_eq_true, ↓reduceIte, qv, rv]
@@ -713,25 +713,25 @@ theorem limbPairRaw_addCarry {ρl : Lir.Env} {mem : X86.Memory} {ctx : Word} {r1
     (ha : la.eval ρl = some a) (hb : lb.eval ρl = some b)
     (hc : lc.eval ρl = some (UInt64.ofNat c.toNat)) :
     ∃ ρl', Lir.Stmt.exec ρl mem ctx (.limb r1 r2 (.addCarry64 la lb lc)) = some (ρl', mem) ∧
-      ρl'[r1]? = some (IxCC.BigNat.addCarry64 a b c).1 ∧
-      ρl'[r2]? = some (UInt64.ofNat (IxCC.BigNat.addCarry64 a b c).2.toNat) ∧
+      ρl'[r1]? = some (IxCC.NatLib.addCarry64 a b c).1 ∧
+      ρl'[r2]? = some (UInt64.ofNat (IxCC.NatLib.addCarry64 a b c).2.toNat) ∧
       ∀ y, y ≠ r1 → y ≠ r2 → ρl'[y]? = ρl[y]? := by
   let wc : Word := UInt64.ofNat c.toNat
   have hwc : wc.toNat = c.toNat := by cases c <;> decide
   let cin : Nat := if wc == 0 then 0 else 1
   let sv : Word := a + b + UInt64.ofNat cin
   let co : Word := if a.toNat + b.toNat + cin ≥ 2 ^ 64 then 1 else 0
-  have h1 : sv = (IxCC.BigNat.addCarry64 a b c).1 := by
+  have h1 : sv = (IxCC.NatLib.addCarry64 a b c).1 := by
     apply UInt64.toNat_inj.mp
     have hlo := LimbOp.addCarry64_lo_conservative a b c
     simp only [WordOp.eval3, Option.some.injEq, Src.WordResult.word.injEq, true_and] at hlo
     rw [rawAddCarryLo_toNat (p := a.toNat) (q := b.toNat) (c := c.toNat) rfl rfl hwc, hlo]
-  have h2 : co = UInt64.ofNat (IxCC.BigNat.addCarry64 a b c).2.toNat := by
+  have h2 : co = UInt64.ofNat (IxCC.NatLib.addCarry64 a b c).2.toNat := by
     apply UInt64.toNat_inj.mp
     have hout := LimbOp.addCarry64_out_conservative a b c
     simp only [WordOp.eval3, Option.some.injEq, Src.WordResult.word.injEq, true_and] at hout
-    have hlt : (IxCC.BigNat.addCarry64 a b c).2.toNat < 2 ^ 64 := by
-      cases (IxCC.BigNat.addCarry64 a b c).2 <;> decide
+    have hlt : (IxCC.NatLib.addCarry64 a b c).2.toNat < 2 ^ 64 := by
+      cases (IxCC.NatLib.addCarry64 a b c).2 <;> decide
     rw [rawAddCarryOut_toNat (p := a.toNat) (q := b.toNat) (c := c.toNat) rfl rfl hwc, hout,
       toNat_ofNat_lt hlt]
   refine ⟨(ρl.insert r1 sv).insert r2 co, ?_, ?_, ?_, ?_⟩
@@ -746,25 +746,25 @@ theorem limbPairRaw_subBorrow {ρl : Lir.Env} {mem : X86.Memory} {ctx : Word} {r
     (ha : la.eval ρl = some a) (hb : lb.eval ρl = some b)
     (hc : lc.eval ρl = some (UInt64.ofNat bIn.toNat)) :
     ∃ ρl', Lir.Stmt.exec ρl mem ctx (.limb r1 r2 (.subBorrow64 la lb lc)) = some (ρl', mem) ∧
-      ρl'[r1]? = some (IxCC.BigNat.subBorrow64 a b bIn).1 ∧
-      ρl'[r2]? = some (UInt64.ofNat (IxCC.BigNat.subBorrow64 a b bIn).2.toNat) ∧
+      ρl'[r1]? = some (IxCC.NatLib.subBorrow64 a b bIn).1 ∧
+      ρl'[r2]? = some (UInt64.ofNat (IxCC.NatLib.subBorrow64 a b bIn).2.toNat) ∧
       ∀ y, y ≠ r1 → y ≠ r2 → ρl'[y]? = ρl[y]? := by
   let wc : Word := UInt64.ofNat bIn.toNat
   have hwc : wc.toNat = bIn.toNat := by cases bIn <;> decide
   let bin : Nat := if wc == 0 then 0 else 1
   let dv : Word := a - b - UInt64.ofNat bin
   let bo : Word := if a.toNat < b.toNat + bin then 1 else 0
-  have h1 : dv = (IxCC.BigNat.subBorrow64 a b bIn).1 := by
+  have h1 : dv = (IxCC.NatLib.subBorrow64 a b bIn).1 := by
     apply UInt64.toNat_inj.mp
     have hlo := LimbOp.subBorrow64_lo_conservative a b bIn
     simp only [WordOp.eval3, Option.some.injEq, Src.WordResult.word.injEq, true_and] at hlo
     rw [rawSubBorrowLo_toNat (p := a.toNat) (q := b.toNat) (c := bIn.toNat) rfl rfl hwc, hlo]
-  have h2 : bo = UInt64.ofNat (IxCC.BigNat.subBorrow64 a b bIn).2.toNat := by
+  have h2 : bo = UInt64.ofNat (IxCC.NatLib.subBorrow64 a b bIn).2.toNat := by
     apply UInt64.toNat_inj.mp
     have hout := LimbOp.subBorrow64_out_conservative a b bIn
     simp only [WordOp.eval3, Option.some.injEq, Src.WordResult.word.injEq, true_and] at hout
-    have hlt : (IxCC.BigNat.subBorrow64 a b bIn).2.toNat < 2 ^ 64 := by
-      cases (IxCC.BigNat.subBorrow64 a b bIn).2 <;> decide
+    have hlt : (IxCC.NatLib.subBorrow64 a b bIn).2.toNat < 2 ^ 64 := by
+      cases (IxCC.NatLib.subBorrow64 a b bIn).2 <;> decide
     rw [rawSubBorrowOut_toNat (p := a.toNat) (q := b.toNat) (c := bIn.toNat) rfl rfl hwc, hout,
       toNat_ofNat_lt hlt]
   refine ⟨(ρl.insert r1 dv).insert r2 bo, ?_, ?_, ?_, ?_⟩

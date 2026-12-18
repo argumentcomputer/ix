@@ -1,6 +1,6 @@
 import IxCC.Rt.Proof.LangBig
 import IxCC.Rt.Rc.Array.Proof.UnifiedBasic
-import IxCC.BigNat.Proof.Basic
+import IxCC.Nat.Proof.Basic
 
 /-!
 # A placed leaf cell is a live cell of a ready unified heap (`Rt.placeLeaf_ready`)
@@ -9,7 +9,7 @@ import IxCC.BigNat.Proof.Basic
 pointer by the class's bytes. On a big-`Nat` (`Heap true`) heap whose allocator is ready and whose
 free lists are empty (as `cx_init` leaves it), the placed cell is
 
-* a `BigNat.NatLeafCell` of `n` with one reference, in the least class holding its limbs and with
+* a `NatCells.NatLeafCell` of `n` with one reference, in the least class holding its limbs and with
   that class's capacity, and
 * the cell of a fresh location holding `Own.natBody n`: the unified allocator stays ready for the
   heap extended by that cell, with the location bound to the cell's address and one more external
@@ -110,7 +110,7 @@ theorem placeLeaf_ready {heap : Own.Heap true} {addresses : AddressMap} {mem mem
     {n : Nat} (hge : Own.natCellMin ≤ n) {a : Word}
     (hp : placeLeaf ctx mem n = some (a, mem')) :
     ∃ cls, leafClass (natLimbs n).length = some cls ∧ a = bump ∧
-      BigNat.NatLeafCell mem' a 1 cls ((ElemKind.packed .w64).capOfClass cls) (natLimbs n) n ∧
+      NatCells.NatLeafCell mem' a 1 cls ((ElemKind.packed .w64).capOfClass cls) (natLimbs n) n ∧
       ∃ slots', UnifiedAllocatorReady (heap.alloc .rc (Own.natBody n)).2
         (placeAddr addresses heap.size a) mem' (fun l => external l + refsIn l [.loc heap.size])
         ctx base (bump + UInt64.ofNat (classBytes cls)) limit slots' lists := by
@@ -191,11 +191,11 @@ theorem placeLeaf_ready {heap : Own.Heap true} {addresses : AddressMap} {mem mem
         rw [show 8 * (0 + (j + 3)) = 24 + 8 * j by omega]; rfl
       rw [haddr] at hj3
       exact ValAt.of_wordAt (by simpa [ws, leafCellWords] using hj3)
-  have hleaf : BigNat.NatLeafCell (storeWordsFrom mem1 bump 0 ws) bump 1 cls
+  have hleaf : NatCells.NatLeafCell (storeWordsFrom mem1 bump 0 ws) bump 1 cls
       ((ElemKind.packed .w64).capOfClass cls) limbs n := by
     subst hlimbs
-    exact ⟨hcell, by simpa [natLimbs] using BigNat.wf_ofNat n,
-      by simpa [natLimbs] using BigNat.toNat_ofNat n, hge⟩
+    exact ⟨hcell, by simpa [natLimbs] using NatLib.wf_ofNat n,
+      by simpa [natLimbs] using NatLib.toNat_ofNat n, hge⟩
   refine ⟨cls, rfl, rfl, hleaf, ?_⟩
   have hbal0 : Balance heap external (Own.natBody n).fields := fun l => by
     have := (show Balance heap external [] by

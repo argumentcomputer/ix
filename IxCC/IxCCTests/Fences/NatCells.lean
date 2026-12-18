@@ -39,7 +39,7 @@ import IxCC.Cfg.Rc.Proof.NatCells.PackedToList
 import IxCC.Cfg.Rc.Proof.Array.CellsFastLeafDec
 import IxCC.Cfg.Rc.Proof.Array.CellsRawDst
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
-import IxCC.BigNat.Proof.NatLibEqns
+import IxCC.Nat.Proof.LibEqns
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimTagged
 import IxCC.Cfg.Rc.Proof.Array.CellsEntryAbi
 import IxCC.Cfg.Rc.Proof.Array.CellsConsumed
@@ -914,53 +914,53 @@ end IxCCTests.Fences.NatCellsLibrary
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.rawDst_split' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.rawDst_split
 
-/-- info: 'IxCC.BigNat.NatEntry.add_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.add_eqn
+/-- info: 'IxCC.NatEntry.add_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.add_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.sub_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.sub_eqn
+/-- info: 'IxCC.NatEntry.sub_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.sub_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.land_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.land_eqn
+/-- info: 'IxCC.NatEntry.land_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.land_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.lor_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.lor_eqn
+/-- info: 'IxCC.NatEntry.lor_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.lor_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.xor_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.xor_eqn
+/-- info: 'IxCC.NatEntry.xor_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.xor_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.ble_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.ble_eqn
+/-- info: 'IxCC.NatEntry.ble_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.ble_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.blt_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.blt_eqn
+/-- info: 'IxCC.NatEntry.blt_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.blt_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.mul_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.mul_eqn
+/-- info: 'IxCC.NatEntry.mul_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.mul_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.div_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.div_eqn
+/-- info: 'IxCC.NatEntry.div_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.div_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.mod_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.mod_eqn
+/-- info: 'IxCC.NatEntry.mod_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.mod_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.pow_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.pow_eqn
+/-- info: 'IxCC.NatEntry.pow_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.pow_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.gcd_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.gcd_eqn
+/-- info: 'IxCC.NatEntry.gcd_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.gcd_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftLeft_eqn
+/-- info: 'IxCC.NatEntry.shiftLeft_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.shiftLeft_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftRight_eqn
+/-- info: 'IxCC.NatEntry.shiftRight_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.shiftRight_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.pred_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.pred_eqn
+/-- info: 'IxCC.NatEntry.pred_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.pred_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.beq_eqn' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.BigNat.NatEntry.beq_eqn
+/-- info: 'IxCC.NatEntry.beq_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.beq_eqn
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natDiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natDiv

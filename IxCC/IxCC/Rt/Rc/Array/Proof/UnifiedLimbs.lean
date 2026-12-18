@@ -129,7 +129,7 @@ theorem natIn_word {H : Heap nc} {addresses : AddressMap} {mem : Memory} {extern
     (n < 2 ^ 63 ∧ w = UInt64.ofNat (2 * n + 1)) ∨
     (∃ l refs slot cap limbs, v = .loc l ∧ H.cell? l = some (.live refs .dyn (Own.natBody n)) ∧
       slot ∈ slots ∧ slot.kind = .live l ∧ addresses l = some slot.address ∧ w = slot.address ∧
-      BigNat.NatLeafCell mem slot.address refs slot.cls cap limbs n) := by
+      NatCells.NatLeafCell mem slot.address refs slot.cls cap limbs n) := by
   cases v with
   | lit lv =>
     cases lv with

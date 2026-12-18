@@ -1,5 +1,5 @@
 import IxCC.Ground.NatEntryCheck
-import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatLibBridge
 
 /-!
 # The `Nat` library entries' stored equations hold in every model

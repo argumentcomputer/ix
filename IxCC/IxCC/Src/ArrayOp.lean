@@ -39,7 +39,7 @@ denotes (`IxCC.NatRep.natOfLimbs`), and is stuck on any other array. They are th
 that read or build elements as numbers; that is still parametric, since a value relation reads
 literals to equal literals (`Sem.ModelRel.nat`, `asNat`). Natively each is constant time on a limb
 cell with one reference and a copy otherwise; the library's entries over `Nat`
-(`IxCC.BigNat.NatEntry`) are written over them.
+(`IxCC.NatEntry`) are written over them.
 
 This module is distinct from `Src.ArrayOp`/`ByteArrayOp`/`StringOp` (`Src/ArraySpec.lean`), the
 inventories of pinned source constants of the three families.

@@ -361,7 +361,7 @@ inductive Resolve where
   | word (w : Width) (op : WordOp) (thm : CId)
   /-- An `Array` primitive operation (F6a): `op`, its meaning the stored theorem `thm`. -/
   | array (op : ArrayOp) (thm : CId)
-  /-- A 64-bit hardware limb primitive (`IxCC.BigNat.LimbOps`, F6l): `op`, its meaning the
+  /-- A 64-bit hardware limb primitive (`IxCC.Nat.LimbOps`, F6l): `op`, its meaning the
   stored theorem `thm` (`Src.Table.limbEqnType`). -/
   | limb (op : LimbOp) (thm : CId)
   deriving BEq, Repr, Inhabited

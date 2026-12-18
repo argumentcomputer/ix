@@ -140,7 +140,7 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
           (.live (refs - 1) .dyn (Own.natBody n)))
         (placeAddr addresses H.size u) mem' (fun k => ext k + Own.Rc.refsIn k [.loc H.size]) ctx
         base bump' limit slots' lists' ∧
-      (∃ cls cap limbs, BigNat.NatLeafCell mem' u 1 cls cap limbs n) ∧
+      (∃ cls cap limbs, NatCells.NatLeafCell mem' u 1 cls cap limbs n) ∧
       ArrKindsPreserved H (Own.Rc.setCell (H.alloc .rc (Own.natBody n)).2 l
           (.live (refs - 1) .dyn (Own.natBody n))) addresses (placeAddr addresses H.size u) mem mem') ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
@@ -200,7 +200,7 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
         (stop := limbs.length) (by decide) (by omega) hroom
     rw [hEL] at hret hcb hfr hstep
     rw [hEX] at hcb
-    have hleaf1 : BigNat.NatLeafCell mem1 b 1 _ _ limbs n := ⟨hcb, hleaf.wf, hleaf.val, hleaf.ge⟩
+    have hleaf1 : NatCells.NatLeafCell mem1 b 1 _ _ limbs n := ⟨hcb, hleaf.wf, hleaf.val, hleaf.ge⟩
     have hbal : Own.Rc.Balance H (fun k => ext k + Own.Rc.refsIn k [.loc l]) [] := by
       simpa [unifiedCursorTokens] using h.idle.balance
     have hbal0 : Own.Rc.Balance H (fun k => ext k + Own.Rc.refsIn k [.loc l])
@@ -244,7 +244,7 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
     have hfw := MemFrame.write mem1 .w32 (slot.address + 4) (UInt64.ofNat (rc + 2 - 2))
       (by rw [h4]; simp [X86.Width.bytes]; omega)
     have h24 := ha1.shell.classBytes_ge_24
-    have hleaf2 : BigNat.NatLeafCell (storeCount mem1 slot.address (UInt64.ofNat (rc + 2 - 2))) b 1
+    have hleaf2 : NatCells.NatLeafCell (storeCount mem1 slot.address (UInt64.ofNat (rc + 2 - 2))) b 1
         _ _ limbs n :=
       ⟨hfw.arrCell hcb (fun x x1 x2 hx => by
         unfold Span at hx; rw [h4] at hx; simp only [X86.Width.bytes] at hx
@@ -312,7 +312,7 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 v) H 0 = .ok (r, H') ∧
       NatRep mem' n u ∧
       ((n < 2 ^ 63 ∧ u = UInt64.ofNat (2 * n + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem' u 1 cls cap limbs n) ∧
+        ∃ cls cap limbs, NatCells.NatLeafCell mem' u 1 cls cap limbs n) ∧
       (addresses' = addresses ∨ addresses' = placeAddr addresses H.size u) ∧
       ArrKindsPreserved H H' addresses addresses' mem mem') ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)

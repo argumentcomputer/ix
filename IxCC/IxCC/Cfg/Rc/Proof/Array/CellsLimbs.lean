@@ -28,7 +28,7 @@ theorem natRep_of_placeNat {H H' : Own.Heap true} {addresses : AddressMap} {mem 
     (hp : (res, H') = Own.Plain.placeNat H n) :
     res.natIn H' = some n ∧ NatRep mem n w ∧
       ((n < 2 ^ 63 ∧ w = UInt64.ofNat (2 * n + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem w 1 cls cap limbs n) := by
+        ∃ cls cap limbs, NatCells.NatLeafCell mem w 1 cls cap limbs n) := by
   by_cases hlt : n < 2 ^ 63
   · rw [placeNat_small H hlt] at hp
     simp only [Prod.mk.injEq] at hp
@@ -79,7 +79,7 @@ theorem wrapOfLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
         (∀ l, l < H.size → addresses' l = addresses l) ∧
         NatRep mem' n resW ∧
         ((n < 2 ^ 63 ∧ resW = UInt64.ofNat (2 * n + 1)) ∨
-          ∃ cls cap limbs, BigNat.NatLeafCell mem' resW 1 cls cap limbs n)) ∨
+          ∃ cls cap limbs, NatCells.NatLeafCell mem' resW 1 cls cap limbs n)) ∨
       ∃ r : Sem.Resource, ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
         (Lir.State.mk mem ctx ({ fn, label := 0, pos := 0, env := env1 w0 } :: rest)) (clock + c)
         (.resource r)) := by

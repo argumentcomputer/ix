@@ -1,8 +1,8 @@
 import IxMP.Word
 
-/-! # Hardware 64-bit Limb Primitives (`IxCC.BigNat.LimbOps`)
+/-! # Hardware 64-bit Limb Primitives (`IxCC.Nat.LimbOps`)
 
-The five 64-bit limb primitives used by `IxCC.BigNat`, with their specifications over `Nat`:
+The five 64-bit limb primitives used by `IxCC.NatLib`, with their specifications over `Nat`:
 
 1. `addCarry64 (a b : UInt64) (c : Bool) : UInt64 × Bool` — 64-bit add with carry (`adc`)
 2. `subBorrow64 (a b : UInt64) (bIn : Bool) : UInt64 × Bool` — 64-bit subtract with borrow (`sbb`)
@@ -39,7 +39,7 @@ The five 64-bit limb primitives used by `IxCC.BigNat`, with their specifications
 - `IxCC/docs/bignum-design.md` (Scope, Representation, Proof obligation Layer 1).
 -/
 
-namespace IxCC.BigNat
+namespace IxCC.NatLib
 
 /-- The limb radix `2 ^ 64`, used only in specifications and proofs (never in runtime code). -/
 abbrev BASE : Nat := 2 ^ 64
@@ -356,4 +356,4 @@ theorem clz64_eq_nat (x : UInt64) :
     rw [clz64_toNat_of_ne_zero x hx, UInt64.toNat_ofNat']
     exact (Nat.mod_eq_of_lt (by omega)).symm
 
-end IxCC.BigNat
+end IxCC.NatLib

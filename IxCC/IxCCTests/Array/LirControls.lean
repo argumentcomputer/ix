@@ -15,7 +15,7 @@ Exercises:
    verified by both `ELFValidate.check` and `ELFCheckK.checkK`, plus `readelf -W -S -s`
    on the emitted `.o` file.
 2. `Rt.Readback.Array` over `ELFRodata.mapRodata`: `readbackString`,
-   `readbackByteArrayObs`, `readbackBigNat` (both small `< 2^63` and canonical
+   `readbackByteArrayObs`, `readbackNatCell` (both small `< 2^63` and canonical
    `BigNat ≥ 2^63`), and `readbackBoxedArray`.
 3. `Lir.eval` checks across `arrClassFor`/`arrClassWords` (all 71 classes),
    `arrSize`/`arrCap`/`arrGet`/`byteArrGet`, and `arrDec` on read-only `.rodata`
@@ -48,8 +48,8 @@ def testRodataAndReadback (logs : System.FilePath) (cnt : IO.Ref Nat) : IO Unit 
   let (t1, offStr) := t0.addString "cx_static_str" "Hello, IxCC UTF-8: λ→∀!"
   let (t2, offBytes) := t1.addByteArray "cx_static_bytes" (ByteArray.mk #[0, 1, 0x7f, 0x80, 0xfe, 0xff])
   let bigVal : Nat := (1 <<< 128) + (0xdeadbeefcafe1234 <<< 64) + 0x0123456789abcdef
-  let bigLimbs : List Word := (BigNat.ofNat bigVal).toList
-  let (t3, offBig) := t2.addLimbArray "cx_static_bignat" bigLimbs
+  let bigLimbs : List Word := (NatLib.ofNat bigVal).toList
+  let (t3, offBig) := t2.addLimbArray "cx_static_natcell" bigLimbs
   let (t4, offBoxed) := t3.addBoxedArray "cx_static_boxed" [1, 3, 5, 7, 9]
   let (t5, offCtor) := t4.addCtor "cx_static_ctor" 1 [41, 83]
   -- Emit a valid ELF64 relocatable object with both `.text` (single `ret`) and `.rodata`
@@ -74,7 +74,7 @@ def testRodataAndReadback (logs : System.FilePath) (cnt : IO.Ref Nat) : IO Unit 
     check (re.exitCode == 0) "readelf accepts emitted .rodata ELF64 object" cnt
     check (hasSubstr re.stdout ".rodata") "readelf shows .rodata section" cnt
     check (hasSubstr re.stdout "cx_static_str") "readelf shows cx_static_str symbol" cnt
-    check (hasSubstr re.stdout "cx_static_bignat") "readelf shows cx_static_bignat symbol" cnt
+    check (hasSubstr re.stdout "cx_static_natcell") "readelf shows cx_static_natcell symbol" cnt
     -- Map `.rodata` read-only at 0x400000 and verify Readback + Lir queries + read-only `arrDec`
     let base : Word := 0x400000
     let mem := mapRodata Memory.unmapped base t5.bytes
@@ -88,10 +88,10 @@ def testRodataAndReadback (logs : System.FilePath) (cnt : IO.Ref Nat) : IO Unit 
       "readbackString exact UTF-8 round-trip on .rodata" cnt
     check (readbackByteArrayObs mem addrBytes == some (.bytes [0, 1, 0x7f, 0x80, 0xfe, 0xff]))
       "readbackByteArrayObs exact round-trip on .rodata" cnt
-    check (readbackBigNat mem (UInt64.ofNat (2 * 42 + 1)) == some 42)
-      "readbackBigNat small immediate" cnt
-    check (readbackBigNat mem addrBig == some bigVal)
-      "readbackBigNat >= 2^63 static limb cell" cnt
+    check (readbackNatCell mem (UInt64.ofNat (2 * 42 + 1)) == some 42)
+      "readbackNatCell small immediate" cnt
+    check (readbackNatCell mem addrBig == some bigVal)
+      "readbackNatCell >= 2^63 static limb cell" cnt
     check (readbackBoxedArray {} 4 mem .nat addrBoxed == some [.nat 0, .nat 1, .nat 2, .nat 3, .nat 4])
       "readbackBoxedArray on .rodata" cnt
     -- Lir.eval queries on read-only `.rodata`

@@ -1,6 +1,6 @@
 import IxMP.Spec.Limbs
 import IxCC.Nat.Rep
-import IxCC.BigNat.Basic
+import IxCC.Nat.Basic
 
 /-!
 # The x86 side's limb readings are IxMP's (`IxMP.Bridge.X86`)
@@ -10,10 +10,10 @@ Two readings of a limb sequence exist on the x86 side, and both are IxMP's:
 * `IxCC.NatRep` (the compiler's two representation primitives `toLimbs`/`ofLimbs`, specified over
   lists of naturals): `natOfLimbs_eq_natRep`, `canonical_iff_natRep`, `limbsOf_eq_natRep`,
   `toLimbs_toList`, `ofLimbs_eq_natOfLimbs`;
-* `IxCC.BigNat` (the library over `Array UInt64`): `toNat_eq_natOfLimbs`,
+* `IxCC.NatLib` (the library over `Array UInt64`): `toNat_eq_natOfLimbs`,
   `toNatPrefix_eq_natOfWindow`, `wf_iff_canonical`, `getLimb_eq_limbAt`.
 
-So every theorem of the existing library about `BigNat.toNat` is a theorem about
+So every theorem of the existing library about `NatLib.toNat` is a theorem about
 `IxMP.Spec.natOfLimbs`, by rewriting. The import goes from IxMP to the compiler, never back.
 -/
 
@@ -72,28 +72,28 @@ theorem ofLimbs_eq_natOfLimbs (a : Array UInt64) :
     IxCC.NatRep.ofLimbs a = natOfLimbs a.toList := by
   rw [IxCC.NatRep.ofLimbs_spec, natOfLimbs_eq_natRep]
 
-/-! ## `IxCC.BigNat` -/
+/-! ## `IxCC.NatLib` -/
 
 /-- The library's limb read is IxMP's. -/
-theorem getLimb_eq_limbAt (a : Array UInt64) (i : Nat) : IxCC.BigNat.getLimb a i = limbAt a i :=
+theorem getLimb_eq_limbAt (a : Array UInt64) (i : Nat) : IxCC.NatLib.getLimb a i = limbAt a i :=
   rfl
 
 /-- The library's prefix value is IxMP's window from `0`. -/
 theorem toNatPrefix_eq_natOfWindow (a : Array UInt64) :
-    ∀ k : Nat, IxCC.BigNat.toNatPrefix a k = natOfWindow a 0 k
+    ∀ k : Nat, IxCC.NatLib.toNatPrefix a k = natOfWindow a 0 k
   | 0 => rfl
   | k + 1 => by
-    show IxCC.BigNat.toNatPrefix a k + (IxCC.BigNat.getLimb a k).toNat * (2 ^ 64) ^ k = _
+    show IxCC.NatLib.toNatPrefix a k + (IxCC.NatLib.getLimb a k).toNat * (2 ^ 64) ^ k = _
     rw [toNatPrefix_eq_natOfWindow a k, natOfWindow_succ_high, Nat.zero_add, getLimb_eq_limbAt,
       Nat.mul_comm ((limbAt a k).toNat)]
 
 /-- **The library's `toNat` is IxMP's value.** -/
-theorem toNat_eq_natOfLimbs (a : Array UInt64) : IxCC.BigNat.toNat a = natOfLimbs a.toList := by
+theorem toNat_eq_natOfLimbs (a : Array UInt64) : IxCC.NatLib.toNat a = natOfLimbs a.toList := by
   rw [natOfLimbs_toList]
   exact toNatPrefix_eq_natOfWindow a a.size
 
 /-- **The library's normal form `WF` is IxMP's canonical form.** -/
-theorem wf_iff_canonical (a : Array UInt64) : IxCC.BigNat.WF a ↔ Canonical a.toList := by
+theorem wf_iff_canonical (a : Array UInt64) : IxCC.NatLib.WF a ↔ Canonical a.toList := by
   rw [canonical_toList_iff]
   exact Iff.rfl
 

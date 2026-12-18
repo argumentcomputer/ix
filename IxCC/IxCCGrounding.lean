@@ -54,7 +54,7 @@ import IxCCGrounding.PcRoot
 import IxCCGrounding.LimbWord
 import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
-import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatLibBridge
 import IxCCGrounding.NatRepModel
 import IxCCGrounding.NatRepStmt
 import IxCCGrounding.Guess
@@ -66,5 +66,5 @@ import IxCCGrounding.Forward
 import IxCCGrounding.CsimpQuot
 import IxCCGrounding.ByteRoot
 import IxCCGrounding.LetTyped
-import IxCCGrounding.BigNatL
+import IxCCGrounding.NatLibL
 import IxCCGrounding.NatEntryRoot

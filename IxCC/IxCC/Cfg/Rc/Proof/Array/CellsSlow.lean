@@ -4,7 +4,7 @@ import IxCC.Rt.Rc.Array.Proof.Call
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.ArrayUniq
 import IxCC.Rt.Rc.Array.Proof.Exec
-import IxCC.BigNat.Proof.NatEntry
+import IxCC.Nat.Proof.Entry
 import IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers
 
 /-! # The slow edge of a `Nat` primitive in the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)
@@ -425,11 +425,11 @@ blocks 0 and 1): the word comes back unchanged, the memory untouched, with no ch
 theorem ensureUniq_keep {P : Lir.Program} {t : ArrStaticFns} {k : ElemKind} {fn : Nat}
     (hfn : P.funcs[fn]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t k)) {mem : Memory}
     {ctx w : Word} {n : Nat} (hrep : NatRep mem n w)
-    (hone : 2 ^ 63 ≤ n → ∃ cls cap limbs, IxCC.Rt.BigNat.NatLeafCell mem w 1 cls cap limbs n) :
+    (hone : 2 ^ 63 ≤ n → ∃ cls cap limbs, IxCC.Rt.NatCells.NatLeafCell mem w 1 cls cap limbs n) :
     Returns1 P fn (({} : Lir.Env).insert 0 w) mem ctx 0 w mem := by
   rcases hrep with ⟨hlt, rfl⟩ | ⟨hge, _⟩
   · have hodd : Lir.Cond.holds .tnz .w64 (UInt64.ofNat (2 * n + 1)) 1 = true := by
-      have h1 := IxCC.Rt.BigNat.natWord_low_bit (natWord_of_lt hlt)
+      have h1 := IxCC.Rt.NatCells.natWord_low_bit (natWord_of_lt hlt)
       simp only [Lir.Cond.holds, IxCC.Rt.Proof.truncate_w64, h1]
       decide
     exact returns1_of_star (lbl := 3)

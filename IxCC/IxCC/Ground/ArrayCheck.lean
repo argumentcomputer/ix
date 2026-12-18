@@ -6,7 +6,7 @@ import IxCC.Src.Table.Array
 
 Moves the pure Boolean `Array` grounding checks (`eqE`, `listBasisB`, `ArrayKeys`, `arrayBasisB`,
 `ListCanonKeys`, `ListOpsKeys`, `ArrayAuxKeys`, `listCanonB`, `listOpsStoredB`, `arrayStmtOkB`,
-`arrayMkOkB`, `arrayHeadB`, `arrayPinsOkB`, `arrayB`) out of `IxCCGrounding.{BigNatBridge,ArrayFire}`
+`arrayMkOkB`, `arrayHeadB`, `arrayPinsOkB`, `arrayB`) out of `IxCCGrounding.{NatLibBridge,ArrayFire}`
 into production so `IxCC.Ground.Pipeline`, `IxCC.Exe.CertShaped`, and `IxCC.Cli` run the exact same
 decisions that `IxCCGrounding.LetTyped` and `IxCCCorrect.VerifySoundStdinA` prove sound.
 
@@ -94,7 +94,7 @@ structure ListCanonKeys where
   deriving DecidableEq
 
 /-- Keys for the 5 `List` operations and their 13 universe-0 defining equations used by
-`BigNatBridge.ListOpsModel`. -/
+`NatLibBridge.ListOpsModel`. -/
 structure ListOpsKeys where
   kLength : KKey
   kConcat : KKey
@@ -924,7 +924,7 @@ def slWithArraysP (src : Program) (Sl : List CId) : List CId :=
 `"caseShapeP"`/`"caseProg"` gated on reachable constants, `"eqnCorr"`, `"valueCorr"` and
 `"letWit"` read through `corrLetSB` and `witDomsL`, `"strs"` widened to the closure's literals
 checked (`strLitsB`), plus `listCtorsPB`. -/
-def checkPartsBigNatCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+def checkPartsNatLibCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
   ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
     if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
@@ -937,40 +937,40 @@ def checkPartsBigNatCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf 
     else nb) ++
   [("listCtors", listCtorsPB env)]
 
-/-- The part names of `checkPartsBigNatCoreL`, in order. -/
-theorem checkPartsBigNatCoreL_names (p : Program) (env : KEnv) (κ : CId → KKey)
+/-- The part names of `checkPartsNatLibCoreL`, in order. -/
+theorem checkPartsNatLibCoreL_names (p : Program) (env : KEnv) (κ : CId → KKey)
     (lpsOf : CId → List Nat) (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) :
-    (checkPartsBigNatCoreL p env κ lpsOf ann Sl).map (·.1) =
+    (checkPartsNatLibCoreL p env κ lpsOf ann Sl).map (·.1) =
       ["stored", "lvls", "nodup", "noCsimp", "wordOnly", "declOk", "recShape", "notOpaque",
        "prim", "ctor", "caseRecP", "defn", "eqnNames", "proj", "pins", "natBasis", "eqBasis",
        "eqnShape", "eqnCorrLet", "eqnClosed", "valueCorrLet", "valueClosed", "letWitL",
        "okClosed", "caseShapeOkP", "caseProgOkP", "strLits", "listCtors"] := by
-  simp [checkPartsBigNatCoreL, checkPartsWP, checkPartsW, checkParts, checkPartsWith]
+  simp [checkPartsNatLibCoreL, checkPartsWP, checkPartsW, checkParts, checkPartsWith]
 
-/-- **The `BigNat` core check**: `checkPartsBigNatCoreL`, `letTypedCheckB`, an array/limb
+/-- **The `BigNat` core check**: `checkPartsNatLibCoreL`, `letTypedCheckB`, an array/limb
 callback (so production stays `Denotes`-free) and `punitSortB` on `Sl`. -/
-def groundCheckBigNatCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+def groundCheckNatLibCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
     (arrLimbCheck : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool :=
       fun _ _ _ _ _ => true) : Bool :=
-  (checkPartsBigNatCoreL p env κ lpsOf ann Sl).all (·.2) &&
+  (checkPartsNatLibCoreL p env κ lpsOf ann Sl).all (·.2) &&
   letTypedCheckB p env κ lpsOf ann Sl &&
   arrLimbCheck p env κ lpsOf Sl &&
   Sl.all (punitSortB p env κ)
 
 /-- **Production Route M + F6a (`Array`) grounding conjuncts** (without limb entries):
-`checkPartsBigNatCoreL` plus `"array"` (`arrayB`), `"noLimb"` (`noLimbPB`), and
+`checkPartsNatLibCoreL` plus `"array"` (`arrayB`), `"noLimb"` (`noLimbPB`), and
 `"letTyped"` (`letTypedCheckB`). -/
 def checkPartsArrL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys) :
     List (String × Bool) :=
-  checkPartsBigNatCoreL p env κ lpsOf ann Sl ++
+  checkPartsNatLibCoreL p env κ lpsOf ann Sl ++
   [ ("array", arrayB p env κ lpsOf Sl arrAux),
     ("noLimb", noLimbPB p Sl),
     ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) ]
 
 /-- **Production Route M + F6a (`Array`) grounding check** (`checkPartsArrL` + `punitSortB`,
-`Denotes`-free). Equivalent to `groundCheckBigNatL ... && noLimbB`. -/
+`Denotes`-free). Equivalent to `groundCheckNatLibL ... && noLimbB`. -/
 def groundCheckArrL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys) : Bool :=
   (checkPartsArrL p env κ lpsOf ann Sl arrAux).all (·.2) && Sl.all (punitSortB p env κ)

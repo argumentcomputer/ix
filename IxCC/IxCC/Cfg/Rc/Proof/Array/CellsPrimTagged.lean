@@ -152,7 +152,7 @@ theorem primCells_nat_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       valueWord addresses'' r = some uw ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n)) ∨
+        ∃ cls cap limbs, NatCells.NatLeafCell mem'' uw 1 cls cap limbs n)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) (clock + c)
       (.resource .heap) := by

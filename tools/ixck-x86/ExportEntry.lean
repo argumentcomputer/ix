@@ -1,12 +1,12 @@
 import IxCK.Kernel.X86
-import IxCC.BigNat.Proof.NatLibEqns
+import IxCC.Nat.Proof.LibEqns
 import IxCC.Nat.Rep
 
 /-!
 # `IxCK-x86` Closure Export Entrypoints (`tools/ixck-x86/ExportEntry.lean`)
 
 Compiled from `IxCC/` via `ix compile --no-build --consts ... --out X.ixe`
-with the 16 canonical `IxCC.BigNat.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn`
+with the 16 canonical `IxCC.NatEntry.*_eqn` and 4 `IxCC.NatRep.*_eqn`
 theorems bundled alongside the chosen root(s), then lowered directly via
 `AutoHints` (zero `equations.json` sidecar!):
 

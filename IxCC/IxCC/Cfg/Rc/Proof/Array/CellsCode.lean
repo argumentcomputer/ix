@@ -254,14 +254,14 @@ section untag
 open IxCC.Rt.Lower
 open IxCC.Src (NatMap)
 
-theorem toNat_singleton (l : Word) : IxCC.BigNat.toNat #[l] = l.toNat := by
-  simp [IxCC.BigNat.toNat, IxCC.BigNat.toNatPrefix, IxCC.BigNat.getLimb]
+theorem toNat_singleton (l : Word) : IxCC.NatLib.toNat #[l] = l.toNat := by
+  simp [IxCC.NatLib.toNat, IxCC.NatLib.toNatPrefix, IxCC.NatLib.getLimb]
 
 /-- A canonical cell of a natural below `2^64` has one limb, and that limb is the natural. -/
 theorem NatCellView.one_limb {mem : Memory} {addr : Word} {limbs : List Word} {n : Nat}
     (h : NatCellView mem addr limbs n) (hn : n < 2 ^ 64) :
     ∃ l, limbs = [l] ∧ l.toNat = n := by
-  have hlt := IxCC.BigNat.toNat_lt limbs.toArray
+  have hlt := IxCC.NatLib.toNat_lt limbs.toArray
   have hge := h.ge
   rw [h.val, List.size_toArray] at hlt
   unfold Own.natCellMin at hge
@@ -269,7 +269,7 @@ theorem NatCellView.one_limb {mem : Memory} {addr : Word} {limbs : List Word} {n
   | [], _, hlt => simp at hlt; omega
   | [l], h, _ => exact ⟨l, rfl, by rw [← h.val, toNat_singleton]⟩
   | a :: b :: rest, h, _ =>
-    have htop := IxCC.BigNat.toNat_ge_top _ h.wf (by simp)
+    have htop := IxCC.NatLib.toNat_ge_top _ h.wf (by simp)
     rw [h.val] at htop
     simp only [List.size_toArray, List.length_cons] at htop
     have : (2 ^ 64) ^ 1 ≤ (2 ^ 64) ^ (rest.length + 1 + 1 - 1) :=
@@ -475,7 +475,7 @@ theorem untagStT_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     rcases hrep with ⟨hlt, rfl⟩ | ⟨hge, limbs, hv⟩
     · -- an immediate
       have hnat : natWord n = some (UInt64.ofNat (2 * n + 1)) := natWord_of_lt hlt
-      have hodd : UInt64.ofNat (2 * n + 1) &&& 1 = 1 := IxCC.Rt.BigNat.natWord_low_bit hnat
+      have hodd : UInt64.ofNat (2 * n + 1) &&& 1 = 1 := IxCC.Rt.NatCells.natWord_low_bit hnat
       have h1 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
         (e := ⟨off + st.next, []⟩) (vals := []) hF hlb hpos hterm.symm ht rfl
         (by rw [holds_tz_odd hodd] <;> rfl) rfl hib (by simp [hibp, Lir.bindParams])

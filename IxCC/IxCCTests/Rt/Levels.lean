@@ -366,9 +366,9 @@ private def mulAddLoopRef (iters a b accLo accHi : UInt64) : UInt64 := Id.run do
   let mut lo := accLo
   let mut hi := accHi
   while k != 0 do
-    let (pLo, pHi) := IxCC.BigNat.mulWide64 a b
-    let (lo', c1) := IxCC.BigNat.addCarry64 lo pLo false
-    let (hi', _) := IxCC.BigNat.addCarry64 hi pHi c1
+    let (pLo, pHi) := IxCC.NatLib.mulWide64 a b
+    let (lo', c1) := IxCC.NatLib.addCarry64 lo pLo false
+    let (hi', _) := IxCC.NatLib.addCarry64 hi pHi c1
     lo := lo'
     hi := hi'
     k := k - 1
@@ -695,12 +695,12 @@ def stageW2 (a : Assert) (tools : Option Native.Tools) : IO (Array String) := do
     expect a (countHeapFails fn == 0)
       s!"w2Limbs f{fi}: expected 0 heap allocations, got {countHeapFails fn} heap-fail blocks"
   let clzCases : List (List Word × Word) :=
-    ([0, 1, 2, 0x80000000, loMax, hiBit, maxW]).map fun x => ([x], IxCC.BigNat.clz64 x)
+    ([0, 1, 2, 0x80000000, loMax, hiBit, maxW]).map fun x => ([x], IxCC.NatLib.clz64 x)
   for (xs, want) in clzCases do
     checkRepRaw a cLimb memLimb msLimb "w2_clz64" 0 xs want; modelRuns := modelRuns + 1
   let mulCases : List (List Word × Word) :=
     ([(0, 0), (maxW, maxW), (hiBit, hiBit), (0x123456789ABCDEF0, 0xFEDCBA9876543210)]).map fun (x, y) =>
-      let (lo, hi) := IxCC.BigNat.mulWide64 x y; ([x, y], lo ^^^ hi)
+      let (lo, hi) := IxCC.NatLib.mulWide64 x y; ([x, y], lo ^^^ hi)
   for (xs, want) in mulCases do
     checkRepRaw a cLimb memLimb msLimb "w2_mulWide" 1 xs want; modelRuns := modelRuns + 1
   let divInputs : List (Word × Word × Word) := [
@@ -708,18 +708,18 @@ def stageW2 (a : Assert) (tools : Option Native.Tools) : IO (Array String) := do
   ]
   let divCases : List (List Word × Word) := divInputs.filterMap fun (hi, lo, d) =>
     if h : hi < d then
-      let (q, r) := IxCC.BigNat.divWide64 hi lo d h; some ([hi, lo, d], q ^^^ r)
+      let (q, r) := IxCC.NatLib.divWide64 hi lo d h; some ([hi, lo, d], q ^^^ r)
     else none
   for (xs, want) in divCases do
     checkRepRaw a cLimb memLimb msLimb "w2_divWide" 2 xs want; modelRuns := modelRuns + 1
   let acCases : List (List Word × Word) :=
     ([(maxW, 0, false), (maxW, 0, true), (maxW, maxW, true), (hiBit, hiBit, false)]).map fun (x, y, c) =>
-      let (lo, co) := IxCC.BigNat.addCarry64 x y c; ([x, y, UInt64.ofNat c.toNat], lo + UInt64.ofNat co.toNat)
+      let (lo, co) := IxCC.NatLib.addCarry64 x y c; ([x, y, UInt64.ofNat c.toNat], lo + UInt64.ofNat co.toNat)
   for (xs, want) in acCases do
     checkRepRaw a cLimb memLimb msLimb "w2_addCarry" 3 xs want; modelRuns := modelRuns + 1
   let sbCases : List (List Word × Word) :=
     ([(0, 0, true), (0, 1, false), (1, 1, true), (hiBit, maxW, true), (maxW, hiBit, false)]).map fun (x, y, b) =>
-      let (lo, bo) := IxCC.BigNat.subBorrow64 x y b; ([x, y, UInt64.ofNat b.toNat], lo + UInt64.ofNat bo.toNat)
+      let (lo, bo) := IxCC.NatLib.subBorrow64 x y b; ([x, y, UInt64.ofNat b.toNat], lo + UInt64.ofNat bo.toNat)
   for (xs, want) in sbCases do
     checkRepRaw a cLimb memLimb msLimb "w2_subBorrow" 4 xs want; modelRuns := modelRuns + 1
   let loopModelCases : List (List Word × Word) := [

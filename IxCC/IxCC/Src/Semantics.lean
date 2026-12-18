@@ -344,7 +344,7 @@ def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : Lis
     | _, _ => .stuck
 
 /-- F6l on the forced value arguments of the 5 64-bit hardware limb primitives
-(`IxCC.BigNat.LimbOps`). -/
+(`IxCC.Nat.LimbOps`). -/
 def limbValue (p : Program) (op : LimbOp) : List Value → Result Value
   | [vx] =>
     if op != .clz64 then .stuck

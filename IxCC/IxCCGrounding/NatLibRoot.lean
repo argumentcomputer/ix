@@ -3,20 +3,20 @@ import IxCCGrounding.StrForm
 import IxCCGrounding.ArrayFire
 import IxCCGrounding.LimbFire
 
-/-! # BigNat grounding helpers (`IxCCGrounding.BigNatRoot`)
+/-! # BigNat grounding helpers (`IxCCGrounding.NatLibRoot`)
 
 Pieces of the `BigNat` grounding over `Ix.Kernel.Model`, read by the typed-let check
 (`IxCCGrounding.LetTyped`):
 
-1. **Decidable checks** `listCtorsB`, `okInB`, `bigNatOkB`, `caseShapeOkPB`, `caseProgOkPB` and
-   what they establish (`listCtors_of_check`, `okIn_of_check`, `bigNatOk_of_check`).
+1. **Decidable checks** `listCtorsB`, `okInB`, `natLibOkB`, `caseShapeOkPB`, `caseProgOkPB` and
+   what they establish (`listCtors_of_check`, `okIn_of_check`, `natLibOk_of_check`).
 2. **`limbArraySet_of_relV` / `relV_mkLimbArray`**: a `Src` value built from `xs : Array UInt64`
    (`mkLimbArrayVal?`) is related to `limbArraySet`, and a related value that reads back
    (`readLimbArrayVal?`) to `zs` is `limbArraySet … zs`.
-3. **`bigNat_binop_src_sound_of_allP` / `bigNat_cmp_src_sound_of_allP`**: `IxCC.Src.run` on a
-   frozen `Array UInt64` `BigNat` operation agrees with `op.eval2` on `BigNat.toNat`, from
-   `AllP`, a faithful stored reading and `NatBasis`; `IxCCGrounding.BigNatL` obtains those facts
-   from `groundCheckBigNatL`.
+3. **`natLib_binop_src_sound_of_allP` / `natLib_cmp_src_sound_of_allP`**: `IxCC.Src.run` on a
+   frozen `Array UInt64` `BigNat` operation agrees with `op.eval2` on `NatLib.toNat`, from
+   `AllP`, a faithful stored reading and `NatBasis`; `IxCCGrounding.NatLibL` obtains those facts
+   from `groundCheckNatLibL`.
 
 Zero `sorry`, zero custom axioms, strictly `[propext, Classical.choice, Quot.sound]`. -/
 
@@ -29,7 +29,7 @@ open IxCC.Src (CId Program Value Slot Levels Term Width PrimOp)
 
 universe w
 
-/-! ## Decidable checks (`listCtorsB`, `okInB`, `bigNatOkB`, `caseShapeOkPB`, `caseProgOkPB`) -/
+/-! ## Decidable checks (`listCtorsB`, `okInB`, `natLibOkB`, `caseShapeOkPB`, `caseProgOkPB`) -/
 
 /-- `List.nil` is stored as a 1-param, 0-field constructor and `List.cons` as a 1-param,
 2-field constructor. -/
@@ -85,18 +85,18 @@ def optOkInB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × L
 
 /-- Check `OkIn` for the 4 constructors materialized by F6a (`Array.mk`, `List.nil`, `List.cons`
 at `[0]`) and F6l (`Prod.mk` at `[0, 0]`). -/
-def bigNatOkB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
+def natLibOkB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
   optOkInB p ann Inst p.known.arrayMk [0] &&
   optOkInB p ann Inst p.known.listNil [0] &&
   optOkInB p ann Inst p.known.listCons [0] &&
   optOkInB p ann Inst p.known.prodMk [0, 0]
 
-theorem bigNatOk_of_check {p : Program} {ann : IxCC.Src.Relevance.Ann} {Inst : List (CId × Levels)}
-    (h : bigNatOkB p ann Inst = true) :
+theorem natLibOk_of_check {p : Program} {ann : IxCC.Src.Relevance.Ann} {Inst : List (CId × Levels)}
+    (h : natLibOkB p ann Inst = true) :
     (∀ c, (p.known.arrayMk = some c ∨ p.known.listNil = some c ∨ p.known.listCons = some c) →
       OkIn p ann Inst c [0]) ∧
     (∀ c, p.known.prodMk = some c → OkIn p ann Inst c [0, 0]) := by
-  unfold bigNatOkB at h
+  unfold natLibOkB at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨hArr, hNil⟩, hCons⟩, hProd⟩ := h
   constructor
@@ -122,7 +122,7 @@ def caseProgOkPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Src.
 
 /-! ## `Array UInt64` values over `Ix.Kernel.Model` -/
 
-section BigNatSem
+section NatLibSem
 
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
 
@@ -281,12 +281,12 @@ theorem limbArraySet_of_relV {p : Program} {κ : CId → KKey} {lpsOf : CId → 
 
 /-- **End-to-end `Src.run` → Layer-1 mathematical `Nat` soundness for binary `BigNat` operations**:
 any frozen `Array UInt64 → Array UInt64 → Array UInt64` root whose closure has `AllP` at
-`OkIn p ann Inst`, a faithful stored reading and `NatBasis` (the facts `groundCheckBigNatL` gives,
-see `bigNat_binop_src_sound`) agrees with `op.eval2` on `BigNat.toNat`, directly over
+`OkIn p ann Inst`, a faithful stored reading and `NatBasis` (the facts `groundCheckNatLibL` gives,
+see `natLib_binop_src_sound`) agrees with `op.eval2` on `NatLib.toNat`, directly over
 `Ix.Kernel.Model`. -/
-theorem bigNat_binop_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+theorem natLib_binop_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
-    {tk : TowKeys} {bn : BigNatSpecKeys}
+    {tk : TowKeys} {bn : NatLibSpecKeys}
     {kB kR kS kNe kThm : KKey} {op : PrimOp} {root cU64 : CId}
     {Inst : List (CId × Levels)} {ta : TowAux}
     {ciAdd ciMul ciPow ciToNat ciOp ciNatOp : ConstantInfo .anon} {mb1 mb2 : BinderMeta}
@@ -294,7 +294,7 @@ theorem bigNat_binop_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf 
     (hN : NatBasis env) (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) k)
     (hlc : listCtorsB env = true) (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf [root] Inst = true)
-    (hbok : bigNatOkB p ann Inst = true)
+    (hbok : natLibOkB p ann Inst = true)
     (hSroot : root ∈ Sl) (hOkRoot : Ok p ann root [])
     (hB : BoolBasis env) (hE : EqBasis env) (hLB : ListBasis env) (hBeq : NatBeqStored env)
     (hNe : BoolTrueNeFalseStored env kNe) (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -317,19 +317,19 @@ theorem bigNat_binop_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf 
           (.app (.const arrAux.ak.array [.zero]) (.const tk.ty [])) mb2) mb1)
     (hmb1 : mb1.pw = .never) (hmb2 : mb2.pw = .never)
     (hfNO : env.find? (primKey op) = some ciNatOp) (hlNO : ciNatOp.toConstantVal.levelParams = [])
-    (hThm : BigNatBinThmStored env tk arrAux.ak bn (κ root) (primKey op) kThm)
+    (hThm : NatLibBinThmStored env tk arrAux.ak bn (κ root) (primKey op) kThm)
     (hTN : ToNatModel M tk arrAux.ak bn (fun _ => 0))
     {k : Nat} {xs ys zs : Array UInt64} {va vb vr : Value} {r : Nat}
     (hmkA : mkLimbArrayVal? p cU64 xs = some va)
     (hmkB : mkLimbArrayVal? p cU64 ys = some vb)
     (hrun : IxCC.Src.run p k root [va, vb] = .ok vr)
     (hrd : readLimbArrayVal? p vr = some zs)
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .nat r) :
-    IxCC.BigNat.toNat zs = r := by
+    (hev : op.eval2 (IxCC.NatLib.toNat xs) (IxCC.NatLib.toNat ys) = .nat r) :
+    IxCC.NatLib.toNat zs = r := by
   let φ0 : LevelParam → Nat := fun _ => 0
   let ρ0 : BVarIdx → V := fun _ => empty
   obtain ⟨hseeds, _, _⟩ := instFacts_of_check hinst
-  obtain ⟨hOkArr, _⟩ := bigNatOk_of_check hbok
+  obtain ⟨hOkArr, _⟩ := natLibOk_of_check hbok
   obtain ⟨⟨cvN, hfN⟩, ⟨cvK, hfK⟩⟩ := listCtors_of_check hlc
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   have hAll := hAllK k
@@ -383,15 +383,15 @@ theorem bigNat_binop_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf 
     rwa [Denotes_functional hB2 (hDom _)] at hm2
   have hModelEq := limbArraySet_of_relV hLN.core M.proj_law M.graded hN hE hLB
     hBr hT hU hAB hLC hWPins hAPins (by simpa using hrelr) hrd hResMem
-  exact bigNat_binop_layer3_sound M hLN.core.nat_accel hN hB hE hLB hBeq hNe hBr hU hAB
+  exact natLib_binop_layer3_sound M hLN.core.nat_accel hN hB hE hLB hBeq hNe hBr hU hAB
     har hfAdd hlAdd hfMul hlMul hfPow hlPow hfTN hlTN hfOp hlOp hfNO hlNO hThm (fun _ => 0) hTN
     hev hModelEq
 
 /-- **End-to-end `Src.run` → Layer-1 mathematical `Bool` soundness for binary `BigNat`
 comparisons (`beq`, `ble`)** directly over `Ix.Kernel.Model`. -/
-theorem bigNat_cmp_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+theorem natLib_cmp_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
-    {tk : TowKeys} {bn : BigNatSpecKeys}
+    {tk : TowKeys} {bn : NatLibSpecKeys}
     {kB kR kS kNe kThm : KKey} {op : PrimOp} {root cU64 : CId}
     {Inst : List (CId × Levels)} {ta : TowAux}
     {ciAdd ciMul ciPow ciToNat ciCmp ciNatCmp : ConstantInfo .anon} {mb1 mb2 : BinderMeta}
@@ -399,7 +399,7 @@ theorem bigNat_cmp_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : 
     (hN : NatBasis env) (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) k)
     (hlc : listCtorsB env = true) (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf [root] Inst = true)
-    (hbok : bigNatOkB p ann Inst = true)
+    (hbok : natLibOkB p ann Inst = true)
     (hSroot : root ∈ Sl) (hOkRoot : Ok p ann root [])
     (hB : BoolBasis env) (hE : EqBasis env) (hLB : ListBasis env)
     (hNe : BoolTrueNeFalseStored env kNe) (hBr : BridgeStored env tk 64 size64 kB kR kS)
@@ -423,19 +423,19 @@ theorem bigNat_cmp_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : 
           (.const boolKey []) mb2) mb1)
     (hmb1 : mb1.pw = .never) (hmb2 : mb2.pw = .never)
     (hfNC : env.find? (primKey op) = some ciNatCmp) (hlNC : ciNatCmp.toConstantVal.levelParams = [])
-    (hThm : BigNatCmpThmStored env tk arrAux.ak bn (κ root) (primKey op) kThm)
+    (hThm : NatLibCmpThmStored env tk arrAux.ak bn (κ root) (primKey op) kThm)
     (hTN : ToNatModel M tk arrAux.ak bn (fun _ => 0))
     {k : Nat} {xs ys : Array UInt64} {va vb vr : Value} {b res : Bool}
     (hmkA : mkLimbArrayVal? p cU64 xs = some va)
     (hmkB : mkLimbArrayVal? p cU64 ys = some vb)
     (hrun : IxCC.Src.run p k root [va, vb] = .ok vr)
     (hb : p.asBool? vr = some b)
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .bool res) :
+    (hev : op.eval2 (IxCC.NatLib.toNat xs) (IxCC.NatLib.toNat ys) = .bool res) :
     b = res := by
   let φ0 : LevelParam → Nat := fun _ => 0
   let ρ0 : BVarIdx → V := fun _ => empty
   obtain ⟨hseeds, _, _⟩ := instFacts_of_check hinst
-  obtain ⟨hOkArr, _⟩ := bigNatOk_of_check hbok
+  obtain ⟨hOkArr, _⟩ := natLibOk_of_check hbok
   obtain ⟨⟨cvN, hfN⟩, ⟨cvK, hfK⟩⟩ := listCtors_of_check hlc
   have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
   have hAll := hAllK k
@@ -485,10 +485,10 @@ theorem bigNat_cmp_src_sound_of_allP {p : Program} {κ : CId → KKey} {lpsOf : 
       (limbArraySet M tk arrAux.ak (fun _ => 0) xs))
       (limbArraySet M tk arrAux.ak (fun _ => 0) ys) = boolSet M (fun _ => 0) b :=
     relV_asBool hLN.core.cval_params hB hTruePin hFalsePin (by simpa using hrelr) hb (fun _ => 0)
-  exact bigNat_cmp_layer3_sound M hLN.core.nat_accel hN hB hE hLB hNe hBr hU hAB
+  exact natLib_cmp_layer3_sound M hLN.core.nat_accel hN hB hE hLB hNe hBr hU hAB
     har hfAdd hlAdd hfMul hlMul hfPow hlPow hfTN hlTN hfCmp hlCmp hfNC hlNC hThm (fun _ => 0) hTN
     hev hModelEq
 
-end BigNatSem
+end NatLibSem
 
 end IxCC.Grounding

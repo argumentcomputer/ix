@@ -448,7 +448,7 @@ unchanged for every existing Phase 1 / `Recheck.Proof.RootShape` / `ReadbackCong
 Wherever `Rt.readback` is defined, `readbackBig` is defined and equal (`readbackBig_of_readback`). -/
 
 /-- Object-kind tag for `BigNat` `LimbArray` cells (`0x7F03`, matching `X86.ELFRodata.tagLimbArray`). -/
-def bigNatTag : Nat := 0x7F03
+def natCellTag : Nat := 0x7F03
 
 /-- Value of a little-endian base-`2^64` limb list. -/
 def limbsToNatList : List Word → Nat
@@ -482,7 +482,7 @@ def readbackNatWord (m : X86.Memory) (w : Word) : Option Nat :=
     | .ok h, .ok sz, .ok cap =>
       let scan := (h &&& 0xFF).toNat
       let tag := ((h >>> 16) &&& 0xFFFF).toNat
-      if scan == 0 && tag == bigNatTag && sz.toNat ≤ cap.toNat then
+      if scan == 0 && tag == natCellTag && sz.toNat ≤ cap.toNat then
         match readWordsList m w 0 sz.toNat with
         | some limbs =>
           if isCanonicalLimbsList limbs then some (limbsToNatList limbs) else none

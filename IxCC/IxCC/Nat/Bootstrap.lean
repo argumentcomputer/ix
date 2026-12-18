@@ -1,4 +1,4 @@
-import IxCC.BigNat.Proof.Basic
+import IxCC.Nat.Proof.Basic
 import IxCC.Src.Load
 import IxCC.Src.Table.Word
 import IxCC.Lam.Syntax
@@ -7,14 +7,14 @@ import IxCC.Rt.Layout
 import Lean.Data.Json
 import Std.Data.HashMap
 
-/-! # `BigNat` Word Equations, Grounding Seeds & Equations Sidecar Conversion (`IxCC.BigNat.Bootstrap`)
+/-! # `BigNat` Word Equations, Grounding Seeds & Equations Sidecar Conversion (`IxCC.NatLib.Bootstrap`)
 
 1. **Five syntactic `LimbOps` word equation theorems** (`clz64_eqn`, `mulWide64_eqn`,
    `divWide64_eqn`, `addCarry64_eqn`, `subBorrow64_eqn`) matching `IxCC.Src.Table.limbEqnType`
    term-for-term (`Nat.add`, `Nat.mod`, raw `nat_lit` sizes, no notation), proved
    strictly under `[propext, Quot.sound]`.
 2. **Pure-Lean grounding seed theorems** (`groundingSeedNames`): `Bool` / `List` / `Array`
-   equations and the `IxCC.BigNat` operation specifications against `Nat`.
+   equations and the `IxCC.NatLib` operation specifications against `Nat`.
 3. **Named `.ixe` resolution and equations sidecar conversion:** `extractNamedMap` decodes the
    §4/§5 name table of a named `.ixe` envelope, and `convertIxEquations` turns an
    `ix/compile-equations/2` sidecar into an address-resolved `ixcc/k1-equations/1` sidecar.
@@ -26,10 +26,10 @@ import Std.Data.HashMap
 
 set_option autoImplicit false
 
-namespace IxCC.BigNat.Bootstrap
+namespace IxCC.NatLib.Bootstrap
 
 open Lean System
-open IxCC.BigNat
+open IxCC.NatLib
 open IxCC.Ixon
 open IxCC.Src
 
@@ -39,15 +39,15 @@ Each statement matches `IxCC.Src.Table.limbEqnType` syntactically (applied `Nat.
 constants, raw `nat_lit 18446744073709551616`, explicit `@Prod.mk` and `@cond`),
 so `Src.Table.checkLimb` accepts them directly in any frozen `BigNat` closure. -/
 
-/-- Exact syntactic word equation for `IxCC.BigNat.clz64` (`Src.Table.limbEqnType .clz64`). -/
+/-- Exact syntactic word equation for `IxCC.NatLib.clz64` (`Src.Table.limbEqnType .clz64`). -/
 theorem clz64_eqn (x : Nat) :
-    IxCC.BigNat.clz64 (UInt64.ofNat x) =
+    IxCC.NatLib.clz64 (UInt64.ofNat x) =
       UInt64.ofNat
         (@cond Nat
           (Nat.beq (Nat.mod x (nat_lit 18446744073709551616)) (nat_lit 0))
           (nat_lit 64)
           (Nat.sub (nat_lit 63) (Nat.log2 (Nat.mod x (nat_lit 18446744073709551616))))) := by
-  rw [IxCC.BigNat.clz64_eq_nat]
+  rw [IxCC.NatLib.clz64_eq_nat]
   have hmod : (UInt64.ofNat x).toNat = x % 18446744073709551616 := UInt64.toNat_ofNat'
   by_cases hz : x % 18446744073709551616 = 0
   · have hu : UInt64.ofNat x = 0 := UInt64.toNat_inj.mp (by rw [hmod, hz]; rfl)
@@ -68,23 +68,23 @@ theorem clz64_eqn (x : Nat) :
     simp only [hub, Bool.false_eq_true, ↓reduceIte, hbeq, Bool.cond_false, hmod]
     rfl
 
-/-- Exact syntactic word equation for `IxCC.BigNat.mulWide64` (`Src.Table.limbEqnType .mulWide64`). -/
+/-- Exact syntactic word equation for `IxCC.NatLib.mulWide64` (`Src.Table.limbEqnType .mulWide64`). -/
 theorem mulWide64_eqn (x y : Nat) :
-    IxCC.BigNat.mulWide64 (UInt64.ofNat x) (UInt64.ofNat y) =
+    IxCC.NatLib.mulWide64 (UInt64.ofNat x) (UInt64.ofNat y) =
       @Prod.mk UInt64 UInt64
         (UInt64.ofNat (Nat.mod (Nat.mul (Nat.mod x (nat_lit 18446744073709551616))
           (Nat.mod y (nat_lit 18446744073709551616))) (nat_lit 18446744073709551616)))
         (UInt64.ofNat (Nat.div (Nat.mul (Nat.mod x (nat_lit 18446744073709551616))
           (Nat.mod y (nat_lit 18446744073709551616))) (nat_lit 18446744073709551616))) := by
-  rw [IxCC.BigNat.mulWide64_eq_nat]
+  rw [IxCC.NatLib.mulWide64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   rfl
 
-/-- Exact syntactic word equation for `IxCC.BigNat.divWide64` (`Src.Table.limbEqnType .divWide64`). -/
+/-- Exact syntactic word equation for `IxCC.NatLib.divWide64` (`Src.Table.limbEqnType .divWide64`). -/
 theorem divWide64_eqn (hi lo d : Nat)
     (h : Nat.le (Nat.succ (Nat.mod hi (nat_lit 18446744073709551616)))
       (Nat.mod d (nat_lit 18446744073709551616))) :
-    IxCC.BigNat.divWide64 (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
+    IxCC.NatLib.divWide64 (UInt64.ofNat hi) (UInt64.ofNat lo) (UInt64.ofNat d) h =
       @Prod.mk UInt64 UInt64
         (UInt64.ofNat (Nat.div (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
           (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
@@ -92,20 +92,20 @@ theorem divWide64_eqn (hi lo d : Nat)
         (UInt64.ofNat (Nat.mod (Nat.add (Nat.mul (Nat.mod hi (nat_lit 18446744073709551616))
           (nat_lit 18446744073709551616)) (Nat.mod lo (nat_lit 18446744073709551616)))
           (Nat.mod d (nat_lit 18446744073709551616)))) := by
-  refine (IxCC.BigNat.divWide64_eq_nat _ _ _ h).trans ?_
+  refine (IxCC.NatLib.divWide64_eq_nat _ _ _ h).trans ?_
   simp only [UInt64.toNat_ofNat']
   rfl
 
-/-- Exact syntactic word equation for `IxCC.BigNat.addCarry64` (`Src.Table.limbEqnType .addCarry64`). -/
+/-- Exact syntactic word equation for `IxCC.NatLib.addCarry64` (`Src.Table.limbEqnType .addCarry64`). -/
 theorem addCarry64_eqn (x y : Nat) (c : Bool) :
-    IxCC.BigNat.addCarry64 (UInt64.ofNat x) (UInt64.ofNat y) c =
+    IxCC.NatLib.addCarry64 (UInt64.ofNat x) (UInt64.ofNat y) c =
       @Prod.mk UInt64 Bool
         (UInt64.ofNat (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
           (Nat.mod y (nat_lit 18446744073709551616))) (Bool.toNat c)))
         (Nat.ble (nat_lit 18446744073709551616)
           (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
             (Nat.mod y (nat_lit 18446744073709551616))) (Bool.toNat c))) := by
-  rw [IxCC.BigNat.addCarry64_eq_nat]
+  rw [IxCC.NatLib.addCarry64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   congr 1
   by_cases h : (2 ^ 64 : Nat) ≤ x % 18446744073709551616 + y % 18446744073709551616 + c.toNat
@@ -126,9 +126,9 @@ theorem addCarry64_eqn (x y : Nat) (c : Bool) :
     rw [hble]
     exact decide_eq_false h
 
-/-- Exact syntactic word equation for `IxCC.BigNat.subBorrow64` (`Src.Table.limbEqnType .subBorrow64`). -/
+/-- Exact syntactic word equation for `IxCC.NatLib.subBorrow64` (`Src.Table.limbEqnType .subBorrow64`). -/
 theorem subBorrow64_eqn (x y : Nat) (c : Bool) :
-    IxCC.BigNat.subBorrow64 (UInt64.ofNat x) (UInt64.ofNat y) c =
+    IxCC.NatLib.subBorrow64 (UInt64.ofNat x) (UInt64.ofNat y) c =
       @Prod.mk UInt64 Bool
         (UInt64.ofNat
           (@cond Nat
@@ -140,7 +140,7 @@ theorem subBorrow64_eqn (x y : Nat) (c : Bool) :
               (Nat.add (Nat.mod y (nat_lit 18446744073709551616)) (Bool.toNat c)))))
         (Nat.ble (Nat.succ (Nat.mod x (nat_lit 18446744073709551616)))
           (Nat.add (Nat.mod y (nat_lit 18446744073709551616)) (Bool.toNat c))) := by
-  rw [IxCC.BigNat.subBorrow64_eq_nat]
+  rw [IxCC.NatLib.subBorrow64_eq_nat]
   simp only [UInt64.toNat_ofNat']
   by_cases h : x % 18446744073709551616 < y % 18446744073709551616 + c.toNat
   · have hble : Nat.ble (Nat.succ (Nat.mod x (nat_lit 18446744073709551616)))
@@ -157,11 +157,11 @@ theorem subBorrow64_eqn (x y : Nat) (c : Bool) :
     simp only [h, ↓reduceIte, decide_false, hble, Bool.cond_false]
     rfl
 
-/-! ## Pure-Lean Grounding Seed Theorems (`LimbWord`, `ArrayFire`, `BigNatBridge`)
+/-! ## Pure-Lean Grounding Seed Theorems (`LimbWord`, `ArrayFire`, `NatLibBridge`)
 
 Exact kernel-syntax statements (no notation / typeclass wrappers) for:
 * `LimbWord`: `Bool.toNat`, `cond`, `Nat.log2` equations
-* `ArrayFire` / `BigNatBridge`: `Bool.true ≠ Bool.false`, `List.rec` identity (`list_id_eq`),
+* `ArrayFire` / `NatLibBridge`: `Bool.true ≠ Bool.false`, `List.rec` identity (`list_id_eq`),
   13 universe-0 `List` op equations, 7 1-level-polymorphic `Array` equations (all 7 F6a ops
   including `Array.set`), and Layer-1 `BigNat` arithmetic/comparison correctness specs.
 
@@ -285,50 +285,52 @@ theorem array_set_eqn.{u} (α : Type u) (a : Array α) (i : Nat) (v : α)
       (@List.set α (@Array.toList α a) i v) := by
   cases a; rfl
 
+/-- Small multi-limb smoke function exercising `Array` and `LimbOps` primitives for grounding tests. -/
+def limbSmoke (xs : Array UInt64) : Array UInt64 :=
+  let a := xs.getD 0 1
+  let b := xs.getD 1 3
+  let (lo, hi) := IxCC.NatLib.mulWide64 a b
+  let (s, c) := IxCC.NatLib.addCarry64 lo hi false
+  let (d, _) := IxCC.NatLib.subBorrow64 s b c
+  let z := IxCC.NatLib.clz64 d
+  let (q, r) := if h : (0 : UInt64) < b then IxCC.NatLib.divWide64 0 d b h else (0, 0)
+  let ys := xs.push (q + r + z)
+  ys.setIfInBounds 0 (ys.getD 0 0 + s)
+
 /-- All pure-Lean grounding seed theorem names. -/
 def groundingSeedNames : List String :=
-  [ "IxCC.BigNat.Bootstrap.clz64_eqn"
-  , "IxCC.BigNat.Bootstrap.mulWide64_eqn"
-  , "IxCC.BigNat.Bootstrap.divWide64_eqn"
-  , "IxCC.BigNat.Bootstrap.addCarry64_eqn"
-  , "IxCC.BigNat.Bootstrap.subBorrow64_eqn"
-  , "IxCC.BigNat.Bootstrap.boolToNat_false"
-  , "IxCC.BigNat.Bootstrap.boolToNat_true"
-  , "IxCC.BigNat.Bootstrap.condNat_true"
-  , "IxCC.BigNat.Bootstrap.condNat_false"
-  , "IxCC.BigNat.Bootstrap.natLog2_eqn"
-  , "IxCC.BigNat.Bootstrap.bool_true_ne_false"
-  , "IxCC.BigNat.Bootstrap.list_id_eq"
-  , "IxCC.BigNat.Bootstrap.list_length_nil"
-  , "IxCC.BigNat.Bootstrap.list_length_cons"
-  , "IxCC.BigNat.Bootstrap.list_concat_nil"
-  , "IxCC.BigNat.Bootstrap.list_concat_cons"
-  , "IxCC.BigNat.Bootstrap.list_dropLast_nil"
-  , "IxCC.BigNat.Bootstrap.list_dropLast_single"
-  , "IxCC.BigNat.Bootstrap.list_dropLast_cons2"
-  , "IxCC.BigNat.Bootstrap.list_set_nil"
-  , "IxCC.BigNat.Bootstrap.list_set_zero"
-  , "IxCC.BigNat.Bootstrap.list_set_succ"
-  , "IxCC.BigNat.Bootstrap.list_getD_nil"
-  , "IxCC.BigNat.Bootstrap.list_getD_zero"
-  , "IxCC.BigNat.Bootstrap.list_getD_succ"
-  , "IxCC.BigNat.Bootstrap.array_emptyWithCapacity_eqn"
-  , "IxCC.BigNat.Bootstrap.array_size_eqn"
-  , "IxCC.BigNat.Bootstrap.array_push_eqn"
-  , "IxCC.BigNat.Bootstrap.array_pop_eqn"
-  , "IxCC.BigNat.Bootstrap.array_setIfInBounds_eqn"
-  , "IxCC.BigNat.Bootstrap.array_getD_eqn"
-  , "IxCC.BigNat.Bootstrap.array_set_eqn"
-  , "IxCC.BigNat.Bootstrap.bignat_add_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_mul_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_div_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_mod_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_sub_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_land_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_lor_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_xor_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_beq_spec"
-  , "IxCC.BigNat.Bootstrap.bignat_ble_spec"
+  [ "IxCC.NatLib.Bootstrap.clz64_eqn"
+  , "IxCC.NatLib.Bootstrap.mulWide64_eqn"
+  , "IxCC.NatLib.Bootstrap.divWide64_eqn"
+  , "IxCC.NatLib.Bootstrap.addCarry64_eqn"
+  , "IxCC.NatLib.Bootstrap.subBorrow64_eqn"
+  , "IxCC.NatLib.Bootstrap.boolToNat_false"
+  , "IxCC.NatLib.Bootstrap.boolToNat_true"
+  , "IxCC.NatLib.Bootstrap.condNat_true"
+  , "IxCC.NatLib.Bootstrap.condNat_false"
+  , "IxCC.NatLib.Bootstrap.natLog2_eqn"
+  , "IxCC.NatLib.Bootstrap.bool_true_ne_false"
+  , "IxCC.NatLib.Bootstrap.list_id_eq"
+  , "IxCC.NatLib.Bootstrap.list_length_nil"
+  , "IxCC.NatLib.Bootstrap.list_length_cons"
+  , "IxCC.NatLib.Bootstrap.list_concat_nil"
+  , "IxCC.NatLib.Bootstrap.list_concat_cons"
+  , "IxCC.NatLib.Bootstrap.list_dropLast_nil"
+  , "IxCC.NatLib.Bootstrap.list_dropLast_single"
+  , "IxCC.NatLib.Bootstrap.list_dropLast_cons2"
+  , "IxCC.NatLib.Bootstrap.list_set_nil"
+  , "IxCC.NatLib.Bootstrap.list_set_zero"
+  , "IxCC.NatLib.Bootstrap.list_set_succ"
+  , "IxCC.NatLib.Bootstrap.list_getD_nil"
+  , "IxCC.NatLib.Bootstrap.list_getD_zero"
+  , "IxCC.NatLib.Bootstrap.list_getD_succ"
+  , "IxCC.NatLib.Bootstrap.array_emptyWithCapacity_eqn"
+  , "IxCC.NatLib.Bootstrap.array_size_eqn"
+  , "IxCC.NatLib.Bootstrap.array_push_eqn"
+  , "IxCC.NatLib.Bootstrap.array_pop_eqn"
+  , "IxCC.NatLib.Bootstrap.array_setIfInBounds_eqn"
+  , "IxCC.NatLib.Bootstrap.array_getD_eqn"
+  , "IxCC.NatLib.Bootstrap.array_set_eqn"
   ]
 
 /-! ## Named `.ixe` Resolution & Equations Sidecar Conversion -/
@@ -480,4 +482,4 @@ def convertIxEquations (sourceName : String) (rootNames : List String)
     [ ("failures", .arr #[]) ]
   pure (Json.mkObj fields)
 
-end IxCC.BigNat.Bootstrap
+end IxCC.NatLib.Bootstrap

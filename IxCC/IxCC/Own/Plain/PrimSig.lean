@@ -82,7 +82,7 @@ a natural's leaf cell, so it is read; a `Nat`-valued result may be a fresh cell,
 and statically unique (a cell just made has one reference; a literal is a valid unique
 immediate). `immResult`: the result is never a cell (a `Bool`, or a word, which is a literal), so
 it is an immediate. -/
-def PrimSig.bigNat (arity : Nat) (immResult : Bool) : PrimSig :=
+def PrimSig.natCell (arity : Nat) (immResult : Bool) : PrimSig :=
   { args := List.replicate arity .read
     result := if immResult then .imm else .fresh true
     release := false }
@@ -135,12 +135,12 @@ theorem wordNatValued_iff (op : Src.WordOp) : wordNatValued op = true ↔ op = .
 `2^63` at run time, words tagged) every primitive has `PrimSig.scalar`: operands are literals and
 the result is an immediate. In the big-`Nat` mode (`natCells = true`, `Own.Heap true`) an operand
 may be a natural's leaf cell and a `Nat`-valued result may be a fresh one (`Own.Plain.evalPrim`),
-so every primitive has `PrimSig.bigNat`: operands read, a `Nat`-valued result owned and
+so every primitive has `PrimSig.natCell`: operands read, a `Nat`-valued result owned and
 statically unique, a `Bool` or a word an immediate. -/
 def lamSig (op : Lam.Prim) (arity : Nat) (natCells : Bool := false) : PrimSig :=
   match natCells with
   | false => PrimSig.scalar arity
-  | true => PrimSig.bigNat arity (scalarImmResult op)
+  | true => PrimSig.natCell arity (scalarImmResult op)
 
 /-- **The signatures of the array primitives** (design `Ownership.lean`, `arrSig`). An index, a
 count, an offset or a capacity is read (a `Nat`). An array is read by the operations that only
