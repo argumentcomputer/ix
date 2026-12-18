@@ -945,7 +945,9 @@ jobs:
           lake env lean --run Scripts/CheckDocs.lean --check-claim-policy
           lean --run Scripts/CheckTcbDisjointness.lean
       - name: Run primary IxTests
-        run: lake env .lake/build/bin/IxTests -j 16
+        run: |
+          lake env .lake/build/bin/IxTests --exclude=kernel-depth -j 16
+          lake env .lake/build/bin/IxTests kernel-depth
       - name: Test Ixon contracts and primitives
         run: |
           lake env .lake/build/bin/ixon-primitives
