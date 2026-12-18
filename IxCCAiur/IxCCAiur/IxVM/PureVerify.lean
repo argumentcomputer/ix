@@ -2617,13 +2617,16 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   (preloadBlockRefsStore default stEmpty [listAddr]).isNone &&
   (blockIsModeledWithPreloadStore default stEmpty bFakeAddr).isNone &&
   (buildAssumedMutsIndCis default blake3PureWords stEmpty bFakeAddr bFakeC bFakeMs .empty).isNone &&
-  -- 2. Cached `.iPrj` `listAddr`: `collectAssumedNodeStore` & `blockIsModeledWithPreloadStore` classify modeled (`true`) with `{}` caps!
+  -- 2. Cached `.iPrj` `listAddr`: `collectAssumedNodeStore` & `blockIsModeledWithPreloadStore` classify modeled (`true`);
+  -- the former's caps are the installer's (`blockCapsAt`): one member, no parameters, one constructor
   (collectAssumedNodeStore default default .empty bFakeAddr bFakePC false stWithList []).ok &&
   (match blockIsModeledWithPreloadStore default stWithList bFakeAddr with
    | some (true, _) => true
    | _ => false) &&
   (match buildAssumedMutsIndCis default blake3PureWords stWithList bFakeAddr bFakeC bFakeMs .empty with
-   | some (.indInfo _ caps :: [.ctorInfo ..]) => Ix.Kernel.indCapsEqFO caps {} && !caps.unitlike && !caps.eta
+   | some (.indInfo cvT caps :: [.ctorInfo cvC _ _]) =>
+     Ix.Kernel.keyListEqFO caps.all [cvT.name] && Nat.beq caps.nparams 0 &&
+       Ix.Kernel.keyListEqFO caps.ctors [cvC.name]
    | _ => false)
 
 /-! ## Section 4: Unconditional `Blake3Linear` ↔ `Blake3.Pure.digest` Bridge Lemmas (`P0-2`) -/

@@ -4503,12 +4503,16 @@ def majorIndInfo (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st 
           | _ => none
       | _ => none
 
-/-- Convert & stamp `RecRule` list for an assumed recursor (`ctorParams`, `fire`, `paramsBlind`, `recRuleBits`). -/
+/-- Convert & stamp `RecRule` list for an assumed recursor (`ctorParams`, `fire`, `paramsBlind`,
+`recRuleBits`), with the bits the installer stores (`tgtStoredRules`): at a major that is a
+member of the recursor's own block (`member`), `sumRules`' firing mode (`.plain` or `.inert`)
+and K from the major's former; at an outside major (a nested block's auxiliary recursor), the
+firing mode `auxRuleFireR` reads and no K. -/
 def buildAssumedRecRules
     (trie₀ trieRule : FinalTrie .anon)
     (rctx : RootConvCtx)
-    (rKey : Key .anon) (kty : Ix.Kernel.Expr .anon)
-    (majorIdx rulePrefix : Nat) (singleFormer : Bool)
+    (rKey : Key .anon) (rLps : List LevelParam) (kty : Ix.Kernel.Expr .anon)
+    (majorIdx rulePrefix : Nat) (singleFormer member : Bool)
     (rootIdx : Nat) (cKeys : List (Key .anon)) (rules : List WRecRule)
     (natOps : Bool := true) :
     Option (List (RecRule .anon)) :=
@@ -4531,12 +4535,13 @@ def buildAssumedRecRules
           match cInfo with
           | .ctorInfo cvj cnP _ =>
             let fire : RecRuleFire .anon :=
-              match recRulePlainFO kty majorIdx rulePrefix cnP cvj.levelParams with
-              | true => .plain
+              match member with
+              | true =>
+                match recRulePlainFO kty majorIdx rulePrefix cnP cvj.levelParams with
+                | true => .plain
+                | false => .inert
               | false =>
-                match nestedRuleShapeAssumed kty majorIdx rulePrefix cnP with
-                | some (lvls, pins) => .nested lvls pins
-                | none => .inert
+                auxRuleFireR (constsResolveIdx trie₀ 0) ⟨rKey, rLps, kty⟩ majorIdx rulePrefix cnP
             let blind :=
               match fire with
               | .plain => singleFormer
@@ -4544,9 +4549,12 @@ def buildAssumedRecRules
             let rl0 : RecRule .anon :=
               { ctor := cKey, nfields := rr.fields, ctorParams := cnP,
                 fire := fire, rhs := krhs, paramsBlind := blind }
-            let rl := recRuleBitsIdx trie₀ rKey rl0
-            match buildAssumedRecRules trie₀ trieRule rctx rKey kty majorIdx rulePrefix singleFormer
-                    (Nat.succ rootIdx) cks rrs natOps with
+            let rlB := recRuleBitsIdx trie₀ rKey rl0
+            let rl : RecRule .anon := match member with
+              | true => rlB
+              | false => { rlB with k := false }
+            match buildAssumedRecRules trie₀ trieRule rctx rKey rLps kty majorIdx rulePrefix singleFormer
+                    member (Nat.succ rootIdx) cks rrs natOps with
             | some rest => some (rl :: rest)
             | none => none
           | .axiomInfo _ | .defnInfo .. | .thmInfo .. | .indInfo .. | .recInfo .. | .projInfo _ => none
@@ -4683,7 +4691,7 @@ inductive PreparedAssumedRec where
   | native (ci : ConstantInfo .anon)
   | modeled (rKey : Key .anon) (cvR : ConstantVal .anon) (r : WRec)
       (majorIdx rulePrefix : Nat) (large : Bool) (rootOff : Nat)
-      (ctorKeys : List (Key .anon))
+      (ctorKeys : List (Key .anon)) (member : Bool)
 
 /-- Prepared inductive former inside an assumed `.muts` block. -/
 structure PreparedAssumedInd where
@@ -4694,15 +4702,24 @@ structure PreparedAssumedInd where
   ctorsRootOff : Nat
   resSort : Ix.Kernel.Level := .zero
 
-/-- The block's member keys, in block order (Lean's `inductive_val.all`). -/
-def preparedIndKeys : List PreparedAssumedInd → List (Key .anon)
+/-- One member's constructors with their field counts, as the block shape lists them. -/
+def assumedCtorShapes : List (ConstantVal .anon × Nat × Nat) → List (ConstantVal .anon × Nat)
   | [] => []
-  | p :: rest => p.iKey :: preparedIndKeys rest
+  | (cvC, _, nF) :: rest => (cvC, nF) :: assumedCtorShapes rest
 
-/-- The constructor keys of one member, in order (Lean's `inductive_val.cnstrs`). -/
-def assumedCtorKeys : List (ConstantVal .anon × Nat × Nat) → List (Key .anon)
+def assumedMemberShapes :
+    List (PreparedAssumedInd × List (ConstantVal .anon × Nat × Nat)) → List (MemberShape .anon)
   | [] => []
-  | (cvC, _, _) :: rest => cvC.name :: assumedCtorKeys rest
+  | (p, cs) :: rest => ⟨p.cvT, p.ind.indices, assumedCtorShapes cs⟩ :: assumedMemberShapes rest
+
+/-- An assumed block's shape as the formers' capability records read it (`blockCapsAt`): the
+members with their constructors, the shared parameter count and member 0's result sort; no
+recursors. -/
+def assumedBlockShape (pcs : List (PreparedAssumedInd × List (ConstantVal .anon × Nat × Nat)))
+    (nP : Nat) (s0 : Ix.Kernel.Level) : BlockShape .anon :=
+  BlockShape.withSort
+    { members := assumedMemberShapes pcs, recs := [], nP, elim := 0, resSort := s0,
+      large := false, isProp := false } s0
 
 def pushAssumedCtorsLocal (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
     List (ConstantVal .anon × Nat × Nat) → FinalTrie .anon × List (ConstantInfo .anon)
@@ -5976,6 +5993,8 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
         buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams mInfo.nIndices mInfo.ctorKeys r
       | false =>
       let indLvls := mInfo.indLvls
+      -- a lone recursor is its block's only one: one class, a member major
+      if !(Nat.beq r.motives 1) then none else
       if !(Nat.beq r.lvls indLvls || Nat.beq r.lvls (Nat.succ indLvls)) then none else
       let large := Nat.beq r.lvls (Nat.succ indLvls)
       let conv : ConvCtx :=
@@ -5993,8 +6012,8 @@ def buildAssumedStandaloneRecCis (rt : WRoleTable) (hashWordsFn : ByteList → D
         let rulePrefix := r.params + r.motives + r.minors
         let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
         let trieRule := trie.overlay (.recInfo cvR majorIdx rulePrefix [])
-        match buildAssumedRecRules trie trieRule rctx rKey kty majorIdx rulePrefix
-                mInfo.singleFormer 1 mInfo.ctorKeys r.rules natOps with
+        match buildAssumedRecRules trie trieRule rctx rKey cvR.levelParams kty majorIdx rulePrefix
+                mInfo.singleFormer true 1 mInfo.ctorKeys r.rules natOps with
         | none => none
         | some kRules => some [.recInfo cvR majorIdx rulePrefix kRules]
 
@@ -6040,9 +6059,10 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
           match majorIndInfo rt hashWordsFn st recC r with
           | none => none
           | some mInfo =>
+            let member := digestWordsEq mInfo.blockAddr firstInfo.blockAddr
             let useNative := match rms with
-              | [_] => mInfo.singleFormer
-              | _ => mInfo.singleFormer && Nat.beq r.motives 1
+              | [_] => mInfo.singleFormer && member
+              | _ => mInfo.singleFormer && Nat.beq r.motives 1 && member
             match useNative with
             | true =>
               match buildAssumedNativeRecCi trie mInfo.tKey rKey mInfo.indLvls mInfo.nParams
@@ -6076,7 +6096,7 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
                 let cvR : ConstantVal .anon := ⟨rKey, recLevelParams indLvls r.lvls, kty⟩
                 let trieRule' := trieRule.overlay (.recInfo cvR majorIdx rulePrefix [])
                 let item : PreparedAssumedRec :=
-                  .modeled rKey cvR r majorIdx rulePrefix large rootOff mInfo.ctorKeys
+                  .modeled rKey cvR r majorIdx rulePrefix large rootOff mInfo.ctorKeys member
                 match prepAll (Nat.succ j) nextOff trieRule' rest with
                 | some (tFinal, items) => some (tFinal, item :: items)
                 | none => none
@@ -6091,14 +6111,14 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
           match p with
           | .native ci =>
             finishAll (tCur.overlay ci) (ci :: revAcc) rest
-          | .modeled rKey cvR r majorIdx rulePrefix large rootOff ctorKeys =>
+          | .modeled rKey cvR r majorIdx rulePrefix large rootOff ctorKeys member =>
             let conv : ConvCtx :=
               { refsTree, refKeysTree, recurKeysTree
                 univsTree := buildIdxLevelTree (mapWUnivsRec large indLvls recC.univs)
                 blobs := st.blobs }
             let rctx := mkRootConvCtx conv [] large indLvls recC.sharing
-            match buildAssumedRecRules tCur trieRule rctx rKey cvR.type majorIdx rulePrefix
-                    false (Nat.succ rootOff) ctorKeys r.rules natOps with
+            match buildAssumedRecRules tCur trieRule rctx rKey cvR.levelParams cvR.type majorIdx
+                    rulePrefix false member (Nat.succ rootOff) ctorKeys r.rules natOps with
             | none => none
             | some kRules =>
               let ci : ConstantInfo .anon := .recInfo cvR majorIdx rulePrefix kRules
@@ -6189,11 +6209,7 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
               | none => none
               | some kty =>
                 let cvT0 : ConstantVal .anon := ⟨iKey, levelParamsRange ind.lvls, kty⟩
-                let normOpt : Option (ConstantVal .anon × Ix.Kernel.Level) :=
-                  match isNativeSingle with
-                  | false => some (cvT0, .zero)
-                  | true => normAssumedIndType trie cvT0 (Nat.add ind.params ind.indices) natOps
-                match normOpt with
+                match normAssumedIndType trie cvT0 (Nat.add ind.params ind.indices) natOps with
                 | none => none
                 | some (cvTa, resSort) =>
                   let trieTmp' := trieTmp.overlay (.indInfo cvTa {})
@@ -6206,9 +6222,10 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
         match prepInds 0 0 trie ms with
         | none => none
         | some (trieTmp, indPreps) =>
-          let rec buildInds (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
-              List PreparedAssumedInd → Option (FinalTrie .anon × List (ConstantInfo .anon))
-            | [] => some (tCur, revAcc)
+          let rec ctorLists :
+              List PreparedAssumedInd →
+                Option (List (PreparedAssumedInd × List (ConstantVal .anon × Nat × Nat)))
+            | [] => some []
             | p :: rest =>
               match convertAssumedCtors rt hashWordsFn blockAddr p.idx trieTmp rctx
                       p.ctorsRootOff p.ind.ctors natOps with
@@ -6221,34 +6238,24 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
                 match ctorListOpt with
                 | none => none
                 | some ctorList =>
+                  match ctorLists rest with
+                  | none => none
+                  | some more => some ((p, ctorList) :: more)
+          match ctorLists indPreps with
+          | none => none
+          | some pcs =>
+          match pcs with
+          | [] => none
+          | (p0, _) :: _ =>
+          let shape := assumedBlockShape pcs p0.ind.params p0.resSort
+          let isRec := blockRawRecFO ⟨shape⟩
+          let rec buildInds (mi : Nat) (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
+              List (PreparedAssumedInd × List (ConstantVal .anon × Nat × Nat)) →
+                Option (FinalTrie .anon × List (ConstantInfo .anon))
+            | [] => some (tCur, revAcc)
+            | (p, ctorList) :: rest =>
                   let resSort := p.resSort
-                  let isProp := levelIsZeroFO resSort
-                  let allKeys := preparedIndKeys indPreps
-                  let ctorKeys := assumedCtorKeys ctorList
-                  let bare : IndCaps .anon :=
-                    { all := allKeys, nparams := p.ind.params, ctors := ctorKeys }
-                  let caps : IndCaps .anon :=
-                    match ctorList with
-                    | [] => bare
-                    | (cvCa, _, nF) :: moreCs =>
-                      match moreCs with
-                      | _ :: _ => bare
-                      | [] =>
-                        match isNativeSingle with
-                        | false => bare
-                        | true =>
-                          let isRec := ctorFieldMentionsConst p.iKey p.ind.params nF cvCa.type
-                          { eta := Nat.beq p.ind.indices 0 && !isProp && !isRec
-                            etaCtor := some cvCa.name
-                            etaParams := p.ind.params
-                            etaFields := nF
-                            unitlike := Nat.beq p.ind.indices 0 && Nat.beq nF 0
-                            unitParams := p.ind.params
-                            ruleK := Nat.beq nF 0 && isProp
-                            sortZ := Level.zeronessOf resSort
-                            all := allKeys
-                            nparams := p.ind.params
-                            ctors := ctorKeys }
+                  let caps : IndCaps .anon := blockCapsAt shape mi isRec
                   let indCi : ConstantInfo .anon := .indInfo p.cvT caps
                   let t1 := tCur.overlay indCi
                   let r1 := indCi :: revAcc
@@ -6286,8 +6293,8 @@ def buildAssumedMutsIndCis (rt : WRoleTable) (hashWordsFn : ByteList → DigestW
                                 some (t2.overlay pCi, pCi :: r2)
                   match nextOpt with
                   | none => none
-                  | some (t3, r3) => buildInds t3 r3 rest
-          match buildInds trie [] indPreps with
+                  | some (t3, r3) => buildInds (Nat.succ mi) t3 r3 rest
+          match buildInds 0 trie [] pcs with
           | none => none
           | some (_, rev1) => some (listReverseConstInfo rev1)
 
