@@ -37,11 +37,111 @@ universe w
 
 variable {md : Mode} {V : Type w} [SetTheory V]
 
-/-- **Denotation transports to an environment that agrees on the keys a term
-mentions and on projection tables.** -/
+/-- Strip a definition's reducibility hint (`ReducibilityHint`); every other constant kind is
+unchanged. `Denotes` and `Model` never inspect the hint, so two constants that agree after
+`stripHint` have the same name, level parameters, type, value and model laws. -/
+def stripHint {md : Mode} : ConstantInfo md → ConstantInfo md
+  | .defnInfo cv v _ => .defnInfo cv v .opaque
+  | c => c
+
+theorem stripHint_toConstantVal {md : Mode} (c : ConstantInfo md) :
+    (stripHint c).toConstantVal = c.toConstantVal := by
+  cases c <;> rfl
+
+theorem stripHint_name {md : Mode} (c : ConstantInfo md) :
+    (stripHint c).name = c.name := by
+  cases c <;> rfl
+
+private theorem toConstantVal_of_stripHint {md : Mode} {c c' : ConstantInfo md}
+    (h : stripHint c = stripHint c') : c.toConstantVal = c'.toConstantVal := by
+  rw [← stripHint_toConstantVal c, h, stripHint_toConstantVal c']
+
+private theorem find?_stripHint_some {md : Mode} {env env' : Env md} {n : Key md}
+    {ci : ConstantInfo md}
+    (hfind : (env'.find? n).map stripHint = (env.find? n).map stripHint)
+    (hf : env.find? n = some ci) :
+    ∃ ci', env'.find? n = some ci' ∧ stripHint ci' = stripHint ci := by
+  rw [hf, Option.map_some] at hfind
+  cases h' : env'.find? n with
+  | none => simp [h'] at hfind
+  | some ci' =>
+    rw [h', Option.map_some] at hfind
+    exact ⟨ci', rfl, Option.some.inj hfind⟩
+
+private theorem find?_stripHint_defn {md : Mode} {env env' : Env md} {n : Key md}
+    {cv : ConstantVal md} {v : Expr md} {hint : ReducibilityHint}
+    (hfind : (env'.find? n).map stripHint = (env.find? n).map stripHint)
+    (hf : env.find? n = some (.defnInfo cv v hint)) :
+    ∃ hint', env'.find? n = some (.defnInfo cv v hint') := by
+  obtain ⟨ci', hf', hst⟩ := find?_stripHint_some hfind hf
+  cases ci' with
+  | defnInfo cv' v' hint' =>
+    simp only [stripHint, ConstantInfo.defnInfo.injEq] at hst
+    obtain ⟨rfl, rfl, -⟩ := hst
+    exact ⟨hint', hf'⟩
+  | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+    simp [stripHint] at hst
+
+private theorem find?_stripHint_ind {md : Mode} {env env' : Env md} {n : Key md}
+    {cv : ConstantVal md} {caps : IndCaps md}
+    (hfind : (env'.find? n).map stripHint = (env.find? n).map stripHint)
+    (hf : env.find? n = some (.indInfo cv caps)) :
+    env'.find? n = some (.indInfo cv caps) := by
+  obtain ⟨ci', hf', hst⟩ := find?_stripHint_some hfind hf
+  cases ci' with
+  | indInfo cv' caps' =>
+    simp only [stripHint, ConstantInfo.indInfo.injEq] at hst
+    obtain ⟨rfl, rfl⟩ := hst
+    exact hf'
+  | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+    simp [stripHint] at hst
+
+private theorem find?_stripHint_ctor {md : Mode} {env env' : Env md} {n : Key md}
+    {cv : ConstantVal md} {nP nF : Nat}
+    (hfind : (env'.find? n).map stripHint = (env.find? n).map stripHint)
+    (hf : env.find? n = some (.ctorInfo cv nP nF)) :
+    env'.find? n = some (.ctorInfo cv nP nF) := by
+  obtain ⟨ci', hf', hst⟩ := find?_stripHint_some hfind hf
+  cases ci' with
+  | ctorInfo cv' nP' nF' =>
+    simp only [stripHint, ConstantInfo.ctorInfo.injEq] at hst
+    obtain ⟨rfl, rfl, rfl⟩ := hst
+    exact hf'
+  | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ | projInfo _ =>
+    simp [stripHint] at hst
+
+private theorem find?_stripHint_rec {md : Mode} {env env' : Env md} {n : Key md}
+    {cv : ConstantVal md} {mI rP : Nat} {rules : List (RecRule md)}
+    (hfind : (env'.find? n).map stripHint = (env.find? n).map stripHint)
+    (hf : env.find? n = some (.recInfo cv mI rP rules)) :
+    env'.find? n = some (.recInfo cv mI rP rules) := by
+  obtain ⟨ci', hf', hst⟩ := find?_stripHint_some hfind hf
+  cases ci' with
+  | recInfo cv' mI' rP' rules' =>
+    simp only [stripHint, ConstantInfo.recInfo.injEq] at hst
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hst
+    exact hf'
+  | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ =>
+    simp [stripHint] at hst
+
+private theorem denotes_const_stripHint {cval : Key md → (LevelParam → Nat) → V}
+    {env env' : Env md} {φ : LevelParam → Nat} {ρ : BVarIdx → V} {n : Key md}
+    {us : List Level} {X : V}
+    (hfind : (env'.find? n).map stripHint = (env.find? n).map stripHint)
+    (h : Denotes cval env φ ρ (.const n us) X) :
+    Denotes cval env' φ ρ (.const n us) X := by
+  cases h with
+  | const hf hlen =>
+    obtain ⟨ci', hf', hst⟩ := find?_stripHint_some hfind hf
+    have hcv := toConstantVal_of_stripHint hst
+    rw [← hcv] at hlen ⊢
+    exact .const hf' hlen
+
+/-- **Denotation transports to an environment that agrees (modulo definition reducibility hints)
+on the keys a term mentions and on projection tables.** -/
 theorem denotes_monoL {cval : Key md → (LevelParam → Nat) → V} {env env' : Env md}
     {φ : LevelParam → Nat} {K : Key md → Prop}
-    (hfind : ∀ n, K n → env'.find? n = env.find? n)
+    (hfind : ∀ n, K n → (env'.find? n).map stripHint = (env.find? n).map stripHint)
     (hproj : ∀ T i, K T → env'.findProj? T i = env.findProj? T i)
     (hnat : NatKeys K) :
     ∀ {ρ : BVarIdx → V} {e : Expr md} {v : V},
@@ -52,7 +152,7 @@ theorem denotes_monoL {cval : Key md → (LevelParam → Nat) → V} {env env' :
   | sort => exact fun _ => .sort
   | const hf hlen =>
     intro hK
-    exact .const (by rw [hfind _ hK]; exact hf) hlen
+    exact denotes_const_stripHint (hfind _ hK) (.const hf hlen)
   | app _ _ ihf iha =>
     intro hK
     simp only [RefsInL] at hK
@@ -83,7 +183,7 @@ theorem denotes_monoL {cval : Key md → (LevelParam → Nat) → V} {env env' :
 /-- **A list denotation transports** as `denotes_monoL` does. -/
 theorem denotesList_monoL {cval : Key md → (LevelParam → Nat) → V} {env env' : Env md}
     {φ : LevelParam → Nat} {K : Key md → Prop}
-    (hfind : ∀ n, K n → env'.find? n = env.find? n)
+    (hfind : ∀ n, K n → (env'.find? n).map stripHint = (env.find? n).map stripHint)
     (hproj : ∀ T i, K T → env'.findProj? T i = env.findProj? T i)
     (hnat : NatKeys K) {ρ : BVarIdx → V} :
     ∀ {es : List (Expr md)} {vs : List V}, DenotesList cval env φ ρ es vs →
@@ -100,7 +200,7 @@ theorem denotesList_monoL {cval : Key md → (LevelParam → Nat) → V} {env en
 telescope mentions only the keys the telescope does. -/
 theorem fits_monoL {cval : Key md → (LevelParam → Nat) → V} {env env' : Env md}
     {φ : LevelParam → Nat} {K : Key md → Prop}
-    (hfind : ∀ n, K n → env'.find? n = env.find? n)
+    (hfind : ∀ n, K n → (env'.find? n).map stripHint = (env.find? n).map stripHint)
     (hproj : ∀ T i, K T → env'.findProj? T i = env.findProj? T i)
     (hnat : NatKeys K) :
     ∀ {ρ ρ' : BVarIdx → V} {T R : Expr md} {xs : List V},
@@ -119,12 +219,13 @@ denotations at its applications (forward) and at its binders' domains (backward)
 the two environments agree on both sides. -/
 theorem gradedBy_monoL {cval : Key md → (LevelParam → Nat) → V} {env env' : Env md}
     {φ : LevelParam → Nat} {K : Key md → Prop}
-    (hfind : ∀ n, K n → env'.find? n = env.find? n)
+    (hfind : ∀ n, K n → (env'.find? n).map stripHint = (env.find? n).map stripHint)
     (hproj : ∀ T i, K T → env'.findProj? T i = env.findProj? T i)
     (hnat : NatKeys K) :
     ∀ {e : Expr md} {ρ : BVarIdx → V},
       GradedBy (Denotes cval env φ) ρ e → RefsInL K (e) → GradedBy (Denotes cval env' φ) ρ e := by
-  have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+  have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+    fun n h => (hfind n h).symm
   have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
   intro e
@@ -166,10 +267,10 @@ recursor rules' right-hand sides mention (and on `False`, `Eq` and the two `Bool
 constructors), on projection tables, and on the constructor and the keys of the field types
 a kept structure's table names. -/
 def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
-    (hfind : ∀ n, K n → env'.find? n = env.find? n)
+    (hfind : ∀ n, K n → (env'.find? n).map stripHint = (env.find? n).map stripHint)
     (hproj : ∀ T i, K T → env'.findProj? T i = env.findProj? T i)
     (hnat : NatKeys K)
-    (hsub : ∀ c ∈ env'.consts, c ∈ env.consts)
+    (hsub : ∀ c ∈ env'.consts, ∃ c' ∈ env.consts, stripHint c' = stripHint c)
     (hname : ∀ c ∈ env'.consts, K c.name)
     (htype : ∀ c ∈ env'.consts, RefsInL K (c.toConstantVal.type))
     (hvalue : ∀ cv value hint, ConstantInfo.defnInfo cv value hint ∈ env'.consts →
@@ -182,12 +283,18 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
     (hbody : ∀ T i entry, env'.findProj? T i = some entry → K T → RefsInL K (entry.body)) :
     Model V env' where
   cval := M.cval
-  mem := fun c hc φ ρ =>
-    let ⟨T, hT, hm⟩ := M.mem c (hsub c hc) φ ρ
-    ⟨T, denotes_monoL hfind hproj hnat hT (htype c hc), hm⟩
-  false_empty := fun φ ρ F h => M.false_empty φ ρ F (Denotes.const_back (hfind _ hF) h)
+  mem := fun c hc φ ρ => by
+    obtain ⟨c', hc', hst⟩ := hsub c hc
+    have hcv := toConstantVal_of_stripHint hst
+    have hnm : c'.name = c.name := by rw [← stripHint_name c', hst, stripHint_name c]
+    obtain ⟨T, hT, hm⟩ := M.mem c' hc' φ ρ
+    rw [hcv] at hT
+    rw [hnm] at hm
+    exact ⟨T, denotes_monoL hfind hproj hnat hT (htype c hc), hm⟩
+  false_empty := fun φ ρ F h =>
+    M.false_empty φ ρ F (denotes_const_stripHint (hfind _ hF).symm h)
   eq_equality := fun u φ ρ E A a b h =>
-    M.eq_equality u φ ρ E A a b (Denotes.const_back (hfind _ hE) h)
+    M.eq_equality u φ ρ E A a b (denotes_const_stripHint (hfind _ hE).symm h)
   punit_unit := by
     intro us vs φ ψ ρ ρ' P Q x y hP hQ hx hy
     obtain ⟨ci, hf⟩ := hP.const_stored
@@ -196,21 +303,31 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
       rwa [show ci.name = punitName from
         by simpa using List.find?_some (p := fun c : ConstantInfo md => c.name == punitName) hf]
         at h
-    exact M.punit_unit us vs φ ψ ρ ρ' P Q x y (Denotes.const_back (hfind _ hK) hP)
-      (Denotes.const_back (hfind _ hK) hQ) hx hy
-  defn_value := fun cv value hint hc φ ρ =>
-    denotes_monoL hfind hproj hnat (M.defn_value cv value hint (hsub _ hc) φ ρ)
-      (hvalue cv value hint hc)
+    exact M.punit_unit us vs φ ψ ρ ρ' P Q x y (denotes_const_stripHint (hfind _ hK).symm hP)
+      (denotes_const_stripHint (hfind _ hK).symm hQ) hx hy
+  defn_value := fun cv value hint hc φ ρ => by
+    obtain ⟨c', hc', hst⟩ := hsub _ hc
+    cases c' with
+    | defnInfo cv' v' hint' =>
+      simp only [stripHint, ConstantInfo.defnInfo.injEq] at hst
+      obtain ⟨rfl, rfl, -⟩ := hst
+      exact denotes_monoL hfind hproj hnat (M.defn_value cv' v' hint' hc' φ ρ)
+        (hvalue cv' v' hint hc)
+    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+      simp [stripHint] at hst
   cval_params := fun n ci h φ₁ φ₂ agree => by
     have hK : K n := by
       have hn := hname _ (List.mem_of_find?_eq_some h)
       rwa [show ci.name = n from
         by simpa using List.find?_some (p := fun c : ConstantInfo md => c.name == n) h] at hn
-    exact M.cval_params n ci (by rw [← hfind n hK]; exact h) φ₁ φ₂ agree
+    obtain ⟨ci', hf', hst⟩ := find?_stripHint_some (hfind n hK).symm h
+    have hcv := toConstantVal_of_stripHint hst
+    exact M.cval_params n ci' hf' φ₁ φ₂ (by rw [hcv]; exact agree)
   iota_rule := by
     intro r cv mI rP rules rl hf hrl cvC nP nF hC us φ ρ σ σC xs ys dom body RC m D ls R K' X
       hus hxs hys hR hfitR hdomFn hX hK hfitC hmaj hpar hidx
-    have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+    have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+      fun n h => (hfind n h).symm
     have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
     have hmR := List.mem_of_find?_eq_some hf
@@ -229,9 +346,9 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
     obtain ⟨hfitC', hresC⟩ := fits_monoL hfind' hproj' hnat hfitC
       (refsInL_instantiateLevelParams _ _ (htype _ hmC))
     obtain ⟨H, hH, hgH, hspH, heq⟩ := M.iota_rule r cv mI rP rules rl
-      (by rw [← hfind r hKr]; exact hf) hrl
+      (find?_stripHint_rec (hfind r hKr).symm hf) hrl
       cvC nP nF
-      (by rw [← hfind _ hKc]; exact hC) us φ ρ σ σC xs ys dom body RC m D ls R K' X
+      (find?_stripHint_ctor (hfind _ hKc).symm hC) us φ ρ σ σC xs ys dom body RC m D ls R K' X
       hus hxs hys (denotes_monoL hfind' hproj' hnat hR hKr) hfitR' hdomFn
       (denotes_monoL hfind' hproj' hnat hX hdomK)
       (denotes_monoL hfind' hproj' hnat hK hKc) hfitC' hmaj
@@ -245,7 +362,8 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
       gradedBy_monoL hfind hproj hnat hgH hrefs, hspH, heq⟩
   unit_like := by
     intro T cvT caps hf hu us φ ρ σ ts R F x y hus hts hF hfit hx hy
-    have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+    have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+      fun n h => (hfind n h).symm
     have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
     have hmT := List.mem_of_find?_eq_some hf
@@ -255,11 +373,12 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
         by simpa using List.find?_some (p := fun c : ConstantInfo md => c.name == T) hf] at h
     obtain ⟨hfit', -⟩ := fits_monoL hfind' hproj' hnat hfit
       (refsInL_instantiateLevelParams _ _ (htype _ hmT))
-    exact M.unit_like T cvT caps (by rw [← hfind T hKT]; exact hf) hu us φ ρ σ ts R F x y
+    exact M.unit_like T cvT caps (find?_stripHint_ind (hfind T hKT).symm hf) hu us φ ρ σ ts R F x y
       hus hts (denotes_monoL hfind' hproj' hnat hF hKT) hfit' hx hy
   proj_law := by
     intro T i entry cvT capsT hfP hfT
-    have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+    have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+      fun n h => (hfind n h).symm
     have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
     have hmT := List.mem_of_find?_eq_some hfT
@@ -269,9 +388,9 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
         by simpa using List.find?_some (p := fun c : ConstantInfo md => c.name == T) hfT] at h
     have hKC := hctor T i entry hfP hKT
     obtain ⟨hlpsT, cvC, hfC, hlpsC, hresC, hlaws⟩ := M.proj_law T i entry cvT capsT
-      (by rw [← hproj _ _ hKT]; exact hfP) (by rw [← hfind T hKT]; exact hfT)
-    have hfC' : env'.find? entry.ctor = some (.ctorInfo cvC entry.numParams entry.numFields) := by
-      rw [hfind _ hKC]; exact hfC
+      (by rw [← hproj _ _ hKT]; exact hfP) (find?_stripHint_ind (hfind T hKT).symm hfT)
+    have hfC' : env'.find? entry.ctor = some (.ctorInfo cvC entry.numParams entry.numFields) :=
+      find?_stripHint_ctor (hfind _ hKC) hfC
     have hmC := List.mem_of_find?_eq_some hfC'
     refine ⟨hlpsT, cvC, hfC', hlpsC, hresC, ?_⟩
     intro us φ ρ Fd Kd hus hFd hKd
@@ -291,13 +410,14 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
       rwa [show ci.name = T from
         by simpa using List.find?_some (p := fun c : ConstantInfo md => c.name == T) hfT] at h
     obtain ⟨B, hB, hgB, hmB⟩ := M.proj_type T i entry (by rw [← hproj _ _ hKT]; exact hfP) us φ ρ F ts x
-      hus (Denotes.const_back (hfind _ hKT) hF) hg hts hok hx
+      hus (denotes_const_stripHint (hfind _ hKT).symm hF) hg hts hok hx
     have hK := refsInL_instantiateLevelParams entry.levelParams us (hbody T i entry hfP hKT)
     exact ⟨B, denotes_monoL hfind hproj hnat hB hK, gradedBy_monoL hfind hproj hnat hgB hK,
       hmB⟩
   eta_fn := by
     intro T cvT caps C hf heta hres hC hresC hCst hslots us φ ρ σ R ts x hus hts hfit hx
-    have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+    have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+      fun n h => (hfind n h).symm
     have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
     have hKof : ∀ {n : Key md} {ci : ConstantInfo md}, env'.find? n = some ci → K n := by
@@ -308,14 +428,15 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
     obtain ⟨cvC, nP, nF, hfC⟩ := hCst
     obtain ⟨hfit', -⟩ := fits_monoL hfind' hproj' hnat hfit
       (refsInL_instantiateLevelParams _ _ (htype _ (List.mem_of_find?_eq_some hf)))
-    exact M.eta_fn T cvT caps C (by rw [← hfind _ (hKof hf)]; exact hf) heta hres hC hresC
-      ⟨cvC, nP, nF, by rw [← hfind _ (hKof hfC)]; exact hfC⟩
+    exact M.eta_fn T cvT caps C (find?_stripHint_ind (hfind _ (hKof hf)).symm hf) heta hres hC hresC
+      ⟨cvC, nP, nF, find?_stripHint_ctor (hfind _ (hKof hfC)).symm hfC⟩
       (fun j hj => by
         obtain ⟨cv, mI, rP, rules, hj'⟩ := hslots j hj
-        exact ⟨cv, mI, rP, rules, by rw [← hfind _ (hKof hj')]; exact hj'⟩)
+        exact ⟨cv, mI, rP, rules, find?_stripHint_rec (hfind _ (hKof hj')).symm hj'⟩)
       us φ ρ σ R ts x hus hts hfit' hx
   lit_ops := by
-    have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+    have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+      fun n h => (hfind n h).symm
     have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
     have hKof : ∀ {n : Key md} {ci : ConstantInfo md}, env'.find? n = some ci → K n := by
@@ -327,20 +448,23 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
     refine ⟨fun cv v hint hf φ ρ a X h => ?_, fun c f hc cv v hint hf φ ρ a b X h => ?_,
       fun c f hc cv v hint hf φ ρ a b X h => ?_⟩
     · have hK := hKof hf
+      obtain ⟨hint', hf'⟩ := find?_stripHint_defn (hfind _ hK).symm hf
       exact denotes_monoL hfind hproj hnat
-        (hpred cv v hint (by rw [← hfind _ hK]; exact hf) φ ρ a X
+        (hpred cv v hint' hf' φ ρ a X
           (denotes_monoL hfind' hproj' hnat h
             (by simp only [RefsInL, and_true]; exact hK)))
         (by simp only [RefsInL])
     · have hK := hKof hf
+      obtain ⟨hint', hf'⟩ := find?_stripHint_defn (hfind _ hK).symm hf
       exact denotes_monoL hfind hproj hnat
-        (harith c f hc cv v hint (by rw [← hfind _ hK]; exact hf) φ ρ a b X
+        (harith c f hc cv v hint' hf' φ ρ a b X
           (denotes_monoL hfind' hproj' hnat h
             (by simp only [RefsInL, and_true]; exact hK)))
         (by simp only [RefsInL])
     · have hK := hKof hf
+      obtain ⟨hint', hf'⟩ := find?_stripHint_defn (hfind _ hK).symm hf
       refine denotes_monoL hfind hproj hnat
-        (hcmp c f hc cv v hint (by rw [← hfind _ hK]; exact hf) φ ρ a b X
+        (hcmp c f hc cv v hint' hf' φ ρ a b X
           (denotes_monoL hfind' hproj' hnat h
             (by simp only [RefsInL, and_true]; exact hK))) ?_
       show K (if f a b = true then boolTrueName else boolFalseName)
@@ -349,7 +473,8 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
       · exact hbool.2
 
   nat_add := by
-    have hfind' : ∀ n, K n → env.find? n = env'.find? n := fun n h => (hfind n h).symm
+    have hfind' : ∀ n, K n → (env.find? n).map stripHint = (env'.find? n).map stripHint :=
+      fun n h => (hfind n h).symm
     have hproj' : ∀ T i, K T → env.findProj? T i = env'.findProj? T i :=
       fun T i h => (hproj T i h).symm
     have hKof : ∀ {n : Key md} {ci : ConstantInfo md}, env'.find? n = some ci → K n := by
@@ -363,18 +488,28 @@ def restrictLit {env env' : Env md} (M : Model V env) {K : Key md → Prop}
       cases h with
       | const hf _ => exact hKof hf
     intro cv v hint hf φ ρ N Z S A hN hZ hS hA
-    exact M.nat_add cv v hint (by rw [← hfind _ (hKof hf)]; exact hf) φ ρ N Z S A
+    obtain ⟨hint', hf'⟩ := find?_stripHint_defn (hfind _ (hKof hf)).symm hf
+    exact M.nat_add cv v hint' hf' φ ρ N Z S A
       (denotes_monoL hfind' hproj' hnat hN (hKc hN))
       (denotes_monoL hfind' hproj' hnat hZ (hKc hZ))
       (denotes_monoL hfind' hproj' hnat hS (hKc hS))
       (denotes_monoL hfind' hproj' hnat hA (hKc hA))
   graded := by
     intro c hc φ ρ
-    obtain ⟨hty, hval⟩ := M.graded c (hsub c hc) φ ρ
+    obtain ⟨c', hc', hst⟩ := hsub c hc
+    have hcv := toConstantVal_of_stripHint hst
+    obtain ⟨hty, hval⟩ := M.graded c' hc' φ ρ
+    rw [hcv] at hty
     refine ⟨gradedBy_monoL hfind hproj hnat hty (htype c hc), ?_⟩
     intro cv value hint hceq
     subst hceq
-    exact gradedBy_monoL hfind hproj hnat (hval cv value hint rfl) (hvalue cv value hint hc)
+    cases c' with
+    | defnInfo cv' v' hint' =>
+      simp only [stripHint, ConstantInfo.defnInfo.injEq] at hst
+      obtain ⟨rfl, rfl, -⟩ := hst
+      exact gradedBy_monoL hfind hproj hnat (hval cv' v' hint' rfl) (hvalue cv' v' hint hc)
+    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+      simp [stripHint] at hst
 
 
 end IxCC.Correct.Ep1Bridge
