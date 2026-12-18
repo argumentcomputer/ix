@@ -1718,7 +1718,7 @@ theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       ∀ x ∈ bareOf rs, P x :=
     fun hP x hx => by obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hx; exact hP r hr
   have hL := fun r (hr : r ∈ rs) => hleaf.stored hnd hr
-  exact envModelM_consBlockRecsBare (q := p.toBlockShape) (m := 0) mpC
+  exact (envModelM_consBlockRecsBare (q := p.toBlockShape) (m := 0) mpC
     (by rw [bareOf_map_name]; exact hnd)
     (hB fun r hr => (hcv r hr).1) (hB fun r hr => (hcv r hr).2.1)
     (hB fun r hr => (hcv r hr).2.2.1)
@@ -1728,7 +1728,7 @@ theorem blockRecBareModel_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       (List.mem_map.mpr ⟨r, hr, rfl⟩)))
     (hB fun r hr => (hL r hr).1) (hB fun r hr => (hL r hr).2.1)
     (hB fun r hr => (hL r hr).2.2.1) (hB fun r hr => (hL r hr).2.2.2.1)
-    (hB fun r hr => (hL r hr).2.2.2.2) (hB fun r hr => hrd r hr)
+    (hB fun r hr => (hL r hr).2.2.2.2) (hB fun r hr => hrd r hr)).imp fun _ h => h.1
 
 /-- **A checked right-hand side READS, and its reading is graded.**
 The accepted-reads recipe (`constChecked_reads`) at the stage's

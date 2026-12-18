@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Model.Inductives.BlockStageCtors
 public import IxCK.Kernel.Model.Cover
+public import IxCK.Kernel.Model.ThmVal
 public import IxCK.Kernel.Inductives.BlockTail
 public section
 
@@ -244,9 +245,17 @@ theorem BlockTablesCore.consTable {env : (Env md)} {m' : EnvModel V env} {d : Bl
       exact hnoB c hc hck h1 h2 j j' hj'
 
 
+/-- An extension reaches every carrier at the same environment with the same valuation. -/
+theorem ModelExt.of_acval {env₁ env₂ : Env md} {mp₁ : EnvModelM V μ env₁}
+    {mp₂ mp₃ : EnvModelM V μ env₂} (h : ModelExt mp₁ mp₂)
+    (hac : mp₃.base2.acval = mp₂.base2.acval) : ModelExt mp₁ mp₃ :=
+  .swap h (fun _ hn => hn) (fun _ _ hm => hm) (fun _ _ _ => rfl) hac
+
 /-- **The block's projection tables**: `stageFixTable` at every
 structure-like member, the tables' invariant threaded across the
-conses. -/
+conses.  The carrier extends the input's (`ModelExt`) when no stored theorem
+value mentions a member's projection slots, which a table's cons needs of every
+stored theorem value. -/
 theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List LevelParam}
     {cvTasAll : List (ConstantVal md)} {p₁ q : BlockShape md} {isRec : Bool}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
@@ -264,10 +273,13 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
           e.2.2.2 = p₁.memberSorts.getD (i + c) .zero) →
       Ix.Kernel.checkBlockTables (m := Ix.Kernel.CheckM md) q l env = .ok env₂ →
       BlockTablesCore mp.base2 d lps cvTasAll p₁ isRec A i →
-      CoverTo mp ex env₂ ex
+      ∃ mp' : EnvModelM V μ env₂,
+        ((∀ (cv : ConstantVal md) (v : Expr md), ConstantInfo.thmInfo cv v ∈ env.consts →
+          ∀ c j, c < d.k → Expr.NoProjAt (d.memberName c) j v) → ModelExt mp mp') ∧
+        (LfpCover mp ex → LfpCover mp' ex)
   | [], i, env, env₂, mp, _, h, _ => by
     obtain rfl : env₂ = env := Except.ok.inj h.symm
-    exact CoverTo.refl mp ex
+    exact ⟨mp, fun _ => ModelExt.refl, id⟩
   | e :: rest, i, env, env₂, mp, hl, h, hcore => by
     have hnameOf := hN.1
     have hlenCv := hN.2.2
@@ -360,7 +372,7 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
     obtain ⟨bodies, hbodies, -, -, hfreshTbl, henvOut⟩ := Ix.Kernel.checkStructProjTable_inv hT
     have hnpT : ∀ j, NoProjEnv env cvTb.name j := by
       rw [← hTn']; exact hcore.2.2 i (Nat.le_refl _) hik ⟨cA, hctorsEq⟩ hnIdx0
-    obtain ⟨tbl, mp', henv, hstructN, hfreshT, hac, -⟩ :=
+    obtain ⟨tbl, mp', henv, hstructN, hfreshT, hac, hextT⟩ :=
       stageFixTableS (pps := d.ppsM i) (ds := d.dsF i 0) (Es := d.esF i 0)
         (L := fun ψ => blockTyG d.k (d.w ψ) (fun c => d.uM c ψ) (fun c => d.IdsM c ψ)
           (d.toLfp.holeChains ψ) (d.ppsM i ψ) i)
@@ -420,8 +432,15 @@ theorem stageBlockTables {J : Judgements md} {d : BlockData md V} {lps : List Le
         obtain rfl : tbl' = tbl := by injection heq with h'; exact h'.symm
         rw [hstructN]; exact hnpT j) mp' hac
     rw [← hb] at hcore'
-    obtain ⟨mpF, hF⟩ := stageBlockTables hN hS hqlps hqnP hqres rest (i + 1) _ env₂ mk hl' h hcore'
-    exact ⟨mpF, fun hc => hF (hc.cons hfreshT hL (fun _ h => h)
+    obtain ⟨mpF, hextF, hF⟩ :=
+      stageBlockTables hN hS hqlps hqnP hqres rest (i + 1) _ env₂ mk hl' h hcore'
+    refine ⟨mpF, fun hthm => ?_, fun hc => hF (hc.cons hfreshT hL (fun _ h => h)
       (fun _ _ h => nomatch h) (fun _ h => Or.inl h) (fun _ _ _ h => nomatch h))⟩
+    have hext : ModelExt mp mk :=
+      (hextT fun cv v hm j => by rw [← hTn']; exact hthm cv v hm i j hik).of_acval (by rw [hb])
+    exact hext.trans (hextF fun cv v hm => hthm cv v (by
+      rcases List.mem_cons.mp hm with h0 | h0
+      · exact nomatch h0
+      · exact h0))
 
 end Ix.Kernel.Model

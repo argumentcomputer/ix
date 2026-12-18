@@ -82,9 +82,11 @@ the post-recursor environment that
   readings cross the conses), and
 * keeps every member's projection slots free (`NoProjEnv`
   preservation — the generated recursor types and rule right-hand
-  sides carry no projection of a member).
+  sides carry no projection of a member), and
+* extends the pre-recursor carrier (`ModelExt`: the recursors' conses
+  and the rule-list swaps).
 
-It is four cons-monotonicities and mentions no `BlockData`. -/
+It mentions no `BlockData`. -/
 @[expose] def BlockRecStagedAt (μ : CheckMode) {V : Type w} [SetTheory V]
     (envC env₃ : (Env md)) (mpC : EnvModelM V μ envC) : Prop :=
   ∃ mp' : EnvModelM V μ env₃,
@@ -93,7 +95,8 @@ It is four cons-monotonicities and mentions no `BlockData`. -/
     (∀ (ψ : LevelParam → Nat) (dd : Nat) (e : (Expr md)), ConstsBound envC e →
       denoteMeta mp'.base2.acval env₃ ψ dd e = denoteMeta mpC.base2.acval envC ψ dd e) ∧
     (∀ (T : Key md) (i : Nat), envC.findProj? T i = none → NoProjEnv envC T i →
-      NoProjEnv env₃ T i)
+      NoProjEnv env₃ T i) ∧
+    ModelExt mpC mp'
 
 
 /-- **The tables' invariant crosses the recursors' conses**, by the

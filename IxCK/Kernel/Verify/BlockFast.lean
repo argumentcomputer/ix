@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.BlockFastInds
 public import IxCK.Kernel.Verify.BlockFastTail
+public import IxCK.Kernel.Verify.BlockFastClasses
 
 public section
 
@@ -54,9 +55,13 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
   have htables : ∀ (p : BlockShape md) xs e,
       checkBlockTablesFO (blockLpsFO p.members) p.nP xs e = checkBlockTables p xs e :=
     fun p xs e => by rw [blockLpsFO_eq]; exact checkBlockTablesFO_eq p xs e
+  have hclasses : ∀ (env₁ : Env md) (p : BlockShape md) params ctorsAs,
+      checkBlockClassesFO (mkTrieOfEnv env₁) p params ctorsAs natOps =
+        checkBlockClasses (blockFastOps natOps) (mkFEnv env₁) env₁ p params ctorsAs :=
+    fun env₁ p params ctorsAs => checkBlockClassesFO_eq natOps env₁ p params ctorsAs
   unfold checkBlockFO checkBlock checkBlockGated checkBlockPass checkBlockTail leanGate
   simp only [keyListNodupFO_eq, ctorNamesFO_allCtors, ite_not_decide_and, silentM_bind_assoc,
-    silentM_pure_bind, checkBlockIndsFO_eq, hctors, checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
+    silentM_pure_bind, checkBlockIndsFO_eq, hctors, hclasses, checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
     htables]
   simp only [blockFastOps]
   split

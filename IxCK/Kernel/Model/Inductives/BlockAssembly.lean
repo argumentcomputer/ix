@@ -2,6 +2,7 @@ module
 
 import IxCK.Kernel.Model.Inductives.BlockCtorFuns
 public import IxCK.Kernel.Model.Inductives.BlockLeafOk
+public import IxCK.Kernel.Model.ThmVal
 import IxCK.Kernel.Model.Inductives.BlockStageFormer
 import IxCK.Kernel.Model.Inductives.BlockCaps
 import IxCK.Kernel.Model.Inductives.FixKit
@@ -421,7 +422,8 @@ theorem blockFormerPass (mp : EnvModelM V μ env) {F : Nat} {p₀ : BlockParts m
         envI.find? cvTa.name = some (.indInfo cvTa (Ix.Kernel.blockCapsAt q j isRec)) ∧
         ∀ ψ, mp'.base2.acval cvTa.name ψ = A j ψ) ∧
       (∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) →
-        mp'.base2.acval n = mp.base2.acval n) := by
+        mp'.base2.acval n = mp.base2.acval n) ∧
+      ModelExt mp mp' := by
   obtain ⟨-, -, -, -, -, -, -, -, rfl, -, -, -⟩ := Ix.Kernel.checkBlockInds_shape hInd
   have hlenNames : q.memberNames.length = cvTas.length := by
     rw [hF.lenCv]
@@ -678,7 +680,8 @@ theorem blockDummyPass (mp : EnvModelM V μ env) {F : Nat} {p₀ : BlockParts md
         ∀ ψ, mp'.base2.acval cvTa.name ψ
           = sumTyAV (q.resSort.eval ψ) (ppsOf j ψ) []) ∧
       (∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) →
-        mp'.base2.acval n = mp.base2.acval n) := by
+        mp'.base2.acval n = mp.base2.acval n) ∧
+      ModelExt mp mp' := by
   -- the leaf's currency at EVERY position: on the block from the
   -- member's telescope reading, off it at the empty telescope
   have hwalks : ∀ (j : Nat) (ψ : LevelParam → Nat) (ρ : Nat → V),
@@ -942,7 +945,8 @@ theorem blockRealPass (mp : EnvModelM V μ env) {F : Nat} {p₀ : BlockParts md}
           = blockTyG q.k (q.resSort.eval ψ) (fun c => uOf c ψ)
               (fun c => ((ppsOf c ψ).drop q.nP).map (·.2.2)) (Chs ψ) (ppsOf j ψ) j) ∧
       (∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) →
-        mp'.base2.acval n = mp.base2.acval n) := by
+        mp'.base2.acval n = mp.base2.acval n) ∧
+      ModelExt mp mp' := by
   -- the members' telescope readings depend on the block's level parameters only
   have hppsParams : ∀ (c : Nat) (ψ₁ ψ₂ : LevelParam → Nat), (∀ n ∈ q.lps, ψ₁ n = ψ₂ n) →
       ppsOf c ψ₁ = ppsOf c ψ₂ := by

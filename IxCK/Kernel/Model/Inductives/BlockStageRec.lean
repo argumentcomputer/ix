@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.ThmVal
 public import IxCK.Kernel.Model.Annot.BitConsCross
 public import IxCK.Kernel.Semantics.IndBlockFacts
 import IxCK.Kernel.Model.Swap
@@ -55,6 +56,23 @@ universe w
 variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-! ## The `k` recursors' names -/
+
+/-- **A rule-list swap extends**: the swapped environment stores the same names, no new
+theorem, and reads every term alike (`denoteMeta_swap`). -/
+theorem ModelExt.swapSh {env₁ env₂ env₃ : Env md} {mp₁ : EnvModelM V μ env₁}
+    {mp₂ : EnvModelM V μ env₂} {mp₃ : EnvModelM V μ env₃} (h : ModelExt mp₁ mp₂)
+    (hsw : Ix.Kernel.SwapShList env₂.consts env₃.consts)
+    (hac : mp₃.base2.acval = mp₂.base2.acval) : ModelExt mp₁ mp₃ := by
+  refine .swap h (fun n hn => ?_) (fun cv v hmem => ?_)
+    (fun ψ d e => denoteMeta_swap (Ix.Kernel.SwapShList.congr hsw) ψ d e) hac
+  · show ((Env.mk env₃.consts).find? n).isSome = true
+    rcases Ix.Kernel.swapSh_find?_corr hsw n with heq | ⟨cv, mI, rP, rules, -, h₃, -⟩
+    · rw [heq]; exact hn
+    · rw [h₃]; rfl
+  · obtain ⟨c₀, hc₀, hpair⟩ := Ix.Kernel.swapSh_mem_corr hsw _ hmem
+    rcases hpair with rfl | ⟨cv', mI, rP, rules, -, h₃⟩
+    · exact hc₀
+    · exact nomatch h₃
 
 /-- The recursor stage's stored tuple: the checked constant, its
 rules' right-hand sides, its target member's index count and that
@@ -145,9 +163,10 @@ theorem envModelM_consBlockRecsBare {q : BlockShape md}
         denoteMeta mp.base2.acval env ψ 0 r.1.type = some ta ∧
         (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
         (∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta)) →
-      ∃ mp' : EnvModelM V μ (consBlockRecsBare q m ls env), mp'.base2.acval = acv
+      ∃ mp' : EnvModelM V μ (consBlockRecsBare q m ls env), mp'.base2.acval = acv ∧
+        ModelExt mp mp'
   | _, [], env, mp, _, _, _, _, _, hag, _, _, _, _, _, _ =>
-    ⟨mp, by funext n; exact (hag n (fun _ h => nomatch h)).symm⟩
+    ⟨mp, by funext n; exact (hag n (fun _ h => nomatch h)).symm, ModelExt.refl⟩
   | m, r0 :: rest, env, mp, hnd, hfr, hnres, hpsh, hty, hag, hcl, hlift, hpar, hok, hval, hrd => by
     -- the head
     have hmem0 : r0 ∈ r0 :: rest := List.mem_cons_self
@@ -207,9 +226,12 @@ theorem envModelM_consBlockRecsBare {q : BlockShape md}
             mp hfresh (ConsCrossEnv.ofNtc (fun _ h => nomatch h))
             (fun _ _ _ _ heq => by injection heq with _ _ _ e4; exact e4.symm) m₂ hac φ)
     -- the tail
-    show ∃ mp' : EnvModelM V μ (consBlockRecsBare q (m + 1) rest
+    suffices htail : ∃ mp' : EnvModelM V μ (consBlockRecsBare q (m + 1) rest
         ⟨.recInfo r0.1 (q.majorIdxAt m) (q.rulePrefixAt m) [] :: env.consts⟩),
-      mp'.base2.acval = acv
+        mp'.base2.acval = acv ∧ ModelExt mp₁ mp' by
+      obtain ⟨mp', hac', hext'⟩ := htail
+      exact ⟨mp', hac', (ModelExt.step ModelExt.refl hfresh (fun _ _ _ => hcross _)
+        (fun _ _ h => nomatch h) hac₁).trans hext'⟩
     refine envModelM_consBlockRecsBare mp₁ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     · exact hnd.2
     · intro r hr
@@ -568,10 +590,10 @@ theorem envModelM_consBlockRecsR
     (hrecP : ∀ m₃ : EnvModel V (consBlockRecsR R q 0 rs envC),
       m₃.acval = acv → ∀ φ : LevelParam → Nat, RecRules m₃ φ) :
     ∃ mp' : EnvModelM V μ (consBlockRecsR R q 0 rs envC),
-      mp'.base2.acval = acv := by
+      mp'.base2.acval = acv ∧ ModelExt mpC mp' := by
   -- phase 1: the `k` rule-less conses
   have hmemB : ∀ x ∈ bareOf rs, ∃ r ∈ rs, x.1 = r.1 := fun x hx => mem_bareOf hx
-  obtain ⟨mpB, hacB⟩ :=
+  obtain ⟨mpB, hacB, hextB⟩ :=
     envModelM_consBlockRecsBare (q := q) (acv := acv) (m := 0) (ls := bareOf rs) mpC
       (by rw [bareOf_map_name]; exact hnd)
       (fun x hx => by obtain ⟨r, hr, he⟩ := hmemB x hx; rw [he]; exact hfr r hr)
@@ -611,7 +633,7 @@ theorem envModelM_consBlockRecsR
   obtain ⟨mp₃, hac₃, -⟩ :=
     EnvModelM.swapP mpB hswR hwf₃ hctors₃ hbp₃ hproj₃
       (fun m₃ hac φ => hrecP m₃ (by rw [hac, hacB]) φ)
-  exact ⟨mp₃, by rw [hac₃, hacB]⟩
+  exact ⟨mp₃, by rw [hac₃, hacB], hextB.swapSh hswR hac₃⟩
 
 /-- **The recursors' stage, discharged.**
 
@@ -679,13 +701,14 @@ theorem blockRecStaged_of
           = denoteMeta mpC.base2.acval envC ψ d e) ∧
       (∀ (T : Key md) (i : Nat), envC.findProj? T i = none →
         NoProjEnv envC T i →
-        NoProjEnv (consBlockRecsR R q 0 rs envC) T i) := by
+        NoProjEnv (consBlockRecsR R q 0 rs envC) T i) ∧
+      ModelExt mpC mp' := by
   have hkeep := find?_consBlockRecsR_keep (R := R) (q := q) hfr
   have hne : ∀ n : Key md, (envC.find? n).isSome = true → ∀ r ∈ rs, n ≠ r.1.name := by
     intro n hn r hr hh
     rw [hh, hfr r hr] at hn
     exact nomatch hn
-  obtain ⟨mp', hac'⟩ :=
+  obtain ⟨mp', hac', hext'⟩ :=
     envModelM_consBlockRecsR mpC hnd hfr hnres hpsh hty hag hcl hlift hpar hok hval hrd
       (Ix.Kernel.envWF_consBlockRecsR mpC.base2.wf
         (fun r hr => ⟨(hty r hr).1, (hty r hr).2.1, (hty r hr).2.2.1, (hty r hr).2.2.2,
@@ -698,7 +721,7 @@ theorem blockRecStaged_of
             ⟨(n3 pin hpin).1, (n3 pin hpin).2.1, (n3 pin hpin).2.2.1,
               (n3 pin hpin).2.2.2.1⟩, n4⟩))
       (recCtorsHead_consBlockRecsR (R := R) hshape hfr hruleOk) hrecP
-  refine ⟨mp', fun n hn => by rw [hac']; exact hag n (hne n hn), hkeep, ?_, ?_⟩
+  refine ⟨mp', fun n hn => by rw [hac']; exact hag n (hne n hn), hkeep, ?_, ?_, hext'⟩
   · -- the readings of the constructors' environment survive, verbatim
     intro ψ d e hcb
     rw [hac',

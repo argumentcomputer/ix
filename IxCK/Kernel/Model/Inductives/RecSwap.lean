@@ -297,6 +297,18 @@ theorem noProjEnv_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts
       exact h.table tbl hc₀
     · cases heq
 
+/-- A theorem stored after the swap was stored before it: the swap replaces recursors only. -/
+theorem thm_mem_of_swapPos : ∀ {l₀ l : List (ConstantInfo md)}, Forall₂ (RecSwapPos f) l₀ l →
+    ∀ {cv : ConstantVal md} {v : Expr md}, ConstantInfo.thmInfo cv v ∈ l →
+      ConstantInfo.thmInfo cv v ∈ l₀
+  | _, _, .nil, _, _, h => nomatch h
+  | _, _, .cons hp hr, _, _, h => by
+    rcases List.mem_cons.mp h with heq | hm
+    · rcases hp with rfl | ⟨cv, cv', mI, rP, nPc, ctors, rhss, rhss', -, hc, -⟩
+      · rw [heq]; exact List.mem_cons_self
+      · rw [hc] at heq; exact nomatch heq
+    · exact List.mem_cons_of_mem _ (thm_mem_of_swapPos hr hm)
+
 /-- The two environments' lookups agree off recursors whose level parameters agree. -/
 theorem swapCongr_of_swapPos (hcs : Forall₂ (RecSwapPos f) Eg.consts Ed.consts)
     (hstr : Ix.Kernel.strLitSupported Eg = Ix.Kernel.strLitSupported Ed) :
@@ -412,7 +424,7 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     BlockRecStagedAt μ envC
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC) mpC := by
   unfold BlockRecStagedT at hst
-  obtain ⟨mpg, hag, hfind, hden, hnp⟩ := hst
+  obtain ⟨mpg, hag, hfind, hden, hnp, hextg⟩ := hst
   have hcs : Forall₂ (RecSwapPos envC.find?)
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out envC).consts
       (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC).consts := by
@@ -463,7 +475,18 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     (forall₂_imp (fun _ _ h => RecSwapPos.wrapPair mpg hfind h) hcs) hstr
     (envWF_of_swapPos hcs mpg.base2.wf) (recCtorsStored_of_swapPos hcs mpg.base2.rec_ctors)
   have hcg := swapCongr_of_swapPos hcs hstr
-  refine ⟨mpd, fun n hn => by rw [hacd]; exact hag n hn, ?_, ?_, ?_⟩
+  have hsome : ∀ n,
+      ((Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out envC).find? n).isSome
+        = true →
+      ((Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC).find? n).isSome
+        = true := by
+    intro n hn
+    rcases find?_swapPos hcs n with ⟨h0, -⟩ | ⟨c₀, c, -, h3, -⟩
+    · rw [h0] at hn; exact nomatch hn
+    · rw [h3]; rfl
+  refine ⟨mpd, fun n hn => by rw [hacd]; exact hag n hn, ?_, ?_, ?_,
+    .swap hextg hsome (fun _ _ hm => thm_mem_of_swapPos hcs hm)
+      (fun ψ d e => denoteMeta_swap hcg ψ d e) hacd⟩
   · intro n c hc
     have h0 := hfind n c hc
     rcases find?_swapPos hcs n with ⟨h0', -⟩ | ⟨c₀, c', h0', h3, hp⟩

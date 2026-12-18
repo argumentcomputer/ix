@@ -163,7 +163,8 @@ theorem declStep_preservesU (hμ : μ.verifiedChecks = true) {F : Nat} {env env�
     · obtain ⟨mp₂, -, hc⟩ := basisStepCover mp hrun
       exact ⟨mp₂, hc hcov⟩
     · obtain ⟨p₀, hp, hb⟩ := hrun
-      exact declBlock hμ mp hE hp hb hcov
+      obtain ⟨mp₂, hc, -, -⟩ := declBlock hμ mp hE hp hb hcov
+      exact ⟨mp₂, hc⟩
 
 /-- **The fold of the uniform entry**: from any covered environment, an accepted
 `checkDeclU` fold keeps `EnvModelU`. -/

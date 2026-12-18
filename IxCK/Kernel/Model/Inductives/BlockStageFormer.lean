@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Inductives.BlockLeafOk
+public import IxCK.Kernel.Model.ThmVal
 import IxCK.Kernel.Model.Inductives.FixKit
 import IxCK.Kernel.Verify.Inductives.BlockInv
 import IxCK.Kernel.Verify.Inductives.BlockWF
@@ -409,10 +410,11 @@ theorem stageBlockFormers {p₁ : BlockShape md} {isRec : Bool} {names : List (K
           ∀ ψ, mp'.base2.acval cvTa.name ψ = A j ψ) ∧
         -- OFF the members consed here the carrier reads as before
         (∀ n : Key md, (∀ cvTb ∈ rest, n ≠ cvTb.name) →
-          mp'.base2.acval n = mp.base2.acval n)
+          mp'.base2.acval n = mp.base2.acval n) ∧
+        ModelExt mp mp'
   | [], i, env, mp, _, hk, hE, _, _, _, hFD, hcons => by
     simp only [List.length_nil, Nat.add_zero] at hk
-    refine ⟨mp, hE, hFD, ?_, fun _ _ => rfl⟩
+    refine ⟨mp, hE, hFD, ?_, fun _ _ => rfl, ModelExt.refl⟩
     intro j cvTa hj
     exact hcons j cvTa (by rw [hk]; exact (List.getElem?_eq_some_iff.mp hj).1) hj
   | cvTa :: rest, i, env, mp, hrest, hk, hE, hres, hfreshOf, hfreshC, hFD, hcons => by
@@ -488,11 +490,14 @@ theorem stageBlockFormers {p₁ : BlockShape md} {isRec : Bool} {names : List (K
           rw [hC]
           exact congrArg some hh))]
       exact hfreshC j cvTb hj he C hC
-    obtain ⟨mp', hE₂, hFD₂, hcons₂, hag₂⟩ :=
+    obtain ⟨mp', hE₂, hFD₂, hcons₂, hag₂, hext₂⟩ :=
       stageBlockFormers hnames hndN hnresOf hpshapeOf htyWF hAbelowOf hAparamsOf hAokOf
         hAvalidOf hAmemOf hetaNe hTlawsOf rest (i + 1) _ mpI hrest' (by simp at hk; omega) hE'
         hres' hfreshOf' hfreshC' hFD' hcons'
-    refine ⟨mp', hE₂, hFD₂, hcons₂, fun n hn => ?_⟩
+    refine ⟨mp', hE₂, hFD₂, hcons₂, fun n hn => ?_,
+      (ModelExt.step (c₀ := .indInfo cvTa (Ix.Kernel.blockCapsAt p₁ i isRec)) ModelExt.refl
+        hfresh (fun _ _ _ => ConsCrossAt.ofNtc fun _ h => nomatch h)
+        (fun _ _ h => nomatch h) hacI).trans hext₂⟩
     rw [hag₂ n (fun cvTb hcvTb => hn cvTb (List.mem_cons_of_mem _ hcvTb)), hacI]
     exact acvalWith_ne (hn cvTa List.mem_cons_self)
 

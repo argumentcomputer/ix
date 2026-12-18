@@ -20,6 +20,7 @@ import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Model.Annot.BitExtendOk
 import IxCK.Kernel.Model.Inductives.BlockRecPreRun
 public import IxCK.Kernel.Model.Inductives.DeclBlock
+public import IxCK.Kernel.Model.ThmVal
 import IxCK.Kernel.Model.Inductives.BlockRecPreHpre
 import IxCK.Kernel.Model.Inductives.RecSwap
 
@@ -89,7 +90,10 @@ private theorem checkBlockCtors_fresh {mode : CheckMode} {env₀ env : Env md} {
   exact (Ix.Kernel.checkConstantVal_inv hccv).1
 
 /-- **THE UNIFORM BLOCK STEP**: the
-install's run from a covered carrier leaves a covered carrier.  The run's
+install's run from a covered carrier leaves a covered carrier that extends the
+input's (`ModelExt`, when every stored theorem value reads to its leaf, as a
+table's cons needs), at an environment whose η families are closed
+(`declBlockRun_etaClosed`).  The run's
 eleven conjuncts, one stage at a time: the formers' and the constructors'
 stages (conjuncts ①②③⑥⑦, with the two freshness facts of conjunct ⑪
 supplied here) with the operator's monotonicity and the fields' grading,
@@ -103,8 +107,10 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     (mp : EnvModelM V μ env)
     (hE : Ix.Kernel.EtaFamiliesClosed env) (hdp : Ix.Kernel.blockParts? nPd block = some p₀)
     (hrun : Ix.Kernel.Semantics.DeclBlockRun μ F env block p₀ env₂) (hcov : LfpCover mp []) :
-    ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] := by
+    ∃ mp' : EnvModelM V μ env₂, LfpCover mp' [] ∧ (ThmValOk mp → ModelExt mp mp') ∧
+      Ix.Kernel.EtaFamiliesClosed env₂ := by
   classical
+  have hEta₂ := Ix.Kernel.Semantics.declBlockRun_etaClosed hE hrun
   obtain ⟨hndC₀, hndM₀, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
     nfs, nodes, st, isorts, outR, outR', hInd, hp, hCtors, hctxR, hcls, hPos, hst, -, hsorts,
     hRec, hSt, hFire, hTbl⟩ := hrun
@@ -206,7 +212,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     exact hpull _ (blockTablesTblFree (q := p₁) (p₁.members.zip (ctorsAs.zip (sortsss.zip p₁.memberSorts))) _ env₂
       hTbl m _ (hzipEntry m hm) cA sorts hcA hs hn0)
   -- ## the formers' and the constructors' stage
-  obtain ⟨pk, uOf, ppsOf, mpI, hN, hS, hcore, hEtaI, hfreshC, hnfs, hagI⟩ :=
+  obtain ⟨pk, uOf, ppsOf, mpI, hN, hS, hcore, hEtaI, hfreshC, hnfs, hagI, hextI⟩ :=
     blockTablesStage_of hμ mp hE hlps₀ hndM hndC hClps hInd hCtors hsorts
       hPos rfl rfl rfl rfl rfl hfamFree hprojTbl hcov
   have hlenN : p₁.memberNames.length = p₁.k := by
@@ -265,7 +271,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     show ctorsAs[c]? = some (ctorsAs.getD c [])
     rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hc]
     rfl
-  obtain ⟨mpC₀', hEtaC, hcoreC', hagC⟩ :=
+  obtain ⟨mpC₀', hEtaC, hcoreC', hagC, hextC'⟩ :=
     stageBlockCtors (judgeFrames_runJ F) hN hN.2.2 hS.toBlockCtorsStage hlenCtorsAs hctorsAs ctorsAs 0 env₁ mpI
       (fun c => by rw [Nat.zero_add]) (Nat.zero_add _) hEtaI hcore
       (fun c _ j cA hj => hfreshC c j cA hj)
@@ -460,6 +466,8 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
           (hS.toBlockCtorsStage.paramsOf 0 hk0 ψ ρ hsat c hc))
   let mpC := mpC₀.addLfp (blockDataOf V p₁ ctorsAs pk uOf ppsOf).toLfp hLC hstC hrdC
     hcrC
+  have hextC : ModelExt mp mpC :=
+    (hextI.trans hextC').of_acval (show mpC₀.base2.acval = mpC₀'.base2.acval by rw [hbC])
   -- ## coverage at the block's record: the members leave the
   -- exemption list; the block owns its constructors
   have hlpsNd : p₁.lps.Nodup := by
@@ -729,7 +737,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
       fun c hc => hctorsAs c hc, ⟨pk, uOf, ppsOf, rfl⟩,
       EnvModelM.mem_addLfp mpC₀ _ hLC hstC hrdC hcrC, hcovMpC, hmkI, hover, hR, hheads⟩
   have hgen := Ix.Kernel.checkBlockRec_gen hRec
-  obtain ⟨mpR₀, hag, hfindMono, hden, hnpMono⟩ :=
+  obtain ⟨mpR₀, hag, hfindMono, hden, hnpMono, hextR₀⟩ :=
     recSwapStage_of_check (genRecStage hμ hctxG (genRuleCtorOk hctxG hRec)) hSt
       (Ix.Kernel.genRecCheck_out_fresh hgen.1) (genRecCheck_out_unreserved hgen.1) hgen.2 hFire
   have hcoreT :=
@@ -749,10 +757,44 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
       obtain ⟨r, -, mI, rP, rules, rfl⟩ := hnewRall c hc
       simp [ctorEntry] at hC)
   rw [← hbR] at hcoreT
+  have hextR : ModelExt mp mpR := hextC.trans (hextR₀.of_acval (by rw [hbR]))
+  -- every theorem stored at the recursors' environment was stored before the block
+  have hthmEnv : ∀ (cv : ConstantVal md) (v : Expr md), ConstantInfo.thmInfo cv v ∈
+      (Ix.Kernel.consBlockRecsT (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁).find?
+        (·.constsResolve (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁))
+        (p₀.complete p₁).toBlockShape 0 outR'
+        (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)).consts →
+      ConstantInfo.thmInfo cv v ∈ env.consts := by
+    intro cv v hm
+    rw [hnewR, consBlockCtors_consts, henv₁] at hm
+    rcases List.mem_append.mp hm with h0 | hm
+    · obtain ⟨o, -, mI, rP, rules, h⟩ := hnewRall _ h0; exact nomatch h
+    rcases List.mem_append.mp hm with h0 | hm
+    · obtain ⟨m, cA, -, -, h⟩ := hnewC _ h0; exact nomatch h
+    rcases List.mem_append.mp hm with h0 | hm
+    · obtain ⟨cv', -, j, h⟩ := hnewIall _ h0; exact nomatch h
+    exact hm
   -- ## the tables
-  suffices hT : CoverTo mpR [] env₂ [] by
-    obtain ⟨mpF, hF'⟩ := hT
-    exact ⟨mpF, hF' (hcovR hcovMpC)⟩
+  suffices hT : ∃ mpF : EnvModelM V μ env₂,
+      ((∀ (cv : ConstantVal md) (v : Expr md), ConstantInfo.thmInfo cv v ∈
+          (Ix.Kernel.consBlockRecsT (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁).find?
+            (·.constsResolve (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁))
+            (p₀.complete p₁).toBlockShape 0 outR'
+            (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)).consts →
+        ∀ c j, c < (blockDataOf V p₁ ctorsAs pk uOf ppsOf).k →
+          Ix.Kernel.Expr.NoProjAt ((blockDataOf V p₁ ctorsAs pk uOf ppsOf).memberName c) j v) →
+        ModelExt mpR mpF) ∧ (LfpCover mpR [] → LfpCover mpF []) by
+    obtain ⟨mpF, hextF, hF'⟩ := hT
+    refine ⟨mpF, hF' (hcovR hcovMpC), fun hthm => hextR.trans (hextF fun cv v hm c j hc => ?_),
+      hEta₂⟩
+    -- a stored theorem value resolves before the block, where no member is stored
+    have hmem := hthmEnv cv v hm
+    obtain ⟨cvTb, hcv⟩ := hcvOfK c hc
+    have hname : (blockDataOf V p₁ ctorsAs pk uOf ppsOf).memberName c = cvTb.name :=
+      hN.1 c cvTb hcv
+    rw [hname]
+    exact Ix.Kernel.Expr.noProjAt_of_constsResolve (hF.freshOf c cvTb hcv) _
+      (hthm.resolve cv v hmem)
   refine stageBlockTables hN hS rfl rfl rfl
     (p₁.members.zip (ctorsAs.zip (sortsss.zip p₁.memberSorts))) 0 _ env₂
     mpR ?_ hTbl hcoreT

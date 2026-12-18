@@ -329,7 +329,8 @@ theorem stageBlockCtorsAt {J : Judgements md}
       (∀ c, m + 1 ≤ c → ∀ (j : Nat) (cA : (ConstantVal md) × Nat), (d.ctorsM c)[j]? = some cA →
         (Ix.Kernel.consSumCtors d.nP (d.ctorsM m) env).find? cA.1.name = none) ∧
       -- every stored name keeps its leaf
-      ∀ n : Key md, (env.find? n).isSome = true → mp'.base2.acval n = mp.base2.acval n := by
+      (∀ n : Key md, (env.find? n).isSome = true → mp'.base2.acval n = mp.base2.acval n) ∧
+      ModelExt mp mp' := by
   have hH : BlockHoleFacts mp.base2 d lps := blockHoleFacts_of_stage hN hS hinv (by omega)
   obtain ⟨ctors, sortss, hCtors⟩ := hS.ctors m cvTa hm hcvTa
   have hframes := hS.frames m hm
@@ -456,7 +457,7 @@ theorem stageBlockCtorsAt {J : Judgements md}
     rw [hTname]; exact hCtors
   have hout' : ∀ cA ∈ d.ctorsM m, ∀ T'' ∈ d.memberNames, T'' ≠ d.memberName m →
       cA.1.name ∉ ctorsOf T'' := by rw [hTname]; exact hS.out m cvTa hm hcvTa
-  obtain ⟨mp', hE', hfindT', hFD', hleafT', hconsedAt, ⟨hinvC, hagC⟩, -⟩ :=
+  obtain ⟨mp', hE', hfindT', hFD', hleafT', hconsedAt, ⟨hinvC, hagC⟩, hextC⟩ :=
     blockCtorsLoopJ (T := d.memberName m) (lps := lps) (nP := d.nP) (nIdx := d.nIdxAt m)
       (resSort := d.resSort) (isProp := d.isProp) (large := d.large)
       (names := d.memberNames) (ctorsOf := ctorsOf) (ppsAll := d.ppsM m)
@@ -486,7 +487,7 @@ theorem stageBlockCtorsAt {J : Judgements md}
       ⟨⟨hform, hfrP, hdata, hconsed⟩, fun n hn => ⟨rfl, hn⟩⟩
   -- ## the invariant, one member on
   refine ⟨mp', hE', ⟨hinvC.1, hinvC.2.1, hinvC.2.2.1, fun c hc j cA hj => ?_⟩,
-    fun c hc j cA hj => ?_, fun n hn => (hagC n hn).1⟩
+    fun c hc j cA hj => ?_, fun n hn => (hagC n hn).1, hextC⟩
   · rcases Nat.lt_or_ge c m with hlt | hge
     · exact hinvC.2.2.2 c hlt j cA hj
     · have hcm : c = m := by omega
@@ -523,11 +524,12 @@ theorem stageBlockCtors {J : Judgements md}
         Ix.Kernel.BlockEtaInv (Ix.Kernel.consBlockCtors d.nP rest env) d.memberNames ctorsOf ∧
         BlockCtorsCore mp'.base2 d lps cvTasAll p₁ isRec A d.k ∧
         -- every stored name keeps its leaf
-        ∀ n : Key md, (env.find? n).isSome = true → mp'.base2.acval n = mp.base2.acval n
+        (∀ n : Key md, (env.find? n).isSome = true → mp'.base2.acval n = mp.base2.acval n) ∧
+        ModelExt mp mp'
   | [], i, env, mp, _, hi, hE, hinv, _ => by
     simp only [List.length_nil, Nat.add_zero] at hi
     rw [hi, hk] at hinv
-    exact ⟨mp, hE, hinv, fun _ _ => rfl⟩
+    exact ⟨mp, hE, hinv, fun _ _ => rfl, ModelExt.refl⟩
   | ctorsA :: rest, i, env, mp, hrest, hi, hE, hinv, hfresh => by
     have hilt : i < ctorsAs.length := by simp only [List.length_cons] at hi; omega
     have hiA : ctorsAs[i]? = some ctorsA := by
@@ -537,16 +539,16 @@ theorem stageBlockCtors {J : Judgements md}
       Option.some.inj ((hiA.symm.trans (hctorsAs i hilt)))
     obtain ⟨cvTa, hcvTa⟩ : ∃ cvTa, cvTasAll[i]? = some cvTa :=
       ⟨_, List.getElem?_eq_getElem (by rw [hlenCv]; exact hik)⟩
-    obtain ⟨mpI, hE', hinv', hfresh', hagI⟩ :=
+    obtain ⟨mpI, hE', hinv', hfresh', hagI, hextI⟩ :=
       stageBlockCtorsAt hfrJ hN hS hik hcvTa mp hE hinv (fun c hc j cA hj => hfresh c hc j cA hj)
     have hrest' : ∀ c, rest[c]? = ctorsAs[i + 1 + c]? := by
       intro c
       have := hrest (c + 1)
       rwa [show i + (c + 1) = i + 1 + c from by omega] at this
-    obtain ⟨mp', hE'', hinv'', hag'⟩ :=
+    obtain ⟨mp', hE'', hinv'', hag', hext'⟩ :=
       stageBlockCtors hfrJ hN hlenCv hS hk hctorsAs rest (i + 1) _ mpI hrest'
         (by simp only [List.length_cons] at hi; omega) hE' hinv' hfresh'
-    refine ⟨mp', hE'', hinv'', fun n hn => ?_⟩
+    refine ⟨mp', hE'', hinv'', fun n hn => ?_, hextI.trans hext'⟩
     have hn' : ((Ix.Kernel.consSumCtors d.nP (d.ctorsM i) env).find? n).isSome = true := by
       cases h : (Ix.Kernel.consSumCtors d.nP (d.ctorsM i) env).find? n with
       | some _ => rfl

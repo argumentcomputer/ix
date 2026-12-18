@@ -441,7 +441,8 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
         ((blockDataOf V q ctorsAs pk uOf ppsOf).ctorsM c)[j]? = some cA →
         (blockDataOf V q ctorsAs pk uOf ppsOf).nfFF c j = (posKs.2.1.getD c []).getD j default) ∧
       -- every name off the block keeps its leaf
-      ∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) → mpI.base2.acval n = mpL.base2.acval n := by
+      (∀ n : Key md, (∀ cvTb ∈ cvTas, n ≠ cvTb.name) → mpI.base2.acval n = mpL.base2.acval n) ∧
+      ModelExt mpL mpI := by
   classical
   let mp : EnvModelM V μ env := mpL
   -- the run's shape: the k formers consed at once
@@ -500,7 +501,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
       blockCtorFacts_of (blockCtorRuns_of hCtors hF.nameOf m cvTa hm hcv)
         (fun c hc => hClps c (hmemCtors m hm c hc))
   -- ## the DUMMY pass: the k formers at the EMPTY chain lists
-  obtain ⟨mpD, hEclD, hFDD, hfindD, hagD⟩ := blockDummyPass mp hInd hF hndM hE hetaNe hetaFresh
+  obtain ⟨mpD, hEclD, hFDD, hfindD, hagD, -⟩ := blockDummyPass mp hInd hF hndM hE hetaNe hetaFresh
   -- coverage at the dummy carrier, the members exempt (the walk's container case)
   have hmemFresh : ∀ cvTb ∈ cvTas, env.find? cvTb.name = none := by
     intro cvTb hcvTb
@@ -995,7 +996,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
     rw [hFss0, hEss0, rChains_single_nil] at h
     exact h
   -- ## the REAL pass: the k formers at the HOLE leaves
-  obtain ⟨mpR, hEclR, hFDR, hfindR, hagR⟩ :=
+  obtain ⟨mpR, hEclR, hFDR, hfindR, hagR, hextR⟩ :=
     blockRealPass (uOf := uOf) (Chs := fun ψ => dZ.toLfp.holeChains ψ)
       mp hInd hF hndM hE hetaNe hetaFresh hIdsLen hIdsBelow
       (fun ψ c hc => (hchZ ψ).2.2 c hc)
@@ -1585,7 +1586,8 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
     rw [hFss1, hEss0, rChains_single_nil] at h
     exact h
   refine ⟨pk, uOf, ppsOf, mpR, ?_, ?_, hcoreR, ?_, ?_,
-    fun c j cA hj => by show (pk c).nf j = _; rw [(habsR c).2]; exact hnfZ c j cA hj, hagR⟩
+    fun c j cA hj => by show (pk c).nf j = _; rw [(habsR c).2]; exact hnfZ c j cA hj, hagR,
+    hextR⟩
   · -- BlockNamesOk
     exact ⟨fun c cvTb hc => (hF.nameOf c cvTb hc).symm,
       fun c j cA hj => by rw [hF.lenCv]; exact hctorLt c j cA hj, hF.lenCv⟩
