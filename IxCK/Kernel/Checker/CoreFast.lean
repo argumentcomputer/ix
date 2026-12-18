@@ -176,7 +176,7 @@ def extractBvOfNatFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat �
           else .ok none
         | none => .ok none
     | none =>
-      match whnfCoreFastP prim fuel final limit depth false e with
+      match whnfCoreFastP prim fuel final limit depth e with
       | .error _ => .error ()
       | .ok w1 =>
         match matchBvOfNatFO w1 with
@@ -211,7 +211,7 @@ def extractCharFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → E
         | some cp => if isValidCharScalarFO cp then .ok (some cp) else .ok none
         | none => .ok none
     | none =>
-      match whnfCoreFastP prim fuel final limit depth false e with
+      match whnfCoreFastP prim fuel final limit depth e with
       | .error _ => .error ()
       | .ok w1 =>
         match matchCharOfNatFO w1 with
@@ -793,17 +793,7 @@ def structEtaCertWithFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat
 termination_by structural _ fuel => fuel
 
 /-- First-order definitional equality core operating on ALREADY-`whnfCoreFast`'d
-`a'` and `b'`, using merged single-lookup `unfoldInfoIdx` + deferred `applyUnfoldInfo`.
-
-Lean's `is_def_eq_core` after its entry (`type_checker.cpp`, `lazy_delta_reduction_step`
-and the tail): an unfolded side is head-normalised in the cheap mode
-(`unfoldCheapFO`); with one side unfoldable, a projection-headed other side is
-first put through the full head normalisation (`try_unfold_proj_app`); when
-neither side unfolds, two projections at the same slot are compared through
-their scrutinees (`lazyDeltaProjFastP`), then a projection-headed side is
-head-normalised in the full mode and, if that changed either side, the
-comparison restarts.  Proof irrelevance was decided at entry for these types,
-so the restart skips it. -/
+`a'` and `b'`, using merged single-lookup `unfoldInfoIdx` + deferred `applyUnfoldInfo`. -/
 def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool → Expr md → Expr md → SilentM md Bool
   | _, 0, _, _, _, _, _, _ => .error ()
   | prim, fuel + 1, final, limit, depth, pi, a', b' =>
@@ -837,7 +827,7 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
               | some a₂ =>
                 if exprIsLitFO a₂ then defeqCoreFastP prim fuel final limit depth true a₂ b'
                 else
-                  match whnfCoreFastP prim fuel final limit depth (defeqCheapFO a₂) a₂ with
+                  match whnfCoreFastP prim fuel final limit depth a₂ with
                   | .error _ => .error ()
                   | .ok a₂' => defeqCoreFastP prim fuel final limit depth true a₂' b'
               | none =>
@@ -852,7 +842,7 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
                   | some b₂ =>
                     if exprIsLitFO b₂ then defeqCoreFastP prim fuel final limit depth true a' b₂
                     else
-                      match whnfCoreFastP prim fuel final limit depth (defeqCheapFO b₂) b₂ with
+                      match whnfCoreFastP prim fuel final limit depth b₂ with
                       | .error _ => .error ()
                       | .ok b₂' => defeqCoreFastP prim fuel final limit depth true a' b₂'
                   | none =>
@@ -885,13 +875,11 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
                           match unfoldInfoIdx final limit b' with
                           | some infoB =>
                             if reducibilityHintLtFO infoB.hint infoA.hint then
-                              match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a')
-                                  (applyUnfoldInfo infoA a') with
+                              match whnfCoreFastP prim fuel final limit depth (applyUnfoldInfo infoA a') with
                               | .error _ => .error ()
                               | .ok a₂' => defeqCoreFastP prim fuel final limit depth false a₂' b'
                             else if reducibilityHintLtFO infoA.hint infoB.hint then
-                              match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b')
-                                  (applyUnfoldInfo infoB b') with
+                              match whnfCoreFastP prim fuel final limit depth (applyUnfoldInfo infoB b') with
                               | .error _ => .error ()
                               | .ok b₂' => defeqCoreFastP prim fuel final limit depth false a' b₂'
                             else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
@@ -918,89 +906,26 @@ def defeqCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Boo
                               defeqFastP prim fuel final limit depth false
                                 (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
                           | none =>
-                            if projHeadFO b' then
-                              match whnfCoreFastP prim fuel final limit depth false b' with
-                              | .error _ => .error ()
-                              | .ok b₂ =>
-                                if exprEqFO b₂ b' then
-                                  match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a')
-                                      (applyUnfoldInfo infoA a') with
-                                  | .error _ => .error ()
-                                  | .ok a₂' => defeqCoreFastP prim fuel final limit depth false a₂' b'
-                                else defeqCoreFastP prim fuel final limit depth false a' b₂
-                            else
-                              match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a')
-                                  (applyUnfoldInfo infoA a') with
-                              | .error _ => .error ()
-                              | .ok a₂' => defeqCoreFastP prim fuel final limit depth false a₂' b'
+                            match whnfCoreFastP prim fuel final limit depth (applyUnfoldInfo infoA a') with
+                            | .error _ => .error ()
+                            | .ok a₂' => defeqCoreFastP prim fuel final limit depth false a₂' b'
                         | none =>
                           match unfoldInfoIdx final limit b' with
                           | some infoB =>
-                            if projHeadFO a' then
-                              match whnfCoreFastP prim fuel final limit depth false a' with
-                              | .error _ => .error ()
-                              | .ok a₂ =>
-                                if exprEqFO a₂ a' then
-                                  match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b')
-                                      (applyUnfoldInfo infoB b') with
-                                  | .error _ => .error ()
-                                  | .ok b₂' => defeqCoreFastP prim fuel final limit depth false a' b₂'
-                                else defeqCoreFastP prim fuel final limit depth false a₂ b'
-                            else
-                              match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b')
-                                  (applyUnfoldInfo infoB b') with
-                              | .error _ => .error ()
-                              | .ok b₂' => defeqCoreFastP prim fuel final limit depth false a' b₂'
-                          | none =>
-                            let projStep : SilentM md Bool :=
-                              match exprAsProj? a' with
-                              | some pa =>
-                                match exprAsProj? b' with
-                                | some pb =>
-                                  if keyEqFO pa.structName pb.structName && Nat.beq pa.idx pb.idx then
-                                    lazyDeltaProjFastP prim fuel final limit depth pa.structName pa.idx
-                                      pa.sub pb.sub
-                                  else .ok false
-                                | none => .ok false
-                              | none => .ok false
-                            match projStep with
+                            match whnfCoreFastP prim fuel final limit depth (applyUnfoldInfo infoB b') with
                             | .error _ => .error ()
-                            | .ok bpj =>
-                              match bpj with
-                              | true => .ok true
-                              | false =>
-                                if projHeadFO a' || projHeadFO b' then
-                                  let fullA : SilentM md (Expr md) :=
-                                    if projHeadFO a' then whnfCoreFastP prim fuel final limit depth false a'
-                                    else .ok a'
-                                  match fullA with
-                                  | .error _ => .error ()
-                                  | .ok a₂ =>
-                                    let fullB : SilentM md (Expr md) :=
-                                      if projHeadFO b' then whnfCoreFastP prim fuel final limit depth false b'
-                                      else .ok b'
-                                    match fullB with
-                                    | .error _ => .error ()
-                                    | .ok b₂ =>
-                                      if exprEqFO a₂ a' && exprEqFO b₂ b' then
-                                        defeqStuckFastP prim fuel final limit depth a' b'
-                                      else defeqFastP prim fuel final limit depth false a₂ b₂
-                                else defeqStuckFastP prim fuel final limit depth a' b'
+                            | .ok b₂' => defeqCoreFastP prim fuel final limit depth false a' b₂'
+                          | none =>
+                            defeqStuckFastP prim fuel final limit depth a' b'
 termination_by structural _ fuel => fuel
 
 /-- Spine-based `whnfCoreFast`: decomposes application spines once via
 `collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFast`,
 dispatches saturated/over-applied recursors in one `recArityIdx` check, and
-returns stuck applications verbatim with zero re-allocation.
-
-`cheap` is Lean's `cheap_proj` (`whnf_core(e, cheap_rec = false, cheap_proj)`):
-a projection's scrutinee is reduced by this head normalisation instead of by
-`whnfFast`, and the flag is passed to every recursive head normalisation.  A
-projection that does not fire returns its input, as Lean's `whnf_core` does,
-so that `a.i =?= b.i` can still compare `a` and `b` by their heads. -/
-def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool → Expr md → SilentM md (Expr md)
-  | _, 0, _, _, _, _, _ => .error ()
-  | prim, fuel + 1, final, limit, depth, cheap, e =>
+returns stuck applications verbatim with zero re-allocation. -/
+def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → SilentM md (Expr md)
+  | _, 0, _, _, _, _ => .error ()
+  | prim, fuel + 1, final, limit, depth, e =>
     match e with
     | .sort _ => .ok e
     | .fvar _ _ => .ok e
@@ -1013,7 +938,7 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool
     | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
-        match whnfCoreFastP prim fuel final limit k cheap e with
+        match whnfCoreFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
@@ -1025,9 +950,9 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool
             match runBetaPeelNeverFO sp.fn args with
             | .done e' => .ok e'
             | .cont e' =>
-              if exprNeedsWhnfCoreFO e' then whnfCoreFastP prim fuel final limit depth cheap e' else .ok e'
-            | .cert lamFn subsRev rest => whnfBetaSpineFastP prim fuel final limit depth cheap lamFn subsRev rest
-          else whnfBetaSpineFastP prim fuel final limit depth cheap sp.fn [] args
+              if exprNeedsWhnfCoreFO e' then whnfCoreFastP prim fuel final limit depth e' else .ok e'
+            | .cert lamFn subsRev rest => whnfBetaSpineFastP prim fuel final limit depth lamFn subsRev rest
+          else whnfBetaSpineFastP prim fuel final limit depth sp.fn [] args
         | .const n us =>
           match recHeadIdx final limit n us sp.argsRev with
           | none => .ok e
@@ -1040,11 +965,11 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool
               | some r =>
                 let need := h.majorIdx + 1
                 if Nat.beq sp.argsRev.length need then
-                  if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth cheap r else .ok r
+                  if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth r else .ok r
                 else
-                  whnfCoreFastP prim fuel final limit depth cheap (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
+                  whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
         | .proj _ _ _ =>
-          match whnfCoreFastP prim fuel final limit depth cheap sp.fn with
+          match whnfCoreFastP prim fuel final limit depth sp.fn with
           | .error _ => .error ()
           | .ok fn' =>
             match classifyProjHeadFO fn' sp.argsRev with
@@ -1053,10 +978,10 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool
                 match runBetaPeelNeverFO lamFn bArgs with
                 | .done e' => .ok e'
                 | .cont e' =>
-                  if exprNeedsWhnfCoreFO e' then whnfCoreFastP prim fuel final limit depth cheap e' else .ok e'
+                  if exprNeedsWhnfCoreFO e' then whnfCoreFastP prim fuel final limit depth e' else .ok e'
                 | .cert lamFn' subsRev rest =>
-                  whnfBetaSpineFastP prim fuel final limit depth cheap lamFn' subsRev rest
-              else whnfBetaSpineFastP prim fuel final limit depth cheap lamFn [] bArgs
+                  whnfBetaSpineFastP prim fuel final limit depth lamFn' subsRev rest
+              else whnfBetaSpineFastP prim fuel final limit depth lamFn [] bArgs
             | .constSpine n us cArgsRev =>
               match recHeadIdx final limit n us cArgsRev with
               | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
@@ -1069,9 +994,9 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool
                   | some r =>
                     let need := h.majorIdx + 1
                     if Nat.beq cArgsRev.length need then
-                      if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth cheap r else .ok r
+                      if exprNeedsWhnfCoreFO r then whnfCoreFastP prim fuel final limit depth r else .ok r
                     else
-                      whnfCoreFastP prim fuel final limit depth cheap (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
+                      whnfCoreFastP prim fuel final limit depth (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
             | .stuck => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
         | .fvar _ _ => .ok e
         | .sort _ => .ok e
@@ -1083,82 +1008,61 @@ def whnfCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
-        match whnfCoreFastP prim fuel final limit k cheap e with
+        match whnfCoreFastP prim fuel final limit k e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        let scrut : SilentM md (Expr md) :=
-          if cheap then
-            if exprNeedsWhnfCoreFO pe then whnfCoreFastP prim fuel final limit depth true pe
-            else .ok pe
-          else whnfFastP prim fuel final limit depth pe
-        match scrut with
+        match whnfFastP prim fuel final limit depth pe with
         | .error _ => .error ()
-        | .ok c =>
-          match reduceProjCoreFastP prim fuel final limit depth sn i c with
+        | .ok e₀ =>
+          let litStep : SilentM md (Expr md) :=
+            match exprAsStrLit? e₀ with
+            | some s =>
+              match strLitWhnfStepIdx final limit s with
+              | .cont eStr' => whnfFastP prim fuel final limit depth eStr'
+              | .done eStr => .ok eStr
+            | none => .ok e₀
+          match litStep with
           | .error _ => .error ()
-          | .ok res =>
-            match res with
-            | none => .ok e
-            | some projOut =>
-              if exprNeedsWhnfCoreFO projOut then
-                whnfCoreFastP prim fuel final limit depth cheap projOut
-              else .ok projOut
-termination_by structural _ fuel => fuel
-
-/-- Lean's `reduce_proj_core`: the projection rule on an already reduced
-scrutinee `c` (a string literal first expands to its constructor form, reduced
-by `whnfFast`), driven by the projection table, with the constructor's slot
-certificates (`iotaCertsSpineFastP`) unless `slotsNeverFO` clears its binders.  `none`
-when it does not fire. -/
-def reduceProjCoreFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Key md → Nat → Expr md →
-    SilentM md (Option (Expr md))
-  | _, 0, _, _, _, _, _, _ => .error ()
-  | prim, fuel + 1, final, limit, depth, sn, i, c =>
-    let litStep : SilentM md (Expr md) :=
-      match exprAsStrLit? c with
-      | some s =>
-        match strLitWhnfStepIdx final limit s with
-        | .cont eStr' => whnfFastP prim fuel final limit depth eStr'
-        | .done eStr => .ok eStr
-      | none => .ok c
-    match litStep with
-    | .error _ => .error ()
-    | .ok e' =>
-      match indexedFindProj? final limit sn i with
-      | none => .ok none
-      | some entry =>
-        let sp := collectAppSpineRev e'
-        match exprAsConst? sp.fn with
-        | none => .ok none
-        | some hd =>
-          if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-              Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
-              Nat.beq hd.levels.length entry.levelParams.length &&
-              entry.fireOkPure hd.levels then
-            match indexedFind? final limit hd.name with
-            | none => .ok none
-            | some ci =>
-              match ciAsCtorInfo? ci with
-              | none => .ok none
-              | some cp =>
-                let ctorArity := entry.numParams + entry.numFields
-                let okicStep : SilentM md Bool :=
-                  if slotsNeverFO cp.cv.type ctorArity then .ok true
-                  else
-                    let ctorTyInst :=
-                      exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
-                    if slotsNeverFO ctorTyInst ctorArity then .ok true
-                    else
-                      iotaCertsSpineFastP prim fuel final limit depth true ctorTyInst []
-                        (listRevFast sp.argsRev)
-                match okicStep with
-                | .error _ => .error ()
-                | .ok okic =>
-                  match okic with
-                  | true => .ok (some (sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)))
-                  | false => .ok none
-          else .ok none
+          | .ok e' =>
+            match indexedFindProj? final limit sn i with
+            | none => .ok (.proj sn i e₀)
+            | some entry =>
+              let sp := collectAppSpineRev e'
+              match exprAsConst? sp.fn with
+              | none => .ok (.proj sn i e₀)
+              | some hd =>
+                if keyEqFO hd.name entry.ctor && i < entry.numFields &&
+                    Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
+                    Nat.beq hd.levels.length entry.levelParams.length &&
+                    entry.fireOkPure hd.levels then
+                  match indexedFind? final limit hd.name with
+                  | none => .ok (.proj sn i e₀)
+                  | some ci =>
+                    match ciAsCtorInfo? ci with
+                    | none => .ok (.proj sn i e₀)
+                    | some cp =>
+                      let ctorArity := entry.numParams + entry.numFields
+                      let okicStep : SilentM md Bool :=
+                        if slotsNeverFO cp.cv.type ctorArity then .ok true
+                        else
+                          let ctorTyInst :=
+                            exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
+                          if slotsNeverFO ctorTyInst ctorArity then .ok true
+                          else
+                            iotaCertsSpineFastP prim fuel final limit depth true ctorTyInst []
+                              (listRevFast sp.argsRev)
+                      match okicStep with
+                      | .error _ => .error ()
+                      | .ok okic =>
+                        match okic with
+                        | true =>
+                          let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
+                          if exprNeedsWhnfCoreFO projOut then
+                            whnfCoreFastP prim fuel final limit depth projOut
+                          else .ok projOut
+                        | false => .ok (.proj sn i e₀)
+                else .ok (.proj sn i e₀)
 termination_by structural _ fuel => fuel
 
 /-- First-order io-grade type inference (`inferBodyIO` at `.verified`) with
@@ -1533,7 +1437,7 @@ def whnfFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md 
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        match whnfCoreFastP prim fuel final limit depth false e with
+        match whnfCoreFastP prim fuel final limit depth e with
         | .error _ => .error ()
         | .ok e₁ =>
           let natStep : SilentM md (Option (Expr md)) :=
@@ -1660,10 +1564,7 @@ termination_by structural _ fuel => fuel
 
 /-- First-order definitional equality (`defeqBody` at `.verified`) with
 closed-subterm `depth := 0` rebasing, pre-`whnfCore` 1-pass `proofFastPairIdx`,
-generalized closed-ctor shortcut, and value `whnfCore` skip.  Both sides are
-head-normalised in Lean's cheap-projection mode (`defeqCheapFO`) before
-`defeqCoreFastP`, Lean's `whnf_core(t, false, true)` at `is_def_eq_core`'s
-entry. -/
+generalized closed-ctor shortcut, and value `whnfCore` skip. -/
 def defeqFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool → Expr md → Expr md → SilentM md Bool
   | _, 0, _, _, _, _, _, _ => .error ()
   | prim, fuel + 1, final, limit, depth, pi, a, b =>
@@ -1708,144 +1609,38 @@ def defeqFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool �
                 | none => defeqCoreFastP prim fuel final limit 0 pi' a w
           | .neither =>
             let stepA : SilentM md (Expr md) :=
-              if exprNeedsWhnfCoreFO a then whnfCoreFastP prim fuel final limit depth (defeqCheapFO a) a
-              else .ok a
+              if exprNeedsWhnfCoreFO a then whnfCoreFastP prim fuel final limit depth a else .ok a
             match stepA with
             | .error _ => .error ()
             | .ok a' =>
               let stepB : SilentM md (Expr md) :=
-                if exprNeedsWhnfCoreFO b then whnfCoreFastP prim fuel final limit depth (defeqCheapFO b) b
-                else .ok b
+                if exprNeedsWhnfCoreFO b then whnfCoreFastP prim fuel final limit depth b else .ok b
               match stepB with
               | .error _ => .error ()
               | .ok b' => defeqCoreFastP prim fuel final limit depth pi' a' b'
 termination_by structural _ fuel => fuel
 
-/-- Lean's `lazy_delta_proj_reduction` for `a.i =?= b.i` at structure `sn`: lazy
-δ-steps on the scrutinees `a` and `b` (the hint order and same-head shortcut of
-`defeqCoreFastP`, each unfolded side head-normalised in the cheap mode, a
-projection-headed side reduced first when only the other side unfolds); when
-neither side unfolds, the projection is taken on both (`reduceProjCoreFastP`) and
-the fields compared, and failing that the scrutinees themselves. -/
-def lazyDeltaProjFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Key md → Nat → Expr md →
-    Expr md → SilentM md Bool
-  | _, 0, _, _, _, _, _, _, _ => .error ()
-  | prim, fuel + 1, final, limit, depth, sn, i, a, b =>
-    if exprEqFO a b then .ok true
-    else
-      match unfoldInfoIdx final limit a with
-      | some infoA =>
-        match unfoldInfoIdx final limit b with
-        | some infoB =>
-          if reducibilityHintLtFO infoB.hint infoA.hint then
-            match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a)
-                (applyUnfoldInfo infoA a) with
-            | .error _ => .error ()
-            | .ok a₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a₂ b
-          else if reducibilityHintLtFO infoA.hint infoB.hint then
-            match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b)
-                (applyUnfoldInfo infoB b) with
-            | .error _ => .error ()
-            | .ok b₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a b₂
-          else
-            let sameHeadStep : SilentM md Bool :=
-              if reducibilityHintSameRegularFO infoA.hint infoB.hint then
-                match sameHeadMatchFO a b with
-                | .constEq us us' as bs =>
-                  match Level.isEquivListPure fuel us us' with
-                  | some blv =>
-                    match blv with
-                    | true => defEqListFastP prim fuel final limit depth as bs
-                    | false => .ok false
-                  | none => .ok false
-                | .fvarEq _ _ => .ok false
-                | .none => .ok false
-              else .ok false
-            match sameHeadStep with
-            | .error _ => .error ()
-            | .ok bsh =>
-              match bsh with
-              | true => .ok true
-              | false =>
-                match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a)
-                    (applyUnfoldInfo infoA a) with
-                | .error _ => .error ()
-                | .ok a₂ =>
-                  match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b)
-                      (applyUnfoldInfo infoB b) with
-                  | .error _ => .error ()
-                  | .ok b₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a₂ b₂
-        | none =>
-          if projHeadFO b then
-            match whnfCoreFastP prim fuel final limit depth false b with
-            | .error _ => .error ()
-            | .ok b₂ =>
-              if exprEqFO b₂ b then
-                match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a)
-                    (applyUnfoldInfo infoA a) with
-                | .error _ => .error ()
-                | .ok a₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a₂ b
-              else lazyDeltaProjFastP prim fuel final limit depth sn i a b₂
-          else
-            match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoA a)
-                (applyUnfoldInfo infoA a) with
-            | .error _ => .error ()
-            | .ok a₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a₂ b
-      | none =>
-        match unfoldInfoIdx final limit b with
-        | some infoB =>
-          if projHeadFO a then
-            match whnfCoreFastP prim fuel final limit depth false a with
-            | .error _ => .error ()
-            | .ok a₂ =>
-              if exprEqFO a₂ a then
-                match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b)
-                    (applyUnfoldInfo infoB b) with
-                | .error _ => .error ()
-                | .ok b₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a b₂
-              else lazyDeltaProjFastP prim fuel final limit depth sn i a₂ b
-          else
-            match whnfCoreFastP prim fuel final limit depth (unfoldCheapFO infoB b)
-                (applyUnfoldInfo infoB b) with
-            | .error _ => .error ()
-            | .ok b₂ => lazyDeltaProjFastP prim fuel final limit depth sn i a b₂
-        | none =>
-          match reduceProjCoreFastP prim fuel final limit depth sn i a with
-          | .error _ => .error ()
-          | .ok ra =>
-            match ra with
-            | some x =>
-              match reduceProjCoreFastP prim fuel final limit depth sn i b with
-              | .error _ => .error ()
-              | .ok rb =>
-                match rb with
-                | some y => defeqFastP prim fuel final limit depth true x y
-                | none => defeqFastP prim fuel final limit depth true a b
-            | none => defeqFastP prim fuel final limit depth true a b
-termination_by structural _ fuel => fuel
-
 /-- Batched multi-λ β-reduction over a spine: accumulates closed arguments into
-`subsRev` and performs a single `instantiateListClosedFO` once the λ-prefix ends;
-`cheap` is `whnfCoreFastP`'s mode, passed on. -/
-def whnfBetaSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Bool → Expr md → List (Expr md) →
+`subsRev` and performs a single `instantiateListClosedFO` once the λ-prefix ends. -/
+def whnfBetaSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat → Expr md → List (Expr md) →
     List (Expr md) → SilentM md (Expr md)
-  | _, 0, _, _, _, _, _, _, _ => .error ()
-  | prim, fuel + 1, final, limit, depth, cheap, e, subsRev, args =>
+  | _, 0, _, _, _, _, _, _ => .error ()
+  | prim, fuel + 1, final, limit, depth, e, subsRev, args =>
     match args with
     | [] =>
       let e' := instantiateListClosedFO e subsRev 0
       match exprAsLam? e' with
       | some _ => .ok e'
-      | none => whnfCoreFastP prim fuel final limit depth cheap e'
+      | none => whnfCoreFastP prim fuel final limit depth e'
     | arg :: rest =>
       match exprAsLam? e with
       | none =>
-        whnfCoreFastP prim fuel final limit depth cheap
+        whnfCoreFastP prim fuel final limit depth
           (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
       | some p =>
         if Nat.beq (bvarBoundFO arg) 0 then
           if p.bmeta.pw.isNever then
-            whnfBetaSpineFastP prim fuel final limit depth cheap p.body (arg :: subsRev) rest
+            whnfBetaSpineFastP prim fuel final limit depth p.body (arg :: subsRev) rest
           else
             match inferIOFastP prim fuel final limit depth arg with
             | .error _ => .error ()
@@ -1856,7 +1651,7 @@ def whnfBetaSpineFastP : PrimEnable → Nat → FinalTrie md → Nat → Nat →
               | .ok okd =>
                 match okd with
                 | true =>
-                  whnfBetaSpineFastP prim fuel final limit depth cheap p.body (arg :: subsRev) rest
+                  whnfBetaSpineFastP prim fuel final limit depth p.body (arg :: subsRev) rest
                 | false =>
                   .ok (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
         else
@@ -2525,11 +2320,8 @@ abbrev structEtaCertWithFast : Nat → FinalTrie md → Nat → Nat → Expr md 
   structEtaCertWithFastP PrimEnable.none
 abbrev defeqCoreFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md → Expr md → SilentM md Bool :=
   defeqCoreFastP PrimEnable.none
-abbrev whnfCoreFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md → SilentM md (Expr md) :=
+abbrev whnfCoreFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM md (Expr md) :=
   whnfCoreFastP PrimEnable.none
-abbrev reduceProjCoreFast : Nat → FinalTrie md → Nat → Nat → Key md → Nat → Expr md →
-    SilentM md (Option (Expr md)) :=
-  reduceProjCoreFastP PrimEnable.none
 abbrev inferIOFast : Nat → FinalTrie md → Nat → Nat → Expr md → SilentM md (Expr md) :=
   inferIOFastP PrimEnable.none
 abbrev structUnitCertFast : Nat → FinalTrie md → Nat → Nat → Expr md → Expr md → SilentM md Bool :=
@@ -2557,10 +2349,7 @@ abbrev defEqListFast : Nat → FinalTrie md → Nat → Nat → List (Expr md) �
   defEqListFastP PrimEnable.none
 abbrev defeqFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md → Expr md → SilentM md Bool :=
   defeqFastP PrimEnable.none
-abbrev lazyDeltaProjFast : Nat → FinalTrie md → Nat → Nat → Key md → Nat → Expr md → Expr md →
-    SilentM md Bool :=
-  lazyDeltaProjFastP PrimEnable.none
-abbrev whnfBetaSpineFast : Nat → FinalTrie md → Nat → Nat → Bool → Expr md → List (Expr md) →
+abbrev whnfBetaSpineFast : Nat → FinalTrie md → Nat → Nat → Expr md → List (Expr md) →
     List (Expr md) → SilentM md (Expr md) :=
   whnfBetaSpineFastP PrimEnable.none
 abbrev inferIOAppSpineFast : Nat → FinalTrie md → Nat → Nat → Expr md → List (Expr md) →
