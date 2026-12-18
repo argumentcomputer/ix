@@ -3512,14 +3512,17 @@ def wCtorKeys (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
   | [] => []
   | ct :: rest => keyOfAddr rt (mutCtorProjAddr hashWordsFn mBlock mPos ct.cidx) :: wCtorKeys rt hashWordsFn mBlock mPos rest
 
+/-- Resolve the constructor keys of a recursor's major inductive strictly from loaded
+records (`W1 S1` / `D8 §2.3`): rejects (`none`) whenever the major inductive ref, its
+`.iPrj` record, or its owner `.muts` block is absent or malformed (no `fallbackCtors`). -/
 def ctorKeysOfRecMajor (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
-    (recC : WConstant) (r : WRec) (fallbackCtors : List (Key .anon)) :
+    (recC : WConstant) (r : WRec) :
     Option (List (Key .anon)) :=
   match wRecMajorIndAddr? recC r with
-  | none => some fallbackCtors
+  | none => none
   | some majorIPrjAddr =>
     match constTrieLookup st.consts majorIPrjAddr with
-    | none => some fallbackCtors
+    | none => none
     | some iPrjLC =>
       match iPrjLC.c.info with
       | .iPrj mPos mBlock =>
@@ -3532,7 +3535,7 @@ def ctorKeysOfRecMajor (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords
             | none => none
             | some mInd => some (wCtorKeys rt hashWordsFn mBlock mPos mInd.ctors)
           | _ => none
-      | _ => some fallbackCtors
+      | _ => none
 
 /-- True iff `e` mentions any key in `ks`. -/
 def exprMentionsAnyKey (ks : List (Key .anon)) : Ix.Kernel.Expr .anon → Bool
@@ -3741,7 +3744,7 @@ def wRecsFamilyMinors? (rms : List WMutConst) : Option Nat :=
   | .indc _ :: _ | .defn _ :: _ => none
 
 def convertModelRecBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
-    (recBlock : DigestWords) (indLvls : Nat) (fallbackCtors : List (Key .anon)) :
+    (recBlock : DigestWords) (indLvls : Nat) :
     Option (List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts recBlock with
   | none => none
@@ -3755,7 +3758,7 @@ def convertModelRecBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
       | true =>
         let rKey := keyOfAddrWith rt st.modelKeys recBlock
         let rRecurKeysTree := idxKeyInsert .empty 0 rKey
-        match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r fallbackCtors with
+        match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r with
         | none => none
         | some cKeys =>
           match convertWRec rKey indLvls cKeys r recLC.c.sharing rRefsTree rRefKeysTree rRecurKeysTree recLC.c.univs st.blobs with
@@ -3774,7 +3777,7 @@ def convertModelRecBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
           | .recr r :: rest =>
             let rAddr := mutMemberProjAddr hashWordsFn recBlock j (.recr r)
             let rKey := keyOfAddrWith rt st.modelKeys rAddr
-            match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r fallbackCtors with
+            match ctorKeysOfRecMajor rt hashWordsFn st recLC.c r with
             | none => none
             | some cKeys =>
               match convertWRec rKey indLvls cKeys r recLC.c.sharing rRefsTree rRefKeysTree rRecurKeysTree recLC.c.univs st.blobs,
@@ -3878,7 +3881,7 @@ def convertMutsIndBlock (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
           match allIndOwnedRecsMatchBlock hashWordsFn st blockAddr recBlock 0 ms with
           | false => none
           | true =>
-            match convertModelRecBlock rt hashWordsFn st recBlock indLvls ctorKeys with
+            match convertModelRecBlock rt hashWordsFn st recBlock indLvls with
           | none => none
           | some modelRecs =>
             some (.indDecl (listAppendConstInfo indInfos (listAppendConstInfo ctorInfos modelRecs)) numParams)

@@ -3812,10 +3812,10 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                     hB' hdV' (hos'.symm ▸ hdO) (ha'.symm ▸ hdA) hExInv' hFA' hOrd' h
 
 private theorem collectStoreFuel_from_empty_selfContained {s : Store} {rt : WRoleTable}
-    {asmSet ownedSet : AddrNatTrie} {roots : List DigestWords} {fuel : Nat}
+    {strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} {roots : List DigestWords} {fuel : Nat}
     {st' : LoadedEnv}
     (hNe : roots ≠ [])
-    (hCol : collectStoreFuel s rt false false asmSet ownedSet fuel
+    (hCol : collectStoreFuel s rt false strictOwned asmSet ownedSet fuel
       (mkWorkItems false roots) .empty default = some st') :
     ConstTrieAuthBoth s st'.consts ∧
     ∀ target ∈ roots,
@@ -5161,7 +5161,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                         | false =>
                           rw [hna0] at hp; dsimp only at hp
                           let origOwnedSet := addrSetOfDigestWordsList .empty (.cons hd tl)
-                          cases hcol : collectStoreFuel s rt false false .empty origOwnedSet claimWalkFuel
+                          cases hcol : collectStoreFuel s rt false true .empty origOwnedSet claimWalkFuel
                               (mkWorkItems false ownedList) .empty default with
                           | none => rw [hcol] at hp; exact nomatch hp
                           | some st =>

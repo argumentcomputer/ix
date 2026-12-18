@@ -10688,4 +10688,1625 @@ theorem verifyCheckStore_selfContained_nonInd_publicFidelity (V : Type w) [SetTh
 
 end AdviceFreeFidelityPrep
 
+/-! ## 9. Verifier Hardening Proofs: `W1 S1` (No Fallback Majors) & `W1 S9` (Strict `CheckEnv` Containment)
+
+Proves both Commit-2 behavior-hardening invariants:
+1. **`W1 S1` (`D8 §2.3`)**: `ctorKeysOfRecMajor` equals the advice-free, fallback-free
+   `plainCtorKeysOfRecMajor`, succeeds ONLY when the major ref, `.iPrj`, `.muts` block, and
+   inductive member are all loaded in `st.consts`, and rejects (`none`) on every missing or
+   non-`.iPrj` major case.
+2. **`W1 S9` (`D7 §5a`)**: `prepareCheckEnvStore` enforces `strictOwned = true` unconditionally
+   on self-contained claims. `collectStoreFuel_mkWorkItems_eq_of_owned` proves `mkWorkItems false`
+   and `mkWorkItems true` coincide on roots in `ownedSet`; `prepareCheckEnvStore_selfContained_strictOwned`
+   and `prepareCheckEnvStore_selfContained_noAdvice_strictOwned` prove that every owned node
+   in `st.order` has all of its `constOwnerDeps` and resolved `usedRefs.constRefs` contained in
+   `origOwnedSet ∪ { d | IsModelAdviceAddr s d }` (strictly in `origOwnedSet` when `s` carries
+   no channel-7 advice). -/
+
+section HardeningS1S9
+
+open Ix.Kernel IxCCAiur.IxVM IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire IxCCAiur.IxVM.ClaimVerify
+
+/-! ### 9.1 `W1 S1`: Strict Major Resolution (`ctorKeysOfRecMajor`) -/
+
+/-- `W1 S1`: after deleting `fallbackCtors`, `ctorKeysOfRecMajor` is definitionally equal to
+the advice-free, fallback-free `plainCtorKeysOfRecMajor`. -/
+theorem ctorKeysOfRecMajor_eq_plainCtorKeysOfRecMajor
+    (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+    (st : LoadedEnv) (recC : WConstant) (r : WRec) :
+    ctorKeysOfRecMajor rt hashWordsFn st recC r =
+      plainCtorKeysOfRecMajor rt hashWordsFn st.consts recC r := rfl
+
+/-- `W1 S1` soundness: `ctorKeysOfRecMajor` succeeds ONLY when the recursor's major inductive
+ref, its `.iPrj` record, its owner `.muts` block, and its inductive member are all loaded in
+`st.consts`, yielding the exact `wCtorKeys` of that major inductive. -/
+theorem ctorKeysOfRecMajor_sound
+    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
+    {recC : WConstant} {r : WRec} {cKeys : List (Key .anon)}
+    (h : ctorKeysOfRecMajor rt hashWordsFn st recC r = some cKeys) :
+    ∃ majorIPrjAddr iPrjLC mPos mBlock blkLC mMs mInd,
+      wRecMajorIndAddr? recC r = some majorIPrjAddr ∧
+      constTrieLookup st.consts majorIPrjAddr = some iPrjLC ∧
+      iPrjLC.c.info = .iPrj mPos mBlock ∧
+      constTrieLookup st.consts mBlock = some blkLC ∧
+      blkLC.c.info = .muts mMs ∧
+      nthMutIndc? mPos mMs = some mInd ∧
+      cKeys = wCtorKeys rt hashWordsFn mBlock mPos mInd.ctors := by
+  unfold ctorKeysOfRecMajor at h
+  cases hm : wRecMajorIndAddr? recC r with
+  | none => rw [hm] at h; exact nomatch h
+  | some majorIPrjAddr =>
+    rw [hm] at h; dsimp only at h
+    cases hlk1 : constTrieLookup st.consts majorIPrjAddr with
+    | none => rw [hlk1] at h; exact nomatch h
+    | some iPrjLC =>
+      rw [hlk1] at h; dsimp only at h
+      cases hi1 : iPrjLC.c.info with
+      | iPrj mPos mBlock =>
+        rw [hi1] at h; dsimp only at h
+        cases hlk2 : constTrieLookup st.consts mBlock with
+        | none => rw [hlk2] at h; exact nomatch h
+        | some blkLC =>
+          rw [hlk2] at h; dsimp only at h
+          cases hi2 : blkLC.c.info with
+          | muts mMs =>
+            rw [hi2] at h; dsimp only at h
+            cases hnth : nthMutIndc? mPos mMs with
+            | none => rw [hnth] at h; exact nomatch h
+            | some mInd =>
+              rw [hnth] at h; cases h
+              exact ⟨majorIPrjAddr, iPrjLC, mPos, mBlock, blkLC, mMs, mInd,
+                by simp [*], by simp [*], by simp [*], by simp [*], by simp [*], by simp [*], rfl⟩
+          | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+            rw [hi2] at h; exact nomatch h
+      | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | dPrj _ _ | muts _ =>
+        rw [hi1] at h; exact nomatch h
+
+/-- `W1 S1` negative characterization: missing major ref, missing `.iPrj` record, non-`.iPrj`
+record at the major address, or missing owner `.muts` block all force `ctorKeysOfRecMajor = none`. -/
+theorem ctorKeysOfRecMajor_none_of_missing_major
+    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
+    {recC : WConstant} {r : WRec}
+    (hMiss :
+      wRecMajorIndAddr? recC r = none ∨
+      ∃ a, wRecMajorIndAddr? recC r = some a ∧
+        (constTrieLookup st.consts a = none ∨
+         ∃ lc, constTrieLookup st.consts a = some lc ∧
+           ((∀ p b, lc.c.info ≠ .iPrj p b) ∨
+            ∃ p b, lc.c.info = .iPrj p b ∧ constTrieLookup st.consts b = none))) :
+    ctorKeysOfRecMajor rt hashWordsFn st recC r = none := by
+  unfold ctorKeysOfRecMajor
+  rcases hMiss with hNone | ⟨a, ha, hRest⟩
+  · rw [hNone]
+  · rw [ha]; dsimp only
+    rcases hRest with hLkNone | ⟨lc, hLk, hInfo⟩
+    · rw [hLkNone]
+    · rw [hLk]; dsimp only
+      rcases hInfo with hNotIPrj | ⟨p, b, hiPrj, hBlkNone⟩
+      · cases hi : lc.c.info with
+        | iPrj p b => exact False.elim (hNotIPrj p b hi)
+        | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | dPrj _ _ | muts _ => rfl
+      · rw [hiPrj]; dsimp only; rw [hBlkNone]
+
+/-! ### 9.2 `W1 S9`: Strict `CheckEnv` Containment (`prepareCheckEnvStore`) -/
+
+/-- Two collector worklists that differ only on the `enforceOwned` flag of `.enter` items whose
+address already belongs to `ownedSet`. -/
+def WorkItemsEqModOwned (ownedSet : AddrNatTrie) : List WorkItem → List WorkItem → Prop
+  | [], [] => True
+  | .enter a1 e1 f1 :: t1, .enter a2 e2 f2 :: t2 =>
+      a1 = a2 ∧ f1 = f2 ∧ (e1 = e2 ∨ addrSetContains ownedSet a1 = true) ∧
+      WorkItemsEqModOwned ownedSet t1 t2
+  | .exit a1 b1 :: t1, .exit a2 b2 :: t2 =>
+      a1 = a2 ∧ b1 = b2 ∧ WorkItemsEqModOwned ownedSet t1 t2
+  | .checkModel a1 :: t1, .checkModel a2 :: t2 =>
+      a1 = a2 ∧ WorkItemsEqModOwned ownedSet t1 t2
+  | _, _ => False
+
+private theorem workItemsEqModOwned_refl (ownedSet : AddrNatTrie) :
+    ∀ xs, WorkItemsEqModOwned ownedSet xs xs
+  | [] => trivial
+  | .enter _ _ _ :: rest => ⟨rfl, rfl, Or.inl rfl, workItemsEqModOwned_refl ownedSet rest⟩
+  | .exit _ _ :: rest => ⟨rfl, rfl, workItemsEqModOwned_refl ownedSet rest⟩
+  | .checkModel _ :: rest => ⟨rfl, workItemsEqModOwned_refl ownedSet rest⟩
+
+private theorem workItemsEqModOwned_listAppend (ownedSet : AddrNatTrie) :
+    ∀ (xs : List WorkItem) {t1 t2 : List WorkItem},
+      WorkItemsEqModOwned ownedSet t1 t2 →
+      WorkItemsEqModOwned ownedSet (listAppendWorkItem xs t1) (listAppendWorkItem xs t2)
+  | [], _, _, h => h
+  | .enter _ _ _ :: rest, _, _, h =>
+    ⟨rfl, rfl, Or.inl rfl, workItemsEqModOwned_listAppend ownedSet rest h⟩
+  | .exit _ _ :: rest, _, _, h =>
+    ⟨rfl, rfl, workItemsEqModOwned_listAppend ownedSet rest h⟩
+  | .checkModel _ :: rest, _, _, h =>
+    ⟨rfl, workItemsEqModOwned_listAppend ownedSet rest h⟩
+
+private theorem workItemsEqModOwned_cons_exit {ownedSet : AddrNatTrie} {a : DigestWords} {b : Bool}
+    {t1 t2 : List WorkItem} (h : WorkItemsEqModOwned ownedSet t1 t2) :
+    WorkItemsEqModOwned ownedSet (.exit a b :: t1) (.exit a b :: t2) :=
+  ⟨rfl, rfl, h⟩
+
+private theorem workItemsEqModOwned_cons_checkModel {ownedSet : AddrNatTrie} {a : DigestWords}
+    {t1 t2 : List WorkItem} (h : WorkItemsEqModOwned ownedSet t1 t2) :
+    WorkItemsEqModOwned ownedSet (.checkModel a :: t1) (.checkModel a :: t2) :=
+  ⟨rfl, h⟩
+
+private theorem mkWorkItems_eqModOwned {ownedSet : AddrNatTrie} :
+    ∀ {roots : List DigestWords},
+      (∀ a ∈ roots, addrSetContains ownedSet a = true) →
+      WorkItemsEqModOwned ownedSet (mkWorkItems false roots) (mkWorkItems true roots)
+  | [], _ => trivial
+  | a :: _, h =>
+    ⟨rfl, rfl, Or.inr (h a List.mem_cons_self),
+     mkWorkItems_eqModOwned (fun x hx => h x (List.mem_cons_of_mem a hx))⟩
+
+private theorem collectOwnedNodeStore_nextTodo_eqModOwned
+    {s : Store} {rt : WRoleTable} {useAssumed : Bool} {asmSet ownedSet : AddrNatTrie}
+    {addr : DigestWords} {pc : ParsedWConst} {alreadyCached childEnforce : Bool}
+    {st : LoadedEnv} {t1 t2 : List WorkItem} (heq : WorkItemsEqModOwned ownedSet t1 t2) :
+    (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st t1).ok =
+      (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st t2).ok ∧
+    (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st t1).st =
+      (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st t2).st ∧
+    WorkItemsEqModOwned ownedSet
+      (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st t1).nextTodo
+      (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st t2).nextTodo := by
+  unfold collectOwnedNodeStore
+  dsimp only
+  cases wConstIsUnsafe pc.c with
+  | true => exact ⟨rfl, rfl, heq⟩
+  | false =>
+    dsimp only
+    cases resolveRefAddrsTree (buildIdxDigestTree pc.c.refs)
+        (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).constRefs with
+    | none => exact ⟨rfl, rfl, heq⟩
+    | some cDeps =>
+      dsimp only
+      cases resolveRefAddrsTree (buildIdxDigestTree pc.c.refs)
+          (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).blobRefs with
+      | none => exact ⟨rfl, rfl, heq⟩
+      | some bDeps =>
+        dsimp only
+        cases loadBlobsStore s bDeps st.blobs with
+        | none => exact ⟨rfl, rfl, heq⟩
+        | some blobs' =>
+          dsimp only
+          cases (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).ok with
+          | false => exact ⟨rfl, rfl, heq⟩
+          | true =>
+            dsimp only
+            refine ⟨rfl, rfl, workItemsEqModOwned_listAppend ownedSet _
+              (workItemsEqModOwned_listAppend ownedSet _
+                (workItemsEqModOwned_listAppend ownedSet _
+                  (workItemsEqModOwned_listAppend ownedSet _ ?_)))⟩
+            cases pc.c.info with
+            | muts ms =>
+              dsimp only
+              cases mutsHasIndc ms with
+              | true => exact workItemsEqModOwned_cons_checkModel (workItemsEqModOwned_cons_exit heq)
+              | false => exact workItemsEqModOwned_cons_exit heq
+            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+              exact workItemsEqModOwned_cons_exit heq
+
+/-- In self-contained mode (`useAssumed = false`), worklists that agree everywhere except
+`enforceOwned` on addresses already in `ownedSet` produce the exact same `collectStoreFuel` outcome. -/
+theorem collectStoreFuel_eq_of_workItemsEqModOwned
+    {s : Store} {rt : WRoleTable} {strictOwned : Bool}
+    {asmSet ownedSet : AddrNatTrie} :
+    ∀ (fuel : Nat) {t1 t2 : List WorkItem} {visiting : AddrNatTrie} {st : LoadedEnv},
+      WorkItemsEqModOwned ownedSet t1 t2 →
+      collectStoreFuel s rt false strictOwned asmSet ownedSet fuel t1 visiting st =
+        collectStoreFuel s rt false strictOwned asmSet ownedSet fuel t2 visiting st
+  | 0, _, _, _, _, _ => rfl
+  | _ + 1, [], [], _, _, _ => rfl
+  | _ + 1, [], _ :: _, _, _, h => False.elim h
+  | _ + 1, item :: _, [], _, _, h => by cases item <;> exact False.elim h
+  | fuel + 1, item1 :: rest1, item2 :: rest2, visiting, st, h => by
+    unfold collectStoreFuel
+    cases item1 with
+    | exit a1 b1 =>
+      cases item2 with
+      | exit a2 b2 =>
+        obtain ⟨rfl, rfl, hRest⟩ := h
+        dsimp only
+        cases addrSetContains st.orderSet a1 with
+        | true => exact collectStoreFuel_eq_of_workItemsEqModOwned fuel hRest
+        | false => exact collectStoreFuel_eq_of_workItemsEqModOwned fuel hRest
+      | enter _ _ _ | checkModel _ => exact False.elim h
+    | checkModel a1 =>
+      cases item2 with
+      | checkModel a2 =>
+        obtain ⟨rfl, hRest⟩ := h
+        dsimp only
+        cases (loadModelAdviceStore s rt a1 st asmSet).ok with
+        | false => rfl
+        | true =>
+          exact collectStoreFuel_eq_of_workItemsEqModOwned fuel
+            (workItemsEqModOwned_listAppend ownedSet _ hRest)
+      | enter _ _ _ | exit _ _ => exact False.elim h
+    | enter a1 e1 f1 =>
+      cases item2 with
+      | enter a2 e2 f2 =>
+        obtain ⟨rfl, rfl, hEnf, hRest⟩ := h
+        dsimp only
+        have hBodyEq :
+            (match addrSetContains st.orderSet a1 || addrSetContains visiting a1 with
+             | true => collectStoreFuel s rt false strictOwned asmSet ownedSet fuel rest1 visiting st
+             | false =>
+               match (match constTrieLookup st.consts a1 with
+                 | some existing =>
+                   some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+                 | none =>
+                   match s.readConst a1 with
+                   | none => none
+                   | some cBytes =>
+                     match parseWConstantWithRefs cBytes with
+                     | none => none
+                     | some pc => some (pc, false)) with
+               | none => none
+               | some (pc, alreadyCached) =>
+                 let step := collectOwnedNodeStore s rt false asmSet ownedSet a1 pc alreadyCached
+                   (strictOwned && addrSetContains ownedSet a1) st rest1
+                 match step.ok with
+                 | false => none
+                 | true => collectStoreFuel s rt false strictOwned asmSet ownedSet fuel step.nextTodo (addrSetInsert visiting a1) step.st) =
+            (match addrSetContains st.orderSet a1 || addrSetContains visiting a1 with
+             | true => collectStoreFuel s rt false strictOwned asmSet ownedSet fuel rest2 visiting st
+             | false =>
+               match (match constTrieLookup st.consts a1 with
+                 | some existing =>
+                   some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+                 | none =>
+                   match s.readConst a1 with
+                   | none => none
+                   | some cBytes =>
+                     match parseWConstantWithRefs cBytes with
+                     | none => none
+                     | some pc => some (pc, false)) with
+               | none => none
+               | some (pc, alreadyCached) =>
+                 let step := collectOwnedNodeStore s rt false asmSet ownedSet a1 pc alreadyCached
+                   (strictOwned && addrSetContains ownedSet a1) st rest2
+                 match step.ok with
+                 | false => none
+                 | true => collectStoreFuel s rt false strictOwned asmSet ownedSet fuel step.nextTodo (addrSetInsert visiting a1) step.st) := by
+          cases addrSetContains st.orderSet a1 || addrSetContains visiting a1 with
+          | true => exact collectStoreFuel_eq_of_workItemsEqModOwned fuel hRest
+          | false =>
+            dsimp only
+            cases (match constTrieLookup st.consts a1 with
+              | some existing =>
+                some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+              | none =>
+                match s.readConst a1 with
+                | none => none
+                | some cBytes =>
+                  match parseWConstantWithRefs cBytes with
+                  | none => none
+                  | some pc => some (pc, false)) with
+            | none => rfl
+            | some pair =>
+              obtain ⟨pc, alreadyCached⟩ := pair
+              dsimp only
+              obtain ⟨hOk, hSt, hNext⟩ :=
+                collectOwnedNodeStore_nextTodo_eqModOwned (s := s) (rt := rt)
+                  (useAssumed := false) (asmSet := asmSet) (ownedSet := ownedSet)
+                  (addr := a1) (pc := pc) (alreadyCached := alreadyCached)
+                  (childEnforce := strictOwned && addrSetContains ownedSet a1) (st := st) hRest
+              rw [hOk]
+              cases (collectOwnedNodeStore s rt false asmSet ownedSet a1 pc alreadyCached
+                  (strictOwned && addrSetContains ownedSet a1) st rest2).ok with
+              | false => rfl
+              | true =>
+                rw [hSt]
+                exact collectStoreFuel_eq_of_workItemsEqModOwned fuel hNext
+        cases e1 <;> cases e2
+        · exact hBodyEq
+        · rcases hEnf with hF | hO
+          · exact nomatch hF
+          · dsimp only
+            cases addrSetContains asmSet a1
+            · dsimp only; simp only [hO, Bool.true_or] at hBodyEq ⊢; exact hBodyEq
+            · exact hBodyEq
+        · rcases hEnf with hF | hO
+          · exact nomatch hF
+          · dsimp only
+            cases addrSetContains asmSet a1
+            · dsimp only; simp only [hO, Bool.true_or] at hBodyEq ⊢; exact hBodyEq
+            · exact hBodyEq
+        · dsimp only
+          cases addrSetContains asmSet a1 with
+          | true => exact hBodyEq
+          | false =>
+            dsimp only
+            cases addrSetContains ownedSet a1 || addrSetContains st.adviceSet a1 with
+            | false => rfl
+            | true => exact hBodyEq
+      | exit _ _ | checkModel _ => exact False.elim h
+
+/-- `W1 S9` equivalence: when every root in `roots` belongs to `ownedSet`, starting self-contained
+`collectStoreFuel` with `mkWorkItems false roots` is identical to `mkWorkItems true roots`. -/
+theorem collectStoreFuel_mkWorkItems_eq_of_owned
+    {s : Store} {rt : WRoleTable} {strictOwned : Bool}
+    {asmSet ownedSet : AddrNatTrie} {fuel : Nat} {roots : List DigestWords}
+    {visiting : AddrNatTrie} {st : LoadedEnv}
+    (hAllOwned : ∀ a ∈ roots, addrSetContains ownedSet a = true) :
+    collectStoreFuel s rt false strictOwned asmSet ownedSet fuel
+      (mkWorkItems false roots) visiting st =
+    collectStoreFuel s rt false strictOwned asmSet ownedSet fuel
+      (mkWorkItems true roots) visiting st :=
+  collectStoreFuel_eq_of_workItemsEqModOwned fuel (mkWorkItems_eqModOwned hAllOwned)
+
+/-- Address `d` appears in the channel-7 advice list of some modeled block in `s`. -/
+def IsModelAdviceAddr (s : Store) (d : DigestWords) : Prop :=
+  ∃ blk payload, s.readAdvice blk = some payload ∧ d ∈ (parseModelPayloadHead payload).advice
+
+private def AdviceSetSound (s : Store) (adv : AddrNatTrie) : Prop :=
+  ∀ d, addrSetContains adv d = true → IsModelAdviceAddr s d
+
+private def ConstsExactFromStore (s : Store) (consts : ConstTrie) : Prop :=
+  ∀ a lc, constTrieLookup consts a = some lc →
+    ∃ raw pc, s.readConst a = some raw ∧ parseWConstantWithRefs raw = some pc ∧
+      lc.c = pc.c ∧ lc.usedRefs = pc.usedRefs ∧ lc.refsExact = true
+
+/-- `W1 S9`: every `constOwnerDeps` and every resolved `usedRefs.constRefs` of `a` lies inside
+`ownedSet ∪ { d | IsModelAdviceAddr s d }`. -/
+def NodeRefsContained (s : Store) (ownedSet : AddrNatTrie) (a : DigestWords) : Prop :=
+  ∃ raw pc cDeps,
+    s.readConst a = some raw ∧
+    parseWConstantWithRefs raw = some pc ∧
+    resolveRefAddrsTree (buildIdxDigestTree pc.c.refs) pc.usedRefs.constRefs = some cDeps ∧
+    (∀ d ∈ constOwnerDeps pc.c.info,
+      addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d) ∧
+    (∀ d ∈ cDeps,
+      addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d)
+
+private theorem parseWConstantWithRefs_refsExact {raw : ByteList} {pc : ParsedWConst}
+    (h : parseWConstantWithRefs raw = some pc) : pc.refsExact = true := by
+  unfold parseWConstantWithRefs at h
+  repeat any_goals (first | split at h | (dsimp only at h; split at h))
+  all_goals cases h
+  rfl
+
+private theorem mem_listAppendWorkItem_s9 {xs ys : List WorkItem} {x : WorkItem} :
+    x ∈ listAppendWorkItem xs ys ↔ x ∈ xs ∨ x ∈ ys := by
+  induction xs with
+  | nil => simp [listAppendWorkItem]
+  | cons hd tl ih => simp only [listAppendWorkItem, List.mem_cons, ih, or_assoc]
+
+private theorem mem_mkWorkItems_enter_s9 {enf : Bool} {xs : List DigestWords} {d : DigestWords}
+    (hd : d ∈ xs) :
+    WorkItem.enter d enf false ∈ mkWorkItems enf xs := by
+  induction xs with
+  | nil => exact nomatch hd
+  | cons a rest ih =>
+    rcases List.mem_cons.mp hd with rfl | ht
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih ht)
+
+private theorem not_exit_mem_mkWorkItems_s9 (enf : Bool) :
+    ∀ (xs : List DigestWords) (a : DigestWords) (b : Bool),
+      WorkItem.exit a b ∉ mkWorkItems enf xs
+  | [], _, _, h => nomatch h
+  | _ :: rest, a, b, h => by
+    rcases List.mem_cons.mp h with hEq | ht
+    · exact nomatch hEq
+    · exact not_exit_mem_mkWorkItems_s9 enf rest a b ht
+
+private theorem mem_listRevAppendDigestWords_s9 (xs acc : List DigestWords) (a : DigestWords) :
+    a ∈ listRevAppendDigestWords xs acc ↔ a ∈ xs ∨ a ∈ acc := by
+  induction xs generalizing acc with
+  | nil => simp [listRevAppendDigestWords]
+  | cons x rest ih =>
+    simp only [listRevAppendDigestWords, ih, List.mem_cons]
+    tauto
+
+private theorem mem_listReverseDigestWords_s9 {xs : List DigestWords} {a : DigestWords} :
+    a ∈ listReverseDigestWords xs ↔ a ∈ xs := by
+  unfold listReverseDigestWords
+  rw [mem_listRevAppendDigestWords_s9]
+  simp
+
+private theorem addrSetContains_insertList_mem_s9 :
+    ∀ (t : AddrNatTrie) (xs : List DigestWords) (d : DigestWords),
+      addrSetContains (addrSetInsertList t xs) d = true →
+      d ∈ xs ∨ addrSetContains t d = true
+  | t, [], d, h => Or.inr h
+  | t, x :: rest, d, h => by
+    rcases addrSetContains_insertList_mem_s9 (addrSetInsert t x) rest d h with hIn | hPrev
+    · exact Or.inl (List.mem_cons_of_mem x hIn)
+    · rcases VerifySemantics.addrSetContains_insert_mem t d x hPrev with rfl | hOld
+      · exact Or.inl List.mem_cons_self
+      · exact Or.inr hOld
+
+private theorem constsExactFromStore_recordLoadedConst {s : Store} {st : LoadedEnv}
+    {lc : LoadedConst} {raw : ByteList} {pc : ParsedWConst}
+    (hEx : ConstsExactFromStore s st.consts)
+    (hRead : s.readConst lc.addr = some raw)
+    (hParse : parseWConstantWithRefs raw = some pc)
+    (hC : lc.c = pc.c) (hRefs : lc.usedRefs = pc.usedRefs) (hExact : lc.refsExact = true) :
+    ConstsExactFromStore s (recordLoadedConst lc st).consts := by
+  intro a lc' hlk
+  unfold recordLoadedConst at hlk
+  dsimp only at hlk
+  cases hPrev : constTrieLookup st.consts lc.addr with
+  | some _ =>
+    rw [hPrev] at hlk
+    exact hEx a lc' hlk
+  | none =>
+    rw [hPrev] at hlk; dsimp only at hlk
+    rcases VerifySemantics.constTrieLookup_insert_mem st.consts a lc.addr lc hlk with ⟨hA, hLC⟩ | hOld
+    · subst hA; subst hLC
+      exact ⟨raw, pc, hRead, hParse, hC, hRefs, hExact⟩
+    · exact hEx a lc' hOld
+
+private theorem recordLoadedConst_adviceSet (lc : LoadedConst) (st : LoadedEnv) :
+    (recordLoadedConst lc st).adviceSet = st.adviceSet := by
+  unfold recordLoadedConst
+  cases constTrieLookup st.consts lc.addr <;> rfl
+
+private theorem recordLoadedConst_order (lc : LoadedConst) (st : LoadedEnv) :
+    (recordLoadedConst lc st).order = st.order := by
+  unfold recordLoadedConst
+  cases constTrieLookup st.consts lc.addr <;> rfl
+
+private theorem loadOneEvConstStore_exact_and_adv {s : Store} {rt : WRoleTable}
+    {addr : DigestWords} {st : LoadedEnv}
+    (hEx : ConstsExactFromStore s st.consts)
+    (hOk : (loadOneEvConstStore s rt addr st).ok = true) :
+    ConstsExactFromStore s (loadOneEvConstStore s rt addr st).st.consts ∧
+    (loadOneEvConstStore s rt addr st).st.adviceSet = st.adviceSet ∧
+    (loadOneEvConstStore s rt addr st).st.order = st.order := by
+  have hCont : ∀ (pc : ParsedWConst) (alreadyCached : Bool),
+      (alreadyCached = false →
+        ∃ raw, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc) →
+      (match wConstIsUnsafe pc.c with
+       | true => ({ ok := false, st := st, childDeps := [] } : EvProofLoad)
+       | false =>
+         let refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c
+         let refsTree := buildIdxDigestTree pc.c.refs
+         match resolveRefAddrsTree refsTree refInfo.constRefs with
+         | none => { ok := false, st := st, childDeps := [] }
+         | some cDeps =>
+           match resolveRefAddrsTree refsTree refInfo.blobRefs with
+           | none => { ok := false, st := st, childDeps := [] }
+           | some bDeps =>
+             match loadBlobsStore s bDeps st.blobs with
+             | none => { ok := false, st := st, childDeps := [] }
+             | some blobs' =>
+               let st1 : LoadedEnv :=
+                 match alreadyCached with
+                 | true => { st with blobs := blobs' }
+                 | false =>
+                   let hintTag := constHintTagStore s addr pc.c.info
+                   recordLoadedConst
+                     { addr, c := pc.c, hintTag, usedRefs := refInfo, refsExact := true }
+                     { st with blobs := blobs' }
+               let litDeps := implicitDepsForConst rt addr refInfo.hasNatLit refInfo.hasStrLit
+               let baseDeps := listAppendDigestWords cDeps litDeps
+               match pc.c.info with
+               | .dPrj _ blk =>
+                 let blkOpt : Option (ParsedWConst × Bool) :=
+                   match constTrieLookup st1.consts blk with
+                   | some existing =>
+                     some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
+                   | none =>
+                     match s.readConst blk with
+                     | none => none
+                     | some blkBytes =>
+                       match parseWConstantWithRefs blkBytes with
+                       | none => none
+                       | some bpc => some (bpc, false)
+                 match blkOpt with
+                 | none => { ok := false, st := st1, childDeps := [] }
+                 | some (bpc, blkCached) =>
+                   let bc := bpc.c
+                   match wConstIsUnsafe bc with
+                   | true => { ok := false, st := st1, childDeps := [] }
+                   | false =>
+                     let bRefInfo := match bpc.refsExact with
+                       | true => bpc.usedRefs | false => usedRefIdxsOfWConst bc
+                     let bRefsTree := buildIdxDigestTree bc.refs
+                     match resolveRefAddrsTree bRefsTree bRefInfo.constRefs with
+                     | none => { ok := false, st := st1, childDeps := [] }
+                     | some bcDeps =>
+                       match resolveRefAddrsTree bRefsTree bRefInfo.blobRefs with
+                       | none => { ok := false, st := st1, childDeps := [] }
+                       | some bbDeps =>
+                         match loadBlobsStore s bbDeps st1.blobs with
+                         | none => { ok := false, st := st1, childDeps := [] }
+                         | some blobs2 =>
+                           let st2 : LoadedEnv :=
+                             match blkCached with
+                             | true => { st1 with blobs := blobs2 }
+                             | false =>
+                               recordLoadedConst
+                                 { addr := blk, c := bc, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
+                                 { st1 with blobs := blobs2 }
+                           let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
+                           { ok := true, st := st2,
+                             childDeps := listAppendDigestWords baseDeps (listAppendDigestWords bcDeps bLitDeps) }
+               | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .muts _ =>
+                 { ok := true, st := st1, childDeps := baseDeps }).ok = true →
+      let res := match wConstIsUnsafe pc.c with
+       | true => ({ ok := false, st := st, childDeps := [] } : EvProofLoad)
+       | false =>
+         let refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c
+         let refsTree := buildIdxDigestTree pc.c.refs
+         match resolveRefAddrsTree refsTree refInfo.constRefs with
+         | none => { ok := false, st := st, childDeps := [] }
+         | some cDeps =>
+           match resolveRefAddrsTree refsTree refInfo.blobRefs with
+           | none => { ok := false, st := st, childDeps := [] }
+           | some bDeps =>
+             match loadBlobsStore s bDeps st.blobs with
+             | none => { ok := false, st := st, childDeps := [] }
+             | some blobs' =>
+               let st1 : LoadedEnv :=
+                 match alreadyCached with
+                 | true => { st with blobs := blobs' }
+                 | false =>
+                   let hintTag := constHintTagStore s addr pc.c.info
+                   recordLoadedConst
+                     { addr, c := pc.c, hintTag, usedRefs := refInfo, refsExact := true }
+                     { st with blobs := blobs' }
+               let litDeps := implicitDepsForConst rt addr refInfo.hasNatLit refInfo.hasStrLit
+               let baseDeps := listAppendDigestWords cDeps litDeps
+               match pc.c.info with
+               | .dPrj _ blk =>
+                 let blkOpt : Option (ParsedWConst × Bool) :=
+                   match constTrieLookup st1.consts blk with
+                   | some existing =>
+                     some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
+                   | none =>
+                     match s.readConst blk with
+                     | none => none
+                     | some blkBytes =>
+                       match parseWConstantWithRefs blkBytes with
+                       | none => none
+                       | some bpc => some (bpc, false)
+                 match blkOpt with
+                 | none => { ok := false, st := st1, childDeps := [] }
+                 | some (bpc, blkCached) =>
+                   let bc := bpc.c
+                   match wConstIsUnsafe bc with
+                   | true => { ok := false, st := st1, childDeps := [] }
+                   | false =>
+                     let bRefInfo := match bpc.refsExact with
+                       | true => bpc.usedRefs | false => usedRefIdxsOfWConst bc
+                     let bRefsTree := buildIdxDigestTree bc.refs
+                     match resolveRefAddrsTree bRefsTree bRefInfo.constRefs with
+                     | none => { ok := false, st := st1, childDeps := [] }
+                     | some bcDeps =>
+                       match resolveRefAddrsTree bRefsTree bRefInfo.blobRefs with
+                       | none => { ok := false, st := st1, childDeps := [] }
+                       | some bbDeps =>
+                         match loadBlobsStore s bbDeps st1.blobs with
+                         | none => { ok := false, st := st1, childDeps := [] }
+                         | some blobs2 =>
+                           let st2 : LoadedEnv :=
+                             match blkCached with
+                             | true => { st1 with blobs := blobs2 }
+                             | false =>
+                               recordLoadedConst
+                                 { addr := blk, c := bc, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
+                                 { st1 with blobs := blobs2 }
+                           let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
+                           { ok := true, st := st2,
+                             childDeps := listAppendDigestWords baseDeps (listAppendDigestWords bcDeps bLitDeps) }
+               | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .muts _ =>
+                 { ok := true, st := st1, childDeps := baseDeps }
+      ConstsExactFromStore s res.st.consts ∧ res.st.adviceSet = st.adviceSet ∧ res.st.order = st.order := by
+    intro pc alreadyCached hPc hK
+    dsimp only
+    cases hu : wConstIsUnsafe pc.c with
+    | true => rw [hu] at hK; exact nomatch hK
+    | false =>
+      rw [hu] at hK; dsimp only at hK ⊢
+      cases hcD : resolveRefAddrsTree (buildIdxDigestTree pc.c.refs)
+          (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).constRefs with
+      | none => rw [hcD] at hK; exact nomatch hK
+      | some cDeps =>
+        rw [hcD] at hK; dsimp only at hK ⊢
+        cases hbD : resolveRefAddrsTree (buildIdxDigestTree pc.c.refs)
+            (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).blobRefs with
+        | none => rw [hbD] at hK; exact nomatch hK
+        | some bDeps =>
+          rw [hbD] at hK; dsimp only at hK ⊢
+          cases hBl : loadBlobsStore s bDeps st.blobs with
+          | none => rw [hBl] at hK; exact nomatch hK
+          | some blobs' =>
+            rw [hBl] at hK; dsimp only at hK ⊢
+            have hStepSt1 : ∀ (st1 : LoadedEnv),
+                ConstsExactFromStore s st1.consts → st1.adviceSet = st.adviceSet → st1.order = st.order →
+                (match pc.c.info with
+                 | .dPrj _ blk =>
+                   match (match constTrieLookup st1.consts blk with
+                     | some existing =>
+                       some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+                     | none =>
+                       match s.readConst blk with
+                       | none => none
+                       | some blkBytes =>
+                         match parseWConstantWithRefs blkBytes with
+                         | none => none
+                         | some bpc => some (bpc, false)) with
+                   | none => ({ ok := false, st := st1, childDeps := [] } : EvProofLoad)
+                   | some (bpc, blkCached) =>
+                     match wConstIsUnsafe bpc.c with
+                     | true => { ok := false, st := st1, childDeps := [] }
+                     | false =>
+                       let bRefInfo := match bpc.refsExact with
+                         | true => bpc.usedRefs | false => usedRefIdxsOfWConst bpc.c
+                       let bRefsTree := buildIdxDigestTree bpc.c.refs
+                       match resolveRefAddrsTree bRefsTree bRefInfo.constRefs with
+                       | none => { ok := false, st := st1, childDeps := [] }
+                       | some bcDeps =>
+                         match resolveRefAddrsTree bRefsTree bRefInfo.blobRefs with
+                         | none => { ok := false, st := st1, childDeps := [] }
+                         | some bbDeps =>
+                           match loadBlobsStore s bbDeps st1.blobs with
+                           | none => { ok := false, st := st1, childDeps := [] }
+                           | some blobs2 =>
+                             let st2 : LoadedEnv :=
+                               match blkCached with
+                               | true => { st1 with blobs := blobs2 }
+                               | false =>
+                                 recordLoadedConst
+                                   { addr := blk, c := bpc.c, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
+                                   { st1 with blobs := blobs2 }
+                             let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
+                             { ok := true, st := st2,
+                               childDeps := listAppendDigestWords
+                                 (listAppendDigestWords cDeps (implicitDepsForConst rt addr
+                                   (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasNatLit
+                                   (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasStrLit))
+                                 (listAppendDigestWords bcDeps bLitDeps) }
+                 | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .muts _ =>
+                   { ok := true, st := st1, childDeps := listAppendDigestWords cDeps (implicitDepsForConst rt addr
+                       (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasNatLit
+                       (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasStrLit) }).ok = true →
+                let r1 := match pc.c.info with
+                 | .dPrj _ blk =>
+                   match (match constTrieLookup st1.consts blk with
+                     | some existing =>
+                       some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+                     | none =>
+                       match s.readConst blk with
+                       | none => none
+                       | some blkBytes =>
+                         match parseWConstantWithRefs blkBytes with
+                         | none => none
+                         | some bpc => some (bpc, false)) with
+                   | none => ({ ok := false, st := st1, childDeps := [] } : EvProofLoad)
+                   | some (bpc, blkCached) =>
+                     match wConstIsUnsafe bpc.c with
+                     | true => { ok := false, st := st1, childDeps := [] }
+                     | false =>
+                       let bRefInfo := match bpc.refsExact with
+                         | true => bpc.usedRefs | false => usedRefIdxsOfWConst bpc.c
+                       let bRefsTree := buildIdxDigestTree bpc.c.refs
+                       match resolveRefAddrsTree bRefsTree bRefInfo.constRefs with
+                       | none => { ok := false, st := st1, childDeps := [] }
+                       | some bcDeps =>
+                         match resolveRefAddrsTree bRefsTree bRefInfo.blobRefs with
+                         | none => { ok := false, st := st1, childDeps := [] }
+                         | some bbDeps =>
+                           match loadBlobsStore s bbDeps st1.blobs with
+                           | none => { ok := false, st := st1, childDeps := [] }
+                           | some blobs2 =>
+                             let st2 : LoadedEnv :=
+                               match blkCached with
+                               | true => { st1 with blobs := blobs2 }
+                               | false =>
+                                 recordLoadedConst
+                                   { addr := blk, c := bpc.c, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
+                                   { st1 with blobs := blobs2 }
+                             let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
+                             { ok := true, st := st2,
+                               childDeps := listAppendDigestWords
+                                 (listAppendDigestWords cDeps (implicitDepsForConst rt addr
+                                   (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasNatLit
+                                   (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasStrLit))
+                                 (listAppendDigestWords bcDeps bLitDeps) }
+                 | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .muts _ =>
+                   { ok := true, st := st1, childDeps := listAppendDigestWords cDeps (implicitDepsForConst rt addr
+                       (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasNatLit
+                       (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasStrLit) }
+                ConstsExactFromStore s r1.st.consts ∧ r1.st.adviceSet = st.adviceSet ∧ r1.st.order = st.order := by
+              intro st1 hEx1 hAdv1 hOrd1 hK1
+              dsimp only
+              cases hci : pc.c.info with
+              | dPrj _ blk =>
+                rw [hci] at hK1; dsimp only at hK1 ⊢
+                cases hlkB : constTrieLookup st1.consts blk with
+                | some existing =>
+                  rw [hlkB] at hK1; dsimp only at hK1 ⊢
+                  repeat any_goals split at hK1
+                  all_goals (dsimp only at hK1 ⊢; first | contradiction | exact ⟨hEx1, hAdv1, hOrd1⟩)
+                | none =>
+                  rw [hlkB] at hK1; dsimp only at hK1 ⊢
+                  cases hrcB : s.readConst blk with
+                  | none => rw [hrcB] at hK1; exact nomatch hK1
+                  | some blkBytes =>
+                    rw [hrcB] at hK1; dsimp only at hK1 ⊢
+                    cases hpB : parseWConstantWithRefs blkBytes with
+                    | none => rw [hpB] at hK1; exact nomatch hK1
+                    | some bpc =>
+                      rw [hpB] at hK1; dsimp only at hK1 ⊢
+                      have hpeB := parseWConstantWithRefs_refsExact hpB
+                      rw [hpeB] at hK1 ⊢; dsimp only at hK1 ⊢
+                      repeat any_goals split at hK1
+                      all_goals
+                        dsimp only at hK1 ⊢
+                        first
+                        | contradiction
+                        | exact ⟨constsExactFromStore_recordLoadedConst hEx1 hrcB hpB rfl rfl rfl,
+                            (recordLoadedConst_adviceSet _ _).trans hAdv1,
+                            (recordLoadedConst_order _ _).trans hOrd1⟩
+              | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
+                exact ⟨hEx1, hAdv1, hOrd1⟩
+            cases alreadyCached with
+            | true =>
+              dsimp only at hK ⊢
+              exact hStepSt1 { st with blobs := blobs' } hEx rfl rfl hK
+            | false =>
+              dsimp only at hK ⊢
+              obtain ⟨raw, hrc, hp⟩ := hPc rfl
+              have hpe := parseWConstantWithRefs_refsExact hp
+              have hEx1 : ConstsExactFromStore s (recordLoadedConst
+                  { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                    usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
+                    refsExact := true } { st with blobs := blobs' }).consts := by
+                rw [hpe]; dsimp only
+                exact constsExactFromStore_recordLoadedConst hEx hrc hp rfl rfl rfl
+              exact hStepSt1 _ hEx1 (recordLoadedConst_adviceSet _ _) (recordLoadedConst_order _ _) hK
+  unfold loadOneEvConstStore at hOk ⊢
+  dsimp only at hOk ⊢
+  cases hlk : constTrieLookup st.consts addr with
+  | some existing =>
+    rw [hlk] at hOk; dsimp only at hOk ⊢
+    exact hCont { c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } true (fun hF => nomatch hF) hOk
+  | none =>
+    rw [hlk] at hOk; dsimp only at hOk ⊢
+    cases hrc : s.readConst addr with
+    | none => rw [hrc] at hOk; exact nomatch hOk
+    | some cBytes =>
+      rw [hrc] at hOk; dsimp only at hOk ⊢
+      cases hp : parseWConstantWithRefs cBytes with
+      | none => rw [hp] at hOk; exact nomatch hOk
+      | some pc =>
+        rw [hp] at hOk; dsimp only at hOk ⊢
+        exact hCont pc false (fun _ => ⟨cBytes, hrc, hp⟩) hOk
+
+private theorem loadEvProofsStore_exact_and_adv {s : Store} {rt : WRoleTable} :
+    ∀ (addrs : List DigestWords) {st : LoadedEnv},
+      ConstsExactFromStore s st.consts →
+      (loadEvProofsStore s rt addrs st).ok = true →
+      ConstsExactFromStore s (loadEvProofsStore s rt addrs st).st.consts ∧
+      (loadEvProofsStore s rt addrs st).st.adviceSet = st.adviceSet ∧
+      (loadEvProofsStore s rt addrs st).st.order = st.order
+  | [], _, hEx, _ => ⟨hEx, rfl, rfl⟩
+  | a :: rest, st, hEx, hOk => by
+    unfold loadEvProofsStore at hOk ⊢
+    dsimp only at hOk ⊢
+    cases h1 : (loadOneEvConstStore s rt a st).ok with
+    | false => rw [h1] at hOk; exact nomatch hOk
+    | true =>
+      rw [h1] at hOk; dsimp only at hOk ⊢
+      obtain ⟨hEx1, hAdv1, hOrd1⟩ := loadOneEvConstStore_exact_and_adv hEx h1
+      cases h2 : (loadEvProofsStore s rt rest (loadOneEvConstStore s rt a st).st).ok with
+      | false => rw [h2] at hOk; exact nomatch hOk
+      | true =>
+        rw [h2] at hOk; dsimp only at hOk ⊢
+        obtain ⟨hEx2, hAdv2, hOrd2⟩ := loadEvProofsStore_exact_and_adv rest hEx1 h2
+        exact ⟨hEx2, hAdv2.trans hAdv1, hOrd2.trans hOrd1⟩
+
+private theorem loadModelAdviceStore_exact_and_adv {s : Store} {rt : WRoleTable}
+    {blockAddr : DigestWords} {st : LoadedEnv}
+    (hEx : ConstsExactFromStore s st.consts)
+    (hAdv : AdviceSetSound s st.adviceSet)
+    (hOk : (loadModelAdviceStore s rt blockAddr st .empty).ok = true) :
+    ConstsExactFromStore s (loadModelAdviceStore s rt blockAddr st .empty).st.consts ∧
+    AdviceSetSound s (loadModelAdviceStore s rt blockAddr st .empty).st.adviceSet ∧
+    (loadModelAdviceStore s rt blockAddr st .empty).st.order = st.order ∧
+    (∀ a b, WorkItem.exit a b ∉ (loadModelAdviceStore s rt blockAddr st .empty).nextWork) := by
+  unfold loadModelAdviceStore at hOk ⊢
+  cases hlk : constTrieLookup st.consts blockAddr with
+  | none => rw [hlk] at hOk; exact nomatch hOk
+  | some lc =>
+    rw [hlk] at hOk; dsimp only at hOk ⊢
+    cases hi : lc.c.info with
+    | muts ms =>
+      rw [hi] at hOk; dsimp only at hOk ⊢
+      cases hbm : blockIsModeled blake3PureWords st blockAddr lc.c ms with
+      | none => rw [hbm] at hOk; exact nomatch hOk
+      | some bm =>
+        rw [hbm] at hOk
+        cases bm with
+        | false => exact ⟨hEx, hAdv, rfl, fun _ _ hm => nomatch hm⟩
+        | true =>
+          cases hnd : (wMutConstsNoDefn ms && !mutsHasRecr ms) with
+          | false => rw [hnd] at hOk; exact nomatch hOk
+          | true =>
+            rw [hnd] at hOk; dsimp only at hOk ⊢
+            cases hReadAdv : s.readAdvice blockAddr with
+            | none => rw [hReadAdv] at hOk; exact nomatch hOk
+            | some payloadBytes =>
+              rw [hReadAdv] at hOk
+              cases payloadBytes with
+              | nil => exact nomatch hOk
+              | cons b0 brest =>
+                dsimp only at hOk ⊢
+                set payload : ByteList := .cons b0 brest
+                set pHead := parseModelPayloadHead payload
+                cases hph : pHead.ok with
+                | false => rw [hph] at hOk; exact nomatch hOk
+                | true =>
+                  rw [hph] at hOk; dsimp only at hOk ⊢
+                  have hFinish : ∀ (recC : WConstant) (st1 : LoadedEnv) (recDeps : List DigestWords),
+                      ConstsExactFromStore s st1.consts → st1.adviceSet = st.adviceSet → st1.order = st.order →
+                      (let blkRefsTree := buildIdxDigestTree lc.c.refs
+                       match resolveRefAddrsTree blkRefsTree (constUsedRefsOf lc) with
+                       | none => ({ ok := false, st := st, nextWork := [] } : ModelAdviceStep)
+                       | some blkDeps =>
+                         let allowed0 := addrSetInsertList (addrSetInsert
+                           (insertBlockIndCtorProjs blake3PureWords blockAddr 0
+                             (addrSetInsertList (addrSetInsert .empty blockAddr) blkDeps) ms)
+                           pHead.recBlock) pHead.advice
+                         match verifyModelWitnessesStore s rt blockAddr allowed0 st1.consts pHead.witnesses true with
+                         | none => { ok := false, st := st, nextWork := [] }
+                         | some _ =>
+                           match findFirstIndc 0 ms with
+                           | none => { ok := false, st := st, nextWork := [] }
+                           | some (_, firstInd) =>
+                             match collectRecBlockMeta rt blake3PureWords pHead.recBlock firstInd.lvls recC with
+                             | none => { ok := false, st := st, nextWork := [] }
+                             | some recMetas =>
+                               let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms
+                               let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                                 recMetas.length (sumModelRecRules recMetas) pHead.tail
+                               match pTail.ok with
+                               | false => { ok := false, st := st, nextWork := [] }
+                               | true =>
+                                 let curAdvSet := addrSetInsertList .empty pHead.advice
+                                 match insertSimpleModels curAdvSet .empty blockAddr pHead.recBlock st1.modelKeys typeKeys pTail.typeModels with
+                                 | none => { ok := false, st := st, nextWork := [] }
+                                 | some mk1 =>
+                                   match insertSimpleModels curAdvSet .empty blockAddr pHead.recBlock mk1 ctorKeys pTail.ctorModels with
+                                   | none => { ok := false, st := st, nextWork := [] }
+                                   | some mk2 =>
+                                     match insertRecAndIotaModels curAdvSet .empty blockAddr pHead.recBlock mk2 firstInd.lvls recMetas pTail.recModels pTail.iotas with
+                                     | none => { ok := false, st := st, nextWork := [] }
+                                     | some mk3 =>
+                                       match insertProjModelsIfPresent curAdvSet .empty blockAddr pHead.recBlock lc.c mk3 typeKeys ms pTail.tail with
+                                       | none => { ok := false, st := st, nextWork := [] }
+                                       | some mk4 =>
+                                         let roleSafe := noRoleBoundInModelKeys mk4 rt.bound
+                                         let st2 : LoadedEnv :=
+                                           { st1 with
+                                             adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                             modelKeys := match roleSafe with | true => mk4 | false => st1.modelKeys
+                                             modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr pHead.recBlock }
+                                         { ok := roleSafe, st := st2,
+                                           nextWork := listAppendWorkItem (mkWorkItems false recDeps) (mkWorkItems false pHead.advice) }).ok = true →
+                      let r :=
+                       let blkRefsTree := buildIdxDigestTree lc.c.refs
+                       match resolveRefAddrsTree blkRefsTree (constUsedRefsOf lc) with
+                       | none => ({ ok := false, st := st, nextWork := [] } : ModelAdviceStep)
+                       | some blkDeps =>
+                         let allowed0 := addrSetInsertList (addrSetInsert
+                           (insertBlockIndCtorProjs blake3PureWords blockAddr 0
+                             (addrSetInsertList (addrSetInsert .empty blockAddr) blkDeps) ms)
+                           pHead.recBlock) pHead.advice
+                         match verifyModelWitnessesStore s rt blockAddr allowed0 st1.consts pHead.witnesses true with
+                         | none => { ok := false, st := st, nextWork := [] }
+                         | some _ =>
+                           match findFirstIndc 0 ms with
+                           | none => { ok := false, st := st, nextWork := [] }
+                           | some (_, firstInd) =>
+                             match collectRecBlockMeta rt blake3PureWords pHead.recBlock firstInd.lvls recC with
+                             | none => { ok := false, st := st, nextWork := [] }
+                             | some recMetas =>
+                               let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms
+                               let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                                 recMetas.length (sumModelRecRules recMetas) pHead.tail
+                               match pTail.ok with
+                               | false => { ok := false, st := st, nextWork := [] }
+                               | true =>
+                                 let curAdvSet := addrSetInsertList .empty pHead.advice
+                                 match insertSimpleModels curAdvSet .empty blockAddr pHead.recBlock st1.modelKeys typeKeys pTail.typeModels with
+                                 | none => { ok := false, st := st, nextWork := [] }
+                                 | some mk1 =>
+                                   match insertSimpleModels curAdvSet .empty blockAddr pHead.recBlock mk1 ctorKeys pTail.ctorModels with
+                                   | none => { ok := false, st := st, nextWork := [] }
+                                   | some mk2 =>
+                                     match insertRecAndIotaModels curAdvSet .empty blockAddr pHead.recBlock mk2 firstInd.lvls recMetas pTail.recModels pTail.iotas with
+                                     | none => { ok := false, st := st, nextWork := [] }
+                                     | some mk3 =>
+                                       match insertProjModelsIfPresent curAdvSet .empty blockAddr pHead.recBlock lc.c mk3 typeKeys ms pTail.tail with
+                                       | none => { ok := false, st := st, nextWork := [] }
+                                       | some mk4 =>
+                                         let roleSafe := noRoleBoundInModelKeys mk4 rt.bound
+                                         let st2 : LoadedEnv :=
+                                           { st1 with
+                                             adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                             modelKeys := match roleSafe with | true => mk4 | false => st1.modelKeys
+                                             modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr pHead.recBlock }
+                                         { ok := roleSafe, st := st2,
+                                           nextWork := listAppendWorkItem (mkWorkItems false recDeps) (mkWorkItems false pHead.advice) }
+                      ConstsExactFromStore s r.st.consts ∧ AdviceSetSound s r.st.adviceSet ∧ r.st.order = st.order ∧
+                      (∀ a b, WorkItem.exit a b ∉ r.nextWork) := by
+                    intro recC st1 recDeps hEx1 hAdv1 hOrd1 hK
+                    dsimp only at hK ⊢
+                    cases h1 : resolveRefAddrsTree (buildIdxDigestTree lc.c.refs) (constUsedRefsOf lc) with
+                    | none => rw [h1] at hK; exact nomatch hK
+                    | some blkDeps =>
+                      rw [h1] at hK; dsimp only at hK ⊢
+                      cases h2 : verifyModelWitnessesStore s rt blockAddr _ st1.consts pHead.witnesses true with
+                      | none => rw [h2] at hK; exact nomatch hK
+                      | some _ =>
+                        rw [h2] at hK; dsimp only at hK ⊢
+                        cases h3 : findFirstIndc 0 ms with
+                        | none => rw [h3] at hK; exact nomatch hK
+                        | some pFI =>
+                          obtain ⟨_, firstInd⟩ := pFI
+                          rw [h3] at hK; dsimp only at hK ⊢
+                          cases h4 : collectRecBlockMeta rt blake3PureWords pHead.recBlock firstInd.lvls recC with
+                          | none => rw [h4] at hK; exact nomatch hK
+                          | some recMetas =>
+                            rw [h4] at hK; dsimp only at hK ⊢
+                            cases h5 : (parseModelPayloadTail _ _ recMetas.length (sumModelRecRules recMetas) pHead.tail).ok with
+                            | false => rw [h5] at hK; exact nomatch hK
+                            | true =>
+                              rw [h5] at hK; dsimp only at hK ⊢
+                              cases h6 : insertSimpleModels _ .empty blockAddr pHead.recBlock st1.modelKeys _ _ with
+                              | none => rw [h6] at hK; exact nomatch hK
+                              | some mk1 =>
+                                rw [h6] at hK; dsimp only at hK ⊢
+                                cases h7 : insertSimpleModels _ .empty blockAddr pHead.recBlock mk1 _ _ with
+                                | none => rw [h7] at hK; exact nomatch hK
+                                | some mk2 =>
+                                  rw [h7] at hK; dsimp only at hK ⊢
+                                  cases h8 : insertRecAndIotaModels _ .empty blockAddr pHead.recBlock mk2 firstInd.lvls recMetas _ _ with
+                                  | none => rw [h8] at hK; exact nomatch hK
+                                  | some mk3 =>
+                                    rw [h8] at hK; dsimp only at hK ⊢
+                                    cases h9 : insertProjModelsIfPresent _ .empty blockAddr pHead.recBlock lc.c mk3 _ ms _ with
+                                    | none => rw [h9] at hK; exact nomatch hK
+                                    | some mk4 =>
+                                      rw [h9] at hK; dsimp only at hK ⊢
+                                      refine ⟨hEx1, ?_, hOrd1, ?_⟩
+                                      · intro d hd
+                                        rcases addrSetContains_insertList_mem_s9 st1.adviceSet pHead.advice d hd with hIn | hOld
+                                        · exact ⟨blockAddr, payload, hReadAdv, hIn⟩
+                                        · rw [hAdv1] at hOld; exact hAdv d hOld
+                                      · intro a b hm
+                                        rcases mem_listAppendWorkItem_s9.mp hm with hm1 | hm2
+                                        · exact not_exit_mem_mkWorkItems_s9 false _ a b hm1
+                                        · exact not_exit_mem_mkWorkItems_s9 false _ a b hm2
+                  cases hlkR : constTrieLookup st.consts pHead.recBlock with
+                  | some existing =>
+                    rw [hlkR] at hOk; dsimp only at hOk ⊢
+                    obtain ⟨_, _, _, _, _, _, hExR⟩ := hEx pHead.recBlock existing hlkR
+                    rw [hExR] at hOk ⊢; dsimp only at hOk ⊢
+                    cases hRc : resolveRefAddrsTree (buildIdxDigestTree existing.c.refs) existing.usedRefs.constRefs with
+                    | none => rw [hRc] at hOk; exact nomatch hOk
+                    | some rcDeps =>
+                      rw [hRc] at hOk; dsimp only at hOk ⊢
+                      exact hFinish existing.c st _ hEx rfl rfl hOk
+                  | none =>
+                    rw [hlkR] at hOk; dsimp only at hOk ⊢
+                    cases hrc : s.readConst pHead.recBlock with
+                    | none => rw [hrc] at hOk; exact nomatch hOk
+                    | some recBytes =>
+                      rw [hrc] at hOk; dsimp only at hOk ⊢
+                      cases hp : parseWConstantWithRefs recBytes with
+                      | none => rw [hp] at hOk; exact nomatch hOk
+                      | some recPC =>
+                        rw [hp] at hOk; dsimp only at hOk ⊢
+                        cases hu : wConstIsUnsafe recPC.c with
+                        | true => rw [hu] at hOk; exact nomatch hOk
+                        | false =>
+                          rw [hu] at hOk; dsimp only at hOk ⊢
+                          cases hRc : resolveRefAddrsTree (buildIdxDigestTree recPC.c.refs) recPC.usedRefs.constRefs with
+                          | none => rw [hRc] at hOk; exact nomatch hOk
+                          | some rcDeps =>
+                            rw [hRc] at hOk; dsimp only at hOk ⊢
+                            cases hRb : resolveRefAddrsTree (buildIdxDigestTree recPC.c.refs) recPC.usedRefs.blobRefs with
+                            | none => rw [hRb] at hOk; exact nomatch hOk
+                            | some rbDeps =>
+                              rw [hRb] at hOk; dsimp only at hOk ⊢
+                              cases hBl : loadBlobsStore s rbDeps st.blobs with
+                              | none => rw [hBl] at hOk; exact nomatch hOk
+                              | some blobs' =>
+                                rw [hBl] at hOk; dsimp only at hOk ⊢
+                                exact hFinish recPC.c _ _
+                                  (constsExactFromStore_recordLoadedConst hEx hrc hp rfl rfl rfl)
+                                  (recordLoadedConst_adviceSet _ _) (recordLoadedConst_order _ _) hOk
+    | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+      exact ⟨hEx, hAdv, rfl, fun _ _ hm => nomatch hm⟩
+
+private theorem collectOwnedNodeStore_exact_and_todo
+    {s : Store} {rt : WRoleTable} {useAssumed : Bool} {asmSet ownedSet : AddrNatTrie}
+    {addr : DigestWords} {pc : ParsedWConst} {alreadyCached childEnforce : Bool}
+    {st : LoadedEnv} {todo : List WorkItem}
+    (hEx : ConstsExactFromStore s st.consts)
+    (hAdv : AdviceSetSound s st.adviceSet)
+    (hPc : ∃ raw pc0, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc0 ∧
+      pc.c = pc0.c ∧ pc.usedRefs = pc0.usedRefs ∧ pc.refsExact = true)
+    (hOk : (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st todo).ok = true) :
+    let step := collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc alreadyCached childEnforce st todo
+    ConstsExactFromStore s step.st.consts ∧
+    AdviceSetSound s step.st.adviceSet ∧
+    step.st.order = st.order ∧
+    (∃ cDeps, resolveRefAddrsTree (buildIdxDigestTree pc.c.refs) pc.usedRefs.constRefs = some cDeps ∧
+      (∀ d ∈ constOwnerDeps pc.c.info, WorkItem.enter d childEnforce false ∈ step.nextTodo) ∧
+      (∀ d ∈ cDeps, WorkItem.enter d childEnforce false ∈ step.nextTodo)) ∧
+    (∀ w ∈ todo, w ∈ step.nextTodo) ∧
+    (∀ x b, WorkItem.exit x b ∈ step.nextTodo → (x = addr ∧ b = false) ∨ WorkItem.exit x b ∈ todo) := by
+  obtain ⟨raw0, pc0, hRead0, hParse0, hC0, hUR0, hRE0⟩ := hPc
+  dsimp only
+  unfold collectOwnedNodeStore at hOk ⊢
+  dsimp only at hOk ⊢
+  rw [hRE0] at hOk ⊢; dsimp only at hOk ⊢
+  cases hu : wConstIsUnsafe pc.c with
+  | true => rw [hu] at hOk; exact nomatch hOk
+  | false =>
+    rw [hu] at hOk; dsimp only at hOk ⊢
+    cases hcD : resolveRefAddrsTree (buildIdxDigestTree pc.c.refs) pc.usedRefs.constRefs with
+    | none => rw [hcD] at hOk; exact nomatch hOk
+    | some cDeps =>
+      rw [hcD] at hOk; dsimp only at hOk ⊢
+      cases hbD : resolveRefAddrsTree (buildIdxDigestTree pc.c.refs) pc.usedRefs.blobRefs with
+      | none => rw [hbD] at hOk; exact nomatch hOk
+      | some bDeps =>
+        rw [hbD] at hOk; dsimp only at hOk ⊢
+        cases hBl : loadBlobsStore s bDeps st.blobs with
+        | none => rw [hBl] at hOk; exact nomatch hOk
+        | some blobs' =>
+          rw [hBl] at hOk; dsimp only at hOk ⊢
+          have hFinish : ∀ (st1 : LoadedEnv),
+              ConstsExactFromStore s st1.consts → AdviceSetSound s st1.adviceSet → st1.order = st.order →
+              (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1).ok = true →
+              let evLoad := loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1
+              let tailTodo : List WorkItem :=
+                match (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false) with
+                | true => WorkItem.checkModel addr :: WorkItem.exit addr false :: todo
+                | false => WorkItem.exit addr false :: todo
+              let nextTodo := listAppendWorkItem (mkWorkItems childEnforce (constOwnerDeps pc.c.info))
+                (listAppendWorkItem (mkWorkItems childEnforce cDeps)
+                  (listAppendWorkItem (mkWorkItems false (implicitDepsForConst rt addr pc.usedRefs.hasNatLit pc.usedRefs.hasStrLit))
+                    (listAppendWorkItem (mkWorkItems false evLoad.childDeps) tailTodo)))
+              ConstsExactFromStore s evLoad.st.consts ∧ AdviceSetSound s evLoad.st.adviceSet ∧ evLoad.st.order = st.order ∧
+              (∃ cDeps', some cDeps = some cDeps' ∧
+                (∀ d ∈ constOwnerDeps pc.c.info, WorkItem.enter d childEnforce false ∈ nextTodo) ∧
+                (∀ d ∈ cDeps', WorkItem.enter d childEnforce false ∈ nextTodo)) ∧
+              (∀ w ∈ todo, w ∈ nextTodo) ∧
+              (∀ x b, WorkItem.exit x b ∈ nextTodo → (x = addr ∧ b = false) ∨ WorkItem.exit x b ∈ todo) := by
+            intro st1 hEx1 hAdv1 hOrd1 hev
+            obtain ⟨hExEv, hAdvEv, hOrdEv⟩ := loadEvProofsStore_exact_and_adv _ hEx1 hev
+            refine ⟨hExEv, fun x hx => hAdv1 x (hAdvEv ▸ hx), hOrdEv.trans hOrd1,
+              ⟨cDeps, rfl,
+                fun d hd => mem_listAppendWorkItem_s9.mpr (Or.inl (mem_mkWorkItems_enter_s9 hd)),
+                fun d hd => mem_listAppendWorkItem_s9.mpr (Or.inr
+                  (mem_listAppendWorkItem_s9.mpr (Or.inl (mem_mkWorkItems_enter_s9 hd))))⟩,
+              fun w hw => ?_, fun x b hx => ?_⟩
+            · refine mem_listAppendWorkItem_s9.mpr (Or.inr
+                (mem_listAppendWorkItem_s9.mpr (Or.inr
+                  (mem_listAppendWorkItem_s9.mpr (Or.inr
+                    (mem_listAppendWorkItem_s9.mpr (Or.inr ?_)))))))
+              cases (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false) with
+              | true => exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)
+              | false => exact List.mem_cons_of_mem _ hw
+            · rcases mem_listAppendWorkItem_s9.mp hx with h1 | h2345
+              · exact False.elim (not_exit_mem_mkWorkItems_s9 _ _ x b h1)
+              · rcases mem_listAppendWorkItem_s9.mp h2345 with h2 | h345
+                · exact False.elim (not_exit_mem_mkWorkItems_s9 _ _ x b h2)
+                · rcases mem_listAppendWorkItem_s9.mp h345 with h3 | h45
+                  · exact False.elim (not_exit_mem_mkWorkItems_s9 _ _ x b h3)
+                  · rcases mem_listAppendWorkItem_s9.mp h45 with h4 | h5
+                    · exact False.elim (not_exit_mem_mkWorkItems_s9 _ _ x b h4)
+                    · cases hMI : (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false) with
+                      | true =>
+                        rw [hMI] at h5; dsimp only at h5
+                        rcases List.mem_cons.mp h5 with hEq1 | h5'
+                        · exact nomatch hEq1
+                        · rcases List.mem_cons.mp h5' with hEq2 | hOld
+                          · cases hEq2; exact Or.inl ⟨rfl, rfl⟩
+                          · exact Or.inr hOld
+                      | false =>
+                        rw [hMI] at h5; dsimp only at h5
+                        rcases List.mem_cons.mp h5 with hEq2 | hOld
+                        · cases hEq2; exact Or.inl ⟨rfl, rfl⟩
+                        · exact Or.inr hOld
+          cases alreadyCached with
+          | true =>
+            dsimp only at hOk ⊢
+            cases hev : (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) { st with blobs := blobs' }).ok with
+            | false => rw [hev] at hOk; exact nomatch hOk
+            | true =>
+              rw [hev] at hOk; dsimp only at hOk ⊢
+              exact hFinish { st with blobs := blobs' } hEx hAdv rfl hev
+          | false =>
+            dsimp only at hOk ⊢
+            set st1 : LoadedEnv := recordLoadedConst
+              { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                usedRefs := pc.usedRefs, refsExact := true } { st with blobs := blobs' }
+            cases hev : (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1).ok with
+            | false => rw [hev] at hOk; exact nomatch hOk
+            | true =>
+              rw [hev] at hOk; dsimp only at hOk ⊢
+              exact hFinish st1
+                (constsExactFromStore_recordLoadedConst hEx hRead0 hParse0 hC0 hUR0 rfl)
+                (fun x hx => by dsimp only [st1] at hx; rw [recordLoadedConst_adviceSet] at hx; exact hAdv x hx)
+                (recordLoadedConst_order _ _) hev
+
+/-- `W1 S9` Lemma 1: in a strict-owned self-contained collector run (`useAssumed = false`,
+`strictOwned = true`, `asmSet = .empty`), every enforced work item `.enter d true f ∈ todo`
+satisfies `addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d`. -/
+private theorem collectStoreFuel_strictOwned_todo_contained
+    {s : Store} {rt : WRoleTable} {ownedSet : AddrNatTrie} :
+    ∀ (fuel : Nat) {todo : List WorkItem} {visiting : AddrNatTrie} {st st' : LoadedEnv},
+      ConstsExactFromStore s st.consts →
+      AdviceSetSound s st.adviceSet →
+      collectStoreFuel s rt false true .empty ownedSet fuel todo visiting st = some st' →
+      ∀ d f, WorkItem.enter d true f ∈ todo →
+        addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d
+  | 0, _, _, _, _, _, _, h, _, _, _ => nomatch h
+  | _ + 1, [], _, _, _, _, _, _, _, _, hm => nomatch hm
+  | fuel + 1, item :: todo, visiting, st, st', hEx, hAdv, h, d, f, hm => by
+    unfold collectStoreFuel at h
+    cases item with
+    | exit addr isAssumed =>
+      dsimp only at h
+      rcases List.mem_cons.mp hm with hEq | hTail
+      · exact nomatch hEq
+      · cases hord : addrSetContains st.orderSet addr with
+        | true =>
+          rw [hord] at h; dsimp only at h
+          exact collectStoreFuel_strictOwned_todo_contained fuel hEx hAdv h d f hTail
+        | false =>
+          rw [hord] at h; dsimp only at h
+          cases isAssumed with
+          | true =>
+            dsimp only at h
+            let stNext : LoadedEnv := { st with orderSet := addrSetInsert st.orderSet addr, order := addr :: st.order, assumedSet := addrSetInsert st.assumedSet addr }
+            exact collectStoreFuel_strictOwned_todo_contained fuel (st := stNext) hEx hAdv h d f hTail
+          | false =>
+            dsimp only at h
+            let stNext : LoadedEnv := { st with orderSet := addrSetInsert st.orderSet addr, order := addr :: st.order }
+            exact collectStoreFuel_strictOwned_todo_contained fuel (st := stNext) hEx hAdv h d f hTail
+    | checkModel addr =>
+      dsimp only at h
+      rcases List.mem_cons.mp hm with hEq | hTail
+      · exact nomatch hEq
+      · cases hok : (loadModelAdviceStore s rt addr st .empty).ok with
+        | false => rw [hok] at h; exact nomatch h
+        | true =>
+          rw [hok] at h; dsimp only at h
+          obtain ⟨hEx', hAdv', _, _⟩ := loadModelAdviceStore_exact_and_adv hEx hAdv hok
+          exact collectStoreFuel_strictOwned_todo_contained fuel hEx' hAdv' h d f
+            (mem_listAppendWorkItem_s9.mpr (Or.inr hTail))
+    | enter addr enforceOwned fromAssumed =>
+      dsimp only at h
+      have hEmptyAsm : addrSetContains .empty addr = false := rfl
+      rw [hEmptyAsm] at h; dsimp only at h
+      have hBody :
+          (match addrSetContains st.orderSet addr || addrSetContains visiting addr with
+           | true => collectStoreFuel s rt false true .empty ownedSet fuel todo visiting st
+           | false =>
+             match (match constTrieLookup st.consts addr with
+               | some existing =>
+                 some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+               | none =>
+                 match s.readConst addr with
+                 | none => none
+                 | some cBytes =>
+                   match parseWConstantWithRefs cBytes with
+                   | none => none
+                   | some pc => some (pc, false)) with
+             | none => none
+             | some (pc, alreadyCached) =>
+               let step := collectOwnedNodeStore s rt false .empty ownedSet addr pc alreadyCached
+                 (true && addrSetContains ownedSet addr) st todo
+               match step.ok with
+               | false => none
+               | true => collectStoreFuel s rt false true .empty ownedSet fuel step.nextTodo (addrSetInsert visiting addr) step.st) =
+            some st' →
+          WorkItem.enter d true f ∈ todo →
+          addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d := by
+        intro hB hTail
+        cases hskip : addrSetContains st.orderSet addr || addrSetContains visiting addr with
+        | true =>
+          rw [hskip] at hB
+          exact collectStoreFuel_strictOwned_todo_contained fuel hEx hAdv hB d f hTail
+        | false =>
+          rw [hskip] at hB; dsimp only at hB
+          have hRun : ∀ (pc : ParsedWConst) (alreadyCached : Bool),
+              (∃ raw pc0, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc0 ∧
+                pc.c = pc0.c ∧ pc.usedRefs = pc0.usedRefs ∧ pc.refsExact = true) →
+              (let step := collectOwnedNodeStore s rt false .empty ownedSet addr pc alreadyCached
+                 (true && addrSetContains ownedSet addr) st todo
+               match step.ok with
+               | false => none
+               | true => collectStoreFuel s rt false true .empty ownedSet fuel step.nextTodo (addrSetInsert visiting addr) step.st) =
+                some st' →
+              addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d := by
+            intro pc alreadyCached hPc hR
+            dsimp only at hR
+            cases hstep : (collectOwnedNodeStore s rt false .empty ownedSet addr pc alreadyCached
+                (true && addrSetContains ownedSet addr) st todo).ok with
+            | false => rw [hstep] at hR; exact nomatch hR
+            | true =>
+              rw [hstep] at hR; dsimp only at hR
+              obtain ⟨hEx1, hAdv1, _, _, hSub, _⟩ := collectOwnedNodeStore_exact_and_todo hEx hAdv hPc hstep
+              exact collectStoreFuel_strictOwned_todo_contained fuel hEx1 hAdv1 hR d f (hSub _ hTail)
+          cases hlk : constTrieLookup st.consts addr with
+          | some existing =>
+            rw [hlk] at hB; dsimp only at hB
+            exact hRun _ true (hEx addr existing hlk) hB
+          | none =>
+            rw [hlk] at hB; dsimp only at hB
+            cases hrc : s.readConst addr with
+            | none => rw [hrc] at hB; exact nomatch hB
+            | some cBytes =>
+              rw [hrc] at hB; dsimp only at hB
+              cases hp : parseWConstantWithRefs cBytes with
+              | none => rw [hp] at hB; exact nomatch hB
+              | some pc =>
+                rw [hp] at hB; dsimp only at hB
+                exact hRun pc false ⟨cBytes, pc, hrc, hp, rfl, rfl, parseWConstantWithRefs_refsExact hp⟩ hB
+      have hOkAndTail :
+          (enforceOwned = true → addrSetContains ownedSet addr = true ∨ IsModelAdviceAddr s addr) ∧
+          (WorkItem.enter d true f ∈ todo → addrSetContains ownedSet d = true ∨ IsModelAdviceAddr s d) := by
+        cases enforceOwned with
+        | false =>
+          dsimp only at h
+          exact ⟨(fun hF => nomatch hF), hBody h⟩
+        | true =>
+          dsimp only at h
+          cases hok : addrSetContains ownedSet addr || addrSetContains st.adviceSet addr with
+          | false => rw [hok] at h; exact nomatch h
+          | true =>
+            rw [hok] at h; dsimp only at h
+            refine ⟨fun _ => ?_, hBody h⟩
+            rcases Bool.or_eq_true_iff.mp hok with hO | hA
+            · exact Or.inl hO
+            · exact Or.inr (hAdv addr hA)
+      rcases List.mem_cons.mp hm with hEq | hTail
+      · cases hEq; exact hOkAndTail.1 rfl
+      · exact hOkAndTail.2 hTail
+
+/-- `W1 S9` Lemma 2: in a strict-owned self-contained collector run (`useAssumed = false`,
+`strictOwned = true`, `asmSet = .empty`), every owned node `a ∈ st'.order` with
+`addrSetContains ownedSet a = true` satisfies `NodeRefsContained s ownedSet a`. -/
+private theorem collectStoreFuel_strictOwned_order_contained
+    {s : Store} {rt : WRoleTable} {ownedSet : AddrNatTrie} :
+    ∀ (fuel : Nat) {todo : List WorkItem} {visiting : AddrNatTrie} {st st' : LoadedEnv},
+      ConstsExactFromStore s st.consts →
+      AdviceSetSound s st.adviceSet →
+      (∀ a, ((∃ b, WorkItem.exit a b ∈ todo) ∨ a ∈ st.order) →
+        addrSetContains ownedSet a = true → NodeRefsContained s ownedSet a) →
+      collectStoreFuel s rt false true .empty ownedSet fuel todo visiting st = some st' →
+      ∀ a ∈ st'.order, addrSetContains ownedSet a = true → NodeRefsContained s ownedSet a
+  | 0, _, _, _, _, _, _, _, h, _, _, _ => nomatch h
+  | _ + 1, [], _, st, _, _, _, hInv, h, a, ha, hInO => by
+    unfold collectStoreFuel at h; cases h
+    exact hInv a (Or.inr (mem_listReverseDigestWords_s9.mp ha)) hInO
+  | fuel + 1, item :: todo, visiting, st, st', hEx, hAdv, hInv, h, a, ha, hInO => by
+    unfold collectStoreFuel at h
+    cases item with
+    | exit addr isAssumed =>
+      dsimp only at h
+      cases hord : addrSetContains st.orderSet addr with
+      | true =>
+        rw [hord] at h; dsimp only at h
+        refine collectStoreFuel_strictOwned_order_contained fuel hEx hAdv ?_ h a ha hInO
+        intro x hx hxO
+        rcases hx with ⟨b, hT⟩ | hO
+        · exact hInv x (Or.inl ⟨b, List.mem_cons_of_mem _ hT⟩) hxO
+        · exact hInv x (Or.inr hO) hxO
+      | false =>
+        rw [hord] at h; dsimp only at h
+        cases isAssumed with
+        | true =>
+          dsimp only at h
+          let stNext : LoadedEnv := { st with orderSet := addrSetInsert st.orderSet addr, order := addr :: st.order, assumedSet := addrSetInsert st.assumedSet addr }
+          refine collectStoreFuel_strictOwned_order_contained fuel (st := stNext) hEx hAdv ?_ h a ha hInO
+          intro x hx hxO
+          rcases hx with ⟨b, hT⟩ | hO
+          · exact hInv x (Or.inl ⟨b, List.mem_cons_of_mem _ hT⟩) hxO
+          · rcases List.mem_cons.mp hO with rfl | hOld
+            · exact hInv x (Or.inl ⟨true, List.mem_cons_self⟩) hxO
+            · exact hInv x (Or.inr hOld) hxO
+        | false =>
+          dsimp only at h
+          let stNext : LoadedEnv := { st with orderSet := addrSetInsert st.orderSet addr, order := addr :: st.order }
+          refine collectStoreFuel_strictOwned_order_contained fuel (st := stNext) hEx hAdv ?_ h a ha hInO
+          intro x hx hxO
+          rcases hx with ⟨b, hT⟩ | hO
+          · exact hInv x (Or.inl ⟨b, List.mem_cons_of_mem _ hT⟩) hxO
+          · rcases List.mem_cons.mp hO with rfl | hOld
+            · exact hInv x (Or.inl ⟨false, List.mem_cons_self⟩) hxO
+            · exact hInv x (Or.inr hOld) hxO
+    | checkModel addr =>
+      dsimp only at h
+      cases hok : (loadModelAdviceStore s rt addr st .empty).ok with
+      | false => rw [hok] at h; exact nomatch h
+      | true =>
+        rw [hok] at h; dsimp only at h
+        obtain ⟨hEx', hAdv', hOrd', hNoExit⟩ := loadModelAdviceStore_exact_and_adv hEx hAdv hok
+        refine collectStoreFuel_strictOwned_order_contained fuel hEx' hAdv' ?_ h a ha hInO
+        intro x hx hxO
+        rcases hx with ⟨b, hT⟩ | hO
+        · rcases mem_listAppendWorkItem_s9.mp hT with hNew | hOld
+          · exact False.elim (hNoExit x b hNew)
+          · exact hInv x (Or.inl ⟨b, List.mem_cons_of_mem _ hOld⟩) hxO
+        · rw [hOrd'] at hO
+          exact hInv x (Or.inr hO) hxO
+    | enter addr enforceOwned fromAssumed =>
+      dsimp only at h
+      have hEmptyAsm : addrSetContains .empty addr = false := rfl
+      rw [hEmptyAsm] at h; dsimp only at h
+      have hEnterBody :
+          (match addrSetContains st.orderSet addr || addrSetContains visiting addr with
+           | true => collectStoreFuel s rt false true .empty ownedSet fuel todo visiting st
+           | false =>
+             match (match constTrieLookup st.consts addr with
+               | some existing =>
+                 some (({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } : ParsedWConst), true)
+               | none =>
+                 match s.readConst addr with
+                 | none => none
+                 | some cBytes =>
+                   match parseWConstantWithRefs cBytes with
+                   | none => none
+                   | some pc => some (pc, false)) with
+             | none => none
+             | some (pc, alreadyCached) =>
+               let step := collectOwnedNodeStore s rt false .empty ownedSet addr pc alreadyCached
+                 (true && addrSetContains ownedSet addr) st todo
+               match step.ok with
+               | false => none
+               | true => collectStoreFuel s rt false true .empty ownedSet fuel step.nextTodo (addrSetInsert visiting addr) step.st) =
+            some st' →
+          NodeRefsContained s ownedSet a := by
+        intro hB
+        cases hskip : addrSetContains st.orderSet addr || addrSetContains visiting addr with
+        | true =>
+          rw [hskip] at hB
+          refine collectStoreFuel_strictOwned_order_contained fuel hEx hAdv ?_ hB a ha hInO
+          intro x hx hxO
+          rcases hx with ⟨b, hT⟩ | hO
+          · exact hInv x (Or.inl ⟨b, List.mem_cons_of_mem _ hT⟩) hxO
+          · exact hInv x (Or.inr hO) hxO
+        | false =>
+          rw [hskip] at hB; dsimp only at hB
+          have hRun : ∀ (pc : ParsedWConst) (alreadyCached : Bool),
+              (∃ raw pc0, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc0 ∧
+                pc.c = pc0.c ∧ pc.usedRefs = pc0.usedRefs ∧ pc.refsExact = true) →
+              (let step := collectOwnedNodeStore s rt false .empty ownedSet addr pc alreadyCached
+                 (true && addrSetContains ownedSet addr) st todo
+               match step.ok with
+               | false => none
+               | true => collectStoreFuel s rt false true .empty ownedSet fuel step.nextTodo (addrSetInsert visiting addr) step.st) =
+                some st' →
+              NodeRefsContained s ownedSet a := by
+            intro pc alreadyCached hPc hR
+            dsimp only at hR
+            cases hstep : (collectOwnedNodeStore s rt false .empty ownedSet addr pc alreadyCached
+                (true && addrSetContains ownedSet addr) st todo).ok with
+            | false => rw [hstep] at hR; exact nomatch hR
+            | true =>
+              rw [hstep] at hR; dsimp only at hR
+              obtain ⟨hEx1, hAdv1, hOrd1, ⟨cDeps, hcD, hOwnIn, hDepIn⟩, _, hExitSub⟩ :=
+                collectOwnedNodeStore_exact_and_todo hEx hAdv hPc hstep
+              obtain ⟨raw0, pc0, hRead0, hParse0, hC0, hUR0, _⟩ := hPc
+              have hTodoCont := collectStoreFuel_strictOwned_todo_contained fuel hEx1 hAdv1 hR
+              have hAddrNode : addrSetContains ownedSet addr = true → NodeRefsContained s ownedSet addr := by
+                intro hAddrO
+                have hCh : (true && addrSetContains ownedSet addr) = true := by simp [hAddrO]
+                refine ⟨raw0, pc0, cDeps, hRead0, hParse0, ?_, ?_, ?_⟩
+                · rw [← hC0, ← hUR0]; exact hcD
+                · intro d hd
+                  rw [← hC0] at hd
+                  have hm := hOwnIn d hd
+                  rw (occs := .pos [2]) [hCh] at hm
+                  exact hTodoCont d false hm
+                · intro d hd
+                  have hm := hDepIn d hd
+                  rw (occs := .pos [2]) [hCh] at hm
+                  exact hTodoCont d false hm
+              refine collectStoreFuel_strictOwned_order_contained fuel hEx1 hAdv1 ?_ hR a ha hInO
+              intro x hx hxO
+              rcases hx with ⟨b, hT⟩ | hO
+              · rcases hExitSub x b hT with ⟨rfl, _⟩ | hOld
+                · exact hAddrNode hxO
+                · exact hInv x (Or.inl ⟨b, List.mem_cons_of_mem _ hOld⟩) hxO
+              · rw [hOrd1] at hO
+                exact hInv x (Or.inr hO) hxO
+          cases hlk : constTrieLookup st.consts addr with
+          | some existing =>
+            rw [hlk] at hB; dsimp only at hB
+            exact hRun _ true (hEx addr existing hlk) hB
+          | none =>
+            rw [hlk] at hB; dsimp only at hB
+            cases hrc : s.readConst addr with
+            | none => rw [hrc] at hB; exact nomatch hB
+            | some cBytes =>
+              rw [hrc] at hB; dsimp only at hB
+              cases hp : parseWConstantWithRefs cBytes with
+              | none => rw [hp] at hB; exact nomatch hB
+              | some pc =>
+                rw [hp] at hB; dsimp only at hB
+                exact hRun pc false ⟨cBytes, pc, hrc, hp, rfl, rfl, parseWConstantWithRefs_refsExact hp⟩ hB
+      cases enforceOwned with
+      | false => dsimp only at h; exact hEnterBody h
+      | true =>
+        dsimp only at h
+        cases hok : addrSetContains ownedSet addr || addrSetContains st.adviceSet addr with
+        | false => rw [hok] at h; exact nomatch h
+        | true => rw [hok] at h; dsimp only at h; exact hEnterBody h
+
+/-- **`W1 S9` End-to-End Strict `CheckEnv` Containment Theorem:**
+Whenever `prepareCheckEnvStore` accepts a self-contained (`pAsm.hasAddr = false`) `CheckEnv`
+claim, every owned node `a ∈ st.order` with `addrSetContains origOwnedSet a = true` (where
+`origOwnedSet` is built directly from the claim's owned tree root) has ALL of its
+`constOwnerDeps` and ALL of its resolved `usedRefs.constRefs` contained in
+`origOwnedSet ∪ { d | IsModelAdviceAddr s d }`. -/
+theorem prepareCheckEnvStore_selfContained_strictOwned
+    {s : Store} {validator : Nat} {payload : ByteList}
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    (hp : prepareCheckEnvStore s validator payload =
+      some (.selfContained rt st seeds ds ev preOk)) :
+    let pCtx := parseClaimContext payload
+    let pRoot := parseAddrWords pCtx.rest
+    let rootRes := loadAssumptionTreeStore s pRoot.addr
+    let origOwnedSet := addrSetOfDigestWordsList .empty rootRes.leaves
+    ∀ a ∈ st.order, addrSetContains origOwnedSet a = true →
+      NodeRefsContained s origOwnedSet a := by
+  dsimp only
+  unfold prepareCheckEnvStore at hp
+  cases hv : isCheckValidator validator with
+  | false => rw [hv] at hp; exact nomatch hp
+  | true =>
+    rw [hv] at hp; dsimp only at hp
+    cases hcok : (parseClaimContext payload).ok with
+    | false => rw [hcok] at hp; exact nomatch hp
+    | true =>
+      rw [hcok] at hp; dsimp only at hp
+      cases hrok : (parseAddrWords (parseClaimContext payload).rest).ok with
+      | false => rw [hrok] at hp; exact nomatch hp
+      | true =>
+        rw [hrok] at hp; dsimp only at hp
+        cases haok : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).ok with
+        | false => rw [haok] at hp; exact nomatch hp
+        | true =>
+          rw [haok] at hp; dsimp only at hp
+          cases htr : checkTrailingEvalRootStore s validator
+              (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).rest with
+          | false => rw [htr] at hp; exact nomatch hp
+          | true =>
+            rw [htr] at hp; dsimp only at hp
+            cases hax : axiomsTreeOkStore s (parseClaimContext payload).hasAxioms
+                (parseClaimContext payload).axiomsAddr with
+            | false => rw [hax] at hp; exact nomatch hp
+            | true =>
+              rw [hax] at hp; dsimp only at hp
+              cases hrt : loadRoleTableStore s (parseClaimContext payload).bindingAddr with
+              | none => rw [hrt] at hp; exact nomatch hp
+              | some rt' =>
+                rw [hrt] at hp; dsimp only at hp
+                cases hrootOk : (loadAssumptionTreeStore s (parseAddrWords (parseClaimContext payload).rest).addr).ok with
+                | false => rw [hrootOk] at hp; exact nomatch hp
+                | true =>
+                  rw [hrootOk] at hp; dsimp only at hp
+                  cases hleaves : (loadAssumptionTreeStore s (parseAddrWords (parseClaimContext payload).rest).addr).leaves with
+                  | nil => rw [hleaves] at hp; exact nomatch hp
+                  | cons hd tl =>
+                    rw [hleaves] at hp; dsimp only at hp
+                    cases hinert : anyAddrIsInertRole rt' (digestWordsListToList (.cons hd tl)) with
+                    | true => rw [hinert] at hp; exact nomatch hp
+                    | false =>
+                      rw [hinert] at hp; dsimp only at hp
+                      cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
+                      | true =>
+                        rw [hHas] at hp; dsimp only at hp
+                        repeat any_goals split at hp
+                        all_goals cases hp
+                      | false =>
+                        rw [hHas] at hp; dsimp only at hp
+                        have hAsmEmpty : addrSetOfDigestWordsList .empty .nil = .empty := rfl
+                        have hstInitEq :
+                            { (default : LoadedEnv) with
+                              consts := (default : LoadedEnv).consts, blobs := (default : LoadedEnv).blobs,
+                              recsByMajor := (default : LoadedEnv).recsByMajor } = (default : LoadedEnv) := rfl
+                        rw [hAsmEmpty, hstInitEq] at hp
+                        cases hna0 : anyDigestInSet .empty (digestWordsListToList (.cons hd tl)) with
+                        | true => rw [hna0] at hp; exact nomatch hp
+                        | false =>
+                          rw [hna0] at hp; dsimp only at hp
+                          cases hcol : collectStoreFuel s rt' false true .empty
+                              (addrSetOfDigestWordsList .empty (.cons hd tl)) claimWalkFuel
+                              (mkWorkItems false (digestWordsListToList (.cons hd tl))) .empty default with
+                          | none => rw [hcol] at hp; exact nomatch hp
+                          | some st1 =>
+                            rw [hcol] at hp; dsimp only at hp
+                            cases hna : anyDigestInSet st1.assumedSet (digestWordsListToList (.cons hd tl)) with
+                            | true => rw [hna] at hp; exact nomatch hp
+                            | false =>
+                              rw [hna] at hp; dsimp only at hp
+                              cases hbd : buildDeclsFromLoaded rt' blake3PureWords st1 with
+                              | none => rw [hbd] at hp; exact nomatch hp
+                              | some bRes =>
+                                rw [hbd] at hp; cases hp
+                                exact collectStoreFuel_strictOwned_order_contained claimWalkFuel
+                                  (fun _ _ h => by cases h)
+                                  (fun _ h => by cases h)
+                                  (fun a ha _ => by
+                                    rcases ha with ⟨b, hT⟩ | hO
+                                    · exact False.elim (not_exit_mem_mkWorkItems_s9 false _ a b hT)
+                                    · exact nomatch hO)
+                                  hcol
+
+/-- **`W1 S9` Advice-Free Corollary:** when `s` carries no channel-7 advice
+(`∀ blk, s.readAdvice blk = none`), every owned node `a ∈ st.order` of an accepted
+self-contained `CheckEnv` claim has EVERY `constOwnerDeps` and EVERY resolved
+`usedRefs.constRefs` strictly inside `origOwnedSet`. -/
+theorem prepareCheckEnvStore_selfContained_noAdvice_strictOwned
+    {s : Store} {validator : Nat} {payload : ByteList}
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    (hp : prepareCheckEnvStore s validator payload =
+      some (.selfContained rt st seeds ds ev preOk))
+    (hNoAdv : ∀ blk, s.readAdvice blk = none) :
+    let origOwnedSet :=
+      addrSetOfDigestWordsList .empty
+        (loadAssumptionTreeStore s (parseAddrWords (parseClaimContext payload).rest).addr).leaves
+    ∀ a ∈ st.order, addrSetContains origOwnedSet a = true →
+      ∃ raw pc cDeps,
+        s.readConst a = some raw ∧
+        parseWConstantWithRefs raw = some pc ∧
+        resolveRefAddrsTree (buildIdxDigestTree pc.c.refs) pc.usedRefs.constRefs = some cDeps ∧
+        (∀ d ∈ constOwnerDeps pc.c.info, addrSetContains origOwnedSet d = true) ∧
+        (∀ d ∈ cDeps, addrSetContains origOwnedSet d = true) := by
+  dsimp only
+  intro a ha hInO
+  obtain ⟨raw, pc, cDeps, hrc, hparse, hcDeps, hOwn, hDep⟩ :=
+    prepareCheckEnvStore_selfContained_strictOwned hp a ha hInO
+  refine ⟨raw, pc, cDeps, hrc, hparse, hcDeps, fun d hd => ?_, fun d hd => ?_⟩
+  · rcases hOwn d hd with hO | ⟨blk, pl, hAdv, _⟩
+    · exact hO
+    · rw [hNoAdv blk] at hAdv; exact nomatch hAdv
+  · rcases hDep d hd with hO | ⟨blk, pl, hAdv, _⟩
+    · exact hO
+    · rw [hNoAdv blk] at hAdv; exact nomatch hAdv
+
+/-! ### 9.3 Axiom Audit Fences for Section 9 -/
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.ctorKeysOfRecMajor_sound' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ctorKeysOfRecMajor_sound
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.ctorKeysOfRecMajor_none_of_missing_major' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ctorKeysOfRecMajor_none_of_missing_major
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.collectStoreFuel_mkWorkItems_eq_of_owned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms collectStoreFuel_mkWorkItems_eq_of_owned
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.prepareCheckEnvStore_selfContained_strictOwned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms prepareCheckEnvStore_selfContained_strictOwned
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.prepareCheckEnvStore_selfContained_noAdvice_strictOwned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms prepareCheckEnvStore_selfContained_noAdvice_strictOwned
+
+end HardeningS1S9
+
 end IxCCAiur.IxVM.ConditionalSound
