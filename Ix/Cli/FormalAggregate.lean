@@ -1275,7 +1275,6 @@ Lean mode) CertiFRI's strict Lean outer verifier, key checker, and claim binding
 def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     (proofBytes outClaimBytes : ByteArray) (statement : String)
     (vctx? : Option VerifyContext := none) : IO UInt32 := do
-  FormalAiur.rejectVerifyEnvVars p
   match StarkShrinker.envelopeVersion proofBytes with
     | some 3 => pure ()
     | some 2 =>
@@ -1297,6 +1296,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       (expected 1..={StarkShrinker.maxAiurHops})")
   let some lowering := StarkShrinker.aiurEnvelopeLowering proofBytes
     | throw (IO.userError s!"shrunk STARK proof {label}: unknown or truncated IXSTARK6 v3 lowering tag")
+  FormalAiur.rejectVerifyEnvVars p
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
