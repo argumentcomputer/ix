@@ -5,6 +5,7 @@ public import IxCK.Kernel.Model.Inductives.RecStored
 public import IxCK.Kernel.Model.Inductives.DeclBlock
 public import IxCK.Kernel.Semantics.Inductives.LeanRecEqSound
 public import IxCK.Kernel.Verify.Inductives.GenRecRun
+public import IxCK.Kernel.Verify.Inductives.StoredRecsInv
 import IxCK.Kernel.Verify.Inductives.RecStage
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Inductives.SumRec
@@ -479,5 +480,36 @@ theorem recSwapStage {μ : CheckMode} {envC : Env md} {p : BlockShape md}
     exact hden ψ dd e hcb
   · intro T i hslot hnpC
     exact noProjEnv_of_swapPos hcs mpg.base2.wf (hnp T i hslot hnpC)
+
+/-- **The stored family's stage, off the check**: `recSwapStage` at the family `checkStoredRecs`
+returns, its positions read off `checkStoredRecs_inv` and, at a member major, `leanRecEq_built`. -/
+theorem recSwapStage_of_check {μ : CheckMode} {envC : Env md} {p : BlockShape md}
+    {rd : Ix.Kernel.ClassRead md} {block : List (ConstantInfo md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    {mpC : EnvModelM V μ envC}
+    (hst : BlockRecStagedT μ envC p out mpC)
+    (hchk : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) envC.find? p rd block out
+      = .ok out')
+    (hfreshR : ∀ x ∈ out, envC.find? x.1.name = none)
+    (hres : ∀ x ∈ out, Ix.Kernel.reservedRecName x.1.name = false)
+    (hfireG : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
+      out[j]? = some t →
+      ∀ rl ∈ Ix.Kernel.tgtStoredRules envC.find? (·.constsResolve envC) t.1 (p.majorIdxAt j)
+          (p.rulePrefixAt j) t.2.1 t.2.2, rl.fire ≠ .inert)
+    (hfireD : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
+      out'[j]? = some t →
+      ∀ rl ∈ Ix.Kernel.tgtStoredRules envC.find? (·.constsResolve envC) t.1 (p.majorIdxAt j)
+          (p.rulePrefixAt j) t.2.1 t.2.2, rl.fire ≠ .inert) :
+    BlockRecStagedAt μ envC
+      (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p 0 out' envC) mpC := by
+  obtain ⟨_, _, _, -, -, hlen, -, hall⟩ := Ix.Kernel.checkStoredRecs_inv hchk
+  refine recSwapStage hst hlen hfreshR hres hfireG hfireD (fun j t ht => ?_)
+  obtain ⟨_, x, -, hx, hacc, hn, hl, hM, -, -⟩ := hall j t ht
+  refine ⟨x, hx, hM, hn, hl, ?_⟩
+  unfold Ix.Kernel.StoredRecAccepted at hacc
+  obtain ⟨-, -, -, hcase⟩ := hacc
+  rcases hcase with ⟨-, hxt, -⟩ | ⟨_, _, hmj, -, -, hle⟩
+  · exact Or.inl hxt
+  · exact Or.inr ⟨by rw [hmj]; rfl, leanRecEq_built hle⟩
 
 end Ix.Kernel.Model

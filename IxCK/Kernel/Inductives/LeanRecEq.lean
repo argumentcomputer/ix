@@ -82,6 +82,17 @@ def wrapperPinArity : {md : Mode} → Key md → Option Nat
 /-- `w` is one of the wrapper constants (by name in Source mode, by pinned address otherwise). -/
 def isPinnedWrapper (w : Key md) : Bool := (wrapperPinArity w).isSome
 
+/-- Some constant of `e` is a wrapper constant, at any position and any arity. -/
+def hasPinnedWrapper : Expr md → Bool
+  | .const w _ => isPinnedWrapper w
+  | .fvar _ t => hasPinnedWrapper t
+  | .app f a => hasPinnedWrapper f || hasPinnedWrapper a
+  | .lam t b _ => hasPinnedWrapper t || hasPinnedWrapper b
+  | .forallE t b _ => hasPinnedWrapper t || hasPinnedWrapper b
+  | .letE t v b _ => hasPinnedWrapper t || hasPinnedWrapper v || hasPinnedWrapper b
+  | .proj _ _ e => hasPinnedWrapper e
+  | .bvar _ | .sort _ | .lit _ => false
+
 /-- `t` is a wrapper constant applied to exactly Lean's arity (`isAppOfArity`): Lean consumes
 it, whatever the constant's definition. -/
 def leanWrapperHead (t : Expr md) : Bool :=
