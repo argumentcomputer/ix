@@ -4052,6 +4052,29 @@ theorem keyCircuitHasForbiddenMemseg_false_of_constWit {c : KeyCircuit}
     exact checkLookupsConstNonMemsegFast_of_wit aw _ c.graph.nodes.size
       (fun j hj => hget j (by simpa using hj)) c.graph.lookups.toList hLksList
 
+/-- A checked read-only affine witness agrees with `computeAffines` on every node index. -/
+theorem computeAffines_join_of_affWit {c : KeyCircuit}
+    {aw : Radix16 (Option AdmissionSpec.Affine)} {nodesT : SegTree (Node Goldilocks)}
+    (hNodes : c.graph.nodes.toList = nodesT.flatten)
+    (hCap : nodesT.length ≤ 2 ^ STR_TRIE_DEPTH)
+    (hAffWit : AffWitOk aw 0 nodesT) :
+    ∀ j < c.graph.nodes.size,
+      (AdmissionSpec.computeAffines (Pinned.KeyCircuit.toAdmissionView c).nodes false)[j]?.join =
+        aw.getD j none := by
+  have hszN : nodesT.length = c.graph.nodes.size := by
+    rw [SegTree.length_eq_flatten_length, ← hNodes, Array.length_toList]
+  have hAffList : checkAffWitList aw 0 c.graph.nodes.toList = true := by
+    unfold AffWitOk at hAffWit
+    rw [checkAffWitTree_eq, ← hNodes] at hAffWit
+    exact hAffWit
+  obtain ⟨hget, _⟩ := affWit_matches_computeAffines_go aw c.graph.nodes.toList 0 .leaf
+    (by simpa [hszN] using hCap) (fun _ hj => by omega) (fun j _ => StructTrie.get_leaf j) hAffList
+  have hv : (Pinned.KeyCircuit.toAdmissionView c).nodes =
+      c.graph.nodes.map nodeToAdmissionView := rfl
+  intro j hj
+  rw [hv, computeAffinesKeyAux_spec false c.graph.nodes (by omega)]
+  simp [StructTrie.getD, Radix16.getD, hget j (by simpa using hj)]
+
 /-- Post-`computeAffines` body of `AdmissionSpec.circuitHasForbiddenMemseg`, allowing
 dynamic-channel circuits to skip `circuitMemsegWidth?` and supply `computeAffines` directly. -/
 def circuitHasForbiddenMemsegBody (c : AdmissionSpec.CircuitView)
