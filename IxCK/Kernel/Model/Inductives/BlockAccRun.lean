@@ -17,7 +17,7 @@ The producer side of (W) by accessibility: at a uniform block's
 install every member constructor's field telescope is accessible along
 the accessibility relation at the hole frame (`LfpDatum.accRel`), which
 `LfpDatum.fitAcc_holeOp` turns into the hole fit's accessibility (at
-every level, task #327), whence the operator's, (W) and monotonicity.
+every level), whence the operator's, (W) and monotonicity.
 
 This file holds the pieces between the derivation's accessibility
 (`memberCtorD_acc`, on the walked crest's reading) and the datum's

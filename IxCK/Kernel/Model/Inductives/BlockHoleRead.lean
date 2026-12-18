@@ -11,9 +11,9 @@ public section
 /-!
 # The walk's term and the concrete opening
 
-Charter item 2: the clause's fields are "the interpretation of [the]
-constructor types with holes at the block's members … ordinary open terms
-(members abstracted to fvars)".  `nestPos` walks exactly those terms: the
+The clause's fields are the interpretation of the constructor types
+with holes at the block's members, ordinary open terms (members
+abstracted to fvars).  `nestPos` walks exactly those terms: the
 stored constructor type, its parameters instantiated at the canonical
 variables `0 ..< nP`, its members' WHOLE applications `T_m.{lps} p⃗`
 replaced by the holes `nP ..< nP + k` (`nestCrest`), its fields opened

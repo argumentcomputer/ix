@@ -8,7 +8,7 @@ public section
 /-!
 # The block's lfp clause IN HOLE FORM, from the representation
 
-Charter item 2: every stored `I p⃗` is the least fixed point of its
+Every stored `I p⃗` is the least fixed point of its
 right-hand-side operator — the interpretation of its constructor types
 with holes at the block's members.  The clause the environment records
 (`Model/Annot/BlockLfp.lean`) says so through `LfpClause.holes`: the fit

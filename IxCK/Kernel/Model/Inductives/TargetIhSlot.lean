@@ -22,7 +22,7 @@ the rule's frame extended by the `ih` VALUES — the readings of the calls'
 * its type's reading is GRADED at every valuation of the frame, and
 * the call's value LIES in it.
 
-Both are the kernel's (`targetCallOk`, K1 + K3): the `ih` type was
+Both are the kernel's (`targetCallOk`): the `ih` type was
 inferred at the frame (`TargetCallRun.hihTy`: `InferClaim` grades its
 reading), the call's λ was inferred one slot deeper, the callee a variable
 of its stored type (`hcall`: the value lies in the inferred type), and the

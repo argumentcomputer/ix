@@ -6,7 +6,7 @@ public section
 /-!
 # The constructors' clause by the override law
 
-Charter item 2: every stored `I p⃗` is the least fixed point of the
+Every stored `I p⃗` is the least fixed point of the
 interpretation of its constructor types with holes at the block's
 members.  The members' formers are consed with the block operator at the
 HOLE chains (`blockTyG … (holeChains ψ)`).  This file proves the

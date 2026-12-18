@@ -72,7 +72,7 @@ def occConst (names : List (Key md)) : Expr md → Bool
   | .bvar _ | .fvar _ _ | .sort _ | .lit _ => false
 
 /-- Does a constant of `names` occur in `e`, free-variable annotations included? A `proj`
-node's structure name is not an occurrence. Upstream con-leche's `Expr.occDeep`. -/
+node's structure name is not an occurrence. -/
 def occDeep (names : List (Key md)) : Expr md → Bool
   | .const n _ => memKey names n
   | .fvar _ ty => occDeep names ty

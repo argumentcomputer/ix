@@ -322,8 +322,8 @@ theorem keyAcc_of_frameD {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env) {w
 /-! ## THE INDUCTION -/
 
 set_option maxHeartbeats 800000 in
-/-- **THE DERIVATION IS ACCESSIBLE** (charter items 2–4): every judgment of a positivity derivation reads
-accessibly in the holes, at every level (task #327), by induction on the
+/-- **THE DERIVATION IS ACCESSIBLE**: every judgment of a positivity derivation reads
+accessibly in the holes, at every level, by induction on the
 derivation (see the module docstring). -/
 theorem posD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelL V μ env)
     (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop} :

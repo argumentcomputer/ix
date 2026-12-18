@@ -23,7 +23,7 @@ the constructor's DERIVATION, `memberCtorD_acc`), which
 `LfpDatum.fitAcc_holeOp` turns into the hole fit's accessibility with
 one bound, of the level at a `Type`-valued block (`blockAccTuple_of_run`,
 `blockAcc_of_run`, the form the constructors' stage reads).  At every
-level (task #327).
+level.
 The container rules read coverage at the walk's carrier and the walk
 context's sort (`ContOk`).
 -/

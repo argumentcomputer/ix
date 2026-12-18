@@ -704,7 +704,7 @@ the check abstracted to `ih` openers (`targetRule`,
 `[rec ↦ rs]` is performed AT THE SPINE LEVEL, once per ih opener:
 `Rb = Rb''[ih_i ↦ ihFun_i]` with `Rb''` the RESIDUE — recursor-free by
 construction, which is why the residue may be typed at the
-CONSTRUCTORS' environment (G1).  `instsAV` below is that substitution,
+CONSTRUCTORS' environment.  `instsAV` below is that substitution,
 and `interp_instsAV` is the substitution lemma: reading the
 substituted body at a frame is reading the residue at the frame
 extended by the ih VALUES.  Nothing here has to descend through the
@@ -727,7 +727,7 @@ curried λ-tower over the field's telescope of the guarded call.
 `vs` — `vs[0]` the OUTERMOST of the replaced block, every `v` written
 at the frame BELOW the block (so `vs[t]` is lifted past the `t`
 binders still standing when its turn comes).  This is the ih
-substitution `[ih_i ↦ ihFun_i]` of the design. -/
+substitution `[ih_i ↦ ihFun_i]` above. -/
 
 def instsAV : Nat → List AnnotTerm → AnnotTerm → AnnotTerm
   | _, [], e => e
@@ -1025,7 +1025,7 @@ theorem lamTowerA_fold {m : Nat} (hm : m ≠ 0) {g : List V → (Nat → V) → 
 /-! ## The family: its ι equations, its leaf, and its facts -/
 
 /-- The family's ι equations: one per class `c < K` and constructor
-`j < nCt c`, in class-major order.  `IotaAll` of the design. -/
+`j < nCt c`, in class-major order.  `IotaAll` above. -/
 def iotaEqsAV (K : Nat) (nCt : Nat → Nat) (pdoms : Nat → List AnnotTerm)
     (fdoms es : Nat → Nat → List AnnotTerm) (mk : Nat → Nat → AnnotTerm)
     (ihs : Nat → Nat → List AnnotTerm) (Rb : Nat → Nat → AnnotTerm) : List AnnotTerm :=
@@ -1140,16 +1140,16 @@ theorem blockRecAV_iota {s K : Nat} {RecTy : Nat → AnnotTerm} {nCt : Nat → N
 /-! ## The guarded call's ih term: the curried λ-tower
 
 A rule's `ih` opener for a recursive/reflexive/nested field `f_i` is
-valued, in the design, at the CURRIED λ-tower over the field's
+valued at the CURRIED λ-tower over the field's
 TELESCOPE (the ih's domain is the telescope, not the predecessor set)
 of the guarded call `rec_{c'} x⃗ e⃗(a⃗) (f_i a⃗)` — the
 very spine the check abstracted.  At the chain frame that call's head
 is class `c'`'s component, so the tower is spellable here, and its
 FOLD along a fitting telescope spine is the call's value. -/
 
-/-! ## Two named obligations: one elimination level (D-d) and the residue (G1) -/
+/-! ## Two named obligations: one elimination level and the residue -/
 
-/-- **D-d, stated**: the family eliminates at ONE
+/-- **One elimination level**: the family eliminates at ONE
 level.  The leaf is a Σ'-chain at a single `s` and the candidate is a
 λ-tower at a single bit, so every class's binder data must carry the
 SAME zeroness — which is what a common elimination level gives (the
@@ -1167,7 +1167,7 @@ variable {s K : Nat} {RecTy : Nat → AnnotTerm} {nCt : Nat → Nat} {pdoms : Na
 
 /-- **The ι equations are graded** when every rule's binder data is
 graded along the telescope and both its sides are graded at every
-fitting spine — the Model tier's half (G1's `WellDenotedV` under
+fitting spine — the Model tier's half (the residue's `WellDenotedV` under
 `CtxOk`, and the leaf's own grading for the left-hand side). -/
 theorem hEq_iotaEqsAV_of
     (hwd : ∀ rs : List V, rs.length = K →

@@ -96,8 +96,8 @@ injections**, at a chosen per-member constructor pick. -/
   inj := fun _ _ _ _ => SetTheory.pt
 
 /-- **The tuple operator and the injections, over the record's own
-derived fields**: the hole operator of the record's fields with holes
-(charter item 2), and the tagged-union injections, the point at a
+derived fields**: the hole operator of the record's fields with holes,
+and the tagged-union injections, the point at a
 `Prop`-valued block. -/
 @[expose] noncomputable def BlockData.withPhi (d : BlockData md V) : BlockData md V :=
   { d with
@@ -112,7 +112,7 @@ derived fields**: the hole operator of the record's fields with holes
     (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)) : BlockData md V :=
   (blockDataPre V q ctorsAs pk uOf ppsOf).withPhi
 
-/-- **A member's former leaf on the HOLE chains** (charter item 2): the block operator at the constructors' fields with
+/-- **A member's former leaf on the HOLE chains**: the block operator at the constructors' fields with
 holes, the operator the datum's `Φ` IS (`BlockData.withPhi`).  It
 reads no field classification and no member: the formers are consed
 with it. -/
