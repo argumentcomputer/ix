@@ -460,14 +460,15 @@ judged by what the checker's walk derives from its certificate:
   alloc.shape`: the allocation certificate made for the producer's program
   does not fit the checker's), and `verifyProgram` refuses a claim carrying
   it, while the honest claim verifies.
-* **Accepted, less optimised**, where it is the same program: on
-  `Natural.onMessage` the walk without the pending entry refuses the rounds the
-  entry gains, so that producer only counts fewer rounds, which the checker
-  replays alike; P8 introduces 6 closure keys which post-P8 closure
-  optimisation collapses to zero heap allocations, so its zero-RC claim
-  verifies, and (with `--native`) its object as an executable gives the
-  manifest's values. So a producer gets nothing accepted that the checker does
-  not derive itself, and remains free to do less. -/
+* **Accepted, less optimised (non-adaptive) / recovered (adaptive)**, where it is
+  the same program: on `Natural.onMessage` the walk without the pending entry
+  refuses the rounds the entry gains, so the non-adaptive producer only counts
+  fewer rounds, which the checker replays alike; P8 introduces 6 closure keys
+  (`compileInputRetry` above), while `RcReplay.produceFir` / `CompileClaim.produce`
+  (`produceAnfAdaptive`) recovers 0 closure keys via `Anf.DictSpec`, so its
+  zero-RC claim verifies, and (with `--native`) its object as an executable gives
+  the manifest's values. So a producer gets nothing accepted that the checker
+  does not derive itself, and remains free to do less. -/
 def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) := do
   let m ← Family.read "fixtures/corpus/phase1-machines/corpus.json"
   let some f := m.fixtures.find? (·.name == "natural")
@@ -588,7 +589,7 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
         s!"{label}: its claim is not a verified zero-RC claim"
       let keys := front.anf.ctors.length -
         ((Anf.Pipeline.run front.mid front.lam).toOption.map (·.ctors.length)).getD front.anf.ctors.length
-      expect a (keys == 6) s!"{label}: {keys} closure keys, expected 6"
+      expect a (keys == 0) s!"{label}: {keys} closure keys, expected 0"
       match RcReplay.produceImmortal (dev r.name) inp front with
       | .error e => expect a false s!"{label}: {e.render}"
       | .ok (_, art) =>

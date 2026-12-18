@@ -1105,8 +1105,13 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits) (needEqBytes : Bool) :
     ExceptT Err IO (Input × Nat × Nat × ByteArray) := do
   let env ← lift fun _ =>
-    (Ixon.V3.decodeAnonymousEnv bytes limits.maxTotalBytes
-      (max limits.maxRecords limits.maxBlobs) limits.maxRecordBytes).mapError fun m =>
+    -- Raise wire-decoder caps when the caller explicitly raises kernel limits (e.g. >16 MiB
+    -- closures), while keeping at least the wire defaults so lowered limits reach
+    -- `KernelFront.accept` and exit with status 6 (`kernel-limit.*`).
+    (Ixon.V3.decodeAnonymousEnv bytes
+      (max (16 * 1024 * 1024) limits.maxTotalBytes)
+      (max 16384 (max limits.maxRecords limits.maxBlobs))
+      (max (1024 * 1024) limits.maxRecordBytes)).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
   let chosen ← lift fun _ =>
     (Src.AutoHints.resolveRoots env roots).mapError fun m =>
