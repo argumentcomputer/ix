@@ -232,14 +232,14 @@ class's index count, the family's elimination level. -/
 
 /-- **The run at one recursor**: its class, its generated (stored)
 constant and type run, its stored entry and its rules' run. -/
-theorem genRecRun_at
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRecRun_at {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {i : Nat} {rc : (RecShape md)} (hrc : p.recs[i]? = some rc) :
     ∃ c cvG rhss, R.rd.recCls[i]? = some c ∧ R.cvGs[i]? = some cvG ∧
-      Nonempty (ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) ∧
+      Nonempty (ClassRecTyRun ops (mkFEnv envC) R.g p.k rc c cvG) ∧
       out[i]? = some (cvG, R.Ms.getD c default, rhss) ∧
-      classRulesOk (fueledOps μ F) .plain (mkFEnv envC)
+      classRulesOk ops .plain (mkFEnv envC)
         (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)) R.g
         (classRecOf R.rd.recCls R.cvGs) cvG
         (Level.zeronessOf (structElimLevel p.elim p.large)) c (R.ctors.getD c []) = .ok rhss ∧
@@ -257,8 +257,8 @@ theorem genRecRun_at
   simp only [genCvRus, List.getElem?_map, hz, Option.map_some]
 
 /-- The large-elimination guard of the run, read at the plain block. -/
-theorem genRecRun_small
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRecRun_small {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hL : p.large = true) : Ix.Kernel.blockLargeElimAllowed p.toBlockShape false = true := by
   have h := R.helim
@@ -270,11 +270,11 @@ theorem genRecRun_small
 /-- **One recursor's generated type, its shape**: the record's rule
 prefix is the shared prefix's length, and the stored type (the generated
 one, `classConstOk`) is a telescope over the shared prefix. -/
-theorem genRecTy_shape
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+theorem genRecTy_shape {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {c : Nat} {rc : (RecShape md)} {cvG : (ConstantVal md)}
-    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) :
+    (T : ClassRecTyRun ops (mkFEnv envC) R.g p.k rc c cvG) :
     rc.rP = R.pre.length ∧ ∃ Y B, cvG.type = closeTelescope (R.pre ++ Y) 0 B := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
   have htype : cvG.type = T.gty := by

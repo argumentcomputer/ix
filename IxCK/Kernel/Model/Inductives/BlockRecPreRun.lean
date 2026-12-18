@@ -908,8 +908,8 @@ entries.**  Stage (b') opens the stored type at the rule prefix alone;
 its reading opens it at the full `mI + 1` binders.  The shorter opening
 is the longer one's prefix (`openPisAtFvars_prefix_getElem`), so the two
 carry the same annotations at every position below `rP`. -/
-theorem blockRulePdomsAV_reads (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRulePdomsAV_reads_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {o : (Expr md)}
     (hop : openPisAtFvars (p.toBlockShape.rulePrefixAt i) r.1.type 0 = some (fvs, o)) :
@@ -923,7 +923,7 @@ theorem blockRulePdomsAV_reads (hμ : μ.verifiedChecks = true) (mpC : EnvModelM
     have := (List.getElem?_eq_some_iff.mp hx).1
     omega
   have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
-  obtain ⟨fvsL, concl, hopL, -, -, -, -, hbind, -, -⟩ := recStage_tyPis hμ mpC h hr ψ
+  obtain ⟨fvsL, concl, hopL, -, -, -, -, hbind, -, -⟩ := recStage_tyPis_ops mpC h hr ψ
   have hpre := openPisAtFvars_prefix_getElem (by omega) hopL hop l hl
   obtain ⟨pd, hpd, -, hread⟩ := hbind l x (by rw [hpre]; exact hx)
   rw [hread]
@@ -931,6 +931,17 @@ theorem blockRulePdomsAV_reads (hμ : μ.verifiedChecks = true) (mpC : EnvModelM
   rw [blockRulePdomsAV, List.getD_eq_getElem?_getD, List.getElem?_map,
     List.getElem?_take, if_pos hl, hpd]
   rfl
+
+theorem blockRulePdomsAV_reads (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {o : (Expr md)}
+    (hop : openPisAtFvars (p.toBlockShape.rulePrefixAt i) r.1.type 0 = some (fvs, o)) :
+    ∀ (l : Nat) (x : (Expr md)), fvs[l]? = some x →
+      denoteMeta mpC.base2.acval envC ψ l (Expr.fvarTypeD x)
+        = some ((blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).getD l default) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRulePdomsAV_reads_ops (O := runOps F) mpC h hr ψ hop
 
 /-- **A `.pi` tower's PREFIX domains are graded along their own fitting
 spines** — `piTeleAV_graded` read back at the peel's entries. -/
@@ -967,8 +978,8 @@ theorem prefixDoms_graded_of_tower {rds : List (Nat × Nat × AnnotTerm)} {cc : 
   exact hres
 
 /-- **The rule prefix's domains are GRADED at the run.** -/
-theorem blockRulePdomsAV_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRulePdomsAV_graded_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
     ∀ l, l < p.toBlockShape.rulePrefixAt i → ∀ (ρ : Nat → V) (ys : List V),
@@ -977,16 +988,27 @@ theorem blockRulePdomsAV_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModel
         ((blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).getD l default) := by
   intro l hl ρ ys hys
   have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
-  obtain ⟨-, -, -, -, hmk, hlenRds, -, -, -, hwdTy⟩ := recStage_tyPis hμ mpC h hr ψ
+  obtain ⟨-, -, -, -, hmk, hlenRds, -, -, -, hwdTy⟩ := recStage_tyPis_ops mpC h hr ψ
   refine prefixDoms_graded_of_tower (cc := blockRecConclAV mpC.base2.acval envC
       p.toBlockShape rs ψ i) (by omega) (fun ρ' => by rw [← hmk]; exact hwdTy ρ') hl hys
+
+theorem blockRulePdomsAV_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
+    ∀ l, l < p.toBlockShape.rulePrefixAt i → ∀ (ρ : Nat → V) (ys : List V),
+      SpineFit ρ ((blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).take l) ys →
+      WellDenotedV V (consList ys ρ)
+        ((blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).getD l default) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRulePdomsAV_graded_ops (O := runOps F) mpC h hr ψ
 
 /-- **§28's boundedness premise, at the run**: the rule prefix's
 domains are bounded at their own depths, so `blockRecPdomsK`'s `K`
 lift is the identity.  `recStage_tyBounds` says it of the whole
 binder list; the prefix is its `take`. -/
-theorem blockRulePdomsAV_bounded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRulePdomsAV_bounded_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
     ∀ l, l < (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length →
@@ -994,10 +1016,10 @@ theorem blockRulePdomsAV_bounded (hμ : μ.verifiedChecks = true) (mpC : EnvMode
         (((blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).getD l default).erase) := by
   intro l hl
   have hlp : (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length
-      = p.toBlockShape.rulePrefixAt i := blockRulePdomsAV_length hμ mpC h hr ψ
+      = p.toBlockShape.rulePrefixAt i := blockRulePdomsAV_length_ops mpC h hr ψ
   have hle := blockRecHrPle (p := p) h (List.getElem?_eq_some_iff.mp hr).1
-  obtain ⟨-, -, -, -, -, hlenRds, -, -, -, -⟩ := recStage_tyPis hμ mpC h hr ψ
-  obtain ⟨hbnd, -⟩ := recStage_tyBounds hμ mpC h hr ψ
+  obtain ⟨-, -, -, -, -, hlenRds, -, -, -, -⟩ := recStage_tyPis_ops mpC h hr ψ
+  obtain ⟨hbnd, -⟩ := recStage_tyBounds_ops mpC h hr ψ
   have hlk : l < (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length := by omega
   obtain ⟨pd, hpd⟩ : ∃ pd, (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i)[l]?
       = some pd :=
@@ -1012,15 +1034,34 @@ theorem blockRulePdomsAV_bounded (hμ : μ.verifiedChecks = true) (mpC : EnvMode
   rw [heq]
   exact hq
 
+theorem blockRulePdomsAV_bounded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
+    ∀ l, l < (blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length →
+      Term.bvarsBelow l
+        (((blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i).getD l default).erase) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRulePdomsAV_bounded_ops (O := runOps F) mpC h hr ψ
+
 /-- **§20's guard is the base form, at the run** — `blockRecPdomsK_eq`
 with its premise discharged. -/
+theorem blockRecPdomsK_run_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR)
+    {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[i]? = some r) (ψ : LevelParam → Nat) (K : Nat) :
+    blockRecPdomsK K mpC.base2.acval envC p.toBlockShape rs ψ i
+      = blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i :=
+  blockRecPdomsK_eq (blockRulePdomsAV_bounded_ops mpC h hr ψ)
+
 theorem blockRecPdomsK_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) (K : Nat) :
     blockRecPdomsK K mpC.base2.acval envC p.toBlockShape rs ψ i
-      = blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i :=
-  blockRecPdomsK_eq (blockRulePdomsAV_bounded hμ mpC h hr ψ)
+      = blockRulePdomsAV mpC.base2.acval envC p.toBlockShape rs ψ i := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecPdomsK_run_ops (O := runOps F) mpC h hr ψ K
 
 end Run
 
