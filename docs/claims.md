@@ -204,6 +204,27 @@ environment is the one a Lean source meant is the subject of the compiler
 theorem and of the address comparison in section 3. The kernel theorems do not
 state it.
 
+**The host kernel and IxVM-C decide conversion by different strategies.**
+The host kernel ([`Core.lean`](../IxCK/Kernel/Core.lean) and its cached twin,
+which `ix check kernel`, the certified entry and the binder annotator run)
+follows Lean's `is_def_eq_core`: head normalisation leaves a projection of an
+unreduced structure stuck (Lean's `cheap_proj`), two projections at the same
+index compare their structures by lazy delta before either is normalised, and
+its three loop budgets are `2^62 - 1`, effectively unbounded as Lean's loops
+are. IxVM-C's cores ([`CoreFast.lean`](../IxCK/Kernel/Checker/CoreFast.lean),
+[`CoreFinal.lean`](../IxCK/Kernel/Checker/CoreFinal.lean)) normalise a
+projection's structure fully. Each is sound against the same rules, and no
+theorem relates their verdicts, so an input one accepts the other may decline
+on resources. The strategies differ in cost, not in the rules. Content
+addressing can also make the host decline what Lean accepts: two α-equivalent
+definitions share one address, so where Lean compares two constants by
+unfolding them, IxCK sees one constant and first compares its arguments, as
+Lean does for a constant against itself. Upstream's `proj_lazy_struct` is such
+a case: the argument comparison exhausts the knot's recursion budget
+(`checkFuel`), which Lean does not have, and the host declines it
+(`projection-lazy-struct-same-address` in the
+[entry cases](../Tests/Ix/Kernel/EntryCases.lean)).
+
 **IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
 ([compiled verifier semantics](../IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean)),
