@@ -23,6 +23,12 @@ set_option autoImplicit false
 
 namespace Ix.Kernel.X86
 
+local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
+local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
+local instance (priority := high) : BEq UInt64 := ⟨beqU64⟩
+local instance (priority := high) : BEq Nat := ⟨Nat.beq⟩
+local instance (priority := high) : BEq Bool := ⟨beqBool⟩
+
 /-- Magic header `"IXK1"` as little-endian `UInt32` (`0x314B5849`). -/
 def ixk1Magic : UInt32 := 0x314B5849
 
@@ -151,46 +157,68 @@ end WordReader
 
 /-- RFC-3629 UTF-8 byte validator (rejects overlongs, UTF-16 surrogates, `> U+10FFFF`, truncated sequences). -/
 @[inline] def isUtf8Cont (b : UInt8) : Bool :=
-  Nat.ble 0x80 b.toNat && Nat.ble b.toNat 0xBF
+  (b &&& (0xC0 : UInt8)) == (0x80 : UInt8)
+
+def utf8Step3 (bs : Array UInt8) (i n0 : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 =>
+    if k != 0 then utf8Step3 bs i n0 k
+    else if Nat.ble bs.size (i + 2) then 0
+    else
+      let b1 := (bs.getD (i + 1) 0) ||| (0 : UInt8)
+      let b2 := (bs.getD (i + 2) 0) ||| (0 : UInt8)
+      if !isUtf8Cont b2 then 0
+      else
+        let n1 := b1.toNat
+        if n0 == 0xE0 then
+          if Nat.ble 0xA0 n1 && Nat.ble n1 0xBF then 3 else 0
+        else if n0 == 0xED then
+          if Nat.ble 0x80 n1 && Nat.ble n1 0x9F then 3 else 0
+        else if isUtf8Cont b1 then 3 else 0
+
+def utf8Step4 (bs : Array UInt8) (i n0 : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 =>
+    if k != 0 then utf8Step4 bs i n0 k
+    else if Nat.ble bs.size (i + 3) then 0
+    else
+      let b1 := (bs.getD (i + 1) 0) ||| (0 : UInt8)
+      let b2 := (bs.getD (i + 2) 0) ||| (0 : UInt8)
+      let b3 := (bs.getD (i + 3) 0) ||| (0 : UInt8)
+      if !isUtf8Cont b2 then 0
+      else if !isUtf8Cont b3 then 0
+      else
+        let n1 := b1.toNat
+        if n0 == 0xF0 then
+          if Nat.ble 0x90 n1 && Nat.ble n1 0xBF then 4 else 0
+        else if n0 == 0xF4 then
+          if Nat.ble 0x80 n1 && Nat.ble n1 0x8F then 4 else 0
+        else if isUtf8Cont b1 then 4 else 0
+
+def utf8MultiStep (bs : Array UInt8) (i n0 : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 =>
+    if k != 0 then utf8MultiStep bs i n0 k
+    else if Nat.blt n0 0xC2 then 0
+    else if Nat.blt n0 0xE0 then
+      if Nat.ble bs.size (i + 1) then 0
+      else if isUtf8Cont ((bs.getD (i + 1) 0) ||| (0 : UInt8)) then 2 else 0
+    else if Nat.blt n0 0xF0 then utf8Step3 bs i n0 1
+    else if Nat.blt n0 0xF5 then utf8Step4 bs i n0 1
+    else 0
 
 def isValidUtf8Loop (bs : Array UInt8) : Nat → Nat → Bool
   | 0, i => Nat.ble bs.size i
   | fuel + 1, i =>
     if Nat.ble bs.size i then true
     else
-      let b0 := (bs.getD i 0) ||| (0 : UInt8)
-      let n0 := b0.toNat
+      let n0 := ((bs.getD i 0) ||| (0 : UInt8)).toNat
       if Nat.blt n0 0x80 then
         isValidUtf8Loop bs fuel (i + 1)
-      else if Nat.ble 0xC2 n0 && Nat.ble n0 0xDF then
-        if Nat.ble bs.size (i + 1) then false
-        else if isUtf8Cont ((bs.getD (i + 1) 0) ||| (0 : UInt8)) then
-          isValidUtf8Loop bs fuel (i + 2)
-        else false
-      else if Nat.ble 0xE0 n0 && Nat.ble n0 0xEF then
-        if Nat.ble bs.size (i + 2) then false
-        else
-          let b1 := (bs.getD (i + 1) 0) ||| (0 : UInt8)
-          let b2 := (bs.getD (i + 2) 0) ||| (0 : UInt8)
-          let n1 := b1.toNat
-          let ok1 :=
-            if n0 == 0xE0 then Nat.ble 0xA0 n1 && Nat.ble n1 0xBF
-            else if n0 == 0xED then Nat.ble 0x80 n1 && Nat.ble n1 0x9F
-            else isUtf8Cont b1
-          if ok1 && isUtf8Cont b2 then isValidUtf8Loop bs fuel (i + 3) else false
-      else if Nat.ble 0xF0 n0 && Nat.ble n0 0xF4 then
-        if Nat.ble bs.size (i + 3) then false
-        else
-          let b1 := (bs.getD (i + 1) 0) ||| (0 : UInt8)
-          let b2 := (bs.getD (i + 2) 0) ||| (0 : UInt8)
-          let b3 := (bs.getD (i + 3) 0) ||| (0 : UInt8)
-          let n1 := b1.toNat
-          let ok1 :=
-            if n0 == 0xF0 then Nat.ble 0x90 n1 && Nat.ble n1 0xBF
-            else if n0 == 0xF4 then Nat.ble 0x80 n1 && Nat.ble n1 0x8F
-            else isUtf8Cont b1
-          if ok1 && isUtf8Cont b2 && isUtf8Cont b3 then isValidUtf8Loop bs fuel (i + 4) else false
-      else false
+      else
+        let adv := utf8MultiStep bs i n0 1
+        if adv == 0 then false
+        else isValidUtf8Loop bs fuel (i + adv)
 
 @[inline] def isValidUtf8 (bs : Array UInt8) : Bool :=
   isValidUtf8Loop bs bs.size 0
@@ -233,6 +261,86 @@ def decodeEnvLevelsLoop (numLvls : UInt32) : Nat → WordReader → EnvX → Arr
                 env.mkLvlIMax (natArrU32 lmap a0) (natArrU32 lmap a1)
               else env.mkLvlParam a0
             decodeEnvLevelsLoop numLvls n r3 env' (lmap.push lid.toNat)
+
+def decodeEnvExprOneTail (emap : Array Nat) (tag : UInt8) :
+    Nat → WordReader → EnvX → Option (WordReader × EnvX × ExprId)
+  | 0, _, _ => none
+  | k + 1, r1, env =>
+    if k != 0 then decodeEnvExprOneTail emap tag k r1 env
+    else if tag == etagNatLit then
+      match r1.readBigNat with
+      | none => none
+      | some (val, r2) =>
+        let (env', eid) := env.mkNatLit val
+        some (r2, env', eid)
+    else if tag == etagStrLit then
+      match r1.readU32 with
+      | none => none
+      | some (slen, r2) =>
+        match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
+        | .err _ => none
+        | .ok r3 bs =>
+          if !isValidUtf8 bs then none
+          else
+            let (env', eid) := env.mkStrLit bs
+            some (r3, env', eid)
+    else if tag == etagProj then
+      match r1.readU32 with
+      | none => none
+      | some (scid, r2) =>
+        match r2.readU32 with
+        | none => none
+        | some (fidx, r3) =>
+          match r3.readU32 with
+          | none => none
+          | some (si, r4) =>
+            let (env', eid) := env.mkProj scid fidx (natArrU32 emap si)
+            some (r4, env', eid)
+    else none
+
+def decodeEnvExprOneHi (emap : Array Nat) (tag : UInt8) :
+    Nat → WordReader → EnvX → Option (WordReader × EnvX × ExprId)
+  | 0, _, _ => none
+  | k + 1, r1, env =>
+    if k != 0 then decodeEnvExprOneHi emap tag k r1 env
+    else if tag == etagLam then
+      match r1.readU32 with
+      | none => none
+      | some (ti, r2) =>
+        match r2.readU32 with
+        | none => none
+        | some (bi, r3) =>
+          match r3.readU16 with
+          | none => none
+          | some (pw, r4) =>
+            let (env', eid) := env.mkLam (natArrU32 emap ti) (natArrU32 emap bi) pw
+            some (r4, env', eid)
+    else if tag == etagForallE then
+      match r1.readU32 with
+      | none => none
+      | some (ti, r2) =>
+        match r2.readU32 with
+        | none => none
+        | some (bi, r3) =>
+          match r3.readU16 with
+          | none => none
+          | some (pw, r4) =>
+            let (env', eid) := env.mkForallE (natArrU32 emap ti) (natArrU32 emap bi) pw
+            some (r4, env', eid)
+    else if tag == etagLetE then
+      match r1.readU32 with
+      | none => none
+      | some (ti, r2) =>
+        match r2.readU32 with
+        | none => none
+        | some (vi, r3) =>
+          match r3.readU32 with
+          | none => none
+          | some (bi, r4) =>
+            let (env', eid) := env.mkLetE (natArrU32 emap ti) (natArrU32 emap vi)
+              (natArrU32 emap bi)
+            some (r4, env', eid)
+    else decodeEnvExprOneTail emap tag 1 r1 env
 
 def decodeEnvExprOne (lmap : Array Nat) (r : WordReader) (env : EnvX) (emap : Array Nat) :
     Option (WordReader × EnvX × ExprId) :=
@@ -282,73 +390,7 @@ def decodeEnvExprOne (lmap : Array Nat) (r : WordReader) (env : EnvX) (emap : Ar
         | some (ai, r3) =>
           let (env', eid) := env.mkApp (natArrU32 emap fi) (natArrU32 emap ai)
           some (r3, env', eid)
-    else if tag == etagLam then
-      match r1.readU32 with
-      | none => none
-      | some (ti, r2) =>
-        match r2.readU32 with
-        | none => none
-        | some (bi, r3) =>
-          match r3.readU16 with
-          | none => none
-          | some (pw, r4) =>
-            let (env', eid) := env.mkLam (natArrU32 emap ti) (natArrU32 emap bi) pw
-            some (r4, env', eid)
-    else if tag == etagForallE then
-      match r1.readU32 with
-      | none => none
-      | some (ti, r2) =>
-        match r2.readU32 with
-        | none => none
-        | some (bi, r3) =>
-          match r3.readU16 with
-          | none => none
-          | some (pw, r4) =>
-            let (env', eid) := env.mkForallE (natArrU32 emap ti) (natArrU32 emap bi) pw
-            some (r4, env', eid)
-    else if tag == etagLetE then
-      match r1.readU32 with
-      | none => none
-      | some (ti, r2) =>
-        match r2.readU32 with
-        | none => none
-        | some (vi, r3) =>
-          match r3.readU32 with
-          | none => none
-          | some (bi, r4) =>
-            let (env', eid) := env.mkLetE (natArrU32 emap ti) (natArrU32 emap vi)
-              (natArrU32 emap bi)
-            some (r4, env', eid)
-    else if tag == etagNatLit then
-      match r1.readBigNat with
-      | none => none
-      | some (val, r2) =>
-        let (env', eid) := env.mkNatLit val
-        some (r2, env', eid)
-    else if tag == etagStrLit then
-      match r1.readU32 with
-      | none => none
-      | some (slen, r2) =>
-        match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
-        | .err _ => none
-        | .ok r3 bs =>
-          if !isValidUtf8 bs then none
-          else
-            let (env', eid) := env.mkStrLit bs
-            some (r3, env', eid)
-    else if tag == etagProj then
-      match r1.readU32 with
-      | none => none
-      | some (scid, r2) =>
-        match r2.readU32 with
-        | none => none
-        | some (fidx, r3) =>
-          match r3.readU32 with
-          | none => none
-          | some (si, r4) =>
-            let (env', eid) := env.mkProj scid fidx (natArrU32 emap si)
-            some (r4, env', eid)
-    else none
+    else decodeEnvExprOneHi emap tag 1 r1 env
 
 def decodeEnvExprsLoop (lmap : Array Nat) :
     Nat → WordReader → EnvX → Array Nat → Option (WordReader × EnvX × Array Nat)
@@ -551,6 +593,74 @@ def decodeLocalLevelsLoop (numLvls : UInt32) : Nat → WordReader → DualArena 
               else d.mkLvlParam (a0 ||| (0 : UInt32))
             decodeLocalLevelsLoop numLvls n r3 d' (lmap.push lid.toNat)
 
+def decodeLocalExprOneTail (emap : Array Nat) (tag : UInt8) :
+    Nat → WordReader → DualArena → LocalExprRes
+  | 0, r1, d => .err r1 d
+  | k + 1, r1, d =>
+    if k != 0 then decodeLocalExprOneTail emap tag k r1 d
+    else if tag == etagNatLit then
+      match r1.readBigNat with
+      | none => .err r1 d
+      | some (val, r2) =>
+        let p := d.mkNatLit val
+        .ok r2 p.1 (p.2 ||| (0 : UInt32))
+    else if tag == etagStrLit then
+      match r1.readU32 with
+      | none => .err r1 d
+      | some (slen, r2) =>
+        match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
+        | .err r3 => .err r3 d
+        | .ok r3 bs =>
+          if !isValidUtf8 bs then .err r3 d
+          else
+            let p := d.mkStrLit bs
+            .ok r3 p.1 (p.2 ||| (0 : UInt32))
+    else if tag == etagProj then
+      match r1.readU32 with
+      | none => .err r1 d
+      | some (scid, r2) =>
+        match r2.readU32 with
+        | none => .err r2 d
+        | some (fidx, r3) =>
+          match r3.readU32 with
+          | none => .err r3 d
+          | some (si, r4) =>
+            let p := d.mkProj scid fidx (natArrU32 emap si)
+            .ok r4 p.1 (p.2 ||| (0 : UInt32))
+    else .err r1 d
+
+def decodeLocalExprOneHi (emap : Array Nat) (tag : UInt8) :
+    Nat → WordReader → DualArena → LocalExprRes
+  | 0, r1, d => .err r1 d
+  | k + 1, r1, d =>
+    if k != 0 then decodeLocalExprOneHi emap tag k r1 d
+    else if isBinderTag tag then
+      match r1.readU32 with
+      | none => .err r1 d
+      | some (ti, r2) =>
+        match r2.readU32 with
+        | none => .err r2 d
+        | some (bi, r3) =>
+          match r3.readU16 with
+          | none => .err r3 d
+          | some (_, r4) =>
+            let p := d.mkBinder tag (natArrU32 emap ti) (natArrU32 emap bi)
+            .ok r4 p.1 (p.2 ||| (0 : UInt32))
+    else if tag == etagLetE then
+      match r1.readU32 with
+      | none => .err r1 d
+      | some (ti, r2) =>
+        match r2.readU32 with
+        | none => .err r2 d
+        | some (vi, r3) =>
+          match r3.readU32 with
+          | none => .err r3 d
+          | some (bi, r4) =>
+            let p := d.mkLetE (natArrU32 emap ti) (natArrU32 emap vi)
+              (natArrU32 emap bi)
+            .ok r4 p.1 (p.2 ||| (0 : UInt32))
+    else decodeLocalExprOneTail emap tag 1 r1 d
+
 def decodeLocalExprOne (lmap : Array Nat) (r : WordReader) (d : DualArena) (emap : Array Nat) :
     LocalExprRes :=
   match r.readU8 with
@@ -599,73 +709,7 @@ def decodeLocalExprOne (lmap : Array Nat) (r : WordReader) (d : DualArena) (emap
         | some (ai, r3) =>
           let (d', eid) := d.mkApp (natArrU32 emap fi) (natArrU32 emap ai)
           .ok r3 d' (eid ||| (0 : UInt32))
-    else if tag == etagLam then
-      match r1.readU32 with
-      | none => .err r1 d
-      | some (ti, r2) =>
-        match r2.readU32 with
-        | none => .err r2 d
-        | some (bi, r3) =>
-          match r3.readU16 with
-          | none => .err r3 d
-          | some (pw, r4) =>
-            let (d', eid) := d.mkLam (natArrU32 emap ti) (natArrU32 emap bi) pw
-            .ok r4 d' (eid ||| (0 : UInt32))
-    else if tag == etagForallE then
-      match r1.readU32 with
-      | none => .err r1 d
-      | some (ti, r2) =>
-        match r2.readU32 with
-        | none => .err r2 d
-        | some (bi, r3) =>
-          match r3.readU16 with
-          | none => .err r3 d
-          | some (pw, r4) =>
-            let (d', eid) := d.mkForallE (natArrU32 emap ti) (natArrU32 emap bi) pw
-            .ok r4 d' (eid ||| (0 : UInt32))
-    else if tag == etagLetE then
-      match r1.readU32 with
-      | none => .err r1 d
-      | some (ti, r2) =>
-        match r2.readU32 with
-        | none => .err r2 d
-        | some (vi, r3) =>
-          match r3.readU32 with
-          | none => .err r3 d
-          | some (bi, r4) =>
-            let (d', eid) := d.mkLetE (natArrU32 emap ti) (natArrU32 emap vi)
-              (natArrU32 emap bi)
-            .ok r4 d' (eid ||| (0 : UInt32))
-    else if tag == etagNatLit then
-      match r1.readBigNat with
-      | none => .err r1 d
-      | some (val, r2) =>
-        let (d', eid) := d.mkNatLit val
-        .ok r2 d' (eid ||| (0 : UInt32))
-    else if tag == etagStrLit then
-      match r1.readU32 with
-      | none => .err r1 d
-      | some (slen, r2) =>
-        match WordReader.readBytesLoop slen.toNat r2 (emptyU8 slen.toNat) with
-        | .err r3 => .err r3 d
-        | .ok r3 bs =>
-          if !isValidUtf8 bs then .err r3 d
-          else
-            let (d', eid) := d.mkStrLit bs
-            .ok r3 d' (eid ||| (0 : UInt32))
-    else if tag == etagProj then
-      match r1.readU32 with
-      | none => .err r1 d
-      | some (scid, r2) =>
-        match r2.readU32 with
-        | none => .err r2 d
-        | some (fidx, r3) =>
-          match r3.readU32 with
-          | none => .err r3 d
-          | some (si, r4) =>
-            let (d', eid) := d.mkProj scid fidx (natArrU32 emap si)
-            .ok r4 d' (eid ||| (0 : UInt32))
-    else .err r1 d
+    else decodeLocalExprOneHi emap tag 1 r1 d
 
 def decodeLocalExprsLoop (lmap : Array Nat) :
     Nat → WordReader → DualArena → Array Nat → LocalLoopRes

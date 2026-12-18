@@ -22,6 +22,23 @@ set_option autoImplicit false
 
 namespace Ix.Kernel.X86
 
+/-- Primitive `Nat.beq`-backed equality helpers (avoids `instBEqOfDecidableEq` / `BitVec.decEq`
+typeclass chains during ANF inlining while lowering to identical 1-instruction x86-64 `cmp`). -/
+@[inline] def beqU8 (a b : UInt8) : Bool := Nat.beq a.toNat b.toNat
+@[inline] def beqU32 (a b : UInt32) : Bool := Nat.beq a.toNat b.toNat
+@[inline] def beqU64 (a b : UInt64) : Bool := Nat.beq a.toNat b.toNat
+@[inline] def beqBool (a b : Bool) : Bool :=
+  match a, b with
+  | true, true => true
+  | false, false => true
+  | _, _ => false
+
+local instance (priority := high) : BEq UInt8 := ⟨beqU8⟩
+local instance (priority := high) : BEq UInt32 := ⟨beqU32⟩
+local instance (priority := high) : BEq UInt64 := ⟨beqU64⟩
+local instance (priority := high) : BEq Nat := ⟨Nat.beq⟩
+local instance (priority := high) : BEq Bool := ⟨beqBool⟩
+
 /-- Sentinel key/value marking an empty `UInt32` slot or cache miss (`2^32 - 1`). -/
 def notFound32 : UInt32 := 0xFFFFFFFF
 

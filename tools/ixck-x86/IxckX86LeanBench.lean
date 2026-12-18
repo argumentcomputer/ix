@@ -109,7 +109,7 @@ private def dumpConstInfo (env : EnvX) (cid : ConstId) : String :=
 
 private def whnfCoreOpt (fuel : Nat) (env : EnvX) (useCache : Bool) (st : CheckState) (depth : Nat)
     (e : ExprId) : CheckState × Option ExprId :=
-  let (st1, r) := whnfCore fuel env useCache st depth e
+  let (st1, r) := whnfCore fuel env false useCache st depth e
   (st1, if r != notFound32 then some r else none)
 
 private def unfoldDeltaOneOpt (env : EnvX) (fuel : Nat) (st : CheckState) (e : ExprId) :
