@@ -256,8 +256,9 @@ private def checkEnvStore : Frames :=
 #guard acceptsCheckEnv checkEnvStore emptyRoleAddr treeRoot
 
 -- Owned tree containing `aliasIdentity` without its dependency `identity`, with no assumption
--- tree. The dependency need not be owned: it is loaded from the store and kernel-checked, so the
--- claim is accepted when the dependency's record is supplied and rejected when it is not.
+-- tree. `W1 S9` enforces strict owned-set containment unconditionally for `CheckEnv`: an unowned
+-- dependency MUST be rejected even when its record is supplied in the store (it is accepted only
+-- when listed in the owned tree or in an explicit assumption tree).
 private def badEnvTreeBody : ByteList := .cons 0 sealedAliasId.1
 private def badEnvTreeBytes : ByteList := .cons 226 badEnvTreeBody
 private def badEnvTreeRoot : ByteList := realBlake3 (.cons 0 sealedAliasId.1)
@@ -270,7 +271,7 @@ private def missingDepStore : Frames :=
     trees := [(badEnvTreeRoot, badEnvTreeBytes)]
     consts := [sealedAliasId] }
 
-#guard acceptsCheckEnv unownedDepStore emptyRoleAddr badEnvTreeRoot
+#guard !acceptsCheckEnv unownedDepStore emptyRoleAddr badEnvTreeRoot
 #guard !acceptsCheckEnv missingDepStore emptyRoleAddr badEnvTreeRoot
 
 -- 12. `Eval` (`IxCCAiur.IxVM.verify`) positive (δ/β normal-form reduction `aliasIdentity ↦ identity`)
@@ -2425,21 +2426,49 @@ private def c1FalseS : Ixon.Constant :=
   let ciRec1SelfRef : Ix.Kernel.ConstantInfo .anon :=
     .recInfo ⟨rKey1, [0], .sort .zero⟩ 5 5 [selfRefR, goodB]
   -- Wire-level `convertModelRecBlock` check on forged self-ref vs canonical mutual `WRec`
+  -- (with loaded major `.iPrj` and `.muts` block per `W1 S1` strict major resolution).
   let recBlkAddr := mkTestAddr 810
   let ctorRAddr := mkTestAddr 811
+  let majBlkAddr := mkTestAddr 812
+  let majIPrj0Addr := mkTestAddr 813
+  let majIPrj1Addr := mkTestAddr 814
   let wrapWLams : Nat → WExpr → WExpr :=
     let rec goW : Nat → WExpr → WExpr
       | 0, b => b
       | n + 1, b => .lam (.sort 0) (goW n b)
     goW
+  let wrapWAlls : Nat → WExpr → WExpr :=
+    let rec goAll : Nat → WExpr → WExpr
+      | 0, b => b
+      | n + 1, b => .all (.sort 0) (goAll n b)
+    goAll
   let mkAppW : WExpr → List WExpr → WExpr :=
     let rec goA : WExpr → List WExpr → WExpr
       | f, [] => f
       | f, a :: rest => goA (.app f a) rest
     goA
+  let mkMajorWInd (c0 c1 : Nat) : WInd :=
+    { isUnsafe := false,
+      lvls := 0, params := 0, indices := 0, typ := .sort 0,
+      ctors := [
+        { isUnsafe := false, lvls := 0, cidx := c0, params := 0, fields := 0,
+          listedModes := false, fieldModes := .nil, typ := .sort 0 },
+        { isUnsafe := false, lvls := 0, cidx := c1, params := 0, fields := 0,
+          listedModes := false, fieldModes := .nil, typ := .sort 0 } ] }
+  let majBlkConst : WConstant :=
+    { info := .muts [.indc (mkMajorWInd 0 1), .indc (mkMajorWInd 0 1)],
+      sharing := [], refs := [], univs := [.zero], binders := [] }
+  let majIPrj0Const : WConstant :=
+    { info := .iPrj 0 majBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+  let majIPrj1Const : WConstant :=
+    { info := .iPrj 1 majBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+  let stMajBase : LoadedEnv :=
+    recordLoadedConst { addr := majIPrj1Addr, c := majIPrj1Const, hintTag := 0 } <|
+    recordLoadedConst { addr := majIPrj0Addr, c := majIPrj0Const, hintTag := 0 } <|
+    recordLoadedConst { addr := majBlkAddr, c := majBlkConst, hintTag := 0 } default
   let wRecSelfRef : WRec :=
     { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0, motives := 2, minors := 4,
-      typ := .sort 0,
+      typ := wrapWAlls 6 (.all (.ref 1 .nil) (.sort 0)),
       rules := [
         { fields := 0,
           rhs := wrapWLams 6 (mkAppW (.recur 0 (.cons 0 .nil))
@@ -2451,7 +2480,7 @@ private def c1FalseS : Ixon.Constant :=
                 { fields := 0, rhs := wrapWLams 6 (.var 2) }] }
   let wRecGood2 : WRec :=
     { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0, motives := 2, minors := 4,
-      typ := .sort 0,
+      typ := wrapWAlls 6 (.all (.ref 2 .nil) (.sort 0)),
       rules := [
         { fields := 1,
           rhs := wrapWLams 7 (mkAppW (.var 2)
@@ -2459,11 +2488,12 @@ private def c1FalseS : Ixon.Constant :=
               [.var 6, .var 5, .var 4, .var 3, .var 2, .var 1, .var 0]]) },
         { fields := 0, rhs := wrapWLams 6 (.var 0) } ] }
   let mkRecConst (r1 r2 : WRec) : WConstant :=
-    { info := .muts [.recr r1, .recr r2], sharing := [], refs := [ctorRAddr], univs := [.var 0], binders := [] }
+    { info := .muts [.recr r1, .recr r2], sharing := [],
+      refs := [ctorRAddr, majIPrj0Addr, majIPrj1Addr], univs := [.var 0], binders := [] }
   let stSelfRef : LoadedEnv :=
-    recordLoadedConst { addr := recBlkAddr, c := mkRecConst wRecSelfRef wRecGood2, hintTag := 0 } default
+    recordLoadedConst { addr := recBlkAddr, c := mkRecConst wRecSelfRef wRecGood2, hintTag := 0 } stMajBase
   let stGood : LoadedEnv :=
-    recordLoadedConst { addr := recBlkAddr, c := mkRecConst wRecGood1 wRecGood2, hintTag := 0 } default
+    recordLoadedConst { addr := recBlkAddr, c := mkRecConst wRecGood1 wRecGood2, hintTag := 0 } stMajBase
   modeledRuleCanonicalSlot? recKeys rlvls 5 3 goodR == some 0 &&
   modeledRuleCanonicalSlot? recKeys rlvls 5 3 goodB == some 1 &&
   modeledRuleCanonicalSlot? recKeys rlvls 5 3 goodO == some 2 &&
@@ -2475,8 +2505,8 @@ private def c1FalseS : Ixon.Constant :=
   (modeledRulesCanonicalLoop recKeys rlvls 5 3 [] [goodR, goodR]).isNone &&
   modeledRecInfosCanonicalLoop recKeys 0 2 none [] [ciRec1Good, ciRec2Good] &&
   !modeledRecInfosCanonicalLoop recKeys 0 2 none [] [ciRec1SelfRef, ciRec2Good] &&
-  (convertModelRecBlock default realBlake3Words stSelfRef recBlkAddr 0 [cKeyR, cKeyB]).isNone &&
-  (convertModelRecBlock default realBlake3Words stGood recBlkAddr 0 [cKeyR, cKeyB]).isSome
+  (convertModelRecBlock default realBlake3Words stSelfRef recBlkAddr 0).isNone &&
+  (convertModelRecBlock default realBlake3Words stGood recBlkAddr 0).isSome
 
 -- 35b: Large elimination on polymorphic possibly-`Prop` sorts (`indBlockLargeElimOk` +
 -- `runCertifiedKernelTrie`):
@@ -2719,5 +2749,112 @@ private def c1FalseS : Ixon.Constant :=
   cFalse.length == 2 && allPublic cFalse &&
   cSep.length == 1 && allPublic cSep &&
   eqRunSteps stNonInd && eqRunSteps stFalse
+
+-- Suite 36 (`W1 S1` & `W1 S9` hardening negative & positive controls):
+-- 36a (`W1 S1`): `ctorKeysOfRecMajor` and `convertModelRecBlock` reject all 4 missing/malformed
+-- major-inductive cases (no `fallbackCtors`) and match `plainCtorKeysOfRecMajor` on loaded majors.
+#guard
+  let majBlkAddr := mkTestAddr 840
+  let majIPrjAddr := mkTestAddr 841
+  let recBlkAddr := mkTestAddr 842
+  let recNoMaj : WRec :=
+    { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0, motives := 1, minors := 1,
+      typ := .sort 0,
+      rules := [{ fields := 0, rhs := .lam (.sort 0) (.lam (.sort 0) (.var 0)) }] }
+  let recWithMaj : WRec :=
+    { recNoMaj with
+      typ := .all (.sort 0) (.all (.sort 0) (.all (.ref 0 .nil) (.sort 0))) }
+  let recConstNoMaj : WConstant :=
+    { info := .recr recNoMaj, sharing := [], refs := [], univs := [.var 0], binders := [] }
+  let recConstWithMaj : WConstant :=
+    { info := .recr recWithMaj, sharing := [], refs := [majIPrjAddr], univs := [.var 0], binders := [] }
+  let majInd : WInd :=
+    { isUnsafe := false,
+      lvls := 0, params := 0, indices := 0, typ := .sort 0,
+      ctors := [{ isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 0,
+                  listedModes := false, fieldModes := .nil, typ := .sort 0 }] }
+  let majBlkC : WConstant :=
+    { info := .muts [.indc majInd], sharing := [], refs := [], univs := [.zero], binders := [] }
+  let majIPrjC : WConstant :=
+    { info := .iPrj 0 majBlkAddr, sharing := [], refs := [], univs := [], binders := [] }
+  let nonIPrjC : WConstant :=
+    { info := .axio { isUnsafe := false, lvls := 0, typ := .sort 0 },
+      sharing := [], refs := [], univs := [.zero], binders := [] }
+  let stEmpty : LoadedEnv :=
+    recordLoadedConst { addr := recBlkAddr, c := recConstWithMaj, hintTag := 0 } default
+  let stNonIPrj : LoadedEnv :=
+    recordLoadedConst { addr := majIPrjAddr, c := nonIPrjC, hintTag := 0 } stEmpty
+  let stNoBlk : LoadedEnv :=
+    recordLoadedConst { addr := majIPrjAddr, c := majIPrjC, hintTag := 0 } stEmpty
+  let stGood : LoadedEnv :=
+    recordLoadedConst { addr := majBlkAddr, c := majBlkC, hintTag := 0 } stNoBlk
+  let stMajOnly : LoadedEnv :=
+    recordLoadedConst { addr := majBlkAddr, c := majBlkC, hintTag := 0 } <|
+    recordLoadedConst { addr := majIPrjAddr, c := majIPrjC, hintTag := 0 } default
+  let stNoMaj : LoadedEnv :=
+    recordLoadedConst { addr := recBlkAddr, c := recConstNoMaj, hintTag := 0 } stMajOnly
+  -- All 4 failure modes reject (`none`):
+  (ctorKeysOfRecMajor default realBlake3Words stGood recConstNoMaj recNoMaj).isNone &&
+  (ctorKeysOfRecMajor default realBlake3Words stEmpty recConstWithMaj recWithMaj).isNone &&
+  (ctorKeysOfRecMajor default realBlake3Words stNonIPrj recConstWithMaj recWithMaj).isNone &&
+  (ctorKeysOfRecMajor default realBlake3Words stNoBlk recConstWithMaj recWithMaj).isNone &&
+  -- `convertModelRecBlock` rejects when major is absent or non-iPrj:
+  (convertModelRecBlock default realBlake3Words stNoMaj recBlkAddr 0).isNone &&
+  (convertModelRecBlock default realBlake3Words stEmpty recBlkAddr 0).isNone &&
+  (convertModelRecBlock default realBlake3Words stNonIPrj recBlkAddr 0).isNone &&
+  (convertModelRecBlock default realBlake3Words stNoBlk recBlkAddr 0).isNone &&
+  -- Positive control: loaded `.iPrj` + `.muts` resolves exact ctor key and agrees with `plainCtorKeysOfRecMajor`:
+  (ctorKeysOfRecMajor default realBlake3Words stGood recConstWithMaj recWithMaj ==
+    some [keyOfAddr default (mutCtorProjAddr realBlake3Words majBlkAddr 0 0)]) &&
+  (ctorKeysOfRecMajor default realBlake3Words stGood recConstWithMaj recWithMaj ==
+    plainCtorKeysOfRecMajor default realBlake3Words stGood.consts recConstWithMaj recWithMaj) &&
+  (convertModelRecBlock default realBlake3Words stGood recBlkAddr 0).isSome
+
+-- 36b (`W1 S9`): Strict `CheckEnv` self-contained containment rejects transitive unowned deps
+-- and unowned owner `.muts` blocks, while accepting closed owned trees.
+private def alias2IdRekeyed : Ixon.Constant :=
+  { identity with
+    info := .defn ⟨.defn, .safe, {}, 1, idType, .ref 0 #[0]⟩
+    refs := #[realConstAddr aliasIdRekeyed] }
+private def sealedAlias2Id := sealConst alias2IdRekeyed
+
+private def mkTwoLeafTree36 (a b : ByteList) : ByteList × ByteList :=
+  let bytes : ByteList := .cons 226 (.cons 2 (.cons 0 (byteListAppend a (.cons 0 b))))
+  let root := realBlake3 (.cons 1 (byteListAppend (realBlake3 (.cons 0 a)) (realBlake3 (.cons 0 b))))
+  (root, bytes)
+
+private def mkThreeLeafTree36 (a b c : ByteList) : ByteList × ByteList :=
+  let bytes : ByteList :=
+    .cons 226 (.cons 2 (.cons 0 (byteListAppend a (.cons 2 (.cons 0 (byteListAppend b (.cons 0 c)))))))
+  let hA := realBlake3 (.cons 0 a)
+  let hB := realBlake3 (.cons 0 b)
+  let hC := realBlake3 (.cons 0 c)
+  let hBC := realBlake3 (.cons 1 (byteListAppend hB hC))
+  let root := realBlake3 (.cons 1 (byteListAppend hA hBC))
+  (root, bytes)
+
+#guard
+  -- Transitive unowned dep (`alias2Id → aliasId → identity`): `[alias2Id, aliasId]` rejected,
+  -- `[alias2Id, aliasId, identity]` accepted, and `[alias2Id, aliasId]` with `asm = [identity]` accepted.
+  let tMissingTrans := mkTwoLeafTree36 sealedAlias2Id.1 sealedAliasId.1
+  let tClosedTrans := mkThreeLeafTree36 sealedAlias2Id.1 sealedAliasId.1 sealedId.1
+  let tAsmId := mkSingleLeafTree sealedId.1
+  let storeTrans : Frames :=
+    { roles := [(emptyRoleAddr, emptyRoleBytes)]
+      trees := [tMissingTrans, tClosedTrans, tAsmId]
+      consts := [sealedId, sealedAliasId, sealedAlias2Id] }
+  -- Unowned owner `.muts` block (`falseProj → falseBlock`): `[falseProj]` rejected,
+  -- `[falseBlock, falseProj]` accepted.
+  let tMissingOwner := mkSingleLeafTree sealedFalseProj.1
+  let tClosedOwner := mkTwoLeafTree36 sealedFalseBlk.1 sealedFalseProj.1
+  let storeOwner : Frames :=
+    { roles := [(emptyRoleAddr, emptyRoleBytes)]
+      trees := [tMissingOwner, tClosedOwner]
+      consts := [sealedFalseBlk, sealedFalseProj] }
+  !acceptsCheckEnv storeTrans emptyRoleAddr tMissingTrans.1 &&
+  acceptsCheckEnv storeTrans emptyRoleAddr tClosedTrans.1 &&
+  acceptsCheckEnv storeTrans emptyRoleAddr tMissingTrans.1 (some tAsmId.1) &&
+  !acceptsCheckEnv storeOwner emptyRoleAddr tMissingOwner.1 &&
+  acceptsCheckEnv storeOwner emptyRoleAddr tClosedOwner.1
 
 end IxCCAiur.IxVM.Fixtures

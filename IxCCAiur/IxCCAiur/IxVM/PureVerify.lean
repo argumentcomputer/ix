@@ -1892,7 +1892,9 @@ def prepareCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) :
                                 consts := stPre.consts
                                 blobs := stPre.blobs
                                 recsByMajor := stPre.recsByMajor }
-                            match collectStoreFuel s rt pAsm.hasAddr pAsm.hasAddr asmSet ownedSet claimWalkFuel
+                            -- `W1 S9`: enforce strict owned-set containment unconditionally for
+                            -- `CheckEnv` (both self-contained and compositional).
+                            match collectStoreFuel s rt pAsm.hasAddr true asmSet ownedSet claimWalkFuel
                                     (mkWorkItems pAsm.hasAddr ownedList) .empty stInit with
                             | none => none
                             | some st1 =>
