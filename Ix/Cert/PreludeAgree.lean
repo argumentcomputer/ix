@@ -85,9 +85,11 @@ theorem caps_mapKeys_congr (hfg : ∀ i, P i → f i = g i) {c : IndCaps md} (h 
     c.mapKeys f = c.mapKeys g := by
   simp only [IndCaps.mapKeys]
   congr 1
-  cases hk : c.etaCtor with
-  | none => rfl
-  | some k => simp only [Option.map_some]; rw [key_map_congr hfg (h k hk)]
+  · cases hk : c.etaCtor with
+    | none => rfl
+    | some k => simp only [Option.map_some]; rw [key_map_congr hfg (h.1 k hk)]
+  · exact List.map_congr_left fun k hk => key_map_congr hfg (h.2.1 k hk)
+  · exact List.map_congr_left fun k hk => key_map_congr hfg (h.2.2 k hk)
 
 theorem cinfo_mapKeys_congr (hfg : ∀ i, P i → f i = g i) {c : Ix.Kernel.ConstantInfo md} (h : c.Good P) :
     c.mapKeys f = c.mapKeys g := by
