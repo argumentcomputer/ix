@@ -8,6 +8,7 @@ import IxCK.Kernel.Verify.Subst
 import IxCK.Kernel.Verify.Inductives.BlockRecRun
 public import IxCK.Kernel.Model.Inductives.BlockRuleRun
 public import IxCK.Kernel.Model.Inductives.BlockRecTyShapeRun
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -139,8 +140,8 @@ agree on the family's parameters restrict to the same one.  The typing
 themselves parametric (`blockRecTyAV_params_ext`: every recursor carries
 the family's one parameter list).  No level-footprint fact about the
 inferred sorts is needed. -/
-theorem blockRecLevel_run (hμ : μ.verifiedChecks = true)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
+theorem blockRecLevel_run_ops {O : RulesOps md}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR) :
     ∃ s : (LevelParam → Nat) → Nat,
       (∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
         rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,
@@ -148,7 +149,7 @@ theorem blockRecLevel_run (hμ : μ.verifiedChecks = true)
       (∀ (ψ : LevelParam → Nat) (ρ : Nat → V), ∀ c, c < rs.length →
         interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) ∈ˢ (univ (s ψ) : V) ∧
           WellDenoted V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c)) := by
-  obtain ⟨us, hus⟩ := blockRecTy_univ_run (V := V) hμ mpC h
+  obtain ⟨us, hus⟩ := blockRecTy_univ_run_ops (V := V) mpC h
   let lps := (rs.getD 0 default).1.levelParams
   let res : (LevelParam → Nat) → LevelParam → Nat := fun ψ q => if q ∈ lps then ψ q else 0
   refine ⟨fun ψ => maxLevelEval us (res ψ), fun i r hr ψ₁ ψ₂ hq => ?_, fun ψ ρ c hc => ?_⟩
@@ -168,11 +169,23 @@ theorem blockRecLevel_run (hμ : μ.verifiedChecks = true)
     rw [hres]
   · have hr0 : rs[0]? = some (rs.getD 0 default) := by
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]; rfl
-    have hext := blockRecTyAV_params_ext (V := V) hμ mpC h hr0 (ψ₁ := ψ) (ψ₂ := res ψ)
+    have hext := blockRecTyAV_params_ext_ops (V := V) mpC h hr0 (ψ₁ := ψ) (ψ₂ := res ψ)
       (fun q hqm => by show ψ q = if q ∈ lps then ψ q else 0; rw [if_pos hqm]) hc
     refine ⟨?_, (hus ψ c hc ρ).2⟩
     rw [hext]
     exact (hus (res ψ) c hc ρ).1
+
+theorem blockRecLevel_run (hμ : μ.verifiedChecks = true)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
+    ∃ s : (LevelParam → Nat) → Nat,
+      (∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
+        rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,
+          (∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q) → s ψ₁ = s ψ₂) ∧
+      (∀ (ψ : LevelParam → Nat) (ρ : Nat → V), ∀ c, c < rs.length →
+        interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) ∈ˢ (univ (s ψ) : V) ∧
+          WellDenoted V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c)) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecLevel_run_ops (O := runOps F) h
 
 /-- A tuple of the family's length IS the chain frame's block. -/
 theorem consList_eq_chainFrame {K : Nat} {tup : List V} (hlen : tup.length = K) (ρ : Nat → V) :

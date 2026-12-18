@@ -406,6 +406,29 @@ theorem exists_uniform_univ {n : Nat} {g : (LevelParam → Nat) → Nat → (Nat
 level is the max of the `K` inferred sorts, each of them a `Level` the
 run fixed; every recursor type's reading lands in it by cumulativity,
 and its grading is the same run's. -/
+theorem blockRecTy_univ_run_ops {envC : (Env md)} {O : RulesOps md}
+    (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG O.ops envC p cvTas ctorsAs rs memR) :
+    ∃ us : List Level, ∀ (ψ : LevelParam → Nat) (c : Nat), c < rs.length → ∀ ρ : Nat → V,
+      interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c)
+          ∈ˢ (univ (maxLevelEval us ψ) : V) ∧
+        WellDenoted V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) := by
+  have hmem : ∀ c, c < rs.length → ∃ u : Level, ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
+      interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) ∈ˢ (univ (u.eval ψ) : V) := by
+    intro c hc
+    obtain ⟨u, hru⟩ := recStage_tyReads_ops (V := V) mpC h rs[c] (List.getElem_mem hc)
+    refine ⟨u, fun ψ ρ => ?_⟩
+    obtain ⟨ta, hta, -, hu⟩ := hru ψ
+    rw [blockRecTyAV_eq (List.getElem?_eq_getElem hc) hta]
+    exact hu ρ
+  obtain ⟨us, hs⟩ := exists_uniform_univ hmem
+  refine ⟨us, fun ψ c hc ρ => ⟨hs c hc ψ ρ, ?_⟩⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, hwd⟩ :=
+    recStage_tyPis_ops mpC h (List.getElem?_eq_getElem hc) ψ
+  exact (hwd ρ).1
+
 theorem blockRecTy_univ_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
@@ -415,19 +438,8 @@ theorem blockRecTy_univ_run {envC : (Env md)} (hμ : μ.verifiedChecks = true)
       interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c)
           ∈ˢ (univ (maxLevelEval us ψ) : V) ∧
         WellDenoted V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) := by
-  have hmem : ∀ c, c < rs.length → ∃ u : Level, ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
-      interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ c) ∈ˢ (univ (u.eval ψ) : V) := by
-    intro c hc
-    obtain ⟨u, hru⟩ := recStage_tyReads (V := V) hμ mpC h rs[c] (List.getElem_mem hc)
-    refine ⟨u, fun ψ ρ => ?_⟩
-    obtain ⟨ta, hta, -, hu⟩ := hru ψ
-    rw [blockRecTyAV_eq (List.getElem?_eq_getElem hc) hta]
-    exact hu ρ
-  obtain ⟨us, hs⟩ := exists_uniform_univ hmem
-  refine ⟨us, fun ψ c hc ρ => ⟨hs c hc ψ ρ, ?_⟩⟩
-  obtain ⟨-, -, -, -, -, -, -, -, -, hwd⟩ :=
-    recStage_tyPis hμ mpC h (List.getElem?_eq_getElem hc) ψ
-  exact (hwd ρ).1
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact blockRecTy_univ_run_ops (O := runOps F) mpC h
 
 end FamilyLevel
 
