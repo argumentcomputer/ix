@@ -39,6 +39,8 @@ Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and 
 - **Keep the end-to-end chain and reject vacuity:** Never weaken a conclusion, drop a shipped route from coverage, or add an unsatisfiable hypothesis to make a proof pass. Capstones have non-vacuity witnesses that instantiate their premises (never `let _ := @Thm`), kept in sync with `Scripts/CheckNonVacuityWitnesses.lean` and `Scripts/CheckClaimTheorems.lean`. State security for a named adversary, extractor, or reduction, never as a bare `∃` of one, which is true of every system.
 - **Proofs over tests, validators over heuristics:** Tests and negative controls do not replace a proof for all inputs. Prefer an untrusted producer checked by a small proved validator. Every new executed check ships an adversarial fixture and an honest positive one.
 - **Repair proofs, not statements:** When a code change breaks a proof, fix the proof; changing a statement or an executed definition must be the stated purpose of the change and named in the commit message. A lemma that is false, or needs an unchecked assumption about prover input, is a finding: stop and report it. A lemma no capstone consumes proves nothing about the binary.
+- **Malformed is not empty:** Input that fails to parse, decode or read is rejected, never read as an empty or absent part (no constants, no records, no advice) that the rest of the run then accepts. A statement over parsed input concludes that the input parsed; it does not hold its decode inside an `∃` that a malformed input leaves false.
+- **Departures from Lean cite Lean and land with a fixture:** Every check that rejects what Lean v4.34.1 (the pinned `lean-toolchain`) accepts, and every acceptance of what it rejects, cites the Lean kernel source line it matches or departs from (`src/kernel/*.cpp` at the `v4.34.1` tag) and lands with a fixture carrying Lean's own verdict, obtained by running Lean on it. "Verdict-neutral on the corpus" is not evidence that Lean imposes or omits a check. Accepted widenings are listed in `docs/claims.md`.
 - **Labels, docs, and pins match reality:** Banners, certification labels, exit codes, and docs claim only what the covering theorem proves, and every divergence from Lean's kernel is listed in `docs/claims.md`. A circuit or ELF change rotates its pins or leaves the gate red; never hand-edit a pin or bypass a gate.
 
 ## 3. Proof, Code, and Hygiene Invariants
@@ -49,6 +51,7 @@ Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and 
 - **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `lean --run Scripts/CheckSharedLakePins.lean`).
 - **Source hygiene:** `Scripts/SourceHygiene.lean` bans retired compiler identifiers and private queue/handoff labels across the tree. Keep comments, docstrings, and docs factual and free of scratch-iteration notes.
 - **Never commit scratch artifacts:** Keep temporary files in `/tmp` or gitignored `plans/` directories; never stage multi-GB `fixed.bin` bundles or `.lane/` directories.
+- **No local paths:** Tracked files outside `plans/` never name a home directory (`Scripts/CheckNoLocalPaths.lean`). An input outside the repository is an argument or an environment variable, and a test without it says it was skipped.
 
 ## 4. Documentation Policy
 
@@ -72,6 +75,7 @@ lake env lean --run Scripts/CheckFormal.lean --self-test
 lake env lean --run Scripts/CheckFormalKeys.lean --self-test
 lake env lean --run Scripts/SourceHygiene.lean
 lean --run Scripts/CheckSharedLakePins.lean
+lean --run Scripts/CheckNoLocalPaths.lean
 
 # Compiled theorem & binder inventory check (after theorem signature edits)
 lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckClaimTheorems.lean

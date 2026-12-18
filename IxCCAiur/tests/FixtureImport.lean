@@ -2,13 +2,14 @@ import Ix.LeanExport
 
 /-! # Reading upstream `con-leche` end-to-end fixtures with `Ix.LeanExport`
 
-Every `*.ndjson` file under `$E1_FIXTURE_DIR` (default: the read-only clone's `tests/e2e/`) is
-read with `Ix.LeanExport.importFile`. The file prints, per file, whether it loads, with the
-constant count or the refusal, and a summary of the refusals grouped by their message with
-line-specific details removed. Nothing is compiled or checked.
+Every `*.ndjson` file under `$E1_FIXTURE_DIR`, a checkout of upstream con-leche's `tests/e2e/`,
+is read with `Ix.LeanExport.importFile` (with the variable unset, nothing is read). The file
+prints, per file, whether it loads, with the constant count or the refusal, and a summary of
+the refusals grouped by their message with line-specific details removed. Nothing is compiled
+or checked.
 
 ```
-lake -d IxCCAiur env lean IxCCAiur/tests/FixtureImport.lean
+E1_FIXTURE_DIR=<con-leche>/tests/e2e lake -d IxCCAiur env lean IxCCAiur/tests/FixtureImport.lean
 ```
 -/
 
@@ -23,7 +24,8 @@ def refusalClass (msg : String) : String :=
   (noDigits.take 90).toString
 
 def run : IO Unit := do
-  let dir := (← IO.getEnv "E1_FIXTURE_DIR").getD "/home/sam/repos/clones/lean/con-leche/tests/e2e"
+  let some dir ← IO.getEnv "E1_FIXTURE_DIR"
+    | IO.println "E1_FIXTURE_DIR is not set: nothing read"
   let files := (← System.FilePath.readDir dir).filter (·.fileName.endsWith ".ndjson")
   let files := files.qsort (·.fileName < ·.fileName)
   let mut ok := 0

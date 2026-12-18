@@ -719,6 +719,14 @@ jobs:
           test "$checked" -ge 10
       - name: Check shared Lake dependencies and the Rust verifier revision
         run: lean --run Scripts/CheckSharedLakePins.lean
+      - name: Check tracked files for local home-directory paths
+        run: |
+          lean --run Scripts/CheckNoLocalPaths.lean --self-test
+          lean --run Scripts/CheckNoLocalPaths.lean
+      # Report-only: prints Lean's verdict on each over-acceptance fixture next to the pinned
+      # one and exits 0 either way.
+      - name: Report Lean's verdicts on the over-acceptance fixtures
+        run: lean --run Tests/Ix/Kernel/LeanDivergence.lean
       - name: Check newly added source lines for private task labels
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
@@ -1195,7 +1203,8 @@ jobs:
           lake -d Models/SetTheory build --wfail
           lake build --wfail \
             Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit IxSharingVerify \
-            kernel-layering kernel-trust-surface kernel-entry-cases kernel-meta-names
+            kernel-layering kernel-trust-surface kernel-entry-cases kernel-meta-names \
+            Tests.Ix.Kernel.StatementLock
       # The merged tree is re-checked by the kernel, not only built: the same
       # full-closure replay `check-kernel` runs on pull requests.
       - name: Replay the kernel closure with Lean's kernel on main
@@ -1207,6 +1216,7 @@ jobs:
           lake env lean --run Scripts/CheckCiFilters.lean
           lake run check-kernel --with-model
           lake build --wfail Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit IxSharingVerify
+          lake build --wfail Tests.Ix.Kernel.StatementLock
           pinned_cb=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCK/Kernel/Admission/ClosureManifest.lean)
           test -n "$pinned_cb"
           printf '%s  Tests/Fixtures/check-bytes-closure-manifest.txt\n' "$pinned_cb" | sha256sum -c -

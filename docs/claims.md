@@ -91,6 +91,18 @@ each theorem in this table, each CLI theorem citation, and each theorem
 in the compiled IxVM manifest. The inventory includes conditions inside
 quantified results. CI compares the index with the built Lean declarations.
 
+The host kernel's model-existence and no-`False` statements at `checkBytes`
+and `checkBytesWith` are also stated in a
+[specification module](../Tests/Ix/Kernel/StatementSpec.lean) that takes the
+entry as a parameter. The [statement lock](../Tests/Ix/Kernel/StatementLock.lean)
+proves each specification at the shipped entries from the shipped theorems,
+fences the specification's imports, and pins a digest of every definition
+the specification reaches, so a change to what these four statements say is a
+change to a pinned output. The specification's imports still include the
+checker's term language (`Core`, `Env`, `Expr` and 19 more modules) and the
+level semantics of `Verify.Level`; the lock pins that list. No other theorem
+in this table is locked this way yet.
+
 ### Closure manifests
 
 Ten manifests list, for a set of root theorems, every constant in their
@@ -234,6 +246,98 @@ a case: the argument comparison exhausts the lazy-delta budget, which Lean
 does not have, and the host declines it
 (`projection-lazy-struct-same-address` in the
 [entry cases](../Tests/Ix/Kernel/EntryCases.lean)).
+
+**IxCK accepts declarations that Lean 4.34.1 rejects.** Each case below has a
+fixture in the [Lean-divergence fixtures](../Tests/Ix/Kernel/LeanDivergence.lean),
+which pin Lean's verdict by replaying the fixture into Lean's kernel. The verdicts
+of `ixck check` and of native IxVM-C on the same compiled environment are recorded
+by the [fixture runner](../IxCCAiur/tests/LeanDivergenceVerdicts.lean), which is
+report-only. Each case is sound in IxCK's model; none is in Lean's theory. Accepted
+by `ixck` and IxVM-C:
+
+- a constructor field that mentions the type being defined at other parameters
+  or universe levels under a β-redex or a `let`, which Lean's uniform-occurrence
+  check refuses (`uniform-redex-param`, `uniform-let`, `uniform-redex-level`);
+- structure η on a structure whose field mentions it only under a redex or a
+  definition, which Lean classifies as recursive and gives no η
+  (`eta-isrec-beta`, `eta-isrec-delta`);
+- an inductive type whose type is a definition that unfolds to its parameters'
+  binders (`defhead-params`);
+- in a mutual block, a recursor type that is only definitionally equal to the
+  generated one (`rectype-defeq-mutual`), and recursor rules that reduce to
+  themselves (`selfref-rules-mutual`);
+- the `And` rescue: a stuck proof of a conjunction is η-expanded, so
+  `And.rec` on it reduces (`and-rescue`);
+- a level comparison Lean's kernel does not decide, decided by the complete
+  comparison (`level-complete`);
+- a large eliminator on a one-constructor family in `Sort u` whose field's type
+  is also in `Sort u`, used at `u = 0` (`large-elim-sort-u`).
+
+Accepted by `ixck` with no size bound on `Nat` literals, where Lean refuses a
+numeral over 128 MiB (`nat-size`; not run on IxVM-C). Accepted by `ixck` and
+rejected by IxVM-C: an inductive type with a nested occurrence that a β-redex
+erases, with a recursor that has no motive for Lean's auxiliary type
+(`erased-nest-one-motive`, and its `Prop` variant with a large eliminator,
+`erased-nest-prop-large`). On a single inductive type, the producer refuses a
+recursor that is not the one it generates, so the corresponding forgeries
+(`rectype-defeq-native`, `selfref-rules-native`, `small-for-large`, `k-flag`,
+`minor-count`) never reach a verifier.
+
+The [conformance battery](../Tests/Ix/Kernel/LeanConformance.lean) runs
+con-leche's end-to-end fixtures through Lean 4.34.1's kernel and, with `--ix`,
+through ix's compiler, the export's role binding and `ixck check`; the
+[pinned table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv) records both
+verdicts and is report-only. Of the 19 fixtures there that `ixck` accepts and
+Lean rejects, 10 are cases of the list above. The other 9 are further cases,
+accepted by `ixck` (IxVM-C not run):
+
+- a constructor whose parameter's domain mentions the type being defined
+  (`uh_param_domain`);
+- a member of the block inside a container argument that the container does
+  not use, at other universe levels or unapplied
+  (`restrict_a28_m2prime_phantom`, `restrict_a29_m3_phantom_unapplied`);
+- a member under a projection in a container argument, unapplied or at
+  arguments the projection discards (`complete_m3_proj_unapplied`,
+  `complete_m3_proj_phantom`);
+- a nested occurrence applied to a non-parameter (`nested_nonuniform_param`);
+- a recursor rule of a nested auxiliary type that recurses on a β-redex
+  definitionally equal to a field (`corner_tshadow_aux_nonfield_bad`);
+- a declaration named like the auxiliary type Lean generates for a nested
+  block (`nested_aux_clash`), which Lean refuses as already declared;
+- a definitional equality where proof irrelevance fails and argument
+  congruence succeeds (`irrel_commit`); Lean's kernel stops at the failed
+  proof-irrelevance test.
+
+The same table records fixtures that Lean accepts and ix refuses. Some of these
+refusals are restrictions by design:
+
+- names the checker reserves: `Eq` declared in a mutual block other than the
+  pinned basis block, which Lean accepts in a `prelude` file
+  (`basis_eq_mixed_block`), and a definition or theorem at a compiler-trust
+  name (`reduce_name_def`, `reduce_name_thm`);
+- a bound role whose declaration is not the one its specification or pin
+  fixes, though Lean accepts it: `Nat.mod` with `Nat.modCore`'s body
+  (`nat_mod_perturbed`), `Nat.mul` over a `Nat.add` the input does not
+  declare (`natop_dep_absent`), a `sorryAx` of another shape
+  (`sorry_unused`), and a prelude `Eq` whose stored index count differs
+  from the pinned record (`ind_numparams_indices`);
+- an inductive block without every recursor Lean generates for it: no
+  recursor (`block_no_rec`), or a nested block without one of its auxiliary
+  recursors (`corner_recpos_missing_rec_1`, `corner_recpos_missing_rec_2`,
+  `corner_recpos_missing_unreached`,
+  `corner_recpos_mutual_missing_unreached`). Lean's kernel always declares
+  them, so only an edited export lacks one;
+- a nested occurrence whose container argument names one of the block's own
+  constructors (`ind_nest_key_own_ctor`), which Lean's kernel accepts and
+  Lean's elaborator does not produce.
+
+String literals and the `Nat` fast paths need the export's `String`, `Char`
+and `Nat` operations bound as roles. The binding of an export from another
+toolchain needs that toolchain's certificate theorems
+(`ix compile-export --certificates`). Without the binding, `ixck` declines a
+string literal and evaluates a `Nat` operation by its definition
+(`oflist_lits` and the `cmp_*_c` fixtures, exported by Lean 4.35.0 and
+4.36.0).
 
 **IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
