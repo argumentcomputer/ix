@@ -725,7 +725,7 @@
       "IxCCTests/Recheck/Artifacts/Gcd.lean": "48aa111870d9347e77e4ed8dc81f352b3b541407f61fd99f31fa8b470417b6ca",
       "fixtures/corpus/phase1-decline/symbols.census.json": "c21366fea5c4e61a7c59eabcac425e4b27d5825e7a2f493037dd0c7510032cd5",
       "IxCC/Lir/Proof/EvalAttr.lean": "9a2a35362e7cecf5bd8056d18b3fead859bd8d792a1b78d21492675880d6d178",
-      "IxCC/X86/Table/Index.lean": "55fed5883a15c30b1b53864ce7519a0b6c1625145ee257258737eecdec4a120d",
+      "IxCC/X86/Table/Index.lean": "070618940f27d3f53977dbe9508a930ff8ac7373ef946dd1d1710e78d7873cb8",
       "IxCC/Rt/Rc/Gen/Proof/ReleaseInvariant.lean": "e99925fc6b8bbe76f37eebee6d0efc1f900220491f5f51e632e494453e07d09a",
       "IxCCTests/Fences/RcPromotion/IxCC_Cfg_Rc_Proof_Physical_Admission.lean": "245a0e2a1d960ea998ffb00694b9b7442e821aa96238a797323c706b78afec6c",
       "fixtures/corpus/phase1-scalar/src/lean-compile/upstream/strictAndOr.lean.out.expected": "4987408a1da423069c667b86fe8a88be7e03da64b33c65e86d81831886c7bd17",
@@ -1718,7 +1718,7 @@
       "IxCC/Rt/Rc/Gen/Proof/DetachFree.lean": "8489344a59a7043b859cdba7fc6544c42f340434ec407362e2d6b61946d4b50e",
       "IxCCTests/Fences/ExeShell.lean": "8273f2951103a9a3dd5d398e00e0a131ebaf4f9a0d61d112b097d1ccc7db1113",
       "IxCCTests/Pipeline/Defun.lean": "61fb7686625c0ea3733108f4fc10b57da304fc289eefc4b1403fbf08eb3c88d0",
-      "IxCC/Cfg/Proof/Sim.lean": "8b2713f3e9995cc34c1f3088c811c87e92000c02c37caf2799fe24267f57f5f6",
+      "IxCC/Cfg/Proof/Sim.lean": "d89beaa9ed1e177b46c470fda3a45d21d7ba6103d7dbd6914b64f3c53c88406e",
       "IxCCTests/Sem/Toy/IO/Stack.lean": "f3cc1b7647e7b1335d5c812bd4c37aa3a0b14ece2c4b680cabd515dd7eff7c9f",
       "IxCC/Rt/Rc/Gen/Proof/RecyclePlacement.lean": "c2988cd68621f4cd11db2a3b9b113b6b2dbf007dc0141aa9862c8a009fc477d4",
       "IxCC/Cfg/Rc/Proof/Terminals.lean": "71c40c569f3152500b1845a2c5ea0362fbdd8720887e92e098d4dd9d2932a41b",
@@ -3864,7 +3864,7 @@
       "IxCC/Exe/Cells/BytesExe.lean": "66bd179b42d7d3d9a6eb3f7cd97422e6727190c8ad90cae60095459773f5348a"
     },
     "repository_files": {
-      ".github/workflows/ixcc.yml": "c7e51da4c49bf231f7b79dd19d02ad83eef20c3bc5a36895c12dde0fd2894cf1"
+      ".github/workflows/ixcc.yml": "c7c5e1fa64e97b2edecf586f515f9f38adbee10fb937aac10c716fd8b73e11d1"
     },
     "rule": {
       "include": [

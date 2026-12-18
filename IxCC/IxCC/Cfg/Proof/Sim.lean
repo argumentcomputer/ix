@@ -412,15 +412,87 @@ theorem call_reach (f : FunId) (vs : List RVal) (stk : List (Frame × Var)) (H :
     · simp only [hl, ↓reduceIte]
       exact Reach.stuck
 
-set_option maxHeartbeats 1000000 in
-set_option linter.unusedSectionVars false in
-mutual
+omit G ih in
+/-- Structural induction over `case` alternatives given a strictly-smaller-measure
+forward-simulation hypothesis for arm bodies. Kept non-mutual so `eval_reach`
+avoids well-founded mutual recursion overhead. -/
+private theorem alts_reach_of_eval {n : Nat}
+    (ih_eval : ∀ (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c : Own.Code)
+      (stk : List (Frame × Var)), c.size + Own.jweight Jo < n →
+      At q fr ρo Jo c → c.arrFree = true → JArr Jo →
+      Reach pol (lower q) k (.run fr stk H) stk (Own.eval pol q k ρo Jo H c))
+    (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (stk : List (Frame × Var))
+    (key : Key.CtorKey) (alts : List Own.Alt) (d : Option Own.Code) (next : BlockId) (fd : Own.Fun)
+    (Jc : JScope) (lo : Nat) (hf : q.fun? fr.fn = some fd) (hs : fr.fn < q.size) (_hrest : fr.rest = [])
+    (harms : ImplArms (Lower.function fr.fn fd).block? fr.fn Jc next alts)
+    (hopt : ImplOpt (Lower.function fr.fn fd).block? fr.fn Jc (next + countAlts alts) d)
+    (hsa : ScopedAlts lo alts) (hso : ScopedOpt lo d) (hsub : Sub ρo fr.env) (hbelow : Below lo ρo)
+    (hjc : JC (Lower.function fr.fn fd).block? fr.fn fr.env lo Jc Jo)
+    (hna : Own.Code.altsArrFree alts = true) (hoa : Own.Code.optArrFree d = true) (hJa : JArr Jo)
+    (hbound : Own.Code.altsSize alts + Own.Code.optSize d + Own.jweight Jo < n)
+    (hstep : step pol (lower q) (.run fr stk H) =
+      match selectEdge key (armEdges next alts) (d.map fun _ => ({ target := next + countAlts alts } : Edge)) with
+      | some e => takeEdge (Lower.function fr.fn fd) fr stk H e
+      | none => .stuck) :
+    Reach pol (lower q) k (.run fr stk H) stk (Own.evalAlts pol q k ρo Jo H key alts d) := by
+  induction alts generalizing next with
+  | nil =>
+    cases d with
+    | none =>
+      rw [Own.evalAlts_nil]
+      exact Reach.stuck
+    | some c =>
+      rw [Own.evalAlts_nil]
+      simp only [ImplOpt] at hopt
+      simp only [ScopedOpt] at hso
+      obtain ⟨t, hb⟩ := impl_head hopt
+      refine Reach.free ?_ (ih_eval { fr with blk := next + countAlts [], rest := spine c } ρo Jo H c stk
+        (by simp only [Own.Code.altsSize, Own.Code.optSize] at hbound; cfg_omega)
+        ⟨fd, Jc, [], [], _, lo, hf, hs, hopt, rfl, hsub, hbelow, hso, hjc⟩ hoa hJa)
+      rw [hstep]
+      simp only [armEdges, selectEdge, Option.map_some]
+      rw [takeEdge_eq (vs := []) hb rfl (by simp)]
+      simp [Own.bindAll]
+  | cons a as iha =>
+    obtain ⟨key', b⟩ := a
+    rw [Own.evalAlts_cons]
+    simp only [ImplArms] at harms
+    simp only [ScopedAlts] at hsa
+    by_cases hk : key' = key
+    · simp only [hk, ↓reduceIte]
+      obtain ⟨t, hb⟩ := impl_head harms.1
+      refine Reach.free ?_ (ih_eval { fr with blk := next, rest := spine b } ρo Jo H b stk
+        (by simp only [Own.Code.altsSize] at hbound; cfg_omega)
+        ⟨fd, Jc, [], [], _, lo, hf, hs, harms.1, rfl, hsub, hbelow, hsa.1, hjc⟩
+        (by simp only [Own.Code.altsArrFree, Bool.and_eq_true] at hna; exact hna.1) hJa)
+      rw [hstep]
+      simp only [armEdges, selectEdge, hk, ↓reduceIte]
+      rw [takeEdge_eq (vs := []) hb rfl (by simp)]
+      simp [Own.bindAll]
+    · simp only [hk, ↓reduceIte]
+      have hc : next + countAlts (.mk key' b :: as) = next + 1 + count b + countAlts as := by
+        simp only [countAlts]; cfg_omega
+      refine iha (next + 1 + count b) harms.2
+        (by rw [← hc]; exact hopt) hsa.2
+        (by simp only [Own.Code.altsArrFree, Bool.and_eq_true] at hna; exact hna.2)
+        (by simp only [Own.Code.altsSize] at hbound; cfg_omega) ?_
+      rw [hstep]
+      simp only [armEdges, selectEdge, hk, ↓reduceIte, hc]
 
-/-- **The forward lemma**, over every continuation stack. -/
-theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c : Own.Code)
-    (stk : List (Frame × Var)) (hat : At q fr ρo Jo c) (hna : c.arrFree = true)
-    (hJa : JArr Jo) :
-    Reach pol (lower q) k (.run fr stk H) stk (Own.eval pol q k ρo Jo H c) := by
+private theorem eval_reach_aux :
+    ∀ (n : Nat) (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c : Own.Code)
+      (stk : List (Frame × Var)), c.size + Own.jweight Jo ≤ n →
+      At q fr ρo Jo c → c.arrFree = true → JArr Jo →
+      Reach pol (lower q) k (.run fr stk H) stk (Own.eval pol q k ρo Jo H c) := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ih_n =>
+  have ih_eval : ∀ (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c : Own.Code)
+      (stk : List (Frame × Var)), c.size + Own.jweight Jo < n →
+      At q fr ρo Jo c → c.arrFree = true → JArr Jo →
+      Reach pol (lower q) k (.run fr stk H) stk (Own.eval pol q k ρo Jo H c) :=
+    fun fr ρo Jo H c stk hlt => ih_n (c.size + Own.jweight Jo) hlt fr ρo Jo H c stk (Nat.le_refl _)
+  intro fr ρo Jo H c stk hle hat hna hJa
   match c with
   | .bind x r c' =>
     obtain ⟨fd, Jc, params, acc, next, lo, hf, hs, himpl, hrest, hsub, hbelow, hsc, hjc⟩ := hat
@@ -430,6 +502,8 @@ theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c
     have hna' : r.isArrPrim = false ∧ c'.arrFree = true := by
       simpa only [Own.Code.arrFree, Bool.and_eq_true, Bool.not_eq_true'] using hna
     simp only [Scoped] at hsc
+    have hlt' : c'.size + Own.jweight Jo < n := by
+      simp only [Own.Code.size] at hle; cfg_omega
     have hat' : ∀ v, At q { fr with rest := spine c', env := fr.env.insert x v } (ρo.insert x v) Jo c' := by
       intro v
       refine ⟨fd, Jc, params, _, next, x + 1, hf, hs, himpl, rfl, hsub.insert x v, ?_, hsc.2, ?_⟩
@@ -447,14 +521,14 @@ theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c
       | some vs =>
         simp only [Result.ofOption, Result.bind_ok]
         exact Reach.call (step_run_call hrest (evalArgs_sub hsub hv)) (call_reach G ih f vs _ H)
-          fun v H' _ => eval_reach _ _ Jo H' c' stk (hat' v) hna'.2 hJa
+          fun v H' _ => ih_eval _ _ Jo H' c' stk hlt' (hat' v) hna'.2 hJa
     · have hr' : ∀ f as, r ≠ .fir (.call f as) := fun f as h => hr ⟨f, as, h⟩
       rw [Own.eval_bindRhs _ _ _ _ _ _ _ _ _ hr' hna'.1]
       rcases evalRhs_cases pol q.tables ρo H r with he | ⟨p, he⟩
       · rw [he]; exact Reach.stuck
       · rw [he, Result.bind_ok]
         have he' : Own.evalRhs pol (lower q).tables fr.env H r = .ok p := evalRhs_sub_ok hsub he
-        refine Reach.free ?_ (eval_reach _ _ Jo p.2 c' stk (hat' p.1) hna'.2 hJa)
+        refine Reach.free ?_ (ih_eval _ _ Jo p.2 c' stk hlt' (hat' p.1) hna'.2 hJa)
         rw [step_run_bind hrest hr', he']
   | .jp j ps φ r b c' =>
     obtain ⟨fd, Jc, params, acc, next, lo, hf, hs, himpl, hrest, hsub, hbelow, hsc, hjc⟩ := hat
@@ -465,8 +539,9 @@ theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c
     have hna' : b.arrFree = true ∧ c'.arrFree = true := by
       simpa only [Own.Code.arrFree, Bool.and_eq_true] using hna
     rw [Own.eval_jp]
-    refine eval_reach fr ρo _ H c' stk ⟨fd, _, params, acc, next, lo, hf, hs, himpl.1, hrest, hsub, hbelow, hsck,
-      ?_⟩ hna'.2 ?_
+    refine ih_eval fr ρo _ H c' stk
+      (by simp only [Own.Code.size, Own.jweight, Own.JEntry.weight, Bool.false_eq_true, ↓reduceIte] at hle ⊢; cfg_omega)
+      ⟨fd, _, params, acc, next, lo, hf, hs, himpl.1, hrest, hsub, hbelow, hsck, ?_⟩ hna'.2 ?_
     rotate_left
     · intro e he
       rcases List.mem_cons.1 he with rfl | he
@@ -534,8 +609,9 @@ theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c
             exact Reach.charge (by rw [hstep, hc]) fun k' hk => ih k' (by cfg_omega) _ _ _ H e.body stk hat' heb hJa'
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte]
-            have := Own.jump_measure hl hc
-            exact Reach.free (by rw [hstep, hc]) (eval_reach _ _ _ H e.body stk hat' heb hJa')
+            have hjm := Own.jump_measure hl hc
+            exact Reach.free (by rw [hstep, hc]) (ih_eval _ _ _ H e.body stk
+              (by simp only [Own.Code.size] at hle hjm ⊢; cfg_omega) hat' heb hJa')
         · simp only [hlen, ↓reduceIte]
           exact Reach.stuck
   | .case x alts d =>
@@ -556,8 +632,9 @@ theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c
         simp only
         have hna' : Own.Code.altsArrFree alts = true ∧ Own.Code.optArrFree d = true := by
           simpa only [Own.Code.arrFree, Bool.and_eq_true] using hna
-        refine alts_reach fr ρo Jo H stk key alts d next fd Jc lo hf hs hrest himpl.2.1 himpl.2.2 hsc.1 hsc.2 hsub
-          hbelow hjc hna'.1 hna'.2 hJa ?_
+        refine alts_reach_of_eval ih_eval fr ρo Jo H stk key alts d next fd Jc lo hf hs hrest
+          himpl.2.1 himpl.2.2 hsc.1 hsc.2 hsub hbelow hjc hna'.1 hna'.2 hJa
+          (by simp only [Own.Code.size] at hle; cfg_omega) ?_
         rw [step_run_term hrest hfun himpl.1]
         simp only [termStep, caseTerm, hsub x v hx]
         have : v.asCtor (lower q).known H = some (key, fs) := hac
@@ -616,13 +693,13 @@ theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c
     refine ⟨0, _, .refl _, ?_⟩
     rw [step_run_term hrest hfun himpl]
     rfl
-termination_by c.size + Own.jweight Jo
-decreasing_by
-  all_goals simp_wf
-  all_goals first
-    | (simp only [Own.Code.size]; cfg_omega)
-    | (simp only [Own.Code.size, Own.jweight, Own.JEntry.weight, Bool.false_eq_true, ↓reduceIte]; cfg_omega)
-    | (simp only [Own.Code.size] at this ⊢; cfg_omega)
+
+/-- **The forward lemma**, over every continuation stack. -/
+theorem eval_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (c : Own.Code)
+    (stk : List (Frame × Var)) (hat : At q fr ρo Jo c) (hna : c.arrFree = true)
+    (hJa : JArr Jo) :
+    Reach pol (lower q) k (.run fr stk H) stk (Own.eval pol q k ρo Jo H c) :=
+  eval_reach_aux G ih (c.size + Own.jweight Jo) fr ρo Jo H c stk (Nat.le_refl _) hat hna hJa
 
 /-- A `case`'s alternatives against the `switch`'s edges, in order. -/
 theorem alts_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (stk : List (Frame × Var))
@@ -637,53 +714,11 @@ theorem alts_reach (fr : Frame) (ρo : Env) (Jo : List Own.JEntry) (H : Heap) (s
       match selectEdge key (armEdges next alts) (d.map fun _ => ({ target := next + countAlts alts } : Edge)) with
       | some e => takeEdge (Lower.function fr.fn fd) fr stk H e
       | none => .stuck) :
-    Reach pol (lower q) k (.run fr stk H) stk (Own.evalAlts pol q k ρo Jo H key alts d) := by
-  match alts, d with
-  | [], none =>
-    rw [Own.evalAlts_nil]
-    exact Reach.stuck
-  | [], some c =>
-    rw [Own.evalAlts_nil]
-    simp only [ImplOpt] at hopt
-    simp only [ScopedOpt] at hso
-    obtain ⟨t, hb⟩ := impl_head hopt
-    refine Reach.free ?_ (eval_reach { fr with blk := next + countAlts [], rest := spine c } ρo Jo H c stk
-      ⟨fd, Jc, [], [], _, lo, hf, hs, hopt, rfl, hsub, hbelow, hso, hjc⟩ hoa hJa)
-    rw [hstep]
-    simp only [armEdges, selectEdge, Option.map_some]
-    rw [takeEdge_eq (vs := []) hb rfl (by simp)]
-    simp [Own.bindAll]
-  | .mk key' b :: as, d =>
-    rw [Own.evalAlts_cons]
-    simp only [ImplArms] at harms
-    simp only [ScopedAlts] at hsa
-    by_cases hk : key' = key
-    · simp only [hk, ↓reduceIte]
-      obtain ⟨t, hb⟩ := impl_head harms.1
-      refine Reach.free ?_ (eval_reach { fr with blk := next, rest := spine b } ρo Jo H b stk
-        ⟨fd, Jc, [], [], _, lo, hf, hs, harms.1, rfl, hsub, hbelow, hsa.1, hjc⟩
-        (by simp only [Own.Code.altsArrFree, Bool.and_eq_true] at hna; exact hna.1) hJa)
-      rw [hstep]
-      simp only [armEdges, selectEdge, hk, ↓reduceIte]
-      rw [takeEdge_eq (vs := []) hb rfl (by simp)]
-      simp [Own.bindAll]
-    · simp only [hk, ↓reduceIte]
-      have hc : next + countAlts (.mk key' b :: as) = next + 1 + count b + countAlts as := by
-        simp only [countAlts]; cfg_omega
-      refine alts_reach fr ρo Jo H stk key as d (next + 1 + count b) fd Jc lo hf hs hrest harms.2
-        (by rw [← hc]; exact hopt) hsa.2 hso hsub hbelow hjc
-        (by simp only [Own.Code.altsArrFree, Bool.and_eq_true] at hna; exact hna.2) hoa hJa ?_
-      rw [hstep]
-      simp only [armEdges, selectEdge, hk, ↓reduceIte, hc]
-termination_by Own.Code.altsSize alts + Own.Code.optSize d + Own.jweight Jo + 1
-decreasing_by
-  all_goals simp_wf
-  all_goals simp only [Own.Code.altsSize, Own.Code.optSize]
-  all_goals first
-    | cfg_omega
-    | (have := Own.Code.size_pos b; cfg_omega)
-
-end
+    Reach pol (lower q) k (.run fr stk H) stk (Own.evalAlts pol q k ρo Jo H key alts d) :=
+  alts_reach_of_eval (n := Own.Code.altsSize alts + Own.Code.optSize d + Own.jweight Jo + 1)
+    (fun fr' ρo' Jo' H' c' stk' _ => eval_reach G ih fr' ρo' Jo' H' c' stk')
+    fr ρo Jo H stk key alts d next fd Jc lo hf hs hrest harms hopt hsa hso hsub hbelow hjc hna hoa hJa
+    (Nat.lt_succ_self _) hstep
 
 end
 
