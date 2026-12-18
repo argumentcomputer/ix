@@ -541,12 +541,13 @@ theorem strLitSupported_consBlockRecsT {envC : Env md} {p : BlockShape md}
 
 /-- **The generated recursors take no guarded name**: each is named for its record, whose name
 the records' pins keep off the guards (`blockRecNamesUnreserved`). -/
-theorem genRecCheck_out_unreserved {mode : CheckMode} {env : Env md} {p : BlockShape md}
+theorem genRecCheck_out_unreservedAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {env : Env md} {p : BlockShape md}
     {nestedBit : Bool} {params : List (Expr md)} {tbl : List (Ix.Kernel.NestCtorNf md)}
     {rd : Ix.Kernel.ClassRead md} {Ms₀ : List (TargetMajor md)} {cvTas : List (ConstantVal md)}
     {block : List (ConstantInfo md)}
-    {out : List (ConstantVal md × TargetMajor md × List (Expr md))} {F : Nat}
-    (h : Ix.Kernel.genRecCheck (Ix.Kernel.ShadowOps.fueled mode F) (Ix.Kernel.mkFEnv env) p
+    {out : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    (h : Ix.Kernel.genRecCheck (Ix.Kernel.ShadowOps.ofOps ops) (Ix.Kernel.mkFEnv env) p
       nestedBit params tbl rd Ms₀ cvTas block = .ok out) :
     ∀ o ∈ out, Ix.Kernel.reservedRecName o.1.name = false := by
   obtain ⟨R⟩ := Ix.Kernel.genRecCheck_run h
@@ -569,6 +570,17 @@ theorem genRecCheck_out_unreserved {mode : CheckMode} {env : Env md} {p : BlockS
   rw [hn]
   have := List.all_eq_true.mp hunres p.recs[i] (List.getElem_mem hil)
   exact eq_of_beq (by simpa using this)
+
+/-- `genRecCheck_out_unreservedAt` at the kernel's fuelled operations. -/
+theorem genRecCheck_out_unreserved {mode : CheckMode} {env : Env md} {p : BlockShape md}
+    {nestedBit : Bool} {params : List (Expr md)} {tbl : List (Ix.Kernel.NestCtorNf md)}
+    {rd : Ix.Kernel.ClassRead md} {Ms₀ : List (TargetMajor md)} {cvTas : List (ConstantVal md)}
+    {block : List (ConstantInfo md)}
+    {out : List (ConstantVal md × TargetMajor md × List (Expr md))} {F : Nat}
+    (h : Ix.Kernel.genRecCheck (Ix.Kernel.ShadowOps.fueled mode F) (Ix.Kernel.mkFEnv env) p
+      nestedBit params tbl rd Ms₀ cvTas block = .ok out) :
+    ∀ o ∈ out, Ix.Kernel.reservedRecName o.1.name = false :=
+  genRecCheck_out_unreservedAt h
 
 set_option maxHeartbeats 1000000 in
 /-- **The stored family's stage**: the recursors' stage's four facts at the environment holding,
@@ -724,5 +736,30 @@ theorem recSwapStage_of_check {μ : CheckMode} {envC : Env md} {p : BlockShape m
   refine Or.inr ⟨hB, hBr, fun hmn => ?_⟩
   have hl' : x.1.levelParams = t.1.levelParams := by rw [hx1]
   exact auxRuleFireR_congr hl' (haux hmn)
+
+/-- **The stored family's stage, off the install's run** at any operations:
+`recSwapStage_of_check` with the generated family's freshness, guards and firing read off the
+recursors' check `checkBlockRec`. -/
+theorem recSwapStage_of_rec {μ : CheckMode} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {envC : Env md} {p : Ix.Kernel.BlockParts md} {nested : Bool} {params : List (Expr md)}
+    {tbl : List (Ix.Kernel.NestCtorNf md)} {rd : Ix.Kernel.ClassRead md} {Ms : List (TargetMajor md)}
+    {block : List (ConstantInfo md)} {cvTas : List (ConstantVal md)}
+    {out out' : List (ConstantVal md × TargetMajor md × List (Expr md))}
+    {mpC : EnvModelM V μ envC}
+    (hst : BlockRecStagedT μ envC p.toBlockShape out mpC)
+    (hRec : Ix.Kernel.checkBlockRec ops envC p nested params tbl rd Ms block cvTas = .ok out)
+    (hchk : Ix.Kernel.checkStoredRecs (m := Ix.Kernel.CheckM md) envC.find? p.toBlockShape rd block
+      out = .ok out')
+    (hfireD : ∀ (j : Nat) (t : ConstantVal md × TargetMajor md × List (Expr md)),
+      out'[j]? = some t →
+      ∀ rl ∈ Ix.Kernel.tgtStoredRules envC.find? (·.constsResolve envC) t.1
+          (p.toBlockShape.majorIdxAt j) (p.toBlockShape.rulePrefixAt j) t.2.1 t.2.2,
+        rl.fire ≠ .inert) :
+    BlockRecStagedAt μ envC
+      (Ix.Kernel.consBlockRecsT envC.find? (·.constsResolve envC) p.toBlockShape 0 out' envC)
+      mpC := by
+  have hgen := Ix.Kernel.checkBlockRec_gen hRec
+  exact recSwapStage_of_check hst hchk (Ix.Kernel.genRecCheck_out_fresh hgen.1)
+    (genRecCheck_out_unreservedAt hgen.1) hgen.2 hfireD
 
 end Ix.Kernel.Model
