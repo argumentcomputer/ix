@@ -647,6 +647,15 @@ lean_exe «tiling2-fixed-root-check» where
   root := `Scripts.CheckTiling2FixedRoot
   moreLinkObjs := #[ix_rs]
 
+/-- Sharded per-circuit closed-link certificate emitter (`Scripts/EmitClosedLinkCerts.lean`)
+for the tree-constant Multi-STARK packages (`recursion`, `aggregation`, `aggregation-c`,
+`ixvm-a`). Emits generated `.lean` shards into `.lake/closed-links` (built via the non-default
+`IxClosedLinks` library target). -/
+lean_exe «emit-closed-link-certs» where
+  root := `Scripts.EmitClosedLinkCerts
+  supportInterpreter := true
+  moreLinkObjs := #[ix_rs]
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
@@ -902,7 +911,7 @@ def coveredModules : IO (Array Lean.Name) := do
 /-- Executable targets that import the nested formal/Mathlib packages and are
 checked in the formal CI job (`check-formal-modules`) when `build-all` runs
 with `--host-only`. -/
-def formalOnlyExes : List String := ["formal-package-tests"]
+def formalOnlyExes : List String := ["formal-package-tests", "emit-closed-link-certs"]
 
 /-- Modules under `coveredDirs` whose transitive imports reach Mathlib (through
 `Aiur`/`IxVM`/`MultiStark`). `checkModules` splits them from `--host-only` so
@@ -917,6 +926,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   s.startsWith "Ix.Cert.Compression." ||
   s.startsWith "Ix.Cert.AiurCompression." ||
   s.startsWith "Ix.Cert.Security." ||
+  m == `Ix.Cert.ProgramBridge.ClosedLinkCerts ||
   m == `Ix.Cert.Security128ClosureManifest ||
   m == `Ix.Cert.StatementClosureManifest ||
   m == `Ix.Cert.AiurCompressionClosureManifest ||
@@ -1023,7 +1033,7 @@ script "get-exe-targets" := do
   return 0
 
 /-- Libraries `build-all` leaves to their own step (see each library's comment). -/
-def separateLibs : List String := ["IxVM_A_Refinement"]
+def separateLibs : List String := ["IxVM_A_Refinement", "IxClosedLinks"]
 
 @[lint_driver]
 script "build-all" (args) := do
@@ -1152,6 +1162,25 @@ lean_lib IxVM_A_Refinement where
   globs := #[.submodules `IxVM_A_Refinement]
 
 end IxVM_A_Refinement
+
+section IxClosedLinks
+
+/-- **Closed per-circuit Multi-STARK key-to-program link certificates** (`W7` / `G4`).
+Generated into the gitignored `.lake/closed-links` source tree by `emit-closed-link-certs`
+(never committed to git). Non-default target skipped by `build-all` (`separateLibs`);
+clean-checkout `lake build` succeeds without `.lake/closed-links` present. Once generated,
+`lake build IxClosedLinks` (or `IxClosedLinks.<Pkg>.Assemble`) kernel-checks every per-circuit
+`CircuitSem` certificate and assembles closed `ProgramLink` / `IxVMLink` theorems with an
+explicit `Lean.collectAxioms` guard. -/
+lean_lib IxClosedLinks where
+  srcDir := ".lake/closed-links"
+  roots := #[`IxClosedLinks]
+  globs := #[.andSubmodules `IxClosedLinks]
+  -- The generated shards are large literal definitions; elaborating them needs the same
+  -- heartbeat budget as `IxTranslateClosure` (`IxCCAiur/lakefile.toml`).
+  moreLeanArgs := #["-DmaxHeartbeats=40000000"]
+
+end IxClosedLinks
 
 section IxCK
 
