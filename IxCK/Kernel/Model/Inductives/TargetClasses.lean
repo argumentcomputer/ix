@@ -191,16 +191,18 @@ end Cases
 /-! ## 3. The rows at every class -/
 
 /-- The stored rule at `(c, j)`, below the constructor count. -/
-theorem tgtRule_exists {envC : (Env md)} {F : Nat} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
+theorem tgtRule_exists {envC : (Env md)} {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR) {c : Nat} (hc : c < rs.length)
+    (h : Ix.Kernel.RecStageG ops envC pp cvTas ctorsAs rs memR) {c : Nat} (hc : c < rs.length)
     {j : Nat} (hj : j < blockRecNCt rs c) :
     ∃ cA rhs, rs[c].2.2.2[j]? = some cA ∧ rs[c].2.1[j]? = some rhs := by
   have hr : rs[c]? = some rs[c] := List.getElem?_eq_getElem hc
   have hjr : j < rs[c].2.2.2.length := by
     rw [blockRecNCt, List.getD_eq_getElem?_getD, hr, Option.getD_some] at hj; exact hj
+  obtain ⟨R⟩ := id h
   exact ⟨_, _, List.getElem?_eq_getElem hjr,
-    List.getElem?_eq_getElem (by rw [recStage_rulesLen h hr]; exact hjr)⟩
+    List.getElem?_eq_getElem (by rw [R.rulesLen hr]; exact hjr)⟩
 
 end Ix.Kernel.Model

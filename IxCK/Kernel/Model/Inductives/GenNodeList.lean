@@ -126,13 +126,13 @@ theorem _root_.Ix.Kernel.ClassMajorRun.pfvs_eq {ops : Ix.Kernel.CheckerOps md (I
 
 section Run
 
-variable {μ : CheckMode} {F : Nat} {env₁ envC : (Env md)} {p : (BlockParts md)} {nestedBit : Bool}
+variable {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {env₁ envC : (Env md)} {p : (BlockParts md)} {nestedBit : Bool}
   {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
 /-- A stored recursor's class has a motive: it indexes the run's classes. -/
 theorem genRecCls_lt
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {i c : Nat} (hc : R.rd.recCls[i]? = some c) :
     c < R.Ms.length ∧ R.Ms.length = R.Ms₀.length ∧ R.Ms₀.length = R.rd.classes.length := by
   obtain ⟨s, hs⟩ := Ix.Kernel.classRead_recCls_motive R.hrd c (List.mem_of_getElem? hc)
@@ -147,16 +147,16 @@ theorem genRecCls_lt
 /-- **A stored recursor's major is its class's** (`genRecRun_at`), the
 class a checked major with its table entries. -/
 theorem genOut_cls
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {i : Nat} (hi : i < out.length) :
     ∃ rc cls cvG rhss M₀ nfs, p.recs[i]? = some rc ∧ R.rd.recCls[i]? = some cls ∧
       cls < R.Ms.length ∧ R.Ms₀[cls]? = some M₀ ∧
       R.Ms[cls]? = some { M₀ with nfs := nfs } ∧
       out[i]? = some (cvG, { M₀ with nfs := nfs }, rhss) ∧
-      Nonempty (Ix.Kernel.ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc cls cvG) ∧
-      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
+      Nonempty (Ix.Kernel.ClassRecTyRun ops (mkFEnv envC) R.g p.k rc cls cvG) ∧
+      Nonempty (ClassMajorRun ops (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
         (R.keys.getD cls default) M₀) ∧
-      Ix.Kernel.targetMajorNfs (fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type))
+      Ix.Kernel.targetMajorNfs ops envC p.toBlockShape (cvTas.map (·.type))
         M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs := by
   have hlenO := (Ix.Kernel.classRecsRulesOk_run R.hrules).1
   have hlenG := (Ix.Kernel.classRecTysOk_run R.hcvGs).1
@@ -180,14 +180,14 @@ theorem genOut_cls
 
 /-- The same, at `tgtMajor`. -/
 theorem genTgtMajor
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {i : Nat} (hi : i < (Ix.Kernel.tgtRs out).length) :
     ∃ cls M₀ nfs, R.rd.recCls[i]? = some cls ∧ cls < R.Ms.length ∧ R.Ms₀[cls]? = some M₀ ∧
       R.Ms[cls]? = some { M₀ with nfs := nfs } ∧
       tgtMajor out i = { M₀ with nfs := nfs } ∧
-      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
+      Nonempty (ClassMajorRun ops (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
         (R.keys.getD cls default) M₀) ∧
-      Ix.Kernel.targetMajorNfs (fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type))
+      Ix.Kernel.targetMajorNfs ops envC p.toBlockShape (cvTas.map (·.type))
         M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs := by
   have hi' : i < out.length := by simpa [Ix.Kernel.tgtRs] using hi
   obtain ⟨-, cls, cvG, rhss, M₀, nfs, -, hc, hlt, hM₀, hMs, ho, -, hMR, hnfs⟩ := genOut_cls R hi'
@@ -213,7 +213,7 @@ theorem _root_.Ix.Kernel.ClassMajorRun.member_of {ops : Ix.Kernel.CheckerOps md 
 /-- **A stored recursor's prefix, target and member class** at the
 generated run. -/
 theorem genRec_at
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : Ix.Kernel.ClassGenScoped R.g) {c : Nat}
     (hc : c < (Ix.Kernel.tgtRs out).length) :
     tgtRP p.toBlockShape c = R.pre.length ∧ p.toBlockShape.rulePrefixAt c = R.pre.length ∧
@@ -249,7 +249,7 @@ theorem genRec_at
 
 /-- Every class's parameter openers are at most the block's parameters. -/
 theorem genMs_pfvs_len
-    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : Ix.Kernel.ClassGenScoped R.g) (t : Nat) :
     (R.Ms.getD t default).pfvs.length ≤ p.nP := by
   rw [List.getD_eq_getElem?_getD]
