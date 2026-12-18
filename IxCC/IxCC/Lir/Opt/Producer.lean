@@ -364,7 +364,7 @@ def slowExitStepT (p : Program) (fi : FunId) : Program × Steps :=
                 if q1 == q then (p, #[])
                 else
                   let (r, s2) := mergeJumpAtT q1 fi
-                  if hotSizeAt r fi < hotSizeAt p fi then
+                  if hotCostAt r fi < hotCostAt p fi then
                     match setChecked p fi F G pl with
                     | some (_, s0) => (r, (#[.step s0] ++ s1) ++ s2)
                     | none => (p, #[])
@@ -430,7 +430,7 @@ only `fi`, so the functions the scan reaches are those of the input with a site,
 pass is `specPassT` over the first `fuel` of them. -/
 def mergeJumpPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
-  let fis := ((List.range p.funcs.size).filter fun fi =>
+  let fis := ((hotFuncOrder p.funcs).filter fun fi =>
     !doneFns.contains fi &&
       match p.funcs[fi]? with
       | some F => F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome
@@ -467,7 +467,7 @@ only `fi`, so the functions the scan reaches are those of the input with a site,
 pass is `specPassT` over the first `fuel` of them. -/
 def sinkLoadPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
-  let fis := ((List.range p.funcs.size).filter fun fi =>
+  let fis := ((hotFuncOrder p.funcs).filter fun fi =>
     !doneFns.contains fi &&
       match p.funcs[fi]? with
       | some F => F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome
@@ -488,39 +488,31 @@ private def versionOddFuncSimplifiesFast (p : Program) (fi : FunId)
   match versionOddFuncSite p fi oddParams with
   | none => false
   | some q =>
-      let size (r : Program) : Nat := ((r.funcs[fi]?).map Func.size).getD 0
-      size (mergeJumpAtT (localAtT q fi).1 fi).1 <
-        2 * size (mergeJumpAtT (localAtT p fi).1 fi).1 + oddParams.length
+      hotCostAt (mergeJumpAtT (localAtT q fi).1 fi).1 fi <
+        hotCostAt (mergeJumpAtT (localAtT p fi).1 fi).1 fi + oddParams.length + 1
 
-private def findNextVersionOddFuncSiteFrom (doneFns : Src.NatSet) (p : Program) (start : Nat) :
-    Option (FunId × List Lir.VReg) :=
-  let rec go (fi : Nat) : Option (FunId × List Lir.VReg) :=
-    if h : fi < p.funcs.size then
-      if doneFns.contains fi then go (fi + 1)
-      else
-        let F := p.funcs[fi]
-        match findVersionOddFuncSiteIn p fi F with
-        | none => go (fi + 1)
-        | some ps =>
-            if versionOddFuncSimplifiesFast p fi ps then some (fi, ps)
-            else go (fi + 1)
-    else none
-  termination_by p.funcs.size - fi
-  go start
-
-/-- `versionOddFuncLoop` with its steps (single linear scan over functions). -/
+/-- `versionOddFuncLoop` with its steps (single linear scan over `hotFuncOrder`). -/
 def versionOddFuncLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
-  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
-    | 0, _, _, p, acc => (p, acc)
-    | fuel + 1, start, doneFns, p, acc =>
-        match findNextVersionOddFuncSiteFrom doneFns p start with
-        | none => (p, acc)
-        | some (fi, oddParams) =>
-            match structStepT p fi (.versionOddFunc fi oddParams) with
-            | none => (p, acc)
-            | some (q, s) => go fuel (fi + 1) (doneFns.insert fi) q (acc ++ s)
-  go fuel 0 doneFns p acc
+  let rec go : List FunId → Nat → Src.NatSet → Program → Steps → Program × Steps
+    | [], _, _, p, acc => (p, acc)
+    | fi :: rest, rem, doneFns, p, acc =>
+        match rem with
+        | 0 => (p, acc)
+        | rem' + 1 =>
+            if doneFns.contains fi then go rest (rem' + 1) doneFns p acc
+            else match p.funcs[fi]? with
+            | none => go rest (rem' + 1) doneFns p acc
+            | some F =>
+                match findVersionOddFuncSiteIn p fi F with
+                | none => go rest (rem' + 1) doneFns p acc
+                | some oddParams =>
+                    if !versionOddFuncSimplifiesFast p fi oddParams then
+                      go rest (rem' + 1) doneFns p acc
+                    else match structStepT p fi (.versionOddFunc fi oddParams) with
+                    | none => (p, acc)
+                    | some (q, s) => go rest rem' (doneFns.insert fi) q (acc ++ s)
+  go (hotFuncOrder p.funcs) fuel doneFns p acc
 
 /-- `inlineTailLoop deny` with its steps. -/
 def inlineTailLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
@@ -608,7 +600,7 @@ matches `p`'s and remaining `fuel` suffices, falling back to sequential executio
 def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
   let sums0 := localSums p
-  let fis := (List.range p.funcs.size).filter fun fi =>
+  let fis := (hotFuncOrder p.funcs).filter fun fi =>
     !skipFns.contains fi &&
       match p.funcs[fi]? with
       | some F => (findIfConvDiamondSite F).isSome
@@ -639,7 +631,8 @@ def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) 
           else runSeq ()
   (q, steps)
 
-/-- `inlineSelfLoop` with its steps. -/
+/-- `inlineSelfLoop` with its steps, running `slowExitStepT` after each peel so cold slow returns
+from inlined versioned copies split out of the caller's hot continuation. -/
 def inlineSelfLoopT : Nat → Src.NatMap Nat → Program → Steps → Program × Steps
   | 0, _, p, acc => (p, acc)
   | fuel + 1, counts, p, acc =>
@@ -649,8 +642,9 @@ def inlineSelfLoopT : Nat → Src.NatMap Nat → Program → Steps → Program �
           match structStepT p fi (.inlineCall fi blk pos) with
           | none => (p, acc)
           | some (q, s) =>
+              let (q1, s1) := slowExitStepT q fi
               let counts' := counts.insert fi (counts.getD fi 0 + 1)
-              inlineSelfLoopT fuel counts' q (acc ++ s)
+              inlineSelfLoopT fuel counts' q1 (acc ++ s ++ s1)
 
 /-- `unrollLoop` with its steps. -/
 def unrollLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
