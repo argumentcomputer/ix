@@ -1354,7 +1354,11 @@ def recRule (r : Ix.Kernel.RecRule md) : Ix.Kernel.RecRule md' :=
 def indCaps (c : Ix.Kernel.IndCaps md) : Ix.Kernel.IndCaps md' :=
   { eta := c.eta, etaCtor := c.etaCtor.map σ, etaParams := c.etaParams,
     etaFields := c.etaFields, unitlike := c.unitlike, unitParams := c.unitParams,
-    ruleK := c.ruleK, sortZ := c.sortZ }
+    ruleK := c.ruleK, sortZ := c.sortZ, all := c.all.map σ, nparams := c.nparams,
+    ctors := c.ctors.map σ }
+
+theorem indCaps_keyMap (f : md.Id → md'.Id) (c : Ix.Kernel.IndCaps md) :
+    indCaps (Ix.Kernel.Key.map f) c = c.mapKeys f := rfl
 
 def projTable (t : Ix.Kernel.ProjTable md) : Ix.Kernel.ProjTable md' :=
   { structName := σ t.structName, levelParams := t.levelParams, numParams := t.numParams,
