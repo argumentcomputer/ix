@@ -27,8 +27,11 @@ def main (args : List String) : IO UInt32 := do
   let theoremLimits := { Src.KernelFront.defaultLimits with
     maxRecords := 65536, maxBlobs := 65536, maxTotalBytes := 128 * 1024 * 1024,
     maxRecordBytes := 8 * 1024 * 1024 }
+  -- The EP1 binary closure with its `Nat` library also exceeds 16 MiB.
+  let binaryLimits := { Src.KernelFront.defaultLimits with
+    maxRecords := 65536, maxBlobs := 65536, maxTotalBytes := 64 * 1024 * 1024 }
   if elf == "--closures-only" then
-    let some _ := verifyClosures pins binBytes thmBytes Src.KernelFront.defaultLimits theoremLimits
+    let some _ := verifyClosures pins binBytes thmBytes binaryLimits theoremLimits
       | IO.eprintln "Route D rejected the pins or theorem closure"
         return 3
     IO.println "Closures only. IxCK accepted the theorem environment and sub-reading passed."
@@ -39,7 +42,7 @@ def main (args : List String) : IO UInt32 := do
     return 5
   else
     let exeBytes ← IO.FS.readBinFile elf
-    let some _ := verifyUnified pins exeBytes binBytes thmBytes none Src.KernelFront.defaultLimits theoremLimits
+    let some _ := verifyUnified pins exeBytes binBytes thmBytes none binaryLimits theoremLimits
       | IO.eprintln "Route D rejected the artifact, pins or theorem closure"
         return 3
     IO.println s!"ELF BLAKE3 {Ixon.Address.blake3Pure exeBytes}"

@@ -27,7 +27,7 @@ universe u
 /-- **`Admits` before the owner-approved restatement**: IxCK's full checker accepts the committed
 environment at the claim's limits, with result `acc`, and the reader keys the target. -/
 def AdmitsChecked (claim : Claim) (envBytes : ByteArray) (acc : Src.KernelFront.Accepted) : Prop :=
-  ∃ env, Ixon.V3.decodeAnonymousEnv envBytes = .ok env ∧
+  ∃ env, Recheck.decodeEnvAt envBytes claim.kernelLimits = .ok env ∧
     env.root = claim.env ∧
     env.bindingAddress = some claim.roleTable ∧
     Src.KernelFront.accept env claim.kernelLimits = .ok acc ∧

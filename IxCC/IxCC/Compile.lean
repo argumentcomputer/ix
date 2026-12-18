@@ -214,11 +214,11 @@ def ingressRoots (env : Ixon.V3.Env) (chosen : Array (Ixon.Address × Option Str
   pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
 
 /-- **Ingress of the environment's bytes for one target named `name`**: the envelope
-decoded (`Ixon.V3.decodeAnonymousEnv`: every constant and blob under its address), the
+decoded (`Recheck.decodeEnvAt` under `limits`: every constant and blob under its address), the
 target a constant of it, and `ingressRoots` with the target as the only root. -/
 def ingressAs (envBytes : ByteArray) (target : Ixon.Address) (name : Option String)
     (limits : Ix.Kernel.Admission.Limits) : Except Err Input := do
-  let env ← (Ixon.V3.decodeAnonymousEnv envBytes).mapError fun m => ingressErr "decode" m
+  let env ← (Recheck.decodeEnvAt envBytes limits).mapError fun m => ingressErr "decode" m
   let () ← require (env.consts.contains target)
     (ingressErr "roots" s!"target {target} is not a constant of the environment")
   ingressRoots env #[(target, name)] limits

@@ -52,7 +52,7 @@ namespace IxCC.Correct
 accepts `env` at `limits`, returning `acc`. -/
 def AdmissionObligation (envBytes : ByteArray) (env : Ixon.V3.Env)
     (limits : Ix.Kernel.Admission.Limits) (acc : Src.KernelFront.Accepted) : Prop :=
-  Ixon.V3.decodeAnonymousEnv envBytes = .ok env ∧ Src.KernelFront.accept env limits = .ok acc
+  Recheck.decodeEnvAt envBytes limits = .ok env ∧ Src.KernelFront.accept env limits = .ok acc
 
 /-- **The seed-closure obligation**: on whatever `checkAdmitted` returns, the
 seed-closure check `compile` runs after the checker passes. -/

@@ -623,7 +623,7 @@ theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon
         have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
           fun ns hns => hs.neverWrong ns (hns.trans harity.symm)
         have hadm : Admits.{u} claim envBytes c.inp.kernel.acc :=
-          admits_of_accept.{u} ⟨c.inp.env, hdec, henv.symm,
+          admits_of_accept.{u} ⟨c.inp.env, by dsimp only [claim]; rw [hopts]; exact hdec, henv.symm,
             by dsimp only [claim]; rw [hrt]; exact hrole,
             by dsimp only [claim]; rw [hopts]; exact haccept,
             hs.ground.target_key⟩
@@ -693,7 +693,7 @@ theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon
         have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon rc.front.src ns :=
           fun ns hns => returnsCanon_of_shape hc hroot hres (hsr ns hns)
         have hadm : Admits.{u} claim envBytes c.inp.kernel.acc :=
-          admits_of_accept.{u} ⟨c.inp.env, hdec, henv.symm,
+          admits_of_accept.{u} ⟨c.inp.env, by dsimp only [claim]; rw [hopts]; exact hdec, henv.symm,
             by dsimp only [claim]; rw [hrt]; exact hrole,
             by dsimp only [claim]; rw [hopts]; exact haccept,
             hok.target_key⟩

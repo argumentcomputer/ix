@@ -120,7 +120,7 @@ theorem ingressRoots_eq_admitted {env : Ixon.V3.Env}
 theorem ingressAs_eq_admitted {envBytes : ByteArray} {target : Ixon.Address}
     {name : Option String} {limits : Ix.Kernel.Admission.Limits} {env : Ixon.V3.Env}
     {acc : Src.KernelFront.Accepted}
-    (hdec : Ixon.V3.decodeAnonymousEnv envBytes = .ok env)
+    (hdec : Recheck.decodeEnvAt envBytes limits = .ok env)
     (hacc : Src.KernelFront.accept env limits = .ok acc) :
     ingressAs envBytes target name limits = ingressAdmittedAs env target name acc := by
   have hroots : ingressRoots env #[(target, name)] limits =
@@ -132,7 +132,7 @@ theorem ingressAs_eq_admitted {envBytes : ByteArray} {target : Ixon.Address}
 
 theorem ingress_eq_admitted {envBytes : ByteArray} {target : Ixon.Address}
     {limits : Ix.Kernel.Admission.Limits} {env : Ixon.V3.Env} {acc : Src.KernelFront.Accepted}
-    (hdec : Ixon.V3.decodeAnonymousEnv envBytes = .ok env)
+    (hdec : Recheck.decodeEnvAt envBytes limits = .ok env)
     (hacc : Src.KernelFront.accept env limits = .ok acc) :
     ingress envBytes target limits = ingressAdmitted env target acc :=
   ingressAs_eq_admitted hdec hacc
@@ -141,7 +141,7 @@ theorem ingress_eq_admitted {envBytes : ByteArray} {target : Ixon.Address}
 the kernel's acceptance at the options' limits. -/
 theorem check_eq_admitted {envBytes : ByteArray} {target : Ixon.Address} {opts : Options}
     {env : Ixon.V3.Env} {acc : Src.KernelFront.Accepted}
-    (hdec : Ixon.V3.decodeAnonymousEnv envBytes = .ok env)
+    (hdec : Recheck.decodeEnvAt envBytes opts.kernelLimits = .ok env)
     (hacc : Src.KernelFront.accept env opts.kernelLimits = .ok acc) :
     check envBytes target opts = (checkAdmitted env target opts acc >>= fun c =>
       seedClosure c.inp target c.replay.table opts.kernelLimits >>= fun _ => pure c) := by
@@ -153,7 +153,7 @@ theorem check_eq_admitted {envBytes : ByteArray} {target : Ixon.Address} {opts :
 decoding and the kernel's acceptance at the options' limits. -/
 theorem compile_eq_admitted {envBytes : ByteArray} {target : Ixon.Address} {opts : Options}
     {env : Ixon.V3.Env} {acc : Src.KernelFront.Accepted}
-    (hdec : Ixon.V3.decodeAnonymousEnv envBytes = .ok env)
+    (hdec : Recheck.decodeEnvAt envBytes opts.kernelLimits = .ok env)
     (hacc : Src.KernelFront.accept env opts.kernelLimits = .ok acc) :
     compile envBytes target opts = (checkAdmitted env target opts acc >>= fun c =>
       seedClosure c.inp target c.replay.table opts.kernelLimits >>= fun _ => build target opts c) := by
@@ -164,7 +164,7 @@ theorem compile_eq_admitted {envBytes : ByteArray} {target : Ixon.Address} {opts
 /-- A successful `compile` is a successful `compileAdmitted`, with the same output. -/
 theorem compileAdmitted_of_compile {envBytes : ByteArray} {target : Ixon.Address}
     {opts : Options} {env : Ixon.V3.Env} {acc : Src.KernelFront.Accepted} {out : Output}
-    (hdec : Ixon.V3.decodeAnonymousEnv envBytes = .ok env)
+    (hdec : Recheck.decodeEnvAt envBytes opts.kernelLimits = .ok env)
     (hacc : Src.KernelFront.accept env opts.kernelLimits = .ok acc)
     (h : compile envBytes target opts = .ok out) :
     compileAdmitted env target opts acc = .ok out := by
@@ -179,7 +179,7 @@ theorem compileAdmitted_of_compile {envBytes : ByteArray} {target : Ixon.Address
 `compile`, with the same output. -/
 theorem compile_of_compileAdmitted {envBytes : ByteArray} {target : Ixon.Address}
     {opts : Options} {env : Ixon.V3.Env} {acc : Src.KernelFront.Accepted} {out : Output}
-    (hdec : Ixon.V3.decodeAnonymousEnv envBytes = .ok env)
+    (hdec : Recheck.decodeEnvAt envBytes opts.kernelLimits = .ok env)
     (hacc : Src.KernelFront.accept env opts.kernelLimits = .ok acc)
     (hseed : ∀ c, checkAdmitted env target opts acc = .ok c →
       seedClosure c.inp target c.replay.table opts.kernelLimits = .ok ())

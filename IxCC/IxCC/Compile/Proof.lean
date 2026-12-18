@@ -77,7 +77,7 @@ target is a constant of it, and the rest is `ingressRoots_parts`. -/
 theorem ingressAs_parts {envBytes : ByteArray} {target : Ixon.Address} {name : Option String}
     {limits : Ix.Kernel.Admission.Limits} {inp : Input}
     (h : ingressAs envBytes target name limits = .ok inp) :
-    Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
+    Recheck.decodeEnvAt envBytes limits = .ok inp.env ∧
     inp.env.consts.contains target = true ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
     Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧
@@ -95,7 +95,7 @@ theorem ingressAs_parts {envBytes : ByteArray} {target : Ixon.Address} {name : O
 theorem ingress_parts {envBytes : ByteArray} {target : Ixon.Address}
     {limits : Ix.Kernel.Admission.Limits} {inp : Input}
     (h : ingress envBytes target limits = .ok inp) :
-    Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
+    Recheck.decodeEnvAt envBytes limits = .ok inp.env ∧
     inp.env.consts.contains target = true ∧
     Src.KernelFront.accept inp.env limits = .ok inp.kernel.acc ∧
     Src.KernelFront.defaultModeCheck { inp.kernel.acc with eqns := modeCheckEqns inp.hints } = .ok () ∧

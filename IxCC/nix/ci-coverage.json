@@ -2390,10 +2390,10 @@
   "IxCCCorrect.VerifySoundStdin",
   "IxCCCorrect.VerifySoundStdinA"],
  "correct_axiom_sha256":
- "427f451c0077c1eedb46cc63cc6f45fcfa396d287f90f278cd3e1d375e969ce8",
- "correct_axiom_count": 467,
+ "a784e4e54995ea8dbb8e6b610e8793e58d84769d8db76fae475453238fe7f76a",
+ "correct_axiom_count": 469,
  "baseline":
- "unified Mode 0x03 counted-cells: unconditional trap-freedom, grounded --stdin, and Route D",
+ "claim-bound decoder caps (Admits at the claim kernel limits) and cells-route backWork cap",
  "axiom_sha256":
  "7f64c9ebbc1fff5753d74e20c22aa14419716aa4cbd219f53a6df6425f4905c8",
  "axiom_count": 9583}

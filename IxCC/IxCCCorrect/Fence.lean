@@ -72,6 +72,15 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.argTerms_replicate' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.argTerms_replicate
 
+/-! `Admits` decodes at the claim's limits (`Recheck.decodeEnvAt`): the wire decoder at its own
+caps at the default limits, and caps within the ceilings at any limits. -/
+
+/-- info: 'IxCC.Recheck.decodeEnvAt_defaultLimits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.decodeEnvAt_defaultLimits
+
+/-- info: 'IxCC.Recheck.decodeCaps_le' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.decodeCaps_le
+
 /-! ## `IxCCCorrect.AdmitsKernel` -/
 
 /-- info: 'IxCC.Correct.installDecls_of_checkDecls' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -1418,6 +1418,7 @@ theorem verifyBytesRing0Sip_sound {sip : Ring0Sip} {envBytes : ByteArray}
     simp only [hing, Bool.and_eq_true, beq_iff_eq] at hver
     obtain ⟨⟨⟨⟨⟨henvRoot, hrole⟩, hseed⟩, hcanon⟩, hasserts⟩, hprog⟩ := hver
     obtain ⟨hdec, hacc, hfrom, htier, hrd, hfe, hingProg⟩ := Recheck.ingressHints_parts hing
+    rw [Recheck.decodeEnvAt_defaultLimits] at hdec
     have hkf4 :
         ∃ (tc : Src.Table.TableCert)
           (cl : CompileClaim.ClosureAccepted inp sip.claim.target tc Src.KernelFront.defaultLimits),
