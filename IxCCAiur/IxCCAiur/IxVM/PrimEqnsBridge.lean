@@ -211,8 +211,8 @@ theorem constsResolve_instantiateLevelParams (env : Env .anon)
 theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
     {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
-    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
-    (h0 : EnvModelT V .verified env₀)
+    {ds : List (Declaration .anon × Option (BlockRecords .anon))} {ctx : FinalEnv .anon}
+    (h0 : EnvModelUT V .verified env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
     FinalTrieInv ctx.trie ∧
     FinalEnvAgree env ctx ∧
@@ -221,7 +221,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
     StoreClosed env ∧
     RecCtorsResolved env ∧
     NatOpGuardInv env ∧
-    EnvModelT V .verified env ∧
+    EnvModelUT V .verified env ∧
     PrimEnableValid ctx.prim env := by
   unfold checkDeclsTrieFinalFromWithFinal at h
   dsimp only at h
@@ -276,7 +276,7 @@ theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
 `checkDeclsTrieFinalWithFinal` run from `Env.empty`. -/
 theorem checkDeclsTrieFinalWithFinal_facts (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
-    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon)}
+    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx, env)) :
     FinalTrieInv ctx.trie ∧
@@ -288,11 +288,12 @@ theorem checkDeclsTrieFinalWithFinal_facts (V : Type w) [SetTheory V]
     NatOpGuardInv env ∧
     EnvModelT V .verified env ∧
     PrimEnableValid ctx.prim env :=
-  checkDeclsTrieFinalFromWithFinal_facts V EnvModelT.empty h
+  let ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := checkDeclsTrieFinalFromWithFinal_facts V EnvModelUT.empty h
+  ⟨h1, h2, h3, h4, h5, h6, h7, h8.toT, h9⟩
 
 /-- Environment and lookup invariants extracted from `ClaimVerify.runCertifiedKernelTrie`. -/
 theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
     FinalTrieInv ctx.trie ∧
@@ -321,8 +322,8 @@ theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
 theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
     {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
-    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
-    (h0 : EnvModelT V .verified env₀)
+    {ds : List (Declaration .anon × Option (BlockRecords .anon))} {ctx : FinalEnv .anon}
+    (h0 : EnvModelUT V .verified env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
     ctx.trie.WF ∧ ctx.prim = PrimEnable.none := by
   unfold checkDeclsTrieFinalFromWithFinal at h
@@ -363,16 +364,16 @@ theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory
 `checkDeclsTrieFinalWithFinal` starting at `Env.empty`. -/
 theorem checkDeclsTrieFinalWithFinal_trieWF_and_prim (V : Type w) [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
-    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon)}
+    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx, env)) :
     ctx.trie.WF ∧ ctx.prim = PrimEnable.none :=
-  checkDeclsTrieFinalFromWithFinal_trieWF_and_prim V EnvModelT.empty h
+  checkDeclsTrieFinalFromWithFinal_trieWF_and_prim V EnvModelUT.empty h
 
 /-- Trie well-formedness (`ctx.trie.WF`) and `ctx.prim = PrimEnable.none` extracted from
 `ClaimVerify.runCertifiedKernelTrie`. -/
 theorem runCertifiedKernelTrie_trieWF_and_prim (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
     ctx.trie.WF ∧ ctx.prim = PrimEnable.none := by
@@ -2940,7 +2941,7 @@ theorem primEqnEnv_of_checkRoleEquationsStrict {V : Type w} [SetTheory V]
 (`ctx.hasStr`, `checkAllEqnsBound`, `checkBindingRoleShapesMinFinal`, `checkRoleEquationsStrict`)
 in any set theory `V`. -/
 theorem primEqnEnv_of_runCertifiedKernelTrie_checked (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon} {rt : WRoleTable}
     (hrun : runCertifiedKernelTrie pre ev ds = some (ctx, env))
     (hstr : ctx.hasStr = true)
@@ -2955,7 +2956,7 @@ theorem primEqnEnv_of_runCertifiedKernelTrie_checked (V : Type w) [SetTheory V]
 checks (`ctx.hasStr`, `checkAllEqnsBound`, `checkBindingRoleShapesMinFinal`,
 `checkRoleEquationsStrict`). -/
 theorem primEnableValid_of_runCertifiedKernelTrie_checked (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon} {rt : WRoleTable}
     (hrun : runCertifiedKernelTrie pre ev ds = some (ctx, env))
     (hstr : ctx.hasStr = true)
@@ -3406,7 +3407,7 @@ theorem primEqnEnv_eraseThmVals_of_checkRoleEquationsStrict_of_allEqnsBound
 the executable checks (`ctx.hasStr`, `checkAllEqnsBound`, `checkBindingRoleShapesMinFinal`,
 `checkRoleEquationsStrict`). -/
 theorem primEqnEnv_eraseThmVals_of_runCertifiedKernelTrie_checked (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon} {rt : WRoleTable}
     (hrun : runCertifiedKernelTrie pre ev ds = some (ctx, env))
     (hstr : ctx.hasStr = true)
@@ -3425,7 +3426,7 @@ theorem primEqnEnv_eraseThmVals_of_runCertifiedKernelTrie_checked (V : Type w) [
 the executable checks (`ctx.hasStr`, `checkAllEqnsBound`, `checkBindingRoleShapesMinFinal`,
 `checkRoleEquationsStrict`). -/
 theorem primEnableValidND_of_runCertifiedKernelTrie_checked (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon} {rt : WRoleTable}
     (hrun : runCertifiedKernelTrie pre ev ds = some (ctx, env))
     (hstr : ctx.hasStr = true)
@@ -3860,7 +3861,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
     (h : verifyBindingStore s validator payload = 1) :
     validator = 3 ∧
     ∃ (pSpec pBind : ParseAddrWords) (rt : WRoleTable) (st : LoadedEnv)
-      (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
+      (ds : List (Declaration .anon × Option (BlockRecords .anon))) (ev : Evidences .anon) (preOk : Bool)
       (ctx : FinalEnv .anon) (env : Env .anon),
       parseAddrWords payload = pSpec ∧
       pSpec.ok = true ∧

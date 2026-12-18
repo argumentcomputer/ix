@@ -24,6 +24,7 @@ import IxCK.Kernel.Model.Annot.BitLemmas
 import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Model.Iota
 import IxCK.Kernel.Model.StoreCompanions
+import IxCK.Kernel.Model.StoreCompanionsU
 
 /-! # Standalone Semantic Soundness for Compiled `Eval` Claims (`IxCCAiur.IxVM.EvalSound`)
 
@@ -58,7 +59,7 @@ environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
      `Ix.Kernel.Rules.DefEq env 0 (.const kIn []) (.const kOut [])` and
      `Ix.DynamicLink.GroundedEval`.
 4. **Full `FinalEnv` Agreement & `ThmTyped` Preservation:**
-   - `runCertifiedKernelTrie_full` (including `ThmTyped env` via `StoreCompanions.thmTyped_declRunJ`
+   - `runCertifiedKernelTrie_full` (including `ThmTyped env` via `StoreCompanionsU.thmTyped_declRunJU`
      and exact bi-directional `∀ k, finalFind? ctx.trie k = env.find? k`).
 5. **End-to-End `checkEvalEnvPair` and `verifyEvalStore` Semantic Soundness:**
    - `checkEvalEnvPair` compares types and normal forms with exact `exprEqFO` (`D6`), yielding
@@ -1162,34 +1163,16 @@ theorem finalFind?_eq_env_find? {md : Mode} {ctx : FinalEnv md} {limit : Nat} {e
     have hle := hbound k c ci hf
     simp only [hle, ↓reduceIte]
 
-private theorem declRunJ_liftRoutes {md : Mode} {J : Judgements md}
-    {env env₂ : Env md} {d : Declaration md}
-    (h : DeclRunJ J
-      (fun b nP e₂ =>
-        (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-        DeclIndRunJ J env b e₂)
-      env d env₂) :
-    DeclRunJ J (IndRoutesJ J env) env d env₂ := by
-  cases d with
-  | indDecl block nP =>
-    simp only [DeclRunJ] at h ⊢
-    split at h
-    · exact h
-    · rcases h with hN | hM
-      · exact Or.inl hN
-      · exact Or.inr (Or.inl hM)
-  | _ => exact h
-
 /-- Single-declaration preservation of `ThmTyped` for `checkDeclTrieFinal`. -/
 theorem checkDeclTrieFinal_thmTyped {V : Type w} [SetTheory V] {md : Mode}
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
-    {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
+    {limit limit' : Nat} {env env' : Env md} {d : Declaration md} {recs? : Option (BlockRecords md)}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hrc : RecCtorsResolved env)
     (hprim : PrimEnableValid ctx.prim env)
     (h0 : EnvModelT V .verified env) (hTT : ThmTyped env)
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ThmTyped env' := by
   obtain ⟨⟨mp, _⟩, _⟩ := h0
   obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
@@ -1197,13 +1180,13 @@ theorem checkDeclTrieFinal_thmTyped {V : Type w} [SetTheory V] {md : Mode}
       mp.toEnvFacts.nat_op_guard hprim h
   rcases hstep with rfl | hrun
   · exact hTT
-  · exact thmTyped_declRunJ hTT (declRunJ_liftRoutes hrun)
+  · exact thmTyped_declRunJU hTT hrun
 
 /-- Loop preservation of `EnvAgree`, `FinalEnvAgree`, `RecCtorsResolved`, `PrimEnableValid`,
-`EnvModelT`, and `ThmTyped` across `checkDeclsTrieFinalLoop`. -/
+`EnvModelUT`, and `ThmTyped` across `checkDeclsTrieFinalLoop`. -/
 theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
-    ∀ {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
+    ∀ {ds : List (Declaration md × Option (BlockRecords md))} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
       {env env' : Env md},
       FinalTrieInv ctx.trie →
       EnvAgree ctx.trie limit env →
@@ -1211,7 +1194,7 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
       PrimEnableValid ctx.prim env →
-      EnvModelT V .verified env →
+      EnvModelUT V .verified env →
       ThmTyped env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
@@ -1222,7 +1205,7 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       RecCtorsResolved env' ∧
       FinalEnvAgree env' ctx' ∧
       PrimEnableValid ctx'.prim env' ∧
-      EnvModelT V .verified env' ∧
+      EnvModelUT V .verified env' ∧
       ThmTyped env'
   | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, hTT, h => by
     have ht := SilentM.ok.inj h
@@ -1232,9 +1215,10 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
     subst hcEq; subst hlEq; subst heEq
     exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc,
       FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hprim, h0, hTT⟩
-  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, hTT, h => by
+  | (d, recs?) :: ds, ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0,
+      hTT, h => by
     simp only [checkDeclsTrieFinalLoop] at h
-    cases hd : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
+    cases hd : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? with
     | error _ => simp only [hd] at h; exact nomatch h
     | ok st1 =>
       obtain ⟨ctx1, limit1, env1⟩ := st1
@@ -1248,7 +1232,7 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, hprim1, hm1⟩ :=
         checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc hprim h0 hd
       have hTT1 : ThmTyped env1 :=
-        checkDeclTrieFinal_thmTyped hinv hag hnlaLim0 hcaps hrc hprim h0 hTT hd
+        checkDeclTrieFinal_thmTyped hinv hag hnlaLim0 hcaps hrc hprim h0.toT hTT hd
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
       obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2, hTT2⟩ :=
         checkDeclsTrieFinalLoop_full hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 hTT1 h
@@ -1257,19 +1241,19 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
 
 /-- Full soundness package for `checkDeclsTrieFinalFromWithFinal`: yields
 `FinalEnvAgree`, exact bi-directional `finalFind? ctx'.trie k = env'.find? k`,
-`RecCtorsResolved`, `PrimEnableValid`, `EnvModelT V .verified env'`, and `ThmTyped env'`. -/
+`RecCtorsResolved`, `PrimEnableValid`, `EnvModelUT V .verified env'`, and `ThmTyped env'`. -/
 theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : Mode}
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
-    {ds : List (Declaration md)} {ctx' : FinalEnv md}
-    (h0 : EnvModelT V .verified env₀)
+    {ds : List (Declaration md × Option (BlockRecords md))} {ctx' : FinalEnv md}
+    (h0 : EnvModelUT V .verified env₀)
     (hTT0 : ThmTyped env₀)
     (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx', env')) :
     FinalEnvAgree env' ctx' ∧
     (∀ k, finalFind? ctx'.trie k = env'.find? k) ∧
     RecCtorsResolved env' ∧
     PrimEnableValid ctx'.prim env' ∧
-    EnvModelT V .verified env' ∧
+    EnvModelUT V .verified env' ∧
     ThmTyped env' := by
   unfold checkDeclsTrieFinalFromWithFinal at h
   dsimp only at h
@@ -1313,7 +1297,7 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
 `FinalEnvAgree`, exact bi-directional `finalFind? ctx.trie k = env.find? k`,
 `RecCtorsResolved`, `PrimEnableValid`, `EnvModelT V .verified env`, and `ThmTyped env`. -/
 theorem runCertifiedKernelTrie_full (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
     FinalEnvAgree env ctx ∧
@@ -1333,7 +1317,9 @@ theorem runCertifiedKernelTrie_full (V : Type w) [SetTheory V]
     | ok res =>
       rw [hchk] at h
       obtain rfl := Option.some.inj h
-      exact checkDeclsTrieFinalFromWithFinal_full V EnvModelT.empty ThmTyped.empty hchk
+      obtain ⟨hfa, hfind, hrc, hprim, hm, hTT⟩ :=
+        checkDeclsTrieFinalFromWithFinal_full V EnvModelUT.empty ThmTyped.empty hchk
+      exact ⟨hfa, hfind, hrc, hprim, hm.toT, hTT⟩
 
 /-! ## Section 5: Semantic Soundness for `checkEvalEnvPair` and `verifyEvalStore` -/
 
