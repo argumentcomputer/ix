@@ -1,5 +1,6 @@
 import Ix.Cert.Aggr.FixedIxvmKey
 import IxCCAiur.Compression.WireBridge.FixedChild
+import IxCCAiur.Compression.WireBridge.UnsegRomMirror
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -28,6 +29,20 @@ private theorem parallelRows_eq (k : Key) :
   simp only [parallelRows, List.all_eq_true, List.forall_mem_map, Task.spawn,
     WireBridge.keyRowWeightsMirrorOk, WireBridge.keyRomWidthsMirrorOk, Bool.and_eq_true,
     List.forall_mem_singleton, forall_and]
+
+/-- Per-circuit native ⇒ generic unsegmented-ROM differential check evaluated in parallel
+(`D3` §2 item 2b / L14). Provably equal to `WireBridge.keyCircuitUnsegRomMirrorOk`. -/
+private def parallelUnsegRomMirror (k : Key) : Bool :=
+  let tasks := k.circuits.toList.map fun c =>
+    Task.spawn fun _ =>
+      !keyCircuitHasUnsegmentedRomPull c || WireBridge.mirrorKeyCircuitHasUnsegmentedRom c
+  tasks.all Task.get
+
+theorem parallelUnsegRomMirror_eq (k : Key) :
+    parallelUnsegRomMirror k = WireBridge.keyCircuitUnsegRomMirrorOk k := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [parallelUnsegRomMirror, WireBridge.keyCircuitUnsegRomMirrorOk,
+    List.all_eq_true, Array.all_eq_true', List.forall_mem_map, Task.spawn, Array.mem_toList_iff]
 
 private def parallelCheck (vk : ByteArray) (width : Nat) : Bool :=
   match decodeKey vk with
@@ -111,6 +126,10 @@ end ChildKeyDiagnostic
 /-- info: 'parallelCheck_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms parallelCheck_eq
+
+/-- info: 'parallelUnsegRomMirror_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parallelUnsegRomMirror_eq
 
 /-- Compare the fixed-key table model and the pinned row charge on the
 same authenticated key. This does not execute the compiled controller. -/
@@ -488,10 +507,50 @@ private def checkParent (s : Source MultiStark.F) : IO Unit := do
       throw (IO.userError s!"fixed parent accepted a missing {name}")
   IO.println "prepared parent passed all 19 dispatch cases and missing-function controls"
 
+/-- Evaluate the native ⇒ generic unsegmented-ROM differential gate (`D3` §2 item 2b) on a
+key's decoded circuits and verify `fixedIxvmKeyAdmissible` consistency. -/
+private def checkUnsegRomDifferential (name : String) (raw : ByteArray) : IO Unit := do
+  let some k := decodeKey raw | throw (IO.userError s!"{name} key decoding failed")
+  unless parallelUnsegRomMirror k do
+    throw (IO.userError s!"{name} failed native ⇒ generic unsegmented-ROM differential gate")
+  let natFlag := keyHasUnsegmentedRom k
+  let mirFlag := WireBridge.mirrorKeyHasUnsegmentedRom k
+  if natFlag && !mirFlag then
+    throw (IO.userError s!"{name} violated keyUnsegRomMirrorOk (native=true, mirror=false)")
+  IO.println s!"{name} native ⇒ circuit unsegmented-ROM differential gate passed across {k.circuits.size} circuits (native={natFlag}, mirror={mirFlag})"
+  (← IO.getStdout).flush
+
+/-- Exercise the 6 adversarial native-true unsegmented-ROM fixtures and clean control against
+both `Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible` (`D3` item 2a) and
+`WireBridge.keyCircuitUnsegRomMirrorOk` (`D3` item 2b). -/
+private def checkAdmissibleAndDifferentialFixtures : IO Unit := do
+  for (label, k) in WireBridge.unsegRomAdversarialFixtures do
+    unless keyHasUnsegmentedRom k do
+      throw (IO.userError s!"adversarial fixture {label} was not flagged by native keyHasUnsegmentedRom")
+    unless WireBridge.mirrorKeyHasUnsegmentedRom k do
+      throw (IO.userError s!"adversarial fixture {label} was not flagged by mirrorKeyHasUnsegmentedRom")
+    unless WireBridge.keyCircuitUnsegRomMirrorOk k && WireBridge.keyUnsegRomMirrorOk k do
+      throw (IO.userError s!"adversarial fixture {label} failed keyUnsegRomMirrorOk")
+    let raw := encodeKey k
+    if Ix.Cert.Aggr.fixedIxvmKeyAdmissible raw || (Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible raw).isOk then
+      throw (IO.userError s!"fixedIxvmKeyAdmissible accepted adversarial unsegmented-ROM fixture {label}")
+  let clean := WireBridge.unsegRomFixtureClean
+  if keyHasUnsegmentedRom clean || WireBridge.mirrorKeyHasUnsegmentedRom clean then
+    throw (IO.userError "clean fixture unexpectedly flagged as unsegmented ROM")
+  unless WireBridge.keyCircuitUnsegRomMirrorOk clean && WireBridge.keyUnsegRomMirrorOk clean do
+    throw (IO.userError "clean fixture failed keyUnsegRomMirrorOk")
+  let cleanRaw := encodeKey clean
+  unless Ix.Cert.Aggr.fixedIxvmKeyAdmissible cleanRaw do
+    throw (IO.userError "fixedIxvmKeyAdmissible rejected clean v6 key fixture")
+  IO.ofExcept (Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible cleanRaw)
+  IO.println s!"admissible-key refusal and native ⇒ circuit ROM differential gate passed all {WireBridge.unsegRomAdversarialFixtures.length} adversarial fixtures and clean control"
+  (← IO.getStdout).flush
+
 /-- Check the table consumed by the fixed child model, including the ROM
 charge. Comparing lists also checks the circuit count and order. -/
 private def checkFixed (vmName : String) (raw : ByteArray) :
     IO (MultiStark.FixedIxvmKey.FlatIxvmTables × Source MultiStark.F) := do
+  IO.ofExcept (Ix.Cert.Aggr.checkFixedIxvmKeyAdmissible raw)
   let some k := decodeKey raw | throw (IO.userError s!"{vmName} key decoding failed")
   let some tbl := WireBridge.FixedChild.tableFor raw | throw (IO.userError "table decoding failed")
   let some ws := WireBridge.fixedRowWeightsWithRom tbl | throw (IO.userError "invalid row charge")
@@ -594,6 +653,7 @@ private def checkFixed (vmName : String) (raw : ByteArray) :
   return (tbl, src)
 
 def main (args : List String) : IO Unit := do
+  checkAdmissibleAndDifferentialFixtures
   let (fixed, vmProg, aggrProg, vmLabel, aggrLabel, vm, aggr) ← match args with
     | [vm, aggr] =>
       pure (false, compiledIxvmProgram, compiledAggrProgram, "IxVM-C", "aggregation-c", vm, aggr)
@@ -611,6 +671,7 @@ def main (args : List String) : IO Unit := do
       return (name, raw, childWidth kind)
   let mut fixedPrepared : Option (MultiStark.FixedIxvmKey.FlatIxvmTables × Source MultiStark.F) := none
   for (name, raw, width) in keys do
+    checkUnsegRomDifferential name raw
     if name == vmProg then
       if fixed then
         fixedPrepared := some (← checkFixed name raw)
