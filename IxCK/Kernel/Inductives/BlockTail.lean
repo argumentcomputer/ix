@@ -1,6 +1,8 @@
 module
 
 public import IxCK.Kernel.Inductives.GenRec
+public import IxCK.Kernel.Inductives.LeanRecEq
+public import IxCK.Kernel.Inductives.Gate.Syntax
 
 @[expose] public section
 
@@ -148,6 +150,94 @@ def checkBlockRec (ops : CheckerOps md m) (env : (Env md)) (p : (BlockParts md))
     cvTas block
   checkTgtRulesFire env.find? (·.constsResolve env) p.toBlockShape 0 out
   pure out
+
+/-- **The walk's shape of recursor `i`** (`LeanRecShape`), whose class major is `M`: the block's
+parameter count; per prefix slot, a motive or a minor premise with its inductive hypotheses
+(the pre-pass's reading `rd`); per rule, in `M`'s constructor order, the slot of the minor
+premise of the recursor's class (`rd.recCls`) at that constructor, and its field count.
+`none` when a constructor has no minor premise in the prefix. -/
+def storedRecShape (p : BlockShape md) (rd : ClassRead md) (i : Nat) (M : TargetMajor md) :
+    Option Semantics.LeanRecShape := do
+  let c := rd.recCls.getD i 0
+  let slots := rd.slots.map fun
+    | .motive _ => none
+    | .minor _ _ ihs => some ihs.length
+  let rules ← M.ctors.mapM fun (cv, nF) => do
+    let s ← (List.range rd.slots.length).find? fun s =>
+      match (rd.slots[s]? : Option (ClassSlot md)) with
+      | some (.minor c' C _) => c' == c && C == cv.name
+      | _ => false
+    pure (s, nF)
+  pure ({ nP := p.nP, slots, rules } : Semantics.LeanRecShape)
+
+/-- **One stored recursor against the generated one**: `stored` is recursor `i` as the block
+carries it, `gen` the generated recursor at the same position with its class major `M`. The
+name, the level parameters, the rule count and every rule's field count must be the generated
+ones.
+* At a member major: `leanRecEq`, the stored recursor up to Lean's annotation consumption. The
+  result is the generated entry with the built type and right-hand sides (the stored terms with
+  the generated binders' zero-ness data).
+* At an outside major (an auxiliary recursor of a nested block): the stored recursor must equal
+  the generated one up to equivalent levels, binder data not compared (`eqUpToLevels`); the
+  result is the generated entry. -/
+def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+    (rd : ClassRead md) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
+    (gen : ConstantVal md × TargetMajor md × List (Expr md)) :
+    m (ConstantVal md × TargetMajor md × List (Expr md)) := do
+  let (cvS, _, _, rulesS) := stored
+  let (cvG, M, rhssG) := gen
+  unless cvS.name == cvG.name && cvS.levelParams == cvG.levelParams do
+    throw (.invalid "recursor: the stored recursor's name or level parameters are not the \
+      generated one's")
+  unless rulesS.length == rhssG.length && rulesS.length == M.ctors.length &&
+      (rulesS.zip M.ctors).all (fun (r, c) => r.nfields == c.2) do
+    throw (.invalid "recursor: the stored recursor's rule count or a rule's field count is not \
+      the generated one")
+  let dRhss := rulesS.map (·.rhs)
+  match M.member with
+  | none =>
+    match Inductives.Gate.optAnd (Inductives.Gate.eqUpToLevels cvS.type cvG.type)
+        (Inductives.Gate.eqListUpToLevels dRhss rhssG) with
+    | some true => pure gen
+    | some false => throw (.invalid "recursor: a stored auxiliary recursor is not the generated \
+        one")
+    | none => throw (.notImplemented "recursor: level comparison undecided while comparing an \
+        auxiliary recursor")
+  | some _ =>
+    let some sh := storedRecShape p rd i M
+      | throw (.notImplemented "recursor: a rule's constructor has no minor premise")
+    match Semantics.leanRecEq find? cvG.levelParams sh cvG.type rhssG cvS.type dRhss with
+    | .ok (ty, rhss) => pure ({ cvG with type := ty }, M, rhss)
+    | .error .differ => throw (.invalid "recursor: the stored recursor is not Lean's for the \
+        generated one")
+    | .error .undecided => throw (.notImplemented "recursor: comparison of the stored recursor \
+        undecided (a level comparison, a level parameter, or the budget)")
+    | .error .shape => throw (.notImplemented "recursor: a type-annotation wrapper Lean consumes \
+        is not stored as the identity")
+
+/-- `checkStoredRec` at every position, from position `i`. -/
+def checkStoredRecsFrom (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+    (rd : ClassRead md) : Nat → List (ConstantVal md × Nat × Nat × List (RecRule md)) →
+      List ((ConstantVal md) × (TargetMajor md) × List (Expr md)) →
+      m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md)))
+  | _, [], [] => pure []
+  | i, s :: ss, g :: gs => do
+    let x ← checkStoredRec find? p rd i s g
+    let xs ← checkStoredRecsFrom find? p rd (i + 1) ss gs
+    pure (x :: xs)
+  | _, _, _ => throw (.invalid "recursor: the block does not carry the generated number of \
+      recursors")
+
+/-- **The stored recursors, checked against the generated family `out`**, position by position
+(`checkStoredRec`): `blockSplit block`'s recursors, at the walk's environment lookup `find?`, the
+block's shape `p` and the pre-pass's reading `rd`.  Returns the family the install conses. -/
+def checkStoredRecs (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
+    (rd : ClassRead md) (block : List (ConstantInfo md))
+    (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) :
+    m (List ((ConstantVal md) × (TargetMajor md) × List (Expr md))) := do
+  let some (_, _, rs) := blockSplit block
+    | throw (.invalid "recursor: the block does not split")
+  checkStoredRecsFrom find? p rd 0 rs out
 
 /-- **The checked family consed, at its majors**: each
 recursor with its rules at ITS major (`tgtStoredRules`: the major's
