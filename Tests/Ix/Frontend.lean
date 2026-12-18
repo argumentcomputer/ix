@@ -2220,6 +2220,66 @@ def testRedTeamHardeningResult : Except String Bool := do
       throw s!"PolyTwo.rec illegally allowed large elimination on Sort u (levelParams = {rval.cnst.levelParams.size})"
   | _ => throw "PolyTwo.rec missing"
 
+  -- 5b. AuxDecls K-flag & mutual-Prop elimination parity with Lean v4.34.1 (`R30 G1` / `K3` step 7):
+  --     (a) 0-index 1-ctor 0-field `Prop` (`MyTrue`) MUST set `k = true` (fixes `numIndices > 0` bug)
+  --     (b) indexed 1-ctor 0-field `Prop` (`MyEq`) sets `k = true`
+  --     (c) 1-ctor `Prop` with fields (`MyAnd`), 0-ctor `Prop` (`MyFalse`), and `Type` (`MyUnit`) set `k = false`
+  --     (d) 2-type mutual `Prop` block sets `k = false` AND small elimination (`levelParams = 0`)
+  let kFlagSrc := "
+    inductive MyTrue : Prop
+      | intro : MyTrue
+
+    inductive MyEq (α : Type) (a : α) : α → Prop
+      | refl : MyEq α a a
+
+    inductive MyAnd (a b : Prop) : Prop
+      | intro (left : a) (right : b) : MyAnd a b
+
+    inductive MyFalse : Prop
+
+    inductive MyUnit : Type
+      | unit : MyUnit
+
+    mutual
+      inductive MutPropA : Prop
+        | mkA : MutPropB → MutPropA
+      inductive MutPropB : Prop
+        | mkB : MutPropA → MutPropB
+    end
+  "
+  let (stxKF, _) ← parseModuleWithEnv kFlagSrc "<k-flag>"
+  let envKF ← elabModuleSyntaxCorePure stxKF IxElabEnv.empty true
+  match envKF.find? (Name.mkStr2 "MyTrue" "rec") with
+  | some (.recInfo rval) =>
+    if !rval.k then
+      throw "MyTrue.rec must set k = true (0-index 1-ctor 0-field Prop, R30 G1)"
+  | _ => throw "MyTrue.rec missing"
+  match envKF.find? (Name.mkStr2 "MyEq" "rec") with
+  | some (.recInfo rval) =>
+    if !rval.k then
+      throw "MyEq.rec must set k = true"
+  | _ => throw "MyEq.rec missing"
+  match envKF.find? (Name.mkStr2 "MyAnd" "rec") with
+  | some (.recInfo rval) =>
+    if rval.k then
+      throw "MyAnd.rec must set k = false (non-zero fields)"
+  | _ => throw "MyAnd.rec missing"
+  match envKF.find? (Name.mkStr2 "MyFalse" "rec") with
+  | some (.recInfo rval) =>
+    if rval.k || rval.cnst.levelParams.size != 1 then
+      throw s!"MyFalse.rec wrong flags (k={rval.k}, lvls={rval.cnst.levelParams.size})"
+  | _ => throw "MyFalse.rec missing"
+  match envKF.find? (Name.mkStr2 "MyUnit" "rec") with
+  | some (.recInfo rval) =>
+    if rval.k then
+      throw "MyUnit.rec must set k = false (Type, not Prop)"
+  | _ => throw "MyUnit.rec missing"
+  match envKF.find? (Name.mkStr2 "MutPropB" "rec") with
+  | some (.recInfo rval) =>
+    if rval.k || rval.cnst.levelParams.size != 0 then
+      throw s!"MutPropB.rec must set k = false and small elim on mutual Prop (k={rval.k}, lvls={rval.cnst.levelParams.size})"
+  | _ => throw "MutPropB.rec missing"
+
   -- 6. IxonLite inertUsers exclusion (#122 P1 #2):
   --    `sorryAx`, `Lean.trustCompiler`, `Lean.ofReduceBool`, and transitive users excluded from `claimable`
   let propType := Ix.Frontend.Expr.mkSort Ix.Frontend.Level.mkZero

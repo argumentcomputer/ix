@@ -194,6 +194,25 @@ def evaluateReader (inp : Input) : IO (Report × Array String) := do
     errors := errors.push "no projection rewrite or generated record was exercised"
   -- the tampers run against the kept pairs
   for t in uncaught report do errors := errors.push s!"tamper not caught: {t}"
+  -- K3 step 8 / Decision 21 negative control: retired Rust-compiler metadata (`Named.original`)
+  -- MUST be refused upfront rather than tolerated.
+  let targetLean := defs "twice"
+  let targetIx := _root_.Ix.Name.fromLeanName targetLean
+  match inp.ixon.named[targetIx]? with
+  | none => errors := errors.push s!"Named.original negative control: missing {targetLean}"
+  | some nd =>
+    let poisoned : Ixon.Named := { nd with original := some (nd.addr, nd.constMeta) }
+    let poisonedAccess : InputAccess := {
+      InputAccess.ofInput inp with
+      metadata := fun n => if n == targetIx then .ok poisoned else (InputAccess.ofInput inp).metadata n
+    }
+    let refused ← try
+      let _ ← runAccess poisonedAccess (limit := some 1)
+      pure false
+    catch e =>
+      pure ((e.toString.splitOn "Named.original").length > 1)
+    unless refused do
+      errors := errors.push s!"retired Rust-compiler Named.original metadata for {targetLean} was not refused"
   return (report, errors)
 
 /-- The two batches of the entry checks: blocks nested through containers,
