@@ -134,9 +134,13 @@ def limitCaseOk (name : String) (d : Nat) (verdict : String) (exitCode : UInt32)
       !verdict.contains "Resource.depth" && verdict.contains "accepted"
     else verdict.contains "declined" && verdict.contains "Resource.depth"
 
+private def escapeGithubAnnotation (s : String) : String :=
+  ((s.replace "%" "%25").replace "\r" "%0D").replace "\n" "%0A"
+
 def run : IO UInt32 := do
   IO.println s!"kernel-depth: reduction steps and record counts on a {stackKb} KiB stack"
   let exe ← IO.FS.realPath caseExe
+  let ghActions := (← IO.getEnv "GITHUB_ACTIONS") == some "true"
   let mut failed := 0
   let all := cases.map (fun (c, n, w) => (c, n, w, stackKb, 0)) ++
     chainCases.map (fun (c, n, w, b) => (c, n, w, chainStackKb, b)) ++
@@ -157,8 +161,12 @@ def run : IO UInt32 := do
         s!"aborted (exit {out.exitCode}){if out.stderr.contains "Stack overflow" then ", stack overflow" else ""}"
       else if line.isEmpty then s!"no verdict (exit {out.exitCode}): {(toString (out.stderr.takeEnd 300)).replace "\n" " "}"
       else verdict
-    IO.println s!"  {name} {n}: {shown}{if bound == 0 then "" else s!" (bound {bound} ms)"}{if ok then "" else "  FAILED"}"
-    unless ok do failed := failed + 1
+    let detail := s!"{name} {n}: {shown}{if bound == 0 then "" else s!" (bound {bound} ms)"}"
+    IO.println s!"  {detail}{if ok then "" else "  FAILED"}"
+    unless ok do
+      if ghActions then
+        IO.println s!"::error::[kernel-depth] {escapeGithubAnnotation detail}  FAILED"
+      failed := failed + 1
   for (name, d, kb) in limitCases do
     let out ← IO.Process.output {
       cmd := "sh", args := #["-c", "ulimit -c 0; exec \"$0\" \"$@\"", exe.toString, name, toString d],
@@ -169,8 +177,12 @@ def run : IO UInt32 := do
     let shown := if line.isEmpty then
         s!"no verdict (exit {out.exitCode}): {(toString (out.stderr.takeEnd 300)).replace "\n" " "}"
       else verdict
-    IO.println s!"  {name} {d} ({kb} KiB): {shown}{if ok then "" else "  FAILED"}"
-    unless ok do failed := failed + 1
+    let detail := s!"{name} {d} ({kb} KiB): {shown}"
+    IO.println s!"  {detail}{if ok then "" else "  FAILED"}"
+    unless ok do
+      if ghActions then
+        IO.println s!"::error::[kernel-depth] {escapeGithubAnnotation detail}  FAILED"
+      failed := failed + 1
   (← IO.getStdout).flush
   if failed == 0 then
     IO.println "kernel-depth: every case passed"
