@@ -85,6 +85,7 @@ typedef struct {
 typedef struct {
   cf_chunk       *items;
   size_t          count;
+  uint64_t        file_bytes;
   uint64_t        total_bytes;
   uint64_t        total_decls;
   uint64_t        total_tasks;

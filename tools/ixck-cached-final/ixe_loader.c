@@ -735,6 +735,7 @@ static int load_ixe_as_batches(const uint8_t *buf, size_t size, const char *path
     return -1;
   }
   out->format = CF_FMT_IXE;
+  out->file_bytes = (uint64_t)size;
   out->ixe = parsed.summary;
   size_t cap = 0;
 
@@ -848,6 +849,7 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
       fclose(fp);
       return -1;
     }
+    out->file_bytes = (uint64_t)fsz;
     rewind(fp);
     uint8_t *buf = malloc((size_t)fsz);
     if (!buf) {
@@ -877,6 +879,10 @@ int cf_load_chunks_file(const char *path, int packed_w32, size_t max_chunk_bytes
 
   if (magic == CFKC_MAGIC || magic == IXKC_MAGIC) {
     out->format = (magic == CFKC_MAGIC) ? CF_FMT_CFKC : CF_FMT_IXKC;
+    struct stat st_cfkc;
+    if (fstat(fileno(fp), &st_cfkc) == 0 && st_cfkc.st_size >= 0) {
+      out->file_bytes = (uint64_t)st_cfkc.st_size;
+    }
     uint32_t n_chunks = load_le32(hdr + 4);
     uint32_t limit = n_chunks;
     if (max_chunks > 0 && max_chunks < (uint64_t)limit) {
