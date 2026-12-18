@@ -78,6 +78,7 @@ structure RecursorFacts (cx : Ctx md) (blockLps : List LevelParam) (ref : ConstR
     cx.index.recs[ref]? = some entry ∧ ref = .member rOwner j ∧ cx.store rOwner = some rc ∧
     (recursorMembers rc).find? (·.1 == j) = some (j', r) ∧ r.isUnsafe = false ∧
     cx.memberKey ref = .ok key ∧
+    (r.lvls.toNat == blockLps.length || r.lvls.toNat == blockLps.length + 1) = true ∧
     (recReader cx rc rOwner key (recLps entry.large blockLps)).read r.typ = .ok type ∧
     inductiveAt cx.store entry.major = some major ∧ major.ctors.size = r.rules.size ∧
     entry.major = .member mb mi ∧
@@ -93,6 +94,7 @@ theorem readRecursor_ok (cx : Ctx md) (blockLps : List LevelParam) (ref : ConstR
     (href : ref = .member rOwner j) (hstore : cx.store rOwner = some rc)
     (hfind : (recursorMembers rc).find? (·.1 == j) = some (j', r))
     (hsafe : r.isUnsafe = false) (hkey : cx.memberKey ref = .ok key)
+    (hlvls : (r.lvls.toNat == blockLps.length || r.lvls.toNat == blockLps.length + 1) = true)
     (htype : (recReader cx rc rOwner key (recLps entry.large blockLps)).read r.typ = .ok type)
     (hmajor : inductiveAt cx.store entry.major = some major)
     (hsize : major.ctors.size = r.rules.size)
@@ -104,7 +106,7 @@ theorem readRecursor_ok (cx : Ctx md) (blockLps : List LevelParam) (ref : ConstR
   subst href hread
   unfold readRecursor
   simp only [hstore, hfind, hsafe, Bool.false_eq_true, ↓reduceIte]
-  simp only [hkey, bind, Except.bind]
+  simp only [hkey, hlvls, bind, Except.bind, ↓reduceIte, ite_true]
   split
   · rename_i err heq
     exact absurd (htype.symm.trans heq) (by simp)
@@ -130,11 +132,12 @@ theorem recursorStep_ok (cx : Ctx md) (blockLps : List LevelParam) (ref : ConstR
     (h : RecursorFacts cx blockLps ref read) :
     recursorStep cx blockLps ref recs = .ok (.yield (recs.push read)) := by
   obtain ⟨entry, rOwner, j, rc, j', r, key, type, major, mb, mi, ruleKey, rhsOf, hentry, href, hstore, hfind,
-    hsafe, hkey, htype, hmajor, hsize, hmb, hrules, hread⟩ := h.facts
+    hsafe, hkey, hlvls, htype, hmajor, hsize, hmb, hrules, hread⟩ := h.facts
   unfold recursorStep
   rw [hentry]
   dsimp only
-  rw [readRecursor_ok cx blockLps ref entry href hstore hfind hsafe hkey htype hmajor hsize hmb hrules hread]
+  rw [readRecursor_ok cx blockLps ref entry href hstore hfind hsafe hkey hlvls htype hmajor hsize hmb hrules
+    hread]
   rfl
 
 /-- **The reader reads a block's recursors**, recursor by recursor. -/

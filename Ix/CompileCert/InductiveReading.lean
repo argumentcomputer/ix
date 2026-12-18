@@ -128,7 +128,10 @@ def readInductiveSpec (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.
   lowerInductive st ⟨nPd, types, result.1, result.2, recs⟩
 
 theorem readInductive_eq (cx : Ctx md) (st : State md) (owner : Address) (c : Ixon.Constant)
-    (ms : Array Ixon.MutConst) : readInductive cx st owner c ms = readInductiveSpec cx st owner c ms := rfl
+    (ms : Array Ixon.MutConst) :
+    readInductive cx st owner c ms =
+      readInductiveSpec cx st owner c ms >>= fun r =>
+        pure { r with records := storedRecordsList cx owner c ms } := rfl
 
 theorem blockSelf_blobs (cx : Ctx md) (state : BlockState) (owner : Address) (ms : Array Ixon.MutConst) :
     blockSelf (ExpressionRead.withBlockBlobs cx state) owner ms = blockSelf cx owner ms := rfl
@@ -242,7 +245,8 @@ theorem readRecord_singleton_at (cx : Ctx md) (st : State md) (owner : Address)
         lowerInductive st ⟨target.params.toNat,
           #[(⟨key, List.range target.lvls.toNat, type⟩, target.params.toNat, target.indices.toNat)],
           (ctorReads ctorKey 0 target.ctors.toList ctorTypes).toArray,
-          #[(ctorReads ctorKey 0 target.ctors.toList ctorTypes).map (·.1.name)], recs⟩ := by
+          #[(ctorReads ctorKey 0 target.ctors.toList ctorTypes).map (·.1.name)], recs⟩ >>= fun r =>
+        pure { r with records := storedRecordsList cx owner c #[.indc target] } := by
   rw [readRecord_inductive cx st owner c target info, readInductive_eq]
   unfold readInductiveSpec
   rw [shaped]
@@ -253,6 +257,7 @@ theorem readRecord_singleton_at (cx : Ctx md) (st : State md) (owner : Address)
     List.any_toArray', List.all_toArray', List.any_cons, List.any_nil, List.all_cons, List.all_nil, safe,
     Bool.or_false, Bool.and_true]
   rw [typeLoop cx owner _ target keyed typeRead, ctorClassLoop cx owner _ target ctorKey ctorTypes ctors]
+  simp only [bind_assoc]
   rfl
 
 /-- **The reader on a standalone inductive block**: indexed at member 0,
@@ -272,7 +277,8 @@ theorem readRecord_singleton (cx : Ctx md) (st : State md) (owner : Address) (c 
         lowerInductive st ⟨target.params.toNat,
           #[(⟨key, List.range target.lvls.toNat, type⟩, target.params.toNat, target.indices.toNat)],
           (ctorReads ctorKey 0 target.ctors.toList ctorTypes).toArray,
-          #[(ctorReads ctorKey 0 target.ctors.toList ctorTypes).map (·.1.name)], recs⟩ :=
+          #[(ctorReads ctorKey 0 target.ctors.toList ctorTypes).map (·.1.name)], recs⟩ >>= fun r =>
+        pure { r with records := storedRecordsList cx owner c #[.indc target] } :=
   readRecord_singleton_at cx st owner c target info (by simp only [blockShapeOf, indexed]) order safe
     keyed typeRead ctorKey ctorTypes ctors
 
@@ -292,7 +298,8 @@ theorem readRecord_singleton_unindexed (cx : Ctx md) (st : State md) (owner : Ad
         lowerInductive st ⟨target.params.toNat,
           #[(⟨key, List.range target.lvls.toNat, type⟩, target.params.toNat, target.indices.toNat)],
           (ctorReads ctorKey 0 target.ctors.toList ctorTypes).toArray,
-          #[(ctorReads ctorKey 0 target.ctors.toList ctorTypes).map (·.1.name)], recs⟩ :=
+          #[(ctorReads ctorKey 0 target.ctors.toList ctorTypes).map (·.1.name)], recs⟩ >>= fun r =>
+        pure { r with records := storedRecordsList cx owner c #[.indc target] } :=
   readRecord_singleton_at (shape := ⟨#[0], #[]⟩) cx st owner c target info
     (by simp [blockShapeOf, unindexed, unindexedShape]) rfl safe keyed typeRead ctorKey ctorTypes ctors
 
@@ -727,7 +734,11 @@ theorem inductive_reads (context : CompileEnv × BlockEnv)
         readRecord (ExpressionRead.withBlockBlobs cx after) state output.blockAddr output.block =
           readRecursors (ExpressionRead.withBlockBlobs cx after) (List.range source.cnst.levelParams.size)
               shape.recs >>= fun recs =>
-            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) := by
+            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) >>= fun r =>
+              pure { r with records := match output.block.info with
+                | .muts ms => storedRecordsList (ExpressionRead.withBlockBlobs cx after) output.blockAddr
+                    output.block ms
+                | _ => [] } := by
   have codec := EmissionDispatch.constant_codec context _ wire ran
   have sameCtors : ∀ other, rawRun (lookupInductiveConstructors source)
       (EmissionDispatch.singletonContext source.cnst.name context) before = (.ok other, before) →
@@ -782,7 +793,7 @@ theorem inductive_reads (context : CompileEnv × BlockEnv)
   have read := readRecord_singleton (ExpressionRead.withBlockBlobs cx after) state output.blockAddr output.block
     target info indexed order (unsafeEq.trans safe) keyed typeRead' ctorKey ctorTypes facts
   refine ⟨codec, layout, type, ctorTypes, typeRel, ctorRels, ?_⟩
-  rw [read, lvls, params, indices, ctorReads_source ctorKey 0 ctorTypes ctorHeaders]
+  rw [read, lvls, params, indices, ctorReads_source ctorKey 0 ctorTypes ctorHeaders, info]
   unfold sourceBlock
   rfl
 
@@ -816,7 +827,11 @@ theorem inductive_reads_indexed (context : CompileEnv × BlockEnv)
         readRecord (ExpressionRead.withBlockBlobs cx after) state output.blockAddr output.block =
           readRecursors (ExpressionRead.withBlockBlobs cx after) (List.range source.cnst.levelParams.size)
               shape.recs >>= fun recs =>
-            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) := by
+            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) >>= fun r =>
+              pure { r with records := match output.block.info with
+                | .muts ms => storedRecordsList (ExpressionRead.withBlockBlobs cx after) output.blockAddr
+                    output.block ms
+                | _ => [] } := by
   have order := ReaderIndex.compiled_order context source ran cx.store records shape stored
     (indexBuilt ▸ indexed)
   exact inductive_reads cx names σ bindings context aligned external source constructors found state indexed

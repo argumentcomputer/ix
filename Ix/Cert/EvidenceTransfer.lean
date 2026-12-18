@@ -557,11 +557,18 @@ section Origin
 variable {md : Mode}
 
 open Ix.Cert.ReaderUnits in
-/-- A read inductive block is its lowering's result. -/
+/-- A read inductive block's declarations are its lowering's. -/
 theorem readInductive_lower {cx : Ctx md} {st : State md} {owner : Address} {c : Ixon.Constant}
     {ms : Array Ixon.MutConst} {r : Read md} (h : readInductive cx st owner c ms = .ok r) :
-    ∃ st' rb, lowerInductive st' rb = .ok r := by
+    ∃ st' rb r', lowerInductive st' rb = .ok r' ∧ r.decls = r'.decls ∧ r.generated = r'.generated := by
   unfold readInductive at h
+  obtain ⟨r', h', hr⟩ := Ix.CompileCert.Loop.except_bind_ok.mp h
+  simp only [pure, Except.pure, Except.ok.injEq] at hr
+  subst hr
+  clear h
+  have h := h'
+  clear h'
+  unfold readInductiveDecls at h
   split at h
   · dsimp only at h
     rcases ite_ok h with h | h
@@ -572,7 +579,7 @@ theorem readInductive_lower {cx : Ctx md} {st : State md} {owner : Address} {c :
           · obtain ⟨_, -, h⟩ := Ix.CompileCert.Loop.except_bind_ok.mp h
             obtain ⟨_, -, h⟩ := Ix.CompileCert.Loop.except_bind_ok.mp h
             obtain ⟨_, -, h⟩ := Ix.CompileCert.Loop.except_bind_ok.mp h
-            exact ⟨_, _, h⟩
+            exact ⟨_, _, _, h, rfl, rfl⟩
           · exact (fail_bind h).elim
       · exact (throw_ok h).elim
     · exact (fail_bind h).elim
@@ -634,7 +641,8 @@ theorem readRecord_generated {cx : Ctx md} {st : State md} {owner : Address} {c 
           simp
         have hlen : rInd.generated ≤ rInd.decls.size := by simpa using hlenList
         rw [finishInductiveRead_take_generated hfinish hlen]
-        obtain ⟨_, _, hl⟩ := readInductive_lower hInd
+        obtain ⟨_, _, _, hl, hdecls, hgen⟩ := readInductive_lower hInd
+        rw [hdecls, hgen]
         exact Ix.Cert.SourceNames.lowerInductive_generated hl
     · rcases ite_ok h with h | h
       · rcases ite_ok h with h | h

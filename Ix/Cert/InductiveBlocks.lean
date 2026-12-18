@@ -186,7 +186,8 @@ theorem readRecord_family (cx : Ctx md) (st : State md) (owner : Address) (c : I
         lowerInductive st ⟨nPd, (typeReads keyOf typeOf (indexed targets)).toArray,
           (ctorsReads ctorKey ctorTypesOf (indexed targets)).toArray,
           ((indexed targets).map fun x =>
-            (ctorReadsAt ctorKey x.1 0 x.2.ctors.toList (ctorTypesOf x.1)).map (·.1.name)).toArray, recs⟩ := by
+            (ctorReadsAt ctorKey x.1 0 x.2.ctors.toList (ctorTypesOf x.1)).map (·.1.name)).toArray, recs⟩ >>=
+        fun r => pure { r with records := storedRecordsList cx owner c (targets.map Ixon.MutConst.indc).toArray } := by
   rw [readRecord_muts_indc cx st owner c targets hne info, Ix.CompileCert.InductiveReading.readInductive_eq]
   unfold Ix.CompileCert.InductiveReading.readInductiveSpec
   rw [show blockShapeOf cx.index owner (targets.map Ixon.MutConst.indc).toArray = some shape by
@@ -216,6 +217,7 @@ theorem readRecord_family (cx : Ctx md) (st : State md) (owner : Address) (c : I
     ← Array.forIn_toList, List.toList_toArray,
     ctorClassLoop_family cx owner _ nPd ctorKey ctorTypesOf _ (#[], #[]) (fun x hx => (facts x hx).2.2.2.2)]
   simp [bind, Except.bind]
+  cases readRecursors cx (List.range t.lvls.toNat) shape.recs <;> rfl
 
 /--
 info: 'Ix.Cert.InductiveBlocks.readRecord_family' depends on axioms: [propext, Classical.choice, Quot.sound]

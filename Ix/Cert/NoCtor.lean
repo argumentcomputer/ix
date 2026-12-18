@@ -639,7 +639,11 @@ theorem inductive_reads_sourceAccepts (V : Type w) [Ix.Kernel.SetTheory V]
         readRecord (ExpressionRead.withBlockBlobs cx after) state output.blockAddr output.block =
           readRecursors (ExpressionRead.withBlockBlobs cx after) (List.range source.cnst.levelParams.size)
               shape.recs >>= fun recs =>
-            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) := by
+            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) >>= fun r =>
+              pure { r with records := match output.block.info with
+                | .muts ms => storedRecordsList (ExpressionRead.withBlockBlobs cx after) output.blockAddr
+                    output.block ms
+                | _ => [] } := by
   obtain ⟨cs, looked, rfl⟩ := collect_lookups (EmissionDispatch.singletonContext source.cnst.name context)
     source.ctors.toList #[] before _ found
   have looked' : List.Forall₂ (fun n c => sub.consts.get? n = some (.ctorInfo c)) source.ctors.toList

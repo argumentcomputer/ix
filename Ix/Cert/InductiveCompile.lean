@@ -858,13 +858,21 @@ theorem recFacts_of {cx : Ctx .anon} {blockLps : List LevelParam} {types : Array
       cx.memberKey (.ctor mb mi k) = .ok (srcKey ρ f recs[j].rules[k].ctor))
     (motive : nested → some entry.motive = motiveOf types recs[j]) :
     RecFacts ρ f cx blockLps types first nested (.member rOwner j) recs[j] := by
-  obtain ⟨⟨unsafeEq, kEq, ⟨-, params, indices, motives, minors, bounded⟩, fields⟩, ⟨type, read, rel⟩, rules⟩ := hr
+  obtain ⟨⟨unsafeEq, kEq, ⟨lvls, params, indices, motives, minors, bounded⟩, fields⟩, ⟨type, read, rel⟩, rules⟩ := hr
   have hjI : j < rIs.length := hlen ▸ hj
   have hne : rIs ≠ [] := by
     intro h
     rw [h] at hjI
     exact absurd hjI (by simp)
   have hrlps : recs[j].cnst.levelParams = rlps := congrArg Numbering.names hnum
+  have hlvls : ((rIs[j]'hjI).lvls.toNat == blockLps.length ||
+      (rIs[j]'hjI).lvls.toNat == blockLps.length + 1) = true := by
+    have hlen' := congrArg List.length hlpsE
+    rw [hnum] at hlen'
+    simp only [Numbering.params, List.length_map, Array.length_toList] at hlen'
+    rw [lvls, hrlps, ← hlen']
+    unfold recLps
+    split <;> simp
   -- the reader at the recursor's own key
   have hreader : RecursorReads.recReader cx rc rOwner (srcKey ρ f recs[j].cnst.name) (recNum first recs[j]).params =
       RecursorReads.recReader cx rc rOwner key₀ (Numbering.mk rlps large).params := by
@@ -885,7 +893,7 @@ theorem recFacts_of {cx : Ctx .anon} {blockLps : List LevelParam} {types : Array
   have hsize : (rIs[j]'hjI).rules.size = recs[j].rules.size := by
     simpa using congrArg List.length fields
   refine ⟨entry, rOwner, j, rc, j, rIs[j]'hjI, major, mb, mi, hentry, rfl, hstore,
-    recursorMembers_find hinfo hjI, unsafeEq.trans safe, key, hlpsE,
+    recursorMembers_find hinfo hjI, unsafeEq.trans safe, key, hlvls, hlpsE,
     ⟨type, by rw [hreader]; exact read, hrel rel⟩, hmajor, hmsize.trans hsize.symm, hmb, hsize,
     fun k hk hk' => ?_, params, motives, minors, indices, kEq, nodup, motive⟩
   have hk₁ : k < recs[j].rules.toList.length := by simpa using hk'

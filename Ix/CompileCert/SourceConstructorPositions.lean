@@ -967,7 +967,11 @@ theorem inductive_reads_source (context : CompileEnv × BlockEnv)
         readRecord (ExpressionRead.withBlockBlobs cx after) state output.blockAddr output.block =
           readRecursors (ExpressionRead.withBlockBlobs cx after) (List.range source.cnst.levelParams.size)
               shape.recs >>= fun recs =>
-            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) := by
+            lowerInductive state (sourceBlock key ctorKey type ctorTypes source constructors recs) >>= fun r =>
+              pure { r with records := match output.block.info with
+                | .muts ms => storedRecordsList (ExpressionRead.withBlockBlobs cx after) output.blockAddr
+                    output.block ms
+                | _ => [] } := by
   obtain ⟨safe, ctorSafe, positions, arity⟩ :=
     source_premises context admits member sourceFound agree found
   exact inductive_reads cx names σ bindings context aligned external source constructors found state indexed

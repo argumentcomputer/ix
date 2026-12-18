@@ -417,6 +417,7 @@ structure RecFacts (cx : Ctx .anon) (blockLps : List LevelParam) (types : Array 
     cx.index.recs[ref]? = some entry ∧ ref = .member rOwner j ∧ cx.store rOwner = some rc ∧
     (recursorMembers rc).find? (·.1 == j) = some (j', rI) ∧ rI.isUnsafe = false ∧
     cx.memberKey ref = .ok (srcKey ρ f r.cnst.name) ∧
+    (rI.lvls.toNat == blockLps.length || rI.lvls.toNat == blockLps.length + 1) = true ∧
     recLps entry.large blockLps = (recNum first r).params ∧
     (∃ type, (recReader cx rc rOwner (srcKey ρ f r.cnst.name) (recNum first r).params).read rI.typ = .ok type ∧
       Related (sourceNames ρ f) (LevelMeaning r.cnst.levelParams.toList (recNum first r).pos
@@ -463,10 +464,10 @@ theorem rec_facts {cx : Ctx .anon} {blockLps : List LevelParam} {types : Array I
     (h : RecFacts ρ f cx blockLps types first nested ref r) :
     ∃ m, RecursorFacts cx blockLps ref (tgtRec ρ f types first r (some m)) ∧
       (nested → some m = motiveOf types r) := by
-  obtain ⟨entry, rOwner, j, rc, j', rI, major, mb, mi, hentry, href, hstore, hfind, hsafe, hkey, hlps, htype,
-    hmajor, hmsize, hmb, hrsize, hrules, hp, hm, hn, hi, hk, nodup, hnested⟩ := h.facts
+  obtain ⟨entry, rOwner, j, rc, j', rI, major, mb, mi, hentry, href, hstore, hfind, hsafe, hkey, hlvls, hlps,
+    htype, hmajor, hmsize, hmb, hrsize, hrules, hp, hm, hn, hi, hk, nodup, hnested⟩ := h.facts
   refine ⟨entry.motive, ⟨entry, rOwner, j, rc, j', rI, srcKey ρ f r.cnst.name, _, major, mb, mi,
-    ruleKeyOf ρ f r, rhsOf ρ f first r, hentry, href, hstore, hfind, hsafe, hkey,
+    ruleKeyOf ρ f r, rhsOf ρ f first r, hentry, href, hstore, hfind, hsafe, hkey, hlvls,
     by rw [hlps]; exact rec_term_read ρ f nodup htype, hmajor, hmsize, hmb, ?_, ?_⟩, hnested⟩
   · intro x hx
     obtain ⟨rule, k⟩ := x
@@ -594,7 +595,8 @@ theorem inductive_reads {types : Array Ix.InductiveVal} {ctors : Array (Array Ix
       TypeFacts ρ f cx owner (blockReader cx owner c targets) i types[i] ctors[i] targets[i])
     (recFacts : List.Forall₂ (RecFacts ρ f cx (List.range first.cnst.levelParams.size) types first
       (numNestedOf (srcBlock types ctors recs first) = 0)) shape.recs.toList recs.toList) :
-    ∃ rbR, readRecord cx stA owner c = lowerInductive stA rbR ∧
+    ∃ rbR, readRecord cx stA owner c = (lowerInductive stA rbR >>= fun r =>
+        pure { r with records := storedRecordsList cx owner c (targets.map Ixon.MutConst.indc).toArray }) ∧
       eraseMotives rbR = eraseMotives (tgtBlock ρ f types ctors recs first (motiveOf types)) ∧
       (numNestedOf (srcBlock types ctors recs first) ≠ 0 ∨ rbR = tgtBlock ρ f types ctors recs first (motiveOf types)) := by
   obtain ⟨first', hfirst', -, hparams, hchecks⟩ := convertInductive_src ran
@@ -693,7 +695,8 @@ theorem inductive_reads {types : Array Ix.InductiveVal} {ctors : Array (Array Ix
       exact tgtCtor_name ρ f c
   have hread : readRecord cx stA owner c = lowerInductive stA ⟨first.numParams,
       (types.toList.map (tgtType ρ f)).toArray, ((ctors.toList.flatMap (·.toList)).map (tgtCtor ρ f)).toArray,
-      (ctors.toList.map fun cs => cs.toList.map fun c => srcKey ρ f c.cnst.name).toArray, reads.toArray⟩ := by
+      (ctors.toList.map fun cs => cs.toList.map fun c => srcKey ρ f c.cnst.name).toArray, reads.toArray⟩ >>=
+        fun r => pure { r with records := storedRecordsList cx owner c (targets.map Ixon.MutConst.indc).toArray } := by
     rw [hfam, hrecs, ← htypes, ← hctors, ← hnames]
     rfl
   refine ⟨_, hread, ?_, ?_⟩
@@ -766,7 +769,8 @@ theorem inductive_unit_reads {P : KeyScope .source} (hP : P.Pre) (hf : InjOn f P
     rw [← CtxAgree.numNestedOf_mapKeys (f := f), hQ, numNested_tgt]
   obtain ⟨rA, hA, ren⟩ := LowerTransfer.lowerInductive_transfer_motives hP hf agree (good _ hq) lowS
     (rb' := rbR) (by rw [hQ]; exact herase) (by rw [hnest, hQ]; exact hor)
-  exact ⟨rA, hread.trans hA, ren⟩
+  exact ⟨{ rA with records := storedRecordsList cx owner c (targets.map Ixon.MutConst.indc).toArray },
+    by rw [hread, hA]; rfl, ⟨ren.agree, ren.owners⟩⟩
 
 /--
 info: 'Ix.Cert.InductiveUnits.inductive_unit_reads' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -260,7 +260,11 @@ theorem inductive_reads_mutual (context : CompileEnv × BlockEnv)
         readRecord (ExpressionRead.withBlockBlobs cx after) state output.blockAddr output.block =
           InductiveReading.readRecursors (ExpressionRead.withBlockBlobs cx after)
               (List.range source.cnst.levelParams.size) shape.recs >>= fun recs =>
-            lowerInductive state (InductiveReading.sourceBlock key ctorKey type ctorTypes source constructors recs) := by
+            lowerInductive state (InductiveReading.sourceBlock key ctorKey type ctorTypes source constructors recs)
+              >>= fun r => pure { r with records := match output.block.info with
+                | .muts ms => Ix.Kernel.Reader.storedRecordsList (ExpressionRead.withBlockBlobs cx after) output.blockAddr
+                    output.block ms
+                | _ => [] } := by
   have codec := EmissionDispatch.mutualBlock_codec context _ wire ran
   have scope : ∀ {e : Ix.Expr}, InductiveReading.NoCtorIn constructors e →
       ConstsSatisfy (SelfName (mutContext [.indc (Emission.sourceData source constructors)] context).2
@@ -306,7 +310,7 @@ theorem inductive_reads_mutual (context : CompileEnv × BlockEnv)
   have read := InductiveReading.readRecord_singleton (ExpressionRead.withBlockBlobs cx after) state output.blockAddr
     output.block target info indexed order (unsafeEq.trans safe) keyed typeRead' ctorKey ctorTypes facts
   refine ⟨codec, type, ctorTypes, typeRel, ctorRels, ?_⟩
-  rw [read, lvls, params, indices, InductiveReading.ctorReads_source ctorKey 0 ctorTypes ctorHeaders]
+  rw [read, lvls, params, indices, InductiveReading.ctorReads_source ctorKey 0 ctorTypes ctorHeaders, info]
   unfold InductiveReading.sourceBlock
   rfl
 

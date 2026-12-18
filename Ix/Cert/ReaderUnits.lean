@@ -212,6 +212,9 @@ theorem readRecursor_key {cx : Ctx md} {blockLps : List Ix.Kernel.LevelParam}
       · rcases ite_ok h with h | h
         · exact (fail_bind h).elim
         · obtain ⟨key, hkey, h⟩ := except_bind_ok.mp h
+          dsimp only at h
+          rcases ite_ok h with h | h
+          case inr => exact (fail_bind h).elim
           obtain ⟨_, -, h⟩ := except_bind_ok.mp h
           split at h
           · rcases ite_ok h with h | h
@@ -380,6 +383,15 @@ theorem readInductive_lowering {cx : Ctx md} {st : State md} {owner : Address} {
     ∃ gens d, r.decls.toList = gens ++ [d] ∧ r.generated = gens.length ∧
       ∀ k ∈ d.names, MemberKeyOf cx owner k := by
   unfold readInductive at h
+  obtain ⟨r', h', hr⟩ := except_bind_ok.mp h
+  simp only [pure, Except.pure, Except.ok.injEq] at hr
+  subst hr
+  show ∃ gens d, r'.decls.toList = gens ++ [d] ∧ r'.generated = gens.length ∧
+    ∀ k ∈ d.names, MemberKeyOf cx owner k
+  clear h
+  have h := h'
+  clear h'
+  unfold readInductiveDecls at h
   split at h
   · rename_i shape hshape
     dsimp only at h
