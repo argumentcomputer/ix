@@ -557,9 +557,6 @@ theorem DeclStoreInv.indMembers_pos {blockNames : List KKey}
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext h.thmTyped
         (Ix.Kernel.Model.indMembersRunJ_newSat (fun _ _ _ heq => nomatch heq)
           (fun _ _ _ _ _ heq => nomatch heq) hmem)
-      recK := Ix.Kernel.Model.recK_step_noRec h.store h.recK hext.find
-        (Ix.Kernel.Model.indMembersRunJ_newSat (by intro; rintro _ _ _ _ ⟨⟩)
-          (by intro _ _ _; rintro _ _ _ _ ⟨⟩) hmem)
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext h.etaTowers
         (Ix.Kernel.Model.indMembersRunJ_newSat
           (fun _ _ _ heq he => by
@@ -588,13 +585,6 @@ theorem DeclStoreInv.provisionRecs_pos {blockNames : List KKey}
     { store := Ix.Kernel.Model.storeInv_provisionRecsRunJ judgeFrames_posRulesJ recs hprov h.store
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext h.thmTyped
         (provisionRecsRunJ_newSat (by intro _ _ _; rintro _ _ ⟨⟩) hprov)
-      recK := Ix.Kernel.Model.recK_step h.store h.recK hext.find (by
-        intro n cv mI rP rules hf hn0
-        rcases hnewNil n _ hf with hold | ⟨cv', a', b', heq⟩
-        · rw [hold] at hn0; exact nomatch hn0
-        · obtain ⟨_, _, _, hrls⟩ := ConstantInfo.recInfo.inj heq
-          subst hrls
-          exact ⟨fun _ hr => (nomatch hr), fun _ _ hr => (nomatch hr)⟩)
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext h.etaTowers
         (provisionRecsRunJ_newSat (by intro _ _ _; rintro _ _ ⟨⟩) hprov)
       tableBodies := Ix.Kernel.Model.tableBodies_step_noProj hext.find h.tableBodies
@@ -620,8 +610,6 @@ theorem DeclStoreInv.declInd_pos {env env₂ : Ix.Kernel.Env .anon}
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext h.thmTyped
         (Ix.Kernel.Model.modeled_newSat (fun _ _ _ heq => nomatch heq)
           (fun _ _ _ _ _ heq => nomatch heq) (fun _ _ _ _ _ _ heq => nomatch heq) hrun)
-      recK := Ix.Kernel.Model.recK_step h.store h.recK hext.find
-        (Ix.Kernel.Model.modeled_recK_new hrun)
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext h.etaTowers
         (Ix.Kernel.Model.modeled_newSat
           (fun _ _ _ heq he => by
@@ -679,8 +667,6 @@ theorem DeclStoreInv.defn_pos {env env₂ : Ix.Kernel.Env .anon}
     { store := Ix.Kernel.Model.storeInv_declDefnRunJ (judgeFrames_posRulesJ env) h.store hdecl
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext h.thmTyped
         (NewSat.cons (fun _ _ heq => nomatch heq))
-      recK := Ix.Kernel.Model.recK_step_noRec h.store h.recK hext.find
-        (NewSat.cons (fun _ _ _ _ heq => nomatch heq))
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext h.etaTowers
         (NewSat.cons (fun _ _ heq => nomatch heq))
       tableBodies := Ix.Kernel.Model.tableBodies_step_noProj hext.find h.tableBodies

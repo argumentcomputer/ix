@@ -1,6 +1,5 @@
 import IxVM_A_Refinement.Endpoint.WalkedUnit
 import IxVM_A_Refinement.Assembly.BlockRouteFunctional
-import IxVM_A_Refinement.FamilyGraph.Graph
 
 /-! # The kinds of a top-walked unit, in the shape the composed statement asks them
 
@@ -18,11 +17,7 @@ statement, or produces one from strictly smaller ones.
 * `otherBlock_of_kinds`: a block that is no block of definitions and no block of one inductive
   type is a block of two or more inductive types, which is on the modeled route in the run and
   at the step's store, or a non-empty block of recursors. A block of mixed kinds is refused.
-* `constAddrOf_emptyBlock`, `not_isUnit_emptyBlock`: an empty block has no constant address,
-  so it is no unit of the family graph (`IsUnit`).
-* `walkedUnit_byFamilyRecord`: a kind of block split by whether the family graph gives the
-  block a family record; a modeled block whose only accepted family record is empty is the
-  case without one.
+* `constAddrOf_emptyBlock`: an empty block has no constant address.
 -/
 
 universe u
@@ -118,7 +113,7 @@ theorem otherBlock_of_kinds
   · exact recursorBlock calls bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog
       ⟨ms, hcm, hpos, hall⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys
 
-/-! ## The line-up with the family graph's units -/
+/-! ## Empty-block address exclusion -/
 
 /-- **An empty block has no constant address.** -/
 theorem constAddrOf_emptyBlock {A x : _root_.Address} {c : Ixon.Constant}
@@ -139,40 +134,5 @@ theorem constAddrOf_emptyBlock {A x : _root_.Address} {c : Ixon.Constant}
     subst e
     have := (Array.getElem?_eq_some_iff.mp hm).1
     omega
-
-/-- **An empty block is no unit of the family graph**: a unit has a constant address. -/
-theorem not_isUnit_emptyBlock {t : Ix.Kernel.RoleTable} {envT : Ix.Kernel.Env .anon}
-    {E₀ : Ixon.Env} {Top Inner : _root_.Address → Prop}
-    {fam : _root_.Address → Option _root_.Address} {A : _root_.Address} {c : Ixon.Constant}
-    {ms : Array Ixon.MutConst} (hrec : recordOf E₀ A = some c) (hc : c.info = .muts ms)
-    (h0 : ms.size = 0) : ¬ IsUnit t envT E₀ Top Inner fam A := by
-  rintro ⟨-, -, c', hc', -, x, hx, -⟩
-  have e : c' = c := Option.some.inj (hc'.symm.trans hrec)
-  rw [e] at hx
-  exact constAddrOf_emptyBlock hc h0 hx
-
-/-- **A fact about the units of a kind, split by whether the family graph gives the block a
-family record.** A modeled block whose only accepted family record is empty has none
-(`FamilyGraph.famRecord` excludes empty recursor blocks): it is the second case, whose step
-installs the block's own constants and no recursor. -/
-theorem walkedUnit_byFamilyRecord (fam : _root_.Address → Option _root_.Address)
-    {Kind : List (Call F) → Ix.Kernel.RoleTable → Ixon.Env → _root_.Address → Ixon.Constant →
-      Prop}
-    {Goal : List (Call F) → Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Ixon.Env → Ixon.Env →
-      Option Nat → _root_.Address → Ixon.Constant → Prop}
-    (withFamilyRecord :
-      WalkedUnit.{u} (fun calls t E₀ B cb => Kind calls t E₀ B cb ∧ ∃ rb, fam B = some rb) Goal)
-    (withoutFamilyRecord :
-      WalkedUnit.{u} (fun calls t E₀ B cb => Kind calls t E₀ B cb ∧ fam B = none) Goal) :
-    WalkedUnit.{u} Kind Goal := by
-  intro calls bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog hkind ht hS hcov
-    hst hcanon hinert hcover hchk hns hkeys
-  cases hf : fam A with
-  | none =>
-    exact withoutFamilyRecord calls bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc
-      hlog ⟨hkind, hf⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys
-  | some rb =>
-    exact withFamilyRecord calls bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc
-      hlog ⟨hkind, rb, hf⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys
 
 end IxVM.Refinement.Endpoint

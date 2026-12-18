@@ -1,9 +1,7 @@
 import IxVM_A_Refinement.Endpoint.ConsistencyCorollary
 import IxVM_A_Refinement.Core.Steps.Whnf
-import IxVM_A_Refinement.Decl.ModeledRules
 import IxVM_A_Refinement.Lib.Bytes
 import IxVM_A.Obs.KernelRoles
-import IxVM_A.Obs.KernelModeled
 import IxVM_A.Obs.KernelWhnf
 import IxVM_A.Obs.KernelClaim
 import IxVM_A.Obs.IxonDeserialize
@@ -206,39 +204,6 @@ theorem role_ctx_without_axioms_preserves_rc {t : Ix.Kernel.RoleTable} {lim : Op
           exact htbl.mono ext
       · rw [hload] at hld_old
         rcases hnode with ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ <;> simp at hld_old
-
-/-- `KernelModeled::check_witness` (`kind == 2`, container recursor) unconditionally strips both
-user axioms and Tier-2 eval assumptions via `KernelRoles::role_ctx_without_axioms` before
-invoking `KernelModeled::check_container_rec`, so container-recursor validation always runs
-under a plain `Mk(_, _, Nil)` / `Assumed(_, Nil)` role context with empty axioms and no eval
-assumptions. -/
-theorem check_witness_kind2_strips_axioms
-    {rc blk x s r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W "KernelModeled::check_witness" [rc, blk, x, .field 2, s] h r h' cs) :
-    ∃ (rc' iblock vCr : SourceValue F) (mW mCr mAfter : Heap F) (csCr : List (Call F)),
-      Heap.Extends h mW ∧
-      Heap.Extends mW mCr ∧
-      ObsFn W "KernelModeled::check_container_rec" [rc', x, iblock] mCr vCr mAfter csCr ∧
-      (∀ cl ∈ csCr, cl ∈ cs) ∧
-      ∃ (tbl node : SourceValue F),
-        loadValue mCr rc' = .ok node ∧
-        ((∃ lim,
-            node = .construct "KernelRoles::RoleCtxNode" "Mk"
-              [tbl, lim, .construct Names.«RBTreeMap::RBTreeMap<Field>» "Nil" []]) ∨
-         node = .construct "KernelRoles::RoleCtxNode" "Assumed"
-           [tbl, .construct Names.«RBTreeMap::RBTreeMap<Field>» "Nil" []]) := by
-  match Obs.«KernelModeled::check_witness».obs ev with
-  | .n0 (hv14 := h0) .. => exact absurd (Value.field.inj h0) (by decide)
-  | .n1 (hv171 := h1) .. => exact absurd (Value.field.inj h1) (by decide)
-  | .n3 (hv447 := h3) .. => exact absurd (Value.field.inj h3) (by decide)
-  | .n2 (ev328 := evCnt) (ev_dpuowbtw := evW) (ev_kjcbizia := evStrip)
-      (ev414 := evCr) (hc442 := hcs) .. =>
-    obtain ⟨_, extStrip, tbl, node, _, hld', hcases⟩ := role_ctx_without_axioms_strips evStrip
-    refine ⟨_, _, _, _, _, _, _, evCnt.heap_extends.trans evW.heap_extends, extStrip,
-      evCr, fun cl hcl => by rw [hcs]; simp [hcl], tbl, node, hld', ?_⟩
-    rcases hcases with ⟨lim, hnode, _⟩ | ⟨hnode, _⟩
-    · exact .inl ⟨lim, hnode⟩
-    · exact .inr hnode
 
 /-- Every accepted derivation of `KernelRoles::assert_not_axiom_spec` returns unit after verifying
 all four axiom-role guards: `(x_nl, x_ty)` does not restate `propext`, does not restate
@@ -1188,7 +1153,6 @@ run_cmd do
   let roots : List Name := [
     ``IxVM.Refinement.Endpoint.role_ctx_without_axioms_strips,
     ``IxVM.Refinement.Endpoint.role_ctx_without_axioms_preserves_rc,
-    ``IxVM.Refinement.Endpoint.check_witness_kind2_strips_axioms,
     ``IxVM.Refinement.Endpoint.assert_not_axiom_spec_sound,
     ``IxVM.Refinement.Endpoint.validate_user_axioms_sound,
     ``IxVM.Refinement.Endpoint.get_u64_le_stream,

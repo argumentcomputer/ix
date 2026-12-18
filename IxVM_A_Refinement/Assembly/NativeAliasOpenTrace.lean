@@ -436,4 +436,138 @@ theorem FormerOpenTraceAt.result_lvEq {env : Env .anon} {fam : NativeFam .anon} 
   Decl.TracedSort.lvEq (fun _ _ hf => hf) (Decl.TracedSort.intro htrace (Core.LvEq.refl s))
     h.result
 
+private theorem piBinders_instantiate1_var (v : Expr .anon) :
+    ∀ (e : Expr .anon) (k : Nat),
+      ((∃ j, e.piBinders.2 = .bvar j) ∨ (∃ i ty, e.piBinders.2 = .fvar i ty)) →
+      (∃ j, (e.instantiate1 v k).piBinders.2 = .bvar j) ∨
+        (∃ i ty, (e.instantiate1 v k).piBinders.2 = .fvar i ty) ∨
+        (e.instantiate1 v k).piBinders.2 = v.piBinders.2
+  | .forallE _ body _, k, h => by
+    simp only [Expr.instantiate1, Expr.piBinders] at h ⊢
+    exact piBinders_instantiate1_var v body (k + 1) h
+  | .bvar j, k, _ => by
+    simp only [Expr.instantiate1]
+    split
+    · exact Or.inr (Or.inr rfl)
+    · split
+      · exact Or.inl ⟨j - 1, rfl⟩
+      · exact Or.inl ⟨j, rfl⟩
+  | .fvar i ty, k, _ => by
+    simp only [Expr.instantiate1, Expr.piBinders]
+    exact Or.inr (Or.inl ⟨i, ty, rfl⟩)
+  | .sort _, _, h | .const _ _, _, h | .app _ _, _, h | .lam _ _ _, _, h
+  | .letE _ _ _ _, _, h | .lit _, _, h | .proj _ _ _, _, h => by
+    simp [Expr.piBinders] at h
+
+private theorem piBinders_instantiate1_sort (v : Expr .anon) :
+    ∀ (e : Expr .anon) (k : Nat) (s₀ : Level),
+      e.piBinders.2 = .sort s₀ →
+      (e.instantiate1 v k).piBinders.1.length = e.piBinders.1.length ∧
+        (e.instantiate1 v k).piBinders.2 = .sort s₀
+  | .forallE _ body _, k, s₀, h => by
+    simp only [Expr.instantiate1, Expr.piBinders] at h ⊢
+    obtain ⟨hl, hs⟩ := piBinders_instantiate1_sort v body (k + 1) s₀ h
+    exact ⟨by simp [hl], hs⟩
+  | .sort u, k, s₀, h => by
+    simp only [Expr.instantiate1, Expr.piBinders] at h ⊢
+    exact ⟨trivial, h⟩
+  | .bvar _, _, _, h | .fvar _ _, _, _, h | .const _ _, _, _, h | .app _ _, _, _, h
+  | .lam _ _ _, _, _, h | .letE _ _ _ _, _, _, h | .lit _, _, _, h | .proj _ _ _, _, _, h => by
+    simp [Expr.piBinders] at h
+
+/-- An `OpenSortTrace` cannot start from a term whose `piBinders` residual is a `.bvar` or
+`.fvar`, because neither steps under head delta/beta reduction. -/
+theorem openSortTrace_piBinders_snd_ne_var {env : Env .anon} :
+    ∀ {d n : Nat} {E : Expr .anon} {s : Level},
+      Decl.OpenSortTrace env d n E s →
+      (∀ j, E.piBinders.2 ≠ .bvar j) ∧ (∀ i ty, E.piBinders.2 ≠ .fvar i ty)
+  | _, _, E, _, .done ht => by
+    cases E with
+    | forallE _ _ _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | bvar _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | fvar _ _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      constructor <;> intro _ <;> simp [Expr.piBinders]
+  | d, n + 1, E, s, .step (T := T) (B := B) ht hrest => by
+    obtain ⟨ihB, ihF⟩ := openSortTrace_piBinders_snd_ne_var hrest
+    cases E with
+    | forallE _ _ _ =>
+      cases ht with
+      | refl =>
+        refine ⟨fun j hj => ?_, fun i ty hf => ?_⟩
+        · have h := piBinders_instantiate1_var (.fvar d T) B 0 (Or.inl ⟨j, hj⟩)
+          rcases h with ⟨j', hj'⟩ | ⟨i', ty', hf'⟩ | hfv
+          · exact ihB j' hj'
+          · exact ihF i' ty' hf'
+          · exact ihF d T (by simpa [Expr.piBinders] using hfv)
+        · have h := piBinders_instantiate1_var (.fvar d T) B 0 (Or.inr ⟨i, ty, hf⟩)
+          rcases h with ⟨j', hj'⟩ | ⟨i', ty', hf'⟩ | hfv
+          · exact ihB j' hj'
+          · exact ihF i' ty' hf'
+          · exact ihF d T (by simpa [Expr.piBinders] using hfv)
+      | cons hs _ => cases hs
+    | bvar _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | fvar _ _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      constructor <;> intro _ <;> simp [Expr.piBinders]
+
+/-- If an `OpenSortTrace` of length `n` starts from a syntactic Π-to-Sort telescope, its
+syntactic binder count is `n` and its syntactic residual sort is `s`. -/
+theorem openSortTrace_piBinders_snd_sort {env : Env .anon} :
+    ∀ {d n : Nat} {E : Expr .anon} {s : Level},
+      Decl.OpenSortTrace env d n E s →
+      ∀ s₀, E.piBinders.2 = .sort s₀ → E.piBinders.1.length = n ∧ s₀ = s
+  | _, _, E, _, .done ht, s₀, hsort => by
+    cases E with
+    | forallE _ _ _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | sort u =>
+      cases ht with
+      | refl =>
+        simp only [Expr.piBinders] at hsort ⊢
+        exact ⟨rfl, Expr.sort.inj hsort.symm⟩
+      | cons hs _ => cases hs
+    | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      simp [Expr.piBinders] at hsort
+  | d, n + 1, E, s, .step (T := T) (B := B) ht hrest, s₀, hsort => by
+    cases E with
+    | forallE _ _ _ =>
+      cases ht with
+      | refl =>
+        simp only [Expr.piBinders] at hsort ⊢
+        obtain ⟨hl, hs⟩ := piBinders_instantiate1_sort (.fvar d T) B 0 s₀ hsort
+        obtain ⟨hlen, rfl⟩ := openSortTrace_piBinders_snd_sort hrest s₀ hs
+        exact ⟨by simp [← hl, hlen], rfl⟩
+      | cons hs _ => cases hs
+    | sort _ =>
+      cases ht with
+      | cons hs _ => cases hs
+    | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+      simp [Expr.piBinders] at hsort
+
+/-- Alias guard for `UniformBlockProof.formers_ok`: a former carrying `FormerOpenTraceAt` cannot
+have a `.bvar` residual, and if its residual is `.sort s₀` then its syntactic arity and sort match
+the family's `nP + nIdx` and `resSort`. -/
+theorem FormerOpenTraceAt.alias_piBinders_guard {env : Env .anon} {fam : NativeFam .anon}
+    (h : FormerOpenTraceAt env fam) :
+    (∀ j, fam.cvS.type.piBinders.2 ≠ .bvar j) ∧
+      (∀ s₀, fam.cvS.type.piBinders.2 = .sort s₀ →
+        fam.cvS.type.piBinders.1.length = fam.p.nP + fam.p.nIdx ∧
+        ∀ φ : LevelParam → Nat, Level.eval φ s₀ = Level.eval φ fam.p.resSort) := by
+  obtain ⟨s', htr, heq⟩ := h.result
+  refine ⟨(openSortTrace_piBinders_snd_ne_var htr).1, fun s₀ hs₀ => ?_⟩
+  obtain ⟨hlen, rfl⟩ := openSortTrace_piBinders_snd_sort htr s₀ hs₀
+  exact ⟨hlen, heq⟩
+
 end IxVM.Refinement.Typing

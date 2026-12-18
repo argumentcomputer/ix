@@ -82,7 +82,7 @@ theorem basis_rec_pair_spec {fam rcr : Ix.Kernel.Role} {f g : F}
     obtain ⟨p', hp', hpP⟩ := Core.BaseSeams.addr_mono pinFam.heap_extends hP
     obtain ⟨hv, -⟩ := Lib.address_eq_spec eqFam hp' hf'
     have hPF : P = aF := Option.some.inj (hbound.symm.trans haF)
-    have hsame : p' = f' := Decl.ixAddr_injective (hpP.trans (hPF.trans hfF.symm))
+    have hsame : p' = f' := Claim.ixAddr_injective (hpP.trans (hPF.trans hfF.symm))
     rw [ite_eq_left hsame] at hv
     exact absurd hv differs
 

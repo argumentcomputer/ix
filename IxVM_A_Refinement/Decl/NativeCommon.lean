@@ -276,8 +276,6 @@ theorem DeclStoreInv.consIndEmpty {env : Ix.Kernel.Env .anon} {cv : ConstantVal 
         (Ix.Kernel.IndCapsWF.of_caps (fun h => nomatch h) (fun h => nomatch h))
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext hS.thmTyped
         (NewSat.cons fun _ _ h => nomatch h)
-      recK := Ix.Kernel.Model.recK_step_noRec hS.store hS.recK hext.find
-        (NewSat.cons fun _ _ _ _ h => nomatch h)
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext hS.etaTowers
         (NewSat.cons fun _ caps' heq heta => by
           injection heq with _ hcaps
@@ -305,8 +303,6 @@ theorem DeclStoreInv.consCtor {env : Ix.Kernel.Env .anon} {cv : ConstantVal .ano
         (fun _ _ h => nomatch h)
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext hS.thmTyped
         (NewSat.cons fun _ _ h => nomatch h)
-      recK := Ix.Kernel.Model.recK_step_noRec hS.store hS.recK hext.find
-        (NewSat.cons fun _ _ _ _ h => nomatch h)
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext hS.etaTowers
         (NewSat.cons fun _ _ h => nomatch h)
       tableBodies := Ix.Kernel.Model.tableBodies_step_noProj hext.find hS.tableBodies
@@ -329,15 +325,6 @@ theorem DeclStoreInv.consRecNil {env : Ix.Kernel.Env .anon} {cv : ConstantVal .a
     { store := Ix.Kernel.Model.storeInv_consRecNil hS.store hfresh hty
       thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext hS.thmTyped
         (NewSat.cons fun _ _ h => nomatch h)
-      recK := Ix.Kernel.Model.recK_step hS.store hS.recK hext.find
-        (fun n cv' mI' rP' rules hf hn => by
-          rw [Ix.Kernel.Env.find?_cons] at hf
-          split at hf
-          · injection hf with heq
-            injection heq with _ _ _ hrls
-            subst hrls
-            exact And.intro (fun _ hr => nomatch hr) (fun _ _ hr _ => nomatch hr)
-          · rw [hf] at hn; exact nomatch hn)
       etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext hS.etaTowers
         (NewSat.cons fun _ _ h => nomatch h)
       tableBodies := Ix.Kernel.Model.tableBodies_step_noProj hext.find hS.tableBodies

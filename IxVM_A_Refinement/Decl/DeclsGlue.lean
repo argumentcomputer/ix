@@ -1711,7 +1711,6 @@ structure FoldStoreInv (env : Ix.Kernel.Env .anon) : Prop where
   store : Ix.Kernel.Open.StoreInv env
   thmTyped : ThmTyped env
   defnTyped : DefnTyped env
-  recK : RecK env
   etaTowers : EtaTowers env
   strongProps : StrongEnvProps env
   recShape : RecShape env
@@ -1725,7 +1724,7 @@ theorem FoldStoreInv.tableBodies {env : Ix.Kernel.Env .anon} (h : FoldStoreInv e
 
 /-- `FoldStoreInv` holds of the empty environment. -/
 theorem foldStoreInv_empty : FoldStoreInv Ix.Kernel.Env.empty :=
-  ⟨.empty, .empty, .empty, .empty, .empty, strongEnvProps_empty, .empty, .empty, .empty⟩
+  ⟨.empty, .empty, .empty, .empty, strongEnvProps_empty, .empty, .empty, .empty⟩
 
 /-- One-step preservation of `FoldStoreInv` along any `DeclRunJ rulesJ (IndRoutesJ rulesJ env)`
 step when any unpinned `.indDecl` block has `NonAuxKey` member names. -/
@@ -1745,7 +1744,6 @@ theorem foldStoreInv_step_declRunJ {env env₂ : Ix.Kernel.Env .anon} {d : Decla
           h.store hd
       thmTyped := Ix.Kernel.Model.thmTyped_declRunJ h.thmTyped hd
       defnTyped := defnTyped_declRunJ h.defnTyped hd
-      recK := Ix.Kernel.Model.recK_declRunJ h.store h.recK hd
       etaTowers := Ix.Kernel.Model.etaTowers_declRunJ h.etaTowers hd
       strongProps := strongEnvProps_declRunJ h.store h.strongProps hna hd
       recShape := Ix.Kernel.Model.recShape_declRunJ h.store h.recShape hd

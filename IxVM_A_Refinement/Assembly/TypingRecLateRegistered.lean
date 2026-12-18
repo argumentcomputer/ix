@@ -64,6 +64,27 @@ theorem recLateOut_of_walk {calls : List (Call F)} {bAddr : _root_.Address}
   (recLateOutAll_of_arm ht hS hcov hst hc hinfo hlogic (recArmRun_of_walk hW hT hc hinfo) hkey
     hinert hcover hstep hlv hpar htie hm).at (hst.held hc) hst.runBlob
 
+/-- **`RecLateOutZ` at the family the registry reads at the recursor's own parent.** -/
+theorem recLateOutZ_of_walk {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {seeds : List _root_.Address} {E₀ E : Ixon.Env} {lim : Option Nat}
+    {Top : _root_.Address → Prop} {rank : _root_.Address → Nat}
+    (hW : Claim.TopWalkCore calls bAddr t seeds E₀ lim Top rank)
+    {envT : Ix.Kernel.Env .anon} {A : _root_.Address} {c : Ixon.Constant} {rc : Ixon.Recursor}
+    (hT : Top A) (hc : recordOf E₀ A = some c) (hlogic : InLogic c) (hinfo : c.info = .recr rc)
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀)
+    (hcov : LoadedReads.HashedRecordsStored calls E₀) (hst : StepStore calls t E₀ E)
+    (hinert : InertClause t c)
+    (hcover : ∀ env, HandedRefs t envT E₀ A c env → CoverAt t env c)
+    (hkey : Decl.KeyFree (keyOf t A))
+    {env : Ix.Kernel.Env .anon} (hstep : StepAt.{u} t envT E₀ E lim A c env)
+    (hlv : LvClauses env)
+    {P : _root_.Address} {ip : Ixon.InductiveProj} (hpar : RecParent t E env P ip)
+    (htie : RecMajorTie t E₀ A c rc P) {fam : NativeFam .anon}
+    (hm : FamReadAt FormerOpenTraceAt t E env P ip fam) :
+    RecLateOutZ t E₀ E A env fam :=
+  (recLateOutAll_of_arm ht hS hcov hst hc hinfo hlogic (recArmRun_of_walk hW hT hc hinfo) hkey
+    hinert hcover hstep hlv hpar htie hm).atZ (hst.held hc) hst.runBlob
+
 /-- **`UnitStep` for a top-walked standalone recursor record, keeping the fold's clause**, at
 the walk's limit. `hres` is the basis exclusion at a fresh record. -/
 theorem unitStep_recLate_walked {calls : List (Call F)} {bAddr : _root_.Address}
@@ -84,7 +105,7 @@ theorem unitStep_recLate_walked {calls : List (Call F)} {bAddr : _root_.Address}
     (fun env hstep => recParent_of_arm_tied ht hS hst hc hinfo (recArmRun_of_walk hW hT hc hinfo)
       hinert hcover hres env hstep)
     (fun env P ip fam hstep hlv hpar htie hread =>
-      recLateOut_of_walk hW hT hc hlogic hinfo ht hS hcov hst hinert hcover hkey hstep hlv hpar
+      recLateOutZ_of_walk hW hT hc hlogic hinfo ht hS hcov hst hinert hcover hkey hstep hlv hpar
         htie hread)
 
 end IxVM.Refinement.Typing

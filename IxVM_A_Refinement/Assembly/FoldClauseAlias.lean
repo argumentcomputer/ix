@@ -85,6 +85,7 @@ theorem FamRead.withLink {L₀ L : Ix.Kernel.Env .anon → NativeFam .anon → P
     record := h.record
     retHead := h.retHead
     noProj := h.noProj
+    synDefeq := h.synDefeq
     link := hl }
 
 /-- **The install of a block whose former is declared at a definition keeps the clause at the
@@ -115,10 +116,11 @@ theorem FoldClauseWith.aliasInstall {blk : List (ConstantInfo .anon)} {nP nIdx :
       env₂.find? (keyOf t C) = some (.ctorInfo cv nP nF) → env.find? (keyOf t C) = none →
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
-        fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j) :
+        fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
+    (hind₂ : IndBlockFacts t E env₂) :
     FoldClauseWith.{u} FormerOpenTraceAt t E lim env₂ (fun f => Reg f ∨ f = fam) :=
   h.nativeAt linkLaws_formerOpenTrace hfacts hpin hna hres hloads heta hkeys₂
-    (hread.withLink hfollow) hnewCtor
+    (hread.withLink hfollow) hnewCtor hind₂
 
 end
 

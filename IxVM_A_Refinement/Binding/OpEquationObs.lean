@@ -335,7 +335,7 @@ theorem eqObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Role
   let cx : Ctx := ⟨Ec, env, t, some lim⟩
   let Γ : Nat → KExpr := fun _ => OpOpen.natTy
   have hinj : ∀ b', keyOf t (ixAddr b') = keyOf t (ixAddr b) → b' = b :=
-    fun b' hk => Decl.ixAddr_injective (Decl.keyOf_injective htwf hk)
+    fun b' hk => Claim.ixAddr_injective (Core.keyOf_inj htwf hk)
   have hnat : ∀ x : Bytes.Address, keyOf t (ixAddr x) = (Ix.Kernel.natName : KKey) →
       cx.stored.κ (ixAddr x) = (Ix.Kernel.natName : KKey) := by
     intro x hx
@@ -656,7 +656,7 @@ theorem opEquationFacts_struct {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
           rcases hn with (hrr | ⟨hw, hlt⟩) | ⟨hb', hbr'⟩
           · exfalso
             subst hrr
-            exact hne (Decl.ixAddr_injective (Decl.keyOf_injective htwf (hk.trans hkb.symm)))
+            exact hne (Claim.ixAddr_injective (Core.keyOf_inj htwf (hk.trans hkb.symm)))
           · have hs := hws.2 r' (ixAddr x) hw (by rw [← hgr]; exact hlt)
               (addressOf_of_keyOf htwf hk)
             rw [show IxVM.Consistency.keyOf t (ixAddr x) = .role r' from hk] at hs

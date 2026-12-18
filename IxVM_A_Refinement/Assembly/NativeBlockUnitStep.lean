@@ -153,16 +153,14 @@ theorem FoldClauseWith.nativeNoRec {L : Ix.Kernel.Env .anon → NativeFam .anon 
       env₂.find? (keyOf t C) = some (.ctorInfo cv nP nF) → env.find? (keyOf t C) = none →
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
-        fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j) :
+        fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
+    (hind₂ : IndBlockFacts t E env₂) :
     FoldClauseWith.{u} L t E lim env₂ (fun f => Reg f ∨ f = fam) := by
   have hinv₂ : Decl.PrefixInv.{u} E t lim env₂ :=
     PrefixInv.nativeNoRec_eta h.prefixInv hfacts hpin hna hres hloads
-  have hno := hfacts.noRecNoDefn
   exact FoldClauseWith.of_prefix hinv₂
     (h.registry.install hL (fun V _ hm => hfacts.register V hm) hfacts.envExt hread
-      hfacts.newInd hnewCtor
-      (fun hp => recRhsPwNoModel_append_noRec hfacts.envExt hp (let ⟨new, heq, hn⟩ := hno; ⟨new, heq, fun ci hci => (hn ci hci).1⟩))
-      (fun hm => recHasModelNotNative_append_noRecNoDefn hfacts.envExt hm hno))
+      hfacts.newInd hnewCtor hind₂)
     hkeys₂ (NativeNoRecFacts.auxRootSynced hpin hna hfacts h.auxRoot)
     (NativeNoRecFacts.lvClauses hpin hfacts ⟨h.thmLevels, h.storeArR⟩)
 
@@ -239,6 +237,7 @@ theorem famRead_of_install {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop
     record := ?record
     retHead := hrh
     noProj := hnp
+    synDefeq := Or.inl rfl
     link := hL.ofTele rfl hsort htc }
   case stored =>
     refine { former := ?_, ctor := ?_, lenA := hlA, lenK := ?_ }
@@ -410,7 +409,17 @@ theorem NativeInstallOut.keeps {L : Ix.Kernel.Env .anon → NativeFam .anon → 
   have hnewCtor := newCtor_of_blockInstall (E := E) (B := B) (ind := ind) htwf hI.decoded
     hI.ctorRec hI.bounds.2.2 hO.lenA hfamT (fun j cA hcA => (hctorsA j cA hcA).1)
     hO.facts.newCtor
-  exact hC.nativeNoRec hL hO.facts hpin hna hres hloads hkeys₂ hreadF hnewCtor
+  have hrecB : Ix.Cert.recordAt E B = some cb :=
+    (recordOf_eq_recordAt_of_decoded hI.decoded _).symm.trans hI.block
+  have hrecF : Ix.Cert.recordAt E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)) :=
+    (recordOf_eq_recordAt_of_decoded hI.decoded _).symm.trans hI.formerRec
+  have hfamLps : p.cvT.levelParams = List.range ind.lvls.toNat := by
+    rw [hO.cvT]; exact hO.cvT₀.2
+  have hind₂ : IndBlockFacts t E ⟨new ++ env.consts⟩ :=
+    IndBlockFacts.of_nativeNoRec hC.indBlocks htwf hO.facts.envExt hO.facts
+      (by rw [hfamT]; exact hfreshT) hrecB hrec.muts hrecF hfamT hfamLps hreadF.lps hreadF.stored
+      hO.lenA (fun j cA hcA => (hctorsA j cA hcA).1) hO.facts.newInd hO.facts.newCtor
+  exact hC.nativeNoRec hL hO.facts hpin hna hres hloads hkeys₂ hreadF hnewCtor hind₂
 
 /-! ## The install's output from the walk's member check -/
 

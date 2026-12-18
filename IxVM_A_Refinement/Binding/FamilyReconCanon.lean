@@ -7,7 +7,6 @@ import IxVM_A_Refinement.StatementRel.LoadedReadsCanonCtor
 import IxVM_A_Refinement.StatementRel.LoadedReadsWalked
 import IxVM_A_Refinement.Assembly.GuardRawExact
 import IxVM_A_Refinement.Binding.RunStepStores
-import IxVM_A_Refinement.Binding.RouteModeledRun
 import IxVM_A.Obs.KernelGuard
 import IxVM_A.Obs.KernelCheck
 import IxVM_A.Obs.KernelModeled
@@ -879,10 +878,18 @@ theorem modeledAnswers_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTa
     (Binding.stepStore_canonicalHashCoverage hS hH hst) bytes val (Core.hashed_mono hsub hh) hsz hx
   obtain ⟨b, hbEc⟩ := hag.known hcov
   have hr_eq := hag.value b hbEc
-  obtain ⟨cbR, hcbR⟩ := Option.isSome_iff_exists.mp hSba
-  have hbR : Route.blockRoute R (ixAddr ba) = some b := by
-    rw [← Binding.blockRoute_of_recordsFor hcl hRec hcbR]
-    exact hbEc
+  have hbR : Route.blockRoute R (ixAddr ba) = some b :=
+    blockRoute_of_sub (fun y c hy => by
+      have heq : recordOf Ec y = Ix.Cert.recordAt Ec y := by
+        unfold recordOf Ix.Cert.recordAt
+        cases hget : Ec.consts.get? y with
+        | none => rfl
+        | some lc =>
+          obtain ⟨c', hc', hce⟩ := hRec.1 y lc hget
+          show (Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
+          rw [hce, hc']; rfl
+      exact heq.trans (hRec.2.1 y c hy))
+      hcl hSba b hbEc
   have hbE₀ : Route.blockRoute E₀ (ixAddr ba) = some b :=
     blockRoute_grow hRsub b hbR
   refine ⟨b, hbE₀, hr_eq.trans ?_⟩
@@ -1543,71 +1550,6 @@ theorem get_result_sort_level_spec {rootCalls : List (Call F)} {t : Ix.Kernel.Ro
       obtain ⟨lvl, hrs, rl⟩ := ih (by omega)
         (fun c hc' => hsub c (by rw [hc]; simp [hc'])) (hB.mono ext2) hWin.2 evrec
       exact ⟨lvl, .succ hgh hrs, rl⟩
-
-/-- **`KernelModeled::block_elim`** refines `BlockElim t E₀ B off` on an all-inductive block `B`
-held in `R`, yielding `bnl < 2^32` and `off ∈ {0, 1}` with `r = (bnl, off)`. -/
-theorem block_elim_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
-    {E₀ R : Ixon.Env}
-    (ht : t.check = .ok ()) (hwf : t.wf = true)
-    (hS : LoadedReads.RunStore rootCalls E₀) (hH : LoadedReads.HashedRecordsStored rootCalls E₀)
-    (hbd : Bounded rootCalls)
-    (hRagree : ∀ y c c', recordOf R y = some c → recordOf E₀ y = some c' → c = c')
-    (hcl : UsedClosed R)
-    (hlv : StoreLevelsOk t E₀ (Held R))
-    {B : _root_.Address} {addrs : List Bytes.Address}
-    {xrc xta r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (hsub : ∀ c ∈ cs, c ∈ rootCalls)
-    (hmemAt : membersAt E₀ B = some (addrs.map ixAddr))
-    (hheld : ∀ a ∈ addrs, Held R (ixAddr a))
-    (hta : RepList addrListEnum (fun h a p => Bytes.RepAddressRef addrTy h a p) h addrs xta)
-    (ev : ObsFn W "KernelModeled::block_elim" [xrc, xta] h r h' cs) :
-    ∃ (bnl off : Nat),
-      r = .tuple [.field (bnl : F), .field (off : F)] ∧
-      bnl < 4294967296 ∧ (off = 0 ∨ off = 1) ∧
-      BlockElim t E₀ B off ∧
-      (∀ t0' rest', addrs = t0' :: rest' →
-        ∃ d, indDataAt t E₀ (ixAddr t0') = some (some d) ∧ bnl = d.nl) := by
-  match Obs.«KernelModeled::block_elim».obs ev with
-  | .run (x_t0 := xt0) (x_rest := xrest) (m27 := m1) (p35 := p1) (cs41 := cs1)
-      (x_nl := xnl) (x_ty := xty) (x_np := xnp) (x_ni := xni) (v102 := vlvl) (m103 := m2)
-      (cs113 := cs2) (v118 := vnpni) (m151 := m1b) (m164 := m3) (cs174 := cs3)
-      (v212 := voff) (m222 := m4) (cs230 := cs4) (ld11 := ldt) (ev43 := evg) (ld37 := ldci)
-      (op147 := op) (hm159 := hm1b) (ev115 := evrs) (ev176 := evp) (he213 := hr)
-      (ev232 := evnz) (he241 := hh) (hc242 := hc) .. =>
-    subst hm1b hr hh
-    obtain ⟨t0, rest, rfl, rt0, -⟩ := IxVM.Refinement.Core.RepList.cons_of_load hta ldt
-    have hSt0 : Held R (ixAddr t0) := hheld t0 List.mem_cons_self
-    obtain ⟨hyes, -⟩ := indAnswers_ofStore ht hwf hS hH hbd hRagree hcl hlv
-      (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hSt0 rt0 evg ldci
-    obtain ⟨d, ba, hindAt, hnl, hnp, hni, -, -, rfl, hty, htyIn, -, rfl, rfl, -, -, -, -⟩ :=
-      hyes _ _ _ _ _ _ _ _ rfl
-    obtain rfl := binop_add_nat op
-    have ext1 : Heap.Extends m1 (m1 ++ [.construct kexprListEnum "Nil" []]) := Heap.Extends.snoc _ _
-    obtain ⟨lvl, hrs, rl⟩ := get_result_sort_level_spec ht hwf hS hH hbd hRagree hcl hlv
-      (d.np + d.ni) (by omega)
-      (fun c hc' => hsub c (by rw [hc]; simp [hc'])) (hty.mono ext1) htyIn evrs
-    obtain ⟨hoff, -⟩ := IxVM.Refinement.Levels.levelIsNotZero_step evnz vlvl rfl lvl
-      (rl.mono evp.heap_extends)
-    have hindTy : indTypeAt t E₀ (ixAddr t0) = some (d.nl, d.ty, d.np, d.ni) := by
-      obtain ⟨c, p, cb, ms, ind, hcE, hci, hcbE, hcbi, hm, hld, -⟩ := indDataAt_inv hindAt
-      have hd_eq : d = ⟨ind.lvls.toNat, d.ty, ind.params.toNat, ind.indices.toNat,
-          ind.ctors.size, p.block, p.idx.toNat⟩ := by
-        unfold ReconView.ofStore indDataAt at hindAt
-        simp only [hcE, hci, hcbE, hcbi, hm, hld, Option.some.injEq] at hindAt
-        exact hindAt.symm
-      rw [hd_eq]
-      unfold indTypeAt
-      simp only [hcE, hci, hcbE, hcbi, hm, hld]
-    refine ⟨d.nl, if lvl.isNeverZero then 1 else 0, ?_, hnl, ?_, ?_, ?_⟩
-    · rw [hoff]
-      cases lvl.isNeverZero <;> simp
-    · cases lvl.isNeverZero <;> simp
-    · exact ⟨ixAddr t0, rest.map ixAddr, d.nl, d.np, d.ni, d.ty, lvl,
-        by simpa using hmemAt, hindTy, hrs, rfl⟩
-    · intro t0' rest' heq
-      injection heq with ht0' _
-      subst ht0'
-      exact ⟨d, hindAt, rfl⟩
 
 end IxVM.Refinement.Binding.FamilyRecon
 

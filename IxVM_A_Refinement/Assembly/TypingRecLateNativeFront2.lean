@@ -9,7 +9,7 @@ import IxVM_A_Refinement.StatementRel.ReadsMono
 import IxVM_A_Refinement.StatementRel.LoadedReadsCanonRec
 import IxVM_A_Refinement.Decl.NativeRecRules
 import IxVM_A_Refinement.Decl.NativeRecCheck
-import IxVM_A_Refinement.Decl.Modeled
+import IxVM_A_Refinement.Decl.AuxRoot
 
 /-! # The circuit side of a late recursor's step: the pieces
 

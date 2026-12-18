@@ -13,6 +13,10 @@ import IxVM_A_Refinement.Assembly.TypingKeyFree
 import IxVM_A_Refinement.Assembly.RawQueryCoverage
 import IxVM_A_Refinement.Assembly.NativeAliasWalked
 import IxVM_A_Refinement.Assembly.WalkedUnitKinds
+import IxVM_A_Refinement.Assembly.BlockRouteFunctional
+import IxVM_A_Refinement.Assembly.FamilyArm
+import IxVM_A_Refinement.Claim.TopCheckFacts
+import IxVM_A_Refinement.Binding.RootSafety
 import IxVM_A_Refinement.Endpoint.WalkedUnit
 
 /-! # The proved steps of the kinds of top-walked unit
@@ -254,5 +258,116 @@ theorem standaloneRecursor_of_freshNotBasis
     (hkeys A (Or.inl ⟨rfl, Or.inr (Or.inl ⟨rc, hinfo⟩)⟩))
     (freshNotBasis calls bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog
       ⟨rc, hinfo⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys rc hinfo)
+
+/-- **The step of every top-walked unit on the checked inductive route**: dispatches the seven
+plain/native kinds onto their proved steps, and dispatches every remaining block (one-type off
+native route, multi-type inductive block, or non-empty recursor block) onto `modeledBlock` or
+`modeledRecs` via `Claim.check_block_member_kinds_uniform` and `modeled_of_offNativeRoute`. -/
+theorem unitSteps_of_checkedKinds
+    {X : Ix.Kernel.RoleTable → Ixon.Env → Ix.Kernel.Env .anon → Prop} {calls : List (Call F)}
+    (standaloneDefinition : WalkedUnitStep.{u} X fun _ _ _ _ c =>
+      ∃ d : Ixon.Definition, c.info = .defn d ∧ d.kind = .defn)
+    (standaloneTheoremOrOpaque : WalkedUnitStep.{u} X fun _ _ _ _ c =>
+      ∃ d : Ixon.Definition, c.info = .defn d ∧ d.kind ≠ .defn)
+    (standaloneRecursor : WalkedUnitStep.{u} X fun _ _ _ _ c =>
+      ∃ rc : Ixon.Recursor, c.info = .recr rc)
+    (definitionBlock : WalkedUnitStep.{u} X fun _ _ _ _ c =>
+      ∃ ms : Array Ixon.MutConst, c.info = .muts ms ∧ DefnBlock ms)
+    (nativeBlockTelescope : WalkedUnitStep.{u} X fun calls t E₀ B cb =>
+      ∃ ind : Ixon.Inductive,
+        BlockUnitRecord E₀ B cb ind ∧ NativeRouteAt calls B ∧ FormerAtTele t E₀ B cb ind)
+    (nativeBlockAlias : WalkedUnitStep.{u} X fun calls t E₀ B cb =>
+      ∃ ind : Ixon.Inductive,
+        BlockUnitRecord E₀ B cb ind ∧ NativeRouteAt calls B ∧ FormerAtAlias t E₀ B cb ind)
+    (nativeBlockOtherTelescope : WalkedUnitStep.{u} X fun calls t E₀ B cb =>
+      ∃ ind : Ixon.Inductive,
+        BlockUnitRecord E₀ B cb ind ∧ NativeRouteAt calls B ∧ FormerTeleOther t E₀ B cb ind)
+    (modeledBlock : WalkedUnitStep.{u} X fun calls _ E₀ B cb =>
+      ∃ ms : Array Ixon.MutConst, FamBlockRecord E₀ B cb ms ∧ 0 < ms.size ∧ ModeledRouteAt calls B)
+    (modeledRecs : WalkedUnitStep.{u} X fun _ _ E₀ A c =>
+      ∃ rs : Array Ixon.MutConst, FamRecRecord E₀ A c rs ∧ 0 < rs.size) :
+    ∀ t seeds E₀ lim Top rank, Claim.TopWalk calls t seeds E₀ lim Top rank →
+      ∀ R envT E, StepCtx.{u} calls t R envT E₀ E →
+        ∀ A c, Top A → recordOf E₀ A = some c → InLogic c → UnitKind c →
+          UnitStep.{u} (X t E) t envT E₀ E lim A c := by
+  refine unitSteps_of_kinds standaloneDefinition standaloneTheoremOrOpaque standaloneRecursor
+    definitionBlock nativeBlockTelescope nativeBlockAlias nativeBlockOtherTelescope ?_ ?_
+  · -- one-type inductive block off the native route → modeledBlock
+    intro calls' bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog hkind ht hS hcov
+      hst hcanon hinert hcover hchk hns hkeys
+    obtain ⟨ind, hrec, hnn⟩ := hkind
+    have hmod : ModeledRouteAt calls' A := (modeled_of_offNativeRoute hS hst hcanon hrec hchk hnn).1
+    have hfbr : FamBlockRecord E₀ A c #[.indc ind] :=
+      { record := hrec.record
+        muts := hrec.muts
+        indcs := fun m hm => by
+          have hm' : m = .indc ind := by simpa using hm
+          exact ⟨ind, hm'⟩
+        logic := hrec.logic
+        members := fun i m hm => by
+          have hi : i = 0 := by
+            have := (Array.getElem?_eq_some_iff.mp hm).1
+            simp at this; omega
+          subst hi
+          have hmeq : m = .indc ind := Option.some.inj (by simpa using hm.symm)
+          subst hmeq
+          exact hrec.former
+        ctors := fun i ind' j hm hj => by
+          have hi : i = 0 := by
+            have := (Array.getElem?_eq_some_iff.mp hm).1
+            simp at this; omega
+          subst hi
+          have hindEq : ind' = ind := Ixon.MutConst.indc.inj (Option.some.inj (by simpa using hm.symm))
+          subst hindEq
+          exact hrec.ctors j hj }
+    exact modeledBlock calls' bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog
+      ⟨#[.indc ind], hfbr, by simp, hmod⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys
+  · -- otherBlock: non-empty multi-type inductive block or non-empty recursor block
+    intro calls' bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog hkind ht hS hcov
+      hst hcanon hinert hcover hchk hns hkeys
+    obtain ⟨ms, hmuts, hnd, hne1⟩ := hkind
+    have hpos : 0 < ms.size := by
+      by_contra h0
+      have hsz : ms.size = 0 := by omega
+      apply hnd
+      intro i m hm
+      have hlt := (Array.getElem?_eq_some_iff.mp hm).1
+      omega
+    have hmem : ∀ k, k < ms.size → Claim.MemberCheckedLimAt calls' bAddr t A ms k lim := by
+      rcases hchk with ⟨ms', hms', h⟩ | h
+      · have e : ms = ms' := Ixon.ConstantInfo.muts.inj (hmuts.symm.trans hms')
+        rw [e]; exact h
+      · exact (Claim.checked_not_block hS hc hmuts h).elim
+    obtain ⟨xk, rk, h₁, h₂, cs₁, hak, evk, hsubk⟩ :=
+      Claim.MemberCheckedLimAt.block_kinds hS (hmem 0 hpos)
+    have hkinds := Claim.check_block_member_kinds_uniform hS
+      ((hS.recordOf_eq_recordAt A).symm.trans hc) hmuts hak evk hsubk
+    rcases hkinds with hdefs | hinds | hrecs
+    · exfalso
+      exact hnd fun i m hm =>
+        hdefs m (List.mem_of_getElem? (by rw [Array.getElem?_toList]; exact hm))
+    · have h2 : 2 ≤ ms.size := by
+        by_contra hlt2
+        obtain ⟨m, rfl⟩ := Claim.array_of_size_one ms (by omega)
+        obtain ⟨ind, rfl⟩ := hinds m (by simp)
+        exact hne1 ind rfl
+      have hmod : ModeledRouteAt calls' A := (modeledRouteAt_of_multi ht hst hc hmuts h2 hinds).1
+      have hfbr : FamBlockRecord E₀ A c ms :=
+        { record := hc
+          muts := hmuts
+          indcs := hinds
+          logic := hlog
+          members := fun i m hm => (hG.members A c ms hT hc hmuts i m hm).1
+          ctors := fun i ind j hm hj => (hG.members A c ms hT hc hmuts i (.indc ind) hm).2 ind j rfl hj }
+      exact modeledBlock calls' bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog
+        ⟨ms, hfbr, hpos, hmod⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys
+    · have hfrr : FamRecRecord E₀ A c ms :=
+        { record := hc
+          muts := hmuts
+          recrs := hrecs
+          logic := hlog
+          members := fun i m hm => (hG.members A c ms hT hc hmuts i m hm).1 }
+      exact modeledRecs calls' bAddr t seeds E₀ lim Top rank hW hG R envT E hctx A c hT hc hlog
+        ⟨ms, hfrr, hpos⟩ ht hS hcov hst hcanon hinert hcover hchk hns hkeys
 
 end IxVM.Refinement.Endpoint

@@ -2,6 +2,7 @@ import Ix.IxVM.ClaimHarness
 import Ix.ClaimContext
 import Ix.AssumptionTree
 import Tests.Ix.IxVM.Harness
+import Tests.Ix.IxVM.Divergences
 import Tests.Ix.Kernel.SourceIngressCompare
 
 /-!
@@ -120,6 +121,30 @@ def stDS : Prop := ∀ p : DS, p = DS.mk p.a p.b
 def stDSi : Prop := ∀ p : DS, (match p with | ⟨a, _⟩ => a) = p.a
 def stDU : Prop := ∀ x y : DU, x = y
 
+-- Containers for the auxiliary-member gates (fixtures B1-B3, C5): legal Lean, each
+-- nested in a block Lean refuses.
+universe u
+/-- A proposition whose constructor's field is negative in its parameter. -/
+inductive VacNegP (α : Sort u) : Prop
+  | mk : (α → False) → VacNegP α
+/-- A proposition with a field in `Type`. -/
+inductive BigFieldProp (α : Sort u) : Prop
+  | mk : α → Type → BigFieldProp α
+/-- A proposition whose constructor has no field. -/
+inductive PhantomProp (α : Sort u) : Prop
+  | mk : PhantomProp α
+/-- `VacNegP` behind a definition. -/
+def VacNegW (α : Sort u) : Prop := VacNegP α
+/-- An indexed container whose index domain mentions its parameter (`N2`). -/
+inductive IdxBoxNeg (α : Type) : ((fun _ : Type => True) α) → Type
+  | mk : IdxBoxNeg α True.intro
+/-- A nested-in-nested container (`Rose α` nests through `List (Rose α)`). -/
+inductive Rose (α : Type) : Type
+  | mk : List (Rose α) → Rose α
+/-- A valid inductive nested through `Rose`, exercising the active-container stack. -/
+inductive RoseTree : Type
+  | mk : Rose RoseTree → RoseTree
+
 end Tests.Ix.IxVM.MustReject.Fx
 
 namespace Tests.Ix.IxVM.MustReject
@@ -150,16 +175,15 @@ structure MRCase where
 
 /-- Cases the program decides against the requirement, by design. On IxVM-A each is a refusal of
 something Lean's kernel accepts:
-* `peer-negative/inductive-BadH-honest`: the hand-built block carries no recursor records,
-  and the modeled route checks a nested block only with its recursor family
-  ("no model advice"; a compiled block always carries them);
 * `eta/control-{eLone,iLone,uLU,loneEta}`: `Lone` and `LU` are members of mutual blocks,
   where IxVM-A grants no structure eta, eta-iota, unit-like conversion or projection,
   and refuses the recursors their statements name;
 * `shapes/control-zero-ctor-safety-flip`: an unsafe inductive as the seed, which a typing
   claim refuses.
 
-On IxVM-C (`useIxvmC = true`), the verified `ProjRec` frontend rewrite (`IxCK/Kernel/Frontend/ProjRec.lean`)
+On IxVM-C (`useIxvmC = true`), `peer-negative/inductive-BadH-honest` (a nested block without
+recursor records) is refused as having no model, and the verified `ProjRec` frontend rewrite
+(`IxCK/Kernel/Frontend/ProjRec.lean`)
 elaborates projection definitions of modeled 1-constructor structures (`Lone.a`, `Pos.line`) as
 kernel-checked recursor applications:
 * `eta/control-iLone` is no longer a divergence (IxVM-C accepts it, matching Lean's kernel);
@@ -167,18 +191,11 @@ kernel-checked recursor applications:
   `match p with | ⟨a, _⟩ => a` (sound in the set-theoretic model; Lean proves the same theorem via
   `cases p; rfl` rather than `rfl`, while `eta/{ePos,uTag,eAttr}` remain rejected). -/
 def knownDivergences (ixvmC : Bool := false) : List (String × String) :=
-  let base := [
-    ("peer-negative/inductive-BadH-honest", "a nested block without recursor records has no model"),
-    ("eta/control-eLone", "no structure eta at a mutual block"),
-    ("eta/control-uLU", "no unit-like conversion at a mutual block"),
-    ("eta/control-loneEta", "no structure eta at a mutual block"),
-    ("shapes/control-zero-ctor-safety-flip", "an unsafe seed")]
-  if ixvmC then
-    base ++ [("eta/iPos", "ProjRec rewrites Pos.line to Pos.rec (sound; matches IxCK)")]
-  else
-    base ++ [("eta/control-iLone", "no structure eta at a mutual block")]
+  Tests.Ix.IxVM.Divergences.mustRejectKnownDivergences ixvmC
 
-private def noModel : String := "no model advice for a mutual or nested block"
+private def auxUniverse : String :=
+  "nested auxiliary member lives in a different universe than its block"
+private def modeledNeg : String := "modeled strict positivity: block occurs left of an arrow"
 private def twoMotives : String := "a recursor of a native block with more than one motive"
 private def levelLink : String :=
   "universe-parameter count is not its block's plus the elimination parameter"
@@ -194,25 +211,38 @@ def rejectionReasons : List (String × String) := [
   -- refused by the level link before the type comparison: a two-constructor `Prop`
   -- eliminates into `Prop` only, so its recursor carries no elimination parameter
   ("split-elim/control-large-recursor-of-P", levelLink),
-  -- a nested block the reader does not model, and its recursors
-  ("nonempty-nest/inductive-T", noModel),
-  ("nonempty-nest/recursor-T", noModel),
-  ("nonempty-nest/recursor-aux", noModel),
-  ("peer-negative/inductive-Bad", noModel),
-  ("peer-negative/ctor-Bad.mk", noModel),
-  ("peer-negative/unwrap", noModel),
+  -- a nested block whose auxiliary `Nonempty T` lives in `Prop`, not in `T`'s universe
+  -- (Lean's `elim_nested_inductive` checks the auxiliary as a member), and its recursors
+  ("nonempty-nest/inductive-T", auxUniverse),
+  ("nonempty-nest/recursor-T", auxUniverse),
+  ("nonempty-nest/recursor-aux", auxUniverse),
+  -- a negative occurrence in an auxiliary member (the container's peer, at `Bad`)
+  ("peer-negative/inductive-Bad", modeledNeg),
+  ("peer-negative/ctor-Bad.mk", modeledNeg),
+  ("peer-negative/unwrap", modeledNeg),
   ("peer-negative/false", lamZeroDatum),
-  ("peer-negative/control-nonmutual-container", noModel),
-  ("peer-negative/inductive-Bad2-three-peers", noModel),
+  ("peer-negative/control-nonmutual-container", modeledNeg),
+  ("peer-negative/inductive-Bad2-three-peers", modeledNeg),
   ("peer-negative/false-three-peers", lamZeroDatum),
-  ("peer-negative/control-declared-mutual-negative", noModel),
+  ("peer-negative/control-declared-mutual-negative", modeledNeg),
   ("shapes/inductive-inductive", "an inductive's type mentions a type of its own block"),
-  ("shapes/peer-universe-counts", noModel),
+  -- the peer whose level count differs names its block's types at the other count
+  ("shapes/peer-universe-counts", "Const applied to wrong number of universe levels"),
   ("shapes/partial-uses-unsafe", "claim seed is unsafe or partial"),
   -- the recursor level link and the syntactic rule comparison
   ("shapes/recursor-extra-universe", levelLink),
   ("shapes/rule-binder-domain", "a stored rule is not the generated one up to consumed wrappers"),
-  ("shapes/ctor-index-assumed-block", "ctor's stored index differs from its position")]
+  ("shapes/ctor-index-assumed-block", "ctor's stored index differs from its position"),
+  -- the checked route's auxiliary-member and uniformity gates
+  ("aux-gates/B1-negative-in-auxiliary", modeledNeg),
+  ("aux-gates/B2-auxiliary-universe-empty", auxUniverse),
+  ("aux-gates/B3-auxiliary-universe-inhabited", auxUniverse),
+  ("aux-gates/B4-nonuniform-redex-native", "strict positivity: non-syntactic"),
+  ("aux-gates/B4-nonuniform-redex-modeled",
+    "non-uniform inductive occurrence: a parameter argument is not the block's parameter"),
+  ("aux-gates/B5-negative-in-aux-index",
+    "nested auxiliary member: index type mentions the block"),
+  ("aux-gates/C5-container-behind-definition", "nested container is not in derived auxiliaries")]
 
 /-! ## Construction helpers -/
 
@@ -499,6 +529,141 @@ def peerChain (b : Base) (ctx : Ix.ClaimContext) (waA wbA wcA waMkA wbMkA wcMkA 
     chk env ctx "peer-negative/control-declared-mutual-negative" "a declared mutual block with a negative field"
       "Lean's kernel rejects it" dmutIndA (lean := [leanDmut])]
 
+/-! ## The checked route's auxiliary-member and uniformity gates (fixtures B1-B4, C5)
+
+Blocks Lean's kernel refuses whose every member has a set model, so only a check of Lean's
+own refuses them: `elim_nested_inductive`'s checks on the auxiliary members (positivity, the
+block's universe), the syntactic uniformity check before any reduction, and the syntactic
+auxiliary list. Each block is checked alone: the checked route needs no recursor record. -/
+
+/-- `inductive N : Sort s | mk : K.{ku} N → N` for a one-parameter container `K`; `s` and `ku`
+index the level table `univs`. -/
+def nestBlock (kA : Address) (s : UInt64) (ku : Array UInt64) (univs : Array Ixon.Univ) :
+    Ixon.Constant :=
+  ⟨.muts #[.indc ⟨false, 0, 0, 0, .sort s,
+    #[ctor 0 1 (.leanAll (.app (.ref 0 ku) (.recur 0 #[])) (.recur 0 #[]))]⟩],
+   #[], #[kA], univs, #[]⟩
+
+/-- `inductive name : Sort s | mk : container.{cu} name → name`. -/
+def leanNestDecl (name container : Lean.Name) (s : Lean.Level) (cu : List Lean.Level) :
+    Lean.Declaration :=
+  .inductDecl [] 0 [mkInd name (.sort s)
+    [(name ++ `mk, .forallE `x (.app (.const container cu) (.const name [])) (.const name [])
+      .default)]] false
+
+/-- `T (α : Type) : Type | mk : (fun _ : Type => Nat) (T Nat) → T α`, and in a mutual block with
+`P (α : Type) : Type | mk : P α` when `peer`: the stored constructor type, before any
+reduction, applies `T` to `Nat`, not to the parameter. -/
+def unifRedexBlock (natA : Address) (peer : Bool) : Ixon.Constant :=
+  let tInd : Ixon.Inductive := ⟨false, 0, 1, 0, .leanAll (.sort 0) (.sort 0),
+    #[ctor 0 1 (params := 1) (.leanAll (.sort 0)
+      (.leanAll (.app (.leanLam (.sort 0) (.ref 0 #[])) (.app (.recur 0 #[]) (.ref 0 #[])))
+        (.app (.recur 0 #[]) (.var 1))))]⟩
+  let pInd : Ixon.Inductive := ⟨false, 0, 1, 0, .leanAll (.sort 0) (.sort 0),
+    #[ctor 0 0 (params := 1) (.leanAll (.sort 0) (.app (.recur 1 #[]) (.var 0)))]⟩
+  ⟨.muts (if peer then #[.indc tInd, .indc pInd] else #[.indc tInd]), #[], #[natA],
+    #[.succ .zero], #[]⟩
+
+def leanUnifRedex (tN : Lean.Name) (peer : Option Lean.Name) : Lean.Declaration :=
+  let ty : Lean.Expr := .forallE `α (.sort (.succ .zero)) (.sort (.succ .zero)) .default
+  let redex : Lean.Expr := .app (.lam `x (.sort (.succ .zero)) (.const ``Nat []) .default)
+    (.app (.const tN []) (.const ``Nat []))
+  let t := mkInd tN ty [(tN ++ `mk, .forallE `α (.sort (.succ .zero))
+    (.forallE `x redex (.app (.const tN []) (.bvar 1)) .default) .default)]
+  let ps := match peer with
+    | some pN => [mkInd pN ty [(pN ++ `mk, .forallE `α (.sort (.succ .zero))
+        (.app (.const pN []) (.bvar 0)) .default)]]
+    | none => []
+  .inductDecl [] 1 (t :: ps) false
+
+def auxGates (b : Base) (ctx : Ix.ClaimContext)
+    (vacNegPA bigFieldPropA phantomPropA vacNegWA idxBoxNegA roseTreeA roseTreeRecA : Address) :
+    Array MRCase := Id.run do
+  let mut out : Array MRCase := #[]
+  -- B1, B2, B3: one nested occurrence, its auxiliary refused
+  let nests : List (String × String × String × Ixon.Constant × Lean.Declaration) := [
+    ("aux-gates/B1-negative-in-auxiliary",
+      "BadNegNestProp : Prop | mk : VacNegP BadNegNestProp → _ (a set model: True)",
+      "Lean's kernel rejects it (non-positive occurrence in the auxiliary for VacNegP)",
+      nestBlock vacNegPA 0 #[0] #[.zero],
+      leanNestDecl `MustRejectFx.AuxGates.BadNegNestProp ``VacNegP .zero [.zero]),
+    ("aux-gates/B2-auxiliary-universe-empty",
+      "EmptyAuxUniv : Type | mk : BigFieldProp EmptyAuxUniv → _ (a set model: PEmpty)",
+      "Lean's kernel rejects it (the auxiliary lives in Prop)",
+      nestBlock bigFieldPropA 0 #[0] #[.succ .zero],
+      leanNestDecl `MustRejectFx.AuxGates.EmptyAuxUniv ``BigFieldProp (.succ .zero) [.succ .zero]),
+    ("aux-gates/B3-auxiliary-universe-inhabited",
+      "NonEmptyPropAux : Type | mk : PhantomProp NonEmptyPropAux → _ (a set model: PUnit)",
+      "Lean's kernel rejects it (the auxiliary lives in Prop)",
+      nestBlock phantomPropA 0 #[0] #[.succ .zero],
+      leanNestDecl `MustRejectFx.AuxGates.NonEmptyPropAux ``PhantomProp (.succ .zero) [.succ .zero])]
+  for (name, intent, oracle, blk, decl) in nests do
+    let (env, bA) := st b.env blk
+    let (env, indA) := st env (prj (.iPrj ⟨0, bA⟩))
+    let (env, _) := st env (prj (.cPrj ⟨0, 0, bA⟩))
+    out := out.push (chk env ctx name intent oracle indA (lean := [decl]))
+  -- B4: a non-uniform occurrence under a β-redex, on the native route and the modeled one
+  for (name, peer) in [("aux-gates/B4-nonuniform-redex-native", false),
+      ("aux-gates/B4-nonuniform-redex-modeled", true)] do
+    let (env, bA) := st b.env (unifRedexBlock b.natA peer)
+    let (env, tA) := st env (prj (.iPrj ⟨0, bA⟩))
+    let (env, _) := st env (prj (.cPrj ⟨0, 0, bA⟩))
+    let env := if peer then (st (st env (prj (.iPrj ⟨1, bA⟩))).1 (prj (.cPrj ⟨1, 0, bA⟩))).1 else env
+    let tN : Lean.Name := if peer then `MustRejectFx.AuxGates.MutBadUnifRedex
+      else `MustRejectFx.AuxGates.BadUnifRedex
+    let pN : Option Lean.Name := if peer then some `MustRejectFx.AuxGates.MutBadUnifPeer else none
+    out := out.push (chk env ctx name "T α | mk : (fun _ => Nat) (T Nat) → T α"
+      "Lean's kernel rejects it (an occurrence not at the block's parameters, read before reduction)"
+      tA (lean := [leanUnifRedex tN pN]))
+  -- B5: auxiliary container whose index domain mentions the block (gate N2)
+  let b5 : Ixon.Constant := ⟨.muts #[
+    .indc ⟨false, 0, 0, 0, .sort 0,
+      #[ctor 0 1 (.leanAll
+        (.app (.app (.ref 0 #[]) (.recur 0 #[])) (.ref 1 #[]))
+        (.recur 0 #[]))]⟩],
+    #[], #[idxBoxNegA, b.trueIntroA], #[.succ .zero], #[]⟩
+  let (env, b5B) := st b.env b5
+  let (env, b5A) := st env (prj (.iPrj ⟨0, b5B⟩))
+  let (env, _) := st env (prj (.cPrj ⟨0, 0, b5B⟩))
+  let b5N : Lean.Name := `MustRejectFx.AuxGates.BadNegIdx
+  out := out.push (chk env ctx "aux-gates/B5-negative-in-aux-index"
+    "BadNegIdx : Type | mk : IdxBoxNeg BadNegIdx True.intro → BadNegIdx"
+    "Lean's kernel rejects it (auxiliary index type mentions the block)"
+    b5A (lean := [.inductDecl [] 0 [
+      mkInd b5N (.sort (.succ .zero))
+        [(b5N ++ `mk, .forallE `x
+          (.app (.app (.const ``IdxBoxNeg []) (.const b5N [])) (.const ``True.intro []))
+          (.const b5N []) .default)]] false]))
+  -- Positive controls: nested-in-nested `Rose` (inductive and recursor)
+  out := out.push (chk b.env ctx "aux-gates/control-nested-in-nested-rose"
+    "RoseTree : Type | mk : Rose RoseTree → RoseTree (nested through List (Rose _))"
+    "elaborated and checked by Lean" roseTreeA (mustAccept := true))
+  out := out.push (chk b.env ctx "aux-gates/control-nested-in-nested-rose-rec"
+    "RoseTree.rec for nested-in-nested Rose"
+    "elaborated and checked by Lean" roseTreeRecA (mustAccept := true))
+  -- C5: a container only behind a definition, in a mutual block
+  let c5 : Ixon.Constant := ⟨.muts #[
+    .indc ⟨false, 0, 0, 0, .sort 0,
+      #[ctor 0 1 (.leanAll (.app (.ref 0 #[0]) (.recur 1 #[])) (.recur 0 #[]))]⟩,
+    .indc ⟨false, 0, 0, 0, .sort 0, #[ctor 0 1 (.leanAll (.recur 0 #[]) (.recur 1 #[]))]⟩],
+    #[], #[vacNegWA], #[.zero], #[]⟩
+  let (env, c5B) := st b.env c5
+  let (env, c5A) := st env (prj (.iPrj ⟨0, c5B⟩))
+  let (env, _) := st env (prj (.iPrj ⟨1, c5B⟩))
+  let (env, _) := st env (prj (.cPrj ⟨0, 0, c5B⟩))
+  let (env, _) := st env (prj (.cPrj ⟨1, 0, c5B⟩))
+  let aN : Lean.Name := `MustRejectFx.AuxGates.BadWrapA
+  let bN : Lean.Name := `MustRejectFx.AuxGates.BadWrapB
+  out := out.push (chk env ctx "aux-gates/C5-container-behind-definition"
+    "{A | mk : VacNegW B → A, B | mk : A → B}, VacNegW := VacNegP"
+    "Lean's kernel rejects it (no nested occurrence before reduction; after it, not a valid occurrence)"
+    c5A (lean := [.inductDecl [] 0 [
+      mkInd aN (.sort .zero)
+        [(aN ++ `mk, .forallE `x (.app (.const ``VacNegW [.zero]) (.const bN [])) (.const aN []) .default)],
+      mkInd bN (.sort .zero)
+        [(bN ++ `mk, .forallE `x (.const aN []) (.const bN []) .default)]] false]))
+  return out
+
 /-! ## Declaration shapes Lean refuses -/
 
 /-- `e` with the domain of its `k`-th leading lambda (from 0) replaced by `d`, a
@@ -755,7 +920,9 @@ def cases (leanEnv : Lean.Environment) : IO (Array MRCase) := do
     #[``False, ``True, ``True.intro, ``Eq, ``Eq.refl, ``Eq.mp, ``congrArg, ``Nonempty,
       ``Nonempty.intro, ``List, ``Nat, ``C1, ``C2, ``C1.mk, ``C2.mk, ``C3, ``C3.mk,
       ``Wa, ``Wb, ``Wc, ``Wa.mk, ``Wb.mk, ``Wc.mk,
-      ``Ha, ``Ha.mk, ``Hb, ``Hb.mk, ``Two, ``Two.a, ``Two.rec] leanEnv
+      ``Ha, ``Ha.mk, ``Hb, ``Hb.mk, ``Two, ``Two.a, ``Two.rec,
+      ``VacNegP, ``BigFieldProp, ``PhantomProp, ``VacNegW,
+      ``IdxBoxNeg, ``Rose, ``RoseTree, ``RoseTree.rec] leanEnv
   let lk := lookupAddr base
   let b : Base := {
     env := base, falseA := ← lk ``False, trueA := ← lk ``True, trueIntroA := ← lk ``True.intro,
@@ -768,6 +935,8 @@ def cases (leanEnv : Lean.Environment) : IO (Array MRCase) := do
   out := out ++ peerChain b ctx (← lk ``Wa) (← lk ``Wb) (← lk ``Wc) (← lk ``Wa.mk) (← lk ``Wb.mk)
     (← lk ``Wc.mk) (← lk ``Ha)
   out := out ++ (← IO.ofExcept (shapes b ctx (← lk ``Two.rec) (← lk ``Two) (← lk ``Two.a)))
+  out := out ++ auxGates b ctx (← lk ``VacNegP) (← lk ``BigFieldProp) (← lk ``PhantomProp)
+    (← lk ``VacNegW) (← lk ``IdxBoxNeg) (← lk ``RoseTree) (← lk ``RoseTree.rec)
   out := out ++ (← eta leanEnv)
   return out
 

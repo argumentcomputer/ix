@@ -409,7 +409,7 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
   have htwf : t.wf = true := wf_of_check ht
   let cx : Ctx := ⟨Ec, env, t, some lim⟩
   have hinj : ∀ b', keyOf t (ixAddr b') = keyOf t (ixAddr b) → b' = b :=
-    fun b' hk => Decl.ixAddr_injective (Decl.keyOf_injective htwf hk)
+    fun b' hk => Claim.ixAddr_injective (Core.keyOf_inj htwf hk)
   match sg with
   | .n0_Defeq (ev56 := ev56) .. =>
     exact (zero_ne_one (Value.field.inj (op_evidence_is_proof_val hp1 ev56).1)).elim
@@ -535,7 +535,7 @@ theorem certObs_of_seg {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {r : Ro
       have hlt : i < c.refs.toList.length := (List.getElem?_eq_some_iff.mp hx).1
       have hxe : c.refs.toList[i] = ixAddr x := (List.getElem?_eq_some_iff.mp hx).2
       have hnb := hwalk i hlt (by rw [Nat.zero_add, Assembly.usedRefIdxs_eq]; exact hu)
-        (by rw [hxe]; intro e'; exact hne (Decl.ixAddr_injective e'))
+        (by rw [hxe]; intro e'; exact hne (Claim.ixAddr_injective e'))
       rw [hxe] at hnb
       exact hcert (ixAddr thmB) hev0 rawBytes c (Claim.hashed_mono hsub629 hh) hsz' haddr hex i
         hu x hx hne (hnb.mono hsub887)
@@ -907,7 +907,7 @@ theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree call
           rcases hn with ((((hrr | ⟨hw, hlt⟩) | hq) | hbo) | htr') | hfa
           · exfalso
             subst hrr
-            exact hne (Decl.ixAddr_injective (Decl.keyOf_injective htwf (hk.trans hkb.symm)))
+            exact hne (Claim.ixAddr_injective (Core.keyOf_inj htwf (hk.trans hkb.symm)))
           · have hs := hws.2 r' (ixAddr x) hw (by rw [← hgr]; exact hlt)
               (addressOf_of_keyOf htwf hk)
             rw [show IxVM.Consistency.keyOf t (ixAddr x) = .role r' from hk] at hs
@@ -935,7 +935,7 @@ theorem opCertFacts_of_projFree {calls : List (Call F)} (hpf : CertProjFree call
         subst hraw
         have hcc : c₁ = c' := Except.ok.inj (hde.symm.trans hde')
         subst hcc
-        have hxa : ixAddr x ≠ ixAddr b := fun e' => hne (Decl.ixAddr_injective e')
+        have hxa : ixAddr x ≠ ixAddr b := fun e' => hne (Claim.ixAddr_injective e')
         have hlt : i < c₁.refs.toList.length := (List.getElem?_eq_some_iff.mp hx).1
         have hxe : c₁.refs.toList[i] = ixAddr x := (List.getElem?_eq_some_iff.mp hx).2
         have hu' : i ∈ BaseSeams.usedRefIdxs c₁ := by rw [Assembly.usedRefIdxs_eq]; exact hu

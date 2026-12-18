@@ -268,7 +268,7 @@ theorem rec_native_front {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
     rcases hsp with h1 | h1
     · rw [h1, hname, LoadedReads.keyOf_eq] at ha
       have hPa : Core.ixAddr a = P := keyOf_inj hroles ha
-      exact Decl.ixAddr_injective (hPa.trans hbT'.symm)
+      exact Claim.ixAddr_injective (hPa.trans hbT'.symm)
     · rw [h1, hname, ← LoadedReads.keyOf_eq] at ha
       exact absurd ha.symm Core.Resolved.ne
   have hRec : lateRuleKey ⟨E, env, t, lim⟩ A (Core.ixAddr bA) = keyOf t A := by

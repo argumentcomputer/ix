@@ -14,6 +14,7 @@ import IxVM_A.Obs.KernelModeled.Part13
 import IxVM_A.Obs.KernelModeled.Part14
 import IxVM_A.Obs.KernelModeled.Part15
 import IxVM_A.Obs.KernelModeled.Part16
+import IxVM_A.Obs.KernelModeled.PosAug
 
 /-! The path lemmas of the `KernelModeled` functions: `«f».Path` and `«f».obs`
 (`IxVM.Refinement.Obs`), derived from `IxVM.source` by the parts this module imports,

@@ -108,6 +108,21 @@ theorem admitsReads_observed_of_checked {calls : List (Call F)} {bAddr : _root_.
   blobs := h.blobs
   reads := h.reads
 
+/-- The plain closure facts read only `E₀`, `rank`, and `checked`, which coincide on
+`checkedRun` and `observedRun`. -/
+theorem plainClosureFacts_observed_of_checked {calls : List (Call F)} {bAddr : _root_.Address}
+    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {rank : Nat → _root_.Address → Nat} {g : Nat}
+    {R R' : Ixon.Env} (h : PlainClosureFacts (checkedRun calls bAddr t E₀ rank) t g R R') :
+    PlainClosureFacts (observedRun calls bAddr t E₀ rank) t g R R' where
+  noPinned := h.noPinned
+  roleUnitForm := h.roleUnitForm
+  keptRoles := h.keptRoles
+  readsDown := h.readsDown
+  checked := h.checked
+  notInert := h.notInert
+  needOk := h.needOk
+  literals := h.literals
+
 /-! ## The named parts -/
 
 /-- **The decode of an accepted binding claim**: the run hashed a collision with the claim's
@@ -206,13 +221,8 @@ def GroupStoresOfRun (calls : List (Call F)) : Prop :=
               (Rs g) (Rs (g + 1)) ∧
             AdmitsReads (checkedRun calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) rank) t
               (Rs g) (Rs (g + 1)) ∧
-            ∃ famOf adv cont,
-              ClosureFam calls
-                (observedRun calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) rank) t g (Rs g)
-                (Rs (g + 1)) famOf adv cont ∧
-              FamilyAdmits
-                (observedRun calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) rank) t g (Rs g)
-                (Rs (g + 1)) famOf adv cont
+            PlainClosureFacts (checkedRun calls a t (Claim.runEnv ⟨a, tb⟩ (t := t) calls) rank)
+              t g (Rs g) (Rs (g + 1))
 
 /-! ## What the observed validation of a binding gives -/
 
@@ -247,7 +257,6 @@ theorem validated_of_validateBinding {calls : List (Call F)} {a : _root_.Address
 /-- **The binding claim's export from its four named parts** (module docstring). -/
 theorem bindingClaimExportObs_of_parts {calls : List (Call F)} {d : Digest}
     (hb : Bounded calls)
-    (hfamMod : Typing.FamCallsModeled calls)
     (claimDecode : BindingClaimDecodes calls d)
     (tableAdmits : LoadedTableAdmits)
     (preludePins : LoadedTablePinsPrelude)
@@ -285,10 +294,9 @@ theorem bindingClaimExportObs_of_parts {calls : List (Call F)} {d : Digest}
       admits := fun g hg6 hg =>
         admits_observed_of_checked (hgs g hg6 hg).1 (hval g hg)
       reads := fun g hg6 hg => admitsReads_observed_of_checked (hgs g hg6 hg).2.1
+      closureFacts := fun g hg6 hg => plainClosureFacts_observed_of_checked (hgs g hg6 hg).2.2
       stepStores := runStepStores_of_noCollision t (LoadedReads.RunStore.of_walkedClaim hload hw0) hb
-        (fun x hx => List.mem_cons_of_mem _ hx) hnc
-      families := fun g hg6 hg => (hgs g hg6 hg).2.2
-      famCallsModeled := hfamMod }
+        (fun x hx => List.mem_cons_of_mem _ hx) hnc }
 
 /-- **The claim export of the residual theorem, from the four named parts for every bounded
 run**: the decode of the claim is taken from the observed `verify_claim` derivation. -/
@@ -302,7 +310,7 @@ theorem bindingClaimExport_of_parts
     (groupStores : ∀ calls, GroupStoresOfRun calls) :
     SourceSoundBounded fun calls d => BindingClaimExportObs (BindingRun calls) calls d :=
   fun d value heap calls ev hb =>
-    bindingClaimExportObs_of_parts hb (Typing.FamCallsModeled.of_verifyClaim ev)
+    bindingClaimExportObs_of_parts hb
       (claimDecode d value heap calls ev) tableAdmits preludePins (groupStores calls)
 
 end IxVM.Refinement.Binding

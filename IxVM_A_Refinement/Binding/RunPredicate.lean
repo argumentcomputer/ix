@@ -1,13 +1,12 @@
-import IxVM_A_Refinement.Binding.ClauseFold
+import IxVM_A_Refinement.Binding.FoldFamily
 import IxVM_A_Refinement.StatementRel.LoadedReadsWalked
 import IxVM_A_Refinement.Binding.RunStepStores
-import IxVM_A_Refinement.Binding.ClosureFold
-import IxVM_A_Refinement.FamilyGraph.ProducersCallTree
 
 /-! # The run predicate of an accepted binding claim
 
-The binding fold (`binding_skeleton_over`) is stated over a predicate `Run t ρ Rs` that relates a
-role table, a run record and a sequence of stores, one per validation group. This file fixes it.
+The binding fold (`binding_skeleton_over`, `binding_skeleton_overW`) is stated over a predicate
+`Run t ρ Rs` that relates a role table, a run record and a sequence of stores, one per validation
+group. This file fixes it.
 
 `BindingRun calls t ρ Rs` says what an accepted run of the circuit on a `binding` claim for the
 table `t`, with the calls `calls`, establishes:
@@ -22,15 +21,11 @@ table `t`, with the calls `calls`, establishes:
 * the table pins the prelude, and the store after the six basis groups has the entries of the
   committed basis rows;
 * the admission of each group from 6 to 76 takes the store before it to the store after it
-  (`Admits`), with its reading clause (`AdmitsReads`);
-* the family checks of each group, with what its store holds for its modeled blocks
-  (`ClosureFam`, `FamilyAdmits`).
+  (`Admits`), with its reading clause (`AdmitsReads`).
 
 With the predicate fixed, three hypotheses of the fold are theorems: the invariant at the six
 basis groups (`basisOver_bindingRun`), the admission of each group (`admitsChain_bindingRun`) and
-its reading clause (`admitsReadsChain_bindingRun`). They are projections: what they say of a run
-is now part of what the claim's export (`BindingClaimExportObs (BindingRun calls)`) has to
-produce from the run's observations. Nothing is proved about a run here.
+its reading clause (`admitsReadsChain_bindingRun`).
 -/
 
 universe u
@@ -70,17 +65,11 @@ structure BindingRun (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (ρ : BRu
   admits : ∀ g, 6 ≤ g → g < 77 → Admits ρ t g (Rs g) (Rs (g + 1))
   /-- The reading clause of each group's admission. -/
   reads : ∀ g, 6 ≤ g → g < 77 → AdmitsReads ρ t (Rs g) (Rs (g + 1))
+  /-- The plain closure facts of each group from 6 to 76. -/
+  closureFacts : ∀ g, 6 ≤ g → g < 77 → PlainClosureFacts ρ t g (Rs g) (Rs (g + 1))
   /-- Every store within the run's records that agrees with the committed rows and holds
   nothing at the zero address is held by a record store the run's calls are good for. -/
   stepStores : RunStepStores calls t ρ.E₀
-  /-- The family checks of each group from 6 to 76 (`ClosureFam`), with what the group's store
-  holds for its modeled blocks and in what order (`FamilyAdmits`). -/
-  families : ∀ g, 6 ≤ g → g < 77 → ∃ famOf adv cont,
-    ClosureFam calls ρ t g (Rs g) (Rs (g + 1)) famOf adv cont ∧
-    FamilyAdmits ρ t g (Rs g) (Rs (g + 1)) famOf adv cont
-  /-- Every `KernelModeled::check_family` call in `calls` is backed by a non-zero
-  `KernelModeled::block_is_modeled` call on the same block address. -/
-  famCallsModeled : Typing.FamCallsModeled calls
 
 /-- **The invariant at the six basis groups, for a binding run.** -/
 theorem basisOver_bindingRun (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
@@ -95,6 +84,11 @@ theorem admitsChain_bindingRun (calls : List (Call F)) : AdmitsChain (BindingRun
 theorem admitsReadsChain_bindingRun (calls : List (Call F)) :
     AdmitsReadsChain (BindingRun calls) :=
   fun _ _ _ h => h.reads
+
+/-- **The plain closure facts of each group, for a binding run.** -/
+theorem plainClosureFactsChain_bindingRun (calls : List (Call F)) :
+    PlainClosureFactsChain (BindingRun calls) :=
+  fun _ _ _ h => h.closureFacts
 
 /-- The check a binding run's record names is the observed check at the binding address. -/
 theorem BindingRun.checked_iff {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun}

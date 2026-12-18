@@ -87,7 +87,7 @@ def makeCaseFrom (built : Ixon.Env × _root_.Address × Ixon.Constant × Ixon.Co
       "motive-Let standalone one-motive recursor of modeled parent"
     accept := variant == 0
     rejectsWith := if variant == 0 then none else if variant == 1 then
-      some "model advice: the payload names another recursor family" else
+      some "modeled recursor family record does not have one recursor per member of the flattened block" else
       some "native recursor: the major premise belongs to a modeled block"
     witness := witness }
 

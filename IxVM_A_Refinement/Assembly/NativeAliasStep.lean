@@ -149,6 +149,11 @@ structure AliasInstallOut (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (env : Ix.
   lenA : fam.ctorsA.length = ind.ctors.size
   famName : fam.p.cvT.name = Core.keyOf t (Core.iprjAddr B 0)
   famLevels : fam.p.cvT.levelParams = List.range ind.lvls.toNat
+  /-- The alias former's key is distinct from the four string-literal builder names. -/
+  literals : fam.p.cvT.name ≠ Ix.Kernel.stringOfListName ∧
+    fam.p.cvT.name ≠ Ix.Kernel.listNilName ∧
+    fam.p.cvT.name ≠ Ix.Kernel.listConsName ∧
+    fam.p.cvT.name ≠ Ix.Kernel.charOfNatName
   ctorNames : ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
     cA.1.name = Core.keyOf t (Core.cprjAddr B 0 j)
   /-- The telescope constant has the traced binders of the stored former's type, and the
@@ -455,6 +460,41 @@ theorem AliasInstallOut.keeps {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
       show cA.1.name = Core.keyOf t (Core.cprjAddr B ((0 : Nat).toUInt64).toNat j)
       rw [h0]
       exact hO.ctorNames j cA hcA
+  have hsynDefeq : fam.cvS.type = fam.cvTa.type ∨
+      ∃ synRaw stype u,
+        synRaw.looseBVarsBounded 0 = true ∧
+        synRaw.hasFvar = false ∧
+        Ix.Kernel.Model.rulesJ.annot ⟨new ++ env.consts⟩ 0 synRaw fam.cvTa.type ∧
+        fam.cvTa.type.allLevelParamsDefined fam.cvS.levelParams = true ∧
+        fam.cvTa.type.constsResolve ⟨new ++ env.consts⟩ = true ∧
+        Ix.Kernel.Model.rulesJ.infer ⟨new ++ env.consts⟩ 0 fam.cvTa.type stype ∧
+        Ix.Kernel.Model.rulesJ.sort ⟨new ++ env.consts⟩ 0 stype u ∧
+        Ix.Kernel.Model.rulesJ.defeq ⟨new ++ env.consts⟩ 0 fam.cvS.type fam.cvTa.type := by
+    obtain ⟨-, -, isRec, cvS', cvTa', caps', p₁, p, ctorsA', sortss, kinds, tfvs, trest, isorts,
+      hfamEq, hInd, hp, -⟩ := hO.facts
+    subst hfamEq
+    obtain ⟨cvTa₀, s, bs, cvS'', hck₀, hTa, -, hstored, -, henvI⟩ := hInd
+    have hcvSEq : cvS' = cvS'' := by
+      have h1 := (List.cons.inj (Ix.Kernel.Env.mk.inj henvI)).1
+      exact (Ix.Kernel.ConstantInfo.indInfo.inj h1).1
+    subst hcvSEq
+    rcases hstored with rfl | ⟨rfl, hde, -⟩
+    · exact Or.inl rfl
+    · rcases hTa with rfl | ⟨synRaw, hckTa⟩
+      · exact Or.inl rfl
+      · obtain ⟨-, -, -, -, hlb, hfv, type, stype, u, han, hlp, hcr, hinf, hso, hcvTa⟩ := hckTa.inv
+        obtain ⟨-, -, -, -, -, -, _, _, _, -, -, -, -, -, hcv0⟩ := hck₀.inv
+        have hcvS_lps : cvS'.levelParams = p₀.cvT.levelParams := by rw [hcv0]
+        rw [hcvTa]
+        refine Or.inr ⟨synRaw, stype, u, hlb, hfv,
+          Ix.Kernel.Model.judgementsWeaken_rulesJ.annot hext han,
+          by rw [hcvS_lps]; exact hlp,
+          Ix.Kernel.Expr.constsResolve_of_find (fun k hk => by
+            obtain ⟨ci, hf⟩ := Option.isSome_iff_exists.mp hk
+            rw [hext.find hf]; rfl) hcr,
+          Ix.Kernel.Model.judgementsWeaken_rulesJ.infer hext hinf,
+          Ix.Kernel.Model.judgementsWeaken_rulesJ.sort hext hso,
+          Ix.Kernel.Model.judgementsWeaken_rulesJ.defeq hext (by rw [← hcvTa]; exact hde)⟩
   have hread : FamRead (fun _ _ => True) t E ⟨new ++ env.consts⟩ fam :=
     { stored := hO.stored
       lps := hlps
@@ -467,10 +507,16 @@ theorem AliasInstallOut.keeps {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env}
       record := hrecord
       retHead := famIxonRetHead_of_holds ht hH hrec.muts hO.retHead hO.famName
       noProj := hO.noProj
+      synDefeq := hsynDefeq
       link := trivial }
   have hnewCtor := newCtor_of_blockInstall (E := E) (B := B) (ind := ind) hC.tableWf hH.decoded
     hH.ctors hI.bounds.2.2 hO.lenA hO.famName hO.ctorNames hO.facts.newCtor
+  have hind₂ : IndBlockFacts t E ⟨new ++ env.consts⟩ :=
+    IndBlockFacts.of_nativeAt hC.indBlocks htwf hO.facts (by rw [hO.famName]; exact hfreshT)
+      hrecB hrec.muts hrecA hO.famName hO.famLevels hlps hO.stored hO.lenA hO.ctorNames
+      hO.facts.newInd hO.facts.newCtor
   exact hC.aliasInstall hO.facts hO.pin hO.nonAux hres hloads heta hkeys₂ hread hO.trace hnewCtor
+    hind₂
 
 /-! ## The step, stated once -/
 

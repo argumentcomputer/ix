@@ -41,8 +41,8 @@ theorem recLateOutOver_of_all {t : Ix.Kernel.RoleTable} {R E₀ : Ixon.Env} {A :
     (h : RecLateOutAll t E₀ A c env fam) (hR : recordOf R A = some c)
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → R.blobs.get? x = some b) :
     RecLateOutOver t R E₀ A env fam := by
-  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload⟩ := h
-  exact ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, fun E hE =>
+  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hfsZ, hname, hreads, hstored, hreload⟩ := h
+  exact ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hfsZ, hname, hreads, hstored, fun E hE =>
     hreload E (recordOf_of_recordsFor hE hR) (blob_of_recordsFor hE hblobs)⟩
 
 /-- **The step of a standalone recursor record over the fold's clause, with the parent tied to
@@ -74,7 +74,7 @@ theorem overUnitStep_recLate_tied {L : Ix.Kernel.Env .anon → NativeFam .anon �
   have hnameP : fam.p.cvT.name = keyOf t P := hread₀.2.1
   obtain ⟨cmR, hcmR⟩ := Option.isSome_iff_exists.mp hheld
   have hcc : cmR = cm := Option.some.inj ((hRc.2.1 P cmR hcmR).symm.trans hcm)
-  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload⟩ :=
+  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hfsZ, hname, hreads, hstored, hreload⟩ :=
     hout env P ip fam hstep hC₀.core.2 hpar hQ hread₀
   -- The clause with the recursor, at every store for `R` and every carried limit within `G`.
   have hall : ∀ E, RecordsFor R E → ∀ lim, Carried lim → LimWithin G t lim →
@@ -86,7 +86,7 @@ theorem overUnitStep_recLate_tied {L : Ix.Kernel.Env .anon → NativeFam .anon �
       exact hE.2.1 P cmR hcmR
     have hread : FamReadAt L t E env P ip fam := (hC.fams fam hReg).readAt ht hnameP hcmE hcmi
     have hcomp := late_companions_read ht hC.companions hread hcmE hcmi hrun
-    exact hC.lateRec hL hReg hrun (hname.trans (LoadedReads.keyOf_eq t A).symm) hsz hcomp
+    exact hC.lateRec hL hReg hrun hfsZ (hname.trans (LoadedReads.keyOf_eq t A).symm) hsz hcomp
       (hreload E hE)
   obtain ⟨hfreshN, -, -, -⟩ := late_head hrun
   have hown : ConstAddrOf A c A := Or.inl ⟨rfl, Or.inr (Or.inl ⟨rc, hinfo⟩)⟩

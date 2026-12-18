@@ -16,12 +16,16 @@ mutual/nested inductive blocks under `IX_AIUR_CIRCUIT_VERDICT=1`:
   - Live Lean 4 core projections on nested structures (`Lean.Doc.Part.{title,content,subParts}`,
     `Lean.Language.SnapshotTree.{element,children}`, `Lean.Lsp.Ipc.CallHierarchy.{item,children}`,
     `Lean.Lsp.Ipc.ModuleHierarchy.{item,children}`).
+  - A sort-polymorphic field whose type is an earlier field (`SortPolyField.elem`, which Lean
+    accepts): the checked route installs it with the block's projection table, guarded by the
+    field's sort.
+* **No model advice**: neither IxVM-A nor IxVM-C reads model advice (there is no model channel),
+  so every case runs on the bare environment.
 * **Disallowed `.proj` targets on mutual/nested blocks (must reject)**:
   - 2-constructor mutual inductive (`TwoCtorMutA`).
   - 0-constructor mutual inductive (`ZeroCtorMutA`).
   - Indexed nested 1-constructor inductive (`IndexedNested`).
   - `Prop` mutual 1-constructor inductive (`PropMutA`).
-  - Sort-polymorphic field depending on an earlier field (`SortPolyField.elem`).
   - Universe-polymorphic (`Sort u`, maybe-zero) mutual 1-constructor inductive.
   - Out-of-bounds field index (`idx = 3`) on `NestedDoc`. -/
 
@@ -58,8 +62,12 @@ private def positiveDefs : Array String := #[
 ]
 
 private def negativeBaseDefs : Array String := #[
-  "TwoCtorMutA", "ZeroCtorMutA", "IndexedNested", "PropMutA", "SortPolyField.elem"
+  "TwoCtorMutA", "ZeroCtorMutA", "IndexedNested", "PropMutA"
 ]
+
+/-- A projection Lean accepts at a field whose sort is the type of an earlier field: a positive
+case on the checked route, which installs it with the block's projection table. -/
+private def sortPolyDepDefs : Array String := #["SortPolyField.elem"]
 
 private def liveLeanCoreProjs : Array Lean.Name := #[
   `Lean.Doc.Part.title,
@@ -117,7 +125,7 @@ private def sortPolyMutProjCase : Except String Case := do
 
 def run (leanEnv : Lean.Environment) : IO UInt32 := do
   let localNames : Array Lean.Name :=
-    (positiveDefs ++ negativeBaseDefs).map defs ++ #[``Nat, ``Nat.zero]
+    (positiveDefs ++ negativeBaseDefs ++ sortPolyDepDefs).map defs ++ #[``Nat, ``Nat.zero]
   let missing := localNames.filter (!leanEnv.constants.contains ·)
   unless missing.isEmpty do
     IO.eprintln s!"[ixvm-modeled-proj] missing fixture constants: {missing}"
@@ -131,7 +139,7 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
   let mut cases : Array Builder := #[]
 
   -- 1. Positive fixture cases (nested, mutual, parameterized, Prop/Sort-u/dependent fields, ι)
-  for s in positiveDefs do
+  for s in positiveDefs ++ sortPolyDepDefs do
     let a ← lookupAddr env (defs s)
     cases := cases.push fun _ =>
       Case.ofClaim s!"modeled-proj positive: {s}" env (.check ctx a none) (accept := true)
@@ -176,11 +184,11 @@ def run (leanEnv : Lean.Environment) : IO UInt32 := do
     Case.ofClaim "modeled-proj negative: out-of-bounds field index on NestedDoc"
       envOob (.check ctx projOobA none) (accept := false)
 
-  let sortPolyDepA ← lookupAddr env (defs "SortPolyField.elem")
-  cases := cases.push fun _ =>
-    Case.ofClaim "modeled-proj negative: sort-polymorphic field depending on earlier field"
-      env (.check ctx sortPolyDepA none) (accept := false)
-      (rejectsWith := some "sort-polymorphic field depends on earlier field")
+  if ixvmC then
+    let sortPolyDepA ← lookupAddr env (defs "SortPolyField.elem")
+    cases := cases.push fun _ =>
+      Case.ofClaim "modeled-proj negative: sort-polymorphic field depending on earlier field"
+        env (.check ctx sortPolyDepA none) (accept := false)
 
   cases := cases.push fun _ => sortPolyMutProjCase
 

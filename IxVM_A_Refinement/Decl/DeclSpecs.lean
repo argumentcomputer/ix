@@ -1,6 +1,7 @@
 import IxVM_A_Refinement.Core.AllSteps
 import IxVM_A_Refinement.RoleVal.LookupSpec
-import IxVM_A_Refinement.Decl.Modeled
+import IxVM_A_Refinement.Decl.Value
+import IxVM_A_Refinement.Decl.AuxRoot
 import IxVM_A_Refinement.Decl.DeclsGlue
 
 /-! # Unconditional role/callee specifications and unified declaration fold invariant
@@ -92,7 +93,6 @@ theorem FullDeclInv.toFoldStoreInv {V : Type u} [Ix.Kernel.SetTheory V] {env : E
   store := h.declInvM.inv.store.store
   thmTyped := h.declInvM.inv.store.thmTyped
   defnTyped := h.defnTyped
-  recK := h.declInvM.inv.store.recK
   etaTowers := h.declInvM.inv.store.etaTowers
   strongProps := h.strongProps
   recShape := h.declInvM.inv.store.recShape
@@ -109,7 +109,6 @@ theorem declStoreInv_of_foldStoreInv {env : Env .anon} (h : FoldStoreInv env) :
     DeclStoreInv env where
   store := h.store
   thmTyped := h.thmTyped
-  recK := h.recK
   etaTowers := h.etaTowers
   tableBodies := h.tableBodies
   recShape := h.recShape

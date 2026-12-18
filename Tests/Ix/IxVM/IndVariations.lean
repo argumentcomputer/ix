@@ -57,6 +57,10 @@ compiler does not write it, or the claim builder leaves it out as unsafe. The cl
 owns the honest records alone, and is accepted. -/
 def outsideTheClaim : List String := ["small-type", "unsafe-rec"]
 
+/-- On IxVM-A's checked route, which checks a mutual or nested block standalone, also the
+mutation whose every forged record is unsafe: the claim owns the safe block alone. -/
+def outsideTheClaimChecked : List String := ["unsafe-recblock"]
+
 /-- Whether the records hold a recursor of a mutual or nested family. -/
 def ownsFamilyRecursor (records : List ConstantInfo) : Bool :=
   records.any fun
@@ -65,9 +69,10 @@ def ownsFamilyRecursor (records : List ConstantInfo) : Bool :=
 
 /-- The verdict expected of the program in force, and the refusal's message where one
 refusal is expected before any other. -/
-def expectedVerdict (id : String) (leanOk : Bool) (records : List ConstantInfo) :
-    Bool × Option String :=
-  if outsideTheClaim.contains id then (true, none)
+def expectedVerdict (id : String) (leanOk : Bool) (records : List ConstantInfo)
+    (ixvmC : Bool := false) : Bool × Option String :=
+  if outsideTheClaim.contains id || (!ixvmC && outsideTheClaimChecked.contains id) then
+    (true, none)
   else if !leanOk then (false, none)
   else if (refusedByDesign.lookup id).isSome then (false, none)
   else if Tests.Ix.IxVM.modeledRecursorsRefused && ownsFamilyRecursor records then
@@ -137,6 +142,20 @@ def swap01 (rs : List RecursorRule) : List RecursorRule :=
   match rs with
   | r0 :: r1 :: rest => { r0 with rhs := r1.rhs } :: { r1 with rhs := r0.rhs } :: rest
   | _ => rs
+
+/-- A rule right-hand side `fun x₁ … xₖ => b` with `b` replaced by `rec x₁ … xₖ major`. -/
+def selfRefRhs (rec major : Expr) (k : Nat) : Nat → Expr → Expr
+  | 0, _ => mkAppN rec (((List.range k).reverse.map Expr.bvar).toArray.push major)
+  | i + 1, .lam n t b bi => .lam n t (selfRefRhs rec major k i b) bi
+  | _, e => e
+
+/-- `r` with every field-free rule calling the recursor itself at the rule's constructor (R30
+C2, E1 item 10's `MColor`): ι at that constructor never terminates. -/
+def selfRefRec (r : RecursorVal) : RecursorVal :=
+  let recE := mkConst r.name (r.levelParams.map Level.param)
+  let k := r.numParams + r.numMotives + r.numMinors
+  { r with rules := r.rules.map fun x =>
+      if x.nfields == 0 then { x with rhs := selfRefRhs recE (mkConst x.ctor) k k x.rhs } else x }
 
 /-- The inductive declaration the records' types and constructors make. -/
 def toInductDecl (cis : List ConstantInfo) : Option Declaration := do
@@ -391,6 +410,12 @@ def mutations (env : Environment) : List Fx := Id.run do
       mapRec (rec1 "Rose") fun r => { r with rules := swap01 r.rules }),
     ("A1", "rule-swap-aux-mutual", "forged auxiliary nested recursor", "A1.rec_1's rules swapped",
       mapRec (rec1 "A1") fun r => { r with rules := swap01 r.rules }),
+    ("TA", "rule-selfref-mutual", "self-referential recursor rules",
+      "TA.rec's rule for TA.a calls TA.rec at TA.a (E1's MColor)",
+      mapRec (recOf "TA") selfRefRec),
+    ("Color", "rule-selfref-enum", "self-referential recursor rules",
+      "Color.rec's rules call Color.rec at their own constructor",
+      mapRec (recOf "Color") selfRefRec),
     -- forged records at NB4 (`modeled-nested-parameter-index-forged-*` of `kernel-entry-cases`)
     ("NB4", "nested-forged-rule", "forged nested recursor", "NB4.rec's rules swapped",
       mapRec (recOf "NB4") fun r => { r with rules := swap01 r.rules }),
@@ -591,6 +616,42 @@ def addDeclFixtures (env : Environment) : IO (List Fx) := do
   for (tag, intent, d) in projs do
     let dim := if tag.startsWith "e-" then "structure eta" else "projections"
     out := out ++ [adFx tag dim intent (thmCI d) [d]]
+  -- `inductive Foo (α : Sort u) : Sort u | mk : α → Foo α` (the kernel accepts it, the
+  -- elaborator does not): Lean's `Foo.rec` eliminates into `Prop` only. A large `Foo.rec` (R30
+  -- C1, E1 item 9) and its uses at `u` and at `u = 0` (`Foo.big`, `Foo.atProp`).
+  let fooN := n "D.Foo"
+  let fooRecN := fooN.str "rec"
+  let uN : Name := `u
+  let u : Level := .param uN
+  let fooC (l : Level) (a : Expr) : Expr := mkApp (mkConst fooN [l]) a
+  let fooMk : Constructor := {
+    name := fooN.str "mk",
+    type := .forallE `α (.sort u) (.forallE `a (.bvar 0) (fooC u (.bvar 1)) .default) .implicit }
+  let fooInd : InductiveType := {
+    name := fooN, type := .forallE `α (.sort u) (.sort u) .default, ctors := [fooMk] }
+  let fooDecl : Declaration := .inductDecl [uN] 1 [fooInd] false
+  let (fooOk, fooMsg, kenvF) ← leanVerdict env [fooDecl] []
+  unless fooOk do throw (IO.userError s!"Lean's kernel refuses Foo: {fooMsg}")
+  let fooRecs := [fooN, fooN.str "mk", fooRecN].filterMap kenvF.find?
+  let large := mapRec fooRecN mkLarge fooRecs
+  let use (name : Name) (lps : List Name) (l : Level) (res val0 : Expr) : Declaration :=
+    let ty := Expr.forallE `α (.sort l) (.forallE `x (fooC l (.bvar 0)) res .default) .default
+    let val := Expr.lam `α (.sort l) (.lam `x (fooC l (.bvar 0))
+      (mkAppN (mkConst fooRecN [u1, l]) #[.bvar 1, .lam `t (fooC l (.bvar 1)) res .default,
+        .lam `a (.bvar 1) val0 .default, .bvar 0]) .default) .default
+    Declaration.defnDecl {
+      name, levelParams := lps, type := ty, value := val,
+      hints := .abbrev, safety := .safe, all := [name] }
+  let big := use (n "D.Foo.big") [uN] u (mkConst ``Nat) (mkConst ``Nat.zero)
+  let atProp := use (n "D.Foo.atProp") [] .zero (mkConst ``Bool) (mkConst ``Bool.true)
+  out := out ++ [
+    adFx "foo-control" "large elimination" "Foo : Sort u with Lean's Foo.rec (into Prop)"
+      fooRecs [fooDecl] fooRecs,
+    adFx "foo-large-rec" "large elimination" "Foo.rec into any Sort (Lean: Prop only)"
+      large [fooDecl] large,
+    adFx "foo-large-uses" "large elimination"
+      "Foo.big (at u) and Foo.atProp (at u = 0) through the large Foo.rec"
+      (large ++ thmCI big ++ thmCI atProp) [fooDecl, big, atProp] large]
   return out
 
 /-! ## The three checkers -/
@@ -642,6 +703,7 @@ def decideBinders (env : Ixon.Env) : Except String (Ixon.Env × Nat) := do
 
 def run (leanEnv : Environment) : IO UInt32 := do
   let only? := (← IO.getEnv "IX_IV_ONLY").map (·.splitOn ",")
+  let ixvmC ← Tests.Ix.IxVM.useIxvmC
   let all := honest leanEnv ++ mutations leanEnv ++ (← addDeclFixtures leanEnv)
   let fixtures := match only? with
     | some ids => all.filter fun (x : Fx) => ids.contains x.id
@@ -696,7 +758,7 @@ def run (leanEnv : Environment) : IO UInt32 := do
             if let some c := ixonEnv.getConst? a then
               for m in groups.getD (groupOf a c.info) #[a] do owned := owned.insert m
         let label := s!"IV {f.id}"
-        let (accept, rejectsWith) := expectedVerdict f.id leanOk f.records
+        let (accept, rejectsWith) := expectedVerdict f.id leanOk f.records ixvmC
         let mut ixvm := s!"submitted, expecting {if accept then "accept" else "reject"}"
         match IxVM.ClaimHarness.buildShardCheckEnvWitness ixonEnv owned.toArray (assumeBinding := true) with
         | .ok (_, witness) =>

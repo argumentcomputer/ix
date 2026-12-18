@@ -489,7 +489,7 @@ theorem certStmt_open {t : Ix.Kernel.RoleTable} (htwf : t.wf = true) {r : Role}
   obtain ⟨hsr, hop, hnm, hctx, hbf2, hbf1, hlen, happ⟩ := certOk_spec hmem hst
   let cx : Ctx := ⟨Ec, env, t, some lim⟩
   have hinj : ∀ b', keyOf t (ixAddr b') = keyOf t (ixAddr b) → b' = b :=
-    fun b' hk => Decl.ixAddr_injective (Decl.keyOf_injective htwf hk)
+    fun b' hk => Claim.ixAddr_injective (Core.keyOf_inj htwf hk)
   -- the rendered statement
   obtain ⟨ext1, T, hT, her, hsp, hpl⟩ := opCertificate_full hmem hget htwf (htbl.mono ext0) ev1058
   have hEq := eqUpTo_of_erasePw (2 + st.1.length) (certRaw st) T hsr her

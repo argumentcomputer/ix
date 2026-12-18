@@ -531,15 +531,11 @@ set_option linter.unusedVariables false
 
 /-! ## The field sorts at the arm -/
 
-/-- **The field sorts of the late relation at the tied parent**: at a large eliminator of a
-propositional family, every stored constructor (there is at most one, by the elimination
-restriction) opened at its parameters and fields has its fields' sorts, each a proposition at
-every assignment or an index argument of the residual, at the step's environment. From the
-canonical comparison's `is_large_eliminator` run: its arm that walks the constructor loaded by
-`get_ci_cprj(block, idx, 0)` (the stored constructor under the prefix keying, read at positions
-that are its own level parameters via the registry's ingress load), the scoped walk, and the stored
-constructor's opened residual. -/
-theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+/-- **The field sorts of the late relation at the tied parent, whenever `resSort` may evaluate
+to `0` (`∃ φ, Level.eval φ fam.p.resSort = 0`)**: every stored constructor (there is at most one,
+by the elimination restriction) opened at its parameters and fields has its fields' sorts, each a
+proposition at every assignment or an index argument of the residual, at the step's environment. -/
+theorem rec_field_sorts_of_arm_zero {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {E₀ E : Ixon.Env} {envT : Ix.Kernel.Env .anon} {lim : Option Nat} {A : _root_.Address}
     {c : Ixon.Constant} {rc : Ixon.Recursor}
     (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
@@ -555,7 +551,8 @@ theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hind : ms[ip.idx.toNat]? = some (.indc ind))
     {fam : NativeFam .anon} {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     (hm : FamReadAt L t E env P ip fam) (hsr : FormerSortReads t E lim env fam) :
-    decide (rc.lvls.toNat = ind.lvls.toNat + 1) = true → fam.p.isProp = true →
+    decide (rc.lvls.toNat = ind.lvls.toNat + 1) = true →
+      (∃ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ fam.p.resSort = 0) →
       ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
         ∃ (fvsP : List Core.KExpr) (crest : Core.KExpr) (xFvs : List Core.KExpr)
           (xrest : Core.KExpr) (sorts : List Core.KLevel),
@@ -563,7 +560,7 @@ theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
           Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
           FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
             (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts := by
-  intro hlarge hprop j cA hcA
+  intro hlarge ⟨φ₀, hφ₀⟩ j cA hcA
   have hlarge' : rc.lvls.toNat = ind.lvls.toNat + 1 := of_decide_eq_true hlarge
   obtain ⟨hat, hname, cb', ms', ind', hcb', hms', hind', hnP, hnI, hlenC, hnames⟩ := hm
   have hcbE : cb' = cb := Option.some.inj (hcb'.symm.trans hcb)
@@ -572,18 +569,12 @@ theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
   subst ms'
   have hindE : ind' = ind := Ixon.MutConst.indc.inj (Option.some.inj (hind'.symm.trans hind))
   subst ind'
-  -- the result sort is zero, so there is one constructor
-  have hiso : Ix.Kernel.Level.isEquiv fam.p.resSort .zero = some true := by
-    have h := hat.isProp
-    rw [hprop] at h
-    simpa using h.symm
-  have hz : ∀ φ, Ix.Kernel.Level.eval φ fam.p.resSort = 0 := fun φ =>
-    (Ix.Kernel.Level.isEquiv_sound hiso φ).trans rfl
+  -- the result sort evaluates to zero at `φ₀`, so there is at most one constructor
   have helim := rec_elim_of_arm ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi htie
     hcb' hms' hind' hat.stored hsr hname hnP hnI hlenC hlarge
   have hlen2 : fam.ctorsA.length < 2 := by
     rcases helim with h | h
-    · exact absurd (hz (fun _ => 0)) (h (fun _ => 0))
+    · exact absurd hφ₀ (h φ₀)
     · exact h
   have hjlt : j < fam.ctorsA.length := (List.getElem?_eq_some_iff.mp hcA).1
   have hj : j = 0 := by omega
@@ -716,7 +707,7 @@ theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
         have hne := eval_ne_zero_of_posOf hperm (fun φ => by
           rw [hsℓ φ]
           exact Ix.Kernel.Level.isNeverZero_sound φ ℓ hnz)
-        exact hne (fun _ => 0) (hz _)
+        exact hne φ₀ hφ₀
       | .other_n0 (he49 := he) .. => exact absurd (Value.field.inj he) one_ne_zero
       | .other_other_n0 (hv69 := hv) .. =>
         exfalso
@@ -769,5 +760,42 @@ theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
         refine ⟨fvsP, crest, xFvs, _, sorts, hopP, hopF, ?_⟩
         rw [hxa]
         exact Decl.fieldSortsJ_isProp_true_set_sort hfs
+
+/-- **The field sorts of the late relation at the tied parent**: at a large eliminator of a
+propositional family, every stored constructor opened at its parameters and fields has its fields'
+sorts, each a proposition at every assignment or an index argument of the residual. -/
+theorem rec_field_sorts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ E : Ixon.Env} {envT : Ix.Kernel.Env .anon} {lim : Option Nat} {A : _root_.Address}
+    {c : Ixon.Constant} {rc : Ixon.Recursor}
+    (ht : t.check = .ok ()) (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ E)
+    (hc : recordOf E₀ A = some c) (hinfo : c.info = .recr rc)
+    (hnat : RecArmRun calls t A lim) (hinert : InertClause t c)
+    (hcover : ∀ env, HandedRefs t envT E₀ A c env → CoverAt t env c)
+    {env : Ix.Kernel.Env .anon} (hstep : StepAt.{u} t envT E₀ E lim A c env)
+    {P : _root_.Address} {ip : Ixon.InductiveProj} {cm : Ixon.Constant}
+    (hcm : Ix.Cert.recordAt E P = some cm) (hcmi : cm.info = .iPrj ip)
+    (htie : RecMajorTie t E₀ A c rc P)
+    {cb : Ixon.Constant} {ms : Array Ixon.MutConst} {ind : Ixon.Inductive}
+    (hcb : Ix.Cert.recordAt E ip.block = some cb) (hms : cb.info = .muts ms)
+    (hind : ms[ip.idx.toNat]? = some (.indc ind))
+    {fam : NativeFam .anon} {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
+    (hm : FamReadAt L t E env P ip fam) (hsr : FormerSortReads t E lim env fam) :
+    decide (rc.lvls.toNat = ind.lvls.toNat + 1) = true → fam.p.isProp = true →
+      ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
+        ∃ (fvsP : List Core.KExpr) (crest : Core.KExpr) (xFvs : List Core.KExpr)
+          (xrest : Core.KExpr) (sorts : List Core.KLevel),
+          Ix.Kernel.openPisAtFvars fam.p.nP cA.1.type 0 = some (fvsP, crest) ∧
+          Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
+          FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
+            (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts := by
+  intro hlarge hprop
+  have hiso : Ix.Kernel.Level.isEquiv fam.p.resSort .zero = some true := by
+    have h := hm.1.isProp
+    rw [hprop] at h
+    simpa using h.symm
+  exact rec_field_sorts_of_arm_zero ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi htie
+    hcb hms hind hm hsr hlarge
+    ⟨fun (_ : Ix.Kernel.LevelParam) => 0,
+      (Ix.Kernel.Level.isEquiv_sound hiso (fun _ => 0)).trans rfl⟩
 
 end IxVM.Refinement.Typing

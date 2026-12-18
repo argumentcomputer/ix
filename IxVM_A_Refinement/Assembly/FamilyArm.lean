@@ -1,24 +1,25 @@
 import IxVM_A_Refinement.Assembly.NativeBlockReads
-import IxVM_A_Refinement.Decl.ModeledRules
-import IxVM_A_Refinement.Ingress.ByteStream
+import IxVM_A_Refinement.Assembly.TypingSkeleton
+import IxVM_A_Refinement.Claim.TopValue
 import IxVM_A.Obs.KernelModeled
 
-/-! # The family check a modeled block's own arm runs
+/-! # Modeled-block and modeled-family arm extraction
 
-The walked check of a member of a safe mutual or nested block takes `check_const`'s modeled
-`Induct` arm, which ends with `KernelModeled::check_modeled_block(rc, block)`: the block's payload
-is read, its first address names the family record `rb`, and `check_family(rc, block, rb)` runs.
-This module reads that call off the walk:
+The walked check of a member of a safe mutual or nested inductive block takes `check_const`'s
+modeled `Induct` arm, which runs `KernelModeled::check_modeled_block(rc, block)` →
+`KernelModeled::check_modeled_block_info(rc, block)`. This module provides:
 
-* `read_payload_stream`: the payload `read_payload` returns is a byte stream;
-* `check_modeled_block_family`: `check_modeled_block` runs `check_family` on the address the
-  payload begins with, a call of the run;
-* `familyCall_of_member`: the walk's check of member `k` of a
-  modeled block at the group limit `n` ran `check_family [rc, B, rb]` under a role context at
-  `n`, with its calls in the run (`FamilyCallAt`).
-
-`ModeledRouteAt` is the mirror of `NativeRouteAt`: every observation of `block_is_modeled` at the
-block in the run answers non-zero. -/
+* `ModeledRouteAt`: every observation of `block_is_modeled` at the block in the run answers
+  non-zero.
+* `ModeledBlockCallAtLim`: `KernelModeled::check_modeled_block_info [rc, B]` observed under a
+  role context at `lim : Option Nat`, with its calls in the run.
+* `FamilyCallAtLim` / `FamilyCallAt`: `KernelModeled::check_family [rc, B, rb]` observed under a
+  role context at `lim` (resp. `some n`), with its calls in the run.
+* `check_modeled_block_info_of_block`: unwraps `KernelModeled::check_modeled_block` into its
+  single call to `KernelModeled::check_modeled_block_info`.
+* `modeledBlockCall_of_member`: extracts `ModeledBlockCallAtLim` from a member check of a safe
+  modeled block (`Claim.MemberCheckedLimAt` + `ModeledRouteAt`).
+-/
 
 namespace IxVM.Refinement.Typing
 
@@ -32,7 +33,50 @@ set_option maxHeartbeats 1600000
 set_option linter.unusedVariables false
 set_option linter.unusedSimpArgs false
 
-/-! ## The modeled case and the family call -/
+/-! ## The modeled route and observed modeled-check calls -/
+
+/-- **A modeled block's record**: a block of inductives at `B`, in Lean's logic, whose member and
+constructor projection records the run's store holds. -/
+structure FamBlockRecord (E₀ : Ixon.Env) (B : _root_.Address) (cb : Ixon.Constant)
+    (ms : Array Ixon.MutConst) : Prop where
+  record : recordOf E₀ B = some cb
+  muts : cb.info = .muts ms
+  indcs : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind
+  logic : InLogic cb
+  members : ∀ i m, ms[i]? = some m →
+    recordOf E₀ (memberAddr B i m) = some (memberProjection B i m)
+  ctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
+    recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j)
+
+/-- **A family record**: a block of recursors at `rb`, in Lean's logic, whose member projection
+records the run's store holds. -/
+structure FamRecRecord (E₀ : Ixon.Env) (rb : _root_.Address) (crb : Ixon.Constant)
+    (rs : Array Ixon.MutConst) : Prop where
+  record : recordOf E₀ rb = some crb
+  muts : crb.info = .muts rs
+  recrs : ∀ m ∈ rs.toList, ∃ r, m = .recr r
+  logic : InLogic crb
+  members : ∀ i m, rs[i]? = some m →
+    recordOf E₀ (memberAddr rb i m) = some (memberProjection rb i m)
+
+/-- **A constant address of the family record holds a projection record of it.** -/
+theorem FamRecRecord.constAddr {E₀ : Ixon.Env} {rb : _root_.Address} {crb : Ixon.Constant}
+    {rs : Array Ixon.MutConst} (hR : FamRecRecord E₀ rb crb rs) {x : _root_.Address}
+    (hx : ConstAddrOf rb crb x) :
+    ∃ P, recordOf E₀ x = some P ∧ IsProj P ∧ Ix.Cert.ownerOf x P = rb := by
+  rcases hx with ⟨-, hs⟩ | ⟨ms, i, m, hms, hm, hxm⟩
+  · exact (standalone_not_block hs ⟨rs, hR.muts⟩).elim
+  · rw [hR.muts] at hms
+    have hrs : rs = ms := Ixon.ConstantInfo.muts.inj hms
+    subst hrs
+    rcases hxm with h | ⟨ind, j, hind, -, -⟩
+    · rw [h]
+      exact ⟨_, hR.members i m hm, memberProjection_isProj rb i m,
+        ownerOf_memberProjection _ rb i m⟩
+    · have hm' : rs.toList[i]? = some m := by simpa only [Array.getElem?_toList] using hm
+      obtain ⟨r, hr⟩ := hR.recrs m (List.mem_of_getElem? hm')
+      rw [hind] at hr
+      cases hr
 
 /-- **The modeled case**: every observation of the circuit's dispatch on the block in the run
 answers non-zero (mutual or nested). -/
@@ -42,9 +86,31 @@ def ModeledRouteAt (calls : List (Call F)) (B : _root_.Address) : Prop :=
     (∀ cl ∈ cs, cl ∈ calls) → Bytes.RepAddressRef Core.addrTy h b bp →
     Core.ixAddr b = B → r ≠ .field 0
 
+/-- **The standalone checked-route block check of the block at `B`**, under a role context at
+`lim : Option Nat`: `check_modeled_block_info [rc, B]` observed with calls `cs`, the call and
+its calls in the run. -/
+def ModeledBlockCallAtLim (calls : List (Call F)) (bAddr : _root_.Address)
+    (t : Ix.Kernel.RoleTable) (B : _root_.Address) (lim : Option Nat) (cs : List (Call F)) : Prop :=
+  ∃ (h h' : Heap F) (rc xb ta np bnl uo : SourceValue F),
+    Claim.RCLimRep t bAddr lim h rc ∧ Core.BaseSeams.addr h xb B ∧
+    ObsFn Obs.W "KernelModeled::check_modeled_block_info" [rc, xb] h
+      (.tuple [ta, np, bnl, uo]) h' cs ∧
+    (⟨"KernelModeled::check_modeled_block_info", [rc, xb], h⟩ : Call F) ∈ calls ∧
+    (∀ cl ∈ cs, cl ∈ calls)
+
 /-- **The family check of the block at `B` with the family record at `rb`**, under a role
-context at the group limit `lim`: `check_family [rc, B, rb]` observed with calls `cs`, the call
+context at `lim : Option Nat`: `check_family [rc, B, rb]` observed with calls `cs`, the call
 and its calls in the run. -/
+def FamilyCallAtLim (calls : List (Call F)) (bAddr : _root_.Address) (t : Ix.Kernel.RoleTable)
+    (B rb : _root_.Address) (lim : Option Nat) (cs : List (Call F)) : Prop :=
+  ∃ (h h' : Heap F) (rc xb xrb r : SourceValue F),
+    Claim.RCLimRep t bAddr lim h rc ∧ Core.BaseSeams.addr h xb B ∧ Core.BaseSeams.addr h xrb rb ∧
+    ObsFn Obs.W "KernelModeled::check_family" [rc, xb, xrb] h r h' cs ∧
+    (⟨"KernelModeled::check_family", [rc, xb, xrb], h⟩ : Call F) ∈ calls ∧
+    (∀ cl ∈ cs, cl ∈ calls)
+
+/-- **The family check of the block at `B` with the family record at `rb`**, under a role
+context at the group limit `lim : Nat`. -/
 def FamilyCallAt (calls : List (Call F)) (bAddr : _root_.Address) (t : Ix.Kernel.RoleTable)
     (B rb : _root_.Address) (lim : Nat) (cs : List (Call F)) : Prop :=
   ∃ (h h' : Heap F) (rc xb xrb r : SourceValue F),
@@ -53,65 +119,45 @@ def FamilyCallAt (calls : List (Call F)) (bAddr : _root_.Address) (t : Ix.Kernel
     (⟨"KernelModeled::check_family", [rc, xb, xrb], h⟩ : Call F) ∈ calls ∧
     (∀ cl ∈ cs, cl ∈ calls)
 
-/-! ## The payload and `check_modeled_block` -/
+/-! ## `check_modeled_block` → `check_modeled_block_info` -/
 
-/-- **`read_payload` returns a byte stream**, at an extension of the heap. -/
-theorem read_payload_stream {x_block r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn Obs.W "KernelModeled::read_payload" [x_block] h r h' cs) :
-    Heap.Extends h h' ∧ ∃ bytes : List UInt8, Ingress.Stream h' bytes r := by
-  match Obs.«KernelModeled::read_payload».obs ev with
-  | .Nil (heq136 := heq136) .. =>
-    exact absurd (Value.field.inj heq136) zero_ne_one
-  | .other (m14 := m14) (ev26 := ev26) (ev68 := ev68) (he146 := he146) (he147 := he147) .. =>
-    subst he146 he147
-    have h14 : m14 = h := Ingress.io_get_info_spec ev26
-    subst h14
-    obtain ⟨ext, bytes, -, -, hst⟩ := Ingress.read_finite_byte_stream_spec ev68
-    exact ⟨ext, bytes, hst⟩
-
-/-- **`check_modeled_block` runs the family check on the family record its payload names**: the
-payload's first address `rb`, represented at the heap of the call, which is in the run. -/
-theorem check_modeled_block_family {rc iblk r : SourceValue F} {h h' : Heap F}
+/-- **`check_modeled_block` runs `check_modeled_block_info` directly** on `(rc, iblk)`. -/
+theorem check_modeled_block_info_of_block {rc iblk r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}
     (ev : ObsFn Obs.W "KernelModeled::check_modeled_block" [rc, iblk] h r h' calls) :
-    ∃ (x_rb : SourceValue F) (rb : Bytes.Address) (m : Heap F) (cs : List (Call F)),
-      Heap.Extends h m ∧ Bytes.RepAddressRef Core.addrTy m rb x_rb ∧
-      ObsFn Obs.W "KernelModeled::check_family" [rc, iblk, x_rb] m r h' cs ∧
-      (⟨"KernelModeled::check_family", [rc, iblk, x_rb], m⟩ : Call F) ∈ calls ∧
+    ∃ (ta np bnl uo : SourceValue F) (cs : List (Call F)),
+      ObsFn Obs.W "KernelModeled::check_modeled_block_info" [rc, iblk] h
+        (.tuple [ta, np, bnl, uo]) h' cs ∧
+      (⟨"KernelModeled::check_modeled_block_info", [rc, iblk], h⟩ : Call F) ∈ calls ∧
       ∀ cl ∈ cs, cl ∈ calls := by
   cases Obs.«KernelModeled::check_modeled_block».obs ev with
-  | run m2 cs12 v15 m17 cs25 x_rb w39 cs53 ev27 ev14 ev55 hc80 =>
-    obtain ⟨e17, bytes, hst⟩ := read_payload_stream ev27
-    obtain ⟨a, -, x_t, x_s2, -, hr, hrep, -, e2, -⟩ := Decl.get_address_spec hst ev14
-    injection hr with hr
-    injection hr with hxt _
-    rw [← hxt] at hrep
-    refine ⟨x_rb, a, m2, cs53, e17.trans e2, hrep, ev55, ?_, ?_⟩
-    · rw [hc80]; simp
-    · intro cl hcl; rw [hc80]; simp [hcl]
+  | run m_out cs_info ta np bnl uo ev_info hr hm hc =>
+    subst hm
+    refine ⟨ta, np, bnl, uo, cs_info, ev_info, ?_, ?_⟩
+    · rw [hc]; simp
+    · intro cl hcl; rw [hc]; simp [hcl]
 
-/-! ## The arm -/
+/-! ## Extracting `check_modeled_block_info` from a walked member check -/
 
 section Arm
 
 variable {t : Ix.Kernel.RoleTable} {calls : List (Call F)} {E₀ : Ixon.Env}
   {bAddr B : _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
-  {ind : Ixon.Inductive} {k n : Nat}
+  {ind : Ixon.Inductive} {k : Nat} {lim : Option Nat}
 
-/-- **Target 0: the family check a modeled block's arm ran.** The walk's check of member `k` of
-the safe modeled block at `B`, at the group limit `n`, ran `check_family [rc, B, rb]` for the
-family record `rb` its payload names, under a role context at `n`, with its calls in the run. -/
-theorem familyCall_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore calls E₀)
+/-- **The standalone block check a modeled block's arm ran.** The walk's check of member `k` of
+the safe modeled block at `B`, at limit `lim`, ran `check_modeled_block_info [rc, B]` under a
+role context at `lim`, with its calls in the run. -/
+theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore calls E₀)
     (hrecB : recordOf E₀ B = some cb) (hmuts : cb.info = .muts ms) (hlogic : InLogic cb)
     (hk : ms[k]? = some (.indc ind))
     (hrecP : recordOf E₀ (memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
-    (hchk : MutsMemberCheckedAtFullAt calls bAddr t B ms k n)
+    (hchk : Claim.MemberCheckedLimAt calls bAddr t B ms k lim)
     (hmod : ModeledRouteAt calls B) :
-    ∃ rb cs, FamilyCallAt calls bAddr t B rb n cs := by
-  have hchkA := mutsMemberAt_checkedAt (mc := .indc ind) hbound hchk hk
+    ∃ cs, ModeledBlockCallAtLim calls bAddr t B lim cs := by
   obtain ⟨h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_ld, cs_chk,
     hrc_pre, hrc_m, ha_pre, ha_m, ev_ld, _hcl_ld, hsub_ld, hld, ev_chk, _hcl_chk, hsub_chk⟩ :=
-    hchkA
+    memberCheckedLimAt_checkedLimAt (mc := .indc ind) hbound hchk hk
   obtain ⟨a', ha'_ref, ha'_eq⟩ := ha_pre
   have hbound_ld : Bounded cs_ld := RomBound.bounded_mono hbound hsub_ld
   obtain ⟨-, bytes, E_ld, hhash, hblake, hload_ld, hL1⟩ :=
@@ -215,12 +261,12 @@ theorem familyCall_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore
                   (e_1793.trans (ev_rsl.heap_extends.trans ev_mc.heap_extends))))))))))))))
     have hsub_mb : ∀ cl ∈ cs_mb, cl ∈ calls := fun cl hcl =>
       hsub_chk cl (by rw [hc]; simp [hcl])
-    obtain ⟨x_rb, rb, m, cs_fam, e_m, hrb, ev_fam, hcl_fam, hsub_fam⟩ :=
-      check_modeled_block_family ev_mb
-    have e_all : Heap.Extends m_chk m := e_to_1806.trans e_m
-    refine ⟨Core.ixAddr rb, cs_fam, m, _, rc, blkPtr, x_rb, r_chk, Claim.RCFullRep.mono e_all hrc_m,
-      ⟨b, Bytes.repAddressRef_heapMono₂ Core.addrTy e_all hbp_m, hb_eq⟩, ⟨rb, hrb, rfl⟩,
-      ev_fam, hsub_mb _ hcl_fam, fun cl hcl => hsub_mb cl (hsub_fam cl hcl)⟩
+    obtain ⟨ta, np, bnl, uo, cs_info, ev_info, hcl_info, hsub_info⟩ :=
+      check_modeled_block_info_of_block ev_mb
+    refine ⟨cs_info, m1806, _, rc, blkPtr, ta, np, bnl, uo,
+      Claim.RCLimRep.mono e_to_1806 hrc_m,
+      ⟨b, Bytes.repAddressRef_heapMono₂ Core.addrTy e_to_1806 hbp_m, hb_eq⟩,
+      ev_info, hsub_mb _ hcl_info, fun cl hcl => hsub_mb cl (hsub_info cl hcl)⟩
 
 end Arm
 

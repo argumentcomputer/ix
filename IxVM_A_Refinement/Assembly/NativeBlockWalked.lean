@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Assembly.NativeBlockUnitStep
 import IxVM_A_Refinement.Assembly.NativeAliasWalked
-import IxVM_A_Refinement.FamilyGraph.CheckedUnit
+import IxVM_A_Refinement.Assembly.CheckedUnit
 
 /-! # The checked unit of a block whose former is declared at its telescope
 

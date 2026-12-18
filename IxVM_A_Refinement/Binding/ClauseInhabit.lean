@@ -58,6 +58,15 @@ def RecLateOutOver (t : Ix.Kernel.RoleTable) (R E₀ : Ixon.Env) (A : _root_.Add
   ∃ (cvR : ConstantVal .anon) (mI rP : Nat) (rules : List (RecRule .anon))
     (cn : ConstantInfo .anon) (ci₀ : ConstantInfo .anon),
     DeclNativeRecLateRunJ rulesJ env fam cvR mI rP rules ⟨cn :: env.consts⟩ ∧
+    (cvR.levelParams.length = fam.p.cvT.levelParams.length + 1 →
+      (∃ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ fam.p.resSort = 0) →
+      ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
+        ∃ (fvsP : List Core.KExpr) (crest : Core.KExpr) (xFvs : List Core.KExpr)
+          (xrest : Core.KExpr) (sorts : List Core.KLevel),
+          Ix.Kernel.openPisAtFvars fam.p.nP cA.1.type 0 = some (fvsP, crest) ∧
+          Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
+          Ix.Kernel.Semantics.FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
+            (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts) ∧
     cn.name = keyOf t A ∧ Reads t E₀ A ci₀ ∧ StoredAs cn ci₀ ∧
     ∀ E, RecordsFor R E → Decl.ReloadsAs E t ⟨cn :: env.consts⟩ cn
 
@@ -66,7 +75,7 @@ theorem RecLateOutOver.recLateOut {t : Ix.Kernel.RoleTable} {R E₀ E : Ixon.Env
     {A : _root_.Address} {env : Ix.Kernel.Env .anon} {fam : NativeFam .anon}
     (h : RecLateOutOver t R E₀ A env fam) (hE : RecordsFor R E) :
     RecLateOut t E₀ E A env fam := by
-  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload⟩ := h
+  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, -, hname, hreads, hstored, hreload⟩ := h
   exact ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload E hE⟩
 
 /-! ## The step of a standalone definition record -/
@@ -174,6 +183,10 @@ theorem overUnitStep_defn {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
         (blob_of_recordsFor hE hblobs)) hC.prefixInv
       rw [LoadedReads.installs_defnDecl] at h
       exact h
+    have hnc : ∀ cv' nP' nF',
+        LoadedReads.defnConst d.kind ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val'
+          (.regular 0) ≠ .ctorInfo cv' nP' nF' := fun _ _ _ he => by
+      rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he
     have hreg : FamRegistryWith.{u} L t E ⟨LoadedReads.defnConst d.kind
         ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val' (.regular 0) :: env.consts⟩ Reg :=
       hC.registry.step hL (fun V _ hm => Ix.Kernel.Model.EnvModelN.declRunJ V hm hd₀) hextE
@@ -181,18 +194,11 @@ theorem overUnitStep_defn {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
           rw [find_ind_cons_old hval.not_ind hf] at hold
           cases hold)
         (fun C cm cp cv nP nF hf hold _ _ _ => by
-          have hnc : ∀ cv' nP' nF',
-              LoadedReads.defnConst d.kind ⟨keyOf t A, List.range d.lvls.toNat, ty'⟩ val'
-                (.regular 0) ≠ .ctorInfo cv' nP' nF' := fun _ _ _ he => by
-            rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he
           rw [find_ctor_cons_old hnc hf] at hold
           cases hold)
-        (fun hp => recRhsPwNoModel_cons_noRec hextE hp fun _ _ _ _ he => by
-          rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he)
-        (fun hm => recHasModelNotNative_cons_noRecNoModel hextE hm
-          (fun _ _ _ _ he => by
-            rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he)
-          (fun k he => keyOf_nonAux t A k .model (hname.symm.trans he)))
+        (hC.indBlocks.step_noIndCtor hextE
+          (fun k cv caps hf hold => by rw [find_ind_cons_old hval.not_ind hf] at hold; cases hold)
+          (fun k cv nP nF hf hold => by rw [find_ctor_cons_old hnc hf] at hold; cases hold))
     exact FoldClauseWith.of_prefix hinv' hreg
       (keepsValuesKeyed_hashKeyed htwf env _ d₀ hC.hashKeyed hfreshC hval hnt hd₀ hkeyx)
       (keepsValuesKeyed_auxRoot t env _ d₀ hC.auxRoot hfreshC hval hnt hd₀ hkeyx)

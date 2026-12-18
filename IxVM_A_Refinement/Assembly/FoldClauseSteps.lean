@@ -54,16 +54,15 @@ theorem FamRegistry.cons_declRunJ {L : Ix.Kernel.Env .anon → NativeFam .anon �
     (hfresh : env.find? ci.name = none)
     (hnt : ∀ T : Key .anon, ci.name ≠ Ix.Kernel.projTableName T)
     (hind : ∀ cv caps, ci ≠ .indInfo cv caps)
-    (hctor : ∀ cv nP nF, ci ≠ .ctorInfo cv nP nF)
-    (hrec : ∀ cv mI rP rls, ci ≠ .recInfo cv mI rP rls)
-    (hnoMod : ∀ k, ci.name ≠ Ix.Kernel.auxKey k .model) :
+    (hctor : ∀ cv nP nF, ci ≠ .ctorInfo cv nP nF) :
     FamRegistry.{u} L t E ⟨ci :: env.consts⟩ := by
   obtain ⟨Reg, hR⟩ := h
   have hext : Ix.Kernel.EnvExt env ⟨ci :: env.consts⟩ :=
     Ix.Kernel.EnvExt.cons hfresh (fun _ => hnt _)
   refine ⟨Reg, hR.step hL (fun V _ hm => Ix.Kernel.Model.EnvModelN.declRunJ V hm hd)
-    hext ?_ ?_ (fun hp => recRhsPwNoModel_cons_noRec hext hp hrec)
-    (fun hm => recHasModelNotNative_cons_noRecNoModel hext hm hrec hnoMod)⟩
+    hext ?_ ?_ (hR.indBlocks.step_noIndCtor hext
+      (fun k cv caps hf hold => by rw [find_ind_cons_old hind hf] at hold; cases hold)
+      (fun k cv nP nF hf hold => by rw [find_ctor_cons_old hctor hf] at hold; cases hold))⟩
   · intro P cm ip cv caps hf hold
     rw [find_ind_cons_old hind hf] at hold
     cases hold
@@ -75,14 +74,10 @@ theorem FamRegistry.cons_declRunJ {L : Ix.Kernel.Env .anon → NativeFam .anon �
 theorem keepsValuesKeyed_famRegistry {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     (hL : LinkLaws L) (t : Ix.Kernel.RoleTable) (E : Ixon.Env) :
     KeepsValuesKeyed t (FamRegistry.{u} L t E) := by
-  intro env ci d h hfresh hval hnt hd hkey
-  obtain ⟨x, hx, -⟩ := hkey
+  intro env ci d h hfresh hval hnt hd _
   exact h.cons_declRunJ hL hd hfresh hnt hval.not_ind
     (fun cv nP nF he => by
       rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he)
-    (fun cv mI rP rls he => by
-      rcases hval with ⟨_, _, _, h1⟩ | ⟨_, _, h1⟩ | ⟨_, h1⟩ <;> rw [h1] at he <;> cases he)
-    (fun k he => keyOf_nonAux t x k .model (hx.symm.trans he))
 
 /-- **A value step at the key of a 32-byte address keeps the registry, the store keys, the roots
 and the level clauses.** -/
@@ -162,12 +157,11 @@ theorem foldCore_step (hL : LinkLaws L) (h : FoldCore.{u} L t E env)
       env₂.find? (keyOf t C) = some (.ctorInfo cv nP nF) → env.find? (keyOf t C) = none →
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp → NativeAt E cp.block →
       Ix.Kernel.reservedBasisNames.contains (keyOf t C) = true)
-    (hrecPw : RecRhsPwNoModel env → RecRhsPwNoModel env₂)
-    (hrecMod : RecHasModelNotNative t E env → RecHasModelNotNative t E env₂)
+    (hind₂ : IndBlockFacts t E env₂)
     (hkeys₂ : HashKeyed t env₂) (haux₂ : Decl.AuxRootSynced env₂) (hlv₂ : LvClauses env₂) :
     FoldCore.{u} L t E env₂ := by
   obtain ⟨⟨⟨⟨Reg, hR⟩, -⟩, -⟩, -⟩ := h
-  exact ⟨⟨⟨⟨Reg, hR.step hL (hmodel Reg) hext hnew hnewCtor hrecPw hrecMod⟩, hkeys₂⟩, haux₂⟩, hlv₂⟩
+  exact ⟨⟨⟨⟨Reg, hR.step hL (hmodel Reg) hext hnew hnewCtor hind₂⟩, hkeys₂⟩, haux₂⟩, hlv₂⟩
 
 /-! ## A native block's install -/
 
@@ -189,12 +183,11 @@ theorem foldCore_install (hL : LinkLaws L) {fam : NativeFam .anon}
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
-    (hrecPw : RecRhsPwNoModel env → RecRhsPwNoModel env₂)
-    (hrecMod : RecHasModelNotNative t E env → RecHasModelNotNative t E env₂)
+    (hind₂ : IndBlockFacts t E env₂)
     (hkeys₂ : HashKeyed t env₂) (haux₂ : Decl.AuxRootSynced env₂) (hlv₂ : LvClauses env₂) :
     FoldCore.{u} L t E env₂ := by
   obtain ⟨⟨⟨⟨Reg, hR⟩, -⟩, -⟩, -⟩ := h
-  exact ⟨⟨⟨⟨_, hR.install hL (hmodel Reg) hext hread hnewInd hnewCtor hrecPw hrecMod⟩, hkeys₂⟩,
+  exact ⟨⟨⟨⟨_, hR.install hL (hmodel Reg) hext hread hnewInd hnewCtor hind₂⟩, hkeys₂⟩,
     haux₂⟩, hlv₂⟩
 
 /-- **A no-recursor native block install adds no recursor and no definition.** -/
@@ -277,15 +270,13 @@ theorem foldCore_nativeNoRec (hL : LinkLaws L) {blk : List (ConstantInfo .anon)}
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
+    (hind₂ : IndBlockFacts t E env₂)
     (hkeys₂ : HashKeyed t env₂) : FoldCore.{u} L t E env₂ := by
   have hlv₂ : LvClauses env₂ := NativeNoRecFacts.lvClauses hpin hfacts h.2
   have haux₂ : Decl.AuxRootSynced env₂ := NativeNoRecFacts.auxRootSynced hpin hna hfacts h.1.2
-  have hno := hfacts.noRecNoDefn
   exact foldCore_install hL h (fun Reg V _ hm => hfacts.register V hm) hfacts.envExt
     (FamRead.of_late hL hat hwf hlv₂.2 hrh hnp) hfacts.newInd hnewCtor
-    (fun hp => recRhsPwNoModel_append_noRec hfacts.envExt hp (let ⟨new, heq, hn⟩ := hno; ⟨new, heq, fun ci hci => (hn ci hci).1⟩))
-    (fun hm => recHasModelNotNative_append_noRecNoDefn hfacts.envExt hm hno)
-    hkeys₂ haux₂ hlv₂
+    hind₂ hkeys₂ haux₂ hlv₂
 
 /-- **The install of a block whose former is declared at its telescope keeps the part of the
 clause beside the prefix invariant** (`foldCore_nativeNoRec` under the name of that part). The
@@ -303,8 +294,9 @@ theorem foldExtra_nativeNoRec (hL : LinkLaws L) {blk : List (ConstantInfo .anon)
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
+    (hind₂ : IndBlockFacts t E env₂)
     (hkeys₂ : HashKeyed t env₂) : FoldExtra.{u} L t E env₂ :=
-  foldCore_nativeNoRec hL h hfacts hpin hna hwf hat hrh hnp hnewCtor hkeys₂
+  foldCore_nativeNoRec hL h hfacts hpin hna hwf hat hrh hnp hnewCtor hind₂ hkeys₂
 
 /-- **Every constructor the no-recursor install stores new is one of `fam.ctorsA`.** -/
 theorem NativeNoRecFacts.newCtor {blk : List (ConstantInfo .anon)} {nP : Nat}
@@ -472,17 +464,15 @@ theorem FoldClauseWith.nativeAt (hL : LinkLaws L) {blk : List (ConstantInfo .ano
       env₂.find? (keyOf t C) = some (.ctorInfo cv nP nF) → env.find? (keyOf t C) = none →
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
-        fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j) :
+        fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
+    (hind₂ : IndBlockFacts t E env₂) :
     FoldClauseWith.{u} L t E lim env₂ (fun f => Reg f ∨ f = fam) := by
   have hinv₂ : Decl.PrefixInv.{u} E t lim env₂ :=
     PrefixInv.nativeAt h.prefixInv hfacts hpin hna hres hloads heta
   have hd := hfacts.declRunJ hpin
-  have hno := hfacts.noRecNoDefn
   exact FoldClauseWith.of_prefix hinv₂
     (h.registry.install hL (fun V _ hm => hfacts.register V hm) hfacts.envExt hread
-      hfacts.newInd hnewCtor
-      (fun hp => recRhsPwNoModel_append_noRec hfacts.envExt hp (let ⟨new, heq, hn⟩ := hno; ⟨new, heq, fun ci hci => (hn ci hci).1⟩))
-      (fun hm => recHasModelNotNative_append_noRecNoDefn hfacts.envExt hm hno))
+      hfacts.newInd hnewCtor hind₂)
     hkeys₂ (Decl.auxRootSynced_step_declRunJA h.auxRoot hna hd)
     ⟨Ix.Kernel.Model.thmLevels_declRunJA h.thmLevels hd,
       Ix.Kernel.Model.storeArR_nativeAtRunJ h.storeArR hfacts.runJ⟩
@@ -626,6 +616,15 @@ theorem FoldClauseWith.lateRec (hL : LinkLaws L) {fam : NativeFam .anon}
     {cn : ConstantInfo .anon} {a₀ : _root_.Address}
     (h : FoldClauseWith.{u} L t E lim env Reg) (hfam : Reg fam)
     (hrun : DeclNativeRecLateRunJ rulesJ env fam cvR mI rP rules ⟨cn :: env.consts⟩)
+    (hfsZ : cvR.levelParams.length = fam.p.cvT.levelParams.length + 1 →
+      (∃ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ fam.p.resSort = 0) →
+      ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
+        ∃ (fvsP : List Core.KExpr) (crest : Core.KExpr) (xFvs : List Core.KExpr)
+          (xrest : Core.KExpr) (sorts : List Core.KLevel),
+          Ix.Kernel.openPisAtFvars fam.p.nP cA.1.type 0 = some (fvsP, crest) ∧
+          Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
+          Ix.Kernel.Semantics.FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
+            (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts)
     (hname : cn.name = Core.keyOf t a₀) (hsz : a₀.hash.size = 32)
     (hcomp : Decl.CoreCompanions ⟨E, ⟨cn :: env.consts⟩, t, lim⟩)
     (hreload : Decl.ReloadsAs E t ⟨cn :: env.consts⟩ cn) :
@@ -646,9 +645,16 @@ theorem FoldClauseWith.lateRec (hL : LinkLaws L) {fam : NativeFam .anon}
   have hext : Ix.Kernel.EnvExt env ⟨cn :: env.consts⟩ :=
     Ix.Kernel.EnvExt.cons hfresh (fun _ => hnt _)
   have hat := h.fams fam hfam
-  obtain ⟨hSI, hRS, hRK, hTT, hET, -, hTL, hAR, -⟩ :=
-    Ix.Kernel.Model.storeFacts_lateTa hrun h.store h.recShape h.recK h.thmTyped h.etaTowers
-      h.strong.1 h.thmLevels h.storeArR hat.tele.arRes hat.lps
+  have hSI := Ix.Kernel.Model.storeInv_declNativeRecLateRunJ
+    Ix.Kernel.Model.judgeFrames_rulesJ h.store hrun
+  have hRS := Ix.Kernel.Model.recShape_step h.store h.recShape hext.find
+    (Ix.Kernel.Model.nativeRecLate_recShape_new Ix.Kernel.Model.judgeFrames_rulesJ h.store hrun)
+  have hTT := Ix.Kernel.Model.thmTyped_step_noThm hext h.thmTyped
+    (Ix.Kernel.Model.nativeRecLate_newSat (fun _ _ _ _ _ _ h => nomatch h) hrun)
+  have hET := Ix.Kernel.Model.etaTowers_step_noEta hext h.etaTowers
+    (Ix.Kernel.Model.nativeRecLate_newSat (fun _ _ _ _ _ _ h => nomatch h) hrun)
+  have hTL := Ix.Kernel.Model.thmLevels_late h.thmLevels hrun
+  have hAR := Ix.Kernel.Model.storeArR_nativeRecLateTa h.storeArR hat.tele.arRes hat.lps hrun
   have heta := Decl.etaShape_step_noEta hext h.etaCtorStored h.etaShape
     (Ix.Kernel.Model.nativeRecLate_newSat (Q := Decl.NoEtaInd)
       (fun _ _ _ _ _ _ h => nomatch h) hrun)
@@ -673,7 +679,6 @@ theorem FoldClauseWith.lateRec (hL : LinkLaws L) {fam : NativeFam .anon}
     { model := fun V _ => Ix.Kernel.Model.EnvModelN.late V (h.model V) hfam hrun
       store := hSI
       recShape := hRS
-      recK := hRK
       thmTyped := hTT
       defnTyped := Decl.defnTyped_step_noBaseDefn hext h.defnTyped
         (Ix.Kernel.Model.nativeRecLate_newSat (Q := Decl.NotBaseDefn)
@@ -687,15 +692,9 @@ theorem FoldClauseWith.lateRec (hL : LinkLaws L) {fam : NativeFam .anon}
         h.complete P cm ip cv' caps (find_ind_cons_old hind hf) hr hcm hinfo hnat
       completeCtor := fun C cm cp cv' nP nF hf hr hcm hinfo hnat =>
         h.completeCtor C cm cp cv' nP nF (find_ctor_cons_old hctor hf) hr hcm hinfo hnat
-      recRhsPw := recRhsPwNoModel_late h.recRhsPw hext hrun
-      recModelNotNative := recHasModelNotNative_noNewModel hext h.auxRoot h.recModelNotNative
-        (fun k cv' v hint hf hold => by
-          rw [Ix.Kernel.Env.find?_cons] at hf
-          split at hf
-          · have hci := Option.some.inj hf
-            rw [hcn] at hci
-            cases hci
-          · rw [hf] at hold; cases hold)
+      indBlocks := h.indBlocks.step_noIndCtor hext
+        (fun k cv' caps hf hold => by rw [find_ind_cons_old hind hf] at hold; cases hold)
+        (fun k cv' nP nF hf hold => by rw [find_ctor_cons_old hctor hf] at hold; cases hold)
       hashKeyed := hkeys
       auxRoot := h.auxRoot.cons_of_root_stored (Or.inl hbase)
       etaCtorStored := heta.1
@@ -723,7 +722,20 @@ theorem unitStep_recLate_foldExtra {L : Ix.Kernel.Env .anon → NativeFam .anon 
       ∃ P ip, RecParent t E env P ip ∧ Q P)
     (hout : ∀ env P ip fam, StepAt.{u} t envT E₀ E lim A c env → LvClauses env →
       RecParent t E env P ip → Q P → FamReadAt L t E env P ip fam →
-      RecLateOut t E₀ E A env fam) :
+      ∃ (cvR : ConstantVal .anon) (mI rP : Nat) (rules : List (RecRule .anon))
+        (cn : ConstantInfo .anon) (ci₀ : ConstantInfo .anon),
+        DeclNativeRecLateRunJ rulesJ env fam cvR mI rP rules ⟨cn :: env.consts⟩ ∧
+        (cvR.levelParams.length = fam.p.cvT.levelParams.length + 1 →
+          (∃ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ fam.p.resSort = 0) →
+          ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
+            ∃ (fvsP : List Core.KExpr) (crest : Core.KExpr) (xFvs : List Core.KExpr)
+              (xrest : Core.KExpr) (sorts : List Core.KLevel),
+              Ix.Kernel.openPisAtFvars fam.p.nP cA.1.type 0 = some (fvsP, crest) ∧
+              Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
+              Ix.Kernel.Semantics.FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
+                (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts) ∧
+        cn.name = keyOf t A ∧ Reads t E₀ A ci₀ ∧ StoredAs cn ci₀ ∧
+        Decl.ReloadsAs E t ⟨cn :: env.consts⟩ cn) :
     UnitStep.{u} (FoldExtra.{u} L t E) t envT E₀ E lim A c := by
   intro env hext hnd hinv hX href hfresh
   obtain ⟨⟨⟨⟨Reg, hR⟩, hkeys⟩, haux⟩, hlv⟩ := hX
@@ -733,11 +745,11 @@ theorem unitStep_recLate_foldExtra {L : Ix.Kernel.Env .anon → NativeFam .anon 
   obtain ⟨P, ip, hpar, hQ⟩ := hparent env hstep
   obtain ⟨⟨cvP, capsP, hfP⟩, hres, ⟨cm, hcm, hcmi⟩, hnat⟩ := hpar
   obtain ⟨fam, hReg, hread⟩ := hR.at_parent ht hfP hres hcm hcmi hnat
-  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload⟩ :=
+  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hfsZ, hname, hreads, hstored, hreload⟩ :=
     hout env P ip fam hstep hlv ⟨⟨cvP, capsP, hfP⟩, hres, ⟨cm, hcm, hcmi⟩, hnat⟩ hQ hread
   have hcomp := late_companions_read ht hinv.companions hread hcm hcmi hrun
   have hC' : FoldClauseWith.{u} L t E lim ⟨cn :: env.consts⟩ Reg :=
-    hC.lateRec hL hReg hrun (hname.trans (LoadedReads.keyOf_eq t A).symm) hsz hcomp hreload
+    hC.lateRec hL hReg hrun hfsZ (hname.trans (LoadedReads.keyOf_eq t A).symm) hsz hcomp hreload
   obtain ⟨hfreshN, -, -, -⟩ := late_head hrun
   have hown : ConstAddrOf A c A := Or.inl ⟨rfl, Or.inr (Or.inl ⟨rc, hinfo⟩)⟩
   refine ⟨[cn], List.nodup_singleton _, ?_, hC'.prefixInv, hC'.extra, ?_, ?_⟩

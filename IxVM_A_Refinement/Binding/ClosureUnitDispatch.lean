@@ -1,4 +1,5 @@
-import IxVM_A_Refinement.Binding.ClosureFamilyRun
+import IxVM_A_Refinement.Binding.PlainClosure
+import IxVM_A_Refinement.Binding.RunPredicate
 import IxVM_A_Refinement.Binding.ClauseValueSteps
 import IxVM_A_Refinement.Binding.ClauseRecursor
 import IxVM_A_Refinement.Binding.ReadsLocal
@@ -8,49 +9,24 @@ import IxVM_A_Refinement.Assembly.BlockRouteFunctional
 import IxVM_A_Refinement.Assembly.NativeFormerLength
 import IxVM_A_Refinement.Assembly.TypingRecBasisFresh
 import IxVM_A_Refinement.Assembly.RawQueryCoverage
+import IxVM_A_Refinement.Assembly.FamilyArm
 import IxVM_A_Refinement.Claim.TopCheckFacts
-import IxVM_A_Refinement.FamilyGraph.CheckedKinds
 
-/-! # The plain step of a new unit of a group's closure, by the kind of its record
+/-! # The plain step of every new unit of a group's closure, by the kind of its record
 
-`ClosureUnitSteps` (`Binding/ClosureFold.lean`) is the closure fold's step of a new unit with no
-selected family record, claimed by no block and of no twin's shape. This module proves it at
-every group of every binding run (`closureUnitSteps_bindingRun`), by a case split over the
-record's kind onto the proved steps of the kinds:
+`plainClosureUnitSteps_of_run` proves `PlainClosureUnitSteps` (`Binding/PlainClosure.lean`) at
+every group of every binding run, dispatching each new unit onto its kind's step:
 
 * a definition, theorem or opaque record: `overUnitStep_value`;
 * a block of definitions: `overUnitStep_defnBlock`;
 * a standalone recursor: `overUnitStep_recLate_of_arm`;
-* a block of one inductive type, which the run's dispatch puts on the native route: whose former
-  is declared at its telescope (`overUnitStep_nativeBlockTele_closed`), at a definition
-  (`overUnitStep_nativeBlockAlias`), or reads as a telescope of another length, which the circuit
-  refuses (`overUnitStep_formerTeleOther`).
+* a block of one inductive type on the native route: `overUnitStep_nativeBlockTele_closed`,
+  `overUnitStep_nativeBlockAlias`, or `overUnitStep_formerTeleOther`;
+* a modeled block of inductive types (one-type off native route, or multi-type): `ModeledBlockOverStep`;
+* a non-empty block of recursors: `ModeledRecsOverStep`.
 
-The other forms do not arise. An empty block has no constant address. A block's member-kind
-check, run by the check of its first member, refuses a block of mixed kinds
-(`Claim.MemberCheckedLimAt.block_kinds`, `Claim.check_block_member_kinds_uniform`). A non-empty
-block of recursors is a twin's shape. A block of inductive types the dispatch answers as modeled
-has a selected family record (`ClosureRunFacts.routeNew`): for one inductive type the dispatch's
-observation agrees with the route computed from the step's store (`Route.block_is_modeled_agrees`)
-and, the closure's store being closed under what its records use, with the route over that store
-(`blockRoute_congr`); a block of two or more inductive types is modeled (`modeledRouteAt_of_multi`).
-
-What each step reads of the run about the unit, from the context the fold hands it and from the
-run predicate:
-
-* the check at the group's validation limit (`FamilyAdmits.checked`, the family alternative being
-  excluded for an unclaimed unit, read at the observed check by `BindingRun.checked_iff`);
-* a record store for the closure's store that the run's calls are good for
-  (`BindingRun.stepStores`), with the run's hashed records (`BindingRun.hashedStored`);
-* key freedom of the record's constant addresses (`plain_keyFree`): a prelude role's key is stored
-  before group 6, and an operation's address in the group is the group's role unit, which the
-  closure's store lacks;
-* the inert and cover clauses, from the run facts `ClosureRunFacts.notInert` and `.needOk`, and
-  that the record uses none of its own constant addresses (`plain_notConstAddr`, by rank);
-* for a recursor, that the closure's store holds the record heading its major premise
-  (`recMajorTie_held`: its key is the key of a reference the record uses, `read_keys`);
-* for a block declared at a definition, that its member's key is no literal function's key
-  (`ClosureRunFacts.literals`). -/
+Combined with `closureStepOverW_of_plain`, this yields `AtGroups (BindingRun calls) (ClosureStepOverW FormerOpenTraceAt)`.
+-/
 
 universe u
 
@@ -200,8 +176,7 @@ theorem keyIn_of_annotates {k : Ix.Kernel.Key .anon} {e' e : Ix.Kernel.Expr .ano
     · exact .letVal hv
 
 /-- **A store closed under what its records use holds the record heading a recursor's major
-premise**: the key heading it is a key of the reading of the recursor's type, so the key of a
-reference the record uses or the record's own key (`read_keys`), and keys are injective. -/
+premise.** -/
 theorem recMajorTie_held {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) (hwf : t.wf = true)
     {S E₀ : Ixon.Env} (hcl : UsedClosed S) {A : _root_.Address} {c : Ixon.Constant}
     {rc : Ixon.Recursor} (hc : recordOf S A = some c) (hinfo : c.info = .recr rc)
@@ -225,15 +200,28 @@ theorem recMajorTie_held {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) (hwf 
 
 /-! ## The route of a block of inductive types -/
 
+/-- **A block whose route over `Ec` is `some true` has `ModeledRouteAt calls B`** under a
+`StepStore`. -/
+theorem modeledRouteAt_of_blockRoute {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
+    {E₀ Ec : Ixon.Env} (hst : StepStore calls t E₀ Ec) {B : _root_.Address}
+    (hroute : Route.blockRoute Ec B = some true) : ModeledRouteAt calls B := by
+  intro bp r h h' cs b ev hsub hb hB
+  have g₁ := (hst.good Ix.Kernel.Env.empty none).sub hsub
+  have ha := Route.block_is_modeled_agrees (E := Ec) g₁.1 g₁.2 hb ev
+  have hr := ha.value true (by rw [hB]; exact hroute)
+  rw [hr, Route.bit_true]
+  intro h0
+  exact one_ne_zero (Aiur.Value.field.inj h0)
+
 /-- **The dispatch on a block of inductive types whose first member the run checked**: the route
-over the step's store is modeled, or the run observed a native answer. -/
+is modeled in the run, or the run observed a native answer. -/
 theorem route_or_nativeObs {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ Ec : Ixon.Env}
     (hS : LoadedReads.RunStore calls E₀) (hst : StepStore calls t E₀ Ec)
     (hcov : Ingress.CanonicalHashCoverage Ec calls) {bAddr B : _root_.Address}
     {ms : Array Ixon.MutConst} {lim : Option Nat}
     (hall : ∀ m ∈ ms.toList, ∃ ind, m = Ixon.MutConst.indc ind)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B ms 0 lim) :
-    Route.blockRoute Ec B = some true ∨ Claim.NativeObsAt calls B := by
+    ModeledRouteAt calls B ∨ Claim.NativeObsAt calls B := by
   obtain ⟨bp, r, h, h', cs, b, ev, hsub, hb, hB⟩ := Claim.MemberCheckedLimAt.dispatch hS hall hchk
   have g₁ := (hst.good Ix.Kernel.Env.empty lim).sub hsub
   have ha := Route.block_is_modeled_agrees (E := Ec) g₁.1 g₁.2 hb ev
@@ -241,7 +229,7 @@ theorem route_or_nativeObs {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
   have hr := ha.value v hv
   rw [hB] at hv
   cases v with
-  | true => exact Or.inl hv
+  | true => exact Or.inl (modeledRouteAt_of_blockRoute hst hv)
   | false =>
     rw [Route.bit_false] at hr
     subst hr
@@ -250,8 +238,7 @@ theorem route_or_nativeObs {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
 /-! ## The block whose former reads as a telescope of another length -/
 
 /-- **The binding fold's step of a one-type native block whose former reads as a telescope of
-another length**: no environment the step is asked at exists, the circuit refusing the block
-(`formerTeleOther_false`). -/
+another length**: refused by the circuit (`formerTeleOther_false`). -/
 theorem overUnitStep_formerTeleOther {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
     {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {G : Nat → Prop} {R E₀ Ec : Ixon.Env}
     {envT : Ix.Kernel.Env .anon} {bAddr B : _root_.Address} {cb : Ixon.Constant}
@@ -297,15 +284,14 @@ private theorem bool_false_of_not_true {b : Bool} (h : b = true → False) : b =
 
 section Plain
 
-variable {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop} {calls : List (Call F)}
+variable {L : Ix.Kernel.Env .anon → NativeFam .anon → Prop}
   {ρ : BRun} {t : Ix.Kernel.RoleTable} {g : Nat} {R R' R₁ : Ixon.Env}
-  {env : Ix.Kernel.Env .anon} {famOf₀ famOf : _root_.Address → Option _root_.Address}
-  {adv cont : _root_.Address → _root_.Address → Prop} {bAddr : _root_.Address}
+  {env : Ix.Kernel.Env .anon}
 
 /-- **A constant address of a record new in the closure's store is held there and new in the
-group**: the record's own address, or a projection record whose block is the record. -/
+group.** -/
 theorem constAddr_new
-    (hC : ClosureCtx.{u} L calls ρ t g R R' R₁ env famOf₀ famOf adv cont bAddr)
+    (hC : PlainClosureCtx.{u} L ρ t g R R' R₁ env)
     {A x : _root_.Address} {c : Ixon.Constant} (hnA : New R R' A)
     (hc₁ : recordOf R₁ A = some c) (hx : ConstAddrOf A c x) :
     (recordOf R₁ x).isSome = true ∧ New R R' x := by
@@ -325,7 +311,7 @@ theorem constAddr_new
 
 /-- A record the closure's store holds is no new role unit's. -/
 theorem not_roleUnit_of_held
-    (hC : ClosureCtx.{u} L calls ρ t g R R' R₁ env famOf₀ famOf adv cont bAddr)
+    (hC : PlainClosureCtx.{u} L ρ t g R R' R₁ env)
     {x : _root_.Address} (hx : (recordOf R₁ x).isSome = true) (hnx : New R R' x) :
     ¬ RoleUnitAt t g x := by
   intro hu
@@ -335,12 +321,9 @@ theorem not_roleUnit_of_held
   rw [hnone] at hl
   cases hl
 
-/-- **The key of a constant address of a new unit is free** (module docstring): an address key is
-free; a reserved basis name is a prelude role's key, stored before group 6 and so at the step's
-environment, against freshness; an operation's address new in the group is the group's role
-unit, which the closure's store lacks. -/
+/-- **The key of a constant address of a new unit is free.** -/
 theorem plain_keyFree
-    (hC : ClosureCtx.{u} L calls ρ t g R R' R₁ env famOf₀ famOf adv cont bAddr)
+    (hC : PlainClosureCtx.{u} L ρ t g R R' R₁ env)
     (ht : t.check = .ok ()) (hg6 : 6 ≤ g) {envT : Ix.Kernel.Env .anon}
     (hext : ∀ ci ∈ env.consts, ci ∈ envT.consts) {A x : _root_.Address} {c : Ixon.Constant}
     (hnA : New R R' A) (hc₁ : recordOf R₁ A = some c) (hx : ConstAddrOf A c x)
@@ -366,16 +349,14 @@ theorem plain_keyFree
     · exact hop (opRole_of_key (RoleOps.mem_opNames.mpr (Or.inl (List.contains_iff_mem.mp hnat))))
     · exact hop (opRole_of_key (RoleOps.mem_opNames.mpr (Or.inr (List.contains_iff_mem.mp hdm))))
 
-/-- **A new unit uses none of its own constant addresses**: a used reference is new and ranked
-below the unit, or held before the group, and a constant address is the unit's own address or a
-projection record of it, ranked above it. -/
+/-- **A new unit uses none of its own constant addresses.** -/
 theorem plain_notConstAddr
-    (hC : ClosureCtx.{u} L calls ρ t g R R' R₁ env famOf₀ famOf adv cont bAddr)
+    (hC : PlainClosureCtx.{u} L ρ t g R R' R₁ env)
     {A x : _root_.Address} {c : Ixon.Constant} (hnA : New R R' A)
     (hc' : recordOf R' A = some c) (hc₁ : recordOf R₁ A = some c) (hused : UsedRef ρ.E₀ A x) :
     ¬ ConstAddrOf A c x := by
   intro hx
-  rcases hC.admits.rankUsed A x hnA (usedRef₂ hC.admits hc' hused) with ⟨hnx, hrk⟩ | hold
+  rcases hC.admits.rankUsed A x hnA (plain_usedRef₂ hC.admits hc' hused) with ⟨hnx, hrk⟩ | hold
   · rcases constAddr_record hC.closed hc₁ hx with ⟨he, -⟩ | ⟨-, P, hP, hPp, hPo⟩
     · subst he
       exact Nat.lt_irrefl _ hrk
@@ -398,23 +379,72 @@ theorem plain_notConstAddr
 
 end Plain
 
+/-! ## Interfaces for modeled block and modeled recursor block steps -/
+
+/-- **The step of a modeled inductive block in a binding group's closure.** -/
+def ModeledBlockOverStep (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
+    (calls : List (Call F)) (ρ : BRun) (t : Ix.Kernel.RoleTable) (g : Nat) : Prop :=
+  ∀ (R R' R₁ Ec : Ixon.Env) (env envT : Ix.Kernel.Env .anon) (bAddr A : _root_.Address)
+    (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+    PlainClosureCtx.{u} L ρ t g R R' R₁ env →
+    t.check = .ok () →
+    LoadedReads.RunStore calls ρ.E₀ →
+    LoadedReads.HashedRecordsStored calls ρ.E₀ →
+    RecordsFor R₁ Ec → StepStore calls t ρ.E₀ Ec →
+    Ingress.CanonicalHashCoverage Ec calls →
+    (∀ ci ∈ env.consts, ci ∈ envT.consts) → (envT.consts.map (·.name)).Nodup →
+    New R R₁ A → recordOf R₁ A = some c →
+    (∀ a lr, R₁.consts.get? a = some lr → ρ.E₀.consts.get? a = some lr) →
+    (∀ x b, ρ.E₀.blobs.get? x = some b → R₁.blobs.get? x = some b) →
+    FamBlockRecord ρ.E₀ A c ms → 0 < ms.size →
+    ModeledRouteAt calls A →
+    (∀ k, k < ms.size → Claim.MemberCheckedLimAt calls bAddr t A ms k (some (valLimit g))) →
+    Carried (some (valLimit g)) → LimWithin (· < g) t (some (valLimit g)) →
+    (∀ x, ConstAddrOf A c x → Decl.KeyFree (keyOf t x)) →
+    InertClause t c →
+    (∀ env', HandedRefs t envT ρ.E₀ A c env' → CoverAt t env' c) →
+    OverUnitStep.{u} L t (· < g) R₁ envT ρ.E₀ A c
+
+/-- **The step of a modeled recursor block in a binding group's closure.** -/
+def ModeledRecsOverStep (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
+    (calls : List (Call F)) (ρ : BRun) (t : Ix.Kernel.RoleTable) (g : Nat) : Prop :=
+  ∀ (R R' R₁ Ec : Ixon.Env) (env envT : Ix.Kernel.Env .anon) (bAddr A : _root_.Address)
+    (c : Ixon.Constant) (rs : Array Ixon.MutConst),
+    PlainClosureCtx.{u} L ρ t g R R' R₁ env →
+    t.check = .ok () →
+    LoadedReads.RunStore calls ρ.E₀ →
+    LoadedReads.HashedRecordsStored calls ρ.E₀ →
+    RecordsFor R₁ Ec → StepStore calls t ρ.E₀ Ec →
+    Ingress.CanonicalHashCoverage Ec calls →
+    (∀ ci ∈ env.consts, ci ∈ envT.consts) → (envT.consts.map (·.name)).Nodup →
+    New R R₁ A → recordOf R₁ A = some c →
+    (∀ a lr, R₁.consts.get? a = some lr → ρ.E₀.consts.get? a = some lr) →
+    (∀ x b, ρ.E₀.blobs.get? x = some b → R₁.blobs.get? x = some b) →
+    FamRecRecord ρ.E₀ A c rs → 0 < rs.size →
+    (∀ k, k < rs.size → Claim.MemberCheckedLimAt calls bAddr t A rs k (some (valLimit g))) →
+    Carried (some (valLimit g)) → LimWithin (· < g) t (some (valLimit g)) →
+    (∀ x, ConstAddrOf A c x → Decl.KeyFree (keyOf t x)) →
+    InertClause t c →
+    (∀ env', HandedRefs t envT ρ.E₀ A c env' → CoverAt t env' c) →
+    OverUnitStep.{u} L t (· < g) R₁ envT ρ.E₀ A c
+
 /-! ## The dispatcher -/
 
-/-- **The plain step of every new unit of the closure of a group of a binding run** (module
-docstring): the step of the unit's kind, with what each kind's step reads of the run from the
-context and the run predicate. -/
-theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun}
+/-- **The step of every new unit of group `g`'s closure**, dispatching all unit kinds (including
+modeled inductive blocks and modeled recursor blocks) without any family map or advice payload. -/
+theorem plainClosureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {ρ : BRun}
     {Rs : Nat → Ixon.Env} (hrun : BindingRun calls t ρ Rs) (ht : t.check = .ok ()) {g : Nat}
-    (hg6 : 6 ≤ g) : ClosureUnitSteps.{u} FormerOpenTraceAt calls ρ t g := by
-  intro R R' R₁ env envT famOf₀ famOf adv cont bAddr A c hC hext hnd hnA hc hk hca hfa hunc hntw
-    hfr
+    (hg6 : 6 ≤ g)
+    (hblk : ModeledBlockOverStep.{u} FormerOpenTraceAt calls ρ t g)
+    (hrec : ModeledRecsOverStep.{u} FormerOpenTraceAt calls ρ t g) :
+    PlainClosureUnitSteps.{u} FormerOpenTraceAt ρ t g := by
+  intro R R' R₁ env envT A c hC hext hnd hnA hc hk hca hfr
   have htwf : t.wf = true := by
     unfold Ix.Kernel.RoleTable.wf
     rw [ht]
     rfl
   have hS : LoadedReads.RunStore calls ρ.E₀ := hrun.runStore
   have hcov : LoadedReads.HashedRecordsStored calls ρ.E₀ := hrun.hashedStored
-  -- the closure's store: within the run's records, and every blob the run loaded
   have hloaded : ∀ a lr, R₁.consts.get? a = some lr → ρ.E₀.consts.get? a = some lr :=
     fun a lr h => hC.admits.loaded a lr (hC.store.le₂.1 a lr h)
   have hblobs : ∀ x b, ρ.E₀.blobs.get? x = some b → R₁.blobs.get? x = some b :=
@@ -423,7 +453,7 @@ theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable
   have hc₀ : recordOf ρ.E₀ A = some c := recordOf_of_loaded hloaded hc
   have hnA' : New R R' A := ⟨by rw [hc']; rfl, hnA.2⟩
   have hlogic : InLogic c := hC.admits.logic A c hnA' hc'
-  -- a record store for the closure's store
+  have hnotUnit : ¬ RoleUnitAt t g A := not_roleUnit_of_held hC (by rw [hc]; rfl) hnA'
   have hzc : R₁.consts.get? Ix.HostAdmission.Merkle.padding = none := by
     cases h : R₁.consts.get? Ix.HostAdmission.Merkle.padding with
     | none => rfl
@@ -451,28 +481,20 @@ theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable
   have hcanon : Ingress.CanonicalHashCoverage Ec calls :=
     Assembly.canonicalHashCoverage_frame hcanon₀ hst.decoded
       (fun a v h => hst.runRecord a v ((hS.recordOf_eq_recordAt a).trans h))
-  -- the unit is a plain unit of the group
-  have hplain : PlainUnitAt t g R R' famOf A c :=
-    ⟨hnA', hc', hk, not_roleUnit_of_held hC (by rw [hc]; rfl) hnA', hfa, hunc, hntw⟩
-  -- the check at the group's validation limit
-  have hchkA : ρ.checked A (valLimit g) := by
-    rcases hC.famAdmits.checked A c hnA' hc' hk hntw with h | ⟨B, hB, -⟩
-    · exact h
-    · exact (hunc B hB).elim
+  have hchkA : ρ.checked A (valLimit g) := hC.facts.checked A c hnA' hc' hk
   obtain ⟨bAddr', hiff⟩ := hrun.checked_iff
   have hU : UnitCheckedAt calls bAddr' t ρ.E₀ A (some (valLimit g)) := (hiff A _).mp hchkA
   have hcn : Carried (some (valLimit g)) := carried_valLimit g
   have hln : LimWithin (· < g) t (some (valLimit g)) := limWithin_below t g
-  -- what every kind's step reads
   have hkeys : ∀ x, ConstAddrOf A c x → Decl.KeyFree (keyOf t x) :=
     fun x hx => plain_keyFree hC ht hg6 hext hnA' hc hx (hfr x hx)
   have hinert : InertClause t c := fun i hi x hx =>
-    Claim.inertKey_keyOf_false ht (hC.run.notInert A c x hplain (usedRef_of_idx hc₀ hi hx))
+    Claim.inertKey_keyOf_false ht
+      (hC.facts.notInert A c x hnA' hc' hk hnotUnit (usedRef_of_idx hc₀ hi hx))
   have hcover : ∀ env', HandedRefs t envT ρ.E₀ A c env' → CoverAt t env' c :=
     coverAt_of_needOk hc₀ fun i hi x hx _ =>
-      ⟨hC.run.needOk A c x hplain (usedRef_of_idx hc₀ hi hx),
+      ⟨hC.facts.needOk A c x hnA' hc' hk hnotUnit (usedRef_of_idx hc₀ hi hx),
         plain_notConstAddr hC hnA' hc' hc (usedRef_of_idx hc₀ hi hx)⟩
-  -- the check of a record that declares one constant
   have hdirect : (∀ ms, c.info ≠ .muts ms) →
       Claim.CheckedLimAt calls bAddr' t A (some (valLimit g)) := by
     intro hnm
@@ -487,8 +509,25 @@ theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable
   · -- a standalone recursor
     have hchk := hdirect fun ms h => by rw [hinfo] at h; cases h
     have hkey : Decl.KeyFree (keyOf t A) := hkeys A (Or.inl ⟨rfl, Or.inr (Or.inl ⟨rc, hinfo⟩)⟩)
-    have harm : RecArmRun calls t A (some (valLimit g)) :=
-      recArmRun_of_limArm (recArmLimAt_of_checked hS hc₀ hinfo hchk)
+    have hlimArm : Claim.RecArmLimAt calls bAddr' t A (some (valLimit g)) := by
+      obtain ⟨h_pre, m_chk, h'_chk, rcv, ap, ptr, v, r_chk, cs_load, cs_chk,
+        hrc_pre, hrc_m, ha_pre, ha_m, ev_ld, -, hsub_ld, hld, ev_chk, -, hsub_chk⟩ := hchk
+      obtain ⟨ab, hab, hA⟩ := ha_pre
+      obtain ⟨raw, c', hh, hba, hx, hrec_v⟩ := Claim.get_ci_recr_value hab ev_ld
+      have hrec₀ : Ix.Cert.recordAt ρ.E₀ (Core.ixAddr ab) = some c := by
+        rw [hA]
+        exact (hS.recordOf_eq_recordAt A).symm.trans hc₀
+      have hcc : c' = c := hS.record_eq hrec₀ (Core.hashed_mono hsub_ld hh) hba hx
+      subst c'
+      obtain ⟨levels, type, parameters, indices, motives, minors, rules, k, unsafeFlag, block,
+        position, hv⟩ := hrec_v rc hinfo
+      have hvv := Except.ok.inj (hld.symm.trans hv)
+      subst hvv
+      exact ⟨h_pre, m_chk, h'_chk, rcv, ap, ptr, r_chk, levels, type, parameters, indices, motives,
+        minors, rules, k, unsafeFlag, block, position, cs_load, cs_chk, hrc_pre, hrc_m,
+        ⟨ab, hab, hA⟩, ha_m, ev_ld, hsub_ld, hv, ev_chk, hsub_chk,
+        Claim.familyCheckRefused_of_recr hS hc₀ hinfo ⟨ab, hab, hA⟩ ev_ld hsub_ld hv hsub_chk⟩
+    have harm : RecArmRun calls t A (some (valLimit g)) := recArmRun_of_limArm hlimArm
     exact overUnitStep_recLate_of_arm ht hS hcov hRc hst hc hloaded hblobs hinfo hlogic harm hcn
       hln hkey hinert hcover
       (recMajorFreshNotBasis_of_arm ht hS hst hc₀ hinfo harm hinert hcover hrun.preludePinned hRc
@@ -511,28 +550,10 @@ theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable
         have e : ms = ms' := Ixon.ConstantInfo.muts.inj hms'
         subst e
         exact Nat.lt_of_le_of_lt (Nat.zero_le i) (Array.getElem?_eq_some_iff.mp hm).1
-    -- the member-kind check: members of one kind
     obtain ⟨xk, rk, h₁, h₂, cs₁, hak, evk, hsubk⟩ :=
       Claim.MemberCheckedLimAt.block_kinds hS (hmem 0 hpos)
     have hkinds := Claim.check_block_member_kinds_uniform hS
       ((hS.recordOf_eq_recordAt A).symm.trans hc₀) hms hak evk hsubk
-    -- a modeled route at the step's store gives a family record
-    have hnoModel : Route.blockRoute Ec A ≠ some true := by
-      intro hroute
-      have e : Route.blockRoute Ec A = Route.blockRoute R₁ A := by
-        refine blockRoute_congr hc (recordOf_of_recordsFor hRc hc) (fun a ha => ?_)
-        have hRa : (recordOf R₁ a).isSome = true := by
-          rcases ha with ⟨i, hi, hx⟩ | ⟨ms', i, m, hms', hm, hx⟩
-          · exact (hC.closed.1 A c hc).2 i hi a hx
-          · rw [hx]
-            exact Option.isSome_iff_exists.mpr ⟨_, (hC.closed.2 A c ms' hc hms' i m hm).1⟩
-        obtain ⟨ca, hca'⟩ := Option.isSome_iff_exists.mp hRa
-        unfold Route.isIndAt
-        rw [recordOf_of_recordsFor hRc hca', hca']
-      rw [e] at hroute
-      obtain ⟨rb, hrb⟩ := hC.run.routeNew R₁ A hC.store hnA' hroute
-      rw [hfa] at hrb
-      cases hrb
     have hgood := hst.good Ix.Kernel.Env.empty (some (valLimit g))
     rcases hkinds with hdefs | hinds | hrecs
     · -- a block of definitions
@@ -542,8 +563,18 @@ theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable
         (fun i mi h => by rw [(hC.closed.2 A c ms hc hms i mi h).1]; rfl) hloaded hblobs hms
         hlogic hdb hmem hcn hln hkeys hinert hcover
     · -- a block of inductive types
-      rcases route_or_nativeObs hS hst hcanon hinds (hmem 0 hpos) with hroute | hobs
-      · exact (hnoModel hroute).elim
+      have hfbr : FamBlockRecord ρ.E₀ A c ms :=
+        { record := hc₀
+          muts := hms
+          indcs := hinds
+          logic := hlogic
+          members := fun i m hm =>
+            recordOf_of_loaded hloaded (hC.closed.2 A c ms hc hms i m hm).1
+          ctors := fun i ind j hm hj =>
+            recordOf_of_loaded hloaded ((hC.closed.2 A c ms hc hms i (.indc ind) hm).2 ind rfl j hj) }
+      rcases route_or_nativeObs hS hst hcanon hinds (hmem 0 hpos) with hmod | hobs
+      · exact hblk R R' R₁ Ec env envT bAddr' A c ms hC ht hS hcov hRc hst hcanon hext hnd
+          hnA hc hloaded hblobs hfbr hpos hmod hmem hcn hln hkeys hinert hcover
       · by_cases h2 : 2 ≤ ms.size
         · exfalso
           obtain ⟨-, hmod⟩ := modeledRouteAt_of_multi ht hst hc₀ hms h2 hinds
@@ -558,25 +589,38 @@ theorem closureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.RoleTable
           have hRctors : ∀ j < ind.ctors.size,
               recordOf R₁ (ctorAddr A 0 j) = some (constructorProjection A 0 j) :=
             fun j hj => hmp.2 ind rfl j hj
-          have hrec : BlockUnitRecord ρ.E₀ A c ind :=
+          have hrecB : BlockUnitRecord ρ.E₀ A c ind :=
             ⟨hc₀, hms, hlogic, recordOf_of_loaded hloaded hmp.1,
               fun j hj => recordOf_of_loaded hloaded (hRctors j hj)⟩
           rcases formerAt_cases t ρ.E₀ A c ind with htele | halias | hother
           · exact overUnitStep_nativeBlockTele_closed linkLaws_formerOpenTrace ht hS hcov hRc hst
-              hrec (fun a ca h => recordOf_of_loaded hloaded h) hC.closed hc hRformer hRctors
+              hrecB (fun a ca h => recordOf_of_loaded hloaded h) hC.closed hc hRformer hRctors
               hblobs hm0 hcn hln hnat htele hkeys hinert hcover hcanon Core.projGuardRunReading
-          · exact overUnitStep_nativeBlockAlias ht hS hRc hst hrec hc hRformer hRctors hblobs hm0
-              hcn hln hnat halias (hC.run.literals A c ind hplain hms) hkeys hinert hcover hcanon
-          · exact overUnitStep_formerTeleOther ht hRc hst hrec hm0 hcn hln hnat hother hinert
+          · exact overUnitStep_nativeBlockAlias ht hS hRc hst hrecB hc hRformer hRctors hblobs hm0
+              hcn hln hnat halias (hC.facts.literals A c ind hnA' hc' hms) hkeys hinert hcover
+              hcanon
+          · exact overUnitStep_formerTeleOther ht hRc hst hrecB hm0 hcn hln hnat hother hinert
               hcover
-    · -- a non-empty block of recursors is a twin's shape
-      exact (hntw ⟨ms, hms, hpos, hrecs⟩).elim
+    · -- a non-empty block of recursors
+      have hfrr : FamRecRecord ρ.E₀ A c ms :=
+        { record := hc₀
+          muts := hms
+          recrs := hrecs
+          logic := hlogic
+          members := fun i m hm =>
+            recordOf_of_loaded hloaded (hC.closed.2 A c ms hc hms i m hm).1 }
+      exact hrec R R' R₁ Ec env envT bAddr' A c ms hC ht hS hcov hRc hst hcanon hext hnd
+        hnA hc hloaded hblobs hfrr hpos hmem hcn hln hkeys hinert hcover
 
-/-- **The closure's plain unit step at every group of every binding run**, from the run alone:
-the residual's `ClosureUnitSteps` hypothesis, discharged. The facts it reads beyond the closure's
-context are fields of the run's facts at the group (`ClosureRunFacts`). -/
-theorem closureUnitSteps_bindingRun :
-    ∀ calls, AtGroups (BindingRun calls) (ClosureUnitSteps.{u} FormerOpenTraceAt calls) :=
-  fun _ _ _ _ hrun _ ht _ hg6 _ => closureUnitSteps_of_run hrun ht hg6
+/-- **The plain closure of every group of every binding run**, from the two modeled-route steps. -/
+theorem plainClosureStepOverW_of_modeled
+    (hblk : ∀ calls, AtGroups (BindingRun calls) (ModeledBlockOverStep.{u} FormerOpenTraceAt calls))
+    (hrec : ∀ calls, AtGroups (BindingRun calls) (ModeledRecsOverStep.{u} FormerOpenTraceAt calls)) :
+    ∀ calls, AtGroups (BindingRun calls) (ClosureStepOverW.{u} FormerOpenTraceAt) :=
+  fun calls t ρ Rs hrun hall ht g hg6 hg =>
+    closureStepOverW_of_plain ht hg6 hg
+      (plainClosureUnitSteps_of_run hrun ht hg6
+        (hblk calls t ρ Rs hrun hall ht g hg6 hg)
+        (hrec calls t ρ Rs hrun hall ht g hg6 hg))
 
 end IxVM.Refinement.Binding

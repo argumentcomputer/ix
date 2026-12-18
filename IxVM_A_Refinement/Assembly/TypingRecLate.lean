@@ -445,24 +445,24 @@ theorem late_prefixInv_step {E : Ixon.Env} {t : Ix.Kernel.RoleTable} {lim : Opti
         rw [find_ind_cons_old hind hf] at hold
         cases hold)
   have hS := hinv.store
-  obtain ⟨hSI, hRS, hRK, hTT, hET, -⟩ :=
-    Ix.Kernel.Model.storeFacts_declNativeRecLateRunJ hrun hS.store hS.recShape hS.recK
-      hS.thmTyped hS.etaTowers hS.tableBodies
   have heta := Decl.etaShape_step_noEta hext hS.etaCtorStored hS.etaShape
     (Ix.Kernel.Model.nativeRecLate_newSat (Q := Decl.NoEtaInd)
       (fun _ _ _ _ _ _ h => nomatch h) hrun)
   have hS' : Decl.FoldStoreInv ⟨cn :: env.consts⟩ :=
-    { store := hSI
-      thmTyped := hTT
+    { store := Ix.Kernel.Model.storeInv_declNativeRecLateRunJ
+        Ix.Kernel.Model.judgeFrames_rulesJ hS.store hrun
+      thmTyped := Ix.Kernel.Model.thmTyped_step_noThm hext hS.thmTyped
+        (Ix.Kernel.Model.nativeRecLate_newSat (fun _ _ _ _ _ _ h => nomatch h) hrun)
       defnTyped := Decl.defnTyped_step_noBaseDefn hext hS.defnTyped
         (Ix.Kernel.Model.nativeRecLate_newSat (Q := Decl.NotBaseDefn)
           (fun _ _ _ _ _ _ _ _ h => nomatch h) hrun)
-      recK := hRK
-      etaTowers := hET
+      etaTowers := Ix.Kernel.Model.etaTowers_step_noEta hext hS.etaTowers
+        (Ix.Kernel.Model.nativeRecLate_newSat (fun _ _ _ _ _ _ h => nomatch h) hrun)
       strongProps := Decl.strongEnvProps_step_noProj hext.find hS.strongProps
         (Ix.Kernel.Model.nativeRecLate_newSat (Q := Ix.Kernel.Model.NotProj)
           (fun _ _ _ _ _ h => nomatch h) hrun)
-      recShape := hRS
+      recShape := Ix.Kernel.Model.recShape_step hS.store hS.recShape hext.find
+        (Ix.Kernel.Model.nativeRecLate_recShape_new Ix.Kernel.Model.judgeFrames_rulesJ hS.store hrun)
       etaCtorStored := heta.1
       etaShape := heta.2 }
   have hbase : cn.name.base = cn.name := by

@@ -81,14 +81,13 @@ theorem storeInv_consIndCaps {env : Ix.Kernel.Env .anon} {cv : ConstantVal .anon
 structure DeclStoreInv (env : Ix.Kernel.Env .anon) : Prop where
   store : Ix.Kernel.Open.StoreInv env
   thmTyped : Ix.Kernel.Model.ThmTyped env
-  recK : Ix.Kernel.Model.RecK env
   etaTowers : Ix.Kernel.Model.EtaTowers env
   tableBodies : Ix.Kernel.Model.TableBodies env
   recShape : Ix.Kernel.Model.RecShape env
 
 /-- All store-level invariants hold of the empty environment. -/
 theorem DeclStoreInv.empty : DeclStoreInv Ix.Kernel.Env.empty :=
-  ⟨.empty, .empty, .empty, .empty, .empty, .empty⟩
+  ⟨.empty, .empty, .empty, .empty, .empty⟩
 
 /-- Every `DeclRunJ rulesJ (IndRoutesJ rulesJ env)` step preserves `DeclStoreInv`. -/
 theorem DeclStoreInv.step {env env₂ : Ix.Kernel.Env .anon} {d : Declaration .anon}
@@ -102,7 +101,6 @@ theorem DeclStoreInv.step {env env₂ : Ix.Kernel.Env .anon} {d : Declaration .a
         (fun e => Ix.Kernel.Model.judgeFrames_rulesJ e) h.store hI)
       h.store hd
   thmTyped := Ix.Kernel.Model.thmTyped_declRunJ h.thmTyped hd
-  recK := Ix.Kernel.Model.recK_declRunJ h.store h.recK hd
   etaTowers := Ix.Kernel.Model.etaTowers_declRunJ h.etaTowers hd
   tableBodies := Ix.Kernel.Model.tableBodies_declRunJ h.store h.tableBodies hd
   recShape := Ix.Kernel.Model.recShape_declRunJ h.store h.recShape hd

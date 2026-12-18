@@ -44,7 +44,7 @@ instance target : Derive.Target F where
   mirrorPairBind := ["UInt64::mul"]
   -- functions the refinement proofs need whose paths multiply
   obsGenerous := ["KernelWhnf::whnf_nd_const_head", "KernelRoles::basis_pin",
-    "KernelModeled::check_family", "KernelModeled::check_proj_pure_defn"]
+    "KernelModeled::check_family"]
   obsNames := some obsNames
 
 /-- A part of a derivation: `(i/n)` is the `i`-th of `n`, from 1. The parts are elaborated

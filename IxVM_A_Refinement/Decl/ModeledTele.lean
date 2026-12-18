@@ -1974,344 +1974,6 @@ theorem infer_lift_to {κ : _root_.Address → KKey} {env : Ix.Kernel.Env .anon}
     Nat.add_sub_of_le hle] at hl
   exact hl
 
-/-! ## `rename_addr`, `rename`, and `rename_list` -/
-
-/-- Pure address lookup along parallel `(src, dst)` lists matching `KernelModeled::rename_addr`. -/
-def renameBytesAddr (a : Bytes.Address) : List Bytes.Address → List Bytes.Address → Bytes.Address
-  | s :: ss, t :: ts => if a = s then t else renameBytesAddr a ss ts
-  | _, _ => a
-
-/-- Representation invariant relating parallel heap address lists `(src, dst)` to a kernel
-constant-key renaming `f : KKey → KKey` from keying `κ₁` to keying `κ₂`. -/
-def RenameMap (κ₁ κ₂ : _root_.Address → KKey) (f : KKey → KKey)
-    (h : Heap F) (src dst : SourceValue F) : Prop :=
-  ∃ srcAs dstAs,
-    RepList addrListEnum (Bytes.RepAddressRef addrTy) h srcAs src ∧
-    RepList addrListEnum (Bytes.RepAddressRef addrTy) h dstAs dst ∧
-    srcAs.length = dstAs.length ∧
-    ∀ a : Bytes.Address, κ₂ (ixAddr (renameBytesAddr a srcAs dstAs)) = f (κ₁ (ixAddr a))
-
-theorem RenameMap.mono {κ₁ κ₂ : _root_.Address → KKey} [∀ a, Resolved (κ₂ a)] {f : KKey → KKey}
-    {h₁ h₂ : Heap F} {src dst : SourceValue F} (ext : Heap.Extends h₁ h₂)
-    (rm : RenameMap κ₁ κ₂ f h₁ src dst) : RenameMap κ₁ κ₂ f h₂ src dst := by
-  obtain ⟨srcAs, dstAs, hsrc, hdst, hlen, hmap⟩ := rm
-  exact ⟨srcAs, dstAs,
-    RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext hsrc,
-    RepLinkedList.mono (Bytes.repAddressRef_heapMono₂ addrTy) ext hdst,
-    hlen, hmap⟩
-
-theorem renameAll_instantiateLevelParams (ks : List LevelParam) (us : List KLevel)
-    (f : KKey → KKey) :
-    ∀ e : KExpr,
-      (renameAll f e).instantiateLevelParams ks us =
-        renameAll f (e.instantiateLevelParams ks us) := by
-  intro e
-  induction e <;> simp_all [renameAll, Expr.instantiateLevelParams]
-
-private theorem rename_addr_go {srcAs : List Bytes.Address} :
-    ∀ {dstAs : List Bytes.Address} {a : Bytes.Address}
-      {ap src dst r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-      srcAs.length = dstAs.length →
-      ObsFn W "KernelModeled::rename_addr" [ap, src, dst] h r h' cs →
-      Bytes.RepAddressRef addrTy h a ap →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h srcAs src →
-      RepList addrListEnum (Bytes.RepAddressRef addrTy) h dstAs dst →
-      Bytes.RepAddressRef addrTy h (renameBytesAddr a srcAs dstAs) r ∧ h' = h := by
-  induction srcAs with
-  | nil =>
-    intro dstAs a ap src dst r h h' cs hlen ev ha hsrc hdst
-    cases dstAs with
-    | nil =>
-      rcases Obs.«KernelModeled::rename_addr».obs ev with ⟨_, rfl, rfl, _⟩ |
-        ⟨_, _, _, _, _, _, ld, _, _, _, _⟩ | ⟨_, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩
-      · exact ⟨ha, rfl⟩
-      · obtain ⟨_, _, he, _, _⟩ := Lib.rep_cons_of_load hsrc ld; cases he
-      · obtain ⟨_, _, he, _, _⟩ := Lib.rep_cons_of_load hsrc ld; cases he
-    | cons _ _ => cases hlen
-  | cons s ss ih =>
-    intro dstAs a ap src dst r h h' cs hlen ev ha hsrc hdst
-    cases dstAs with
-    | nil => cases hlen
-    | cons t ts =>
-      have hlen' : ss.length = ts.length := Nat.succ.inj hlen
-      rcases Obs.«KernelModeled::rename_addr».obs ev with ⟨ld, _, _, _⟩ |
-        ⟨_, _, _, _, _, _, ld_s, ld_d, ev_eq, rfl, rfl, _⟩ |
-        ⟨_, _, _, _, _, _, _, _, ld_s, ld_d, ev_eq, hne, ev_rec, _⟩
-      · cases Lib.rep_nil_of_load hsrc ld
-      · obtain ⟨s', ss', hs_eq, hs_rep, _⟩ := Lib.rep_cons_of_load hsrc ld_s
-        obtain ⟨t', ts', ht_eq, ht_rep, _⟩ := Lib.rep_cons_of_load hdst ld_d
-        injection hs_eq with h1 h2; subst h1 h2
-        injection ht_eq with h1 h2; subst h1 h2
-        obtain ⟨heq_f, rfl⟩ := Lib.address_eq_spec ev_eq ha hs_rep
-        have has : a = s := by
-          by_cases h' : a = s
-          · exact h'
-          · rw [ite_eq_right h'] at heq_f; injection heq_f with hf; exact absurd hf one_ne_zero
-        simp only [renameBytesAddr, ite_eq_left has]
-        exact ⟨ht_rep, trivial⟩
-      · obtain ⟨s', ss', hs_eq, hs_rep, hss_rep⟩ := Lib.rep_cons_of_load hsrc ld_s
-        obtain ⟨t', ts', ht_eq, _, hts_rep⟩ := Lib.rep_cons_of_load hdst ld_d
-        injection hs_eq with h1 h2; subst h1 h2
-        injection ht_eq with h1 h2; subst h1 h2
-        obtain ⟨heq_f, rfl⟩ := Lib.address_eq_spec ev_eq ha hs_rep
-        have has : a ≠ s := by
-          intro h'; subst h'; simp at heq_f; exact hne heq_f
-        simp only [renameBytesAddr, ite_eq_right has]
-        exact ih hlen' ev_rec ha hss_rep hts_rep
-
-theorem rename_addr_spec {κ₁ κ₂ : _root_.Address → KKey} [∀ a, Resolved (κ₂ a)] {f : KKey → KKey}
-    {a : Bytes.Address} {ap src dst r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (ev : ObsFn W "KernelModeled::rename_addr" [ap, src, dst] h r h' cs)
-    (ha : Bytes.RepAddressRef addrTy h a ap)
-    (rm : RenameMap κ₁ κ₂ f h src dst) :
-    (∃ a', Bytes.RepAddressRef addrTy h a' r ∧ κ₂ (ixAddr a') = f (κ₁ (ixAddr a))) ∧ h' = h := by
-  obtain ⟨srcAs, dstAs, hsrc, hdst, hlen, hmap⟩ := rm
-  obtain ⟨hr, rfl⟩ := rename_addr_go hlen ev ha hsrc hdst
-  exact ⟨⟨renameBytesAddr a srcAs dstAs, hr, hmap a⟩, rfl⟩
-
-/-- Exact VM refinement of `KernelModeled::rename`: renames constants and structure keys by `f`. -/
-theorem rename_exact {κ₁ κ₂ : _root_.Address → KKey} [∀ a, Resolved (κ₂ a)] {f : KKey → KKey}
-    {Γ₁ Γ₂ : Nat → KExpr} :
-    ∀ {e src dst r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {k : Nat} {E : KExpr},
-      ObsFn W "KernelModeled::rename" [e, src, dst] h r h' cs →
-      TmExact κ₁ 0 Γ₁ h k E e →
-      RenameMap κ₁ κ₂ f h src dst →
-      TmExact κ₂ 0 Γ₂ h' k (renameAll f E) r := by
-  have hmain : ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
-      (h' : Heap F) (cs : List (Call F)),
-      ObsFn W fname args h r h' cs → fname = "KernelModeled::rename" →
-      ∀ (e src dst : SourceValue F) (k : Nat) (E : KExpr),
-        args = [e, src, dst] →
-        TmExact κ₁ 0 Γ₁ h k E e → RenameMap κ₁ κ₂ f h src dst →
-        TmExact κ₂ 0 Γ₂ h' k (renameAll f E) r :=
-    ObsFn.strong_induction (world := W)
-      (fun fname args h r h' cs => fname = "KernelModeled::rename" →
-        ∀ (e src dst : SourceValue F) (k : Nat) (E : KExpr),
-          args = [e, src, dst] →
-          TmExact κ₁ 0 Γ₁ h k E e → RenameMap κ₁ κ₂ f h src dst →
-          TmExact κ₂ 0 Γ₂ h' k (renameAll f E) r)
-      (fun fname args h r h' cs ev ih hfn e src dst k E hargs hE rm => by
-        subst hfn hargs
-        match Obs.«KernelModeled::rename».obs ev with
-        | .Const (ld12 := ld) (he34 := hr) (hm33 := hm) (ev51 := e1) .. =>
-          subst hr hm
-          obtain ⟨a, ls, rfl, ra, rls⟩ := hE.const_of_load ld
-          obtain ⟨⟨a', ra', hka⟩, rfl⟩ := rename_addr_spec e1 ra rm
-          simp only [renameAll, ← hka]
-          exact .const (by simp) (Bytes.repAddressRef_heapMono₂ addrTy (Heap.Extends.snoc _ _) ra')
-            (rls.mono (Heap.Extends.snoc _ _))
-        | .App (ld12 := ld) (he105 := hr) (hm104 := hm) (ev122 := e1) (ev158 := e2)
-            (hc183 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨Ef, Ea, rfl, hf, ha⟩ := hE.app_of_load ld
-          have sf := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k Ef rfl hf rm
-          have sa := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst k Ea rfl
-            (ha.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          exact tmExact_store_app (sf.mono e2.heap_extends) sa
-        | .Lam (ld12 := ld) (he210 := hr) (hm209 := hm) (ev228 := e1) (ev264 := e2)
-            (hc296 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨T, B, ℓ, rfl, ht, hb, hl⟩ := hE.lam_of_load ld
-          have st := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k T rfl ht rm
-          have sb := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst (k + 1) B rfl
-            (hb.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          exact tmExact_store_lam (st.mono e2.heap_extends) sb
-            (hl.mono (e1.heap_extends.trans e2.heap_extends))
-        | .Forall (ld12 := ld) (he323 := hr) (hm322 := hm) (ev341 := e1) (ev377 := e2)
-            (hc409 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨T, B, ℓ, rfl, ht, hb, hl⟩ := hE.forallE_of_load ld
-          have st := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k T rfl ht rm
-          have sb := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst (k + 1) B rfl
-            (hb.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          exact tmExact_store_forallE (st.mono e2.heap_extends) sb
-            (hl.mono (e1.heap_extends.trans e2.heap_extends))
-        | .Let (ld12 := ld) (he436 := hr) (hm435 := hm) (ev454 := e1) (ev490 := e2)
-            (ev526 := e3) (hc551 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨T, V, B, rfl, ht, hv, hb⟩ := hE.letE_of_load ld
-          rw [renameAll_instShift]
-          have st := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k T rfl ht rm
-          have sv := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst k V rfl
-            (hv.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          have sb := ih _ _ _ _ _ _ tele_lt_calls e3 rfl _ src dst (k + 1) B rfl
-            (hb.mono (e1.heap_extends.trans e2.heap_extends))
-            (rm.mono (e1.heap_extends.trans e2.heap_extends))
-          exact tmExact_store_letE ((st.mono e2.heap_extends).mono e3.heap_extends)
-            (sv.mono e3.heap_extends) sb
-        | .Proj (ld12 := ld) (he578 := hr) (hm577 := hm) (ev596 := e1) (ev639 := e2)
-            (hc664 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hE.proj_of_load ld
-          obtain ⟨⟨a', ra', hka⟩, rfl⟩ := rename_addr_spec e1 ra rm
-          have ses := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst k Es rfl hes rm
-          simp only [renameAll, ← hka]
-          exact tmExact_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e2.heap_extends ra') ses
-        | .other (ld12 := ld) (hne84 := n1) (hne184 := n2) (hne297 := n3) (hne410 := n4)
-            (hne552 := n5) (hne665 := n6) (he670 := hr) (he671 := hh) .. =>
-          subst hr hh
-          cases hE with
-          | bvarLocal cell hs hi => exact .bvarLocal cell hs hi
-          | bvarFree _ _ _ hd => exact nomatch hd
-          | sort cell rl => exact .sort cell rl
-          | const cell _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n1 _ rfl)
-          | app cell _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n2 _ rfl)
-          | lam cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n3 _ rfl)
-          | forallE cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n4 _ rfl)
-          | letE cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n5 _ rfl)
-          | litNat cell rl hc => exact .litNat cell rl hc
-          | litStr cell rb hs => exact .litStr cell rb hs
-          | proj cell _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n6 _ rfl))
-  intro e src dst r h h' cs k E ev hE rm
-  exact hmain _ _ _ _ _ _ ev rfl e src dst k E rfl hE rm
-
-/-- `Tm` counterpart of `rename_exact` (used on `cty_l` after `expr_inst_levels`). -/
-theorem rename_tm {κ₁ κ₂ : _root_.Address → KKey} [∀ a, Resolved (κ₂ a)] {f : KKey → KKey}
-    {Γ₁ Γ₂ : Nat → KExpr} :
-    ∀ {e src dst r : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {k : Nat} {E : KExpr},
-      ObsFn W "KernelModeled::rename" [e, src, dst] h r h' cs →
-      Tm κ₁ 0 Γ₁ h k E e →
-      RenameMap κ₁ κ₂ f h src dst →
-      Tm κ₂ 0 Γ₂ h' k (renameAll f E) r := by
-  have hmain : ∀ (fname : String) (args : List (SourceValue F)) (h : Heap F) (r : SourceValue F)
-      (h' : Heap F) (cs : List (Call F)),
-      ObsFn W fname args h r h' cs → fname = "KernelModeled::rename" →
-      ∀ (e src dst : SourceValue F) (k : Nat) (E : KExpr),
-        args = [e, src, dst] →
-        Tm κ₁ 0 Γ₁ h k E e → RenameMap κ₁ κ₂ f h src dst →
-        Tm κ₂ 0 Γ₂ h' k (renameAll f E) r :=
-    ObsFn.strong_induction (world := W)
-      (fun fname args h r h' cs => fname = "KernelModeled::rename" →
-        ∀ (e src dst : SourceValue F) (k : Nat) (E : KExpr),
-          args = [e, src, dst] →
-          Tm κ₁ 0 Γ₁ h k E e → RenameMap κ₁ κ₂ f h src dst →
-          Tm κ₂ 0 Γ₂ h' k (renameAll f E) r)
-      (fun fname args h r h' cs ev ih hfn e src dst k E hargs hE rm => by
-        subst hfn hargs
-        match Obs.«KernelModeled::rename».obs ev with
-        | .Const (ld12 := ld) (he34 := hr) (hm33 := hm) (ev51 := e1) .. =>
-          subst hr hm
-          obtain ⟨a, us, rfl, ra, ls, rls, hus⟩ := hE.const_of_load ld
-          obtain ⟨⟨a', ra', hka⟩, rfl⟩ := rename_addr_spec e1 ra rm
-          simp only [renameAll, ← hka]
-          exact .const (by simp) (Bytes.repAddressRef_heapMono₂ addrTy (Heap.Extends.snoc _ _) ra')
-            (rls.mono (Heap.Extends.snoc _ _)) hus
-        | .App (ld12 := ld) (he105 := hr) (hm104 := hm) (ev122 := e1) (ev158 := e2)
-            (hc183 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨Ef, Ea, rfl, hf, ha⟩ := hE.app_of_load ld
-          have sf := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k Ef rfl hf rm
-          have sa := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst k Ea rfl
-            (ha.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          exact Tm.store_app (sf.mono e2.heap_extends) sa
-        | .Lam (ld12 := ld) (he210 := hr) (hm209 := hm) (ev228 := e1) (ev264 := e2)
-            (hc296 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨T, B, ℓ, rfl, ht, hb, hl⟩ := hE.lam_of_load ld
-          have st := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k T rfl ht rm
-          have sb := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst (k + 1) B rfl
-            (hb.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          exact SubstAux.tm_store_lam (st.mono e2.heap_extends) sb
-            (hl.mono (e1.heap_extends.trans e2.heap_extends))
-        | .Forall (ld12 := ld) (he323 := hr) (hm322 := hm) (ev341 := e1) (ev377 := e2)
-            (hc409 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨T, B, ℓ, rfl, ht, hb, hl⟩ := hE.forallE_of_load ld
-          have st := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k T rfl ht rm
-          have sb := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst (k + 1) B rfl
-            (hb.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          exact SubstAux.tm_store_forallE (st.mono e2.heap_extends) sb
-            (hl.mono (e1.heap_extends.trans e2.heap_extends))
-        | .Let (ld12 := ld) (he436 := hr) (hm435 := hm) (ev454 := e1) (ev490 := e2)
-            (ev526 := e3) (hc551 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨T, V, B, rfl, ht, hv, hb⟩ := hE.letE_of_load ld
-          rw [renameAll_instShift]
-          have st := ih _ _ _ _ _ _ tele_lt_calls e1 rfl _ src dst k T rfl ht rm
-          have sv := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst k V rfl
-            (hv.mono e1.heap_extends) (rm.mono e1.heap_extends)
-          have sb := ih _ _ _ _ _ _ tele_lt_calls e3 rfl _ src dst (k + 1) B rfl
-            (hb.mono (e1.heap_extends.trans e2.heap_extends))
-            (rm.mono (e1.heap_extends.trans e2.heap_extends))
-          exact SubstAux.tm_store_letE ((st.mono e2.heap_extends).mono e3.heap_extends)
-            (sv.mono e3.heap_extends) sb
-        | .Proj (ld12 := ld) (he578 := hr) (hm577 := hm) (ev596 := e1) (ev639 := e2)
-            (hc664 := hc) .. =>
-          subst hc hr hm
-          obtain ⟨a, i, Es, rfl, rfl, ra, hes⟩ := hE.proj_of_load ld
-          obtain ⟨⟨a', ra', hka⟩, rfl⟩ := rename_addr_spec e1 ra rm
-          have ses := ih _ _ _ _ _ _ tele_lt_calls e2 rfl _ src dst k Es rfl hes rm
-          simp only [renameAll, ← hka]
-          exact SubstAux.tm_store_proj (Bytes.repAddressRef_heapMono₂ addrTy e2.heap_extends ra') ses
-        | .other (ld12 := ld) (hne84 := n1) (hne184 := n2) (hne297 := n3) (hne410 := n4)
-            (hne552 := n5) (hne665 := n6) (he670 := hr) (he671 := hh) .. =>
-          subst hr hh
-          cases hE with
-          | bvarLocal cell hs hi => exact .bvarLocal cell hs hi
-          | bvarFree _ _ _ hd => exact nomatch hd
-          | sort cell rl hu => exact .sort cell rl hu
-          | const cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n1 _ rfl)
-          | app cell _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n2 _ rfl)
-          | lam cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n3 _ rfl)
-          | forallE cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n4 _ rfl)
-          | letE cell _ _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n5 _ rfl)
-          | litNat cell rl hc => exact .litNat cell rl hc
-          | litStr cell rb hs => exact .litStr cell rb hs
-          | proj cell _ _ =>
-            rw [loadValue_enum_cell cell] at ld
-            injection ld with ld; exact absurd ld.symm (n6 _ rfl))
-  intro e src dst r h h' cs k E ev hE rm
-  exact hmain _ _ _ _ _ _ ev rfl e src dst k E rfl hE rm
-
-theorem rename_list_exact {κ₁ κ₂ : _root_.Address → KKey} [∀ a, Resolved (κ₂ a)] {f : KKey → KKey}
-    {Γ₁ Γ₂ : Nat → KExpr} {k : Nat} {Es : List KExpr} :
-    ∀ {es src dst r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-      ObsFn W "KernelModeled::rename_list" [es, src, dst] h r h' cs →
-      RepList kexprListEnum (fun h E p => TmExact κ₁ 0 Γ₁ h k E p) h Es es →
-      RenameMap κ₁ κ₂ f h src dst →
-      RepList kexprListEnum (fun h E p => TmExact κ₂ 0 Γ₂ h k E p) h' (Es.map (renameAll f)) r := by
-  induction Es with
-  | nil =>
-    intro es src dst r h h' cs ev hes _
-    rcases Obs.«KernelModeled::rename_list».obs ev with ⟨_, rfl, rfl, _⟩ |
-      ⟨_, _, _, _, _, _, _, _, ld, _, _, _, _, _⟩
-    · exact .nil (by simp)
-    · obtain ⟨_, _, he, _, _⟩ := Lib.rep_cons_of_load hes ld; cases he
-  | cons E Es ih =>
-    intro es src dst r h h' cs ev hes rm
-    rcases Obs.«KernelModeled::rename_list».obs ev with ⟨ld, _, _, _⟩ |
-      ⟨_, _, _, _, _, _, _, _, ld, rfl, rfl, ev1, ev2, _⟩
-    · cases Lib.rep_nil_of_load hes ld
-    · obtain ⟨E', Es', he, hE, hEs⟩ := Lib.rep_cons_of_load hes ld
-      injection he with h1 h2; subst h1 h2
-      have sE := rename_exact (Γ₂ := Γ₂) ev1 hE rm
-      have sEs := ih ev2 (RepLinkedList.mono (fun _ _ _ _ ext x => x.mono ext) ev1.heap_extends hEs)
-        (rm.mono ev1.heap_extends)
-      exact Lib.rep_store_cons (fun _ _ _ _ ext x => x.mono ext) (sE.mono ev2.heap_extends) sEs
-
-
 /-! ## Telescope algebra, `LamTeleWalkJ`, and `posOf` lifting -/
 
 theorem TmExact.of_depth_zero {κ : _root_.Address → KKey} {Γ Γ' : Nat → KExpr} {h : Heap F}
@@ -3496,273 +3158,73 @@ theorem bvars_desc_exact {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → 
         .fvar (d - ZMod.val top + m) (Γ (d - ZMod.val top + m))) r :=
   bvars_desc_go (ZMod.val cnt) rfl hle_top htop_d hd_lt ev
 
-theorem lift_list_exact {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr} {Es : List KExpr} :
-    ∀ {es_ptr r : SourceValue F} {shift : F} {h h' : Heap F} {cs : List (Call F)},
-      IxVM.Consistency.Bounded cs →
-      ZMod.val shift < 4611686018427387904 →
-      ObsFn W "KernelModeled::lift_list" [es_ptr, .field shift] h r h' cs →
-      RepList kexprListEnum (fun h E p => TmExact κ d Γ h 0 E p) h Es es_ptr →
-      RepList kexprListEnum (fun h E p => TmExact κ (d + ZMod.val shift) Γ h 0 E p) h' Es r := by
-  induction Es with
-  | nil =>
-    intro es_ptr r shift h h' cs _ _ ev hes
-    match Obs.«KernelModeled::lift_list».obs ev with
-    | .Nil (he24 := hr) (hm23 := hh) .. => subst hr hh; exact .nil (by simp)
-    | .Cons (ld12 := ld) .. => obtain ⟨_, _, he, _, _⟩ := Lib.rep_cons_of_load hes ld; cases he
-  | cons E Es ih =>
-    intro es_ptr r shift h h' cs bd hs ev hes
-    match Obs.«KernelModeled::lift_list».obs ev with
-    | .Nil (ld12 := ld) .. => cases Lib.rep_nil_of_load hes ld
-    | .Cons (ld12 := ld) (he50 := hr) (hm49 := hh) (ev67 := ev_lift) (ev102 := ev_rec)
-        (hc119 := hc) .. =>
-      subst hc hr hh
-      obtain ⟨E', Es', he, hE, hEs⟩ := Lib.rep_cons_of_load hes ld
-      injection he with h1 h2; subst h1 h2
-      have hE' := expr_lift_open_exact (bounded_sub tele_sub_calls bd) hs ev_lift hE
-      have hEs' := ih (bounded_sub (fun _ hx => by simp [hx]) bd) hs ev_rec
-        (RepLinkedList.mono (fun _ _ _ _ e x => x.mono e) ev_lift.heap_extends hEs)
-      exact Lib.rep_store_cons (fun _ _ _ _ e x => x.mono e) (hE'.mono ev_rec.heap_extends) hEs'
-
-theorem inst_params_tm {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr} {Ps : List KExpr} :
-    ∀ {E : KExpr} {e ps_ptr r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-      IxVM.Consistency.Bounded cs →
-      ObsFn W "KernelModeled::inst_params" [e, ps_ptr] h r h' cs →
-      Tm κ d Γ h 0 E e →
-      RepList kexprListEnum (fun h P p => Tm κ d Γ h 0 P p) h Ps ps_ptr →
-      ∃ doms rem, Expr.instPisAt Ps E = some (doms, rem) ∧ Tm κ d Γ h' 0 rem r := by
-  induction Ps with
-  | nil =>
-    intro E e ps_ptr r h h' cs _ ev hE hps
-    match Obs.«KernelModeled::inst_params».obs ev with
-    | .Nil (he21 := hr) (he22 := hh) .. => subst hr hh; exact ⟨[], E, rfl, hE⟩
-    | .Cons (ld12 := ld) .. => obtain ⟨_, _, he, _, _⟩ := Lib.rep_cons_of_load hps ld; cases he
-  | cons P Ps ih =>
-    intro E e ps_ptr r h h' cs bd ev hE hps
-    match Obs.«KernelModeled::inst_params».obs ev with
-    | .Nil (ld12 := ld) .. => cases Lib.rep_nil_of_load hps ld
-    | .Cons (ld12 := ld) (ld52 := ld_fa) (ev96 := ev_inst) (ev82 := ev_rec) (hc127 := hc) .. =>
-      subst hc
-      obtain ⟨P', Ps', he, hP, hPs⟩ := Lib.rep_cons_of_load hps ld
-      injection he with h1 h2; subst h1 h2
-      obtain ⟨T, B, _, rfl, _, hb, _⟩ := hE.forallE_of_load ld_fa
-      have hinst := SubstAux.gall κ .expr_inst1 _ _ _ _ _ ev_inst _ _ _ rfl
-        (bounded_sub tele_sub_calls bd) d Γ B P
-        (by simpa [ZMod.val_zero] using hb) hP
-      simp only [ZMod.val_zero] at hinst
-      obtain ⟨ds, rem, hds, hrem⟩ := ih (bounded_sub (fun _ hx => by simp [hx]) bd)
-        ev_rec hinst (RepLinkedList.mono tmE_heapMono₂ ev_inst.heap_extends hPs)
-      exact ⟨T :: ds, rem, by simp [Expr.instPisAt, hds], hrem⟩
-
-theorem inst_params_typed_spec (hCore : IxVM.Consistency.Core baseSeams) {c : Ctx}
-    (hsc_env : Ix.Kernel.StoreClosed c.env)
-    {Γ₁ Γ₂ : Nat → KExpr} {d₁ d₂ depth : Nat} (hle : d₁ ≤ depth) {Ps₁ : List KExpr} :
-    ∀ {Ps₂ : List KExpr} {E₁ E₂ : KExpr} {rc e ps_ptr ctx r : SourceValue F}
-      {h h' : Heap F} {cs : List (Call F)},
-      RCRep c.t c.lim h rc →
-      TypesRep c.κ Γ₁ h d₁ ctx →
-      GhostScoped Γ₁ d₁ →
-      EnvFacts c → LoadFacts c → Good c cs →
-      ObsFn W "KernelModeled::inst_params_typed" [rc, e, ps_ptr, ctx] h r h' cs →
-      Tm c.κ d₁ Γ₁ h 0 E₁ e →
-      Tm c.κ d₂ Γ₂ h 0 E₂ e →
-      RepList kexprListEnum (fun h P p => Tm c.κ d₁ Γ₁ h 0 P p) h Ps₁ ps_ptr →
-      RepList kexprListEnum (fun h P p => Tm c.κ d₂ Γ₂ h 0 P p) h Ps₂ ps_ptr →
-      ∃ doms₁ rem₁ doms₂ rem₂,
-        Expr.instPisAt Ps₁ E₁ = some (doms₁, rem₁) ∧
-        Expr.instPisAt Ps₂ E₂ = some (doms₂, rem₂) ∧
-        Tm c.κ d₁ Γ₁ h' 0 rem₁ r ∧
-        Tm c.κ d₂ Γ₂ h' 0 rem₂ r ∧
-        RawTypedList c.env depth Ps₁ doms₁ := by
-  induction Ps₁ with
-  | nil =>
-    intro Ps₂ E₁ E₂ rc e ps_ptr ctx r h h' cs _ _ _ _ _ _ ev hE₁ hE₂ hps₁ hps₂
-    match Obs.«KernelModeled::inst_params_typed».obs ev with
-    | .Nil (ld12 := ld) (he21 := hr) (he22 := hh) .. =>
-      subst hr hh
-      obtain rfl := Lib.rep_nil_of_load hps₂ ld
-      exact ⟨[], E₁, [], E₂, rfl, rfl, hE₁, hE₂, trivial⟩
-    | .Cons (ld12 := ld) .. => obtain ⟨_, _, he, _, _⟩ := Lib.rep_cons_of_load hps₁ ld; cases he
-  | cons P₁ Ps₁ ih =>
-    intro Ps₂ E₁ E₂ rc e ps_ptr ctx r h h' cs hrc hty hsc hef hlf hgood ev hE₁ hE₂ hps₁ hps₂
-    match Obs.«KernelModeled::inst_params_typed».obs ev with
-    | .Nil (ld12 := ld) .. => cases Lib.rep_nil_of_load hps₁ ld
-    | .Cons (ld12 := ld) (ld52 := ld_fa) (ev89 := ev_inf) (ev138 := ev_de)
-        (heq177 := hv1) (ev206 := ev_inst) (ev183 := ev_rec) (hc244 := hc) .. =>
-      subst hc hv1
-      obtain ⟨P₁', Ps₁', he₁, hP₁, hPs₁⟩ := Lib.rep_cons_of_load hps₁ ld
-      obtain ⟨P₂, Ps₂', he₂, hP₂, hPs₂⟩ := Lib.rep_cons_of_load hps₂ ld
-      injection he₁ with h1 h2; subst h1 h2
-      subst he₂
-      obtain ⟨T₁, B₁, _, rfl, hT₁, hb₁, _⟩ := hE₁.forallE_of_load ld_fa
-      obtain ⟨T₂, B₂, _, rfl, _, hb₂, _⟩ := hE₂.forallE_of_load ld_fa
-      obtain ⟨tt, htt, hinf⟩ := core_infer hCore hrc hty hsc hef hlf
-        (hgood.sub tele_sub_calls) ev_inf hP₁
-      have e_inf := ev_inf.heap_extends
-      have hde := core_defeq hCore (hrc.mono e_inf) (hty.mono e_inf) hsc hef hlf
-        (hgood.sub fun _ hx => by simp [hx]) ev_de htt (hT₁.mono e_inf)
-      have hinf_d := infer_lift_to hsc_env hle hsc hP₁ htt hinf
-      have hde_d := defEq_lift_to hsc_env hle hsc htt (hT₁.mono e_inf) hde
-      have e_de := e_inf.trans ev_de.heap_extends
-      have hinst₁ := SubstAux.gall c.κ .expr_inst1 _ _ _ _ _ ev_inst _ _ _ rfl
-        (bounded_sub (fun _ hx => by simp [hx]) hgood.2) d₁ Γ₁ B₁ P₁
-        (by simpa [ZMod.val_zero] using hb₁.mono e_de) (hP₁.mono e_de)
-      have hinst₂ := SubstAux.gall c.κ .expr_inst1 _ _ _ _ _ ev_inst _ _ _ rfl
-        (bounded_sub (fun _ hx => by simp [hx]) hgood.2) d₂ Γ₂ B₂ P₂
-        (by simpa [ZMod.val_zero] using hb₂.mono e_de) (hP₂.mono e_de)
-      simp only [ZMod.val_zero] at hinst₁ hinst₂
-      have e_all := e_de.trans ev_inst.heap_extends
-      obtain ⟨ds₁, rem₁, ds₂, rem₂, hds₁, hds₂, hrem₁, hrem₂, htyped⟩ :=
-        ih (hrc.mono e_all) (hty.mono e_all) hsc hef hlf
-          (hgood.sub fun _ hx => by simp [hx]) ev_rec hinst₁ hinst₂
-          (RepLinkedList.mono tmE_heapMono₂ e_all hPs₁)
-          (RepLinkedList.mono tmE_heapMono₂ e_all hPs₂)
-      exact ⟨T₁ :: ds₁, rem₁, T₂ :: ds₂, rem₂,
-        by simp [Expr.instPisAt, hds₁], by simp [Expr.instPisAt, hds₂],
-        hrem₁, hrem₂, ⟨⟨tt, hinf_d, hde_d⟩, htyped⟩⟩
-
-theorem defeq_tele_spec (hCore : IxVM.Consistency.Core baseSeams) {c : Ctx}
-    (hsc_env : Ix.Kernel.StoreClosed c.env) (m : Nat) :
-    ∀ {Γ : Nat → KExpr} {d depth : Nat} {Ea Eb : KExpr}
-      {rc a b ctx r : SourceValue F} {n : F} {h h' : Heap F} {cs : List (Call F)},
-      ZMod.val n = m →
-      d + m ≤ depth →
-      RCRep c.t c.lim h rc →
-      TypesRep c.κ Γ h d ctx →
-      GhostScoped Γ d →
-      EnvFacts c → LoadFacts c → Good c cs →
-      ObsFn W "KernelModeled::defeq_tele" [rc, a, b, .field n, ctx] h r h' cs →
-      TmExact c.κ d Γ h 0 Ea a →
-      Tm c.κ d Γ h 0 Eb b →
-      ∃ fvs remA domsB remB,
-        Ix.Kernel.openPisAtFvars m Ea d = some (fvs, remA) ∧
-        Expr.instPisAt fvs Eb = some (domsB, remB) ∧
-        RawDefEqList c.env depth (fvs.map Expr.fvarTypeD) domsB := by
-  induction m with
+private theorem bvars_desc_go_wide (rem : Nat) :
+    ∀ {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
+      {top cnt : F} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+      ZMod.val cnt = rem →
+      rem ≤ ZMod.val top →
+      ZMod.val top ≤ d →
+      d < 4611686018427387904 →
+      ObsFn W "KernelModeled::bvars_desc" [.field top, .field cnt] h r h' cs →
+      RepList kexprListEnum (fun h E p => TmExact κ d Γ h 0 E p) h'
+        ((List.range rem).map fun m => .fvar (d - ZMod.val top + m) (Γ (d - ZMod.val top + m))) r := by
+  induction rem with
   | zero =>
-    intro Γ d depth Ea Eb rc a b ctx r n h h' cs hm _ _ _ _ _ _ _ ev _ _
-    match Obs.«KernelModeled::defeq_tele».obs ev with
-    | .n0 .. => exact ⟨[], Ea, [], Eb, rfl, rfl, trivial⟩
-    | .other (hne20 := hne) .. =>
-      have := Lib.val_sub_one (fun (e : n = 0) => hne (by rw [e])); omega
-  | succ m ih =>
-    intro Γ d depth Ea Eb rc a b ctx r n h h' cs hm hle hrc hty hsc hef hlf hgood ev hEa hEb
-    match Obs.«KernelModeled::defeq_tele».obs ev with
-    | .n0 (hv14 := hv) .. => injection hv with hn; subst hn; simp at hm
-    | .other (x_da := xda) (x_ba := xba) (x_db := xdb) (x_bb := xbb) (m108 := m108)
-        (hne20 := hne) (ld35 := ld_a) (ld70 := ld_b) (ev118 := ev_de) (heq157 := hv1)
-        (op203 := op_sub) (hm214 := hm206) (ev163 := ev_rec) (hc234 := hc) .. =>
-      subst hc hv1 hm206
-      obtain rfl := Lib.sub_one_inv op_sub
-      have hpred := Lib.val_sub_one (fun (e : n = 0) => hne (by rw [e]))
-      obtain ⟨Ta, Ba, _, rfl, hTa, hBa, _⟩ := hEa.forallE_of_load ld_a
-      obtain ⟨Tb, Bb, _, rfl, hTb, hBb, _⟩ := hEb.forallE_of_load ld_b
-      have hde := core_defeq hCore hrc hty hsc hef hlf
-        (hgood.sub tele_sub_calls) ev_de hTa.toTm hTb
-      have hde_d := defEq_lift_to (depth := depth) hsc_env (by omega) hsc hTa.toTm hTb hde
-      have e_de := ev_de.heap_extends
-      have ext_cons := Heap.Extends.snoc m108 (.construct kexprListEnum "Cons" [xda, ctx])
-      have e_all := e_de.trans ext_cons
-      let Γ₁ := Ghost.extend Γ d Ta
-      have hBa_open : TmExact c.κ (d + 1) Γ₁
-          (m108 ++ [.construct kexprListEnum "Cons" [xda, ctx]]) 0
-          (Ba.instantiate1 (.fvar d Ta)) xba :=
-        (hBa.mono e_all).open_body (Ghost.extend_at Γ d Ta) (Ghost.extend_below Γ d Ta)
-      have hBb_open : Tm c.κ (d + 1) Γ₁
-          (m108 ++ [.construct kexprListEnum "Cons" [xda, ctx]]) 0
-          (Bb.instantiate1 (.fvar d Ta)) xbb :=
-        (hBb.mono e_all).open_body (Ghost.extend_at Γ d Ta) (Ghost.extend_below Γ d Ta)
-      have hty₁ := typesRep_snoc_extend (hty.mono e_de) (hTa.toTm.mono e_de)
-      have hsc₁ := hsc.extend (Tm.wscopedB hsc hTa.toTm)
-      obtain ⟨fvs, remA, domsB, remB, hop, hinst, hlist⟩ :=
-        ih (Γ := Γ₁) (d := d + 1) (depth := depth) (n := n - 1) (by omega) (by omega)
-          (hrc.mono e_all) hty₁ hsc₁ hef hlf (hgood.sub fun _ hx => by simp [hx])
-          ev_rec hBa_open hBb_open
-      exact ⟨.fvar d Ta :: fvs, remA, Tb :: domsB, remB,
-        by simp [Ix.Kernel.openPisAtFvars, hop],
-        by simp [Expr.instPisAt, hinst],
-        ⟨hde_d, hlist⟩⟩
+    intro κ d Γ top cnt r h h' cs hrem _ _ _ ev
+    match Obs.«KernelModeled::bvars_desc».obs ev with
+    | .n0 (he19 := hr) (hm18 := hh) .. =>
+      subst hr hh; exact .nil (by simp)
+    | .other (hne24 := hne) .. =>
+      have := Lib.val_sub_one (fun (e : cnt = 0) => hne (by rw [e])); omega
+  | succ rem ih =>
+    intro κ d Γ top cnt r h h' cs hrem hle_top htop_d hd_lt ev
+    have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
+    match Obs.«KernelModeled::bvars_desc».obs ev with
+    | .n0 (hv14 := hv) .. => injection hv with h0; subst h0; simp at hrem
+    | .other (m39 := m39) (hne24 := hne)
+        (he32 := hr) (hm31 := hh) (hm47 := hm39) (op65 := op_t1) (op94 := op_t2)
+        (op109 := op_c1) (ev78 := ev_rec) .. =>
+      subst hr hh hm39
+      obtain rfl := Lib.sub_one_inv op_t1
+      obtain rfl := Lib.sub_one_inv op_t2
+      obtain rfl := Lib.sub_one_inv op_c1
+      have hcnt1 := Lib.val_sub_one (fun (e : cnt = 0) => hne (by rw [e]))
+      have htop_ne : top ≠ 0 := by intro e; subst e; simp at hle_top
+      have htop1 := Lib.val_sub_one htop_ne
+      have hhead0 : TmExact κ d Γ (h ++ [.construct kexprEnum "BVar" [.field (top - 1)]]) 0
+          (.fvar (fvIdx d 0 (ZMod.val (top - 1))) (Γ (fvIdx d 0 (ZMod.val (top - 1)))))
+          (.ptr (.enum kexprEnum) h.length) :=
+        .bvarFree (by simp) (by omega) (by omega) (by omega)
+      have hfv_eq : fvIdx d 0 (ZMod.val (top - 1)) = d - ZMod.val top := by
+        unfold fvIdx; omega
+      have hhead : TmExact κ d Γ (h ++ [.construct kexprEnum "BVar" [.field (top - 1)]]) 0
+          (.fvar (d - ZMod.val top) (Γ (d - ZMod.val top)))
+          (.ptr (.enum kexprEnum) h.length) := by
+        rwa [hfv_eq] at hhead0
+      have htail := ih (κ := κ) (Γ := Γ) (top := top - 1) (cnt := cnt - 1)
+        (by omega) (by omega) (by omega) hd_lt ev_rec
+      rw [List.range_succ_eq_map, List.map_cons, List.map_map, Nat.add_zero]
+      have htail_eq :
+          ((List.range rem).map
+            ((fun m => Expr.fvar (d - ZMod.val top + m) (Γ (d - ZMod.val top + m))) ∘ (· + 1))) =
+          (List.range rem).map
+            (fun m => .fvar (d - ZMod.val (top - 1) + m) (Γ (d - ZMod.val (top - 1) + m))) := by
+        apply List.map_congr_left
+        intro m _; simp only [Function.comp_apply]
+        have heq_idx : d - ZMod.val top + (m + 1) = d - ZMod.val (top - 1) + m := by omega
+        rw [heq_idx]
+      rw [htail_eq]
+      exact Lib.rep_store_cons (fun _ _ _ _ e x => x.mono e) (hhead.mono ev_rec.heap_extends) htail
 
-theorem defeq_lam_tele_spec (hCore : IxVM.Consistency.Core baseSeams) {c : Ctx}
-    (hsc_env : Ix.Kernel.StoreClosed c.env) (m : Nat) :
-    ∀ {Γ : Nat → KExpr} {d depth : Nat} {El Ep : KExpr}
-      {rc l p ctx r : SourceValue F} {n : F} {h h' : Heap F} {cs : List (Call F)},
-      ZMod.val n = m →
-      d + m ≤ depth →
-      RCRep c.t c.lim h rc →
-      TypesRep c.κ Γ h d ctx →
-      GhostScoped Γ d →
-      EnvFacts c → LoadFacts c → Good c cs →
-      ObsFn W "KernelModeled::defeq_lam_tele" [rc, l, p, .field n, ctx] h r h' cs →
-      Tm c.κ d Γ h 0 El l →
-      Tm c.κ d Γ h 0 Ep p →
-      ∃ r_l r_ctx Γ' pfvs remP ldoms remL,
-        r = .tuple [r_l, r_ctx] ∧
-        Ix.Kernel.openPisAtFvars m Ep d = some (pfvs, remP) ∧
-        Expr.instLamsAt pfvs El = some (ldoms, remL) ∧
-        (∀ j < d, Γ' j = Γ j) ∧
-        (∀ k (hk : k < pfvs.length), Γ' (d + k) = pfvs[k].fvarTypeD) ∧
-        Tm c.κ (d + m) Γ' h' 0 remL r_l ∧
-        TypesRep c.κ Γ' h' (d + m) r_ctx ∧
-        GhostScoped Γ' (d + m) ∧
-        RawDefEqList c.env depth ldoms (pfvs.map Expr.fvarTypeD) := by
-  induction m with
-  | zero =>
-    intro Γ d depth El Ep rc l p ctx r n h h' cs hm _ _ hty hsc _ _ _ ev hEl _
-    match Obs.«KernelModeled::defeq_lam_tele».obs ev with
-    | .n0 (he19 := hr) (he34 := hh) .. =>
-      subst hr hh
-      exact ⟨l, ctx, Γ, [], Ep, [], El, rfl, rfl, rfl, fun _ _ => rfl,
-        fun _ hk => absurd hk (Nat.not_lt_zero _), by simpa using hEl, by simpa using hty,
-        by simpa using hsc, trivial⟩
-    | .other (hne36 := hne) .. =>
-      have := Lib.val_sub_one (fun (e : n = 0) => hne (by rw [e])); omega
-  | succ m ih =>
-    intro Γ d depth El Ep rc l p ctx r n h h' cs hm hle hrc hty hsc hef hlf hgood ev hEl hEp
-    match Obs.«KernelModeled::defeq_lam_tele».obs ev with
-    | .n0 (hv14 := hv) .. => injection hv with hn; subst hn; simp at hm
-    | .other (x_dl := xdl) (x_bl := xbl) (x_dp := xdp) (x_bp := xbp) (m124 := m124)
-        (hne36 := hne) (ld51 := ld_l) (ld86 := ld_p) (ev134 := ev_de) (heq173 := hv1)
-        (op219 := op_sub) (hm230 := hm222) (ev179 := ev_rec) (hc250 := hc) .. =>
-      subst hc hv1 hm222
-      obtain rfl := Lib.sub_one_inv op_sub
-      have hpred := Lib.val_sub_one (fun (e : n = 0) => hne (by rw [e]))
-      obtain ⟨Tl, Bl, _, rfl, hTl, hBl, _⟩ := hEl.lam_of_load ld_l
-      obtain ⟨Tp, Bp, _, rfl, hTp, hBp, _⟩ := hEp.forallE_of_load ld_p
-      have hde := core_defeq hCore hrc hty hsc hef hlf
-        (hgood.sub tele_sub_calls) ev_de hTl hTp
-      have hde_d := defEq_lift_to (depth := depth) hsc_env (by omega) hsc hTl hTp hde
-      have e_de := ev_de.heap_extends
-      have ext_cons := Heap.Extends.snoc m124 (.construct kexprListEnum "Cons" [xdp, ctx])
-      have e_all := e_de.trans ext_cons
-      let Γ₁ := Ghost.extend Γ d Tp
-      have hBl_open : Tm c.κ (d + 1) Γ₁
-          (m124 ++ [.construct kexprListEnum "Cons" [xdp, ctx]]) 0
-          (Bl.instantiate1 (.fvar d Tp)) xbl :=
-        (hBl.mono e_all).open_body (Ghost.extend_at Γ d Tp) (Ghost.extend_below Γ d Tp)
-      have hBp_open : Tm c.κ (d + 1) Γ₁
-          (m124 ++ [.construct kexprListEnum "Cons" [xdp, ctx]]) 0
-          (Bp.instantiate1 (.fvar d Tp)) xbp :=
-        (hBp.mono e_all).open_body (Ghost.extend_at Γ d Tp) (Ghost.extend_below Γ d Tp)
-      have hty₁ := typesRep_snoc_extend (hty.mono e_de) (hTp.mono e_de)
-      have hsc₁ := hsc.extend (Tm.wscopedB hsc hTp)
-      obtain ⟨r_l, r_ctx, Γ', pfvs, remP, ldoms, remL, hr_eq, hop, hinst, hΓ_lo, hΓ_hi,
-          hremL, hty', hsc', hlist⟩ :=
-        ih (Γ := Γ₁) (d := d + 1) (depth := depth) (n := n - 1) (by omega) (by omega)
-          (hrc.mono e_all) hty₁ hsc₁ hef hlf (hgood.sub fun _ hx => by simp [hx])
-          ev_rec hBl_open hBp_open
-      rw [show d + 1 + m = d + (m + 1) by omega] at hremL hty' hsc'
-      refine ⟨r_l, r_ctx, Γ', .fvar d Tp :: pfvs, remP, Tl :: ldoms, remL, hr_eq,
-        by simp [Ix.Kernel.openPisAtFvars, hop],
-        by simp [Expr.instLamsAt, hinst],
-        fun j hj => (hΓ_lo j (by omega)).trans (Ghost.extend_below Γ d Tp j hj),
-        ?_, hremL, hty', hsc', ⟨hde_d, hlist⟩⟩
-      intro k hk
-      cases k with
-      | zero =>
-        simp only [Nat.add_zero, List.getElem_cons_zero, Expr.fvarTypeD]
-        exact (hΓ_lo d (by omega)).trans (Ghost.extend_at Γ d Tp)
-      | succ k' =>
-        have hk' : k' < pfvs.length := by simp at hk; omega
-        simpa [Nat.add_assoc, Nat.add_comm 1 k'] using hΓ_hi k' hk'
+theorem bvars_desc_exact_wide {κ : _root_.Address → KKey} {d : Nat} {Γ : Nat → KExpr}
+    {top cnt : F} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hle_top : ZMod.val cnt ≤ ZMod.val top) (htop_d : ZMod.val top ≤ d)
+    (hd_lt : d < 4611686018427387904)
+    (ev : ObsFn W "KernelModeled::bvars_desc" [.field top, .field cnt] h r h' cs) :
+    RepList kexprListEnum (fun h E p => TmExact κ d Γ h 0 E p) h'
+      ((List.range (ZMod.val cnt)).map fun m =>
+        .fvar (d - ZMod.val top + m) (Γ (d - ZMod.val top + m))) r :=
+  bvars_desc_go_wide (ZMod.val cnt) rfl hle_top htop_d hd_lt ev
+
 
 end IxVM.Refinement.Decl

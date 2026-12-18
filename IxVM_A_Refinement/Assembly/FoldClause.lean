@@ -1,6 +1,7 @@
 import IxVM_A_Refinement.Assembly.NativeBlockFinalRetHead
-import IxVM_A_Refinement.Assembly.RecRhsPw
+import IxVM_A_Refinement.Assembly.IndBlockFacts
 import IxCK.Kernel.Model.Inductives.NativeAtRecLate
+import IxCK.Kernel.Model.DeclWeakenRules
 
 /-! # The one clause the declaration folds carry
 
@@ -160,6 +161,18 @@ structure FamRead (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     InLogic cb ∧ fam.p.cvT.levelParams = List.range ind.lvls.toNat
   retHead : FamIxonRetHead t E fam
   noProj : BlockFamCtorNoProj fam
+  /-- Either the stored former is syntactically its telescope constant, or the telescope constant
+  is a checked sort-ending type definitionally equal to the stored former's type. -/
+  synDefeq : fam.cvS.type = fam.cvTa.type ∨
+    ∃ synRaw stype u,
+      synRaw.looseBVarsBounded 0 = true ∧
+      synRaw.hasFvar = false ∧
+      rulesJ.annot env 0 synRaw fam.cvTa.type ∧
+      fam.cvTa.type.allLevelParamsDefined fam.cvS.levelParams = true ∧
+      fam.cvTa.type.constsResolve env = true ∧
+      rulesJ.infer env 0 fam.cvTa.type stype ∧
+      rulesJ.sort env 0 stype u ∧
+      rulesJ.defeq env 0 fam.cvS.type fam.cvTa.type
   link : L env fam
 
 section Family
@@ -173,6 +186,14 @@ theorem FamRead.ext (hL : LinkLaws L) (h : FamRead L t E env fam)
   { h with
     stored := h.stored.ext hext
     tele := h.tele.ext hext.find
+    synDefeq := h.synDefeq.elim Or.inl fun ⟨synRaw, stype, u, hlb, hfv, han, hlp, hcr, hinf, hso, hde⟩ =>
+      Or.inr ⟨synRaw, stype, u, hlb, hfv, Ix.Kernel.Model.judgementsWeaken_rulesJ.annot hext han,
+        hlp, Ix.Kernel.Expr.constsResolve_of_find (fun k h => by
+          obtain ⟨ci, hf⟩ := Option.isSome_iff_exists.mp h
+          rw [hext.find hf]; rfl) hcr,
+        Ix.Kernel.Model.judgementsWeaken_rulesJ.infer hext hinf,
+        Ix.Kernel.Model.judgementsWeaken_rulesJ.sort hext hso,
+        Ix.Kernel.Model.judgementsWeaken_rulesJ.defeq hext hde⟩
     link := hL.mono hext.find h.link }
 
 /-- **A family read with the telescope constant its stored former is read without that
@@ -194,6 +215,7 @@ theorem FamRead.of_late (hL : LinkLaws L) (h : LateFamAt t E env fam)
       record := h.record
       retHead := hrh
       noProj := hnp
+      synDefeq := Or.inl (by rw [h.tele])
       link := hL.ofTele h.tele h.sort htc }
 
 /-- **A registered family read off a parent's record**: the family of the parent's name, with
@@ -252,9 +274,8 @@ structure FamRegistryWith (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     ∃ fam j cA, Reg fam ∧
       fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
       fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j
+  indBlocks : IndBlockFacts t E env
   model : ∀ (V : Type u) [Ix.Kernel.SetTheory V], EnvModelN V .verified env Reg
-  recRhsPw : RecRhsPwNoModel env
-  recModelNotNative : RecHasModelNotNative t E env
 
 /-- **The registry**: some registry, chosen before the set theory. -/
 def FamRegistry (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop) (t : Ix.Kernel.RoleTable)
@@ -294,8 +315,7 @@ theorem FamRegistryWith.step (hL : LinkLaws L) (h : FamRegistryWith.{u} L t E en
       env₂.find? (keyOf t C) = some (.ctorInfo cv nP nF) → env.find? (keyOf t C) = none →
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp → NativeAt E cp.block →
       Ix.Kernel.reservedBasisNames.contains (keyOf t C) = true)
-    (hrecPw : RecRhsPwNoModel env → RecRhsPwNoModel env₂)
-    (hrecMod : RecHasModelNotNative t E env → RecHasModelNotNative t E env₂) :
+    (hind₂ : IndBlockFacts t E env₂) :
     FamRegistryWith.{u} L t E env₂ Reg where
   fams fam hf := (h.fams fam hf).ext hL hext
   complete := by
@@ -322,9 +342,8 @@ theorem FamRegistryWith.step (hL : LinkLaws L) (h : FamRegistryWith.{u} L t E en
       have hci : ci = .ctorInfo cv nP nF := (Option.some.inj h₂).symm
       rw [hci] at hold
       exact h.completeCtor C cm cp cv nP nF hold hr hcm hinfo hnat
+  indBlocks := hind₂
   model V _ := hmodel V (h.model V)
-  recRhsPw := hrecPw h.recRhsPw
-  recModelNotNative := hrecMod h.recModelNotNative
 
 /-- **A step that installs a native family registers it**: the step's model extension registers
 the family in every set theory, the family is read off the store at the new environment, and
@@ -342,8 +361,7 @@ theorem FamRegistryWith.install (hL : LinkLaws L) {fam : NativeFam .anon}
       Ix.Cert.recordAt E C = some cm → cm.info = .cPrj cp →
       ∃ j cA, fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
         fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j)
-    (hrecPw : RecRhsPwNoModel env → RecRhsPwNoModel env₂)
-    (hrecMod : RecHasModelNotNative t E env → RecHasModelNotNative t E env₂) :
+    (hind₂ : IndBlockFacts t E env₂) :
     FamRegistryWith.{u} L t E env₂ (fun f => Reg f ∨ f = fam) where
   fams f hf := by
     rcases hf with hf | rfl
@@ -386,9 +404,8 @@ theorem FamRegistryWith.install (hL : LinkLaws L) {fam : NativeFam .anon}
       obtain ⟨f, j, cA, hRf, hT, hcA, hC, hj⟩ :=
         h.completeCtor C cm cp cv nP nF hold hr hcm hinfo hnat
       exact ⟨f, j, cA, Or.inl hRf, hT, hcA, hC, hj⟩
+  indBlocks := hind₂
   model V _ := hmodel V (h.model V)
-  recRhsPw := hrecPw h.recRhsPw
-  recModelNotNative := hrecMod h.recModelNotNative
 
 /-- **New constructor completeness for a native block install**: when every new constructor is
 in `fam.ctorsA` and the store holds each constructor projection record of the block, any newly
@@ -452,10 +469,9 @@ theorem famRegistryWith_of_noFamily
       env.find? k = some (.indInfo cv caps) → Ix.Kernel.reservedBasisNames.contains k = true)
     (hresCtor : ∀ (k : Key .anon) (cv : ConstantVal .anon) (nP nF : Nat),
       env.find? k = some (.ctorInfo cv nP nF) → Ix.Kernel.reservedBasisNames.contains k = true)
-    (hrecPw : RecRhsPwNoModel env)
-    (hrecMod : RecHasModelNotNative t E env) :
+    (hind : IndBlockFacts t E env) :
     FamRegistryWith.{u} L t E env (fun _ => False) := by
-  refine ⟨fun _ h => h.elim, ?_, ?_, ?_, hrecPw, hrecMod⟩
+  refine ⟨fun _ h => h.elim, ?_, ?_, hind, ?_⟩
   · intro P cm ip cv caps hf hr _ _ _
     rw [hres _ _ _ hf] at hr
     cases hr
@@ -492,7 +508,7 @@ theorem famRegistryWith_basis (L : Ix.Kernel.Env .anon → NativeFam .anon → P
   famRegistryWith_of_noFamily (fun V _ => ((basisEnv_decl V).toFoldInv).model)
     (fun _ _ _ hf => basisEnv_find_ind_reserved hf)
     (fun _ _ _ _ hf => basisEnv_find_ctor_reserved hf)
-    recRhsPwNoModel_basisEnv (recHasModelNotNative_basisEnv t E)
+    (indBlockFacts_basis t E)
 
 /-- A constructor lookup past a non-constructor constant is the prefix's. -/
 theorem find_ctor_cons_old {env : Ix.Kernel.Env .anon} {ci : ConstantInfo .anon}
@@ -518,8 +534,6 @@ structure FoldClauseWith (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
   store : Ix.Kernel.Open.StoreInv env
   /-- IxCK: the stored recursors' shape facts. -/
   recShape : Ix.Kernel.Model.RecShape env
-  /-- IxCK: the stored recursors' K facts. -/
-  recK : Ix.Kernel.Model.RecK env
   /-- IxCK: the stored theorems are typed. -/
   thmTyped : Ix.Kernel.Model.ThmTyped env
   /-- Stored definitions at base keys are typed. -/
@@ -552,11 +566,8 @@ structure FoldClauseWith (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop)
     ∃ fam j cA, Reg fam ∧
       fam.p.cvT.name = keyOf t (Core.iprjAddr cp.block cp.idx.toNat) ∧
       fam.ctorsA[j]? = some cA ∧ cA.1.name = keyOf t C ∧ cp.cidx.toNat = j
-  /-- Every non-basis recursor without a model companion has rule `PropWhen` aligned with its
-  major-premise binder. -/
-  recRhsPw : RecRhsPwNoModel env
-  /-- No stored recursor with a model companion has a native first-motive carrier. -/
-  recModelNotNative : RecHasModelNotNative t E env
+  /-- Stored inductive and constructor block facts (for later nested-container checks). -/
+  indBlocks : IndBlockFacts t E env
   /-- A stored key that is the key of an address is the key of an address of 32 bytes. -/
   hashKeyed : HashKeyed t env
   /-- Every stored key has its root stored. -/
@@ -605,7 +616,6 @@ theorem FoldClauseWith.foldStore (h : FoldClauseWith.{u} L t E lim env Reg) :
   { store := h.store
     thmTyped := h.thmTyped
     defnTyped := h.defnTyped
-    recK := h.recK
     etaTowers := h.etaTowers
     strongProps := h.strong
     recShape := h.recShape
@@ -629,7 +639,7 @@ theorem FoldClauseWith.prefixInv (h : FoldClauseWith.{u} L t E lim env Reg) :
 /-- The registry of the clause. -/
 theorem FoldClauseWith.registry (h : FoldClauseWith.{u} L t E lim env Reg) :
     FamRegistryWith.{u} L t E env Reg :=
-  ⟨h.fams, h.complete, h.completeCtor, h.model, h.recRhsPw, h.recModelNotNative⟩
+  ⟨h.fams, h.complete, h.completeCtor, h.indBlocks, h.model⟩
 
 /-- The registry, the store keys, the roots and the level clauses of the clause. -/
 theorem FoldClauseWith.core (h : FoldClauseWith.{u} L t E lim env Reg) :
@@ -650,7 +660,6 @@ theorem FoldClauseWith.of_prefix (hinv : Decl.PrefixInv.{u} E t lim env)
   { model := hR.model
     store := hinv.store.store
     recShape := hinv.store.recShape
-    recK := hinv.store.recK
     thmTyped := hinv.store.thmTyped
     defnTyped := hinv.store.defnTyped
     etaTowers := hinv.store.etaTowers
@@ -660,8 +669,7 @@ theorem FoldClauseWith.of_prefix (hinv : Decl.PrefixInv.{u} E t lim env)
     fams := hR.fams
     complete := hR.complete
     completeCtor := hR.completeCtor
-    recRhsPw := hR.recRhsPw
-    recModelNotNative := hR.recModelNotNative
+    indBlocks := hR.indBlocks
     hashKeyed := hkeys
     auxRoot := haux
     etaCtorStored := hinv.store.etaCtorStored

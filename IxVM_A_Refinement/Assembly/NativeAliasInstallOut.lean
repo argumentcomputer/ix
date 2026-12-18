@@ -292,6 +292,9 @@ theorem aliasInstallOut_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTab
       lenA := hlenA'
       famName := hpT
       famLevels := hpL
+      literals := by
+        rw [hpT]
+        exact hliterals
       ctorNames := fun j cA hcA => (hctorA j cA hcA).1
       trace := ?_
       stored := ?_

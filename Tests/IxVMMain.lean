@@ -5,6 +5,7 @@ import Tests.Ix.IxVM
 import Tests.Ix.IxVM.Eval
 import Tests.Ix.IxVM.Exploits
 import Tests.Ix.IxVM.MustReject
+import Tests.Ix.IxVM.BackendDiff
 import Tests.Ix.IxVM.PrimitiveChips
 import Tests.Ix.IxVM.DefinitionDependencies
 import Tests.Ix.IxVM.BindingAnchors
@@ -60,6 +61,9 @@ def registry : List Entry := [
   -- elimination levels; a negative occurrence behind a mutual container's peer),
   -- each with the controls that show it reaches the code it targets.
   .env "ixvm-must-reject" (.ci .ixvm) Tests.Ix.IxVM.MustReject.run,
+  -- Differential gate comparing IxVM-A (circuit verdict) against IxVM-C across MustReject,
+  -- mutual/nested, and Init controls against Tests.Ix.IxVM.Divergences.backendDivergences.
+  .env "ixvm-backend-diff" (.ci .ixvm) Tests.Ix.IxVM.BackendDiff.run,
   -- The lean-kernel-arena tutorial fixtures: good + native_decide + bad smokes on PR.
   .env "ixvm-arena" (.ci .ixvm) Tests.Ix.Kernel.Arena.run,
   -- Opt-in full 100+ `bad_*` arena sweep: `IxVM.Refinement.Endpoint.circuitComposed`
@@ -135,6 +139,7 @@ def required : List (String × String) := [
   ("ixvm-exploits", "ci:ixvm"),
   ("ixvm-exploits-full", "ci:nightly-ixvm"),
   ("ixvm-must-reject", "ci:ixvm"),
+  ("ixvm-backend-diff", "ci:ixvm"),
   ("ixvm-arena", "ci:ixvm"),
   ("ixvm-tagn", "ci:ixvm"),
   ("ixvm-codec", "ci:ixvm"),

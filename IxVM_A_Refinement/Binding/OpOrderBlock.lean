@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Binding.StoreOpOrder
-import IxVM_A_Refinement.Binding.RunFamilies
 import IxVM_A_Refinement.Binding.TableAdmitsValidate
+import IxVM_A_Refinement.Assembly.FamilyArm
 import IxVM_A.Obs.KernelRoles
 
 /-! # Operation-order scan for the well-founded block (groups 33 to 40)
@@ -17,9 +17,8 @@ every `Muts` block entered by `op_order_scan_refs` is asserted non-modeled
 (`KernelModeled::block_is_modeled = 0`, contradicting `ModeledRouteAt`). Since every stop of the
 scan that is not an inert axiom is an `AlreadyStoredRole` of group `g`, an induction on
 `GroupReach t E₀ g x` shows that every walk-reached address in groups 33 to 40 is entered by the
-scan (`groupReach_in_scan_wf`), discharging both:
-* `blockSteps_of_run`: `WalkStepsOrdered t E₀ g` for all `33 ≤ g ≤ 40`;
-* `payReach_empty_wf`: `¬ PayReach t E₀ (runPayload calls bAddr t) g x` for all `33 ≤ g ≤ 40`. -/
+scan (`groupReach_in_scan_wf`), discharging `blockSteps_of_run` (`WalkStepsOrdered t E₀ g` for
+all `33 ≤ g ≤ 40`). -/
 
 set_option maxHeartbeats 8000000
 set_option maxRecDepth 100000
@@ -1483,33 +1482,5 @@ theorem blockSteps_of_run {calls : List (Call F)} {bAddr : _root_.Address}
       exact scanStopsAt_opEarlier hwf hg33 hstop
     · rw [hyl] at hno
       exact notOp_opEarlier hno
-
-/-- **No address is reached through the payload in the well-founded block (`33 ≤ g ≤ 40`)**:
-every walk-reached `Muts` block in those groups is entered by `op_order_scan_refs`, which
-asserts `KernelModeled::block_is_modeled = 0`, contradicting `ModeledRouteAt` in `runPayload`. -/
-theorem payReach_empty_wf {calls : List (Call F)} {bAddr : _root_.Address}
-    {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} (hC : CollisionFreeRun calls E₀)
-    (hvalAll : ∀ k, ∀ r ∈ roleGroup k, RoleValidationIn calls bAddr t k r)
-    (hws : ∀ k, ∃ recs, GroupWalked calls bAddr t E₀ k recs)
-    {g : Nat} (hg33 : 33 ≤ g) (hg40 : g ≤ 40) :
-    ∀ x, ¬ PayReach t E₀ (runPayload calls bAddr t) g x := by
-  obtain ⟨recs, hw⟩ := hws g
-  intro x hx
-  induction hx with
-  | @payload B a hB hpay =>
-    obtain ⟨-, hmod, rb, cs, advAs, hex, -⟩ := hpay
-    have hfc := FamilyCallExact.toCall hex
-    obtain ⟨cb, ms, hcb, hms, -⟩ := familyCall_block_nonempty hC.runStore hC.hashedStored hfc
-    obtain ⟨ent, hmem, hcl⟩ := groupReach_in_scan_wf hC hg33 hg40 hvalAll hw hB
-    obtain ⟨raw, c, hsz, hh, hbl, hde, hdeE, hnm, -, -⟩ := hcl B hmem
-    have hrec : recordOf E₀ B = some c := by
-      rw [← hbl]
-      exact Claim.recordOf_hashed hC.runStore hC.hashedStored hh hsz hde hdeE
-    have ec : c = cb := Option.some.inj (hrec.symm.trans hcb)
-    subst ec
-    exact hnm ms hms hmod
-  | payloadOf _ _ ih => exact ih
-  | ref _ _ _ ih => exact ih
-  | owner _ _ _ ih => exact ih
 
 end IxVM.Refinement.Binding

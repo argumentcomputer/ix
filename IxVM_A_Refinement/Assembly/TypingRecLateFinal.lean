@@ -109,6 +109,19 @@ theorem recLateOutAll_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {
     hcb hms hind hat.stored hsr hname hnP hnI hlenC
   have hfs := rec_field_sorts_of_arm ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi
     htie hcb hms hind hm hsr
+  have hfsZ : RecLateZeroSorts env fam ⟨keyOf t A, lateRecLps rc ind, ty⟩ := by
+    intro hlpLen hzero
+    have hfamLps : fam.p.cvT.levelParams.length = ind.lvls.toNat := by
+      obtain ⟨_, _, _, _, _, ind', _, _, _, _, _, _, _, _, _, _, _, hlp⟩ := hat.record
+      -- use `hat.logic_lvls`
+      have := (hat.logic_lvls ht hname hcm hcmi hcb hms hind).2
+      simp [this]
+    have hlg : decide (rc.lvls.toNat = ind.lvls.toNat + 1) = true := by
+      have hlen' : (lateRecLps rc ind).length = rc.lvls.toNat := hlen
+      rw [hlen', hfamLps] at hlpLen
+      exact decide_eq_true hlpLen
+    exact rec_field_sorts_of_arm_zero ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi
+      htie hcb hms hind hm hsr hlg hzero
   have hK := rec_k_stored_of_arm ht hS hst hc hinfo hnat hinert hcover hstep hcm hcmi htie hm
     hsr
   obtain ⟨hp, -, -, -, -⟩ := rec_counts_of_arm ht hS hst hc hinfo hnat hinert hcover hstep
@@ -118,6 +131,6 @@ theorem recLateOutAll_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {
   have hstored : Decl.UsedRefsStored t env c :=
     usedRefsStored_of_cover (hcover env ⟨hstep.ext, hstep.refs, hstep.fresh⟩) hinert
   exact rec_lateOut_of_parts ht hinfo hstored hlen hty hlbb hdef hrd hcT
-    hcR hannT hrs hmI hrP hrlen hpins hat.stored helim hfs hnatJ hK (hnP.trans hp.symm) hreads
+    hcR hannT hrs hmI hrP hrlen hpins hat.stored helim hfs hfsZ hnatJ hK (hnP.trans hp.symm) hreads
 
 end IxVM.Refinement.Typing

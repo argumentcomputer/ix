@@ -372,7 +372,6 @@ theorem foldStoreInv_step_declRunJA {env env₂ : Ix.Kernel.Env .anon} {d : Decl
         · exact defnTyped_step_noBaseDefn hext h.defnTyped
             (Ix.Kernel.Model.nativeNoRec_newSat (fun _ _ _ _ _ _ h => nomatch h)
               (fun _ _ _ _ _ _ _ h => nomatch h) (fun _ _ _ _ _ h => nomatch h) hN)
-      recK := Ix.Kernel.Model.recK_declRunJA h.store h.recK hd
       etaTowers := Ix.Kernel.Model.etaTowers_declRunJA h.etaTowers hd
       strongProps := strongEnvProps_declRunJA h.store h.strongProps hna hd
       recShape := Ix.Kernel.Model.recShape_declRunJA h.store h.recShape hd

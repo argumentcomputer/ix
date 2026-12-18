@@ -149,6 +149,32 @@ theorem canonRules_single {src : Ixon.Constant} {ps : List LevelParam} {kFlag : 
   obtain ⟨h1, h2, -⟩ := (List.forall₂_cons.mp hf).1
   exact ⟨h1, h2⟩
 
+/-- Gate G5 zero-assignment field sorts for a standalone native recursor: whenever the family's
+result sort can evaluate to `0` (`∃ φ, Level.eval φ fam.p.resSort = 0`) and the recursor is a
+large eliminator (`cvR.levelParams.length = fam.p.cvT.levelParams.length + 1`), every stored
+constructor's fields are either `Prop` or appear among the residual's index arguments. -/
+def RecLateZeroSorts (env : Ix.Kernel.Env .anon) (fam : NativeFam .anon)
+    (cvR : ConstantVal .anon) : Prop :=
+  cvR.levelParams.length = fam.p.cvT.levelParams.length + 1 →
+  (∃ φ : Ix.Kernel.LevelParam → Nat, Ix.Kernel.Level.eval φ fam.p.resSort = 0) →
+  ∀ (j : Nat) (cA : ConstantVal .anon × Nat), fam.ctorsA[j]? = some cA →
+    ∃ (fvsP : List Core.KExpr) (crest : Core.KExpr) (xFvs : List Core.KExpr)
+      (xrest : Core.KExpr) (sorts : List Core.KLevel),
+      Ix.Kernel.openPisAtFvars fam.p.nP cA.1.type 0 = some (fvsP, crest) ∧
+      Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
+      FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
+        (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts
+
+/-- `RecLateOut` extended with `RecLateZeroSorts` for the uniform recursor bridge. -/
+def RecLateOutZ (t : Ix.Kernel.RoleTable) (E₀ E : Ixon.Env) (A : _root_.Address)
+    (env : Ix.Kernel.Env .anon) (fam : NativeFam .anon) : Prop :=
+  ∃ (cvR : ConstantVal .anon) (mI rP : Nat) (rules : List (RecRule .anon))
+    (cn : ConstantInfo .anon) (ci₀ : ConstantInfo .anon),
+    DeclNativeRecLateRunJ rulesJ env fam cvR mI rP rules ⟨cn :: env.consts⟩ ∧
+    RecLateZeroSorts env fam cvR ∧
+    cn.name = keyOf t A ∧ Reads t E₀ A ci₀ ∧ StoredAs cn ci₀ ∧
+    Decl.ReloadsAs E t ⟨cn :: env.consts⟩ cn
+
 /-- **What the circuit's check of a recursor record gives at a family, at every store that
 holds the record**: the late relation with the recursor `cn` in front, `cn` at the record's key
 and stored as a reading of the record over the run's records, and its reload at every store
@@ -160,6 +186,7 @@ def RecLateOutAll (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (A : _root_.Addres
   ∃ (cvR : ConstantVal .anon) (mI rP : Nat) (rules : List (RecRule .anon))
     (cn : ConstantInfo .anon) (ci₀ : ConstantInfo .anon),
     DeclNativeRecLateRunJ rulesJ env fam cvR mI rP rules ⟨cn :: env.consts⟩ ∧
+    RecLateZeroSorts env fam cvR ∧
     cn.name = keyOf t A ∧ Reads t E₀ A ci₀ ∧ StoredAs cn ci₀ ∧
     ∀ E : Ixon.Env, recordOf E A = some c →
       (∀ x b, E₀.blobs.get? x = some b → E.blobs.get? x = some b) →
@@ -171,8 +198,17 @@ theorem RecLateOutAll.at {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env} {A : _roo
     (h : RecLateOutAll t E₀ A c env fam) (hcE : recordOf E A = some c)
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → E.blobs.get? x = some b) :
     RecLateOut t E₀ E A env fam := by
-  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload⟩ := h
+  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, -, hname, hreads, hstored, hreload⟩ := h
   exact ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hname, hreads, hstored, hreload E hcE hblobs⟩
+
+/-- At a store that holds the record and the run's blobs, the output with zero-assignment sorts. -/
+theorem RecLateOutAll.atZ {t : Ix.Kernel.RoleTable} {E₀ E : Ixon.Env} {A : _root_.Address}
+    {c : Ixon.Constant} {env : Ix.Kernel.Env .anon} {fam : NativeFam .anon}
+    (h : RecLateOutAll t E₀ A c env fam) (hcE : recordOf E A = some c)
+    (hblobs : ∀ x b, E₀.blobs.get? x = some b → E.blobs.get? x = some b) :
+    RecLateOutZ t E₀ E A env fam := by
+  obtain ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hfsZ, hname, hreads, hstored, hreload⟩ := h
+  exact ⟨cvR, mI, rP, rules, cn, ci₀, hrun, hfsZ, hname, hreads, hstored, hreload E hcE hblobs⟩
 
 /-- **`RecLateOutAll` from its parts** (module docstring). -/
 theorem rec_lateOut_of_parts {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {A : _root_.Address}
@@ -221,6 +257,8 @@ theorem rec_lateOut_of_parts {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {A : _r
           Ix.Kernel.openPisAtFvars cA.2 crest fam.p.nP = some (xFvs, xrest) ∧
           FieldSortsJ rulesJ env true true fam.p.resSort fam.p.nP xFvs
             (xrest.getAppArgs.drop fam.p.nP) cA.2 sorts)
+    (hfsZ : RecLateZeroSorts env fam
+      ⟨keyOf t A, Ix.Kernel.Reader.recLps large (List.range k), ty⟩)
     (hnatJ : NativeRecJ rulesJ env
       (fam.recParts ⟨keyOf t A, Ix.Kernel.Reader.recLps large (List.range k), ty⟩ elim large
         (rules.map (·.rhs)))
@@ -275,7 +313,7 @@ theorem rec_lateOut_of_parts {t : Ix.Kernel.RoleTable} {E₀ : Ixon.Env} {A : _r
     rw [hA] at hS
     obtain ⟨hk2, hcp2⟩ := sumRules_single hS hKA
     exact ⟨hk2, hcp2.trans hcp1.symm⟩
-  exact ⟨_, _, _, rules, _, _, hrun, rfl, hreads,
+  exact ⟨_, _, _, rules, _, _, hrun, hfsZ, rfl, hreads,
     ⟨⟨rfl, rfl, hannT⟩, rfl, rfl, sumRules_ruleStored hpinsF hrs⟩, fun E hcE hblobs =>
       reloadsAs_recr_rules (env₂ := ⟨.recInfo
       ⟨keyOf t A, Ix.Kernel.Reader.recLps large (List.range k), tyC⟩
