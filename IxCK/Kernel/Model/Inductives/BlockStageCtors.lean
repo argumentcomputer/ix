@@ -265,6 +265,9 @@ structure BlockCtorsStage (J : Judgements md) (d : BlockData md V) (lps : List L
     (∀ ψ, m'.acval cA.1.name ψ = sumMkAV (d.w ψ) kk (d.dsF m kk ψ)
       (((d.dsF m kk ψ).drop d.nP).map (·.2.2)) (uChains (d.Fss m ψ))) →
     CapsLawsAt m' cvTa.name cvTa (Ix.Kernel.blockCapsAt p₁ m isRec)
+  /-- each former's stored type is a syntactic telescope ending in a sort -/
+  synT : ∀ (m : Nat) (cvTa : (ConstantVal md)), cvTasAll[m]? = some cvTa →
+    ∃ bs s, cvTa.type.stripPis (d.nP + d.nIdxAt m) = some (bs, .sort s)
 
 /-! ## The stage at one member -/
 

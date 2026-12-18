@@ -1321,6 +1321,7 @@ theorem blockTablesStage_of (hμ : μ.verifiedChecks = true) {F : Nat} {env envI
         ∃ j, (ctorsAs.getD m [])[j]? = some cA := fun _ _ h => List.getElem?_of_mem h
     refine
       { leaf := fun _ _ => rfl
+        synT := hsynOf
         holeOk := fun ψ ρp hs => by
           rw [hholeEq ψ]
           exact (hchZ ψ).1 ρp hs
