@@ -1,4 +1,5 @@
 import IxCC.Exe.Cert.CellsGrounded
+import IxCC.Recheck.Proof.DefAssertsNoRc
 import IxCCCorrect.CellsShipped
 import IxCCCorrect.GroundShapeT
 
@@ -52,6 +53,7 @@ open IxCC.Recheck.RcReplay (CellsCert CellsOptCert CellsFront CellsArtifact
   runCells runOptCells runCells_roots_eq runOptCells_roots_eq
   cellsArtifact_exeInput_parts)
 open IxCC.Exe.Cert (VerifiedCellsExeGrounded CellsGroundedWitness
+  CellsGroundedCert cellsGroundedPolicy checkCellsGroundedAsserts
   verifyCellsExeBytesGrounded verifyCellsExeBytesGrounded_parts
   cellsBoolEnumOkB cellsEntriesDeclaredArityB cellsEntriesShapeOkB
   cellsEntriesRootsOkB cellsNotLib0B)
@@ -344,6 +346,88 @@ private theorem cellsTrailedFacts_of_witness {claim : Claim} {inp : X86.Exe.Inpu
     coreOf_of_checkTrailer ce.checked hchk,
     coreHashOf_of_checkTrailer hcoreOk hchk,
     himg, hag, fun hhash => binds_of_checkTrailer ce.checked hchk hhash⟩
+
+/-- **Mode `0x03` verifier parity, policy, seed-closure, canonical-relevance, and `DefAsserts`
+facts** discharged directly by `verifyCellsExeBytesGrounded`:
+* `claim.policy = cellsGroundedPolicy` (`.plainRc`),
+* `Own.Plain.writtenHonoured` (written `@borrowed`/`@unique` contracts honoured on the
+  contract-enriched FIR of `vg.art.front`),
+* an admitted prepared input `lib` (`lib.input.kernel.acc = acc`) and replay config `cfg` with:
+  - `CompileClaim.checkSeedClosure lib.input vg.claim.target vg.cert.base.table limits = .ok cl`
+    carrying `tableRestrictsDefault acc.table cl.defTable = true`, `HasModel.{u} cl.env` under
+    the committed default binding and prelude, and `N5` `checkClosureModes = .ok ()`,
+  - `Recheck.checkCanonicalRelevance cfg lib.input vg.cert.base.table vg.cert.base.relevance = true`,
+  - `checkCellsGroundedAsserts lib.input.kernel.rd vg.cert vg.art ll = .ok ()`. -/
+def CellsGroundedParityFacts (claim : Claim) (acc : Src.KernelFront.Accepted)
+    (vg : VerifiedCellsExeGrounded) (limits : Ix.Kernel.Admission.Limits)
+    (ll : Rt.Rc.Array.ListLayout) : Prop :=
+  claim.policy = cellsGroundedPolicy ∧
+  Own.Plain.writtenHonoured
+    (Own.Plain.enrichWrittenContractsFrom vg.art.front.src vg.art.front.anf vg.art.front.fir)
+    vg.art.front.admittedOwn.borrows vg.art.front.admittedOwn.uniqs = true ∧
+  ∃ (lib : Recheck.NatLib.Prepared) (cfg : Recheck.Config)
+    (cl : CompileClaim.ClosureAccepted lib.input vg.claim.target vg.cert.base.table limits),
+    lib.input.kernel.acc = acc ∧
+    CompileClaim.checkSeedClosure lib.input vg.claim.target vg.cert.base.table limits = .ok cl ∧
+    CompileClaim.tableRestrictsDefault acc.table cl.defTable = true ∧
+    HasModel.{u} cl.env ∧
+    Recheck.checkCanonicalRelevance cfg lib.input vg.cert.base.table vg.cert.base.relevance = true ∧
+    checkCellsGroundedAsserts lib.input.kernel.rd vg.cert vg.art ll = .ok ()
+
+/-- Whenever `checkCellsGroundedAsserts` succeeds on either an unoptimized (`CellsCert`) or
+optimized (`CellsOptCert`) counted-cells artifact, every written `@borrowed`/`@unique` contract
+on the contract-enriched FIR of `art.front` is honoured by `art.front.admittedOwn`. -/
+theorem checkCellsGroundedAsserts_writtenHonoured {rd : Src.KernelFront.Reading}
+    {cert : CellsGroundedCert} {art : CellsArtifact} {ll : Rt.Rc.Array.ListLayout}
+    (h : checkCellsGroundedAsserts rd cert art ll = .ok ()) :
+    Own.Plain.writtenHonoured
+      (Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir)
+      art.front.admittedOwn.borrows art.front.admittedOwn.uniqs = true := by
+  cases cert with
+  | unopt c =>
+    unfold checkCellsGroundedAsserts Recheck.DefAsserts.checkCellsWithReading
+      Recheck.DefAsserts.checkCellsArtifact at h
+    obtain ⟨_, -, hchk⟩ := except_bind_ok h
+    exact Recheck.DefAsserts.check_writtenHonoured hchk rfl
+  | opt c =>
+    unfold checkCellsGroundedAsserts Recheck.DefAsserts.checkOptCellsWithReading at h
+    obtain ⟨_, -, h⟩ := except_bind_ok h
+    obtain ⟨_, hpre, -⟩ := except_bind_ok h
+    exact Recheck.DefAsserts.check_writtenHonoured hpre rfl
+
+/-- Per-function Theorem T2 written-contract guarantee from `checkCellsGroundedAsserts`: every
+written `@borrowed` parameter, non-exported `@unique` parameter, and `@unique` result mode in
+the contract-enriched FIR of `art.front` is honoured by `(art.front.admittedOwn.borrows,
+art.front.admittedOwn.uniqs)`. -/
+theorem checkCellsGroundedAsserts_writtenHonoured_spec {rd : Src.KernelFront.Reading}
+    {cert : CellsGroundedCert} {art : CellsArtifact} {ll : Rt.Rc.Array.ListLayout}
+    (h : checkCellsGroundedAsserts rd cert art ll = .ok ()) :
+    let F := Own.Plain.enrichWrittenContractsFrom art.front.src art.front.anf art.front.fir
+    ∀ (f : Fir.FunId) (_hf : f < F.size) (fd : Fir.Fun) (_hfd : F.fun? f = some fd),
+      (f ∉ F.exports →
+        ∀ i, i < fd.params.length →
+          ((fd.contracts.getD i .many).isBorrowed = true →
+            (art.front.admittedOwn.borrows.getD f []).getD i false = true) ∧
+          ((fd.contracts.getD i .many).isUnique = true →
+            (fd.contracts.getD i .many).isBorrowed = false →
+            (art.front.admittedOwn.uniqs.getD f ([], false)).1.getD i false = true)) ∧
+      (fd.result.isUnique = true → (art.front.admittedOwn.uniqs.getD f ([], false)).2 = true) := by
+  intro F f hf fd hfd
+  exact Own.Plain.writtenHonoured_spec (checkCellsGroundedAsserts_writtenHonoured h) hf hfd
+
+/-- Derive `CellsGroundedParityFacts` directly from `CellsGroundedWitness`, consuming all five
+Mode `0x03` verifier parity fields (`claimPolicy`, `seedClosure`, `seedClosureOk`, `canonRel`,
+`defAssertsOk`). -/
+theorem cellsGroundedParityFacts_of_witness
+    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
+    (w : CellsGroundedWitness exe limits ll vg) :
+    CellsGroundedParityFacts.{u} (cellsGroundedClaim vg roleTable limits)
+      w.lib.input.kernel.acc vg limits ll := by
+  refine ⟨w.claimPolicy, checkCellsGroundedAsserts_writtenHonoured w.defAssertsOk,
+    w.lib, w.cfg, w.seedClosure, rfl, w.seedClosureOk, w.seedClosure.tableRestricted,
+    fun V _ => Ix.Kernel.Admission.checkBytes_has_model V w.seedClosure.accepted,
+    w.canonRel, w.defAssertsOk⟩
 
 private theorem cellsGrounded_witness_rootsEq {exe : ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -807,6 +891,7 @@ theorem cellsGrounded_core_sound (V : Type u) [Ix.Kernel.SetTheory V]
     ∃ (envBytes : ByteArray) (acc : Src.KernelFront.Accepted),
       let claim := cellsGroundedClaim vg roleTable limits
       Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
       CellsTrailedFacts claim vg.input exe ∧
       ∃ ce : X86.Exe.Cells.Certified vg.input,
         X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
@@ -842,13 +927,15 @@ theorem cellsGrounded_core_sound (V : Type u) [Ix.Kernel.SetTheory V]
     have hout := hOut args hargs s₀ hcoreLoad σ hσ'
     exact ⟨cellsTier1Stdout_of_outcomeBig.{u} hok harity hcanon hout,
       cellsTier1Exit_of_outcomeBig.{u} hok harity hcanon hout⟩
-  exact ⟨w.envBytes, w.lib.input.kernel.acc, hadm, htr, w.ce, w.writeChecked,
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, hadm, cellsGroundedParityFacts_of_witness w,
+    htr, w.ce, w.writeChecked,
     coreOf_of_checkTrailer w.ce.checked w.trailerOk,
     layoutIs_cells_checked hlay w.ce, hSafety, hTier1⟩
 
 /-- **End-to-end kernel-meaning soundness of `verifyCellsExeBytesGrounded` (`SrcShape.certOkT`)**:
 for array-using `NatLib` entries or user roots, given per-root trap-freedom `hnoTrap`, delivers
-`Admits ∧ CellsTrailedFacts ∧ LayoutIs ∧ CellsCoreSafety ∧ CellsFileTier1` on the core. -/
+`Admits ∧ CellsGroundedParityFacts ∧ CellsTrailedFacts ∧ LayoutIs ∧ CellsCoreSafety ∧
+CellsFileTier1` on the core. -/
 theorem cellsGrounded_core_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -861,6 +948,7 @@ theorem cellsGrounded_core_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
     ∃ (envBytes : ByteArray) (acc : Src.KernelFront.Accepted),
       let claim := cellsGroundedClaim vg roleTable limits
       Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
       CellsTrailedFacts claim vg.input exe ∧
       ∃ ce : X86.Exe.Cells.Certified vg.input,
         X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
@@ -896,15 +984,17 @@ theorem cellsGrounded_core_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
     have hout := hOut args hargs s₀ hcoreLoad σ hσ'
     exact ⟨cellsTier1Stdout_of_outcomeBig.{u} hok harity hcanon hout,
       cellsTier1Exit_of_outcomeBig.{u} hok harity hcanon hout⟩
-  exact ⟨w.envBytes, w.lib.input.kernel.acc, hadm, htr, w.ce, w.writeChecked,
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, hadm, cellsGroundedParityFacts_of_witness w,
+    htr, w.ce, w.writeChecked,
     coreOf_of_checkTrailer w.ce.checked w.trailerOk,
     layoutIs_cells_checked hlay w.ce, hSafety, hTier1⟩
 
 /-- **Parametric shipped-file upgrade for `verifyCellsExeBytesGrounded` (scalar shape)**: given a
 cells-shell trailer trace-transfer proof (`hTrace`) and `OutsideSegments` memory-preservation proof
 (`hKept`) for `X86.Exe.Cells.Certified vg.input`, lifts `verifyCellsExeBytesGrounded` directly to
-**`Admits ∧ LayoutIs claim exe ∧ CellsTrailedFacts ∧ CellsCoreSafety claim exe ∧
-CellsFileTier1 ... exe ∧ Tier2 claim exe`** on the shipped `.ix.cert` file `exe`. -/
+**`Admits ∧ CellsGroundedParityFacts ∧ LayoutIs claim exe ∧ CellsTrailedFacts ∧
+CellsCoreSafety claim exe ∧ CellsFileTier1 ... exe ∧ Tier2 claim exe`** on the shipped `.ix.cert`
+file `exe`. -/
 theorem cellsGrounded_shipped_sound_of_trailer_kept (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -940,6 +1030,7 @@ theorem cellsGrounded_shipped_sound_of_trailer_kept (V : Type u) [Ix.Kernel.SetT
       (ce : X86.Exe.Cells.Certified vg.input),
       let claim := cellsGroundedClaim vg roleTable limits
       Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
       LayoutIs claim exe ∧
       CellsTrailedFacts claim vg.input exe ∧
       CellsCoreSafety claim exe ∧
@@ -969,13 +1060,14 @@ theorem cellsGrounded_shipped_sound_of_trailer_kept (V : Type u) [Ix.Kernel.SetT
     cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer
       (fun {img} hag {args} hargs {s_core s_img} hload hab heq {σ t_img} hr =>
         hKept w.ce w.writeChecked hag hargs hload hab heq hr)
-  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm,
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm, cellsGroundedParityFacts_of_witness w,
     layoutIs_cells_trailer hlay w.ce w.trailerOk, htr, hSafety, hTier1, hTier2⟩
 
 /-- **Parametric shipped-file upgrade for `verifyCellsExeBytesGrounded` (`SrcShape.certOkT`)**:
 lifts array-aware `verifyCellsExeBytesGrounded` + per-root `hnoTrap` + cells-shell trailer
-transfer/preservation proofs directly to **`Admits ∧ LayoutIs claim exe ∧ CellsTrailedFacts ∧
-CellsCoreSafety claim exe ∧ CellsFileTier1 ... exe ∧ Tier2 claim exe`** on `exe`. -/
+transfer/preservation proofs directly to **`Admits ∧ CellsGroundedParityFacts ∧ LayoutIs claim exe ∧
+CellsTrailedFacts ∧ CellsCoreSafety claim exe ∧ CellsFileTier1 ... exe ∧ Tier2 claim exe`** on
+`exe`. -/
 theorem cellsGrounded_shipped_sound_shapeT_of_trailer_kept (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -1013,6 +1105,7 @@ theorem cellsGrounded_shipped_sound_shapeT_of_trailer_kept (V : Type u) [Ix.Kern
       (ce : X86.Exe.Cells.Certified vg.input),
       let claim := cellsGroundedClaim vg roleTable limits
       Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
       LayoutIs claim exe ∧
       CellsTrailedFacts claim vg.input exe ∧
       CellsCoreSafety claim exe ∧
@@ -1042,15 +1135,15 @@ theorem cellsGrounded_shipped_sound_shapeT_of_trailer_kept (V : Type u) [Ix.Kern
     cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer
       (fun {img} hag {args} hargs {s_core s_img} hload hab heq {σ t_img} hr =>
         hKept w.ce w.writeChecked hag hargs hload hab heq hr)
-  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm,
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm, cellsGroundedParityFacts_of_witness w,
     layoutIs_cells_trailer hlay w.ce w.trailerOk, htr, hSafety, hTier1, hTier2⟩
 
 /-- **Unconditional Mode `0x03` shipped-ELF soundness (`verifyCellsExeBytesGrounded`, scalar
 shape)**: directly from `verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg`,
 `vg.isScalarShape = true`, and `vg.claim.roleTable = some roleTable` (with zero `hnoTrap`,
-`hTrace`, or `hKept` hypotheses), delivers `Admits`, `LayoutIs claim exe`, `CellsTrailedFacts`,
-`CellsCoreSafety claim exe`, arbitrary-size `CellsFileTier1`, and full `Tier2 claim exe`
-(`SysAllowed ∧ ¬ Unspecified ∧ Kept`) on the shipped `.ix.cert` file `exe`. -/
+`hTrace`, or `hKept` hypotheses), delivers `Admits`, `CellsGroundedParityFacts`, `LayoutIs claim
+exe`, `CellsTrailedFacts`, `CellsCoreSafety claim exe`, arbitrary-size `CellsFileTier1`, and full
+`Tier2 claim exe` (`SysAllowed ∧ ¬ Unspecified ∧ Kept`) on the shipped `.ix.cert` file `exe`. -/
 theorem cellsGrounded_shipped_sound (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -1062,6 +1155,7 @@ theorem cellsGrounded_shipped_sound (V : Type u) [Ix.Kernel.SetTheory V]
       (ce : X86.Exe.Cells.Certified vg.input),
       let claim := cellsGroundedClaim vg roleTable limits
       Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
       LayoutIs claim exe ∧
       CellsTrailedFacts claim vg.input exe ∧
       CellsCoreSafety claim exe ∧
@@ -1074,15 +1168,15 @@ theorem cellsGrounded_shipped_sound (V : Type u) [Ix.Kernel.SetTheory V]
     hcanon hTransfer
   have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
     cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer hKept
-  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm,
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm, cellsGroundedParityFacts_of_witness w,
     layoutIs_cells_trailer hlay w.ce w.trailerOk, htr, hSafety, hTier1, hTier2⟩
 
 /-- **Unconditional Mode `0x03` shipped-ELF soundness (`verifyCellsExeBytesGrounded`,
 `SrcShape.certOkT`)**: directly from `verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll =
 .ok vg`, `vg.claim.roleTable = some roleTable`, and per-root `hnoTrap` (with zero `hTrace` or
-`hKept` hypotheses), delivers `Admits`, `LayoutIs claim exe`, `CellsTrailedFacts`,
-`CellsCoreSafety claim exe`, arbitrary-size `CellsFileTier1`, and full `Tier2 claim exe`
-(`SysAllowed ∧ ¬ Unspecified ∧ Kept`) on the shipped `.ix.cert` file `exe`. -/
+`hKept` hypotheses), delivers `Admits`, `CellsGroundedParityFacts`, `LayoutIs claim exe`,
+`CellsTrailedFacts`, `CellsCoreSafety claim exe`, arbitrary-size `CellsFileTier1`, and full
+`Tier2 claim exe` (`SysAllowed ∧ ¬ Unspecified ∧ Kept`) on the shipped `.ix.cert` file `exe`. -/
 theorem cellsGrounded_shipped_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
@@ -1096,6 +1190,7 @@ theorem cellsGrounded_shipped_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
       (ce : X86.Exe.Cells.Certified vg.input),
       let claim := cellsGroundedClaim vg roleTable limits
       Admits.{u} claim envBytes acc ∧
+      CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
       LayoutIs claim exe ∧
       CellsTrailedFacts claim vg.input exe ∧
       CellsCoreSafety claim exe ∧
@@ -1108,7 +1203,7 @@ theorem cellsGrounded_shipped_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
     hcanon hTransfer
   have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
     cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer hKept
-  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm,
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm, cellsGroundedParityFacts_of_witness w,
     layoutIs_cells_trailer hlay w.ce w.trailerOk, htr, hSafety, hTier1, hTier2⟩
 
 end IxCC.Correct
