@@ -20,9 +20,8 @@ does not produce, over PLAIN hypotheses (no class kit):
 * **`hconclTy`** (`genConclTy_of`): the conclusion's typing at every fit of
   the generated binder data, read at the generated classes.
 
-Ported from the parked class checker's `ClassInd.lean` (`ClassPres.uniq`,
-`genConclTy_of`); `genUniq` states the one-node-per-class presentation's
-fields it used as plain hypotheses, indexed by class.
+`genUniq` states the fields of the one-node-per-class presentation that
+it uses as plain hypotheses, indexed by class.
 -/
 
 namespace Ix.Kernel.Model

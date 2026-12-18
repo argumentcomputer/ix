@@ -6,7 +6,7 @@ import IxCK.Kernel.Verify.Inductives.NestScope
 public section
 
 /-!
-# A generated minor premise, as syntax (G1-syn, `hminor`)
+# A generated minor premise, as syntax (`hminor`)
 
 The generated recursor stage generates, per minor slot `s` of class `c`
 and constructor `x`, the minor premise's type

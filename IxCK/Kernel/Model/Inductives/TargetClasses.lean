@@ -24,8 +24,8 @@ parameters.  Here they are DEFINED, once, for a target check at ANY
 majors:
 
 * every class is ONE recorded lfp clause read at a level assignment, a
-  parameter frame and a component (charter item 5: "the model uses
-  nothing from an inductive but its lfp clause") — `tgtClsD`/`tgtClsψ`/
+  parameter frame and a component (the model uses nothing from an
+  inductive but its lfp clause) — `tgtClsD`/`tgtClsψ`/
   `tgtClsFr`/`tgtClsM`:
   - a MEMBER major's class is the block's own datum `d.toLfp` at `ψ`, the
     prefix's first `nP` values and the member `recTgtAt c`;

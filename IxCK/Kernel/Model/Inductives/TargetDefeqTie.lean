@@ -45,10 +45,10 @@ abstraction read at the members' values gives it directly.
 * `walkCtx_holes` — the prefix's walk context extended by the holes at
   values of the formers' types;
 * `param_read_eq` — one matched pair (`ParamMatch`) reads alike at the
-  prefix (the port of the parked `TargetDefeqTie.param_read_eq`);
+  prefix;
 * `params_read_eq` — a matched parameter spine's readings, mapped;
 * `keyFrame_eq_of_params` — spines reading alike give one key frame
-  (whence one fit, one carrier, one index set: the parked `tie_fits`).
+  (whence one fit, one carrier, one index set).
 -/
 
 namespace Ix.Kernel.Model
@@ -297,8 +297,8 @@ theorem readAgree_lift
       rw [hval, ← hvl, interp_liftN_consList]
 
 set_option maxHeartbeats 4000000 in
-/-- **One matched parameter pair reads alike at the prefix** (the port of
-the parked `param_read_eq`): at a prefix walk context over the openers
+/-- **One matched parameter pair reads alike at the prefix**: at a
+prefix walk context over the openers
 `pfvs`, with the holes valued at the members' own values `hv` (values of
 the formers' types, `hformer`; the abstraction read back, `hnames`), a
 pair the class match passed (`ParamMatch`) has one reading at the
@@ -406,7 +406,7 @@ end Walk
 /-! ## One key frame -/
 
 /-- (Key md) frames of spines reading alike agree (whence one hole fit, one
-carrier, one index set — the parked `tie_fits`). -/
+carrier, one index set). -/
 theorem keyFrame_eq_of_params {dsa₁ dsa₂ : List AnnotTerm} {hi : Nat} {ρ : Nat → V}
     (h : dsa₁.map (interp V ρ) = dsa₂.map (interp V ρ)) :
     keyFrame dsa₁ hi ρ = keyFrame dsa₂ hi ρ := by

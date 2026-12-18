@@ -67,12 +67,6 @@ variable {V : Type w} [SetTheory V] {μ : CheckMode}
 
 /-! ## Syntax -/
 
-private theorem annotMkAppN_append (f : AnnotTerm) :
-    ∀ (as bs : List AnnotTerm),
-      AnnotTerm.mkAppN f (as ++ bs) = AnnotTerm.mkAppN (AnnotTerm.mkAppN f as) bs
-  | [], _ => rfl
-  | _ :: as, bs => annotMkAppN_append _ as bs
-
 omit [SetTheory V] in
 theorem mkAppN_append' : ∀ (as bs : List (Expr md)) (f : (Expr md)),
     Expr.mkAppN f (as ++ bs) = Expr.mkAppN (Expr.mkAppN f as) bs
@@ -763,7 +757,7 @@ theorem genCls_open (hμ : μ.verifiedChecks = true)
           = (tgtMajor out c).ds.length + tgtClsM mc pp.toBlockShape out c by omega,
         hr, Option.getD_some, annotLiftN_mkAppN,
         liftN_eq_self_of_closed (mpC.base2.cval_closedL _ _) 0 _]
-    rw [AnnotTerm.substAV_mkAppN, hhead, ← annotMkAppN_append] at heq
+    rw [AnnotTerm.substAV_mkAppN, hhead, ← Ix.Kernel.Model.Rules.AnnotTerm.mkAppN_appendK] at heq
     have hvsE := AnnotTerm.mkAppN_inj_head heq.symm
     have hvsM := denoteMetaSpine_eq_map hvs
     rw [tgtEsAV, hcbE, hcE, Expr.getAppArgs_mkAppN, hB]

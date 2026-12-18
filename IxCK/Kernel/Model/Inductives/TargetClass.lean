@@ -12,8 +12,8 @@ public section
 At a nested block every recursor's major is a CLASS of the recursor
 model (`graphRecPre_core`): a member of the block (the block's own
 record), or an outside container at an instantiation.  An outside
-class is presented by ONE recorded clause — charter item 5, "the model
-uses nothing from an inductive but its lfp clause" — the recorded block
+class is presented by ONE recorded clause — the model uses nothing
+from an inductive but its lfp clause — the recorded block
 holding the major's inductive as a member, found by the carrier's
 coverage (`LfpCover.cover`), whose constructors are the major's
 (`LfpCover.own`: the environment's constructor entries of a recorded

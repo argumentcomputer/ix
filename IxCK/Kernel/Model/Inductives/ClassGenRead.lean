@@ -14,7 +14,7 @@ import IxCK.Kernel.Verify.Leaves
 public section
 
 /-!
-# The generated recursor TYPE, read (G1-syn, the type side)
+# The generated recursor TYPE, read
 
 The generated recursor stage generates, per class `c`, the recursor type
 
