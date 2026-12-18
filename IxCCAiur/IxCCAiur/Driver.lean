@@ -947,7 +947,7 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (h
   P.globalList.filterMap fun (f, gd) =>
     if !live.contains f then none
     else
-      -- Keep large callers (`> 3072` nodes, e.g. `checkDecl`/`defeqStep`/`coreKnot`) focused on
+      -- Keep large callers (`> 3072` nodes, e.g. `checkDecl`/`defeqBody`/`coreKnot`) focused on
       -- closure-eliminating callees rather than bloating them with large single-use or small helpers.
       let allowSmall := includeSmall && gd.body.nodesLe 3072
       let sites : Std.HashSet Anf.GlobalId := gd.body.sites.foldl (·.insert ·) {}
@@ -1271,7 +1271,7 @@ private def produceDictSpecCert (B : Anf.Specialize.Budgets) (inv : Nat) (P : An
             | _ => m
           let sz := sizeMap.getD g 0
           -- Recursive callees: single-caller and tiny combinators (`sz ≤ 128`, e.g. `List.foldlM`)
-          -- specialize on all closure args; large multi-caller loops (`coreKnot`, `defeqLoop`,
+          -- specialize on all closure args; large multi-caller loops (`coreKnot`, `lazyDeltaReduction`,
           -- `whnfLoop`) restrict to `strictSharedFixed` (no local `.fn`s) to prevent cloning.
           -- Non-recursive callees ONLY specialize on dictionary/global/pap args (`dictFixed`,
           -- e.g. `Except.instMonad` / `fueledOps`), never bare anonymous `.fn` minor premises of

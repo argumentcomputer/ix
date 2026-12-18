@@ -1823,7 +1823,6 @@ attribute [circuit_group "ixvm_k_whnf_cold"]
 
 attribute [circuit_group "ixvm_k_defeq_cold"]
   Ix.Kernel.defeqBody
-  Ix.Kernel.defeqLoop
   Ix.Kernel.inferBody
   Ix.Kernel.annotateBody
   Ix.Kernel.annotateBodySilent
