@@ -347,6 +347,15 @@ run in both modes, so this body takes no `CheckMode` at all. -/
     | _ => pure false
   | _ => pure false
 
+/-- Twin of `propIrrelCommit`. -/
+@[specialize md r] def propIrrelCommitI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+    (CheckCM md) (Option Bool) := do
+  if ← propIrrelI r fe depth a b then
+    let ta ← r.inferIO depth a
+    let tb ← r.inferIO depth b
+    pure (some (← r.defeq depth ta tb))
+  else pure none
+
 /-- The projection-application spine
 `[proj_0 targs b, …]` (structural recursion; the spec side is a pure
 `List.map`). -/
@@ -2021,7 +2030,9 @@ the grade propagates exactly as official's `infer_only` does. -/
     match ← quickDefEqI mode r depth a' b' with
     | some v => pure v
     | none =>
-    if ← propIrrelI r fe depth a' b' then pure true else
+    match ← propIrrelCommitI r fe depth a' b' with
+    | some v => pure v
+    | none =>
     match ← lazyDeltaReductionI mode r fe depth defeqLoopFuel a' b' with
     | .verdict v => pure v
     | .unknown a₁ b₁ =>

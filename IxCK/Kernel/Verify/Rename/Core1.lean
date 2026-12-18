@@ -262,4 +262,16 @@ theorem propIrrel_sim (hE : EnvRelG P f L env env') (hr : CoreSim P f r r') (d :
     | _ => exact SimV.pureT false
   | _ => exact SimV.pureT false
 
+theorem propIrrelCommit_sim (hE : EnvRelG P f L env env') (hr : CoreSim P f r r') (d : Nat)
+    {a b : Expr md} (ha : a.Good P) (hb : b.Good P) :
+    SimV (propIrrelCommit r env d a b)
+      (propIrrelCommit r' env' d (a.mapKeys f) (b.mapKeys f)) := by
+  unfold propIrrelCommit
+  refine SimE.bind (propIrrel_sim hE hr d ha hb) (fun ok _ => ?_)
+  refine SimE.ite Iff.rfl (fun _ => ?_) (fun _ => SimV.pureT none)
+  refine SimE.bind (hr.inferIO d a ha) (fun ta hta => ?_)
+  refine SimE.bind (hr.inferIO d b hb) (fun tb htb => ?_)
+  refine SimE.bind (hr.defeq d ta tb hta htb) (fun v _ => ?_)
+  exact SimV.pureT _
+
 end Ix.Kernel

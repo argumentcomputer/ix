@@ -135,6 +135,36 @@ theorem propIrrelC_sim (ih : SSimC mode env f) {d : Nat} {i j : Expr md}
     | letE t v b' _ => exact SimC.pure hs₄ rfl
     | proj s i e => exact SimC.pure hs₄ rfl
 
+/-- Proof irrelevance as a decision: `propIrrelC_sim`, then the two io
+inferences and the comparison of their results. -/
+theorem propIrrelCommitC_sim (ih : SSimC mode env f) {d : Nat} {i j : Expr md}
+    {a b : Expr md} {s₀ : CState md} (hs : CSOK mode env s₀)
+    (hdena : RelC i a) (hdenb : RelC j b)
+    (hwa : Expr.WScoped d a) (hwb : Expr.WScoped d b) :
+    SimC mode env s₀ RelVC
+      (propIrrelCommitI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i j)
+      (propIrrelCommit (fueledFns mode env) env d a b) := by
+  obtain rfl : a = i := hdena.symm
+  obtain rfl : b = j := hdenb.symm
+  unfold propIrrelCommitI propIrrelCommit
+  refine SimC.bind (propIrrelC_sim ih hs rfl rfl hwa hwb)
+    (fun s₁ rp rp' hs₁ hPp => ?_)
+  obtain rfl : rp = rp' := hPp
+  cases rp with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact SimC.pure hs₁ rfl
+  | true =>
+    simp only [↓reduceIte]
+    refine SimC.bind (ih.inferIO hs₁ rfl hwa) (fun s₂ ta tax hs₂ hP₂ => ?_)
+    obtain ⟨htad, hwta⟩ := hP₂
+    refine SimC.bind (ih.inferIO hs₂ rfl hwb) (fun s₃ tb tbx hs₃ hP₃ => ?_)
+    obtain ⟨htbd, hwtb⟩ := hP₃
+    refine SimC.bind (ih.defeq hs₃ htad htbd hwta hwtb)
+      (fun s₄ v v' hs₄ hP₄ => ?_)
+    obtain rfl : v = v' := hP₄
+    exact SimC.pure hs₄ rfl
+
 /-- `Expr.isBoolTrue` transported along the value equation. -/
 theorem isBoolTrue_spec' {e : Expr md} {ex : Expr md}
     (h : e = ex) : Expr.isBoolTrue e = ex.isBoolTrue := by

@@ -636,6 +636,18 @@ macro "snd_tac2" : tactic =>
     snd_step2 <;> snd_step2 <;> snd_step2 <;> snd_step2 <;>
     snd_step2 <;> snd_step2 <;> snd_step2)
 
+theorem propIrrelCommit_fst_proj (d : Nat) (a b : Expr md) :
+    (propIrrelCommit (pairFns r₁ r₂ h) env d a b).val.1 =
+      propIrrelCommit r₁ env d a b := by
+  unfold propIrrelCommit
+  fst_tac2
+
+theorem propIrrelCommit_snd_proj (d : Nat) (a b : Expr md) :
+    (propIrrelCommit (pairFns r₁ r₂ h) env d a b).val.2 =
+      propIrrelCommit r₂ env d a b := by
+  unfold propIrrelCommit
+  snd_tac2
+
 theorem structEtaCert_fst_proj (d : Nat) (a b : Expr md) :
     (structEtaCert mode (pairFns r₁ r₂ h) env d a b).val.1 =
       structEtaCert mode r₁ env d a b := by
@@ -1013,6 +1025,7 @@ macro "fst_core4" x:tactic : tactic =>
     | (rw [ensureSort_fst_proj])
     | (rw [proofIrrel_fst_proj])
     | (rw [propIrrel_fst_proj])
+    | (rw [propIrrelCommit_fst_proj])
     | (rw [structEtaCertWith_fst_proj])
     | (rw [structUnitCert_fst_proj])
     | (rw [etaCert_fst_proj])
@@ -1071,6 +1084,7 @@ macro "snd_core4" x:tactic : tactic =>
     | (rw [ensureSort_snd_proj])
     | (rw [proofIrrel_snd_proj])
     | (rw [propIrrel_snd_proj])
+    | (rw [propIrrelCommit_snd_proj])
     | (rw [structEtaCertWith_snd_proj])
     | (rw [structUnitCert_snd_proj])
     | (rw [etaCert_snd_proj])

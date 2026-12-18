@@ -391,8 +391,10 @@ theorem defeqBody_sim (mode : CheckMode) (hE : EnvRelG P f L env env') (hr : Cor
   cases o with
   | some v => exact SimV.pureT v
   | none =>
-  refine SimE.bind (propIrrel_sim hE hr d ha' hb') (fun ok₁ _ => ?_)
-  refine SimE.ite Iff.rfl (fun _ => SimV.pureT true) (fun _ => ?_)
+  refine SimE.bind (propIrrelCommit_sim hE hr d ha' hb') (fun o₁ _ => ?_)
+  cases o₁ with
+  | some v => exact SimV.pureT v
+  | none =>
   refine SimE.bind (lazyDeltaReduction_sim mode hE hr d _ ha' hb') (fun res hres => ?_)
   cases res with
   | verdict v => exact SimV.pureT v

@@ -1039,6 +1039,29 @@ private theorem propIrrel_shift (henv : EnvWF env)
   cases w' <;> try rfl
   case fvar => rw [shiftFrom_fvar]
 
+/-- Proof irrelevance as a decision: `propIrrel_shift`, then the two
+io inferences and the comparison of their results, each
+shift-invariant. -/
+private theorem propIrrelCommit_shift (henv : EnvWF env)
+    (ih : ShiftClaims mode env fuel) {p d : Nat} (hpd : p ≤ d) {a b : Expr md}
+    (hwa : WScoped d a) (hwb : WScoped d b) :
+    propIrrelCommit (pureFns mode env fuel) env (d + 1) (shiftFrom p a)
+        (shiftFrom p b) =
+      propIrrelCommit (pureFns mode env fuel) env d a b := by
+  simp only [propIrrelCommit]
+  refine bind_congr_eq (propIrrel_shift henv ih hpd hwa hwb) ?_
+  intro c _
+  refine ite_congr' (fun _ => ?_) (fun _ => rfl)
+  refine bind_congr _ (ih.inferIO hpd hwa) ?_
+  intro ta hta
+  have hwta : WScoped d ta := inferTypeIO_WScoped henv fuel hta hwa
+  refine bind_congr _ (ih.inferIO hpd hwb) ?_
+  intro tb htb
+  have hwtb : WScoped d tb := inferTypeIO_WScoped henv fuel htb hwb
+  refine bind_congr_eq (ih.defeq hpd hwta hwtb) ?_
+  intro v _
+  rfl
+
 private theorem projCert_shift (henv : EnvWF env) (ih : ShiftClaims mode env fuel)
     {p d : Nat} (hpd : p ≤ d) (lic : Bool) {c : Key md} {us : List Level}
     {args : List (Expr md)} (hwargs : ∀ x ∈ args, WScoped d x) :
@@ -3005,9 +3028,12 @@ private theorem defeq_step (henv : EnvWF env)
   | some v => rfl
   | none =>
   dsimp only
-  refine bind_congr_eq (propIrrel_shift henv ih hpd hwwa hwwb) ?_
-  rintro rpi -
-  refine ite_congr' (fun _ => rfl) (fun _ => ?_)
+  refine bind_congr_eq (propIrrelCommit_shift henv ih hpd hwwa hwwb) ?_
+  intro o₁ _
+  cases o₁ with
+  | some v => rfl
+  | none =>
+  dsimp only
   refine bind_congr (LazyRes.mapE (shiftFrom p))
     (lazyDeltaReduction_shift henv ih _ hpd hwwa hwwb) ?_
   intro lr hlr

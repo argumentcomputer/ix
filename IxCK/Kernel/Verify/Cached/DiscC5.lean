@@ -771,15 +771,13 @@ theorem defeqBodyC_sim (hμ : mode.verifiedChecks = true) (ih : SSimC mode env f
   | some v => exact SimC.pure hs₃ rfl
   | none =>
   dsimp only
-  refine SimC.bind (propIrrelC_sim ih hs₃ rfl rfl hwa' hwb')
+  refine SimC.bind (propIrrelCommitC_sim ih hs₃ rfl rfl hwa' hwb')
     (fun s₄ rp rp' hs₄ hPp => ?_)
   obtain rfl : rp = rp' := hPp
   cases rp with
-  | true =>
-    simp only [↓reduceIte]
-    exact SimC.pure hs₄ rfl
-  | false =>
-  simp only [Bool.false_eq_true, ↓reduceIte]
+  | some v => exact SimC.pure hs₄ rfl
+  | none =>
+  dsimp only
   refine SimC.bind (lazyDeltaReductionC_sim hμ ih henv _ hs₄ rfl rfl hwa' hwb')
     (fun s₅ lr lr' hs₅ hPl => ?_)
   obtain ⟨rfl, hsc⟩ := hPl

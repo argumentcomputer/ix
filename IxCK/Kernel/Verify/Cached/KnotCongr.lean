@@ -220,6 +220,11 @@ theorem propIrrelI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     propIrrelI r fe₁ = propIrrelI r fe₂ := by
   funext depth a b; unfold propIrrelI; simp only [hfe]
 
+/-- `propIrrelCommitI` reads `fe` only through `propIrrelI`. -/
+theorem propIrrelCommitI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
+    propIrrelCommitI r fe₁ = propIrrelCommitI r fe₂ := by
+  funext depth a b; unfold propIrrelCommitI; simp only [propIrrelI_congr hfe]
+
 /-- `projAppsI` reads `fe` only through `find?`. -/
 theorem projAppsI_congr (hfe : fe₁.find? = fe₂.find?) :
     projAppsI fe₁ = projAppsI fe₂ := by
@@ -476,7 +481,7 @@ theorem defeqStuckI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
 theorem defeqBodyI_congr (hfe : fe₁.find? = fe₂.find?) (r : CoreFnsI md) :
     defeqBodyI mode r fe₁ = defeqBodyI mode r fe₂ := by
   funext depth a b; unfold defeqBodyI
-  simp only [propIrrelI_congr hfe, lazyDeltaReductionI_congr hfe,
+  simp only [propIrrelCommitI_congr hfe, lazyDeltaReductionI_congr hfe,
     defeqProjPairI_congr hfe, defeqStuckI_congr hfe]
 
 /-- `annotPwPiI` reads `fe` only through `find?`. -/

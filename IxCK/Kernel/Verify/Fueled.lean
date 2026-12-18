@@ -341,6 +341,12 @@ theorem structEtaCert_atF (d : Nat) (a b : Expr md) (F : Nat) :
   unfold structEtaCert
   atF_tac2
 
+theorem propIrrelCommit_atF (d : Nat) (a b : Expr md) (F : Nat) :
+    (propIrrelCommit (fueledFns mode env) env d a b).val F =
+      propIrrelCommit (pureFns mode env F) env d a b := by
+  unfold propIrrelCommit
+  atF_tac2
+
 -- Outer casing peeled by hand (as in `IxCK/Kernel/Verify/PairM.lean`): the
 -- body outgrew the split-driven macro.
 set_option maxHeartbeats 800000 in
@@ -421,6 +427,7 @@ macro "atF_core3" x:tactic : tactic =>
     | (rw [ensureSort_atF])
     | (rw [proofIrrel_atF])
     | (rw [propIrrel_atF])
+    | (rw [propIrrelCommit_atF])
     | (rw [structEtaCertWith_atF])
     | (rw [structUnitCert_atF])
     | (rw [etaCert_atF])
@@ -537,6 +544,7 @@ macro "atF_core4" x:tactic : tactic =>
     | (rw [ensureSort_atF])
     | (rw [proofIrrel_atF])
     | (rw [propIrrel_atF])
+    | (rw [propIrrelCommit_atF])
     | (rw [structEtaCertWith_atF])
     | (rw [structUnitCert_atF])
     | (rw [etaCert_atF])

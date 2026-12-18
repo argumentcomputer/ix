@@ -237,6 +237,9 @@ abbrev proofIrrelFueled (mode : CheckMode) (env : Env md) (fuel : Nat) : Nat →
 abbrev propIrrelFueled (mode : CheckMode) (env : Env md) (fuel : Nat) : Nat → Expr md → Expr md →
     CheckM md Bool := propIrrel (pureFns mode env fuel) env
 
+abbrev propIrrelCommitFueled (mode : CheckMode) (env : Env md) (fuel : Nat) : Nat → Expr md →
+    Expr md → CheckM md (Option Bool) := propIrrelCommit (pureFns mode env fuel) env
+
 abbrev stuckIrrelFueled (mode : CheckMode) (env : Env md) (fuel : Nat) : Nat → Expr md → Expr md →
     CheckM md Bool := stuckIrrel mode (pureFns mode env fuel) env
 
@@ -330,6 +333,8 @@ theorem proofIrrel_fold (env : Env md) (fuel : Nat) :
     proofIrrel (pureFns mode env fuel) env = proofIrrelFueled mode env fuel := rfl
 theorem propIrrel_fold (env : Env md) (fuel : Nat) :
     propIrrel (pureFns mode env fuel) env = propIrrelFueled mode env fuel := rfl
+theorem propIrrelCommit_fold (env : Env md) (fuel : Nat) :
+    propIrrelCommit (pureFns mode env fuel) env = propIrrelCommitFueled mode env fuel := rfl
 theorem stuckIrrel_fold (env : Env md) (fuel : Nat) :
     stuckIrrel mode (pureFns mode env fuel) env = stuckIrrelFueled mode env fuel := rfl
 theorem structEtaCert_fold (env : Env md) (fuel : Nat) :

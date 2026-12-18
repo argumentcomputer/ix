@@ -455,12 +455,12 @@ def iotaIndexOk (r : (CoreFns md) m) (env : Env md) (depth : Nat) (mI rP cnP : N
 basis unit type (all of whose inhabitants are the proof point in the
 model), or both sides' types' *sorts* are `Prop`.  In the model
 everything inhabiting a proposition is the proof point, so any two such
-terms are equal — no common-type check is needed: soundness holds
-without it, and the annotation-first discipline (every subterm is
-checked before definitional equality compares it; congruence compares
-argument pairs only after the earlier arguments matched) makes a
-heterogeneous comparison unreachable, so the official kernel's check is
-implied (see DESIGN.md, design-review triage). -/
+terms are equal, and soundness needs no common-type check.  Lean's
+kernel does compare the two propositions, and two proofs can reach
+conversion with propositions that differ even after their earlier
+arguments matched (an argument both propositions depend on, equated by
+proof irrelevance itself): `propIrrelCommit`, which `defeqBody` runs
+before lazy delta, makes that comparison, and its answer is final. -/
 def proofIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) :
     m Bool := do
   -- every inference here is at the io grade (official's
@@ -527,6 +527,26 @@ def propIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) 
       pure (okA && okB)
     | _ => pure false
   | _ => pure false
+
+/-- **Proof irrelevance as a decision** (official's
+`is_def_eq_proof_irrel` and its use in `is_def_eq_core`,
+`type_checker.cpp:1202-1203`): when both sides are proofs (`propIrrel`),
+the answer is the comparison of their propositions, and it is final;
+otherwise the test does not apply (`none`) and the comparison goes on.
+A `false` here ends the comparison as Lean's does: two proofs of
+propositions that are not definitionally equal are never compared by
+their structure afterwards (con-leche's `irrel_commit` fixture, where
+congruence would otherwise equate them through an argument the two
+propositions depend on).  Lean applies the test whenever the left side
+is a proof; this one needs both sides to be, so a proof against a
+non-proof is left to the later checks, where it is never equal. -/
+def propIrrelCommit (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) :
+    m (Option Bool) := do
+  if ← propIrrel r env depth a b then
+    let ta ← r.inferIO depth a
+    let tb ← r.inferIO depth b
+    pure (some (← r.defeq depth ta tb))
+  else pure none
 
 /-- The per-projection telescope certificates of a structural eta
 certification at a **projection-function** slot family (the modeled
@@ -1946,9 +1966,9 @@ def defeqStuck (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md)
 left side fvar-free — official's `(!has_fvar(t) || m_eager_reduce) &&
 is_constant(s, Bool.true)`; the eager flag is not mirrored); the cheap
 head normalization of both sides (`whnfCore` with `cheap_proj`);
-`quickDefEq`; proof irrelevance (`is_def_eq_proof_irrel`, after the
-cheap head normalization and before any delta, in Lean's order); the
-lazy-delta loop
+`quickDefEq`; proof irrelevance (`propIrrelCommit`, official's
+`is_def_eq_proof_irrel`, after the cheap head normalization and before
+any delta, in Lean's order); the lazy-delta loop
 (`lazyDeltaReduction`); the proj/proj check (`defeqProjPair`); the
 FULL `whnfCore` of both sides and, if either changed, a restart; and
 the stuck comparison (`defeqStuck`).  The restarts — after a literal
@@ -1966,7 +1986,9 @@ def defeqBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → Expr md 
     match ← quickDefEq mode r depth a' b' with
     | some v => pure v
     | none =>
-    if ← propIrrel r env depth a' b' then pure true else
+    match ← propIrrelCommit r env depth a' b' with
+    | some v => pure v
+    | none =>
     match ← lazyDeltaReduction mode r env depth defeqLoopFuel a' b' with
     | .verdict v => pure v
     | .unknown a₁ b₁ =>

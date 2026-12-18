@@ -259,6 +259,22 @@ theorem defeqStuck_inv {d : Nat} {a b : Expr md}
   · -- distinct stuck head symbols
     exact hfall h
 
+/-- A `true` decision of `propIrrelCommit` comes from a `true` of
+`propIrrel`: the comparison of the two propositions only narrows it. -/
+theorem propIrrelCommit_inv {mode : CheckMode} {env : Env md} {fuel d : Nat} {a b : Expr md}
+    (h : propIrrelCommitFueled mode env fuel d a b = .ok (some true)) :
+    propIrrelFueled mode env fuel d a b = .ok true := by
+  dsimp only [propIrrelCommitFueled] at h
+  simp only [propIrrelCommit, Bind.bind, Except.bind] at h
+  rw [propIrrel_fold] at h
+  cases hp : propIrrelFueled mode env fuel d a b with
+  | error err => rw [hp] at h; exact nomatch h
+  | ok v =>
+  rw [hp] at h
+  cases v with
+  | true => rfl
+  | false => simp [pure, Except.pure] at h
+
 /-- `Expr.isBoolTrue` reads exactly the constant `Bool.true`. -/
 theorem isBoolTrue_iff {e : Expr md} : e.isBoolTrue = true ↔ e = .const boolTrueName [] := by
   cases e <;> (try cases ‹List Level›) <;> simp [Expr.isBoolTrue]
@@ -286,7 +302,7 @@ theorem defeqBody_inv {d : Nat} {a b : Expr md}
             whnfCore .verified env fuel d b₁ = .ok b₂ ∧
             isDefEqCore .verified env fuel d a₂ b₂ = .ok true)) := by
   simp only [defeqBody, Bind.bind, Except.bind, whnfCore_def,
-    propIrrel_fold, boolTrueShortcut_fold, quickDefEq_fold,
+    propIrrelCommit_fold, boolTrueShortcut_fold, quickDefEq_fold,
     lazyDeltaReduction_fold, defeqProjPair_fold, defeqStuck_fold, defeq_def] at h
   by_cases hab : (a == b) = true
   · exact Or.inl (eq_of_beq hab)
@@ -332,15 +348,18 @@ theorem defeqBody_inv {d : Nat} {a b : Expr md}
     exact Or.inl rfl
   | none =>
   dsimp only at h
-  cases hir : propIrrelFueled .verified env fuel d a' b' with
+  cases hir : propIrrelCommitFueled .verified env fuel d a' b' with
   | error err => rw [hir] at h; exact nomatch h
   | ok r =>
   rw [hir] at h
   dsimp only at h
   cases r with
-  | true => exact Or.inr (Or.inl rfl)
-  | false =>
-  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  | some v =>
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact Or.inr (Or.inl (propIrrelCommit_inv hir))
+  | none =>
+  dsimp only at h
   cases hl : lazyDeltaReductionFueled .verified env fuel d defeqLoopFuel a' b' with
   | error err => rw [hl] at h; exact nomatch h
   | ok lr =>
