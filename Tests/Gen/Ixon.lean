@@ -641,7 +641,8 @@ instance : Sampleable ConstantMeta := ⟨(genConstantMeta)⟩
 
 /-- Generate a Named entry with proper metadata.
     Exercises both `none` and `some (addr, meta)` for the `original` field
-    so the FFI roundtrip test covers the full `Option` encoding. -/
+    so the FFI object roundtrip covers the full `Option` encoding; an entry
+    with `some` is never serialized, since every reader refuses it. -/
 def genNamed : Gen Named := do
   let addr ← genAddress
   let constMeta ← genConstantMeta
@@ -765,7 +766,8 @@ partial def nameComponentEntries (name : Ix.Name) (acc : Array RawNameEntry := #
     keys outside `consts` (§3/§5 are index-keyed). Assumptions stay
     opaque addresses.
 
-    Named entries carry REAL metadata whose name addresses are drawn from
+    Named entries carry no `original` (every reader refuses one) and
+    REAL metadata whose name addresses are drawn from
     the env's §4 name pool (component closure of `names` + named leaf
     names + anon): the Lean writer silently maps out-of-index addresses
     to 0 while the Rust writer errors, so pool-constrained generation is
@@ -791,18 +793,11 @@ def genRawEnv : Gen RawEnv := do
     let i ← Gen.chooseNat 0 (consts.size - 1)
     let addr := (consts[i % consts.size]!).addr
     let constMeta ← genConstantMeta genPoolAddr
-    -- `original` stays a raw address on the wire (may reference an
-    -- assumed constant), so it is unconstrained; its metadata is
-    -- name-indexed like the primary metadata.
-    let original ← frequency [
-      (3, pure none),
-      (1, (fun a m => some (a, m)) <$> genAddress <*> genConstantMeta genPoolAddr),
-    ]
     let hints ← frequency [
       (1, pure none),
       (2, some <$> genReducibilityHints),
     ]
-    named := named.push { name, addr, constMeta, original, hints }
+    named := named.push { name, addr, constMeta, hints }
   let blobs ← genSmallArray genRawBlob
   let comms ← genSmallArray genRawComm
   -- §4 carries the full component closure (see `nameComponentEntries`) —

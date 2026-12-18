@@ -418,8 +418,7 @@ def envUnitTests : LSpec.Spec := do
       env := env.storeConst constAddr namedConst
       env := { env with names := RawEnv.addNameComponents env.names nestedName }
       env := env.registerName nestedName
-        { addr := constAddr, constMeta := .empty,
-          original := some (Address.blake3 (ByteArray.mk #[99]), .empty) }
+        { addr := constAddr, constMeta := .empty }
       return env
     expect (envSerdeUnit envWithNestedName)
   it "Env with blob+comm roundtrip" do
@@ -497,6 +496,13 @@ def envSerdeAndRustParity (raw : RawEnv) : Bool :=
       | .ok rustBytes => bytes1 == rustBytes
       | .error _ => false
     leanRoundtrip && rustParity
+
+/-- A reader's verdict on an env whose §5 entry carries `Named.original`:
+    refused, with the refusal named in the error. -/
+def refusesNamedOriginal {α : Type} (r : Except String α) : Bool :=
+  match r with
+  | .error e => (e.splitOn "Named.original").length > 1
+  | .ok _ => false
 
 /-- Unit tests for Lean==Rust serialization comparison -/
 def envSerializationUnitTests : LSpec.Spec := do
@@ -594,6 +600,20 @@ def envSerializationUnitTests : LSpec.Spec := do
   itBool "Named env bytes Lean==Rust" (envBytesMatchRust (mkNamedRaw ()))
   itBool "Metadata env bytes Lean==Rust" (envBytesMatchRust (mkMetaRaw ()))
   itBool "Metadata env pure serde" (envSerde (mkMetaRaw ()))
+  -- A §5 entry carrying `Named.original`: both writers still encode it
+  -- byte-identically, and every reader that decodes §5 refuses it, while
+  -- the same env without it reads back.
+  let legacy : RawEnv := { mkNamedRaw () with
+    named := (mkNamedRaw ()).named.map fun n => { n with original := some (n.addr, .empty) } }
+  itBool "Named.original env bytes Lean==Rust" (envBytesMatchRust legacy)
+  itBool "Named env without original pure serde" (envSerde (mkNamedRaw ()))
+  match serEnv legacy.toEnv with
+  | .error e => itBool s!"Named.original env serializes ({e})" false
+  | .ok bytes =>
+    itBool "Named.original refused by deEnv" (refusesNamedOriginal (deEnv bytes))
+    itBool "Named.original refused by deEnvVerifiedLazy"
+      (refusesNamedOriginal (deEnvVerifiedLazy bytes))
+    itBool "Named.original refused by rsDeEnv" (refusesNamedOriginal (rsDeEnv bytes))
 
 /-! ## Canonical env merkle root: Lean vs. Rust agreement -/
 

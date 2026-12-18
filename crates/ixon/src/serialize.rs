@@ -1542,17 +1542,11 @@ pub fn get_named_indexed(
     )
   };
   let (meta, m_len) = decode_window_meta(window, rev).map_err(frame_err)?;
+  check_window_orig_tag(window, m_len)
+    .map_err(|e| orig_tag_err(e, frame_err))?;
   let mut named = Named::new(addr, meta);
   named.set_hints(hints);
-  let end = match decode_window_orig_header(window, m_len).map_err(frame_err)? {
-    None => m_len + 1,
-    Some((orig_addr, orig_off)) => {
-      let (orig_meta, end) =
-        decode_window_orig_meta(window, orig_off, rev).map_err(frame_err)?;
-      named.set_original(orig_addr, orig_meta);
-      end
-    },
-  };
+  let end = m_len + 1;
   // The header's length must frame exactly the bytes the parsers
   // consumed — a mismatch means a desynced, old-format, or tampered
   // entry.
@@ -1566,10 +1560,10 @@ pub fn get_named_indexed(
 }
 
 /// Decode the metadata part of a §5 window (the `meta_len`-framed blob
-/// holding meta + optional original form). Returns the meta and its
-/// encoded length within the window. The window grammar lives in these
-/// three helpers — `get_named_indexed` and the lazy
-/// [`crate::env::LazyMetaWindow`] both parse through them.
+/// holding meta + the `Named.original` tag). Returns the meta and its
+/// encoded length within the window. The window grammar lives in this
+/// helper and [`check_window_orig_tag`] — `get_named_indexed` and the
+/// lazy [`crate::env::LazyMetaWindow`] both parse through them.
 pub(crate) fn decode_window_meta(
   window: &[u8],
   rev: &NameReverseIndex,
@@ -1579,52 +1573,48 @@ pub(crate) fn decode_window_meta(
   Ok((meta, window.len() - slice.len()))
 }
 
-/// Read the original-form header right after the meta part: the
-/// presence tag and, when present, the original's address. Returns the
-/// address and the offset of the original's metadata in the window.
-pub(crate) fn decode_window_orig_header(
+/// The message every reader gives for a §5 entry that carries
+/// `Named.original`. Mirrors Lean `Ixon.namedOriginalRefused`.
+pub const NAMED_ORIGINAL_REFUSED: &str = "§5 named entry carries \
+  Named.original (a pre-rewrite form of an auxiliary-regenerated \
+  constant): only the retired Rust compiler wrote it, and such .ixe files \
+  are not supported; recompile the source with the current compiler";
+
+/// Check the `Named.original` tag right after the meta part of a §5
+/// window. `0` is the only accepted value: `1` introduces an original
+/// form, which every reader refuses ([`NAMED_ORIGINAL_REFUSED`]), and any
+/// other value is malformed. The tag is the window's last byte. Mirrors
+/// Lean `Ixon.getNamedOriginalTag`.
+pub(crate) fn check_window_orig_tag(
   window: &[u8],
   meta_len: usize,
-) -> Result<Option<(Address, usize)>, String> {
+) -> Result<(), String> {
   let mut slice: &[u8] = window
     .get(meta_len..)
     .ok_or_else(|| "Named.original: window truncated".to_string())?;
-  let before = slice.len();
   match get_u8(&mut slice)? {
-    0 => Ok(None),
-    1 => {
-      let addr = get_address(&mut slice)?;
-      Ok(Some((addr, meta_len + (before - slice.len()))))
-    },
+    0 => Ok(()),
+    1 => Err(NAMED_ORIGINAL_REFUSED.to_string()),
     x => Err(format!("Named.original: invalid tag {x}")),
   }
 }
 
-/// Decode the original's metadata at `off` in the window (an offset
-/// from [`decode_window_orig_header`]). Returns the meta and the
-/// offset one past its end, for framing checks.
-pub(crate) fn decode_window_orig_meta(
-  window: &[u8],
-  off: usize,
-  rev: &NameReverseIndex,
-) -> Result<(ConstantMeta, usize), String> {
-  let mut slice: &[u8] = window
-    .get(off..)
-    .ok_or_else(|| "Named.original: window truncated".to_string())?;
-  let before = slice.len();
-  let meta = ConstantMeta::get_with(&mut slice, NameGet::Indexed(rev))?;
-  Ok((meta, off + (before - slice.len())))
+/// A [`check_window_orig_tag`] error as the window parsers report it: the
+/// refusal as is, a truncated or invalid tag as a framing error.
+fn orig_tag_err(e: String, frame_err: impl Fn(String) -> String) -> String {
+  if e == NAMED_ORIGINAL_REFUSED { e } else { frame_err(e) }
 }
 
 /// Validate the full interior structure of a §5 metadata window
-/// (`ConstantMeta` + optional `(Address, ConstantMeta)` + exact framing),
-/// returning `(meta_len, orig_addr)` for [`crate::env::LazyMetaWindow`] while
+/// (`ConstantMeta` + the `Named.original` tag + exact framing), returning
+/// the meta part's length for [`crate::env::LazyMetaWindow`] while
 /// dropping the decoded metadata immediately so lazy/demoted loads reject
-/// corrupt interior §5 bytes at load time without retaining metadata ASTs.
+/// corrupt interior §5 bytes, and a carried original form, at load time
+/// without retaining metadata ASTs.
 pub(crate) fn validate_window(
   window: &[u8],
   rev: &NameReverseIndex,
-) -> Result<(usize, Option<Address>), String> {
+) -> Result<usize, String> {
   let meta_len = window.len();
   let frame_err = |e: String| {
     format!(
@@ -1633,22 +1623,16 @@ pub(crate) fn validate_window(
     )
   };
   let (_meta, m_len) = decode_window_meta(window, rev).map_err(frame_err)?;
-  let (end, orig_addr) =
-    match decode_window_orig_header(window, m_len).map_err(frame_err)? {
-      None => (m_len + 1, None),
-      Some((orig_addr, orig_off)) => {
-        let (_orig_meta, end) =
-          decode_window_orig_meta(window, orig_off, rev).map_err(frame_err)?;
-        (end, Some(orig_addr))
-      },
-    };
+  check_window_orig_tag(window, m_len)
+    .map_err(|e| orig_tag_err(e, frame_err))?;
+  let end = m_len + 1;
   if end != window.len() {
     return Err(format!(
       "get_named_indexed: metadata blob length mismatch (header says \
        {meta_len}, parsed {end}){PRE_NORMAL_LEVELS}"
     ));
   }
-  Ok((m_len, orig_addr))
+  Ok(m_len)
 }
 
 /// Streaming cursor over an env's §5 named entries: parse one `Named`
@@ -2603,7 +2587,7 @@ impl Env {
         Option<ReducibilityHints>,
         usize,
         usize,
-        (usize, Option<Address>),
+        usize,
       )> = Vec::with_capacity(capped_capacity(num_named, buf));
       for _ in 0..num_named {
         let name_idx = get_u64(buf)? as usize;
@@ -4100,8 +4084,7 @@ mod tests {
     let mut g = Gen::new(24);
     for _ in 0..8 {
       let env = gen_env(&mut g);
-      // Plant one entry whose metadata (and original) carry name
-      // references — the indexed encoding the lazy windows must
+      // Plant one entry whose metadata carries name references — the indexed encoding the lazy windows must
       // resolve through the §4 reverse index; `gen_env`'s default
       // metas exercise only the framing.
       let existing: Vec<Address> =
@@ -4116,13 +4099,6 @@ mod tests {
           rich_name.clone(),
         );
         let mut rich = Named::new(
-          sample_addr.clone(),
-          ConstantMeta::new(ConstantMetaInfo::Muts {
-            all: vec![name_addrs.clone()],
-            aux_layout: None,
-          }),
-        );
-        rich.set_original(
           sample_addr.clone(),
           ConstantMeta::new(ConstantMetaInfo::Muts {
             all: vec![name_addrs],
@@ -4148,20 +4124,9 @@ mod tests {
         assert!(!l.is_meta_structured());
         assert_eq!(s.addr, l.addr);
         assert_eq!(s.hints(), l.hints());
-        assert_eq!(s.has_original(), l.has_original());
+        assert!(!s.has_original() && !l.has_original());
+        assert!(s.original().is_none() && l.original().is_none());
         assert_eq!(*s.meta(), *l.meta());
-        match (s.original(), l.original()) {
-          (None, None) => {},
-          (Some((sa, sm)), Some((la, lm))) => {
-            assert_eq!(sa, la);
-            assert_eq!(*sm, *lm);
-          },
-          (s_orig, l_orig) => panic!(
-            "original mismatch: structured={:?} lazy={:?}",
-            s_orig.is_some(),
-            l_orig.is_some()
-          ),
-        }
         // The mutating original-slot APIs materialize the window
         // rather than losing data behind it.
         let mut m = l.clone();
@@ -4339,24 +4304,7 @@ mod tests {
       if !names.is_empty() {
         let name = names[i % names.len()].clone();
         let meta = ConstantMeta::default();
-        // Sometimes generate a Named.original to exercise that serialization path.
-        let original = if bool::arbitrary(g) {
-          // Store the original constant under its true content address —
-          // `Env::get` verifies `Address::hash(bytes) == addr` per entry,
-          // so a random `Address::arbitrary` would be rejected on load.
-          let orig_constant = gen_constant(g);
-          let mut orig_buf = Vec::new();
-          orig_constant.put(&mut orig_buf);
-          let orig_addr = Address::hash(&orig_buf);
-          env.store_const(orig_addr.clone(), orig_constant);
-          Some((orig_addr, ConstantMeta::default()))
-        } else {
-          None
-        };
         let mut named = Named::new(addr.clone(), meta);
-        if let Some((orig_addr, orig_meta)) = original {
-          named.set_original(orig_addr, orig_meta);
-        }
         // Per-name hints ride the §5 entry header — exercise every
         // variant including absent.
         let hint_variant: u8 = Arbitrary::arbitrary(g);
@@ -5363,6 +5311,53 @@ mod tests {
       c.next_entry().unwrap().unwrap();
       assert!(c.next_entry().is_err());
     }
+  }
+
+  /// Every reader that decodes §5 refuses an entry carrying a
+  /// `Named.original`, with [`NAMED_ORIGINAL_REFUSED`]; the same env
+  /// without it reads back byte-identically. The anon readers stop
+  /// before §4 and the lazy index does not decode §5 windows, so they
+  /// read the file either way.
+  #[test]
+  fn named_original_refused_by_every_section5_reader() {
+    let build = |original: bool| {
+      let env = Env::new();
+      let a = store_canonical(&env, defn_const(vec![]));
+      let name = n_test("Target");
+      env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+      let mut named = Named::with_addr(a.clone());
+      if original {
+        named.set_original(a, ConstantMeta::default());
+      }
+      env.register_name(name, named);
+      let mut buf = Vec::new();
+      env.put(&mut buf).unwrap();
+      buf
+    };
+    let honest = build(false);
+    let mut encoded = Vec::new();
+    Env::get(&mut honest.as_slice()).unwrap().put(&mut encoded).unwrap();
+    assert_eq!(honest, encoded);
+    Env::get_demoted_named(&mut honest.as_slice()).unwrap();
+    let index = Env::parse_lazy_index(&honest).unwrap();
+    NamedMetaCursor::open(&honest, &index).unwrap().next_entry().unwrap();
+
+    let legacy = build(true);
+    let refused = |r: Result<(), String>, reader: &str| {
+      let err = r.expect_err(reader);
+      assert!(err.contains(NAMED_ORIGINAL_REFUSED), "{reader}: {err}");
+    };
+    refused(Env::get(&mut legacy.as_slice()).map(|_| ()), "get");
+    refused(
+      Env::get_demoted_named(&mut legacy.as_slice()).map(|_| ()),
+      "get_demoted_named",
+    );
+    // The lazy index frames §5 entries without decoding their windows;
+    // the cursor that decodes them refuses.
+    let index = Env::parse_lazy_index(&legacy).unwrap();
+    let mut cursor = NamedMetaCursor::open(&legacy, &index).unwrap();
+    refused(cursor.next_entry().map(|_| ()), "NamedMetaCursor");
+    Env::get_anon(&mut legacy.as_slice()).unwrap();
   }
 
   #[test]

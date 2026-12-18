@@ -14,6 +14,7 @@
 module
 
 public import Ix.Frontend.CanonBlock
+public import Ix.Frontend.Elab.Meta
 
 @[expose] public section
 
@@ -112,6 +113,14 @@ def countForalls : Nat → Ix.Expr → Nat
     match stripMData e with
     | .forallE _ _ body _ _ => 1 + countForalls fuel body
     | _ => 0
+
+/-- `e` under at most `fuel` leading `.forallE` binders, whose variables are left loose. -/
+def dropForalls : Nat → Ix.Expr → Ix.Expr
+  | 0, e => e
+  | fuel + 1, e =>
+    match stripMData e with
+    | .forallE _ _ body _ _ => dropForalls fuel body
+    | e' => e'
 
 def closeForallsRev : List AuxLocalDecl → Ix.Expr → Ix.Expr
   | [], body => body
@@ -347,14 +356,6 @@ def buildRecursorRulesLoop
         paramFVarsList prefixDecls minorByCtor rest
         ({ ctor := ctor.cnst.name, nfields := ctor.numFields, rhs } :: revRules)
 
-/-- Peel leading `∀` binders from an expression (bounded by `fuel`). -/
-def peelForallsAux : Nat → Ix.Expr → Ix.Expr
-  | 0, e => e
-  | fuel + 1, e =>
-    match stripMData e with
-    | .forallE _ _ b _ _ => peelForallsAux fuel b
-    | other => other
-
 /-- Check whether `e` contains `.fvar fvId` anywhere. -/
 def exprMentionsFVar (fvId : Ix.Name) : Ix.Expr → Bool
   | .fvar n _ => n == fvId
@@ -389,41 +390,59 @@ def levelIsAlwaysNonZero : Ix.Level → Bool
   | .param _ _ => false
   | .mvar _ _ => false
 
-def lookupAuxDeclDomain (fvId : Ix.Name) : List AuxLocalDecl → Option Ix.Expr
-  | [] => none
-  | d :: rest => if d.fvarId == fvId then some d.domain else lookupAuxDeclDomain fvId rest
+/-- Lean's `normalizes_to_zero` (`src/kernel/level.cpp`): `true` when `u` is
+    `0` under every universe-parameter assignment, read syntactically (`imax a b`
+    by `b`, `max a b` by both sides). -/
+def levelNormalizesToZero : Ix.Level → Bool
+  | .zero _ => true
+  | .succ _ _ => false
+  | .max a b _ => levelNormalizesToZero a && levelNormalizesToZero b
+  | .imax _ b _ => levelNormalizesToZero b
+  | .param _ _ => false
+  | .mvar _ _ => false
 
-/-- Check whether a type expression `ty` lives in `Prop` (`ty : Prop`), used for Lean's
-    subsingleton large-elimination rule on 1-constructor `Prop` (or `mayBeZero`) inductives. -/
-def isPropTypeExpr (env : IxElabEnv) (localDecls : List AuxLocalDecl) (ty : Ix.Expr) : Bool :=
-  let body := peelForallsAux 64 ty
-  let (hd, _) := getAppFnArgs (stripMData body)
-  match hd with
-  | .const nm _ _ =>
-    match env.find? nm with
-    | some ci =>
-      match stripMData (peelForallsAux 64 ci.getCnst.type) with
-      | .sort (.zero _) _ => true
+/-- Lean's K-target rule (`init_K_target`, `src/kernel/inductive.cpp`): the block
+    has exactly one type, its result level normalizes to zero, the type has exactly
+    one constructor, and that constructor's type has no binder beyond the block's
+    `nParams` parameters. The frontend emits no nested auxiliaries, so the block's
+    types are Lean's whole type list. -/
+def isKTarget (items : List (Ix.InductiveVal × Array Ix.ConstructorVal)) (nParams : Nat)
+    (resultLevel : Ix.Level) : Bool :=
+  match items with
+  | [(_, ctors)] =>
+    levelNormalizesToZero resultLevel &&
+      match ctors.toList with
+      | [c] => countForalls (nParams + 1) c.cnst.type ≤ nParams
       | _ => false
-    | none => false
-  | .fvar fvId _ =>
-    match lookupAuxDeclDomain fvId localDecls with
-    | some dom =>
-      match stripMData (peelForallsAux 64 dom) with
-      | .sort (.zero _) _ => true
-      | _ => false
-    | none => false
   | _ => false
 
-/-- Every field of a 1-constructor `Prop` / `mayBeZero` inductive supporting large elimination
-    must either appear as a bare `.fvar` in the constructor's return-type index arguments or
-    live in `Prop`. -/
-def fieldsAllowLargeElim (env : IxElabEnv) (localDecls : List AuxLocalDecl)
+/-- The local context of an opened telescope, for the elaborator's type inference. -/
+def auxLocalContext (decls : List AuxLocalDecl) : LocalContext :=
+  decls.foldl (fun lctx d => lctx.addDecl
+    { fvarId := d.fvarId, userName := d.binderName, type := d.domain, binderInfo := d.binderInfo })
+    LocalContext.empty
+
+/-- Whether the field type `ty` lives in `Prop`, as Lean decides it for large elimination
+    (`elim_only_at_universe_zero`, `src/kernel/inductive.cpp`): the sort of `ty`, inferred and
+    put in weak head normal form (`ensure_type`), has a level that normalizes to zero. `lctx`
+    holds the parameters and the earlier fields. A type whose sort cannot be inferred counts
+    as not in `Prop`, which only narrows elimination. -/
+def fieldTypeIsProp (env : IxElabEnv) (lctx : LocalContext) (ty : Ix.Expr) : Bool :=
+  match ensureSortPure { lctx } { env } 32 ty with
+  | .ok u _ => levelNormalizesToZero u
+  | .error _ => false
+
+/-- Lean's field condition for a one-constructor inductive that may live in `Prop` to
+    eliminate into any sort: every field after the parameters lives in `Prop`
+    (`fieldTypeIsProp`) or occurs as an argument of the constructor's result type. Parameter
+    arguments are the parameters themselves, so only the index arguments `idxArgs` can hold a
+    field. -/
+def fieldsAllowLargeElim (env : IxElabEnv) (lctx : LocalContext)
     (idxArgs : List Ix.Expr) : List AuxLocalDecl → Bool
   | [] => true
   | d :: rest =>
-    (idxArgListHasBareFVar d.fvarId idxArgs || isPropTypeExpr env localDecls d.domain) &&
-    fieldsAllowLargeElim env localDecls idxArgs rest
+    (idxArgListHasBareFVar d.fvarId idxArgs || fieldTypeIsProp env lctx d.domain) &&
+    fieldsAllowLargeElim env lctx idxArgs rest
 
 /-- Generate the canonical recursor (`Ix.RecursorVal`) for target inductive `targetIdx`
     in a canonicalized mutual inductive block `items : Array (Ix.InductiveVal × Array Ix.ConstructorVal)`. -/
@@ -440,25 +459,29 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
     let baseLevelParams := firstInd.cnst.levelParams
     let indUnivs : Array Ix.Level := Array.mk (mapNamesToLevels baseLevelParams.toList)
 
-    let (paramFVars, paramDecls, afterParams) :=
+    let (paramFVars, paramDecls, _) :=
       openForallTelescope nParams targetInd.cnst.type (str% "p") 0 #[] #[]
     let paramDeclsImplicit : Array AuxLocalDecl :=
       Array.mk (mapDeclsSetBinderInfo .implicit paramDecls.toList)
     let paramFVarsList := paramFVars.toList
 
-    let (_, _, targetSortExpr) :=
-      openForallTelescope targetInd.numIndices afterParams (str% "i_tmp") 0 #[] #[]
-    let indSortLvl : Ix.Level := match stripMData targetSortExpr with
-      | .sort u _ => u
-      | _         => Level.mkSucc Level.mkZero
-    let isPropInd : Bool := match indSortLvl with
-      | .zero _ => true
-      | _       => false
+    -- Lean takes the block's result level from its first type; a type that does not end in
+    -- a sort after its parameters and indices gets no recursor
+    let indSortLvl? : Option Ix.Level :=
+      match stripMData (dropForalls (firstInd.numParams + firstInd.numIndices) firstInd.cnst.type) with
+      | .sort u _ => some u
+      | _ => none
+    match indSortLvl? with
+    | none => none
+    | some indSortLvl =>
     let mayBeZero : Bool := !levelIsAlwaysNonZero indSortLvl
 
     let totalCtors := countTotalCtors itemsList 0
+    -- Lean's `elim_only_at_universe_zero`: a block of two or more types that may
+    -- live in `Prop` eliminates only into `Prop`, whatever its constructors
     let elimIntoAnySort : Bool :=
       if !mayBeZero then true
+      else if items.size > 1 then false
       else if totalCtors == 0 then true
       else if totalCtors == 1 then
         match targetCtors.toList with
@@ -468,7 +491,8 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
             openForallTelescope c0.numFields c0AfterParams (str% "le") 0 #[] #[]
           let (_, c0RetArgs) := getAppFnArgs c0RetTy
           let c0IdxArgs := (arraySlice c0RetArgs nParams c0RetArgs.size).toList
-          fieldsAllowLargeElim env (paramDecls.toList ++ c0FieldDecls.toList) c0IdxArgs c0FieldDecls.toList
+          fieldsAllowLargeElim env (auxLocalContext (paramDecls.toList ++ c0FieldDecls.toList))
+            c0IdxArgs c0FieldDecls.toList
         | _ => false
       else false
     let uMotiveBase := Name.simple (str% "u_motive")
@@ -507,10 +531,7 @@ def generateBlockRecursor (items : Array (Ix.InductiveVal × Array Ix.Constructo
             paramFVarsList prefixDecls minorByCtor targetCtors.toList [] with
     | none => none
     | some rules =>
-      let isK : Bool :=
-        match targetCtors.toList with
-        | c0 :: [] => isPropInd && c0.numFields == 0 && targetInd.numIndices > 0
-        | _        => false
+      let isK : Bool := isKTarget itemsList nParams indSortLvl
       let recName := Name.mkStr targetInd.cnst.name (str% "rec")
       some {
         cnst := {

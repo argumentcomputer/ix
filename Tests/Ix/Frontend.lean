@@ -2403,6 +2403,231 @@ def testLeftoverLevelMVars : Bool :=
   | .ok b => b
   | .error _ => false
 
+/-! ## 24c. K Target and Elimination Level Agree With Lean's Kernel
+
+Each inductive below is declared twice: to Lean, here, and to the frontend, in `kTargetSrc`.
+The frontend's recursor must carry Lean's `k` flag (`init_K_target`, `inductive.cpp`) and
+Lean's level-parameter count, which is one more than the inductive's when the recursor
+eliminates into any sort (`elim_only_at_universe_zero`). The conditions of the K rule, each
+with a case on each side: result level zero (`KIdx` against `KType`), one constructor
+(`KParam` against `KTwo` and `KFalse`), zero fields (`KTrue` against `KField`); an index does
+not block K (`KIdx`). The one-type condition is shown on its positive side only (`KTrue`):
+the frontend groups a block by mutual reference, so in a block of two or more types every
+member has a constructor with a field, and no such block reaches the condition (`KMA`/`KMB`
+is one).
+
+Elimination level: a block of two or more types eliminates only into `Prop` (`KEA`/`KEB`,
+`KOA`/`KOB`, each type with at most one constructor), an empty one into any sort (`KFalse`).
+With one constructor, every field must live in `Prop`, as its inferred sort decides, or occur
+as an argument of the result type. Fields in `Prop`: a `∀` over `Prop` (`EPiProp`), a
+`β`-redex (`EBeta`), a parameter in `Prop` (`EParamProp`), a function type into `Prop`
+(`EForallTrue`); not in `Prop`: `Nat` (`ENat`), `α : Sort u` (`ESort`). A field that is an
+index argument (`EBare`) allows it; one buried in an index argument (`EBoxed`) does not. -/
+
+namespace Tests.Ix.Frontend.KRef
+
+inductive KTrue : Prop
+  | intro : KTrue
+
+inductive KParam (n : Nat) : Prop
+  | mk : KParam n
+
+inductive KIdx : Nat → Prop
+  | mk : KIdx 0
+
+inductive KField : Prop
+  | mk : True → KField
+
+inductive KTwo : Prop
+  | a : KTwo
+  | b : KTwo
+
+inductive KType : Nat → Type
+  | mk : KType 0
+
+inductive KFalse : Prop
+
+mutual
+inductive KMA : Nat → Prop
+  | ma : KMB 0 → KMA 0
+inductive KMB : Nat → Prop
+  | mb : KMA 0 → KMB 0
+  | mb0 : KMB 0
+end
+
+mutual
+inductive KEA : Prop
+  | ea : KEB → KEA
+inductive KEB : Prop
+  | eb : KEA → KEB
+end
+
+mutual
+inductive KOA : Prop
+  | oa : KOB → KOA
+inductive KOB : Prop
+  | ob : KOA → KOB → KOB
+end
+
+inductive EPiProp : Prop
+  | mk : (∀ (Q : Prop), Q) → EPiProp
+
+inductive EBeta : Prop
+  | mk : ((fun (x : Prop) => x) True) → EBeta
+
+inductive EParamProp (p : Prop) : Prop
+  | mk : p → EParamProp p
+
+inductive ESort.{u} (α : Sort u) : Prop
+  | mk : α → ESort α
+
+inductive EBare : Nat → Nat → Prop
+  | mk (n : Nat) : EBare 0 n
+
+inductive EBoxed : Nat → Prop
+  | mk (n : Nat) : EBoxed (Nat.succ n)
+
+inductive EForallTrue : Prop
+  | mk : (Nat → True) → EForallTrue
+
+inductive ENat : Prop
+  | mk : Nat → ENat
+
+end Tests.Ix.Frontend.KRef
+
+/-- The declarations of `Tests.Ix.Frontend.KRef`, for the frontend. -/
+def kTargetSrc : String := "
+inductive KTrue : Prop
+  | intro : KTrue
+
+inductive KParam (n : Nat) : Prop
+  | mk : KParam n
+
+inductive KIdx : Nat → Prop
+  | mk : KIdx 0
+
+inductive KField : Prop
+  | mk : True → KField
+
+inductive KTwo : Prop
+  | a : KTwo
+  | b : KTwo
+
+inductive KType : Nat → Type
+  | mk : KType 0
+
+inductive KFalse : Prop
+
+inductive KMA : Nat → Prop
+  | ma : KMB 0 → KMA 0
+
+inductive KMB : Nat → Prop
+  | mb : KMA 0 → KMB 0
+  | mb0 : KMB 0
+
+inductive KEA : Prop
+  | ea : KEB → KEA
+
+inductive KEB : Prop
+  | eb : KEA → KEB
+
+inductive KOA : Prop
+  | oa : KOB → KOA
+
+inductive KOB : Prop
+  | ob : KOA → KOB → KOB
+
+inductive EPiProp : Prop
+  | mk : (∀ (Q : Prop), Q) → EPiProp
+
+inductive EBeta : Prop
+  | mk : ((fun (x : Prop) => x) True) → EBeta
+
+inductive EParamProp (p : Prop) : Prop
+  | mk : p → EParamProp p
+
+inductive ESort.{u} (α : Sort u) : Prop
+  | mk : α → ESort α
+
+inductive EBare : Nat → Nat → Prop
+  | mk (n : Nat) : EBare 0 n
+
+inductive EBoxed : Nat → Prop
+  | mk (n : Nat) : EBoxed (Nat.succ n)
+
+inductive EForallTrue : Prop
+  | mk : (Nat → True) → EForallTrue
+
+inductive ENat : Prop
+  | mk : Nat → ENat
+"
+
+/-- The frontend's recursor for each `KRef` inductive and for the seeded `True`, `Eq` and `And`:
+    its name, `k` flag and level-parameter count. -/
+def kTargetFrontendRecs : Except String (List (String × Bool × Nat)) := do
+  let (stx, _) ← parseModuleWithEnv kTargetSrc "<k-target>"
+  let env ← elabModuleSyntaxCorePure stx IxElabEnv.empty true
+  ["True", "Eq", "And", "KTrue", "KParam", "KIdx", "KField", "KTwo", "KType", "KFalse",
+   "KMA", "KMB", "KEA", "KEB", "KOA", "KOB", "EPiProp", "EBeta", "EParamProp", "ESort", "EBare",
+   "EBoxed", "EForallTrue", "ENat"].mapM fun n =>
+    match env.find? (Name.mkStr2 n "rec") with
+    | some (.recInfo r) => pure (n, r.k, r.cnst.levelParams.size)
+    | _ => throw s!"{n}.rec missing"
+
+run_meta do
+  let rows ← match kTargetFrontendRecs with
+    | .ok rows => pure rows
+    | .error e => throwError s!"K-target: {e}"
+  let env ← Lean.getEnv
+  let mut mismatches : Array String := #[]
+  for (n, k, lps) in rows do
+    let base := if ["True", "Eq", "And"].contains n then Lean.Name.anonymous
+      else `Tests.Ix.Frontend.KRef
+    let leanRec := base ++ (Lean.Name.mkSimple n) ++ `rec
+    let some (Lean.ConstantInfo.recInfo r) := Lean.Environment.find? env leanRec
+      | throwError s!"{leanRec} missing"
+    unless r.k == k do
+      mismatches := mismatches.push s!"{n}.rec: the frontend's k is {k}, Lean's {r.k}"
+    unless r.levelParams.length == lps do
+      mismatches := mismatches.push s!"{n}.rec: the frontend's recursor has {lps} level \
+        parameters, Lean's {r.levelParams.length} (elimination level)"
+  unless mismatches.isEmpty do
+    throwError s!"frontend recursors disagree with Lean's kernel:\n{"\n".intercalate mismatches.toList}"
+
+/-! Lean's kernel reaches an inductive type's indices and result sort by whnf, so it accepts a
+type written through a definition: with `def MyProp : Type := Prop`, `inductive WT : MyProp`
+gets `k = true`; with `def Pred : Type := Nat → Prop`, `inductive WP : Pred` has one index. The
+frontend counts indices and reads the result level syntactically, so it refuses such a type
+rather than misjudge it; the same declarations with the type written out are accepted and agree
+with Lean (`KTrue`, `KIdx` above). -/
+def kHiddenSortSrcs : List (String × String) := [
+  ("sort behind a definition", "
+def MyProp : Type := Prop
+inductive WT : MyProp
+  | mk : WT
+"),
+  ("index behind a definition", "
+def Pred : Type := Nat → Prop
+inductive WP : Pred
+  | mk : WP 0
+"),
+  ("sort behind a definition after an index", "
+def MyProp : Type := Prop
+inductive WI : Nat → MyProp
+  | mk : WI 0
+")]
+
+run_meta do
+  for (label, src) in kHiddenSortSrcs do
+    let res : Except String IxElabEnv := do
+      let (stx, _) ← parseModuleWithEnv src "<hidden-sort>"
+      elabModuleSyntaxCorePure stx IxElabEnv.empty true
+    match res with
+    | .ok _ => throwError s!"inductive type with a hidden sort or index ({label}): the frontend accepted it"
+    | .error e =>
+      unless (e.splitOn "must end in a sort written out").length > 1 do
+        throwError s!"inductive type with a hidden sort or index ({label}): refused for another reason: {e}"
+
 /-! ## 25. Frontend Output Checked by IxCK (strict record check, with must-reject cases)
 
 These cases need the compiled kernel, so they run in `IxTests` (`frontend-ixck`) and not in the

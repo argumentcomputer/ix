@@ -179,8 +179,11 @@ fn binding_proofs_and_reverse_recursors_reach_a_real_fixed_point() {
   }
 }
 
+/// An in-memory prune carries a `Named.original` as provenance, but the
+/// streaming prune reads the encoded env back, and every reader refuses
+/// an entry that carries one.
 #[test]
-fn bound_support_keeps_original_provenance_and_anonymous_policy() {
+fn bound_support_original_is_refused_on_read() {
   let f = fixture();
   let original_address = definition(vec![], 42).commit().0;
   assert!(!f.env.consts.contains_key(&original_address));
@@ -189,17 +192,18 @@ fn bound_support_keeps_original_provenance_and_anonymous_policy() {
   let mut named = Named::new(f.main.clone(), ConstantMeta::default());
   named.set_original(original_address.clone(), ConstantMeta::default());
   f.env.register_name(name.clone(), named);
-  let packed =
-    modes(&f.env, &f.main, &FxHashSet::default()).map(Result::unwrap);
-  assert_eq!(encode(&packed[0]).unwrap(), encode(&packed[1]).unwrap());
-  for output in &packed[..2] {
-    assert!(!output.consts.contains_key(&original_address));
-    assert_eq!(
-      output.named.get(&name).unwrap().original().map(|(a, _)| a),
-      Some(original_address.clone())
-    );
-  }
-  assert!(packed[2].named.is_empty() && packed[2].names.is_empty());
+  let [in_memory, streamed, anon] =
+    modes(&f.env, &f.main, &FxHashSet::default());
+  let in_memory = in_memory.unwrap();
+  assert!(!in_memory.consts.contains_key(&original_address));
+  assert_eq!(
+    in_memory.named.get(&name).unwrap().original().map(|(a, _)| a),
+    Some(original_address.clone())
+  );
+  let error = streamed.unwrap_err();
+  assert!(error.contains("Named.original"), "{error}");
+  let anon = anon.unwrap();
+  assert!(anon.named.is_empty() && anon.names.is_empty());
 }
 
 #[test]

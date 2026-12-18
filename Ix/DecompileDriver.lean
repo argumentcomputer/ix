@@ -7,8 +7,7 @@ public import Ix.GraphM
 /-!
   Ix.DecompileDriver: kernel-free decompilation of stored source records.
 
-  The stored source declarations are selected (original addresses, metadata
-  and hints) and decoded in parallel; their inductive flags are then
+  The stored source declarations are decoded in parallel; their inductive flags are then
   recomputed from the decoded declarations. No auxiliary is regenerated or
   recompiled.
 -/
@@ -56,7 +55,7 @@ def fixupInductiveFlags (decompiled : Std.HashMap Ix.Name Ix.ConstantInfo)
 /-- Read source records without changing canonical reference resolution. -/
 private def decompileOriginals (ixonEnv : Ixon.Env) (numWorkers : Nat)
     : Std.HashMap Ix.Name Ix.ConstantInfo × Array (Ix.Name × String) × Unit :=
-  let (decoded, errors) := decompileAllParallel (originalView ixonEnv) numWorkers
+  let (decoded, errors) := decompileAllParallel ixonEnv numWorkers
   match fixupInductiveFlags decoded with
   | .ok fixed => (fixed, errors, ())
   | .error err => (decoded, errors.push (Ix.Name.mkAnon, err), ())

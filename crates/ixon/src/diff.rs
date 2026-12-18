@@ -2379,37 +2379,32 @@ mod tests {
   /// and everything structural.
   #[test]
   fn meta_sweep_matches_full_reader() {
-    let build = |foo_value: Arc<Expr>,
-                 foo_variant: u32,
-                 monly_variant: u32,
-                 foo_original: bool|
-     -> Vec<u8> {
-      let env = Env::new();
-      let foo = n("Foo");
-      let foo_comp = register_component(&env, &foo);
-      let c = defn_c(Expr::var(3), foo_value);
-      let addr = store_canonical(&env, &c);
-      let mut foo_named =
-        Named::new(addr.clone(), def_meta(foo_comp, foo_variant));
-      if foo_original {
-        foo_named.set_original(addr, ConstantMeta::default());
-      }
-      env.register_name(foo.clone(), foo_named);
-      // Same const both sides; only metadata differs → named_meta_only.
-      let monly = n("MetaOnly");
-      let monly_comp = register_component(&env, &monly);
-      let stable = defn_c(Expr::var(7), Expr::var(0));
-      let stable_addr = store_canonical(&env, &stable);
-      env.register_name(
-        monly.clone(),
-        Named::new(stable_addr, def_meta(monly_comp, monly_variant)),
-      );
-      let mut bytes = Vec::new();
-      env.put(&mut bytes).expect("put failed");
-      bytes
-    };
-    let ba = build(Expr::var(0), 1, 3, false);
-    let bb = build(Expr::var(1), 2, 4, true);
+    let build =
+      |foo_value: Arc<Expr>, foo_variant: u32, monly_variant: u32| -> Vec<u8> {
+        let env = Env::new();
+        let foo = n("Foo");
+        let foo_comp = register_component(&env, &foo);
+        let c = defn_c(Expr::var(3), foo_value);
+        let addr = store_canonical(&env, &c);
+        env.register_name(
+          foo.clone(),
+          Named::new(addr, def_meta(foo_comp, foo_variant)),
+        );
+        // Same const both sides; only metadata differs → named_meta_only.
+        let monly = n("MetaOnly");
+        let monly_comp = register_component(&env, &monly);
+        let stable = defn_c(Expr::var(7), Expr::var(0));
+        let stable_addr = store_canonical(&env, &stable);
+        env.register_name(
+          monly.clone(),
+          Named::new(stable_addr, def_meta(monly_comp, monly_variant)),
+        );
+        let mut bytes = Vec::new();
+        env.put(&mut bytes).expect("put failed");
+        bytes
+      };
+    let ba = build(Expr::var(0), 1, 3);
+    let bb = build(Expr::var(1), 2, 4);
 
     let via_full =
       diff_envs(&full_read(&ba), &full_read(&bb), true).expect("full diff");
