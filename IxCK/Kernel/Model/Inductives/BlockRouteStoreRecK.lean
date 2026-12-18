@@ -108,7 +108,7 @@ theorem consBlockRecsT_find?_inv {f : Key md → Option (ConstantInfo md)} {res 
       rw [show m + (j + 1) = m + 1 + j by omega]
 
 /-- The tables' stage keeps every lookup. -/
-theorem checkBlockTables_find_keep {q : BlockShape md} :
+private theorem checkBlockTables_find_keep {q : BlockShape md} :
     ∀ {l : List (MemberShape md × List (ConstantVal md × Nat) × List (List Level) × Level)}
       {X X₂ : Env md}, Ix.Kernel.checkBlockTables (m := CheckM md) q l X = .ok X₂ →
       ∀ {k : Key md} {x : ConstantInfo md}, X.find? k = some x → X₂.find? k = some x

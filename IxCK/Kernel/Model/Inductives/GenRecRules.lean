@@ -1708,11 +1708,11 @@ variable {mode : CheckMode} {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {env
 open Ix.Kernel (ScB ClassGenScoped)
 
 /-- Every constructor the generator read at a checked class has its run. -/
-theorem genClassCtorAt (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block
+theorem genClassCtorAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} (R : GenRecRun ops fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block
       ctorsAs out) {cls : Nat} (hcls : cls < R.Ms.length) {i : Nat} {x : (ClassCtor md)}
     (hx : (R.g.ctors.getD cls [])[i]? = some x) :
     ∃ cA, (R.Ms.getD cls default).ctors[i]? = some cA ∧
-      Nonempty (ClassCtorRun (Ix.Kernel.fueledOps mode F) envC p (cvTas.map (·.type)) R.rd R.Ms cls cA x) := by
+      Nonempty (ClassCtorRun ops envC p (cvTas.map (·.type)) R.rd R.Ms cls cA x) := by
   obtain ⟨-, hallC⟩ := Ix.Kernel.classesCtors_run R.hctors
   obtain ⟨xs, hxs, hcs⟩ := hallC cls R.Ms[cls] (List.getElem?_eq_getElem hcls)
   rw [Nat.zero_add] at hcs

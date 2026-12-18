@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Verify.BlockFastRec
+public import IxCK.Kernel.Verify.BlockFastRules
 public import IxCK.Kernel.Checker.BlockFastGen
 public import IxCK.Kernel.Verify.CheckerF
 
@@ -9,7 +9,7 @@ public section
 /-!
 # The generated recursor stage's first-order copy equals the stage
 
-`checkBlockRecFO_eq`: `checkBlockRecFO env₂ (mkTrieOfEnv env₂) natOps …`
+`checkBlockRecFO_eq`: `checkBlockRecFO (mkTrieOfEnv env₂) natOps …`
 (`IxCK/Kernel/Checker/BlockFastGen.lean`) is `checkBlockRec (blockFastOps natOps) env₂ …`, built
 from the equalities of its parts.
 -/
@@ -330,20 +330,20 @@ theorem classRecTysOkFO_eq (env : Env md) (g : ClassGen md) (k : Nat) :
 theorem genRecCheckFO_eq (env₂ : Env md) (p : BlockShape md) (nestedBit : Bool)
     (params : List (Expr md)) (tbl : List (NestCtorNf md)) (rd : ClassRead md)
     (Ms : List (TargetMajor md)) (cvTas : List (ConstantVal md)) (block : List (ConstantInfo md)) :
-    genRecCheckFO env₂ (mkTrieOfEnv env₂) natOps p nestedBit params tbl rd Ms cvTas block =
+    genRecCheckFO (mkTrieOfEnv env₂) natOps p nestedBit params tbl rd Ms cvTas block =
       genRecCheck (ShadowOps.ofOps (fastOpsSilentNat natOps fastCheckFuel false)) (mkFEnv env₂) p
         nestedBit params tbl rd Ms cvTas block := by
   unfold genRecCheckFO genRecCheck ShadowOps.ofOps
   simp only [targetRecPinsFO_eq, classStreamRecsFO_eq natOps, anyOutsideFO_eq, cvTypesFO_eq,
     mkFEnv_env, classesNfsFO_eq natOps, classesCtorsFO_eq natOps, minorCountFO_eq, lengthsSumFO_eq,
     classFormerTysFO_eq (mkTrieOfEnv_agree env₂), silentM_unwrapOr_eq, classRecTysOkFO_eq natOps,
-    prefixBindersFO_eq]
+    prefixBindersFO_eq, classRecsRulesOkFO_eq natOps env₂]
   ssplit
 
 theorem checkBlockRecFO_eq (env₂ : Env md) (p : BlockParts md) (nested : Bool)
     (params : List (Expr md)) (tbl : List (NestCtorNf md)) (rd : ClassRead md)
     (Ms : List (TargetMajor md)) (block : List (ConstantInfo md)) (cvTas : List (ConstantVal md)) :
-    checkBlockRecFO env₂ (mkTrieOfEnv env₂) natOps p nested params tbl rd Ms block cvTas =
+    checkBlockRecFO (mkTrieOfEnv env₂) natOps p nested params tbl rd Ms block cvTas =
       checkBlockRec (fastOpsSilentNat natOps fastCheckFuel false) env₂ p nested params tbl rd Ms
         block cvTas := by
   unfold checkBlockRecFO checkBlockRec

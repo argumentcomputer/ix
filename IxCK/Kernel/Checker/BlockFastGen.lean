@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.BlockFastRec
+public import IxCK.Kernel.Checker.BlockFastRules
 public import IxCK.Kernel.Checker.Indexed
 
 @[expose] public section
@@ -12,8 +12,10 @@ A concrete `SilentM md` copy of `checkBlockRec` and `genRecCheck`
 (`IxCK/Kernel/Inductives/BlockTail.lean`, `IxCK/Kernel/Inductives/GenRec.lean`) at the
 constructors' environment: the recursor pins, the stream's recursor types checked, the
 elimination guard, every class's table entries and constructors with node agreement, the
-generated recursor types checked and compared, then the rules (`classRecsRulesOk`, run as the
-monadic code) and the rule guard.  Every core call takes the constructors' environment's trie.
+generated recursor types checked and compared, then the rules (`classRecsRulesOkFO`,
+`IxCK/Kernel/Checker/BlockFastRules.lean`) and the rule guard.  Every core call before the rules
+takes the constructors' environment's trie; the rules' core calls take that trie with the rule-less
+recursors overlaid.
 The equalities are in `IxCK/Kernel/Verify/BlockFastGen.lean`.
 -/
 
@@ -376,8 +378,9 @@ def classRecTysOkFO (trie : FinalTrie md) (natOps : Bool) (g : ClassGen md) (k :
 /-! ## The stage -/
 
 /-- First-order `genRecCheck (ShadowOps.ofOps (blockFastOps natOps)) (mkFEnv env₂)` with
-`trie = mkTrieOfEnv env₂`; the rules run as `classRecsRulesOk` at the same operations. -/
-def genRecCheckFO (env₂ : Env md) (trie : FinalTrie md) (natOps : Bool) (p : BlockShape md)
+`trie = mkTrieOfEnv env₂`; the rules run at `trie` and at `trie` with the rule-less recursors
+overlaid. -/
+def genRecCheckFO (trie : FinalTrie md) (natOps : Bool) (p : BlockShape md)
     (nestedBit : Bool) (params : List (Expr md)) (tbl : List (NestCtorNf md)) (rd : ClassRead md)
     (Ms : List (TargetMajor md)) (cvTas : List (ConstantVal md)) (block : List (ConstantInfo md)) :
     SilentM md (List (ConstantVal md × TargetMajor md × List (Expr md))) :=
@@ -411,18 +414,18 @@ def genRecCheckFO (env₂ : Env md) (trie : FinalTrie md) (natOps : Bool) (p : B
   match classRecTysOkFO trie natOps g p.k p.recs cvRis rd.recCls with
   | .error _ => .error ()
   | .ok cvGs =>
-  let feR := classFeR p Ms cvGs rd.recCls (mkFEnv env₂)
-  match classRecsRulesOk (fastOpsSilentNat natOps fastCheckFuel false) .plain (mkFEnv env₂) feR g
-      (classRecOf rd.recCls cvGs) (Level.zeronessOf elim) cvGs rd.recCls with
+  let trieR := consBareRecsTrieFO p 0 (bareRecsFO Ms cvGs rd.recCls) trie
+  match classRecsRulesOkFO natOps trie trieR g rd.recCls cvGs (Level.zeronessOf elim) cvGs
+      rd.recCls with
   | .error _ => .error ()
   | .ok out => .ok out
 
 /-- First-order `checkBlockRec (blockFastOps natOps) env₂` with `trie = mkTrieOfEnv env₂`. -/
-def checkBlockRecFO (env₂ : Env md) (trie : FinalTrie md) (natOps : Bool) (p : BlockParts md)
+def checkBlockRecFO (trie : FinalTrie md) (natOps : Bool) (p : BlockParts md)
     (nested : Bool) (params : List (Expr md)) (tbl : List (NestCtorNf md)) (rd : ClassRead md)
     (Ms : List (TargetMajor md)) (block : List (ConstantInfo md)) (cvTas : List (ConstantVal md)) :
     SilentM md (List (ConstantVal md × TargetMajor md × List (Expr md))) :=
-  match genRecCheckFO env₂ trie natOps p.toBlockShape nested params tbl rd Ms cvTas block with
+  match genRecCheckFO trie natOps p.toBlockShape nested params tbl rd Ms cvTas block with
   | .error _ => .error ()
   | .ok out =>
     match checkTgtRulesFireFO trie p.toBlockShape 0 out with

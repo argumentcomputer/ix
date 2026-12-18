@@ -18,8 +18,8 @@ their first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do t
 context, the classes (`IxCK/Kernel/Checker/BlockFastClasses.lean`), positivity and the seeds
 (`IxCK/Kernel/Checker/BlockFastPos.lean`), the stored recursors, the rule cons, the tables and
 the installed-former check (`IxCK/Kernel/Checker/BlockFastTail.lean`), and the generated recursor
-stage (`IxCK/Kernel/Checker/BlockFastGen.lean`, whose rules still run `classRecsRulesOk`), and so
-does the pass gate (`IxCK/Kernel/Checker/BlockFastGate.lean`).
+stage with its rules (`IxCK/Kernel/Checker/BlockFastGen.lean`,
+`IxCK/Kernel/Checker/BlockFastRules.lean`), and so does the pass gate (`IxCK/Kernel/Checker/BlockFastGate.lean`).
 -/
 
 namespace Ix.Kernel
@@ -111,7 +111,7 @@ def checkBlockFO (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env m
   | .ok _ =>
   let env₂ := consBlockCtors p.nP q.ctorsAs q.env₁
   let trie₂ := mkTrieOfEnv env₂
-  match checkBlockRecFO env₂ trie₂ natOps p (blockNestedBit p.toBlockShape q.kinds)
+  match checkBlockRecFO trie₂ natOps p (blockNestedBit p.toBlockShape q.kinds)
       q.params q.tbl.toList q.rd q.cls block q.cvTas with
   | .error _ => .error ()
   | .ok out =>
