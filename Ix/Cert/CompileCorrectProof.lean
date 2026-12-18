@@ -63,3 +63,133 @@ info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect' depends on axioms: [propext, C
 -/
 #guard_msgs in
 #print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect
+
+namespace Ix.Cert.ReaderStreamsTrace
+
+/-- **Unconditional display-metadata and `roleBinding` invariance for the certified compiler.** -/
+theorem compileCorrect_withDisplayMetadata
+    {env : Ix.Environment} {roots : List Ix.Name} {sub : Ix.Environment}
+    {ixe ixe' : Ixon.Env} {failures : Failures}
+    {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : SourceAcceptsQ blocksOf env roots sub ixe t envQ)
+    (compiled : compileReport env = .ok (ixe, failures))
+    (none : NoFailure failures sub)
+    (bound : PublishedRolesBound t ixe)
+    (agree : PublishedAgree ixe)
+    (evidenceAgrees : EvidenceCheck.EvidenceAgrees t ixe)
+    (evidence : RoleClosure.RoleEvidenceChecks)
+    (hsame : SameCertifiedPayload ixe ixe') :
+    Published ixe' sub ∧ IxonCommutesCovering.{w} ixe' sub t envQ :=
+  compileCorrect.withDisplayMetadata table quotient compiled none bound agree evidenceAgrees
+    evidence hsame
+
+/-- **Unconditional mutual-block `DeclMatches` alignment for the certified compiler:** every
+non-inert member of any mutual definition or mutual inductive block in `sub` is installed in the
+Ixon-accepted environment `envA` at its renamed key with exact renamed types, values, proofs,
+constructors, and recursors. -/
+theorem compileCorrect_mutualBlockAligned
+    {env : Ix.Environment} {roots : List Ix.Name} {sub : Ix.Environment}
+    {ixe : Ixon.Env} {failures : Failures}
+    {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : SourceAcceptsQ blocksOf env roots sub ixe t envQ)
+    (compiled : compileReport env = .ok (ixe, failures))
+    (none : NoFailure failures sub)
+    (bound : PublishedRolesBound t ixe)
+    (agree : PublishedAgree ixe)
+    (evidenceAgrees : EvidenceCheck.EvidenceAgrees t ixe)
+    (evidence : RoleClosure.RoleEvidenceChecks)
+    (members : List (Ix.Name × Ix.ConstantInfo)) :
+    Published ixe sub ∧
+      ∃ binding, Ix.Kernel.Admission.defaultBinding = .ok binding ∧
+        ∃ limits order envA cx,
+          IxonAcceptsRef binding limits ixe (Seed ixe sub) order envA ∧
+          admissionContext binding limits ixe order = some cx ∧
+          MutualBlockAligned ixe sub t cx envQ envA members :=
+  compileCorrect.{0}.mutualBlockAligned table quotient compiled none bound agree evidenceAgrees
+    evidence members
+
+/-- **Unconditional `Ix.RoleBinding.Compile.finalize` preservation for the certified compiler.** -/
+theorem compileCorrect_finalized
+    {env : Ix.Environment} {roots : List Ix.Name} {sub : Ix.Environment}
+    {ixe ixeFinal : Ixon.Env} {failures : Failures}
+    {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : SourceAcceptsQ blocksOf env roots sub ixe t envQ)
+    (compiled : compileReport env = .ok (ixe, failures))
+    (none : NoFailure failures sub)
+    (bound : PublishedRolesBound t ixe)
+    (agree : PublishedAgree ixe)
+    (evidenceAgrees : EvidenceCheck.EvidenceAgrees t ixe)
+    (evidence : RoleClosure.RoleEvidenceChecks)
+    (hf : FinalizedExtends t ixe ixeFinal) :
+    Published ixeFinal sub ∧ IxonCommutesCovering.{w} ixeFinal sub t envQ :=
+  compileCorrect.finalized table quotient compiled none bound agree evidenceAgrees evidence hf
+
+/-- **Unconditional executable-check `Ix.RoleBinding.Compile.finalize` correctness:** executed
+checks (`compileChecked`, `checkSourceCollapsedBundledAt`, `roleEvidenceCheck`, and
+`finalizeExtendsCheck`) certify the finalized artifact `ixeFinal`. -/
+theorem compileCorrect_finalizedChecked (V : Type w) [Ix.Kernel.SetTheory V]
+    (evidence : RoleClosure.roleEvidenceCheck = true)
+    {env : Ix.Environment} {roots : List Ix.Name} {ixe ixeFinal : Ixon.Env}
+    {failures : Failures} {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (quotient : Ix.LeanIngress.checkSourceCollapsedBundledAt ixe t (closure env roots)
+      (blocksOf (closure env roots)) = .ok envQ)
+    (compiled : compileChecked t env = .ok (ixe, failures))
+    (none : ((closure env roots).consts.keys.all fun n => !failures.failed n) = true)
+    (hfin : finalizeExtendsCheck t ixe ixeFinal = .ok ()) :
+    Published ixeFinal (closure env roots) ∧
+      IxonCommutesCovering.{w} ixeFinal (closure env roots) t envQ :=
+  compileCorrect.finalizedChecked V evidence table quotient compiled none hfin
+
+end Ix.Cert.ReaderStreamsTrace
+
+/--
+info: 'Ix.Cert.SameCertifiedPayload.ixonCommutesCovering_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.SameCertifiedPayload.ixonCommutesCovering_iff
+
+/--
+info: 'Ix.Cert.IxonCommutesCovering.mutualBlockAligned' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.IxonCommutesCovering.mutualBlockAligned
+
+/--
+info: 'Ix.Cert.IxonCommutesCovering.finalized' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.IxonCommutesCovering.finalized
+
+/--
+info: 'Ix.Cert.finalizeExtendsCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.finalizeExtendsCheck_sound
+
+/--
+info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect_withDisplayMetadata' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect_withDisplayMetadata
+
+/--
+info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect_mutualBlockAligned' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect_mutualBlockAligned
+
+/--
+info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect_finalized' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect_finalized
+
+/--
+info: 'Ix.Cert.ReaderStreamsTrace.compileCorrect_finalizedChecked' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.ReaderStreamsTrace.compileCorrect_finalizedChecked
