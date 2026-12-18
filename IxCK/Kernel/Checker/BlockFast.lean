@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Checker.BlockFastPos
+public import IxCK.Kernel.Checker.BlockFastGen
 public import IxCK.Kernel.Checker.Indexed
 
 @[expose] public section
@@ -27,21 +27,6 @@ variable {md : Mode}
 /-- The checker operations the uniform installer's first-order copy agrees with. -/
 abbrev blockFastOps (natOps : Bool) : CheckerOps md (SilentM md) :=
   fastOpsSilentNat natOps fastCheckFuel false
-
-/-- First-order `xs.Nodup` on keys. -/
-def keyListNodupFO : List (Key md) → Bool
-  | [] => true
-  | k :: ks => !keyListContainsFO ks k && keyListNodupFO ks
-
-/-- First-order `cs.map (·.1.name)`. -/
-def ctorNamesOfFO : List (ConstantVal md × Nat) → List (Key md)
-  | [] => []
-  | c :: rest => c.1.name :: ctorNamesOfFO rest
-
-/-- First-order `p.allCtors.map (·.1.name)`. -/
-def ctorNamesFO : List (MemberShape md) → List (Key md)
-  | [] => []
-  | ms :: rest => ctorNamesOfFO ms.ctors ++ ctorNamesFO rest
 
 /-- First-order `gateDeclared`: G2 on the declared constructor types, then the syntactic
 parameter reading on the first former's type and the constructor types. -/

@@ -35,6 +35,8 @@ import IxCK.Kernel.Model.Tiers
 import IxCK.Kernel.Model.WellDenotedTransport
 import IxCK.Kernel.Semantics.Tower.SumTower
 
+import IxCK.Kernel.Verify.Rules.InferPeel
+import IxCK.Kernel.Model.JudgeRules
 public section
 
 /-!
@@ -191,8 +193,8 @@ set_option maxHeartbeats 2000000 in
 /-- **A stored major-domain argument, or a head of its application spine,
 over the prefix is graded at every prefix spine** — from the stored
 type's own inference (see the module docstring). -/
-theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+theorem storedMajorSub_graded_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs rs memR)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[j]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {concl maj : (Expr md)}
     (hop : openPisAtFvars (pp.toBlockShape.majorIdxAt j + 1) r.1.type 0 = some (fvs, concl))
@@ -204,13 +206,13 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
       ∀ σ : Nat → V,
         Sat V (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ j).reverse σ →
         WellDenotedV V σ w := by
-  obtain rfl : μ = .verified := CheckMode.eq_verified hμ
   generalize hmIdef : pp.toBlockShape.majorIdxAt j = mI at hop hmaj
   generalize hrPdef : pp.toBlockShape.rulePrefixAt j = rP at hlt ⊢
   obtain ⟨_, _, -, ⟨TE⟩⟩ := Ix.Kernel.recStageG_tyGen h hr
   have hle : rP ≤ mI := by have := TE.hmI'; omega
   obtain ⟨stype, u0, hinfT, -⟩ := TE.hcv.sorted
   generalize hrty : r.1.type = tyA at hinfT
+  have hinfR := O.judged.infer _ _ _ _ hinfT
   obtain ⟨hw0, hb0⟩ := recStage_tyClosed h hr
   -- the major's domain, inferred at `mI`
   obtain ⟨fvsA, fvsB, o₀, hA, hB, hfe⟩ := openPisAtFvars_split mI (m := 1) hop
@@ -223,17 +225,17 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
     obtain ⟨rfl, -⟩ := hB
     rw [hfe, List.getElem?_append_right (by omega), hAlen, Nat.sub_self] at hmaj
     simpa using hmaj.symm
-  have hdomInf : ∃ t, Ix.Kernel.inferTypeCore .verified envC F mI dom = .ok t := by
+  have hdomInf : ∃ t, Rules.Infer envC .full mI dom t := by
     rw [hrty] at hA
     cases mI with
     | zero =>
       simp only [openPisAtFvars, Option.some.injEq, Prod.mk.injEq] at hA
       obtain ⟨-, rfl⟩ := hA
-      exact Ix.Kernel.inferTypeCore_forallE_dom' hinfT
+      exact Rules.Infer.forallE_dom hinfR
     | succ n =>
-      obtain ⟨bt, -, hbt, -⟩ := inferTypeCore_openPis_body rfl n hA hinfT
+      obtain ⟨bt, -, hbt, -⟩ := Rules.Infer.openPis_body n hA hinfR
       rw [Nat.zero_add] at hbt
-      exact Ix.Kernel.inferTypeCore_forallE_dom' hbt
+      exact Rules.Infer.forallE_dom hbt
   obtain ⟨tdom, htdom⟩ := hdomInf
   rw [hmajE] at hxA
   simp only [Expr.fvarTypeD] at hxA
@@ -244,16 +246,16 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
   have hbDom : dom.looseBVarsBounded 0 = true := by
     have := hbFvs maj (List.mem_of_getElem? hmaj); rw [hmajE] at this; exact this
   -- the sub-term's inference, scoping and leaves
-  obtain ⟨⟨tx, htx⟩, hwsX, hbX, hlD⟩ : (∃ tx, Ix.Kernel.inferTypeCore .verified envC F mI x = .ok tx) ∧
+  obtain ⟨⟨tx, htx⟩, hwsX, hbX, hlD⟩ : (∃ tx, Rules.Infer envC .full mI x tx) ∧
       Expr.WScoped mI x ∧ x.looseBVarsBounded 0 = true ∧
       ∀ l ∈ x.fvarLeaves, l ∈ dom.fvarLeaves := by
     rcases hxA with hxA | ⟨args, hdE⟩
-    · exact ⟨Ix.Kernel.inferTypeCore_mkAppN_args _ (f := dom.getAppFn)
+    · exact ⟨Rules.Infer.mkAppN_args _ (f := dom.getAppFn)
           (by rw [Ix.Kernel.Expr.mkAppN_getApp]; exact htdom) x hxA,
         wscoped_of_getAppArgs hwsDom x hxA, Ix.Kernel.looseBVarsBounded_getAppArgs hbDom x hxA,
         fun l hl => Ix.Kernel.fvarLeaves_getAppArgs hxA l hl⟩
     · rw [hdE] at htdom hwsDom hbDom
-      exact ⟨Model.inferTypeCore_mkAppN_fn_inv args htdom, WScoped.mkAppN_head args hwsDom,
+      exact ⟨Rules.Infer.mkAppN_fn args htdom, WScoped.mkAppN_head args hwsDom,
         looseBVarsBounded_mkAppN_head args hbDom,
         fun l hl => by rw [hdE]; exact fvarLeaves_mkAppN_head' args hl⟩
   have hnil : r.1.type.fvarLeaves = [] := fvarLeaves_nil_of_wscoped_zero hw0
@@ -280,7 +282,7 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
     leavesBounded_of_openers (fun y hy => hbFvs y (List.mem_of_mem_take hy)) hleafP
   -- the recursor type's reading: its prefix domains
   obtain ⟨fvs', concl', hop', -, hTyE, hlenRds, -, hdomsR, -, hwdTy⟩ :=
-    recStage_tyPis (V := V) rfl mpC h hr ψ
+    recStage_tyPis_ops (V := V) mpC h hr ψ
   rw [hmIdef] at hop' hlenRds
   obtain ⟨hff, -⟩ := Prod.mk.inj (Option.some.inj (hop'.symm.trans hop))
   rw [hff] at hdomsR
@@ -349,10 +351,9 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
           funext j; congr 1; omega]
         exact hq)
   -- its reading, graded
-  have htx' : Ix.Kernel.inferTypeCore .verified envC F mI x = .ok tx := htx
-  obtain ⟨wa, hwa⟩ := acceptedReads_of mpC.base2 ψ htx' hwsX hbX hLX
+  obtain ⟨wa, hwa⟩ := (judgeSound_rulesJ_of mpC).accepted ψ htx hwsX hbX hLX
   obtain ⟨-, -, -, -, hgr, -⟩ :=
-    Rules.infer_sound (φ := ψ) (fun ψ' => Rules.RulesInputs.ofSem mpC ψ') (Rules.inferTypeCore_bridge htx')
+    Rules.infer_sound (φ := ψ) (fun ψ' => Rules.RulesInputs.ofSem mpC ψ') htx
       ⟨hwsX, hbX, hLX⟩ hCE hwa
   -- the reading at the prefix
   have hwsR : Expr.WScoped rP x := Ix.Kernel.WScoped.of_leaves_below hwsX hlt
@@ -371,8 +372,38 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
   rw [hk, WellDenotedV_liftN, shiftE_zero_consList (by simp)] at hg
   exact hg
 
+theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
+    {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[j]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {concl maj : (Expr md)}
+    (hop : openPisAtFvars (pp.toBlockShape.majorIdxAt j + 1) r.1.type 0 = some (fvs, concl))
+    (hmaj : fvs[pp.toBlockShape.majorIdxAt j]? = some maj)
+    {x : (Expr md)} (hxA : x ∈ maj.fvarTypeD.getAppArgs ∨
+      ∃ args, maj.fvarTypeD = Expr.mkAppN x args)
+    (hlt : ∀ l ∈ x.fvarLeaves, l.1 < pp.toBlockShape.rulePrefixAt j) :
+    ∃ w, denoteMeta mpC.base2.acval envC ψ (pp.toBlockShape.rulePrefixAt j) x = some w ∧
+      ∀ σ : Nat → V,
+        Sat V (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ j).reverse σ →
+        WellDenotedV V σ w := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact storedMajorSub_graded_ops (O := runOps F) mpC h hr ψ hop hmaj hxA hlt
+
 /-- **A stored major-domain argument over the prefix is graded at every
 prefix spine** (`storedMajorSub_graded` at an argument). -/
+theorem storedMajorArg_graded_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs rs memR)
+    {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
+    (hr : rs[j]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {concl maj : (Expr md)}
+    (hop : openPisAtFvars (pp.toBlockShape.majorIdxAt j + 1) r.1.type 0 = some (fvs, concl))
+    (hmaj : fvs[pp.toBlockShape.majorIdxAt j]? = some maj)
+    {x : (Expr md)} (hxA : x ∈ maj.fvarTypeD.getAppArgs)
+    (hlt : ∀ l ∈ x.fvarLeaves, l.1 < pp.toBlockShape.rulePrefixAt j) :
+    ∃ w, denoteMeta mpC.base2.acval envC ψ (pp.toBlockShape.rulePrefixAt j) x = some w ∧
+      ∀ σ : Nat → V,
+        Sat V (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ j).reverse σ →
+        WellDenotedV V σ w :=
+  storedMajorSub_graded_ops mpC h hr ψ hop hmaj (.inl hxA) hlt
+
 theorem storedMajorArg_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
@@ -384,8 +415,9 @@ theorem storedMajorArg_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
     ∃ w, denoteMeta mpC.base2.acval envC ψ (pp.toBlockShape.rulePrefixAt j) x = some w ∧
       ∀ σ : Nat → V,
         Sat V (blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape rs ψ j).reverse σ →
-        WellDenotedV V σ w :=
-  storedMajorSub_graded hμ mpC h hr ψ hop hmaj (.inl hxA) hlt
+        WellDenotedV V σ w := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact storedMajorArg_graded_ops (O := runOps F) mpC h hr ψ hop hmaj hxA hlt
 
 end Pins
 
@@ -404,9 +436,9 @@ back at the prefix openers they ARE those parameters
 stored type's own inference (`storedMajorArg_graded`); `nestedPinGrade`
 carries the grading to the chain of any graded fit of the recursor
 type. -/
-theorem recStagePinsOk (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+theorem recStagePinsOk_ops {O : RulesOps md} (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG O.ops envC pp cvTas ctorsAs (tgtRs out) memR)
     {Rr : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
     {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
     (m₃ : EnvModel V (Ix.Kernel.consBlockRecsR Rr pp.toBlockShape 0 (tgtRs out) envC))
@@ -451,7 +483,7 @@ theorem recStagePinsOk (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ en
   -- the parameter's grading, at the rule prefix
   have hgradeAt := fun (ψ : LevelParam → Nat) {x : (Expr md)} (hxA : x ∈ TE.maj.fvarTypeD.getAppArgs)
       (hlt : ∀ l ∈ x.fvarLeaves, l.1 < pp.toBlockShape.rulePrefixAt j) =>
-    storedMajorArg_graded (V := V) hμ mpC h hr ψ hopen hmaj hxA hlt
+    storedMajorArg_graded_ops (V := V) mpC h hr ψ hopen hmaj hxA hlt
   obtain ⟨rP, hRP⟩ : ∃ n, pp.toBlockShape.rulePrefixAt j = n := ⟨_, rfl⟩
   obtain ⟨mI, hMI⟩ : ∃ n, pp.toBlockShape.majorIdxAt j = n := ⟨_, rfl⟩
   rw [hRP, hMI] at hsyn
@@ -558,10 +590,10 @@ theorem recStagePinsOk (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ en
       denoteMeta_instLevels (acvalParamsAt_of_core m₃) φ, ← hψ]
     exact blockRecDenote_cross h hac ψ rP _ (constsBound_openRev hcbP 0 rP) hvpden
   · intro ρ zs TVa restR hzslen hzsOk hTVa hfit
-    obtain rfl := blockRuleTVa_run hμ mpC h hac hr φ us hTVa
+    obtain rfl := blockRuleTVa_run_ops mpC h hac hr φ us hTVa
     rw [← hψ] at hfit
     -- the recursor type's prefix telescope
-    obtain ⟨-, -, -, -, hTyE, hlenRds, -, -, -, -⟩ := recStage_tyPis (V := V) hμ mpC h hr ψ
+    obtain ⟨-, -, -, -, hTyE, hlenRds, -, -, -, -⟩ := recStage_tyPis_ops (V := V) mpC h hr ψ
     rw [hMI] at hlenRds
     have hPdE : blockRulePdomsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ j
         = ((blockRecRdsAV mpC.base2.acval envC pp.toBlockShape (tgtRs out) ψ j).take
@@ -590,6 +622,23 @@ theorem recStagePinsOk (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ en
     rw [hw'] at hw0'
     obtain rfl := Option.some.inj hw0'
     exact hwGr σ (by simpa using hσ)
+
+theorem recStagePinsOk (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
+    {memR : Nat → Prop}
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
+    {Rr : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
+    {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
+    (m₃ : EnvModel V (Ix.Kernel.consBlockRecsR Rr pp.toBlockShape 0 (tgtRs out) envC))
+    (hac : m₃.acval = blockRecAcv mpC.base2.acval envC (tgtRs out) s eqs)
+    (φ : LevelParam → Nat) (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))
+    (hr : (tgtRs out)[j]? = some r) (cA : (ConstantVal md) × Nat) (rhs : (Expr md)) :
+    RecRulePinsOk m₃ φ r.1 (pp.toBlockShape.rulePrefixAt j)
+      (Ix.Kernel.recRuleBits envC.find? r.1.name
+          { ctor := cA.1.name, nfields := cA.2, ctorParams := (Ix.Kernel.tgtMajorsOf out j).nPc,
+            fire := (Ix.Kernel.tgtFireOf (·.constsResolve envC) pp.toBlockShape
+              (Ix.Kernel.tgtMajorsOf out)) j r cA, rhs := rhs, paramsBlind := true }) := by
+  obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
+  exact recStagePinsOk_ops (O := runOps F) mpC h m₃ hac φ j r hr cA rhs
 
 end StagePins
 

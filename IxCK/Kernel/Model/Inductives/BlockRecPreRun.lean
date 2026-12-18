@@ -895,8 +895,8 @@ variable {envC : (Env md)} {p : Ix.Kernel.BlockParts md} {cvTas : List (Constant
 `prefixDoms_spineFit` asks of an opening's subject, at the run.
 `recStage_tyBounds` derives them inline; they are named here
 because the hop needs them on their own. -/
-theorem recStage_tyClosed
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem recStage_tyClosed {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) :
     Expr.WScoped 0 r.1.type ∧ r.1.type.looseBVarsBounded 0 = true := by
