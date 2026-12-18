@@ -7,7 +7,7 @@ pub mod budget;
 pub mod bytecode;
 mod chunks;
 pub mod execute;
-mod ffi;
+pub mod ffi;
 pub mod field;
 pub mod field_word;
 #[cfg(feature = "function-profile")]

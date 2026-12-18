@@ -106,6 +106,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aiur-ffi"
+version = "0.5.0"
+dependencies = [
+ "aiur",
+]
+
+[[package]]
 name = "aiur-tracegen"
 version = "0.5.0"
 dependencies = [
@@ -1921,23 +1928,31 @@ dependencies = [
  "ix-prover",
  "ixon",
  "lean-ffi",
+ "memchr",
  "memmap2",
  "mimalloc",
  "multi-stark",
  "n0-error",
+ "rand 0.10.1",
  "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "smallvec",
  "stark-key",
  "stark-shrinker",
  "stark-verifier",
+ "syn 2.0.117",
+ "thiserror 2.0.18",
  "tiny-keccak",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "tracing-texray",
+ "typenum",
+ "zerocopy",
+ "zeroize",
 ]
 
 [[package]]

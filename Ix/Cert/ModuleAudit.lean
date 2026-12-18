@@ -48,6 +48,7 @@ bound. A named module fails if it is no longer imported or declares nothing. -/
 
 #guard_module_axioms
   Ix.Cert.Closure
+  Ix.Cert.TableAdmissionCore
   Ix.Cert.TableAdmission
   Ix.HostAdmission.Theorems
   Ix.RoleBinding.ArtifactOrderTheorems

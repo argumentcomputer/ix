@@ -205,11 +205,16 @@ structure BatchResult where
   exitCode : UInt32
   stderr : String
 
+def isInterpretedLean (app : System.FilePath) : Bool :=
+  app.fileName == some "lean" || app.fileName == some "lean.exe"
+
 def runBatch (self : String) (mods : Array Name) : IO BatchResult := do
-  let lean ← IO.appPath
-  let out ← IO.Process.output {
-    cmd := lean.toString
-    args := #["--run", self, "--worker"] ++ mods.map (·.toString) }
+  let app ← IO.appPath
+  let args := if isInterpretedLean app then
+      #["--run", self, "--worker"] ++ mods.map (·.toString)
+    else
+      #["--worker"] ++ mods.map (·.toString)
+  let out ← IO.Process.output { cmd := app.toString, args }
   let lines := (out.stdout.splitOn "\n").toArray.filter (·.startsWith "REPLAY ")
   return { mods, lines, exitCode := out.exitCode, stderr := out.stderr }
 
@@ -250,9 +255,11 @@ unsafe def main (o : Options) : IO UInt32 := do
     for m in selected do
       IO.println s!"{if rootsSet.contains m then "root " else "      "}{m}"
     return 0
-  unless ← System.FilePath.pathExists o.self do
-    IO.eprintln s!"[kernel-replay] cannot find this script at {o.self} (pass --self PATH)"
-    return 2
+  let app ← IO.appPath
+  if isInterpretedLean app then
+    unless ← System.FilePath.pathExists o.self do
+      IO.eprintln s!"[kernel-replay] cannot find this script at {o.self} (pass --self PATH)"
+      return 2
   -- Batches of `o.batch` modules, handed out to `o.jobs` lanes from a shared queue.
   let mut batches : Array (Array Name) := #[]
   let mut i := 0

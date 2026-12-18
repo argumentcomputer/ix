@@ -1877,7 +1877,7 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
     (allowExternalOverride := (Ix.Cli.Options.parseAggrMode p).toOption == some (some .fixed))
   let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
-    ("verifier", verifierPath, none, cuda),
+    ("verifier", verifierPath, none, false),
     ("aggregation", dynAggrPath, none, cuda),
     ("aggregation_fixed", fixedAggrPath, none, cuda)
   ]

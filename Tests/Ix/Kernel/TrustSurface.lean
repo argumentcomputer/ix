@@ -192,6 +192,12 @@ list fails just as loudly as one in a bare file.
       `.sorryAx` / `.trustCompiler` when classifying axiom roles in
       `roleRecordKind`.
 
+  Ix/Cert/TableAdmissionCore.lean ofReduceBool, trustCompiler
+      NAME ONLY: matches `Ix.Kernel.Role.trustCompiler` / `.ofReduceBool` /
+      `.ofReduceNat` in `compilerTrustCore` (proved equal to
+      `IxVM.Refinement.compilerTrust` in `Ix/Cert/TableAdmission.lean`) to
+      exclude compiler-trust roles from table-admission seeds.
+
   Ix/Cert/LayoutExtra.lean      sorryAx
       NAME ONLY: proof referencing the `Role.sorryAx` entry in a table of
       role kinds.
@@ -381,6 +387,7 @@ def allow : List (String × List String) := [
   ("Ix/HostAdmission/Audit.lean", ["ptrAddrUnsafe"]),
   ("IxCK/Kernel/Audit/Runtime.lean", ["unsafe", "implemented_by", "computed_field", "extern", "csimp"]),
   ("Ix/Cert/Compile.lean", ["ofReduceBool", "sorryAx", "trustCompiler", "csimp"]),
+  ("Ix/Cert/TableAdmissionCore.lean", ["ofReduceBool", "trustCompiler"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),
   ("Ix/Cert/Aggr/CoverageProof.lean", ["sorryAx"]),
   ("Ix/Address/Admission.lean", ["implemented_by"]),

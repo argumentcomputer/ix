@@ -38,7 +38,7 @@ def roots : Array String := #["Main", "Ix.Cli.IxckMain", "Ix"]
 /-- Top-level module names of the packages whose build the flake stubs (`flake.nix`,
 `lakeDeps.depOverride`). -/
 def stubbedRoots : Array String :=
-  #["Mathlib", "CertiFriProofs", "Aesop", "Qq", "ProofWidgets", "LeanSearchClient", "ImportGraph"]
+  #["Mathlib", "Plausible", "CertiFriProofs", "Aesop", "Qq", "ProofWidgets", "LeanSearchClient", "ImportGraph"]
 
 /-- Module roots that ship with the Lean toolchain. -/
 def toolchainRoots : Array String := #["Init", "Std", "Lean", "Lake"]
