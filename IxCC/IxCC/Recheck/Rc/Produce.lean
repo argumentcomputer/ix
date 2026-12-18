@@ -269,11 +269,22 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
       let trace ← (Anf.Pipeline.produce budgets lam).mapError fun m =>
         { stage := .anf, code := "anf.produce", message := m }
       finishTrace trace
+  let dictTrace (c : Nat) : Except Err Anf.Pipeline.Trace :=
+    (Anf.DictSpec.produce budgets lam c).mapError fun m =>
+      { stage := .anf, code := "anf.produce", message := m }
+  let dictCap := if splitUserRoots?.isSome && cap > Anf.maxBackWork then cap - cap / 8 else cap
   let runDict : Unit → Except Err (Anf.Pipeline.Trace × Anf.Program × List (String × Anf.Program)) :=
     fun _ => do
-      let trace ← (Anf.DictSpec.produce budgets lam cap).mapError fun m =>
-        { stage := .anf, code := "anf.produce", message := m }
-      finishTrace trace
+      let trace ← dictTrace dictCap
+      match finishTrace trace with
+      | .ok r => pure r
+      | .error e =>
+        -- The schedule fit `cap`, but the closures step or the root separation after it
+        -- pushed the program past it: re-run the schedule with a quarter of `cap` left for
+        -- them before abandoning it (the fallback schedule costs far more on these programs).
+        match dictTrace (cap - cap / 4) >>= finishTrace with
+        | .ok r => pure r
+        | .error _ => throw e
   if Anf.DictSpec.shouldPreferDictSpec lam then
     match runDict () with
     | .ok r => .ok r
@@ -295,6 +306,211 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
       | .ok r => .ok r
       | .error _ => .error e
 
+private def parMapTable {α β : Type} (xs : Array α) (f : α → β) : Array β :=
+  if xs.size < 4 then xs.map f
+  else
+    let tasks := xs.map fun x => Task.spawn fun _ => f x
+    tasks.map Task.get
+
+/-- Producer-side equivalent of `Src.Table.build` that evaluates independent proposal checks
+(`word`, `array`, `limb`, `csimp`, `eqn`) in parallel via `Task.spawn`, folding the results in
+the exact sequential order of `hints`. Untrusted: every produced table is validated by
+`validateTableProducer` and replayed from `TableCert` via `Src.Table.ofCert`. -/
+private def buildTableProducer (cfg : Src.Table.Config) (p : Src.Program)
+    (hints : Array Src.Proposal) : Src.Table × Array Src.Diag × Src.Table.Stats := Id.run do
+  let n := p.size
+  let index := Src.Table.addrIndex p
+  let lookup := fun (a : Ixon.Address) => index.get? a
+  let mut resolve : Src.NatMap Src.Resolve := .leaf
+  let mut diags : Array Src.Diag := #[]
+  let mut stats : Src.Table.Stats := {}
+  let hintDiag := fun (prop : Src.Proposal) (msg : String) =>
+    ({ code := "hint", addr := some prop.subject, name := prop.name?, message := msg } : Src.Diag)
+  for c in [0:n] do
+    if let some op := Src.Pinned.primAt? p.known.pins (p.addr c) then
+      match Src.Table.checkPrim p c op cfg.prims with
+      | .ok () =>
+        resolve := resolve.insert c (.prim op)
+        stats := { stats with primAccepted := stats.primAccepted.push c }
+      | .error msg =>
+        if cfg.prims.contains op then
+          diags := diags.push { code := "hint", addr := some (p.addr c), message := msg }
+  if cfg.words then
+    let wordRes := parMapTable (hints.filter (·.kind == .word)) fun prop =>
+      (prop, Src.Table.wordProposal cfg p index prop)
+    for (prop, res) in wordRes do
+      match res with
+      | .ok (f, entry) =>
+        if (resolve.get? f).isNone then
+          resolve := resolve.insert f entry
+          stats := { stats with wordAccepted := stats.wordAccepted.push f }
+      | .error msg => diags := diags.push (hintDiag prop msg)
+  if cfg.autoArrays || cfg.arrayHints then
+    let arrRes := parMapTable (hints.filter (·.kind == .array)) fun prop =>
+      (prop, Src.Table.arrayProposal p index prop)
+    for (prop, res) in arrRes do
+      match res with
+      | .ok (f, entry) =>
+        if (resolve.get? f).isNone then
+          resolve := resolve.insert f entry
+          stats := { stats with arrayAccepted := stats.arrayAccepted.push f }
+      | .error msg => diags := diags.push (hintDiag prop msg)
+  if cfg.autoArrays then
+    for c in [0:n] do
+      if (resolve.get? c).isSome then continue
+      let addrN := Src.Pinned.addrNat (p.addr c)
+      if let some (op, _) := Src.Table.ArrayPins.fixed.arrayOps.find? (·.2 == addrN) then
+        if op == .mk then continue
+        match Src.Table.checkArrayPrim Src.Table.ArrayPins.fixed p c op with
+        | .ok () =>
+          resolve := resolve.insert c (.array op c)
+          stats := { stats with arrayAccepted := stats.arrayAccepted.push c }
+        | .error _ => pure ()
+    if cfg.nativeArrays || !stats.arrayAccepted.isEmpty then
+      if let some cMk := p.known.arrayMk then
+        if (resolve.get? cMk).isNone then
+          match Src.Table.checkArrayPrim Src.Table.ArrayPins.fixed p cMk .mk with
+          | .ok () =>
+            resolve := resolve.insert cMk (.array .mk cMk)
+            stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
+          | .error _ => pure ()
+  if cfg.words then
+    let limbRes := parMapTable (hints.filter (·.kind == .limb)) fun prop =>
+      (prop, Src.Table.limbProposal cfg p index prop)
+    for (prop, res) in limbRes do
+      match res with
+      | .ok (f, entry) =>
+        if (resolve.get? f).isNone then
+          resolve := resolve.insert f entry
+          stats := { stats with limbAccepted := stats.limbAccepted.push f }
+      | .error msg => diags := diags.push (hintDiag prop msg)
+  let csimpRes := parMapTable (hints.filter (·.kind == .csimp)) fun prop =>
+    (prop, Src.Table.csimpProposal p index prop)
+  for (prop, res) in csimpRes do
+    match res with
+    | .ok (f, entry) =>
+      if (resolve.get? f).isNone then
+        resolve := resolve.insert f entry
+        stats := { stats with csimpAccepted := stats.csimpAccepted.push f }
+    | .error msg => diags := diags.push (hintDiag prop msg)
+  for f in [0:n] do
+    if let some (.csimp g _ _) := resolve.get? f then
+      let targetOk := (Src.Table.safeDefn? p g).isSome || (resolve.get? g).isSome
+      unless targetOk && Src.Table.csimpAcyclic resolve n f do
+        resolve := resolve.erase f
+        let d : Src.Diag := { code := "hint", addr := some (p.addr f)
+                              message := "csimp: target not admissible or redirect cycle" }
+        diags := diags.push d
+  let eqnRes := parMapTable (hints.filter (·.kind == .eqn)) fun prop =>
+    (prop, Src.Table.eqnProposal p index prop)
+  for (prop, res) in eqnRes do
+    match res with
+    | .ok (f, entry) =>
+      stats := { stats with eqnAccepted := stats.eqnAccepted.push f }
+      if (resolve.get? f).isNone then resolve := resolve.insert f entry
+    | .error msg =>
+      if let some f := lookup prop.subject then
+        stats := { stats with eqnRefused := stats.eqnRefused.push (f, msg) }
+      diags := diags.push (hintDiag prop msg)
+  for f in [0:n] do
+    if let some (.eqn ..) := resolve.get? f then
+      unless Src.Table.eqnAcyclic p resolve f do
+        resolve := resolve.erase f
+        let d : Src.Diag := { code := "hint", addr := some (p.addr f)
+                              message := "eqn: cyclic unconditional unfolding" }
+        diags := diags.push d
+  let explicitCases := hints.filterMap fun prop =>
+    if prop.kind == .case then lookup prop.subject else none
+  let candidates := Src.Table.caseCandidates p
+  for c in candidates ++ explicitCases do
+    if (resolve.get? c).isSome then continue
+    match Src.Table.checkCase p c with
+    | .ok entry =>
+      resolve := resolve.insert c entry
+      stats := { stats with caseAccepted := stats.caseAccepted.push c }
+    | .error msg =>
+      if explicitCases.contains c then
+        diags := diags.push { code := "hint", addr := some (p.addr c), message := msg }
+  let mut lazy : Src.NatMap Nat := .leaf
+  let pinnedLazy := Src.Pinned.lazyRows.filterMap fun (name, hex, arity) =>
+    (lookup (Src.Pinned.addr hex)).map (·, arity, name)
+  let hintedLazy := hints.toList.filterMap fun prop =>
+    if prop.kind == .lazy then
+      match lookup prop.subject, prop.arity? with
+      | some c, some a => some (c, a, prop.name?.getD "")
+      | _, _ => none
+    else none
+  for (c, arity, name) in pinnedLazy ++ hintedLazy do
+    if (lazy.get? c).isSome then continue
+    let paired := !Src.Table.pinnedLazy p c arity && (resolve.get? c).isSome
+    match Src.Table.checkLazy p c arity, paired with
+    | .ok (), false =>
+      lazy := lazy.insert c arity
+      stats := { stats with lazyAccepted := stats.lazyAccepted.push c }
+    | .ok (), true =>
+      let d : Src.Diag := { code := "hint", addr := some (p.addr c), name := some name
+                            message := "lazy: a sparse casesOn's row beside a resolve entry" }
+      diags := diags.push d
+    | .error msg, _ =>
+      let d : Src.Diag := { code := "hint", addr := some (p.addr c), name := some name
+                            message := msg }
+      diags := diags.push d
+  for c in candidates do
+    if (lazy.get? c).isSome || (resolve.get? c).isSome then continue
+    if let .ok arity := Src.Table.checkSparseCases p c then
+      if let .ok () := Src.Table.checkLazy p c arity then
+        lazy := lazy.insert c arity
+        stats := { stats with sparseAccepted := stats.sparseAccepted.push c }
+  let mut opaqueByValue : Src.NatSet := .leaf
+  for n in p.known.pins.opaqueByValue ++ Src.Pinned.dr4OpaqueByValuePins do
+    if let some c := lookup (Src.Pinned.addrOfNat n) then
+      if let some (.defn _ .safe _ _ _) := p.decl? c then
+        if !opaqueByValue.contains c then
+          opaqueByValue := opaqueByValue.insert c
+          stats := { stats with opaqueByValue := stats.opaqueByValue.push c }
+  let mut inline : Src.NatSet := .leaf
+  for prop in hints do
+    if prop.kind != .inline then continue
+    match lookup prop.subject with
+    | some c =>
+      match Src.Table.checkInline p c cfg.inlineCap with
+      | .ok () => inline := inline.insert c
+      | .error msg => diags := diags.push (hintDiag prop msg)
+    | none => diags := diags.push (hintDiag prop s!"inline: subject {Src.Table.notRead}")
+  let recKind := Src.NatMap.ofOptions ((List.range n).map (Src.Table.deriveRecKind p))
+  let mut guess : Src.NatMap Src.GuessEntry := .leaf
+  for prop in hints do
+    if prop.kind != .guess then continue
+    match Src.Table.guessProposal p index prop with
+    | .ok (f, entry) =>
+      if (guess.get? f).isNone then
+        guess := guess.insert f entry
+        stats := { stats with guessAccepted := stats.guessAccepted.push f }
+    | .error msg =>
+      if let some f := lookup prop.subject then
+        stats := { stats with guessRefused := stats.guessRefused.push (f, msg) }
+      diags := diags.push (hintDiag prop msg)
+  return ({ resolve, recKind, lazy, inline, opaqueByValue, guess }, diags, stats)
+
+/-- Producer-side equivalent of `Src.Table.validate` that checks `resolve` entries in parallel
+via `Task.spawn`, reporting the exact same first error in `toList` order. Untrusted: replay paths
+run `Src.Table.ofCert` / `Src.Table.validate`. -/
+private def validateTableProducer (cfg : Src.Table.Config) (p : Src.Program) : Except String Unit := do
+  unless Src.Pinned.knownOk p do throw "known: a pinned constant is misidentified"
+  let resolveRes := parMapTable p.table.resolve.toList.toArray fun (c, r) =>
+    (c, Src.Table.validateResolve cfg p c r)
+  for (c, r) in resolveRes do
+    match r with
+    | .ok () => pure ()
+    | .error msg => throw s!"table entry of constant {c}: {msg}"
+  Src.Table.validateEach (Src.Table.validateRecKind p) p.table.recKind.toList
+  Src.Table.validateEach (Src.Table.checkLazy p) p.table.lazy.toList
+  Src.Table.lazyResolveOk p p.table.resolve p.table.lazy.toList
+  Src.Table.pinnedLazyRequired p p.table.lazy
+  Src.Table.validateEach (fun c (_ : Unit) => Src.Table.checkInline p c cfg.inlineCap) p.table.inline.toList
+  Src.Table.validateEach (Src.Table.validateOpaque p) p.table.opaqueByValue.toList
+  Src.Table.validateEach (Src.Table.Guess.validateGuess p) p.table.guess.toList
+
 /-- Run the front-end (`Table.build`, the kernel annotator, `Recheck.annotation`,
 `Src.admit`), `Lam.erase`, `produceAnfAdaptive`, and `Fir.lowerArr` once (identical
 to `Fir.lower` on all array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
@@ -303,9 +519,9 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
     Except Err ProducedFir := do
   let P := inp.program
   let (table, tableDiags, tableStats) :=
-    Src.Table.build { cfg.table with autoArrays := true, nativeArrays } P inp.hints.proposals
+    buildTableProducer { cfg.table with autoArrays := true, nativeArrays } P inp.hints.proposals
   let p0 := { P with table }
-  (Src.Table.validate cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
+  (validateTableProducer cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
   let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
     { stage := .relevance, code := "relevance-oracle", message := m }
   let (src, checked) ← match Src.Recheck.annotation p0 ann with

@@ -370,11 +370,36 @@ def slowExitStepT (p : Program) (fi : FunId) : Program × Steps :=
                     | none => (p, #[])
                   else (p, #[])
 
-/-- `slowExitPass` with its steps. -/
-def slowExitPassT (fis : List FunId) (p : Program) : Program × Steps :=
+/-- A per-function pass `step` over `fis` in order, each `step q fi` computed ahead in a parallel
+task against the pass's input `p`. A step changes only its own function, and reads the others only
+through `localSums` and their shapes, which local steps keep; so while `localSums` of the program
+reached so far still equals `p`'s, the step's result on `p` is transplanted (its function `fi`) into
+that program, and otherwise the step runs again there. `fis` must be duplicate-free. The traced
+steps are replayed by the checker, so a mistaken transplant only makes the replay refuse. -/
+def specPassT (step : Program → FunId → Program × Steps) (fis : List FunId) (p : Program) :
+    Program × Steps :=
+  let sums0 := localSums p
+  let spec : Src.NatMap (Task (Program × Steps)) :=
+    fis.foldl (init := .leaf) fun m fi => m.insert fi (Task.spawn fun _ => step p fi)
   fis.foldl (init := (p, #[])) fun (q, acc) fi =>
-    let (r, s) := slowExitStepT q fi
+    let fresh : Unit → Program × Steps := fun _ => step q fi
+    let (r, s) : Program × Steps :=
+      match spec.get? fi with
+      | none => fresh ()
+      | some t =>
+          if q.funcs[fi]? == p.funcs[fi]? && localSums q == sums0 then
+            let (r0, s0) := t.get
+            if s0.isEmpty then (q, s0)
+            else match r0.funcs[fi]? with
+              | some G => if r0.funcs.size == p.funcs.size then ({ q with funcs := q.funcs.set! fi G }, s0)
+                          else fresh ()
+              | none => fresh ()
+          else fresh ()
     (r, acc ++ s)
+
+/-- `slowExitPass` with its steps (`fis` duplicate-free: callers pass `List.range`). -/
+def slowExitPassT (fis : List FunId) (p : Program) : Program × Steps :=
+  specPassT slowExitStepT fis p
 
 /-- `tailLoopAt` with its steps. -/
 def tailLoopAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -396,37 +421,22 @@ def tailLoopAtT (p : Program) (fi : FunId) : Program × Steps :=
                 | none => (p, #[])
               else (p, #[])
 
-/-- `tailLoopPass` with its steps. -/
+/-- `tailLoopPass` with its steps (`fis` duplicate-free: callers pass `List.range`). -/
 def tailLoopPassT (fis : List FunId) (p : Program) : Program × Steps :=
-  fis.foldl (init := (p, #[])) fun (q, acc) fi =>
-    let (r, s) := tailLoopAtT q fi
-    (r, acc ++ s)
+  specPassT tailLoopAtT fis p
 
-private def findNextMergeJumpFuncFrom (doneFns : Src.NatSet) (p : Program) (start : Nat) :
-    Option FunId :=
-  let rec go (fi : Nat) : Option FunId :=
-    if h : fi < p.funcs.size then
-      if doneFns.contains fi then go (fi + 1)
-      else
-        let F := p.funcs[fi]
-        if F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome then some fi
-        else go (fi + 1)
-    else none
-  termination_by p.funcs.size - fi
-  go start
-
-/-- `mergeJumpPassLoop` with its steps (single linear scan over functions). -/
+/-- `mergeJumpPassLoop` with its steps (single linear scan over functions). A step at `fi` changes
+only `fi`, so the functions the scan reaches are those of the input with a site, in order, and the
+pass is `specPassT` over the first `fuel` of them. -/
 def mergeJumpPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
-  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
-    | 0, _, _, p, acc => (p, acc)
-    | fuel + 1, start, doneFns, p, acc =>
-        match findNextMergeJumpFuncFrom doneFns p start with
-        | none => (p, acc)
-        | some fi =>
-            let (q, s) := mergeJumpAtT p fi
-            go fuel (fi + 1) (doneFns.insert fi) q (acc ++ s)
-  go fuel 0 doneFns p acc
+  let fis := ((List.range p.funcs.size).filter fun fi =>
+    !doneFns.contains fi &&
+      match p.funcs[fi]? with
+      | some F => F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome
+      | none => false).take fuel
+  let (q, s) := specPassT mergeJumpAtT fis p
+  (q, acc ++ s)
 
 /-- `sinkLoadFuncLoop` with its steps. -/
 def sinkLoadFuncLoopT : Nat → Program → FunId → Steps → Program × Steps
@@ -452,31 +462,18 @@ def sinkLoadAtT (p : Program) (fi : FunId) : Program × Steps :=
     let (q2, s2) := mergeJumpOnlyAtT q1 fi
     if checkFuncWf q2 fi then (q2, s0 ++ s1 ++ s2) else (p, #[])
 
-private def findNextSinkLoadFuncFrom (doneFns : Src.NatSet) (p : Program) (start : Nat) :
-    Option FunId :=
-  let rec go (fi : Nat) : Option FunId :=
-    if h : fi < p.funcs.size then
-      if doneFns.contains fi then go (fi + 1)
-      else
-        let F := p.funcs[fi]
-        if F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome then some fi
-        else go (fi + 1)
-    else none
-  termination_by p.funcs.size - fi
-  go start
-
-/-- `sinkLoadPassLoop` with its steps (single linear scan over functions). -/
+/-- `sinkLoadPassLoop` with its steps (single linear scan over functions). A step at `fi` changes
+only `fi`, so the functions the scan reaches are those of the input with a site, in order, and the
+pass is `specPassT` over the first `fuel` of them. -/
 def sinkLoadPassLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
-  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
-    | 0, _, _, p, acc => (p, acc)
-    | fuel + 1, start, doneFns, p, acc =>
-        match findNextSinkLoadFuncFrom doneFns p start with
-        | none => (p, acc)
-        | some fi =>
-            let (q, s) := sinkLoadAtT p fi
-            go fuel (fi + 1) (doneFns.insert fi) q (acc ++ s)
-  go fuel 0 doneFns p acc
+  let fis := ((List.range p.funcs.size).filter fun fi =>
+    !doneFns.contains fi &&
+      match p.funcs[fi]? with
+      | some F => F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome
+      | none => false).take fuel
+  let (q, s) := specPassT sinkLoadAtT fis p
+  (q, acc ++ s)
 
 /-- One structural step at `fi` followed by its cleanup; `none` when the step is refused. -/
 def structStepT (p : Program) (fi : FunId) (s : Step) : Option (Program × Steps) :=
@@ -586,32 +583,61 @@ def ifConvDiamondStepT (p : Program) (fi : FunId) (b : Label) : Option (Program 
       if checkFuncWf q2 fi then some (q2, #[.step s] ++ s1 ++ s4 ++ s5 ++ s6)
       else none
 
-private def findNextIfConvSiteFrom (skipFns : Src.NatSet) (p : Program) (start : Nat) :
-    Option (FunId × Label) :=
-  let rec go (fi : Nat) : Option (FunId × Label) :=
-    if h : fi < p.funcs.size then
-      if skipFns.contains fi then go (fi + 1)
-      else
-        match findIfConvDiamondSite p.funcs[fi] with
-        | some b => some (fi, b)
-        | none => go (fi + 1)
-    else none
-  termination_by p.funcs.size - fi
-  go start
+/-- Repeatedly run `ifConvDiamondStepT` on a single function `fi`, up to `fuel` iterations,
+returning the updated program, emitted steps, and exact fuel consumed. -/
+private def ifConvFuncStepsT (fuel : Nat) (p : Program) (fi : FunId) :
+    Program × Steps × Nat :=
+  let rec go : Nat → Nat → Program → Steps → Program × Steps × Nat
+    | 0, used, q, acc => (q, acc, used)
+    | f + 1, used, q, acc =>
+        match q.funcs[fi]? with
+        | none => (q, acc, used)
+        | some F =>
+            match findIfConvDiamondSite F with
+            | none => (q, acc, used)
+            | some b =>
+                match ifConvDiamondStepT q fi b with
+                | some (q', s) => go f (used + 1) q' (acc ++ s)
+                | none => (q, acc, used + 1)
+  go fuel 0 p #[]
 
-/-- `ifConvLoop` with its steps (single linear scan over functions). -/
+/-- `ifConvLoop` with its steps (single linear scan over functions). Each function's if-conversion
+steps modify only that function and read others only via `localSums` and their shapes, so
+candidate functions run ahead in parallel tasks and are transplanted while `localSums` still
+matches `p`'s and remaining `fuel` suffices, falling back to sequential execution otherwise. -/
 def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
-  let rec go : Nat → Nat → Src.NatSet → Program → Steps → Program × Steps
-    | 0, _, _, p, acc => (p, acc)
-    | fuel + 1, start, skipFns, p, acc =>
-        match findNextIfConvSiteFrom skipFns p start with
-        | none => (p, acc)
-        | some (fi, b) =>
-            match ifConvDiamondStepT p fi b with
-            | some (q, s) => go fuel fi skipFns q (acc ++ s)
-            | none => go fuel (fi + 1) (skipFns.insert fi) p acc
-  go fuel 0 skipFns p acc
+  let sums0 := localSums p
+  let fis := (List.range p.funcs.size).filter fun fi =>
+    !skipFns.contains fi &&
+      match p.funcs[fi]? with
+      | some F => (findIfConvDiamondSite F).isSome
+      | none => false
+  let spec : Src.NatMap (Task (Program × Steps × Nat)) :=
+    fis.foldl (init := .leaf) fun m fi =>
+      m.insert fi (Task.spawn fun _ => ifConvFuncStepsT fuel p fi)
+  let (q, steps, _) := fis.foldl (init := (p, acc, fuel)) fun (q, out, rem) fi =>
+    if rem == 0 then (q, out, 0)
+    else
+      let runSeq : Unit → Program × Steps × Nat := fun _ =>
+        let (r, s, used) := ifConvFuncStepsT rem q fi
+        (r, out ++ s, rem - used)
+      match spec.get? fi with
+      | none => runSeq ()
+      | some t =>
+          if q.funcs[fi]? == p.funcs[fi]? && localSums q == sums0 then
+            let (r0, s0, used) := t.get
+            if used ≤ rem then
+              if s0.isEmpty then (q, out, rem - used)
+              else match r0.funcs[fi]? with
+                | some G =>
+                    if r0.funcs.size == p.funcs.size then
+                      ({ q with funcs := q.funcs.set! fi G }, out ++ s0, rem - used)
+                    else runSeq ()
+                | none => runSeq ()
+            else runSeq ()
+          else runSeq ()
+  (q, steps)
 
 /-- `inlineSelfLoop` with its steps. -/
 def inlineSelfLoopT : Nat → Src.NatMap Nat → Program → Steps → Program × Steps
@@ -639,30 +665,52 @@ def unrollLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
             | some (q, s) => unrollLoopT fuel (doneFns.insert fi) q (acc ++ s)
           else (p, acc)
 
-/-- Apply per-function validated candidates `pair i = (G, some pl)` to every function at once. -/
+/-- Apply per-function validated candidates `pair i = (G, some pl)` to every function at once.
+Each function's candidate computation and plan coding reads only `p` and `fi`, so they run in
+parallel tasks and fold sequentially in function order. -/
 def checkedPairsT (p : Program) (pair : Nat → Func × Option FuncPlan) : Program × Steps :=
+  let tasks : Array (Task (Option (Func × Step))) :=
+    p.funcs.mapIdx fun fi F => Task.spawn fun _ =>
+      match pair fi with
+      | (G, some pl) =>
+          match setChecked p fi F G pl with
+          | some (q', s) => (q'.funcs[fi]?).map (·, s)
+          | none => none
+      | _ => none
   (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
-    match p.funcs[fi]?, pair fi with
-    | some F, (G, some pl) =>
-        match setChecked q fi F G pl with
-        | some (q', s) => (q', acc.push (.step s))
+    match tasks[fi]? with
+    | some t =>
+        match t.get with
+        | some (G', s) => ({ q with funcs := q.funcs.set! fi G' }, acc.push (.step s))
         | none => (q, acc)
-    | _, _ => (q, acc)
-
-/-- `runLocal` with its steps and a tier entry for every function. -/
-def runLocalT (p : Program) : Program × Steps :=
-  (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
-    match p.funcs[fi]? with
     | none => (q, acc)
-    | some F =>
-        match tierEntry fi F with
-        | (e, some (G, some pl)) =>
-            if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then
-              match setChecked q fi F G pl with
-              | some (q', s) => (q', (acc.push (.tier { e with applied := true })).push (.step s))
-              | none => (q, acc.push (.tier e))
-            else (q, acc.push (.tier e))
-        | (e, _) => (q, acc.push (.tier e))
+
+/-- `runLocal` with its steps and a tier entry for every function. Each function's tier search
+(`tierEntry`), shape/SSA check, and plan coding (`setChecked`) read only `p` and that function, so
+they run as parallel tasks; the fold that applies them stays sequential, so the result is the
+sequential one. -/
+def runLocalT (p : Program) : Program × Steps :=
+  let tasks : Array (Task (TierEntry × Option (Func × Step))) :=
+    p.funcs.mapIdx fun fi F => Task.spawn fun _ =>
+      match tierEntry fi F with
+      | (e, some (G, some pl)) =>
+          if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then
+            match setChecked p fi F G pl with
+            | some (q', s) =>
+                match q'.funcs[fi]? with
+                | some G' => ({ e with applied := true }, some (G', s))
+                | none => (e, none)
+            | none => (e, none)
+          else (e, none)
+      | (e, _) => (e, none)
+  (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
+    match tasks[fi]? with
+    | some t =>
+        match t.get with
+        | (e, some (G', s)) =>
+            ({ q with funcs := q.funcs.set! fi G' }, (acc.push (.tier e)).push (.step s))
+        | (e, none) => (q, acc.push (.tier e))
+    | none => (q, acc)
 
 /-- `runLoopVersion` with its steps. -/
 def runLoopVersionT (p : Program) : Program × Steps := checkedPairsT p (loopVersionPair p)
