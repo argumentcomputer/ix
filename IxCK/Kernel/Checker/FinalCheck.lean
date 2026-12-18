@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Checker.CoreFinal
 public import IxCK.Kernel.Checker.NativeFast
+public import IxCK.Kernel.Checker.UniformFast
 public import IxCK.Kernel.Checker.EvidencePure
 public import IxCK.Kernel.Cached.Policy
 
@@ -507,13 +508,9 @@ def checkDeclTrieFinal (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
       | none =>
         if indParamsOkFO nP block then
           let res : SilentM md (Env md) :=
-            match nativeParts?FO nP block with
-            | some p =>
-              if (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome then
-                checkModeledFO env block ctx.natOps
-              else
-                checkNativeFast env p ctx.natOps
-            | none => checkModeledFO env block ctx.natOps
+            match blockParts?FO nP block with
+            | some p => checkBlockFast env block p ctx.natOps
+            | none => .error ()
           match res with
           | .error _ => .error ()
           | .ok env' =>

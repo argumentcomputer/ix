@@ -328,7 +328,8 @@ carries a *body*, not a type; the bodies' scoping is
   (∃ (cvT : ConstantVal md) (caps : IndCaps md),
     env.find? entry.structName = some (.indInfo cvT caps) ∧
     cvT.levelParams = entry.levelParams ∧
-    ∃ bs, cvT.type.stripPis entry.numParams = some (bs, .sort entry.structSort)) ∧
+    ∃ bs s, cvT.type.stripPis entry.numParams = some (bs, .sort s) ∧
+      ∀ φ : LevelParam → Nat, Level.eval φ s = Level.eval φ entry.structSort) ∧
   (∃ cvC : ConstantVal md,
     env.find? entry.ctor = some (.ctorInfo cvC entry.numParams entry.numFields) ∧
     cvC.levelParams = entry.levelParams ∧

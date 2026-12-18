@@ -278,13 +278,9 @@ def checkDeclTrie (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
       | none =>
         if indParamsOkFO nP block then
           let res : SilentM md (Env md) :=
-            match nativeParts?FO nP block with
-            | some p =>
-              if (indexedFind? trie 0 (auxKey p.cvT.name .model)).isSome then
-                checkModeledFO env block
-              else
-                checkNativeFast env p
-            | none => checkModeledFO env block
+            match blockParts?FO nP block with
+            | some p => checkBlockFast env block p
+            | none => .error ()
           match res with
           | .error _ => .error ()
           | .ok env' =>

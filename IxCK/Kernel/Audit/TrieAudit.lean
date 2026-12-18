@@ -38,17 +38,17 @@ theorem checkDeclsTrie_model_values (V : Type w) [SetTheory V]
 theorem checkDeclsTrieFrom_strongModel {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {ds : List (Declaration md)}
-    (h0 : Model.EnvModelT V .verified env₀)
+    (h0 : Model.EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFrom fuel pre ev env₀ ds = .ok env') :
     Nonempty (StrongModel V env') := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsTrieFrom_envModelT h0 h
-  exact ⟨⟨mp⟩⟩
+  obtain ⟨⟨u, _⟩, _⟩ := checkDeclsTrieFrom_envModelTU h0 h
+  exact ⟨⟨u.mp⟩⟩
 
 /-- Compositional `ValueClauses` preservation for `checkDeclsTrieFrom`. -/
 theorem checkDeclsTrieFrom_model_values {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {ds : List (Declaration md)}
-    (h0 : Model.EnvModelT V .verified env₀)
+    (h0 : Model.EnvModelTU V .verified env₀)
     (h : checkDeclsTrieFrom fuel pre ev env₀ ds = .ok env') :
     ∃ M : Ix.Kernel.Model V env', ValueClauses M := by
   obtain ⟨m⟩ := checkDeclsTrieFrom_strongModel h0 h
@@ -65,8 +65,8 @@ theorem checkDeclsTrieFrom_model_values {V : Type w} [SetTheory V]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsTrie_model_values [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsTrieFrom_strongModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsTrieFrom_model_values [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclTrie_envModelT [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclsTrieFrom_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclTrie_envModelTU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsTrieFrom_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.checkDeclsTrieWithFinal_envModelT [propext, Classical.choice, Quot.sound]
 
 end Ix.Kernel.Cached

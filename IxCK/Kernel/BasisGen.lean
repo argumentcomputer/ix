@@ -165,7 +165,9 @@ private def roleBasedVal (cv : Ix.Kernel.ConstantVal .anon) : Bool :=
 private def pinnedOnly : Ix.Kernel.ConstantInfo .anon → Bool
   | .axiomInfo cv | .ctorInfo cv _ _ => roleBasedVal cv
   | .defnInfo cv v _ | .thmInfo cv v => roleBasedVal cv && roleBasedExpr v
-  | .indInfo cv caps => roleBasedVal cv && caps.etaCtor.all roleBased
+  | .indInfo cv caps =>
+    roleBasedVal cv && caps.etaCtor.all roleBased &&
+      caps.all.all roleBased && caps.ctors.all roleBased
   | .recInfo cv _ _ rules => roleBasedVal cv && rules.all fun r =>
       roleBased r.ctor && roleBasedExpr r.rhs && match r.fire with
         | .nested _ pins => pins.all roleBasedExpr
@@ -257,7 +259,10 @@ private def qIndCaps (mdE : Lean.Expr) (c : Ix.Kernel.IndCaps .anon) : Lean.Expr
   mkAppN (mkConst ``Ix.Kernel.IndCaps.mk)
     #[mdE, qBool c.eta, qOptionKey mdE c.etaCtor, mkRawNatLit c.etaParams,
       mkRawNatLit c.etaFields, qBool c.unitlike, mkRawNatLit c.unitParams,
-      qBool c.ruleK, qPropWhen c.sortZ]
+      qBool c.ruleK, qPropWhen c.sortZ,
+      qList (keyTy mdE) (c.all.map (qKey mdE)),
+      mkRawNatLit c.nparams,
+      qList (keyTy mdE) (c.ctors.map (qKey mdE))]
 
 private def qReducibilityHint : Ix.Kernel.ReducibilityHint → Lean.Expr
   | .«opaque» => mkConst ``Ix.Kernel.ReducibilityHint.«opaque»

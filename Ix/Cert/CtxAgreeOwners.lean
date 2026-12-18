@@ -403,7 +403,7 @@ theorem ownersOf_mapKeys (hf : InjOn f P) {rb : BlockRead md} (hg : rb.Good P) :
   simpa only [block, types, ctors, recs, BlockRead.mapKeys, Array.toList_map,
     List.map_append, List.map_map, List.zip_map, Function.comp_def,
     ownerTypeMap, ownerCtorMap, ownerRecMap, ConstantInfo.mapKeys, ConstantVal.mapKeys,
-    IndCaps.mapKeys, Option.map_none, Prod.map] using transported
+    IndCaps.mapKeys, Option.map_none, List.map_nil, Prod.map] using transported
 
 /-- Successful corresponding lowerings return corresponding owner lists;
 this discharges the owner-construction part of per-unit agreement. -/

@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Checker.Indexed
 public import IxCK.Kernel.Verify.InductivesFast
 public import IxCK.Kernel.Verify.NativeFast
+public import IxCK.Kernel.Verify.Inductives.BlockRunFast
 
 set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 3200000
@@ -230,9 +231,7 @@ theorem checkDeclIndexed_step {J : Judgements md} (hJ : RulesPack J)
     EnvAgree final limit' env' ∧
     (env' = env ∨
      DeclRunJ J
-       (fun b nP e₂ =>
-         (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-         DeclIndRunJ J env b e₂)
+       (DeclUniformRunJ J Rules.Red env)
        env d env') := by
   unfold checkDeclIndexed at h
   by_cases hanc : declAnchorOkFO d = true
@@ -681,8 +680,7 @@ theorem checkDeclIndexed_step {J : Judgements md} (hJ : RulesPack J)
       case neg => rw [if_neg hnp] at h; exact nomatch h
       rw [if_pos hnp] at h
       have hfinish : ∀ e2,
-          ((∃ p₀, nativeParts? nP block = some p₀ ∧ DeclNativeRunJ J env p₀ e2) ∨
-            DeclIndRunJ J env block e2) →
+          DeclUniformRunJ J Rules.Red env block nP e2 →
           ((let k := e2.consts.length - env.consts.length
            let added := e2.consts.take k
            if e2.consts.drop k == env.consts then
@@ -693,9 +691,7 @@ theorem checkDeclIndexed_step {J : Judgements md} (hJ : RulesPack J)
           EnvAgree final limit' env' ∧
           (env' = env ∨
            DeclRunJ J
-             (fun b nP e₂ =>
-               (∃ p₀, nativeParts? nP b = some p₀ ∧ DeclNativeRunJ J env p₀ e₂) ∨
-               DeclIndRunJ J env b e₂)
+             (DeclUniformRunJ J Rules.Red env)
              env (.indDecl block nP) env') := by
         intro e2 hind hfin
         dsimp only at hfin
@@ -717,41 +713,19 @@ theorem checkDeclIndexed_step {J : Judgements md} (hJ : RulesPack J)
             show (match basisPinHit block with
               | some kind => DeclBasisRun env kind e2
               | none =>
-                (∃ p₀, nativeParts? nP block = some p₀ ∧ DeclNativeRunJ J env p₀ e2) ∨
-                DeclIndRunJ J env block e2)
+                DeclUniformRunJ J Rules.Red env block nP e2)
             rw [hpin]
             exact hind
         · rw [if_neg hdrop] at hfin; exact nomatch hfin
-      rw [nativeParts?FO_eq] at h
-      cases hnat : nativeParts? nP block with
+      cases hparts : blockParts?FO nP block with
+      | none => simp only [hparts] at h; exact nomatch h
       | some p =>
-        simp only [hnat] at h
-        by_cases hmod : (indexedFind? final limit (auxKey p.cvT.name .model)).isSome = true
-        · rw [if_pos hmod] at h
-          cases hres : checkModeledFO env block with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkModeledFO_eq] at hres
-            exact hfinish e2
-              (Or.inr (checkModeledFast_rulesJ (fastOpsPack_of_rulesPack hJ fastCheckFuel false) hSC hres)) h
-        · rw [if_neg hmod] at h
-          cases hres : checkNativeFast env p with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkNativeFast_eq] at hres
-            exact hfinish e2
-              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPack_of_rulesPack hJ fastCheckFuel false) hSC hres⟩) h
-      | none =>
-        simp only [hnat] at h
-        cases hres : checkModeledFO env block with
+        simp only [hparts] at h
+        cases hres : checkBlockFast env block p with
         | error _ => simp only [hres] at h; exact nomatch h
         | ok e2 =>
           simp only [hres] at h
-          rw [checkModeledFO_eq] at hres
-          exact hfinish e2
-            (Or.inr (checkModeledFast_rulesJ (fastOpsPack_of_rulesPack hJ fastCheckFuel false) hSC hres)) h
+          exact hfinish e2 (BlockRun.checkBlockFast_rulesJ hJ hSC hparts hres).1 h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true

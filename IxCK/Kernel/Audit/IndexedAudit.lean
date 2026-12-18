@@ -39,18 +39,18 @@ theorem checkDeclsIndexedFrom_strongModel {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : Model.EnvModelT V .verified env₀)
+    (h0 : Model.EnvModelTU V .verified env₀)
     (h : checkDeclsIndexedFrom fuel pre ev env₀ plannedNew ds = .ok env') :
     Nonempty (StrongModel V env') := by
-  obtain ⟨⟨mp, _⟩, _⟩ := checkDeclsIndexedFrom_envModelT h0 h
-  exact ⟨⟨mp⟩⟩
+  obtain ⟨⟨u, _⟩, _⟩ := checkDeclsIndexedFrom_envModelTU h0 h
+  exact ⟨⟨u.mp⟩⟩
 
 /-- Compositional `ValueClauses` preservation for `checkDeclsIndexedFrom`. -/
 theorem checkDeclsIndexedFrom_model_values {V : Type w} [SetTheory V]
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
     {ds : List (Declaration md)}
-    (h0 : Model.EnvModelT V .verified env₀)
+    (h0 : Model.EnvModelTU V .verified env₀)
     (h : checkDeclsIndexedFrom fuel pre ev env₀ plannedNew ds = .ok env') :
     ∃ M : Ix.Kernel.Model V env', ValueClauses M := by
   obtain ⟨m⟩ := checkDeclsIndexedFrom_strongModel h0 h
@@ -63,6 +63,7 @@ theorem checkDeclsIndexedFrom_model_values {V : Type w} [SetTheory V]
   IxCK.Kernel.Checker.LevelFast
   IxCK.Kernel.Checker.CoreFast
   IxCK.Kernel.Checker.NativeFast
+  IxCK.Kernel.Checker.UniformFast
   IxCK.Kernel.Checker.Indexed
   IxCK.Kernel.Verify.SubstFast
   IxCK.Kernel.Verify.EqFast
@@ -71,7 +72,10 @@ theorem checkDeclsIndexedFrom_model_values {V : Type w} [SetTheory V]
   IxCK.Kernel.Verify.CoreFast
   IxCK.Kernel.Verify.InductivesFast
   IxCK.Kernel.Verify.NativeFast
+  IxCK.Kernel.Verify.UniformFast
+  IxCK.Kernel.Verify.Inductives.BlockRunFast
   IxCK.Kernel.Verify.Indexed
+  IxCK.Kernel.Model.FoldU
   IxCK.Kernel.Verify.Cached.IndexedRef
 
 #guard_kernel_axioms Ix.Kernel.checkDeclsIndexed_no_proof_of_False [propext, Classical.choice, Quot.sound]
@@ -80,7 +84,7 @@ theorem checkDeclsIndexedFrom_model_values {V : Type w} [SetTheory V]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsIndexed_model_values [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsIndexedFrom_strongModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Cached.checkDeclsIndexedFrom_model_values [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.checkDeclsIndexedFrom_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.checkDeclsIndexedFrom_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.checkDeclsFrom_envModelOk [propext, Classical.choice, Quot.sound]
 
 end Ix.Kernel.Cached

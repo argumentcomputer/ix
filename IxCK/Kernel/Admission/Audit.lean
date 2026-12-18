@@ -174,13 +174,13 @@ externs, `implemented_by`, `unsafe`, csimp and their rulings are unchanged. -/
 -- DefAsserts extension byte adds 6 compiled functions (8377 -> 8383); other counts unchanged.
 -- Mode specialization, fast `Address`/`Key` equality, stream-reader interning, and proved
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
--- Cheap projections, official `is_def_eq_core` staging, and `2^62` loop budgets update counts
--- and retire 1 ruled csimp (`defeqLoopI_eq_defeqLoopFast`) with zero new externs or unruled findings.
+-- Adding `IndCaps.{all, nparams, ctors}` for the uniform inductive installer adds 21 compiled
+-- functions; inherited externs, unsafe, csimp, and all ruled counts are unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.preflight,
  Ix.Kernel.Admission.uniqueKeys,
  Ix.Kernel.Admission.authenticate,
  Ix.Kernel.Admission.decodeRecords,
- Ix.Kernel.Admission.checkBytes]: 10227 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+ Ix.Kernel.Admission.checkBytes]: 10189 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Admission.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
@@ -580,6 +580,6 @@ theorems reduce to `checkBytes`'s, and its runtime closure is fenced here. -/
 #eval Ix.Kernel.Admission.maxRecordLevelParams
 
 -- The strict entry reaches no extern, unsafe or ruled replacement beyond `checkBytes`'s.
-/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 10268 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 54 -/
+/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 10230 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Kernel.Admission.checkBytesStrict] #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings

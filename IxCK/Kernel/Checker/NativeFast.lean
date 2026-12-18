@@ -246,10 +246,15 @@ def nativeCounts?FO (nPd : Nat) (cvT : ConstantVal md) (cs : List (ConstantVal m
   if p.large then natListEqFO p.cvR.levelParams (p.elim :: p.cvT.levelParams)
   else natListEqFO p.cvR.levelParams p.cvT.levelParams
 
+/-- First-order `ctors.map (·.1.name)` (zero closures). -/
+def ctorNamesFO : List (ConstantVal md × Nat) → List (Key md)
+  | [] => []
+  | c :: rest => c.1.name :: ctorNamesFO rest
+
 /-- First-order `nativeCapsAt` (single-level `List` match + `Nat.beq`). -/
 def nativeCapsAtFO (p : InductiveShape md) (isRec : Bool) : IndCaps md :=
   match p.ctors with
-  | [] => {}
+  | [] => { all := [p.cvT.name], nparams := p.nP, ctors := [] }
   | c :: rest =>
     match rest with
     | [] =>
@@ -260,8 +265,12 @@ def nativeCapsAtFO (p : InductiveShape md) (isRec : Bool) : IndCaps md :=
         unitlike := Nat.beq p.nIdx 0 && Nat.beq c.2 0
         unitParams := p.nP
         ruleK := Nat.beq c.2 0 && p.isProp
-        sortZ := Level.zeronessOf p.resSort }
-    | _ :: _ => {}
+        sortZ := Level.zeronessOf p.resSort
+        all := [p.cvT.name]
+        nparams := p.nP
+        ctors := [c.1.name] }
+    | _ :: _ =>
+      { all := [p.cvT.name], nparams := p.nP, ctors := ctorNamesFO (c :: rest) }
 
 /-- First-order `xs.all (fun x => x.fvarTypeD.constsResolve env₀)` via `trie₀`. -/
 def allFvarTypeDResolveIdx (trie₀ : FinalTrie md) : List (Expr md) → Bool

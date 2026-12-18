@@ -9,6 +9,9 @@ public import IxCK.Kernel.Model.Capstone
 public import IxCK.Kernel.Model.Iota
 public import IxCK.Kernel.Verify.Rename.Frame
 public import IxCK.Kernel.Verify.Rename.Model
+public import IxCK.Kernel.Model.FoldU
+public import IxCK.Kernel.Semantics.WeakenU.Block
+import IxCK.Kernel.Model.Inductives.Uniform.BlockSound
 
 set_option maxHeartbeats 2400000
 
@@ -48,6 +51,11 @@ leaf invariants (no `EnvModelT` and no `ThmValOk` on individual leaves):
    `PartitionStep`, `PartitionSchedule`, `partition_fold_envModelT`,
    `partition_glued_model_sound`, `partition_no_proof_of_False`, and
    `partition_no_proof_of_Empty` (both on the glued union `X` and on every leaf).
+6. **The uniform inductive route**: leaf steps carry `DeclUniformRunJ rulesJND RedND`
+   (`checkDeclTrieFinal_step_rulesJND`); `DeclRunJ.weaken_coherent_uniform` transports them
+   to the glued environment through `DeclUniformRunJ.weakenU` (`Semantics/WeakenU/Block.lean`)
+   at `EnvExtCoherent`, and the glued fold runs on `EnvModelTU` (`Model/FoldU.lean`) with the
+   uniform installer's model step `UniformStepSound`.
 -/
 
 namespace Ix.Kernel
@@ -2760,12 +2768,459 @@ theorem EnvExtThmBlind.append_same {env X : Env md} (hx : EnvExtThmBlind env X) 
             · rw [if_neg hcp, if_neg hcp]
               exact hrest.toEnvExt_eraseThmVals.tables hT }
 
+/-! ### The uniform inductive route: relation instances, weakening, judgement lift, model step -/
+
+/-- `EnvExtCoherent` is an extension relation for uniform blocks. -/
+theorem envRelU_envExtCoherent : Semantics.EnvRelU (EnvExtCoherent (md := md)) where
+  find := fun {_ _ _ c} hx hf hnt hnp => hx.find_nonThmProj hf (by
+    cases c with
+    | thmInfo cv v => exact absurd rfl (hnt cv v)
+    | projInfo t => exact absurd rfl (hnp t)
+    | _ => rfl)
+  isSome := fun hx hs => by
+    obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hs
+    obtain ⟨cX, hcX, -⟩ := hx.find hc
+    rw [hcX]; rfl
+  cons := fun hx hpt => hx.cons_same hpt
+
+/-- The theorem-blind judgements transport along `EnvExtCoherent` (through the coherent
+canonical forms of both sides). -/
+theorem judgeRelU_rulesJND :
+    Semantics.JudgeRelU (EnvExtCoherent (md := md)) rulesJND Rules.RedND where
+  annot := fun _ h => h
+  infer := fun {E XE _ _ _} hx h =>
+    rulesJND_infer_of_cohEquiv (EnvCohEquiv.of_canonCoherent_left XE)
+      (judgementsWeaken_rulesJND.infer hx.toEnvExt_canonCoherent
+        (rulesJND_infer_of_cohEquiv (EnvCohEquiv.of_canonCoherent_right E) h))
+  defeq := fun {E XE _ _ _} hx h =>
+    rulesJND_defeq_of_cohEquiv (EnvCohEquiv.of_canonCoherent_left XE)
+      (judgementsWeaken_rulesJND.defeq hx.toEnvExt_canonCoherent
+        (rulesJND_defeq_of_cohEquiv (EnvCohEquiv.of_canonCoherent_right E) h))
+  sort := fun {E XE _ _ _} hx h =>
+    rulesJND_sort_of_cohEquiv (EnvCohEquiv.of_canonCoherent_left XE)
+      (judgementsWeaken_rulesJND.sort hx.toEnvExt_canonCoherent
+        (rulesJND_sort_of_cohEquiv (EnvCohEquiv.of_canonCoherent_right E) h))
+  whnf := fun {E XE _ _ _} hx h =>
+    redND_of_cohEquiv (EnvCohEquiv.of_canonCoherent_left XE)
+      (RedND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx.toEnvExt_canonCoherent)
+        (redND_of_cohEquiv (EnvCohEquiv.of_canonCoherent_right E) h))
+
+/-- `EnvCohEquiv` is an extension relation for uniform blocks. -/
+theorem envRelU_envCohEquiv : Semantics.EnvRelU (EnvCohEquiv (md := md)) where
+  find := fun {_ _ _ c} heq hf hnt hnp => heq.find?_nonThmProj_mp hf (by
+    cases c with
+    | thmInfo cv v => exact absurd rfl (hnt cv v)
+    | projInfo t => exact absurd rfl (hnp t)
+    | _ => rfl)
+  isSome := fun heq hs => by rw [← heq.find?_isSome]; exact hs
+  cons := fun heq _ => heq.cons_same _
+
+/-- The theorem-blind judgements transport along `EnvCohEquiv`. -/
+theorem judgeRelU_rulesJND_cohEquiv :
+    Semantics.JudgeRelU (EnvCohEquiv (md := md)) rulesJND Rules.RedND where
+  annot := fun _ h => h
+  infer := fun heq h => rulesJND_infer_of_cohEquiv heq h
+  defeq := fun heq h => rulesJND_defeq_of_cohEquiv heq h
+  sort := fun heq h => rulesJND_sort_of_cohEquiv heq h
+  whnf := fun heq h => redND_of_cohEquiv heq h
+
+/-- A coherent extension keeps theorems and projection tables in their kind. -/
+theorem thmProjStableU_envExtCoherent {E XE : Env md} (hx : EnvExtCoherent E XE) :
+    Semantics.ThmProjStableU E XE := by
+  intro k c c' hf hX ht
+  obtain ⟨cX, hcX, heq⟩ := hx.find hf
+  obtain rfl : cX = c' := Option.some.inj (hcX.symm.trans hX)
+  cases hc' : Semantics.thmProjU cX with
+  | true => rfl
+  | false =>
+    have hnt : cX.isThmOrProj = false := by
+      revert hc'; cases cX <;> simp [Semantics.thmProjU, ConstantInfo.isThmOrProj]
+    rw [ConstantInfo.canonCoherent_of_nonThmProj hnt] at heq
+    have hcc : c = cX := ConstantInfo.canonCoherent_eq_nonThmProj_mp heq hnt
+    rw [hcc, hc'] at ht
+    exact nomatch ht
+
+/-- Coherent equivalence keeps theorems and projection tables in their kind. -/
+theorem thmProjStableU_envCohEquiv {E XE : Env md} (heq : EnvCohEquiv E XE) :
+    Semantics.ThmProjStableU E XE := by
+  intro k c c' hf hX ht
+  cases hc' : Semantics.thmProjU c' with
+  | true => rfl
+  | false =>
+    have hnt : c'.isThmOrProj = false := by
+      revert hc'; cases c' <;> simp [Semantics.thmProjU, ConstantInfo.isThmOrProj]
+    have hE' := heq.find?_nonThmProj_mpr hX hnt
+    rw [hE'] at hf
+    cases hf
+    rw [hc'] at ht
+    exact nomatch ht
+
+/-- Every accepted inductive block passed the declared-shape guard. -/
+theorem checkDeclTrieFinal_indShape {ctx ctx' : FinalEnv md} {fuel : Nat} {pre : Bool}
+    {ev : Evidences md} {limit limit' : Nat} {env env' : Env md}
+    {block : List (ConstantInfo md)} {nP : Nat} (hag : EnvAgree ctx.trie limit env)
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) (.indDecl block nP) =
+      .ok (ctx', limit', env')) :
+    indShapeOk env.find? block = true := by
+  unfold checkDeclTrieFinal at h
+  by_cases hanc : declAnchorOkFO (.indDecl block nP : Declaration md) = true
+  case neg => simp [hanc] at h
+  simp only [hanc, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  rw [indShapeOkIdx_eq hag] at h
+  by_cases hsh : indShapeOk env.find? block = true
+  · exact hsh
+  · simp [hsh] at h
+
+namespace Semantics
+
+/-- `(rulesJND, RedND)` embeds into `(rulesJ, Red)`. -/
+theorem rulesJND_to_rulesJ_W :
+    JudgeWHom (rulesJND (md := md)) Rules.RedND (rulesJ (md := md)) Rules.Red where
+  annot := fun h => h
+  infer := fun h => inferND_self h
+  defeq := fun h => defEqND_self h
+  sort := fun h => redND_self h
+  isZero := fun h => h
+  whnf := fun h => redND_self h
+
+/-- A pinned inductive declaration's record does not read the inductive route. -/
+theorem DeclRunJ.indDecl_pinned_iff {J : Judgements md}
+    {Ind₁ Ind₂ : List (ConstantInfo md) → Nat → Env md → Prop} {env env₂ : Env md}
+    {block : List (ConstantInfo md)} {nP : Nat} {kind : BasisKind}
+    (hpin : basisPinHit block = some kind) :
+    DeclRunJ J Ind₁ env (.indDecl block nP) env₂ ↔ DeclRunJ J Ind₂ env (.indDecl block nP) env₂ := by
+  simp only [DeclRunJ, hpin]
+
+/-- Covariant transport of a uniform-route declaration step along a judgement + whnf morphism. -/
+theorem DeclRunJ.mapJW_uniform {J₁ J₂ : Judgements md}
+    {W₁ W₂ : Env md → Nat → Expr md → Expr md → Prop}
+    (hH : JudgementsHom J₁ J₂)
+    (hW : ∀ {env d e w}, W₁ env d e w → W₂ env d e w)
+    {env env₂ : Env md} {d : Declaration md}
+    (h : DeclRunJ J₁ (DeclUniformRunJ J₁ W₁ env) env d env₂) :
+    DeclRunJ J₂ (DeclUniformRunJ J₂ W₂ env) env d env₂ := by
+  cases d with
+  | defnDecl _ _ _ => exact h.mapJ hH
+  | thmDecl _ _ => exact h.mapJ hH
+  | opaqueDecl _ _ => exact h.mapJ hH
+  | axiomDecl _ => exact h.mapJ hH
+  | basisDecl _ => exact h
+  | quotDecl k _ => cases k <;> exact h
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some kind => exact (DeclRunJ.indDecl_pinned_iff hpin).mp h
+    | none =>
+      simp only [DeclRunJ, hpin] at h ⊢
+      exact h.mapJW ⟨hH.annot, hH.infer, hH.defeq, hH.sort, hH.isZero, hW⟩
+
+/-- Covariant transport of a uniform-route declaration stream along a judgement + whnf morphism. -/
+theorem DeclsRunJ.mapJW_uniform {J₁ J₂ : Judgements md}
+    {W₁ W₂ : Env md → Nat → Expr md → Expr md → Prop}
+    (hH : JudgementsHom J₁ J₂)
+    (hW : ∀ {env d e w}, W₁ env d e w → W₂ env d e w)
+    {env env' : Env md} {ds : List (Declaration md)}
+    (h : DeclsRunJ J₁ (DeclUniformRunJ J₁ W₁) env ds env') :
+    DeclsRunJ J₂ (DeclUniformRunJ J₂ W₂) env ds env' := by
+  induction h with
+  | nil => exact .nil
+  | cons hd _ ih => exact .cons (hd.mapJW_uniform hH hW) ih
+
+/-- The theorem-blind uniform step lifts to `(rulesJ, Red)`. -/
+theorem DeclRunJ.nd_to_rulesJ_uniform {env env₂ : Env md} {d : Declaration md}
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env) env d env₂) :
+    DeclRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red env) env d env₂ :=
+  h.mapJW_uniform rulesJND_to_rulesJ (fun hw => redND_self hw)
+
+/-- The theorem-blind uniform stream lifts to `(rulesJ, Red)`. -/
+theorem DeclsRunJ.nd_to_rulesJ_uniform {env env' : Env md} {ds : List (Declaration md)}
+    (h : DeclsRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND) env ds env') :
+    DeclsRunJ rulesJ (DeclUniformRunJ rulesJ Rules.Red) env ds env' :=
+  h.mapJW_uniform rulesJND_to_rulesJ (fun hw => redND_self hw)
+
+/-- Every uniform-route step extends the store. -/
+theorem declRunJ_envExt_uniform {J : Judgements md}
+    {W : Env md → Nat → Expr md → Expr md → Prop} {env env₂ : Env md} {d : Declaration md}
+    (hrun : DeclRunJ J (DeclUniformRunJ J W env) env d env₂) : EnvExt env env₂ :=
+  declRunJ_envExt (fun hb => basisRun_envExt hb) (fun hI => hI.envExt) hrun
+
+private theorem envCohEquiv_consBlockInds {p : BlockShape md} {isRec : Bool} :
+    ∀ {cvTas : List (ConstantVal md)} {i : Nat} {E₁ E₂ : Env md},
+      EnvCohEquiv E₁ E₂ →
+      EnvCohEquiv (Ix.Kernel.consBlockInds p isRec cvTas i E₁)
+        (Ix.Kernel.consBlockInds p isRec cvTas i E₂)
+  | [], _, _, _, heq => heq
+  | _ :: rest, i, _, _, heq => envCohEquiv_consBlockInds (cvTas := rest) (i := i + 1) (heq.cons_same _)
+
+/-- **Symmetric `EnvCohEquiv` congruence for uniform inductive blocks** over `(rulesJND, RedND)`. -/
+theorem DeclUniformRunJ.congr_cohEquiv_rulesJND {env₁ env₁' env₂ : Env md}
+    (heq : EnvCohEquiv env₁ env₂) {block : List (ConstantInfo md)} {nP : Nat}
+    (hwf : EnvWF env₁) (hshape : indShapeOk env₁.find? block = true)
+    (h : DeclUniformRunJ rulesJND Rules.RedND env₁ block nP env₁') :
+    ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
+      DeclUniformRunJ rulesJND Rules.RedND env₂ block nP ⟨added ++ env₂.consts⟩ :=
+  h.weakenU_rel envRelU_envCohEquiv judgeRelU_rulesJND_cohEquiv
+    (fun h' => thmProjStableU_envCohEquiv h') heq
+    (fun _ _ _ _ _ => envCohEquiv_consBlockInds heq)
+    (fun _ _ _ _ h0 => (heq.find?_eq_none_iff _).mp h0)
+    (fun _ _ _ _ h0 => (heq.find?_eq_none_iff _).mp h0)
+    (fun _ _ _ _ h0 => (heq.find?_eq_none_iff _).mp h0)
+    (fun _ _ _ _ h0 => (heq.find?_eq_none_iff _).mp h0)
+    (fun _ _ _ _ _ h0 => (heq.find?_eq_none_iff _).mp h0)
+    (fun hk => (hwf _ (List.mem_of_find?_eq_some hk)).2.2.1) hshape
+
+/-- **Symmetric `EnvCohEquiv` congruence across all declaration kinds on the uniform route**. -/
+theorem DeclRunJ.congr_cohEquiv_uniform {env₁ env₁' env₂ : Env md}
+    (heq : EnvCohEquiv env₁ env₂) {d : Declaration md}
+    (hwf : EnvWF env₁)
+    (hshape : ∀ block nP, d = .indDecl block nP → indShapeOk env₁.find? block = true)
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env₁) env₁ d env₁') :
+    (env₁' = env₁ ∧ DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env₂) env₂ d env₂) ∨
+      ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
+        DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env₂) env₂ d
+          ⟨added ++ env₂.consts⟩ := by
+  cases d with
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some kind =>
+      have h' : DeclRunJ rulesJND (IndRoutesJ rulesJND env₁) env₁ (.indDecl block nP) env₁' :=
+        (DeclRunJ.indDecl_pinned_iff hpin).mp h
+      rcases h'.congr_cohEquiv_indRoutes heq with ⟨h1, h2⟩ | ⟨added, rfl, h2⟩
+      · exact Or.inl ⟨h1, (DeclRunJ.indDecl_pinned_iff hpin).mp h2⟩
+      · exact Or.inr ⟨added, rfl, (DeclRunJ.indDecl_pinned_iff hpin).mp h2⟩
+    | none =>
+      simp only [DeclRunJ, hpin] at h ⊢
+      obtain ⟨added, rfl, h2⟩ := h.congr_cohEquiv_rulesJND heq hwf (hshape block nP rfl)
+      exact Or.inr ⟨added, rfl, h2⟩
+  | defnDecl cv v hint => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .defnDecl cv v hint) heq h
+  | thmDecl cv v => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .thmDecl cv v) heq h
+  | opaqueDecl cv v => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .opaqueDecl cv v) heq h
+  | axiomDecl cv => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .axiomDecl cv) heq h
+  | basisDecl kind => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .basisDecl kind) heq h
+  | quotDecl k cv =>
+    cases k with
+    | type => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .type cv) heq h
+    | ctor => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .ctor cv) heq h
+    | lift => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .lift cv) heq h
+    | ind => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .ind cv) heq h
+    | sound => exact DeclRunJ.congr_cohEquiv_indRoutes (d := .quotDecl .sound cv) heq h
+
+/-- `EnvThmEquiv` corollary of `DeclRunJ.congr_cohEquiv_uniform`. -/
+theorem DeclRunJ.congr_thmEquiv_uniform {env₁ env₁' env₂ : Env md}
+    (heq : EnvThmEquiv env₁ env₂) {d : Declaration md}
+    (hwf : EnvWF env₁)
+    (hshape : ∀ block nP, d = .indDecl block nP → indShapeOk env₁.find? block = true)
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env₁) env₁ d env₁') :
+    (env₁' = env₁ ∧ DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env₂) env₂ d env₂) ∨
+      ∃ added, env₁' = ⟨added ++ env₁.consts⟩ ∧
+        DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env₂) env₂ d
+          ⟨added ++ env₂.consts⟩ :=
+  h.congr_cohEquiv_uniform (EnvCohEquiv.of_thmEquiv heq) hwf hshape
+
+/-- **Coherent declaration weakening along the uniform inductive route** (explicit
+`UniformBlockFresh` form). -/
+theorem DeclRunJ.weaken_coherent_uniform_of_fresh {env env₂ X : Env md} {d : Declaration md}
+    (hx : EnvExtCoherent env X) (hcompat : TwinEnvCompat env X)
+    (hfresh : DeclFresh X d)
+    (hfreshU : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      UniformBlockFresh X block nP)
+    (hwf : EnvWF env)
+    (hshape : ∀ block nP, d = .indDecl block nP → indShapeOk env.find? block = true)
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env) env d env₂) :
+    env₂ = env ∨
+      ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧
+        DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND X) X d ⟨added ++ X.consts⟩ := by
+  cases d with
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some kind =>
+      have h' : DeclRunJ rulesJND (IndRoutesJ rulesJND env) env (.indDecl block nP) env₂ :=
+        (DeclRunJ.indDecl_pinned_iff hpin).mp h
+      rcases h'.weaken_coherent_indRoutes hx hcompat hfresh
+          (fun b n hd hp => by cases hd; rw [hpin] at hp; exact nomatch hp)
+        with h1 | ⟨added, rfl, hX⟩
+      · exact Or.inl h1
+      · exact Or.inr ⟨added, rfl, (DeclRunJ.indDecl_pinned_iff hpin).mp hX⟩
+    | none =>
+      simp only [DeclRunJ, hpin] at h ⊢
+      obtain ⟨added, rfl, hX⟩ := DeclUniformRunJ.weakenU envRelU_envExtCoherent
+        judgeRelU_rulesJND (fun hx' => thmProjStableU_envExtCoherent hx') hx
+        (hfreshU block nP rfl hpin)
+        (fun hk => (hwf _ (List.mem_of_find?_eq_some hk)).2.2.1) (hshape block nP rfl) h
+      exact Or.inr ⟨added, rfl, hX⟩
+  | defnDecl _ _ _ =>
+    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+  | thmDecl _ _ =>
+    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+  | opaqueDecl _ _ =>
+    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+  | axiomDecl _ =>
+    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+  | basisDecl _ =>
+    exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+  | quotDecl k _ =>
+    cases k <;>
+      exact DeclRunJ.weaken_coherent_indRoutes hx hcompat hfresh (fun _ _ hd _ => nomatch hd) h
+
+/-- **Coherent declaration weakening along the uniform inductive route**: takes the
+standard `IndBlockFresh` plus `NoProjFnNames X`. -/
+theorem DeclRunJ.weaken_coherent_uniform {env env₂ X : Env md} {d : Declaration md}
+    (hx : EnvExtCoherent env X) (hcompat : TwinEnvCompat env X)
+    (hfresh : DeclFresh X d)
+    (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      IndBlockFresh X block nP)
+    (hnpf : NoProjFnNames X) (hwf : EnvWF env)
+    (hshape : ∀ block nP, d = .indDecl block nP → indShapeOk env.find? block = true)
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env) env d env₂) :
+    env₂ = env ∨
+      ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧
+        DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND X) X d ⟨added ++ X.consts⟩ :=
+  h.weaken_coherent_uniform_of_fresh hx hcompat hfresh
+    (fun b n hd hp => UniformBlockFresh.of_indBlockFresh (hfreshInd b n hd hp) hnpf)
+    hwf hshape
+
+/-- `K1` theorem-value-blind weakening corollary along the uniform inductive route. -/
+theorem DeclRunJ.weaken_thmBlind_uniform {env env₂ X : Env md} {d : Declaration md}
+    (hx : EnvExtThmBlind env X) (hcompat : TwinEnvCompat env X)
+    (hfresh : DeclFresh X d)
+    (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      IndBlockFresh X block nP)
+    (hnpf : NoProjFnNames X) (hwf : EnvWF env)
+    (hshape : ∀ block nP, d = .indDecl block nP → indShapeOk env.find? block = true)
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env) env d env₂) :
+    env₂ = env ∨
+      ∃ added, env₂ = ⟨added ++ env.consts⟩ ∧
+        DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND X) X d ⟨added ++ X.consts⟩ :=
+  h.weaken_coherent_uniform (EnvExtCoherent.of_envExtThmBlind hx) hcompat hfresh hfreshInd
+    hnpf hwf hshape
+
+private theorem reservedBasis_not_projFnShape {k : Key md}
+    (hk : reservedBasisNames.contains k = true) : k.isProjFnShape = false := by
+  have hall : (reservedBasisNames (md := md)).all (fun n => !n.isProjFnShape) = true := by
+    cases md <;> decide
+  have h1 := List.all_eq_true.mp hall k (List.contains_iff_mem.mp hk)
+  cases hb : k.isProjFnShape with
+  | false => rfl
+  | true => rw [hb] at h1; exact nomatch h1
+
+private theorem noProjFnNames_cons {env : Env md} {c : ConstantInfo md}
+    (hnpf : NoProjFnNames env) (hsh : c.name.isProjFnShape = false) :
+    NoProjFnNames ⟨c :: env.consts⟩ := by
+  intro T j
+  rw [Env.find?_cons, if_neg]
+  · exact hnpf T j
+  · intro heq
+    have h1 : (projFnName T j).isProjFnShape = true := rfl
+    rw [heq, h1] at hsh
+    exact nomatch hsh
+
+private theorem noProjFnNames_of_basis {env env₂ : Env md} {kind : BasisKind}
+    (hnpf : NoProjFnNames env) (hrun : DeclBasisRun env kind env₂) : NoProjFnNames env₂ := by
+  intro T j
+  cases hf : env₂.find? (projFnName T j) with
+  | none => rfl
+  | some c =>
+    exfalso
+    have hns : NewSat env env₂ (fun ci =>
+        (match ci with | .projInfo _ => true | _ => reservedBasisNames.contains ci.name) = true) :=
+      basis_newSat (basis_declsA_reserved kind) hrun
+    rcases hns _ c hf with hold | hres
+    · rw [hnpf T j] at hold; exact nomatch hold
+    · have hnm : c.name = projFnName T j := Env.find?_name hf
+      cases c with
+      | projInfo tbl =>
+        change projTableName tbl.structName = projFnName T j at hnm
+        unfold projTableName projFnName at hnm
+        cases hnm
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _
+      | ctorInfo _ _ _ | recInfo _ _ _ _ =>
+        dsimp only at hres
+        rw [hnm] at hres
+        have hsh := reservedBasis_not_projFnShape hres
+        have h1 : (projFnName T j).isProjFnShape = true := rfl
+        rw [h1] at hsh
+        exact nomatch hsh
+
+/-- Every uniform-route declaration step preserves `NoProjFnNames`. -/
+theorem declRunJ_preserves_noProjFnNames_uniform {J : Judgements md}
+    {W : Env md → Nat → Expr md → Expr md → Prop} {env env₂ : Env md} {d : Declaration md}
+    (hnpf : NoProjFnNames env)
+    (hrun : DeclRunJ J (DeclUniformRunJ J W env) env d env₂) : NoProjFnNames env₂ := by
+  cases d with
+  | defnDecl _ _ _ =>
+    obtain ⟨_, _, hcv, -, rfl, -⟩ := hrun
+    exact noProjFnNames_cons hnpf hcv.2.2.1
+  | thmDecl _ _ =>
+    obtain ⟨_, _, hcv, -, -, rfl⟩ := hrun
+    exact noProjFnNames_cons hnpf hcv.2.2.1
+  | opaqueDecl _ _ =>
+    obtain ⟨_, _, hcv, -, rfl⟩ := hrun
+    exact noProjFnNames_cons hnpf hcv.2.2.1
+  | axiomDecl _ =>
+    rcases hrun with ⟨-, rfl⟩ | ⟨_, hcv, harm⟩
+    · exact hnpf
+    · rcases harm with ⟨-, rfl⟩ | ⟨-, -, -, -, rfl⟩
+      · exact noProjFnNames_cons hnpf hcv.2.2.1
+      · exact hnpf
+  | basisDecl _ => exact noProjFnNames_of_basis hnpf hrun
+  | quotDecl k _ =>
+    cases k with
+    | type => exact noProjFnNames_of_basis hnpf hrun
+    | ctor | lift | ind | sound => subst hrun; exact hnpf
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some _ =>
+      simp only [DeclRunJ, hpin] at hrun
+      exact noProjFnNames_of_basis hnpf hrun
+    | none =>
+      simp only [DeclRunJ, hpin] at hrun
+      exact hrun.preserves_noProjFnNames hnpf
+
+end Semantics
+
+/-- **The uniform installer's model step** (`declUniformRunJ_rulesJ`,
+`Model/Inductives/Uniform/BlockSound.lean`): every `(rulesJ, Red)` uniform block run
+extends a uniform model with theorem values read and keeps η-family closure. -/
+def UniformStepSound {md : Mode} (V : Type w) [SetTheory V] (μ : CheckMode) : Prop :=
+  ∀ {env : Env md} (u : Uniform.EnvModelU V μ env), ThmValOk u.mp → EtaFamiliesClosed env →
+    ∀ {block : List (ConstantInfo md)} {nP : Nat} {env₂ : Env md},
+      DeclUniformRunJ rulesJ Rules.Red env block nP env₂ →
+        EtaFamiliesClosed env₂ ∧ ∃ u₂ : Uniform.EnvModelU V μ env₂, ModelExt u.mp u₂.mp
+
+/-- Concrete `UniformStepSound` discharged by `Model.Uniform.declUniformRunJ_rulesJ`. -/
+theorem uniformStepSound {md : Mode} (V : Type w) [SetTheory V] (μ : CheckMode) :
+    UniformStepSound (md := md) V μ :=
+  fun u hT hE _ _ _ h => Model.Uniform.declUniformRunJ_rulesJ u hT hE h
+
+/-- Fold theorem-blind uniform-route declaration streams into `EnvModelTU V μ`. -/
+theorem foldRulesUniformND_of {V : Type w} [SetTheory V] {μ : CheckMode}
+    (hU : UniformStepSound (md := md) V μ) {env env' : Env md} {ds : List (Declaration md)}
+    (h : DeclsRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND) env ds env')
+    (h0 : EnvModelTU V μ env) : EnvModelTU V μ env' :=
+  foldRulesU (Ind := fun e => DeclUniformRunJ rulesJ Rules.Red e)
+    (fun u hT hE _ _ _ hI => hU u hT hE hI) h.nd_to_rulesJ_uniform h0
+
+/-- Unconditional fold of theorem-blind uniform-route declaration streams into `EnvModelTU V μ`. -/
+theorem foldRulesUniformND {V : Type w} [SetTheory V] {μ : CheckMode}
+    {env env' : Env md} {ds : List (Declaration md)}
+    (h : DeclsRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND) env ds env')
+    (h0 : EnvModelTU V μ env) : EnvModelTU V μ env' :=
+  foldRulesUniformND_of (uniformStepSound V μ) h h0
+
+/-- Single-step theorem-blind uniform-route preservation of `EnvModelTU V μ`. -/
+theorem declStep_preservesTU_rulesJND {V : Type w} [SetTheory V] {μ : CheckMode}
+    (hU : UniformStepSound (md := md) V μ) {env env₂ : Env md} {d : Declaration md}
+    (h : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env) env d env₂)
+    (h0 : EnvModelTU V μ env) : EnvModelTU V μ env₂ :=
+  foldRulesUniformND_of hU (.cons h .nil) h0
+
 /-- **Single-declaration owned step gluing**:
 a leaf running `checkDeclTrieFinal` with ONLY syntactic invariants (`FinalTrieInv`, `ctx.trie.WF`,
 `EnvAgree`, `NoLateAux`, `FinalCapsMatch`, `EnvWF`, `RecCtorsResolved`, `NatOpGuardInv`,
-`PrimEnableValidND`) — zero `EnvModelT` / zero `ThmValOk` on the leaf — extends the glued global
-environment `X` preserving full `EnvModelT V .verified`, `EnvExt X X'`, and `EnvExtCoherent envLeaf' X'`. -/
-theorem partition_owned_step_envModelT {V : Type w} [SetTheory V]
+`PrimEnableValidND`) — zero model / zero `ThmValOk` on the leaf — extends the glued global
+environment `X` preserving `EnvModelTU V .verified`, `NoProjFnNames`, `EnvExt X X'`, and
+`EnvExtCoherent envLeaf' X'`, given the uniform installer's model step `hU`. -/
+theorem partition_owned_step_envModelT_of {V : Type w} [SetTheory V]
+    (hU : UniformStepSound (md := md) V .verified)
     {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {envLeaf envLeaf' X : Env md} {d : Declaration md}
     (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
@@ -2780,23 +3235,55 @@ theorem partition_owned_step_envModelT {V : Type w} [SetTheory V]
       IndBlockFresh X block nP)
     (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
       ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
-    (hM : EnvModelT V .verified X) :
+    (hnpf : NoProjFnNames X)
+    (hM : EnvModelTU V .verified X) :
     ∃ X',
       EnvExt X X' ∧
       EnvExtCoherent envLeaf' X' ∧
-      EnvModelT V .verified X' ∧
+      EnvModelTU V .verified X' ∧
+      NoProjFnNames X' ∧
       (envLeaf' = envLeaf ∧ X' = X ∨
         ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) := by
   obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
     checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
   rcases hstep with rfl | hrun
-  · exact ⟨X, EnvExt.refl X, hx, hM, Or.inl ⟨rfl, rfl⟩⟩
-  · rcases hrun.weaken_coherent_indRoutes hx hcompat hfresh hfreshInd with rfl | ⟨added, rfl, hXrun⟩
-    · exact ⟨X, EnvExt.refl X, hx, hM, Or.inl ⟨rfl, rfl⟩⟩
-    · refine ⟨⟨added ++ X.consts⟩, declRunJ_envExt_routes hXrun,
+  · exact ⟨X, EnvExt.refl X, hx, hM, hnpf, Or.inl ⟨rfl, rfl⟩⟩
+  · rcases hrun.weaken_coherent_uniform hx hcompat hfresh hfreshInd hnpf hwf
+      (fun _ _ hd => by subst hd; exact checkDeclTrieFinal_indShape hag hcheck) with rfl | ⟨added, rfl, hXrun⟩
+    · exact ⟨X, EnvExt.refl X, hx, hM, hnpf, Or.inl ⟨rfl, rfl⟩⟩
+    · refine ⟨⟨added ++ X.consts⟩, declRunJ_envExt_uniform hXrun,
         hx.append_same (hfreshPt added rfl),
-        declStep_preservesT_rulesJND hXrun hM,
+        declStep_preservesTU_rulesJND hU hXrun hM,
+        declRunJ_preserves_noProjFnNames_uniform hnpf hXrun,
         Or.inr ⟨added, rfl, rfl⟩⟩
+
+/-- Unconditional single-declaration owned step gluing (`UniformStepSound` discharged). -/
+theorem partition_owned_step_envModelTU {V : Type w} [SetTheory V]
+    {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
+    {envLeaf envLeaf' X : Env md} {d : Declaration md}
+    (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
+    (hag : EnvAgree ctx.trie limit envLeaf) (hnla : NoLateAux ctx.trie limit)
+    (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
+    (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
+    (hprim : PrimEnableValidND ctx.prim envLeaf)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+    (hx : EnvExtCoherent envLeaf X) (hcompat : TwinEnvCompat envLeaf X)
+    (hfresh : DeclFresh X d)
+    (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      IndBlockFresh X block nP)
+    (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
+      ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
+    (hnpf : NoProjFnNames X)
+    (hM : EnvModelTU V .verified X) :
+    ∃ X',
+      EnvExt X X' ∧
+      EnvExtCoherent envLeaf' X' ∧
+      EnvModelTU V .verified X' ∧
+      NoProjFnNames X' ∧
+      (envLeaf' = envLeaf ∧ X' = X ∨
+        ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) :=
+  partition_owned_step_envModelT_of (uniformStepSound V .verified)
+    hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hx hcompat hfresh hfreshInd hfreshPt hnpf hM
 
 /-! ## Part 3: Explicit `K1–K5` coherence laws and `C1–C6` assumed-step preservation -/
 
@@ -2838,10 +3325,12 @@ theorem k2c_projInfo_nonProp_guards_coherent (tbl : ProjTable md)
   simp only [hbf, Bool.false_eq_true, ↓reduceIte]
 
 /-- **`K2` (Native inductive capability determination)**: `nativeCapsAt p isRec` is determined
-purely by the inductive shape and recursiveness bit, and collapses to default `{}` for every
-zero-constructor or multi-constructor inductive (`p.ctors.length ≠ 1`). -/
+purely by the inductive shape and recursiveness bit, and collapses to container-metadata-only
+default caps for every zero-constructor or multi-constructor inductive (`p.ctors.length ≠ 1`). -/
 theorem k2_nativeCaps_multiCtor_default {p : InductiveShape md} (isRec : Bool)
-    (h : p.ctors.length ≠ 1) : nativeCapsAt p isRec = {} := by
+    (h : p.ctors.length ≠ 1) :
+    nativeCapsAt p isRec =
+      { all := [p.cvT.name], nparams := p.nP, ctors := p.ctors.map (·.1.name) } := by
   unfold nativeCapsAt
   cases hc : p.ctors with
   | nil => rfl
@@ -3122,7 +3611,7 @@ theorem EnvExtCoherent.append_coherent {env X : Env md} {added : List (ConstantI
 when a leaf checks an owned declaration `d` via `checkDeclTrieFinal` (e.g. a promoted block,
 `PUnit` basis injection, or shared dependency checked by multiple leaves) whose newly added
 constants `added` are already coherently present in the glued environment `X`, the glued
-environment `X` stays unchanged — preserving `EnvModelT V .verified X`, `EnvExtCoherent envLeaf' X`,
+environment `X` stays unchanged — preserving `EnvModelTU V .verified X`, `EnvExtCoherent envLeaf' X`,
 and all syntactic leaf invariants without requiring `DeclFresh X d` or `IndBlockFresh X`. -/
 theorem partition_owned_idemp_step_envModelT {V : Type w} [SetTheory V]
     {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
@@ -3136,7 +3625,7 @@ theorem partition_owned_idemp_step_envModelT {V : Type w} [SetTheory V]
     (hx : EnvExtCoherent envLeaf X)
     (hadded : envLeaf' = ⟨added ++ envLeaf.consts⟩)
     (hcoh : CoherentAdded envLeaf X added)
-    (hM : EnvModelT V .verified X) :
+    (hM : EnvModelTU V .verified X) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -3145,7 +3634,7 @@ theorem partition_owned_idemp_step_envModelT {V : Type w} [SetTheory V]
     RecCtorsResolved envLeaf' ∧
     PrimOpsPreserved ctx.prim envLeaf envLeaf' ∧
     EnvExtCoherent envLeaf' X ∧
-    EnvModelT V .verified X := by
+    EnvModelTU V .verified X := by
   obtain ⟨ht, hp, hle, hag', hcaps', hrc', hpres, _⟩ :=
     checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
   refine ⟨ht, hp, hle, hag', hcaps', hrc', hpres, ?_, hM⟩
@@ -3668,6 +4157,38 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
             rw [hcEq] at hr
             simp [keyIsRole, auxKey] at hr
 
+/-- Every theorem-blind uniform-route declaration step preserves `NatOpGuardInv` with zero
+model on the leaf. -/
+theorem declRunJ_preserves_natOpGuardInv_uniform {env env₂ : Env md} {d : Declaration md}
+    (hnop : NatOpGuardInv env)
+    (hrun : DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env) env d env₂) :
+    NatOpGuardInv env₂ := by
+  cases d with
+  | indDecl block nP =>
+    cases hpin : basisPinHit block with
+    | some kind =>
+      exact declRunJ_preserves_natOpGuardInv hnop
+        ((DeclRunJ.indDecl_pinned_iff (Ind₂ := IndRoutesJ rulesJND env) hpin).mp hrun)
+    | none =>
+      simp only [DeclRunJ, hpin] at hrun
+      refine natOpGuardInv_of_noNewNatOpDefn hnop hrun.envExt fun c _ cv v hint hf => ?_
+      obtain ⟨added, rfl, hno⟩ := hrun.added_noDefn
+      rcases find?_append_cases hf with ⟨hmem, -⟩ | ⟨-, hE⟩
+      · exact absurd rfl (hno _ hmem cv v hint)
+      · exact hE
+  | defnDecl cv v h => exact declRunJ_preserves_natOpGuardInv (d := .defnDecl cv v h) hnop hrun
+  | thmDecl cv v => exact declRunJ_preserves_natOpGuardInv (d := .thmDecl cv v) hnop hrun
+  | opaqueDecl cv v => exact declRunJ_preserves_natOpGuardInv (d := .opaqueDecl cv v) hnop hrun
+  | axiomDecl cv => exact declRunJ_preserves_natOpGuardInv (d := .axiomDecl cv) hnop hrun
+  | basisDecl kind => exact declRunJ_preserves_natOpGuardInv (d := .basisDecl kind) hnop hrun
+  | quotDecl k cv =>
+    cases k with
+    | type => exact declRunJ_preserves_natOpGuardInv (d := .quotDecl .type cv) hnop hrun
+    | ctor => exact declRunJ_preserves_natOpGuardInv (d := .quotDecl .ctor cv) hnop hrun
+    | lift => exact declRunJ_preserves_natOpGuardInv (d := .quotDecl .lift cv) hnop hrun
+    | ind => exact declRunJ_preserves_natOpGuardInv (d := .quotDecl .ind cv) hnop hrun
+    | sound => exact declRunJ_preserves_natOpGuardInv (d := .quotDecl .sound cv) hnop hrun
+
 /-! ## Part 4: `Rename`/`Frame` cross-leaf isolation and leaf-local `.model` keys -/
 
 /-- Every `EnvFrame P env X` (`Rename/Frame.lean`) on a `P`-good environment `env`
@@ -3788,18 +4309,21 @@ inductive PartitionSchedule (n : Nat) : (Fin n → Env md) → Env md → Prop w
       PartitionSchedule n leafEnvs' X'
 
 /-- **Single-step preservation of the multi-leaf gluing invariant**:
-`EnvModelT V .verified X ∧ ∀ j, EnvExtCoherent (leafEnvs j) X`. -/
-theorem partition_step_envModelT {V : Type w} [SetTheory V] {n : Nat}
+`EnvModelTU V .verified X ∧ NoProjFnNames X ∧ ∀ j, EnvExtCoherent (leafEnvs j) X`,
+given the uniform installer's model step `hU`. -/
+theorem partition_step_envModelTU_of {V : Type w} [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
     {leafEnvs leafEnvs' : Fin n → Env md} {X X' : Env md}
     (hstep : PartitionStep n leafEnvs X leafEnvs' X')
-    (hM : EnvModelT V .verified X)
+    (hM : EnvModelTU V .verified X) (hnpf : NoProjFnNames X)
     (hExt : ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X) :
-    EnvModelT V .verified X' ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs' j) X' := by
+    EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧
+      ∀ j : Fin n, EnvExtCoherent (leafEnvs' j) X' := by
   cases hstep with
   | assumed k hinv hag hcaps hrc hadv hcoh =>
     obtain ⟨_, _, _, _, _, hx'⟩ :=
       advanceAssumed_preserves_envExtCoherent hinv hag hcaps hrc hadv (hExt k) hcoh
-    refine ⟨hM, fun j => ?_⟩
+    refine ⟨hM, hnpf, fun j => ?_⟩
     dsimp only
     by_cases hjk : j = k
     · rw [if_pos hjk]; exact hx'
@@ -3807,9 +4331,9 @@ theorem partition_step_envModelT {V : Type w} [SetTheory V] {n : Nat}
   | owned k hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hnlm hfresh hfreshInd hfreshPt hXeq =>
     have hcompat : TwinEnvCompat (leafEnvs k) X :=
       twinEnvCompat_of_leaf_invariants hwf hrc hnlm
-    obtain ⟨X₁, hXX₁, hx₁, hM₁, hrel₁⟩ :=
-      partition_owned_step_envModelT hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
-        (hExt k) hcompat hfresh hfreshInd hfreshPt hM
+    obtain ⟨X₁, hXX₁, hx₁, hM₁, hnpf₁, hrel₁⟩ :=
+      partition_owned_step_envModelT_of hU hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+        (hExt k) hcompat hfresh hfreshInd hfreshPt hnpf hM
     have hEqX : X' = X₁ := by
       rcases hXeq with ⟨heL, rfl⟩ | ⟨a1, h1, rfl⟩
       · rcases hrel₁ with ⟨_, rfl⟩ | ⟨a2, h2, rfl⟩
@@ -3828,7 +4352,7 @@ theorem partition_step_envModelT {V : Type w} [SetTheory V] {n : Nat}
           have ha : a1 = a2 := list_append_cancel_right hc
           subst ha; rfl
     subst hEqX
-    refine ⟨hM₁, fun j => ?_⟩
+    refine ⟨hM₁, hnpf₁, fun j => ?_⟩
     dsimp only
     by_cases hjk : j = k
     · rw [if_pos hjk]; exact hx₁
@@ -3837,49 +4361,140 @@ theorem partition_step_envModelT {V : Type w} [SetTheory V] {n : Nat}
     obtain ⟨_, _, _, _, _, _, _, hx', hM'⟩ :=
       partition_owned_idemp_step_envModelT hinv hwfT hag hnla hcaps hwf hrc hnop hprim
         hcheck (hExt k) hadded hcoh hM
-    refine ⟨hM', fun j => ?_⟩
+    refine ⟨hM', hnpf, fun j => ?_⟩
     dsimp only
     by_cases hjk : j = k
     · rw [if_pos hjk]; exact hx'
     · rw [if_neg hjk]; exact hExt j
 
-/-- **Multi-leaf DAG gluing theorem (`EnvModelT`)**:
-every completed `PartitionSchedule` yields a full verified model `EnvModelT V .verified X`
-(with `ThmValOk` and `EtaFamiliesClosed`) on the glued union `X`, and every leaf's
-environment embeds into `X` via `EnvExtCoherent`. -/
+/-- **Multi-leaf DAG gluing theorem (`EnvModelTU`)**:
+every completed `PartitionSchedule` yields a full verified uniform model
+`EnvModelTU V .verified X` (with `ThmValOk` and `EtaFamiliesClosed`), `NoProjFnNames X`,
+and `EnvExtCoherent (leafEnvs j) X` for every leaf, parameterized by `hU`. -/
+theorem partition_fold_envModelTU_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) :
+    EnvModelTU V .verified X ∧ NoProjFnNames X ∧
+      ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
+  induction hsched with
+  | empty => exact ⟨EnvModelTU.empty, NoProjFnNames.empty, fun _ => EnvExtCoherent.refl Env.empty⟩
+  | step _ hstep ih => exact partition_step_envModelTU_of hU hstep ih.1 ih.2.1 ih.2.2
+
+/-- The kernel's invariant `EnvModelT` on the glued union (parameterized by `hU`). -/
+theorem partition_fold_envModelT_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) :
+    EnvModelT V .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X :=
+  let h := partition_fold_envModelTU_of V hU hsched
+  ⟨h.1.toT, h.2.2⟩
+
+/-- **Public `Ix.Kernel.Model` soundness for a glued multi-leaf partition**
+(parameterized by `hU`). -/
+theorem partition_glued_model_sound_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) :
+    Nonempty (Ix.Kernel.Model V X) := by
+  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT_of V hU hsched
+  exact ⟨Ix.Kernel.Model.Model.ofEnvModelM mp⟩
+
+/-- **Consistency (`False`) for the glued union of a multi-leaf partition**:
+no constant in `X` has type `False` (parameterized by `hU`). -/
+theorem partition_no_proof_of_False_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) :
+    ∀ c ∈ X.consts, c.toConstantVal.type = .const falseName [] → False := by
+  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT_of V hU hsched
+  exact fun c hc hty => no_constant_of_False mp c hc hty
+
+/-- **Consistency (`Empty`) for the glued union of a multi-leaf partition**:
+no constant in `X` has type `Empty` (parameterized by `hU`). -/
+theorem partition_no_proof_of_Empty_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) :
+    ∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False := by
+  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT_of V hU hsched
+  exact fun c hc hty => no_constant_of_Empty mp c hc hty
+
+/-- **Per-leaf consistency (`False`)**: no constant looked up on ANY leaf `k` of a
+partition schedule can have type `False` (parameterized by `hU`). -/
+theorem partition_leaf_no_proof_of_False_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) (k : Fin n)
+    {name : Key md} {c : ConstantInfo md}
+    (hf : (leafEnvs k).find? name = some c)
+    (hty : c.toConstantVal.type = .const falseName []) : False := by
+  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT_of V hU hsched
+  obtain ⟨cX, hcX, hcc⟩ := (hExt k).find hf
+  have hcv : cX.toConstantVal = c.toConstantVal := (k5_coherent_toConstantVal_eq hcc).symm
+  exact no_constant_of_False mp cX (List.mem_of_find?_eq_some hcX) (by rw [hcv, hty])
+
+/-- **Per-leaf consistency (`Empty`)**: no constant looked up on ANY leaf `k` of a
+partition schedule can have type `Empty` (parameterized by `hU`). -/
+theorem partition_leaf_no_proof_of_Empty_of (V : Type w) [SetTheory V] {n : Nat}
+    (hU : UniformStepSound (md := md) V .verified)
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) (k : Fin n)
+    {name : Key md} {c : ConstantInfo md}
+    (hf : (leafEnvs k).find? name = some c)
+    (hty : c.toConstantVal.type = .const emptyName []) : False := by
+  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT_of V hU hsched
+  obtain ⟨cX, hcX, hcc⟩ := (hExt k).find hf
+  have hcv : cX.toConstantVal = c.toConstantVal := (k5_coherent_toConstantVal_eq hcc).symm
+  exact no_constant_of_Empty mp cX (List.mem_of_find?_eq_some hcX) (by rw [hcv, hty])
+
+/-- **Multi-leaf DAG gluing theorem (`EnvModelTU`)** with `UniformStepSound` discharged. -/
+theorem partition_step_envModelTU {V : Type w} [SetTheory V] {n : Nat}
+    {leafEnvs leafEnvs' : Fin n → Env md} {X X' : Env md}
+    (hstep : PartitionStep n leafEnvs X leafEnvs' X')
+    (hM : EnvModelTU V .verified X) (hnpf : NoProjFnNames X)
+    (hExt : ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X) :
+    EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧
+      ∀ j : Fin n, EnvExtCoherent (leafEnvs' j) X' :=
+  partition_step_envModelTU_of (uniformStepSound V .verified) hstep hM hnpf hExt
+
+/-- **Multi-leaf DAG gluing theorem (`EnvModelTU`)** with `UniformStepSound` discharged. -/
+theorem partition_fold_envModelTU (V : Type w) [SetTheory V] {n : Nat}
+    {leafEnvs : Fin n → Env md} {X : Env md}
+    (hsched : PartitionSchedule n leafEnvs X) :
+    EnvModelTU V .verified X ∧ NoProjFnNames X ∧
+      ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X :=
+  partition_fold_envModelTU_of V (uniformStepSound V .verified) hsched
+
+/-- The kernel's invariant `EnvModelT` on the glued union of a multi-leaf partition. -/
 theorem partition_fold_envModelT (V : Type w) [SetTheory V] {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
-    EnvModelT V .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
-  induction hsched with
-  | empty => exact ⟨EnvModelT.empty, fun _ => EnvExtCoherent.refl Env.empty⟩
-  | step _ hstep ih => exact partition_step_envModelT hstep ih.1 ih.2
+    EnvModelT V .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X :=
+  partition_fold_envModelT_of V (uniformStepSound V .verified) hsched
 
 /-- **Public `Ix.Kernel.Model` soundness for a glued multi-leaf partition**. -/
 theorem partition_glued_model_sound (V : Type w) [SetTheory V] {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
-    Nonempty (Ix.Kernel.Model V X) := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hsched
-  exact ⟨Ix.Kernel.Model.Model.ofEnvModelM mp⟩
+    Nonempty (Ix.Kernel.Model V X) :=
+  partition_glued_model_sound_of V (uniformStepSound V .verified) hsched
 
 /-- **Consistency (`False`) for the glued union of a multi-leaf partition**:
 no constant in `X` has type `False`. -/
 theorem partition_no_proof_of_False (V : Type w) [SetTheory V] {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
-    ∀ c ∈ X.consts, c.toConstantVal.type = .const falseName [] → False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hsched
-  exact fun c hc hty => no_constant_of_False mp c hc hty
+    ∀ c ∈ X.consts, c.toConstantVal.type = .const falseName [] → False :=
+  partition_no_proof_of_False_of V (uniformStepSound V .verified) hsched
 
 /-- **Consistency (`Empty`) for the glued union of a multi-leaf partition**:
 no constant in `X` has type `Empty`. -/
 theorem partition_no_proof_of_Empty (V : Type w) [SetTheory V] {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionSchedule n leafEnvs X) :
-    ∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, _⟩ := partition_fold_envModelT V hsched
-  exact fun c hc hty => no_constant_of_Empty mp c hc hty
+    ∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False :=
+  partition_no_proof_of_Empty_of V (uniformStepSound V .verified) hsched
 
 /-- **Per-leaf consistency (`False`)**: no constant looked up on ANY leaf `k` of a
 partition schedule can have type `False`. -/
@@ -3888,11 +4503,8 @@ theorem partition_leaf_no_proof_of_False (V : Type w) [SetTheory V] {n : Nat}
     (hsched : PartitionSchedule n leafEnvs X) (k : Fin n)
     {name : Key md} {c : ConstantInfo md}
     (hf : (leafEnvs k).find? name = some c)
-    (hty : c.toConstantVal.type = .const falseName []) : False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT V hsched
-  obtain ⟨cX, hcX, hcc⟩ := (hExt k).find hf
-  have hcv : cX.toConstantVal = c.toConstantVal := (k5_coherent_toConstantVal_eq hcc).symm
-  exact no_constant_of_False mp cX (List.mem_of_find?_eq_some hcX) (by rw [hcv, hty])
+    (hty : c.toConstantVal.type = .const falseName []) : False :=
+  partition_leaf_no_proof_of_False_of V (uniformStepSound V .verified) hsched k hf hty
 
 /-- **Per-leaf consistency (`Empty`)**: no constant looked up on ANY leaf `k` of a
 partition schedule can have type `Empty`. -/
@@ -3901,11 +4513,8 @@ theorem partition_leaf_no_proof_of_Empty (V : Type w) [SetTheory V] {n : Nat}
     (hsched : PartitionSchedule n leafEnvs X) (k : Fin n)
     {name : Key md} {c : ConstantInfo md}
     (hf : (leafEnvs k).find? name = some c)
-    (hty : c.toConstantVal.type = .const emptyName []) : False := by
-  obtain ⟨⟨⟨mp, _⟩, _⟩, hExt⟩ := partition_fold_envModelT V hsched
-  obtain ⟨cX, hcX, hcc⟩ := (hExt k).find hf
-  have hcv : cX.toConstantVal = c.toConstantVal := (k5_coherent_toConstantVal_eq hcc).symm
-  exact no_constant_of_Empty mp cX (List.mem_of_find?_eq_some hcX) (by rw [hcv, hty])
+    (hty : c.toConstantVal.type = .const emptyName []) : False :=
+  partition_leaf_no_proof_of_Empty_of V (uniformStepSound V .verified) hsched k hf hty
 
 /-! ## Part 6: Single-leaf schedules (`LeafStep`, `LeafScheduleFrom`) and multi-leaf lifting -/
 
@@ -3978,25 +4587,26 @@ theorem LeafScheduleFrom.trans {e0 X0 e1 X1 e2 X2 : Env md}
   | refl => exact h1
   | step _ hs ih => exact .step ih hs
 
-/-- Single-leaf step preserves `EnvExt X X'`, `EnvModelT V .verified X'`, and
-`EnvExtCoherent envLeaf' X'`. -/
-theorem leafStep_envModelT {V : Type w} [SetTheory V]
+/-- Single-leaf step preserves `EnvExt X X'`, `EnvModelTU V .verified X'`,
+`NoProjFnNames X'`, and `EnvExtCoherent envLeaf' X'` (parameterized by `hU`). -/
+theorem leafStep_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepSound (md := md) V .verified)
     {envLeaf envLeaf' X X' : Env md}
     (hstep : LeafStep envLeaf X envLeaf' X')
-    (hM : EnvModelT V .verified X)
+    (hM : EnvModelTU V .verified X) (hnpf : NoProjFnNames X)
     (hx : EnvExtCoherent envLeaf X) :
-    EnvExt X X' ∧ EnvModelT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
+    EnvExt X X' ∧ EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧ EnvExtCoherent envLeaf' X' := by
   cases hstep with
   | assumed hinv hag hcaps hrc hadv hcoh =>
     obtain ⟨_, _, _, _, _, hx'⟩ :=
       advanceAssumed_preserves_envExtCoherent hinv hag hcaps hrc hadv hx hcoh
-    exact ⟨EnvExt.refl X, hM, hx'⟩
+    exact ⟨EnvExt.refl X, hM, hnpf, hx'⟩
   | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hnlm hfresh hfreshInd hfreshPt hXeq =>
     have hcompat : TwinEnvCompat envLeaf X :=
       twinEnvCompat_of_leaf_invariants hwf hrc hnlm
-    obtain ⟨X₁, hXX₁, hx₁, hM₁, hrel₁⟩ :=
-      partition_owned_step_envModelT hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
-        hx hcompat hfresh hfreshInd hfreshPt hM
+    obtain ⟨X₁, hXX₁, hx₁, hM₁, hnpf₁, hrel₁⟩ :=
+      partition_owned_step_envModelT_of hU hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
+        hx hcompat hfresh hfreshInd hfreshPt hnpf hM
     have hEqX : X' = X₁ := by
       rcases hXeq with ⟨heL, rfl⟩ | ⟨a1, h1, rfl⟩
       · rcases hrel₁ with ⟨_, rfl⟩ | ⟨a2, h2, rfl⟩
@@ -4015,27 +4625,48 @@ theorem leafStep_envModelT {V : Type w} [SetTheory V]
           have ha : a1 = a2 := list_append_cancel_right hc
           subst ha; rfl
     subst hEqX
-    exact ⟨hXX₁, hM₁, hx₁⟩
+    exact ⟨hXX₁, hM₁, hnpf₁, hx₁⟩
   | ownedIdemp hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hadded hcoh =>
     obtain ⟨_, _, _, _, _, _, _, hx', hM'⟩ :=
       partition_owned_idemp_step_envModelT hinv hwfT hag hnla hcaps hwf hrc hnop hprim
         hcheck hx hadded hcoh hM
-    exact ⟨EnvExt.refl X, hM', hx'⟩
+    exact ⟨EnvExt.refl X, hM', hnpf, hx'⟩
 
-/-- Multi-step single-leaf schedule preserves `EnvExt X₀ X'`, `EnvModelT V .verified X'`,
-and `EnvExtCoherent envLeaf' X'`. -/
-theorem leafScheduleFrom_envModelT {V : Type w} [SetTheory V]
+/-- Multi-step single-leaf schedule preserves `EnvExt X₀ X'`, `EnvModelTU V .verified X'`,
+`NoProjFnNames X'`, and `EnvExtCoherent envLeaf' X'` (parameterized by `hU`). -/
+theorem leafScheduleFrom_envModelTU_of {V : Type w} [SetTheory V]
+    (hU : UniformStepSound (md := md) V .verified)
     {envLeaf₀ envLeaf' X₀ X' : Env md}
     (hsched : LeafScheduleFrom envLeaf₀ X₀ envLeaf' X')
-    (hM : EnvModelT V .verified X₀)
+    (hM : EnvModelTU V .verified X₀) (hnpf : NoProjFnNames X₀)
     (hx : EnvExtCoherent envLeaf₀ X₀) :
-    EnvExt X₀ X' ∧ EnvModelT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
+    EnvExt X₀ X' ∧ EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧ EnvExtCoherent envLeaf' X' := by
   induction hsched with
-  | refl => exact ⟨EnvExt.refl X₀, hM, hx⟩
+  | refl => exact ⟨EnvExt.refl X₀, hM, hnpf, hx⟩
   | step _ hstep ih =>
-    obtain ⟨hExt1, hM1, hx1⟩ := ih
-    obtain ⟨hExt2, hM2, hx2⟩ := leafStep_envModelT hstep hM1 hx1
-    exact ⟨hExt1.trans hExt2, hM2, hx2⟩
+    obtain ⟨hExt1, hM1, hnpf1, hx1⟩ := ih
+    obtain ⟨hExt2, hM2, hnpf2, hx2⟩ := leafStep_envModelTU_of hU hstep hM1 hnpf1 hx1
+    exact ⟨hExt1.trans hExt2, hM2, hnpf2, hx2⟩
+
+/-- Single-leaf step preserves `EnvExt X X'`, `EnvModelTU V .verified X'`,
+`NoProjFnNames X'`, and `EnvExtCoherent envLeaf' X'`. -/
+theorem leafStep_envModelTU {V : Type w} [SetTheory V]
+    {envLeaf envLeaf' X X' : Env md}
+    (hstep : LeafStep envLeaf X envLeaf' X')
+    (hM : EnvModelTU V .verified X) (hnpf : NoProjFnNames X)
+    (hx : EnvExtCoherent envLeaf X) :
+    EnvExt X X' ∧ EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧ EnvExtCoherent envLeaf' X' :=
+  leafStep_envModelTU_of (uniformStepSound V .verified) hstep hM hnpf hx
+
+/-- Multi-step single-leaf schedule preserves `EnvExt X₀ X'`, `EnvModelTU V .verified X'`,
+`NoProjFnNames X'`, and `EnvExtCoherent envLeaf' X'`. -/
+theorem leafScheduleFrom_envModelTU {V : Type w} [SetTheory V]
+    {envLeaf₀ envLeaf' X₀ X' : Env md}
+    (hsched : LeafScheduleFrom envLeaf₀ X₀ envLeaf' X')
+    (hM : EnvModelTU V .verified X₀) (hnpf : NoProjFnNames X₀)
+    (hx : EnvExtCoherent envLeaf₀ X₀) :
+    EnvExt X₀ X' ∧ EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧ EnvExtCoherent envLeaf' X' :=
+  leafScheduleFrom_envModelTU_of (uniformStepSound V .verified) hsched hM hnpf hx
 
 /-- Embed a single-leaf step at slot `k : Fin n` into a multi-leaf `PartitionStep n`. -/
 theorem LeafStep.toPartitionStep {n : Nat} (k : Fin n)
@@ -4117,13 +4748,13 @@ theorem LeafStep.find?_mono {envLeaf envLeaf' X X' : Env md}
       checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
     rcases hres with rfl | hrun
     · exact hf
-    · exact (declRunJ_envExt_routes hrun).find hf
+    · exact (declRunJ_envExt_uniform hrun).find hf
   | ownedIdemp hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck _ _ =>
     obtain ⟨_, _, _, _, _, _, _, hres⟩ :=
       checkDeclTrieFinal_step_rulesJND hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck
     rcases hres with rfl | hrun
     · exact hf
-    · exact (declRunJ_envExt_routes hrun).find hf
+    · exact (declRunJ_envExt_uniform hrun).find hf
 
 /-- Multi-step `LeafScheduleFrom` is lookup-monotone on the leaf environment. -/
 theorem LeafScheduleFrom.find?_mono {envLeaf₀ envLeaf' X₀ X' : Env md}

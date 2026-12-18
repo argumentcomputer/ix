@@ -1677,7 +1677,10 @@ private theorem constantInfo_good_mono {md : Ix.Kernel.Mode} {P Q : md.Id → Pr
   | axiomInfo _ => exact constantVal_good_mono hPQ hc
   | defnInfo _ _ _ => exact ⟨constantVal_good_mono hPQ hc.1, expr_good_mono hPQ hc.2⟩
   | thmInfo _ _ => exact ⟨constantVal_good_mono hPQ hc.1, expr_good_mono hPQ hc.2⟩
-  | indInfo _ _ => exact ⟨constantVal_good_mono hPQ hc.1, fun k hk => key_good_mono hPQ (hc.2 k hk)⟩
+  | indInfo _ _ => exact ⟨constantVal_good_mono hPQ hc.1,
+      fun k hk => key_good_mono hPQ (hc.2.1 k hk),
+      fun k hk => key_good_mono hPQ (hc.2.2.1 k hk),
+      fun k hk => key_good_mono hPQ (hc.2.2.2 k hk)⟩
   | ctorInfo _ _ _ => exact constantVal_good_mono hPQ hc
   | recInfo _ _ _ _ =>
     refine ⟨constantVal_good_mono hPQ hc.1, fun r hr => ?_⟩
@@ -1730,11 +1733,15 @@ private theorem indCaps_mapKeys_congr {md md' : Ix.Kernel.Mode} {P : md.Id → P
     {f g : md.Id → md'.Id} (hfg : ∀ n, P n → f n = g n)
     {caps : Ix.Kernel.IndCaps md} (hc : caps.Good (Ix.Kernel.KeyScope.ofId P)) :
     caps.mapKeys f = caps.mapKeys g := by
-  obtain ⟨e, ec, ep, ef, u, up, rk, sz⟩ := caps
+  obtain ⟨e, ec, ep, ef, u, up, rk, sz, al, np, ct⟩ := caps
   simp only [Ix.Kernel.IndCaps.mapKeys]
+  have hal : al.map (Ix.Kernel.Key.map f) = al.map (Ix.Kernel.Key.map g) :=
+    List.map_congr_left fun k hk => key_map_congr hfg (hc.2.1 k hk)
+  have hct : ct.map (Ix.Kernel.Key.map f) = ct.map (Ix.Kernel.Key.map g) :=
+    List.map_congr_left fun k hk => key_map_congr hfg (hc.2.2 k hk)
   cases ec with
-  | none => rfl
-  | some k => simp only [Option.map, key_map_congr hfg (hc k rfl)]
+  | none => simp only [Option.map, hal, hct]
+  | some k => simp only [Option.map, key_map_congr hfg (hc.1 k rfl), hal, hct]
 
 private theorem recRule_mapKeys_congr {md md' : Ix.Kernel.Mode} {P : md.Id → Prop}
     {f g : md.Id → md'.Id} (hfg : ∀ n, P n → f n = g n)

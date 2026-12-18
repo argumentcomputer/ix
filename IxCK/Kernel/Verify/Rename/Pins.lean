@@ -54,7 +54,9 @@ def RecRule.noIds (r : RecRule md) : Bool :=
 def ConstantInfo.noIds : ConstantInfo md → Bool
   | .axiomInfo v | .ctorInfo v _ _ => v.noIds
   | .defnInfo v e _ | .thmInfo v e => v.noIds && e.noIds
-  | .indInfo v caps => v.noIds && caps.etaCtor.all Key.noIds
+  | .indInfo v caps =>
+    v.noIds && caps.etaCtor.all Key.noIds &&
+      caps.all.all Key.noIds && caps.ctors.all Key.noIds
   | .recInfo v _ _ rules => v.noIds && rules.all RecRule.noIds
   | .projInfo _ => false
 
@@ -108,7 +110,9 @@ def RecRule.pinIn (rs : List Role) (r : RecRule md) : Bool :=
 def ConstantInfo.pinIn (rs : List Role) : ConstantInfo md → Bool
   | .axiomInfo v | .ctorInfo v _ _ => v.pinIn rs
   | .defnInfo v e _ | .thmInfo v e => v.pinIn rs && e.pinIn rs
-  | .indInfo v caps => v.pinIn rs && caps.etaCtor.all (Key.pinIn rs)
+  | .indInfo v caps =>
+    v.pinIn rs && caps.etaCtor.all (Key.pinIn rs) &&
+      caps.all.all (Key.pinIn rs) && caps.ctors.all (Key.pinIn rs)
   | .recInfo v _ _ rules => v.pinIn rs && rules.all (RecRule.pinIn rs)
   | .projInfo _ => false
 
@@ -140,9 +144,11 @@ theorem ConstantInfo.good_of_pinIn {rs : List Role} (hrs : ∀ r ∈ rs, P.role 
     simp only [ConstantInfo.pinIn, Bool.and_eq_true] at h
     exact ⟨ConstantVal.good_of_pinIn hrs h.1, Expr.good_of_pinIn hrs h.2⟩
   | indInfo v caps =>
-    simp only [ConstantInfo.pinIn, Bool.and_eq_true] at h
-    refine ⟨ConstantVal.good_of_pinIn hrs h.1, fun k hk => Key.good_of_pinIn hrs ?_⟩
-    rw [hk] at h; exact h.2
+    simp only [ConstantInfo.pinIn, Bool.and_eq_true, List.all_eq_true] at h
+    refine ⟨ConstantVal.good_of_pinIn hrs h.1.1.1,
+      fun k hk => Key.good_of_pinIn hrs (by rw [hk] at h; exact h.1.1.2),
+      fun k hk => Key.good_of_pinIn hrs (h.1.2 k hk),
+      fun k hk => Key.good_of_pinIn hrs (h.2 k hk)⟩
   | recInfo v _ _ rules =>
     simp only [ConstantInfo.pinIn, Bool.and_eq_true, List.all_eq_true] at h
     exact ⟨ConstantVal.good_of_pinIn hrs h.1, fun r hr => RecRule.good_of_pinIn hrs (h.2 r hr)⟩
@@ -242,7 +248,8 @@ theorem ConstantInfo.canon_good {c : ConstantInfo md} (h : c.Good P) :
   | ctorInfo v _ _ => exact ConstantVal.canon_good h
   | defnInfo v e _ => exact ⟨ConstantVal.canon_good h.1, canonExpr_good h.2⟩
   | thmInfo v e => exact ⟨ConstantVal.canon_good h.1, canonExpr_good h.2⟩
-  | indInfo v caps => exact ⟨ConstantVal.canon_good h.1, fun _ hk => nomatch hk⟩
+  | indInfo v caps =>
+    refine ⟨ConstantVal.canon_good h.1, ?_, ?_, ?_⟩ <;> intro _ hk <;> exact nomatch hk
   | recInfo v _ _ rules =>
     refine ⟨ConstantVal.canon_good h.1, ?_⟩
     intro r hr

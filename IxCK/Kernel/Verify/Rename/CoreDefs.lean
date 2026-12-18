@@ -643,7 +643,7 @@ theorem recRuleEtaOf_ren (hE : EnvRelG P f L env env') {recName ctor : Key md}
             cases hec : caps.etaCtor with
             | none => rfl
             | some k =>
-              have hk : k.Good P := hcaps k hec
+              have hk : k.Good P := hcaps.1 k hec
               have hb : (some (Key.map f k) == some (Key.map f ctor)) = (some k == some ctor) := by
                 rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq, Option.some.injEq, Option.some.injEq]
                 exact Key.map_eq_map_iff hE.inj hk hc

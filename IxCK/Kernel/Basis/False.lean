@@ -37,7 +37,7 @@ open BasisDSL
 
 /-- `False : Prop`. -/
 def falseRaw : ConstantInfo md :=
-  .indInfo ⟨falseName, [], prop⟩ {}
+  .indInfo ⟨falseName, [], prop⟩ { all := [falseName], nparams := 0, ctors := [] }
 
 /-- `False.rec.{u} (motive : False → Sort u) (t : False) : motive t`.
 The exporter emits the motive as an *explicit* binder here (there is

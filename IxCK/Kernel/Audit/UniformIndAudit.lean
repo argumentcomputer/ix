@@ -1,5 +1,9 @@
 import IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep
 import IxCK.Kernel.Model.Inductives.Uniform.TransferExperiment
+import IxCK.Kernel.Model.Inductives.Uniform.BlockSound
+import IxCK.Kernel.Verify.UniformFast
+import IxCK.Kernel.Verify.Inductives.BlockRunFast
+import IxCK.Kernel.Model.FoldU
 import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Audit.Imports
 
@@ -52,7 +56,39 @@ private def uniformModules : Array Lean.Name :=
     `IxCK.Kernel.Model.Inductives.Uniform.RecLeaf,
     `IxCK.Kernel.Model.Inductives.Uniform.Tower,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockRecord,
-    `IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep]
+    `IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep,
+    `IxCK.Kernel.Inductives.NestedAux,
+    `IxCK.Kernel.Inductives.Positivity,
+    `IxCK.Kernel.Inductives.BlockParts,
+    `IxCK.Kernel.Inductives.ClassRead,
+    `IxCK.Kernel.Inductives.GenRec,
+    `IxCK.Kernel.Inductives.RecCheck,
+    `IxCK.Kernel.Inductives.StreamRecs,
+    `IxCK.Kernel.Inductives.BlockTail,
+    `IxCK.Kernel.Inductives.BlockRec,
+    `IxCK.Kernel.Inductives.BlockInstallF,
+    `IxCK.Kernel.Inductives.BlockInstall,
+    `IxCK.Kernel.Checker.UniformFast,
+    `IxCK.Kernel.Verify.UniformFast,
+    `IxCK.Kernel.Semantics.Inductives.DeclUniformJ,
+    `IxCK.Kernel.Semantics.Inductives.DeclUniformPosJ,
+    `IxCK.Kernel.Semantics.Inductives.DeclUniformRecJ,
+    `IxCK.Kernel.Semantics.Inductives.DeclUniformRunJ,
+    `IxCK.Kernel.Verify.Inductives.BlockRunKit,
+    `IxCK.Kernel.Verify.Inductives.BlockRunInds,
+    `IxCK.Kernel.Verify.Inductives.BlockRunPos,
+    `IxCK.Kernel.Verify.Inductives.BlockRunRec,
+    `IxCK.Kernel.Verify.Inductives.BlockRun,
+    `IxCK.Kernel.Verify.Inductives.BlockRunFast,
+    `IxCK.Kernel.Model.FoldU,
+    `IxCK.Kernel.Model.Inductives.Uniform.BasisLfp,
+    `IxCK.Kernel.Model.Inductives.Uniform.PosContKit,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockChecked,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRunAdapter,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockFormerSound,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockTableSound,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecSound,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockSound]
 
 #guard_msgs (drop info) in
 run_cmd Ix.Kernel.Audit.checkImportsWith uniformModules uniformImportAllowlist uniformElabImports uniformImportDenylist
@@ -81,6 +117,38 @@ run_cmd Ix.Kernel.Audit.checkImportsWith uniformModules uniformImportAllowlist u
   IxCK.Kernel.Model.Inductives.Uniform.Tower
   IxCK.Kernel.Model.Inductives.Uniform.BlockRecord
   IxCK.Kernel.Model.Inductives.Uniform.DeclBlockStep
+  IxCK.Kernel.Inductives.NestedAux
+  IxCK.Kernel.Inductives.Positivity
+  IxCK.Kernel.Inductives.BlockParts
+  IxCK.Kernel.Inductives.ClassRead
+  IxCK.Kernel.Inductives.GenRec
+  IxCK.Kernel.Inductives.RecCheck
+  IxCK.Kernel.Inductives.StreamRecs
+  IxCK.Kernel.Inductives.BlockTail
+  IxCK.Kernel.Inductives.BlockRec
+  IxCK.Kernel.Inductives.BlockInstallF
+  IxCK.Kernel.Inductives.BlockInstall
+  IxCK.Kernel.Checker.UniformFast
+  IxCK.Kernel.Verify.UniformFast
+  IxCK.Kernel.Semantics.Inductives.DeclUniformJ
+  IxCK.Kernel.Semantics.Inductives.DeclUniformPosJ
+  IxCK.Kernel.Semantics.Inductives.DeclUniformRecJ
+  IxCK.Kernel.Semantics.Inductives.DeclUniformRunJ
+  IxCK.Kernel.Verify.Inductives.BlockRunKit
+  IxCK.Kernel.Verify.Inductives.BlockRunInds
+  IxCK.Kernel.Verify.Inductives.BlockRunPos
+  IxCK.Kernel.Verify.Inductives.BlockRunRec
+  IxCK.Kernel.Verify.Inductives.BlockRun
+  IxCK.Kernel.Verify.Inductives.BlockRunFast
+  IxCK.Kernel.Model.FoldU
+  IxCK.Kernel.Model.Inductives.Uniform.BasisLfp
+  IxCK.Kernel.Model.Inductives.Uniform.PosContKit
+  IxCK.Kernel.Model.Inductives.Uniform.BlockChecked
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRunAdapter
+  IxCK.Kernel.Model.Inductives.Uniform.BlockFormerSound
+  IxCK.Kernel.Model.Inductives.Uniform.BlockTableSound
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecSound
+  IxCK.Kernel.Model.Inductives.Uniform.BlockSound
 
 /-! ## Exact axiom fences for headline theorems (`⊆ [propext, Classical.choice, Quot.sound]`) -/
 
@@ -183,5 +251,33 @@ info: 'Ix.Kernel.Model.Uniform.TransferExperiment.evenOdd_rulesJW_model' depends
 /-- info: 'Ix.Kernel.Model.Uniform.blockModel_exists' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Kernel.Model.Uniform.blockModel_exists
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformRecsChecked_rulesJW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformRecsChecked_rulesJW
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformRecsChecked_rulesJNDW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformRecsChecked_rulesJNDW
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformBlockChecked_rulesJW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformBlockChecked_rulesJW
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformRunJ_rulesJ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformRunJ_rulesJ
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformRunJ_rulesJ_noThm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformRunJ_rulesJ_noThm
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformRunJ_rulesJND' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformRunJ_rulesJND
+
+/-- info: 'Ix.Kernel.Model.Uniform.declUniformRunJ_runJ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Kernel.Model.Uniform.declUniformRunJ_runJ
 
 end Ix.Kernel.UniformIndAudit

@@ -10,7 +10,8 @@ Verifies:
    `IxCK.Kernel.Model.PartitionCoherence`) stay strictly inside the kernel import
    allowlist (no Mathlib, no `Lean` outside the ruled elaboration-time importer, no
    `Admission`/`Audit` imports).
-2. Every safe declaration across all three modules depends only on Lean's standard
+2. Every safe declaration across these modules and the uniform-block weakening modules
+   (`IxCK.Kernel.Semantics.WeakenU.*`) depends only on Lean's standard
    logical axioms `[propext, Classical.choice, Quot.sound]` (`#guard_module_axioms`).
 3. Every headline theorem is explicitly fenced with `#guard_kernel_axioms`.
 -/
@@ -33,17 +34,34 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Rules.ThmBlind, `IxCK.Ke
   IxCK.Kernel.Rules.ThmBlind
   IxCK.Kernel.Verify.CoreFastThmBlind
   IxCK.Kernel.Model.PartitionCoherence
+  IxCK.Kernel.Semantics.WeakenU.Core
+  IxCK.Kernel.Semantics.WeakenU.Stages
+  IxCK.Kernel.Semantics.WeakenU.Pos
+  IxCK.Kernel.Semantics.WeakenU.Recs
+  IxCK.Kernel.Semantics.WeakenU.Shape
+  IxCK.Kernel.Semantics.WeakenU.Block
 
 #guard_kernel_axioms Ix.Kernel.k1_thm_placeholder_coherent [propext]
 #guard_kernel_axioms Ix.Kernel.checkDeclTrieFinal_step_rulesJND [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Semantics.foldRulesRoutesND [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.weaken_thmBlind_indRoutes [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.partition_owned_step_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Semantics.DeclUniformRunJ.weakenU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.congr_cohEquiv_uniform [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.congr_thmEquiv_uniform [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.weaken_coherent_uniform [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Semantics.DeclRunJ.weaken_thmBlind_uniform [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.Semantics.declRunJ_preserves_noProjFnNames_uniform [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.foldRulesUniformND [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.declStep_preservesTU_rulesJND [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.declRunJ_preserves_natOpGuardInv_uniform [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.partition_owned_step_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.partition_owned_idemp_step_envModelT [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.advanceAssumed_preserves_envExtThmBlind [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.partition_step_envModelTU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.partition_fold_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.partition_fold_envModelT [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.leafStep_envModelT [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.leafScheduleFrom_envModelT [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.leafStep_envModelTU [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.Kernel.leafScheduleFrom_envModelTU [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.partition_glued_model_sound [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.partition_no_proof_of_False [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.partition_no_proof_of_Empty [propext, Classical.choice, Quot.sound]

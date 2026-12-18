@@ -71,7 +71,8 @@ theorem _root_.Ix.Kernel.nativeCaps_single {p : NativeParts md} {c : ConstantVal
         etaCtor := c.1.name, etaParams := p.nP,
         etaFields := c.2, unitlike := p.nIdx == 0 && c.2 == 0, unitParams := p.nP,
         ruleK := c.2 == 0 && p.isProp,
-        sortZ := Level.zeronessOf p.resSort } := by
+        sortZ := Level.zeronessOf p.resSort,
+        all := [p.cvT.name], nparams := p.nP, ctors := [c.1.name] } := by
   unfold Ix.Kernel.nativeCaps Ix.Kernel.nativeCapsAt Ix.Kernel.nativeIsRec
   rw [h]
 
@@ -354,7 +355,7 @@ theorem stageFixTable (mp : EnvModelM V μ env)
     fun j hj => ⟨tbl.entry j, Ix.Kernel.Env.findProj?_of_table hfTbl₂ hj⟩
   -- the head data at every field
   have hhead : ∀ i, i < nF → Ix.Kernel.TowerHead ⟨.projInfo tbl :: env.consts⟩ (tbl.entry i) :=
-    fun i hi => ⟨hresT, hresC, hi, ⟨cvTa, caps, hfT₂, hlpsT, hsortT⟩,
+    fun i hi => ⟨hresT, hresC, hi, ⟨cvTa, caps, hfT₂, hlpsT, hsortT.imp fun _ h => ⟨_, h, fun _ => rfl⟩⟩,
       ⟨cvCa, hfC₂, hlpsC, hresultC⟩, Or.inl (Nat.le_refl 1)⟩
   suffices hlaw : ∀ m₂ : EnvModel V ⟨.projInfo tbl :: env.consts⟩,
       m₂.acval = acvalWith mp.base2.acval (ConstantInfo.projInfo tbl).name (fun _ => .sort 0) →

@@ -289,10 +289,13 @@ theorem indBlockCaps_map (mode : CheckMode) {env : Env md} {env' : Env md'}
 
 theorem indBlockCaps_good (mode : CheckMode) (env : Env md) {cvT cvC : ConstantVal md}
     (hC : cvC.Good P) (nP nF : Nat) : (indBlockCaps mode env cvT cvC nP nF).Good P := by
-  intro k hk
-  simp only [indBlockCaps, Option.mem_def, Option.some.injEq] at hk
-  subst hk
-  exact hC.1
+  refine ⟨?_, ?_, ?_⟩
+  · intro k hk
+    simp only [indBlockCaps, Option.mem_def, Option.some.injEq] at hk
+    subst hk
+    exact hC.1
+  · intro _ hk; simp [indBlockCaps] at hk
+  · intro _ hk; simp [indBlockCaps] at hk
 
 /-- **The eta constructor's residual gate at a renamed block** answers alike. -/
 theorem ctorResidualOk_map (mode : CheckMode) {env : Env md} {env' : Env md'}

@@ -27,7 +27,7 @@ Main exports:
 * `Semantics.rulesJND` (`Red.deltaThm`-free judgement package),
   `Semantics.judgementsWeaken_rulesJND`, and `fastOpsPack_rulesJND`.
 * `checkDeclTrieFinal_step_rulesJND`: per-declaration step soundness of
-  `checkDeclTrieFinal` directly into `DeclRunJ rulesJND (IndRoutesJ rulesJND env)`,
+  `checkDeclTrieFinal` directly into `DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env)`,
   requiring only syntactic leaf invariants (no `EnvModelT` or `ThmValOk` on the leaf).
 -/
 
@@ -1439,6 +1439,36 @@ theorem fastOpsPackNat_rulesJND (natOps : Bool) (fuel : Nat) (pre : Bool) :
   sort _env _d _t _u hSC h := ensureSortFastNat_mkTrie_soundND hSC h
   leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
 
+namespace BlockRun
+
+/-- The first-order checker operations are sound theorem-blind, into
+`Semantics.rulesJND` with weak-head reduction into `Rules.RedND`. -/
+theorem opsPackW_fastNat_rulesJND (natOps : Bool) (fuel : Nat) (pre : Bool) :
+    OpsPackW excObsSilent (fastOpsSilentNat (md := md) natOps fuel pre) Semantics.rulesJND
+      Rules.RedND StoreClosed :=
+  let hF := fastOpsPackNat_rulesJND (md := md) natOps fuel pre
+  { pred := blockEnvPred_storeClosed
+    annot := hF.annot
+    annotClosed := hF.annotClosed
+    infer := hF.infer
+    defeq := hF.defeq
+    defeqRefl := fun env d e _ => isDefEqFastP_refl_ne_false { natOps } fuel (mkTrieOfEnv env) 0 d e
+    sort := hF.sort
+    leq := hF.leq
+    whnf := fun _ _ _ _ hSC h => whnfFastNat_mkTrie_soundND hSC h }
+
+/-- **The first-order uniform installer is sound**, theorem-blind. -/
+theorem checkBlockFast_rulesJND {natOps : Bool}
+    {env env₂ : Env md} (hSC : StoreClosed env) {block : List (ConstantInfo md)} {nP : Nat}
+    {p₀ : BlockParts md} (hparts : blockParts?FO nP block = some p₀)
+    (h : checkBlockFast env block p₀ natOps = .ok env₂) :
+    DeclUniformRunJ Semantics.rulesJND Rules.RedND env block nP env₂ ∧ StoreClosed env₂ := by
+  rw [blockParts?FO_eq] at hparts
+  rw [checkBlockFast_eq env block p₀ natOps] at h
+  exact checkBlock_sound (opsPackW_fastNat_rulesJND natOps fastCheckFuel false) hSC hparts h
+
+end BlockRun
+
 /-- `fastOpsSilent fuel pre` satisfies `FastOpsPack` directly for `Semantics.rulesJND`. -/
 theorem fastOpsPack_rulesJND (fuel : Nat) (pre : Bool) :
     FastOpsPack (fastOpsSilent (md := md) fuel pre) Semantics.rulesJND :=
@@ -1733,7 +1763,7 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
     RecCtorsResolved env' ∧
     PrimOpsPreserved ctx.prim env env' ∧
     (env' = env ∨
-     DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND env) env d env') := by
+     DeclRunJ Semantics.rulesJND (DeclUniformRunJ Semantics.rulesJND Rules.RedND env) env d env') := by
   have hfa : FinalEnvAgree env ctx := FinalEnvAgree.of_caps hinv hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
   unfold checkDeclTrieFinal at h
@@ -2260,7 +2290,7 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
       case neg => rw [if_neg hnp] at h; exact nomatch h
       rw [if_pos hnp] at h
       have hfinish : ∀ e2,
-          IndRoutesJ Semantics.rulesJND env block nP e2 →
+          DeclUniformRunJ Semantics.rulesJND Rules.RedND env block nP e2 →
           ((let k := e2.consts.length - env.consts.length
            let added := e2.consts.take k
            if e2.consts.drop k == env.consts then
@@ -2282,7 +2312,7 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
           RecCtorsResolved env' ∧
           PrimOpsPreserved ctx.prim env env' ∧
           (env' = env ∨
-           DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND env) env (.indDecl block nP) env') := by
+           DeclRunJ Semantics.rulesJND (DeclUniformRunJ Semantics.rulesJND Rules.RedND env) env (.indDecl block nP) env') := by
         intro e2 hind hfin
         dsimp only at hfin
         generalize e2.consts.length - env.consts.length = k at hfin
@@ -2326,41 +2356,20 @@ theorem checkDeclTrieFinal_step_rulesJND_natOpt
               refine ⟨htrie', refreshFinalEnvCaps_prim ctx lim', hle', hag', hcaps', hrc', hpres', Or.inr ?_⟩
               show (match basisPinHit block with
                 | some kind => DeclBasisRun env kind e2
-                | none => IndRoutesJ Semantics.rulesJND env block nP e2)
+                | none => DeclUniformRunJ Semantics.rulesJND Rules.RedND env block nP e2)
               rw [hpin]
               exact hind
             · rw [if_neg hrcOk] at hfin; exact nomatch hfin
         · rw [if_neg hdrop] at hfin; exact nomatch hfin
-      rw [nativeParts?FO_eq] at h
-      cases hnat : nativeParts? nP block with
+      cases hparts : blockParts?FO nP block with
+      | none => simp only [hparts] at h; exact nomatch h
       | some p =>
-        simp only [hnat] at h
-        by_cases hmod : (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome = true
-        · rw [if_pos hmod] at h
-          cases hres : checkModeledFO env block ctx.natOps with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkModeledFO_eq_nat ctx.natOps] at hres
-            exact hfinish e2
-              (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres))) h
-        · rw [if_neg hmod] at h
-          cases hres : checkNativeFast env p ctx.natOps with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkNativeFast_eq_nat ctx.natOps] at hres
-            exact hfinish e2
-              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres⟩) h
-      | none =>
-        simp only [hnat] at h
-        cases hres : checkModeledFO env block ctx.natOps with
+        simp only [hparts] at h
+        cases hres : checkBlockFast env block p ctx.natOps with
         | error _ => simp only [hres] at h; exact nomatch h
         | ok e2 =>
           simp only [hres] at h
-          rw [checkModeledFO_eq_nat ctx.natOps] at hres
-          exact hfinish e2
-            (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres))) h
+          exact hfinish e2 (BlockRun.checkBlockFast_rulesJND hSC hparts hres).1 h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true
@@ -2386,7 +2395,7 @@ using ONLY syntactic leaf invariants (`FinalTrieInv`, `ctx.trie.WF`, `EnvAgree`,
 `NoLateAux`, `FinalCapsMatch`, `EnvWF`, `RecCtorsResolved`, `NatOpGuardInv`,
 `PrimEnableValidND`) — with NO `EnvModelT` and NO `ThmValOk` on the leaf — every
 accepted declaration step preserves the shard invariants and yields either a no-op
-(`env' = env`) or a `Red.deltaThm`-free `DeclRunJ rulesJND (IndRoutesJ rulesJND env)` step. -/
+(`env' = env`) or a `Red.deltaThm`-free `DeclRunJ rulesJND (DeclUniformRunJ rulesJND Rules.RedND env)` step. -/
 theorem checkDeclTrieFinal_step_rulesJND
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
@@ -2404,7 +2413,7 @@ theorem checkDeclTrieFinal_step_rulesJND
     RecCtorsResolved env' ∧
     PrimOpsPreserved ctx.prim env env' ∧
     (env' = env ∨
-     DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND env) env d env') :=
+     DeclRunJ Semantics.rulesJND (DeclUniformRunJ Semantics.rulesJND Rules.RedND env) env d env') :=
   checkDeclTrieFinal_step_rulesJND_natOpt hinv hwfT hag hnla hcaps hwf hrc (fun _ => hnop) hprim h
 
 end Ix.Kernel

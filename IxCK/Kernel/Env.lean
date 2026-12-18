@@ -372,6 +372,22 @@ structure IndCaps (md : Mode) where
   use by one level substitution (`capsNeverZero`) instead of a walk
   down the family's type at every rescue. -/
   sortZ : PropWhen := .ifAllZero []
+  /-- **The block's members** (official's `all`): the formers installed
+  together with this one, in block order, itself included. Read by nested
+  positivity alone — a container frame's restart abstracts only group-mates
+  listed here, so an accepted frame's holes are members of ONE recorded block
+  (a pinned basis type records `[T]`; `Quot` keeps `[]`). -/
+  all : List (Key md) := []
+  /-- **The family's parameter count** (official's `inductive_val.nparams`):
+  the block's declared parameter count, recorded at install (uniform:
+  `BlockShape.nP`; basis: the pin's). Read by nested positivity alone. -/
+  nparams : Nat := 0
+  /-- **The family's constructors, in declaration order** (official's
+  `inductive_val.cnstrs`): recorded at install (uniform: the member's
+  constructors; basis: the pin's). Read by nested positivity alone so a
+  container's constructors are looked up by key, never by scanning `env.consts`.
+  `Quot` records `[]` (it is no container). -/
+  ctors : List (Key md) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- **One structure's projection table**:
