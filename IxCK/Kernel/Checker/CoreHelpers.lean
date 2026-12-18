@@ -1024,6 +1024,38 @@ def sameHeadMatchFO (a' b' : Expr md) : SameHeadAction md :=
   | .lam _ _ _ => .none | .forallE _ _ _ => .none | .letE _ _ _ _ => .none
   | .lit _ => .none | .proj _ _ _ => .none
 
+/-- Is the head of `e`'s application spine a projection?  The spine is read only
+when `e` contains a projection node, so on any other term this is one metadata
+lookup. -/
+@[inline] def projHeadFO (e : Expr md) : Bool :=
+  if hasLetProjFO e then
+    match (collectAppSpineRev e).fn with
+    | .proj _ _ _ => true
+    | .bvar _ => false | .fvar _ _ => false | .sort _ => false | .const _ _ => false
+    | .app _ _ => false | .lam _ _ _ => false | .forallE _ _ _ => false
+    | .letE _ _ _ _ => false | .lit _ => false
+  else false
+
+/-- The mode in which definitional equality head-normalises `e`: Lean's
+`whnf_core(e, cheap_rec = false, cheap_proj = true)` (`true`) when `e` contains a
+projection node, the full mode (`false`) otherwise.
+
+The two modes differ only at a projection: the cheap mode reduces its scrutinee
+by head normalisation alone, the full mode by `whnf`.  On a term with no
+projection node they agree, except where ι exposes a projection inside a field
+of a reduced major premise, whose scrutinee the full mode then reduces with
+`whnf`.  Routing such terms to the full mode keeps them on the calls the
+rest of the checker makes for them (`whnfFast`, inference), so the cheap mode
+costs nothing on terms without projections.  The soundness proofs hold for
+either mode at every call. -/
+@[inline] def defeqCheapFO (e : Expr md) : Bool := hasLetProjFO e
+
+/-- `defeqCheapFO (applyUnfoldInfo info e)`, read from the stored value and
+from `e`, whose arguments are the reduct's: level instantiation and the
+application spine add no projection node. -/
+@[inline] def unfoldCheapFO (info : UnfoldInfo md) (e : Expr md) : Bool :=
+  hasLetProjFO info.value || hasLetProjFO e
+
 /-- Non-mutual classification of a stuck `(a', b')` pair for `defeqStuckFast`,
 keeping the 10×10 `Expr` dispatch outside `reduceNatFast._mutual`. -/
 inductive StuckAction (md : Mode) where

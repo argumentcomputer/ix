@@ -1553,6 +1553,9 @@ attribute [circuit_group "ixvm_hot_expr_mentions"]
 attribute [circuit_group "ixvm_hot_whnf_core"]
   Ix.Kernel.whnfCoreFinal
 
+attribute [circuit_group "ixvm_hot_reduce_proj_core"]
+  Ix.Kernel.reduceProjCoreFinal
+
 attribute [circuit_group "ixvm_hot_whnf"]
   Ix.Kernel.whnfFinal
 
@@ -1561,6 +1564,9 @@ attribute [circuit_group "ixvm_hot_defeq"]
 
 attribute [circuit_group "ixvm_hot_defeq_core"]
   Ix.Kernel.defeqCoreFinal
+
+attribute [circuit_group "ixvm_hot_lazy_delta_proj"]
+  Ix.Kernel.lazyDeltaProjFinal
 
 attribute [circuit_group "ixvm_hot_defeq_list"]
   Ix.Kernel.defEqListFinal

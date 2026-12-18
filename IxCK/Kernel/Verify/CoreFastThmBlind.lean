@@ -18,7 +18,7 @@ without unfolding `annotateFinal` / `annotateFastP` or inspecting `KeyTrie` inte
 
 Main exports:
 * `FinalThmBlindEq ctx₁ ctx₂` and `coreFinal_thmBlind` / `inferFinal_thmBlind`:
-  exact output equality across all 32 mutual functions of `CoreFinal` and all 4
+  exact output equality across all 34 mutual functions of `CoreFinal` and all 4
   mutual functions of `inferFinal` whenever two `FinalEnv`s agree up to stored
   theorem values.
 * `whnfCoreFinal_soundND`, `whnfFinal_soundND`, `inferIOFinal_soundND`,
@@ -529,7 +529,11 @@ private structure CoreFinalTB (ctx₁ ctx₂ : FinalEnv md) (fuel : Nat) : Prop 
   structEtaCertWith : ∀ d a b wtb,
     structEtaCertWithFinal fuel ctx₁ d a b wtb = structEtaCertWithFinal fuel ctx₂ d a b wtb
   defeqCore : ∀ d r a b, defeqCoreFinal fuel ctx₁ d r a b = defeqCoreFinal fuel ctx₂ d r a b
-  whnfCore : ∀ d e, whnfCoreFinal fuel ctx₁ d e = whnfCoreFinal fuel ctx₂ d e
+  whnfCore : ∀ d cheap e, whnfCoreFinal fuel ctx₁ d cheap e = whnfCoreFinal fuel ctx₂ d cheap e
+  reduceProjCore : ∀ d sn i c,
+    reduceProjCoreFinal fuel ctx₁ d sn i c = reduceProjCoreFinal fuel ctx₂ d sn i c
+  lazyDeltaProj : ∀ d sn i a b,
+    lazyDeltaProjFinal fuel ctx₁ d sn i a b = lazyDeltaProjFinal fuel ctx₂ d sn i a b
   inferIO : ∀ d e, inferIOFinal fuel ctx₁ d e = inferIOFinal fuel ctx₂ d e
   structUnitCert : ∀ d a b, structUnitCertFinal fuel ctx₁ d a b = structUnitCertFinal fuel ctx₂ d a b
   proofIrrel : ∀ d a b, proofIrrelFinal fuel ctx₁ d a b = proofIrrelFinal fuel ctx₂ d a b
@@ -547,8 +551,9 @@ private structure CoreFinalTB (ctx₁ ctx₂ : FinalEnv md) (fuel : Nat) : Prop 
     etaCertFinal fuel ctx₁ d ty₁ body₁ m₁ b = etaCertFinal fuel ctx₂ d ty₁ body₁ m₁ b
   defEqList : ∀ d as bs, defEqListFinal fuel ctx₁ d as bs = defEqListFinal fuel ctx₂ d as bs
   defeq : ∀ d r a b, defeqFinal fuel ctx₁ d r a b = defeqFinal fuel ctx₂ d r a b
-  whnfBetaSpine : ∀ d fn subsRev args,
-    whnfBetaSpineFinal fuel ctx₁ d fn subsRev args = whnfBetaSpineFinal fuel ctx₂ d fn subsRev args
+  whnfBetaSpine : ∀ d cheap fn subsRev args,
+    whnfBetaSpineFinal fuel ctx₁ d cheap fn subsRev args =
+      whnfBetaSpineFinal fuel ctx₂ d cheap fn subsRev args
   inferIOAppSpine : ∀ d fnTy subsRev args,
     inferIOAppSpineFinal fuel ctx₁ d fnTy subsRev args = inferIOAppSpineFinal fuel ctx₂ d fnTy subsRev args
   inferIOForallTele : ∀ d e fvsRev,
@@ -575,7 +580,9 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
       majorToCtor := fun _ _ _ => by simp only [majorToCtorFinal]
       structEtaCertWith := fun _ _ _ _ => by simp only [structEtaCertWithFinal]
       defeqCore := fun _ _ _ _ => by simp only [defeqCoreFinal]
-      whnfCore := fun _ _ => by simp only [whnfCoreFinal]
+      whnfCore := fun _ _ _ => by simp only [whnfCoreFinal]
+      reduceProjCore := fun _ _ _ _ => by simp only [reduceProjCoreFinal]
+      lazyDeltaProj := fun _ _ _ _ _ => by simp only [lazyDeltaProjFinal]
       inferIO := fun _ _ => by simp only [inferIOFinal]
       structUnitCert := fun _ _ _ => by simp only [structUnitCertFinal]
       proofIrrel := fun _ _ _ => by simp only [proofIrrelFinal]
@@ -588,7 +595,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
       etaCert := fun _ _ _ _ _ => by simp only [etaCertFinal]
       defEqList := fun _ _ _ => by simp only [defEqListFinal]
       defeq := fun _ _ _ _ => by simp only [defeqFinal]
-      whnfBetaSpine := fun _ _ _ _ => by simp only [whnfBetaSpineFinal]
+      whnfBetaSpine := fun _ _ _ _ _ => by simp only [whnfBetaSpineFinal]
       inferIOAppSpine := fun _ _ _ _ => by simp only [inferIOAppSpineFinal]
       inferIOForallTele := fun _ _ _ => by simp only [inferIOForallTeleFinal]
       inferIOLamTele := fun _ _ _ _ => by simp only [inferIOLamTeleFinal]
@@ -645,77 +652,78 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         unfold defeqCoreFinal
         simp only [h.hasNat, natAddTyOkFinal_tb h, proofFastPairFinal_tb h, unfoldInfoFinal_tb h,
           ih.reduceNat, ih.whnfCore, ih.defeqCore, ih.defeq, ih.defEqList, ih.propIrrel,
-          ih.defeqStuck]
-      whnfCore := fun d e => by
+          ih.defeqStuck, ih.lazyDeltaProj]
+      whnfCore := fun d cheap e => by
         unfold whnfCoreFinal
         cases e with
         | proj sn i pe =>
-          simp only [h.findProj?_eq, strLitWhnfStepFinal_tb h, ih.whnfCore, ih.whnf, ih.iotaCertsSpine]
-          split
-          · rfl
-          · cases whnfFinal fuel ctx₂ d pe with
-            | error _ => rfl
-            | ok e₀ =>
-              try dsimp only
-              cases exprAsStrLit? e₀ with
-              | none =>
-                try dsimp only
-                cases finalFindProj? ctx₂.trie sn i with
-                | none => rfl
-                | some entry =>
-                  try dsimp only
-                  cases exprAsConst? (collectAppSpineRev e₀).fn with
-                  | none => rfl
-                  | some hd =>
-                    try dsimp only
-                    split
-                    · rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
-                      · rw [h1, h2]
-                      · rw [h1, h2]; rfl
-                      · rw [h1, h2]
-                    · rfl
-              | some s =>
-                try dsimp only
-                cases strLitWhnfStepFinal ctx₂ s with
-                | done eStr =>
-                  try dsimp only
-                  cases finalFindProj? ctx₂.trie sn i with
-                  | none => rfl
-                  | some entry =>
-                    try dsimp only
-                    cases exprAsConst? (collectAppSpineRev eStr).fn with
-                    | none => rfl
-                    | some hd =>
-                      try dsimp only
-                      split
-                      · rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
-                        · rw [h1, h2]
-                        · rw [h1, h2]; rfl
-                        · rw [h1, h2]
-                      · rfl
-                | cont eStr' =>
-                  try dsimp only
-                  cases whnfFinal fuel ctx₂ d eStr' with
-                  | error _ => rfl
-                  | ok e' =>
-                    try dsimp only
-                    cases finalFindProj? ctx₂.trie sn i with
-                    | none => rfl
-                    | some entry =>
-                      try dsimp only
-                      cases exprAsConst? (collectAppSpineRev e').fn with
-                      | none => rfl
-                      | some hd =>
-                        try dsimp only
-                        split
-                        · rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
-                          · rw [h1, h2]
-                          · rw [h1, h2]; rfl
-                          · rw [h1, h2]
-                        · rfl
+          simp only [ih.whnfCore, ih.whnf, ih.reduceProjCore]
         | app _ _ =>
           simp only [recHeadFinal_tb h, ih.whnfCore, ih.whnfBetaSpine, ih.iotaRec]
         | _ => rfl
+      reduceProjCore := fun d sn i c => by
+        unfold reduceProjCoreFinal
+        simp only [h.findProj?_eq, strLitWhnfStepFinal_tb h, ih.whnf, ih.iotaCertsSpine]
+        cases exprAsStrLit? c with
+        | none =>
+          try dsimp only
+          cases finalFindProj? ctx₂.trie sn i with
+          | none => rfl
+          | some entry =>
+            try dsimp only
+            cases exprAsConst? (collectAppSpineRev c).fn with
+            | none => rfl
+            | some hd =>
+              try dsimp only
+              split
+              · rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
+                · rw [h1, h2]
+                · rw [h1, h2]; rfl
+                · rw [h1, h2]
+              · rfl
+        | some s =>
+          try dsimp only
+          cases strLitWhnfStepFinal ctx₂ s with
+          | done eStr =>
+            try dsimp only
+            cases finalFindProj? ctx₂.trie sn i with
+            | none => rfl
+            | some entry =>
+              try dsimp only
+              cases exprAsConst? (collectAppSpineRev eStr).fn with
+              | none => rfl
+              | some hd =>
+                try dsimp only
+                split
+                · rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
+                  · rw [h1, h2]
+                  · rw [h1, h2]; rfl
+                  · rw [h1, h2]
+                · rfl
+          | cont eStr' =>
+            try dsimp only
+            cases whnfFinal fuel ctx₂ d eStr' with
+            | error _ => rfl
+            | ok e' =>
+              try dsimp only
+              cases finalFindProj? ctx₂.trie sn i with
+              | none => rfl
+              | some entry =>
+                try dsimp only
+                cases exprAsConst? (collectAppSpineRev e').fn with
+                | none => rfl
+                | some hd =>
+                  try dsimp only
+                  split
+                  · rcases h.find_cases hd.name with ⟨h1, h2⟩ | ⟨_, _, _, h1, h2⟩ | ⟨_, h1, h2⟩
+                    · rw [h1, h2]
+                    · rw [h1, h2]; rfl
+                    · rw [h1, h2]
+                  · rfl
+      lazyDeltaProj := fun d sn i a b => by
+        unfold lazyDeltaProjFinal
+        simp only [unfoldInfoFinal_tb h, ih.whnfCore, ih.lazyDeltaProj, ih.defEqList, ih.defeq,
+          ih.reduceProjCore]
       inferIO := fun d e => by
         unfold inferIOFinal
         cases e with
@@ -780,7 +788,7 @@ private theorem coreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBl
         unfold defeqFinal
         simp only [proofFastPairFinal_tb h, classifyCtorPairFinal_tb h,
           closedCtorHeadFinal_tb h, ih.whnf, ih.whnfCore, ih.defeq, ih.defeqCore]
-      whnfBetaSpine := fun d fn subsRev args => by
+      whnfBetaSpine := fun d cheap fn subsRev args => by
         unfold whnfBetaSpineFinal
         simp only [ih.inferIO, ih.defeq, ih.whnfCore, ih.whnfBetaSpine]
       inferIOAppSpine := fun d fnTy subsRev args => by
@@ -848,9 +856,9 @@ private theorem inferFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmB
         simp only [typeSortPWFinal_tb h, ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO] }
 
 theorem whnfCoreFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂)
-    (fuel d : Nat) (e : Expr md) :
-    whnfCoreFinal fuel ctx₁ d e = whnfCoreFinal fuel ctx₂ d e :=
-  (coreFinal_thmBlind h fuel).whnfCore d e
+    (fuel d : Nat) (cheap : Bool) (e : Expr md) :
+    whnfCoreFinal fuel ctx₁ d cheap e = whnfCoreFinal fuel ctx₂ d cheap e :=
+  (coreFinal_thmBlind h fuel).whnfCore d cheap e
 
 theorem whnfFinal_thmBlind {ctx₁ ctx₂ : FinalEnv md} (h : FinalThmBlindEq ctx₁ ctx₂)
     (fuel d : Nat) (e : Expr md) :
@@ -1097,8 +1105,8 @@ theorem whnfCoreFinal_soundND_natOpt {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env)
-    {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
-    (h : whnfCoreFinal fuel ctx d e = .ok out) :
+    {fuel d : Nat} {cheap : Bool} {e out : Expr md} (he : e.constsResolve env = true)
+    (h : whnfCoreFinal fuel ctx d cheap e = .ok out) :
     Rules.RedND env d e out ∧ out.constsResolve env = true := by
   have htb := finalThmBlindEq_eraseOverlayCtx hfa hwfT
   rw [whnfCoreFinal_thmBlind htb] at h
@@ -1113,8 +1121,8 @@ theorem whnfCoreFinal_soundND {env : Env md} {ctx : FinalEnv md}
     (hfa : FinalEnvAgree env ctx) (hwfT : ctx.trie.WF) (hwf : EnvWF env)
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
     (hprim : PrimEnableValidND ctx.prim env)
-    {fuel d : Nat} {e out : Expr md} (he : e.constsResolve env = true)
-    (h : whnfCoreFinal fuel ctx d e = .ok out) :
+    {fuel d : Nat} {cheap : Bool} {e out : Expr md} (he : e.constsResolve env = true)
+    (h : whnfCoreFinal fuel ctx d cheap e = .ok out) :
     Rules.RedND env d e out ∧ out.constsResolve env = true :=
   whnfCoreFinal_soundND_natOpt hfa hwfT hwf hrc (fun _ => hnop) hprim he h
 
