@@ -2837,6 +2837,31 @@ private theorem classifyStuckFO_spec (env : Env md) (d : Nat) (a' b' : Expr md) 
     | lam ty₂ body₂ m₂ => rfl
     | bvar _ | fvar _ _ | sort _ | const _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => trivial
 
+private theorem classifyLazyDeltaFO_spec (optA optB : Option (UnfoldInfo md)) :
+    match classifyLazyDeltaFO optA optB with
+    | .neither => True
+    | .onlyLeft infoA => optA = some infoA
+    | .onlyRight infoB => optB = some infoB
+    | .unfoldLeft infoA => optA = some infoA
+    | .unfoldRight infoB => optB = some infoB
+    | .sameRegular infoA infoB => optA = some infoA ∧ optB = some infoB
+    | .unfoldBoth infoA infoB => optA = some infoA ∧ optB = some infoB := by
+  unfold classifyLazyDeltaFO
+  cases optA with
+  | none => cases optB <;> trivial
+  | some a =>
+    cases optB with
+    | none => rfl
+    | some b =>
+      dsimp only
+      by_cases h1 : reducibilityHintLtFO b.hint a.hint = true
+      · simp only [h1, ↓reduceIte]
+      · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+        by_cases h2 : reducibilityHintLtFO a.hint b.hint = true
+        · simp only [h2, ↓reduceIte]
+        · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+          by_cases h3 : reducibilityHintSameRegularFO a.hint b.hint = true <;> simp [h3]
+
 /-! ## Bundled mutual soundness invariant at fuel `fuel` -/
 
 private structure CoreFastSound (prim : PrimEnable) (final : FinalTrie md) (limit : Nat) (env : Env md)
@@ -2887,8 +2912,17 @@ private structure CoreFastSound (prim : PrimEnable) (final : FinalTrie md) (limi
     towerSlotsAll env T caps.etaFields = false →
     structEtaCertWithFastP prim fuel final limit d a b wtb = .ok true →
     EtaProjCerts env d T us' wtb.getAppArgs b cvT.levelParams (List.range caps.etaFields)
+  reduceProjCore : ∀ d sn i c out,
+    reduceProjCoreFastP prim fuel final limit d sn i c = .ok (some out) →
+    Red env d (.proj sn i c) out
+  tryUnfoldProjApp : ∀ d e out,
+    tryUnfoldProjAppFastP prim fuel final limit d e = .ok (some out) →
+    Red env d e out
+  lazyDeltaProj : ∀ d sn i a b,
+    lazyDeltaProjFastP prim fuel final limit d sn i a b = .ok true →
+    DefEq env d (.proj sn i a) (.proj sn i b)
   defeqCore : ∀ d pi a b, defeqCoreFastP prim fuel final limit d pi a b = .ok true → DefEq env d a b
-  whnfCore : ∀ d e out, whnfCoreFastP prim fuel final limit d e = .ok out → Red env d e out
+  whnfCore : ∀ d cheap e out, whnfCoreFastP prim fuel final limit d cheap e = .ok out → Red env d e out
   inferIO : ∀ d e t, inferIOFastP prim fuel final limit d e = .ok t → Infer env .io d e t
   structUnitCert : ∀ d a b, structUnitCertFastP prim fuel final limit d a b = .ok true → DefEq env d a b
   proofIrrel : ∀ d a b, proofIrrelFastP prim fuel final limit d a b = .ok true → DefEq env d a b
@@ -2909,9 +2943,9 @@ private structure CoreFastSound (prim : PrimEnable) (final : FinalTrie md) (limi
   defEqList : ∀ d as bs, defEqListFastP prim fuel final limit d as bs = .ok true →
     DefEqList env d as bs
   defeq : ∀ d pi a b, defeqFastP prim fuel final limit d pi a b = .ok true → DefEq env d a b
-  whnfBetaSpine : ∀ d e subsRev args out,
+  whnfBetaSpine : ∀ d cheap e subsRev args out,
     allBVarClosedFO subsRev = true →
-    whnfBetaSpineFastP prim fuel final limit d e subsRev args = .ok out →
+    whnfBetaSpineFastP prim fuel final limit d cheap e subsRev args = .ok out →
     Red env d (Expr.mkAppN (e.instantiateList subsRev 0) args) out
   inferIOAppSpine : ∀ d f tySpine subsRev args out,
     allBVarClosedFO subsRev = true →
@@ -3178,14 +3212,14 @@ private theorem step_extractBvOfNat (hag : EnvAgree final limit env)
     exact hMatch (matchBvOfNatFO_some hm ▸ .refl) h
   | none =>
     simp only [hm] at h
-    cases hwc : whnfCoreFastP prim fuel final limit d e with
+    cases hwc : whnfCoreFastP prim fuel final limit d false e with
     | error _ => simp only [hwc] at h; exact nomatch h
     | ok w1 =>
       simp only [hwc] at h
       cases hmw : matchBvOfNatFO w1 with
       | some p =>
         simp only [hmw] at h
-        exact hMatch (matchBvOfNatFO_some hmw ▸ ih.whnfCore d e w1 hwc) h
+        exact hMatch (matchBvOfNatFO_some hmw ▸ ih.whnfCore d false e w1 hwc) h
       | none =>
         simp only [hmw] at h
         rw [unfoldDefinitionIdx_eq hag] at h
@@ -3193,7 +3227,7 @@ private theorem step_extractBvOfNat (hag : EnvAgree final limit env)
         | none => simp only [hud] at h; exact nomatch h
         | some w2 =>
           simp only [hud] at h
-          exact .trans (ih.whnfCore d e w1 hwc)
+          exact .trans (ih.whnfCore d false e w1 hwc)
             (.trans (.delta hud) (ih.extractBvOfNat d w w2 n hnat h))
 
 private theorem step_extractChar (hag : EnvAgree final limit env)
@@ -3232,14 +3266,14 @@ private theorem step_extractChar (hag : EnvAgree final limit env)
     exact hMatch (matchCharOfNatFO_some hm ▸ .refl) h
   | none =>
     simp only [hm] at h
-    cases hwc : whnfCoreFastP prim fuel final limit d e with
+    cases hwc : whnfCoreFastP prim fuel final limit d false e with
     | error _ => simp only [hwc] at h; exact nomatch h
     | ok w1 =>
       simp only [hwc] at h
       cases hmw : matchCharOfNatFO w1 with
       | some a =>
         simp only [hmw] at h
-        exact hMatch (matchCharOfNatFO_some hmw ▸ ih.whnfCore d e w1 hwc) h
+        exact hMatch (matchCharOfNatFO_some hmw ▸ ih.whnfCore d false e w1 hwc) h
       | none =>
         simp only [hmw] at h
         have hUnfold (hu : (match unfoldDefinitionIdx final limit w1 with
@@ -3253,7 +3287,7 @@ private theorem step_extractChar (hag : EnvAgree final limit env)
           | some w2 =>
             simp only [hud] at hu
             obtain ⟨hv, hr⟩ := ih.extractChar d w2 cp hnat hu
-            exact ⟨hv, .trans (ih.whnfCore d e w1 hwc) (.trans (.delta hud) hr)⟩
+            exact ⟨hv, .trans (ih.whnfCore d false e w1 hwc) (.trans (.delta hud) hr)⟩
         by_cases hpc : (prim.any && isPrimRedCandidate prim w1) = true
         · rw [if_pos hpc] at h
           cases hrp : reducePrimFastP prim fuel final limit d w1 with
@@ -3263,7 +3297,7 @@ private theorem step_extractChar (hag : EnvAgree final limit env)
             cases optR with
             | some w2 =>
               obtain ⟨hv, hr⟩ := ih.extractChar d w2 cp hnat h
-              exact ⟨hv, .trans (ih.whnfCore d e w1 hwc) (.trans (ih.reducePrim d w1 w2 hrp) hr)⟩
+              exact ⟨hv, .trans (ih.whnfCore d false e w1 hwc) (.trans (ih.reducePrim d w1 w2 hrp) hr)⟩
             | none => exact hUnfold h
         · rw [if_neg hpc] at h
           exact hUnfold h
@@ -4999,17 +5033,324 @@ private theorem step_iotaRec (hag : EnvAgree final limit env)
                       rw [hargs, ← hmargs] at hiota
                       exact .trans hiota (iotaApplyRhsFO_red _ _)
 
+private theorem step_reduceProjCore (hag : EnvAgree final limit env)
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d sn i c out,
+      reduceProjCoreFastP prim (fuel + 1) final limit d sn i c = .ok (some out) →
+      Red env d (.proj sn i c) out := by
+  intro d sn i c out h
+  unfold reduceProjCoreFastP at h
+  simp only [natBeq_eq_beq, strLitToConstructorFO_eq, keyEqFO_eq,
+    exprInstLevelParamsFO_eq, collectAppSpineRev_fn, collectAppSpineRev_argsRev,
+    listRevFast_eq, List.reverse_reverse, List.length_reverse] at h
+  have hAfterLit : ∀ (e' : Expr md), Red env d c e' →
+      (match indexedFindProj? final limit sn i with
+       | none => .ok none
+       | some entry =>
+         match exprAsConst? e'.getAppFn with
+         | none => .ok none
+         | some hd =>
+           if hd.name == entry.ctor && decide (i < entry.numFields) &&
+               e'.getAppArgs.length == entry.numParams + entry.numFields &&
+               hd.levels.length == entry.levelParams.length &&
+               entry.fireOkPure hd.levels then
+             match indexedFind? final limit hd.name with
+             | none => .ok none
+             | some ci =>
+               match ciAsCtorInfo? ci with
+               | none => .ok none
+               | some cp =>
+                 let ctorArity := entry.numParams + entry.numFields
+                 let okicStep : SilentM md Bool :=
+                   if slotsNeverFO cp.cv.type ctorArity then .ok true
+                   else
+                     let ctorTyInst := cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels
+                     if slotsNeverFO ctorTyInst ctorArity then .ok true
+                     else iotaCertsSpineFastP prim fuel final limit d true ctorTyInst [] e'.getAppArgs
+                 match okicStep with
+                 | .error _ => .error ()
+                 | .ok okic =>
+                   match okic with
+                   | true => .ok (some (e'.getAppArgs.reverse.getD (entry.numFields - 1 - i) (.bvar 0)))
+                   | false => .ok none
+           else .ok none : SilentM md (Option (Expr md))) = .ok (some out) →
+      Red env d (.proj sn i c) out := by
+    intro e' hredC h
+    rw [hag.findProj?_eq] at h
+    cases hfp : env.findProj? sn i with
+    | none => simp only [hfp] at h; exact nomatch h
+    | some entry =>
+      simp only [hfp] at h
+      cases hhd : exprAsConst? e'.getAppFn with
+      | none => simp only [hhd] at h; exact nomatch h
+      | some hd =>
+        simp only [hhd] at h
+        have hfn := exprAsConst?_eq_some hhd
+        by_cases hcond : (hd.name == entry.ctor && decide (i < entry.numFields) &&
+            e'.getAppArgs.length == entry.numParams + entry.numFields &&
+            hd.levels.length == entry.levelParams.length &&
+            entry.fireOkPure hd.levels) = true
+        · rw [if_pos hcond] at h
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+          obtain ⟨⟨⟨⟨hname, hi⟩, hlen⟩, husl⟩, hfire⟩ := hcond
+          rw [hname] at hfn h
+          rw [hag entry.ctor] at h
+          cases hfc : env.find? entry.ctor with
+          | none => simp only [hfc] at h; exact nomatch h
+          | some ci =>
+            simp only [hfc] at h
+            cases hcp : ciAsCtorInfo? ci with
+            | none => simp only [hcp] at h; exact nomatch h
+            | some cp =>
+              simp only [hcp] at h
+              have hci := ciAsCtorInfo?_eq_some hcp; subst hci
+              cases hic : (if slotsNeverFO cp.cv.type (entry.numParams + entry.numFields) then .ok true
+                  else if slotsNeverFO (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
+                      (entry.numParams + entry.numFields) then .ok true
+                  else iotaCertsSpineFastP prim fuel final limit d true
+                      (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels) []
+                      e'.getAppArgs : SilentM md Bool) with
+              | error _ => simp only [hic] at h; exact nomatch h
+              | ok okic =>
+                simp only [hic] at h
+                cases okic with
+                | false => exact nomatch h
+                | true =>
+                  dsimp only at h
+                  have hcerts : Certs env d true
+                      (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
+                      e'.getAppArgs := by
+                    by_cases hs1 : slotsNeverFO cp.cv.type (entry.numParams + entry.numFields) = true
+                    · exact slotsNeverFO_certs _ _ (by rw [hlen]; exact slotsNeverFO_instLevelParams _ _ _ _ hs1)
+                    · rw [if_neg hs1] at hic
+                      by_cases hs2 : slotsNeverFO
+                          (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
+                          (entry.numParams + entry.numFields) = true
+                      · exact slotsNeverFO_certs _ _ (by rw [hlen]; exact hs2)
+                      · rw [if_neg hs2] at hic
+                        have hc := ih.iotaCertsSpine d true _ [] e'.getAppArgs rfl hic
+                        rwa [Expr.instantiateList_nil] at hc
+                  rw [getD_reverse_proj hlen hi] at h
+                  obtain rfl := Option.some.inj (SilentM.ok.inj h)
+                  exact Red.trans (.projArg hredC)
+                    (.proj hfp hfn hi hlen husl (fireOkPure_sem hfire) hfc hcerts)
+        · rw [if_neg hcond] at h; exact nomatch h
+  cases hsl : exprAsStrLit? c with
+  | none => simp only [hsl] at h; exact hAfterLit c .refl h
+  | some s =>
+    simp only [hsl] at h
+    have hc0 := exprAsStrLit?_eq_some hsl
+    unfold strLitWhnfStepIdx at h
+    by_cases hs : strLitSupportedIdx final limit = true
+    · rw [if_pos hs] at h
+      simp only [strLitToConstructorFO_eq] at h
+      cases hud : unfoldDefinitionIdx final limit (strLitToConstructor s) with
+      | none =>
+        simp only [hud] at h
+        rw [strLitSupportedIdx_eq hag] at hs
+        exact hAfterLit (strLitToConstructor s) (hc0 ▸ .strLit hs) h
+      | some eStr' =>
+        simp only [hud] at h
+        cases hws : whnfFastP prim fuel final limit d eStr' with
+        | error _ => simp only [hws] at h; exact nomatch h
+        | ok e' =>
+          simp only [hws] at h
+          rw [strLitSupportedIdx_eq hag] at hs
+          rw [unfoldDefinitionIdx_eq hag] at hud
+          exact hAfterLit e'
+            (hc0 ▸ .strLitWhnf hs (.trans (.delta hud) (ih.whnf d eStr' e' hws))) h
+    · rw [if_neg hs] at h
+      dsimp only at h
+      exact hAfterLit (.lit (.strVal s)) (by rw [← hc0]; exact .refl) h
+
+private theorem step_tryUnfoldProjApp (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d e out,
+      tryUnfoldProjAppFastP prim (fuel + 1) final limit d e = .ok (some out) →
+      Red env d e out := by
+  intro d e out h
+  unfold tryUnfoldProjAppFastP at h
+  by_cases hp : headIsProjFO e = true
+  · rw [if_pos hp] at h
+    cases hwc : whnfCoreFastP prim fuel final limit d false e with
+    | error _ => simp only [hwc] at h; exact nomatch h
+    | ok e' =>
+      simp only [hwc] at h
+      by_cases heq : exprEqFO e' e = true
+      · rw [if_pos heq] at h; exact nomatch h
+      · rw [if_neg heq] at h
+        obtain rfl := Option.some.inj (SilentM.ok.inj h)
+        exact ih.whnfCore d false e e' hwc
+  · rw [if_neg hp] at h; exact nomatch h
+
+private theorem step_lazyDeltaProj (hag : EnvAgree final limit env) (hSC : StoreClosed env)
+    (ih : CoreFastSound prim final limit env fuel) :
+    ∀ d sn i a b,
+      lazyDeltaProjFastP prim (fuel + 1) final limit d sn i a b = .ok true →
+      DefEq env d (.proj sn i a) (.proj sn i b) := by
+  intro d sn i a b h
+  unfold lazyDeltaProjFastP at h
+  simp only [exprEqFO_eq] at h
+  by_cases heq : (a == b) = true
+  · obtain rfl := eq_of_beq heq; exact .refl
+  rw [if_neg heq] at h
+  by_cases hreb : Nat.blt (clampDepthPairFO d a b) d = true
+  · rw [if_pos hreb] at h
+    obtain ⟨hlt, haD, hbD⟩ := clampDepthPairFO_lt hreb
+    exact defeq_lift_open hSC (Nat.le_of_lt hlt) haD hbD (ih.lazyDeltaProj _ sn i a b h)
+  rw [if_neg hreb] at h
+  have hspec := classifyLazyDeltaFO_spec (unfoldInfoIdx final limit a) (unfoldInfoIdx final limit b)
+  cases hcld : classifyLazyDeltaFO (unfoldInfoIdx final limit a) (unfoldInfoIdx final limit b) with
+  | onlyLeft infoA =>
+    rw [hcld] at h hspec; dsimp only at h hspec
+    have hda := unfoldInfoIdx_unfold_eq hag hspec
+    cases hps : (if headIsProjFO b then tryUnfoldProjAppFastP prim fuel final limit d b else .ok none) with
+    | error _ => simp only [hps] at h; exact nomatch h
+    | ok optB =>
+      simp only [hps] at h
+      cases optB with
+      | some b₂ =>
+        have hredB : Red env d b b₂ := by
+          by_cases hp : headIsProjFO b = true
+          · rw [if_pos hp] at hps; exact ih.tryUnfoldProjApp d b b₂ hps
+          · rw [if_neg hp] at hps; exact nomatch hps
+        exact .redR (.projArg hredB) (ih.lazyDeltaProj d sn i a b₂ h)
+      | none =>
+        cases hwa : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a) with
+        | error _ => simp only [hwa] at h; exact nomatch h
+        | ok a₃ =>
+          simp only [hwa] at h
+          exact .redL (.projArg (.trans (.delta hda) (ih.whnfCore d true _ a₃ hwa)))
+            (ih.lazyDeltaProj d sn i a₃ b h)
+  | onlyRight infoB =>
+    rw [hcld] at h hspec; dsimp only at h hspec
+    have hdb := unfoldInfoIdx_unfold_eq hag hspec
+    cases hps : (if headIsProjFO a then tryUnfoldProjAppFastP prim fuel final limit d a else .ok none) with
+    | error _ => simp only [hps] at h; exact nomatch h
+    | ok optA =>
+      simp only [hps] at h
+      cases optA with
+      | some a₂ =>
+        have hredA : Red env d a a₂ := by
+          by_cases hp : headIsProjFO a = true
+          · rw [if_pos hp] at hps; exact ih.tryUnfoldProjApp d a a₂ hps
+          · rw [if_neg hp] at hps; exact nomatch hps
+        exact .redL (.projArg hredA) (ih.lazyDeltaProj d sn i a₂ b h)
+      | none =>
+        cases hwb : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b) with
+        | error _ => simp only [hwb] at h; exact nomatch h
+        | ok b₃ =>
+          simp only [hwb] at h
+          exact .redR (.projArg (.trans (.delta hdb) (ih.whnfCore d true _ b₃ hwb)))
+            (ih.lazyDeltaProj d sn i a b₃ h)
+  | unfoldLeft infoA =>
+    rw [hcld] at h hspec; dsimp only at h hspec
+    have hda := unfoldInfoIdx_unfold_eq hag hspec
+    cases hwa : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a) with
+    | error _ => simp only [hwa] at h; exact nomatch h
+    | ok a₃ =>
+      simp only [hwa] at h
+      exact .redL (.projArg (.trans (.delta hda) (ih.whnfCore d true _ a₃ hwa)))
+        (ih.lazyDeltaProj d sn i a₃ b h)
+  | unfoldRight infoB =>
+    rw [hcld] at h hspec; dsimp only at h hspec
+    have hdb := unfoldInfoIdx_unfold_eq hag hspec
+    cases hwb : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b) with
+    | error _ => simp only [hwb] at h; exact nomatch h
+    | ok b₃ =>
+      simp only [hwb] at h
+      exact .redR (.projArg (.trans (.delta hdb) (ih.whnfCore d true _ b₃ hwb)))
+        (ih.lazyDeltaProj d sn i a b₃ h)
+  | sameRegular infoA infoB =>
+    rw [hcld] at h hspec; dsimp only at h hspec
+    have hda := unfoldInfoIdx_unfold_eq hag hspec.1
+    have hdb := unfoldInfoIdx_unfold_eq hag hspec.2
+    have hBoth : (match whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a) with
+        | .error _ => .error ()
+        | .ok a₃ =>
+          match whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b) with
+          | .error _ => .error ()
+          | .ok b₃ => lazyDeltaProjFastP prim fuel final limit d sn i a₃ b₃ : SilentM md Bool) = .ok true →
+        DefEq env d (.proj sn i a) (.proj sn i b) := by
+      intro hb
+      cases hwa : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a) with
+      | error _ => simp only [hwa] at hb; exact nomatch hb
+      | ok a₃ =>
+        simp only [hwa] at hb
+        cases hwb : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b) with
+        | error _ => simp only [hwb] at hb; exact nomatch hb
+        | ok b₃ =>
+          simp only [hwb] at hb
+          exact .redBoth (.projArg (.trans (.delta hda) (ih.whnfCore d true _ a₃ hwa)))
+            (.projArg (.trans (.delta hdb) (ih.whnfCore d true _ b₃ hwb)))
+            (ih.lazyDeltaProj d sn i a₃ b₃ hb)
+    cases hsm : sameHeadMatchFO a b with
+    | none => simp only [hsm] at h; exact hBoth h
+    | fvarEq _ _ => simp only [hsm] at h; exact hBoth h
+    | constEq us us' as bs =>
+      simp only [hsm] at h
+      obtain ⟨n, haf, hbf, rfl, rfl⟩ := sameHeadMatchFO_const hsm
+      cases hlv : Level.isEquivListPure fuel us us' with
+      | none => simp only [hlv] at h; exact hBoth h
+      | some blv =>
+        simp only [hlv] at h
+        cases blv with
+        | false => try dsimp only at h; exact hBoth h
+        | true =>
+          try dsimp only at h
+          cases hdl : defEqListFastP prim fuel final limit d a.getAppArgs.reverse b.getAppArgs.reverse with
+          | error _ => simp only [hdl] at h; exact nomatch h
+          | ok bsh =>
+            simp only [hdl] at h
+            cases bsh with
+            | true =>
+              exact .proj (.constSpine haf hbf (Level.isEquivListPure_sound hlv)
+                (defEqList_of_reverse (ih.defEqList d _ _ hdl)))
+            | false => try dsimp only at h; exact hBoth h
+  | unfoldBoth infoA infoB =>
+    rw [hcld] at h hspec; dsimp only at h hspec
+    have hda := unfoldInfoIdx_unfold_eq hag hspec.1
+    have hdb := unfoldInfoIdx_unfold_eq hag hspec.2
+    cases hwa : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a) with
+    | error _ => simp only [hwa] at h; exact nomatch h
+    | ok a₃ =>
+      simp only [hwa] at h
+      cases hwb : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b) with
+      | error _ => simp only [hwb] at h; exact nomatch h
+      | ok b₃ =>
+        simp only [hwb] at h
+        exact .redBoth (.projArg (.trans (.delta hda) (ih.whnfCore d true _ a₃ hwa)))
+          (.projArg (.trans (.delta hdb) (ih.whnfCore d true _ b₃ hwb)))
+          (ih.lazyDeltaProj d sn i a₃ b₃ h)
+  | neither =>
+    rw [hcld] at h; dsimp only at h
+    cases hrx : reduceProjCoreFastP prim fuel final limit d sn i a with
+    | error _ => simp only [hrx] at h; exact nomatch h
+    | ok optX =>
+      simp only [hrx] at h
+      cases optX with
+      | none => exact .proj (ih.defeq d true a b h)
+      | some x =>
+        cases hry : reduceProjCoreFastP prim fuel final limit d sn i b with
+        | error _ => simp only [hry] at h; exact nomatch h
+        | ok optY =>
+          simp only [hry] at h
+          cases optY with
+          | none => exact .proj (ih.defeq d true a b h)
+          | some y =>
+            exact .redBoth (ih.reduceProjCore d sn i a x hrx) (ih.reduceProjCore d sn i b y hry)
+              (ih.defeq d true x y h)
+
 private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClosed env)
     (ih : CoreFastSound prim final limit env fuel) :
-    ∀ d e out, whnfCoreFastP prim (fuel + 1) final limit d e = .ok out → Red env d e out := by
-  intro d e out h
+    ∀ d cheap e out, whnfCoreFastP prim (fuel + 1) final limit d cheap e = .ok out → Red env d e out := by
+  intro d cheap e out h
   unfold whnfCoreFastP at h
   simp only [natBeq_eq_beq, hasFvarFO_eq, strLitToConstructorFO_eq, keyEqFO_eq,
     exprInstLevelParamsFO_eq, collectAppSpineRev_fn, collectAppSpineRev_argsRev,
     listRevFast_eq, List.reverse_reverse, List.length_reverse] at h
   have hrebStep {e₀ : Expr md} {kCont : SilentM md (Expr md)}
       (hk : (if Nat.blt (clampDepthFO d e₀) d then
-        match whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
+        match whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) cheap e₀ with
         | .ok r => if fvarBoundDeepLeFO (clampDepthFO d e₀) r then .ok r else .error ()
         | .error _ => .error ()
       else kCont) = .ok out)
@@ -5017,7 +5358,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
     by_cases hreb : Nat.blt (clampDepthFO d e₀) d = true
     · rw [if_pos hreb] at hk
       obtain ⟨hlt, heD⟩ := clampDepthFO_lt hreb
-      cases h0 : whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) e₀ with
+      cases h0 : whnfCoreFastP prim fuel final limit (clampDepthFO d e₀) cheap e₀ with
       | error _ => simp only [h0] at hk; exact nomatch hk
       | ok r0 =>
         simp only [h0] at hk
@@ -5025,7 +5366,7 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
         · rw [if_pos hrz] at hk
           obtain rfl := SilentM.ok.inj hk
           exact red_lift_open hSC (Nat.le_of_lt hlt) heD
-            (fvarsLtDeep_of_fvarBoundDeepLeFO hrz) (ih.whnfCore _ e₀ r0 h0)
+            (fvarsLtDeep_of_fvarBoundDeepLeFO hrz) (ih.whnfCore _ cheap e₀ r0 h0)
         · rw [if_neg hrz] at hk; exact nomatch hk
     · rw [if_neg hreb] at hk
       exact hfall hk
@@ -5057,14 +5398,14 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
           rw [hact] at h hbp; dsimp only at h hbp
           rw [hmk] at hbp
           by_cases hnw : exprNeedsWhnfCoreFO e' = true
-          · rw [if_pos hnw] at h; exact .trans hbp (ih.whnfCore d e' out h)
+          · rw [if_pos hnw] at h; exact .trans hbp (ih.whnfCore d cheap e' out h)
           · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact hbp
         | cert lamFn subsRev rest =>
           rw [hact] at h hbp; dsimp only at h hbp
           rw [hmk] at hbp
-          exact .trans hbp.2 (ih.whnfBetaSpine d lamFn subsRev rest out hbp.1 h)
+          exact .trans hbp.2 (ih.whnfBetaSpine d cheap lamFn subsRev rest out hbp.1 h)
       · rw [if_neg hbb] at h
-        have hred := ih.whnfBetaSpine d (.lam ty body mb) [] (Expr.app f a).getAppArgs out rfl h
+        have hred := ih.whnfBetaSpine d cheap (.lam ty body mb) [] (Expr.app f a).getAppArgs out rfl h
         rw [Expr.instantiateList_nil, hmk] at hred
         exact hred
     | const n us =>
@@ -5096,22 +5437,22 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
                 rw [← eq_of_beq hlen, List.take_length]
               rw [htake, hmk] at hred0
               by_cases hnw : exprNeedsWhnfCoreFO r = true
-              · rw [if_pos hnw] at h; exact .trans hred0 (ih.whnfCore d r out h)
+              · rw [if_pos hnw] at h; exact .trans hred0 (ih.whnfCore d cheap r out h)
               · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact hred0
             · rw [if_neg hlen] at h
               have hred1 := red_mkAppN_fn hred0 ((Expr.app f a).getAppArgs.drop (hd.majorIdx + 1))
               rw [← mkAppN_append_eq, List.take_append_drop, hmk] at hred1
-              exact .trans hred1 (ih.whnfCore d _ out h)
+              exact .trans hred1 (ih.whnfCore d cheap _ out h)
     | proj sn i pe =>
       simp only [hfn] at h
       have hmk : Expr.mkAppN (.proj sn i pe) (Expr.app f a).getAppArgs = .app f a := by
         rw [← hfn]; exact Expr.mkAppN_getApp' (.app f a)
-      cases hwc : whnfCoreFastP prim fuel final limit d (.proj sn i pe) with
+      cases hwc : whnfCoreFastP prim fuel final limit d cheap (.proj sn i pe) with
       | error _ => simp only [hwc] at h; exact nomatch h
       | ok fn' =>
         simp only [hwc] at h
         have hredFn : Red env d (.app f a) (Expr.mkAppN fn' (Expr.app f a).getAppArgs) := by
-          have hr := red_mkAppN_fn (ih.whnfCore d _ fn' hwc) (Expr.app f a).getAppArgs
+          have hr := red_mkAppN_fn (ih.whnfCore d cheap _ fn' hwc) (Expr.app f a).getAppArgs
           rwa [hmk] at hr
         cases hcl : classifyProjHeadFO fn' (Expr.app f a).getAppArgs.reverse with
         | beta lamFn bArgs =>
@@ -5132,13 +5473,13 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
             | cont e' =>
               rw [hact] at h hbp; dsimp only at h hbp
               by_cases hnw : exprNeedsWhnfCoreFO e' = true
-              · rw [if_pos hnw] at h; exact .trans hredFn (.trans hbp (ih.whnfCore d e' out h))
+              · rw [if_pos hnw] at h; exact .trans hredFn (.trans hbp (ih.whnfCore d cheap e' out h))
               · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact .trans hredFn hbp
             | cert lamFn' subsRev rest =>
               rw [hact] at h hbp; dsimp only at h hbp
-              exact .trans hredFn (.trans hbp.2 (ih.whnfBetaSpine d lamFn' subsRev rest out hbp.1 h))
+              exact .trans hredFn (.trans hbp.2 (ih.whnfBetaSpine d cheap lamFn' subsRev rest out hbp.1 h))
           · rw [if_neg hbb] at h
-            have hred2 := ih.whnfBetaSpine d lamFn [] (Expr.app f a).getAppArgs out rfl h
+            have hred2 := ih.whnfBetaSpine d cheap lamFn [] (Expr.app f a).getAppArgs out rfl h
             rw [Expr.instantiateList_nil] at hred2
             exact .trans hredFn hred2
         | constSpine n us cArgsRev =>
@@ -5171,12 +5512,12 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
                     rw [← hlr, List.take_length]
                   rw [htake, hcs] at hred0
                   by_cases hnw : exprNeedsWhnfCoreFO r = true
-                  · rw [if_pos hnw] at h; exact .trans hredFn (.trans hred0 (ih.whnfCore d r out h))
+                  · rw [if_pos hnw] at h; exact .trans hredFn (.trans hred0 (ih.whnfCore d cheap r out h))
                   · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact .trans hredFn hred0
                 · rw [if_neg hlen] at h
                   have hredI := red_mkAppN_fn hred0 (cArgsRev.reverse.drop (hd.majorIdx + 1))
                   rw [← mkAppN_append_eq, List.take_append_drop, hcs] at hredI
-                  exact .trans hredFn (.trans hredI (ih.whnfCore d _ out h))
+                  exact .trans hredFn (.trans hredI (ih.whnfCore d cheap _ out h))
         | stuck =>
           simp only [hcl] at h; obtain rfl := SilentM.ok.inj h; exact hredFn
     | fvar _ _ | sort _ | forallE _ _ _ | lit _ | app _ _ =>
@@ -5186,137 +5527,34 @@ private theorem step_whnfCore (hag : EnvAgree final limit env) (hSC : StoreClose
   | proj sn i pe =>
     dsimp only at h
     refine hrebStep (e₀ := .proj sn i pe) h fun h => ?_
-    cases hpe : whnfFastP prim fuel final limit d pe with
-    | error _ => simp only [hpe] at h; exact nomatch h
-    | ok e₀ =>
-      simp only [hpe] at h
-      have hAfterLit : ∀ (e' : Expr md), Red env d pe e' →
-          (match indexedFindProj? final limit sn i with
-           | none => .ok (.proj sn i e₀)
-           | some entry =>
-             match exprAsConst? e'.getAppFn with
-             | none => .ok (.proj sn i e₀)
-             | some hd =>
-               if hd.name == entry.ctor && decide (i < entry.numFields) &&
-                   e'.getAppArgs.length == entry.numParams + entry.numFields &&
-                   hd.levels.length == entry.levelParams.length &&
-                   entry.fireOkPure hd.levels then
-                 match indexedFind? final limit hd.name with
-                 | none => .ok (.proj sn i e₀)
-                 | some ci =>
-                   match ciAsCtorInfo? ci with
-                   | none => .ok (.proj sn i e₀)
-                   | some cp =>
-                     let ctorArity := entry.numParams + entry.numFields
-                     let okicStep : SilentM md Bool :=
-                       if slotsNeverFO cp.cv.type ctorArity then .ok true
-                       else
-                         let ctorTyInst := cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels
-                         if slotsNeverFO ctorTyInst ctorArity then .ok true
-                         else iotaCertsSpineFastP prim fuel final limit d true ctorTyInst [] e'.getAppArgs
-                     match okicStep with
-                     | .error _ => .error ()
-                     | .ok okic =>
-                       match okic with
-                       | true =>
-                         let projOut := e'.getAppArgs.reverse.getD (entry.numFields - 1 - i) (.bvar 0)
-                         if exprNeedsWhnfCoreFO projOut then
-                           whnfCoreFastP prim fuel final limit d projOut
-                         else .ok projOut
-                       | false => .ok (.proj sn i e₀)
-               else .ok (.proj sn i e₀) : SilentM md (Expr md)) = .ok out →
-          Red env d (.proj sn i pe) out := by
-        intro e' hredPe h
-        rw [hag.findProj?_eq] at h
-        cases hfp : env.findProj? sn i with
-        | none => simp only [hfp] at h; obtain rfl := SilentM.ok.inj h; exact .projArg (ih.whnf d pe e₀ hpe)
-        | some entry =>
-          simp only [hfp] at h
-          cases hhd : exprAsConst? e'.getAppFn with
-          | none => simp only [hhd] at h; obtain rfl := SilentM.ok.inj h; exact .projArg (ih.whnf d pe e₀ hpe)
-          | some hd =>
-            simp only [hhd] at h
-            have hfn := exprAsConst?_eq_some hhd
-            by_cases hcond : (hd.name == entry.ctor && decide (i < entry.numFields) &&
-                e'.getAppArgs.length == entry.numParams + entry.numFields &&
-                hd.levels.length == entry.levelParams.length &&
-                entry.fireOkPure hd.levels) = true
-            · rw [if_pos hcond] at h
-              simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
-              obtain ⟨⟨⟨⟨hname, hi⟩, hlen⟩, husl⟩, hfire⟩ := hcond
-              rw [hname] at hfn h
-              rw [hag entry.ctor] at h
-              cases hfc : env.find? entry.ctor with
-              | none => simp only [hfc] at h; obtain rfl := SilentM.ok.inj h; exact .projArg (ih.whnf d pe e₀ hpe)
-              | some ci =>
-                simp only [hfc] at h
-                cases hcp : ciAsCtorInfo? ci with
-                | none => simp only [hcp] at h; obtain rfl := SilentM.ok.inj h; exact .projArg (ih.whnf d pe e₀ hpe)
-                | some cp =>
-                  simp only [hcp] at h
-                  have hci := ciAsCtorInfo?_eq_some hcp; subst hci
-                  cases hic : (if slotsNeverFO cp.cv.type (entry.numParams + entry.numFields) then .ok true
-                      else if slotsNeverFO (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
-                          (entry.numParams + entry.numFields) then .ok true
-                      else iotaCertsSpineFastP prim fuel final limit d true
-                          (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels) []
-                          e'.getAppArgs : SilentM md Bool) with
-                  | error _ => simp only [hic] at h; exact nomatch h
-                  | ok okic =>
-                    simp only [hic] at h
-                    cases okic with
-                    | false => obtain rfl := SilentM.ok.inj h; exact .projArg (ih.whnf d pe e₀ hpe)
-                    | true =>
-                      dsimp only at h
-                      have hcerts : Certs env d true
-                          (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
-                          e'.getAppArgs := by
-                        by_cases hs1 : slotsNeverFO cp.cv.type (entry.numParams + entry.numFields) = true
-                        · exact slotsNeverFO_certs _ _ (by rw [hlen]; exact slotsNeverFO_instLevelParams _ _ _ _ hs1)
-                        · rw [if_neg hs1] at hic
-                          by_cases hs2 : slotsNeverFO
-                              (cp.cv.type.instantiateLevelParams cp.cv.levelParams hd.levels)
-                              (entry.numParams + entry.numFields) = true
-                          · exact slotsNeverFO_certs _ _ (by rw [hlen]; exact hs2)
-                          · rw [if_neg hs2] at hic
-                            have hc := ih.iotaCertsSpine d true _ [] e'.getAppArgs rfl hic
-                            rwa [Expr.instantiateList_nil] at hc
-                      have hbase := Red.trans (.projArg hredPe)
-                        (.proj hfp hfn hi hlen husl (fireOkPure_sem hfire) hfc hcerts)
-                      rw [getD_reverse_proj hlen hi] at h
-                      by_cases hnw : exprNeedsWhnfCoreFO (e'.getAppArgs.getD (entry.numParams + i) (.bvar 0)) = true
-                      · rw [if_pos hnw] at h; exact .trans hbase (ih.whnfCore d _ out h)
-                      · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact hbase
-            · rw [if_neg hcond] at h; obtain rfl := SilentM.ok.inj h; exact .projArg (ih.whnf d pe e₀ hpe)
-      cases hsl : exprAsStrLit? e₀ with
-      | none => simp only [hsl] at h; exact hAfterLit e₀ (ih.whnf d pe e₀ hpe) h
-      | some s =>
-        simp only [hsl] at h
-        have he0 := exprAsStrLit?_eq_some hsl
-        unfold strLitWhnfStepIdx at h
-        by_cases hs : strLitSupportedIdx final limit = true
-        · rw [if_pos hs] at h
-          simp only [strLitToConstructorFO_eq] at h
-          cases hud : unfoldDefinitionIdx final limit (strLitToConstructor s) with
-          | none =>
-            simp only [hud] at h
-            rw [strLitSupportedIdx_eq hag] at hs
-            exact hAfterLit (strLitToConstructor s)
-              (.trans (ih.whnf d pe e₀ hpe) (he0 ▸ .strLit hs)) h
-          | some eStr' =>
-            simp only [hud] at h
-            cases hws : whnfFastP prim fuel final limit d eStr' with
-            | error _ => simp only [hws] at h; exact nomatch h
-            | ok e' =>
-              simp only [hws] at h
-              rw [strLitSupportedIdx_eq hag] at hs
-              rw [unfoldDefinitionIdx_eq hag] at hud
-              exact hAfterLit e'
-                (.trans (ih.whnf d pe e₀ hpe)
-                  (he0 ▸ .strLitWhnf hs (.trans (.delta hud) (ih.whnf d eStr' e' hws)))) h
-        · rw [if_neg hs] at h
-          dsimp only at h
-          exact hAfterLit (.lit (.strVal s)) (by rw [← he0]; exact ih.whnf d pe e₀ hpe) h
+    cases hsc : (if cheap then
+        if exprNeedsWhnfCoreFO pe then whnfCoreFastP prim fuel final limit d true pe else .ok pe
+      else whnfFastP prim fuel final limit d pe) with
+    | error _ => simp only [hsc] at h; exact nomatch h
+    | ok c =>
+      simp only [hsc] at h
+      have hredC : Red env d pe c := by
+        cases cheap with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hsc
+          exact ih.whnf d pe c hsc
+        | true =>
+          simp only [↓reduceIte] at hsc
+          by_cases hnw : exprNeedsWhnfCoreFO pe = true
+          · rw [if_pos hnw] at hsc; exact ih.whnfCore d true pe c hsc
+          · rw [if_neg hnw] at hsc; obtain rfl := SilentM.ok.inj hsc; exact .refl
+      cases hrc : reduceProjCoreFastP prim fuel final limit d sn i c with
+      | error _ => simp only [hrc] at h; exact nomatch h
+      | ok opt =>
+        simp only [hrc] at h
+        cases opt with
+        | none => obtain rfl := SilentM.ok.inj h; exact .refl
+        | some projOut =>
+          try dsimp only at h
+          have hbase := Red.trans (.projArg hredC) (ih.reduceProjCore d sn i c projOut hrc)
+          by_cases hnw : exprNeedsWhnfCoreFO projOut = true
+          · rw [if_pos hnw] at h; exact .trans hbase (ih.whnfCore d cheap projOut out h)
+          · rw [if_neg hnw] at h; obtain rfl := SilentM.ok.inj h; exact hbase
 
 private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed env)
     (ih : CoreFastSound prim final limit env fuel) :
@@ -5368,7 +5606,7 @@ private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed en
             (fvarsLtDeep_of_fvarBoundDeepLeFO hrz) (ih.whnf _ e r0 h0)
         · rw [if_neg hrz] at h; exact nomatch h
     · rw [if_neg hreb] at h
-      cases hwc : whnfCoreFastP prim fuel final limit d e with
+      cases hwc : whnfCoreFastP prim fuel final limit d false e with
       | error _ => simp only [hwc] at h; exact nomatch h
       | ok e₁ =>
         simp only [hwc] at h
@@ -5389,17 +5627,17 @@ private theorem step_whnf (hag : EnvAgree final limit env) (hSC : StoreClosed en
             by_cases hlit : exprIsLitFO e₂ = true
             · rw [if_pos hlit] at h
               obtain rfl := SilentM.ok.inj h
-              exact .trans (ih.whnfCore d e e₁ hwc) hred12
+              exact .trans (ih.whnfCore d false e e₁ hwc) hred12
             · rw [if_neg hlit] at h
-              exact .trans (ih.whnfCore d e e₁ hwc)
+              exact .trans (ih.whnfCore d false e e₁ hwc)
                 (.trans hred12 (ih.whnf d e₂ out h))
           | none =>
             rw [unfoldDefinitionIdx_eq hag] at h
             cases hud : unfoldDefinition env e₁ with
-            | none => simp only [hud] at h; obtain rfl := SilentM.ok.inj h; exact ih.whnfCore d e e₁ hwc
+            | none => simp only [hud] at h; obtain rfl := SilentM.ok.inj h; exact ih.whnfCore d false e e₁ hwc
             | some e₂ =>
               simp only [hud] at h
-              exact .trans (ih.whnfCore d e e₁ hwc)
+              exact .trans (ih.whnfCore d false e e₁ hwc)
                 (.trans (.delta hud) (ih.whnf d e₂ out h))
 
 private theorem step_inferIO (hag : EnvAgree final limit env) (hSC : StoreClosed env)
@@ -5825,11 +6063,11 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
           · rw [if_pos hlit] at h
             exact .redL hredD (ih.defeqCore d true a₂ b' h)
           · rw [if_neg hlit] at h
-            cases hwa : whnfCoreFastP prim fuel final limit d a₂ with
+            cases hwa : whnfCoreFastP prim fuel final limit d true a₂ with
             | error _ => simp only [hwa] at h; exact nomatch h
             | ok a₂' =>
               simp only [hwa] at h
-              exact .redL (.trans hredD (ih.whnfCore d a₂ a₂' hwa))
+              exact .redL (.trans hredD (ih.whnfCore d true a₂ a₂' hwa))
                 (ih.defeqCore d true a₂' b' h)
         | none =>
           try dsimp only at h
@@ -5853,151 +6091,298 @@ private theorem step_defeqCore (hag : EnvAgree final limit env) (hSC : StoreClos
               · rw [if_pos hlit] at h
                 exact .redR hredD (ih.defeqCore d true a' b₂ h)
               · rw [if_neg hlit] at h
-                cases hwb : whnfCoreFastP prim fuel final limit d b₂ with
+                cases hwb : whnfCoreFastP prim fuel final limit d true b₂ with
                 | error _ => simp only [hwb] at h; exact nomatch h
                 | ok b₂' =>
                   simp only [hwb] at h
-                  exact .redR (.trans hredD (ih.whnfCore d b₂ b₂' hwb))
+                  exact .redR (.trans hredD (ih.whnfCore d true b₂ b₂' hwb))
                     (ih.defeqCore d true a' b₂' h)
             | none =>
               try dsimp only at h
               have hAfterOff :
-                  (match unfoldInfoIdx final limit a' with
-                   | some infoA =>
-                     match unfoldInfoIdx final limit b' with
-                     | some infoB =>
-                       if ReducibilityHint.lt infoB.hint infoA.hint then
-                         match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
-                         | .error _ => .error ()
-                         | .ok a₂' => defeqCoreFastP prim fuel final limit d false a₂' b'
-                       else if ReducibilityHint.lt infoA.hint infoB.hint then
-                         match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
-                         | .error _ => .error ()
-                         | .ok b₂' => defeqCoreFastP prim fuel final limit d false a' b₂'
-                       else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
-                         let sameHeadStep : SilentM md Bool :=
-                           match sameHeadMatchFO a' b' with
-                           | .constEq us us' as bs =>
-                             match Level.isEquivListPure fuel us us' with
-                             | some blv =>
-                               match blv with
-                               | true => defEqListFastP prim fuel final limit d as bs
-                               | false => .ok false
-                             | none => .ok false
-                           | .fvarEq _ _ => .ok false
-                           | .none => .ok false
-                         match sameHeadStep with
-                         | .error _ => .error ()
-                         | .ok bsh =>
-                           match bsh with
-                           | true => .ok true
-                           | false =>
-                             defeqFastP prim fuel final limit d false
-                               (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                       else
+                  (match classifyLazyDeltaFO (unfoldInfoIdx final limit a')
+                      (unfoldInfoIdx final limit b') with
+                   | .unfoldLeft infoA =>
+                     match whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a') with
+                     | .error _ => .error ()
+                     | .ok a₂' => defeqCoreFastP prim fuel final limit d false a₂' b'
+                   | .unfoldRight infoB =>
+                     match whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b') with
+                     | .error _ => .error ()
+                     | .ok b₂' => defeqCoreFastP prim fuel final limit d false a' b₂'
+                   | .sameRegular infoA infoB =>
+                     let sameHeadStep : SilentM md Bool :=
+                       match sameHeadMatchFO a' b' with
+                       | .constEq us us' as bs =>
+                         match Level.isEquivListPure fuel us us' with
+                         | some blv =>
+                           match blv with
+                           | true => defEqListFastP prim fuel final limit d as bs
+                           | false => .ok false
+                         | none => .ok false
+                       | .fvarEq _ _ => .ok false
+                       | .none => .ok false
+                     match sameHeadStep with
+                     | .error _ => .error ()
+                     | .ok bsh =>
+                       match bsh with
+                       | true => .ok true
+                       | false =>
                          defeqFastP prim fuel final limit d false
                            (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                     | none =>
-                       match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
-                       | .error _ => .error ()
-                       | .ok a₂' => defeqCoreFastP prim fuel final limit d false a₂' b'
-                   | none =>
-                     match unfoldInfoIdx final limit b' with
-                     | some infoB =>
-                       match whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
-                       | .error _ => .error ()
-                       | .ok b₂' => defeqCoreFastP prim fuel final limit d false a' b₂'
-                     | none =>
-                       defeqStuckFastP prim fuel final limit d a' b' : SilentM md Bool) = .ok true →
+                   | .unfoldBoth infoA infoB =>
+                     defeqFastP prim fuel final limit d false
+                       (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                   | .onlyLeft infoA =>
+                     let projStep : SilentM md (Option (Expr md)) :=
+                       if headIsProjFO b' then
+                         tryUnfoldProjAppFastP prim fuel final limit d b'
+                       else .ok none
+                     match projStep with
+                     | .error _ => .error ()
+                     | .ok optB =>
+                       match optB with
+                       | some b₂ => defeqCoreFastP prim fuel final limit d false a' b₂
+                       | none =>
+                         match whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a') with
+                         | .error _ => .error ()
+                         | .ok a₂' => defeqCoreFastP prim fuel final limit d false a₂' b'
+                   | .onlyRight infoB =>
+                     let projStep : SilentM md (Option (Expr md)) :=
+                       if headIsProjFO a' then
+                         tryUnfoldProjAppFastP prim fuel final limit d a'
+                       else .ok none
+                     match projStep with
+                     | .error _ => .error ()
+                     | .ok optA =>
+                       match optA with
+                       | some a₂ => defeqCoreFastP prim fuel final limit d false a₂ b'
+                       | none =>
+                         match whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b') with
+                         | .error _ => .error ()
+                         | .ok b₂' => defeqCoreFastP prim fuel final limit d false a' b₂'
+                   | .neither =>
+                     let projPairStep : SilentM md Bool :=
+                       match exprAsProj? a' with
+                       | some pa =>
+                         match exprAsProj? b' with
+                         | some pb =>
+                           if keyEqFO pa.structName pb.structName && (pa.idx == pb.idx) then
+                             lazyDeltaProjFastP prim fuel final limit d pa.structName pa.idx
+                               pa.sub pb.sub
+                           else .ok false
+                         | none => .ok false
+                       | none => .ok false
+                     match projPairStep with
+                     | .error _ => .error ()
+                     | .ok bpp =>
+                       match bpp with
+                       | true => .ok true
+                       | false =>
+                         if !headIsProjFO a' && !headIsProjFO b' then
+                           defeqStuckFastP prim fuel final limit d a' b'
+                         else
+                           let fullA : SilentM md (Expr md) :=
+                             if headIsProjFO a' then
+                               whnfCoreFastP prim fuel final limit d false a'
+                             else .ok a'
+                           match fullA with
+                           | .error _ => .error ()
+                           | .ok a₂ =>
+                             let fullB : SilentM md (Expr md) :=
+                               if headIsProjFO b' then
+                                 whnfCoreFastP prim fuel final limit d false b'
+                               else .ok b'
+                             match fullB with
+                             | .error _ => .error ()
+                             | .ok b₂ =>
+                               if (a₂ == a') && (b₂ == b') then
+                                 defeqStuckFastP prim fuel final limit d a' b'
+                               else
+                                 defeqFastP prim fuel final limit d true a₂ b₂ : SilentM md Bool) = .ok true →
                   DefEq env d a' b' := by
                 intro h
-                cases hua : unfoldInfoIdx final limit a' with
-                | some infoA =>
-                  simp only [hua] at h
-                  have hda := unfoldInfoIdx_unfold_eq hag hua
-                  cases hub : unfoldInfoIdx final limit b' with
-                  | some infoB =>
-                    simp only [hub] at h
-                    have hdb := unfoldInfoIdx_unfold_eq hag hub
-                    by_cases hlt1 : ReducibilityHint.lt infoB.hint infoA.hint = true
-                    · rw [if_pos hlt1] at h
-                      cases hwa : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
-                      | error _ => simp only [hwa] at h; exact nomatch h
-                      | ok a₂' =>
-                        simp only [hwa] at h
-                        exact .redL (.trans (.delta hda) (ih.whnfCore d _ a₂' hwa))
-                          (ih.defeqCore d false a₂' b' h)
-                    rw [if_neg hlt1] at h
-                    by_cases hlt2 : ReducibilityHint.lt infoA.hint infoB.hint = true
-                    · rw [if_pos hlt2] at h
-                      cases hwb : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
-                      | error _ => simp only [hwb] at h; exact nomatch h
-                      | ok b₂' =>
-                        simp only [hwb] at h
-                        exact .redR (.trans (.delta hdb) (ih.whnfCore d _ b₂' hwb))
-                          (ih.defeqCore d false a' b₂' h)
-                    rw [if_neg hlt2] at h
-                    by_cases hsr : reducibilityHintSameRegularFO infoA.hint infoB.hint = true
-                    · rw [if_pos hsr] at h
-                      try dsimp only at h
-                      cases hsm : sameHeadMatchFO a' b' with
-                      | none =>
-                        simp only [hsm] at h
+                have hspec := classifyLazyDeltaFO_spec (unfoldInfoIdx final limit a')
+                  (unfoldInfoIdx final limit b')
+                cases hcld : classifyLazyDeltaFO (unfoldInfoIdx final limit a')
+                    (unfoldInfoIdx final limit b') with
+                | unfoldLeft infoA =>
+                  rw [hcld] at h hspec; dsimp only at h hspec
+                  have hda := unfoldInfoIdx_unfold_eq hag hspec
+                  cases hwa : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a') with
+                  | error _ => simp only [hwa] at h; exact nomatch h
+                  | ok a₂' =>
+                    simp only [hwa] at h
+                    exact .redL (.trans (.delta hda) (ih.whnfCore d true _ a₂' hwa))
+                      (ih.defeqCore d false a₂' b' h)
+                | unfoldRight infoB =>
+                  rw [hcld] at h hspec; dsimp only at h hspec
+                  have hdb := unfoldInfoIdx_unfold_eq hag hspec
+                  cases hwb : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b') with
+                  | error _ => simp only [hwb] at h; exact nomatch h
+                  | ok b₂' =>
+                    simp only [hwb] at h
+                    exact .redR (.trans (.delta hdb) (ih.whnfCore d true _ b₂' hwb))
+                      (ih.defeqCore d false a' b₂' h)
+                | sameRegular infoA infoB =>
+                  rw [hcld] at h hspec; dsimp only at h hspec
+                  have hda := unfoldInfoIdx_unfold_eq hag hspec.1
+                  have hdb := unfoldInfoIdx_unfold_eq hag hspec.2
+                  cases hsm : sameHeadMatchFO a' b' with
+                  | none =>
+                    simp only [hsm] at h
+                    exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                  | fvarEq _ _ =>
+                    simp only [hsm] at h
+                    exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                  | constEq us us' as bs =>
+                    simp only [hsm] at h
+                    obtain ⟨n, haf, hbf, rfl, rfl⟩ := sameHeadMatchFO_const hsm
+                    cases hlv : Level.isEquivListPure fuel us us' with
+                    | none =>
+                      simp only [hlv] at h
+                      exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                    | some blv =>
+                      simp only [hlv] at h
+                      cases blv with
+                      | false =>
+                        try dsimp only at h
                         exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
-                      | fvarEq _ _ =>
-                        simp only [hsm] at h
-                        exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
-                      | constEq us us' as bs =>
-                        simp only [hsm] at h
-                        obtain ⟨n, haf, hbf, rfl, rfl⟩ := sameHeadMatchFO_const hsm
-                        cases hlv : Level.isEquivListPure fuel us us' with
-                        | none =>
-                          simp only [hlv] at h
-                          exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
-                        | some blv =>
-                          simp only [hlv] at h
-                          cases blv with
+                      | true =>
+                        try dsimp only at h
+                        cases hdl : defEqListFastP prim fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
+                        | error _ => simp only [hdl] at h; exact nomatch h
+                        | ok bsh =>
+                          simp only [hdl] at h
+                          cases bsh with
+                          | true =>
+                            exact .constSpine haf hbf (Level.isEquivListPure_sound hlv)
+                              (defEqList_of_reverse (ih.defEqList d _ _ hdl))
                           | false =>
                             try dsimp only at h
                             exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                | unfoldBoth infoA infoB =>
+                  rw [hcld] at h hspec; dsimp only at h hspec
+                  have hda := unfoldInfoIdx_unfold_eq hag hspec.1
+                  have hdb := unfoldInfoIdx_unfold_eq hag hspec.2
+                  exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
+                | onlyLeft infoA =>
+                  rw [hcld] at h hspec; dsimp only at h hspec
+                  have hda := unfoldInfoIdx_unfold_eq hag hspec
+                  cases hps : (if headIsProjFO b' then
+                      tryUnfoldProjAppFastP prim fuel final limit d b' else .ok none) with
+                  | error _ => simp only [hps] at h; exact nomatch h
+                  | ok optB =>
+                    simp only [hps] at h
+                    cases optB with
+                    | some b₂ =>
+                      have hredB : Red env d b' b₂ := by
+                        by_cases hp : headIsProjFO b' = true
+                        · rw [if_pos hp] at hps; exact ih.tryUnfoldProjApp d b' b₂ hps
+                        · rw [if_neg hp] at hps; exact nomatch hps
+                      exact .redR hredB (ih.defeqCore d false a' b₂ h)
+                    | none =>
+                      cases hwa : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoA a') with
+                      | error _ => simp only [hwa] at h; exact nomatch h
+                      | ok a₂' =>
+                        simp only [hwa] at h
+                        exact .redL (.trans (.delta hda) (ih.whnfCore d true _ a₂' hwa))
+                          (ih.defeqCore d false a₂' b' h)
+                | onlyRight infoB =>
+                  rw [hcld] at h hspec; dsimp only at h hspec
+                  have hdb := unfoldInfoIdx_unfold_eq hag hspec
+                  cases hps : (if headIsProjFO a' then
+                      tryUnfoldProjAppFastP prim fuel final limit d a' else .ok none) with
+                  | error _ => simp only [hps] at h; exact nomatch h
+                  | ok optA =>
+                    simp only [hps] at h
+                    cases optA with
+                    | some a₂ =>
+                      have hredA : Red env d a' a₂ := by
+                        by_cases hp : headIsProjFO a' = true
+                        · rw [if_pos hp] at hps; exact ih.tryUnfoldProjApp d a' a₂ hps
+                        · rw [if_neg hp] at hps; exact nomatch hps
+                      exact .redL hredA (ih.defeqCore d false a₂ b' h)
+                    | none =>
+                      cases hwb : whnfCoreFastP prim fuel final limit d true (applyUnfoldInfo infoB b') with
+                      | error _ => simp only [hwb] at h; exact nomatch h
+                      | ok b₂' =>
+                        simp only [hwb] at h
+                        exact .redR (.trans (.delta hdb) (ih.whnfCore d true _ b₂' hwb))
+                          (ih.defeqCore d false a' b₂' h)
+                | neither =>
+                  rw [hcld] at h; dsimp only at h
+                  have hAfterProjPair :
+                      (if !headIsProjFO a' && !headIsProjFO b' then
+                         defeqStuckFastP prim fuel final limit d a' b'
+                       else
+                         let fullA : SilentM md (Expr md) :=
+                           if headIsProjFO a' then whnfCoreFastP prim fuel final limit d false a'
+                           else .ok a'
+                         match fullA with
+                         | .error _ => .error ()
+                         | .ok a₂ =>
+                           let fullB : SilentM md (Expr md) :=
+                             if headIsProjFO b' then whnfCoreFastP prim fuel final limit d false b'
+                             else .ok b'
+                           match fullB with
+                           | .error _ => .error ()
+                           | .ok b₂ =>
+                             if (a₂ == a') && (b₂ == b') then
+                               defeqStuckFastP prim fuel final limit d a' b'
+                             else
+                               defeqFastP prim fuel final limit d true a₂ b₂ : SilentM md Bool) = .ok true →
+                      DefEq env d a' b' := by
+                    intro h2
+                    by_cases hnp : (!headIsProjFO a' && !headIsProjFO b') = true
+                    · rw [if_pos hnp] at h2; exact ih.defeqStuck d a' b' h2
+                    · rw [if_neg hnp] at h2; dsimp only at h2
+                      cases hfa : (if headIsProjFO a' then
+                          whnfCoreFastP prim fuel final limit d false a' else .ok a') with
+                      | error _ => simp only [hfa] at h2; exact nomatch h2
+                      | ok a₂ =>
+                        simp only [hfa] at h2
+                        have hredA : Red env d a' a₂ := by
+                          by_cases hpa : headIsProjFO a' = true
+                          · rw [if_pos hpa] at hfa; exact ih.whnfCore d false a' a₂ hfa
+                          · rw [if_neg hpa] at hfa; obtain rfl := SilentM.ok.inj hfa; exact .refl
+                        cases hfb : (if headIsProjFO b' then
+                            whnfCoreFastP prim fuel final limit d false b' else .ok b') with
+                        | error _ => simp only [hfb] at h2; exact nomatch h2
+                        | ok b₂ =>
+                          simp only [hfb] at h2
+                          have hredB : Red env d b' b₂ := by
+                            by_cases hpb : headIsProjFO b' = true
+                            · rw [if_pos hpb] at hfb; exact ih.whnfCore d false b' b₂ hfb
+                            · rw [if_neg hpb] at hfb; obtain rfl := SilentM.ok.inj hfb; exact .refl
+                          by_cases hsame : ((a₂ == a') && (b₂ == b')) = true
+                          · rw [if_pos hsame] at h2; exact ih.defeqStuck d a' b' h2
+                          · rw [if_neg hsame] at h2
+                            exact .redBoth hredA hredB (ih.defeq d true a₂ b₂ h2)
+                  cases hpa : exprAsProj? a' with
+                  | none => simp only [hpa] at h; exact hAfterProjPair h
+                  | some pa =>
+                    simp only [hpa] at h
+                    cases hpb : exprAsProj? b' with
+                    | none => simp only [hpb] at h; exact hAfterProjPair h
+                    | some pb =>
+                      simp only [hpb] at h
+                      by_cases hsi : (keyEqFO pa.structName pb.structName && (pa.idx == pb.idx)) = true
+                      · rw [if_pos hsi] at h
+                        cases hldp : lazyDeltaProjFastP prim fuel final limit d pa.structName pa.idx
+                            pa.sub pb.sub with
+                        | error _ => simp only [hldp] at h; exact nomatch h
+                        | ok bpp =>
+                          simp only [hldp] at h
+                          cases bpp with
                           | true =>
-                            try dsimp only at h
-                            cases hdl : defEqListFastP prim fuel final limit d a'.getAppArgs.reverse b'.getAppArgs.reverse with
-                            | error _ => simp only [hdl] at h; exact nomatch h
-                            | ok bsh =>
-                              simp only [hdl] at h
-                              cases bsh with
-                              | true =>
-                                exact .constSpine haf hbf (Level.isEquivListPure_sound hlv)
-                                  (defEqList_of_reverse (ih.defEqList d _ _ hdl))
-                              | false =>
-                                try dsimp only at h
-                                exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
-                    · rw [if_neg hsr] at h
-                      exact .deltaBoth hda hdb (ih.defeq d false _ _ h)
-                  | none =>
-                    simp only [hub] at h
-                    cases hwa : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoA a') with
-                    | error _ => simp only [hwa] at h; exact nomatch h
-                    | ok a₂' =>
-                      simp only [hwa] at h
-                      exact .redL (.trans (.delta hda) (ih.whnfCore d _ a₂' hwa))
-                        (ih.defeqCore d false a₂' b' h)
-                | none =>
-                  simp only [hua] at h
-                  cases hub : unfoldInfoIdx final limit b' with
-                  | some infoB =>
-                    simp only [hub] at h
-                    have hdb := unfoldInfoIdx_unfold_eq hag hub
-                    cases hwb : whnfCoreFastP prim fuel final limit d (applyUnfoldInfo infoB b') with
-                    | error _ => simp only [hwb] at h; exact nomatch h
-                    | ok b₂' =>
-                      simp only [hwb] at h
-                      exact .redR (.trans (.delta hdb) (ih.whnfCore d _ b₂' hwb))
-                        (ih.defeqCore d false a' b₂' h)
-                  | none =>
-                    simp only [hub] at h
-                    exact ih.defeqStuck d a' b' h
+                            simp only [Bool.and_eq_true, keyEqFO_eq, beq_iff_eq] at hsi
+                            have hae := exprAsProj?_eq_some hpa
+                            have hbe := exprAsProj?_eq_some hpb
+                            rw [hae, hbe, ← hsi.1, ← hsi.2]
+                            exact ih.lazyDeltaProj d pa.structName pa.idx pa.sub pb.sub hldp
+                          | false => exact hAfterProjPair h
+                      · rw [if_neg hsi] at h; exact hAfterProjPair h
               cases hmp : matchNatOffsetPairFO a' b' with
               | none =>
                 simp only [hmp] at h
@@ -6165,30 +6550,30 @@ private theorem step_defeq (hag : EnvAgree final limit env) (hSC : StoreClosed e
           · rw [if_neg hck] at h; exact nomatch h
   | neither =>
     simp only [hca] at h
-    cases hwa : (if exprNeedsWhnfCoreFO a then whnfCoreFastP prim fuel final limit d a else .ok a) with
+    cases hwa : (if exprNeedsWhnfCoreFO a then whnfCoreFastP prim fuel final limit d true a else .ok a) with
     | error _ => simp only [hwa] at h; exact nomatch h
     | ok a' =>
       simp only [hwa] at h
       have hredA : Red env d a a' := by
         by_cases hn : exprNeedsWhnfCoreFO a = true
-        · rw [if_pos hn] at hwa; exact ih.whnfCore d a a' hwa
+        · rw [if_pos hn] at hwa; exact ih.whnfCore d true a a' hwa
         · rw [if_neg hn] at hwa; obtain rfl := SilentM.ok.inj hwa; exact .refl
-      cases hwb : (if exprNeedsWhnfCoreFO b then whnfCoreFastP prim fuel final limit d b else .ok b) with
+      cases hwb : (if exprNeedsWhnfCoreFO b then whnfCoreFastP prim fuel final limit d true b else .ok b) with
       | error _ => simp only [hwb] at h; exact nomatch h
       | ok b' =>
         simp only [hwb] at h
         have hredB : Red env d b b' := by
           by_cases hn : exprNeedsWhnfCoreFO b = true
-          · rw [if_pos hn] at hwb; exact ih.whnfCore d b b' hwb
+          · rw [if_pos hn] at hwb; exact ih.whnfCore d true b b' hwb
           · rw [if_neg hn] at hwb; obtain rfl := SilentM.ok.inj hwb; exact .refl
         exact .redBoth hredA hredB (ih.defeqCore d pi' a' b' h)
 
 private theorem step_whnfBetaSpine (ih : CoreFastSound prim final limit env fuel) :
-    ∀ d e subsRev args out,
+    ∀ d cheap e subsRev args out,
       allBVarClosedFO subsRev = true →
-      whnfBetaSpineFastP prim (fuel + 1) final limit d e subsRev args = .ok out →
+      whnfBetaSpineFastP prim (fuel + 1) final limit d cheap e subsRev args = .ok out →
       Red env d (Expr.mkAppN (e.instantiateList subsRev 0) args) out := by
-  intro d e subsRev args out hsubs h
+  intro d cheap e subsRev args out hsubs h
   unfold whnfBetaSpineFastP at h
   cases args with
   | nil =>
@@ -6196,14 +6581,14 @@ private theorem step_whnfBetaSpine (ih : CoreFastSound prim final limit env fuel
     rw [instantiateListClosedFO_eq e subsRev hsubs 0] at h
     cases hlam : exprAsLam? (e.instantiateList subsRev 0) with
     | some _ => simp only [hlam] at h; obtain rfl := SilentM.ok.inj h; exact .refl
-    | none => simp only [hlam] at h; exact ih.whnfCore d _ out h
+    | none => simp only [hlam] at h; exact ih.whnfCore d cheap _ out h
   | cons arg rest =>
     dsimp only at h
     cases hlam : exprAsLam? e with
     | none =>
       simp only [hlam] at h
       rw [instantiateListClosedFO_eq e subsRev hsubs 0] at h
-      exact ih.whnfCore d _ out h
+      exact ih.whnfCore d cheap _ out h
     | some p =>
       simp only [hlam] at h
       have he := exprAsLam?_eq_some hlam; subst he
@@ -6213,7 +6598,7 @@ private theorem step_whnfBetaSpine (ih : CoreFastSound prim final limit env fuel
           simp only [allBVarClosedFO, hbb, hsubs, Bool.and_self]
         by_cases hnev : p.bmeta.pw.isNever = true
         · rw [if_pos hnev] at h
-          have hnext := ih.whnfBetaSpine d p.body (arg :: subsRev) rest out hsubs' h
+          have hnext := ih.whnfBetaSpine d cheap p.body (arg :: subsRev) rest out hsubs' h
           rw [Expr.instantiateList_cons subsRev p.body arg 0] at hnext
           dsimp only [Expr.mkAppN]
           rw [Expr.instantiateList]
@@ -6230,7 +6615,7 @@ private theorem step_whnfBetaSpine (ih : CoreFastSound prim final limit env fuel
               simp only [hde] at h
               cases okd with
               | true =>
-                have hnext := ih.whnfBetaSpine d p.body (arg :: subsRev) rest out hsubs' h
+                have hnext := ih.whnfBetaSpine d cheap p.body (arg :: subsRev) rest out hsubs' h
                 rw [Expr.instantiateList_cons subsRev p.body arg 0] at hnext
                 dsimp only [Expr.mkAppN]
                 rw [Expr.instantiateList]
@@ -6604,8 +6989,11 @@ private theorem coreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limi
       majorToCtor := fun _ _ _ _ _ _ _ _ _ h => by unfold majorToCtorFastP at h; exact nomatch h
       structEtaCertWith := fun _ _ _ _ _ _ _ h => by unfold structEtaCertWithFastP at h; exact nomatch h
       structEtaCertWith_proj := fun _ _ _ _ _ _ _ _ _ _ _ h => by unfold structEtaCertWithFastP at h; exact nomatch h
+      reduceProjCore := fun _ _ _ _ _ h => by unfold reduceProjCoreFastP at h; exact nomatch h
+      tryUnfoldProjApp := fun _ _ _ h => by unfold tryUnfoldProjAppFastP at h; exact nomatch h
+      lazyDeltaProj := fun _ _ _ _ _ h => by unfold lazyDeltaProjFastP at h; exact nomatch h
       defeqCore := fun _ _ _ _ h => by unfold defeqCoreFastP at h; exact nomatch h
-      whnfCore := fun _ _ _ h => by unfold whnfCoreFastP at h; exact nomatch h
+      whnfCore := fun _ _ _ _ h => by unfold whnfCoreFastP at h; exact nomatch h
       inferIO := fun _ _ _ h => by unfold inferIOFastP at h; exact nomatch h
       structUnitCert := fun _ _ _ h => by unfold structUnitCertFastP at h; exact nomatch h
       proofIrrel := fun _ _ _ h => by unfold proofIrrelFastP at h; exact nomatch h
@@ -6618,7 +7006,7 @@ private theorem coreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limi
       etaCert := fun _ _ _ _ _ h => by unfold etaCertFastP at h; exact nomatch h
       defEqList := fun _ _ _ h => by unfold defEqListFastP at h; exact nomatch h
       defeq := fun _ _ _ _ h => by unfold defeqFastP at h; exact nomatch h
-      whnfBetaSpine := fun _ _ _ _ _ _ h => by unfold whnfBetaSpineFastP at h; exact nomatch h
+      whnfBetaSpine := fun _ _ _ _ _ _ _ h => by unfold whnfBetaSpineFastP at h; exact nomatch h
       inferIOAppSpine := fun _ _ _ _ _ _ _ _ h => by unfold inferIOAppSpineFastP at h; exact nomatch h
       inferIOForallTele := fun _ _ _ _ _ h => by unfold inferIOForallTeleFastP at h; exact nomatch h
       inferIOLamTele := fun _ _ _ _ _ _ _ _ _ h => by unfold inferIOLamTeleFastP at h; exact nomatch h
@@ -6650,6 +7038,9 @@ private theorem coreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limi
         obtain ⟨rfl, rfl⟩ := Expr.const.inj (hwfn₀.symm.trans hwfn)
         obtain ⟨rfl, rfl⟩ := ConstantInfo.indInfo.inj (Option.some.inj (hfT₀.symm.trans hfT))
         exact hproj hts
+      reduceProjCore := step_reduceProjCore hag ih
+      tryUnfoldProjApp := step_tryUnfoldProjApp ih
+      lazyDeltaProj := step_lazyDeltaProj hag hSC ih
       defeqCore := step_defeqCore hag hSC ih
       whnfCore := step_whnfCore hag hSC ih
       inferIO := step_inferIO hag hSC ih
@@ -6673,10 +7064,10 @@ private theorem coreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limi
 /-- Soundness of `whnfCoreFastP` into `Rules.Red`. -/
 theorem whnfCoreFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) (hSC : StoreClosed env) (hprim : PrimEnableValid prim env)
-    {fuel d : Nat} {e out : Expr md}
-    (h : whnfCoreFastP prim fuel final limit d e = .ok out) :
+    {fuel d : Nat} {cheap : Bool} {e out : Expr md}
+    (h : whnfCoreFastP prim fuel final limit d cheap e = .ok out) :
     Rules.Red env d e out :=
-  (coreFast_soundP hag hSC hprim fuel).whnfCore d e out h
+  (coreFast_soundP hag hSC hprim fuel).whnfCore d cheap e out h
 
 /-- Soundness of `whnfFastP` into `Rules.Red`. -/
 theorem whnfFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : Nat} {env : Env md}
@@ -7509,8 +7900,8 @@ theorem annotateFast_soundP {prim : PrimEnable} {final : FinalTrie md} {limit : 
 
 theorem whnfCoreFast_sound {final : FinalTrie md} {limit : Nat} {env : Env md}
     (hag : EnvAgree final limit env) (hSC : StoreClosed env)
-    {fuel d : Nat} {e out : Expr md}
-    (h : whnfCoreFast fuel final limit d e = .ok out) :
+    {fuel d : Nat} {cheap : Bool} {e out : Expr md}
+    (h : whnfCoreFast fuel final limit d cheap e = .ok out) :
     Rules.Red env d e out :=
   whnfCoreFast_soundP hag hSC (PrimEnableValid.none env) h
 

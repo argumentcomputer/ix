@@ -420,7 +420,7 @@ def extractBvOfNatFinal : Nat → FinalEnv md → Nat → Nat → Expr md → Si
           else .ok none
         | none => .ok none
     | none =>
-      match whnfCoreFinal fuel ctx depth e with
+      match whnfCoreFinal fuel ctx depth false e with
       | .error _ => .error ()
       | .ok w1 =>
         match matchBvOfNatFO w1 with
@@ -453,7 +453,7 @@ def extractCharFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (O
         | some cp => if isValidCharScalarFO cp then .ok (some cp) else .ok none
         | none => .ok none
     | none =>
-      match whnfCoreFinal fuel ctx depth e with
+      match whnfCoreFinal fuel ctx depth false e with
       | .error _ => .error ()
       | .ok w1 =>
         match matchCharOfNatFO w1 with
@@ -1020,8 +1020,171 @@ def structEtaCertWithFinal : Nat → FinalEnv md → Nat → Expr md → Expr md
                         (etaProjsFinal ctx h.T h.us' h.wArgs b h.caps.etaFields)
 termination_by structural fuel => fuel
 
+/-- Limit-free first-order `reduce_proj_core` over `FinalEnv`: expands a
+string-literal scrutinee if needed and fires the projection table entry with
+certified constructor telescope (`slotsNeverFO` fast paths + `iotaCertsSpineFinal`).
+Shared by `whnfCoreFinal` and `lazyDeltaProjFinal`. -/
+def reduceProjCoreFinal : Nat → FinalEnv md → Nat → Key md → Nat →
+    Expr md → SilentM md (Option (Expr md))
+  | 0, _, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, sn, i, c =>
+    let litStep : SilentM md (Expr md) :=
+      match exprAsStrLit? c with
+      | some s =>
+        match strLitWhnfStepFinal ctx s with
+        | .cont eStr' => whnfFinal fuel ctx depth eStr'
+        | .done eStr => .ok eStr
+      | none => .ok c
+    match litStep with
+    | .error _ => .error ()
+    | .ok e' =>
+      match finalFindProj? ctx.trie sn i with
+      | none => .ok none
+      | some entry =>
+        let sp := collectAppSpineRev e'
+        match exprAsConst? sp.fn with
+        | none => .ok none
+        | some hd =>
+          if keyEqFO hd.name entry.ctor && i < entry.numFields &&
+              Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
+              Nat.beq hd.levels.length entry.levelParams.length &&
+              entry.fireOkPure hd.levels then
+            match finalFind? ctx.trie hd.name with
+            | none => .ok none
+            | some ci =>
+              match ciAsCtorInfo? ci with
+              | none => .ok none
+              | some cp =>
+                let ctorArity := entry.numParams + entry.numFields
+                let okicStep : SilentM md Bool :=
+                  if slotsNeverFO cp.cv.type ctorArity then .ok true
+                  else
+                    let ctorTyInst :=
+                      exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
+                    if slotsNeverFO ctorTyInst ctorArity then .ok true
+                    else
+                      iotaCertsSpineFinal fuel ctx depth true ctorTyInst []
+                        (listRevFast sp.argsRev)
+                match okicStep with
+                | .error _ => .error ()
+                | .ok okic =>
+                  match okic with
+                  | true => .ok (some (sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)))
+                  | false => .ok none
+          else .ok none
+termination_by structural fuel => fuel
+
+/-- Limit-free `try_unfold_proj_app`: if the spine head of `e` is `.proj`,
+runs full `whnfCoreFinal ... false` and returns `some e'` whenever it changed. -/
+def tryUnfoldProjAppFinal : Nat → FinalEnv md → Nat →
+    Expr md → SilentM md (Option (Expr md))
+  | 0, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, e =>
+    if headIsProjFO e then
+      match whnfCoreFinal fuel ctx depth false e with
+      | .error _ => .error ()
+      | .ok e' => if exprEqFO e' e then .ok none else .ok (some e')
+    else .ok none
+termination_by structural fuel => fuel
+
+/-- Limit-free `lazy_delta_proj_reduction`: lazy-δ steps on the scrutinees `(a, b)`
+of `.proj sn i a =?= .proj sn i b` via `classifyLazyDeltaFO`; when neither unfolds
+further, tries `reduceProjCoreFinal` on both sides and compares only the projected
+fields, falling back to `defeqFinal` on `(a, b)`. -/
+def lazyDeltaProjFinal : Nat → FinalEnv md → Nat → Key md → Nat →
+    Expr md → Expr md → SilentM md Bool
+  | 0, _, _, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, sn, i, a, b =>
+    if exprEqFO a b then .ok true
+    else
+      let k := clampDepthPairFO depth a b
+      if Nat.blt k depth then
+        lazyDeltaProjFinal fuel ctx k sn i a b
+      else
+        match classifyLazyDeltaFO (unfoldInfoFinal ctx a) (unfoldInfoFinal ctx b) with
+        | .onlyLeft infoA =>
+          let projStep : SilentM md (Option (Expr md)) :=
+            if headIsProjFO b then tryUnfoldProjAppFinal fuel ctx depth b
+            else .ok none
+          match projStep with
+          | .error _ => .error ()
+          | .ok optB =>
+            match optB with
+            | some b₂ => lazyDeltaProjFinal fuel ctx depth sn i a b₂
+            | none =>
+              match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoA a) with
+              | .error _ => .error ()
+              | .ok a₃ => lazyDeltaProjFinal fuel ctx depth sn i a₃ b
+        | .onlyRight infoB =>
+          let projStep : SilentM md (Option (Expr md)) :=
+            if headIsProjFO a then tryUnfoldProjAppFinal fuel ctx depth a
+            else .ok none
+          match projStep with
+          | .error _ => .error ()
+          | .ok optA =>
+            match optA with
+            | some a₂ => lazyDeltaProjFinal fuel ctx depth sn i a₂ b
+            | none =>
+              match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoB b) with
+              | .error _ => .error ()
+              | .ok b₃ => lazyDeltaProjFinal fuel ctx depth sn i a b₃
+        | .unfoldLeft infoA =>
+          match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoA a) with
+          | .error _ => .error ()
+          | .ok a₃ => lazyDeltaProjFinal fuel ctx depth sn i a₃ b
+        | .unfoldRight infoB =>
+          match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoB b) with
+          | .error _ => .error ()
+          | .ok b₃ => lazyDeltaProjFinal fuel ctx depth sn i a b₃
+        | .sameRegular infoA infoB =>
+          let sameHeadStep : SilentM md Bool :=
+            match sameHeadMatchFO a b with
+            | .constEq us us' as bs =>
+              match Level.isEquivListPure fuel us us' with
+              | some blv =>
+                match blv with
+                | true => defEqListFinal fuel ctx depth as bs
+                | false => .ok false
+              | none => .ok false
+            | .fvarEq _ _ => .ok false
+            | .none => .ok false
+          match sameHeadStep with
+          | .error _ => .error ()
+          | .ok bsh =>
+            match bsh with
+            | true => .ok true
+            | false =>
+              match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoA a) with
+              | .error _ => .error ()
+              | .ok a₃ =>
+                match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoB b) with
+                | .error _ => .error ()
+                | .ok b₃ => lazyDeltaProjFinal fuel ctx depth sn i a₃ b₃
+        | .unfoldBoth infoA infoB =>
+          match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoA a) with
+          | .error _ => .error ()
+          | .ok a₃ =>
+            match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoB b) with
+            | .error _ => .error ()
+            | .ok b₃ => lazyDeltaProjFinal fuel ctx depth sn i a₃ b₃
+        | .neither =>
+          match reduceProjCoreFinal fuel ctx depth sn i a with
+          | .error _ => .error ()
+          | .ok optX =>
+            match optX with
+            | some x =>
+              match reduceProjCoreFinal fuel ctx depth sn i b with
+              | .error _ => .error ()
+              | .ok optY =>
+                match optY with
+                | some y => defeqFinal fuel ctx depth true x y
+                | none => defeqFinal fuel ctx depth true a b
+            | none => defeqFinal fuel ctx depth true a b
+termination_by structural fuel => fuel
+
 /-- First-order definitional equality core operating on ALREADY-`whnfCoreFinal`'d
-`a'` and `b'`, using merged single-lookup `unfoldInfoFinal` + deferred `applyUnfoldInfo`. -/
+`a'` and `b'`, using merged single-lookup `unfoldInfoFinal` + `classifyLazyDeltaFO` +
+cheap-projection lazy-δ and proj/proj handling. -/
 def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr md → SilentM md Bool
   | 0, _, _, _, _, _ => .error ()
   | fuel + 1, ctx, depth, pi, a', b' =>
@@ -1055,7 +1218,7 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
               | some a₂ =>
                 if exprIsLitFO a₂ then defeqCoreFinal fuel ctx depth true a₂ b'
                 else
-                  match whnfCoreFinal fuel ctx depth a₂ with
+                  match whnfCoreFinal fuel ctx depth true a₂ with
                   | .error _ => .error ()
                   | .ok a₂' => defeqCoreFinal fuel ctx depth true a₂' b'
               | none =>
@@ -1070,7 +1233,7 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
                   | some b₂ =>
                     if exprIsLitFO b₂ then defeqCoreFinal fuel ctx depth true a' b₂
                     else
-                      match whnfCoreFinal fuel ctx depth b₂ with
+                      match whnfCoreFinal fuel ctx depth true b₂ with
                       | .error _ => .error ()
                       | .ok b₂' => defeqCoreFinal fuel ctx depth true a' b₂'
                   | none =>
@@ -1095,62 +1258,116 @@ def defeqCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr m
                       match boff with
                       | true => .ok true
                       | false =>
-                        match unfoldInfoFinal ctx a' with
-                        | some infoA =>
-                          match unfoldInfoFinal ctx b' with
-                          | some infoB =>
-                            if reducibilityHintLtFO infoB.hint infoA.hint then
-                              match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoA a') with
-                              | .error _ => .error ()
-                              | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
-                            else if reducibilityHintLtFO infoA.hint infoB.hint then
-                              match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoB b') with
-                              | .error _ => .error ()
-                              | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
-                            else if reducibilityHintSameRegularFO infoA.hint infoB.hint then
-                              let sameHeadStep : SilentM md Bool :=
-                                match sameHeadMatchFO a' b' with
-                                | .constEq us us' as bs =>
-                                  match Level.isEquivListPure fuel us us' with
-                                  | some blv =>
-                                    match blv with
-                                    | true => defEqListFinal fuel ctx depth as bs
-                                    | false => .ok false
-                                  | none => .ok false
-                                | .fvarEq _ _ => .ok false
-                                | .none => .ok false
-                              match sameHeadStep with
-                              | .error _ => .error ()
-                              | .ok bsh =>
-                                match bsh with
-                                | true => .ok true
-                                | false =>
-                                  defeqFinal fuel ctx depth false
-                                    (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                            else
+                        match classifyLazyDeltaFO (unfoldInfoFinal ctx a')
+                            (unfoldInfoFinal ctx b') with
+                        | .unfoldLeft infoA =>
+                          match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoA a') with
+                          | .error _ => .error ()
+                          | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
+                        | .unfoldRight infoB =>
+                          match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoB b') with
+                          | .error _ => .error ()
+                          | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
+                        | .sameRegular infoA infoB =>
+                          let sameHeadStep : SilentM md Bool :=
+                            match sameHeadMatchFO a' b' with
+                            | .constEq us us' as bs =>
+                              match Level.isEquivListPure fuel us us' with
+                              | some blv =>
+                                match blv with
+                                | true => defEqListFinal fuel ctx depth as bs
+                                | false => .ok false
+                              | none => .ok false
+                            | .fvarEq _ _ => .ok false
+                            | .none => .ok false
+                          match sameHeadStep with
+                          | .error _ => .error ()
+                          | .ok bsh =>
+                            match bsh with
+                            | true => .ok true
+                            | false =>
                               defeqFinal fuel ctx depth false
                                 (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
-                          | none =>
-                            match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoA a') with
-                            | .error _ => .error ()
-                            | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
-                        | none =>
-                          match unfoldInfoFinal ctx b' with
-                          | some infoB =>
-                            match whnfCoreFinal fuel ctx depth (applyUnfoldInfo infoB b') with
-                            | .error _ => .error ()
-                            | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
-                          | none =>
-                            defeqStuckFinal fuel ctx depth a' b'
+                        | .unfoldBoth infoA infoB =>
+                          defeqFinal fuel ctx depth false
+                            (applyUnfoldInfo infoA a') (applyUnfoldInfo infoB b')
+                        | .onlyLeft infoA =>
+                          let projStep : SilentM md (Option (Expr md)) :=
+                            if headIsProjFO b' then
+                              tryUnfoldProjAppFinal fuel ctx depth b'
+                            else .ok none
+                          match projStep with
+                          | .error _ => .error ()
+                          | .ok optB =>
+                            match optB with
+                            | some b₂ => defeqCoreFinal fuel ctx depth false a' b₂
+                            | none =>
+                              match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoA a') with
+                              | .error _ => .error ()
+                              | .ok a₂' => defeqCoreFinal fuel ctx depth false a₂' b'
+                        | .onlyRight infoB =>
+                          let projStep : SilentM md (Option (Expr md)) :=
+                            if headIsProjFO a' then
+                              tryUnfoldProjAppFinal fuel ctx depth a'
+                            else .ok none
+                          match projStep with
+                          | .error _ => .error ()
+                          | .ok optA =>
+                            match optA with
+                            | some a₂ => defeqCoreFinal fuel ctx depth false a₂ b'
+                            | none =>
+                              match whnfCoreFinal fuel ctx depth true (applyUnfoldInfo infoB b') with
+                              | .error _ => .error ()
+                              | .ok b₂' => defeqCoreFinal fuel ctx depth false a' b₂'
+                        | .neither =>
+                          let projPairStep : SilentM md Bool :=
+                            match exprAsProj? a' with
+                            | some pa =>
+                              match exprAsProj? b' with
+                              | some pb =>
+                                if keyEqFO pa.structName pb.structName && Nat.beq pa.idx pb.idx then
+                                  lazyDeltaProjFinal fuel ctx depth pa.structName pa.idx
+                                    pa.sub pb.sub
+                                else .ok false
+                              | none => .ok false
+                            | none => .ok false
+                          match projPairStep with
+                          | .error _ => .error ()
+                          | .ok bpp =>
+                            match bpp with
+                            | true => .ok true
+                            | false =>
+                              if !headIsProjFO a' && !headIsProjFO b' then
+                                defeqStuckFinal fuel ctx depth a' b'
+                              else
+                                let fullA : SilentM md (Expr md) :=
+                                  if headIsProjFO a' then
+                                    whnfCoreFinal fuel ctx depth false a'
+                                  else .ok a'
+                                match fullA with
+                                | .error _ => .error ()
+                                | .ok a₂ =>
+                                  let fullB : SilentM md (Expr md) :=
+                                    if headIsProjFO b' then
+                                      whnfCoreFinal fuel ctx depth false b'
+                                    else .ok b'
+                                  match fullB with
+                                  | .error _ => .error ()
+                                  | .ok b₂ =>
+                                    if exprEqFO a₂ a' && exprEqFO b₂ b' then
+                                      defeqStuckFinal fuel ctx depth a' b'
+                                    else
+                                      defeqFinal fuel ctx depth true a₂ b₂
 termination_by structural fuel => fuel
 
 /-- Spine-based `whnfCoreFinal`: decomposes application spines once via
-`collectAppSpineAcc`, batches multi-λ β-reduction via `whnfBetaSpineFinal`,
-dispatches saturated/over-applied recursors in one `recArityFinal` check, and
-returns stuck applications verbatim with zero re-allocation. -/
-def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md)
-  | 0, _, _, _ => .error ()
-  | fuel + 1, ctx, depth, e =>
+`collectAppSpineRev`, batches multi-λ β-reduction via `whnfBetaSpineFinal`,
+dispatches saturated/over-applied recursors in one `recHeadFinal` check,
+threads `cheap : Bool` (`cheap_proj`) through head normalization, and
+returns stuck applications and stuck projections verbatim. -/
+def whnfCoreFinal : Nat → FinalEnv md → Nat → Bool → Expr md → SilentM md (Expr md)
+  | 0, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, cheap, e =>
     match e with
     | .sort _ => .ok e
     | .fvar _ _ => .ok e
@@ -1163,7 +1380,7 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
     | .app _ _ =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
-        match whnfCoreFinal fuel ctx k e with
+        match whnfCoreFinal fuel ctx k cheap e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
@@ -1175,9 +1392,9 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
             match runBetaPeelNeverFO sp.fn args with
             | .done e' => .ok e'
             | .cont e' =>
-              if exprNeedsWhnfCoreFO e' then whnfCoreFinal fuel ctx depth e' else .ok e'
-            | .cert lamFn subsRev rest => whnfBetaSpineFinal fuel ctx depth lamFn subsRev rest
-          else whnfBetaSpineFinal fuel ctx depth sp.fn [] args
+              if exprNeedsWhnfCoreFO e' then whnfCoreFinal fuel ctx depth cheap e' else .ok e'
+            | .cert lamFn subsRev rest => whnfBetaSpineFinal fuel ctx depth cheap lamFn subsRev rest
+          else whnfBetaSpineFinal fuel ctx depth cheap sp.fn [] args
         | .const n us =>
           match recHeadFinal ctx n us sp.argsRev with
           | none => .ok e
@@ -1190,11 +1407,11 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
               | some r =>
                 let need := h.majorIdx + 1
                 if Nat.beq sp.argsRev.length need then
-                  if exprNeedsWhnfCoreFO r then whnfCoreFinal fuel ctx depth r else .ok r
+                  if exprNeedsWhnfCoreFO r then whnfCoreFinal fuel ctx depth cheap r else .ok r
                 else
-                  whnfCoreFinal fuel ctx depth (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
+                  whnfCoreFinal fuel ctx depth cheap (Expr.mkAppN r ((listRevFast sp.argsRev).drop need))
         | .proj _ _ _ =>
-          match whnfCoreFinal fuel ctx depth sp.fn with
+          match whnfCoreFinal fuel ctx depth cheap sp.fn with
           | .error _ => .error ()
           | .ok fn' =>
             match classifyProjHeadFO fn' sp.argsRev with
@@ -1203,10 +1420,10 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
                 match runBetaPeelNeverFO lamFn bArgs with
                 | .done e' => .ok e'
                 | .cont e' =>
-                  if exprNeedsWhnfCoreFO e' then whnfCoreFinal fuel ctx depth e' else .ok e'
+                  if exprNeedsWhnfCoreFO e' then whnfCoreFinal fuel ctx depth cheap e' else .ok e'
                 | .cert lamFn' subsRev rest =>
-                  whnfBetaSpineFinal fuel ctx depth lamFn' subsRev rest
-              else whnfBetaSpineFinal fuel ctx depth lamFn [] bArgs
+                  whnfBetaSpineFinal fuel ctx depth cheap lamFn' subsRev rest
+              else whnfBetaSpineFinal fuel ctx depth cheap lamFn [] bArgs
             | .constSpine n us cArgsRev =>
               match recHeadFinal ctx n us cArgsRev with
               | none => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
@@ -1219,9 +1436,9 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
                   | some r =>
                     let need := h.majorIdx + 1
                     if Nat.beq cArgsRev.length need then
-                      if exprNeedsWhnfCoreFO r then whnfCoreFinal fuel ctx depth r else .ok r
+                      if exprNeedsWhnfCoreFO r then whnfCoreFinal fuel ctx depth cheap r else .ok r
                     else
-                      whnfCoreFinal fuel ctx depth (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
+                      whnfCoreFinal fuel ctx depth cheap (Expr.mkAppN r ((listRevFast cArgsRev).drop need))
             | .stuck => .ok (Expr.mkAppN fn' (listRevFast sp.argsRev))
         | .fvar _ _ => .ok e
         | .sort _ => .ok e
@@ -1233,61 +1450,27 @@ def whnfCoreFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr
     | .proj sn i pe =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
-        match whnfCoreFinal fuel ctx k e with
+        match whnfCoreFinal fuel ctx k cheap e with
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        match whnfFinal fuel ctx depth pe with
+        let scrutStep : SilentM md (Expr md) :=
+          if cheap then
+            if exprNeedsWhnfCoreFO pe then whnfCoreFinal fuel ctx depth true pe
+            else .ok pe
+          else whnfFinal fuel ctx depth pe
+        match scrutStep with
         | .error _ => .error ()
-        | .ok e₀ =>
-          let litStep : SilentM md (Expr md) :=
-            match exprAsStrLit? e₀ with
-            | some s =>
-              match strLitWhnfStepFinal ctx s with
-              | .cont eStr' => whnfFinal fuel ctx depth eStr'
-              | .done eStr => .ok eStr
-            | none => .ok e₀
-          match litStep with
+        | .ok c =>
+          match reduceProjCoreFinal fuel ctx depth sn i c with
           | .error _ => .error ()
-          | .ok e' =>
-            match finalFindProj? ctx.trie sn i with
-            | none => .ok (.proj sn i e₀)
-            | some entry =>
-              let sp := collectAppSpineRev e'
-              match exprAsConst? sp.fn with
-              | none => .ok (.proj sn i e₀)
-              | some hd =>
-                if keyEqFO hd.name entry.ctor && i < entry.numFields &&
-                    Nat.beq sp.argsRev.length (entry.numParams + entry.numFields) &&
-                    Nat.beq hd.levels.length entry.levelParams.length &&
-                    entry.fireOkPure hd.levels then
-                  match finalFind? ctx.trie hd.name with
-                  | none => .ok (.proj sn i e₀)
-                  | some ci =>
-                    match ciAsCtorInfo? ci with
-                    | none => .ok (.proj sn i e₀)
-                    | some cp =>
-                      let ctorArity := entry.numParams + entry.numFields
-                      let okicStep : SilentM md Bool :=
-                        if slotsNeverFO cp.cv.type ctorArity then .ok true
-                        else
-                          let ctorTyInst :=
-                            exprInstLevelParamsFO cp.cv.levelParams hd.levels cp.cv.type
-                          if slotsNeverFO ctorTyInst ctorArity then .ok true
-                          else
-                            iotaCertsSpineFinal fuel ctx depth true ctorTyInst []
-                              (listRevFast sp.argsRev)
-                      match okicStep with
-                      | .error _ => .error ()
-                      | .ok okic =>
-                        match okic with
-                        | true =>
-                          let projOut := sp.argsRev.getD (entry.numFields - 1 - i) (.bvar 0)
-                          if exprNeedsWhnfCoreFO projOut then
-                            whnfCoreFinal fuel ctx depth projOut
-                          else .ok projOut
-                        | false => .ok (.proj sn i e₀)
-                else .ok (.proj sn i e₀)
+          | .ok opt =>
+            match opt with
+            | some projOut =>
+              if exprNeedsWhnfCoreFO projOut then
+                whnfCoreFinal fuel ctx depth cheap projOut
+              else .ok projOut
+            | none => .ok e
 termination_by structural fuel => fuel
 
 /-- First-order io-grade type inference (`inferBodyIO` at `.verified`) with
@@ -1662,7 +1845,7 @@ def whnfFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md)
         | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
         | .error _ => .error ()
       else
-        match whnfCoreFinal fuel ctx depth e with
+        match whnfCoreFinal fuel ctx depth false e with
         | .error _ => .error ()
         | .ok e₁ =>
           let natStep : SilentM md (Option (Expr md)) :=
@@ -1834,12 +2017,12 @@ def defeqFinal : Nat → FinalEnv md → Nat → Bool → Expr md → Expr md �
                 | none => defeqCoreFinal fuel ctx 0 pi' a w
           | .neither =>
             let stepA : SilentM md (Expr md) :=
-              if exprNeedsWhnfCoreFO a then whnfCoreFinal fuel ctx depth a else .ok a
+              if exprNeedsWhnfCoreFO a then whnfCoreFinal fuel ctx depth true a else .ok a
             match stepA with
             | .error _ => .error ()
             | .ok a' =>
               let stepB : SilentM md (Expr md) :=
-                if exprNeedsWhnfCoreFO b then whnfCoreFinal fuel ctx depth b else .ok b
+                if exprNeedsWhnfCoreFO b then whnfCoreFinal fuel ctx depth true b else .ok b
               match stepB with
               | .error _ => .error ()
               | .ok b' => defeqCoreFinal fuel ctx depth pi' a' b'
@@ -1847,25 +2030,25 @@ termination_by structural fuel => fuel
 
 /-- Batched multi-λ β-reduction over a spine: accumulates closed arguments into
 `subsRev` and performs a single `instantiateListClosedFO` once the λ-prefix ends. -/
-def whnfBetaSpineFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr md) →
+def whnfBetaSpineFinal : Nat → FinalEnv md → Nat → Bool → Expr md → List (Expr md) →
     List (Expr md) → SilentM md (Expr md)
-  | 0, _, _, _, _, _ => .error ()
-  | fuel + 1, ctx, depth, e, subsRev, args =>
+  | 0, _, _, _, _, _, _ => .error ()
+  | fuel + 1, ctx, depth, cheap, e, subsRev, args =>
     match args with
     | [] =>
       let e' := instantiateListClosedFO e subsRev 0
       match exprAsLam? e' with
       | some _ => .ok e'
-      | none => whnfCoreFinal fuel ctx depth e'
+      | none => whnfCoreFinal fuel ctx depth cheap e'
     | arg :: rest =>
       match exprAsLam? e with
       | none =>
-        whnfCoreFinal fuel ctx depth
+        whnfCoreFinal fuel ctx depth cheap
           (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
       | some p =>
         if Nat.beq (bvarBoundFO arg) 0 then
           if p.bmeta.pw.isNever then
-            whnfBetaSpineFinal fuel ctx depth p.body (arg :: subsRev) rest
+            whnfBetaSpineFinal fuel ctx depth cheap p.body (arg :: subsRev) rest
           else
             match inferIOFinal fuel ctx depth arg with
             | .error _ => .error ()
@@ -1876,7 +2059,7 @@ def whnfBetaSpineFinal : Nat → FinalEnv md → Nat → Expr md → List (Expr 
               | .ok okd =>
                 match okd with
                 | true =>
-                  whnfBetaSpineFinal fuel ctx depth p.body (arg :: subsRev) rest
+                  whnfBetaSpineFinal fuel ctx depth cheap p.body (arg :: subsRev) rest
                 | false =>
                   .ok (Expr.mkAppN (instantiateListClosedFO e subsRev 0) (arg :: rest))
         else
