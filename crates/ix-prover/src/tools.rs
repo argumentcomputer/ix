@@ -269,6 +269,7 @@ fn bind_and_run(
         env.env(),
         witness_req,
         expected,
+        crate::request::model_form(program.checked()),
         program.checked().field(),
         &Uncharged,
         &mut report,

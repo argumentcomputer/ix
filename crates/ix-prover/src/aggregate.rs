@@ -2426,6 +2426,7 @@ impl Backend for Formal {
       env,
       WitnessRequest::ShardCheckEnv { owned, inert, assume_binding },
       expected,
+      crate::request::model_form(program),
       program.field(),
       reservation,
       &mut report,
@@ -4314,6 +4315,7 @@ mod tests {
         inert: &inert,
         assume_binding: false,
       },
+      witness::ModelForm::HeadsOnly,
     )
     .unwrap();
     let expected_claim = claim_witness.claim.clone();
@@ -5291,6 +5293,7 @@ mod tests {
         inert: &inert,
         assume_binding: true,
       },
+      ixon::witness::ModelForm::HeadsOnly,
     )
     .unwrap()
     .claim;

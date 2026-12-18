@@ -229,7 +229,9 @@ fn inductive_with_recursor(
 #[test]
 fn witness_scope_carries_every_installed_blocks_recursor() {
   use ixon::model_advice::{RECURSOR_HEAD_LEN, recursor_head};
-  use ixon::witness::{MODEL_CHANNEL, Payload, StreamKey, model_streams};
+  use ixon::witness::{
+    MODEL_CHANNEL, ModelForm, Payload, StreamKey, model_streams,
+  };
   let env = Env::new();
   let (inner_block, inner_projection, inner_recursor) =
     inductive_with_recursor(&env, false, 1, vec![]);
@@ -252,8 +254,12 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
   }
 
   let none = FxHashSet::default();
-  let scope =
-    ixon::witness::witness_scope(&env, std::slice::from_ref(&main), &none);
+  let scope = ixon::witness::witness_scope(
+    &env,
+    std::slice::from_ref(&main),
+    &none,
+    ModelForm::Payloads,
+  );
   assert!(refs_only.is_subset(&scope.addrs));
   for address in
     [&recursor, &rec_dep, &inner_projection, &inner_block, &inner_recursor]
@@ -265,7 +271,7 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
   assert_eq!(scope.heads.get(&inner_block), Some(&inner_recursor));
   assert_eq!(scope.heads.len(), 2);
 
-  let streams = model_streams(&env.models, &scope);
+  let streams = model_streams(&env, &scope);
   assert_eq!(streams.len(), 2);
   for stream in &streams {
     assert_eq!(stream.channel, MODEL_CHANNEL);
@@ -277,13 +283,68 @@ fn witness_scope_carries_every_installed_blocks_recursor() {
   }
 
   let assumed: FxHashSet<Address> = [projection.clone()].into_iter().collect();
-  let scope =
-    ixon::witness::witness_scope(&env, std::slice::from_ref(&main), &assumed);
+  let scope = ixon::witness::witness_scope(
+    &env,
+    std::slice::from_ref(&main),
+    &assumed,
+    ModelForm::Payloads,
+  );
   assert!(scope.addrs.contains(&block));
   for address in [&recursor, &rec_dep, &inner_block, &inner_recursor] {
     assert!(!scope.addrs.contains(address), "{} present", address.hex());
   }
   assert!(scope.heads.is_empty());
+}
+
+/// A witness for IxVM-C (`ModelForm::HeadsOnly`) carries no model advice:
+/// a modeled block's channel-7 entry is its recursor head, not its model
+/// payload, and the model's dependencies stay out of the scope. A witness for
+/// IxVM-A (`ModelForm::Payloads`) keeps both.
+#[test]
+fn heads_only_witness_drops_model_advice() {
+  use ixon::model_advice::{ModelAdvice, recursor_head};
+  use ixon::witness::{
+    ModelForm, Payload, StreamKey, model_streams, scope_streams, witness_scope,
+  };
+  let mut env = Env::new();
+  let (block, projection, recursor) =
+    inductive_with_recursor(&env, false, 0, vec![]);
+  let model_dep = store(&env, definition(vec![], 11));
+  let main = store(&env, definition(vec![projection], 3));
+  let model = [recursor_head(&recursor), vec![1, 0xaa]].concat();
+  env.models = Arc::new(ModelAdvice {
+    payloads: [(block.clone(), model.clone())].into_iter().collect(),
+    deps: [(block.clone(), vec![model_dep.clone()])].into_iter().collect(),
+    ..ModelAdvice::default()
+  });
+  let none = FxHashSet::default();
+  let channel7 = |form| {
+    let scope = witness_scope(&env, std::slice::from_ref(&main), &none, form);
+    let constants: Vec<Address> = scope_streams(&env, &scope)
+      .into_iter()
+      .filter_map(|s| match s.key {
+        StreamKey::Address(a) if s.channel == 2 => Some(a),
+        _ => None,
+      })
+      .collect();
+    let payloads: Vec<(Address, Vec<u8>)> = model_streams(&env, &scope)
+      .into_iter()
+      .map(|s| match (s.key, s.payload) {
+        (StreamKey::Address(k), Payload::Bytes(b)) => {
+          (k, b.as_slice().to_vec())
+        },
+        _ => panic!("channel-7 stream shape"),
+      })
+      .collect();
+    (constants, payloads)
+  };
+  let (constants, payloads) = channel7(ModelForm::HeadsOnly);
+  assert_eq!(payloads, vec![(block.clone(), recursor_head(&recursor))]);
+  assert!(constants.contains(&recursor));
+  assert!(!constants.contains(&model_dep));
+  let (constants, payloads) = channel7(ModelForm::Payloads);
+  assert_eq!(payloads, vec![(block, model)]);
+  assert!(constants.contains(&recursor) && constants.contains(&model_dep));
 }
 
 /// The recursor index is built once per environment and reused until the
@@ -294,12 +355,12 @@ fn recursor_index_is_cached_per_environment() {
   let env = Env::new();
   let (block, _, recursor) = inductive_with_recursor(&env, false, 0, vec![]);
   let first = RecursorIndex::of(&env);
-  assert!(std::sync::Arc::ptr_eq(&first, &RecursorIndex::of(&env)));
+  assert!(Arc::ptr_eq(&first, &RecursorIndex::of(&env)));
   assert_eq!(first.recursors(&block), std::slice::from_ref(&recursor));
   let (other, _, other_recursor) =
     inductive_with_recursor(&env, false, 1, vec![]);
   let rebuilt = RecursorIndex::of(&env);
-  assert!(!std::sync::Arc::ptr_eq(&first, &rebuilt));
+  assert!(!Arc::ptr_eq(&first, &rebuilt));
   assert_eq!(rebuilt.recursors(&other), std::slice::from_ref(&other_recursor));
   assert!(RecursorIndex::of(&env.clone()).recursors(&other).len() == 1);
 }

@@ -16,7 +16,8 @@ use ix_common::address::Address;
 use ixon::{
   Claim,
   witness::{
-    self, AdviceStream, ClaimWitness, Payload, StreamKey, WitnessRequest,
+    self, AdviceStream, ClaimWitness, ModelForm, Payload, StreamKey,
+    WitnessRequest,
   },
 };
 use record_pool::BudgetError;
@@ -509,8 +510,15 @@ pub(crate) fn bind<'a>(
         },
       };
       let entry = ixvm::resolve_entry(program).map_err(other)?;
-      let LeafAdvice { args, advice, .. } =
-        leaf_advice(env.env(), request, expected, field, charge, &mut report)?;
+      let LeafAdvice { args, advice, .. } = leaf_advice(
+        env.env(),
+        request,
+        expected,
+        model_form(program),
+        field,
+        charge,
+        &mut report,
+      )?;
       (entry.to_owned(), args, Cow::Owned(advice))
     },
     Request::Advice { entry, args, advice } => {
@@ -543,12 +551,28 @@ pub(crate) struct LeafAdvice {
   pub scope_constants: usize,
 }
 
-/// The witness of `request`, whose claim must be `expected`, as compact
-/// advice charged to `charge`, with the `verify_claim` arguments.
+/// The form of an IxVM witness for `program` ([`ModelForm`]): model payloads
+/// for the hand-written IxVM-A backend, recursor heads only for compiled
+/// IxVM-C. Every IxVM leaf witness the prover binds takes its form from here,
+/// so the two programs' channel 7 cannot drift apart.
+pub(crate) fn model_form<B: FieldBackend>(
+  program: &aiur::bytecode::CheckedProgram<B>,
+) -> ModelForm {
+  if crate::aggregate::is_ixvm_a_program(program) {
+    ModelForm::Payloads
+  } else {
+    ModelForm::HeadsOnly
+  }
+}
+
+/// The witness of `request`, whose claim must be `expected`, in `form`
+/// ([`model_form`]), as compact advice charged to `charge`, with the
+/// `verify_claim` arguments.
 pub(crate) fn leaf_advice(
   env: &ixon::Env,
   request: WitnessRequest<'_>,
   expected: &Claim,
+  form: ModelForm,
   field: Field,
   charge: &impl Charge,
   report: &mut serde_json::Map<String, serde_json::Value>,
@@ -556,7 +580,7 @@ pub(crate) fn leaf_advice(
   use serde_json::json;
   let other = PrepFailure::Other;
   let start = Instant::now();
-  let witness = witness::prepare(env, request, expected)
+  let witness = witness::prepare(env, request, expected, form)
     .map_err(|e| other(e.to_string()))?;
   let scope_constants = witness
     .streams
@@ -787,7 +811,8 @@ mod tests {
     });
 
     let claim_witness =
-      witness::witness(&env, WitnessRequest::Binding).unwrap();
+      witness::witness(&env, WitnessRequest::Binding, ModelForm::Payloads)
+        .unwrap();
     assert!(matches!(claim_witness.claim, Claim::Binding { .. }));
     let advice = witness_advice(field, &claim_witness).unwrap();
     let args = claim_witness.digest_words().to_vec();
