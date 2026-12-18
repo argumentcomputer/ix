@@ -440,7 +440,7 @@ theorem cells_source_fir_retained_of {c : Recheck.Cert} {src : Src.Program} {lam
     {anf : Anf.Program} {rawFir F : Fir.Program} {copyGate : Own.Plain.CopyGate.Gate}
     {S : Type} [Lang (Nat × List Nat) S] (s : S)
     (hS : Sem.Refines s lam)
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))
@@ -472,7 +472,7 @@ theorem cells_source_fir_retained {c : Recheck.Cert} {src : Src.Program}
     {checked : Src.Relevance.Checked} {lam : Lam.Program} {st : Lam.Erase.Stats}
     {anf : Anf.Program} {rawFir F : Fir.Program} {copyGate : Own.Plain.CopyGate.Gate}
     (herase : Lam.erase src checked = .ok (lam, st))
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))
@@ -514,7 +514,7 @@ theorem cells_src_callBig_refines_of {c : Recheck.Cert} {src : Src.Program} {lam
     {anf : Anf.Program} {rawFir F : Fir.Program} {copyGate : Own.Plain.CopyGate.Gate}
     {S : Type} [Lang (Nat × List Nat) S] (s : S)
     (hS : Sem.Refines s lam)
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))
@@ -639,7 +639,7 @@ theorem cells_src_exe_showsBig
     {lam : Lam.Program} {st : Lam.Erase.Stats} {anf : Anf.Program} {rawFir : Fir.Program}
     {copyGate : Own.Plain.CopyGate.Gate}
     (herase : Lam.erase src checked = .ok (lam, st))
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))
@@ -716,7 +716,7 @@ theorem cells_src_opt_exe_showsBig
     {lam : Lam.Program} {st : Lam.Erase.Stats} {anf : Anf.Program} {rawFir : Fir.Program}
     {copyGate : Own.Plain.CopyGate.Gate}
     (herase : Lam.erase src checked = .ok (lam, st))
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))
@@ -795,7 +795,7 @@ theorem cells_src_exe_showsBig_of_none
     {lam : Lam.Program} {st : Lam.Erase.Stats} {anf : Anf.Program} {rawFir : Fir.Program}
     {copyGate : Own.Plain.CopyGate.Gate}
     (herase : Lam.erase src checked = .ok (lam, st))
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))
@@ -839,7 +839,7 @@ theorem cells_src_opt_exe_showsBig_of_none
     {lam : Lam.Program} {st : Lam.Erase.Stats} {anf : Anf.Program} {rawFir : Fir.Program}
     {copyGate : Own.Plain.CopyGate.Gate}
     (herase : Lam.erase src checked = .ok (lam, st))
-    (hanf : Recheck.anfOf c src lam = .ok anf)
+    {cap : Nat} (hanf : Recheck.anfOf c src lam cap = .ok anf)
     (hfir : Fir.lowerArr anf = .ok rawFir)
     (hF : F = Own.Plain.plainLowerFir
       (Cfg.Rc.NatCells.Box.run (Own.Plain.FirOpt.runRaw copyGate rawFir)))

@@ -375,7 +375,7 @@ array-free `ByteArray` programs keep `Array` unboxed for `bytesListEntry` and do
 def cellsBytesFront (cfg : Config) (inp : Recheck.Input) :
     Except Err (NatLib.Prepared × Config × ProducedFir) := do
   let lib ← NatLib.prepare inp
-  let cfg := cfg.forInput lib.input
+  let cfg := Recheck.NatCells.cellsConfig cfg lib.input
   let front ← produceFir cfg lib.input (nativeArrays := false) (splitUserRoots? := some lib.nUser)
   NatLib.repChecked lib.input lib.entries front.src
   pure (lib, cfg, front)

@@ -103,7 +103,8 @@ def produceCellsFirFromProgram (cfg : Config) (P : Src.Program)
               message := "; ".intercalate (errs.toList.take 8 |>.map (·.render p0)) }
     | .error (.table m) => throw { stage := .table, code := "table.entry", message := m }
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
-  let (trace, anf, stages) ← produceAnfAdaptive src cfg.budgets lam cfg.maxBackWork splitUserRoots?
+  let (trace, anf, stages) ← produceAnfAdaptive src cfg.budgets lam Recheck.NatCells.cellsMaxBackWork
+    splitUserRoots?
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
   let firRawOpt := Own.Plain.FirOpt.runRaw cfg.copyGate rawFir
   let fir := Own.Plain.plainLowerFir firRawOpt

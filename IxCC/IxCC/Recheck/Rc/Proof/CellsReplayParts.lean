@@ -48,7 +48,7 @@ structure CellsFrontParts (cfg : Config) (P : Src.Program) (c : CellsCert)
     (ll : Rt.Rc.Array.ListLayout) (f : CellsFront) : Prop where
   front : Recheck.front cfg P c.base = .ok (f.src, f.checked)
   erase : ∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)
-  anf : Recheck.anfOf c.base f.src f.lam = .ok f.anf
+  anf : Recheck.anfOf c.base f.src f.lam Recheck.NatCells.cellsMaxBackWork = .ok f.anf
   fir : Fir.lowerArr f.anf = .ok f.rawFir
   optFirEq : f.optFir = Own.Plain.FirOpt.runRaw cfg.copyGate f.rawFir
   boxedFirEq : f.boxedFir = Cfg.Rc.NatCells.Box.run f.optFir
@@ -82,7 +82,7 @@ theorem runCellsFront_parts {cfg : Config} {P : Src.Program} {c : CellsCert}
     | ok ls =>
       obtain ⟨lam, st⟩ := ls
       simp only [her] at h
-      cases hanf : Recheck.anfOf c.base src lam with
+      cases hanf : Recheck.anfOf c.base src lam Recheck.NatCells.cellsMaxBackWork with
       | error e => simp [hanf] at h
       | ok anf =>
         simp only [hanf] at h
