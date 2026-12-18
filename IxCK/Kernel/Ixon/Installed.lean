@@ -102,10 +102,7 @@ theorem declCSkels_suffix (pd : Declaration md) (sk : List (InstallSkel md)) : s
     simp only [declCSkels]
     split
     · exact consFold_suffix _ _ _
-    · unfold indDeclSkels
-      split
-      · exact nativeSkels_suffix _ _
-      · exact indDeclSkelsModeled_suffix _ _
+    · exact indDeclSkels_suffix _ _ _
 
 /-- A declaration's own skeleton is among those it installs. -/
 theorem declSkel_mem {pd : Declaration md} {s : InstallSkel md} (h : declSkel pd = some s)

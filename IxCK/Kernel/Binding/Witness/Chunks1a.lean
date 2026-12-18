@@ -8,7 +8,7 @@ set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in
 theorem chunk1a_ok :
     Ix.Kernel.checkDeclsSilentPreFrom .verified synthFuel synthEvidences Env.empty (chunk1a.map (·, true)) = .ok env1a :=
-  eq_ok_env_of_isOkEnv (by decide +kernel)
+  checkDeclsFastLeq_refines (eq_ok_env_of_isOkEnv (by decide +kernel))
 
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 200000 in

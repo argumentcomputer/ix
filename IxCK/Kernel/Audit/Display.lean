@@ -177,8 +177,11 @@ open Ix.Kernel.Audit.Display in
 -- Step 6b: the binder's and the let's derived equalities, which compare the
 -- annotation with the subsingleton's constant decision (the guards at the
 -- end): reached from structural identity (`Expr.ptrDec`, the derived
--- `DecidableEq (Expr md)`) and the binder comparisons of `beqGoX`.
-/-- info: derived instances of display structures in the fold's runtime closure: [Ix.Kernel.instDecidableEqBinderMeta.decEq,
+-- `DecidableEq (Expr md)`), the binder comparisons of `beqGoX`, and the uniform
+-- inductive installer's binder comparisons (the instance itself and its boxed form).
+/-- info: derived instances of display structures in the fold's runtime closure: [Ix.Kernel.instDecidableEqBinderMeta,
+ Ix.Kernel.instDecidableEqBinderMeta._boxed,
+ Ix.Kernel.instDecidableEqBinderMeta.decEq,
  Ix.Kernel.instDecidableEqLetMeta.decEq] -/
 #guard_msgs in
 run_cmd liftTermElabM do

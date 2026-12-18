@@ -1,5 +1,6 @@
 import Ix.Cert.SourceDeclares
 import IxCK.Kernel.Verify.Rename.UnionFold
+import IxCK.Kernel.Verify.Inductives.BlockRunInds
 
 /-! # What an accepted declaration installs
 
@@ -548,10 +549,390 @@ theorem checkNative_installs (env : Env md) (p₀ : NativeParts md) :
   refine ⟨fun _ => ExPost.mono (fun r hr => ⟨fun _ => tail r.1 hr, fun _ => ?_⟩) (pass _), trivial⟩
   exact ExPost.mono (fun r hr => ⟨fun _ => tail r.1 hr, trivial⟩) (pass _)
 
-/-! ## Inductive declarations -/
+/-! ## Uniform checked inductive blocks -/
 
 theorem quotName_reserved : reservedBasisNames.contains (quotName : Key md) = true := by
   cases md <;> decide
+
+theorem blockSplit_mem : ∀ {block : List (Ix.Kernel.ConstantInfo md)} {cvTs cs rs},
+    blockSplit block = some (cvTs, cs, rs) →
+    ∀ ci ∈ block,
+      (∃ cv caps, ci = .indInfo cv caps ∧ cv ∈ cvTs) ∨
+      (∃ cv nP nF, ci = .ctorInfo cv nP nF ∧ (cv, nP, nF) ∈ cs) ∨
+      (∃ cv mI rP rules, ci = .recInfo cv mI rP rules ∧ (cv, mI, rP, rules) ∈ rs)
+  | [], _, _, _, _, _, h => nomatch h
+  | ci :: rest, _, _, _, h, x, hx => by
+    cases ci with
+    | indInfo cv caps =>
+      simp only [blockSplit, Bind.bind, Option.bind] at h
+      cases hr : blockSplit rest with
+      | none => rw [hr] at h; exact nomatch h
+      | some t =>
+        obtain ⟨ts', cs', rs'⟩ := t
+        rw [hr] at h
+        injection h with heq
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj heq
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact Or.inl ⟨cv, caps, rfl, List.mem_cons_self⟩
+        · rcases blockSplit_mem hr x hx with ⟨a, b, rfl, hm⟩ | ⟨a, b, c, rfl, hm⟩ | ⟨a, b, c, d, rfl, hm⟩
+          · exact Or.inl ⟨a, b, rfl, List.mem_cons_of_mem _ hm⟩
+          · exact Or.inr (Or.inl ⟨a, b, c, rfl, hm⟩)
+          · exact Or.inr (Or.inr ⟨a, b, c, d, rfl, hm⟩)
+    | ctorInfo cv nP nF =>
+      simp only [blockSplit, Bind.bind, Option.bind] at h
+      cases hr : blockSplit rest with
+      | none => rw [hr] at h; exact nomatch h
+      | some t =>
+        obtain ⟨ts', cs', rs'⟩ := t
+        rw [hr] at h
+        injection h with heq
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj heq
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact Or.inr (Or.inl ⟨cv, nP, nF, rfl, List.mem_cons_self⟩)
+        · rcases blockSplit_mem hr x hx with ⟨a, b, rfl, hm⟩ | ⟨a, b, c, rfl, hm⟩ | ⟨a, b, c, d, rfl, hm⟩
+          · exact Or.inl ⟨a, b, rfl, hm⟩
+          · exact Or.inr (Or.inl ⟨a, b, c, rfl, List.mem_cons_of_mem _ hm⟩)
+          · exact Or.inr (Or.inr ⟨a, b, c, d, rfl, hm⟩)
+    | recInfo cv mI rP rules =>
+      simp only [blockSplit, Bind.bind, Option.bind] at h
+      cases hr : blockSplit rest with
+      | none => rw [hr] at h; exact nomatch h
+      | some t =>
+        obtain ⟨ts', cs', rs'⟩ := t
+        rw [hr] at h
+        injection h with heq
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj heq
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact Or.inr (Or.inr ⟨cv, mI, rP, rules, rfl, List.mem_cons_self⟩)
+        · rcases blockSplit_mem hr x hx with ⟨a, b, rfl, hm⟩ | ⟨a, b, c, rfl, hm⟩ | ⟨a, b, c, d, rfl, hm⟩
+          · exact Or.inl ⟨a, b, rfl, hm⟩
+          · exact Or.inr (Or.inl ⟨a, b, c, rfl, hm⟩)
+          · exact Or.inr (Or.inr ⟨a, b, c, d, rfl, List.mem_cons_of_mem _ hm⟩)
+    | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | projInfo _ =>
+      simp only [blockSplit] at h; exact nomatch h
+
+theorem blockMemberCounts?_length {nPd k nC : Nat} {names : List (Key md)} {rs} :
+    ∀ {m : Nat} {ts : List (Ix.Kernel.ConstantVal md)} {ns : List Nat},
+      blockMemberCounts? nPd k nC names rs m ts = some ns → ns.length = ts.length
+  | _, [], _, h => by simp only [blockMemberCounts?, Option.some.injEq] at h; subst h; rfl
+  | m, cvT :: ts, ns, h => by
+    simp only [blockMemberCounts?] at h
+    cases hc : blockCounts? nPd k nC rs.length cvT
+        ((rs.find? fun q => recTargetOf names q.2.1 q.1.type == m).map fun q => (q.2.1, q.2.2.1)) with
+    | none => rw [hc] at h; exact nomatch h
+    | some c =>
+      rw [hc] at h
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨ns', hns', rfl⟩ := h
+      simp only [List.length_cons, blockMemberCounts?_length hns']
+
+theorem blockGroups_length (names : List (Key md)) (lps : List LevelParam) (nP k : Nat)
+    (cs : List (Ix.Kernel.ConstantVal md × Nat)) :
+    (blockGroups names lps nP k cs).length = k := by
+  unfold blockGroups
+  split
+  · rename_i h
+    have hk1 : k = 1 := beq_iff_eq.mp h
+    simp [hk1]
+  · simp
+
+theorem blockParts?_split {nP : Nat} {block : List (Ix.Kernel.ConstantInfo md)} {p : BlockParts md}
+    (h : blockParts? nP block = some p) :
+    ∃ cvTs cs rs, blockSplit block = some (cvTs, cs, rs) ∧
+      p.memberNames = cvTs.map (·.name) ∧
+      p.recs.map (·.cvR.name) = rs.map (·.1.name) ∧
+      ∀ ci ∈ block, reservedBasisNames.contains ci.name = false := by
+  simp only [blockParts?, Option.map_eq_some_iff] at h
+  obtain ⟨s, hs, rfl⟩ := h
+  unfold blockShape? at hs
+  cases hsp : blockSplit block with
+  | none => rw [hsp] at hs; exact nomatch hs
+  | some t =>
+    obtain ⟨cvTs, cs, rs⟩ := t
+    rw [hsp] at hs
+    cases cvTs with
+    | nil => exact nomatch hs
+    | cons cvT0 restTs =>
+      cases rs with
+      | nil => exact nomatch hs
+      | cons r0 restRs =>
+        cases hmc : blockMemberCounts? nP (cvT0 :: restTs).length cs.length
+            ((cvT0 :: restTs).map (·.name)) (r0 :: restRs) 0 (cvT0 :: restTs) with
+        | none => simp only [hmc] at hs; exact nomatch hs
+        | some nIdxs =>
+          simp only [hmc] at hs
+          split at hs
+          case isFalse => exact nomatch hs
+          case isTrue hcond =>
+            simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hcond
+            obtain ⟨⟨⟨hresT, hresR⟩, _⟩, hresC⟩ := hcond
+            have hmem_len : nIdxs.length = (cvT0 :: restTs).length := blockMemberCounts?_length hmc
+            have hgrp_len : (blockGroups ((cvT0 :: restTs).map (·.name)) cvT0.levelParams nP
+                (cvT0 :: restTs).length (cs.map fun c => (c.1, c.2.2))).length = (cvT0 :: restTs).length :=
+              blockGroups_length _ _ _ _ _
+            have hzip_names :
+                ((((cvT0 :: restTs).zip nIdxs).zip
+                  (blockGroups ((cvT0 :: restTs).map (·.name)) cvT0.levelParams nP
+                    (cvT0 :: restTs).length (cs.map fun c => (c.1, c.2.2)))).map
+                  fun a => (⟨a.1.1, a.1.2, a.2⟩ : MemberShape md)).map (·.cvT.name) =
+                  (cvT0 :: restTs).map (·.name) := by
+              rw [List.map_map]
+              have h1 := RenPost.zip_map_fst (fun a : Ix.Kernel.ConstantVal md × Nat => a.1.name)
+                ((cvT0 :: restTs).zip nIdxs)
+                (blockGroups ((cvT0 :: restTs).map (·.name)) cvT0.levelParams nP
+                  (cvT0 :: restTs).length (cs.map fun c => (c.1, c.2.2)))
+                (by rw [List.length_zip]; omega)
+              have h2 := RenPost.zip_map_fst (fun c : Ix.Kernel.ConstantVal md => c.name)
+                (cvT0 :: restTs) nIdxs (by omega)
+              simpa only [Function.comp_def] using h1.trans h2
+            have hrec_names :
+                ((r0 :: restRs).map (fun r => (⟨r.1, r.2.2.1, r.2.1,
+                  recTargetOf ((cvT0 :: restTs).map (·.name)) r.2.1 r.1.type, r.2.2.2⟩ : RecShape md))).map
+                  (·.cvR.name) = (r0 :: restRs).map (·.1.name) := by
+              rw [List.map_map]; rfl
+            have hresAll : ∀ ci ∈ block, reservedBasisNames.contains ci.name = false := by
+              intro ci hci
+              rcases blockSplit_mem hsp ci hci with ⟨cv, caps, rfl, hm⟩ | ⟨cv, nP', nF', rfl, hm⟩ | ⟨cv, mI, rP, rules, rfl, hm⟩
+              · exact hresT cv hm
+              · exact (hresC (cv, nP', nF') hm).2
+              · exact hresR (cv, mI, rP, rules) hm
+            split at hs
+            · injection hs with hs'
+              subst hs'
+              exact ⟨cvT0 :: restTs, cs, r0 :: restRs, rfl, hzip_names, hrec_names, hresAll⟩
+            · injection hs with hs'
+              subst hs'
+              exact ⟨cvT0 :: restTs, cs, r0 :: restRs, rfl, hzip_names, hrec_names, hresAll⟩
+
+theorem consBlockInds_installs (p : BlockShape md) (isRec : Bool) :
+    ∀ (cvs : List (Ix.Kernel.ConstantVal md)) (m : Nat) (env : Env md),
+      Keeps env (consBlockInds p isRec cvs m env) ∧
+      ∀ cv ∈ cvs, Installed (consBlockInds p isRec cvs m env) cv.name
+  | [], _, env => ⟨Keeps.refl _, fun _ h => nomatch h⟩
+  | cv :: rest, m, env => by
+    obtain ⟨keep, inst⟩ := consBlockInds_installs p isRec rest (m + 1)
+      ⟨.indInfo cv (blockCapsAt p m isRec) :: env.consts⟩
+    refine ⟨(Keeps.push _ _).trans keep, fun cv' hcv' => ?_⟩
+    rcases List.mem_cons.mp hcv' with rfl | hcv'
+    · exact keep.installed (installed_push _ _)
+    · exact inst cv' hcv'
+
+theorem consBlockCtors_installs (nP : Nat) :
+    ∀ (css : List (List (Ix.Kernel.ConstantVal md × Nat))) (env : Env md),
+      Keeps env (consBlockCtors nP css env) ∧
+      ∀ c ∈ css.flatten, Installed (consBlockCtors nP css env) c.1.name
+  | [], env => ⟨Keeps.refl _, fun _ h => nomatch h⟩
+  | cs :: rest, env => by
+    obtain ⟨k1, i1⟩ := consSumCtors_installs nP cs env
+    obtain ⟨k2, i2⟩ := consBlockCtors_installs nP rest (consSumCtors nP cs env)
+    refine ⟨k1.trans k2, fun c hc => ?_⟩
+    simp only [List.flatten_cons, List.mem_append] at hc
+    rcases hc with hc | hc
+    · exact k2.installed (i1 c hc)
+    · exact i2 c hc
+
+theorem consBlockRecsT_installs (find? : Key md → Option (Ix.Kernel.ConstantInfo md))
+    (res : Ix.Kernel.Expr md → Bool) (p : BlockShape md) :
+    ∀ (out : List (Ix.Kernel.ConstantVal md × TargetMajor md × List (Ix.Kernel.Expr md))) (r : Nat) (env : Env md),
+      Keeps env (consBlockRecsT find? res p r out env) ∧
+      ∀ x ∈ out, Installed (consBlockRecsT find? res p r out env) x.1.name
+  | [], _, env => ⟨Keeps.refl _, fun _ h => nomatch h⟩
+  | x :: rest, r, env => by
+    simp only [consBlockRecsT]
+    obtain ⟨keep, inst⟩ := consBlockRecsT_installs find? res p rest (r + 1) _
+    refine ⟨(Keeps.push _ _).trans keep, fun x' hx' => ?_⟩
+    rcases List.mem_cons.mp hx' with rfl | hx'
+    · exact keep.installed (installed_push _ _)
+    · exact inst x' hx'
+
+theorem classRecsRulesOk_names (w : StructWalkers md) (feT feR : FEnv md) (g : ClassGen md)
+    (recOf : Nat → Option (Key md)) (pw : PropWhen) :
+    ∀ (cvs : List (Ix.Kernel.ConstantVal md)) (cs : List Nat), cvs.length = cs.length →
+      ExPost (classRecsRulesOk ops w feT feR g recOf pw cvs cs)
+        (fun out => out.map (·.1) = cvs)
+  | [], [], _ => by simp [classRecsRulesOk]
+  | cvG :: cvs, c :: cs, hlen => by
+    simp only [classRecsRulesOk]
+    rw [ExPost.post_bind]; refine ExPost.of_forall fun rhss => ?_
+    rw [ExPost.post_bind]
+    refine ExPost.mono (fun xs hxs => ?_) (classRecsRulesOk_names w feT feR g recOf pw cvs cs (by simpa using hlen))
+    rw [ExPost.post_pure]
+    simp only [List.map_cons, hxs]
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+
+theorem checkBlockInds_installs (env : Env md) (p₀ : BlockParts md) (isRec : Bool) :
+    ExPost (checkBlockInds ops env p₀ isRec)
+      (fun r => ∀ k ∈ p₀.memberNames, Installed r.1 k) := by
+  unfold checkBlockInds
+  split
+  · simp
+  · rename_i ms0 rest hm
+    rw [ExPost.post_bind]
+    refine ExPost.mono (fun r h₀ => ?_) (RenPost.checkBlockTele_post (ops := ops) env p₀.nP ms0)
+    obtain ⟨cvTa0, s0⟩ := r
+    rw [ExPost.post_bind]
+    refine ExPost.mono (fun cvs h₁ => ?_) (RenPost.checkBlockTeles_post (ops := ops) env p₀.nP rest)
+    rw [ExPost.post_bind]
+    refine ExPost.of_forall fun _ => ?_
+    rw [ExPost.post_pure]
+    intro k hk
+    have hnames : (cvTa0 :: cvs.map (·.1)).map (·.name) = p₀.memberNames := by
+      rw [List.map_cons, List.map_map, BlockShape.memberNames, hm, List.map_cons, h₀.1]
+      exact congrArg _ h₁.1
+    rw [← hnames] at hk
+    obtain ⟨cv, hcv, rfl⟩ := List.mem_map.mp hk
+    exact (consBlockInds_installs _ isRec _ 0 env).2 cv hcv
+
+theorem checkBlockClasses_len (fe₁ : FEnv md) (env₁ : Env md) (p : BlockShape md)
+    (params : List (Ix.Kernel.Expr md)) (ctorsAs : List (List (Ix.Kernel.ConstantVal md × Nat))) :
+    ExPost (checkBlockClasses ops fe₁ env₁ p params ctorsAs)
+      (fun r => r.1.recCls.length = p.recs.length) := by
+  unfold checkBlockClasses
+  try dsimp only
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun rd => ?_
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun keys => ?_
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun Ms => ?_
+  split
+  rotate_left
+  · simp
+  split
+  rotate_left
+  · simp
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun auxList => ?_
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  split
+  rotate_left
+  · simp
+  split
+  rotate_left
+  · simp
+  rename_i hlen
+  rw [ExPost.post_pure]
+  simp only [Bool.and_eq_true, beq_iff_eq] at hlen
+  rw [hlen.2, List.length_range, hlen.1]
+
+theorem targetRecPins_split (p : BlockShape md) (block : List (Ix.Kernel.ConstantInfo md)) :
+    ExPost (targetRecPins p block : CheckM md Unit)
+      (fun _ => ∃ cvTs cs rs, blockSplit block = some (cvTs, cs, rs) ∧
+        p.allCtors.map (·.1.name) = cs.map (·.1.name)) := by
+  unfold targetRecPins
+  try dsimp only
+  split; rotate_left; · simp
+  split; rotate_left; · simp
+  split; rotate_left; · simp
+  cases hsp : blockSplit block with
+  | none => simp
+  | some t =>
+    obtain ⟨cvTs, cs, rs⟩ := t
+    try dsimp only
+    split; rotate_left; · simp
+    rename_i hcond
+    rw [ExPost.post_pure]
+    simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+    exact ⟨cvTs, cs, rs, rfl, hcond.2⟩
+
+theorem genRecCheck_installs (so : ShadowOps md (CheckM md)) (fe : FEnv md) (p : BlockShape md)
+    (nestedBit singleCtorSub : Bool) (params : List (Ix.Kernel.Expr md)) (tbl : List (NestCtorNf md))
+    (rd : ClassRead md) (Ms : List (TargetMajor md)) (auxList : List (AuxClassEntry md))
+    (cvTas : List (Ix.Kernel.ConstantVal md)) (block : List (Ix.Kernel.ConstantInfo md))
+    (hlenR : rd.recCls.length = p.recs.length) :
+    ExPost (genRecCheck so fe p nestedBit singleCtorSub params tbl rd Ms auxList cvTas block)
+      (fun r => (∃ cvTs cs rs, blockSplit block = some (cvTs, cs, rs) ∧
+          p.allCtors.map (·.1.name) = cs.map (·.1.name)) ∧
+        r.1.map (·.1.name) = p.recs.map (·.cvR.name)) := by
+  unfold genRecCheck
+  try dsimp only
+  rw [ExPost.post_bind]
+  refine ExPost.mono (fun _ hpin => ?_) (targetRecPins_split p block)
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun cvRis => ?_
+  split; rotate_left; · simp
+  split; rotate_left; · simp
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  split; rotate_left; · simp
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  rw [ExPost.post_bind]
+  refine ExPost.mono (fun cvGs hG => ?_) (RenPost.classRecTysOk_post (ops := so.opsAt fe) fe _ p.k p.recs cvRis
+    rd.recCls)
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  have hlenG : cvGs.length = rd.recCls.length := by
+    have hl := congrArg List.length hG.1
+    simp only [List.length_map] at hl
+    omega
+  rw [ExPost.post_bind]
+  refine ExPost.mono (fun out hO => ?_) (classRecsRulesOk_names (ops := so.opsRuleR _) _ _ _ _ _ _ cvGs rd.recCls hlenG)
+  rw [ExPost.post_bind]; refine ExPost.of_forall fun _ => ?_
+  rw [ExPost.post_pure]
+  refine ⟨hpin, ?_⟩
+  rw [← hG.1, ← hO, List.map_map]; rfl
+
+theorem checkBlock_installs (env : Env md) (block : List (Ix.Kernel.ConstantInfo md))
+    (nP : Nat) (p₀ : BlockParts md) (hp : blockParts? nP block = some p₀) :
+    ExPost (checkBlock ops env block p₀)
+      (fun e => InstallsAll e (.indDecl block nP) ∧ (quotName : Key md) ∉ block.map (·.name)) := by
+  intro e he
+  obtain ⟨_, hndM, _, _, q, hpass, htail⟩ := BlockRun.checkBlock_inv (X := BlockRun.excObsCheck) he
+  obtain ⟨hI_q, hM_q, hR_q, hC_q, hL_q⟩ :
+      (∀ k ∈ p₀.memberNames, Installed q.env₁ k) ∧
+      q.p.members = p₀.members ∧ q.p.recs = p₀.recs ∧
+      q.ctorsAs.flatten.map (·.1.name) = p₀.allCtors.map (·.1.name) ∧
+      q.rd.recCls.length = q.p.recs.length := by
+    obtain ⟨_, hM, hR, hC, _⟩ := RenPost.checkBlockPass_post (Q := fun _ => True)
+      (ops := ops) env p₀ (blockRawRec p₀) (fun _ _ => trivial) hndM q hpass
+    obtain ⟨_, _, _, _, _, hInd, _, _, hcls, _, _, _, _, hqp⟩ :=
+      BlockRun.checkBlockPass_inv (X := BlockRun.excObsCheck) hpass
+    have hI := checkBlockInds_installs (ops := ops) env p₀ (blockRawRec p₀) _ hInd
+    have hL := checkBlockClasses_len (ops := ops) _ _ _ _ _ _ hcls
+    exact ⟨hI, hM, hR, hC, by rw [hqp]; exact hL⟩
+  obtain ⟨_, out, _, _, _, hRec, _, hTab⟩ := BlockRun.checkBlockTail_inv (X := BlockRun.excObsCheck) htail
+  have hGTab := RenPost.checkBlockTables_post (Q := fun _ => True) q.p.toBlockShape _ _
+    (fun _ _ => trivial) e hTab
+  obtain ⟨newTab, hconstsTab, _, _⟩ := hGTab
+  have hKTab : Keeps (consBlockRecsT (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+      (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape 0 out
+      (consBlockCtors q.p.nP q.ctorsAs q.env₁)) e := fun c hc => by
+    rw [hconstsTab]; exact List.mem_append_right _ hc
+  obtain ⟨hpin_eq, hout_names⟩ := genRecCheck_installs (ShadowOps.ofOps ops) _ q.p.toBlockShape
+    (blockNestedBit q.p.toBlockShape q.kinds) q.singleCtorSub q.params q.tbl.toList
+    q.rd q.cls q.auxList q.cvTas block hL_q _ hRec
+  obtain ⟨cvTs, cs, rs, hsp, hT_names, hR_names, hresAll⟩ := blockParts?_split hp
+  obtain ⟨cvTs', cs', rs', hsp', hcs_eq⟩ := hpin_eq
+  rw [hsp] at hsp'
+  injection hsp' with hsp''
+  obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj hsp''
+  have hKC := (consBlockCtors_installs q.p.nP q.ctorsAs q.env₁).1
+  have hIC := (consBlockCtors_installs q.p.nP q.ctorsAs q.env₁).2
+  have hKR := (consBlockRecsT_installs (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+      (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape out 0
+      (consBlockCtors q.p.nP q.ctorsAs q.env₁)).1
+  have hIR := (consBlockRecsT_installs (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+      (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape out 0
+      (consBlockCtors q.p.nP q.ctorsAs q.env₁)).2
+  have hAllCtorsEq : q.p.allCtors = p₀.allCtors := by
+    simp only [BlockShape.allCtors, hM_q]
+  refine ⟨fun k hk => ?_, fun hq => ?_⟩
+  · obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hk
+    rcases blockSplit_mem hsp ci hci with ⟨cv, caps, rfl, hm⟩ | ⟨cv, nP', nF', rfl, hm⟩ | ⟨cv, mI, rP, rules, rfl, hm⟩
+    · have hkM : cv.name ∈ p₀.memberNames := hT_names ▸ List.mem_map_of_mem hm
+      exact (hKC.trans (hKR.trans hKTab)).installed (hI_q _ hkM)
+    · have hkC : cv.name ∈ q.ctorsAs.flatten.map (·.1.name) := by
+        rw [hC_q, ← hAllCtorsEq, hcs_eq]
+        exact List.mem_map_of_mem (f := fun x : Ix.Kernel.ConstantVal md × Nat × Nat => x.1.name) hm
+      obtain ⟨c', hc', he'⟩ := List.mem_map.mp hkC
+      exact (hKR.trans hKTab).installed (by show Installed _ cv.name; rw [← he']; exact hIC c' hc')
+    · have hkR : cv.name ∈ out.map (·.1.name) := by
+        rw [hout_names, hR_q, hR_names]
+        exact List.mem_map_of_mem (f := fun x : Ix.Kernel.ConstantVal md × Nat × Nat × List (RecRule md) => x.1.name) hm
+      obtain ⟨x', hx', he'⟩ := List.mem_map.mp hkR
+      exact hKTab.installed (by show Installed _ cv.name; rw [← he']; exact hIR x' hx')
+  · obtain ⟨ci, hci, hn⟩ := List.mem_map.mp hq
+    have hu := hresAll ci hci
+    rw [hn, quotName_reserved] at hu
+    cases hu
+
+/-! ## Inductive declarations -/
 
 /-- No pinned inductive block holds the quotient type's name. -/
 theorem pin_noQuot {block : List (Ix.Kernel.ConstantInfo md)} {kind : BasisKind}
@@ -583,23 +964,8 @@ theorem checkDecl_installs_ind (ev : Evidences md) (env : Env md)
     intro _
     split
     · rename_i p hp
-      refine ExPost.mono (fun e he => ⟨fun k hk => ?_, fun hq => ?_⟩) (checkNative_installs env p)
-      · obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hk
-        rcases (nativeParts?_members hp ci hci).1 with h | ⟨c, hc, h⟩ | h
-        · rw [h]; exact he.1
-        · rw [h]; exact he.2.1 c hc
-        · rw [h]; exact he.2.2
-      · obtain ⟨ci, hci, hn⟩ := List.mem_map.mp hq
-        have hu := (nativeParts?_members hp ci hci).2
-        rw [hn, quotName_reserved] at hu
-        cases hu
-    · refine ExPost.mono (fun e he => ⟨fun k hk => ?_, fun hq => ?_⟩) (checkModeled_installs env block)
-      · obtain ⟨ci, hci, rfl⟩ := List.mem_map.mp hk
-        exact (he ci hci).1
-      · obtain ⟨ci, hci, hn⟩ := List.mem_map.mp hq
-        have hu := (he ci hci).2
-        rw [hn, quotName_reserved] at hu
-        cases hu
+      exact checkBlock_installs env block nP p hp
+    · exact fun e h => absurd h (checkShapeless_post env block e)
 
 /-- **An accepted declaration installs the names it installs itself.** -/
 theorem checkDecl_installs (ev : Evidences md) (env : Env md) (d : Declaration md) :

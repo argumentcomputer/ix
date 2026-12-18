@@ -198,10 +198,13 @@ theorem pairRen : DeclIndRenRunJ (runJ .verified 16) envAdv block env₂ :=
 
 /-! ## The models -/
 
-/-- The advice environment carries the fold invariant (`foldPM` on the accepted run). -/
+/-- The advice environment carries the fold invariant (`foldPMU_noInd` on the accepted run). -/
 theorem envAdv_ok (W : Type u) [SetTheory W] : EnvModelOk W .verified envAdv :=
-  foldPM (ev := []) (F := 16) rfl advDecls Env.empty
-    ⟨⟨EnvModelM.empty W .verified⟩, EtaFamiliesClosed.empty⟩ advRun_eq
+  (foldPMU_noInd (ev := []) (F := 16) rfl advDecls Env.empty
+    (by intro d hd
+        simp only [advDecls, List.mem_cons, List.not_mem_nil, or_false] at hd
+        rcases hd with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> trivial)
+    EnvModelOkU.empty advRun_eq).toOk
 
 /-- **The variant's model step at the pair**: `declIndStepRenJ` at the kernel's runs extends
 the advice environment's model to the block's. -/

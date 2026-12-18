@@ -47,7 +47,7 @@ universe w
 variable {V : Type w} [SetTheory V] {μ : CheckMode}
 variable {ev : Evidences md}
 
-/-- **Acceptance** (at any `FoldConfig`): what the fold accepts carries the model. -/
+/-- **Acceptance** (at any `FoldConfig`). -/
 theorem checkDecls_sound_cfg (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {cfg : FoldConfig} {env' : Env md}
     (h : checkDecls μ ev ds cfg = .ok env') :
@@ -55,16 +55,14 @@ theorem checkDecls_sound_cfg (hμ : μ.verifiedChecks = true)
   obtain ⟨fc, rfl⟩ := checkDecls_fullyChecked μ h
   exact fullyChecked_sound V hμ fc
 
-/-- **Acceptance**: what the fold accepts carries the model. -/
+/-- **Acceptance**. -/
 theorem checkDecls_sound (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {env' : Env md}
     (h : checkDecls μ ev ds = .ok env') :
     Nonempty (EnvModelM V μ env') :=
   checkDecls_sound_cfg hμ h
 
-/-- **The fold's letter about `Empty`**: the checker, running a
-validating mode, never accepts a stream in which some stored constant
-has type `Empty`.  Hypotheses are input-level only. -/
+/-- **The fold's letter about `Empty`**. -/
 theorem no_proof_of_Empty_cached (V : Type w) [SetTheory V]
     {μ : CheckMode} (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {env' : Env md}
@@ -84,9 +82,7 @@ theorem no_proof_of_False_cached_cfg (V : Type w) [SetTheory V]
   obtain ⟨mp⟩ := checkDecls_sound_cfg (V := V) hμ h
   exact fun c hc hty => no_constant_of_False mp c hc hty
 
-/-- **The fold's letter about `False`**: the same letter at
-the pinned `False` block — no hypothesis about how the stream declared
-`False`.  The step the main corollary rests on is this at `.verified`. -/
+/-- **The fold's letter about `False`**. -/
 theorem no_proof_of_False_cached (V : Type w) [SetTheory V]
     {μ : CheckMode} (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {env' : Env md}
@@ -95,19 +91,9 @@ theorem no_proof_of_False_cached (V : Type w) [SetTheory V]
       c.toConstantVal.type = .const falseName [] → False :=
   no_proof_of_False_cached_cfg V hμ h
 
-/-! ## The fold that admits user axioms
+/-! ## The fold that admits user axioms -/
 
-`checkDeclsWithUserAxioms` (`IxCK/Kernel/Cached/Policy.lean`) also admits user
-axioms, and an accept is conditional on them. These letters are what holds
-unconditionally: over records that declare no user axiom
-(`userAxiomsOfDecls`), the fold is `checkDecls`
-(`checkDeclsWithUserAxioms_eq_checkDecls`), so its accept carries the model.
-(The letters these replace, `checkDecls_sound_conditional` and
-`no_proof_of_False_cached_conditional`, were about `checkDecls`, with a
-premise of type `… → True`.) -/
-
-/-- **Acceptance without user axioms** (at any `FoldConfig`): what the fold that
-admits user axioms accepts from records that declare none carries the model. -/
+/-- **Acceptance without user axioms** (at any `FoldConfig`). -/
 theorem checkDeclsWithUserAxioms_sound_cfg (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {cfg : FoldConfig} {env' : Env md}
     (h : checkDeclsWithUserAxioms μ ev ds cfg = .ok env')
@@ -116,8 +102,7 @@ theorem checkDeclsWithUserAxioms_sound_cfg (hμ : μ.verifiedChecks = true)
   rw [checkDeclsWithUserAxioms_eq_checkDecls μ ev ds hnone cfg] at h
   exact checkDecls_sound_cfg hμ h
 
-/-- **Acceptance without user axioms**: what the fold that admits user axioms
-accepts from records that declare none carries the model. -/
+/-- **Acceptance without user axioms**. -/
 theorem checkDeclsWithUserAxioms_sound (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {env' : Env md}
     (h : checkDeclsWithUserAxioms μ ev ds = .ok env')
@@ -125,9 +110,7 @@ theorem checkDeclsWithUserAxioms_sound (hμ : μ.verifiedChecks = true)
     Nonempty (EnvModelM V μ env') :=
   checkDeclsWithUserAxioms_sound_cfg hμ h hnone
 
-/-- **The letter about `False`, without user axioms**: the fold that admits
-user axioms, running a validating mode, never accepts records that declare
-none in which some stored constant has type `False`. -/
+/-- **The letter about `False`, without user axioms**. -/
 theorem no_proof_of_False_cached_userAxioms (V : Type w) [SetTheory V]
     {μ : CheckMode} (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {env' : Env md}

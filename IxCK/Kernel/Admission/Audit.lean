@@ -176,11 +176,14 @@ externs, `implemented_by`, `unsafe`, csimp and their rulings are unchanged. -/
 -- `CoreC`/`Installed` `@[csimp]` fast paths update counts with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` for the uniform inductive installer adds 21 compiled
 -- functions; inherited externs, unsafe, csimp, and all ruled counts are unchanged.
+-- Uniform inductive installer host cutover updates the compiled-function count (`10189 -> 11258`),
+-- inherited stdlib csimp (`14 -> 15`), and ruled csimp (`55 -> 54`); externs, `implemented_by`,
+-- `unsafe`, and `computed_field` counts are unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.preflight,
  Ix.Kernel.Admission.uniqueKeys,
  Ix.Kernel.Admission.authenticate,
  Ix.Kernel.Admission.decodeRecords,
- Ix.Kernel.Admission.checkBytes]: 10189 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+ Ix.Kernel.Admission.checkBytes]: 11258 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Admission.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
@@ -580,6 +583,6 @@ theorems reduce to `checkBytes`'s, and its runtime closure is fenced here. -/
 #eval Ix.Kernel.Admission.maxRecordLevelParams
 
 -- The strict entry reaches no extern, unsafe or ruled replacement beyond `checkBytes`'s.
-/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 10230 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 14; ruled computed_field 31, implemented_by 1, csimp 55 -/
+/-- info: runtime closure of [Ix.Kernel.Admission.checkBytesStrict]: 11299 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 54 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Kernel.Admission.checkBytesStrict] #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings

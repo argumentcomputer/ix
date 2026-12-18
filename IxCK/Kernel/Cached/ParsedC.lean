@@ -266,12 +266,12 @@ threaded from the fold. -/
     -- TASK #228: the stream's DECLARED parameter count, checked before
     -- the dispatch and for both routes (`checkDecl`'s twin).
     if indParamsOk nP block then
-      -- ONE ROUTE (task #210), dispatched by the RECOGNISER alone (task
-      -- #219): a recognised block is the fixpoint route's, every other
-      -- one the modeled path's (its model the in-process modeller's).
-      match nativeParts? nP block with
-      | some p => checkNativeS mode fe p
-      | none => checkIndDeclSF mode fe block
+      -- ONE ROUTE, dispatched by the RECOGNISER alone (`checkDecl`'s twin):
+      -- a recognised block is the uniform installer's, every other one
+      -- declines once its formers are checked as constants.
+      match blockParts? nP block with
+      | some p => checkBlockS mode fe block p
+      | none => checkShapelessS mode fe block
     else throw (.invalid "number of parameters mismatch")
   | .quotDecl k cv =>
     -- `checkDecl`'s twin (task #293): the `type` record installs the

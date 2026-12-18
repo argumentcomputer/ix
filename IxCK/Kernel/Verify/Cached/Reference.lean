@@ -114,7 +114,7 @@ theorem installRun_ref {V : Type w} [SetTheory V] (hμ : μ.verifiedChecks = tru
     {p : Nat × FEnv md × Array (PendingCheck md)} {s : CState md}
     {q : Nat × FEnv md × Array (PendingCheck md)} {s' : CState md} {core : CoreConfig}
     (hrun : InstallRun μ ev ds p s q s') :
-    p.2.1 = mkFEnv p.2.1.env → EnvModelOk V μ p.2.1.env →
+    p.2.1 = mkFEnv p.2.1.env → EnvModelOkU V μ p.2.1.env →
     NodupNames q.2.1.env →
     (∀ pc ∈ q.2.2.toList, ∃ s'', checkPending μ q.2.1 pc { core } = .ok ((), s'')) →
     ∃ F, ds.foldlM (checkDecl μ (fueledOps μ F) ev) p.2.1.env = .ok q.2.1.env := by
@@ -137,10 +137,9 @@ theorem installRun_ref {V : Type w} [SetTheory V] (hμ : μ.verifiedChecks = tru
     rw [List.foldlM_cons, checkDecl_mono (Nat.le_max_left F₁ F₂) hF₁]
     exact checkDeclsFrom_mono (Nat.le_max_right F₁ F₂) hF₂
 
-/-- **The executed fold refines the reference fold**: an
-accept of `Cached.checkDecls` (at any `FoldConfig`) is a reference accept of the same
-environment. The set theory is a hypothesis of the walk, not of the
-statement's meaning (see `installRun_ref`). -/
+/-- **The executed fold refines the reference fold**: an accept of
+`checkDecls` at any `FoldConfig` is a reference accept (`AcceptsRef`) of
+the same environment. -/
 theorem checkDecls_refines_ref (V : Type w) [SetTheory V] (hμ : μ.verifiedChecks = true)
     {ds : Array (Declaration md)} {cfg : FoldConfig} {env : Env md}
     (h : checkDecls μ ev ds cfg = .ok env) :
@@ -148,7 +147,7 @@ theorem checkDecls_refines_ref (V : Type w) [SetTheory V] (hμ : μ.verifiedChec
   obtain ⟨fc, rfl⟩ := checkDecls_fullyChecked μ h
   obtain ⟨n, s, r⟩ := fc.1.run
   have hchain := installRun_trace μ r (PushChain.refl Env.empty)
-  exact installRun_ref (V := V) hμ r rfl ⟨⟨EnvModelM.empty V μ⟩, EtaFamiliesClosed.empty⟩
+  exact installRun_ref (V := V) hμ r rfl EnvModelOkU.empty
     (hchain.1.2.2 List.nodup_nil) fc.records
 
 end Ix.Kernel.Cached

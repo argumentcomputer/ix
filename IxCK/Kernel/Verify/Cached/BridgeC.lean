@@ -667,9 +667,9 @@ theorem checkDeclStepC_run (hμ : mode.verifiedChecks = true) {env : Env md} (he
         | some kind => checkBasisDeclC (mkFEnv env) kind
         | none =>
           if indParamsOk nP block = true then
-            (match nativeParts? nP block with
-              | some p => checkNativeS mode (mkFEnv env) p
-              | none => checkIndDeclSF mode (mkFEnv env) block)
+            (match blockParts? nP block with
+              | some p => checkBlockS mode (mkFEnv env) block p
+              | none => checkShapelessS mode (mkFEnv env) block)
           else throw (CheckError.invalid "number of parameters mismatch"))
         s₀.reset = .ok (fe', s') := hd
     cases hpin : basisPinHit block with
@@ -686,8 +686,8 @@ theorem checkDeclStepC_run (hμ : mode.verifiedChecks = true) {env : Env md} (he
       rw [hpin] at hd
       by_cases hok : indParamsOk nP block = true
       · rw [if_pos hok] at hd
-        obtain ⟨hres', hfe, F, hF⟩ :=
-          checkModeledOrNativeSF_run hμ henv hshape hpin hok (CSOKF.reset s₀) hd
+        obtain ⟨hres', hfe, -, F, hF⟩ :=
+          checkUniformSF_run hμ henv hshape hpin hok (CSOKF.reset s₀) hd
         exact ⟨hres', hfe, F, hF⟩
       · rw [if_neg hok] at hd
         exact nomatch hd

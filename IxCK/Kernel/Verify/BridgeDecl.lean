@@ -2,6 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.Fueled
 public import IxCK.Kernel.Checker
+public import IxCK.Kernel.Verify.BlockRel.Nat
 
 public section
 
@@ -962,6 +963,33 @@ theorem checkBasisDecl_datF (env : Env md) (kind : BasisKind) (F : Nat) :
   · rw [if_neg hq, if_neg hq, foldlM_atF]
     simp only [installBasisDecl_datF]
 
+/-! ### The uniform installer, at fuel `F`
+
+One instantiation of the installer's stage lemmas (`BlockRel/Inst.lean`) at
+the fueled-family relation `fuelRelX F` (`BlockRel/Nat.lean`). -/
+
+theorem fueledOpsM_opsRelAt (F : Nat) (env : Env md) :
+    OpsRelAt (fuelRelX F) env (fueledOpsM mode) (fueledOps mode F) :=
+  ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ _ => rfl⟩
+
+theorem checkBlock_datF (env : Env md) (block : List (ConstantInfo md)) (p : BlockParts md)
+    (F : Nat) :
+    (checkBlock (fueledOpsM mode) env block p).val F =
+      checkBlock (fueledOps mode F) env block p :=
+  checkBlock_rel (fun env' => fueledOpsM_opsRelAt F env') env block p
+
+theorem checkBlockF_datF (fe : FEnv md) (block : List (ConstantInfo md)) (p : BlockParts md)
+    (F : Nat) :
+    (checkBlockF (fueledOpsM mode) fe block p).val F =
+      checkBlockF (fueledOps mode F) fe block p :=
+  checkBlockF_rel (fun env' => fueledOpsM_opsRelAt F env') fe block p
+
+theorem checkShapeless_datF (env : Env md) (block : List (ConstantInfo md)) (F : Nat) :
+    (checkShapeless (fueledOpsM mode) env block).val F =
+      checkShapeless (fueledOps mode F) env block :=
+  checkShapeless_rel (fueledOpsM_opsRelAt F env) block
+
 theorem checkDecl_datF (env : Env md) (d : Declaration md) (F : Nat) :
     (checkDecl mode (fueledOpsM mode) ev env d).val F =
       checkDecl mode (fueledOps mode F) ev env d := by
@@ -1086,8 +1114,8 @@ theorem checkDecl_datF (env : Env md) (d : Declaration md) (F : Nat) :
     · exact checkBasisDecl_datF env _ F
     · split
       · split
-        · exact checkNative_datF env _ F
-        · exact checkModeled_datF env block F
+        · exact checkBlock_datF env block _ F
+        · exact checkShapeless_datF env block F
       · rfl
 
 theorem checkDeclsPure_datF (ds : List (Declaration md)) (F : Nat) :

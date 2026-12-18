@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Inductives.NativeInstall
+public import IxCK.Kernel.Inductives.BlockTail
 
 @[expose] public section
 
@@ -12,8 +13,8 @@ on success, returns the extended environment.  `checkDeclsPure` folds it
 over a list of declarations, starting from the empty environment.  The
 entry-point records (`CheckerOps` and its instantiations) and the
 common `checkConstantVal` live in `IxCK/Kernel/CheckerBase.lean`;
-the modeled-inductive install in `IxCK/Kernel/Inductives/Modeled.lean`; the
-direct simple-structure install in `IxCK/Kernel/Inductives/StructInstall.lean`.
+the uniform inductive installer (`checkBlock`, recogniser `blockParts?`) in
+`IxCK/Kernel/Inductives/BlockTail.lean`.
 Verification: `Ix.Kernel.Verify.*` (inversions and claims) and
 `Ix.Kernel.Model.*` (the graded model's capstones).
 -/
@@ -248,8 +249,26 @@ def checkBasisDecl (env : Env md) (kind : BasisKind) : m (Env md) := do
       throw (.notImplemented "quotient basis requires the pinned Eq basis")
   kind.declsA.foldlM installBasisDecl env
 
-/-- Check a single declaration, extending the environment on success. -/
-def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
+/-- **An inductive block the recogniser does not read** (`blockParts? =
+none`): its type formers are checked as constants — a reserved name, a
+duplicate, a malformed type are official's rejects and stay rejects —
+and what survives that is a POSITIVE decline, since the uniform installer
+takes every block it recognises and there is no other route.  It never
+returns an environment. -/
+def checkShapeless (ops : (CheckerOps md) m) (env : Env md) (block : List (ConstantInfo md)) :
+    m (Env md) := do
+  block.foldlM (fun (_ : Unit) ci => match ci with
+    | .indInfo cv _ => do
+      let _ ← checkConstantVal ops env cv
+      pure ()
+    | _ => pure ()) ()
+  throw (.notImplemented msg!"inductive block {(block.head?.map (·.name)).getD default}: \
+    shape not recognised")
+
+/-- Check a single declaration, extending the environment on success.
+The mode is part of the signature although no arm reads it; every caller
+and every statement passes it. -/
+def checkDecl (_mode : CheckMode) (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
     (d : Declaration md) : m (Env md) := do
   match d with
   | .defnDecl cv value hint => do
@@ -428,24 +447,15 @@ def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
     -- shape neither route recognises — is rejected rather than
     -- declined (arena 047).
     if indParamsOk nP block then
-      -- ONE ROUTE: the fixpoint route takes every block it
-      -- RECOGNISES — one type former, one recursor, ordinary,
-      -- finitary-recursive or reflexive fields (the structure and sum
-      -- routes it replaced were deleted at Part C).  Everything else is
-      -- the modeled path's, and its model is the in-process modeller's
-      -- (`IxCK/Kernel/Frontend/InModel.lean`), whose records precede the
-      -- block in the very same parse; `checkModeled` DECLINES, naming the
-      -- block, when there is none.  The dispatch is the RECOGNISER alone:
-      -- a mutual or nested block carries several type
-      -- formers, resp. several recursors, so `sumSplit` refuses it
-      -- outright and no model lookup is needed to route it — which is why
-      -- a stream record that happens to be named `T._model` has no effect
-      -- on any block.  The module split (`CheckerBase ← Modeled ←
-      -- Checker`) is why the dispatch lives here and not inside
-      -- `checkModeled`.
-      match nativeParts? nP block with
-      | some p => checkNative ops env p
-      | none => checkModeled mode ops env block
+      -- ONE ROUTE: the uniform checked installer (`checkBlock`,
+      -- `IxCK/Kernel/Inductives/BlockTail.lean`) takes every block it
+      -- RECOGNISES, at any number of members, mutual and nested ones
+      -- included; the dispatch is the RECOGNISER alone.  A block it does not
+      -- read declines, once its formers have been checked as constants
+      -- (`checkShapeless`).  No generated model declaration is read.
+      match blockParts? nP block with
+      | some p => checkBlock ops env block p
+      | none => checkShapeless ops env block
     else throw (.invalid "number of parameters mismatch")
   | .quotDecl k cv =>
     -- **THE QUOTIENT PACKAGE**.  The export writes it as

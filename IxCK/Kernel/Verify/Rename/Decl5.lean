@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Verify.Rename.Modeled7
+public import IxCK.Kernel.Verify.Rename.BlockRen
 
 @[expose] public section
 
@@ -387,10 +388,14 @@ theorem checkDecl_sim (mode : CheckMode) (hops : OpsSim P f L ops ops') {ev : Ev
     | none =>
       simp only [indParamsOk_map]
       refine SimR.ite Iff.rfl (fun _ => ?_) (fun _ => SimR.throw')
-      rw [nativeParts?_map hf nP hd]
-      cases hp : nativeParts? nP block with
-      | some p => exact checkNative_sim hops hE (nativeParts?_good hd hp)
-      | none => exact checkModeled_sim mode hops hE hd
+      rw [blockParts?_map hf nP hd]
+      cases hp : blockParts? nP block with
+      | some p =>
+        simp only [Option.map_some]
+        exact checkBlock_sim hops hE hd (blockParts?_good hd hp)
+      | none =>
+        simp only [Option.map_none]
+        exact checkShapeless_sim
   | quotDecl k cv =>
     simp only [checkDecl, Declaration.mapKeys]
     rw [quotPinHit_ren hf hE.pre k hd]
