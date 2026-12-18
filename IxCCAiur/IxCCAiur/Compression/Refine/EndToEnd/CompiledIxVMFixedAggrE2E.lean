@@ -65,11 +65,84 @@ def digestOfDigest32 (d : Digest32) : Digest :=
   ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
 
 /-- Explicit log coverage for hashed byte strings: each `x ∈ xs` is a valid
-byte list whose concrete BLAKE3 digest is recorded in `l` at `tInput .v6Batch`. -/
+byte list whose concrete plain (unkeyed) BLAKE3 digest is recorded in `l` at
+`DomainSep.plainInput` (`⟨Blake3.iv, 0, payload⟩`), matching `blake3HashBytes`
+under `CertiFri.P3.Encoding.keyedDigest` and disjoint from all `v6` `derive_key`
+transcript and Merkle domains. -/
 def HashCovered (l : Log ByteAns) (xs : List ByteList) : Prop :=
   ∀ x ∈ xs, CompressWrapSpec.ValidBytes x ∧
-    l.dlookup (tInput .v6Batch (byteListToByteArray x)) =
+    l.dlookup (DomainSep.plainInput (byteListToByteArray x)) =
       some (digestOfDigest32 (blake3HashBytes x))
+
+/-- `DomainSep.plainInput` is injective in its byte payload. -/
+theorem plainInput_inj {a b : ByteArray}
+    (h : DomainSep.plainInput a = DomainSep.plainInput b) : a = b :=
+  congrArg DomainSep.KeyedInput.payload h
+
+private theorem digest_eq_of_digestToCV_eq {a b : Digest}
+    (h : Ix.Cert.MultiStark.digestToCV a = Ix.Cert.MultiStark.digestToCV b) : a = b := by
+  cases a; cases b
+  simp only [Ix.Cert.MultiStark.digestToCV, Vector.mk.injEq, Array.mk.injEq,
+    List.cons.injEq, and_true] at h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+  rfl
+
+/-- At `CertiFri.P3.Encoding.keyedDigest`, querying `DomainSep.plainInput` on a
+valid byte list of length `≤ 1024 * 2^64` matches plain `blake3HashBytes`. -/
+theorem keyedDigest_plainInput_eq_blake3 {x : ByteList}
+    (hv : CompressWrapSpec.ValidBytes x) (hlen : byteListLen x ≤ 1024 * 2 ^ 64) :
+    CertiFri.P3.Encoding.keyedDigest (DomainSep.plainInput (byteListToByteArray x)) =
+      digestOfDigest32 (blake3HashBytes x) := by
+  apply digest_eq_of_digestToCV_eq
+  have h1 := Ix.Cert.MultiStark.hashBlocksWith_bytesBlock_eq_digestCVWith
+    CertiFri.P3.Blake3.iv 0 (byteListToByteArray x)
+  have h2 := CompressWrapSpec.blake3HashBytesWithCv_eq_multiStarkDigestCVWith
+    blake3IV 0 ⟨by decide, by decide⟩ hv hlen
+  have hiv : Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3.iv =
+      CompressWrapSpec.digest32ToCV blake3IV := rfl
+  have hto : ∀ d : Digest32,
+      Ix.Cert.MultiStark.digestToCV (digestOfDigest32 d) = CompressWrapSpec.digest32ToCV d :=
+    fun _ => rfl
+  change Ix.Cert.MultiStark.digestToCV
+      (CertiFri.P3.Blake3.hashBlocksWith CertiFri.P3.Blake3.iv 0 (byteListToByteArray x).size
+        (CertiFri.P3.Blake3.bytesBlock (byteListToByteArray x))) = _
+  have hlit0 : ∀ h, u32Lit 0 h = (0 : UInt32) := fun _ => rfl
+  rw [h1, hto, blake3HashBytes, hiv]
+  simpa only [hlit0, byteListToByteArray, List.toList_toArray] using h2.symm
+
+/-- Any valid byte-list collection (`≤ 1024 * 2^64` bytes each) whose
+`DomainSep.plainInput` queries are logged with `CertiFri.P3.Encoding.keyedDigest`
+satisfies `HashCovered`. -/
+theorem hashCovered_of_keyedDigest {l : Log ByteAns} {xs : List ByteList}
+    (hvalid : ∀ x ∈ xs, CompressWrapSpec.ValidBytes x ∧ byteListLen x ≤ 1024 * 2 ^ 64)
+    (hlogged : ∀ x ∈ xs, l.dlookup (DomainSep.plainInput (byteListToByteArray x)) =
+      some (CertiFri.P3.Encoding.keyedDigest (DomainSep.plainInput (byteListToByteArray x)))) :
+    HashCovered l xs := by
+  intro x hx
+  obtain ⟨hv, hlen⟩ := hvalid x hx
+  exact ⟨hv, (hlogged x hx).trans (congrArg some (keyedDigest_plainInput_eq_blake3 hv hlen))⟩
+
+/-- `DomainSep.plainInput` queries are disjoint from `tInput .v6Batch` queries. -/
+theorem plainInput_ne_tInput_v6Batch (a b : ByteArray) :
+    DomainSep.plainInput a ≠ tInput .v6Batch b :=
+  (DomainSep.transcriptInput_ne_plainInput .v6Batch b a).symm
+
+/-- Non-vacuity check: `HashCovered` is satisfied by a concrete `keyedDigest` log entry
+for the empty byte list. -/
+theorem hashCovered_nonvacuous_nil :
+    HashCovered
+      [⟨DomainSep.plainInput ByteArray.empty,
+        CertiFri.P3.Encoding.keyedDigest (DomainSep.plainInput ByteArray.empty)⟩]
+      [.nil] := by
+  apply hashCovered_of_keyedDigest
+  · intro x hx
+    cases List.mem_singleton.mp hx
+    exact ⟨trivial, by decide⟩
+  · intro x hx
+    cases List.mem_singleton.mp hx
+    have he : byteListToByteArray .nil = ByteArray.empty := rfl
+    rw [he]
+    simp
 
 private theorem byteList_eq_of_byteArray_eq {a b : ByteList}
     (ha : CompressWrapSpec.ValidBytes a) (hb : CompressWrapSpec.ValidBytes b)
@@ -91,7 +164,7 @@ theorem digestCollision_of_hashCovered_collision {l : Log ByteAns} {xs : List By
   have hmemB := List.of_mem_dlookup hlb
   have hq := CertiFri.Oracle.eq_of_not_logCollision hnc hmemA hmemB
     (z := digestOfDigest32 (blake3HashBytes a)) rfl (by rw [hhash])
-  exact hne (byteList_eq_of_byteArray_eq va vb (tInput_inj hq))
+  exact hne (byteList_eq_of_byteArray_eq va vb (plainInput_inj hq))
 
 /-- **Adaptive covered collision bound.** For any `Q`-query computation, the
 probability that there exists *any* covered list of hashed byte strings (such as

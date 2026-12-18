@@ -1,4 +1,5 @@
 import MultiStark.FixedIxvmKey
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 import Ix.Cert.Aggr.EndToEnd
 import Ix.Cert.MultiStarkRefinement.MutationControl
 import Ix.Cert.MultiStarkRefinement.WireDeserialize
@@ -2889,6 +2890,82 @@ theorem aggregated_root_sound_fixed_ixvm
   exact ⟨recursionProgram_ast_pinned, aggregateProgramWithIxvmKeyFromDigest_ast_pinned hprog,
     hObs, aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
+/-! ### Keygen Admissibility Guard -/
+
+/-- Executable keygen admissibility guard for a fixed-`kind = 0` `IxVM` verifying key `kb`.
+Decodes `kb` via `CertiFri.P3.Wire.decodeKey` and requires both `Pinned.keyOk k` (stage-1 pinning,
+inner proved security floor, CertiFRI key admission at `k`'s profile bounds, wire-width bounds, and
+`!Pinned.keyHasForbiddenMemseg k`, delegated to `AdmissionSpec.systemHasForbiddenMemseg`) and
+`!Pinned.keyHasUnsegmentedRom k` (no circuit flagged by
+`AdmissionSpec.circuitHasUnsegmentedRomPull`). Returns `false` if `kb` fails to decode or fails
+either check, matching the key-level prefix of `WireBridge.FixedChild.keyChecks`. -/
+def fixedIxvmKeyAdmissible (kb : ByteArray) : Bool :=
+  Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible kb
+
+/-- Exact characterization of `fixedIxvmKeyAdmissible kb = true`. -/
+theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
+    fixedIxvmKeyAdmissible kb = true ↔
+      ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+        Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false :=
+  Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible_iff kb
+
+/-- Any key bytes accepted by `fixedIxvmKeyAdmissible` decode under `CertiFri.P3.Wire.decodeKey`
+to a `Key` satisfying `Pinned.keyOk k = true` (hence `Pinned.keyHasForbiddenMemseg k = false`) and
+`Pinned.keyHasUnsegmentedRom k = false`. -/
+theorem fixedIxvmKeyAdmissible_spec {kb : ByteArray} (h : fixedIxvmKeyAdmissible kb = true) :
+    ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+      Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false :=
+  (fixedIxvmKeyAdmissible_iff kb).mp h
+
+/-- Unpacked `AdmissionSpec` consequence of `fixedIxvmKeyAdmissible kb = true`: neither forbidden
+non-canonical `MEMSEG = 16` lookups (`Pinned.keyHasForbiddenMemseg` /
+`AdmissionSpec.systemHasForbiddenMemseg`) nor unsegmented ROM pulls (`Pinned.keyHasUnsegmentedRom`
+/ `AdmissionSpec.systemHasUnsegmentedRom` / `AdmissionSpec.circuitHasUnsegmentedRomPull`). -/
+theorem fixedIxvmKeyAdmissible_admission {kb : ByteArray} (h : fixedIxvmKeyAdmissible kb = true) :
+    ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+      Pinned.keyHasForbiddenMemseg k = false ∧
+      AdmissionSpec.systemHasForbiddenMemseg
+        (k.circuits.map Pinned.KeyCircuit.toAdmissionView) = false ∧
+      Pinned.keyHasUnsegmentedRom k = false ∧
+      AdmissionSpec.systemHasUnsegmentedRom
+        (k.circuits.map Pinned.KeyCircuit.toAdmissionView) = false ∧
+      ∀ c ∈ k.circuits,
+        AdmissionSpec.circuitHasUnsegmentedRomPull
+          (Pinned.KeyCircuit.toAdmissionView c) = false := by
+  obtain ⟨k, hdec, hok, hunseg⟩ := fixedIxvmKeyAdmissible_spec h
+  have hnomem : Pinned.keyHasForbiddenMemseg k = false := by
+    simp only [Pinned.keyOk, Bool.and_eq_true, Bool.not_eq_true'] at hok
+    exact hok.2
+  have hcircs : ∀ c ∈ k.circuits,
+      AdmissionSpec.circuitHasUnsegmentedRomPull
+        (Pinned.KeyCircuit.toAdmissionView c) = false := by
+    intro c hc
+    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hc
+    cases hp : AdmissionSpec.circuitHasUnsegmentedRomPull
+        (Pinned.KeyCircuit.toAdmissionView k.circuits[i]) with
+    | false => rfl
+    | true =>
+      have htrue : Pinned.keyHasUnsegmentedRom k = true := by
+        rw [Pinned.keyHasUnsegmentedRom, Array.any_eq_true]
+        exact ⟨i, hi, hp⟩
+      rw [hunseg] at htrue
+      cases htrue
+  have hsysUnseg :
+      AdmissionSpec.systemHasUnsegmentedRom
+        (k.circuits.map Pinned.KeyCircuit.toAdmissionView) = false := by
+    cases hs : AdmissionSpec.systemHasUnsegmentedRom
+        (k.circuits.map Pinned.KeyCircuit.toAdmissionView) with
+    | false => rfl
+    | true =>
+      rw [AdmissionSpec.systemHasUnsegmentedRom, Array.any_eq_true] at hs
+      obtain ⟨i, hi, hp⟩ := hs
+      rw [Array.size_map] at hi
+      rw [Array.getElem_map] at hp
+      have hfalse := hcircs k.circuits[i] (Array.getElem_mem hi)
+      rw [hfalse] at hp
+      cases hp
+  exact ⟨k, hdec, hnomem, hnomem, hunseg, hsysUnseg, hcircs⟩
+
 end Ix.Cert.Aggr
 
 /-! ## 8. Axiom Audit Fences -/
@@ -3000,3 +3077,15 @@ end Ix.Cert.Aggr
 /-- info: 'Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.aggregated_root_sound_fixed_ixvm
+
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_iff
+
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_spec
+
+/-- info: 'Ix.Cert.Aggr.fixedIxvmKeyAdmissible_admission' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.fixedIxvmKeyAdmissible_admission

@@ -10,8 +10,12 @@ public import Ix.Store
 FFI bindings, envelope header decoders, and pinned-VK metadata parsers for Endpoint 1
 `IXSTARK6\0` v3 shrunk STARK proofs (zero trusted setup):
 - Supports `--stark` (alias `--stark-128`, transparent Protocol `v6`) and `--stark-zk`
-  (alias `--stark-128-zk`, Protocol `v6-zk`, hiding by design; CertiFRI proves Lean-model
-  ROM HVZK while no hiding property is proved for the shipped Rust prover).
+  (alias `--stark-128-zk`, Protocol `v6-zk`, in progress; makes no privacy/hiding claim —
+  only single-verifier classical byte-ROM soundness at 123.7 bits, assuming offline
+  fixed-root facts on 4-hop pinned keys, is proved; no hiding proof exists for the shipped
+  Rust/CUDA prover, and CertiFRI's HVZK theorem covers only a Lean model prover on the
+  `lb4/q55` preset with `logTraceHeight >= 10` unconditionally and `>= 9` only under
+  `g`-closed query sets).
 - Uses 32-byte `BLAKE3-256` (`127.71b` ideal-sponge classical ceiling; `124b` single-proof /
   `123b` multi-stage classical byte-ROM; `~61.7b` full-cap concrete ideal-sponge standard-QRO /
   `~85b` BHT collision).
@@ -212,6 +216,11 @@ def devKeysWarning : String :=
   "WARNING: --dev-keys: the shrinker verifying keys are not checked against \
     tools/formal-aiur.keys; proofs made this way are marked as development \
     proofs and only `ix verify --dev-keys` accepts them"
+
+/-- Honest 0.5 warning banner for Protocol `v6-zk` (`--mode stark-zk`), which is not certified end
+to end and makes no privacy/hiding claim. -/
+def zkInProgressBanner : String :=
+  "WARNING: IN PROGRESS (0.5) — Protocol v6-zk (--mode stark-zk) is NOT certified end to end and makes NO privacy/hiding claim. Only single-verifier classical byte-ROM soundness (123.7 bits, assuming offline fixed-root facts on 4-hop pinned keys) is proved. No hiding proof exists for the shipped Rust/CUDA prover; CertiFRI's HVZK theorem covers only a Lean model prover on the lb4/q55 preset (logTraceHeight >= 10 unconditionally; >= 9 only under g-closed query sets)."
 
 /-- `(outerArtifact, hop1Artifact, hop1Layout)` for the Aiur v3 shrinker with
 development keys (`--dev-keys`):

@@ -55,14 +55,14 @@ impl Address {
       .map(|c| Address::from_slice(c).expect("malformed address chunk"))
   }
 
-  /// Constructs an address from a 64-character hexadecimal string.
+  /// Constructs an address from a 64-character ASCII hexadecimal string.
   pub fn from_hex(hex: &str) -> Option<Self> {
-    if hex.len() != 64 {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
       return None;
     }
     let mut bytes = [0u8; 32];
-    for i in 0..32 {
-      bytes[i] = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    for (i, slot) in bytes.iter_mut().enumerate() {
+      *slot = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
     }
     Some(Address { hash: Hash::from(bytes) })
   }
@@ -98,5 +98,73 @@ pub mod arbitrary {
       }
       Address::from_slice(&bytes).unwrap()
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn from_hex_accepts_valid_hex() {
+    let bytes: [u8; 32] = core::array::from_fn(|i| i as u8);
+    let expected = Address::from_slice(&bytes).unwrap();
+    let lower = expected.hex();
+    assert_eq!(lower.len(), 64);
+    assert_eq!(Address::from_hex(&lower), Some(expected.clone()));
+
+    let upper = lower.to_ascii_uppercase();
+    assert_eq!(Address::from_hex(&upper), Some(expected.clone()));
+
+    let mixed: String = lower
+      .char_indices()
+      .map(|(i, c)| if i % 3 == 0 { c.to_ascii_uppercase() } else { c })
+      .collect();
+    assert_eq!(Address::from_hex(&mixed), Some(expected));
+  }
+
+  #[test]
+  fn from_hex_rejects_plus_sign() {
+    let leading = format!("+f{}", "0".repeat(62));
+    assert_eq!(leading.len(), 64);
+    assert_eq!(Address::from_hex(&leading), None);
+
+    let middle = format!("00+1{}", "0".repeat(60));
+    assert_eq!(middle.len(), 64);
+    assert_eq!(Address::from_hex(&middle), None);
+
+    let repeated = "+0".repeat(32);
+    assert_eq!(repeated.len(), 64);
+    assert_eq!(Address::from_hex(&repeated), None);
+  }
+
+  #[test]
+  fn from_hex_rejects_non_ascii_64_byte_utf8_without_panicking() {
+    // 32 two-byte characters = 64 bytes (even char boundaries).
+    let two_byte_aligned = "é".repeat(32);
+    assert_eq!(two_byte_aligned.len(), 64);
+    assert_eq!(Address::from_hex(&two_byte_aligned), None);
+
+    // 1 + 62 + 1 = 64 bytes (byte offset 2 splits inside a multi-byte char).
+    let two_byte_unaligned = format!("a{}b", "é".repeat(31));
+    assert_eq!(two_byte_unaligned.len(), 64);
+    assert_eq!(Address::from_hex(&two_byte_unaligned), None);
+
+    // 16 four-byte characters = 64 bytes (byte offset 2 splits inside a char).
+    let four_byte = "🦀".repeat(16);
+    assert_eq!(four_byte.len(), 64);
+    assert_eq!(Address::from_hex(&four_byte), None);
+  }
+
+  #[test]
+  fn from_hex_rejects_wrong_length_and_invalid_hex() {
+    assert_eq!(Address::from_hex(""), None);
+    assert_eq!(Address::from_hex(&"0".repeat(63)), None);
+    assert_eq!(Address::from_hex(&"0".repeat(65)), None);
+    assert_eq!(Address::from_hex(&format!("0x{}", "0".repeat(64))), None);
+    assert_eq!(Address::from_hex(&format!("0x{}", "0".repeat(62))), None);
+    assert_eq!(Address::from_hex(&format!("-1{}", "0".repeat(62))), None);
+    assert_eq!(Address::from_hex(&format!("0g{}", "0".repeat(62))), None);
+    assert_eq!(Address::from_hex(&format!(" 0{}", "0".repeat(62))), None);
   }
 }

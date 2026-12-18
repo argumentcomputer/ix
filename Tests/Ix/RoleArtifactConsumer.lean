@@ -303,8 +303,8 @@ private def inProcessUserAxiomCheck (fx : Fixture) (anon : Bool) : IO Unit := do
     s!"a rejected user axiom was listed as admitted: {r.userAxioms}, {bad.map (·.reason)}"
   let natDiv := if anon then toString (fx.generated.table.addressOf? .natDiv).get! else "Nat.div"
   let r ← checked (← runPrepared p cfg (.only #[natDiv]))
-  ensure (r.failures.isEmpty && r.userAxioms.isEmpty && runExit r false == 0)
-    "a selected run that reads no user axiom became conditional"
+  ensure (r.failures.isEmpty && r.userAxioms.isEmpty && runExit r false == exitPartial)
+    "a selected run that reads no user axiom did not exit partial"
   let strict ← checked (← runPrepared (← checked (← prepareInput fx.bytes anon)) cfg .all)
   let p ← checked (← prepareInput fx.bytes anon (allowUserAxioms := true))
   let r ← checked (← runPrepared p cfg .all)
@@ -359,7 +359,7 @@ public def units : LSpec.Spec :=
     for (label, pickFile, args, code, text) in [
         ("whole logical CLI", (fun (fx : Fixture) => fx.path), #[], 0, "whole artifact: logical entry accepted"),
         ("tier anon CLI", (fun (fx : Fixture) => fx.tierPath), #["--anon"], 0, "tier constants typed only"),
-        ("selected consts CLI", (fun (fx : Fixture) => fx.path), #["--consts", "Nat.div"], 0, "selected checking only"),
+        ("selected consts CLI", (fun (fx : Fixture) => fx.path), #["--consts", "Nat.div"], exitPartial, "selected checking only"),
         ("invalid artifact CLI", (fun (fx : Fixture) => fx.badPath), #[], 3, "artifact")] do
       it s!"bound artifact consumers: ix check kernel {label}" do
         let fx ← getFx

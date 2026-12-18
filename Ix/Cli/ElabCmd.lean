@@ -357,6 +357,11 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
       if asJson then
         let j := Lean.Json.mkObj [
           ("ok", .bool true),
+          ("checkOnly", .bool true),
+          ("checkKind", .str "native-elab-claim-replay"),
+          ("proofVerified", .bool false),
+          ("typingChecked", .bool false),
+          ("theorem", .null),
           ("kind", .str (kindLabel claim.kind)),
           ("compilerMode", .str modeLabel),
           ("claimCommit", .str (toHexLower claim.commit.hash)),
@@ -365,7 +370,8 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
         ]
         IO.println j.compress
       else
-        IO.println s!"[elab] VERIFIED ({kindLabel claim.kind}, mode={modeLabel}) claim={toHexLower claim.commit.hash}"
+        IO.println s!"[elab] CLAIM CHECK MATCHED ({kindLabel claim.kind}, mode={modeLabel}) claim={toHexLower claim.commit.hash}"
+        IO.println "[elab] note: native frontend elaboration/commitment replay only — no typing judgment, no frontend circuit proof, not an end-to-end certified proof acceptance (theorem: none)"
       return exitOk
     | .ok false =>
       IO.eprintln s!"[elab] REJECTED claim {claimPath} against {srcPath}"
@@ -450,7 +456,7 @@ def elabCmd : Cli.Cmd :=
       lite; "Use the self-contained first-order E12-lite Ixon v5 compiler (closed non-mutual modules)."
       "stx-out" : String; "Write canonical Stx wire bytes to path."
       "claim-out" : String; "Write canonical ElabClaim (0xE8 0x0B | 04 03) bytes to path."
-      "verify-claim" : String; "Fail-closed verify an existing ElabClaim file against the input source."
+      "verify-claim" : String; "Fail-closed check of an existing ElabClaim file by native frontend replay (commitments only; no typing judgment or certified proof acceptance)."
       "decide-oracle"; "UNSOUND opt-in: let norm_num/ring/omega close goals they have no proof term for with the axiom _Ix.decideCert : ∀ (p : Prop), p. The emitted environment contains that axiom (ixck declines it) and no ElabClaim is emitted. Off by default: such goals are errors."
 
     ARGS:

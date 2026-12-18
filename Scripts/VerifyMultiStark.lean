@@ -9,17 +9,19 @@ Pure Lean 4 executable verifier for **inner Aiur Protocol `v6` batch proofs**
 `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped` directly: keys with stage-1 pinning go to
 CertiFRI's pinned byte verifier under the key's Aiur profile (`Pinned.verifyBatchBytesPinned`),
 keys without it to Ix's own verifier with the unpinned shard rule (one shard below `128`
-unique-decoding bits). The explicit test-harness waivers `--allow-below-floor` and
-`--allow-inactive-prep` apply to keys without pinning only; they route through
-`verifyBatchWithFloor` while still enforcing `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`)
-and the shard rule.
+unique-decoding bits). No check-skipping waiver flags are supported: both the security floor and
+active-preprocessed rule are enforced unconditionally.
 
 With `--profile-verifier` it runs the second pure-Lean path instead,
-`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx` (module
+`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction` (module
 `Ix.Cert.MultiStark.PinnedProductionVerifier`): CertiFRI's `Profile.verifyBytesPinned` under
 `runtimeProfile` plus Ix's `validate_preamble` policy, for pinned keys only (`stage_1_pinning = 1`),
-binary or multi-arity 8-ary Endpoint 1 (`maxLogArity = 3`, `logFinalPolyLen = 8`). There the
-waivers relax the parameter floor and the active-preprocessed rule of that verifier.
+binary or multi-arity 8-ary Endpoint 1 (`maxLogArity = 3`, `logFinalPolyLen = 8`), strictly
+enforcing the parameter floor and the active-preprocessed rule with no waivers.
+
+This standalone executable verifies raw Multi-STARK proofs against a **caller-supplied** verifying
+key: it does not check `tools/formal-aiur.keys` key pins and establishes no Ix claim or kernel
+semantics.
 
 Imports **zero** Mathlib and calls **zero** Rust FFI (pure Lean BLAKE3 + Goldilocks +
 `CertiFri` verifier). In `Ix.Cert.MultiStark.VerifierRefinement`, `verifyBatch` /
@@ -33,16 +35,16 @@ statement is `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569
 proofs are rejected fail-closed by both paths.
 
 Usage:
-- `verify-multistark <system.bin> <claims.bin> <proof.bin> [--allow-below-floor] [--allow-inactive-prep] [--profile-verifier]`
+- `verify-multistark <system.bin> <claims.bin> <proof.bin> [--profile-verifier]`
 - `verify-multistark --self-test` (the committed Rust `v6` fixtures under both verifiers:
-  expected acceptance or rejection, tamper rejection of the accepted ones, and the below-floor and
-  non-zero proof-of-work negative controls)
+  expected acceptance or rejection, tamper rejection of the accepted ones, below-floor and
+  non-zero proof-of-work rejection controls, and rejection of removed waiver flags)
 -/
 
 open Ix.Cert.MultiStark
 
 private def usage : String :=
-  "usage: verify-multistark <system.bin> <claims.bin> <proof.bin> [--allow-below-floor] [--allow-inactive-prep] [--profile-verifier]\n" ++
+  "usage: verify-multistark <system.bin> <claims.bin> <proof.bin> [--profile-verifier]\n" ++
   "       verify-multistark --self-test"
 
 private def flipByte (bs : ByteArray) (idx : Nat) : ByteArray :=
@@ -51,50 +53,38 @@ private def flipByte (bs : ByteArray) (idx : Nat) : ByteArray :=
   else
     bs
 
-/-- Production default calls `verifyBatchBytesTensorCapped` directly (enforcing the
-128-bit security floor, active-preprocessed parity, and the zero-residual Tier-2 tensor
-challenge cap `kCol + kOpen ≤ 32`). Explicit test-harness waivers (`--allow-below-floor`,
-`--allow-inactive-prep`) apply to keys without stage-1 pinning only and relax only their named
-checks while retaining `shardTensorChallengeCapOk` and the unpinned shard rule. -/
-private def verifyBatchBytesTensorCappedWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
-    (allowBelowFloor allowInactivePrep : Bool) : Bool :=
-  if !allowBelowFloor && !allowInactivePrep then
-    verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes none
-  else
-    match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
-    | .ok sys, .ok expectedClaims, .ok batch =>
-      if !batch.proofs.all (shardTensorChallengeCapOk sys) then false
-      else
-        let maxLog := sys.unpinnedMaxLogDegree
-        match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
-        | some foundClaims =>
-          foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
-        | none => false
-    | _, _, _ => false
-
 /-- The second pure-Lean path: CertiFRI's `Profile.verifyBytesPinned` under `runtimeProfile`
-with Ix's preamble policy (`PinnedVerifier.verifyBytesPinnedIx`). -/
-private def verifyProfile (vkBytes claimsBytes proofBytes : ByteArray)
-    (allowBelowFloor allowInactivePrep : Bool) : Bool :=
-  PinnedVerifier.verifyBytesPinnedIx vkBytes claimsBytes proofBytes allowBelowFloor allowInactivePrep
+with Ix's preamble policy (`PinnedVerifier.verifyBytesPinnedProduction`), strictly enforcing the
+security floor and active-preprocessed rule with no waivers. -/
+private def verifyProfile (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
+  PinnedVerifier.verifyBytesPinnedProduction vkBytes claimsBytes proofBytes
+
+private def parseFlags (flags : List String) : Except String Bool := do
+  let mut profile := false
+  for f in flags do
+    match f with
+    | "--profile-verifier" => profile := true
+    | other => throw other
+  return profile
 
 private def verifyOne (sysPath claimsPath proofPath : System.FilePath)
-    (allowBelowFloor allowInactivePrep profile : Bool) : IO UInt32 := do
+    (profile : Bool) : IO UInt32 := do
   let sysBytes ← IO.FS.readBinFile sysPath
   let claimsBytes ← IO.FS.readBinFile claimsPath
   let proofBytes ← IO.FS.readBinFile proofPath
   let t0 ← IO.monoMsNow
   let ok := if profile then
-      verifyProfile sysBytes claimsBytes proofBytes allowBelowFloor allowInactivePrep
+      verifyProfile sysBytes claimsBytes proofBytes
     else
-      verifyBatchBytesTensorCappedWithFloor sysBytes claimsBytes proofBytes
-        allowBelowFloor allowInactivePrep
+      verifyBatchBytesTensorCapped sysBytes claimsBytes proofBytes none
   let dt := (← IO.monoMsNow) - t0
+  let verifierLabel := if profile then "profile" else "batch"
   if ok then
-    IO.println s!"ACCEPT ({dt} ms): vk={sysBytes.size}B claims={claimsBytes.size}B proof={proofBytes.size}B"
+    IO.println s!"RAW MULTISTARK OK (unpinned, caller-supplied VK; verifier={verifierLabel}, {dt} ms): vk={sysBytes.size}B claims={claimsBytes.size}B proof={proofBytes.size}B"
+    IO.println "note: raw unpinned Multi-STARK verification against a caller-supplied VK only — no key pin (tools/formal-aiur.keys not checked) and no Ix claim or kernel semantics"
     return 0
   else
-    IO.eprintln s!"REJECT ({dt} ms): vk={sysBytes.size}B claims={claimsBytes.size}B proof={proofBytes.size}B"
+    IO.eprintln s!"REJECT (raw Multi-STARK, verifier={verifierLabel}, {dt} ms): vk={sysBytes.size}B claims={claimsBytes.size}B proof={proofBytes.size}B"
     return 1
 
 /-- The committed fixtures and whether the production verifiers accept them. `two_shard` and
@@ -115,7 +105,7 @@ private def runSelfTest : IO UInt32 := do
   let mut failed := 0
   let verifiers : List (String × (ByteArray → ByteArray → ByteArray → Bool)) := [
     ("batch", fun vk c p => verifyBatchBytesTensorCapped vk c p none),
-    ("profile", fun vk c p => verifyProfile vk c p false false)
+    ("profile", verifyProfile)
   ]
   for (vname, verify) in verifiers do
     for (name, dir, expected) in fixtures do
@@ -134,29 +124,36 @@ private def runSelfTest : IO UInt32 := do
       else
         failed := failed + 1
         IO.eprintln s!"[FAIL] {vname}/{name}: acc={acc} (expected {expected}) rejPrf={rejPrf} rejClm={rejClm} rejVk={rejVk}"
-  -- Negative controls: the below-floor fixture is rejected by both production defaults (the
-  -- profile verifier's waiver accepts it), and a non-zero commit proof-of-work witness at
-  -- `commit_pow_bits = 0` is rejected by both.
+  -- Negative controls: the below-floor fixture and a non-zero commit proof-of-work witness at
+  -- `commit_pow_bits = 0` are rejected by both verifiers unconditionally, and the removed waiver
+  -- flags are rejected as unknown options.
   let lowDir : System.FilePath := "Tests/Fixtures/MultiStark/single_no_prep/below_floor"
   let lowSys ← IO.FS.readBinFile (lowDir / "system.bin")
   let lowClm ← IO.FS.readBinFile (lowDir / "claims.bin")
   let lowPrf ← IO.FS.readBinFile (lowDir / "proof.bin")
   let rejBelowFloor := !verifyBatchBytesTensorCapped lowSys lowClm lowPrf none
-  let rejBelowFloorProfile := !verifyProfile lowSys lowClm lowPrf false false
-  let accBelowFloorWaiver := verifyProfile lowSys lowClm lowPrf true false
+  let rejBelowFloorProfile := !verifyProfile lowSys lowClm lowPrf
   let npDir : System.FilePath := "Tests/Fixtures/MultiStark/single_no_prep"
   let npSys ← IO.FS.readBinFile (npDir / "system.bin")
   let npClm ← IO.FS.readBinFile (npDir / "claims.bin")
   let badCpowPrf ← IO.FS.readBinFile (npDir / "nonzero_cpow" / "proof.bin")
   let rejNonzeroCpow := !verifyBatchBytesTensorCapped npSys npClm badCpowPrf none
-  let rejNonzeroCpowProfile := !verifyProfile npSys npClm badCpowPrf false false
-  if rejBelowFloor && rejBelowFloorProfile && accBelowFloorWaiver && rejNonzeroCpow &&
-      rejNonzeroCpowProfile then
+  let rejNonzeroCpowProfile := !verifyProfile npSys npClm badCpowPrf
+  let rejFlagBelowFloor := match parseFlags ["--allow-below-floor"] with
+    | .error "--allow-below-floor" => true | _ => false
+  let rejFlagInactivePrep := match parseFlags ["--allow-inactive-prep"] with
+    | .error "--allow-inactive-prep" => true | _ => false
+  let okFlagProfile := match parseFlags ["--profile-verifier"] with
+    | .ok true => true | _ => false
+  let okFlagEmpty := match parseFlags [] with
+    | .ok false => true | _ => false
+  if rejBelowFloor && rejBelowFloorProfile && rejNonzeroCpow && rejNonzeroCpowProfile &&
+      rejFlagBelowFloor && rejFlagInactivePrep && okFlagProfile && okFlagEmpty then
     passed := passed + 1
-    IO.println "[PASS] negative_controls: below_floor=reject (profile waiver=accept), nonzero_cpow=reject"
+    IO.println "[PASS] negative_controls: below_floor=reject, nonzero_cpow=reject, waiver_flags=reject"
   else
     failed := failed + 1
-    IO.eprintln s!"[FAIL] negative_controls: rejBelowFloor={rejBelowFloor} rejBelowFloorProfile={rejBelowFloorProfile} accWaiver={accBelowFloorWaiver} rejNonzeroCpow={rejNonzeroCpow} rejNonzeroCpowProfile={rejNonzeroCpowProfile}"
+    IO.eprintln s!"[FAIL] negative_controls: rejBelowFloor={rejBelowFloor} rejBelowFloorProfile={rejBelowFloorProfile} rejNonzeroCpow={rejNonzeroCpow} rejNonzeroCpowProfile={rejNonzeroCpowProfile} rejFlagBelowFloor={rejFlagBelowFloor} rejFlagInactivePrep={rejFlagInactivePrep} okFlagProfile={okFlagProfile} okFlagEmpty={okFlagEmpty}"
   IO.println s!"Native Lean Multi-STARK verifier self-test: {passed} passed, {failed} failed"
   return if failed == 0 then 0 else 1
 
@@ -167,18 +164,11 @@ def main (args : List String) : IO UInt32 := do
     IO.println usage
     return 0
   | sysPath :: claimsPath :: proofPath :: flags =>
-    let mut allowBelowFloor := false
-    let mut allowInactivePrep := false
-    let mut profile := false
-    for f in flags do
-      match f with
-      | "--allow-below-floor" => allowBelowFloor := true
-      | "--allow-inactive-prep" => allowInactivePrep := true
-      | "--profile-verifier" => profile := true
-      | other =>
-        IO.eprintln s!"unknown option: {other}\n{usage}"
-        return 2
-    verifyOne sysPath claimsPath proofPath allowBelowFloor allowInactivePrep profile
+    match parseFlags flags with
+    | .ok profile => verifyOne sysPath claimsPath proofPath profile
+    | .error other =>
+      IO.eprintln s!"unknown option: {other}\n{usage}"
+      return 2
   | _ =>
     IO.eprintln usage
     return 2

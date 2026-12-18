@@ -1928,11 +1928,12 @@ jobs:
           lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.CompressionIntrinsicsStarkWireProof IxCCAiur.Frontend.Schedule IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.MutualMemberSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound IxCCAiur.Compression.PipelineClosureManifest IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest IxCCAiur.Compression.Refine.EndToEnd.NonVacuityWitnesses IxCCAiur.Compression.Refine.EndToEnd.Together
       - name: Check CLI theorem citations and the claim binder inventory
         run: |
-          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.MultiStark.OuterCompiledPinnedSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.Security.GuardedArity Ix.Cert.Security.GuardedPerChannel Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.MultiStark.OuterCompiledPinnedSound Ix.Cert.MultiStark.OuterClaimPinnedSound Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.Security.GuardedArity Ix.Cert.Security.GuardedPerChannel Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
           lake -d IxCCAiur env lean Scripts/CheckClaimTheorems.lean
       - name: Check fixed child proofs, the child-key diagnostic and zero-weight refusal
         run: |
           lake -d IxCCAiur build Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey \
+            IxCCAiur.Compression.WireBridge.UnsegRomMirror \
             IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution \
             IxCCAiur.Compression.Refine.Aggr.FixedTraversal \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
@@ -1962,9 +1963,11 @@ jobs:
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT
           lake env .lake/build/bin/formal-keys --export "$keys" \
-            --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c
+            --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c --with-aggr-a
           lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
             --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
+          lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
+            --fixed-a "$keys/ixvm-a.rust.key.bin" "$keys/aggregation-a.rust.key.bin"
       - name: Check CI filter coverage, TCB disjointness, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
           lean --run Scripts/CheckCiFilters.lean
@@ -1981,6 +1984,9 @@ jobs:
           lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 16 \
             --tree IxCCAiur/IxCCAiur:IxCCAiur
           lean --run Scripts/CheckNonVacuityWitnesses.lean --check
+          lean --run Scripts/CheckLedger.lean --self-test
+          lean --run Scripts/CheckLedger.lean --report-only
+          lean --run Scripts/VerifyEp1Elf.lean --self-test
       - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure (IX-38)
         run: |
           set -euo pipefail

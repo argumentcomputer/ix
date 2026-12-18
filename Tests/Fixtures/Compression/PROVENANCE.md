@@ -94,7 +94,7 @@ ix=.lake/build/bin/ix
 export IX_AIUR_ARTIFACT_DIGEST=5d099cadc8e74f2d687e99ef97d28eaa2a69ec2de2600c34a2c121e6d787c43e
 export IX_AGGR_ARTIFACT_DIGEST=7234e606a5985bf0963186fa0043ecbc3e08ddfadebbe722769653e052d19d72
 export AIUR_HOST_WORKSPACE_BYTES=137438953472
-raw=$(jq -er 'select(.verified) | .root' "$work/root.json")
+raw=$(jq -er 'select(.selfChecked) | .root' "$work/root.json")
 "$ix" aggregate --ixe "$work/nat.ixe" --ixes "$work/nat2.ixes" --jobs 1 --max-ram 384 --wrap-root "$raw" > "$work/wrap.log"
 wrapped=$(tail -n 1 "$work/wrap.log")
 "$ix" verify --aggregate --ixe "$work/nat.ixe" --ixes "$work/nat2.ixes" "$wrapped"

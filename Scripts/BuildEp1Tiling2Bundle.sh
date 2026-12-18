@@ -2,7 +2,7 @@
 # Reproducibly build a 4-hop `lean-tiling2-v1` Endpoint 1 compression bundle
 # (`bundle.json`, hop `.ixa` packages, `layout.json`, `fixed.bin`, `tables.bin`)
 # compatible with the pinned `aggregation-c` verifying key (`tools/formal-aiur.keys`),
-# producing sub-500 KiB (`~471 KiB`) `IXSTARK6` v3 proofs with full `< 2^-136`
+# producing sub-500 KiB `IXSTARK6` v3 proofs with full `< 2^-136`
 # analytical joint-Chernoff + deterministic MMCS query bounds.
 #
 # Ladder shape (intermediate hops use W=12 => 16 narrow lookups <= 16
@@ -13,7 +13,7 @@
 #                    Accepts any aggregate root (`aggregation-c`, `aggregation`, `CheckEnv`, `Catalog`).
 #   Hop 2 (tiling2): `FixedHop(hop1_vk)`, W=12, 6 narrow shards (<= 2^24), 55 wide units, 2 compact tables, `compact` FRI (lb=4, lgs=4).
 #   Hop 3 (tiling2): `FixedHop(hop2_vk)`, W=12, 5 narrow shards (<= 2^24),  7 small wide units (no `Blake3::compress`), 2 compact tables, `compact` FRI (lb=4, lgs=4) -> 14 circuits / ~890 KB proof.
-#   Hop 4 (outer):   `FixedHop(hop3_vk)`, W=20, 1 narrow shard  (<= 2^24),  1 wide unit (`Blake3::g_function`), 2 compact tables, `lb=4` profiles -> 4 circuits / ~471 KiB proof.
+#   Hop 4 (outer):   `FixedHop(hop3_vk)`, W=20, 1 narrow shard  (<= 2^24),  1 wide unit (`Blake3::g_function`), 2 compact tables, `lb=5` profiles (`{compact,balanced,fast}-lb5`, q=44/45/47, derived by `--update-pins`) -> 4 circuits / < 500 KiB proof.
 #
 # Usage:
 #   Scripts/BuildEp1Tiling2Bundle.sh --root-dir <ROOT_EXPORT_DIR> [--out-dir /tmp/ep1-tiling2-bundle] [--work-dir /tmp/ep1-tiling2-work] [--gpu-device <N>] [--update-pins]
@@ -95,7 +95,7 @@ mkdir -p "$WORK_DIR" "$OUT_DIR"
 # `StarkVerifier::assert_same_limbs`) to wide units so full `< 2^-136`
 # joint-Chernoff + deterministic MMCS query bounds stay strictly inside `2^24`.
 # Hop 3 omits `Blake3::compress` so Hop 4 stays in 4 circuits (`W=20`, 1 wide
-# `Blake3::g_function`, `<= 2^24`) producing a sub-500 KiB (`~471 KiB`) outer proof.
+# `Blake3::g_function`, `<= 2^24`) producing a sub-500 KiB outer proof.
 HOP2_WIDE_JSON='["Blake3::compress","Blake3::g_function","Blake3::take_block","Blake3::take_u32","StarkHash::b3_w4_onto","StarkVerifier::b8_onto","SystemDeserialize::read_vk_u16","SystemDeserialize::read_vk_u8","UInt32::less_than_fields","SystemDeserialize::read_nodes_n","SystemDeserialize::read_node_ids_n","SystemDeserialize::node_deg","VkDigest::lookup_jumps","${\"name\":\"Lists::drop\",\"types\":[\"field\"]}","SystemDeserialize::node_tdeg","SystemDeserialize::plain_prefix_len","SystemDeserialize::args_max_deg","VkDigest::ids_onto","VkDigest::degree","VkDigest::node_onto","StarkHash::b3_dk_next_layer","StarkHash::b3_dk_hash_blocks","ProofDeserialize::read_u64_vec_n","ProofDeserialize::read_ext_vec_n","StarkVerifier::build_affs","StarkVerifier::aff_lookup_jumps","StarkVerifier::aff_terms_add","${\"name\":\"Lists::drop\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysNode\"}}]}","StarkVerifier::circuit_lane_pulls_loop","StarkVerifier::scan_vbool_lite","StarkVerifier::collect_mul_factors","StarkVerifier::field_in_list","StarkVerifier::partition_aff_terms","StarkVerifier::collect_ancestors","StarkVerifier::pair_in_list","StarkVerifier::aff_terms_eq","StarkVerifier::score_mbool_peel","StarkVerifier::process_pair_dir","StarkVerifier::zwo_step_inner","StarkVerifier::try_lift_triple_perm","StarkVerifier::lift_tags_inner","${\"name\":\"Lists::concat\",\"types\":[\"field\"]}","Pcs::ext_row_onto","StarkVerifier::eval_at","StarkVerifier::logup_fingerprint","StarkVerifier::triple_mul","StarkHash::b3_rows_chunks","Pcs::select_rows","Pcs::select_rows_le","Mmcs::mmcs_compress","Pcs::ro_fold_2pt","Pcs::ro_fold_3pt","Pcs::bucket_update_1pt","UInt64::eq","StarkVerifier::assert_same_limbs"]'
 HOP3_WIDE_JSON='["Blake3::g_function","Pcs::rows_pop","Pcs::ro_fold_3pt","ProofDeserialize::read_u64_vec_n","VkDigest::lookup_jumps","Blake3::take_u32","StarkVerifier::aff_lookup_jumps"]'
 HOP4_WIDE_JSON='["Blake3::g_function"]'
@@ -633,6 +633,63 @@ echo "[ep1-tiling2] Wrote $OUT_DIR/bundle.json:"
 cat "$OUT_DIR/bundle.json"
 
 if [[ "$UPDATE_PINS" -eq 1 ]]; then
-  echo "[ep1-tiling2] Updating tools/ep1-tiling2/ and tools/formal-aiur.keys..."
+  echo "[ep1-tiling2] Updating tools/ep1-tiling2/, tools/ep1-tiling2-caps/, and tools/formal-aiur.keys..."
   (cd "$REPO_ROOT" && IX_SHRINK_PROVER_CACHE=none lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 "$OUT_DIR")
+
+  META_JSON="$REPO_ROOT/tools/ep1-tiling2/outer-meta.json"
+  HOP_VK_SRCS=(
+    "$WORK_DIR/stage1-compact/hop1/root-vk.bin"
+    "$WORK_DIR/hop2-prove/root-vk.bin"
+    "$WORK_DIR/hop3-prove/root-vk.bin"
+  )
+  HOP_VK_DIGESTS=()
+  for idx in 0 1 2; do
+    hop=$((idx + 1))
+    src="${HOP_VK_SRCS[$idx]}"
+    if [[ ! -f "$src" ]]; then
+      echo "error: missing intermediate hop ${hop} VK at $src" >&2
+      exit 1
+    fi
+    got="$(blake3_file "$src")"
+    want="$(jq -r ".hop_pins[${idx}].vk_digest // empty" "$META_JSON")"
+    if [[ -z "$got" || -z "$want" || "$got" != "$want" ]]; then
+      echo "error: hop ${hop} VK digest mismatch ($src: '${got}' != outer-meta.json hop_pins[${idx}]: '${want}')" >&2
+      exit 1
+    fi
+    HOP_VK_DIGESTS+=("$got")
+  done
+  for hop in 2 3 4; do
+    src="$WORK_DIR/hop${hop}-t2/outer-optb.input.json"
+    if [[ ! -f "$src" ]]; then
+      echo "error: missing hop ${hop} tiling2 input at $src" >&2
+      exit 1
+    fi
+  done
+
+  for idx in 0 1 2; do
+    hop=$((idx + 1))
+    dst="$REPO_ROOT/tools/ep1-tiling2/hop${hop}.vk"
+    cp "${HOP_VK_SRCS[$idx]}" "$dst"
+    echo "[ep1-tiling2] Snapshotted $dst (blake3 ${HOP_VK_DIGESTS[$idx]})"
+  done
+  for hop in 2 3 4; do
+    src="$WORK_DIR/hop${hop}-t2/outer-optb.input.json"
+    dst_dir="$REPO_ROOT/tools/ep1-tiling2-caps/hop${hop}"
+    dst="$dst_dir/outer-optb.input.json"
+    tmp="${dst}.tmp"
+    mkdir -p "$dst_dir"
+    # Match tools/ep1-tiling2-caps/README.md: rewrite `artifact` to `../hopN-fixed.ixa`
+    # so the build machine's work directory is not committed while keeping all other fields identical.
+    python3 - "$src" "$tmp" "../hop${hop}-fixed.ixa" <<'PY'
+import json, sys
+src, dst, artifact = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(src, "r", encoding="utf-8") as f:
+    data = json.load(f)
+data["artifact"] = artifact
+with open(dst, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+PY
+    mv "$tmp" "$dst"
+    echo "[ep1-tiling2] Snapshotted $dst"
+  done
 fi

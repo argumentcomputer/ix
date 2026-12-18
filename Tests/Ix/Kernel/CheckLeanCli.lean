@@ -96,11 +96,11 @@ private def check : IO Nat := do
       ensure (fields.length == 5 && fields[2]? == some (toString passed) &&
         fields[3]? == some (toString failed) && fields[4]? == some (toString covered)) s!"machine row changed: {fields}"
     let ok ← call #["--consts", String.intercalate "," (aliases.toList ++ [label "Color"]), "--max", "1", "--workers", "3", "--verbose"] #[]
-    expect ok 0
+    expect ok exitPartial
     checkRow ok (5 : Nat) (0 : Nat) (5 : Nat)
     ensure (ok.stdout.contains "meta mode" && ok.stderr.contains "workers 3") "mode/execution report changed"
     let typed ← call #["--consts", label "spin._unsafe_rec"] #[]
-    expect typed 0
+    expect typed exitPartial
     checkRow typed (1 : Nat) (0 : Nat) (1 : Nat)
     ensure (typed.stdout.contains "1 typed only") "typed was hidden as logical acceptance"
     for (subject, verdict) in [(label "fidelityAxiom", "decline"), ("RejectedSubject", "reject"), ("BlockedSubject", "blocked")] do
@@ -154,7 +154,7 @@ private def check : IO Nat := do
     ensure (partialRun.stdout.contains "partial check: the artifact carries no role binding")
       "partial whole run did not say so"
     ensure (runExit { wholeReport with targets := #[], rows := #[] } true == exitPartial &&
-      runExit { wholeReport with targets := #[], rows := #[] } false == 0 &&
+      runExit { wholeReport with targets := #[], rows := #[] } false == exitPartial &&
       (coverageNotice { wholeReport with targets := #[], rows := #[] } false).any (·.contains "selected checking only"))
       "partial-check exit or notice changed"
     -- `--bench-out`, `--bench-name` and `--per-const`. A whole run writes one results row,
@@ -204,7 +204,7 @@ private def check : IO Nat := do
     let perName ← call #["--consts-file", names.toString, "--bench-out", results.toString, "--bench-name", "fx",
       "--per-const", csv.toString] #[]
     expect perName 3
-    ensure ((← status "fx/CliAlias0") == some "ok" && (← status "fx/RejectedSubject") == some "rejected" &&
+    ensure ((← status "fx/CliAlias0") == some "partial" && (← status "fx/RejectedSubject") == some "rejected" &&
       (← row "CliAlias0").isNone && (← row "fx").isNone && ((← constants "fx/CliAlias0").getD 0) > 0)
       s!"per-name rows lost their keys or statuses: {← IO.FS.readFile results}"
     ensure ((← csvRows ()) > 0) "per-name --per-const CSV is empty"
@@ -215,7 +215,7 @@ private def check : IO Nat := do
     reset ()
     let anonRows ← call #["--anon", "--consts", "CliAlias0,missing", "--bench-out", results.toString] #[]
     expect anonRows 2
-    ensure ((← status "CliAlias0") == some "ok" && (← row "missing").isNone &&
+    ensure ((← status "CliAlias0") == some "partial" && (← row "missing").isNone &&
       anonRows.stderr.contains "missing: unresolved")
       s!"unresolved name aborted the per-name rows\n{anonRows.stderr}"
     expect (← call #["--consts", "CliAlias0", "--bench-out", results.toString, "--fail-out", failures.toString] #[]) 2

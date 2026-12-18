@@ -13,9 +13,9 @@ verification paths keep disk caches and custom-exporter overrides fail-closed:
      `aiur-tracegen`, `formal-generated`, `ix-proof-compression`).
    - `ix-ffi` (default CPU features) pulls in zero `cuda` features.
 2. **Verifier env-var / cache fail-closed invariants:**
-   - `Ix/Cli/BatchVerifier.lean` defaults key-check caching to off
-     (`!(← envFlag "IX_KEY_CHECK_CACHE")`, with `IX_NO_KEY_CHECK_CACHE`
-     always disabling it).
+   - `Ix/Cli/BatchVerifier.lean` unconditionally disables on-disk key-check
+     caching (`keyCheckCacheDisabled` logs a warning on `IX_KEY_CHECK_CACHE`
+     and always returns `true`, and `cachedKeyCheck` always runs `run`).
    - `crates/ffi/src/shrinker.rs` enforces `require_dev_keys_for_custom_inputs`
      and gates `resolve_wide_exporter` behind `if dev_keys`, preventing
      `IX_WIDE_EXPORT_CACHE` or custom artifacts from altering pinned `verify`.
@@ -193,9 +193,21 @@ def checkSourceGuards (repo : FilePath) : IO (List String) := do
   let mut errs : List String := []
   let batchPath := repo / "Ix" / "Cli" / "BatchVerifier.lean"
   let batchSrc ← IO.FS.readFile batchPath
-  unless hasSubstr batchSrc "if ← envFlag \"IX_NO_KEY_CHECK_CACHE\" then return true" &&
-      hasSubstr batchSrc "| none => return !(← envFlag \"IX_KEY_CHECK_CACHE\")" do
-    errs := errs ++ [s!"{batchPath}: key-check cache is no longer fail-closed / off by default"]
+  let expectedDisabled :=
+    "def keyCheckCacheDisabled : IO Bool := do\n" ++
+    "  if ← envFlag \"IX_KEY_CHECK_CACHE\" then\n" ++
+    "    IO.eprintln \"warning: IX_KEY_CHECK_CACHE is disabled; disk key-check caching cannot skip " ++ "\\" ++ "\n" ++
+    "      Lean key checks; running the check\"\n" ++
+    "  return true\n"
+  let expectedCached :=
+    "def cachedKeyCheck (dir : System.FilePath) (r : KeyCheckRecord) (run : IO Bool) : IO Bool := do\n" ++
+    "  let _ := (dir, r)\n" ++
+    "  let _ ← keyCheckCacheDisabled\n" ++
+    "  run\n"
+  unless hasSubstr batchSrc expectedDisabled &&
+      hasSubstr batchSrc expectedCached &&
+      !hasSubstr batchSrc "cacheEnabledRef.get" do
+    errs := errs ++ [s!"{batchPath}: on-disk key-check cache is no longer unconditionally disabled"]
 
   let shrinkerFfiPath := repo / "crates" / "ffi" / "src" / "shrinker.rs"
   let shrinkerFfiSrc ← IO.FS.readFile shrinkerFfiPath

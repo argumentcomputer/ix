@@ -96,6 +96,27 @@ private def stage2FixtureStorePath (home : System.FilePath) : System.FilePath :=
   home / ".ix" / "store" / "c2" / "fd" / "ce" /
     "660eb66899efa303b41d4ca1611a62a688ef20684fdc327739d38bd67f"
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 private def stage2FixturePinnedAndFenced : IO Bool := do
   try
     unless (← stage2FixturePath.pathExists) do
@@ -139,7 +160,8 @@ private def stage2FixturePinnedAndFenced : IO Bool := do
       let out ← IO.Process.output {
         cmd := "env"
         args := #[s!"HOME={home}", exe.toString, "verify", "--aggregate",
-          stage2FixtureAddressHex] }
+          stage2FixtureAddressHex]
+        env := verifyEnvScrub }
       if out.exitCode == 0 then
         IO.eprintln "historical Stage 2 fixture unexpectedly verified under the current protocol"
         return false

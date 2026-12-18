@@ -1,5 +1,6 @@
 import Ix.Cert.Aggr.FixedIxvmKey
 import IxCCAiur.Compression.WireBridge.FixedChild
+import IxCCAiur.Compression.WireBridge.UnsegRomMirror
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -512,6 +513,8 @@ private def checkFixed (vmName : String) (raw : ByteArray) :
   unless checkProgram src raw tbl do
     throw (IO.userError "fixed controller, batch, key, budget, transcript or shard verification check failed")
   let system := (StarkWire.readSystem (keyBytes raw.data.toList)).val
+  let nativeUnseg ← IO.ofExcept (WireBridge.checkKeyUnsegRomMirror_key k system)
+  IO.println s!"{vmName} unsegmented-ROM mirror check passed (native={nativeUnseg})"
   let .cons c tail := system.circuits | throw (IO.userError "missing circuits")
   let alteredParams := { system.params with numQueries := system.params.numQueries + 1 }
   if Refine.Aggr.FixedShardPath.constants src { system with params := alteredParams } ||
@@ -594,6 +597,14 @@ private def checkFixed (vmName : String) (raw : ByteArray) :
   return (tbl, src)
 
 def main (args : List String) : IO Unit := do
+  if let "--unseg-rom" :: paths := args then
+    if paths.isEmpty then
+      throw (IO.userError "expected --unseg-rom KEY_FILE...")
+    for path in paths do
+      let raw ← IO.FS.readBinFile path
+      let nativeUnseg ← IO.ofExcept (WireBridge.checkKeyUnsegRomMirror raw)
+      IO.println s!"{path}: unsegmented-ROM mirror check passed (native={nativeUnseg})"
+    return
   let (fixed, vmProg, aggrProg, vmLabel, aggrLabel, vm, aggr) ← match args with
     | [vm, aggr] =>
       pure (false, compiledIxvmProgram, compiledAggrProgram, "IxVM-C", "aggregation-c", vm, aggr)
@@ -602,7 +613,7 @@ def main (args : List String) : IO Unit := do
     | ["--fixed-a", vm, aggr] =>
       pure (true, ixvmAProgram, ixvmAFixedAggrProgram, "IxVM-A", "aggregation-a", vm, aggr)
     | _ =>
-      throw (IO.userError "expected [--fixed | --fixed-a] IXVM_KEY AGGREGATION_KEY")
+      throw (IO.userError "expected [--fixed | --fixed-a] IXVM_KEY AGGREGATION_KEY | --unseg-rom KEY_FILE...")
   let keys ← [(vmProg, vm, 0), (aggrProg, aggr, 1)].mapM
     fun (name, path, kind) => do
       let p ← pinned name

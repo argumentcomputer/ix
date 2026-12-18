@@ -13,6 +13,7 @@ public import Ix.Runtime.Thread
 public import Ix.Cli.KernelLimits
 public import Ix.Cli.Options
 public import Ix.Benchmark.Results
+import all Ix.Benchmark.Results
 
 public section
 
@@ -21,7 +22,10 @@ deprecated `ix check-lean` alias). Both modes authenticate
 input bytes. A whole-artifact run of a bound artifact also runs the certified
 logical or tiered entry (`Ix.HostAdmission.certify`) and reports its host
 statement. Selected/capped runs report only their selected declarations;
-actual emitted-key coverage is required in both modes. A run that asks for the
+actual emitted-key coverage is required in both modes, and because they do not
+run the whole-artifact entry they exit with `exitPartial` when every selected
+declaration passes (unless a selected declaration read a user axiom, which exits
+`exitConditional`). A run that asks for the
 whole artifact of an artifact with no role binding cannot run the whole-artifact
 entry: it says so and exits with `exitPartial`, even when every declaration
 passed.
@@ -58,6 +62,9 @@ def DriverError.message : DriverError → String
 def DriverError.exitCode : DriverError → UInt32
   | .usage _ => 2 | .infrastructure _ => 1 | .refused .. | .artifact _ => 3
   | .declined _ => Ix.Kernel.Host.exitDeclined
+
+theorem DriverError.exitCode_ne_zero (e : DriverError) : e.exitCode ≠ 0 := by
+  cases e <;> simp only [DriverError.exitCode] <;> decide
 
 def targetError : CheckLeanTargets.Error → DriverError
   | .selector s => .usage s
@@ -444,6 +451,41 @@ while keeping `True` and `True.intro` pinned. -/
 def unpinnedRolesText : String :=
   ", ".intercalate (Role.literalSupportPinned.map roleLabel)
 
+/-- Pure evaluation of `bindingGate`: returns the report/warning lines and the
+gate verdict without performing IO. -/
+def bindingGatePure (c : BindingComparison) (tag : String) (allowCustom : Bool) :
+    Array String × Except DriverError Unit :=
+  let lines := c.lines tag
+  if !c.pinned.isEmpty then
+    if c.literal.isEmpty || allowCustom then
+      (lines, .error (.artifact s!"artifact: refused: the role binding puts pinned trust-anchor \
+roles elsewhere than the default role table: {"; ".intercalate (c.pinned.toList.map (·.describe))}; \
+{trueMeaning}. True and True.intro remain pinned even under --allow-custom-literal-support"))
+    else
+      (lines, .error (.artifact s!"artifact: refused: the role binding puts pinned roles elsewhere \
+than the default role table: {"; ".intercalate ((c.literal ++ c.pinned).toList.map (·.describe))}; \
+{literalMeaning}; {trueMeaning}. Note: --allow-custom-literal-support releases only the \
+literal-support roles ({unpinnedRolesText}) and still refuses moved True or True.intro"))
+  else if allowCustom then
+    let lines := lines.push s!"{tag} WARNING (--allow-custom-literal-support): the kernel's strict admission \
+runs under RolePins.trustAnchors and does not pin the literal-support roles to the default role \
+table's records in this run (checked by type only): {unpinnedRolesText}. True and True.intro \
+remain pinned to the default role table."
+    let lines :=
+      if c.literal.isEmpty then lines
+      else lines.push s!"{tag} WARNING (--allow-custom-literal-support): this binding puts \
+{", ".intercalate (c.literal.toList.map (roleLabel ·.role))} elsewhere than the \
+default role table's records; {literalMeaning}"
+    (lines, .ok ())
+  else if c.literal.isEmpty then
+    (lines, .ok ())
+  else
+    (lines, .error (.artifact s!"artifact: refused: the role binding puts literal-support roles \
+elsewhere than the default role table: {"; ".intercalate (c.literal.toList.map (·.describe))}; \
+{literalMeaning}. Pass --allow-custom-literal-support to check it under this binding (the kernel \
+then runs under RolePins.trustAnchors, leaving {unpinnedRolesText} unpinned while keeping True \
+and True.intro pinned)"))
+
 /-- Print the binding's report lines, and refuse (an `artifact` error, exit 3):
 * unconditionally, a binding that puts `True` or `True.intro` elsewhere than the
   default table's record (even when `allowCustom` is true: `RolePins.trustAnchors`
@@ -455,33 +497,9 @@ the literal-support roles left unpinned and noting that `True` and `True.intro`
 remain pinned. -/
 def bindingGate (c : BindingComparison) (tag : String) (allowCustom : Bool) :
     IO (Except DriverError Unit) := do
-  for line in c.lines tag do IO.println line
-  if !c.pinned.isEmpty then
-    if c.literal.isEmpty || allowCustom then
-      return .error (.artifact s!"artifact: refused: the role binding puts pinned trust-anchor \
-roles elsewhere than the default role table: {"; ".intercalate (c.pinned.toList.map (·.describe))}; \
-{trueMeaning}. True and True.intro remain pinned even under --allow-custom-literal-support")
-    else
-      return .error (.artifact s!"artifact: refused: the role binding puts pinned roles elsewhere \
-than the default role table: {"; ".intercalate ((c.literal ++ c.pinned).toList.map (·.describe))}; \
-{literalMeaning}; {trueMeaning}. Note: --allow-custom-literal-support releases only the \
-literal-support roles ({unpinnedRolesText}) and still refuses moved True or True.intro")
-  if allowCustom then
-    IO.println s!"{tag} WARNING (--allow-custom-literal-support): the kernel's strict admission \
-runs under RolePins.trustAnchors and does not pin the literal-support roles to the default role \
-table's records in this run (checked by type only): {unpinnedRolesText}. True and True.intro \
-remain pinned to the default role table."
-    unless c.literal.isEmpty do
-      IO.println s!"{tag} WARNING (--allow-custom-literal-support): this binding puts \
-{", ".intercalate (c.literal.toList.map (roleLabel ·.role))} elsewhere than the \
-default role table's records; {literalMeaning}"
-    return .ok ()
-  if c.literal.isEmpty then return .ok ()
-  return .error (.artifact s!"artifact: refused: the role binding puts literal-support roles \
-elsewhere than the default role table: {"; ".intercalate (c.literal.toList.map (·.describe))}; \
-{literalMeaning}. Pass --allow-custom-literal-support to check it under this binding (the kernel \
-then runs under RolePins.trustAnchors, leaving {unpinnedRolesText} unpinned while keeping True \
-and True.intro pinned)")
+  let (lines, result) := bindingGatePure c tag allowCustom
+  for line in lines do IO.println line
+  return result
 
 /-- The kernel's pinned-role admission (`Ix.Kernel.Admission.admitPinnedRoles`)
 on a bound input's table under the run's `pins`. The whole-artifact entries run
@@ -694,9 +712,11 @@ def roleCounts (p : PreparedInput) (rows : Array Row) : Nat × Nat :=
     (p.setup.store[a]?).any fun c => failed.contains (owner a c)
   (p.setup.table.bound.size - refused.size, refused.size)
 
-/-- **The exit status of a partial check**: every declaration checked passed, but the
-whole-artifact admission the run asked for did not run, because the artifact carries
-no role binding. Distinct from success (0), a usage error (2) and a refusal (3). -/
+/-- **The exit status of a partial check**: every declaration checked passed, but no
+whole-artifact admission ran (for example a selected, capped, or per-name run,
+`--allow-declined`, or a whole run of an artifact carrying no role binding).
+Distinct from success (0), a usage error (2), a refusal (3), and a conditional
+check (`exitConditional`, 5). -/
 def exitPartial : UInt32 := 4
 
 /-- **The exit status of a conditional run**: every declaration checked passed
@@ -736,8 +756,13 @@ def exitUnsupported : UInt32 := 8
 /-- A whole admission succeeded with a tier axiom or a main in the tier. -/
 def exitTier : UInt32 := 9
 
-/-- Preserve genuine rejects even when declines were requested. A record-only
-check cannot discharge a request for whole-artifact admission. -/
+theorem exitTier_ne_zero : exitTier ≠ 0 := by decide
+
+/-- Preserve genuine rejects even when declines were requested. Only a complete,
+unconditional whole-artifact admission exits `0`: a record-only (`allowDeclined`),
+unbound (`artifactAdmission.isNone`), or partial/selected (`!wholeRequested`) run
+exits `exitPartial` (4) unless a reject (3), unsupported/declined target (8),
+missing requested host statement (2), or admitted user axiom (5) applies first. -/
 def runExit (report : CheckReport) (wholeRequested : Bool) (hostRequested : Bool := false)
     (allowDeclined : Bool := false) : UInt32 :=
   if report.hasReject then Ix.Benchmark.Results.exitRejected
@@ -745,8 +770,67 @@ def runExit (report : CheckReport) (wholeRequested : Bool) (hostRequested : Bool
   else if hostRequested && report.hostStatement.isNone then Ix.Benchmark.Results.exitUsage
   else if wholeRequested && (allowDeclined || report.artifactAdmission.isNone) then exitPartial
   else if !report.conditionalOn.isEmpty then exitConditional
+  else if !wholeRequested then exitPartial
   else if report.tier.active then exitTier
   else 0
+
+/-- `runExit` returns `0` only for a complete, unconditional whole-artifact run
+with no kernel rejects, no failing/declined/blocked targets, a host statement
+whenever requested, no `--allow-declined` override, an actual `artifactAdmission`
+verdict, no admitted user axioms (`conditionalOn`), and no active tier warning. -/
+theorem runExit_zero (report : CheckReport) (wholeRequested : Bool)
+    (hostRequested : Bool) (allowDeclined : Bool)
+    (h : runExit report wholeRequested hostRequested allowDeclined = 0) :
+    wholeRequested = true ∧
+      report.hasReject = false ∧
+      report.failures = #[] ∧
+      (hostRequested = true → report.hostStatement.isSome = true) ∧
+      allowDeclined = false ∧
+      report.artifactAdmission.isSome = true ∧
+      report.conditionalOn = #[] ∧
+      report.tier.active = false := by
+  unfold runExit at h
+  split at h
+  · exact absurd h (by decide)
+  · split at h
+    · exact absurd h (by decide)
+    · split at h
+      · exact absurd h (by decide)
+      · split at h
+        · exact absurd h (by decide)
+        · split at h
+          · exact absurd h (by decide)
+          · split at h
+            · exact absurd h (by decide)
+            · split at h
+              · exact absurd h exitTier_ne_zero
+              · rename_i hRej hFail hHost hWholePart hCond hNotWhole hTier
+                have hw : wholeRequested = true := by
+                  cases wholeRequested <;> simp at hNotWhole; rfl
+                have hr : report.hasReject = false := by
+                  cases hr' : report.hasReject <;> simp [hr'] at hRej; rfl
+                have hf : report.failures = #[] := by
+                  cases hf' : report.failures with
+                  | mk l =>
+                    cases l with
+                    | nil => rfl
+                    | cons _ _ => simp [hf'] at hFail
+                have hh : hostRequested = true → report.hostStatement.isSome = true := by
+                  intro hReq
+                  cases hs : report.hostStatement <;> simp [hReq, hs] at hHost; rfl
+                have hd : allowDeclined = false := by
+                  cases allowDeclined <;> simp [hw] at hWholePart; rfl
+                have ha : report.artifactAdmission.isSome = true := by
+                  cases ha' : report.artifactAdmission <;> simp [hw, ha'] at hWholePart; rfl
+                have hc : report.conditionalOn = #[] := by
+                  cases hc' : report.conditionalOn with
+                  | mk l =>
+                    cases l with
+                    | nil => rfl
+                    | cons _ _ => simp [hc'] at hCond
+                have ht : report.tier.active = false := by
+                  cases ht' : report.tier.active <;> simp [ht'] at hTier; rfl
+                exact ⟨hw, hr, hf, hh, hd, ha, hc, ht⟩
 
 /-- The results-row status of a completed run (`Ix.Benchmark.Results`): its
 exit status (`runExit`, no host statement asked for) by name. -/
@@ -1835,7 +1919,7 @@ open Ix.Cli.CheckLeanCmd Ix.Cli.Options in
 def checkLeanCmd : Cli.Cmd :=
   withFlags `[Cli|
     check VIA runCheckLeanCmd;
-    "Check authenticated .ixe declarations with the certified IxCK kernel (exit 0 pass, 3 rejected, 4 uncertified whole, 5 conditional, 6 kernel limit, 8 unsupported, 9 tier, 2 usage, 1 infra)."
+    "Check authenticated .ixe declarations with the certified IxCK kernel (exit 0 whole pass, 3 rejected, 4 partial/selected/uncertified, 5 conditional, 6 kernel limit, 8 unsupported, 9 tier, 2 usage, 1 infra)."
     FLAGS:
       anon; "Anonymous keys and #hex display labels."
       "allow-user-axioms"; "Admit safe axioms beyond the standard three (requires axiom role bindings; conditional runs exit 5 with no host statement)."

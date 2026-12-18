@@ -2851,7 +2851,7 @@ impl FinalTrieLocator {
             }
           } else {
             // Non-final trie hit: either a Phase-1 planning lookup on `acc.trie`
-            // (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+            // (`inferStructFieldSortsAssumed`, `normAssumedIndType`,
             // `finalizeAssumedExpr`, `tryProjRewriteDefn`, `buildAssumedRecRules`)
             // or a Phase-2 temporary overlay trie (`checkNativeFast` /
             // `checkModeledFO`). Always record in `overlay_queried` so Phase-1
@@ -3301,9 +3301,9 @@ fn unwrap_share<'a>(
 }
 
 /// True iff an assumed 1-ctor inductive requires `FinalTrie` lookups during
-/// `ClaimVerify.buildAssumedMutsIndCis` (`piResultSortAssumed` on a
-/// `def`-hidden Pi/Sort return type, or `inferStructFieldSortsAssumed` on a
-/// zero-index `Prop`-sorted structure).
+/// `ClaimVerify.buildAssumedMutsIndCis` (`normAssumedIndType` falling back to
+/// `checkSumTeleFast` on a `def`-hidden Pi/Sort return type, or
+/// `inferStructFieldSortsAssumed` on a zero-index `Prop`-sorted structure).
 fn indc_needs_env_lookup(constant: &Constant, ind: &Inductive) -> bool {
   if ind.ctors.len() != 1 {
     return false;
@@ -4185,7 +4185,7 @@ fn close_compiled_demanded_with_overlay(
 
       // Overlay-guided Phase-1 planning closure: when an owned or assumed
       // constant in `needed` can query `acc.trie` (`!on_final`) during Phase-1
-      // planning (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+      // planning (`inferStructFieldSortsAssumed`, `normAssumedIndType`,
       // `finalizeAssumedExpr`, `tryProjRewriteDefn`, or owned inductive
       // checking), traverse its dependency graph to arbitrary depth strictly
       // within `overlay_queried`. Since Wave 18 Stage 1 ignores untrusted

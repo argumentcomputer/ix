@@ -191,7 +191,7 @@ jobs:
 
           echo "=== Verifying ${BENCH_TARGET} aggregate root on CPU ==="
           t0=$(date +%s.%N)
-          lake env "$IX_BIN" verify --aggregate "$root_addr" 2>&1 | tee bench-results/verify-root.log
+          env -u IX_IXVM_COMPILED_ARTIFACT lake env "$IX_BIN" verify --aggregate --root-only "$root_addr" 2>&1 | tee bench-results/verify-root.log
           t1=$(date +%s.%N)
           verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
@@ -235,7 +235,7 @@ jobs:
             cat "${log_base}.prove.log"
 
             t0=$(date +%s.%N)
-            lake env "$IX_BIN" verify --aggregate "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
+            env -u IX_IXVM_COMPILED_ARTIFACT lake env "$IX_BIN" verify --aggregate --root-only "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
             t1=$(date +%s.%N)
             verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 

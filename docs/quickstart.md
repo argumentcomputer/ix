@@ -126,14 +126,16 @@ What `ix verify` enforces by default:
 
 ## 6. Compress to a Transparent Endpoint 1 STARK
 
-Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, one hop by default, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
+Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` STARK — or an in-progress Protocol `v6-zk` STARK (not certified end to end; no privacy/hiding claim) — using `IXSTARK6` v3 (one hop by default, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
 
 ```sh
 # Transparent Protocol v6 outer proof (default: --mode stark, --profile compact, --hops 1)
 SHRUNK=$(ix compress "$ROOT_PROOF")
 ix verify "$SHRUNK"
 
-# Blinded Protocol v6-zk outer proof. The Rust prover has no proved hiding guarantee.
+# In-progress Protocol v6-zk outer proof (NOT certified end to end; NO privacy/hiding claim —
+# 123.7-bit single-verifier soundness only, assuming offline fixed-root facts on 4-hop keys;
+# no hiding proof exists for the shipped Rust/CUDA prover; `ix verify` prints a warning).
 SHRUNK_ZK=$(ix compress --mode stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
 ```
@@ -157,7 +159,7 @@ A margin table is a sorted canonical Merkle tree over at most **256 constants** 
 Binding a table to a proof has a limit in 0.5. `margin export --proof` and `margin verify --proof` require the table's root to equal the root in the `CheckEnv` claim, and that root covers every claimable constant of the proven environment. So the table must be the whole claimable set of that environment, which must have at most 256 constants. A curated subset of a larger environment (for example 256 chosen theorems of a library) is refused with "commits to CheckEnv root ..., which does not match exported table root ...". Two flows work:
 
 - prove an environment of at most 256 claimable constants and export its whole table (omit `--consts` and `--consts-file`); no test covers this path with a real proof, and it was not run for this release;
-- or export any curated table without `--proof`, and establish its root by other means before passing it with `--root`. In that case the commands check Merkle inclusion only and say so.
+- or export any curated table without `--proof`, and establish its root by other means before passing it with `--root`. In that case `ix margin verify` checks Merkle inclusion only, marks the root unauthenticated, and exits `6`.
 
 ```sh
 # 1. Export the table of an environment with at most 256 claimable constants,
@@ -173,11 +175,13 @@ ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
   --const MyModule.myTheorem theorem.ixmp
 ```
 
-`margin export --proof` compares the table root with the wrapper claim.
-`margin verify --proof` checks the backing proof and its claim policy before
-using that root. For repeated inclusions, pass an independently verified
-root with `--root`. Checking only a root or a table leaves that root
-unauthenticated by the command. Compare the leaf address with your trusted
+`margin export --proof` cryptographically verifies the backing `CheckEnv` proof
+and its claim policy before checking that the table root matches and stamping
+the table. `margin verify --proof` checks the backing proof and its claim policy
+before using that root (exits `0`). For repeated inclusions, pass an
+independently verified root with `--root`. Checking only `--root` or `--table`
+(without `--proof`) leaves that root unauthenticated by the command and exits
+`6`. Compare the leaf address with your trusted
 compile. A name lookup in a supplied table cannot authenticate it.
 
 If the reader holds only the root (and not the 32-byte leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `32`-byte leaf + `7 × 32`-byte siblings = **257 bytes**).

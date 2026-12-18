@@ -1,7 +1,9 @@
 import Cli
+import Ix.Cli.BatchVerifierLean
 import Ix.Cli.BenchCmd
 import Ix.Cli.FormalAggregate
 import Ix.Cli.Options
+import Ix.Cli.PureStarkVerifierKernel
 import Ix.KernelCheck
 import Ix.Prover.Compiler
 
@@ -209,4 +211,7 @@ def benchIxvmCmd : Cli.Cmd :=
   Ix.Cli.Options.withFlags benchIxvmCmdBase
     (Ix.Cli.Options.ixvmBackendFlags ++ Ix.Cli.Options.aggrBackendFlags)
 
-def main (args : List String) : IO UInt32 := Ix.Cli.Options.runCli benchIxvmCmd args
+def main (args : List String) : IO UInt32 := do
+  Ix.Cli.BatchVerifierLean.install
+  Ix.Cli.PureStarkVerifierKernel.install
+  Ix.Cli.Options.runCli benchIxvmCmd args

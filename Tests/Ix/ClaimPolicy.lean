@@ -627,11 +627,20 @@ def standingTests : IO Spec := do
     let sOffIgnoresDisk ← standing here (counted [carrying table]) (checker false) (root? := dir)
     IO.FS.removeDirAll dir
     IO.FS.createDirAll dir
-    -- With cache explicitly enabled (matching IX_TABLE_ADMISSION_CACHE=1):
+    -- Even with `cacheEnabledRef.set (some true)`, disk caching stays unconditionally disabled:
+    -- `standing` writes nothing to disk, ignores planted disk entries, still reads the environment
+    -- and runs the checker, and returns `.admitted false`.
     cacheEnabledRef.set (some true)
+    let optInOff ← tableAdmissionCacheDisabled
     let s7 ← standing here (counted [carrying table]) (checker true) (root? := dir)
     let recorded ← cached dir spec table
-    let s8 ← standing here unread (checker false) (root? := dir)
+    record dir spec table
+    let recordedManual ← cached dir spec table
+    let s8Read ← match ← (standing here unread (checker false) (root? := dir)).toBaseIO with
+      | .ok _ => pure false
+      | .error e => pure (((toString e).splitOn "an environment was read").length > 1)
+    let s8 ← standing here (counted [carrying table]) (checker false) (root? := dir)
+    let s8Admit ← standing here (counted [carrying table]) (checker true) (root? := dir)
     let otherSpec ← cached dir (addr "another specification set") table
     -- an entry written by another checker version is a miss
     IO.FS.writeFile (dir / toString spec / toString table) "table-admission/0\n"
@@ -653,13 +662,15 @@ def standingTests : IO Spec := do
         (shape sNoCacheAdmit == "admitted false" && !recordedWhileOff)
       itBool "with cache off, an existing disk cache file is ignored"
         (shape sOffIgnoresDisk == "unestablished")
-      itBool "with cache explicitly enabled, admission is recorded"
-        (shape s7 == "admitted false" && recorded)
-      itBool "  and the record answers the next claim without an environment or a run"
-        (shape s8 == "admitted true")
+      itBool "with cacheEnabledRef set to some true, disk caching stays disabled and does not write"
+        (optInOff && shape s7 == "admitted false" && !recorded && recordedManual)
+      itBool "  and a planted disk entry does not skip reading the environment"
+        s8Read
+      itBool "  or running the checker, and admission still returns admitted false"
+        (shape s8 == "unestablished" && shape s8Admit == "admitted false")
       itBool "  under its specification set only" (!otherSpec)
       itBool "  and this checker version only" (!stale)
-      itBool "the environments were read only where the table needed them" (readCount == 7)
+      itBool "the environments were read only where the table needed them" (readCount == 9)
   finally
     cacheEnabledRef.set none
     if ← dir.pathExists then IO.FS.removeDirAll dir
@@ -1326,11 +1337,19 @@ def compiledAggrTests : IO Spec := do
       maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 2,
       nodes := #[.const 1, .const 16], zeros := #[], lookups := #[⟨0, #[1]⟩]
     }
+    let unsegKey := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
+      mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,
+      maxConstraintDegree := 1, lookupGroupSize := 1, lookupPrefixLen := 2,
+      nodes := #[.const 18446744069414584320, .const 2], zeros := #[], lookups := #[⟨0, #[1]⟩]
+    }
     (Ix.Cli.FormalAiur.checkFixedIxvmMemseg
       (Ix.Cert.MultiStark.StarkKey.sampleValidV6Vk 128)).isOk &&
-      match Ix.Cli.FormalAiur.checkFixedIxvmMemseg key with
+      (match Ix.Cli.FormalAiur.checkFixedIxvmMemseg key with
       | .ok _ => false
-      | .error e => contains e "forbidden MEMSEG"
+      | .error e => contains e "forbidden MEMSEG") &&
+      (match Ix.Cli.FormalAiur.checkFixedIxvmMemseg unsegKey with
+      | .ok _ => false
+      | .error e => contains e "unsegmented ROM")
   let vkArityOk :=
     let mkKey (ambiguous : Bool) := Ix.Cert.MultiStark.StarkKey.encodeSingleCircuitV6Vk {
       mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0,

@@ -5,6 +5,7 @@ public import Ix.Cli.StarkShrinker
 public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
 public import Ix.Aggr.Verification
+public import Ix.Aggr.Coverage
 
 /-! The formal recursive verifier's identity, its trusted acceptance check
 (`verify`, `accept`), and the commands that prove on the aggregate
@@ -54,6 +55,76 @@ def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
   let aggrSystem ← selected.system
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
+
+/-- Look up a cached `AiurArtifact` entry (`{name}-{key}.ref` -> `{name}-{digest}.ixa`)
+without creating directories or invoking any compiler/exporter. Returns `some path` after
+verifying content-addressing and admitting against `expected`, or `none` on a miss. -/
+private def cachedArtifactHit? (cache : System.FilePath) (name : String) (key : Address)
+    (expected : Option String) : IO (Option String) := do
+  let ref := cache / s!"{name}-{key}.ref"
+  unless ← ref.pathExists do return none
+  let digest := (← IO.FS.readFile ref).trimAscii.toString
+  let some _ := Address.fromString digest | return none
+  let path := cache / s!"{name}-{digest}.{Ix.AiurArtifact.extension}"
+  unless ← path.pathExists do return none
+  let actual := Address.blake3 (← IO.FS.readBinFile path)
+  unless toString actual == digest do
+    throw (IO.userError s!"cached artifact {path} hashes to {actual}, not its digest; delete it to export again")
+  let _ ← Ix.AiurArtifact.admit name path.toString expected
+  return some path.toString
+
+/-- Load `target` into `registry` without compiling or invoking `lake build` on a cache miss. -/
+private def selectTargetNoAutoBuild (p : Cli.Parsed) (registry : FormalProver.Registry)
+    (target : FormalProver.Target) (forceIxvmA : Bool := false) : IO Selected := do
+  let (path, compiledPin?) ← FormalAiur.targetPathWithPin p target
+    (forceIxvmA := forceIxvmA) (allowAutoBuild := false)
+  let selected := { ← Selected.load registry path with compiledPin? }
+  checkExecutor target selected
+  return selected
+
+/-- Load the aggregation program and its recursive identity without auto-building on a miss. -/
+private def aggrIdentityNoAutoBuild (p : Cli.Parsed) (registry : FormalProver.Registry) :
+    IO (Selected × FormalProver.System × Identity) := do
+  let selected ← selectTargetNoAutoBuild p registry .aggregation
+  let aggrSystem ← selected.system
+  let aggr ← identity aggrSystem true
+  return (selected, aggrSystem, aggr)
+
+/-- Load a fixed-`kind = 0` `IxVM` verifying-key aggregation artifact for `ixvmKey`
+into `registry` without compiling or invoking `lake build` on a cache miss, verifying
+fail-closed that its baked-in `FixedIxvmKey` digest equals `blake3(ixvmKey)`. -/
+private def fixedIxvmAggregationArtifactNoAutoBuild (p : Cli.Parsed)
+    (registry : FormalProver.Registry) (ixvmKey : ByteArray) : IO Selected := do
+  FormalAiur.checkFixedIxvmKeyAdmissible ixvmKey
+  let name := "stark-export-fixed-ixvm"
+  let expected ← FormalAiur.fixedIxvmExpectedDigest? p true
+  let path? : Option String ← do
+    if let some ext ← FormalAiur.fixedIxvmExternalArtifactPath? p then
+      pure (some ext)
+    else if let some compiler ← FormalProver.compiler? then
+      if let some fid := compiler.fixedIxvmIdentity then
+        let progDigest ← IO.ofExcept (compiler.fixedIxvmDigest ixvmKey)
+        let compilerId := s!"ix-formal-fixed-ixvm/{fid}".toUTF8
+        let key := Address.blake3 ((Address.blake3 compilerId).hash ++ progDigest.toUTF8)
+        let cache ← FormalAiur.artifactCacheDir
+        cachedArtifactHit? cache name key expected
+      else
+        pure none
+    else
+      pure none
+  let some path := path?
+    | throw (IO.userError s!"verify refused cache miss for {name}: verification will not compile \
+        or run `lake build` to export a fixed-IxVM-VK aggregation artifact on the fly; supply \
+        --aggr-artifact <ARTIFACT.ixa> with --aggr-artifact-digest <64-hex> (or --aggr-vk), \
+        or build/export the artifact first (IX-36)")
+  let selected ← Selected.load registry path
+  checkFixedAggrExecutor selected
+  let some baked ← selected.program.fixedIxvmKey
+    | throw (IO.userError s!"{path} does not carry FixedIxvmKey")
+  let expectedKey := (Address.blake3 ixvmKey).hash
+  unless baked == expectedKey do
+    throw (IO.userError s!"{path} pins IxVM VK digest {hexOfBytes baked}, expected {hexOfBytes expectedKey}")
+  return selected
 
 /-- Aggregation-only verification context: the aggregation key and entry index and the
 identity blob, read without compiling or loading IxVM (the pinned IxVM verifying-key digest and
@@ -328,7 +399,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
             let s ← Selected.load registry aggrPath
             checkFixedAggrExecutor s
             pure s
-          | none => FormalAiur.fixedIxvmAggregationArtifact p registry ixvmKey
+          | none => fixedIxvmAggregationArtifactNoAutoBuild p registry ixvmKey
         let aggrSystem ← aggrSelected.system
         let aggr ← identity aggrSystem true
         let baked ← aggrSelected.program.fixedIxvmKey
@@ -342,7 +413,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         return { aggr, allowed, aggrSystem? := some aggrSystem,
                  compiledIxvm := true, uncertified := !certified || aggrUncertified,
                  fixedIxvmVk := true }
-      let (_, aggrSystem, aggr) ← aggrIdentity p registry
+      let (_, aggrSystem, aggr) ← aggrIdentityNoAutoBuild p registry
       let allowed ← FormalKeys.pinnedAllowedForCompiledIxvmAggr ixvmKey ixvmIndex aggr.key aggr.index
         (explicitVkDigest? := explicitVk?) (explicitEntry? := cliEntry?)
         (pinVkDigest? := (pin?.bind (·.vkBlake3?)).map toString)
@@ -376,7 +447,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
                        compiledIxvm := true, uncertified, fixedIxvmVk := true }
           else
             let registry ← FormalProver.Registry.new
-            let (_, aggrSystem, aggr) ← aggrIdentity p registry
+            let (_, aggrSystem, aggr) ← aggrIdentityNoAutoBuild p registry
             let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledIxvmAggr aggr.key aggr.index
             return { aggr, allowed, aggrSystem? := some aggrSystem,
                      compiledIxvm := true, uncertified }
@@ -389,7 +460,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
           let s ← Selected.load registry aggrPath
           checkFixedAggrExecutor s
           pure s
-        | none => FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key
+        | none => fixedIxvmAggregationArtifactNoAutoBuild p registry c.identity.key
       let aggrSystem ← aggrSelected.system
       let aggr ← identity aggrSystem true
       let baked ← aggrSelected.program.fixedIxvmKey
@@ -400,7 +471,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true }
-    let (_, aggrSystem, aggr) ← aggrIdentity p registry
+    let (_, aggrSystem, aggr) ← aggrIdentityNoAutoBuild p registry
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
       c.identity.key c.identity.index aggr.key aggr.index
       (explicitVkDigest? := c.explicitVk?) (explicitEntry? := c.expectedEntry?)
@@ -438,18 +509,18 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       let baked ← aggrSelected.program.fixedIxvmKey
       let allowed ← FormalKeys.pinnedAllowedForFixedIxvmAggr aggr.key aggr.index baked
       return { aggr, allowed, aggrSystem? := some aggrSystem, fixedIxvmVk := true }
-    let ixvmSelected ← FormalAiur.artifact p registry
+    let ixvmSelected ← selectTargetNoAutoBuild p registry .ixvm (forceIxvmA := true)
     let ixvmSystem ← ixvmSelected.system
     let ixvm ← identity ixvmSystem false
     FormalKeys.check FormalKeys.ixvmAProgram ixvm.key
     FormalKeys.checkEntry FormalKeys.ixvmAProgram ixvm.index
-    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSelected ← fixedIxvmAggregationArtifactNoAutoBuild p registry ixvm.key
     let aggrSystem ← aggrSelected.system
     let aggr ← identity aggrSystem true
     let baked ← aggrSelected.program.fixedIxvmKey
     let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
     return { aggr, allowed, aggrSystem? := some aggrSystem, fixedIxvmVk := true }
-  let (_, aggrSystem, aggr) ← aggrIdentity p registry
+  let (_, aggrSystem, aggr) ← aggrIdentityNoAutoBuild p registry
   let allowed ← FormalKeys.pinnedAllowedForIxvmAAggr aggr.key aggr.index
   return { aggr, allowed, aggrSystem? := some aggrSystem }
 
@@ -688,7 +759,12 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
         outClaimBytes raw)
     BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
       ctx.aggr.key system.fixedSource
+    if (← BatchVerifier.modeRef.get) == .lean then
+      BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+        ctx.aggr.key
   | none =>
+    BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
+      ctx.aggr.key
     BatchVerifier.checkProduction label ctx.aggr.key statement raw
       (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
         outClaimBytes raw)
@@ -747,8 +823,10 @@ def expected (p : Cli.Parsed) (env : Ixon.Env) (manifestPath : String) : IO Expe
   let count ← IO.ofExcept (auditAggregateConstantsWith env root claimable)
   return { source, root, count }
 
-/-- The acceptance check of `ix verify --aggregate`, applied to a root that
-the untrusted controller produced: the root statement `manifestPath` folds to
+/-- Producer self-check run by `ix prove --aggregate` and `ix aggregate` on a root
+that the untrusted controller produced (in `BatchVerifier.Mode.internal`, using the
+prover library's verifier alone and without `ClaimPolicy` admission; independent
+verification is `ix verify --aggregate`): the root statement `manifestPath` folds to
 is recomputed from the environment, every constant is audited, and the
 proof must verify against exactly that claim under the certified artifacts.
 `env`, when given, is `--ixe` as `manifest` decodes it. `early` is
@@ -775,18 +853,21 @@ def accept (p : Cli.Parsed) (ctx : Context) (manifestPath : String) (wrapper : I
     throw (IO.userError "the controller's root does not prove the manifest's statement")
   verifyWrapper ctx .aggr wrapper
   let ms := (← IO.monoMsNow) - start
-  IO.eprintln s!"[aiur aggregate] acceptance {ms / 1000}.{ms % 1000 / 100}s, statement \
-    {if reusable.isSome then "computed while proving" else "recomputed"}"
+  IO.eprintln s!"[aiur aggregate] producer self-check {ms / 1000}.{ms % 1000 / 100}s, statement \
+    {if reusable.isSome then "computed while proving" else "recomputed"} \
+    (not claim-policy-verified)"
   return e.count
 
-/-- The acceptance check of `ix aggregate --subtree`/`--reprove-slot`, applied
-to the proof the untrusted controller produced for plan slot `slot`: the
+/-- Producer self-check run by `ix aggregate --subtree`/`--reprove-slot` on
+the proof the untrusted controller produced for plan slot `slot` (in
+`BatchVerifier.Mode.internal`, using the prover library's verifier alone and
+without `ClaimPolicy` admission): the
 slot's statement is recomputed from the environment, and the proof must
 verify against exactly that claim under the certified artifacts. A slot below
 the root may keep assumptions, so its coverage is not audited. With
 `assumeBinding` the slot's claims assume their role binding, as the
 controller proves them under `--binding-proof`; only a full root discharges
-that assumption, so the accepted claim then still carries it. -/
+that assumption, so the self-checked claim then still carries it. -/
 def acceptSlot (p : Cli.Parsed) (ctx : Context) (manifestPath : String) (slot : Nat)
     (assumeBinding : Bool) (wrapper : Ixon.Proof) : IO Unit := do
   let (env, view, _) ← manifest p manifestPath
@@ -796,6 +877,9 @@ def acceptSlot (p : Cli.Parsed) (ctx : Context) (manifestPath : String) (slot : 
   unless wrapper.claim == statement.claim do
     throw (IO.userError s!"the controller's proof of slot {slot} does not prove its statement")
   verifyWrapper ctx .aggr wrapper
+  IO.eprintln s!"[aiur aggregate] producer self-check passed for slot {slot} \
+    (not claim-policy-verified; coverage is not audited for non-root slots; \
+    run `ix verify --aggregate` on a full root for independent Lean verification)"
 
 /-- `--binding-proof`: a proof of the `binding` claim of `env`'s role binding
 (`ix prove-binding`), from a file or the store. It must state exactly that
@@ -1019,12 +1103,14 @@ def runController (p : Cli.Parsed)
       let address : Address := ⟨bytes⟩
       let root := toString address
       let count ← accept p ctx out (← resultWrapper address) env (some (← IO.wait early))
-      IO.println s!"[aiur aggregate] verified coverage of {count} constants, no undischarged assumptions"
+      IO.println s!"[aiur aggregate] producer self-check passed (not claim-policy-verified; \
+        run `ix verify --aggregate` for independent Lean verification): \
+        coverage of {count} constants, no undischarged assumptions"
       if let some flag := p.flag? "report" then
         IO.FS.writeFile (flag.as! String) (Json.mkObj [("schema", toJson "ix-formal-pipeline/1"),
           ("root", toJson root), ("jobs", toJson lanes), ("proved_leaves", toJson true),
-          ("constants", toJson count),
-          ("verified", toJson true)]).pretty
+          ("constants", toJson count), ("verified", toJson false),
+          ("selfChecked", toJson true)]).pretty
       let vctx : VerifyContext :=
         { VerifyContext.ofContext ctx with
           aggrSystem? := none, devKeysOuter := p.hasFlag "dev-keys" }
@@ -1084,7 +1170,9 @@ def run (p : Cli.Parsed) : IO UInt32 := do
         root discharges it, so {address} is not a discharged root"
   | none =>
     let count ← accept p ctx ixes wrapper env
-    IO.println s!"[aiur aggregate] verified coverage of {count} constants, no undischarged assumptions"
+    IO.println s!"[aiur aggregate] producer self-check passed (not claim-policy-verified; \
+      run `ix verify --aggregate` for independent Lean verification): \
+      coverage of {count} constants, no undischarged assumptions"
   IO.println address
   return 0
 
@@ -1259,14 +1347,21 @@ def validateOuterInputs (label : String) (lowering : StarkShrinker.AiurLowering)
       throw s!"{label}: wide outer verifier returned empty fixed-trace bytes (refusing to \
         downgrade from full fixed-trace key check)"
 
-/-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
-claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
-`--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
-Lean mode) CertiFRI's strict Lean outer verifier, key checker, and claim binding check
-(including 2-hop wide `--dev-keys` Hop-1 chaining and `1..=8`-hop `lean-tiling2-v1` chains). -/
-def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
-    (proofBytes outClaimBytes : ByteArray) (statement : String)
-    (vctx? : Option VerifyContext := none) : IO UInt32 := do
+/-- Format an admitted Endpoint 1 shrinker profile name with its concrete `(lb, q, qpow)`
+parameters, highlighting the lighter `qpow=24` grinding on `fast` and `fast-lb5`. -/
+def formatShrinkerProfile : String → String
+  | "compact" => "compact (lb=4, q=55, qpow=30)"
+  | "balanced" => "balanced (lb=4, q=58, qpow=28)"
+  | "fast" => "fast (lb=4, q=62, qpow=24; lighter query PoW than balanced/compact)"
+  | "compact-lb5" => "compact-lb5 (lb=5, q=44, qpow=30)"
+  | "balanced-lb5" => "balanced-lb5 (lb=5, q=45, qpow=28)"
+  | "fast-lb5" => "fast-lb5 (lb=5, q=47, qpow=24; lighter query PoW than balanced/compact)"
+  | other => other
+
+/-- Validate the `IXSTARK6\0` v3 envelope header (version, hop count, and lowering tag)
+before loading formal artifacts or constructing a `VerifyContext`. -/
+def checkShrunkEnvelopeHeader (label : String) (proofBytes : ByteArray) :
+    IO (Nat × StarkShrinker.AiurLowering) := do
   match StarkShrinker.envelopeVersion proofBytes with
     | some 3 => pure ()
     | some 2 =>
@@ -1288,6 +1383,18 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       (expected 1..={StarkShrinker.maxAiurHops})")
   let some lowering := StarkShrinker.aiurEnvelopeLowering proofBytes
     | throw (IO.userError s!"shrunk STARK proof {label}: unknown or truncated IXSTARK6 v3 lowering tag")
+  pure (hops, lowering)
+
+/-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
+claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
+`--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
+Lean mode) CertiFRI's strict Lean outer verifier, key checker, and claim binding check
+(including 2-hop wide `--dev-keys` Hop-1 chaining and `1..=8`-hop `lean-tiling2-v1` chains). -/
+def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
+    (proofBytes outClaimBytes : ByteArray) (statement : String)
+    (vctx? : Option VerifyContext := none) : IO UInt32 := do
+  let (hops, lowering) ← checkShrunkEnvelopeHeader label proofBytes
+  FormalAiur.rejectVerifyEnvVars p
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
@@ -1295,10 +1402,11 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
   let devKeys := p.hasFlag "dev-keys"
   let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
   let expectedClaim := (Address.blake3 stmtBytes).hash
-  let (raw, tiling2Meta?, outerVkBytes?) ← match lowering with
+  let (raw, tiling2Meta?, outerVkBytes?, usedBundledTiling2) ← match lowering with
     | .leanTiling2V1 => do
       let outerVkInput? := (p.flag? "outer-vk").map (·.as! String)
       let outerMetaInput? := (p.flag? "outer-meta").map (·.as! String)
+      let usedBundled := outerVkInput?.isNone && outerMetaInput?.isNone && !devKeys
       let (outerVkBytes, expectedOuterVkDigest, metaBytes, expectedOuterMetaDigest) ←
         match outerVkInput?, outerMetaInput? with
         | some outerVkInput, some outerMetaInput => do
@@ -1354,7 +1462,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       let raw ← StarkShrinker.verifyAiurTiling2PinnedInputsRaw outerVkBytes expectedOuterVkDigest
         metaJson expectedOuterMetaDigest proofBytes expectedInnerVk expectedClaim
         StarkShrinker.pinText devKeys
-      pure (raw, some tiling2Meta, some outerVkBytes)
+      pure (raw, some tiling2Meta, some outerVkBytes, usedBundled)
     | .compiledTraceV1 | .leanWideV1 => do
       for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
         if p.hasFlag flag then
@@ -1362,7 +1470,8 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       if hops > 2 then
         throw (IO.userError s!"shrunk STARK proof {label}: wide lowering supports at most 2 hops \
           (got {hops}); use lean-tiling2-v1 for 3..={StarkShrinker.maxAiurHops}-hop chains")
-      let verifierPath ← verifierArtifactPath p
+      let (verifierPath, _) ← FormalAiur.targetPathWithPin p .verifier (allowAutoBuild := false)
+        (allowEnvOverride := FormalAiur.verifyAllowsIxvmEnvOverrides p)
       let raw ← if devKeys then
           -- The hop count comes from the header; the verifier key it implies is
           -- re-derived from the local packages, with the same package and
@@ -1382,7 +1491,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
           StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
             proofBytes expectedInnerVk expectedClaim "" ""
             StarkShrinker.pinText false
-      pure (raw, none, none)
+      pure (raw, none, none, false)
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {label}: malformed outer verifier inputs")
   IO.ofExcept (validateOuterInputs s!"shrunk STARK proof {label}" lowering
@@ -1410,9 +1519,24 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key
     outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta? expectedWideEntry?
-  IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
+  if !devKeys && !outer.zk && vctx.compiledIxvm && vctx.fixedIxvmVk && !vctx.uncertified then
+    if lowering == .compiledTraceV1 && hops == 1 &&
+        (outer.profile == "compact" || outer.profile == "balanced") then
+      BatchVerifier.checkOuterEp1Claim s!"shrunk STARK proof {label}" false outer.profile
+        outer.key outClaimBytes outer.proof
+    else if usedBundledTiling2 && hops == 4 &&
+        (outer.profile == "compact-lb5" || outer.profile == "balanced-lb5") then
+      BatchVerifier.checkOuterEp1Claim s!"shrunk STARK proof {label}" true outer.profile
+        outer.key outClaimBytes outer.proof
+  let profileDesc := formatShrinkerProfile outer.profile
+  let modeLabel := if outer.zk then "stark-zk" else "stark"
+  IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes} \
+    (mode: {modeLabel}, profile: {profileDesc})"
   IO.println banner
+  IO.println s!"  Profile   : {profileDesc} (mode: {modeLabel})"
   IO.println (BatchVerifier.outerNoticeFor (← BatchVerifier.modeRef.get) outer.zk devKeys)
+  if outer.zk then
+    IO.eprintln StarkShrinker.zkInProgressBanner
   IO.println statement
   return 0
 
@@ -1428,8 +1552,35 @@ def verifyShrunkProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (ctx? : Option Context := none) : IO UInt32 :=
   verifyShrunkProofWith p addr wrapper statement (ctx?.map VerifyContext.ofContext)
 
+private def formatCoverageError : Aggr.CoverageError → String
+  | .unparsedConst addr => s!"failed to decode environment constant {addr} within load depth"
+  | .emptyCovered => "empty environment"
+  | .manifestShardCountMismatch expected actual =>
+    s!"manifest aggregation tree has {actual} leaf/leaves, expected {expected} shard(s)"
+  | .manifestShardOutOfRange shard numShards =>
+    s!"manifest aggregation tree references shard {shard} (only {numShards} shard(s))"
+  | .manifestDuplicateShard shard =>
+    s!"manifest aggregation tree references shard {shard} more than once"
+  | .manifestMissingShard shard _ =>
+    s!"manifest aggregation tree omits shard {shard}"
+  | .manifestDuplicateBlock block s1 s2 =>
+    s!"manifest lists block {block} in both shard {s1} and shard {s2}"
+  | .manifestUncoveredConst addr block =>
+    s!"manifest does not cover claimable constant {addr} (block {block})"
+  | .manifestEmptyAfterPrune =>
+    "manifest aggregation tree is empty after pruning shards with no claimable constants"
+
+private def printCoverageSummary (s : Aggr.CoverageSummary) : IO Unit :=
+  IO.eprintln s!"note: aggregate root covers {s.coveredCount} of {s.totalConsts} environment \
+    constants ({s.excludedCount} excluded: {s.unsafeCount} unsafe, {s.partialCount} partial, \
+    {s.outsideLogicBlockCount} outside-logic projections, {s.inertSorryAxCount} sorryAx, \
+    {s.compilerTrustRoleCount} compiler-trust, {s.nativeEvalAxiomCount} native-eval, \
+    {s.inertTransitiveCount} transitive inert; {s.userAxiomCount} user axiom(s) in covered)"
+
 /-- Recompute the optional expected root claim (and table-admission env list)
-from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification. -/
+from `--ixe` / `--ixes` / `--structural-above` for aggregate and L3 verification,
+using the pure total `Aggr.coverage` / `Aggr.coverageWithInert` partitioner
+(`Ix.Cert.Aggr.CoverageProof`). -/
 def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.Env) := do
   match (p.flag? "ixe").map (·.as! String),
       (p.flag? "ixes").map (·.as! String) with
@@ -1438,29 +1589,25 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
   | some path, none => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile path))
     let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify env)
-    let claimable := IxVM.ClaimHarness.claimableConsts env
-    let some subjects := Ix.AssumptionTree.canonical claimable | throw (IO.userError "empty environment")
+    let rep ← IO.ofExcept ((Aggr.coverage env none 0).mapError formatCoverageError)
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
-    let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }
-    let covered ← IO.ofExcept (auditAggregateConstantsWith env statement claimable)
-    IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-      ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
-    pure (some statement.claim, [env])
+    printCoverageSummary rep.summary
+    pure (some (.checkEnv envCtx rep.root none), [env])
   | some envPath, some ixesPath => do
     let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile envPath))
     let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBindingVerify env)
     let inert := IxVM.ClaimHarness.inertUsers env
     let (view, _) ← manifestOf env ixesPath (some inert)
     let above := ((p.flag? "structural-above").map (·.as! Nat)).getD defaultStructuralAbove
-    let root ← IO.ofExcept (Reference.expectedFromManifest env view above (inert? := some inert))
-    let claimable := IxVM.ClaimHarness.claimableConstsWithInert env inert
-    let covered ← IO.ofExcept (auditAggregateConstantsWith env root claimable)
-    IO.eprintln s!"note: aggregate root covers {covered} of {env.consts.size} environment constants \
-      ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
-    pure (some root.claim, [env])
+    let rep ← IO.ofExcept
+      ((Aggr.coverageWithInert env inert (some view) above).mapError formatCoverageError)
+    let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
+    printCoverageSummary rep.summary
+    pure (some (.checkEnv envCtx rep.root none), [env])
 
 def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   FormalAiur.rejectIxvmACompiledConflict p
+  FormalAiur.rejectVerifyEnvVars p
   rejectFlags p #["shard", "record"]
   -- Fail closed rather than silently ignoring `--binding-proof`.
   if p.hasFlag "binding-proof" then
@@ -1474,9 +1621,12 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   -- the expected claim, and the environment whose records the kernel's admission of
   -- the claim's table reads
   let (expected, tableEnvs) ← expectedClaimForVerify p
-  if expected.isNone then
-    IO.eprintln "note: no --ixe supplied; aggregate root is verified only against the proof itself \
-      (pass --ixe FILE [--ixes MANIFEST] to bind the root to an environment and report covered/excluded constants)"
+  let rootOnly := p.hasFlag "root-only"
+  if expected.isNone && rootOnly then
+    IO.eprintln "WARNING: --root-only (no --ixe; leaf closure not checked against a local \
+      environment); aggregate root is verified only against the proof's own bundled claim \
+      (pass --ixe FILE [--ixes MANIFEST] to bind the root to an environment and report \
+      covered/excluded constants)"
   let proofs := p.variableArgsAs! String
   if proofs.isEmpty then throw (IO.userError "expected an aggregate proof address")
   let vctxRef ← IO.mkRef (none : Option VerifyContext)
@@ -1514,6 +1664,10 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
     -- Enforce ClaimPolicy before loading any STARK artifact or verifying key.
     let prelimStatement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
       (route := prelimRoute)
+    if expected.isNone && !rootOnly then
+      throw (IO.userError "ix verify --aggregate requires --ixe FILE [--ixes MANIFEST] to bind \
+        the aggregate root to a local environment (pass --root-only to verify only against the \
+        proof's own bundled claim without checking leaf closure)")
     if isL3Proof wrapper.proof then
       throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof; verify via \
         `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`")

@@ -17,11 +17,36 @@ private def putProof (home : System.FilePath) (bytes : ByteArray) : IO Address :
   IO.FS.writeBinFile file bytes
   return addr
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 private def invoke (home : System.FilePath) (args : Array String) : IO IO.Process.Output := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
-  IO.Process.output { cmd := ix.toString, args, env := #[("HOME", some home.toString),
+  let isVerify := args[0]? == some "verify" ||
+    (args[0]? == some "legacy" && args[1]? == some "verify")
+  let baseEnv : Array (String × Option String) := #[("HOME", some home.toString),
     ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
-    ("IX_PARAMS_DIR", some (home / "params").toString)] }
+    ("IX_PARAMS_DIR", some (home / "params").toString)]
+  let env := if isVerify then baseEnv ++ verifyEnvScrub else baseEnv
+  IO.Process.output { cmd := ix.toString, args, env }
 
 private def normalizeWs (s : String) : String :=
   let flat := (((s.replace "\r" " ").replace "\n" " ").replace "\t" " ")
@@ -107,7 +132,8 @@ public def runHost : IO Unit := do
       throw <| IO.userError s!"unexpected stark balanced preflight: {preV6Balanced}"
     let preZkCompact ← Ix.Cli.CompressCmd.preflight default { stark := some true, profile := .compact }
     unless (preZkCompact.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
-        && (preZkCompact.splitOn "zero-knowledge").length > 1 do
+        && (preZkCompact.splitOn "IN PROGRESS").length > 1
+        && (preZkCompact.splitOn "NO zero-knowledge/privacy/hiding claim").length > 1 do
       throw <| IO.userError s!"unexpected stark-zk compact preflight: {preZkCompact}"
     -- Default compiled IxVM-C legacy preflight without --backend ixvm-a fails closed;
     -- under --backend ixvm-a, KZG output without an Aiur stage manifest fails naming the missing manifest.
@@ -444,7 +470,21 @@ public def runBlsRelease : IO Unit := do
     let addr ← putProof producer (Ixon.Proof.ser root)
     let requireOk := fun (res : IO.Process.Output) => do
       unless res.exitCode == 0 do throw (IO.userError s!"{res.stdout}\n{res.stderr}")
-    requireOk (← invoke producer #["verify", "--backend", "ixvm-a", "--aggregate", toString addr])
+    let mut rawVerifyFlags : Array String := #[]
+    for (envVar, flag) in #[("IX_AIUR_ARTIFACT", "--aiur-artifact"),
+        ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest"),
+        ("IX_AGGR_ARTIFACT", "--aggr-artifact"),
+        ("IX_AGGR_ARTIFACT_DIGEST", "--aggr-artifact-digest")] do
+      if let some val ← IO.getEnv envVar then
+        if !val.isEmpty then
+          rawVerifyFlags := rawVerifyFlags ++ #[flag, val]
+    if let some raw ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" then
+      match raw.trimAscii.toString.toLower with
+      | "0" | "false" | "no" => rawVerifyFlags := rawVerifyFlags ++ #["--aggr-mode", "dynamic"]
+      | "1" | "true" | "yes" => rawVerifyFlags := rawVerifyFlags ++ #["--aggr-mode", "fixed"]
+      | _ => pure ()
+    requireOk (← invoke producer (#["verify", "--backend", "ixvm-a", "--aggregate", "--root-only"] ++
+      rawVerifyFlags ++ #[toString addr]))
     IO.println s!"Verified raw aggregate {addr} for claim {expected}"
     let stages ← required "IX_BLS_STAGES"
     let stagesPin ← required "IX_BLS_STAGES_BLAKE3"

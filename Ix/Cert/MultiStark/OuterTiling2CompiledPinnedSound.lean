@@ -43,7 +43,7 @@ The bound is stated twice, under two forms of the same key hypothesis.
    it says that the root the key commits to is the root of the fixed traces of the terminal
    circuit. The fixed traces are not committed (`FIXED.bin` of the key generation), and
    `FixedKeygen.fixedRoot` on them (the main circuit has `2^24` rows of 105 fixed columns, at
-   blowup 16) has not been run in Lean. It is the Rust key generation that computed the root.
+   blowup 32, `lb=5`) has not been run in Lean. It is the Rust key generation that computed the root.
 2. **Single Boolean.** `outerKeyCheck false profile vkBytes fixed = true` (hiding:
    `outerZkKeyCheck profile vkBytes fixed`), for `fixed` the fixed traces in the layout of
    `stark_shrinker::fixed_trace_bytes`. This is the hypothesis of the 1-hop theorems, where

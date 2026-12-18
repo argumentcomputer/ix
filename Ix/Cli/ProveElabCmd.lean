@@ -111,7 +111,7 @@ def runProveElab (p : Cli.Parsed) : IO UInt32 := do
     let explicitVk? ← ((p.flag? "frontend-vk-digest").map (·.as! String)).mapM
       (FormalKeys.normalizeHex64 "--frontend-vk-digest")
     let cliEntry? := (p.flag? "frontend-entry").map (·.as! Nat)
-    let allowDevKeys := p.hasFlag "dev-keys"
+    let allowDevKeys ← FormalAiur.devKeysForFrontend p kind
     FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
     let _ ← FormalKeys.checkCompiledFrontend kind.programName livePkgAddr key index
       explicitPkg? explicitVk? (pin.vkBlake3?.map toString) cliEntry? allowDevKeys pin.entryIndex?
@@ -134,13 +134,17 @@ def runProveElab (p : Cli.Parsed) : IO UInt32 := do
         IO.println (Lean.Json.mkObj [
           ("ok", Lean.Json.bool true),
           ("mode", Lean.Json.str "execute"),
+          ("checkOnly", Lean.Json.bool true),
+          ("proofProduced", Lean.Json.bool false),
+          ("proofVerified", Lean.Json.bool false),
+          ("theorem", Lean.Json.null),
           ("circuit", Lean.Json.str kind.programName),
           ("claim", Lean.Json.str (toString claimDigest)),
           ("source", Lean.Json.str (toString elabClaim.sourceAddr)),
           ("output", Lean.Json.str (toString elabClaim.outputAddr))
         ]).compress
       else
-        IO.println s!"ok: {kind.programName} executed ElabClaim {claimDigest}"
+        IO.println s!"exec-only: {kind.programName} executed ElabClaim {claimDigest} (execution only; no proof produced or verified; theorem: none)"
       return exitOk
     let some address := result.address
       | IO.eprintln s!"{kind.programName} proving failed with status {result.code}"; return exitError

@@ -4,6 +4,9 @@ import Ix.Cert.ProgramBridge.Retained
 import Ix.Cert.ProgramBridge.OuterLinkCheck
 import Ix.Cert.ProgramBridge.OuterZkLink
 import Ix.Address.Pure
+import MultiStark.FixedIxvmKey
+
+set_option autoImplicit false
 
 /-! # The root-message checks of the certified programs (`root-checks`)
 
@@ -22,12 +25,35 @@ digest of the key's bytes and whether the key has a pinned system. They also eva
 check that the list is exactly the list of functions the certificate retains.
 `root-checks retained-names (aggregation | verifier) <out>` writes that list as a Lean literal.
 
+`root-checks aggregation-c <ixvm-vk.bin> [--vk <aggr.vk.bin>] [--keys <pin-file>]` and
+`root-checks aggregation-a <ixvm-vk.bin> [--vk <aggr.vk.bin>] [--keys <pin-file>]` require an
+explicit `<ixvm-vk.bin>` path in both modes so the checked input key cannot silently diverge.
+They first check that the input `IxVM` verifying key passes `CertiFri.P3.Wire.decodeKey`,
+`Ix.Cert.MultiStark.Pinned.keyOk`, and `!Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom` (and,
+with `--keys`, matches the pinned `ixvm-c` or `ixvm-a` BLAKE3 digest). They then build the
+fixed-`IxVM`-VK aggregation program via `MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`,
+run the keyed checked compilation passes matching
+`MultiStark.FixedIxvmKey.compileAggregateWithIxvmKeyPackage` (`Modules.prepareWithKey`,
+`Generic.specializeWithKey`, `Inlining.prepareChecked`, `Prepared.exportExecutionFromInlined`,
+`Trace.compileParallelChecked`), build the certificate via
+`Ix.Cert.ProgramBridge.buildFromCompiled` under `MultiStark.FixedIxvmKey.fixedIxvmFunctionGroups`
+(feeding `Ix.Cert.ProgramBridge.programLink_formalKey_exact_fromCompiled`), derive the key via
+`formalKeyOfCertOf` at `aggrEntryIndex`, and evaluate `rootChecksOfB` at widths `[8, 8]`,
+`key.toPinnedSystem.isSome`, `Pinned.keyOk`, and `!Pinned.keyHasUnsegmentedRom`. The retained
+function count is printed without checking against `retainedNamesAggr`, since fixed-`IxVM`-VK
+aggregation changes the retained `FixedIxvmKey::*` function set. With `--vk`, the derived
+`encodeKey` bytes are checked for byte equality (printing both `Address.blake3Pure` digests).
+With `--keys`, any `parameters` line, the derived BLAKE3 digest, and the pinned entry index are
+checked against `aggregation-c` or `aggregation-a`.
+
 All use the callable numbering `callableIndexFast`, the same function as `callableIndexOf`
 (`callableIndexFast_eq`). Each conjunct is evaluated and timed separately before the whole
-check. Exits with status 1 when a check fails.
+check. Exits with status 1 when a check fails, and status 2 on invalid arguments.
 
 ```
 lake exe root-checks [ixvm | aggregation | verifier]
+lake exe root-checks (aggregation-c | aggregation-a) <ixvm-vk.bin> [--vk <aggr.vk.bin>] [--keys <pin-file>]
+lake exe root-checks shrinker-pins <pin-file>
 lake exe root-checks retained-names (aggregation | verifier) <out>
 ```
 -/
@@ -237,6 +263,253 @@ def shrinkerPinsMain (pinFile : String) : IO UInt32 := do
       failed := true
   return if failed then 1 else 0
 
+private structure FixedAggrOpts where
+  vkFile? : Option String := none
+  keysFile? : Option String := none
+
+private def parseFixedAggrOpts (acc : FixedAggrOpts) : List String → Except String FixedAggrOpts
+  | [] => .ok acc
+  | "--vk" :: path :: rest =>
+    if acc.vkFile?.isSome then .error "duplicate --vk option"
+    else if path.startsWith "--" then .error "missing path after --vk"
+    else parseFixedAggrOpts { acc with vkFile? := some path } rest
+  | "--keys" :: path :: rest =>
+    if acc.keysFile?.isSome then .error "duplicate --keys option"
+    else if path.startsWith "--" then .error "missing path after --keys"
+    else parseFixedAggrOpts { acc with keysFile? := some path } rest
+  | flag :: _ => .error s!"unexpected argument `{flag}`"
+
+/-- Look up the unique `<prog> <64-hex-id> <64-hex-vk> <entry-nat>` entry in a pin file
+(`tools/formal-aiur.keys`), checking any `parameters` line against `batchKeyParams` and
+rejecting malformed, duplicate, or missing entries. -/
+private def lookupProgramPin (text prog : String) : Except String (String × Nat) := do
+  let expectedParams :=
+    s!"parameters log_blowup {batchKeyParams.logBlowup} num_queries {batchKeyParams.numQueries}"
+  let mut seenParams := false
+  let mut found : Option (String × Nat) := none
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" then continue
+    if line == "parameters" || line.startsWith "parameters " then
+      if seenParams then throw "duplicate parameters line"
+      unless line == expectedParams do
+        throw s!"the pins state `{line}`, not `{expectedParams}`"
+      seenParams := true
+      continue
+    match line.splitOn " " with
+    | p :: rest =>
+      if p == prog then
+        match rest with
+        | [identity, keyDigest, entryStr] =>
+          unless isLowerHex64 identity && isLowerHex64 keyDigest do
+            throw s!"malformed {prog} pin line `{line}`"
+          let some entryIdx := entryStr.toNat?
+            | throw s!"malformed {prog} pin entry index in `{line}`"
+          if found.isSome then throw s!"duplicate pin line for {prog}"
+          found := some (keyDigest, entryIdx)
+        | _ =>
+          throw s!"malformed {prog} pin line `{line}` \
+            (expected `{prog} <64-hex-id> <64-hex-vk> <entry-nat>`)"
+    | [] => pure ()
+  match found with
+  | some v => return v
+  | none => throw s!"pin file pins no {prog} key"
+
+private def readFixedAggrPins (keysPath ixvmProg aggrProg : String) :
+    IO (Option ((String × Nat) × (String × Nat))) := do
+  let text ← IO.FS.readFile keysPath
+  let parsed : Except String ((String × Nat) × (String × Nat)) := do
+    let ixvmPin ← lookupProgramPin text ixvmProg
+    let aggrPin ← lookupProgramPin text aggrProg
+    return (ixvmPin, aggrPin)
+  match parsed with
+  | .ok pair => return some pair
+  | .error e =>
+    IO.eprintln s!"FAILED: {keysPath}: {e}"
+    return none
+
+private def timedExcept {α : Type} (name : String) (act : Unit → Except String α) :
+    IO (Option α) := do
+  let t0 ← IO.monoMsNow
+  match ← IO.lazyPure act with
+  | .ok v =>
+    IO.println s!"{name}: {(← IO.monoMsNow) - t0} ms"
+    (← IO.getStdout).flush
+    return some v
+  | .error e =>
+    IO.eprintln s!"{name} failed: {e}"
+    return none
+
+/-- Compile an already-inlined specialized program with `Aiur.Trace.compileParallelChecked`
+(matching `compileAggregateWithIxvmKeyPackage` and avoiding redundant table re-typechecking),
+lifting its `ArtifactValid` proof via `Aiur.Trace.compileParallelChecked_eq`. -/
+private def compileFixedArtifact
+    {source : Aiur.Generic.Source Ix.Cert.MultiStark.Fp} {entry : String}
+    (specialized : Aiur.Generic.Specialized source [entry])
+    (inlined : Aiur.Inlining.Prepared specialized.program specialized.inlineNames [entry]) :
+    Except String (Aiur.Optimized.GenericArtifact specialized) :=
+  let cfg : Aiur.Optimized.Config := {}
+  match hArt : Aiur.Trace.compileParallelChecked inlined.program inlined.valid.1 [entry] cfg with
+  | .error e => .error e
+  | .ok artifact =>
+    have hCompile : Aiur.Optimized.compile inlined.program [entry] cfg = .ok artifact :=
+      (Aiur.Trace.compileParallelChecked_eq inlined.program inlined.valid.1 [entry] cfg).symm.trans
+        hArt
+    .ok ⟨inlined, artifact, cfg, Aiur.Optimized.compile_valid hCompile⟩
+
+open Ix.Cert.ProgramBridge in
+/-- Build the fixed-`IxVM`-VK aggregation program (`aggregation-c` or `aggregation-a`) for
+`ixvmVkPath`, validate admissibility of both the input and derived verifying keys, evaluate
+`rootChecksOfB` at widths `[8, 8]` and `aggrEntryIndex`, and optionally compare against `--vk`
+(byte-equal) and `--keys` (`ixvm-*` and `aggregation-*` BLAKE3 pins). -/
+private def fixedAggrMain (aggrProg ixvmProg ixvmVkPath : String) (opts : FixedAggrOpts) :
+    IO UInt32 := do
+  let mut pins? : Option ((String × Nat) × (String × Nat)) := none
+  if let some keysPath := opts.keysFile? then
+    let some pair ← readFixedAggrPins keysPath ixvmProg aggrProg | return 1
+    pins? := some pair
+  let mut expectedVk? : Option (String × ByteArray) := none
+  if let some vkPath := opts.vkFile? then
+    let vkBytes ← IO.FS.readBinFile vkPath
+    expectedVk? := some (vkPath, vkBytes)
+  let ixvmVkBytes ← IO.FS.readBinFile ixvmVkPath
+  let ixvmDigest := hexBytes (Address.blake3Pure ixvmVkBytes).hash
+  IO.println s!"{ixvmProg} input key ({ixvmVkPath}): {ixvmVkBytes.size} bytes, blake3 {ixvmDigest}"
+  let mut ixvmPinOk := true
+  if let some ((pinnedIxvm, _), _) := pins? then
+    ixvmPinOk := ixvmDigest == pinnedIxvm
+    IO.println s!"{ixvmProg} pin match = {ixvmPinOk} (derived={ixvmDigest}, pinned={pinnedIxvm})"
+    unless ixvmPinOk do
+      IO.eprintln s!"FAILED: {ixvmProg} input key BLAKE3 {ixvmDigest} \
+        does not match pinned {pinnedIxvm}"
+  (← IO.getStdout).flush
+  let ixvmKey? ← IO.lazyPure fun _ => CertiFri.P3.Wire.decodeKey ixvmVkBytes
+  let some ixvmKey := ixvmKey?
+    | IO.eprintln s!"FAILED: {ixvmProg} input key failed CertiFri.P3.Wire.decodeKey"; return 1
+  let ixvmKeyOk ← stage s!"{ixvmProg} keyOk" fun _ => Ix.Cert.MultiStark.Pinned.keyOk ixvmKey
+  let ixvmNoUnseg ← stage s!"{ixvmProg} !keyHasUnsegmentedRom" fun _ =>
+    !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom ixvmKey
+  unless ixvmPinOk && ixvmKeyOk && ixvmNoUnseg do
+    IO.eprintln s!"FAILED: {ixvmProg} input key rejected (pin={ixvmPinOk}, \
+      keyOk={ixvmKeyOk}, !keyHasUnsegmentedRom={ixvmNoUnseg})"
+    return 1
+  let entry := aggrEntry
+  let widths : List Nat := [8, 8]
+  let groups := MultiStark.FixedIxvmKey.fixedIxvmFunctionGroups
+  let some program ← timedExcept "aggregateProgramWithIxvmKeyPure"
+      (fun _ => MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure ixvmVkBytes)
+    | return 1
+  let some prepared ← timedExcept "prepareWithKey"
+      (fun _ => Aiur.Modules.prepareWithKey ZMod.val program [entry])
+    | return 1
+  unless prepared.entries == [entry] do
+    IO.eprintln s!"FAILED: entry {entry} resolved to {prepared.entries}"
+    return 1
+  let source : Aiur.Generic.Source Ix.Cert.MultiStark.Fp := prepared.environment.source
+  let some specialized ← timedExcept "specializeWithKey"
+      (fun _ => Aiur.Generic.specializeWithKey ZMod.val source [entry])
+    | return 1
+  let some inlined ← timedExcept "prepareChecked"
+      (fun _ => Aiur.Inlining.prepareChecked specialized.program specialized.valid.1
+        specialized.inlineNames [entry])
+    | return 1
+  let some ex ← timedExcept "exportExecutionFromInlined"
+      (fun _ => prepared.exportExecutionFromInlined inlined.program inlined.valid.1)
+    | return 1
+  let some compiled ← timedExcept "compileParallelChecked"
+      (fun _ => compileFixedArtifact specialized inlined)
+    | return 1
+  let some built ← timedExcept "buildFromCompiled"
+      (fun _ => buildFromCompiled specialized compiled groups ex)
+    | return 1
+  let cert := built.2
+  let some key ← timedExcept "formalKeyOfCertOf"
+      (fun _ => formalKeyOfCertOf cert ex aggrEntryIndex)
+    | return 1
+  let bytes := CertiFri.P3.Wire.encodeKey key
+  let derivedDigest := hexBytes (Address.blake3Pure bytes).hash
+  IO.println s!"{aggrProg} key: {bytes.size} bytes, circuits {key.circuits.size}, \
+    blake3 {derivedDigest}"
+  (← IO.getStdout).flush
+  let pinned ← stage "key.toPinnedSystem.isSome" fun _ => key.toPinnedSystem.isSome
+  let derivedKeyOk ← stage s!"{aggrProg} keyOk" fun _ => Ix.Cert.MultiStark.Pinned.keyOk key
+  let derivedNoUnseg ← stage s!"{aggrProg} !keyHasUnsegmentedRom" fun _ =>
+    !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom key
+  let idOf := callableIndexFast (certBytecodeOf cert ex)
+  let zero := zeroPub widths
+  let root := rootMessageOf cert zero
+  let sys := Aiur.Optimized.Depth.system cert.cfg cert.prepared.system
+  let chips := Aiur.Tiling.Grouped.allChips cert.plan
+  let _ ← stage "entry callable number" fun _ => idOf entry
+  let _ ← stage "chips" fun _ => chips.length
+  let _ ← stage "map claims" fun _ => sys.mapClaims.length
+  let _ ← stage "not recursive" fun _ => !cert.cfg.recursive entry
+  let _ ← stage "not a range name" fun _ => !cert.cfg.names.contains entry
+  let _ ← stage "entry signature" fun _ =>
+    match cert.compiled.system.findChip? entry with
+    | some target => decide (Aiur.Circuit.Erasure.messageShape (entryMessageOf entry zero) =
+        Aiur.Circuit.Erasure.signature target)
+    | none => true
+  let _ ← stage "shapedCheckFast" fun _ => shapedCheckFast sys chips idOf root (2 ^ 63)
+  let _ ← stage "checkContext" fun _ =>
+    match sys.checkContext (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root with
+    | .ok () => true
+    | .error _ => false
+  let rootOk ← stage "rootChecksOfB" fun _ => rootChecksOfB cert widths idOf aggrEntryIndex
+  let inl := cert.specialized.inlineNames
+  let retainedNames := (cert.compiled.inlined.program.functions.map (·.name)).filter
+    fun n => !inl.contains n
+  let _ ← stage "retained functions (count only)" fun _ => retainedNames.length
+  IO.println s!"inlined functions = {inl.length} \
+    (not compared against retainedNamesAggr; fixed-IxVM-VK aggregation changes retained functions)"
+  let mut vkMatch := true
+  if let some (vkPath, expectedBytes) := expectedVk? then
+    let fileDigest := hexBytes (Address.blake3Pure expectedBytes).hash
+    let eqBytes := bytes == expectedBytes
+    IO.println s!"--vk ({vkPath}): {expectedBytes.size} bytes, blake3 {fileDigest}, \
+      byte_equal={eqBytes}"
+    unless eqBytes do
+      IO.eprintln s!"FAILED: derived {aggrProg} key ({bytes.size} bytes, \
+        blake3 {derivedDigest}) does not match --vk {vkPath} \
+        ({expectedBytes.size} bytes, blake3 {fileDigest})"
+    vkMatch := eqBytes
+  let mut keysAggrMatch := true
+  if let some (_, (pinnedAggr, pinnedEntry)) := pins? then
+    let digestOk := derivedDigest == pinnedAggr
+    let entryOk := aggrEntryIndex == pinnedEntry
+    IO.println s!"{aggrProg} pin match: digest_match={digestOk} \
+      (derived={derivedDigest}, pinned={pinnedAggr}), \
+      entry_match={entryOk} (derived={aggrEntryIndex}, pinned={pinnedEntry})"
+    unless digestOk && entryOk do
+      IO.eprintln s!"FAILED: {aggrProg} key does not match pin file \
+        (digest_match={digestOk}, entry_match={entryOk})"
+    keysAggrMatch := digestOk && entryOk
+  (← IO.getStdout).flush
+  let allOk := rootOk && pinned && derivedKeyOk && derivedNoUnseg && vkMatch && keysAggrMatch
+  unless allOk do
+    IO.eprintln s!"FAILED: {aggrProg} root-checks (rootChecksOfB={rootOk}, \
+      toPinnedSystem={pinned}, keyOk={derivedKeyOk}, !keyHasUnsegmentedRom={derivedNoUnseg}, \
+      vk_match={vkMatch}, pin_match={keysAggrMatch})"
+  return if allOk then 0 else 1
+
+private def rootChecksUsage : String :=
+  "usage: root-checks [ixvm | aggregation | verifier | \
+    (aggregation-c | aggregation-a) <ixvm-vk.bin> [--vk <aggr.vk.bin>] [--keys <pin-file>] | \
+    shrinker-pins <pin-file> | retained-names (aggregation | verifier) <out>]"
+
+private def runFixedAggrCli (aggrProg ixvmProg ixvmVkPath : String) (rest : List String) :
+    IO UInt32 := do
+  if ixvmVkPath.startsWith "--" then
+    IO.eprintln s!"{aggrProg}: missing <ixvm-vk.bin> path (got `{ixvmVkPath}`)"
+    IO.eprintln rootChecksUsage
+    return 2
+  match parseFixedAggrOpts {} rest with
+  | .error e =>
+    IO.eprintln s!"{aggrProg}: {e}"
+    IO.eprintln rootChecksUsage
+    return 2
+  | .ok opts => fixedAggrMain aggrProg ixvmProg ixvmVkPath opts
+
 def main (args : List String) : IO UInt32 :=
   match args with
   | ["retained-names", "aggregation", out] =>
@@ -245,12 +518,15 @@ def main (args : List String) : IO UInt32 :=
     retainedNamesMain Ix.Cert.ProgramBridge.recursionSpec "retainedNamesRec" out
   | ["shrinker-pins", pinFile] =>
     shrinkerPinsMain pinFile
+  | "aggregation-c" :: ixvmVkPath :: rest =>
+    runFixedAggrCli "aggregation-c" "ixvm-c" ixvmVkPath rest
+  | "aggregation-a" :: ixvmVkPath :: rest =>
+    runFixedAggrCli "aggregation-a" "ixvm-a" ixvmVkPath rest
   | [] | ["ixvm"] => ixvmMain
   | ["aggregation"] =>
     programMain Ix.Cert.ProgramBridge.aggrSpec Ix.Cert.ProgramBridge.retainedNamesAggr
   | ["verifier"] =>
     programMain Ix.Cert.ProgramBridge.recursionSpec Ix.Cert.ProgramBridge.retainedNamesRec
   | _ => do
-    IO.eprintln "usage: root-checks [ixvm | aggregation | verifier | \
-      shrinker-pins <pin-file> | retained-names (aggregation | verifier) <out>]"
+    IO.eprintln rootChecksUsage
     return 2

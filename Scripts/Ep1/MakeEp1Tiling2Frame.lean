@@ -1,11 +1,14 @@
 import Lean.Data.Json
 import Ix.Claim
+import Ix.Cert.MultiStark.Ep1Claim
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinned
+import Ix.Cert.MultiStark.OuterClaimTiling2Pinned
 
 /-! # A frame for a 4-hop key-pinning EP1 verifier from a `lean-tiling2-v1` envelope (`Scripts/Ep1/MakeEp1Tiling2Frame.lean`)
 
 ```
 lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean \
+  [--claim] [--claim-file PATH] \
   [--inner-key aggregation-c|aggregation-a|aggregation|<64-hex>] \
   [--expected-claim-digest <64-hex>] [--allow-unpinned-inner-vk] \
   ENVELOPE FRAME [DIR [KEYS]]
@@ -15,27 +18,38 @@ lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean \
 the envelope bytes themselves or the store object `ix compress` writes (`Ixon.Proof.ser`, whose
 `proof` field is the envelope). `DIR` (default `tools/ep1-tiling2`) holds `manifest.json`,
 `outer-meta.json` and the terminal keys; `KEYS` defaults to `tools/formal-aiur.keys`. Writes
-`FRAME = encodeEp1Frame key claims payload`, the input of the pinned verifier of the envelope's mode
-and profile (`Ix.Cert.MultiStark.OuterTiling2CompiledPinned`; for a transparent envelope the
-standard input of its ELF, `Scripts/VerifyEp1Elf.lean --profile tiling2-<profile>`, run with
-`Scripts/Ep1/Accept.lean`):
+`FRAME = encodeEp1Frame key middle payload`, the input of the pinned verifier of the envelope's mode
+and profile (`Ix.Cert.MultiStark.OuterTiling2CompiledPinned`, or
+`Ix.Cert.MultiStark.OuterClaimTiling2Pinned` in claim-binding mode; for a transparent envelope the
+standard input of its ELF, `Scripts/VerifyEp1Elf.lean`, run with `Scripts/Ep1/Accept.lean`):
 - `key` is `DIR/outer-<mode>-<profile>.vk`, whose BLAKE3 must be the Lean pin;
 - `payload` is the envelope's proof bytes after the 143-byte header, whose length field it must
   match;
-- `claims` is the terminal circuit's claim, recomputed as `ix verify` does: the header's inner
-  key digest and claim digest chained through the hop pins of `outer-meta.json`
-  (`OuterCompact.tiling2ExpectedArgs`), laid out by the terminal claim template
-  (`tiling2EncodeClaims`), serialized (`serializeMultiClaimWords`). The result is checked with
-  `OuterCompact.outerClaimOkTiling2Checked`.
+- By default (neither `--claim` nor `--claim-file` passed), `middle` is `claims`, the terminal
+  circuit's claim recomputed as `ix verify` does: the header's inner key digest and claim digest
+  chained through the hop pins of `outer-meta.json` (`OuterCompact.tiling2ExpectedArgs`), laid out
+  by the terminal claim template (`tiling2EncodeClaims`), serialized (`serializeMultiClaimWords`),
+  and checked with `OuterCompact.outerClaimOkTiling2Checked`. That standalone EP1 verifier checks
+  only the terminal outer STARK under its pinned outer key against `claims` — it does not pin the
+  inner aggregation key or check claim policy internally. Therefore this tool enforces `innerVk`
+  against the pinned aggregation key in `KEYS` (`aggregation-c` by default; override with
+  `--inner-key` or opt out with `--allow-unpinned-inner-vk`) and optionally checks `claimDigest`
+  against `--expected-claim-digest`. When `--expected-claim-digest` is omitted, a warning is printed
+  to stderr reminding the caller to check the claim digest and apply `ClaimPolicy` independently.
+- In claim-binding mode (`--claim-file PATH` reads raw `Ix.Claim.ser` bytes; `--claim` extracts
+  `Ix.Claim.ser wrapper.claim` from a stored `Ixon.Proof` wrapper; fails closed if `--claim` is
+  passed on a bare `IXSTARK6` envelope without `--claim-file`, or if both are passed with differing
+  bytes), `middle` is the raw `claimBytes` expected by `Ix.Cert.MultiStark.OuterClaimTiling2Pinned`.
+  `--allow-unpinned-inner-vk`, any `--inner-key` other than `aggregation-c` (or its exact pinned
+  hex), ZK envelopes, non-4-hop bundles, and profiles other than `compact-lb5` / `balanced-lb5` are
+  refused. `BLAKE3(Ep1Claim.ep1Statement claimBytes)` is verified against the header's `claimDigest`
+  (and `--expected-claim-digest` when supplied), and
+  `OuterCompiled.ep1Tiling2OuterClaims claimBytes` is verified to match `claims` so
+  `outer-meta.json`'s hop pins and terminal template agree with the compiled-in 4-hop pins.
+  `ClaimPolicy` still applies independently to the serialized claim bytes.
 
-The standalone EP1 verifier checks ONLY the terminal outer STARK under its pinned outer key
-against `claims` in `FRAME` — it does not pin the inner aggregation key or check claim policy
-internally. Therefore this tool enforces `innerVk` against the pinned aggregation key in `KEYS`
-(`aggregation-c` by default; override with `--inner-key` or opt out with `--allow-unpinned-inner-vk`)
-and optionally checks `claimDigest` against `--expected-claim-digest`. When `--expected-claim-digest`
-is omitted, a warning is printed to stderr reminding the caller to check the claim digest and apply
-`ClaimPolicy` independently. Exit status `0` when the frame is written, `1` when the inputs are
-refused, `2` on a usage error. -/
+Exit status `0` when the frame is written, `1` when the inputs are refused, `2` on a usage
+error. -/
 
 open Ix.Cert.MultiStark
 
@@ -79,13 +93,18 @@ def t2FrameProfile (env : ByteArray) : Option String :=
 def t2FrameDigestBytes (hex : String) : Option ByteArray :=
   (CertiFri.P3.Digest.ofHex? hex).map (·.toBytes)
 
+/-- Unwrap `input` into `(envelope, wrappedClaim?)`: a bare `IXSTARK6\0` envelope yields `none`,
+while a stored `Ixon.Proof` yields `some p.claim`. -/
+def t2FrameInput (input : ByteArray) : Except String (ByteArray × Option Ix.Claim) :=
+  if input.extract 0 9 == "IXSTARK6\x00".toUTF8 then .ok (input, none)
+  else match Ixon.Proof.de input with
+    | .ok p => .ok (p.proof, some p.claim)
+    | .error e => .error s!"neither an IXSTARK6 envelope nor a stored Ixon.Proof ({e})"
+
 /-- The envelope in `input`: the bytes themselves when they start with the `IXSTARK6\0` magic,
 else the `proof` field of the stored `Ixon.Proof` they serialize. -/
 def t2FrameEnvelope (input : ByteArray) : Except String ByteArray :=
-  if input.extract 0 9 == "IXSTARK6\x00".toUTF8 then .ok input
-  else match Ixon.Proof.de input with
-    | .ok p => .ok p.proof
-    | .error e => .error s!"neither an IXSTARK6 envelope nor a stored Ixon.Proof ({e})"
+  (t2FrameInput input).map Prod.fst
 
 /-- The one `shrinker <mode> <profile> <hops> lean-tiling2-v1` line of the keys file. -/
 def t2FrameShrinkerPin (keys mode profile : String) (hops : Nat) : Except String String := do
@@ -188,11 +207,50 @@ def t2ResolveInnerVk (keys spec : String) : Except String (String × String) := 
   if t2IsHex64 spec then return ("explicit digest", spec.toLower)
   else return (s!"pinned `{spec}`", ← t2InnerVkPin keys spec)
 
+private def t2CheckClaimModeInnerKey (innerKeySpec? : Option String) : Except String Unit :=
+  let pinnedHex := Ep1Claim.pinnedAggrCVkDigest.toHex
+  match innerKeySpec? with
+  | none =>
+    .error "--allow-unpinned-inner-vk is not allowed in claim-binding mode (the verifier hardcodes aggregation-c)"
+  | some spec =>
+    if spec == "aggregation-c" || (t2IsHex64 spec && spec.toLower == pinnedHex) then
+      .ok ()
+    else
+      .error s!"--inner-key '{spec}' is not allowed in claim-binding mode (expected aggregation-c or {pinnedHex})"
+
+private def t2CheckClaimModeConfig (hops : Nat) (zk : Bool) (profile : String) :
+    Except String Unit := do
+  if zk then
+    throw "claim-binding mode does not support ZK envelopes: the claim-binding tiling2 verifiers verify transparent stark proofs only"
+  unless profile == "compact-lb5" || profile == "balanced-lb5" do
+    throw s!"profile '{profile}' is not supported in claim-binding mode (expected compact-lb5 or balanced-lb5)"
+  unless hops == 4 do
+    throw s!"claim-binding mode supports 4-hop lean-tiling2-v1 bundles only, got {hops} hops"
+
+private def t2ResolveClaimBytes (useWrappedClaim : Bool)
+    (claimFileBytes? wrappedClaimBytes? : Option ByteArray) :
+    Except String (Option ByteArray) :=
+  match useWrappedClaim, claimFileBytes?, wrappedClaimBytes? with
+  | false, none, _ => .ok none
+  | false, some fc, _ => .ok (some fc)
+  | true, none, some wc => .ok (some wc)
+  | true, none, none =>
+    .error "--claim requires a stored Ixon.Proof wrapper (pass --claim-file PATH for a bare IXSTARK6 envelope)"
+  | true, some fc, some wc =>
+    if fc == wc then .ok (some fc)
+    else .error "--claim-file bytes differ from Ix.Claim.ser of the stored Ixon.Proof wrapper's claim"
+  | true, some fc, none => .ok (some fc)
+
 /-- The frame of `env` and `key`, or why they are refused. -/
 def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile : String)
     (env key : ByteArray)
     (innerKeySpec? : Option String := some "aggregation-c")
-    (expectedClaimDigest? : Option String := none) : Except String (String × ByteArray) := do
+    (expectedClaimDigest? : Option String := none)
+    (claimBytes? : Option ByteArray := none) : Except String (String × ByteArray) := do
+  let isClaimMode := claimBytes?.isSome
+  if isClaimMode then
+    t2CheckClaimModeInnerKey innerKeySpec?
+    t2CheckClaimModeConfig hops zk profile
   let mode := if zk then "stark-zk" else "stark"
   let some pin := t2FramePin zk profile
     | throw s!"{mode} {profile} has no pinned verifier"
@@ -212,6 +270,11 @@ def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile 
   let innerLabel ← match innerKeySpec? with
     | some spec =>
       let (lbl, expHex) ← t2ResolveInnerVk keys spec
+      if isClaimMode then
+        let pinnedHex := Ep1Claim.pinnedAggrCVkDigest.toHex
+        unless expHex == pinnedHex do
+          throw s!"{lbl} inner key digest {expHex} does not match compiled-in \
+            Ep1Claim.pinnedAggrCVkDigest ({pinnedHex})"
       unless innerVkHex == expHex do
         throw s!"header inner key digest {innerVkHex} does not match {lbl} ({expHex})"
       pure s!" ({lbl})"
@@ -232,68 +295,118 @@ def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile 
   unless OuterCompact.outerClaimOkTiling2Checked spec statementRoot hopPins claims innerVk
       claimDigest do
     throw "internal: the claims do not pass outerClaimOkTiling2Checked"
-  return (s!"{mode} {profile} {hops} hops: inner key digest {innerVkHex}{innerLabel}, claim digest \
-    {claimDigestHex}, {rows.size} claim row(s), proof {payload.size} bytes",
-    t2FrameBytes key claims payload)
+  match claimBytes? with
+  | none =>
+    return (s!"{mode} {profile} {hops} hops: inner key digest {innerVkHex}{innerLabel}, claim digest \
+      {claimDigestHex}, {rows.size} claim row(s), proof {payload.size} bytes",
+      t2FrameBytes key claims payload)
+  | some claimBytes =>
+    let stmt := Ep1Claim.ep1Statement claimBytes
+    let digest := CertiFri.P3.Blake3.hash stmt
+    -- `claimDigest` was already checked against `--expected-claim-digest` above when supplied.
+    unless digest.toBytes == claimDigest do
+      throw s!"BLAKE3 of Ep1Claim.ep1Statement(claim) ({digest.toHex}) does not match header \
+        claim digest {claimDigestHex}"
+    let expectedOuterClaims := OuterCompiled.ep1Tiling2OuterClaims claimBytes
+    unless expectedOuterClaims == claims do
+      throw "OuterCompiled.ep1Tiling2OuterClaims does not match the outer-meta.json terminal \
+        claims (hop pins or terminal template mismatch with compiled-in 4-hop pins)"
+    return (s!"{mode} {profile} {hops} hops (claim-binding): inner key digest \
+      {innerVkHex}{innerLabel}, claim {claimBytes.size} bytes, claim digest {claimDigestHex}, \
+      {rows.size} claim row(s), proof {payload.size} bytes",
+      t2FrameBytes key claimBytes payload)
 
 private structure T2CliOpts where
   innerKeySpec? : Option String := some "aggregation-c"
+  allowUnpinned : Bool := false
   expectedClaim? : Option String := none
+  useWrappedClaim : Bool := false
+  claimFile? : Option String := none
   positional : List String := []
 
 private def parseT2CliArgs : List String → T2CliOpts → Except String T2CliOpts
   | [], opts => .ok { opts with positional := opts.positional.reverse }
   | "--allow-unpinned-inner-vk" :: rest, opts =>
-    parseT2CliArgs rest { opts with innerKeySpec? := none }
+    parseT2CliArgs rest { opts with innerKeySpec? := none, allowUnpinned := true }
   | "--inner-key" :: v :: rest, opts =>
     parseT2CliArgs rest { opts with innerKeySpec? := some v }
   | "--expected-claim-digest" :: v :: rest, opts =>
     parseT2CliArgs rest { opts with expectedClaim? := some v }
+  | "--claim" :: rest, opts =>
+    parseT2CliArgs rest { opts with useWrappedClaim := true }
+  | "--claim-file" :: v :: rest, opts =>
+    if opts.claimFile?.isSome then .error "duplicate --claim-file flag"
+    else parseT2CliArgs rest { opts with claimFile? := some v }
+  | ["--claim-file"], _ => .error "--claim-file requires a path argument"
   | a :: rest, opts =>
     if a.startsWith "--" then .error s!"unknown flag {a}"
     else parseT2CliArgs rest { opts with positional := a :: opts.positional }
+
+private def t2UsageLine : String :=
+  "usage: lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean [--claim] [--claim-file PATH] [--inner-key NAME|HEX] [--expected-claim-digest HEX] [--allow-unpinned-inner-vk] ENVELOPE FRAME [DIR [KEYS]]"
 
 def main (args : List String) : IO UInt32 := do
   let opts ← match parseT2CliArgs args {} with
     | .ok o => pure o
     | .error e =>
       IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
-      IO.eprintln "usage: lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean [--inner-key NAME|HEX] [--expected-claim-digest HEX] [--allow-unpinned-inner-vk] ENVELOPE FRAME [DIR [KEYS]]"
+      IO.eprintln t2UsageLine
       return 2
   let (envPath, outPath, dir, keysPath) ← match opts.positional with
     | [e, o] => pure (e, o, "tools/ep1-tiling2", "tools/formal-aiur.keys")
     | [e, o, d] => pure (e, o, d, "tools/formal-aiur.keys")
     | [e, o, d, f] => pure (e, o, d, f)
     | _ =>
-      IO.eprintln "usage: lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean [--inner-key NAME|HEX] [--expected-claim-digest HEX] [--allow-unpinned-inner-vk] ENVELOPE FRAME [DIR [KEYS]]"
+      IO.eprintln t2UsageLine
       return 2
+  let isClaimMode := opts.useWrappedClaim || opts.claimFile?.isSome
+  if isClaimMode then
+    if opts.allowUnpinned then
+      IO.eprintln "MakeEp1Tiling2Frame: --allow-unpinned-inner-vk is not allowed in claim-binding mode (the verifier hardcodes aggregation-c)"
+      return 1
+    match t2CheckClaimModeInnerKey opts.innerKeySpec? with
+    | .ok () => pure ()
+    | .error e =>
+      IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
+      return 1
   let dirPath := System.FilePath.mk dir
   let input ← IO.FS.readBinFile envPath
   let keys ← IO.FS.readFile keysPath
   let manifestText ← IO.FS.readFile (dirPath / "manifest.json")
   let metaText ← IO.FS.readFile (dirPath / "outer-meta.json")
-  let prepared : Except String (ByteArray × Nat × Bool × String) := do
-    let env ← t2FrameEnvelope input
+  let claimFileBytes? ← match opts.claimFile? with
+    | some p => some <$> IO.FS.readBinFile p
+    | none => pure none
+  let prepared : Except String (ByteArray × Option ByteArray × Nat × Bool × String) := do
+    let (env, wrappedClaim?) ← t2FrameInput input
+    let wrappedClaimBytes? := if opts.useWrappedClaim then wrappedClaim?.map Ix.Claim.ser else none
+    let claimBytes? ← t2ResolveClaimBytes opts.useWrappedClaim claimFileBytes? wrappedClaimBytes?
     let j ← (Lean.Json.parse manifestText).mapError fun e => s!"manifest.json: invalid JSON: {e}"
     let hops ← (j.getObjValAs? Nat "hops").mapError fun e => s!"manifest.json: hops: {e}"
     let (zk, profile) ← t2FrameConfig hops env
-    return (env, hops, zk, profile)
+    if claimBytes?.isSome then
+      t2CheckClaimModeConfig hops zk profile
+    return (env, claimBytes?, hops, zk, profile)
   match prepared with
   | .error e =>
     IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
     return 1
-  | .ok (env, hops, zk, profile) =>
+  | .ok (env, claimBytes?, hops, zk, profile) =>
     let mode := if zk then "stark-zk" else "stark"
     let key ← IO.FS.readBinFile (dirPath / s!"outer-{mode}-{profile}.vk")
-    match makeTiling2Frame keys metaText hops zk profile env key opts.innerKeySpec? opts.expectedClaim? with
+    match makeTiling2Frame keys metaText hops zk profile env key
+        opts.innerKeySpec? opts.expectedClaim? claimBytes? with
     | .error e =>
       IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
       return 1
     | .ok (summary, frame) =>
-      if opts.innerKeySpec?.isNone then
-        IO.eprintln "warning: --allow-unpinned-inner-vk disabled inner verifying-key binding; do not trust ELF output as an Ix claim without checking the inner key digest"
-      if opts.expectedClaim?.isNone then
-        IO.eprintln "warning: no --expected-claim-digest supplied; compare the printed claim digest against BLAKE3(MultiStark.serializeClaims #[Aiur.buildClaim aggrEntry (Aggr.pubInput allowed (Ix.Claim.ser claim)) #[]]) and apply ClaimPolicy independently"
+      if isClaimMode then
+        IO.eprintln "note: claim-binding mode binds the serialized claim bytes, pinned aggregation-c inner key, and 4-hop pins inside the frame; apply ClaimPolicy independently to those claim bytes"
+      else
+        if opts.innerKeySpec?.isNone then
+          IO.eprintln "warning: --allow-unpinned-inner-vk disabled inner verifying-key binding; do not trust ELF output as an Ix claim without checking the inner key digest"
+        if opts.expectedClaim?.isNone then
+          IO.eprintln "warning: no --expected-claim-digest supplied; compare the printed claim digest against BLAKE3(MultiStark.serializeClaims #[Aiur.buildClaim aggrEntry (Aggr.pubInput allowed (Ix.Claim.ser claim)) #[]]) and apply ClaimPolicy independently"
       IO.FS.writeBinFile outPath frame
       IO.println s!"{summary}; wrote {frame.size} bytes to {outPath}"
       return 0

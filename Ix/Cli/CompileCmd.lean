@@ -27,6 +27,10 @@ open Ix.EnvScope
 open Ix.Cli (rootCausesFirst rootOf statusOf)
 open Ix.Cli.Options
 
+/-- Exit code when `--allow-partial` writes the grounded subset after one or
+more requested constants fail to compile (matches `Ix.Cli.CheckLeanCmd.exitPartial`). -/
+def Ix.Cli.CompileCmd.exitPartial : UInt32 := 4
+
 private def defaultOutPathFor (pathStr : String) : String :=
   let path := FilePath.mk pathStr
   let stem := path.fileStem.getD (path.fileName.getD pathStr)
@@ -146,24 +150,29 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- first, then a displayed-form scan so `_private`/numeric components
   -- round-trip. Mutually exclusive with `--module`; `--exclude` doesn't
   -- apply (the seed list is already explicit).
+  let hasConsts := (p.flag? "consts").isSome || (p.flag? "consts-file").isSome
   let constsSeeds ← Ix.Cli.ConstsFile.gather p
-  if !constsSeeds.isEmpty && (p.flag? "module").isSome then
+  if hasConsts && (p.flag? "module").isSome then
     p.printError "error: --consts/--consts-file and --module are mutually exclusive"
+    return exitUsage
+  if p.hasFlag "local" && (hasConsts || (p.flag? "module").isSome || !excludeSet.isEmpty) then
+    p.printError "error: --local excludes --consts/--consts-file, --module and --exclude"
+    return exitUsage
+  if hasConsts && constsSeeds.isEmpty then
+    p.printError "error: --consts/--consts-file specified no constant names"
     return exitUsage
   -- With each list, whether it is the whole import environment (the default
   -- scope, as `compile-lean` without `--local`), whose compile publishes every
   -- role: that compile prefetches every role's certificates. With them, the
-  -- constants the compile selected (the roots of the word-equation walk).
-  let (constList, wholeEnv, roots) ←
+  -- constants the compile selected (the roots of the word-equation walk) and
+  -- the reported scope label (`"whole"`, `"module"`, or `"selected"`).
+  let (constList, wholeEnv, roots, scope) ←
     if p.hasFlag "local" then do
-      if !constsSeeds.isEmpty || (p.flag? "module").isSome || !excludeSet.isEmpty then
-        p.printError "error: --local excludes --consts/--consts-file, --module and --exclude"
-        return exitUsage
       let closed := localConstList fe
       IO.println s!"[compile] local: {closed.length} constants (the file's own and their dependencies)"
       let own := leanEnv.constants.toList.filterMap fun (n, _) =>
         if (leanEnv.getModuleIdxFor? n).isNone then some n else none
-      pure (closed, false, own)
+      pure (closed, false, own, "selected")
     else if !constsSeeds.isEmpty then do
       let mut seeds : List Lean.Name := []
       let mut missing : List String := []
@@ -188,12 +197,12 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       IO.println s!"[compile] consts: {seeds.length} seed constant(s)"
       let closed := collectSelectedDeps leanEnv seeds
       IO.println s!"[compile] consts: {closed.length} constants after transitive-dep closure"
-      pure (closed, false, seeds)
+      pure (closed, false, seeds, "selected")
     else match p.flag? "module" with
     | none =>
       if excludeSet.isEmpty then
         let whole ← defaultConstList fe pathStr
-        pure (whole, true, whole.map (·.1))
+        pure (whole, true, whole.map (·.1), if fe.isModule then "module" else "whole")
       else
         -- Exclusion applies on top of the default scope (full env for classic
         -- files, module-visible closure for module-mode files).
@@ -201,13 +210,13 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
         let seeds := base.filterMap fun (n, _) =>
           if excludeSet.contains n then none else some n
         IO.println s!"[compile] exclude applied: {seeds.length} seed constants"
-        pure (collectSelectedDeps leanEnv seeds, false, seeds)
+        pure (collectSelectedDeps leanEnv seeds, false, seeds, "selected")
     | some flag =>
       let raw := flag.as! String
       let prefixes := parsePrefixes raw
       if prefixes.isEmpty then
-        IO.println s!"[compile] warning: --module '{raw}' parsed to empty list; compiling full env"
-        pure (leanEnv.constants.toList, true, leanEnv.constants.toList.map (·.1))
+        IO.eprintln s!"[compile] warning: --module '{raw}' parsed to empty list; compiling full env"
+        pure (leanEnv.constants.toList, true, leanEnv.constants.toList.map (·.1), "whole")
       else
         let moduleNames := leanEnv.allImportedModuleNames
         let seeds := leanEnv.constants.toList.filterMap fun (n, _) =>
@@ -220,7 +229,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
         IO.println s!"[compile] filter: {prefixes.length} module-prefix(es), {seeds.length} seed constants"
         let closed := collectSelectedDeps leanEnv seeds
         IO.println s!"[compile] filter: {closed.length} constants after transitive-dep closure"
-        pure (closed, false, seeds)
+        pure (closed, false, seeds, "selected")
 
   -- Unfolding theorems (`Ix.Compile.Equations`) and stored word equations
   -- (`Ix.Compile.WordEquations`). On by default for a selected closure
@@ -291,10 +300,23 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- atomically below.
   let strip (artifact : Ixon.Env) : Ixon.Env := if strictAnon then { artifact with
     named := {}, names := {}, comms := {}, addrToName := {} } else artifact
+  let hasCircuitAttrs :=
+    (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
+  let buildNameToRawAddr (env : Ixon.Env) : Std.HashMap Lean.Name Address :=
+    env.named.fold (init := {}) fun m k named =>
+      m.insert (Ix.SemanticContract.toLeanName k) named.addr
+  let circuitMetaCb (out : Ix.CompileM.CertifiedOut) (_artifact : Ixon.Env) :
+      Except String (Option Ixon.CircuitMeta) :=
+    if hasCircuitAttrs then
+      match Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv
+          (buildNameToRawAddr out.env) (includeNames := !strictAnon) with
+      | .error e => .error s!"circuit metadata export failed: {e}"
+      | .ok cm? => .ok cm?
+    else .ok none
   let (out, finalization) ← match ← Ix.CompileM.compileAndFinalize leanEnv constList workers
       allowPartial log (strip := strip) (prefetch := wholeEnv)
       (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits unfoldings)
-      (limits := settings.limits) with
+      (limits := settings.limits) (circuitMeta := circuitMetaCb) with
     | .ok r => pure r
     | .error e =>
       match ← decline e with
@@ -310,26 +332,15 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     | .done artifact bytes =>
       if out.annotated then
         IO.println "[compile] mode checking: accepted by IxCK.Resource.check (ModeSafe for the reference evaluator only)"
-      let hasCircuitAttrs :=
-        (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
       let nameToRawAddr : Std.HashMap Lean.Name Address :=
         if hasCircuitAttrs || wantCircuitSchedule || wantCircuitGuesses then
-          out.env.named.fold (init := {}) fun m k named =>
-            m.insert (Ix.SemanticContract.toLeanName k) named.addr
+          buildNameToRawAddr out.env
         else {}
-      let finalBytes ← if hasCircuitAttrs then do
-          match Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv nameToRawAddr
-              (includeNames := !strictAnon) with
-          | .error e => throw (IO.userError s!"circuit metadata export failed: {e}")
-          | .ok none => pure bytes
-          | .ok (some cm) =>
-            let embedded ← match Ixon.appendCircuitMetaSection bytes cm with
-              | .ok b => pure b
-              | .error e => throw (IO.userError s!"circuit metadata serialization failed: {e}")
-            IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es), +{embedded.size - bytes.size} B)"
-            pure embedded
-        else pure bytes
-      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) finalBytes
+      if hasCircuitAttrs then
+        if let .ok (some cm) := Ix.Compile.CircuitContract.exportCircuitMetaChecked leanEnv
+            nameToRawAddr (includeNames := !strictAnon) then
+          IO.println s!"[compile] circuit-meta: embedded §7 binary metadata ({cm.byAddress.size} fn schedule(s), {cm.guesses.size} guess(es))"
+      Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) bytes
       let nameToAddr : Std.HashMap Lean.Name String :=
         if wantCircuitSchedule || wantCircuitGuesses then
           nameToRawAddr.fold (init := {}) fun m k addr =>
@@ -359,7 +370,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
           | .error e => throw (IO.userError s!"circuit-guesses export failed: {e}")
         IO.FS.writeFile guessesPath (guessesJson.pretty ++ "\n")
       pure { status with
-        bytes := finalBytes.size.toUInt64
+        bytes := bytes.size.toUInt64
         named := artifact.named.size.toUInt64
         uniqueAnon := artifact.consts.size.toUInt64
         root := rootOf artifact }
@@ -370,6 +381,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- Fail-closed default: a requested compilation failure leaves the output
   -- path untouched when `!allowPartial`; it is neither created nor replaced.
   let failClosed := !allowPartial && ungroundedCount > 0
+  let isPartial := allowPartial && ungroundedCount > 0
 
   -- `--report`: machine-readable compile status, written on success,
   -- fail-closed abort, and partial publish alike.
@@ -406,7 +418,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     IO.FS.writeFile (flag.as! String) (report.pretty ++ "\n")
 
   if ungroundedCount > 0 then
-    let stream ← if failClosed then IO.getStderr else IO.getStdout
+    let stream ← IO.getStderr
     let verdict := if failClosed then
       s!"error: {ungroundedCount} requested constant(s) failed to compile; \
 nothing written to {outPath} (use --allow-partial to serialize the \
@@ -414,7 +426,7 @@ grounded subset)"
     else
       s!"PARTIAL: {ungroundedCount} requested constant(s) failed to compile; \
 serialized the grounded subset ({status.named} named, \
-{status.uniqueAnon} unique constants)"
+{status.uniqueAnon} unique constants; exiting {Ix.Cli.CompileCmd.exitPartial})"
     stream.putStrLn verdict
     for (n, r) in (rootCausesFirst status.ungrounded.toList).take 10 do
       stream.putStrLn s!"  [ungrounded] {n}: {(r.replace "\n" " ").take 200}"
@@ -423,19 +435,33 @@ serialized the grounded subset ({status.named} named, \
     if failClosed then
       return 1
 
+  let scopeLabel := match scope with
+    | "whole" => "env"
+    | "module" => "module-scope env"
+    | _ => "selected closure"
   if p.hasFlag "json" then
-    IO.println (Lean.Json.mkObj [
-      ("ok", Lean.Json.bool true),
+    let baseFields := [
       ("output", Lean.Json.str outPath),
       ("root", Lean.Json.str status.root),
+      ("scope", Lean.Json.str scope),
       ("bytes", Lean.toJson size),
       ("constants", Lean.toJson totalConsts),
       ("named", Lean.toJson status.named.toNat),
       ("uniqueAnon", Lean.toJson status.uniqueAnon.toNat),
       ("elapsedMs", Lean.toJson elapsed)
-    ]).compress
+    ]
+    let fields := if isPartial then
+        ("ok", Lean.Json.bool false) ::
+        ("partial", Lean.Json.bool true) ::
+        ("ungroundedCount", Lean.toJson ungroundedCount) ::
+        baseFields
+      else
+        ("ok", Lean.Json.bool true) :: baseFields
+    IO.println (Lean.Json.mkObj fields).compress
+  else if isPartial then
+    println! "PARTIAL: compiled and wrote grounded subset of {scopeLabel} ({fmtBytes size}) to {outPath} in {elapsed.formatMs} ({ungroundedCount} constant(s) failed)"
   else
-    println! "Compiled and wrote {fmtBytes size} env to {outPath} in {elapsed.formatMs}"
+    println! "Compiled and wrote {fmtBytes size} {scopeLabel} to {outPath} in {elapsed.formatMs}"
     IO.println s!"##benchmark## {elapsed} {size} {totalConsts}"
   if let some flag := p.flag? "bench-out" then
     let key := (p.flag? "bench-name").map (·.as! String)
@@ -444,18 +470,19 @@ serialized the grounded subset ({status.named} named, \
     let tput := if elapsed > 0
       then totalConsts.toFloat * 1000.0 / elapsed.toFloat else 0.0
     let peakRss ← TracingTexray.peakTreeRssBytes
-    Ix.Benchmark.Results.writeRow (flag.as! String) key "ok"
+    Ix.Benchmark.Results.writeRow (flag.as! String) key (if isPartial then "partial" else "ok")
       [ ("compile-time", Ix.Benchmark.Results.jsonRound 3 secs)
       , ("file-size", Lean.toJson size)
       , ("constants", Lean.toJson totalConsts)
       , ("throughput", Ix.Benchmark.Results.jsonRound 2 tput)
       , ("peak-rss", Lean.toJson peakRss) ]
-  return 0
+  return if isPartial then Ix.Cli.CompileCmd.exitPartial else 0
 
 /-- `ix compile`: the kernel's limits resolved over `Ix.Typing.typingLimits` (a malformed one
 is a usage error, exit 2) and printed when not at their defaults; the threads sized from them
 before any task (`KernelLimits.prepareThreads`; a run that cannot fit the address-space limit
-exits 2); then the whole compile, its typing included, on a thread of that size. A decline of
+exits 2); then the whole compile, its typing included, on a thread of that size. A partial
+compile emitted under `--allow-partial` exits 4 (`Ix.Cli.CompileCmd.exitPartial`); a decline of
 the typing by a limit exits 6. -/
 def runCompileCmd (p : Cli.Parsed) : IO UInt32 := do
   let settings ← match ← Ix.Cli.KernelLimits.resolveCli Ix.Typing.typingLimits p with
@@ -479,7 +506,7 @@ def compileCmd : Cli.Cmd :=
       module         : String; "Comma-separated source module-name prefixes to filter on (via `getModuleIdxFor?`). Transitive deps pulled in automatically."
       exclude        : String; "Comma-separated exact Lean.Name(s) to strip from the seed set."
       "exclude-file" : String; "File of Lean.Name(s) to strip from the seed set (one per line; `#` comments ignored)."
-      "allow-partial" ;        "Allow writing the grounded subset despite requested compilation failures."
+      "allow-partial" ;        "Allow writing the grounded subset despite requested compilation failures (exits 4 and emits JSON ok=false, partial=true when any constant fails)."
       anon           ;         "Strict-anonymous output: clear §4 names, §5 metadata, and §6 commitments after hint finalization."
       report         : String; "Write a machine-readable JSON compile report (`schemaVersion: 2`) to this path."
       equations      ;         "Realize `f.eq_def` unfolding theorems to fixpoint into the `.ixe` (default ON for selected closures)."

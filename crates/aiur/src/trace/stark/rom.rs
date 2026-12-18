@@ -165,7 +165,12 @@ impl Rom {
         let mut lookups = vec![Lookup::pull(count, args)];
         if segmented {
           // Each contiguous run leaves its start/end in the batch balance.
-          // Authenticated closure messages and the height bound tile [0, N).
+          // Closure messages accept any sorted, non-overlapping intervals
+          // `[a, b)` with `a < b` per width (nonzero starts and gaps are
+          // allowed; the normalized single-shard check additionally requires
+          // `a == 0` and one `[0, b)` per width). Together with the row bound
+          // (preventing address wrap-around), each `(width, address)` appears
+          // in at most one active ROM row.
           lookups.push(Lookup::push(
             active.clone(),
             vec![

@@ -301,7 +301,7 @@ def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses without a key check {refusedNone}"
     unless refusedNone do failures := failures.push s!"{stem}: accepted without a key check"
-    Ix.Cli.BatchVerifier.modeRef.set .internal
+    Ix.Cli.BatchVerifier.modeRef.set .lean
   return failures
 
 def run : IO UInt32 := do

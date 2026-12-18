@@ -19,18 +19,27 @@ Closes Findings 31, 34, 40, and `#437`:
    or `base_addr` vs `base_addr + Σ active_l`, blocking self-cancelling `addr` vs `addr`), AND
    exact AIR `zeros` (`active*(active-1)`, `count*(1-active)`, prefix contiguity, and
    `IsTransition * next(active)` continuity/stride equations).
-2. **Fail-closed non-constant channel tags & bounded non-negative multiplicity soundness
+2. **Fail-closed non-constant channel tags & bounded non-negative multiplicity analyser
    (`BoolAnalysis`, `circuitHasUnsegmentedRomPull`, `circuitRowWeight`)**:
    - Rejects unconstrained positive-syntax `Var(Main, _)` multiplicities on `ROM = 2` (F34 Vector 3b),
      algebraic negations (`Sub(z, count)`, `Mul(p-1, count)`, `1 - (1 + count)`), and dynamic
      channel tags not statically proven `∈ {0, 1}` (F34 Vector 2).
-   - Tracks an explicit integer upper bound `M ≤ MAX_NONNEG_SEND_BOUND = 2^30 << p` through
-     `Add`/`Mul` DAG traversal, mathematically blocking Goldilocks wraparound to `p - count` (`#437`).
+   - Tracks an explicit integer upper bound `M ≤ MAX_NONNEG_SEND_BOUND = 2^24 << p` through
+     `Add`/`Mul` DAG traversal, matching `MAX_ROW_SEND_SUM = 2^24` so
+     `MAX_BATCH_ROWS * MAX_ROW_SEND_SUM = 2^63 < p` (`#437`, Beta-31 Vector 2).
    - Preserves zero false positives on honest Aiur function groups (dynamic `args[0] = Σ sel_i ∈ {0, 1}`),
      scalar/vectorized segmented `<ROM:w>`, and read-only fixed tables while counting `K`-lane
      witness-valued preprocessed circuits (`VectorRom`/`WideStage`) at weight `K` (F40 Part C).
+   - **Soundness scope:** Neither `BoolAnalysis` nor its Rust mirror
+     (`crates/aiur/src/trace/stark/batch.rs`) has a proved semantic soundness theorem showing that
+     accepted expressions lie in `{0, 1}` or `[0, M]` on every row satisfying `zeros`. The proved
+     lemmas in this file establish arithmetic and specification facts (such as
+     `one_le_circuitRowWeight` and `batch_send_sum_no_wrap`); the proved default verification chain
+     derives integer LogUp soundness independently from `checkChipEnables` and CertiFRI's executed
+     lookup-row budget (`lookupRowsBudget_lt`), using row weights only for `≥ 1` and
+     keygen-checked ROM lane bounds (`ProgramLink.romLanes`).
 3. **Canonical `KeyAdmitted` & `PreambleAdmitted` predicates** with zero-`sorry`, standard-axioms
-   algebraic soundness theorems. -/
+   arithmetic and specification lemmas (not semantic soundness of `BoolAnalysis`). -/
 
 namespace Ix.Cert.MultiStark.AdmissionSpec
 

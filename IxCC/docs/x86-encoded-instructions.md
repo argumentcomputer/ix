@@ -12,7 +12,7 @@ One declarative table drives the typed machine, the byte machine, the
 encoder and the decoder
 ([`Table/`](../IxCC/X86/Table/Op.lean)). A row `Op` is a mnemonic, an
 operand width, an SDM encoding class (`OpEn`: MR, RM, MI, MI8, M, MC, OI, O,
-RMI, RMI8, D32, ZO) and, for `movzx`, `movsx` and `movsxd`, a source width. `desc : Op → OpDesc`
+RMI, RMI8, RMV, VRM, D32, ZO) and, for `movzx`, `movsx` and `movsxd`, a source width. `desc : Op → OpDesc`
 gives each row:
 
 - its operand slots (kinds, width, and read/write/address role), its
@@ -27,13 +27,26 @@ gives each row:
 - an encoding descriptor (operand-size prefix, REX.W, opcode map, opcode,
   ModRM use, register-in-opcode, immediate size and byte-register fields).
 
-The table has 288 rows across 34 mnemonics: `add`/`or`/`and`/`sub`/`xor`/
-`adc`/`sbb`/`cmp` in MR, RM, MI and MI8 forms, `test` (MR, MI), `not` and `neg` (M),
-`shl`/`shr`/`sar`/`rol`/`ror` by imm8 (MI) and by `cl` (MC), `mov` (including
-8- and 16-bit widths), `movzx` (including `.w64`), `movsx`, `movsxd`, `bsr`, `bswap`
-(widths 32 and 64), `lea`, `imul` (RM, RMI, RMI8), unsigned `mul` and `div`
-(M, widths 32 and 64), `setcc` and `cmovcc` for all ten
-conditions, `push`, `pop`, and the control rows. A shift's CF is its last
+The table (`Op.rows`) has 345 rows across 76 mnemonic constructors (318
+non-control rows and 27 control rows; 317 baseline x86-64/SSE2 rows and 28
+non-base extension rows, counting `setcc`, `cmovcc` and `jcc` once each; 288
+rows across 34 mnemonics are mapped in
+[`x86-reference-model.json`](x86-reference-model.json) and 57 rows across 42
+mnemonics remain unmapped): `add`/`or`/`and`/`sub`/`xor`/`adc`/`sbb`/`cmp` in
+MR, RM, MI and MI8 forms, `test` (MR, MI), `not`, `neg` and `dec` (M; `dec` at
+widths 32 and 64), `shl`/`shr`/`sar`/`rol`/`ror` by imm8 (MI) and by `cl` (MC),
+`mov` (including 8- and 16-bit widths), `movzx` (including `.w64`), `movsx`,
+`movsxd`, `bsr` (width 64), `lzcnt`, `tzcnt` and `bswap` (widths 32 and 64),
+`lea`, `imul` (RM, RMI, RMI8), unsigned `mul` and `div` and signed `idiv` (M,
+widths 32 and 64), `cdq` and `cqo` (ZO), `setcc` and `cmovcc` for all ten
+conditions, `push`, `pop`, the control rows (including `rel8` jumps/branches and
+canonical multi-byte NOPs), baseline SSE2 128-bit vector and transfer rows
+(`movdqu`, `movdqa`, `pxor`, `por`, `pand`, `paddb`/`paddd`/`paddq`,
+`psubb`/`psubd`, `pslld`/`psrld`, `punpckldq`/`punpckhdq`, `pshufd`,
+`pcmpeqb`/`pcmpeqd`, `pmovmskb`, `movd`, `movq`), SSSE3 `pshufb`, SSE4.2
+`popcnt`, AES-NI (`aesenc`, `aesenclast`, `aesdec`, `aesdeclast`, `aesimc`,
+`aeskeygenassist`), `pclmulqdq`, BMI2 VEX rows (`rorx`, `shlx`, `shrx`, `sarx`,
+`mulx`), and ADX (`adcx`, `adox`). A shift's CF is its last
 bit shifted out and its OF is defined only for a one-bit shift; a count of
 zero leaves the processor's flags unchanged, which the model makes undefined
 (reading one then faults, so the model removes behaviours and adds none).
@@ -80,7 +93,7 @@ the table facts: `table_injective` (decoder keys are distinct),
 `table_reachable` (every row is found from its own encoding),
 `table_shaped` (slots match the encoding class), `table_bounded` (every
 encoding fits 15 bytes) and `Encode.table_flagsFree` (linear rows read no
-flags). At 288 rows they are kernel-checked by `decide`. None of them shows that a
+flags). At 345 rows they are kernel-checked by `decide`. None of them shows that a
 row's opcode is the one the processor uses; the hardware and LLVM gates test
 that.
 
@@ -188,11 +201,13 @@ each width ± 1, the masks and wrapped counts (by imm8 and by a noisy `cl`),
 divisor in `rax`, `rdx` or elsewhere, or in memory), fused `cmp`/`test`
 pairs into `setcc` and each `cmovcc` width, branches after every `cmp` and
 `test` form including memory operands, `jb`/`je` after `add`/`sub`, and
-JMP, CALL and RET recipes. It currently runs 71,407 cases natively (1,857
-expected memory faults and 243 `#DE`s) and compares exit, all sixteen
-registers, model-defined flags, changed page bytes and faults (memory faults
-as SIGSEGV or SIGBUS, `#DE` as SIGFPE) with `ByteEval`; `llvm-mc` must decode
-every case to the same instruction lengths, mnemonics and encodings.
+JMP, CALL and RET recipes (plus targeted SSE2/SSSE3/POPCNT/AES-NI/BMI2/ADX,
+canonical multi-byte NOP and short `rel8` jump/branch sweeps). It currently runs
+80,408 cases natively (2,079 expected memory faults and 502 `#DE`s) and compares
+exit, all sixteen GPRs and sixteen XMM registers, model-defined flags, changed
+page bytes and faults (memory faults as SIGSEGV or SIGBUS, `#DE` as SIGFPE) with
+`ByteEval`; when passed `--llvm-mc` (as in CI), `llvm-mc` must decode every case
+to the same instruction lengths, mnemonics and encodings.
 Mutating a shift's CF, `div`'s overflow test or `cmovcc`'s write makes the
 gate fail.
 

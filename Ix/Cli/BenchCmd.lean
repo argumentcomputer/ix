@@ -220,6 +220,10 @@ def resolveBin (repo : String) (name : String) : IO String := do
     return inTree
   return name
 
+/-- `ixck check` / `ix check-lean`'s exit for a partial, selected, capped,
+    record-only, or unbound run (`Ix.Cli.CheckLeanCmd.exitPartial`). -/
+def checkLeanPartial : UInt32 := 4
+
 /-- `ixck check` / `ix check-lean`'s exit for a verdict that holds only under the user
     axioms it lists (`Ix.Cli.CheckLeanCmd.exitConditional`). -/
 def checkLeanConditional : UInt32 := 5
@@ -598,7 +602,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
     let result ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile report))
     root ← IO.ofExcept (result.getObjValAs? String "root")
     let constants ← IO.ofExcept (result.getObjValAs? Nat "constants")
-    unless (← IO.ofExcept (result.getObjValAs? Bool "verified")) do
+    unless (← IO.ofExcept (result.getObjValAs? Bool "selfChecked")) do
       return ← failed "unverified root" 1
     let manifest ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile refined))
     addFields out env <| [("prove-time", jsonRound 6 seconds), ("prove-peak-rss", Lean.toJson provePeak),
@@ -732,8 +736,9 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
     -- User axioms are admitted, as the ixvm claim context admits them; a run
     -- that reads one exits `exitConditional` and marks its rows `conditional`.
     let ok := fun (exit : UInt32) =>
-      -- 8 and 9 denote an unsupported input and a typing-tier warning.
-      exit == 0 || exit == exitRejected || exit == checkLeanConditional || exit == 8 || exit == 9
+      -- 4 denotes a partial/selected/uncertified check; 8 and 9 denote an
+      -- unsupported input and a typing-tier warning.
+      exit == 0 || exit == exitRejected || exit == checkLeanPartial || exit == checkLeanConditional || exit == 8 || exit == 9
     if envRow then
       let exit ← runTool ix
         #["check", "kernel", ixe, "--anon", "--allow-user-axioms",

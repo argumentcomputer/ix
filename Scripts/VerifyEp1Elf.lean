@@ -10,25 +10,36 @@ Prerequisites at the repository root:
   `lake build ix Ix.Cert.MultiStark.OuterCompiledPinnedSound`
   (for a `tiling2-*` profile: `Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound`)
 
+Trusted binaries are fixed to `.lake/build/bin/ix` and `.lake/build/bin/b3sum`
+(the latter is built automatically via `lake build --wfail b3sum` when needed);
+setting `IX` or `B3SUM` in the environment is rejected.
+
 Pure Lean 4 replacement for `Scripts/VerifyEp1Elf.sh`.
 
 Usage:
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF]`
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --closures-only`
   `lean --run Scripts/VerifyEp1Elf.lean [--profile PROFILE] --derive-pins`
+  `lean --run Scripts/VerifyEp1Elf.lean --self-test`
 
-Exit status: `0` on success, `2` on a usage error, `3` when Route D rejects,
-`4` when `--check-digest` fails.
+Exit status: `0` on full build/check success (or `--derive-pins`, `--help`, or
+`--self-test`), `1` on an unexpected build/runtime error, `2` on a usage error
+or disallowed environment override (`IX`/`B3SUM`), `3` when Route D rejects,
+`4` when the ELF BLAKE3 digest cannot be verified or fails `--check-digest`,
+`5` for `--closures-only` (partial check: closures and pins passed, but no
+executable or ABI was verified).
 -/
 
 namespace VerifyEp1Elf
 
 open System (FilePath)
 
+private def closuresOnlyExitCode : UInt32 := 5
+
 private def usage : String :=
   "usage: Scripts/VerifyEp1Elf.lean [--profile compact|balanced|tiling2-compact|tiling2-balanced] " ++
   "[--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] " ++
-  "[existing-ELF|--closures-only|--derive-pins]"
+  "[existing-ELF|--closures-only|--derive-pins|--self-test]"
 
 private structure ProfileSpec where
   name : String
@@ -114,6 +125,7 @@ private inductive RunMode where
   | check (elfPath : String)
   | closures
   | derive
+  | selfTest
   deriving BEq
 
 private structure Opts where
@@ -150,6 +162,7 @@ private def parseOpts : List String → Opts → Except String Opts
       if !rest.isEmpty then .error usage
       else if arg == "--closures-only" then .ok { o with mode := .closures }
       else if arg == "--derive-pins" then .ok { o with mode := .derive }
+      else if arg == "--self-test" then .ok { o with mode := .selfTest }
       else .ok { o with mode := .check arg }
 
 private def isPositiveDecimal (s : String) : Bool :=
@@ -201,12 +214,73 @@ private def runWithLargeStackTee (cmd : String) (args : Array String)
 private def isLowerHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all fun c => ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
-private def parseElfDigestFromRouteOut (text : String) : Option String :=
-  (text.splitOn "\n").findSome? fun line =>
+private def disallowedEnvVars : List String := ["IX", "B3SUM"]
+
+private def checkDisallowedEnvVars (entries : List (String × Option String)) : Except String Unit :=
+  match entries.find? fun (_, val?) => val?.isSome with
+  | none => .ok ()
+  | some (name, _) =>
+    .error s!"environment variable override '{name}' is disallowed; Scripts/VerifyEp1Elf.lean uses only .lake/build/bin/ix and .lake/build/bin/b3sum"
+
+private def rejectDisallowedEnvVars : IO (Except String Unit) := do
+  let mut entries : List (String × Option String) := []
+  for name in disallowedEnvVars do
+    entries := entries ++ [(name, ← IO.getEnv name)]
+  return checkDisallowedEnvVars entries
+
+private def parseElfDigestFromRouteOut (text : String) : Except String String :=
+  let found := (text.splitOn "\n").filterMap fun line =>
     let trimmed := line.trimAscii.toString
-    match (trimmed.dropPrefix? "ELF BLAKE3 ").map (·.toString) with
-    | some hex => if isLowerHex64 hex then some hex else none
-    | none => none
+    (trimmed.dropPrefix? "ELF BLAKE3 ").map (·.toString)
+  match found with
+  | [hex] =>
+    if isLowerHex64 hex then .ok hex
+    else .error s!"malformed 'ELF BLAKE3' line from VerifyRouteD: {repr hex}"
+  | [] => .error "VerifyRouteD output missing 'ELF BLAKE3 <64-hex>' line"
+  | _ => .error s!"VerifyRouteD output contained multiple ({found.length}) 'ELF BLAKE3' lines"
+
+private def parseB3SumOutput (expectedPath text : String) : Option String :=
+  let trimmed :=
+    if text.endsWith "\r\n" then (text.dropEnd 2).toString
+    else if text.endsWith "\n" then (text.dropEnd 1).toString
+    else text
+  match (trimmed.dropSuffix? s!"  {expectedPath}").map (·.toString) with
+  | some hex => if isLowerHex64 hex then some hex else none
+  | none => none
+
+private def checkElfDigestAgreement (routeDigest? b3Digest? : Except String String) :
+    Except String String := do
+  let routeDigest ← routeDigest?
+  let b3Digest ← b3Digest?
+  if routeDigest != b3Digest then
+    throw s!"ELF BLAKE3 mismatch: VerifyRouteD reported {routeDigest}, but b3sum computed {b3Digest}"
+  return b3Digest
+
+private def ensureB3Sum (root : FilePath) : IO (Except String FilePath) := do
+  match ← (runChecked "lake" #["build", "--wfail", "b3sum"] (cwd := some root)).toBaseIO with
+  | .error e => return .error s!"failed to build .lake/build/bin/b3sum: {e}"
+  | .ok () => pure ()
+  let expected := root / ".lake/build/bin/b3sum"
+  let b3Path ← match ← (IO.FS.realPath expected).toBaseIO with
+    | .ok p => pure p
+    | .error e => return .error s!"missing required repository binary {expected}: {e}"
+  match ← b3Path.metadata.toBaseIO with
+  | .ok md =>
+    if md.type != .file then
+      return .error s!"required repository binary {b3Path} is not a regular file"
+    return .ok b3Path
+  | .error e => return .error s!"cannot stat {b3Path}: {e}"
+
+private def computeBlake3 (b3Path filePath : FilePath) : IO (Except String String) := do
+  match ← (IO.Process.output { cmd := b3Path.toString, args := #[filePath.toString] }).toBaseIO with
+  | .error e => return .error s!"failed to run {b3Path} on {filePath}: {e}"
+  | .ok res =>
+    if res.exitCode != 0 then
+      if !res.stderr.isEmpty then IO.eprint res.stderr
+      return .error s!"{b3Path} exited with code {res.exitCode} on {filePath}"
+    match parseB3SumOutput filePath.toString res.stdout with
+    | some hex => return .ok hex
+    | none => return .error s!"unexpected output from {b3Path} on {filePath}: {repr res.stdout}"
 
 private def lookupExpectedDigest (digestsText key : String) : Option String :=
   (digestsText.splitOn "\n").findSome? fun line =>
@@ -257,6 +331,60 @@ private def parseSetupJson (setupPath : FilePath) : IO (Array String × Array St
     | _ => throw <| IO.userError s!"{setupPath}: non-array importArts[{modName}]"
   return (mods, objs)
 
+private def runSelfTest : IO Unit := do
+  let h1 := "205b40ea76347853077f8a8c192b1dac30b549f09c7214eba149e495f10cc68e"
+  let h2 := "1bae6a8fe6d848e7b08ea60e534df7d5ed6645e7769d1c97c9d24eb7deae1e89"
+  let ensure (ok : Bool) (msg : String) : IO Unit := do
+    unless ok do
+      throw <| IO.userError s!"VerifyEp1Elf self-test failed: {msg}"
+  ensure (closuresOnlyExitCode != 0) "closuresOnlyExitCode must be non-zero"
+  ensure ((checkDisallowedEnvVars [("IX", none), ("B3SUM", none)]).toOption == some ())
+    "rejected unset IX and B3SUM"
+  ensure ((checkDisallowedEnvVars [("IX", some "/tmp/evil"), ("B3SUM", none)]).toOption.isNone)
+    "accepted IX override"
+  ensure ((checkDisallowedEnvVars [("IX", some ""), ("B3SUM", none)]).toOption.isNone)
+    "accepted empty IX override"
+  ensure ((checkDisallowedEnvVars [("IX", none), ("B3SUM", some "/tmp/evil")]).toOption.isNone)
+    "accepted B3SUM override"
+  ensure ((checkDisallowedEnvVars [("IX", none), ("B3SUM", some "")]).toOption.isNone)
+    "accepted empty B3SUM override"
+  ensure ((parseElfDigestFromRouteOut s!"ELF BLAKE3 {h1}\nFor every modeled exit 0\n").toOption == some h1)
+    "rejected valid VerifyRouteD digest line"
+  ensure ((parseElfDigestFromRouteOut "For every modeled exit 0\n").toOption.isNone)
+    "accepted missing VerifyRouteD digest line"
+  ensure ((parseElfDigestFromRouteOut "ELF BLAKE3 \n").toOption.isNone)
+    "accepted empty VerifyRouteD digest"
+  ensure ((parseElfDigestFromRouteOut s!"ELF BLAKE3 {h1.toUpper}\n").toOption.isNone)
+    "accepted uppercase VerifyRouteD digest"
+  ensure ((parseElfDigestFromRouteOut s!"ELF BLAKE3 {h1}\nELF BLAKE3 {h2}\n").toOption.isNone)
+    "accepted duplicate VerifyRouteD digest lines"
+  ensure (parseB3SumOutput "/tmp/ep1.elf" s!"{h1}  /tmp/ep1.elf\n" == some h1)
+    "rejected valid b3sum output"
+  ensure (parseB3SumOutput "/tmp/my ep1.elf" s!"{h1}  /tmp/my ep1.elf\n" == some h1)
+    "rejected valid b3sum output with space in path"
+  ensure (parseB3SumOutput "/tmp/ep1.elf" s!"{h1}  /tmp/other.elf\n" |>.isNone)
+    "accepted b3sum output for mismatched path"
+  ensure (parseB3SumOutput "/tmp/ep1.elf" s!"{h1} /tmp/ep1.elf\n" |>.isNone)
+    "accepted b3sum output with single space separator"
+  ensure (parseB3SumOutput "/tmp/ep1.elf" s!"warn\n{h1}  /tmp/ep1.elf\n" |>.isNone)
+    "accepted b3sum output with leading line"
+  ensure (parseB3SumOutput "/tmp/ep1.elf" s!"{h1.toUpper}  /tmp/ep1.elf\n" |>.isNone)
+    "accepted uppercase b3sum output"
+  ensure ((checkElfDigestAgreement (.ok h1) (.ok h1)).toOption == some h1)
+    "rejected matching Route D and b3sum digests"
+  ensure ((checkElfDigestAgreement (.ok h1) (.ok h2)).toOption.isNone)
+    "accepted mismatching Route D and b3sum digests"
+  ensure ((checkElfDigestAgreement (.error "missing") (.ok h1)).toOption.isNone)
+    "accepted missing Route D digest"
+  ensure ((checkElfDigestAgreement (.ok h1) (.error "failed")).toOption.isNone)
+    "accepted failed b3sum digest"
+  ensure ((parseOpts ["--self-test"] {}).toOption.map (·.mode) == some .selfTest)
+    "failed to parse --self-test"
+  ensure ((parseOpts ["--profile", "balanced", "--closures-only"] {}).toOption.map (·.mode) == some .closures)
+    "failed to parse --closures-only"
+  ensure ((parseOpts ["--derive-pins"] {}).toOption.map (·.mode) == some .derive)
+    "failed to parse --derive-pins"
+
 def run (args : List String) : IO UInt32 := do
   let opts ← match parseOpts args {} with
     | .ok o => pure o
@@ -265,6 +393,16 @@ def run (args : List String) : IO UInt32 := do
       return 2
   if opts.help then
     IO.eprintln usage
+    return 0
+  if let .error msg ← rejectDisallowedEnvVars then
+    IO.eprintln s!"Scripts/VerifyEp1Elf.lean: {msg}"
+    return 2
+  runSelfTest
+  if opts.mode == .selfTest then
+    if opts.out?.isSome || opts.checkDigest || opts.region?.isSome || opts.stack?.isSome then
+      IO.eprintln "--self-test takes no build or check flags"
+      return 2
+    IO.println "[verify-ep1-elf] self-test passed."
     return 0
   if opts.mode != .build && opts.out?.isSome then
     IO.eprintln "--out applies only when the script compiles the ELF"
@@ -308,12 +446,24 @@ def run (args : List String) : IO UInt32 := do
       let resolved ← IO.FS.realPath (FilePath.mk existing)
       pure resolved.toString
     | .closures => pure "--closures-only"
-    | .derive => pure ""
+    | .derive | .selfTest => pure ""
 
   let work ← IO.FS.createTempDir
   try
-    let ixRaw := (← IO.getEnv "IX").getD ".lake/build/bin/ix"
-    let ixPath ← IO.FS.realPath (FilePath.mk ixRaw)
+    let ixExpected := root / ".lake/build/bin/ix"
+    let ixPath ← match ← (IO.FS.realPath ixExpected).toBaseIO with
+      | .ok p => pure p
+      | .error e =>
+        IO.eprintln s!"Scripts/VerifyEp1Elf.lean: missing required repository binary {ixExpected} (run `lake build ix` first): {e}"
+        return 2
+    match ← ixPath.metadata.toBaseIO with
+    | .ok md =>
+      if md.type != .file then
+        IO.eprintln s!"Scripts/VerifyEp1Elf.lean: required repository binary {ixPath} is not a regular file"
+        return 2
+    | .error e =>
+      IO.eprintln s!"Scripts/VerifyEp1Elf.lean: cannot stat {ixPath}: {e}"
+      return 2
     let helperStem := (FilePath.mk prof.helpers).fileStem.getD "Ep1Helpers"
     let helperOlean := work / s!"{helperStem}.olean"
     runChecked "lake" #["env", "lean", "-R", "Scripts/Ep1", "-o", helperOlean.toString, prof.helpers]
@@ -345,18 +495,21 @@ def run (args : List String) : IO UInt32 := do
         "--consts", thmConsts, "--equations",
         "--out", thmNamedIxe.toString, prof.theoremSrc
       ]
-      let b3Cmd ← match ← IO.getEnv "B3SUM" with
-        | some cmd => pure cmd
-        | none =>
-          runChecked "lake" #["build", "--wfail", "b3sum"]
-          pure (root / ".lake/build/bin/b3sum").toString
+      let b3Path ← match ← ensureB3Sum root with
+        | .ok p => pure p
+        | .error msg =>
+          IO.eprintln s!"Scripts/VerifyEp1Elf.lean: {msg}"
+          return 4
       let dTarget := (← runCapture "lake" #[
         "env", ixPath.toString, "env", "addr", prof.verifier, "--ixe", binIxe.toString
       ]).trimAscii.toString
       let reportJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile binReport))
       let dEnvRoot ← IO.ofExcept (reportJson.getObjValAs? String "root")
-      let b3Out := (← runCapture b3Cmd #[thmIxe.toString]).trimAscii.toString
-      let dThmDigest := (b3Out.splitOn " ").headD ""
+      let dThmDigest ← match ← computeBlake3 b3Path thmIxe with
+        | .ok d => pure d
+        | .error msg =>
+          IO.eprintln s!"Scripts/VerifyEp1Elf.lean: failed to compute theorem closure BLAKE3: {msg}"
+          return 4
       let dSpec := (← runCapture "lake" #[
         "env", ixPath.toString, "env", "addr", theoremName, "--ixe", thmNamedIxe.toString
       ]).trimAscii.toString
@@ -402,9 +555,21 @@ def run (args : List String) : IO UInt32 := do
     unless routeRc == 0 do
       return 3
     if opts.mode == .closures then
-      return 0
+      IO.eprintln s!"Scripts/VerifyEp1Elf.lean: --closures-only is a partial check (no executable or ABI was verified); exiting {closuresOnlyExitCode}."
+      return closuresOnlyExitCode
 
-    let digest := (parseElfDigestFromRouteOut routeOut).getD ""
+    let b3Path ← match ← ensureB3Sum root with
+      | .ok p => pure p
+      | .error msg =>
+        IO.eprintln s!"Scripts/VerifyEp1Elf.lean: {msg}"
+        return 4
+    let b3Digest? ← computeBlake3 b3Path (FilePath.mk elfArg)
+    let routeDigest? := parseElfDigestFromRouteOut routeOut
+    let digest ← match checkElfDigestAgreement routeDigest? b3Digest? with
+      | .ok d => pure d
+      | .error msg =>
+        IO.eprintln s!"Scripts/VerifyEp1Elf.lean: failed to verify ELF BLAKE3 for {elfArg}: {msg}"
+        return 4
     let elfSize := (← (FilePath.mk elfArg).metadata).byteSize
     let shortProfile := ((prof.name.dropPrefix? "tiling2-").map (·.toString)).getD prof.name
     IO.println s!"ELF {elfArg}: {elfSize} bytes, BLAKE3 {digest}"
@@ -418,14 +583,15 @@ def run (args : List String) : IO UInt32 := do
     IO.println "The ELF binds only the outer verifying key; bind the inner aggregation key digest, expected claim digest, and ClaimPolicy independently (e.g. via Scripts/Ep1/MakeEp1Frame.lean / MakeEp1Tiling2Frame.lean or ix verify)."
     if opts.checkDigest then
       let digestsText ← IO.FS.readFile (root / "Scripts/Ep1/elf-digests.txt")
-      let want? := lookupExpectedDigest digestsText digestKey
-      let want := want?.getD ""
-      if digest.isEmpty || digest != want then
-        let shownGot := if digest.isEmpty then "(none)" else digest
-        let shownWant := want?.getD "no line"
-        IO.eprintln s!"ELF BLAKE3 {shownGot} differs from Scripts/Ep1/elf-digests.txt ({digestKey}: {shownWant})"
+      match lookupExpectedDigest digestsText digestKey with
+      | none =>
+        IO.eprintln s!"ELF BLAKE3 {digest} differs from Scripts/Ep1/elf-digests.txt ({digestKey}: no line)"
         return 4
-      IO.println "ELF BLAKE3 matches Scripts/Ep1/elf-digests.txt."
+      | some want =>
+        if !isLowerHex64 want || digest != want then
+          IO.eprintln s!"ELF BLAKE3 {digest} differs from Scripts/Ep1/elf-digests.txt ({digestKey}: {want})"
+          return 4
+        IO.println "ELF BLAKE3 matches Scripts/Ep1/elf-digests.txt."
     return 0
   finally
     try IO.FS.removeDirAll work catch _ => pure ()

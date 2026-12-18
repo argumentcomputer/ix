@@ -2,13 +2,14 @@ import Ix.LeanExport
 
 /-! # Reading upstream `con-leche` end-to-end fixtures with `Ix.LeanExport`
 
-Every `*.ndjson` file under `$E1_FIXTURE_DIR` (default: the read-only clone's `tests/e2e/`) is
-read with `Ix.LeanExport.importFile`. The file prints, per file, whether it loads, with the
+Every `*.ndjson` file under `$E1_FIXTURE_DIR` (required; `con-leche`'s `tests/e2e/` directory)
+is read with `Ix.LeanExport.importFile`. The file prints, per file, whether it loads, with the
 constant count or the refusal, and a summary of the refusals grouped by their message with
 line-specific details removed. Nothing is compiled or checked.
 
 ```
-lake -d IxCCAiur env lean IxCCAiur/tests/FixtureImport.lean
+E1_FIXTURE_DIR=/path/to/con-leche/tests/e2e \
+  lake -d IxCCAiur env lean IxCCAiur/tests/FixtureImport.lean
 ```
 -/
 
@@ -23,7 +24,15 @@ def refusalClass (msg : String) : String :=
   (noDigits.take 90).toString
 
 def run : IO Unit := do
-  let dir := (← IO.getEnv "E1_FIXTURE_DIR").getD "/home/sam/repos/clones/lean/con-leche/tests/e2e"
+  let some raw ← IO.getEnv "E1_FIXTURE_DIR"
+    | throw (IO.userError "E1_FIXTURE_DIR is not set; set it to the con-leche tests/e2e fixture directory")
+  if raw.isEmpty then
+    throw (IO.userError "E1_FIXTURE_DIR is empty; set it to the con-leche tests/e2e fixture directory")
+  let dir := System.FilePath.mk raw
+  if !(← dir.pathExists) then
+    throw (IO.userError s!"E1_FIXTURE_DIR does not exist: {raw}")
+  if !(← dir.isDir) then
+    throw (IO.userError s!"E1_FIXTURE_DIR is not a directory: {raw}")
   let files := (← System.FilePath.readDir dir).filter (·.fileName.endsWith ".ndjson")
   let files := files.qsort (·.fileName < ·.fileName)
   let mut ok := 0

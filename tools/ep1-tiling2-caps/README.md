@@ -53,8 +53,11 @@ With a copy of the bundle's file `F`, this command prints nothing:
 * **The hop-4 file does not depend on the hop-4 profile or its log blowup.** The sizing executes
   hop 4's program on hop 3's proof. The query bounds of `build_hop_input` read hop 3's key and
   proof.
-* **After a re-pin.** `BuildEp1Tiling2Bundle.sh --update-pins` does not write these files. After a
-  re-pin, replace them from the new run's `hopN-t2/outer-optb.input.json`.
+* **After a re-pin.** `Scripts/BuildEp1Tiling2Bundle.sh --update-pins` verifies the intermediate
+  hop VK digests against `hop_pins[0..2]` of `tools/ep1-tiling2/outer-meta.json`, copies
+  `hop1.vk`–`hop3.vk` into `tools/ep1-tiling2/`, and snapshots `hop2/`, `hop3/`, and
+  `hop4/outer-optb.input.json` from the new run's `hopN-t2/outer-optb.input.json`, rewriting
+  `.artifact` to `../hopN-fixed.ixa`.
 
 ## `artifact`
 

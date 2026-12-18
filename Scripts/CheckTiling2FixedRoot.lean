@@ -20,7 +20,9 @@ rows read off the key (`Tiling2Input.withKeyRows`),
 `S := E.base.S`, `wideUnits := E.wideUnits`, `tables := E.base.tables`, the heights read off the
 key (`H := keyHeight sys`, which is `tiling2KeyHeight sys`; `HT t := keyHeight sys (shards + wide units + t)`),
 `sys` from `decodeKey` and `Key.toSystem` (hop 4; `ShippedMixedStrictTransparentHop` and the EP1
-pinned verifiers name `toSystem`).
+pinned verifiers name `toSystem`), or `Key.toPinnedSystem` with `--pinned` (hops 2 and 3, where
+`stage1Pinning = true`; `tiling2KeyChecksPinned_of_run` and `keyChecksPinnedImported_of_parts`
+name `toPinnedSystem`).
 
 `tiling2FixedRootB` computes the streamed root inside its last conjunct. The runner computes that
 root once and prints each conjunct; `tiling2FixedRootB_split` below says that the conjunction it
@@ -28,10 +30,12 @@ prints is `tiling2FixedRootB` by definition.
 
 ```
 tiling2-fixed-root-check <predecessor-key> <hop-key.vk> <hop-input.json>
-    [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]...
+    [--pinned] [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]...
 ```
 
-`--cols`, `--rows`, `--ntt` are the parallelism of `StreamPar` (no digest depends on them);
+`--pinned` reads `Key.toPinnedSystem` instead of `Key.toSystem` (required for `stage1Pinning = true`
+keys and rejected for `stage1Pinning = false` keys, including `--also KEY`); `--cols`, `--rows`,
+`--ntt` are the parallelism of `StreamPar` (no digest depends on them);
 `--expect` compares the streamed root with a digest given in hexadecimal; `--shape-only` stops
 before the root. `--also KEY` (repeatable) evaluates, for another key of the same hop, `congrB`
 (what `FixedRootStream.fixedRootStreamed_congr` assumes, and equal fixed heights, so that `H`, `HT`,
@@ -86,11 +90,13 @@ structure Opts where
   ntt : Nat := 0
   expect : Option String := none
   shapeOnly : Bool := false
+  pinned : Bool := false
   also : List String := []
 
 def parseOpts : Opts → List String → Except String Opts
   | o, [] => .ok o
   | o, "--shape-only" :: rest => parseOpts { o with shapeOnly := true } rest
+  | o, "--pinned" :: rest => parseOpts { o with pinned := true } rest
   | o, "--expect" :: h :: rest => parseOpts { o with expect := some h } rest
   | o, "--also" :: k :: rest => parseOpts { o with also := o.also ++ [k] } rest
   | o, flag :: v :: rest =>
@@ -104,6 +110,25 @@ def parseOpts : Opts → List String → Except String Opts
       | _ => .error s!"unknown option {flag}"
   | _, [a] => .error s!"unknown argument {a}"
 
+/-- Name of the key-to-system conversion selected by `--pinned`. -/
+def systemFnName (pinned : Bool) : String :=
+  if pinned then "Key.toPinnedSystem" else "Key.toSystem"
+
+/-- Convert a decoded key using `Key.toPinnedSystem` when `pinned` is set, or `Key.toSystem`
+otherwise; both fail closed (`none`) when `k.params.stage1Pinning` disagrees with `pinned`. -/
+def keyToSystem (pinned : Bool) (k : CertiFri.P3.Wire.Key) : Option (System Goldilocks Digest) :=
+  if pinned then k.toPinnedSystem else k.toSystem
+
+/-- Diagnostic for `keyToSystem pinned k = none`, distinguishing a `stage1Pinning` flag mismatch
+from an unsupported cap height or commitment shape. -/
+def systemError (pinned : Bool) (k : CertiFri.P3.Wire.Key) : String :=
+  let fnName := systemFnName pinned
+  if k.params.stage1Pinning != pinned then
+    let hint := if k.params.stage1Pinning then "pass --pinned" else "omit --pinned"
+    s!"{fnName}: none (key has stage1Pinning={k.params.stage1Pinning}; {hint})"
+  else
+    s!"{fnName}: none"
+
 def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
   let out ← IO.getStdout
   let t0 ← IO.monoMsNow
@@ -113,10 +138,11 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
   IO.println s!"hop key {keyPath}: {keyBytes.size} bytes, blake3 {(Blake3.hash keyBytes).toHex}"
   let some k := decodeKey keyBytes
     | do IO.eprintln "decodeKey rejects the hop key (a hiding key is not supported)"; return 2
-  let some sys := k.toSystem
-    | do IO.eprintln "Key.toSystem: none"; return 2
+  let some sys := keyToSystem o.pinned k
+    | do IO.eprintln (systemError o.pinned k); return 2
   let commitHex := (k.preprocessedCommit.map fun a => a.toList.map (·.toHex)).getD []
-  IO.println s!"key: {sys.circuits.size} circuits, log blowup {sys.fri.logBlowup}, committed root {commitHex}"
+  IO.println s!"key: {sys.circuits.size} circuits, log blowup {sys.fri.logBlowup}, \
+    stage1Pinning {k.params.stage1Pinning} ({systemFnName o.pinned}), committed root {commitHex}"
   out.flush
   let inputJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile inputPath))
   -- The wide units' row counts are the key's heights of their circuits (the key generator pads a
@@ -164,8 +190,8 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
     match decodeKey bytes with
     | none => IO.println s!"also {path}: decodeKey none"; othersOk := false
     | some k' =>
-      match k'.toSystem with
-      | none => IO.println s!"also {path}: toSystem none"; othersOk := false
+      match keyToSystem o.pinned k' with
+      | none => IO.println s!"also {path}: {systemError o.pinned k'}"; othersOk := false
       | some sys' =>
         let c := congrB sys sys'
         let s' := tiling2FixedShapeB sys' specs
@@ -195,10 +221,13 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
     let eq' := decide (commit' = some #[root])
     IO.println s!"also {path}: commit = some #[root]: {eq'}"
     othersEq := othersEq && eq'
+  let mut expectEq := true
   match o.expect with
-  | some h => IO.println s!"expected {h}: {if root.toHex == h then "match" else "MISMATCH"}"
+  | some h =>
+    expectEq := root.toHex == h
+    IO.println s!"expected {h}: {if expectEq then "match" else "MISMATCH"}"
   | none => pure ()
-  return if okB && shapeB && pow2B && rootEq && othersEq then 0 else 1
+  return if okB && shapeB && pow2B && rootEq && othersEq && expectEq then 0 else 1
 
 end CheckTiling2FixedRoot
 
@@ -210,5 +239,5 @@ def main (args : List String) : IO UInt32 :=
     | .error e => do IO.eprintln s!"bad option: {e}"; return 2
   | _ => do
     IO.eprintln "usage: tiling2-fixed-root-check <predecessor-key> <hop-key.vk> <hop-input.json> \
-      [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]..."
+      [--pinned] [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]..."
     return 2

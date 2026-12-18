@@ -131,7 +131,7 @@ def ep1CompressFlags : Array Cli.Flag := #[
 
 /-- Shared fail-closed claim-policy flags (`compress` and `verify`). -/
 def claimPolicyBaseFlags : Array Cli.Flag := #[
-  strFlag "binding-env" "Path to a `.ixe` supplying role-table bytes for pinned literal-support checks and diagnostic off-circuit kernel table admission (set IX_TABLE_ADMISSION_CACHE=1 to enable disk caching).",
+  strFlag "binding-env" "Path to a `.ixe` supplying role-table bytes for pinned literal-support checks and diagnostic off-circuit kernel table admission (disk caching is unconditionally disabled; setting IX_TABLE_ADMISSION_CACHE prints a warning and is ignored).",
   boolFlag "allow-custom-binding" "Accept a non-default role binding without `--binding-proof`, or a custom literal class.",
   boolFlag "allow-custom-literal-support" "With `--binding-proof`, allow custom literal-support bindings (keeps `True` and `True.intro` pinned; prints warning).",
   boolFlag "allow-axioms" "Accept claims carrying user axioms.",

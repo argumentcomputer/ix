@@ -46,6 +46,27 @@ def storeUnder (home : System.FilePath) (bytes : ByteArray) : IO Address := do
 /-- Whether `text` occurs in `s`. -/
 def mentions (s text : String) : Bool := (s.splitOn text).length > 1
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 /-- `bound` without the roles `drop`, and, until none is left, without every role whose
 block or dependencies hold a role it dropped: a table `RoleTable.check` still closes. -/
 def dropClosed (bound : List (Role × Address)) (drop : List Role) : Nat → List (Role × Address)
@@ -116,7 +137,8 @@ def cli : IO UInt32 := do
       let out ← IO.Process.output {
         cmd := ix.toString
         args := #["verify", toString proof, "--aiur-artifact", (dir / "absent.ixa").toString] ++ extra
-        env := #[("HOME", some home.toString), ("IX_TABLE_ADMISSION_CACHE", none)] ++ extraEnv }
+        env := #[("HOME", some home.toString), ("IX_TABLE_ADMISSION_CACHE", none)] ++
+          verifyEnvScrub ++ extraEnv }
       return out.stdout ++ out.stderr
     let verify (extra : Array String) (extraEnv : Array (String × Option String) := #[]) : IO String :=
       verifyAt addr extra extraEnv
@@ -142,13 +164,13 @@ def cli : IO UInt32 := do
     let o4Off ← verify #[]
     check "with cache off by default, no disk cache entry is read"
       (mentions o4Off "refused:" && !mentions o4Off "recorded by an earlier run") o4Off
-    -- With IX_TABLE_ADMISSION_CACHE=1, the kernel admission is recorded and reused on the next run
+    -- With IX_TABLE_ADMISSION_CACHE=1, disk caching stays unconditionally disabled
     let o3Cached ← verify #["--binding-env", full.toString] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
-    check "with IX_TABLE_ADMISSION_CACHE=1, admission runs and records"
-      (mentions o3Cached "admitted by the kernel") o3Cached
+    check "with IX_TABLE_ADMISSION_CACHE=1, admission runs and warns that cache is disabled"
+      (mentions o3Cached "admitted by the kernel" && mentions o3Cached "IX_TABLE_ADMISSION_CACHE") o3Cached
     let o4Cached ← verify #[] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
-    check "with IX_TABLE_ADMISSION_CACHE=1, subsequent run sees recorded admission (still refused without --allow-custom-binding)"
-      (mentions o4Cached "recorded by an earlier run" && mentions o4Cached "refused:") o4Cached
+    check "with IX_TABLE_ADMISSION_CACHE=1, subsequent run does not read any cached admission"
+      (mentions o4Cached "refused:" && !mentions o4Cached "recorded by an earlier run") o4Cached
     let o5 ← verifyAt loneClaim #["--binding-env", loneEnv.toString]
     check "a table binding String without a literal's support: refused, saying so"
       (mentions o5 "refused:" && mentions o5 "binds String without") o5

@@ -626,6 +626,33 @@ lean_exe «ep1-pinned-keys» where
   root := `Scripts.CheckEp1PinnedKeys
   supportInterpreter := true
 
+/-- Claim-binding Endpoint 1 pin gate (`Scripts/CheckEp1ClaimPins.lean`): checks `ixvm-c`,
+`aggregation-c`, `ep1Allowed`, 1-hop recursion entry index, and 4-hop `outer-meta.json` /
+`manifest.json` pins against the compiled-in `Ep1Claim` / `OuterClaim*` constants. -/
+lean_exe «ep1-claim-pins» where
+  root := `Scripts.CheckEp1ClaimPins
+  moreLinkObjs := #[ix_rs]
+
+/-- Pins of the 4-hop key-pinning EP1 verifiers (`Scripts/CheckEp1Tiling2PinnedKeys.lean`). -/
+lean_exe «ep1-tiling2-pinned-keys» where
+  root := `Scripts.CheckEp1Tiling2PinnedKeys
+  moreLinkObjs := #[ix_rs]
+
+/-- Runnable hypotheses of the segmented first hop of the shipped `lean-tiling2-v1` ladder
+(`Scripts/CheckHop1SegLink.lean`). -/
+lean_exe «hop1-seg-link» where
+  root := `Scripts.CheckHop1SegLink
+  moreLinkObjs := #[ix_rs]
+
+/-- Diagnostic derivation diff for the pinned hop-1 key (`Scripts/KeyDiffHop1.lean`). -/
+lean_exe «key-diff-hop1» where
+  root := `Scripts.KeyDiffHop1
+  moreLinkObjs := #[ix_rs]
+
+/-- Standalone Mathlib-free tests for the claim-binding EP1 verifiers (`Tests/Ix/Ep1ClaimTests.lean`). -/
+lean_exe «ep1-claim-tests» where
+  root := `Tests.Ix.Ep1ClaimTests
+
 /-- `tilingCircuitSemB` per circuit and `mixedSemClosedB` per key of a `lean-tiling2-v1` outer key
 (`Ix/Cert/ProgramBridge/Tiling2Check/Run.lean`; soundness `mixedSem_of_closedB`). -/
 lean_exe «check-tiling2-sem» where

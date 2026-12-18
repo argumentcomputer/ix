@@ -387,7 +387,11 @@ where
         let shrinkRc ← FormalAggregate.verifyShrunkProofWith p address root.wrapper catalogStmt (some vctx)
         if shrinkRc != 0 then
           return .error s!"shrunk STARK catalog verification of {address} exited with code {shrinkRc}"
-        return .ok s!"ok: shrunk STARK proof {address} verifies the catalog's root {expected}: \
+        let profileSuffix := match StarkShrinker.aiurEnvelopeProfile root.wrapper.proof with
+          | some prof => s!" (mode: {if zk then "stark-zk" else "stark"}, \
+              profile: {FormalAggregate.formatShrinkerProfile prof})"
+          | none => ""
+        return .ok s!"ok: shrunk STARK proof {address} verifies the catalog's root {expected}{profileSuffix}: \
           {count} members, {constants} constants, each member's under its own role binding"
       catch e =>
         return .error s!"shrunk STARK catalog verification of {address} failed: {e}"
@@ -403,11 +407,12 @@ where
     catch e =>
       return .error s!"aggregate verification of {address} failed: {e}"
 
-/-- The acceptance check of `ix verify --aggregate --ixc`, applied to a catalog
-root that an untrusted prover produced: the catalog's root claim is recomputed
-from its manifest and pieces, and the proof at `address` must state exactly
-that claim and verify under the certified artifacts. Returns the number of
-members and of their constants. -/
+/-- Producer self-check run by `ix aggregate --ixc` on a catalog root that an untrusted
+prover produced (in `BatchVerifier.Mode.internal`, using the prover library's verifier
+alone and without `ClaimPolicy` admission; independent verification is
+`ix verify --aggregate --ixc`): the catalog's root claim is recomputed from its manifest
+and pieces, and the proof at `address` must state exactly that claim and verify under the
+certified artifacts. Returns the number of members and of their constants. -/
 def acceptCatalog (ctx : FormalAggregate.Context) (ixc : String) (structuralAbove : Nat)
     (address : Address) : IO (Nat × Nat) := do
   let members ← match ← catalogMembers ixc structuralAbove with
@@ -418,7 +423,9 @@ def acceptCatalog (ctx : FormalAggregate.Context) (ixc : String) (structuralAbov
   unless root.claim == expected do
     throw (IO.userError s!"aggregate proof {address} states {root.claim}, not the catalog's \
       root {expected}")
+  -- Producer self-check only (no `ClaimPolicy` admission or independent Lean verifier).
   FormalAggregate.verifyWrapper ctx .aggr root.wrapper
+  IO.eprintln s!"[catalog] producer self-check passed for {address} (not claim-policy-verified)"
   return (members.size, members.foldl (fun n m => n + m.2.2) 0)
 
 open Lean in
@@ -460,8 +467,10 @@ def aggregateCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     | .error e => IO.eprintln s!"error: {e}"; return 1
   let root := toString address
   let (count, constants) ← acceptCatalog ctx ixc structuralAbove address
-  IO.println s!"ok: aggregate proof {address} verifies the catalog's root {expected}: \
-    {count} members, {constants} constants, each member's under its own role binding"
+  IO.println s!"[catalog] producer self-check passed (not claim-policy-verified; \
+    run `ix verify --aggregate --ixc {ixc} {address}` for independent Lean verification): \
+    aggregate proof {address} matches catalog root {expected} \
+    ({count} members, {constants} constants, each member's under its own role binding)"
   IO.println root
   return 0
 

@@ -10,7 +10,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 - **Output paths & verbosity:** `-o, --out <path>` for output artifacts, `-v, --verbose` for verbose logs.
 - **Machine-readable output:** `--json` prints structured JSON to **stdout**; benchmark row file output uses `--bench-out <path>` + `--bench-name <name>`.
 - **Backend & aggregation selection:** `--backend ixvm-c|ixvm-a` (default `ixvm-c`, compiled from Ixon); `--aggr-mode fixed|dynamic` (default `fixed` on `ixvm-c` when `aggregation-c` is pinned, `dynamic` on `ixvm-a`).
-- **Exit codes:** `0` ok, `1` runtime/verification failure, `2` CLI usage error (plus `ixck`'s documented kernel exit codes `3`/`4`/`5`/`6`/`8`/`9`). All errors and warnings go to `stderr`.
+- **Exit codes:** `0` ok, `1` runtime/verification failure, `2` CLI usage error, `4` partial compile output (`ix compile --allow-partial`), `6` unauthenticated margin inclusion check (`ix margin verify --root`/`--table` without `--proof`) — plus `ixck`'s documented kernel exit codes `3`/`4`/`5`/`6`/`8`/`9`. All errors and warnings go to `stderr`.
 
 ---
 
@@ -20,7 +20,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 
 | Command | Summary |
 |---|---|
-| `ixck check <file.ixe> [flags]` | Complete bound runs use certified logical or tiered admission. Persist an `IXHC` receipt with `--host-out` or `--host-store`, and `--host-v2` to bind the checker executable, policy and main partition. Selected (`--consts`/`--consts-file`), capped (`--max`), and `--allow-declined` checks give uncertified per-record verdicts. Supports `--json` (stdout summary) and `--bench-out`/`--bench-name`. Exit codes: `0` accepted, `2` usage, `3` kernel reject, `4` whole run without binding, `5` conditional on user axioms, `6` resource limit declined, `8` unsupported declarations without rejects, `9` tier axiom or tier main. See [kernel exit codes](../IxCK/Kernel.lean). |
+| `ixck check <file.ixe> [flags]` | Complete bound runs use certified logical or tiered admission. Persist an `IXHC` receipt with `--host-out` or `--host-store`, and `--host-v2` to bind the checker executable, policy and main partition. Selected (`--consts`/`--consts-file`), capped (`--max`), and `--allow-declined` checks give uncertified per-record verdicts. Supports `--json` (stdout summary) and `--bench-out`/`--bench-name`. Exit codes: `0` whole-artifact accepted, `2` usage, `3` kernel reject, `4` partial/selected/uncertified (selected, capped, `--allow-declined`, or whole run without binding), `5` conditional on user axioms, `6` resource limit declined, `8` unsupported declarations without rejects, `9` tier axiom or tier main. See [kernel exit codes](../IxCK/Kernel.lean). |
 | `ixck verify-host <addr> <file.ixe> [--statement-file <file.ixhc>]` | Authenticate and replay an `IXHC` receipt under the current specification and local pin policy. Defaults to v1; pass [`--v2`](../Ix/HostAdmission.lean) for v2 under the same executable and resolved limits. Published names are outside replay. |
 
 ---
@@ -31,15 +31,15 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 
 | Command | Summary |
 |---|---|
-| `ix compile <file.lean> [flags]` | Compile a Lean source file into a canonical, role-bound Ixon `.ixe` artifact using the certified compiler (`Ix.Cert.compileReport`). The argument is a path inside a Lake project, not a module name; `lake build` runs first unless `--no-build` is passed. Selectors: `--local`, `--consts`, `--consts-file`, `--module` (without one the whole import environment is compiled). Also supports `--anon`, `--equations`/`--no-equations`, `--report`, `--json`, `--bench-out`/`--bench-name`, `-o/--out`. |
+| `ix compile <file.lean> [flags]` | Compile a Lean source file into a canonical, role-bound Ixon `.ixe` artifact using the certified compiler (`Ix.Cert.compileReport`). The argument is a path inside a Lake project, not a module name; `lake build` runs first unless `--no-build` is passed. Selectors: `--local`, `--consts`, `--consts-file`, `--module` (without one the whole import environment is compiled). Also supports `--anon`, `--equations`/`--no-equations`, `--allow-partial` (writes the grounded subset despite requested compilation failures and exits `4`, emitting JSON `ok=false, partial=true`), `--report`, `--json`, `--bench-out`/`--bench-name`, `-o/--out`. |
 | `ix elab <source.ix> [flags]` | Run the native Ix frontend. Emit `Ixon.ElabClaim` (`0xE8 0x0B`) with `--claim-out`, an environment with `-o/--out`, syntax with `--stx-out`, or a JSON summary with `--json`. `--lite` selects E12-lite. `--verify-claim` repeats the native computation and checks commitments only (no typing judgment, no certified frontend circuits). `norm_num`, `ring` and `omega` close a goal only with a proof term; `--decide-oracle` (off by default, unsound) lets them use `_Ix.decideCert : ∀ (p : Prop), p` instead (emits no claim; `ixck check` declines it). The default prelude is not Lean's `Init` (seeds `Char` and 19 primitives as axioms) and `ix elab` attaches no role binding, so `ixck check` does not accept an environment elaborated over it ([quickstart](quickstart.md), section 1). |
 | `ix check kernel <file.ixe> [flags]` | Identical alias for `ixck check <file.ixe>` inside `ix`. |
 | `ix check vm [flags] [const...]` | Execute claims in the formal Aiur IxVM without proving (`--backend ixvm-c\|ixvm-a`, `--ixe`, `--ixes`, `--claim`, `--jobs`, `--ram-budget`, `--report`, `--bench-out`/`--bench-name`). No proof is produced or verified, and circuit-only assertions are skipped unless `IX_AIUR_CIRCUIT_VERDICT=1`. |
 | `ix prove claim [flags] [const...]` | Prove one or more individual claims (`--claim <digest>`, `--ixe <file>`, `--backend ixvm-c\|ixvm-a`, `--gpu-device`, `--max-ram`). |
-| `ix prove env <file.ixe> [flags]` | Prove a sharded environment (`--ixes <manifest>`, `--aggregate`, `--out-ixes`, `--assume-binding`, `--binding-proof`, `--lanes`, `--jobs`, `--max-ram`, `--gpu-device`, `--compress` with `--mode stark\|stark-zk`, `--profile compact\|balanced\|fast`, `--hops N`). |
+| `ix prove env <file.ixe> [flags]` | Prove a sharded environment (`--ixes <manifest>`, `--aggregate`, `--out-ixes`, `--assume-binding`, `--binding-proof`, `--lanes`, `--jobs`, `--max-ram`, `--gpu-device`, `--compress` with `--mode stark\|stark-zk` (`stark-zk` is in progress, no privacy claim; see `ix compress`), `--profile compact\|balanced\|fast`, `--hops N`). |
 | `ix prove binding <file.ixe> [flags]` | Prove a `Binding` claim asserting that an environment's role table satisfies this build's `Ix.SpecDigest` (`-o/--out`, `--json`, `--backend ixvm-c\|ixvm-a`, `--max-ram`). |
 | `ix aggregate [flags] [proof...]` | Fold proved shards or subtrees into a single root proof (`--ixe`, `--ixes`, `--ixc <catalog-dir>`, `--binding-proof`, `--aggr-mode fixed\|dynamic`, `--plan-only`, `--subtree`, `--structural-above`, `--wrap-root`). |
-| `ix compress [flags] <root-proof>` | Shrink an aggregate `CheckEnv` or `Catalog` root into a compact Endpoint 1 STARK (`IXSTARK6` v3, zero trusted setup). Flags: `--mode stark\|stark-zk` (default `stark`, transparent), `--profile compact\|balanced\|fast` (default `compact`: `ULTRA_COMPACT_400KB_ZK` `lb=4, q=55, qpow=30` for 1-hop / `ULTRA_COMPACT_400KB_ZK_LB5` `lb=5, q=44, qpow=30` for multi-hop; `balanced`: `q=58/45, qpow=28`; `fast`: `q=62/47, qpow=24`), `--hops <N>` (default `1`, ~5 MiB `compiled-trace-v1`; pass `--hops 4` or `--tiling2-bundle <dir>` for the pinned 4-hop `lean-tiling2-v1` ladder under 500 KiB — the prover bundle is not shipped, `tools/ep1-tiling2/` holds only outer keys/metadata, and `Scripts/BuildEp1Tiling2Bundle.sh` builds one), `--spill-dir <dir>`, `--gpu-device N`, `--dev-keys` (unpinned development keys; marked non-production), `--json`. |
+| `ix compress [flags] <root-proof>` | Shrink an aggregate `CheckEnv` or `Catalog` root into a compact Endpoint 1 STARK (`IXSTARK6` v3, zero trusted setup). Flags: `--mode stark\|stark-zk` (default `stark`, transparent; `stark-zk` is Protocol `v6-zk`, **in progress** in 0.5 — not certified end to end, no privacy/hiding claim; only 123.7-bit single-verifier classical byte-ROM soundness is proved, assuming offline fixed-root facts on 4-hop pinned keys, and `ix verify` prints an in-progress warning on acceptance), `--profile compact\|balanced\|fast` (default `compact`: `ULTRA_COMPACT_400KB_ZK` `lb=4, q=55, qpow=30` for 1-hop / `ULTRA_COMPACT_400KB_ZK_LB5` `lb=5, q=44, qpow=30` for multi-hop; `balanced`: `q=58/45, qpow=28`; `fast`: `q=62/47, qpow=24`), `--hops <N>` (default `1`, ~5 MiB `compiled-trace-v1`; pass `--hops 4` or `--tiling2-bundle <dir>` for the pinned 4-hop `lean-tiling2-v1` ladder under 500 KiB — the prover bundle is not shipped, `tools/ep1-tiling2/` holds only outer keys/metadata, and `Scripts/BuildEp1Tiling2Bundle.sh` builds one), `--spill-dir <dir>`, `--gpu-device N`, `--dev-keys` (unpinned development keys; marked non-production), `--json`. |
 | `ix verify [flags] <proof...>` | Verify direct, aggregate, catalog, dynamic-link, or shrunk `IXSTARK6` v3 STARK proofs under fail-closed claim policy (see §4). Accepts zero legacy pairing flags. |
 
 ### Resource namespaces (6)
@@ -68,9 +68,9 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 
 | Subcommand | Wire format & budget | Key flags |
 |---|---|---|
-| `ix margin export` | Canonical JSON table of ≤ 256 constants (depth ≤ 8); optionally persists `Ix.AssumptionTree` into the store | `--ixe <file>` + `--consts` / `--consts-file` (or `--leaves <hex,...>`), `--max <1..256>`, `--root <hex>`, `--proof <agg-proof>`, `-o/--out <file.json>`, `--no-store`, `--json` |
+| `ix margin export` | Canonical JSON table of ≤ 256 constants (depth ≤ 8); optionally persists `Ix.AssumptionTree` into the store. With `--proof`, cryptographically verifies the backing `CheckEnv` proof (and its claim policy) before checking root equality and stamping the table | `--ixe <file>` + `--consts` / `--consts-file` (or `--leaves <hex,...>`), `--max <1..256>`, `--root <hex>`, `--proof <agg-proof>`, `-o/--out <file.json>`, `--no-store`, `--json` |
 | `ix margin prove <target>` | Path-only: `[index:1B][siblings:depth×32B]` = **257 B** for 256 constants (`≤ 262 B`). With `--embed-leaf` (≤ 128 constants, depth ≤ 7): `[index:1B][leaf:32B][siblings:depth×32B]` = **257 B** (`≤ 262 B`). | `--table <file.json>` (or `--ixe`/`--leaves`), `--embed-leaf`, `-o/--out <file.ixmp>`, `--json` |
-| `ix margin verify <proof>` | Decodes raw binary file or hex string and checks canonical Merkle inclusion | `--root <hex>` / `--proof <agg-proof>` / `--table <file.json>`, `--leaf <hex>` or `--const <name>` (`--ixe` or `--table`), `--embed-leaf`, `--json` |
+| `ix margin verify <proof>` | Decodes raw binary file or hex string and checks canonical Merkle inclusion. Exits `0` when backed by a verified `--proof`; `--root` or `--table` alone (without `--proof`) is unauthenticated and exits `6` | `--root <hex>` / `--proof <agg-proof>` / `--table <file.json>`, `--leaf <hex>` or `--const <name>` (`--ixe` or `--table`), `--embed-leaf`, `--json` |
 
 ---
 
@@ -86,7 +86,8 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 
 ### Policy gates (fail-closed by default)
 - **`--require-theorem`:** Refuse any proof whose verification route prints `theorem: none`. In 0.5 that includes the default routes: direct compiled IxVM-C typing, aggregates and compact proofs all print `theorem: none`, as do `--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`, `--allow-custom-binding` without `--binding-proof`, and non-typing claims. The line therefore does not by itself separate a production route from a development one.
-- **`--qrom64`** applies the additional direct-batch gates described in [claims.md](claims.md). It rejects recursive and compact proofs.
+- **`--qrom64`** applies the additional direct-batch gates described in [claims.md](claims.md) and [security.md](security.md) (64.0-bit typed ideal-sponge standard QRO, single outermost verifier call only, direct IxVM-C `≤ 4,096` shards and `≤ 2^23` height with fixed columns bound; not byte-level BLAKE3). It rejects recursive and compact proofs.
+- **`--aggregate` without `--ixe`:** Refused by default. Pass `--ixe FILE [--ixes MANIFEST]` to bind the root to a local environment and report covered/excluded constants, or pass **`--root-only`** to verify only against the proof's own bundled claim (prints a warning to `stderr`; leaf closure is not checked against a local environment).
 - **`ix verify --partition-only --ixe FILE --ixes MANIFEST`** checks the partition and reconstructs claim digests without checking a proof. Verification otherwise requires a proof.
 - **`IX_MAX_PROOF_BYTES`** sets a positive input limit in bytes for proof files and stored wrappers. The default is 192 MiB. Wire decoders can enforce smaller limits.
 - **`IX_AIUR_CIRCUIT_VERDICT=1`** runs the interpreter with deferred equalities enabled. Ordinary execution skips those checks. Neither execution mode produces a proof.
@@ -98,9 +99,8 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 - **`--allow-eval-claim` / `--allow-contains-claim` / `--allow-reveal-claim` / `--allow-binding-claim`:** Opt into non-typing claim kinds. Shape-18 Mode 2 equality-reflection roots (`EvalDischargedClaim`, validators `14`/`15`) require `--allow-eval-claim` and explicitly report `theorem: none` (distinct from direct typing validators `3`/`4`).
 - **`--dynamic-claim <claim> --dynamic-vk <vk> [--allow-dynamic-circuit ...] [--allow-linked-circuit ... --linked-entry ...]`:** Host-validated external VK admission for Shape-17 `DynamicLinkStatement` (`0xE8 0x0D`) and Shape-18 Mode 3a `LinkedClaim` (validators `12`/`13`) claims, with per-shape `theorem:` attribution (`ClaimPolicy.statementDynamicBytes`).
 
-### Opt-in disk caches (off by default)
-- `IX_KEY_CHECK_CACHE=1`: Cache validated verifying-key checks on disk.
-- `IX_TABLE_ADMISSION_CACHE=1`: Cache diagnostic `--binding-env` kernel table admission results on disk.
+### Disk caches (disabled)
+- `IX_KEY_CHECK_CACHE` and `IX_TABLE_ADMISSION_CACHE` are **unconditionally disabled**: setting either prints a warning to `stderr` and is ignored so key checks and diagnostic `--binding-env` kernel table admission always run.
 
 ### Consumer trust boundary & 5-step self-compile / audit workflow
 
@@ -131,7 +131,7 @@ All pairing-based BN254 (~100b classical, 0b PQ) and BLS12-381 (~113.4b classica
 Developer, diagnostic, benchmarking, and P2P commands live exclusively under `ix dev`:
 
 - `ix dev bench <run|compare|report|bmf|fetch-main|plots|ci>` — Benchmark runner and reporting (supports `--env-mode compress` with `stark` / `stark-zk` Endpoint 1 modes and `--ixvm-backend ixvm-c|ixvm-a`).
-- `ix dev codegen [--check] [-o <dir>]` — Regenerate or verify formal generated code and `KernelRoleSpec.lean`.
+- `ix dev codegen [--check] [-o <dir>]` — Regenerate or check generated role-spec outputs; `--check` compares only `Tests/Fixtures/role-binding-v2/spec-shape.tsv` and `IxVM_A/IxVM_A/Source/KernelRoleSpec.lean`.
 - `ix dev validate-lean <file.lean | --ixe <file>>` — Validate Lean-side compilation, serde, projection/reader fidelity, and decompilation invariants.
 - `ix dev diff <old.ixe> <new.ixe>` — Structured root-caused diff of two `.ixe` environments (`-v/--verbose`, `--meta`, `--json`).
 - `ix dev decompile <file.ixe>` — Decompile an `.ixe` environment back to Lean constants (`--json`, `--bench-out`/`--bench-name`).

@@ -35,6 +35,27 @@ private def addr (s : String) : Address := Address.blake3 s.toUTF8
 
 private def mentions (s text : String) : Bool := (s.splitOn text).length > 1
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 /-- Store `bytes` where `ix` reads its store under `home`. -/
 private def storeUnder (home : System.FilePath) (bytes : ByteArray) : IO Address := do
   let address := Address.blake3 bytes
@@ -133,11 +154,15 @@ def run : IO UInt32 := do
     let artifacts := #["--aiur-artifact", absent, "--aggr-artifact", absent]
     let invoke (args : Array String) : IO String := do
       -- the setup `ix compress` checks before it reads its input, as `compression-cli` runs it
+      let isVerify := args[0]? == some "verify" ||
+        (args[0]? == some "legacy" && args[1]? == some "verify")
+      let baseEnv : Array (String × Option String) := #[("HOME", some home.toString),
+        ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
+        ("IX_PARAMS_DIR", some (home / "params").toString), ("IX_GROTH16_ARTIFACTS", none)]
       let out ← IO.Process.output {
         cmd := ix.toString
         args := args
-        env := #[("HOME", some home.toString), ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
-          ("IX_PARAMS_DIR", some (home / "params").toString), ("IX_GROTH16_ARTIFACTS", none)] }
+        env := if isVerify then baseEnv ++ verifyEnvScrub else baseEnv }
       return out.stdout ++ out.stderr
     let check (label : String) (ok : Bool) (out : String) : IO Unit := do
       IO.println s!"[claim-policy-cli] {if ok then "ok" else "FAILED"}: {label}"
@@ -177,6 +202,11 @@ def run : IO UInt32 := do
     let o ← invoke (#["verify", "--aggregate", toString unconditional, "--binding-proof",
       toString unconditional] ++ artifacts)
     check "ix verify --aggregate refuses --binding-proof" (mentions o "--binding-proof is not used") o
+    -- `ix verify --aggregate` without `--ixe` refuses unless `--root-only` is passed
+    let checkEnvRoot ← wrapperOf home (.checkEnv ctx (addr "root") none)
+    let o ← invoke (#["verify", "--aggregate", toString checkEnvRoot] ++ artifacts)
+    check "ix verify --aggregate without --ixe refuses, naming --root-only"
+      (mentions o "--root-only") o
     let o ← verify unconditional #["--binding-proof", toString unconditional]
     check "a --binding-proof whose claim is not a binding claim is refused"
       (mentions o "not a binding claim") o

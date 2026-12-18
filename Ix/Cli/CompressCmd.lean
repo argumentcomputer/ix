@@ -13,7 +13,7 @@ public import Ix.Cli.Options
 
 Shrinks a formal aggregate root (`IXAGGR2`, `CheckEnv` or `Catalog`) into a compact
 Endpoint 1 STARK (`IXSTARK6\0` v3):
-- `--mode stark|stark-zk` (default `stark`: transparent Protocol `v6`; `stark-zk`: hiding `v6-zk`)
+- `--mode stark|stark-zk` (default `stark`: transparent Protocol `v6`; `stark-zk`: in-progress Protocol `v6-zk`, no privacy/hiding claim)
 - `--profile compact|balanced|fast` (default `compact`: `lb=4, q=55, qpow=30` for 1-hop / `lb=5, q=44, qpow=30` for multi-hop)
 - `--hops <N>` (default `1` for fast ~5 MiB 1-hop `compiled-trace-v1`; pass `--hops 4` or
   `--tiling2-bundle <DIR>` / `IX_TILING2_BUNDLE_DIR` for < 500 KiB multi-hop `lean-tiling2-v1`)
@@ -29,7 +29,8 @@ open Ix.Cli.Options
 /-- Selected compression output and its setup policy. -/
 structure Options where
   curve : String := "bn254"
-  /-- `some zk` shrinks into an Endpoint 1 STARK (`stark-zk` when `zk = true`);
+  /-- `some zk` shrinks into an Endpoint 1 STARK (`stark-zk` when `zk = true`;
+  in progress, no privacy/hiding claim);
   `none` compresses through a legacy pairing backend (`ix legacy compress`). -/
   stark : Option Bool := some false
   /-- Outer FRI profile (`compact` default, `balanced`, or `fast`). -/
@@ -113,21 +114,21 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     let paramsDesc := if opts.isOneHop then
         match opts.profile with
         | .compact =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate)"
+          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson FRI query-phase-only estimate, not overall soundness)"
         | .balanced =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate)"
+          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson FRI query-phase-only estimate, not overall soundness)"
         | .fast =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST ({loweringDesc}, IXSTARK6 v3, lb=4, q=62, qpow=24, mla=3, lfp=8, compact-v1, 145.21b classical Johnson query-phase estimate)"
+          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST ({loweringDesc}, IXSTARK6 v3, lb=4, q=62, qpow=24, mla=3, lfp=8, compact-v1, 145.21b classical Johnson FRI query-phase-only estimate, not overall soundness)"
       else
         match opts.profile with
         | .compact =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=44, qpow=30, mla=3, lfp=8, compact-v1, 138.02b classical Johnson query-phase estimate)"
+          s!"CheckEnv/Catalog: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=44, qpow=30, mla=3, lfp=8, compact-v1, 138.02b classical Johnson FRI query-phase-only estimate, not overall soundness)"
         | .balanced =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=45, qpow=28, mla=3, lfp=8, compact-v1, 138.48b classical Johnson query-phase estimate)"
+          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_BALANCED_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=45, qpow=28, mla=3, lfp=8, compact-v1, 138.48b classical Johnson FRI query-phase-only estimate, not overall soundness)"
         | .fast =>
-          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=47, qpow=24, mla=3, lfp=8, compact-v1, 139.39b classical Johnson query-phase estimate)"
+          s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=47, qpow=24, mla=3, lfp=8, compact-v1, 139.39b classical Johnson FRI query-phase-only estimate, not overall soundness)"
     if zk then
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v6-zk; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, {paramsDesc})"
+      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark-zk, Protocol v6-zk, IN PROGRESS — NOT certified end to end and makes NO zero-knowledge/privacy/hiding claim; only single-verifier classical byte-ROM soundness at 123.7b is proved, assuming offline fixed-root facts on 4-hop pinned keys; no hiding proof exists for the shipped Rust/CUDA prover; CertiFRI's HVZK theorem covers only a Lean model prover on lb4/q55 with logTraceHeight >= 10 unconditionally or >= 9 under g-closed query sets, {paramsDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark, Protocol v6, transparent NON-ZK, {paramsDesc})"
   -- Legacy pairing path (`opts.stark == none`)
@@ -416,14 +417,17 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
       isZk profileCode hasDevice device "" "" spillStr StarkShrinker.pinText false
   | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
 
+private def checkFormalRoot (proof : ByteArray) : IO Unit := do
+  unless FormalCompress.isFormalRoot proof do
+    throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
+
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
 same claim and return its address. -/
 private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (opts : Options) (setup : String)
     (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
   checkInput wrapper opts.stark.isSome
-  unless FormalCompress.isFormalRoot wrapper.proof do
-    throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
+  checkFormalRoot wrapper.proof
   checkTiling2Bundle opts
   let ctx ← match vctx? with
     | some c => pure c
@@ -449,9 +453,12 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
 
 /-- Compress a stored aggregate proof and return the compressed proof address. -/
 def compressRoot (p : Cli.Parsed) (addr : Address) (opts : Options)
-    (vctx? : Option FormalAggregate.VerifyContext := none) : IO Address := do
+    (vctx? : Option FormalAggregate.VerifyContext := none)
+    (printZkBanner : Bool := true) : IO Address := do
   if opts.fresh && opts.aiur.isSome then AiurCompression.resetOutput (← outputDirectory opts addr)
   let setup ← preflight p opts
+  if printZkBanner && opts.stark == some true then
+    IO.eprintln StarkShrinker.zkInProgressBanner
   compressProof p addr (← Compression.readProof addr) opts setup vctx?
 
 /-- Handler for production `ix compress`: Endpoint 1 STARK shrinking only. -/
@@ -469,29 +476,34 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let opts ← (Options.ofEp1 ep1).resolveDefaultHops
     let input := proofArg.as! String
     let setup ← preflight p opts
+    if ep1.mode.isZk then
+      IO.eprintln StarkShrinker.zkInProgressBanner
     let (addr, wrapper) ← Compression.readProofInput input
     checkInput wrapper true
     let compiledMode := FormalAiur.compiledIxvmSelected p
     let prelimRoute : ClaimPolicy.Route :=
       if compiledMode then .compiledAggregated else .aggregate
     let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute
+    checkFormalRoot wrapper.proof
     let (vctx?, statement) ← if compiledMode || (← FormalAiur.fixedIxvmVkEnabled p) then
         let c ← FormalAggregate.verifyContext p
         let s ← admitForCompress p wrapper.claim true (c.route false)
         pure (some c, s)
       else
         pure (none, prelimStatement)
-    IO.eprintln s!"Compressing a proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}:\n\
-      {statement}"
+    IO.eprintln s!"[compress] producer input claim {Address.blake3 (Ix.Claim.ser wrapper.claim)} \
+      (producer run only; output proof is not yet independently verified — run `ix verify` on the \
+      emitted proof):\n{statement}"
     let result ← compressProof p addr wrapper opts setup vctx?
     if p.hasFlag "json" then
-      IO.println (Lean.Json.mkObj [
+      let fields : List (String × Lean.Json) := [
         ("ok", Lean.Json.bool true),
         ("proof", Lean.Json.str (toString result)),
         ("mode", Lean.Json.str ep1.mode.label),
         ("profile", Lean.Json.str ep1.profile.label),
         ("hops", match opts.hops with | some h => Lean.toJson h | none => Lean.Json.null)
-      ]).compress
+      ] ++ (if ep1.mode.isZk then [("zkInProgress", Lean.Json.bool true)] else [])
+      IO.println (Lean.Json.mkObj fields).compress
     else
       IO.println (toString result)
     return exitOk
@@ -538,8 +550,9 @@ def runLegacyCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let setup ← match early with
       | some setup => pure setup
       | none => preflight p opts
-    IO.eprintln s!"Compressing a proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}:\n\
-      {statement}"
+    IO.eprintln s!"[legacy compress] producer input claim {Address.blake3 (Ix.Claim.ser wrapper.claim)} \
+      (producer run only; output proof is not yet independently verified — run `ix legacy verify` on the \
+      emitted proof):\n{statement}"
     let result ← compressProof p addr wrapper opts setup none
     IO.println (toString result)
     return exitOk

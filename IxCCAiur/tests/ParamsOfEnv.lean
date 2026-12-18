@@ -665,11 +665,20 @@ subterms, and the set of distinct subterms seen. -/
 partial def binderCounts (e : Ix.Kernel.Expr .anon) :
     StateM (Std.HashMap (Ix.Kernel.Expr .anon) BinderCounts) BinderCounts := do
   if let some c := (← get)[e]? then return c
-  let c ← match e with
+  let c : BinderCounts ← match e with
     | .lam t b m | .forallE t b m =>
-      return (BinderCounts.ofPw m.pw).add ((← binderCounts t).add (← binderCounts b))
-    | .app f a => return (← binderCounts f).add (← binderCounts a)
-    | .letE t v b _ => return ((← binderCounts t).add (← binderCounts v)).add (← binderCounts b)
+      let ct ← binderCounts t
+      let cb ← binderCounts b
+      pure ((BinderCounts.ofPw m.pw).add (ct.add cb))
+    | .app f a =>
+      let cf ← binderCounts f
+      let ca ← binderCounts a
+      pure (cf.add ca)
+    | .letE t v b _ =>
+      let ct ← binderCounts t
+      let cv ← binderCounts v
+      let cb ← binderCounts b
+      pure ((ct.add cv).add cb)
     | .proj _ _ x => binderCounts x
     | .fvar _ t => binderCounts t
     | _ => pure {}
@@ -683,7 +692,9 @@ def declExprs : Ix.Kernel.Declaration .anon → List (Ix.Kernel.Expr .anon)
   | .opaqueDecl v x => [v.type, x]
   | .quotDecl _ v => [v.type]
   | .basisDecl _ => []
-  | .indDecl b _ => b.map (·.type)
+  | .indDecl b _ => b.flatMap fun
+    | .recInfo v _ _ rules => v.type :: rules.map (·.rhs)
+    | ci => [ci.type]
 
 /-- The binder split on the kernel input of the all-subjects `CheckEnv` claim. -/
 def runBinders (env : Ixon.Env) : IO Unit := do
@@ -703,8 +714,9 @@ def runBinders (env : Ixon.Env) : IO Unit := do
   match prepareCheckEnvStore s hdr.validator hdr.rest with
   | some (.selfContained _ _ _ ds _ preOk) =>
     let es := ds.flatMap declExprs
-    let (tot, memo) := (es.foldlM (fun acc e => do return acc.add (← binderCounts e)) ({} : BinderCounts)).run {}
-    let uniq := memo.fold (init := ({} : BinderCounts)) fun acc e _ => match e with
+    let (tot, memo) := (es.foldlM (fun (acc : BinderCounts) (e : Ix.Kernel.Expr .anon) => do
+      return acc.add (← binderCounts e)) ({} : BinderCounts)).run {}
+    let uniq := memo.fold (init := ({} : BinderCounts)) fun acc (e : Ix.Kernel.Expr .anon) _ => match e with
       | .lam _ _ m | .forallE _ _ m => acc.add (BinderCounts.ofPw m.pw)
       | _ => acc
     say s!"binders on the all-subjects CheckEnv input ({ds.length} decls, preOk {preOk}, {es.length} exprs):"

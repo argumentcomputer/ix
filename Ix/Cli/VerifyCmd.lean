@@ -37,7 +37,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
       throw <| IO.userError "--l3-verifier and --l3-verifier-digest must be supplied together"
     for flag in #["aiur-gl", "aiur-gl-digest", "aiur-chain", "aiur-chain-digest",
         "aiur-kzg-key", "aiur-kzg-key-digest",
-        "ixc", "shard", "record", "binding-proof", "dynamic-claim"] do
+        "ixc", "shard", "record", "binding-proof", "dynamic-claim", "root-only"] do
       if p.hasFlag flag then
         throw <| IO.userError s!"--l3-verifier cannot be combined with --{flag}"
     let inputs := p.variableArgsAs! String
@@ -87,7 +87,7 @@ envelope(s). -/
 def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
   try
     for flag in #["ixe", "ixes", "shard", "ixc", "record", "structural-above",
-        "l3-verifier", "l3-verifier-digest", "binding-proof"] do
+        "l3-verifier", "l3-verifier-digest", "binding-proof", "root-only"] do
       if p.hasFlag flag then
         throw <| IO.userError s!"--dynamic-claim cannot be combined with --{flag}"
     if AiurCompression.selected p then
@@ -209,6 +209,7 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ix
 private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
   try
     FormalAiur.rejectIxvmACompiledConflict p
+    FormalAiur.rejectVerifyEnvVars p
   catch err =>
     IO.eprintln s!"verify: {err}"
     return exitUsage
@@ -217,10 +218,21 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
     return exitUsage
   if p.hasFlag "partition-only" then
     if !(p.variableArgsAs! String).isEmpty || !p.hasFlag "ixe" || !p.hasFlag "ixes" ||
-        (["aggregate", "binding-proof", "dynamic-claim", "l3-verifier", "qrom64",
+        (["aggregate", "root-only", "binding-proof", "dynamic-claim", "l3-verifier", "qrom64",
           "require-theorem", "ixc", "rust-verifier"].any p.hasFlag) || AiurCompression.selected p then
       IO.eprintln "verify: --partition-only requires --ixe and --ixes without any proof or verifier mode"
       return exitUsage
+  if p.hasFlag "root-only" then
+    if p.hasFlag "dynamic-claim" then
+      IO.eprintln "verify: --dynamic-claim cannot be combined with --root-only"
+      return exitUsage
+    unless p.hasFlag "aggregate" do
+      IO.eprintln "verify: --root-only requires --aggregate"
+      return exitUsage
+    for flag in #["ixe", "ixes", "ixc"] do
+      if p.hasFlag flag then
+        IO.eprintln s!"verify: --root-only cannot be combined with --{flag}"
+        return exitUsage
   BatchVerifier.select p
   if p.hasFlag BatchVerifier.qrom64Flag && p.hasFlag BatchVerifier.rustFlag then
     IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with \
@@ -302,7 +314,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
     if code == exitOk then
       if let some (ec, program, certified) := pairedElab? then
         let route := ClaimPolicy.Route.compiledFrontend certified program
-        let stmt ← IO.ofExcept (ClaimPolicy.statement (.elab ec) (route := route))
+        let mode ← BatchVerifier.modeRef.get
+        let stmt ← IO.ofExcept (ClaimPolicy.statement (.elab ec) (route := route) (verifierMode := mode))
         IO.println s!"ok: paired elab proof ({program}) links source {ec.sourceAddr} -> output {ec.outputAddr}"
         IO.println stmt
     return code
@@ -339,6 +352,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
       vctxRef.set (some c)
       pure c
   let shrunkRoute (wrapper : Ixon.Proof) : IO ClaimPolicy.Route := do
+    -- Reject truncated or unsupported IXSTARK6 envelope headers before loading formal artifacts.
+    let _ ← FormalAggregate.checkShrunkEnvelopeHeader "input" wrapper.proof
     let vctx ← getVerifyCtx
     let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
     pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
@@ -366,6 +381,7 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "elab-proof" "Proof of the `ElabClaim` (`ix prove elab`) verified alongside a `checkEnv`/`check` proof to bind source text to the verified output root.",
   natFlag "shard" "0-based shard index K (with `--ixe` and `--ixes`).",
   boolFlag "aggregate" "Interpret proofs as aggregate roots (or catalog roots with `--ixc`).",
+  boolFlag "root-only" "With `--aggregate`: verify only against the proof's own bundled claim without `--ixe` (leaf closure not checked against a local environment).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
   natFlag "structural-above" "With `--aggregate --ixes`: structural join threshold (default 0; must match proving).",
   boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index.",
@@ -375,7 +391,6 @@ private def verifySpecificFlags : Array Cli.Flag := #[
 ]
 
 private def legacyVerifyExtraFlags : Array Cli.Flag := #[
-  boolFlag "allow-legacy" "Accepted for compatibility under `ix legacy verify` (implied automatically).",
   strFlag "l3-verifier" "Trusted Aiur L3 verifier bundle JSON (`ix-l3-verifier-v1`); requires `--l3-verifier-digest`.",
   strFlag "l3-verifier-digest" "Independent BLAKE3 digest pin for `--l3-verifier`.",
   strFlag "aiur-chain" "Legacy BN254 KZG GL-to-BN chain manifest.",
@@ -398,7 +413,7 @@ def verifyCmd : Cli.Cmd :=
     "Verify formal STARK proof(s) against their bundled claims under fail-closed ClaimPolicy (direct IXAIUR2, aggregate IXAGGR2, catalog --aggregate --ixc, shrunk IXSTARK6 v3, --dynamic-claim, or --partition-only)."
 
     ARGS:
-      ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."
+      ...proofs : String; "64-hex store addresses of proofs to verify. Omit only with --partition-only --ixe --ixes."
   ] (verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
      outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
 

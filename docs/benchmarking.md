@@ -28,8 +28,9 @@ and one exit-code convention (`Ix/Benchmark/Results.lean`):
 - `status` is `ok` or `rejected` (written by the tool) or `oom` (merged in by
   `ix dev bench run` after an abnormal exit — a process never observes its own
   OOM kill). An `oom` row keeps whatever metrics landed before the kill.
-  `ixck check` / `ix check kernel` also writes `partial` (exit 4: every declaration passed, but
-  the whole artifact carries no role binding) and `conditional` (exit 5: it
+  `ixck check` / `ix check kernel` also writes `partial` (exit 4: every declaration passed,
+  without whole-artifact admission — e.g. selected, capped, per-name, `--allow-declined`, or a
+  whole artifact carrying no role binding) and `conditional` (exit 5: it
   passed only with user axioms admitted). The checker also reports
   `unsupported` (exit 8, declines without a rejection) and `tier-warning`
   (exit 9, successful admission with a tier axiom or tier main).

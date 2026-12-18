@@ -312,13 +312,102 @@ def compileCertified (source : Lean.Environment) (constants : List (Lean.Name ×
   compileCertifiedPrepared prepared annotated workers log defaultRoles binderData keepAnnotator
     modeCheck deferModeCheck installExtra
 
+/-- Check that `addr` is a 32-byte address present in `artifact.consts`. -/
+@[expose] def checkCircuitMetaAddr (artifact : Ixon.Env) (ctx : String) (addr : Address) :
+    Except String Unit := do
+  if addr.hash.size != 32 then
+    throw s!"circuit_meta: {ctx} address must be 32 bytes, got {addr.hash.size}"
+  unless artifact.consts.contains addr do
+    throw s!"circuit_meta: {ctx} address {addr} is not present in artifact constants"
+
+/-- Validate an Ixon §7 `CircuitMeta` payload against `artifact`: every address
+referenced by `byAddress` and `guesses` (`subject`, `checker`, `theoremAddr`,
+and optional `compAddr`) is 32 bytes and present in `artifact.consts`, and
+`Ixon.CircuitMeta.serSection` round-trips canonically through
+`Ixon.CircuitMeta.getSection` with exact EOF. -/
+@[expose] def validateCircuitMeta (artifact : Ixon.Env) (cm : Ixon.CircuitMeta) :
+    Except String Unit := do
+  for (addr, _) in cm.byAddress do
+    checkCircuitMetaAddr artifact "byAddress" addr
+  for g in cm.guesses do
+    checkCircuitMetaAddr artifact "guess.subject" g.subject
+    checkCircuitMetaAddr artifact "guess.checker" g.checker
+    checkCircuitMetaAddr artifact "guess.theorem" g.theoremAddr
+    if let some ca := g.compAddr then
+      checkCircuitMetaAddr artifact "guess.comp" ca
+  let sec ← Ixon.CircuitMeta.serSection cm
+  let cm' ← Ixon.runGetExact Ixon.CircuitMeta.getSection sec
+  unless cm' == cm do
+    throw "circuit_meta: §7 round-trip changed payload (non-canonical encoding)"
+  let sec' ← Ixon.CircuitMeta.serSection cm'
+  unless sec' == sec do
+    throw "circuit_meta: §7 re-serialization is not canonical"
+
+/-- Check anonymity consistency of optional §7 circuit metadata against a
+post-`strip` artifact: an artifact with no named entries may not carry
+diagnostic guess names. -/
+@[expose] def checkCircuitMetaAnon (artifact : Ixon.Env) (cm? : Option Ixon.CircuitMeta) :
+    Except String Unit :=
+  match cm? with
+  | none => .ok ()
+  | some cm =>
+    if artifact.named.isEmpty && cm.guesses.any (·.name.isSome) then
+      .error "circuit_meta: anonymous artifact cannot carry diagnostic guess names"
+    else
+      .ok ()
+
 /-- An input with semantic contracts is emitted only if its finalized artifact
 validates too: `compileCertifiedPrepared` validates the compiled artifact, this
-the finalized one. -/
-def validateFinalized (annotated : Bool) (modeCheck : ModeChecker) (artifact : Ixon.Env) :
+the finalized one. Whenever `circuitMeta? = some cm`, `validateCircuitMeta` runs
+regardless of `annotated`. -/
+@[expose] def validateFinalized (annotated : Bool) (modeCheck : ModeChecker) (artifact : Ixon.Env)
+    (circuitMeta? : Option Ixon.CircuitMeta := none) :
     Except String Unit := do
   if annotated then
     let _ ← modeCheck artifact
+  if let some cm := circuitMeta? then
+    validateCircuitMeta artifact cm
+
+/-- Whether `lc'` preserves the serialized bytes and decoded record of `lc`.
+Identical uncached windows compare backing buffers directly without re-parsing;
+all other representations compare both `rawBytes` and `get?`. -/
+@[expose] def lazyConstantPreserved (lc lc' : Ixon.LazyConstant) : Bool :=
+  if lc.off == lc'.off && lc.len == lc'.len &&
+     lc.cache.isNone && lc'.cache.isNone &&
+     lc.buf == lc'.buf then
+    true
+  else
+    lc.rawBytes == lc'.rawBytes && lc.get? == lc'.get?
+
+/-- Whether `artifact` preserves every constant (address, raw bytes, and decoded
+record), blob, reducibility hint, root (`main`), assumption set, and existing
+role binding of `ixe`. Applies to both finalized and `--anon`-stripped
+artifacts. -/
+@[expose] def finalizedExtendsAnon (ixe artifact : Ixon.Env) : Bool :=
+  (ixe.consts.toList.all fun (a, lc) =>
+    match artifact.consts.get? a with
+    | some lc' => lazyConstantPreserved lc lc'
+    | none => false) &&
+  (ixe.blobs.toList.all fun (a, b) => artifact.blobs.get? a == some b) &&
+  (ixe.anonHints.toList.all fun (a, h) => artifact.anonHints.get? a == some h) &&
+  (artifact.main == ixe.main) &&
+  (ixe.assumptions.toList.all fun a => artifact.assumptions.contains a) &&
+  (artifact.assumptions.toList.all fun a => ixe.assumptions.contains a) &&
+  (match ixe.roleBinding with
+   | none => true
+   | some b => artifact.roleBinding == some b)
+
+/-- Whether `artifact` extends `ixe` while preserving every constant, blob,
+reducibility hint, root (`main`), assumption set, existing role binding, and
+every published entry's exact name and address in `named` (without altering
+published addresses). For `--anon`-stripped artifacts, use
+`finalizedExtendsAnon`. -/
+@[expose] def finalizedExtends (ixe artifact : Ixon.Env) : Bool :=
+  finalizedExtendsAnon ixe artifact &&
+  (ixe.named.toList.all fun (n, d) =>
+    match artifact.named.getKey? n, artifact.named.get? n with
+    | some k, some d' => Ix.Name.beqRaw k n && d'.addr == d.addr
+    | _, _ => false)
 
 /-- Up to three recorded failures, root causes first (`Ix.Cli.rootCausesFirst`). -/
 def recordedFailures (failures : Std.HashMap Ix.Name String) : String :=
@@ -377,16 +466,19 @@ inductive Finalization where
   /-- Not finalized: a constant failed to compile, and a partial artifact was
   not allowed. -/
   | refused
-  /-- `finalize`, `validateFinalized` or `Ixon.serEnv` failed. -/
+  /-- `finalize`, `validateFinalized`, `checkCircuitMetaAnon`, or
+  `Ixon.serEnvWithCircuitMeta` failed. -/
   | failed (error : String)
-  /-- The finalized artifact, after `strip`, and its serialization. -/
+  /-- The finalized artifact, after `strip`, and its serialization (including
+  any validated §7 circuit-metadata section). -/
   | done (artifact : Ixon.Env) (bytes : ByteArray)
 
 /-- **The certified compile, finalized**, as the compile commands run it:
 `compileCertified`; then, unless a constant failed and `allowPartial` is false,
 the role support, certificates and binding (`Ix.RoleBinding.Compile.finalize`
-with `certifiedBackend`, the certificate theorems from `certSource`),
-`validateFinalized`, `strip` and `Ixon.serEnv`. The outer error is the
+with `certifiedBackend`, the certificate theorems from `certSource`), optional
+§7 circuit-metadata production (`circuitMeta`), `validateFinalized`, `strip`,
+`checkCircuitMetaAnon`, and `Ixon.serEnvWithCircuitMeta`. The outer error is the
 compile's refusal. `log` receives each phase's time and the resident set size.
 `defaultRoles` is off for another toolchain's export, as in
 `compileCertifiedPrepared`; the finalized artifact's published role names are
@@ -421,7 +513,9 @@ def compileAndFinalize (source : Lean.Environment)
     (prefetch : Bool := false) (binderData : BinderDataMode := .inline)
     (onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit := fun _ _ => pure ())
     (modeCheck : ModeChecker := noModeChecker)
-    (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits) :
+    (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
+    (circuitMeta : CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta) :=
+      fun _ _ => .ok none) :
     IO (Except String (CertifiedOut × Finalization)) := do
   let inline := binderData == .inline
   let backend := Ix.RoleBinding.Compile.certifiedBackend workers defaultRoles inline modeCheck
@@ -479,10 +573,12 @@ def compileAndFinalize (source : Lean.Environment)
               binder")
           pure artifact
         | .off => pure artifact
-      IO.ofExcept (validateFinalized out.annotated modeCheck artifact)
+      let cm? ← IO.ofExcept (circuitMeta out artifact)
+      IO.ofExcept (validateFinalized out.annotated modeCheck artifact cm?)
       let t1 ← IO.monoMsNow
       let artifact := strip artifact
-      let bytes ← IO.ofExcept (Ixon.serEnv artifact)
+      IO.ofExcept (checkCircuitMetaAnon artifact cm?)
+      let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
       log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
       return .ok (out, .done artifact bytes)
     catch e => return .ok (out, .failed e.toString)

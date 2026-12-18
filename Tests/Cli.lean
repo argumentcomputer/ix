@@ -16,6 +16,27 @@ public import Ix.Cli.CompileCmd
 private def Tests.Cli.spawnEnv : Array (String × Option String) :=
   #[("LD_LIBRARY_PATH", none)]
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def Tests.Cli.verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
 def Tests.Cli.run (buildCmd: String) (buildArgs : Array String) (buildDir : Option System.FilePath) : IO Unit := do
   let proc : IO.Process.SpawnArgs :=
     match buildDir with
@@ -773,8 +794,10 @@ private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
     ("dev codegen --backend ixvm-a --ixvm-compiled", #["dev", "codegen", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]),
     ("shard refine --backend ixvm-a --ixvm-compiled", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"])
   ]
+  let isVerify (args : Array String) : Bool :=
+    args[0]? == some "verify" || (args[0]? == some "legacy" && args[1]? == some "verify")
   for (label, args) in conflictCases do
-    let out ← Tests.Cli.runEnv ix.toString args
+    let out ← Tests.Cli.runEnv ix.toString args (if isVerify args then Tests.Cli.verifyEnvScrub else #[])
     Tests.Cli.expect label out 2 ["--backend ixvm-a cannot be combined with"]
   let bareDevKeyCases : List (String × Array String) := [
     ("prove claim --dev-keys", #["prove", "claim", "--dev-keys"]),
@@ -796,7 +819,7 @@ private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
     ("legacy compress --aiur-chain without --backend ixvm-a", #["legacy", "compress", "--aiur-chain", "c.json", "--aiur-chain-digest", zeroHex, zeroHex])
   ]
   for (label, args) in legacyDefaultCases do
-    let out ← Tests.Cli.runEnv ix.toString args
+    let out ← Tests.Cli.runEnv ix.toString args (if isVerify args then Tests.Cli.verifyEnvScrub else #[])
     Tests.Cli.expect label out 2 ["ixvm-a"]
   IO.println "CLI: --backend ixvm-a conflict guards, bare --dev-keys refusal, and default IxVM-C legacy pairing refusal passed"
 

@@ -157,7 +157,7 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
     let _ ← runCmd ixck (checker ++ #["--allow-declined"])
       (code := 4) (marker := "uncertified per-record verdict")
     let _ ← runCmd ixck (checker ++ #["--max", "1"])
-      (code := 0) (marker := "uncertified per-record verdict")
+      (code := 4) (marker := "uncertified per-record verdict")
   IO.println s!"{c.name} passed Lean and gave the expected IxCK verdict {c.status}"
 
 private def mkTempDirUnderLake : IO FilePath := do

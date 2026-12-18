@@ -936,14 +936,25 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
   Some(w_val)
 }
 
-/// Fast interned boolean/non-negative affine prover over a circuit's `zeros`
-/// (exact mirror of `Ix.Cert.MultiStark.AdmissionSpec.BoolAnalysis`).
+/// Fast interned static boolean/non-negative affine analyser over a circuit's
+/// `zeros`, mirroring `Ix.Cert.MultiStark.AdmissionSpec.BoolAnalysis` to
+/// compute conservative row weights and classify lookup multiplicities and
+/// tags.
 ///
-/// Every expression proven by `is_proven_bool_aff` is mathematically guaranteed
-/// to evaluate in `{0, 1}` on every row satisfying `circuit.graph.zeros`;
-/// every expression proven by `is_proven_nonneg_send` is guaranteed to evaluate
-/// in `[0, M]` for `M <= nodes.len() + main_width << p` (never negative / never
-/// `p - count`).
+/// Neither this analyser nor its Lean mirror has a proved semantic soundness
+/// theorem showing that `is_proven_bool_aff` accepts only expressions in
+/// `{0, 1}` on every row satisfying `circuit.graph.zeros`, or that
+/// `is_proven_nonneg_send` / `proven_nonneg_upper_bound` accepts only
+/// expressions in `[0, M]` (`M <= MAX_NONNEG_SEND_BOUND = 2^24`). In
+/// `AdmissionSpec.lean`, the proved lemmas establish arithmetic and
+/// specification facts (such as `one_le_circuitRowWeight`), not semantic
+/// soundness of `BoolAnalysis`. The proved default verification chain gets
+/// integer LogUp soundness independently from `checkChipEnables`
+/// (`boolean_of_checkChipEnables`, giving `{0, 1}` require multiplicities on
+/// every row for keys checked via `ProgramLink.enables`) and CertiFRI's
+/// executed lookup-row budget (`lookupRowsBudget_lt`), relying on row weights
+/// only for `>= 1` (`one_le_keyCircuitRowWeight`) and keygen-checked ROM lane
+/// bounds (`ProgramLink.romLanes`).
 struct BoolAnalysis {
   intern_map: FxHashMap<Affine, usize>,
   affs: Vec<Affine>,
@@ -2103,9 +2114,10 @@ impl BoolAnalysis {
       var_anc.insert(v, anc_vec);
     }
 
-    // Build `var_pos_sums`: for every proven boolean sum `B = x_1 + ... + x_m`
+    // Build `var_pos_sums`: for every accepted boolean sum `B = x_1 + ... + x_m`
     // (`m >= 2`, `m < p`, all `x_j ∈ var_bool`), every pair `(x_i, x_j)` in `B`
-    // is mathematically guaranteed to be disjoint (`x_i * x_j = 0`).
+    // is disjoint (`x_i * x_j = 0`) whenever `B` and each `x_j` are in `{0, 1}`
+    // (note `BoolAnalysis` itself has no proved semantic soundness theorem).
     let mut var_pos_sums: HashMap<u32, Vec<usize>> = HashMap::default();
     for (id, a) in affs.iter().enumerate() {
       if !is_bool[id] || a.c != 0 || a.terms.len() < 2 {
@@ -2261,8 +2273,9 @@ impl BoolAnalysis {
     false
   }
 
-  /// True iff `a` is mathematically proven to evaluate in `{0, 1}` on every
-  /// row satisfying `circuit.graph.zeros`.
+  /// Return `true` when the analyser accepts `raw` as evaluating in `{0, 1}` on
+  /// rows satisfying `circuit.graph.zeros` (see `BoolAnalysis` — not
+  /// semantically proved).
   fn is_proven_bool_aff(&self, raw: &Affine) -> bool {
     let a = self.drop_zero_vars(raw);
     if self.contains_bool(&a) {
@@ -2345,8 +2358,9 @@ impl BoolAnalysis {
   const MAX_NONNEG_SEND_BOUND: u64 = 1u64 << 24;
   const MAX_ROW_SEND_SUM: u64 = 1u64 << 24;
 
-  /// Core unpeeled check returning a proven integer upper bound `M <= MAX_NONNEG_SEND_BOUND`
-  /// on `a` (guaranteed `a ∈ [0, M]` on every row satisfying `zeros`).
+  /// Core unpeeled check returning a tracked integer upper bound
+  /// `M <= MAX_NONNEG_SEND_BOUND` on `a` (intended to bound `a ∈ [0, M]` on
+  /// rows satisfying `zeros`; see `BoolAnalysis` — not semantically proved).
   fn nonneg_bool_aff_bound_unpeeled(&self, a: &Affine) -> Option<u64> {
     if self.is_proven_bool_aff(a) {
       return Some(1);
@@ -2510,9 +2524,8 @@ impl BoolAnalysis {
     None
   }
 
-  /// Return `Some(M)` with `M <= MAX_NONNEG_SEND_BOUND << p` when affine
-  /// expression `raw` is mathematically proven to evaluate in `[0, M]` on every
-  /// row satisfying `circuit.graph.zeros`, never wrapping to `p - count`.
+  /// Return all interned expression ids reachable from `start` along
+  /// `le_edges`, sorted ascending.
   fn id_ancestors(&self, start: usize) -> Vec<usize> {
     use rustc_hash::FxHashSet as HashSet;
     use std::collections::VecDeque;
@@ -2669,9 +2682,8 @@ impl BoolAnalysis {
     false
   }
 
-  /// Compute a mathematically sound tight upper bound on an affine expression
-  /// `a` ALREADY proven non-negative (`a >= 0`): partition positive boolean
-  /// terms into pairwise-disjoint cliques `C_1, ..., C_r` (`u * v = 0` within
+  /// Compute a tight upper bound on an affine expression `a` already accepted
+  /// as non-negative (`a >= 0`): partition positive boolean terms into pairwise-disjoint cliques `C_1, ..., C_r` (`u * v = 0` within
   /// each clique) so `a ≤ a.c + Σ_j max_{(x, c) ∈ C_j} c` (dropping negative
   /// boolean terms `-d * y ≤ 0`).
   fn tight_clique_upper_bound(&self, a: &Affine) -> Option<u64> {
@@ -2874,10 +2886,10 @@ impl BoolAnalysis {
     None
   }
 
-  /// Return `Some(M)` with `M <= MAX_NONNEG_SEND_BOUND << p` iff `nodes[id]` is
-  /// statically proven to evaluate in `[0, M]` on every row satisfying `zeros`,
-  /// tracking an explicit integer upper bound through `Add`/`Mul` so Goldilocks
-  /// wraparound to `p - count` is mathematically impossible.
+  /// Return `Some(M)` with `M <= MAX_NONNEG_SEND_BOUND << p` when the analyser
+  /// derives an integer upper bound `M` on `nodes[id]` through `Add`/`Mul`
+  /// (intended to keep values in `[0, M]` on rows satisfying `zeros` without
+  /// wrapping to `p - count`; see `BoolAnalysis` — not semantically proved).
   ///
   /// Uses a memoized DAG traversal (`O(nodes.len())`), avoiding both stack
   /// blowup on deep right-associated `Add` chains (70+ grouped members) and

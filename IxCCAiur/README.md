@@ -80,7 +80,7 @@ directly into a Formal Aiur `IxVM::verify_claim` circuit (8 flat Goldilocks
 |---|---|
 | `IxVM/Wire.lean` | Pure monomorphic `ByteList`/`NatList`/`DigestWords` ADTs, exact Ixon v5 `TagN` and `IxVM` claim header decoders (rejecting retired variant `9`), and `ixvm.io.*` / `blake3.*` intrinsic stubs. |
 | `IxVM/IxonWire.lean` | Pure first-order Ixon v5 constant decoder/serializer, list-based `RoleTable` validator, `AssumptionTree` Merkle verifier, and lowering to `Ix.Kernel` types (zero `EStateM`, `Std.HashMap`, or `USize`). |
-| `IxVM/ClaimVerify.lean` | Full claim verifier covering `Eval` (3), `Check` (4), `CheckEnv` (5), `Reveal` (6), `Contains` (7), and `Binding` (10) over certified `Ix.Kernel` trie/final fast-checker and pure reference entrypoints. |
+| `IxVM/ClaimVerify.lean` | Claim-verification helpers covering `Eval` (3), `Check` (4), `CheckEnv` (5), `Reveal` (6), `Contains` (7), and `Binding` (10) over the certified `Ix.Kernel` trie/final fast-checker, parameterized by `hashWordsFn` (instantiated with pure BLAKE3 by `IxVM/PureVerify.lean`'s `*Store` loaders and `IxCCAiur.IxVM.verify`). |
 | `IxVM/Entry.lean` | 8-word `IxVM::verify_claim` ABI entrypoints (`entryCheckSlice`, `entryCheckCoreSlice`, and the `verify` alias `verifyPure`) importing zero `Ix.Compile.CircuitContract`, `Aiur`, or `Mathlib`. |
 | `IxVM/PureVerify.lean` | Pure parameter-taking `IxCCAiur.IxVM.verify` over `VerifyParams` with real `Blake3.Pure` (zero IO placeholders), closing `D2′` orphan recursors, `V1`–`V5` assumed-edge/unsafe/inert-role checks, `D2` `seedsStored`, `D5` 108-role `allRolesBoundB` + `checkRoleEquationsStrictFO`, `D6` strict `exprEqFO`, and `K1`–`K5` assumed-block coherence. |
 | `IxVM/VerifySemantics.lean`, `IxVM/AxiomsTreeSemantics.lean`, `IxVM/PartitionGlue.lean` | Non-vacuous byte-tied semantic soundness of `IxCCAiur.IxVM.verify = 1`, run-hashed `ByteArray` `no-False` corollaries, unconditional `Binding` `PrimEqnEnv`/`PrimEnableValid`, and `TopoShardOrdered` sharded multi-leaf gluing (`Ix.Cert.Aggr.CompiledLeaf`). |
@@ -226,33 +226,43 @@ lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.Schedule ix
 lake -d IxCCAiur env leanchecker IxCCAiur.Audit IxCCAiur.IxVM.Soundness
 ```
 
-Compile and prove a single-source `IxVM::verify_claim` circuit (zero Ixon
-address mutation), run `--pin` + `--controls`, and verify `CompressWrap`
-compatibility:
+Compile and prove the certified single-source `IxVM::verify_claim` circuit
+(`IxCCAiur.IxVM.verify`, with embedded out-of-band schedule metadata so Ixon
+addresses stay unchanged), run `--pin` + `--controls` on a claim invocation
+`/tmp/case.ixi` (extractable from a `.ixt` suite with `ixvm-proof extract-case`),
+and verify `CompressWrap` compatibility (see
+[`.github/actions/ensure-ixvm-c/action.yml`](../.github/actions/ensure-ixvm-c/action.yml)
+for the additional digest-pin and PGO flags used to reproduce the committed
+`tools/ixvm-c.pin.json` artifact):
 
 ```sh
-# 1. Compile out-of-band schedule + pure IxVM entry to Ixon closure + schedule sidecar
-LEAN_PATH=IxCCAiur/.lake/build/lib/lean:$LEAN_PATH \
-  lake exe ix compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
-  --consts IxCCAiur.IxVM.Entry.entryCheckSlice \
-  --out /tmp/entryCheckSlice.ixe \
-  --circuit-schedule-out /tmp/entryCheckSlice.schedule.json
+# 1. Compile the out-of-band schedule and IxCCAiur.IxVM.verify to an Ixon closure
+lake build ix-compile
+LEAN_PATH="$(lake -d IxCCAiur env printenv LEAN_PATH):$(lake env printenv LEAN_PATH)" \
+  .lake/build/bin/ix-compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
+  --consts IxCCAiur.IxVM.verify --equations --word-equations \
+  --out /tmp/pureVerify.ixe
 
-# 2. Lower & link IxVMIO + Blake3 to Formal Aiur (.ixa + .ixa.pin.json)
-lake -d IxCCAiur exe ixcc-aiur /tmp/entryCheckSlice.ixe \
-  --root IxCCAiur.IxVM.Entry.entryCheckSlice \
-  --typed --inline-fuse --link-blake3 --witness-io \
-  --entry-name IxVM::verify_claim --assert-ok \
-  --schedule /tmp/entryCheckSlice.schedule.json \
-  -o /tmp/entryCheckSlice.ixa --stats
+# 2. Lower & link IxVMIO + Blake3 via the certified ixvm preset (.ixa + .ixa.pin.json)
+lake -d IxCCAiur env IxCCAiur/.lake/build/bin/ixcc-aiur /tmp/pureVerify.ixe \
+  --preset ixvm --certified-build --stream-elim \
+  --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
+  --root IxCCAiur.IxVM.verify \
+  -o /tmp/ixvm-c.ixa --stats
 
-# 3. Prove, verify with artifact pin + negative controls, and check CompressWrap
+# 3. Prove a claim invocation with pin checks + negative controls, and run wrap-check
 cargo run --release -p ixvm --features parallel --bin ixvm-proof -- \
-  prove /tmp/entryCheckSlice.ixa /tmp/case.ixi /tmp/case.proof \
-  --pin /tmp/entryCheckSlice.ixa.pin.json --controls
+  prove /tmp/ixvm-c.ixa /tmp/case.ixi /tmp/case.proof \
+  --pin /tmp/ixvm-c.ixa.pin.json --controls
 cargo run --release -p ix-prover --features parallel --bin ix-prover -- \
   wrap-check /tmp/case.proof.vk /tmp/case.proof.claims /tmp/case.proof
 ```
+
+(The diagnostic `IxCCAiur.IxVM.Entry.entryCheckSlice` entrypoint does not read a
+`.ixi` witness stream; it takes 8 raw digest words via `- --args 1,0,0,0,0,0,0,0`
+for a valid slice and requires `--uncertified` when aliasing with
+`--entry-name IxVM::verify_claim --assert-ok`, plus `--allow-uncertified-pin` if
+passing `--pin` to `ixvm-proof`.)
 
 Compile and prove a standalone compression verifier example end-to-end:
 

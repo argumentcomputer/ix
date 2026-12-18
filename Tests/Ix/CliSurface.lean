@@ -96,9 +96,10 @@ public def run : IO UInt32 := do
   -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
     ["--backend", "--aggr-mode", "--allow-custom-binding", "--binding-proof",
-     "--allow-elab-claim", "--elab-proof", "--frontend-vk", "IX_TABLE_ADMISSION_CACHE=1"]
+     "--allow-elab-claim", "--elab-proof", "--frontend-vk", "IX_TABLE_ADMISSION_CACHE",
+     "unconditionally disabled", "--root-only"]
     ["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
-     "table the kernel's executable admission admits"]
+     "table the kernel's executable admission admits", "to enable disk caching"]
   checkHelp ix #["legacy", "verify", "--help"]
     ["--l3-verifier", "--l3-verifier-digest", "--aiur-gl", "--aiur-chain", "--dev-srs"]
   checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"]

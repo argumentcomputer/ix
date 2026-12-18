@@ -3,13 +3,35 @@
 The bar every annotation has to meet for 0.5:
 
 1. tests of its behaviour written in Lean source and compiled by `ix compile`;
-2. a checker with a proved theorem that covers its effect, not a convention;
+2. a checker whose proved theorem establishes its stated condition on the checked intermediate
+   representation, not a convention (the runtime effect on the emitted binary is not proved; see
+   "Current proof scope" below);
 3. it solves a real performance problem against other compilers, or is a clean improvement;
 4. it is benchmarked.
 
 An annotation that cannot meet the bar is removed from the surface rather than
 shipped half-working. In the table, every "none" and "not measured" is a gap to
 close or a reason to remove the annotation.
+
+**Current proof scope.** Usage annotations cannot change program results: `Ixon.DefAsserts`
+(`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`, `@[in_place]`, `@[unboxed]`) are checks, not
+semantic transformations, and their only codegen effect is gating which proved-correct copy
+rewrites fire (`Own.Plain.SmallInline.run_refines` and `Own.Plain.UnboxReturn.unboxReturn_sound`
+are quantified over every `Own.Plain.CopyGate.Gate`). Every `verify-exe` route (immortal, zero-RC
+and plain-RC, unoptimized and optimized, including standard-input executables, plus Mode `0x03`
+counted-cells) re-checks them after replay against the program the verifier replayed. However, the
+checker soundness theorems in the table establish syntactic or structural conditions on
+intermediate representations—on the plain-RC route, the pre-optimization raw program
+`Cfg.Rc.ArrayNative.rawProgram` before `ArrayInline` and `Lir.Opt` (and `Own.Plain.evalCall` for
+`checkSemanticNoRcGate_eval_export_refines_reclaims`); on zero-RC and immortal routes, Cfg/Lir
+reachability predicates; for `@[bounded_stack]`, Lir `CallPath` bounds over checked `FrameLayout`
+sizes—not the runtime or performance effect on the emitted executable. Later passes are covered by
+behaviour-preservation theorems, which preserve results rather than allocation, RC traffic, copies
+or frame size; no capstone consumes the checker soundness lemmas (`Exe/Cert/Proof.lean` and
+`IxCCCorrect/VerifySoundShipped.lean` only expose that the assertion check returned ok). In
+addition, nothing in the pipeline emits a cell reuse yet (`Rt/Rc/Gen/Proof/InPlace.lean`), so
+`@[in_place]` currently checks the absence of copies and allocation rather than that reuse occurs.
+No theorem yet says the emitted executable performs no allocation, no RC operation or no copy.
 
 Lean-source tests are the suite in
 [`fixtures/annotations`](../fixtures/annotations/README.md) (`lake exe tests-annot`)

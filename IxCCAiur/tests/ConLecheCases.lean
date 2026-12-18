@@ -39,7 +39,8 @@ Fixture constants whose names the environment already holds (their own `Nat`, `E
 the same expression.
 
 `E1_DRY=1` elaborates without running. `E1_CL_CASES` (comma-separated: `foo`, `color`, `mcolor`,
-`n`, `fixtures`) selects cases. Run from the repository root:
+`n`, `mutredex`, `recpos`, `fixtures`) selects cases. The `color` and `fixtures` cases require
+`E1_FIXTURE_DIR` to point to `con-leche`'s `tests/e2e/` directory. Run from the repository root:
 
 ```
 B=.lake/packages/Blake3/.lake/build/lib
@@ -280,7 +281,18 @@ def fixtureConsts (env : Lean.Environment) (path : String) :
     already present with the same type {same.size}, with a different type {differ}"
   return fresh
 
-def conLeche : String := "/home/sam/repos/clones/lean/con-leche/tests/e2e/"
+/-- Resolve `E1_FIXTURE_DIR`, failing if unset, empty, or not an existing directory. -/
+def conLecheDir : IO System.FilePath := do
+  let some raw ← IO.getEnv "E1_FIXTURE_DIR"
+    | throw (IO.userError "E1_FIXTURE_DIR is not set; set it to the con-leche tests/e2e fixture directory")
+  if raw.isEmpty then
+    throw (IO.userError "E1_FIXTURE_DIR is empty; set it to the con-leche tests/e2e fixture directory")
+  let dir := System.FilePath.mk raw
+  if !(← dir.pathExists) then
+    throw (IO.userError s!"E1_FIXTURE_DIR does not exist: {raw}")
+  if !(← dir.isDir) then
+    throw (IO.userError s!"E1_FIXTURE_DIR is not a directory: {raw}")
+  return dir
 
 /-- `rv` with every field-free rule's right-hand side replaced by the recursor applied to the
 rule's prefix and the rule's own constructor. -/
@@ -291,9 +303,10 @@ def selfRefRec (rv : Lean.RecursorVal) : Lean.RecursorVal :=
       if r.nfields == 0 then { r with rhs := selfRefRhs recE k (Lean.mkConst r.ctor) r.rhs } else r }
 
 def runColor (env : Lean.Environment) : IO Unit := do
+  let dir ← conLecheDir
   say "| case | claim | IxVM-C verify | kernel |"
   say "| --- | --- | --- | --- |"
-  let cs ← fixtureConsts env (conLeche ++ "corner_rule_selfref.ndjson")
+  let cs ← fixtureConsts env (dir / "corner_rule_selfref.ndjson").toString
   if !cs.isEmpty then
     runChecks "Color fixture (native, self-referential rules)" (← insertConsts env cs) #[`Color, `Color.rec]
   let some (.recInfo rv) := env.constants.find? ``Color.rec | throw (IO.userError "no Color.rec")
@@ -397,11 +410,12 @@ def runN (env : Lean.Environment) : IO Unit := do
   runChecks "N (native, motive codomain a beta-redex)" (← insertConsts env #[(``N.rec, .recInfo rv')]) #[``N, ``N.rec]
 
 def runFixtures (env : Lean.Environment) : IO Unit := do
+  let dir ← conLecheDir
   say "| case | claim | IxVM-C verify | kernel |"
   say "| --- | --- | --- | --- |"
   for f in ["mutual_rec_motive_redex", "corner_recpos_merge_defeq", "corner_recpos_perm_names",
             "corner_recpos_split_copy"] do
-    let cs ← fixtureConsts env (conLeche ++ f ++ ".ndjson")
+    let cs ← fixtureConsts env (dir / s!"{f}.ndjson").toString
     let inds := cs.filterMap fun (n, ci) => match ci with
       | .inductInfo _ => some n
       | _ => none

@@ -637,14 +637,35 @@ every generated case natively through
 [`hw_diff_harness.c`](../fixtures/x86/hw_diff_harness.c): each non-control
 row with each kind combination of its slots, addressing shapes, immediate
 edges, shift counts, `div` scenarios, fused producer/consumer pairs,
-branches after every producer form, all conditions and the control recipes,
-63,475 cases in total. It compares exit, registers, model-defined flags,
-changed memory and faults (memory faults as SIGSEGV or SIGBUS, `#DE` as
-SIGFPE) with `ByteEval`, and requires LLVM's `llvm-mc` to decode each case to the same
+branches after every producer form, all conditions, the control recipes, and
+targeted SSE2/SSSE3/POPCNT/AES-NI/BMI2/ADX, multi-byte NOP and short `rel8`
+branch sweeps, 80,408 cases in total (2,079 expected memory faults and 502
+expected divide errors). It compares exit, registers (GPR and XMM),
+model-defined flags, changed memory and faults (memory faults as SIGSEGV or
+SIGBUS, `#DE` as SIGFPE) with `ByteEval`, and requires LLVM's `llvm-mc` to decode each case to the same
 instruction lengths, mnemonics and encodings. This is test evidence, not a
 proof of faithfulness: operand values the generator does not reach and
-flags the model leaves undefined are not compared. The Sail agreement (step S2 of the
+flags the model leaves undefined are not compared. Of the 345 `Op.rows`, 288 are
+mapped by inspection in [`x86-reference-model.json`](x86-reference-model.json)
+and 57 have no reference mapping yet. The Sail agreement (step S2 of the
 [reference-model route](x86-reference-model.md)) remains the proof route.
+
+**Processor ISA-extension assumption.** Emitted executables execute no runtime
+`CPUID` check. Running any of the 28 non-base rows in `Op.rows` assumes the host
+processor implements the extension named by `Op.isaTier` (`X86/Table/Rows.lean`):
+SSSE3 (`pshufb`), SSE4.2/POPCNT (`popcnt`), AES-NI (`aesenc`, `aesenclast`,
+`aesdec`, `aesdeclast`, `aesimc`, `aeskeygenassist`), PCLMULQDQ (`pclmulqdq`),
+ABM/LZCNT (`lzcnt`), BMI1 (`tzcnt`), BMI2 (`rorx`, `shlx`, `shrx`, `sarx`,
+`mulx`), or ADX (`adcx`, `adox`); compare [`release-0.5-claim.md`](release-0.5-claim.md)
+§6 and §9. `compile`, `check-cert` and `verify-exe` print the required profile
+computed from the replayed program (`Exe.Cert.requiredIsaOf`, sound by
+`requiredIsaOf_within`), and `verify-exe` / `check-cert` reject a higher tier
+only when `--isa` is passed (without `--isa`, every tier is admitted). The
+`x86_64-modern` profile admits all non-base table tiers together
+(`Xv.Select.IsaTarget.allowsTier`). On processors lacking ABM or BMI1, `lzcnt`
+(`F3 0F BD`) and `tzcnt` (`F3 0F BC`) execute silently as `bsr` and `bsf`
+without faulting (rather than raising `SIGILL`); no selector currently emits
+either instruction.
 
 **Native runs in the gates: test executables, no C (X1).** The native suites
 run a compiled object as a test executable IxCC writes of it with the same
@@ -958,7 +979,7 @@ Four additional public fences retain the ordinary logical axiom basis.
 
 | Boundary | Current scope | Evidence and remaining work |
 | --- | --- | --- |
-| Local ISA semantics | Agreement of the local byte machine with actual x86-64, including canonical addresses, unified code fetch, memory permissions, flags, faults, and the caller ABI. Compiler-contract traps must be proved unreachable; they are not hardware exceptions. | E1 and E2 prove local-to-local agreement. The [S0 readiness decision](x86-reference-model.md) pins the Sail snapshot; reference execution comparison, the Lean adapter, and S2 agreement remain pending. |
+| Local ISA semantics | Agreement of the local byte machine with actual x86-64, including canonical addresses, unified code fetch, memory permissions, flags, faults, host CPU support for any emitted non-base ISA extensions (no runtime `CPUID` check), and the caller ABI. Compiler-contract traps must be proved unreachable; they are not hardware exceptions. | E1 and E2 prove local-to-local agreement. The [S0 readiness decision](x86-reference-model.md) pins the Sail snapshot; reference execution comparison, the Lean adapter, and S2 agreement remain pending. |
 | Encoder stream/layout | Discharged for successful certified production emission. Raw `Encode.encode`/`Program.encode` clients must validate their output or prove the same facts. | `Stream.check_sound` checks every boundary, canonical position, target and relocation. Complete-stream proofs cover call-free execution and internal calls under concrete `SafeTrace` conditions, including residual return-slot bytes. `ELFLink` proves checked PC32 application and runtime CALL transfer. External procedure bodies still require their semantic/ABI contracts. |
 | Runtime driver model | `X86.Driver`/`X86.Linked` model initialization and the root call for accepted scalar and bounded RC objects. The same entry describes `DriverSession`'s separate owned raw-word drop protocol; it does not upgrade the one-call theorem to arbitrary-session adequacy. | Existing pipeline gates plus `tests-rt-rc`, `tests-rc-certificate` and `tests-driver-session` check complete values, ABI, reclamation and same-region reuse. The callers are executables IxCC writes (the production and the test shell); the loader's mapping, the shells' code, source adequacy and general whole-call session framing remain explicit. |
 | Standalone executable shell | `x86-linux-exe-shell`: the shell of `ixcc compile --exe` and the kernel's loading of the static executable, as `X86/Exe/Code.lean` describes them | `Layout.driver_canonicalOk` (the layout keeps the driver contract), `X86.Exe.check_sound` (the file's structure); `tests-corpus --exe` and `tests-exe`. The shell's behaviour from the loader's post-state is proved under the same platform specifications as `x86-linux-machine-shell` (`Process.Loaded`, `Process.Syscall`, `Process.Step`): `X86.Exe.Plain.plain_shell_sound`, and for the standard-input shell `X86.Exe.Bytes.byte_shell_sound`. Every row of each shell (plain, standard-input, machine) is a base-tier x86-64 row: `X86.Exe.shell_allows_base`, `X86.Exe.Bytes.shell_allows_base`, `X86.Exe.Machine.shell_allows_base`. What stays ledgered is those platform specifications |

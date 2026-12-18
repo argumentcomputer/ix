@@ -319,10 +319,10 @@ run_cmd do
 invoke `Ix.CompileM.compileAndFinalize`: `Ix.CompileM.compileCertified` (over
 `Ix.Compile.ReadyCompile.reportIO`, the parallel ready-queue driver audited
 above), `Ix.RoleBinding.Compile.finalize` with the certified backend,
-`Ix.CompileM.validateFinalized` and `Ixon.serEnv`. Beyond `Init`, `Std`,
+`Ix.CompileM.validateFinalized` and `Ixon.serEnvWithCircuitMeta`. Beyond `Init`, `Std`,
 `Lean`, and the `compileChecked` list above, their runtime closure reaches the
 source-contract environment extensions, the syntax equality helper, the
-Merkle tree builder, the name topological sort, and the `partial` helpers of
+name topological sort, and the `partial` helpers of
 role-evidence and role-binding synthesis, frozen here. -/
 
 /-- error: project-level execution replacements reached from [Ix.CompileM.compileAndFinalize]:
@@ -346,7 +346,6 @@ role-evidence and role-binding synthesis, frozen here. -/
  Ixon.RawEnv.addNameComponentsWithBlobs,
  _private.Ix.Environment.0.Address.mutsName.go,
  _private.Ix.Environment.0.Ix.Expr.hashSyntax,
- _private.Ix.Merkle.0.Ix.Merkle.buildTree,
  Ix.RoleBinding.Evidence.countUses,
  Ix.RoleBinding.Evidence.egress,
  _private.Ix.CanonM.0.Ix.CanonM.leanExprPtr.unsafe_1,

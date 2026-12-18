@@ -147,23 +147,36 @@ def runVerify (p : Cli.Parsed) : IO UInt32 := do
   let deep := p.hasFlag "deep"
   try
     let summary ← rsCatalogVerifyFFI ixc deep
-    if p.hasFlag "json" then
-      IO.println summary
-    else
-      match Lean.Json.parse summary with
-      | .ok json =>
-        let field (k : String) : String :=
-          ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
-        let num (k : String) : String :=
-          match (json.getObjVal? k).toOption with
-          | some v => v.compress | none => "?"
-        IO.println s!"[catalog] OK: {num "members"} member(s), \
-{num "unionConsts"} union constants ({field "profile"}\
+    match Lean.Json.parse summary with
+    | .error err =>
+      IO.eprintln s!"error: failed to parse catalog check JSON summary: {err}"
+      return exitError
+    | .ok json =>
+      match json with
+      | .obj _ =>
+        if p.hasFlag "json" then
+          let annotated := json
+            |>.setObjVal! "checkOnly" (.bool true)
+            |>.setObjVal! "checkKind" (.str "rust-hash-structure-only")
+            |>.setObjVal! "proofVerified" (.bool false)
+            |>.setObjVal! "theorem" .null
+          IO.println annotated.compress
+        else
+          let field (k : String) : String :=
+            ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
+          let num (k : String) : String :=
+            match (json.getObjVal? k).toOption with
+            | some v => v.compress | none => "?"
+          IO.println s!"[catalog] CHECK PASSED (hash/structure only; NOT proof verification): \
+{num "members"} member(s), {num "unionConsts"} union constants ({field "profile"}\
 {if deep then ", deep" else ""})"
-        IO.println s!"[catalog] members_root {field "membersRoot"}"
-        IO.println s!"[catalog] content_root {field "contentRoot"}"
-      | .error _ => IO.println summary
-    return exitOk
+          IO.println "[catalog] note: Rust-only manifest/hash/structure check; no cryptographic proof verified and no theorem covers this check (theorem: none)"
+          IO.println s!"[catalog] members_root {field "membersRoot"}"
+          IO.println s!"[catalog] content_root {field "contentRoot"}"
+        return exitOk
+      | _ =>
+        IO.eprintln "error: catalog check returned non-object JSON summary"
+        return exitError
   catch e =>
     IO.eprintln s!"error: {e.toString}"
     return exitError
@@ -203,10 +216,10 @@ def catalogAssembleCmd : Cli.Cmd :=
 def catalogVerifyCmd : Cli.Cmd :=
   withFlags `[Cli|
     verify VIA runVerify;
-    "Verify a self-contained .ixc directory (recomputes members_root and content_root; --deep re-hashes and loads every piece)"
+    "Run Rust hash/structure check on a self-contained .ixc directory (recomputes members_root and content_root; --deep re-hashes and parses every piece; not a proof verification)"
 
     FLAGS:
-      deep; "Also re-hash every file against the manifest and fully verify each piece load."
+      deep; "Also re-hash every file against the manifest and fully parse each piece load."
 
     ARGS:
       ixc : String; "Path to the .ixc directory."

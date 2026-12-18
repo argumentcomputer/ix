@@ -6,6 +6,7 @@ import Tests.Ix.IxVMFixtures
 import Batteries.Data.Char.Basic
 import Ix.IxVM.RecordSections
 import Ix.Meta
+import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 
 /-! `formal-aiur-tests [PATH]` writes the real claim fixtures, plus
 independently specified evaluation inputs, which run through the Rust host.
@@ -253,6 +254,8 @@ private def checkCase (leanEnv : Lean.Environment) (name : Lean.Name) : IO Ix.Ai
   return claimCase s!"Check {name}" witness
 
 def main (args : List String) : IO Unit := do
+  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
+    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   if let ["pins-fixed-a", root] := args then return ← FormalPins.run root true true
   if let ["pins-fixed", root] := args then return ← FormalPins.run root true
   if let ["pins", root] := args then return ← FormalPins.run root

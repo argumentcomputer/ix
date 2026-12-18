@@ -7321,7 +7321,9 @@ mod tests {
   ///   `--stark` and hiding `--stark-zk`,
   /// - Full tamper matrix (flipped proof byte, flipped claim digest, flipped
   ///   inner VK digest, wrong hop count, wrong hop pin, cross-mode replay,
-  ///   trailing byte).
+  ///   trailing byte, plus header-consistent statement and hop-pin forgeries
+  ///   that pass `check_header_against` and fail inside `verify_multiple_claims`
+  ///   with `VerificationError::InvalidOpeningArgument`).
   #[test]
   fn lean_tiling2_v1_4hop_chain_pinned_vk_and_tamper_roundtrip() {
     use multi_stark::types::ExtVal3;
@@ -8283,82 +8285,282 @@ mod tests {
         "flipped payload byte must be rejected"
       );
 
-      // Tamper 2: wrong expected claim digest rejected
+      // Tamper 2: wrong expected claim digest rejected at header check
       let mut bad_claim = expected_stmt.clone();
       bad_claim.claims_digest[0] ^= 0x01;
-      assert!(
-        verify_aiur_tiling2_pinned(
-          pinned,
-          &hop_pins,
-          &env,
-          Some(mode),
-          &bad_claim,
-          true,
-          AiurKeys::Development,
-        )
-        .is_err()
-      );
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env,
+        Some(mode),
+        &bad_claim,
+        true,
+        AiurKeys::Development,
+      )
+      .unwrap_err();
+      assert!(err.contains("claim digest mismatch"), "{err}");
 
-      // Tamper 3: wrong expected inner VK digest rejected
+      // Tamper 3: wrong expected inner VK digest rejected at header check
       let mut bad_vk = expected_stmt.clone();
       bad_vk.key_digest[31] ^= 0x80;
-      assert!(
-        verify_aiur_tiling2_pinned(
-          pinned,
-          &hop_pins,
-          &env,
-          Some(mode),
-          &bad_vk,
-          true,
-          AiurKeys::Development,
-        )
-        .is_err()
-      );
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env,
+        Some(mode),
+        &bad_vk,
+        true,
+        AiurKeys::Development,
+      )
+      .unwrap_err();
+      assert!(err.contains("inner VK digest mismatch"), "{err}");
 
-      // Tamper 4: wrong intermediate HopPin rejected
+      // Tamper 4: wrong intermediate HopPin rejected at header check
       let mut bad_pins = hop_pins.clone();
       bad_pins[1].vk_digest[0] ^= 0x01;
-      assert!(
-        verify_aiur_tiling2_pinned(
-          pinned,
-          &bad_pins,
-          &env,
-          Some(mode),
-          &expected_stmt,
-          true,
-          AiurKeys::Development,
-        )
-        .is_err()
-      );
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &bad_pins,
+        &env,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .unwrap_err();
+      assert!(err.contains("shrinker VK digest mismatch"), "{err}");
 
-      // Tamper 5: wrong hop count (3 pins vs 2 pins) rejected
-      assert!(
-        verify_aiur_tiling2_pinned(
-          pinned,
-          &hop_pins[..2],
-          &env,
-          Some(mode),
-          &expected_stmt,
-          true,
-          AiurKeys::Development,
-        )
-        .is_err()
-      );
+      // Tamper 5: wrong hop count (3 pins vs 2 pins) rejected at header check
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins[..2],
+        &env,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .unwrap_err();
+      assert!(err.contains("hop count mismatch"), "{err}");
 
-      // Tamper 6: trailing byte rejected
+      // Tamper 6: trailing byte rejected at header framing check
       let mut trailing = env.clone();
       trailing.push(0x00);
-      assert!(
-        verify_aiur_tiling2_pinned(
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &trailing,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .unwrap_err();
+      assert!(err.contains("length mismatch"), "{err}");
+
+      // Tamper 8: header-consistent forgeries rewrite `header.claim_digest`,
+      // `header.inner_vk_digest` (and `header.shrinker_vk_digest` for a forged
+      // intermediate `HopPin`) so every framing, pin, and `check_header_against`
+      // check passes and the canonical proof bytes are rejected specifically
+      // inside `System::verify_multiple_claims` with
+      // `VerificationError::InvalidOpeningArgument`.
+      let rewrite_envelope = |base: &[u8],
+                              stmt: &Statement,
+                              svk_override: Option<[u8; 32]>|
+       -> Vec<u8> {
+        let mut parsed = AiurShrinkEnvelope::from_bytes(base).unwrap();
+        parsed.header.inner_vk_digest = stmt.key_digest;
+        parsed.header.claim_digest = stmt.claims_digest;
+        if let Some(new_svk) = svk_override {
+          parsed.header.shrinker_vk_digest = new_svk;
+        }
+        parsed.to_bytes().unwrap()
+      };
+      let raw_proof = &env[AIUR_WIDE_HEADER_LEN..];
+      let mode_tag = match mode {
+        ShrinkMode::Stark128 => "v6",
+        ShrinkMode::Stark128Zk => "v6-zk",
+      };
+      let expected_direct_err = |label: &str,
+                                 pins_for_chain: &[HopPin],
+                                 stmt: &Statement|
+       -> String {
+        use multi_stark::verifier::VerificationError;
+        let forged_verified = chain_hop_statements_checked(
+          pins_for_chain,
+          stmt.key_digest,
+          stmt.claims_digest,
+        )
+        .unwrap();
+        let forged_args = AiurEntrypoint::CompressWrapVerifyRoot
+          .args(&forged_verified.key_digest, &forged_verified.claims_digest);
+        let forged_claims = claim_shape.encode_claims(&forged_args).unwrap();
+        assert_ne!(
+          forged_claims, narrow_claims,
+          "{label}: forged statement must alter outer narrow claims"
+        );
+        let forged_refs: Vec<&[Val]> =
+          forged_claims.iter().map(Vec::as_slice).collect();
+        match mode {
+          ShrinkMode::Stark128 => {
+            let (sys, _, _) =
+              crate::tiling2_backend::decode_outer_vk_v6(&vk_bytes).unwrap();
+            let decoded = compact_codec::decode_v6(&sys, raw_proof).unwrap();
+            assert_eq!(
+              compact_codec::encode_v6(&sys, &decoded).unwrap(),
+              raw_proof
+            );
+            sys.verify_multiple_claims(&claim_refs, &decoded).unwrap();
+            let err =
+              sys.verify_multiple_claims(&forged_refs, &decoded).unwrap_err();
+            assert!(
+              matches!(err, VerificationError::InvalidOpeningArgument(_)),
+              "{mode_tag} {label}: unexpected direct error variant: {err:?}"
+            );
+            format!("pinned {mode_tag} outer verification failed: {err:?}")
+          },
+          ShrinkMode::Stark128Zk => {
+            let (sys, _, _) =
+              crate::tiling2_backend::decode_outer_vk_v6_zk(&vk_bytes).unwrap();
+            let decoded = compact_codec::decode_v6_zk(&sys, raw_proof).unwrap();
+            assert_eq!(
+              compact_codec::encode_v6_zk(&sys, &decoded).unwrap(),
+              raw_proof
+            );
+            sys.verify_multiple_claims(&claim_refs, &decoded).unwrap();
+            let err =
+              sys.verify_multiple_claims(&forged_refs, &decoded).unwrap_err();
+            assert!(
+              matches!(err, VerificationError::InvalidOpeningArgument(_)),
+              "{mode_tag} {label}: unexpected direct error variant: {err:?}"
+            );
+            format!("pinned {mode_tag} outer verification failed: {err:?}")
+          },
+        }
+      };
+
+      let bad_both = Statement {
+        key_digest: bad_vk.key_digest,
+        claims_digest: bad_claim.claims_digest,
+      };
+      for (label, forged_stmt) in [
+        ("claim_digest", &bad_claim),
+        ("inner_vk_digest", &bad_vk),
+        ("inner_vk_and_claim_digest", &bad_both),
+      ] {
+        let want_err = expected_direct_err(label, &hop_pins, forged_stmt);
+        let forged_dev = rewrite_envelope(&env, forged_stmt, None);
+        let err_dev = verify_aiur_tiling2_pinned(
           pinned,
           &hop_pins,
-          &trailing,
+          &forged_dev,
           Some(mode),
-          &expected_stmt,
+          forged_stmt,
           true,
           AiurKeys::Development,
         )
-        .is_err()
+        .unwrap_err();
+        assert_eq!(err_dev, want_err, "{mode_tag} dev {label}");
+
+        let forged_pinned = rewrite_envelope(&env_pinned, forged_stmt, None);
+        let err_pinned = verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &forged_pinned,
+          Some(mode),
+          forged_stmt,
+          true,
+          AiurKeys::Pinned(&matching_pins),
+        )
+        .unwrap_err();
+        assert_eq!(err_pinned, want_err, "{mode_tag} pinned {label}");
+      }
+
+      // Header-consistent intermediate `HopPin` forgery: recompute
+      // `shrinker_vk_digest` over `bad_pins` so `check_header_against` passes.
+      let bad_hop1_pin = bad_pins.first().and_then(HopPin::as_hop1_pin);
+      let svk_for_bad_pins = |policy| {
+        compute_aiur_shrinker_vk_digest_with_hops(
+          &AiurVkPreimage {
+            mode,
+            params: fast,
+            hops: 4,
+            lowering: AiurLowering::LeanTiling2V1,
+            key_policy: policy,
+            zk_randomizer_width: rw,
+            min_log_degree: mld,
+            entry_call_channel: c_chan,
+            entry_function_index: c_fn,
+            hop1_pin: bad_hop1_pin.as_ref(),
+            system_vk_digest: &sys_vk_digest,
+            preprocessed_roots: prep_roots.as_deref(),
+          },
+          &bad_pins,
+          Some((AiurEntrypoint::CompressWrapVerifyRoot, &claim_shape)),
+        )
+        .unwrap()
+      };
+      let want_hop_err =
+        expected_direct_err("intermediate_hop_pin", &bad_pins, &expected_stmt);
+      let forged_hop_dev = rewrite_envelope(
+        &env,
+        &expected_stmt,
+        Some(svk_for_bad_pins(AiurKeyPolicy::Development)),
+      );
+      let err_hop_dev = verify_aiur_tiling2_pinned(
+        pinned,
+        &bad_pins,
+        &forged_hop_dev,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Development,
+      )
+      .unwrap_err();
+      assert_eq!(
+        err_hop_dev, want_hop_err,
+        "{mode_tag} dev intermediate_hop_pin"
+      );
+
+      let bad_pins_svk_pinned = svk_for_bad_pins(AiurKeyPolicy::Pinned);
+      let forged_hop_pinned = rewrite_envelope(
+        &env_pinned,
+        &expected_stmt,
+        Some(bad_pins_svk_pinned),
+      );
+      let err_hop_pin_reject = verify_aiur_tiling2_pinned(
+        pinned,
+        &bad_pins,
+        &forged_hop_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&matching_pins),
+      )
+      .unwrap_err();
+      assert!(
+        err_hop_pin_reject.contains("not the one tools/formal-aiur.keys pins"),
+        "{err_hop_pin_reject}"
+      );
+      let bad_matching_pins = AiurPins::new(vec![AiurPin::tiling2_4hop(
+        mode,
+        fast,
+        bad_pins_svk_pinned,
+      )])
+      .unwrap();
+      let err_hop_pinned = verify_aiur_tiling2_pinned(
+        pinned,
+        &bad_pins,
+        &forged_hop_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&bad_matching_pins),
+      )
+      .unwrap_err();
+      assert_eq!(
+        err_hop_pinned, want_hop_err,
+        "{mode_tag} pinned intermediate_hop_pin"
       );
 
       env_by_mode.push((mode, env, vk_bytes));

@@ -8,7 +8,7 @@ public import Ix.Cli.ProveElabCmd
 public import Ix.Cli.Options
 public import Ix.TracingTexray
 
-/-! # `ix prove <claim|env|binding>`: Symmetric ZK Proof Generation CLI
+/-! # `ix prove <claim|env|binding|elab>`: Symmetric STARK Proof Generation CLI
 
 Symmetric subcommand group:
 - `ix prove claim [flags] [names...]` — prove a persisted `Ix.Claim` (`--claim`) or constant(s)
@@ -91,6 +91,8 @@ def runProveEnvCmd (p : Cli.Parsed) : IO UInt32 := do
       let opts ← (Ix.Cli.CompressCmd.Options.ofEp1 ep1).resolveDefaultHops
       try
         let setup ← Ix.Cli.CompressCmd.preflight p opts
+        if ep1.mode.isZk then
+          IO.eprintln Ix.Cli.StarkShrinker.zkInProgressBanner
         Ix.Cli.CompressCmd.checkTiling2Bundle opts
         IO.eprintln s!"Compression will use {setup}."
         pure (some opts)
@@ -111,7 +113,8 @@ def runProveEnvCmd (p : Cli.Parsed) : IO UInt32 := do
     let onRoot : Address → FormalAggregate.VerifyContext → IO Unit := match compress? with
       | none => fun _ _ => pure ()
       | some opts => fun addr vctx => do
-        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts (some vctx)))
+        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts (some vctx)
+          (printZkBanner := false)))
     FormalAggregate.runPipeline p onRoot
   else
     FormalAiur.run p true

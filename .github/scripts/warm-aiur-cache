@@ -11,9 +11,13 @@ mkdir -p "$IX_AIUR_CACHE"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-# A stale role-spec fixture also exits 1; the programs are compiled either
-# way, so the cache listing below is the check that matters here.
-"$ix" dev codegen --check --out "$out" || echo "::warning::ix dev codegen --check --out exited $?"
+# Fail closed if codegen exits non-zero (including when either tracked
+# role-spec fixture checked by `--check` —
+# `Tests/Fixtures/role-binding-v2/spec-shape.tsv` or
+# `IxVM_A/IxVM_A/Source/KernelRoleSpec.lean` — is stale). Generated Rust
+# executors are not drift-checked here; `lake build ix` rebuilds them against
+# the program fingerprint.
+"$ix" dev codegen --check --out "$out"
 if ! compgen -G "$IX_AIUR_CACHE/*" >/dev/null; then
   echo "::error::no compiled programs in $IX_AIUR_CACHE" >&2
   exit 1
