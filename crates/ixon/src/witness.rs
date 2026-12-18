@@ -473,29 +473,78 @@ pub fn binding_roots(env: &Env) -> Vec<Address> {
 /// references to them while reducing (`Nat.succ`, `Bool.true`, string
 /// literal constructors, ...), and definitional equality may unfold their
 /// bodies, whose references are reachable from nowhere else.
+///
+/// Every safe inductive block in the scope brings its recursor records and
+/// their closure ([`add_recursors`]): IxVM installs an inductive block only
+/// with its recursors, and no edge leads from a block to them.
 pub fn witness_scope(env: &Env, roots: &[Address]) -> FxHashSet<Address> {
   let mut all_roots = roots.to_vec();
   all_roots.extend(
     primitive_addresses().into_iter().filter(|a| env.consts.contains_key(a)),
   );
   all_roots.extend(binding_roots(env));
-  if env.models.is_empty() {
-    return env.bfs_closure(&all_roots);
+  #[cfg_attr(target_arch = "riscv64", allow(unused_mut))]
+  let mut scope = if env.models.is_empty() {
+    env.bfs_closure(&all_roots)
+  } else {
+    model_closure(env, &all_roots)
+  };
+  #[cfg(not(target_arch = "riscv64"))]
+  add_recursors(env, &mut scope);
+  scope
+}
+
+/// Extend `scope` with the recursor records of every safe inductive block it
+/// holds ([`crate::shard::RecursorIndex`]), closed again under the edges of
+/// [`model_closure`], until every block reached that way carries its
+/// recursors too. Unsafe blocks gain none: IxVM refuses them. The index is
+/// built only when the scope holds a safe inductive block.
+#[cfg(not(target_arch = "riscv64"))]
+fn add_recursors(env: &Env, scope: &mut FxHashSet<Address>) {
+  use crate::shard::{RecursorIndex, is_safe_inductive_block_at};
+  let mut index: Option<RecursorIndex> = None;
+  let mut fresh: Vec<Address> = scope.iter().cloned().collect();
+  loop {
+    let mut queue: Vec<Address> = Vec::new();
+    for addr in &fresh {
+      if !is_safe_inductive_block_at(env, addr) {
+        continue;
+      }
+      let index = index.get_or_insert_with(|| RecursorIndex::new(env));
+      queue.extend(
+        index.recursors(addr).iter().filter(|r| !scope.contains(*r)).cloned(),
+      );
+    }
+    if queue.is_empty() {
+      return;
+    }
+    fresh = model_walk(env, scope, queue);
   }
-  model_closure(env, &all_roots)
 }
 
 /// [`Env::bfs_closure`] that also follows each modeled block's advice
 /// dependencies and the edges of the generated records, as
 /// `IxVM.ClaimHarness.closureFromRoots` does.
 fn model_closure(env: &Env, roots: &[Address]) -> FxHashSet<Address> {
-  let models = &env.models;
   let mut closure: FxHashSet<Address> = FxHashSet::default();
-  let mut queue: Vec<Address> = roots.to_vec();
+  model_walk(env, &mut closure, roots.to_vec());
+  closure
+}
+
+/// Extend `closure` with everything `queue` reaches along the edges of
+/// [`model_closure`], returning the addresses it adds.
+fn model_walk(
+  env: &Env,
+  closure: &mut FxHashSet<Address>,
+  mut queue: Vec<Address>,
+) -> Vec<Address> {
+  let models = &env.models;
+  let mut added: Vec<Address> = Vec::new();
   while let Some(addr) = queue.pop() {
     if !closure.insert(addr.clone()) {
       continue;
     }
+    added.push(addr.clone());
     if let Some(deps) = models.deps.get(&addr) {
       queue.extend(deps.iter().cloned());
     }
@@ -509,7 +558,7 @@ fn model_closure(env: &Env, roots: &[Address]) -> FxHashSet<Address> {
     Env::closure_edges(&addr, &c, &mut edges);
     queue.extend(edges.into_iter().filter(|e| !closure.contains(e)));
   }
-  closure
+  added
 }
 
 /// Channel 2, 3 and 4 streams for every address of `scope` the

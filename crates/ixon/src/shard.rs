@@ -851,6 +851,51 @@ fn collect_recursors_by_block(
   by_block
 }
 
+/// Whether `c` is a `Muts` block with an inductive member and no unsafe one.
+#[cfg(not(target_arch = "riscv64"))]
+pub fn is_safe_inductive_block(c: &crate::constant::Constant) -> bool {
+  matches!(inductive_block_arity(c), Some((_, false)))
+}
+
+/// Whether `addr` holds a safe inductive block ([`is_safe_inductive_block`])
+/// in `source`'s constants. Only `Muts` records are decoded.
+#[cfg(not(target_arch = "riscv64"))]
+pub fn is_safe_inductive_block_at(source: &IxonEnv, addr: &Address) -> bool {
+  source.consts.get(addr).is_some_and(|lc| {
+    lc.value().peek_variant() == Ok(ConstVariantTag::Muts)
+      && lc.value().get().is_ok_and(|c| is_safe_inductive_block(&c))
+  })
+}
+
+/// The safe recursor records of an environment by the inductive block they
+/// eliminate ([`collect_recursors_by_block`]). A recursor references its
+/// inductive and never the reverse, so no edge of [`IxonEnv::closure_edges`]
+/// leads from a block to its recursors: a scope that must carry them looks
+/// them up here.
+#[cfg(not(target_arch = "riscv64"))]
+pub struct RecursorIndex(FxHashMap<Address, Vec<Address>>);
+
+#[cfg(not(target_arch = "riscv64"))]
+impl RecursorIndex {
+  /// Index every safe recursor record of `source`. Decodes each `Recr` and
+  /// `Muts` record once.
+  pub fn new(source: &IxonEnv) -> Self {
+    let mut by_block = FxHashMap::default();
+    for (block, rs) in collect_recursors_by_block(source) {
+      let mut owners: Vec<Address> = rs.into_iter().map(|(a, _)| a).collect();
+      owners.sort_unstable();
+      by_block.insert(block, owners);
+    }
+    Self(by_block)
+  }
+
+  /// The recursor records that eliminate the block at `block`: a standalone
+  /// `Recr` or a recursor `Muts` family each. Empty when none is indexed.
+  pub fn recursors(&self, block: &Address) -> &[Address] {
+    self.0.get(block).map_or(&[], Vec::as_slice)
+  }
+}
+
 /// Expand `closure` so every safe mutual or nested (modeled) inductive block
 /// reached in `closure` carries its recursor family record and the recursors
 /// of all safe inductive blocks (including containers such as `Array`, `List`,

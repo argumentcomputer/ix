@@ -179,6 +179,84 @@ fn binding_proofs_and_reverse_recursors_reach_a_real_fixed_point() {
   }
 }
 
+/// A singleton inductive block and the recursor eliminating it, which
+/// references the block's projection and `extra`.
+fn inductive_with_recursor(
+  env: &Env,
+  is_unsafe: bool,
+  params: u64,
+  extra: Vec<Address>,
+) -> (Address, Address, Address) {
+  let mut ind = Constant::new(CI::Muts(vec![MutConst::Indc(Inductive {
+    is_unsafe,
+    lvls: 0,
+    params,
+    indices: 0,
+    typ: Expr::sort(0),
+    ctors: vec![],
+  })]));
+  ind.univs.push(Univ::zero());
+  let block = store(env, ind);
+  let projection = store(env, indc_proj_constant(0, block.clone()));
+  let mut rec = Constant::new(CI::Recr(Recursor {
+    k: false,
+    is_unsafe,
+    lvls: 0,
+    params: 0,
+    motives: 1,
+    minors: 0,
+    indices: 0,
+    typ: all(
+      all(Expr::reference(0, vec![]), Expr::sort(0)),
+      all(Expr::reference(0, vec![]), Expr::var(1)),
+    ),
+    rules: vec![],
+  }));
+  rec.refs.push(projection.clone());
+  rec.refs.extend(extra);
+  rec.univs.push(Univ::zero());
+  let recursor = store(env, rec);
+  (block, projection, recursor)
+}
+
+/// `bfs_closure` follows references only, so it never reaches a recursor
+/// nothing names. `witness_scope` carries the recursor of every safe
+/// inductive block it reaches, then everything that recursor references,
+/// including the recursor of a block reached only through it. An unsafe
+/// block gains none.
+#[test]
+fn witness_scope_carries_every_safe_blocks_recursor() {
+  let env = Env::new();
+  let (inner_block, inner_projection, inner_recursor) =
+    inductive_with_recursor(&env, false, 1, vec![]);
+  let rec_dep = store(&env, definition(vec![inner_projection.clone()], 7));
+  let (block, projection, recursor) =
+    inductive_with_recursor(&env, false, 0, vec![rec_dep.clone()]);
+  let (unsafe_block, unsafe_projection, unsafe_recursor) =
+    inductive_with_recursor(&env, true, 0, vec![]);
+  let main = store(
+    &env,
+    definition(vec![projection.clone(), unsafe_projection.clone()], 3),
+  );
+
+  let refs_only = env.bfs_closure(std::slice::from_ref(&main));
+  for address in [&block, &projection, &unsafe_block, &unsafe_projection] {
+    assert!(refs_only.contains(address));
+  }
+  for address in [&recursor, &rec_dep, &inner_block, &inner_recursor] {
+    assert!(!refs_only.contains(address));
+  }
+
+  let scope = ixon::witness::witness_scope(&env, std::slice::from_ref(&main));
+  assert!(refs_only.is_subset(&scope));
+  for address in
+    [&recursor, &rec_dep, &inner_projection, &inner_block, &inner_recursor]
+  {
+    assert!(scope.contains(address), "{} missing", address.hex());
+  }
+  assert!(!scope.contains(&unsafe_recursor));
+}
+
 /// An in-memory prune carries a `Named.original` as provenance, but the
 /// streaming prune reads the encoded env back, and every reader refuses
 /// an entry that carries one.

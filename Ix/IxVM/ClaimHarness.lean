@@ -275,17 +275,19 @@ def closureFromRootsWithGraph (env : Ixon.Env) (graph : EnvGraph) (roots : Array
       for r in closureEdgesOf addr c do worklist := worklist.push r
   return visited
 
-/-- Walk the Constant ref-graph from `roots` to compute the set of
-    addresses needed to type-check them. -/
-partial def closureFromRoots (env : Ixon.Env) (roots : Array Address) :
-    Std.HashSet Address := Id.run do
-  let mut visited : Std.HashSet Address := {}
-  let mut worklist : Array Address := roots
+/-- `visited` extended with everything `worklist` reaches along the edges of
+    `closureFromRoots`, with the addresses it adds. -/
+partial def closureExtend (env : Ixon.Env) (visited : Std.HashSet Address)
+    (worklist : Array Address) : Std.HashSet Address × Array Address := Id.run do
+  let mut visited := visited
+  let mut worklist := worklist
+  let mut added : Array Address := #[]
   while !worklist.isEmpty do
     let addr := worklist.back!
     worklist := worklist.pop
     if visited.contains addr then continue
     visited := visited.insert addr
+    added := added.push addr
     -- a modeled block brings its model records, its recursor family and the
     -- container recursors its payload names (witness)
     if let some deps := env.modelDeps[addr]? then
@@ -312,7 +314,80 @@ partial def closureFromRoots (env : Ixon.Env) (roots : Array Address) :
             worklist := worklist.push (projWrapperAddr (.cPrj ⟨i, cidx, addr⟩))
             cidx := cidx + 1
         i := i + 1
-  return visited
+  return (visited, added)
+
+/-- Walk the Constant ref-graph from `roots` to compute the set of
+    addresses needed to type-check them. It follows references, so it never
+    reaches a recursor nothing names; `scopeFromRoots` adds them. -/
+partial def closureFromRoots (env : Ixon.Env) (roots : Array Address) :
+    Std.HashSet Address :=
+  (closureExtend env {} roots).1
+
+/-- Whether `c` is an inductive block with no unsafe member. -/
+def isSafeInductiveBlock (c : Ixon.Constant) : Bool :=
+  match c.info with
+  | .muts ms =>
+    let inds := ms.filterMap fun | .indc ind => some ind | _ => none
+    !inds.isEmpty && inds.all (!·.isUnsafe)
+  | _ => false
+
+/-- The recursor records of `env` by the inductive block they eliminate, as
+    `Ix.Kernel.Reader.buildIndex` analyses them (canonical recursors and twins
+    alike). A record with an unsafe recursor member is left out. A recursor
+    references its inductive and never the reverse, so no edge of
+    `closureFromRoots` leads from a block to its recursors. Mirrors Rust
+    `ixon::shard::RecursorIndex`. -/
+def recursorOwnersByBlock (env : Ixon.Env) : Std.HashMap Address (Array Address) := Id.run do
+  let mut records : Array (Address × Ixon.Constant) := #[]
+  for (a, lc) in env.consts do
+    match lc.peekTag with
+    | .ok .recr | .ok .muts =>
+      if let some c := lc.get? then
+        let rs := Ix.Kernel.Reader.recursorMembers c
+        if !rs.isEmpty && rs.all (!·.2.isUnsafe) then records := records.push (a, c)
+    | _ => pure ()
+  let idx := Ix.Kernel.Reader.buildIndex env.getConst? records
+  let mut out : Std.HashMap Address (Array Address) := {}
+  for (ref, entry) in idx.recs.toList ++ idx.twins.toList do
+    if let .member owner _ := ref then
+      let owners := out.getD entry.block #[]
+      unless owners.contains owner do out := out.insert entry.block (owners.push owner)
+  return out
+
+/-- `closure`, closed under the edges of `closureFromRoots`, with the recursor
+    records of every safe inductive block in it (`recursorOwnersByBlock`),
+    closed again, until every block reached that way carries its recursors
+    too: IxVM installs an inductive block only with its recursors. Unsafe
+    blocks gain none, since IxVM refuses them. The index is built only when
+    `closure` holds a safe inductive block. Mirrors Rust
+    `ixon::witness::witness_scope`. -/
+partial def withRecursors (env : Ixon.Env) (closure : Std.HashSet Address) :
+    Std.HashSet Address := Id.run do
+  let isBlock (a : Address) : Bool :=
+    match env.consts.get? a with
+    | some lc => match lc.peekTag with
+      | .ok .muts => (lc.get?.map isSafeInductiveBlock).getD false
+      | _ => false
+    | none => false
+  let mut pending := closure.toArray.filter isBlock
+  if pending.isEmpty then return closure
+  let index := recursorOwnersByBlock env
+  let mut closure := closure
+  while !pending.isEmpty do
+    let mut next : Array Address := #[]
+    for b in pending do
+      for r in index.getD b #[] do
+        if !closure.contains r then next := next.push r
+    let (closure', added) := closureExtend env closure next
+    closure := closure'
+    pending := added.filter isBlock
+  return closure
+
+/-- The byte scope of a witness for `roots`: `closureFromRoots` with every
+    safe inductive block's recursors (`withRecursors`). -/
+partial def scopeFromRoots (env : Ixon.Env) (roots : Array Address) :
+    Std.HashSet Address :=
+  withRecursors env (closureFromRoots env roots)
 
 /-- Build the `ixon_serde_test` / `ixon_serde_blake3_bench` IOBuffer. -/
 def buildSerdeIOBuffer (ixonEnv : Ixon.Env) : Aiur.IOBuffer × Nat :=
@@ -471,12 +546,13 @@ def seedBinding (env : Ixon.Env) (ioBuffer : Aiur.IOBuffer) : Aiur.IOBuffer :=
     ioBuffer.extend 6 (addrKey binding.address) (binding.bytes.data.map .ofUInt8)
   | none => ioBuffer
 
-/-- The full witness byte scope for `target`: the closure of `target`
-    together with every primitive address present in `env`, the role
-    binding's constants (`bindingRoots`) and user axioms, all as walk ROOTS. -/
+/-- The full witness byte scope for `target` (`scopeFromRoots`): the closure
+    of `target` together with every primitive address present in `env`, the
+    role binding's constants (`bindingRoots`) and user axioms, all as walk
+    ROOTS, with every safe inductive block's recursors. -/
 def closureFrom (env : Ixon.Env) (target : Address)
     (assumeBinding : Bool := false) : Std.HashSet Address :=
-  closureFromRoots env
+  scopeFromRoots env
     (#[target] ++ Ix.primAddrSet.toArray.filter env.consts.contains
       ++ bindingRoots env assumeBinding ++ Ix.ClaimContext.userAxioms env)
 
@@ -534,7 +610,7 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
       ++ bindingRoots env ctx.bindingAssumed
       ++ Ix.ClaimContext.userAxioms env
       ++ customAxiomsOf ctx
-    ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
+    ioBuffer := addScopedEntries env (scopeFromRoots env roots) ioBuffer
   | .eval ctx input output _ =>
     -- `.eval` always validates the role binding (validator 3, ignoring `ctx.bindingAssumed`),
     -- so its witness must always include role-binding evidence (`bindingRoots env false`).
@@ -543,7 +619,7 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
       ++ bindingRoots env false
       ++ Ix.ClaimContext.userAxioms env
       ++ customAxiomsOf ctx
-    ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
+    ioBuffer := addScopedEntries env (scopeFromRoots env roots) ioBuffer
   | .checkEnv ctx root _ =>
     let some ownedTree := trees.get? root
       | throw s!"no assumption tree supplied for root {root}"
@@ -552,7 +628,7 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
       ++ bindingRoots env ctx.bindingAssumed
       ++ Ix.ClaimContext.userAxioms env
       ++ customAxiomsOf ctx
-    ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
+    ioBuffer := addScopedEntries env (scopeFromRoots env roots) ioBuffer
   | .reveal comm _info _binders =>
     ioBuffer := addScopedEntries env (closureFrom env comm) ioBuffer
   | .contains .. => pure ()
@@ -560,7 +636,7 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
     unless env.roleBinding.map (·.address) == some bound do
       throw s!"the environment's role binding is not {bound}"
     let roots := Ix.primAddrSet.toArray.filter env.consts.contains ++ bindingRoots env
-    ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
+    ioBuffer := addScopedEntries env (scopeFromRoots env roots) ioBuffer
   | .catalog .. =>
     throw "catalog claims have no single-run witness; they are formed by \
 aggregating their members' check-env claims"
@@ -663,7 +739,7 @@ def shardCheckEnvClaim (env : Ixon.Env) (owned : Array Address)
   let owned ← claimableOwned env owned inert
   let (claim, trees) ← shardCheckEnvClaimTreesOf env owned assumeBinding
   let primitiveRoots := Ix.primAddrSet.toArray.filter env.consts.contains
-  let closure := closureFromRoots env
+  let closure := scopeFromRoots env
     (owned ++ primitiveRoots ++ bindingRoots env assumeBinding ++ Ix.ClaimContext.userAxioms env)
   pure (claim, closure, trees)
 
@@ -789,7 +865,7 @@ environment. A split inherits its parent's filtered owned addresses. -/
 def buildOwnedShardWitness (env : Ixon.Env) (inputs : ShardWitnessInputs) (owned : Array Address) :
     Except String (Ix.Claim × ClaimWitness) := do
   let (claim, trees) ← shardTrees env owned inputs.context inputs.axioms
-  let closure := closureFromRoots env (owned ++ inputs.commonRoots)
+  let closure := scopeFromRoots env (owned ++ inputs.commonRoots)
   let claimBytes := Ix.Claim.ser claim
   let digestKey := packedDigestKey (Address.blake3 claimBytes)
   let mut ioBuffer := seedBinding env default
