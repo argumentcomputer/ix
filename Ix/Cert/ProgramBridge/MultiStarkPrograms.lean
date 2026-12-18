@@ -87,6 +87,50 @@ theorem aggrLink_formalKey_of_checks {id : String → Except String Nat}
         (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))) :=
   programLink_formalKey_of_checks hb hex hk hsys hchk
 
+/-- **The `aggregation-c` / fixed-IxVM-key aggregation program's exact unit-result link, from
+runnable checks only (`buildExportedOf`).** Constructs the `ProgramLink` (= `DigestLink`) for any
+prepared fixed-IxVM-key aggregation source `source` (e.g. `prepared.environment.source` of
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vkV`) with unit result `.tuple []` and
+exact certificate identity `(⟨L.id, L.cert⟩ = ⟨id, cert⟩)`. -/
+theorem fixedAggrLink_unit_of_checks {source : Aiur.Generic.Source Fp}
+    {groups : List (String × List String)} {id : String → Except String Nat}
+    {cert : CompiledCertOf source aggrEntry id} {ex : Aiur.Execution.Export Fp}
+    {entryIdx : ℕ} {key : Key} {sys : System Goldilocks Digest}
+    (hb : buildExportedOf source aggrEntry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [aggrEntry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hchk : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex))
+      entryIdx = true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
+      ∃ L : ProgramLink source aggrEntry key sys T entryIdx
+        (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])),
+        L.result = .tuple [] ∧
+        (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source aggrEntry i) = ⟨id, cert⟩ :=
+  programLink_unit_exact_of_checks hb hex hk hsys hchk
+
+/-- **The `aggregation-c` / fixed-IxVM-key aggregation program's exact unit-result link, from
+runnable checks only (`buildFromExport`, covering `Modules.Prepared.exportExecutionFromInlined`).** -/
+theorem fixedAggrLink_unit_fromExport_of_checks {source : Aiur.Generic.Source Fp}
+    {groups : List (String × List String)} {ex : Aiur.Execution.Export Fp}
+    {id : String → Except String Nat} {cert : CompiledCertOf source aggrEntry id}
+    {entryIdx : ℕ} {key : Key} {sys : System Goldilocks Digest}
+    (hb : buildFromExport source aggrEntry groups ex = .ok ⟨id, cert⟩)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hchk : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex))
+      entryIdx = true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
+      ∃ L : ProgramLink source aggrEntry key sys T entryIdx
+        (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])),
+        L.result = .tuple [] ∧
+        (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source aggrEntry i) = ⟨id, cert⟩ :=
+  programLink_unit_exact_fromExport_of_checks hb hk hsys hchk
+
 /-- **The recursive verifier's link, from runnable checks only.** -/
 theorem recursionLink_formalKey_of_checks {id : String → Except String Nat}
     {cert : CompiledCertOf recursionSource recursionEntry id} {ex : Aiur.Execution.Export Fp}

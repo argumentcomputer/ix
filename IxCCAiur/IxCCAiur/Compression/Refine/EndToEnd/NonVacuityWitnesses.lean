@@ -41,6 +41,7 @@ import IxCCAiur.Frontend.CompiledEndToEnd
 import IxCCAiur.PartitionCoherence
 import IxCCAiur.IxVMCert
 import IxCCAiur.ConcreteArtifactWitness
+import IxCCAiur.CertifiedBindings23Concrete
 import IxCCAiur.BidirectionalClaim
 import Ix.Cert.MultiStark.OuterCompiledSound
 import Ix.Cert.MultiStark.BatchLogDeg23
@@ -605,10 +606,10 @@ theorem nonempty_outerExtract_finding49_keyAndPinBinding :
   let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_wideEntry
   let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_fixedHopSucc
   let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.not_multiHopExtractedChainValid_of_tampered_kA
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_8hop_extract_fixed_ixvm_aggr_vset_no_False_e2e.{0}
-  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_pinned_perChip.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_dynamicLink_vset_e2e_pinned_perChip.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_vset_no_False_e2e_pinned_perChip.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_multihop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_pinned_perChip.{0}
   exact ⟨⟨Refine.EndToEnd.CompiledIxVMOuterExtract.not_innerAggrKeyBound_empty_progA,
     fun i hne => Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_pinDigest i hne,
     fun h0 hne => Refine.EndToEnd.CompiledIxVMOuterExtract.not_shippedHopsBindPins_of_tampered_fixedHop0 h0 hne⟩⟩
@@ -1221,6 +1222,53 @@ theorem nonempty_wave4_fixed_traversal_and_stream_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_wave4_fixed_traversal_and_stream_controls
+
+/-- **Concrete `CertifiedBindings23Cert` evaluation witness (`W7` / F20):** kernel-checked
+evaluation of `checkDepthTable` and `checkStructRecFun` across all 19 primitive/string/bytes
+bindings (`concretePrimBytesFirProg`) and all 4 linear BLAKE3 bindings
+(`concreteBlake3LinearFirProg`), paired with the `StreamBindings.checkLinked` / 31-binding
+allowlist bridge used by the shipped `_fused_stream_` capstones. -/
+theorem certifiedBindings23_concrete_evaluated :
+    IxCC.Fir.checkDepthTable
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrimBytesFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim15DepthTable = true ∧
+    IxCC.Fir.checkStructRecFun
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrimBytesFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim15DepthTable
+      15 0 IxCC.AiurBackend.CertifiedBindings23Concrete.concreteCCons.key 1 0 = true ∧
+    IxCC.Fir.checkStructRecFun
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrimBytesFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim15DepthTable
+      16 0 IxCC.AiurBackend.CertifiedBindings23Concrete.concreteCCons.key 1 0 = true ∧
+    IxCC.Fir.checkStructRecFun
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrimBytesFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim15DepthTable
+      17 0 IxCC.AiurBackend.CertifiedBindings23Concrete.concreteCCons.key 1 0 = true ∧
+    IxCC.Fir.checkDepthTable
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3DagTable = true ∧
+    IxCC.Fir.checkStructRecFun
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3DagTable
+      12 2 IxCC.AiurBackend.CertifiedBindings23Concrete.concreteCCons.key 1 4 = true ∧
+    IxCC.Fir.checkStructRecFun
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg
+      IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3DagTable
+      13 2 IxCC.AiurBackend.CertifiedBindings23Concrete.concreteCCons.key 1 4 = true := by
+  let _ := @IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_frontFir_all19_hBody
+  let _ := @IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_frontFir_all4_hBody
+  let _ := @IxCC.AiurBackend.StreamBindings.guardedLinked_of_check
+  exact ⟨IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkDepthTable_15,
+    IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strByteSize,
+    IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strAppend,
+    IxCC.AiurBackend.CertifiedBindings23Concrete.concretePrim19Program_checkStructRec_strEq_arg0,
+    IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkDepthTable_dag,
+    IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_mergeLoop,
+    IxCC.AiurBackend.CertifiedBindings23Concrete.concreteBlake3LinearFirProg_checkStructRec_finalizeStack⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.certifiedBindings23_concrete_evaluated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedBindings23_concrete_evaluated
 
 end FixedControls
 

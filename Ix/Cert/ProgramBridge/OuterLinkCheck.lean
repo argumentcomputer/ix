@@ -62,4 +62,76 @@ def ProgramSpec.outerChecks (s : ProgramSpec) (fri : FriParams) : Except String 
   let bc := certBytecodeOf built.2 ex
   pure (key, outerLinkChecksB fri bc (callableIndexOf bc) built.2.plan key)
 
+/-! ## Verify-time outer key-only checks (`W7` / `R19` G3) -/
+
+/-- **Verify-time structural outer key-only check** runnable on outer verifying-key bytes alone
+(dispatching to `OuterCompact.outerKeyChecksPinnedVk`). -/
+def outerKeyOnlyCheck (zk : Bool) (profile : String) (vkBytes : ByteArray) : Bool :=
+  Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk zk profile vkBytes
+
+/-- **Verify-time outer key check with fixed traces** runnable on transparent outer verifying-key
+bytes and serialized fixed-trace bytes (dispatching to `OuterCompact.outerKeyCheck false`). -/
+def outerKeyWithFixedCheck (profile : String) (vkBytes fixedBytes : ByteArray) : Bool :=
+  Ix.Cert.MultiStark.OuterCompact.outerKeyCheck false profile vkBytes fixedBytes
+
+/-- Soundness of `outerKeyOnlyCheck false`: discharges every structural, wire, admissibility,
+preset, and gate hypothesis for a transparent outer verifying key at verify time. -/
+theorem outerKeyOnlyCheck_transparent_spec {profile : String} {vkBytes : ByteArray}
+    (h : outerKeyOnlyCheck false profile vkBytes = true) :
+    ∃ P pre k sys,
+      Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
+      Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
+      decodeKey vkBytes = some k ∧
+      k.toSystem = some sys ∧
+      k.wireOk = true ∧
+      k.check = true ∧
+      Ix.Cert.MultiStark.OuterCompact.pinnedFixedMetaOk sys k.preprocessedCommit = true ∧
+      CertiFri.Stark.KeyChecks.oneShardSysOk P pre sys false true = true ∧
+      CertiFri.Stark.KeyChecks.oneShardGateOk P sys = true :=
+  Ix.Cert.MultiStark.OuterCompact.outerKeyCheckPinnedVk_spec h
+
+/-- Soundness of `outerKeyWithFixedCheck`: discharges `keyChecksOneShardNoFixed` or
+`keyChecksOneShardImported` directly on the decoded transparent outer key and fixed traces. -/
+theorem outerKeyWithFixedCheck_spec {profile : String} {vkBytes fixedBytes : ByteArray}
+    (h : outerKeyWithFixedCheck profile vkBytes fixedBytes = true) :
+    ∃ P pre k,
+      Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
+      Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
+      decodeKey vkBytes = some k ∧
+      (P.keyChecksOneShardNoFixed pre k true = true ∨
+        ∃ T, Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixedBytes = some T ∧
+          P.keyChecksOneShardImported pre vkBytes T false true = true) := by
+  unfold outerKeyWithFixedCheck Ix.Cert.MultiStark.OuterCompact.outerKeyCheck at h
+  simp only [Bool.not_false, Bool.true_and] at h
+  cases hP : Ix.Cert.MultiStark.OuterCompact.outerProfile false profile with
+  | none => simp [hP] at h
+  | some P =>
+    cases hpre : Ix.Cert.MultiStark.OuterCompact.outerPreset profile with
+    | none => simp [hP, hpre] at h
+    | some pre =>
+      cases hd : decodeKey vkBytes with
+      | none => simp [hP, hpre, hd] at h
+      | some k =>
+        simp only [hP, hpre, hd] at h
+        refine ⟨P, pre, k, rfl, rfl, rfl, ?_⟩
+        split at h
+        · exact Or.inl h
+        · cases hT : Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixedBytes with
+          | none => simp [hT] at h
+          | some T =>
+            simp only [hT] at h
+            exact Or.inr ⟨T, rfl, h⟩
+
+section OuterKeyCheckAxiomFences
+
+/-- info: 'Ix.Cert.ProgramBridge.outerKeyOnlyCheck_transparent_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerKeyOnlyCheck_transparent_spec
+
+/-- info: 'Ix.Cert.ProgramBridge.outerKeyWithFixedCheck_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerKeyWithFixedCheck_spec
+
+end OuterKeyCheckAxiomFences
+
 end Ix.Cert.ProgramBridge

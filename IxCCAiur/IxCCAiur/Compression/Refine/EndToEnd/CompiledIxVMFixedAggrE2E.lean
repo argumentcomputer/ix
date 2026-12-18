@@ -226,6 +226,166 @@ theorem observations_of_deployed_fixed
   refine ⟨fun m => (picked m).1, fun m => (picked m).2,
     fun m => (hspec m).1, fun m => (hspec m).2, fun hcl => extract_tree P hcl⟩
 
+/-- **Construct the `aggregation-c` `DigestLink` from runnable checks (`buildExportedOf`)** via
+`Ix.Cert.ProgramBridge.programLink_unit_exact_of_checks`: builds `linkA : DigestLink s
+"MultiStark::ix_aggr" kA sysA TA idxA` with `linkA.result = .tuple []` and exact certificate
+equality `(⟨linkA.id, linkA.cert⟩ = ⟨idA, certA⟩)`. -/
+theorem aggregationC_digestLink_of_checks
+    {groupsA : List (String × List String)} {idA : String → Except String Nat}
+    {certA : CompiledCertOf s "MultiStark::ix_aggr" idA}
+    {exA : Aiur.Execution.Export Fp}
+    (hbA : buildExportedOf s "MultiStark::ix_aggr" groupsA = .ok ⟨idA, certA⟩)
+    (hexA : s.exportExecution ["MultiStark::ix_aggr"] = .ok exA)
+    (hkA : formalKeyOfCertOf certA exA idxA = .ok kA)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (hrootA : rootChecksOfB certA [8, 8]
+      (callableIndexFast (certBytecodeOf certA exA)) idxA = true) :
+    let TA := Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
+      (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables
+    kA.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sysA TA] ∧
+      ∃ linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA,
+        linkA.result = .tuple [] ∧
+        (⟨linkA.id, linkA.cert⟩ : Σ i, CompiledCertOf s "MultiStark::ix_aggr" i) = ⟨idA, certA⟩ :=
+  programLink_unit_exact_of_checks hbA hexA hkA hsA hrootA
+
+/-- **Construct the `aggregation-c` `DigestLink` from runnable checks (`buildFromExport`,
+covering `Modules.Prepared.exportExecutionFromInlined`)** via
+`Ix.Cert.ProgramBridge.programLink_unit_exact_fromExport_of_checks`. -/
+theorem aggregationC_digestLink_fromExport_of_checks
+    {groupsA : List (String × List String)} {exA : Aiur.Execution.Export Fp}
+    {idA : String → Except String Nat}
+    {certA : CompiledCertOf s "MultiStark::ix_aggr" idA}
+    (hbA : buildFromExport s "MultiStark::ix_aggr" groupsA exA = .ok ⟨idA, certA⟩)
+    (hkA : formalKeyOfCertOf certA exA idxA = .ok kA)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (hrootA : rootChecksOfB certA [8, 8]
+      (callableIndexFast (certBytecodeOf certA exA)) idxA = true) :
+    let TA := Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
+      (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables
+    kA.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sysA TA] ∧
+      ∃ linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA,
+        linkA.result = .tuple [] ∧
+        (⟨linkA.id, linkA.cert⟩ : Σ i, CompiledCertOf s "MultiStark::ix_aggr" i) = ⟨idA, certA⟩ :=
+  programLink_unit_exact_fromExport_of_checks hbA hkA hsA hrootA
+
+/-- **Deployed fixed observations selector with constructed `aggregation-c` `DigestLink`
+(`buildExportedOf`)**: discharges the `linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA`
+premise of `observations_of_deployed_fixed` directly from the runnable `aggregation-c` build,
+key-generation, and root checks via `programLink_unit_exact_of_checks`, exposing `certA` directly
+in the `retainedOkB` branch. -/
+theorem observations_of_deployed_fixed_of_checks
+    {groupsA : List (String × List String)} {idA : String → Except String Nat}
+    {certA : CompiledCertOf s "MultiStark::ix_aggr" idA}
+    {exA : Aiur.Execution.Export Fp}
+    (hbA : buildExportedOf s "MultiStark::ix_aggr" groupsA = .ok ⟨idA, certA⟩)
+    (hexA : s.exportExecution ["MultiStark::ix_aggr"] = .ok exA)
+    (hkA : formalKeyOfCertOf certA exA idxA = .ok kA)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (hrootA : rootChecksOfB certA [8, 8]
+      (callableIndexFast (certBytecodeOf certA exA)) idxA = true)
+    (hvA : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default)
+        (Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
+          (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables)) NA vA)
+    (hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV)
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
+        (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables) false true = true)
+    (l : Log ByteAns) :
+    ∃ (read : StepMap s kb tbl idxA) (traceOf : ByteNode → Option (List (Call F))),
+      (∀ m, (read m).isSome = true → VerifiedNode idxA l m hvA hvV) ∧
+      (∀ m, VerifiedNode idxA l m hvA hvV →
+        ∃ cs, traceOf m = some cs ∧
+          ((∃ step, read m = some step ∧ step.cs = cs) ∨
+            retainedOkB (Refine.Aggr.FixedVerifiedNode.frequent cs) certA = false ∨
+            ¬ SampleBound 64 cs)) ∧
+      (∀ {d : Nat} {n : ByteNode} {od : Digest32Words},
+        TreeClosed (kb := kb) read vkA blob d n od →
+        ∃ sum : TreeSummary s,
+          (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
+  obtain ⟨_, linkA, _, hcertEq⟩ :=
+    aggregationC_digestLink_of_checks hbA hexA hkA hsA hrootA
+  have hobs := observations_of_deployed_fixed hvA hvV P hchkA hsA linkA l
+  have hretEq : ∀ cs,
+      retainedOkB (Refine.Aggr.FixedVerifiedNode.frequent cs) linkA.cert =
+        retainedOkB (Refine.Aggr.FixedVerifiedNode.frequent cs) certA := by
+    intro cs
+    have hc : (⟨linkA.id, linkA.cert⟩ : Σ i, CompiledCertOf s "MultiStark::ix_aggr" i) =
+        ⟨idA, certA⟩ := hcertEq
+    cases linkA with
+    | mk idL certL _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+      dsimp only at hc ⊢
+      cases hc
+      rfl
+  obtain ⟨read, traceOf, h1, h2, h3⟩ := hobs
+  refine ⟨read, traceOf, h1, fun m hm => ?_, h3⟩
+  obtain ⟨cs, htr, hcase⟩ := h2 m hm
+  refine ⟨cs, htr, ?_⟩
+  rcases hcase with hstep | hret | hsamp
+  · exact .inl hstep
+  · exact .inr (.inl (by rwa [← hretEq cs]))
+  · exact .inr (.inr hsamp)
+
+/-- **Deployed fixed observations selector with constructed `aggregation-c` `DigestLink`
+(`buildFromExport`, matching `Modules.Prepared.exportExecutionFromInlined`)**. -/
+theorem observations_of_deployed_fixed_fromExport_of_checks
+    {groupsA : List (String × List String)} {exA : Aiur.Execution.Export Fp}
+    {idA : String → Except String Nat}
+    {certA : CompiledCertOf s "MultiStark::ix_aggr" idA}
+    (hbA : buildFromExport s "MultiStark::ix_aggr" groupsA exA = .ok ⟨idA, certA⟩)
+    (hkA : formalKeyOfCertOf certA exA idxA = .ok kA)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (hrootA : rootChecksOfB certA [8, 8]
+      (callableIndexFast (certBytecodeOf certA exA)) idxA = true)
+    (hvA : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default)
+        (Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
+          (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables)) NA vA)
+    (hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV)
+    (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
+        (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables) false true = true)
+    (l : Log ByteAns) :
+    ∃ (read : StepMap s kb tbl idxA) (traceOf : ByteNode → Option (List (Call F))),
+      (∀ m, (read m).isSome = true → VerifiedNode idxA l m hvA hvV) ∧
+      (∀ m, VerifiedNode idxA l m hvA hvV →
+        ∃ cs, traceOf m = some cs ∧
+          ((∃ step, read m = some step ∧ step.cs = cs) ∨
+            retainedOkB (Refine.Aggr.FixedVerifiedNode.frequent cs) certA = false ∨
+            ¬ SampleBound 64 cs)) ∧
+      (∀ {d : Nat} {n : ByteNode} {od : Digest32Words},
+        TreeClosed (kb := kb) read vkA blob d n od →
+        ∃ sum : TreeSummary s,
+          (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
+          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
+  obtain ⟨_, linkA, _, hcertEq⟩ :=
+    aggregationC_digestLink_fromExport_of_checks hbA hkA hsA hrootA
+  have hobs := observations_of_deployed_fixed hvA hvV P hchkA hsA linkA l
+  have hretEq : ∀ cs,
+      retainedOkB (Refine.Aggr.FixedVerifiedNode.frequent cs) linkA.cert =
+        retainedOkB (Refine.Aggr.FixedVerifiedNode.frequent cs) certA := by
+    intro cs
+    have hc : (⟨linkA.id, linkA.cert⟩ : Σ i, CompiledCertOf s "MultiStark::ix_aggr" i) =
+        ⟨idA, certA⟩ := hcertEq
+    cases linkA with
+    | mk idL certL _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+      dsimp only at hc ⊢
+      cases hc
+      rfl
+  obtain ⟨read, traceOf, h1, h2, h3⟩ := hobs
+  refine ⟨read, traceOf, h1, fun m hm => ?_, h3⟩
+  obtain ⟨cs, htr, hcase⟩ := h2 m hm
+  refine ⟨cs, htr, ?_⟩
+  rcases hcase with hstep | hret | hsamp
+  · exact .inl hstep
+  · exact .inr (.inl (by rwa [← hretEq cs]))
+  · exact .inr (.inr hsamp)
+
 /-! ## Connecting reached IxVM leaves to compiled `VSet.{u}` conclusions -/
 
 /-- Upgrade any reached IxVM leaf `(leafOd, leafNode)` from `TreeSummary.leaves`
@@ -383,6 +543,22 @@ end Deployed
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms observations_of_deployed_fixed
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.aggregationC_digestLink_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregationC_digestLink_of_checks
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.aggregationC_digestLink_fromExport_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggregationC_digestLink_fromExport_of_checks
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms observations_of_deployed_fixed_of_checks
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed_fromExport_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms observations_of_deployed_fixed_fromExport_of_checks
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

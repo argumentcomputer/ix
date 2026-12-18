@@ -42,6 +42,10 @@
 #   --jobs N                 Parallel jobs for Data*.lean / C compilation (default: 12)
 #   --interpreted-check-all  Run CheckAll.lean with `lean --run` instead of native link
 #   --skip-check-all         Skip step 6 (CheckAll)
+#   --install-lake           Install generated sources under `IxTranslateClosure.*`
+#                            in `IxCCAiur/.lake/translate-closure/` and build via
+#                            `lake -d IxCCAiur build IxTranslateClosure` so downstream
+#                            modules can `import IxTranslateClosure.RootUse`
 #   -h, --help               Show this help message
 
 set -euo pipefail
@@ -62,6 +66,7 @@ PARTS=12
 JOBS=12
 INTERPRETED_CHECK_ALL=0
 SKIP_CHECK_ALL=0
+INSTALL_LAKE=0
 
 usage() {
   sed -n '/^# Usage:/,/^$/p' "$0" | sed 's/^# \{0,1\}//'
@@ -91,6 +96,8 @@ while [ $# -gt 0 ]; do
       INTERPRETED_CHECK_ALL=1; shift ;;
     --skip-check-all)
       SKIP_CHECK_ALL=1; shift ;;
+    --install-lake)
+      INSTALL_LAKE=1; shift ;;
     -h|--help)
       usage; exit 0 ;;
     *)
@@ -334,6 +341,9 @@ if [ "${MODE}" = "frontend" ]; then
   sed -e "s/@ROOT@/${ROOT}/g" \
     "${REPO_ROOT}/Scripts/FrontendTranslate/RootUseFrontend.lean.in" \
     > "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
+elif [ -f "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/ClosureRootUse.lean.in" ]; then
+  cp "${REPO_ROOT}/IxCCAiur/IxCCAiur/Translate/ClosureRootUse.lean.in" \
+    "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
 else
   cp "${BOX_DIR}/RootUse.lean.in" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean"
 fi
@@ -600,17 +610,45 @@ else
   E2E_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_soundness_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   BITS123_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_two_run_bits_123_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   BITS124_GUARD="$(grep -c "#print axioms IxccAll.compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  GATE_S_GUARD="$(grep -c "#print axioms IxccAll.shipped_link_gate_single_run_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
+  GATE_T_GUARD="$(grep -c "#print axioms IxccAll.shipped_link_gate_two_run_instantiated" "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" || true)"
   if [ "${RC_ALL}" = 0 ] && [ "${RC_USE}" = 0 ] && [ "${RC_CHECK}" = 0 ] \
      && [ "${KERN_REJ}" = 0 ] && [ "${GUARD_MISM}" = 0 ] \
      && [ "${ROOT_GUARD}" -ge 1 ] && [ "${CD3_GUARD}" -ge 1 ] \
      && [ "${H10_GUARD}" -ge 1 ] && [ "${H10_VSET_GUARD}" -ge 1 ] \
      && [ "${E2E_GUARD}" -ge 1 ] && [ "${BITS123_GUARD}" -ge 1 ] && [ "${BITS124_GUARD}" -ge 1 ] \
+     && [ "${GATE_S_GUARD}" -ge 1 ] && [ "${GATE_T_GUARD}" -ge 1 ] \
      && [ "${AGREES_OK}" -ge 1 ] && [ "${ARITY_OK}" -ge 1 ] \
      && [ "${CTORS_OK}" -ge 1 ] && [ "${BIND_OK}" -ge 1 ]; then
     PASS=1
   fi
-  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
+  SUMMARY="rc_all=${RC_ALL} rc_use=${RC_USE} rc_check=${RC_CHECK} kernel_rejections=${KERN_REJ} guard_mismatches=${GUARD_MISM} root_guard=${ROOT_GUARD} cd3_guard=${CD3_GUARD} h10_guard=${H10_GUARD} h10_vset_guard=${H10_VSET_GUARD} e2e_guard=${E2E_GUARD} bits123_guard=${BITS123_GUARD} bits124_guard=${BITS124_GUARD} gate_s_guard=${GATE_S_GUARD} gate_t_guard=${GATE_T_GUARD} agrees=${AGREES_OK} arity9=${ARITY_OK} ctors=${CTORS_OK} bind=${BIND_OK} pass=${PASS} export_secs=$((T1 - T0)) dump_secs=$((T2 - T1)) data_secs=$((T4 - T3)) all_secs=$((T5 - T4)) use_secs=$((T6 - T5)) check_secs=$((T7 - T6)) total_secs=$((T7 - T0))"
 fi
 echo "${SUMMARY}" | tee "${WORKDIR}/logs/summary.env"
+
+if [ "${PASS}" = 1 ] && [ "${INSTALL_LAKE}" = 1 ] && [ "${MODE}" != "frontend" ]; then
+  LAKE_STAGE="${REPO_ROOT}/IxCCAiur/.lake/translate-closure/IxTranslateClosure"
+  echo "[lake] Installing generated closure sources into ${LAKE_STAGE}..."
+  rm -rf "${REPO_ROOT}/IxCCAiur/.lake/translate-closure"
+  mkdir -p "${LAKE_STAGE}/Data"
+  for i in $(seq 1 "${PARTS}"); do
+    sed -e 's/IxCCTranslate\.Closure\.Data\([0-9][0-9]*\)/IxTranslateClosure.Data.P\1/g' \
+        -e 's/IxCCTranslate\.Closure\./IxTranslateClosure./g' \
+      "${WORKDIR}/src/IxCCTranslate/Closure/Data${i}.lean" > "${LAKE_STAGE}/Data/P${i}.lean"
+  done
+  sed -e 's/IxCCTranslate\.Closure\.Data\([0-9][0-9]*\)/IxTranslateClosure.Data.P\1/g' \
+      -e 's/IxCCTranslate\.Closure\./IxTranslateClosure./g' \
+    "${WORKDIR}/src/IxCCTranslate/Closure/Data.lean" > "${LAKE_STAGE}/Data.lean"
+  sed -e 's/IxCCTranslate\.Closure\./IxTranslateClosure./g' \
+    "${WORKDIR}/src/IxCCTranslate/Closure/Hand.lean" > "${LAKE_STAGE}/Hand.lean"
+  sed -e 's/IxCCTranslate\.Closure\./IxTranslateClosure./g' \
+    "${WORKDIR}/src/IxCCAiur/Translate/All.lean" > "${LAKE_STAGE}/All.lean"
+  sed -e 's/^import IxCCAiur\.Translate\.All$/import IxTranslateClosure.All/' \
+    "${WORKDIR}/src/IxCCAiur/Translate/RootUse.lean" > "${LAKE_STAGE}/RootUse.lean"
+  sed -e 's/IxCCTranslate\.Closure\./IxTranslateClosure./g' \
+    "${WORKDIR}/src/IxCCAiur/Translate/CheckAll.lean" > "${LAKE_STAGE}/CheckAll.lean"
+  echo "[lake] Building Lake target IxTranslateClosure (jobs=${JOBS})..."
+  LAKE_JOBS="${JOBS}" lake -d "${REPO_ROOT}/IxCCAiur" build IxTranslateClosure
+fi
 
 test "${PASS}" = 1

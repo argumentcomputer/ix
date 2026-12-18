@@ -74,4 +74,50 @@ def checkCompiledIxVMKeyPinPerChip {source : Generic.Source Fp} {entry : String}
    | none => false) &&
   ConsumerKeyCheck.consumerKeyCheck ConsumerKeyCheck.ixvmClaimLength vkBytes sourceBytes
 
+/-! ## Verify-time key-only checks (`W7` / `R19` G3) -/
+
+/-- **Verify-time key-only check** runnable on any pinned batch verifying key `vkBytes` alone
+(without needing `.ixa` package or fixed-source bytes, closing the `O-4` gap on `--ixvm-vk` /
+`--aggr-vk` paths): checks every key-only hypothesis of `ConsumerKeyCheck.consumerKeyCheck` and
+`Pinned.fieldHypothesesOk` — `decodeKey`, `toPinnedSystem`, `wireOk`, `check`,
+`KeyChecks.pinnedSysOk` (admissibility, numeric bounds, plain constraints, binary preset),
+`KeyChecks.pinnedGateOk`, fixed-commitment presence/absence (`sys.preprocessedIndices.all isNone`
+for no-fixed keys; single-root `preprocessedCommit` for fixed-trace keys), `Pinned.keyOk`,
+`Pinned.keyedBaseOk`, `Pinned.keyedPlainOk`, `KeyBounds.tensorKeyOk` (cubic extension),
+`KeyBounds.claimLenOk` at `claimLength`, and the 124/123-bit production FRI parameters
+(`logBlowup = 2`, `numQueries ≥ 128`, `queryPowBits = 20`). -/
+def verifyTimeKeyOnlyCheck (claimLength : Nat) (vkBytes : ByteArray) : Bool :=
+  match CertiFri.P3.Wire.decodeKey vkBytes with
+  | none => false
+  | some key =>
+    match key.toPinnedSystem with
+    | none => false
+    | some sys =>
+      let prof := Pinned.aiurProfile key
+      key.wireOk &&
+      key.check &&
+      CertiFri.Stark.KeyChecks.pinnedSysOk prof .binary sys false true &&
+      CertiFri.Stark.KeyChecks.pinnedGateOk prof sys &&
+      (if Pinned.noFixedOk key then
+        sys.preprocessedIndices.all Option.isNone
+      else
+        match key.preprocessedCommit with
+        | some cap => cap.size == 1
+        | none => false) &&
+      Pinned.keyOk key &&
+      Pinned.keyedBaseOk key &&
+      Pinned.keyedPlainOk key &&
+      KeyBounds.tensorKeyOk sys 3 &&
+      KeyBounds.claimLenOk key claimLength &&
+      (key.params.logBlowup == 2) &&
+      decide (128 ≤ key.params.numQueries) &&
+      (key.params.queryPowBits == 20)
+
+/-- **Full verify-time batch key check** combining `verifyTimeKeyOnlyCheck` with
+`ConsumerKeyCheck.consumerKeyCheck` (recomputing and checking the fixed-trace root against
+`sourceBytes`). -/
+def verifyTimeKeyWithFixedCheck (claimLength : Nat) (vkBytes sourceBytes : ByteArray) : Bool :=
+  verifyTimeKeyOnlyCheck claimLength vkBytes &&
+    ConsumerKeyCheck.consumerKeyCheck claimLength vkBytes sourceBytes
+
 end Ix.Cert.ProgramBridge
