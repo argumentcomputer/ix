@@ -381,14 +381,14 @@ theorem mem_classSeeds {ctx : (NestCtx md)} {holes : List (Expr md)} {Ms : List 
 
 section Run
 
-variable {mode : CheckMode} {F : Nat} {env₁ envC : (Env md)} {p : (BlockShape md)} {nestedBit : Bool}
+variable {ops : CheckerOps md (CheckM md)} {env₁ envC : (Env md)} {p : (BlockShape md)} {nestedBit : Bool}
   {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 
 /-- The run's walk context: the first former opened, the environment's
 lookups. -/
 theorem genRun_ctx
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out) :
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out) :
     ∃ cvTa0 rest, cvTas.head? = some cvTa0 ∧
       openPisAtFvars p.nP cvTa0.type 0 = some (R.ctx.params, rest) ∧
       R.ctx = p.nestCtx R.ctx.params env₁.find? ∧ nestHoles R.ctx = some R.holes := by
@@ -400,7 +400,7 @@ theorem genRun_ctx
 
 /-- **The canonical parameters**: `fvar i`, typed over the earlier ones. -/
 theorem genRun_params
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     (hT : ∀ cv ∈ cvTas, ScB 0 cv.type) :
     R.ctx.params.length = p.nP ∧
       ∀ (i : Nat) (x : (Expr md)), R.ctx.params[i]? = some x → ∃ ty, x = .fvar i ty ∧ ScB i ty := by
@@ -409,7 +409,7 @@ theorem genRun_params
   exact ⟨hl, fun i x hx => by simpa using hfvs i x hx⟩
 
 theorem genRun_params_scb
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     (hT : ∀ cv ∈ cvTas, ScB 0 cv.type) : ∀ x ∈ R.ctx.params, ScB p.nP x := by
   obtain ⟨hl, hP⟩ := genRun_params R hT
   intro x hx
@@ -422,8 +422,9 @@ theorem genRun_params_scb
 each parameter moved to them, kept below them by the guard, then
 annotated (`classKeyOf`). -/
 theorem genRun_keys_scoped
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
-    (hT : ∀ cv ∈ cvTas, ScB 0 cv.type) :
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+    (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
+    (haW : ∀ d e e', ops.annotate env₁ d e = .ok e' → WScoped d e → WScoped d e') :
     ∀ key ∈ R.keys, ∀ x ∈ key.ds, WScoped p.nP x := by
   have hpar := genRun_params_scb R hT
   obtain ⟨hlP, -⟩ := genRun_params R hT
@@ -451,22 +452,23 @@ theorem genRun_keys_scoped
     obtain ⟨y0, -, rfl⟩ := hmem
     exact replaceFVars_WScoped_of_below (fun i r hr => (hpar r (List.mem_of_getElem? hr)).1)
       (fun i hi => by simp [hlP, hi]) y0 (Expr.fvarB_le hyg.2)
-  exact annotateCore_WScoped _ _ hax hyw
+  exact haW _ _ _ hax hyw
 
 /-- **Every class checked as a major**, scoped: its parameters scoped over
 the canonical parameters (an outside class's below them), its
 constructors closed, a member's index a member. -/
 theorem genRun_Ms₀
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     (henvC : EnvWF envC) (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
-    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type) :
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
+    (haW : ∀ d e e', ops.annotate env₁ d e = .ok e' → WScoped d e → WScoped d e') :
     ∀ M ∈ R.Ms₀, (∀ x ∈ M.ds, ScB p.nP x) ∧ (M.member = none → ∀ x ∈ M.ds, x.fvarB ≤ p.nP) ∧
       (∀ cA ∈ M.ctors, ScB 0 (targetCtorAt M cA.1)) ∧
       (∀ t, M.member = some t → t < p.memberNames.length) ∧
       (M.member = none → ∃ cv caps, envC.find? M.ind = some (.indInfo cv caps)) := by
   have hpar := genRun_params_scb R hT
   obtain ⟨hlen, hall⟩ := R.majors
-  have hkeys := genRun_keys_scoped R hT
+  have hkeys := genRun_keys_scoped R hT haW
   intro M hM
   obtain ⟨i, hi, hMi⟩ := List.getElem_of_mem hM
   have hik : i < R.keys.length := by omega
@@ -514,7 +516,7 @@ theorem genRun_Ms₀
 /-- **Every class with its table entries**: the class checked as a major,
 its entries among the table's. -/
 theorem genRun_Ms
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out) :
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out) :
     R.Ms.length = R.Ms₀.length ∧ ∀ (c : Nat) (M : (TargetMajor md)), R.Ms[c]? = some M →
       ∃ M₀, R.Ms₀[c]? = some M₀ ∧ M = { M₀ with nfs := M.nfs } ∧
         ∀ e ∈ M.nfs, e ∈ R.st.ctorNfs.toList := by
@@ -529,14 +531,18 @@ theorem genRun_Ms
 /-- **The positivity check's table after the seeds is scoped** over the
 parameters: every entry the generated stage reads a datum off
 (`ClassCtor.tyN`). -/
-theorem genRun_tbl_scoped
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+theorem genRun_tbl_scoped_of
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     (henv₁ : EnvWF env₁) (henvC : EnvWF envC) (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
-    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type) (hpos : NfStScoped p.nP pos) :
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type) (hpos : NfStScoped p.nP pos)
+    (hwW : ∀ d e w, ops.whnf env₁ d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env₁ d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true)
+    (haW : ∀ d e e', ops.annotate env₁ d e = .ok e' → WScoped d e → WScoped d e') :
     ∀ e ∈ R.st.ctorNfs.toList, ScB p.nP e.ty := by
   obtain ⟨cvTa0, rest, h0, hop, hctx, hh⟩ := genRun_ctx R
   obtain ⟨hlP, -⟩ := genRun_params R hT
-  have hMs₀ := genRun_Ms₀ R henvC hT hct
+  have hMs₀ := genRun_Ms₀ R henvC hT hct haW
   have hcb : NestCtxOk R.ctx ∧ NestCtxB R.ctx := by
     rw [hctx]; exact nestCtx_ok_of_envWF henv₁ p R.ctx.params
   have hnP : R.ctx.nP = p.nP := by rw [hctx]; rfl
@@ -558,18 +564,28 @@ theorem genRun_tbl_scoped
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ha
     obtain ⟨ty, hxe, -⟩ := (genRun_params R hT).2 i _ (List.getElem?_eq_getElem hi)
     exact ⟨i, ty, hxe⟩
-  have hst := nestSeeds_nfScoped hcb.1 hcb.2 hparN (fun d e w hw he => whnf_WScoped henv₁ F hw he)
-    (fun d e w hw he => whnf_looseBVars henv₁ F hw he) _ pos R.st R.hst hseeds
+  have hst := nestSeeds_nfScoped hcb.1 hcb.2 hparN hwW hwB _ pos R.st R.hst hseeds
     (by rw [hnP]; exact hpos)
   rw [hnP] at hst
   exact hst
 
+/-- `genRun_tbl_scoped_of` at the fuelled checker, whose `whnf` and `annotate` keep scoping. -/
+theorem genRun_tbl_scoped {mode : CheckMode} {F : Nat}
+    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block
+      ctorsAs out)
+    (henv₁ : EnvWF env₁) (henvC : EnvWF envC) (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type) (hpos : NfStScoped p.nP pos) :
+    ∀ e ∈ R.st.ctorNfs.toList, ScB p.nP e.ty :=
+  genRun_tbl_scoped_of R henv₁ henvC hT hct hpos (fun _ _ _ hw he => whnf_WScoped henv₁ F hw he)
+    (fun _ _ _ hw he => whnf_looseBVars henv₁ F hw he)
+    (fun _ _ _ ha hw => annotateCore_WScoped _ _ ha hw)
+
 /-- A generated constructor of class `c`, as its run. -/
 theorem genRun_ctor
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     {c : Nat} {x : (ClassCtor md)} (hx : x ∈ R.ctors.getD c []) :
     ∃ M cA, R.Ms[c]? = some M ∧ cA ∈ M.ctors ∧
-      Nonempty (ClassCtorRun (fueledOps mode F) (mkFEnv envC).env p (cvTas.map (·.type)) R.rd R.Ms c cA x) := by
+      Nonempty (ClassCtorRun ops (mkFEnv envC).env p (cvTas.map (·.type)) R.rd R.Ms c cA x) := by
   obtain ⟨hlen, hall⟩ := classesCtors_run R.hctors
   by_cases hc : c < R.Ms.length
   · obtain ⟨xs, hxs, hrun⟩ := hall c _ (List.getElem?_eq_getElem hc)
@@ -588,9 +604,10 @@ theorem genRun_ctor
 /-- A class of the run (checked, with its table entries), at its index:
 the scoping facts of the major it was checked as. -/
 theorem genRun_cls
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     (henvC : EnvWF envC) (hT : ∀ cv ∈ cvTas, ScB 0 cv.type)
-    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type) {c : Nat} {M : (TargetMajor md)}
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
+    (haW : ∀ d e e', ops.annotate env₁ d e = .ok e' → WScoped d e → WScoped d e') {c : Nat} {M : (TargetMajor md)}
     (hM : R.Ms[c]? = some M) :
     (∀ x ∈ M.ds, ScB p.nP x) ∧ (∀ cA ∈ M.ctors, ScB 0 (targetCtorAt M cA.1)) ∧
       (∀ t, M.member = some t → t < p.memberNames.length) ∧
@@ -598,7 +615,7 @@ theorem genRun_cls
       ∀ e ∈ M.nfs, e ∈ R.st.ctorNfs.toList := by
   obtain ⟨-, hall⟩ := genRun_Ms R
   obtain ⟨M₀, hM₀, hMe, hsub⟩ := hall c M hM
-  obtain ⟨hds, -, hctA, hmem, hout⟩ := genRun_Ms₀ R henvC hT hct M₀ (List.mem_of_getElem? hM₀)
+  obtain ⟨hds, -, hctA, hmem, hout⟩ := genRun_Ms₀ R henvC hT hct haW M₀ (List.mem_of_getElem? hM₀)
   rw [hMe]
   exact ⟨hds, hctA, hmem, hout, by rw [← hMe]; exact hsub⟩
 
@@ -613,16 +630,20 @@ of the family premise, from the run and:
 * `hTlen`: a former per member (the formers' pass);
 * `hpos`: the positivity stage's final state scoped
   (`checkBlockPositivity_nfScoped`). -/
-theorem genScoped_of_run
-    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
+theorem genScoped_of_run_of
+    (R : GenRecRun ops (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block ctorsAs out)
     (henv₁ : EnvWF env₁) (henvC : EnvWF envC)
     (hT : ∀ cv ∈ cvTas, ScB 0 cv.type) (hTlen : p.memberNames.length ≤ cvTas.length)
     (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
-    (hpos : NfStScoped p.nP pos) :
+    (hpos : NfStScoped p.nP pos)
+    (hwW : ∀ d e w, ops.whnf env₁ d e = .ok w → WScoped d e → WScoped d w)
+    (hwB : ∀ d e w, ops.whnf env₁ d e = .ok w → e.looseBVarsBounded 0 = true →
+      w.looseBVarsBounded 0 = true)
+    (haW : ∀ d e e', ops.annotate env₁ d e = .ok e' → WScoped d e → WScoped d e') :
     ClassGenScoped R.g := by
   obtain ⟨hlP, hP⟩ := genRun_params R hT
-  have htbl := genRun_tbl_scoped R henv₁ henvC hT hct hpos
-  have hcls := fun {c} {M} (hM : R.Ms[c]? = some M) => genRun_cls R henvC hT hct hM
+  have htbl := genRun_tbl_scoped_of R henv₁ henvC hT hct hpos hwW hwB haW
+  have hcls := fun {c} {M} (hM : R.Ms[c]? = some M) => genRun_cls R henvC hT hct haW hM
   refine ⟨hlP, hP, ?ds, ?former, ?tyN, ?tyD, ?order, ?pre⟩
   case ds =>
     intro c e he
@@ -691,6 +712,19 @@ theorem genScoped_of_run
     exact hq (f, t) hf
   case pre =>
     exact R.hpre
+
+/-- `genScoped_of_run_of` at the fuelled checker, whose `whnf` and `annotate` keep scoping. -/
+theorem genScoped_of_run {mode : CheckMode} {F : Nat}
+    (R : GenRecRun (fueledOps mode F) (mkFEnv env₁) env₁ (mkFEnv envC) p nestedBit pos cvTas block
+      ctorsAs out)
+    (henv₁ : EnvWF env₁) (henvC : EnvWF envC)
+    (hT : ∀ cv ∈ cvTas, ScB 0 cv.type) (hTlen : p.memberNames.length ≤ cvTas.length)
+    (hct : ∀ ctorsA ∈ ctorsAs, ∀ c ∈ ctorsA, ScB 0 c.1.type)
+    (hpos : NfStScoped p.nP pos) :
+    ClassGenScoped R.g :=
+  genScoped_of_run_of R henv₁ henvC hT hTlen hct hpos
+    (fun _ _ _ hw he => whnf_WScoped henv₁ F hw he) (fun _ _ _ hw he => whnf_looseBVars henv₁ F hw he)
+    (fun _ _ _ ha hw => annotateCore_WScoped _ _ ha hw)
 
 end Run
 

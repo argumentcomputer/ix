@@ -18,6 +18,7 @@ import IxCK.Kernel.Verify.CheckerF
 import IxCK.Kernel.Verify.Extend.Inversions
 import IxCK.Kernel.Verify.Level
 import IxCK.Kernel.Verify.InferProjSlots
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -358,6 +359,23 @@ theorem genRecTy_shape {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
   refine ⟨by rw [T.hrP, hpl]; rfl, ?_⟩
   obtain ⟨Y, B, hY⟩ := classGenRecTy_prefix_plain hg T.hgty
   exact ⟨Y, B, by rw [htype, hY]; rfl⟩
+
+/-- **A `classConstOk` run's facts at judged operations** (`ConstChecked`): the
+guards and the inference are the run's; the stored type's empty-slot freshness is
+its derivation's (`infer_projSlots`: a closed subject that infers names only
+occupied projection slots). -/
+theorem classConstOk_checked_ops {O : RulesOps md} {env : (Env md)} {cv0 cv : (ConstantVal md)}
+    (h : Ix.Kernel.classConstOk O.ops (mkFEnv env) cv0 = .ok cv) :
+    Ix.Kernel.ConstChecked O.ops env cv0 cv := by
+  obtain ⟨hfr, hres, hps, hnd, hlb, hfv, hlp, hcr, stype, u, hinf, hsort, rfl⟩ :=
+    Ix.Kernel.classConstOk_inv h
+  exact {
+    name := rfl, lps := rfl, fresh := hfr, unreserved := hres, notProjShape := hps,
+    nodup := hnd, bounded := hlb, noFvar := hfv, lpsDef := hlp, resolves := hcr,
+    sorted := ⟨stype, u, hinf, hsort⟩,
+    noProj := fun _ _ hslot => Ix.Kernel.Expr.ProjSlotsOk.noProjAt hslot _
+      (infer_projSlots (O.judged.infer _ _ _ _ hinf) rfl
+        (Ix.Kernel.Expr.FvarTysOk.of_not_hasFvar _ hfv)) }
 
 set_option maxHeartbeats 800000 in
 /-- **One recursor's generated type, as stage (b)'s major-free record**:
