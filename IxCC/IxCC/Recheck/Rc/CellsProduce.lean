@@ -132,26 +132,40 @@ def produceCellsLowered (cfg : Config) (front : ProducedFir)
   (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal fir).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let enriched := Own.Plain.enrichFirContracts front.src boxed
-  let bodies := Own.Plain.Live.liveMap enriched true
-  let ownP := Own.Plain.Certificate.proposalNatCells fir bodies .leaf .leaf
-  RcReplay.checkProposalFits ownP
-  let admittedOwn ← (Own.Plain.Certificate.admitNatCells fir ownP).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  (Own.Plain.writtenHonouredE
-    (Own.Plain.enrichWrittenContractsFrom front.src front.anf fir)
-    admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
-      { stage := .cert, code := "assert.contract.written", message }
-  let some candidate := Cfg.Rc.generate fir admittedOwn.bodies |
-    throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  unless Cfg.Rc.checkScopedProgramN true fir admittedOwn.bodies candidate
-      admittedOwn.borrows admittedOwn.uniqs do
-    throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+  let writtenFir := Own.Plain.enrichWrittenContractsFrom front.src front.anf fir
   let slow ← NatLib.slowChecked fir natLibEntries nUser diags
-  let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } fir admittedOwn.bodies
-      candidate admittedOwn.borrows admittedOwn.uniqs ll (natCells := true)
-      (slow := slow)).mapError fun message =>
-    { stage := .rt, code := "rc.lower", message }
-  pure { ownP, admittedOwn, cfg := candidate, slow, lowered }
+  let tryCellsOwn (bodies : Src.NatMap Own.Plain.Code) (borrows : Own.Plain.BorrowSigs)
+      (uniqs : Own.Plain.UniqSigs) : Except Err ProducedCellsLowered := do
+    let ownP := Own.Plain.Certificate.proposalNatCells fir bodies borrows uniqs
+    RcReplay.checkProposalFits ownP
+    let admittedOwn ← (Own.Plain.Certificate.admitNatCells fir ownP).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    (Own.Plain.writtenHonouredE writtenFir admittedOwn.borrows admittedOwn.uniqs).mapError
+      fun message => { stage := .cert, code := "assert.contract.written", message }
+    let some candidate := Cfg.Rc.generate fir admittedOwn.bodies |
+      throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
+    unless Cfg.Rc.checkScopedProgramN true fir admittedOwn.bodies candidate
+        admittedOwn.borrows admittedOwn.uniqs do
+      throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+    let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } fir admittedOwn.bodies
+        candidate admittedOwn.borrows admittedOwn.uniqs ll (natCells := true)
+        (slow := slow)).mapError fun message =>
+      { stage := .rt, code := "rc.lower", message }
+    pure { ownP, admittedOwn, cfg := candidate, slow, lowered }
+  let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapCellsFull enriched
+  match tryCellsOwn fbipBodies fbipBorrows fbipUniqs with
+  | .ok pl => pure pl
+  | .error _ =>
+    let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArrCells enriched
+    match tryCellsOwn arrBodies arrBorrows arrUniqs with
+    | .ok pl => pure pl
+    | .error _ =>
+      let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArrCells enriched
+      match tryCellsOwn bBodies bBorrows .leaf with
+      | .ok pl => pure pl
+      | .error _ =>
+        let bodies := Own.Plain.Live.liveMap enriched true
+        tryCellsOwn bodies .leaf .leaf
 
 /-! ## Finish producers from `ProducedFir` -/
 

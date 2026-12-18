@@ -2,6 +2,7 @@ import IxCC.Cfg.Rc.PtrEq
 import IxCC.Cfg.Rc.ArrayInline
 import IxCC.Cfg.Rc.Auto
 import IxCC.Own.Plain.Live
+import IxCC.Own.Plain.Certificate
 
 /-! # Certified `ptrEq` Reflexivity Discovery & LIR Entry-Guard Tests (`IxCCTests.Cfg.Rc.PtrEqTests`)
 
@@ -680,5 +681,125 @@ def tests : IO Unit := do
   let unguardedArrL := ArrayNative.verifiedArrLayout unguardedArrProg
   expect "v2 negative safety: unguarded `.arr .get` without dominating `natBlt` rejected"
     (PtrEq.discoverPtrEqCandsCtorBounded unguardedArrProg unguardedArrL.cert).isEmpty
+
+  -- 8. Counted-cells (`natCells := true`) borrows, `@unique`, FBIP `reset`/`reuse`,
+  --    `canBorrowProj` `.case`-arm cache probe, and inline immortal skip (`slt 0 → joinLbl`).
+  let (cellsBodies, cellsBorrows, cellsUniqs) := Own.Plain.Live.liveMapCellsFull treeProg
+  let cellsProp := Own.Plain.Certificate.proposalNatCells treeProg cellsBodies cellsBorrows cellsUniqs
+  let cellsAdmitted ← match Own.Plain.Certificate.admitNatCells treeProg cellsProp with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"FAIL PtrEqTests: admitNatCells(treeProg): {e}")
+  expect "nat-cells liveMapCellsFull: treeEq & treeEqFO inferred fully borrowed"
+    (cellsAdmitted.borrows.getD 1 [] == [true, true] &&
+     cellsAdmitted.borrows.getD 2 [] == [true, true, true])
+  let some cellsCfg := generate treeProg cellsAdmitted.bodies
+    | throw (IO.userError "FAIL PtrEqTests: generate(treeProg, natCells) failed")
+  expect "nat-cells liveMapCellsFull: checkScopedProgramN true accepts borrowed treeProg"
+    (checkScopedProgramN true treeProg cellsAdmitted.bodies cellsCfg
+      cellsAdmitted.borrows cellsAdmitted.uniqs)
+  let cellsLowered ← match ArrayInline.lowerNative { names := ["main"] } treeProg
+      cellsAdmitted.bodies cellsCfg cellsAdmitted.borrows cellsAdmitted.uniqs {} true {} with
+    | .ok l => pure l
+    | .error e => throw (IO.userError s!"FAIL PtrEqTests: lowerNative(treeProg, natCells): {e}")
+  let some cellsFn1 := cellsLowered.program.funcs[1]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 1 (nat-cells borrowed)")
+  let some cellsFn2 := cellsLowered.program.funcs[2]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 2 (nat-cells borrowed)")
+  expect "nat-cells borrowed: treeEq block 1 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isPtrEqBranch cellsFn1 0 1 && isZeroDecFastRet cellsFn1 1)
+  expect "nat-cells borrowed: treeEqFO block 1 is cold 0-stmt `ret [ctor0Word 1]`"
+    (isPtrEqBranch cellsFn2 1 2 && isZeroDecFastRet cellsFn2 1)
+
+  -- `liveMapCellsFull` on `exprProg` (with `Nat` prims `natBeq`/`natSub`) passes `admitNatCells`
+  -- and marks `exprEq` / `exprEqFO` borrowed.
+  let (eCellsB, eCellsBrw, eCellsU) := Own.Plain.Live.liveMapCellsFull exprProg
+  let eCellsProp := Own.Plain.Certificate.proposalNatCells exprProg eCellsB eCellsBrw eCellsU
+  let eCellsAdm ← match Own.Plain.Certificate.admitNatCells exprProg eCellsProp with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"FAIL PtrEqTests: admitNatCells(exprProg): {e}")
+  expect "nat-cells liveMapCellsFull: exprProg (with Nat prims) borrows exprEq & exprEqFO"
+    (eCellsAdm.borrows.getD 2 [] == [true, true] &&
+     eCellsAdm.borrows.getD 3 [] == [true, true, true])
+
+  -- `canBorrowProj` across `.case` arms (`arrGet` cache probe emits 0 RC on `none` miss arm).
+  let kNone : Key.CtorKey := .src 40
+  let kSome : Key.CtorKey := .src 41
+  let probeCtors : List Lam.CtorInfo :=
+    [{ key := kFalse, tag := 0, arity := 0 },
+     { key := kTrue,  tag := 1, arity := 0 },
+     { key := kNone,  tag := 2, arity := 0 },
+     { key := kSome,  tag := 3, arity := 1 }]
+  let probeFun : Fir.Fun :=
+    let arr := 0; let idx := 1; let v := 2; let x := 3
+    { key := .const 1 [], params := [(arr, .tobj), (idx, .tobj)], vars := 4, joins := 0
+      body :=
+        .bind v (.prim (.arr .get) [.var arr, .var idx]) (
+          .case v [
+            .mk kNone (.ret (.lit (.nat 0))),
+            .mk kSome (.bind x (.proj v kSome 0) (.ret (.var x)))
+          ] none) }
+  let probeMain : Fir.Fun :=
+    let arr := 0; let idx := 1; let r := 2
+    { key := .const 0 [], params := [(arr, .tobj), (idx, .tobj)], vars := 3, joins := 0
+      body := .bind r (.call 1 [.var arr, .var idx]) (.ret (.var r)) }
+  let probeProg : Fir.Program :=
+    { funs := Src.NatMap.ofList [(0, probeMain), (1, probeFun)]
+      size := 2, exports := [0], ctors := probeCtors, known := baseKnown }
+  let (probeBodies, probeBorrows, probeUniqs) := Own.Plain.Live.liveMapCellsFull probeProg
+  let probeProp := Own.Plain.Certificate.proposalNatCells probeProg probeBodies probeBorrows probeUniqs
+  let probeAdm ← match Own.Plain.Certificate.admitNatCells probeProg probeProp with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"FAIL PtrEqTests: admitNatCells(probeProg): {e}")
+  let probeMissZeroRc : Bool :=
+    match probeAdm.bodies.get? 1 with
+    | some (.bind 2 (.prim (.arr .get) _) (.case 2 (.mk k (.ret _) :: _) _)) => k == kNone
+    | _ => false
+  expect "nat-cells canBorrowProj .case: arrGet cache probe emits 0 RC before case and on none arm"
+    (probeAdm.borrows.getD 1 [] == [true, true] && probeMissZeroRc)
+
+  -- FBIP `reset`/`reuse` + `@unique` under `natCells := true`.
+  let swapTreeFun : Fir.Fun :=
+    let t := 0; let l := 1; let r := 2; let res := 3
+    { key := .const 1 [], params := [(t, .tobj)], vars := 4, joins := 0
+      body :=
+        .case t [
+          .mk kLeaf0 (.ret (.var t)),
+          .mk kNode (.bind l (.proj t kNode 0) (.bind r (.proj t kNode 1) (
+            .bind res (.ctor treeNodeInfo [.var r, .var l]) (.ret (.var res)))))
+        ] none }
+  let swapMain : Fir.Fun :=
+    let n := 0; let a := 1; let b := 2; let t := 3; let r := 4
+    { key := .const 0 [], params := [(n, .tobj)], vars := 5, joins := 0
+      body :=
+        .bind a (.ctor leaf0Info []) (
+        .bind b (.ctor wrapInfo [.var a]) (
+        .bind t (.ctor treeNodeInfo [.var a, .var b]) (
+        .bind r (.call 1 [.var t]) (.ret (.var r))))) }
+  let swapProg : Fir.Program :=
+    { funs := Src.NatMap.ofList [(0, swapMain), (1, swapTreeFun)]
+      size := 2, exports := [0], ctors := treeCtors, known := baseKnown }
+  let (swapBodies, swapBorrows, swapUniqs) := Own.Plain.Live.liveMapCellsFull swapProg
+  let swapProp := Own.Plain.Certificate.proposalNatCells swapProg swapBodies swapBorrows swapUniqs
+  let swapAdm ← match Own.Plain.Certificate.admitNatCells swapProg swapProp with
+    | .ok p => pure p
+    | .error e => throw (IO.userError s!"FAIL PtrEqTests: admitNatCells(swapProg): {e}")
+  expect "nat-cells liveMapCellsFull: FBIP reset/reuse + @unique admitted on swapTree"
+    (Own.Plain.Certificate.hasReuseMap swapAdm.bodies &&
+     swapAdm.uniqs.getD 1 ([], false) == ([true], true))
+
+  -- Stage 2: inline RC `.inc` and `.dec` fast paths skip immortal (`rc < 0`) inline via
+  -- `.br .slt .w32 (.v t0) (.imm 0) ⟨joinLbl, []⟩ ⟨cur + 2, []⟩` (not jumping to a cold block).
+  let hasInlineImmortalSkip (fn : Lir.Func) : Bool :=
+    fn.blocks.any fun blk =>
+      match blk.term with
+      | .br .slt .w32 _ (.imm 0) ⟨joinLbl, _⟩ _ =>
+        match fn.blocks[joinLbl]? with
+        | some joinBlk => !joinBlk.cold
+        | none => false
+      | _ => false
+  let some mainFnCells := cellsLowered.program.funcs[0]?
+    | throw (IO.userError "FAIL PtrEqTests: missing func 0 (nat-cells)")
+  expect "ArrayInline.stepSingle: inline RC uses hot `slt .w32 rc 0 → non-cold joinLbl` immortal skip"
+    (hasInlineImmortalSkip mainFnCells)
 
 end IxCCTests.Cfg.Rc.PtrEqTests

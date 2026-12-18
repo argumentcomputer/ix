@@ -272,17 +272,17 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
         cold }
     let b1 : Lir.Block :=
       { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-        term := .br .ult .w32 (.v t0) (.imm maxMinus1) ⟨cur + 2, []⟩ ⟨cur + 3, []⟩
+        term := .br .slt .w32 (.v t0) (.imm 0) ⟨joinLbl, []⟩ ⟨cur + 2, []⟩
         cold }
     let b2 : Lir.Block :=
+      { body := #[]
+        term := .br .eq .w32 (.v t0) (.imm maxMinus1) ⟨cur + 4, []⟩ ⟨cur + 3, []⟩
+        cold }
+    let b3 : Lir.Block :=
       { body := #[Lir.Stmt.assign t1 (.bin .add .w32 (.v t0) (.imm 1)),
           Lir.Stmt.store .w32 (cellAddr x 4) (.v t1)]
         term := .jump ⟨joinLbl, []⟩
         cold }
-    let b3 : Lir.Block :=
-      { body := #[]
-        term := .br .eq .w32 (.v t0) (.imm maxMinus1) ⟨cur + 4, []⟩ ⟨joinLbl, []⟩
-        cold := true }
     let b4 : Lir.Block :=
       { body := #[]
         term := .fail .heap
@@ -298,17 +298,17 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
         cold }
     let b1 : Lir.Block :=
       { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-        term := .br .sle .w32 (.v t0) (.imm 0) ⟨cur + 3, []⟩ ⟨cur + 2, []⟩
+        term := .br .slt .w32 (.v t0) (.imm 0) ⟨joinLbl, []⟩ ⟨cur + 2, []⟩
         cold }
     let b2 : Lir.Block :=
+      { body := #[]
+        term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 4, []⟩ ⟨cur + 3, []⟩
+        cold }
+    let b3 : Lir.Block :=
       { body := #[Lir.Stmt.assign t1 (.bin .sub .w32 (.v t0) (.imm 1)),
           Lir.Stmt.store .w32 (cellAddr x 4) (.v t1)]
         term := .jump ⟨joinLbl, []⟩
         cold }
-    let b3 : Lir.Block :=
-      { body := #[]
-        term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 4, []⟩ ⟨joinLbl, []⟩
-        cold := true }
     let b4 : Lir.Block :=
       { body := #[Lir.Stmt.call [] l.decProc [.v x]]
         term := .jump ⟨joinLbl, []⟩
