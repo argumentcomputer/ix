@@ -77,8 +77,7 @@ theorem checkStoredRec_inv {find? : Key md → Option (ConstantInfo md)} {p : Bl
     · rename_i heq
       cases h
       exact ⟨rfl, .inl ⟨rfl, rfl, heq⟩⟩
-    · exact nomatch h
-    · exact nomatch h
+    all_goals (repeat' split at h) <;> exact nomatch h
   | some j =>
     simp only [hM] at h
     cases hsh : storedRecShape p rd i M with
