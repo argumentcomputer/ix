@@ -138,7 +138,7 @@
         "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories, these files included, under the same package name and toolchain for every IxCC build, and the shared program and proof build (ixcc-proofs) compiles them with IxCCCorrect; this audit refuses an import of a proof-only module from production, and check-build-graph keeps the kernel's model and the target statements out of the production library and the shared programs"
       ],
       "proof_effect": "No IxCC theorem is weakened. The target statements' theorems that use these files keep their exact axiom fences (IxCCCorrect/Fence.lean) on the standard three axioms, so an axiom, sorry or native-evaluation axiom anywhere in the files they reach would change a fence and fail the grounding build. Production's import closure is unchanged (ix-kernel's recorded closure): check-build-graph refuses an import of the target statements from production or from a program of the shared build, and this audit refuses an import of an imported_modules module from any library but the importers.",
-      "closure_blake3": "5a81852f28ca361813f3ab7ed770d98330349b61c7ee8cb73a3669f39f330c6b",
+      "closure_blake3": "22c384f6ac58ba08a34ac8e66ad83e1fee6337c1beadc6e34e523e0e87fe88f3",
       "imported_modules": [
         "IxCK.Kernel.Admission.TierTheorems",
         "IxCK.Kernel.Ixon.Values",
@@ -4010,7 +4010,7 @@
         "IxCK/Kernel/Admission/Depth.lean": "75e812255a14debf66e0d57fa7b094c1b4b3f01e7c801604d2e52c22d3efdee8",
         "IxCK/Kernel/Exclusive.lean": "a1510e8af60cc1cd65eb838930fbb875da8c312465791f40b30f1f8e6eb6a806",
         "IxCK/Kernel/Inductives/Modeled.lean": "4d208266a8773360fcff1493c80a376a6f253bbe2280f646f0cbe1c9a5898e00",
-        "IxCK/Kernel/Cached/CoreC.lean": "39179dbde42743a7ce333910aa3eb07d9d04e82c4226c13411e7246b7ed41384",
+        "IxCK/Kernel/Cached/CoreC.lean": "54fb1ca2c6ca54188086d8e8b12888efd49c323975988cf20ce4b124aa23cc64",
         "IxCK/Kernel/PropWhen.lean": "5f1ede1d2566e9ff17b1d631aab52e15410e09b2e19a8550dda7c078b5c36af5",
         "IxCK/Resource/Eval.lean": "b3c4cc7ccf8d8e55b873af8740847a6b90c0fcb97033c31b981977205acabbfc",
         "IxCK/Host/Limits.lean": "f0db32f4ddfbd4023d4898c65749ce6f69c5b4b9a1cd783fc8c60607e61d321c",
@@ -4068,7 +4068,7 @@
         "IxCK/Kernel/Tier/Basic.lean": "47cc5a7713687dda88f9a0308928912ab6606011dc349bcf345eda66569114b3",
         "IxCK/Ixon/WireCheck.lean": "d926c1dc3191c00f7ff003bd1790cfebb79a0273e77f48b866a7030077411890",
         "IxCK/Resource/Syntax.lean": "d361ddd740915406993ec6a12c9032f40a87447e5ff2cf9ba899b8917e422f76",
-        "IxCK/Kernel/Core.lean": "4ee369b75e8e6a845c959d76960712493136e77386af82b1841d8344b0f32a2c",
+        "IxCK/Kernel/Core.lean": "8f0503883fe575845e3dce5a9be712e15bb5f6fc96c65ed1402e2e8be6877599",
         "IxCK/Address/Core.lean": "3cdac349946ce8878578bd7d78883192d529bf53960dc08eddf7a5208733ebb2",
         "IxCK/Kernel/Basis/Eq.lean": "b673d66357f688b36b8cadf3778603392393c83c32ba8ee9fc136a28c3343b82",
         "IxCK/Kernel/Canon.lean": "27e63b7a1b8e32172895ef605de574e9c1195c80be00dcb3435db7372daadfaf",
