@@ -4,6 +4,7 @@ public import IxCK.Kernel.Model.PartitionCoherence
 public import IxCK.Kernel.Binding.Spec
 import all IxCK.Kernel.Verify.CoreFast
 import all IxCK.Kernel.Verify.CoreFinal
+import IxCK.Kernel.Model.Inductives.BlockRouteStoreInv
 
 set_option linter.unusedSimpArgs false
 set_option linter.deprecated false
@@ -5748,6 +5749,7 @@ def Semantics.rulesJNDIn (X : Env md) : Semantics.Judgements md where
   sort _env d t u := Rules.RedND X d t (.sort u)
   isZero u := ∀ φ : LevelParam → Nat, Level.eval φ u = 0
   thmValue _ v' := v'
+  whnf _env d e w := Rules.RedND X d e w
 
 theorem judgeFrames_rulesJNDIn (X env : Env md) :
     Model.JudgeFrames (Semantics.rulesJNDIn X) env where
@@ -6052,7 +6054,7 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
     (hrc : RecCtorsResolved env) (hnop : ctx.natOps = true → NatOpGuardInv env)
     (hext : EnvExtAssumed env X) (hSCX : StoreClosed X)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -6063,7 +6065,7 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
     (∀ (Y : Env md) (added : List (ConstantInfo md)),
       env' = ⟨added ++ env.consts⟩ → PrimOpsPreserved ctx.prim Y ⟨added ++ Y.consts⟩) ∧
     (env' = env ∨
-     DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env d env') := by
+     DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND env) env d env') := by
   have hfa : FinalEnvAgree env ctx := FinalEnvAgree.of_caps hinv hag hnla hcaps
   have hSC : StoreClosed env := StoreClosed.of_envWF hwf
   have hadded_cons : ∀ (ci : ConstantInfo md),
@@ -6707,7 +6709,7 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
       case neg => rw [if_neg hnp] at h; exact nomatch h
       rw [if_pos hnp] at h
       have hfinish : ∀ e2,
-          IndRoutesJ Semantics.rulesJND env block nP e2 →
+          BlockRouteJ Semantics.rulesJND env block nP e2 →
           ((let k := e2.consts.length - env.consts.length
            let added := e2.consts.take k
            if e2.consts.drop k == env.consts then
@@ -6731,7 +6733,7 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
           (∀ (Y : Env md) (added : List (ConstantInfo md)),
             env' = ⟨added ++ env.consts⟩ → PrimOpsPreserved ctx.prim Y ⟨added ++ Y.consts⟩) ∧
           (env' = env ∨
-           DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env (.indDecl block nP) env') := by
+           DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND env) env (.indDecl block nP) env') := by
         intro e2 hind hfin
         dsimp only at hfin
         generalize e2.consts.length - env.consts.length = k at hfin
@@ -6789,41 +6791,23 @@ theorem checkDeclTrieFinal_step_rulesJNDIn_natOpt
                 hpresAll, Or.inr ?_⟩
               show (match basisPinHit block with
                 | some kind => DeclBasisRun env kind e2
-                | none => IndRoutesJ Semantics.rulesJND env block nP e2)
+                | none => BlockRouteJ Semantics.rulesJND env block nP e2)
               rw [hpin]
               exact hind
             · rw [if_neg hrcOk] at hfin; exact nomatch hfin
         · rw [if_neg hdrop] at hfin; exact nomatch hfin
-      rw [nativeParts?FO_eq] at h
-      cases hnat : nativeParts? nP block with
-      | some p =>
-        simp only [hnat] at h
-        by_cases hmod : (indexedFind? ctx.trie limit (auxKey p.cvT.name .model)).isSome = true
-        · rw [if_pos hmod] at h
-          cases hres : checkModeledFO env block ctx.natOps with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkModeledFO_eq_nat ctx.natOps] at hres
-            exact hfinish e2
-              (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres))) h
-        · rw [if_neg hmod] at h
-          cases hres : checkNativeFast env p ctx.natOps with
-          | error _ => simp only [hres] at h; exact nomatch h
-          | ok e2 =>
-            simp only [hres] at h
-            rw [checkNativeFast_eq_nat ctx.natOps] at hres
-            exact hfinish e2
-              (Or.inl ⟨p, hnat, checkNative_fast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres⟩) h
-      | none =>
-        simp only [hnat] at h
-        cases hres : checkModeledFO env block ctx.natOps with
+      rw [BlockFast.blockParts?FO_eq] at h
+      cases hbp : blockParts? nP block with
+      | none => simp only [hbp] at h; exact nomatch h
+      | some p₀ =>
+        simp only [hbp] at h
+        cases hres : checkBlockFO recs? ctx.natOps env block p₀ with
         | error _ => simp only [hres] at h; exact nomatch h
         | ok e2 =>
           simp only [hres] at h
-          rw [checkModeledFO_eq_nat ctx.natOps] at hres
-          exact hfinish e2
-            (Or.inr (Or.inl (checkModeledFast_rulesJ (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres))) h
+          rw [BlockFast.checkBlockFO_eq] at hres
+          exact hfinish e2 ⟨p₀, hbp, checkBlock_fast_rulesJ
+            (fastOpsPackNat_rulesJND ctx.natOps fastCheckFuel false) hSC hres⟩ h
   | quotDecl k cv =>
     dsimp only at h
     by_cases hqp : quotPinHit k cv = true
@@ -6852,7 +6836,7 @@ Requires only syntactic leaf invariants (`FinalTrieInv`, `ctx.trie.WF`, `EnvAgre
 `StoreClosed X`, and **`PrimEnableValidND ctx.prim X`** on the enclosing glued environment `X`.
 In addition to preserving all leaf invariants and `PrimOpsPreserved` on BOTH `env` and ANY
 enclosing environment `Y` extended by the same `added` constants, yields either a no-op
-(`env' = env`) or `DeclRunJ (rulesJNDIn X) (IndRoutesJ rulesJND env) env d env'`. -/
+(`env' = env`) or `DeclRunJ (rulesJNDIn X) (BlockRouteJ rulesJND env) env d env'`. -/
 theorem checkDeclTrieFinal_step_rulesJNDIn
     {ctx ctx' : FinalEnv md} (hinv : FinalTrieInv ctx.trie) (hwfT : ctx.trie.WF)
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
@@ -6862,7 +6846,7 @@ theorem checkDeclTrieFinal_step_rulesJNDIn
     (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
     (hext : EnvExtAssumed env X) (hSCX : StoreClosed X)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
+    (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d recs? = .ok (ctx', limit', env')) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -6873,7 +6857,7 @@ theorem checkDeclTrieFinal_step_rulesJNDIn
     (∀ (Y : Env md) (added : List (ConstantInfo md)),
       env' = ⟨added ++ env.consts⟩ → PrimOpsPreserved ctx.prim Y ⟨added ++ Y.consts⟩) ∧
     (env' = env ∨
-     DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env d env') :=
+     DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND env) env d env') :=
   checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnla hcaps hwf hrc (fun _ => hnop)
     hext hSCX hprimX h
 
@@ -6984,7 +6968,7 @@ private theorem judgeFrames_rulesJND (env : Env md) :
 without needing `PrimEnableValidND` or `EnvModelT` on the leaf. -/
 theorem declRunJ_rulesJNDIn_preserves_storeInv {envLeaf envLeaf' X : Env md} {d : Declaration md}
     (hS : Open.StoreInv envLeaf)
-    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND envLeaf) envLeaf d envLeaf') :
+    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND envLeaf) envLeaf d envLeaf') :
     Open.StoreInv envLeaf' := by
   cases d with
   | defnDecl _ _ _ => exact storeInv_declDefnRunJ (judgeFrames_rulesJNDIn X envLeaf) hS hrun
@@ -7000,12 +6984,12 @@ theorem declRunJ_rulesJNDIn_preserves_storeInv {envLeaf envLeaf' X : Env md} {d 
     simp only [DeclRunJ] at hrun
     cases hpin : basisPinHit block with
     | some _ => rw [hpin] at hrun; exact storeInv_basis hS hrun
-    | none => rw [hpin] at hrun; exact storeInv_indRoutesJ judgeFrames_rulesJND hS hrun
+    | none => rw [hpin] at hrun; exact storeInv_blockRouteJ judgeFrames_rulesJND hS hrun
 
 /-- Every `rulesJNDIn X` declaration step preserves `NatOpGuardInv envLeaf`. -/
 theorem declRunJ_rulesJNDIn_preserves_natOpGuardInv {envLeaf envLeaf' X : Env md} {d : Declaration md}
     (hnop : NatOpGuardInv envLeaf)
-    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND envLeaf) envLeaf d envLeaf') :
+    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND envLeaf) envLeaf d envLeaf') :
     NatOpGuardInv envLeaf' := by
   have hnoNew : ∀ (env₂ : Env md), EnvExt envLeaf env₂ →
       (∀ c, (c ∈ natOpNames ∨ c ∈ natDivModNames) →
@@ -7025,7 +7009,7 @@ theorem declRunJ_rulesJNDIn_preserves_natOpGuardInv {envLeaf envLeaf' X : Env md
         exact natOpGuard_ext hext (hnop c hc hst0)
       | _ => exact nomatch hst
   have hext : EnvExt envLeaf envLeaf' :=
-    declRunJ_envExt (fun hb => basisRun_envExt hb) (fun hI => indRoutesJ_envExt hI) hrun
+    declRunJ_envExt (fun hb => basisRun_envExt hb) (fun hI => blockRouteJ_envExt hI) hrun
   cases d with
   | defnDecl cv _ hint =>
     obtain ⟨type', value', _, _, rfl, hnat, hdm⟩ := hrun
@@ -7087,9 +7071,9 @@ theorem declRunJ_rulesJNDIn_preserves_natOpGuardInv {envLeaf envLeaf' X : Env md
       exact declRunJ_preserves_natOpGuardInv (d := .basisDecl kind) hnop hrun
     | none =>
       rw [hpin] at hrun
-      have hrun' : DeclRunJ rulesJND (IndRoutesJ rulesJND envLeaf) envLeaf (.indDecl block nP) envLeaf' := by
+      have hrun' : DeclRunJ rulesJND (BlockRouteJ rulesJND envLeaf) envLeaf (.indDecl block nP) envLeaf' := by
         simp only [DeclRunJ, hpin]; exact hrun
-      exact declRunJ_preserves_natOpGuardInv hnop hrun'
+      exact declRunJ_preserves_natOpGuardInvU hnop hrun'
 
 /-! ### Weakening `DeclRunJ (rulesJNDIn X)` into `DeclRunJ rulesJND X` -/
 
@@ -7141,16 +7125,16 @@ private theorem divModCertsJ_rulesJNDIn_weaken {env X : Env md}
 /-- **Non-inductive declaration weakening under `EnvExtAssumed env X`**:
 transfers any `rulesJNDIn X` declaration run for `defnDecl`, `thmDecl`, `opaqueDecl`,
 `axiomDecl`, `basisDecl`, `quotDecl`, or pinned-basis `indDecl` directly into
-`DeclRunJ rulesJND (IndRoutesJ rulesJND X) X` — even when `env` uses `.axiomInfo`
+`DeclRunJ rulesJND (BlockRouteJ rulesJND X) X` — even when `env` uses `.axiomInfo`
 placeholders for `X`'s `.thmInfo` declarations and omits `envB`'s certificate theorems! -/
 theorem declRunJ_rulesJNDIn_weaken_nonInd {env env' X : Env md} {d : Declaration md}
     (hext : EnvExtAssumed env X)
     (hfresh : DeclFresh X d)
     (hnonInd : ∀ block nP, d = .indDecl block nP → basisPinHit block ≠ none)
-    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env d env') :
+    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND env) env d env') :
     env' = env ∨
     ∃ added, env' = ⟨added ++ env.consts⟩ ∧
-      DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND X) X d ⟨added ++ X.consts⟩ := by
+      DeclRunJ Semantics.rulesJND (BlockRouteJ Semantics.rulesJND X) X d ⟨added ++ X.consts⟩ := by
   cases d with
   | defnDecl cv value hint =>
     obtain ⟨type', value', hcv, hvf, rfl, hnat, hdm⟩ := hrun
@@ -7225,18 +7209,19 @@ theorem declRunJ_rulesJNDIn_weaken_nonInd {env env' X : Env md} {d : Declaration
     | none => exact absurd hpin (hnonInd block nP rfl)
 
 /-- **Full declaration weakening under `EnvExtCoherent env X` (all declaration kinds including `.indDecl`)**:
-combines `declRunJ_rulesJNDIn_weaken_nonInd` with `DeclRunJ.weaken_coherent_indRoutes` for
-non-basis inductives (whose `checkNativeFast` / `checkModeledFO` run with `PrimEnable.none`). -/
+combines `declRunJ_rulesJNDIn_weaken_nonInd` with `DeclRunJ.weaken_coherent_indRoutesU` for
+non-basis inductives (whose `checkBlockFO` runs with `PrimEnable.none`). -/
 theorem declRunJ_rulesJNDIn_weaken {env env' X : Env md} {d : Declaration md}
     (hx : EnvExtCoherent env X)
-    (hcompat : TwinEnvCompat env X)
     (hfresh : DeclFresh X d)
     (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
       IndBlockFresh X block nP)
-    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (IndRoutesJ Semantics.rulesJND env) env d env') :
+    (hprojFns : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      BlockProjFnsFresh X block nP)
+    (hrun : DeclRunJ (Semantics.rulesJNDIn X) (BlockRouteJ Semantics.rulesJND env) env d env') :
     env' = env ∨
     ∃ added, env' = ⟨added ++ env.consts⟩ ∧
-      DeclRunJ Semantics.rulesJND (IndRoutesJ Semantics.rulesJND X) X d ⟨added ++ X.consts⟩ := by
+      DeclRunJ Semantics.rulesJND (BlockRouteJ Semantics.rulesJND X) X d ⟨added ++ X.consts⟩ := by
   cases d with
   | indDecl block nP =>
     cases hpin : basisPinHit block with
@@ -7244,9 +7229,9 @@ theorem declRunJ_rulesJNDIn_weaken {env env' X : Env md} {d : Declaration md}
       exact declRunJ_rulesJNDIn_weaken_nonInd (EnvExtAssumed.of_envExtCoherent hx) hfresh
         (fun b _ heq => by cases heq; rw [hpin]; exact nofun) hrun
     | none =>
-      have hrun' : DeclRunJ rulesJND (IndRoutesJ rulesJND env) env (.indDecl block nP) env' := by
+      have hrun' : DeclRunJ rulesJND (BlockRouteJ rulesJND env) env (.indDecl block nP) env' := by
         simp only [DeclRunJ, hpin] at hrun ⊢; exact hrun
-      exact hrun'.weaken_coherent_indRoutes hx hcompat hfresh hfreshInd
+      exact Model.DeclRunJ.weaken_coherent_indRoutesU hx hfresh hfreshInd hprojFns hrun'
   | defnDecl _ _ _ | thmDecl _ _ | opaqueDecl _ _ | axiomDecl _ | basisDecl _ | quotDecl _ _ =>
     exact declRunJ_rulesJNDIn_weaken_nonInd (EnvExtAssumed.of_envExtCoherent hx) hfresh
       (fun _ _ h0 => nomatch h0) hrun
@@ -7266,33 +7251,35 @@ theorem partition_owned_step_envModelT_gluedPrim_natOpt {V : Type w} [SetTheory 
     (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
-    (hx : EnvExtCoherent envLeaf X) (hcompat : TwinEnvCompat envLeaf X)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
+    (hx : EnvExtCoherent envLeaf X)
     (hfresh : DeclFresh X d)
     (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
       IndBlockFresh X block nP)
+    (hprojFns : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      BlockProjFnsFresh X block nP)
     (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
       ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
-    (hM : EnvModelT V .verified X) :
+    (hM : EnvModelUT V .verified X) :
     ∃ X',
       EnvExt X X' ∧
       EnvExtCoherent envLeaf' X' ∧
-      EnvModelT V .verified X' ∧
+      EnvModelUT V .verified X' ∧
       PrimEnableValidND ctx.prim X' ∧
       (envLeaf' = envLeaf ∧ X' = X ∨
         ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) := by
-  have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
+  have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM.toT).wf
   obtain ⟨_, _, _, _, _, _, _, hpresAll, hstep⟩ :=
     checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnla hcaps hwf hrc hnop
       (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hcheck
   rcases hstep with rfl | hrun
   · exact ⟨X, EnvExt.refl X, hx, hM, hprimX, Or.inl ⟨rfl, rfl⟩⟩
-  · rcases declRunJ_rulesJNDIn_weaken hx hcompat hfresh hfreshInd hrun with rfl | ⟨added, rfl, hXrun⟩
+  · rcases declRunJ_rulesJNDIn_weaken hx hfresh hfreshInd hprojFns hrun with rfl | ⟨added, rfl, hXrun⟩
     · exact ⟨X, EnvExt.refl X, hx, hM, hprimX, Or.inl ⟨rfl, rfl⟩⟩
-    · have hExtX : EnvExt X ⟨added ++ X.consts⟩ := declRunJ_envExt_routes hXrun
+    · have hExtX : EnvExt X ⟨added ++ X.consts⟩ := declRunJ_envExt_routesU hXrun
       refine ⟨⟨added ++ X.consts⟩, hExtX,
         hx.append_same (hfreshPt added rfl),
-        declStep_preservesT_rulesJND hXrun hM,
+        declStep_preservesUT_rulesJND hXrun hM,
         hprimX.weaken_of_preserved hExtX (hpresAll X added rfl),
         Or.inr ⟨added, rfl, rfl⟩⟩
 
@@ -7304,23 +7291,25 @@ theorem partition_owned_step_envModelT_gluedPrim {V : Type w} [SetTheory V]
     (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
-    (hx : EnvExtCoherent envLeaf X) (hcompat : TwinEnvCompat envLeaf X)
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
+    (hx : EnvExtCoherent envLeaf X)
     (hfresh : DeclFresh X d)
     (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
       IndBlockFresh X block nP)
+    (hprojFns : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+      BlockProjFnsFresh X block nP)
     (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
       ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
-    (hM : EnvModelT V .verified X) :
+    (hM : EnvModelUT V .verified X) :
     ∃ X',
       EnvExt X X' ∧
       EnvExtCoherent envLeaf' X' ∧
-      EnvModelT V .verified X' ∧
+      EnvModelUT V .verified X' ∧
       PrimEnableValidND ctx.prim X' ∧
       (envLeaf' = envLeaf ∧ X' = X ∨
         ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) :=
   partition_owned_step_envModelT_gluedPrim_natOpt hinv hwfT hag hnla hcaps hwf hrc (fun _ => hnop)
-    hprimX hcheck hx hcompat hfresh hfreshInd hfreshPt hM
+    hprimX hcheck hx hfresh hfreshInd hprojFns hfreshPt hM
 
 theorem partition_owned_idemp_step_envModelT_gluedPrim_natOpt {V : Type w} [SetTheory V]
     {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
@@ -7330,11 +7319,11 @@ theorem partition_owned_idemp_step_envModelT_gluedPrim_natOpt {V : Type w} [SetT
     (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : ctx.natOps = true → NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
     (hx : EnvExtCoherent envLeaf X)
     (hadded : envLeaf' = ⟨added ++ envLeaf.consts⟩)
     (hcoh : CoherentAdded envLeaf X added)
-    (hM : EnvModelT V .verified X) :
+    (hM : EnvModelUT V .verified X) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -7343,8 +7332,8 @@ theorem partition_owned_idemp_step_envModelT_gluedPrim_natOpt {V : Type w} [SetT
     RecCtorsResolved envLeaf' ∧
     PrimOpsPreserved ctx.prim envLeaf envLeaf' ∧
     EnvExtCoherent envLeaf' X ∧
-    EnvModelT V .verified X := by
-  have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
+    EnvModelUT V .verified X := by
+  have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM.toT).wf
   obtain ⟨ht, hp, hle, hag', hcaps', hrc', hpres, _, _⟩ :=
     checkDeclTrieFinal_step_rulesJNDIn_natOpt hinv hwfT hag hnla hcaps hwf hrc hnop
       (EnvExtAssumed.of_envExtCoherent hx) hSCX hprimX hcheck
@@ -7364,11 +7353,11 @@ theorem partition_owned_idemp_step_envModelT_gluedPrim {V : Type w} [SetTheory V
     (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
     (hx : EnvExtCoherent envLeaf X)
     (hadded : envLeaf' = ⟨added ++ envLeaf.consts⟩)
     (hcoh : CoherentAdded envLeaf X added)
-    (hM : EnvModelT V .verified X) :
+    (hM : EnvModelUT V .verified X) :
     ctx'.trie = ctx.trie ∧
     ctx'.prim = ctx.prim ∧
     limit ≤ limit' ∧
@@ -7377,7 +7366,7 @@ theorem partition_owned_idemp_step_envModelT_gluedPrim {V : Type w} [SetTheory V
     RecCtorsResolved envLeaf' ∧
     PrimOpsPreserved ctx.prim envLeaf envLeaf' ∧
     EnvExtCoherent envLeaf' X ∧
-    EnvModelT V .verified X :=
+    EnvModelUT V .verified X :=
   partition_owned_idemp_step_envModelT_gluedPrim_natOpt hinv hwfT hag hnla hcaps hwf hrc
     (fun _ => hnop) hprimX hcheck hx hadded hcoh hM
 
@@ -7442,7 +7431,7 @@ theorem EnvExtAssumed.append_same {env X : Env md} (hext : EnvExtAssumed env X)
 even when a partial leaf installs assumed `.axiomInfo cv` placeholders for `envB`'s `.thmInfo`
 declarations (giving `EnvExtAssumed envLeaf X` rather than `EnvExtThmBlind envLeaf X`), every
 checked non-inductive declaration (`defnDecl`, `thmDecl`, `opaqueDecl`, `axiomDecl`, `basisDecl`,
-`quotDecl`) extends `EnvModelT V .verified X`, `EnvExtAssumed envLeaf' X'`, and
+`quotDecl`) extends `EnvModelUT V .verified X`, `EnvExtAssumed envLeaf' X'`, and
 `PrimEnableValidND ctx.prim X'`. -/
 theorem partition_owned_nonInd_step_envModelT_assumed {V : Type w} [SetTheory V]
     {ctx ctx' : FinalEnv md} {limit limit' : Nat} {fuel : Nat} {pre : Bool} {ev : Evidences md}
@@ -7452,7 +7441,7 @@ theorem partition_owned_nonInd_step_envModelT_assumed {V : Type w} [SetTheory V]
     (hcaps : FinalCapsMatch ctx envLeaf) (hwf : EnvWF envLeaf)
     (hrc : RecCtorsResolved envLeaf) (hnop : NatOpGuardInv envLeaf)
     (hprimX : PrimEnableValidND ctx.prim X)
-    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+    (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
     (hext : EnvExtAssumed envLeaf X)
     (hfresh : DeclFresh X d)
     (hnonInd : ∀ block nP, d = .indDecl block nP → basisPinHit block ≠ none)
@@ -7460,15 +7449,15 @@ theorem partition_owned_nonInd_step_envModelT_assumed {V : Type w} [SetTheory V]
       ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
     (hnoBackProj : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
       ∀ c ∈ added, ∀ T cv caps, envLeaf.find? T = some (.indInfo cv caps) → c.name ≠ projTableName T)
-    (hM : EnvModelT V .verified X) :
+    (hM : EnvModelUT V .verified X) :
     ∃ X',
       EnvExt X X' ∧
       EnvExtAssumed envLeaf' X' ∧
-      EnvModelT V .verified X' ∧
+      EnvModelUT V .verified X' ∧
       PrimEnableValidND ctx.prim X' ∧
       (envLeaf' = envLeaf ∧ X' = X ∨
         ∃ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧ X' = ⟨added ++ X.consts⟩) := by
-  have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM).wf
+  have hSCX : StoreClosed X := StoreClosed.of_envWF (EnvModelT.storeInv hM.toT).wf
   obtain ⟨_, _, _, _, _, _, _, hpresAll, hstep⟩ :=
     checkDeclTrieFinal_step_rulesJNDIn hinv hwfT hag hnla hcaps hwf hrc hnop
       hext hSCX hprimX hcheck
@@ -7476,10 +7465,10 @@ theorem partition_owned_nonInd_step_envModelT_assumed {V : Type w} [SetTheory V]
   · exact ⟨X, EnvExt.refl X, hext, hM, hprimX, Or.inl ⟨rfl, rfl⟩⟩
   · rcases declRunJ_rulesJNDIn_weaken_nonInd hext hfresh hnonInd hrun with rfl | ⟨added, rfl, hXrun⟩
     · exact ⟨X, EnvExt.refl X, hext, hM, hprimX, Or.inl ⟨rfl, rfl⟩⟩
-    · have hExtX : EnvExt X ⟨added ++ X.consts⟩ := declRunJ_envExt_routes hXrun
+    · have hExtX : EnvExt X ⟨added ++ X.consts⟩ := declRunJ_envExt_routesU hXrun
       refine ⟨⟨added ++ X.consts⟩, hExtX,
         hext.append_same (hfreshPt added rfl) (hnoBackProj added rfl),
-        declStep_preservesT_rulesJND hXrun hM,
+        declStep_preservesUT_rulesJND hXrun hM,
         hprimX.weaken_of_preserved hExtX (hpresAll X added rfl),
         Or.inr ⟨added, rfl, rfl⟩⟩
 
@@ -7511,11 +7500,13 @@ inductive LeafStepGluedPrim : Env md → Env md → Env md → Env md → Prop w
       (hrc : RecCtorsResolved envLeaf)
       (hnop : NatOpGuardInv envLeaf)
       (hprimX : PrimEnableValidND ctx.prim X)
-      (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+      (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
       (hnlm : NoLateModel envLeaf X)
       (hfresh : DeclFresh X d)
       (hfreshInd : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
         IndBlockFresh X block nP)
+      (hprojFns : ∀ block nP, d = .indDecl block nP → basisPinHit block = none →
+        BlockProjFnsFresh X block nP)
       (hfreshPt : ∀ added, envLeaf' = ⟨added ++ envLeaf.consts⟩ →
         ∀ c ∈ added, ∀ cv caps, c = .indInfo cv caps → X.find? (projTableName cv.name) = none)
       (hXeq : (envLeaf' = envLeaf ∧ X' = X) ∨
@@ -7533,7 +7524,7 @@ inductive LeafStepGluedPrim : Env md → Env md → Env md → Env md → Prop w
       (hrc : RecCtorsResolved envLeaf)
       (hnop : NatOpGuardInv envLeaf)
       (hprimX : PrimEnableValidND ctx.prim X)
-      (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf'))
+      (hcheck : checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d recs? = .ok (ctx', limit', envLeaf'))
       (hadded : envLeaf' = ⟨added ++ envLeaf.consts⟩)
       (hcoh : CoherentAdded envLeaf X added) :
       LeafStepGluedPrim envLeaf X envLeaf' X
@@ -7559,25 +7550,24 @@ private theorem list_append_cancel_right_cp {α : Type} {a b c : List α} (h : a
     rw [← List.reverse_append, ← List.reverse_append, h]
   simpa only [List.reverse_reverse] using congrArg List.reverse (List.append_cancel_left hrev)
 
-/-- Single-leaf glued-prim step preserves `EnvExt X X'`, `EnvModelT V .verified X'`, and
+/-- Single-leaf glued-prim step preserves `EnvExt X X'`, `EnvModelUT V .verified X'`, and
 `EnvExtCoherent envLeaf' X'`. -/
 theorem leafStepGluedPrim_envModelT {V : Type w} [SetTheory V]
     {envLeaf envLeaf' X X' : Env md}
     (hstep : LeafStepGluedPrim envLeaf X envLeaf' X')
-    (hM : EnvModelT V .verified X)
+    (hM : EnvModelUT V .verified X)
     (hx : EnvExtCoherent envLeaf X) :
-    EnvExt X X' ∧ EnvModelT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
+    EnvExt X X' ∧ EnvModelUT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
   cases hstep with
   | assumed hinv hag hcaps hrc hadv hcoh =>
     obtain ⟨_, _, _, _, _, hx'⟩ :=
       advanceAssumed_preserves_envExtCoherent hinv hag hcaps hrc hadv hx hcoh
     exact ⟨EnvExt.refl X, hM, hx'⟩
-  | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprimX hcheck hnlm hfresh hfreshInd hfreshPt hXeq =>
-    have hcompat : TwinEnvCompat envLeaf X :=
-      twinEnvCompat_of_leaf_invariants hwf hrc hnlm
+  | owned hinv hwfT hag hnla hcaps hwf hrc hnop hprimX hcheck _ hfresh hfreshInd hprojFns
+      hfreshPt hXeq =>
     obtain ⟨X₁, hXX₁, hx₁, hM₁, _, hrel₁⟩ :=
       partition_owned_step_envModelT_gluedPrim hinv hwfT hag hnla hcaps hwf hrc hnop hprimX
-        hcheck hx hcompat hfresh hfreshInd hfreshPt hM
+        hcheck hx hfresh hfreshInd hprojFns hfreshPt hM
     have hEqX : X' = X₁ := by
       rcases hXeq with ⟨heL, rfl⟩ | ⟨a1, h1, rfl⟩
       · rcases hrel₁ with ⟨_, rfl⟩ | ⟨a2, h2, rfl⟩
@@ -7603,14 +7593,14 @@ theorem leafStepGluedPrim_envModelT {V : Type w} [SetTheory V]
         hprimX hcheck hx hadded hcoh hM
     exact ⟨EnvExt.refl X, hM', hx'⟩
 
-/-- Multi-step single-leaf glued-prim schedule preserves `EnvExt X₀ X'`, `EnvModelT V .verified X'`,
+/-- Multi-step single-leaf glued-prim schedule preserves `EnvExt X₀ X'`, `EnvModelUT V .verified X'`,
 and `EnvExtCoherent envLeaf' X'`. -/
 theorem leafScheduleGluedPrim_envModelT {V : Type w} [SetTheory V]
     {envLeaf₀ envLeaf' X₀ X' : Env md}
     (hsched : LeafScheduleGluedPrim envLeaf₀ X₀ envLeaf' X')
-    (hM : EnvModelT V .verified X₀)
+    (hM : EnvModelUT V .verified X₀)
     (hx : EnvExtCoherent envLeaf₀ X₀) :
-    EnvExt X₀ X' ∧ EnvModelT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
+    EnvExt X₀ X' ∧ EnvModelUT V .verified X' ∧ EnvExtCoherent envLeaf' X' := by
   induction hsched with
   | refl => exact ⟨EnvExt.refl X₀, hM, hx⟩
   | step _ hstep ih =>
@@ -7635,14 +7625,14 @@ inductive PartitionScheduleGluedPrim (n : Nat) : (Fin n → Env md) → Env md �
       PartitionStepGluedPrim n leafEnvs X leafEnvs' X' →
       PartitionScheduleGluedPrim n leafEnvs' X'
 
-/-- Single-step preservation of `EnvModelT V .verified X ∧ ∀ j, EnvExtCoherent (leafEnvs j) X`
+/-- Single-step preservation of `EnvModelUT V .verified X ∧ ∀ j, EnvExtCoherent (leafEnvs j) X`
 under `PartitionStepGluedPrim`. -/
 theorem partitionStepGluedPrim_envModelT {V : Type w} [SetTheory V] {n : Nat}
     {leafEnvs leafEnvs' : Fin n → Env md} {X X' : Env md}
     (hstep : PartitionStepGluedPrim n leafEnvs X leafEnvs' X')
-    (hM : EnvModelT V .verified X)
+    (hM : EnvModelUT V .verified X)
     (hExt : ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X) :
-    EnvModelT V .verified X' ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs' j) X' := by
+    EnvModelUT V .verified X' ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs' j) X' := by
   cases hstep with
   | ofLeaf k hleaf =>
     obtain ⟨hXX', hM', hx'⟩ := leafStepGluedPrim_envModelT hleaf hM (hExt k)
@@ -7652,13 +7642,13 @@ theorem partitionStepGluedPrim_envModelT {V : Type w} [SetTheory V] {n : Nat}
     · rw [if_pos hjk]; exact hx'
     · rw [if_neg hjk]; exact (hExt j).trans (EnvExtCoherent.of_envExt hXX')
 
-/-- **Multi-leaf DAG gluing theorem (`EnvModelT`) with zero leaf `PrimEnableValidND` obligations**. -/
+/-- **Multi-leaf DAG gluing theorem (`EnvModelUT`) with zero leaf `PrimEnableValidND` obligations**. -/
 theorem partitionGluedPrim_fold_envModelT (V : Type w) [SetTheory V] {n : Nat}
     {leafEnvs : Fin n → Env md} {X : Env md}
     (hsched : PartitionScheduleGluedPrim n leafEnvs X) :
-    EnvModelT V .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
+    EnvModelUT V .verified X ∧ ∀ j : Fin n, EnvExtCoherent (leafEnvs j) X := by
   induction hsched with
-  | empty => exact ⟨EnvModelT.empty, fun _ => EnvExtCoherent.refl Env.empty⟩
+  | empty => exact ⟨EnvModelUT.empty, fun _ => EnvExtCoherent.refl Env.empty⟩
   | step _ hstep ih => exact partitionStepGluedPrim_envModelT hstep ih.1 ih.2
 
 /-- **Public `Ix.Kernel.Model` soundness for a glued-prim multi-leaf partition**. -/
@@ -7690,7 +7680,7 @@ given a verified binding environment `envB` carrying `Binding.PrimEqnEnv envB.er
 that embeds into `X₀` (`EnvExtThmBlind envB X₀`), any partial leaf starting from `envLeaf₀`
 with `EnvExtCoherent envLeaf₀ X₀` (even with `envLeaf₀ = Env.empty`, omitting `envB`'s
 certificate theorems and using dummy `[.zero, ...]` guards on non-`Prop` structures!) preserves
-`EnvExt X₀ X'`, `EnvModelT V .verified X'`, `EnvExtCoherent envLeaf' X'`, AND
+`EnvExt X₀ X'`, `EnvModelUT V .verified X'`, `EnvExtCoherent envLeaf' X'`, AND
 `∀ p, PrimEnableValidND p X' ∧ PrimEnableValid p X'` across any
 `LeafScheduleGluedPrim envLeaf₀ X₀ envLeaf' X'`. -/
 theorem leafScheduleGluedPrim_of_bindingPrimEqnEnv {V : Type w} [SetTheory V]
@@ -7698,10 +7688,10 @@ theorem leafScheduleGluedPrim_of_bindingPrimEqnEnv {V : Type w} [SetTheory V]
     (hpe : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
     (hExtB : EnvExtThmBlind envB X₀)
     (hsched : LeafScheduleGluedPrim envLeaf₀ X₀ envLeaf' X')
-    (hM : EnvModelT V .verified X₀)
+    (hM : EnvModelUT V .verified X₀)
     (hx : EnvExtCoherent envLeaf₀ X₀) :
     EnvExt X₀ X' ∧
-    EnvModelT V .verified X' ∧
+    EnvModelUT V .verified X' ∧
     EnvExtCoherent envLeaf' X' ∧
     (∀ p : PrimEnable, PrimEnableValidND p X' ∧ PrimEnableValid p X') := by
   obtain ⟨hExtX, hM', hx'⟩ := leafScheduleGluedPrim_envModelT hsched hM hx
