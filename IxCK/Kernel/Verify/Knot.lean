@@ -29,7 +29,7 @@ not try to evaluate them.  Proofs that need to peel one iteration use
 these positivity witnesses instead. -/
 
 theorem whnfLoopFuel_succ : ∃ n, whnfLoopFuel = n + 1 :=
-  ⟨4611686018427387902, by unfold whnfLoopFuel; rfl⟩
+  ⟨99999, by unfold whnfLoopFuel; rfl⟩
 
 
 @[simp] theorem pureFns_whnfCore (env : Env md) (f d : Nat) (e : Expr md) (c : Bool) :
