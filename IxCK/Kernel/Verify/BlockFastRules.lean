@@ -34,6 +34,16 @@ theorem consBareRecsTrieFO_eq (p : BlockShape md) : ∀ (m : Nat) (l : List (Con
     rw [consBareRecsTrieFO, consBlockRecsBare, ← consBareRecsTrieFO_eq p (m + 1) rest]
     rfl
 
+theorem typeSortPWLocalFO_eq (T : Expr md) :
+    typeSortPWLocalFO T = typeSortPW (fun _ => none) T := by
+  have hhead : ∀ (e : Expr md) (n : Nat), headTypePWLocalFO e n = headTypePW (fun _ => none) e n := by
+    intro e n
+    cases e <;> rfl
+  cases T with
+  | app f a => exact hhead f.getAppFn (f.numArgs + 1)
+  | fvar i ty => exact hhead (.fvar i ty) 0
+  | _ => rfl
+
 theorem classRuleDatumOkFO_eq (natOps : Bool) (env : Env md) (pw : PropWhen) (rP : Nat)
     (rest ty : Expr md) :
     classRuleDatumOkFO natOps (mkTrieOfEnv env) pw rP rest ty =
@@ -43,6 +53,9 @@ theorem classRuleDatumOkFO_eq (natOps : Bool) (env : Env md) (pw : PropWhen) (rP
   · rfl
   rcases rest.lamPw with _ | pwI
   · dsimp only
+    rw [typeSortPWLocalFO_eq]
+    split
+    · rfl
     rw [fo_inferType natOps, silentM_bind_eq]
     rcases inferFinal fastCheckFuel (mkFinalEnvAt0With natOps (mkTrieOfEnv env)) rP ty with u | tt
     · cases u; rfl
@@ -124,7 +137,8 @@ theorem classRulesOkFO_eq (natOps : Bool) (envT envR : Env md) (g : ClassGen md)
     dsimp only
     rw [classRuleOkFO_eq, silentM_bind_eq]
     rcases classRuleOk (fastOpsSilentNat natOps fastCheckFuel false) .plain (mkFEnv envT)
-      (mkFEnv envR) cvR pw (g.nP + g.slots.length) (g.nP + g.slots.length + x.nF) gen with u | r
+      (mkFEnv envR) cvR pw (g.nP + g.slots.length + x.nF) (g.nP + g.slots.length + x.nF) gen
+      with u | r
     · cases u; rfl
     dsimp only
     rw [classRulesOkFO_eq natOps envT envR g recCls cvGs cvR pw c xs, silentM_bind_eq]

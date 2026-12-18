@@ -173,7 +173,7 @@ theorem genRuleAt {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)}
         (r.1.levelParams.map .param) c x = some gen ∧
       Nonempty (ClassRuleRun ops .plain fe (Ix.Kernel.classFeR p R.Ms R.cvGs R.rd.recCls fe)
         r.1 (Level.zeronessOf (Ix.Kernel.structElimLevel p.elim p.large))
-        (R.g.nP + R.g.slots.length) (R.g.nP + R.g.slots.length + x.nF) gen rhs) := by
+        (R.g.nP + R.g.slots.length + x.nF) (R.g.nP + R.g.slots.length + x.nF) gen rhs) := by
   obtain ⟨t, ho, rfl⟩ : ∃ t, out[j]? = some t ∧ r = (t.1, t.2.2, t.2.1.nIdx, t.2.1.ctors) := by
     simp only [tgtRs, List.getElem?_map] at hr
     cases ho : out[j]? with

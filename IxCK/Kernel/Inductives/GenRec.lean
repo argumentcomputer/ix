@@ -431,10 +431,21 @@ def classRecTysOk (ops : CheckerOps md m) (fe : (FEnv md)) (g : (ClassGen md)) (
   | [], [], [] => pure []
   | _, _, _ => throw (.internal "generated recursor: recursor list")
 
-/-- **The innermost prefix λ's datum**, validated as the core validates a
+/-- **The innermost opened λ's datum**, validated as the core validates a
 λ's (`Core.lean`): when the opened body `rest` is itself a λ, the datum is
 the body's (lam-cod-chain); otherwise it is the zero-ness of the sort of
-the body's type `ty` (lam-cod-leaf).  Nothing to check with no prefix. -/
+the body's type `ty` (lam-cod-leaf).  Nothing to check with no λ opened.
+
+The leaf first reads the datum off `ty` without the environment
+(`typeSortPW` with no constants), as the core's λ case reads it
+(lam-cod-leaf by `typeSortPW`); only when that read does not give `pw` is
+the sort of `ty` inferred. A read that gives `pw` is a datum in its own
+right (it reads the same with any environment), so it accepts exactly
+where the core's syntactic λ case does. The read suffices for generated
+rules: the body's type is a motive application, headed by the motive's
+variable, so `typeSortPW` takes its variable branch and reads the
+elimination sort off that variable's own type, with no constant looked
+up and so the same in every environment. -/
 def classRuleDatumOk (ops : CheckerOps md m) (env : (Env md)) (pw : PropWhen) (rP : Nat)
     (rest ty : (Expr md)) : m Unit :=
   if rP == 0 then pure () else
@@ -443,6 +454,7 @@ def classRuleDatumOk (ops : CheckerOps md m) (env : (Env md)) (pw : PropWhen) (r
       unless pw == pwI do
         throw (.notImplemented "sort-annotation mismatch (lam-cod-chain)")
     | none => do
+      if typeSortPW (fun _ => none) ty == some pw then pure () else
       let tt ← ops.inferType env rP ty
       let v ← ops.ensureSort env rP tt
       unless Level.zeronessOf v == pw do
@@ -456,12 +468,15 @@ its λ-domains resolving at the constructors' environment `feT` and
 annotated with the family's elimination datum `pw`.  Returns the
 annotated rule (stored).
 
-The rule's first `rP` λs are the recursor's prefix, whose domains are
-the generated recursor type's first `rP` Π-domains (both close the
-generator's `ClassGen.pre`), checked when that type is (`classConstOk`).
-So the rule is typed OPENED at the prefix: the body after the prefix
-λs is inferred at depth `rP`, and the innermost prefix λ's datum is
-validated as the core validates a λ's (`classRuleDatumOk`). -/
+The rule is typed OPENED: its first `rP` λs are opened and the body
+after them is inferred at depth `rP`, the innermost opened λ's datum
+validated as the core validates a λ's (`classRuleDatumOk`). The stage
+opens every λ (`rP = n`). Their domains are checked elsewhere: the
+prefix's are the generated recursor type's first Π-domains (both close
+the generator's `ClassGen.pre`), checked when that type is
+(`classConstOk`); the fields' are the constructor's minor premise's own
+Π-domains (both open the constructor's declared type), part of that
+prefix. -/
 def classRuleOk (ops : CheckerOps md m) (w : (StructWalkers md)) (feT feR : (FEnv md)) (cvR : (ConstantVal md))
     (pw : PropWhen) (rP n : Nat) (gen : (Expr md)) : m (Expr md) := do
   unless gen.looseBVarsBounded 0 && !gen.hasFvar do
@@ -495,7 +510,7 @@ def classRulesOk (ops : CheckerOps md m) (w : (StructWalkers md)) (feT feR : (FE
     let gen ← unwrapOr (classGenRule g recOf (cvR.levelParams.map .param) c x)
       (.invalid msg!"generated recursor: the rule of {x.cv.name} calls a class whose recursor the \
         stream omits (official: unknown constant)")
-    let r ← classRuleOk ops w feT feR cvR pw (g.nP + g.slots.length)
+    let r ← classRuleOk ops w feT feR cvR pw (g.nP + g.slots.length + x.nF)
       (g.nP + g.slots.length + x.nF) gen
     let rs ← classRulesOk ops w feT feR g recOf cvR pw c xs
     pure (r :: rs)

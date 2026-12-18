@@ -23,6 +23,7 @@ import IxCK.Kernel.Verify.Inductives.GenRecScoped
 import IxCK.Kernel.Verify.Inductives.NestNfScope
 import IxCK.Kernel.Verify.Rules.RedScoped
 import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Verify.Rules.StoreClosed
 
 public section
 
@@ -225,7 +226,7 @@ theorem genRecStage_core {O : RulesOps md}
     Ix.Kernel.genScoped_of_run_of R hwfI hwfC hT hTlen hct hpos hwW hwB haW
   have hTbl := Ix.Kernel.genRun_tbl_scoped_of R hwfI hwfC hT hct hpos hwW hwB haW
   have h : Ix.Kernel.RecStageG O.ops envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False) :=
-    recStage_of_gen_ops R hg
+    recStage_of_gen_ops R hg (Ix.Kernel.StoreClosed.of_envWF hwfC)
   have hfind := genRecCtor_find (mpC := mpC) R hN hcore hctorsAs ⟨pk, uOfD, ppsOf, hdRe⟩ hcov
   obtain ⟨s, hsP, hTy⟩ := blockRecLevel_run_ops (V := V) (mpC := mpC) h
   -- the open class-side rows
