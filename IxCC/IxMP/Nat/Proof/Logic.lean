@@ -104,64 +104,90 @@ theorem drop_nil (a : Array UInt64) (i : Nat) (h : ¬ i < a.size) : a.toList.dro
 
 /-! ## The loops -/
 
-theorem andLoop_toList (dst a b : Array UInt64) (i : Nat) :
-    (andLoop dst a b i).toList = dst.toList ++ andList (a.toList.drop i) (b.toList.drop i) := by
-  rw [andLoop]
-  by_cases hi : i < a.size
-  · rw [dite_eq_left hi]
+private theorem andLoop_toList_aux (a b : Array UInt64) : ∀ (k : Nat) (dst : Array UInt64) (i : Nat),
+    a.size - i = k →
+    (andLoop dst a b i).toList = dst.toList ++ andList (a.toList.drop i) (b.toList.drop i)
+  | 0, dst, i, hk => by
+    have hi : ¬ i < a.size := by omega
+    rw [andLoop, dite_eq_right hi, drop_nil a i hi, andList, List.append_nil]
+  | k + 1, dst, i, hk => by
+    have hi : i < a.size := by omega
+    rw [andLoop, dite_eq_left hi]
     by_cases hb : i < b.size
     · rw [dite_eq_left hb]
       dsimp only
-      rw [andLoop_toList, Array.toList_push, List.append_assoc, drop_cons a i hi, drop_cons b i hb,
-        andList]
+      rw [andLoop_toList_aux a b k _ (i + 1) (by omega), Array.toList_push, List.append_assoc,
+        drop_cons a i hi, drop_cons b i hb, andList]
       rfl
     · rw [dite_eq_right hb, drop_nil b i hb, andList_nil_right, List.append_nil]
-  · rw [dite_eq_right hi, drop_nil a i hi, andList, List.append_nil]
-termination_by a.size - i
+
+theorem andLoop_toList (dst a b : Array UInt64) (i : Nat) :
+    (andLoop dst a b i).toList = dst.toList ++ andList (a.toList.drop i) (b.toList.drop i) :=
+  andLoop_toList_aux a b (a.size - i) dst i rfl
+
+private theorem orLoop_toList_aux (a b : Array UInt64) : ∀ (k : Nat) (dst : Array UInt64) (i : Nat),
+    max a.size b.size - i = k →
+    (orLoop dst a b i).toList = dst.toList ++ orList (a.toList.drop i) (b.toList.drop i)
+  | 0, dst, i, hk => by
+    have hi : ¬ i < a.size := by omega
+    have hb : ¬ i < b.size := by omega
+    unfold orLoop; rw [orLoopN, dite_eq_right (show ¬ i < max a.size b.size by omega),
+      drop_nil a i hi, drop_nil b i hb, orList, List.append_nil]
+  | k + 1, dst, i, hk => by
+    unfold orLoop; rw [orLoopN, dite_eq_left (show i < max a.size b.size by omega)]
+    by_cases hi : i < a.size
+    · rw [dite_eq_left hi]
+      by_cases hb : i < b.size
+      · rw [dite_eq_left hb]
+        dsimp only
+        rw [← orLoop, orLoop_toList_aux a b k _ (i + 1) (by omega), Array.toList_push, List.append_assoc,
+          drop_cons a i hi, drop_cons b i hb, orList]
+        rfl
+      · rw [dite_eq_right hb, ← orLoop, orLoop_toList_aux a b k _ (i + 1) (by omega), Array.toList_push,
+          List.append_assoc, drop_cons a i hi, drop_nil b i hb, drop_nil b (i + 1) (by omega),
+          orList_nil_right, orList_nil_right]
+        rfl
+    · have hb : i < b.size := by omega
+      rw [dite_eq_right hi, dite_eq_left hb, ← orLoop, orLoop_toList_aux a b k _ (i + 1) (by omega),
+        Array.toList_push, List.append_assoc, drop_nil a i hi, drop_nil a (i + 1) (by omega),
+        drop_cons b i hb, orList, orList]
+      rfl
 
 theorem orLoop_toList (dst a b : Array UInt64) (i : Nat) :
-    (orLoop dst a b i).toList = dst.toList ++ orList (a.toList.drop i) (b.toList.drop i) := by
-  rw [orLoop]
-  by_cases hi : i < a.size
-  · rw [dite_eq_left hi]
-    by_cases hb : i < b.size
-    · rw [dite_eq_left hb]
-      dsimp only
-      rw [orLoop_toList, Array.toList_push, List.append_assoc, drop_cons a i hi, drop_cons b i hb,
-        orList]
+    (orLoop dst a b i).toList = dst.toList ++ orList (a.toList.drop i) (b.toList.drop i) :=
+  orLoop_toList_aux a b (max a.size b.size - i) dst i rfl
+
+private theorem xorLoop_toList_aux (a b : Array UInt64) : ∀ (k : Nat) (dst : Array UInt64) (i : Nat),
+    max a.size b.size - i = k →
+    (xorLoop dst a b i).toList = dst.toList ++ xorList (a.toList.drop i) (b.toList.drop i)
+  | 0, dst, i, hk => by
+    have hi : ¬ i < a.size := by omega
+    have hb : ¬ i < b.size := by omega
+    unfold xorLoop; rw [xorLoopN, dite_eq_right (show ¬ i < max a.size b.size by omega),
+      drop_nil a i hi, drop_nil b i hb, xorList, List.append_nil]
+  | k + 1, dst, i, hk => by
+    unfold xorLoop; rw [xorLoopN, dite_eq_left (show i < max a.size b.size by omega)]
+    by_cases hi : i < a.size
+    · rw [dite_eq_left hi]
+      by_cases hb : i < b.size
+      · rw [dite_eq_left hb]
+        dsimp only
+        rw [← xorLoop, xorLoop_toList_aux a b k _ (i + 1) (by omega), Array.toList_push, List.append_assoc,
+          drop_cons a i hi, drop_cons b i hb, xorList]
+        rfl
+      · rw [dite_eq_right hb, ← xorLoop, xorLoop_toList_aux a b k _ (i + 1) (by omega), Array.toList_push,
+          List.append_assoc, drop_cons a i hi, drop_nil b i hb, drop_nil b (i + 1) (by omega),
+          xorList_nil_right, xorList_nil_right]
+        rfl
+    · have hb : i < b.size := by omega
+      rw [dite_eq_right hi, dite_eq_left hb, ← xorLoop, xorLoop_toList_aux a b k _ (i + 1) (by omega),
+        Array.toList_push, List.append_assoc, drop_nil a i hi, drop_nil a (i + 1) (by omega),
+        drop_cons b i hb, xorList, xorList]
       rfl
-    · rw [dite_eq_right hb, orLoop_toList, Array.toList_push, List.append_assoc, drop_cons a i hi,
-        drop_nil b i hb, drop_nil b (i + 1) (by omega), orList_nil_right, orList_nil_right]
-      rfl
-  · rw [dite_eq_right hi]
-    by_cases hb : i < b.size
-    · rw [dite_eq_left hb, orLoop_toList, Array.toList_push, List.append_assoc, drop_nil a i hi,
-        drop_nil a (i + 1) (by omega), drop_cons b i hb, orList, orList]
-      rfl
-    · rw [dite_eq_right hb, drop_nil a i hi, drop_nil b i hb, orList, List.append_nil]
-termination_by max a.size b.size - i
 
 theorem xorLoop_toList (dst a b : Array UInt64) (i : Nat) :
-    (xorLoop dst a b i).toList = dst.toList ++ xorList (a.toList.drop i) (b.toList.drop i) := by
-  rw [xorLoop]
-  by_cases hi : i < a.size
-  · rw [dite_eq_left hi]
-    by_cases hb : i < b.size
-    · rw [dite_eq_left hb]
-      dsimp only
-      rw [xorLoop_toList, Array.toList_push, List.append_assoc, drop_cons a i hi, drop_cons b i hb,
-        xorList]
-      rfl
-    · rw [dite_eq_right hb, xorLoop_toList, Array.toList_push, List.append_assoc, drop_cons a i hi,
-        drop_nil b i hb, drop_nil b (i + 1) (by omega), xorList_nil_right, xorList_nil_right]
-      rfl
-  · rw [dite_eq_right hi]
-    by_cases hb : i < b.size
-    · rw [dite_eq_left hb, xorLoop_toList, Array.toList_push, List.append_assoc, drop_nil a i hi,
-        drop_nil a (i + 1) (by omega), drop_cons b i hb, xorList, xorList]
-      rfl
-    · rw [dite_eq_right hb, drop_nil a i hi, drop_nil b i hb, xorList, List.append_nil]
-termination_by max a.size b.size - i
+    (xorLoop dst a b i).toList = dst.toList ++ xorList (a.toList.drop i) (b.toList.drop i) :=
+  xorLoop_toList_aux a b (max a.size b.size - i) dst i rfl
 
 /-! ## The operations -/
 

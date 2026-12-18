@@ -1,34 +1,31 @@
 import IxMP.Nat.Lehmer
-import IxMP.Nat.Proof.Div
-import IxMP.Nat.Proof.Cmp
+import IxMP.Nat.Bits
+import IxMP.Nat.Cmp
+import IxMP.Nat.Div
 
 /-!
 # Greatest common divisor of naturals (`IxMP.Nat.Gcd`)
 
-`gcd x y` (`Nat.gcd`), by Lehmer's method with a result check (`IxMP.Nat.Lehmer`):
+`gcd x y` (`Nat.gcd`), by Lehmer's method with a result check (`IxMP.Nat.Lehmer`), driven by
+structural recursion on `fuel` (`x.limbs.size * 128 + 2` after ordering `y ≤ x`):
 
 * `y = 0`: `x`;
 * `y` of one limb: `gcdLimb` (`x % y` by `modLimb`, then Euclid on words);
-* `x < y`: `gcd y x`;
 * `x` of at most one limb more than `y`: one Lehmer step. The cofactor matrix `[p, q, r, s]` from the
   leading words (`lehmerMat`, unproved) is used only when it is not the identity, `matOk` accepts it
-  (`p s = q r + 1`), `p x ≥ q y` and `s y ≥ r x`; then `gcd` continues on `(p x - q y, s y - r x)`
-  (in the order that makes the second one smaller than `y`), which has the same gcd
-  (`IxMP.Natural.gcd_unimodular`). Otherwise, or when neither result is below `y`, one Euclid step;
-* otherwise one Euclid step: `gcd y (x % y)` (`IxMP.Natural.mod`).
+  (`p s = q r + 1`), `p x ≥ q y` and `s y ≥ r x`; then `(a, b) = (p x - q y, s y - r x)` is ordered
+  as `lo ≤ hi` and accepted when `lo = 0` or `log2 hi + log2 lo < log2 x + log2 y`. Otherwise one
+  Euclid step;
+* otherwise one Euclid step: `gcdFuel y (mod x y) fuel` (`IxMP.Natural.mod`).
 
-The recursion is measured by `y.toNat`; every recursive call is guarded by a run-time test that makes its
-second argument smaller (`blt`), so the termination argument refers to no correctness theorem (rule R15:
-`lt_of_blt` only); the Euclid step `gcd y (x % y)` is taken under `blt (x % y) y`, which `toNat_gcd` proves
-always holds (its other branch, returning `x`, is unreachable). Proved in `IxMP.Nat.Proof.Gcd`
+Every recursive call strictly decreases `log2 x + log2 y`, so the initial fuel exceeds the step
+count without importing proof modules. Proved in `IxMP.Nat.Proof.Gcd`
 (`toNat_gcd : (gcd x y).toNat = Nat.gcd x.toNat y.toNat`).
 -/
 
 set_option autoImplicit false
 
 namespace IxMP.Natural
-
-open IxMP.Spec
 
 /-- A natural with limbs is positive. -/
 theorem toNat_pos_of_size (y : Natural) (h : ¬ y.limbs.size = 0) : 0 < y.toNat := by
@@ -37,74 +34,50 @@ theorem toNat_pos_of_size (y : Natural) (h : ¬ y.limbs.size = 0) : 0 < y.toNat 
   unfold toNat
   omega
 
-theorem lt_of_blt {a b : Natural} (h : blt a b = true) : a.toNat < b.toNat := by
-  rw [blt_eq] at h
-  exact of_decide_eq_true h
-
-theorem mod_lt_of_size (x y : Natural) (h : ¬ y.limbs.size = 0) : (mod x y).toNat < y.toNat := by
-  rw [toNat_mod]
-  exact Nat.mod_lt _ (toNat_pos_of_size y h)
+/-- Structural helper for `gcd` expecting `y.toNat ≤ x.toNat` and
+`Nat.log2 x.toNat + Nat.log2 y.toNat < fuel`. -/
+def gcdFuel (x y : Natural) : Nat → Natural
+  | 0 => x
+  | fuel + 1 =>
+    if _h0 : y.limbs.size = 0 then x
+    else if h1 : y.limbs.size = 1 then gcdLimb x (y.limbs[0]'(by omega))
+    else if hs : x.limbs.size ≤ y.limbs.size + 1 then
+      if hx : 2 ≤ x.limbs.size then
+        let m := lehmerMat x.limbs y.limbs hx hs
+        if hm : 4 ≤ m.size then
+          let q := m[1]
+          let r := m[2]
+          if (q ||| r) = 0 then gcdFuel y (mod x y) fuel
+          else
+            let p := m[0]
+            let s := m[3]
+            if matOk p q r s = 1 then
+              let t1 := mulLimbN x p
+              let u1 := mulLimbN y q
+              if ble u1 t1 = true then
+                let t2 := mulLimbN y s
+                let u2 := mulLimbN x r
+                if ble u2 t2 = true then
+                  let a := sub t1 u1
+                  let b := sub t2 u2
+                  if blt a b = true then
+                    if a.limbs.size = 0 then b
+                    else if log2Nat b + log2Nat a < log2Nat x + log2Nat y then gcdFuel b a fuel
+                    else gcdFuel y (mod x y) fuel
+                  else
+                    if b.limbs.size = 0 then a
+                    else if log2Nat a + log2Nat b < log2Nat x + log2Nat y then gcdFuel a b fuel
+                    else gcdFuel y (mod x y) fuel
+                else gcdFuel y (mod x y) fuel
+              else gcdFuel y (mod x y) fuel
+            else gcdFuel y (mod x y) fuel
+        else gcdFuel y (mod x y) fuel
+      else gcdFuel y (mod x y) fuel
+    else gcdFuel y (mod x y) fuel
 
 /-- **`Nat.gcd x y`** (Lehmer's method, checked, with Euclid steps as the fallback). -/
 def gcd (x y : Natural) : Natural :=
-  if h0 : y.limbs.size = 0 then x
-  else if h1 : y.limbs.size = 1 then gcdLimb x (y.limbs[0]'(by omega))
-  else if _hlt : blt x y = true then gcd y x
-  else if hs : x.limbs.size ≤ y.limbs.size + 1 then
-    if hx : 2 ≤ x.limbs.size then
-      let m := lehmerMat x.limbs y.limbs hx hs
-      if hm : 4 ≤ m.size then
-        let q := m[1]
-        let r := m[2]
-        let z := q ||| r
-        if _hz : z = 0 then
-          let e := mod x y
-          if _he : blt e y = true then gcd y e else x
-        else
-          let p := m[0]
-          let s := m[3]
-          if _hd : matOk p q r s = 1 then
-            let t1 := mulLimbN x p
-            let u1 := mulLimbN y q
-            if _hb1 : ble u1 t1 = true then
-              let t2 := mulLimbN y s
-              let u2 := mulLimbN x r
-              if _hb2 : ble u2 t2 = true then
-                let b := sub t2 u2
-                if _hc : blt b y = true then
-                  let a := sub t1 u1
-                  gcd a b
-                else
-                  let a := sub t1 u1
-                  if _hc' : blt a y = true then gcd b a
-                  else
-                    let e := mod x y
-                    if _he : blt e y = true then gcd y e else x
-              else
-                let e := mod x y
-                if _he : blt e y = true then gcd y e else x
-            else
-              let e := mod x y
-              if _he : blt e y = true then gcd y e else x
-          else
-            let e := mod x y
-            if _he : blt e y = true then gcd y e else x
-      else
-        let e := mod x y
-        if _he : blt e y = true then gcd y e else x
-    else
-      let e := mod x y
-      if _he : blt e y = true then gcd y e else x
-  else
-    let e := mod x y
-    if _he : blt e y = true then gcd y e else x
-termination_by y.toNat
-decreasing_by
-  all_goals
-    first
-    | exact lt_of_blt _hlt
-    | exact lt_of_blt _hc
-    | exact lt_of_blt _hc'
-    | exact lt_of_blt _he
+  if blt x y = true then gcdFuel y x (y.limbs.size * 128 + 2)
+  else gcdFuel x y (x.limbs.size * 128 + 2)
 
 end IxMP.Natural

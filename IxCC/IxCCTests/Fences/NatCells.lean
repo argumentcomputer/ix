@@ -983,16 +983,16 @@ end IxCCTests.Fences.NatCellsLibrary
 /-- info: 'IxCC.BigNat.NatEntry.gcd_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.gcd_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eqn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftLeft_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eqn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftRight_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.pred_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.pred_eqn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.pred_eqn
 
-/-- info: 'IxCC.BigNat.NatEntry.beq_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.BigNat.NatEntry.beq_eqn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.beq_eqn
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natDiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -1462,7 +1462,7 @@ private theorem normalize_eq_trimWindowLen (tab : Array UInt64) (off : Nat) :
       NormTrimPost tab off len (normalize a) hle
   | 0, a, hle, hsz, _ => by
     have ha0 : ¬ 0 < a.size := by omega
-    rw [normalize, dite_eq_right ha0]
+    rw [normalize_unfold, dite_eq_right ha0]
     refine ⟨by unfold trimWindowLen; exact hsz, fun i hi => by omega⟩
   | len + 1, a, hle, hsz, hag => by
     have haPos : 0 < a.size := by omega
@@ -1470,7 +1470,7 @@ private theorem normalize_eq_trimWindowLen (tab : Array UInt64) (off : Nat) :
       have h1 := hag len (by omega)
       have hidx : a.size - 1 = len := by omega
       simpa only [hidx] using h1
-    rw [normalize, dite_eq_left haPos, htop]
+    rw [normalize_unfold, dite_eq_left haPos, htop]
     by_cases hz : tab[off + len]'(by omega) = 0
     · rw [ite_eq_left hz]
       have hrec := normalize_eq_trimWindowLen tab off len a.pop (by omega)

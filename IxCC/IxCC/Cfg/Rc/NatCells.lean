@@ -99,11 +99,18 @@ where
         | none => (acc, s)
       go fuel next.1 next.2
 
+private def keyBase : Key.GKey → Key.GKey
+  | .spec g _ | .worker g _ => keyBase g
+  | g => g
+
 /-- A function's name in a refusal: its id and its key's constant. -/
 def funLabel (F : Fir.Program) (f : Fir.FunId) : String :=
   match ((F.fun? f).map (·.key) : Option Key.GKey) with
-  | some (.const c _) | some (.byName c _) | some (.recStar c _) => s!"f{f} (constant c{c})"
-  | _ => s!"f{f}"
+  | some k =>
+    match keyBase k with
+    | .const c _ | .byName c _ | .recStar c _ => s!"f{f} (constant c{c})"
+    | _ => s!"f{f} ({reprStr k})"
+  | none => s!"f{f}"
 
 /-- The refusal of a function reached both from the library `lib` (reached from `entries`) and
 from the program's other roots. -/
@@ -634,9 +641,12 @@ def libraryDescentRefusal (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : Optio
   let cert := Fir.Descent.produce F lib
   if Fir.Descent.check F lib cert then none
   else
-    some <| match Fir.Descent.firstFailure F lib cert with
-      | some (f, e) => s!"natRep.libraryDescent: {funLabel F f}: {e.describe}"
-      | none => "natRep.libraryDescent: a library function has no descent certificate"
+    let all := Fir.Descent.allFailures F lib cert
+    some <| match all with
+      | [] => "natRep.libraryDescent: a library function has no descent certificate"
+      | fs =>
+        let shown := (fs.take 30).map fun (f, e) => s!"{funLabel F f}: {e.describe}"
+        s!"natRep.libraryDescent ({fs.length}): {"; ".intercalate shown}"
 
 /-- The source functions `0, …, n - 1` of the consumed program, lowered with cells: through
 `Rt.NatCells.functions` over `cellTables` of `cellsLayout W arrL`, the functions the entries

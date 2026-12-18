@@ -155,8 +155,8 @@ theorem decLoop_step (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.
       if dst[dOff + i]'hdi < dst[dOff + i]'hdi - 1 then
         decLoop (dst.set (dOff + i) (dst[dOff + i]'hdi - 1) hdi) dOff m hd' (i + 1)
       else dst.set (dOff + i) (dst[dOff + i]'hdi - 1) hdi := by
-  conv => lhs; rw [decLoop]
-  exact dite_eq_left hin
+  unfold decLoop
+  rw [show m - i = (m - (i + 1)) + 1 by omega, decLoopFuel, dite_eq_left hin]
 
 /-- What `decLoop` from limb `i` establishes: the window `[dOff + i, dOff + m)` minus one, modulo its
 size (the borrow out `β`). -/
@@ -173,9 +173,8 @@ theorem decLoop_post (dOff m : Nat) :
   intro k
   induction k with
   | zero =>
-    intro dst hd i hk hi
-    have hni : ¬ i < m := by omega
-    rw [decLoop, dite_eq_right hni]
+    intro dst hd i hk _hi
+    rw [decLoop, hk, decLoopFuel]
     unfold DecPost
     refine ⟨rfl, fun _ _ => rfl, 1, Nat.le_refl 1, ?_⟩
     rw [hk, natOfWindow_zero, Nat.pow_zero]
@@ -236,8 +235,9 @@ theorem subNInLoop_step (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bO
       subNInLoop
         (dst.set (dOff + i) (IxMP.Word.subBorrowLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) hdi) dOff b bOff
         n m hnm hd' hb (i + 1) (IxMP.Word.subBorrowOut (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) := by
-  conv => lhs; rw [subNInLoop]
-  exact dite_eq_left hin
+  conv => lhs; rw [subNInLoop, show n - i = (n - (i + 1)) + 1 by omega, subNInLoopFuel]
+  rw [dite_eq_left hin]
+  rfl
 
 /-- What the loop of `subNIn` from limb `i` establishes about its result `r`. -/
 def SubInPost (dst r b : Array UInt64) (dOff bOff n m i : Nat) (c : UInt64) : Prop :=
@@ -258,7 +258,7 @@ theorem subNInLoop_post (b : Array UInt64) (bOff n m dOff : Nat) (hnm : n ≤ m)
     intro dst hd i c hk hi hc
     have hni : ¬ i < n := by omega
     have hin : i = n := by omega
-    rw [subNInLoop, dite_eq_right hni]
+    rw [subNInLoop, hk, subNInLoopFuel]
     by_cases hc0 : c = 0
     · rw [ite_eq_left hc0]
       unfold SubInPost

@@ -99,13 +99,19 @@ theorem subMulRowFast_eq_loop (a : Array UInt64) (j : Nat) (m : UInt64) :
       subMulRowFast dst j a a.size m hd ha i c = subMulRowLoop dst j a m i c
   | 0, dst, i, c, hd, ha, hk, hi => by
     have hni : ¬ i < a.size := by omega
-    rw [subMulRowFast, dite_eq_right hni, subMulRowLoop, dite_eq_right hni, dite_eq_left hd]
+    rw [subMulRowFast, hk, subMulRowFastFuel, subMulRowLoop, dite_eq_right hni, dite_eq_left hd]
   | k + 1, dst, i, c, hd, ha, hk, hi => by
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
-    rw [subMulRowFast, dite_eq_left hin, subMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
-    exact subMulRowFast_eq_loop a j m k _ (i + 1) _ (by rw [Array.size_set]; exact hd) ha
-      (by omega) hin
+    rw [subMulRowFast, hk, subMulRowFastFuel, dite_eq_left hin, subMulRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    have hrec := subMulRowFast_eq_loop a j m k
+      (dst.set (j + i) (IxMP.Word.subBorrowLo (dst[j + i]'hdi) (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) 0) hdi)
+      (i + 1)
+      (IxMP.Word.mulWideHi (a[i]'hin) m + IxMP.Word.addCarryOut (IxMP.Word.mulWideLo (a[i]'hin) m) c 0 +
+        IxMP.Word.subBorrowOut (dst[j + i]'hdi) (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo (a[i]'hin) m) c 0) 0)
+      (by rw [Array.size_set]; exact hd) ha (by omega) hin
+    rw [subMulRowFast, show a.size - (i + 1) = k by omega] at hrec
+    exact hrec
 
 theorem subMulRow_eq_loop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
     (h : j + a.size < dst.size) :
@@ -212,13 +218,18 @@ theorem addRowFast_eq_loop (b : Array UInt64) (j : Nat) :
       addRowFast dst j b b.size hd hb i c = addRowLoop dst j b i c
   | 0, dst, i, c, hd, hb, hk, hi => by
     have hni : ¬ i < b.size := by omega
-    rw [addRowFast, dite_eq_right hni, addRowLoop, dite_eq_right hni, dite_eq_left hd]
+    rw [addRowFast, hk, addRowFastFuel, addRowLoop, dite_eq_right hni, dite_eq_left hd]
   | k + 1, dst, i, c, hd, hb, hk, hi => by
     have hin : i < b.size := by omega
     have hdi : j + i < dst.size := by omega
-    rw [addRowFast, dite_eq_left hin, addRowLoop, dite_eq_left hin, dite_eq_left hdi]
-    exact addRowFast_eq_loop b j k _ (i + 1) _ (by rw [Array.size_set]; exact hd) hb
-      (by omega) hin
+    rw [addRowFast, hk, addRowFastFuel, dite_eq_left hin, addRowLoop, dite_eq_left hin, dite_eq_left hdi]
+    have hrec := addRowFast_eq_loop b j k
+      (dst.set (j + i) (IxMP.Word.addCarryLo (dst[j + i]'hdi) (b[i]'hin) c) hdi)
+      (i + 1)
+      (IxMP.Word.addCarryOut (dst[j + i]'hdi) (b[i]'hin) c)
+      (by rw [Array.size_set]; exact hd) hb (by omega) hin
+    rw [addRowFast, show b.size - (i + 1) = k by omega] at hrec
+    exact hrec
 
 theorem addRow_eq_loop (dst : Array UInt64) (j : Nat) (b : Array UInt64)
     (h : j + b.size < dst.size) :

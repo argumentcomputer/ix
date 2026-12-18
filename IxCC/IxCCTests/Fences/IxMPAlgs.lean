@@ -190,7 +190,7 @@ axiom. Expected messages are verbatim. -/
 /-- info: 'IxMP.Mpn.mulKW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.mulKW_spec
 
-/-- info: 'IxMP.Mpn.sq_decomp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.sq_decomp' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.sq_decomp
 
 /-- info: 'IxMP.Mpn.sqOff_congr' depends on axioms: [propext, Quot.sound] -/
@@ -199,7 +199,7 @@ axiom. Expected messages are verbatim. -/
 /-- info: 'IxMP.Mpn.diagSq_congr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.diagSq_congr
 
-/-- info: 'IxMP.Mpn.sqOff_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.sqOff_lt' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.sqOff_lt
 
 /-- info: 'IxMP.Mpn.sqrRowsW_step' depends on axioms: [propext, Quot.sound] -/
@@ -211,7 +211,7 @@ axiom. Expected messages are verbatim. -/
 /-- info: 'IxMP.Mpn.addDiagW_step' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addDiagW_step
 
-/-- info: 'IxMP.Mpn.addDiagW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addDiagW_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addDiagW_spec
 
 /-- info: 'IxMP.Mpn.sqrBaseW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -244,7 +244,7 @@ axiom. Expected messages are verbatim. -/
 /-- info: 'IxMP.Mpn.lshW_exact' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.lshW_exact
 
-/-- info: 'IxMP.Mpn.toom_ident' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.toom_ident' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.toom_ident
 
 /-- info: 'IxMP.Mpn.toomEval_spec' depends on axioms: [propext, Quot.sound] -/
@@ -262,7 +262,7 @@ axiom. Expected messages are verbatim. -/
 /-- info: 'IxMP.Mpn.natOfWindow_three' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.natOfWindow_three
 
-/-- info: 'IxMP.Mpn.lt_nine' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.lt_nine' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.lt_nine
 
 /-- info: 'IxMP.Mpn.toomNode_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/

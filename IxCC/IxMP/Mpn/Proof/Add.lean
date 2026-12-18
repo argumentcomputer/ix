@@ -154,8 +154,8 @@ theorem incLoop_step (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.
       if dst[dOff + i]'hdi + 1 < dst[dOff + i]'hdi then
         incLoop (dst.set (dOff + i) (dst[dOff + i]'hdi + 1) hdi) dOff m hd' (i + 1)
       else dst.set (dOff + i) (dst[dOff + i]'hdi + 1) hdi := by
-  conv => lhs; rw [incLoop]
-  exact dite_eq_left hin
+  unfold incLoop
+  rw [show m - i = (m - (i + 1)) + 1 by omega, incLoopFuel, dite_eq_left hin]
 
 /-- What `incLoop` from limb `i` establishes: the window `[dOff + i, dOff + m)` plus one, modulo its
 size (the carry out `β`). -/
@@ -172,9 +172,8 @@ theorem incLoop_post (dOff m : Nat) :
   intro k
   induction k with
   | zero =>
-    intro dst hd i hk hi
-    have hni : ¬ i < m := by omega
-    rw [incLoop, dite_eq_right hni]
+    intro dst hd i hk _hi
+    rw [incLoop, hk, incLoopFuel]
     unfold IncPost
     refine ⟨rfl, fun _ _ => rfl, 1, Nat.le_refl 1, ?_⟩
     rw [hk, natOfWindow_zero, Nat.pow_zero]
@@ -235,8 +234,8 @@ theorem addNInLoop_step (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bO
       addNInLoop
         (dst.set (dOff + i) (IxMP.Word.addCarryLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) hdi) dOff b bOff
         n m hnm hd' hb (i + 1) (IxMP.Word.addCarryOut (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) := by
-  conv => lhs; rw [addNInLoop]
-  exact dite_eq_left hin
+  unfold addNInLoop
+  rw [show n - i = (n - (i + 1)) + 1 by omega, addNInLoopFuel, dite_eq_left hin]
 
 /-- What the loop of `addNIn` from limb `i` establishes about its result `r`. -/
 def AddInPost (dst r b : Array UInt64) (dOff bOff n m i : Nat) (c : UInt64) : Prop :=
@@ -255,9 +254,8 @@ theorem addNInLoop_post (b : Array UInt64) (bOff n m dOff : Nat) (hnm : n ≤ m)
   induction k with
   | zero =>
     intro dst hd i c hk hi hc
-    have hni : ¬ i < n := by omega
     have hin : i = n := by omega
-    rw [addNInLoop, dite_eq_right hni]
+    rw [addNInLoop, hk, addNInLoopFuel]
     by_cases hc0 : c = 0
     · rw [ite_eq_left hc0]
       unfold AddInPost

@@ -1,5 +1,6 @@
 import IxCC.BigNat.NatEntry
 import IxCC.BigNat.Proof
+import IxMP.Nat
 
 /-! # The entries over `Nat` are the `Nat` operations (`IxCC.BigNat.Proof.NatEntry`)
 
@@ -188,29 +189,50 @@ theorem le_of_countBig {s : Nat} (h : countBig s = true) : 2 ^ 63 ≤ s := by
 
 /-! ## One equation per entry -/
 
+private theorem ofLimbs_eq_ixmp (a : Array UInt64) : ofLimbs a = IxMP.Spec.natOfLimbs a.toList := by
+  cases a with
+  | mk ls =>
+    induction ls with
+    | nil => rfl
+    | cons l ls ih =>
+      rw [IxCC.NatRep.ofLimbs_mk_cons, ih]
+      rfl
+
+private theorem ixmp_toNat_ofLimbs_toLimbs (n : Nat) :
+    (IxMP.Natural.ofLimbs (toLimbs n)).toNat = n := by
+  rw [IxMP.Natural.toNat_ofLimbs, ← ofLimbs_eq_ixmp, IxCC.NatRep.ofLimbs_toLimbs]
+
+private theorem ofLimbs_ixmp_limbs (x : IxMP.Natural) : ofLimbs x.limbs = x.toNat :=
+  ofLimbs_eq_ixmp x.limbs
+
 theorem add_eq (a b : Nat) : add a b = a + b := by
   unfold add
-  rw [ofLimbs_eq_toNat, toNat_add, toNat_toLimbs, toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_add, ixmp_toNat_ofLimbs_toLimbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 theorem sub_eq (a b : Nat) : sub a b = a - b := by
   unfold sub
-  rw [ofLimbs_eq_toNat, toNat_subRaw, toNat_toLimbs, toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_sub, ixmp_toNat_ofLimbs_toLimbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 theorem pred_eq (a : Nat) : pred a = a - 1 := by
   unfold pred
-  rw [ofLimbs_eq_toNat, toNat_pred (wf_toLimbs a), toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_pred, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem mul_eq (a b : Nat) : mul a b = a * b := by
   unfold mul
-  rw [ofLimbs_eq_toNat, toNat_mul, toNat_toLimbs, toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_mul, ixmp_toNat_ofLimbs_toLimbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 theorem div_eq (a b : Nat) : div a b = a / b := by
   unfold div
-  rw [ofLimbs_eq_toNat, toNat_div, toNat_toLimbs, toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_div, ixmp_toNat_ofLimbs_toLimbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 theorem mod_eq (a b : Nat) : mod a b = a % b := by
   unfold mod
-  rw [ofLimbs_eq_toNat, toNat_mod, toNat_toLimbs, toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_mod, ixmp_toNat_ofLimbs_toLimbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 theorem pow_eq (a e : Nat) : pow a e = a ^ e := by
   unfold pow
@@ -230,45 +252,80 @@ theorem pow_eq (a e : Nat) : pow a e = a ^ e := by
       exact (Nat.zero_pow he).symm
     · subst h1
       exact (Nat.one_pow e).symm
-  · rw [ofLimbs_eq_toNat, toNat_pow, toNat_toLimbs]
+  · rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_pow, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem gcd_eq (a b : Nat) : gcd a b = Nat.gcd a b := by
   unfold gcd
-  rw [ofLimbs_eq_toNat, toNat_gcd, toNat_toLimbs, toNat_toLimbs]
+  rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_gcd, ixmp_toNat_ofLimbs_toLimbs,
+    ixmp_toNat_ofLimbs_toLimbs]
 
 theorem cmp_eq (a b : Nat) : cmp a b = compare a b := by
   unfold cmp
-  rw [cmp_spec (wf_toLimbs a) (wf_toLimbs b), toNat_toLimbs, toNat_toLimbs]
+  rw [IxMP.Natural.cmp_eq, ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem beq_eq (a b : Nat) : beq a b = (a == b) := by
   unfold beq
-  rw [beq_spec (wf_toLimbs a) (wf_toLimbs b), toNat_toLimbs, toNat_toLimbs]
+  rw [IxMP.Natural.beq_eq, ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
+  rfl
 
 theorem ble_eq (a b : Nat) : ble a b = decide (a ≤ b) := by
   unfold ble
-  rw [ble_spec (wf_toLimbs a) (wf_toLimbs b)]
-  simp only [toNat_toLimbs]
+  rw [IxMP.Natural.ble_eq, ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem blt_eq (a b : Nat) : blt a b = decide (a < b) := by
   unfold blt
-  rw [blt_spec (wf_toLimbs a) (wf_toLimbs b)]
-  simp only [toNat_toLimbs]
+  rw [IxMP.Natural.blt_eq, ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
+
+private theorem eq_zero_of_toLimbs_size_zero {n : Nat} (h : (toLimbs n).size = 0) : n = 0 := by
+  have he : toLimbs n = #[] := Array.eq_empty_of_size_eq_zero h
+  have hn := IxCC.NatRep.ofLimbs_toLimbs n
+  rw [he] at hn
+  exact hn.symm
 
 theorem land_eq (a b : Nat) : land a b = a &&& b := by
   unfold land
-  rw [ofLimbs_eq_toNat, toNat_land, toNat_toLimbs, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i h
+    simp only [Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with ha | hb
+    · rw [eq_zero_of_toLimbs_size_zero ha, Nat.zero_and]
+    · rw [eq_zero_of_toLimbs_size_zero hb, Nat.and_zero]
+  · rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_land, ixmp_toNat_ofLimbs_toLimbs,
+      ixmp_toNat_ofLimbs_toLimbs]
 
 theorem lor_eq (a b : Nat) : lor a b = a ||| b := by
   unfold lor
-  rw [ofLimbs_eq_toNat, toNat_lor, toNat_toLimbs, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i hb
+    rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp hb), Nat.or_zero]
+  · split
+    · rename_i ha
+      rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp ha), Nat.zero_or]
+    · rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_lor, ixmp_toNat_ofLimbs_toLimbs,
+        ixmp_toNat_ofLimbs_toLimbs]
 
 theorem xor_eq (a b : Nat) : xor a b = a ^^^ b := by
   unfold xor
-  rw [ofLimbs_eq_toNat, toNat_xor, toNat_toLimbs, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i hb
+    rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp hb), Nat.xor_zero]
+  · split
+    · rename_i ha
+      rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp ha), Nat.zero_xor]
+    · rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_xor, ixmp_toNat_ofLimbs_toLimbs,
+        ixmp_toNat_ofLimbs_toLimbs]
 
 theorem shiftLeft_eq (a s : Nat) : shiftLeft a s = a <<< s := by
   unfold shiftLeft
-  rw [ofLimbs_eq_toNat, toNat_shiftLeft, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i ha
+    rw [eq_zero_of_toLimbs_size_zero (beq_iff_eq.mp ha), Nat.shiftLeft_eq, Nat.zero_mul]
+  · rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_shiftLeft, ixmp_toNat_ofLimbs_toLimbs,
+      Nat.shiftLeft_eq]
 
 theorem shiftLeft_eq_mul (a s : Nat) : shiftLeft a s = a * 2 ^ s := by
   rw [shiftLeft_eq, Nat.shiftLeft_eq]
@@ -283,19 +340,20 @@ theorem shiftRight_eq (a s : Nat) : shiftRight a s = a >>> s := by
     have hlt : a < 2 ^ s :=
       lt_two_pow_of_size hsz (Nat.le_trans (by decide) (le_of_countBig hb))
     rw [Nat.shiftRight_eq_div_pow, Nat.div_eq_of_lt hlt]
-  · rw [ofLimbs_eq_toNat, toNat_shiftRight, toNat_toLimbs]
+  · rw [ofLimbs_ixmp_limbs, IxMP.Natural.toNat_shiftRight, ixmp_toNat_ofLimbs_toLimbs,
+      Nat.shiftRight_eq_div_pow]
 
 theorem shiftRight_eq_div (a s : Nat) : shiftRight a s = a / 2 ^ s := by
   rw [shiftRight_eq, Nat.shiftRight_eq_div_pow]
 
 theorem log2_eq (a : Nat) : log2 a = Nat.log2 a := by
   unfold log2
-  rw [log2_spec (wf_toLimbs a), toNat_toLimbs]
+  rw [IxMP.Natural.log2Nat_eq, ixmp_toNat_ofLimbs_toLimbs]
 
 /-- **`toDecimal` is `toString`** (`Nat.repr`): the decimal digits, most significant first, with
 no leading zero, `"0"` for `0`. -/
 theorem toDecimal_eq (a : Nat) : toDecimal a = toString a :=
-  (IxCC.BigNat.toDecimal_eq_repr (toLimbs a)).trans (congrArg Nat.repr (toNat_toLimbs a))
+  (IxMP.Natural.toDecimal_eq_repr _).trans (congrArg Nat.repr (ixmp_toNat_ofLimbs_toLimbs a))
 
 /-- **`ofDecimal` is `Nat.ofDigitChars`** on a non-empty string of ASCII digits, the side
 condition under which it answers; on any other string it is `none`. (`String.toNat?` differs:
@@ -311,7 +369,9 @@ theorem ofDecimal_eq (s : String) :
 
 /-- Parsing the digits of a natural gives the natural back. -/
 theorem ofDecimal_toDecimal (a : Nat) : ofDecimal (toDecimal a) = some a := by
-  unfold ofDecimal toDecimal
+  rw [toDecimal_eq, show toString a = IxCC.BigNat.toDecimal (toLimbs a) from
+    ((IxCC.BigNat.toDecimal_eq_repr (toLimbs a)).trans (congrArg Nat.repr (toNat_toLimbs a))).symm]
+  unfold ofDecimal
   rw [IxCC.BigNat.ofDecimal_toDecimal (wf_toLimbs a), Option.map_some,
     IxCC.NatRep.ofLimbs_toLimbs]
 

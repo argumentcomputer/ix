@@ -31,7 +31,35 @@ theorem size_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64) 
     rw [appendFrom, dite_eq_left hi, ih _ (i + 1) (by omega), Array.size_push]
     omega
 
-private theorem mulRows_post (a b : Array UInt64) :
+private theorem mulRowsFuel_eq (a b : Array UInt64) : ∀ (f1 f2 : Nat) (acc : Array UInt64) (j : Nat),
+    b.size - j ≤ f1 → b.size - j ≤ f2 →
+    mulRowsFuel a b acc j f1 = mulRowsFuel a b acc j f2
+  | 0, 0, _, _, _, _ => rfl
+  | 0, _ + 1, acc, j, h1, _ => by
+    rw [mulRowsFuel, mulRowsFuel, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | _ + 1, 0, acc, j, _, h2 => by
+    rw [mulRowsFuel, mulRowsFuel, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | f1 + 1, f2 + 1, acc, j, h1, h2 => by
+    rw [mulRowsFuel, mulRowsFuel]
+    by_cases hj1 : j + 1 < b.size
+    · rw [dite_eq_left hj1, dite_eq_left hj1]
+      exact mulRowsFuel_eq a b f1 f2 _ (j + 2) (by omega) (by omega)
+    · rw [dite_eq_right hj1, dite_eq_right hj1]
+
+theorem mulRows_unfold (a b acc : Array UInt64) (j : Nat) :
+    mulRows a b acc j =
+      if hj1 : j + 1 < b.size then
+        mulRows a b (Mpn.addMul2Row acc j a (b[j]'(by omega)) (b[j + 1]'hj1)) (j + 2)
+      else if hj : j < b.size then Mpn.addMulRow acc j a (b[j]'hj)
+      else acc := by
+  unfold mulRows
+  rw [mulRowsFuel_eq a b (b.size - j) (b.size - j + 1) acc j (Nat.le_refl _) (by omega), mulRowsFuel]
+  by_cases hj1 : j + 1 < b.size
+  · rw [dite_eq_left hj1, dite_eq_left hj1]
+    exact mulRowsFuel_eq a b (b.size - j) (b.size - (j + 2)) _ (j + 2) (by omega) (Nat.le_refl _)
+  · rw [dite_eq_right hj1, dite_eq_right hj1]
+
+theorem mulRows_post (a b : Array UInt64) :
     ∀ (K k : Nat) (acc : Array UInt64) (j : Nat), k < K → b.size - j = k → j ≤ b.size →
       acc.size = a.size + b.size →
       natOfWindow acc 0 (a.size + j) = natOfWindow a 0 a.size * natOfWindow b 0 j →
@@ -46,8 +74,7 @@ private theorem mulRows_post (a b : Array UInt64) :
     by_cases hj1 : j + 1 < b.size
     · have hj0 : j < b.size := by omega
       have h : j + a.size + 1 < acc.size := by omega
-      rw [mulRows, dite_eq_left hj1]
-      dsimp only
+      rw [mulRows_unfold, dite_eq_left hj1]
       obtain ⟨hsize, hframe, hval⟩ := Mpn.addMul2Row_spec acc j a (b[j]'hj0) (b[j + 1]'hj1) h
       apply ih (b.size - (j + 2)) (Mpn.addMul2Row acc j a (b[j]'hj0) (b[j + 1]'hj1)) (j + 2)
         (by omega) rfl (by omega) (by rw [hsize]; exact hs)
@@ -72,7 +99,7 @@ private theorem mulRows_post (a b : Array UInt64) :
     · by_cases hjb : j < b.size
       · have h : j + a.size < acc.size := by omega
         have heq : j + 1 = b.size := by omega
-        rw [mulRows, dite_eq_right hj1, dite_eq_left hjb]
+        rw [mulRows_unfold, dite_eq_right hj1, dite_eq_left hjb]
         obtain ⟨hsize, hframe, hval⟩ := Mpn.addMulRow_spec acc j a (b[j]'hjb) h
         generalize Mpn.addMulRow acc j a (b[j]'hjb) = acc' at hsize hframe hval ⊢
         refine ⟨by rw [hsize]; exact hs, ?_⟩
@@ -88,7 +115,7 @@ private theorem mulRows_post (a b : Array UInt64) :
           Nat.mul_left_comm ((2 ^ 64) ^ j) (natOfWindow a 0 a.size), Nat.mul_add (natOfWindow a 0 a.size) (natOfWindow b 0 j)]
         omega
       · have hjn : j = b.size := by omega
-        rw [mulRows, dite_eq_right hj1, dite_eq_right hjb]
+        rw [mulRows_unfold, dite_eq_right hj1, dite_eq_right hjb]
         rw [hjn] at hv
         exact ⟨hs, hv⟩
 

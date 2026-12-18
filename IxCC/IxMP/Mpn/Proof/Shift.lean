@@ -183,13 +183,24 @@ theorem lshiftPush_spec (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
 
 /-! ## Right shift -/
 
+theorem rshiftLoop_unfold (dst a : Array UInt64) (s : UInt64) (i : Nat) (x : UInt64) :
+    rshiftLoop dst a s i x =
+      if hi : i + 1 < a.size then
+        rshiftLoop (dst.push ((x >>> s) + (((a[i + 1]'hi) <<< 1) <<< (63 - s)))) a s (i + 1)
+          (a[i + 1]'hi)
+      else dst.push (x >>> s) := by
+  unfold rshiftLoop
+  rw [rshiftLoopN]
+  by_cases hi : i + 1 < a.size
+  · rw [dite_eq_left hi, dite_eq_left (show i < a.size - 1 by omega)]
+  · rw [dite_eq_right hi, dite_eq_right (show ¬ i < a.size - 1 by omega)]
+
 theorem rshiftLoop_step (dst a : Array UInt64) (s : UInt64) (i : Nat) (x : UInt64)
     (hin : i + 1 < a.size) :
     rshiftLoop dst a s i x =
       rshiftLoop (dst.push ((x >>> s) + (((a[i + 1]'hin) <<< 1) <<< (63 - s)))) a s (i + 1)
         (a[i + 1]'hin) := by
-  conv => lhs; rw [rshiftLoop]
-  exact dite_eq_left hin
+  rw [rshiftLoop_unfold, dite_eq_left hin]
 
 /-- What the loop of `rshiftLoop` from limb `i` establishes about its result `res`. -/
 def RshiftPost (dst res a : Array UInt64) (s : UInt64) (i : Nat) : Prop :=
@@ -203,7 +214,7 @@ theorem rshiftLoop_post (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
   induction k with
   | zero =>
     intro dst i x hk hd hx
-    rw [rshiftLoop, dite_eq_right (show ¬ i + 1 < a.size by omega)]
+    rw [rshiftLoop_unfold, dite_eq_right (show ¬ i + 1 < a.size by omega)]
     refine ⟨by rw [Array.size_push]; omega, ?_, ?_⟩
     · intro j hj
       rw [limbAt_push, ite_eq_right (show ¬ j = dst.size by omega)]
@@ -240,11 +251,15 @@ theorem rshiftFast_eq_loop (a : Array UInt64) (s : UInt64) :
       rshiftFast dst a a.size s ha i x = rshiftLoop dst a s i x
   | 0, dst, i, x, ha, hk => by
     have hni : ¬ i + 1 < a.size := by omega
-    rw [rshiftFast, dite_eq_right hni, rshiftLoop, dite_eq_right hni]
+    rw [rshiftLoop_unfold, dite_eq_right hni, rshiftFast, dite_eq_left (show 0 < a.size by omega),
+      rshiftFastN, dite_eq_right (show ¬ i < a.size - 1 by omega)]
   | k + 1, dst, i, x, ha, hk => by
     have hin : i + 1 < a.size := by omega
-    rw [rshiftFast, dite_eq_left hin, rshiftLoop, dite_eq_left hin]
-    exact rshiftFast_eq_loop a s k _ (i + 1) _ ha (by omega)
+    have hpos : 0 < a.size := by omega
+    rw [rshiftLoop_unfold, dite_eq_left hin, rshiftFast, dite_eq_left hpos,
+      rshiftFastN, dite_eq_left (show i < a.size - 1 by omega)]
+    exact (by rw [rshiftFast, dite_eq_left hpos] at *; exact ·)
+      (rshiftFast_eq_loop a s k _ (i + 1) _ ha (by omega))
 
 theorem rshiftPush_eq_loop (a : Array UInt64) (s : UInt64) (h : 0 < a.size) :
     rshiftPush a s = rshiftLoop (Array.emptyWithCapacity a.size) a s 0 (a[0]'h) := by

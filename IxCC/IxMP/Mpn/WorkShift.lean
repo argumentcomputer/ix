@@ -38,17 +38,21 @@ def lshW (w : Array UInt64) (d a e : Nat) (s c : UInt64) : Array UInt64 :=
   else if hd : d < w.size then w.set d c hd else w
 termination_by e - a
 
-/-- The loop of `rshInW` at limb `d`, whose old value `x` was already read. -/
-def rshInLoop (w : Array UInt64) (d e : Nat) (s x : UInt64) : Array UInt64 :=
-  if d + 1 < e then
+/-- The loop of `rshInW` at limb `d` up to `last = e - 1`, whose old value `x` was already read. -/
+def rshInLoopN (w : Array UInt64) (d last : Nat) (s x : UInt64) : Array UInt64 :=
+  if d < last then
     if hd : d + 1 < w.size then
       let y := w[d + 1]
       let yt := (y <<< 1) <<< (63 - s)
       let r := (x >>> s) + yt
-      rshInLoop (w.set d r (by omega)) (d + 1) e s y
+      rshInLoopN (w.set d r (by omega)) (d + 1) last s y
     else w
   else if hd : d < w.size then w.set d (x >>> s) hd else w
-termination_by e - d
+termination_by last - d
+
+/-- The loop of `rshInW` at limb `d`, whose old value `x` was already read. -/
+def rshInLoop (w : Array UInt64) (d e : Nat) (s x : UInt64) : Array UInt64 :=
+  rshInLoopN w d (e - 1) s x
 
 /-- **`rshInW w d e s`**: `w[d, e) := w[d, e) / 2^s` in place. -/
 def rshInW (w : Array UInt64) (d e : Nat) (s : UInt64) : Array UInt64 :=

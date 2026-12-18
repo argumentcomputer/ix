@@ -47,10 +47,9 @@ def toomEval (w : Array UInt64) (a k l e1 e2 eh t : Nat) : Array UInt64 :=
   let w := addInW w eh t (t + k + 1) (eh + k + 1) 0
   addInW w eh (a + 2 * k) (a + 2 * k + l) (eh + k + 1) 0
 
-/-- **The Toom-3 interpolation**, with `c₀` in `w[d, 2k)`, `c₄` in `w[d + 4k, l4)` and `r₁, r₂, rₕ` in
-`w[r, p)`, `w[r + p, p)`, `w[r + 2p, p)` (`p = 2k + 2`): leaves `c₁` in `w[r, p)`, `c₃` in `w[r + p, p)` and
-`c₂` in `w[t2, p)`, with `w[t1, p + 1)`, `w[t2, p + 1)` as temporaries. -/
-def toomInterp (w : Array UInt64) (d k l4 r t1 t2 : Nat) : Array UInt64 :=
+/-- First half of Toom-3 interpolation: strip the `c₀` and `c₄` contributions from `r₁, r₂, rₕ`,
+leaving `s₁ = c₁ + c₂ + c₃`, `s₂ = 2 c₁ + 4 c₂ + 8 c₃`, and `sₕ = 8 c₁ + 4 c₂ + 2 c₃`. -/
+def toomInterpStrip (w : Array UInt64) (d k l4 r t1 : Nat) : Array UInt64 :=
   let p := 2 * k + 2
   let r2 := r + p
   let rh := r + 2 * p
@@ -62,7 +61,13 @@ def toomInterp (w : Array UInt64) (d k l4 r t1 t2 : Nat) : Array UInt64 :=
   let w := subInW w r2 t1 (t1 + l4 + 1) (r2 + p) 0
   let w := lshW w t1 d (d + 2 * k) 4 0
   let w := subInW w rh t1 (t1 + 2 * k + 1) (rh + p) 0
-  let w := subInW w rh c4 (c4 + l4) (rh + p) 0
+  subInW w rh c4 (c4 + l4) (rh + p) 0
+
+/-- Second half of Toom-3 interpolation: solve the 3×3 system for `c₁, c₃, c₂` from `s₁, s₂, sₕ`. -/
+def toomInterpSolve (w : Array UInt64) (k r t1 t2 : Nat) : Array UInt64 :=
+  let p := 2 * k + 2
+  let r2 := r + p
+  let rh := r + 2 * p
   let w := lshW w t1 r (r + p) 1 0
   let w := subInW w r2 t1 (t1 + p) (r2 + p) 0
   let w := rshInW w r2 (r2 + p) 1
@@ -75,6 +80,12 @@ def toomInterp (w : Array UInt64) (d k l4 r t1 t2 : Nat) : Array UInt64 :=
   let w := subInW w r t2 (t2 + p) (r + p) 0
   subInW w r r2 (r2 + p) (r + p) 0
 
+/-- **The Toom-3 interpolation**, with `c₀` in `w[d, 2k)`, `c₄` in `w[d + 4k, l4)` and `r₁, r₂, rₕ` in
+`w[r, p)`, `w[r + p, p)`, `w[r + 2p, p)` (`p = 2k + 2`): leaves `c₁` in `w[r, p)`, `c₃` in `w[r + p, p)` and
+`c₂` in `w[t2, p)`, with `w[t1, p + 1)`, `w[t2, p + 1)` as temporaries. -/
+def toomInterp (w : Array UInt64) (d k l4 r t1 t2 : Nat) : Array UInt64 :=
+  toomInterpSolve (toomInterpStrip w d k l4 r t1) k r t1 t2
+
 /-- **The Toom-3 recombination**: with `c₀` in `w[d, 2k)`, `c₄` in `w[d + 4k, n + m - 4k)`, `c₁` in
 `w[r, p)`, `c₃` in `w[r + p, p)` and `c₂` in `w[t2, p)`, leaves `c₀ + c₁X + c₂X² + c₃X³ + c₄X⁴` in
 `w[d, n + m)`. -/
@@ -86,45 +97,46 @@ def toomCombine (w : Array UInt64) (d n m k r t2 : Nat) : Array UInt64 :=
   let w := addInW w (d + k) r (r + p) e 0
   addInW w (d + 3 * k) (r + p) (r + p + min p (n + m - 3 * k)) e 0
 
+/-- Structural helper for `mulTW` driven by `fuel` (`n + m ≤ fuel` suffices; falls back to
+`mulBaseW` at `fuel = 0`). -/
+def mulTWFuel (t2 t3 : Nat) : Nat → Array UInt64 → Nat → Nat → Nat → Nat → Nat → Nat → Array UInt64
+  | 0, w, d, a, b, n, m, _ => mulBaseW w d a n b m
+  | fuel + 1, w, d, a, b, n, m, s =>
+    if n < m || m < 2 || m < t2 then mulBaseW w d a n b m
+    else if t3 ≤ m && 2 * ((n + 2) / 3) < m && s + 13 * ((n + 2) / 3) + 13 ≤ w.size then
+      let k := (n + 2) / 3
+      let K := k + 1
+      let p := 2 * k + 2
+      let r := s + 7 * K
+      let w := mulTWFuel t2 t3 fuel w d a b k k s
+      let w := mulTWFuel t2 t3 fuel w (d + 4 * k) (a + 2 * k) (b + 2 * k) (n - 2 * k) (m - 2 * k) s
+      let w := toomEval w a k (n - 2 * k) s (s + 2 * K) (s + 4 * K) (s + 6 * K)
+      let w := toomEval w b k (m - 2 * k) (s + K) (s + 3 * K) (s + 5 * K) (s + 6 * K)
+      let w := mulTWFuel t2 t3 fuel w r s (s + K) K K (r + 3 * p)
+      let w := mulTWFuel t2 t3 fuel w (r + p) (s + 2 * K) (s + 3 * K) K K (r + 3 * p)
+      let w := mulTWFuel t2 t3 fuel w (r + 2 * p) (s + 4 * K) (s + 5 * K) K K (r + 3 * p)
+      let w := toomInterp w d k (n - 2 * k + (m - 2 * k)) r s (s + p + 1)
+      toomCombine w d n m k r (s + p + 1)
+    else if (n + 1) / 2 < m then
+      if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
+        let h := (n + 1) / 2
+        let w := mulTWFuel t2 t3 fuel w d a b h h s
+        let w := mulTWFuel t2 t3 fuel w (d + 2 * h) (a + h) (b + h) (n - h) (m - h) s
+        let w := karaDiffs w a b h (n - h) (m - h) s
+        let w := mulTWFuel t2 t3 fuel w (s + 2 * h + 1) s (s + h) h h (s + 4 * h + 1)
+        karaCombine w d a b n m s
+      else mulBaseW w d a n b m
+    else
+      if s + 2 * m ≤ w.size then
+        let w := if m ≤ n - m then mulTWFuel t2 t3 fuel w (d + m) (a + m) b (n - m) m s
+          else mulTWFuel t2 t3 fuel w (d + m) b (a + m) m (n - m) s
+        let w := mulTWFuel t2 t3 fuel w s a b m m (s + 2 * m)
+        blockCombine w d n m s
+      else mulBaseW w d a n b m
+
 /-- **Toom-3 (and Karatsuba) product in a work buffer**: `w[d, n + m) := w[a, n) * w[b, m)`, scratch
 `w[s, …)`. -/
 def mulTW (t2 t3 : Nat) (w : Array UInt64) (d a b n m s : Nat) : Array UInt64 :=
-  if n < m || m < 2 || m < t2 then mulBaseW w d a n b m
-  else if t3 ≤ m && 2 * ((n + 2) / 3) < m && s + 13 * ((n + 2) / 3) + 13 ≤ w.size then
-    let k := (n + 2) / 3
-    let K := k + 1
-    let p := 2 * k + 2
-    let r := s + 7 * K
-    let w := mulTW t2 t3 w d a b k k s
-    let w := mulTW t2 t3 w (d + 4 * k) (a + 2 * k) (b + 2 * k) (n - 2 * k) (m - 2 * k) s
-    let w := toomEval w a k (n - 2 * k) s (s + 2 * K) (s + 4 * K) (s + 6 * K)
-    let w := toomEval w b k (m - 2 * k) (s + K) (s + 3 * K) (s + 5 * K) (s + 6 * K)
-    let w := mulTW t2 t3 w r s (s + K) K K (r + 3 * p)
-    let w := mulTW t2 t3 w (r + p) (s + 2 * K) (s + 3 * K) K K (r + 3 * p)
-    let w := mulTW t2 t3 w (r + 2 * p) (s + 4 * K) (s + 5 * K) K K (r + 3 * p)
-    let w := toomInterp w d k (n - 2 * k + (m - 2 * k)) r s (s + p + 1)
-    toomCombine w d n m k r (s + p + 1)
-  else if (n + 1) / 2 < m then
-    if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
-      let h := (n + 1) / 2
-      let w := mulTW t2 t3 w d a b h h s
-      let w := mulTW t2 t3 w (d + 2 * h) (a + h) (b + h) (n - h) (m - h) s
-      let w := karaDiffs w a b h (n - h) (m - h) s
-      let w := mulTW t2 t3 w (s + 2 * h + 1) s (s + h) h h (s + 4 * h + 1)
-      karaCombine w d a b n m s
-    else mulBaseW w d a n b m
-  else
-    if s + 2 * m ≤ w.size then
-      let w := if m ≤ n - m then mulTW t2 t3 w (d + m) (a + m) b (n - m) m s
-        else mulTW t2 t3 w (d + m) b (a + m) m (n - m) s
-      let w := mulTW t2 t3 w s a b m m (s + 2 * m)
-      blockCombine w d n m s
-    else mulBaseW w d a n b m
-termination_by n + m
-decreasing_by
-  all_goals
-    try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
-    try (have hT := ‹(_ && _) = true›; simp only [Bool.and_eq_true, decide_eq_true_eq] at hT)
-  all_goals omega
+  mulTWFuel t2 t3 (n + m) w d a b n m s
 
 end IxMP.Mpn

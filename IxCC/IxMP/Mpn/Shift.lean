@@ -47,28 +47,39 @@ termination_by n - i
 def lshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
   lshiftFast (Array.emptyWithCapacity (a.size + 1)) a a.size s (Nat.le_refl _) 0 0
 
+/-- Push the limbs `i ..` of `a / 2^s` onto `dst` up to index `last`, where `x = a[i]`. -/
+def rshiftLoopN (dst a : Array UInt64) (last : Nat) (s : UInt64) (i : Nat) (x : UInt64) :
+    Array UInt64 :=
+  if _hi : i < last then
+    if h1 : i + 1 < a.size then
+      let y := a[i + 1]
+      let yh := (y <<< 1) <<< (63 - s)
+      let r := (x >>> s) + yh
+      rshiftLoopN (dst.push r) a last s (i + 1) y
+    else dst.push (x >>> s)
+  else dst.push (x >>> s)
+termination_by last - i
+
 /-- Push the limbs `i ..` of `a / 2^s` onto `dst`, where `x = a[i]`. -/
 def rshiftLoop (dst a : Array UInt64) (s : UInt64) (i : Nat) (x : UInt64) : Array UInt64 :=
-  if hi : i + 1 < a.size then
-    let y := a[i + 1]
-    let yh := (y <<< 1) <<< (63 - s)
-    let r := (x >>> s) + yh
-    rshiftLoop (dst.push r) a s (i + 1) y
-  else dst.push (x >>> s)
-termination_by a.size - i
+  rshiftLoopN dst a (a.size - 1) s i x
 
-/-- Proof-indexed fast loop of `rshiftPush` for `n ≤ a.size`:
-hoists invariant loop bound `n`, eliminating per-limb `[a+8]` header reloads,
-computing the high bits of `y` first (finding 8). -/
-def rshiftFast (dst a : Array UInt64) (n : Nat) (s : UInt64) (ha : n ≤ a.size) (i : Nat)
+/-- Proof-indexed fast loop of `rshiftPush` for `last < a.size` (`i < last`). -/
+def rshiftFastN (dst a : Array UInt64) (last : Nat) (s : UInt64) (ha : last < a.size) (i : Nat)
     (x : UInt64) : Array UInt64 :=
-  if hi : i + 1 < n then
+  if hi : i < last then
     let y := a[i + 1]'(by omega)
     let yh := (y <<< 1) <<< (63 - s)
     let r := (x >>> s) + yh
-    rshiftFast (dst.push r) a n s ha (i + 1) y
+    rshiftFastN (dst.push r) a last s ha (i + 1) y
   else dst.push (x >>> s)
-termination_by n - i
+termination_by last - i
+
+/-- Proof-indexed fast loop of `rshiftPush` for `n ≤ a.size`. -/
+def rshiftFast (dst a : Array UInt64) (n : Nat) (s : UInt64) (ha : n ≤ a.size) (i : Nat)
+    (x : UInt64) : Array UInt64 :=
+  if hn : 0 < n then rshiftFastN dst a (n - 1) s (by omega) i x
+  else dst.push (x >>> s)
 
 /-- **`rshiftPush a s`**: the `a.size` limbs of `a / 2^s`, for `s < 64`. -/
 def rshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=

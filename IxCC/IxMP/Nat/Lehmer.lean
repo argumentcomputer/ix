@@ -43,14 +43,14 @@ set_option autoImplicit false
 
 namespace IxMP.Natural
 
+/-- Structural helper for `wordGcd` (`fuel = 130` exceeds `log2 (2^128)`). -/
+def wordGcdLoop (a b : UInt64) : Nat → UInt64
+  | 0 => a
+  | fuel + 1 => if b = 0 then a else wordGcdLoop b (a % b) fuel
+
 /-- **`Nat.gcd` of two words** (Euclid). -/
 def wordGcd (a b : UInt64) : UInt64 :=
-  if _h : b = 0 then a else wordGcd b (a % b)
-termination_by b.toNat
-decreasing_by
-  have h1 : b.toNat ≠ 0 := fun e => _h (UInt64.toNat_inj.mp (e.trans UInt64.toNat_zero.symm))
-  rw [UInt64.toNat_mod]
-  exact Nat.mod_lt _ (by omega)
+  if a < b then wordGcdLoop b a 130 else wordGcdLoop a b 130
 
 /-- **`Nat.gcd x d`** for a limb `d ≠ 0`, as a natural of at most one limb. -/
 def gcdLimb (x : Natural) (d : UInt64) : Natural :=

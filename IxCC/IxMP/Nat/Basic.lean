@@ -35,25 +35,73 @@ namespace Natural
 /-- **The value** of a `Natural`. -/
 def toNat (x : Natural) : Nat := natOfLimbs x.limbs.toList
 
+/-- Structural helper for `normalize` driven by `fuel` (`fuel ≥ a.size` suffices). -/
+def normalizeLoop (a : Array UInt64) : Nat → Array UInt64
+  | 0 => a
+  | fuel + 1 =>
+    if h : 0 < a.size then
+      if a[a.size - 1]'(by omega) = 0 then normalizeLoop a.pop fuel else a
+    else a
+
+theorem normalizeLoop_eq : ∀ (f : Nat) (a : Array UInt64), a.size ≤ f →
+    normalizeLoop a f =
+      if h : 0 < a.size then
+        if a[a.size - 1]'(by omega) = 0 then normalizeLoop a.pop a.pop.size else a
+      else a
+  | 0, a, hf => by
+    rw [normalizeLoop, dite_eq_right (show ¬ 0 < a.size by omega)]
+  | f + 1, a, hf => by
+    rw [normalizeLoop]
+    by_cases h : 0 < a.size
+    · rw [dite_eq_left h, dite_eq_left h]
+      by_cases hz : a[a.size - 1]'(by omega) = 0
+      · rw [ite_eq_left hz, ite_eq_left hz]
+        have hp : a.pop.size ≤ f := by rw [Array.size_pop]; omega
+        rw [normalizeLoop_eq f a.pop hp, normalizeLoop_eq a.pop.size a.pop (Nat.le_refl _)]
+      · rw [ite_eq_right hz, ite_eq_right hz]
+    · rw [dite_eq_right h, dite_eq_right h]
+
 /-- Drop the most significant zero limbs of an array. -/
 def normalize (a : Array UInt64) : Array UInt64 :=
-  if h : 0 < a.size then
-    if a[a.size - 1]'(by omega) = 0 then normalize a.pop else a
-  else a
-termination_by a.size
-decreasing_by rw [Array.size_pop]; omega
+  normalizeLoop a a.size
+
+theorem normalize_unfold (a : Array UInt64) :
+    normalize a =
+      if h : 0 < a.size then
+        if a[a.size - 1]'(by omega) = 0 then normalize a.pop else a
+      else a :=
+  normalizeLoop_eq a.size a (Nat.le_refl _)
 
 theorem limbAt_pop (a : Array UInt64) (j : Nat) (h : j < a.size - 1) :
     limbAt a.pop j = limbAt a j := by
   have h1 : j < a.pop.size := by rw [Array.size_pop]; exact h
   rw [limbAt_of_lt h1, limbAt_of_lt (show j < a.size by omega), Array.getElem_pop]
 
+/-- Structural helper for `popTo` driven by `fuel` (`a.size - n ≤ fuel` suffices). -/
+def popToLoop (a : Array UInt64) (n : Nat) : Nat → Array UInt64
+  | 0 => a
+  | fuel + 1 => if n < a.size then popToLoop a.pop n fuel else a
+
+theorem popToLoop_eq (n : Nat) : ∀ (f : Nat) (a : Array UInt64), a.size - n ≤ f →
+    popToLoop a n f = if n < a.size then popToLoop a.pop n (a.pop.size - n) else a
+  | 0, a, hf => by
+    rw [popToLoop, ite_eq_right (show ¬ n < a.size by omega)]
+  | f + 1, a, hf => by
+    rw [popToLoop]
+    by_cases h : n < a.size
+    · rw [ite_eq_left h, ite_eq_left h]
+      have hp : a.pop.size - n ≤ f := by rw [Array.size_pop]; omega
+      rw [popToLoop_eq n f a.pop hp, popToLoop_eq n (a.pop.size - n) a.pop (Nat.le_refl _)]
+    · rw [ite_eq_right h, ite_eq_right h]
+
 /-- `a` cut to its first `n` limbs (by `pop`; in place when `a` is not shared). Shared by division
 (`IxMP.Nat.Div`) and the work-buffer products (`IxMP.Nat.MulFast`). -/
 def popTo (a : Array UInt64) (n : Nat) : Array UInt64 :=
-  if _h : n < a.size then popTo a.pop n else a
-termination_by a.size
-decreasing_by rw [Array.size_pop]; omega
+  popToLoop a n (a.size - n)
+
+theorem popTo_unfold (a : Array UInt64) (n : Nat) :
+    popTo a n = if n < a.size then popTo a.pop n else a :=
+  popToLoop_eq n (a.size - n) a (Nat.le_refl _)
 
 /-- **`popTo a n`** keeps the first `n` limbs of `a`, for `n ≤ a.size`. -/
 theorem popTo_spec (n : Nat) : ∀ (k : Nat) (a : Array UInt64), a.size = k → n ≤ a.size →
@@ -62,15 +110,15 @@ theorem popTo_spec (n : Nat) : ∀ (k : Nat) (a : Array UInt64), a.size = k → 
   induction k with
   | zero =>
     intro a ha hn
-    rw [popTo, dite_eq_right (show ¬ n < a.size by omega)]
+    rw [popTo_unfold, ite_eq_right (show ¬ n < a.size by omega)]
     exact ⟨by omega, fun _ _ => rfl⟩
   | succ k ih =>
     intro a ha hn
     by_cases h : n < a.size
-    · rw [popTo, dite_eq_left h]
+    · rw [popTo_unfold, ite_eq_left h]
       obtain ⟨h1, h2⟩ := ih a.pop (by rw [Array.size_pop]; omega) (by rw [Array.size_pop]; omega)
       exact ⟨h1, fun i hi => by rw [h2 i hi, limbAt_pop a i (by omega)]⟩
-    · rw [popTo, dite_eq_right h]
+    · rw [popTo_unfold, ite_eq_right h]
       exact ⟨by omega, fun _ _ => rfl⟩
 
 /-- `normalize` gives a canonical array of the same value. -/
@@ -80,13 +128,13 @@ theorem normalize_spec : ∀ (k : Nat) (a : Array UInt64), a.size = k →
   induction k with
   | zero =>
     intro a ha
-    rw [normalize, dite_eq_right (show ¬ 0 < a.size by omega)]
+    rw [normalize_unfold, dite_eq_right (show ¬ 0 < a.size by omega)]
     exact ⟨(canonical_toList_iff a).mpr (Or.inl ha), rfl⟩
   | succ k ih =>
     intro a ha
     have h0 : 0 < a.size := by omega
     have hlt : a.size - 1 < a.size := by omega
-    rw [normalize, dite_eq_left h0]
+    rw [normalize_unfold, dite_eq_left h0]
     by_cases hz : a[a.size - 1]'hlt = 0
     · rw [ite_eq_left hz]
       have hpop : a.pop.size = k := by rw [Array.size_pop]; omega
