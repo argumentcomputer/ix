@@ -33,7 +33,9 @@ per-member constructor stage the block's loop calls is `checkDeclCtors`
   `checkBlockPassTail_tableSort`).
 
 The recursor stage stays OPAQUE here — `checkBlockTail_inv` exposes it
-as `checkBlockRec … = .ok rs`; its run is read in `RecCheckRun.lean`.
+as `checkBlockRec … = .ok rs`; its run is read in `RecCheckRun.lean`.  The
+stored recursors' check after it is `checkStoredRecs … = .ok rs'`, inverted in
+`StoredRecsInv.lean`; the family consed is `rs'`.
 -/
 
 -- the `simp only` sets below are written for robustness against the
@@ -518,25 +520,61 @@ theorem checkBlockIdxSorts_inv {env₁ : (Env md)} {q : (BlockShape md)} {F : Na
 
 /-! ## The install after the pass -/
 
+/-- **The rule guard, inverted**: every rule of every recursor, at its
+position, fires. -/
+theorem checkTgtRulesFire_ok {find? : Key md → Option (ConstantInfo md)} {resolves : (Expr md) → Bool}
+    {p : (BlockShape md)} :
+    ∀ {i : Nat} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))},
+      checkTgtRulesFire (m := CheckM md) find? resolves p i out = .ok () →
+      ∀ (j : Nat) (t : (ConstantVal md) × (TargetMajor md) × List (Expr md)), out[j]? = some t →
+        ∀ rl ∈ tgtStoredRules find? resolves t.1 (p.majorIdxAt (i + j)) (p.rulePrefixAt (i + j))
+            t.2.1 t.2.2, rl.fire ≠ .inert
+  | _, [], _, j, t, ht => nomatch ht
+  | i, (cv, M, rhss) :: rest, h, j, t, ht => by
+    unfold checkTgtRulesFire at h
+    dsimp only at h
+    split at h
+    rotate_left
+    · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
+    rename_i hall
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at ht
+      subst ht
+      intro rl hrl
+      have := List.all_eq_true.mp hall rl hrl
+      simpa using this
+    | succ j =>
+      have := checkTgtRulesFire_ok h j t (by simpa using ht)
+      simpa [Nat.add_assoc, Nat.add_comm 1 j] using this
+
 /-- **The tail, inverted**: every member's index binders' sorts, the
 constructors consed,
 the RECURSOR STAGE — left opaque, as `checkBlockRec … = .ok out` — the
-recursors consed with their rules at their majors, and the projection
-tables. -/
+stored recursors checked against the generated ones (`checkStoredRecs … = .ok out'`), every
+rule of the checked family firing at the type it is consed with, that family consed with its
+rules at their majors, and the projection tables. -/
 theorem checkBlockTail_inv {env₂ : (Env md)} {block : List (ConstantInfo md)} {q : BlockPass md (Env md)}
     {F : Nat}
     (h : checkBlockTail (m := CheckM md) (fueledOps mode F) block q = .ok env₂) :
     ∃ (isorts : List (List Level))
-      (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))),
+      (out out' : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))),
       checkBlockIdxSorts (fueledOps mode F) q.env₁ q.p.toBlockShape
         (q.p.members.zip q.cvTas) = .ok isorts ∧
       checkBlockRec (fueledOps mode F) (consBlockCtors q.p.nP q.ctorsAs q.env₁)
         q.p (blockNestedBit q.p.toBlockShape q.kinds) q.params q.tbl.toList q.rd q.cls block
           q.cvTas = .ok out ∧
+      checkStoredRecs (m := CheckM md) (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+        q.p.toBlockShape q.rd block out = .ok out' ∧
+      (∀ (j : Nat) (t : (ConstantVal md) × (TargetMajor md) × List (Expr md)), out'[j]? = some t →
+        ∀ rl ∈ tgtStoredRules (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+            (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) t.1
+            (q.p.toBlockShape.majorIdxAt j) (q.p.toBlockShape.rulePrefixAt j) t.2.1 t.2.2,
+          rl.fire ≠ .inert) ∧
       checkBlockTables (m := CheckM md) q.p.toBlockShape
         (q.p.members.zip (q.ctorsAs.zip (q.sortsss.zip q.p.memberSorts)))
         (consBlockRecsT (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
-          (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape 0 out
+          (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape 0 out'
           (consBlockCtors q.p.nP q.ctorsAs q.env₁)) = .ok env₂ := by
   rw [checkBlockTail] at h
   simp only [bind, Except.bind] at h
@@ -555,7 +593,21 @@ theorem checkBlockTail_inv {env₂ : (Env md)} {block : List (ConstantInfo md)} 
   | ok out =>
   rw [hRec] at h
   dsimp only at h
-  exact ⟨isorts, out, rfl, rfl, h⟩
+  cases hSt : checkStoredRecs (m := CheckM md) (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+      q.p.toBlockShape q.rd block out with
+  | error e => rw [hSt] at h; exact nomatch h
+  | ok out' =>
+  rw [hSt] at h
+  dsimp only at h
+  cases hFire : checkTgtRulesFire (m := CheckM md) (consBlockCtors q.p.nP q.ctorsAs q.env₁).find?
+      (·.constsResolve (consBlockCtors q.p.nP q.ctorsAs q.env₁)) q.p.toBlockShape 0 out' with
+  | error e => rw [hFire] at h; exact nomatch h
+  | ok u =>
+  rw [hFire] at h
+  dsimp only at h
+  refine ⟨isorts, out, out', rfl, rfl, hSt, fun j t ht => ?_, h⟩
+  have := checkTgtRulesFire_ok hFire j t ht
+  simpa using this
 
 /-! ## Each member's own sort, and the projection tables -/
 
@@ -679,7 +731,7 @@ theorem checkBlockPassTail_tableSort {env env₂ : (Env md)} {p₀ : (BlockParts
   intro i ms cvTa cA sorts hm hc hcs hss hn
   obtain ⟨-, hall⟩ := checkBlockPass_memberSorts hp
   obtain ⟨s, hs, ⟨bs, hbs⟩, heq, hz⟩ := hall i ms cvTa hm hc
-  obtain ⟨_, _, -, -, htab⟩ := checkBlockTail_inv ht
+  obtain ⟨_, _, _, -, -, -, -, htab⟩ := checkBlockTail_inv ht
   have hi : (q.p.members.zip (q.ctorsAs.zip (q.sortsss.zip q.p.memberSorts)))[i]?
       = some (ms, [cA], [sorts], s) := by
     simp [List.getElem?_zip_eq_some, hm, hcs, hss, hs]

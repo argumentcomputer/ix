@@ -21,6 +21,7 @@ import IxCK.Kernel.Model.Annot.BitExtendOk
 import IxCK.Kernel.Model.Inductives.BlockRecPreRun
 public import IxCK.Kernel.Model.Inductives.DeclBlock
 import IxCK.Kernel.Model.Inductives.BlockRecPreHpre
+import IxCK.Kernel.Model.Inductives.RecSwap
 
 public section
 
@@ -42,6 +43,9 @@ read off its own run:
 * the recursors' stage (`genRecStage`, `GenRecAssembly.lean`, the four
   cons-monotonicities `BlockRecStagedT`): the generic stage at the
   generated family's equation components (`blockRecStaged_dataR`);
+* the stored family in the generated one's place (`recSwapStage_of_check`,
+  `RecSwap.lean`): the same four facts at the family `checkStoredRecs`
+  returns, every rule of it firing;
 * the tables (`stageBlockTables`).
 -/
 
@@ -86,12 +90,13 @@ private theorem checkBlockCtors_fresh {mode : CheckMode} {env₀ env : Env md} {
 
 /-- **THE UNIFORM BLOCK STEP**: the
 install's run from a covered carrier leaves a covered carrier.  The run's
-nine conjuncts, one stage at a time: the formers' and the constructors'
-stages (conjuncts ①②③⑥⑦, with the two freshness facts of conjunct ⑨
+eleven conjuncts, one stage at a time: the formers' and the constructors'
+stages (conjuncts ①②③⑥⑦, with the two freshness facts of conjunct ⑪
 supplied here) with the operator's monotonicity and the fields' grading,
 the constructors consed by `stageBlockCtors` (conjunct ②'s install half),
-the recursors' stage `genRecStage` (conjunct ⑧), and the tables
-`stageBlockTables` (conjunct ⑨).  The invariant that crosses all of it is
+the recursors' stage `genRecStage` (conjunct ⑧), the stored family in its
+place `recSwapStage_of_check` (conjuncts ⑨⑩), and the tables
+`stageBlockTables` (conjunct ⑪).  The invariant that crosses all of it is
 `BlockCtorsCore` → (at the recursors) `BlockTablesCore`. -/
 theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env md)}
     {block : List (ConstantInfo md)} {nPd : Nat} {p₀ : BlockParts md}
@@ -101,8 +106,8 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     ∃ mp' : EnvModelL V μ env₂, LfpCover mp' [] := by
   classical
   obtain ⟨hndC₀, hndM₀, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds,
-    nfs, nodes, st, isorts, outR, hInd, hp, hCtors, hctxR, hcls, hPos, hst, -, hsorts, hRec,
-    hTbl⟩ := hrun
+    nfs, nodes, st, isorts, outR, outR', hInd, hp, hCtors, hctxR, hcls, hPos, hst, -, hsorts,
+    hRec, hSt, hFire, hTbl⟩ := hrun
   subst hp
   -- ## the recogniser's facts, moved to the shape the formers' stage completed
   have hshape := Ix.Kernel.blockParts?_inv hdp
@@ -177,11 +182,11 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     exact ⟨hm1, by
       rw [List.getElem?_zip_eq_some]
       exact ⟨hc1, by rw [List.getElem?_zip_eq_some]; exact ⟨hs1, hS1⟩⟩⟩
-  -- ## conjunct ⑨'s two freshness facts, pulled back to the formers'
+  -- ## conjunct ⑪'s two freshness facts, pulled back to the formers'
   -- environment (a name absent above a cons was absent below it)
   have hpull : ∀ n : Key md,
       (Ix.Kernel.consBlockRecsT (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁).find?
-        (·.constsResolve (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)) p₁ 0 outR
+        (·.constsResolve (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)) p₁ 0 outR'
         (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)).find? n = none → env₁.find? n = none :=
     fun n h => find?_none_consBlockCtors (find?_none_consBlockRecsT h)
   have hfamFree : ∀ (m : Nat) (cA : (ConstantVal md) × Nat) (sorts : List Level), m < p₁.k →
@@ -723,8 +728,10 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
     ⟨hPos, rfl, hnames, hndM, hN, hS.toBlockCtorsStage, hcoreC,
       fun c hc => hctorsAs c hc, ⟨pk, uOf, ppsOf, rfl⟩,
       EnvModelL.mem_addLfp mpC₀ _ hLC hstC hrdC hcrC, hcovMpC, hmkI, hover, hR, hheads⟩
+  have hgen := Ix.Kernel.checkBlockRec_gen hRec
   obtain ⟨mpR₀, hag, hfindMono, hden, hnpMono⟩ :=
-    genRecStage hμ hctxG (genRuleCtorOk hctxG hRec)
+    recSwapStage_of_check (genRecStage hμ hctxG (genRuleCtorOk hctxG hRec)) hSt
+      (Ix.Kernel.genRecCheck_out_fresh hgen.1) (genRecCheck_out_unreserved hgen.1) hgen.2 hFire
   have hcoreT :=
     (blockTablesCore_of hN hcoreC hnpEnvC).consRecs hag hfindMono hden hnpMono hslotC
   -- ## coverage across the recursors' conses: only recursors
@@ -732,7 +739,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
   obtain ⟨newR, hnewR, hnewRall⟩ := consBlockRecsT_consts
     (find? := (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁).find?)
     (res := (·.constsResolve (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)))
-    (q := (p₀.complete p₁).toBlockShape) 0 outR
+    (q := (p₀.complete p₁).toBlockShape) 0 outR'
     (Ix.Kernel.consBlockCtors p₁.nP ctorsAs env₁)
   obtain ⟨mpR, hbR, -, hcovR⟩ := lfpCover_append (ex := []) (ex' := []) mpC mpR₀ hnewR hfindMono
     (fun c hc tbl h => by obtain ⟨r, -, mI, rP, rules, rfl⟩ := hnewRall c hc; exact nomatch h)

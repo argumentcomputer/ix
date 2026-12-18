@@ -4,6 +4,7 @@ import IxCK.Kernel.Inductives.BlockTail
 public import IxCK.Kernel.Verify.Inductives.RecCheckRun
 public import IxCK.Kernel.Verify.Inductives.BlockRecRun
 import IxCK.Kernel.Verify.ExceptBind
+import IxCK.Kernel.Verify.Inductives.BlockInv
 import IxCK.Kernel.Verify.Inductives.DirectInv
 import IxCK.Kernel.Verify.CheckerF
 import IxCK.Kernel.Verify.InferProjSlots
@@ -776,34 +777,6 @@ theorem genRecCheck_run {fe : FEnv md} {p : (BlockShape md)} {nestedBit : Bool} 
     hk := hk, helim := helim, hMs := hMs, hctors := hctors,
     hminors := by simpa using hminors, hformer := hformer,
     hpre := unwrapOr_ok hpre, hcvGs := hcvGs, hrules := hout }⟩
-
-/-- **The rule guard, inverted**: every rule of every recursor, at its
-position, fires. -/
-theorem checkTgtRulesFire_ok {find? : Key md → Option (ConstantInfo md)} {resolves : (Expr md) → Bool}
-    {p : (BlockShape md)} :
-    ∀ {i : Nat} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))},
-      checkTgtRulesFire (m := CheckM md) find? resolves p i out = .ok () →
-      ∀ (j : Nat) (t : (ConstantVal md) × (TargetMajor md) × List (Expr md)), out[j]? = some t →
-        ∀ rl ∈ tgtStoredRules find? resolves t.1 (p.majorIdxAt (i + j)) (p.rulePrefixAt (i + j))
-            t.2.1 t.2.2, rl.fire ≠ .inert
-  | _, [], _, j, t, ht => nomatch ht
-  | i, (cv, M, rhss) :: rest, h, j, t, ht => by
-    unfold checkTgtRulesFire at h
-    dsimp only at h
-    split at h
-    rotate_left
-    · exact absurd h (by simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
-    rename_i hall
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at ht
-      subst ht
-      intro rl hrl
-      have := List.all_eq_true.mp hall rl hrl
-      simpa using this
-    | succ j =>
-      have := checkTgtRulesFire_ok h j t (by simpa using ht)
-      simpa [Nat.add_assoc, Nat.add_comm 1 j] using this
 
 /-- **The install's recursor stage, inverted, with its guard**: the
 generated stage at `ShadowOps.fueled`, and every generated rule, as the

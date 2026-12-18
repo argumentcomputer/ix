@@ -18,15 +18,19 @@ official's two agreements), the constructors' runs per member at the
 environment holding ALL the formers, the kinds classified against the
 whole member list, the capability record the block owes, every member's index binders' sorts, the kinds
 re-checked on the stored constructors at the TARGET each carries, the
-recursor stage, and the install spine (the constructors consed, the
-recursors consed with their rules, a projection table per
-structure-like member).
+recursor stage, the stored recursors checked against the generated ones, and
+the install spine (the constructors consed, the checked recursors consed with
+their rules, a projection table per structure-like member).
 
 **The recursor stage is one opaque conjunct** — `checkBlockRec … =
 .ok rs`, the generated recursor stage (`genRecCheck`, on the raw
 `block`: its pins read the stream's recursor records) and its guard that
 every generated rule, as the install stores it, fires
-(`checkTgtRulesFire`).
+(`checkTgtRulesFire`).  The family the install conses is the one
+`checkStoredRecs` returns: at a member major the stored recursor up to Lean's
+type-annotation consumption (`leanRecEq`), with the generated binders' data; at
+an outside major the generated one.  Its rules fire at the type it is consed
+with (conjunct 9).
 -/
 
 namespace Ix.Kernel.Semantics
@@ -36,7 +40,8 @@ variable {md : Mode}
 open Ix.Kernel (Env Expr Key Level CheckMode ConstantVal ConstantInfo
   BlockShape BlockParts MemberShape NestFieldKind RecRule fueledOps
   checkBlockInds checkBlockCtors checkBlockPositivity checkBlockIdxSorts
-  checkBlockRec checkBlockTables checkBlockPass checkBlockTail checkBlockGated checkBlock
+  checkBlockRec checkStoredRecs tgtStoredRules checkBlockTables checkBlockPass checkBlockTail
+  checkBlockGated checkBlock
   consBlockCtors consBlockRecs consBlockRecsT blockCapsAt
   blockNestedBit blockRawRec BlockPass TargetMajor NestKey NestState)
 
@@ -52,7 +57,7 @@ def DeclBlockRun (μ : CheckMode) (F : Nat) (env : Env md) (block : List (Consta
     (ctx : NestCtx md) (holes : List (Expr md)) (rd : (ClassRead md)) (Ms : List (TargetMajor md))
     (kinds : List (List (List NestFieldKind))) (nfs : List (List (Expr md))) (pos st : (NestState md))
     (isorts : List (List Level))
-    (out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))),
+    (out out' : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))),
     -- 1  the k formers: the constant check, official's telescope loop, the
     --    sort, official's two agreements from member 1 on, then all k consed
     checkBlockInds (m := Ix.Kernel.CheckM md) (fueledOps μ F) env p₀ isRec
@@ -86,12 +91,22 @@ def DeclBlockRun (μ : CheckMode) (F : Nat) (env : Env md) (block : List (Consta
     checkBlockRec (m := Ix.Kernel.CheckM md) (fueledOps μ F)
       (consBlockCtors p.nP ctorsAs env₁) p (blockNestedBit p.toBlockShape kinds)
       ctx.params st.ctorNfs.toList rd Ms block cvTas = .ok out ∧
-    -- 8  the install spine: the recursors with their rules at their majors,
+    -- 8  the stored recursors checked against the generated ones: the family the
+    --    install conses
+    checkStoredRecs (m := Ix.Kernel.CheckM md) (consBlockCtors p.nP ctorsAs env₁).find?
+      p.toBlockShape rd block out = .ok out' ∧
+    -- 9  every rule of that family, at the type it is consed with, fires
+    (∀ (j : Nat) (t : (ConstantVal md) × (TargetMajor md) × List (Expr md)), out'[j]? = some t →
+      ∀ rl ∈ tgtStoredRules (consBlockCtors p.nP ctorsAs env₁).find?
+          (·.constsResolve (consBlockCtors p.nP ctorsAs env₁)) t.1
+          (p.toBlockShape.majorIdxAt j) (p.toBlockShape.rulePrefixAt j) t.2.1 t.2.2,
+        rl.fire ≠ .inert) ∧
+    -- 10 the install spine: the checked recursors with their rules at their majors,
     --    then the tables
     checkBlockTables (m := Ix.Kernel.CheckM md) p.toBlockShape
       (p.members.zip (ctorsAs.zip (sortsss.zip p.memberSorts)))
       (consBlockRecsT (consBlockCtors p.nP ctorsAs env₁).find?
-        (·.constsResolve (consBlockCtors p.nP ctorsAs env₁)) p.toBlockShape 0 out
+        (·.constsResolve (consBlockCtors p.nP ctorsAs env₁)) p.toBlockShape 0 out'
         (consBlockCtors p.nP ctorsAs env₁)) = .ok env₂
 
 /-- **The uniform install's run**: the pass at official's `is_rec` and
@@ -119,11 +134,11 @@ theorem declBlockRun_of {μ : CheckMode} {F : Nat} {env env₂ : Env md}
     simpa [pure, Except.pure] using h
   obtain ⟨p₁, ctx, holes, pos, st, hInd, hCtors, hctx, hcls, hK, hst, hpar, htbl, hp⟩ :=
     Ix.Kernel.checkBlockPass_inv hP
-  obtain ⟨isorts, rs, hsorts, hRec, hTbl⟩ := Ix.Kernel.checkBlockTail_inv hT
+  obtain ⟨isorts, rs, rs', hsorts, hRec, hSt, hFire, hTbl⟩ := Ix.Kernel.checkBlockTail_inv hT
   rw [hpar, htbl] at hRec
   refine ⟨hnd.1, hnd.2, blockRawRec p₀, q.env₁, q.cvTas, p₁, q.p, q.ctorsAs, q.sortsss, ctx,
-    holes, q.rd, q.cls, q.kinds, q.nfs, pos, st, isorts, rs, hInd, hp, ?_, ?_, ?_, ?_, hst, rfl,
-    hsorts, hRec, hTbl⟩
+    holes, q.rd, q.cls, q.kinds, q.nfs, pos, st, isorts, rs, rs', hInd, hp, ?_, ?_, ?_, ?_, hst,
+    rfl, hsorts, hRec, hSt, hFire, hTbl⟩
   · rw [hp]; exact hCtors
   · rw [hp]; exact hctx
   · rw [hp]; exact hcls

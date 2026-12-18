@@ -30,9 +30,15 @@ former's capabilities must give η exactly when Lean's kernel proves the η theo
 with the reason. `installCases` adds cases for the installer's own checks: every entry runs the
 gate, the stored records are checked (missing, a wrong recursor level count or K flag), Lean's
 recursor names, one recursor per member in member order, the role anchors, and the stored
-recursor against the generated one (a ζ-expanded recursor; a flipped binder annotation, accepted since the generated recursor
-is installed; levels respelt equivalently, accepted: a documented difference), and the
-projection table of a mutual member at its own sort.
+recursor against the generated one (a ζ-expanded recursor; a flipped binder annotation, accepted
+since the installed recursor takes its binder annotations from the generated one; levels respelt
+equivalently, accepted: a documented difference), Lean's type-annotation consumption (the
+`wrap/` cases: accepted blocks whose recursors consume `outParam`, `semiOutParam`, `optParam`
+and `autoParam` at parameters, indices, fields and inductive hypotheses' binders, and refused
+recursors that keep a wrapper Lean consumes, consume one it keeps, consume below the head, or
+make a different choice in a rule than in the type, and a nested block whose auxiliary
+recursors consume one, declined), and the projection table of a mutual member
+at its own sort.
 
 Run from the repository root:
 
@@ -1641,6 +1647,45 @@ def tableAtOwnSort (T other : Name) (nP : Nat) (env : Ix.Kernel.Env .source) : B
   | some s, some s', some e => e.structSort == s && s != s'
   | _, _, _ => false
 
+/-! ## Type-annotation wrappers -/
+
+def l1 : Level := .succ .zero
+def l2 : Level := .succ l1
+def outP (t : Expr) (u : Level) : Expr := mkApp (cst ``outParam [u]) t
+def semiOutP (t : Expr) (u : Level) : Expr := mkApp (cst ``semiOutParam [u]) t
+def optP (t d : Expr) (u : Level) : Expr := mkApp2 (cst ``optParam [u]) t d
+def autoP (t : Expr) (u : Level) : Expr := mkApp2 (cst ``autoParam [u]) t (cst ``Lean.Syntax.missing)
+
+/-- A recursor with `f` applied to its type and to every rule's right-hand side. -/
+def mapRecTerms (f : Expr → Expr) (r : RecursorVal) : RecursorVal :=
+  { r with type := f r.type, rules := r.rules.map fun rl => { rl with rhs := f rl.rhs } }
+
+/-- A recursor with `f` applied to every rule's right-hand side. -/
+def mapRecRules (f : Expr → Expr) (r : RecursorVal) : RecursorVal :=
+  { r with rules := r.rules.map fun rl => { rl with rhs := f rl.rhs } }
+
+/-- The first binder's domain (`∀` or `λ`) replaced by `d`. -/
+def setDom0 (d : Expr) : Expr → Expr
+  | .forallE n _ b bi => .forallE n d b bi
+  | .lam n _ b bi => .lam n d b bi
+  | e => e
+
+/-- The domain of the `k`-th leading `λ` replaced by `d`. -/
+def setLamDom (d : Expr) : Nat → Expr → Expr
+  | 0, .lam n _ b bi => .lam n d b bi
+  | k + 1, .lam n t b bi => .lam n t (setLamDom d k b) bi
+  | _, e => e
+
+/-- Every occurrence of `a` replaced by `b`. -/
+def replaceE (a b : Expr) (e : Expr) : Expr := e.replace fun x => if x == a then some b else none
+
+/-- Lean's block for `d`, its recursor `r`'s terms changed by `f`, handed to Lean's replay. -/
+def withRec (d : Declaration) (names : List Name) (r : Name) (f : RecursorVal → RecursorVal) :
+    FixM Unit := do
+  let (before, after) ← admit! d
+  let cs ← blockConsts after names
+  discard <| leanReplayThen before names (mapRec r f cs)
+
 def installCases : List InstallCase :=
   let u := Level.param `u
   let su := Expr.sort u
@@ -1725,7 +1770,7 @@ def installCases : List InstallCase :=
         let cs ← blockConsts after [`IG6.S]
         discard <| leanReplayThen before [`IG6.S] (mapRec `IG6.S.rec
           (fun r => { r with type := zetaAll r.type, rules := r.rules.map fun rl => { rl with rhs := zetaAll rl.rhs } }) cs) },
-    { id := "recursor/binder_annotation_flipped", summary := "B's recursor with its first binder's sort annotation flipped: accepted, the installed recursor is the generated one (annotations are IxCK's, Lean's recursor has none)",
+    { id := "recursor/binder_annotation_flipped", summary := "B's recursor with its first binder's sort annotation flipped: accepted, the installed recursor takes every binder's annotation from the generated one (annotations are IxCK's, Lean's recursor has none)",
       leanAccepts := true, refuse := false,
       tamper := flipFirstBinder (key `IG2.B.rec),
       run := discard <| admit! plain },
@@ -1776,8 +1821,8 @@ def installCases : List InstallCase :=
         let (before, after) ← admit! plain
         let cs ← blockConsts after [`IG2.B]
         discard <| leanReplayThen before [`IG2.B] (mapRec `IG2.B.rec (fun r => { r with type := deadLet r.type }) cs) },
-    { id := "recursor/dead_let_rule", summary := "B's recursor with its first rule's right-hand side wrapped in the same dead `let`: refused by G6",
-      leanAccepts := false, refuse := true, msg := "G6",
+    { id := "recursor/dead_let_rule", summary := "B's recursor with its first rule's right-hand side wrapped in the same dead `let`: refused by G6 (`checkStoredRecs`)",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
       run := do
         let (before, after) ← admit! plain
         let cs ← blockConsts after [`IG2.B]
@@ -1791,6 +1836,75 @@ def installCases : List InstallCase :=
       run := discard <| admit! (indDecl [`u] 0
         [ity `IG9.A (.sort .zero) [(`IG9.A.a, cst `IG9.A [u])],
          ity `IG9.B (.sort (.imax u .zero)) [(`IG9.B.mk, pi (cst `IG9.A [u]) (cst `IG9.B [u]))]]) },
+    { id := "wrap/param_out", summary := "class C (α : outParam Type) where x : α: Lean accepts, its recursor's parameter consumed; accepted, the stored recursor installed",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 1 [ity `WR1.C (pi (outP ty0 l2) ty0)
+        [(`WR1.C.mk, pi (outP ty0 l2) (pi (.bvar 0) (.app (cst `WR1.C) (.bvar 1))))]]) },
+    { id := "wrap/param_semiout", summary := "class C (α : semiOutParam Type) where x : α: accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 1 [ity `WR2.C (pi (semiOutP ty0 l2) ty0)
+        [(`WR2.C.mk, pi (semiOutP ty0 l2) (pi (.bvar 0) (.app (cst `WR2.C) (.bvar 1))))]]) },
+    { id := "wrap/index_opt", summary := "T : optParam Nat 0 → Type | mk : T 0: the index consumed; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR3.T (pi (optP nat (mkNatLit 0) l1) ty0)
+        [(`WR3.T.mk, .app (cst `WR3.T) (mkNatLit 0))]]) },
+    { id := "wrap/field_opt", summary := "S | mk (n : optParam Nat 0): the field consumed; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR4.S ty0 [(`WR4.S.mk, pi (optP nat (mkNatLit 0) l1) (cst `WR4.S))]]) },
+    { id := "wrap/field_auto", summary := "S | mk (n : Nat) (h : autoParam (n = n) _): the field consumed; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR5.S ty0
+        [(`WR5.S.mk, pi nat (pi (autoP (eq1 nat (.bvar 0) (.bvar 0)) .zero) (cst `WR5.S)))]]) },
+    { id := "wrap/reflexive_binder", summary := "T | mk : ((x : optParam Nat 0) → T) → T: the field kept (a Π), the hypothesis's binder consumed; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR6.T ty0
+        [(`WR6.T.mk, pi (pi (optP nat (mkNatLit 0) l1) (cst `WR6.T)) (cst `WR6.T))]]) },
+    { id := "wrap/nested_layers", summary := "S | mk (x : optParam (outParam Nat) 0): both layers consumed; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR7.S ty0
+        [(`WR7.S.mk, pi (optP (outP nat l1) (mkNatLit 0) l1) (cst `WR7.S))]]) },
+    { id := "wrap/mutual_params", summary := "mutual A (α : outParam Type) | mk : α → A α, B (α : Type) | mk : B α: Lean's parameters are the first member's, consumed; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 1
+        [ity `WR8.A (pi (outP ty0 l2) ty0) [(`WR8.A.mk, pi (outP ty0 l2) (pi (.bvar 0) (.app (cst `WR8.A) (.bvar 1))))],
+         ity `WR8.B (pi ty0 ty0) [(`WR8.B.mk, pi ty0 (.app (cst `WR8.B) (.bvar 0)))]]) },
+    { id := "wrap/flatorder_kept", summary := "S | mk (x : Lean.Order.FlatOrder 0): not one of Lean's names, kept; accepted",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR9.S ty0
+        [(`WR9.S.mk, pi (mkApp2 (cst ``Lean.Order.FlatOrder [l1]) nat (mkNatLit 0)) (cst `WR9.S))]]) },
+    { id := "wrap/kept_where_consumed", summary := "class C (α : outParam Type)'s recursor with outParam kept at its parameter, in its type and rule: Lean rejects; rejected (Source mode consumes by name, mandatorily)",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
+      run := withRec (indDecl [] 1 [ity `WR10.C (pi (outP ty0 l2) ty0)
+          [(`WR10.C.mk, pi (outP ty0 l2) (pi (.bvar 0) (.app (cst `WR10.C) (.bvar 1))))]])
+        [`WR10.C] `WR10.C.rec (mapRecTerms (setDom0 (outP ty0 l2))) },
+    { id := "wrap/user_identity_consumed", summary := "def W (α : Type) : Type := α; S | mk (x : W Nat), its recursor with W consumed: Lean rejects (not one of its names); rejected",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
+      run := do
+        addDecl (defnD `WR11.W (pi ty0 ty0) (lam ty0 (.bvar 0)))
+        withRec (indDecl [] 0 [ity `WR11.S ty0 [(`WR11.S.mk, pi (.app (cst `WR11.W) nat) (cst `WR11.S))]])
+          [`WR11.S] `WR11.S.rec (mapRecTerms (replaceE (.app (cst `WR11.W) nat) nat)) },
+    { id := "wrap/below_head", summary := "S | mk (f : Nat → optParam Nat 0), its recursor with the inner optParam consumed: Lean rejects (head only); rejected",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
+      run := withRec (indDecl [] 0 [ity `WR12.S ty0 [(`WR12.S.mk, pi (pi nat (optP nat (mkNatLit 0) l1)) (cst `WR12.S))]])
+        [`WR12.S] `WR12.S.rec (mapRecTerms (replaceE (optP nat (mkNatLit 0) l1) nat)) },
+    { id := "wrap/rule_mismatch", summary := "S | mk (n : optParam Nat 0), its recursor's type consumed and its rule's λ over n kept: Lean rejects; rejected (one choice per position)",
+      leanAccepts := false, refuse := true, msg := "the stored recursor is not Lean's",
+      run := withRec (indDecl [] 0 [ity `WR13.S ty0 [(`WR13.S.mk, pi (optP nat (mkNatLit 0) l1) (cst `WR13.S))]])
+        [`WR13.S] `WR13.S.rec (mapRecRules (setLamDom (optP nat (mkNatLit 0) l1) 2)) },
+    { id := "wrap/nested_aux", summary := "T | mk : List (optParam Nat 0 × T) → T: Lean accepts, its auxiliary recursors consuming the wrapper at Prod.mk's field; declined (an auxiliary recursor is compared with the generated one as it is, and the generated one carries a wrapper)",
+      leanAccepts := true, refuse := true, msg := "which carries a type annotation Lean may consume",
+      run := discard <| admit! (indDecl [] 0 [ity `WR14.T ty0
+        [(`WR14.T.mk, pi (.app (cst ``List [.zero]) (mkApp2 (cst ``Prod [.zero, .zero]) (optP nat (mkNatLit 0) l1) (cst `WR14.T))) (cst `WR14.T))]]) },
+    { id := "wrap/nested_aux_control", summary := "T | mk : List (Nat × T) → T with its auxiliary recursor T.rec_1's rules wrapped in a dead `let`: Lean rejects; refused (no wrapper in the generated auxiliary recursor)",
+      leanAccepts := false, refuse := true, msg := "a stored auxiliary recursor is not the generated one",
+      run := withRec (indDecl [] 0 [ity `WR15.T ty0
+          [(`WR15.T.mk, pi (.app (cst ``List [.zero]) (mkApp2 (cst ``Prod [.zero, .zero]) nat (cst `WR15.T))) (cst `WR15.T))]])
+        [`WR15.T] `WR15.T.rec_1
+        (mapRecRules fun rhs => .letE `_x nat (mkNatLit 0) rhs false) },
+    { id := "wrap/ih_whnf", summary := "T | mk : (Nat → outParam (Nat → T)) → T: Lean accepts, its hypothesis's telescope taken after whnf ((a_1 a_2 : Nat) → motive (a a_1 a_2)), the field kept",
+      leanAccepts := true, refuse := false,
+      run := discard <| admit! (indDecl [] 0 [ity `WR16.T ty0
+        [(`WR16.T.mk, pi (pi nat (outP (pi nat (cst `WR16.T)) l1)) (cst `WR16.T))]]) },
     { id := "anchor/and_mismatch", summary := "an inductive declared at And's anchor with a type that is not And's specification: declined before install",
       leanAccepts := false, refuse := true, msg := "role specification mismatch",
       direct := some (.indDecl [.indInfo { name := .role .and, levelParams := [], type := .sort (.succ .zero) } {}] 0) } ]

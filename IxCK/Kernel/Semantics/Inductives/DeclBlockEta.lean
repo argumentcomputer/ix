@@ -8,6 +8,7 @@ import IxCK.Kernel.Verify.ExceptBind
 import IxCK.Kernel.Inductives.FieldTele
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Inductives.GenRecRun
+import IxCK.Kernel.Verify.Inductives.StoredRecsInv
 
 @[expose] public section
 
@@ -351,7 +352,7 @@ theorem declBlockRun_etaClosed {μ : CheckMode} {F : Nat} {env env₂ : Env md}
     {block : List (ConstantInfo md)} {p₀ : BlockParts md} (hE : EtaFamiliesClosed env)
     (h : DeclBlockRun μ F env block p₀ env₂) : EtaFamiliesClosed env₂ := by
   obtain ⟨hndC, -, isRec, env₁, cvTas, p₁, p, ctorsAs, sortsss, ctx, holes, rd, Ms, kinds, nfs,
-    pos, st, isorts, rs, hInd, hp, hCtors, -, -, -, -, -, -, hRec, hTbl⟩ := h
+    pos, st, isorts, rs, rs', hInd, hp, hCtors, -, -, -, -, -, -, hRec, hSt, -, hTbl⟩ := h
   subst hp
   obtain ⟨_, _, _, _, _, -, -, hp₁, rfl, -, -, -⟩ := Ix.Kernel.checkBlockInds_shape hInd
   have hlenCv : cvTas.length = p₁.members.length := by
@@ -436,9 +437,14 @@ theorem declBlockRun_etaClosed {μ : CheckMode} {F : Nat} {env env₂ : Env md}
         exact nomatch this
   -- ## the recursors (at their majors), then the tables
   have hfresh := Ix.Kernel.genRecCheck_out_fresh (Ix.Kernel.checkBlockRec_gen hRec).1
+  obtain ⟨-, -, -, -, -, -, hnames, -⟩ := Ix.Kernel.checkStoredRecs_inv hSt
   refine checkBlockTables_etaClosed ?_ hTbl
   refine EtaFamiliesClosed.keep hEC (consBlockRecsT_extEta (ExtEta.refl _) fun r hr => ?_)
-  obtain ⟨o, ho, rfl⟩ := List.mem_map.mp hr
+  obtain ⟨o', ho', rfl⟩ := List.mem_map.mp hr
+  have hmem : o'.1.name ∈ rs.map (·.1.name) := by
+    rw [← hnames]; exact List.mem_map.mpr ⟨o', ho', rfl⟩
+  obtain ⟨o, ho, hno⟩ := List.mem_map.mp hmem
+  rw [← hno]
   exact hfresh o ho
 
 end Ix.Kernel.Semantics

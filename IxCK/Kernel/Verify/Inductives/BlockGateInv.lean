@@ -26,8 +26,9 @@ accepted `checkBlock` run is one at which every admission check of
   declaration), G4 (the auxiliary rewrite, and the inductive hypotheses
   Lean's recursive fields name equal to the ones the recursors' minors carry)
   and the member-freeness scan (`memberFree`) (`gatePass_inv`);
-- G6 on the stream's recursors as stored (`recursorsEq`) and, at every member, the installed former's eta,
-  unit-likeness and K flags each implying Lean's (`gateInstalled_inv`).
+- at every member, the installed former's eta, unit-likeness and K flags each
+  implying Lean's (`gateInstalled_inv`).  G6, the stored recursors against the
+  generated ones, runs in the tail (`checkStoredRecs`, `StoredRecsInv.lean`).
 -/
 
 namespace Ix.Kernel
@@ -253,26 +254,14 @@ theorem gatePass_inv {recs? : Option (BlockRecords md)} {ops : CheckerOps md (Ch
     obtain ⟨t, ht⟩ := exceptMapM_ok_mem hcs' c hc
     exact ⟨t, gateExcept_ok ht⟩
 
-/-- **`BlockGate.installed` of `leanGate`, inverted**: G6 returned `ok` on the
-stored recursors against the generated ones installed under their keys, and
-at every member the installed former's eta, unit-likeness and K flags each
-imply Lean's. -/
+/-- **`BlockGate.installed` of `leanGate`, inverted**: at every member the
+installed former's eta, unit-likeness and K flags each imply Lean's.  (The
+stored recursors are compared with the generated ones in the tail,
+`checkStoredRecs`, at every gate.) -/
 theorem gateInstalled_inv {ops : CheckerOps md (CheckM md)} {block : List (ConstantInfo md)}
     {q : BlockPass md (Env md)} {env' : Env md} {u : Unit}
     (h : gateInstalled ops block q env' = .ok u) :
-    ∃ (cvTs : List (ConstantVal md)) (cs : List (ConstantVal md × Nat × Nat))
-      (rs : List (ConstantVal md × Nat × Nat × List (RecRule md)))
-      (input gen : List (RecTerms md)) (ms0 : MemberShape md),
-      blockSplit block = some (cvTs, cs, rs) ∧
-      -- the stream's recursors, as stored
-      input = rs.map (fun r => ({ type := r.1.type, rules := r.2.2.2.map fun x => (x.nfields, x.rhs) } :
-        RecTerms md)) ∧
-      -- G6
-      recursorsEq input gen = .ok ∧
-      gen.length = rs.length ∧
-      (∀ (i : Nat) (r : ConstantVal md × Nat × Nat × List (RecRule md)), rs[i]? = some r →
-        ∃ cvG mI rP rulesG, env'.find? r.1.name = some (.recInfo cvG mI rP rulesG) ∧
-          gen[i]? = some { type := cvG.type, rules := rulesG.map fun x => (x.nfields, x.rhs) }) ∧
+    ∃ ms0 : MemberShape md,
       q.p.members.head? = some ms0 ∧
       ∀ ms ∈ q.p.members, ∃ cvI caps, env'.find? ms.cvT.name = some (.indInfo cvI caps) ∧
         (caps.eta = true → nonRecStructure
@@ -284,48 +273,31 @@ theorem gateInstalled_inv {ops : CheckerOps md (CheckM md)} {block : List (Const
         (caps.ruleK = true → kTarget q.p.resSort q.p.recs.length ms0.ctors.length q.p.nP
           ((ms0.ctors.head?.map (·.1.type)).getD (.sort .zero)) = true) := by
   unfold gateInstalled at h
-  cases hsp : blockSplit block with
-  | none => simp only [hsp] at h; exact nomatch h
-  | some sp =>
-  obtain ⟨cvTs, cs, rs⟩ := sp
-  simp only [hsp] at h
-  obtain ⟨gen, hgen, h⟩ := exceptBind_ok h
-  obtain ⟨_, hG6, h⟩ := exceptBind_ok h
   cases hms : q.p.members.head? with
   | none => simp only [hms] at h; exact nomatch h
   | some ms0 =>
   simp only [hms] at h
-  obtain ⟨hlen, hall⟩ := exceptMapM_ok hgen
-  refine ⟨cvTs, cs, rs, _, gen, ms0, rfl, rfl, gateVerdict_ok hG6, hlen, ?_, rfl, ?_⟩
-  · intro i r hi
-    obtain ⟨g, hg, hf⟩ := hall i r hi
-    obtain ⟨cv, a, b, c⟩ := r
-    dsimp only at hf
+  refine ⟨ms0, rfl, ?_⟩
+  intro ms hmem
+  have hf := exceptForM_ok h ms hmem
+  split at hf
+  · rename_i cvI caps hfind
+    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe,
+      MonadExceptOf.throw] at hf
     split at hf
-    · rename_i cvG mI rP rulesG hfind
-      cases hf
-      exact ⟨cvG, mI, rP, rulesG, hfind, hg⟩
     · exact nomatch hf
-  · intro ms hmem
-    have hf := exceptForM_ok h ms hmem
+    rename_i c1
     split at hf
-    · rename_i cvI caps hfind
-      simp only [bind, Except.bind, pure, Except.pure, throw, throwThe,
-        MonadExceptOf.throw] at hf
-      split at hf
-      · exact nomatch hf
-      rename_i c1
-      split at hf
-      · exact nomatch hf
-      rename_i c2
-      split at hf
-      · exact nomatch hf
-      rename_i c3
-      refine ⟨cvI, caps, hfind, ?_, ?_, ?_⟩
-      · simpa using c1
-      · simpa using c2
-      · simpa using c3
     · exact nomatch hf
+    rename_i c2
+    split at hf
+    · exact nomatch hf
+    rename_i c3
+    refine ⟨cvI, caps, hfind, ?_, ?_, ?_⟩
+    · simpa using c1
+    · simpa using c2
+    · simpa using c3
+  · exact nomatch hf
 
 /-! ## The entry -/
 

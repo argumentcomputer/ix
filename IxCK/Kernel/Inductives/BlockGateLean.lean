@@ -24,7 +24,7 @@ verdict other than `ok` refuses the block.
 | G1 `recordPins` | `pass` | the block's stored records (`BlockRecords`), tied to the declaration (`gateRecordsTied`), with Lean's facts: index counts (members: the former stage's; auxiliary types: a `whnf` telescope), G3, G5, K |
 | G4 `auxRewrite`, `validIndApp` | `pass` | the AUXILIARY-REWRITTEN constructors, members' and auxiliary types', reduced with `ops.whnf` at the formers' environment extended by the auxiliary keys as axioms (`gateCtorIHs`); compared with the inductive hypotheses the recursors' minor premises carry |
 | member-freeness `memberFree` | `pass` | the member constructors' walked normal forms (`BlockPass.nfs`, member-abstracted); not the table (`BlockPass.tbl`), whose entries carry the members by construction (`nestCtorNf` moves the holes back to their instantiations) |
-| G6 `recursorsEq` | `installed` | each stored recursor, as stored, against the generated one installed under its key: type, rule count, rules' field counts and right-hand sides, syntactically up to level equivalence (binder annotations not compared: the generated recursor is installed); a block with a `let` in a former, constructor or auxiliary type is declined at `pass` |
+| G6 `checkStoredRecs` | the tail (`checkBlockTail`, every gate) | each stored recursor, as stored, against the generated one: name, level parameters, rule count, rules' field counts, type and right-hand sides, up to level equivalence and, at a member major, Lean's type-annotation consumption (`leanRecEq`: by name and mandatory in Source mode, by pinned address and per layer in the address modes); the stored recursor is installed. A block with a `let` in a former, constructor or auxiliary type is declined at `pass` |
 | eta, unit-likeness, K | `installed` | the installed formers' capabilities, against `nonRecStructure`, `unitLike`, `kTarget` |
 
 G1 reads the stored record fields a declaration does not carry (each
@@ -280,28 +280,12 @@ def gatePass (recs? : Option (BlockRecords md)) (ops : CheckerOps md m)
   -- member-freeness of the member constructors' walked normal forms
   gateVerdict "member-freeness" (memberFree names q.nfs.flatten)
 
-/-- **`BlockGate.installed`**: G6, then the installed formers' capabilities
-against Lean's (eta, unit-likeness and K only where Lean has them).
-
-G6 compares each stored recursor as stored: `recursorsEq` (syntactic up to
-level equivalence; binder annotations (`BinderMeta.pw`) are IxCK's, not
-Lean's, and are not compared: the installed recursor is the generated one,
-so the stored annotations reach nothing).  It is reached only for a
-block whose formers, constructors and auxiliary types have no `let`
-(`gatePass` declines the others), where Lean's recursors are let-free like
-the generated ones. -/
-def gateInstalled (_ops : CheckerOps md m) (block : List (ConstantInfo md))
+/-- **`BlockGate.installed`**: the installed formers' capabilities against
+Lean's (eta, unit-likeness and K only where Lean has them).  G6 runs in the
+tail (`checkStoredRecs`), whose comparison the model's theorems rest on. -/
+def gateInstalled (_ops : CheckerOps md m) (_block : List (ConstantInfo md))
     (q : BlockPass md (Env md)) (env' : Env md) : m Unit := do
   let p := q.p
-  let some (_, _, rs) := blockSplit block | throw (.invalid "gate: the block does not split")
-  let input := rs.map fun (cv, _, _, rules) =>
-    ({ type := cv.type, rules := rules.map fun r => (r.nfields, r.rhs) } : RecTerms md)
-  let gen ← rs.mapM fun (cv, _, _, _) =>
-    match env'.find? cv.name with
-    | some (.recInfo cvG _ _ rulesG) =>
-      pure ({ type := cvG.type, rules := rulesG.map fun r => (r.nfields, r.rhs) } : RecTerms md)
-    | _ => throw (.invalid "G6: a recursor of the block is not installed under its key")
-  gateVerdict "G6" (recursorsEq input gen)
   let isRec := rawIsRec p.memberNames (p.allCtors.map (·.1.type))
   let some ms0 := p.members.head? | throw (.internal "gate: a block without a member")
   let ctor0 := (ms0.ctors.head?.map (·.1.type)).getD (.sort .zero)

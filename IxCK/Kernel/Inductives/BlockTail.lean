@@ -17,7 +17,10 @@ the positivity check walking every class), and the stages after it: the index so
 the constructors consed, the recursor stage —
 the generated recursors (`genRecCheck`, `GenRec.lean`), every generated
 rule required to fire (`checkTgtRulesFire`)
-— the recursors consed and the projection tables.  Its own module because the check is
+— the stored recursors checked against the generated ones (`checkStoredRecs`: up to
+Lean's type-annotation consumption at a member major, `LeanRecEq.lean`; as generated at an
+outside major), every rule of the family to be consed required to fire, that family consed,
+and the projection tables.  Its own module because the check is
 written over the index (`FEnv`), whose operations sit above the pure
 checker's stages.
 
@@ -53,9 +56,10 @@ belongs at `BlockGate.pass`, on `BlockPass.p`.
   `is_K_target`: the result sort is `BlockPass.p`'s, the fields' sorts
   `BlockPass.sortsss`), the record pins, and the member-freeness scan of the
   member constructors' walked normal forms (`BlockPass.nfs`).
-* `BlockGate.installed`, after the tail: the installed (generated)
-  recursors, read off the returned environment by key, against the
-  stream's (`declare_recursors`' equality).
+* `BlockGate.installed`, after the tail: the installed formers'
+  capabilities.  The recursors are compared with Lean's in the tail itself
+  (`checkStoredRecs`), since what is installed is the stored recursor and the
+  model's theorems rest on that comparison at every gate.
 -/
 
 namespace Ix.Kernel
@@ -179,7 +183,9 @@ ones.
   the generated binders' zero-ness data).
 * At an outside major (an auxiliary recursor of a nested block): the stored recursor must equal
   the generated one up to equivalent levels, binder data not compared (`eqUpToLevels`); the
-  result is the generated entry. -/
+  result is the generated entry. A difference declines when the generated recursor mentions a
+  wrapper constant, since Lean's auxiliary recursors consume wrappers at the nesting
+  inductive's instantiated fields, and is refused otherwise. -/
 def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape md)
     (rd : ClassRead md) (i : Nat) (stored : ConstantVal md × Nat × Nat × List (RecRule md))
     (gen : ConstantVal md × TargetMajor md × List (Expr md)) :
@@ -199,8 +205,11 @@ def checkStoredRec (find? : Key md → Option (ConstantInfo md)) (p : BlockShape
     match Inductives.Gate.optAnd (Inductives.Gate.eqUpToLevels cvS.type cvG.type)
         (Inductives.Gate.eqListUpToLevels dRhss rhssG) with
     | some true => pure gen
-    | some false => throw (.invalid "recursor: a stored auxiliary recursor is not the generated \
-        one")
+    | some false =>
+      if Semantics.hasPinnedWrapper cvG.type || rhssG.any Semantics.hasPinnedWrapper then
+        throw (.notImplemented "recursor: a stored auxiliary recursor differs from the generated \
+          one, which carries a type annotation Lean may consume")
+      else throw (.invalid "recursor: a stored auxiliary recursor is not the generated one")
     | none => throw (.notImplemented "recursor: level comparison undecided while comparing an \
         auxiliary recursor")
   | some _ =>
@@ -276,7 +285,9 @@ def checkBlockTables (p : (BlockShape md)) :
 
 /-- **The install after the pass**: the
 index binders' sorts, the constructors consed,
-the recursor stage, the recursors consed at their majors, and the
+the recursor stage, the stored recursors checked against the generated ones
+(`checkStoredRecs`), every rule of the checked family required to fire at the type it is
+consed with (`checkTgtRulesFire`), that family consed at its majors, and the
 projection tables. -/
 def checkBlockTail (ops : CheckerOps md m) (block : List (ConstantInfo md))
     (q : BlockPass md (Env md)) : m (Env md) := do
@@ -285,7 +296,9 @@ def checkBlockTail (ops : CheckerOps md m) (block : List (ConstantInfo md))
   let env₂ := consBlockCtors p.nP q.ctorsAs q.env₁
   let out ← checkBlockRec ops env₂ p (blockNestedBit p.toBlockShape q.kinds) q.params
     q.tbl.toList q.rd q.cls block q.cvTas
-  let env₃ := consBlockRecsT env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out env₂
+  let out' ← checkStoredRecs env₂.find? p.toBlockShape q.rd block out
+  checkTgtRulesFire env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out'
+  let env₃ := consBlockRecsT env₂.find? (·.constsResolve env₂) p.toBlockShape 0 out' env₂
   checkBlockTables p.toBlockShape
     (p.members.zip (q.ctorsAs.zip (q.sortsss.zip p.memberSorts))) env₃
 
