@@ -185,3 +185,26 @@ srcDir = ".."
 root = "Scripts.CheckIxvmFir"
 moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
+
+# Sharded per-function compile-chain & per-circuit `CircuitSemRefines` certificates for
+# `ixvm-c` (`W7` / Phase C2-C, eliminating native trust in `ShippedLinkGate.ok`).
+# Generated into the gitignored `.lake/ixvmc-chain-certs` source tree by
+# `emit-ixvmc-chain-certs` (`Scripts/EmitIxvmCChainCerts.lean`, pure Lean, never committed
+# to git). Non-default library target; clean-checkout `lake -d IxCCAiur build` succeeds
+# without `.lake/ixvmc-chain-certs` present.
+[[lean_lib]]
+name = "IxvmCChainCerts"
+srcDir = ".lake/ixvmc-chain-certs"
+roots = ["IxvmCChainCerts.All"]
+globs = ["IxvmCChainCerts.All", "IxvmCChainCerts.Circuits.+", "IxvmCChainCerts.Functions.+"]
+leanOptions = { warningAsError = true, maxHeartbeats = 40000000, maxRecDepth = 65536 }
+
+# `Scripts/EmitIxvmCChainCerts.lean` compiled: pure-Lean sharded certificate emitter for
+# `ixvm-c` generating `IxvmCChainCerts.{Functions.*,Circuits.*,All}` into
+# `IxCCAiur/.lake/ixvmc-chain-certs` (links `ix_rs` first, matching `check-ixvm-fir`).
+[[lean_exe]]
+name = "emit-ixvmc-chain-certs"
+srcDir = ".."
+root = "Scripts.EmitIxvmCChainCerts"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
