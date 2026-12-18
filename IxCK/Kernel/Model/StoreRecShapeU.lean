@@ -5,6 +5,7 @@ public import IxCK.Kernel.Model.StoreCompanionsU
 public import IxCK.Kernel.Model.StoreFoldU
 public import IxCK.Kernel.Model.Inductives.BlockRouteStoreRecK
 public import IxCK.Kernel.Verify.Inductives.StoredRecsInv
+public import IxCK.Kernel.Model.Inductives.BlockRouteRecMajor
 
 @[expose] public section
 
@@ -21,6 +22,12 @@ route (`BlockRouteJ`) stores:
   auxiliary recursor are stored without K), and the stored recursors' check passes only when
   such a recursor's rule prefix is its parameters, one motive and one minor premise
   (`StoredRecsKShape`); the rule's parameter count is the major's (`blockRoute_kParams_new`).
+* `plainIdx`, `ctorHead`: the installed type is built from the generated one, whose major
+  premise is the major's family applied to its parameters and the index variables
+  (`blockRoute_majorDom_new`).
+
+Along a run the facts hold given the two installer facts (`recShape_declsRunJU`,
+`recShape_of_runU`).
 -/
 
 namespace Ix.Kernel.Model
@@ -206,5 +213,72 @@ theorem blockRoute_kParams_new (hL1 : AuxRulesNoK md) (hL2 : StoredRecsKShape md
   intro n cv mI rP rules hf hn r hr hk
   obtain ⟨j, t, hj, rfl, rfl, rfl, rfl⟩ := hrec n cv mI rP rules hf hn
   exact tgtStoredRules_kParams hL1 (hL2 envC.find? q rd block out out' hSt j t hj) hr hk
+
+/-- **The uniform route stores recursors keeping `RecAt`**, given the two installer facts. -/
+theorem blockRoute_recShape_new (hL1 : AuxRulesNoK md) (hL2 : StoredRecsKShape md)
+    {J : Judgements md} {env env₂ : Env md} {block : List (ConstantInfo md)} {nP : Nat}
+    (hB : BlockRouteJ J env block nP env₂) :
+    ∀ n cv mI rP rules, env₂.find? n = some (.recInfo cv mI rP rules) → env.find? n = none →
+      RecAt env₂ n cv mI rP rules := by
+  intro n cv mI rP rules hf hn
+  obtain ⟨hpl, hch⟩ := blockRoute_majorDom_new hB n cv mI rP rules hf hn
+  exact ⟨blockRoute_eta_new hB n cv mI rP rules hf hn, fun _ => hpl, fun _ => hch,
+    fun _ r hrs hk => blockRoute_kParams_new hL1 hL2 hB n cv mI rP rules hf hn r
+      (by rw [hrs]; exact List.mem_singleton_self r) hk⟩
+
+/-- **One declaration step over the uniform route keeps the facts**, given the two installer
+facts. -/
+theorem recShape_declRunJU (hL1 : AuxRulesNoK md) (hL2 : StoredRecsKShape md)
+    {J : Judgements md} {env env₂ : Env md}
+    {d : Ix.Kernel.Declaration md} (h : StoreInv env) (hS : RecShape env)
+    (hrun : DeclRunJ J (BlockRouteJ J env) env d env₂) : RecShape env₂ := by
+  have hext := declRunJ_envExt_routesU hrun
+  cases d with
+  | thmDecl cv value =>
+    obtain ⟨type', value', hcv, -, -, rfl⟩ := hrun
+    exact recShape_step_noRec h hS hext.find (NewSat.cons (fun _ _ _ _ heq => nomatch heq))
+  | defnDecl cv value hint =>
+    obtain ⟨type', value', hcv, -, rfl, -, -⟩ := hrun
+    exact recShape_step_noRec h hS hext.find (NewSat.cons (fun _ _ _ _ heq => nomatch heq))
+  | opaqueDecl cv value =>
+    obtain ⟨type', value', hcv, -, rfl⟩ := hrun
+    exact recShape_step_noRec h hS hext.find (NewSat.cons (fun _ _ _ _ heq => nomatch heq))
+  | axiomDecl cv =>
+    rcases hrun with ⟨-, rfl⟩ | ⟨type', hcv, ⟨-, rfl⟩ | ⟨-, -, -, -, rfl⟩⟩
+    · exact hS
+    · exact recShape_step_noRec h hS hext.find (NewSat.cons (fun _ _ _ _ heq => nomatch heq))
+    · exact hS
+  | basisDecl kind => exact recShape_step h hS hext.find (basis_recShape_new hrun)
+  | indDecl block nP =>
+    simp only [DeclRunJ] at hrun
+    split at hrun
+    · exact recShape_step h hS hext.find (basis_recShape_new hrun)
+    · exact recShape_step h hS hext.find (blockRoute_recShape_new hL1 hL2 hrun)
+  | quotDecl k cv =>
+    simp only [DeclRunJ] at hrun
+    split at hrun
+    · exact recShape_step h hS hext.find (basis_recShape_new hrun)
+    · subst hrun
+      exact hS
+
+/-- **Along a run over the uniform route, the facts hold**, from an environment keeping them
+and the store invariant, given the two installer facts. -/
+theorem recShape_declsRunJU (hL1 : AuxRulesNoK md) (hL2 : StoredRecsKShape md)
+    {J : Judgements md} (hfr : ∀ e : Env md, JudgeFrames J e) {env env' : Env md}
+    {ds : List (Ix.Kernel.Declaration md)} (hds : DeclsRunJ J (BlockRouteJ J) env ds env') :
+    StoreInv env → RecShape env → RecShape env' := by
+  induction hds with
+  | nil => exact fun _ hS => hS
+  | cons hd _ ih =>
+    intro h hS
+    exact ih (storeInv_declRunJ hfr (fun hI => storeInv_indRoutesJU hfr h hI) h hd)
+      (recShape_declRunJU hL1 hL2 h hS hd)
+
+/-- **Every environment a run over derivations on the uniform route reaches from the empty one
+has the facts**, given the two installer facts. -/
+theorem recShape_of_runU (hL1 : AuxRulesNoK md) (hL2 : StoredRecsKShape md)
+    {env' : Env md} {ds : List (Ix.Kernel.Declaration md)}
+    (h : DeclsRunJ rulesJ (BlockRouteJ rulesJ) Env.empty ds env') : RecShape env' :=
+  recShape_declsRunJU hL1 hL2 judgeFrames_rulesJ h StoreInv.empty RecShape.empty
 
 end Ix.Kernel.Model
