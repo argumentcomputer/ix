@@ -353,15 +353,34 @@ def anyNestOccFO (names : List (Key md)) (lo hi : Nat) : List (Expr md) → Bool
   | [] => false
   | e :: es => nestOccFO names lo hi e || anyNestOccFO names lo hi es
 
-/-- First-order `instPisWith`. -/
-def instPisWithFO : List (Expr md) → Expr md → Option (Expr md)
+/-- `instPisWith` one binder at a time, each argument instantiated into the rest in its own pass. -/
+def instPisWithStepFO : List (Expr md) → Expr md → Option (Expr md)
   | [], e => some e
   | a :: as, e =>
     match e with
-    | .forallE _ body _ => instPisWithFO as (instantiate1FO body a 0)
+    | .forallE _ body _ => instPisWithStepFO as (instantiate1FO body a 0)
     | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
     | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
     | .proj _ _ _ => none
+
+/-- The body under one syntactic Π per argument. -/
+def peelPisFO : List (Expr md) → Expr md → Option (Expr md)
+  | [], e => some e
+  | _ :: as, e =>
+    match e with
+    | .forallE _ body _ => peelPisFO as body
+    | .bvar _ => none | .fvar _ _ => none | .sort _ => none | .const _ _ => none
+    | .app _ _ => none | .lam _ _ _ => none | .letE _ _ _ _ => none | .lit _ => none
+    | .proj _ _ _ => none
+
+/-- First-order `instPisWith`: when the arguments are closed and the term has a syntactic Π per
+argument, the body instantiated with all of them in one pass; otherwise one binder at a time
+(an instantiated argument may itself supply the next binders). -/
+def instPisWithFO (as : List (Expr md)) (e : Expr md) : Option (Expr md) :=
+  let rs := listRevFast as
+  match (if allBVarClosedFO rs then peelPisFO as e else none) with
+  | some b => some (instantiateListClosedFO b rs 0)
+  | none => instPisWithStepFO as e
 
 /-- First-order `targetOutsideInst` at the lookup of `trie`. -/
 def targetOutsideInstFO (trie : FinalTrie md) (I : Key md) (us : List Level)

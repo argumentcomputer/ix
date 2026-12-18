@@ -21,19 +21,7 @@ variable {md : Mode}
 
 /-! ## Telescopes -/
 
-/-- The Π-telescope over `body` from the binder at variable `i + j` on: that binder's domain with
-the variables `i, …, i+j-1` closed, and the body with all the telescope's variables closed, each
-in one `abstractRangeFO` pass. -/
-def closePisFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
-  | j, [], body => abstractRangeFO body i j 0
-  | j, (dom, bm) :: bs, body =>
-    .forallE (abstractRangeFO dom i j 0) (closePisFromFO i (j + 1) bs body) bm
-
-/-- First-order `closeTelescope`. -/
-def closeTelescopeFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
-  closePisFromFO i 0 bs body
-
-/-- `closePisFromFO` with λ binders. -/
+/-- `closePisFromFO` (`IxCK/Kernel/Checker/BlockFastPos.lean`) with λ binders. -/
 def closeLamsFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
   | j, [], body => abstractRangeFO body i j 0
   | j, (dom, bm) :: bs, body =>

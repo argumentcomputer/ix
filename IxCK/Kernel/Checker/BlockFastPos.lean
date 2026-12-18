@@ -26,6 +26,20 @@ namespace Ix.Kernel
 
 variable {md : Mode}
 
+/-! ## Telescopes -/
+
+/-- The Π-telescope over `body` from the binder at variable `i + j` on: that binder's domain with
+the variables `i, …, i+j-1` closed, and the body with all the telescope's variables closed, each
+in one `abstractRangeFO` pass. -/
+def closePisFromFO (i : Nat) : Nat → List (Expr md × BinderMeta) → Expr md → Expr md
+  | j, [], body => abstractRangeFO body i j 0
+  | j, (dom, bm) :: bs, body =>
+    .forallE (abstractRangeFO dom i j 0) (closePisFromFO i (j + 1) bs body) bm
+
+/-- First-order `closeTelescope`. -/
+def closeTelescopeFO (bs : List (Expr md × BinderMeta)) (i : Nat) (body : Expr md) : Expr md :=
+  closePisFromFO i 0 bs body
+
 /-- The walk's context with the formers' environment's trie in place of its lookup. -/
 structure NestCtxF (md : Mode) where
   names : List (Key md)
@@ -245,7 +259,7 @@ def nestCtorNfFO (cf : NestCtxF md) (prog : List (NestHole md)) (hi : Nat) (us :
     (ds : List (Expr md)) (cv : ConstantVal md) (nds : List (Expr md × BinderMeta))
     (cur : Expr md) : NestCtorNf md :=
   ⟨cv.name, us, replaceFVarsImgListFO cf prog ds,
-    replaceFVarsImgFO cf prog (closeTelescope nds hi cur)⟩
+    replaceFVarsImgFO cf prog (closeTelescopeFO nds hi cur)⟩
 
 /-- `NestFieldKind` is not `.ordinary`. -/
 def kindNotOrdinaryFO : NestFieldKind → Bool
@@ -376,11 +390,11 @@ def nestCtorPostFO (cf : NestCtxF md) (prog : List (NestHole md)) (hi : Nat) (us
     (ds : List (Expr md)) (cv : ConstantVal md) (nF : Nat) (ks : List NestFieldKind)
     (nds : List (Expr md × BinderMeta)) (cur : Expr md) (st : NestState md) :
     SilentM md ((List NestFieldKind × Expr md) × NestState md) :=
-  if fieldOrderBadFO ks (closeTelescope nds hi cur) 0 nF then .error ()
+  if fieldOrderBadFO ks (closeTelescopeFO nds hi cur) 0 nF then .error ()
   else if !(nestResHead cur && allNotNestOccFO cf.names cf.nP hi cur.getAppArgsFast) then
     .error ()
   else
-    .ok ((ks, closeTelescope nds hi cur),
+    .ok ((ks, closeTelescopeFO nds hi cur),
       { st with ctorNfs := st.ctorNfs.push (nestCtorNfFO cf prog hi us ds cv nds cur) })
 
 /-! ## The walk -/
