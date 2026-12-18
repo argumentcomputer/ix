@@ -21,10 +21,10 @@ variable {md : Mode}
 /-- **`hnd` at any majors**: the stored family's names are distinct —
 positionally the records' (`recStageG_recNames`), which the pins record
 as distinct (`RecPinsF.nodup`). -/
-theorem recStageG_nodup {mode : CheckMode} {F : Nat} {env : (Env md)} {p : (BlockParts md)}
+theorem recStageG_nodup {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {env : (Env md)} {p : (BlockParts md)}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {mem : Nat → Prop}
-    (h : RecStageG (Ix.Kernel.fueledOps mode F) env p cvTas ctorsAs rs mem) : (rs.map (·.1.name)).Nodup := by
+    (h : RecStageG ops env p cvTas ctorsAs rs mem) : (rs.map (·.1.name)).Nodup := by
   obtain ⟨hpins, hlenR, hall⟩ := recStageG_recNames h
   have hmap : rs.map (·.1.name) = p.recs.map (·.cvR.name) := by
     refine List.ext_getElem? (fun i => ?_)
@@ -153,7 +153,7 @@ omit [SetTheory V] in
 /-- **A `.nested` firing's pins mention no empty
 projection slot** — they are subterms of the stored (annotated) recursor
 type, lowered. -/
-theorem tgtFire_pinsNoProj (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs mem)
+theorem tgtFire_pinsNoProj {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} (h : Ix.Kernel.RecStageG ops envC pp cvTas ctorsAs rs mem)
     {resolves : (Expr md) → Bool} {Ms : Nat → (TargetMajor md)} :
     ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       rs[j]? = some r → ∀ (cA : (ConstantVal md) × Nat) lvls pins,

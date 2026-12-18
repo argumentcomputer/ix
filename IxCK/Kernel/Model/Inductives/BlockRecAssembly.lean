@@ -62,10 +62,10 @@ mentions no EMPTY projection slot of the constructors' environment.
 It is the rule record's `hnoProj` at the environment the stage stores
 it in — the BARE-`k` one, whose `findProj?` is `envC`'s, because no
 recursor's name is projection-shaped. -/
-theorem recStage_rhsNoProj {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+theorem recStage_rhsNoProj {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR) :
     ∀ r ∈ rs, ∀ rhsA ∈ r.2.1, ∀ (T : Key md) (i : Nat),
       envC.findProj? T i = none → Expr.NoProjAt T i rhsA := by
   obtain ⟨R⟩ := id h

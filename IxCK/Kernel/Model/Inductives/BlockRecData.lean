@@ -1209,9 +1209,9 @@ with four of its premises discharged (§A.4).  What is left is the
 `.nested` pins' law (`RecRulePinsOk`, vacuous at `.plain`) and the
 RIGHT-HAND SIDE's (`BlockRuleRhsOk`), whose rule-data conjunct enters
 `blockRuleDataAt_of_base` (§A.1). -/
-theorem blockRecRuleLaw_run {mpC : EnvModelM V μ envC} {cvTas : List (ConstantVal md)}
-    {ctorsAs : List (List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRecRuleLaw_run {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {mpC : EnvModelM V μ envC} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     (hnd : (rs.map (·.1.name)).Nodup)
     (hpre : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
       Ix.Kernel.Semantics.BlockRecPre V (s ψ) rs.length
@@ -1242,9 +1242,9 @@ The stage's rule seam is `blockRecRuleLaw_run` at every (recursor,
 constructor) pair of the SHAPE; the pair's index bound is the stored
 constructor list's own.  **What is left of `hnew` is `RecRulePinsOk`
 and `BlockRuleRhsOk` at each pair, and nothing else.** -/
-theorem blockRecHnew_of {mpC : EnvModelM V μ envC} {cvTas : List (ConstantVal md)}
-    {ctorsAs : List (List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRecHnew_of {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {mpC : EnvModelM V μ envC} {cvTas : List (ConstantVal md)}
+    {ctorsAs : List (List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     (hnd : (rs.map (·.1.name)).Nodup)
     (hpre : ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
       Ix.Kernel.Semantics.BlockRecPre V (s ψ) rs.length
@@ -1436,10 +1436,10 @@ open Ix.Kernel (BlockShape BlockParts RecShape)
 
 /-- **Every constructor has its rule**: the check stores one rule per
 constructor of the recursor's major. -/
-theorem recStage_rulesLen {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+theorem recStage_rulesLen {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
-    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+    {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[c]? = some r) : r.2.1.length = r.2.2.2.length := by
   obtain ⟨R⟩ := id h
@@ -1940,8 +1940,8 @@ theorem blockRecDenote_cross {mpC : EnvModelM V μ envC}
 /-- **A constant stored in the constructors' environment keeps its
 leaf across the recursors' cons** — the `k` new names are fresh, so
 the consed valuation's `findIdx?` misses. -/
-theorem blockRecAcv_stored {mpC : EnvModelM V μ envC}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRecAcv_stored {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {mpC : EnvModelM V μ envC}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     {m₃ : EnvModel V (Ix.Kernel.consBlockRecsR R p.toBlockShape 0 rs envC)}
     (hac : m₃.acval = blockRecAcv mpC.base2.acval envC rs s eqs)
     {n : Key md} (hn : (envC.find? n).isSome = true) :
@@ -1972,8 +1972,8 @@ the same reason).
 So the crossing itself is **not** an obligation: what a λ-tower's
 binder domains need is the SYNTACTIC premise `ConstsBound envC`, which
 the rule's resolution guard supplies (`blockRuleData_run`). -/
-theorem blockRecDenote_cross_eq {mpC : EnvModelM V μ envC}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
+theorem blockRecDenote_cross_eq {ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md)} {mpC : EnvModelM V μ envC}
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG ops envC p cvTas ctorsAs rs memR)
     (ψ : LevelParam → Nat) (d : Nat) (e : (Expr md)) (hcb : ConstsBound envC e) :
     denoteMeta mpC.base2.acval envC ψ d e
       = denoteMeta (blockRecAcv mpC.base2.acval envC rs s eqs)
