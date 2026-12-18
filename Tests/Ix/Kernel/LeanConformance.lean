@@ -1,6 +1,7 @@
 import Lean
 import Std
 import Ix.LeanExport
+import Ix.CompileCertified
 
 /-!
 # Lean's own kernel on con-leche's end-to-end fixtures (report-only)
@@ -71,6 +72,33 @@ The pinned table is regenerated with
 lake env lean --run Tests/Ix/Kernel/LeanConformance.lean <dir>/tests/e2e \
   --write Tests/Fixtures/con-leche-e2e/lean-v4.34.1-verdicts.tsv
 ```
+
+## ix's verdict beside Lean's
+
+With `--ix` the runner measures ix's verdict instead, on every fixture the
+Lean table records as loading: the certified compiler, then the shipped
+`ixck check` (see the section *ix's verdict* below). It prints the cross-tab
+of Lean's pinned verdict against ix's, the fixtures Lean rejects and ix
+accepts, and the fixtures Lean accepts and ix does not, and compares with
+`Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv`, report-only. It needs `ixck`,
+the compiler's modules and the Blake3 libraries built
+(`lake build ixck Ix.CompileCertified Ix.LeanExport Blake3`). The pinned table
+is regenerated with
+
+```
+lake env lean --run Tests/Ix/Kernel/LeanConformance.lean <dir>/tests/e2e --ix \
+  --write Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv
+```
+
+Options of `--ix`, besides `--out`, `--write`, `--jobs` and `--timeout`:
+- `--pins <tsv>`: the ix table (default: the path above);
+- `--lean-pins <tsv>`: the Lean table whose `load` rows select the fixtures
+  (default: the Lean table above);
+- `--ixck <path>`: the checker (default `.lake/build/bin/ixck`);
+- `--blake3-lib <dir>`: the Blake3 shared libraries an interpreted child loads
+  (default `.lake/packages/Blake3/.lake/build/lib`);
+- `--ix-child <file> <ixck>`: measure one fixture and print one line
+  `IXCONFORMANCE<TAB>stage<TAB>verdict<TAB>message<TAB>detail`.
 -/
 
 namespace Tests.Ix.Kernel.LeanConformance
@@ -346,18 +374,17 @@ def selfCommand : IO (String × Array String) := do
   if app.fileStem == some "lean" then return (app.toString, #["--run", thisFile])
   return (app.toString, #[])
 
-/-- Run `--child` on every file, `jobs` at a time, killing a child after
-`timeoutMs`. -/
-def runChildren (files : Array System.FilePath) (jobs timeoutMs : Nat) :
-    IO (Array Outcome) := do
-  let (cmd, pre) ← selfCommand
+/-- Run `cmd (argsOf file)` on every file, `jobs` at a time, killing a child
+after `timeoutMs`. -/
+def runChildrenWith (cmd : String) (argsOf : System.FilePath → Array String)
+    (files : Array System.FilePath) (jobs timeoutMs : Nat) : IO (Array Outcome) := do
   let mut results : Array Outcome := Array.replicate files.size default
   let mut running : Array Running := #[]
   let mut next := 0
   let mut done := 0
   while done < files.size do
     while running.size < jobs && next < files.size do
-      let args := pre ++ #["--child", files[next]!.toString]
+      let args := argsOf files[next]!
       let spawnArgs : IO.Process.SpawnArgs := {
         cmd := cmd, args := args, stdin := .null, stdout := .piped, stderr := .piped,
         env := #[("LEAN_ABORT_ON_PANIC", some "1"), ("LEAN_NAT_MAX_SIZE", none)] }
@@ -388,6 +415,13 @@ def runChildren (files : Array System.FilePath) (jobs timeoutMs : Nat) :
     running := still
     IO.sleep 20
   return results
+
+/-- Run `--child` on every file, `jobs` at a time, killing a child after
+`timeoutMs`. -/
+def runChildren (files : Array System.FilePath) (jobs timeoutMs : Nat) :
+    IO (Array Outcome) := do
+  let (cmd, pre) ← selfCommand
+  runChildrenWith cmd (fun f => pre ++ #["--child", f.toString]) files jobs timeoutMs
 
 /-- A row from a child's outcome. -/
 def rowOf (name blob upstream : String) (o : Outcome) : Row :=
@@ -478,12 +512,25 @@ def compare (rows : Array Row) (header : Array String) (pins : Std.HashMap Strin
 
 structure Options where
   dir : Option System.FilePath := none
-  pins : System.FilePath := defaultPins
+  ix : Bool := false
+  pins : Option System.FilePath := none
+  leanPins : System.FilePath := defaultPins
+  ixck : System.FilePath := ".lake/build/bin/ixck"
+  blake3 : System.FilePath := ".lake/packages/Blake3/.lake/build/lib"
   out : Option System.FilePath := none
   write : Option System.FilePath := none
   expected : Option System.FilePath := none
   jobs : Nat := 16
   timeoutS : Nat := 60
+
+/-- The Blake3 shared libraries an interpreted `--ix-child` loads: the compiler
+hashes through Blake3's FFI. -/
+def Options.dynlibs (o : Options) : Array System.FilePath :=
+  #["libBlake3_Blake3.so", "libBlake3_Blake3Rust.so"].map fun (n : String) => o.blake3 / n
+
+def ixRegenerate : String :=
+  "lake env lean --run Tests/Ix/Kernel/LeanConformance.lean <con-leche>/tests/e2e --ix \
+    --write Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv"
 
 def parseNat (flag v : String) : IO Nat :=
   match v.toNat? with
@@ -492,7 +539,11 @@ def parseNat (flag v : String) : IO Nat :=
 
 partial def parseArgs : List String → Options → IO Options
   | [], o => pure o
-  | "--pins" :: v :: rest, o => parseArgs rest { o with pins := v }
+  | "--pins" :: v :: rest, o => parseArgs rest { o with pins := some v }
+  | "--ix" :: rest, o => parseArgs rest { o with ix := true }
+  | "--lean-pins" :: v :: rest, o => parseArgs rest { o with leanPins := v }
+  | "--ixck" :: v :: rest, o => parseArgs rest { o with ixck := v }
+  | "--blake3-lib" :: v :: rest, o => parseArgs rest { o with blake3 := v }
   | "--out" :: v :: rest, o => parseArgs rest { o with out := some v }
   | "--write" :: v :: rest, o => parseArgs rest { o with write := some v }
   | "--expected" :: v :: rest, o => parseArgs rest { o with expected := some v }
@@ -512,7 +563,8 @@ def fixtures (dir : System.FilePath) : IO (Array System.FilePath) := do
 def driver (o : Options) (dir : System.FilePath) : IO UInt32 := do
   let files ← fixtures dir
   let hashes ← blobHashes files
-  let (pinHeader, pins) ← if o.write.isSome then pure (#[], {}) else readPins o.pins
+  let (pinHeader, pins) ← if o.write.isSome then pure (#[], {})
+    else readPins (o.pins.getD defaultPins)
   let expected ← match o.write, o.expected with
     | _, some e => readExpected e
     | some _, none => readExpected (dir / ".." / "e2e-expected.txt")
@@ -558,9 +610,228 @@ def driver (o : Options) (dir : System.FilePath) : IO UInt32 := do
     IO.println s!"differences from the pinned table: {diffs} (report-only)"
   return 0
 
+/-! ## ix's verdict
+
+The `--ix` mode measures ix's verdict on every fixture the pinned Lean table
+records as loading, and sets it beside Lean's. A child (`--ix-child`) compiles
+the fixture with the certified compiler (`Ix.CompileM.compileCertified`, with no
+default role table, since a fixture declares its own prelude); a refusal by
+the compiler is the verdict, at stage `compile`. Otherwise it writes the
+compiled environment to a temporary `.ixe` and runs the shipped
+`ixck check` on it. A fixture carries none of the declarations a role binding
+needs (`Bool`, the certificate theorems), so the artifact is unbound and
+`ixck` runs its per-declaration checks only: exit 4 when every declaration
+passes (`accept`, as is exit 0), 3 when one is rejected (`reject`), 6 at a kernel limit
+(`limit`), 8 for a declaration outside the supported fragment (`decline`). -/
+
+def ixResultTag : String := "IXCONFORMANCE"
+
+def defaultIxPins : System.FilePath := "Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv"
+
+/-- The class of a message: its first line, quoted names dropped, digits removed. -/
+def ixClass (msg : String) : String :=
+  cell (undigit (dropNames (firstLine msg))) 100
+
+/-- The class of `ixck check`'s first verdict `word` (`reject`, `decline`): from
+the line `[check] <name>: <word> <why> (<n>ms)`, the `<why>`. -/
+def checkVerdictClass (word out : String) : Option String := do
+  let sep := s!": {word} "
+  let line ← (out.splitOn "\n").find? fun l =>
+    l.startsWith "[check] " && (l.splitOn sep).length > 1
+  let why := sep.intercalate ((line.splitOn sep).drop 1)
+  let why := match why.splitOn " (" with
+    | parts@(_ :: _ :: _) => " (".intercalate parts.dropLast
+    | _ => why
+  some (ixClass why)
+
+def ixVerdictOfExit : UInt32 → String
+  | 0 | 4 => "accept"
+  | 3 => "reject"
+  | 6 => "limit"
+  | 8 => "decline"
+  | _ => "crash"
+
+/-- Compile one fixture, check it with `ixck`, and print the result line
+`IXCONFORMANCE<TAB>stage<TAB>verdict<TAB>message<TAB>detail`. -/
+def ixChild (path : System.FilePath) (ixck : String) : IO UInt32 := do
+  let out ← IO.getStdout
+  let emit (stage verdict message detail : String) : IO UInt32 := do
+    out.putStrLn s!"{ixResultTag}\t{stage}\t{verdict}\t{cell message}\t{cell detail 300}"
+    out.flush
+    return 0
+  let imported ← Ix.LeanExport.importFile path
+  let env ← Ix.LeanExport.environment imported.constants
+  match ← Ix.CompileM.compileCertified env env.constants.toList (defaultRoles := false) with
+  | .error e => emit "compile" "reject" (ixClass e) e
+  | .ok compiled =>
+    let failures := compiled.failures.toMap.toArray.qsort (·.1.pretty < ·.1.pretty)
+    if let some (n, m) := failures[0]? then
+      return ← emit "compile" "reject" (ixClass m) s!"{n.pretty}: {m}"
+    let dir ← IO.FS.createTempDir
+    let ixe := dir / "fixture.ixe"
+    try
+      IO.FS.writeBinFile ixe (← IO.ofExcept (Ixon.serEnv compiled.env))
+      let r ← IO.Process.output { cmd := ixck, args := #["check", ixe.toString] }
+      let lines := (r.stdout ++ "\n" ++ r.stderr).splitOn "\n"
+      let verdict := ixVerdictOfExit r.exitCode
+      let message := match verdict with
+        | "accept" => "-"
+        | "reject" | "decline" =>
+          (checkVerdictClass verdict (r.stdout ++ "\n" ++ r.stderr)).getD "-"
+        | _ => ixClass ((lines.filter (!·.trimAscii.isEmpty)).getLast?.getD "")
+      let summary := (lines.find? fun l => (l.splitOn "subjects passed").length > 1).getD "-"
+      emit "check" verdict message s!"exit {r.exitCode}: {summary}"
+    finally
+      try IO.FS.removeDirAll dir catch _ => pure ()
+
+/-- One fixture's row in the ix table: Lean's pinned verdict and ix's. -/
+structure IxRow where
+  name : String
+  blob : String
+  leanVerdict : String
+  leanMessage : String
+  stage : String
+  verdict : String
+  message : String
+  detail : String := "-"
+  ms : Nat := 0
+  deriving Inhabited
+
+def IxRow.pinned (r : IxRow) : String :=
+  "\t".intercalate [r.name, r.blob, r.leanVerdict, r.leanMessage, r.stage, r.verdict, r.message]
+
+def IxRow.measured (r : IxRow) : String :=
+  r.pinned ++ s!"\t{r.ms}\t{r.detail}"
+
+def ixPinnedColumns : String := "name\tblob\tlean\tlean_message\tstage\tverdict\tmessage"
+
+def readIxPins (path : System.FilePath) : IO (Std.HashMap String IxRow) := do
+  let text ← try IO.FS.readFile path
+    catch e => throwInfra s!"cannot read the pinned table {path}: {e}"
+  let mut rows : Std.HashMap String IxRow := {}
+  let mut n := 0
+  for line in text.splitOn "\n" do
+    n := n + 1
+    if line.isEmpty || line.startsWith "#" then continue
+    match line.splitOn "\t" with
+    | [name, blob, leanVerdict, leanMessage, stage, verdict, message] =>
+      if rows.contains name then throwInfra s!"{path}:{n}: {name} is pinned twice"
+      rows := rows.insert name { name, blob, leanVerdict, leanMessage, stage, verdict, message }
+    | _ => throwInfra s!"{path}:{n}: expected the columns {ixPinnedColumns}"
+  return rows
+
+def ixRowOf (pinned : Row) (blob : String) (o : Outcome) : IxRow :=
+  let base : IxRow :=
+    { name := pinned.name, blob, leanVerdict := pinned.verdict, leanMessage := pinned.message,
+      stage := "-", verdict := "crash", message := "-", ms := o.ms }
+  if o.timedOut then { base with verdict := "timeout" } else
+  match (o.stdout.splitOn "\n").find? (·.startsWith (ixResultTag ++ "\t")) with
+  | some line =>
+    match line.splitOn "\t" with
+    | [_, stage, verdict, message, detail] => { base with stage, verdict, message, detail }
+    | _ => { base with message := "unreadable result line", detail := cell line 300 }
+  | none =>
+    let err := firstLine o.stderr
+    { base with message := cell (undigit (dropNames err)) 100,
+                detail := cell s!"exit {o.exitCode}: {err}" 300 }
+
+def ixVerdictOrder : List String := ["accept", "reject", "limit", "decline", "timeout", "crash"]
+
+def ixSummarize (rows : Array IxRow) : IO Unit := do
+  IO.println s!"fixtures: {rows.size}"
+  IO.println "cross-tab (rows: Lean's pinned verdict; columns: ix's):"
+  IO.println s!"  lean\t{"\t".intercalate ixVerdictOrder}"
+  for v in verdictOrder do
+    let cells := ixVerdictOrder.map fun u =>
+      toString (rows.filter fun r => r.leanVerdict == v && r.verdict == u).size
+    IO.println s!"  {v}\t{"\t".intercalate cells}"
+  let wider := rows.filter fun r => r.leanVerdict == "reject" && r.verdict == "accept"
+  IO.println s!"Lean rejects, ix accepts: {wider.size} (with Lean's class)"
+  for r in wider do IO.println s!"  {r.name}\t{r.leanMessage}"
+  let narrower := rows.filter fun r => r.leanVerdict == "accept" && r.verdict != "accept"
+  IO.println s!"Lean accepts, ix does not: {narrower.size} (with ix's verdict, stage and class)"
+  for r in narrower do IO.println s!"  {r.name}\t{r.verdict}\t{r.stage}\t{r.message}"
+
+def ixCompare (rows : Array IxRow) (pins : Std.HashMap String IxRow) : IO Nat := do
+  let mut diffs := 0
+  for r in rows do
+    match pins[r.name]? with
+    | none =>
+      diffs := diffs + 1
+      IO.println s!"DIFF {r.name}: not in the pinned table"
+    | some p =>
+      for (field, got, want) in [("blob", r.blob, p.blob), ("lean", r.leanVerdict, p.leanVerdict),
+          ("stage", r.stage, p.stage), ("verdict", r.verdict, p.verdict),
+          ("message", r.message, p.message)] do
+        if got != want then
+          diffs := diffs + 1
+          IO.println s!"DIFF {r.name}: {field} {got}, pinned {want}"
+  let names : Std.HashSet String := rows.foldl (fun s r => s.insert r.name) {}
+  for (n, _) in pins.toArray.qsort (·.1 < ·.1) do
+    unless names.contains n do
+      diffs := diffs + 1
+      IO.println s!"DIFF {n}: pinned, but not measured"
+  return diffs
+
+/-- The `--ix` driver. `o.pins` is the ix table and `o.leanPins` the Lean table
+whose `load` rows select the fixtures. -/
+def ixDriver (o : Options) (dir : System.FilePath) : IO UInt32 := do
+  let ixck ← IO.FS.realPath o.ixck
+  unless ← ixck.pathExists do throwInfra s!"no ixck at {o.ixck}"
+  let (_, leanPins) ← readPins o.leanPins
+  let loaded := (leanPins.toArray.map (·.2)).filter (·.load == "load") |>.qsort (·.name < ·.name)
+  let files := loaded.map (dir / ·.name)
+  for f in files do
+    unless ← f.pathExists do throwInfra s!"{f}: in the Lean table, not in the fixture directory"
+  let hashes ← blobHashes files
+  for (r, h) in loaded.zip hashes do
+    if r.blob != h then IO.println s!"note: {r.name}: blob {h}, the Lean table pins {r.blob}"
+  let pins ← if o.write.isSome then pure {} else readIxPins (o.pins.getD defaultIxPins)
+  let (cmd, pre) ← selfCommand
+  let pre := if pre.isEmpty then pre else
+    o.dynlibs.map (s!"--load-dynlib={·}") ++ pre
+  let start ← IO.monoMsNow
+  let outcomes ← runChildrenWith cmd (fun f => pre ++ #["--ix-child", f.toString, ixck.toString])
+    files o.jobs (o.timeoutS * 1000)
+  let wall := (← IO.monoMsNow) - start
+  let rows := (loaded.zip (hashes.zip outcomes)).map fun (r, h, oc) => ixRowOf r h oc
+  let outPath ← match o.out with
+    | some p => pure p
+    | none => do
+      let (h, p) ← IO.FS.createTempFile
+      h.flush
+      pure p
+  IO.FS.writeFile outPath ("\n".intercalate
+    ((s!"{ixPinnedColumns}\tms\tdetail" :: (rows.map IxRow.measured).toList)) ++ "\n")
+  IO.println s!"measured table: {outPath}"
+  IO.println s!"wall time: {wall / 1000} s for {files.size} children, {o.jobs} at a time, \
+    limit {o.timeoutS} s"
+  ixSummarize rows
+  match o.write with
+  | some w =>
+    let header := [
+      "# ix's verdict on con-leche's end-to-end fixtures, beside Lean's, for the fixtures \
+        the Lean table records as loading.",
+      s!"# upstream: con-leche {upstreamCommit} tests/e2e/*.ndjson",
+      s!"# lean, lean_message: {o.leanPins}",
+      s!"# ix: Ix.CompileM.compileCertified without default roles (stage compile), then \
+        `ixck check` on the unbound .ixe, per-declaration checks (stage check); limit \
+        {o.timeoutS} s per fixture",
+      "# verdict: accept (ixck exit 4 or 0), reject (exit 3, or refused by the compiler), \
+        limit (6), decline (8), timeout, crash",
+      s!"# regenerate: {ixRegenerate}",
+      s!"# {ixPinnedColumns}"]
+    IO.FS.writeFile w ("\n".intercalate (header ++ (rows.map IxRow.pinned).toList) ++ "\n")
+    IO.println s!"wrote the pinned table {w}"
+  | none =>
+    let diffs ← ixCompare rows pins
+    IO.println s!"differences from the pinned table: {diffs} (report-only)"
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["--child", f] => child f
+  | ["--ix-child", f, ixck] => ixChild f ixck
   | _ =>
     let o ← parseArgs args {}
     let dir : Option System.FilePath ← match o.dir with
@@ -574,7 +845,7 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"LeanConformance: skipped: no fixture directory (give con-leche's \
         tests/e2e as the first argument or in {fixtureEnvVar})"
       return 0
-    | some d => driver o d
+    | some d => if o.ix then ixDriver o d else driver o d
 
 end Tests.Ix.Kernel.LeanConformance
 

@@ -240,6 +240,31 @@ recursor that is not the one it generates, so the corresponding forgeries
 (`rectype-defeq-native`, `selfref-rules-native`, `small-for-large`, `k-flag`,
 `minor-count`) never reach a verifier.
 
+The [conformance battery](../Tests/Ix/Kernel/LeanConformance.lean) runs
+con-leche's end-to-end fixtures through Lean 4.34.1's kernel and, with `--ix`,
+through ix's compiler and `ixck check`; the
+[pinned table](../Tests/Fixtures/con-leche-e2e/ix-verdicts.tsv) records both
+verdicts and is report-only. Of the 19 fixtures there that `ixck` accepts and
+Lean rejects, 10 are cases of the list above. The other 9 are further cases,
+accepted by `ixck` (IxVM-C not run):
+
+- a constructor whose parameter's domain mentions the type being defined
+  (`uh_param_domain`);
+- a member of the block inside a container argument that the container does
+  not use, at other universe levels or unapplied
+  (`restrict_a28_m2prime_phantom`, `restrict_a29_m3_phantom_unapplied`);
+- a member under a projection in a container argument, unapplied or at
+  arguments the projection discards (`complete_m3_proj_unapplied`,
+  `complete_m3_proj_phantom`);
+- a nested occurrence applied to a non-parameter (`nested_nonuniform_param`);
+- a recursor rule of a nested auxiliary type that recurses on a β-redex
+  definitionally equal to a field (`corner_tshadow_aux_nonfield_bad`);
+- a declaration named like the auxiliary type Lean generates for a nested
+  block (`nested_aux_clash`), which Lean refuses as already declared;
+- a definitional equality where proof irrelevance fails and argument
+  congruence succeeds (`irrel_commit`); Lean's kernel stops at the failed
+  proof-irrelevance test.
+
 **IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
 The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
 ([compiled verifier semantics](../IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean)),
