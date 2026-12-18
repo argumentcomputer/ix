@@ -110,6 +110,15 @@ def nestContainer (ctx : NestCtx md) (C : Key md) :
     | (_, nPc, _) :: _ => some (nPc, cs.map fun c => (c.1, c.2.2))
   | _ => none
 
+/-- Every constructor the stored record of `I` lists is stored as a constructor of `I`
+(`nestCtorEntry`), so `nestContainer`'s `filterMap` drops none of them. A dropped
+constructor would make the container's constructor list depend on which names happen to be
+stored, not on the record. -/
+def nestCtorsResolved (find? : Key md → Option (ConstantInfo md)) (I : Key md) : Bool :=
+  match find? I with
+  | some (.indInfo _ caps) => caps.ctors.all fun n => ((find? n).bind (nestCtorEntry I)).isSome
+  | _ => true
+
 /-- The first hole-free variable index under `nf` frames. -/
 def NestCtx.hiAt (ctx : NestCtx md) (nf : Nat) : Nat := ctx.nP + ctx.names.length + nf
 

@@ -313,6 +313,27 @@ def nestContainerIdx (trie : FinalTrie md) (C : Key md) :
     | .ctorInfo _ _ _ => none | .recInfo _ _ _ _ => none | .projInfo _ => none
   | none => none
 
+/-- First-order `nestCtorsResolved` at the lookup of `trie`. -/
+def nestCtorsResolvedLoopFO (trie : FinalTrie md) (I : Key md) : List (Key md) → Bool
+  | [] => true
+  | n :: ns =>
+    (match indexedFind? trie 0 n with
+      | some ci =>
+        match nestCtorEntryFO I ci with
+        | some _ => true
+        | none => false
+      | none => false) && nestCtorsResolvedLoopFO trie I ns
+
+/-- First-order `nestCtorsResolved (indexedFind? trie 0)`. -/
+def nestCtorsResolvedIdx (trie : FinalTrie md) (I : Key md) : Bool :=
+  match indexedFind? trie 0 I with
+  | some ci =>
+    match ci with
+    | .indInfo _ caps => nestCtorsResolvedLoopFO trie I caps.ctors
+    | .axiomInfo _ => true | .defnInfo _ _ _ => true | .thmInfo _ _ => true
+    | .ctorInfo _ _ _ => true | .recInfo _ _ _ _ => true | .projInfo _ => true
+  | none => true
+
 /-- First-order `Expr.nestOcc`. -/
 def nestOccFO (names : List (Key md)) (lo hi : Nat) : Expr md → Bool
   | .bvar _ => false
@@ -388,7 +409,8 @@ def targetMajorOfFO (trie : FinalTrie md) (p : BlockShape md)
         | none => .error ()
         | some (nPc, ctors) =>
           let ds := args.take nPc
-          if !(Nat.beq ds.length nPc && paramsClosedFO p.nP ds) then .error ()
+          if !nestCtorsResolvedIdx trie I then .error ()
+          else if !(Nat.beq ds.length nPc && paramsClosedFO p.nP ds) then .error ()
           else if !anyNestOccFO (memberNamesFO p.members) 0 0 ds then .error ()
           else
             match targetOutsideInstFO trie I us ds with

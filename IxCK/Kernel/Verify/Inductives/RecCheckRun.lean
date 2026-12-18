@@ -111,6 +111,48 @@ theorem TargetMajorRun.member_facts {fe : FEnv md} {p : (BlockShape md)}
     exact ⟨hctors, rfl⟩
   | outside => exact nomatch hM
 
+/-- `nestCtorsResolved` read through `nestContainer`'s result: the record's constructors all
+resolved exactly when the container lists as many constructors as the record. -/
+theorem nestCtorsResolved_iff {ctx : NestCtx md} {C : Key md} {cv : ConstantVal md}
+    {caps : IndCaps md} (hf : ctx.find? C = some (.indInfo cv caps)) :
+    nestCtorsResolved ctx.find? C = true ↔
+      (caps.ctors.filterMap fun n => (ctx.find? n).bind (nestCtorEntry C)).length
+        = caps.ctors.length := by
+  unfold nestCtorsResolved
+  rw [hf, List.filterMap_length_eq_length, List.all_eq_true]
+
+/-- `nestCtorsResolved` moves between contexts that store the same record and give the same
+container. -/
+theorem nestCtorsResolved_congr {ctx ctx' : NestCtx md} {C : Key md}
+    (hf : ctx.find? C = ctx'.find? C) (hc : nestContainer ctx C = nestContainer ctx' C)
+    (h : nestCtorsResolved ctx.find? C = true) : nestCtorsResolved ctx'.find? C = true := by
+  cases hfC : ctx.find? C with
+  | none =>
+    unfold nestCtorsResolved; rw [← hf, hfC]
+  | some ci =>
+    cases ci with
+    | indInfo cv caps =>
+      have hf' : ctx'.find? C = some (.indInfo cv caps) := by rw [← hf, hfC]
+      rw [nestCtorsResolved_iff hfC] at h
+      rw [nestCtorsResolved_iff hf']
+      unfold nestContainer at hc
+      rw [hfC, hf'] at hc
+      dsimp only at hc
+      rw [← h]
+      generalize (caps.ctors.filterMap fun n => (ctx.find? n).bind (nestCtorEntry C)) = cs at hc ⊢
+      generalize (caps.ctors.filterMap fun n => (ctx'.find? n).bind (nestCtorEntry C)) = cs' at hc ⊢
+      match cs, cs', hc with
+      | [], [], _ => rfl
+      | [], _ :: _, hc => simp at hc
+      | _ :: _, [], hc => simp at hc
+      | _ :: _, _ :: _, hc =>
+        simp only [Option.some.injEq, Prod.mk.injEq, List.map_cons, List.cons.injEq] at hc
+        obtain ⟨-, -, hl⟩ := hc
+        have hlen := congrArg List.length hl
+        simp only [List.length_map] at hlen
+        simp only [List.length_cons, hlen]
+    | _ => unfold nestCtorsResolved; rw [← hf, hfC]
+
 /-- **`targetMajorOf`, inverted**: the arm it took and the class's
 parameter openers. -/
 theorem targetMajorOf_run {fe : FEnv md} {p : (BlockShape md)}
@@ -140,6 +182,8 @@ theorem targetMajorOf_run {fe : FEnv md} {p : (BlockShape md)}
       · next hq =>
         split at h
         · next nPc ctors hct =>
+          split at h
+          case isFalse => close_throw h
           split at h
           · next hds =>
             split at h

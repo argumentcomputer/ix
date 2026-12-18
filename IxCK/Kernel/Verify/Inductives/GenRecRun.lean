@@ -174,6 +174,14 @@ theorem targetMajorOf_transport {fe₁ fe : FEnv md} {p : (BlockShape md)} (hag 
     simp only [ht] at h ⊢
     have hq : (I == quotName) = false := by simpa using hnq
     simp only [hq, hct, hct', Bool.false_eq_true, ↓reduceIte] at h ⊢
+    have hres : nestCtorsResolved fe₁.find? I = true := by
+      cases hc : nestCtorsResolved fe₁.find? I
+      · simp [hc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      · rfl
+    have hres' : nestCtorsResolved fe.find? I = true :=
+      nestCtorsResolved_congr (ctx := ⟨[], [], 0, [], [], .zero, fe₁.find?⟩)
+        (ctx' := ⟨[], [], 0, [], [], .zero, fe.find?⟩) hfind.symm (hct.trans hct'.symm) hres
+    simp only [hres, hres', ↓reduceIte] at h ⊢
     rw [hinst] at h
     rw [hinst']
     exact h

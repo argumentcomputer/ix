@@ -404,6 +404,9 @@ def targetMajorOf (fe : (FEnv md)) (p : (BlockShape md))
         throw (.invalid "target rec: the recursor's major is Quot, which is no inductive")
       let some (nPc, ctors) := targetCtorsOf fe I
         | throw (.invalid "target rec: the recursor's major is not a stored inductive")
+      unless nestCtorsResolved fe.find? I do
+        throw (.invalid "target rec: the major's stored record lists a constructor that is \
+          not stored as its constructor")
       let ds := args.take nPc
       unless ds.length == nPc &&
           ds.all (fun x => x.bvarB == 0 && x.fvarB ≤ p.nP) do

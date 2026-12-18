@@ -420,6 +420,31 @@ theorem nestContainerIdx_eq {trie : FinalTrie md} {env : Env md} (hag : EnvAgree
       | cons c cs => simp only [ctorEntriesFieldsFO_eq]
     | _ => rfl
 
+theorem nestCtorsResolvedLoopFO_eq {trie : FinalTrie md}
+    {find? : Key md → Option (ConstantInfo md)} (hf : ∀ k, indexedFind? trie 0 k = find? k)
+    (I : Key md) :
+    ∀ ns : List (Key md),
+      nestCtorsResolvedLoopFO trie I ns = ns.all fun n => ((find? n).bind (nestCtorEntry I)).isSome
+  | [] => rfl
+  | n :: ns => by
+    rw [nestCtorsResolvedLoopFO, List.all_cons, hf, nestCtorsResolvedLoopFO_eq hf I ns]
+    cases find? n with
+    | none => rfl
+    | some ci =>
+      simp only [Option.bind_some, nestCtorEntryFO_eq]
+      cases nestCtorEntry I ci <;> rfl
+
+theorem nestCtorsResolvedIdx_eq {trie : FinalTrie md}
+    {find? : Key md → Option (ConstantInfo md)} (hf : ∀ k, indexedFind? trie 0 k = find? k)
+    (I : Key md) : nestCtorsResolvedIdx trie I = nestCtorsResolved find? I := by
+  unfold nestCtorsResolvedIdx nestCtorsResolved
+  rw [hf]
+  rcases find? I with _ | ci
+  · rfl
+  · cases ci with
+    | indInfo _ caps => exact nestCtorsResolvedLoopFO_eq hf I caps.ctors
+    | _ => rfl
+
 theorem nestOccFO_eq (names : List (Key md)) (lo hi : Nat) :
     ∀ e : Expr md, nestOccFO names lo hi e = e.nestOcc names lo hi := by
   intro e
@@ -508,7 +533,13 @@ theorem targetMajorOfFO_eq {env : Env md} (p : BlockShape md)
         | some r =>
           rcases r with ⟨nPc, ctors⟩
           dsimp only
-          simp only [natBeq_eq_beq, paramsClosedFO_eq, anyNestOccFO_eq, targetOutsideInstFO_eq hag]
+          simp only [natBeq_eq_beq, paramsClosedFO_eq, anyNestOccFO_eq, targetOutsideInstFO_eq hag,
+            nestCtorsResolvedIdx_eq hag, ← mkFEnv_find_fun env]
+          cases nestCtorsResolved (mkFEnv env).find? I with
+          | false =>
+            simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, silentM_throw_bind]
+          | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
           cases ((List.take nPc mty.getAppArgs).length == nPc &&
               (List.take nPc mty.getAppArgs).all fun x => x.bvarB == 0 && decide (x.fvarB ≤ p.nP)) with
           | false => simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, silentM_throw_bind]

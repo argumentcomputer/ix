@@ -135,6 +135,11 @@ theorem nestGroupCtors_scb (hc : NestCtxOk ctx) (hb : NestCtxB ctx) {nPc : Nat} 
     · simp at h
     rename_i q hq
     have hq' := unwrapOr_ok hq
+    have hres : nestCtorsResolved ctx.find? c = true := by
+      cases hc' : nestCtorsResolved ctx.find? c
+      · simp [hc', throw, throwThe, MonadExceptOf.throw] at h
+      · rfl
+    simp only [hres, ↓reduceIte] at h
     obtain ⟨nP', L⟩ := q
     dsimp only at h
     split at h

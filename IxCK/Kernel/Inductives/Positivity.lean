@@ -474,6 +474,12 @@ structure NestedPositivity (md : Mode) where
 def nestNonValid : (CheckError md) :=
   .invalid "nested positivity: non valid occurrence of the datatypes being declared"
 
+/-- A container whose stored record lists a constructor not stored as its constructor
+(`nestCtorsResolved`): no checked environment holds one. -/
+def nestCtorsMissing : (CheckError md) :=
+  .invalid "nested positivity: a container's stored record lists a constructor that is not \
+    stored as its constructor"
+
 /-! ### Reading a walked term back
 
 A walked constructor's normal form is recorded for the recursor check
@@ -849,6 +855,7 @@ def nestGroupCtors (ctx : (NestCtx md)) (nPc : Nat) :
   | [] => pure []
   | c :: cs => do
     let q ← unwrapOr (nestContainer ctx c) nestNonValid
+    unless nestCtorsResolved ctx.find? c do throw nestCtorsMissing
     let (nPc', ctors) := q
     unless nPc' == nPc || ctors.isEmpty do
       throw (.invalid "nested positivity: number of parameters mismatch in inductive \
@@ -967,6 +974,7 @@ def nestCont (ctx : (NestCtx md)) (ops : CheckerOps md m) (env : (Env md))
     (prog : List (NestHole md)) (kb : Nat) (n : (Key md)) (us : List Level) (args : List (Expr md))
     (st : (NestState md)) : m (NestFieldKind × (NestState md)) := do
   let q ← unwrapOr (nestContainer ctx n) nestNonValid
+  unless nestCtorsResolved ctx.find? n do throw nestCtorsMissing
   if args.length < q.1 ||
       !(args.drop q.1).all (fun x => !x.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length)) then
     throw nestNonValid

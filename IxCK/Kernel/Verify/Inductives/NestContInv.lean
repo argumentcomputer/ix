@@ -174,6 +174,11 @@ theorem nestCont_inv {ctx : (NestCtx md)} {ops : CheckerOps md (CheckM md)} {env
   · simp at h
   rename_i q hq
   have hq' := unwrapOr_ok hq
+  have hres : nestCtorsResolved ctx.find? n = true := by
+    cases hc : nestCtorsResolved ctx.find? n
+    · simp [hc, throw, throwThe, MonadExceptOf.throw] at h
+    · rfl
+  simp only [hres, ↓reduceIte] at h
   obtain ⟨nPc, L⟩ := q
   dsimp only at h
   by_cases h2 : (decide (args.length < nPc) ||
