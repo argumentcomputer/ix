@@ -5,24 +5,27 @@ public import IxCK.Kernel.Inductives.Gate.Syntax
 @[expose] public section
 
 /-!
-# Gate G6: the input's recursors are the generated ones, syntactically
+# The input's recursors against the generated ones, syntactically
 
 Lean does not read a recursor from its input: it generates every recursor's type
 (IC:795-819) and rules (IC:748-792), restoring nested occurrences in both (IC:1265-1289).
 A record that carries a recursor therefore states Lean's recursor only when it equals the
-generated one, which is how Lean's own replay compares them. The installer generates
-recursors (its generator must reproduce Lean's binder domains: `consume_type_annotations`
-at IC:222-228 and the `whnf` placements of IC:637-717) and installs the generated ones; this
-check compares each input recursor with its generated twin.
+generated one, which is how Lean's own replay compares them. `recursorsEq` compares each
+input recursor with its generated twin, syntactically; the gate's tests run it.
+
+The installer does not call it. Its G6 is `checkStoredRecs` (`BlockTail.lean`): at a member
+major the stored recursor is compared with the generated one up to Lean's type-annotation
+consumption (`leanRecEq`) and the stored type and rules are installed, with the generated
+binders' data; at an auxiliary recursor of a nested block it is compared up to equivalent
+levels (`eqUpToLevels`) and the generated one is installed.
 
 **What it rejects.** An input recursor whose type, rule count, any rule's field count, or
 any rule's right-hand side differs from the generated one. What it accepts is therefore the
 generated recursor up to the equality below: besides Lean's own recursor, the recursors that
 differ from it only in binder metadata or in a level spelled differently but equivalently
 (Lean's replay rejects the latter). A `let` anywhere in an input recursor is compared as a
-`let`, so it is rejected unless the generated recursor has the same one; the installer's gate
-declines a block with a `let` in a declared type before this check, since the generated
-recursors carry none. Equality is Lean's structural
+`let`, so it is rejected unless the generated recursor has the same one. Equality is Lean's
+structural
 `is_equal` (binder names and binder info ignored; IxCK's binder metadata likewise), with
 levels compared by equivalence: the Lean-to-Ixon compiler stores every level through
 `canonUniv`, and the generator builds levels by substitution, so the two spellings of a level
@@ -53,7 +56,7 @@ def rulesEq : List (Nat × Expr md) → List (Nat × Expr md) → Option Bool
   | (n, r) :: rs, (n', r') :: rs' => optAnd (some (n == n')) (optAnd (eqUpToLevels r r') (rulesEq rs rs'))
   | _, _ => some false
 
-/-- **G6** for one recursor: the input's equals the generated one. -/
+/-- One recursor: the input's equals the generated one. -/
 def recursorEq (input generated : RecTerms md) : Verdict :=
   match eqUpToLevels input.type generated.type with
   | none => .decline "level comparison undecided while comparing a recursor type"
@@ -64,7 +67,7 @@ def recursorEq (input generated : RecTerms md) : Verdict :=
     | some false => .reject "the recursor's rules are not the generated ones"
     | some true => .ok
 
-/-- **G6** for a family: recursor `j` of the input against generated recursor `j`. -/
+/-- A family: recursor `j` of the input against generated recursor `j`. -/
 def recursorsEq : List (RecTerms md) → List (RecTerms md) → Verdict
   | [], [] => .ok
   | i :: is, g :: gs => (recursorEq i g).andThen (recursorsEq is gs)

@@ -32,5 +32,5 @@ In the order an installer can run them, with what each needs:
 | G4, recursive-field targets | `Nested` (`auxRewrite`, `validIndApp`) | in the recursor generator, per recursive field | the constructor rewritten by `auxRewrite` with the installer's auxiliary keys, the end of each field's `whnf` telescope in it, index counts |
 | eta and unit-likeness | `RawRec` | when the capabilities are set | member keys, declared constructor types, constructor and index counts |
 | member-freeness | `MemberFree` | after the positivity walk | the walked normal forms |
-| G6, recursors syntactically equal | `RecEq` | after generation | input and generated recursor types and rules |
+| G6, stored recursors against the generated ones | not a module here: `checkStoredRecs` in the installer's tail (`BlockTail.lean`), with `leanRecEq` at a member major and `eqUpToLevels` at an auxiliary recursor's | after generation | the stored and generated recursor types and rules |
 -/
