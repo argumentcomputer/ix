@@ -21,7 +21,7 @@ Verifies the Phase 5 zero-FFI verifier cutover:
    - Accepts valid canonical `.ixe` + `.ixes` partition.
    - Rejects 1-bit payload/merkle-root tamper and trailing-byte tampering.
 4. `runLive` proves a real IxVM claim, checks it through default verification,
-   `--rust-verifier`, and `--ixvm-vk <vk> --aiur-artifact <absent>`, then exercises five tamper controls
+   `ix dev verify --rust-verifier`, and `--ixvm-vk <vk> --aiur-artifact <absent>`, then exercises five tamper controls
    (proof bit-flip, trailing byte, bad magic, tampered VK, wrong claim).
 -/
 
@@ -662,7 +662,8 @@ def runLive : IO UInt32 := do
         FormalAiur.verifyForbiddenEnvVars.map fun (k, _) => (k, (none : Option String))
       let runIx (args : Array String) : IO (UInt32 × String) := do
         let isVerify := args[0]? == some "verify" ||
-          (args[0]? == some "legacy" && args[1]? == some "verify")
+          (args[0]? == some "legacy" && args[1]? == some "verify") ||
+          (args[0]? == some "dev" && args[1]? == some "verify")
         let baseEnv : Array (String × Option String) := #[("HOME", some home.toString)]
         let out ← IO.Process.output {
           cmd := ix.toString
@@ -705,11 +706,14 @@ def runLive : IO UInt32 := do
       unless defaultCode == 0 && mentions defaultOut acceptance &&
           !mentions defaultOut BatchVerifier.rustOnlyNotice do
         throw (IO.userError s!"pure-verify-live: default ix verify failed ({defaultCode}):\n{defaultOut}")
-      let (rustCode, rustOut) ← runIx #["verify", "--rust-verifier", proofHex]
+      let (relRustCode, relRustOut) ← runIx #["verify", "--rust-verifier", proofHex]
+      unless relRustCode == 2 do
+        throw (IO.userError s!"pure-verify-live: release ix verify --rust-verifier should exit 2 (got {relRustCode}):\n{relRustOut}")
+      let (rustCode, rustOut) ← runIx #["dev", "verify", "--rust-verifier", proofHex]
       unless rustCode == 0 && mentions rustOut acceptance && mentions rustOut BatchVerifier.rustOnlyNotice do
-        throw (IO.userError s!"pure-verify-live: Rust ix verify failed ({rustCode}):\n{rustOut}")
+        throw (IO.userError s!"pure-verify-live: Rust ix dev verify failed ({rustCode}):\n{rustOut}")
 
-      let (mixedCode, mixedOut) ← runIx #["verify", "--rust-verifier", "--ixvm-vk", vkFile.toString, proofHex]
+      let (mixedCode, mixedOut) ← runIx #["dev", "verify", "--rust-verifier", "--ixvm-vk", vkFile.toString, proofHex]
       unless mixedCode != 0 && mentions mixedOut "cannot be combined" do
         throw (IO.userError s!"pure-verify-live: conflicting verifier flags returned {mixedCode}:\n{mixedOut}")
 

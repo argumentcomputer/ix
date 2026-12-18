@@ -1310,7 +1310,7 @@ def checkOuterInputPin (proofLabel inputFlag digestFlag : String) (bytes : ByteA
     | none =>
       if devKeys then pure ByteArray.empty
       else
-        throw s!"{proofLabel}: lean-tiling2-v1 verification without --dev-keys requires \
+        throw s!"{proofLabel}: lean-tiling2-v1 verification without `ix dev verify --dev-keys` requires \
           --{digestFlag} <64-hex> (or a 64-hex store address for --{inputFlag})"
 
 /-- Cross-check the Rust-returned `OuterInputs` against the envelope header and CLI-supplied
@@ -1385,6 +1385,13 @@ def checkShrunkEnvelopeHeader (label : String) (proofBytes : ByteArray) :
     | throw (IO.userError s!"shrunk STARK proof {label}: unknown or truncated IXSTARK6 v3 lowering tag")
   pure (hops, lowering)
 
+/-- Refuse `lean-wide-v1` outer envelopes unless `devKeys` is set (even for 1-hop proofs). -/
+def rejectDevOnlyShrunkLowering (label : String) (lowering : StarkShrinker.AiurLowering)
+    (devKeys : Bool) : IO Unit := do
+  if lowering == .leanWideV1 && !devKeys then
+    throw (IO.userError s!"shrunk STARK proof {label}: lean-wide-v1 outer verification \
+      requires `ix dev verify --dev-keys`")
+
 /-- Independently verify a raw Endpoint 1 `IXSTARK6\0` v3 shrunk STARK envelope against raw
 claim bytes `outClaimBytes` (`Ix.Claim.ser` of a `CheckEnv`/`Catalog` claim, or raw
 `--dynamic-claim` bytes) and `vctx?`, running both the Rust outer verifier and (in default
@@ -1395,11 +1402,12 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     (vctx? : Option VerifyContext := none) : IO UInt32 := do
   let (hops, lowering) ← checkShrunkEnvelopeHeader label proofBytes
   FormalAiur.rejectVerifyEnvVars p
+  let devKeys := p.hasFlag "dev-keys"
+  rejectDevOnlyShrunkLowering label lowering devKeys
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
   let stmtBytes := vctx.statementBytesForRaw outClaimBytes
-  let devKeys := p.hasFlag "dev-keys"
   let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
   let expectedClaim := (Address.blake3 stmtBytes).hash
   let (raw, tiling2Meta?, outerVkBytes?, usedBundledTiling2) ← match lowering with
@@ -1464,6 +1472,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
         StarkShrinker.pinText devKeys
       pure (raw, some tiling2Meta, some outerVkBytes, usedBundled)
     | .compiledTraceV1 | .leanWideV1 => do
+      -- `.leanWideV1` without `devKeys` is rejected above by `rejectDevOnlyShrunkLowering`.
       for flag in #["outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"] do
         if p.hasFlag flag then
           throw (IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes")
@@ -1475,7 +1484,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       let raw ← if devKeys then
           -- The hop count comes from the header; the verifier key it implies is
           -- re-derived from the local packages, with the same package and
-          -- lowering resolution as `ix compress --dev-keys`.
+          -- lowering resolution as `ix dev compress --dev-keys`.
           let twoHop := hops == 2
           let (outerPath, hop1Path, hop1Layout) ←
             StarkShrinker.resolveAiurArtifacts verifierPath twoHop
@@ -1502,7 +1511,7 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     if hops == 2 && (lowering == .compiledTraceV1 || lowering == .leanWideV1) then do
       unless devKeys do
         throw (IO.userError s!"shrunk STARK proof {label}: 2-hop wide outer verification \
-          requires --dev-keys")
+          requires `ix dev verify --dev-keys`")
       let (hop1Vk, hop1Chan, hop1Fn) ← IO.ofExcept (parseWideHop1PinFromBanner banner)
       IO.ofExcept (chainWideHop1Statement hop1Vk hop1Chan hop1Fn expectedInnerVk expectedClaim)
     else

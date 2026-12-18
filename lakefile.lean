@@ -1137,6 +1137,16 @@ script "check-ixtests-registry" := do
     stdout := .inherit, stderr := .inherit }
   return ← child.wait
 
+/-- Reproducible, zero-mutation whole-closure verification of `IxCCTranslate`
+(`CD3RootAgreement` / `hRunTrans`) on the `IxCCAiur.IxVM.verify` closure. -/
+script "verify-ixvm-translate-closure" (args) := do
+  let child ← IO.Process.spawn {
+    cmd := "bash",
+    args := #["Scripts/VerifyIxvmTranslateClosure.sh", "--workdir",
+      "IxCCAiur/.lake/translate-closure"] ++ args.toArray
+    stdout := .inherit, stderr := .inherit }
+  return ← child.wait
+
 end Scripts
 
 section IxSharingVerify

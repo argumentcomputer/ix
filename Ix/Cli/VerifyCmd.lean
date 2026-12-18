@@ -14,7 +14,9 @@ Production `ix verify` verifies formal Protocol `v6` / `v6-zk` STARK proofs (`IX
 `--partition-only`) under fail-closed `ClaimPolicy` admission.
 
 All legacy BN254 / BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`,
-`--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`). -/
+`--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`).
+Dev-only check-skipping and index-recording flags (`--dev-keys`, `--allow-uncertified-ixvm`,
+`--rust-verifier`, `--record`) are confined strictly to `ix dev verify` (`devVerifyCmd`). -/
 
 public section
 
@@ -352,8 +354,9 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
       vctxRef.set (some c)
       pure c
   let shrunkRoute (wrapper : Ixon.Proof) : IO ClaimPolicy.Route := do
-    -- Reject truncated or unsupported IXSTARK6 envelope headers before loading formal artifacts.
-    let _ ← FormalAggregate.checkShrunkEnvelopeHeader "input" wrapper.proof
+    -- Reject truncated, unsupported, or dev-only IXSTARK6 envelope headers before loading formal artifacts.
+    let (_, lowering) ← FormalAggregate.checkShrunkEnvelopeHeader "input" wrapper.proof
+    FormalAggregate.rejectDevOnlyShrunkLowering "input" lowering (p.hasFlag "dev-keys")
     let vctx ← getVerifyCtx
     let isZk := (StarkShrinker.aiurEnvelopeIsZk wrapper.proof).getD false
     pure (vctx.route true (zk := isZk) (devKeysOuter := p.hasFlag "dev-keys"))
@@ -372,7 +375,6 @@ def runLegacyVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
 private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "ixvm-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 IxVM verifying key (file or 64-hex store address).",
   strFlag "aggr-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 aggregation verifying key (file or 64-hex store address).",
-  boolFlag "rust-verifier" "Use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
   boolFlag "qrom64" "Enforce Lean QRO model key shape, <=4096 shards, row budget, and <=2^23 trace caps on direct IXAIUR2 batches.",
   boolFlag "partition-only" "Check shard coverage and print reconstructed claim digests off circuit (requires --ixe and --ixes; no proof verified).",
   strFlag "ixe" "Path to a serialized `.ixe` environment.",
@@ -384,10 +386,14 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   boolFlag "root-only" "With `--aggregate`: verify only against the proof's own bundled claim without `--ixe` (leaf closure not checked against a local environment).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
   natFlag "structural-above" "With `--aggregate --ixes`: structural join threshold (default 0; must match proving).",
-  boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index.",
   strFlag "dynamic-claim" "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement / LinkedClaim / EvalAssumedClaim).",
   strArrayFlag "linked-entry" "Path or 64-hex store address of canonical LinkedCircuitEntry preimage for Mode-3a LinkedClaim.",
   strArrayFlag "dynamic-vk" "Path or 64-hex store address of raw Protocol v6 external VK backing --allow-dynamic-circuit / --allow-linked-circuit."
+]
+
+private def verifyDevOnlyFlags : Array Cli.Flag := #[
+  boolFlag "rust-verifier" "Use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
+  boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index."
 ]
 
 private def legacyVerifyExtraFlags : Array Cli.Flag := #[
@@ -416,6 +422,11 @@ def verifyCmd : Cli.Cmd :=
       ...proofs : String; "64-hex store addresses of proofs to verify. Omit only with --partition-only --ixe --ixes."
   ] (verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
      outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
+
+open Ix.Cli.VerifyCmd Ix.Cli.Options in
+def devVerifyCmd : Cli.Cmd :=
+  renameCmd (withFlags verifyCmd (verifyDevOnlyFlags ++ ixvmDevOnlyFlags)) "verify"
+    (some "Developer variant of `ix verify` enabling `--dev-keys`, `--allow-uncertified-ixvm`, `--rust-verifier`, and `--record` (not production-secure).")
 
 open Ix.Cli.VerifyCmd Ix.Cli.Options in
 def legacyVerifyCmd : Cli.Cmd :=

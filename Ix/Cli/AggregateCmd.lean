@@ -59,4 +59,9 @@ def aggregateCmd : Cli.Cmd :=
       ...proofs : String; "Persisted 64-hex proof addresses (shard proofs or cached subtree aggregates)."
   ] (ixvmBackendFlags ++ aggrBackendFlags)
 
+open Ix.Cli.Options in
+def devAggregateCmd : Cli.Cmd :=
+  renameCmd (withFlags aggregateCmd ixvmDevOnlyFlags) "aggregate"
+    (some "Developer variant of `ix aggregate` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
+
 end

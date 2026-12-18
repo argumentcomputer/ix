@@ -913,18 +913,13 @@ enforces `ctx.requireTheorem`. Policy rejections carry the `"refused: "` prefix.
     warnings
   }
 
-/-- Refuse `claim` (an error) unless the command line's policy admits it, and
-return what it states (`statement`), to print once its proof verifies. A claim
-under a role table other than the default one requires either a verified
-`binding` proof for that table (`bindingProof`) or `--allow-custom-binding`; in
-every case, pinned literal-support roles are checked against the default role
-table (`checkPinnedLiteralRolesPure`, `IX-7`), with `--allow-custom-literal-support`
-relaxing only the literal-support roles while still requiring role-table bytes and
-keeping `True`/`True.intro` pinned. Delegates the admission decision directly to
-`admitPure`. -/
-def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
+/-- Assemble the pure `AdmitCtx` for `claim` from CLI flags, role-table standing,
+and the active batch verifier mode without running `admitPure` yet. Callers that
+pass the resulting context into a pure verdict (such as `PartitionVerdict`) share
+the exact same `AdmitCtx` passed to `admitPure`. -/
+def buildAdmitCtx (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
     (assumptionsDischarged : Bool := false) (envs : IO (List Ixon.Env) := pure [])
-    (route : Route := .direct) : IO String := do
+    (route : Route := .direct) : IO AdmitCtx := do
   let pol ← IO.ofExcept (ofParsedChecked p)
   let default ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
   let mut tableAdmitted := false
@@ -943,7 +938,7 @@ def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := 
         | .unestablished why => unestablished := some why
       roleTableBytes? ← resolveRoleTableBytes ctx es
   let mode ← BatchVerifier.modeRef.get
-  let adm ← IO.ofExcept <| admitPure {
+  return {
     policy := pol
     claim
     bindingProof
@@ -955,6 +950,21 @@ def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := 
     verifierMode := mode
     requireTheorem := p.hasFlag "require-theorem"
   }
+
+/-- Refuse `claim` (an error) unless the command line's policy admits it, and
+return what it states (`statement`), to print once its proof verifies. A claim
+under a role table other than the default one requires either a verified
+`binding` proof for that table (`bindingProof`) or `--allow-custom-binding`; in
+every case, pinned literal-support roles are checked against the default role
+table (`checkPinnedLiteralRolesPure`, `IX-7`), with `--allow-custom-literal-support`
+relaxing only the literal-support roles while still requiring role-table bytes and
+keeping `True`/`True.intro` pinned. Delegates the admission decision directly to
+`admitPure`. -/
+def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
+    (assumptionsDischarged : Bool := false) (envs : IO (List Ixon.Env) := pure [])
+    (route : Route := .direct) : IO String := do
+  let ctx ← buildAdmitCtx p claim bindingProof assumptionsDischarged envs route
+  let adm ← IO.ofExcept (admitPure ctx)
   for w in adm.warnings do
     IO.eprintln w
   return adm.statement

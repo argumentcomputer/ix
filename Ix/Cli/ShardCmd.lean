@@ -140,4 +140,11 @@ def shardCmd : Cli.Cmd :=
     "Partition `.ixe` environments into prover shards (`split`, `refine`, `graph`, `claims`)."
     #[shardSplitCmd, shardRefineCmd, shardGraphCmd, shardClaimsCmd]
 
+open Ix.Cli.RefineCmd Ix.Cli.Options in
+def devShardCmd : Cli.Cmd :=
+  mkGroupCmd
+    "shard"
+    "Developer variant of `ix shard` enabling `--dev-keys` and `--allow-uncertified-ixvm` on `refine` (not production-secure)."
+    #[devRefineCmd]
+
 end

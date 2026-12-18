@@ -14,6 +14,7 @@ public import Ix.Cli.CheckCmd
 public import Ix.Cli.ProveBindingCmd
 public import Ix.Cli.RefineCmd
 public import Ix.Cli.CodegenCmd
+public import Ix.Cli.MarginCmd
 public import Ix.Cli.StarkShrinker
 public import IxCK.Kernel.Ixon.Prelude
 
@@ -828,9 +829,19 @@ def compiledAggrTests : IO Spec := do
     vcFixed.route true false == .compiledCompressed false false true false &&
     vcFixed.route true true == .compiledCompressed false true true false
 
-  -- 4. CLI flag acceptance across `proveEnvCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
+  -- 4. CLI flag acceptance across release and `dev*` variants of `proveEnv`, `verify`, `aggregate`, `compress`
   let proveFlagsOk :=
     parseOk Ix.Cli.ProveCmd.proveEnvCmd [
+      "--ixvm-compiled", "c.ixa",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
+      "--ixvm-compiled-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
+      "--aggregate", "--aggr-mode", "fixed", "--compress", "--mode", "stark",
+      "--ixes", "e.ixes", "e.ixe"
+    ] &&
+    parseOk Ix.Cli.ProveCmd.devProveEnvCmd [
       "--ixvm-compiled", "c.ixa",
       "--ixvm-compiled-pin", "c.ixa.pin.json",
       "--ixvm-compiled-pin-digest", zeroHex,
@@ -849,6 +860,16 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
+      "--aggr-mode", "fixed",
+      "--ixe", "e.ixe", "--ixes", "e.ixes"
+    ] &&
+    parseOk devAggregateCmd [
+      "--ixvm-compiled", "c.ixa",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
+      "--ixvm-compiled-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
       "--allow-uncertified-ixvm",
       "--aggr-mode", "fixed",
       "--ixe", "e.ixe", "--ixes", "e.ixes"
@@ -861,12 +882,32 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
+      "--aggr-mode", "fixed", "--mode", "stark-zk",
+      zeroHex
+    ] &&
+    parseOk devCompressCmd [
+      "--ixvm-compiled", "c.ixa",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
+      "--ixvm-compiled-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
       "--allow-uncertified-ixvm",
       "--aggr-mode", "fixed", "--mode", "stark-zk",
       zeroHex
     ]
   let verifyAggrFlagsOk :=
     parseOk verifyCmd [
+      "--aggregate",
+      "--aggr-vk", "aggr.vk",
+      "--ixvm-vk", "ixvm.vk",
+      "--ixvm-compiled-pin", "c.ixa.pin.json",
+      "--ixvm-compiled-pin-digest", zeroHex,
+      "--ixvm-compiled-vk-digest", zeroHex,
+      "--ixvm-compiled-entry", "0",
+      zeroHex
+    ] &&
+    parseOk devVerifyCmd [
       "--aggregate",
       "--aggr-vk", "aggr.vk",
       "--ixvm-vk", "ixvm.vk",
@@ -1447,28 +1488,29 @@ def compiledAggrTests : IO Spec := do
     !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "outerVerify_zk_sound" &&
     !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "CompiledIxVMOuterE2E"
 
-  -- 10. Newly wired CLI flags & Wave 6 Track 6E `--dev-keys` parity across all compiled-IxVM commands
+  -- 10. Newly wired CLI flags & `--dev-keys` parity across `ix dev` compiled-IxVM commands,
+  --     plus release-command exclusion of dev-only flags.
   let extraCliFlagsOk :=
-    parseOk Ix.Cli.ProveCmd.proveClaimCmd [
+    parseOk Ix.Cli.ProveCmd.devProveClaimCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys"
     ] &&
-    parseOk Ix.Cli.ProveCmd.proveEnvCmd [
+    parseOk Ix.Cli.ProveCmd.devProveEnvCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "e.ixe"
     ] &&
-    parseOk aggregateCmd [
+    parseOk devAggregateCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "--ixe", "e.ixe", "--ixes", "e.ixes"
     ] &&
-    parseOk Ix.Cli.CheckCmd.checkVmCmd [
+    parseOk Ix.Cli.CheckCmd.devCheckVmCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ] &&
-    parseOk proveBindingCmd [
+    parseOk devProveBindingCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys", "e.ixe"
     ] &&
-    parseOk Ix.Cli.RefineCmd.shardRefineCmd [
+    parseOk Ix.Cli.RefineCmd.devRefineCmd [
       "--ixes", "m.ixes", "--out", "o.ixes",
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
@@ -1479,14 +1521,58 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ]
+  let hasDeclaredFlag (cmd : Cli.Cmd) (name : String) : Bool :=
+    cmd.meta.flags.any (·.longName == name)
+  let devOnlyAll : List String := ["dev-keys", "allow-uncertified-ixvm", "rust-verifier", "record"]
+  let releaseCmds : List Cli.Cmd := [
+    Ix.Cli.ProveCmd.proveClaimCmd, Ix.Cli.ProveCmd.proveEnvCmd, proveBindingCmd, proveElabCmd,
+    aggregateCmd, Ix.Cli.CheckCmd.checkVmCmd, compressCmd, verifyCmd, legacyVerifyCmd,
+    Ix.Cli.CompressCmd.legacyCompressBaseCmd, Ix.Cli.RefineCmd.shardRefineCmd,
+    Ix.Cli.MarginCmd.marginExportCmd, Ix.Cli.MarginCmd.marginVerifyCmd
+  ]
+  let releaseDevFlagSplitOk :=
+    releaseCmds.all (fun c => devOnlyAll.all (fun f => !hasDeclaredFlag c f)) &&
+    !parseOk verifyCmd ["--dev-keys", zeroHex] &&
+    !parseOk verifyCmd ["--allow-uncertified-ixvm", zeroHex] &&
+    !parseOk verifyCmd ["--rust-verifier", zeroHex] &&
+    !parseOk verifyCmd ["--record", zeroHex] &&
+    !parseOk Ix.Cli.ProveCmd.proveClaimCmd ["--dev-keys"] &&
+    !parseOk Ix.Cli.ProveCmd.proveEnvCmd ["--allow-uncertified-ixvm", "e.ixe"] &&
+    !parseOk proveBindingCmd ["--dev-keys", "e.ixe"] &&
+    !parseOk proveElabCmd ["--dev-keys", "s.ix"] &&
+    !parseOk aggregateCmd ["--dev-keys"] &&
+    !parseOk Ix.Cli.CheckCmd.checkVmCmd ["--dev-keys"] &&
+    !parseOk compressCmd ["--dev-keys", zeroHex] &&
+    !parseOk Ix.Cli.RefineCmd.shardRefineCmd ["--dev-keys", "e.ixe"] &&
+    hasDeclaredFlag compressCmd "mode" &&
+    parseOk compressCmd ["--mode", "stark-zk", zeroHex] &&
+    devOnlyAll.all (hasDeclaredFlag devVerifyCmd) &&
+    [Ix.Cli.ProveCmd.devProveClaimCmd, Ix.Cli.ProveCmd.devProveEnvCmd,
+     devProveBindingCmd, devProveElabCmd, devAggregateCmd, Ix.Cli.CheckCmd.devCheckVmCmd,
+     devCompressCmd, Ix.Cli.RefineCmd.devRefineCmd, codegenCmd].all
+      (fun c => hasDeclaredFlag c "dev-keys" && hasDeclaredFlag c "allow-uncertified-ixvm") &&
+    [Ix.Cli.MarginCmd.devMarginExportCmd, Ix.Cli.MarginCmd.devMarginVerifyCmd].all
+      (fun c => hasDeclaredFlag c "dev-keys" && hasDeclaredFlag c "allow-uncertified-ixvm" &&
+        hasDeclaredFlag c "rust-verifier" && !hasDeclaredFlag c "record")
+  let succeeds (act : IO Unit) : IO Bool := do
+    match ← act.toBaseIO with
+    | .ok () => pure true
+    | .error _ => pure false
+  let leanWideV1RefusalOk :=
+    (← failsSaying
+      (Ix.Cli.FormalAggregate.rejectDevOnlyShrunkLowering "p" .leanWideV1 false)
+      "ix dev verify --dev-keys") &&
+    (← succeeds (Ix.Cli.FormalAggregate.rejectDevOnlyShrunkLowering "p" .leanWideV1 true)) &&
+    (← succeeds (Ix.Cli.FormalAggregate.rejectDevOnlyShrunkLowering "p" .compiledTraceV1 false)) &&
+    (← succeeds (Ix.Cli.FormalAggregate.rejectDevOnlyShrunkLowering "p" .leanTiling2V1 false))
 
-  -- 11. Wave 6 Track 6E: `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `prove env`),
-  --     and direct `prove env --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
+  -- 11. `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `dev prove env`),
+  --     and direct `dev prove env --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
   let runExitsNonZero (cmd : Cli.Cmd) (fn : Cli.Parsed → IO UInt32) (args : List String) : IO Bool := do
     match cmd.parse args with
     | .ok (_, parsed) => return (← fn parsed) != 0
     | .error _ => return false
-  let proveDirectDevKeysPassesGuard ← match Ix.Cli.ProveCmd.proveEnvCmd.parse [
+  let proveDirectDevKeysPassesGuard ← match Ix.Cli.ProveCmd.devProveEnvCmd.parse [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "--plan-only", "e.ixe"] with
     | .ok (_, parsed) =>
       let (out, rc) ← IO.FS.withIsolatedStreams (Ix.Cli.ProveCmd.runProveEnvCmd parsed)
@@ -1495,12 +1581,12 @@ def compiledAggrTests : IO Spec := do
   let hasEnvCustomIxvm ← Ix.Cli.FormalAiur.hasExplicitCustomIxvm default
   let formalAiurRunRefusesBareDevKeys ←
     if hasEnvCustomIxvm then pure true
-    else match Ix.Cli.CheckCmd.checkVmCmd.parse ["--dev-keys"] with
+    else match Ix.Cli.CheckCmd.devCheckVmCmd.parse ["--dev-keys"] with
       | .ok (_, parsed) =>
         failsSaying (discard <| Ix.Cli.FormalAiur.run parsed false)
           "--dev-keys requires an explicit custom IxVM artifact"
       | .error _ => pure false
-  let ixvmADevKeysRefused ← match Ix.Cli.CheckCmd.checkVmCmd.parse ["--backend", "ixvm-a", "--dev-keys"] with
+  let ixvmADevKeysRefused ← match Ix.Cli.CheckCmd.devCheckVmCmd.parse ["--backend", "ixvm-a", "--dev-keys"] with
     | .ok (_, parsed) =>
       failsSaying (Ix.Cli.FormalAiur.checkDevKeysIxvmGuard parsed)
         "--dev-keys is not supported with --backend ixvm-a"
@@ -1508,13 +1594,13 @@ def compiledAggrTests : IO Spec := do
   let bareDevKeyCmdsOk ←
     if hasEnvCustomIxvm then pure true
     else pure <|
-      (← runExitsNonZero Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--dev-keys"]) &&
-      (← runExitsNonZero Ix.Cli.ProveCmd.proveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd ["--dev-keys", "e.ixe"]) &&
-      (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
-      (← runExitsNonZero Ix.Cli.CheckCmd.checkVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--dev-keys"]) &&
-      (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
+      (← runExitsNonZero Ix.Cli.ProveCmd.devProveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--dev-keys"]) &&
+      (← runExitsNonZero Ix.Cli.ProveCmd.devProveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd ["--dev-keys", "e.ixe"]) &&
+      (← runExitsNonZero devProveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
+      (← runExitsNonZero Ix.Cli.CheckCmd.devCheckVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--dev-keys"]) &&
+      (← runExitsNonZero devAggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
       (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"]) &&
-      (← runExitsNonZero Ix.Cli.RefineCmd.shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
+      (← runExitsNonZero Ix.Cli.RefineCmd.devRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
         ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
   let devKeysFailClosedOk :=
     proveDirectDevKeysPassesGuard &&
@@ -1526,7 +1612,7 @@ def compiledAggrTests : IO Spec := do
   --     `extractAggrEmbeddedAllowedWords` cross-backend preamble inspection.
   let ixvmAConflictOk :=
     (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]) &&
-    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
+    (← runExitsNonZero devVerifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
     (← runExitsNonZero Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
     (← runExitsNonZero Ix.Cli.CheckCmd.checkVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
     (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&
@@ -1703,8 +1789,12 @@ def compiledAggrTests : IO Spec := do
       (pureVkOnlyOk && noticesOk)
     itBool "StarkKey.validateV6 and pure-Lean external VK mode reject quotientFits (isTransition^2^64), main_width=0, preprocessed_height=2^31, and zetaBound>ROUND_BUDGET"
       externalVkAdmissionOk
-    itBool "prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
+    itBool "dev prove, aggregate, check, prove-binding, shard refine, and codegen accept compiled-IxVM and --dev-keys flags"
       extraCliFlagsOk
+    itBool "release CLI commands omit dev-only flags while `ix dev` variants expose them and `compress` keeps `--mode stark-zk`"
+      releaseDevFlagSplitOk
+    itBool "FormalAggregate.rejectDevOnlyShrunkLowering refuses lean-wide-v1 whenever devKeys is false"
+      leanWideV1RefusalOk
     itBool "--dev-keys fails closed without an explicit custom IxVM artifact (and direct prove --ixvm-compiled --dev-keys passes ProveCmd guard)"
       devKeysFailClosedOk
     itBool "--ixvm-a mutual exclusion with --ixvm-compiled*, default IxVM-C legacy pairing refusal, and extractAggrEmbeddedAllowedWords work and fail closed"

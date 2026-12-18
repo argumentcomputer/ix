@@ -45,7 +45,6 @@ groups) accepted alongside `--proof` and forwarded into `verifyCmd`. -/
 private def backingVerifySpecificFlagNames : Array String := #[
   "ixvm-vk",
   "aggr-vk",
-  "rust-verifier",
   "qrom64",
   "ixes",
   "shard",
@@ -54,12 +53,16 @@ private def backingVerifySpecificFlagNames : Array String := #[
   "require-theorem"
 ]
 
+private def devBackingVerifySpecificFlagNames : Array String :=
+  backingVerifySpecificFlagNames.push "rust-verifier"
+
 /-- Shared `ix verify` flags accepted by `ix margin export` and `ix margin verify`
 when `--proof` is supplied. Preserves `ix verify`'s fail-closed defaults and
-excludes flags inapplicable to `CheckEnv` backing proofs (`--partition-only`,
-`--aggregate`, `--ixc`, `--record`, `--dynamic-claim`, `--elab-proof`,
-`--allow-{eval,reveal,contains,binding,elab,dynamic,linked}-*`, and legacy
-pairing flags). -/
+excludes dev-only flags (`--dev-keys`, `--allow-uncertified-ixvm`, `--rust-verifier`,
+which live on `ix dev margin`), flags inapplicable to `CheckEnv` backing proofs
+(`--partition-only`, `--aggregate`, `--ixc`, `ix dev verify --record`, `--dynamic-claim`,
+`--elab-proof`, `--allow-{eval,reveal,contains,binding,elab,dynamic,linked}-*`), and legacy
+pairing flags. -/
 private def backingProofVerifyFlags : Array Cli.Flag :=
   verifyCmd.meta.flags.filter (fun f => backingVerifySpecificFlagNames.contains f.longName) ++
     ixvmBackendFlags ++
@@ -68,8 +71,16 @@ private def backingProofVerifyFlags : Array Cli.Flag :=
     outerVerifyFlags ++
     claimPolicyBaseFlags
 
+private def devBackingProofVerifyFlags : Array Cli.Flag :=
+  devVerifyCmd.meta.flags.filter (fun f => devBackingVerifySpecificFlagNames.contains f.longName) ++
+    ixvmDevBackendFlags ++
+    aggrBackendFlags ++
+    verifierArtifactFlags ++
+    outerVerifyFlags ++
+    claimPolicyBaseFlags
+
 private def isBackingVerifyFlag (name : String) : Bool :=
-  backingProofVerifyFlags.any (·.longName == name)
+  devBackingProofVerifyFlags.any (·.longName == name)
 
 private def isForwardedVerifyFlag (name : String) : Bool :=
   name == "ixe" || isBackingVerifyFlag name
@@ -176,7 +187,8 @@ private def forwardVerifyArgs (p : Cli.Parsed) (isAggr : Bool) (proofAddr : Addr
 to `ix margin export` or `ix margin verify` (`IX-35`), forwarding caller
 verification flags and refusing unverified, non-`CheckEnv`, or policy-violating
 proofs fail-closed. -/
-private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String) : IO (Address × Address) := do
+private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
+    (devMode : Bool := false) : IO (Address × Address) := do
   let (proofAddr, wrapper) ← Compression.readProofInput input
   let .checkEnv _ root _ := wrapper.claim
     | throw <| IO.userError s!"proof {proofAddr} does not bundle a CheckEnv claim"
@@ -189,7 +201,8 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String) : IO (A
   -- Aggregate and compact files are verified from the already decoded bytes.
   -- The direct verifier rechecks the content address in the store.
   let cliArgs := forwardVerifyArgs p isAggr proofAddr
-  let parsed ← match verifyCmd.parse cliArgs with
+  let verifyTarget := if devMode then devVerifyCmd else verifyCmd
+  let parsed ← match verifyTarget.parse cliArgs with
     | .ok (_, parsed) => pure parsed
     | .error err =>
       throw <| IO.userError s!"internal verify parse error for backing CheckEnv proof: {err.kind.msg}"
@@ -272,7 +285,7 @@ private def readInclusionBytes (input : String) : IO ByteArray := do
 
 /-! ## `ix margin export` -/
 
-def runMarginExport (p : Cli.Parsed) : IO UInt32 := do
+private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 := do
   try
     unless p.hasFlag "proof" do
       rejectBackingVerifyFlagsWithoutProof p
@@ -293,7 +306,7 @@ def runMarginExport (p : Cli.Parsed) : IO UInt32 := do
         throw <| IO.userError
           s!"exported table root {table.root} does not match expected --root {expected}"
     if let some proofFlag := p.flag? "proof" then
-      let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (proofFlag.as! String)
+      let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (proofFlag.as! String) (devMode := devMode)
       if claimRoot != table.root then
         throw <| IO.userError
           s!"proof {proofAddr} commits to CheckEnv root {claimRoot}, which does not match exported table root {table.root}"
@@ -325,6 +338,12 @@ def runMarginExport (p : Cli.Parsed) : IO UInt32 := do
   catch err =>
     IO.eprintln s!"margin export: {err}"
     return exitError
+
+def runMarginExport (p : Cli.Parsed) : IO UInt32 :=
+  runMarginExportCore false p
+
+def runDevMarginExport (p : Cli.Parsed) : IO UInt32 :=
+  runMarginExportCore true p
 
 def marginExportCmd : Cli.Cmd :=
   withFlags `[Cli|
@@ -455,7 +474,7 @@ private def reportMarginVerify (asJson proofVerified : Bool) (mode : String)
       IO.println s!"unauthenticated: {kind} matches unverified root (not backed by a verified proof; {byteCount} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={leaf}, root={root})"
   return if proofVerified then exitOk else exitUnauthenticated
 
-def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
+private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 := do
   try
     let some incArg := p.positionalArg? "inclusion"
       | throw <| IO.userError "must specify <inclusion> (binary proof file path or hex string)"
@@ -469,7 +488,7 @@ def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
         let r ← addrOfHex! "root" (rf.as! String)
         let mut verified := false
         if let some pf := p.flag? "proof" then
-          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String)
+          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String) (devMode := devMode)
           if claimRoot != r then
             throw <| IO.userError
               s!"proof {proofAddr} commits to root {claimRoot}, mismatching --root {r}"
@@ -480,7 +499,7 @@ def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
               s!"table root {t.root} mismatches --root {r}"
         pure (r, verified)
       | none, some pf, _ =>
-        let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String)
+        let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String) (devMode := devMode)
         if let some t := table? then
           if t.root != claimRoot then
             throw <| IO.userError
@@ -540,6 +559,12 @@ def runMarginVerify (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"margin verify: {err}"
     return exitError
 
+def runMarginVerify (p : Cli.Parsed) : IO UInt32 :=
+  runMarginVerifyCore false p
+
+def runDevMarginVerify (p : Cli.Parsed) : IO UInt32 :=
+  runMarginVerifyCore true p
+
 def marginVerifyCmd : Cli.Cmd :=
   withFlags `[Cli|
     verify VIA runMarginVerify;
@@ -557,6 +582,16 @@ def marginVerifyCmd : Cli.Cmd :=
     ARGS:
       inclusion : String; "Compact binary inclusion proof file path or hex-encoded proof bytes."
   ] (#[jsonFlag] ++ backingProofVerifyFlags)
+
+def devMarginExportCmd : Cli.Cmd :=
+  let c := renameCmd (withFlags marginExportCmd devBackingProofVerifyFlags) "export"
+    (some "Developer variant of `ix margin export` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
+  .init c.meta runDevMarginExport c.subCmds c.extension?
+
+def devMarginVerifyCmd : Cli.Cmd :=
+  let c := renameCmd (withFlags marginVerifyCmd devBackingProofVerifyFlags) "verify"
+    (some "Developer variant of `ix margin verify` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
+  .init c.meta runDevMarginVerify c.subCmds c.extension?
 
 /-! ## Top-level `ix margin` -/
 
@@ -576,5 +611,12 @@ def marginCmd : Cli.Cmd := `[Cli|
     marginProveCmd;
     marginVerifyCmd
 ]
+
+open Ix.Cli.MarginCmd Ix.Cli.Options in
+def devMarginCmd : Cli.Cmd :=
+  mkGroupCmd
+    "margin"
+    "Developer variant of `ix margin` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` on `export` and `verify` (not production-secure)."
+    #[devMarginExportCmd, devMarginVerifyCmd]
 
 end

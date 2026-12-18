@@ -39,6 +39,10 @@ capstones:
      `CompiledIxVMClosureManifest.lean`, fences every witness theorem with
      `#guard_msgs ... in #print axioms` strictly `⊆ [propext, Classical.choice, Quot.sound]`,
      and registers all witness roots in `CompiledIxVMClosureManifest.lean`.
+   - Discard-binding anti-regression: reports the count of `let _ :=` lines inside top-level
+     theorem blocks of `NonVacuityWitnesses.lean`, fails `--check` if the count exceeds the
+     baseline cap (`maxAllowedDiscardBindings = 91`), and fails on any `let _ :=` line when
+     `--strict-no-discard` is passed.
    - Anti-F48: zero `∨ False` disjunct in `PcdDynamicLinkVSetFails`,
      `PcdLinkedCheckEnvVSetFails`, `PcdFibDlcVSetFails`, and `FrontendPcdFibDlcVSetFails`.
    - Anti-F54/F56: zero `hPtrZero` / `activePtrEqSlope ... = 0` requirement on the live
@@ -46,7 +50,7 @@ capstones:
      equality `bindings23.map Prod.fst = l.boundFunIds`.
 
 Usage:
-  `lean --run Scripts/CheckNonVacuityWitnesses.lean [--check | --self-test | --help]`
+  `lean --run Scripts/CheckNonVacuityWitnesses.lean [--check | --self-test | --help] [--strict-no-discard]`
 -/
 
 namespace CheckNonVacuityWitnesses
@@ -56,9 +60,10 @@ open System
 def usage : String :=
   "usage: lean --run Scripts/CheckNonVacuityWitnesses.lean [options]\n\n" ++
   "Options:\n" ++
-  "  --check      Run self-tests and live repository non-vacuity / pin-hygiene checks (default)\n" ++
-  "  --self-test  Run isolated in-memory positive and negative tamper self-tests only\n" ++
-  "  --help, -h   Print this help message"
+  "  --check              Run self-tests and live repository non-vacuity / pin-hygiene checks (default)\n" ++
+  "  --strict-no-discard  Fail if any `let _ :=` discard-binding line appears in theorem blocks of NonVacuityWitnesses.lean\n" ++
+  "  --self-test          Run isolated in-memory positive and negative tamper self-tests only\n" ++
+  "  --help, -h           Print this help message"
 
 def minCompiledFuelErase : Nat := 2 ^ 55
 def maxCompiledRowCap : Nat := 2 ^ 39
@@ -66,6 +71,7 @@ def maxCompiledCallDepth : Nat := 2 ^ 56
 def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 def expectedAllowlistCount : Nat := 31
+def maxAllowedDiscardBindings : Nat := 91
 
 def allowedStandardAxioms : List String :=
   ["propext", "Classical.choice", "Quot.sound"]
@@ -1507,10 +1513,40 @@ def checkAxiomFences (label rawText : String) : Array String × List String := I
 
   return (fenced, errs)
 
+private def hasDiscardBinding (strippedLine : String) : Bool :=
+  let norm := normalizeSpaces (strippedLine.map fun c =>
+    if c == '(' || c == ';' || c == '{' then ' ' else c)
+  norm.startsWith "let _ :=" || hasSubstr norm " let _ :=" ||
+  norm.startsWith "let _:=" || hasSubstr norm " let _:="
+
+/-- Count `let _ :=` discard-binding lines inside parsed top-level `theorem` blocks,
+returning `(totalCount, #[(theoremName, count), ...])` for theorems with at least one match. -/
+def countDiscardBindingLinesInTheorems (theorems : Array ParsedTheorem) :
+    Nat × Array (String × Nat) := Id.run do
+  let mut total := 0
+  let mut perThm : Array (String × Nat) := #[]
+  for thm in theorems do
+    let mut count := 0
+    for line in thm.fullBlock.splitOn "\n" do
+      if hasDiscardBinding line then
+        count := count + 1
+    if count > 0 then
+      total := total + count
+      perThm := perThm.push (thm.name, count)
+  return (total, perThm)
+
+/-- Count `let _ :=` discard-binding lines inside top-level `theorem` blocks of
+`nonVacuityText`, ignoring Lean comments and string literals. -/
+def countDiscardBindingLines (nonVacuityText : String) : Nat × Array (String × Nat) :=
+  countDiscardBindingLinesInTheorems
+    (extractTopLevelTheorems (stripLeanCommentsAndStrings nonVacuityText))
+
 /-- Validate `NonVacuityWitnesses.lean` hygiene, `Nonempty` inhabitation coverage of every
 headline capstone family in `CompiledIxVMClosureManifest.lean`, `#guard_msgs in #print axioms`
-fences, and bidirectional manifest registration. -/
-def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : String) :
+fences, bidirectional manifest registration, and `let _ :=` discard-binding anti-regression. -/
+def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : String)
+    (strictNoDiscard : Bool := false)
+    (maxDiscardBindings : Nat := maxAllowedDiscardBindings) :
     List String := Id.run do
   let mut errs : List String := []
   if nonVacuityText.trimAscii.toString.isEmpty then
@@ -1532,6 +1568,19 @@ def checkNonVacuityCoverageAndHygiene (nonVacuityText closureManifestText : Stri
   let nonemptyTheorems := theorems.filter fun t => t.hasNonempty && !t.isPrivate
   if nonemptyTheorems.isEmpty then
     errs := errs ++ ["NonVacuityWitnesses.lean: no top-level `Nonempty` inhabitation witness theorems found"]
+
+  let (discardCount, discardPerThm) := countDiscardBindingLinesInTheorems theorems
+  let formatDiscardDetail : String :=
+    if discardPerThm.isEmpty then ""
+    else
+      let summary := ", ".intercalate (discardPerThm.toList.map fun (n, c) => s!"{n} ({c})")
+      s!" [{summary}]"
+  if strictNoDiscard && discardCount > 0 then
+    errs := errs ++ [
+      s!"NonVacuityWitnesses.lean: found {discardCount} 'let _ :=' discard-binding line(s) in theorem blocks (--strict-no-discard){formatDiscardDetail}"]
+  else if discardCount > maxDiscardBindings then
+    errs := errs ++ [
+      s!"NonVacuityWitnesses.lean: found {discardCount} 'let _ :=' discard-binding line(s) in theorem blocks, exceeding no-regression cap {maxDiscardBindings}{formatDiscardDetail}"]
 
   -- Check `#guard_msgs in #print axioms` fences
   let (fencedNames, fenceErrs) := checkAxiomFences "NonVacuityWitnesses.lean" nonVacuityText
@@ -1725,7 +1774,8 @@ structure RepoSnapshot where
   outerExtractText : String
   extraH3Files : Array (String × String) := #[]
 
-def validateSnapshot (snap : RepoSnapshot) : List String := Id.run do
+def validateSnapshot (snap : RepoSnapshot) (strictNoDiscard : Bool := false)
+    (maxDiscardBindings : Nat := maxAllowedDiscardBindings) : List String := Id.run do
   let mut errs : List String := []
   let pin? := parseLivePinJson snap.pinJsonText
   let keys? := parseFormalKeys snap.formalKeysText
@@ -1747,7 +1797,7 @@ def validateSnapshot (snap : RepoSnapshot) : List String := Id.run do
       errs := errs ++ [ke]
 
   errs := errs ++ checkNonVacuityCoverageAndHygiene
-    snap.nonVacuityWitnessesText snap.closureManifestText
+    snap.nonVacuityWitnessesText snap.closureManifestText strictNoDiscard maxDiscardBindings
   errs := errs ++ checkAntiF48
     snap.aggrE2EText snap.dlcWitnessText snap.outerExtractText snap.nonVacuityWitnessesText
   errs := errs ++ checkAntiF54F56
@@ -1755,7 +1805,7 @@ def validateSnapshot (snap : RepoSnapshot) : List String := Id.run do
     snap.aggrE2EText snap.dlcWitnessText snap.outerExtractText snap.extraH3Files
   return errs
 
-/-! ## Section 7: Isolated In-Memory Self-Tests (Positive + 18 Negative Tamper Controls) -/
+/-! ## Section 7: Isolated In-Memory Self-Tests (Positive + 20 Negative Tamper Controls) -/
 
 private def syntheticAllowlistJson (count : Nat) (includeBlake3Hash : Bool) : String := Id.run do
   let mut entries : Array String := #[]
@@ -2126,6 +2176,39 @@ def selfCheck : IO Unit := do
     (validateSnapshot { clean with pinJsonRaw := noPsePin.toUTF8, pinJsonText := noPsePin })
     "'params_stream_entry'=false"
 
+  -- Discard-binding detector ignores comments, strings, identifiers ending in `let`, and non-theorem `def`s
+  let decoratedNv := clean.nonVacuityWitnessesText ++
+    "\n-- let _ := ignoredLineComment\n" ++
+    "/- let _ := ignoredBlockComment -/\n" ++
+    "def ignoredStr : String := \"let _ := ignoredString\"\n" ++
+    "def ignoredDef : Unit := let _ := (); ()\n" ++
+    "theorem ignoredInThm : Unit :=\n" ++
+    "  -- let _ := ignoredInThmComment\n" ++
+    "  let s := \"let _ := ignoredInThmStr\"\n" ++
+    "  bullet _ := ()\n"
+  let (cleanDiscardCount, _) := countDiscardBindingLines decoratedNv
+  unless cleanDiscardCount == 2 do
+    throw <| IO.userError
+      s!"self-test FAILED (discard-binding count): expected 2, got {cleanDiscardCount}"
+
+  -- Negative control 12a: `--strict-no-discard` rejects `let _ :=` in theorem blocks
+  expectFailure "strict-no-discard rejects let _ :="
+    (validateSnapshot clean (strictNoDiscard := true))
+    "discard-binding line(s)"
+
+  -- Positive control for `--strict-no-discard`: zero `let _ :=` in theorem blocks passes
+  let noDiscardNv := clean.nonVacuityWitnessesText.replace "  let _ := @" "  have _h := @"
+  let strictCleanErrs := validateSnapshot
+    { clean with nonVacuityWitnessesText := noDiscardNv } (strictNoDiscard := true)
+  unless strictCleanErrs.isEmpty do
+    throw <| IO.userError
+      s!"self-test FAILED (strict-no-discard positive control): {strictCleanErrs}"
+
+  -- Negative control 12b: exceeding no-regression discard-binding cap fails default `--check`
+  expectFailure "discard-binding count exceeds no-regression cap"
+    (validateSnapshot clean (strictNoDiscard := false) (maxDiscardBindings := 1))
+    "exceeding no-regression cap 1"
+
 /-! ## Section 8: Live Repository Loader & CLI Entry Point -/
 
 partial def findRepoRoot (dir : FilePath) : IO FilePath := do
@@ -2163,7 +2246,8 @@ private def readTextOrEmpty (p : FilePath) : IO (Except String String) := do
   else
     return .error s!"missing required file: {p}"
 
-def checkLiveRepo (repo : FilePath) : IO (List String) := do
+def checkLiveRepoReport (repo : FilePath) (strictNoDiscard : Bool := false) :
+    IO (List String × Nat) := do
   let mut ioErrs : List String := []
   let pinPath := repo / "tools" / "ixvm-c.pin.json"
   let alPath := repo / "tools" / "ixvm-c.certified-bindings.json"
@@ -2227,10 +2311,15 @@ def checkLiveRepo (repo : FilePath) : IO (List String) := do
     outerExtractText := extractText,
     extraH3Files := extraH3
   }
-  return ioErrs ++ validateSnapshot snap
+  let (discardCount, _) := countDiscardBindingLines nvText
+  return (ioErrs ++ validateSnapshot snap strictNoDiscard, discardCount)
+
+def checkLiveRepo (repo : FilePath) (strictNoDiscard : Bool := false) : IO (List String) :=
+  (·.1) <$> checkLiveRepoReport repo strictNoDiscard
 
 structure Config where
   selfTestOnly : Bool := false
+  strictNoDiscard : Bool := false
   help : Bool := false
   deriving BEq, Repr
 
@@ -2240,6 +2329,7 @@ where
   go : List String → Config → Except String Config
     | [], cfg => .ok cfg
     | "--check" :: rest, cfg => go rest cfg
+    | "--strict-no-discard" :: rest, cfg => go rest { cfg with strictNoDiscard := true }
     | "--self-test" :: rest, cfg => go rest { cfg with selfTestOnly := true }
     | "--help" :: rest, cfg | "-h" :: rest, cfg => go rest { cfg with help := true }
     | other :: _, _ => .error s!"unexpected argument: {other}"
@@ -2258,10 +2348,16 @@ def main (args : List String) : IO UInt32 := do
     return 0
   selfCheck
   if cfg.selfTestOnly then
-    IO.println "Non-vacuity witness & live pin hygiene self-tests passed (positive + 18 negative controls)."
+    IO.println "Non-vacuity witness & live pin hygiene self-tests passed (positive + 20 negative controls)."
     return 0
   let repo ← findRepoRoot (← IO.currentDir)
-  let errs ← checkLiveRepo repo
+  let (errs, discardCount) ← checkLiveRepoReport repo cfg.strictNoDiscard
+  if discardCount == 0 then
+    IO.println "non-vacuity discard-binding report: 0 'let _ :=' line(s) in NonVacuityWitnesses.lean"
+  else if cfg.strictNoDiscard then
+    IO.println s!"non-vacuity discard-binding report: {discardCount} 'let _ :=' line(s) in NonVacuityWitnesses.lean"
+  else
+    IO.println s!"non-vacuity discard-binding report: {discardCount} 'let _ :=' line(s) in NonVacuityWitnesses.lean (cap {maxAllowedDiscardBindings}; pass --strict-no-discard to fail)"
   if errs.isEmpty then
     IO.println "Non-vacuity witness & live pin hygiene gate passed: all 23 ixvm-c.pin.json fields, 31-entry allowlist BLAKE3, formal-aiur.keys VK separation, Nonempty manifest coverage, axiom fences, and anti-F48/F54/F56 checks clean."
     return 0

@@ -331,7 +331,7 @@ def checkTiling2Bundle (opts : Options) : IO Unit := do
           throw <| IO.userError s!"no pinned verifying key in tools/formal-aiur.keys for \
             `shrinker {mode} {profile} {hops} lean-tiling2-v1`; populate it via \
             `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 {bundleDir}`, \
-            pass --dev-keys for unpinned development proving, or pass --hops 1"
+            use `ix dev compress --dev-keys` for unpinned development proving, or pass --hops 1"
 
 private def isDisableCacheToken (s : String) : Bool :=
   match s.trimAscii.toString.toLower with
@@ -590,5 +590,10 @@ def compressCmd : Cli.Cmd :=
       proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."
   ] (ep1CompressFlags ++ ixvmBackendFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
      claimPolicyBaseFlags ++ #[jsonFlag])
+
+open Ix.Cli.Options in
+def devCompressCmd : Cli.Cmd :=
+  renameCmd (withFlags compressCmd ixvmDevOnlyFlags) "compress"
+    (some "Developer variant of `ix compress` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
 
 end

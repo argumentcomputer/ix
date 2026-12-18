@@ -209,7 +209,7 @@ private def benchIxvmCmdBase : Cli.Cmd := `[Cli|
 
 def benchIxvmCmd : Cli.Cmd :=
   Ix.Cli.Options.withFlags benchIxvmCmdBase
-    (Ix.Cli.Options.ixvmBackendFlags ++ Ix.Cli.Options.aggrBackendFlags)
+    (Ix.Cli.Options.ixvmDevBackendFlags ++ Ix.Cli.Options.aggrBackendFlags)
 
 def main (args : List String) : IO UInt32 := do
   Ix.Cli.BatchVerifierLean.install

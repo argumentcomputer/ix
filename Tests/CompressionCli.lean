@@ -41,7 +41,8 @@ private def verifyEnvScrub : Array (String × Option String) := #[
 private def invoke (home : System.FilePath) (args : Array String) : IO IO.Process.Output := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
   let isVerify := args[0]? == some "verify" ||
-    (args[0]? == some "legacy" && args[1]? == some "verify")
+    (args[0]? == some "legacy" && args[1]? == some "verify") ||
+    (args[0]? == some "dev" && args[1]? == some "verify")
   let baseEnv : Array (String × Option String) := #[("HOME", some home.toString),
     ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
     ("IX_PARAMS_DIR", some (home / "params").toString)]
@@ -220,6 +221,12 @@ public def runHost : IO Unit := do
         pure (decide (((toString e).splitOn retired).length > 1))
     unless v2CatalogRejected do
       throw <| IO.userError "verifyShrunkProof did not reject a v2 Plonkish envelope"
+    -- 1-hop `lean-wide-v1` (lowering tag 1) is rejected without `ix dev verify --dev-keys`.
+    let leanWide1Hop : ByteArray :=
+      Ix.Cli.StarkShrinker.magic ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1]⟩
+    let leanWide1HopAddr ← putProof home (Ixon.Proof.ser { claim, proof := leanWide1Hop })
+    rejects home #["verify", toString leanWide1HopAddr] "ix dev verify --dev-keys"
+    rejects home #["dev", "verify", toString leanWide1HopAddr] "ix dev verify --dev-keys"
     rejects home #["legacy", "compress", "--backend", "ixvm-a", toString old, "--aiur-chain", "missing-chain.json",
       "--aiur-gl", "gl.ixa", "--dev-srs"] "cannot be combined"
     -- Legacy pairing flags are rejected on `ix legacy verify` without `--backend ixvm-a`

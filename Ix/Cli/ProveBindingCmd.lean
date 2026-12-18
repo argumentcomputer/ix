@@ -97,4 +97,9 @@ def proveBindingCmd : Cli.Cmd :=
     jsonFlag
   ] ++ ixvmBackendFlags)
 
+open Ix.Cli.Options in
+def devProveBindingCmd : Cli.Cmd :=
+  renameCmd (withFlags proveBindingCmd ixvmDevOnlyFlags) "binding"
+    (some "Developer variant of `ix prove binding` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
+
 end

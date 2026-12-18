@@ -35,6 +35,11 @@ private def parseVerify (args : List String) : IO Cli.Parsed := do
   | .ok (_, parsed) => return parsed
   | .error _ => throw (IO.userError s!"formal-entry-pin: failed to parse verify args {args}")
 
+private def parseDevVerify (args : List String) : IO Cli.Parsed := do
+  match devVerifyCmd.parse args with
+  | .ok (_, parsed) => return parsed
+  | .error _ => throw (IO.userError s!"formal-entry-pin: failed to parse dev verify args {args}")
+
 def run : IO UInt32 := do
   try
     let pin ← FormalKeys.pinned FormalKeys.ixvmAProgram
@@ -903,7 +908,7 @@ def run : IO UInt32 := do
       expectFail "loadCompiledIxvmVk refuses omitted --ixvm-compiled-pin" "requires --ixvm-compiled-pin"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pVkNoPin (some none))
 
-      let pVkNoPinAllow ← parseVerify [
+      let pVkNoPinAllow ← parseDevVerify [
         "--ixvm-vk", vkPath.toString,
         "--ixvm-compiled-vk-digest", attackerVkDigest,
         "--ixvm-compiled-entry", "0",
@@ -979,7 +984,7 @@ def run : IO UInt32 := do
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoPinDigest (some none))
 
       -- P0-1(b): mismatched `--ixvm-compiled-pin-digest` REFUSED even with --allow-uncertified-ixvm!
-      let pWrongPinDigest ← parseVerify [
+      let pWrongPinDigest ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
         "--ixvm-compiled-entry", "0",
@@ -991,7 +996,7 @@ def run : IO UInt32 := do
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pWrongPinDigest (some none))
 
       -- P0-1(b): missing `--ixvm-compiled-pin-digest` with `--allow-uncertified-ixvm` or `--dev-keys` marks certified=false!
-      let pOptInUncert ← parseVerify [
+      let pOptInUncert ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
         "--ixvm-compiled-entry", "0",
@@ -1001,7 +1006,7 @@ def run : IO UInt32 := do
       let (_, _, _, certOptUncert, _) ← FormalAiur.loadCompiledIxvmVkWithPin pOptInUncert (some none)
       if certOptUncert then
         throw (IO.userError "formal-entry-pin: unauthenticated pin with --allow-uncertified-ixvm must mark certified=false")
-      let pOptInDev ← parseVerify [
+      let pOptInDev ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
         "--ixvm-compiled-entry", "0",
@@ -1042,7 +1047,7 @@ def run : IO UInt32 := do
       unless embCert && embEntry == 0 && (embPin?.map (·.pinAuthenticated)) == some true &&
           (embPin?.bind (·.rowCap?)) == some (2 ^ 30) do
         throw (IO.userError s!"formal-entry-pin: zero-flag embedded pin authentication failed (cert={embCert}, entry={embEntry})")
-      let pCommittedNoPinAllow ← parseVerify [
+      let pCommittedNoPinAllow ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--allow-uncertified-ixvm"
       ]
@@ -1109,7 +1114,7 @@ def run : IO UInt32 := do
       ]
       expectFail "Finding 22 omitted vk_blake3 on --ixvm-vk (committed ixvm-c) fails closed" "omits required 'vk_blake3'"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoVkCommitted (some (some fakeCommittedPin)))
-      let pNoVkDevKeys ← parseVerify [
+      let pNoVkDevKeys ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
         "--ixvm-compiled-entry", "0",
@@ -1119,7 +1124,7 @@ def run : IO UInt32 := do
       ]
       expectFail "Finding 22 omitted vk_blake3 with --dev-keys alone still fails closed" "omits required 'vk_blake3'"
         (discard <| FormalAiur.loadCompiledIxvmVkWithPin pNoVkDevKeys (some none))
-      let pNoVkAllowUncert ← parseVerify [
+      let pNoVkAllowUncert ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
         "--ixvm-compiled-entry", "0",
@@ -1133,7 +1138,7 @@ def run : IO UInt32 := do
       let wrongVkPinPath := dir / "wrong-vk.ixa.pin.json"
       IO.FS.writeFile wrongVkPinPath (mkPinJson [("vk_blake3", Lean.toJson fakeHex)])
       let wrongVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile wrongVkPinPath))
-      let pWrongVkAllow ← parseVerify [
+      let pWrongVkAllow ← parseDevVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
         "--ixvm-compiled-entry", "0",
@@ -1229,7 +1234,7 @@ def run : IO UInt32 := do
       else
         expectFail "admitCompiledIxvmArtifact rejects synthetic artifact against committed ixvm-c pin" "is not the pinned one"
           (discard <| FormalAiur.admitCompiledIxvmArtifact pAdmitAuth ixaPath.toString)
-        let pAdmitAuthDev ← parseVerify [
+        let pAdmitAuthDev ← parseDevVerify [
           "--ixvm-compiled", ixaPath.toString,
           "--ixvm-compiled-pin", pinPath.toString,
           "--ixvm-compiled-pin-digest", pinFileDigest,

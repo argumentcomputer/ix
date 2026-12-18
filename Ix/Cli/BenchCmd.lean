@@ -380,6 +380,9 @@ def ixvmBackendArgs (p : Cli.Parsed) : Except String (Array String) := do
 private def hasIxvmA (ixvmArgs : Array String) : Bool :=
   ixvmArgs.contains "ixvm-a"
 
+private def ixDevPrefix (ixvmArgs : Array String) : Array String :=
+  if ixvmArgs.any (fun a => a == "--dev-keys" || a == "--allow-uncertified-ixvm") then #["dev"] else #[]
+
 /-- The `ixvm` env row: seed the partition for the runner's default host
     budget (`MemTotal` less 20%) from the env's static block-shape score (setup, outside the measured window),
     then one `ix check vm` executes every shard's claim, one job per core.
@@ -399,7 +402,8 @@ def runIxvmEnv (ix ixe out env : String) (ixvmArgs : Array String := #[]) : IO U
   let batchTime := out ++ ".batch-time"
   if ← FilePath.pathExists batchTime then IO.FS.removeFile batchTime
   let (exit, _, peak) ← runMeasured ix <|
-    #["check", "vm", "--ixe", ixe, "--ixes", manifest, "--jobs", "0", "--batch-time", batchTime] ++ ixvmArgs
+    ixDevPrefix ixvmArgs ++
+      #["check", "vm", "--ixe", ixe, "--ixes", manifest, "--jobs", "0", "--batch-time", batchTime] ++ ixvmArgs
   let execute ← do
     if !(← FilePath.pathExists batchTime) then pure none else
     let text ← IO.FS.readFile batchTime
@@ -591,11 +595,12 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   let start ← IO.monoNanosNow
   let mut root := opts.root.getD ""
   let mut nativePeak := 0
+  let devPrefix := ixDevPrefix opts.ixvmArgs
   if opts.root.isNone then
     for path in [refined, report] do
       if ← FilePath.pathExists path then IO.FS.removeFile path
     let (exit, seconds, provePeak, _) ← runCaptured ix <|
-      #["prove", "env", ixe, "--ixes", initial, "--aggregate", "--fresh", "--no-cache", "--no-index",
+      devPrefix ++ #["prove", "env", ixe, "--ixes", initial, "--aggregate", "--fresh", "--no-cache", "--no-index",
         "--out-ixes", refined, "--report", report] ++ opts.hostArgs ++ opts.ixvmArgs
     if exit != 0 then return ← failed "prove" exit
     nativePeak := provePeak
@@ -612,7 +617,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   else
     IO.eprintln s!"[bench] compression-only diagnostic for root {root}; no proving or end-to-end measurements"
     addFields out env [("input-root", .str root)]
-  let verifyArgs := #["verify", "--aggregate", "--ixe", ixe, "--ixes", refined] ++ opts.ixvmArgs
+  let verifyArgs := devPrefix ++ #["verify", "--aggregate", "--ixe", ixe, "--ixes", refined] ++ opts.ixvmArgs
   let (exit, seconds, verifyPeak, _) ← runCaptured ix (verifyArgs.push root)
   if exit != 0 then return ← failed "verify root" exit
   addFields out env [("verify-time", jsonRound 6 seconds)]
@@ -620,7 +625,7 @@ def runIxvmEnvProof (ix ixe out env : String) (opts : EnvProofOptions) : IO Bool
   if opts.mode == .compress then
     let compressCmdArgs :=
       if opts.isStark then
-        #["compress", root] ++ opts.compressArgs ++ opts.ixvmArgs
+        devPrefix ++ #["compress", root] ++ opts.compressArgs ++ opts.ixvmArgs
       else
         #["legacy", "compress", root, "--fresh", "--out", dir ++ "/compression"] ++
           opts.compressArgs ++ opts.ixvmArgs

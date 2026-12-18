@@ -180,6 +180,14 @@ def proveEnvCmd : Cli.Cmd :=
       ixe : String; "Path to the bound `.ixe` environment."
   ] (ep1CompressFlags ++ ixvmBackendFlags ++ aggrBackendFlags ++ verifierArtifactFlags)
 
+def devProveClaimCmd : Cli.Cmd :=
+  renameCmd (withFlags proveClaimCmd ixvmDevOnlyFlags) "claim"
+    (some "Developer variant of `ix prove claim` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
+
+def devProveEnvCmd : Cli.Cmd :=
+  renameCmd (withFlags proveEnvCmd ixvmDevOnlyFlags) "env"
+    (some "Developer variant of `ix prove env` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
+
 end Ix.Cli.ProveCmd
 
 open Ix.Cli.ProveCmd Ix.Cli.Options in
@@ -188,5 +196,12 @@ def proveCmd : Cli.Cmd :=
     "prove"
     "Generate STARK proofs for claims (`claim`), sharded environments (`env`), role bindings (`binding`), or frontend elaboration (`elab`)."
     #[proveClaimCmd, proveEnvCmd, proveBindingCmd, proveElabCmd]
+
+open Ix.Cli.ProveCmd Ix.Cli.Options in
+def devProveCmd : Cli.Cmd :=
+  mkGroupCmd
+    "prove"
+    "Developer variant of `ix prove` enabling `--dev-keys` and `--allow-uncertified-ixvm` (`claim`, `env`, `binding`, `elab`; not production-secure)."
+    #[devProveClaimCmd, devProveEnvCmd, devProveBindingCmd, devProveElabCmd]
 
 end

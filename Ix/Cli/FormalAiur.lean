@@ -9,6 +9,7 @@ public import Ix.Cli.ShardProofIndex
 public import Ix.Cli.Compression
 public import Ix.Cli.StarkShrinker
 public import Ix.Cli.ClaimPolicy
+public import Ix.Cli.PartitionVerdict
 public import Ix.Aiur.Artifact
 public import Ix.Aiur.Statistics
 public import Ix.Aiur.Invocation
@@ -1520,7 +1521,7 @@ def resolveCompiledIxvmArtifact (p : Cli.Parsed) (allowAutoBuild : Bool := true)
     unless actualDigest == cp.identity do
       throw (IO.userError s!"auto-built compiled IxVM (IxVM-C) hashes to {actualDigest}, \
         which does not match committed tools/formal-aiur.keys ixvm-c pin {cp.identity} \
-        (pass --ixvm-compiled <ARTIFACT.ixa> --dev-keys for development builds, or refresh \
+        (use `ix dev ... --ixvm-compiled <ARTIFACT.ixa> --dev-keys` for development builds, or refresh \
         tools/formal-aiur.keys and tools/ixvm-c.pin.json)")
     writeFileAtomic cachedPath builtBytes
     if ← builtPin.pathExists then
@@ -2918,30 +2919,43 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     return 1
   let assumeBinding := bindingProof?.isSome
   let mut expected : Array Ix.Claim := #[]
+  let mut entries : Array PartitionVerdict.ShardClaimEntry := #[]
+  let mut expectedEnv? : Option Ixon.Env := none
   let mut envCtx? : Option Ix.ClaimContext := none
   -- the environment whose records the kernel's admission of a claim's table reads
   let mut tableEnvs : List Ixon.Env := []
   match ixe, manifest with
   | some ixe, some manifest =>
-    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile ixe))
-    let env ← IO.ofExcept (withDefaultRoleBinding parts.env)
+    let env ← IO.ofExcept (Ixon.deEnvVerifiedForVerify (← IO.FS.readBinFile ixe))
+    let env ← IO.ofExcept (withDefaultRoleBindingVerify env)
     let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env assumeBinding)
+    expectedEnv? := some env
     envCtx? := some ctx
     tableEnvs := [env]
     let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile manifest))
     if !(← Ix.Shard.shardsCover env view.shards) then return 1
+    let mkEntry (ps : Aggr.Reference.PreparedShard) : PartitionVerdict.ShardClaimEntry := {
+      claim := ps.claim
+      ctx := ps.statement.ctx
+      owned := (Aggr.treeLeaves ps.statement.subjects).toArray
+      asm := ((ps.statement.assumptions.map Aggr.treeLeaves).getD []).toArray
+    }
     match shard with
     | some k =>
       let some blocks := view.shards[k]? | throw (IO.userError "shard index out of range")
       let prepared ← IO.ofExcept (Aggr.Reference.prepareShards env #[blocks] #[] assumeBinding)
       expected := prepared.map (·.claim)
+      entries := prepared.map mkEntry
     | none =>
       let (view, _) ← IO.ofExcept (view.pruneEmpty env)
       let prepared ← IO.ofExcept (Aggr.Reference.prepareShards env view.shards #[] assumeBinding)
       expected := prepared.map (·.claim)
+      entries := prepared.map mkEntry
   | none, none =>
-    if shard.isSome || p.hasFlag "record" then
-      throw (IO.userError "--shard/--record requires --ixe and --ixes")
+    if p.hasFlag "record" then
+      throw (IO.userError "--record (on `ix dev verify`) requires --ixe and --ixes")
+    if shard.isSome then
+      throw (IO.userError "--shard requires --ixe and --ixes")
   | _, _ => throw (IO.userError "formal partition verification requires both --ixe and --ixes")
   if proofs.isEmpty then
     if expected.isEmpty then IO.eprintln "the manifest selects no nonempty shard"; return 1
@@ -3005,6 +3019,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   let deferOutput := !expected.isEmpty && shard.isNone
   let mut result : UInt32 := 0
   let mut covered : Array Ix.Claim := #[]
+  let mut submitted : Array PartitionVerdict.SubmittedShardProof := #[]
   let mut pendingLines : Array String := #[]
   let mut pendingIndex : Array (Address × Address) := #[]
   for hex in proofs do
@@ -3074,9 +3089,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
           else
             pure (.compressed (devKeysOuter := false))
         else pure directRoute
-      let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
-        (assumptionsDischarged := deferOutput) (envs := pure tableEnvs)
-        (route := effectiveRoute)
+      let admitCtx ← ClaimPolicy.buildAdmitCtx p wrapper.claim
+        (bindingProof := effectiveBindingTable?) (assumptionsDischarged := deferOutput)
+        (envs := pure tableEnvs) (route := effectiveRoute)
+      let adm ← IO.ofExcept (ClaimPolicy.admitPure admitCtx)
+      for w in adm.warnings do
+        IO.eprintln w
+      let statement := adm.statement
       let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
       if StarkShrinker.isShrunk wrapper.proof then
         if deferOutput && expected.size > 1 then
@@ -3085,7 +3104,15 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
             (with --shard) or via --aggregate")
         let rc ← verifyShrunk addr wrapper statement
         if rc != 0 then result := 1
-        else covered := covered.push wrapper.claim
+        else
+          covered := covered.push wrapper.claim
+          submitted := submitted.push {
+            claim := wrapper.claim
+            isShrunk := true
+            isCompressed := false
+            verified := true
+            admitCtx
+          }
       else if Compression.isCompressed wrapper.proof then
         Compression.refuse addr wrapper.proof
       else
@@ -3098,6 +3125,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
             pure (system, key)
         verifyOne system wrapper
         covered := covered.push wrapper.claim
+        submitted := submitted.push {
+          claim := wrapper.claim
+          isShrunk := false
+          isCompressed := false
+          verified := true
+          admitCtx
+        }
         if deferOutput then
           if p.hasFlag "record" then pendingIndex := pendingIndex.push (digest, addr)
           pendingLines := pendingLines.push s!"ok: proof {addr} verifies claim {digest}"
@@ -3110,6 +3144,22 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   unless expected.all covered.contains do
     IO.eprintln "proofs do not cover every requested nonempty shard"
     return 1
+  if result == 0 && !expected.isEmpty then
+    if deferOutput then
+      match expectedEnv?, envCtx? with
+      | some env, some ctx =>
+        if let .error msg := PartitionVerdict.checkPartitionCoveragePure env ctx entries submitted
+            bindingTable? then
+          IO.eprintln msg
+          return 1
+      | _, _ =>
+        IO.eprintln "internal: missing decoded environment for partition coverage verdict"
+        return 1
+    else
+      if let .error msg := PartitionVerdict.checkPartitionProofSetPure expected submitted
+          (isFullPartition := false) (bindingTable? := bindingTable?) then
+        IO.eprintln msg
+        return 1
   if result == 0 then
     for (digest, addr) in pendingIndex do
       ShardProofIndex.writeAddress (← shardIndex) digest addr

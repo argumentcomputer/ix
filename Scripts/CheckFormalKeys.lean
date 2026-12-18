@@ -20,7 +20,8 @@ check (`Ix.Cli.FormalAggregate.context`, `accept`) embed the pins and reject key
 differ, and aggregate proofs commit to the pinned IxVM and aggregation keys. The file also
 pins the Endpoint 1 STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one
 per admitted mode, outer FRI profile, hop count `1..=8`, and lowering), which
-`ix compress --stark[-zk]` and `ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
+`ix compress` and `ix verify` require (unpinned development keys require
+`ix dev compress --dev-keys` / `ix dev verify --dev-keys`). `lake exe formal-keys`
 (`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
 compiling any missing from the compiled-program cache, and this script compares
 it with the committed file, requires a valid `ixvm-c` pin matching `tools/ixvm-c.pin.json`

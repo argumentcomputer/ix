@@ -13,7 +13,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verifyWith",
       "blocked_on": ["track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Default compiled IxVM-C direct IXAIUR2 verify against pinned ixvm-c and ixvm-c-pin via Lean, Rust, and pure verifiers plus checkFixed; IO.Ref dispatch, pure verdict layer, ClaimPolicy admission, IX_KEY_CHECK_CACHE, decodeKey check, offline program-to-key links, IxVM-C fidelity, kernel port, and final key rotation remain."
+      "notes": "Default compiled IxVM-C direct IXAIUR2 verify against pinned ixvm-c and ixvm-c-pin via Lean, Rust, and pure verifiers plus checkFixed; BatchVerifier now defaults to Mode.lean, ClaimPolicy.admitPure (proved in Ix.Cert.Cli.ClaimPolicySound, negative tests in Tests/Ix/ClaimPolicyNegative.lean) handles pure claim admission, and on-disk key-check and table-admission caches are disabled (IX_KEY_CHECK_CACHE is ignored with a warning). IO.Ref dispatch, pure verdict layer, decodeKey check, offline program-to-key links, IxVM-C fidelity, kernel port, and final key rotation remain."
     },
     {
       "id": "R02",
@@ -52,7 +52,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verifyWith",
       "blocked_on": ["track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Direct IXAIUR2 verify with an explicit --binding-proof B for a non-default role table (checked with the same system plus checkPinnedLiteralRoles); needs two-run compiled verdict composition, pure ClaimPolicy admission without early returns, and direct IxVM-C blockers."
+      "notes": "Direct IXAIUR2 verify with an explicit --binding-proof B for a non-default role table (checked with the same system plus checkPinnedBindingResult); ClaimPolicy.admitPure (ClaimPolicySound, Tests/Ix/ClaimPolicyNegative.lean) now provides pure claim admission. Two-run compiled verdict composition and direct IxVM-C blockers remain."
     },
     {
       "id": "R05",
@@ -65,7 +65,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verifyWrapperPure",
       "blocked_on": ["track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Pure-Lean compiled IxVM-C verify via loadCompiledIxvmVkWithPin (embedded pin, vk_blake3, validateV6) and BatchVerifier.checkProduction (no Rust STARK verifier); checkFixed is currently skipped at runtime and must be discharged by runtime check or pinned proof plus direct IxVM-C blockers."
+      "notes": "Pure-Lean compiled IxVM-C verify via loadCompiledIxvmVkWithPin (embedded pin, vk_blake3, validateV6) and BatchVerifier.checkProduction (no Rust STARK verifier); now runs Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck via BatchVerifier.checkFixedKeyOnly for key-only invariants, while full fixed-trace checkFixed must still be discharged by runtime check or pinned proof plus direct IxVM-C blockers."
     },
     {
       "id": "R06",
@@ -104,7 +104,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verifyWrapperPure",
       "blocked_on": ["track-b", "track-c", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Pure-Lean IxVM-A verify via loadPinnedVk and BatchVerifier.checkProduction; checkFixed is currently skipped, and it needs the IxVM-A acceptance bridge, key check discharge, key-to-program links, kernel-port update, and rotation."
+      "notes": "Pure-Lean IxVM-A verify via loadPinnedVk and BatchVerifier.checkProduction; now runs consumerKeyOnlyCheck via BatchVerifier.checkFixedKeyOnly, while full fixed-trace checkFixed discharge, the IxVM-A acceptance bridge, key-to-program links, kernel-port update, and rotation remain."
     },
     {
       "id": "R09",
@@ -286,7 +286,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verifyWith",
       "blocked_on": ["track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Admits a custom role table or literal class without a binding proof and currently disables checkPinnedLiteralRoles and sets bindingEffective to false; ClaimPolicy must be restricted via pure admitPure so pinned committed and trust-anchor roles remain enforced, plus a conditional verdict theorem."
+      "notes": "Admits a custom role table or literal class without a binding proof; ClaimPolicy.admitPure (ClaimPolicySound, Tests/Ix/ClaimPolicyNegative.lean) now enforces checkPinnedBindingResult regardless of --allow-custom-binding (relaxing only ctx.binding == default) so pinned committed and trust-anchor roles remain enforced. A conditional verdict theorem and direct IxVM-C blockers remain."
     },
     {
       "id": "R23",
@@ -299,7 +299,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.verifyWith",
       "blocked_on": ["track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Admits custom literal-support roles; currently skips even the trust-anchor (True and True.intro) check with only a warning when role-table bytes are unavailable (no --binding-env, no --ixe, and absent from store), which must fail closed alongside a conditional verdict theorem."
+      "notes": "Admits custom literal-support roles; ClaimPolicy.admitPure (ClaimPolicySound, Tests/Ix/ClaimPolicyNegative.lean) now fails closed when role-table bytes are unavailable so True and True.intro trust-anchor roles remain pinned. A conditional verdict theorem and direct IxVM-C blockers remain."
     },
     {
       "id": "R24",
@@ -351,7 +351,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verifyShrunkRawProofWith",
       "blocked_on": ["track-a", "track-b", "track-c", "track-d", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "1-hop shrunk IXSTARK6 v3 transparent proof; outerVerify_sound covers only the outer call (124b), the fast profile (qpow 24) shares the same verdict as compact, expected inner VK and claim derivation are unverified CLI glue, IX_KEY_CHECK_CACHE can skip key checks, and inner recursion soundness is currently unproved."
+      "notes": "1-hop shrunk IXSTARK6 v3 transparent proof; on-disk key-check caching is now disabled (IX_KEY_CHECK_CACHE is ignored with a warning). outerVerify_sound covers only the outer call (124b), the fast profile (qpow 24) shares the same verdict as compact, expected inner VK and claim derivation are unverified CLI glue, and inner recursion soundness remains open."
     },
     {
       "id": "R28",
@@ -364,7 +364,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verifyShrunkRawProofWith",
       "blocked_on": ["track-a", "track-b", "track-c", "track-d", "track-e", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "4-hop shrunk IXSTARK6 v3 lean-tiling2-v1 proof using bundled pins and digest-checked IX_TILING2_OUTER_DIR files; FRI schedules for hops 1 to 3 are free in-circuit, the shipped segmented hop-1 ladder has no composition instance, tiling2 JSON parsing is unverified glue, and inner recursion soundness is unproved."
+      "notes": "4-hop shrunk IXSTARK6 v3 lean-tiling2-v1 proof using bundled pins and digest-checked IX_TILING2_OUTER_DIR files; on-disk key-check caching is disabled (IX_KEY_CHECK_CACHE ignored), and multi-arity bridge building blocks (MultiAritySim, OuterHopWireBridge) are in place. FRI schedules for hops 1 to 3 remain free in-circuit, the shipped segmented hop-1 ladder lacks a full composition instance, tiling2 JSON parsing is unverified glue, and inner recursion soundness integration remains open."
     },
     {
       "id": "R29",
@@ -429,7 +429,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verify",
       "blocked_on": ["track-a", "track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Default compiled fixed-mode IXAGGR2 aggregate verify (also default path of AP17) with no --ixe; the root names no constant set (make --ixe mandatory unless explicit root-only), and aggregation depends on replacing ChildKnowledgeAfter, deriving acyclicity, and eliminating hidden partition ordering hypotheses."
+      "notes": "Default compiled fixed-mode IXAGGR2 aggregate verify (also default path of AP17) with no --ixe; FormalAggregate.verify now requires --ixe unless --root-only is explicitly passed (printing a warning that leaf closure is unchecked), and BatchVerifier defaults to Mode.lean with on-disk key-check and table-admission caches disabled (IX_KEY_CHECK_CACHE ignored). Proof building blocks RelativizedRom, PrefixSim, EntryGatedWeak, TreeOrder, ClaimMeaning, MultiAritySim, AcceptedSoundFixed, ShapesStructuralDiff, FixedBindingPrim, FixedShapesSpec, and OuterHopWireBridge are in place; ChildKnowledgeAfter removal, acyclicity and partition-ordering discharge, and end-to-end integration remain open."
     },
     {
       "id": "R34",
@@ -442,7 +442,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verify",
       "blocked_on": ["track-a", "track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Dynamic-mode ix_aggr IXAGGR2 verify; existing capstone carries ChildKnowledgeAfter, WellFounded Dep, and hidden partition-ordering and consistency hypotheses, plus requires full join-shape coverage and CLI verdict glue."
+      "notes": "Dynamic-mode ix_aggr IXAGGR2 verify; FormalAggregate.verify now requires --ixe unless --root-only is passed, and proof building blocks RelativizedRom, PrefixSim, EntryGatedWeak, TreeOrder, ClaimMeaning, and ShapesStructuralDiff are in place. Existing capstone still carries ChildKnowledgeAfter, WellFounded Dep, and hidden partition-ordering and consistency hypotheses; ChildKnowledgeAfter removal, full join-shape coverage, CLI verdict glue, and end-to-end integration remain open."
     },
     {
       "id": "R35",
@@ -455,7 +455,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verify",
       "blocked_on": ["track-a", "track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "IXAGGR2 verify checking the canonical tree over claimableConsts of E; native-eval axioms are currently classified by name rather than statement shape, and it shares all aggregation recursion, partition, and verdict-glue gaps."
+      "notes": "IXAGGR2 verify checking the canonical tree over claimableConsts of E; FormalAggregate.expectedClaimForVerify now uses the pure total Aggr.coverage partitioner (proved in Ix.Cert.Aggr.CoverageProof). Native-eval axioms remain classified by name rather than statement shape, and aggregation recursion, ChildKnowledgeAfter removal, and verdict-glue gaps remain open."
     },
     {
       "id": "R36",
@@ -468,7 +468,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verify",
       "blocked_on": ["track-a", "track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "IXAGGR2 verify against expectedFromManifest with optional --structural-above N; needs verified pure coverage and structural-root recomputation matching joinStructural, statement-shape native classification, and all aggregation recursion gaps."
+      "notes": "IXAGGR2 verify with manifest and optional --structural-above N; FormalAggregate.expectedClaimForVerify now uses the pure total Aggr.coverageWithInert partitioner (proved in Ix.Cert.Aggr.CoverageProof, wired with Aggr.coverage). Statement-shape native classification, CLI verdict glue, and all aggregation recursion and ChildKnowledgeAfter removal gaps remain open."
     },
     {
       "id": "R37",
@@ -481,7 +481,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verifyAggrRaw",
       "blocked_on": ["track-a", "track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Pure-Lean IXAGGR2 verify (fixed or dynamic) via BatchVerifier.checkProduction (no Rust STARK verifier); checkFixed is currently skipped and it shares all aggregation recursion, coverage, and key-link gaps."
+      "notes": "Pure-Lean IXAGGR2 verify (fixed or dynamic) via BatchVerifier.checkProduction (no Rust STARK verifier); now runs consumerKeyOnlyCheck via BatchVerifier.checkFixedKeyOnly and requires --ixe unless --root-only is passed. Full fixed-trace checkFixed discharge and all aggregation recursion, coverage-glue, and key-link gaps remain open."
     },
     {
       "id": "R38",
@@ -507,7 +507,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.verify",
       "blocked_on": ["track-a", "track-b", "track-c", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "IxVM-A aggregate IXAGGR2 verify (fixed via aggregation-a or dynamic, optionally --aggr-vk); needs the IxVM-A acceptance bridge, kernel-port inductive route update, recursion soundness replacing ChildKnowledgeAfter, and defined semantics for mixed IxVM-A/IxVM-C aggregates."
+      "notes": "IxVM-A aggregate IXAGGR2 verify (fixed via aggregation-a or dynamic, optionally --aggr-vk); FormalAggregate.verify now requires --ixe unless --root-only is passed and runs consumerKeyOnlyCheck when using --aggr-vk. Needs the IxVM-A acceptance bridge, kernel-port inductive route update, recursion soundness replacing ChildKnowledgeAfter, and defined semantics for mixed IxVM-A/IxVM-C aggregates."
     },
     {
       "id": "R40",
@@ -624,7 +624,7 @@
       "verdict_fn": "Ix.Cli.MarginCmd.runMarginVerify",
       "blocked_on": ["track-b"],
       "assumptions": ["blake3_collision_resistance", "lean_runtime_and_ffi"],
-      "notes": "Checks Merkle inclusion against an unauthenticated root H (with unauthenticated --const name) and exits 0 printing ok: verified; relabel as unauthenticated inclusion check and return a distinct non-zero exit code unless --proof is given."
+      "notes": "Checks Merkle inclusion against an unauthenticated root H (with unauthenticated --const name); MarginCmd now reports unauthenticated status and returns exitUnauthenticated := 6 unless --proof is verified. Final relabeling review remains pending."
     },
     {
       "id": "R49",
@@ -637,7 +637,7 @@
       "verdict_fn": "Ix.Cli.MarginCmd.runMarginVerify",
       "blocked_on": ["track-b"],
       "assumptions": ["blake3_collision_resistance", "lean_runtime_and_ffi"],
-      "notes": "Checks Merkle inclusion against a root read from an unverified JSON table T (no --root, no --proof) and exits 0; relabel as unauthenticated inclusion check and exit non-zero without a verified backing proof."
+      "notes": "Checks Merkle inclusion against a root read from an unverified JSON table T (no --root, no --proof); MarginCmd now reports unauthenticated status and returns exitUnauthenticated := 6 without a verified backing proof. Final relabeling review remains pending."
     },
     {
       "id": "R50",
@@ -650,7 +650,7 @@
       "verdict_fn": "Ix.Cli.MarginCmd.runMarginVerify",
       "blocked_on": ["track-a", "track-b", "track-c", "track-f", "w9", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Calls verifyCheckEnvBackingProof in Lean mode by re-parsing verifyCmd with only [P] or [--aggregate, P], dropping user verify flags and --ixe coverage and hard-coding the compiled route; must preserve verify flags, prove MarginProof.verify, and compose with the underlying verified proof theorem."
+      "notes": "Calls verifyCheckEnvBackingProof; MarginCmd now forwards caller verification flags (including backend and --ixe/--ixes coverage) via forwardVerifyArgs and defaults to BatchVerifier.Mode.lean. Proving MarginProof.verify and composing with the underlying verified proof theorem remain open."
     },
     {
       "id": "R51",
@@ -663,7 +663,7 @@
       "verdict_fn": "Ix.Cli.MarginCmd.runMarginExport",
       "blocked_on": ["track-b"],
       "assumptions": [],
-      "notes": "Reads the CheckEnv root from P via readCheckEnvRootFromProof with no verification and stamps proof into the exported JSON table T; stop stamping an unverified proof as verified and relabel as unverified export."
+      "notes": "MarginCmd.runMarginExport now verifies --proof via verifyCheckEnvBackingProof (forwarding caller verification flags via forwardVerifyArgs) and fails closed before recording proof in the exported JSON table T. Final relabeling review remains pending."
     },
     {
       "id": "R52",
@@ -689,7 +689,7 @@
       "verdict_fn": "Ix.Cli.FormalAiur.one",
       "blocked_on": ["track-b"],
       "assumptions": ["rust_verifier_unproved"],
-      "notes": "Reuses a cached proof from the shard-proof index after running verifyWrapper in default .internal mode (Rust only, no ClaimPolicy, no checkFixed) and prints verified proof; switch default verification mode to Lean or relabel as uncertified Rust cache reuse."
+      "notes": "Reuses a cached proof from the shard-proof index via verifyWrapper; BatchVerifier now defaults to Mode.lean across commands (so checkFixed runs unless an internal caller opts out, and on-disk key-check/table-admission caches are disabled), though ClaimPolicy admission does not run on cache reuse and final relabeling as cache reuse remains pending."
     },
     {
       "id": "R54",
@@ -702,7 +702,7 @@
       "verdict_fn": "Ix.Cli.FormalAggregate.run",
       "blocked_on": ["track-b"],
       "assumptions": ["rust_verifier_unproved"],
-      "notes": "Producer self-check calling FormalAggregate.accept and verifyWrapper in .internal mode (Rust only, no ClaimPolicy, no checkFixed) while printing verified coverage and writing verified: true; either invoke the Lean verifier or relabel as Rust-only self-check."
+      "notes": "Producer self-check calling FormalAggregate.accept and verifyWrapper; BatchVerifier now defaults to Mode.lean across commands (no longer defaulting to .internal), though ClaimPolicy admission still does not run on the producer self-check and final relabeling as producer self-check remains pending."
     },
     {
       "id": "R55",
@@ -715,7 +715,7 @@
       "verdict_fn": "Ix.Cli.CatalogAggregate.acceptCatalog",
       "blocked_on": ["track-b"],
       "assumptions": ["rust_verifier_unproved"],
-      "notes": "Catalog aggregation producer self-check printing ok: aggregate proof verifies the catalog's root after Rust-only verification in .internal mode; either run the Lean verifier or relabel as Rust-only self-check."
+      "notes": "Catalog aggregation producer self-check; BatchVerifier now defaults to Mode.lean across commands (no longer defaulting to .internal), though ClaimPolicy admission still does not run and final relabeling as producer self-check remains pending."
     },
     {
       "id": "R56",
@@ -728,7 +728,7 @@
       "verdict_fn": "compileWith",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_runtime_and_ffi"],
-      "notes": "Compiles Lean source via compileAndFinalize, validateFinalized, strip, and serEnv, then appends section-7 circuit metadata after validation; Ix.Cert.CompileCorrect.checked covers compileReport rather than the finalized and stripped written bytes and does not yet run quotient, artifact, and role-evidence post-checks."
+      "notes": "Compiles Lean source via compileAndFinalize, validateFinalized, strip, and serEnvWithCircuitMeta, validating section-7 circuit metadata via Ix.CompileM.validateCircuitMeta; Ix.Cert.CompileWritten now proves validateCircuitMeta_ok, serialization framing, finalizedExtends soundness, and compileCorrect_transfer_* from compileReport to the finalized artifact. End-to-end compileWith CLI glue, quotient/artifact/role-evidence post-checks, and post-kernel-port re-proof remain."
     },
     {
       "id": "R57",
@@ -793,7 +793,7 @@
       "verdict_fn": "Ix.Cli.CheckLeanCmd.runOptions",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Whole-artifact host admission (IXHC v1) exiting 0 only when logical and unconditional (user-axiom conditional branch exits 5); Ix.HostAdmission.Checked.no_empty_type and Checked.logicalModel cover the Checked witness, while the runExit-equals-zero wrapper theorem and deEnv glue remain, plus re-proof after the kernel port."
+      "notes": "Whole-artifact host admission (IXHC v1) exiting 0 only when logical and unconditional (user-axiom conditional branch exits 5; partial/unbound runs exit exitPartial = 4); Ix.Cli.CheckLeanCmd.runExit_zero is now proved alongside Ix.HostAdmission.Checked.no_empty_type and Checked.logicalModel, while runOptions / deEnv glue and re-proof after the kernel port remain."
     },
     {
       "id": "R62",
@@ -806,7 +806,7 @@
       "verdict_fn": "Ix.Cli.CheckLeanCmd.runOptions",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Whole-artifact host admission emitting IXHC v2 (binding executable digest, pins, limits, and main partition); same runExit-equals-zero wrapper theorem, deEnv glue, and post-kernel-port re-proof as R61."
+      "notes": "Whole-artifact host admission emitting IXHC v2 (binding executable digest, pins, limits, and main partition); CheckLeanCmd.runExit_zero (exitPartial = 4) is now proved, while the same runOptions / deEnv glue and post-kernel-port re-proof as R61 remain."
     },
     {
       "id": "R63",
@@ -819,7 +819,7 @@
       "verdict_fn": "Ix.Cli.CheckLeanCmd.runOptions",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Whole-artifact host admission under RolePins.trustAnchors without pinning literal-support roles; needs the thin CLI wrapper theorem binding the active pins parameter and post-kernel-port re-proof."
+      "notes": "Whole-artifact host admission under RolePins.trustAnchors without pinning literal-support roles; CheckLeanCmd.runExit_zero (exitPartial = 4) is now proved, while runOptions / deEnv wrapper glue binding the active pins parameter and post-kernel-port re-proof remain."
     },
     {
       "id": "R64",
@@ -832,7 +832,7 @@
       "verdict_fn": "Ix.Cli.CheckLeanCmd.runOptions",
       "blocked_on": ["track-b"],
       "assumptions": ["lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Partial per-record check skipping whole-artifact admission that currently exits 0 printing uncertified per-record verdict; must exit 4 (partial) and move out of certified release verification."
+      "notes": "Partial per-record check skipping whole-artifact admission; now exits CheckLeanCmd.exitPartial = 4 (covered by CheckLeanCmd.runExit_zero). Moving out of certified release verification remains pending."
     },
     {
       "id": "R65",
@@ -845,7 +845,7 @@
       "verdict_fn": "Ix.Cli.VerifyHostCmd.replay",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Replays an IXHC v1 statement via Ix.HostAdmission.verifyAddressed (omitting initial limits, executable, and pins; published names are not compared); needs the thin CLI wrapper lemma over replay and deEnv plus post-kernel-port re-proof."
+      "notes": "Replays an IXHC v1 statement via Ix.HostAdmission.verifyAddressed (omitting initial limits, executable, and pins; published names are not compared); Ix.Cli.VerifyHostCmd.replayPure_zero is now proved (factored via gatePureCore/replayPureCore for 963ms kernel replay), while replay IO wrapper and deEnv glue plus post-kernel-port re-proof remain."
     },
     {
       "id": "R66",
@@ -858,7 +858,7 @@
       "verdict_fn": "Ix.Cli.VerifyHostCmd.replay",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Replays an IXHC v2 statement via Ix.HostAdmission.V2.verifyAddressed (binding build identity, pins, and limits); needs the thin CLI wrapper lemma over replay and deEnv plus post-kernel-port re-proof."
+      "notes": "Replays an IXHC v2 statement via Ix.HostAdmission.V2.verifyAddressed (binding build identity, pins, and limits); Ix.Cli.VerifyHostCmd.replayPure_zero is now proved (factored via gatePureCore/replayPureCore for 963ms kernel replay), while replay IO wrapper and deEnv glue plus post-kernel-port re-proof remain."
     },
     {
       "id": "R67",
@@ -871,7 +871,7 @@
       "verdict_fn": "Ix.Cli.VerifyHostCmd.replay",
       "blocked_on": ["track-b", "w9"],
       "assumptions": ["lean_kernel_and_axioms", "set_theory_model", "blake3_collision_resistance", "lean_to_ixon_correspondence", "lean_runtime_and_ffi", "rust_blake3_implemented_by"],
-      "notes": "Replays a host admission statement under RolePins.trustAnchors without pinning literal-support roles; needs the thin CLI wrapper lemma binding the active pins parameter and post-kernel-port re-proof."
+      "notes": "Replays a host admission statement under RolePins.trustAnchors without pinning literal-support roles; Ix.Cli.VerifyHostCmd.replayPure_zero is now proved (factored via gatePureCore/replayPureCore for 963ms kernel replay), while replay IO wrapper and deEnv glue binding the active pins parameter plus post-kernel-port re-proof remain."
     },
     {
       "id": "R68",
@@ -1027,7 +1027,7 @@
       "verdict_fn": "Ep1Accept.run",
       "blocked_on": ["track-a", "track-c", "track-d", "track-f", "w9", "sb/ixcc-unify", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "x86_machine_model"],
-      "notes": "Standalone EP1 ELF for compact and balanced profiles (also verifyEp1BalancedPinned_sound_bits_124_ep1 and IxCC.Correct.Ep1Bridge.verify_sound); inner aggregation VK and claim digest are currently bound only by MakeEp1Frame rather than inside the ELF, Accept.lean and outerKeyCheck need formal linkage, and the ELF rebuild waits on the unified certificate mode and final rotation."
+      "notes": "Standalone EP1 ELF for compact and balanced profiles (also verifyEp1BalancedPinned_sound_bits_124_ep1 and IxCC.Correct.Ep1Bridge.verify_sound); standalone claim-binding entries OuterClaimPinned, OuterClaimPinnedSound, Ep1Claim* (Ep1Claim, Ep1ClaimWire, Ep1ClaimKeys), and executables ep1-claim-pins and ep1-claim-tests are now in place alongside Scripts/Ep1/Accept.lean. Formal linkage of Accept.lean and outerKeyCheck, inner recursion soundness, and rebuilding the shipped ELFs with the unified certificate mode and final rotation remain open."
     },
     {
       "id": "R80",
@@ -1040,7 +1040,7 @@
       "verdict_fn": "Ep1Accept.run",
       "blocked_on": ["track-a", "track-c", "track-d", "track-e", "track-f", "w9", "sb/ixcc-unify", "rotation"],
       "assumptions": ["lean_kernel_and_axioms", "omega_universes", "blake3_collision_resistance", "fiat_shamir_rom", "stark_soundness_rom", "recursion_extraction", "offline_artifact_links", "lean_to_ixon_correspondence", "x86_machine_model"],
-      "notes": "Standalone EP1 ELF for 4-hop tiling2 compact and balanced profiles (also verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1 and IxCC.Correct.Ep1Bridge.verify_sound); shares all R79 blockers plus the free FRI schedule for hops 1 to 3 and segmented hop-1 ladder composition gap."
+      "notes": "Standalone EP1 ELF for 4-hop tiling2 compact and balanced profiles (also verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1 and IxCC.Correct.Ep1Bridge.verify_sound); standalone claim-binding entries OuterClaimTiling2Pinned, OuterClaimTiling2PinnedSound, Ep1Claim*, ep1-claim-pins, and ep1-claim-tests plus MultiAritySim and OuterHopWireBridge building blocks are now in place. Shares all R79 rebuild, linkage, rotation, and recursion blockers plus the free FRI schedule for hops 1 to 3 and end-to-end segmented hop-1 ladder composition gap."
     },
     {
       "id": "R81",

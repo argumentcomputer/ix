@@ -263,7 +263,8 @@ public def runCli : IO UInt32 := do
   IO.FS.createDirAll dir
   let baseEnv : Array (String × Option String) := #[("HOME", some dir.toString)]
   let runIx (args : Array String) : IO IO.Process.Output :=
-    let env := if args[0]? == some "margin" then baseEnv ++ verifyEnvScrub else baseEnv
+    let env := if args[0]? == some "margin" ||
+        (args[0]? == some "dev" && args[1]? == some "margin") then baseEnv ++ verifyEnvScrub else baseEnv
     IO.Process.output { cmd := ix.toString, args, env }
   try
     -- 1. Export a 256-constant table via `--leaves`
@@ -351,19 +352,44 @@ public def runCli : IO UInt32 := do
         !badExpRaw.stderr.contains "verify refused environment variable")
       s!"margin export accepted malformed wrapper or wrote --out (exit {badExpRaw.exitCode}): {badExpRaw.stdout}\n{badExpRaw.stderr}"
 
-    -- Backing-proof verification flags require `--proof` on both `margin verify` and `margin export`.
-    for flag in #["rust-verifier", "dev-keys", "qrom64"] do
-      let noProofVer ← runIx #["margin", "verify", "--root", toString tbl.root,
+    -- Release `margin verify` and `margin export` reject dev-only flags at parse time (exit 2).
+    for flag in #["rust-verifier", "dev-keys", "allow-uncertified-ixvm"] do
+      let relVer ← runIx #["margin", "verify", "--root", toString tbl.root,
         "--leaf", toString target, s!"--{flag}", proofPath.toString]
+      ensure (relVer.exitCode == 2)
+        s!"margin verify should reject --{flag} with exit 2 (got {relVer.exitCode}): {relVer.stdout}\n{relVer.stderr}"
+      if ← badExportOut.pathExists then IO.FS.removeFile badExportOut
+      let relExp ← runIx #["margin", "export", "--no-store", "--leaves", leaves256Csv,
+        s!"--{flag}", "--out", badExportOut.toString]
+      ensure (relExp.exitCode == 2 && !(← badExportOut.pathExists))
+        s!"margin export should reject --{flag} with exit 2 (got {relExp.exitCode}): {relExp.stdout}\n{relExp.stderr}"
+
+    -- Backing-proof verification flags require `--proof` on release `margin` (`--qrom64`)
+    -- and on `ix dev margin` (`--rust-verifier`, `--dev-keys`, `--qrom64`).
+    for (prefixArgs, flag) in #[
+        (#["margin"], "qrom64"),
+        (#["dev", "margin"], "rust-verifier"),
+        (#["dev", "margin"], "dev-keys"),
+        (#["dev", "margin"], "qrom64")] do
+      let noProofVer ← runIx (prefixArgs ++ #["verify", "--root", toString tbl.root,
+        "--leaf", toString target, s!"--{flag}", proofPath.toString])
       ensure (noProofVer.exitCode == 1 && noProofVer.stderr.contains s!"--{flag} requires --proof")
         s!"margin verify accepted --{flag} without --proof (exit {noProofVer.exitCode}): {noProofVer.stdout}\n{noProofVer.stderr}"
       if ← badExportOut.pathExists then IO.FS.removeFile badExportOut
-      let noProofExp ← runIx #["margin", "export", "--no-store", "--leaves", leaves256Csv,
-        s!"--{flag}", "--out", badExportOut.toString]
+      let noProofExp ← runIx (prefixArgs ++ #["export", "--no-store", "--leaves", leaves256Csv,
+        s!"--{flag}", "--out", badExportOut.toString])
       ensure (noProofExp.exitCode == 1 &&
           noProofExp.stderr.contains s!"--{flag} requires --proof" &&
           !(← badExportOut.pathExists))
         s!"margin export accepted --{flag} without --proof or wrote --out (exit {noProofExp.exitCode}): {noProofExp.stdout}\n{noProofExp.stderr}"
+
+    -- `ix dev margin verify --proof` forwards dev flags to `devVerifyCmd` (no internal parse error).
+    let devForward ← runIx #["dev", "margin", "verify", "--proof", backing.toString,
+      "--rust-verifier", "--qrom64", "--leaf", toString target, proofPath.toString]
+    ensure (devForward.exitCode == 1 &&
+        !devForward.stderr.contains "internal verify parse error" &&
+        devForward.stderr.contains "cannot be combined")
+      s!"dev margin verify failed to forward dev flags cleanly (exit {devForward.exitCode}): {devForward.stdout}\n{devForward.stderr}"
 
     -- 4. Negative tamper controls through the CLI (must exit 1, not 6)
     let badIdxPath := dir / "bad-idx.bin"

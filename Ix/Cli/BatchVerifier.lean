@@ -97,13 +97,13 @@ def install (v : Verifier) : IO Unit := verifierRef.set (some v)
 `preprocessedHeight ≤ 2^23`). -/
 def installQrom64 (v : Verifier) : IO Unit := qrom64VerifierRef.set (some v)
 
-/-- What `ix verify` prints after an acceptance that only a Rust verifier decided. -/
+/-- What `ix dev verify --rust-verifier` prints after an acceptance that only a Rust verifier decided. -/
 def rustOnlyNotice : String :=
   "  warning (diagnostic only): --rust-verifier bypassed the Lean batch verifier, pure-Lean \
   verifier, consumerKeyCheck, outerAcceptsStrict, Lean outer claim/key checks, and zk \
   admitted_budget checks; no Lean soundness theorem covers this acceptance"
 
-/-- The flag that selects `Mode.rust` in `ix verify`. -/
+/-- The flag that selects `Mode.rust` in `ix dev verify`. -/
 def rustFlag : String := "rust-verifier"
 
 /-- The opt-in flag that enforces `64.0`-bit QROM active trace log-degree and preprocessed-height
@@ -111,7 +111,7 @@ caps in `ix verify` (`≤ 2^23` for direct non-recursive `IXAIUR2` batches; fail
 recursive `IXAGGR2` / `IXSTARK6` proofs until in-circuit log-degree caps land). -/
 def qrom64Flag : String := "qrom64"
 
-/-- The mode `ix verify` runs in: `Mode.lean`, or `Mode.rust` under `--rust-verifier`, plus
+/-- The mode verification runs in: `Mode.lean`, or `Mode.rust` under `ix dev verify --rust-verifier`, plus
 whether `--qrom64` active log-degree caps are enforced and whether a recursive CLI mode was
 selected. -/
 def select (p : Cli.Parsed) : IO Unit := do
@@ -193,7 +193,7 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
       rejectRecursiveBatchQrom64 label claims
     let some verify ← verifierRef.get
       | throw (IO.userError s!"{label}: this program has no Lean batch verifier; \
-          pass --{rustFlag} to verify with the Rust verifier alone")
+          run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
     let ok ← IO.lazyPure fun _ => verify key claims proof
     let rustError ← try rust; pure none catch e => pure (some (toString e))
     match ok, rustError with
@@ -392,7 +392,7 @@ def checkFixed (label : String) (claimLength : Nat) (key : ByteArray) (source : 
   unless (← modeRef.get) == .lean do return
   let some check ← fixedCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean key check; \
-        pass --{rustFlag} to verify with the Rust verifier alone")
+        run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
   let src ← source
   if (← fixedCheckedRef.get).any (fun (n, k, s) => n == claimLength && k == key && s == src) then
     return
@@ -504,7 +504,7 @@ def outerZkNotice : String :=
   accepted inner witness tree, dependency acyclicity and ChildKnowledgeAfter (composition across \
   hops not yet proved; no aggregate bit level). No inner tree was extracted."
 
-/-- What `ix verify --dev-keys` prints after the Lean verifier checked an outer proof under an
+/-- What `ix dev verify --dev-keys` prints after the Lean verifier checked an outer proof under an
 unpinned development key, withholding the production 124/123.7-bit theorem notice. -/
 def outerDevKeysNotice : String :=
   "  WARNING: --dev-keys outer proof checked structurally in Lean \
@@ -574,7 +574,7 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   | some tilingMeta =>
     let some claimCheck ← outerClaimTiling2CheckerRef.get
       | throw (IO.userError s!"{label}: this program has no Lean lean-tiling2-v1 outer claim \
-          check; pass --{rustFlag} to verify with the Rust verifier alone")
+          check; run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
     unless claimCheck tilingMeta claims innerVk stmt do
       throw (IO.userError s!"{label}: the lean-tiling2-v1 outer claim does not match the pinned \
         claim shape and chained inner digests ix verify computed")
@@ -583,7 +583,7 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
     | some expectedEntry =>
       let some wideCheck ← outerClaimWideCheckerRef.get
         | throw (IO.userError s!"{label}: this program has no Lean entry-pinned wide outer claim \
-            check; pass --{rustFlag} to verify with the Rust verifier alone")
+            check; run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
       unless wideCheck expectedEntry claims innerVk stmt do
         throw (IO.userError s!"{label}: the wide outer claim does not match expected entry index \
           {expectedEntry} and the inner key and statement digests ix verify computed")
@@ -592,7 +592,7 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
         or expected wide entry index (legacy unpinned outerClaimOkCompat fallback removed, IX-81)")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
-        pass --{rustFlag} to verify with the Rust verifier alone")
+        run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
   let ok ← IO.lazyPure fun _ => check zk profile key claims proof
   unless ok do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean outer verifier rejects the \
@@ -604,12 +604,12 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
       | none =>
         let some keyCheck ← outerKeyCheckerRef.get
           | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
-              pass --{rustFlag} to verify with the Rust verifier alone")
+              run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
         pure (false, IO.lazyPure fun _ => keyCheck zk profile key fixed)
     else do
       let some keyCheck ← outerKeyCheckerRef.get
         | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
-            pass --{rustFlag} to verify with the Rust verifier alone")
+            run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
       pure (false, IO.lazyPure fun _ => keyCheck zk profile key fixed)
   let ok ← cachedKeyCheck ("" : System.FilePath)
     (outerRecord zk profile key fixed (pinnedVk := usedPinnedVk)) keyCheckFn
@@ -654,7 +654,7 @@ def checkOuterEp1Claim (label : String) (tiling2 : Bool) (profile : String)
   let ref := if tiling2 then outerClaimTiling2VerifierRef else outerClaim1HopVerifierRef
   let some verify ← ref.get
     | throw (IO.userError s!"{label}: this program has no Lean claim-binding {kind} \
-        Endpoint 1 outer verifier; pass --{rustFlag} to verify with the Rust verifier alone")
+        Endpoint 1 outer verifier; run `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
   unless ← IO.lazyPure fun _ => verify profile vkBytes rawClaimBytes proofBytes do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean claim-binding {kind} \
       Endpoint 1 verifier (profile {profile}) rejects the outer key, raw claim, and proof")

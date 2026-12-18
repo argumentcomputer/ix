@@ -170,6 +170,11 @@ def runProveElab (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"error: {e.toString}"
     return exitError
 
+private def proveElabDevOnlyFlags : Array Cli.Flag := #[
+  boolFlag "allow-uncertified-ixvm" "Opt in to an uncertified frontend artifact (not covered by frontend soundness theorems).",
+  boolFlag "dev-keys" "Allow unpinned development frontend artifact/keys (not production-secure)."
+]
+
 end Ix.Cli.ProveElabCmd
 
 open Ix.Cli.ProveElabCmd Ix.Cli.Options in
@@ -197,9 +202,12 @@ def proveElabCmd : Cli.Cmd :=
       source : String; "Path to `.ix` source file (required unless proving `--stx` with `--claim`)."
   ] (#[
     outFlag "Output proof file path (default: `elab-<claim-hash>.proof`). Also persisted to the store.",
-    jsonFlag,
-    boolFlag "allow-uncertified-ixvm" "Opt in to an uncertified frontend artifact (not covered by frontend soundness theorems).",
-    boolFlag "dev-keys" "Allow unpinned development frontend artifact/keys (not production-secure)."
+    jsonFlag
   ] ++ frontendArtifactFlags)
+
+open Ix.Cli.ProveElabCmd Ix.Cli.Options in
+def devProveElabCmd : Cli.Cmd :=
+  renameCmd (withFlags proveElabCmd proveElabDevOnlyFlags) "elab"
+    (some "Developer variant of `ix prove elab` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
 
 end

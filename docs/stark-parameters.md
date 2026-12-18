@@ -353,8 +353,8 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `ix verify` requires `Pinned.ixVerifyAccepts`, the Rust verifier and
    `PinnedVerifier.verifyBytesPinnedProduction` to accept.
    `Pinned.ixVerifyAccepts` runs `Ix.Cert.MultiStark.verifyBatchBytes` with
-   the key hypotheses of the soundness statements. The `--rust-verifier`
-   flag selects the Rust verifier alone. The generated-key
+   the key hypotheses of the soundness statements. The `ix dev verify --rust-verifier`
+   flag (not exposed on release `ix verify`) selects the Rust verifier alone. The generated-key
    statements take the fixed traces as a hypothesis: `Ix.Cert.MultiStark.FixedTables`
    computes them from the compiled program and `fixedCheck` checks that the
    key commits to them.

@@ -61,6 +61,10 @@ def checkVmCmd : Cli.Cmd :=
       ...names : String; "Fully-qualified Lean.Name(s) to check (omit to iterate all named constants)."
   ] (ixvmBackendFlags ++ benchOutFlags)
 
+def devCheckVmCmd : Cli.Cmd :=
+  renameCmd (withFlags checkVmCmd ixvmDevOnlyFlags) "vm"
+    (some "Developer variant of `ix check vm` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
+
 end Ix.Cli.CheckCmd
 
 open Ix.Cli.CheckCmd Ix.Cli.Options in
@@ -69,5 +73,12 @@ def checkCmd : Cli.Cmd :=
     "check"
     "Check `.ixe` artifacts with the certified IxCK kernel (`kernel`) or execute/plan the IxVM circuit (`vm`)."
     #[checkKernelCmd, checkVmCmd]
+
+open Ix.Cli.CheckCmd Ix.Cli.Options in
+def devCheckCmd : Cli.Cmd :=
+  mkGroupCmd
+    "check"
+    "Developer variant of `ix check` enabling `--dev-keys` and `--allow-uncertified-ixvm` on `vm` (not production-secure)."
+    #[devCheckVmCmd]
 
 end

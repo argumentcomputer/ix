@@ -252,6 +252,7 @@ jobs:
               - 'Ix/Cli/KernelLimits.lean'
               - 'Ix/Cli/NameResolve.lean'
               - 'Ix/Cli/Options.lean'
+              - 'Ix/Cli/PartitionVerdict.lean'
               - 'Ix/Cli/PureStarkVerifier.lean'
               - 'Ix/Cli/ShardProofIndex.lean'
               - 'Ix/Cli/StarkShrinker.lean'
@@ -358,6 +359,9 @@ jobs:
             ixcc-aiur:
               - 'Scripts/CheckClaimTheorems.lean'
               - 'Scripts/CheckIxvmChildKeys.lean'
+              - 'Scripts/CheckLedger.lean'
+              - 'Scripts/CheckNonVacuityWitnesses.lean'
+              - 'tools/accept-ledger.json'
               - 'docs/claims.md'
               - 'docs/claim-binders.md'
               - 'Ix/Cli/CatalogAggregate.lean'
@@ -451,6 +455,7 @@ jobs:
               - 'Ix/Cli/KernelLimits.lean'
               - 'Ix/Cli/NameResolve.lean'
               - 'Ix/Cli/Options.lean'
+              - 'Ix/Cli/PartitionVerdict.lean'
               - 'Ix/Cli/PureStarkVerifier.lean'
               - 'Ix/Cli/ShardProofIndex.lean'
               - 'Ix/Cli/StarkShrinker.lean'
@@ -1703,12 +1708,18 @@ jobs:
           lean --run Scripts/CheckFormal.lean
       - name: Evaluate per-artifact root checks & shrinker/cert key pins (IX-3)
         run: |
-          lake build --wfail root-checks key-parity ep1-pinned-keys
+          lake build --wfail root-checks key-parity ep1-pinned-keys ep1-claim-pins ep1-tiling2-pinned-keys ep1-claim-tests hop1-seg-link
           .lake/build/bin/root-checks ixvm
           .lake/build/bin/root-checks aggregation
           .lake/build/bin/root-checks verifier
           .lake/build/bin/root-checks shrinker-pins tools/formal-aiur.keys
           .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys
+          .lake/build/bin/ep1-claim-pins --self-test
+          .lake/build/bin/ep1-claim-pins
+          .lake/build/bin/ep1-tiling2-pinned-keys
+          .lake/build/bin/hop1-seg-link
+          .lake/build/bin/ep1-claim-tests
+          lean --run Scripts/Ep1/Accept.lean --self-test
           .lake/build/bin/key-parity pins tools/formal-aiur.keys
           .lake/build/bin/key-parity cert-pins tools/formal-aiur.keys
 

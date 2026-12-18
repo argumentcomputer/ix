@@ -70,15 +70,33 @@ public def run : IO UInt32 := do
     ["not supported in production", "~113b classical (limited by Cheon on Filecoin setup)"]
     ["~126"]
 
-  -- 4. `ix dev --help` & `ix dev net --help`
+  -- 4. `ix dev --help`, `ix dev net --help`, and dev-flag command variants
   checkHelp ix #["dev", "--help"]
-    ["bench", "codegen", "validate-lean", "diff", "decompile", "compile-export", "net"]
+    ["bench", "codegen", "validate-lean", "diff", "decompile", "compile-export", "net",
+     "check", "prove", "aggregate", "compress", "verify", "shard", "margin"]
     ["compile-lean"]
   checkHelp ix #["dev", "net", "--help"] ["serve", "put", "get"]
+  checkHelp ix #["dev", "check", "--help"] ["vm"]
+  checkHelp ix #["dev", "prove", "--help"] ["claim", "env", "binding", "elab"]
+  checkHelp ix #["dev", "shard", "--help"] ["refine"]
+  checkHelp ix #["dev", "margin", "--help"] ["export", "verify"]
+  checkHelp ix #["dev", "verify", "--help"]
+    ["--dev-keys", "--allow-uncertified-ixvm", "--rust-verifier", "--record"]
+  for sub in #[#["dev", "check", "vm"], #["dev", "prove", "claim"], #["dev", "prove", "env"],
+      #["dev", "prove", "binding"], #["dev", "prove", "elab"], #["dev", "aggregate"],
+      #["dev", "compress"], #["dev", "shard", "refine"], #["dev", "codegen"]] do
+    checkHelp ix (sub.push "--help") ["--dev-keys", "--allow-uncertified-ixvm"]
+  for sub in #[#["dev", "margin", "export"], #["dev", "margin", "verify"]] do
+    checkHelp ix (sub.push "--help")
+      ["--dev-keys", "--allow-uncertified-ixvm", "--rust-verifier"]
+      ["--record"]
 
   -- 5. `ix margin --help`
+  let devOnlyFlags := ["--dev-keys", "--allow-uncertified-ixvm", "--rust-verifier", "--record"]
   checkHelp ix #["margin", "--help"]
     ["export", "prove", "verify", "257 B", "262-byte"]
+  checkHelp ix #["margin", "export", "--help"] ["--proof"] devOnlyFlags
+  checkHelp ix #["margin", "verify", "--help"] ["--proof"] devOnlyFlags
 
   -- 6. `ix claim --help` & `ix claim reveal --help`
   checkHelp ix #["claim", "--help"]
@@ -88,26 +106,29 @@ public def run : IO UInt32 := do
 
   -- 7. `ix compress --help` (100% Endpoint 1 STARK; legacy pairing confined to `ix legacy compress`)
   checkHelp ix #["compress", "--help"]
-    ["--mode", "--profile", "--hops", "--hops 1", "--backend"]
-    ["--aiur-stages", "--l3-verifier", "--bn254", "--bls12-381", "~361-405 KiB"]
+    ["--mode", "stark-zk", "--profile", "--hops", "--hops 1", "--backend"]
+    (["--aiur-stages", "--l3-verifier", "--bn254", "--bls12-381", "~361-405 KiB"] ++ devOnlyFlags)
   checkHelp ix #["legacy", "compress", "--help"]
     ["--aiur-stages", "--bls12-381", "--bn254", "legacy"]
+    devOnlyFlags
 
   -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
     ["--backend", "--aggr-mode", "--allow-custom-binding", "--binding-proof",
      "--allow-elab-claim", "--elab-proof", "--frontend-vk", "IX_TABLE_ADMISSION_CACHE",
      "unconditionally disabled", "--root-only"]
-    ["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
-     "table the kernel's executable admission admits", "to enable disk caching"]
+    (["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
+      "table the kernel's executable admission admits", "to enable disk caching"] ++ devOnlyFlags)
   checkHelp ix #["legacy", "verify", "--help"]
     ["--l3-verifier", "--l3-verifier-digest", "--aiur-gl", "--aiur-chain", "--dev-srs"]
-  checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"]
-  checkHelp ix #["prove", "env", "--help"] ["--backend", "--ixvm-compiled", "--compress", "--mode", "--profile", "--hops"]
-  checkHelp ix #["prove", "binding", "--help"] ["--backend", "--ixvm-compiled"]
-  checkHelp ix #["prove", "elab", "--help"] ["ElabClaim", "--kind", "--frontend-artifact", "--frontend-circuit"]
-  checkHelp ix #["check", "vm", "--help"] ["--backend", "--ixvm-compiled"]
-  checkHelp ix #["aggregate", "--help"] ["--backend", "--ixvm-compiled", "--aggr-mode"]
+    devOnlyFlags
+  checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"] devOnlyFlags
+  checkHelp ix #["prove", "env", "--help"] ["--backend", "--ixvm-compiled", "--compress", "--mode", "--profile", "--hops"] devOnlyFlags
+  checkHelp ix #["prove", "binding", "--help"] ["--backend", "--ixvm-compiled"] devOnlyFlags
+  checkHelp ix #["prove", "elab", "--help"] ["ElabClaim", "--kind", "--frontend-artifact", "--frontend-circuit"] devOnlyFlags
+  checkHelp ix #["check", "vm", "--help"] ["--backend", "--ixvm-compiled"] devOnlyFlags
+  checkHelp ix #["aggregate", "--help"] ["--backend", "--ixvm-compiled", "--aggr-mode"] devOnlyFlags
+  checkHelp ix #["shard", "refine", "--help"] ["--backend", "--ixvm-compiled"] devOnlyFlags
 
   -- 9. `ix dev bench run --help`
   checkHelp ix #["dev", "bench", "run", "--help"]

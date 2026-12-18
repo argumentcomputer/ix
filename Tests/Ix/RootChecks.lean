@@ -1,4 +1,5 @@
 import Ix.Cert.IxVMBridge.RootCheck
+import Ix.Cert.MultiStark.ConsumerKeyCheck
 import Ix.Cert.ProgramBridge.MultiStarkKeys
 import Ix.Cert.ProgramBridge.Retained
 import Ix.Cert.ProgramBridge.OuterLinkCheck
@@ -39,7 +40,14 @@ run the keyed checked compilation passes matching
 `Ix.Cert.ProgramBridge.buildFromCompiled` under `MultiStark.FixedIxvmKey.fixedIxvmFunctionGroups`
 (feeding `Ix.Cert.ProgramBridge.programLink_formalKey_exact_fromCompiled`), derive the key via
 `formalKeyOfCertOf` at `aggrEntryIndex`, and evaluate `rootChecksOfB` at widths `[8, 8]`,
-`key.toPinnedSystem.isSome`, `Pinned.keyOk`, and `!Pinned.keyHasUnsegmentedRom`. The retained
+`key.toPinnedSystem.isSome`, `Pinned.keyOk`, `!Pinned.keyHasUnsegmentedRom`,
+`FixedTables.programKeyBoundsOk`, `KeyBounds.claimLenOk` at
+`ConsumerKeyCheck.aggregationClaimLength` (`18`), and
+`(Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true` (matching
+`WireBridge.FixedAggrLink.fixedAggrKeyChecksB`, where `T` is
+`FixedTables.fixedTrace pinnedSys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables`
+and `vkBytes` is the `--vk` file when given or `encodeKey key` otherwise; fails closed if
+`key.toPinnedSystem` is `none`). The retained
 function count is printed without checking against `retainedNamesAggr`, since fixed-`IxVM`-VK
 aggregation changes the retained `FixedIxvmKey::*` function set. With `--vk`, the derived
 `encodeKey` bytes are checked for byte equality (printing both `Address.blake3Pure` digests).
@@ -359,7 +367,10 @@ private def compileFixedArtifact
 
 open Ix.Cert.ProgramBridge in
 /-- Build the fixed-`IxVM`-VK aggregation program (`aggregation-c` or `aggregation-a`) for
-`ixvmVkPath`, validate admissibility of both the input and derived verifying keys, evaluate
+`ixvmVkPath`, validate admissibility of the input key and the derived key checks
+(`toPinnedSystem.isSome`, `Pinned.keyOk`, `!Pinned.keyHasUnsegmentedRom`,
+`FixedTables.programKeyBoundsOk`, 18-word `KeyBounds.claimLenOk`, and
+`Profile.keyChecksPinnedImported` against the compiled fixed trace `T`), evaluate
 `rootChecksOfB` at widths `[8, 8]` and `aggrEntryIndex`, and optionally compare against `--vk`
 (byte-equal) and `--keys` (`ixvm-*` and `aggregation-*` BLAKE3 pins). -/
 private def fixedAggrMain (aggrProg ixvmProg ixvmVkPath : String) (opts : FixedAggrOpts) :
@@ -431,11 +442,36 @@ private def fixedAggrMain (aggrProg ixvmProg ixvmVkPath : String) (opts : FixedA
   IO.println s!"{aggrProg} key: {bytes.size} bytes, circuits {key.circuits.size}, \
     blake3 {derivedDigest}"
   (← IO.getStdout).flush
-  let pinned ← stage "key.toPinnedSystem.isSome" fun _ => key.toPinnedSystem.isSome
+  let bc := certBytecodeOf cert ex
+  let vkBytes := match expectedVk? with
+    | some (_, expectedBytes) => expectedBytes
+    | none => bytes
+  let tPin ← IO.monoMsNow
+  let pinnedSys? ← IO.lazyPure fun _ => key.toPinnedSystem
+  let pinned := pinnedSys?.isSome
+  IO.println s!"key.toPinnedSystem.isSome = {pinned}"
+  IO.println s!"key.toPinnedSystem.isSome: {(← IO.monoMsNow) - tPin} ms"
+  (← IO.getStdout).flush
   let derivedKeyOk ← stage s!"{aggrProg} keyOk" fun _ => Ix.Cert.MultiStark.Pinned.keyOk key
   let derivedNoUnseg ← stage s!"{aggrProg} !keyHasUnsegmentedRom" fun _ =>
     !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom key
-  let idOf := callableIndexFast (certBytecodeOf cert ex)
+  let boundsOk ← stage s!"{aggrProg} programKeyBoundsOk" fun _ =>
+    Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk vkBytes
+  let claimLenOk ← stage s!"{aggrProg} claimLenOk" fun _ =>
+    Ix.Cert.MultiStark.KeyBounds.claimLenOk key
+      Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength
+  let importedOk ← stage s!"{aggrProg} keyChecksPinnedImported" fun _ =>
+    match pinnedSys? with
+    | some pinnedSys =>
+      let T := Ix.Cert.MultiStark.FixedTables.fixedTrace pinnedSys
+        (fixedSourceOf ZMod.val bc).fixedTables
+      (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported
+        .binary vkBytes T false true
+    | none => false
+  if pinnedSys?.isNone then
+    IO.eprintln s!"FAILED: {aggrProg} key has no pinned system; \
+      cannot construct fixed trace T for keyChecksPinnedImported"
+  let idOf := callableIndexFast bc
   let zero := zeroPub widths
   let root := rootMessageOf cert zero
   let sys := Aiur.Optimized.Depth.system cert.cfg cert.prepared.system
@@ -485,11 +521,13 @@ private def fixedAggrMain (aggrProg ixvmProg ixvmVkPath : String) (opts : FixedA
         (digest_match={digestOk}, entry_match={entryOk})"
     keysAggrMatch := digestOk && entryOk
   (← IO.getStdout).flush
-  let allOk := rootOk && pinned && derivedKeyOk && derivedNoUnseg && vkMatch && keysAggrMatch
+  let allOk := rootOk && pinned && derivedKeyOk && derivedNoUnseg && boundsOk && claimLenOk &&
+    importedOk && vkMatch && keysAggrMatch
   unless allOk do
     IO.eprintln s!"FAILED: {aggrProg} root-checks (rootChecksOfB={rootOk}, \
       toPinnedSystem={pinned}, keyOk={derivedKeyOk}, !keyHasUnsegmentedRom={derivedNoUnseg}, \
-      vk_match={vkMatch}, pin_match={keysAggrMatch})"
+      programKeyBoundsOk={boundsOk}, claimLenOk={claimLenOk}, \
+      keyChecksPinnedImported={importedOk}, vk_match={vkMatch}, pin_match={keysAggrMatch})"
   return if allOk then 0 else 1
 
 private def rootChecksUsage : String :=

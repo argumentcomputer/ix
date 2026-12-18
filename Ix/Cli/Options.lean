@@ -71,7 +71,7 @@ def kernelLimitFlags : Array Cli.Flag := #[
   strFlag "level-budget" "Kernel limit: work budget per universe-level comparison (else IX_KERNEL_LEVEL_BUDGET; default 65536)."
 ]
 
-/-- Shared IxVM backend & compiled-artifact pin flags (`check vm`, `prove *`, `aggregate`, `compress`, `verify`, `dev codegen`). -/
+/-- Shared IxVM backend & compiled-artifact pin flags (`check vm`, `prove *`, `aggregate`, `compress`, `verify`, `shard refine`, `margin`, `legacy`). -/
 def ixvmBackendFlags : Array Cli.Flag := #[
   strFlag "backend" "IxVM backend: `ixvm-c` (default, certified compiled IxVM) or `ixvm-a` (isolated hand-authored Aiur IxVM).",
   strFlag "aiur-artifact" "Explicit exported IxVM `.ixa` artifact path (overrides cache/build).",
@@ -81,10 +81,18 @@ def ixvmBackendFlags : Array Cli.Flag := #[
   strFlag "ixvm-compiled-pin-digest" "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST).",
   strFlag "ixvm-compiled-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C `.ixa` bytes (or IX_IXVM_COMPILED_DIGEST).",
   strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST).",
-  natFlag "ixvm-compiled-entry" "Pin the compiled IxVM-C entry function index.",
+  natFlag "ixvm-compiled-entry" "Pin the compiled IxVM-C entry function index."
+]
+
+/-- Dev-only IxVM flags that weaken pinning or certification checks (exposed only under `ix dev`). -/
+def ixvmDevOnlyFlags : Array Cli.Flag := #[
   boolFlag "allow-uncertified-ixvm" "Opt in to an uncertified compiled IxVM-C artifact (not covered by compiled-IxVM soundness theorems).",
   boolFlag "dev-keys" "Allow unpinned development shrinker keys or an explicit custom compiled IxVM-C override (not production-secure)."
 ]
+
+/-- Shared IxVM backend flags plus dev-only pin/certification overrides (confined to `ix dev`). -/
+def ixvmDevBackendFlags : Array Cli.Flag :=
+  ixvmBackendFlags ++ ixvmDevOnlyFlags
 
 /-- Shared certified frontend artifact & verifying-key pin flags (`prove elab`, `verify`). -/
 def frontendArtifactFlags : Array Cli.Flag := #[

@@ -785,7 +785,7 @@ private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
   let zeroHex := String.ofList (List.replicate 64 '0')
   let conflictCases : List (String × Array String) := [
     ("verify --backend ixvm-a --ixvm-compiled", #["verify", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]),
-    ("verify --backend ixvm-a --allow-uncertified-ixvm", #["verify", "--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
+    ("dev verify --backend ixvm-a --allow-uncertified-ixvm", #["dev", "verify", "--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
     ("prove claim --backend ixvm-a --ixvm-compiled", #["prove", "claim", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
     ("check vm --backend ixvm-a --ixvm-compiled", #["check", "vm", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
     ("aggregate --backend ixvm-a --ixvm-compiled", #["aggregate", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
@@ -795,23 +795,42 @@ private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
     ("shard refine --backend ixvm-a --ixvm-compiled", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"])
   ]
   let isVerify (args : Array String) : Bool :=
-    args[0]? == some "verify" || (args[0]? == some "legacy" && args[1]? == some "verify")
+    args[0]? == some "verify" ||
+    (args[0]? == some "legacy" && args[1]? == some "verify") ||
+    (args[0]? == some "dev" && args[1]? == some "verify")
   for (label, args) in conflictCases do
     let out ← Tests.Cli.runEnv ix.toString args (if isVerify args then Tests.Cli.verifyEnvScrub else #[])
     Tests.Cli.expect label out 2 ["--backend ixvm-a cannot be combined with"]
   let bareDevKeyCases : List (String × Array String) := [
-    ("prove claim --dev-keys", #["prove", "claim", "--dev-keys"]),
-    ("check vm --dev-keys", #["check", "vm", "--dev-keys"]),
-    ("aggregate --dev-keys", #["aggregate", "--dev-keys"]),
-    ("prove binding --dev-keys", #["prove", "binding", "--dev-keys", "e.ixe"]),
+    ("dev prove claim --dev-keys", #["dev", "prove", "claim", "--dev-keys"]),
+    ("dev check vm --dev-keys", #["dev", "check", "vm", "--dev-keys"]),
+    ("dev aggregate --dev-keys", #["dev", "aggregate", "--dev-keys"]),
+    ("dev prove binding --dev-keys", #["dev", "prove", "binding", "--dev-keys", "e.ixe"]),
     ("dev codegen --dev-keys", #["dev", "codegen", "--check", "--dev-keys"]),
-    ("shard refine --dev-keys", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
+    ("dev shard refine --dev-keys", #["dev", "shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
   ]
   let scrubbedEnv : Array (String × Option String) :=
     #[("IX_IXVM_COMPILED_ARTIFACT", none), ("IX_AIUR_ARTIFACT", none)]
   for (label, args) in bareDevKeyCases do
     let out ← Tests.Cli.runEnv ix.toString args scrubbedEnv
     Tests.Cli.expect label out 2 ["--dev-keys requires an explicit custom IxVM artifact"]
+  let releaseRejectsDevFlagCases : List (String × Array String) := [
+    ("verify --dev-keys", #["verify", "--dev-keys", zeroHex]),
+    ("verify --allow-uncertified-ixvm", #["verify", "--allow-uncertified-ixvm", zeroHex]),
+    ("verify --rust-verifier", #["verify", "--rust-verifier", zeroHex]),
+    ("verify --record", #["verify", "--record", zeroHex]),
+    ("prove claim --dev-keys", #["prove", "claim", "--dev-keys"]),
+    ("prove env --allow-uncertified-ixvm", #["prove", "env", "--allow-uncertified-ixvm", "e.ixe"]),
+    ("prove binding --dev-keys", #["prove", "binding", "--dev-keys", "e.ixe"]),
+    ("prove elab --dev-keys", #["prove", "elab", "--dev-keys", "s.ix"]),
+    ("aggregate --dev-keys", #["aggregate", "--dev-keys"]),
+    ("check vm --dev-keys", #["check", "vm", "--dev-keys"]),
+    ("compress --dev-keys", #["compress", "--dev-keys", zeroHex]),
+    ("shard refine --dev-keys", #["shard", "refine", "--dev-keys", "e.ixe"])
+  ]
+  for (label, args) in releaseRejectsDevFlagCases do
+    let out ← Tests.Cli.runEnv ix.toString args (if isVerify args then Tests.Cli.verifyEnvScrub else scrubbedEnv)
+    Tests.Cli.expect s!"release rejects {label}" out 2 []
   let legacyDefaultCases : List (String × Array String) := [
     ("legacy verify --l3-verifier without --backend ixvm-a", #["legacy", "verify", "--l3-verifier", "b.json", "--l3-verifier-digest", zeroHex, zeroHex]),
     ("legacy verify --aiur-gl without --backend ixvm-a", #["legacy", "verify", "--aggregate", "--aiur-gl", "g.ixa", zeroHex]),

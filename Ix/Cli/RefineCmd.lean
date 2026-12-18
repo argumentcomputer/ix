@@ -87,6 +87,10 @@ def shardRefineCmd : Cli.Cmd :=
     outFlag "Output path for the refined `.ixes` manifest (required; written only if all selected leaves settle)."
   ] ++ ixvmBackendFlags)
 
+def devRefineCmd : Cli.Cmd :=
+  renameCmd (withFlags shardRefineCmd ixvmDevOnlyFlags) "refine"
+    (some "Developer variant of `ix shard refine` enabling `--dev-keys` and `--allow-uncertified-ixvm` (not production-secure).")
+
 def runShardClaimsCmd (p : Cli.Parsed) : IO UInt32 := do
   let some pathArg := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a .ixe file"; return exitUsage

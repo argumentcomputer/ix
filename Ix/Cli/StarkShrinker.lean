@@ -148,7 +148,7 @@ def bundledTiling2Pin (hops : Nat) (isZk : Bool) (profile : String) :
   if pinnedHops == 0 then
     throw "no bundled lean-tiling2-v1 outer VK manifest is committed yet \
       (tools/ep1-tiling2/manifest.json has hops=0); pass --outer-vk and --outer-meta \
-      with --dev-keys for development, or populate tools/ep1-tiling2/ via \
+      with `ix dev verify --dev-keys` for development, or populate tools/ep1-tiling2/ via \
       `lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 <BUNDLE_DIR>`"
   unless pinnedHops == hops do
     throw s!"tools/ep1-tiling2/manifest.json pins {pinnedHops}-hop lean-tiling2-v1, \
@@ -215,7 +215,7 @@ private def nonEmptyEnv (name : String) : IO (Option String) := do
 def devKeysWarning : String :=
   "WARNING: --dev-keys: the shrinker verifying keys are not checked against \
     tools/formal-aiur.keys; proofs made this way are marked as development \
-    proofs and only `ix verify --dev-keys` accepts them"
+    proofs and only `ix dev verify --dev-keys` accepts them"
 
 /-- Honest 0.5 warning banner for Protocol `v6-zk` (`--mode stark-zk`), which is not certified end
 to end and makes no privacy/hiding claim. -/
