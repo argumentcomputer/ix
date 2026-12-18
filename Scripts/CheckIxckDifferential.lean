@@ -107,7 +107,7 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
   let checker : Array String := #["check", artifact.toString, "--workers", "2"]
   -- The quiet path admits first. JSON requests declaration diagnostics first.
   let _ ← runCmd ixck checker (code := c.expected) (marker := c.marker)
-  let output ← runCmd ixck (checker ++ #["--bench-out", timings.toString, "--host-out", receipt.toString])
+  let output ← runCmd ixck (checker ++ #["--bench-out", timings.toString, "--host-v1", "--host-out", receipt.toString])
     (code := c.expected) (marker := c.marker)
   let timingsJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile timings))
   let row ← IO.ofExcept (timingsJson.getObjVal? "env")
@@ -129,7 +129,7 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
     let some stmtAddr := findHex64After? output "host admission statement: "
       | throw <| IO.userError s!"{c.name} missing receipt address"
     let replay ← runCmd ixck
-      #["verify-host", stmtAddr, artifact.toString, "--statement-file", receipt.toString]
+      #["verify-host", "--v1", stmtAddr, artifact.toString, "--statement-file", receipt.toString]
       (code := c.expected) (marker := "published names not compared")
     if c.expected == 9 then
       let some warnHex := findHex64After? output "WARNING tier axiom "
@@ -137,9 +137,9 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
       let fullWarning := s!"WARNING tier axiom {warnHex}"
       unless hasSubstr replay fullWarning do
         throw <| IO.userError s!"{c.name} inconsistent tier warning on replay"
-    -- V2 always replays under independently supplied policy and limits.
+    -- V2 is the default on `--host-out` and `verify-host`, replaying under independent policy and limits.
     let v2 := dir / s!"{c.name}.v2.ixhc"
-    let issued ← runCmd ixck (checker ++ #["--host-v2", "--host-out", v2.toString])
+    let issued ← runCmd ixck (checker ++ #["--host-out", v2.toString])
       (code := c.expected) (marker := "IXHC v2, checker build")
     let some v2Addr := findHex64After? issued "host admission statement: "
       | throw <| IO.userError s!"{c.name} v2 missing receipt address"
@@ -148,16 +148,16 @@ private def checkCase (dir : FilePath) (c : DiffCase) : IO Unit := do
     unless endsWithBytes v2Bytes v1Bytes do
       throw <| IO.userError s!"{c.name} v2 omitted or changed the canonical v1 statement"
     let verify : Array String := #["verify-host", v2Addr, artifact.toString, "--statement-file", v2.toString]
-    let _ ← runCmd ixck (verify ++ #["--v2", "--workers", "2"])
+    let _ ← runCmd ixck (verify ++ #["--workers", "2"])
       (code := c.expected) (marker := "admission replayed")
-    let _ ← runCmd ixck verify (code := 3) (marker := "unsupported version")
-    let _ ← runCmd ixck (verify ++ #["--v2", "--workers", "3"])
+    let _ ← runCmd ixck (verify ++ #["--v1"]) (code := 3) (marker := "unsupported version")
+    let _ ← runCmd ixck (verify ++ #["--workers", "3"])
       (code := 3) (marker := "limits or pin policy differs")
   if c.name == "Conversion" then
     let _ ← runCmd ixck (checker ++ #["--allow-declined"])
       (code := 4) (marker := "uncertified per-record verdict")
     let _ ← runCmd ixck (checker ++ #["--max", "1"])
-      (code := 0) (marker := "uncertified per-record verdict")
+      (code := 4) (marker := "uncertified per-record verdict")
   IO.println s!"{c.name} passed Lean and gave the expected IxCK verdict {c.status}"
 
 private def mkTempDirUnderLake : IO FilePath := do

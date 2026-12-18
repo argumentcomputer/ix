@@ -444,7 +444,7 @@ public def runBlsRelease : IO Unit := do
     let addr ← putProof producer (Ixon.Proof.ser root)
     let requireOk := fun (res : IO.Process.Output) => do
       unless res.exitCode == 0 do throw (IO.userError s!"{res.stdout}\n{res.stderr}")
-    requireOk (← invoke producer #["verify", "--backend", "ixvm-a", "--aggregate", toString addr])
+    requireOk (← invoke producer #["verify", "--backend", "ixvm-a", "--aggregate", "--root-only", toString addr])
     IO.println s!"Verified raw aggregate {addr} for claim {expected}"
     let stages ← required "IX_BLS_STAGES"
     let stagesPin ← required "IX_BLS_STAGES_BLAKE3"

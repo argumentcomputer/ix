@@ -231,8 +231,10 @@ run_cmd do
   unless checkLeanSrc.contains "theorem runExit_zero" do
     throwError "Ix/Cli/CheckLeanCmd.lean: L2 theorem runExit_zero missing"
   let ixccCliSrc ← IO.FS.readFile "IxCC/IxCC/Cli.lean"
-  unless ixccCliSrc.contains "if vg.claim.roleTable.isSome && vg.isScalarShape" do
-    throwError "IxCC/IxCC/Cli.lean: R16 roleTable=none grounded banner guard missing"
+  let cellsGroundedSrc ← IO.FS.readFile "IxCC/IxCC/Exe/Cert/CellsGrounded.lean"
+  unless cellsGroundedSrc.contains "claim.roleTable.isSome" ||
+      ixccCliSrc.contains "vg.claim.roleTable.isSome" do
+    throwError "IxCC Mode 0x03 R16 roleTable=none fail-closed guard missing (expected in CellsGrounded.lean or Cli.lean)"
   logInfo m!"Validated 84-accept-path ledger ({ledgerSummary.total} paths: {ledgerSummary.releaseCount} release [{ledgerSummary.provedReleaseCount} proved, {ledgerSummary.pendingReleaseCount} pending tracks, {ledgerSummary.zkInProgressCount} ZK in-progress], {ledgerSummary.devCount} dev, {ledgerSummary.relabelCount} relabel, {ledgerSummary.removeCount} remove; {ledgerTheorems.size} ledger theorems resolved)"
 
   -- In the theorem table, lower-case final components denote declarations.

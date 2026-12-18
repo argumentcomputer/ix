@@ -191,7 +191,7 @@ jobs:
 
           echo "=== Verifying ${BENCH_TARGET} aggregate root on CPU ==="
           t0=$(date +%s.%N)
-          lake env "$IX_BIN" verify --aggregate "$root_addr" 2>&1 | tee bench-results/verify-root.log
+          lake env "$IX_BIN" verify --aggregate --ixe "$IXE" --ixes "$IXES" "$root_addr" 2>&1 | tee bench-results/verify-root.log
           t1=$(date +%s.%N)
           verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
@@ -206,6 +206,7 @@ jobs:
         id: stark
         if: inputs.suite == 'all' || inputs.suite == 'stark'
         env:
+          BENCH_TARGET: ${{ inputs.target }}
           ROOT_ADDR: ${{ steps.root.outputs.addr }}
           RUN_BALANCED: ${{ inputs.stark-balanced }}
         run: |
@@ -235,7 +236,7 @@ jobs:
             cat "${log_base}.prove.log"
 
             t0=$(date +%s.%N)
-            lake env "$IX_BIN" verify --aggregate "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
+            lake env "$IX_BIN" verify --aggregate --ixe "$PWD/bench-results/${BENCH_TARGET}.ixe" --ixes "$PWD/bench-results/${BENCH_TARGET}.ixes" "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
             t1=$(date +%s.%N)
             verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 

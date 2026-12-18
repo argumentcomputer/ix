@@ -138,7 +138,7 @@ private def stage2FixturePinnedAndFenced : IO Bool := do
       IO.FS.writeBinFile storePath bytes
       let out ← IO.Process.output {
         cmd := "env"
-        args := #[s!"HOME={home}", exe.toString, "verify", "--aggregate",
+        args := #[s!"HOME={home}", exe.toString, "verify", "--aggregate", "--root-only",
           stage2FixtureAddressHex] }
       if out.exitCode == 0 then
         IO.eprintln "historical Stage 2 fixture unexpectedly verified under the current protocol"
@@ -777,13 +777,13 @@ def semanticSuite : IO UInt32 := do
       IO.FS.writeBinFile customDlFile (Ix.DynamicLink.serDynamicLink dlStmtCustomBinding)
       IO.FS.writeBinFile relabeledDlFile (Ix.DynamicLink.serDynamicLink dlStmtRelabeled)
       IO.FS.writeBinFile entryFile dlEntryBytes
-      let rcWildcard ← verifyCmd.validate ["--allow-dynamic-circuit", s!"{dlVk}"]
-      let rcUnpinnedArity ← verifyCmd.validate ["--allow-dynamic-circuit", s!"{dlVk}:7"]
-      let rcDefaultLinked ← verifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString]
-      let rcTier1OnLinked ← verifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
-      let rcEvalAssumed ← verifyCmd.validate ["--dynamic-claim", evalClaimFile.toString]
-      let rcCustomBinding ← verifyCmd.validate ["--dynamic-claim", customDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
-      let rcRelabeledArity ← verifyCmd.validate ["--dynamic-claim", relabeledDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
+      let rcWildcard ← devVerifyCmd.validate ["--allow-dynamic-circuit", s!"{dlVk}"]
+      let rcUnpinnedArity ← devVerifyCmd.validate ["--allow-dynamic-circuit", s!"{dlVk}:7"]
+      let rcDefaultLinked ← devVerifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString]
+      let rcTier1OnLinked ← devVerifyCmd.validate ["--dynamic-claim", linkedClaimFile.toString, "--linked-entry", entryFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
+      let rcEvalAssumed ← devVerifyCmd.validate ["--dynamic-claim", evalClaimFile.toString]
+      let rcCustomBinding ← devVerifyCmd.validate ["--dynamic-claim", customDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
+      let rcRelabeledArity ← devVerifyCmd.validate ["--dynamic-claim", relabeledDlFile.toString, "--allow-dynamic-circuit", s!"{dlVk}:7:2:1"]
       pure (rcWildcard != 0 && rcUnpinnedArity != 0 && rcDefaultLinked != 0 && rcTier1OnLinked != 0 &&
         rcEvalAssumed != 0 && rcCustomBinding != 0 && rcRelabeledArity != 0)
     finally

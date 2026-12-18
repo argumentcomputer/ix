@@ -291,9 +291,9 @@ private def inProcessUserAxiomCheck (fx : Fixture) (anon : Bool) : IO Unit := do
     runStatus r true == "conditional")
     s!"the conditional whole run is not reported as conditional on cheat: {repr r.artifactAdmission}"
   let r ← checked (← runPrepared p cfg (.only #[if anon then toString fx.useAddress else "useCheat"]))
-  ensure (r.failures.isEmpty && r.userAxioms == #[fx.cheatAddress] && runExit r false == exitConditional &&
-    runStatus r false == "conditional")
-    "a selected run through a user axiom is not conditional on it"
+  ensure (r.failures.isEmpty && r.userAxioms == #[fx.cheatAddress] && runExit r false == exitPartial &&
+    runStatus r false == "partial")
+    "a selected run through a user axiom must exit partial while recording the admitted user axiom"
   let pBad ← checked (← prepareInput fx.badCheatBytes anon (allowUserAxioms := true))
   let r ← checked (← runPrepared pBad cfg (.only (if anon then #[toString fx.useAddress, toString fx.badAddress]
     else #["useCheat", "badCheat"])))
@@ -303,8 +303,9 @@ private def inProcessUserAxiomCheck (fx : Fixture) (anon : Bool) : IO Unit := do
     s!"a rejected user axiom was listed as admitted: {r.userAxioms}, {bad.map (·.reason)}"
   let natDiv := if anon then toString (fx.generated.table.addressOf? .natDiv).get! else "Nat.div"
   let r ← checked (← runPrepared p cfg (.only #[natDiv]))
-  ensure (r.failures.isEmpty && r.userAxioms.isEmpty && runExit r false == 0)
-    "a selected run that reads no user axiom became conditional"
+  ensure (r.failures.isEmpty && r.userAxioms.isEmpty && runExit r false == exitPartial &&
+    runStatus r false == "partial")
+    "a selected run that reads no user axiom must exit partial without recording user axioms"
   let strict ← checked (← runPrepared (← checked (← prepareInput fx.bytes anon)) cfg .all)
   let p ← checked (← prepareInput fx.bytes anon (allowUserAxioms := true))
   let r ← checked (← runPrepared p cfg .all)
@@ -359,7 +360,7 @@ public def units : LSpec.Spec :=
     for (label, pickFile, args, code, text) in [
         ("whole logical CLI", (fun (fx : Fixture) => fx.path), #[], 0, "whole artifact: logical entry accepted"),
         ("tier anon CLI", (fun (fx : Fixture) => fx.tierPath), #["--anon"], 0, "tier constants typed only"),
-        ("selected consts CLI", (fun (fx : Fixture) => fx.path), #["--consts", "Nat.div"], 0, "selected checking only"),
+        ("selected consts CLI", (fun (fx : Fixture) => fx.path), #["--consts", "Nat.div"], exitPartial, "selected checking only"),
         ("invalid artifact CLI", (fun (fx : Fixture) => fx.badPath), #[], 3, "artifact")] do
       it s!"bound artifact consumers: ix check kernel {label}" do
         let fx ← getFx
@@ -409,7 +410,7 @@ public def units : LSpec.Spec :=
           fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check]   {fx.cheatAddress} cheat", "no host statement"]),
         ("conditional anon", (fun (fx : Fixture) => fx.cheatPath), #["--anon", "--allow-user-axioms"], exitConditional,
           fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check]   {fx.cheatAddress}"]),
-        ("conditional selected", (fun (fx : Fixture) => fx.cheatPath), #["--allow-user-axioms", "--consts", "useCheat"], exitConditional,
+        ("conditional selected", (fun (fx : Fixture) => fx.cheatPath), #["--allow-user-axioms", "--consts", "useCheat"], exitPartial,
           fun (fx : Fixture) => #["selected checking: CONDITIONAL on 1 user axioms:", s!"[check]   {fx.cheatAddress} cheat"]),
         ("conditional tiered", (fun (fx : Fixture) => fx.tierCheatPath), #["--anon", "--allow-user-axioms"], exitConditional,
           fun (_ : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", "conditional logical entry and typing tier"]),
