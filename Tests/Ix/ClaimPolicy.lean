@@ -607,61 +607,36 @@ def standingTests : IO Spec := do
            explain := fun _ _ => "the test checker refuses" }
   let dir ← IO.FS.createTempDir
   try
-    -- Default behavior: cache is OFF unless explicitly opted in.
-    cacheEnabledRef.set none
-    let defaultOff ← tableAdmissionCacheDisabled
-    let s0 ← standing { here with binding := defaultTable } unread none (root? := dir)
-    let s1 ← standing { here with literalClass := true } unread none (root? := dir)
+    -- Disk caching (`IX_TABLE_ADMISSION_CACHE`) was removed: `standing` always checks live
+    -- against supplied environments and never reads or writes disk cache entries.
+    let s0 ← standing { here with binding := defaultTable } unread none
+    let s1 ← standing { here with literalClass := true } unread none
     let s2 ← standing { here with spec := addr "another specification set" } unread none
-      (root? := dir)
-    let s3 ← standing here (counted []) (checker true) (root? := dir)
-    let s4 ← standing here (counted [carrying (addr "another table")]) (checker true) (root? := dir)
-    let s5 ← standing here (counted [carrying table]) none (root? := dir)
-    let s6 ← standing here (counted [carrying table]) (checker false) (root? := dir)
-    let recordedEarly ← cached dir spec table
-    -- With cache OFF (default), admitting does NOT write disk cache and ignores any disk entry.
-    cacheEnabledRef.set (some false)
-    let sNoCacheAdmit ← standing here (counted [carrying table]) (checker true) (root? := dir)
-    let recordedWhileOff ← cached dir spec table
-    record dir spec table
-    let sOffIgnoresDisk ← standing here (counted [carrying table]) (checker false) (root? := dir)
-    IO.FS.removeDirAll dir
-    IO.FS.createDirAll dir
-    -- With cache explicitly enabled (matching IX_TABLE_ADMISSION_CACHE=1):
-    cacheEnabledRef.set (some true)
-    let s7 ← standing here (counted [carrying table]) (checker true) (root? := dir)
-    let recorded ← cached dir spec table
-    let s8 ← standing here unread (checker false) (root? := dir)
-    let otherSpec ← cached dir (addr "another specification set") table
-    -- an entry written by another checker version is a miss
-    IO.FS.writeFile (dir / toString spec / toString table) "table-admission/0\n"
-    let stale ← cached dir spec table
-    cacheEnabledRef.set none
+    let s3 ← standing here (counted []) (checker true)
+    let s4 ← standing here (counted [carrying (addr "another table")]) (checker true)
+    let s5 ← standing here (counted [carrying table]) none
+    let s6 ← standing here (counted [carrying table]) (checker false)
+    let s7 ← standing here (counted [carrying table]) (checker true)
+    -- Even if a synthetic file exists at the old cache path, `standing` ignores it and calls checker live
+    let oldDir := dir / toString spec
+    IO.FS.createDirAll oldDir
+    IO.FS.writeFile (oldDir / toString table) "table-admission/2\n"
+    let s8 ← standing here (counted [carrying table]) (checker false)
     let readCount ← reads.get
     return do
-      itBool "the table-admission disk cache is off by default" defaultOff
       itBool "the default table needs no admission and reads no environment" (shape s0 == "default")
       itBool "a literal class is not admitted" (shape s1 == "unestablished")
       itBool "a claim under another specification set is not admitted" (shape s2 == "unestablished")
       itBool "a table no supplied environment carries is not admitted" (shape s3 == "unestablished")
       itBool "  nor one only another table's environment carries" (shape s4 == "unestablished")
       itBool "a build with no admission run admits no table" (shape s5 == "unestablished")
-      itBool "a table the kernel refuses is not admitted, nor recorded"
-        (shape s6 == "unestablished" && !recordedEarly)
+      itBool "a table the kernel refuses is not admitted" (shape s6 == "unestablished")
       itBool "  and the refusal gives the refusing stage" (says s6 "the test checker refuses")
-      itBool "with cache off, admission does not write the disk cache"
-        (shape sNoCacheAdmit == "admitted false" && !recordedWhileOff)
-      itBool "with cache off, an existing disk cache file is ignored"
-        (shape sOffIgnoresDisk == "unestablished")
-      itBool "with cache explicitly enabled, admission is recorded"
-        (shape s7 == "admitted false" && recorded)
-      itBool "  and the record answers the next claim without an environment or a run"
-        (shape s8 == "admitted true")
-      itBool "  under its specification set only" (!otherSpec)
-      itBool "  and this checker version only" (!stale)
-      itBool "the environments were read only where the table needed them" (readCount == 7)
+      itBool "live admission succeeds when checker accepts" (shape s7 == "admitted false")
+      itBool "disk cache files are completely ignored (IX_TABLE_ADMISSION_CACHE removed)"
+        (shape s8 == "unestablished")
+      itBool "the environments were read only where the table needed them" (readCount == 6)
   finally
-    cacheEnabledRef.set none
     if ← dir.pathExists then IO.FS.removeDirAll dir
 
 private def failsSaying (act : IO α) (needle : String) : IO Bool := do
@@ -817,7 +792,7 @@ def compiledAggrTests : IO Spec := do
     vcFixed.route true false == .compiledCompressed false false true false &&
     vcFixed.route true true == .compiledCompressed false true true false
 
-  -- 4. CLI flag acceptance across `proveEnvCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
+  -- 4. CLI flag acceptance across release vs `ix dev` commands (`prove`, `verify`, `aggregate`, `compress`)
   let proveFlagsOk :=
     parseOk Ix.Cli.ProveCmd.proveEnvCmd [
       "--ixvm-compiled", "c.ixa",
@@ -826,10 +801,10 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
-      "--allow-uncertified-ixvm",
       "--aggregate", "--aggr-mode", "fixed", "--compress", "--mode", "stark",
       "--ixes", "e.ixes", "e.ixe"
-    ]
+    ] &&
+    !parseOk Ix.Cli.ProveCmd.proveEnvCmd ["--allow-uncertified-ixvm", "--ixes", "e.ixes", "e.ixe"]
   let aggrFlagsOk :=
     parseOk aggregateCmd [
       "--ixvm-compiled", "c.ixa",
@@ -838,9 +813,12 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
-      "--allow-uncertified-ixvm",
       "--aggr-mode", "fixed",
       "--ixe", "e.ixe", "--ixes", "e.ixes"
+    ] &&
+    parseOk devAggregateCmd [
+      "--ixvm-compiled", "c.ixa", "--allow-uncertified-ixvm",
+      "--aggr-mode", "fixed", "--ixe", "e.ixe", "--ixes", "e.ixes"
     ]
   let compressFlagsOk :=
     parseOk compressCmd [
@@ -850,9 +828,12 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
-      "--allow-uncertified-ixvm",
       "--aggr-mode", "fixed", "--mode", "stark-zk",
       zeroHex
+    ] &&
+    parseOk devCompressCmd [
+      "--ixvm-compiled", "c.ixa", "--allow-uncertified-ixvm",
+      "--aggr-mode", "fixed", "--mode", "stark-zk", zeroHex
     ]
   let verifyAggrFlagsOk :=
     parseOk verifyCmd [
@@ -863,8 +844,11 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-pin-digest", zeroHex,
       "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0",
-      "--allow-uncertified-ixvm",
       zeroHex
+    ] &&
+    parseOk devVerifyCmd [
+      "--aggregate", "--aggr-vk", "aggr.vk", "--ixvm-vk", "ixvm.vk",
+      "--allow-uncertified-ixvm", zeroHex
     ]
 
   -- 5. Fail-closed incompatible flag combinations on `VerifyCmd` & `CompressCmd` & `FormalAggregate`
@@ -873,11 +857,12 @@ def compiledAggrTests : IO Spec := do
     | .ok (_, parsed) => return (← Ix.Cli.VerifyCmd.runLegacyVerifyCmd parsed) != 0
     | .error _ => return false
   let verifyIncompatibleRefused :=
-    -- Production `verifyCmd` does not even accept legacy pairing flags
+    -- Production `verifyCmd` rejects legacy pairing, bypass, and prover-chosen-key flags
     !parseOk verifyCmd ["--l3-verifier", "b.json", zeroHex] &&
     !parseOk verifyCmd ["--aiur-gl", "g.ixa", zeroHex] &&
     !parseOk verifyCmd ["--aiur-chain", "ch.json", zeroHex] &&
     !parseOk verifyCmd ["--allow-legacy", zeroHex] &&
+    !parseOk verifyCmd ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex] &&
     -- `legacyVerifyCmd` rejects `--ixvm-compiled` combined with legacy pairing flags
     (← legacyVerifyRefuses ["--ixvm-compiled", "c.ixa", "--l3-verifier", "b.json",
                       "--l3-verifier-digest", zeroHex, zeroHex]) &&
@@ -885,7 +870,7 @@ def compiledAggrTests : IO Spec := do
                       zeroHex]) &&
     (← legacyVerifyRefuses ["--ixvm-compiled", "c.ixa", "--aggregate", "--aiur-chain", "ch.json",
                       zeroHex]) &&
-    parseOk verifyCmd ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex]
+    parseOk devVerifyCmd ["--ixvm-compiled", "c.ixa", "--dynamic-claim", "d.bin", zeroHex]
 
   let compressRefusesLegacy ← match Ix.Cli.CompressCmd.legacyCompressBaseCmd.parse [
       "--ixvm-compiled", "c.ixa", "--aiur-gl", "g.ixa", zeroHex] with
@@ -1231,8 +1216,9 @@ def compiledAggrTests : IO Spec := do
       | .error _ => false) &&
     (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta meta9Hop).isOk == false &&
     (Ix.Cli.StarkShrinker.parseTiling2PinnedMeta metaBadMultiEntry).isOk == false &&
-    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex] &&
-    parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", "--outer-meta-digest", zeroHex, zeroHex]
+    !parseOk verifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex] &&
+    parseOk devVerifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", zeroHex] &&
+    parseOk devVerifyCmd ["--outer-vk", "outer.vk", "--outer-vk-digest", zeroHex, "--outer-meta", "outer.json", "--outer-meta-digest", zeroHex, zeroHex]
 
   -- 8b. Outer-input pinning (`--outer-meta-digest`), `OuterInputs` FFI cross-check, and `--dev-keys` outer notice
   let sampleMetaBytes := meta1Hop.toUTF8
@@ -1420,9 +1406,11 @@ def compiledAggrTests : IO Spec := do
     Ix.Cli.BatchVerifier.outerNoticeFor .lean false false == Ix.Cli.BatchVerifier.outerLeanNotice &&
     Ix.Cli.BatchVerifier.outerNoticeFor .lean true false == Ix.Cli.BatchVerifier.outerZkNotice &&
     Ix.Cli.BatchVerifier.outerNoticeFor .lean false true == Ix.Cli.BatchVerifier.outerDevKeysNotice &&
-    Ix.Cli.BatchVerifier.outerNoticeFor .lean true true == Ix.Cli.BatchVerifier.outerDevKeysNotice &&
+    contains (Ix.Cli.BatchVerifier.outerNoticeFor .lean true true) Ix.Cli.BatchVerifier.zkInProgressNotice &&
+    contains (Ix.Cli.BatchVerifier.outerNoticeFor .lean true true) Ix.Cli.BatchVerifier.outerDevKeysNotice &&
     Ix.Cli.BatchVerifier.outerNoticeFor .rust false false == Ix.Cli.BatchVerifier.rustOnlyNotice &&
-    Ix.Cli.BatchVerifier.outerNoticeFor .rust true true == Ix.Cli.BatchVerifier.rustOnlyNotice &&
+    contains (Ix.Cli.BatchVerifier.outerNoticeFor .rust true true) Ix.Cli.BatchVerifier.zkInProgressNotice &&
+    contains (Ix.Cli.BatchVerifier.outerNoticeFor .rust true true) Ix.Cli.BatchVerifier.rustOnlyNotice &&
     contains Ix.Cli.BatchVerifier.outerDevKeysNotice "WARNING" &&
     contains Ix.Cli.BatchVerifier.outerDevKeysNotice "--dev-keys" &&
     contains Ix.Cli.BatchVerifier.outerDevKeysNotice "non-production" &&
@@ -1432,23 +1420,26 @@ def compiledAggrTests : IO Spec := do
     !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "outerVerify_zk_sound" &&
     !contains Ix.Cli.BatchVerifier.outerDevKeysNotice "CompiledIxVMOuterE2E"
 
-  -- 10. Newly wired CLI flags & Wave 6 Track 6E `--dev-keys` parity across all compiled-IxVM commands
+  -- 10. Newly wired CLI flags & `ix dev` `--dev-keys` parity (moved off release commands)
+  let devProveClaimCmd := Ix.Cli.Options.withFlags Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.Options.ixvmDevFlags
+  let devProveEnvCmd := Ix.Cli.Options.withFlags Ix.Cli.ProveCmd.proveEnvCmd Ix.Cli.Options.ixvmDevFlags
+  let devProveBindingCmd := Ix.Cli.Options.withFlags proveBindingCmd Ix.Cli.Options.ixvmDevFlags
   let extraCliFlagsOk :=
-    parseOk Ix.Cli.ProveCmd.proveClaimCmd [
+    parseOk devProveClaimCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys"
     ] &&
-    parseOk Ix.Cli.ProveCmd.proveEnvCmd [
+    parseOk devProveEnvCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "e.ixe"
     ] &&
-    parseOk aggregateCmd [
+    parseOk devAggregateCmd [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "--ixe", "e.ixe", "--ixes", "e.ixes"
     ] &&
-    parseOk Ix.Cli.CheckCmd.checkVmCmd [
+    parseOk devCheckVmCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ] &&
-    parseOk proveBindingCmd [
+    parseOk devProveBindingCmd [
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys", "e.ixe"
@@ -1457,7 +1448,7 @@ def compiledAggrTests : IO Spec := do
       "--ixes", "m.ixes", "--out", "o.ixes",
       "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
       "--ixvm-compiled-digest", zeroHex, "--ixvm-compiled-vk-digest", zeroHex,
-      "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys", "e.ixe"
+      "--ixvm-compiled-entry", "0", "e.ixe"
     ] &&
     parseOk codegenCmd [
       "--check", "--ixvm-compiled", "c.ixa", "--ixvm-compiled-pin", "c.pin",
@@ -1465,13 +1456,13 @@ def compiledAggrTests : IO Spec := do
       "--ixvm-compiled-entry", "0", "--allow-uncertified-ixvm", "--dev-keys"
     ]
 
-  -- 11. Wave 6 Track 6E: `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `prove env`),
-  --     and direct `prove env --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
+  -- 11. Wave 6 Track 6E: `--dev-keys` fails closed without `--ixvm-compiled` (or `--compress` on `ix dev prove env`),
+  --     and direct `ix dev prove env --ixvm-compiled --dev-keys` clears the `ProveCmd` guard cleanly.
   let runExitsNonZero (cmd : Cli.Cmd) (fn : Cli.Parsed → IO UInt32) (args : List String) : IO Bool := do
     match cmd.parse args with
     | .ok (_, parsed) => return (← fn parsed) != 0
     | .error _ => return false
-  let proveDirectDevKeysPassesGuard ← match Ix.Cli.ProveCmd.proveEnvCmd.parse [
+  let proveDirectDevKeysPassesGuard ← match devProveEnvCmd.parse [
       "--ixvm-compiled", "c.ixa", "--dev-keys", "--plan-only", "e.ixe"] with
     | .ok (_, parsed) =>
       let (out, rc) ← IO.FS.withIsolatedStreams (Ix.Cli.ProveCmd.runProveEnvCmd parsed)
@@ -1480,12 +1471,12 @@ def compiledAggrTests : IO Spec := do
   let hasEnvCustomIxvm ← Ix.Cli.FormalAiur.hasExplicitCustomIxvm default
   let formalAiurRunRefusesBareDevKeys ←
     if hasEnvCustomIxvm then pure true
-    else match Ix.Cli.CheckCmd.checkVmCmd.parse ["--dev-keys"] with
+    else match devCheckVmCmd.parse ["--dev-keys"] with
       | .ok (_, parsed) =>
         failsSaying (discard <| Ix.Cli.FormalAiur.run parsed false)
           "--dev-keys requires an explicit custom IxVM artifact"
       | .error _ => pure false
-  let ixvmADevKeysRefused ← match Ix.Cli.CheckCmd.checkVmCmd.parse ["--backend", "ixvm-a", "--dev-keys"] with
+  let ixvmADevKeysRefused ← match devCheckVmCmd.parse ["--backend", "ixvm-a", "--dev-keys"] with
     | .ok (_, parsed) =>
       failsSaying (Ix.Cli.FormalAiur.checkDevKeysIxvmGuard parsed)
         "--dev-keys is not supported with --backend ixvm-a"
@@ -1493,14 +1484,12 @@ def compiledAggrTests : IO Spec := do
   let bareDevKeyCmdsOk ←
     if hasEnvCustomIxvm then pure true
     else pure <|
-      (← runExitsNonZero Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--dev-keys"]) &&
-      (← runExitsNonZero Ix.Cli.ProveCmd.proveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd ["--dev-keys", "e.ixe"]) &&
-      (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
-      (← runExitsNonZero Ix.Cli.CheckCmd.checkVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--dev-keys"]) &&
-      (← runExitsNonZero aggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
-      (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"]) &&
-      (← runExitsNonZero Ix.Cli.RefineCmd.shardRefineCmd Ix.Cli.RefineCmd.runShardRefineCmd
-        ["--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
+      (← runExitsNonZero devProveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--dev-keys"]) &&
+      (← runExitsNonZero devProveEnvCmd Ix.Cli.ProveCmd.runProveEnvCmd ["--dev-keys", "e.ixe"]) &&
+      (← runExitsNonZero devProveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--dev-keys", "e.ixe"]) &&
+      (← runExitsNonZero devCheckVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--dev-keys"]) &&
+      (← runExitsNonZero devAggregateCmd Ix.Cli.AggregateCmd.runAggregateCmd ["--dev-keys"]) &&
+      (← runExitsNonZero codegenCmd Ix.Cli.CodegenCmd.runCodegenCmd ["--check", "--dev-keys"])
   let devKeysFailClosedOk :=
     proveDirectDevKeysPassesGuard &&
     formalAiurRunRefusesBareDevKeys &&
@@ -1511,7 +1500,7 @@ def compiledAggrTests : IO Spec := do
   --     `extractAggrEmbeddedAllowedWords` cross-backend preamble inspection.
   let ixvmAConflictOk :=
     (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]) &&
-    (← runExitsNonZero verifyCmd Ix.Cli.VerifyCmd.runVerifyCmd ["--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
+    (← runExitsNonZero devVerifyCmd Ix.Cli.VerifyCmd.runDevVerifyCmd ["--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]) &&
     (← runExitsNonZero Ix.Cli.ProveCmd.proveClaimCmd Ix.Cli.ProveCmd.runProveClaimCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
     (← runExitsNonZero Ix.Cli.CheckCmd.checkVmCmd Ix.Cli.CheckCmd.runCheckVmCmd ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]) &&
     (← runExitsNonZero proveBindingCmd Ix.Cli.ProveBindingCmd.runProveBinding ["--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]) &&

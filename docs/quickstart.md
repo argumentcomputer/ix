@@ -69,7 +69,7 @@ Run `ixck check` to verify the complete environment with the certified kernel (z
 ixck check mymod.ixe
 ```
 
-To emit and later replay a canonical host admission receipt (`IXHC` v1):
+To emit and later replay a canonical host admission receipt (`IXHC` v2 by default, binding the checker executable digest, reference table, pin policy, limits, and main partition; pass `--host-v1` / `--v1` for legacy v1):
 
 ```sh
 ixck check mymod.ixe --host-out mymod.ixhc
@@ -133,15 +133,16 @@ Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Pr
 SHRUNK=$(ix compress "$ROOT_PROOF")
 ix verify "$SHRUNK"
 
-# Blinded Protocol v6-zk outer proof. The Rust prover has no proved hiding guarantee.
+# Blinded Protocol v6-zk outer proof (in progress for Release 0.5; prints explicit
+# ZK in-progress notice on every run and makes no Rust prover hiding claim).
 SHRUNK_ZK=$(ix compress --mode stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
 ```
 
-A proof made with the pinned 4-hop `lean-tiling2-v1` ladder needs no extra flags. For any other `lean-tiling2-v1` chain (the format admits up to 8 hops), supply and pin the outer verifying key and metadata with `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
+A proof made with the pinned 4-hop `lean-tiling2-v1` ladder needs no extra flags on release `ix verify`. For any custom/external `lean-tiling2-v1` chain (the format admits up to 8 hops), use `ix dev verify` with `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
 
 ```sh
-ix verify "$SHRUNK" \
+ix dev verify "$SHRUNK" \
   --outer-vk outer.vk --outer-vk-digest <64-hex-blake3> \
   --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
@@ -173,12 +174,12 @@ ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
   --const MyModule.myTheorem theorem.ixmp
 ```
 
-`margin export --proof` compares the table root with the wrapper claim.
+`margin export --proof` cryptographically verifies the backing `CheckEnv` proof and checks that its root matches the table before recording it.
 `margin verify --proof` checks the backing proof and its claim policy before
-using that root. For repeated inclusions, pass an independently verified
-root with `--root`. Checking only a root or a table leaves that root
-unauthenticated by the command. Compare the leaf address with your trusted
-compile. A name lookup in a supplied table cannot authenticate it.
+using that root (and forwards `--ixe`, `--ixes`, `--backend`, and `--aggr-mode`).
+Checking only an unauthenticated `--root` or `--table` without `--proof` prints
+`inclusion-only (UNAUTHENTICATED ROOT)` and exits `6`. Compare the leaf address
+with your trusted compile. A name lookup in a supplied table cannot authenticate it.
 
 If the reader holds only the root (and not the 32-byte leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `32`-byte leaf + `7 × 32`-byte siblings = **257 bytes**).
 

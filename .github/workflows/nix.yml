@@ -175,9 +175,11 @@ jobs:
       # derivations execute in parallel. `cachix-action` above already configures
       # the trusted substituter, so `--accept-flake-config` is never passed.
       - name: Build Nix packages
-        run: nix build .#default .#ix --no-link --print-build-logs
-      - name: Smoke-test packaged ix CLI
-        run: nix run .#ix -- --help
+        run: nix build .#default .#ix .#ixck --no-link --print-build-logs
+      - name: Smoke-test packaged ix and ixck CLIs
+        run: |
+          nix run .#ix -- --help
+          nix run .#ixck -- --help
       # Evaluate all flake checks (including `ixcc-*`), and build the host checks
       # when Nix/manifest/lockfiles changed (or via workflow_dispatch / nightly.yml).
       # IxCC's `ixcc-*` checks have their own job (`ixcc.yml` from CI Jobs).

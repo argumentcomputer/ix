@@ -24,7 +24,7 @@ loaded (every record scanned before it is decoded), its role binding compared
 with the default role table (`CheckLeanCmd.bindingGate`), and admitted again
 under the settings and `CheckLeanCmd.rolePins allowCustom`. -/
 def replay (address : Address) (bytes raw : ByteArray) (settings : Ix.Kernel.Host.Resolved)
-    (allowCustom : Bool := false) (v2 : Bool := false) : IO UInt32 := do
+    (allowCustom : Bool := false) (v2 : Bool := true) : IO UInt32 := do
   let decline (r : Ix.Kernel.Admission.Resource) : IO UInt32 := do
     IO.eprintln s!"[verify-host] {Ix.Kernel.Host.declineMessage settings r}"
     return Ix.Kernel.Host.exitDeclined
@@ -85,6 +85,9 @@ def runVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
     return 2
   let some path := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a .ixe artifact"; return 2
+  if p.hasFlag "v1" && p.hasFlag "v2" then
+    IO.eprintln "[verify-host] --v1 and --v2 cannot be combined"
+    return 2
   let settings ← match ← Ix.Cli.KernelLimits.resolveCli CheckLeanCmd.artifactLimits p with
     | .ok s => pure s
     | .error e => IO.eprintln s!"[verify-host] {e}"; return 2
@@ -97,7 +100,8 @@ def runVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
       | none => StoreIO.toIO (Store.read address)
     let raw ← IO.FS.readBinFile (path.as! String)
     let allowCustom := p.hasFlag "allow-custom-literal-support"
-    Ix.Cli.KernelLimits.onKernelThread (replay address bytes raw settings allowCustom (p.hasFlag "v2"))
+    let v2 := !p.hasFlag "v1"
+    Ix.Cli.KernelLimits.onKernelThread (replay address bytes raw settings allowCustom v2)
   catch error => IO.eprintln s!"[verify-host] {error}"; return 1
 
 end Ix.Cli.VerifyHostCmd
@@ -108,7 +112,8 @@ def verifyHostCmd : Cli.Cmd :=
     "verify-host" VIA runVerifyHostCmd;
     "Authenticate a host admission statement and replay complete artifact admission (exit 0 ok, 3 refused, 6 limit, 9 tier, 2 usage, 1 infra)."
     FLAGS:
-      "v2"; "Require IXHC v2 with this executable digest, reference table, pin policy and limits. Default replay accepts only v1."
+      "v2"; "Require IXHC v2 with this executable digest, reference table, pin policy and limits (default)."
+      "v1"; "Opt in to legacy IXHC v1 replay (omits executable digest, reference table, pin policy, and initial limits)."
       "statement-file" : String; "Read expected statement bytes from this file instead of the store; its address is still checked."
       "allow-custom-literal-support"; "Replay under RolePins.trustAnchors (leaves literal-support roles unpinned while keeping True/True.intro pinned)."
     ARGS:

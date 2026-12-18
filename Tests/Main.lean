@@ -89,6 +89,7 @@ import Tests.Ix.TruthMinesRecords
 import Tests.Registry
 import Tests.Ix.LeanBatchVerifier
 import Tests.Ix.KeyCheckCache
+import Tests.Ix.AcceptLedger
 import Tests.Ix.Frontend
 import Ix.Common
 import Ix.Meta
@@ -118,8 +119,10 @@ def registry : List Entry := [
   .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
   -- the Lean batch verifier `ix verify` decides with, compiled, on the pinned fixtures
   .runner "lean-batch-verifier" .primary Tests.Ix.LeanBatchVerifier.run,
-  -- the cache of passed key checks: keyed on every input of the check, corrupt entries ignored
+  -- key checks run in-process only (disk cache IX_KEY_CHECK_CACHE removed, L5)
   .runner "key-check-cache" .primary Tests.Ix.KeyCheckCache.run,
+  -- Track B 84-accept-path theorem ledger & fail-closed CLI unit tests
+  .suiteIO "accept-ledger" .primary Tests.Ix.AcceptLedger.suite,
   -- the pure-Lean production verifier (`ix verify --ixvm-vk`, `--aggr-vk`), on the committed fixtures
   .runner "pure-verify-cli" .primary Tests.Ix.PureVerifyCli.run,
   .runner "pure-verify-live" (.manual "live Protocol v6 ix prove and default, Rust and pure-Lean verification with tamper controls") Tests.Ix.PureVerifyCli.runLive,

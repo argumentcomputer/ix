@@ -25,6 +25,11 @@ namespace Ix.Cli.Options
 def exitOk : UInt32 := 0
 def exitError : UInt32 := 1
 def exitUsage : UInt32 := 2
+/-- Partial or uncertified check (e.g. `ixck` with `--consts` or `--max`, `ix compile --allow-partial`,
+    `ix check vm` without `IX_AIUR_CIRCUIT_VERDICT=1`, or `ix legacy setup --dev-srs`). -/
+def exitPartial : UInt32 := 4
+/-- Merkle inclusion checked only against an unauthenticated `--root` or `--table` (no `--proof`). -/
+def exitUnauthenticatedRoot : UInt32 := 6
 
 /-! ## Shared `Cli.Flag` Constructors & Groups -/
 
@@ -71,19 +76,24 @@ def kernelLimitFlags : Array Cli.Flag := #[
   strFlag "level-budget" "Kernel limit: work budget per universe-level comparison (else IX_KERNEL_LEVEL_BUDGET; default 65536)."
 ]
 
-/-- Shared IxVM backend & compiled-artifact pin flags (`check vm`, `prove *`, `aggregate`, `compress`, `verify`, `dev codegen`). -/
+/-- Shared IxVM backend & compiled-artifact pin flags (`check vm`, `prove *`, `aggregate`, `compress`, `verify`, `dev codegen`).
+Bypass flags (`--allow-uncertified-ixvm`, `--dev-keys`) are confined strictly to `ixvmDevFlags` under `ix dev`. -/
 def ixvmBackendFlags : Array Cli.Flag := #[
   strFlag "backend" "IxVM backend: `ixvm-c` (default, certified compiled IxVM) or `ixvm-a` (isolated hand-authored Aiur IxVM).",
   strFlag "aiur-artifact" "Explicit exported IxVM `.ixa` artifact path (overrides cache/build).",
-  strFlag "aiur-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-artifact` (or IX_AIUR_ARTIFACT_DIGEST).",
+  strFlag "aiur-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-artifact`.",
   strFlag "ixvm-compiled" "Override the default compiled IxVM-C `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` fail-closed.",
   strFlag "ixvm-compiled-pin" "Explicit `ixcc-aiur-pin/1` JSON pin file (default: `<--ixvm-compiled>.pin.json`).",
-  strFlag "ixvm-compiled-pin-digest" "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes (or IX_IXVM_COMPILED_PIN_DIGEST).",
-  strFlag "ixvm-compiled-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C `.ixa` bytes (or IX_IXVM_COMPILED_DIGEST).",
-  strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST).",
-  natFlag "ixvm-compiled-entry" "Pin the compiled IxVM-C entry function index.",
-  boolFlag "allow-uncertified-ixvm" "Opt in to an uncertified compiled IxVM-C artifact (not covered by compiled-IxVM soundness theorems).",
-  boolFlag "dev-keys" "Allow unpinned development shrinker keys or an explicit custom compiled IxVM-C override (not production-secure)."
+  strFlag "ixvm-compiled-pin-digest" "Pin the 64-hex BLAKE3 digest of the `.ixa.pin.json` file bytes.",
+  strFlag "ixvm-compiled-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C `.ixa` bytes.",
+  strFlag "ixvm-compiled-vk-digest" "Pin the 64-hex BLAKE3 digest of the compiled IxVM-C Protocol v6 verifying key.",
+  natFlag "ixvm-compiled-entry" "Pin the compiled IxVM-C entry function index."
+]
+
+/-- Developer-only IxVM / outer-key bypass flags — confined strictly to `ix dev` (never exposed on release commands). -/
+def ixvmDevFlags : Array Cli.Flag := #[
+  boolFlag "allow-uncertified-ixvm" "DEV ONLY: opt in to an uncertified compiled IxVM-C or frontend artifact (not covered by soundness theorems).",
+  boolFlag "dev-keys" "DEV ONLY: allow unpinned development shrinker keys or an explicit custom compiled IxVM-C / frontend override (not production-secure)."
 ]
 
 /-- Shared certified frontend artifact & verifying-key pin flags (`prove elab`, `verify`). -/
@@ -101,22 +111,22 @@ def frontendArtifactFlags : Array Cli.Flag := #[
 /-- Shared recursive aggregation backend & mode flags (`prove env`, `aggregate`, `compress`, `verify`, `dev codegen`). -/
 def aggrBackendFlags : Array Cli.Flag := #[
   strFlag "aggr-artifact" "Explicit formal aggregation `.ixa` artifact path.",
-  strFlag "aggr-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aggr-artifact` (or IX_AGGR_ARTIFACT_DIGEST).",
+  strFlag "aggr-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aggr-artifact`.",
   strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKey, default when `aggregation-c` / `aggregation-a` is pinned) or `dynamic` (dynamic `MultiStark::ix_aggr`)."
 ]
 
 /-- Shared recursive verifier artifact override flags (`prove env`, `compress`, `verify`, `dev codegen`). -/
 def verifierArtifactFlags : Array Cli.Flag := #[
   strFlag "verifier-artifact" "Explicit recursive verifier `.ixa` artifact path.",
-  strFlag "verifier-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--verifier-artifact` (or IX_VERIFIER_ARTIFACT_DIGEST)."
+  strFlag "verifier-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--verifier-artifact`."
 ]
 
-/-- Shared Endpoint 1 outer STARK verification pin flags (`verify`). -/
+/-- Developer-only custom outer STARK verification pin flags (`ix dev verify` only; release `ix verify` uses committed bundled pins). -/
 def outerVerifyFlags : Array Cli.Flag := #[
-  strFlag "outer-vk" "Explicit compact outer verifying key file or 64-hex store address for custom `lean-tiling2-v1` chains.",
-  strFlag "outer-vk-digest" "Pin the 64-hex BLAKE3 digest of `--outer-vk` bytes.",
-  strFlag "outer-meta" "Explicit outer metadata JSON file or 64-hex store address for custom `lean-tiling2-v1` chains.",
-  strFlag "outer-meta-digest" "Pin the 64-hex BLAKE3 digest of `--outer-meta` bytes."
+  strFlag "outer-vk" "DEV ONLY: explicit compact outer verifying key file or 64-hex store address for custom `lean-tiling2-v1` chains.",
+  strFlag "outer-vk-digest" "DEV ONLY: pin the 64-hex BLAKE3 digest of `--outer-vk` bytes.",
+  strFlag "outer-meta" "DEV ONLY: explicit outer metadata JSON file or 64-hex store address for custom `lean-tiling2-v1` chains.",
+  strFlag "outer-meta-digest" "DEV ONLY: pin the 64-hex BLAKE3 digest of `--outer-meta` bytes."
 ]
 
 /-- Shared Endpoint 1 STARK compression flags (`compress` and `prove env --compress`). -/
@@ -131,7 +141,7 @@ def ep1CompressFlags : Array Cli.Flag := #[
 
 /-- Shared fail-closed claim-policy flags (`compress` and `verify`). -/
 def claimPolicyBaseFlags : Array Cli.Flag := #[
-  strFlag "binding-env" "Path to a `.ixe` supplying role-table bytes for pinned literal-support checks and diagnostic off-circuit kernel table admission (set IX_TABLE_ADMISSION_CACHE=1 to enable disk caching).",
+  strFlag "binding-env" "Path to a `.ixe` supplying role-table bytes for pinned literal-support checks and diagnostic off-circuit kernel table admission.",
   boolFlag "allow-custom-binding" "Accept a non-default role binding without `--binding-proof`, or a custom literal class.",
   boolFlag "allow-custom-literal-support" "With `--binding-proof`, allow custom literal-support bindings (keeps `True` and `True.intro` pinned; prints warning).",
   boolFlag "allow-axioms" "Accept claims carrying user axioms.",
@@ -146,9 +156,13 @@ def claimPolicyVerifyExtraFlags : Array Cli.Flag := #[
   boolFlag "allow-reveal-claim" "Accept `reveal` claims (no typing guarantee).",
   boolFlag "allow-contains-claim" "Accept `contains` claims (no typing guarantee).",
   boolFlag "allow-binding-claim" "Accept standalone `binding` claims (no typing guarantee).",
-  boolFlag "allow-elab-claim" "Accept standalone elaboration claims (`ElabClaim`, `0xE8 0x0B`; states frontend parsing/elaboration rather than kernel typing).",
-  strArrayFlag "allow-dynamic-circuit" "Allowlist entry `VK:ENTRY:NIN:NOUT` for Tier-1 dynamic-link claims.",
-  strArrayFlag "allow-linked-circuit" "Allowlist entry `VK:ENTRY[:ixonAddrPair]:TARGET:CERT:EVAL` for Mode-3a linked claims."
+  boolFlag "allow-elab-claim" "Accept standalone elaboration claims (`ElabClaim`, `0xE8 0x0B`; states frontend parsing/elaboration rather than kernel typing)."
+]
+
+/-- Developer-only prover-chosen dynamic-circuit allowlist flags (`ix dev verify` only). -/
+def claimPolicyDevDynamicFlags : Array Cli.Flag := #[
+  strArrayFlag "allow-dynamic-circuit" "DEV ONLY: allowlist entry `VK:ENTRY:NIN:NOUT` for Tier-1 dynamic-link claims.",
+  strArrayFlag "allow-linked-circuit" "DEV ONLY: allowlist entry `VK:ENTRY[:ixonAddrPair]:TARGET:CERT:EVAL` for Mode-3a linked claims."
 ]
 
 /-- Legacy BN254 / BLS12-381 pairing flags — confined strictly to `ix legacy`. -/

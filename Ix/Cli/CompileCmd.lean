@@ -405,8 +405,9 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       , ("elapsedMs", Lean.toJson elapsed) ]
     IO.FS.writeFile (flag.as! String) (report.pretty ++ "\n")
 
-  if ungroundedCount > 0 then
-    let stream ← if failClosed then IO.getStderr else IO.getStdout
+  let isPartial := ungroundedCount > 0
+  if isPartial then
+    let stream ← IO.getStderr
     let verdict := if failClosed then
       s!"error: {ungroundedCount} requested constant(s) failed to compile; \
 nothing written to {outPath} (use --allow-partial to serialize the \
@@ -414,7 +415,7 @@ grounded subset)"
     else
       s!"PARTIAL: {ungroundedCount} requested constant(s) failed to compile; \
 serialized the grounded subset ({status.named} named, \
-{status.uniqueAnon} unique constants)"
+{status.uniqueAnon} unique constants; exiting 4)"
     stream.putStrLn verdict
     for (n, r) in (rootCausesFirst status.ungrounded.toList).take 10 do
       stream.putStrLn s!"  [ungrounded] {n}: {(r.replace "\n" " ").take 200}"
@@ -425,7 +426,9 @@ serialized the grounded subset ({status.named} named, \
 
   if p.hasFlag "json" then
     IO.println (Lean.Json.mkObj [
-      ("ok", Lean.Json.bool true),
+      ("ok", Lean.Json.bool (!isPartial)),
+      ("partial", Lean.Json.bool isPartial),
+      ("ungroundedCount", Lean.toJson ungroundedCount),
       ("output", Lean.Json.str outPath),
       ("root", Lean.Json.str status.root),
       ("bytes", Lean.toJson size),
@@ -444,13 +447,13 @@ serialized the grounded subset ({status.named} named, \
     let tput := if elapsed > 0
       then totalConsts.toFloat * 1000.0 / elapsed.toFloat else 0.0
     let peakRss ← TracingTexray.peakTreeRssBytes
-    Ix.Benchmark.Results.writeRow (flag.as! String) key "ok"
+    Ix.Benchmark.Results.writeRow (flag.as! String) key (if isPartial then "partial" else "ok")
       [ ("compile-time", Ix.Benchmark.Results.jsonRound 3 secs)
       , ("file-size", Lean.toJson size)
       , ("constants", Lean.toJson totalConsts)
       , ("throughput", Ix.Benchmark.Results.jsonRound 2 tput)
       , ("peak-rss", Lean.toJson peakRss) ]
-  return 0
+  return if isPartial then Ix.Cli.Options.exitPartial else 0
 
 /-- `ix compile`: the kernel's limits resolved over `Ix.Typing.typingLimits` (a malformed one
 is a usage error, exit 2) and printed when not at their defaults; the threads sized from them

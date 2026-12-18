@@ -700,11 +700,11 @@ def runLive : IO UInt32 := do
       unless defaultCode == 0 && mentions defaultOut acceptance &&
           !mentions defaultOut BatchVerifier.rustOnlyNotice do
         throw (IO.userError s!"pure-verify-live: default ix verify failed ({defaultCode}):\n{defaultOut}")
-      let (rustCode, rustOut) ← runIx #["verify", "--rust-verifier", proofHex]
+      let (rustCode, rustOut) ← runIx #["dev", "verify", "--rust-verifier", proofHex]
       unless rustCode == 0 && mentions rustOut acceptance && mentions rustOut BatchVerifier.rustOnlyNotice do
-        throw (IO.userError s!"pure-verify-live: Rust ix verify failed ({rustCode}):\n{rustOut}")
+        throw (IO.userError s!"pure-verify-live: Rust ix dev verify failed ({rustCode}):\n{rustOut}")
 
-      let (mixedCode, mixedOut) ← runIx #["verify", "--rust-verifier", "--ixvm-vk", vkFile.toString, proofHex]
+      let (mixedCode, mixedOut) ← runIx #["dev", "verify", "--rust-verifier", "--ixvm-vk", vkFile.toString, proofHex]
       unless mixedCode != 0 && mentions mixedOut "cannot be combined" do
         throw (IO.userError s!"pure-verify-live: conflicting verifier flags returned {mixedCode}:\n{mixedOut}")
 

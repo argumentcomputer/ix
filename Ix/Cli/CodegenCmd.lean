@@ -66,6 +66,6 @@ def codegenCmd : Cli.Cmd :=
       "cuda";  "With -o/--out, also write CUDA trace writers."
   ] (#[
     outFlag "Write the certified Aiur programs' generated Rust sources under this directory."
-  ] ++ ixvmBackendFlags ++ aggrBackendFlags ++ verifierArtifactFlags)
+  ] ++ ixvmBackendFlags ++ ixvmDevFlags ++ aggrBackendFlags ++ verifierArtifactFlags)
 
 end

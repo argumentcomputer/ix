@@ -127,7 +127,16 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
   IO.FS.writeBinFile corrupt (good.set! (good.size - 1) (good.get! (good.size - 1) ^^^ 1))
   let corrupted ← ix exe home (#["verify"] ++ envArgs ++ proofs.toArray ++
     #["--binding-proof", corrupt.toString])
-  let refused ← ix exe home (#["aggregate"] ++ envArgs ++ proofs.toArray ++ #["--no-write"])
+  let aggrEnv? ← IO.getEnv "IX_AGGR_ARTIFACT"
+  let aggrModeArgs : Array String := match aggrEnv? with
+    | some p =>
+      if !p.isEmpty && !((p.splitOn "fixed-ixvm").length > 1) &&
+         !((p.splitOn "aggregation-c").length > 1) &&
+         !((p.splitOn "aggregation-a").length > 1) then
+        #["--aggr-mode", "dynamic"]
+      else #[]
+    | none => #[]
+  let refused ← ix exe home (#["aggregate"] ++ aggrModeArgs ++ envArgs ++ proofs.toArray ++ #["--no-write"])
   let proven := if traceShards then "proven as trace-shard batches " else ""
   let refusals := #[
     (s!"{label}: {proofs.length} shard proofs {proven}that assume the binding compose with the binding proof",
@@ -138,14 +147,14 @@ private def claimSet (exe : String) (home dir : System.FilePath) (label : String
     (s!"{label}: with the binding proof corrupted they do not compose", corrupted.exitCode != 0),
     (s!"{label}: without the binding proof the aggregate refuses them", refused.exitCode != 0)]
   unless aggregate do return refusals
-  let aggregated ← ix exe home (#["aggregate"] ++ envArgs ++ proofs.toArray ++
+  let aggregated ← ix exe home (#["aggregate"] ++ aggrModeArgs ++ envArgs ++ proofs.toArray ++
     #["--binding-proof", bindingProof.toString])
   let root := (lines aggregated.stdout).getLast?.getD ""
   let verified ← if aggregated.exitCode == 0 && isAddressHex root then
-      (·.exitCode == 0) <$> ix exe home (#["verify", "--aggregate", root] ++ envArgs)
+      (·.exitCode == 0) <$> ix exe home (#["verify", "--aggregate"] ++ aggrModeArgs ++ #[root] ++ envArgs)
     else pure false
   let crossBackendRejected ← if aggregated.exitCode == 0 && isAddressHex root then
-      (·.exitCode != 0) <$> ix exe home (#["verify", "--aggregate", "--backend", "ixvm-a", root] ++ envArgs)
+      (·.exitCode != 0) <$> ix exe home (#["verify", "--aggregate"] ++ aggrModeArgs ++ #["--backend", "ixvm-a", root] ++ envArgs)
     else pure false
   return refusals ++ #[
     (s!"{label}: the aggregate with the binding proof file succeeds",

@@ -191,6 +191,14 @@ def run : IO UInt32 := do
     check "  under every flag" (mentions o "refused:") o
     let o ← invoke (#["verify", "--aggregate", toString catalogRoot] ++ artifacts ++ everyFlag)
     check "  and as an aggregate root without --ixc" (mentions o "refused:" && mentions o "--ixc") o
+    -- Track B strictest default: `ix verify --aggregate <checkEnv>` without `--ixe` fails closed
+    -- unless `--root-only` is passed.
+    let oNoIxe ← invoke (#["verify", "--aggregate", toString unconditional] ++ artifacts)
+    check "ix verify --aggregate without --ixe refuses, naming --ixe and --root-only"
+      (mentions oNoIxe "refused:" && mentions oNoIxe "--ixe" && mentions oNoIxe "--root-only") oNoIxe
+    let oRootOnly ← invoke (#["verify", "--aggregate", "--root-only", toString unconditional] ++ artifacts)
+    check "  and clears the --ixe guard when --root-only is supplied"
+      (!mentions oRootOnly "has no --ixe environment binding") oRootOnly
     -- another specification set
     let stale ← wrapperOf home (.checkEnv { ctx with spec := otherSpec } (addr "root") none)
     let o ← verify stale everyFlag

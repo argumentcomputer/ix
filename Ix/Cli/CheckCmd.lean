@@ -64,6 +64,11 @@ def checkVmCmd : Cli.Cmd :=
 end Ix.Cli.CheckCmd
 
 open Ix.Cli.CheckCmd Ix.Cli.Options in
+def devCheckVmCmd : Cli.Cmd :=
+  renameCmd (withFlags checkVmCmd ixvmDevFlags) "check-vm"
+    (some "DEV ONLY: execute or plan the IxVM circuit with developer bypass flags (--dev-keys, --allow-uncertified-ixvm).")
+
+open Ix.Cli.CheckCmd Ix.Cli.Options in
 def checkCmd : Cli.Cmd :=
   mkGroupCmd
     "check"

@@ -736,17 +736,45 @@ def exitUnsupported : UInt32 := 8
 /-- A whole admission succeeded with a tier axiom or a main in the tier. -/
 def exitTier : UInt32 := 9
 
-/-- Preserve genuine rejects even when declines were requested. A record-only
-check cannot discharge a request for whole-artifact admission. -/
-def runExit (report : CheckReport) (wholeRequested : Bool) (hostRequested : Bool := false)
+/-- Preserve genuine rejects even when declines were requested. A partial, selected,
+capped, `--allow-declined`, or unbound run cannot exit `0`: exit `0` implies whole-artifact
+admission succeeded cleanly (`runExit_zero`, `L2`). -/
+@[expose] def runExit (report : CheckReport) (wholeRequested : Bool) (hostRequested : Bool := false)
     (allowDeclined : Bool := false) : UInt32 :=
   if report.hasReject then Ix.Benchmark.Results.exitRejected
   else if !report.failures.isEmpty then exitUnsupported
   else if hostRequested && report.hostStatement.isNone then Ix.Benchmark.Results.exitUsage
-  else if wholeRequested && (allowDeclined || report.artifactAdmission.isNone) then exitPartial
+  else if !wholeRequested || allowDeclined || report.artifactAdmission.isNone then exitPartial
   else if !report.conditionalOn.isEmpty then exitConditional
   else if report.tier.active then exitTier
   else 0
+
+/-- `runExit` returns `0` only when whole-artifact admission ran and succeeded with zero
+rejections, zero failures, no `--allow-declined`, no conditional user axioms, and no active
+typing tier (`L2`). -/
+theorem runExit_zero {report : CheckReport} {wholeRequested hostRequested allowDeclined : Bool}
+    (h : runExit report wholeRequested hostRequested allowDeclined = 0) :
+    report.hasReject = false ∧
+    report.failures.isEmpty = true ∧
+    wholeRequested = true ∧
+    allowDeclined = false ∧
+    report.artifactAdmission.isSome = true ∧
+    report.conditionalOn.isEmpty = true ∧
+    report.tier.active = false := by
+  unfold runExit at h
+  split at h
+  · exact absurd h (by decide)
+  · split at h
+    · exact absurd h (by decide)
+    · split at h
+      · exact absurd h (by decide)
+      · split at h
+        · exact absurd h (by decide)
+        · split at h
+          · exact absurd h (by decide)
+          · split at h
+            · exact absurd h (by decide)
+            · simp_all [Option.isSome_iff_ne_none]
 
 /-- The results-row status of a completed run (`Ix.Benchmark.Results`): its
 exit status (`runExit`, no host statement asked for) by name. -/
@@ -1562,17 +1590,27 @@ def parseOptions (p : Cli.Parsed) (path : String) : IO (Except DriverError Optio
   let settings ← match ← Ix.Cli.KernelLimits.resolveCli artifactLimits p with
     | .ok s => pure s | .error e => return .error (.usage s!"[check] {e}")
   let cfg ← match ← checkConfig p settings with | .ok c => pure c | .error e => return .error e
+  if p.hasFlag "host-v1" && p.hasFlag "host-v2" then
+    return .error (.usage "[check] --host-v1 and --host-v2 cannot be combined")
   let string (flag : String) := (p.flag? flag).map (·.as! String)
+  let hostOut? := string "host-out"
+  let hostStore := p.hasFlag "host-store"
+  let hostV1 := p.hasFlag "host-v1"
+  -- Default to IXHC v2 whenever a host receipt is requested (`--host-out` / `--host-store` / `--host-v2`),
+  -- unless `--host-v1` explicitly opts into the legacy v1 receipt format.
+  let hostV2 := (hostOut?.isSome || hostStore || p.hasFlag "host-v2") && !hostV1
   let o : Options := {
     path, cfg, anon := p.hasFlag "anon", allowUserAxioms := p.hasFlag "allow-user-axioms"
     hasConsts := (p.flag? "consts").isSome || (p.flag? "consts-file").isSome
     only := (← ConstsFile.gather p), cap := (p.flag? "max").map (·.as! Nat)
     json? := string "bench-out", jsonName? := string "bench-name", perConst? := string "per-const"
-    failOut? := string "fail-out", hostOut? := string "host-out", hostStore := p.hasFlag "host-store"
-    hostV2 := p.hasFlag "host-v2"
+    failOut? := string "fail-out", hostOut?, hostStore
+    hostV2
     allowCustomLiteralSupport := p.hasFlag "allow-custom-literal-support"
     stdoutJson := p.hasFlag "json"
     settings }
+  if hostV1 && !o.hostOut?.isSome && !o.hostStore then
+    return .error (.usage "[check] --host-v1 requires --host-out or --host-store")
   if o.hostRequested && (o.hasConsts || o.cap.isSome || o.cfg.allowDeclined) then
     return .error (.usage "[check] host statement output requires a complete bound artifact check")
   if o.perName?.isSome && o.failOut?.isSome then
@@ -1841,9 +1879,10 @@ def checkLeanCmd : Cli.Cmd :=
       "allow-user-axioms"; "Admit safe axioms beyond the standard three (requires axiom role bindings; conditional runs exit 5 with no host statement)."
       "allow-declined"; "Uncertified record-only mode, without whole-artifact admission or a host statement."
       "fail-out" : String; "Write failing selected labels in consts-file format."
-      "host-v2"; "Issue IXHC v2 binding executable digest, reference table, pin policy, limits and main partition."
-      "host-out" : String; "Write the checked whole-artifact host admission statement (certified unconditional runs only)."
-      "host-store"; "Persist the checked host admission statement in the content-addressed store."
+      "host-v2"; "Issue IXHC v2 binding executable digest, reference table, pin policy, limits and main partition (default whenever --host-out/--host-store is used)."
+      "host-v1"; "Opt in to legacy IXHC v1 receipt format (omits executable digest, pin policy, limits, and main partition)."
+      "host-out" : String; "Write the checked whole-artifact host admission statement (IXHC v2 by default; certified unconditional runs only)."
+      "host-store"; "Persist the checked host admission statement in the content-addressed store (IXHC v2 by default)."
       "allow-custom-literal-support"; "Run under RolePins.trustAnchors (leaves literal-support roles unpinned while keeping True/True.intro pinned)."
       consts : String; "Comma-separated selected names or anonymous addresses."
       "consts-file" : String; "Selected labels, one per line; # introduces comments."

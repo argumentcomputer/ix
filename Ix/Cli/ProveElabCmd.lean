@@ -111,7 +111,7 @@ def runProveElab (p : Cli.Parsed) : IO UInt32 := do
     let explicitVk? ← ((p.flag? "frontend-vk-digest").map (·.as! String)).mapM
       (FormalKeys.normalizeHex64 "--frontend-vk-digest")
     let cliEntry? := (p.flag? "frontend-entry").map (·.as! Nat)
-    let allowDevKeys := p.hasFlag "dev-keys"
+    let allowDevKeys := FormalAiur.devKeysForFrontend p
     FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
     let _ ← FormalKeys.checkCompiledFrontend kind.programName livePkgAddr key index
       explicitPkg? explicitVk? (pin.vkBlake3?.map toString) cliEntry? allowDevKeys pin.entryIndex?
@@ -133,6 +133,7 @@ def runProveElab (p : Cli.Parsed) : IO UInt32 := do
       if p.hasFlag "json" then
         IO.println (Lean.Json.mkObj [
           ("ok", Lean.Json.bool true),
+          ("proofGenerated", Lean.Json.bool false),
           ("mode", Lean.Json.str "execute"),
           ("circuit", Lean.Json.str kind.programName),
           ("claim", Lean.Json.str (toString claimDigest)),
@@ -140,7 +141,7 @@ def runProveElab (p : Cli.Parsed) : IO UInt32 := do
           ("output", Lean.Json.str (toString elabClaim.outputAddr))
         ]).compress
       else
-        IO.println s!"ok: {kind.programName} executed ElabClaim {claimDigest}"
+        IO.println s!"[exec-only] {kind.programName} executed ElabClaim {claimDigest} (execution only; no STARK proof generated)"
       return exitOk
     let some address := result.address
       | IO.eprintln s!"{kind.programName} proving failed with status {result.code}"; return exitError
@@ -193,9 +194,11 @@ def proveElabCmd : Cli.Cmd :=
       source : String; "Path to `.ix` source file (required unless proving `--stx` with `--claim`)."
   ] (#[
     outFlag "Output proof file path (default: `elab-<claim-hash>.proof`). Also persisted to the store.",
-    jsonFlag,
-    boolFlag "allow-uncertified-ixvm" "Opt in to an uncertified frontend artifact (not covered by frontend soundness theorems).",
-    boolFlag "dev-keys" "Allow unpinned development frontend artifact/keys (not production-secure)."
+    jsonFlag
   ] ++ frontendArtifactFlags)
+
+open Ix.Cli.ProveElabCmd Ix.Cli.Options in
+def devProveElabCmd : Cli.Cmd :=
+  withFlags proveElabCmd ixvmDevFlags
 
 end

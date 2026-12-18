@@ -4,17 +4,17 @@
 
   The soundness statements of `Ix.Cert.MultiStark.PinnedSoundness` are about
   the Lean verifier `Ix.Cert.MultiStark.verifyBatchBytes` on the key, claims
-  and proof bytes, under runnable hypotheses on the key. `ix verify` runs both
-  (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`) on every batch proof (`Mode.lean`):
-  its answer decides, and the Rust verifier of the prover library runs as a
-  cross-check, and so does the pure-Lean production verifier of the base's
-  `ix verify` (`Ix.Cli.PureStarkVerifier`, passed as `production`); a proof is
-  accepted only when all accept, and a disagreement is reported as one. `--rust-verifier` selects `Mode.rust`: the Rust
-  verifier alone decides, and `ix verify` prints that no Lean theorem covers
-  the acceptance (`rustOnlyNotice`).
-  Commands other than `ix verify` (the acceptance checks `ix prove` and
-  `ix aggregate` run on proofs they produced) keep the Rust verifier
-  (`Mode.internal`).
+  and proof bytes, under runnable hypotheses on the key. Every command defaults
+  to `Mode.lean` (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`): the Lean
+  verifier decides, the Rust verifier of the prover library runs as a
+  cross-check, and so does the pure-Lean production verifier
+  (`Ix.Cli.PureStarkVerifier`, passed as `production`); a proof is accepted
+  only when all accept, and a disagreement is reported as one. Under
+  `ix dev verify --rust-verifier`, `Mode.rust` lets the Rust verifier alone
+  decide and prints that no Lean theorem covers the acceptance (`rustOnlyNotice`).
+  There is no disk key-check cache: every key check runs in-process (memoized
+  only within the current process for identical `(claimLength, key, source)`
+  triples).
 
   A second, opt-in path (`checkProduction`): `ix verify --ixvm-vk <key>` /
   `--aggr-vk <key>` loads no program and calls no Rust code; the pure-Lean
@@ -66,9 +66,10 @@ initialize verifierRef : IO.Ref (Option Verifier) ← IO.mkRef none
 startup (`installQrom64`, `Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23`). -/
 initialize qrom64VerifierRef : IO.Ref (Option Verifier) ← IO.mkRef none
 
-/-- The mode of the running command: `Mode.internal` unless `ix verify` selects another
-(`select`). -/
-initialize modeRef : IO.Ref Mode ← IO.mkRef .internal
+/-- The mode of the running command: defaults to `Mode.lean` (strictest verifier everywhere,
+including producer self-checks in `ix aggregate`, `ix prove`, and `--skip-proven`). Only
+`ix dev verify --rust-verifier` switches to `Mode.rust`. -/
+initialize modeRef : IO.Ref Mode ← IO.mkRef .lean
 
 /-- Whether `ix verify` enforces opt-in `64.0`-bit QROM active trace log-degree caps
 (`--qrom64`). Off by default to preserve full-cap Lean + Rust parity (including honest `2^23`
@@ -95,7 +96,14 @@ def install (v : Verifier) : IO Unit := verifierRef.set (some v)
 `preprocessedHeight ≤ 2^23`). -/
 def installQrom64 (v : Verifier) : IO Unit := qrom64VerifierRef.set (some v)
 
-/-- What `ix verify` prints after a diagnostic `--rust-verifier` acceptance. -/
+/-- Canonical Release 0.5 zero-knowledge in-progress disclosure printed on EVERY hiding
+(`--mode stark-zk`) proving, compressing, or verifying run. -/
+def zkInProgressNotice : String :=
+  "  NOTICE (ZK IN PROGRESS — RELEASE 0.5): Zero-knowledge (stark-zk) end-to-end certification \
+  and Rust prover witness hiding are NOT proved for Release 0.5 (only the outer hiding verifier's \
+  123.7-bit soundness is proved). No privacy claim is made; do not rely on hiding guarantees."
+
+/-- What `ix dev verify` prints after a diagnostic `--rust-verifier` acceptance. -/
 def rustOnlyNotice : String :=
   "  warning (diagnostic only): --rust-verifier bypassed the Lean batch and pure-Lean \
   verifiers, Lean key and outer claim/acceptance checks, and hiding query-budget checks; \
@@ -174,7 +182,7 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
       rejectRecursiveBatchQrom64 label claims
     let some verify ← verifierRef.get
       | throw (IO.userError s!"{label}: this program has no Lean batch verifier; \
-          pass --{rustFlag} to verify with the Rust verifier alone")
+          use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
     let ok ← IO.lazyPure fun _ => verify key claims proof
     let rustError ← try rust; pure none catch e => pure (some (toString e))
     match ok, rustError with
@@ -245,133 +253,29 @@ initialize fixedCheckedRef : IO.Ref (Array (Nat × ByteArray × ByteArray)) ← 
 /-- Install the key check this program runs. -/
 def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
 
-/-! ## The cache of passed key checks
+/-! ## In-process key checks (no disk cache)
 
-A key check (`checkFixed`, `checkOuter`) is a pure function of its inputs, and on the IxVM,
-aggregation and outer keys it costs seconds, so with the cache enabled a pass is recorded on disk
-and not rerun. The cache is **off unless asked for** (`IX_KEY_CHECK_CACHE=1`): by default every
-key check runs, and no file stands in for it.
-
-**Trust model.** The cache is a local file tree under the user's home directory
-(`~/.ix/cache/key-checks`, `~/.ix/cache/outer-key-checks`). It is an optimisation, not evidence:
-anyone who can write it can make `ix verify` skip a key check, and with it the key hypothesis of
-the soundness theorem the check discharges (`Pinned.ixVerify_hypotheses`,
-`OuterCompact.outerVerify_hypotheses`, `OuterZkChecks.outerVerify_zk_hypotheses`). It is read and
-written only when the environment variable `IX_KEY_CHECK_CACHE` is a non-empty value other than
-`0` (or `cacheEnabledRef` says so); `IX_NO_KEY_CHECK_CACHE` (non-empty, not `0`) turns it off
-whatever else is set.
-
-**Keying.** An entry records every input the check's answer depends on (`KeyCheckRecord`): the
-checker and its version, the mode (batch, transparent outer or hiding outer), the profile name,
-and the BLAKE3 digests of the key bytes and of the remaining input bytes (program source or fixed
-traces). Its file is named by all of them (`KeyCheckRecord.path`) and holds the record's rendering
-(`KeyCheckRecord.render`); it counts as a pass only when its contents equal the rendering of the
-record of the current inputs exactly. A missing, unreadable or differing entry means the check
-runs. -/
-
-/-- The inputs a key check's answer depends on, as the cache records them: `check` names the
-checker and its version, `mode` and `profile` the verifier configuration it runs under, and
-`keyDigest` and `inputDigest` the BLAKE3 digests of the key bytes and of the other input bytes. -/
-structure KeyCheckRecord where
-  check : String
-  mode : String
-  profile : String
-  keyDigest : String
-  inputDigest : String
-  deriving BEq, Repr, Inhabited
-
-/-- The bytes of `s` in lowercase hexadecimal: file-name-safe and injective. -/
-def hexOfString (s : String) : String :=
-  let digit (n : Nat) : Char := "0123456789abcdef".toList[n]!
-  s.toUTF8.foldl (fun acc b => (acc.push (digit (b.toNat / 16))).push (digit (b.toNat % 16))) ""
-
-/-- The contents of a cache entry: one line per field, each field hex-encoded so that no field's
-contents can be read as another field. -/
-def KeyCheckRecord.render (r : KeyCheckRecord) : String :=
-  s!"check {hexOfString r.check}\nmode {hexOfString r.mode}\nprofile {hexOfString r.profile}\n\
-    key {hexOfString r.keyDigest}\ninput {hexOfString r.inputDigest}\n"
-
-/-- The cache entry of `r` under `root`: `<root>/<key>/<input>/<check>.<mode>.<profile>`, each
-field hex-encoded. -/
-def KeyCheckRecord.path (root : System.FilePath) (r : KeyCheckRecord) : System.FilePath :=
-  root / hexOfString r.keyDigest / hexOfString r.inputDigest /
-    s!"{hexOfString r.check}.{hexOfString r.mode}.{hexOfString r.profile}"
-
-/-- The directory the key-check caches live under, when not `~/.ix/cache`. -/
-initialize cacheRootRef : IO.Ref (Option System.FilePath) ← IO.mkRef none
-
-/-- The key-check cache directory `name`: `~/.ix/cache/<name>`, or `<root>/<name>` when
-`cacheRootRef` holds `root`. -/
-def keyCheckCacheDir (name : String) : IO System.FilePath := do
-  match ← cacheRootRef.get with
-  | some root => return root / name
-  | none => return (← StoreIO.toIO Store.getHomeDir) / ".ix" / "cache" / name
-
-/-- Whether the key-check cache is enabled in this process, when not from the environment
-(`keyCheckCacheDisabled`); set by tests. -/
-initialize cacheEnabledRef : IO.Ref (Option Bool) ← IO.mkRef none
-
-private def envFlag (name : String) : IO Bool := do
-  match ← IO.getEnv name with
-  | some v => return v != "" && v != "0"
-  | none => return false
-
-/-- Whether the key-check cache is off: always under `IX_NO_KEY_CHECK_CACHE`; otherwise unless
-`cacheEnabledRef` or `IX_KEY_CHECK_CACHE` enables it. Off by default, so no cache entry stands in
-for a key check unless the user asked for that. -/
-def keyCheckCacheDisabled : IO Bool := do
-  if ← envFlag "IX_NO_KEY_CHECK_CACHE" then return true
-  match ← cacheEnabledRef.get with
-  | some enabled => return !enabled
-  | none => return !(← envFlag "IX_KEY_CHECK_CACHE")
-
-/-- **Run a key check through the cache** in directory `dir`: if the entry of `r` holds exactly
-`r.render`, `run` is skipped and the answer is `true`; otherwise `run` decides, and a pass is
-recorded (written to a temporary file and renamed, so that a reader sees a whole entry or none). -/
-def cachedKeyCheck (dir : System.FilePath) (r : KeyCheckRecord) (run : IO Bool) : IO Bool := do
-  let disabled ← keyCheckCacheDisabled
-  let path := r.path dir
-  let hit ← if disabled then pure false else
-    try pure ((← IO.FS.readFile path) == r.render) catch _ => pure false
-  if hit then return true
-  let ok ← run
-  if ok && !disabled then
-    try
-      if let some d := path.parent then IO.FS.createDirAll d
-      let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
-      IO.FS.writeFile tmp r.render
-      IO.FS.rename tmp path
-    catch _ => pure ()
-  return ok
-
-/-- The batch key check whose answers the cache holds. Change it whenever the check's answers
-may change, so that older entries are no longer read. -/
-def fixedCheckVersion : String := "key-checks/4"
-
-/-- The cache record of a batch key check. The check reads the claim length, the key bytes and the
-program source (its FRI profile is the one the key names); the claim length is recorded as the
-profile. -/
-def fixedRecord (claimLength : Nat) (key source : ByteArray) : KeyCheckRecord :=
-  { check := fixedCheckVersion, mode := "batch", profile := s!"claim-length {claimLength}",
-    keyDigest := toString (Address.blake3 key), inputDigest := toString (Address.blake3 source) }
+A key check (`checkFixed`, `checkOuter`) is a pure function of its inputs. Disk caching
+(`IX_KEY_CHECK_CACHE`) was removed so no local file under `~/.ix/cache/` can ever stand in
+for a Lean key check or bypass the key hypotheses of the soundness theorems. Within a
+single process, `fixedCheckedRef` memoizes `(claimLength, key, source)` triples that
+already passed `checkFixed` in this process. -/
 
 /-- **Check a key** in `Mode.lean` with CertiFRI's bundled key checker, on the fixed traces of
 its program's fixed tables if it has any, the per-key bounds, and the consumer's claim length
 `claimLength` (`Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck`). A pass is recorded for the
-triple of claim length, key and program source, in this process (`fixedCheckedRef`) and in the
-cache (`cachedKeyCheck` on `fixedRecord`), and not rerun for the same triple. Throws when the check
-fails or this program has none. -/
+triple of claim length, key and program source in this process (`fixedCheckedRef`) only, never on
+disk. Throws when the check fails or this program has none. -/
 def checkFixed (label : String) (claimLength : Nat) (key : ByteArray) (source : IO ByteArray) :
     IO Unit := do
   unless (← modeRef.get) == .lean do return
   let some check ← fixedCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean key check; \
-        pass --{rustFlag} to verify with the Rust verifier alone")
+        use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
   let src ← source
   if (← fixedCheckedRef.get).any (fun (n, k, s) => n == claimLength && k == key && s == src) then
     return
-  let ok ← cachedKeyCheck (← keyCheckCacheDir "key-checks") (fixedRecord claimLength key src)
-    (IO.lazyPure fun _ => check claimLength key src)
+  let ok ← IO.lazyPure fun _ => check claimLength key src
   unless ok do
     throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's \
       fixed traces")
@@ -460,16 +364,17 @@ def outerLeanNotice : String :=
   Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
   witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted."
 
-/-- Scope of strict hiding outer verification. -/
+/-- Scope of strict hiding outer verification (includes the canonical ZK in-progress notice). -/
 def outerZkNotice : String :=
-  "  note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof. \
+  s!"{zkInProgressNotice}\n\
+  note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof. \
   OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7 bounds the pinned verifier at \
   123.7 bits of hashing work under the fixed-root hypothesis. \
   Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
   witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted. \
   The Rust prover has no proved hiding guarantee."
 
-/-- What `ix verify --dev-keys` prints after the Lean verifier checked an outer proof under an
+/-- What `ix dev verify --dev-keys` prints after the Lean verifier checked an outer proof under an
 unpinned development key, withholding the production 124/123.7-bit theorem notice. -/
 def outerDevKeysNotice : String :=
   "  WARNING: --dev-keys outer proof checked structurally in Lean \
@@ -477,10 +382,12 @@ def outerDevKeysNotice : String :=
 
 /-- Select the post-verification outer-proof notice for the active verifier mode, ZK flag, and
 `--dev-keys` flag. Withholds the production 124/123.7-bit notices under `--dev-keys` and
-`--rust-verifier`. -/
+`--rust-verifier`, and always includes `zkInProgressNotice` whenever `zk = true`. -/
 def outerNoticeFor (mode : Mode) (zk devKeys : Bool) : String :=
-  if mode != .lean then rustOnlyNotice
-  else if devKeys then outerDevKeysNotice
+  if mode != .lean then
+    if zk then s!"{zkInProgressNotice}\n{rustOnlyNotice}" else rustOnlyNotice
+  else if devKeys then
+    if zk then s!"{zkInProgressNotice}\n{outerDevKeysNotice}" else outerDevKeysNotice
   else if zk then outerZkNotice
   else outerLeanNotice
 
@@ -494,24 +401,12 @@ initialize outerPinnedKeyCheckerRef : IO.Ref (Option OuterPinnedKeyChecker) ← 
 def installOuterPinnedKey (c : OuterPinnedKeyChecker) : IO Unit :=
   outerPinnedKeyCheckerRef.set (some c)
 
-/-- The outer key check whose answers the cache holds, as `fixedCheckVersion` is for batch
-keys. -/
-def outerKeyCheckVersion : String := "outer-key-checks/3"
-
-/-- The cache record of an outer key check. `outerKeyChecks zk profile key fixed` reads the mode
-(hiding or not), the profile name (through `outerProfile` and `outerPreset`), the key bytes and
-the fixed-trace bytes, and the record holds all four. -/
-def outerRecord (zk : Bool) (profile : String) (key fixed : ByteArray) : KeyCheckRecord :=
-  { check := outerKeyCheckVersion, mode := if zk then "zk" else "transparent", profile,
-    keyDigest := toString (Address.blake3 key), inputDigest := toString (Address.blake3 fixed) }
-
 /-- **Decide acceptance of an outer proof** in `Mode.lean`, after the Rust verifier accepted it:
 the outer claim must carry the inner key and statement digests `ix verify` computed
 (`innerVk`, `stmt`), the Lean outer verifier must accept the inputs the Rust verifier read, and
-the outer key must pass the Lean key check on the outer fixed traces in this mode and profile
-(through the cache, `cachedKeyCheck` on `outerRecord`), or the pinned-VK structural key check
-when `fixed` is empty and a pinned-VK checker is installed. A check that fails or cannot run
-throws, naming `label`. -/
+the outer key must always pass the Lean key check on the outer fixed traces in this mode and
+profile (no disk cache), or the pinned-VK structural key check when `fixed` is empty and a
+pinned-VK checker is installed. A check that fails or cannot run throws, naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
     (key claims proof fixed innerVk stmt : ByteArray)
     (tiling2Meta? : Option OuterTiling2ClaimCheck := none)
@@ -530,7 +425,7 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   | some tilingMeta =>
     let some claimCheck ← outerClaimTiling2CheckerRef.get
       | throw (IO.userError s!"{label}: this program has no Lean lean-tiling2-v1 outer claim \
-          check; pass --{rustFlag} to verify with the Rust verifier alone")
+          check; use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
     unless claimCheck tilingMeta claims innerVk stmt do
       throw (IO.userError s!"{label}: the lean-tiling2-v1 outer claim does not match the pinned \
         claim shape and chained inner digests ix verify computed")
@@ -539,7 +434,7 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
     | some expectedEntry =>
       let some wideCheck ← outerClaimWideCheckerRef.get
         | throw (IO.userError s!"{label}: this program has no Lean entry-pinned wide outer claim \
-            check; pass --{rustFlag} to verify with the Rust verifier alone")
+            check; use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
       unless wideCheck expectedEntry claims innerVk stmt do
         throw (IO.userError s!"{label}: the wide outer claim does not match expected entry index \
           {expectedEntry} and the inner key and statement digests ix verify computed")
@@ -548,27 +443,25 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
         or expected wide entry index (legacy unpinned outerClaimOkCompat fallback removed, IX-81)")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
-        pass --{rustFlag} to verify with the Rust verifier alone")
+        use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
   let ok ← IO.lazyPure fun _ => check zk profile key claims proof
   unless ok do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean outer verifier rejects the \
       proof, which the Rust verifier accepts")
-  let keyCheckFn : IO Bool :=
+  let ok ←
     if fixed.isEmpty then do
       match ← outerPinnedKeyCheckerRef.get with
       | some pinnedCheck => IO.lazyPure fun _ => pinnedCheck zk profile key
       | none =>
         let some keyCheck ← outerKeyCheckerRef.get
           | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
-              pass --{rustFlag} to verify with the Rust verifier alone")
+              use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
         IO.lazyPure fun _ => keyCheck zk profile key fixed
     else do
       let some keyCheck ← outerKeyCheckerRef.get
         | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
-            pass --{rustFlag} to verify with the Rust verifier alone")
+            use `ix dev verify --{rustFlag}` to verify with the Rust verifier alone")
       IO.lazyPure fun _ => keyCheck zk profile key fixed
-  let ok ← cachedKeyCheck (← keyCheckCacheDir "outer-key-checks")
-    (outerRecord zk profile key fixed) keyCheckFn
   unless ok do
     throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
       fixed traces")

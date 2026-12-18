@@ -148,7 +148,10 @@ def runVerify (p : Cli.Parsed) : IO UInt32 := do
   try
     let summary ← rsCatalogVerifyFFI ixc deep
     if p.hasFlag "json" then
-      IO.println summary
+      match Lean.Json.parse summary with
+      | .ok (.obj kvs) =>
+        IO.println (Lean.Json.obj (kvs.insert "proofVerified" (Lean.Json.bool false))).compress
+      | _ => IO.println summary
     else
       match Lean.Json.parse summary with
       | .ok json =>
@@ -157,7 +160,7 @@ def runVerify (p : Cli.Parsed) : IO UInt32 := do
         let num (k : String) : String :=
           match (json.getObjVal? k).toOption with
           | some v => v.compress | none => "?"
-        IO.println s!"[catalog] OK: {num "members"} member(s), \
+        IO.println s!"[catalog] structure-ok (structural hash check only; no STARK proof verified): {num "members"} member(s), \
 {num "unionConsts"} union constants ({field "profile"}\
 {if deep then ", deep" else ""})"
         IO.println s!"[catalog] members_root {field "membersRoot"}"

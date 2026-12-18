@@ -1,3 +1,4 @@
+import Ix.Ledger.AcceptPaths
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
@@ -6,6 +7,7 @@ import IxVM_A_Refinement.Endpoint.EvalSound
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.MultiStark.OuterZkSound
 import Ix.Cert.MultiStark.OuterCompiledPinnedSound
+import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
 import Ix.HostAdmission.Theorems
@@ -15,6 +17,9 @@ import Ix.Cert.Security.GuardedCounts
 import Ix.Cert.Security.GuardedArity
 import Ix.Cert.Security.GuardedPerChannel
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
+import IxCCCorrect.CliCompile
+import IxCCCorrect.ShapedT
+import IxCCCorrect.CellsGroundedSound
 import IxCCCorrect.Ep1Bridge.Shipped
 
 /-! Check the CLI's theorem references against the built declarations.
@@ -193,6 +198,42 @@ run_cmd do
     unless checked.contains required do
       throwError "Missing CLI coverage for {required}"
   logInfo m!"Resolved {checked.toList.length} CLI theorem citations against compiled declarations"
+
+  -- Fail-closed enforcement of the 84-accept-path theorem ledger (`Ix.Ledger.AcceptPaths`, R20).
+  let ledgerSummary ← match Ix.Ledger.AcceptPaths.validateLedger with
+    | .ok s => pure s
+    | .error err => throwError "84-accept-path ledger invariant violation: {err}"
+  let ledgerTheorems := Ix.Ledger.AcceptPaths.allCitedTheorems
+  for thmStr in ledgerTheorems do
+    let n := thmStr.toName
+    unless (env.find? n).any (· matches .thmInfo _) do
+      throwError "Ix/Ledger/AcceptPaths.lean cites missing or non-theorem declaration {n}"
+  -- Live CLI source guards tied to the ledger's Track B guarantees.
+  let batchSrc ← IO.FS.readFile "Ix/Cli/BatchVerifier.lean"
+  unless batchSrc.contains "initialize modeRef : IO.Ref Mode ← IO.mkRef .lean" do
+    throwError "Ix/Cli/BatchVerifier.lean: modeRef must default to .lean"
+  if batchSrc.contains "IO.getEnv \"IX_KEY_CHECK_CACHE\"" || batchSrc.contains "cachedKeyCheck" then
+    throwError "Ix/Cli/BatchVerifier.lean: removed IX_KEY_CHECK_CACHE bypass reappeared"
+  let tableAdmSrc ← IO.FS.readFile "Ix/Cli/TableAdmission.lean"
+  if tableAdmSrc.contains "IO.getEnv \"IX_TABLE_ADMISSION_CACHE\"" || tableAdmSrc.contains "tableAdmissionCacheDisabled" then
+    throwError "Ix/Cli/TableAdmission.lean: removed IX_TABLE_ADMISSION_CACHE bypass reappeared"
+  let formalAiurSrc ← IO.FS.readFile "Ix/Cli/FormalAiur.lean"
+  for banned in ["IO.getEnv \"IX_AGGR_FIXED_IXVM_VK\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_PIN\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_PIN_DIGEST\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_DIGEST\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_VK_DIGEST\""] do
+    if formalAiurSrc.contains banned then
+      throwError "Ix/Cli/FormalAiur.lean: removed trust-altering env lookup `{banned}` reappeared"
+  unless formalAiurSrc.contains "def devKeysForFrontend" do
+    throwError "Ix/Cli/FormalAiur.lean: L3 devKeysForFrontend guard missing"
+  let checkLeanSrc ← IO.FS.readFile "Ix/Cli/CheckLeanCmd.lean"
+  unless checkLeanSrc.contains "theorem runExit_zero" do
+    throwError "Ix/Cli/CheckLeanCmd.lean: L2 theorem runExit_zero missing"
+  let ixccCliSrc ← IO.FS.readFile "IxCC/IxCC/Cli.lean"
+  unless ixccCliSrc.contains "if vg.claim.roleTable.isSome && vg.isScalarShape" do
+    throwError "IxCC/IxCC/Cli.lean: R16 roleTable=none grounded banner guard missing"
+  logInfo m!"Validated 84-accept-path ledger ({ledgerSummary.total} paths: {ledgerSummary.releaseCount} release [{ledgerSummary.provedReleaseCount} proved, {ledgerSummary.pendingReleaseCount} pending tracks, {ledgerSummary.zkInProgressCount} ZK in-progress], {ledgerSummary.devCount} dev, {ledgerSummary.relabelCount} relabel, {ledgerSummary.removeCount} remove; {ledgerTheorems.size} ledger theorems resolved)"
 
   -- In the theorem table, lower-case final components denote declarations.
   -- Module references are checked separately by CheckDocs.

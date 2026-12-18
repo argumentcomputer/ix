@@ -62,7 +62,8 @@ def runSetup (p : Cli.Parsed) : IO UInt32 := do
   try
     let curve ← IO.ofExcept (resolveCurve p)
     if p.hasFlag "dev-srs" then
-      IO.eprintln "parameters: development setup, nothing to download"
+      IO.eprintln "PARTIAL (development-only): known-trapdoor development KZG setup; nothing downloaded or verified (not production-secure; exiting 4)"
+      return Ix.Cli.Options.exitPartial
     else if curve == "bls12-381" then
       IO.eprintln "parameters: BLS12-381 reads the local Filecoin challenge_19 cache \
         (IX_KZG_FILECOIN_CACHE / IX_KZG_FILECOIN_MANIFEST), which the stages authenticate \

@@ -262,19 +262,20 @@ lake exe ix env addr --ixe <file>.ixe <Constant.Name>
 lake exe ix shard split <file>.ixe --out <file>.ixes
 lake exe ix prove env <file>.ixe --aggregate --ixes <file>.ixes
 
-# Verify an aggregate proof (from the store or a file)
-lake exe ix verify --aggregate <proof-addr-or-file>
+# Verify an aggregate proof anchored to your self-compiled environment and shard manifest
+# (pass --root-only only when intentionally verifying a root hash without an --ixe environment)
+lake exe ix verify --aggregate --ixe <file>.ixe --ixes <file>.ixes <proof-addr-or-file>
 
 # Shrink an aggregate proof into a compact transparent Endpoint 1 STARK
 lake exe ix compress <proof-addr-or-file>
-lake exe ix verify --aggregate <shrunk-proof-addr-or-file>
+lake exe ix verify --aggregate --ixe <file>.ixe --ixes <file>.ixes <shrunk-proof-addr-or-file>
 
 # Compile an Ixon closure to a certified native x86-64 ELF executable (IxCC).
 # The default certification level is grounded; it refuses --opt on plain
 # executables (add --shape-only to use --opt at the weaker level).
 lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.ixe.equations.json \
   --root <Constant.Name> --rc on --exe <out-bin> --embed-cert
-# Emit a certificate with an object file, then recheck it
+# Emit a certificate with an object file, then recheck it (replay diagnostic)
 lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.ixe.equations.json \
   --root <Constant.Name> --emit-cert <out>.cert -o <out>.o
 lake -d IxCC exe ixcc check-cert <file>.ixe --equations <file>.ixe.equations.json \

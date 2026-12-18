@@ -46,18 +46,16 @@ claims whose conditions it does not show: `ix verify --aggregate --ixc`
 recomputes the claim from the catalog's manifest and pieces and admits each
 member under the rules above (`Ix.Cli.CatalogAggregate.verifyCatalog`).
 
-Dynamic-linking claims (`--dynamic-claim`) are also refused by default: Tier-1
-`DynamicLinkStatement` (`0xE8 0x0D`) requires an explicit
+Dynamic-linking claims (`--dynamic-claim`, confined to `ix dev verify`) are also
+refused by default: Tier-1 `DynamicLinkStatement` (`0xE8 0x0D`) requires an explicit
 `--allow-dynamic-circuit <vk>:<entry>:<nin>:<nout>` allowlist entry, and Mode-3a
 `LinkedClaim` (validators `12`/`13`) requires a separate
 `--allow-linked-circuit` entry pinning the full equality-bridge tuple.
 
-A claim under a role table other than the default one is accepted without
-`--allow-custom-binding` when the kernel's executable admission admits the table:
-`admit` runs it (`Ix.Cli.TableAdmission`) and relaxes the `customBinding` test of
-`refusal` only when it succeeds. No theorem connects that admission to the table
-validity `circuitComposed` takes from a `binding` claim (`IxVM.consistent`, which
-takes it as a premise, is an unproved reduction), and the report says so.
+Kernel table admission (`Ix.Cli.TableAdmission`) is diagnostic only and never relaxes
+`--allow-custom-binding`: a claim under a non-default role table always requires either
+a verified `--binding-proof` (with pinned literal-support role checks) or an explicit
+`--allow-custom-binding` flag.
 
 `statement` says what an admitted claim states, for the verifier's report: its
 kind, its subject, the theorem that covers it or that none does, and its
@@ -751,10 +749,10 @@ def resolveRoleTableBytes (ctx : Ix.ClaimContext) (envs : List Ixon.Env) : IO (O
   catch _ => return none
 
 /-- Check pinned literal-support roles (`Ix.Kernel.Admission.admitPinnedRoles`) on a non-default
-role table (`IX-7`). When `pol.customLiteralSupport` is false, requires role-table bytes and
-`.committed` pinning (failing closed if bytes are unavailable or any pinned role moved); when
-`pol.customLiteralSupport` is true, keeps `.trustAnchors` (`True` / `True.intro`) pinned whenever
-table bytes are available and emits `ixck`'s custom-literal-support warning. -/
+role table (`IX-7`). Requires role-table bytes in both modes (failing closed if bytes are
+unavailable — R23b): when `pol.customLiteralSupport` is false, enforces `.committed` pinning;
+when `pol.customLiteralSupport` is true, enforces `.trustAnchors` (`True` / `True.intro`)
+pinning fail-closed and emits `ixck`'s custom-literal-support warning. -/
 def checkPinnedLiteralRoles (pol : Policy) (default : Address) (ctx : Ix.ClaimContext)
     (envs : List Ixon.Env) : IO Unit := do
   if ctx.literalClass || ctx.binding == default || pol.customBinding then return ()
@@ -764,7 +762,8 @@ def checkPinnedLiteralRoles (pol : Policy) (default : Address) (ctx : Ix.ClaimCo
       | throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
           table {default}) requires role-table bytes to verify pinned literal-support roles; \
           supply --binding-env FILE.ixe (or --ixe FILE.ixe), or pass --allow-custom-literal-support \
-          to accept custom literal-support bindings"
+          with --binding-env FILE.ixe to accept custom literal-support bindings while keeping \
+          True/True.intro pinned"
     let table ← match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, bytes⟩ with
       | .ok t => pure t
       | .error e =>
@@ -778,18 +777,22 @@ def checkPinnedLiteralRoles (pol : Policy) (default : Address) (ctx : Ix.ClaimCo
         table {default}) moves a pinned literal-support role ({e}); pass \
         --allow-custom-literal-support to accept custom literal-support bindings (matching ixck)"
   else
-    if let some bytes := bytes? then
-      let table ← match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, bytes⟩ with
-        | .ok t => pure t
-        | .error e =>
-          let errMsg := toString (Ix.Kernel.Admission.Error.binding e)
-          throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
-            table {default}) failed role-table decoding ({errMsg})"
-      match Ix.Kernel.Admission.admitPinnedRoles .trustAnchors table with
-        | .ok () => pure ()
-        | .error e =>
-          throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
-            table {default}) moves a trust-anchor role ({e})"
+    let some bytes := bytes?
+      | throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+          table {default}) requires role-table bytes even under --allow-custom-literal-support \
+          so trust-anchor roles (True / True.intro) can be verified fail-closed; supply \
+          --binding-env FILE.ixe (or --ixe FILE.ixe)"
+    let table ← match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, bytes⟩ with
+      | .ok t => pure t
+      | .error e =>
+        let errMsg := toString (Ix.Kernel.Admission.Error.binding e)
+        throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+          table {default}) failed role-table decoding ({errMsg})"
+    match Ix.Kernel.Admission.admitPinnedRoles .trustAnchors table with
+      | .ok () => pure ()
+      | .error e =>
+        throw <| IO.userError s!"refused: custom role table {ctx.binding} (not the default role \
+          table {default}) moves a trust-anchor role ({e})"
     IO.eprintln s!"warning: --allow-custom-literal-support: accepting custom literal-support \
       bindings in role table {ctx.binding} (not the default role table {default}); string and \
       character literals are checked by type only, not pinned to Lean's standard library"

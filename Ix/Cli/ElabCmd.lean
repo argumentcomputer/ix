@@ -357,6 +357,7 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
       if asJson then
         let j := Lean.Json.mkObj [
           ("ok", .bool true),
+          ("proofVerified", .bool false),
           ("kind", .str (kindLabel claim.kind)),
           ("compilerMode", .str modeLabel),
           ("claimCommit", .str (toHexLower claim.commit.hash)),
@@ -365,7 +366,7 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
         ]
         IO.println j.compress
       else
-        IO.println s!"[elab] VERIFIED ({kindLabel claim.kind}, mode={modeLabel}) claim={toHexLower claim.commit.hash}"
+        IO.println s!"[elab] commitments-match (native replay only; no kernel typing or STARK proof verified; {kindLabel claim.kind}, mode={modeLabel}) claim={toHexLower claim.commit.hash}"
       return exitOk
     | .ok false =>
       IO.eprintln s!"[elab] REJECTED claim {claimPath} against {srcPath}"

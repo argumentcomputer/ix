@@ -1019,7 +1019,7 @@ def runController (p : Cli.Parsed)
       let address : Address := ⟨bytes⟩
       let root := toString address
       let count ← accept p ctx out (← resultWrapper address) env (some (← IO.wait early))
-      IO.println s!"[aiur aggregate] verified coverage of {count} constants, no undischarged assumptions"
+      IO.println s!"[aiur aggregate] Lean+Rust verified coverage of {count} constants, no undischarged assumptions"
       if let some flag := p.flag? "report" then
         IO.FS.writeFile (flag.as! String) (Json.mkObj [("schema", toJson "ix-formal-pipeline/1"),
           ("root", toJson root), ("jobs", toJson lanes), ("proved_leaves", toJson true),
@@ -1084,7 +1084,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
         root discharges it, so {address} is not a discharged root"
   | none =>
     let count ← accept p ctx ixes wrapper env
-    IO.println s!"[aiur aggregate] verified coverage of {count} constants, no undischarged assumptions"
+    IO.println s!"[aiur aggregate] Lean+Rust verified coverage of {count} constants, no undischarged assumptions"
   IO.println address
   return 0
 
@@ -1410,6 +1410,8 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key
     outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta? expectedWideEntry?
+  if outer.zk then
+    IO.eprintln BatchVerifier.zkInProgressNotice
   IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
   IO.println banner
   IO.println (BatchVerifier.outerNoticeFor (← BatchVerifier.modeRef.get) outer.zk devKeys)
@@ -1480,8 +1482,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   -- the expected claim, and the environment whose records the kernel's admission of
   -- the claim's table reads
   let (expected, tableEnvs) ← expectedClaimForVerify p
-  if expected.isNone then
-    IO.eprintln "note: no --ixe supplied; aggregate root is verified only against the proof itself \
+  let rootOnly := p.hasFlag "root-only"
+  if expected.isNone && rootOnly then
+    IO.eprintln "note: --root-only supplied without --ixe; aggregate root is verified only against the proof itself \
       (pass --ixe FILE [--ixes MANIFEST] to bind the root to an environment and report covered/excluded constants)"
   let proofs := p.variableArgsAs! String
   if proofs.isEmpty then throw (IO.userError "expected an aggregate proof address")
@@ -1493,6 +1496,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
       let c ← verifyContext p
       vctxRef.set (some c)
       pure c
+  let mut devSrsAccepted := false
   for hex in proofs do
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
@@ -1525,6 +1529,10 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
         `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`")
     if AiurCompression.selected p && !AiurCompression.isCompressed wrapper.proof then
       throw (IO.userError "expected an Aiur compression envelope for the supplied verifier")
+    if !isRetiredKzg && expected.isNone && !rootOnly then
+      throw (IO.userError s!"refused: aggregate proof {addr} has no --ixe environment binding \
+        (an aggregate root alone names no verified constant set); pass --ixe FILE [--ixes MANIFEST] \
+        to bind the root to a local environment, or pass --root-only to verify only the root hash")
     if isShrunk then
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
@@ -1537,7 +1545,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"aggregate proof {addr} does not bundle a CheckEnv claim")
       if AiurCompression.isCompressed wrapper.proof then
-        unless allowLegacy || p.hasFlag "allow-legacy" do
+        unless allowLegacy do
           throw (IO.userError "refusing legacy pairing proof: verify via `ix legacy verify`")
         let opts ← AiurCompression.options p
         let vctx ← getVerifyCtx
@@ -1548,6 +1556,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
           else pure prelimStatement
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
         IO.println BatchVerifier.legacyRustOnlyNotice
+        if devSrs then devSrsAccepted := true
       else
         Compression.refuse addr wrapper.proof
     else
@@ -1560,7 +1569,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
       verifyAggrWrapper vctx wrapper
       IO.println s!"ok: aggregate {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
       IO.println statement
-  return 0
+  return if devSrsAccepted then Ix.Cli.Options.exitPartial else 0
 
 end Ix.Cli.FormalAggregate
 end

@@ -876,11 +876,12 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
 
   -- Wave 3: independent execution checks and range splitting across all three legs
   -- (default compiled IxVM-C check + isolated `--ixvm-a` regression check).
+  let verdictEnv := env.push ("IX_AIUR_CIRCUIT_VERDICT", "1")
   steps := steps.push (.parallel #[
     ("target/release/ixvm-proof", #["test", aiurArt, (formalTmp / "claims.ixt").toString], env),
-    (".lake/build/bin/ix", #["check", "vm", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
+    (".lake/build/bin/ix", #["check", "vm", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], verdictEnv),
     (".lake/build/bin/ix",
-      #["check", "vm", "--backend", "ixvm-a", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
+      #["check", "vm", "--backend", "ixvm-a", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], verdictEnv),
     ("target/release/stark-verifier",
       #["ranges", (formalTmp / "inner" / "proof.bin").toString, (formalTmp / "ranges").toString, "1"], env),
     ("target/release/stark-verifier",

@@ -626,6 +626,14 @@ lean_exe «ep1-pinned-keys» where
   root := `Scripts.CheckEp1PinnedKeys
   supportInterpreter := true
 
+/-- The pins of the 4-hop `lean-tiling2-v1` key-pinning EP1 verifiers
+(`Scripts/CheckEp1Tiling2PinnedKeys.lean`, `L11`): ties `OuterTiling2CompiledPinned`,
+`tools/ep1-tiling2/manifest.json`, and `tools/formal-aiur.keys` to the committed terminal keys
+and evaluates the pinned-VK key-check hypotheses of `OuterTiling2CompiledPinnedSound`. -/
+lean_exe «ep1-tiling2-pinned-keys» where
+  root := `Scripts.CheckEp1Tiling2PinnedKeys
+  supportInterpreter := true
+
 /-- `tilingCircuitSemB` per circuit and `mixedSemClosedB` per key of a `lean-tiling2-v1` outer key
 (`Ix/Cert/ProgramBridge/Tiling2Check/Run.lean`; soundness `mixedSem_of_closedB`). -/
 lean_exe «check-tiling2-sem» where

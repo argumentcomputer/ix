@@ -324,8 +324,9 @@ def scanLeanFileForTargets (content : String) (targets : Std.HashSet String)
       let kw := tokens[idx]!
       let nameTok := tokens[idx + 1]!
       if declKeywords.contains kw then
-        -- Strip trailing `:`, `(`, `{`, `[`, `=` from declaration name
-        let name := String.ofList (nameTok.toList.takeWhile isIdentChar)
+        -- Strip trailing `:`, `(`, `{`, `[`, `=`, and universe suffix `.{u}` from declaration name
+        let rawName := String.ofList (nameTok.toList.takeWhile isIdentChar)
+        let name := if rawName.endsWith "." then (rawName.dropEnd 1).toString else rawName
         let lastSeg := (name.splitOn ".").getLast?.getD name
         if shortTargets.contains lastSeg || shortTargets.contains name then
           let fullName :=
@@ -517,6 +518,17 @@ def main (args : List String) : IO UInt32 := do
       if !seenIdent.contains ident then
         seenIdent := seenIdent.insert ident
         toResolve := toResolve.push (ident, s!"{cpPath}:{lineno}")
+    let ledgerPath : System.FilePath := "Ix/Ledger/AcceptPaths.lean"
+    let ledgerContent ← IO.FS.readFile ledgerPath
+    for i in [0:84] do
+      let n := i + 1
+      let idStr := if n < 10 then s!"\"R0{n}\"" else s!"\"R{n}\""
+      if !hasSubstr ledgerContent idStr then
+        staleErrors := staleErrors.push s!"{ledgerPath}: missing accept-path ledger entry {idStr}"
+    for (ident, lineno) in extractTrackedIdentsFromLean ledgerContent do
+      if !seenIdent.contains ident then
+        seenIdent := seenIdent.insert ident
+        toResolve := toResolve.push (ident, s!"{ledgerPath}:{lineno}")
 
   let unresolved ← resolveIdentifiers toResolve
 

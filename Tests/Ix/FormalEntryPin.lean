@@ -31,9 +31,9 @@ private def expectFail (label needle : String) (act : IO Unit) : IO Unit := do
       throw (IO.userError s!"formal-entry-pin: {label}: expected `{needle}`, got `{msg}`")
 
 private def parseVerify (args : List String) : IO Cli.Parsed := do
-  match verifyCmd.parse args with
+  match devVerifyCmd.parse args with
   | .ok (_, parsed) => return parsed
-  | .error _ => throw (IO.userError s!"formal-entry-pin: failed to parse verify args {args}")
+  | .error _ => throw (IO.userError s!"formal-entry-pin: failed to parse devVerify args {args}")
 
 def run : IO UInt32 := do
   try

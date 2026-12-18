@@ -465,15 +465,15 @@ private def Tests.Cli.testKernelLimits : IO Unit := do
     Tests.Cli.expect "kernel-check-ixe, 8 MiB stacks and a pool of 2 under 8 GiB" kciSmall 0
     if (kciSmall.stderr.splitOn warning).length > 1 then
       throw <| IO.userError s!"kernel-check-ixe under 8 GiB: a warning\n{kciSmall.stderr}"
-    -- verify-host: a statement issued at the defaults, replayed under each setting
+    -- verify-host: a v1 statement issued with `--host-v1` at the defaults, replayed under each setting
     let stmt := dir / "limits.stmt"
-    let issued ← checkLean #["--host-out", stmt.toString] #[]
-    Tests.Cli.expect "issue a host statement" issued 0
+    let issued ← checkLean #["--host-out", stmt.toString, "--host-v1"] #[]
+    Tests.Cli.expect "issue a host statement (v1)" issued 0
     let some line := issued.stdout.splitOn "\n" |>.find? (·.startsWith "[check] host admission statement: ")
       | throw <| IO.userError s!"no host statement line\n{issued.stdout}"
     let address := (line.drop "[check] host admission statement: ".length).toString.trimAscii.toString
     let verify := fun (flags : Array String) (vars : Array (String × Option String)) =>
-      Tests.Cli.runEnv ixck.toString (#["verify-host", address, art.toString, "--statement-file",
+      Tests.Cli.runEnv ixck.toString (#["verify-host", "--v1", address, art.toString, "--statement-file",
         stmt.toString] ++ flags) vars
     Tests.Cli.expect "verify-host at the defaults" (← verify #[] #[]) 0
     Tests.Cli.expect "verify-host lowered" (← verify #["--max-depth", "2"] #[]) 6
@@ -764,7 +764,7 @@ private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
   let zeroHex := String.ofList (List.replicate 64 '0')
   let conflictCases : List (String × Array String) := [
     ("verify --backend ixvm-a --ixvm-compiled", #["verify", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]),
-    ("verify --backend ixvm-a --allow-uncertified-ixvm", #["verify", "--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
+    ("dev verify --backend ixvm-a --allow-uncertified-ixvm", #["dev", "verify", "--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
     ("prove claim --backend ixvm-a --ixvm-compiled", #["prove", "claim", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
     ("check vm --backend ixvm-a --ixvm-compiled", #["check", "vm", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
     ("aggregate --backend ixvm-a --ixvm-compiled", #["aggregate", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
@@ -776,19 +776,39 @@ private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
   for (label, args) in conflictCases do
     let out ← Tests.Cli.runEnv ix.toString args
     Tests.Cli.expect label out 2 ["--backend ixvm-a cannot be combined with"]
+  -- Release commands refuse bypass / prover-chosen-key flags at parse time (exit 2)
+  let releaseRejectsDevFlags : List (String × Array String) := [
+    ("release verify --rust-verifier", #["verify", "--rust-verifier", zeroHex]),
+    ("release verify --dev-keys", #["verify", "--dev-keys", zeroHex]),
+    ("release verify --allow-uncertified-ixvm", #["verify", "--allow-uncertified-ixvm", zeroHex]),
+    ("release verify --dynamic-claim", #["verify", "--dynamic-claim", "c.bin", zeroHex]),
+    ("release verify --outer-vk", #["verify", "--outer-vk", "o.vk", zeroHex]),
+    ("release prove claim --dev-keys", #["prove", "claim", "--dev-keys"]),
+    ("release check vm --dev-keys", #["check", "vm", "--dev-keys"]),
+    ("release aggregate --dev-keys", #["aggregate", "--dev-keys"]),
+    ("release compress --dev-keys", #["compress", "--dev-keys", zeroHex]),
+    ("release prove binding --dev-keys", #["prove", "binding", "--dev-keys", "e.ixe"]),
+    ("release shard refine --dev-keys", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
+  ]
+  for (label, args) in releaseRejectsDevFlags do
+    let out ← Tests.Cli.runEnv ix.toString args
+    Tests.Cli.expect label out 2 []
+  -- Under `ix dev`, bare `--dev-keys` without an explicit custom IxVM artifact still fails closed
   let bareDevKeyCases : List (String × Array String) := [
-    ("prove claim --dev-keys", #["prove", "claim", "--dev-keys"]),
-    ("check vm --dev-keys", #["check", "vm", "--dev-keys"]),
-    ("aggregate --dev-keys", #["aggregate", "--dev-keys"]),
-    ("prove binding --dev-keys", #["prove", "binding", "--dev-keys", "e.ixe"]),
-    ("dev codegen --dev-keys", #["dev", "codegen", "--check", "--dev-keys"]),
-    ("shard refine --dev-keys", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
+    ("dev prove claim --dev-keys", #["dev", "prove", "claim", "--dev-keys"]),
+    ("dev check-vm --dev-keys", #["dev", "check-vm", "--dev-keys"]),
+    ("dev aggregate --dev-keys", #["dev", "aggregate", "--dev-keys"]),
+    ("dev prove binding --dev-keys", #["dev", "prove", "binding", "--dev-keys", "e.ixe"]),
+    ("dev codegen --dev-keys", #["dev", "codegen", "--check", "--dev-keys"])
   ]
   let scrubbedEnv : Array (String × Option String) :=
     #[("IX_IXVM_COMPILED_ARTIFACT", none), ("IX_AIUR_ARTIFACT", none)]
   for (label, args) in bareDevKeyCases do
     let out ← Tests.Cli.runEnv ix.toString args scrubbedEnv
     Tests.Cli.expect label out 2 ["--dev-keys requires an explicit custom IxVM artifact"]
+  -- R46: `ix legacy setup --dev-srs` returns exitPartial (4), never 0
+  let devSrsSetup ← Tests.Cli.runEnv ix.toString #["legacy", "setup", "--dev-srs"]
+  Tests.Cli.expect "legacy setup --dev-srs exits partial (4)" devSrsSetup 4 ["PARTIAL"]
   let legacyDefaultCases : List (String × Array String) := [
     ("legacy verify --l3-verifier without --backend ixvm-a", #["legacy", "verify", "--l3-verifier", "b.json", "--l3-verifier-digest", zeroHex, zeroHex]),
     ("legacy verify --aiur-gl without --backend ixvm-a", #["legacy", "verify", "--aggregate", "--aiur-gl", "g.ixa", zeroHex]),

@@ -89,6 +89,8 @@ def runProveEnvCmd (p : Cli.Parsed) : IO UInt32 := do
         | .ok o => pure o
         | .error e => IO.eprintln s!"--compress: {e}"; return exitUsage
       let opts ← (Ix.Cli.CompressCmd.Options.ofEp1 ep1).resolveDefaultHops
+      if ep1.mode.isZk then
+        IO.eprintln BatchVerifier.zkInProgressNotice
       try
         let setup ← Ix.Cli.CompressCmd.preflight p opts
         Ix.Cli.CompressCmd.checkTiling2Bundle opts
@@ -185,5 +187,15 @@ def proveCmd : Cli.Cmd :=
     "prove"
     "Generate STARK proofs for claims (`claim`), sharded environments (`env`), role bindings (`binding`), or frontend elaboration (`elab`)."
     #[proveClaimCmd, proveEnvCmd, proveBindingCmd, proveElabCmd]
+
+open Ix.Cli.ProveCmd Ix.Cli.Options in
+def devProveCmd : Cli.Cmd :=
+  mkGroupCmd
+    "prove"
+    "DEV ONLY: generate STARK proofs with developer bypass flags (--dev-keys, --allow-uncertified-ixvm)."
+    #[withFlags proveClaimCmd ixvmDevFlags,
+      withFlags proveEnvCmd ixvmDevFlags,
+      withFlags proveBindingCmd ixvmDevFlags,
+      devProveElabCmd]
 
 end

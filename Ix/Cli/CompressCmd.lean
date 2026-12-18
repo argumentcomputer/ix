@@ -467,6 +467,8 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     | p.printError "error: must specify <proof> address or file"; return exitUsage
   try
     let opts ← (Options.ofEp1 ep1).resolveDefaultHops
+    if ep1.mode.isZk then
+      IO.eprintln BatchVerifier.zkInProgressNotice
     let input := proofArg.as! String
     let setup ← preflight p opts
     let (addr, wrapper) ← Compression.readProofInput input
@@ -577,5 +579,9 @@ def compressCmd : Cli.Cmd :=
       proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."
   ] (ep1CompressFlags ++ ixvmBackendFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
      claimPolicyBaseFlags ++ #[jsonFlag])
+
+open Ix.Cli.CompressCmd Ix.Cli.Options in
+def devCompressCmd : Cli.Cmd :=
+  withFlags compressCmd ixvmDevFlags
 
 end

@@ -134,16 +134,17 @@ def main (argv : List String) : IO UInt32 := do
   let aggrPathStr := artifacts[2]!.toString
   let isFixedAggr := mentions aggrPathStr "fixed-ixvm" || mentions aggrPathStr "aggregation-c" ||
     mentions aggrPathStr "aggregation-a"
-  let aggrFlags : Array String := if !isFixedAggr && !pinned then #["--aggr-mode", "dynamic"] else #[]
+  let aggrFlags : Array String :=
+    if !isFixedAggr && !pinned then #["--aggr-mode", "dynamic"]
+    else if pinned then #["--aggr-mode", "fixed"]
+    else #[]
   -- Keep the dynamic artifact for the independent key checks. Resolve
   -- the compiled release verifier by its committed identity through the
   -- production CLI, including on a cache miss.
   let legacyEnv : Array (String × Option String) := #[
-    ("IX_AGGR_ARTIFACT", some aggrPathStr),
-    ("IX_AGGR_FIXED_IXVM_VK", some "0")]
+    ("IX_AGGR_ARTIFACT", some aggrPathStr)]
   let pinnedEnv : Array (String × Option String) := #[
-    ("IX_AGGR_ARTIFACT", none), ("IX_AGGR_ARTIFACT_DIGEST", none),
-    ("IX_AGGR_FIXED_IXVM_VK", some "1")]
+    ("IX_AGGR_ARTIFACT", none)]
   let mut env : Array (String × Option String) := #[("IX_CUDA", some "0"),
     ("AIUR_TRACE_ONLY_LOOKUPS", some "0")] ++ ixvmEnv ++
       (if pinned then pinnedEnv else if !isFixedAggr then legacyEnv

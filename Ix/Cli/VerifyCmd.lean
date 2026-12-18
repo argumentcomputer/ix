@@ -10,8 +10,13 @@ public import Ix.Cli.Options
 /-! # `ix verify`: Formal STARK Proof Verification CLI (`Ix.Cli.VerifyCmd`)
 
 Production `ix verify` verifies formal Protocol `v6` / `v6-zk` STARK proofs (`IXAIUR2`,
-`IXAGGR2`, `IXSTARK6\0` v3, `--aggregate --ixc` catalogs, `--dynamic-claim`, and
-`--partition-only`) under fail-closed `ClaimPolicy` admission.
+`IXAGGR2`, `IXSTARK6\0` v3, `--aggregate --ixc` catalogs, and `--partition-only`) under
+fail-closed `ClaimPolicy` admission and Lean + pure-Lean + Rust verification (`Mode.lean`).
+
+Bypass flags (`--rust-verifier`, `--dev-keys`, `--allow-uncertified-ixvm`) and prover-chosen
+or unpinned-key flags (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`,
+`--allow-dynamic-circuit`, `--allow-linked-circuit`, `--outer-vk*`, `--outer-meta*`) are
+confined strictly to `ix dev verify` (`devVerifyCmd`).
 
 All legacy BN254 / BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`,
 `--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`). -/
@@ -47,6 +52,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
     let bundlePin := p.flag! "l3-verifier-digest" |>.as! String
     let allowDev := p.hasFlag "dev-srs"
     let (expected, tableEnvs) ← FormalAggregate.expectedClaimForVerify p
+    let mut devSrsUsed := false
     for input in inputs do
       let (addr, wrapper) ← Compression.readProofInput input
       unless expected.all (· == wrapper.claim) do
@@ -65,7 +71,8 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
       | "development" =>
         unless allowDev do
           throw <| IO.userError "development L3 proof accepted without --dev-srs"
-        IO.println s!"ok: development L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under pinned bundle (not production-secure)"
+        devSrsUsed := true
+        IO.println s!"development-only: algebraic checks passed for L3 {curve} PLONK proof {addr}, claim {Address.blake3 claimBytes} under known-trapdoor development SRS (not production-secure)"
       | "ignition" =>
         IO.println s!"ok: L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under the Aztec Ignition powers of tau"
       | "filecoin" =>
@@ -75,7 +82,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
       IO.println BatchVerifier.legacyRustOnlyNotice
       IO.println AiurCompression.legacyPairingNotice
       IO.println statement
-    return exitOk
+    return if devSrsUsed then exitPartial else exitOk
   catch error =>
     IO.eprintln s!"legacy verify: {error}"
     return exitError
@@ -206,7 +213,20 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ix
   let stmt ← ClaimPolicy.admit p elabWrapper.claim (route := route)
   return (ec, program, stmt)
 
-private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
+/-- Flags prohibited on release `ix verify` and confined strictly to `ix dev verify`. -/
+def devOnlyVerifyFlags : Array String := #[
+  "rust-verifier", "dev-keys", "allow-uncertified-ixvm",
+  "dynamic-claim", "dynamic-vk", "linked-entry",
+  "allow-dynamic-circuit", "allow-linked-circuit",
+  "outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"
+]
+
+private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool := false) : IO UInt32 := do
+  if !devMode then
+    for flag in devOnlyVerifyFlags do
+      if p.hasFlag flag then
+        IO.eprintln s!"verify: --{flag} is not available on release `ix verify`; use `ix dev verify`"
+        return exitUsage
   try
     FormalAiur.rejectIxvmACompiledConflict p
   catch err =>
@@ -346,18 +366,22 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
   reportPairedElab (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute))
 
 def runVerifyCmd (p : Cli.Parsed) : IO UInt32 :=
-  runVerifyCore p false
+  runVerifyCore p false false
+
+def runDevVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
+  IO.eprintln "[DEV — NOT A RELEASE VERIFIER] ix dev verify: non-release developer verifier; bypasses or unpinned keys carry no release soundness theorem."
+  runVerifyCore p false true
 
 def runLegacyVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   IO.eprintln AiurCompression.legacyPairingNotice
-  runVerifyCore p true
+  runVerifyCore p true false
 
 private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "ixvm-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 IxVM verifying key (file or 64-hex store address).",
   strFlag "aggr-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 aggregation verifying key (file or 64-hex store address).",
-  boolFlag "rust-verifier" "Use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
   boolFlag "qrom64" "Enforce Lean QRO model key shape, <=4096 shards, row budget, and <=2^23 trace caps on direct IXAIUR2 batches.",
   boolFlag "partition-only" "Check shard coverage and print reconstructed claim digests off circuit (requires --ixe and --ixes; no proof verified).",
+  boolFlag "root-only" "With `--aggregate`: explicitly verify an aggregate root proof without binding it to a local `--ixe` environment (names no verified constant set).",
   strFlag "ixe" "Path to a serialized `.ixe` environment.",
   strFlag "ixes" "Shard partition manifest for `--ixe`.",
   strFlag "binding-proof" "Proof of the `binding` claim (`ix prove binding`) verified alongside typing proofs.",
@@ -366,14 +390,17 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   boolFlag "aggregate" "Interpret proofs as aggregate roots (or catalog roots with `--ixc`).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
   natFlag "structural-above" "With `--aggregate --ixes`: structural join threshold (default 0; must match proving).",
-  boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index.",
-  strFlag "dynamic-claim" "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement / LinkedClaim / EvalAssumedClaim).",
-  strArrayFlag "linked-entry" "Path or 64-hex store address of canonical LinkedCircuitEntry preimage for Mode-3a LinkedClaim.",
-  strArrayFlag "dynamic-vk" "Path or 64-hex store address of raw Protocol v6 external VK backing --allow-dynamic-circuit / --allow-linked-circuit."
+  boolFlag "record" "With `--ixe --ixes`: record verified shard proofs into the shard-proof index."
+]
+
+private def devVerifySpecificFlags : Array Cli.Flag := #[
+  boolFlag "rust-verifier" "DEV ONLY: use the Rust verifier alone (no Lean soundness theorem; incompatible with --ixvm-vk/--aggr-vk/--qrom64).",
+  strFlag "dynamic-claim" "DEV ONLY: path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement / LinkedClaim / EvalAssumedClaim).",
+  strArrayFlag "linked-entry" "DEV ONLY: path or 64-hex store address of canonical LinkedCircuitEntry preimage for Mode-3a LinkedClaim.",
+  strArrayFlag "dynamic-vk" "DEV ONLY: path or 64-hex store address of raw Protocol v6 external VK backing --allow-dynamic-circuit / --allow-linked-circuit."
 ]
 
 private def legacyVerifyExtraFlags : Array Cli.Flag := #[
-  boolFlag "allow-legacy" "Accepted for compatibility under `ix legacy verify` (implied automatically).",
   strFlag "l3-verifier" "Trusted Aiur L3 verifier bundle JSON (`ix-l3-verifier-v1`); requires `--l3-verifier-digest`.",
   strFlag "l3-verifier-digest" "Independent BLAKE3 digest pin for `--l3-verifier`.",
   strFlag "aiur-chain" "Legacy BN254 KZG GL-to-BN chain manifest.",
@@ -384,7 +411,7 @@ private def legacyVerifyExtraFlags : Array Cli.Flag := #[
   strFlag "aiur-kzg-key-digest" "Independent BLAKE3 digest pin for `--aiur-kzg-key`.",
   natFlag "aiur-max-log-height" "Legacy CompressGL max log height (default 24).",
   natFlag "aiur-quotient-degree" "Legacy CompressGL quotient degree (default 2).",
-  boolFlag "dev-srs" "Accept known-trapdoor development KZG/PLONK proofs (not production-secure)."
+  boolFlag "dev-srs" "Accept known-trapdoor development KZG/PLONK proofs (not production-secure; exits 4)."
 ]
 
 end Ix.Cli.VerifyCmd
@@ -393,12 +420,24 @@ open Ix.Cli.VerifyCmd Ix.Cli.Options in
 def verifyCmd : Cli.Cmd :=
   withFlags `[Cli|
     verify VIA runVerifyCmd;
-    "Verify formal STARK proof(s) against their bundled claims under fail-closed ClaimPolicy (direct IXAIUR2, aggregate IXAGGR2, catalog --aggregate --ixc, shrunk IXSTARK6 v3, --dynamic-claim, or --partition-only)."
+    "Verify formal STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean+Rust verification (direct IXAIUR2, aggregate IXAGGR2 requiring --ixe unless --root-only, catalog --aggregate --ixc, shrunk IXSTARK6 v3, or --partition-only). Bypass and prover-chosen-key flags live under `ix dev verify`."
 
     ARGS:
       ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."
   ] (verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
-     outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
+     claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
+
+open Ix.Cli.VerifyCmd Ix.Cli.Options in
+def devVerifyCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    verify VIA runDevVerifyCmd;
+    "DEV ONLY (NOT A RELEASE VERIFIER): verify STARK proofs with developer bypass flags (--rust-verifier, --dev-keys, --allow-uncertified-ixvm) or prover-chosen/custom keys (--dynamic-claim, --outer-vk/--outer-meta)."
+
+    ARGS:
+      ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."
+  ] (verifySpecificFlags ++ devVerifySpecificFlags ++ ixvmBackendFlags ++ ixvmDevFlags ++
+     frontendArtifactFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
+     outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags ++ claimPolicyDevDynamicFlags)
 
 open Ix.Cli.VerifyCmd Ix.Cli.Options in
 def legacyVerifyCmd : Cli.Cmd :=
@@ -409,6 +448,6 @@ def legacyVerifyCmd : Cli.Cmd :=
     ARGS:
       ...proofs : String; "64-hex store addresses or proof-wrapper file paths to verify."
   ] (legacyVerifyExtraFlags ++ verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++
-     verifierArtifactFlags ++ outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
+     verifierArtifactFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
 
 end

@@ -117,7 +117,7 @@ def printStatements (members : Array (CatalogMember × Ix.Catalog.Member × Nat)
   for (m, entry, count) in members do
     let .checkEnv ctx root _ := m.claim | continue
     let classLabel := m.literalClass.map toString |>.getD "unavailable for an incomplete binding"
-    IO.println s!"[catalog] member {m.label} (toolchain {m.toolchain}): {count} constants, \
+    IO.println s!"[catalog] member {m.label} (unauthenticated label; toolchain {m.toolchain}, unauthenticated): {count} constants, \
       binding {entry.binding}, literal class {classLabel}, spec {ctx.spec}, \
       subjects {root}"
   for i in [0:plan.nodes.size] do
@@ -460,7 +460,7 @@ def aggregateCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     | .error e => IO.eprintln s!"error: {e}"; return 1
   let root := toString address
   let (count, constants) ← acceptCatalog ctx ixc structuralAbove address
-  IO.println s!"ok: aggregate proof {address} verifies the catalog's root {expected}: \
+  IO.println s!"ok: Lean+Rust verified aggregate proof {address} for catalog root {expected}: \
     {count} members, {constants} constants, each member's under its own role binding"
   IO.println root
   return 0

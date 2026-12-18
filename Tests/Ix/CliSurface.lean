@@ -72,8 +72,12 @@ public def run : IO UInt32 := do
 
   -- 4. `ix dev --help` & `ix dev net --help`
   checkHelp ix #["dev", "--help"]
-    ["bench", "codegen", "validate-lean", "diff", "decompile", "compile-export", "net"]
+    ["verify", "prove", "compress", "aggregate", "check-vm",
+     "bench", "codegen", "validate-lean", "diff", "decompile", "compile-export", "net"]
     ["compile-lean"]
+  checkHelp ix #["dev", "verify", "--help"]
+    ["--rust-verifier", "--dev-keys", "--allow-uncertified-ixvm",
+     "--dynamic-claim", "--outer-vk", "--outer-meta"]
   checkHelp ix #["dev", "net", "--help"] ["serve", "put", "get"]
 
   -- 5. `ix margin --help`
@@ -95,18 +99,21 @@ public def run : IO UInt32 := do
 
   -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
-    ["--backend", "--aggr-mode", "--allow-custom-binding", "--binding-proof",
-     "--allow-elab-claim", "--elab-proof", "--frontend-vk", "IX_TABLE_ADMISSION_CACHE=1"]
+    ["--backend", "--aggr-mode", "--root-only", "--allow-custom-binding", "--binding-proof",
+     "--allow-elab-claim", "--elab-proof", "--frontend-vk"]
     ["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
-     "table the kernel's executable admission admits"]
+     "--rust-verifier", "--dev-keys", "--allow-uncertified-ixvm",
+     "--dynamic-claim", "--outer-vk", "--outer-meta",
+     "IX_TABLE_ADMISSION_CACHE=1", "table the kernel's executable admission admits"]
   checkHelp ix #["legacy", "verify", "--help"]
     ["--l3-verifier", "--l3-verifier-digest", "--aiur-gl", "--aiur-chain", "--dev-srs"]
-  checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"]
-  checkHelp ix #["prove", "env", "--help"] ["--backend", "--ixvm-compiled", "--compress", "--mode", "--profile", "--hops"]
-  checkHelp ix #["prove", "binding", "--help"] ["--backend", "--ixvm-compiled"]
-  checkHelp ix #["prove", "elab", "--help"] ["ElabClaim", "--kind", "--frontend-artifact", "--frontend-circuit"]
-  checkHelp ix #["check", "vm", "--help"] ["--backend", "--ixvm-compiled"]
-  checkHelp ix #["aggregate", "--help"] ["--backend", "--ixvm-compiled", "--aggr-mode"]
+    ["--allow-legacy"]
+  checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"] ["--dev-keys", "--allow-uncertified-ixvm"]
+  checkHelp ix #["prove", "env", "--help"] ["--backend", "--ixvm-compiled", "--compress", "--mode", "--profile", "--hops"] ["--dev-keys", "--allow-uncertified-ixvm"]
+  checkHelp ix #["prove", "binding", "--help"] ["--backend", "--ixvm-compiled"] ["--dev-keys", "--allow-uncertified-ixvm"]
+  checkHelp ix #["prove", "elab", "--help"] ["ElabClaim", "--kind", "--frontend-artifact", "--frontend-circuit"] ["--dev-keys", "--allow-uncertified-ixvm"]
+  checkHelp ix #["check", "vm", "--help"] ["--backend", "--ixvm-compiled"] ["--dev-keys", "--allow-uncertified-ixvm"]
+  checkHelp ix #["aggregate", "--help"] ["--backend", "--ixvm-compiled", "--aggr-mode"] ["--dev-keys", "--allow-uncertified-ixvm"]
 
   -- 9. `ix dev bench run --help`
   checkHelp ix #["dev", "bench", "run", "--help"]

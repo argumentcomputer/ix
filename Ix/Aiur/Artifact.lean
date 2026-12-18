@@ -45,11 +45,11 @@ def releaseDigest? : String → Option String
   | "IX_AGGR_ARTIFACT" => none
   | _ => none
 
-/-- The digest pinned for an artifact: the `--{flag}-digest` flag, else the
-`{env}_DIGEST` variable, else the release's (`releaseDigest?`). -/
+/-- The digest pinned for an artifact: the explicit `--{flag}-digest` CLI flag, else the
+release's (`releaseDigest?`). Environment variable `*_DIGEST` overrides are ignored so
+environment variables cannot substitute digest pins. -/
 def expected (flagDigest : Option String) (env : String) : IO (Option String) := do
   if let some digest := flagDigest then return some digest
-  if let some digest ← IO.getEnv s!"{env}_DIGEST" then return some digest
   return releaseDigest? env
 
 /-- Report matching embedded identities without granting key admission.

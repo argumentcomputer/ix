@@ -265,30 +265,38 @@ public def runCli : IO UInt32 := do
     let raw ← IO.FS.readBinFile proofPath
     ensure (raw.size == 257) s!"expected 257-byte margin proof, got {raw.size} B"
 
-    -- 3. Verify valid binary proof and hex proof
+    -- 3. Verify valid binary proof and hex proof against unauthenticated --root / --table (R48/R49):
+    --    inclusion matches, output is relabeled away from `ok:`, and exit code is 6 (exitUnauthenticatedRoot).
     let ver ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString target, proofPath.toString]
-    ensure (ver.exitCode == 0 && ver.stdout.contains "ok: verified margin inclusion proof")
-      s!"margin verify 256 failed:\n{ver.stdout}\n{ver.stderr}"
+    ensure (ver.exitCode == 6 && ver.stdout.contains "inclusion-only (UNAUTHENTICATED ROOT" &&
+        !ver.stdout.contains "ok: verified")
+      s!"margin verify 256 unauthenticated root did not exit 6 / relabel:\n{ver.stdout}\n{ver.stderr}"
     let verHex ← runIx #["margin", "verify", "--root", toString tbl.root,
       "--leaf", toString target, hexOfBytes raw]
-    ensure (verHex.exitCode == 0)
-      s!"margin verify hex failed:\n{verHex.stdout}\n{verHex.stderr}"
-    ensure (ver.stderr.contains "unverified root") "root-only verification omitted its trust boundary"
+    ensure (verHex.exitCode == 6)
+      s!"margin verify hex unauthenticated root did not exit 6:\n{verHex.stdout}\n{verHex.stderr}"
+    ensure (ver.stderr.contains "UNAUTHENTICATED root") "root-only verification omitted its trust boundary"
     let tableOnly ← runIx #["margin", "verify", "--table", tablePath.toString,
       "--leaf", toString target, proofPath.toString]
-    ensure (tableOnly.exitCode == 0 && tableOnly.stderr.contains "unverified root")
-      "table-only verification omitted its trust boundary"
+    ensure (tableOnly.exitCode == 6 && tableOnly.stderr.contains "UNAUTHENTICATED root" &&
+        !tableOnly.stdout.contains "ok: verified")
+      "table-only verification omitted its trust boundary or exited 0"
 
     -- The wrapper and inclusion agree on the genuine root. An invalid
-    -- backing proof must still fail, even with a matching table or root.
+    -- backing proof must still fail on BOTH `margin verify --proof` (R50) AND `margin export --proof` (R51).
     let spec ← IO.ofExcept Ix.SpecDigest.specDigest
     let binding ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
     let backing := dir / "backing.bin"
+    let badExportOut := dir / "bad-export.json"
     let claim : Ix.Claim := .checkEnv { spec, binding, axioms := none } tbl.root none
     for magic in #["IXAGGR2\x00", "IXSTARK6\x00", "IXAIUR2\x00"] do
       let wrapper : Ixon.Proof := { claim, proof := magic.toUTF8 }
       IO.FS.writeBinFile backing (Ixon.Proof.ser wrapper)
+      let badExp ← runIx #["margin", "export", "--leaves", ",".intercalate leaves256.toList,
+        "--proof", backing.toString, "--out", badExportOut.toString]
+      ensure (badExp.exitCode != 0 && !(← badExportOut.pathExists))
+        s!"margin export --proof accepted unverified {magic} backing proof: {badExp.stdout}"
       for extra in #[#[], #["--table", tablePath.toString], #["--root", toString tbl.root]] do
         let bad ← runIx (#["margin", "verify", "--proof", backing.toString] ++ extra ++
           #["--leaf", toString target, proofPath.toString])
@@ -337,8 +345,9 @@ public def runCli : IO UInt32 := do
     ensure (embRaw.size == 257) s!"expected 257-byte embedded-leaf proof, got {embRaw.size} B"
     let verEmb ← runIx #["margin", "verify", "--embed-leaf", "--root", toString tbl128.root,
       embPath.toString]
-    ensure (verEmb.exitCode == 0 && verEmb.stdout.contains (toString target128))
-      s!"margin verify --embed-leaf failed:\n{verEmb.stdout}\n{verEmb.stderr}"
+    ensure (verEmb.exitCode == 6 && verEmb.stdout.contains (toString target128) &&
+        verEmb.stdout.contains "inclusion-only (UNAUTHENTICATED ROOT")
+      s!"margin verify --embed-leaf unauthenticated root failed:\n{verEmb.stdout}\n{verEmb.stderr}"
 
     -- 7. `ix claim reveal` end-to-end persistence and refusal of malformed JSON
     let comm := mkAddr "cli-reveal-comm"

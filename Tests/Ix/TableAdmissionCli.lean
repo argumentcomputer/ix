@@ -142,13 +142,15 @@ def cli : IO UInt32 := do
     let o4Off ← verify #[]
     check "with cache off by default, no disk cache entry is read"
       (mentions o4Off "refused:" && !mentions o4Off "recorded by an earlier run") o4Off
-    -- With IX_TABLE_ADMISSION_CACHE=1, the kernel admission is recorded and reused on the next run
-    let o3Cached ← verify #["--binding-env", full.toString] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
-    check "with IX_TABLE_ADMISSION_CACHE=1, admission runs and records"
-      (mentions o3Cached "admitted by the kernel") o3Cached
-    let o4Cached ← verify #[] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
-    check "with IX_TABLE_ADMISSION_CACHE=1, subsequent run sees recorded admission (still refused without --allow-custom-binding)"
-      (mentions o4Cached "recorded by an earlier run" && mentions o4Cached "refused:") o4Cached
+    -- Disk caching (`IX_TABLE_ADMISSION_CACHE`) was removed: setting it never writes or reads
+    -- `~/.ix/cache/table-admission`, so a subsequent run without `--binding-env` still fails to
+    -- establish table admission.
+    let o3WithEnv ← verify #["--binding-env", full.toString] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
+    check "with IX_TABLE_ADMISSION_CACHE=1 set, admission still runs live"
+      (mentions o3WithEnv "admitted by the kernel") o3WithEnv
+    let o4WithEnv ← verify #[] #[("IX_TABLE_ADMISSION_CACHE", some "1")]
+    check "with IX_TABLE_ADMISSION_CACHE=1 set, no disk cache entry is read on a subsequent run"
+      (!mentions o4WithEnv "recorded by an earlier run" && mentions o4WithEnv "refused:") o4WithEnv
     let o5 ← verifyAt loneClaim #["--binding-env", loneEnv.toString]
     check "a table binding String without a literal's support: refused, saying so"
       (mentions o5 "refused:" && mentions o5 "binds String without") o5

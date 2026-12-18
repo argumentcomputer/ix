@@ -28,6 +28,7 @@ public import Ix.IxVM.ClaimHarness
 public import Ix.IxVM.RoleSpecGen
 public import Ix.MultiStark.Wire
 public import Ix.TracingTexray
+public import Ix.Ledger.AcceptPaths
 
 /-! This module serves as the root of the `Ix` library.
 Import modules here that should be built as part of the library. -/
