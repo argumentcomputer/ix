@@ -475,7 +475,7 @@ theorem kernelModelBundle_of_envModelT (V : Type w) [SetTheory V]
 the shard-immutable `FinalEnv` kernel establishes `FinalTrieInv ctx.trie ∧
 FinalEnvAgree env ctx ∧ RecCtorsResolved env ∧ EnvModelT V .verified env`. -/
 theorem runCertifiedKernelTrie_envModelT (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
     FinalTrieInv ctx.trie ∧ FinalEnvAgree env ctx ∧ RecCtorsResolved env ∧
@@ -491,14 +491,15 @@ theorem runCertifiedKernelTrie_envModelT (V : Type w) [SetTheory V]
     | ok res =>
       rw [hchk] at h
       cases h
-      exact checkDeclsTrieFinalWithFinal_envModelT hchk
+      obtain ⟨hinv, hag, hrc, hm⟩ := checkDeclsTrieFinalWithFinal_envModelT (V := V) hchk
+      exact ⟨hinv, hag, hrc, hm.toT⟩
 
 /-- Any accepted `ClaimVerify.runCertifiedKernelTrie` yields the full `IxCK`
 model & consistency soundness bundle (`StrongModel`, `ValueClauses`,
 `no_proof_of_False`, `no_proof_of_Empty`) in every set theory `V`, for any
 `preAnnotated : Bool`. -/
 theorem runCertifiedKernelTrie_bundle (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {res : FinalEnv .anon × Env .anon}
     (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some res) :
     KernelModelBundle V res.2 := by
@@ -562,7 +563,7 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axi
 #guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_slice_sound
 
 private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
-    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon × Option (BlockRecords .anon))}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
     ∀ k, finalFind? ctx.trie k = env.find? k := by
@@ -605,7 +606,7 @@ private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
             NoLateAux.of_bound (fun _ _ _ hf => mkFinalTrie_bound planned hf)
           obtain ⟨htEq, _, _, hag', _, _, _, _, _⟩ :=
             checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0
-              RecCtorsResolved.empty (PrimEnableValid.none _) EnvModelT.empty hloop
+              RecCtorsResolved.empty (PrimEnableValid.none _) EnvModelUT.empty hloop
           intro k
           rw [htEq]
           have hidx := hag' k
@@ -670,7 +671,7 @@ private theorem seedsStored_cons_env_nonempty {rt : IxonWire.WRoleTable}
 private theorem prepareCheckStore_selfContained_seeds_ne_nil
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.DigestWords}
-    {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    {ds : List (Declaration .anon × Option (BlockRecords .anon))} {ev : Evidences .anon} {preOk : Bool}
     (hp : prepareCheckStore s validator payload =
       some (.selfContained rt st seeds ds ev preOk)) :
     seeds ≠ [] := by
@@ -682,7 +683,7 @@ private theorem prepareCheckStore_selfContained_seeds_ne_nil
 private theorem prepareCheckEnvStore_selfContained_seeds_ne_nil
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.DigestWords}
-    {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    {ds : List (Declaration .anon × Option (BlockRecords .anon))} {ev : Evidences .anon} {preOk : Bool}
     (hp : prepareCheckEnvStore s validator payload =
       some (.selfContained rt st seeds ds ev preOk)) :
     seeds ≠ [] := by
