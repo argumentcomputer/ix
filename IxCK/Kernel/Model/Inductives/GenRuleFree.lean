@@ -552,8 +552,8 @@ class and the stream's constructor. -/
 theorem classCtorRun_unique {mode : Ix.Kernel.CheckMode} {F : Nat} {env : (Env md)}
     {p : Ix.Kernel.BlockShape md} {formerTys : List (Expr md)} {rd : Ix.Kernel.ClassRead md}
     {Ms : List (Ix.Kernel.TargetMajor md)} {c : Nat} {cA : (ConstantVal md) × Nat} {x x' : (ClassCtor md)}
-    (C : Ix.Kernel.ClassCtorRun mode F env p formerTys rd Ms c cA x)
-    (C' : Ix.Kernel.ClassCtorRun mode F env p formerTys rd Ms c cA x') : x = x' := by
+    (C : Ix.Kernel.ClassCtorRun (Ix.Kernel.fueledOps mode F) env p formerTys rd Ms c cA x)
+    (C' : Ix.Kernel.ClassCtorRun (Ix.Kernel.fueledOps mode F) env p formerTys rd Ms c cA x') : x = x' := by
   have he0 : C.e0 = C'.e0 := by
     have h1 := C.he0; have h2 := C'.he0
     rw [C.hE] at h1; rw [C'.hE] at h2

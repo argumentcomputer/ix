@@ -233,11 +233,11 @@ class's index count, the family's elimination level. -/
 /-- **The run at one recursor**: its class, its generated (stored)
 constant and type run, its stored entry and its rules' run. -/
 theorem genRecRun_at
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {i : Nat} {rc : (RecShape md)} (hrc : p.recs[i]? = some rc) :
     ∃ c cvG rhss, R.rd.recCls[i]? = some c ∧ R.cvGs[i]? = some cvG ∧
-      Nonempty (ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc c cvG) ∧
+      Nonempty (ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) ∧
       out[i]? = some (cvG, R.Ms.getD c default, rhss) ∧
       classRulesOk (fueledOps μ F) .plain (mkFEnv envC)
         (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)) R.g
@@ -258,7 +258,7 @@ theorem genRecRun_at
 
 /-- The large-elimination guard of the run, read at the plain block. -/
 theorem genRecRun_small
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hL : p.large = true) : Ix.Kernel.blockLargeElimAllowed p.toBlockShape false = true := by
   have h := R.helim
@@ -271,10 +271,10 @@ theorem genRecRun_small
 prefix is the shared prefix's length, and the stored type (the generated
 one, `classConstOk`) is a telescope over the shared prefix. -/
 theorem genRecTy_shape
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {c : Nat} {rc : (RecShape md)} {cvG : (ConstantVal md)}
-    (T : ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc c cvG) :
+    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) :
     rc.rP = R.pre.length ∧ ∃ Y B, cvG.type = closeTelescope (R.pre ++ Y) 0 B := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
   have htype : cvG.type = T.gty := by
@@ -293,15 +293,15 @@ and level parameters), stored as generated (`classConstOk`); it opens
 `mI + 1` binders, its conclusion is sorted at the family's elimination
 level, and it is a telescope over the shared prefix. -/
 theorem genRecTy_run (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {i c : Nat} {rc : (RecShape md)}
     {cvG : (ConstantVal md)}
     (hrc : p.recs[i]? = some rc) (hc : R.rd.recCls[i]? = some c)
-    (T : ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc c cvG) :
+    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) :
     rc.rP = R.pre.length ∧
     (∃ Y B, cvG.type = closeTelescope (R.pre ++ Y) 0 B) ∧
-    Nonempty (RecTyGen μ F envC p.toBlockShape false i rc cvG (R.Ms.getD c default).nIdx
+    Nonempty (RecTyGen (Ix.Kernel.fueledOps μ F) envC p.toBlockShape false i rc cvG (R.Ms.getD c default).nIdx
       (structElimLevel p.elim p.large)) := by
   have hcv := Ix.Kernel.classConstOk_checked T.hcv
   obtain ⟨-, -, -, -, -, hfv0, -, -, stype, u0, hinf, -, hcvEq⟩ := Ix.Kernel.classConstOk_inv T.hcv
@@ -335,6 +335,7 @@ theorem genRecTy_run (hμ : μ.verifiedChecks = true)
     · right
       have hF : 1 ≤ F := inferTypeCore_pos hbt
       obtain ⟨F₀, rfl⟩ : ∃ F₀, F = F₀ + 1 := ⟨F - 1, by omega⟩
+      simp only [Ix.Kernel.fueledOps]
       exact isDefEqCore_self _
     · exact .inl (genRecRun_small R hL)
 
@@ -361,10 +362,10 @@ full inference
 (`inferTypeCore_noProjAt`: a successful inference names only occupied
 slots). -/
 theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) :
-    RecStageG μ F envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
+    RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs (tgtRs out) (fun _ => False) := by
   have hcvGs := R.hcvGs
   have hrules := R.hrules
   obtain ⟨hlenG, hallG⟩ := Ix.Kernel.classRecTysOk_run hcvGs
@@ -385,7 +386,7 @@ theorem recStage_of_gen (hμ : μ.verifiedChecks = true)
   -- the run at a stored index
   have hat : ∀ i, i < p.recs.length → ∃ rc c cvG rhss, p.recs[i]? = some rc ∧
       R.rd.recCls[i]? = some c ∧ R.cvGs[i]? = some cvG ∧
-      Nonempty (ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc c cvG) ∧
+      Nonempty (ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) ∧
       out[i]? = some (cvG, R.Ms.getD c default, rhss) ∧
       classRulesOk (fueledOps μ F) .plain (mkFEnv envC)
         (classFeR p.toBlockShape R.Ms R.cvGs R.rd.recCls (mkFEnv envC)) R.g

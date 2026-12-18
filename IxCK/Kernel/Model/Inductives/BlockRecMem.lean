@@ -111,7 +111,7 @@ theorem recStage_tyPis {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
     ∃ (fvs : List (Expr md)) (concl : (Expr md)),
@@ -170,7 +170,7 @@ theorem recStage_tyBounds {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) (ψ : LevelParam → Nat) :
     (∀ l, l < (blockRecRdsAV mpC.base2.acval envC p.toBlockShape rs ψ i).length →
@@ -270,7 +270,7 @@ theorem hrd_of_pre {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
     {acv : Key md → (LevelParam → Nat) → AnnotTerm} {K : Nat} {s : (LevelParam → Nat) → Nat}
     {RecTy : (LevelParam → Nat) → Nat → AnnotTerm} {eqs : (LevelParam → Nat) → List AnnotTerm}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (hK : rs.length = K)
     (hty : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
       rs[i]? = some r → ∀ ψ : LevelParam → Nat,

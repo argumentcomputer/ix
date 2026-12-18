@@ -61,7 +61,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ F block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     (hruleOk : ∀ (j : Nat) (r : (ConstantVal md) × List (Expr md) × Nat ×
         List ((ConstantVal md) × Nat)), (tgtRs out)[j]? = some r →
@@ -104,7 +104,7 @@ theorem genRecStage (hμ : μ.verifiedChecks = true) {F : Nat}
   have hg : Ix.Kernel.ClassGenScoped R.g :=
     Ix.Kernel.genScoped_of_run R hwfI hwfC hT hTlen hct hpos
   have hTbl := Ix.Kernel.genRun_tbl_scoped R hwfI hwfC hT hct hpos
-  have h : Ix.Kernel.RecStageG μ F envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False) :=
+  have h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False) :=
     recStage_of_gen hμ R hg
   have hfind := genRecCtor_find (mpC := mpC) R hN hcore hctorsAs ⟨pk, uOfD, ppsOf, hdRe⟩ hcov
   obtain ⟨s, hsP, hTy⟩ := blockRecLevel_run (V := V) (mpC := mpC) hμ h

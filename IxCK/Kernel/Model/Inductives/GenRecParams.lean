@@ -166,7 +166,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {p : (BlockParts md)} {nestedBit : B
 /-- **A member class, as the run checked it**: the member's own
 inductive, at the block's levels, over the canonical parameters. -/
 theorem genRec_memberClass
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {c t : Nat} (hm : (R.Ms.getD c default).member = some t) :
     p.toBlockShape.memberNames.findIdx? (· == (R.Ms.getD c default).ind) = some t ∧
@@ -202,11 +202,11 @@ parameter variables — and the application rule compares each variable's
 type, the stored `l`-th prefix domain, with `T_t`'s `l`-th parameter
 domain at the earlier variables; moved to the prefix's depth. -/
 theorem genMemberRec_paramDefeq (hμ : μ.verifiedChecks = true) (hwf : Ix.Kernel.EnvWF envC)
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {i c : Nat} {rc : (RecShape md)} {cvG : (ConstantVal md)}
     (hc : R.rd.recCls[i]? = some c)
-    (T : ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc c cvG) (htgt : rc.tgt < p.k) :
+    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG) (htgt : rc.tgt < p.k) :
     ∃ I, p.toBlockShape.memberNames.findIdx? (· == I) = some rc.tgt ∧
       ∀ (cvT : (ConstantVal md)) caps, envC.find? I = some (.indInfo cvT caps) →
         cvT.levelParams = p.lps → cvT.type.hasFvar = false → SameDoms p.nP cvT.type cvT.type →
@@ -398,11 +398,11 @@ theorem genMemberRec_paramDefeq (hμ : μ.verifiedChecks = true) (hwf : Ix.Kerne
 generated type is a telescope over the same prefix (`SameDoms`), so its
 first `nP` opened variables are the same. -/
 theorem genRec_paramOpeners_eq
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g) {c c' : Nat} {rc rc' : (RecShape md)} {cvG cvG' : (ConstantVal md)}
-    (T : ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc c cvG)
-    (T' : ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc' c' cvG')
+    (T : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc c cvG)
+    (T' : ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc' c' cvG')
     {xs xs' : List (Expr md)} {o o' : (Expr md)}
     (hop : openPisAtFvars p.nP cvG.type 0 = some (xs, o))
     (hop' : openPisAtFvars p.nP cvG'.type 0 = some (xs', o')) : xs = xs' := by
@@ -417,7 +417,7 @@ theorem genRec_paramOpeners_eq
 /-- **A member-targeting recursor exists** (the member recursors' name
 pins, at a block declaring a family). -/
 theorem genRec_memberRec_exists
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) :
     ∃ (i : Nat) (rc : (RecShape md)), p.recs[i]? = some rc ∧ rc.tgt < p.k := by
   have hset := (Ix.Kernel.targetRecPins_inv R.pins).nameSet
@@ -678,10 +678,10 @@ theorem genParams_fit_run (hμ : μ.verifiedChecks = true) {F : Nat} {envI envC 
     {pp : (BlockParts md)} {nestedBit : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)}
     {block : List (ConstantInfo md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} (mpC : EnvModelM V μ envC)
-    (R : GenRecRun μ F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     (hg : ClassGenScoped R.g)
-    (h : RecStageG μ F envC pp cvTas ctorsAs (Ix.Kernel.tgtRs out) (fun _ => False))
+    (h : RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (Ix.Kernel.tgtRs out) (fun _ => False))
     {dR : (BlockData md) V}
     (hmr : BlockMembersRun mpC.base2 dR pp.toBlockShape cvTas)
     (hsynT : ∀ (m : Nat) (cvTb : ConstantVal md), cvTas[m]? = some cvTb →

@@ -16,6 +16,7 @@ import IxCK.Kernel.Model.Rules.Sound
 import IxCK.Kernel.Verify.Rules.Bridge
 
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -894,7 +895,7 @@ at the key and walked along the frame relation (`hwalk`, the frame
 derivation's), make the group's carriers accessible in the enclosing
 frame (`FrameAccOut`). -/
 theorem frameIterAcc (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat}
-    (hwD : D.w (Level.substFn φ lps us) = w) {F : Nat}
+    (hwD : D.w (Level.substFn φ lps us) = w) {O : RulesOps md}
     (hcov : ∀ c, c < D.k → ∃ nP' L, Ix.Kernel.nestContainer ctx (D.member c) = some (nP', L) ∧
       L.length = D.nctors c ∧ ∀ j (hj : j < L.length),
         env.find? (D.ctorName c j) = some (.ctorInfo L[j].1 nP' L[j].2))
@@ -912,7 +913,7 @@ theorem frameIterAcc (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat}
       (∀ (x : (ConstantVal md) × Nat) (crest : (Expr md)), Q x →
         Ix.Kernel.nestCrest (grp.map (·.1)) us ds (grpHoles hi grp)
           (x.1.type.instantiateLevelParams x.1.levelParams us) = some crest →
-        (∃ ty, Ix.Kernel.inferTypeCore .verified env F (hi + grp.length) crest = .ok ty) →
+        (∃ ty, O.ops.inferType env (hi + grp.length) crest = .ok ty) →
         ∃ ca, Frame (hi + grp.length) crest ∧ CtxOkP mp.base2 φ (hi + grp.length) Δ crest ∧
           denoteMeta mp.base2.acval env φ (hi + grp.length) crest = some ca ∧ Graded V Δ ca ∧
           TeleSmall w x.2 R ca) →
@@ -945,7 +946,7 @@ theorem frameIterAcc (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat}
       obtain rfl := Option.some.inj hcr'
       obtain ⟨ty, hty⟩ := hinf
       have hIS : InferSemFull mp.base2 φ (hi + grp.length) crest ty :=
-        infer_sound hin (Ix.Kernel.Rules.inferTypeCore_bridge hty)
+        infer_sound hin (O.judged.infer _ _ _ _ hty)
       obtain ⟨-, -, -, -, hgr, -⟩ := hIS hfr hC.toCtxOk hrd
       refine ⟨_, hfr, hC, hrd, hgr, ?_⟩
       have hlW : (AnnotTerm.substTele (substTau (ds.length + D.k) (hi + grp.length)

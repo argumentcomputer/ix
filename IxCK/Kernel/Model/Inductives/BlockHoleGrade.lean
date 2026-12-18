@@ -137,7 +137,7 @@ theorem blockCtorHoleGrade_of_walk {env : (Env md)} (mp : EnvModelM V .verified 
     ∀ fs : List V, SpineFit (d.toLfp.frame ψ ρp X) (d.absF ψ c j) fs →
       ∀ e ∈ d.absE ψ c j, WellDenotedV V (consList fs (d.toLfp.frame ψ ρp X)) e := by
   obtain ⟨-, ab, hhi, -, hca, hab, -, habLen, -, -, -, hfr, hCP, hgr, -, hsatFrame⟩ :=
-    blockCtorHoleCtx (fun ψ => Rules.RulesInputs.ofSem mp ψ) hN hcore hnames hlps hnP hk
+    blockCtorHoleCtx (O := runOps _) (fun ψ => Rules.RulesInputs.ofSem mp ψ) hN hcore hnames hlps hnP hk
       hcv0 hop0 hholes hcj hCf hCb hcrest hinf hd hnf
   -- the bounds: the reading of a well-scoped term
   have hbelow : FieldsBelow (d.nP + d.k) (d.absF ψ c j) ∧
@@ -251,7 +251,7 @@ theorem blockHoleGrade_of_run {μ : Ix.Kernel.CheckMode} (hμ : μ.verifiedCheck
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
   obtain ⟨kinds, nfs, nodes⟩ := posKs
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM mp.base2.wf hrun
+    checkBlockPositivity_derivM (O := runOps _) mp.base2.wf hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hcore.1 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by
@@ -405,7 +405,7 @@ theorem blockRunLink (ψ : LevelParam → Nat)
   obtain ⟨kinds, nfs, nodes⟩ := posKs
   have hkL : p.memberNames.length = d.k := by rw [hnames, hk]
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM mp.base2.wf hrun
+    checkBlockPositivity_derivM (O := runOps _) mp.base2.wf hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hF 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by
@@ -454,7 +454,7 @@ theorem blockRunLink (ψ : LevelParam → Nat)
       (Δp := (d.params ψ).reverse) (Δh := (d.holeCtx ψ).reverse)
       (fun ca hca => by
         obtain ⟨abD, abN, B, -, hcaE, hNE, hlD, hlN, -, -, -, -, hfrN, -, -, hEq, hsubN, -, -⟩ :=
-          blockWalkCtx hin hN hF (fun t ht ρ h => hparsT t ht ψ ρ h) hnames hnP hk hcv0 hop0
+          blockWalkCtx (O := runOps _) hin hN hF (fun t ht ρ h => hparsT t ht ψ ρ h) hnames hnP hk hcv0 hop0
             hholes hCf hCb hcrest hty hd (by rw [← hhiQ]; exact hca)
         exact ⟨abD, abN, B, hcaE, by rw [hhiQ]; exact hNE, hlD, hlN, hEq,
           by rw [hhiQ]; exact hfrN, hsubN⟩)
@@ -467,7 +467,7 @@ theorem blockRunLink (ψ : LevelParam → Nat)
   simp only [Ix.Kernel.BlockParts.nestCtx] at hRD hRN hE hS
   -- the link, again, at the crest's reading
   obtain ⟨abD', abN', B, -, hcaE, hNE, hlD', hlN', hbits, -, -, -, -, -, -, hEq, -, hcbN, -⟩ :=
-    blockWalkCtx hin hN hF (fun t ht ρ h => hparsT t ht ψ ρ h) hnames hnP hk hcv0 hop0 hholes hCf
+    blockWalkCtx (O := runOps _) hin hN hF (fun t ht ρ h => hparsT t ht ψ ρ h) hnames hnP hk hcv0 hop0 hholes hCf
       hCb hcrest hty hd hRD
   obtain ⟨h1, -⟩ := mkPisAV_inj (hlD.trans hlD'.symm) hcaE
   subst h1
@@ -554,7 +554,7 @@ theorem blockRunNf_nestOcc (hW : WhnfNamesFree env d.memberNames)
   obtain rfl := Ix.Kernel.CheckMode.eq_verified hμ
   obtain ⟨kinds, nfs, nodes⟩ := posKs
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM mp.base2.wf hrun
+    checkBlockPositivity_derivM (O := runOps _) mp.base2.wf hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hF 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by

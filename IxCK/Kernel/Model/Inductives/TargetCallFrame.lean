@@ -266,7 +266,7 @@ theorem dyn_ctorFit {R : NestCtorNf md → Prop} {F : Nat} {envI envC : (Env md)
   have hkfit := fun σ hσ => nodeKeyFit mk (H.hΔ0 ψ) hok hsem hD hmm hmmH hfc0 (hlenP _).symm hdsa σ hσ
   have hΔ := stackCtx_length_hi (m := mk.base2) (φ := ψ) (H.hΔ0 ψ) u.anc
   obtain ⟨-, hCds, hLds⟩ := hsem
-  have hkey := frameKey_of_infer mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hD hmm hfc0 hul
+  have hkey := frameKey_of_infer (O := runOps _) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hD hmm hfc0 hul
     (fun x hx => hds x hx) hLds hΔ hCds hdsa (hlenP _)
     (by rw [hmmH]; exact posD_frame_kty hok.1)
   generalize nodeDsaI mk ctx ψ u = dsa at hdsa hkfit hkey ⊢
@@ -424,7 +424,7 @@ theorem blk_ctorFit {R : NestCtorNf md → Prop} {env : (Env md)} {μ' : Ix.Kern
           (d.absE ψ m j))) := by
     rw [denoteMeta_erasedEq herased]; exact hAr
   obtain ⟨abD, -, B, hhi, hcaE, -, hlD, -, -, hfr, hCP, hgr, -, -, -, -, -, -, hsatFrame⟩ :=
-    blockWalkCtx hin hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h) hnames hnP hk hcv0 hop0
+    blockWalkCtx (O := runOps _) hin hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h) hnames hnP hk hcv0 hop0
       hholes hCf hCb hcrest hinf hd hca
   obtain ⟨rfl, rfl⟩ := mkPisAV_inj (hlab.trans hlD.symm) hcaE
   obtain ⟨nds, cur, htele, htyN, -⟩ := hd

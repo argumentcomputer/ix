@@ -188,7 +188,7 @@ parameter count, and at a prefix spine fitting the rule prefix the
 parameters' readings fit it, the residual being the rule frame's
 constructor (`tgtCrest`) as read at the prefix. -/
 theorem genOutCtorFit
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC [])
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
     {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
@@ -315,9 +315,9 @@ prefix spine is the `q`-th parameter's reading at that spine's frame —
 the pin is the stored major domain's `q`-th argument closed over the
 prefix (`nestedRuleSyn_open`), erasure-equal to the class's parameter. -/
 theorem genOutPinVal (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[c]? = some r) (hMo : (tgtMajor out c).member = none)
     {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
@@ -538,7 +538,7 @@ runs at the container bit or'ed with its outside classes (`helim`), so at
 a non-zero elimination level with an outside class the block's sort is
 never `Prop`. -/
 theorem genOutNZ
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {c : Nat} (hc : c < (tgtRs out).length) (hMo : (tgtMajor out c).member = none)
     {ψ : LevelParam → Nat}
@@ -561,7 +561,7 @@ theorem genOutNZ
 `Prop`-valued block, the eliminator is large and there is at most one
 constructor. -/
 theorem genCount
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {ψ : LevelParam → Nat}
     (hℓ : Level.eval ψ (Ix.Kernel.structElimLevel pp.toBlockShape.elim pp.toBlockShape.large) ≠ 0)
@@ -575,7 +575,7 @@ theorem genCount
 /-- **An outside class's sort is the block's** (the class check's
 `Level.isEquiv sI p.resSort`). -/
 theorem genOutW
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out)
     {c : Nat} (hc : c < (tgtRs out).length) (hMo : (tgtMajor out c).member = none)
     {D : LfpDatum md V} {mm : Nat} {cvI : (ConstantVal md)}
@@ -624,7 +624,7 @@ set_option maxHeartbeats 4000000 in
 /-- **The rule frame's constructor reads as a Π-tower over the field
 domains** (`genCls_open`'s field half, with the tower itself). -/
 theorem genCls_openCrest
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g)
     {c j : Nat} (hc : c < (tgtRs out).length) (hj : j < blockRecNCt (tgtRs out) c)
     {cvI : (ConstantVal md)} (Rd : GenClsRd mpC d Dc mc cvc pp out c cvI)
@@ -715,7 +715,7 @@ variable {F : Nat} {env₁ envC : (Env md)} {pp : (BlockParts md)} {nestedBit : 
 /-- **The recursor fit's values**, split at the rule prefix: the prefix
 fits the rule's prefix domains, the whole spine the stored binders. -/
 theorem genRow3_frame (hμ : μ.verifiedChecks = true) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : (tgtRs out)[j]? = some r) (ψ : LevelParam → Nat) {ρ : Nat → V} {xs : List AnnotTerm}
     {maj restR : AnnotTerm} (hxl : xs.length = pp.toBlockShape.majorIdxAt j)
@@ -757,9 +757,9 @@ class's injection of those fields, and the class never `Prop` here
 (`genOutNZ`, `genOutW`), the carrier's decomposition at the recursor's
 index tuple is that one (`mkInj`) — `genRow3_core` does the rest. -/
 theorem genRows3_out (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : ClassGenScoped R.g) (hcov : LfpCover mpC []) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
     (hS : ∀ ψ ρ, GenClsSplit pp out mpC d Dc mc cvc ψ ρ)
     (hD : ∀ ψ ρ, GenClsDec pp out mpC d Dc mc cvc ψ ρ)
     (hDI : ∀ ψ ρ, GenClsDecInv pp out mpC d Dc mc cvc ψ ρ)
@@ -932,9 +932,9 @@ recursor's parameters and index tuple, so its fields hole-fit there
 the subsingleton criterion under the counting guard at a `Prop`-valued
 one) — `genRow3_core` does the rest. -/
 theorem genRows3_mem (hμ : μ.verifiedChecks = true)
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) pp.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
     {pk : Nat → BlockMemberPick md} {uOfD : Nat → (LevelParam → Nat) → Nat}
     {ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)}
     {isRec : Bool} {A : Nat → (LevelParam → Nat) → AnnotTerm} {envI' : (Env md)}

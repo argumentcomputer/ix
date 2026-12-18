@@ -17,6 +17,7 @@ import IxCK.Kernel.Model.Rules.InferSoundKit
 import IxCK.Kernel.Model.Annot.BitRename
 
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -72,7 +73,7 @@ variable {V : Type w} [SetTheory V] {env : (Env md)}
 section Motive
 
 variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (w : Nat)
-  (ctx : (NestCtx md)) (F : Nat)
+  (ctx : (NestCtx md)) (O : RulesOps md)
 
 /-- **What the container rules read**: coverage and the walk
 context's sort at the level (the container case's type regime, N3). -/
@@ -130,7 +131,7 @@ module docstring). -/
     (∀ (x : (ConstantVal md) × Nat) (crest : (Expr md)), Q x →
       Ix.Kernel.nestCrest names us ds holes (x.1.type.instantiateLevelParams x.1.levelParams us)
         = some crest →
-      (∃ ty, Ix.Kernel.inferTypeCore .verified env F hi crest = .ok ty) →
+      (∃ ty, O.ops.inferType env hi crest = .ok ty) →
       ∃ ca, Frame hi crest ∧ CtxOkP mp.base2 φ hi Δ crest ∧
         denoteMeta mp.base2.acval env φ hi crest = some ca ∧ Graded V Δ ca ∧
         TeleSmall w x.2 R ca) →
@@ -148,8 +149,8 @@ variable {φ : LevelParam → Nat}
 so it is enough to prove the reduct's reading accessible (its output
 mentioning only the term's leaves). -/
 theorem acc_of_whnf {μ : Ix.Kernel.CheckMode} {mp : EnvModelM V μ env}
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {F dep : Nat} {e wt : (Expr md)}
-    (hw : (runJ .verified F).whnf env dep e wt) (hfr : Frame dep e)
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {O : RulesOps md} {dep : Nat} {e wt : (Expr md)}
+    (hw : (Ix.Kernel.opsJ O.ops).whnf env dep e wt) (hfr : Frame dep e)
     {Δa : List AnnotTerm} {ea : AnnotTerm} {R : FrameRel V}
     (hC : CtxOkP mp.base2 φ dep Δa e) (hea : denoteMeta mp.base2.acval env φ dep e = some ea)
     (hgr : Graded V Δa ea) (hdom : ∀ ρ ρ', R ρ ρ' → Sat V Δa ρ ∧ Sat V Δa ρ')
@@ -160,11 +161,11 @@ theorem acc_of_whnf {μ : Ix.Kernel.CheckMode} {mp : EnvModelM V μ env}
       (∀ ρ, Sat V Δa ρ → interp V ρ ea = interp V ρ wa) →
       AccConcl w ctx prog dep e nf R wa ∧ OutOk mp.base2 φ ctx prog dep Δa k nf wa) :
     AccConcl w ctx prog dep e nf R ea ∧ OutOk mp.base2 φ ctx prog dep Δa k nf ea := by
-  have hw' : Ix.Kernel.whnf .verified env F dep e = .ok wt := hw
+  have hw' : O.ops.whnf env dep e = .ok wt := hw
   obtain ⟨hfrw, hsub, wa, hwa, hgw, heq⟩ :=
-    red_sound hin (Ix.Kernel.Rules.whnf_bridge hw') hfr hC.toCtxOk hea hgr
+    red_sound hin (O.judged.whnf _ _ _ _ hw') hfr hC.toCtxOk hea hgr
   obtain ⟨⟨hTR, ⟨A, hA, hsz, hinv⟩, hout⟩, hok⟩ := kont hfrw (hC.of_subset hsub)
-    (Ix.Kernel.whnf_fvarLeaves mp.base2.wf F hw') wa hwa hgw heq
+    hsub wa hwa hgw heq
   exact ⟨⟨fun hw => TypeReg.of_eqOn (P := Sat V Δa) hdom (fun ρ hρ => heq ρ hρ) (hTR hw),
     ⟨A, AccOn.of_eqOn (P := Sat V Δa) hdom (fun ρ hρ => heq ρ hρ) hA, hsz, hinv⟩, hout⟩,
     hok.congr_read fun ρ hρ => (heq ρ hρ).symm⟩
@@ -176,21 +177,21 @@ the level parameters distinct (`frame_lps_nodup`), the block at the walk
 context's level (`n2_sort` at the head), and `frameIterAcc` along the
 walked constructors. -/
 theorem frame_accD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop}
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {O : RulesOps md} {Rc : NestCtorNf md → Prop}
     {prog : List (NestHole md)} {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
     (hinst : ∀ p ∈ grp, ∃ nI, Ix.Kernel.nestInstType (m := CheckM md) ctx (ctx.hiAt prog.length)
       ⟨p.1, us, ds⟩ = .ok (nI, p.2))
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: Ix.Kernel.nestFrameMates ctx (grp.headD default).1)
     (hctors : groupCtors ctx ds.length (grp.map (·.1)) = some ctors)
-    (hkty : ∃ ty, Ix.Kernel.inferTypeCore .verified env F (ctx.hiAt prog.length)
+    (hkty : ∃ ty, O.ops.inferType env (ctx.hiAt prog.length)
       (Expr.mkAppN (.const (grp.headD default).1 us) ds) = .ok ty)
     {ts : List (PosTree md)}
-    (hwalkD : PosD (runJ .verified F) env ctx Rc
+    (hwalkD : PosD (Ix.Kernel.opsJ O.ops) env ctx Rc
       (.ctors ((grpNews us ds (ctx.hiAt prog.length) grp).reverse ++ prog)
         (ctx.hiAt prog.length + grp.length) us ds (grp.map (·.1))
         (grpHoles (ctx.hiAt prog.length) grp) ctors) ts)
-    (ih : AccJ mp φ w ctx F
+    (ih : AccJ mp φ w ctx O
       (.ctors ((grpNews us ds (ctx.hiAt prog.length) grp).reverse ++ prog)
         (ctx.hiAt prog.length + grp.length) us ds (grp.map (·.1))
         (grpHoles (ctx.hiAt prog.length) grp) ctors)) :
@@ -286,10 +287,10 @@ well-scoped frame stack, read along the frameless relation extended by
 EMPTY frames for that stack, and back through the empty frames
 (`frameAccOut_unextend`). -/
 theorem keyAcc_of_frameD {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {w : Nat}
-    {ctx : (NestCtx md)} (hok : ContOk mp φ w ctx) {F : Nat} {Rc : NestCtorNf md → Prop} {key : (NestKey md)} {prog' : List (NestHole md)}
+    {ctx : (NestCtx md)} (hok : ContOk mp φ w ctx) {O : RulesOps md} {Rc : NestCtorNf md → Prop} {key : (NestKey md)} {prog' : List (NestHole md)}
     {grp : List (Key md × (Expr md))} (hsc : ProgScoped ctx prog') (hmem : key.cname ∈ grp.map (·.1))
     {ts : List (PosTree md)}
-    (hfrD : PosD (runJ .verified F) env ctx Rc (.frame prog' key.lvls key.ds grp) ts)
+    (hfrD : PosD (Ix.Kernel.opsJ O.ops) env ctx Rc (.frame prog' key.lvls key.ds grp) ts)
     (ihf : FrameAccJ mp φ w ctx prog' key.lvls key.ds grp)
     (hds : ∀ x ∈ key.ds, Expr.WScoped (ctx.hiAt 0) x ∧ x.looseBVarsBounded 0 = true)
     (hLds : ∀ x ∈ key.ds, Expr.LeavesBounded x) : KeyAcc mp φ w ctx key := by
@@ -326,9 +327,9 @@ set_option maxHeartbeats 800000 in
 accessibly in the holes, at every level, by induction on the
 derivation (see the module docstring). -/
 theorem posD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop} :
-    ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (runJ .verified F) env ctx Rc j ts →
-      AccJ mp φ w ctx F j := by
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {O : RulesOps md} {Rc : NestCtorNf md → Prop} :
+    ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (Ix.Kernel.opsJ O.ops) env ctx Rc j ts →
+      AccJ mp φ w ctx O j := by
   intro j ts h
   induction h with
   | @const prog dep kb e wt hw' hocc =>
@@ -606,10 +607,10 @@ small), each bound reading only its field's output's non-hole positions,
 the result's indices hole-free — coverage needed only when some field's
 kind is not flat. -/
 theorem memberCtorD_acc {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {F nF : Nat} {Rc : NestCtorNf md → Prop}
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {w : Nat} {ctx : (NestCtx md)} {O : RulesOps md} {nF : Nat} {Rc : NestCtorNf md → Prop}
     {crest cur : (Expr md)} {ks : List NestFieldKind} {nds : List ((Expr md) × Ix.Kernel.BinderMeta)}
     {ts : List (PosTree md)}
-    (htele : PosD (runJ .verified F) env ctx Rc (.tele [] (ctx.hiAt 0) nF 0 crest ks nds cur) ts)
+    (htele : PosD (Ix.Kernel.opsJ O.ops) env ctx Rc (.tele [] (ctx.hiAt 0) nF 0 crest ks nds cur) ts)
     (hhead : Ix.Kernel.nestResHead cur = true)
     (hok : cur.getAppArgs.all (fun a => !a.nestOcc ctx.names ctx.nP (ctx.hiAt 0)) = true)
     (hcov : (∃ k ∈ ks, k.flat = false) → ContOk mp φ w ctx) (hfr : Frame (ctx.hiAt 0) crest)

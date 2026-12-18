@@ -43,7 +43,7 @@ variable {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
 (`recStage_tyPis`), which is ψ-congruent at any recursor's
 parameters (`blockRecTyAV_params_ext`). -/
 theorem blockRulePdomsAV_params (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) {ψ₁ ψ₂ : LevelParam → Nat} (hq : ∀ q ∈ r.1.levelParams, ψ₁ q = ψ₂ q)
     {c : Nat} (hc : c < rs.length) :

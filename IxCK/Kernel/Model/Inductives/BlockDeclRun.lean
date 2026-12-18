@@ -59,7 +59,7 @@ elimination level is zero, every recursor's type reads as a truth
 value — so the recursor's value is the point, and so is every
 application of it. -/
 theorem blockRecTyZ_run (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR) :
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
     ∀ j, j < rs.length → ∀ (ψ : LevelParam → Nat) (ρ : Nat → V),
       Level.eval ψ (Ix.Kernel.structElimLevel p.toBlockShape.elim p.toBlockShape.large) = 0 →
       interp V ρ (blockRecTyAV mpC.base2.acval envC rs ψ j) ∈ˢ (univZero : V) := by
@@ -152,7 +152,7 @@ with its four identifications `rfl` at the run's own block data, and
 `0 < k` off the counting pass's first clause. -/
 theorem blockModelAt_seam
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
     (hN : BlockNamesOk (V := V)
       (blockDataOf V pp.toBlockShape ctorsAs pk uOfD ppsOf) cvTas)
     (hS : BlockCtorsStage (V := V) (runJ μ F)
@@ -195,7 +195,7 @@ the family once every rule's components are bound by their frames; the
 prefix is the recursor type's (`blockRulePdomsAV_bounded`). -/
 theorem blockRecEqs_below_rows (hμ : μ.verifiedChecks = true)
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
     {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
     {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
     (hrow : ∀ (ψ : LevelParam → Nat) (c : Nat)
@@ -252,7 +252,7 @@ five components do; the prefix is the recursor type's
 (`blockRulePdomsAV_params`). -/
 theorem blockRecEqs_params_rows (hμ : μ.verifiedChecks = true)
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
     {fdoms0 es0 ihs : (LevelParam → Nat) → Nat → Nat → List AnnotTerm}
     {mk0 Rb0 : (LevelParam → Nat) → Nat → Nat → AnnotTerm}
     (hrow : ∀ (c : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),

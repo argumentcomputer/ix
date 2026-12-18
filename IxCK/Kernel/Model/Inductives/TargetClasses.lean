@@ -194,7 +194,7 @@ end Cases
 theorem tgtRule_exists {envC : (Env md)} {F : Nat} {pp : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs rs memR) {c : Nat} (hc : c < rs.length)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR) {c : Nat} (hc : c < rs.length)
     {j : Nat} (hj : j < blockRecNCt rs c) :
     ∃ cA rhs, rs[c].2.2.2[j]? = some cA ∧ rs[c].2.1[j]? = some rhs := by
   have hr : rs[c]? = some rs[c] := List.getElem?_eq_getElem hc

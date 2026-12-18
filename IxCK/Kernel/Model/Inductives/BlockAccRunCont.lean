@@ -91,7 +91,7 @@ theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
           ∀ e ∈ d.absE ψ c j, interp V (consList fs (d.toLfp.frame ψ ρp X)) e
             = interp V (consList fs (d.toLfp.frame ψ ρp X')) e) := by
   obtain ⟨ab, abN, hhi, hca, hNr, hab, habLen, hlabN, hfr, hCP, hgr, hfrN, -, -, hEq,
-    hsatFrame⟩ := blockCtorHoleCtx hin hN hcore hnames hlps hnP hk hcv0 hop0 hholes hcj
+    hsatFrame⟩ := blockCtorHoleCtx (O := runOps _) hin hN hcore hnames hlps hnP hk hcv0 hop0 hholes hcj
       hCf hCb hcrest hinf hd hnf
   generalize hL : d.holeCtx ψ = L at hCP hgr hEq hsatFrame
   have hcN : (p.nestCtx fvsP env.find?).names = d.memberNames := hnames
@@ -124,14 +124,14 @@ theorem blockCtorAcc_of_walk {env : (Env md)} {μ : Ix.Kernel.CheckMode} (mp : E
   rw [habLen] at hsm
   -- the derivation
   obtain ⟨nds, cur, hteleD, htyN, hU4, hhead, hok⟩ := hd
-  have hPi := memberCtorD_acc mp hin hteleD hhead hok hcovk hfr hCP hca hgr hR hsm
+  have hPi := memberCtorD_acc (O := runOps _) mp hin hteleD hhead hok hcovk hfr hCP hca hgr hR hsm
   rw [← habLen] at hPi
   obtain ⟨Af, htele, hinv, hQf⟩ := teleAccP_of_piAccThen ab abN _ (ctx.hiAt 0) 0
     (nds.map (·.1)) L.reverse _ (d.toLfp.MemberQ ψ) hEq hR.dom
     (fun ρ ρ₀ h hw => (hG' ρ ρ₀ h).toBound hw)
     (holeQ_top_iff hhi hcNl hcP har) (Nat.le_refl _) hPi
   -- the syntax: the opened normal form, U4
-  obtain ⟨xs, rest', hopN, hkl, hnl, hxs⟩ := memberCtorD_open mp.base2.wf hfr.2.1 hteleD htyN
+  obtain ⟨xs, rest', hopN, hkl, hnl, hxs⟩ := memberCtorD_open (O := runOps _) mp.base2.wf hfr.2.1 hteleD htyN
   have hU4' : ∀ i, i < cA.2 → (ksD.getD i .ordinary != .ordinary) = true →
       Ix.Kernel.structUsedLater tyN 0 i = false := by
     intro i hi hg
@@ -271,7 +271,7 @@ theorem blockAccTuple_of_run {env : (Env md)} (mp : EnvModelM V .verified env) {
       FieldsOkB (d.w ψ) (d.toLfp.frame ψ ρp X) (d.absF ψ c j)) :
     ∃ A, (d.toLfp.w ψ ≠ 0 → A ∈ˢ (univ (d.toLfp.w ψ) : V)) ∧ d.toLfp.FitAcc ψ ρp A := by
   obtain ⟨cvTa0, fvsP, rest, holes, hcv0, hop0, hholes, hder, -⟩ :=
-    checkBlockPositivity_derivM mp.base2.wf hrun
+    checkBlockPositivity_derivM (O := runOps _) mp.base2.wf hrun
       (fun cv h => (mp.base2.wf _ (List.mem_of_find?_eq_some
         (hcore.1 0 cv (by rwa [List.head?_eq_getElem?] at h)).1)).1)
       (fun c cs hc j cA hj => by

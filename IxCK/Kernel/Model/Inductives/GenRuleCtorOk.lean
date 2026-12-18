@@ -163,7 +163,7 @@ theorem genRuleCtorOk {F : Nat} {block : List (ConstantInfo md)} {envC envI : En
     {A : Nat → (LevelParam → Nat) → AnnotTerm}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md}
-    (hctx : GenRecCtx V μ F block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
+    (hctx : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block envC envI pp cvTasR ctorsAsR out mpC dR isRecR A kindsR nfsR
       posR)
     {nested : Bool} {params : List (Expr md)} {tbl : List (NestCtorNf md)} {rd : ClassRead md}
     {Ms : List (TargetMajor md)}

@@ -41,7 +41,6 @@ namespace Ix.Kernel
 
 variable {md : Mode}
 
-variable {mode : CheckMode}
 
 /-- The rule-less recursors' index at the pure index is the pure one. -/
 theorem consBlockRecsBareF_mkFEnv (p : (BlockShape md)) :
@@ -59,7 +58,7 @@ theorem consBlockRecsBareF_mkFEnv (p : (BlockShape md)) :
 environment `envR`, typed there, its λ-tower compared binder by binder
 with the recursor type's prefix and the constructor's fields at the
 constructors' environment `envT`. -/
-structure RuleTower (mode : CheckMode) (F : Nat) (envR envT : (Env md)) (p : (BlockShape md))
+structure RuleTower (ops : CheckerOps md (CheckM md)) (envR envT : (Env md)) (p : (BlockShape md))
     (recTys : List (Expr md)) (ri : Nat) (cvR : (ConstantVal md)) (cA : (ConstantVal md) × Nat)
     (rhs out : (Expr md)) : Type where
   recTy : (Expr md)
@@ -78,10 +77,10 @@ structure RuleTower (mode : CheckMode) (F : Nat) (envR envT : (Env md)) (p : (Bl
   hrecTy : recTys[ri]? = some recTy
   hbv : rhs.looseBVarsBounded 0 = true
   hfv : rhs.hasFvar = false
-  hann : annotateCore mode envR F 0 rhs = .ok out
+  hann : ops.annotate envR 0 rhs = .ok out
   hlp : out.allLevelParamsDefined cvR.levelParams = true
   hres : out.constsResolve envR = true
-  htyR : inferTypeCore mode envR F 0 out = .ok tyR
+  htyR : ops.inferType envR 0 out = .ok tyR
   hstrip : Expr.stripLams (p.rulePrefixAt ri + cA.2) out = some (rbs, body)
   hpw : ∀ b ∈ rbs, b.2.pw = Level.zeronessOf (structElimLevel p.elim p.large)
   hpref : openPisAtFvars (p.rulePrefixAt ri) recTy 0 = some (fvsPref, oPref)
@@ -92,7 +91,7 @@ structure RuleTower (mode : CheckMode) (F : Nat) (envR envT : (Env md)) (p : (Bl
   hldomsRes : ∀ t ∈ ldoms, t.constsResolve envT = true
   hG2len : ((fvsPref ++ fvsF).map Expr.fvarTypeD).length = ldoms.length
   hG2 : ∀ l, l < ((fvsPref ++ fvsF).map Expr.fvarTypeD).length →
-    isDefEqCore mode envT F (p.rulePrefixAt ri + cA.2)
+    ops.isDefEq envT (p.rulePrefixAt ri + cA.2)
       (((fvsPref ++ fvsF).map Expr.fvarTypeD).getD l default) (ldoms.getD l default) = .ok true
   /-- the recursor's conclusion at the prefix, the constructor's result
   indices and the constructed element -/
@@ -107,18 +106,18 @@ parameters the recursor's, its constants resolved and its type inferred
 there, and no `.proj` node at an empty table slot.  The stream's rule
 annotated (`RuleOutOk.of_annotate`) or a generated rule stored as
 generated. -/
-structure RuleOutOk (mode : CheckMode) (F : Nat) (envR : (Env md)) (cvR : (ConstantVal md))
+structure RuleOutOk (ops : CheckerOps md (CheckM md)) (envR : (Env md)) (cvR : (ConstantVal md))
     (out : (Expr md)) : Prop where
   hbv : out.looseBVarsBounded 0 = true
   hfv : out.hasFvar = false
   hlp : out.allLevelParamsDefined cvR.levelParams = true
   hres : out.constsResolve envR = true
-  htyR : ∃ tyR, inferTypeCore mode envR F 0 out = .ok tyR
+  htyR : ∃ tyR, ops.inferType envR 0 out = .ok tyR
   hnoProj : ∀ (T : Key md) (i : Nat), envR.findProj? T i = none → Expr.NoProjAt T i out
 
 namespace RuleOutOk
 
-variable {F : Nat} {envR : (Env md)} {cvR : (ConstantVal md)} {rhs out : (Expr md)}
+variable {ops : CheckerOps md (CheckM md)} {envR : (Env md)} {cvR : (ConstantVal md)} {rhs out : (Expr md)}
 
 end RuleOutOk
 
@@ -153,7 +152,7 @@ recursor's prefix has that length. -/
 half of the elimination guard, the elimination-level PIN, the index
 binder domains (each recursor's against its major member's index
 telescope) and the shared rule prefix. -/
-structure RecFamFacts (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockShape md))
+structure RecFamFacts (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (BlockShape md))
     (cvTas : List (ConstantVal md)) (cvRus : List ((ConstantVal md) × Nat × Level))
     (mem : Nat → Prop) : Prop where
   /-- the block declares a family -/
@@ -174,7 +173,7 @@ structure RecFamFacts (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockS
     ((tfvs.drop p.nP).map Expr.fvarTypeD).length
       = (((fvs.drop (p.rulePrefixAt i)).take nIdx).map Expr.fvarTypeD).length ∧
     ∀ q, q < ((tfvs.drop p.nP).map Expr.fvarTypeD).length →
-      isDefEqCore mode env F (p.majorIdxAt i)
+      ops.isDefEq env (p.majorIdxAt i)
         (((tfvs.drop p.nP).map Expr.fvarTypeD).getD q default)
         ((((fvs.drop (p.rulePrefixAt i)).take nIdx).map Expr.fvarTypeD).getD q default)
         = .ok true
@@ -188,7 +187,7 @@ the block: the member-shaped facts (`tyEntry`, `ctorsAt`, `ruleTower`,
 the index domains) are recorded there only; everything else holds at
 every recursor, an auxiliary one (an outside major) included.
 `RecStageOk` is the case `mem := fun _ => True`. -/
-structure RecStage (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockParts md))
+structure RecStage (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (BlockParts md))
     (cvTas : List (ConstantVal md)) (ctorsAs : List (List ((ConstantVal md) × Nat)))
     (rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)))
     (mem : Nat → Prop) : Type where
@@ -198,7 +197,7 @@ structure RecStage (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockPart
   /-- (a) the records' pins -/
   pins : RecPinsF p.toBlockShape
   /-- (b') the family's agreements -/
-  fam : RecFamFacts mode F env p.toBlockShape cvTas cvRus mem
+  fam : RecFamFacts ops env p.toBlockShape cvTas cvRus mem
   lenT : cvRus.length = p.recs.length
   len : rs.length = p.recs.length
   /-- the stored records are stage (b)'s -/
@@ -206,11 +205,11 @@ structure RecStage (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockPart
   /-- (b) every recursor's type, at any major -/
   tyGen : ∀ i, i < p.recs.length → ∃ rc cvRi nIdx u, p.recs[i]? = some rc ∧
     cvRus[i]? = some (cvRi, nIdx, u) ∧
-    Nonempty (RecTyGen mode F env p.toBlockShape false i rc cvRi nIdx u)
+    Nonempty (RecTyGen ops env p.toBlockShape false i rc cvRi nIdx u)
   /-- (b) every MEMBER-major recursor's type -/
   tyEntry : ∀ i, i < p.recs.length → mem i → ∃ rc cvRi nIdx u, p.recs[i]? = some rc ∧
     cvRus[i]? = some (cvRi, nIdx, u) ∧
-    Nonempty (RecTyEntry mode F env p.toBlockShape false cvTas i rc cvRi nIdx u)
+    Nonempty (RecTyEntry ops env p.toBlockShape false cvTas i rc cvRi nIdx u)
   /-- each stored recursor carries its member's constructors -/
   ctorsAt : ∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
     mem i → rs[i]? = some r → ∃ ms, p.members[p.toBlockShape.recTgtAt i]? = some ms ∧
@@ -222,34 +221,34 @@ structure RecStage (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockPart
   ruleOut : ∀ (c : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)) (i : Nat)
     (rhs : (Expr md)), rs[c]? = some r → r.2.1[i]? = some rhs →
     ∃ rc, p.recs[c]? = some rc ∧
-      RuleOutOk mode F (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) env)
+      RuleOutOk ops (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) env)
         rc.cvR rhs
   /-- (c) every stored MEMBER-major rule's λ-tower -/
   ruleTower : ∀ (c : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)) (i : Nat)
     (cA : (ConstantVal md) × Nat) (rhs : (Expr md)), mem c →
     rs[c]? = some r → r.2.2.2[i]? = some cA → r.2.1[i]? = some rhs →
     ∃ rc rhs0, p.recs[c]? = some rc ∧ rc.rhss[i]? = some rhs0 ∧
-      Nonempty (RuleTower mode F
+      Nonempty (RuleTower ops
         (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) env) env
         p.toBlockShape (rs.map (·.1.type)) c rc.cvR cA rhs0 rhs)
 
 /-- The stage's facts at the member-major recursors `mem`, as a
 proposition. -/
-@[expose] def RecStageG (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockParts md))
+@[expose] def RecStageG (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (BlockParts md))
     (cvTas : List (ConstantVal md)) (ctorsAs : List (List ((ConstantVal md) × Nat)))
     (rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)))
     (mem : Nat → Prop) : Prop :=
-  Nonempty (RecStage mode F env p cvTas ctorsAs rs mem)
+  Nonempty (RecStage ops env p cvTas ctorsAs rs mem)
 
 namespace RecStage
 
-variable {F : Nat} {env : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+variable {ops : CheckerOps md (CheckM md)} {env : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {mem : Nat → Prop}
 
 /-- **The bridge at an index**: stage (b)'s entry at a stored
 recursor is its checked constant, with the same index count. -/
-theorem stored_at (R : RecStage mode F env p cvTas ctorsAs rs mem) {i : Nat}
+theorem stored_at (R : RecStage ops env p cvTas ctorsAs rs mem) {i : Nat}
     {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)} (hr : rs[i]? = some r) :
     ∃ u, R.cvRus[i]? = some (r.1, r.2.2.1, u) := by
   have hil : i < R.cvRus.length := by
@@ -261,16 +260,16 @@ theorem stored_at (R : RecStage mode F env p cvTas ctorsAs rs mem) {i : Nat}
   rw [List.getElem?_eq_getElem hil, h.1, h.2]
 
 /-- **Every constructor has its rule.** -/
-theorem rulesLen (R : RecStage mode F env p cvTas ctorsAs rs mem)
+theorem rulesLen (R : RecStage ops env p cvTas ctorsAs rs mem)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[c]? = some r) : r.2.1.length = r.2.2.2.length :=
   R.rulesLenAt c r hr
 
 /-- **Stage (b)'s major-free entry at a STORED recursor** (any major). -/
-theorem tyGenAt (R : RecStage mode F env p cvTas ctorsAs rs mem) {i : Nat}
+theorem tyGenAt (R : RecStage ops env p cvTas ctorsAs rs mem) {i : Nat}
     {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)} (hr : rs[i]? = some r) :
     ∃ rc u, p.recs[i]? = some rc ∧ R.cvRus[i]? = some (r.1, r.2.2.1, u) ∧
-      Nonempty (RecTyGen mode F env p.toBlockShape false i rc r.1 r.2.2.1 u) := by
+      Nonempty (RecTyGen ops env p.toBlockShape false i rc r.1 r.2.2.1 u) := by
   obtain ⟨u, hcu⟩ := R.stored_at hr
   have hil : i < p.recs.length := by rw [← R.len]; exact (List.getElem?_eq_some_iff.mp hr).1
   obtain ⟨rc, cvRi, nIdx, u', hrc, hcu', ⟨E⟩⟩ := R.tyGen i hil
@@ -280,12 +279,12 @@ theorem tyGenAt (R : RecStage mode F env p cvTas ctorsAs rs mem) {i : Nat}
   exact ⟨rc, u, hrc, hcu, ⟨E⟩⟩
 
 /-- **A stored rule is annotated at the rule-less recursors** (any major). -/
-theorem ruleOutOf (R : RecStage mode F env p cvTas ctorsAs rs mem)
+theorem ruleOutOf (R : RecStage ops env p cvTas ctorsAs rs mem)
     {c : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[c]? = some r) {rhs : (Expr md)} (hrhs : rhs ∈ r.2.1) :
     ∃ (i : Nat) (rc : (RecShape md)),
       r.2.1[i]? = some rhs ∧ p.recs[c]? = some rc ∧
-      RuleOutOk mode F (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) env)
+      RuleOutOk ops (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) env)
         rc.cvR rhs := by
   obtain ⟨i, hi⟩ := List.getElem?_of_mem hrhs
   obtain ⟨rc, hrc, hQ⟩ := R.ruleOut c r i rhs hr hi
@@ -297,17 +296,17 @@ end RecStage
 
 section Base
 
-variable {F : Nat} {env : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
+variable {ops : CheckerOps md (CheckM md)} {env : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
   {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))}
 
 
 /-- **Stage (b)'s major-free record at a STORED recursor** (any major). -/
-theorem recStageG_tyGen {mem : Nat → Prop} (h : RecStageG mode F env p cvTas ctorsAs rs mem)
+theorem recStageG_tyGen {mem : Nat → Prop} (h : RecStageG ops env p cvTas ctorsAs rs mem)
     {i : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[i]? = some r) :
     ∃ rc u, p.recs[i]? = some rc ∧
-      Nonempty (RecTyGen mode F env p.toBlockShape false i rc r.1 r.2.2.1 u) := by
+      Nonempty (RecTyGen ops env p.toBlockShape false i rc r.1 r.2.2.1 u) := by
   obtain ⟨R⟩ := h
   obtain ⟨rc, u, hrc, -, E⟩ := R.tyGenAt hr
   exact ⟨rc, u, hrc, E⟩
@@ -315,7 +314,7 @@ theorem recStageG_tyGen {mem : Nat → Prop} (h : RecStageG mode F env p cvTas c
 /-- **The CHECK's own well-formedness contract**: every stored
 recursor type is a CHECKED constant's, and every stored rule is the
 ANNOTATED stream right-hand side, scoped at the BARE-`k` environment. -/
-theorem recStage_facts {mem : Nat → Prop} (h : RecStageG mode F env p cvTas ctorsAs rs mem) :
+theorem recStage_facts {mem : Nat → Prop} (h : RecStageG ops env p cvTas ctorsAs rs mem) :
     ∀ r ∈ rs, r.1.type.hasFvar = false ∧
       r.1.type.allLevelParamsDefined r.1.levelParams = true ∧
       r.1.type.constsResolve env = true ∧
@@ -335,7 +334,7 @@ theorem recStage_facts {mem : Nat → Prop} (h : RecStageG mode F env p cvTas ct
   exact ⟨Q.hfv, by rw [E.lps_eq]; exact Q.hlp, Q.hres, Q.hbv⟩
 
 /-- **The CHECK's stored recursors take no guarded name.** -/
-theorem recStage_reserved {mem : Nat → Prop} (h : RecStageG mode F env p cvTas ctorsAs rs mem) :
+theorem recStage_reserved {mem : Nat → Prop} (h : RecStageG ops env p cvTas ctorsAs rs mem) :
     ∀ r ∈ rs, reservedRecName r.1.name = false := by
   obtain ⟨R⟩ := h
   intro r hr
@@ -348,12 +347,12 @@ theorem recStage_reserved {mem : Nat → Prop} (h : RecStageG mode F env p cvTas
 
 /-- The stage's recursor names: the pins at the member-targeting
 records. -/
-theorem recStageG_recNames {mem : Nat → Prop} (h : RecStageG mode F env p cvTas ctorsAs rs mem) :
+theorem recStageG_recNames {mem : Nat → Prop} (h : RecStageG ops env p cvTas ctorsAs rs mem) :
     RecPinsF p.toBlockShape ∧ rs.length = p.recs.length ∧
     ∀ i, i < p.recs.length → ∃ rc r, p.recs[i]? = some rc ∧ rs[i]? = some r ∧
       r.1.name = rc.cvR.name ∧
       (∃ cv0, cv0.name = rc.cvR.name ∧ cv0.levelParams = rc.cvR.levelParams ∧
-        ConstChecked mode F env cv0 r.1) ∧
+        ConstChecked ops env cv0 r.1) ∧
       p.nP ≤ p.toBlockShape.rulePrefixAt i ∧
       ∃ nIdx, p.toBlockShape.majorIdxAt i = p.toBlockShape.rulePrefixAt i + nIdx := by
   obtain ⟨R⟩ := h
@@ -367,7 +366,7 @@ theorem recStageG_recNames {mem : Nat → Prop} (h : RecStageG mode F env p cvTa
 per-recursor check (`ConstChecked`): freshness at the constructors'
 environment, the two name guards, and no `.proj` node of the stored type
 at an empty table slot. -/
-theorem recStage_cvFacts {mem : Nat → Prop} (h : RecStageG mode F env p cvTas ctorsAs rs mem) :
+theorem recStage_cvFacts {mem : Nat → Prop} (h : RecStageG ops env p cvTas ctorsAs rs mem) :
     ∀ r ∈ rs,
       env.find? r.1.name = none ∧
       reservedBasisNames.contains r.1.name = false ∧
@@ -391,7 +390,7 @@ end Base
 
 section Producer
 
-variable {F : Nat} {env : (Env md)} {p : (BlockParts md)} {block : List (ConstantInfo md)}
+variable {ops : CheckerOps md (CheckM md)} {env : (Env md)} {p : (BlockParts md)} {block : List (ConstantInfo md)}
   {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
   {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
 

@@ -42,19 +42,19 @@ variable {F : Nat} {env₁ envC : (Env md)} {p : (BlockParts md)} {nestedBit : B
 `j`-th constructor of recursor `c`'s class, its run, the rule generated
 for it. -/
 theorem genCtor_at
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {c : Nat} (hc : c < (Ix.Kernel.tgtRs out).length) {j : Nat}
     (hj : j < (tgtMajor out c).ctors.length) :
     ∃ cls M₀ nfs cA x gen, R.rd.recCls[c]? = some cls ∧ cls < R.Ms.length ∧
       R.Ms₀[cls]? = some M₀ ∧ R.Ms[cls]? = some { M₀ with nfs := nfs } ∧
       tgtMajor out c = { M₀ with nfs := nfs } ∧
-      Nonempty (ClassMajorRun μ F (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
+      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
         (R.keys.getD cls default) M₀) ∧
       Ix.Kernel.targetMajorNfs (fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type))
         M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs ∧
       M₀.ctors[j]? = some cA ∧ (R.ctors.getD cls [])[j]? = some x ∧
       genCtorAt R.g R.rd c j = x ∧
-      Nonempty (ClassCtorRun μ F envC p.toBlockShape (cvTas.map (·.type)) R.rd R.Ms cls cA x) ∧
+      Nonempty (ClassCtorRun (Ix.Kernel.fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type)) R.rd R.Ms cls cA x) ∧
       Ix.Kernel.classGenRule R.g (Ix.Kernel.classRecOf R.rd.recCls R.cvGs)
         ((out.getD c default).1.levelParams.map .param) cls x = some gen := by
   have hi' : c < out.length := by simpa [Ix.Kernel.tgtRs] using hc
@@ -91,7 +91,7 @@ theorem genCtor_at
 
 /-- **A generated call, decoded** (see the module docstring). -/
 theorem genCall_data
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {c : Nat} (hc : c < (Ix.Kernel.tgtRs out).length) {j : Nat}
     (hj : j < (tgtMajor out c).ctors.length)
     (acval : Key md → (LevelParam → Nat) → AnnotTerm) (bit : Nat) (ψ : LevelParam → Nat)
@@ -103,12 +103,12 @@ theorem genCall_data
       R.rd.recCls[c]? = some cls ∧ cls < R.Ms.length ∧
       R.Ms₀[cls]? = some M₀ ∧ R.Ms[cls]? = some { M₀ with nfs := nfs } ∧
       tgtMajor out c = { M₀ with nfs := nfs } ∧
-      Nonempty (ClassMajorRun μ F (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
+      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
         (R.keys.getD cls default) M₀) ∧
       Ix.Kernel.targetMajorNfs (fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type))
         M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs ∧
       M₀.ctors[j]? = some cA ∧ (R.ctors.getD cls [])[j]? = some x ∧
-      Nonempty (ClassCtorRun μ F envC p.toBlockShape (cvTas.map (·.type)) R.rd R.Ms cls cA x) ∧
+      Nonempty (ClassCtorRun (Ix.Kernel.fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type)) R.rd R.Ms cls cA x) ∧
       i < x.nF ∧ x.kinds.getD i .ordinary = .recursive tt tele ∧
       openPisAtFvars x.nF x.tyD R.pre.length = some (fvsR, oR) ∧
       targetPiDomsWith fvsR x.tyN = some ws ∧

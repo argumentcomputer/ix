@@ -104,7 +104,7 @@ theorem classSeeds_mem' {ctx : (NestCtx md)} {holes : List (Expr md)} {Ms : List
 arm (`TargetTyEntry.outside_of`'s shape). -/
 theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {mode : CheckMode} {F : Nat} {fe : FEnv md} {p : (BlockShape md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)} {key : (ClassKey md)}
-    {M : (TargetMajor md)} (C : ClassMajorRun mode F fe p ctorsAs pfvs key M)
+    {M : (TargetMajor md)} (C : ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs pfvs key M)
     (hM : M.member = none) :
     ∃ sI, p.memberNames.findIdx? (· == M.ind) = none ∧ M.ind ≠ Ix.Kernel.quotName ∧
       Ix.Kernel.targetCtorsOf fe M.ind = some (M.nPc, M.ctors) ∧ M.ds.length = M.nPc ∧
@@ -120,7 +120,7 @@ theorem _root_.Ix.Kernel.ClassMajorRun.outside_of {mode : CheckMode} {F : Nat} {
 /-- A class's parameter openers are the run's canonical parameters. -/
 theorem _root_.Ix.Kernel.ClassMajorRun.pfvs_eq {mode : CheckMode} {F : Nat} {fe : FEnv md} {p : (BlockShape md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)} {key : (ClassKey md)}
-    {M : (TargetMajor md)} (C : ClassMajorRun mode F fe p ctorsAs pfvs key M) : M.pfvs = pfvs := by
+    {M : (TargetMajor md)} (C : ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs pfvs key M) : M.pfvs = pfvs := by
   obtain ⟨major, -⟩ := C
   cases major <;> rfl
 
@@ -132,7 +132,7 @@ variable {μ : CheckMode} {F : Nat} {env₁ envC : (Env md)} {p : (BlockParts md
 
 /-- A stored recursor's class has a motive: it indexes the run's classes. -/
 theorem genRecCls_lt
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {i c : Nat} (hc : R.rd.recCls[i]? = some c) :
     c < R.Ms.length ∧ R.Ms.length = R.Ms₀.length ∧ R.Ms₀.length = R.rd.classes.length := by
   obtain ⟨s, hs⟩ := Ix.Kernel.classRead_recCls_motive R.hrd c (List.mem_of_getElem? hc)
@@ -147,14 +147,14 @@ theorem genRecCls_lt
 /-- **A stored recursor's major is its class's** (`genRecRun_at`), the
 class a checked major with its table entries. -/
 theorem genOut_cls
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {i : Nat} (hi : i < out.length) :
     ∃ rc cls cvG rhss M₀ nfs, p.recs[i]? = some rc ∧ R.rd.recCls[i]? = some cls ∧
       cls < R.Ms.length ∧ R.Ms₀[cls]? = some M₀ ∧
       R.Ms[cls]? = some { M₀ with nfs := nfs } ∧
       out[i]? = some (cvG, { M₀ with nfs := nfs }, rhss) ∧
-      Nonempty (Ix.Kernel.ClassRecTyRun μ F (mkFEnv envC) R.g p.k rc cls cvG) ∧
-      Nonempty (ClassMajorRun μ F (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
+      Nonempty (Ix.Kernel.ClassRecTyRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) R.g p.k rc cls cvG) ∧
+      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
         (R.keys.getD cls default) M₀) ∧
       Ix.Kernel.targetMajorNfs (fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type))
         M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs := by
@@ -180,12 +180,12 @@ theorem genOut_cls
 
 /-- The same, at `tgtMajor`. -/
 theorem genTgtMajor
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) {i : Nat} (hi : i < (Ix.Kernel.tgtRs out).length) :
     ∃ cls M₀ nfs, R.rd.recCls[i]? = some cls ∧ cls < R.Ms.length ∧ R.Ms₀[cls]? = some M₀ ∧
       R.Ms[cls]? = some { M₀ with nfs := nfs } ∧
       tgtMajor out i = { M₀ with nfs := nfs } ∧
-      Nonempty (ClassMajorRun μ F (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
+      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps μ F) (mkFEnv envC) p.toBlockShape ctorsAs R.ctx.params
         (R.keys.getD cls default) M₀) ∧
       Ix.Kernel.targetMajorNfs (fueledOps μ F) envC p.toBlockShape (cvTas.map (·.type))
         M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs := by
@@ -198,7 +198,7 @@ theorem genTgtMajor
 /-- **A class checked as a MEMBER major**: `TargetMajorRun`'s member arm. -/
 theorem _root_.Ix.Kernel.ClassMajorRun.member_of {mode : CheckMode} {F : Nat} {fe : FEnv md}
     {p : (BlockShape md)} {ctorsAs : List (List ((ConstantVal md) × Nat))} {pfvs : List (Expr md)}
-    {key : (ClassKey md)} {M : (TargetMajor md)} (C : ClassMajorRun mode F fe p ctorsAs pfvs key M)
+    {key : (ClassKey md)} {M : (TargetMajor md)} (C : ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs pfvs key M)
     {m : Nat} (hM : M.member = some m) :
     p.memberNames.findIdx? (· == M.ind) = some m ∧ ctorsAs[m]? = some M.ctors ∧
       M.lvls = p.lps.map .param ∧ M.ds = pfvs.take p.nP ∧ M.nPc = p.nP ∧ M.pfvs = pfvs ∧
@@ -213,7 +213,7 @@ theorem _root_.Ix.Kernel.ClassMajorRun.member_of {mode : CheckMode} {F : Nat} {f
 /-- **A stored recursor's prefix, target and member class** at the
 generated run. -/
 theorem genRec_at
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : Ix.Kernel.ClassGenScoped R.g) {c : Nat}
     (hc : c < (Ix.Kernel.tgtRs out).length) :
     tgtRP p.toBlockShape c = R.pre.length ∧ p.toBlockShape.rulePrefixAt c = R.pre.length ∧
@@ -249,7 +249,7 @@ theorem genRec_at
 
 /-- Every class's parameter openers are at most the block's parameters. -/
 theorem genMs_pfvs_len
-    (R : GenRecRun μ F (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv env₁) env₁ (mkFEnv envC) p.toBlockShape nestedBit pos cvTas
       block ctorsAs out) (hg : Ix.Kernel.ClassGenScoped R.g) (t : Nat) :
     (R.Ms.getD t default).pfvs.length ≤ p.nP := by
   rw [List.getD_eq_getElem?_getD]
@@ -291,7 +291,7 @@ theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvW
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
     (hpos : Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) (fueledOps .verified F) envI
       envI.find? pp cvTas ctorsAs = .ok (kinds, nfs, pos))
-    (R : GenRecRun .verified F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested pos cvTas
+    (R : GenRecRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested pos cvTas
       block ctorsAs out)
     (henvC : envC = Ix.Kernel.consBlockCtors pp.nP ctorsAs envI)
     (hheads : ∀ c ∈ ctorsAs.flatten, envI.find? c.1.name = none ∧
@@ -374,7 +374,7 @@ theorem genOutsideClass_reachedNode {envC envI : (Env md)} (hwf : Ix.Kernel.EnvW
   have hparams : ctx.params = fvsP := by rw [← hctxE]; rfl
   -- the classes as majors
   obtain ⟨hlenM₀, hallM₀⟩ := R.majors
-  have hMR : ∀ M ∈ R.Ms₀, ∃ key, Nonempty (ClassMajorRun .verified F (mkFEnv envC)
+  have hMR : ∀ M ∈ R.Ms₀, ∃ key, Nonempty (ClassMajorRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envC)
       pp.toBlockShape ctorsAs R.ctx.params key M) := by
     intro M hM
     obtain ⟨i, hi⟩ := List.getElem?_of_mem hM
@@ -479,7 +479,7 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
     (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
-    (R : GenRecRun μ F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out)
     (mk : EnvModelM V μ envI) (hmkC : LfpCover mk pp.toBlockShape.memberNames)
     (hcoreK : BlockHoleCtxFacts mk.base2 dR pp.lps cvTasR pp.toBlockShape isRecR) :
@@ -535,7 +535,7 @@ theorem genRecCtx_nodes (hμ : μ.verifiedChecks = true) {F : Nat} {block : List
   obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, hctxR, hposT, hall⟩ :=
     genOutsideClass_reachedNode mk.base2.wf hPos R henvC hheads hT0 hcl hAr hlpsC
   obtain ⟨cvTa0', fvsP', rest', holes', h1', h2', h3', hder, hrootRec, -⟩ :=
-    checkBlockPositivity_derivM mk.base2.wf hPos hT0 hcl hAr hlpsC
+    checkBlockPositivity_derivM (O := runOps _) mk.base2.wf hPos hT0 hcl hAr hlpsC
   rw [h1] at h1'
   obtain rfl := Option.some.inj h1'
   rw [h2] at h2'

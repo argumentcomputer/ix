@@ -6,6 +6,7 @@ import IxCK.Kernel.Verify.Inductives.PosNodes
 public import IxCK.Kernel.Verify.EnvWF
 import IxCK.Kernel.Verify.Denote.IndFrame
 import IxCK.Kernel.Verify.InferLeaves
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -25,7 +26,7 @@ the run:
 namespace Ix.Kernel.Model
 
 variable {md : Ix.Kernel.Mode}
-open Ix.Kernel.Semantics (runJ)
+open Ix.Kernel.Semantics (OpsJudged)
 
 open Ix.Kernel (Env Expr Name NestCtx NestHole BinderMeta PosD PosJ NestFieldKind PosTree closeTelescope
   NestCtorNf openPisAtFvars)
@@ -33,18 +34,18 @@ open Ix.Kernel (Env Expr Name NestCtx NestHole BinderMeta PosD PosJ NestFieldKin
 /-- **A derived field's output**: bvar-closed (for a bvar-closed input),
 hole-free at an ordinary kind, and — at no frames — never `inProgress`
 (a frame's hole needs a frame). -/
-theorem posD_field_out {env : (Env md)} (henv : Ix.Kernel.EnvWF env) {F : Nat} {Rc : NestCtorNf md → Prop} {ctx : (NestCtx md)} :
-    ∀ {J : (PosJ md)} {ts : List (PosTree md)}, PosD (runJ .verified F) env ctx Rc J ts → match J with
+theorem posD_field_out {env : (Env md)} (henv : Ix.Kernel.EnvWF env)
+    {O : RulesOps md} {Rc : NestCtorNf md → Prop} {ctx : (NestCtx md)} :
+    ∀ {J : (PosJ md)} {ts : List (PosTree md)}, PosD (Ix.Kernel.opsJ O.ops) env ctx Rc J ts → match J with
       | .field prog dep _ e k nf => e.looseBVarsBounded 0 = true → ctx.hiAt prog.length ≤ dep →
           nf.looseBVarsBounded 0 = true ∧
           (k = .ordinary → nf.nestOcc ctx.names ctx.nP (ctx.hiAt prog.length) = false) ∧
           (prog = [] → k ≠ .inProgress)
       | _ => True := by
   intro J ts h
-  have hwb : ∀ {dep : Nat} {e w : (Expr md)}, (runJ .verified F).whnf env dep e w →
+  have hwb : ∀ {dep : Nat} {e w : (Expr md)}, (Ix.Kernel.opsJ O.ops).whnf env dep e w →
       e.looseBVarsBounded 0 = true → w.looseBVarsBounded 0 = true :=
-    fun hw hcl => Ix.Kernel.whnf_looseBVars henv F (show Ix.Kernel.whnf .verified env F _ _ = _ from hw)
-      hcl
+    fun hw hcl => O.judged.whnf_looseBVars henv hw hcl
   induction h with
   | @const prog dep kb e w hw hocc =>
     intro hcl _
@@ -103,10 +104,11 @@ theorem fields_open {base nF : Nat} {res : (Expr md)} {nds : List ((Expr md) × 
 telescope): it opens at the block's depth; every opened domain is
 erasure-equal to its field's output, hole-free at an ordinary kind, and no
 kind is `inProgress`. -/
-theorem memberCtorD_open {env : (Env md)} (henv : Ix.Kernel.EnvWF env) {ctx : (NestCtx md)} {F : Nat} {Rc : NestCtorNf md → Prop}
+theorem memberCtorD_open {env : (Env md)} (henv : Ix.Kernel.EnvWF env)
+    {O : RulesOps md} {ctx : (NestCtx md)} {Rc : NestCtorNf md → Prop}
     {nF : Nat} {crest tyN cur : (Expr md)} {ks : List NestFieldKind} {nds : List ((Expr md) × BinderMeta)}
     {ts : List (PosTree md)} (hcl : crest.looseBVarsBounded 0 = true)
-    (htele : PosD (runJ .verified F) env ctx Rc (.tele [] (ctx.hiAt 0) nF 0 crest ks nds cur) ts)
+    (htele : PosD (Ix.Kernel.opsJ O.ops) env ctx Rc (.tele [] (ctx.hiAt 0) nF 0 crest ks nds cur) ts)
     (htyN : tyN = closeTelescope nds (ctx.hiAt 0) cur) :
     ∃ (xs : List (Expr md)) (rest : (Expr md)),
       openPisAtFvars nF tyN (ctx.hiAt 0) = some (xs, rest) ∧ ks.length = nF ∧

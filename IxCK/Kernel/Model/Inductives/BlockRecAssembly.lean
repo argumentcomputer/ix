@@ -65,7 +65,7 @@ recursor's name is projection-shaped. -/
 theorem recStage_rhsNoProj {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR) :
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
     ∀ r ∈ rs, ∀ rhsA ∈ r.2.1, ∀ (T : Key md) (i : Nat),
       envC.findProj? T i = none → Expr.NoProjAt T i rhsA := by
   obtain ⟨R⟩ := id h
@@ -92,7 +92,7 @@ this file's public view): the rule record's `htyR`. -/
 theorem recStage_rhsInfer {envC : (Env md)} {p : (BlockParts md)} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR) :
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
     ∀ r ∈ rs, ∀ rhsA ∈ r.2.1, ∃ tyR : (Expr md),
       Ix.Kernel.inferTypeCore μ
           (consBlockRecsBare p.toBlockShape 0 (rs.map fun r => (r.1, r.2.2.1)) envC) F 0 rhsA
@@ -321,7 +321,7 @@ theorem blockRecStaged_runR {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
     {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (hnd : (rs.map (·.1.name)).Nodup)
     {R : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
     {nPc : Nat → Nat}

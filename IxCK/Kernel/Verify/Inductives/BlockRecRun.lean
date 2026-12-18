@@ -23,7 +23,6 @@ namespace Ix.Kernel
 
 variable {md : Mode}
 
-variable {mode : CheckMode}
 
 local syntax "close_throw" term : tactic
 local macro_rules
@@ -42,7 +41,7 @@ local macro_rules
 record, and `(cvRi, nIdx, u)` the entry the stage returns for it: the
 CHECKED constant, the member's index count and the conclusion's
 sort. -/
-structure RecTyEntry (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockShape md))
+structure RecTyEntry (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (BlockShape md))
     (nested : Bool) (cvTas : List (ConstantVal md)) (ri : Nat) (rc : (RecShape md))
     (cvRi : (ConstantVal md)) (nIdx : Nat) (u : Level) : Type where
   /-- the member the recursor's major names -/
@@ -61,7 +60,7 @@ structure RecTyEntry (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockSh
   sty : (Expr md)
   hms : p.members[p.recTgtAt ri]? = some ms
   hcvTa : cvTas[p.recTgtAt ri]? = some cvTa
-  hcv : checkConstantVal (fueledOps mode F) env rc.cvR = .ok cvRi
+  hcv : checkConstantVal ops env rc.cvR = .ok cvRi
   hnIdx : nIdx = ms.nIdx
   /-- the prefix starts with the block's parameters (nothing is counted
   after them: a motive is a parameter like any other) -/
@@ -72,7 +71,7 @@ structure RecTyEntry (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockSh
   htfvs : tfvs.length = p.nP
   /-- the parameter domains, binder by binder, against the former's -/
   hparams : ∀ l, l < p.nP →
-    isDefEqCore mode env F p.nP ((tfvs.map Expr.fvarTypeD).getD l default)
+    ops.isDefEq env p.nP ((tfvs.map Expr.fvarTypeD).getD l default)
       (((fvs.take p.nP).map Expr.fvarTypeD).getD l default) = .ok true
   hmaj : fvs[p.majorIdxAt ri]? = some maj
   hmajFn : (Expr.fvarTypeD maj).getAppFn = Expr.const ms.cvT.name (p.lps.map .param)
@@ -80,15 +79,15 @@ structure RecTyEntry (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockSh
   hmajParams : (Expr.fvarTypeD maj).getAppArgs.take p.nP = fvs.take p.nP
   hmajIdx : (Expr.fvarTypeD maj).getAppArgs.drop p.nP
     = (fvs.drop (p.rulePrefixAt ri)).take ms.nIdx
-  hsty : inferTypeCore mode env F (p.majorIdxAt ri + 1) concl = .ok sty
-  hu : ensureSortCore mode env F (p.majorIdxAt ri + 1) sty = .ok u
+  hsty : ops.inferType env (p.majorIdxAt ri + 1) concl = .ok sty
+  hu : ops.ensureSort env (p.majorIdxAt ri + 1) sty = .ok u
   /-- the elimination restriction's per-recursor half -/
   hsmall : blockLargeElimAllowed p nested = true ∨
-    isDefEqCore mode env F (p.majorIdxAt ri + 1) sty (.sort .zero) = .ok true
+    ops.isDefEq env (p.majorIdxAt ri + 1) sty (.sort .zero) = .ok true
 
 namespace RecTyEntry
 
-variable {F : Nat} {env : (Env md)} {p : (BlockShape md)} {nested : Bool} {cvTas : List (ConstantVal md)}
+variable {ops : CheckerOps md (CheckM md)} {env : (Env md)} {p : (BlockShape md)} {nested : Bool} {cvTas : List (ConstantVal md)}
   {ri : Nat} {rc : (RecShape md)} {cvRi : (ConstantVal md)} {nIdx : Nat} {u : Level}
 
 end RecTyEntry
@@ -101,7 +100,7 @@ stream's type, annotated: `checkConstantVal_checked`) or `classConstOk`
 one: the name guards, the stored type closed, its levels declared, its
 constants resolved, its inference sorted, and no `.proj` node at an
 empty table slot. -/
-structure ConstChecked (mode : CheckMode) (F : Nat) (env : (Env md)) (cv0 cv : (ConstantVal md)) :
+structure ConstChecked (ops : CheckerOps md (CheckM md)) (env : (Env md)) (cv0 cv : (ConstantVal md)) :
     Prop where
   name : cv.name = cv0.name
   lps : cv.levelParams = cv0.levelParams
@@ -113,8 +112,8 @@ structure ConstChecked (mode : CheckMode) (F : Nat) (env : (Env md)) (cv0 cv : (
   noFvar : cv.type.hasFvar = false
   lpsDef : cv.type.allLevelParamsDefined cv.levelParams = true
   resolves : cv.type.constsResolve env = true
-  sorted : ∃ stype u, inferTypeCore mode env F 0 cv.type = .ok stype ∧
-    ensureSortCore mode env F 0 stype = .ok u
+  sorted : ∃ stype u, ops.inferType env 0 cv.type = .ok stype ∧
+    ops.ensureSort env 0 stype = .ok u
   noProj : ∀ (T : Key md) (i : Nat), env.findProj? T i = none → Expr.NoProjAt T i cv.type
 
 /-- **Stage (b) at ONE recursor, at ANY major**: the part
@@ -123,7 +122,7 @@ constant, the prefix and the major's position, the recursor type's
 openers, the conclusion's sort and the elimination half.  A nested
 block's auxiliary recursor (an OUTSIDE major, a container) has it with
 `nIdx` the container's index count. -/
-structure RecTyGen (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockShape md))
+structure RecTyGen (ops : CheckerOps md (CheckM md)) (env : (Env md)) (p : (BlockShape md))
     (nested : Bool) (ri : Nat) (rc : (RecShape md)) (cvRi : (ConstantVal md)) (nIdx : Nat) (u : Level) :
     Type where
   fvs : List (Expr md)
@@ -134,31 +133,31 @@ structure RecTyGen (mode : CheckMode) (F : Nat) (env : (Env md)) (p : (BlockShap
   one under the record's name and level parameters -/
   cv0 : (ConstantVal md)
   hcv0 : cv0.name = rc.cvR.name ∧ cv0.levelParams = rc.cvR.levelParams
-  hcv : ConstChecked mode F env cv0 cvRi
+  hcv : ConstChecked ops env cv0 cvRi
   hroom : p.nP ≤ p.rulePrefixAt ri
   hmI' : p.majorIdxAt ri = p.rulePrefixAt ri + nIdx
   hopen : openPisAtFvars (p.majorIdxAt ri + 1) cvRi.type 0 = some (fvs, concl)
   hmaj : fvs[p.majorIdxAt ri]? = some maj
-  hsty : inferTypeCore mode env F (p.majorIdxAt ri + 1) concl = .ok sty
-  hu : ensureSortCore mode env F (p.majorIdxAt ri + 1) sty = .ok u
+  hsty : ops.inferType env (p.majorIdxAt ri + 1) concl = .ok sty
+  hu : ops.ensureSort env (p.majorIdxAt ri + 1) sty = .ok u
   hsmall : blockLargeElimAllowed p nested = true ∨
-    isDefEqCore mode env F (p.majorIdxAt ri + 1) sty (.sort .zero) = .ok true
+    ops.isDefEq env (p.majorIdxAt ri + 1) sty (.sort .zero) = .ok true
 
 namespace RecTyGen
 
-variable {F : Nat} {env : (Env md)} {p : (BlockShape md)} {nested : Bool}
+variable {ops : CheckerOps md (CheckM md)} {env : (Env md)} {p : (BlockShape md)} {nested : Bool}
   {ri : Nat} {rc : (RecShape md)} {cvRi : (ConstantVal md)} {nIdx : Nat} {u : Level}
 
-theorem nP_le (E : RecTyGen mode F env p nested ri rc cvRi nIdx u) :
+theorem nP_le (E : RecTyGen ops env p nested ri rc cvRi nIdx u) :
     p.nP ≤ p.rulePrefixAt ri := E.hroom
 
-theorem mI_eq (E : RecTyGen mode F env p nested ri rc cvRi nIdx u) :
+theorem mI_eq (E : RecTyGen ops env p nested ri rc cvRi nIdx u) :
     p.majorIdxAt ri = p.rulePrefixAt ri + nIdx := E.hmI'
 
-theorem name_eq (E : RecTyGen mode F env p nested ri rc cvRi nIdx u) :
+theorem name_eq (E : RecTyGen ops env p nested ri rc cvRi nIdx u) :
     cvRi.name = rc.cvR.name := E.hcv.name.trans E.hcv0.1
 
-theorem lps_eq (E : RecTyGen mode F env p nested ri rc cvRi nIdx u) :
+theorem lps_eq (E : RecTyGen ops env p nested ri rc cvRi nIdx u) :
     cvRi.levelParams = rc.cvR.levelParams := E.hcv.lps.trans E.hcv0.2
 
 end RecTyGen

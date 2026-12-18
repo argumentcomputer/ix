@@ -140,7 +140,7 @@ themselves parametric (`blockRecTyAV_params_ext`: every recursor carries
 the family's one parameter list).  No level-footprint fact about the
 inferred sorts is needed. -/
 theorem blockRecLevel_run (hμ : μ.verifiedChecks = true)
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR) :
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
     ∃ s : (LevelParam → Nat) → Nat,
       (∀ (i : Nat) (r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)),
         rs[i]? = some r → ∀ ψ₁ ψ₂ : LevelParam → Nat,

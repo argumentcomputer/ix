@@ -244,7 +244,7 @@ theorem spineFit_blockRecTy {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : (Ix.Kernel.BlockParts md)}
     {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List (RecDatum md)} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     {i : Nat} {r : (RecDatum md)} (hr : rs[i]? = some r) (ψ : LevelParam → Nat)
     {ρ : Nat → V} {ws : List AnnotTerm} {rest TVa : AnnotTerm}
     (hTVa : denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some TVa)

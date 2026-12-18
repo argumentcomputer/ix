@@ -19,6 +19,7 @@ import IxCK.Kernel.Model.Inductives.BlockCtorReads
 import IxCK.Kernel.Model.Annot.CanonCrest
 import IxCK.Kernel.Model.Annot.LfpFormer
 import IxCK.Kernel.Model.NatEqs
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -563,13 +564,8 @@ theorem memberCtorD_rulesJ_of_run {env : (Env md)} {ctx : NestCtx md} {F : Nat}
     {R : Ix.Kernel.NestCtorNf md → Prop} {nF : Nat} {crest tyN : (Expr md)}
     {ks : List Ix.Kernel.NestFieldKind} {ts : List (Ix.Kernel.PosTree md)}
     (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env ctx R nF crest ks tyN ts) :
-    Ix.Kernel.MemberCtorD rulesJ env ctx R nF crest ks tyN ts := by
-  obtain ⟨nds, cur, htele, rest⟩ := hd
-  exact ⟨nds, cur, Ix.Kernel.PosD.map
-    (fun h => Ix.Kernel.Rules.whnf_bridge h)
-    (fun h => Ix.Kernel.Rules.inferTypeCore_bridge h)
-    (fun h => Ix.Kernel.Rules.ensureSort_bridge (Ix.Kernel.Rules.bridge env F).2.1 h)
-    (fun _ h => h) htele, rest⟩
+    Ix.Kernel.MemberCtorD rulesJ env ctx R nF crest ks tyN ts :=
+  memberCtorD_rulesJ_of_ops (opsJudged_fueledOps_rulesJ rfl F) hd
 
 /-- **A member constructor's walk context**: the walk's term
 — the stored constructor type, members abstracted to their holes,
@@ -586,7 +582,7 @@ space satisfies that context (a hole value inhabits its member's type,
 `LfpDatum.holeVal_mem`).  The positivity proof and the hole chains'
 grading (`BlockHoleGrade.lean`) both start here. -/
 theorem blockWalkCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → Nat}
-    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {F : Nat}
+    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {O : RulesOps md}
     {d : BlockData md V} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas)
@@ -607,11 +603,10 @@ theorem blockWalkCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → 
     {crest : (Expr md)}
     (hcrest : Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
       cA.1.type = some crest)
-    {ty : (Expr md)} (hinf : Ix.Kernel.inferTypeCore .verified env F
-      ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
+    {ty : (Expr md)} (hinf : O.ops.inferType env ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
     {tyN : (Expr md)} {ksD : List Ix.Kernel.NestFieldKind} {ts : List (Ix.Kernel.PosTree md)}
     {R : Ix.Kernel.NestCtorNf md → Prop}
-    (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
+    (hd : Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?) R
       cA.2 crest ksD tyN ts)
     {ca : AnnotTerm} (hca₀ : denoteMeta m.acval env ψ (d.nP + d.k) crest = some ca) :
     ∃ (abD abN : List (Nat × Nat × AnnotTerm)) (B : AnnotTerm),
@@ -657,7 +652,7 @@ theorem blockWalkCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → 
   -- ## U2: the reading is graded at that context
   rw [hhi] at hinf
   have hIS : Rules.InferSemFull m ψ (d.nP + d.k) crest ty :=
-    Rules.infer_sound hin (Ix.Kernel.Rules.inferTypeCore_bridge hinf)
+    Rules.infer_sound hin (O.judged.infer _ _ _ _ hinf)
   obtain ⟨-, -, ta, -, hgr, -⟩ := hIS hfr hC hca₀
   have hkN : d.toLfp.k ≤ d.toLfp.N := Nat.le_add_right _ _
   have hsatFrame : ∀ ρp : Nat → V, Sat V (d.params ψ).reverse ρp →
@@ -674,7 +669,7 @@ theorem blockWalkCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → 
   -- ## the normal form reads like the crest (the walk's semantic link)
   rw [← hhi] at hfr hCP hca₀
   obtain ⟨abD, abN, B, hcaE, hNE, hlD, hlN, hbits, hEq, hgN, hfrN, hsubN⟩ :=
-    memberCtorD_red hin (memberCtorD_rulesJ_of_run hd) hfr hCP hca₀ hgr
+    memberCtorD_red hin (memberCtorD_rulesJ_of_ops O.judged hd) hfr hCP hca₀ hgr
   have hCPN := hCP.of_subset hsubN
   rw [hhi] at hfr hCP hfrN hCPN hNE
   -- ## the normal form names only stored constants (its leaves are the crest's)
@@ -687,7 +682,7 @@ theorem blockWalkCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → 
 at the datum's reading fact (`BlockAbsRead`): the crest reads as the
 canonical crest does, the normal form as the datum's fields with holes. -/
 theorem blockCtorHoleCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam → Nat}
-    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {F : Nat}
+    (hin : ∀ ψ, Rules.RulesInputs V m ψ) {O : RulesOps md}
     {d : BlockData md V} {lps : List LevelParam} {cvTas : List (ConstantVal md)} {p₁ : BlockShape md}
     {isRec : Bool}
     (hN : BlockNamesOk (V := V) d cvTas) (hcore : BlockHoleCtxFacts m d lps cvTas p₁ isRec)
@@ -702,11 +697,10 @@ theorem blockCtorHoleCtx {env : (Env md)} {m : EnvModel V env} {ψ : LevelParam 
     {crest : (Expr md)}
     (hcrest : Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
       cA.1.type = some crest)
-    {ty : (Expr md)} (hinf : Ix.Kernel.inferTypeCore .verified env F
-      ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
+    {ty : (Expr md)} (hinf : O.ops.inferType env ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty)
     {tyN : (Expr md)} {ksD : List Ix.Kernel.NestFieldKind} {ts : List (Ix.Kernel.PosTree md)}
     {R : Ix.Kernel.NestCtorNf md → Prop}
-    (hd : Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?) R
+    (hd : Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?) R
       cA.2 crest ksD tyN ts)
     (hnf : d.nfFF c j = tyN) :
     ∃ (abD abN : List (Nat × Nat × AnnotTerm)),
@@ -776,11 +770,12 @@ member-abstracted crest is derived, with the run's kinds and normal
 form, and the stage's other checks (`checkBlockPositivity_inv_gen`: the
 crest typed, the normal form's level parameters and fields' sorts,
 M2′). -/
-theorem checkBlockPositivity_derivM {env : (Env md)} (hwf : Ix.Kernel.EnvWF env) {F : Nat}
+theorem checkBlockPositivity_derivM {env : (Env md)} (hwf : Ix.Kernel.EnvWF env)
+    {O : RulesOps md}
     {p : BlockParts md} {cvTas : List (ConstantVal md)} {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {kinds : List (List (List NestFieldKind))} {nfs : List (List (Expr md))}
     {pos : Ix.Kernel.NestState md}
-    (hrun : Ix.Kernel.checkBlockPositivity (Ix.Kernel.fueledOps .verified F) env env.find? p cvTas ctorsAs = .ok (kinds, nfs, pos))
+    (hrun : Ix.Kernel.checkBlockPositivity O.ops env env.find? p cvTas ctorsAs = .ok (kinds, nfs, pos))
     (hT0 : ∀ cvTa0, cvTas.head? = some cvTa0 → cvTa0.type.hasFvar = false)
     (hcl : ∀ (c : Nat) (cs : List ((ConstantVal md) × Nat)), ctorsAs[c]? = some cs →
       ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → cA.1.type.hasFvar = false)
@@ -794,24 +789,24 @@ theorem checkBlockPositivity_derivM {env : (Env md)} (hwf : Ix.Kernel.EnvWF env)
         ∀ (j : Nat) (cA : (ConstantVal md) × Nat), cs[j]? = some cA → ∃ crest ks ts,
           Ix.Kernel.nestCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) fvsP holes
             cA.1.type = some crest ∧
-          Ix.Kernel.MemberCtorD (runJ .verified F) env (p.nestCtx fvsP env.find?)
+          Ix.Kernel.MemberCtorD (Ix.Kernel.opsJ O.ops) env (p.nestCtx fvsP env.find?)
             (· ∈ pos.ctorNfs.toList) cA.2 crest ks ((nfs.getD c []).getD j default) ts ∧
           (kinds.getD c []).getD j [] = ks ∧
-          (∃ ty, (Ix.Kernel.fueledOps .verified F).inferType env
+          (∃ ty, O.ops.inferType env
             ((p.nestCtx fvsP env.find?).hiAt 0) crest = .ok ty) ∧
           ((nfs.getD c []).getD j default).allLevelParamsDefined p.lps = true ∧
           (∃ xq sorts, openPisAtFvars cA.2 ((nfs.getD c []).getD j default)
               ((p.nestCtx fvsP env.find?).hiAt 0) = some xq ∧
-            Ix.Kernel.checkStructFieldSortsI (Ix.Kernel.fueledOps .verified F) env
+            Ix.Kernel.checkStructFieldSortsI O.ops env
               (Level.isEquiv p.resSort .zero == some true) false p.resSort
               ((p.nestCtx fvsP env.find?).hiAt 0) xq.1 [] cA.2 = .ok sorts) ∧
           (∃ A, Ix.Kernel.nestCanonCrest (p.nestCtx fvsP env.find?).names (p.lps.map .param) p.nP
               cA.1.type = some A ∧ A.nestOcc (p.nestCtx fvsP env.find?).names 0 0 = false)) ∧
-      Ix.Kernel.CtorsRecRoot (Ix.Kernel.fueledOps .verified F) env (p.nestCtx fvsP env.find?) holes
+      Ix.Kernel.CtorsRecRoot O.ops env (p.nestCtx fvsP env.find?) holes
         pos.ctorNfs.toList ctorsAs ∧
-      Ix.Kernel.DerivCache (Ix.Kernel.fueledOps .verified F) env (p.nestCtx fvsP env.find?) pos := by
+      Ix.Kernel.DerivCache O.ops env (p.nestCtx fvsP env.find?) pos := by
   obtain ⟨cvTa0, fvsP, rest, holes, h1, h2, h3, h⟩ :=
-    Ix.Kernel.checkBlockPositivity_deriv (fun dep e w hw hws => Ix.Kernel.whnf_WScoped hwf F hw hws)
+    Ix.Kernel.checkBlockPositivity_deriv (fun _ _ _ hw hws => O.judged.whnf_wscoped hwf hw hws)
       hrun
   obtain ⟨cvTa0', fvsP', rest', holes', h1', h2', h3', hall⟩ :=
     Ix.Kernel.checkBlockPositivity_inv_gen hrun hlpsC

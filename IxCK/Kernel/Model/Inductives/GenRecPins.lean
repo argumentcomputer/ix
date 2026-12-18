@@ -192,7 +192,7 @@ set_option maxHeartbeats 2000000 in
 over the prefix is graded at every prefix spine** — from the stored
 type's own inference (see the module docstring). -/
 theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs rs memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[j]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {concl maj : (Expr md)}
     (hop : openPisAtFvars (pp.toBlockShape.majorIdxAt j + 1) r.1.type 0 = some (fvs, concl))
@@ -374,7 +374,7 @@ theorem storedMajorSub_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM 
 /-- **A stored major-domain argument over the prefix is graded at every
 prefix spine** (`storedMajorSub_graded` at an argument). -/
 theorem storedMajorArg_graded (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs rs memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs rs memR)
     {j : Nat} {r : (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat)}
     (hr : rs[j]? = some r) (ψ : LevelParam → Nat) {fvs : List (Expr md)} {concl maj : (Expr md)}
     (hop : openPisAtFvars (pp.toBlockShape.majorIdxAt j + 1) r.1.type 0 = some (fvs, concl))
@@ -406,7 +406,7 @@ carries the grading to the chain of any graded fit of the recursor
 type. -/
 theorem recStagePinsOk (hμ : μ.verifiedChecks = true) (mpC : EnvModelM V μ envC)
     {memR : Nat → Prop}
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTas ctorsAs (tgtRs out) memR)
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTas ctorsAs (tgtRs out) memR)
     {Rr : Nat → (ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat) → List (Ix.Kernel.RecRule md)}
     {s : (LevelParam → Nat) → Nat} {eqs : (LevelParam → Nat) → List AnnotTerm}
     (m₃ : EnvModel V (Ix.Kernel.consBlockRecsR Rr pp.toBlockShape 0 (tgtRs out) envC))

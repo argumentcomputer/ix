@@ -84,30 +84,42 @@ def ihPartsFO (g : ClassGen md) (t tele : Nat) (w : Expr md) (d : Nat) :
   | none => none
   | some q => some (q.1, q.2.getAppArgs.drop (g.cls.getD t default).nPc)
 
-/-- First-order `(List.range' i n).filterMap` of a constructor's recursive fields. -/
+/-- Field `i` with its class and telescope length, when it is recursive. -/
+def minorRecFO (kinds : List ClassField) (i : Nat) : Option (Nat × Nat × Nat) :=
+  match kinds.getD i .ordinary with
+  | .recursive t tele => some (i, t, tele)
+  | .ordinary => none
+
+/-- First-order `(List.range' i n).filterMap (minorRecFO kinds)`. -/
 def minorRecsFO (kinds : List ClassField) : Nat → Nat → List (Nat × Nat × Nat)
   | _, 0 => []
   | i, n + 1 =>
-    match kinds.getD i .ordinary with
-    | .recursive t tele => (i, t, tele) :: minorRecsFO kinds (i + 1) n
-    | .ordinary => minorRecsFO kinds (i + 1) n
+    match minorRecFO kinds i with
+    | some r => r :: minorRecsFO kinds (i + 1) n
+    | none => minorRecsFO kinds (i + 1) n
 
-/-- First-order `(List.range' l n).mapM` of a minor premise's inductive hypotheses. -/
+/-- The inductive hypothesis of the `l`-th recursive field of a minor premise at depth `d`. -/
+def minorIhFO (g : ClassGen md) (d nF : Nat) (fvs ws : List (Expr md))
+    (recs : List (Nat × Nat × Nat)) (l : Nat) : Option (Expr md × BinderMeta) :=
+  let r := recs.getD l default
+  let e := d + nF + l
+  match ihPartsFO g r.2.1 r.2.2 (ws.getD r.1 default) e with
+  | none => none
+  | some q =>
+    some (closeTelescopeFO (genBindersFO g q.1) e
+      (Expr.mkAppN (motVarFO g r.2.1) (q.2 ++ [Expr.mkAppN (fvs.getD r.1 default) q.1])), g.bm)
+
+/-- First-order `(List.range' l n).mapM (minorIhFO g d nF fvs ws recs)`. -/
 def minorIhsFO (g : ClassGen md) (d nF : Nat) (fvs ws : List (Expr md))
     (recs : List (Nat × Nat × Nat)) : Nat → Nat → Option (List (Expr md × BinderMeta))
   | _, 0 => some []
   | l, n + 1 =>
-    let r := recs.getD l default
-    let e := d + nF + l
-    match ihPartsFO g r.2.1 r.2.2 (ws.getD r.1 default) e with
+    match minorIhFO g d nF fvs ws recs l with
     | none => none
-    | some q =>
+    | some b =>
       match minorIhsFO g d nF fvs ws recs (l + 1) n with
       | none => none
-      | some rest =>
-        some ((closeTelescopeFO (genBindersFO g q.1) e
-          (Expr.mkAppN (motVarFO g r.2.1) (q.2 ++ [Expr.mkAppN (fvs.getD r.1 default) q.1])), g.bm)
-          :: rest)
+      | some rest => some (b :: rest)
 
 /-- First-order `g.minorTy c x d`. -/
 def minorTyFO (g : ClassGen md) (c : Nat) (x : ClassCtor md) (d : Nat) : Option (Expr md) :=
@@ -133,25 +145,39 @@ def classCtorFindFO (C : Key md) : List (ClassCtor md) → Option (ClassCtor md)
   | [] => none
   | x :: xs => if x.cv.name == C then some x else classCtorFindFO C xs
 
-/-- First-order `(List.range' s n).mapM` of the prefix slots' binders. -/
+/-- Is prefix slot `s` a motive, read at `slots.getD s default`? -/
+def isMotiveDFO (slots : List (ClassSlot md)) (s : Nat) : Bool :=
+  match slots.getD s default with
+  | .motive _ => true
+  | .minor _ _ _ => false
+
+/-- First-order `((List.range' s n).filter (isMotiveDFO slots)).length`. -/
+def motiveCountFO (slots : List (ClassSlot md)) : Nat → Nat → Nat
+  | _, 0 => 0
+  | s, n + 1 =>
+    if isMotiveDFO slots s then motiveCountFO slots (s + 1) n + 1 else motiveCountFO slots (s + 1) n
+
+/-- The binder of prefix slot `s`. -/
+def prefixSlotFO (g : ClassGen md) (s : Nat) : Option (Expr md × BinderMeta) :=
+  let d := g.nP + s
+  match g.slots.getD s default with
+  | .motive _ =>
+    match motiveTyFO g (motiveCountFO g.slots 0 s) d with
+    | none => none
+    | some ty => some (ty, g.bm)
+  | .minor c C _ =>
+    match classCtorFindFO C (g.ctors.getD c []) with
+    | none => none
+    | some x =>
+      match minorTyFO g c x d with
+      | none => none
+      | some ty => some (ty, g.bm)
+
+/-- First-order `(List.range' s n).mapM (prefixSlotFO g)`. -/
 def prefixSlotsFO (g : ClassGen md) : Nat → Nat → Option (List (Expr md × BinderMeta))
   | _, 0 => some []
   | s, n + 1 =>
-    let d := g.nP + s
-    let hd : Option (Expr md × BinderMeta) :=
-      match g.slots.getD s default with
-      | .motive _ =>
-        match motiveTyFO g (classMotivePosFO g.slots 0 s).length d with
-        | none => none
-        | some ty => some (ty, g.bm)
-      | .minor c C _ =>
-        match classCtorFindFO C (g.ctors.getD c []) with
-        | none => none
-        | some x =>
-          match minorTyFO g c x d with
-          | none => none
-          | some ty => some (ty, g.bm)
-    match hd with
+    match prefixSlotFO g s with
     | none => none
     | some b =>
       match prefixSlotsFO g (s + 1) n with
@@ -175,15 +201,16 @@ def classGenRecTyFO (g : ClassGen md) (c : Nat) : Option (Expr md) :=
     some (closeTelescopeFO (pre ++ genBindersFO g q.1 ++ [(q.2, g.bm)]) 0
       (Expr.mkAppN (motVarFO g c) (q.1 ++ [t])))
 
-/-- First-order `(List.range' s n).zip slots |>.find?` of the minor premise slot of class `c`'s
-constructor `C`. -/
+/-- Is `sl` the minor premise slot of class `c`'s constructor `C`? -/
+def ruleSlotPredFO (c : Nat) (C : Key md) (sl : ClassSlot md) : Bool :=
+  match sl with
+  | .minor c' C' _ => c' == c && C' == C
+  | .motive _ => false
+
+/-- First-order `((List.range' s sls.length).zip sls).find? (ruleSlotPredFO c C ·.2)`. -/
 def ruleSlotFO (c : Nat) (C : Key md) : Nat → List (ClassSlot md) → Option (Nat × ClassSlot md)
   | _, [] => none
-  | s, sl :: sls =>
-    match sl with
-    | .minor c' C' _ =>
-      if c' == c && C' == C then some (s, sl) else ruleSlotFO c C (s + 1) sls
-    | .motive _ => ruleSlotFO c C (s + 1) sls
+  | s, sl :: sls => if ruleSlotPredFO c C sl then some (s, sl) else ruleSlotFO c C (s + 1) sls
 
 /-- First-order `(List.range' i n).map` of a rule's prefix variables. -/
 def rulePvarsFO (g : ClassGen md) : Nat → Nat → List (Expr md)
@@ -199,27 +226,31 @@ def classRecOfFO (recCls : List Nat) (cvGs : List (ConstantVal md)) (t : Nat) :
     if recCls.getD r 0 == t then some (cvGs.getD r default).name
     else classRecOfFO recCls cvGs t (r + 1) n
 
-/-- First-order `(List.range' i n).filterMapM` of a rule's inductive hypotheses, the callee of a
-call at class `t` read by `classRecOfFO recCls cvGs t 0 cvGs.length`. -/
+/-- The inductive hypothesis a rule passes for field `i`, the callee of a call at class `t` read
+by `classRecOfFO recCls cvGs t 0 cvGs.length`; `some none` at an ordinary field. -/
+def ruleIhFO (g : ClassGen md) (recCls : List Nat) (cvGs : List (ConstantVal md))
+    (rlvls : List Level) (x : ClassCtor md) (rP : Nat) (fvs ws pvars : List (Expr md)) (i : Nat) :
+    Option (Option (Expr md)) :=
+  match x.kinds.getD i .ordinary with
+  | .ordinary => some none
+  | .recursive t tele =>
+    let f := fvs.getD i default
+    match ihPartsFO g t tele (ws.getD i default) (rP + x.nF) with
+    | none => none
+    | some q =>
+      match classRecOfFO recCls cvGs t 0 cvGs.length with
+      | none => none
+      | some r =>
+        some (some (closeLamsFO (genBindersFO g q.1) (rP + x.nF)
+          (Expr.mkAppN (.const r rlvls) (pvars ++ q.2 ++ [Expr.mkAppN f q.1]))))
+
+/-- First-order `(List.range' i n).filterMapM (ruleIhFO g recCls cvGs rlvls x rP fvs ws pvars)`. -/
 def ruleIhsFO (g : ClassGen md) (recCls : List Nat) (cvGs : List (ConstantVal md))
     (rlvls : List Level) (x : ClassCtor md) (rP : Nat) (fvs ws pvars : List (Expr md)) :
     Nat → Nat → Option (List (Expr md))
   | _, 0 => some []
   | i, n + 1 =>
-    let hd : Option (Option (Expr md)) :=
-      match x.kinds.getD i .ordinary with
-      | .ordinary => some none
-      | .recursive t tele =>
-        let f := fvs.getD i default
-        match ihPartsFO g t tele (ws.getD i default) (rP + x.nF) with
-        | none => none
-        | some q =>
-          match classRecOfFO recCls cvGs t 0 cvGs.length with
-          | none => none
-          | some r =>
-            some (some (closeLamsFO (genBindersFO g q.1) (rP + x.nF)
-              (Expr.mkAppN (.const r rlvls) (pvars ++ q.2 ++ [Expr.mkAppN f q.1]))))
-    match hd with
+    match ruleIhFO g recCls cvGs rlvls x rP fvs ws pvars i with
     | none => none
     | some o =>
       match ruleIhsFO g recCls cvGs rlvls x rP fvs ws pvars (i + 1) n with
@@ -252,17 +283,22 @@ def classGenRuleFO (g : ClassGen md) (recCls : List Nat) (cvGs : List (ConstantV
 
 /-! ## Class data -/
 
-/-- First-order `(List.range' s n).filterMap` of the minor premise slots of class `c`'s
-constructor `C`, read at `slots[s]?`. -/
+/-- Slot `s` with its inductive hypotheses, when it is the minor premise of class `c`'s
+constructor `C` (read at `slots[s]?`). -/
+def classMinorHitFO (slots : List (ClassSlot md)) (c : Nat) (C : Key md) (s : Nat) :
+    Option (Nat × List (Nat × Nat)) :=
+  match slots[s]? with
+  | some (.minor c' C' ihs) => if c' == c && C' == C then some (s, ihs) else none
+  | some (.motive _) => none
+  | none => none
+
+/-- First-order `(List.range' s n).filterMap (classMinorHitFO slots c C)`. -/
 def classMinorHitsFO (slots : List (ClassSlot md)) (c : Nat) (C : Key md) :
     Nat → Nat → List (Nat × List (Nat × Nat))
   | _, 0 => []
   | s, n + 1 =>
-    match slots[s]? with
-    | some (.minor c' C' ihs) =>
-      if c' == c && C' == C then (s, ihs) :: classMinorHitsFO slots c C (s + 1) n
-      else classMinorHitsFO slots c C (s + 1) n
-    | some (.motive _) => classMinorHitsFO slots c C (s + 1) n
+    match classMinorHitFO slots c C s with
+    | some h => h :: classMinorHitsFO slots c C (s + 1) n
     | none => classMinorHitsFO slots c C (s + 1) n
 
 /-- First-order `classMinorSlot rd c C`. -/

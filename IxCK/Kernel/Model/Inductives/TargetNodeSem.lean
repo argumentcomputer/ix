@@ -96,7 +96,7 @@ theorem blockCtorCrest {R : NestCtorNf md → Prop} {env : (Env md)} {m : EnvMod
   have hca := hAr
   rw [← denoteMeta_erasedEq herased] at hca
   obtain ⟨-, -, -, hhi, -, -, -, -, -, hfr, hCP, hgr, -⟩ :=
-    blockWalkCtx hin hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h) hnames hnP hk hcv0 hop0
+    blockWalkCtx (O := runOps _) hin hN hcore.1 (fun t ht ρ h => hcore.2.2.2 t ht ψ ρ h) hnames hnP hk hcv0 hop0
       hholes hCf hCb hcrest hinf hd hca
   exact ⟨_, hhi, hfr, hCP, hca, hgr⟩
 
@@ -130,7 +130,7 @@ theorem memberCtor_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMo
   obtain ⟨nds, cur, hD, -⟩ := hd
   have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
     rw [hhi]; exact hCP.1
-  have h := posD_nodeSem (φ := ψ) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hD
+  have h := posD_nodeSem (φ := ψ) (O := runOps _) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hD
   rw [← hhi] at hfr hCP hca
   exact h (by simp) (by rw [Nat.add_zero]; exact hfr) (by rw [Nat.add_zero]; exact hCP)
     (by rw [Nat.add_zero]; exact hca) hgr (by simp [stackCtx_nil])
@@ -161,7 +161,7 @@ theorem seed_nodesSem {R : NestCtorNf md → Prop} {μ : Ix.Kernel.CheckMode} {e
   have hΔ0 : ((d.holeCtx ψ).reverse).length = (p.nestCtx fvsP env.find?).hiAt 0 := by
     rw [hhi]; exact (hcanon (.sort .zero) (by simp [Expr.fvarLeaves])).1.1
   have hleaf := Ix.Kernel.posD_seed_leaves hd
-  refine posD_nodeSem mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hd fun x hx => ?_
+  refine posD_nodeSem (O := runOps _) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) hcov hΔ0 hd fun x hx => ?_
   rw [hhi]
   have h := hcanon x (hleaf x hx holes hholes)
   exact ⟨h.1, h.2.1⟩

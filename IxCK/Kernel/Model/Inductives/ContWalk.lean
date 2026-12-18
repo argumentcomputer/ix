@@ -21,6 +21,7 @@ import IxCK.Kernel.Verify.Inductives.NestNfScope
 import IxCK.Kernel.Model.WellDenotedTransport
 
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -860,7 +861,7 @@ of the group, instantiated at the key and walked along the frame
 relation, make every member of the group grow between the two key
 frames of each related pair — by `carrier_le_on_group'`, whose walk
 premise is the per-constructor transfer at the frame relation. -/
-theorem frameIter (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {F : Nat}
+theorem frameIter (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {O : RulesOps md}
     (hcov : ∀ c, c < D.k → ∃ nP' L, Ix.Kernel.nestContainer ctx (D.member c) = some (nP', L) ∧
       L.length = D.nctors c ∧ ∀ j (hj : j < L.length),
         env.find? (D.ctorName c j) = some (.ctorInfo L[j].1 nP' L[j].2))
@@ -878,7 +879,7 @@ theorem frameIter (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {F : Nat}
       (∀ (x : (ConstantVal md) × Nat) (crest : (Expr md)), Q x →
         Ix.Kernel.nestCrest (grp.map (·.1)) us ds (grpHoles hi grp)
           (x.1.type.instantiateLevelParams x.1.levelParams us) = some crest →
-        (∃ ty, Ix.Kernel.inferTypeCore .verified env F (hi + grp.length) crest = .ok ty) →
+        (∃ ty, O.ops.inferType env (hi + grp.length) crest = .ok ty) →
         ∃ ca, Frame (hi + grp.length) crest ∧ CtxOkP mp.base2 φ (hi + grp.length) Δ crest ∧
           denoteMeta mp.base2.acval env φ (hi + grp.length) crest = some ca ∧ Graded V Δ ca) →
       (∀ x ∈ ctors, Q x) →
@@ -923,7 +924,7 @@ theorem frameIter (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {F : Nat}
       obtain rfl := Option.some.inj hcr'
       obtain ⟨ty, hty⟩ := hinf
       have hIS : InferSemFull mp.base2 φ (hi + grp.length) crest ty :=
-        infer_sound hin (Ix.Kernel.Rules.inferTypeCore_bridge hty)
+        infer_sound hin (O.judged.infer _ _ _ _ hty)
       obtain ⟨-, -, -, -, hgr, -⟩ := hIS hfr hC.toCtxOk hrd
       exact ⟨_, hfr, hC, hrd, hgr⟩)
     hQ

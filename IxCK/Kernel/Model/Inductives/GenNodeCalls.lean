@@ -109,7 +109,7 @@ theorem genNCt {μ : CheckMode} {F : Nat} {envI envC : (Env md)} {pp : (BlockPar
     {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))} {mpC : EnvModelM V μ envC}
     {dR : (BlockData md) V}
-    (R : GenRecRun μ F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out) (hg : Ix.Kernel.ClassGenScoped R.g)
     (hdR : ∃ (pk : Nat → (BlockMemberPick md)) (uOfD : Nat → (LevelParam → Nat) → Nat)
         (ppsOf : Nat → (LevelParam → Nat) → List (Nat × Nat × AnnotTerm)),
@@ -145,12 +145,12 @@ theorem genK53_entry {F : Nat} {envI envC : (Env md)} {pp : (BlockParts md)}
     {nested : Bool} {posR : Ix.Kernel.NestState md} {cvTasR : List (ConstantVal md)}
     {block : List (ConstantInfo md)} {ctorsAsR : List (List ((ConstantVal md) × Nat))}
     {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    (R : GenRecRun .verified F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR
+    (R : GenRecRun (Ix.Kernel.fueledOps .verified F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR
       cvTasR block ctorsAsR out) (hg : Ix.Kernel.ClassGenScoped R.g)
     (hTbl : ∀ e ∈ R.st.ctorNfs.toList, Ix.Kernel.ScB pp.nP e.ty)
     {cls : Nat} {M₀ : (TargetMajor md)} {nfs : List (NestCtorNf md)} {cA : (ConstantVal md) × Nat}
     {x : (ClassCtor md)} {j : Nat}
-    (Rc : ClassCtorRun .verified F envC pp.toBlockShape (cvTasR.map (·.type)) R.rd R.Ms cls cA x)
+    (Rc : ClassCtorRun (Ix.Kernel.fueledOps .verified F) envC pp.toBlockShape (cvTasR.map (·.type)) R.rd R.Ms cls cA x)
     (hMs : R.Ms[cls]? = some { M₀ with nfs := nfs })
     (hnfs : targetMajorNfs (fueledOps .verified F) envC pp.toBlockShape (cvTasR.map (·.type))
       M₀.pfvs M₀.lvls M₀.ds M₀.ctors R.st.ctorNfs.toList = .ok nfs)
@@ -264,9 +264,9 @@ theorem genNodeCalls {μ : CheckMode} (hμ : μ.verifiedChecks = true) {F : Nat}
     {kindsR : List (List (List Ix.Kernel.NestFieldKind))} {nfsR : List (List (Expr md))}
     {posR : Ix.Kernel.NestState md} {nested : Bool}
     (hctx : RecCtxBase V μ F envC envI pp cvTasR ctorsAsR mpC dR isRecR A kindsR nfsR posR)
-    (R : GenRecRun μ F (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) (mkFEnv envI) envI (mkFEnv envC) pp.toBlockShape nested posR cvTasR
       block ctorsAsR out)
-    (h : Ix.Kernel.RecStageG μ F envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False))
+    (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC pp cvTasR ctorsAsR (tgtRs out) (fun _ => False))
     (hg : Ix.Kernel.ClassGenScoped R.g)
     (hTbl : ∀ e ∈ R.st.ctorNfs.toList, Ix.Kernel.ScB pp.nP e.ty)
     {mk : EnvModelM V μ envI} (hmkC : LfpCover mk pp.toBlockShape.memberNames)

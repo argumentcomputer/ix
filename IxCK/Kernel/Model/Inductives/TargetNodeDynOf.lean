@@ -1090,7 +1090,7 @@ theorem dyn_trans {R : NestCtorNf md → Prop} (H : DynCtx F mk mpC ctx R d ns) 
   -- the frame's monotonicity at the node's own derivation
   have hR := dyn_holeRel H ψ ρ xs hparams hxs (holeOwner ns par b) hG' ht
   have hmono : FrameMono mk ψ ctx u.anc u.key.lvls u.key.ds u.grp :=
-    posD_mono mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) (H.hok u ht).1
+    posD_mono (O := runOps _) mk (fun ψ => Rules.RulesInputs.ofSem mk ψ) (H.hok u ht).1
   have hdsa := dyn_dsaI H ht ψ
   obtain ⟨-, -, -, hconcl⟩ := hmono H.hcov hD hmm hmmH hlps hul (posNodeOk_dsAnc (H.hok u ht))
     hdsa (hlenP _) hnL hR (stackCtx_length_hi (H.hΔ0 ψ) _) (H.hsem u ht ψ).2.1 (H.hsem u ht ψ).2.2

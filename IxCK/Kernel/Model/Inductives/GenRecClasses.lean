@@ -112,10 +112,10 @@ class key. -/
 theorem genRecClassAt {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {fe : FEnv md} {p : (BlockShape md)}
     {nb : Bool} {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
-    (R : GenRecRun mode F fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
+    (R : GenRecRun (Ix.Kernel.fueledOps mode F) fe₁ env₁ fe p nb pos cvTas block ctorsAs out)
     {j : Nat} {t : (ConstantVal md) × (TargetMajor md) × List (Expr md)} (ho : out[j]? = some t) :
     ∃ key M₀ nfs, t.2.1 = { M₀ with nfs := nfs } ∧
-      Nonempty (ClassMajorRun mode F fe p ctorsAs R.ctx.params key M₀) := by
+      Nonempty (ClassMajorRun (Ix.Kernel.fueledOps mode F) fe p ctorsAs R.ctx.params key M₀) := by
   obtain ⟨hlenO, hallO⟩ := classRecsRulesOk_run R.hrules
   have hj : j < out.length := (List.getElem?_eq_some_iff.mp ho).1
   obtain ⟨cvG, hcvG⟩ : ∃ cvG, R.cvGs[j]? = some cvG :=
@@ -177,7 +177,7 @@ class's parameter count** — a member class's by the constructors' core
 record, an outside class's by the carrier's coverage (`tgtOutCls_ofR` at
 the class's run as a major). -/
 theorem genRecCtor_find
-    (R : GenRecRun μ F fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hN : BlockNamesOk (V := V) dR cvTas)
     (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTas pp.toBlockShape isRec A dR.k)
@@ -224,7 +224,7 @@ theorem genRecCtor_find
 /-- **`ctorsIn` at the generated stage**: every constructor a stored
 recursor carries is stored. -/
 theorem genRecCtor_in
-    (R : GenRecRun μ F fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hN : BlockNamesOk (V := V) dR cvTas)
     (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTas pp.toBlockShape isRec A dR.k)
@@ -243,7 +243,7 @@ theorem genRecCtor_in
 /-- **`hctor` at the generated stage**: the carried constructors, stored
 at the class's parameter count, their types bound and read. -/
 theorem genRecCtor_seam
-    (R : GenRecRun μ F fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) pp.toBlockShape nb pos cvTas block
       ctorsAs out)
     (hN : BlockNamesOk (V := V) dR cvTas)
     (hcore : BlockCtorsCore mpC.base2 dR pp.lps cvTas pp.toBlockShape isRec A dR.k)
@@ -281,7 +281,7 @@ theorem genOutCls {F : Nat} {fe₁ : FEnv md} {env₁ : (Env md)} {envC : (Env m
     {pos : (NestState md)} {cvTas : List (ConstantVal md)} {block : List (ConstantInfo md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))} {out : List ((ConstantVal md) × (TargetMajor md) × List (Expr md))}
     {mpC : EnvModelM V μ envC}
-    (R : GenRecRun μ F fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block ctorsAs out)
+    (R : GenRecRun (Ix.Kernel.fueledOps μ F) fe₁ env₁ (Ix.Kernel.mkFEnv envC) p nb pos cvTas block ctorsAs out)
     (hcov : LfpCover mpC []) (D0 : LfpDatum md V) :
     ∃ (Dc : Nat → LfpDatum md V) (mc : Nat → Nat) (cvc : Nat → (ConstantVal md)),
       (∀ c, c < (tgtRs out).length → (tgtMajor out c).member = none →

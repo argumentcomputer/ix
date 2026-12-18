@@ -15,6 +15,7 @@ import IxCK.Kernel.Verify.Leaves
 import IxCK.Kernel.Verify.Cached.Erase
 
 public import IxCK.Kernel.Model.Annot.EnvModelM
+public import IxCK.Kernel.Model.Inductives.OpsRules
 
 public section
 
@@ -163,7 +164,7 @@ end NodesSem
 section Motive
 
 variable {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (ctx : (NestCtx md))
-  (F : Nat) (Δ0 : List AnnotTerm)
+  (O : RulesOps md) (Δ0 : List AnnotTerm)
 
 /-- **A frame's nodes**, read from the key's reading (`FrameMono`'s
 premises without the hole relation). -/
@@ -204,7 +205,7 @@ premises without the hole relation). -/
     (∀ (x : (ConstantVal md) × Nat) (crest : (Expr md)), Q x →
       Ix.Kernel.nestCrest names us ds holes (x.1.type.instantiateLevelParams x.1.levelParams us)
         = some crest →
-      (∃ ty, Ix.Kernel.inferTypeCore .verified env F hi crest = .ok ty) →
+      (∃ ty, O.ops.inferType env hi crest = .ok ty) →
       ∃ ca, Frame hi crest ∧ CtxOkP mp.base2 φ hi (stackCtx mp.base2 φ ctx prog Δ0) crest ∧
         denoteMeta mp.base2.acval env φ hi crest = some ca ∧
         Graded V (stackCtx mp.base2 φ ctx prog Δ0) ca) →
@@ -223,16 +224,16 @@ variable {φ : LevelParam → Nat}
 /-- **The whnf step, relation-free**: the reduct is framed, in the
 context, read and graded. -/
 theorem whnf_facts {μ : Ix.Kernel.CheckMode} {mp : EnvModelM V μ env}
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {F dep : Nat} {e w : (Expr md)}
-    (hw : (runJ .verified F).whnf env dep e w) (hfr : Frame dep e)
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {O : RulesOps md} {dep : Nat} {e w : (Expr md)}
+    (hw : (Ix.Kernel.opsJ O.ops).whnf env dep e w) (hfr : Frame dep e)
     {Δa : List AnnotTerm} {ea : AnnotTerm}
     (hC : CtxOkP mp.base2 φ dep Δa e) (hea : denoteMeta mp.base2.acval env φ dep e = some ea)
     (hgr : Graded V Δa ea) :
     Frame dep w ∧ CtxOkP mp.base2 φ dep Δa w ∧
       ∃ wa, denoteMeta mp.base2.acval env φ dep w = some wa ∧ Graded V Δa wa := by
-  have hw' : Ix.Kernel.whnf .verified env F dep e = .ok w := hw
+  have hw' : O.ops.whnf env dep e = .ok w := hw
   obtain ⟨hfrw, hsub, wa, hwa, hgw, -⟩ :=
-    red_sound hin (Ix.Kernel.Rules.whnf_bridge hw') hfr hC.toCtxOk hea hgr
+    red_sound hin (O.judged.whnf _ _ _ _ hw') hfr hC.toCtxOk hea hgr
   exact ⟨hfrw, hC.of_subset hsub, wa, hwa, hgw⟩
 
 /-- The context seen at a shallower frame stack. -/
@@ -273,7 +274,7 @@ theorem key_block {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (N
 level parameters distinct, every walked constructor read in the stack
 context grown by the frame's holes. -/
 theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} (hcov : ContCover mp ctx) {F : Nat} {Rc : NestCtorNf md → Prop}
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} (hcov : ContCover mp ctx) {O : RulesOps md} {Rc : NestCtorNf md → Prop}
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))}
     {ctors : List ((ConstantVal md) × Nat)} (hne : grp ≠ []) (hnd : (grp.map (·.1)).Nodup)
@@ -281,14 +282,14 @@ theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
       ⟨p.1, us, ds⟩ = .ok (nI, p.2))
     (hgrp : grp.map (·.1) = (grp.headD default).1 :: Ix.Kernel.nestFrameMates ctx (grp.headD default).1)
     (hctors : groupCtors ctx ds.length (grp.map (·.1)) = some ctors)
-    (hkty : ∃ ty, Ix.Kernel.inferTypeCore .verified env F (ctx.hiAt prog.length)
+    (hkty : ∃ ty, O.ops.inferType env (ctx.hiAt prog.length)
       (Expr.mkAppN (.const (grp.headD default).1 us) ds) = .ok ty)
     {ts : List (PosTree md)}
-    (hwalkD : PosD (runJ .verified F) env ctx Rc
+    (hwalkD : PosD (Ix.Kernel.opsJ O.ops) env ctx Rc
       (.ctors ((grpNews us ds (ctx.hiAt prog.length) grp).reverse ++ prog)
         (ctx.hiAt prog.length + grp.length) us ds (grp.map (·.1))
         (grpHoles (ctx.hiAt prog.length) grp) ctors) ts)
-    (ih : NodeJ mp φ ctx F Δ0
+    (ih : NodeJ mp φ ctx O Δ0
       (.ctors ((grpNews us ds (ctx.hiAt prog.length) grp).reverse ++ prog)
         (ctx.hiAt prog.length + grp.length) us ds (grp.map (·.1))
         (grpHoles (ctx.hiAt prog.length) grp) ctors) ts) :
@@ -327,7 +328,7 @@ theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
     obtain rfl := Option.some.inj hcr'
     obtain ⟨ty, hty⟩ := hinf
     have hIS : InferSemFull mp.base2 φ (ctx.hiAt prog.length + (p₀ :: ps₀).length) crest ty :=
-      infer_sound hin (Ix.Kernel.Rules.inferTypeCore_bridge hty)
+      infer_sound hin (O.judged.infer _ _ _ _ hty)
     obtain ⟨-, -, -, -, hgr, -⟩ := hIS hfr hC.toCtxOk hrd
     rw [stackCtx_frame hcov.find hgT]
     exact ⟨_, hfr, hC, hrd, hgr⟩
@@ -353,9 +354,9 @@ theorem frame_nodes {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
 head is a covered container (its recorded block, levels and parameter
 count read off the derivation's own checks). -/
 theorem frameNodes_of {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx : (NestCtx md)}
-    (hcov : ContCover mp ctx) {F : Nat} {Rc : NestCtorNf md → Prop} {Δ0 : List AnnotTerm} {prog : List (NestHole md)}
+    (hcov : ContCover mp ctx) {O : RulesOps md} {Rc : NestCtorNf md → Prop} {Δ0 : List AnnotTerm} {prog : List (NestHole md)}
     {us : List Level} {ds : List (Expr md)} {grp : List (Key md × (Expr md))} {ts : List (PosTree md)}
-    (hfrD : PosD (runJ .verified F) env ctx Rc (.frame prog us ds grp) ts)
+    (hfrD : PosD (Ix.Kernel.opsJ O.ops) env ctx Rc (.frame prog us ds grp) ts)
     (ihf : FrameNodes mp φ ctx Δ0 prog us ds grp ts)
     (hds : ∀ x ∈ ds, Expr.WScoped (ctx.hiAt prog.length) x ∧ x.looseBVarsBounded 0 = true)
     {dsa : List AnnotTerm}
@@ -380,10 +381,10 @@ theorem frameNodes_of {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env) {ctx 
 /-- **EVERY NODE OF A DERIVATION IS READ IN ITS STACK CONTEXT** (the
 node-semantics induction; see the module docstring). -/
 theorem posD_nodeSem {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
-    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} (hcov : ContCover mp ctx) {F : Nat} {Rc : NestCtorNf md → Prop}
+    (hin : ∀ ψ, RulesInputs V mp.base2 ψ) {ctx : (NestCtx md)} (hcov : ContCover mp ctx) {O : RulesOps md} {Rc : NestCtorNf md → Prop}
     {Δ0 : List AnnotTerm} (hΔ0 : Δ0.length = ctx.hiAt 0) :
-    ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (runJ .verified F) env ctx Rc j ts →
-      NodeJ mp φ ctx F Δ0 j ts := by
+    ∀ {j : (PosJ md)} {ts : List (PosTree md)}, PosD (Ix.Kernel.opsJ O.ops) env ctx Rc j ts →
+      NodeJ mp φ ctx O Δ0 j ts := by
   intro j ts h
   induction h with
   | const => intro _ _ _ _ _ _ _ _; exact NodesSem.nil
@@ -500,11 +501,11 @@ theorem posD_nodeSem {μ : Ix.Kernel.CheckMode} (mp : EnvModelM V μ env)
         (stackCtx mp.base2 φ ctx [] Δ0) x := fun x hx => by
       rw [stackCtx_nil]; exact (hpre x hx).1
     -- the key's parameters are read: its instance is typed at the root (K.52)
-    obtain ⟨ty, hty⟩ : ∃ ty, Ix.Kernel.inferTypeCore .verified env F (ctx.hiAt 0)
+    obtain ⟨ty, hty⟩ : ∃ ty, O.ops.inferType env (ctx.hiAt 0)
         (Expr.mkAppN (.const (grp.headD default).1 us) ds) = .ok ty := by
       cases hfr with
       | frame _ _ _ _ _ _ _ _ hkty _ => exact hkty
-    obtain ⟨ea, hea⟩ := acceptedReads_of mp.base2 φ (F := F) hty
+    obtain ⟨ea, hea⟩ := infer_reads mp.base2 φ (O.judged.infer _ _ _ _ hty) rfl
       (Expr.WScoped.mkAppN (by simp [Expr.WScoped]) fun x hx => hdsw x hx)
       (Ix.Kernel.looseBVarsBounded_mkAppN (by simp [Expr.looseBVarsBounded])
         fun x hx => (hdsw' x hx).2)

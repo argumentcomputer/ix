@@ -90,7 +90,7 @@ the check's INFERRED one, and it already accounts for the binders'
 levels, so nothing has to pin the reading's binder numerals. -/
 theorem constChecked_reads {env : (Env md)} (hμ : μ.verifiedChecks = true)
     (mp : EnvModelM V μ env) {F : Nat} {cv cvA : (ConstantVal md)}
-    (h : Ix.Kernel.ConstChecked μ F env cv cvA) :
+    (h : Ix.Kernel.ConstChecked (Ix.Kernel.fueledOps μ F) env cv cvA) :
     ∃ u : Level, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
       denoteMeta mp.base2.acval env ψ 0 cvA.type = some ta ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
@@ -121,7 +121,7 @@ theorem recStage_tyReads {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     (mpC : EnvModelM V μ envC) {p : Ix.Kernel.BlockParts md} {cvTas : List (ConstantVal md)}
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR) :
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR) :
     ∀ r ∈ rs, ∃ u : Level, ∀ ψ : LevelParam → Nat, ∃ ta : AnnotTerm,
       denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ ta) ∧
@@ -141,7 +141,7 @@ theorem hrd_of_mem {envC : (Env md)} (hμ : μ.verifiedChecks = true)
     {ctorsAs : List (List ((ConstantVal md) × Nat))}
     {rs : List ((ConstantVal md) × List (Expr md) × Nat × List ((ConstantVal md) × Nat))} {F : Nat}
     {acv : Key md → (LevelParam → Nat) → AnnotTerm}
-    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG μ F envC p cvTas ctorsAs rs memR)
+    {memR : Nat → Prop} (h : Ix.Kernel.RecStageG (Ix.Kernel.fueledOps μ F) envC p cvTas ctorsAs rs memR)
     (hmem : ∀ r ∈ rs, ∀ (ψ : LevelParam → Nat) (ta : AnnotTerm),
       denoteMeta mpC.base2.acval envC ψ 0 r.1.type = some ta →
       ∀ ρ : Nat → V, interp V ρ (acv r.1.name ψ) ∈ˢ interp V ρ ta) :

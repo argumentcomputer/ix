@@ -730,7 +730,7 @@ theorem declBlock (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : (Env 
   have hR := Ix.Kernel.genRecRun_of hagC
     (by rw [show (mkFEnv env₁).find? = env₁.find? from funext (Ix.Kernel.mkFEnv_find? env₁)]
         exact hctxR) hcls hst (Ix.Kernel.checkBlockRec_gen hRec).1
-  have hctxG : GenRecCtx V μ F block (Ix.Kernel.consBlockCtors (p₀.complete p₁).nP ctorsAs env₁)
+  have hctxG : GenRecCtx V μ (Ix.Kernel.fueledOps μ F) block (Ix.Kernel.consBlockCtors (p₀.complete p₁).nP ctorsAs env₁)
       env₁ (p₀.complete p₁) cvTas ctorsAs outR mpC (blockDataOf V p₁ ctorsAs pk uOf ppsOf) isRec
       (blockLeafH (blockDataOf V p₁ ctorsAs pk uOf ppsOf)) kinds nfs nodes :=
     ⟨hPos, rfl, hnames, hndM, hN, hS.toBlockCtorsStage, hcoreC,

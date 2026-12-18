@@ -4,6 +4,7 @@ import IxCK.Kernel.Model.Inductives.DeclBlock
 import IxCK.Kernel.Model.Inductives.ClassRecKit
 public import IxCK.Kernel.Model.Inductives.ClassGenStep
 public import IxCK.Kernel.Verify.Inductives.GenRecRun
+public import IxCK.Kernel.Verify.Inductives.PosDerivInv
 public import IxCK.Kernel.Verify.Inductives.ClassGenMinorSyn
 import IxCK.Kernel.Model.Inductives.NestedRecRest
 import IxCK.Kernel.Model.Inductives.BlockRecPreHpre
@@ -115,7 +116,8 @@ end Components
 /-- **The recursors' stage's context at the GENERATED stage**:
 `NestedRecCtx` with the generated stage's run in place of the target
 check's. -/
-@[expose] def GenRecCtx (V : Type w) [SetTheory V] (μ : CheckMode) (F : Nat)
+@[expose] def GenRecCtx (V : Type w) [SetTheory V] (μ : CheckMode)
+    (ops : Ix.Kernel.CheckerOps md (Ix.Kernel.CheckM md))
     (block : List (ConstantInfo md)) (envC envI : (Env md)) (pp : (BlockParts md))
     (cvTasR : List (ConstantVal md)) (ctorsAsR : List (List ((ConstantVal md) × Nat)))
     (out : List ((ConstantVal md) × (Ix.Kernel.TargetMajor md) × List (Expr md)))
@@ -123,14 +125,14 @@ check's. -/
     (A : Nat → (LevelParam → Nat) → AnnotTerm)
     (kindsR : List (List (List Ix.Kernel.NestFieldKind))) (nfsR : List (List (Expr md)))
     (posR : Ix.Kernel.NestState md) : Prop :=
-  Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) (Ix.Kernel.fueledOps μ F) envI
+  Ix.Kernel.checkBlockPositivity (m := Ix.Kernel.CheckM md) ops envI
       envI.find? pp cvTasR ctorsAsR = .ok (kindsR, nfsR, posR) ∧
   envC = Ix.Kernel.consBlockCtors pp.nP ctorsAsR envI ∧
   ctorsAsR.map (·.map (fun cA => (cA.1.name, cA.2)))
     = pp.members.map (fun ms => ms.ctors.map (fun c => (c.1.name, c.2))) ∧
   pp.toBlockShape.memberNames.Nodup ∧
   BlockNamesOk (V := V) dR cvTasR ∧
-  BlockCtorsStage (V := V) (runJ μ F) dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt ∧
+  BlockCtorsStage (V := V) (Ix.Kernel.opsJ ops) dR pp.lps cvTasR pp.toBlockShape isRecR A envI pp.ctorNamesAt ∧
   BlockCtorsCore mpC.base2 dR pp.lps cvTasR pp.toBlockShape isRecR A dR.k ∧
   (∀ c, c < ctorsAsR.length → ctorsAsR[c]? = some (dR.ctorsM c)) ∧
   (∃ (pk : Nat → (BlockMemberPick md)) (uOfD : Nat → (LevelParam → Nat) → Nat)
@@ -143,7 +145,7 @@ check's. -/
   BlockOverEnv envC pp.toBlockShape.memberNames ∧
   -- the generated stage's run: its seeds walked at `envI`, continuing the
   -- positivity run's state
-  Nonempty (GenRecRun μ F (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
+  Nonempty (GenRecRun ops (Ix.Kernel.mkFEnv envI) envI (Ix.Kernel.mkFEnv envC) pp.toBlockShape
     (Ix.Kernel.blockNestedBit pp.toBlockShape kindsR) posR cvTasR block ctorsAsR out) ∧
   -- the block's constructors conclude in its members
   (∀ c ∈ ctorsAsR.flatten, envI.find? c.1.name = none ∧
