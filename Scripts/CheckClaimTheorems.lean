@@ -20,6 +20,7 @@ import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import IxCCCorrect.CliCompile
 import IxCCCorrect.ShapedT
 import IxCCCorrect.CellsGroundedSound
+import IxCCCorrect.CellsGroundedBytesSound
 import IxCCCorrect.Ep1Bridge.Shipped
 
 /-! Check the CLI's theorem references against the built declarations.

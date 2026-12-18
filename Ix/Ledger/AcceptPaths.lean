@@ -776,26 +776,22 @@ def acceptPaths : Array AcceptPathEntry := #[
     theoremStatus := .nonRelease "Explicit opt-in replay-only diagnostic; prints `replay-only (shape and grounding NOT enforced)`." },
   { id := "R72"
     group := .ixcc
-    command := "ixcc verify-exe --nat-cells X (Mode 0x03, scalar shape, bound roleTable)"
-    verdictSite := "IxCC/IxCC/Cli.lean:runVerifyExe"
+    command := "ixcc verify-exe X (Mode 0x03 grounded counted-cells, plain argv, scalar or array shape)"
+    verdictSite := "IxCC/IxCC/Exe/Cert/CellsGrounded.lean:verifyCellsExeBytesGrounded"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCC.Correct.cellsGrounded_shipped_sound"]
-      [.trackC_offlineCerts]
+    theoremStatus := .proved
+      ["IxCC.Correct.cellsGrounded_shipped_sound_unconditional"]
       [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
-      "Mode 0x03 grounded scalar shape; R16 roleTable=none guard fixed fail-closed in Cli.lean; Track C adds ClosureAccepted/WrittenHonoured conjuncts."
-    exitZeroBug := .fixedInTrackB "R16 fixed: IxCC/IxCC/Cli.lean refuses Mode 0x03 grounded banner when vg.claim.roleTable.isNone." },
+    exitZeroBug := .fixedInTrackB "R16: Mode 0x03 with claim.roleTable = none is refused inside verifyCellsExeBytesGrounded before any banner; CheckClaimTheorems enforces the guard." },
   { id := "R73"
     group := .ixcc
-    command := "ixcc verify-exe --nat-cells X (Mode 0x03, trap-allowing shapeT)"
-    verdictSite := "IxCC/IxCC/Cli.lean:runVerifyExe"
+    command := "ixcc verify-exe X (Mode 0x03 grounded counted-cells, --stdin executable)"
+    verdictSite := "IxCC/IxCC/Exe/Cert/CellsGrounded.lean:verifyCellsExeBytesGroundedBytes"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCC.Correct.cellsGrounded_shipped_sound_shapeT"]
-      [.trackC_offlineCerts]
-      [.setTheory, .x86Model, .proverInput, .unprovedGlue, .hostCompilerRuntime]
-      "Trap-allowing Mode 0x03 explicitly labeled `grounded, trap-allowing — no trap-freedom proof`; retains hnoTrap until unified cert mode."
-    exitZeroBug := .fixedInTrackB "R16 fixed: IxCC/IxCC/Cli.lean refuses Mode 0x03 banner when vg.claim.roleTable.isNone." },
+    theoremStatus := .proved
+      ["IxCC.Correct.correctCellsGroundedShippedStdin_unconditional"]
+      [.setTheory, .x86Model, .unprovedGlue, .hostCompilerRuntime]
+    exitZeroBug := .fixedInTrackB "R16: the --stdin Mode 0x03 verifier shares the roleTable = none refusal; the retired trap-allowing banner no longer exists." },
   { id := "R74"
     group := .ixcc
     command := "ixcc verify-exe --nat-cells --replay-only --closure E [--cert F] X"
