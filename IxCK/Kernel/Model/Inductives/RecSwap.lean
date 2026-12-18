@@ -4,6 +4,7 @@ public import IxCK.Kernel.Model.Inductives.WrapSwap
 public import IxCK.Kernel.Model.Inductives.RecStored
 public import IxCK.Kernel.Model.Inductives.DeclBlock
 public import IxCK.Kernel.Semantics.Inductives.LeanRecEqSound
+public import IxCK.Kernel.Verify.Inductives.GenRecRun
 import IxCK.Kernel.Verify.Inductives.RecStage
 import IxCK.Kernel.Verify.Inductives.BlockWF
 import IxCK.Kernel.Verify.Inductives.SumRec
@@ -349,6 +350,37 @@ theorem strLitSupported_consBlockRecsT {envC : Env md} {p : BlockShape md}
   unfold Ix.Kernel.tgtRs at hr
   obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
   exact hres x hx
+
+/-- **The generated recursors take no guarded name**: each is named for its record, whose name
+the records' pins keep off the guards (`blockRecNamesUnreserved`). -/
+theorem genRecCheck_out_unreserved {mode : CheckMode} {env : Env md} {p : BlockShape md}
+    {nestedBit : Bool} {params : List (Expr md)} {tbl : List (Ix.Kernel.NestCtorNf md)}
+    {rd : Ix.Kernel.ClassRead md} {Ms₀ : List (TargetMajor md)} {cvTas : List (ConstantVal md)}
+    {block : List (ConstantInfo md)}
+    {out : List (ConstantVal md × TargetMajor md × List (Expr md))} {F : Nat}
+    (h : Ix.Kernel.genRecCheck (Ix.Kernel.ShadowOps.fueled mode F) (Ix.Kernel.mkFEnv env) p
+      nestedBit params tbl rd Ms₀ cvTas block = .ok out) :
+    ∀ o ∈ out, Ix.Kernel.reservedRecName o.1.name = false := by
+  obtain ⟨R⟩ := Ix.Kernel.genRecCheck_run h
+  have hunres := (Ix.Kernel.targetRecPins_inv R.pins).unreserved
+  have hcvGs := R.hcvGs
+  have hrules := R.hrules
+  obtain ⟨hlenG, hallG⟩ := Ix.Kernel.classRecTysOk_run hcvGs
+  obtain ⟨hlenO, hallO⟩ := Ix.Kernel.classRecsRulesOk_run hrules
+  intro o ho
+  obtain ⟨i, hoi⟩ := List.getElem?_of_mem ho
+  have hil : i < p.recs.length := by
+    have := (List.getElem?_eq_some_iff.mp hoi).1; rw [hlenO] at this; omega
+  obtain ⟨c, cvG, hc, hG, ⟨T⟩⟩ := hallG i p.recs[i] (List.getElem?_eq_getElem hil)
+  obtain ⟨rhss, hoi', -⟩ := hallO i cvG c hG hc
+  rw [hoi] at hoi'
+  obtain rfl := Option.some.inj hoi'
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hcv⟩ := Ix.Kernel.classConstOk_inv T.hcv
+  have hn : cvG.name = p.recs[i].cvR.name := by rw [hcv]
+  show Ix.Kernel.reservedRecName cvG.name = false
+  rw [hn]
+  have := List.all_eq_true.mp hunres p.recs[i] (List.getElem_mem hil)
+  exact eq_of_beq (by simpa using this)
 
 set_option maxHeartbeats 1000000 in
 /-- **The stored family's stage**: the recursors' stage's four facts at the environment holding,
