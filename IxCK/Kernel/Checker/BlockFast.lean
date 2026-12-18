@@ -11,12 +11,13 @@ public import IxCK.Kernel.Checker.Indexed
 `checkBlockFO` is `checkBlock recs? (fastOpsSilentNat natOps fastCheckFuel false)` (the gated
 uniform installer, `IxCK/Kernel/Inductives/BlockGateLean.lean`) with `checkBlockGated`,
 `checkBlockPass` and `checkBlockTail` unfolded into one `match` chain over `SilentM md`, so that
-every stage sits at its position.  The formers, constructors and index sorts run their
-first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do the walk's context,
-the classes (`IxCK/Kernel/Checker/BlockFastClasses.lean`), positivity and the seeds
-(`IxCK/Kernel/Checker/BlockFastPos.lean`), the stored recursors, the rule cons, the tables and the installed-former check
-(`IxCK/Kernel/Checker/BlockFastTail.lean`); the remaining stages run the monadic code at
-`blockFastOps natOps`.
+every stage sits at its position.  The declaration gates (`gateDeclaredFO`, `gateRawRecFO`,
+`blockRawRecFO`) are first-order copies here; the formers, constructors and index sorts run
+their first-order copies (`IxCK/Kernel/Checker/BlockFastInds.lean`), and so do the walk's
+context, the classes (`IxCK/Kernel/Checker/BlockFastClasses.lean`), positivity and the seeds
+(`IxCK/Kernel/Checker/BlockFastPos.lean`), the stored recursors, the rule cons, the tables and
+the installed-former check (`IxCK/Kernel/Checker/BlockFastTail.lean`); the pass gate and the
+recursor check run the monadic code at `blockFastOps natOps`.
 -/
 
 namespace Ix.Kernel
@@ -42,16 +43,52 @@ def ctorNamesFO : List (MemberShape md) → List (Key md)
   | [] => []
   | ms :: rest => ctorNamesOfFO ms.ctors ++ ctorNamesFO rest
 
+/-- First-order `gateDeclared`: G2 on the declared constructor types, then the syntactic
+parameter reading on the first former's type and the constructor types. -/
+def gateDeclaredFO (p₀ : BlockParts md) : SilentM md Unit :=
+  let ctorTys := ctorTypesFO p₀.members
+  match Inductives.Gate.uniformOccs (memberNamesFO p₀.members) (blockLpsFO p₀.members).length
+      p₀.nP ctorTys with
+  | .ok =>
+    match p₀.members with
+    | [] => .error ()
+    | ms0 :: _ =>
+      match Inductives.Gate.paramsSyntactic p₀.nP ms0.cvT.type ctorTys with
+      | .ok => .ok ()
+      | _ => .error ()
+  | _ => .error ()
+
+/-- First-order `gateRawRec`: the installer's `is_rec` against Lean's. -/
+def gateRawRecFO (p₀ : BlockParts md) (isRec : Bool) : SilentM md Unit :=
+  if isRec == Inductives.Gate.rawIsRec (memberNamesFO p₀.members) (ctorTypesFO p₀.members) then
+    .ok ()
+  else .error ()
+
+/-- First-order `cs.any fun c => c.1.type.piDomsMentionAny names`. -/
+def rawRecCtorsFO (names : List (Key md)) : List (ConstantVal md × Nat) → Bool
+  | [] => false
+  | c :: rest => c.1.type.piDomsMentionAny names || rawRecCtorsFO names rest
+
+/-- First-order `ms.any fun m => m.ctors.any fun c => c.1.type.piDomsMentionAny names`. -/
+def rawRecMembersFO (names : List (Key md)) : List (MemberShape md) → Bool
+  | [] => false
+  | m :: rest => rawRecCtorsFO names m.ctors || rawRecMembersFO names rest
+
+/-- First-order `blockRawRec`. -/
+def blockRawRecFO (p : BlockParts md) : Bool :=
+  rawRecMembersFO (memberNamesFO p.members) p.members
+
 /-- First-order `checkBlockGated (leanGate recs?) (blockFastOps natOps) env block p₀`. -/
 def checkBlockFO (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env md)
     (block : List (ConstantInfo md)) (p₀ : BlockParts md) : SilentM md (Env md) :=
-  if !(keyListNodupFO (ctorNamesFO p₀.members) && keyListNodupFO p₀.memberNames) then .error ()
+  if !(keyListNodupFO (ctorNamesFO p₀.members) && keyListNodupFO (memberNamesFO p₀.members)) then
+    .error ()
   else
-  match gateDeclared (m := SilentM md) p₀ with
+  match gateDeclaredFO p₀ with
   | .error _ => .error ()
   | .ok _ =>
-  let isRec := blockRawRec p₀
-  match gateRawRec (m := SilentM md) p₀ isRec with
+  let isRec := blockRawRecFO p₀
+  match gateRawRecFO p₀ isRec with
   | .error _ => .error ()
   | .ok _ =>
   -- the pass

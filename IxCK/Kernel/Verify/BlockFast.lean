@@ -33,6 +33,46 @@ theorem ite_not_decide_and {α : Sort _} {A B : Prop} [Decidable A] [Decidable B
 theorem ctorNamesFO_allCtors (p : BlockShape md) :
     ctorNamesFO p.members = p.allCtors.map (·.1.name) := ctorNamesFO_eq _
 
+theorem gateDeclaredFO_eq (p₀ : BlockParts md) :
+    gateDeclaredFO p₀ = gateDeclared (m := SilentM md) p₀ := by
+  unfold gateDeclaredFO gateDeclared
+  rw [ctorTypesFO_eq, memberNamesFO_eq, blockLpsFO_eq]
+  dsimp only
+  cases Inductives.Gate.uniformOccs p₀.memberNames p₀.lps.length p₀.nP
+      (p₀.allCtors.map (·.1.type)) with
+  | reject _ => rfl
+  | decline _ => rfl
+  | ok =>
+    cases p₀.members with
+    | nil => rfl
+    | cons ms0 _ =>
+      dsimp only [List.head?_cons]
+      generalize Inductives.Gate.paramsSyntactic _ _ _ = v
+      cases v <;> rfl
+
+theorem gateRawRecFO_eq (p₀ : BlockParts md) (isRec : Bool) :
+    gateRawRecFO p₀ isRec = gateRawRec (m := SilentM md) p₀ isRec := by
+  unfold gateRawRecFO gateRawRec
+  rw [ctorTypesFO_eq, memberNamesFO_eq]
+  cases isRec == Inductives.Gate.rawIsRec p₀.memberNames (p₀.allCtors.map (·.1.type)) <;> rfl
+
+theorem rawRecCtorsFO_eq (names : List (Key md)) :
+    ∀ cs : List (ConstantVal md × Nat),
+      rawRecCtorsFO names cs = cs.any fun c => c.1.type.piDomsMentionAny names
+  | [] => rfl
+  | c :: rest => by rw [rawRecCtorsFO, rawRecCtorsFO_eq names rest, List.any_cons]
+
+theorem rawRecMembersFO_eq (names : List (Key md)) :
+    ∀ ms : List (MemberShape md),
+      rawRecMembersFO names ms = ms.any fun m => m.ctors.any fun c => c.1.type.piDomsMentionAny names
+  | [] => rfl
+  | m :: rest => by
+    rw [rawRecMembersFO, rawRecCtorsFO_eq, rawRecMembersFO_eq names rest, List.any_cons]
+
+theorem blockRawRecFO_eq (p : BlockParts md) : blockRawRecFO p = blockRawRec p := by
+  unfold blockRawRecFO blockRawRec
+  rw [memberNamesFO_eq, rawRecMembersFO_eq]
+
 theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env : Env md)
     (block : List (ConstantInfo md)) (p₀ : BlockParts md) :
     checkBlockFO recs? natOps env block p₀ =
@@ -60,7 +100,8 @@ theorem checkBlockFO_eq (recs? : Option (BlockRecords md)) (natOps : Bool) (env 
         checkBlockClasses (blockFastOps natOps) (mkFEnv env₁) env₁ p params ctorsAs :=
     fun env₁ p params ctorsAs => checkBlockClassesFO_eq natOps env₁ p params ctorsAs
   unfold checkBlockFO checkBlock checkBlockGated checkBlockPass checkBlockTail leanGate
-  simp only [keyListNodupFO_eq, ctorNamesFO_allCtors, ite_not_decide_and, silentM_bind_assoc,
+  simp only [keyListNodupFO_eq, ctorNamesFO_allCtors, memberNamesFO_eq, gateDeclaredFO_eq,
+    gateRawRecFO_eq, blockRawRecFO_eq, ite_not_decide_and, silentM_bind_assoc,
     silentM_pure_bind, checkBlockIndsFO_eq, hctors, hclasses, blockNestCtxFO_eq, checkBlockPositivityFO_eq,
     checkBlockIdxSortsFO_eq, hstored, hfire, hcons,
     htables]
