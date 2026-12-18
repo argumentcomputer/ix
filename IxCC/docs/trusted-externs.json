@@ -3047,7 +3047,7 @@
       "IxMP/Nat/MulFast.lean": "3a6a96019c89baf0ea2c8db297a229d9dde2b378f7872ce7d5162e0a96662bde",
       "IxMP/Nat/Mul.lean": "0ada1be1674178b15d05e13ce07dbab593b7060bca64558f0d443d65c5547bf7",
       "IxMP/Nat/Logic.lean": "c8d9e81fb78677b96d8f8ee769136a3f532b866fb023d838f4ed6c20625f78f3",
-      "IxMP/Nat/Lehmer.lean": "ad1af4d28ab35dec83b2ab7c7422ffaf239164c5f7c61258590fbd1d05a933d3",
+      "IxMP/Nat/Lehmer.lean": "3407f0c927efaddedcbc0a589783c1572c099e9bc87733beb02c784b30ffa02c",
       "IxMP/Nat/Gcd.lean": "fc26fc36e500f4ead186bcab8441380ef57e3e74c86be7fd5d02c2ff5882e969",
       "IxMP/Nat/DivSmall.lean": "6f57eefc294aa262af94893ad1be8f782216511625730ca0397e78d9348115d6",
       "IxMP/Nat/DivLimb.lean": "2c8d3655577a7fbec24dc9aa8ba397f4cf4abc500594cfe6e187b168ac567e27",
