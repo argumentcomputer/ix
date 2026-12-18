@@ -909,7 +909,7 @@ private def sealedUnattachedRec := sealConst unattachedRec
 #guard acceptsCheck (boxFrames []) emptyRoleAddr sealedBoxBlk.1
 
 -- 30c (`V1` & `V2–V4`): Property-P `fromAssumed` enforcement — an owned-class edge (`fromAssumed = false`)
--- targeting a constant outside `ownedSet ∪ adviceSet ∪ asmSet` is NEVER classified assumed!
+-- targeting a constant outside `ownedSet ∪ asmSet` is NEVER classified assumed!
 private def forgedAx0 : Ixon.Constant := ⟨.axio ⟨false, 0, .sort 0⟩, #[], #[], #[.zero], #[]⟩
 private def forgedAx1 : Ixon.Constant := ⟨.axio ⟨false, 0, .sort 1⟩, #[], #[], #[.zero, .succ .zero], #[]⟩
 private def forgedAx2 : Ixon.Constant := ⟨.axio ⟨false, 1, .sort 0⟩, #[], #[], #[.zero], #[]⟩
@@ -1855,7 +1855,8 @@ private def wFakeNatRecConst : WConstant :=
 -- 34g: channel-7 recursor heads. An owned inductive block's head is exactly 34 bytes: the address
 -- of its recursor record followed by `0x00 0x00`. That head is accepted; a head of another length,
 -- with a non-zero tail, or in the payload form (record, advice list, witnesses) is refused, and so
--- is a missing head for an owned block. The block assumed by a `CheckEnv` claim needs no head.
+-- is a missing head for an owned block. A block the claim assumes carries none: a `CheckEnv` claim
+-- assuming it is accepted without a head and refused with one.
 private def sepFalseId : Ixon.Constant :=
   ⟨.defn ⟨.defn, .safe, {}, 0, .leanAll (.ref 0 #[]) (.ref 0 #[]), .leanLam (.ref 0 #[]) (.var 0)⟩,
     #[], #[realConstAddr sepFalseProj], #[], #[]⟩
@@ -1879,7 +1880,8 @@ private def sepFalseId : Ixon.Constant :=
   checkWith good && !checkWith short && !checkWith long && !checkWith tailLo &&
   !checkWith tailHi && !checkWith payloadForm &&
   !acceptsCheck (mkStore consts) emptyRoleAddr sId.1 &&
-  acceptsCheckEnv (envFrames []) emptyRoleAddr ownedT.1 (some asmT.1)
+  acceptsCheckEnv (envFrames []) emptyRoleAddr ownedT.1 (some asmT.1) &&
+  !acceptsCheckEnv (envFrames [(sealedFalseFam.1, good)]) emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 34h (P1-1 & P1-2 / F44 Gap 4 — Negative & positive controls):
 -- 1) Forged large-eliminating recursor (`r.lvls = 1` on 0-level 2-ctor `Prop` inductive `MyOr`)

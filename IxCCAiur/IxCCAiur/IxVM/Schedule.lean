@@ -140,7 +140,6 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.prepareCheckStore
   IxCCAiur.IxVM.prepareCheckEnvStore
   IxCCAiur.IxVM.prepareEvalStore
-  IxCCAiur.IxVM.ClaimVerify.ownerInAdvice
   IxCCAiur.IxVM.ClaimVerify.mutConstRootCount
   IxCCAiur.IxVM.ClaimVerify.mutMemberRootOff
   IxCCAiur.IxVM.ClaimVerify.basisKindOfKey?

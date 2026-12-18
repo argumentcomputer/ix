@@ -1647,8 +1647,6 @@ structure LoadedEnv where
   order : List DigestWords := []
   /-- Subset of `order` marked assumed / behind-frontier (installed without re-checking when `optAsm = some _`). -/
   assumedSet : AddrNatTrie := .empty
-  /-- Channel-7 model advice records for owned modeled blocks (always treated as owned). -/
-  adviceSet : AddrNatTrie := .empty
   /-- Channel-7 modeled-inductive key overrides (`modelAddr ↦ auxKey ... .model / .iota j`). -/
   modelKeys : AddrModelTrie := .empty
   /-- Channel-7 modeled-inductive recursor-family map (`indBlockAddr ↦ recBlockAddr`). -/
@@ -6483,15 +6481,6 @@ def mkWorkItems (enforceOwned : Bool) : List DigestWords → List WorkItem
 def mkAssumedWorkItems : List DigestWords → List WorkItem
   | [] => []
   | a :: rest => .enter a false true :: mkAssumedWorkItems rest
-
-/-- True iff `info` is a projection wrapper whose owner block is in `adviceSet`
-(ensures projections of channel-7 helper blocks stay owned rather than assumed). -/
-def ownerInAdvice (adviceSet : AddrNatTrie) : WConstInfo → Bool
-  | .cPrj _ _ b => addrSetContains adviceSet b
-  | .rPrj _ b => addrSetContains adviceSet b
-  | .iPrj _ b => addrSetContains adviceSet b
-  | .dPrj _ b => addrSetContains adviceSet b
-  | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => false
 
 def addrNatTrieIsEmpty : AddrNatTrie → Bool
   | .empty => true

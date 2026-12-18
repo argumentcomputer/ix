@@ -539,53 +539,6 @@ def recMatchesBlockStore (s : Store) (consts : ConstTrie) (rc : WConstant) (r : 
         | false => none
       | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => none
 
-def checkAdviceRefListStore (s : Store) (allowedRefs refBlocks newAdvSet : AddrNatTrie)
-    (consts : ConstTrie) : List DigestWords → Option ConstTrie
-  | [] => some consts
-  | d :: rest =>
-    match addrSetContains allowedRefs d || addrSetContains newAdvSet d with
-    | true => checkAdviceRefListStore s allowedRefs refBlocks newAdvSet consts rest
-    | false =>
-      match loadConstForWitStore s consts d with
-      | none => none
-      | some pD =>
-        match ownerInAdvice newAdvSet pD.1.c.info with
-        | true => checkAdviceRefListStore s allowedRefs refBlocks newAdvSet pD.2 rest
-        | false =>
-          let inRefBlk : Bool := match pD.1.c.info with
-            | .iPrj _ pb => addrSetContains refBlocks pb
-            | .cPrj _ _ pb => addrSetContains refBlocks pb
-            | .rPrj _ _ | .dPrj _ _ | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => false
-          match inRefBlk with
-          | true => checkAdviceRefListStore s allowedRefs refBlocks newAdvSet pD.2 rest
-          | false => none
-
-def checkAdviceAddrsClosureStore (s : Store) (allowedRefs refBlocks newAdvSet : AddrNatTrie)
-    (consts : ConstTrie) : List DigestWords → Option ConstTrie
-  | [] => some consts
-  | a :: rest =>
-    match loadConstForWitStore s consts a with
-    | none => none
-    | some pA =>
-      let aLC := pA.1
-      let isAxOrQuot : Bool := match aLC.c.info with
-        | .axio _ | .quot _ => true
-        | .defn _ | .recr _ | .iPrj .. | .cPrj .. | .rPrj .. | .dPrj .. | .muts _ => false
-      match wConstIsUnsafe aLC.c || isAxOrQuot with
-      | true => none
-      | false =>
-        let refsTree := buildIdxDigestTree aLC.c.refs
-        match resolveRefAddrsTree refsTree (constUsedRefsOf aLC) with
-        | none => none
-        | some cDeps =>
-          let allDeps := match wConstOwnerBlock? aLC.c.info with
-            | some ob => ob :: cDeps
-            | none => cDeps
-          match checkAdviceRefListStore s allowedRefs refBlocks newAdvSet pA.2 allDeps with
-          | none => none
-          | some consts1 =>
-            checkAdviceAddrsClosureStore s allowedRefs refBlocks newAdvSet consts1 rest
-
 /-- Load the record at `recBlock` (reusing an already loaded one): its constant, the loaded
 environment with it recorded, and its dependencies (resolved constant references and implicit
 dependencies). `none` on a missing, unparsable or unsafe record. -/
@@ -710,7 +663,7 @@ def preloadIndRefsStore (s : Store) (rt : WRoleTable) (asmSet : AddrNatTrie) :
     List DigestWords → LoadedEnv → Option LoadedEnv
   | [], st => some st
   | a :: rest, st =>
-    match addrSetContains asmSet a && !addrSetContains st.adviceSet a with
+    match addrSetContains asmSet a with
     | false => preloadIndRefsStore s rt asmSet rest st
     | true =>
       match constTrieLookup st.consts a with
@@ -748,7 +701,6 @@ def collectOwnedSetEnvStoreFuel (s : Store) (rt : WRoleTable) (strictOwned : Boo
           nextTodo ownedSet mStep.st
     | .enter addr checkStrict =>
       let inAsm := addrSetContains asmSet addr
-      let inAdv := addrSetContains st.adviceSet addr
       let inOrigOwned := addrSetContains origOwnedSet addr
       let strictOk :=
         match checkStrict with
@@ -756,11 +708,11 @@ def collectOwnedSetEnvStoreFuel (s : Store) (rt : WRoleTable) (strictOwned : Boo
         | true =>
           match inAsm with
           | true => true
-          | false => inOrigOwned || inAdv
+          | false => inOrigOwned
       match strictOk with
       | false => none
       | true =>
-        match addrSetContains ownedSet addr || (inAsm && !inAdv) with
+        match addrSetContains ownedSet addr || inAsm with
         | true =>
           collectOwnedSetEnvStoreFuel s rt strictOwned asmSet origOwnedSet fuel todo ownedSet st
         | false =>
@@ -967,7 +919,7 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
     if (basisKindOfRoleAddr? rt addr).isSome || keyListContainsFO reservedBasisNames (keyOfAddr rt addr) then
       fail
     else
-    match addrSetContains ownedSet blockAddr || addrSetContains st.adviceSet blockAddr with
+    match addrSetContains ownedSet blockAddr with
     | true =>
       { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
         nextTodo := .enter blockAddr false true :: .exit addr true :: todo }
@@ -1165,14 +1117,13 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
     | .enter addr enforceOwned fromAssumed =>
       let inAsm := addrSetContains asmSet addr
       let inOwned := addrSetContains ownedSet addr
-      let inOwnedOrAdv := inOwned || addrSetContains st.adviceSet addr
       let ownedOk :=
         match enforceOwned with
         | false => true
         | true =>
           match inAsm with
           | true => true
-          | false => inOwnedOrAdv
+          | false => inOwned
       match ownedOk with
       | false => none
       | true =>
@@ -1184,9 +1135,12 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
             match useAssumed with
             | false => false
             | true =>
-              match inOwnedOrAdv with
+              match inOwned with
               | true => false
               | false => inAsm || fromAssumed
+          match isAssumed0 && (s.readAdvice addr).isSome with
+          | true => none
+          | false =>
           match isAssumed0 && s.absent addr with
           | true =>
             collectStoreFuel s rt useAssumed strictOwned asmSet ownedSet fuel
@@ -1212,15 +1166,8 @@ def collectStoreFuel (s : Store) (rt : WRoleTable) (useAssumed strictOwned : Boo
             match loadedOpt with
             | none => none
             | some (pc, alreadyCached) =>
-              let isAssumed :=
-                match isAssumed0 with
-                | false => false
-                | true =>
-                  match ownerInAdvice st.adviceSet pc.c.info with
-                  | true => false
-                  | false => true
               let visiting' := addrSetInsert visiting addr
-              match isAssumed with
+              match isAssumed0 with
               | true =>
                 let step := collectAssumedNodeStore s rt ownedSet addr pc alreadyCached st todo
                 match step.ok with
