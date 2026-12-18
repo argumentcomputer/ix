@@ -34,10 +34,12 @@ universe w
 def baseKeys : List KKey :=
   [natZeroName, natSuccName, falseName, eqName, boolTrueName, boolFalseName]
 
-/-- **`r` is a sub-reading of `rT`.** -/
+/-- **`r` is a sub-reading of `rT`**, comparing stored definitions modulo `ReducibilityHint`
+(`stripHint`, which `Denotes` and `Model` never inspect, so anonymous `def`/`abbrev` hint
+collisions on identical values do not break sub-reading). -/
 def SubReading (r rT : EnvReading) : Prop :=
   (r.kenv.consts.map (·.name)).Nodup ∧
-  (∀ c ∈ r.kenv.consts, rT.kenv.find? c.name = some c) ∧
+  (∀ c ∈ r.kenv.consts, (rT.kenv.find? c.name).map stripHint = some (stripHint c)) ∧
   (∀ c ∈ r.kenv.consts,
     rT.kenv.find? (projTableName c.name) = r.kenv.find? (projTableName c.name)) ∧
   Resolves r.kenv ∧
@@ -46,7 +48,7 @@ def SubReading (r rT : EnvReading) : Prop :=
 /-- **`SubReading`, decided.** -/
 def subReadingB (r rT : EnvReading) : Bool :=
   decide ((r.kenv.consts.map (·.name)).Nodup) &&
-  r.kenv.consts.all (fun c => rT.kenv.find? c.name == some c) &&
+  r.kenv.consts.all (fun c => (rT.kenv.find? c.name).map stripHint == some (stripHint c)) &&
   r.kenv.consts.all (fun c =>
     rT.kenv.find? (projTableName c.name) == r.kenv.find? (projTableName c.name)) &&
   r.kenv.consts.all (Closure.constResolvesB r.kenv) &&
@@ -70,12 +72,14 @@ theorem find?_self_of_nodup :
     · have hne : d.name ≠ c.name := fun h => hnd.1 (h ▸ List.mem_map_of_mem hc')
       simp [hne, find?_self_of_nodup hnd.2 hc']
 
-/-- **The two readings agree on `r`'s keys.** -/
+/-- **The two readings agree on `r`'s keys** (modulo `ReducibilityHint`). -/
 theorem find?_agree {r rT : EnvReading} (h : SubReading r rT) {n : KKey}
-    (hn : HeldIn r.kenv n) : r.kenv.find? n = rT.kenv.find? n := by
+    (hn : HeldIn r.kenv n) :
+    (r.kenv.find? n).map stripHint = (rT.kenv.find? n).map stripHint := by
   obtain ⟨c, hc, rfl⟩ := hn
   rw [h.2.1 c hc]
-  exact find?_self_of_nodup h.1 hc
+  unfold Env.find?
+  rw [find?_self_of_nodup h.1 hc, Option.map_some]
 
 /-- **… and on the projection tables of `r`'s structures.** -/
 theorem findProj?_agree {r rT : EnvReading} (h : SubReading r rT) {T : KKey}
@@ -100,15 +104,22 @@ theorem transfers_of_subReading {r rT : EnvReading} (h : SubReading r rT)
       ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (e : KExpr) (X : V),
         RefsInL (HeldIn r.kenv) e → Denotes M.cval r.kenv φ ρ e X →
           Denotes N.cval rT.kenv φ ρ e X := by
-  have hfind : ∀ n, HeldIn r.kenv n → r.kenv.find? n = rT.kenv.find? n :=
+  have hfind : ∀ n, HeldIn r.kenv n →
+      (r.kenv.find? n).map stripHint = (rT.kenv.find? n).map stripHint :=
     fun _ hn => find?_agree h hn
   have hproj : ∀ T i, HeldIn r.kenv T → r.kenv.findProj? T i = rT.kenv.findProj? T i :=
     fun _ i hT => findProj?_agree h hT i
   have hnat := natKeys_of_subReading h
   have hheld : ∀ n ∈ baseKeys, HeldIn r.kenv n := fun n hn => Closure.heldIn_of_find (h.2.2.2.2 n hn)
   obtain ⟨htype, hvalue, hrhs, hctor, hbody⟩ := Closure.closedTerms_of_resolves h.2.2.2.1
-  have hsub : ∀ c ∈ r.kenv.consts, c ∈ rT.kenv.consts :=
-    fun c hc => List.mem_of_find?_eq_some (h.2.1 c hc)
+  have hsub : ∀ c ∈ r.kenv.consts, ∃ c' ∈ rT.kenv.consts, stripHint c' = stripHint c := by
+    intro c hc
+    have hf := h.2.1 c hc
+    cases h' : rT.kenv.find? c.name with
+    | none => simp [h'] at hf
+    | some c' =>
+      rw [h', Option.map_some] at hf
+      exact ⟨c', List.mem_of_find?_eq_some h', Option.some.inj hf⟩
   refine ⟨restrictLit N hfind hproj hnat hsub (fun c hc => ⟨c, hc, rfl⟩) htype hvalue hrhs
     (hheld _ (by simp [baseKeys])) (hheld _ (by simp [baseKeys]))
     ⟨hheld _ (by simp [baseKeys]), hheld _ (by simp [baseKeys])⟩ hctor hbody, rfl, ?_⟩

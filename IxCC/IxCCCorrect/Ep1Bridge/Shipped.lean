@@ -92,7 +92,7 @@ def indexedSubReadingB (r t : EnvReading) : Bool :=
   let small := mkFEnv r.kenv
   let big := mkFEnv t.kenv
   decide ((r.kenv.consts.map (·.name)).Nodup) &&
-    r.kenv.consts.all (fun c => big.find? c.name == some c) &&
+    r.kenv.consts.all (fun c => (big.find? c.name).map stripHint == some (stripHint c)) &&
     r.kenv.consts.all (fun c =>
       big.find? (projTableName c.name) == small.find? (projTableName c.name)) &&
     r.kenv.consts.all (resolves small) &&
