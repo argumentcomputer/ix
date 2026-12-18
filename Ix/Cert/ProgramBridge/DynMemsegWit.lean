@@ -70,6 +70,30 @@ theorem nodesSparseOk_node {nw : Radix16 AdmissionSpec.NodeView} {base : Nat}
   simp only [NodesSparseOk, checkNodesSparseTree, Bool.and_eq_true]
   exact ⟨hl, hr⟩
 
+/-- `O(1)` length composition without elaborator reduction on `l`/`r`. -/
+theorem seg_len_node_eq {α : Type} {l r : SegTree α} {a b c : Nat}
+    (hl : l.length = a) (hr : r.length = b) (hc : a + b = c) :
+    (SegTree.node l r).length = c := by
+  simp [SegTree.length, hl, hr, hc]
+
+/-- `O(1)` base-offset rewrite for `SegTree` child composition. -/
+theorem seg_add_eq {α : Type} {l : SegTree α} {base len sum : Nat}
+    (hl : l.length = len) (hs : base + len = sum) : base + l.length = sum := by
+  rw [hl, hs]
+
+/-- `AffWitOk` node composition with explicit right-child base equality. -/
+theorem affWitOk_node_eq {aw : Radix16 (Option AdmissionSpec.Affine)} {base base' : Nat}
+    {l r : SegTree (Node Goldilocks)} (h : base + l.length = base')
+    (hl : AffWitOk aw base l) (hr : AffWitOk aw base' r) : AffWitOk aw base (.node l r) :=
+  affWitOk_node hl (h ▸ hr)
+
+/-- `NodesSparseOk` node composition with explicit right-child base equality. -/
+theorem nodesSparseOk_node_eq {nw : Radix16 AdmissionSpec.NodeView} {base base' : Nat}
+    {l r : SegTree (Node Goldilocks)} (h : base + l.length = base')
+    (hl : NodesSparseOk nw base l) (hr : NodesSparseOk nw base' r) :
+    NodesSparseOk nw base (.node l r) :=
+  nodesSparseOk_node hl (h ▸ hr)
+
 private theorem checkNodesSparseList_append (nw : Radix16 AdmissionSpec.NodeView) :
     ∀ (xs ys : List (Node Goldilocks)) (i : Nat),
       checkNodesSparseList nw i (xs ++ ys) =
