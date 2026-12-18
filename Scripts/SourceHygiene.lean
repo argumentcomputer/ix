@@ -1,7 +1,8 @@
 import Lean
 
-/-! Check current compiler terminology without a grandfather baseline.
-The rules cover retired compiler names and private planning references;
+/-! Check current compiler terminology and local-path hygiene without a grandfather
+baseline. The rules cover retired compiler names, private planning references, and
+machine-local home directory paths (`/home/<user>/`, `/Users/<user>/`, `<drive>:\Users\<user>\`);
 they deliberately leave mathematical names, dependency pins and dates alone.
 -/
 
@@ -51,9 +52,73 @@ def hasRetiredOpen (text : String) : Bool :=
       let opened := ((word.dropPrefix? "_root_.").map (·.toString)).getD word
       opened == "Ix.Tc" || opened.startsWith "Ix.Tc."
 
+def isLocalUserStart (c : Char) : Bool :=
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+
+def isLocalUserChar (c : Char) : Bool :=
+  isLocalUserStart c || c == '.' || c == '-'
+
+def isPathTokenEnd (sep : Char) (c : Char) : Bool :=
+  c == sep || c == '"' || c == '\'' || c == '`' || c == ')' || c == ']' || c == '}' ||
+    c == ',' || c == ';' || c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
+def isLocalPathBoundary (prev? : Option Char) : Bool :=
+  match prev? with
+  | none => true
+  | some c => !(c.isAlphanum || c == '_' || c == '-' || c == '.')
+
+def hasUserSegmentPrefix (after : String) (sep : Char) : Bool := Id.run do
+  let cs := (after.take 128).toString.toList.toArray
+  if cs.isEmpty || !isLocalUserStart cs[0]! then return false
+  let mut j := 1
+  while j < cs.size do
+    let c := cs[j]!
+    if isLocalUserChar c then
+      j := j + 1
+    else
+      return isPathTokenEnd sep c
+  return true
+
+def lastTwoChars (s : String) : Option Char × Option Char :=
+  let tail := (s.drop (s.length - 2)).toString.toList
+  match tail with
+  | [] => (none, none)
+  | [a] => (none, some a)
+  | [a, b] => (some a, some b)
+  | _ => (none, none)
+
+def checkLocalPathPrefix (text pfx : String) (sep : Char) (requireDrive : Bool) : Bool :=
+  match text.splitOn pfx with
+  | [] | [_] => false
+  | first :: rest => Id.run do
+    let mut prev := first
+    for after in rest do
+      let boundaryOk :=
+        if requireDrive then
+          let (p2?, p1?) := lastTwoChars prev
+          match p1? with
+          | some drv =>
+            ((drv >= 'A' && drv <= 'Z') || (drv >= 'a' && drv <= 'z')) &&
+              isLocalPathBoundary p2?
+          | none => false
+        else
+          let (_, p1?) := lastTwoChars prev
+          isLocalPathBoundary p1?
+      if boundaryOk && hasUserSegmentPrefix after sep then
+        return true
+      prev := after
+    return false
+
+def hasLocalUserPath (text : String) : Bool :=
+  checkLocalPathPrefix text "/home/" '/' false ||
+  checkLocalPathPrefix text "/Users/" '/' false ||
+  checkLocalPathPrefix text ":\\Users\\" '\\' true ||
+  checkLocalPathPrefix text ":/Users/" '/' true
+
 def violationsWith (retired : Bool) (text : String) : List String :=
   (if hasQueueLabel text then ["numbered private work queue"] else []) ++
     (if hasRetiredOpen text then ["open of retired typechecker namespace"] else []) ++
+    (if hasLocalUserPath text then ["machine-local home directory path"] else []) ++
     (privatePlans ++ bannedSubstrings ++ (if retired then retiredNames else [])).filter (has text)
 
 def violations (text : String) : List String := violationsWith true text
@@ -80,7 +145,10 @@ def selfCheck : IO Unit := do
       "LoadedL1", "WalkedL6", "consistent_of_decls_l7", "Core.S0.addr", "Core.S₀",
       "IxVM.Consistency.L5", "c08a-dead-let", "g08-imax-distL",
       "task #175 S1", "Task #217", "audit follow-up #206-S1",
-      "the divergence audit's S2", "the audit's S1", "Stage 5: cache", "W4c", "Wave B"] do
+      "the divergence audit's S2", "the audit's S1", "Stage 5: cache", "W4c", "Wave B",
+      "/home/alice/projects/ix", "file:///home/bob/work/foo.lean",
+      "let dir := \"/home/devuser\"", "/Users/alice/src/repo",
+      "C:\\Users\\alice\\work", "D:/Users/bob/proj"] do
     if (violations bad).isEmpty then throw <| IO.userError s!"scanner missed control: {bad}"
   for good in ["S3 object storage", "R1 and R2 are relations", "2026-10-28", "CQRS architecture",
       "sourceMembers members", "compileMutConstMembers sources", "fae62ca5", "#guard !allowedData `Ix.Tc",
@@ -90,11 +158,14 @@ def selfCheck : IO Unit := do
       "import Ix.IxVM_A.Consistency.CircuitToSource", "import IxVM_A_Refinement.Ingress.Records",
       "IxVM_A_Refinement.Assembly.LayerSeams", "IxVM_A_Refinement.Assembly.ClaimedModelAssembly",
       "IxVM_A_Refinement.Claim.ClaimSeam", "Core.BaseSeams.addr", "Core.baseSeams",
-      "Stage1", "Stage2", "Stage3"] do
+      "Stage1", "Stage2", "Stage3",
+      "/home/<user>/", "/Users/<user>/", "/home/", "$HOME/.local/bin",
+      "https://example.com/home/docs", "crates/ix/src/home/mod.rs",
+      "_tmp/con-leche/test.ndjson"] do
     unless (violations good).isEmpty do throw <| IO.userError s!"scanner rejected ordinary text: {good}"
 
 def sourceFile (path : System.FilePath) : Bool :=
-  ["lean", "rs", "md"].contains (path.extension.getD "")
+  ["lean", "rs", "md", "sh"].contains (path.extension.getD "")
 
 def files : IO (Array System.FilePath) := do
   let mut result : Array System.FilePath :=
