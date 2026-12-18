@@ -182,6 +182,8 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.loadOneEvConstStore
   IxCCAiur.IxVM.loadEvProofsStore
   IxCCAiur.IxVM.loadModelAdviceStore
+  IxCCAiur.IxVM.loadRecBlockStore
+  IxCCAiur.IxVM.recBlockEliminatesStore
   IxCCAiur.IxVM.preloadIndRefsStore
   IxCCAiur.IxVM.loadBlockCachedStore
   IxCCAiur.IxVM.finishAssumedRefsStore
@@ -383,6 +385,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOk
   IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKind
   IxCCAiur.IxVM.ClaimVerify.natOpAssumedRoles
+  IxCCAiur.IxVM.ClaimVerify.dropRecInfos
   IxCCAiur.IxVM.ClaimVerify.isCanonicalBasisMutsBlock
   IxCCAiur.IxVM.ClaimVerify.verifyBasisRecPin
   IxCCAiur.IxVM.ClaimVerify.verifyBasisStandaloneRecPin
@@ -404,6 +407,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.lookupAssumedCtorsA
   IxCCAiur.IxVM.ClaimVerify.buildNativeRecRhss
   IxCCAiur.IxVM.ClaimVerify.buildAssumedNativeRecCi
+  IxCCAiur.IxVM.ClaimVerify.convertMutsIndMembers
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlock
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlock
   IxCCAiur.IxVM.ClaimVerify.convertWRec
@@ -491,9 +495,6 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedOneMutsDefnCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsDefnCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCis
-  IxCCAiur.IxVM.ClaimVerify.anyRecNotAssumed
-  IxCCAiur.IxVM.ClaimVerify.hasOwnedStandaloneRec
-  IxCCAiur.IxVM.ClaimVerify.blockPromotedToOwned
   IxCCAiur.IxVM.ClaimVerify.roleIdxIsNeverInstalled
   IxCCAiur.IxVM.ClaimVerify.isModelBasisRoleIdx
   IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
@@ -1215,12 +1216,14 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOkAux
   IxCCAiur.IxVM.ClaimVerify.allMutsRecsMajorOk
   IxCCAiur.IxVM.ClaimVerify.natOpAssumedRoles
+  IxCCAiur.IxVM.ClaimVerify.dropRecInfos
   IxCCAiur.IxVM.ClaimVerify.isCanonicalBasisMutsBlock
   IxCCAiur.IxVM.ClaimVerify.verifyBasisRecPin
   IxCCAiur.IxVM.ClaimVerify.verifyBasisStandaloneRecPin
   IxCCAiur.IxVM.ClaimVerify.verifyAssumedQuotPin
   IxCCAiur.IxVM.ClaimVerify.verifyAssumedQuotSoundPin
   IxCCAiur.IxVM.ClaimVerify.basisBlockMatchesKind
+  IxCCAiur.IxVM.ClaimVerify.convertMutsIndMembers
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlock
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlock
   IxCCAiur.IxVM.ClaimVerify.listAppendConstInfo
@@ -1291,6 +1294,8 @@ attribute [circuit_group "ixvm_hot_conv_root"]
 
 attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.loadModelAdviceStore
+  IxCCAiur.IxVM.loadRecBlockStore
+  IxCCAiur.IxVM.recBlockEliminatesStore
   IxCCAiur.IxVM.noRoleBoundInModelKeys
   IxCCAiur.IxVM.ClaimVerify.blockIsModeled
   IxCCAiur.IxVM.ClaimVerify.parseModelPayloadHead
@@ -1390,9 +1395,6 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedOneMutsDefnCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsDefnCis
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCis
-  IxCCAiur.IxVM.ClaimVerify.anyRecNotAssumed
-  IxCCAiur.IxVM.ClaimVerify.hasOwnedStandaloneRec
-  IxCCAiur.IxVM.ClaimVerify.blockPromotedToOwned
   IxCCAiur.IxVM.ClaimVerify.roleIdxIsNeverInstalled
   IxCCAiur.IxVM.ClaimVerify.isModelBasisRoleIdx
   IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole

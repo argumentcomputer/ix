@@ -148,7 +148,7 @@ def run (leanEnv : Lean.Environment) : IO Unit := do
   say "| --- | --- | --- | --- |"
   for (label, thm, lv) in rows do
     let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon thm
-    match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) with
+    match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly) with
     | .error e => say s!"| {label} | {lv} | producer error: {e} | |"
     | .ok w =>
       let (p, d) := paramsOfWitness w
@@ -192,7 +192,7 @@ def runLoose (leanEnv : Lean.Environment) : IO Unit := do
         | _ => none
       | none => none
     say s!"loose-nested T, modeled payload for its block: {blk.map ixon.models.contains}"
-    match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) with
+    match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly) with
     | .error e => say s!"loose-nested T, witness: producer error {e}"
     | .ok w =>
       let (p, d) := paramsOfWitness w

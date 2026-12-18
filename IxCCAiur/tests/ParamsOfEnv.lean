@@ -365,7 +365,7 @@ def diagInterleaved (env : Ixon.Env) (allowNativePrims : Bool) (rt : WRoleTable)
 /-- Build, run and report one claim. -/
 def runClaim (label : String) (env : Ixon.Env) (claim : Ix.Claim)
     (trees : Std.HashMap Address Ix.AssumptionTree := {}) : IO (String × Nat × Nat) := do
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees)
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly))
   let (p, d) := paramsOfWitness w
   let digestOk := (blake3PureWords p.claim) == ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,
       d.getD 4 0, d.getD 5 0, d.getD 6 0, d.getD 7 0⟩
@@ -468,7 +468,7 @@ def envDiff (a b : Ix.Kernel.Env .anon) : String :=
     only mutated {onlyB.length} {shw onlyB}, differ {differ.length} {shw differ}"
 
 def honestEnvOf (env : Ixon.Env) (claim : Ix.Claim) : Option (Ix.Kernel.Env .anon) :=
-  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim {} with
+  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim {} (form := .headsOnly) with
   | .error _ => none
   | .ok w => let (p, d) := paramsOfWitness w; finalEnvOf p d
 
@@ -479,7 +479,7 @@ def verdictOf (env : Ixon.Env) (claim : Ix.Claim)
     (trees : Std.HashMap Address Ix.AssumptionTree := {})
     (edit : VerifyParams → VerifyParams := id)
     (honest : Option (Ix.Kernel.Env .anon) := none) : IO String := do
-  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees with
+  match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly) with
   | .error e => return s!"producer error: {e}"
   | .ok w =>
     let (p, d) := paramsOfWitness w
@@ -588,7 +588,7 @@ def runMutations (env0 : Ixon.Env) (assumed : Bool) : IO Unit := do
   match _root_.IxVM.ClaimHarness.shardCheckEnvClaimTrees env owned assumed with
   | .error e => say s!"shard: producer error {e}"
   | .ok (claim, trees) =>
-    let hShard := match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees with
+    let hShard := match _root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly) with
       | .ok w => let (p, d) := paramsOfWitness w; finalEnvOf p d
       | .error _ => none
     say s!"| shard | CheckEnv | honest | {← verdictOf env claim trees (honest := hShard)} |"
@@ -596,7 +596,7 @@ def runMutations (env0 : Ixon.Env) (assumed : Bool) : IO Unit := do
       | .checkEnv _ _ (some r) => (trees[r]?.map (·.leaves)).getD #[]
       | _ => #[]
     say s!"    assumption leaves: {asmLeaves.size}"
-    let witness? := (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees).toOption
+    let witness? := (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly)).toOption
     let order : List DigestWords := match witness? with
       | some w =>
         let (p, d) := paramsOfWitness w
@@ -694,7 +694,7 @@ def runBinders (env : Ixon.Env) : IO Unit := do
   let trees := match Ix.ClaimContext.userAxiomTree env with
     | some t => trees.insert t.root t
     | none => trees
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env (.checkEnv ctx ownedTree.root none) trees)
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env (.checkEnv ctx ownedTree.root none) trees (form := .headsOnly))
   let (p, d) := paramsOfWitness w
   let s := p.index
   let some cb := s.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,
@@ -726,7 +726,7 @@ def timingSubjects : Array String := #["strLit", "intLit", "bvLit"]
 def runTiming (env : Ixon.Env) : IO Unit := do
   let owned ← (timingSubjects.map subjectName).mapM (_root_.IxVM.ClaimHarness.lookupAddr env)
   let (claim, trees) ← IO.ofExcept (_root_.IxVM.ClaimHarness.shardCheckEnvClaimTrees env owned true)
-  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees)
+  let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly))
   let (p, d) := paramsOfWitness w
   let s := p.index
   let some claimBytes := s.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,
@@ -806,7 +806,7 @@ def run (leanEnv : Lean.Environment) : IO Unit := do
       | .ok (claim, trees) =>
         let (_, v, _) ← runClaim label env claim trees
         if v != 1 then
-          let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees)
+          let w ← IO.ofExcept (_root_.IxVM.ClaimHarness.buildClaimWitness env claim trees (form := .headsOnly))
           let (p, d) := paramsOfWitness w
           let s := p.index
           let some claimBytes := s.readClaim ⟨d.getD 0 0, d.getD 1 0, d.getD 2 0, d.getD 3 0,

@@ -2471,9 +2471,12 @@ def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : HostOptions
       let result ← one p ixvm options mode claim (fun _ => shardRequest formalEnv blocks claim)
         s!"shard {k} ({blocks.size} blocks)" (skipProvenOverride? := skipProvenOverride?)
       let canSplit := (result.plan.map (·.canSplit)).getD true
-      if result.code == 75 && canSplit && blocks.size > 1 && !p.hasFlag "trace-shards" then
-        let parts := (result.plan.map (·.suggestedParts)).getD 2
-        let cut := Ix.Shard.Check.cutBlocks blocks parts
+      let cut :=
+        if result.code == 75 && canSplit && blocks.size > 1 && !p.hasFlag "trace-shards" then
+          Ix.Shard.Check.cutBlocks blocks ((result.plan.map (·.suggestedParts)).getD 2)
+            (Ix.Shard.Check.recursorLeaders env)
+        else #[]
+      if cut.size > 1 then
         IO.println s!"[aiur] shard {k}: splitting into {cut.size} parts after resource planning"
         pending := pending ++ (cut.zip (Ix.Shard.partitionOwned env owned cut)).reverse
       else

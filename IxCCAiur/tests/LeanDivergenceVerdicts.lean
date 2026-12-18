@@ -92,7 +92,7 @@ def referenceFold (p : VerifyParams) (d : List Nat) : String := Id.run do
   | none => return "prepare: none"
   | some (.compositional ..) => return "compositional"
   | some (.selfContained _ _ _ ds ev _) =>
-    match Ix.Kernel.Cached.checkDecls .verified ev ds.toArray with
+    match Ix.Kernel.Cached.checkDecls .verified ev (ds.map (·.1)).toArray with
     | .ok _ => return "fold ok"
     | .error (e, i) => return s!"fold rejects decl {i}/{ds.length}: {oneLine (toString e) 160}"
 
@@ -165,7 +165,7 @@ def hostVerdict (ixon : Ixon.Env) (id : String) : IO String := do
 def vmVerdict (ixon : Ixon.Env) (n : Lean.Name) : IO String := do
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv ixon false)
   let a ← _root_.IxVM.ClaimHarness.lookupAddr ixon n
-  match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) with
+  match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly) with
   | .error e => return s!"no witness: {oneLine e}"
   | .ok w =>
     let (p, d) := paramsOfWitness w

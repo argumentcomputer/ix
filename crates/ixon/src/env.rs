@@ -490,6 +490,10 @@ pub struct Env {
   /// IxVM model advice ([`ModelAdvice`]): prover-side witness, never
   /// serialized and never part of a claim or of the claimed environment.
   pub models: Arc<ModelAdvice>,
+  /// The recursor index of `consts`, built on first use
+  /// ([`crate::shard::RecursorIndex::of`]). Never serialized.
+  #[cfg(not(target_arch = "riscv64"))]
+  pub recursors: crate::shard::RecursorCache,
 }
 
 impl Env {
@@ -506,6 +510,8 @@ impl Env {
       role_binding: None,
       circuit_meta: None,
       models: Arc::default(),
+      #[cfg(not(target_arch = "riscv64"))]
+      recursors: Default::default(),
     }
   }
 

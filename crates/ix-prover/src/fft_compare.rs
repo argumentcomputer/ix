@@ -36,9 +36,9 @@ use ixon::{
   shard::ShardManifest,
   shard_claim::{outside_logic_at, shard_check_env_claim},
   witness::{
-    AdviceStream, CLAIM_CHANNEL, ClaimWitness, Payload, ROLE_CHANNEL,
-    StreamKey, WitnessError, claim_context, model_streams, scope_streams,
-    tree_stream, witness_scope,
+    AdviceStream, CLAIM_CHANNEL, ClaimWitness, ModelForm, Payload,
+    ROLE_CHANNEL, StreamKey, WitnessError, claim_context, model_streams,
+    scope_streams, tree_stream, witness_scope,
   },
 };
 use ixvm::fft::{
@@ -1095,6 +1095,7 @@ fn build_shard_witness(
   env: &ixon::Env,
   inert: &FxHashSet<Address>,
   owned: &[Address],
+  form: ModelForm,
 ) -> Result<ClaimWitness, WitnessError> {
   let ctx = &pre.ctx;
   let (binding_addr, binding_bytes) =
@@ -1140,14 +1141,15 @@ fn build_shard_witness(
     }
     roots.extend(pre.user_axioms.iter().cloned());
   }
-  let scope = witness_scope(env, &roots);
+  let assumed: FxHashSet<Address> = frontier.iter().cloned().collect();
+  let scope = witness_scope(env, &roots, &assumed, form);
   streams.extend(scope_streams(env, &scope));
   streams.push(AdviceStream {
     channel: ROLE_CHANNEL,
     key: StreamKey::Address(binding_addr.clone()),
     payload: Payload::Bytes(BytesSource::Heap(Arc::clone(binding_bytes))),
   });
-  streams.extend(model_streams(&env.models, &scope));
+  streams.extend(model_streams(env, &scope));
   Ok(ClaimWitness { claim, claim_bytes, digest, streams })
 }
 
@@ -1580,8 +1582,9 @@ fn execute_shard(
   if owned.is_empty() {
     return Ok(ShardExecStatus::SkippedEmpty);
   }
+  let hand_form = crate::request::model_form(hand_prog);
   let claim_witness =
-    match build_shard_witness(pre, env.env(), env.inert(), &owned) {
+    match build_shard_witness(pre, env.env(), env.inert(), &owned, hand_form) {
       Ok(w) => w,
       Err(WitnessError::EmptyOwned) => {
         return Ok(ShardExecStatus::SkippedEmpty);
@@ -1639,6 +1642,17 @@ fn execute_shard(
     ));
   }
 
+  let compiled_witness = build_shard_witness(
+    pre,
+    env.env(),
+    env.inert(),
+    &owned,
+    crate::request::model_form(compiled_prog),
+  )
+  .map_err(|e| format!("shard {}: witness error: {e}", task.shard_id))?;
+  let compiled_witness_advice = witness_advice(field, &compiled_witness)
+    .map_err(|e| format!("shard {}: advice error: {e}", task.shard_id))?;
+  drop(compiled_witness);
   let comp_ctx = CompiledCtx {
     shard_id: task.shard_id,
     program: compiled_prog,
@@ -1648,7 +1662,7 @@ fn execute_shard(
     fast_demand,
     verify_fast_demand,
     budget_bytes: None,
-    advice: &advice,
+    advice: &compiled_witness_advice,
     args: &args,
   };
   let (comp_run, lazy_assumed_addrs) = run_compiled_shard(
@@ -1741,8 +1755,9 @@ fn execute_drill_block(
   if owned.is_empty() {
     return Ok(DrillBlockStatus::SkippedEmpty);
   }
+  let hand_form = crate::request::model_form(hand_prog);
   let claim_witness =
-    match build_shard_witness(pre, env.env(), env.inert(), &owned) {
+    match build_shard_witness(pre, env.env(), env.inert(), &owned, hand_form) {
       Ok(w) => w,
       Err(WitnessError::EmptyOwned) => {
         return Ok(DrillBlockStatus::SkippedEmpty);
@@ -1758,8 +1773,12 @@ fn execute_drill_block(
   let block_hex = block.hex();
   let kind = describe_const_kind(env.env(), &raw);
   let label = names.label(&raw).unwrap_or_else(|| short_addr_hex(&raw));
-  let is_modeled =
-    env.env().models.payloads.get(block).is_some_and(|v| !v.is_empty());
+  let is_modeled = env
+    .env()
+    .models
+    .payloads
+    .get(block)
+    .is_some_and(|v| ixon::model_advice::carries_model(v));
   eprintln!(
     "[fft-compare] [drill s{shard_id}] START {label} ({}, {kind}, modeled={is_modeled}, owned={})",
     short_hex(&block_hex),
@@ -1807,6 +1826,18 @@ fn execute_drill_block(
     if hand_ok.is_ok() { "ok" } else { "err" }
   );
 
+  let compiled_witness = build_shard_witness(
+    pre,
+    env.env(),
+    env.inert(),
+    &owned,
+    crate::request::model_form(compiled_prog),
+  )
+  .map_err(|e| {
+    format!("drill shard {shard_id} block {}: witness error: {e}", block.hex())
+  })?;
+  let compiled_witness_advice = witness_advice(field, &compiled_witness)?;
+  drop(compiled_witness);
   let comp_ctx = CompiledCtx {
     shard_id,
     program: compiled_prog,
@@ -1816,7 +1847,7 @@ fn execute_drill_block(
     fast_demand,
     verify_fast_demand,
     budget_bytes: drill_block_budget_bytes,
-    advice: &advice,
+    advice: &compiled_witness_advice,
     args: &args,
   };
   let (comp_run, _) = run_compiled_shard(
@@ -4149,10 +4180,16 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       let (task_idx, row) = &executed_rows[pos];
       let task = &tasks[*task_idx];
       let owned = owned_for_task(&env, task)?;
-      let claim_witness =
-        build_shard_witness(&pre, env.env(), env.inert(), &owned).map_err(
-          |e| format!("shard {}: sample witness failed: {e}", row.shard_id),
-        )?;
+      let claim_witness = build_shard_witness(
+        &pre,
+        env.env(),
+        env.inert(),
+        &owned,
+        crate::request::model_form(&compiled.program),
+      )
+      .map_err(|e| {
+        format!("shard {}: sample witness failed: {e}", row.shard_id)
+      })?;
       let field = compiled.program.field();
       let advice = witness_advice(field, &claim_witness)?;
       let raw_args = claim_witness.digest_words();
@@ -4852,23 +4889,27 @@ mod tests {
     let owned = vec![iprj_addr.clone()];
     let pre_full = PrecomputedEnv::build(&env, true).unwrap();
     let inert = ixon::shard_claim::inert_users(&env);
-    let fast_w = build_shard_witness(&pre_full, &env, &inert, &owned).unwrap();
-    let ref_w = ixon::witness::witness(
-      &env,
-      ixon::witness::WitnessRequest::ShardCheckEnv {
-        owned: &owned,
-        inert: &inert,
-        assume_binding: true,
-      },
-    )
-    .unwrap();
-    assert_eq!(fast_w.digest, ref_w.digest);
-    assert_eq!(fast_w.claim_bytes, ref_w.claim_bytes);
-    assert_eq!(fast_w.streams.len(), ref_w.streams.len());
-    for (a, b) in fast_w.streams.iter().zip(ref_w.streams.iter()) {
-      assert_eq!(a.channel, b.channel);
-      assert_eq!(a.key, b.key);
-      assert_eq!(a.payload.values(), b.payload.values());
+    for form in [ModelForm::Payloads, ModelForm::HeadsOnly] {
+      let fast_w =
+        build_shard_witness(&pre_full, &env, &inert, &owned, form).unwrap();
+      let ref_w = ixon::witness::witness(
+        &env,
+        ixon::witness::WitnessRequest::ShardCheckEnv {
+          owned: &owned,
+          inert: &inert,
+          assume_binding: true,
+        },
+        form,
+      )
+      .unwrap();
+      assert_eq!(fast_w.digest, ref_w.digest);
+      assert_eq!(fast_w.claim_bytes, ref_w.claim_bytes);
+      assert_eq!(fast_w.streams.len(), ref_w.streams.len());
+      for (a, b) in fast_w.streams.iter().zip(ref_w.streams.iter()) {
+        assert_eq!(a.channel, b.channel);
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.payload.values(), b.payload.values());
+      }
     }
 
     env.register_name(

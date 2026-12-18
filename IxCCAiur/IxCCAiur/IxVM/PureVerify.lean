@@ -828,6 +828,88 @@ def checkAdviceAddrsClosureStore (s : Store) (allowedRefs refBlocks newAdvSet : 
           | some consts1 =>
             checkAdviceAddrsClosureStore s allowedRefs refBlocks newAdvSet consts1 rest
 
+/-- Load the record at `recBlock` (reusing an already loaded one): its constant, the loaded
+environment with it recorded, and its dependencies (resolved constant references and implicit
+dependencies). `none` on a missing, unparsable or unsafe record. -/
+def loadRecBlockStore (s : Store) (rt : WRoleTable) (recBlock : DigestWords) (st : LoadedEnv) :
+    Option (WConstant × LoadedEnv × List DigestWords) :=
+  match constTrieLookup st.consts recBlock with
+  | some existing =>
+    let rRefInfo := match existing.refsExact with
+      | true => existing.usedRefs
+      | false => usedRefIdxsOfWConst existing.c
+    let rRefsTree := buildIdxDigestTree existing.c.refs
+    match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+    | none => none
+    | some rcDeps =>
+      let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+      some (existing.c, st, listAppendDigestWords rcDeps rImpl)
+  | none =>
+    match s.readConst recBlock with
+    | none => none
+    | some recBytes =>
+      match parseWConstantWithRefs recBytes with
+      | none => none
+      | some recPC =>
+        let recC := recPC.c
+        match wConstIsUnsafe recC with
+        | true => none
+        | false =>
+          let rRefInfo := recPC.usedRefs
+          let rRefsTree := buildIdxDigestTree recC.refs
+          match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+          | none => none
+          | some rcDeps =>
+            match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
+            | none => none
+            | some rbDeps =>
+              match loadBlobsStore s rbDeps st.blobs with
+              | none => none
+              | some blobs' =>
+                let recLC : LoadedConst :=
+                  { addr := recBlock, c := recC, hintTag := 0,
+                    usedRefs := rRefInfo, refsExact := true }
+                let st1 := recordLoadedConst recLC { st with blobs := blobs' }
+                let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                some (recC, st1, listAppendDigestWords rcDeps rImpl)
+
+/-- The record address of a recursor head: exactly 32 address bytes followed by `0x00 0x00`
+(no advice addresses, no witnesses, nothing after); `none` for any other payload. -/
+def recursorHeadAddr? (bytes : ByteList) : Option DigestWords :=
+  let pA := parseAddrWords bytes
+  match pA.ok with
+  | false => none
+  | true =>
+    match pA.rest with
+    | .cons 0 (.cons 0 .nil) => some pA.addr
+    | _ => none
+
+/-- The record named by a head eliminates exactly the block at `blockAddr`: a standalone
+recursor, or a recursor block whose every member is a recursor, each of whose first motives
+(else major premises) ranges over a former of that block. -/
+def recBlockEliminatesStore (s : Store) (consts : ConstTrie) (recC : WConstant)
+    (blockAddr : DigestWords) : Option ConstTrie :=
+  match recC.info with
+  | .recr r => recMatchesBlockStore s consts recC r blockAddr
+  | .muts rms =>
+    match mutsAllRecr rms with
+    | false => none
+    | true =>
+      let rec go (cs : ConstTrie) : List WMutConst → Option ConstTrie
+        | [] => some cs
+        | .recr r :: rest =>
+          match recMatchesBlockStore s cs recC r blockAddr with
+          | none => none
+          | some cs' => go cs' rest
+        | _ :: _ => none
+      go consts rms
+  | .defn _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => none
+
+/-- **The recursor head of an owned inductive block** (channel 7): exactly 34 bytes, the
+address of the record holding the block's recursors followed by two zero bytes. The record is
+loaded, must not be assumed, and must eliminate exactly this block; it is filed under the
+block in `modelRecBlocks` and its dependencies are returned as further work. Any other
+constant passes unchanged. -/
 def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords) (st : LoadedEnv)
     (asmSet : AddrNatTrie := .empty) : ModelAdviceStep :=
   let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
@@ -836,141 +918,34 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
   | some lc =>
     match lc.c.info with
     | .muts ms =>
-      match blockIsModeled blake3PureWords st blockAddr lc.c ms with
+      match mutsHasIndc ms with
+      | false => { ok := true, st := st, nextWork := [] }
+      | true =>
+      match wMutConstsNoDefn ms && !mutsHasRecr ms with
+      | false => fail
+      | true =>
+      match s.readAdvice blockAddr with
       | none => fail
-      | some false => { ok := true, st := st, nextWork := [] }
-      | some true =>
-        match wMutConstsNoDefn ms && !mutsHasRecr ms with
-        | false => fail
-        | true =>
-        match s.readAdvice blockAddr with
+      | some bytes =>
+        match recursorHeadAddr? bytes with
         | none => fail
-        | some .nil => fail
-        | some payloadBytes =>
-          let pHead := parseModelPayloadHead payloadBytes
-          match pHead.ok with
+        | some recBlock =>
+          let advDisjoint : Bool :=
+            match addrNatTrieIsEmpty asmSet with
+            | true => true
+            | false => !addrSetContains asmSet recBlock
+          match advDisjoint with
           | false => fail
           | true =>
-            let recBlock := pHead.recBlock
-            let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
-              match constTrieLookup st.consts recBlock with
-              | some existing =>
-                let rRefInfo := match existing.refsExact with
-                  | true => existing.usedRefs
-                  | false => usedRefIdxsOfWConst existing.c
-                let rRefsTree := buildIdxDigestTree existing.c.refs
-                match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                | none => none
-                | some rcDeps =>
-                  let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                  some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-              | none =>
-                match s.readConst recBlock with
-                | none => none
-                | some recBytes =>
-                  match parseWConstantWithRefs recBytes with
-                  | none => none
-                  | some recPC =>
-                    let recC := recPC.c
-                    match wConstIsUnsafe recC with
-                    | true => none
-                    | false =>
-                      let rRefInfo := recPC.usedRefs
-                      let rRefsTree := buildIdxDigestTree recC.refs
-                      match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                      | none => none
-                      | some rcDeps =>
-                        match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
-                        | none => none
-                        | some rbDeps =>
-                          match loadBlobsStore s rbDeps st.blobs with
-                          | none => none
-                          | some blobs' =>
-                            let recLC : LoadedConst :=
-                              { addr := recBlock, c := recC, hintTag := 0,
-                                usedRefs := rRefInfo, refsExact := true }
-                            let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                            let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                            some (recC, st1, listAppendDigestWords rcDeps rImpl)
-            match recLoad with
+          match loadRecBlockStore s rt recBlock st with
+          | none => fail
+          | some (recC, st1, recDeps) =>
+            match recBlockEliminatesStore s st1.consts recC blockAddr with
             | none => fail
-            | some (recC, st1, recDeps) =>
-              let blkRefsTree := buildIdxDigestTree lc.c.refs
-              match resolveRefAddrsTree blkRefsTree (constUsedRefsOf lc) with
-              | none => fail
-              | some blkDeps =>
-                let advDisjoint : Bool :=
-                  match addrNatTrieIsEmpty asmSet with
-                  | true => true
-                  | false => !addrSetContains asmSet recBlock
-                match advDisjoint with
-                | false => fail
-                | true =>
-                let allowed0 :=
-                  addrSetInsertList
-                    (addrSetInsert
-                      (insertBlockIndCtorProjs blake3PureWords blockAddr 0
-                        (addrSetInsertList (addrSetInsert .empty blockAddr) blkDeps) ms)
-                      recBlock)
-                    pHead.advice
-                match verifyModelWitnessesStore s rt blockAddr allowed0 st1.consts pHead.witnesses true with
-                | none => fail
-                | some pWit =>
-                  let closureOk : Bool :=
-                    match addrNatTrieIsEmpty asmSet with
-                    | true => true
-                    | false =>
-                      let newAdvSet := addrSetInsertList st1.adviceSet pHead.advice
-                      match collectProjOwnerBlocksStore s pWit.2 .empty blkDeps with
-                      | none => false
-                      | some pRB0 =>
-                        match collectWitnessContainerRefBlocksStore s blockAddr pRB0.2 pRB0.1 pHead.witnesses with
-                        | none => false
-                        | some pRB1 =>
-                          (checkAdviceAddrsClosureStore s pWit.1 pRB1.1 newAdvSet pRB1.2
-                            (recBlock :: pHead.advice)).isSome
-                  match closureOk with
-                  | false => fail
-                  | true =>
-                  match findFirstIndc 0 ms with
-                  | none => fail
-                  | some (_, firstInd) =>
-                    let indLvls := firstInd.lvls
-                    match collectRecBlockMeta rt blake3PureWords recBlock indLvls recC with
-                    | none => fail
-                    | some recMetas =>
-                      let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms
-                      let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
-                        recMetas.length (sumModelRecRules recMetas) pHead.tail
-                      match pTail.ok with
-                      | false => fail
-                      | true =>
-                        match modelSlotsValid pHead.advice asmSet blockAddr recBlock pTail lc.c ms with
-                        | false => fail
-                        | true =>
-                        match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
-                        | none => fail
-                        | some mk1 =>
-                          match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
-                          | none => fail
-                          | some mk2 =>
-                            match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
-                            | none => fail
-                            | some mk3 =>
-                              match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
-                              | none => fail
-                              | some mk4 =>
-                                let roleSafe := noRoleBoundInModelKeys mk4 rt.bound
-                                let st2 : LoadedEnv :=
-                                  { st1 with
-                                    adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                    modelKeys := match roleSafe with
-                                      | true => mk4
-                                      | false => st1.modelKeys
-                                    modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
-                                let nextW := listAppendWorkItem (mkWorkItems false recDeps)
-                                  (mkWorkItems false pHead.advice)
-                                { ok := roleSafe, st := st2, nextWork := nextW }
+            | some _ =>
+              let st2 : LoadedEnv :=
+                { st1 with modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+              { ok := true, st := st2, nextWork := mkWorkItems false recDeps }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def preloadIndRefsStore (s : Store) (rt : WRoleTable) (asmSet : AddrNatTrie) :
@@ -2618,15 +2593,19 @@ theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
   (blockIsModeledWithPreloadStore default stEmpty bFakeAddr).isNone &&
   (buildAssumedMutsIndCis default blake3PureWords stEmpty bFakeAddr bFakeC bFakeMs .empty).isNone &&
   -- 2. Cached `.iPrj` `listAddr`: `collectAssumedNodeStore` & `blockIsModeledWithPreloadStore` classify modeled (`true`);
-  -- the former's caps are the installer's (`blockCapsAt`): one member, no parameters, one constructor
+  -- the former's caps are the installer's (`blockCapsAt`): one member, no parameters, one
+  -- constructor; and, as the installer adds for a one-constructor member without indices, its
+  -- projection table (no fields)
   (collectAssumedNodeStore default default .empty bFakeAddr bFakePC false stWithList []).ok &&
   (match blockIsModeledWithPreloadStore default stWithList bFakeAddr with
    | some (true, _) => true
    | _ => false) &&
   (match buildAssumedMutsIndCis default blake3PureWords stWithList bFakeAddr bFakeC bFakeMs .empty with
-   | some (.indInfo cvT caps :: [.ctorInfo cvC _ _]) =>
+   | some (.indInfo cvT caps :: .ctorInfo cvC _ _ :: [.projInfo tbl]) =>
      Ix.Kernel.keyListEqFO caps.all [cvT.name] && Nat.beq caps.nparams 0 &&
-       Ix.Kernel.keyListEqFO caps.ctors [cvC.name]
+       Ix.Kernel.keyListEqFO caps.ctors [cvC.name] &&
+       Ix.Kernel.keyEqFO tbl.structName cvT.name && Ix.Kernel.keyEqFO tbl.ctor cvC.name &&
+       Nat.beq tbl.numFields 0
    | _ => false)
 
 /-! ## Section 4: Unconditional `Blake3Linear` ↔ `Blake3.Pure.digest` Bridge Lemmas (`P0-2`) -/

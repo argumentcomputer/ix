@@ -34,6 +34,34 @@ use rustc_hash::FxHashMap;
 use crate::lazy::LazyConstant;
 
 const MAGIC: &[u8; 8] = b"IXVMMDL\0";
+
+/// Length of a recursor head ([`recursor_head`]).
+pub const RECURSOR_HEAD_LEN: usize = 34;
+
+/// The channel-7 payload of an inductive block that carries no model: the
+/// address of the record holding the block's recursors, then two `TagN(0)`
+/// zeros (no advice records, no witnesses). It is a model payload's head
+/// with nothing after it, so a parser of model payload heads reads the
+/// recursor block from either shape.
+pub fn recursor_head(rec_block: &Address) -> Vec<u8> {
+  let mut head = Vec::with_capacity(RECURSOR_HEAD_LEN);
+  head.extend_from_slice(rec_block.as_bytes());
+  head.extend_from_slice(&[0, 0]);
+  head
+}
+
+/// Whether a channel-7 payload is a recursor head ([`recursor_head`]).
+pub fn is_recursor_head(payload: &[u8]) -> bool {
+  payload.len() == RECURSOR_HEAD_LEN && payload[32..] == [0, 0]
+}
+
+/// Whether a channel-7 payload carries a model: neither empty nor a
+/// recursor head. A model payload always continues past its head (the
+/// models of the block's types, constructors and recursors), so it is
+/// never a bare head.
+pub fn carries_model(payload: &[u8]) -> bool {
+  !payload.is_empty() && !is_recursor_head(payload)
+}
 const VERSION: u64 = 1;
 
 /// The model advice of one environment.

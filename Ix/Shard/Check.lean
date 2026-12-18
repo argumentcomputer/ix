@@ -37,21 +37,51 @@ def runShardCheckManifest (manifestPath ixePath : String) (shardK : Nat)
     | none => IO.eprintln s!"shard {shardK} out of range ({shards.size} shards)"; return 1
     | some blocks => runShardOwned ixonEnv blocks shardK runOne
 
-/-- Cut `blocks` into contiguous, nonempty, roughly equal-count parts
-    (`p` clamped to `[2, blocks.size]`). -/
-def cutBlocks (blocks : Array Address) (p : Nat) : Array (Array Address) :=
-  let p := min (max p 2) blocks.size
-  (Array.range p).map fun i =>
-    blocks.extract (blocks.size * i / p) (blocks.size * (i + 1) / p)
+/-- Each recursor record of `env` mapped to the inductive block it eliminates
+    (`IxVM.ClaimHarness.recursorOwnersByBlock`). IxVM installs a block's formers,
+    constructors and recursors in one step, so a cut must not separate them.
+    Mirrors the ties of Rust `ixon::shard::BlockProfile::tie_recursors`. -/
+def recursorLeaders (env : Ixon.Env) : Std.HashMap Address Address :=
+  (IxVM.ClaimHarness.recursorOwnersByBlock env).fold (init := {}) fun m block owners =>
+    owners.foldl (fun m r => if r == block then m else m.insert r block) m
 
-/-- `blocks`, whose owned constants are `owned`, cut into `p` parts (`cutBlocks`), each
+/-- Cut `blocks` into contiguous, nonempty, roughly equal-count parts
+    (`p` clamped to `[2, blocks.size]`). A block whose leader (`leaders`, e.g.
+    `recursorLeaders`), or its leader's leader, is in `blocks` goes to that
+    leader's part; parts left empty are dropped, so fewer than two parts means
+    `blocks` cannot be cut. -/
+def cutBlocks (blocks : Array Address) (p : Nat)
+    (leaders : Std.HashMap Address Address := {}) : Array (Array Address) :=
+  let p := min (max p 2) blocks.size
+  let parts := (Array.range p).map fun i =>
+    blocks.extract (blocks.size * i / p) (blocks.size * (i + 1) / p)
+  if leaders.isEmpty then parts else
+  let partOf : Std.HashMap Address Nat :=
+    (parts.mapIdx fun i part => (i, part)).foldl (init := {}) fun m (i, part) =>
+      part.foldl (fun m b => m.insert b i) m
+  let target (b : Address) : Nat := Id.run do
+    let mut cur := b
+    let mut part := partOf.getD b 0
+    for _ in [0:blocks.size] do
+      match leaders[cur]? with
+      | some l =>
+        match partOf[l]? with
+        | some i => cur := l; part := i
+        | none => break
+      | none => break
+    return part
+  let targets := blocks.map fun b => (b, target b)
+  ((Array.range p).map fun i => (targets.filter (·.2 == i)).map (·.1)).filter (!·.isEmpty)
+
+/-- `blocks`, whose owned constants are `owned`, cut into at most `p` parts (`cutBlocks`,
+    keeping recursor records with their inductive blocks: `recursorLeaders`), each
     with its owned constants: `partitionOwned` divides `owned` among the parts without a
     pass over the environment. For a part of a shard whose owned constants
     `ownedConstsPer` computed, these are the constants `ownedConstsForBlocks` gives the
     part, in the same order. -/
 def cutOwned (ixonEnv : Ixon.Env) (blocks owned : Array Address) (p : Nat) :
     Array (Array Address × Array Address) :=
-  let parts := cutBlocks blocks p
+  let parts := cutBlocks blocks p (recursorLeaders ixonEnv)
   parts.zip (partitionOwned ixonEnv owned parts)
 
 /-- Measured-peaks blob for the manifest emit: one 8-byte LE value per

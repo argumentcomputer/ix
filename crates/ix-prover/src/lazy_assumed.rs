@@ -40,6 +40,7 @@ use ixon::{
   },
   expr::Expr,
   lazy::LazyConstant,
+  model_advice::carries_model,
   role_table::{Evidence, Role, RoleTable},
   shard_claim::check_block,
   univ::Univ,
@@ -2933,7 +2934,7 @@ impl FinalTrieLocator {
         let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
           let addr_modeled = |a: &Address| {
             env.models.records.contains_key(a)
-              || env.models.payloads.get(a).is_some_and(|v| !v.is_empty())
+              || env.models.payloads.get(a).is_some_and(|v| carries_model(v))
               || env.models.deps.get(a).is_some_and(|v| !v.is_empty())
           };
           if addr_modeled(&addr) {
@@ -3469,7 +3470,7 @@ fn proj_defn_target_of_def(
   };
   let blk = &ip.block;
   let is_modeled = env.models.deps.get(blk).is_some_and(|v| !v.is_empty())
-    || env.models.payloads.get(blk).is_some_and(|v| !v.is_empty());
+    || env.models.payloads.get(blk).is_some_and(|v| carries_model(v));
   if !is_modeled {
     return None;
   }
@@ -3808,7 +3809,7 @@ fn lookup_meta(
   want_full_edges: bool,
 ) -> Option<ClosureMeta> {
   let is_modeled_indc =
-    env.models.payloads.get(addr).is_some_and(|v| !v.is_empty())
+    env.models.payloads.get(addr).is_some_and(|v| carries_model(v))
       || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
   if let Some(lazy) = env.consts.get(addr) {
     return Some(extract_meta(
@@ -4059,7 +4060,7 @@ fn close_compiled_demanded_with_overlay(
               .models
               .payloads
               .get(&major_blk)
-              .is_some_and(|v| !v.is_empty());
+              .is_some_and(|v| carries_model(v));
           let target_set = if is_major_modeled {
             &mut model_roots
           } else {
@@ -4738,7 +4739,7 @@ pub fn expand_params_filter_with_roles(
       }
     }
     if let Some(payload) = env.models.payloads.get(&addr)
-      && !payload.is_empty()
+      && carries_model(payload)
     {
       is_modeled_blk = true;
       wit_buf.clear();
@@ -4869,7 +4870,10 @@ pub fn expand_params_filter_with_roles(
 /// Mirrors `PureVerify.collectStoreFuel`: follows `Env::closure_edges`,
 /// `env.models.deps` / `env.models.records`, literal implicit roles, role
 /// prerequisite roles (`ClaimVerify.roleImplicitRoles`), and `Nat` div/mod
-/// evidence proofs (`ClaimVerify.evProofAddrsForDivMod`).
+/// evidence proofs (`ClaimVerify.evProofAddrsForDivMod`). Every safe
+/// inductive block reached also brings its recursor records
+/// ([`ixon::shard::RecursorIndex`]), which no reference leads to, walked the
+/// same way.
 pub fn pure_verify_static_scope(
   env: &ixon::Env,
   roles: &RoleMaps,
@@ -4885,32 +4889,72 @@ pub fn pure_verify_static_scope(
   }
   let mut edges: Vec<Address> = Vec::new();
   let mut wit_buf: Vec<[u8; 32]> = Vec::new();
-  while let Some(addr) = queue.pop() {
-    let raw = *addr.as_bytes();
-    if let Some(deps) = env.models.deps.get(&addr) {
-      for dep in deps {
-        if consts.insert(*dep.as_bytes()) {
-          queue.push(dep.clone());
+  let mut ind_blocks: Vec<Address> = Vec::new();
+  let mut recursors: Option<std::sync::Arc<ixon::shard::RecursorIndex>> = None;
+  loop {
+    while let Some(addr) = queue.pop() {
+      let raw = *addr.as_bytes();
+      if let Some(deps) = env.models.deps.get(&addr) {
+        for dep in deps {
+          if consts.insert(*dep.as_bytes()) {
+            queue.push(dep.clone());
+          }
         }
       }
-    }
-    if let Some(payload) = env.models.payloads.get(&addr)
-      && !payload.is_empty()
-    {
-      wit_buf.clear();
-      collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
-      for w_raw in wit_buf.drain(..) {
-        if consts.insert(w_raw)
-          && let Ok(w_addr) = Address::from_slice(&w_raw)
-        {
-          queue.push(w_addr);
-        }
-      }
-    }
-    if let Some(&role) = roles.role_by_addr.get(&raw) {
-      for &imp in
-        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      if let Some(payload) = env.models.payloads.get(&addr)
+        && carries_model(payload)
       {
+        wit_buf.clear();
+        collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
+        for w_raw in wit_buf.drain(..) {
+          if consts.insert(w_raw)
+            && let Ok(w_addr) = Address::from_slice(&w_raw)
+          {
+            queue.push(w_addr);
+          }
+        }
+      }
+      if let Some(&role) = roles.role_by_addr.get(&raw) {
+        for &imp in
+          role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+        {
+          if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+            && consts.insert(imp_raw)
+            && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+          {
+            queue.push(imp_addr);
+          }
+        }
+        if (48..=55).contains(&role.index())
+          && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
+        {
+          for &p_raw in proofs {
+            if consts.insert(p_raw)
+              && let Ok(p_addr) = Address::from_slice(&p_raw)
+            {
+              queue.push(p_addr);
+            }
+          }
+        }
+      }
+      let constant = env
+        .consts
+        .get(&addr)
+        .and_then(|l| l.value().get().ok())
+        .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+      let Some(c) = constant else {
+        continue;
+      };
+      if ixon::shard::is_safe_inductive_block(&c) {
+        ind_blocks.push(addr.clone());
+      }
+      for r in &c.refs {
+        if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+          blobs.insert(*r.as_bytes());
+        }
+      }
+      let (has_nat, has_str) = const_has_lits(&c);
+      for &imp in lit_implicit_roles(has_nat, has_str) {
         if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
           && consts.insert(imp_raw)
           && let Ok(imp_addr) = Address::from_slice(&imp_raw)
@@ -4918,45 +4962,24 @@ pub fn pure_verify_static_scope(
           queue.push(imp_addr);
         }
       }
-      if (48..=55).contains(&role.index())
-        && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
-      {
-        for &p_raw in proofs {
-          if consts.insert(p_raw)
-            && let Ok(p_addr) = Address::from_slice(&p_raw)
-          {
-            queue.push(p_addr);
-          }
+      edges.clear();
+      ixon::Env::closure_edges(&addr, &c, &mut edges);
+      for e in edges.drain(..) {
+        if consts.insert(*e.as_bytes()) {
+          queue.push(e);
         }
       }
     }
-    let constant = env
-      .consts
-      .get(&addr)
-      .and_then(|l| l.value().get().ok())
-      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
-    let Some(c) = constant else {
-      continue;
-    };
-    for r in &c.refs {
-      if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
-        blobs.insert(*r.as_bytes());
-      }
+    if ind_blocks.is_empty() {
+      break;
     }
-    let (has_nat, has_str) = const_has_lits(&c);
-    for &imp in lit_implicit_roles(has_nat, has_str) {
-      if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
-        && consts.insert(imp_raw)
-        && let Ok(imp_addr) = Address::from_slice(&imp_raw)
-      {
-        queue.push(imp_addr);
-      }
-    }
-    edges.clear();
-    ixon::Env::closure_edges(&addr, &c, &mut edges);
-    for e in edges.drain(..) {
-      if consts.insert(*e.as_bytes()) {
-        queue.push(e);
+    let index =
+      recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::of(env));
+    for block in ind_blocks.drain(..) {
+      for r in index.recursors(&block) {
+        if consts.insert(*r.as_bytes()) {
+          queue.push(r.clone());
+        }
       }
     }
   }
@@ -5037,7 +5060,10 @@ fn collect_expr_used_refs_and_lits(
 /// `env.models` advice/witness targets are still walked in full (`closure_edges`),
 /// giving a sound upper bound on every constant/blob `PureVerify` can read while
 /// preventing assumed theorem proof-term cones from bloating `VerifyParams`,
-/// `p.index`, and `effective_scope` on deep shards.
+/// `p.index`, and `effective_scope` on deep shards. Every owned safe inductive
+/// block also brings its recursor records ([`ixon::shard::RecursorIndex`]),
+/// walked in full: the shard's checker installs an owned block with them,
+/// while an assumed block is not installed here and gains none.
 pub fn pure_verify_shard_static_scope(
   env: &ixon::Env,
   roles: &RoleMaps,
@@ -5090,78 +5116,48 @@ pub fn pure_verify_shard_static_scope(
   let mut wit_buf: Vec<[u8; 32]> = Vec::new();
   let mut ref_idxs: Vec<usize> = Vec::new();
   let mut rec_idxs: Vec<u64> = Vec::new();
-  while let Some((addr, mut is_full)) = queue.pop() {
-    let raw = *addr.as_bytes();
-    if !is_full
-      && (ev_proofs.contains(&raw) || env.models.records.contains_key(&addr))
-    {
-      full_walk.insert(raw);
-      is_full = true;
-    }
-    if let Some(deps) = env.models.deps.get(&addr) {
-      if !deps.is_empty() && !is_full {
+  let owned_set: FxHashSet<[u8; 32]> =
+    owned.iter().map(|a| *a.as_bytes()).collect();
+  let mut ind_blocks: Vec<Address> = Vec::new();
+  let mut recursors: Option<std::sync::Arc<ixon::shard::RecursorIndex>> = None;
+  loop {
+    while let Some((addr, mut is_full)) = queue.pop() {
+      let raw = *addr.as_bytes();
+      if !is_full
+        && (ev_proofs.contains(&raw) || env.models.records.contains_key(&addr))
+      {
         full_walk.insert(raw);
         is_full = true;
       }
-      for dep in deps {
-        enqueue(
-          dep.clone(),
-          true,
-          &mut consts,
-          &mut visited_assumed,
-          &mut full_walk,
-          &mut queue,
-        );
-      }
-    }
-    if let Some(payload) = env.models.payloads.get(&addr)
-      && !payload.is_empty()
-    {
-      if !is_full {
-        full_walk.insert(raw);
-        is_full = true;
-      }
-      wit_buf.clear();
-      collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
-      for w_raw in wit_buf.drain(..) {
-        if let Ok(w_addr) = Address::from_slice(&w_raw) {
+      if let Some(deps) = env.models.deps.get(&addr) {
+        if !deps.is_empty() && !is_full {
+          full_walk.insert(raw);
+          is_full = true;
+        }
+        for dep in deps {
           enqueue(
-            w_addr,
+            dep.clone(),
             true,
             &mut consts,
             &mut visited_assumed,
             &mut full_walk,
             &mut queue,
           );
-        } else {
-          consts.insert(w_raw);
         }
       }
-    }
-    if let Some(&role) = roles.role_by_addr.get(&raw) {
-      for &imp in
-        role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
+      if let Some(payload) = env.models.payloads.get(&addr)
+        && carries_model(payload)
       {
-        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
-          && let Ok(imp_addr) = Address::from_slice(&imp_raw)
-        {
-          enqueue(
-            imp_addr,
-            false,
-            &mut consts,
-            &mut visited_assumed,
-            &mut full_walk,
-            &mut queue,
-          );
+        if !is_full {
+          full_walk.insert(raw);
+          is_full = true;
         }
-      }
-      if (48..=55).contains(&role.index())
-        && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
-      {
-        for &p_raw in proofs {
-          if let Ok(p_addr) = Address::from_slice(&p_raw) {
+        wit_buf.clear();
+        collect_model_payload_witness_consts(env, &addr, payload, &mut wit_buf);
+        for w_raw in wit_buf.drain(..) {
+          if let Ok(w_addr) = Address::from_slice(&w_raw) {
             enqueue(
-              p_addr,
+              w_addr,
               true,
               &mut consts,
               &mut visited_assumed,
@@ -5169,71 +5165,14 @@ pub fn pure_verify_shard_static_scope(
               &mut queue,
             );
           } else {
-            consts.insert(p_raw);
+            consts.insert(w_raw);
           }
         }
       }
-    }
-    let constant = env
-      .consts
-      .get(&addr)
-      .and_then(|l| l.value().get().ok())
-      .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
-    let Some(c) = constant else {
-      continue;
-    };
-
-    if is_full {
-      for r in &c.refs {
-        if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
-          blobs.insert(*r.as_bytes());
-        }
-      }
-      let (has_nat, has_str) = const_has_lits(&c);
-      for &imp in lit_implicit_roles(has_nat, has_str) {
-        if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
-          && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+      if let Some(&role) = roles.role_by_addr.get(&raw) {
+        for &imp in
+          role_implicit_roles(role).iter().chain(nat_op_assumed_roles(role))
         {
-          enqueue(
-            imp_addr,
-            false,
-            &mut consts,
-            &mut visited_assumed,
-            &mut full_walk,
-            &mut queue,
-          );
-        }
-      }
-      edges.clear();
-      ixon::Env::closure_edges(&addr, &c, &mut edges);
-      for e in edges.drain(..) {
-        let child_full = env.models.records.contains_key(&e);
-        enqueue(
-          e,
-          child_full,
-          &mut consts,
-          &mut visited_assumed,
-          &mut full_walk,
-          &mut queue,
-        );
-      }
-      continue;
-    }
-
-    // Assumed constant: mirror `PureVerify.collectAssumedNodeStore` so assumed
-    // theorem/opaque proof terms (`d.value`) and unprojected sibling `DPrj`s
-    // are not pulled into `VerifyParams`.
-    match &c.info {
-      ConstantInfo::Defn(d) if d.kind != DefKind::Definition => {
-        ref_idxs.clear();
-        rec_idxs.clear();
-        let (has_nat, has_str) = collect_expr_used_refs_and_lits(
-          &c.sharing,
-          &[d.typ.as_ref()],
-          &mut ref_idxs,
-          &mut rec_idxs,
-        );
-        for &imp in lit_implicit_roles(has_nat, has_str) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
             && let Ok(imp_addr) = Address::from_slice(&imp_raw)
           {
@@ -5247,183 +5186,38 @@ pub fn pure_verify_shard_static_scope(
             );
           }
         }
-        for idx in ref_idxs.drain(..) {
-          if let Some(r) = c.refs.get(idx) {
-            if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
-              blobs.insert(*r.as_bytes());
-            } else {
-              let child_full = env.models.records.contains_key(r);
-              enqueue(
-                r.clone(),
-                child_full,
-                &mut consts,
-                &mut visited_assumed,
-                &mut full_walk,
-                &mut queue,
-              );
-            }
-          }
-        }
-      },
-      ConstantInfo::DPrj(dp) => {
-        let block_raw = *dp.block.as_bytes();
-        consts.insert(block_raw);
-        let block_modeled =
-          env.models.payloads.get(&dp.block).is_some_and(|p| !p.is_empty())
-            || env.models.deps.get(&dp.block).is_some_and(|d| !d.is_empty());
-        if block_modeled {
-          enqueue(
-            dp.block.clone(),
-            true,
-            &mut consts,
-            &mut visited_assumed,
-            &mut full_walk,
-            &mut queue,
-          );
-          continue;
-        }
-        let blk_const =
-          env.consts.get(&dp.block).and_then(|l| l.value().get().ok()).or_else(
-            || env.models.records.get(&dp.block).and_then(|l| l.get().ok()),
-          );
-        if let Some(blk) = blk_const
-          && let ConstantInfo::Muts(ms) = &blk.info
-          && let Ok(member_idx) = usize::try_from(dp.idx)
-          && let Some(MutConst::Defn(d)) = ms.get(member_idx)
+        if (48..=55).contains(&role.index())
+          && let Some(proofs) = roles.ev_proofs_by_role.get(&role)
         {
-          ref_idxs.clear();
-          rec_idxs.clear();
-          let mut roots: Vec<&Expr> = Vec::with_capacity(2);
-          roots.push(d.typ.as_ref());
-          if d.kind == DefKind::Definition {
-            roots.push(d.value.as_ref());
-          }
-          let (has_nat, has_str) = collect_expr_used_refs_and_lits(
-            &blk.sharing,
-            &roots,
-            &mut ref_idxs,
-            &mut rec_idxs,
-          );
-          for &imp in lit_implicit_roles(has_nat, has_str) {
-            if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
-              && let Ok(imp_addr) = Address::from_slice(&imp_raw)
-            {
+          for &p_raw in proofs {
+            if let Ok(p_addr) = Address::from_slice(&p_raw) {
               enqueue(
-                imp_addr,
-                false,
+                p_addr,
+                true,
                 &mut consts,
                 &mut visited_assumed,
                 &mut full_walk,
                 &mut queue,
               );
-            }
-          }
-          for idx in ref_idxs.drain(..) {
-            if let Some(r) = blk.refs.get(idx) {
-              if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
-                blobs.insert(*r.as_bytes());
-              } else {
-                let child_full = env.models.records.contains_key(r);
-                enqueue(
-                  r.clone(),
-                  child_full,
-                  &mut consts,
-                  &mut visited_assumed,
-                  &mut full_walk,
-                  &mut queue,
-                );
-              }
-            }
-          }
-          for rec_idx in rec_idxs.drain(..) {
-            let sib = defn_proj_address(rec_idx, &dp.block);
-            enqueue(
-              sib,
-              false,
-              &mut consts,
-              &mut visited_assumed,
-              &mut full_walk,
-              &mut queue,
-            );
-          }
-        } else {
-          enqueue(
-            dp.block.clone(),
-            false,
-            &mut consts,
-            &mut visited_assumed,
-            &mut full_walk,
-            &mut queue,
-          );
-        }
-      },
-      ConstantInfo::Muts(ms)
-        if ms.iter().all(|m| matches!(m, MutConst::Defn(_)))
-          && ms.iter().any(
-            |m| matches!(m, MutConst::Defn(d) if d.kind != DefKind::Definition),
-          ) =>
-      {
-        ref_idxs.clear();
-        rec_idxs.clear();
-        let mut roots: Vec<&Expr> = Vec::with_capacity(ms.len() * 2);
-        for m in ms {
-          if let MutConst::Defn(d) = m {
-            roots.push(d.typ.as_ref());
-            if d.kind == DefKind::Definition {
-              roots.push(d.value.as_ref());
-            }
-          }
-        }
-        let (has_nat, has_str) = collect_expr_used_refs_and_lits(
-          &c.sharing,
-          &roots,
-          &mut ref_idxs,
-          &mut rec_idxs,
-        );
-        for &imp in lit_implicit_roles(has_nat, has_str) {
-          if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
-            && let Ok(imp_addr) = Address::from_slice(&imp_raw)
-          {
-            enqueue(
-              imp_addr,
-              false,
-              &mut consts,
-              &mut visited_assumed,
-              &mut full_walk,
-              &mut queue,
-            );
-          }
-        }
-        for idx in ref_idxs.drain(..) {
-          if let Some(r) = c.refs.get(idx) {
-            if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
-              blobs.insert(*r.as_bytes());
             } else {
-              let child_full = env.models.records.contains_key(r);
-              enqueue(
-                r.clone(),
-                child_full,
-                &mut consts,
-                &mut visited_assumed,
-                &mut full_walk,
-                &mut queue,
-              );
+              consts.insert(p_raw);
             }
           }
         }
-        for rec_idx in rec_idxs.drain(..) {
-          let sib = defn_proj_address(rec_idx, &addr);
-          enqueue(
-            sib,
-            false,
-            &mut consts,
-            &mut visited_assumed,
-            &mut full_walk,
-            &mut queue,
-          );
-        }
-      },
-      _ => {
+      }
+      let constant = env
+        .consts
+        .get(&addr)
+        .and_then(|l| l.value().get().ok())
+        .or_else(|| env.models.records.get(&addr).and_then(|l| l.get().ok()));
+      let Some(c) = constant else {
+        continue;
+      };
+      if owned_set.contains(&raw) && ixon::shard::is_safe_inductive_block(&c) {
+        ind_blocks.push(addr.clone());
+      }
+
+      if is_full {
         for r in &c.refs {
           if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
             blobs.insert(*r.as_bytes());
@@ -5457,7 +5251,265 @@ pub fn pure_verify_shard_static_scope(
             &mut queue,
           );
         }
-      },
+        continue;
+      }
+
+      // Assumed constant: mirror `PureVerify.collectAssumedNodeStore` so assumed
+      // theorem/opaque proof terms (`d.value`) and unprojected sibling `DPrj`s
+      // are not pulled into `VerifyParams`.
+      match &c.info {
+        ConstantInfo::Defn(d) if d.kind != DefKind::Definition => {
+          ref_idxs.clear();
+          rec_idxs.clear();
+          let (has_nat, has_str) = collect_expr_used_refs_and_lits(
+            &c.sharing,
+            &[d.typ.as_ref()],
+            &mut ref_idxs,
+            &mut rec_idxs,
+          );
+          for &imp in lit_implicit_roles(has_nat, has_str) {
+            if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+              && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+            {
+              enqueue(
+                imp_addr,
+                false,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          }
+          for idx in ref_idxs.drain(..) {
+            if let Some(r) = c.refs.get(idx) {
+              if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+                blobs.insert(*r.as_bytes());
+              } else {
+                let child_full = env.models.records.contains_key(r);
+                enqueue(
+                  r.clone(),
+                  child_full,
+                  &mut consts,
+                  &mut visited_assumed,
+                  &mut full_walk,
+                  &mut queue,
+                );
+              }
+            }
+          }
+        },
+        ConstantInfo::DPrj(dp) => {
+          let block_raw = *dp.block.as_bytes();
+          consts.insert(block_raw);
+          let block_modeled =
+            env.models.payloads.get(&dp.block).is_some_and(|p| carries_model(p))
+              || env.models.deps.get(&dp.block).is_some_and(|d| !d.is_empty());
+          if block_modeled {
+            enqueue(
+              dp.block.clone(),
+              true,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+            continue;
+          }
+          let blk_const =
+            env.consts.get(&dp.block).and_then(|l| l.value().get().ok()).or_else(
+              || env.models.records.get(&dp.block).and_then(|l| l.get().ok()),
+            );
+          if let Some(blk) = blk_const
+            && let ConstantInfo::Muts(ms) = &blk.info
+            && let Ok(member_idx) = usize::try_from(dp.idx)
+            && let Some(MutConst::Defn(d)) = ms.get(member_idx)
+          {
+            ref_idxs.clear();
+            rec_idxs.clear();
+            let mut roots: Vec<&Expr> = Vec::with_capacity(2);
+            roots.push(d.typ.as_ref());
+            if d.kind == DefKind::Definition {
+              roots.push(d.value.as_ref());
+            }
+            let (has_nat, has_str) = collect_expr_used_refs_and_lits(
+              &blk.sharing,
+              &roots,
+              &mut ref_idxs,
+              &mut rec_idxs,
+            );
+            for &imp in lit_implicit_roles(has_nat, has_str) {
+              if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+                && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+              {
+                enqueue(
+                  imp_addr,
+                  false,
+                  &mut consts,
+                  &mut visited_assumed,
+                  &mut full_walk,
+                  &mut queue,
+                );
+              }
+            }
+            for idx in ref_idxs.drain(..) {
+              if let Some(r) = blk.refs.get(idx) {
+                if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+                  blobs.insert(*r.as_bytes());
+                } else {
+                  let child_full = env.models.records.contains_key(r);
+                  enqueue(
+                    r.clone(),
+                    child_full,
+                    &mut consts,
+                    &mut visited_assumed,
+                    &mut full_walk,
+                    &mut queue,
+                  );
+                }
+              }
+            }
+            for rec_idx in rec_idxs.drain(..) {
+              let sib = defn_proj_address(rec_idx, &dp.block);
+              enqueue(
+                sib,
+                false,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          } else {
+            enqueue(
+              dp.block.clone(),
+              false,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        },
+        ConstantInfo::Muts(ms)
+          if ms.iter().all(|m| matches!(m, MutConst::Defn(_)))
+            && ms.iter().any(
+              |m| matches!(m, MutConst::Defn(d) if d.kind != DefKind::Definition),
+            ) =>
+        {
+          ref_idxs.clear();
+          rec_idxs.clear();
+          let mut roots: Vec<&Expr> = Vec::with_capacity(ms.len() * 2);
+          for m in ms {
+            if let MutConst::Defn(d) = m {
+              roots.push(d.typ.as_ref());
+              if d.kind == DefKind::Definition {
+                roots.push(d.value.as_ref());
+              }
+            }
+          }
+          let (has_nat, has_str) = collect_expr_used_refs_and_lits(
+            &c.sharing,
+            &roots,
+            &mut ref_idxs,
+            &mut rec_idxs,
+          );
+          for &imp in lit_implicit_roles(has_nat, has_str) {
+            if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+              && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+            {
+              enqueue(
+                imp_addr,
+                false,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          }
+          for idx in ref_idxs.drain(..) {
+            if let Some(r) = c.refs.get(idx) {
+              if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+                blobs.insert(*r.as_bytes());
+              } else {
+                let child_full = env.models.records.contains_key(r);
+                enqueue(
+                  r.clone(),
+                  child_full,
+                  &mut consts,
+                  &mut visited_assumed,
+                  &mut full_walk,
+                  &mut queue,
+                );
+              }
+            }
+          }
+          for rec_idx in rec_idxs.drain(..) {
+            let sib = defn_proj_address(rec_idx, &addr);
+            enqueue(
+              sib,
+              false,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        },
+        _ => {
+          for r in &c.refs {
+            if env.blobs.contains_key(r) || env.models.blobs.contains_key(r) {
+              blobs.insert(*r.as_bytes());
+            }
+          }
+          let (has_nat, has_str) = const_has_lits(&c);
+          for &imp in lit_implicit_roles(has_nat, has_str) {
+            if let Some(&imp_raw) = roles.addr_by_role.get(&imp)
+              && let Ok(imp_addr) = Address::from_slice(&imp_raw)
+            {
+              enqueue(
+                imp_addr,
+                false,
+                &mut consts,
+                &mut visited_assumed,
+                &mut full_walk,
+                &mut queue,
+              );
+            }
+          }
+          edges.clear();
+          ixon::Env::closure_edges(&addr, &c, &mut edges);
+          for e in edges.drain(..) {
+            let child_full = env.models.records.contains_key(&e);
+            enqueue(
+              e,
+              child_full,
+              &mut consts,
+              &mut visited_assumed,
+              &mut full_walk,
+              &mut queue,
+            );
+          }
+        },
+      }
+    }
+    if ind_blocks.is_empty() {
+      break;
+    }
+    let index =
+      recursors.get_or_insert_with(|| ixon::shard::RecursorIndex::of(env));
+    for block in ind_blocks.drain(..) {
+      for r in index.recursors(&block) {
+        enqueue(
+          r.clone(),
+          true,
+          &mut consts,
+          &mut visited_assumed,
+          &mut full_walk,
+          &mut queue,
+        );
+      }
     }
   }
   (consts, blobs)
@@ -7951,6 +8003,93 @@ mod tests {
     assert!(consts.contains(dprj_0_ty_dep.as_bytes()));
     assert!(!consts.contains(dprj_0_proof_dep.as_bytes()));
     assert!(!consts.contains(dprj_1_sibling_dep.as_bytes()));
+  }
+
+  /// Both static scopes carry the recursor of every safe inductive block
+  /// the claim installs, which nothing references, and what that recursor
+  /// references; an unsafe block's recursor stays out. The shard scope
+  /// installs only owned blocks: a block it reaches without owning it is
+  /// assumed and gains no recursor.
+  #[test]
+  fn pure_verify_static_scopes_carry_safe_block_recursors() {
+    use ixon::constant::{Axiom, indc_proj_constant};
+    use std::sync::Arc;
+    let env = ixon::Env::new();
+    let store = |c: Constant| {
+      let addr = c.commit().0;
+      env.store_const(addr.clone(), c);
+      addr
+    };
+    let rec_dep = store(Constant::new(ConstantInfo::Axio(Axiom {
+      is_unsafe: false,
+      lvls: 7,
+      typ: Arc::new(Expr::Sort(0)),
+    })));
+    let block_with_recursor = |is_unsafe: bool, extra: Vec<Address>| {
+      let mut ind =
+        Constant::new(ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          ctors: vec![],
+        })]));
+      ind.univs.push(Univ::zero());
+      let block = store(ind);
+      let projection = store(indc_proj_constant(0, block.clone()));
+      let mut rec = Constant::new(ConstantInfo::Recr(Recursor {
+        k: false,
+        is_unsafe,
+        lvls: 0,
+        params: 0,
+        motives: 1,
+        minors: 0,
+        indices: 0,
+        typ: Expr::all(
+          Expr::all(Expr::reference(0, vec![]), Expr::sort(0)),
+          Expr::all(Expr::reference(0, vec![]), Expr::var(1)),
+        ),
+        rules: vec![],
+      }));
+      rec.refs.push(projection.clone());
+      rec.refs.extend(extra);
+      rec.univs.push(Univ::zero());
+      (block, projection, store(rec))
+    };
+    let (block, projection, recursor) =
+      block_with_recursor(false, vec![rec_dep.clone()]);
+    let (unsafe_block, unsafe_projection, unsafe_recursor) =
+      block_with_recursor(true, vec![]);
+    let root = store(Constant::with_tables(
+      ConstantInfo::Axio(Axiom {
+        is_unsafe: false,
+        lvls: 0,
+        typ: Arc::new(Expr::App(
+          Arc::new(Expr::Ref(0, vec![])),
+          Arc::new(Expr::Ref(1, vec![])),
+        )),
+      }),
+      vec![],
+      vec![projection.clone(), unsafe_projection.clone()],
+      vec![Univ::zero()],
+    ));
+
+    let roles = RoleMaps::default();
+    let (full, _) =
+      pure_verify_static_scope(&env, &roles, std::slice::from_ref(&root));
+    let owned =
+      [root.clone(), block, projection, unsafe_block, unsafe_projection];
+    let (shard, _) = pure_verify_shard_static_scope(&env, &roles, &owned);
+    for consts in [&full, &shard] {
+      assert!(consts.contains(recursor.as_bytes()));
+      assert!(consts.contains(rec_dep.as_bytes()));
+      assert!(!consts.contains(unsafe_recursor.as_bytes()));
+    }
+    let (assumed_block, _) =
+      pure_verify_shard_static_scope(&env, &roles, std::slice::from_ref(&root));
+    assert!(!assumed_block.contains(recursor.as_bytes()));
+    assert!(!assumed_block.contains(rec_dep.as_bytes()));
   }
 
   #[test]

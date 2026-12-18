@@ -159,6 +159,12 @@ pub struct BlockProfile {
   delta_row: Vec<usize>,
   /// CSR column indices: producer block ids, grouped by consumer.
   delta_col: Vec<u32>,
+  /// `(follower, leader)` block-id pairs that must share a shard: a recursor
+  /// record and the inductive block it eliminates
+  /// ([`BlockProfile::tie_recursors`]). IxVM installs an inductive block's
+  /// formers, constructors and recursors in one step, so the shard owning
+  /// the block must also own its recursor records. Not serialized.
+  ties: Vec<(u32, u32)>,
 }
 
 impl BlockProfile {
@@ -180,6 +186,74 @@ impl BlockProfile {
   /// The entry for block id `i`.
   pub fn block(&self, i: u32) -> &BlockEntry {
     &self.blocks[i as usize]
+  }
+
+  /// Tie every recursor record of `env` to the inductive block it eliminates
+  /// ([`RecursorIndex`]), when both are blocks of this profile, so every
+  /// manifest built from it ([`ShardManifest::build`],
+  /// [`ShardManifest::refine`], [`ShardManifest::bisect_leaves`]) places them
+  /// in one shard.
+  pub fn tie_recursors(&mut self, env: &IxonEnv) {
+    let id_of: FxHashMap<&Address, u32> = self
+      .blocks
+      .iter()
+      .enumerate()
+      .map(|(i, b)| (&b.addr, i as u32))
+      .collect();
+    let index = RecursorIndex::of(env);
+    let mut ties: Vec<(u32, u32)> = Vec::new();
+    for (block, recursors) in index.iter() {
+      let Some(&leader) = id_of.get(block) else { continue };
+      for r in recursors {
+        if let Some(&follower) = id_of.get(r)
+          && follower != leader
+        {
+          ties.push((follower, leader));
+        }
+      }
+    }
+    ties.sort_unstable();
+    ties.dedup_by_key(|t| t.0);
+    self.ties = ties;
+  }
+
+  /// The `(follower, leader)` ties ([`Self::tie_recursors`]).
+  pub fn ties(&self) -> &[(u32, u32)] {
+    &self.ties
+  }
+
+  /// The block a tied block must share a shard with: its leader's leader, and
+  /// so on (a block that is no follower leads itself).
+  fn tie_root(&self, leader_of: &FxHashMap<u32, u32>, mut b: u32) -> u32 {
+    for _ in 0..=self.ties.len() {
+      match leader_of.get(&b) {
+        Some(&l) if l != b => b = l,
+        _ => break,
+      }
+    }
+    b
+  }
+
+  /// Each tied block's root ([`Self::tie_root`]), by follower id.
+  fn tie_roots(&self) -> FxHashMap<u32, u32> {
+    let leader_of: FxHashMap<u32, u32> = self.ties.iter().copied().collect();
+    self.ties.iter().map(|&(f, _)| (f, self.tie_root(&leader_of, f))).collect()
+  }
+
+  /// Move every tied block into its root's shard.
+  pub fn apply_ties(&self, shard_of: &mut [u32]) {
+    for (f, root) in self.tie_roots() {
+      shard_of[f as usize] = shard_of[root as usize];
+    }
+  }
+
+  /// The first tie `(follower, root)` that `shard_of` separates.
+  pub fn split_tie(&self, shard_of: &[u32]) -> Option<(u32, u32)> {
+    let mut roots: Vec<(u32, u32)> = self.tie_roots().into_iter().collect();
+    roots.sort_unstable();
+    roots
+      .into_iter()
+      .find(|&(f, root)| shard_of[f as usize] != shard_of[root as usize])
   }
 
   /// Producer block ids unfolded by consumer block `c` (sorted, deduped, no
@@ -308,7 +382,7 @@ impl BlockProfile {
         return Err(ProfileError::Corrupt);
       }
     }
-    Ok(BlockProfile { blocks, delta_row, delta_col })
+    Ok(BlockProfile { blocks, delta_row, delta_col, ties: Vec::new() })
   }
 }
 
@@ -454,7 +528,7 @@ impl ProfileBuilder {
       delta_row.push(delta_col.len());
     }
 
-    BlockProfile { blocks, delta_row, delta_col }
+    BlockProfile { blocks, delta_row, delta_col, ties: Vec::new() }
   }
 }
 
@@ -851,6 +925,96 @@ fn collect_recursors_by_block(
   by_block
 }
 
+/// Whether `c` is a `Muts` block with an inductive member and no unsafe one.
+#[cfg(not(target_arch = "riscv64"))]
+pub fn is_safe_inductive_block(c: &crate::constant::Constant) -> bool {
+  matches!(inductive_block_arity(c), Some((_, false)))
+}
+
+/// Whether `addr` holds a safe inductive block ([`is_safe_inductive_block`])
+/// in `source`'s constants. Only `Muts` records are decoded.
+#[cfg(not(target_arch = "riscv64"))]
+pub fn is_safe_inductive_block_at(source: &IxonEnv, addr: &Address) -> bool {
+  source.consts.get(addr).is_some_and(|lc| {
+    lc.value().peek_variant() == Ok(ConstVariantTag::Muts)
+      && lc.value().get().is_ok_and(|c| is_safe_inductive_block(&c))
+  })
+}
+
+/// The safe recursor records of an environment by the inductive block they
+/// eliminate ([`collect_recursors_by_block`]). A recursor references its
+/// inductive and never the reverse, so no edge of [`IxonEnv::closure_edges`]
+/// leads from a block to its recursors: a scope that must carry them looks
+/// them up here.
+#[cfg(not(target_arch = "riscv64"))]
+pub struct RecursorIndex(FxHashMap<Address, Vec<Address>>);
+
+#[cfg(not(target_arch = "riscv64"))]
+impl RecursorIndex {
+  /// The index of `source`, built on first use and kept in
+  /// `source.recursors` ([`RecursorCache`]) for every later scope
+  /// computation on the same environment. A cached index is rebuilt when
+  /// the number of constants has changed since it was built.
+  pub fn of(source: &IxonEnv) -> std::sync::Arc<Self> {
+    let n = source.consts.len();
+    let mut slot =
+      source.recursors.0.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some((len, index)) = slot.as_ref()
+      && *len == n
+    {
+      return index.clone();
+    }
+    let index = std::sync::Arc::new(Self::new(source));
+    *slot = Some((n, index.clone()));
+    index
+  }
+
+  /// Index every safe recursor record of `source`. Decodes each `Recr` and
+  /// `Muts` record once.
+  pub fn new(source: &IxonEnv) -> Self {
+    let mut by_block = FxHashMap::default();
+    for (block, rs) in collect_recursors_by_block(source) {
+      let mut owners: Vec<Address> = rs.into_iter().map(|(a, _)| a).collect();
+      owners.sort_unstable();
+      by_block.insert(block, owners);
+    }
+    Self(by_block)
+  }
+
+  /// The recursor records that eliminate the block at `block`: a standalone
+  /// `Recr` or a recursor `Muts` family each. Empty when none is indexed.
+  pub fn recursors(&self, block: &Address) -> &[Address] {
+    self.0.get(block).map_or(&[], Vec::as_slice)
+  }
+  /// Every indexed inductive block with its recursor records.
+  pub fn iter(&self) -> impl Iterator<Item = (&Address, &[Address])> {
+    self.0.iter().map(|(block, owners)| (block, owners.as_slice()))
+  }
+}
+
+/// An environment's [`RecursorIndex`], built once on demand
+/// ([`RecursorIndex::of`]) with the constant count it was built at. A clone
+/// starts empty, so a cloned environment never shares a stale index.
+#[cfg(not(target_arch = "riscv64"))]
+#[derive(Default)]
+pub struct RecursorCache(
+  std::sync::Mutex<Option<(usize, std::sync::Arc<RecursorIndex>)>>,
+);
+
+#[cfg(not(target_arch = "riscv64"))]
+impl Clone for RecursorCache {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
+#[cfg(not(target_arch = "riscv64"))]
+impl std::fmt::Debug for RecursorCache {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("RecursorCache")
+  }
+}
+
 /// Expand `closure` so every safe mutual or nested (modeled) inductive block
 /// reached in `closure` carries its recursor family record and the recursors
 /// of all safe inductive blocks (including containers such as `Array`, `List`,
@@ -1051,6 +1215,8 @@ pub fn work_block_addr(env: &IxonEnv, item: &AnonWorkItem) -> Address {
 ///   positively-used refs + projection block pointers) at block
 ///   granularity, deduped, self-edges dropped. These are exactly the
 ///   edges that generate a shard's thin frontier, i.e. its ingress.
+/// - Ties: each recursor record is tied to the inductive block it eliminates
+///   ([`BlockProfile::tie_recursors`]).
 #[allow(clippy::cast_possible_truncation)] // block sizes clamped to u32::MAX
 pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
   use rayon::prelude::*;
@@ -1120,7 +1286,9 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     let ops = OpCounts { subst_nodes: u64::from(size), ..OpCounts::default() };
     builder.block(home.clone(), u64::from(size), size, cnt, ops);
   }
-  builder.finish()
+  let mut profile = builder.finish();
+  profile.tie_recursors(env);
+  profile
 }
 
 /// A weighted hypergraph derived from a [`BlockProfile`]. Vertex ids are block
@@ -2981,12 +3149,16 @@ pub struct ShardManifest {
 
 impl ShardManifest {
   /// Build the manifest from a profile and a shard assignment (shard id in
-  /// `0..num_shards` per block id).
+  /// `0..num_shards` per block id). Each tied block ([`BlockProfile::ties`])
+  /// goes to its leader's shard, whatever `shard_of` says.
   pub fn build(
     profile: &BlockProfile,
     shard_of: &[u32],
     num_shards: usize,
   ) -> ShardManifest {
+    let mut tied = shard_of.to_vec();
+    profile.apply_ties(&mut tied);
+    let shard_of = tied.as_slice();
     let topo_rank = topo_ranks_of_profile(profile);
     let mut members: Vec<Vec<u32>> = vec![Vec::new(); num_shards];
     for (b, &s) in shard_of.iter().enumerate() {
@@ -4996,8 +5168,27 @@ impl ShardManifest {
           })
         })
         .collect::<Result<Vec<_>, _>>()?;
-      let parts = graph
-        .bisect_subset(&vertices, 0.05)
+      // A tied block travels with its root: bisect the roots, then add each
+      // follower to its root's part.
+      let roots = profile.tie_roots();
+      let in_shard: FxHashSet<u32> = vertices.iter().copied().collect();
+      let (followers, atomic): (Vec<u32>, Vec<u32>) = vertices
+        .iter()
+        .copied()
+        .partition(|v| roots.get(v).is_some_and(|r| in_shard.contains(r)));
+      if atomic.len() < 2 {
+        return Err(format!(
+          "shard {id} contains {} atomic block group(s) and cannot be split further",
+          atomic.len()
+        ));
+      }
+      let mut halves = graph.bisect_subset(&atomic, 0.05);
+      for f in followers {
+        let root = roots[&f];
+        let half = usize::from(!halves[0].contains(&root));
+        halves[half].push(f);
+      }
+      let parts = halves
         .into_iter()
         .map(|part| {
           part.into_iter().map(|b| profile.block(b).addr.clone()).collect()
@@ -5150,6 +5341,13 @@ impl ShardManifest {
         "refine: partition covers {} of {} blocks ({uncovered} missing)",
         profile.num_blocks() - uncovered,
         profile.num_blocks()
+      ));
+    }
+    if let Some((f, root)) = profile.split_tie(&shard_of) {
+      return Err(format!(
+        "refine: recursor block {} is cut from the inductive block {} it eliminates",
+        profile.block(f).addr.hex(),
+        profile.block(root).addr.hex()
       ));
     }
 

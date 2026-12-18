@@ -179,7 +179,7 @@ def runChecks (label : String) (env : Lean.Environment) (roots : Array Lean.Name
       catch e => say s!"| {label} | Check {n} | lookup: {e} | |"; pure none
     let some a := a | continue
     say s!"    (building the witness for {n})"
-    match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) with
+    match _root_.IxVM.ClaimHarness.buildClaimWitness ixon (.check ctx a none) (form := .headsOnly) with
     | .error e => say s!"| {label} | Check {n} | producer error: {(e.replace "\n" " ").take 300} | |"
     | .ok w =>
       let (p, d) := paramsOfWitness w
